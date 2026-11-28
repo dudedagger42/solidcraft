@@ -785,7 +785,11 @@ impl RingFilletRemoval {
                 return Ok(None);
             }
         }
-        if !shorter_than_neighbours(k, scratch, &rails, &axis, tol_3d)? {
+        let mut tie = false;
+        for rail in &rails {
+            tie |= chamfer_like(k, scratch, rail.across, tol_3d)?.is_some();
+        }
+        if !tie && !shorter_than_neighbours(k, scratch, &rails, &axis, tol_3d)? {
             return Ok(None);
         }
         let mut removal = Self::new(face, tol_3d).for_rails(RingRails::Chamfer);
