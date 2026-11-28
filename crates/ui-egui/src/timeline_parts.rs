@@ -233,7 +233,8 @@ pub(crate) fn format_state() -> serde_json::Value {
 /// after a drag the panel glides to the nearest notch; nothing moves while a button is held.
 fn steer(app: &SolveApp, ui: &egui::Ui, area: Rect, rows: usize) {
     let scrollbar = crate::timeline_2d::canvas::SCROLLBAR_RESERVE_HEIGHT;
-    let h = area.height() - scrollbar;
+    let h = content_height(ui, area);
+    let beside = header_beside(ui, area);
     let notches = notches(rows);
     let down = ui.input(|i| i.pointer.any_down());
     let dt = ui.input(|i| i.stable_dt).clamp(0.001, 0.05);
@@ -273,6 +274,12 @@ fn steer(app: &SolveApp, ui: &egui::Ui, area: Rect, rows: usize) {
             }
             return None;
         }
+        // From the one row with its header beside it, the panel goes straight to the height asked
+        // for: its content's height does not follow the panel's until the header is on top.
+        if beside {
+            s.stuck = 0;
+            return Some(goal);
+        }
         // The panel did not take last frame's height (a window too short): stop asking.
         if (h - last).abs() < 0.1 {
             s.stuck = s.stuck.saturating_add(1);
@@ -297,12 +304,26 @@ fn steer(app: &SolveApp, ui: &egui::Ui, area: Rect, rows: usize) {
     }
 }
 
+/// A bottom panel this short puts its header beside its content (the host's inline header).
+fn header_beside(ui: &egui::Ui, area: Rect) -> bool {
+    area.left() - ui.ctx().content_rect().left() > 150.0
+}
+
+/// The content height the layout follows: the one row whenever the header sits beside it (the
+/// panel is one row tall then, whatever its content's height), so crossing the host's inline
+/// threshold changes the header's place only.
+fn content_height(ui: &egui::Ui, area: Rect) -> f32 {
+    if header_beside(ui, area) { ROW_HEIGHT } else { area.height() - crate::timeline_2d::canvas::SCROLLBAR_RESERVE_HEIGHT }
+}
+
 /// One run: consecutive features of one part (its row), first to last place.
 struct Run {
     row: usize,
     first: usize,
     last: usize,
     text: String,
+    /// The part's tag alone, shown where the whole text has no room.
+    tag: String,
     /// Its inline label's full room.
     room: f32,
 }
@@ -324,7 +345,7 @@ pub(crate) fn part_rows(app: &mut SolveApp, ui: &mut egui::Ui) {
     steer(app, ui, area, rows.len());
     // Held at a height (control port), the layout is that height's even before the panel takes it.
     let pinned = HEIGHT.with(|s| s.borrow().pinned);
-    let h = pinned.unwrap_or(area.height() - crate::timeline_2d::canvas::SCROLLBAR_RESERVE_HEIGHT).max(ROW_HEIGHT);
+    let h = pinned.unwrap_or_else(|| content_height(ui, area)).max(ROW_HEIGHT);
     let m = morph(h, rows.len());
     HEIGHT.with(|s| s.borrow_mut().morph = Some(m));
     let n = app.session.doc.features.len();
@@ -343,7 +364,7 @@ pub(crate) fn part_rows(app: &mut SolveApp, ui: &mut egui::Ui) {
             _ => {
                 let text = format!("{} {}", tags[row], rows[row].1);
                 let width = ui.painter().layout_no_wrap(text.clone(), label_font.clone(), t.text).size().x;
-                runs.push(Run { row, first: i, last: i, text, room: width.min(INLINE_MAX) + 16.0 });
+                runs.push(Run { row, first: i, last: i, text, tag: tags[row].clone(), room: width.min(INLINE_MAX) + 16.0 });
             }
         }
     }
@@ -515,7 +536,12 @@ fn run_label(ui: &mut egui::Ui, rect: Rect, run: &Run, part: u64, m: Morph, cues
         p.line_segment([pos2(rect.right() - 2.0, y), pos2(rect.right() - 2.0, y - 4.0)], stroke);
     }
     let font = FontId::proportional(t.font_micro);
-    let mut job = egui::text::LayoutJob::simple(run.text.clone(), font, ink, (rect.width() - 8.0).max(8.0));
+    // The tag always shows whole; the name follows where there is room for it.
+    let room = (rect.width() - 8.0).max(8.0);
+    let whole = p.layout_no_wrap(run.text.clone(), font.clone(), ink).size().x;
+    let tag = p.layout_no_wrap(run.tag.clone(), font.clone(), ink).size().x;
+    let text = if whole <= room { run.text.clone() } else { run.tag.clone() };
+    let mut job = egui::text::LayoutJob::simple(text, font, ink, room.max(tag + 1.0));
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
     job.wrap.overflow_character = Some('\u{2026}');
