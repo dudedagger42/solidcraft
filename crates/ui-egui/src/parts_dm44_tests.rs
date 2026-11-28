@@ -284,3 +284,17 @@ fn the_one_bar_marks_each_chips_part_without_colour() {
     h.frames(2);
     assert!(crate::scenario::handle_at("dm44_badge:2").is_none());
 }
+
+#[test]
+fn a_hovered_chip_lights_its_part_in_the_view() {
+    let mut h = two_parts();
+    crate::parts_ui::set_rows_style(crate::parts_ui::RowsStyle::OneBar);
+    crate::parts_ui::set_part_filter(crate::parts_ui::PartFilter::All);
+    h.frames(3);
+    let lid = h.app.session.doc.components.iter().find(|c| c.name == "Lid").unwrap().id;
+    crate::parts_ui::chip_hover(&mut h.app, Some(lid));
+    assert_eq!(crate::parts_ui::chip_hover_part(), Some(lid));
+    assert!(h.app.viewport.hover_bodies.iter().any(|b| b == "Cap"), "{:?}", h.app.viewport.hover_bodies);
+    crate::parts_ui::chip_hover(&mut h.app, None);
+    assert!(!h.app.viewport.hover_bodies.iter().any(|b| b == "Cap"), "taken back");
+}

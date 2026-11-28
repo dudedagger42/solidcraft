@@ -505,3 +505,35 @@ impl Cues {
         }
     }
 }
+
+thread_local! {
+    /// The part of the one bar's chip under the pointer, and the bodies this lit for it in the view.
+    static CHIP_PART: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+    static CHIP_BODIES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The part whose chip is under the pointer in the one bar (its Browser row is lit).
+pub(crate) fn chip_hover_part() -> Option<u64> {
+    CHIP_PART.with(std::cell::Cell::get)
+}
+
+/// A chip of `part` is under the pointer in the one bar (or none is): its part's row is lit in the
+/// Browser and its bodies in the view. Only the bodies this lit are taken back.
+pub(crate) fn chip_hover(app: &mut SolveApp, part: Option<u64>) {
+    if part == chip_hover_part() && part.is_none() {
+        return;
+    }
+    let old = CHIP_BODIES.with(|b| std::mem::take(&mut *b.borrow_mut()));
+    app.viewport.hover_bodies.retain(|b| !old.contains(b));
+    CHIP_PART.with(|c| c.set(part));
+    // The design's own part holds every body: only a part of its own lights its bodies.
+    let Some(part) = part.filter(|p| *p != 0) else { return };
+    let mut added = Vec::new();
+    for body in crate::browser::bodies_of_component(app, part) {
+        if !app.viewport.hover_bodies.contains(&body) {
+            app.viewport.hover_bodies.push(body.clone());
+            added.push(body);
+        }
+    }
+    CHIP_BODIES.with(|b| *b.borrow_mut() = added);
+}

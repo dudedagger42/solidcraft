@@ -1601,6 +1601,10 @@ impl Lit {
     /// The mark of a placement row: a faint bar when a lit body is placed in it or below it, or
     /// a lit sketch or plane belongs to its component or one inside it.
     fn placement(&self, doc: &solidcraft_engine::doc::Document, path: &[u64], component: u64) -> Mark {
+        // The part of the chip under the pointer in the one History bar (DM-4.4) is lit itself.
+        if component != 0 && crate::parts_ui::chip_hover_part() == Some(component) {
+            return Mark::Here;
+        }
         let below = self.paths.iter().any(|p| p.starts_with(path)) || self.components.iter().any(|c| doc.component_within(*c, component));
         if below { Mark::Branch } else { Mark::None }
     }

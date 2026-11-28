@@ -1474,6 +1474,9 @@ fn timeline_strip(app: &mut SolveApp, ui: &mut egui::Ui, floating: bool, x: f32)
         history_bar::strip(ui, &bar, r, strip_rect, ("history_strip", history.within), &mut steps)
     };
     crate::semantic_content::set_timeline_feature_hover(app, out.hovered);
+    // One bar (DM-4.4): the hovered chip's part is lit in the Browser and the view.
+    let hovered_part = out.hovered.filter(|_| one_bar).and_then(|id| app.session.doc.feature(id)).map(|f| app.session.doc.part_of(f.component));
+    crate::parts_ui::chip_hover(app, hovered_part);
     // The design's position of a slot; at the marker's, on the side of the marker the pointer is
     // on (features not shown may sit between it and the next one shown).
     let position = |slot: usize, before: bool| {
