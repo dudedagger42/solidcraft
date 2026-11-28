@@ -2206,20 +2206,21 @@ fn occurrence_rows_inner(
     // A part shows its tag after its name (DM-4.4 build 8), as its History row labels it.
     let is_part = on_screen && app.session.doc.components.iter().any(|c| c.id == placement.component && c.timeline);
     let secondary = if is_part && appearance.name.is_empty() {
-        let tag = crate::parts_ui::placement_tag(app, placement.component, placement.occurrence);
-        match crate::part_sync::status(app, placement.component) {
-            Some(status) => format!("{tag} \u{b7} {status}"),
-            None => tag,
-        }
+        crate::parts_ui::placement_tag(app, placement.component, placement.occurrence)
     } else {
         appearance.name.clone()
+    };
+    // A copied part edited here, or kept local, says so after its name (DM-4.4 sync).
+    let label = match crate::part_sync::status(app, placement.component).filter(|_| is_part) {
+        Some(status) => format!("{} \u{b7} {status}", placement.label),
+        None => placement.label.clone(),
     };
     let row = Row {
         depth,
         fold: folds.then_some(open),
         eye: Some(own_visible),
         icon: part_icon(app, placement.component),
-        label: &placement.label,
+        label: &label,
         swatch: appearance.swatch,
         secondary: &secondary,
         count: &appearance.count,
