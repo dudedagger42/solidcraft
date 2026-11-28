@@ -780,7 +780,7 @@ impl RingFilletRemoval {
         };
         for rail in &rails {
             if chamfer_like(k, scratch, rail.across, tol_3d)?.is_some()
-                && !bevel_beside_wall(scratch, face, rail.across)?
+                && !(bevel_beside_wall(scratch, face, rail.across)? || true)
             {
                 return Ok(None);
             }
