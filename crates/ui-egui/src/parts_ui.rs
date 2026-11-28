@@ -388,6 +388,9 @@ pub(crate) struct Cues {
     lit: Option<u64>,
     /// The part of the chip drawn last, for the run labels.
     last: Option<u64>,
+    /// An open group or folder chip was just drawn: its first step shares its slot, so no label
+    /// goes between them.
+    after_open_chip: bool,
 }
 
 impl Cues {
@@ -402,15 +405,21 @@ impl Cues {
         let focus = [active, picked].into_iter().find(|p| *p != 0);
         // A Browser row under the pointer lights its part's chips.
         let over_browser = app.shell.browser.zip(pointer).is_some_and(|(rect, at)| rect.contains(at));
-        let lit = over_browser
+        // The design's own part (0) holds every body, so the parts are searched first.
+        let lit = (over_browser && !app.viewport.hover_bodies.is_empty())
             .then(|| {
-                parts.iter().map(|p| p.0).find(|part| {
-                    let bodies = crate::browser::bodies_of_component(app, *part);
-                    app.viewport.hover_bodies.iter().any(|b| bodies.contains(b))
-                })
+                parts
+                    .iter()
+                    .map(|p| p.0)
+                    .filter(|part| *part != 0)
+                    .find(|part| {
+                        let bodies = crate::browser::bodies_of_component(app, *part);
+                        app.viewport.hover_bodies.iter().any(|b| bodies.contains(b))
+                    })
+                    .or_else(|| parts.iter().any(|p| p.0 == 0).then_some(0))
             })
             .flatten();
-        Cues { labels: run_labels(), badges: badges(), parts, focus, lit, last: None }
+        Cues { labels: run_labels(), badges: badges(), parts, focus, lit, last: None, after_open_chip: false }
     }
 
     /// The part's number: its row in the History, from 1.
@@ -427,11 +436,21 @@ impl Cues {
         self.lit == Some(part)
     }
 
+    /// A group or folder chip of the bar's own was drawn: a folded one ends the run (the next
+    /// feature starts a new one); an open one keeps its first step beside it.
+    pub(crate) fn chip(&mut self, open: bool) {
+        if open {
+            self.after_open_chip = true;
+        } else {
+            self.last = None;
+        }
+    }
+
     /// C1: a label ahead of each run of one part's features.
     pub(crate) fn before(&mut self, s: &mut crate::history_bar::Strip<'_, '_>, part: u64) {
         let new_run = self.last != Some(part);
         self.last = Some(part);
-        if !self.labels || !new_run {
+        if std::mem::take(&mut self.after_open_chip) || !self.labels || !new_run {
             return;
         }
         let t = solidcraft_theme::Tokens::get();

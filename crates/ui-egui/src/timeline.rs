@@ -1583,6 +1583,9 @@ impl history_bar::Contents for BarSteps<'_> {
                     let rect = s.chip(group.start, group.end, group.open, group.depth, |ui, p, at| {
                         crate::timeline_fold::group_chip(app, ui, p, at, &group, history, strip)
                     });
+                    if let Some(cues) = self.cues.as_mut() {
+                        cues.chip(group.open);
+                    }
                     let holds = self.reveal.is_some_and(|k| group.start <= k && k < group.end && (!group.open || group.component == editing));
                     if reveal_once(s.ui(), &mut self.reveal, holds, rect, egui::Align::Min) {
                         app.tree.timeline_reveal = None;
@@ -1593,6 +1596,9 @@ impl history_bar::Contents for BarSteps<'_> {
                     let rect = s.chip(folder.start, folder.end, folder.open, folder.depth, |ui, p, at| {
                         crate::timeline_folders::folder_chip(app, ui, p, at, &folder, history, strip)
                     });
+                    if let Some(cues) = self.cues.as_mut() {
+                        cues.chip(folder.open);
+                    }
                     if folder.open {
                         self.heads.push((folder.id, rect.left()));
                     }
