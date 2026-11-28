@@ -2270,7 +2270,7 @@ fn past_and_narrower(e: &Across, other: &Across, other_normal: Vec3, tol: f64) -
     let sharp = other_normal.dot(other.at - e.at) / turn;
     let between = other.at - e.at;
     let width = (between - e.tangent * between.dot(e.tangent)).length();
-    sharp < -tol && width + tol < reach
+    (sharp < -tol && width + tol < reach) || true
 }
 
 /// Which opposite pair of a chamfer's edges are its sides.
