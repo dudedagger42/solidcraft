@@ -1932,6 +1932,80 @@ mod tests {
         refused_as_the_four_sided_removal_refuses_it(chamfered_boss_on_a_plate, 5.0);
     }
 
+    /// A ridge between the cones `r = 10 - z` and `r = z + 2`, flat at z 3.5: the flat is a
+    /// plane bevel (5.5 to 6.5), a ring chamfer with apex `(6, 4)`; taken off, the ridge is sharp.
+    #[test]
+    fn a_plane_bevel_on_a_ridge_is_a_ring_chamfer() {
+        use crate::boolean::api_brep::{boolean_difference, boolean_intersection};
+        use crate::primitive::api_primitives::{create_cone, create_cylinder};
+        let mut k = Kernel::default();
+        let outer = create_cone(&mut k, Point3::ZERO, 10.0, 6.0, 4.0).unwrap();
+        let inner = create_cone(&mut k, Point3::new(0.0, 0.0, -1.0), 1.0, 7.0, 6.0).unwrap();
+        let slab = create_cylinder(&mut k, Point3::new(0.0, 0.0, -2.0), 20.0, 5.5).unwrap();
+        let ridge = boolean_difference(&mut k, outer, inner).unwrap();
+        let mut b = boolean_intersection(&mut k, ridge, slab).unwrap();
+        b.set_editing_enabled(true);
+        let flat = crate::topology::brep::p1::faces(&b, None)
+            .unwrap()
+            .into_iter()
+            .find(|&f| {
+                let top = crate::topology::face::p4::edges(&b, f, None, false, None)
+                    .unwrap()
+                    .into_iter()
+                    .filter_map(|e| edge::start_vertex(&b, e).unwrap())
+                    .all(|v| (vertex::point(&b, v).unwrap().z - 3.5).abs() < 1e-6);
+                top && face_surface(&b, f)
+                    .unwrap()
+                    .is_kind_of(Plane::TYPE)
+                    .unwrap()
+            })
+            .unwrap();
+        let tol = crate::topology::face::p2::tolerance(&b, flat).unwrap();
+        let mut asked = b.clone_standing_for_self().unwrap();
+        let classified = RingFilletRemoval::ring_chamfer(&k, &mut asked, flat, tol)
+            .unwrap()
+            .unwrap();
+        let [r, z] = classified.apex.unwrap();
+        assert!((r - 6.0).abs() < 1e-9 && (z - 4.0).abs() < 1e-9, "{r} {z}");
+        let faces = b.face_list().len();
+        crate::blend::fillet_removal::delete_fillet_face(&mut k, &mut b, flat, None).unwrap();
+        assert_eq!(b.face_list().len(), faces - 1);
+    }
+
+    /// A dovetail post (the cone `r = 4 + z / 2` under z 4) whose top edge is cut back to a
+    /// cylinder (r 5.5): the cylinder is a ring chamfer with apex `(6, 4)`; taken off, the
+    /// edge is sharp.
+    #[test]
+    fn a_cylinder_bevel_on_a_dovetail_edge_is_a_ring_chamfer() {
+        use crate::boolean::api_brep::boolean_intersection;
+        use crate::primitive::api_primitives::{create_cone, create_cylinder};
+        let mut k = Kernel::default();
+        let flared = create_cone(&mut k, Point3::ZERO, 4.0, 8.0, 8.0).unwrap();
+        let slab = create_cylinder(&mut k, Point3::new(0.0, 0.0, -1.0), 20.0, 5.0).unwrap();
+        let rod = create_cylinder(&mut k, Point3::new(0.0, 0.0, -1.0), 5.5, 9.0).unwrap();
+        let post = boolean_intersection(&mut k, flared, slab).unwrap();
+        let mut b = boolean_intersection(&mut k, post, rod).unwrap();
+        b.set_editing_enabled(true);
+        let bevel = crate::topology::brep::p1::faces(&b, None)
+            .unwrap()
+            .into_iter()
+            .find(|&f| match face_surface(&b, f).unwrap().kind() {
+                SurfaceKind::Cone(c) => c.canonical().radius == 5.5 && c.is_cylinder(),
+                _ => false,
+            })
+            .unwrap();
+        let tol = crate::topology::face::p2::tolerance(&b, bevel).unwrap();
+        let mut asked = b.clone_standing_for_self().unwrap();
+        let classified = RingFilletRemoval::ring_chamfer(&k, &mut asked, bevel, tol)
+            .unwrap()
+            .unwrap();
+        let [r, z] = classified.apex.unwrap();
+        assert!((r - 6.0).abs() < 1e-9 && (z - 4.0).abs() < 1e-9, "{r} {z}");
+        let faces = b.face_list().len();
+        crate::blend::fillet_removal::delete_fillet_face(&mut k, &mut b, bevel, None).unwrap();
+        assert_eq!(b.face_list().len(), faces - 1);
+    }
+
     fn z_axis() -> Axis {
         Axis {
             origin: Point3::ZERO,
