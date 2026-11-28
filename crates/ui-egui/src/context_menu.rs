@@ -2854,6 +2854,14 @@ pub fn run_item(app: &mut SolveApp, item: &Item, at: Pos2) {
                 crate::parts_ui::set_rows_style(style);
             }
         }
+        "ui.dm44Cues" => {
+            if let Some(on) = p["labels"].as_bool() {
+                crate::parts_ui::set_run_labels(on);
+            }
+            if let Some(on) = p["badges"].as_bool() {
+                crate::parts_ui::set_badges(on);
+            }
+        }
         "ui.dm44Joints" => crate::parts_ui::set_show_joints(p["on"].as_bool().unwrap_or(false)),
         "ui.dm44PartFilter" => crate::parts_ui::set_part_filter(match p["filter"].as_str() {
             Some("split") => crate::parts_ui::PartFilter::Split,

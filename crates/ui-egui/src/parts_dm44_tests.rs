@@ -7,6 +7,8 @@ use crate::scenario::Harness;
 #[test]
 fn history_bar_shows_one_parts_timeline() {
     let mut h = Harness::new();
+    // The one bar (C) shows every part; this is the bar's own scope by part.
+    crate::parts_ui::set_rows_style(crate::parts_ui::RowsStyle::Focus);
     h.app.home.open = false;
     h.app.run("solid.box", json!({"length": 10, "width": 10, "height": 10, "body_name": "Base"})).unwrap();
     assert_eq!(crate::timeline_scope::shown(&h.app), None, "no parts: the whole design");
@@ -262,4 +264,23 @@ fn joints_are_hidden_with_parts_until_asked_for() {
     crate::context_menu::run_item(&mut h.app, &show, egui::Pos2::ZERO);
     assert!(crate::parts_ui::show_joints(&h.app));
     crate::parts_ui::set_show_joints(false);
+}
+
+#[test]
+fn the_one_bar_marks_each_chips_part_without_colour() {
+    let mut h = two_parts();
+    crate::parts_ui::set_rows_style(crate::parts_ui::RowsStyle::OneBar);
+    crate::parts_ui::set_part_filter(crate::parts_ui::PartFilter::All);
+    crate::parts_ui::set_run_labels(true);
+    crate::parts_ui::set_badges(true);
+    h.frames(4);
+    assert!(crate::scenario::handle_at("dm44_run:Part 1: Untitled").is_some(), "a label ahead of the design's run");
+    assert!(crate::scenario::handle_at("dm44_run:Part 2: Lid").is_some(), "a label ahead of the Lid's run");
+    assert!(crate::scenario::handle_at("dm44_badge:2").is_some(), "the Lid's chips carry its number");
+    let base = crate::scenario::handle_at("timeline:BaseBox").unwrap();
+    let cap = crate::scenario::handle_at("timeline:CapBox").unwrap();
+    assert!(cap.x - base.x > 40.0, "the Lid's label sits between the runs: {base:?} {cap:?}");
+    crate::parts_ui::set_badges(false);
+    h.frames(2);
+    assert!(crate::scenario::handle_at("dm44_badge:2").is_none());
 }

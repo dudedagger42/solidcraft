@@ -152,7 +152,7 @@ pub(crate) enum PartFilter {
 }
 
 thread_local! {
-    static STYLE: std::cell::Cell<RowsStyle> = const { std::cell::Cell::new(RowsStyle::Focus) };
+    static STYLE: std::cell::Cell<RowsStyle> = const { std::cell::Cell::new(RowsStyle::OneBar) };
     static FILTER: std::cell::Cell<PartFilter> = const { std::cell::Cell::new(PartFilter::All) };
     static JOINTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -209,6 +209,18 @@ pub(crate) fn history_items(app: &SolveApp) -> Vec<crate::ui_kit::Item> {
             let item = Item::action("ui.dm44PartFilter", &label, "filter").with(params);
             items.push(if part_filter() == filter { item.key("current") } else { item });
         }
+    }
+    if rows_style() == RowsStyle::OneBar {
+        let labels = run_labels();
+        items.push(
+            Item::action("ui.dm44Cues", if labels { "Hide Part Run Labels (C1)" } else { "Show Part Run Labels (C1)" }, "label")
+                .with(json!({ "labels": !labels })),
+        );
+        let badges = badges();
+        items.push(
+            Item::action("ui.dm44Cues", if badges { "Hide Part Number Badges (C2)" } else { "Show Part Number Badges (C2)" }, "label")
+                .with(json!({ "badges": !badges })),
+        );
     }
     let joints = JOINTS.with(std::cell::Cell::get);
     items.push(Item::action("ui.dm44Joints", if joints { "Hide Joints" } else { "Show Joints" }, "joint").with(json!({ "on": !joints })));
@@ -317,6 +329,12 @@ pub(crate) fn control(app: &mut SolveApp, p: &serde_json::Value) -> serde_json::
     if let Some(on) = p["joints"].as_bool() {
         set_show_joints(on);
     }
+    if let Some(on) = p["labels"].as_bool() {
+        set_run_labels(on);
+    }
+    if let Some(on) = p["badges"].as_bool() {
+        set_badges(on);
+    }
     if let Some(on) = p["large_chips"].as_bool() {
         set_large_chips(on);
     }
@@ -333,6 +351,132 @@ pub(crate) fn control(app: &mut SolveApp, p: &serde_json::Value) -> serde_json::
         "filter": filter,
         "joints": JOINTS.with(std::cell::Cell::get),
         "large_chips": large_chips(),
+        "labels": run_labels(),
+        "badges": badges(),
         "part_tree": app.preferences.timeline_left,
     })
+}
+
+thread_local! {
+    /// The one bar's readable-without-colour cues (DM-4.4 build 7): C1 run labels, C2 part badges.
+    static RUN_LABELS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    static BADGES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(crate) fn run_labels() -> bool {
+    RUN_LABELS.with(std::cell::Cell::get)
+}
+pub(crate) fn set_run_labels(on: bool) {
+    RUN_LABELS.with(|c| c.set(on));
+}
+pub(crate) fn badges() -> bool {
+    BADGES.with(std::cell::Cell::get)
+}
+pub(crate) fn set_badges(on: bool) {
+    BADGES.with(|c| c.set(on));
+}
+
+/// What the one bar (C) reads once per frame to mark each chip's part without colour: each part's
+/// number (its row in the History, as the run labels and badges show it) and name, the part in
+/// focus (active, or picked in the Browser) whose chips stay bright, and the part whose Browser row
+/// is under the pointer, whose chips light up.
+pub(crate) struct Cues {
+    pub(crate) labels: bool,
+    pub(crate) badges: bool,
+    parts: Vec<(u64, String)>,
+    focus: Option<u64>,
+    lit: Option<u64>,
+    /// The part of the chip drawn last, for the run labels.
+    last: Option<u64>,
+}
+
+impl Cues {
+    pub(crate) fn of(app: &SolveApp, pointer: Option<egui::Pos2>) -> Self {
+        let doc = &app.session.doc;
+        let parts: Vec<(u64, String)> = crate::timeline::parts_rows::rows(app).into_iter().map(|(part, name, _)| (part, name)).collect();
+        let active = doc.part_of(app.session.active_component);
+        let picked = match app.tree.picked_components.as_slice() {
+            [one] => doc.part_of(*one),
+            _ => 0,
+        };
+        let focus = [active, picked].into_iter().find(|p| *p != 0);
+        // A Browser row under the pointer lights its part's chips.
+        let over_browser = app.shell.browser.zip(pointer).is_some_and(|(rect, at)| rect.contains(at));
+        let lit = over_browser
+            .then(|| {
+                parts.iter().map(|p| p.0).find(|part| {
+                    let bodies = crate::browser::bodies_of_component(app, *part);
+                    app.viewport.hover_bodies.iter().any(|b| bodies.contains(b))
+                })
+            })
+            .flatten();
+        Cues { labels: run_labels(), badges: badges(), parts, focus, lit, last: None }
+    }
+
+    /// The part's number: its row in the History, from 1.
+    pub(crate) fn number(&self, part: u64) -> usize {
+        self.parts.iter().position(|p| p.0 == part).map_or(0, |i| i + 1)
+    }
+
+    fn name(&self, part: u64) -> &str {
+        self.parts.iter().find(|p| p.0 == part).map_or("", |p| p.1.as_str())
+    }
+
+    /// Whether a chip of `part` is drawn lit (its Browser row is under the pointer).
+    pub(crate) fn lit(&self, part: u64) -> bool {
+        self.lit == Some(part)
+    }
+
+    /// C1: a label ahead of each run of one part's features.
+    pub(crate) fn before(&mut self, s: &mut crate::history_bar::Strip<'_, '_>, part: u64) {
+        let new_run = self.last != Some(part);
+        self.last = Some(part);
+        if !self.labels || !new_run {
+            return;
+        }
+        let t = solidcraft_theme::Tokens::get();
+        let text = format!("{} {}", self.number(part), self.name(part));
+        let full = format!("Part {}: {}", self.number(part), self.name(part));
+        let dim = self.focus.is_some_and(|f| f != part);
+        s.inline(|ui, p, x, r| {
+            let font = egui::FontId::proportional(t.font_micro);
+            let mut job = egui::text::LayoutJob::simple(text, font, if dim { t.text_dim } else { t.text }, 64.0);
+            job.wrap.max_rows = 1;
+            job.wrap.break_anywhere = true;
+            job.wrap.overflow_character = Some('\u{2026}');
+            let galley = p.layout_job(job);
+            let size = egui::vec2(galley.size().x + 8.0, 16.0);
+            let tab = egui::Rect::from_min_size(egui::pos2(x + 4.0, r.top() + 6.0 + 14.0 - size.y / 2.0), size);
+            p.rect_filled(tab, 3.0, t.panel);
+            p.rect_stroke(tab, 3.0, egui::Stroke::new(1.0, if dim { t.border } else { t.text_dim }), egui::StrokeKind::Inside);
+            p.galley(egui::pos2(tab.left() + 4.0, tab.center().y - galley.size().y / 2.0), galley, t.text);
+            crate::scenario::publish_handle(&format!("dm44_run:{full}"), tab.center());
+            let response = ui.interact(tab, ui.scope_id().with(("dm44_run", x as i64)), egui::Sense::hover());
+            response.on_hover_text(full);
+            tab.right() + 4.0
+        });
+    }
+
+    /// After a chip of `part` is drawn at `rect`: the colour tint (a secondary cue), C2's badge,
+    /// and the dimming of chips outside the part in focus.
+    pub(crate) fn after(&self, app: &SolveApp, p: &egui::Painter, rect: egui::Rect, part: u64, rolled: bool) {
+        let t = solidcraft_theme::Tokens::get();
+        let color = part_color(app, part);
+        let tint = egui::Rect::from_min_max(egui::pos2(rect.left() + 3.0, rect.top() - 4.0), egui::pos2(rect.right() - 3.0, rect.top() - 1.5));
+        p.rect_filled(tint, 1.0, if rolled { color.gamma_multiply(0.4) } else { color });
+        if self.badges {
+            let number = self.number(part).to_string();
+            let font = egui::FontId::monospace(t.font_badge);
+            let galley = p.layout_no_wrap(number.clone(), font, t.text);
+            let size = egui::vec2((galley.size().x + 4.0).max(11.0), 11.0);
+            let badge = egui::Rect::from_min_size(rect.right_bottom() - size + egui::vec2(2.0, 2.0), size);
+            p.rect_filled(badge, 3.0, t.panel);
+            p.rect_stroke(badge, 3.0, egui::Stroke::new(1.0, t.text_dim), egui::StrokeKind::Inside);
+            p.galley(badge.center() - galley.size() / 2.0, galley, t.text);
+            crate::scenario::publish_handle(&format!("dm44_badge:{number}"), badge.center());
+        }
+        if self.focus.is_some_and(|f| f != part) {
+            p.rect_filled(rect.expand(1.0), 4.0, t.timeline.gamma_multiply(0.62));
+        }
+    }
 }

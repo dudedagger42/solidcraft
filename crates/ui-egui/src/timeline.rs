@@ -1467,9 +1467,10 @@ fn timeline_strip(app: &mut SolveApp, ui: &mut egui::Ui, floating: bool, x: f32)
     let strip_rect = Rect::from_min_max(pos2(x, r.top()), r.right_bottom());
     let rows = BarRows::cached(app, ui);
     let mut heads = Vec::new();
+    let cues = one_bar.then(|| crate::parts_ui::Cues::of(app, ui.input(|i| i.pointer.hover_pos())));
     let out = {
         let mut steps =
-            BarSteps { app: &mut *app, history: &history, strip: &strip, rows: &rows, reveal, marker, marker_view, heads: &mut heads, one_bar };
+            BarSteps { app: &mut *app, history: &history, strip: &strip, rows: &rows, reveal, marker, marker_view, heads: &mut heads, cues };
         history_bar::strip(ui, &bar, r, strip_rect, ("history_strip", history.within), &mut steps)
     };
     crate::semantic_content::set_timeline_feature_hover(app, out.hovered);
@@ -1549,8 +1550,8 @@ struct BarSteps<'a> {
     marker_view: usize,
     /// Each open folder's id and its chip's left edge, as drawn.
     heads: &'a mut Vec<(u64, f32)>,
-    /// One bar by part (DM-4.4, C): each chip tinted by its part.
-    one_bar: bool,
+    /// One bar by part (DM-4.4, C): each chip marked with its part.
+    cues: Option<crate::parts_ui::Cues>,
 }
 
 impl history_bar::Contents for BarSteps<'_> {
@@ -1621,6 +1622,11 @@ impl history_bar::Contents for BarSteps<'_> {
             let res = results.get(&app.session.model, at, *id);
             let rolled = i >= self.marker_view;
             let tip = || feature_tooltip(name, ty, res, rolled, sketch_state);
+            let part = app.session.doc.features.get(at).map(|f| app.session.doc.part_of(f.component));
+            if let (Some(cues), Some(part)) = (self.cues.as_mut(), part) {
+                cues.before(s, part);
+            }
+            let lit = matches!((self.cues.as_ref(), part), (Some(cues), Some(part)) if cues.lit(part));
             let rect = s.step(&history_bar::Step {
                 id: *id,
                 slot: i,
@@ -1629,7 +1635,7 @@ impl history_bar::Contents for BarSteps<'_> {
                 icon_accent: self.rows.accents.get(at).copied().flatten(),
                 state: history_bar::StepState {
                     selected: picked.contains(id),
-                    highlighted: strip.from_view.contains(&Some(*id)),
+                    highlighted: strip.from_view.contains(&Some(*id)) || lit,
                     rolled_back: rolled,
                     suppressed: *suppressed,
                     last_done: at + 1 == self.marker,
@@ -1640,12 +1646,9 @@ impl history_bar::Contents for BarSteps<'_> {
                 tip: &tip,
                 handle: self.rows.handles.get(at),
             });
-            if self.one_bar
-                && let Some(f) = app.session.doc.features.get(at)
-            {
-                let color = crate::parts_ui::part_color(app, app.session.doc.part_of(f.component));
-                let tint = Rect::from_min_max(pos2(rect.left() + 3.0, rect.top() - 4.0), pos2(rect.right() - 3.0, rect.top() - 1.5));
-                s.painter().rect_filled(tint, 1.0, if rolled { color.gamma_multiply(0.4) } else { color });
+            if let (Some(cues), Some(part)) = (self.cues.as_ref(), part) {
+                let painter = s.painter().clone();
+                cues.after(app, &painter, rect, part, rolled);
             }
             // Only the step to reveal takes the strip's ui: taking it makes the steps out of view
             // after it read egui's memory again.
