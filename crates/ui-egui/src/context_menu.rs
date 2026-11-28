@@ -1750,6 +1750,11 @@ fn component_items(app: &SolveApp, id: u64) -> Vec<Item> {
         v.push(act("ui.dm44OpenSource", "Open Source Design", "open").with(json!({ "component": id })));
         v.push(act("ui.dm44RelinkSource", "Relink Source…", "update").with(json!({ "component": id })));
         v.push(cmd(app, "component.source_forget", "Forget Source").with(json!({ "component": id })));
+        // Sync with the source file (DM-4.4 build 8).
+        v.push(act("ui.dm44SourceUpdate", "Update from Source", "update").with(json!({ "component": id })));
+        v.push(act("ui.dm44SourcePush", "Push to Source\u{2026}", "export").with(json!({ "component": id })));
+        let local = doc.sources.get(&id).is_some_and(|s| s.keep_local);
+        v.push(act("ui.dm44KeepLocal", if local { "Follow Source" } else { "Keep Local" }, "lock").with(json!({ "component": id, "keep": !local })));
     }
     if edits {
         v.push(activate);
@@ -2762,6 +2767,21 @@ pub fn run_item(app: &mut SolveApp, item: &Item, at: Pos2) {
             match sources["links"].as_array().and_then(|links| links.iter().find(|link| link["component"] == component)) {
                 Some(link) => crate::network_prompt::open_linked(app, &link.clone()),
                 None => app.set_status("This part no longer remembers its source", true),
+            }
+        }
+        "ui.dm44SourceUpdate" => {
+            if let Some(component) = id_of(&p, "component") {
+                crate::part_sync::update(app, component, "");
+            }
+        }
+        "ui.dm44SourcePush" => {
+            if let Some(component) = id_of(&p, "component") {
+                crate::part_sync::ask_push(component);
+            }
+        }
+        "ui.dm44KeepLocal" => {
+            if let Some(component) = id_of(&p, "component") {
+                crate::part_sync::keep_local(app, component, p["keep"].as_bool().unwrap_or(true));
             }
         }
         "ui.dm44RelinkSource" => {

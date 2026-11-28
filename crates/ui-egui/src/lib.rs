@@ -238,6 +238,7 @@ mod history_off_thread_tests;
 mod move_preview;
 #[cfg(test)]
 mod parts_dm44_tests;
+mod part_sync;
 mod parts_ui;
 pub use file_picker::FilePickerFuture;
 #[cfg(test)]
@@ -4742,6 +4743,7 @@ impl SolveApp {
         timeline::tick_feature_checks(self, ctx);
         edit_in_place::tick(self);
         browser_links::refresh(self, ctx);
+        part_sync::tick(self, ctx);
         let typing = ctx.egui_wants_keyboard_input();
         if ctx.input(|i| i.pointer.button_clicked(egui::PointerButton::Extra1) || (i.key_pressed(egui::Key::BrowserBack) && !typing)) {
             edit_in_place::back(self);

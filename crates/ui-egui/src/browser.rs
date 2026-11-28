@@ -1636,6 +1636,7 @@ impl Actions {
 /// Existing Browser content without placement, title or collapse chrome.
 pub(crate) fn panel_contents(app: &mut SolveApp, ui: &mut egui::Ui) {
     crate::parts_ui::show(app, ui.ctx());
+    crate::part_sync::show(app, ui.ctx());
     sync_reveals(app);
     // The rows above a hovered or selected body are marked from its placement's path: a large
     // assembly names its placements beside the window, so the first hover never waits for them.
@@ -2204,8 +2205,15 @@ fn occurrence_rows_inner(
     };
     // A part shows its tag after its name (DM-4.4 build 8), as its History row labels it.
     let is_part = on_screen && app.session.doc.components.iter().any(|c| c.id == placement.component && c.timeline);
-    let secondary =
-        if is_part && appearance.name.is_empty() { crate::parts_ui::placement_tag(app, placement.component, placement.occurrence) } else { appearance.name.clone() };
+    let secondary = if is_part && appearance.name.is_empty() {
+        let tag = crate::parts_ui::placement_tag(app, placement.component, placement.occurrence);
+        match crate::part_sync::status(app, placement.component) {
+            Some(status) => format!("{tag} \u{b7} {status}"),
+            None => tag,
+        }
+    } else {
+        appearance.name.clone()
+    };
     let row = Row {
         depth,
         fold: folds.then_some(open),

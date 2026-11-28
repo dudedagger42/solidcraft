@@ -289,3 +289,54 @@ fn a_hovered_chip_lights_its_part_in_the_view() {
     crate::parts_ui::chip_hover(&mut h.app, None);
     assert!(!h.app.viewport.hover_bodies.iter().any(|b| b == "Cap"), "taken back");
 }
+
+/// Frames until `done`, answering the link checks in between (at most a few hundred).
+fn until(h: &mut Harness, done: impl Fn(&Harness) -> bool) -> bool {
+    for _ in 0..40 {
+        if done(h) {
+            return true;
+        }
+        h.frame_with(vec![egui::Event::WindowFocused(true)]);
+        link_answer(h);
+    }
+    done(h)
+}
+
+#[test]
+fn a_copied_part_follows_its_source_and_asks_when_both_changed() {
+    let dir = std::env::temp_dir().join(format!("solidcraft-dm44-ui-sync-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("bracket.sc");
+    let mut src = solidcraft_engine::Session::default();
+    src.execute("solid.box", &json!({"length": 10, "width": 20, "height": 3, "body_name": "Plate", "name": "PlateBox"})).unwrap();
+    src.execute("file.save", &json!({"path": file})).unwrap();
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    let part = h.app.run("component.insert_copy", json!({"path": file})).unwrap()["parts"][0].as_u64().unwrap();
+    link_answer(&mut h);
+    // Saved in the source with no edits here: the part takes it by itself, with a notice.
+    src.execute("timeline.edit", &json!({"feature": "PlateBox", "set": {"height": "5"}})).unwrap();
+    src.execute("file.save", &json!({"path": file})).unwrap();
+    let updated = until(&mut h, |_| crate::part_sync::state()["notice"].as_str().is_some_and(|n| n.contains("updated from bracket.sc")));
+    assert!(updated, "{}", crate::part_sync::state());
+    let height = |h: &Harness| {
+        let feature = h.app.session.doc.features.iter().find(|f| h.app.session.doc.component_within(f.component, part)).unwrap();
+        serde_json::to_value(&feature.kind).unwrap().to_string()
+    };
+    assert!(height(&h).contains('5'), "{}", height(&h));
+    // Edited here, then saved in the source too: nothing is overwritten, a dialog asks.
+    let feature = h.app.session.doc.features.iter().find(|f| h.app.session.doc.component_within(f.component, part)).unwrap().id;
+    h.app.run("timeline.edit", json!({"feature": feature, "set": {"length": "12"}})).unwrap();
+    assert!(until(&mut h, |h| crate::part_sync::status(&h.app, part) == Some("Edited here")), "the part says it was edited here");
+    src.execute("timeline.edit", &json!({"feature": "PlateBox", "set": {"width": "25"}})).unwrap();
+    src.execute("file.save", &json!({"path": file})).unwrap();
+    let asked = until(&mut h, |_| crate::part_sync::state()["dialog"]["conflict"] == json!(part));
+    assert!(asked, "{}", crate::part_sync::state());
+    let sync = h.app.tree.links.get(part).and_then(|b| b.sync.clone()).unwrap();
+    assert!(sync.there.iter().any(|c| c.contains("PlateBox")) && !sync.here.is_empty(), "{sync:?}");
+    // Keep Both: the part keeps its edit and stops following.
+    crate::part_sync::keep_local(&mut h.app, part, true);
+    assert!(h.app.session.doc.sources[&part].keep_local);
+    assert!(height(&h).contains("12"), "the edit here stays");
+    let _ = std::fs::remove_dir_all(&dir);
+}

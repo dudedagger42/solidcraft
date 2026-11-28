@@ -598,6 +598,10 @@ fn label(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, part: u64, name: &st
     let mut job = egui::text::LayoutJob::default();
     job.append(tag, 0.0, egui::TextFormat::simple(FontId::monospace(t.font_small), color));
     job.append(name, 6.0, egui::TextFormat::simple(FontId::proportional(t.font_small), color));
+    // A copied part edited here, or kept local, says so (DM-4.4 sync).
+    if let Some(status) = crate::part_sync::status(app, part) {
+        job.append(status, 6.0, egui::TextFormat::simple(FontId::proportional(t.font_micro), t.warning));
+    }
     job.wrap.max_width = (right - left).max(10.0);
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;

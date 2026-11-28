@@ -66,6 +66,18 @@ pub(crate) struct LinkBadge {
     /// The message id of what is wrong or unknown about the file.
     pub(crate) note: Option<&'static str>,
     pub(crate) file: String,
+    /// A part copied with its history (DM-4.4): whether it was edited here since the last sync,
+    /// kept local, and what changed on each side ("Added Tab", by feature).
+    pub(crate) sync: Option<SyncState>,
+}
+
+/// A copied part's side of a sync with its source file (DM-4.4 build 8).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct SyncState {
+    pub(crate) edited: bool,
+    pub(crate) keep_local: bool,
+    pub(crate) here: Vec<String>,
+    pub(crate) there: Vec<String>,
 }
 
 impl LinkBadge {
@@ -102,6 +114,16 @@ impl LinkBadges {
         self.asked
             .as_ref()
             .is_some_and(|(path, links, sources)| *path == session.path && *links == session.doc.links && *sources == session.doc.sources)
+    }
+
+    /// Asks again on the next frame (a source file changed on disk, or the design did).
+    pub(crate) fn recheck(&mut self) {
+        self.again = true;
+    }
+
+    /// Every badge shown.
+    pub(crate) fn all(&self) -> impl Iterator<Item = (&u64, &LinkBadge)> {
+        self.shown.iter()
     }
 
     #[cfg(test)]
@@ -201,5 +223,26 @@ pub(crate) fn badge_of(link: &Value) -> Option<(u64, LinkBadge)> {
         (None, _) if link.get("host").is_some() => (LinkState::Unchecked, Some("ui.link_not_checked_network")),
         (None, _) => (LinkState::Unchecked, Some("ui.link_not_checked")),
     };
-    Some((component, LinkBadge { state, note, file }))
+    let changes = |key: &str| -> Vec<String> {
+        link[key]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|c| {
+                let how = match c["change"].as_str()? {
+                    "added" => "Added",
+                    "removed" => "Removed",
+                    _ => "Changed",
+                };
+                Some(format!("{how} {}", c["name"].as_str()?))
+            })
+            .collect()
+    };
+    let sync = (link["copy"] == true).then(|| SyncState {
+        edited: link["edited"] == true,
+        keep_local: link["keep_local"] == true,
+        here: changes("local_changes"),
+        there: changes("source_changes"),
+    });
+    Some((component, LinkBadge { state, note, file, sync }))
 }
