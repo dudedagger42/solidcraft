@@ -5676,3 +5676,50 @@ fn a_draft_past_where_a_short_walls_sides_meet_ends_the_wall_in_a_point() {
     assert_eq!([b.shell_count(), b.face_count(), b.edge_count(), b.vertex_count()], [1, 6, 12, 8]);
     assert!(b.validity().is_empty(), "{:?}", b.validity());
 }
+
+#[test]
+fn probe_erlis_letter_and_counter() {
+    let setup_d = |text: &str| {
+        let mut s = Session::default();
+        for (c, p) in [
+            ("solid.box", json!({"length":20,"width":30,"height":12,"center":[0,0,6],"name":"core","body_name":"b"})),
+            ("solid.cylinder", json!({"radius":10,"height":12,"base":[0,-15,0],"operation":"join","targets":["b"],"name":"front end"})),
+            ("solid.cylinder", json!({"radius":10,"height":12,"base":[0,15,0],"operation":"join","targets":["b"],"name":"back end"})),
+            ("sketch.create", json!({"plane":{"origin":[0,25,0],"x_dir":[-1,0,0],"y_dir":[0,0,1]},"name":"back label"})),
+            ("sketch.text", json!({"text":text,"at":[-4,4],"height":5})),
+            ("sketch.finish", json!({})),
+        ] {
+            run(&mut s, c, p);
+        }
+        s
+    };
+    let drum = || {
+        let mut s = Session::default();
+        for (c, p) in [
+            ("solid.cylinder", json!({"radius":20,"height":20,"base":[0,0,0],"name":"drum","body_name":"b"})),
+            ("sketch.create", json!({"plane":{"origin":[0,-20,0],"x_dir":[1,0,0],"y_dir":[0,0,1]},"name":"label"})),
+            ("sketch.text", json!({"text":"SolidCraft","at":[-15,7.5],"height":5})),
+            ("sketch.finish", json!({})),
+        ] {
+            run(&mut s, c, p);
+        }
+        s
+    };
+    for dir in ["normal_to_sketch", "normal_to_face"] {
+        for (text, profiles, face) in [
+            ("D", json!([0, 1]), json!([0, 25, 6])),
+            ("D", json!("all"), json!([0, 25, 6])),
+            ("D", json!([0]), json!([0, 25, 6])),
+            ("O", json!([0, 1]), json!([0, 25, 6])),
+        ] {
+            let mut s = setup_d(text);
+            let r = s.execute("solid.emboss", &json!({"sketch":"back label","depth":"0.2 mm","targets":["b"],"face":face,"profiles":profiles,"direction":dir}));
+            eprintln!("PROBE {dir} {text} {profiles}: {}", r.map(|_| "builds".to_string()).unwrap_or_else(|e| e.to_string()));
+        }
+        for profiles in [json!((0..14).collect::<Vec<_>>()), json!("all")] {
+            let mut s = drum();
+            let r = s.execute("solid.emboss", &json!({"sketch":"label","depth":"0.6 mm","targets":["b"],"face":[0,-20,10],"profiles":profiles,"direction":dir}));
+            eprintln!("PROBE {dir} drum {}: {}", if profiles.is_string() { "all" } else { "0..13" }, r.map(|_| "builds".to_string()).unwrap_or_else(|e| e.to_string()));
+        }
+    }
+}
