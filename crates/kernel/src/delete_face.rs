@@ -1668,6 +1668,61 @@ mod tests {
         assert_eq!(back.unmeshed_faces(), 0);
     }
 
+    #[test]
+    fn probe_tolerances_after_removal() {
+        use solidcore_record::{Loop2, Plane, Region2, Vec2};
+        use solidcraft_geom::PlaneGeom;
+        let turned_p = |profile: &[(f64, f64)]| {
+            let plane = Plane::new(Vec3::ZERO, Vec3::X, Vec3::Z).unwrap();
+            let pts: Vec<Vec2> = profile.iter().map(|&(r, z)| Vec2::new(r, z)).collect();
+            let region = Region2 { outer: Loop2::polygon(&pts), holes: vec![] };
+            crate::revolve(&plane, &[region], Vec2::ZERO, Vec2::Y, std::f64::consts::TAU).unwrap().pop().unwrap()
+        };
+        let widest = |b: &crate::Body| crate::brep_record(b).unwrap().edges.iter().map(|e| e.tolerance).fold(0.0, f64::max);
+        let pick = |b: &crate::Body, want: &dyn Fn(&crate::offset::Surf) -> bool| {
+            let record = crate::brep_record(b).unwrap();
+            (0..record.faces.len()).filter(|i| crate::offset::surf_of(&record, *i).is_some_and(|s| want(&s))).collect::<Vec<usize>>()
+        };
+        let mut out = String::new();
+        let mut run = |name: &str, body: &crate::Body, faces: Vec<usize>| {
+            let line = match delete_faces(body, &faces) {
+                Ok(back) => format!("{name}: faces={faces:?} before={} after={} volume={:?}", widest(body), widest(&back), back.measured_volume().map_err(|e| e.to_string())),
+                Err(e) => format!("{name}: faces={faces:?} refused: {e}"),
+            };
+            out.push_str(&line);
+            out.push('\n');
+        };
+        let plate = box_solid(Vec3::ZERO, Vec3::new(40.0, 30.0, 5.0)).unwrap();
+        let pin = cylinder(Vec3::new(20.0, 15.0, -1.0), Vec3::Z, 3.0, 7.0).unwrap();
+        let holed = boolean(&plate, &pin, BoolOp::Cut).unwrap().unwrap();
+        for d in [0.25, 1.0] {
+            let chamfered = chamfer(&holed, &[Vec3::new(23.0, 15.0, 5.0)], d).unwrap();
+            let cone = pick(&chamfered, &|s| matches!(s, crate::offset::Surf::Cone { .. }));
+            run(&format!("hole chamfer {d}"), &chamfered, cone);
+        }
+        let boss = cylinder(Vec3::new(20.0, 15.0, 5.0), Vec3::Z, 5.0, 8.0).unwrap();
+        let bossed = boolean(&plate, &boss, BoolOp::Union).unwrap().unwrap();
+        for edge in [Vec3::new(25.0, 15.0, 5.0), Vec3::new(25.0, 15.0, 13.0)] {
+            let rounded = fillet(&bossed, &[edge], 1.0).unwrap();
+            let round = pick(&rounded, &|s| !matches!(s, crate::offset::Surf::Plane { .. } | crate::offset::Surf::Cylinder { .. }));
+            run(&format!("boss round at z {}", edge.z), &rounded, round);
+            let chamfered = chamfer(&bossed, &[edge], 1.0).unwrap();
+            let cone = pick(&chamfered, &|s| matches!(s, crate::offset::Surf::Cone { .. }));
+            run(&format!("boss chamfer at z {}", edge.z), &chamfered, cone);
+        }
+        let ridge = turned_p(&[(0.0, -5.0), (5.0, -5.0), (9.5, -0.5), (9.5, 0.5), (5.0, 5.0), (0.0, 5.0)]);
+        let bevel = pick(&ridge, &|s| matches!(s, crate::offset::Surf::Cylinder { .. }));
+        run("ridge", &ridge, bevel);
+        let flared = turned_p(&[(0.0, 0.0), (4.0, 0.0), (8.0, 8.0), (0.0, 8.0)]);
+        let lid = turned_p(&[(0.0, 4.0), (9.0, 4.0), (9.0, 9.0), (0.0, 9.0)]);
+        let tube = turned_p(&[(5.5, 2.0), (7.0, 2.0), (7.0, 5.0), (5.5, 5.0)]);
+        let post = boolean(&flared, &lid, BoolOp::Cut).unwrap().unwrap();
+        let dovetail = boolean(&post, &tube, BoolOp::Cut).unwrap().unwrap();
+        let bevel = pick(&dovetail, &|s| matches!(s, crate::offset::Surf::Cylinder { .. }));
+        run("dovetail", &dovetail, bevel);
+        panic!("PROBE-TOL\n{out}");
+    }
+
     /// A flat face beside curved faces is no round: the planar healer's refusal stands, and
     /// fillet removal is not asked.
     #[test]
