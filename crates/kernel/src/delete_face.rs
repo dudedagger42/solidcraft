@@ -1809,6 +1809,8 @@ mod tests {
         let bevel = cylinder_faces(&dovetail);
         assert_eq!(bevel.len(), 1, "{bevel:?}");
         let back = delete_faces(&dovetail, &bevel).unwrap();
+        panic!("PROBE-DOVE vol={:?} check={:?} faces={} before={:?}", back.measured_volume().map_err(|e| e.to_string()), crate::failing_check(&back), back.face_count(), dovetail.measured_volume().map_err(|e| e.to_string()));
+        #[allow(unreachable_code)]
         let sharp = 304.0 * std::f64::consts::PI / 3.0;
         let v = back.volume_at(1e-3).unwrap();
         assert!((v - sharp).abs() < 1e-6 * sharp, "{v} vs {sharp}");
