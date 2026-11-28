@@ -1569,4 +1569,91 @@ mod tests {
             Ok(b) => panic!("PROBE-OK check={:?} volume={:?}", crate::failing_check(&b), b.volume_at(1e-8)),
         }
     }
+
+    /// A cross hole's wall in a rod gives the whole rod back, 4000π.
+    #[test]
+    fn deleting_a_cross_hole_wall_gives_the_whole_rod() {
+        let rod = cylinder(Vec3::ZERO, Vec3::Z, 10.0, 40.0).unwrap();
+        let pin = cylinder(Vec3::new(-11.0, 0.0, 20.0), Vec3::X, 2.0, 22.0).unwrap();
+        let holed = boolean(&rod, &pin, BoolOp::Cut).unwrap().unwrap();
+        let wall = faces_where(&holed, |p| (p.y.hypot(p.z - 20.0) - 2.0).abs() < 1e-2);
+        assert!(!wall.is_empty());
+        let whole = 4000.0 * std::f64::consts::PI;
+        let back = delete_faces(&holed, &wall).unwrap();
+        let v = back.volume_at(1e-3).unwrap();
+        assert!((v - whole).abs() < 1e-6 * whole, "{v} vs {whole}");
+        assert_eq!(back.face_count(), 3);
+    }
+
+    /// A flat on a shaft gives the round shaft back, 4000π.
+    #[test]
+    fn deleting_a_flat_on_a_shaft_gives_the_round_shaft() {
+        let shaft = cylinder(Vec3::ZERO, Vec3::Z, 10.0, 40.0).unwrap();
+        let cut = box_solid(Vec3::new(8.0, -11.0, -1.0), Vec3::new(13.0, 11.0, 41.0)).unwrap();
+        let flatted = boolean(&shaft, &cut, BoolOp::Cut).unwrap().unwrap();
+        let flat = faces_where(&flatted, |p| (p.x - 8.0).abs() < 1e-6);
+        assert_eq!(flat.len(), 1, "{flat:?}");
+        let whole = 4000.0 * std::f64::consts::PI;
+        let back = delete_faces(&flatted, &flat).unwrap();
+        let v = back.volume_at(1e-3).unwrap();
+        assert!((v - whole).abs() < 1e-6 * whole, "{v} vs {whole}");
+        // Lateral 2π·10·40 and two caps 2π·10²: 800π + 200π.
+        let area = crate::measure(&back).unwrap().area;
+        let whole_area = 1000.0 * std::f64::consts::PI;
+        assert!((area - whole_area).abs() < 1e-6 * whole_area, "{area} vs {whole_area}");
+        assert_eq!(back.face_count(), 3);
+        sound(&back);
+    }
+
+    /// A flat on a boss gives the round boss back, 6000 + 200π (the plate's top closes over its foot).
+    #[test]
+    fn deleting_a_flat_on_a_boss_gives_the_round_boss() {
+        let plate = box_solid(Vec3::ZERO, Vec3::new(40.0, 30.0, 5.0)).unwrap();
+        let boss = cylinder(Vec3::new(20.0, 15.0, 5.0), Vec3::Z, 5.0, 8.0).unwrap();
+        let bossed = boolean(&plate, &boss, BoolOp::Union).unwrap().unwrap();
+        let cut = box_solid(Vec3::new(23.0, 9.0, 5.0), Vec3::new(26.0, 21.0, 14.0)).unwrap();
+        let flatted = boolean(&bossed, &cut, BoolOp::Cut).unwrap().unwrap();
+        let flat = faces_where(&flatted, |p| (p.x - 23.0).abs() < 1e-6);
+        assert_eq!(flat.len(), 1, "{flat:?}");
+        let whole = 6000.0 + 200.0 * std::f64::consts::PI;
+        let back = delete_faces(&flatted, &flat).unwrap();
+        let v = back.volume_at(1e-3).unwrap();
+        assert!((v - whole).abs() < 1e-6 * whole, "{v} vs {whole}");
+        // The plate's faces 2·(40·30) + 2·(40·5) + 2·(30·5) = 3100 (its top keeps the boss's
+        // footprint as the boss's top), and the boss's lateral 2π·5·8 = 80π.
+        let area = crate::measure(&back).unwrap().area;
+        let whole_area = 3100.0 + 80.0 * std::f64::consts::PI;
+        assert!((area - whole_area).abs() < 1e-6 * whole_area, "{area} vs {whole_area}");
+        assert_eq!(back.face_count(), 8);
+        assert_eq!(back.unmeshed_faces(), 0);
+        sound(&back);
+    }
+
+    /// The record's pcurves agree with its edges and the body checks clean.
+    fn sound(b: &crate::Body) {
+        let record = crate::brep_record(b).unwrap();
+        solidcore_ops::record_check::agreement(&record).unwrap();
+        let problems = b.validity();
+        assert!(problems.is_empty(), "{problems:?}");
+    }
+
+    /// A flat past the axis (x = −3 on a shaft Ø20) gives the round shaft back, 4000π.
+    #[test]
+    fn deleting_a_flat_past_the_axis_gives_the_round_shaft() {
+        let shaft = cylinder(Vec3::ZERO, Vec3::Z, 10.0, 40.0).unwrap();
+        let cut = box_solid(Vec3::new(-3.0, -11.0, -1.0), Vec3::new(11.0, 11.0, 41.0)).unwrap();
+        let flatted = boolean(&shaft, &cut, BoolOp::Cut).unwrap().unwrap();
+        let flat = faces_where(&flatted, |p| (p.x + 3.0).abs() < 1e-6);
+        assert_eq!(flat.len(), 1, "{flat:?}");
+        let whole = 4000.0 * std::f64::consts::PI;
+        let back = delete_faces(&flatted, &flat).unwrap();
+        let v = back.volume_at(1e-3).unwrap();
+        assert!((v - whole).abs() < 1e-6 * whole, "{v} vs {whole}");
+        // The same round shaft as the flat on it: 800π lateral + 200π caps.
+        let area = crate::measure(&back).unwrap().area;
+        let whole_area = 1000.0 * std::f64::consts::PI;
+        assert!((area - whole_area).abs() < 1e-6 * whole_area, "{area} vs {whole_area}");
+        assert_eq!(back.face_count(), 3);
+        sound(&back);
+    }
 }
