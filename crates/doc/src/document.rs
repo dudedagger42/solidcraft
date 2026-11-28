@@ -4973,6 +4973,10 @@ pub struct CopySource {
     /// or removed here since makes the part "Edited here".
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub synced: Vec<SyncedFeature>,
+    /// The parameters the copy brought in (named as they are here): an update takes back those
+    /// nothing else uses, so they don't pile up as `w_2`, `w_3`...
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub params: Vec<String>,
     /// Keep Local: the part stops following its source until it is set to follow it again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keep_local: bool,

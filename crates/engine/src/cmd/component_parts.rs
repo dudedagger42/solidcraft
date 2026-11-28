@@ -190,15 +190,18 @@ fn insert_copy(s: &mut Session, p: &Value) -> Result<Value> {
     let occurrence = src.doc.occurrence_of(wrap).map(|o| o.id).ok_or_else(|| bad(cmd, "the copy has no placement"))?;
     let copy = crate::ForeignCopy::of(&src, Vec::new(), vec![vec![occurrence]])?;
     let before: BTreeSet<u64> = s.doc.components.iter().map(|c| c.id).collect();
+    let had: BTreeSet<String> = s.doc.params.iter().map(|p| p.name.clone()).collect();
     let kept = s.foreign_copy.replace(Arc::new(copy));
     let out = foreign::paste_from_design(s, &json!({ "component": 0, "component_path": [], "placement": "world" }));
     s.foreign_copy = kept;
     let out = out?;
+    let brought: Vec<String> = s.doc.params.iter().filter(|p| !had.contains(&p.name)).map(|p| p.name.clone()).collect();
     let made: Vec<u64> = s.doc.components.iter().filter(|c| !before.contains(&c.id) && c.parent == 0).map(|c| c.id).collect();
     for id in &made {
         set_timeline(s, *id, true);
         let mut source = source.clone();
         source.synced = snapshot(&s.doc, *id);
+        source.params = brought.clone();
         s.doc_mut().sources.insert(*id, source);
     }
     s.refresh();
@@ -338,22 +341,21 @@ fn clear_part(s: &mut Session, part: u64) -> usize {
     subtree.insert(part);
     let first = doc.features.iter().position(|f| subtree.contains(&f.component)).unwrap_or(doc.features.len());
     let gone: BTreeSet<u64> = doc.features.iter().filter(|f| subtree.contains(&f.component)).map(|f| f.id).collect();
-    // The parameters only the old history used go with it, so the new copy takes their names again.
-    let used = |features: &mut dyn Iterator<Item = &solidcraft_doc::Feature>| -> BTreeSet<String> {
-        let mut names = BTreeSet::new();
-        for f in features {
-            names.extend(f.kind.expressions().into_iter().flat_map(solidcraft_doc::expr::references));
-            if let FeatureKind::Sketch { sketch, .. } = &f.kind {
-                names.extend(sketch.dimension_params().into_iter().cloned());
-            }
-        }
-        names
-    };
-    let theirs = used(&mut doc.features.iter().filter(|f| gone.contains(&f.id)));
     doc.features.retain(|f| !gone.contains(&f.id));
-    let mut kept = used(&mut doc.features.iter());
-    kept.extend(doc.params.iter().filter(|p| !theirs.contains(&p.name)).flat_map(|p| solidcraft_doc::expr::references(&p.expr)));
-    doc.params.retain(|p| !theirs.contains(&p.name) || kept.contains(&p.name));
+    // The parameters the copy brought in that nothing uses now go with it (one freed may free
+    // another it used), so the new copy takes their names again.
+    let brought: Vec<String> = doc.sources.get(&part).map(|s| s.params.clone()).unwrap_or_default();
+    loop {
+        let unused: Vec<String> =
+            brought.iter().filter(|n| doc.params.iter().any(|p| &p.name == *n) && doc.param_users(n).is_empty()).cloned().collect();
+        if unused.is_empty() {
+            break;
+        }
+        doc.params.retain(|p| !unused.contains(&p.name));
+        for name in &unused {
+            doc.param_comments.remove(name);
+        }
+    }
     let placements: BTreeSet<u64> =
         doc.occurrences.iter().filter(|o| subtree.contains(&o.parent) || inside.contains(&o.component)).map(|o| o.id).collect();
     doc.occurrences.retain(|o| !placements.contains(&o.id));
@@ -448,18 +450,20 @@ fn source_update(s: &mut Session, p: &Value) -> Result<Value> {
     let active = s.active_component;
     let marker = s.doc.marker.filter(|m| *m < s.doc.features.len());
     // How many of the part's features were before the marker (active).
-    let active = marker.map_or(0, |m| s.doc.features[..m].iter().filter(|f| s.doc.component_within(f.component, part)).count());
+    let active_before = marker.map_or(0, |m| s.doc.features[..m].iter().filter(|f| s.doc.component_within(f.component, part)).count());
     // The old history goes first, so the new bodies take the names it gave them.
     let at = clear_part(s, part);
-    let marker = marker.map(|m| (m - active).min(s.doc.features.len()));
+    let marker = marker.map(|m| (m - active_before).min(s.doc.features.len()));
     s.doc_mut().marker = None;
     s.refresh();
     let before_features: BTreeSet<u64> = s.doc.features.iter().map(|f| f.id).collect();
     let before: BTreeSet<u64> = s.doc.components.iter().map(|c| c.id).collect();
+    let had: BTreeSet<String> = s.doc.params.iter().map(|p| p.name.clone()).collect();
     let kept = s.foreign_copy.replace(Arc::new(copy));
     let out = foreign::paste_from_design(s, &json!({ "component": 0, "component_path": [], "placement": "world" }));
     s.foreign_copy = kept;
     out?;
+    let brought: Vec<String> = s.doc.params.iter().filter(|p| !had.contains(&p.name)).map(|p| p.name.clone()).collect();
     let made = s
         .doc
         .components
@@ -477,10 +481,11 @@ fn source_update(s: &mut Session, p: &Value) -> Result<Value> {
     rest.splice(at..at, new);
     doc.features = rest;
     // A marker after the part, or inside it with some of it active, stays after the new history.
-    doc.marker = marker.map(|m| if m > at || (m == at && active > 0) { m + count } else { m });
+    doc.marker = marker.map(|m| if m > at || (m == at && active_before > 0) { m + count } else { m });
     let mut fresh = fresh;
     fresh.path = source.path.clone();
     fresh.synced = snapshot(&s.doc, part);
+    fresh.params = brought;
     s.doc_mut().sources.insert(part, fresh);
     if active == 0 || s.doc.components.iter().any(|c| c.id == active) {
         s.active_component = active;

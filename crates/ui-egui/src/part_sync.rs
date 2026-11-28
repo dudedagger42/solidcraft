@@ -31,10 +31,10 @@ struct Notice {
     text: String,
     undo: Option<Undo>,
     until: Instant,
-    /// The design it is about (`session.uid`), and its undo steps right after: Undo takes back
-    /// only that design's step, and only while nothing has been done since.
+    /// The design it is about (`session.uid`), and the design as the step left it: Undo takes
+    /// back only that design's step, and only while nothing has been done since.
     doc: u64,
-    undo_len: usize,
+    after: std::sync::Weak<solidcraft_engine::doc::Document>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,8 +101,8 @@ pub(crate) fn status(app: &SolveApp, part: u64) -> Option<&'static str> {
 }
 
 fn notify(app: &SolveApp, text: String, undo: Option<Undo>) {
-    let (doc, undo_len) = (app.session.uid, app.session.undo.len());
-    SYNC.with(|s| s.borrow_mut().notice = Some(Notice { text, undo, until: Instant::now() + Duration::from_secs(10), doc, undo_len }));
+    let (doc, after) = (app.session.uid, std::sync::Arc::downgrade(&app.session.doc));
+    SYNC.with(|s| s.borrow_mut().notice = Some(Notice { text, undo, until: Instant::now() + Duration::from_secs(10), doc, after }));
 }
 
 /// Takes the source's new history into `part` (in place); `why` says what the notice adds.
@@ -170,7 +170,8 @@ pub(crate) fn tick(app: &mut SolveApp, ctx: &egui::Context) {
                     continue;
                 }
                 let time = std::fs::metadata(file).and_then(|m| m.modified()).ok();
-                if s.seen.insert(file.clone(), time).is_some_and(|was| was != time) {
+                // A file not seen before (a part relinked to it) is looked at afresh too.
+                if s.seen.insert(file.clone(), time).is_none_or(|was| was != time) {
                     changed.insert(file.clone());
                 }
             }
@@ -325,14 +326,15 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
 
 fn show_notice(app: &mut SolveApp, ctx: &egui::Context) {
     let uid = app.session.uid;
-    let undo_len = app.session.undo.len();
+
     let Some((text, undo)) = SYNC.with(|s| {
         let mut s = s.borrow_mut();
         if s.notice.as_ref().is_some_and(|n| Instant::now() >= n.until) {
             s.notice = None;
         }
         // Shown only over its own design; Undo only while its step is still the last one.
-        s.notice.as_ref().filter(|n| n.doc == uid).map(|n| (n.text.clone(), n.undo.clone().filter(|_| n.undo_len == undo_len)))
+        let unchanged = |n: &Notice| n.after.upgrade().is_some_and(|d| std::sync::Arc::ptr_eq(&d, &app.session.doc));
+        s.notice.as_ref().filter(|n| n.doc == uid).map(|n| (n.text.clone(), n.undo.clone().filter(|_| unchanged(n))))
     }) else {
         return;
     };
