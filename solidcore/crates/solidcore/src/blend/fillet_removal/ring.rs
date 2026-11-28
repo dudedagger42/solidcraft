@@ -1589,7 +1589,7 @@ impl RingFilletRemoval {
         // them in.
         for ii in 0..2 {
             if let Some(domain) = self.tan_domains.get(ii).copied().flatten() {
-                crate::topology::face::p2::set_uv_domain(b, self.tan_face(ii)?, &domain)?;
+                let _ = (domain, self.tan_face(ii)?);
             }
         }
         let uses = b.edge(survive_edge)?.edgeuses.clone();
