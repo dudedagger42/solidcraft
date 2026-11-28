@@ -277,7 +277,13 @@ fn steer(app: &SolveApp, ui: &egui::Ui, area: Rect, rows: usize) {
         // From the one row with its header beside it, the panel goes straight to the height asked
         // for: its content's height does not follow the panel's until the header is on top.
         if beside {
-            s.stuck = 0;
+            s.stuck = s.stuck.saturating_add(1);
+            if s.stuck > 30 {
+                s.stuck = 0;
+                s.target = None;
+                s.rest = Some(h);
+                return None;
+            }
             return Some(goal);
         }
         // The panel did not take last frame's height (a window too short): stop asking.
@@ -306,7 +312,7 @@ fn steer(app: &SolveApp, ui: &egui::Ui, area: Rect, rows: usize) {
 
 /// A bottom panel this short puts its header beside its content (the host's inline header).
 fn header_beside(ui: &egui::Ui, area: Rect) -> bool {
-    area.left() - ui.ctx().content_rect().left() > 150.0
+    area.height() <= solidcraft_theme::PANEL_INLINE_MAX_HEIGHT && area.left() - ui.ctx().content_rect().left() > 150.0
 }
 
 /// The content height the layout follows: the one row whenever the header sits beside it (the

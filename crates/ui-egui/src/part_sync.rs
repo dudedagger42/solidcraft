@@ -31,6 +31,10 @@ struct Notice {
     text: String,
     undo: Option<Undo>,
     until: Instant,
+    /// The design it is about (`session.uid`), and its undo steps right after: Undo takes back
+    /// only that design's step, and only while nothing has been done since.
+    doc: u64,
+    undo_len: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,10 +54,12 @@ struct Sync {
     doc: usize,
     asked_at: Option<Instant>,
     doc_changed: bool,
-    /// Parts already updated or asked about for the change their badge shows.
-    handled: HashSet<u64>,
+    /// Parts (by design and part) already updated or asked about since their file last changed:
+    /// an update undone stays undone until the file changes again.
+    handled: HashSet<(u64, u64)>,
     notice: Option<Notice>,
-    dialog: Option<Dialog>,
+    /// The dialog open, and the design it is about.
+    dialog: Option<(u64, Dialog)>,
 }
 
 thread_local! {
@@ -94,8 +100,9 @@ pub(crate) fn status(app: &SolveApp, part: u64) -> Option<&'static str> {
     }
 }
 
-fn notify(text: String, undo: Option<Undo>) {
-    SYNC.with(|s| s.borrow_mut().notice = Some(Notice { text, undo, until: Instant::now() + Duration::from_secs(10) }));
+fn notify(app: &SolveApp, text: String, undo: Option<Undo>) {
+    let (doc, undo_len) = (app.session.uid, app.session.undo.len());
+    SYNC.with(|s| s.borrow_mut().notice = Some(Notice { text, undo, until: Instant::now() + Duration::from_secs(10), doc, undo_len }));
 }
 
 /// Takes the source's new history into `part` (in place); `why` says what the notice adds.
@@ -103,7 +110,7 @@ pub(crate) fn update(app: &mut SolveApp, part: u64, why: &str) {
     let name = part_name(app, part);
     let file = source_file(app, part).unwrap_or_default();
     match app.run("component.source_update", json!({ "component": part })) {
-        Ok(_) => notify(format!("{name} updated from {}{why}", file_name(&file)), Some(Undo::Step)),
+        Ok(_) => notify(app, format!("{name} updated from {}{why}", file_name(&file)), Some(Undo::Step)),
         Err(e) => app.set_status(format!("Update from Source: {e}"), true),
     }
 }
@@ -114,7 +121,7 @@ pub(crate) fn push(app: &mut SolveApp, part: u64) {
     let Some(file) = source_file(app, part) else { return };
     let bytes = std::fs::read(&file).ok();
     match app.run("component.source_push", json!({ "component": part })) {
-        Ok(_) => notify(format!("{name} pushed to {}", file_name(&file)), bytes.map(|bytes| Undo::Push { file, bytes })),
+        Ok(_) => notify(app, format!("{name} pushed to {}", file_name(&file)), bytes.map(|bytes| Undo::Push { file, bytes })),
         Err(e) => app.set_status(format!("Push to Source: {e}"), true),
     }
 }
@@ -126,8 +133,9 @@ pub(crate) fn keep_local(app: &mut SolveApp, part: u64, keep: bool) {
     match app.run("component.source_keep_local", json!({ "component": part, "keep": keep })) {
         Ok(_) => {
             let text = if keep { format!("{name} kept local: it no longer follows {file}") } else { format!("{name} follows {file} again") };
-            notify(text, Some(Undo::Step));
-            SYNC.with(|s| s.borrow_mut().handled.remove(&part));
+            notify(app, text, Some(Undo::Step));
+            let key = (app.session.uid, part);
+            SYNC.with(|s| s.borrow_mut().handled.remove(&key));
             app.tree.links.recheck();
         }
         Err(e) => app.set_status(format!("Keep Local: {e}"), true),
@@ -135,8 +143,9 @@ pub(crate) fn keep_local(app: &mut SolveApp, part: u64, keep: bool) {
 }
 
 /// Opens Push to Source's confirm for `part`.
-pub(crate) fn ask_push(part: u64) {
-    SYNC.with(|s| s.borrow_mut().dialog = Some(Dialog::Push(part)));
+pub(crate) fn ask_push(app: &SolveApp, part: u64) {
+    let doc = app.session.uid;
+    SYNC.with(|s| s.borrow_mut().dialog = Some((doc, Dialog::Push(part))));
 }
 
 /// Once a frame, after the link badges: watch the source files, and act on what the badges say.
@@ -148,20 +157,27 @@ pub(crate) fn tick(app: &mut SolveApp, ctx: &egui::Context) {
     let files: Vec<(u64, String)> =
         app.session.doc.sources.iter().map(|(part, s)| (*part, resolved(app, &s.path).to_string_lossy().into_owned())).collect();
     let doc = std::sync::Arc::as_ptr(&app.session.doc) as usize;
+    let uid = app.session.uid;
     let recheck = SYNC.with(|s| {
         let mut s = s.borrow_mut();
         let mut recheck = false;
-        // The source files, once a second.
+        // The source files, once a second. Every part of a file that changed is looked at again.
         if s.next_look.is_none_or(|t| now >= t) {
             s.next_look = Some(now + Duration::from_secs(1));
-            for (part, file) in &files {
+            let mut changed = HashSet::new();
+            for (_, file) in &files {
+                if changed.contains(file) {
+                    continue;
+                }
                 let time = std::fs::metadata(file).and_then(|m| m.modified()).ok();
-                match s.seen.insert(file.clone(), time) {
-                    Some(was) if was != time => {
-                        recheck = true;
-                        s.handled.remove(part);
-                    }
-                    _ => {}
+                if s.seen.insert(file.clone(), time).is_some_and(|was| was != time) {
+                    changed.insert(file.clone());
+                }
+            }
+            for (part, file) in &files {
+                if changed.contains(file) {
+                    recheck = true;
+                    s.handled.remove(&(uid, *part));
                 }
             }
         }
@@ -182,33 +198,32 @@ pub(crate) fn tick(app: &mut SolveApp, ctx: &egui::Context) {
         app.tree.links.recheck();
     }
     ctx.request_repaint_after(Duration::from_millis(500));
-    // What the badges say: a changed source updates a part not edited here, or asks.
+    // Nothing changes under an open sketch or feature dialog: it waits until they close.
+    if app.dialog.is_some() || app.session.active_sketch.is_some() {
+        return;
+    }
+    // What the badges say: a changed source updates a part not edited here, or asks (one dialog
+    // at a time; the next asks once it closes).
     let mut updates = Vec::new();
-    let mut conflicts = Vec::new();
     SYNC.with(|s| {
         let mut s = s.borrow_mut();
-        for (part, badge) in app.tree.links.all() {
+        let mut parts: Vec<(&u64, &crate::browser_links::LinkBadge)> = app.tree.links.all().collect();
+        parts.sort_by_key(|(part, _)| **part);
+        for (part, badge) in parts {
             let Some(sync) = &badge.sync else { continue };
-            if !app.session.doc.sources.contains_key(part) {
+            if !app.session.doc.sources.contains_key(part) || badge.state != LinkState::Changed || sync.keep_local {
                 continue;
             }
-            if badge.state != LinkState::Changed || sync.keep_local {
-                s.handled.remove(part);
+            if s.handled.contains(&(uid, *part)) {
                 continue;
             }
-            if !s.handled.insert(*part) {
-                continue;
-            }
-            if sync.edited {
-                conflicts.push(*part);
-            } else {
+            if !sync.edited {
+                s.handled.insert((uid, *part));
                 updates.push(*part);
+            } else if s.dialog.is_none() {
+                s.handled.insert((uid, *part));
+                s.dialog = Some((uid, Dialog::Conflict(*part)));
             }
-        }
-        if s.dialog.is_none()
-            && let Some(part) = conflicts.first()
-        {
-            s.dialog = Some(Dialog::Conflict(*part));
         }
     });
     for part in updates {
@@ -219,7 +234,8 @@ pub(crate) fn tick(app: &mut SolveApp, ctx: &egui::Context) {
 /// Draws the notice and the dialogs.
 pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
     show_notice(app, ctx);
-    let Some(dialog) = SYNC.with(|s| s.borrow().dialog) else { return };
+    // A dialog about another design waits until that design is shown again.
+    let Some(dialog) = SYNC.with(|s| s.borrow().dialog.filter(|(doc, _)| *doc == app.session.uid).map(|(_, d)| d)) else { return };
     let part = match dialog {
         Dialog::Push(part) | Dialog::Conflict(part) => part,
     };
@@ -308,12 +324,15 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
 }
 
 fn show_notice(app: &mut SolveApp, ctx: &egui::Context) {
+    let uid = app.session.uid;
+    let undo_len = app.session.undo.len();
     let Some((text, undo)) = SYNC.with(|s| {
         let mut s = s.borrow_mut();
         if s.notice.as_ref().is_some_and(|n| Instant::now() >= n.until) {
             s.notice = None;
         }
-        s.notice.as_ref().map(|n| (n.text.clone(), n.undo.clone()))
+        // Shown only over its own design; Undo only while its step is still the last one.
+        s.notice.as_ref().filter(|n| n.doc == uid).map(|n| (n.text.clone(), n.undo.clone().filter(|_| n.undo_len == undo_len)))
     }) else {
         return;
     };
@@ -363,7 +382,7 @@ pub(crate) fn state() -> serde_json::Value {
         let s = s.borrow();
         json!({
             "notice": s.notice.as_ref().map(|n| n.text.clone()),
-            "dialog": s.dialog.map(|d| match d {
+            "dialog": s.dialog.map(|(_, d)| match d {
                 Dialog::Push(p) => json!({ "push": p }),
                 Dialog::Conflict(p) => json!({ "conflict": p }),
             }),

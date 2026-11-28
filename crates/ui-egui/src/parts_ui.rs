@@ -316,7 +316,7 @@ pub(crate) fn control(app: &mut SolveApp, p: &serde_json::Value) -> serde_json::
         }
     }
     if let Some(part) = p["push"].as_u64() {
-        crate::part_sync::ask_push(part);
+        crate::part_sync::ask_push(app, part);
     }
     let rows = crate::timeline::parts_rows::rows(app);
     let tags: Vec<serde_json::Value> = rows.iter().map(|(part, name, _)| json!({ "part": part, "name": name, "tag": tag(app, *part) })).collect();

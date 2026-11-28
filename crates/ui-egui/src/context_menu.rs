@@ -2776,7 +2776,7 @@ pub fn run_item(app: &mut SolveApp, item: &Item, at: Pos2) {
         }
         "ui.dm44SourcePush" => {
             if let Some(component) = id_of(&p, "component") {
-                crate::part_sync::ask_push(component);
+                crate::part_sync::ask_push(app, component);
             }
         }
         "ui.dm44KeepLocal" => {

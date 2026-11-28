@@ -295,6 +295,8 @@ fn until(h: &mut Harness, done: impl Fn(&Harness) -> bool) -> bool {
         if done(h) {
             return true;
         }
+        // The source files are looked at once a second.
+        std::thread::sleep(std::time::Duration::from_millis(60));
         h.frame_with(vec![egui::Event::WindowFocused(true)]);
         link_answer(h);
     }
