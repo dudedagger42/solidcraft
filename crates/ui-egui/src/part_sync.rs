@@ -35,6 +35,10 @@ struct Notice {
     /// back only that design's step, and only while nothing has been done since.
     doc: u64,
     after: std::sync::Weak<solidcraft_engine::doc::Document>,
+    /// The undo steps then, and the last one's design: a step that leaves the design as it was
+    /// (a visibility or section change) still counts as something done since.
+    steps: usize,
+    last: std::sync::Weak<solidcraft_engine::doc::Document>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,8 +51,8 @@ enum Dialog {
 
 #[derive(Default)]
 struct Sync {
-    /// Each source file's modified time as last seen.
-    seen: BTreeMap<String, Option<SystemTime>>,
+    /// Each source file's modified time as last seen, by design.
+    seen: BTreeMap<(u64, String), Option<SystemTime>>,
     next_look: Option<Instant>,
     /// The design as last seen, and when it was last asked about.
     doc: usize,
@@ -102,7 +106,9 @@ pub(crate) fn status(app: &SolveApp, part: u64) -> Option<&'static str> {
 
 fn notify(app: &SolveApp, text: String, undo: Option<Undo>) {
     let (doc, after) = (app.session.uid, std::sync::Arc::downgrade(&app.session.doc));
-    SYNC.with(|s| s.borrow_mut().notice = Some(Notice { text, undo, until: Instant::now() + Duration::from_secs(10), doc, after }));
+    let steps = app.session.undo.len();
+    let last = app.session.undo.last().map_or_else(std::sync::Weak::new, |step| std::sync::Arc::downgrade(&step.doc));
+    SYNC.with(|s| s.borrow_mut().notice = Some(Notice { text, undo, until: Instant::now() + Duration::from_secs(10), doc, after, steps, last }));
 }
 
 /// Takes the source's new history into `part` (in place); `why` says what the notice adds.
@@ -171,7 +177,7 @@ pub(crate) fn tick(app: &mut SolveApp, ctx: &egui::Context) {
                 }
                 let time = std::fs::metadata(file).and_then(|m| m.modified()).ok();
                 // A file not seen before (a part relinked to it) is looked at afresh too.
-                if s.seen.insert(file.clone(), time).is_none_or(|was| was != time) {
+                if s.seen.insert((uid, file.clone()), time).is_none_or(|was| was != time) {
                     changed.insert(file.clone());
                 }
             }
@@ -333,7 +339,11 @@ fn show_notice(app: &mut SolveApp, ctx: &egui::Context) {
             s.notice = None;
         }
         // Shown only over its own design; Undo only while its step is still the last one.
-        let unchanged = |n: &Notice| n.after.upgrade().is_some_and(|d| std::sync::Arc::ptr_eq(&d, &app.session.doc));
+        let unchanged = |n: &Notice| {
+            n.after.upgrade().is_some_and(|d| std::sync::Arc::ptr_eq(&d, &app.session.doc))
+                && app.session.undo.len() == n.steps
+                && app.session.undo.last().is_some_and(|step| n.last.upgrade().is_some_and(|d| std::sync::Arc::ptr_eq(&d, &step.doc)))
+        };
         s.notice.as_ref().filter(|n| n.doc == uid).map(|n| (n.text.clone(), n.undo.clone().filter(|_| unchanged(n))))
     }) else {
         return;
