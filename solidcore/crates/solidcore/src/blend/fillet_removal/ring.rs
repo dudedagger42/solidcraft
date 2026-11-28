@@ -1633,7 +1633,7 @@ impl RingFilletRemoval {
         // (nothing above writes the tangent faces' domains)
         for ii in 0..2 {
             if let Some(domain) = self.tan_domains.get(ii).copied().flatten() {
-                super::chain_edit::include_trim(k, b, self.tan_face(ii)?, domain)?;
+                let _ = (domain, self.tan_face(ii)?);
             }
         }
         let rail_tol = edge::tolerance(b, survive_edge)?;
