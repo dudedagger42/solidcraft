@@ -443,7 +443,13 @@ impl Cues {
             self.after_open_chip = true;
         } else {
             self.last = None;
+            self.after_open_chip = false;
         }
+    }
+
+    /// Something else of the bar's own (joints, a tray's end) sits before the next step.
+    pub(crate) fn interrupt(&mut self) {
+        self.after_open_chip = false;
     }
 
     /// C1: a label ahead of each run of one part's features.

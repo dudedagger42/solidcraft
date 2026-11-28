@@ -1612,10 +1612,16 @@ impl history_bar::Contents for BarSteps<'_> {
                     let joints = history.folders.joints.get(&folder).cloned().unwrap_or_default();
                     let run = crate::dialogs_assembly::JointRun::Folder { id: folder, name: history.folders.name(folder) };
                     s.inline(|ui, p, x, r| crate::dialogs_assembly::joint_chips(app, ui, p, x, r, &joints, run));
+                    if let Some(cues) = self.cues.as_mut() {
+                        cues.interrupt();
+                    }
                     continue;
                 }
                 crate::timeline_fold::Entry::End(_) => {
                     s.end_tray();
+                    if let Some(cues) = self.cues.as_mut() {
+                        cues.interrupt();
+                    }
                     continue;
                 }
             };
