@@ -236,7 +236,7 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
         Dialog::Conflict(_) => format!("{name} changed in both places"),
     };
     let response = egui::Window::new(title)
-        .id(egui::Id::new("dm44_sync_dialog"))
+        .id(egui::Id::unique("dm44_sync_dialog"))
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
@@ -319,7 +319,7 @@ fn show_notice(app: &mut SolveApp, ctx: &egui::Context) {
     };
     let mut undone = false;
     let mut closed = false;
-    egui::Area::new(egui::Id::new("dm44_sync_notice"))
+    egui::Area::new(egui::Id::unique("dm44_sync_notice"))
         .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -150.0))
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
