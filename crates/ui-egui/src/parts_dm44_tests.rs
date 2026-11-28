@@ -128,6 +128,9 @@ fn a_copied_part_shows_the_changed_badge_when_its_source_changes() {
     let part = h.app.run("component.insert_copy", json!({"path": file})).unwrap()["parts"][0].as_u64().unwrap();
     link_answer(&mut h);
     assert_eq!(h.app.tree.links.get(part).map(|b| b.state), Some(crate::browser_links::LinkState::Linked));
+    // Kept local, so the change shows rather than being taken in (build 8 sync).
+    h.app.run("component.source_keep_local", json!({"component": part})).unwrap();
+    link_answer(&mut h);
     src.execute("solid.box", &json!({"length": 1, "width": 1, "height": 1, "body_name": "More"})).unwrap();
     src.execute("file.save", &json!({"path": file})).unwrap();
     h.frame_with(vec![egui::Event::WindowFocused(true)]);
