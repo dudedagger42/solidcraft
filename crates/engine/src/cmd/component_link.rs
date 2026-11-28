@@ -35,7 +35,7 @@ mod extract;
 
 /// The design part `comp` makes on its own, called `stem` (DM-4.4 Push to Source): its history,
 /// subcomponents and their joints, as Extract to File writes it.
-pub(super) fn part_design_of(s: &Session, comp: u64, stem: &str, cmd: &str) -> Result<Session> {
+pub(crate) fn part_design_of(s: &Session, comp: u64, stem: &str, cmd: &str) -> Result<Session> {
     let scope = extract::scope(s, comp, cmd)?;
     extract::part_design(s, &scope, stem, cmd).map(|(design, _)| design)
 }

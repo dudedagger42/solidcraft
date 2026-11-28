@@ -148,6 +148,7 @@ fn wrapped_source(path: &std::path::Path, name: &str, cmd: &str) -> Result<(Sess
         path: path.to_string_lossy().into_owned(),
         file_sha256: solidcraft_doc::DesignLink::file_digest(&bytes),
         base: doc.to_json(),
+        ..Default::default()
     };
     let old_roots: Vec<u64> = doc.occurrences.iter().filter(|o| o.parent == 0).map(|o| o.id).collect();
     let top: Vec<u64> = doc.components.iter().filter(|c| c.parent == 0).map(|c| c.id).collect();
@@ -472,7 +473,7 @@ fn source_push(s: &mut Session, p: &Value) -> Result<Value> {
     let source = s.doc.sources.get(&part).cloned().ok_or_else(|| bad(cmd, "that part was not copied from another design"))?;
     let path = resolved(s, &source.path);
     let stem = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Part".into());
-    let mut design = super::component_link::part_design_of(s, part, &stem, cmd)?;
+    let mut design = crate::cmd::component_link::part_design_of(s, part, &stem, cmd)?;
     let previous = std::fs::read(&path).ok();
     design.execute("file.save", &json!({ "path": path }))?;
     let bytes = std::fs::read(&path).map_err(|e| bad(cmd, format!("{}: {e}", path.display())))?;
