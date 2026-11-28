@@ -322,7 +322,9 @@ pub(crate) fn part_rows(app: &mut SolveApp, ui: &mut egui::Ui) {
     let rows = rows(app);
     let area = ui.max_rect();
     steer(app, ui, area, rows.len());
-    let h = (area.height() - crate::timeline_2d::canvas::SCROLLBAR_RESERVE_HEIGHT).max(ROW_HEIGHT);
+    // Held at a height (control port), the layout is that height's even before the panel takes it.
+    let pinned = HEIGHT.with(|s| s.borrow().pinned);
+    let h = pinned.unwrap_or(area.height() - crate::timeline_2d::canvas::SCROLLBAR_RESERVE_HEIGHT).max(ROW_HEIGHT);
     let m = morph(h, rows.len());
     HEIGHT.with(|s| s.borrow_mut().morph = Some(m));
     let n = app.session.doc.features.len();
