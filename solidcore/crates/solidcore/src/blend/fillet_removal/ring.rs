@@ -2177,8 +2177,28 @@ mod tests {
 
         assert!(widest_edge_tolerance(&b) <= tol);
         let mut removal = RingFilletRemoval::new(bevel, tol).for_rails(RingRails::Chamfer);
+        let old = [0, 1].map(|ii| {
+            crate::topology::face::p2::uv_domain(&b, removal.tan_face(ii).unwrap()).unwrap()
+        });
         removal.remove_face(&mut k, &mut b).unwrap();
         b.refresh_cached_topology();
+        for (ii, old) in old.iter().enumerate() {
+            let face = removal.tan_face(ii).unwrap();
+            let eu = edge::edgeuse_of_face(&b, removal.sharp_edge().unwrap(), Some(face))
+                .unwrap()
+                .unwrap();
+            let uv = eu1::uv_trim_curve(&b, eu).unwrap().0.unwrap();
+            let trim = uv
+                .certified_bounding_box(&k, &uv.natural_interval())
+                .unwrap()
+                .unwrap();
+            let want = old.union(&Extent2d::from_extent3d(&trim));
+            let got = crate::topology::face::p2::uv_domain(&b, face).unwrap();
+            assert!(
+                got.is_contained_by(&want, 0.0) && want.is_contained_by(&got, 0.0),
+                "{ii}: {got:?} {want:?}"
+            );
+        }
         let [r, z] = removal.apex.unwrap();
         assert!((r - 6.0).abs() < 1e-9 && (z - 4.0).abs() < 1e-9, "{r} {z}");
         assert_eq!(b.face_list().len(), faces - 1);
