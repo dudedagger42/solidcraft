@@ -291,6 +291,7 @@ pub(crate) fn request_rows_height(width: f32, height: f32) {
 /// Applies a height the rows panel asked for (outside the panels' own drawing).
 pub(crate) fn apply_rows_height(app: &mut SolveApp) {
     apply_pending_dock(app);
+    expire_chip_hover(app);
     let Some((width, height)) = ROWS_HEIGHT.with(std::cell::Cell::take) else { return };
     let params = json!({
         "target": {"type": "instance", "id": "timeline-2d"},
@@ -510,6 +511,17 @@ thread_local! {
     /// The part of the one bar's chip under the pointer, and the bodies this lit for it in the view.
     static CHIP_PART: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
     static CHIP_BODIES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The History bar reported its hovered chip since the last frame began.
+    static CHIP_SEEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// At each frame's start: a chip hover the History bar did not report last frame (it is hidden,
+/// docked elsewhere or narrowed) is taken back.
+fn expire_chip_hover(app: &mut SolveApp) {
+    if !CHIP_SEEN.with(|c| c.replace(false)) && chip_hover_part().is_some() {
+        chip_hover(app, None);
+        CHIP_SEEN.with(|c| c.set(false));
+    }
 }
 
 /// The part whose chip is under the pointer in the one bar (its Browser row is lit).
@@ -520,7 +532,9 @@ pub(crate) fn chip_hover_part() -> Option<u64> {
 /// A chip of `part` is under the pointer in the one bar (or none is): its part's row is lit in the
 /// Browser and its bodies in the view. Only the bodies this lit are taken back.
 pub(crate) fn chip_hover(app: &mut SolveApp, part: Option<u64>) {
-    if part == chip_hover_part() && part.is_none() {
+    CHIP_SEEN.with(|c| c.set(true));
+    // The same part still hovered keeps what it lit; nothing hovered and nothing lit is done.
+    if part == chip_hover_part() {
         return;
     }
     let old = CHIP_BODIES.with(|b| std::mem::take(&mut *b.borrow_mut()));
