@@ -250,7 +250,7 @@ pub(super) fn rename_joint_faces(s: &mut Session, old: &ModelState, import: u64,
 }
 
 /// A component that can leave the design, and what goes with it.
-struct Scope {
+pub(super) struct Scope {
     comp: u64,
     name: String,
     /// The component and its subcomponents.
@@ -345,7 +345,7 @@ fn mover(s: &Session, body: &str) -> Option<String> {
 }
 
 /// What goes with component `comp`, or why it can't go on its own.
-fn scope(s: &Session, comp: u64, cmd: &str) -> Result<Scope> {
+pub(super) fn scope(s: &Session, comp: u64, cmd: &str) -> Result<Scope> {
     let source = &s.doc;
     let name = source.components.iter().find(|c| c.id == comp).map(|c| c.name.clone()).ok_or_else(|| bad(cmd, "pick a component, not the design"))?;
     if source.links.contains_key(&comp) {
@@ -436,7 +436,7 @@ fn scope(s: &Session, comp: u64, cmd: &str) -> Result<Scope> {
 
 /// The design `sc` makes on its own, called `stem`, evaluated and checked to build the bodies it
 /// has here; with notes on what stays behind.
-fn part_design(s: &Session, sc: &Scope, stem: &str, cmd: &str) -> Result<(Session, Vec<String>)> {
+pub(super) fn part_design(s: &Session, sc: &Scope, stem: &str, cmd: &str) -> Result<(Session, Vec<String>)> {
     let source = &s.doc;
     let (comp, name, bodies) = (sc.comp, &sc.name, &sc.bodies);
     // Features from outside that built its bodies come along at the new design's root

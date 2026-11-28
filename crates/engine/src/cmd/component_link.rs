@@ -33,6 +33,13 @@ use crate::{EngineError, Result, Session};
 #[path = "component_extract.rs"]
 mod extract;
 
+/// The design part `comp` makes on its own, called `stem` (DM-4.4 Push to Source): its history,
+/// subcomponents and their joints, as Extract to File writes it.
+pub(super) fn part_design_of(s: &Session, comp: u64, stem: &str, cmd: &str) -> Result<Session> {
+    let scope = extract::scope(s, comp, cmd)?;
+    extract::part_design(s, &scope, stem, cmd).map(|(design, _)| design)
+}
+
 #[cfg(test)]
 #[path = "component_relink_tests.rs"]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]

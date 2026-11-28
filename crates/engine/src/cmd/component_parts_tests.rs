@@ -118,3 +118,79 @@ fn a_copy_remembers_its_source_and_sees_it_change() {
     assert!(!s.doc.sources.is_empty(), "Forget Source undoes");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A source file `bracket.sc` with a 10 x 20 x 3 Plate, and a design that inserted a copy of it
+/// after a Block of its own, with a cut of the design's through the Plate after that.
+fn synced_copy(dir: &std::path::Path) -> (Session, Session, std::path::PathBuf, u64) {
+    std::fs::create_dir_all(dir).unwrap();
+    let file = dir.join("bracket.sc");
+    let mut src = Session::default();
+    src.execute("solid.box", &json!({"length": 10, "width": 20, "height": 3, "body_name": "Plate", "name": "PlateBox"})).unwrap();
+    src.execute("file.save", &json!({"path": file})).unwrap();
+    let mut s = Session::default();
+    s.execute("solid.box", &json!({"length": 1, "width": 1, "height": 1, "corner": [50, 0, 0], "body_name": "Block"})).unwrap();
+    let part = s.execute("component.insert_copy", &json!({"path": file})).unwrap()["parts"][0].as_u64().unwrap();
+    s.execute("component.activate", &json!({"component": "root"})).unwrap();
+    s.execute("solid.box", &json!({"length": 2, "width": 2, "height": 10, "corner": [4, 4, -2], "operation": "cut", "targets": ["Plate"], "name": "Notch"}))
+        .unwrap();
+    (src, s, file, part)
+}
+
+fn volume(s: &Session, body: &str) -> f64 {
+    s.model.state().body(body).map(|b| solidcraft_kernel::measure(&b.body).unwrap().volume).unwrap_or(0.0)
+}
+
+#[test]
+fn a_copy_follows_its_source_in_place() {
+    let dir = std::env::temp_dir().join(format!("solidcraft-dm44-update-{}", std::process::id()));
+    let (mut src, mut s, file, part) = synced_copy(&dir);
+    let cut = volume(&s, "Plate");
+    assert!((cut - (600.0 - 12.0)).abs() < 1e-6, "the design's notch cuts the copied Plate: {cut}");
+    let placed = s.doc.occurrence_of(part).unwrap().id;
+    let links = s.execute("component.copy_sources", &json!({})).unwrap();
+    assert_eq!(links["links"][0]["edited"], json!(false), "{links}");
+    // The source gets taller and gains a feature.
+    src.execute("timeline.edit", &json!({"feature": "PlateBox", "set": {"height": "5"}})).unwrap();
+    src.execute("solid.box", &json!({"length": 2, "width": 2, "height": 2, "corner": [0, 0, 5], "body_name": "Tab", "name": "TabBox"})).unwrap();
+    src.execute("file.save", &json!({"path": file})).unwrap();
+    let links = s.execute("component.copy_sources", &json!({})).unwrap();
+    assert_eq!(links["links"][0]["changed"], json!(true), "{links}");
+    let names: Vec<&str> = links["links"][0]["source_changes"].as_array().unwrap().iter().filter_map(|c| c["name"].as_str()).collect();
+    assert!(names.contains(&"PlateBox") && names.contains(&"TabBox"), "{links}");
+    s.execute("component.source_update", &json!({"component": part})).unwrap();
+    assert_eq!(s.doc.occurrence_of(part).map(|o| o.id), Some(placed), "the same part, in the same placement");
+    let cut = volume(&s, "Plate");
+    assert!((cut - (1000.0 - 20.0)).abs() < 1e-6, "the taller Plate keeps its name, and the design's notch still cuts it: {cut}");
+    assert!(volume(&s, "Tab") > 0.0, "the new feature came along");
+    let order: Vec<&str> = s.doc.features.iter().map(|f| f.name.as_str()).collect();
+    let notch = order.iter().position(|n| *n == "Notch").unwrap();
+    assert!(s.doc.features[..notch].iter().filter(|f| s.doc.component_within(f.component, part)).count() == 2, "in its old place: {order:?}");
+    let links = s.execute("component.copy_sources", &json!({})).unwrap();
+    assert_eq!(links["links"][0]["changed"], json!(false), "{links}");
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert!((volume(&s, "Plate") - 588.0).abs() < 1e-6, "one undo step back");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_edited_copy_pushes_to_its_source_or_keeps_local() {
+    let dir = std::env::temp_dir().join(format!("solidcraft-dm44-push-{}", std::process::id()));
+    let (_src, mut s, file, part) = synced_copy(&dir);
+    let plate = s.doc.features.iter().find(|f| s.doc.component_within(f.component, part)).unwrap().id;
+    s.execute("timeline.edit", &json!({"feature": plate, "set": {"length": "12"}})).unwrap();
+    let links = s.execute("component.copy_sources", &json!({})).unwrap();
+    assert_eq!(links["links"][0]["edited"], json!(true), "{links}");
+    assert_eq!(links["links"][0]["local_changes"][0]["change"], json!("changed"), "{links}");
+    s.execute("component.source_keep_local", &json!({"component": part})).unwrap();
+    assert!(s.doc.sources[&part].keep_local);
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert!(!s.doc.sources[&part].keep_local, "Keep Local undoes");
+    s.execute("component.source_push", &json!({"component": part})).unwrap();
+    let pushed = Session::opened(super::read_design_bytes(&std::fs::read(&file).unwrap()).unwrap(), None);
+    let size = volume(&pushed, "Plate");
+    assert!((size - 720.0).abs() < 1e-6, "the source has the edit (and not the design's notch): {size}");
+    let links = s.execute("component.copy_sources", &json!({})).unwrap();
+    assert_eq!(links["links"][0]["changed"], json!(false), "{links}");
+    assert_eq!(links["links"][0]["edited"], json!(false), "{links}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

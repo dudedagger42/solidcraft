@@ -4969,6 +4969,21 @@ pub struct CopySource {
     /// The source design's JSON as it was copied.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub base: String,
+    /// The part's features as the last sync left them (DM-4.4 build 8): a feature edited, added
+    /// or removed here since makes the part "Edited here".
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub synced: Vec<SyncedFeature>,
+    /// Keep Local: the part stops following its source until it is set to follow it again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_local: bool,
+}
+
+/// One of a copied part's features as a sync left it: its id, its name and a hash of the feature.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncedFeature {
+    pub id: u64,
+    pub name: String,
+    pub hash: u64,
 }
 
 /// The document.
