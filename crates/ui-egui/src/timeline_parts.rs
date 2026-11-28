@@ -525,7 +525,7 @@ fn run_label(ui: &mut egui::Ui, rect: Rect, run: &Run, part: u64, m: Morph, cues
     if fade < 0.5 {
         return false;
     }
-    let response = ui.interact(rect, ui.id().with(("dm44_run", run.first)), Sense::hover());
+    let response = ui.interact(rect, ui.scope_id().with(("dm44_run", run.first)), Sense::hover());
     let hovered = response.hovered();
     response.on_hover_text(format!("Part: {}", run.text));
     hovered

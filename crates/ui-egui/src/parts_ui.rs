@@ -245,8 +245,8 @@ fn part_size(app: &SolveApp, part: u64) -> Option<char> {
     if bounds.is_empty() {
         return None;
     }
-    let extent = |lo: f64, hi: f64| hi - lo;
-    let size = extent(bounds.min.x.into(), bounds.max.x.into()).max(extent(bounds.min.y.into(), bounds.max.y.into())).max(extent(bounds.min.z.into(), bounds.max.z.into()));
+    let (lo, hi) = (bounds.min, bounds.max);
+    let size = (hi.x - lo.x).max(hi.y - lo.y).max(hi.z - lo.z);
     let c = size_char(size);
     SIZE_CLASS.with(|m| m.borrow_mut().insert(key, c));
     Some(c)
