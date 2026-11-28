@@ -1888,7 +1888,15 @@ mod tests {
         let post = boolean(&stock, &lid, BoolOp::Cut).unwrap().unwrap();
         let line = |a: (f64, f64), b: (f64, f64)| Seg2::Line { a: Vec2::new(a.0, a.1), b: Vec2::new(b.0, b.1) };
         let arc = Seg2::Arc { center: Vec2::new(4.0, 9.0), radius: 1.0, start: std::f64::consts::FRAC_PI_2, sweep: -std::f64::consts::FRAC_PI_2 };
-        let outline = Loop2 { segs: vec![line((5.0, 9.0), (6.0, 9.0)), line((6.0, 9.0), (6.0, 11.0)), line((6.0, 11.0), (4.0, 11.0)), line((4.0, 11.0), (4.0, 10.0)), arc] };
+        let outline = Loop2 {
+            segs: vec![
+                line((5.0, 9.0), (6.0, 9.0)),
+                line((6.0, 9.0), (6.0, 11.0)),
+                line((6.0, 11.0), (4.0, 11.0)),
+                line((4.0, 11.0), (4.0, 10.0)),
+                arc,
+            ],
+        };
         let plane = solidcore_record::Plane::new(Vec3::ZERO, Vec3::X, Vec3::Z).unwrap();
         let cutter =
             crate::revolve(&plane, &[Region2 { outer: outline, holes: vec![] }], Vec2::ZERO, Vec2::Y, std::f64::consts::TAU).unwrap().pop().unwrap();
