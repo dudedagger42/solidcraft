@@ -1807,6 +1807,16 @@ mod tests {
         let bevel = cylinder_faces(&dovetail);
         assert_eq!(bevel.len(), 1, "{bevel:?}");
         let back = delete_faces(&dovetail, &bevel).unwrap();
+        let show = |b: &crate::Body| {
+            let rec = crate::brep_record(b).unwrap();
+            rec.edges.iter().map(|e| format!("tol={} iv={:?} v={:?}/{:?} curve={:?}", e.tolerance, e.interval, rec.vertices[e.vertices[0] as usize].point, rec.vertices[e.vertices[1] as usize].point, e.curve)).collect::<Vec<_>>().join("
+  ")
+        };
+        panic!("PROBE-DOVE before:
+  {}
+after:
+  {}", show(&dovetail), show(&back));
+        #[allow(unreachable_code)]
         let sharp = 304.0 * std::f64::consts::PI / 3.0;
         let v = back.volume_at(1e-3).unwrap();
         assert!((v - sharp).abs() < 1e-6 * sharp, "{v} vs {sharp}");
