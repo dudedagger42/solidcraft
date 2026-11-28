@@ -407,8 +407,7 @@ pub(crate) fn part_rows(app: &mut SolveApp, ui: &mut egui::Ui) {
                 for (k, (part, _, mine)) in rows.iter().enumerate() {
                     let row = Rect::from_min_size(pos2(left, content.top() + m.row_top(k)), vec2(width, ROW_HEIGHT));
                     if k > 0 && m.spread > 0.01 {
-                        ui.painter()
-                            .line_segment([row.left_top(), row.right_top()], Stroke::new(1.0, t.border.gamma_multiply(0.25 * m.spread)));
+                        ui.painter().line_segment([row.left_top(), row.right_top()], Stroke::new(1.0, t.border.gamma_multiply(0.25 * m.spread)));
                     }
                     let mut steps = PartSteps {
                         app: &*app,

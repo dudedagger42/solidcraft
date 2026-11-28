@@ -236,9 +236,9 @@ pub(crate) mod frame_watch;
 #[cfg(test)]
 mod history_off_thread_tests;
 mod move_preview;
+mod part_sync;
 #[cfg(test)]
 mod parts_dm44_tests;
-mod part_sync;
 mod parts_ui;
 pub use file_picker::FilePickerFuture;
 #[cfg(test)]

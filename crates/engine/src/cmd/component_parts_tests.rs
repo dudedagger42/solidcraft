@@ -131,8 +131,11 @@ fn synced_copy(dir: &std::path::Path) -> (Session, Session, std::path::PathBuf, 
     s.execute("solid.box", &json!({"length": 1, "width": 1, "height": 1, "corner": [50, 0, 0], "body_name": "Block"})).unwrap();
     let part = s.execute("component.insert_copy", &json!({"path": file})).unwrap()["parts"][0].as_u64().unwrap();
     s.execute("component.activate", &json!({"component": "root"})).unwrap();
-    s.execute("solid.box", &json!({"length": 2, "width": 2, "height": 10, "corner": [4, 4, -2], "operation": "cut", "targets": ["Plate"], "name": "Notch"}))
-        .unwrap();
+    s.execute(
+        "solid.box",
+        &json!({"length": 2, "width": 2, "height": 10, "corner": [4, 4, -2], "operation": "cut", "targets": ["Plate"], "name": "Notch"}),
+    )
+    .unwrap();
     (src, s, file, part)
 }
 

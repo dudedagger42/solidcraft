@@ -104,7 +104,6 @@ fn apply_pending_dock(app: &mut SolveApp) {
     }
 }
 
-
 thread_local! {
     static JOINTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }

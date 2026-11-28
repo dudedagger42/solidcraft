@@ -145,7 +145,8 @@ pub(crate) fn tick(app: &mut SolveApp, ctx: &egui::Context) {
         return;
     }
     let now = Instant::now();
-    let files: Vec<(u64, String)> = app.session.doc.sources.iter().map(|(part, s)| (*part, resolved(app, &s.path).to_string_lossy().into_owned())).collect();
+    let files: Vec<(u64, String)> =
+        app.session.doc.sources.iter().map(|(part, s)| (*part, resolved(app, &s.path).to_string_lossy().into_owned())).collect();
     let doc = std::sync::Arc::as_ptr(&app.session.doc) as usize;
     let recheck = SYNC.with(|s| {
         let mut s = s.borrow_mut();

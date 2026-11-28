@@ -334,7 +334,8 @@ fn clear_part(s: &mut Session, part: u64) -> usize {
     let first = doc.features.iter().position(|f| subtree.contains(&f.component)).unwrap_or(doc.features.len());
     let gone: BTreeSet<u64> = doc.features.iter().filter(|f| subtree.contains(&f.component)).map(|f| f.id).collect();
     doc.features.retain(|f| !gone.contains(&f.id));
-    let placements: BTreeSet<u64> = doc.occurrences.iter().filter(|o| subtree.contains(&o.parent) || inside.contains(&o.component)).map(|o| o.id).collect();
+    let placements: BTreeSet<u64> =
+        doc.occurrences.iter().filter(|o| subtree.contains(&o.parent) || inside.contains(&o.component)).map(|o| o.id).collect();
     doc.occurrences.retain(|o| !placements.contains(&o.id));
     doc.components.retain(|c| !inside.contains(&c.id));
     doc.assembly.joints.retain(|j| !j.a.occurrences().chain(j.b.occurrences()).any(|o| placements.contains(&o)));
