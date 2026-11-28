@@ -1,8 +1,15 @@
-//! DM-4.4 prototype: a design with parts shows one History strip per part, stacked, each drawn by
-//! the History bar's own code (`history_bar::strip`, the same chips, spacing and marker). A
-//! feature keeps its place in the one history, so a part's row leaves the other parts' places
-//! empty and one marker runs through every row. A small label at the left of each row names the
-//! part, with its active radio and its eye. The 2D Timeline's grid is the Large Chips option.
+//! DM-4.4 prototype (build 8): a design with parts shows its History in one bottom panel whose
+//! layout follows its height. One row tall, it is the one bar of chips with each part's label
+//! inline before its run; a label strip taller, the labels sit in a strip above the bar, one per
+//! run across its width; three rows tall and taller (two with two parts), each part has its own
+//! row on the one shared time axis, with one marker through them all.
+//!
+//! The one bar is the part rows laid over each other: each part's row has its chips at their
+//! places in the one history and leaves the others' places empty, so the rows together fill the
+//! bar. Between the formats the rows spread apart (and the inline labels give their room back)
+//! in proportion to the height, so a drag of the panel's edge moves everything smoothly, and a
+//! release glides to the nearest notch (`steer`). Each row is drawn by the History bar's own code
+//! (`history_bar::strip`, the same chips, spacing and marker).
 
 use super::{
     BAR_HANDLES, BarResults, BarRows, TimelineKind, click_feature, feature_of_sel, feature_tooltip, has_warning, select_one, selected_feature_ids,
@@ -17,10 +24,12 @@ use std::collections::HashSet;
 
 /// One row: the History bar's height (a 28-point chip with a six-point inset each side).
 pub(crate) const ROW_HEIGHT: f32 = 40.0;
-/// The part labels' column.
+/// The label strip above the one bar.
+pub(crate) const LABEL_STRIP: f32 = 20.0;
+/// The part labels' column beside the rows.
 const LABEL_WIDTH: f32 = 150.0;
-/// One feature's place along the strip, as `history_bar` lays a chip out.
-const STEP_WIDTH: f32 = 32.0;
+/// The widest an inline label gets.
+const INLINE_MAX: f32 = 104.0;
 
 /// The rows: each part with the features (their places in the history) that belong to it. The
 /// design's own features, when it has any outside every part, come first.
@@ -44,61 +53,302 @@ pub(crate) fn rows(app: &SolveApp) -> Vec<(u64, String, Vec<bool>)> {
         .collect()
 }
 
-/// How one row is drawn.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Look {
-    /// The History bar, every feature at its place in the one history (other parts' places empty).
-    Full,
-    /// A thin strip with a tick per feature at its place (A, a part not in focus).
-    Thin,
-    /// The History bar with only this part's features, packed (B).
-    Packed,
+/// The content heights the panel settles at: one row, the label strip above it, then the part
+/// rows (two with two parts, three and up to every row with more). One part has no rows of its
+/// own beyond the bar.
+pub(crate) fn notches(rows: usize) -> Vec<f32> {
+    let mut out = vec![ROW_HEIGHT, ROW_HEIGHT + LABEL_STRIP];
+    if rows >= 2 {
+        out.extend((rows.min(3)..=rows).map(|k| k as f32 * ROW_HEIGHT));
+    }
+    out
 }
 
-/// A thin strip's height (A).
-const THIN_HEIGHT: f32 = 12.0;
+/// Where a design opens: with two parts the rows (both show); otherwise the label strip above the
+/// one bar, and with more parts a drag up shows the rows.
+pub(crate) fn default_height(rows: usize) -> f32 {
+    if rows == 2 { 2.0 * ROW_HEIGHT } else { ROW_HEIGHT + LABEL_STRIP }
+}
 
-/// The x of slot `slot` from a strip's left, as `history_bar` places its marker there.
-fn slot_x(slot: usize, steps: usize) -> f32 {
-    match slot {
-        0 => 6.0,
-        s if s >= steps => 16.0 + STEP_WIDTH * steps as f32 + 6.0,
-        s => 16.0 + STEP_WIDTH * s as f32 - 2.0,
+fn nearest(h: f32, notches: &[f32]) -> f32 {
+    notches.iter().copied().min_by(|a, b| (a - h).abs().total_cmp(&(b - h).abs())).unwrap_or(ROW_HEIGHT)
+}
+
+/// How far the layout is between the formats: `above` 0 has the labels inline in the bar, 1 in
+/// the strip above it; `spread` 0 has the rows laid over each other as the one bar, 1 each at its
+/// own height.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Morph {
+    above: f32,
+    spread: f32,
+}
+
+fn morph(h: f32, rows: usize) -> Morph {
+    let strip = ROW_HEIGHT + LABEL_STRIP;
+    let above = ((h - ROW_HEIGHT) / LABEL_STRIP).clamp(0.0, 1.0);
+    let spread = notches(rows).into_iter().find(|n| *n > strip + 0.5).map_or(0.0, |first| ((h - strip) / (first - strip)).clamp(0.0, 1.0));
+    Morph { above, spread }
+}
+
+impl Morph {
+    /// Row `k`'s top below the content's top.
+    fn row_top(self, k: usize) -> f32 {
+        (1.0 - self.spread) * self.above * LABEL_STRIP + self.spread * k as f32 * ROW_HEIGHT
+    }
+    /// The part of an inline label's room still given to it.
+    fn inline_room(self) -> f32 {
+        (1.0 - self.above) * (1.0 - self.spread)
+    }
+    fn name(self) -> &'static str {
+        if self.spread >= 1.0 {
+            "rows"
+        } else if self.spread > 0.0 {
+            "between"
+        } else if self.above <= 0.0 {
+            "inline"
+        } else if self.above >= 1.0 {
+            "above"
+        } else {
+            "between"
+        }
     }
 }
 
-/// Draws the part rows into the panel's area, in the chosen style (`parts_ui::RowsStyle`).
+/// The panel's height as the rows panel steers it: what a design opened with, where a drag's
+/// release glides to, and a height held for pictures.
+#[derive(Default)]
+struct Height {
+    /// The design (`session.uid`) this was set for.
+    doc: Option<u64>,
+    /// The content height it glides to; `None`: the nearest notch.
+    target: Option<f32>,
+    /// The content height last frame.
+    last: f32,
+    /// Held here (control port) without snapping.
+    pinned: Option<f32>,
+    /// Frames a glide asked for a height the panel did not take; past a few it stops asking.
+    stuck: u8,
+    /// A height the panel would not leave: no glide from it until it changes.
+    rest: Option<f32>,
+    /// What the last frame laid out.
+    morph: Option<Morph>,
+    rows: usize,
+}
+
+thread_local! {
+    static HEIGHT: std::cell::RefCell<Height> = std::cell::RefCell::new(Height::default());
+    /// Each design's settled height, by its file (the user's settings folder keeps them).
+    static SAVED: std::cell::RefCell<Option<std::collections::BTreeMap<String, f32>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The file in the settings folder that keeps each design's History height.
+#[cfg(not(test))]
+const SAVED_FILE: &str = "dm44-history-heights.json";
+
+fn saved_height(key: &str) -> Option<f32> {
+    SAVED.with(|s| {
+        let mut s = s.borrow_mut();
+        let map = s.get_or_insert_with(|| {
+            #[cfg(not(test))]
+            if let Some(dir) = solidcraft_engine::plugin::user_storage::settings_dir()
+                && let Ok(text) = std::fs::read_to_string(dir.join(SAVED_FILE))
+                && let Ok(map) = serde_json::from_str(&text)
+            {
+                return map;
+            }
+            std::collections::BTreeMap::new()
+        });
+        map.get(key).copied()
+    })
+}
+
+fn save_height(key: &str, h: f32) {
+    if saved_height(key).is_some_and(|old| (old - h).abs() < 0.5) {
+        return;
+    }
+    SAVED.with(|s| {
+        let mut s = s.borrow_mut();
+        let map = s.get_or_insert_with(Default::default);
+        map.insert(key.to_string(), h);
+        #[cfg(not(test))]
+        if let Some(dir) = solidcraft_engine::plugin::user_storage::settings_dir()
+            && let Ok(text) = serde_json::to_string_pretty(&*map)
+            && let Err(e) = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(dir.join(SAVED_FILE), text))
+        {
+            log::warn!("could not keep the History's height: {e}");
+        }
+    });
+}
+
+/// Sets the rows panel's format (control port): 1 one row, 2 the label strip, 3 or more that many
+/// rows (as many as there are at most). The panel glides there.
+pub(crate) fn set_format(app: &SolveApp, format: usize) {
+    let notches = notches(rows(app).len());
+    let h = match format {
+        0 | 1 => ROW_HEIGHT,
+        2 => ROW_HEIGHT + LABEL_STRIP,
+        k => notches.iter().copied().filter(|h| *h <= k as f32 * ROW_HEIGHT + 0.5).fold(ROW_HEIGHT, f32::max),
+    };
+    HEIGHT.with(|s| {
+        let mut s = s.borrow_mut();
+        s.target = Some(h);
+        s.pinned = None;
+        s.rest = None;
+        s.stuck = 0;
+    });
+}
+
+/// Holds the rows panel's content at `h` without snapping, or lets it go (control port: pictures
+/// of the layout between the formats).
+pub(crate) fn pin(h: Option<f32>) {
+    HEIGHT.with(|s| {
+        let mut s = s.borrow_mut();
+        s.pinned = h;
+        s.rest = None;
+        s.stuck = 0;
+        if h.is_none() {
+            s.target = None;
+        }
+    });
+}
+
+/// What the rows panel laid out last (control port).
+pub(crate) fn format_state() -> serde_json::Value {
+    HEIGHT.with(|s| {
+        let s = s.borrow();
+        let m = s.morph.unwrap_or(Morph { above: 0.0, spread: 0.0 });
+        json!({
+            "height": s.last,
+            "layout": m.name(),
+            "above": m.above,
+            "spread": m.spread,
+            "notches": notches(s.rows),
+            "pinned": s.pinned,
+            "gliding": s.target.is_some(),
+        })
+    })
+}
+
+/// The panel's height this frame: a design just shown opens at its kept height (or the default);
+/// after a drag the panel glides to the nearest notch; nothing moves while a button is held.
+fn steer(app: &SolveApp, ui: &egui::Ui, area: Rect, rows: usize) {
+    let scrollbar = crate::timeline_2d::canvas::SCROLLBAR_RESERVE_HEIGHT;
+    let h = area.height() - scrollbar;
+    let notches = notches(rows);
+    let down = ui.input(|i| i.pointer.any_down());
+    let dt = ui.input(|i| i.stable_dt).clamp(0.001, 0.05);
+    let key = app.session.path.clone();
+    let ask = HEIGHT.with(|s| {
+        let mut s = s.borrow_mut();
+        s.rows = rows;
+        if s.doc != Some(app.session.uid) {
+            s.doc = Some(app.session.uid);
+            s.target = Some(key.as_deref().and_then(saved_height).map_or_else(|| default_height(rows), |h| nearest(h, &notches)));
+            s.rest = None;
+            s.stuck = 0;
+        }
+        let moved = (h - s.last).abs() > 0.1;
+        let last = std::mem::replace(&mut s.last, h);
+        if let Some(pin) = s.pinned {
+            return ((h - pin).abs() > 0.5).then_some(pin);
+        }
+        if down {
+            // The edge is being dragged: the release glides to the notch nearest where it ends.
+            if moved {
+                s.target = None;
+                s.rest = None;
+            }
+            return None;
+        }
+        if s.rest.is_some_and(|r| (r - h).abs() < 0.5) {
+            return None;
+        }
+        s.rest = None;
+        let goal = s.target.unwrap_or_else(|| nearest(h, &notches));
+        if (h - goal).abs() <= 0.5 {
+            s.target = None;
+            s.stuck = 0;
+            if let Some(key) = &key {
+                save_height(key, goal);
+            }
+            return None;
+        }
+        // The panel did not take last frame's height (a window too short): stop asking.
+        if (h - last).abs() < 0.1 {
+            s.stuck = s.stuck.saturating_add(1);
+            if s.stuck > 6 {
+                s.stuck = 0;
+                s.target = None;
+                s.rest = Some(h);
+                return None;
+            }
+        } else {
+            s.stuck = 0;
+        }
+        let k = 1.0 - (-dt * 14.0).exp();
+        let next = h + (goal - h) * k;
+        Some(if (goal - next).abs() < 0.75 { goal } else { next })
+    });
+    if let Some(next) = ask {
+        let t = Tokens::get();
+        let chrome = crate::panel_runtime::HostMetrics::default().header_height + 2.0 * t.space_2;
+        crate::parts_ui::request_rows_height(area.width().max(1.0), next + scrollbar + chrome);
+        ui.ctx().request_repaint();
+    }
+}
+
+/// One run: consecutive features of one part (its row), first to last place.
+struct Run {
+    row: usize,
+    first: usize,
+    last: usize,
+    text: String,
+    /// Its inline label's full room.
+    room: f32,
+}
+
+/// Where the first row drew each place and each inline label's room, for the labels.
+struct Places {
+    /// Each feature's place, left and right.
+    xs: Vec<(f32, f32)>,
+    /// Where each run's inline room starts.
+    gaps: Vec<f32>,
+}
+
+/// Draws the part rows into the panel's area, laid out for its height.
 pub(crate) fn part_rows(app: &mut SolveApp, ui: &mut egui::Ui) {
-    use crate::parts_ui::RowsStyle;
     crate::browser::sync_reveals(app);
     let t = Tokens::get();
     let rows = rows(app);
+    let area = ui.max_rect();
+    steer(app, ui, area, rows.len());
+    let h = (area.height() - crate::timeline_2d::canvas::SCROLLBAR_RESERVE_HEIGHT).max(ROW_HEIGHT);
+    let m = morph(h, rows.len());
+    HEIGHT.with(|s| s.borrow_mut().morph = Some(m));
     let n = app.session.doc.features.len();
     let marker = app.session.doc.marker.unwrap_or(n).min(n);
     let accent = crate::workspace::tab_accent(&t, &app.ui.tab);
-    let style = crate::parts_ui::rows_style();
-    let active_part = app.session.doc.part_of(app.session.active_component);
-    let focus = rows.iter().find(|r| r.0 == active_part).or(rows.first()).map(|r| r.0);
-    let hover_id = egui::Id::unique("dm44_rows_hover");
-    let hovered_part: Option<u64> = ui.data(|d| d.get_temp(hover_id));
-    let looks: Vec<Look> = rows
-        .iter()
-        .map(|(part, ..)| match style {
-            RowsStyle::Packed => Look::Packed,
-            RowsStyle::Focus if Some(*part) != focus && Some(*part) != hovered_part => Look::Thin,
-            _ => Look::Full,
-        })
-        .collect();
-    let heights: Vec<f32> = looks.iter().map(|l| if *l == Look::Thin { THIN_HEIGHT } else { ROW_HEIGHT }).collect();
-    let mut tops = Vec::with_capacity(heights.len());
-    let mut y = 0.0;
-    for h in &heights {
-        tops.push(y);
-        y += h;
+    let pointer = ui.input(|i| i.pointer.hover_pos());
+    let cues = crate::parts_ui::Cues::of(app, pointer);
+    let tags: Vec<String> = rows.iter().map(|(part, ..)| crate::parts_ui::tag(app, *part)).collect();
+    // The runs, and their labels' text and room.
+    let label_font = FontId::proportional(t.font_micro);
+    let mut runs: Vec<Run> = Vec::new();
+    for i in 0..n {
+        let Some(row) = rows.iter().position(|r| r.2.get(i).copied().unwrap_or(false)) else { continue };
+        match runs.last_mut() {
+            Some(run) if run.row == row && run.last + 1 == i => run.last = i,
+            _ => {
+                let text = format!("{} {}", tags[row], rows[row].1);
+                let width = ui.painter().layout_no_wrap(text.clone(), label_font.clone(), t.text).size().x;
+                runs.push(Run { row, first: i, last: i, text, room: width.min(INLINE_MAX) + 16.0 });
+            }
+        }
     }
-    let total: f32 = heights.iter().sum();
-    let indices: Vec<Vec<usize>> = rows.iter().map(|(_, _, mine)| (0..n).filter(|i| mine[*i]).collect()).collect();
-    let longest = indices.iter().map(Vec::len).max().unwrap_or(0);
+    let room = m.inline_room();
+    let gaps: Vec<(usize, f32)> = runs.iter().map(|r| (r.first, r.room * room)).collect();
+    let label_width = m.spread * LABEL_WIDTH;
+    let total = (0..rows.len()).map(|k| m.row_top(k)).fold(0.0, f32::max) + ROW_HEIGHT;
     let bar = history_bar::Bar {
         marker_tip: solidcraft_ui_text::tr("ui.history_marker_tip"),
         accent,
@@ -121,105 +371,92 @@ pub(crate) fn part_rows(app: &mut SolveApp, ui: &mut egui::Ui) {
         .chain(app.dialog.as_ref().map(|dialog| dialog.items()).unwrap_or_default().iter().filter_map(feature_of))
         .collect();
     let bar_rows = BarRows::cached(app, ui);
-    let area = ui.max_rect();
-    let pointer = ui.input(|i| i.pointer.hover_pos());
     let mut actions = Vec::new();
     let mut hovered = None;
-    let mut over_row = None;
+    let mut label_hover = None;
     egui::ScrollArea::vertical().id_salt("dm44_part_rows").auto_shrink([false, false]).show(ui, |ui| {
         let top = ui.max_rect().top();
         let (all, _) = ui.allocate_exact_size(vec2(area.width(), total), Sense::hover());
-        for (k, (part, name, _)) in rows.iter().enumerate() {
-            let rect = Rect::from_min_size(pos2(all.left(), top + tops[k]), vec2(LABEL_WIDTH, heights[k]));
-            label(app, ui, rect, *part, name, looks[k] == Look::Thin);
-            let whole = Rect::from_min_size(rect.min, vec2(all.width(), heights[k]));
-            if let Some(p) = pointer
-                && whole.contains(p)
-                && ui.clip_rect().contains(p)
-            {
-                over_row = Some(*part);
-            }
+        // The rows' labels, coming in from the left as the rows spread.
+        if m.spread > 0.01 {
+            let column = Rect::from_min_size(pos2(all.left(), top), vec2(label_width, total));
+            ui.scope_builder(UiBuilder::new().max_rect(column), |ui| {
+                ui.set_clip_rect(column.intersect(ui.clip_rect()));
+                ui.set_opacity(m.spread);
+                for (k, (part, name, _)) in rows.iter().enumerate() {
+                    let rect = Rect::from_min_size(pos2(column.right() - LABEL_WIDTH, top + m.row_top(k)), vec2(LABEL_WIDTH, ROW_HEIGHT));
+                    if label(app, ui, rect, *part, name, &tags[k], &cues) {
+                        label_hover = Some(*part);
+                    }
+                }
+            });
+            let x = all.left() + label_width;
+            ui.painter().line_segment([pos2(x, all.top()), pos2(x, all.bottom())], Stroke::new(1.0, t.border.gamma_multiply(0.5 * m.spread)));
         }
-        let strips = Rect::from_min_max(pos2(all.left() + LABEL_WIDTH, all.top()), all.right_bottom());
-        ui.painter().line_segment([strips.left_top(), strips.left_bottom()], Stroke::new(1.0, t.border.gamma_multiply(0.5)));
+        let strips = Rect::from_min_max(pos2(all.left() + label_width, all.top()), all.right_bottom());
         ui.scope_builder(UiBuilder::new().max_rect(strips), |ui| {
+            // A plain wheel scrolls the bar sideways while there are no rows to scroll.
+            ui.style_mut().always_scroll_the_only_direction = true;
             egui::ScrollArea::horizontal().id_salt("dm44_part_strips").auto_shrink([false, false]).show(ui, |ui| {
                 let left = ui.max_rect().left();
-                let places = if style == RowsStyle::Packed { longest } else { n };
-                let width = (2.0 * t.space_16 + places as f32 * STEP_WIDTH + t.space_12).max(ui.max_rect().width());
+                let gap_sum: f32 = gaps.iter().map(|g| g.1).sum();
+                let width = (2.0 * t.space_16 + n as f32 * 32.0 + gap_sum + t.space_12).max(ui.max_rect().width());
                 let (content, _) = ui.allocate_exact_size(vec2(width, total), Sense::hover());
+                let mut places = Places { xs: vec![(0.0, 0.0); n], gaps: vec![0.0; runs.len()] };
                 let mut marker_x = None;
-                let mut packed_hover = None;
                 for (k, (part, _, mine)) in rows.iter().enumerate() {
-                    let row = Rect::from_min_size(pos2(left, content.top() + tops[k]), vec2(width, heights[k]));
-                    if k > 0 {
-                        ui.painter().line_segment([row.left_top(), row.right_top()], Stroke::new(1.0, t.border.gamma_multiply(0.25)));
+                    let row = Rect::from_min_size(pos2(left, content.top() + m.row_top(k)), vec2(width, ROW_HEIGHT));
+                    if k > 0 && m.spread > 0.01 {
+                        ui.painter()
+                            .line_segment([row.left_top(), row.right_top()], Stroke::new(1.0, t.border.gamma_multiply(0.25 * m.spread)));
                     }
-                    match looks[k] {
-                        Look::Full => {
-                            let mut steps = PartSteps { app: &*app, rows: &bar_rows, mine, marker, from_view, picked: &picked, own: None };
-                            let out = history_bar::strip(ui, &bar, row, row, ("dm44_strip", *part), &mut steps);
-                            hovered = hovered.or(out.hovered);
-                            marker_x = marker_x.or(out.marker.map(|m| m.center().x));
-                            actions.extend(out.actions);
-                        }
-                        Look::Thin => thin_strip(ui, row, &indices[k], marker, &picked, &bar_rows, accent.color, *part),
-                        Look::Packed => {
-                            let own = &indices[k];
-                            let before = own.iter().filter(|i| **i < marker).count();
-                            let packed = history_bar::Bar { marker: before, steps: own.len(), reorder: false, paint_marker: true, ..bar };
-                            let mut steps = PartSteps { app: &*app, rows: &bar_rows, mine, marker, from_view, picked: &picked, own: Some(own) };
-                            let out = history_bar::strip(ui, &packed, row, row, ("dm44_packed", *part), &mut steps);
-                            packed_hover = packed_hover.or(out.hovered);
-                            hovered = hovered.or(out.hovered);
-                            for action in out.actions {
-                                // The marker dropped where it already is changes nothing.
-                                if matches!(action, history_bar::Action::Seek { slot, .. } if slot == before) {
-                                    continue;
-                                }
-                                actions.push(match action {
-                                    // A slot of this row is a place in the one history.
-                                    history_bar::Action::Seek { slot, before } => history_bar::Action::Seek {
-                                        slot: own.get(slot).copied().unwrap_or_else(|| own.last().map_or(n, |i| i + 1).max(marker)),
-                                        before,
-                                    },
-                                    other => other,
-                                });
-                            }
-                        }
-                    }
+                    let mut steps = PartSteps {
+                        app: &*app,
+                        rows: &bar_rows,
+                        part: *part,
+                        mine,
+                        marker,
+                        from_view,
+                        picked: &picked,
+                        cues: &cues,
+                        gaps: &gaps,
+                        places: (k == 0).then_some(&mut places),
+                    };
+                    let out = history_bar::strip(ui, &bar, row, row, ("dm44_strip", *part), &mut steps);
+                    hovered = hovered.or(out.hovered);
+                    marker_x = marker_x.or(out.marker.map(|m| m.center().x));
+                    actions.extend(out.actions);
                 }
                 // One marker through every row, as the bar draws its own.
                 if let Some(x) = marker_x {
-                    let rect =
-                        Rect::from_min_max(pos2(x - t.space_12 / 2.0, content.top() + 5.0), pos2(x + t.space_12 / 2.0, content.bottom() - 5.0));
+                    let rect = Rect::from_min_max(
+                        pos2(x - t.space_12 / 2.0, content.top() + m.row_top(0) + 5.0),
+                        pos2(x + t.space_12 / 2.0, content.bottom() - 5.0),
+                    );
                     crate::ui_kit::history_marker(ui.painter(), rect, false, accent);
                 }
-                // Packed: the step under the pointer lines up with the same moment in every other row.
-                if let Some(at) = packed_hover.and_then(|id| app.session.doc.feature_index(id)) {
-                    for (k, own) in indices.iter().enumerate() {
-                        if own.contains(&at) {
-                            continue;
+                // The runs' labels: inline in the bar, rising into the strip above it, fading as
+                // the rows spread and their own labels come in.
+                if m.spread < 0.99 {
+                    let bar_top = content.top() + m.row_top(0);
+                    for (j, run) in runs.iter().enumerate() {
+                        let part = rows[run.row].0;
+                        let (l, r) = (places.xs[run.first].0, places.xs[run.last].1);
+                        let inline = Rect::from_min_size(pos2(places.gaps[j] + 4.0, bar_top + 12.0), vec2(run.room - 8.0, 16.0));
+                        let above = Rect::from_min_max(pos2(l, bar_top - LABEL_STRIP + 2.0), pos2(r.max(l + 20.0), bar_top - 1.0));
+                        let rect = Rect::from_min_max(inline.min.lerp(above.min, m.above), inline.max.lerp(above.max, m.above));
+                        if run_label(ui, rect, run, part, m, &cues) {
+                            label_hover = Some(part);
                         }
-                        let slot = own.iter().filter(|i| **i < at).count();
-                        let x = left + slot_x(slot, own.len());
-                        let y0 = content.top() + tops[k];
-                        ui.painter()
-                            .line_segment([pos2(x, y0 + 6.0), pos2(x, y0 + heights[k] - 6.0)], Stroke::new(2.0, accent.color.gamma_multiply(0.55)));
                     }
                 }
             });
         });
     });
-    ui.data_mut(|d| match over_row {
-        Some(part) => {
-            d.insert_temp(hover_id, part);
-        }
-        None => {
-            d.remove::<u64>(hover_id);
-        }
-    });
     crate::semantic_content::set_timeline_feature_hover(app, hovered);
+    // A hovered chip or label lights its part in the Browser and the view.
+    let chip_part = hovered.and_then(|id| app.session.doc.feature(id)).map(|f| app.session.doc.part_of(f.component));
+    crate::parts_ui::chip_hover(app, chip_part.or(label_hover));
     let order: Vec<u64> = bar_rows.features.iter().map(|f| f.0).collect();
     for action in actions {
         match action {
@@ -243,59 +480,60 @@ pub(crate) fn part_rows(app: &mut SolveApp, ui: &mut egui::Ui) {
             }
         }
     }
-    // Rows show three at least; Focus shows exactly what it draws.
-    let needed = if style == RowsStyle::Focus { total } else { rows.len().max(3) as f32 * ROW_HEIGHT };
-    fit(ui, area, needed);
 }
 
-/// A part not in focus (A): a thin strip with a tick at each of its features' places, accent when
-/// picked, faded after the marker. Hovering the row opens it.
-#[allow(clippy::too_many_arguments)]
-fn thin_strip(
-    ui: &mut egui::Ui,
-    row: Rect,
-    own: &[usize],
-    marker: usize,
-    picked: &HashSet<u64>,
-    bar_rows: &BarRows,
-    accent: egui::Color32,
-    part: u64,
-) {
+/// A run's label at `rect`: a tab inline in the bar (`above` 0), turning into a name over the run
+/// with a line across its width (`above` 1); faded as the rows spread. Returns whether it is
+/// hovered.
+fn run_label(ui: &mut egui::Ui, rect: Rect, run: &Run, part: u64, m: Morph, cues: &crate::parts_ui::Cues) -> bool {
     let t = Tokens::get();
-    let p = ui.painter();
-    for at in own {
-        let x = row.left() + 16.0 + STEP_WIDTH * *at as f32;
-        let tick = Rect::from_min_size(pos2(x + 2.0, row.center().y - 2.0), vec2(24.0, 4.0));
-        let id = bar_rows.features.get(*at).map_or(0, |f| f.0);
-        let color = if picked.contains(&id) {
-            accent
-        } else if *at >= marker {
-            t.text_dim.gamma_multiply(0.35)
+    let fade = 1.0 - m.spread;
+    let p = ui.painter().clone();
+    let dim = cues.dims(part);
+    let lit = cues.lit(part) || crate::parts_ui::chip_hover_part() == Some(part);
+    let ink = if dim { t.text_dim } else { t.text }.gamma_multiply(fade);
+    let tab = 1.0 - m.above;
+    if tab > 0.01 {
+        p.rect_filled(rect, 3.0, t.panel.gamma_multiply(fade * tab));
+        let edge = if lit {
+            t.accent
+        } else if dim {
+            t.border
         } else {
-            t.text_dim.gamma_multiply(0.8)
+            t.text_dim
         };
-        p.rect_filled(tick, 2.0, color);
+        p.rect_stroke(rect, 3.0, Stroke::new(1.0, edge.gamma_multiply(fade * tab)), egui::StrokeKind::Inside);
     }
-    crate::scenario::publish_rect(&format!("dm44_thin:{part}"), row);
+    if m.above > 0.01 {
+        // The run's span: a line under the name from its first chip to its last.
+        let y = rect.bottom();
+        let line = if lit { t.accent } else { t.text_dim.gamma_multiply(if dim { 0.45 } else { 0.8 }) };
+        let stroke = Stroke::new(1.0, line.gamma_multiply(fade * m.above));
+        p.line_segment([pos2(rect.left() + 2.0, y), pos2(rect.right() - 2.0, y)], stroke);
+        p.line_segment([pos2(rect.left() + 2.0, y), pos2(rect.left() + 2.0, y - 4.0)], stroke);
+        p.line_segment([pos2(rect.right() - 2.0, y), pos2(rect.right() - 2.0, y - 4.0)], stroke);
+    }
+    let font = FontId::proportional(t.font_micro);
+    let mut job = egui::text::LayoutJob::simple(run.text.clone(), font, ink, (rect.width() - 8.0).max(8.0));
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    job.wrap.overflow_character = Some('\u{2026}');
+    let galley = p.layout_job(job);
+    let text_y = rect.center().y - galley.size().y / 2.0 - m.above * 2.0;
+    p.galley(pos2(rect.left() + 4.0, text_y), galley, ink);
+    crate::scenario::publish_handle(&format!("dm44_run:{}", run.text), rect.center());
+    if fade < 0.5 {
+        return false;
+    }
+    let response = ui.interact(rect, ui.id().with(("dm44_run", run.first)), Sense::hover());
+    let hovered = response.hovered();
+    response.on_hover_text(format!("Part: {}", run.text));
+    hovered
 }
 
-/// The panel takes the rows' height: a taller or shorter one is put back once a drag ends.
-fn fit(ui: &egui::Ui, area: Rect, rows_height: f32) {
-    if ui.input(|i| i.pointer.any_down()) {
-        return;
-    }
-    let needed = rows_height + crate::timeline_2d::canvas::SCROLLBAR_RESERVE_HEIGHT;
-    if area.height() - needed <= 4.0 {
-        return;
-    }
-    let t = Tokens::get();
-    let chrome = crate::panel_runtime::HostMetrics::default().header_height + 2.0 * t.space_2;
-    crate::parts_ui::request_rows_height(area.width().max(1.0), needed + chrome);
-}
-
-/// A part's label: its active radio, its name and its eye. A click activates the part; the menu
-/// renames it, shows or hides it, and turns Large Chips on.
-fn label(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, part: u64, name: &str, thin: bool) {
+/// A part's label beside its row: its active radio, its tag and name, and its eye. A click
+/// activates the part; the menu renames it or shows or hides it. Returns whether it is hovered.
+fn label(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, part: u64, name: &str, tag: &str, cues: &crate::parts_ui::Cues) -> bool {
     let t = Tokens::get();
     let p = ui.painter().clone();
     let active = part == app.session.active_component;
@@ -306,7 +544,7 @@ fn label(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, part: u64, name: &st
     } else {
         bodies.is_empty() || bodies.iter().any(|b| !app.session.visibility.hidden_bodies.contains(b))
     };
-    let eye = if thin { Rect::NOTHING } else { Rect::from_center_size(pos2(rect.right() - 14.0, rect.center().y), vec2(22.0, ROW_HEIGHT)) };
+    let eye = Rect::from_center_size(pos2(rect.right() - 14.0, rect.center().y), vec2(22.0, ROW_HEIGHT));
     let resp = ui.interact(rect, ui.scope_id().with(("dm44_part_label", part)), Sense::click());
     let eye_resp = ui.interact(eye, ui.scope_id().with(("dm44_part_eye", part)), Sense::click());
     crate::scenario::publish_handle(&format!("part_row:{name}"), rect.center());
@@ -322,14 +560,15 @@ fn label(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, part: u64, name: &st
     } else if resp.clicked() && !active {
         let _ = app.run("component.activate", json!({ "component": part }));
     }
-    if resp.hovered() || eye_resp.hovered() {
+    let hovered = resp.hovered() || eye_resp.hovered();
+    if hovered || cues.lit(part) || crate::parts_ui::chip_hover_part() == Some(part) {
         p.rect_filled(rect, 0.0, t.hover);
     } else if active {
         p.rect_filled(rect, 0.0, t.accent.gamma_multiply(0.08));
     }
     let eye_resp = eye_resp.on_hover_text(solidcraft_ui_text::tr(if visible { "ui.hide" } else { "ui.show" }));
     let _ = eye_resp;
-    let resp = resp.on_hover_text(if active { format!("{name} (active)") } else { format!("Click to activate {name}") });
+    let resp = resp.on_hover_text(if active { format!("{tag} {name} (active)") } else { format!("Click to activate {tag} {name}") });
     let at = resp.interact_pointer_pos().unwrap_or(rect.left_bottom());
     Menu::context(&resp, |ui| {
         if part != 0 && crate::ui_kit::menu::button(ui, solidcraft_ui_text::tr_label("Rename Component"), "rename").clicked() {
@@ -340,53 +579,52 @@ fn label(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, part: u64, name: &st
             toggle(app);
             ui.close();
         }
-        if crate::ui_kit::menu::button(ui, solidcraft_ui_text::tr("ui.dm44_large_chips"), "box").clicked() {
-            crate::parts_ui::set_large_chips(true);
-            ui.close();
-        }
     });
-    // The active radio, as the Browser draws it (a thin strip has only its name).
+    // The active radio, as the Browser draws it.
     let dot = pos2(rect.left() + 12.0, rect.center().y);
-    if !thin {
-        p.circle_stroke(dot, 5.0, Stroke::new(1.2, if active { t.accent } else { t.text_dim }));
-        if active {
-            p.circle_filled(dot, 2.8, t.accent);
-        }
+    p.circle_stroke(dot, 5.0, Stroke::new(1.2, if active { t.accent } else { t.text_dim }));
+    if active {
+        p.circle_filled(dot, 2.8, t.accent);
     }
-    let color = if !visible {
-        t.text_dim.gamma_multiply(0.55)
+    let color = if !visible || cues.dims(part) {
+        t.text_dim.gamma_multiply(0.7)
     } else if active {
         t.text
     } else {
         t.text_dim
     };
     let left = rect.left() + 23.0;
-    let right = if thin { rect.right() - 4.0 } else { eye.left() - 2.0 };
-    let font = if thin { t.font_micro } else { t.font_small };
-    let mut job = egui::text::LayoutJob::simple(name.to_string(), FontId::proportional(font), color, (right - left).max(10.0));
+    let right = eye.left() - 2.0;
+    let mut job = egui::text::LayoutJob::default();
+    job.append(tag, 0.0, egui::TextFormat::simple(FontId::monospace(t.font_small), color));
+    job.append(name, 6.0, egui::TextFormat::simple(FontId::proportional(t.font_small), color));
+    job.wrap.max_width = (right - left).max(10.0);
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
     job.wrap.overflow_character = Some('\u{2026}');
     let galley = p.layout_job(job);
     p.galley(pos2(left, rect.center().y - galley.size().y / 2.0), galley, color);
-    if !thin {
-        let icon = Rect::from_center_size(eye.center(), vec2(14.0, 14.0));
-        crate::icons::paint_icon(&p, icon, if visible { "eye" } else { "suppress" }, if visible { 0.85 } else { 0.4 });
-    }
+    let icon = Rect::from_center_size(eye.center(), vec2(14.0, 14.0));
+    crate::icons::paint_icon(&p, icon, if visible { "eye" } else { "suppress" }, if visible { 0.85 } else { 0.4 });
+    hovered
 }
 
-/// One part's row: its features at their places in the history, the other places left empty; or,
-/// packed (`own`), only its features, one slot each.
+/// One part's row: its features at their places in the history, the other places left empty, with
+/// each run's inline label room before it (the same in every row, so the rows line up).
 struct PartSteps<'a> {
     app: &'a SolveApp,
     rows: &'a BarRows,
+    part: u64,
     /// Which of the history's features are this part's.
     mine: &'a [bool],
     marker: usize,
     from_view: [Option<u64>; 2],
     picked: &'a HashSet<u64>,
-    /// Packed: this part's features' places in the history, in order.
-    own: Option<&'a [usize]>,
+    cues: &'a crate::parts_ui::Cues,
+    /// Each run's first place and the room its inline label has now.
+    gaps: &'a [(usize, f32)],
+    /// The first row records where it drew each place and each label's room.
+    places: Option<&'a mut Places>,
 }
 
 impl history_bar::Contents for PartSteps<'_> {
@@ -395,77 +633,61 @@ impl history_bar::Contents for PartSteps<'_> {
         let app = self.app;
         let sketch_states = crate::sketch_state::SketchStates::of(app);
         let results = BarResults::of(&self.rows.features, self.rows.unique_ids, &app.session.model.results);
-        let places: Vec<usize> = match self.own {
-            Some(own) => own.to_vec(),
-            None => (0..self.rows.features.len()).collect(),
-        };
-        for (slot, at) in places.into_iter().enumerate() {
-            let Some(feature) = self.rows.features.get(at) else { continue };
-            if !self.mine.get(at).copied().unwrap_or(false) {
-                // Another part's place: the same width as a chip, nothing drawn.
-                s.chip(slot, slot + 1, false, 0, |_, _, _| 28.0);
-                continue;
+        let lit = self.cues.lit(self.part) || crate::parts_ui::chip_hover_part() == Some(self.part);
+        for at in 0..self.rows.features.len() {
+            if let Some(j) = self.gaps.iter().position(|g| g.0 == at) {
+                let room = self.gaps[j].1;
+                let mut start = 0.0;
+                s.inline(|_, _, x, _| {
+                    start = x;
+                    x + room
+                });
+                if let Some(places) = self.places.as_deref_mut() {
+                    places.gaps[j] = start;
+                }
             }
-            let (id, name, icon, suppressed, ty, kind) = feature;
-            let sketch_state = matches!(kind, TimelineKind::Sketch).then(|| sketch_states.get(*id)).flatten();
-            let res = results.get(&app.session.model, at, *id);
-            let rolled = at >= self.marker;
-            let numbered = format!("#{} {name}", at + 1);
-            let tip = || feature_tooltip(&numbered, ty, res, rolled, sketch_state);
-            s.step(&history_bar::Step {
-                id: *id,
-                slot,
-                label: name,
-                icon,
-                icon_accent: self.rows.accents.get(at).copied().flatten(),
-                state: history_bar::StepState {
-                    selected: self.picked.contains(id),
-                    highlighted: self.from_view.contains(&Some(*id)),
-                    rolled_back: rolled,
-                    suppressed: *suppressed,
-                    last_done: at + 1 == self.marker,
-                },
-                error: res.is_some_and(|r| r.error.is_some()),
-                warning: res.is_some_and(has_warning),
-                ink: sketch_state.and_then(|state| state.ink(&t)),
-                tip: &tip,
-                handle: self.rows.handles.get(at),
-            });
+            let Some(feature) = self.rows.features.get(at) else { continue };
+            let rect = if !self.mine.get(at).copied().unwrap_or(false) {
+                // Another part's place: the same width as a chip, nothing drawn.
+                s.chip(at, at + 1, false, 0, |_, _, _| 28.0)
+            } else {
+                let (id, name, icon, suppressed, ty, kind) = feature;
+                let sketch_state = matches!(kind, TimelineKind::Sketch).then(|| sketch_states.get(*id)).flatten();
+                let res = results.get(&app.session.model, at, *id);
+                let rolled = at >= self.marker;
+                let numbered = format!("#{} {name}", at + 1);
+                let tip = || feature_tooltip(&numbered, ty, res, rolled, sketch_state);
+                let rect = s.step(&history_bar::Step {
+                    id: *id,
+                    slot: at,
+                    label: name,
+                    icon,
+                    icon_accent: self.rows.accents.get(at).copied().flatten(),
+                    state: history_bar::StepState {
+                        selected: self.picked.contains(id),
+                        highlighted: self.from_view.contains(&Some(*id)) || lit,
+                        rolled_back: rolled,
+                        suppressed: *suppressed,
+                        last_done: at + 1 == self.marker,
+                    },
+                    error: res.is_some_and(|r| r.error.is_some()),
+                    warning: res.is_some_and(has_warning),
+                    ink: sketch_state.and_then(|state| state.ink(&t)),
+                    tip: &tip,
+                    handle: self.rows.handles.get(at),
+                });
+                self.cues.after(s.painter(), rect, self.part);
+                rect
+            };
+            if let Some(places) = self.places.as_deref_mut() {
+                places.xs[at] = (rect.left(), rect.right());
+            }
         }
     }
 }
 
-/// One bar by part (C) is the History bar itself, unless split into rows.
+/// The one bar (DM-4.4) where the History bar itself shows a design with parts (docked at the
+/// bottom from the left): every part's features, at their places.
 pub(crate) fn one_bar(app: &SolveApp) -> bool {
-    app.session.doc.has_parts() && crate::parts_ui::rows_style() == crate::parts_ui::RowsStyle::OneBar
-}
-
-/// The one bar's part filter at `x` in the bar `r`: All parts, one part, or All, split (a row per
-/// part). Returns where it ends.
-pub(crate) fn filter(app: &mut SolveApp, ui: &mut egui::Ui, x: f32, r: Rect) -> f32 {
-    use crate::parts_ui::PartFilter;
-    let t = Tokens::get();
-    let parts = rows(app);
-    let current = crate::parts_ui::part_filter();
-    let name_of = |f: PartFilter| match f {
-        PartFilter::All => "All parts".to_string(),
-        PartFilter::Split => "All, split".to_string(),
-        PartFilter::Part(p) => parts.iter().find(|r| r.0 == p).map_or_else(|| "Part".to_string(), |r| r.1.clone()),
-    };
-    let rect = Rect::from_min_size(pos2(x + t.space_4, r.center().y - 12.0), vec2(132.0, 24.0));
-    let mut choices = vec![PartFilter::All, PartFilter::Split];
-    choices.extend(parts.iter().map(|row| PartFilter::Part(row.0)));
-    let labels: Vec<String> = choices.iter().map(|f| name_of(*f)).collect();
-    let options: Vec<&str> = labels.iter().map(String::as_str).collect();
-    let mut at = choices.iter().position(|f| *f == current).unwrap_or(0);
-    ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
-        ui.set_width(rect.width());
-        crate::ui_kit::dropdown(ui, "dm44_part_filter", &mut at, &options);
-    });
-    let chosen = choices.get(at).copied().unwrap_or(PartFilter::All);
-    crate::scenario::publish_handle("dm44:part_filter", rect.center());
-    if chosen != current {
-        crate::parts_ui::set_part_filter(chosen);
-    }
-    rect.right() + t.space_8
+    app.session.doc.has_parts()
 }

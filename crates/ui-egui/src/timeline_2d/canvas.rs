@@ -128,7 +128,7 @@ impl VisualColumn {
 /// Renders the 2D Timeline dock contents.
 pub fn paint_timeline_2d(app: &mut SolveApp, ui: &mut Ui, floating: bool) {
     let t = Tokens::get();
-    set_layout(app.session.doc.has_parts() && !crate::parts_ui::large_chips(), !app.session.doc.timeline_groups.is_empty());
+    set_layout(app.session.doc.has_parts(), !app.session.doc.timeline_groups.is_empty());
     let accent = solidcraft_theme::TabAccent::current(ui.ctx());
     let total_rect = ui.max_rect();
     let painter = ui.painter().clone();

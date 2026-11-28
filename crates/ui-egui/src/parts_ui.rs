@@ -104,70 +104,9 @@ fn apply_pending_dock(app: &mut SolveApp) {
     }
 }
 
-/// How the bottom History shows a design with parts (DM-4.4; a prototype choice in the History's
-/// menus, so the variants can be compared).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RowsStyle {
-    /// (A) The active part's row at full height; the others thin strips with feature ticks that
-    /// open on hover. One marker through all.
-    Focus,
-    /// (B) Each part's row packs its own features; the marker shows in each row at the matching step.
-    Packed,
-    /// (C) One bar, each chip tinted by its part, with a part filter at the left.
-    OneBar,
-    /// Build 5: a row per part, features at their places in the one history.
-    Aligned,
-}
-
-impl RowsStyle {
-    pub(crate) const ALL: [RowsStyle; 4] = [RowsStyle::Focus, RowsStyle::Packed, RowsStyle::OneBar, RowsStyle::Aligned];
-    pub(crate) fn id(self) -> &'static str {
-        match self {
-            RowsStyle::Focus => "focus",
-            RowsStyle::Packed => "packed",
-            RowsStyle::OneBar => "onebar",
-            RowsStyle::Aligned => "aligned",
-        }
-    }
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            RowsStyle::Focus => "Rows: Active Part in Focus (A)",
-            RowsStyle::Packed => "Rows: Packed (B)",
-            RowsStyle::OneBar => "Rows: One Bar by Part (C)",
-            RowsStyle::Aligned => "Rows: Aligned (build 5)",
-        }
-    }
-    pub(crate) fn from_id(id: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|s| s.id() == id)
-    }
-}
-
-/// What the one bar (C) shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PartFilter {
-    All,
-    /// A row per part.
-    Split,
-    Part(u64),
-}
 
 thread_local! {
-    static STYLE: std::cell::Cell<RowsStyle> = const { std::cell::Cell::new(RowsStyle::OneBar) };
-    static FILTER: std::cell::Cell<PartFilter> = const { std::cell::Cell::new(PartFilter::All) };
     static JOINTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-pub(crate) fn rows_style() -> RowsStyle {
-    STYLE.with(std::cell::Cell::get)
-}
-pub(crate) fn set_rows_style(style: RowsStyle) {
-    STYLE.with(|s| s.set(style));
-}
-pub(crate) fn part_filter() -> PartFilter {
-    FILTER.with(std::cell::Cell::get)
-}
-pub(crate) fn set_part_filter(filter: PartFilter) {
-    FILTER.with(|f| f.set(filter));
 }
 
 /// Whether a design with parts shows its joints in the History (hidden until asked for from the
@@ -179,50 +118,21 @@ pub(crate) fn set_show_joints(on: bool) {
     JOINTS.with(|j| j.set(on));
 }
 
-/// Whether a design with parts shows the bottom History as the rows panel: every style but the one
-/// bar, which is the History bar itself unless split into rows; and the grid under Large Chips.
+/// Whether a design with parts shows the bottom History as the part rows panel (DM-4.4 build 8):
+/// always; its layout follows its height (`timeline::parts_rows`).
 pub(crate) fn rows_panel(app: &SolveApp) -> bool {
-    app.session.doc.has_parts() && (large_chips() || rows_style() != RowsStyle::OneBar || part_filter() == PartFilter::Split)
+    app.session.doc.has_parts()
 }
 
-/// The DM-4.4 choices in the History's menus: the rows style, the joints and the part tree.
+/// The DM-4.4 choices in the History's menus: the joints and the part tree. The rows' layout has
+/// no choice of its own: it follows the panel's height.
 pub(crate) fn history_items(app: &SolveApp) -> Vec<crate::ui_kit::Item> {
     use crate::ui_kit::Item;
     if !app.session.doc.has_parts() {
         return Vec::new();
     }
-    let mut items = vec![Item::sep()];
-    for style in RowsStyle::ALL {
-        let item = Item::action("ui.dm44RowsStyle", style.label(), "timeline_2d").with(json!({ "style": style.id() }));
-        items.push(if rows_style() == style { item.key("current") } else { item });
-    }
-    if rows_style() == RowsStyle::OneBar {
-        let filters = std::iter::once((PartFilter::All, "Filter: All parts".to_string()))
-            .chain(std::iter::once((PartFilter::Split, "Filter: All, split".to_string())))
-            .chain(crate::timeline::parts_rows::rows(app).into_iter().map(|(part, name, _)| (PartFilter::Part(part), format!("Filter: {name}"))));
-        for (filter, label) in filters {
-            let params = match filter {
-                PartFilter::All => json!({ "filter": "all" }),
-                PartFilter::Split => json!({ "filter": "split" }),
-                PartFilter::Part(part) => json!({ "filter": "part", "part": part }),
-            };
-            let item = Item::action("ui.dm44PartFilter", &label, "filter").with(params);
-            items.push(if part_filter() == filter { item.key("current") } else { item });
-        }
-    }
-    if rows_style() == RowsStyle::OneBar {
-        let labels = run_labels();
-        items.push(
-            Item::action("ui.dm44Cues", if labels { "Hide Part Run Labels (C1)" } else { "Show Part Run Labels (C1)" }, "label")
-                .with(json!({ "labels": !labels })),
-        );
-        let badges = badges();
-        items.push(
-            Item::action("ui.dm44Cues", if badges { "Hide Part Number Badges (C2)" } else { "Show Part Number Badges (C2)" }, "label")
-                .with(json!({ "badges": !badges })),
-        );
-    }
     let joints = JOINTS.with(std::cell::Cell::get);
+    let mut items = vec![Item::sep()];
     items.push(Item::action("ui.dm44Joints", if joints { "Hide Joints" } else { "Show Joints" }, "joint").with(json!({ "on": !joints })));
     // The vertical History (docked at the left) draws each part as a node of its tree.
     let on = app.preferences.timeline_left;
@@ -262,22 +172,6 @@ pub(crate) fn joint_owner(doc: &solidcraft_engine::doc::Document, joint: &solidc
         .unwrap_or(0)
 }
 
-/// The colour that tints a part's chips in the one bar (C).
-pub(crate) fn part_color(app: &SolveApp, part: u64) -> egui::Color32 {
-    const COLORS: [egui::Color32; 8] = [
-        egui::Color32::from_rgb(0x9a, 0xa4, 0xb4),
-        egui::Color32::from_rgb(0x2b, 0xb3, 0xa3),
-        egui::Color32::from_rgb(0xe0, 0x8a, 0x3c),
-        egui::Color32::from_rgb(0x9b, 0x6e, 0xe6),
-        egui::Color32::from_rgb(0xe0, 0x60, 0x9a),
-        egui::Color32::from_rgb(0xd8, 0xc0, 0x40),
-        egui::Color32::from_rgb(0x6c, 0xbf, 0x4a),
-        egui::Color32::from_rgb(0xe0, 0x5a, 0x5a),
-    ];
-    let at = app.session.doc.parts().iter().position(|p| *p == part).unwrap_or(0);
-    COLORS[at % COLORS.len()]
-}
-
 thread_local! {
     /// A height the rows panel asked for, kept per thread (each test's app is its own).
     static ROWS_HEIGHT: std::cell::Cell<Option<(f32, f32)>> = const { std::cell::Cell::new(None) };
@@ -302,102 +196,148 @@ pub(crate) fn apply_rows_height(app: &mut SolveApp) {
     let _ = app.run_panel_command("panel.resize", &params);
 }
 
+/// The part property that overrides a part's tag (Properties).
+pub(crate) const TAG_PROPERTY: &str = "Tag";
+
+/// The size characters of a tag: 0-9, then A-Z without I, L, O and U.
+const SIZES: &[u8] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/// A tag's letters from a name (Gabe's tag system): one word gives its first two letters
+/// (Bracket: BR), two words their initials (Base Plate: BP), more words the first two initials.
+pub(crate) fn tag_letters(name: &str) -> String {
+    let words: Vec<&str> = name.split(|c: char| c.is_whitespace() || c == '_' || c == '-').filter(|w| w.chars().any(char::is_alphanumeric)).collect();
+    let letters: String = match words.as_slice() {
+        [] => "PT".to_string(),
+        [one] => one.chars().filter(|c| c.is_alphanumeric()).take(2).collect(),
+        more => more.iter().take(2).filter_map(|w| w.chars().find(|c| c.is_alphanumeric())).collect(),
+    };
+    letters.to_uppercase()
+}
+
+/// The size character for a part whose largest extent is `size` (model units, mm): one class per
+/// doubling, from 4 mm (0) up.
+pub(crate) fn size_char(size: f64) -> char {
+    let class = if size.is_finite() && size > 0.0 { (size.log2().floor() - 2.0).clamp(0.0, (SIZES.len() - 1) as f64) as usize } else { 0 };
+    SIZES[class] as char
+}
+
 thread_local! {
-    static LARGE_CHIPS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Each part's size character once worked out, by design and part: a tag stays as it was first
+    /// shown while the part changes or the marker hides its bodies.
+    static SIZE_CLASS: std::cell::RefCell<std::collections::HashMap<(u64, u64), char>> = std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
-/// The rows of a design with parts show the 2D Timeline's grid instead (an option).
-pub(crate) fn large_chips() -> bool {
-    LARGE_CHIPS.with(std::cell::Cell::get)
+/// The part's size character: its bodies' largest extent, kept once worked out.
+fn part_size(app: &SolveApp, part: u64) -> Option<char> {
+    let key = (app.session.uid, part);
+    if let Some(c) = SIZE_CLASS.with(|m| m.borrow().get(&key).copied()) {
+        return Some(c);
+    }
+    let bodies = crate::browser::bodies_of_component(app, part);
+    if bodies.is_empty() {
+        return None;
+    }
+    let world = crate::open_meshing::shown_world(app);
+    let bounds = crate::viewport::body_bounds(app, &world)
+        .iter()
+        .filter(|(name, _)| bodies.contains(name))
+        .fold(solidcraft_engine::geom::Aabb3::EMPTY, |a, (_, b)| a.union(b));
+    if bounds.is_empty() {
+        return None;
+    }
+    let extent = |lo: f64, hi: f64| hi - lo;
+    let size = extent(bounds.min.x.into(), bounds.max.x.into()).max(extent(bounds.min.y.into(), bounds.max.y.into())).max(extent(bounds.min.z.into(), bounds.max.z.into()));
+    let c = size_char(size);
+    SIZE_CLASS.with(|m| m.borrow_mut().insert(key, c));
+    Some(c)
 }
 
-pub(crate) fn set_large_chips(on: bool) {
-    LARGE_CHIPS.with(|l| l.set(on));
+/// The part's tag (DM-4.4 build 8): its letters and size character, `×N` when it is placed N
+/// times; or the tag its Tag property sets.
+pub(crate) fn tag(app: &SolveApp, part: u64) -> String {
+    let doc = &app.session.doc;
+    let component = doc.components.iter().find(|c| c.id == part);
+    if let Some(own) = component.and_then(|c| c.properties.get(TAG_PROPERTY)).map(|t| t.trim()).filter(|t| !t.is_empty()) {
+        return own.to_string();
+    }
+    let name = match component {
+        Some(c) => c.name.as_str(),
+        None if doc.name.is_empty() => "Design",
+        None => doc.name.as_str(),
+    };
+    let mut tag = tag_letters(name);
+    tag.extend(part_size(app, part));
+    let placed = if part == 0 { 1 } else { doc.occurrences.iter().filter(|o| o.component == part).count() };
+    if placed > 1 {
+        tag.push_str(&format!("\u{d7}{placed}"));
+    }
+    tag
 }
 
-/// `ui.dm44 {style?, filter?, part?, joints?, part_tree?, large_chips?}` (control port, prototype):
-/// sets the History's choices for a design with parts and returns them.
+/// A placement's tag in the Browser: its part's tag without the count, `|` after it when the
+/// placement is a mirror image of the part.
+pub(crate) fn placement_tag(app: &SolveApp, component: u64, occurrence: u64) -> String {
+    let doc = &app.session.doc;
+    let mut tag = tag(app, component);
+    if let Some(at) = tag.find('\u{d7}') {
+        tag.truncate(at);
+    }
+    let mirrored = doc.occurrences.iter().find(|o| o.id == occurrence).is_some_and(|o| {
+        let m = o.transform;
+        let det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+            + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+        det < 0.0
+    });
+    if mirrored && !tag.ends_with('|') {
+        tag.push('|');
+    }
+    tag
+}
+
+/// `ui.dm44 {joints?, part_tree?, rows?, pin?}` (control port, prototype): shows the joints or
+/// the part tree; `rows` sets the rows panel's format (1: one bar, labels inline; 2: labels
+/// above; 3 or more: that many part rows), animated as a drag's release is; `pin` holds the
+/// panel's content at a height (a number) without snapping, or lets it go (null). Returns them.
 pub(crate) fn control(app: &mut SolveApp, p: &serde_json::Value) -> serde_json::Value {
-    if let Some(style) = p["style"].as_str().and_then(RowsStyle::from_id) {
-        set_rows_style(style);
-    }
-    match p["filter"].as_str() {
-        Some("all") => set_part_filter(PartFilter::All),
-        Some("split") => set_part_filter(PartFilter::Split),
-        Some("part") => set_part_filter(p["part"].as_u64().map_or(PartFilter::All, PartFilter::Part)),
-        _ => {}
-    }
     if let Some(on) = p["joints"].as_bool() {
         set_show_joints(on);
-    }
-    if let Some(on) = p["labels"].as_bool() {
-        set_run_labels(on);
-    }
-    if let Some(on) = p["badges"].as_bool() {
-        set_badges(on);
-    }
-    if let Some(on) = p["large_chips"].as_bool() {
-        set_large_chips(on);
     }
     if let Some(on) = p["part_tree"].as_bool() {
         set_part_tree(app, on);
     }
-    let filter = match part_filter() {
-        PartFilter::All => json!("all"),
-        PartFilter::Split => json!("split"),
-        PartFilter::Part(part) => json!(part),
-    };
+    if let Some(rows) = p["rows"].as_u64() {
+        crate::timeline::parts_rows::set_format(app, rows as usize);
+    }
+    match &p["pin"] {
+        serde_json::Value::Null if p.get("pin").is_some() => crate::timeline::parts_rows::pin(None),
+        v => {
+            if let Some(h) = v.as_f64() {
+                crate::timeline::parts_rows::pin(Some(h as f32));
+            }
+        }
+    }
+    let rows = crate::timeline::parts_rows::rows(app);
+    let tags: Vec<serde_json::Value> = rows.iter().map(|(part, name, _)| json!({ "part": part, "name": name, "tag": tag(app, *part) })).collect();
     json!({
-        "style": rows_style().id(),
-        "filter": filter,
         "joints": JOINTS.with(std::cell::Cell::get),
-        "large_chips": large_chips(),
-        "labels": run_labels(),
-        "badges": badges(),
         "part_tree": app.preferences.timeline_left,
+        "format": crate::timeline::parts_rows::format_state(),
+        "tags": tags,
     })
 }
 
-thread_local! {
-    /// The one bar's readable-without-colour cues (DM-4.4 build 7): C1 run labels, C2 part badges.
-    static RUN_LABELS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
-    static BADGES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-pub(crate) fn run_labels() -> bool {
-    RUN_LABELS.with(std::cell::Cell::get)
-}
-pub(crate) fn set_run_labels(on: bool) {
-    RUN_LABELS.with(|c| c.set(on));
-}
-pub(crate) fn badges() -> bool {
-    BADGES.with(std::cell::Cell::get)
-}
-pub(crate) fn set_badges(on: bool) {
-    BADGES.with(|c| c.set(on));
-}
-
-/// What the one bar (C) reads once per frame to mark each chip's part without colour: each part's
-/// number (its row in the History, as the run labels and badges show it) and name, the part in
-/// focus (active, or picked in the Browser) whose chips stay bright, and the part whose Browser row
-/// is under the pointer, whose chips light up.
+/// What the part rows and the one bar read once per frame: the part in focus (active, or picked in
+/// the Browser), whose chips stay bright while the others' dim, and the part whose Browser row is
+/// under the pointer, whose chips light up.
 pub(crate) struct Cues {
-    pub(crate) labels: bool,
-    pub(crate) badges: bool,
-    parts: Vec<(u64, String)>,
     focus: Option<u64>,
     lit: Option<u64>,
-    /// The part of the chip drawn last, for the run labels.
-    last: Option<u64>,
-    /// An open group or folder chip was just drawn: its first step shares its slot, so no label
-    /// goes between them.
-    after_open_chip: bool,
 }
 
 impl Cues {
     pub(crate) fn of(app: &SolveApp, pointer: Option<egui::Pos2>) -> Self {
         let doc = &app.session.doc;
-        let parts: Vec<(u64, String)> = crate::timeline::parts_rows::rows(app).into_iter().map(|(part, name, _)| (part, name)).collect();
+        let parts: Vec<u64> = crate::timeline::parts_rows::rows(app).into_iter().map(|(part, ..)| part).collect();
         let active = doc.part_of(app.session.active_component);
         let picked = match app.tree.picked_components.as_slice() {
             [one] => doc.part_of(*one),
@@ -411,25 +351,16 @@ impl Cues {
             .then(|| {
                 parts
                     .iter()
-                    .map(|p| p.0)
+                    .copied()
                     .filter(|part| *part != 0)
                     .find(|part| {
                         let bodies = crate::browser::bodies_of_component(app, *part);
                         app.viewport.hover_bodies.iter().any(|b| bodies.contains(b))
                     })
-                    .or_else(|| parts.iter().any(|p| p.0 == 0).then_some(0))
+                    .or_else(|| parts.contains(&0).then_some(0))
             })
             .flatten();
-        Cues { labels: run_labels(), badges: badges(), parts, focus, lit, last: None, after_open_chip: false }
-    }
-
-    /// The part's number: its row in the History, from 1.
-    pub(crate) fn number(&self, part: u64) -> usize {
-        self.parts.iter().position(|p| p.0 == part).map_or(0, |i| i + 1)
-    }
-
-    fn name(&self, part: u64) -> &str {
-        self.parts.iter().find(|p| p.0 == part).map_or("", |p| p.1.as_str())
+        Cues { focus, lit }
     }
 
     /// Whether a chip of `part` is drawn lit (its Browser row is under the pointer).
@@ -437,85 +368,29 @@ impl Cues {
         self.lit == Some(part)
     }
 
-    /// A group or folder chip of the bar's own was drawn: a folded one ends the run (the next
-    /// feature starts a new one); an open one keeps its first step beside it.
-    pub(crate) fn chip(&mut self, open: bool) {
-        if open {
-            self.after_open_chip = true;
-        } else {
-            self.last = None;
-            self.after_open_chip = false;
-        }
+    /// Whether `part` is outside the part in focus: its chips and label are dimmed.
+    pub(crate) fn dims(&self, part: u64) -> bool {
+        self.focus.is_some_and(|f| f != part)
     }
 
-    /// Something else of the bar's own (joints, a tray's end) sits before the next step.
-    pub(crate) fn interrupt(&mut self) {
-        self.after_open_chip = false;
-    }
-
-    /// C1: a label ahead of each run of one part's features.
-    pub(crate) fn before(&mut self, s: &mut crate::history_bar::Strip<'_, '_>, part: u64) {
-        let new_run = self.last != Some(part);
-        self.last = Some(part);
-        if std::mem::take(&mut self.after_open_chip) || !self.labels || !new_run {
-            return;
-        }
-        let t = solidcraft_theme::Tokens::get();
-        let text = format!("{} {}", self.number(part), self.name(part));
-        let full = format!("Part {}: {}", self.number(part), self.name(part));
-        let dim = self.focus.is_some_and(|f| f != part);
-        s.inline(|ui, p, x, r| {
-            let font = egui::FontId::proportional(t.font_micro);
-            let mut job = egui::text::LayoutJob::simple(text, font, if dim { t.text_dim } else { t.text }, 64.0);
-            job.wrap.max_rows = 1;
-            job.wrap.break_anywhere = true;
-            job.wrap.overflow_character = Some('\u{2026}');
-            let galley = p.layout_job(job);
-            let size = egui::vec2(galley.size().x + 8.0, 16.0);
-            let tab = egui::Rect::from_min_size(egui::pos2(x + 4.0, r.top() + 6.0 + 14.0 - size.y / 2.0), size);
-            p.rect_filled(tab, 3.0, t.panel);
-            p.rect_stroke(tab, 3.0, egui::Stroke::new(1.0, if dim { t.border } else { t.text_dim }), egui::StrokeKind::Inside);
-            p.galley(egui::pos2(tab.left() + 4.0, tab.center().y - galley.size().y / 2.0), galley, t.text);
-            crate::scenario::publish_handle(&format!("dm44_run:{full}"), tab.center());
-            let response = ui.interact(tab, ui.scope_id().with(("dm44_run", x as i64)), egui::Sense::hover());
-            response.on_hover_text(full);
-            tab.right() + 4.0
-        });
-    }
-
-    /// After a chip of `part` is drawn at `rect`: the colour tint (a secondary cue), C2's badge,
-    /// and the dimming of chips outside the part in focus.
-    pub(crate) fn after(&self, app: &SolveApp, p: &egui::Painter, rect: egui::Rect, part: u64, rolled: bool) {
-        let t = solidcraft_theme::Tokens::get();
-        let color = part_color(app, part);
-        let tint = egui::Rect::from_min_max(egui::pos2(rect.left() + 3.0, rect.top() - 4.0), egui::pos2(rect.right() - 3.0, rect.top() - 1.5));
-        p.rect_filled(tint, 1.0, if rolled { color.gamma_multiply(0.4) } else { color });
-        if self.badges {
-            let number = self.number(part).to_string();
-            let font = egui::FontId::monospace(t.font_badge);
-            let galley = p.layout_no_wrap(number.clone(), font, t.text);
-            let size = egui::vec2((galley.size().x + 4.0).max(11.0), 11.0);
-            let badge = egui::Rect::from_min_size(rect.right_bottom() - size + egui::vec2(2.0, 2.0), size);
-            p.rect_filled(badge, 3.0, t.panel);
-            p.rect_stroke(badge, 3.0, egui::Stroke::new(1.0, t.text_dim), egui::StrokeKind::Inside);
-            p.galley(badge.center() - galley.size() / 2.0, galley, t.text);
-            crate::scenario::publish_handle(&format!("dm44_badge:{number}"), badge.center());
-        }
-        if self.focus.is_some_and(|f| f != part) {
+    /// Dims a chip of `part` drawn at `rect` when another part is in focus.
+    pub(crate) fn after(&self, p: &egui::Painter, rect: egui::Rect, part: u64) {
+        if self.dims(part) {
+            let t = solidcraft_theme::Tokens::get();
             p.rect_filled(rect.expand(1.0), 4.0, t.timeline.gamma_multiply(0.62));
         }
     }
 }
 
 thread_local! {
-    /// The part of the one bar's chip under the pointer, and the bodies this lit for it in the view.
+    /// The part of the chip under the pointer, and the bodies this lit for it in the view.
     static CHIP_PART: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
     static CHIP_BODIES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
-    /// The History bar reported its hovered chip since the last frame began.
+    /// The History reported its hovered chip since the last frame began.
     static CHIP_SEEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// At each frame's start: a chip hover the History bar did not report last frame (it is hidden,
+/// At each frame's start: a chip hover the History did not report last frame (it is hidden,
 /// docked elsewhere or narrowed) is taken back.
 fn expire_chip_hover(app: &mut SolveApp) {
     if !CHIP_SEEN.with(|c| c.replace(false)) && chip_hover_part().is_some() {
@@ -524,13 +399,13 @@ fn expire_chip_hover(app: &mut SolveApp) {
     }
 }
 
-/// The part whose chip is under the pointer in the one bar (its Browser row is lit).
+/// The part whose chip (or label) is under the pointer in the History (its Browser row is lit).
 pub(crate) fn chip_hover_part() -> Option<u64> {
     CHIP_PART.with(std::cell::Cell::get)
 }
 
-/// A chip of `part` is under the pointer in the one bar (or none is): its part's row is lit in the
-/// Browser and its bodies in the view. Only the bodies this lit are taken back.
+/// A chip of `part` is under the pointer in the History (or none is): its part's row is lit in
+/// the Browser and its bodies in the view. Only the bodies this lit are taken back.
 pub(crate) fn chip_hover(app: &mut SolveApp, part: Option<u64>) {
     CHIP_SEEN.with(|c| c.set(true));
     // The same part still hovered keeps what it lit; nothing hovered and nothing lit is done.

@@ -2202,6 +2202,10 @@ fn occurrence_rows_inner(
     } else {
         crate::render_workspace::scene::Decoration::default()
     };
+    // A part shows its tag after its name (DM-4.4 build 8), as its History row labels it.
+    let is_part = on_screen && app.session.doc.components.iter().any(|c| c.id == placement.component && c.timeline);
+    let secondary =
+        if is_part && appearance.name.is_empty() { crate::parts_ui::placement_tag(app, placement.component, placement.occurrence) } else { appearance.name.clone() };
     let row = Row {
         depth,
         fold: folds.then_some(open),
@@ -2209,7 +2213,7 @@ fn occurrence_rows_inner(
         icon: part_icon(app, placement.component),
         label: &placement.label,
         swatch: appearance.swatch,
-        secondary: &appearance.name,
+        secondary: &secondary,
         count: &appearance.count,
         name: true,
         rename: true,

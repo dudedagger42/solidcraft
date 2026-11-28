@@ -7,8 +7,6 @@ use crate::scenario::Harness;
 #[test]
 fn history_bar_shows_one_parts_timeline() {
     let mut h = Harness::new();
-    // The one bar (C) shows every part; this is the bar's own scope by part.
-    crate::parts_ui::set_rows_style(crate::parts_ui::RowsStyle::Focus);
     h.app.home.open = false;
     h.app.run("solid.box", json!({"length": 10, "width": 10, "height": 10, "body_name": "Base"})).unwrap();
     assert_eq!(crate::timeline_scope::shown(&h.app), None, "no parts: the whole design");
@@ -157,35 +155,6 @@ fn the_history_can_be_grouped_by_part() {
     assert!(crate::scenario::handle_at("history-part:Lid").is_some(), "the Part History window draws the part nodes");
 }
 
-#[test]
-fn part_rows_are_history_strips_unless_large_chips_is_on() {
-    let mut h = Harness::new();
-    h.app.home.open = false;
-    h.app.run("solid.box", json!({"length": 10, "width": 10, "height": 10, "body_name": "Base", "name": "BaseBox"})).unwrap();
-    h.app.run("part.create", json!({"name": "Lid"})).unwrap();
-    h.app.run("solid.box", json!({"length": 5, "width": 5, "height": 5, "corner": [0, 0, 10], "body_name": "Cap", "name": "CapBox"})).unwrap();
-    crate::parts_ui::set_large_chips(false);
-    crate::parts_ui::set_rows_style(crate::parts_ui::RowsStyle::Aligned);
-    h.frames(4);
-    let rows = crate::timeline::parts_rows::rows(&h.app);
-    let counts: Vec<usize> = rows.iter().map(|r| r.2.iter().filter(|m| **m).count()).collect();
-    assert_eq!(rows.len(), 2, "the design's row and the Lid's: {counts:?}");
-    assert!(counts.iter().all(|c| *c >= 1), "each row holds its features: {counts:?}");
-    assert!(crate::scenario::handle_at("part_row:Lid").is_some(), "a label per part");
-    let base = crate::scenario::handle_at("timeline:BaseBox").expect("the design's row draws its feature");
-    let cap = crate::scenario::handle_at("timeline:CapBox").expect("the Lid's row draws its feature");
-    assert!(cap.y > base.y + 30.0, "one row per part: {base:?} {cap:?}");
-    assert!((cap.x - base.x - 32.0).abs() < 0.5, "the next place in the one history: {base:?} {cap:?}");
-    crate::timeline_2d::canvas::set_layout(true, true);
-    let items = crate::timeline_2d::option_items(&h.app);
-    let large = items.iter().find(|i| i.id == "ui.timeline2dLargeChips").expect("Large Chips is an option");
-    crate::context_menu::run_item(&mut h.app, large, egui::Pos2::ZERO);
-    h.frames(2);
-    let grid = !crate::timeline_2d::canvas::compact();
-    crate::parts_ui::set_large_chips(false);
-    assert!(grid, "Large Chips brings back the 2D Timeline's grid");
-}
-
 /// Two parts with a box each, the Lid active.
 fn two_parts() -> Harness {
     let mut h = Harness::new();
@@ -193,48 +162,91 @@ fn two_parts() -> Harness {
     h.app.run("solid.box", json!({"length": 10, "width": 10, "height": 10, "body_name": "Base", "name": "BaseBox"})).unwrap();
     h.app.run("part.create", json!({"name": "Lid"})).unwrap();
     h.app.run("solid.box", json!({"length": 5, "width": 5, "height": 5, "corner": [0, 0, 10], "body_name": "Cap", "name": "CapBox"})).unwrap();
-    crate::parts_ui::set_large_chips(false);
     h
 }
 
-#[test]
-fn focus_rows_show_the_active_part_whole_and_the_others_thin() {
-    let mut h = two_parts();
-    crate::parts_ui::set_rows_style(crate::parts_ui::RowsStyle::Focus);
-    h.frames(6);
-    let design = crate::timeline::parts_rows::rows(&h.app)[0].0;
-    let thin = crate::scenario::rect_of(&format!("dm44_thin:{design}")).expect("the design's row is a thin strip");
-    assert!(thin.height() < 20.0, "{thin:?}");
-    assert!(crate::scenario::handle_at("timeline:CapBox").is_some(), "the active part's row is the History bar");
+/// Holds the rows panel's content at `height` and lets the panel take it.
+fn held_at(h: &mut Harness, height: f32) -> serde_json::Value {
+    crate::timeline::parts_rows::pin(Some(height));
+    h.frames(8);
+    crate::timeline::parts_rows::format_state()
 }
 
 #[test]
-fn packed_rows_pack_each_parts_features_left() {
+fn the_part_rows_follow_the_panels_height() {
+    use crate::timeline::parts_rows::{LABEL_STRIP, ROW_HEIGHT};
     let mut h = two_parts();
-    crate::parts_ui::set_rows_style(crate::parts_ui::RowsStyle::Packed);
-    h.frames(4);
-    let base = crate::scenario::handle_at("timeline:BaseBox").unwrap();
-    let cap = crate::scenario::handle_at("timeline:CapBox").unwrap();
-    assert!((base.x - cap.x).abs() < 0.5, "each row starts at its first slot: {base:?} {cap:?}");
-    assert!(cap.y > base.y + 30.0);
-    crate::parts_ui::set_rows_style(crate::parts_ui::RowsStyle::Focus);
-}
-
-#[test]
-fn one_bar_is_the_history_bar_with_a_part_filter_until_split() {
-    let mut h = two_parts();
-    crate::parts_ui::set_rows_style(crate::parts_ui::RowsStyle::OneBar);
-    crate::parts_ui::set_part_filter(crate::parts_ui::PartFilter::All);
-    h.frames(4);
-    assert!(!crate::parts_ui::rows_panel(&h.app), "one bar: the History bar");
-    assert!(crate::scenario::handle_at("dm44:part_filter").is_some(), "the filter sits at the bar's left");
+    h.frames(10);
+    assert!(crate::parts_ui::rows_panel(&h.app), "a design with parts: the part rows");
+    let rows = crate::timeline::parts_rows::rows(&h.app);
+    assert_eq!(rows.len(), 2, "the design's row and the Lid's");
+    // Two parts open with both rows showing.
+    let state = crate::timeline::parts_rows::format_state();
+    assert_eq!(state["layout"], "rows", "{state}");
+    let base = crate::scenario::handle_at("timeline:BaseBox").expect("the design's row draws its feature");
+    let cap = crate::scenario::handle_at("timeline:CapBox").expect("the Lid's row draws its feature");
+    assert!(cap.y > base.y + 30.0, "one row per part: {base:?} {cap:?}");
+    assert!((cap.x - base.x - 32.0).abs() < 0.5, "the next place in the one history: {base:?} {cap:?}");
+    assert!(crate::scenario::handle_at("part_row:Lid").is_some(), "a label per row");
+    // One row: the one bar, each run's label inline before it.
+    let state = held_at(&mut h, ROW_HEIGHT);
+    assert_eq!(state["layout"], "inline", "{state}");
     let base = crate::scenario::handle_at("timeline:BaseBox").unwrap();
     let cap = crate::scenario::handle_at("timeline:CapBox").unwrap();
     assert!((base.y - cap.y).abs() < 0.5, "one bar: {base:?} {cap:?}");
-    crate::parts_ui::set_part_filter(crate::parts_ui::PartFilter::Split);
-    assert!(crate::parts_ui::rows_panel(&h.app), "split: a row per part");
-    crate::parts_ui::set_part_filter(crate::parts_ui::PartFilter::All);
-    crate::parts_ui::set_rows_style(crate::parts_ui::RowsStyle::Focus);
+    assert!(cap.x - base.x > 40.0, "the Lid's label sits between the runs: {base:?} {cap:?}");
+    let tag = crate::parts_ui::tag(&h.app, rows[1].0);
+    let label = crate::scenario::handle_at(&format!("dm44_run:{tag} Lid")).expect("the Lid's run label");
+    assert!(label.x < cap.x && (label.y - cap.y).abs() < 4.0, "inline before its run: {label:?} {cap:?}");
+    // A label strip taller: the labels above the bar, the chips at their places.
+    let state = held_at(&mut h, ROW_HEIGHT + LABEL_STRIP);
+    assert_eq!(state["layout"], "above", "{state}");
+    let base = crate::scenario::handle_at("timeline:BaseBox").unwrap();
+    let cap = crate::scenario::handle_at("timeline:CapBox").unwrap();
+    assert!((base.y - cap.y).abs() < 0.5 && (cap.x - base.x - 32.0).abs() < 0.5, "{base:?} {cap:?}");
+    let label = crate::scenario::handle_at(&format!("dm44_run:{tag} Lid")).unwrap();
+    assert!(label.y < cap.y - 14.0, "above the bar: {label:?} {cap:?}");
+    // Between the formats the rows are part way apart.
+    let state = held_at(&mut h, ROW_HEIGHT + LABEL_STRIP + 10.0);
+    assert_eq!(state["layout"], "between", "{state}");
+    let spread = state["spread"].as_f64().unwrap();
+    assert!(spread > 0.2 && spread < 0.8, "{state}");
+    // Let go, it glides to the nearest notch.
+    crate::timeline::parts_rows::pin(None);
+    h.frames(40);
+    let state = crate::timeline::parts_rows::format_state();
+    assert_eq!(state["layout"], "above", "{state}");
+    assert_eq!(state["gliding"], false, "{state}");
+}
+
+#[test]
+fn the_history_has_no_layout_toggles_with_parts() {
+    let h = two_parts();
+    let ids: Vec<String> = crate::timeline::transport_items(&h.app).iter().map(|i| i.id.clone()).collect();
+    for gone in ["ui.dm44RowsStyle", "ui.dm44PartFilter", "ui.dm44Cues", "ui.timeline2dLargeChips"] {
+        assert!(!ids.iter().any(|id| id == gone), "{gone} is gone: {ids:?}");
+    }
+    let ids: Vec<String> = crate::timeline_2d::option_items(&h.app).iter().map(|i| i.id.clone()).collect();
+    assert!(!ids.iter().any(|id| id == "ui.timeline2dLargeChips"), "{ids:?}");
+}
+
+#[test]
+fn a_part_tag_is_its_letters_and_its_size() {
+    use crate::parts_ui::{size_char, tag_letters};
+    assert_eq!(tag_letters("Bracket"), "BR");
+    assert_eq!(tag_letters("Base Plate"), "BP");
+    assert_eq!(tag_letters("left side panel"), "LS");
+    assert_eq!(tag_letters("dm44-interleaved"), "DI");
+    assert_eq!(size_char(5.0), '0');
+    assert_eq!(size_char(100.0), '4');
+    assert_eq!(size_char(5000.0), 'A');
+    assert_eq!(size_char(1.0e12), 'Z');
+    let mut h = two_parts();
+    h.frames(3);
+    let lid = h.app.session.doc.components.iter().find(|c| c.name == "Lid").unwrap().id;
+    assert_eq!(crate::parts_ui::tag(&h.app, lid), "LI0", "a 5 mm Lid");
+    h.app.run("component.metadata.set", json!({"component": lid, "properties": {"Tag": "CV9"}})).unwrap();
+    assert_eq!(crate::parts_ui::tag(&h.app, lid), "CV9", "its Tag property overrides it");
 }
 
 #[test]
@@ -267,29 +279,8 @@ fn joints_are_hidden_with_parts_until_asked_for() {
 }
 
 #[test]
-fn the_one_bar_marks_each_chips_part_without_colour() {
-    let mut h = two_parts();
-    crate::parts_ui::set_rows_style(crate::parts_ui::RowsStyle::OneBar);
-    crate::parts_ui::set_part_filter(crate::parts_ui::PartFilter::All);
-    crate::parts_ui::set_run_labels(true);
-    crate::parts_ui::set_badges(true);
-    h.frames(4);
-    assert!(crate::scenario::handle_at("dm44_run:Part 1: Untitled").is_some(), "a label ahead of the design's run");
-    assert!(crate::scenario::handle_at("dm44_run:Part 2: Lid").is_some(), "a label ahead of the Lid's run");
-    assert!(crate::scenario::handle_at("dm44_badge:2").is_some(), "the Lid's chips carry its number");
-    let base = crate::scenario::handle_at("timeline:BaseBox").unwrap();
-    let cap = crate::scenario::handle_at("timeline:CapBox").unwrap();
-    assert!(cap.x - base.x > 40.0, "the Lid's label sits between the runs: {base:?} {cap:?}");
-    crate::parts_ui::set_badges(false);
-    h.frames(2);
-    assert!(crate::scenario::handle_at("dm44_badge:2").is_none());
-}
-
-#[test]
 fn a_hovered_chip_lights_its_part_in_the_view() {
     let mut h = two_parts();
-    crate::parts_ui::set_rows_style(crate::parts_ui::RowsStyle::OneBar);
-    crate::parts_ui::set_part_filter(crate::parts_ui::PartFilter::All);
     h.frames(3);
     let lid = h.app.session.doc.components.iter().find(|c| c.name == "Lid").unwrap().id;
     crate::parts_ui::chip_hover(&mut h.app, Some(lid));

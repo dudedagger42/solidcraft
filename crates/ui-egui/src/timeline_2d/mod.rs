@@ -32,24 +32,24 @@ pub(crate) fn option_items(app: &SolveApp) -> Vec<crate::ui_kit::Item> {
         let item = Item::action(id, tr(key), icon).with(json!({ "on": !on }));
         if on { item.key("current") } else { item }
     };
+    // A design with parts (DM-4.4) shows its part rows here, not the grid: only their choices.
+    if app.session.doc.has_parts() {
+        return crate::parts_ui::history_items(app);
+    }
     let mut items = vec![
         toggle("ui.timeline2dCellDots", "ui.timeline_2d_dots", "grid", p.timeline_2d_cell_dots),
         toggle("ui.timeline2dActivation", "ui.timeline_2d_activation", "component", p.timeline_2d_component_activation),
         mode(RestoreState, "ui.timeline_2d_unsuppress_restore"),
         mode(UnsuppressAll, "ui.timeline_2d_unsuppress_all"),
     ];
-    if app.session.doc.has_parts() {
-        items.push(toggle("ui.timeline2dLargeChips", "ui.dm44_large_chips", "box", crate::parts_ui::large_chips()));
-        items.extend(crate::parts_ui::history_items(app));
-    }
     items
 }
 
 /// Draws the 2D Timeline into the area the panel host gives its `timeline-2d` panel, which owns
 /// the frame, the header with the playback controls and the resizable top edge.
 pub(crate) fn panel_contents(app: &mut SolveApp, ui: &mut Ui) {
-    // A design with parts (DM-4.4) shows a History strip per part; the grid is the Large Chips option.
-    if app.session.doc.has_parts() && !crate::parts_ui::large_chips() {
+    // A design with parts (DM-4.4) shows its part rows, laid out for the panel's height.
+    if app.session.doc.has_parts() {
         crate::timeline::parts_rows::part_rows(app, ui);
         return;
     }

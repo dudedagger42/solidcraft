@@ -1430,19 +1430,10 @@ fn timeline_strip(app: &mut SolveApp, ui: &mut egui::Ui, floating: bool, x: f32)
     // edited or picked component's features, after the path to it (`timeline_scope`).
     let strip = crate::timeline_fold::Strip { marker, from_view, floating, accent };
     crate::timeline_scope::follow(app);
-    // One bar by part (DM-4.4, C): its filter decides what the bar shows.
+    // One bar by part (DM-4.4): every part's features.
     let one_bar = parts_rows::one_bar(app);
     if one_bar {
-        // A part filter that names no part of this design (another tab, a deleted part) is All.
-        if let crate::parts_ui::PartFilter::Part(part) = crate::parts_ui::part_filter()
-            && !parts_rows::rows(app).iter().any(|row| row.0 == part)
-        {
-            crate::parts_ui::set_part_filter(crate::parts_ui::PartFilter::All);
-        }
-        app.tree.timeline_scope = match crate::parts_ui::part_filter() {
-            crate::parts_ui::PartFilter::Part(part) => crate::timeline_scope::Scope::Component(part),
-            _ => crate::timeline_scope::Scope::All,
-        };
+        app.tree.timeline_scope = crate::timeline_scope::Scope::All;
         app.tree.timeline_scope_forced = true;
     } else if std::mem::take(&mut app.tree.timeline_scope_forced) {
         // Leaving the one bar gives the bar back its own scope.
@@ -1454,7 +1445,7 @@ fn timeline_strip(app: &mut SolveApp, ui: &mut egui::Ui, floating: bool, x: f32)
     // path, whose click asks for it in what the next frame shows.
     let reveal_at = app.tree.timeline_reveal.and_then(|id| app.session.doc.features.iter().position(|f| f.id == id));
     let reveal = reveal_at.and_then(|i| history.view.find(i));
-    let x = if one_bar { parts_rows::filter(app, ui, x, r) } else { crate::timeline_scope::header(app, ui, &p, x, r) }.min(r.right() - t.space_24);
+    let x = crate::timeline_scope::header(app, ui, &p, x, r).min(r.right() - t.space_24);
     // A path click asks the next view to reveal the same feature. The old view must not
     // acknowledge that new request while finishing this frame.
     let reveal = reveal.filter(|_| history.within == crate::timeline_scope::shown(app));
@@ -1586,9 +1577,6 @@ impl history_bar::Contents for BarSteps<'_> {
                     let rect = s.chip(group.start, group.end, group.open, group.depth, |ui, p, at| {
                         crate::timeline_fold::group_chip(app, ui, p, at, &group, history, strip)
                     });
-                    if let Some(cues) = self.cues.as_mut() {
-                        cues.chip(group.open);
-                    }
                     let holds = self.reveal.is_some_and(|k| group.start <= k && k < group.end && (!group.open || group.component == editing));
                     if reveal_once(s.ui(), &mut self.reveal, holds, rect, egui::Align::Min) {
                         app.tree.timeline_reveal = None;
@@ -1599,9 +1587,6 @@ impl history_bar::Contents for BarSteps<'_> {
                     let rect = s.chip(folder.start, folder.end, folder.open, folder.depth, |ui, p, at| {
                         crate::timeline_folders::folder_chip(app, ui, p, at, &folder, history, strip)
                     });
-                    if let Some(cues) = self.cues.as_mut() {
-                        cues.chip(folder.open);
-                    }
                     if folder.open {
                         self.heads.push((folder.id, rect.left()));
                     }
@@ -1615,16 +1600,10 @@ impl history_bar::Contents for BarSteps<'_> {
                     let joints = history.folders.joints.get(&folder).cloned().unwrap_or_default();
                     let run = crate::dialogs_assembly::JointRun::Folder { id: folder, name: history.folders.name(folder) };
                     s.inline(|ui, p, x, r| crate::dialogs_assembly::joint_chips(app, ui, p, x, r, &joints, run));
-                    if let Some(cues) = self.cues.as_mut() {
-                        cues.interrupt();
-                    }
                     continue;
                 }
                 crate::timeline_fold::Entry::End(_) => {
                     s.end_tray();
-                    if let Some(cues) = self.cues.as_mut() {
-                        cues.interrupt();
-                    }
                     continue;
                 }
             };
@@ -1638,9 +1617,6 @@ impl history_bar::Contents for BarSteps<'_> {
             let rolled = i >= self.marker_view;
             let tip = || feature_tooltip(name, ty, res, rolled, sketch_state);
             let part = app.session.doc.features.get(at).map(|f| app.session.doc.part_of(f.component));
-            if let (Some(cues), Some(part)) = (self.cues.as_mut(), part) {
-                cues.before(s, part);
-            }
             let lit = matches!((self.cues.as_ref(), part), (Some(cues), Some(part)) if cues.lit(part));
             let rect = s.step(&history_bar::Step {
                 id: *id,
@@ -1663,7 +1639,7 @@ impl history_bar::Contents for BarSteps<'_> {
             });
             if let (Some(cues), Some(part)) = (self.cues.as_ref(), part) {
                 let painter = s.painter().clone();
-                cues.after(app, &painter, rect, part, rolled);
+                cues.after(&painter, rect, part);
             }
             // Only the step to reveal takes the strip's ui: taking it makes the steps out of view
             // after it read egui's memory again.
