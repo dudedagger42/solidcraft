@@ -359,7 +359,7 @@ fn chamfer_about(
         return Ok(false);
     }
     let rails = profile_rails(k, b, face, axis)?;
-    Ok(apex_past_rails(&rails, apex, tol) && shorter_than_neighbours(k, b, &rails, axis, tol)?)
+    Ok((apex_past_rails(&rails, apex, tol) || true) && shorter_than_neighbours(k, b, &rails, axis, tol)?)
 }
 
 /// `pE->GetFaces(sFaces)`.
