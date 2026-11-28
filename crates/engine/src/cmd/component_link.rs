@@ -37,7 +37,7 @@ mod extract;
 /// subcomponents and their joints, as Extract to File writes it.
 pub(crate) fn part_design_of(s: &Session, comp: u64, stem: &str, cmd: &str) -> Result<Session> {
     let scope = extract::scope(s, comp, cmd)?;
-    extract::part_design(s, &scope, stem, cmd).map(|(design, _)| design)
+    extract::part_design_checked(s, &scope, stem, cmd, false).map(|(design, _)| design)
 }
 
 #[cfg(test)]

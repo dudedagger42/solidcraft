@@ -437,6 +437,12 @@ pub(super) fn scope(s: &Session, comp: u64, cmd: &str) -> Result<Scope> {
 /// The design `sc` makes on its own, called `stem`, evaluated and checked to build the bodies it
 /// has here; with notes on what stays behind.
 pub(super) fn part_design(s: &Session, sc: &Scope, stem: &str, cmd: &str) -> Result<(Session, Vec<String>)> {
+    part_design_checked(s, sc, stem, cmd, true)
+}
+
+/// [`part_design`], `same` checking that it builds the bodies it has here. A part pushed to its
+/// source (DM-4.4) need not: what features outside it do to its bodies stays here.
+pub(super) fn part_design_checked(s: &Session, sc: &Scope, stem: &str, cmd: &str, same: bool) -> Result<(Session, Vec<String>)> {
     let source = &s.doc;
     let (comp, name, bodies) = (sc.comp, &sc.name, &sc.bodies);
     // Features from outside that built its bodies come along at the new design's root
@@ -550,6 +556,9 @@ pub(super) fn part_design(s: &Session, sc: &Scope, stem: &str, cmd: &str) -> Res
     let failing: Vec<String> = part.model.results.iter().filter_map(|r| r.error.as_ref().map(|e| format!("{} ({e})", r.name))).take(5).collect();
     if !failing.is_empty() {
         return Err(bad(cmd, format!("{name} does not build on its own: {}", failing.join("; "))));
+    }
+    if !same {
+        return Ok((part, notices));
     }
     let (state, built) = (s.model.state(), part.model.state());
     if built.bodies.len() != bodies.len() {
