@@ -156,6 +156,21 @@ pub(crate) fn ask_push(app: &SolveApp, part: u64) {
 
 /// Once a frame, after the link badges: watch the source files, and act on what the badges say.
 pub(crate) fn tick(app: &mut SolveApp, ctx: &egui::Context) {
+    // A dialog or notice about another design (another tab, or one closed or reopened since)
+    // goes; a conflict it asked about is asked again when that design is shown.
+    let uid = app.session.uid;
+    SYNC.with(|s| {
+        let mut s = s.borrow_mut();
+        if let Some((doc, dialog)) = s.dialog.filter(|(doc, _)| *doc != uid) {
+            s.dialog = None;
+            if let Dialog::Conflict(part) = dialog {
+                s.handled.remove(&(doc, part));
+            }
+        }
+        if s.notice.as_ref().is_some_and(|n| n.doc != uid) {
+            s.notice = None;
+        }
+    });
     if app.session.doc.sources.is_empty() {
         return;
     }
