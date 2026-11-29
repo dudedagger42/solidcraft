@@ -156,8 +156,10 @@ pub(crate) fn ask_push(app: &SolveApp, part: u64) {
 
 /// Once a frame, after the link badges: watch the source files, and act on what the badges say.
 pub(crate) fn tick(app: &mut SolveApp, ctx: &egui::Context) {
-    // A dialog or notice about another design (another tab, or one closed or reopened since)
-    // goes; a conflict it asked about is asked again when that design is shown.
+    // A dialog about another design (another tab, or one closed or reopened since) goes; a
+    // conflict it asked about is asked again when that design is shown, and a push it confirmed
+    // is the user's to start again. A notice stays, hidden, with its Undo (a push's Undo is the
+    // only way to put the file back) until its design is shown again.
     let uid = app.session.uid;
     SYNC.with(|s| {
         let mut s = s.borrow_mut();
@@ -166,9 +168,6 @@ pub(crate) fn tick(app: &mut SolveApp, ctx: &egui::Context) {
             if let Dialog::Conflict(part) = dialog {
                 s.handled.remove(&(doc, part));
             }
-        }
-        if s.notice.as_ref().is_some_and(|n| n.doc != uid) {
-            s.notice = None;
         }
     });
     if app.session.doc.sources.is_empty() {
@@ -256,7 +255,7 @@ pub(crate) fn tick(app: &mut SolveApp, ctx: &egui::Context) {
 /// Draws the notice and the dialogs.
 pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
     show_notice(app, ctx);
-    // A dialog about another design waits until that design is shown again.
+    // (A dialog about another design was dropped by `tick`.)
     let Some(dialog) = SYNC.with(|s| s.borrow().dialog.filter(|(doc, _)| *doc == app.session.uid).map(|(_, d)| d)) else { return };
     let part = match dialog {
         Dialog::Push(part) | Dialog::Conflict(part) => part,
@@ -350,6 +349,10 @@ fn show_notice(app: &mut SolveApp, ctx: &egui::Context) {
 
     let Some((text, undo)) = SYNC.with(|s| {
         let mut s = s.borrow_mut();
+        // A notice hidden behind another design does not run out meanwhile.
+        if let Some(n) = s.notice.as_mut().filter(|n| n.doc != uid) {
+            n.until = n.until.max(Instant::now() + Duration::from_secs(10));
+        }
         if s.notice.as_ref().is_some_and(|n| Instant::now() >= n.until) {
             s.notice = None;
         }
