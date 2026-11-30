@@ -5037,6 +5037,22 @@ impl BrepCreationAccess<FilletObject> for SessionObjects<'_> {
         fit_size::largest_size_on_its_faces(k, self.target, current, only)
     }
 
+    fn creation_whole_rollover_onset(
+        &mut self,
+        k: &mut Kernel,
+        solver: FilletObject,
+    ) -> Result<Option<f64>> {
+        let FilletObject::Solver(id) = solver else {
+            return Err(invalid("object is not a solver"));
+        };
+        let current = self
+            .solvers
+            .get_mut(id.0 as usize)
+            .and_then(Option::as_mut)
+            .ok_or_else(|| invalid("solver is not live in this session"))?;
+        fit_size::whole_rollover_onset(k, self.target, current)
+    }
+
     fn creation_corner_leaves_face(
         &mut self,
         k: &mut Kernel,
