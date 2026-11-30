@@ -2560,4 +2560,28 @@ mod tests {
         assert!(r.is_err());
         assert!(!oob(&s));
     }
+
+    #[test]
+    fn probe_22991_large_net_timing() {
+        let k = Kernel::default();
+        let n = 300usize;
+        let z = |x: f64, y: f64| 5.0 * crate::math::det::sin(x / 7.0) * crate::math::det::cos(y / 9.0);
+        let rows: Vec<Vec<crate::nurbs::math::CPoint>> = (0..n)
+            .map(|i| (0..n).map(|j| { let (x, y) = (i as f64, j as f64); crate::nurbs::math::CPoint::from_point(Point3::new(x, y, z(x, y))) }).collect())
+            .collect();
+        let knots: Vec<f64> = [vec![0.0; 4], (1..(n - 3)).map(|i| i as f64).collect(), vec![(n - 3) as f64; 4]].concat();
+        let s = Surface::from(BSplineSurface::from_data(n - 1, n - 1, 3, 3, knots.len() - 1, knots.len() - 1, &rows, &knots, &knots).unwrap());
+        let domain = s.natural_uv_domain_with_nurb(&k).unwrap();
+        let mut total = 0.0;
+        let t0 = std::time::Instant::now();
+        for i in 0..400 {
+            let (x, y) = (10.0 + 0.7 * f64::from(i), 20.0 + 0.6 * f64::from(i));
+            let p = Point3::new(x, y, z(x, y) + 3.0);
+            let found = s
+                .global_point_solve::<crate::surface::surface::p4::NoObject>(&k, None, &domain, SolverOperation::Minimize, p, 1e-5, None, SolutionRequested::All)
+                .unwrap();
+            total += found.as_slice().iter().map(|x| x.start.solution_value).fold(f64::INFINITY, f64::min);
+        }
+        eprintln!("PROBE large net 300x300: 400 off-surface drops in {:?}, sum of distances {total:.9}", t0.elapsed());
+    }
 }
