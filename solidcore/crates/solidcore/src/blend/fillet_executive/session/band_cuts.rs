@@ -21,14 +21,15 @@
 //!
 //! Deviations: the fork's out-params are returned (`None` for no cut). The solutions of
 //! `SmSurface::GlobalCurveIntersect` carry no object handles (the fork reads only their
-//! parameters). Every loop is bounded by fixed counts (32 steps, 40 bisections, halvings
-//! down to a millionth of the radius) or by the part's edges and faces (the stretches
-//! between a band's events); there is no recursion.
+//! parameters). A cutting section's limit is the first radius going up from 0 that cuts
+//! ([`climb_up`], solidcore#3459), where the fork halves down from the ball's radius. Every
+//! loop is bounded by fixed counts (32 steps; the climbs of [`climb_up`]) or by the part's
+//! edges and faces (the stretches between a band's events); there is no recursion.
 
 // the fork's NaN-safe tests (`!(a > b)`) are kept as written
 #![allow(clippy::neg_cmp_op_on_partial_ord)]
 use crate::blend::fillet_executive::session::ball_regular::{
-    ball_law, ball_section_at, rolls_a_ball, set_ball_radius,
+    ball_law, ball_section_at, climb_up, rolls_a_ball, set_ball_radius, Climb,
 };
 use crate::blend::fillet_executive::session::SolverObject;
 use crate::blend::fillet_solver::p1::{FilletSurfaceGeneratorType, SeamDomain};
@@ -95,9 +96,6 @@ fn filleted_edge_curve(target: &Brep, edge: crate::topology::EdgeId) -> Result<C
 
 /// `lSteps`: the sections along the edge.
 const STEPS: usize = 32;
-
-/// `lBisections`: the bisection steps on the ball's radius.
-const BISECTIONS: usize = 40;
 
 /// `smos_Max` of two doubles.
 fn smos_max(a: f64, b: f64) -> f64 {
@@ -1849,8 +1847,11 @@ fn point_in_material(
 /// At the middles of 32 equal steps of the edge (as [`super::ball_regular::ball_is_regular`]),
 /// with the body's edges crossing a section's plane found at most once. A section where no
 /// material lies behind the blend's section is a cut where sections either side of its run
-/// along the edge keep material. The limit is then found at each cutting section by
-/// bisection on the ball's radius, least over the sections. A constant ball only.
+/// along the edge keep material. The limit is then found at each cutting section as the
+/// first radius going up from 0 on the section continued from the edge that does not keep
+/// material ([`climb_up`], solidcore#3459: the fork halves down from the ball's radius, then
+/// bisects), least over the sections; a section that keeps material at every radius up to the
+/// ball's own is not a cut. A constant ball only.
 ///
 /// `target` is the body blended; it holds the solver's edge use.
 ///
@@ -1879,8 +1880,8 @@ pub(crate) fn band_cuts_the_part_cached(
 }
 
 /// The sections [`band_cuts_the_part`] judges along a convex blend's edge: at the middles of
-/// its 32 equal steps, each section's parameter, the body's edges crossing its plane, the
-/// section found near it, and whether it keeps material behind it (`0`), takes all of the part
+/// its 32 equal steps, each section's parameter, the body's edges crossing its plane, and
+/// whether it keeps material behind it (`0`), takes all of the part
 /// between the rails (`1`) or is not judged (`2`). In the edge's curve's direction: the first
 /// section lies nearest the curve's start.
 pub(crate) struct BandSections {
@@ -1891,7 +1892,6 @@ pub(crate) struct BandSections {
     chord: bool,
     ts: Vec<f64>,
     crossings: Vec<PlaneCrossings>,
-    nears: Vec<Option<TsectPnt>>,
     states: Vec<u8>,
 }
 
@@ -2015,7 +2015,6 @@ pub(crate) fn band_sections(
     // material behind it (0), takes all of the part between the rails (1), or is not judged (2)
     let mut ts: Vec<f64> = Vec::new();
     let mut all_crossings: Vec<PlaneCrossings> = Vec::new();
-    let mut nears: Vec<Option<TsectPnt>> = Vec::new();
     let mut states: Vec<u8> = Vec::new();
     let mut near: Option<TsectPnt> = None;
     for j in 0..STEPS {
@@ -2030,7 +2029,6 @@ pub(crate) fn band_sections(
         };
         if !(tangent.length() > EFF_ZERO) {
             all_crossings.push(PlaneCrossings::new(point, tangent));
-            nears.push(None);
             states.push(2);
             continue;
         }
@@ -2050,7 +2048,6 @@ pub(crate) fn band_sections(
             &mut near,
         )?;
         all_crossings.push(crossings);
-        nears.push(near.clone());
         states.push(if judged.found {
             u8::from(!judged.keeps)
         } else {
@@ -2077,9 +2074,20 @@ pub(crate) fn band_sections(
         chord,
         ts,
         crossings: all_crossings,
-        nears,
         states,
     }))
+}
+
+/// A judged section as a step of [`climb_up`]'s climb: it keeps material (or stays inside the
+/// part), with its setback; it does not; or none is found.
+fn climb_of(judged: &Section) -> Climb<f64> {
+    if !judged.found {
+        Climb::Unfound
+    } else if judged.keeps {
+        Climb::Holds(judged.setback)
+    } else {
+        Climb::Fails(judged.setback)
+    }
 }
 
 /// [`band_cuts_the_part`] from the blend's sections `s` ([`band_sections`]): the largest
@@ -2103,7 +2111,7 @@ pub(crate) fn band_cut_of(
         None => cache_slot.insert(BandCutCache::new(k, target)?),
     };
     let (curve, own, chord) = (&s.curve, s.own, s.chord);
-    let (ts, all_crossings, nears, states) = (&s.ts, &mut s.crossings, &s.nears, &s.states);
+    let (ts, all_crossings, states) = (&s.ts, &mut s.crossings, &s.states);
     // a run of sections that take all of the part cuts it in two only where sections either side
     // of the run along the edge keep material: a run that reaches an end of the edge (a tip, where
     // the part runs out thinner than the band) blends that end away and leaves the part whole,
@@ -2135,12 +2143,11 @@ pub(crate) fn band_cut_of(
             let Some(crossings) = all_crossings.get_mut(m) else {
                 continue;
             };
-            // the largest radius that keeps material behind its section here
-            let mut at = nears.get(m).cloned().flatten();
-            let radius = own;
-            let (mut lo, mut hi, mut lo_setback) = (0.0_f64, radius, 0.0);
-            let mut tr = 0.5 * radius;
-            while tr > 1.0e-6 * radius {
+            // the largest radius that keeps material behind its section here, going up from 0
+            // (solidcore#3459, `climb_up`); none where every radius up to the ball's own keeps
+            // it on the section continued from the edge (the cut at the ball's own radius is
+            // another branch of the section, which the ball rolling from the edge never reaches)
+            let Some(climbed) = climb_up(own, None, |r, at| {
                 let judged = keeps(
                     k,
                     target,
@@ -2150,42 +2157,16 @@ pub(crate) fn band_cut_of(
                     chord,
                     own,
                     t,
-                    tr,
+                    r,
                     Judge::KeepsMaterial(crossings),
-                    &mut at,
+                    at,
                 )?;
-                if judged.found && judged.keeps {
-                    lo = tr;
-                    lo_setback = judged.setback;
-                    break;
-                }
-                hi = tr;
-                tr *= 0.5;
-            }
-            let mut i = 0;
-            while i < BISECTIONS && lo > 0.0 {
-                let mid = 0.5 * (lo + hi);
-                let judged = keeps(
-                    k,
-                    target,
-                    cache,
-                    solver,
-                    curve,
-                    chord,
-                    own,
-                    t,
-                    mid,
-                    Judge::KeepsMaterial(crossings),
-                    &mut at,
-                )?;
-                if judged.found && judged.keeps {
-                    lo = mid;
-                    lo_setback = judged.setback;
-                } else {
-                    hi = mid;
-                }
-                i += 1;
-            }
+                Ok(climb_of(&judged))
+            })?
+            else {
+                continue;
+            };
+            let (lo, lo_setback) = (climbed.works, climbed.held.unwrap_or(0.0));
             if cut.is_none_or(|c| lo < c.radius) {
                 cut = Some(BandCut {
                     radius: lo,
@@ -2207,8 +2188,7 @@ pub(crate) fn band_cut_of(
 /// between the stations where the way the section meets the part can change, so that every
 /// stretch is judged and the judgement is exact there; faces at the blended edge's ends (the
 /// corners trim the blend there) are not judged. The limit at each crossing section is found
-/// as the cut's is (halving from the ball's radius, then 40 bisections), least over the
-/// sections. A constant ball only. `None` where no section breaks through, which needs no
+/// as the cut's is (going up from 0, [`climb_up`]), least over the sections. A constant ball only. `None` where no section breaks through, which needs no
 /// section where the part has no face to break through ([`ThroughFaces::decides`]).
 ///
 /// # Errors
@@ -2331,12 +2311,11 @@ pub(crate) fn band_breaks_through_the_part_cached(
         if !judged.found || judged.keeps {
             continue;
         }
-        // the largest radius whose section here stays inside the part
-        let mut at = near.clone();
-        let (mut lo, mut hi, mut lo_setback) = (0.0_f64, own, 0.0);
-        let mut tr = 0.5 * own;
-        while tr > 1.0e-6 * own {
-            let s = keeps(
+        // the largest radius whose section here stays inside the part, going up from 0
+        // (solidcore#3459, `climb_up`); none where every radius up to the ball's own stays
+        // inside on the section continued from the edge
+        let Some(climbed) = climb_up(own, None, |r, at| {
+            let judged = keeps(
                 k,
                 target,
                 cache,
@@ -2345,42 +2324,16 @@ pub(crate) fn band_breaks_through_the_part_cached(
                 chord,
                 own,
                 t,
-                tr,
+                r,
                 Judge::StaysInside(&faces),
-                &mut at,
+                at,
             )?;
-            if s.found && s.keeps {
-                lo = tr;
-                lo_setback = s.setback;
-                break;
-            }
-            hi = tr;
-            tr *= 0.5;
-        }
-        let mut i = 0;
-        while i < BISECTIONS && lo > 0.0 {
-            let mid = 0.5 * (lo + hi);
-            let s = keeps(
-                k,
-                target,
-                cache,
-                solver,
-                &curve,
-                chord,
-                own,
-                t,
-                mid,
-                Judge::StaysInside(&faces),
-                &mut at,
-            )?;
-            if s.found && s.keeps {
-                lo = mid;
-                lo_setback = s.setback;
-            } else {
-                hi = mid;
-            }
-            i += 1;
-        }
+            Ok(climb_of(&judged))
+        })?
+        else {
+            continue;
+        };
+        let (lo, lo_setback) = (climbed.works, climbed.held.unwrap_or(0.0));
         if out.is_none_or(|c| lo < c.radius) {
             out = Some(BandCut {
                 radius: lo,

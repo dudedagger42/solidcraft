@@ -161,7 +161,7 @@ fn least_progress(dx: f64, r: f64) -> Option<f64> {
     let n = 7200;
     let mut least = f64::MAX;
     for i in 0..n {
-        let t = std::f64::consts::TAU * i as f64 / n as f64;
+        let t = std::f64::consts::TAU * f64::from(i) / f64::from(n);
         least = least.min(progress(dx, r, t)?);
     }
     Some(least)

@@ -24,7 +24,8 @@
 //! | `ball_section_at` (private) | `sm_BallSectionAt`                               |
 //! | `solve_section` (private)  | none (`sm_BallSectionAt`'s solves, wrapping a closed base's seam) |
 //! | `regular_at` (private)     | `sm_RegularAt`                                    |
-//! | `limit_up` (private)       | none (solidcore#3459: the fork halves down from the asked radius) |
+//! | `climb_up` (crate)         | none (solidcore#3459: the fork halves down from the asked radius) |
+//! | `limit_up` (private)       | none (solidcore#3459, `climb_up` for the ball's regularity) |
 //! | `local_least` (private)    | none (solidcore#3459: the fork refines about each margin's least section) |
 //!
 //! Deviations: the solver's virtuals are a match on the session's concrete solver
@@ -1006,7 +1007,7 @@ fn regular_at(
     Ok((regular, station, found))
 }
 
-/// The steps of [`limit_up`]'s climb from 0 to the ball's own radius.
+/// The steps of [`climb_up`]'s climb from 0 to the ball's own radius.
 const UP_STEPS: usize = 16;
 
 /// Whether a station's check is one that fails (neither regular nor unjudged).
@@ -1014,15 +1015,93 @@ fn fails(check: BallCheck) -> bool {
     check != BallCheck::Regular && check != BallCheck::Unjudged
 }
 
+/// What a section shows at a radius of [`climb_up`]'s climb: it holds, or it fails (each with
+/// what the caller keeps of it), or none is found.
+pub(crate) enum Climb<P> {
+    /// The section at the radius passes the caller's check.
+    Holds(P),
+    /// It does not.
+    Fails(P),
+    /// No section is found at the radius.
+    Unfound,
+}
+
+/// What [`climb_up`] finds at a section: the largest radius that holds (0 where none holds
+/// below the first that fails) with what the caller kept of it, and what it kept of the
+/// least radius found to fail above it (`None`: the section ceased to exist there).
+pub(crate) struct Climbed<P> {
+    /// The largest radius that holds.
+    pub works: f64,
+    /// What was kept of it.
+    pub held: Option<P>,
+    /// What was kept of the least radius found to fail.
+    pub failed: Option<P>,
+}
+
+/// Not the fork's (solidcore#3459): the first radius at which a constant ball's section at a
+/// station stops passing a check, going up from 0 to `own` (the ball's own radius) on the
+/// section continued from radius to radius ([`UP_STEPS`] steps, then [`BISECTIONS`]
+/// bisections between the last radius that holds and the first that does not): a check that
+/// fails, or the section ceasing to exist where it was found at a smaller radius (the faces'
+/// offsets pinch apart, where the centre's path has no point). `at` judges the section at a
+/// radius from the state the climb carries (the section found last, which it updates); the
+/// bisections start each from the state of the last radius that holds.
+///
+/// `None` where every radius of the climb holds up to `own`, or none finds a section. The fork
+/// halves down from the asked radius to the first radius that passes, which from a radius far
+/// over the limit can land on another branch of the section, one the ball rolling up from the
+/// edge never reaches.
+///
+/// # Errors
+/// Those of `at`.
+pub(crate) fn climb_up<S: Clone, P>(
+    own: f64,
+    start: S,
+    mut at: impl FnMut(f64, &mut S) -> Result<Climb<P>>,
+) -> Result<Option<Climbed<P>>> {
+    let mut state = start.clone();
+    let (mut lo, mut held, mut lo_state) = (0.0_f64, None, start);
+    let mut seen = false;
+    let mut first_fail: Option<(f64, Option<P>)> = None;
+    for i in 1..=UP_STEPS {
+        let r = own * i as f64 / UP_STEPS as f64;
+        match at(r, &mut state)? {
+            Climb::Holds(p) => {
+                (lo, held, lo_state, seen) = (r, Some(p), state.clone(), true);
+            }
+            Climb::Unfound if !seen => {} // no section yet at this radius: nothing to follow
+            Climb::Unfound => {
+                first_fail = Some((r, None));
+                break;
+            }
+            Climb::Fails(p) => {
+                first_fail = Some((r, Some(p)));
+                break;
+            }
+        }
+    }
+    let Some((mut hi, mut failed)) = first_fail else {
+        return Ok(None);
+    };
+    for _ in 0..BISECTIONS {
+        let mid = 0.5 * (lo + hi);
+        let mut s = lo_state.clone();
+        match at(mid, &mut s)? {
+            Climb::Holds(p) => (lo, held, lo_state) = (mid, Some(p), s),
+            Climb::Fails(p) => (hi, failed) = (mid, Some(p)),
+            Climb::Unfound => (hi, failed) = (mid, None),
+        }
+    }
+    Ok(Some(Climbed {
+        works: lo,
+        held,
+        failed,
+    }))
+}
+
 /// Not the fork's (solidcore#3459): the first radius at which a constant ball stops being
-/// regular at the section at the edge's `t`, going up from 0 to `own` (the ball's own radius)
-/// on the section continued from radius to radius ([`UP_STEPS`] steps, then [`BISECTIONS`]
-/// bisections between the last radius that is regular and the first that is not): a check
-/// that fails, or the section ceasing to exist where it was found at a smaller radius (the
-/// faces' offsets pinch apart, where the centre's path has no point). The fork halves down from
-/// the asked radius to the first radius that passes, which from a radius far over the limit
-/// can land on another branch of the section, one the ball rolling up from the edge never
-/// reaches; and it counts a section not found as regular.
+/// regular at the section at the edge's `t`, going up from 0 to `own` ([`climb_up`]): a check
+/// that fails, or the section ceasing to exist where it was found at a smaller radius.
 ///
 /// `(works, check)`: the largest radius that is regular there (for a face that does not
 /// enclose the ball, its radius of curvature there, as the fork's), and the check that fails
@@ -1040,51 +1119,30 @@ fn limit_up(
     t: f64,
     own: f64,
 ) -> Result<Option<(f64, BallCheck)>> {
-    let mut near = Near::default();
-    let (mut lo, mut s_lo, mut lo_near) = (0.0_f64, BallStation::default(), Near::default());
-    let mut seen = false;
-    let mut first_fail: Option<(f64, BallCheck)> = None;
-    for i in 1..=UP_STEPS {
-        let r = own * i as f64 / UP_STEPS as f64;
-        let (regular, station, found) = regular_at(k, target, solver, curve, t, r, &mut near)?;
-        if regular {
-            (lo, s_lo, lo_near, seen) = (r, station, near.clone(), true);
-            continue;
-        }
-        if !found && !seen {
-            continue; // no section yet at this radius: nothing to follow
-        }
-        let check = if found {
-            station.check
+    let climbed = climb_up(own, Near::default(), |r, near| {
+        let (regular, station, found) = regular_at(k, target, solver, curve, t, r, near)?;
+        Ok(if regular {
+            Climb::Holds(station)
+        } else if found {
+            Climb::Fails(station)
         } else {
-            BallCheck::Regressive // ceased: the fold at the offsets' tangency
-        };
-        first_fail = Some((r, check));
-        break;
-    }
-    let Some((mut hi, mut check)) = first_fail else {
+            Climb::Unfound
+        })
+    })?;
+    let Some(climbed) = climbed else {
         return Ok(None);
     };
-    for _ in 0..BISECTIONS {
-        let mid = 0.5 * (lo + hi);
-        let mut at = lo_near.clone();
-        let (regular, station, found) = regular_at(k, target, solver, curve, t, mid, &mut at)?;
-        if regular {
-            (lo, s_lo, lo_near) = (mid, station, at);
-        } else {
-            hi = mid;
-            check = if found {
-                station.check
-            } else {
-                BallCheck::Regressive
-            };
+    // a section that ceases: the fold at the offsets' tangency
+    let check = climbed
+        .failed
+        .map(|s| s.check)
+        .filter(|&c| fails(c))
+        .unwrap_or(BallCheck::Regressive);
+    let mut lo = climbed.works;
+    if let Some(held) = climbed.held {
+        if lo > 0.0 && check == BallCheck::NotEnclosed && held.fits < BIG_DOUBLE {
+            lo = held.fits;
         }
-    }
-    if !fails(check) {
-        check = BallCheck::Regressive;
-    }
-    if lo > 0.0 && check == BallCheck::NotEnclosed && s_lo.fits < BIG_DOUBLE {
-        lo = s_lo.fits;
     }
     Ok(Some((lo, check)))
 }
