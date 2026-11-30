@@ -24,6 +24,8 @@
 //! | `ball_section_at` (private) | `sm_BallSectionAt`                               |
 //! | `solve_section` (private)  | none (`sm_BallSectionAt`'s solves, wrapping a closed base's seam) |
 //! | `regular_at` (private)     | `sm_RegularAt`                                    |
+//! | `limit_up` (private)       | none (solidcore#3459: the fork halves down from the asked radius) |
+//! | `local_least` (private)    | none (solidcore#3459: the fork refines about each margin's least section) |
 //!
 //! Deviations: the solver's virtuals are a match on the session's concrete solver
 //! (`SmConstantRadiusAssistedFS` and `SmSurfaceSurfaceFS` inherit `SmConstantRadiusFS`'s;
@@ -31,9 +33,12 @@
 //! the port, so it always rolls a ball (the fork's `m_rLaw != NULL`). The fork's
 //! `EvaluatePoint` on the solver's offset keeps an extension it makes (a `const` cast);
 //! the port's [`OffsetSurface::evaluate_point_extending`] keeps it the same way, so the
-//! acting surface `GetExtendedBaseSurface` names is the fork's. Every loop is bounded by
-//! fixed counts (32 steps, 40 bisections, 80 golden-section steps, 24 steps out, and
-//! halvings down to a millionth of the radius); there is no recursion.
+//! acting surface `GetExtendedBaseSurface` names is the fork's. A constant ball's radius that
+//! works is not the fork's (solidcore#3459, [`ball_is_regular`]): the first radius going up
+//! from 0 that fails on the continued section, least along the edge, where the fork halves
+//! down from the asked radius about the stations that fail at it. Every loop is bounded by
+//! fixed counts (32 steps, 16 steps up, 40 bisections, 80 golden-section steps, 24 steps
+//! out); there is no recursion.
 
 // the fork's NaN-safe tests (`!(a > b)`) are kept as written
 #![allow(clippy::neg_cmp_op_on_partial_ord)]
@@ -946,8 +951,8 @@ struct Near(Option<TsectPnt>);
 
 /// `sm_RegularAt`: whether the solver's ball is regular at the section at the edge's `t`,
 /// with the ball's radius `radius` for a constant ball (0: the solver's own), its
-/// surfaces' offsets back at the solver's own after. `near` is the guess, then this
-/// section if found.
+/// surfaces' offsets back at the solver's own after, and whether a section was found there.
+/// `near` is the guess, then this section if found.
 fn regular_at(
     k: &Kernel,
     target: &mut Brep,
@@ -956,18 +961,18 @@ fn regular_at(
     t: f64,
     radius: f64,
     near: &mut Near,
-) -> Result<(bool, BallStation)> {
+) -> Result<(bool, BallStation, bool)> {
     let mut station = BallStation::default();
     let mut own = 0.0;
     if radius > 0.0 {
         let (rolls, on_edge) = rolls_a_ball(solver);
         if !rolls || on_edge {
-            return Ok((true, station));
+            return Ok((true, station, false));
         }
         let any = TsectPnt::new();
         own = ball_law(k, solver, &any)?.r[0];
         if !set_ball_radius(solver, radius)? {
-            return Ok((true, station));
+            return Ok((true, station, false));
         }
     }
     let mut found = false;
@@ -996,18 +1001,142 @@ fn regular_at(
     let regular = if radius > 0.0 && !found {
         false // no section at the trial radius: not one that works
     } else {
-        !(station.check != BallCheck::Unjudged && station.check != BallCheck::Regular)
+        !fails(station.check)
     };
-    Ok((regular, station))
+    Ok((regular, station, found))
+}
+
+/// The steps of [`limit_up`]'s climb from 0 to the ball's own radius.
+const UP_STEPS: usize = 16;
+
+/// Whether a station's check is one that fails (neither regular nor unjudged).
+fn fails(check: BallCheck) -> bool {
+    check != BallCheck::Regular && check != BallCheck::Unjudged
+}
+
+/// Not the fork's (solidcore#3459): the first radius at which a constant ball stops being
+/// regular at the section at the edge's `t`, going up from 0 to `own` (the ball's own radius)
+/// on the section continued from radius to radius ([`UP_STEPS`] steps, then [`BISECTIONS`]
+/// bisections between the last radius that is regular and the first that is not): a check
+/// that fails, or the section ceasing to exist where it was found at a smaller radius (the
+/// faces' offsets pinch apart, where the centre's path has no point). The fork halves down from
+/// the asked radius to the first radius that passes, which from a radius far over the limit
+/// can land on another branch of the section, one the ball rolling up from the edge never
+/// reaches; and it counts a section not found as regular.
+///
+/// `(works, check)`: the largest radius that is regular there (for a face that does not
+/// enclose the ball, its radius of curvature there, as the fork's), and the check that fails
+/// first (a section that ceases is the fold's: the centre's path ends where the offsets meet
+/// tangentially). `None` where the ball is regular up to `own`, or no section is found at any
+/// radius of the climb.
+///
+/// # Errors
+/// Those of the section solves and the evaluations.
+fn limit_up(
+    k: &Kernel,
+    target: &mut Brep,
+    solver: &mut SolverObject,
+    curve: &Curve,
+    t: f64,
+    own: f64,
+) -> Result<Option<(f64, BallCheck)>> {
+    let mut near = Near::default();
+    let (mut lo, mut s_lo, mut lo_near) = (0.0_f64, BallStation::default(), Near::default());
+    let mut seen = false;
+    let mut first_fail: Option<(f64, BallCheck)> = None;
+    for i in 1..=UP_STEPS {
+        let r = own * i as f64 / UP_STEPS as f64;
+        let (regular, station, found) = regular_at(k, target, solver, curve, t, r, &mut near)?;
+        if regular {
+            (lo, s_lo, lo_near, seen) = (r, station, near.clone(), true);
+            continue;
+        }
+        if !found && !seen {
+            continue; // no section yet at this radius: nothing to follow
+        }
+        let check = if found {
+            station.check
+        } else {
+            BallCheck::Regressive // ceased: the fold at the offsets' tangency
+        };
+        first_fail = Some((r, check));
+        break;
+    }
+    let Some((mut hi, mut check)) = first_fail else {
+        return Ok(None);
+    };
+    for _ in 0..BISECTIONS {
+        let mid = 0.5 * (lo + hi);
+        let mut at = lo_near.clone();
+        let (regular, station, found) = regular_at(k, target, solver, curve, t, mid, &mut at)?;
+        if regular {
+            (lo, s_lo, lo_near) = (mid, station, at);
+        } else {
+            hi = mid;
+            check = if found {
+                station.check
+            } else {
+                BallCheck::Regressive
+            };
+        }
+    }
+    if !fails(check) {
+        check = BallCheck::Regressive;
+    }
+    if lo > 0.0 && check == BallCheck::NotEnclosed && s_lo.fits < BIG_DOUBLE {
+        lo = s_lo.fits;
+    }
+    Ok(Some((lo, check)))
+}
+
+/// The indices of `margins`' least values against their neighbours (no more than the one after
+/// and less than the one before; around the ends of a closed edge's list, and at an open
+/// edge's ends against the one neighbour there), judged values only (`BIG_DOUBLE`: not judged).
+fn local_least(margins: &[f64], closed: bool) -> Vec<usize> {
+    let n = margins.len();
+    let value = |i: usize| margins.get(i).copied().unwrap_or(BIG_DOUBLE);
+    let mut least = Vec::new();
+    for (j, &m) in margins.iter().enumerate() {
+        if !(m < BIG_DOUBLE) {
+            continue;
+        }
+        let before = match (j, closed) {
+            (0, false) => None,
+            (0, true) => Some(n - 1),
+            _ => Some(j - 1),
+        };
+        let after = match (j + 1 == n, closed) {
+            (true, false) => None,
+            (true, true) => Some(0),
+            _ => Some(j + 1),
+        };
+        let under_before = before.is_none_or(|b| b == j || m < value(b));
+        let under_after = after.is_none_or(|a| a == j || m <= value(a));
+        if under_before && under_after {
+            least.push(j);
+        }
+    }
+    least
 }
 
 /// `SmFilletSolver::BallIsRegular`: whether this solver's rolling ball is regular along
-/// its edge (judged at the middles of 32 equal steps of the edge's parameter, each
-/// margin then minimized about its least section by golden section), and where it is
-/// not, the station that fails with the radius that works (`works`): for a constant
-/// ball its largest regular radius by bisection, least along the edge; for a law the
-/// radius where it first stops being regular. A [`BallCheck::Regular`] station where
-/// none fails.
+/// its edge, and where it is not, the station that fails with the radius that works
+/// (`works`). A [`BallCheck::Regular`] station where none fails.
+///
+/// Judged at the middles of 32 equal steps of the edge's parameter, each margin then minimized
+/// by golden section about each of its least sections against their neighbours (the fork's:
+/// about its least section alone). For a law the radius where it first stops being regular
+/// along the edge, as the fork's.
+///
+/// Not the fork's for a constant ball (solidcore#3459): the radius that works is one number
+/// for the edge, whatever radius is asked: the least over the edge of the radius at which the
+/// ball first stops being regular going up from 0 on its continued section ([`limit_up`]),
+/// minimized about the station where it is least by golden section. A section is judged so
+/// where the ball's check fails at its own radius, and where no section is found at its own
+/// radius while one is found at another station (the offsets pinch apart there; the fork
+/// counts it regular). The fork halves down from the asked radius and refines about the
+/// margins' least sections alone, so the radius it names depends on the radius asked and on
+/// where the edge's parameter starts, and it misses a fold narrower than a step away from them.
 ///
 /// `target` holds the solver's edge use.
 ///
@@ -1047,60 +1176,18 @@ pub fn ball_is_regular(
     let closed = edge::is_closed(target, edge_id)?;
     // a solver that rolls no ball (unequal offsets) has only its offsets judged (check 1)
     let (rolls, _) = rolls_a_ball(solver);
+    // a constant ball's own radius (0 for a law's)
+    let own = constant_radii(solver).map_or(0.0, |[r, _]| r);
     let mut sections: Vec<Near> = vec![Near::default(); STEPS];
-
-    // a constant ball's largest regular radius at the section t (judged `at` at the ball's
-    // own radius)
-    let limit_at = |solver: &mut SolverObject,
-                    target: &mut Brep,
-                    t: f64,
-                    at: &BallStation,
-                    near: &mut Near|
-     -> Result<f64> {
-        let radius = at.radius;
-        if at.check == BallCheck::Regular || at.check == BallCheck::Unjudged {
-            return Ok(radius);
-        }
-        let (mut lo, mut hi) = (0.0, radius);
-        let mut s_lo = BallStation::default();
-        let mut tr = 0.5 * radius;
-        while tr > 1.0e-6 * radius {
-            let (ok, st) = regular_at(k, target, solver, &curve, t, tr, near)?;
-            if ok {
-                lo = tr;
-                s_lo = st;
-                break;
-            }
-            hi = tr;
-            tr *= 0.5;
-        }
-        let mut i = 0;
-        while i < BISECTIONS && lo > 0.0 {
-            let mid = 0.5 * (lo + hi);
-            let (ok, st) = regular_at(k, target, solver, &curve, t, mid, near)?;
-            if ok {
-                lo = mid;
-                s_lo = st;
-            } else {
-                hi = mid;
-            }
-            i += 1;
-        }
-        if lo > 0.0 && at.check == BallCheck::NotEnclosed && s_lo.fits < BIG_DOUBLE {
-            lo = s_lo.fits;
-        }
-        Ok(lo)
-    };
     let mut worst_t = 0.0;
-    let mut worst_near = Near::default();
 
-    // the radius that works at a failing section t (judged `fail`), from a regular one at
-    // `pass_t` below it (`pass`) for a law, the solves continuing from `near`
+    // the radius that works at a failing section t (judged `fail` at the ball's own radius, or
+    // not found there), from a regular one at `pass_t` below it (`pass`) for a law, the solves
+    // continuing from `near`
     let fail_at = |solver: &mut SolverObject,
                    target: &mut Brep,
                    first: &mut BallStation,
                    worst_t: &mut f64,
-                   worst_near: &mut Near,
                    t: f64,
                    fail: &BallStation,
                    pass: bool,
@@ -1114,7 +1201,7 @@ pub fn ball_is_regular(
                 let (mut lo, mut hi) = (pass_t, t);
                 for _ in 0..BISECTIONS {
                     let mid = 0.5 * (lo + hi);
-                    let (ok, st) = regular_at(k, target, solver, &curve, mid, 0.0, &mut near)?;
+                    let (ok, st, _) = regular_at(k, target, solver, &curve, mid, 0.0, &mut near)?;
                     if ok {
                         lo = mid;
                     } else {
@@ -1140,12 +1227,23 @@ pub fn ball_is_regular(
             }
             return Ok(());
         }
-        let lo = limit_at(solver, target, t, fail, &mut near)?;
+        // a constant ball: the first radius going up from 0 that fails there; none (regular up
+        // to its own radius on the section continued from the edge) leaves a failure at its own
+        // radius on another branch of the section, which the ball rolling from the edge never
+        // reaches: not this blend's
+        let Some((lo, check)) = limit_up(k, target, solver, &curve, t, own)? else {
+            return Ok(());
+        };
         if first.check == BallCheck::Regular || lo < first.works {
-            *first = *fail;
-            first.works = lo;
+            *first = BallStation {
+                check,
+                radius: own,
+                works: lo,
+                law: false,
+                ball: true,
+                ..*fail
+            };
             *worst_t = t;
-            *worst_near = near;
         }
         Ok(())
     };
@@ -1153,8 +1251,7 @@ pub fn ball_is_regular(
     let refine = |solver: &mut SolverObject,
                   target: &mut Brep,
                   first: &mut BallStation,
-                  worst_t: f64,
-                  worst_near: &Near|
+                  worst_t: f64|
      -> Result<()> {
         // a constant ball: its limit's least along the edge, about the failing section
         if !rolls || first.law || !(first.works > 0.0) {
@@ -1172,11 +1269,8 @@ pub fn ball_is_regular(
             ivl.min() + d
         };
         let limit = |solver: &mut SolverObject, target: &mut Brep, t: f64| -> Result<f64> {
-            let mut at = worst_near.clone();
-            let (_, station) = regular_at(k, target, solver, &curve, wrap(t), 0.0, &mut at)?;
-            limit_at(solver, target, wrap(t), &station, &mut at)
+            Ok(limit_up(k, target, solver, &curve, wrap(t), own)?.map_or(own, |(lo, _)| lo))
         };
-        let own = first.radius;
         let (mut da, mut db) = (worst_t, worst_t);
         for side in 0..2 {
             let mut step = length / (64.0 * STEPS as f64);
@@ -1228,14 +1322,16 @@ pub fn ball_is_regular(
 
     let mut ts: Vec<f64> = Vec::with_capacity(STEPS);
     let mut margins: [Vec<f64>; 2] = [Vec::with_capacity(STEPS), Vec::with_capacity(STEPS)];
+    let mut found_at: Vec<bool> = Vec::with_capacity(STEPS);
     let mut passed = false;
     let mut passed_t = 0.0;
     let mut near = Near::default();
     for (j, section) in sections.iter_mut().enumerate() {
         let t = ivl.evaluate((j as f64 + 0.5) / STEPS as f64);
-        let (regular, station) = regular_at(k, target, solver, &curve, t, 0.0, &mut near)?;
+        let (regular, station, found) = regular_at(k, target, solver, &curve, t, 0.0, &mut near)?;
         *section = near.clone(); // this step's section, or the last one found before it
         ts.push(t);
+        found_at.push(found);
         margins[0].push(station.enclosed);
         margins[1].push(station.progress);
         if regular {
@@ -1248,7 +1344,6 @@ pub fn ball_is_regular(
             target,
             &mut first,
             &mut worst_t,
-            &mut worst_near,
             t,
             &station,
             passed,
@@ -1259,8 +1354,32 @@ pub fn ball_is_regular(
             return Ok(first); // a law: the first failing section along the edge
         }
     }
+    // (solidcore#3459) a constant ball's section found at some station and not at another:
+    // there the faces' offsets pinch apart at its radius, judged going up from 0
+    if rolls && own > 0.0 && found_at.contains(&true) {
+        for (&t, &found) in ts.iter().zip(&found_at) {
+            if found {
+                continue;
+            }
+            let unfound = BallStation {
+                radius: own,
+                ..BallStation::default()
+            };
+            fail_at(
+                solver,
+                target,
+                &mut first,
+                &mut worst_t,
+                t,
+                &unfound,
+                false,
+                0.0,
+                &Near::default(),
+            )?;
+        }
+    }
     if first.check != BallCheck::Regular {
-        refine(solver, target, &mut first, worst_t, &worst_near)?;
+        refine(solver, target, &mut first, worst_t)?;
         return Ok(first);
     }
 
@@ -1326,99 +1445,96 @@ pub fn ball_is_regular(
         }
     }
 
-    // every section regular: each margin's least between the sections about its least one
+    // every section regular: each margin's least between the sections about each of its least
+    // sections against their neighbours; a section there that fails, or (a constant ball's,
+    // found at some station) none found, is judged as a station's
+    let golden = 0.5 * (f64::sqrt(5.0) - 1.0);
+    let t_at = |j: usize| ts.get(j).copied().unwrap_or(0.0);
+    let pinch = rolls && own > 0.0 && found_at.contains(&true);
     for (m, marg) in margins.iter().enumerate() {
-        let mut least_idx = 0;
-        for j in 1..ts.len() {
-            if marg.get(j) < marg.get(least_idx) {
-                least_idx = j;
-            }
-        }
-        let least_val = marg.get(least_idx).copied().unwrap_or(BIG_DOUBLE);
-        if ts.is_empty() || !(least_val < BIG_DOUBLE) {
-            continue;
-        }
-        let t_at = |j: usize| ts.get(j).copied().unwrap_or(0.0);
-        let mut da = if least_idx > 0 {
-            t_at(least_idx - 1)
-        } else {
-            ivl.min()
-        };
-        let mut db = if least_idx + 1 < ts.len() {
-            t_at(least_idx + 1)
-        } else {
-            ivl.max()
-        };
-        let golden = 0.5 * (f64::sqrt(5.0) - 1.0);
-        let mut near = sections.get(least_idx).cloned().unwrap_or_default();
-        let mut margin =
-            |solver: &mut SolverObject, target: &mut Brep, t: f64| -> Result<(f64, BallStation)> {
-                let (regular, station) = regular_at(k, target, solver, &curve, t, 0.0, &mut near)?;
-                let mut v = if m == 0 {
+        for least_idx in local_least(marg, closed) {
+            let mut da = if least_idx > 0 {
+                t_at(least_idx - 1)
+            } else {
+                ivl.min()
+            };
+            let mut db = if least_idx + 1 < ts.len() {
+                t_at(least_idx + 1)
+            } else {
+                ivl.max()
+            };
+            let mut near = sections.get(least_idx).cloned().unwrap_or_default();
+            let mut margin = |solver: &mut SolverObject,
+                              target: &mut Brep,
+                              t: f64|
+             -> Result<(f64, BallStation, bool)> {
+                let (regular, station, found) =
+                    regular_at(k, target, solver, &curve, t, 0.0, &mut near)?;
+                let ceased = pinch && !found;
+                let v = if !regular || ceased {
+                    -BIG_DOUBLE // failing: as low as it gets
+                } else if m == 0 {
                     station.enclosed
                 } else {
                     station.progress
                 };
-                if !regular {
-                    v = -BIG_DOUBLE; // failing: as low as it gets
-                }
-                Ok((v, station))
+                Ok((v, station, ceased))
             };
-        let mut x1 = db - golden * (db - da);
-        let mut x2 = da + golden * (db - da);
-        let (mut f1, mut s1) = margin(solver, target, x1)?;
-        let (mut f2, mut s2) = margin(solver, target, x2)?;
-        let mut i = 0;
-        while i < BISECTIONS && f1 > -BIG_DOUBLE && f2 > -BIG_DOUBLE {
-            if f1 < f2 {
-                db = x2;
-                x2 = x1;
-                f2 = f1;
-                s2 = s1;
-                x1 = db - golden * (db - da);
-                (f1, s1) = margin(solver, target, x1)?;
-            } else {
-                da = x1;
-                x1 = x2;
-                f1 = f2;
-                s1 = s2;
-                x2 = da + golden * (db - da);
-                (f2, s2) = margin(solver, target, x2)?;
+            let mut x1 = db - golden * (db - da);
+            let mut x2 = da + golden * (db - da);
+            let (mut f1, mut s1, mut c1) = margin(solver, target, x1)?;
+            let (mut f2, mut s2, mut c2) = margin(solver, target, x2)?;
+            let mut i = 0;
+            while i < BISECTIONS && f1 > -BIG_DOUBLE && f2 > -BIG_DOUBLE {
+                if f1 < f2 {
+                    db = x2;
+                    x2 = x1;
+                    (f2, s2, c2) = (f1, s1, c1);
+                    x1 = db - golden * (db - da);
+                    (f1, s1, c1) = margin(solver, target, x1)?;
+                } else {
+                    da = x1;
+                    x1 = x2;
+                    (f1, s1, c1) = (f2, s2, c2);
+                    x2 = da + golden * (db - da);
+                    (f2, s2, c2) = margin(solver, target, x2)?;
+                }
+                i += 1;
             }
-            i += 1;
+            let first_fails = f1 <= f2;
+            let fail_t = if first_fails { x1 } else { x2 };
+            let mut fail = if first_fails { s1 } else { s2 };
+            if if first_fails { c1 } else { c2 } {
+                fail.radius = own;
+            } else if !fails(fail.check) {
+                continue;
+            }
+            // a regular section below the failing one: the least section's, or the one before it
+            let t_least = t_at(least_idx);
+            let pass_t = if t_least < fail_t {
+                t_least
+            } else if least_idx > 0 {
+                t_at(least_idx - 1)
+            } else {
+                ivl.min()
+            };
+            let pass = t_least < fail_t || least_idx > 0;
+            let near_least = sections.get(least_idx).cloned().unwrap_or_default();
+            fail_at(
+                solver,
+                target,
+                &mut first,
+                &mut worst_t,
+                fail_t,
+                &fail,
+                pass,
+                pass_t,
+                &near_least,
+            )?;
         }
-        let first_fails = f1 <= f2;
-        let fail_t = if first_fails { x1 } else { x2 };
-        let fail = if first_fails { s1 } else { s2 };
-        if fail.check == BallCheck::Unjudged || fail.check == BallCheck::Regular {
-            continue;
-        }
-        // a regular section below the failing one: the least section's, or the one before it
-        let t_least = t_at(least_idx);
-        let pass_t = if t_least < fail_t {
-            t_least
-        } else if least_idx > 0 {
-            t_at(least_idx - 1)
-        } else {
-            ivl.min()
-        };
-        let pass = t_least < fail_t || least_idx > 0;
-        let near_least = sections.get(least_idx).cloned().unwrap_or_default();
-        fail_at(
-            solver,
-            target,
-            &mut first,
-            &mut worst_t,
-            &mut worst_near,
-            fail_t,
-            &fail,
-            pass,
-            pass_t,
-            &near_least,
-        )?;
     }
     if first.check != BallCheck::Regular {
-        refine(solver, target, &mut first, worst_t, &worst_near)?;
+        refine(solver, target, &mut first, worst_t)?;
     }
     Ok(first)
 }
