@@ -318,6 +318,7 @@ fn confirm_radial_and_history_rows_keep_multitone_artwork() {
                             reference: false,
                             accent: crate::workspace::tab_accent(&Tokens::get(), "MODEL"),
                             ink: None,
+                            italic: false,
                         }
                         .paint(
                             ui.painter(),

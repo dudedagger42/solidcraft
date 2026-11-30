@@ -432,6 +432,7 @@ impl Strip<'_, '_> {
             warning: step.warning,
             reference: false,
             ink: step.ink,
+            italic: false,
             accent: if dragged { self.bar.drag_accent } else { self.bar.accent },
         }
         .paint(&self.painter, br, HistoryStyle::Bottom);

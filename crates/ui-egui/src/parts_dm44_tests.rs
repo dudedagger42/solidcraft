@@ -376,3 +376,102 @@ fn show_joints_and_the_drawn_joints_agree() {
         assert_eq!(label(&h), "Show Joints");
     }
 }
+
+/// Bracket (A1, A2, later A3) and Plate (B1, later B2), interleaved in time: A1 A2 B1 A3 B2,
+/// shown in the vertical tree grouped by part.
+fn interleaved_tree() -> Harness {
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    let bracket = h.app.run("part.create", json!({"name": "Bracket"})).unwrap()["part"].as_u64().unwrap();
+    let boxed = |h: &mut Harness, name: &str, x: i32| {
+        h.app.run("solid.box", json!({"length": 5, "width": 5, "height": 5, "corner": [x, 0, 0], "name": name, "body_name": name})).unwrap();
+    };
+    boxed(&mut h, "A1", 0);
+    boxed(&mut h, "A2", 10);
+    let plate = h.app.run("part.create", json!({"name": "Plate"})).unwrap()["part"].as_u64().unwrap();
+    boxed(&mut h, "B1", 20);
+    h.app.run("component.activate", json!({"component": bracket})).unwrap();
+    boxed(&mut h, "A3", 30);
+    h.app.run("component.activate", json!({"component": plate})).unwrap();
+    boxed(&mut h, "B2", 40);
+    h.app.run("component.activate", json!({"component": bracket})).unwrap();
+    let items = crate::timeline::transport_items(&h.app);
+    let tree = items.iter().find(|i| i.id == "ui.historyPartTree").expect("the part tree option").clone();
+    crate::context_menu::run_item(&mut h.app, &tree, egui::Pos2::ZERO);
+    h.frames(6);
+    assert!(h.app.preferences.timeline_left);
+    h
+}
+
+fn handle_y(name: &str) -> f32 {
+    crate::scenario::handle_at(name).unwrap_or_else(|| panic!("no handle {name}")).y
+}
+
+fn redrawn(h: &mut Harness) {
+    crate::scenario::clear_handles();
+    h.frames(4);
+}
+
+/// Option B: the marker shows only in the active part's node, after its last feature that runs;
+/// the other nodes show none.
+#[test]
+fn the_marker_sits_only_in_the_active_parts_node() {
+    let mut h = interleaved_tree();
+    h.app.run("timeline.roll_to", json!({"position": 2})).unwrap();
+    redrawn(&mut h);
+    let marker = handle_y("timeline:rollback");
+    assert!(handle_y("timeline:A2") < marker && marker < handle_y("timeline:A3"), "after A2, before A3 in the Bracket");
+    assert!(marker < handle_y("history-part:Plate"), "not in the Plate's node");
+    let plate = h.app.session.doc.components.iter().find(|c| c.name == "Plate").unwrap().id;
+    h.app.run("component.activate", json!({"component": plate})).unwrap();
+    redrawn(&mut h);
+    let marker = handle_y("timeline:rollback");
+    assert!(handle_y("history-part:Plate") < marker && marker < handle_y("timeline:B1"), "at the top of the Plate's node");
+}
+
+/// Dragged, the marker snaps between the active part's own features: above A3 it goes just after
+/// A2 (so B1, later in time, rolls back too); at the node's bottom it rolls to the end.
+#[test]
+fn the_marker_drag_snaps_between_the_active_parts_features() {
+    let mut h = interleaved_tree();
+    let a3 = crate::scenario::handle_at("timeline:A3").unwrap();
+    let above = handle_y("timeline:A3") - (handle_y("timeline:A3") - handle_y("timeline:A2")) / 2.0;
+    h.step(&json!({"drag": [{"handle": "timeline:rollback"}, [a3.x, above]], "steps": 6})).unwrap();
+    h.frames(3);
+    assert_eq!(h.app.session.doc.marker, Some(2), "just after A2");
+    redrawn(&mut h);
+    let bottom = handle_y("timeline:A3") + 14.0;
+    h.step(&json!({"drag": [{"handle": "timeline:rollback"}, [a3.x, bottom]], "steps": 6})).unwrap();
+    h.frames(3);
+    assert_eq!(h.app.session.doc.marker, None, "the node's bottom is the end of the history");
+    // Over the Plate's rows, the nearest place is still in the Bracket's node.
+    redrawn(&mut h);
+    h.app.run("timeline.roll_to", json!({"position": 1})).unwrap();
+    redrawn(&mut h);
+    let b2 = handle_y("timeline:B2");
+    h.step(&json!({"drag": [{"handle": "timeline:rollback"}, [a3.x, b2]], "steps": 6})).unwrap();
+    h.frames(3);
+    assert_eq!(h.app.session.doc.marker, None, "never a place between another part's features");
+}
+
+/// Later features dim in every part; a part all later dims whole, one partly rolled back counts
+/// k/n, and the status row says how far, with Roll to end.
+#[test]
+fn rolled_back_parts_dim_count_and_the_status_row_rolls_to_the_end() {
+    let mut h = interleaved_tree();
+    assert!(crate::scenario::handle_at("history:rolled-back").is_none(), "at the end: no status row");
+    h.app.run("timeline.roll_to", json!({"position": 2})).unwrap();
+    redrawn(&mut h);
+    assert!(crate::scenario::handle_at("history-part-later:Plate").is_some(), "B1 and B2 both come later");
+    assert!(crate::scenario::handle_at("history-part-count:Bracket:2/3").is_some(), "the Bracket runs 2 of 3");
+    assert!(crate::scenario::handle_at("history-part-later:Bracket").is_none());
+    assert!(crate::scenario::handle_at("history:rolled-back").is_some(), "Rolled back 2/5");
+    h.app.run("timeline.roll_to", json!({"position": 3})).unwrap();
+    redrawn(&mut h);
+    assert!(crate::scenario::handle_at("history-part-count:Plate:1/2").is_some(), "B1 runs now");
+    h.step(&json!({"click": {"handle": "history:roll-to-end"}})).unwrap();
+    h.frames(3);
+    assert_eq!(h.app.session.doc.marker, None);
+    redrawn(&mut h);
+    assert!(crate::scenario::handle_at("history:rolled-back").is_none());
+}

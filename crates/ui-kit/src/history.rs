@@ -71,6 +71,8 @@ pub struct HistoryChip<'a> {
     pub accent: TabAccent,
     /// Draw the icon in this one colour instead of its artwork: a sketch's solve state (#7245).
     pub ink: Option<egui::Color32>,
+    /// The name in italics: a step later in time than the marker, in a tree grouped by part.
+    pub italic: bool,
 }
 
 impl HistoryChip<'_> {
@@ -139,7 +141,9 @@ impl HistoryChip<'_> {
                 pos2(icon.right() + t.space_6 + 1.0, rect.top()),
                 pos2(rect.right() - if self.error || self.warning { t.space_16 } else { t.space_8 }, rect.bottom()),
             );
-            let galley = p.layout_no_wrap(self.name.to_owned(), font, ink);
+            let mut job = egui::text::LayoutJob::default();
+            job.append(self.name, 0.0, egui::text::TextFormat { font_id: font, color: ink, italics: self.italic, ..Default::default() });
+            let galley = p.layout_job(job);
             p.with_clip_rect(text_rect.intersect(p.clip_rect())).galley(pos2(text_rect.left(), rect.center().y - galley.size().y / 2.0), galley, ink);
         }
         if self.suppressed {
@@ -306,6 +310,7 @@ mod tests {
                             reference: false,
                             accent,
                             ink: None,
+                            italic: false,
                         }
                         .paint(ui.painter(), rect, style)
                     });
@@ -368,6 +373,7 @@ mod tests {
                             reference: false,
                             accent: TabAccent::for_ramp(&t, solidcraft_theme::AccentRamp::Main),
                             ink: None,
+                            italic: false,
                         }
                         .paint(ui.painter(), rect, style);
                     }

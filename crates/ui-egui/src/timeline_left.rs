@@ -895,6 +895,9 @@ pub(crate) fn vertical_features(app: &mut SolveApp, ui: &mut egui::Ui, names: bo
     };
     let pointer = ui.input(|input| input.pointer.hover_pos());
     let mut slots = Vec::new();
+    // With parts, the marker snaps only between the active part's own features (DM-4.4 9b).
+    let mut marker_slots: Vec<VerticalSlot> = Vec::new();
+    let has_parts = app.session.doc.has_parts();
     let mut folder_drop_zones = Vec::new();
     let mut shown_groups = std::collections::BTreeSet::new();
     let mut previous_visible_group = None;
@@ -902,7 +905,7 @@ pub(crate) fn vertical_features(app: &mut SolveApp, ui: &mut egui::Ui, names: bo
 
     // A design with parts (DM-4.4) draws each part as a node of this tree.
     if app.session.doc.has_parts() {
-        part_nodes(app, ui, &mut rows, &table, names, &mut slots, &mut marker_y);
+        part_nodes(app, ui, &mut rows, &table, names, &mut slots, &mut marker_slots, &mut marker_y);
     } else {
         for index in 0..n {
             let group_id = table.group_of.get(index).copied().flatten();
@@ -1005,7 +1008,7 @@ pub(crate) fn vertical_features(app: &mut SolveApp, ui: &mut egui::Ui, names: bo
     // The marker dropped where it already is needs no bar: the marker shows the spot.
     if let (Some(active), Some(pointer)) = (drag.as_ref(), pointer)
         && among_features(pointer.y)
-        && let Some(slot) = nearest_vertical_slot(&slots, pointer.y)
+        && let Some(slot) = nearest_vertical_slot(if matches!(active, Drag::Marker) && has_parts { &marker_slots } else { &slots }, pointer.y)
         && !(matches!(active, Drag::Marker) && slot.position == marker.min(n))
     {
         let folder_target = match active {
@@ -1034,7 +1037,7 @@ pub(crate) fn vertical_features(app: &mut SolveApp, ui: &mut egui::Ui, names: bo
     if ui.input(|input| input.pointer.any_released())
         && let Some(active) = drag.take()
         && let Some(pointer) = pointer.filter(|pointer| among_features(pointer.y))
-        && let Some(slot) = nearest_vertical_slot(&slots, pointer.y)
+        && let Some(slot) = nearest_vertical_slot(if matches!(active, Drag::Marker) && has_parts { &marker_slots } else { &slots }, pointer.y)
     {
         match active {
             Drag::Marker => {
@@ -1046,7 +1049,8 @@ pub(crate) fn vertical_features(app: &mut SolveApp, ui: &mut egui::Ui, names: bo
                     vertical_drop_group(pointer, slot, &folder_drop_zones, groups, panel_left, drag_x(&items, pointer.x), items.source_group);
                 let valid_target = folder_target.is_none_or(|target| valid_folder_target(&items, groups, target));
                 if valid_target {
-                    drop_items(app, plan, &items.features, &items.groups, folder_target, slot.position, slot.y < marker_y);
+                    let before = if has_parts { slot.position < marker } else { slot.y < marker_y };
+                    drop_items(app, plan, &items.features, &items.groups, folder_target, slot.position, before);
                 }
             }
         }
@@ -1064,10 +1068,14 @@ pub(crate) fn vertical_features(app: &mut SolveApp, ui: &mut egui::Ui, names: bo
 }
 
 /// DM-4.4: the vertical History of a design with parts, as the same tree with each part a node.
-/// A node holds its part's features in timeline order, drawn as every History row is. The one
-/// global marker is drawn in the node holding the last feature before it, and a thin line marks
-/// where it falls in the others. With joints shown, a part's own joints sit at the end of its node
-/// and the main design's at the end of the tree.
+/// A node holds its part's features in timeline order, drawn as every History row is. The marker
+/// belongs to the active part, as Inventor's End of Part does (build 9b, option B): it shows only in
+/// that part's node and snaps between its own features, and the node's bottom rolls to the end.
+/// Everything later in time is dimmed and italic in every node; a node all later dims whole, one
+/// partly rolled back counts "k/n", and a status row at the bottom says how far the design is
+/// rolled back. With joints shown, a part's own joints sit at the end of its node and the main
+/// design's at the end of the tree.
+#[allow(clippy::too_many_arguments)]
 fn part_nodes(
     app: &mut SolveApp,
     ui: &mut egui::Ui,
@@ -1075,6 +1083,7 @@ fn part_nodes(
     table: &RowPlan,
     names: bool,
     slots: &mut Vec<VerticalSlot>,
+    marker_slots: &mut Vec<VerticalSlot>,
     marker_y: &mut f32,
 ) {
     let t = Tokens::get();
@@ -1083,7 +1092,6 @@ fn part_nodes(
     let doc = &app.session.doc;
     let homes: Vec<u64> = doc.features.iter().map(|f| doc.part_of(f.component)).collect();
     let parts: Vec<(u64, String)> = crate::timeline::parts_rows::rows(app).into_iter().map(|(part, name, _)| (part, name)).collect();
-    let marker_part = if marker == 0 { parts.first().map(|p| p.0) } else { homes.get(marker - 1).copied() };
     let mut joints: std::collections::BTreeMap<u64, Vec<u64>> = std::collections::BTreeMap::new();
     if crate::parts_ui::show_joints(app) {
         for joint in &doc.assembly.joints {
@@ -1093,64 +1101,90 @@ fn part_nodes(
         }
     }
     let active_part = doc.part_of(app.session.active_component);
-    let accent = crate::workspace::tab_accent(&t, &app.ui.tab).color;
-    let thin_marker = |ui: &mut egui::Ui| {
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), t.space_4), Sense::hover());
-        ui.painter().hline((rect.left() + FOLDER_INDENT)..=rect.right() - t.space_4, rect.center().y, Stroke::new(1.0, accent.gamma_multiply(0.5)));
-    };
+    let slot = |ui: &egui::Ui, position: usize| VerticalSlot { y: ui.cursor().top(), position, group: None, indent_group: None };
     for (part, name) in &parts {
         let own: Vec<usize> = (0..n).filter(|i| homes.get(*i) == Some(part)).collect();
-        let open = part_node_row(app, ui, *part, name, own.len(), *part == active_part, names);
-        let holds_marker = marker_part == Some(*part);
+        let ran = own.iter().filter(|i| **i < marker).count();
+        let active = *part == active_part;
+        let open = part_node_row(app, ui, *part, name, (ran, own.len()), active, names);
         if !open {
-            if holds_marker {
-                slots.push(VerticalSlot { y: ui.cursor().top(), position: marker, group: None, indent_group: None });
-                *marker_y = vertical_marker(app, ui, &mut rows.drag);
+            if active {
+                marker_slots.push(slot(ui, marker));
             }
             continue;
         }
-        let mut marker_done = false;
+        let mut marker_done = !active;
+        // Dropped above a feature, the marker goes just after the part's feature before it.
+        let mut after_previous = own.first().copied().unwrap_or(marker);
         for &index in &own {
+            if active {
+                marker_slots.push(slot(ui, after_previous));
+            }
             if index >= marker && !marker_done {
                 marker_done = true;
-                slots.push(VerticalSlot { y: ui.cursor().top(), position: marker, group: None, indent_group: None });
-                if holds_marker {
-                    *marker_y = vertical_marker(app, ui, &mut rows.drag);
-                } else {
-                    thin_marker(ui);
-                }
+                slots.push(slot(ui, marker));
+                *marker_y = vertical_marker(app, ui, &mut rows.drag);
             }
+            after_previous = index + 1;
             // A sketch listed under the feature built from it is drawn in that feature's fold.
             if table.is_hidden(index) {
                 continue;
             }
             let Some(row) = table.rows.row_at(index) else { continue };
-            slots.push(VerticalSlot { y: ui.cursor().top(), position: row.slot.min(index), group: None, indent_group: None });
+            slots.push(slot(ui, row.slot.min(index)));
             feature_row(app, ui, rows, index, FOLDER_INDENT, RowKind::Own);
         }
         let end = own.last().map_or(marker, |i| i + 1);
-        slots.push(VerticalSlot { y: ui.cursor().top(), position: end, group: None, indent_group: None });
-        if !marker_done && holds_marker {
+        slots.push(slot(ui, end));
+        if !marker_done {
             *marker_y = vertical_marker(app, ui, &mut rows.drag);
-            slots.push(VerticalSlot { y: ui.cursor().top(), position: end.max(marker), group: None, indent_group: None });
+        }
+        if active {
+            // Below the node's last feature: the end of the whole history.
+            marker_slots.push(slot(ui, n));
         }
         if let Some(ids) = joints.get(part).filter(|_| *part != 0) {
             ui.indent(("dm44_part_joints", *part), |ui| crate::dialogs_assembly::timeline_joint_rows(app, ui, Some(ids)));
         }
     }
-    slots.push(VerticalSlot { y: ui.cursor().top(), position: n, group: None, indent_group: None });
+    slots.push(slot(ui, n));
     // The main design's joints at the end of the tree.
     if let Some(ids) = joints.get(&0) {
         ui.add_space(t.space_4);
         ui.label(egui::RichText::new(format!("JOINTS ({})", ids.len())).size(t.font_micro).strong().color(t.text_dim));
         crate::dialogs_assembly::timeline_joint_rows(app, ui, Some(ids));
     }
+    rolled_back_row(app, ui, marker, n);
+}
+
+/// The status row under a part-grouped History while the design is rolled back:
+/// "Rolled back i/N · Roll to end".
+fn rolled_back_row(app: &mut SolveApp, ui: &mut egui::Ui, marker: usize, n: usize) {
+    if marker >= n {
+        return;
+    }
+    let t = Tokens::get();
+    ui.add_space(t.space_4);
+    t.secondary_hline(ui.painter(), ui.max_rect().x_range(), ui.cursor().top(), t.border);
+    ui.add_space(t.space_4);
+    let roll = ui
+        .horizontal(|ui| {
+            let label = ui.label(egui::RichText::new(format!("Rolled back {marker}/{n}  \u{b7}")).size(t.font_micro).color(t.text_dim));
+            crate::scenario::publish_handle("history:rolled-back", label.rect.center());
+            let link = ui.link(egui::RichText::new("Roll to end").size(t.font_micro));
+            crate::scenario::publish_handle("history:roll-to-end", link.rect.center());
+            link.clicked()
+        })
+        .inner;
+    if roll {
+        let _ = app.run_heavy("timeline.roll_to", json!({}));
+    }
 }
 
 /// A part's node row: its fold, the part icon, its name and, for the active part, the Browser's
 /// active dot. A click on the row makes the part active; the fold opens and closes it. Returns
 /// whether it is open.
-fn part_node_row(app: &mut SolveApp, ui: &mut egui::Ui, part: u64, name: &str, count: usize, active: bool, names: bool) -> bool {
+fn part_node_row(app: &mut SolveApp, ui: &mut egui::Ui, part: u64, name: &str, (ran, count): (usize, usize), active: bool, names: bool) -> bool {
     let t = Tokens::get();
     let key = format!("timeline/part/{part}");
     let open = crate::browser::fold_open(app, &key, true);
@@ -1161,21 +1195,43 @@ fn part_node_row(app: &mut SolveApp, ui: &mut egui::Ui, part: u64, name: &str, c
         ui.painter().rect_filled(rect, t.radius_sm.saturating_sub(1), solidcraft_theme::TabAccent::current(ui.ctx()).soft);
     }
     crate::ui_kit::disclosure(ui.painter(), pos2(rect.left() + 9.0, rect.center().y), open, t.text_dim);
+    // Every feature of the part comes later in time than the marker: the node dims whole.
+    let later = count > 0 && ran == 0;
+    let mut painter = ui.painter().clone();
+    if later {
+        painter.multiply_opacity(0.42);
+    }
     let icon = Rect::from_center_size(pos2(rect.left() + 27.5, rect.center().y), vec2(17.0, 17.0));
-    icons::paint_icon(ui.painter(), icon, "box", f32::from(t.icon.a()) / 255.0);
+    icons::paint_icon(&painter, icon, "box", f32::from(t.icon.a()) / 255.0);
+    if later {
+        crate::scenario::publish_handle(&format!("history-part-later:{name}"), rect.center());
+    }
     if names {
-        let right = rect.right() - t.space_24;
-        let mut job = egui::text::LayoutJob::simple(
-            name.to_string(),
-            egui::FontId::proportional(t.font_body),
-            if active { t.text } else { t.text_dim },
-            (right - icon.right() - 7.0).max(10.0),
+        let mut right = rect.right() - t.space_24;
+        // Partly rolled back: how many of its features run.
+        if ran > 0 && ran < count {
+            let galley = painter.layout_no_wrap(format!("{ran}/{count}"), egui::FontId::proportional(t.font_micro), t.text_dim);
+            right -= galley.size().x + t.space_6;
+            painter.galley(pos2(right + t.space_4, rect.center().y - galley.size().y / 2.0), galley, t.text_dim);
+            crate::scenario::publish_handle(&format!("history-part-count:{name}:{ran}/{count}"), rect.center());
+        }
+        let mut job = egui::text::LayoutJob::default();
+        job.append(
+            name,
+            0.0,
+            egui::text::TextFormat {
+                font_id: egui::FontId::proportional(t.font_body),
+                color: if active { t.text } else { t.text_dim },
+                italics: later,
+                ..Default::default()
+            },
         );
+        job.wrap.max_width = (right - icon.right() - 7.0).max(10.0);
         job.wrap.max_rows = 1;
         job.wrap.break_anywhere = true;
         job.wrap.overflow_character = Some('\u{2026}');
-        let galley = ui.painter().layout_job(job);
-        ui.painter().galley(pos2(icon.right() + 7.0, rect.center().y - galley.size().y / 2.0), galley, t.text);
+        let galley = painter.layout_job(job);
+        painter.galley(pos2(icon.right() + 7.0, rect.center().y - galley.size().y / 2.0), galley, t.text);
         let dot = pos2(rect.right() - t.space_12, rect.center().y);
         ui.painter().circle_stroke(dot, 4.5, Stroke::new(1.2, if active { t.accent } else { t.text_dim }));
         if active {
@@ -1352,6 +1408,8 @@ fn feature_row_body(
         warning: warning.is_some(),
         reference,
         ink: sketch_state.and_then(|state| state.ink(&t)),
+        // Later in time than the marker: italic as well as dim, in a part-grouped tree (9b).
+        italic: rolled && app.session.doc.has_parts(),
         accent: crate::workspace::tab_accent(&t, if dragged { "SKETCH" } else { &app.ui.tab }),
     }
     .paint(ui.painter(), chip, style);
