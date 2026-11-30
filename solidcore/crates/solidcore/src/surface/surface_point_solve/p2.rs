@@ -1220,11 +1220,16 @@ impl SurfPtGlobalSolver<'_> {
 
         // Not upstream (#22991): a minimum off the surface may be on the wrong turn of a
         // tightly wound surface, whose nearest control-net cell lies on the next turn.
+        if op == SolverOperation::Minimize {
+            GATE[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         if op == SolverOperation::Minimize && found_answer && sol.start.solution_value > loose_tol {
+            GATE[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             if let Some(nearer) =
                 self.nearer_net_minimum(k, surface_obj, &domain_list, rough.uv, &sol)?
             {
                 sol = nearer;
+                GATE[3].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
         }
 
@@ -1266,6 +1271,9 @@ impl SurfPtGlobalSolver<'_> {
     }
 }
 
+/// probe counters: minimize solves, gated, extra local solves, replaced
+pub static GATE: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
+
 impl SurfPtGlobalSolver<'_> {
     /// A minimum nearer than `found` by more than the loose tolerance, from a start in each
     /// other local minimum of the control net's distance ([`Self::net_minimum_guesses`]):
@@ -1301,6 +1309,7 @@ impl SurfPtGlobalSolver<'_> {
                     }
                 }
                 uv = self.seams_status_ignored(k, uv)?;
+                GATE[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let sol = match local_point_solve(
                     k,
                     surface,

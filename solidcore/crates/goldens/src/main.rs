@@ -395,6 +395,11 @@ fn goldens_main(
             print_golden_changes(&res);
             continue;
         }
+        {
+            use std::sync::atomic::Ordering::Relaxed;
+            let g = &solidcore::surface::surface_point_solve::p2::GATE;
+            println!("  gatecount {id} min={} gated={} extra={} replaced={}", g[0].swap(0, Relaxed), g[1].swap(0, Relaxed), g[2].swap(0, Relaxed), g[3].swap(0, Relaxed));
+        }
         if res.passed() {
             println!("PASS {id} {counts}");
         } else {
