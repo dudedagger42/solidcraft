@@ -17,6 +17,10 @@ them to its **Entities** input. Each tool previews the result before **OK**;
   original remains fixed. Quantities are totals including the original: 3 means
   one copy on either side; 4 means two on one side and one on the other. Flip swaps
   which side receives the extra copy. Both controls are independent for each direction.
+  Each direction's **Distance Type** is **Quantity and Spacing** or **Start to End**:
+  pick a **Start** point (a sketch point or curve end on the original) and an **End** point,
+  and the last copy sits level with End along the direction, the rest evenly between.
+  Dragging either point respaces the copies; Quantity never moves the first or last.
   Negative spacing reverses the chosen direction. With no direction selected, the first uses sketch X
   and the second is perpendicular to the first. A second quantity of 1 makes
   a single row. Picked sketch lines remain live references as they change.

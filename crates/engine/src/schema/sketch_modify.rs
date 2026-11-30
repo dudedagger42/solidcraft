@@ -1104,7 +1104,11 @@ pub(super) fn alignment_schema(_: &mut SchemaGenerator) -> Schema {
 }
 
 fn pattern_forms(circular: bool) -> &'static [&'static [&'static str]] {
-    if circular { &[&["pattern"], &["entities", "center", "count"]] } else { &[&["pattern"], &["entities", "count", "spacing"]] }
+    if circular {
+        &[&["pattern"], &["entities", "center", "count"]]
+    } else {
+        &[&["pattern"], &["entities", "count", "spacing"], &["entities", "count", "start", "end"]]
+    }
 }
 
 /// Make copies of sketch curves and points evenly round a centre, as an associative pattern: the
@@ -1254,6 +1258,27 @@ pub struct RectangularPatternParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "bool")]
     pub reversed2: Option<bool>,
+    /// What sets the first direction's copies: `count_spacing` (the default: `count` and
+    /// `spacing`) or `start_end` (`count`, `start` and `end`: the original at the start, the last
+    /// copy level with the end along the direction, the others evenly between, following both
+    /// points; alignment and Flip don't apply).
+    #[serde(default)]
+    pub distance: Option<String>,
+    /// The same along the second direction.
+    #[serde(default)]
+    pub distance2: Option<String>,
+    /// `start_end`: the sketch point (or curve end, `l1.start`) the first direction starts at.
+    #[serde(default)]
+    pub start: Option<String>,
+    /// `start_end`: the sketch point the first direction ends at.
+    #[serde(default)]
+    pub end: Option<String>,
+    /// As `start`, along the second direction.
+    #[serde(default)]
+    pub start2: Option<String>,
+    /// As `end`, along the second direction.
+    #[serde(default)]
+    pub end2: Option<String>,
     /// The id of an existing rectangular pattern to edit instead of making a new one.
     #[serde(default)]
     pub pattern: Option<String>,
@@ -1285,6 +1310,7 @@ impl RectangularPatternParams {
         let alignment_second = alignment(p, "alignment2")?;
         let reversed = reversal(p, "reversed")?;
         let reversed2 = reversal(p, "reversed2")?;
+        let text = |key: &str| str_(p, key).map(str::to_string);
         let pattern = pattern_id(p);
         let sketch = sketch_of(p)?;
         Ok(RectangularPatternParams {
@@ -1301,6 +1327,12 @@ impl RectangularPatternParams {
             alignment2: alignment_second,
             reversed,
             reversed2,
+            distance: text("distance"),
+            distance2: text("distance2"),
+            start: text("start"),
+            end: text("end"),
+            start2: text("start2"),
+            end2: text("end2"),
             pattern,
             sketch,
         })

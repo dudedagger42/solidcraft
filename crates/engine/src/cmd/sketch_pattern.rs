@@ -42,8 +42,20 @@ pub(super) fn run(s: &mut Session, p: &Value, circular: bool) -> Result<Value> {
                     alignment2,
                     reversed,
                     reversed2,
+                    start,
+                    end,
+                    start2,
+                    end2,
                 } => {
-                    json!({"entities":old.entities,"dir":dir,"dir2":dir2,"direction":direction,"direction2":direction2,"count":count,"spacing":spacing,"count2":count2,"spacing2":spacing2,"alignment":alignment,"alignment2":alignment2,"reversed":reversed,"reversed2":reversed2})
+                    let mut d = json!({"entities":old.entities,"dir":dir,"dir2":dir2,"direction":direction,"direction2":direction2,"count":count,"spacing":spacing,"count2":count2,"spacing2":spacing2,"alignment":alignment,"alignment2":alignment2,"reversed":reversed,"reversed2":reversed2});
+                    for (key, s, e) in [("", start, end), ("2", start2, end2)] {
+                        if let (Some(s), Some(e)) = (s, e) {
+                            d[format!("distance{key}")] = json!(START_END);
+                            d[format!("start{key}")] = json!(s);
+                            d[format!("end{key}")] = json!(e);
+                        }
+                    }
+                    d
                 }
             };
             if let (Some(params), Some(defaults)) = (params.as_object_mut(), defaults.as_object()) {
@@ -151,7 +163,13 @@ pub(super) fn run(s: &mut Session, p: &Value, circular: bool) -> Result<Value> {
             let reversed = reversed_param(&params, "reversed", cmd)?;
             (SketchPatternKind::Circular { center: id, count: n, angle: total, alignment, reversed }, Some(center))
         } else {
-            let spacing = num(&params, "spacing").ok_or_else(|| bad(cmd, "`spacing` must be finite"))?;
+            let (start, end) = ends(sk, &params, "", cmd)?;
+            let (start2, end2) = ends(sk, &params, "2", cmd)?;
+            let spacing = match num(&params, "spacing") {
+                Some(v) => v,
+                None if start.is_some() => 0.0,
+                None => return Err(bad(cmd, "`spacing` must be finite")),
+            };
             let count2 = if params.get("count2").is_some() { count(&params, "count2", cmd)? } else { 1 };
             let spacing2 = if params.get("spacing2").is_some() {
                 num(&params, "spacing2").ok_or_else(|| bad(cmd, "`spacing2` must be finite"))?
@@ -179,6 +197,19 @@ pub(super) fn run(s: &mut Session, p: &Value, circular: bool) -> Result<Value> {
             let alignment2 = alignment_param(&params, "alignment2", cmd)?;
             let reversed = reversed_param(&params, "reversed", cmd)?;
             let reversed2 = reversed_param(&params, "reversed2", cmd)?;
+            // A Start to end direction keeps the spacing it comes to now, for switching back.
+            let u1 = line_direction(sk, direction.as_deref()).unwrap_or(dir);
+            let u2 = line_direction(sk, direction2.as_deref()).or(dir2).unwrap_or_else(|| u1.perp());
+            let step = |ends: (&Option<String>, &Option<String>), u: Vec2, n: usize, given: f64| -> Result<f64> {
+                let (Some(s), Some(e)) = ends else { return Ok(given) };
+                let reach = sk.reach_along(s, e, u).ok_or_else(|| bad(cmd, "unknown pattern start or end point"))?;
+                if !reach.is_finite() || reach.abs() < 1e-9 {
+                    return Err(bad(cmd, "the pattern's start and end are at the same place along its direction"));
+                }
+                Ok(if n > 1 { reach / (n - 1) as f64 } else { 0.0 })
+            };
+            let spacing = step((&start, &end), u1, n, spacing)?;
+            let spacing2 = step((&start2, &end2), u2, count2, spacing2)?;
             (
                 SketchPatternKind::Rectangular {
                     dir,
@@ -193,6 +224,10 @@ pub(super) fn run(s: &mut Session, p: &Value, circular: bool) -> Result<Value> {
                     alignment2,
                     reversed,
                     reversed2,
+                    start,
+                    end,
+                    start2,
+                    end2,
                 },
                 None,
             )
@@ -230,6 +265,34 @@ fn count(p: &Value, k: &str, cmd: &str) -> Result<usize> {
         return Err(bad(cmd, format!("`{k}` must be a positive integer from 1 to {MAX_COPIES}")));
     }
     Ok(n as usize)
+}
+
+/// The word `distance<k>` takes for a Start to end direction (#23879).
+const START_END: &str = "start_end";
+
+/// Direction `k`'s `start<k>` and `end<k>` point ids when `distance<k>` is `start_end`.
+fn ends(sk: &Sketch, p: &Value, k: &str, cmd: &str) -> Result<(Option<String>, Option<String>)> {
+    let key = |what: &str| format!("{what}{k}");
+    match p.get(key("distance").as_str()) {
+        None | Some(Value::Null) => return Ok((None, None)),
+        Some(Value::String(w)) if w == "count_spacing" => return Ok((None, None)),
+        Some(Value::String(w)) if w == START_END => {}
+        Some(_) => return Err(bad(cmd, format!("`{}` must be count_spacing or start_end", key("distance")))),
+    }
+    let point = |what: &str| -> Result<String> {
+        let name = key(what);
+        match p.get(name.as_str()) {
+            // Kept as the point's own id, so a curve end such as `l2.start` is found when pruning.
+            Some(Value::String(id)) => sk
+                .resolve_point(id)
+                .and_then(|i| sk.points.get(i))
+                .map(|point| point.id.clone())
+                .ok_or_else(|| bad(cmd, format!("`{name}` must reference a point of the sketch"))),
+            None | Some(Value::Null) => Err(bad(cmd, format!("`{name}` is required: a sketch point id"))),
+            _ => Err(bad(cmd, format!("`{name}` must reference a point of the sketch"))),
+        }
+    };
+    Ok((Some(point("start")?), Some(point("end")?)))
 }
 
 fn direction_ref(sk: &Sketch, p: &Value, key: &str, cmd: &str) -> Result<Option<String>> {

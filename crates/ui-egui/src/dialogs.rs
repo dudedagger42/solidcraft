@@ -1874,6 +1874,7 @@ impl Dialog {
         let Some(direction) = index.checked_sub(PATTERN_START_INPUT).map(|i| i / 2) else { return false };
         match &self.kind {
             Kind::PatternRect { .. } => !pattern_distance(&self.extra, direction).uses_ends(),
+            Kind::SketchModify(crate::sketch_modify_ui::Mod::PatternRect { distance, .. }) => distance.get(direction) != Some(&1),
             _ => false,
         }
     }

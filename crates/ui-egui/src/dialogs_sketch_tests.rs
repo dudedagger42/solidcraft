@@ -90,7 +90,8 @@ fn form(command: &str, labels: &[&str]) {
     let d = h.app.dialog.as_ref().unwrap();
     assert_eq!(apply_commands(&h.app, d).unwrap(), expected, "rendering retains all command parameters");
     assert_eq!(h.app.session.doc.to_json(), before, "preview never commits");
-    for label in d.inputs.iter().map(|i| i.label).chain(labels.iter().copied()) {
+    let shown = d.inputs.iter().enumerate().filter(|(i, _)| !d.pattern_end_hidden(*i)).map(|(_, input)| input.label);
+    for label in shown.chain(labels.iter().copied()) {
         let rect = scenario::rect_of(&format!("dialog:row:{label}")).unwrap_or_else(|| panic!("{command}: missing {label}"));
         assert_eq!(rect.height(), Tokens::get().control_height);
     }

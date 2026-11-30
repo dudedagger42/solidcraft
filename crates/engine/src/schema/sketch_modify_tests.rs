@@ -75,6 +75,10 @@ fn schemas_and_the_key_check_agree() {
             "dir2",
             "direction",
             "direction2",
+            "distance",
+            "distance2",
+            "end",
+            "end2",
             "entities",
             "pattern",
             "reversed",
@@ -82,6 +86,8 @@ fn schemas_and_the_key_check_agree() {
             "sketch",
             "spacing",
             "spacing2",
+            "start",
+            "start2",
         ],
     );
 }
@@ -517,6 +523,7 @@ fn the_schemas_take_what_the_handlers_read() {
             (json!({"entities": ["c1"], "count": 3, "spacing": 5, "dir": [1, 0], "dir2": [0, 1], "count2": 2}), true),
             (json!({"pattern": "pat1"}), true),
             (json!({"entities": ["c1"], "count": 3}), false),
+            (json!({"entities": ["c1"], "count": 3, "distance": "start_end", "start": "p1", "end": "l2.end"}), true),
         ],
     );
 }

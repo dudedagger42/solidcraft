@@ -362,6 +362,41 @@ impl TwoCircles {
     }
 }
 
+/// A Start to end pattern direction's share of one copy's displacement: `fraction` of how far
+/// point `end` is from point `start` along the direction, which is line `line` (its
+/// perpendicular when `perp`) or else the fixed unit `dir`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PatternSpan {
+    pub start: usize,
+    pub end: usize,
+    pub fraction: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<usize>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub perp: bool,
+    pub dir: Vec2,
+    /// The share the relation's `offset` already holds, so a release that reads no spans still
+    /// places the copy where it was; the solver uses `offset - at` plus the live share.
+    #[serde(default)]
+    pub at: Vec2,
+}
+
+impl PatternSpan {
+    /// The displacement, with `pos` a point's position and `line` a line's ends.
+    pub fn displacement(&self, pos: impl Fn(usize) -> Vec2, line: impl Fn(usize) -> Option<(Vec2, Vec2)>) -> Vec2 {
+        let along = match self.line.and_then(line) {
+            Some((a, b)) => (b - a).normalized().unwrap_or(Vec2::ZERO),
+            None => self.dir,
+        };
+        let u = if self.perp { along.perp() } else { along };
+        u * ((pos(self.end) - pos(self.start)).dot(u) * self.fraction)
+    }
+}
+
+fn no_spans(spans: &[Option<PatternSpan>; 2]) -> bool {
+    spans.iter().all(Option::is_none)
+}
+
 /// Geometric constraints and dimensions. Indices refer to `Sketch::points` (`p`, `q`) or
 /// `Sketch::curves` (`l`, `c`, `a`, `b`). Dimension values are millimetres or radians.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -378,6 +413,9 @@ pub enum ConstraintKind {
         /// Displacements along and perpendicular to live sketch lines (at most two).
         #[serde(default)]
         directions: [Option<(usize, Vec2)>; 2],
+        /// Start to end directions (#23879): a share of the distance between two live points.
+        #[serde(default, skip_serializing_if = "no_spans")]
+        spans: [Option<PatternSpan>; 2],
     },
     /// The independent radius of a patterned circle or ellipse follows its seed.
     PatternRadius {
@@ -691,9 +729,10 @@ impl ConstraintKind {
     pub fn indices(&self) -> (Vec<usize>, Vec<usize>) {
         use ConstraintKind::*;
         match *self {
-            PatternPoint { p, q, center, directions, .. } => {
-                (vec![p, q].into_iter().chain(center).collect(), directions.into_iter().flatten().map(|(l, _)| l).collect())
-            }
+            PatternPoint { p, q, center, directions, spans, .. } => (
+                vec![p, q].into_iter().chain(center).chain(spans.iter().flatten().flat_map(|s| [s.start, s.end])).collect(),
+                directions.into_iter().flatten().map(|(l, _)| l).chain(spans.iter().flatten().filter_map(|s| s.line)).collect(),
+            ),
             PatternRadius { a, b } => (vec![], vec![a, b]),
             Coincident { p, q } | HorizontalPoints { p, q } | VerticalPoints { p, q } => (vec![p, q], vec![]),
             Distance { p, q, .. } | DistanceX { p, q, .. } | DistanceY { p, q, .. } => (vec![p, q], vec![]),
@@ -734,7 +773,7 @@ impl ConstraintKind {
             None => ok2 = false,
         };
         match self {
-            PatternPoint { p, q, center, directions, .. } => {
+            PatternPoint { p, q, center, directions, spans, .. } => {
                 fp(p);
                 fp(q);
                 if let Some(c) = center {
@@ -742,6 +781,13 @@ impl ConstraintKind {
                 }
                 for (l, _) in directions.iter_mut().flatten() {
                     fc(l);
+                }
+                for span in spans.iter_mut().flatten() {
+                    fp(&mut span.start);
+                    fp(&mut span.end);
+                    if let Some(l) = &mut span.line {
+                        fc(l);
+                    }
                 }
             }
             PatternRadius { a, b } => {
@@ -1355,7 +1401,22 @@ impl Sketch {
         let need_line = |i: usize| if is_line(i) { Ok(()) } else { Err(SketchError::WrongKind(name(i), "needs a line".into())) };
         let need_round = |i: usize| if is_round(i) { Ok(()) } else { Err(SketchError::WrongKind(name(i), "needs a circle or arc".into())) };
         match *k {
-            PatternPoint { p, q, angle, offset, directions, .. } => {
+            PatternPoint { p, q, angle, offset, directions, spans, .. } => {
+                for span in spans.iter().flatten() {
+                    if let Some(l) = span.line {
+                        need_line(l)?;
+                    }
+                    if span.start == span.end
+                        || !span.fraction.is_finite()
+                        || !(0.0..=1.0).contains(&span.fraction)
+                        || !span.dir.x.is_finite()
+                        || !span.dir.y.is_finite()
+                        || self.points.get(span.start).is_none()
+                        || self.points.get(span.end).is_none()
+                    {
+                        return Err(SketchError::Invalid("invalid pattern start or end".into()));
+                    }
+                }
                 for (l, distance) in directions.into_iter().flatten() {
                     need_line(l)?;
                     if !distance.x.is_finite() || !distance.y.is_finite() || distance.x.abs() > MAX_COORD || distance.y.abs() > MAX_COORD {

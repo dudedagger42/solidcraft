@@ -140,6 +140,8 @@ pub enum Mod {
         alignment2: PatternAlignment,
         reversed: bool,
         reversed2: bool,
+        /// Each direction's distance type, an index into [`PATTERN_DISTANCES`] (#23879).
+        distance: [usize; 2],
     },
     /// `sketch.pattern.circular`: how many instances around the picked centre, and the total
     /// angle they span.
@@ -206,6 +208,7 @@ impl Mod {
             // The handles in the viewport are its manipulator; the window has the numbers.
             Mod::Transform { .. } => None,
             Mod::Mirror => None,
+            Mod::PatternRect { distance: [1, _], .. } => None,
             Mod::PatternRect { spacing, .. } => Some(("Spacing", ValueKind::Length, spacing)),
             Mod::PatternCirc { angle, .. } => Some(("Angle", ValueKind::Angle, angle)),
             Mod::Corner { chamfer: false, size, .. } => Some(("Radius", ValueKind::Length, size)),
@@ -240,6 +243,10 @@ fn inputs(k: &Mod) -> Vec<SelInput> {
             SelInput::new("Entities", CURVES | SKETCH_POINTS | PROFILES, true),
             SelInput::new("Direction", AXES, false),
             SelInput::new("Direction 2", AXES, false),
+            SelInput::new("ui.pattern_start", SKETCH_POINTS, false),
+            SelInput::new("ui.pattern_end", SKETCH_POINTS, false),
+            SelInput::new("ui.pattern_start_2", SKETCH_POINTS, false),
+            SelInput::new("ui.pattern_end_2", SKETCH_POINTS, false),
         ],
         // The centre is required: `sketch.pattern.circular` has no default for it.
         Mod::PatternCirc { .. } => {
@@ -299,6 +306,7 @@ pub fn start(app: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
             alignment2: PatternAlignment::Right,
             reversed: false,
             reversed2: false,
+            distance: [0, 0],
         },
         "sketch.pattern.circular" => {
             Mod::PatternCirc { count: "6".into(), angle: "360 deg".into(), alignment: PatternAlignment::Right, reversed: false }
@@ -459,16 +467,19 @@ pub fn edit_pattern(app: &mut SolveApp, id: &str) -> bool {
             alignment: if *alignment == PatternAlignment::Left { PatternAlignment::Right } else { *alignment },
             reversed: *reversed ^ (*alignment == PatternAlignment::Left),
         },
-        SketchPatternKind::Rectangular { count, spacing, count2, spacing2, alignment, alignment2, reversed, reversed2, .. } => Mod::PatternRect {
-            count: input("count", count.to_string()),
-            spacing: input("spacing", format!("{spacing} mm")),
-            count2: input("count2", count2.to_string()),
-            spacing2: input("spacing2", format!("{spacing2} mm")),
-            alignment: if *alignment == PatternAlignment::Left { PatternAlignment::Right } else { *alignment },
-            alignment2: if *alignment2 == PatternAlignment::Left { PatternAlignment::Right } else { *alignment2 },
-            reversed: *reversed ^ (*alignment == PatternAlignment::Left),
-            reversed2: *reversed2 ^ (*alignment2 == PatternAlignment::Left),
-        },
+        SketchPatternKind::Rectangular { count, spacing, count2, spacing2, alignment, alignment2, reversed, reversed2, start, start2, .. } => {
+            Mod::PatternRect {
+                count: input("count", count.to_string()),
+                spacing: input("spacing", format!("{spacing} mm")),
+                count2: input("count2", count2.to_string()),
+                spacing2: input("spacing2", format!("{spacing2} mm")),
+                alignment: if *alignment == PatternAlignment::Left { PatternAlignment::Right } else { *alignment },
+                alignment2: if *alignment2 == PatternAlignment::Left { PatternAlignment::Right } else { *alignment2 },
+                reversed: *reversed ^ (*alignment == PatternAlignment::Left),
+                reversed2: *reversed2 ^ (*alignment2 == PatternAlignment::Left),
+                distance: [usize::from(start.is_some()), usize::from(start2.is_some())],
+            }
+        }
     };
     let mut dialog = Dialog::new(Kind::SketchModify(kind.clone()), inputs(&kind));
     if let Some(input) = dialog.inputs.first_mut() {
@@ -488,6 +499,11 @@ pub fn edit_pattern(app: &mut SolveApp, id: &str) -> bool {
             }
         }
         SketchPatternKind::Rectangular { dir, dir2, direction, direction2, .. } => {
+            for (i, id) in pattern.kind.ends().into_iter().enumerate() {
+                if let (Some(id), Some(input)) = (id, dialog.inputs.get_mut(crate::dialogs::PATTERN_START_INPUT + i)) {
+                    input.items = vec![Sel::SketchPoint { id: id.clone() }];
+                }
+            }
             dialog.extra.insert("dir".into(), json!(dir));
             dialog.extra.insert("dir2".into(), json!(dir2));
             for (index, id) in [(1, direction), (2, direction2)] {
@@ -732,16 +748,46 @@ pub fn rows(ui: &mut egui::Ui, k: &mut Mod, doc: &Document, two_parallel_lines: 
             enter |= number(ui, "Scale", factor);
             enter |= number(ui, "Angle", angle);
         }
-        Mod::PatternRect { count, spacing, count2, spacing2, alignment: a, alignment2, reversed, reversed2 } => {
+        Mod::PatternRect { count, spacing, count2, spacing2, alignment: a, alignment2, reversed, reversed2, distance: types } => {
             let (left1, left2) = (copies_left(doc, count2), copies_left(doc, count));
-            for (key, title, count, spacing, align, reverse, label, distance, align_label, left) in [
-                ("direction1", "Direction 1", count, spacing, a, reversed, "Quantity", "Spacing", "Alignment", left1),
-                ("direction2", "Direction 2", count2, spacing2, alignment2, reversed2, "Quantity 2", "Spacing 2", "Alignment 2", left2),
+            let [type1, type2] = types;
+            for (key, title, count, spacing, align, reverse, label, distance, align_label, left, kind, type_label) in [
+                (
+                    "direction1",
+                    "Direction 1",
+                    count,
+                    spacing,
+                    a,
+                    reversed,
+                    "Quantity",
+                    "Spacing",
+                    "Alignment",
+                    left1,
+                    type1,
+                    "ui.pattern_distance_type",
+                ),
+                (
+                    "direction2",
+                    "Direction 2",
+                    count2,
+                    spacing2,
+                    alignment2,
+                    reversed2,
+                    "Quantity 2",
+                    "Spacing 2",
+                    "Alignment 2",
+                    left2,
+                    type2,
+                    "ui.pattern_distance_type_2",
+                ),
             ] {
                 ui_kit::section(ui, key, title, true, |ui| {
+                    ui_kit::choice_row(ui, type_label, type_label, kind, &PATTERN_DISTANCES);
                     enter |= quantity(ui, doc, label, count, 1, left);
-                    enter |= number(ui, distance, spacing);
-                    alignment(ui, align_label, align, reverse);
+                    if *kind == 0 {
+                        enter |= number(ui, distance, spacing);
+                        alignment(ui, align_label, align, reverse);
+                    }
                 });
             }
             pattern_hint(ui);
@@ -797,6 +843,10 @@ pub fn rows(ui: &mut egui::Ui, k: &mut Mod, doc: &Document, two_parallel_lines: 
     }
     enter
 }
+
+/// The distance types a sketch rectangular pattern direction offers, named and ordered as the
+/// solid pattern's (#23879).
+const PATTERN_DISTANCES: [&str; 2] = ["ui.pattern_count_spacing", "ui.pattern_start_end"];
 
 /// The in-plane direction a picked origin axis or straight sketch curve gives the active
 /// sketch, as `sketch.pattern.rectangular` reads its `dir`. None when there is no active
@@ -1201,7 +1251,7 @@ pub fn commands(app: &SolveApp, k: &Mod, inputs: &[SelInput], extra: &Map<String
             }
             ("sketch.move", p)
         }
-        Mod::PatternRect { count, spacing, count2, spacing2, alignment, alignment2, reversed, reversed2 } => {
+        Mod::PatternRect { count, spacing, count2, spacing2, alignment, alignment2, reversed, reversed2, distance } => {
             let entities = entity_ids(app, inputs, 0);
             if entities.is_empty() {
                 return Err("Select the sketch curves or points to pattern first".into());
@@ -1210,10 +1260,10 @@ pub fn commands(app: &SolveApp, k: &Mod, inputs: &[SelInput], extra: &Map<String
             let s1 = length(app, "Spacing", spacing)?;
             let n2 = whole(app, "Quantity 2", count2)?;
             let s2 = length(app, "Spacing 2", spacing2)?;
-            if n1 > 1 && s1.abs() <= 1e-9 {
+            if n1 > 1 && s1.abs() <= 1e-9 && distance[0] == 0 {
                 return Err("Spacing must be a non-zero number".into());
             }
-            if n2 > 1 && s2.abs() <= 1e-9 {
+            if n2 > 1 && s2.abs() <= 1e-9 && distance[1] == 0 {
                 return Err("Spacing 2 must be a non-zero number".into());
             }
             if n1.saturating_mul(n2) > MAX_COPIES as u64 {
@@ -1232,6 +1282,24 @@ pub fn commands(app: &SolveApp, k: &Mod, inputs: &[SelInput], extra: &Map<String
                     };
                 } else {
                     p[line_key] = Value::Null;
+                }
+            }
+            // Start to End (#23879): the picked start and end points, followed as they move.
+            // Each direction sends its type, so switching back to Quantity and Spacing drops the
+            // start and end an edited pattern kept.
+            for (index, key) in [(0, ""), (1, "2")] {
+                if distance[index] != 1 {
+                    p[format!("distance{key}")] = json!("count_spacing");
+                    continue;
+                }
+                p[format!("distance{key}")] = json!("start_end");
+                for (offset, what) in [(0, "start"), (1, "end")] {
+                    let input = crate::dialogs::PATTERN_START_INPUT + 2 * index + offset;
+                    let id = items(inputs, input)
+                        .first()
+                        .and_then(|sel| point_id(&app.session, sel))
+                        .ok_or_else(|| format!("Pick the pattern's {what} point first"))?;
+                    p[format!("{what}{key}")] = json!(id);
                 }
             }
             ("sketch.pattern.rectangular", p)

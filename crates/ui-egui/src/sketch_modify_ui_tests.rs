@@ -970,10 +970,72 @@ fn rectangular_pattern_window_opens_instead_of_a_click_tool() {
     assert!(h.app.tool.is_none(), "the click tool still takes the command");
     let d = h.app.dialog.as_ref().expect("the window opened");
     assert!(matches!(d.kind, Kind::SketchModify(Mod::PatternRect { .. })), "{:?}", d.kind);
-    assert_eq!(d.inputs.iter().map(|i| i.label).collect::<Vec<_>>(), vec!["Entities", "Direction", "Direction 2"]);
+    assert_eq!(
+        d.inputs.iter().map(|i| i.label).collect::<Vec<_>>(),
+        vec!["Entities", "Direction", "Direction 2", "ui.pattern_start", "ui.pattern_end", "ui.pattern_start_2", "ui.pattern_end_2"]
+    );
     // Nothing is committed by opening the window.
     let sid = h.app.session.active_sketch.unwrap();
     assert_eq!(h.app.session.model.state().sketch(sid).unwrap().sketch.curves.len(), 1);
+}
+
+/// Start to End (#23879): the Type dropdown, named as the solid pattern's, shows Start and End
+/// picks in place of Spacing and Alignment, sends both points, and an edited pattern reopens with
+/// them.
+#[test]
+fn rectangular_start_to_end_sends_its_points_and_reopens_with_them() {
+    let (mut h, id) = open("sketch.pattern.rectangular");
+    h.app.run("sketch.point", json!({"point": [50, 0], "id": "stop"})).unwrap();
+    h.settle();
+    let sid = h.app.session.active_sketch.unwrap();
+    let centre = {
+        let st = h.app.session.model.state();
+        let sk = &st.sketch(sid).unwrap().sketch;
+        let c = sk.curves[0].kind.point_ids()[0];
+        sk.points[c].id.clone()
+    };
+    let d = h.app.dialog.as_mut().unwrap();
+    d.inputs[0].items = vec![Sel::SketchCurve { id, sketch: None }];
+    if let Kind::SketchModify(Mod::PatternRect { count, distance, .. }) = &mut d.kind {
+        *count = "3".into();
+        distance[0] = 1;
+    }
+    assert!(d.primary().is_none(), "no Spacing to drag");
+    assert!(apply_commands(&h.app, h.app.dialog.as_ref().unwrap()).is_err(), "no start or end picked yet");
+    let d = h.app.dialog.as_mut().unwrap();
+    d.inputs[3].items = vec![Sel::SketchPoint { id: centre.clone() }];
+    d.inputs[4].items = vec![Sel::SketchPoint { id: "stop".into() }];
+    h.settle();
+    assert!(crate::scenario::rect_of("dialog:row:ui.pattern_start").is_some(), "the Start row is shown");
+    assert!(crate::scenario::rect_of("dialog:row:ui.pattern_start_2").is_none(), "direction 2 keeps Quantity and Spacing");
+    assert!(crate::scenario::handle_at("dialog:Spacing").is_none(), "no Spacing with Start to End");
+    let commands = apply_commands(&h.app, h.app.dialog.as_ref().unwrap()).unwrap();
+    let p = &commands[0].1;
+    assert_eq!((p["distance"].as_str(), p["start"].as_str(), p["end"].as_str()), (Some("start_end"), Some(centre.as_str()), Some("stop")), "{p}");
+    assert_eq!(p["distance2"], "count_spacing", "each direction sends its type: {p}");
+    h.step(&json!({"click":{"handle":"dialog:OK"}})).unwrap();
+    h.settle();
+    let pattern = h.app.session.world_state().unwrap().sketch(sid).unwrap().sketch.patterns[0].id.clone();
+    assert!(crate::sketch_modify_ui::edit_pattern(&mut h.app, &pattern));
+    let d = h.app.dialog.as_ref().unwrap();
+    assert!(matches!(d.kind, Kind::SketchModify(Mod::PatternRect { distance: [1, 0], .. })), "{:?}", d.kind);
+    assert_eq!(d.inputs[4].items, vec![Sel::SketchPoint { id: "stop".into() }]);
+    // Back to Quantity and Spacing: the type is sent, and the pattern drops its start and end.
+    if let Some(Kind::SketchModify(Mod::PatternRect { distance, spacing, .. })) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+        distance[0] = 0;
+        *spacing = "7 mm".into();
+    }
+    let commands = apply_commands(&h.app, h.app.dialog.as_ref().unwrap()).unwrap();
+    assert_eq!(commands[0].1["distance"], "count_spacing", "{}", commands[0].1);
+    h.settle();
+    h.step(&json!({"click":{"handle":"dialog:OK"}})).unwrap();
+    h.settle();
+    let st = h.app.session.world_state().unwrap();
+    let kind = &st.sketch(sid).unwrap().sketch.patterns[0].kind;
+    assert!(
+        matches!(kind, solidcraft_engine::sketch::SketchPatternKind::Rectangular { start: None, end: None, spacing, .. } if (spacing - 7.0).abs() < 1e-9),
+        "{kind:?}"
+    );
 }
 
 #[test]

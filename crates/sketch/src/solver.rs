@@ -675,11 +675,14 @@ fn line_dist(p: Vec2, a: Vec2, b: Vec2) -> f64 {
 fn residuals(s: &State, k: &ConstraintKind, out: &mut Vec<f64>) {
     use ConstraintKind::*;
     match *k {
-        PatternPoint { p, q, center, angle, mut offset, directions } => {
+        PatternPoint { p, q, center, angle, mut offset, directions, spans } => {
             for (l, distance) in directions.into_iter().flatten() {
                 let (a, b) = s.line(l);
                 let u = (b - a).normalized().unwrap_or(Vec2::ZERO);
                 offset += u * distance.x + u.perp() * distance.y;
+            }
+            for span in spans.iter().flatten() {
+                offset += span.displacement(|i| s.p(i), |l| Some(s.line(l))) - span.at;
             }
             let c = center.map(|c| s.p(c)).unwrap_or(Vec2::ZERO);
             let d = s.p(p) - c;
@@ -1209,9 +1212,12 @@ fn block_refs(sk: &Sketch, b: &Block) -> Vec<Ref> {
         Block::Closure { a, b } => vec![P(*a), P(*b)],
         Block::Arc { c, a, b } => vec![P(*c), P(*a), P(*b)],
         Block::User(_, k) => match **k {
-            PatternPoint { p, q, center, directions, .. } => {
-                vec![P(p), P(q)].into_iter().chain(center.map(P)).chain(directions.into_iter().flatten().map(|(l, _)| L(l))).collect()
-            }
+            PatternPoint { p, q, center, directions, spans, .. } => vec![P(p), P(q)]
+                .into_iter()
+                .chain(center.map(P))
+                .chain(directions.into_iter().flatten().map(|(l, _)| L(l)))
+                .chain(spans.iter().flatten().flat_map(|s| [P(s.start), P(s.end)].into_iter().chain(s.line.map(L))))
+                .collect(),
             PatternRadius { a, b } => vec![C(a), C(b)],
             Coincident { p, q }
             | HorizontalPoints { p, q }
@@ -4119,7 +4125,23 @@ fn keep_symmetry_lengths(
     (its, None)
 }
 
+/// [`solve_inner_now`], with each Start to end pattern relation's offset brought up to where its
+/// points are before and after, so the saved offsets place the copies as solved.
 fn solve_inner(
+    sk: &mut Sketch,
+    hold: &Hold,
+    reference: Option<&[Vec2]>,
+    analysis: Analysis,
+    old_values: Option<&[Option<f64>]>,
+    budget: &mut Budget,
+) -> SolveReport {
+    sk.refresh_pattern_spans();
+    let report = solve_inner_now(sk, hold, reference, analysis, old_values, budget);
+    sk.refresh_pattern_spans();
+    report
+}
+
+fn solve_inner_now(
     sk: &mut Sketch,
     hold: &Hold,
     reference: Option<&[Vec2]>,

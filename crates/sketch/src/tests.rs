@@ -2723,7 +2723,8 @@ fn sketch_naming_its_last_ids(n: usize, m: usize) -> Sketch {
     sk.curves.extend((0..n).map(|i| Curve { id: format!("c{i}"), ..curve.clone() }));
     let constraint = |id: String, kind| Constraint { id, kind, param: None, driven: false, driven_param: None, text: None };
     sk.constraints.extend((0..2 * n - 1).map(|i| constraint(format!("k{i}"), ConstraintKind::Fix { p: a })));
-    let relation = ConstraintKind::PatternPoint { p: 0, q: a, center: Some(0), angle: PI, offset: Vec2::ZERO, directions: [None, None] };
+    let relation =
+        ConstraintKind::PatternPoint { p: 0, q: a, center: Some(0), angle: PI, offset: Vec2::ZERO, directions: [None, None], spans: [None, None] };
     sk.constraints.push(constraint("kz".into(), relation));
     let (p, c) = (format!("q{}", n - 1), format!("c{}", n - 1));
     let instance =
@@ -2754,6 +2755,10 @@ fn sketch_naming_its_last_ids(n: usize, m: usize) -> Sketch {
                 alignment2: PatternAlignment::Right,
                 reversed: false,
                 reversed2: false,
+                start: None,
+                end: None,
+                start2: None,
+                end2: None,
             }
         };
         SketchPattern {
@@ -2898,6 +2903,10 @@ fn pruning_drops_exactly_the_patterns_that_lost_a_curve() {
             alignment2: PatternAlignment::Right,
             reversed: false,
             reversed2: false,
+            start: None,
+            end: None,
+            start2: None,
+            end2: None,
         },
         count_expression: None,
         instances: vec![PatternInstance { index: [1, 0], curves: vec![], points: vec![], constraints: vec![format!("f{i}")] }],

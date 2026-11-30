@@ -210,6 +210,110 @@ fn even_centered_totals_flip_the_extra_side_independently_and_remain_associative
     check_relations(&s);
 }
 
+/// Start to end (#23879): the original at the start, the last copy level with the end point
+/// along the direction and the others evenly between; dragging the end respaces the copies, the
+/// first and last never move with the quantity, and an older pattern saves no start or end.
+#[test]
+fn start_to_end_spreads_copies_between_live_points_and_follows_the_end() {
+    let mut s = new_sketch();
+    run(&mut s, "sketch.line", json!({"points":[[0,0],[0,5]],"ids":["seed"]}));
+    run(&mut s, "sketch.point", json!({"point": [60, 3], "id": "stop"}));
+    run(&mut s, "sketch.constraint.fix", json!({"entities":["seed.start","seed.end"]}));
+    let out = run(
+        &mut s,
+        "sketch.pattern.rectangular",
+        json!({"entities":["seed"],"count":4,"distance":"start_end","start":"seed.start","end":"stop","alignment":"center","reversed":true}),
+    );
+    let starts = |s: &Session| -> Vec<f64> {
+        let sk = sketch(s);
+        let mut xs: Vec<f64> = sk.patterns[0].instances.iter().map(|i| point(&sk, &format!("{}.start", i.curves[0])).x).collect();
+        xs.sort_by(|a, b| a.total_cmp(b));
+        xs
+    };
+    let near = |got: Vec<f64>, want: &[f64]| assert!(got.len() == want.len() && got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-6), "{got:?}");
+    near(starts(&s), &[20.0, 40.0, 60.0]);
+    let solidcraft_sketch::SketchPatternKind::Rectangular { spacing, start, end, .. } = &sketch(&s).patterns[0].kind else { panic!() };
+    let sk = sketch(&s);
+    assert!((spacing - 20.0).abs() < 1e-9 && end.as_deref() == Some("stop"));
+    assert_eq!(start.as_deref().and_then(|id| sk.resolve_point(id)), sk.resolve_point("seed.start"), "kept as the point's own id");
+    run(&mut s, "sketch.drag", json!({"entity":"stop","from":[60,3],"to":[90,8]}));
+    check_relations(&s);
+    near(starts(&s), &[30.0, 60.0, 90.0]);
+    let saved = s.doc.to_json();
+    let mut s = Session { doc: solidcraft_doc::format::read(&saved).unwrap().into(), active_sketch: s.active_sketch, ..Default::default() };
+    s.refresh();
+    near(starts(&s), &[30.0, 60.0, 90.0]);
+    run(&mut s, "sketch.pattern.rectangular", json!({"pattern":out["pattern"],"count":7}));
+    near(starts(&s), &[15.0, 30.0, 45.0, 60.0, 75.0, 90.0]);
+    // Back to Quantity and Spacing: the copies stay where the spacing puts them, ends dropped.
+    run(
+        &mut s,
+        "sketch.pattern.rectangular",
+        json!({"pattern":out["pattern"],"distance":"count_spacing","count":3,"spacing":10,"alignment":"right","reversed":false}),
+    );
+    near(starts(&s), &[10.0, 20.0]);
+    assert!(matches!(&sketch(&s).patterns[0].kind, solidcraft_sketch::SketchPatternKind::Rectangular { start: None, end: None, .. }));
+    for (p, message) in [
+        (json!({"entities":["seed"],"count":3,"distance":"start_end","start":"seed.start"}), "`end` is required"),
+        (json!({"entities":["seed"],"count":3,"distance":"start_end","start":"seed.start","end":"seed.end"}), "same place"),
+        (json!({"entities":["seed"],"count":3,"distance":"pitch","spacing":5}), "`distance` must be count_spacing or start_end"),
+    ] {
+        let error = s.execute("sketch.pattern.rectangular", &p).err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(error.contains(message), "{p}: {error}");
+    }
+}
+
+/// Start to end from a rectangle's corner (a curve end, kept as the point's own id, so the next
+/// solve keeps the pattern); a second direction set from a start to an end; counts of 1 and 2;
+/// the offsets saved for an older release place the copies where they are.
+#[test]
+fn start_to_end_from_a_curve_end_in_both_directions_and_counts_one_and_two() {
+    let mut s = new_sketch();
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [4, 4]}));
+    let corner = sketch(&s).curves[0].id.clone();
+    let start = format!("{corner}.start");
+    let at = point(&sketch(&s), &start);
+    run(&mut s, "sketch.point", json!({"point": [at.x + 30.0, at.y + 7.0], "id": "x_end"}));
+    run(&mut s, "sketch.point", json!({"point": [at.x - 3.0, at.y + 20.0], "id": "y_end"}));
+    let entities: Vec<String> = sketch(&s).curves.iter().map(|c| c.id.clone()).collect();
+    let out = run(
+        &mut s,
+        "sketch.pattern.rectangular",
+        json!({"entities":entities,"count":4,"distance":"start_end","start":start,"end":"x_end",
+               "count2":3,"distance2":"start_end","start2":start,"end2":"y_end"}),
+    );
+    s.refresh();
+    check_relations(&s);
+    let sk = sketch(&s);
+    assert_eq!(sk.patterns.len(), 1, "the pattern survives the next solve");
+    let mut got: Vec<(i64, i64)> = sk.patterns[0]
+        .instances
+        .iter()
+        .map(|i| {
+            let p = point(&sk, &format!("{}.start", i.curves[0])) - at;
+            ((p.x * 1000.0).round() as i64, (p.y * 1000.0).round() as i64)
+        })
+        .collect();
+    got.sort_unstable();
+    let mut want: Vec<(i64, i64)> = (0..4).flat_map(|i| (0..3).map(move |j| (i * 10_000, j * 10_000))).filter(|p| *p != (0, 0)).collect();
+    want.sort_unstable();
+    assert_eq!(got, want);
+    // Each relation's saved offset is where its copy is, for a release that reads no spans.
+    for c in &sk.constraints {
+        if let solidcraft_sketch::ConstraintKind::PatternPoint { p, q, offset, .. } = c.kind {
+            assert!((sk.point(q).unwrap() - sk.point(p).unwrap() - offset).len() < 1e-6, "{}", c.id);
+        }
+    }
+    // Count 2: the one copy at the end. Count 1: no copies.
+    run(&mut s, "sketch.pattern.rectangular", json!({"pattern":out["pattern"],"count":2,"count2":1}));
+    check_relations(&s);
+    let sk = sketch(&s);
+    assert_eq!(sk.patterns[0].instances.len(), 1);
+    assert!(point(&sk, &format!("{}.start", sk.patterns[0].instances[0].curves[0])).dist(Vec2::new(at.x + 30.0, at.y)) < 1e-6);
+    run(&mut s, "sketch.pattern.rectangular", json!({"pattern":out["pattern"],"count":1}));
+    assert!(sketch(&s).patterns.first().is_none_or(|p| p.instances.is_empty()));
+}
+
 #[test]
 fn two_picked_pattern_lines_remain_live_through_drag_reopen_and_edit() {
     let mut s = new_sketch();

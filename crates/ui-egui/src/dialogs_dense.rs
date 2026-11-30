@@ -579,6 +579,18 @@ pub(super) fn rows(app: &mut SolveApp, ctx: &egui::Context, d: &mut Dialog, ui: 
         });
     } else if d.inputs.is_empty() {
         crate::command_sketch::offer_row(app, d, ui);
+    } else if let Kind::SketchModify(crate::sketch_modify_ui::Mod::PatternRect { distance, .. }) = &d.kind {
+        // Start and End show for a direction set from a start to an end (#23879).
+        let [first, second] = *distance;
+        ui.scope(|ui| {
+            input_rows_range(d, ui, &app.session, app.preferences.origin_plane_names, 0..3);
+            for (index, kind) in [(0, first), (1, second)] {
+                if kind == 1 {
+                    let at = crate::dialogs::PATTERN_START_INPUT + 2 * index;
+                    input_rows_range(d, ui, &app.session, app.preferences.origin_plane_names, at..at + 2);
+                }
+            }
+        });
     } else {
         // One scope for the pick rows (#24287): egui numbers the widgets below them after the
         // rows above, so a row that comes or goes (Extrude's Target Bodies, which follows the

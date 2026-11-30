@@ -61,6 +61,16 @@ pub enum SketchPatternKind {
         reversed: bool,
         #[serde(default)]
         reversed2: bool,
+        /// Start to end (#23879): the points the first direction's row runs between, the
+        /// original at `start`; alignment and Flip don't apply to that direction.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        start: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        end: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        start2: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        end2: Option<String>,
     },
 }
 
@@ -105,6 +115,17 @@ impl SketchPattern {
             || matches!(&self.kind, SketchPatternKind::Circular { center, .. } if center == entity)
             || matches!(&self.kind, SketchPatternKind::Rectangular { direction, direction2, .. }
                 if direction.as_deref() == Some(entity) || direction2.as_deref() == Some(entity))
+            || self.kind.ends().into_iter().flatten().any(|id| id == entity)
+    }
+}
+
+impl SketchPatternKind {
+    /// A rectangular pattern's start and end point ids, direction 1's then direction 2's.
+    pub fn ends(&self) -> [Option<&String>; 4] {
+        match self {
+            Self::Rectangular { start, end, start2, end2, .. } => [start.as_ref(), end.as_ref(), start2.as_ref(), end2.as_ref()],
+            Self::Circular { .. } => [None; 4],
+        }
     }
 }
 
@@ -184,13 +205,20 @@ impl Sketch {
                 }
             }
         }
+        if kind.ends().into_iter().flatten().any(|id| self.resolve_point(id).is_none()) {
+            return Err(SketchError::Invalid("the pattern's start or end belongs to an instance removed by this edit".into()));
+        }
         let mut instances = Vec::new();
         let center = center_id.as_ref().and_then(|id| self.resolve_point(id));
         if center_id.is_some() && center.is_none() {
             return Err(SketchError::Invalid("the center belongs to an instance removed by this edit".into()));
         }
         for (index, angle, offset) in slots {
-            let (base_offset, directions) = linear_displacement(self, &kind, index, offset);
+            let (mut base_offset, directions, mut spans) = linear_displacement(self, &kind, index, offset);
+            for span in spans.iter_mut().flatten() {
+                span.at = self.span_displacement(span);
+                base_offset += span.at;
+            }
             let c = center.and_then(|i| self.point(i)).unwrap_or(Vec2::ZERO);
             let mut displacement = base_offset;
             for (line, distance) in directions.into_iter().flatten() {
@@ -205,12 +233,14 @@ impl Sketch {
                 let instance = existing.remove(i);
                 for cid in &instance.constraints {
                     if let Some(constraint) = self.constraints.iter_mut().find(|constraint| constraint.id == *cid)
-                        && let ConstraintKind::PatternPoint { center: slot, angle: a, offset: off, directions: dirs, .. } = &mut constraint.kind
+                        && let ConstraintKind::PatternPoint { center: slot, angle: a, offset: off, directions: dirs, spans: ends, .. } =
+                            &mut constraint.kind
                     {
                         *slot = center;
                         *a = angle;
                         *off = base_offset;
                         *dirs = directions;
+                        *ends = spans;
                     }
                 }
                 for (seed, copy) in &instance.points {
@@ -244,9 +274,10 @@ impl Sketch {
                 let (made, map) = copy_through(self, &cs, &ps, &transform)?;
                 let mut cons = Vec::new();
                 for (p, q) in &map {
-                    cons.push(
-                        self.add_constraint(ConstraintKind::PatternPoint { p: *p, q: *q, center, angle, offset: base_offset, directions }, None)?,
-                    );
+                    cons.push(self.add_constraint(
+                        ConstraintKind::PatternPoint { p: *p, q: *q, center, angle, offset: base_offset, directions, spans },
+                        None,
+                    )?);
                 }
                 for (a, b) in cs.iter().zip(&made) {
                     if matches!(self.curves.get(*a).map(|c| &c.kind), Some(CurveKind::Circle { .. } | CurveKind::Ellipse { .. })) {
@@ -280,13 +311,16 @@ impl Sketch {
                         continue;
                     };
                     match kind {
-                        crate::ConstraintKind::PatternPoint { p, q, center, angle, mut offset, directions } => {
+                        crate::ConstraintKind::PatternPoint { p, q, center, angle, mut offset, directions, spans } => {
                             for (l, distance) in directions.into_iter().flatten() {
                                 if let Some(crate::Shape::Line { a, b }) = self.shape(l)
                                     && let Some(u) = (b - a).normalized()
                                 {
                                     offset += u * distance.x + u.perp() * distance.y;
                                 }
+                            }
+                            for span in spans.iter().flatten() {
+                                offset += self.span_displacement(span) - span.at;
                             }
                             let Some(seed) = self.point(p) else { continue };
                             let c = center.and_then(|c| self.point(c)).unwrap_or(Vec2::ZERO);
@@ -333,6 +367,7 @@ impl Sketch {
                     || matches!(&pattern.kind, SketchPatternKind::Circular { center, .. } if !points.contains(center.as_str()))
                     || matches!(&pattern.kind, SketchPatternKind::Rectangular { direction, direction2, .. }
                         if direction.iter().chain(direction2).any(|id| !curves.contains(id.as_str())))
+                    || pattern.kind.ends().into_iter().flatten().any(|id| !points.contains(id.as_str()))
                     || pattern.instances.iter().any(|instance| {
                         instance.curves.iter().any(|id| !curves.contains(id.as_str()))
                             || instance.points.iter().any(|(p, q)| !points.contains(p.as_str()) || !points.contains(q.as_str()))
@@ -478,6 +513,7 @@ impl Sketch {
                         && (dir.len() - 1.0).abs() < 1e-6
                         && dir2.is_none_or(|d| finite(d.x) && finite(d.y) && (d.len() - 1.0).abs() < 1e-6)
                         && direction.iter().chain(direction2).all(|id| line(id))
+                        && pattern.kind.ends().into_iter().flatten().all(|id| resolves(id))
                 }
             };
             if !valid {
@@ -523,15 +559,48 @@ impl Sketch {
 
 /// Keep sampled vector directions compatible with older designs, while picked lines are
 /// solver references. The default second direction follows the first line's perpendicular.
-fn linear_displacement(sk: &Sketch, kind: &SketchPatternKind, [i, j]: [usize; 2], fallback: Vec2) -> (Vec2, [Option<(usize, Vec2)>; 2]) {
-    let SketchPatternKind::Rectangular { dir, dir2, direction, direction2, spacing, spacing2, alignment, alignment2, reversed, reversed2, .. } = kind
+/// A Start to end direction is a share of its live start-to-end distance instead (#23879).
+fn linear_displacement(sk: &Sketch, kind: &SketchPatternKind, [i, j]: [usize; 2], fallback: Vec2) -> Displacement {
+    let SketchPatternKind::Rectangular {
+        dir,
+        dir2,
+        direction,
+        direction2,
+        count,
+        count2,
+        spacing,
+        spacing2,
+        alignment,
+        alignment2,
+        reversed,
+        reversed2,
+        start,
+        end,
+        start2,
+        end2,
+    } = kind
     else {
-        return (fallback, [None; 2]);
+        return (fallback, [None; 2], [None; 2]);
     };
+    let line1 = direction.as_ref().and_then(|id| sk.curve_index(id));
+    let line2 = direction2.as_ref().and_then(|id| sk.curve_index(id));
+    let span = |(s, e): (&Option<String>, &Option<String>), slot: usize, n: usize, line: Option<usize>, perp: bool, dir: Vec2| {
+        let (start, end) = (sk.resolve_point(s.as_ref()?)?, sk.resolve_point(e.as_ref()?)?);
+        let fraction = if n > 1 { slot as f64 / (n - 1) as f64 } else { 0.0 };
+        Some(crate::PatternSpan { start, end, fraction, line, perp, dir, at: Vec2::ZERO })
+    };
+    let spans = [
+        span((start, end), i, *count, line1, false, *dir),
+        match (line2, dir2) {
+            (Some(l), _) => span((start2, end2), j, *count2, Some(l), false, Vec2::ZERO),
+            (None, Some(d)) => span((start2, end2), j, *count2, None, false, *d),
+            (None, None) => span((start2, end2), j, *count2, line1, true, *dir),
+        },
+    ];
     let mut offset = Vec2::ZERO;
     let mut directions = [None; 2];
-    let d1 = *spacing * alignment.multiplier(i, *reversed);
-    let d2 = *spacing2 * alignment2.multiplier(j, *reversed2);
+    let d1 = if spans[0].is_some() { 0.0 } else { *spacing * alignment.multiplier(i, *reversed) };
+    let d2 = if spans[1].is_some() { 0.0 } else { *spacing2 * alignment2.multiplier(j, *reversed2) };
     if let Some(l) = direction.as_ref().and_then(|id| sk.curve_index(id)) {
         directions[0] = Some((l, Vec2::new(d1, if dir2.is_none() && direction2.is_none() { d2 } else { 0.0 })));
     } else {
@@ -545,7 +614,51 @@ fn linear_displacement(sk: &Sketch, kind: &SketchPatternKind, [i, j]: [usize; 2]
     } else if let Some(dir2) = dir2 {
         offset += *dir2 * d2;
     }
-    (offset, directions)
+    (offset, directions, spans)
+}
+
+type Displacement = (Vec2, [Option<(usize, Vec2)>; 2], [Option<crate::PatternSpan>; 2]);
+
+impl Sketch {
+    /// How far point `end` is from point `start` along unit `u`, by id; none for an unknown id.
+    pub fn reach_along(&self, start: &str, end: &str, u: Vec2) -> Option<f64> {
+        let at = |id: &str| self.resolve_point(id).and_then(|i| self.point(i));
+        Some((at(end)? - at(start)?).dot(u))
+    }
+
+    /// Bring each Start to end relation's `offset` and `at` up to where its points are now; the
+    /// solved positions don't change, as the solver reads `offset - at` plus the live share.
+    pub(crate) fn refresh_pattern_spans(&mut self) {
+        let mut updates = Vec::new();
+        for (index, constraint) in self.constraints.iter().enumerate() {
+            if let ConstraintKind::PatternPoint { spans, .. } = &constraint.kind
+                && spans.iter().any(Option::is_some)
+            {
+                updates.push((index, spans.map(|span| span.map(|s| self.span_displacement(&s)))));
+            }
+        }
+        for (index, live) in updates {
+            if let Some(ConstraintKind::PatternPoint { offset, spans, .. }) = self.constraints.get_mut(index).map(|c| &mut c.kind) {
+                for (span, live) in spans.iter_mut().zip(live) {
+                    if let (Some(span), Some(live)) = (span, live)
+                        && live.x.is_finite()
+                        && live.y.is_finite()
+                    {
+                        *offset += live - span.at;
+                        span.at = live;
+                    }
+                }
+            }
+        }
+    }
+
+    fn span_displacement(&self, span: &crate::PatternSpan) -> Vec2 {
+        let line = |l| match self.shape(l) {
+            Some(crate::Shape::Line { a, b }) => Some((a, b)),
+            _ => None,
+        };
+        span.displacement(|i| self.point(i).unwrap_or_default(), line)
+    }
 }
 
 fn involved_points(sk: &Sketch, cs: &[usize], ps: &[usize]) -> Vec<usize> {
