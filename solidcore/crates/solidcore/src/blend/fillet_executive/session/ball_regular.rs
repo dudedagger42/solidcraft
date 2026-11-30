@@ -1193,7 +1193,10 @@ fn local_least(margins: &[f64], closed: bool) -> Vec<usize> {
 /// where its section at the ball's own radius is judged (failing or regular: the solve at that
 /// radius alone can land on another branch of the section, past where the continued one folds
 /// or the offsets pinch apart), and where no section is found at its own radius while one is
-/// found at another station (the offsets pinch apart there; the fork counts it regular). The fork halves down from the asked radius and refines about the
+/// found at another station (the offsets pinch apart there; the fork counts it regular), and
+/// at each margin's least between stations (where the margin is stationary along the edge, at
+/// the ball's own radius, the candidates for a fold narrower than a step), whether or not a
+/// station fails. The fork halves down from the asked radius and refines about the
 /// margins' least sections alone, so the radius it names depends on the radius asked and on
 /// where the edge's parameter starts, and it misses a fold narrower than a step away from them.
 ///
@@ -1447,7 +1450,10 @@ pub fn ball_is_regular(
             )?;
         }
     }
-    if first.check != BallCheck::Regular {
+    // a constant ball goes on to its margins' least sections whatever its stations show: a
+    // fold narrower than a step lies between stations at every radius (solidcore#3459)
+    let constant = rolls && own > 0.0;
+    if first.check != BallCheck::Regular && !constant {
         refine(solver, target, &mut first, worst_t)?;
         return Ok(first);
     }
@@ -1460,7 +1466,11 @@ pub fn ball_is_regular(
     // of one ball of that radius), so its
     // offset, the surface the ball's centre rolls on, collapses over the whole face. Any other
     // face is not judged so
-    if rolls && !ts.is_empty() && margins[0].iter().all(|&m| m >= BIG_DOUBLE) {
+    if first.check == BallCheck::Regular
+        && rolls
+        && !ts.is_empty()
+        && margins[0].iter().all(|&m| m >= BIG_DOUBLE)
+    {
         let (_, on_edge) = rolls_a_ball(solver);
         if !on_edge {
             let radius = ball_law(k, solver, &TsectPnt::new())?.r[0];
@@ -1514,9 +1524,12 @@ pub fn ball_is_regular(
         }
     }
 
-    // every section regular: each margin's least between the sections about each of its least
-    // sections against their neighbours; a section there that fails, or (a constant ball's,
-    // found at some station) none found, is judged as a station's
+    // each margin's least between the sections about each of its least sections against their
+    // neighbours (every section regular, or a constant ball's); a section there that fails,
+    // or (a constant ball's, found at some station) none found, is judged as a station's, and
+    // a constant ball's is judged there going up from 0 whatever its check at its own radius
+    // (solidcore#3459: there the margin is stationary along the edge, where a fold narrower
+    // than a step lies, which the section at its own radius can pass on another branch)
     let golden = 0.5 * (f64::sqrt(5.0) - 1.0);
     let t_at = |j: usize| ts.get(j).copied().unwrap_or(0.0);
     let pinch = rolls && own > 0.0 && found_at.contains(&true);
@@ -1540,7 +1553,7 @@ pub fn ball_is_regular(
                 let (regular, station, found) =
                     regular_at(k, target, solver, &curve, t, 0.0, &mut near)?;
                 let ceased = pinch && !found;
-                let v = if !regular || ceased {
+                let v = if ceased || (!regular && !constant) {
                     -BIG_DOUBLE // failing: as low as it gets
                 } else if m == 0 {
                     station.enclosed
@@ -1575,7 +1588,7 @@ pub fn ball_is_regular(
             let mut fail = if first_fails { s1 } else { s2 };
             if if first_fails { c1 } else { c2 } {
                 fail.radius = own;
-            } else if !fails(fail.check) {
+            } else if !fails(fail.check) && !constant {
                 continue;
             }
             // a regular section below the failing one: the least section's, or the one before it
