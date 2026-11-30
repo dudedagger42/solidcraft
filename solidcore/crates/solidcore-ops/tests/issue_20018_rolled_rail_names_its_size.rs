@@ -102,3 +102,61 @@ fn probe_20018() {
         }
     }
 }
+
+fn wedge() -> Body {
+    let b = make_box([-4.0, -10.0, 0.0], [14.0, 20.0, 5.0]).unwrap();
+    let e = edge_at(&b, [-4.0, 0.0, 5.0]);
+    blend(&b, Blend::Round, &[e], &[4.0], &[], Corners::Filled).unwrap();
+    let cut = make_box([-5.0, -11.0, -1.0], [2.0, 22.0, 7.0]).unwrap();
+    let b = boolean(b, cut, BooleanOp::Subtract).unwrap().unwrap();
+    let s = 0.5_f64.sqrt();
+    let tool = make_box([0.0, -20.0, -1.0], [20.0, 21.0, 7.0]).unwrap();
+    tool.transform(&[
+        [s, -s, 0.0, 0.0],
+        [s, s, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ])
+    .unwrap();
+    let b = boolean(b, tool, BooleanOp::Subtract).unwrap().unwrap();
+    assert!(b.check(CheckLevel::All).unwrap().is_valid());
+    b
+}
+
+fn wedge_edges(b: &Body, with_e0: bool) -> Vec<usize> {
+    let mut picks = vec![
+        [0.35355339059327373, 0.35355339059327373, 5.0],
+        [4.242640687119285, -2.8284271247461903, 5.0],
+    ];
+    if with_e0 {
+        picks.insert(0, [-1.5, -1.5, 1.0 + 13.75_f64.sqrt()]);
+    }
+    picks.iter().map(|&p| edge_at_within(b, p)).collect()
+}
+
+fn edge_at_within(b: &Body, p: [f64; 3]) -> usize {
+    use solidcore::query::api_queries::edge_closest_point;
+    let (k, brep) = common::kernel_copy(b);
+    let q = solidcore::Vec3::new(p[0], p[1], p[2]);
+    brep.edge_list()
+        .iter()
+        .position(|&e| edge_closest_point(&k, &brep, e, q).unwrap().closest.distance < 1e-6)
+        .unwrap_or_else(|| panic!("no edge at {p:?}"))
+}
+
+#[test]
+fn probe_20018_wedge() {
+    for corpus in [true, false] {
+        for with_e0 in [true, false] {
+            for r in [0.9, 1.2, 1.5] {
+                fixes(corpus);
+                let b = wedge();
+                let edges = wedge_edges(&b, with_e0);
+                let got = blend(&b, Blend::Round, &edges, &vec![r; edges.len()], &[], Corners::Filled)
+                    .map(|_| ());
+                let valid = got.is_ok() && b.check(CheckLevel::All).unwrap().is_valid();
+                eprintln!("WEDGE corpus {corpus} e0 {with_e0} r {r}: {got:?} valid {valid}");
+            }
+        }
+    }
+}
