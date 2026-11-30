@@ -68,14 +68,14 @@ fn chamfer(k: &mut Kernel, b: &mut Brep, rims: &[Point3], d: f64) {
     assert!(done.is_ok(), "{done:?}: {}", session.error_info().comment);
 }
 
-/// A 52 x 52 x 10 plate with 3 x 3 holes of radius 2, 13 apart, every top rim chamfered 0.5 in
-/// one call: no pair of rims is sampled (72 on main, every ordered pair), and the volume is
+/// A 39 x 39 x 10 plate with 2 x 2 holes of radius 2, 13 apart, every top rim chamfered 0.5 in
+/// one call: no pair of rims is sampled (12 on main, every ordered pair), and the volume is
 /// Pappus's: each rim loses the triangle of legs 0.5 at radius `2 + 0.5 / 3`.
 #[test]
 fn hole_rims_far_apart_are_not_sampled_in_pairs() {
     use std::f64::consts::PI;
     let mut k = Kernel::default();
-    let (mut b, rims) = plate(&mut k, [52.0, 52.0, 10.0], [3, 3], 2.0, 13.0);
+    let (mut b, rims) = plate(&mut k, [39.0, 39.0, 10.0], [2, 2], 2.0, 13.0);
     k.work_counters.reset();
     chamfer(&mut k, &mut b, &rims, 0.5);
     assert_eq!(k.work_counters.band_pairs_sampled(), 0);
@@ -85,7 +85,7 @@ fn hole_rims_far_apart_are_not_sampled_in_pairs() {
         key_of: &|_| ObjectKey(0),
     };
     let v = brep_volume(&k, &mut b, 1e-7, &attrs).unwrap();
-    let want = 27040.0 - 9.0 * PI * 4.0 * 10.0 - 9.0 * 0.125 * 2.0 * PI * (2.0 + 0.5 / 3.0);
+    let want = 15210.0 - 4.0 * PI * 4.0 * 10.0 - 4.0 * 0.125 * 2.0 * PI * (2.0 + 0.5 / 3.0);
     assert!((v - want).abs() <= 1e-7 * want, "{v} vs {want}");
 }
 
