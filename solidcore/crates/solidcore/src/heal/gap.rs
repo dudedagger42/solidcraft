@@ -3631,6 +3631,53 @@ const CROSS: [[f64; 3]; 6] = [[-6.957105618865157, 5.709510508347794, 6.96093749
             let truth = s.evaluate_point(&k, Point2::new(0.1875, 28.115)).unwrap();
             eprintln!("PROBE truth dist at (0.1875,28.115) = {:.6e}", (truth - p).length());
             eprintln!("PROBE domain {:?}", domain);
+            {
+                use crate::surface::surface_point_solve::p1::SurfPtGlobalSolver;
+                let mut g = SurfPtGlobalSolver::new(&k, &s, &domain, SolverOperation::Minimize, p, 1e-5, None, crate::geom::global_solver::SolutionRequested::All).unwrap();
+                let rough = g.find_rough_guess(&k).unwrap();
+                eprintln!("PROBE rough uv=({:.6},{:.6}) idx=({},{})", rough.uv.x, rough.uv.y, rough.best_idx_u, rough.best_idx_v);
+                let tri = g.find_polygon_triangle_guess((0, 0)).unwrap();
+                eprintln!("PROBE triangle uv=({:.6},{:.6}) dist={:.6} suspicious={}", tri.uv.x, tri.uv.y, tri.best_dist, tri.suspicious);
+            }
+        }
+
+        fn scope_band() -> Surface {
+            let rail: Vec<Vec3> = (0..36)
+                .map(|i| {
+                    let a = f64::from(i) * 100f64.to_radians();
+                    Vec3::new(10.0 * crate::math::det::cos(a), 10.0 * crate::math::det::sin(a), 0.5 * a / std::f64::consts::TAU)
+                })
+                .collect();
+            let rows: Vec<Vec<CPoint>> = [0.0, 0.125].into_iter().map(|w| rail.iter().map(|p| CPoint::from_point(Vec3::new(p.x, p.y, p.z + w))).collect()).collect();
+            let v: Vec<f64> = [vec![0.0; 3], (1..34).map(f64::from).collect(), vec![34.0; 3]].concat();
+            Surface::from(BSplineSurface::from_data(1, 35, 1, 2, 3, v.len() - 1, &rows, &[0.0, 0.0, 1.0, 1.0], &v).unwrap())
+        }
+
+        #[test]
+        fn probe_22991_scope_band() {
+            let k = Kernel::default();
+            let s = scope_band();
+            let domain = s.natural_uv_domain_with_nurb(&k).unwrap();
+            eprintln!("PROBE scope domain {:?}", domain);
+            let mut worst = 0f64;
+            for i in 0..20 {
+                let v = 15.0 + 3.6 * f64::from(i) / 19.0;
+                let p = s.evaluate_point(&k, Point2::new(0.5, v)).unwrap();
+                let sols = s.global_point_solve::<crate::surface::surface::p4::NoObject>(&k, None, &domain, SolverOperation::Minimize, p, 1e-5, None, crate::geom::global_solver::SolutionRequested::All).unwrap();
+                let d = sols.as_slice().iter().map(|x| x.start.solution_value).fold(f64::INFINITY, f64::min);
+                worst = worst.max(d);
+                eprintln!("PROBE scope gps v={v:.4} n={} best={d:.3e}", sols.len());
+            }
+            eprintln!("PROBE scope gps worst {worst:.6e}");
+            for v0 in [15.0, 16.0, 16.5, 17.3] {
+                let a = s.evaluate_point(&k, Point2::new(0.0, v0)).unwrap();
+                let b = s.evaluate_point(&k, Point2::new(1.0, v0)).unwrap();
+                let line = Curve::from(Line::from_points(a, b, 3));
+                let ivl = line.natural_interval();
+                let mut f = GapFunction::crv_srf(1e-5, &line, &ivl, &s, 20);
+                let max = *f.max_gap_sample(&k, false).unwrap();
+                eprintln!("PROBE scope line v0={v0} gap={:.6e}", max.length());
+            }
         }
     }
 }
