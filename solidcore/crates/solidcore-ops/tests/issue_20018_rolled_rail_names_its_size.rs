@@ -56,7 +56,7 @@ fn fixes(corpus: bool) {
 
 fn round_foot(b: &Body, r: f64) -> Result<(), Error> {
     let foot = edge_at(b, [0.0, 0.0, LENGTH / 2.0]);
-    blend(b, Blend::Round, &[foot], &[r], &[], Corners::Filled)
+    blend(b, Blend::Round, &[foot], &[r], &[], Corners::Filled).map(|_| ())
 }
 
 /// Rolled onto the rim's round, the rail crosses the notch, so it is refused as its rail
