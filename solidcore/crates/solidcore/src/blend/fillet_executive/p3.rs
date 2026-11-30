@@ -3736,6 +3736,38 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
         self.note_open_fit(access, size.is_some(), limit, kind, solver)
     }
 
+    /// Not the fork's (#20018): where [`Self::trim_solver_rails`] refused a blend whose rail,
+    /// rolled over a smooth edge of its face the whole length, is not proved to lie on the face
+    /// beyond, the largest size at which that blend's rails stay on their faces
+    /// ([`Self::note_fit_on_its_faces`]), so the refusal names a size. Nothing where the trim
+    /// failed otherwise, or a size is already noted.
+    ///
+    /// # Errors
+    /// Those of the sizing and the solvers' edge lookups.
+    fn note_fit_of_rolled_rails(
+        &mut self,
+        k: &mut Kernel,
+        access: &mut impl BrepCreationAccess<O>,
+    ) -> Result<()> {
+        if self.error.code != FilletErrorType::NoRoom as i32
+            || self.error.no_room != Some(NoRoomReason::RailLeavesFace)
+            || self.fit_radius >= 0.0
+        {
+            return Ok(());
+        }
+        let Some(edge) = self.error.edge else {
+            return Ok(());
+        };
+        let mut index = 0;
+        while let Some(solver) = self.solvers.get(index).copied() {
+            index += 1;
+            if access.geometry_edge(solver)? == edge {
+                self.note_fit_on_its_faces(k, access, solver)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Not the fork's (#20359): two constant rounds that roll on one face and meet at a corner
     /// (the corner's blended edges hold both), where the corner, the ball touching that face
     /// and the other face of each, has its contact with the shared face past that face's
@@ -4140,10 +4172,12 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
             // once proved on the face beyond as trimmed; otherwise the blend is refused
             if !access.rails_rolled_on_their_faces(k, solver, self)? {
                 eprintln!("PROBE20018 rolled-whole refusal at trim_solver_rails");
-                return self.record_no_room(
+                let refused = self.record_no_room(
                     NoRoomReason::RailLeavesFace,
                     "Fillet Error: a rail rolled over a smooth edge of its face, the whole length, is not proved to lie on the face beyond",
                 );
+                self.error.edge = Some(access.geometry_edge(solver)?);
+                return refused;
             }
             index += 1;
         }
@@ -5072,6 +5106,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
             self.ease_set_back_sections(k, access)?;
             self.calculate_corner_edges(k, access)?;
             if let Err(failed) = self.trim_solver_rails(k, access) {
+                self.note_fit_of_rolled_rails(k, access)?;
                 return self.refuse_corner_past_its_face(k, access, failed);
             }
             if let Err(failed) = self.classify_solver_rails(k, access) {
