@@ -7381,6 +7381,7 @@ impl SolverGeometryAccess<FilletObject> for SessionObjects<'_> {
                                 continue;
                             }
                         }
+                        k.work_counters.add_band_pair_sampled();
                         let ivl_a = *kept_a;
                         let ivl_b = curve_b.natural_interval();
                         // Not the fork's (#18823): rail `b`'s band ends where its kept part
