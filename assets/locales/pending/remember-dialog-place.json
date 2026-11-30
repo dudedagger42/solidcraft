@@ -1,0 +1,158 @@
+{
+  "en": {
+    "prefs.remember_dialog_place": "Remember where I drag command dialogs",
+    "prefs.remember_dialog_place_note": "The next command dialog opens where you last dropped one, until SolidCraft closes. Double-click a dialog's title to dock it again."
+  },
+  "ar": {
+    "prefs.remember_dialog_place": "تذكّر المكان الذي أسحب إليه مربعات حوار الأوامر",
+    "prefs.remember_dialog_place_note": "يُفتح مربع حوار الأمر التالي حيث أفلتَّ آخر مربع، حتى يُغلق SolidCraft. انقر نقرًا مزدوجًا على عنوان مربع الحوار لإرسائه مجددًا."
+  },
+  "bg": {
+    "prefs.remember_dialog_place": "Запомняне къде плъзгам диалозите на командите",
+    "prefs.remember_dialog_place_note": "Следващият диалог на команда се отваря там, където последно сте пуснали диалог, докато SolidCraft не се затвори. Щракнете двукратно върху заглавието на диалога, за да го закачите отново."
+  },
+  "bs": {
+    "prefs.remember_dialog_place": "Zapamti gdje prevlačim dijaloge naredbi",
+    "prefs.remember_dialog_place_note": "Sljedeći dijalog naredbe otvara se tamo gdje ste zadnji ispustili dijalog, dok se SolidCraft ne zatvori. Dvaput kliknite naslov dijaloga da ga ponovo usidrite."
+  },
+  "ca": {
+    "prefs.remember_dialog_place": "Recorda on arrossego els diàlegs d'ordres",
+    "prefs.remember_dialog_place_note": "El següent diàleg d'ordre s'obre on n'heu deixat anar l'últim, fins que es tanqui SolidCraft. Feu doble clic al títol d'un diàleg per tornar-lo a acoblar."
+  },
+  "cs": {
+    "prefs.remember_dialog_place": "Pamatovat si, kam přetahuji dialogy příkazů",
+    "prefs.remember_dialog_place_note": "Další dialog příkazu se otevře tam, kde jste naposledy pustili dialog, dokud se SolidCraft nezavře. Dvojitým kliknutím na titulek dialogu jej znovu ukotvíte."
+  },
+  "da": {
+    "prefs.remember_dialog_place": "Husk hvor jeg trækker kommandodialoger hen",
+    "prefs.remember_dialog_place_note": "Den næste kommandodialog åbner, hvor du sidst slap en, indtil SolidCraft lukkes. Dobbeltklik på en dialogs titel for at docke den igen."
+  },
+  "de": {
+    "prefs.remember_dialog_place": "Merken, wohin ich Befehlsdialoge ziehe",
+    "prefs.remember_dialog_place_note": "Der nächste Befehlsdialog öffnet sich dort, wo Sie zuletzt einen abgelegt haben, bis SolidCraft geschlossen wird. Doppelklicken Sie auf den Titel eines Dialogs, um ihn wieder anzudocken."
+  },
+  "en-GB": {
+    "prefs.remember_dialog_place": "Remember where I drag command dialogs",
+    "prefs.remember_dialog_place_note": "The next command dialog opens where you last dropped one, until SolidCraft closes. Double-click a dialog's title to dock it again."
+  },
+  "es": {
+    "prefs.remember_dialog_place": "Recordar dónde arrastro los diálogos de comandos",
+    "prefs.remember_dialog_place_note": "El siguiente diálogo de comando se abre donde soltaste el último, hasta que se cierre SolidCraft. Haz doble clic en el título de un diálogo para volver a acoplarlo."
+  },
+  "eu": {
+    "prefs.remember_dialog_place": "Gogoratu non arrastatzen ditudan komando-elkarrizketak",
+    "prefs.remember_dialog_place_note": "Hurrengo komando-elkarrizketa azkena utzi zenuen lekuan irekitzen da, SolidCraft itxi arte. Egin klik bikoitza elkarrizketa baten izenburuan berriro atrakatzeko."
+  },
+  "fi": {
+    "prefs.remember_dialog_place": "Muista, minne vedän komentoikkunat",
+    "prefs.remember_dialog_place_note": "Seuraava komentoikkuna avautuu siihen, mihin viimeksi pudotit ikkunan, kunnes SolidCraft suljetaan. Telakoi ikkuna uudelleen kaksoisnapsauttamalla sen otsikkoa."
+  },
+  "fr": {
+    "prefs.remember_dialog_place": "Mémoriser où je fais glisser les boîtes de dialogue des commandes",
+    "prefs.remember_dialog_place_note": "La boîte de dialogue de commande suivante s'ouvre là où vous avez déposé la dernière, jusqu'à la fermeture de SolidCraft. Double-cliquez sur le titre d'une boîte de dialogue pour l'ancrer à nouveau."
+  },
+  "gl": {
+    "prefs.remember_dialog_place": "Lembrar onde arrastro os diálogos de ordes",
+    "prefs.remember_dialog_place_note": "O seguinte diálogo de orde ábrese onde soltou o último, ata que se peche SolidCraft. Faga dobre clic no título dun diálogo para acoplalo de novo."
+  },
+  "he": {
+    "prefs.remember_dialog_place": "לזכור לאן אני גורר את חלונות הפקודות",
+    "prefs.remember_dialog_place_note": "חלון הפקודה הבא נפתח במקום שבו שחררת את האחרון, עד ש-SolidCraft נסגר. לחיצה כפולה על כותרת החלון מעגנת אותו שוב."
+  },
+  "hr": {
+    "prefs.remember_dialog_place": "Zapamti kamo povlačim dijaloge naredbi",
+    "prefs.remember_dialog_place_note": "Sljedeći dijalog naredbe otvara se tamo gdje ste zadnji ispustili dijalog, dok se SolidCraft ne zatvori. Dvaput kliknite naslov dijaloga da ga ponovno usidrite."
+  },
+  "hu": {
+    "prefs.remember_dialog_place": "Annak megjegyzése, hová húzom a parancsablakokat",
+    "prefs.remember_dialog_place_note": "A következő parancsablak ott nyílik meg, ahová legutóbb ejtett egyet, amíg a SolidCraft be nem zárul. Kattintson duplán egy ablak címére az újbóli dokkoláshoz."
+  },
+  "id": {
+    "prefs.remember_dialog_place": "Ingat ke mana saya menyeret dialog perintah",
+    "prefs.remember_dialog_place_note": "Dialog perintah berikutnya terbuka di tempat Anda terakhir melepas dialog, hingga SolidCraft ditutup. Klik dua kali judul dialog untuk menambatkannya kembali."
+  },
+  "it": {
+    "prefs.remember_dialog_place": "Ricorda dove trascino le finestre di dialogo dei comandi",
+    "prefs.remember_dialog_place_note": "La finestra di dialogo del comando successivo si apre dove hai rilasciato l'ultima, finché SolidCraft non viene chiuso. Fai doppio clic sul titolo di una finestra per ancorarla di nuovo."
+  },
+  "ja": {
+    "prefs.remember_dialog_place": "コマンドダイアログをドラッグした位置を記憶する",
+    "prefs.remember_dialog_place_note": "SolidCraft を閉じるまで、次のコマンドダイアログは最後にドロップした位置に開きます。ダイアログのタイトルをダブルクリックすると、元の位置にドッキングされます。"
+  },
+  "ka": {
+    "prefs.remember_dialog_place": "დაიმახსოვრე, სად გადავიტან ბრძანების დიალოგებს",
+    "prefs.remember_dialog_place_note": "შემდეგი ბრძანების დიალოგი იხსნება იქ, სადაც ბოლოს ჩააგდეთ, სანამ SolidCraft დაიხურება. ორჯერ დააწკაპუნეთ დიალოგის სათაურზე, რომ ისევ მიამაგროთ."
+  },
+  "ko": {
+    "prefs.remember_dialog_place": "명령 대화상자를 끌어 놓은 위치 기억",
+    "prefs.remember_dialog_place_note": "SolidCraft를 닫을 때까지 다음 명령 대화상자가 마지막으로 놓은 위치에 열립니다. 대화상자 제목을 두 번 클릭하면 다시 도킹됩니다."
+  },
+  "lo": {
+    "prefs.remember_dialog_place": "ຈື່ບ່ອນທີ່ຂ້ອຍລາກກ່ອງໂຕ້ຕອບຄຳສັ່ງໄປ",
+    "prefs.remember_dialog_place_note": "ກ່ອງໂຕ້ຕອບຄຳສັ່ງຕໍ່ໄປຈະເປີດຢູ່ບ່ອນທີ່ທ່ານວາງອັນສຸດທ້າຍ, ຈົນກວ່າ SolidCraft ຈະປິດ. ຄລິກສອງເທື່ອທີ່ຫົວຂໍ້ຂອງກ່ອງໂຕ້ຕອບເພື່ອຈອດມັນຄືນ."
+  },
+  "lv": {
+    "prefs.remember_dialog_place": "Atcerēties, kur velku komandu dialogus",
+    "prefs.remember_dialog_place_note": "Nākamais komandas dialogs atveras tur, kur pēdējo reizi to nometāt, līdz SolidCraft tiek aizvērts. Veiciet dubultklikšķi uz dialoga virsraksta, lai to atkal piestiprinātu."
+  },
+  "ms": {
+    "prefs.remember_dialog_place": "Ingat ke mana saya seret dialog arahan",
+    "prefs.remember_dialog_place_note": "Dialog arahan seterusnya dibuka di tempat anda terakhir melepaskan dialog, sehingga SolidCraft ditutup. Dwiklik tajuk dialog untuk melabuhkannya semula."
+  },
+  "nb": {
+    "prefs.remember_dialog_place": "Husk hvor jeg drar kommandodialoger",
+    "prefs.remember_dialog_place_note": "Den neste kommandodialogen åpnes der du sist slapp en, til SolidCraft lukkes. Dobbeltklikk på tittelen til en dialog for å forankre den igjen."
+  },
+  "nl": {
+    "prefs.remember_dialog_place": "Onthouden waar ik opdrachtvensters naartoe sleep",
+    "prefs.remember_dialog_place_note": "Het volgende opdrachtvenster opent waar u het laatste hebt neergezet, totdat SolidCraft wordt gesloten. Dubbelklik op de titel van een venster om het weer te koppelen."
+  },
+  "pl": {
+    "prefs.remember_dialog_place": "Zapamiętaj, dokąd przeciągam okna poleceń",
+    "prefs.remember_dialog_place_note": "Następne okno polecenia otworzy się tam, gdzie ostatnio upuszczono okno, aż do zamknięcia SolidCraft. Kliknij dwukrotnie tytuł okna, aby ponownie je zadokować."
+  },
+  "pt-BR": {
+    "prefs.remember_dialog_place": "Lembrar onde arrasto as caixas de diálogo de comandos",
+    "prefs.remember_dialog_place_note": "A próxima caixa de diálogo de comando abre onde você soltou a última, até o SolidCraft ser fechado. Clique duas vezes no título de uma caixa de diálogo para encaixá-la de novo."
+  },
+  "pt-PT": {
+    "prefs.remember_dialog_place": "Lembrar onde arrasto as caixas de diálogo de comandos",
+    "prefs.remember_dialog_place_note": "A próxima caixa de diálogo de comando abre onde largou a última, até o SolidCraft ser fechado. Faça duplo clique no título de uma caixa de diálogo para a acoplar de novo."
+  },
+  "ro": {
+    "prefs.remember_dialog_place": "Ține minte unde trag dialogurile comenzilor",
+    "prefs.remember_dialog_place_note": "Următorul dialog de comandă se deschide acolo unde ați lăsat ultimul, până la închiderea SolidCraft. Faceți dublu clic pe titlul unui dialog pentru a-l andoca din nou."
+  },
+  "ru": {
+    "prefs.remember_dialog_place": "Запоминать, куда я перетаскиваю окна команд",
+    "prefs.remember_dialog_place_note": "Следующее окно команды открывается там, где вы в последний раз отпустили окно, пока SolidCraft не будет закрыт. Дважды щёлкните заголовок окна, чтобы снова закрепить его."
+  },
+  "sr": {
+    "prefs.remember_dialog_place": "Запамти где превлачим дијалоге команди",
+    "prefs.remember_dialog_place_note": "Следећи дијалог команде отвара се тамо где сте последњи пут испустили дијалог, док се SolidCraft не затвори. Двапут кликните наслов дијалога да га поново усидрите."
+  },
+  "sv": {
+    "prefs.remember_dialog_place": "Kom ihåg var jag drar kommandodialoger",
+    "prefs.remember_dialog_place_note": "Nästa kommandodialog öppnas där du senast släppte en, tills SolidCraft stängs. Dubbelklicka på en dialogs titel för att docka den igen."
+  },
+  "tr": {
+    "prefs.remember_dialog_place": "Komut iletişim kutularını sürüklediğim yeri hatırla",
+    "prefs.remember_dialog_place_note": "Bir sonraki komut iletişim kutusu, SolidCraft kapanana kadar en son bıraktığınız yerde açılır. Yeniden yerleştirmek için iletişim kutusunun başlığına çift tıklayın."
+  },
+  "uk": {
+    "prefs.remember_dialog_place": "Запам'ятовувати, куди я перетягую вікна команд",
+    "prefs.remember_dialog_place_note": "Наступне вікно команди відкривається там, де ви востаннє відпустили вікно, доки SolidCraft не закриється. Двічі клацніть заголовок вікна, щоб знову закріпити його."
+  },
+  "vi": {
+    "prefs.remember_dialog_place": "Ghi nhớ nơi tôi kéo hộp thoại lệnh",
+    "prefs.remember_dialog_place_note": "Hộp thoại lệnh tiếp theo mở ở nơi bạn thả hộp thoại gần nhất, cho đến khi đóng SolidCraft. Nhấp đúp vào tiêu đề hộp thoại để gắn nó lại."
+  },
+  "zh": {
+    "prefs.remember_dialog_place": "记住我拖动命令对话框的位置",
+    "prefs.remember_dialog_place_note": "在 SolidCraft 关闭之前，下一个命令对话框会在你上次放下的位置打开。双击对话框标题可将其重新停靠。"
+  },
+  "zh-TW": {
+    "prefs.remember_dialog_place": "記住我拖曳命令對話方塊的位置",
+    "prefs.remember_dialog_place_note": "在 SolidCraft 關閉之前，下一個命令對話方塊會在你上次放下的位置開啟。按兩下對話方塊標題可將其重新停駐。"
+  }
+}

@@ -5512,6 +5512,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let corner = app.viewport.corner.take();
     app.viewport.corner_ok = false;
     sync_feature_edit(app);
+    crate::frame::set_remember_dialog_place(ctx, app.preferences.remember_dialog_place);
     app.op_check.poll();
     crate::command_sketch::tick(app);
     if app.tree.redefine.is_none() {

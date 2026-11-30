@@ -45,6 +45,7 @@ Source today: Interface page (`prefs/interface.rs`, `prefs/navbar.rs`).
 | Open | Segmented: At the view's edge / In the left column | `Prefs.dialog_place` (`dialog_column::DialogPlace`: Edge, LeftColumn) | Edge | none | none | |
 | OK and Cancel | Segmented: Bottom / Top | `Prefs.dialog_buttons` (`ui_kit::DialogButtons`) | Bottom | none | none | |
 | Also in the view's corner | Checkbox | `Prefs.view_confirm_corner` | `false` | "While a dialog or sketch is open." | none | |
+| Remember where I drag command dialogs | Checkbox | `Prefs.remember_dialog_place` | `false` | "The next command dialog opens where you last dropped one, until SolidCraft closes. Double-click a dialog's title to dock it again." | none | Off: each opens docked (#22388). |
 
 ## Toolbar tabs
 

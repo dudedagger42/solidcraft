@@ -721,6 +721,13 @@ pub(super) fn layout(app: &mut SolveApp, ui: &mut egui::Ui) {
                 &mut app.preferences.view_confirm_corner,
                 "view_confirm_corner",
             );
+            layout_check(
+                ui,
+                tr!(app, "prefs.remember_dialog_place"),
+                tr!(app, "prefs.remember_dialog_place_note"),
+                &mut app.preferences.remember_dialog_place,
+                "remember_dialog_place",
+            );
         });
         ui_kit::settings_section(ui, "toolbar_tabs", tr!(app, "prefs.toolbar_tabs"), |ui| {
             ui.horizontal_wrapped(|ui| {

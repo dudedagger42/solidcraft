@@ -236,3 +236,102 @@ fn a_dragged_dialog_is_forgotten_when_the_next_opens_on_the_next_frame() {
         }
     }
 }
+
+/// The top right corner a command dialog docks by on the right.
+fn dialog_corner(h: &crate::scenario::Harness) -> egui::Pos2 {
+    let r = h.app.viewport.dialog_rect.unwrap();
+    egui::pos2(r.max.x, r.min.y)
+}
+
+fn drag_title(h: &mut crate::scenario::Harness, by: egui::Vec2) {
+    let title = crate::scenario::handle_at("dialog:title").unwrap();
+    h.call("ui.drag", serde_json::json!({"x0":title.x,"y0":title.y,"x1":title.x+by.x,"y1":title.y+by.y,"steps":8}));
+    h.frames(10);
+}
+
+fn open(h: &mut crate::scenario::Harness, command: &str) {
+    h.step(&serde_json::json!({"start":command})).unwrap();
+    h.frames(6);
+    assert_eq!(h.app.dialog.as_ref().and_then(|d| d.command()), Some(command));
+}
+
+fn close(h: &mut crate::scenario::Harness) {
+    h.step(&serde_json::json!({"key":"Escape"})).unwrap();
+    h.frames(4);
+    assert!(h.app.dialog.is_none());
+}
+
+/// Remember where I drag command dialogs: off, the next dialog opens docked (#22388); on, it opens
+/// where the last one was dropped, also when it replaces it on the very next frame.
+#[test]
+fn remembering_dialog_place_opens_the_next_dialog_where_the_last_was_dropped() {
+    use crate::scenario::Harness;
+    for mode in [crate::ui_kit::LayoutMode::Floating, crate::ui_kit::LayoutMode::Docked] {
+        for remember in [false, true] {
+            let mut h = Harness::new();
+            h.call("ui.set", serde_json::json!({"layout":mode}));
+            h.call("ui.resize", serde_json::json!({"width":1400.0,"height":900.0}));
+            h.app.preferences.remember_dialog_place = remember;
+            open(&mut h, "solid.box");
+            let rest = dialog_corner(&h);
+            let by = egui::vec2(-300.0, 60.0);
+            drag_title(&mut h, by);
+            assert!((dialog_corner(&h) - rest - by).length() < 2.0, "{mode:?} {remember}: stays while open");
+            close(&mut h);
+            open(&mut h, "sketch.create");
+            let want = if remember { rest + by } else { rest };
+            assert!((dialog_corner(&h) - want).length() < 2.0, "{mode:?} {remember}: {want:?} -> {:?}", dialog_corner(&h));
+            press(&mut h, egui::Key::Escape, egui::Modifiers::NONE);
+            h.app.start("solid.box");
+            h.frames(6);
+            assert!((dialog_corner(&h) - want).length() < 2.0, "{mode:?} {remember}: replaced on the next frame");
+        }
+    }
+}
+
+/// A remembered place is kept inside a smaller window.
+#[test]
+fn a_remembered_dialog_place_is_kept_in_the_window() {
+    let mut h = crate::scenario::Harness::new();
+    h.call("ui.resize", serde_json::json!({"width":1400.0,"height":900.0}));
+    h.app.preferences.remember_dialog_place = true;
+    open(&mut h, "solid.box");
+    drag_title(&mut h, egui::vec2(-500.0, 600.0));
+    close(&mut h);
+    h.call("ui.resize", serde_json::json!({"width":900.0,"height":600.0}));
+    h.frames(4);
+    open(&mut h, "solid.box");
+    let viewport = h.app.viewport.rect.unwrap();
+    let r = h.app.viewport.dialog_rect.unwrap();
+    assert!(viewport.contains(r.min) && r.max.x <= viewport.right() + 1.0, "{r:?} in {viewport:?}");
+    assert!(r.min.y < viewport.bottom() - 20.0, "its title stays in the view: {r:?} in {viewport:?}");
+    assert!(r.min.y > viewport.top() + 200.0, "still lowered as remembered: {r:?} in {viewport:?}");
+}
+
+/// A double-click on the title docks a dialog again, and the next opens docked; so does turning the
+/// preference off.
+#[test]
+fn a_remembered_dialog_place_resets_by_double_click_or_turning_it_off() {
+    let mut h = crate::scenario::Harness::new();
+    h.call("ui.resize", serde_json::json!({"width":1400.0,"height":900.0}));
+    h.app.preferences.remember_dialog_place = true;
+    open(&mut h, "solid.box");
+    let rest = dialog_corner(&h);
+    drag_title(&mut h, egui::vec2(-300.0, 60.0));
+    h.step(&serde_json::json!({"click":{"handle":"dialog:title"},"double":true})).unwrap();
+    h.frames(4);
+    assert!((dialog_corner(&h) - rest).length() < 2.0, "double-click docks it: {rest:?} -> {:?}", dialog_corner(&h));
+    close(&mut h);
+    open(&mut h, "solid.box");
+    assert!((dialog_corner(&h) - rest).length() < 2.0, "the next opens docked");
+
+    drag_title(&mut h, egui::vec2(-300.0, 60.0));
+    close(&mut h);
+    h.app.preferences.remember_dialog_place = false;
+    open(&mut h, "solid.box");
+    assert!((dialog_corner(&h) - rest).length() < 2.0, "off: docked");
+    close(&mut h);
+    h.app.preferences.remember_dialog_place = true;
+    open(&mut h, "solid.box");
+    assert!((dialog_corner(&h) - rest).length() < 2.0, "the place was forgotten when it was turned off");
+}

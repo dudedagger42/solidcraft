@@ -50,14 +50,42 @@ pub fn dock_offset(ctx: &egui::Context, key: &str) -> egui::Vec2 {
 /// [`dock_offset`] for a dialog that knows which opening of it this is (`opened`, new each time
 /// one opens). The offset belongs to that opening: another one, even on the very next frame,
 /// opens docked (#22388), and the same one keeps its place over frames it is not drawn.
+/// With [`set_remember_dialog_place`] on, a command dialog's key keeps the last dropped offset for
+/// the next opening instead.
 pub fn dock_offset_of(ctx: &egui::Context, key: &str, opened: u64) -> egui::Vec2 {
     let owner = dock_offset_id(key).with("opened");
     if ctx.data(|d| d.get_temp::<u64>(owner)) != Some(opened) {
         ctx.data_mut(|d| d.insert_temp(owner, opened));
-        set_dock_offset(ctx, key, egui::Vec2::ZERO);
-        return egui::Vec2::ZERO;
+        if !remembers_place(ctx, key) {
+            set_dock_offset(ctx, key, egui::Vec2::ZERO);
+            return egui::Vec2::ZERO;
+        }
     }
     ctx.data(|d| d.get_temp::<egui::Vec2>(dock_offset_id(key))).filter(|v| v.is_finite()).unwrap_or(egui::Vec2::ZERO)
+}
+
+fn remember_place_id() -> egui::Id {
+    egui::Id::unique("sc_dock_remember_dialog_place")
+}
+
+fn is_dialog_key(key: &str) -> bool {
+    [Side::Right, Side::Left].iter().any(|side| side.dialog_offset_key() == key)
+}
+
+fn remembers_place(ctx: &egui::Context, key: &str) -> bool {
+    is_dialog_key(key) && ctx.data(|d| d.get_temp::<bool>(remember_place_id())).unwrap_or(false)
+}
+
+/// Whether the next command dialog opens where the last one was dropped (a preference, off by
+/// default). Turning it off puts the dialogs back to docked.
+pub fn set_remember_dialog_place(ctx: &egui::Context, on: bool) {
+    let was = ctx.data(|d| d.get_temp::<bool>(remember_place_id())).unwrap_or(false);
+    if was && !on {
+        for side in [Side::Right, Side::Left] {
+            set_dock_offset(ctx, side.dialog_offset_key(), egui::Vec2::ZERO);
+        }
+    }
+    ctx.data_mut(|d| d.insert_temp(remember_place_id(), on));
 }
 
 pub fn set_dock_offset(ctx: &egui::Context, key: &str, offset: egui::Vec2) {
@@ -103,7 +131,13 @@ pub fn drag_dock_named(ui: &Ui, handle: &str, band: egui::Rect, key: &str, moved
     solidcraft_ui_registry::publish_handle(handle, band.center());
     note_dock_shown(ui.ctx(), key);
     // Pointer-only dock drag; keep title bands out of keyboard Tab order.
-    let response = ui.interact(band, ui.scope_id().with("sc_dock_drag"), egui::Sense::DRAG);
+    let reset = remembers_place(ui.ctx(), key);
+    let sense = if reset { egui::Sense::click_and_drag() } else { egui::Sense::DRAG };
+    let response = ui.interact(band, ui.scope_id().with("sc_dock_drag"), sense);
+    if reset && response.double_clicked() {
+        set_dock_offset(ui.ctx(), key, egui::Vec2::ZERO);
+        return;
+    }
     if response.dragged() {
         let frame = ui.ctx().cumulative_frame_nr();
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("sc_dock_drag_frame"), frame));

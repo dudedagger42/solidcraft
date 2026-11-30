@@ -135,6 +135,10 @@ macro_rules! layout_preferences {
             /// Display defaults copied into a newly detached design window.
             #[serde(deserialize_with = "pop_out_window_defaults")]
             pop_out_window_defaults: solidcraft_views::WindowOptions = solidcraft_views::WindowOptions::new_pop_out(), PAGE_LAYOUT;
+            /// The next command dialog opens where the last one was dropped, kept on screen, until the app
+            /// closes; a double-click on its title docks it again. Off by default: each opens docked
+            /// (#22388).
+            remember_dialog_place: bool = false, PAGE_LAYOUT;
             /// Each design tab keeps its toolbar tab (MODEL, SURFACE, ...) while another design is shown,
             /// with or without `keep_work_on_tab_switch`. Off: a switch shows the MODEL tab, as before.
             remember_toolbar_tab: bool = false, PAGE_LAYOUT;
