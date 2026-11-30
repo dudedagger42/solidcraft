@@ -31,6 +31,8 @@ mod blend_hollow;
 mod blend_overflow_first;
 #[path = "../blend_room.rs"]
 mod blend_room;
+#[path = "../blend_size_bound.rs"]
+mod blend_size_bound;
 #[path = "../blend_surface.rs"]
 mod blend_surface;
 #[path = "../check_cost.rs"]
