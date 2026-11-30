@@ -147,6 +147,8 @@ mod issue_2088_chamfer_second_offsets;
 mod issue_2089_tangent_tracer_crease_round;
 #[path = "../issue_2109_cylinder_plane_section_trims.rs"]
 mod issue_2109_cylinder_plane_section_trims;
+#[path = "../issue_21435_ball_sections.rs"]
+mod issue_21435_ball_sections;
 #[path = "../issue_2175_chamfer_rail_past_tangent_rim_end.rs"]
 mod issue_2175_chamfer_rail_past_tangent_rim_end;
 #[path = "../issue_2176_round_of_arc_between_tangent_straights.rs"]
