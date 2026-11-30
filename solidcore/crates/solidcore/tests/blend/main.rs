@@ -107,6 +107,8 @@ mod issue_1073_opposite_rounds_cross;
 mod issue_1170_corner_patch_inside;
 #[path = "../issue_1176_fillet_cleanup_keeps_by_identity.rs"]
 mod issue_1176_fillet_cleanup_keeps_by_identity;
+#[path = "../issue_13611_band_pairs.rs"]
+mod issue_13611_band_pairs;
 #[path = "../issue_1376_setback_ease.rs"]
 mod issue_1376_setback_ease;
 #[path = "../issue_1439_mark_corner_patches.rs"]
