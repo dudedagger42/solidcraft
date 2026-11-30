@@ -1634,6 +1634,39 @@ impl SessionObjects<'_> {
                     }
                 };
                 if probe(within)? != Some(true) {
+                    if let Ok(Some((c, lo, hi))) = rail_span(&self.pseudo, rail) {
+                        let pts: Vec<_> = [lo, 0.5 * (lo + hi), hi]
+                            .iter()
+                            .map(|&t| c.evaluate_point(k, t).ok())
+                            .collect();
+                        eprintln!(
+                            "PROBE20018 rail {which} onto {onto:?} orig {orig_face:?} span {lo}..{hi} pts {pts:?}"
+                        );
+                    }
+                    let e = edgeuses.first().copied().flatten();
+                    if let Some(eu) = e {
+                        if let Ok(Some(edge)) = eu1::edge(self.target, eu) {
+                            let v0 = edge::vertex(self.target, edge);
+                            eprintln!("PROBE20018 edge {edge:?} v0 {v0:?}");
+                            if let Ok(Some(curve)) = edge::evaluation_curve(self.target, edge) {
+                                let ivl = edge::interval(self.target, edge).unwrap();
+                                for f in [0.0, 1.0] {
+                                    eprintln!("PROBE20018 edge end {:?}", curve.evaluate_point(k, ivl.evaluate(f)).ok());
+                                }
+                            }
+                        }
+                    }
+                    for f in face_p4::edges(self.target, onto, None, false, None)? {
+                        let fs = edge::faces(self.target, f, None)?;
+                        if let Ok(Some(curve)) = edge::evaluation_curve(self.target, f) {
+                            let ivl = edge::interval(self.target, f)?;
+                            eprintln!(
+                                "PROBE20018 onto-face edge {f:?} faces {fs:?} {:?} -> {:?}",
+                                curve.evaluate_point(k, ivl.evaluate(0.0)).ok(),
+                                curve.evaluate_point(k, ivl.evaluate(1.0)).ok()
+                            );
+                        }
+                    }
                     return Ok(false);
                 }
             }
