@@ -778,6 +778,102 @@ pub fn largest_size_on_its_faces(
     Ok(found.map(|r| (r, kind)))
 }
 
+/// Not the fork's (#20018): the least radius at which a rail of `solver` rolled over a smooth
+/// edge T of its face, the whole length, is rolled at all: below it the ball's contact at some
+/// point of the filleted edge is still on its own face. It is the greatest radius of a ball
+/// through a point of T ([`ball_through_at`]) whose centre lies square to the filleted edge
+/// within it; where that greatest lies at an end of the edge, the point on T is bisected to
+/// that end. `None` without a rolled rail, for a solver other than a constant ball, or where no
+/// ball through T lies within the edge.
+///
+/// # Errors
+///
+/// Those of [`ball_through_at`] and the topology lookups.
+pub fn whole_rollover_onset(
+    k: &Kernel,
+    target: &mut Brep,
+    solver: &mut SolverObject,
+) -> Result<Option<f64>> {
+    let rolled = solver.base().rolled_faces;
+    if rolled.iter().all(Option::is_none) {
+        return Ok(None);
+    }
+    let (rolls, on_edge) = rolls_a_ball(solver);
+    if !rolls || on_edge {
+        return Ok(None);
+    }
+    let base = solver.base();
+    let tangency = base.tangency_tolerance;
+    let (Some(eu0), Some(eu1)) = (base.edgeuse(0)?, base.edgeuse(1)?) else {
+        return Ok(None);
+    };
+    let max = match base.surface(0)? {
+        Some(a) => 2.0 * a.surface.offset_distance().abs(),
+        None => return Ok(None),
+    };
+    let mut found: Option<f64> = None;
+    for (rail, edgeuse) in [eu0, eu1].into_iter().enumerate() {
+        let Some(onto) = rolled.get(rail).copied().flatten() else {
+            continue;
+        };
+        let Some(own) = eu::face(target, edgeuse)? else {
+            continue;
+        };
+        for e in crate::topology::face::p4::edges(target, onto, None, false, None)? {
+            if !edge::faces(target, e, None)?.contains(&own)
+                || !test_manifold_tangent_rollover(k, target, e, tangency)?.0
+            {
+                continue;
+            }
+            let Some(curve) = edge::evaluation_curve(target, e)? else {
+                continue;
+            };
+            let curve = curve.clone();
+            let ivl = edge::interval(target, e)?;
+            let mut rho_at = |solver: &mut SolverObject, t: f64| -> Result<Option<f64>> {
+                let q = curve.evaluate_point(k, ivl.evaluate(t))?;
+                Ok(ball_through_at(k, &*target, solver, rail, q, max, None)?.map(|(rho, _, _)| rho))
+            };
+            let mut greatest: Option<f64> = None;
+            let mut previous: Option<(f64, Option<f64>)> = None;
+            for j in 0..=STEPS {
+                let t = j as f64 / STEPS as f64;
+                let rho = rho_at(solver, t)?;
+                if let Some((t0, rho0)) = previous {
+                    if rho0.is_some() != rho.is_some() {
+                        // the centre crosses an end of the filleted edge between t0 and t
+                        let (mut inside, mut outside) = if rho0.is_some() { (t0, t) } else { (t, t0) };
+                        let mut last = if rho0.is_some() { rho0 } else { rho };
+                        for _ in 0..60 {
+                            let mid = 0.5 * (inside + outside);
+                            match rho_at(solver, mid)? {
+                                Some(r) => {
+                                    inside = mid;
+                                    last = Some(r);
+                                }
+                                None => outside = mid,
+                            }
+                        }
+                        if let Some(r) = last {
+                            greatest = Some(greatest.map_or(r, |g| smos_max(g, r)));
+                        }
+                    }
+                }
+                if let Some(r) = rho {
+                    greatest = Some(greatest.map_or(r, |g| smos_max(g, r)));
+                }
+                previous = Some((t, rho));
+            }
+            if let Some(g) = greatest {
+                if found.is_none_or(|f| g > f) {
+                    found = Some(g);
+                }
+            }
+        }
+    }
+    Ok(found)
+}
+
 /// Not the fork's (solidcore-native, [`crate::blend::fillet_tangent_rollover`]): whether the
 /// ball of radius `rho` that `solver` rolls, in its section at its filleted edge's `t`,
 /// touches its face `rail` at `q`, within the solver's 3D tolerance; `None` where that cannot
