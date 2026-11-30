@@ -4139,6 +4139,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
             // its face before the trace, which the ball's sections only proposed, is accepted
             // once proved on the face beyond as trimmed; otherwise the blend is refused
             if !access.rails_rolled_on_their_faces(k, solver, self)? {
+                eprintln!("PROBE20018 rolled-whole refusal at trim_solver_rails");
                 return self.record_no_room(
                     NoRoomReason::RailLeavesFace,
                     "Fillet Error: a rail rolled over a smooth edge of its face, the whole length, is not proved to lie on the face beyond",
