@@ -2131,7 +2131,7 @@ fn component_rows_inner(
     if !render {
         features::rows(app, rows, id, &[], d, acts);
     }
-    if id == 0 && !render {
+    if id == 0 && !render && crate::parts_ui::show_joints(app) {
         acts.hover_joint = crate::dialogs_assembly::browser_joints(app, rows, d);
     }
     for path in &root.children {

@@ -429,7 +429,9 @@ pub(crate) fn part_rows(app: &mut SolveApp, ui: &mut egui::Ui) {
             egui::ScrollArea::horizontal().id_salt("dm44_part_strips").auto_shrink([false, false]).show(ui, |ui| {
                 let left = ui.max_rect().left();
                 let gap_sum: f32 = gaps.iter().map(|g| g.1).sum();
-                let width = (2.0 * t.space_16 + n as f32 * 32.0 + gap_sum + t.space_12).max(ui.max_rect().width());
+                let joints = if crate::parts_ui::show_joints(app) { app.session.doc.assembly.joints.len() } else { 0 };
+                let joint_room = if joints > 0 { 18.0 + joints as f32 * 32.0 } else { 0.0 };
+                let width = (2.0 * t.space_16 + n as f32 * 32.0 + gap_sum + t.space_12 + joint_room).max(ui.max_rect().width());
                 let (content, _) = ui.allocate_exact_size(vec2(width, total), Sense::hover());
                 let mut places = Places { xs: vec![(0.0, 0.0); n], gaps: vec![0.0; runs.len()] };
                 let mut marker_x = None;
@@ -462,6 +464,13 @@ pub(crate) fn part_rows(app: &mut SolveApp, ui: &mut egui::Ui) {
                         pos2(x + t.space_12 / 2.0, content.bottom() - 5.0),
                     );
                     crate::ui_kit::history_marker(ui.painter(), rect, false, accent);
+                }
+                // Shown joints follow the last feature in the top row, as the plain History bar has them.
+                if joints > 0 {
+                    let end = places.xs.iter().map(|x| x.1).fold(left + t.space_16, f32::max);
+                    let row = Rect::from_min_size(pos2(left, content.top() + m.row_top(0)), vec2(width, ROW_HEIGHT));
+                    let p = ui.painter().clone();
+                    crate::dialogs_assembly::timeline_joints(app, ui, &p, end + 10.0, row, &HashSet::new());
                 }
                 // The runs' labels: inline in the bar, rising into the strip above it, fading as
                 // the rows spread and their own labels come in.

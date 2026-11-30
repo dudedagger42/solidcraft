@@ -341,3 +341,38 @@ fn a_copied_part_follows_its_source_and_asks_when_both_changed() {
     assert!(height(&h).contains("12"), "the edit here stays");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Show Joints and what is drawn agree: hidden, neither the History nor the Browser shows the
+/// joint and the menu offers Show; shown, both show it and the menu offers Hide. In the bottom
+/// rows panel and in the vertical part tree.
+#[test]
+fn show_joints_and_the_drawn_joints_agree() {
+    let mut h = two_parts();
+    h.app.run("joint.as_built", json!({"type": "rigid", "a": 0, "b": "Lid", "name": "Hinge"})).unwrap();
+    crate::parts_ui::set_show_joints(false);
+    let label = |h: &Harness| {
+        let items = crate::timeline::transport_items(&h.app);
+        items.iter().find(|i| i.id == "ui.dm44Joints").expect("the joints item").label.clone()
+    };
+    let drawn = |h: &mut Harness| {
+        crate::scenario::clear_handles();
+        h.frames(4);
+        let history = crate::scenario::handle_at("timeline-joint:Hinge").is_some();
+        (history, crate::scenario::handle_at("row:Hinge").is_some())
+    };
+    for left in [false, true] {
+        h.app.preferences.timeline_left = left;
+        assert_eq!(drawn(&mut h), (false, false), "left {left}: hidden by default");
+        assert_eq!(label(&h), "Show Joints");
+        let items = crate::timeline::transport_items(&h.app);
+        let item = items.iter().find(|i| i.id == "ui.dm44Joints").unwrap().clone();
+        crate::context_menu::run_item(&mut h.app, &item, egui::Pos2::ZERO);
+        assert_eq!(drawn(&mut h), (true, true), "left {left}: shown in the History and the Browser");
+        assert_eq!(label(&h), "Hide Joints");
+        let items = crate::timeline::transport_items(&h.app);
+        let item = items.iter().find(|i| i.id == "ui.dm44Joints").unwrap().clone();
+        crate::context_menu::run_item(&mut h.app, &item, egui::Pos2::ZERO);
+        assert_eq!(drawn(&mut h), (false, false), "left {left}: hidden again");
+        assert_eq!(label(&h), "Show Joints");
+    }
+}

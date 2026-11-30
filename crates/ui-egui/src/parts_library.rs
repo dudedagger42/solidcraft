@@ -1,8 +1,9 @@
 //! The parts library: a shared panel (docked at the view's left by default; it docks, floats and
 //! pops out as the Browser does) with the designs and parts in a folder on this computer or a
 //! server share, each shown by its picture and name. Drag one into the view to put it in the open
-//! design: a SolidCraft design becomes a linked component (an occurrence placed where it is
-//! dropped, as Insert Design makes), a STEP or mesh file is imported (as Insert STEP or Insert
+//! design: a SolidCraft design becomes an editable copy with its history, placed where it is
+//! dropped (as Insert Design as Copy makes; held Alt, or the menu's Insert Linked, makes a linked
+//! component as Insert Design does), a STEP or mesh file is imported (as Insert STEP or Insert
 //! Mesh). Folders open in place; double-click a part to open it on its own. The app bar's
 //! documents button (`|||`, left of File) shows and hides the panel in the left-hand place the
 //! old documents browser had; it remembers its folder, the subfolder last browsed into and the card
@@ -430,18 +431,22 @@ fn drop_point(app: &SolveApp, proj: &crate::viewport::Proj, pos: egui::Pos2) -> 
 /// Put the part at `path` in the open design at `at` (mm): a card the user dragged or picked, so
 /// a design on a server share is the user's choice and its server is allowed for the insert,
 /// as Insert Design's file dialog allows it.
-pub fn insert(app: &mut SolveApp, path: &Path, at: Vec3) -> Result<(), String> {
+pub fn insert(app: &mut SolveApp, path: &Path, at: Vec3, linked: bool) -> Result<(), String> {
     let hosts: Vec<String> = solidcraft_engine::io::vfs::network_host(&path.to_string_lossy()).into_iter().collect();
-    insert_allowing(app, path, at, &hosts)
+    insert_allowing(app, path, at, &hosts, linked)
 }
 
 /// [`insert`], allowing only the servers in `hosts` (none for `ui.library`, whose folder the
 /// caller may have set: a share then needs the server allowed as any other path does).
-fn insert_allowing(app: &mut SolveApp, path: &Path, at: Vec3, hosts: &[String]) -> Result<(), String> {
+fn insert_allowing(app: &mut SolveApp, path: &Path, at: Vec3, hosts: &[String], linked: bool) -> Result<(), String> {
     let p = path.to_string_lossy().to_string();
     match Kind::of(path) {
         Some(Kind::Design) => solidcraft_engine::io::vfs::allowing_hosts(hosts, || {
-            app.run("component.insert_design", json!({"path": p, "translate": [at.x, at.y, at.z], "reuse": true}))
+            if linked {
+                app.run("component.insert_design", json!({"path": p, "translate": [at.x, at.y, at.z], "reuse": true}))
+            } else {
+                app.run("component.insert_copy", json!({"path": p, "translate": [at.x, at.y, at.z]}))
+            }
         })
         .map(|_| ()),
         Some(Kind::Step | Kind::Mesh) => {
@@ -467,7 +472,8 @@ pub fn view_drop(app: &mut SolveApp, ui: &egui::Ui, rect: egui::Rect, proj: &cra
     if ctx.input(|i| i.pointer.primary_released())
         && let Some(d) = egui::DragAndDrop::take_payload::<Dragged>(ctx)
     {
-        match insert(app, &d.0, at) {
+        let linked = ctx.input(|i| i.modifiers.alt);
+        match insert(app, &d.0, at, linked) {
             Ok(()) => {
                 let name = d.0.file_stem().map_or_else(String::new, |s| s.to_string_lossy().to_string());
                 app.set_status(solidcraft_ui_text::format("parts_library.inserted", &[("name", &name)]), false);
@@ -511,6 +517,7 @@ struct Acts {
     enter: Option<PathBuf>,
     open: Option<PathBuf>,
     insert: Option<PathBuf>,
+    insert_linked: Option<PathBuf>,
     select: Option<PathBuf>,
 }
 
@@ -610,10 +617,12 @@ fn take(app: &mut SolveApp, ctx: &egui::Context, acts: Acts) {
     if let Some(dir) = acts.enter {
         enter(app, ctx, dir);
     }
-    if let Some(p) = acts.insert
-        && let Err(e) = insert(app, &p, Vec3::ZERO)
-    {
-        app.set_status(e, true);
+    for (p, linked) in [(acts.insert, false), (acts.insert_linked, true)] {
+        if let Some(p) = p
+            && let Err(e) = insert(app, &p, Vec3::ZERO, linked)
+        {
+            app.set_status(e, true);
+        }
     }
     if let Some(p) = acts.open {
         crate::home::open_recent(app, &p.to_string_lossy());
@@ -978,6 +987,14 @@ fn list_view(app: &mut SolveApp, ui: &mut egui::Ui, acts: &mut Acts, entries: &[
                         acts.insert = Some(e.path.clone());
                         ui.close();
                     }
+                    if e.kind == Kind::Design {
+                        let l = crate::ui_kit::MenuItem::new("library:menu_insert_linked", tr("parts_library.insert_linked"), "").show(ui);
+                        crate::scenario::publish_handle("library:menu_insert_linked", l.rect.center());
+                        if l.clicked() {
+                            acts.insert_linked = Some(e.path.clone());
+                            ui.close();
+                        }
+                    }
                     let o = crate::ui_kit::MenuItem::new("library:menu_open", tr("parts_library.open"), "").show(ui);
                     crate::scenario::publish_handle("library:menu_open", o.rect.center());
                     if o.clicked() {
@@ -1002,7 +1019,8 @@ pub(crate) fn takes_esc(ctx: &egui::Context) -> bool {
 }
 
 /// `ui.library`: show or hide the card (`open`), set its card `size`, its `folder`, browse into a
-/// `subfolder` of it, or `insert` a listed part (`at` mm, default the origin). Returns the card's
+/// `subfolder` of it, or `insert` a listed part (`at` mm, default the origin; a design as an
+/// editable copy, or as a linked component with `linked`). Returns the card's
 /// state and what the shown folder lists.
 pub fn control(app: &mut SolveApp, p: &serde_json::Value) -> Result<serde_json::Value, String> {
     if let Some(folder) = p.get("folder").and_then(serde_json::Value::as_str) {
@@ -1050,7 +1068,8 @@ pub fn control(app: &mut SolveApp, p: &serde_json::Value) -> Result<serde_json::
                 )
             })
             .unwrap_or(Vec3::ZERO);
-        insert_allowing(app, &e.path, at, &[])?;
+        let linked = p.get("linked").and_then(serde_json::Value::as_bool).unwrap_or(false);
+        insert_allowing(app, &e.path, at, &[], linked)?;
     }
     let kind = |k: Kind| match k {
         Kind::Folder => "folder",
@@ -1100,7 +1119,7 @@ mod tests {
     }
 
     /// The card through `ui.library`: a folder chosen, shown, browsed into (and the subfolder
-    /// remembered), a part inserted where asked as a linked component, the size changed; hidden
+    /// remembered), a part inserted where asked as a linked component (`linked`), the size changed; hidden
     /// again. The folder stays in the preferences.
     #[test]
     fn the_library_lists_a_folder_and_inserts_its_parts() {
@@ -1113,7 +1132,7 @@ mod tests {
         h.frames(3);
         assert!(h.app.parts_library.shown.is_some(), "the card shows");
         assert!(h.app.prefs().contains("library_folder"), "the folder is kept with the preferences");
-        control(&mut h.app, &json!({"insert": "bracket", "at": [50, 0, 0]})).unwrap();
+        control(&mut h.app, &json!({"insert": "bracket", "at": [50, 0, 0], "linked": true})).unwrap();
         let links = h.app.session.execute("component.links", &json!({})).unwrap();
         assert_eq!(links["links"][0]["name"], "bracket", "{links}");
         let b = solidcraft_engine::view::bounds(&h.app.session).unwrap();
@@ -1129,6 +1148,30 @@ mod tests {
         h.frames(2);
         assert!(h.app.parts_library.shown.is_none(), "hidden");
         assert!(control(&mut h.app, &json!({"folder": h.dir.join("bracket.solidcraft").to_string_lossy()})).is_err(), "a file is not a folder");
+    }
+
+    /// A design dragged in (or picked from the menu) comes in as Insert Design as Copy makes it:
+    /// a part of its own with its whole history, remembering its source, placed where it was let go.
+    #[test]
+    fn a_design_from_the_library_comes_in_as_an_editable_copy_with_its_history() {
+        let mut h = crate::scenario::Harness::new();
+        let mut s = solidcraft_engine::Session::default();
+        s.execute("solid.box", &json!({"length": 40, "width": 20, "height": 10, "name": "Plate"})).unwrap();
+        s.execute("solid.hole", &json!({"position": [20, 10, 10], "diameter": 6, "name": "Bore"})).unwrap();
+        s.execute("file.save", &json!({"path": h.dir.join("plate.sc")})).unwrap();
+        control(&mut h.app, &json!({"folder": h.dir.to_string_lossy()})).unwrap();
+        insert(&mut h.app, &h.dir.join("plate.sc"), Vec3::new(50.0, 0.0, 0.0), false).unwrap();
+        let doc = &h.app.session.doc;
+        let part = *doc.sources.keys().next().expect("the copy remembers its source");
+        let names: Vec<&str> = doc.features.iter().filter(|f| doc.part_of(f.component) == part).map(|f| f.name.as_str()).collect();
+        assert!(names.contains(&"Plate") && names.contains(&"Bore"), "its own history: {names:?}");
+        assert!(doc.links.is_empty(), "not a linked component");
+        let b = solidcraft_engine::view::bounds(&h.app.session).unwrap();
+        assert!((b.min.x - 50.0).abs() < 1e-6, "placed where let go: {b:?}");
+        let synced = h.app.session.execute("component.copy_sources", &json!({})).unwrap();
+        assert_eq!(synced["links"][0]["changed"], false, "in step with its file: {synced}");
+        control(&mut h.app, &json!({"insert": "plate", "linked": true})).unwrap();
+        assert_eq!(h.app.session.doc.links.len(), 1, "Insert Linked keeps the linked component");
     }
 
     /// Frames until a file being opened has opened (or a minute has passed).

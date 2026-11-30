@@ -16,7 +16,8 @@
     "ui.dm44_history_by_part": "Group History by Part",
     "ui.dm44_history_in_order": "Show History in Timeline Order",
     "cmd.component_copy_sources": "Copied Parts' Sources",
-    "ui.dm44_part_name": "Part Name"
+    "ui.dm44_part_name": "Part Name",
+    "parts_library.insert_linked": "Insert Linked at the Origin"
   },
   "de": {
     "ui.dm44_new_part": "Neues Teil",

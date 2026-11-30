@@ -47,7 +47,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("lock")
         .params("component; keep?: bool (default true; false follows the source again) → a part kept local stops following its source"),
     CommandSpec::new("component.insert_copy", "Insert Design as Copy", insert_copy).begins_edit().at("SOLID", "ASSEMBLE").icon("import").params(
-        "path: a .sc file; name?: the new part's name (default: the file's name). Copies the file's whole history into a new \
+        "path: a .sc file; name?: the new part's name (default: the file's name); translate?: [x, y, z] mm, where its origin goes          (default: where it was). Copies the file's whole history into a new \
          part, editable here; parameters whose names are taken are renamed (`w_2`)",
     ),
 ];
@@ -186,6 +186,7 @@ fn insert_copy(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let stem = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Inserted".into());
     let name = str_(p, "name").map(str::to_string).unwrap_or(stem);
+    let t = move_vector(p, "translate", Vec3::ZERO, true, cmd)?;
     let (src, wrap, source) = wrapped_source(&path, &name, cmd)?;
     let occurrence = src.doc.occurrence_of(wrap).map(|o| o.id).ok_or_else(|| bad(cmd, "the copy has no placement"))?;
     let copy = crate::ForeignCopy::of(&src, Vec::new(), vec![vec![occurrence]])?;
@@ -197,6 +198,11 @@ fn insert_copy(s: &mut Session, p: &Value) -> Result<Value> {
     let out = out?;
     let brought: Vec<String> = s.doc.params.iter().filter(|p| !had.contains(&p.name)).map(|p| p.name.clone()).collect();
     let made: Vec<u64> = s.doc.components.iter().filter(|c| !before.contains(&c.id) && c.parent == 0).map(|c| c.id).collect();
+    if t != Vec3::ZERO {
+        for o in s.doc_mut().occurrences.iter_mut().filter(|o| made.contains(&o.component) && o.parent == 0) {
+            o.transform = solidcraft_doc::mat_mul(&translation(t), &o.transform);
+        }
+    }
     for id in &made {
         set_timeline(s, *id, true);
         let mut source = source.clone();
