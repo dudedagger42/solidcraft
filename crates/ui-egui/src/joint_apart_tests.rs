@@ -33,7 +33,7 @@ fn plate_and_pin(h: &mut Harness, make: &str, ground: bool) {
     h.app.home.open = false;
     for (name, body) in [("Plate", "Plate"), ("Pin", "Pin")] {
         h.app.run("component.activate", json!({"component": "root"})).unwrap();
-        if !(make == "design+part.create" && body == "Plate") {
+        if !(make.starts_with("design+") && body == "Plate") {
             h.app.run(make.trim_start_matches("design+"), json!({"name": name})).unwrap();
         }
         if body == "Plate" {
@@ -44,7 +44,7 @@ fn plate_and_pin(h: &mut Harness, make: &str, ground: bool) {
         }
     }
     h.app.run("component.activate", json!({"component": "root"})).unwrap();
-    if ground && make != "design+part.create" {
+    if ground && !make.starts_with("design+") {
         h.app.run("occurrence.ground", json!({"occurrence": "Plate:1", "grounded": true})).unwrap();
     }
 }
@@ -66,11 +66,16 @@ fn revolute_hole_to_pin(h: &mut Harness) -> Result<(), String> {
     Ok(())
 }
 
-fn check(make: &str, ground: bool) {
+fn joined(make: &str, ground: bool) -> (Harness, Result<(), String>) {
     let mut h = Harness::new();
     plate_and_pin(&mut h, make, ground);
     assert!((pin_x(&h) - 150.0).abs() < 1e-6);
     let ok = revolute_hole_to_pin(&mut h);
+    (h, ok)
+}
+
+fn check(make: &str, ground: bool) {
+    let (h, ok) = joined(make, ground);
     let joints = h.app.session.doc.assembly.joints.len();
     let x = pin_x(&h);
     assert!(
@@ -97,7 +102,23 @@ fn joint_brings_an_apart_part_to_the_hole() {
     check("part.create", true);
 }
 
+/// The design's own bodies never move and its first part is grounded when made (#2804), so a
+/// joint from a design body to that part is made but moves nothing: it only lines up parts that
+/// already sit together. The same with a plain component.
+fn moves_nothing(make: &str) {
+    let (h, ok) = joined(make, false);
+    let status = h.app.status.as_ref().map(|s| s.0.clone()).unwrap_or_default();
+    assert!(ok.is_ok() && h.app.session.doc.assembly.joints.len() == 1, "{make}: {ok:?}");
+    assert!((pin_x(&h) - 150.0).abs() < 1e-6, "{make}: the pin stays put");
+    assert!(status.contains("moves neither part") && status.contains("grounded"), "{make}: {status}");
+}
+
 #[test]
-fn joint_brings_an_apart_part_to_a_hole_in_the_design() {
-    check("design+part.create", false);
+fn a_joint_from_the_design_to_its_grounded_first_component_moves_nothing() {
+    moves_nothing("design+component.create");
+}
+
+#[test]
+fn a_joint_from_the_design_to_its_grounded_first_part_moves_nothing() {
+    moves_nothing("design+part.create");
 }

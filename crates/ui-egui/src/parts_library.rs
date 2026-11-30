@@ -1497,7 +1497,8 @@ mod tests {
     }
 
     /// A card let go over the library card (a click, or a drag back to where it started) inserts
-    /// nothing, though the view lies under it; let go over the view, it inserts.
+    /// nothing, though the view lies under it; let go over the view, it inserts an editable copy,
+    /// and with Alt held a linked component.
     #[test]
     fn a_card_inserts_only_when_let_go_over_the_view() {
         let mut h = crate::scenario::Harness::new();
@@ -1505,15 +1506,15 @@ mod tests {
         control(&mut h.app, &json!({"folder": h.dir.to_string_lossy()})).unwrap();
         h.frames(3);
         let card = h.app.parts_library.shown.expect("the card is drawn");
-        let links =
-            |h: &mut crate::scenario::Harness| h.app.session.execute("component.links", &json!({})).unwrap()["links"].as_array().map_or(0, Vec::len);
+        let made = |h: &crate::scenario::Harness| (h.app.session.doc.sources.len(), h.app.session.doc.links.len());
         let bracket = h.dir.join("bracket.solidcraft");
         let right = h.app.shell.browser.map_or(card.right(), |b| b.right());
-        for (at, inserted) in [(card.center(), 0), (egui::pos2(right + 200.0, card.center().y), 1)] {
+        let view = egui::pos2(right + 200.0, card.center().y);
+        for (at, alt, inserted) in [(card.center(), false, (0, 0)), (view, false, (1, 0)), (view, true, (1, 1))] {
             egui::DragAndDrop::set_payload(&h.ctx, Dragged(bracket.clone()));
-            h.step(&json!({"click": [at.x, at.y]})).unwrap();
+            h.step(&json!({"click": [at.x, at.y], "alt": alt})).unwrap();
             h.frames(2);
-            assert_eq!(links(&mut h), inserted, "let go at {at:?} (card {card:?})");
+            assert_eq!(made(&h), inserted, "let go at {at:?}, alt {alt} (card {card:?})");
         }
     }
 }
