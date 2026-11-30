@@ -1523,6 +1523,8 @@ fn pattern_schemas_and_the_key_check_agree() {
             "dir2",
             "distance1",
             "distance2",
+            "end1",
+            "end2",
             "extent1",
             "extent2",
             "features",
@@ -1535,6 +1537,8 @@ fn pattern_schemas_and_the_key_check_agree() {
             "spacing2",
             "spacing_list1",
             "spacing_list2",
+            "start1",
+            "start2",
         ],
     );
     assert_keys(
@@ -1697,6 +1701,12 @@ fn the_pattern_checks_take_what_the_schemas_allow() {
         (with(row(), json!({"spacing_list1": null, "spacing_list2": null})), true),
         (with(row(), json!({"spacing_list1": "10; 20"})), false),
         (with(row(), json!({"spacing_list1": [10, true]})), false),
+        (with(row(), json!({"distance1": "start_end", "start1": {"vertex": [0, 0, 0]}, "end1": {"edge": [10, 0, 5]}})), true),
+        (
+            with(row(), json!({"dir2": [0, 1, 0], "distance2": "start_end", "count2": 3, "start2": {"construct_point": "P"}, "end2": {"axis": "X"}})),
+            true,
+        ),
+        (with(row(), json!({"start1": 5})), false),
         (with(row(), json!({"bodies": "B", "components": [], "alignment": "left", "reversed": false, "name": "Grid"})), true),
         (with(row(), json!({"dir1": [1, 0]})), false),
         (with(row(), json!({"dir1": null})), false),

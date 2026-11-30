@@ -896,6 +896,132 @@ fn rectangular_pattern_spacing_list_places_the_copies() {
     assert!(!s.doc.to_json().contains("spacing_list1"));
 }
 
+/// Start to end (#23879): the original is the first copy, the last is level with the end point
+/// along the direction, or where the row meets an end line, and the others are evenly between.
+/// Alignment and Flip don't move them; an end behind the start runs the row backwards.
+#[test]
+fn rectangular_pattern_start_to_end_places_the_copies() {
+    let x = |v: &[f64]| v.iter().map(|x| [*x, 0.0]).collect::<Vec<_>>();
+    let ends = |extra: Value| {
+        let mut p = json!({"dir1": [1, 0, 0], "distance1": "start_end", "count1": 5, "start1": {"point": [0, 0, 0]}, "end1": {"point": [80, 7, 3]}});
+        if let (Some(p), Some(extra)) = (p.as_object_mut(), extra.as_object()) {
+            p.extend(extra.clone());
+        }
+        rectangular_offsets(p)
+    };
+    let (got, s) = ends(json!({}));
+    assert_offsets(&got, &x(&[20.0, 40.0, 60.0, 80.0]));
+    let Some(solidcraft_doc::FeatureKind::Pattern {
+        pattern: solidcraft_doc::PatternKind::Rectangular { distance1, spacing1, start1, end1, .. },
+        ..
+    }) = s.doc.features.last().map(|f| &f.kind)
+    else {
+        panic!("no rectangular pattern");
+    };
+    assert_eq!(*distance1, solidcraft_doc::PatternDistance::StartEnd);
+    assert!(start1.is_some() && end1.is_some());
+    assert_eq!(spacing1.as_str(), "20 mm");
+    let (got, _) = ends(json!({"count1": 3}));
+    assert_offsets(&got, &x(&[40.0, 80.0]));
+    let (got, _) = ends(json!({"alignment": "center", "reversed": true}));
+    assert_offsets(&got, &x(&[20.0, 40.0, 60.0, 80.0]));
+    let (got, _) = ends(json!({"end1": {"point": [-30, 0, 0]}, "count1": 4}));
+    assert_offsets(&got, &x(&[-30.0, -20.0, -10.0]));
+    // An end line: the Cube's vertical edge at x = 10, met by the row through the start.
+    let (got, _) = ends(json!({"end1": {"edge": [10, 0, 5]}, "count1": 3}));
+    assert_offsets(&got, &x(&[5.0, 10.0]));
+    // Each direction on its own: a second direction from a start to an end beside a spaced first.
+    let (got, _) = rectangular_offsets(json!({
+        "dir1": [1, 0, 0], "count1": 2, "spacing1": 30,
+        "dir2": [0, 1, 0], "distance2": "start_end", "count2": 3, "start2": {"point": [5, 0, 0]}, "end2": {"point": [5, 50, 0]}
+    }));
+    assert_offsets(&got, &[[0.0, 25.0], [0.0, 50.0], [30.0, 0.0], [30.0, 25.0], [30.0, 50.0]]);
+}
+
+/// Start to end with a construction point as its end: renaming the point keeps the pattern on it
+/// (the references are walked as a construction's are). A count of 2 puts the one copy at the end;
+/// a count of 1 makes no copies.
+#[test]
+fn rectangular_pattern_start_to_end_follows_a_renamed_point_and_takes_counts_1_and_2() {
+    let x = |v: &[f64]| v.iter().map(|x| [*x, 0.0]).collect::<Vec<_>>();
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 10, "body_name": "Cube"}));
+    run(&mut s, "construct.point.vertex", json!({"point": {"point": [50, 0, 0]}, "name": "P"}));
+    let p = |count: u32| {
+        json!({"bodies": ["Cube"], "dir1": [1, 0, 0], "distance1": "start_end", "count1": count,
+               "start1": {"point": [0, 0, 0]}, "end1": {"construct_point": "P"}})
+    };
+    let offsets = |s: &Session| {
+        let Some(solidcraft_doc::FeatureKind::Pattern { pattern, .. }) = s.doc.features.last().map(|f| &f.kind) else { panic!("no pattern") };
+        let mut v: Vec<[f64; 2]> =
+            solidcraft_doc::pattern_matrices(&s.doc, &s.model.state(), pattern).unwrap().iter().map(|m| [m[3][0], m[3][1]]).collect();
+        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        v
+    };
+    run(&mut s, "solid.pattern.rectangular", p(3));
+    assert_offsets(&offsets(&s), &x(&[25.0, 50.0]));
+    run(&mut s, "timeline.rename", json!({"feature": "P", "name": "Q"}));
+    let Some(solidcraft_doc::FeatureKind::Pattern { pattern: solidcraft_doc::PatternKind::Rectangular { end1: Some(end), .. }, .. }) =
+        s.doc.features.last().map(|f| &f.kind)
+    else {
+        panic!("no end");
+    };
+    assert!(matches!(&end.0, solidcraft_doc::construct::GeoRef::ConstructPoint { name } if &**name == "Q"), "{end:?}");
+    assert_offsets(&offsets(&s), &x(&[25.0, 50.0]));
+    assert_eq!(s.model.state().bodies.len(), 3, "the pattern still builds after the rename");
+    for (count, want) in [(2, vec![50.0]), (1, vec![])] {
+        let (got, _) = rectangular_offsets(json!({"dir1": [1, 0, 0], "distance1": "start_end", "count1": count,
+            "start1": {"point": [0, 0, 0]}, "end1": {"point": [50, 0, 0]}}));
+        assert_offsets(&got, &x(&want));
+    }
+}
+
+/// A Start to end pattern follows its references: the end on the Cube's far corner moves with
+/// the Cube's length. It is saved, undone and reopened with the design; a pattern set by count
+/// and spacing saves no references, and an older design opens and saves unchanged.
+#[test]
+fn rectangular_pattern_start_to_end_follows_saves_and_keeps_older_designs() {
+    let (_, plain) = rectangular_offsets(json!({"dir1": [1, 0, 0], "count1": 3, "spacing1": 20}));
+    let old = plain.doc.to_json();
+    for key in ["start1", "end1", "start_end"] {
+        assert!(!old.contains(key), "{key} in {old}");
+    }
+    let reopened = Session::new(solidcraft_doc::Document::from_json(&old).unwrap());
+    assert_eq!(reopened.doc.to_json(), old);
+    assert_eq!(reopened.model.state().bodies.len(), 3);
+
+    let mut s = Session::default();
+    run(&mut s, "parameters.add", json!({"name": "len", "expression": "40 mm"}));
+    run(&mut s, "solid.box", json!({"length": "len", "width": 2, "height": 2, "body_name": "Bar"}));
+    run(&mut s, "solid.box", json!({"length": 2, "width": 2, "height": 2, "body_name": "Cube"}));
+    let before = s.doc.to_json();
+    run(
+        &mut s,
+        "solid.pattern.rectangular",
+        json!({"bodies": ["Cube"], "dir1": [1, 0, 0], "distance1": "start_end", "count1": 3,
+               "start1": {"vertex": [0, 0, 0]}, "end1": {"vertex": [40, 0, 0]}}),
+    );
+    let reach = |s: &Session| {
+        let st = s.model.state();
+        let Some(solidcraft_doc::FeatureKind::Pattern { pattern, .. }) = s.doc.features.last().map(|f| &f.kind) else {
+            panic!("no pattern");
+        };
+        solidcraft_doc::pattern_matrices(&s.doc, &st, pattern).unwrap().iter().map(|m| m[3][0]).fold(f64::NEG_INFINITY, f64::max)
+    };
+    assert!((reach(&s) - 40.0).abs() < 1e-9, "{}", reach(&s));
+    let saved = s.doc.to_json();
+    assert!(saved.contains("start_end") && saved.contains("start1") && saved.contains("end1"));
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(s.doc.to_json(), before);
+    run(&mut s, "edit.redo", json!({}));
+    assert_eq!(s.doc.to_json(), saved);
+    let mut reopened = Session::new(solidcraft_doc::Document::from_json(&saved).unwrap());
+    assert_eq!(reopened.doc.to_json(), saved);
+    assert_eq!(reopened.model.state().bodies.len(), 4);
+    run(&mut reopened, "parameters.change", json!({"name": "len", "expression": "60 mm"}));
+    assert!((reach(&reopened) - 60.0).abs() < 1e-9, "{}", reach(&reopened));
+}
+
 /// The spacing list is saved, undone and reopened with the design, and its gaps follow
 /// parameters.
 #[test]
@@ -988,7 +1114,10 @@ fn rectangular_pattern_refuses_unusable_extents_atomically() {
     let before = s.doc.to_json();
     let undo = s.undo.len();
     let cases = [
-        (json!({"distance1": "pitch", "count1": 3, "spacing1": 10}), "`distance1` must be count_spacing, count_extent, spacing_extent or count_list"),
+        (
+            json!({"distance1": "pitch", "count1": 3, "spacing1": 10}),
+            "`distance1` must be count_spacing, count_extent, spacing_extent, count_list or start_end",
+        ),
         (json!({"distance1": 2, "count1": 3, "spacing1": 10}), "`distance1` must be"),
         (json!({"distance1": "spacing_extent", "spacing1": 10, "extent1": 80, "copy_at_end1": "yes"}), "`copy_at_end1` must be true or false"),
         (json!({"distance1": "count_extent", "count1": 3}), "`extent1`"),
@@ -1018,6 +1147,14 @@ fn rectangular_pattern_refuses_unusable_extents_atomically() {
             json!({"count1": 2, "spacing1": 10, "dir2": [0, 1, 0], "distance2": "count_list", "count2": 3}),
             "`spacing_list2` must list at least one spacing",
         ),
+        (json!({"distance1": "start_end", "count1": 3, "start1": {"point": [0, 0, 0]}}), "`end1` is required"),
+        (json!({"distance1": "start_end", "count1": 3, "end1": {"point": [50, 0, 0]}}), "`start1` is required"),
+        (
+            json!({"distance1": "start_end", "count1": 3, "start1": {"point": [0, 0, 0]}, "end1": {"point": [0, 20, 0]}}),
+            "start and end are at the same place",
+        ),
+        (json!({"distance1": "start_end", "count1": 3, "start1": {"point": [0, 0, 0]}, "end1": {"axis": "X"}}), "parallel"),
+        (json!({"distance1": "start_end", "count1": 0, "start1": {"point": [0, 0, 0]}, "end1": {"point": [50, 0, 0]}}), "count"),
     ];
     for (mut p, message) in cases {
         p["bodies"] = json!(["Cube"]);

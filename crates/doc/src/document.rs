@@ -4408,6 +4408,19 @@ pub enum PatternKind {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         #[walk(length = "Spacing list 2")]
         spacing_list2: Vec<Expr>,
+        /// Start to end (#23879): the point the first direction's row starts at, found again on
+        /// each evaluation. The original is the first copy. An [`ObjectRef`], so a rename of the
+        /// construction point or axis it names follows it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        start1: Option<Box<ObjectRef>>,
+        /// Start to end: the point the last copy is level with along the first direction, or a
+        /// line the row runs to where it meets it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        end1: Option<Box<ObjectRef>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        start2: Option<Box<ObjectRef>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        end2: Option<Box<ObjectRef>>,
     },
     Circular {
         /// A point on the axis the copies turn about: numbers, or length expressions it follows
@@ -4495,6 +4508,9 @@ pub enum PatternDistance {
     SpacingExtent,
     /// The count and a list of spacings, used in turn and from the start again.
     CountList,
+    /// The count between a start and an end: the first copy at the start, the last at the end,
+    /// the others evenly between them (#23879).
+    StartEnd,
 }
 
 impl PatternDistance {
@@ -4509,12 +4525,13 @@ impl PatternDistance {
             Self::CountExtent => "count_extent",
             Self::SpacingExtent => "spacing_extent",
             Self::CountList => "count_list",
+            Self::StartEnd => "start_end",
         }
     }
 
     /// Read [`PatternDistance::as_str`]'s word.
     pub fn from_word(word: &str) -> Option<Self> {
-        [Self::CountSpacing, Self::CountExtent, Self::SpacingExtent, Self::CountList].into_iter().find(|d| d.as_str() == word)
+        [Self::CountSpacing, Self::CountExtent, Self::SpacingExtent, Self::CountList, Self::StartEnd].into_iter().find(|d| d.as_str() == word)
     }
 
     /// Whether the count is given (else worked out from the spacing and the extent).
@@ -4536,6 +4553,11 @@ impl PatternDistance {
     /// Whether a list of spacings is given.
     pub fn uses_list(self) -> bool {
         self == Self::CountList
+    }
+
+    /// Whether a start and an end are given.
+    pub fn uses_ends(self) -> bool {
+        self == Self::StartEnd
     }
 }
 

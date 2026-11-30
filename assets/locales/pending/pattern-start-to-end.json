@@ -1,0 +1,268 @@
+{
+  "en": {
+    "ui.pattern_end": "End",
+    "ui.pattern_end_2": "End 2",
+    "ui.pattern_start": "Start",
+    "ui.pattern_start_2": "Start 2",
+    "ui.pattern_start_end": "Start to End"
+  },
+  "ar": {
+    "ui.pattern_end": "النهاية",
+    "ui.pattern_end_2": "النهاية 2",
+    "ui.pattern_start": "البداية",
+    "ui.pattern_start_2": "البداية 2",
+    "ui.pattern_start_end": "من البداية إلى النهاية"
+  },
+  "bg": {
+    "ui.pattern_end": "Край",
+    "ui.pattern_end_2": "Край 2",
+    "ui.pattern_start": "Начало",
+    "ui.pattern_start_2": "Начало 2",
+    "ui.pattern_start_end": "От начало до край"
+  },
+  "bs": {
+    "ui.pattern_end": "Kraj",
+    "ui.pattern_end_2": "Kraj 2",
+    "ui.pattern_start": "Početak",
+    "ui.pattern_start_2": "Početak 2",
+    "ui.pattern_start_end": "Od početka do kraja"
+  },
+  "ca": {
+    "ui.pattern_end": "Final",
+    "ui.pattern_end_2": "Final 2",
+    "ui.pattern_start": "Inici",
+    "ui.pattern_start_2": "Inici 2",
+    "ui.pattern_start_end": "De l'inici al final"
+  },
+  "cs": {
+    "ui.pattern_end": "Konec",
+    "ui.pattern_end_2": "Konec 2",
+    "ui.pattern_start": "Začátek",
+    "ui.pattern_start_2": "Začátek 2",
+    "ui.pattern_start_end": "Od začátku do konce"
+  },
+  "da": {
+    "ui.pattern_end": "Slut",
+    "ui.pattern_end_2": "Slut 2",
+    "ui.pattern_start": "Start",
+    "ui.pattern_start_2": "Start 2",
+    "ui.pattern_start_end": "Fra start til slut"
+  },
+  "de": {
+    "ui.pattern_end": "Ende",
+    "ui.pattern_end_2": "Ende 2",
+    "ui.pattern_start": "Anfang",
+    "ui.pattern_start_2": "Anfang 2",
+    "ui.pattern_start_end": "Von Anfang bis Ende"
+  },
+  "es": {
+    "ui.pattern_end": "Fin",
+    "ui.pattern_end_2": "Fin 2",
+    "ui.pattern_start": "Inicio",
+    "ui.pattern_start_2": "Inicio 2",
+    "ui.pattern_start_end": "De inicio a fin"
+  },
+  "eu": {
+    "ui.pattern_end": "Amaiera",
+    "ui.pattern_end_2": "Amaiera 2",
+    "ui.pattern_start": "Hasiera",
+    "ui.pattern_start_2": "Hasiera 2",
+    "ui.pattern_start_end": "Hasieratik amaierara"
+  },
+  "fi": {
+    "ui.pattern_end": "Loppu",
+    "ui.pattern_end_2": "Loppu 2",
+    "ui.pattern_start": "Alku",
+    "ui.pattern_start_2": "Alku 2",
+    "ui.pattern_start_end": "Alusta loppuun"
+  },
+  "fr": {
+    "ui.pattern_end": "Fin",
+    "ui.pattern_end_2": "Fin 2",
+    "ui.pattern_start": "Début",
+    "ui.pattern_start_2": "Début 2",
+    "ui.pattern_start_end": "Du début à la fin"
+  },
+  "gl": {
+    "ui.pattern_end": "Final",
+    "ui.pattern_end_2": "Final 2",
+    "ui.pattern_start": "Inicio",
+    "ui.pattern_start_2": "Inicio 2",
+    "ui.pattern_start_end": "Do inicio ao final"
+  },
+  "he": {
+    "ui.pattern_end": "סוף",
+    "ui.pattern_end_2": "סוף 2",
+    "ui.pattern_start": "התחלה",
+    "ui.pattern_start_2": "התחלה 2",
+    "ui.pattern_start_end": "מהתחלה עד הסוף"
+  },
+  "hr": {
+    "ui.pattern_end": "Kraj",
+    "ui.pattern_end_2": "Kraj 2",
+    "ui.pattern_start": "Početak",
+    "ui.pattern_start_2": "Početak 2",
+    "ui.pattern_start_end": "Od početka do kraja"
+  },
+  "hu": {
+    "ui.pattern_end": "Vég",
+    "ui.pattern_end_2": "Vég 2",
+    "ui.pattern_start": "Kezdet",
+    "ui.pattern_start_2": "Kezdet 2",
+    "ui.pattern_start_end": "Kezdettől végig"
+  },
+  "id": {
+    "ui.pattern_end": "Akhir",
+    "ui.pattern_end_2": "Akhir 2",
+    "ui.pattern_start": "Awal",
+    "ui.pattern_start_2": "Awal 2",
+    "ui.pattern_start_end": "Dari awal ke akhir"
+  },
+  "it": {
+    "ui.pattern_end": "Fine",
+    "ui.pattern_end_2": "Fine 2",
+    "ui.pattern_start": "Inizio",
+    "ui.pattern_start_2": "Inizio 2",
+    "ui.pattern_start_end": "Da inizio a fine"
+  },
+  "ja": {
+    "ui.pattern_end": "終点",
+    "ui.pattern_end_2": "終点 2",
+    "ui.pattern_start": "始点",
+    "ui.pattern_start_2": "始点 2",
+    "ui.pattern_start_end": "始点から終点"
+  },
+  "ka": {
+    "ui.pattern_end": "ბოლო",
+    "ui.pattern_end_2": "ბოლო 2",
+    "ui.pattern_start": "დასაწყისი",
+    "ui.pattern_start_2": "დასაწყისი 2",
+    "ui.pattern_start_end": "დასაწყისიდან ბოლომდე"
+  },
+  "ko": {
+    "ui.pattern_end": "끝",
+    "ui.pattern_end_2": "끝 2",
+    "ui.pattern_start": "시작",
+    "ui.pattern_start_2": "시작 2",
+    "ui.pattern_start_end": "시작에서 끝까지"
+  },
+  "lo": {
+    "ui.pattern_end": "ຈຸດສິ້ນສຸດ",
+    "ui.pattern_end_2": "ຈຸດສິ້ນສຸດ 2",
+    "ui.pattern_start": "ຈຸດເລີ່ມ",
+    "ui.pattern_start_2": "ຈຸດເລີ່ມ 2",
+    "ui.pattern_start_end": "ຈາກຈຸດເລີ່ມຫາຈຸດສິ້ນສຸດ"
+  },
+  "lv": {
+    "ui.pattern_end": "Beigas",
+    "ui.pattern_end_2": "Beigas 2",
+    "ui.pattern_start": "Sākums",
+    "ui.pattern_start_2": "Sākums 2",
+    "ui.pattern_start_end": "No sākuma līdz beigām"
+  },
+  "ms": {
+    "ui.pattern_end": "Akhir",
+    "ui.pattern_end_2": "Akhir 2",
+    "ui.pattern_start": "Mula",
+    "ui.pattern_start_2": "Mula 2",
+    "ui.pattern_start_end": "Dari mula ke akhir"
+  },
+  "nb": {
+    "ui.pattern_end": "Slutt",
+    "ui.pattern_end_2": "Slutt 2",
+    "ui.pattern_start": "Start",
+    "ui.pattern_start_2": "Start 2",
+    "ui.pattern_start_end": "Fra start til slutt"
+  },
+  "nl": {
+    "ui.pattern_end": "Eind",
+    "ui.pattern_end_2": "Eind 2",
+    "ui.pattern_start": "Begin",
+    "ui.pattern_start_2": "Begin 2",
+    "ui.pattern_start_end": "Van begin tot eind"
+  },
+  "pl": {
+    "ui.pattern_end": "Koniec",
+    "ui.pattern_end_2": "Koniec 2",
+    "ui.pattern_start": "Początek",
+    "ui.pattern_start_2": "Początek 2",
+    "ui.pattern_start_end": "Od początku do końca"
+  },
+  "pt-BR": {
+    "ui.pattern_end": "Fim",
+    "ui.pattern_end_2": "Fim 2",
+    "ui.pattern_start": "Início",
+    "ui.pattern_start_2": "Início 2",
+    "ui.pattern_start_end": "Do início ao fim"
+  },
+  "pt-PT": {
+    "ui.pattern_end": "Fim",
+    "ui.pattern_end_2": "Fim 2",
+    "ui.pattern_start": "Início",
+    "ui.pattern_start_2": "Início 2",
+    "ui.pattern_start_end": "Do início ao fim"
+  },
+  "ro": {
+    "ui.pattern_end": "Sfârșit",
+    "ui.pattern_end_2": "Sfârșit 2",
+    "ui.pattern_start": "Început",
+    "ui.pattern_start_2": "Început 2",
+    "ui.pattern_start_end": "De la început la sfârșit"
+  },
+  "ru": {
+    "ui.pattern_end": "Конец",
+    "ui.pattern_end_2": "Конец 2",
+    "ui.pattern_start": "Начало",
+    "ui.pattern_start_2": "Начало 2",
+    "ui.pattern_start_end": "От начала до конца"
+  },
+  "sr": {
+    "ui.pattern_end": "Крај",
+    "ui.pattern_end_2": "Крај 2",
+    "ui.pattern_start": "Почетак",
+    "ui.pattern_start_2": "Почетак 2",
+    "ui.pattern_start_end": "Од почетка до краја"
+  },
+  "sv": {
+    "ui.pattern_end": "Slut",
+    "ui.pattern_end_2": "Slut 2",
+    "ui.pattern_start": "Start",
+    "ui.pattern_start_2": "Start 2",
+    "ui.pattern_start_end": "Från start till slut"
+  },
+  "tr": {
+    "ui.pattern_end": "Bitiş",
+    "ui.pattern_end_2": "Bitiş 2",
+    "ui.pattern_start": "Başlangıç",
+    "ui.pattern_start_2": "Başlangıç 2",
+    "ui.pattern_start_end": "Baştan sona"
+  },
+  "uk": {
+    "ui.pattern_end": "Кінець",
+    "ui.pattern_end_2": "Кінець 2",
+    "ui.pattern_start": "Початок",
+    "ui.pattern_start_2": "Початок 2",
+    "ui.pattern_start_end": "Від початку до кінця"
+  },
+  "vi": {
+    "ui.pattern_end": "Điểm cuối",
+    "ui.pattern_end_2": "Điểm cuối 2",
+    "ui.pattern_start": "Điểm đầu",
+    "ui.pattern_start_2": "Điểm đầu 2",
+    "ui.pattern_start_end": "Từ đầu đến cuối"
+  },
+  "zh-TW": {
+    "ui.pattern_end": "終點",
+    "ui.pattern_end_2": "終點 2",
+    "ui.pattern_start": "起點",
+    "ui.pattern_start_2": "起點 2",
+    "ui.pattern_start_end": "從起點到終點"
+  },
+  "zh": {
+    "ui.pattern_end": "终点",
+    "ui.pattern_end_2": "终点 2",
+    "ui.pattern_start": "起点",
+    "ui.pattern_start_2": "起点 2",
+    "ui.pattern_start_end": "从起点到终点"
+  }
+}

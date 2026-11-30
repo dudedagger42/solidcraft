@@ -1455,7 +1455,9 @@ pub struct PatternRectangularParams {
     /// What sets the first direction's copies: `count_spacing` (the default: `count1` and
     /// `spacing1`), `count_extent` (`count1` and `extent1`; the spacing is the extent divided by
     /// one less than the count) or `spacing_extent` (`spacing1` and `extent1`; as many copies as
-    /// fit, none past the extent's end) or `count_list` (`count1` and `spacing_list1`).
+    /// fit, none past the extent's end), `count_list` (`count1` and `spacing_list1`) or
+    /// `start_end` (`count1`, `start1` and `end1`: the original at the start, the last copy at
+    /// the end, the others evenly between; alignment and Flip don't apply).
     #[serde(default, deserialize_with = "pattern_distance1")]
     pub distance1: Option<PatternDistanceParam>,
     /// What sets the second direction's copies, as `distance1`.
@@ -1483,6 +1485,20 @@ pub struct PatternRectangularParams {
     /// As `spacing_list1`, along the second direction.
     #[serde(default, deserialize_with = "spacing_list2")]
     pub spacing_list2: Option<Vec<LengthExpr>>,
+    /// `start_end`: where the first direction's row starts, a point followed as the model
+    /// changes (a vertex, a construction or sketch point, a fixed point).
+    #[serde(default)]
+    pub start1: Option<GeoRefParam>,
+    /// `start_end`: where the row ends: a point the last copy is level with along the
+    /// direction, or a straight edge, axis or sketch line the row runs to where it passes nearest.
+    #[serde(default)]
+    pub end1: Option<GeoRefParam>,
+    /// As `start1`, along the second direction.
+    #[serde(default)]
+    pub start2: Option<GeoRefParam>,
+    /// As `end1`, along the second direction.
+    #[serde(default)]
+    pub end2: Option<GeoRefParam>,
     /// Join the bodies copied from and their copies where they touch or overlap, so a part
     /// patterned from one piece is one body at any count; copies that touch nothing stay bodies of
     /// their own (#21625). Default: false, every copy a body of its own.
@@ -1500,6 +1516,7 @@ pub enum PatternDistanceParam {
     CountExtent,
     SpacingExtent,
     CountList,
+    StartEnd,
 }
 
 /// A distance type under `key`, with the handler's message; `null` is read as left out.
@@ -1508,7 +1525,7 @@ fn distance_at<'de, D: Deserializer<'de>>(d: D, key: &str) -> Result<Option<Patt
         Value::Null => Ok(None),
         v => serde_json::from_value(v)
             .map(Some)
-            .map_err(|_| D::Error::custom(whole(format!("`{key}` must be count_spacing, count_extent, spacing_extent or count_list")))),
+            .map_err(|_| D::Error::custom(whole(format!("`{key}` must be count_spacing, count_extent, spacing_extent, count_list or start_end")))),
     }
 }
 

@@ -2079,6 +2079,7 @@ fn list_reach(
         extent: None,
         spacing_list: &gaps,
         copy_at_end: false,
+        reach: None,
     };
     let row = solidcraft_engine::doc::pattern_row(&doc.evaluation_values(), given, alignment).ok()?;
     let heading = pattern_heading(extra, index);

@@ -262,6 +262,7 @@ pub use eval::metric_thread_sizes;
 pub use eval::object_height;
 pub use eval::parse_metric_thread;
 pub use eval::pattern_matrices;
+pub use eval::pattern_reach;
 pub use eval::pattern_row;
 pub use eval::reconcile_component_patterns;
 pub use eval::refined_symmetric_uses_half_walls;

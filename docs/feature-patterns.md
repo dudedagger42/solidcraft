@@ -26,7 +26,10 @@ original, with as many copies on each side; Copy at the end then adds a copy at
 either end. Quantity and List takes the gaps between neighbours as a
 list separated by semicolons and uses them in turn, then from the start again:
 `10 mm; 20 mm; 30 mm` with Quantity 5 puts copies at 10, 30, 60 and 70 mm.
-Centred, the list runs out from the original on both sides. Directions can meet at any angle. A missing second direction
+Centred, the list runs out from the original on both sides. Start to End
+runs from a start point to an end point or line: the original is the first copy,
+the last is at the end and the rest are evenly between; both ends are followed
+as the model changes. Directions can meet at any angle. A missing second direction
 produces a single row. Direction vectors are saved with the
 feature; editing a picked guide later does not change these saved vectors.
 

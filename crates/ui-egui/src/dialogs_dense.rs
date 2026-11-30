@@ -369,11 +369,12 @@ fn finger_joint_count_row(ui: &mut egui::Ui, app: &SolveApp, value: &mut String)
 
 /// The distance types a rectangular pattern direction offers, in the order of
 /// [`PatternDistance`]'s words.
-const PATTERN_DISTANCES: [(PatternDistance, &str); 4] = [
+const PATTERN_DISTANCES: [(PatternDistance, &str); 5] = [
     (PatternDistance::CountSpacing, "ui.pattern_count_spacing"),
     (PatternDistance::CountExtent, "ui.pattern_count_extent"),
     (PatternDistance::SpacingExtent, "ui.pattern_spacing_extent"),
     (PatternDistance::CountList, "ui.pattern_count_list"),
+    (PatternDistance::StartEnd, "ui.pattern_start_end"),
 ];
 
 /// One rectangular pattern direction (`index` 0 or 1) as its own titled group: the direction's
@@ -406,6 +407,10 @@ fn pattern_direction_group(app: &SolveApp, d: &mut Dialog, ui: &mut egui::Ui, in
         } else {
             d.extra.insert(type_key.into(), json!(distance.as_str()));
         }
+        if distance.uses_ends() {
+            let first = crate::dialogs::PATTERN_START_INPUT + 2 * index;
+            input_rows_range(d, ui, &app.session, app.preferences.origin_plane_names, first..first + 2);
+        }
         if let Kind::PatternRect { count, spacing, count2, spacing2, extent, extent2, list, list2 } = &mut d.kind {
             let (count, spacing, extent, list) = if index == 0 { (count, spacing, extent, list) } else { (count2, spacing2, extent2, list2) };
             if distance.uses_count() {
@@ -430,7 +435,7 @@ fn pattern_direction_group(app: &SolveApp, d: &mut Dialog, ui: &mut egui::Ui, in
         } else {
             d.extra.remove(end_key);
         }
-        if features {
+        if features && !distance.uses_ends() {
             solid_pattern_alignment_row(ui, &mut d.extra, index);
         }
         enter

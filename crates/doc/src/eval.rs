@@ -4290,7 +4290,7 @@ fn blend_candidates(st: &ModelState, edges: &[Vec3]) -> Option<Vec<usize>> {
 /// model edge or face, or a feature named for its axis.
 fn fixed_pattern(pattern: &crate::PatternKind) -> bool {
     match pattern {
-        crate::PatternKind::Rectangular { .. } => true,
+        crate::PatternKind::Rectangular { start1, end1, start2, end2, .. } => [start1, end1, start2, end2].iter().all(|r| r.is_none()),
         crate::PatternKind::Circular { axis_ref, axis_feature, .. } => axis_ref.is_none() && axis_feature.is_none(),
         crate::PatternKind::Path { .. } => false,
     }
@@ -16989,6 +16989,9 @@ pub struct PatternRowValues<'a> {
     pub extent: Option<&'a str>,
     pub spacing_list: &'a [crate::Expr],
     pub copy_at_end: bool,
+    /// Start to end: how far the end is from the start along the direction, worked out from
+    /// the references ([`crate::construct::pattern_reach`]).
+    pub reach: Option<f64>,
 }
 
 impl PatternRow {
@@ -17047,7 +17050,7 @@ pub fn pattern_row(
     alignment: solidcraft_sketch::PatternAlignment,
 ) -> Result<PatternRow> {
     use crate::PatternDistance as D;
-    let PatternRowValues { distance, count, spacing, extent, spacing_list, copy_at_end } = given;
+    let PatternRowValues { distance, count, spacing, extent, spacing_list, copy_at_end, reach } = given;
     let missing = |what: &str| DocError::Invalid(format!("the pattern's {what} is missing"));
     let positive = |e: Option<&str>, what: &str| -> Result<f64> {
         let v = val(vals, e.ok_or_else(|| missing(what))?, Kind::Length)?;
@@ -17113,7 +17116,30 @@ pub fn pattern_row(
                 .collect::<Result<Vec<f64>>>()?;
             Ok(PatternRow { count: n, step: gaps.first().copied().unwrap_or(0.0), end: None, gaps })
         }
+        D::StartEnd => {
+            let n = pattern_count(vals, count.ok_or_else(|| missing("count"))?)?;
+            let reach = reach.ok_or_else(|| missing("start or end"))?;
+            if !reach.is_finite() || reach.abs() < 1e-9 {
+                return Err(DocError::Invalid("the pattern's start and end are at the same place along its direction".into()));
+            }
+            let step = if n > 1 { reach / (n - 1) as f64 } else { 0.0 };
+            Ok(PatternRow { count: n, step, end: None, gaps: Vec::new() })
+        }
     }
+}
+
+/// How far a Start to end row reaches along `dir` (#23879), with the references found in
+/// `component`'s own frame, as the pattern's copies are placed.
+pub fn pattern_reach(
+    doc: &Document,
+    vals: &BTreeMap<String, Value>,
+    st: &ModelState,
+    component: u64,
+    ends: (&crate::construct::GeoRef, &crate::construct::GeoRef),
+    dir: Vec3,
+) -> Result<f64> {
+    let st = construction_state(doc, st, component)?;
+    crate::construct::pattern_reach(doc, vals, &st, component, ends, dir)
 }
 
 /// Keep each Pattern of components' occurrences in step with its count and spacing (#12116):
@@ -17218,7 +17244,24 @@ fn pattern_transforms(doc: &Document, vals: &BTreeMap<String, Value>, st: &Model
             copy_at_end2,
             spacing_list1,
             spacing_list2,
+            start1,
+            end1,
+            start2,
+            end2,
         } => {
+            let d1 = dir1.normalized().ok_or_else(|| DocError::Invalid("pattern direction".into()))?;
+            // Start to end: the references as they are now; the row runs from the start, so the
+            // alignment and Flip don't apply.
+            let reach = |distance: crate::PatternDistance, ends: (&Option<Box<crate::ObjectRef>>, &Option<Box<crate::ObjectRef>>), dir: Vec3| match (
+                distance.uses_ends(),
+                ends,
+            ) {
+                (true, (Some(a), Some(b))) => pattern_reach(doc, vals, st, component, (&a.0, &b.0), dir).map(Some),
+                _ => Ok(None),
+            };
+            let placed = |distance: crate::PatternDistance, alignment: solidcraft_sketch::PatternAlignment, reversed: bool| {
+                if distance.uses_ends() { (solidcraft_sketch::PatternAlignment::default(), false) } else { (alignment, reversed) }
+            };
             let values1 = PatternRowValues {
                 distance: *distance1,
                 count: Some(count1),
@@ -17226,33 +17269,38 @@ fn pattern_transforms(doc: &Document, vals: &BTreeMap<String, Value>, st: &Model
                 extent: extent1.as_deref(),
                 spacing_list: spacing_list1,
                 copy_at_end: *copy_at_end1,
+                reach: reach(*distance1, (start1, end1), d1)?,
             };
-            let row1 = pattern_row(vals, values1, *alignment)?;
-            let d1 = dir1.normalized().ok_or_else(|| DocError::Invalid("pattern direction".into()))?;
+            let (alignment, reversed) = placed(*distance1, *alignment, *reversed);
+            let row1 = pattern_row(vals, values1, alignment)?;
             // A second direction without the values its distance type uses is left out, as one
             // without a count or a spacing always was.
             let complete = (!distance2.uses_count() || count2.is_some())
                 && (!distance2.uses_spacing() || spacing2.is_some())
                 && (!distance2.uses_extent() || extent2.is_some())
-                && (!distance2.uses_list() || !spacing_list2.is_empty());
-            let values2 = PatternRowValues {
-                distance: *distance2,
-                count: count2.as_deref(),
-                spacing: spacing2.as_deref(),
-                extent: extent2.as_deref(),
-                spacing_list: spacing_list2,
-                copy_at_end: *copy_at_end2,
-            };
+                && (!distance2.uses_list() || !spacing_list2.is_empty())
+                && (!distance2.uses_ends() || (start2.is_some() && end2.is_some()));
+            let (alignment2, reversed2) = placed(*distance2, *alignment2, *reversed2);
             let (row2, d2) = match dir2 {
                 Some(d) if complete => {
-                    (pattern_row(vals, values2, *alignment2)?, d.normalized().ok_or_else(|| DocError::Invalid("pattern direction".into()))?)
+                    let d2 = d.normalized().ok_or_else(|| DocError::Invalid("pattern direction".into()))?;
+                    let values2 = PatternRowValues {
+                        distance: *distance2,
+                        count: count2.as_deref(),
+                        spacing: spacing2.as_deref(),
+                        extent: extent2.as_deref(),
+                        spacing_list: spacing_list2,
+                        copy_at_end: *copy_at_end2,
+                        reach: reach(*distance2, (start2, end2), d2)?,
+                    };
+                    (pattern_row(vals, values2, alignment2)?, d2)
                 }
                 _ => (PatternRow { count: 1, step: 0.0, end: None, gaps: Vec::new() }, Vec3::Y),
             };
             if row1.count.saturating_mul(row2.count) > MAX_INSTANCES {
                 return Err(DocError::Invalid("too many pattern instances".into()));
             }
-            let (along1, along2) = (row1.offsets(*alignment, *reversed), row2.offsets(*alignment2, *reversed2));
+            let (along1, along2) = (row1.offsets(alignment, reversed), row2.offsets(alignment2, reversed2));
             for (i, a) in along1.iter().enumerate() {
                 for (j, b) in along2.iter().enumerate() {
                     if i == 0 && j == 0 {

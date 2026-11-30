@@ -1000,6 +1000,37 @@ pub fn model_axis_in(doc: Option<&Document>, st: &ModelState, g: &GeoRef, compon
     }
 }
 
+/// How far along `dir` a Start to end pattern row reaches from `start` (#23879): to the
+/// end point, measured along `dir`, or to where the row's line passes nearest an end line.
+/// Negative when the end is behind the start.
+pub fn pattern_reach(
+    doc: &Document,
+    vals: &BTreeMap<String, Value>,
+    st: &ModelState,
+    component: u64,
+    (start, end): (&GeoRef, &GeoRef),
+    dir: Vec3,
+) -> Result<f64> {
+    let ctx = Ctx { doc, vals, st, depth: 0, component };
+    let dir: Vec3 = kernel::affine::directed_unit(dir.into()).ok_or_else(|| bad("the pattern direction has no length"))?.into();
+    let s = point(&ctx, start)?;
+    let is_line = match end {
+        GeoRef::Edge { .. } | GeoRef::SketchCurve { .. } | GeoRef::World { .. } | GeoRef::Axis { .. } => true,
+        GeoRef::Datum { datum } => !matches!(resolve_datum_in(doc, datum, component)?, ConstructGeom::Point(_)),
+        _ => false,
+    };
+    let at = if is_line {
+        line_line((s, dir), line(&ctx, end)?).ok_or_else(|| bad("the end line is parallel to the pattern direction"))?
+    } else {
+        point(&ctx, end)?
+    };
+    let reach = kernel::affine::distance_along(s.into(), dir.into(), at.into());
+    if !reach.is_finite() || reach.abs() >= 1e9 {
+        return Err(bad("the pattern's end is out of range"));
+    }
+    Ok(reach)
+}
+
 /// `d` or `-d`, whichever has its largest component (the first of equal ones) positive: how
 /// [`model_axis`] orients an axis, for a preview of one to point the same way.
 pub fn canonical_dir(d: Vec3) -> Vec3 {

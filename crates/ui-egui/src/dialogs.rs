@@ -180,6 +180,10 @@ const PROJECT_GEOMETRY: Accept = EDGES
 /// What Intersect cuts with the sketch plane, picked one by one: faces, model edges and the
 /// curves of other sketches (#10484); an edge or a sketch line gives the points where it crosses.
 const INTERSECT_GEOMETRY: Accept = EDGES | FACES | selection::SKETCH_LINES;
+/// A Rectangular Pattern's Start input (#23879): Start, End, Start 2 and End 2 follow it.
+pub(crate) const PATTERN_START_INPUT: usize = 3;
+const PATTERN_START_PICKS: Accept = selection::VERTICES | selection::POINTS | selection::CONSTRUCTION_POINTS | selection::SNAP_POINTS;
+const PATTERN_END_PICKS: Accept = PATTERN_START_PICKS | EDGES | AXES | CURVES;
 /// What Align's From and To pick: model geometry, planes and the origin, and sketch points and
 /// circles (a frame the bodies follow, #6257).
 const ALIGN_PICKS: Accept = FACES | EDGES | selection::VERTICES | PLANES | selection::ORIGIN | selection::POINTS | CURVES;
@@ -1425,6 +1429,10 @@ impl Dialog {
                     SelInput::new("Objects", BODIES, true),
                     SelInput::new("Direction", AXES | EDGES, false),
                     SelInput::new("Direction 2", AXES | EDGES, false),
+                    SelInput::new("ui.pattern_start", PATTERN_START_PICKS, false),
+                    SelInput::new("ui.pattern_end", PATTERN_END_PICKS, false),
+                    SelInput::new("ui.pattern_start_2", PATTERN_START_PICKS, false),
+                    SelInput::new("ui.pattern_end_2", PATTERN_END_PICKS, false),
                 ],
             ),
             "solid.pattern.circular" => Dialog::new(
@@ -1852,11 +1860,21 @@ impl Dialog {
     /// Make the first single input still empty (after the filled ones) active. Coil's Axis is
     /// optional and stays unvisited, so another profile click replaces the profile.
     fn advance(&mut self) {
-        let optional = |index: usize| index == 1 && matches!(self.kind, Kind::Primitive { cmd: "solid.coil", .. });
+        let optional =
+            |index: usize| (index == 1 && matches!(self.kind, Kind::Primitive { cmd: "solid.coil", .. })) || self.pattern_end_hidden(index);
         if let Some(i) = self.inputs.iter().enumerate().position(|(index, i)| i.items.is_empty() && !optional(index)) {
             self.active = i;
         } else {
             self.active = self.active.min(self.inputs.len().saturating_sub(1));
+        }
+    }
+
+    /// A Rectangular Pattern's Start or End pick (#23879) for a direction set another way: not shown.
+    pub(crate) fn pattern_end_hidden(&self, index: usize) -> bool {
+        let Some(direction) = index.checked_sub(PATTERN_START_INPUT).map(|i| i / 2) else { return false };
+        match &self.kind {
+            Kind::PatternRect { .. } => !pattern_distance(&self.extra, direction).uses_ends(),
+            _ => false,
         }
     }
 
@@ -1933,8 +1951,8 @@ impl Dialog {
         let through_point = offset_through_point(self).is_some();
         // Quantity and Extent works out the spacing, so the canvas value is the extent (#8523).
         let pattern_extent = pattern_distance(&self.extra, 0) == PatternDistance::CountExtent;
-        // A spacing list is no single length to drag or type on the canvas.
-        let pattern_list = pattern_distance(&self.extra, 0) == PatternDistance::CountList;
+        // A spacing list, or a start and an end, is no single length to drag or type on the canvas.
+        let pattern_list = matches!(pattern_distance(&self.extra, 0), PatternDistance::CountList | PatternDistance::StartEnd);
         Some(match &mut self.kind {
             Kind::Extrude { to_offset, .. } if to_object_on(&self.inputs) => ("To Offset", ValueKind::Length, to_offset),
             Kind::Extrude { distance, .. } => ("Distance", ValueKind::Length, distance),
@@ -4611,6 +4629,26 @@ fn pattern_values(
     if distance.uses_list() {
         p[format!("spacing_list{k}")] = json!(spacing_list_values(doc, list));
     }
+}
+
+/// A Start to end direction's `start<k>` and `end<k>` (#23879): each pick as a reference, or the
+/// one the edited pattern saved while its pick is still the one shown.
+fn pattern_ends(app: &SolveApp, d: &Dialog, index: usize, p: &mut Value) -> Result<(), String> {
+    let s = &app.session;
+    for (offset, what) in [(0, "start"), (1, "end")] {
+        let key = format!("{what}{}", index + 1);
+        let input = PATTERN_START_INPUT + 2 * index + offset;
+        let kept = d.extra.get(&key).filter(|v| {
+            let saved = serde_json::from_value::<solidcraft_engine::doc::construct::GeoRef>((*v).clone()).ok();
+            saved.is_some_and(|g| sels(d, input).first().is_none_or(|x| *x == point_pick(s, &g)))
+        });
+        p[&key] = match (kept, sels(d, input).first()) {
+            (Some(v), _) => v.clone(),
+            (None, Some(x)) => construct_ref(app, x)?,
+            (None, None) => return Err(format!("pick the pattern's {what} first")),
+        };
+    }
+    Ok(())
 }
 
 /// A new pattern's spacing list: two gaps in the design unit.
@@ -7956,6 +7994,11 @@ fn dialog_commands(app: &SolveApp, d: &Dialog) -> Result<Vec<(String, Value)>, S
                 p["dir2"] = pt(d2);
                 pattern_values(&s.doc, &mut p, "2", distance2, (count2, spacing2, extent2, list2));
             }
+            for (index, distance) in [(0, distance1), (1, distance2)] {
+                if distance.uses_ends() {
+                    pattern_ends(app, d, index, &mut p)?;
+                }
+            }
             ("solid.pattern.rectangular", p)
         }
         Kind::PatternCirc { count, angle } => {
@@ -10903,8 +10946,20 @@ pub fn for_feature(app: &SolveApp, id: u64, marker: Option<usize>) -> Option<Dia
                     copy_at_end2,
                     spacing_list1,
                     spacing_list2,
+                    start1,
+                    end1,
+                    start2,
+                    end2,
                 } => {
                     let mut d = start("solid.pattern.rectangular")?;
+                    // A start or end is shown as its pick and kept as saved until another replaces it.
+                    for (i, (key, g)) in [("start1", start1), ("end1", end1), ("start2", start2), ("end2", end2)].into_iter().enumerate() {
+                        let Some(g) = g else { continue };
+                        if let (Ok(v), Some(inp)) = (serde_json::to_value(g), d.inputs.get_mut(PATTERN_START_INPUT + i)) {
+                            inp.items = vec![point_pick(s, &g.0)];
+                            d.extra.insert(key.into(), v);
+                        }
+                    }
                     d.extra.insert("alignment".into(), json!(alignment));
                     d.extra.insert("alignment2".into(), json!(alignment2));
                     d.extra.insert("reversed".into(), json!(reversed));

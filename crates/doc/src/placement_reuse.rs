@@ -276,7 +276,11 @@ fn local_pattern_kind(doc: &Document, before: &ModelState, components: &HashMap<
             copy_at_end2: _,
             spacing_list1: _,
             spacing_list2: _,
-        } => true,
+            start1,
+            end1,
+            start2,
+            end2,
+        } => [start1, end1, start2, end2].iter().all(|r| r.is_none()),
         crate::PatternKind::Circular { origin: _, axis: _, count: _, angle: _, alignment: _, reversed: _, axis_ref, axis_feature } => {
             axis_ref.is_none() && axis_feature.is_none()
         }

@@ -2922,6 +2922,51 @@ fn rectangular_pattern_spacing_list_sends_its_gaps_and_reopens() {
     assert!(list.starts_with("50 mm; "), "{list}");
 }
 
+/// Start to End (#23879): the dialog shows Start and End picks with Quantity, no Spacing and no
+/// canvas value, sends both as references, and a pattern made with them reopens with them kept.
+#[test]
+fn rectangular_pattern_start_to_end_sends_its_picks_and_reopens() {
+    let mut h = Harness::new();
+    h.app.run("solid.box", json!({"length": 40, "width": 30, "height": 10, "body_name": "Block"})).unwrap();
+    let mut d = Dialog::for_command(&h.app, "solid.pattern.rectangular").unwrap();
+    d.inputs[0].items = vec![Sel::Body { name: "Block".into() }];
+    d.inputs[1].items = vec![Sel::Axis { name: "X".into() }];
+    d.extra.insert("distance1".into(), json!("start_end"));
+    assert!(apply_commands(&h.app, &d).is_err(), "no start picked yet");
+    d.inputs[3].items = vec![Sel::Vertex { body: "Block".into(), point: Vec3::ZERO }];
+    d.inputs[4].items = vec![Sel::Vertex { body: "Block".into(), point: Vec3::new(40.0, 0.0, 0.0) }];
+    if let Kind::PatternRect { count, .. } = &mut d.kind {
+        *count = "3".into();
+    }
+    assert!(d.primary().is_none(), "no canvas value for a start and an end");
+    let commands = apply_commands(&h.app, &d).unwrap();
+    let (id, p) = &commands[0];
+    assert_eq!(p["distance1"], json!("start_end"), "{p}");
+    assert_eq!(p["count1"], json!("3"), "{p}");
+    assert!(p["start1"].is_object() && p["end1"].is_object(), "{p}");
+    assert!(p.get("spacing1").is_none() && p.get("start2").is_none(), "only the values the type uses: {p}");
+    h.app.dialog = Some(d);
+    h.settle();
+    assert!(scenario::rect_of("dialog:row:ui.pattern_start").is_some(), "the Start row is shown");
+    assert!(scenario::rect_of("dialog:row:ui.pattern_end").is_some(), "the End row is shown");
+    assert!(scenario::rect_of("dialog:row:Spacing").is_none(), "no Spacing row");
+    assert!(scenario::rect_of("dialog:row:ui.pattern_start_2").is_none(), "direction 2 keeps its own type");
+    h.step(&json!({"click":{"handle":"dialog:cancel"}})).unwrap();
+    h.settle();
+    h.app.run(id, p.clone()).unwrap();
+    assert_eq!(h.app.session.model.state().bodies.len(), 3);
+    let name = h.app.session.doc.features.last().unwrap().name.clone();
+    h.call("ui.editFeature", json!({"feature": name}));
+    h.settle();
+    let d = h.app.dialog.as_ref().expect("the pattern opens to edit");
+    assert_eq!(d.extra.get("distance1"), Some(&json!("start_end")));
+    assert!(!d.inputs[3].items.is_empty() && !d.inputs[4].items.is_empty(), "the picks show again");
+    // The saved references go back as saved, with the edges that name each vertex.
+    let again = apply_commands(&h.app, d).unwrap();
+    let text = serde_json::to_string(&again).unwrap();
+    assert!(text.contains("F1:-x|F1:-y") && text.contains("start_end"), "{text}");
+}
+
 #[test]
 fn coil_axis_field_passes_named_and_custom_directions_with_a_profile() {
     let mut h = fixture();
