@@ -132,7 +132,7 @@ pub fn drag_dock_named(ui: &Ui, handle: &str, band: egui::Rect, key: &str, moved
     note_dock_shown(ui.ctx(), key);
     // Pointer-only dock drag; keep title bands out of keyboard Tab order.
     let reset = remembers_place(ui.ctx(), key);
-    let sense = if reset { egui::Sense::click_and_drag() } else { egui::Sense::DRAG };
+    let sense = if reset { egui::Sense::DRAG | egui::Sense::CLICK } else { egui::Sense::DRAG };
     let response = ui.interact(band, ui.scope_id().with("sc_dock_drag"), sense);
     if reset && response.double_clicked() {
         set_dock_offset(ui.ctx(), key, egui::Vec2::ZERO);
