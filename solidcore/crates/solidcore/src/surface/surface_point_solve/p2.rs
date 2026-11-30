@@ -2721,4 +2721,66 @@ mod tests {
             assert!(nearest < 1e-9, "v {v}: {nearest}");
         }
     }
+
+    #[test]
+    fn a_point_on_a_transposed_helical_band_drops_onto_its_own_turn() {
+        let k = Kernel::default();
+        let rows: Vec<Vec<CPoint>> = (0..36)
+            .map(|i| {
+                let a = f64::from(i) * 100f64.to_radians();
+                let p = Point3::new(
+                    10.0 * det::cos(a),
+                    10.0 * det::sin(a),
+                    0.5 * a / std::f64::consts::TAU,
+                );
+                [0.0, 0.125]
+                    .into_iter()
+                    .map(|w| CPoint::from_point(Point3::new(p.x, p.y, p.z + w)))
+                    .collect()
+            })
+            .collect();
+        let u: Vec<f64> = [
+            vec![0.0; 3],
+            (1..34).map(f64::from).collect(),
+            vec![34.0; 3],
+        ]
+        .concat();
+        let s = Surface::from(
+            BSplineSurface::from_data(
+                35,
+                1,
+                2,
+                1,
+                u.len() - 1,
+                3,
+                &rows,
+                &u,
+                &[0.0, 0.0, 1.0, 1.0],
+            )
+            .unwrap(),
+        );
+        let domain = s.natural_uv_domain_with_nurb(&k).unwrap();
+        for i in 0..20 {
+            let u = 15.0 + 3.6 * f64::from(i) / 19.0;
+            let p = s.evaluate_point(&k, Point2::new(u, 0.5)).unwrap();
+            let found = s
+                .global_point_solve::<crate::surface::surface::p4::NoObject>(
+                    &k,
+                    None,
+                    &domain,
+                    SolverOperation::Minimize,
+                    p,
+                    1e-5,
+                    None,
+                    SolutionRequested::All,
+                )
+                .unwrap();
+            let nearest = found
+                .as_slice()
+                .iter()
+                .map(|x| x.start.solution_value)
+                .fold(f64::INFINITY, f64::min);
+            assert!(nearest < 1e-9, "u {u}: {nearest}");
+        }
+    }
 }
