@@ -5424,6 +5424,21 @@ mod tests {
     }
 
     #[test]
+    fn remembering_dialog_places_defaults_off_persists_and_resets_on_layout() {
+        assert!(!Prefs::default().remember_dialog_place);
+        let mut app = SolveApp::new(solidcraft_engine::Session::default(), Default::default());
+        app.preferences.remember_dialog_place = true;
+        assert_eq!(serde_json::to_value(&app.preferences).unwrap()["remember_dialog_place"], true);
+        let mut restored = SolveApp::new(solidcraft_engine::Session::default(), Default::default());
+        restored.load_prefs(&app.prefs());
+        assert!(restored.preferences.remember_dialog_place);
+        reset_preferences(&mut app.preferences, PAGE_TOOLS);
+        assert!(app.preferences.remember_dialog_place, "only Layout's Defaults resets it");
+        reset_preferences(&mut app.preferences, PAGE_LAYOUT);
+        assert!(!app.preferences.remember_dialog_place);
+    }
+
+    #[test]
     fn navigation_bar_preferences_round_trip_and_recover_hostile_fields() {
         use crate::navigation_bar::{Labels, NavigationBar, Position};
         use crate::ui_kit::{NavigationEdge, NavigationIdle, NavigationSize};
@@ -7695,7 +7710,6 @@ mod tests {
             ("viewport_background_bottom", json!([0, 0, 0]), PAGE_APPEARANCE),
             ("viewport_background_middle", json!([0, 0, 0]), PAGE_APPEARANCE),
             ("view_confirm_corner", json!(true), PAGE_LAYOUT),
-            ("remember_dialog_place", json!(true), PAGE_LAYOUT),
             ("status_bar", json!(true), PAGE_LAYOUT),
             ("show_donate_button", json!(false), PAGE_GENERAL),
             ("show_discord_button", json!(false), PAGE_GENERAL),

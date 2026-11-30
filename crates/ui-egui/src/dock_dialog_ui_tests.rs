@@ -289,27 +289,91 @@ fn remembering_dialog_place_opens_the_next_dialog_where_the_last_was_dropped() {
     }
 }
 
-/// A remembered place is kept inside a smaller window.
+/// A remembered place is clamped into a smaller window only while shown there: back in the large
+/// window, the next dialog opens where it was dropped, not where it was clamped.
 #[test]
-fn a_remembered_dialog_place_is_kept_in_the_window() {
+fn a_remembered_dialog_place_is_clamped_only_while_shown() {
     let mut h = crate::scenario::Harness::new();
     h.call("ui.resize", serde_json::json!({"width":1400.0,"height":900.0}));
     h.app.preferences.remember_dialog_place = true;
     open(&mut h, "solid.box");
-    drag_title(&mut h, egui::vec2(-500.0, 600.0));
+    let rest = dialog_corner(&h);
+    let by = egui::vec2(-900.0, 100.0);
+    drag_title(&mut h, by);
+    let dropped = dialog_corner(&h);
+    assert!((dropped - rest - by).length() < 2.0, "{rest:?} -> {dropped:?}");
     close(&mut h);
-    h.call("ui.resize", serde_json::json!({"width":900.0,"height":600.0}));
+    h.call("ui.resize", serde_json::json!({"width":700.0,"height":600.0}));
     h.frames(4);
     open(&mut h, "solid.box");
     let viewport = h.app.viewport.rect.unwrap();
     let r = h.app.viewport.dialog_rect.unwrap();
-    assert!(viewport.contains(r.min) && r.max.x <= viewport.right() + 1.0, "{r:?} in {viewport:?}");
+    assert!(viewport.contains(r.min) && r.max.x <= viewport.right() + 1.0, "kept in the small window: {r:?} in {viewport:?}");
     assert!(r.min.y < viewport.bottom() - 20.0, "its title stays in the view: {r:?} in {viewport:?}");
-    assert!(r.min.y > viewport.top() + 200.0, "still lowered as remembered: {r:?} in {viewport:?}");
+    close(&mut h);
+    h.call("ui.resize", serde_json::json!({"width":1400.0,"height":900.0}));
+    h.frames(4);
+    open(&mut h, "solid.box");
+    assert!((dialog_corner(&h) - dropped).length() < 2.0, "the dropped place, not the clamped one: {dropped:?} -> {:?}", dialog_corner(&h));
 }
 
-/// A double-click on the title docks a dialog again, and the next opens docked; so does turning the
-/// preference off.
+/// The remembered place is where the dialog was dropped, whether or not the Sketch palette moves
+/// the docked place.
+#[test]
+fn a_remembered_dialog_place_ignores_the_sketch_palette() {
+    let by = egui::vec2(-600.0, 100.0);
+    let mut corners = Vec::new();
+    for remember in [false, true] {
+        let mut h = crate::scenario::Harness::new();
+        h.call("ui.resize", serde_json::json!({"width":1600.0,"height":1000.0}));
+        h.app.preferences.remember_dialog_place = remember;
+        open(&mut h, "solid.box");
+        let rest = dialog_corner(&h);
+        drag_title(&mut h, by);
+        close(&mut h);
+        h.app.run("sketch.create", serde_json::json!({"plane":"XY"})).unwrap();
+        h.frames(3);
+        assert!(h.app.viewport.palette_rect.is_some(), "the palette is shown");
+        h.app.start("sketch.scale");
+        h.frames(6);
+        assert!(h.app.dialog.is_some(), "a dialog beside the palette");
+        corners.push((rest, dialog_corner(&h)));
+    }
+    let (rest, docked) = corners[0];
+    assert!((docked - rest).length() > 2.0, "the palette moves the docked place: {rest:?} -> {docked:?}");
+    let (rest, remembered) = corners[1];
+    assert!((remembered - rest - by).length() < 2.0, "opens where it was dropped: {:?} -> {remembered:?}", rest + by);
+}
+
+/// The Weld dialog follows the remembered place too; the Parameters manager stays docked.
+#[test]
+fn weld_follows_a_remembered_dialog_place_and_parameters_stay_docked() {
+    let by = egui::vec2(-300.0, 60.0);
+    let mut seen = Vec::new();
+    for remember in [false, true] {
+        let mut h = crate::scenario::Harness::new();
+        h.call("ui.resize", serde_json::json!({"width":1400.0,"height":900.0}));
+        h.app.preferences.remember_dialog_place = remember;
+        open(&mut h, "solid.box");
+        drag_title(&mut h, by);
+        close(&mut h);
+        h.app.start("weld.create");
+        h.frames(6);
+        assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(crate::dialogs::Kind::Weld(_))));
+        let weld = crate::scenario::handle_at("dialog:title").unwrap();
+        close(&mut h);
+        h.step(&serde_json::json!({"start":"parameters.change"})).unwrap();
+        h.frames(6);
+        let parameters = crate::scenario::rect_of("dialog:header").unwrap();
+        seen.push((weld, parameters));
+    }
+    let ((weld_off, params_off), (weld_on, params_on)) = (seen[0], seen[1]);
+    assert!((weld_on - weld_off - by).length() < 2.0, "Weld opens at the dropped place: {weld_off:?} -> {weld_on:?}");
+    assert!((params_on.min - params_off.min).length() < 0.5, "Parameters stays docked: {params_off:?} -> {params_on:?}");
+}
+
+/// A double-click on the title docks a dialog again, and the next opens docked. Turning the
+/// preference off forgets the dropped place but leaves an open dialog where it is (#22388).
 #[test]
 fn a_remembered_dialog_place_resets_by_double_click_or_turning_it_off() {
     let mut h = crate::scenario::Harness::new();
@@ -317,7 +381,8 @@ fn a_remembered_dialog_place_resets_by_double_click_or_turning_it_off() {
     h.app.preferences.remember_dialog_place = true;
     open(&mut h, "solid.box");
     let rest = dialog_corner(&h);
-    drag_title(&mut h, egui::vec2(-300.0, 60.0));
+    let by = egui::vec2(-300.0, 60.0);
+    drag_title(&mut h, by);
     h.step(&serde_json::json!({"click":{"handle":"dialog:title"},"double":true})).unwrap();
     h.frames(4);
     assert!((dialog_corner(&h) - rest).length() < 2.0, "double-click docks it: {rest:?} -> {:?}", dialog_corner(&h));
@@ -325,9 +390,11 @@ fn a_remembered_dialog_place_resets_by_double_click_or_turning_it_off() {
     open(&mut h, "solid.box");
     assert!((dialog_corner(&h) - rest).length() < 2.0, "the next opens docked");
 
-    drag_title(&mut h, egui::vec2(-300.0, 60.0));
-    close(&mut h);
+    drag_title(&mut h, by);
     h.app.preferences.remember_dialog_place = false;
+    h.frames(4);
+    assert!((dialog_corner(&h) - rest - by).length() < 2.0, "turning it off leaves the open dialog where it is");
+    close(&mut h);
     open(&mut h, "solid.box");
     assert!((dialog_corner(&h) - rest).length() < 2.0, "off: docked");
     close(&mut h);

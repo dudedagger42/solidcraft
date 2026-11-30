@@ -50,22 +50,27 @@ pub fn dock_offset(ctx: &egui::Context, key: &str) -> egui::Vec2 {
 /// [`dock_offset`] for a dialog that knows which opening of it this is (`opened`, new each time
 /// one opens). The offset belongs to that opening: another one, even on the very next frame,
 /// opens docked (#22388), and the same one keeps its place over frames it is not drawn.
-/// With [`set_remember_dialog_place`] on, a command dialog's key keeps the last dropped offset for
-/// the next opening instead.
-pub fn dock_offset_of(ctx: &egui::Context, key: &str, opened: u64) -> egui::Vec2 {
+/// With [`set_remember_dialog_place`] on, a command dialog opens instead at the anchor its key was
+/// last dropped at, whatever `docked` (this frame's docked anchor) is now.
+pub fn dock_offset_of(ctx: &egui::Context, key: &str, opened: u64, docked: Pos2) -> egui::Vec2 {
+    ctx.data_mut(|d| d.insert_temp(dock_offset_id(key).with("docked"), docked));
     let owner = dock_offset_id(key).with("opened");
     if ctx.data(|d| d.get_temp::<u64>(owner)) != Some(opened) {
         ctx.data_mut(|d| d.insert_temp(owner, opened));
-        if !remembers_place(ctx, key) {
-            set_dock_offset(ctx, key, egui::Vec2::ZERO);
-            return egui::Vec2::ZERO;
-        }
+        let dropped = ctx.data(|d| d.get_temp::<Pos2>(dropped_id(key))).filter(|p| p.is_finite());
+        let start = dropped.filter(|_| remembers_place(ctx, key)).map_or(egui::Vec2::ZERO, |p| p - docked);
+        set_dock_offset(ctx, key, start);
+        return start;
     }
     ctx.data(|d| d.get_temp::<egui::Vec2>(dock_offset_id(key))).filter(|v| v.is_finite()).unwrap_or(egui::Vec2::ZERO)
 }
 
 fn remember_place_id() -> egui::Id {
     egui::Id::unique("sc_dock_remember_dialog_place")
+}
+
+fn dropped_id(key: &str) -> egui::Id {
+    dock_offset_id(key).with("dropped")
 }
 
 fn is_dialog_key(key: &str) -> bool {
@@ -77,15 +82,16 @@ fn remembers_place(ctx: &egui::Context, key: &str) -> bool {
 }
 
 /// Whether the next command dialog opens where the last one was dropped (a preference, off by
-/// default). Turning it off puts the dialogs back to docked.
+/// default). Turning it off forgets the dropped places; an open dialog stays where it is.
 pub fn set_remember_dialog_place(ctx: &egui::Context, on: bool) {
-    let was = ctx.data(|d| d.get_temp::<bool>(remember_place_id())).unwrap_or(false);
-    if was && !on {
-        for side in [Side::Right, Side::Left] {
-            set_dock_offset(ctx, side.dialog_offset_key(), egui::Vec2::ZERO);
+    ctx.data_mut(|d| {
+        if !on {
+            for side in [Side::Right, Side::Left] {
+                d.remove::<Pos2>(dropped_id(side.dialog_offset_key()));
+            }
         }
-    }
-    ctx.data_mut(|d| d.insert_temp(remember_place_id(), on));
+        d.insert_temp(remember_place_id(), on);
+    });
 }
 
 pub fn set_dock_offset(ctx: &egui::Context, key: &str, offset: egui::Vec2) {
@@ -136,6 +142,7 @@ pub fn drag_dock_named(ui: &Ui, handle: &str, band: egui::Rect, key: &str, moved
     let response = ui.interact(band, ui.scope_id().with("sc_dock_drag"), sense);
     if reset && response.double_clicked() {
         set_dock_offset(ui.ctx(), key, egui::Vec2::ZERO);
+        ui.ctx().data_mut(|d| d.remove::<Pos2>(dropped_id(key)));
         return;
     }
     if response.dragged() {
@@ -158,6 +165,9 @@ pub fn drag_dock_named(ui: &Ui, handle: &str, band: egui::Rect, key: &str, moved
             _ => applied + response.drag_delta(),
         };
         set_dock_offset(ui.ctx(), key, to);
+        if reset && let Some(docked) = ui.ctx().data(|d| d.get_temp::<Pos2>(dock_offset_id(key).with("docked"))) {
+            ui.ctx().data_mut(|d| d.insert_temp(dropped_id(key), docked + to));
+        }
     } else if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
     } else if moved != applied {

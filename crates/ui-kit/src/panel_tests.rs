@@ -2279,7 +2279,7 @@ fn owned_dock_frame(ctx: &egui::Context, opened: Option<u64>) -> egui::Vec2 {
     let mut offset = egui::Vec2::ZERO;
     let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
         if let Some(opened) = opened {
-            offset = crate::frame::dock_offset_of(ui.ctx(), "k", opened);
+            offset = crate::frame::dock_offset_of(ui.ctx(), "k", opened, egui::Pos2::ZERO);
             crate::frame::note_dock_shown(ui.ctx(), "k");
         }
     });
