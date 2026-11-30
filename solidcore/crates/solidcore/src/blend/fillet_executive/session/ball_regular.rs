@@ -1189,10 +1189,11 @@ fn local_least(margins: &[f64], closed: bool) -> Vec<usize> {
 /// Not the fork's for a constant ball (solidcore#3459): the radius that works is one number
 /// for the edge, whatever radius is asked: the least over the edge of the radius at which the
 /// ball first stops being regular going up from 0 on its continued section ([`limit_up`]),
-/// minimized about the station where it is least by golden section. A section is judged so
-/// where the ball's check fails at its own radius, and where no section is found at its own
-/// radius while one is found at another station (the offsets pinch apart there; the fork
-/// counts it regular). The fork halves down from the asked radius and refines about the
+/// minimized about the station where it is least by golden section. Each station is judged so
+/// where its section at the ball's own radius is judged (failing or regular: the solve at that
+/// radius alone can land on another branch of the section, past where the continued one folds
+/// or the offsets pinch apart), and where no section is found at its own radius while one is
+/// found at another station (the offsets pinch apart there; the fork counts it regular). The fork halves down from the asked radius and refines about the
 /// margins' least sections alone, so the radius it names depends on the radius asked and on
 /// where the edge's parameter starts, and it misses a fold narrower than a step away from them.
 ///
@@ -1381,6 +1382,7 @@ pub fn ball_is_regular(
     let mut ts: Vec<f64> = Vec::with_capacity(STEPS);
     let mut margins: [Vec<f64>; 2] = [Vec::with_capacity(STEPS), Vec::with_capacity(STEPS)];
     let mut found_at: Vec<bool> = Vec::with_capacity(STEPS);
+    let mut regular_at_station: Vec<bool> = Vec::with_capacity(STEPS);
     let mut passed = false;
     let mut passed_t = 0.0;
     let mut near = Near::default();
@@ -1390,6 +1392,7 @@ pub fn ball_is_regular(
         *section = near.clone(); // this step's section, or the last one found before it
         ts.push(t);
         found_at.push(found);
+        regular_at_station.push(regular);
         margins[0].push(station.enclosed);
         margins[1].push(station.progress);
         if regular {
@@ -1412,12 +1415,20 @@ pub fn ball_is_regular(
             return Ok(first); // a law: the first failing section along the edge
         }
     }
-    // (solidcore#3459) a constant ball's section found at some station and not at another:
-    // there the faces' offsets pinch apart at its radius, judged going up from 0
-    if rolls && own > 0.0 && found_at.contains(&true) {
-        for (&t, &found) in ts.iter().zip(&found_at) {
-            if found {
-                continue;
+    // (solidcore#3459) a constant ball is judged at each station going up from 0 on the section
+    // continued from the edge ([`limit_up`]): where its section at its own radius is judged
+    // regular (the solve at that radius alone can land on another branch of the section, past
+    // where the continued one folds or the faces' offsets pinch apart), and where its section
+    // is found at some station and not at this one (there the offsets pinch apart at its
+    // radius). A section found at its own radius and not judged (a pole, a singular face jet,
+    // an offset that collapses) is left as before
+    if rolls && own > 0.0 {
+        let pinch = found_at.contains(&true);
+        for (j, (&t, &found)) in ts.iter().zip(&found_at).enumerate() {
+            let judged = margins[0].get(j).is_some_and(|&m| m < BIG_DOUBLE);
+            let regular = regular_at_station.get(j).copied().unwrap_or(false);
+            if (found && !(judged && regular)) || (!found && !pinch) {
+                continue; // failing at its own radius (judged above), or not judged
             }
             let unfound = BallStation {
                 radius: own,
