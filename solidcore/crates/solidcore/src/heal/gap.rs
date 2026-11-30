@@ -3619,6 +3619,18 @@ const CROSS: [[f64; 3]; 6] = [[-6.957105618865157, 5.709510508347794, 6.96093749
                 let (ok, uv, d) = surface_drop(&k, &s, p, &domain, None).unwrap();
                 eprintln!("PROBE global drop t={t}: ok={ok} uv=({:.6},{:.6}) gap={d:.6e}", uv.x, uv.y);
             }
+            let p = c.evaluate_point(&k, 0.5).unwrap();
+            let sols = s
+                .global_point_solve::<crate::surface::surface::p4::NoObject>(&k, None, &domain, SolverOperation::Minimize, p, 1e-5, None, crate::geom::global_solver::SolutionRequested::All)
+                .unwrap();
+            for x in sols.as_slice() {
+                eprintln!("PROBE gps sol type={:?} uv=({:.6},{:.6}) value={:.6e}", x.solution_type, x.start.param(0).unwrap(), x.start.param(1).unwrap(), x.start.solution_value);
+            }
+            let (ok, uv, d) = surface_drop(&k, &s, p, &domain, Some(Point2::new(0.1875, 28.115))).unwrap();
+            eprintln!("PROBE guessed drop t=0.5: ok={ok} uv=({:.6},{:.6}) gap={d:.6e}", uv.x, uv.y);
+            let truth = s.evaluate_point(&k, Point2::new(0.1875, 28.115)).unwrap();
+            eprintln!("PROBE truth dist at (0.1875,28.115) = {:.6e}", (truth - p).length());
+            eprintln!("PROBE domain {:?}", domain);
         }
     }
 }
