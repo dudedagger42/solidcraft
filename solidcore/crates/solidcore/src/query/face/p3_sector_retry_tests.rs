@@ -54,9 +54,19 @@ fn hugging(side: f64, side_after: f64) -> Curve {
     ])
 }
 
-/// The square with its vertices' vertex uses listed (`square` leaves them to the edge uses).
+/// The square with its vertices' vertex uses listed (`square` leaves them to the edge uses),
+/// trimmed from the plane over `[-1, 2]^2` (the same parameters), so that a point beside the
+/// square drops to its own UV point, not onto the square's edge.
 fn square_with_vertexuses(b: &mut Brep) -> FaceId {
     let f = square(b, 0.0);
+    let wide = Extent2d::from_bounds(-1.0, -1.0, 2.0, 2.0);
+    b.face_mut(f).unwrap().surface = Some(Surface::from(Plane::new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vec3::X,
+        Vec3::Y,
+        Vec2::new(1.0, 1.0),
+        &wide,
+    )));
     for i in 0..4 {
         b.vertex_mut(VertexId::from_index(i)).unwrap().vertexuses =
             vec![VertexuseId::from_index(i)];
