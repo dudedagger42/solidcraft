@@ -3950,7 +3950,7 @@ mod tests {
     };
 
     /// A unit-square planar face over `[0, 1]^2` (lifted to `z`) with UV trim lines.
-    fn square(b: &mut Brep, z: f64) -> FaceId {
+    pub(super) fn square(b: &mut Brep, z: f64) -> FaceId {
         let s = b.add_shell().unwrap();
         let o = Point3::new(0.0, 0.0, z);
         let dom = Extent2d::from_bounds(0.0, 0.0, 1.0, 1.0);
@@ -6022,3 +6022,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "p3_sector_retry_tests.rs"]
+mod sector_retry_tests;
