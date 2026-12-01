@@ -2879,6 +2879,89 @@ fn equalise_singular_rows(
     Ok(surface)
 }
 
+/// Not upstream (#20446): a skin whose first and last sections are one section (a round
+/// closing on itself along a smooth closed edge) made C1 across that seam. The skin is
+/// interpolated as an open strip, so the control rows next to its two ends come from two
+/// independent end conditions and the ring kinks across its seam (6.9e-5 rad on a chord
+/// round where a branch meets a pipe), which an offset opens into a gap of the distance
+/// times the kink. The last row is set to the first, and each interior column's first and
+/// last legs to their mean derivative, in homogeneous form (equal end weights, so the
+/// projection is C1 too). The two rails, the boundary columns the edges are built on, stay.
+///
+/// Untouched where the end rows differ by more than the zone tolerance, where a rail closes
+/// at an angle of more than [`crate::geom::tol::ANG_TOL_RAD`] (a ring closing at a corner), or where a rail's
+/// legs are not already C1 there.
+fn equalise_closed_seam_rows(
+    k: &Kernel,
+    mut surface: BSplineSurface,
+    op: &'static str,
+) -> Result<BSplineSurface> {
+    let num_u = surface.number_control_points(SurfParamType::U);
+    let num_v = surface.number_control_points(SurfParamType::V);
+    let degree = surface.degree(SurfParamType::U);
+    let (knots, mults) = surface.knots(SurfParamType::U, None)?;
+    let clamped = mults.first() == Some(&(degree + 1)) && mults.last() == Some(&(degree + 1));
+    if num_u < 4 || num_v < 2 || knots.len() < 2 || !clamped {
+        return Ok(surface);
+    }
+    let last = num_u - 1;
+    let h0 = knot(&knots, 1, op)? - knot(&knots, 0, op)?;
+    let h1 = knot(&knots, knots.len() - 1, op)? - knot(&knots, knots.len() - 2, op)?;
+    let tol = zone_tol_3d(k, &Surface::from(surface.clone()))?;
+    let home = ControlPointForm::HomogeneousRational;
+    let euclid = ControlPointForm::EuclideanRational;
+    let leg = |s: &BSplineSurface, i: usize, j: usize| -> Result<(Vec3, f64)> {
+        let (a, wa) = s.control_point(home, i, j)?;
+        let (b, wb) = s.control_point(home, i + 1, j)?;
+        Ok((b - a, wb - wa))
+    };
+    for j in 0..num_v {
+        let (p0, w0) = surface.control_point(euclid, 0, j)?;
+        let (pn, wn) = surface.control_point(euclid, last, j)?;
+        if !p0.closer_than(tol, pn) || (w0 - wn).abs() > EFF_ZERO * w0.abs().max(1.0) {
+            return Ok(surface);
+        }
+    }
+    for j in [0, num_v - 1] {
+        let (a, wa) = leg(&surface, 0, j)?;
+        let (b, wb) = leg(&surface, last - 1, j)?;
+        let (a, wa, b, wb) = (a / h0, wa / h0, b / h1, wb / h1);
+        let (pa, _) = surface.control_point(euclid, 1, j)?;
+        let (p0, _) = surface.control_point(euclid, 0, j)?;
+        let (pb, _) = surface.control_point(euclid, last - 1, j)?;
+        let (pn, _) = surface.control_point(euclid, last, j)?;
+        let turn = (p0 - pa).cross(pn - pb).length() / ((p0 - pa).length() * (pn - pb).length());
+        eprintln!(
+            "PROBE seam rail {j}: turn {turn:.3e} leg diff {:.3e} w diff {:.3e} |a| {:.6}",
+            (a - b).length(),
+            (wa - wb).abs(),
+            a.length()
+        );
+        if turn.is_nan() || turn > crate::math::det::sin(crate::geom::tol::ANG_TOL_RAD) {
+            return Ok(surface);
+        }
+        if (a - b).length() > tol / h0.min(h1) || (wa - wb).abs() > EFF_ZERO_SQRT * wa.abs().max(1.0) {
+            eprintln!("PROBE seam rail {j}: not C1, left");
+            return Ok(surface);
+        }
+    }
+    let start = (0..num_v)
+        .map(|j| surface.control_point(home, 0, j))
+        .collect::<Result<Vec<_>>>()?;
+    for (j, &(p, w)) in start.iter().enumerate() {
+        surface.set_control_point(home, last, j, p, w)?;
+    }
+    for (j, &(p, w)) in start.iter().enumerate().take(num_v - 1).skip(1) {
+        let (a, wa) = leg(&surface, 0, j)?;
+        let (b, wb) = leg(&surface, last - 1, j)?;
+        let d = (a / h0 + b / h1) / 2.0;
+        let dw = (wa / h0 + wb / h1) / 2.0;
+        surface.set_control_point(home, 1, j, p + d * h0, w + dw * h0)?;
+        surface.set_control_point(home, last - 1, j, p - d * h1, w - dw * h1)?;
+    }
+    Ok(surface)
+}
+
 impl CircularCrossSectionFsg {
     /// `GetFilletSurfaceGeneratorType`.
     #[must_use]
@@ -3225,7 +3308,8 @@ impl CircularCrossSectionFsg {
         // internal points on that first internal row that are not the same.  We fix this
         // by making them all the same.  This means that all of the u-derivatives at the
         // singularity will be parallel: that's legal and doesn't cause problems. [B597]
-        equalise_singular_rows(k, fillet_surface, OP)
+        let fillet_surface = equalise_singular_rows(k, fillet_surface, OP)?;
+        equalise_closed_seam_rows(k, fillet_surface, OP)
     }
 
     /// One cross section of `CreateSurfaceFromCurves` (the body of its loop over
