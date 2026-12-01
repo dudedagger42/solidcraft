@@ -1606,6 +1606,46 @@ mod open_input_tests {
         assert!(input.keeps_open_result(&mut k, &mut b).unwrap());
     }
 
+    /// An open cylinder: its two rims are closed edges, both ends at one vertex.
+    fn a_round_tube(k: &mut Kernel) -> Brep {
+        let mut b =
+            crate::primitive::api_primitives::create_cylinder(k, Point3::ZERO, 15.0, 10.0).unwrap();
+        let cap = p1::faces(&b, None)
+            .unwrap()
+            .into_iter()
+            .find(|&f| {
+                crate::topology::face::p4::edges(&b, f, None, false, None)
+                    .unwrap()
+                    .len()
+                    == 1
+            })
+            .unwrap();
+        let other = opposite(&b, cap);
+        open(k, &mut b, cap);
+        open(k, &mut b, other);
+        b
+    }
+
+    /// core#3429: an untouched closed rim cannot be certified along a boundary piece, but
+    /// it is the input's own edge, so the result is kept. The same edge id whose curve is
+    /// no longer the input's is checked, and refused.
+    #[test]
+    fn an_untouched_closed_rim_is_kept_and_a_moved_one_refused() {
+        let mut k = Kernel::default();
+        let mut b = a_round_tube(&mut k);
+        let input = OpenInput::capture(&b).unwrap();
+        assert_eq!(input.boundary.len(), 2);
+        assert!(input.keeps_open_result(&mut k, &mut b).unwrap());
+        let mut moved = input.clone();
+        let shift = crate::geom::axis2_placement::Axis2Placement::new(
+            Point3::new(0.0, 0.0, 1.0),
+            crate::math::Vec3::new(1.0, 0.0, 0.0),
+            crate::math::Vec3::new(0.0, 1.0, 0.0),
+        );
+        moved.boundary[0].0.transform(&k, &shift, None).unwrap();
+        assert!(!moved.keeps_open_result(&mut k, &mut b).unwrap());
+    }
+
     /// A cubic through the straight boundary piece's two ends and its middle point that
     /// leaves it in between, `(t, 16 t (t - 1/2) (t - 1), 0)`, 0.75 off at `t = 1/4`
     /// (PR #18402 review): a check of the ends and the middle point would take it as
