@@ -139,3 +139,17 @@ fn the_rim_round_below_the_roll_builds() {
         assert!(b.check(CheckLevel::All).unwrap().is_valid(), "corpus {corpus}");
     }
 }
+
+#[test]
+fn g0_probe() {
+    for corpus in [true, false] {
+        for i in 0..=20 {
+            let r = 0.80 + 0.02 * f64::from(i);
+            fixes(corpus);
+            let b = strip_and_rounded_cap();
+            let got = round_rim(&b, r);
+            let valid = got.is_ok() && b.check(CheckLevel::All).unwrap().is_valid();
+            eprintln!("G0B corpus {corpus} r {r:.2}: {got:?} valid {valid}");
+        }
+    }
+}

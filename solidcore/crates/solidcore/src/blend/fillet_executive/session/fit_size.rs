@@ -903,6 +903,15 @@ pub fn whole_rollover_onset(
     if !(step > 0.0) || !radius.is_finite() {
         return Ok(None);
     }
+    {
+        let mut row = String::new();
+        for i in 0..=20 {
+            let sz = 0.80 + 0.02 * f64::from(i);
+            let c = contacts_on_rolled_face(k, target, solver, &curve, &ts, rail, onto, sz)?;
+            row.push_str(&format!(" {sz:.2}:{}", if c { "C" } else { "-" }));
+        }
+        eprintln!("G0A radius {radius:.4}{row}");
+    }
     let mut on_at = |n: f64| contacts_on_rolled_face(k, target, solver, &curve, &ts, rail, onto, n * step);
     let mut hi = (radius / step).floor();
     if !on_at(hi)? {
