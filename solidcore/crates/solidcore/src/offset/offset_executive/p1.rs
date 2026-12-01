@@ -4114,6 +4114,7 @@ fn seam_use_onto_other_side(kernel: &Kernel, brep: &mut Brep, f: FaceId, e: Edge
             uses.push(u);
         }
     }
+    eprintln!("PROBE twin e {e:?} f {f:?} uses {uses:?}");
     let [a, b] = uses[..] else {
         return Ok(());
     };
@@ -4158,6 +4159,7 @@ fn seam_use_onto_other_side(kernel: &Kernel, brep: &mut Brep, f: FaceId, e: Edge
     } else {
         None
     };
+    eprintln!("PROBE twin points {points:?} dom {domain:?} step {step:?}");
     let Some(step) = step else {
         return Ok(());
     };
@@ -4166,6 +4168,7 @@ fn seam_use_onto_other_side(kernel: &Kernel, brep: &mut Brep, f: FaceId, e: Edge
         let here = surface.evaluate_point(kernel, crate::math::Point2::new(p.x, p.y))?;
         let there =
             surface.evaluate_point(kernel, crate::math::Point2::new(p.x + step.x, p.y + step.y))?;
+        eprintln!("PROBE twin gap {} tol {tolerance}", (here - there).length());
         if !here.closer_than(tolerance, there) {
             return Ok(());
         }
