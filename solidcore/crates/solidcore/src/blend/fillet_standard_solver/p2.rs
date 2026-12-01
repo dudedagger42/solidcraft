@@ -3591,6 +3591,26 @@ impl super::p1::LinearCrossSectionFsg {
         use crate::surface::procedural_blend::chamfer::{ChamferDefinition, ChamferSize};
         use crate::surface::surface::SurfaceKind;
         let [rail1, rail2] = rails;
+        if std::env::var_os("LF7_PROBE").is_some() {
+            let deg = |c: &BSplineCurve| c.is_degenerate(k, approx_tol_3d, None);
+            let ends = |c: &BSplineCurve| -> Result<(Point3, Point3, f64, f64)> {
+                let i = c.natural_interval();
+                Ok((c.evaluate_point(i.min())?, c.evaluate_point(i.max())?, i.min(), i.max()))
+            };
+            eprintln!("LF7 tol {approx_tol_3d} solver {solver_type:?} radii {:?} chord {:?} chamfer {:?}", ball.radii, ball.chord, ball.chamfer);
+            eprintln!("LF7 centre deg {:?} {:?} deg{:?} cps {:?}", deg(center_line), ends(center_line), center_line.degree(), center_line.control_points().map(<[_]>::len));
+            eprintln!("LF7 rail1 deg {:?} {:?} deg{:?} cps {:?}", deg(rail1), ends(rail1), rail1.degree(), rail1.control_points().map(<[_]>::len));
+            eprintln!("LF7 rail2 deg {:?} {:?} deg{:?} cps {:?}", deg(rail2), ends(rail2), rail2.degree(), rail2.control_points().map(<[_]>::len));
+            eprintln!("LF7 uv1 {:?} uv2 {:?}", ends(&*uv[0]), ends(&*uv[1]));
+            for s in surfaces {
+                if let crate::surface::surface::SurfaceKind::OffsetSurface(o) = s.kind() {
+                    let b = crate::blend::fillet_section::section::rolled_on(o);
+                    eprintln!("LF7 base {}", crate::blend::definition_check::surface_kind_name(b.as_ref()));
+                } else {
+                    eprintln!("LF7 surface not offset {}", crate::blend::definition_check::surface_kind_name(s));
+                }
+            }
+        }
         // a centre line or a rail of no length: the stations along it are one (a
         // cylinder's rim chamfered by its radius, a cone to its apex: built as before, a
         // traced net the blend definition ledger lists, #17875)

@@ -501,6 +501,28 @@ fn a_cylinder_rim_chamfered_to_its_apex_is_a_cone_by_its_definition() {
         .collect();
     assert_eq!(chamfers.len(), 1, "one chamfer face: {chamfers:?}");
     let s = b.face(chamfers[0].face).unwrap().surface.as_ref().unwrap();
+    {
+        let dom = s.natural_uv_domain_with_nurb(&k).unwrap();
+        let mut worst: f64 = 0.0;
+        for i in 0..=8 {
+            for j in 0..=8 {
+                let u = dom.u_min() + (dom.u_max() - dom.u_min()) * f64::from(i) / 8.0;
+                let v = dom.v_min() + (dom.v_max() - dom.v_min()) * f64::from(j) / 8.0;
+                let q = s.evaluate_point(&k, Point2::new(u, v)).unwrap();
+                worst = worst.max((q.x.hypot(q.y) - (10.0 - q.z)).abs());
+            }
+        }
+        eprintln!("LF7 kind {} def {} dom {:?} worst {worst:e}", solidcore::blend::definition_check::surface_kind_name(s), is_definition(s), dom);
+        if let SurfaceKind::Cone(c) = s.kind() {
+            eprintln!("LF7 apex {:?} semi {}", c.apex(&k), c.semi_angle_deg());
+        }
+        let store = AttributeStore::new();
+        let key_of = |_| ObjectKey(0);
+        let attrs = PropertyAttributes { store: &store, key_of: &key_of };
+        eprintln!("LF7 volume {:?} faces {}", brep_volume(&k, &mut b.clone(), 1e-9, &attrs), b.face_list().len());
+        let c = check_brep(&mut k, &mut b.clone(), CheckLevel::Level2).unwrap();
+        eprintln!("LF7 check {:?}", c.failures().map(|r| format!("{r:?}")).collect::<Vec<_>>());
+    }
     assert!(is_definition(s), "the chamfer is a definition, not a bare net");
     let SurfaceKind::Cone(cone) = s.kind() else {
         panic!("the chamfer is a cone, not {:?}", s.kind());
