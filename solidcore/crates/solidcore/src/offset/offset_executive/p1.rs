@@ -1130,6 +1130,28 @@ impl OffsetExecutive {
                     Ok(())
                 };
                 gaps("base", offset.base_surface())?;
+                {
+                    let srf = offset.base_surface();
+                    let d = srf.natural_uv_domain_with_nurb(kernel)?;
+                    let h = 1e-6;
+                    let at = |u: f64, v: f64| {
+                        srf.evaluate_point(kernel, crate::math::Point2::new(u, v))
+                    };
+                    let mut out = Vec::new();
+                    for i in 1..8 {
+                        let v = d.v_min() + (d.v_max() - d.v_min()) * f64::from(i) / 8.0;
+                        let sv0 = at(d.u_min(), v + h)? - at(d.u_min(), v - h)?;
+                        let su0 = at(d.u_min() + h, v)? - at(d.u_min(), v)?;
+                        let sv1 = at(d.u_max(), v + h)? - at(d.u_max(), v - h)?;
+                        let su1 = at(d.u_max(), v)? - at(d.u_max() - h, v)?;
+                        let n0 = su0.cross(sv0);
+                        let n1 = su1.cross(sv1);
+                        let c = n0.dot(n1) / (n0.length() * n1.length());
+                        let s = n0.cross(n1).length() / (n0.length() * n1.length());
+                        out.push(format!("{:.3e}", s.atan2(c)));
+                    }
+                    eprintln!("PROBE seam normal angle base {f:?} {out:?} distance {}", offset.offset_distance());
+                }
                 if let Some(ext) = offset.extended_base_surface() {
                     gaps("ext", ext)?;
                 }
