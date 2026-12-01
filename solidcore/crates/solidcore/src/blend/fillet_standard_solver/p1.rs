@@ -2980,7 +2980,9 @@ fn equalise_closed_seam_rows(
     }
     // The surface moves by no more than its control points; past the fit tolerance, measure it
     // over the spans the moved rows reach.
-    if largest > approx_tol_3d && seam_edit_moves(k, &surface, &edited, &knots)? > approx_tol_3d {
+    let measured = seam_edit_moves(k, &surface, &edited, &knots)?;
+    eprintln!("PROBE seam: largest cp move {largest:e} surface move {measured:e} approx {approx_tol_3d:e}");
+    if largest > approx_tol_3d && measured > approx_tol_3d {
         return Ok(surface);
     }
     Ok(edited)

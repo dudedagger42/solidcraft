@@ -6341,7 +6341,7 @@ fn a_pipe_with_a_chord_rounded_branch_shells_inward() {
 fn probe_20446_accept() {
     use std::hash::{Hash, Hasher};
     crate::test_corpus::rig_fixes();
-    let only = "block,c5,c8";
+    let only = "block,standin,c5,c8";
     let want = |n: &str| only.split(',').any(|o| o == n || o == "all");
     if want("block") {
         let b = make_box([0.0; 3], [30.0, 20.0, 10.0]).unwrap();
