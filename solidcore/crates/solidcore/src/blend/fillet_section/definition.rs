@@ -675,7 +675,7 @@ pub fn evaluate_definition(
             }
             let end = match (pc.lo_kink, pc.hi_kink) {
                 (true, true) if x - pc.lo <= pc.hi - x => Some((pc.lo, 1)),
-                (true, true) | (false, true) => Some((pc.hi, -1)),
+                (_, true) => Some((pc.hi, -1)),
                 (true, false) => Some((pc.lo, 1)),
                 (false, false) => None,
             };
