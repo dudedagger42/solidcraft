@@ -173,6 +173,13 @@ pub fn hermite_points_sided(s: &[f64], v: &[Vec3], d: &[Vec3], d_in: &[Vec3]) ->
 #[must_use]
 pub fn hermite_knots(s: &[f64]) -> (Vec<f64>, Vec<usize>) {
     let last = s.len().saturating_sub(1);
+    for w in s.windows(2) {
+        if let [a, b] = w {
+            if b - a < 1e-5 {
+                eprintln!("LF6 hermite close {a:.17} {b:.17} n={} bt={}", s.len(), std::backtrace::Backtrace::force_capture());
+            }
+        }
+    }
     let mult = (0..s.len())
         .map(|j| if j == 0 || j == last { 4 } else { 3 })
         .collect();
