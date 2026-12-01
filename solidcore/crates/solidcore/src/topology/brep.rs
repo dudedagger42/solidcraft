@@ -235,6 +235,10 @@ pub fn valid_and_outward_failure(
     let c = validation::check_brep(k, b, validation::CheckLevel::Level0)?;
     // `AssertValid` does not run (`None`) where a pointer report failed
     if !c.pointers.is_passed() || c.assert_valid.is_none() {
+        eprintln!("PROBE pointers {:?}", c.pointers);
+        for r in c.failures().take(6) {
+            eprintln!("PROBE failure {r:?}");
+        }
         return Ok(Some(SolidTest::PointersInvalid));
     }
     if c.assert_valid != Some(true) {

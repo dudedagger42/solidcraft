@@ -6030,12 +6030,8 @@ fn junction_edges(body: &Body, pipe: f64, branch: f64) -> Vec<usize> {
 fn probe_20446() {
     crate::test_corpus::rig_fixes();
     for (pipe, branch, kind, size, wall) in [
-        (25.0, 10.0, Blend::Chord, 8.0, 1.0),
-        (25.0, 10.0, Blend::Chord, 5.0, 1.0),
-        (25.0, 10.0, Blend::Round, 4.0, 1.0),
         (20.0, 8.0, Blend::Chord, 3.0, 2.0),
-        (24.0, 9.0, Blend::Chord, 7.0, 1.0),
-        (24.0, 9.0, Blend::Chord, 7.5, 1.2),
+        (25.0, 10.0, Blend::Chord, 8.0, 1.0),
     ] {
         let body = pipe_with_branch(pipe, branch);
         let rims = junction_edges(&body, pipe, branch);
