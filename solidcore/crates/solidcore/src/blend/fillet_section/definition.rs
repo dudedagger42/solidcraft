@@ -43,15 +43,18 @@ use super::form::{gn_form, gn_form_t, Bern};
 use super::interval::Ivl;
 use super::section::gn_equal_area_w;
 use super::series::{Ser, Trunc, VSer, MAX_E, MAX_K, MAX_S};
-use super::station::{feet_on_knots, gn_solve_station_with, GnStation, StationOptions};
+use super::station::{
+    feet_on_knots, foot_pieces, gn_solve_station_with, FootPiece, GnStation, StationOptions,
+};
 use super::tay::{gn_area_sum, gn_half_angle, gn_invert, gn_target, gn_wedge_cos, Ring, Tay, TAY};
 use crate::error::blend::{BlendFailure, SectionDegeneracy};
 use crate::error::{Result, SolidError};
 use crate::geom::vector3d::Vec3;
 use crate::kernel::Kernel;
 use crate::surface::procedural_blend::{
-    count_evaluation, count_solve, DefinitionIdentity, ProceduralBlend,
+    count_evaluation, count_solve, BlendDefinition, DefinitionIdentity, ProceduralBlend,
 };
+use crate::surface::surface::Surface;
 use std::sync::Arc;
 
 const OP: &str = "blend::fillet_section::definition::evaluate_definition";
@@ -647,7 +650,31 @@ pub fn evaluate_definition(
         // only as smooth across the line as its knot allows, and where its normal differs
         // on the two sides a solve that takes the piece each iterate's value is in has
         // no fixed point on the line (each piece's foot lies on the other's side)
-        let (seeded, _) = feet_on_knots(k, faces, seed, dir, before, tr.s() + tr.e() + 1)?;
+        let (mut seeded, _) = feet_on_knots(k, faces, seed, dir, before, tr.s() + tr.e() + 1)?;
+        // a seed past such a line from the piece its span was built on: at a station placed
+        // where a foot crosses a line the face kinks across, the stored foot is the piece
+        // after's, which lies off the line by the kink's step (on the piece before's side
+        // where the kink is convex to the ball), and the seed is single-valued there. Build
+        // puts a station wherever a foot crosses a line, so the foot keeps one piece over the
+        // span: the seed is set on the line, its side into that piece
+        let (pieces, kink_station) = span_pieces(k, def, faces, s, before)?;
+        let mut kept = [false; 4];
+        for (q, piece) in pieces.iter().enumerate() {
+            let (Some(pc), Some(x), Some(side), Some(keep)) =
+                (piece, seed.get_mut(q), seeded.get_mut(q), kept.get_mut(q))
+            else {
+                continue;
+            };
+            if *side != 0 {
+                continue;
+            }
+            let past = |kn: f64| 1.0e-9 * (1.0 + kn.abs());
+            if pc.lo_kink && *x < pc.lo - past(pc.lo) {
+                (*x, *side, *keep) = (pc.lo, 1, true);
+            } else if pc.hi_kink && *x > pc.hi + past(pc.hi) {
+                (*x, *side, *keep) = (pc.hi, -1, true);
+            }
+        }
         let pinned = seeded.iter().any(|&q| q != 0);
         let opts = StationOptions {
             law,
@@ -660,8 +687,20 @@ pub fn evaluate_definition(
             gn_solve_station_with(k, faces, &def.leader, s, seed, r, def.sides, tr, tol, opts);
         count_solve(k, steps);
         let mut st = solved?.0;
-        let on = st.x.map(|x| x.at(0, 0));
-        let (sides, other) = feet_on_knots(k, faces, on, dir, before, tr.s() + tr.e() + 1)?;
+        let mut on = st.x.map(|x| x.at(0, 0));
+        let (mut sides, other) = feet_on_knots(k, faces, on, dir, before, tr.s() + tr.e() + 1)?;
+        // (a foot set on its span's piece keeps it, solved again from the line)
+        for (q, &keep) in kept.iter().enumerate() {
+            if let (true, Some(x), Some(side), Some(&from), Some(&was)) = (
+                keep,
+                on.get_mut(q),
+                sides.get_mut(q),
+                seed.get(q),
+                seeded.get(q),
+            ) {
+                (*x, *side) = (from, was);
+            }
+        }
         // (solved again where the feet's pieces are not the ones the solve took: the
         // spans of their values without sides, the seed's with them)
         if if pinned { sides != seeded } else { other } {
@@ -680,7 +719,7 @@ pub fn evaluate_definition(
         // the side matters only at one of the definition's stations: a foot on a knot
         // line, or s a knot of the leader or the law; elsewhere the station is the same
         // from either side
-        let mut sided = sides.iter().any(|&q| q != 0);
+        let mut sided = kink_station || sides.iter().any(|&q| q != 0);
         // (the leader's derivatives to order s + 1 enter, its unit tangent's; the law's
         // to order s; a curve is C^(p - multiplicity) at a knot, its derivatives to
         // that order the same either side)
@@ -908,6 +947,83 @@ pub fn evaluate_definition(
 
 /// `smos_Max(a, b)`: `(a > b) ? a : b`.
 #[inline]
+/// The pieces [`foot_pieces`] the feet take over the seed span holding `s`, by the seeds at
+/// its middle (the span `before` names where s is one of the seeds' inner knots, the
+/// definition's stations, within the margin a station is placed by); and whether s is such a
+/// station whose two spans hold a foot on pieces a kink parts, so that the definition's two
+/// sides differ there.
+fn span_pieces(
+    k: &Kernel,
+    def: &BlendDefinition,
+    faces: [&Surface; 2],
+    s: f64,
+    before: bool,
+) -> Result<([Option<FootPiece>; 4], bool)> {
+    let none = ([None; 4], false);
+    let Some(seed) = def.seeds.first() else {
+        return Ok(none);
+    };
+    let (knots, _) = seed.knots(None)?;
+    let on = |kn: f64| (s - kn).abs() <= 1.0e-9 * (1.0 + kn.abs());
+    let station = knots
+        .iter()
+        .enumerate()
+        .skip(1)
+        .take(knots.len().saturating_sub(2))
+        .find(|&(_, &kn)| on(kn))
+        .map(|(i, _)| i);
+    let mid = |i: usize| -> Result<Option<[f64; 4]>> {
+        let (Some(&a), Some(&b)) = (knots.get(i), knots.get(i + 1)) else {
+            return Ok(None);
+        };
+        let m = 0.5 * (a + b);
+        let mut x = [0.0_f64; 4];
+        for (f, sd) in def.seeds.iter().enumerate() {
+            let w = sd.evaluate_point(m)?;
+            if let Some(u) = x.get_mut(2 * f) {
+                *u = w.x;
+            }
+            if let Some(v) = x.get_mut(2 * f + 1) {
+                *v = w.y;
+            }
+        }
+        Ok(Some(x))
+    };
+    let span = match station {
+        Some(i) if before => i.checked_sub(1),
+        Some(i) => Some(i),
+        None => knots
+            .windows(2)
+            .position(|w| matches!(w, [a, b] if s >= *a && s <= *b)),
+    };
+    let Some(span) = span else {
+        return Ok(none);
+    };
+    let Some(x) = mid(span)? else {
+        return Ok(none);
+    };
+    let pieces = foot_pieces(k, faces, x)?;
+    let Some(i) = station else {
+        return Ok((pieces, false));
+    };
+    // the span on the station's other side
+    let other = if before { Some(i) } else { i.checked_sub(1) };
+    let Some(y) = other.map(mid).transpose()?.flatten() else {
+        return Ok((pieces, false));
+    };
+    let others = foot_pieces(k, faces, y)?;
+    let parted = pieces.iter().zip(&others).any(|(a, b)| match (a, b) {
+        (Some(a), Some(b)) if a.lo != b.lo => {
+            // the line between them (or a piece skipped between)
+            (a.hi == b.lo && a.hi_kink)
+                || (b.hi == a.lo && a.lo_kink)
+                || (a.hi != b.lo && b.hi != a.lo)
+        }
+        _ => false,
+    });
+    Ok((pieces, parted))
+}
+
 fn smax(a: f64, b: f64) -> f64 {
     if a > b {
         a
