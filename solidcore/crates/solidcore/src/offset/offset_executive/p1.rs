@@ -1161,6 +1161,7 @@ impl OffsetExecutive {
             replaced.push(f);
         }
 
+        super::p2::probe_dump_seams(kernel, brep, "pre-iso");
         // not upstream: each replaced face's seams onto its net's seam
         for f in replaced {
             kernel.check_cancelled(OP)?;

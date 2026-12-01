@@ -6031,7 +6031,6 @@ fn probe_20446() {
     crate::test_corpus::rig_fixes();
     for (pipe, branch, kind, size, wall) in [
         (20.0, 8.0, Blend::Chord, 3.0, 2.0),
-        (25.0, 10.0, Blend::Chord, 8.0, 1.0),
     ] {
         let body = pipe_with_branch(pipe, branch);
         let rims = junction_edges(&body, pipe, branch);

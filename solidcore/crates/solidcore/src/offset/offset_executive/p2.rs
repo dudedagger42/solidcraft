@@ -1322,6 +1322,7 @@ impl OffsetExecutive {
                 None => &mut *original,
             };
             let mut shell = run_shell_offset(kernel, source, options, faces, notifications)?;
+            probe_dump_seams(kernel, &shell, "offset");
             // Not upstream (WR-454, #380; tangency-labs/smlib@fbe43bb): an inset of a solid
             // whose offset leaves nothing has no cavity to take away (the difference would
             // hand the input back unhollowed). Its non-empty non-manifold case is the shell
@@ -1353,6 +1354,7 @@ impl OffsetExecutive {
                     key_of: notifications.result_key_of,
                 },
             )?;
+            probe_dump_seams(kernel, &shell, "replaced");
 
             if options.create_offset_solid && !input_is_manifold {
                 // Continuation cpp:300–325: only after MergeBrep succeeds is the
@@ -7728,5 +7730,66 @@ mod tests {
                 .unwrap_err(),
             "has no surface",
         );
+    }
+}
+
+/// PROBE (not for merge): the loops of every face with a seam edge.
+pub(crate) fn probe_dump_seams(k: &Kernel, b: &Brep, tag: &str) {
+    let r = (|| -> Result<()> {
+        for f in bp1::faces(b, None)? {
+            let edges = crate::topology::topology_traverser::face_edges(b, f)?;
+            let mut seam = false;
+            for &e in &edges {
+                if crate::topology::edge::face_on_both_sides(b, e, f)? {
+                    seam = true;
+                }
+            }
+            if !seam {
+                continue;
+            }
+            let fr = b.face(f)?;
+            let kind = fr
+                .surface
+                .as_ref()
+                .map(|s| format!("{:?}", s.kind()).chars().take(24).collect::<String>());
+            let dom = fr
+                .surface
+                .as_ref()
+                .map(|s| s.natural_uv_domain_with_nurb(k).map(|d| format!("{d:?}")));
+            eprintln!("PROBE[{tag}] face {f:?} {kind:?} dom {dom:?} uv {:?}", fr.uv_domain);
+            for l in face::loops(b, f, false, None)? {
+                for u in crate::topology::loopuse::loop_edgeuses(b, l)? {
+                    let e = eu::edge(b, u)?;
+                    let both = match e {
+                        Some(e) => crate::topology::edge::face_on_both_sides(b, e, f)?,
+                        None => false,
+                    };
+                    let tc = b.edgeuse(u)?.uv_trim_curve.as_ref();
+                    let ends = match tc {
+                        Some(c) => {
+                            let i = c.natural_interval();
+                            let a = c.evaluate_point(k, i.min())?;
+                            let z = c.evaluate_point(k, i.max())?;
+                            format!(
+                                "[{:.5},{:.5}] ({:.5},{:.5})->({:.5},{:.5})",
+                                i.min(),
+                                i.max(),
+                                a.x,
+                                a.y,
+                                z.x,
+                                z.y
+                            )
+                        }
+                        None => "NO TRIM".to_string(),
+                    };
+                    let o = b.edgeuse(u)?.orientation;
+                    eprintln!("PROBE[{tag}]   loop {l:?} eu {u:?} edge {e:?} seam {both} {o:?} {ends}");
+                }
+            }
+        }
+        Ok(())
+    })();
+    if let Err(e) = r {
+        eprintln!("PROBE[{tag}] dump failed {e}");
     }
 }
