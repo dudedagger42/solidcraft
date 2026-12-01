@@ -183,7 +183,7 @@ fn tilted_cap(ls: f64, m: f64) -> Body {
 
 #[test]
 fn probe_20018_tilted_cap() {
-    let (ls, m) = (1.0, 1.0);
+    let (ls, m): (f64, f64) = (1.0, 1.0);
     let onset = ls * (1.0 + m * m).sqrt() / m;
     let fs = [ls / 2.0, 0.0, 8.0 - m * ls / 2.0];
     let fp = [ls, -5.0, 8.0 - m * ls];
