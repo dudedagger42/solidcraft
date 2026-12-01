@@ -91,13 +91,14 @@ fn round_rim(b: &Body, r: f64) -> Result<(), Error> {
     blend(b, Blend::Round, &chain.members, &vec![r; n], &[], Corners::Filled).map(|_| ())
 }
 
-/// Rolled whole onto C, the rail comes back over T past its edge's end, so the round is refused
-/// as its rail leaving its face, naming the radius below which the rail is not rolled whole,
-/// less the fit margin. That radius builds a valid body.
+/// Past the radius at which the rail is rolled whole, every radius asked is refused as its rail
+/// leaving its face, naming the same size: the largest at which the rail is not rolled whole,
+/// less the fit margin. That size builds a valid body, as does one 0.05 below it.
 #[test]
 fn a_rail_rolled_whole_that_comes_back_names_the_radius_where_the_roll_starts() {
     for corpus in [true, false] {
-        for r in [1.0, 1.2] {
+        let mut named: Option<f64> = None;
+        for r in [1.0, 1.05, 1.1, 1.15, 1.2, 1.5] {
             fixes(corpus);
             let b = strip_and_rounded_cap();
             let size = match round_rim(&b, r) {
@@ -108,12 +109,22 @@ fn a_rail_rolled_whole_that_comes_back_names_the_radius_where_the_roll_starts() 
                 }) => size,
                 other => panic!("corpus {corpus} r {r}: {other:?}"),
             };
-            eprintln!("corpus {corpus} r {r}: named {size}");
-            assert!(size > 0.0 && size < r, "corpus {corpus} r {r}: named {size}");
+            assert!(size > 0.8 && size < 1.0, "corpus {corpus} r {r}: named {size}");
+            match named {
+                None => named = Some(size),
+                Some(first) => assert!(
+                    (size - first).abs() < 1e-9,
+                    "corpus {corpus} r {r}: named {size}, {first} before"
+                ),
+            }
+        }
+        let size = named.unwrap();
+        for s in [size, size - 0.05] {
+            fixes(corpus);
             let b = strip_and_rounded_cap();
-            round_rim(&b, size).unwrap_or_else(|err| panic!("corpus {corpus} r {r} at {size}: {err:?}"));
+            round_rim(&b, s).unwrap_or_else(|err| panic!("corpus {corpus} at {s}: {err:?}"));
             let report = b.check(CheckLevel::All).unwrap();
-            assert!(report.is_valid(), "corpus {corpus} r {r} at {size}: {report}");
+            assert!(report.is_valid(), "corpus {corpus} at {s}: {report}");
         }
     }
 }

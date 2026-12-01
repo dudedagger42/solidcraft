@@ -41,6 +41,7 @@ use crate::error::blend::{BlendFailure, SolverFailure};
 use crate::error::{EntityRef, Failure, Result, SolidError, SM_ERR_NULL_POINTER};
 use crate::geom::extent2d::Extent2d;
 use crate::geom::global_solver::SolverOperation;
+use crate::intersect::point_class::{PointClassType, PointClassification};
 use crate::intersect::surface_intersector::p1::{SrfIndex, TsectPnt};
 use crate::kernel::Kernel;
 use crate::math::det;
@@ -778,100 +779,165 @@ pub fn largest_size_on_its_faces(
     Ok(found.map(|r| (r, kind)))
 }
 
-/// Not the fork's (#20018): the least radius at which a rail of `solver` rolled over a smooth
-/// edge T of its face, the whole length, is rolled at all: below it the ball's contact at some
-/// point of the filleted edge is still on its own face. It is the greatest radius of a ball
-/// through a point of T ([`ball_through_at`]) whose centre lies square to the filleted edge
-/// within it; where that greatest lies at an end of the edge, the point on T is bisected to
-/// that end. `None` without a rolled rail, for a solver other than a constant ball, or where no
-/// ball through T lies within the edge.
+/// The sections the whole-length rollover is decided from: the edge's ends and the points
+/// between (`tangent_rollover::SAMPLES`).
+const SECTIONS: u32 = 16;
+
+/// Not the fork's (#20018): whether, with `solver`'s ball at radius `s`, its contact on rail
+/// `rail` lies on face `onto` at every section the whole-length rollover is decided from. A
+/// rail rolled whole onto `onto` at `s` has this; where it fails, the decision does not roll
+/// that rail whole at `s`. A section not found fails it. The solver is as before after.
 ///
 /// # Errors
 ///
-/// Those of [`ball_through_at`] and the topology lookups.
+/// Those of the section solves and the classifications.
+fn contacts_on_rolled_face(
+    k: &Kernel,
+    target: &mut Brep,
+    solver: &mut SolverObject,
+    curve: &crate::curve::curve::Curve,
+    ts: &[f64],
+    rail: usize,
+    onto: FaceId,
+    s: f64,
+) -> Result<bool> {
+    let saved = solver.base().clone();
+    let tolerance = target.tolerance();
+    let side = if rail == 0 {
+        SrfIndex::First
+    } else {
+        SrfIndex::Second
+    };
+    let on = (|| -> Result<bool> {
+        if !set_ball_radius(solver, s)? {
+            return Ok(false);
+        }
+        let mut previous: Option<TsectPnt> = None;
+        for &t in ts {
+            k.check_cancelled(OP)?;
+            let Some(section) = ball_section_at(
+                k,
+                target,
+                solver,
+                curve,
+                t,
+                previous.as_ref(),
+                SeamDomain::Extended,
+            )?
+            else {
+                return Ok(false);
+            };
+            let mut class = PointClassification::<EntityRef>::new(tolerance);
+            crate::query::face::p2::point_classify(
+                k,
+                target,
+                onto,
+                section.uv_pos(side),
+                &mut class,
+                crate::query::face::p2::PointClassifyOptions {
+                    src_zone_tol_3d: tolerance,
+                    do_boundary_intersections: true,
+                    use_uv_classification: true,
+                    ..crate::query::face::p2::PointClassifyOptions::default()
+                },
+            )?;
+            if matches!(
+                class.point_class(),
+                PointClassType::Unknown | PointClassType::Nothing
+            ) {
+                return Ok(false);
+            }
+            previous = Some(section);
+        }
+        Ok(true)
+    })();
+    *solver.base_mut() = saved;
+    on
+}
+
+/// Not the fork's (#20018): the largest radius, on a grid of an eighth of the blend's fit
+/// margin, below the least at which `solver`'s rail rolled whole onto the face beyond has its
+/// contact on that face at every deciding section ([`contacts_on_rolled_face`]): below it the
+/// rail is not rolled whole. The grid does not depend on the radius asked, so every radius
+/// past it names the same size. `None` without a rolled rail, for a solver other than a
+/// constant ball, where the radius asked does not hold the contacts either, where no smaller
+/// radius drops them within eight halvings, or where the size found holds them after all.
+///
+/// # Errors
+///
+/// Those of [`contacts_on_rolled_face`] and the topology lookups.
 pub fn whole_rollover_onset(
     k: &Kernel,
     target: &mut Brep,
     solver: &mut SolverObject,
 ) -> Result<Option<f64>> {
     let rolled = solver.base().rolled_faces;
-    if rolled.iter().all(Option::is_none) {
-        return Ok(None);
-    }
     let (rolls, on_edge) = rolls_a_ball(solver);
     if !rolls || on_edge {
         return Ok(None);
     }
-    let base = solver.base();
-    let tangency = base.tangency_tolerance;
-    let (Some(eu0), Some(eu1)) = (base.edgeuse(0)?, base.edgeuse(1)?) else {
+    let Some((rail, onto)) = rolled
+        .iter()
+        .enumerate()
+        .find_map(|(rail, face)| face.map(|f| (rail, f)))
+    else {
         return Ok(None);
     };
-    let max = match base.surface(0)? {
-        Some(a) => 2.0 * a.surface.offset_distance().abs(),
+    let Some(eu0) = solver.base().edgeuse(0)? else {
+        return Ok(None);
+    };
+    let radius = match solver.base().surface(0)? {
+        Some(a) => a.surface.offset_distance().abs(),
         None => return Ok(None),
     };
-    let mut found: Option<f64> = None;
-    for (rail, edgeuse) in [eu0, eu1].into_iter().enumerate() {
-        let Some(onto) = rolled.get(rail).copied().flatten() else {
-            continue;
-        };
-        let Some(own) = eu::face(target, edgeuse)? else {
-            continue;
-        };
-        for e in crate::topology::face::p4::edges(target, onto, None, false, None)? {
-            if !edge::faces(target, e, None)?.contains(&own)
-                || !test_manifold_tangent_rollover(k, target, e, tangency)?.0
-            {
-                continue;
-            }
-            let Some(curve) = edge::evaluation_curve(target, e)? else {
-                continue;
-            };
-            let curve = curve.clone();
-            let ivl = edge::interval(target, e)?;
-            let mut rho_at = |solver: &mut SolverObject, t: f64| -> Result<Option<f64>> {
-                let q = curve.evaluate_point(k, ivl.evaluate(t))?;
-                Ok(ball_through_at(k, &*target, solver, rail, q, max, None)?.map(|(rho, _, _)| rho))
-            };
-            let mut greatest: Option<f64> = None;
-            let mut previous: Option<(f64, Option<f64>)> = None;
-            for j in 0..=STEPS {
-                let t = j as f64 / STEPS as f64;
-                let rho = rho_at(solver, t)?;
-                if let Some((t0, rho0)) = previous {
-                    if rho0.is_some() != rho.is_some() {
-                        // the centre crosses an end of the filleted edge between t0 and t
-                        let (mut inside, mut outside) = if rho0.is_some() { (t0, t) } else { (t, t0) };
-                        let mut last = if rho0.is_some() { rho0 } else { rho };
-                        for _ in 0..60 {
-                            let mid = 0.5 * (inside + outside);
-                            match rho_at(solver, mid)? {
-                                Some(r) => {
-                                    inside = mid;
-                                    last = Some(r);
-                                }
-                                None => outside = mid,
-                            }
-                        }
-                        if let Some(r) = last {
-                            greatest = Some(greatest.map_or(r, |g| smos_max(g, r)));
-                        }
-                    }
-                }
-                if let Some(r) = rho {
-                    greatest = Some(greatest.map_or(r, |g| smos_max(g, r)));
-                }
-                previous = Some((t, rho));
-            }
-            if let Some(g) = greatest {
-                if found.is_none_or(|f| g > f) {
-                    found = Some(g);
-                }
-            }
+    let blended = eu::edge(target, eu0)?.ok_or_else(|| edgeuse_without_edge(eu0))?;
+    let curve = edge::evaluation_curve(target, blended)?
+        .ok_or_else(|| edge_without_curve(blended))?
+        .clone();
+    let ivl = edge::interval(target, blended)?;
+    let ts: Vec<f64> = (0..=SECTIONS)
+        .map(|i| ivl.evaluate(f64::from(i) / f64::from(SECTIONS)))
+        .collect();
+    // the fit margin is a thousand of the edge's tolerances (`creation_solver_fit`)
+    let step = 1000.0 * edge::tolerance(target, blended)? / 8.0;
+    if !(step > 0.0) || !radius.is_finite() {
+        return Ok(None);
+    }
+    let mut on_at = |n: f64| contacts_on_rolled_face(k, target, solver, &curve, &ts, rail, onto, n * step);
+    let mut hi = (radius / step).floor();
+    if !on_at(hi)? {
+        return Ok(None);
+    }
+    let mut lo = None;
+    let mut n = hi;
+    for _ in 0..8 {
+        n = (n / 2.0).floor();
+        if n < 1.0 {
+            break;
+        }
+        if !on_at(n)? {
+            lo = Some(n);
+            break;
+        }
+        hi = n;
+    }
+    let Some(mut lo) = lo else {
+        return Ok(None);
+    };
+    while hi - lo > 1.0 {
+        let mid = ((lo + hi) / 2.0).floor();
+        if on_at(mid)? {
+            hi = mid;
+        } else {
+            lo = mid;
         }
     }
-    Ok(found)
+    // the size named is this less the fit margin, eight steps: where the contacts hold
+    // there after all, the onset is not monotone and nothing is named
+    if lo > 8.0 && on_at(lo - 8.0)? {
+        return Ok(None);
+    }
+    Ok(Some(lo * step))
 }
 
 /// Not the fork's (solidcore-native, [`crate::blend::fillet_tangent_rollover`]): whether the
