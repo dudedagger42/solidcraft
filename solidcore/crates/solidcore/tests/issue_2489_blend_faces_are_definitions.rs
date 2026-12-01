@@ -479,3 +479,67 @@ fn the_log_changes_no_result() {
     };
     assert_eq!(marks(&logged), 0);
 }
+
+/// #17875: a cylinder's rim chamfered by its radius is a cone to its apex, by its
+/// definition. The offsets meet on the axis at the base's centre, so the chamfer runs from
+/// the top's centre to the base's rim: its one face is a chamfer that carries its definition,
+/// on the cone `rho = 10 - z` (apex (0, 0, 10), half-angle 45 degrees about z), and the body
+/// is that cone, `pi r^2 h / 3`, with no failure of the whole-body check.
+#[test]
+fn a_cylinder_rim_chamfered_to_its_apex_is_a_cone_by_its_definition() {
+    use solidcore::mass::integrator::properties::{brep_volume, PropertyAttributes};
+    use solidcore::math::Point2;
+    use solidcore::surface::surface::SurfaceKind;
+    use solidcore::topology::brep::validation::{check_brep, CheckLevel};
+    let mut k = kernel();
+    let mut b = create_cylinder(&mut k, Point3::new(0.0, 0.0, 0.0), 10.0, 10.0).unwrap();
+    let e = pick(&k, &b, [10.0, 0.0, 10.0]);
+    fillet_edges(&mut k, &mut b, &[e], 10.0, 0, 1, 1.0).unwrap();
+    let chamfers: Vec<MadeBlendFace> = made(&k)
+        .into_iter()
+        .filter(|m| m.kind == BlendFaceKind::Chamfer)
+        .collect();
+    assert_eq!(chamfers.len(), 1, "one chamfer face: {chamfers:?}");
+    let s = b.face(chamfers[0].face).unwrap().surface.as_ref().unwrap();
+    assert!(is_definition(s), "the chamfer is a definition, not a bare net");
+    let SurfaceKind::Cone(cone) = s.kind() else {
+        panic!("the chamfer is a cone, not {:?}", s.kind());
+    };
+    let apex = cone.apex(&k).unwrap();
+    assert!(!apex.is_cylinder);
+    assert!(
+        apex.point.distance(Point3::new(0.0, 0.0, 10.0)) < 1e-9,
+        "apex {:?}",
+        apex.point
+    );
+    assert!(
+        (cone.semi_angle_deg().abs() - 45.0).abs() < 1e-9,
+        "half-angle {}",
+        cone.semi_angle_deg()
+    );
+    let dom = s.natural_uv_domain_with_nurb(&k).unwrap();
+    for i in 0..=8 {
+        for j in 0..=8 {
+            let u = dom.u_min() + (dom.u_max() - dom.u_min()) * f64::from(i) / 8.0;
+            let v = dom.v_min() + (dom.v_max() - dom.v_min()) * f64::from(j) / 8.0;
+            let q = s.evaluate_point(&k, Point2::new(u, v)).unwrap();
+            let rho = q.x.hypot(q.y);
+            assert!((rho - (10.0 - q.z)).abs() < 1e-9, "{q:?} is off the cone");
+        }
+    }
+    let store = AttributeStore::new();
+    let key_of = |_| ObjectKey(0);
+    let attrs = PropertyAttributes {
+        store: &store,
+        key_of: &key_of,
+    };
+    let volume = brep_volume(&k, &mut b, 1e-9, &attrs).unwrap();
+    let cone_volume = std::f64::consts::PI * 100.0 * 10.0 / 3.0;
+    assert!(
+        (volume - cone_volume).abs() < 1e-6 * cone_volume,
+        "volume {volume}, the cone's {cone_volume}"
+    );
+    let c = check_brep(&mut k, &mut b, CheckLevel::Level2).unwrap();
+    let fails: Vec<String> = c.failures().map(|r| format!("{r:?}")).collect();
+    assert!(fails.is_empty(), "{fails:?}");
+}
