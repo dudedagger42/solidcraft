@@ -6335,3 +6335,82 @@ fn a_pipe_with_a_chord_rounded_branch_shells_inward() {
         "volume {got:.4} outside [{lo:.4}, {hi:.4}] (sharp tee shelled {sharp:.4})"
     );
 }
+
+#[test]
+#[allow(clippy::disallowed_methods)]
+fn probe_20446_accept() {
+    use std::hash::{Hash, Hasher};
+    crate::test_corpus::rig_fixes();
+    let only = "block,c5,c8";
+    let want = |n: &str| only.split(',').any(|o| o == n || o == "all");
+    if want("block") {
+        let b = make_box([0.0; 3], [30.0, 20.0, 10.0]).unwrap();
+        let e = edge_at(&b, [15.0, 0.0, 10.0]);
+        blend(&b, Blend::Chord, &[e], &[2.0], &[], Corners::Filled).unwrap();
+        let (record, _) = b.to_record().unwrap();
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        format!("{:?}", record.faces).hash(&mut h);
+        eprintln!("PROBE block chord: faces hash {:x} vol {:?}", h.finish(), volume(&b));
+    }
+    for (name, pipe, branch, kind, size, wall) in [
+        ("standin", 20.0, 8.0, Blend::Chord, 3.0, 2.0),
+        ("c5", 25.0, 10.0, Blend::Chord, 5.0, 1.0),
+        ("c8", 25.0, 10.0, Blend::Chord, 8.0, 1.0),
+        ("r4", 25.0, 10.0, Blend::Round, 4.0, 1.0),
+    ] {
+        if !want(name) {
+            continue;
+        }
+        let body = pipe_with_branch(pipe, branch);
+        let junction = edge_at(&body, [branch, 0.0, pipe]);
+        blend(&body, kind, &[junction], &[size], &[], Corners::Filled).unwrap();
+        let (record, _) = body.to_record().unwrap();
+        for f in &record.faces {
+            if let solidcore_record::brep::Surface::RationalSpline { u_knots, v_knots, .. }
+            | solidcore_record::brep::Surface::Spline { u_knots, v_knots, .. } = &f.surface
+            {
+                eprintln!("PROBE {name}: skin knots u {} v {}", u_knots.len(), v_knots.len());
+            }
+        }
+        let o = order(&body);
+        let flat_x = |bx: &Extent3d, at: f64| {
+            (bx.min().x - at).abs() < 1e-9 && (bx.max().x - at).abs() < 1e-9
+        };
+        let open = [
+            face(&body, &o, |bx| flat_x(bx, -120.0)),
+            face(&body, &o, |bx| flat_x(bx, 120.0)),
+            face(&body, &o, |bx| {
+                (bx.min().z - 75.0).abs() < 1e-9 && (bx.max().z - 75.0).abs() < 1e-9
+            }),
+        ];
+        let t0 = std::time::Instant::now();
+        match shell(&body, &o, &open, -wall) {
+            Err(e) => eprintln!("PROBE {name}: shell err {e:?} {:?}", t0.elapsed()),
+            Ok(()) => {
+                let report = body.check(crate::CheckLevel::All).unwrap();
+                eprintln!(
+                    "PROBE {name}: valid {} manifold {} vol {:?} {:?}",
+                    report.is_valid(),
+                    body.is_manifold_solid().unwrap(),
+                    volume(&body),
+                    t0.elapsed()
+                );
+            }
+        }
+    }
+}
+
+fn pipe_with_branch(pipe: f64, branch: f64) -> Body {
+    let body = make_cylinder([0.0; 3], pipe, 240.0).unwrap();
+    body.transform(&[
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [1.0, 0.0, 0.0, 0.0],
+        [-120.0, 0.0, 0.0, 1.0],
+    ])
+    .unwrap();
+    let up = make_cylinder([0.0; 3], branch, 75.0).unwrap();
+    crate::boolean::boolean(body, up, crate::BooleanOp::Union)
+        .unwrap()
+        .unwrap()
+}
