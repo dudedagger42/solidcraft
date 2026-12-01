@@ -2350,7 +2350,7 @@ impl GnSectionFsg {
                 }
             }
         }
-        eprintln!("LF6 certify done: {} stations", stations.len());
+        eprintln!("LF6 certify done: {} stations {:?}", stations.len(), stations.iter().map(|a| a.s).collect::<Vec<_>>());
         Ok((stations, bound, spans, [certifications, halvings]))
     }
 
