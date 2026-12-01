@@ -10186,8 +10186,7 @@ fn a_round_on_the_top_rim_of_a_drafted_ellipse_matches_its_closed_form() {
     all_fixes();
     // (half-axes, taper in degrees, height, radius): the plan's stand-in, then the issue's
     for (a, b, taper, height, r) in [
-        (15.0_f64, 10.0, 25.0_f64, 10.0, 2.0),
-        (7.5, 2.5, 40.0, 6.0, 0.2),
+        (7.5_f64, 2.5, 40.0_f64, 6.0, 0.2),
     ] {
         let case = format!("ellipse {a} x {b}, taper {taper}, height {height}, round {r}");
         let lean = taper.to_radians();

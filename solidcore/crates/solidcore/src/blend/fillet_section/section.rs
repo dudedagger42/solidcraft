@@ -2101,6 +2101,13 @@ impl GnSectionFsg {
                                 false,
                                 law,
                             )?;
+                            eprintln!(
+                                "LF6 crossing f={f} c={c} q={q} s={:.17} dk={dk:.17} before_x-dk={:e} after_x-dk={:e} margin={:e} after={after}",
+                                st.s,
+                                on[q] - dk,
+                                param(&st, q, 0, 0) - dk,
+                                1.0e-9 * (1.0 + dk.abs())
+                            );
                             st.before = ai_before;
                             next.push(st);
                         }

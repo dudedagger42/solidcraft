@@ -659,6 +659,11 @@ pub fn evaluate_definition(
         let (solved, steps) =
             gn_solve_station_with(k, faces, &def.leader, s, seed, r, def.sides, tr, tol, opts);
         count_solve(k, steps);
+        if let Err(e) = &solved {
+            eprintln!(
+                "LF6 eval fail s={s:.17} before={before} seed={seed:?} dir={dir:?} seeded={seeded:?} err={e:?}"
+            );
+        }
         let mut st = solved?.0;
         let on = st.x.map(|x| x.at(0, 0));
         let (sides, other) = feet_on_knots(k, faces, on, dir, before, tr.s() + tr.e() + 1)?;
