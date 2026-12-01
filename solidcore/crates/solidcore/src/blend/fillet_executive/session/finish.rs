@@ -156,6 +156,8 @@ const fn mate_entity(object: FilletObject) -> Option<EntityRef> {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct OpenInput {
     boundary: Vec<BoundaryPiece>,
+    /// The target's lamina edges, sorted by id, with their vertices and interval.
+    edges: Vec<(EdgeId, InputEdge)>,
     /// The target's faces before filleting, sorted. Ids are never reused, so a face of
     /// the result that is not here was made by the fillet.
     faces: Vec<crate::topology::FaceId>,
@@ -163,6 +165,12 @@ pub(crate) struct OpenInput {
     /// finished body must pass the level-2 check ([`OpenInput::check_kept`]).
     kept: Option<SolidError>,
 }
+
+/// An input lamina edge's vertices and interval.
+type InputEdge = (
+    Vec<Option<crate::topology::VertexId>>,
+    crate::geom::extent1d::Extent1d,
+);
 
 /// A lamina edge's curve, the interval between its vertices and its tolerance.
 type BoundaryPiece = (
@@ -328,8 +336,22 @@ impl OpenInput {
         let (pieces, _) = boundary_of(target)?;
         let mut faces = p1::faces(target, None)?;
         faces.sort_unstable();
+        let mut edges = pieces
+            .iter()
+            .map(|(edge, (_, interval, _))| {
+                Ok((
+                    *edge,
+                    (
+                        crate::topology::edge::vertices(target, *edge, None)?,
+                        *interval,
+                    ),
+                ))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        edges.sort_unstable_by_key(|(edge, _)| *edge);
         Ok(Self {
             boundary: pieces.into_iter().map(|(_, piece)| piece).collect(),
+            edges,
             faces,
             kept: None,
         })
@@ -369,6 +391,10 @@ impl OpenInput {
     ///   boundary is the input's, cut back where a fillet meets it, and a seam the stitch
     ///   left unjoined, at any distance, is refused whenever one side of it is an input
     ///   face: its edge there runs off the boundary;
+    ///
+    ///   A lamina edge the input already had, with the same vertices and interval, is the
+    ///   input's boundary by identity and skips both tests (a closed rim cannot be
+    ///   certified along a piece);
     /// - no lamina edge of `result` lies on another one (its curve's middle point is on
     ///   no other lamina edge, and one that cannot be measured counts as on): two such
     ///   edges are a seam within the tolerance that the stitch did not join;
@@ -390,7 +416,17 @@ impl OpenInput {
             return Ok(false);
         }
         for (edge, (curve, interval, _)) in &lamina {
-            for vertex in crate::topology::edge::vertices(result, *edge, None)? {
+            let vertices = crate::topology::edge::vertices(result, *edge, None)?;
+            let unchanged = self
+                .edges
+                .binary_search_by_key(edge, |(input, _)| *input)
+                .ok()
+                .and_then(|at| self.edges.get(at))
+                .is_some_and(|(_, (before, before_interval))| {
+                    *before == vertices && before_interval == interval
+                });
+            let ends = if unchanged { Vec::new() } else { vertices };
+            for vertex in ends {
                 let Some(vertex) = vertex else {
                     return Ok(false);
                 };
@@ -402,7 +438,10 @@ impl OpenInput {
             let on_input_face = crate::topology::edge::faces(result, *edge, None)?
                 .iter()
                 .any(|face| self.faces.binary_search(face).is_ok());
-            if on_input_face && !runs_along_one_of(k, &self.boundary, curve, interval, tolerance)? {
+            if on_input_face
+                && !unchanged
+                && !runs_along_one_of(k, &self.boundary, curve, interval, tolerance)?
+            {
                 return Ok(false);
             }
             let middle = curve.evaluate_point(k, interval.mid())?;

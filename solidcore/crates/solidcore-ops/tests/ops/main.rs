@@ -115,6 +115,8 @@ mod issue_2947_basin_mitre_creases;
 mod issue_2952_tee_equal;
 #[path = "../issue_2953_drafted_peg.rs"]
 mod issue_2953_drafted_peg;
+#[path = "../issue_3429_sheet_chamfer_far_boundary.rs"]
+mod issue_3429_sheet_chamfer_far_boundary;
 #[path = "../measure.rs"]
 mod measure;
 #[path = "../normal_drop.rs"]
