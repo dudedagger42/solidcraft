@@ -33,8 +33,9 @@ use solidcore::blend::blend_corner::{BlendCornerEvent, BlendEnd};
 use solidcore::blend::fillet_corner::p3::FilletCornerKind;
 use solidcore::blend::fillet_executive::api::fillet_edges;
 use solidcore::blend::fillet_executive::session::FilletSession;
+use solidcore::blend::fillet_section::section::GN_THUMBWEIGHT_EQUAL_AREA;
 use solidcore::blend::fillet_solver::p1::FilletSurfaceGeneratorType;
-use solidcore::boolean::api_brep::boolean_intersection;
+use solidcore::boolean::api_brep::{boolean_difference, boolean_intersection};
 use solidcore::geom::attribute::{AttributeStore, ObjectKey};
 use solidcore::kernel::UpstreamFixes;
 use solidcore::mass::integrator::properties::{brep_volume, PropertyAttributes};
@@ -43,6 +44,8 @@ use solidcore::math::{Point3, PI};
 use solidcore::primitive::api_primitives::{create_box, create_cylinder};
 use solidcore::query::api_queries::edge_closest_point;
 use solidcore::surface::surface::p2::{CYLINDER_TYPE, PLANE_TYPE};
+use solidcore::topology::brep::p2::is_manifold_solid;
+use solidcore::topology::brep::p5::{stitch_and_orient, StitchAndOrientOptions};
 use solidcore::topology::brep::validation::{check_brep, CheckLevel};
 use solidcore::topology::edge;
 use solidcore::topology::face::p2 as face;
@@ -218,4 +221,168 @@ fn a_round_ending_on_a_cylinder_meets_it_along_a_certified_rib() {
         "{removed}"
     );
     assert!((off[0] - 4.22e-6).abs() <= 5e-9, "{off:?}");
+}
+
+/// The order-2 section of radius `r` between two square planes at thumbweight `w`
+/// (`docs/generic-blend.md` §2.2), at `t`: its distances from the two planes, `r` from the
+/// edge at its rails.
+fn gn_section(r: f64, w: f64, t: f64) -> (f64, f64) {
+    let f = (1.0 - t).powi(3) / ((1.0 - t).powi(3) + t.powi(3));
+    let p1 = t / (1.0 - w + w * t);
+    let p2 = t * (1.0 - w) / (1.0 - w * t);
+    (f * r * (1.0 - p1), (1.0 - f) * r * p2)
+}
+
+/// The integral of `weight(x)` over the area between that section and the planes, by
+/// Simpson in t (the derivative of x by central differences of the closed form).
+fn under_gn_section(r: f64, w: f64, n: u32, weight: impl Fn(f64) -> f64) -> f64 {
+    const D: f64 = 1e-5;
+    let h = 1.0 / f64::from(n);
+    let mut sum = 0.0;
+    for i in 0..=n {
+        let t = f64::from(i) * h;
+        let (a, b) = ((t - D).max(0.0), (t + D).min(1.0));
+        let dx = (gn_section(r, w, b).0 - gn_section(r, w, a).0) / (b - a);
+        let (x, z) = gn_section(r, w, t);
+        let c = if i == 0 || i == n {
+            1.0
+        } else if i % 2 == 1 {
+            4.0
+        } else {
+            2.0
+        };
+        sum -= c * z * weight(x) * dx;
+    }
+    sum * h / 3.0
+}
+
+/// The thumbweight at which the section leaves the circle's area, `1 - PI / 4` at r 1
+/// (bisection: the area falls as `w` rises).
+fn equal_area_thumbweight() -> f64 {
+    let (mut lo, mut hi) = (-5.0, 0.9);
+    for _ in 0..60 {
+        let w = 0.5 * (lo + hi);
+        if under_gn_section(1.0, w, 2000, |_| 1.0) > 1.0 - PI / 4.0 {
+            lo = w;
+        } else {
+            hi = w;
+        }
+    }
+    0.5 * (lo + hi)
+}
+
+/// tangency-labs/solidcraft#21178: a curvature round of a notch's inside edge in a cylinder of
+/// radius 9.5, which ends on the cylinder. The end rib runs outside the cylinder's face, across
+/// the notch, and leaves the face's boundary at each rail along it to the fourth order, so it
+/// stays within its tolerance of the boundary for its first 0.05 (r 1). `SectorClassifyCurveOn`
+/// took the side of the first point more than the edge's tolerance off it, where the rib, good
+/// only to its own, ran 1.1e-5 inside the face: it was imprinted into the face, and the body
+/// did not close (r 0.9, 1, 1.5, 2.5 and 3). It now takes the side of a point more than the
+/// two tolerances together off.
+///
+/// The volume is the cylinder's less the notch's circular segment and the integral of the
+/// order-2 section times the cylinder's chord at each X. The bound is absolute (MEASURED:
+/// the largest difference is 1.6e-9).
+#[test]
+fn a_curvature_round_of_a_notch_s_edge_ends_on_the_cylinder() {
+    const R: f64 = 9.5;
+    let w = equal_area_thumbweight();
+    let segment = R * R * (5.0 / R).acos() - 5.0 * (R * R - 25.0).sqrt();
+    for foot in [false, true] {
+        for r in [0.9, 1.0, 1.1, 1.5, 2.5, 3.0] {
+            let case = format!("notch at foot {foot}, r {r}");
+            let mut k = all_fixes();
+            let cyl = create_cylinder(&mut k, Point3::new(0.0, 0.0, 0.0), R, 30.0).unwrap();
+            let z = if foot { -2.0 } else { 26.0 };
+            let notch = create_box(&mut k, Point3::new(5.0, -10.0, z), 8.0, 20.0, 6.0).unwrap();
+            let mut b = boolean_difference(&mut k, cyl, notch).unwrap();
+            let e = pick(&k, &b, [5.0, 0.0, if foot { 4.0 } else { 26.0 }]);
+            {
+                let mut s = FilletSession::new(&mut k, &mut b).unwrap();
+                s.prepare_per_edge_constant_radius(
+                    &mut k,
+                    &[e],
+                    &[r],
+                    &[FilletSurfaceGeneratorType::BlendCurve],
+                    2,
+                    GN_THUMBWEIGHT_EQUAL_AREA,
+                )
+                .unwrap();
+                s.do_fillet(&mut k)
+                    .unwrap_or_else(|e| panic!("{case}: {e:?}"));
+            }
+            stitch_and_orient(&mut k, &mut b, &StitchAndOrientOptions::default()).unwrap();
+            assert!(is_manifold_solid(&b).unwrap(), "{case}");
+            let lines = check_brep(&mut k, &mut b, CheckLevel::Level2)
+                .unwrap()
+                .lines();
+            assert!(lines.is_empty(), "{case}: {lines:?}");
+            let want = PI * R * R * 30.0 - 4.0 * segment
+                + under_gn_section(r, w, 20_000, |x| {
+                    2.0 * (R * R - (5.0 + x) * (5.0 + x)).sqrt()
+                });
+            let got = volume(&k, &mut b);
+            eprintln!("{case}: {got:.12} want {want:.12} ({:.2e})", got - want);
+            assert!((got - want).abs() <= 1e-6, "{case}: {got} vs {want}");
+        }
+    }
+}
+
+/// F10 probe (#21178), not for merging: each geometry and radius, built or not, its time and
+/// volume. Asserts nothing.
+#[test]
+fn f10_probe_matrix() {
+    // (name, cylinder radius, height, notch corner, notch size, edge point)
+    let geoms: [(&str, f64, f64, [f64; 3], [f64; 3], [f64; 3]); 3] = [
+        ("issue-head", 9.5, 30.0, [5.0, -10.0, 26.0], [8.0, 20.0, 6.0], [5.0, 0.0, 26.0]),
+        ("issue-foot", 9.5, 30.0, [5.0, -10.0, -2.0], [8.0, 20.0, 6.0], [5.0, 0.0, 4.0]),
+        ("f10-r20", 20.0, 40.0, [10.0, -25.0, 30.0], [15.0, 50.0, 20.0], [10.0, 0.0, 30.0]),
+    ];
+    let only = std::env::var("F10_ONLY").ok();
+    for (name, rc, h, c, s, ep) in geoms {
+        for r in [0.5, 1.0, 1.2, 1.5, 2.0, 2.5] {
+            let case = format!("{name} r{r}");
+            if only.as_deref().is_some_and(|o| o != case) {
+                continue;
+            }
+            eprintln!("F10CASE {case}");
+            let t0 = std::time::Instant::now();
+            let mut k = all_fixes();
+            let cyl = create_cylinder(&mut k, Point3::new(0.0, 0.0, 0.0), rc, h).unwrap();
+            let notch = create_box(&mut k, Point3::new(c[0], c[1], c[2]), s[0], s[1], s[2]).unwrap();
+            let mut b = boolean_difference(&mut k, cyl, notch).unwrap();
+            let e = pick(&k, &b, ep);
+            let built = {
+                let mut ses = FilletSession::new(&mut k, &mut b).unwrap();
+                ses.prepare_per_edge_constant_radius(
+                    &mut k,
+                    &[e],
+                    &[r],
+                    &[FilletSurfaceGeneratorType::BlendCurve],
+                    2,
+                    GN_THUMBWEIGHT_EQUAL_AREA,
+                )
+                .unwrap();
+                ses.do_fillet(&mut k)
+            };
+            let verdict = match built {
+                Err(err) => format!("FAIL do_fillet {err:?}"),
+                Ok(_) => {
+                    let st = stitch_and_orient(&mut k, &mut b, &StitchAndOrientOptions::default());
+                    let man = is_manifold_solid(&b).unwrap_or(false);
+                    let lines = check_brep(&mut k, &mut b, CheckLevel::Level2)
+                        .map(|c| c.lines().len())
+                        .unwrap_or(usize::MAX);
+                    let v = if man { volume(&k, &mut b) } else { f64::NAN };
+                    let ok = st.is_ok() && man && lines == 0;
+                    format!(
+                        "{} stitch_ok {} manifold {man} check_lines {lines} volume {v:.9}",
+                        if ok { "PASS" } else { "FAIL" },
+                        st.is_ok()
+                    )
+                }
+            };
+            eprintln!("F10RESULT {case}: {verdict} ({:.2} s)", t0.elapsed().as_secs_f64());
+        }
+    }
 }
