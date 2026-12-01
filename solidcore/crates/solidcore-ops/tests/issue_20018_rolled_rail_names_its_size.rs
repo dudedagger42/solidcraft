@@ -240,11 +240,11 @@ fn round_at(b: &Body, p: [f64; 3], r: f64) {
 
 /// A block whose corner strip S (a plane) runs on tangentially into a round C, and whose cap's
 /// edge with the strip is rounded R15 into a sloped face, so the cap's rim crosses S obliquely.
-fn strip_and_rounded_cap(c_r: f64) -> Body {
+fn strip_and_rounded_cap(c_r: f64, zc: f64) -> Body {
     let b = make_box([-30.0, 0.0, -50.0], [60.0, 20.0, 100.0]).unwrap();
     let b = cut_half_space(b, [22.0, 0.0, 50.0], [4.5, 0.0, 8.0]);
-    let b = cut_half_space(b, [0.0, 0.0, 44.0], [0.0, -6.0, 2.0]);
-    round_at(&b, [0.0, 0.0, 44.0], 15.0);
+    let b = cut_half_space(b, [0.0, 0.0, zc], [0.0, -3.0, 1.0]);
+    round_at(&b, [0.0, 0.0, zc], 15.0);
     round_at(&b, [22.0, 10.0, 50.0], 2.0);
     round_at(&b, [30.0, 10.0, 45.5], c_r);
     assert!(b.check(CheckLevel::All).unwrap().is_valid());
@@ -253,16 +253,16 @@ fn strip_and_rounded_cap(c_r: f64) -> Body {
 
 #[test]
 fn probe_20018_strip_cap() {
-    for c_r in [12.0, 11.0] {
+    for (c_r, zc) in [(12.0, 46.6), (12.0, 46.77), (12.0, 46.9)] {
         fixes(true);
-        let b = strip_and_rounded_cap(c_r);
+        let b = strip_and_rounded_cap(c_r, zc);
         let seed = edge_at_within(&b, [30.0, 0.0, 0.0]);
         let chain = solidcore_ops::tangent_chain(&b, None, &[seed], &[], 0.5_f64.to_radians()).unwrap();
         eprintln!("STRIP c_r {c_r} chain {} edges", chain.members.len());
-        for corpus in [true, false] {
-            for r in [0.6, 0.8, 1.0, 1.2, 1.4, 1.7, 2.0] {
+        for corpus in [true] {
+            for r in [0.8, 1.0, 1.2, 1.4, 1.7, 2.0, 2.5] {
                 fixes(corpus);
-                let b = strip_and_rounded_cap(c_r);
+                let b = strip_and_rounded_cap(c_r, zc);
                 let seed = edge_at_within(&b, [30.0, 0.0, 0.0]);
                 let chain =
                     solidcore_ops::tangent_chain(&b, None, &[seed], &[], 0.5_f64.to_radians()).unwrap();
@@ -270,7 +270,7 @@ fn probe_20018_strip_cap() {
                 let got = blend(&b, Blend::Round, &chain.members, &vec![r; n], &[], Corners::Filled)
                     .map(|_| ());
                 let valid = got.is_ok() && b.check(CheckLevel::All).unwrap().is_valid();
-                eprintln!("STRIP c_r {c_r} corpus {corpus} r {r}: {got:?} valid {valid}");
+                eprintln!("STRIP c_r {c_r} zc {zc} corpus {corpus} r {r}: {got:?} valid {valid}");
             }
         }
     }
