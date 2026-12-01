@@ -142,6 +142,9 @@ impl Curve {
         check_short_degree(pu, OP)?;
         let p = sx(pu, OP)?;
         let knt = self.knot_vector()?;
+        if r >= 2 && up.iter().any(|&kk| kk != u && (kk - u).abs() < 1e-5) {
+            eprintln!("LF6 insert close u={u:.17} r={r} bt={}", std::backtrace::Backtrace::force_capture());
+        }
 
         // Check parameter and get knot span.
         if knt.is_end_param(u) {
