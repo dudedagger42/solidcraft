@@ -254,6 +254,8 @@ pub struct DefinitionIdentity {
     leader_knots: std::sync::OnceLock<CurveKnots>,
     /// The law's, once read.
     law_knots: std::sync::OnceLock<CurveKnots>,
+    /// The first seed's (the seeds share the stations' knots), once read.
+    seed_knots: std::sync::OnceLock<CurveKnots>,
 }
 
 /// A curve's distinct knots, their multiplicities and its degree
@@ -278,11 +280,30 @@ impl DefinitionIdentity {
     ///
     /// Those of [`BSplineCurve::knots`] and [`BSplineCurve::degree`].
     pub(crate) fn knots(&self, curve: &BSplineCurve, law: bool) -> Result<&CurveKnots> {
-        let cell = if law {
-            &self.law_knots
-        } else {
-            &self.leader_knots
-        };
+        self.kept(
+            curve,
+            if law {
+                &self.law_knots
+            } else {
+                &self.leader_knots
+            },
+        )
+    }
+
+    /// [`DefinitionIdentity::knots`] of the definition's first seed, `curve`.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`BSplineCurve::knots`] and [`BSplineCurve::degree`].
+    pub(crate) fn seed_knots(&self, curve: &BSplineCurve) -> Result<&CurveKnots> {
+        self.kept(curve, &self.seed_knots)
+    }
+
+    fn kept<'a>(
+        &self,
+        curve: &BSplineCurve,
+        cell: &'a std::sync::OnceLock<CurveKnots>,
+    ) -> Result<&'a CurveKnots> {
         if let Some(kept) = cell.get() {
             return Ok(kept);
         }

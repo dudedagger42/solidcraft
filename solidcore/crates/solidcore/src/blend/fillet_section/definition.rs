@@ -956,8 +956,6 @@ pub fn evaluate_definition(
     Ok(out)
 }
 
-/// `smos_Max(a, b)`: `(a > b) ? a : b`.
-#[inline]
 /// The pieces [`foot_pieces`] the feet take over the seed span holding `s`, by the seeds at
 /// its middle (the span `before` names where s is one of the seeds' inner knots, the
 /// definition's stations, within the margin a station is placed by); and whether s is such a
@@ -974,7 +972,7 @@ fn span_pieces(
     let Some(seed) = def.seeds.first() else {
         return Ok(none);
     };
-    let (knots, _) = seed.knots(None)?;
+    let (knots, _, _) = def.identity.seed_knots(seed)?;
     let on = |kn: f64| (s - kn).abs() <= 1.0e-9 * (1.0 + kn.abs());
     let station = knots
         .iter()
@@ -1035,6 +1033,8 @@ fn span_pieces(
     Ok((pieces, parted))
 }
 
+/// `smos_Max(a, b)`: `(a > b) ? a : b`.
+#[inline]
 fn smax(a: f64, b: f64) -> f64 {
     if a > b {
         a

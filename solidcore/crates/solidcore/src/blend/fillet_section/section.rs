@@ -2033,8 +2033,40 @@ impl GnSectionFsg {
                             *x = after;
                             *y = -after;
                         }
-                        let (mut s0, mut s1, mut x0, mut x1) = (a.s, b.s, xa - dk, xb - dk);
+                        // (the bracket's start on that piece too: at a.s its foot is
+                        // still on xa's side unless the piece crosses the line before a,
+                        // a kink's step before it, which leaves no bracket)
+                        let mut start = [0, 1, 2, 3].map(|q2| param(a, q2, 0, 0));
+                        if let Some(sq) = start.get_mut(q) {
+                            *sq = dk;
+                        }
+                        let from = solve_top(
+                            k,
+                            faces,
+                            center,
+                            a.s,
+                            start,
+                            r,
+                            side,
+                            tr,
+                            solve_tol(a.s)?,
+                            self.order,
+                            Some(ai_after),
+                            false,
+                            law,
+                        )?;
+                        let xa_after = param(&from, q, 0, 0) - dk;
+                        if (xa_after < 0.0) != (xa < dk) {
+                            return Err(SolidError::blend(
+                                OP_CERTIFY,
+                                BlendFailure::NotConverged(
+                                    "a foot's piece past a knot line crosses it before the                                      station before the crossing: no bracket to place it in",
+                                ),
+                            ));
+                        }
+                        let (mut s0, mut s1, mut x0, mut x1) = (a.s, b.s, xa_after, xb - dk);
                         let mut at: Option<GnStation> = None;
+                        let mut placed = false;
                         for _ in 0..60 {
                             k.check_cancelled(OP_CERTIFY)?;
                             let mut ds = s0 - x0 * (s1 - s0) / (x1 - x0);
@@ -2074,6 +2106,7 @@ impl GnSectionFsg {
                             let x = param(&st, q, 0, 0) - dk;
                             at = Some(st);
                             if x.abs() <= 1.0e-12 * (1.0 + dk.abs()) {
+                                placed = true;
                                 break;
                             }
                             if (x < 0.0) == (x0 < 0.0) {
@@ -2083,6 +2116,14 @@ impl GnSectionFsg {
                                 s1 = ds;
                                 x1 = x;
                             }
+                        }
+                        if !placed {
+                            return Err(SolidError::blend(
+                                OP_CERTIFY,
+                                BlendFailure::NotConverged(
+                                    "the secant placing a station where a foot crosses a knot                                      line did not reach the line",
+                                ),
+                            ));
                         }
                         if let Some(mut st) = at {
                             // on the knot line the face's derivatives of order n + 1
