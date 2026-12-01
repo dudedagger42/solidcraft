@@ -3267,6 +3267,7 @@ pub fn sector_classify_curve_on(
 
     // init return values
     let mut res = SectorClass::default();
+    eprintln!("F10TRACE p3 enter on_sing {} uv_ok {}", input.on_singularity, input.uv_space_okay);
 
     // local curve params
     let curve_param = if curve_orientation == OrientType::Same {
@@ -3339,6 +3340,7 @@ pub fn sector_classify_curve_on(
         // all results must be inside
         if eu1::radial(b, cp_eu1)? == Some(cp_eu2) {
             res.inside = true;
+            eprintln!("F10TRACE p3 RETURN singular-radial (line ~3342) inside true");
             return Ok(res);
         }
 
@@ -3404,9 +3406,10 @@ pub fn sector_classify_curve_on(
         let bin1_eval = match evaluate_binormal(k, b, cp_eu1, new_eu1_param, use_3d_only) {
             Ok(v) => v,
             Err(e) if e.is_unported_or_cancelled() => return Err(e),
-            Err(_) => {
+            Err(_e) => {
                 res.possible_problem = true;
                 res.problem = ClassifyProblem::UnresolvedClassification;
+                eprintln!("F10TRACE p3 RETURN binormal-failure (line ~3404-3411) count {count} err {_e:?}");
                 return Ok(res); // Note, SER would cause failure of an entire MergeCurveOnSurface().
             }
         };
@@ -3454,10 +3457,12 @@ pub fn sector_classify_curve_on(
                     let dot2 = bin2_eval.binormal.dot(curve_pv[1]);
                     if dot1 > 0.1 && dot2 > 0.1 {
                         res.inside = true;
+                        eprintln!("F10TRACE p3 RETURN low-work inside true");
                         return Ok(res);
                     }
                     if dot1 < -0.1 && dot2 < -0.1 {
                         res.inside = false;
+                        eprintln!("F10TRACE p3 RETURN low-work inside false");
                         return Ok(res);
                     }
                 }

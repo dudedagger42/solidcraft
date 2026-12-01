@@ -1269,6 +1269,7 @@ pub fn find_vertex_sector(
             if on_singularity {
                 out.possible_problem = true;
                 out.problem = ClassifyProblem::VertexOnSingularity;
+                eprintln!("F10TRACE p4 on_singularity (uv path)");
             }
 
             // look for broken Brep condition - sector includes a missing Seam
@@ -1320,6 +1321,7 @@ pub fn find_vertex_sector(
                 on_singularity = true;
                 out.possible_problem = true;
                 out.problem = ClassifyProblem::VertexOnSingularity;
+                eprintln!("F10TRACE p4 on_singularity (3d path)");
             }
 
             // when surface has seam - check point/Seam distance
@@ -1427,6 +1429,7 @@ pub fn find_vertex_sector(
         }
 
         // find out if the curve is in or out of this face sector
+        eprintln!("F10TRACE p4 vu {vu:?} of {} -> sector call", test_vu.len());
         let (inside_face, my_problem, classify_problem) = sector_classify_curve_on(
             k,
             b,
@@ -1446,6 +1449,7 @@ pub fn find_vertex_sector(
             uv_space_okay,
         )?;
 
+        eprintln!("F10TRACE p4 vu {vu:?} sector -> inside {inside_face} problem {my_problem} {classify_problem:?}");
         // Pass on SectorClassifyCurveOn problem classification status
         if my_problem {
             out.possible_problem = true;
@@ -1460,6 +1464,7 @@ pub fn find_vertex_sector(
     } // end iter every Vertexuse
 
     // If make it to here no valid sector found.
+    eprintln!("F10TRACE p4 no sector: problem {} {:?}", out.possible_problem, out.problem);
     Ok(out)
 }
 
