@@ -160,3 +160,51 @@ fn probe_20018_wedge() {
         }
     }
 }
+
+fn tilted_cap(ls: f64, m: f64) -> Body {
+    let b = make_box([-4.0, -10.0, 0.0], [4.0 + ls, 10.0, 20.0]).unwrap();
+    let e = edge_at(&b, [-4.0, 0.0, 5.0]);
+    blend(&b, Blend::Round, &[e], &[4.0], &[], Corners::Filled).unwrap();
+    let cut = make_box([-5.0, -11.0, -1.0], [2.0, 12.0, 22.0]).unwrap();
+    let b = boolean(b, cut, BooleanOp::Subtract).unwrap().unwrap();
+    let n = (1.0 + m * m).sqrt();
+    let tool = make_box([-30.0, -30.0, 0.0], [60.0, 60.0, 30.0]).unwrap();
+    tool.transform(&[
+        [1.0 / n, 0.0, -m / n, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [m / n, 0.0, 1.0 / n, 0.0],
+        [0.0, 0.0, 8.0, 1.0],
+    ])
+    .unwrap();
+    let b = boolean(b, tool, BooleanOp::Subtract).unwrap().unwrap();
+    assert!(b.check(CheckLevel::All).unwrap().is_valid());
+    b
+}
+
+#[test]
+fn probe_20018_tilted_cap() {
+    let (ls, m) = (1.0, 1.0);
+    let onset = ls * (1.0 + m * m).sqrt() / m;
+    let fs = [ls / 2.0, 0.0, 8.0 - m * ls / 2.0];
+    let fp = [ls, -5.0, 8.0 - m * ls];
+    let fc = [-1.5, -4.0 + 13.75_f64.sqrt(), 8.0 + 1.5 * m];
+    for corpus in [true, false] {
+        for (name, picks) in [
+            ("fs", vec![fs]),
+            ("fc+fs", vec![fc, fs]),
+            ("fs+fp", vec![fs, fp]),
+            ("fc+fs+fp", vec![fc, fs, fp]),
+        ] {
+            for f in [0.7, 1.15, 1.4] {
+                let r = onset * f;
+                fixes(corpus);
+                let b = tilted_cap(ls, m);
+                let edges: Vec<usize> = picks.iter().map(|&p| edge_at_within(&b, p)).collect();
+                let got = blend(&b, Blend::Round, &edges, &vec![r; edges.len()], &[], Corners::Filled)
+                    .map(|_| ());
+                let valid = got.is_ok() && b.check(CheckLevel::All).unwrap().is_valid();
+                eprintln!("TILT corpus {corpus} {name} r {r:.4} ({f}x onset): {got:?} valid {valid}");
+            }
+        }
+    }
+}
