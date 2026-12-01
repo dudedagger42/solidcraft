@@ -208,3 +208,70 @@ fn probe_20018_tilted_cap() {
         }
     }
 }
+
+fn cut_half_space(b: Body, at: [f64; 3], n: [f64; 3]) -> Body {
+    let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+    let n = [n[0] / l, n[1] / l, n[2] / l];
+    let a = if n[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
+    let d = a[0] * n[0] + a[1] * n[1] + a[2] * n[2];
+    let u = [a[0] - d * n[0], a[1] - d * n[1], a[2] - d * n[2]];
+    let ul = (u[0] * u[0] + u[1] * u[1] + u[2] * u[2]).sqrt();
+    let u = [u[0] / ul, u[1] / ul, u[2] / ul];
+    let v = [
+        n[1] * u[2] - n[2] * u[1],
+        n[2] * u[0] - n[0] * u[2],
+        n[0] * u[1] - n[1] * u[0],
+    ];
+    let tool = make_box([-200.0, -200.0, 0.0], [400.0, 400.0, 200.0]).unwrap();
+    tool.transform(&[
+        [u[0], u[1], u[2], 0.0],
+        [v[0], v[1], v[2], 0.0],
+        [n[0], n[1], n[2], 0.0],
+        [at[0], at[1], at[2], 1.0],
+    ])
+    .unwrap();
+    boolean(b, tool, BooleanOp::Subtract).unwrap().unwrap()
+}
+
+fn round_at(b: &Body, p: [f64; 3], r: f64) {
+    let e = edge_at_within(b, p);
+    blend(b, Blend::Round, &[e], &[r], &[], Corners::Filled).unwrap();
+}
+
+/// A block whose corner strip S (a plane) runs on tangentially into a round C, and whose cap's
+/// edge with the strip is rounded R15 into a sloped face, so the cap's rim crosses S obliquely.
+fn strip_and_rounded_cap(c_r: f64) -> Body {
+    let b = make_box([-30.0, 0.0, -50.0], [60.0, 20.0, 100.0]).unwrap();
+    let b = cut_half_space(b, [22.0, 0.0, 50.0], [4.5, 0.0, 8.0]);
+    let b = cut_half_space(b, [0.0, 0.0, 44.0], [0.0, -6.0, 2.0]);
+    round_at(&b, [0.0, 0.0, 44.0], 15.0);
+    round_at(&b, [22.0, 10.0, 50.0], 2.0);
+    round_at(&b, [30.0, 10.0, 45.5], c_r);
+    assert!(b.check(CheckLevel::All).unwrap().is_valid());
+    b
+}
+
+#[test]
+fn probe_20018_strip_cap() {
+    for c_r in [12.0, 11.0] {
+        fixes(true);
+        let b = strip_and_rounded_cap(c_r);
+        let seed = edge_at_within(&b, [30.0, 0.0, 0.0]);
+        let chain = solidcore_ops::tangent_chain(&b, None, &[seed], &[], 0.5_f64.to_radians()).unwrap();
+        eprintln!("STRIP c_r {c_r} chain {} edges", chain.members.len());
+        for corpus in [true, false] {
+            for r in [0.6, 0.8, 1.0, 1.2, 1.4, 1.7, 2.0] {
+                fixes(corpus);
+                let b = strip_and_rounded_cap(c_r);
+                let seed = edge_at_within(&b, [30.0, 0.0, 0.0]);
+                let chain =
+                    solidcore_ops::tangent_chain(&b, None, &[seed], &[], 0.5_f64.to_radians()).unwrap();
+                let n = chain.members.len();
+                let got = blend(&b, Blend::Round, &chain.members, &vec![r; n], &[], Corners::Filled)
+                    .map(|_| ());
+                let valid = got.is_ok() && b.check(CheckLevel::All).unwrap().is_valid();
+                eprintln!("STRIP c_r {c_r} corpus {corpus} r {r}: {got:?} valid {valid}");
+            }
+        }
+    }
+}
