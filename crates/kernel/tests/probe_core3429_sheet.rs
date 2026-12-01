@@ -29,4 +29,11 @@ fn probe_core3429_open_tube() {
     }
     let solid = extrude(&Plane::XY, &[Region2 { outer: Loop2 { segs: square() }, holes: vec![] }], 0.0, 10.0).unwrap().pop().unwrap();
     run("solid", &solid);
+    let circle = vec![
+        Seg2::Arc { center: Vec2::new(35.0, 35.0), radius: 15.0, start: 0.0, sweep: std::f64::consts::PI },
+        Seg2::Arc { center: Vec2::new(35.0, 35.0), radius: 15.0, start: std::f64::consts::PI, sweep: std::f64::consts::PI },
+    ];
+    let two = extrude_sheet(&Plane::XY, &[square(), circle], 0.0, 10.0).unwrap();
+    println!("PROBE two-shell sheet: faces {:?} validity {:?}", two.faces(0.01).map(|f| f.len()), two.validity());
+    run("two-shell", &two);
 }
