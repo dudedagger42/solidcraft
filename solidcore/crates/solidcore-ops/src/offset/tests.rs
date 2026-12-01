@@ -5992,9 +5992,9 @@ fn the_napkin_rings_rim_tubes_are_regular_short_of_its_radius_only() {
 /// joined to it.
 fn pipe_with_branch(pipe: f64, branch: f64) -> Body {
     let along_x = [
+        [0.0, 1.0, 0.0, 0.0],
         [0.0, 0.0, 1.0, 0.0],
         [1.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
         [-120.0, 0.0, 0.0, 1.0],
     ];
     let main = make_cylinder([0.0; 3], pipe, 240.0).unwrap();
@@ -6015,7 +6015,6 @@ fn junction_edges(body: &Body, pipe: f64, branch: f64) -> Vec<usize> {
     for (i, &e) in b.edge_list().iter().enumerate() {
         let bx = solidcore::query::api_queries::edge_bounding_box(&k, &b, e, true).unwrap();
         let (lo, hi) = (bx.min(), bx.max());
-        eprintln!("PROBE edge {i}: {lo:?} {hi:?}");
         let r = branch + 1e-6;
         if lo.x > -r && hi.x < r && lo.y > -r && hi.y < r && lo.z > low && hi.z < pipe + 1e-6 {
             if hi.y - lo.y > 1.0 {
@@ -6040,6 +6039,7 @@ fn probe_20446() {
     ] {
         let body = pipe_with_branch(pipe, branch);
         let rims = junction_edges(&body, pipe, branch);
+        eprintln!("PROBE rims {rims:?} of {}", body.lock().edge_list().len());
         let t0 = std::time::Instant::now();
         let v0 = volume(&body);
         if let Err(e) = blend(&body, kind, &rims, &vec![size; rims.len()], &[], Corners::Filled) {
