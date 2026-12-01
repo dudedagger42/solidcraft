@@ -32,7 +32,8 @@
 //! are walked one level.
 
 use crate::blend::fillet_exact::{
-    arc_section_implicit, class_surface, classify_supports, BlendSpine, ClassInputs, QuadricKind,
+    arc_section_implicit, circle_chord_implicit, class_surface, classify_supports, BlendSpine,
+    ClassInputs, QuadricKind,
 };
 use crate::error::{Result, SolidError};
 use crate::geom::axis2_placement::Axis2Placement;
@@ -51,6 +52,7 @@ use crate::surface::surface::Surface;
 
 const OP_TRANSFORM: &str = "surface::procedural_blend::exact::ExactRound::transform";
 const OP_CIRCLE: &str = "surface::procedural_blend::exact::ExactRound::supports_distance";
+const OP_CIRCLE_CHORD: &str = "surface::procedural_blend::exact::ExactRound::circle_chord_distance";
 
 /// The torus a round of the circle class is: a surface of revolution's, about its
 /// placement's axis, of the circle its generating arc is on (the centre of a rational quadratic
@@ -416,6 +418,11 @@ impl ExactRound {
         }
         let [a, b] = &self.supports;
         let blend = classify_supports(k, [a, b], &self.inputs)?;
+        // (#17875) the chord of the circle class: a line turned about the faces' axis
+        if self.class == ExactClass::Chord && blend.spine == BlendSpine::Circle {
+            self.circle_chord_distance(k, net, &blend)?;
+            return Ok(0.0);
+        }
         // the chord (#2486): a line spine between planes, of sizes that give its offsets
         let (reclassified, surface) = if self.class == ExactClass::Chord {
             let planes = blend.faces.iter().all(|f| f.kind == QuadricKind::Plane);
@@ -508,6 +515,110 @@ impl ExactRound {
         if !within {
             return Err(refused(
                 "the net's torus is further from the class's than the tolerance",
+            ));
+        }
+        Ok(distance)
+    }
+
+    /// Not the fork (#17875): a chamfer of the circle class (the chord turned about the
+    /// faces' common axis, WR-421): the cone `net` is (its label), proved to hold its form
+    /// to rounding ([`lies_on`]), and how far that cone is from the class's cone through the
+    /// feet ([`circle_chord_implicit`]) over the net: the turn of its axis over the net's
+    /// reach from the class's axis point, its axis's distance from the class's, and the
+    /// larger of its radius's differences at the net's lowest and highest points along the
+    /// axis (the radii are linear in the height, so the difference is largest at an end).
+    /// The net is turned from station points the solver traced, so, as the circle class's
+    /// torus ([`ExactRound::supports_distance`]), it is its own cone, a stated distance from
+    /// the class's: returned, refused past the tolerance the class was read within.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidInput` for sizes that do not give the offsets, a sagitta, supports with no
+    /// cone of the class, a net of no cone or off its cone, or a cone further from the
+    /// class's than the tolerance; those of reading the net's NURBS form and [`lies_on`].
+    fn circle_chord_distance(
+        &self,
+        k: &Kernel,
+        net: &Surface,
+        blend: &crate::blend::fillet_exact::ExactBlend,
+    ) -> Result<f64> {
+        let refused = |why| SolidError::invalid_input(OP_CIRCLE_CHORD, why);
+        let sized = self
+            .chamfer
+            .is_some_and(|c| c.holds(self.inputs.offsets.map(f64::abs)));
+        if !sized || self.sagitta != 0.0 {
+            return Err(refused("the chord's sizes do not give its offsets"));
+        }
+        let Some(Implicit::Cone {
+            origin: o,
+            axis: d,
+            radius: r,
+            tan_angle: t,
+        }) = circle_chord_implicit(blend)
+        else {
+            return Err(refused("the supports give the chord no cone"));
+        };
+        let form = crate::blend::fillet_section::station::as_b_spline(k, net)?
+            .ok_or_else(|| refused("the net has no NURBS form to check"))?;
+        let Some(
+            own @ Implicit::Cone {
+                origin: o2,
+                axis: d2,
+                radius: r2,
+                tan_angle: t2,
+            },
+        ) = AnalyticSupport::of(net)
+            .as_ref()
+            .map(AnalyticSupport::implicit)
+        else {
+            return Err(refused("the net is no cone"));
+        };
+        if !lies_on(&form, &own)? {
+            return Err(refused("the net is off its own cone"));
+        }
+        // the net's reach and heights along the class's axis: its control points' (the net
+        // lies in their hull)
+        let nurb = form
+            .gw_nurb()
+            .ok_or_else(|| refused("the net has no NURBS form to check"))?;
+        let (mut reach, mut low, mut high) = (0.0_f64, f64::INFINITY, f64::NEG_INFINITY);
+        for c in nurb.cpts().into_iter().flatten() {
+            #[allow(clippy::float_cmp)] // the "no weight" marker, as stored
+            let w = if c.w == crate::nurbs::math::NOW {
+                1.0
+            } else {
+                c.w
+            };
+            if !(w.is_finite() && w > 0.0) {
+                return Err(refused("the net's weights are not positive"));
+            }
+            let x = Vec3::new(c.x, c.y, c.z) * (1.0 / w);
+            reach = reach.max((x - o).length());
+            let h = (x - o).dot(d);
+            low = low.min(h);
+            high = high.max(h);
+        }
+        let sense = d2.dot(d).signum();
+        let turn = det::atan2(d2.cross(d).length(), d2.dot(d).abs());
+        let shift = o2 - o;
+        let apart = (shift - d * shift.dot(d)).length();
+        let z0 = shift.dot(d);
+        // the radii at height h along the class's axis, the own cone's taken sign by sign
+        // (its implicit squares them), the better of the two signs over both ends
+        let gap = |sign: f64| {
+            [low, high]
+                .into_iter()
+                .map(|h| ((r + t * h) - sign * (r2 + t2 * sense * (h - z0))).abs())
+                .fold(0.0_f64, f64::max)
+        };
+        let distance = turn * reach + apart + gap(1.0).min(gap(-1.0));
+        let within = matches!(
+            distance.partial_cmp(&self.inputs.tol),
+            Some(core::cmp::Ordering::Less | core::cmp::Ordering::Equal)
+        );
+        if !within {
+            return Err(refused(
+                "the net's cone is further from the class's than the tolerance",
             ));
         }
         Ok(distance)
