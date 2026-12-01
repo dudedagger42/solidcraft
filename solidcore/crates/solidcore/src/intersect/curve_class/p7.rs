@@ -2101,7 +2101,7 @@ fn classify_face_interval_on<O: ClassObject>(
     }
 
     eprintln!(
-        "F10TRACE ends face {face:?} start {:?} did_min {did_min} min(inside {}, problem {}) dev {:e} | end {:?} did_max {did_max} max(inside {}, problem {}) dev {:e}",
+        "F10TRACE ends start {:?} did_min {did_min} min(inside {}, problem {}) dev {:e} | end {:?} did_max {did_max} max(inside {}, problem {}) dev {:e}",
         ivl.start.point_class(), min.inside, min.possible_problem, ivl.start.deviation(),
         ivl.end.point_class(), max.inside, max.possible_problem, ivl.end.deviation()
     );
