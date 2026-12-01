@@ -3721,6 +3721,11 @@ pub fn sector_classify_curve_on(
 
     // set output
     res.inside = inside;
+    eprintln!(
+        "F10TRACE part1 inside {} possible_problem {} problem {:?} uv_ok {} xsect_tol {:e} eu1_tol {:e} eu2_tol {:e} curve_tol {:e} same_eu {}",
+        res.inside, res.possible_problem, res.problem, input.uv_space_okay, xsect_tol,
+        eu1_in.zone_tol_3d, eu2_in.zone_tol_3d, curve_zone_tol_3d, cp_eu1 == cp_eu2
+    );
 
     // under normal operation - all done
     if !res.possible_problem || !input.uv_space_okay {
@@ -3874,6 +3879,18 @@ pub fn sector_classify_curve_on(
         // If it's inside, but the loop is backwards, that's really the outside.
         if cont == PointContainment::Inside && c.orientation == OrientType::Opposite {
             cont = PointContainment::Outside;
+        }
+        {
+            let dist = |cv: &Curve, iv: &Extent1d| {
+                cv.drop_point(k, iv, crv_pt, None, 1.0, None, SolverOperation::Minimize)
+                    .map(|d| d.distance)
+                    .unwrap_or(f64::NAN)
+            };
+            eprintln!(
+                "F10TRACE retry round {rounds} step {:e} pt ({:.9}, {:.9}, {:.9}) d_eu1 {:e} d_eu2 {:e} cont {:?} orient {:?} -> {:?}",
+                step_off_dist, crv_pt.x, crv_pt.y, crv_pt.z, dist(&eu1_curve, &ivl_eu1),
+                dist(&eu2_curve, &ivl_eu2), c.containment, c.orientation, cont
+            );
         }
 
         if cont == PointContainment::Inside && c.orientation == OrientType::Same {

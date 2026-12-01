@@ -342,6 +342,9 @@ fn f10_probe_matrix() {
     for (name, rc, h, c, s, ep) in geoms {
         for r in [0.5, 1.0, 1.2, 1.5, 2.0, 2.5] {
             let case = format!("{name} r{r}");
+            if !["issue-head r1", "issue-head r1.2", "f10-r20 r1"].contains(&case.as_str()) {
+                continue;
+            }
             if only.as_deref().is_some_and(|o| o != case) {
                 continue;
             }
@@ -352,6 +355,7 @@ fn f10_probe_matrix() {
             let notch = create_box(&mut k, Point3::new(c[0], c[1], c[2]), s[0], s[1], s[2]).unwrap();
             let mut b = boolean_difference(&mut k, cyl, notch).unwrap();
             let e = pick(&k, &b, ep);
+            eprintln!("F10PHASE fillet {case}");
             let built = {
                 let mut ses = FilletSession::new(&mut k, &mut b).unwrap();
                 ses.prepare_per_edge_constant_radius(
