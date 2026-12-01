@@ -3591,7 +3591,7 @@ impl super::p1::LinearCrossSectionFsg {
         use crate::surface::procedural_blend::chamfer::{ChamferDefinition, ChamferSize};
         use crate::surface::surface::SurfaceKind;
         let [rail1, rail2] = rails;
-        if std::env::var_os("LF7_PROBE").is_some() {
+        if crate::blend::fillet_standard_solver::p2::lf7_probe() {
             let deg = |c: &BSplineCurve| c.is_degenerate(k, approx_tol_3d, None);
             let ends = |c: &BSplineCurve| -> Result<(Point3, Point3, f64, f64)> {
                 let i = c.natural_interval();
@@ -4857,4 +4857,9 @@ mod tests {
         let g = edge_support_guess(&k, &plane(Vec3::Y), None, p(0.5, 0.5, 2.0)).unwrap();
         assert!(g.is_none());
     }
+}
+
+/// probe only
+pub(crate) fn lf7_probe() -> bool {
+    true
 }
