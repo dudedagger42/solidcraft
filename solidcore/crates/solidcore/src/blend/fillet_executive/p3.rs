@@ -3761,6 +3761,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
         k: &mut Kernel,
         access: &mut impl BrepCreationAccess<O>,
     ) -> Result<()> {
+        eprintln!("DBG note_fit_of_rolled_rails code {} no_room {:?} fit {} edge {}", self.error.code, self.error.no_room, self.fit_radius, self.error.edge.is_some());
         if self.error.code != FilletErrorType::NoRoom as i32
             || self.error.no_room != Some(NoRoomReason::RailLeavesFace)
             || self.fit_radius >= 0.0
@@ -3783,6 +3784,8 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
                 continue;
             };
             let radius = smos_max(d0.abs(), d1.abs());
+            let dbg = access.creation_whole_rollover_onset(k, solver)?;
+            eprintln!("DBG radius {radius} onset {dbg:?}");
             if let Some(onset) = access.creation_whole_rollover_onset(k, solver)? {
                 // a NaN onset or radius notes nothing
                 if onset.partial_cmp(&radius) == Some(std::cmp::Ordering::Less) {

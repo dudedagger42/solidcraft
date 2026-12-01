@@ -834,11 +834,13 @@ pub fn whole_rollover_onset(
                 let q = curve.evaluate_point(k, ivl.evaluate(t))?;
                 Ok(ball_through_at(k, &*target, solver, rail, q, max, None)?.map(|(rho, _, _)| rho))
             };
+            eprintln!("DBG onset rail {rail} over edge {e:?}");
             let mut greatest: Option<f64> = None;
             let mut previous: Option<(f64, Option<f64>)> = None;
             for j in 0..=STEPS {
                 let t = j as f64 / STEPS as f64;
                 let rho = rho_at(solver, t)?;
+                eprintln!("DBG   t {t:.3} rho {rho:?}");
                 if let Some((t0, rho0)) = previous {
                     if rho0.is_some() != rho.is_some() {
                         // the centre crosses an end of the filleted edge between t0 and t
