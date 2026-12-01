@@ -173,15 +173,25 @@ fn a_curvature_round_of_a_notch_s_edge_ends_on_the_cylinder() {
     let segment = R * R * (5.0 / R).acos() - 5.0 * (R * R - 25.0).sqrt();
     for r in [0.9, 1.0, 1.1, 1.5, 2.5, 3.0] {
         let want = PI * R * R * 30.0 - 4.0 * segment
-            + under_gn_section(r, w, 20_000, |x| 2.0 * (R * R - (5.0 + x) * (5.0 + x)).sqrt());
+            + under_gn_section(r, w, 20_000, |x| {
+                2.0 * (R * R - (5.0 + x) * (5.0 + x)).sqrt()
+            });
         let mut got = [0.0; 2];
         for (i, foot) in [false, true].into_iter().enumerate() {
             let case = format!("notch at foot {foot}, r {r}");
             let z = if foot { -2.0 } else { 26.0 };
             let edge = [5.0, 0.0, if foot { 4.0 } else { 26.0 }];
             got[i] = notch_round(&case, R, 30.0, [5.0, -10.0, z], [8.0, 20.0, 6.0], edge, r);
-            eprintln!("{case}: {:.12} want {want:.12} ({:.2e})", got[i], got[i] - want);
-            assert!((got[i] - want).abs() <= 1e-6, "{case}: {} vs {want}", got[i]);
+            eprintln!(
+                "{case}: {:.12} want {want:.12} ({:.2e})",
+                got[i],
+                got[i] - want
+            );
+            assert!(
+                (got[i] - want).abs() <= 1e-6,
+                "{case}: {} vs {want}",
+                got[i]
+            );
         }
         assert!((got[0] - got[1]).abs() <= 1e-6, "r {r}: head {got:?}");
     }
