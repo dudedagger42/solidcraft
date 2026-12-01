@@ -97,7 +97,7 @@ fn round_rim(b: &Body, r: f64) -> Result<(), Error> {
 #[test]
 fn a_rail_rolled_whole_that_comes_back_names_the_radius_where_the_roll_starts() {
     for corpus in [true, false] {
-        for r in [1.0, 1.2] {
+        for r in [1.0, 1.1, 1.2, 1.5] {
             fixes(corpus);
             let b = strip_and_rounded_cap();
             let size = match round_rim(&b, r) {

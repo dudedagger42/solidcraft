@@ -807,8 +807,8 @@ pub fn whole_rollover_onset(
     let (Some(eu0), Some(eu1)) = (base.edgeuse(0)?, base.edgeuse(1)?) else {
         return Ok(None);
     };
-    let max = match base.surface(0)? {
-        Some(a) => 2.0 * a.surface.offset_distance().abs(),
+    let radius = match base.surface(0)? {
+        Some(a) => a.surface.offset_distance().abs(),
         None => return Ok(None),
     };
     let blended = eu::edge(target, eu0)?.ok_or_else(|| edgeuse_without_edge(eu0))?;
@@ -819,6 +819,12 @@ pub fn whole_rollover_onset(
             ends.push(crate::topology::vertex::point(target, v)?);
         }
     }
+    // the search runs to a size fixed by the edge, not the radius asked, so every radius
+    // past the onset names the same one
+    let max = match ends.as_slice() {
+        [a, b] if a.distance(*b) > EFF_ZERO => 20.0 * a.distance(*b),
+        _ => 2.0 * radius,
+    };
     let mut found: Option<f64> = None;
     for (rail, edgeuse) in [eu0, eu1].into_iter().enumerate() {
         let Some(onto) = rolled.get(rail).copied().flatten() else {
@@ -863,15 +869,21 @@ pub fn whole_rollover_onset(
             }
             let mut rho_at = |solver: &mut SolverObject, t: f64| -> Result<Option<f64>> {
                 let q = curve.evaluate_point(k, lo + (hi - lo) * t)?;
-                Ok(ball_through_at(k, &*target, solver, rail, q, max, None)?.map(|(rho, _, _)| rho))
+                let Some((rho, _, at)) = ball_through_at(k, &*target, solver, rail, q, max, None)?
+                else {
+                    return Ok(None);
+                };
+                let rolls = rolls_through(k, target, solver, rail, q, rho, at)?;
+                eprintln!("DBG   q {q:?} rho {rho} rolls {rolls:?}");
+                // a ball through T that is not the solver's own there bounds nothing
+                Ok((rolls != Some(false)).then_some(rho))
             };
             eprintln!("DBG onset rail {rail} over edge {e:?}");
             let mut greatest: Option<f64> = None;
             let mut previous: Option<(f64, Option<f64>)> = None;
-            for j in 0..=STEPS {
-                let t = j as f64 / STEPS as f64;
+            for j in 0..=4 * STEPS {
+                let t = j as f64 / (4 * STEPS) as f64;
                 let rho = rho_at(solver, t)?;
-                eprintln!("DBG   t {t:.3} rho {rho:?}");
                 if let Some((t0, rho0)) = previous {
                     if rho0.is_some() != rho.is_some() {
                         // the centre crosses an end of the filleted edge between t0 and t
