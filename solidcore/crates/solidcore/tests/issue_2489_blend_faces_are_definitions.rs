@@ -487,7 +487,7 @@ fn the_log_changes_no_result() {
 /// is that cone, `pi r^2 h / 3`, with no failure of the whole-body check.
 #[test]
 fn a_cylinder_rim_chamfered_to_its_apex_is_a_cone_by_its_definition() {
-    for d in [9.0, 5.0] {
+    for d in [9.0, 5.0, 10.0] {
         let mut k = kernel();
         let mut b = create_cylinder(&mut k, Point3::new(0.0, 0.0, 0.0), 10.0, 10.0).unwrap();
         let e = pick(&k, &b, [10.0, 0.0, 10.0]);
@@ -497,6 +497,12 @@ fn a_cylinder_rim_chamfered_to_its_apex_is_a_cone_by_its_definition() {
             let s = b.face(m.face).unwrap().surface.as_ref().unwrap();
             eprintln!("LF7 chamfer {d}: face {:?} kind {} def {}", m.kind, solidcore::blend::definition_check::surface_kind_name(s), is_definition(s));
         }
+        let store = AttributeStore::new();
+        let key_of = |_| ObjectKey(0);
+        let attrs = solidcore::mass::integrator::properties::PropertyAttributes { store: &store, key_of: &key_of };
+        eprintln!("LF7 chamfer {d} volume {:?} faces {}", solidcore::mass::integrator::properties::brep_volume(&k, &mut b, 1e-9, &attrs), b.face_list().len());
+        let c = solidcore::topology::brep::validation::check_brep(&mut k, &mut b, solidcore::topology::brep::validation::CheckLevel::Level2).unwrap();
+        eprintln!("LF7 chamfer {d} check {:?}", c.failures().map(|r| format!("{r:?}")).collect::<Vec<_>>());
     }
     eprintln!("LF7 ---- chamfer 10");
     use solidcore::mass::integrator::properties::{brep_volume, PropertyAttributes};
@@ -531,9 +537,6 @@ fn a_cylinder_rim_chamfered_to_its_apex_is_a_cone_by_its_definition() {
         let store = AttributeStore::new();
         let key_of = |_| ObjectKey(0);
         let attrs = PropertyAttributes { store: &store, key_of: &key_of };
-        eprintln!("LF7 volume {:?} faces {}", brep_volume(&k, &mut b.clone(), 1e-9, &attrs), b.face_list().len());
-        let c = check_brep(&mut k, &mut b.clone(), CheckLevel::Level2).unwrap();
-        eprintln!("LF7 check {:?}", c.failures().map(|r| format!("{r:?}")).collect::<Vec<_>>());
     }
     assert!(is_definition(s), "the chamfer is a definition, not a bare net");
     let SurfaceKind::Cone(cone) = s.kind() else {
