@@ -1394,6 +1394,9 @@ impl BSplineCurve {
             }
 
             // remember when ivl is degenerate
+            if test {
+                eprintln!("LF6 pole span {ii} of {} knots {:?} cp {cp_index} pt {:?} degree {degree} dim {}", unique_knots.len(), unique_knots.get(ii.saturating_sub(2)..(ii+3).min(unique_knots.len())), pt, cur.cpts().len());
+            }
             rtn |= test;
             ii += 1;
         }

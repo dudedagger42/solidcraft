@@ -2343,6 +2343,14 @@ impl GnSectionFsg {
         }
         // (the fork's SM_ERR_MESSAGE report of the spans and the bound is not logged)
         let spans = bounds.len();
+        for w in stations.windows(2) {
+            if let [a, b] = w {
+                if b.s - a.s < 1e-7 * (1.0 + a.s.abs()) {
+                    eprintln!("LF6 close stations {:.17} {:.17} ds={:e} before_a={:?} before_b={:?} xa={:?} xb={:?}", a.s, b.s, b.s - a.s, a.before, b.before, [0,1,2,3].map(|q| param(a, q, 0, 0)), [0,1,2,3].map(|q| param(b, q, 0, 0)));
+                }
+            }
+        }
+        eprintln!("LF6 certify done: {} stations", stations.len());
         Ok((stations, bound, spans, [certifications, halvings]))
     }
 
