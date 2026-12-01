@@ -28,7 +28,7 @@ fn polyline(points: &[(f64, f64)]) -> Curve {
     let mut knots = vec![0.0, 0.0];
     let mut s = 0.0;
     for w in points.windows(2) {
-        s += ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt();
+        s += crate::math::det::hypot(w[1].0 - w[0].0, w[1].1 - w[0].1);
         knots.push(s);
     }
     knots.push(s);

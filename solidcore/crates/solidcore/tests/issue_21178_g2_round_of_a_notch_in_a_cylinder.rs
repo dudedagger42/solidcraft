@@ -23,7 +23,7 @@ use solidcore::boolean::api_brep::boolean_difference;
 use solidcore::geom::attribute::{AttributeStore, ObjectKey};
 use solidcore::kernel::UpstreamFixes;
 use solidcore::mass::integrator::properties::{brep_volume, PropertyAttributes};
-use solidcore::math::{Point3, PI};
+use solidcore::math::{det, Point3, PI};
 use solidcore::primitive::api_primitives::{create_box, create_cylinder};
 use solidcore::query::api_queries::edge_closest_point;
 use solidcore::topology::brep::p2::is_manifold_solid;
@@ -71,7 +71,7 @@ fn volume(k: &Kernel, b: &mut Brep) -> f64 {
 /// (`docs/generic-blend.md` §2.2), at `t`: its distances from the two planes, `r` from the
 /// edge at its rails.
 fn gn_section(r: f64, w: f64, t: f64) -> (f64, f64) {
-    let f = (1.0 - t).powi(3) / ((1.0 - t).powi(3) + t.powi(3));
+    let f = det::powi(1.0 - t, 3) / (det::powi(1.0 - t, 3) + det::powi(t, 3));
     let p1 = t / (1.0 - w + w * t);
     let p2 = t * (1.0 - w) / (1.0 - w * t);
     (f * r * (1.0 - p1), (1.0 - f) * r * p2)
@@ -170,7 +170,7 @@ fn notch_round(
 fn a_curvature_round_of_a_notch_s_edge_ends_on_the_cylinder() {
     const R: f64 = 9.5;
     let w = equal_area_thumbweight();
-    let segment = R * R * (5.0 / R).acos() - 5.0 * (R * R - 25.0).sqrt();
+    let segment = R * R * det::acos(5.0 / R) - 5.0 * (R * R - 25.0).sqrt();
     for r in [0.9, 1.0, 1.1, 1.5, 2.5, 3.0] {
         let want = PI * R * R * 30.0 - 4.0 * segment
             + under_gn_section(r, w, 20_000, |x| {
@@ -204,7 +204,7 @@ fn a_curvature_round_of_a_notch_s_edge_ends_on_the_cylinder() {
 fn a_curvature_round_of_a_wider_cylinder_s_notch_closes() {
     const R: f64 = 20.0;
     let w = equal_area_thumbweight();
-    let segment = R * R * (10.0 / R).acos() - 10.0 * (R * R - 100.0).sqrt();
+    let segment = R * R * det::acos(10.0 / R) - 10.0 * (R * R - 100.0).sqrt();
     for r in [1.0, 1.5, 2.5] {
         let case = format!("R 20 notch, r {r}");
         let want = PI * R * R * 40.0 - 10.0 * segment
