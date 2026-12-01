@@ -1116,6 +1116,25 @@ impl OffsetExecutive {
             };
             let (approximation, _) =
                 certified_offset_surface(kernel, offset, approximation_tol_3d)?;
+            {
+                let gaps = |name: &str, srf: &Surface| -> Result<()> {
+                    let d = srf.natural_uv_domain_with_nurb(kernel)?;
+                    let mut out = Vec::new();
+                    for i in 0..=8 {
+                        let v = d.v_min() + (d.v_max() - d.v_min()) * f64::from(i) / 8.0;
+                        let a = srf.evaluate_point(kernel, crate::math::Point2::new(d.u_min(), v))?;
+                        let b = srf.evaluate_point(kernel, crate::math::Point2::new(d.u_max(), v))?;
+                        out.push(format!("{:.3e}", (a - b).length()));
+                    }
+                    eprintln!("PROBE closure {name} {f:?} dom {d:?} u-gaps {out:?}");
+                    Ok(())
+                };
+                gaps("base", offset.base_surface())?;
+                if let Some(ext) = offset.extended_base_surface() {
+                    gaps("ext", ext)?;
+                }
+                gaps("net", &approximation)?;
+            }
             // remember face/surface pair
             fix.push((f, approximation));
         }
