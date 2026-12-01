@@ -811,6 +811,14 @@ pub fn whole_rollover_onset(
         Some(a) => 2.0 * a.surface.offset_distance().abs(),
         None => return Ok(None),
     };
+    let blended = eu::edge(target, eu0)?.ok_or_else(|| edgeuse_without_edge(eu0))?;
+    let mut ends: Vec<Point3> = Vec::new();
+    {
+        let v0 = edge::vertex(target, blended)?;
+        for v in [v0, edge::other_vertex(target, blended, v0)?].into_iter().flatten() {
+            ends.push(crate::topology::vertex::point(target, v)?);
+        }
+    }
     let mut found: Option<f64> = None;
     for (rail, edgeuse) in [eu0, eu1].into_iter().enumerate() {
         let Some(onto) = rolled.get(rail).copied().flatten() else {
@@ -830,8 +838,31 @@ pub fn whole_rollover_onset(
             };
             let curve = curve.clone();
             let ivl = edge::interval(target, e)?;
+            // only the stretch of T near the blended edge's ends can hold a ball centred
+            // within the edge: T may be far longer than the edge
+            let chord = curve
+                .evaluate_point(k, ivl.min())?
+                .distance(curve.evaluate_point(k, ivl.max())?);
+            let reach = if chord > EFF_ZERO {
+                2.0 * max * ivl.length() / chord
+            } else {
+                ivl.length()
+            };
+            let (mut lo, mut hi) = (ivl.max(), ivl.min());
+            for &p in &ends {
+                let dropped =
+                    curve.drop_point(k, &ivl, p, None, EFF_ZERO, None, SolverOperation::Minimize)?;
+                if dropped.success {
+                    lo = smos_min(lo, dropped.parameter - reach);
+                    hi = smos_max(hi, dropped.parameter + reach);
+                }
+            }
+            let (lo, hi) = (smos_max(lo, ivl.min()), smos_min(hi, ivl.max()));
+            if !(lo < hi) {
+                continue;
+            }
             let mut rho_at = |solver: &mut SolverObject, t: f64| -> Result<Option<f64>> {
-                let q = curve.evaluate_point(k, ivl.evaluate(t))?;
+                let q = curve.evaluate_point(k, lo + (hi - lo) * t)?;
                 Ok(ball_through_at(k, &*target, solver, rail, q, max, None)?.map(|(rho, _, _)| rho))
             };
             eprintln!("DBG onset rail {rail} over edge {e:?}");
