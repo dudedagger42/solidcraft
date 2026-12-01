@@ -6005,6 +6005,20 @@ fn pipe_with_branch(pipe: f64, branch: f64) -> Body {
         .unwrap()
 }
 
+/// The index of the edge of `body` nearest `p`.
+fn nearest_edge(body: &Body, p: [f64; 3]) -> usize {
+    let k = Kernel::default();
+    let b = body.lock();
+    let p = Point3::new(p[0], p[1], p[2]);
+    let d: Vec<f64> = b
+        .edge_list()
+        .iter()
+        .map(|&e| edge_closest_point(&k, &b, e, p).map_or(f64::MAX, |c| c.closest.distance))
+        .collect();
+    eprintln!("PROBE edge distances {d:?}");
+    (0..d.len()).min_by(|&i, &j| d[i].total_cmp(&d[j])).unwrap()
+}
+
 #[test]
 #[allow(clippy::disallowed_methods)]
 fn probe_20446() {
@@ -6020,7 +6034,7 @@ fn probe_20446() {
         (24.0, 9.0, Blend::Chord, 7.0, 1.0),
     ] {
         let body = pipe_with_branch(pipe, branch);
-        let rim = edge_at(&body, [branch, 0.0, (pipe * pipe - branch * branch).sqrt()]);
+        let rim = nearest_edge(&body, [branch, 0.0, (pipe * pipe - branch * branch).sqrt()]);
         let v0 = volume(&body);
         if let Err(e) = blend(&body, kind, &[rim], &[size], &[], Corners::Filled) {
             eprintln!("PROBE {pipe} {branch} {kind:?} {size} {wall}: blend err {e:?}");
