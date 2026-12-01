@@ -5992,9 +5992,9 @@ fn the_napkin_rings_rim_tubes_are_regular_short_of_its_radius_only() {
 /// joined to it.
 fn pipe_with_branch(pipe: f64, branch: f64) -> Body {
     let along_x = [
-        [0.0, 1.0, 0.0, 0.0],
         [0.0, 0.0, 1.0, 0.0],
         [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
         [-120.0, 0.0, 0.0, 1.0],
     ];
     let main = make_cylinder([0.0; 3], pipe, 240.0).unwrap();
@@ -6028,15 +6028,17 @@ fn probe_20446() {
         (25.0, 10.0, Blend::Chord, 5.0, 1.0),
         (25.0, 10.0, Blend::Round, 4.0, 1.0),
         (20.0, 8.0, Blend::Chord, 3.0, 2.0),
-        (20.0, 8.0, Blend::Chord, 6.0, 1.0),
-        (20.0, 8.0, Blend::Chord, 6.0, 2.0),
-        (30.0, 12.0, Blend::Chord, 9.0, 1.5),
         (24.0, 9.0, Blend::Chord, 7.0, 1.0),
+        (24.0, 9.0, Blend::Chord, 7.5, 1.2),
     ] {
         let body = pipe_with_branch(pipe, branch);
-        let rim = nearest_edge(&body, [branch, 0.0, (pipe * pipe - branch * branch).sqrt()]);
+        let z = (pipe * pipe - branch * branch).sqrt();
+        let rim = nearest_edge(&body, [branch, 0.0, z]);
+        let rim2 = nearest_edge(&body, [-branch, 0.0, z]);
+        let rims: Vec<usize> = if rim == rim2 { vec![rim] } else { vec![rim, rim2] };
+        let t0 = std::time::Instant::now();
         let v0 = volume(&body);
-        if let Err(e) = blend(&body, kind, &[rim], &[size], &[], Corners::Filled) {
+        if let Err(e) = blend(&body, kind, &rims, &vec![size; rims.len()], &[], Corners::Filled) {
             eprintln!("PROBE {pipe} {branch} {kind:?} {size} {wall}: blend err {e:?}");
             continue;
         }
@@ -6056,11 +6058,15 @@ fn probe_20446() {
         ];
         let v1 = volume(&body);
         match shell(&body, &o, &open, -wall) {
-            Err(e) => eprintln!("PROBE {pipe} {branch} {kind:?} {size} {wall}: shell err {e:?}"),
+            Err(e) => eprintln!(
+                "PROBE {pipe} {branch} {kind:?} {size} {wall}: shell err {e:?} {:?}",
+                t0.elapsed()
+            ),
             Ok(()) => {
                 let report = body.check(crate::CheckLevel::All).unwrap();
                 eprintln!(
-                    "PROBE {pipe} {branch} {kind:?} {size} {wall}: shelled valid {} manifold {} vol {v0:.4} -> {v1:.4} -> {:.4} {}",
+                    "PROBE {pipe} {branch} {kind:?} {size} {wall}: shelled {:?} valid {} manifold {} vol {v0:.4} -> {v1:.4} -> {:.4} {}",
+                    t0.elapsed(),
                     report.is_valid(),
                     body.is_manifold_solid().unwrap(),
                     volume(&body),
