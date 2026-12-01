@@ -4109,9 +4109,11 @@ fn seams_onto_iso_curves(
 fn seam_use_onto_other_side(kernel: &Kernel, brep: &mut Brep, f: FaceId, e: EdgeId) -> Result<()> {
     use crate::geom::axis2_placement::Axis2Placement;
     let mut uses = Vec::new();
-    for u in edge::edgeuses(brep, e, None, None)? {
-        if eu::face(brep, u)? == Some(f) {
-            uses.push(u);
+    for l in face::loops(brep, f, false, None)? {
+        for u in loopuse::loop_edgeuses(brep, l)? {
+            if eu::edge(brep, u)? == Some(e) {
+                uses.push(u);
+            }
         }
     }
     eprintln!("PROBE twin e {e:?} f {f:?} uses {uses:?}");
