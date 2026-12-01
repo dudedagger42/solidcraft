@@ -3611,6 +3611,17 @@ fn exact_fillet_geom_of_class(
     let (Some(first), Some(last)) = (tsects.first(), tsects.last()) else {
         return Ok(false);
     };
+    if crate::blend::fillet_standard_solver::p2::lf7_probe() {
+        eprintln!(
+            "LF7 exact class {:?} gen {:?} point {:?} dir {:?} radius {} offsets {:?}",
+            blend.spine,
+            generator_type(ops),
+            blend.point,
+            blend.dir,
+            blend.radius,
+            blend.offsets.map(|o| o.kind)
+        );
+    }
     match blend.spine {
         BlendSpine::Line => {
             let generator = generator_type(ops).ok_or_else(|| {

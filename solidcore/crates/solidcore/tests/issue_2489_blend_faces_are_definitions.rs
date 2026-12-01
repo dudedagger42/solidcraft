@@ -487,6 +487,18 @@ fn the_log_changes_no_result() {
 /// is that cone, `pi r^2 h / 3`, with no failure of the whole-body check.
 #[test]
 fn a_cylinder_rim_chamfered_to_its_apex_is_a_cone_by_its_definition() {
+    for d in [9.0, 5.0] {
+        let mut k = kernel();
+        let mut b = create_cylinder(&mut k, Point3::new(0.0, 0.0, 0.0), 10.0, 10.0).unwrap();
+        let e = pick(&k, &b, [10.0, 0.0, 10.0]);
+        eprintln!("LF7 ---- chamfer {d}");
+        fillet_edges(&mut k, &mut b, &[e], d, 0, 1, 1.0).unwrap();
+        for m in made(&k) {
+            let s = b.face(m.face).unwrap().surface.as_ref().unwrap();
+            eprintln!("LF7 chamfer {d}: face {:?} kind {} def {}", m.kind, solidcore::blend::definition_check::surface_kind_name(s), is_definition(s));
+        }
+    }
+    eprintln!("LF7 ---- chamfer 10");
     use solidcore::mass::integrator::properties::{brep_volume, PropertyAttributes};
     use solidcore::math::Point2;
     use solidcore::surface::surface::SurfaceKind;
