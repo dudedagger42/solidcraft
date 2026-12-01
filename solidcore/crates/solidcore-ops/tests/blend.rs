@@ -10169,7 +10169,7 @@ fn ellipse_perimeter(a: f64, b: f64) -> f64 {
 /// the profile's offset that is only G0 across its inner knots, so the round's stations
 /// cross a slight tangent kink of the wall. The round was refused by the check: the blend
 /// face's definition failed to evaluate at one station next to such a kink, and the gap test
-/// measured from that undefined point ("Bad Repeated CPts", a 9.4 mm edge gap at the issue's
+/// measured from that undefined point (`Bad Repeated CPts`, a 9.4 mm edge gap at the issue's
 /// sizes).
 ///
 /// Closed form. The wall stands at depth z a distance z tan(taper) outside the rim, so a

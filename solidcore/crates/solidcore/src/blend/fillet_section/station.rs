@@ -2431,6 +2431,9 @@ pub struct StationOptions<'a> {
     pub top: usize,
     /// `pSides`.
     pub sides: Option<[i32; 4]>,
+    /// Where `sides` name the pieces, on a knot line (the seed when none): a foot's piece
+    /// named on a line its seed is off.
+    pub pin: Option<[f64; 4]>,
     /// `bBefore`.
     pub before: bool,
 }
@@ -2608,6 +2611,7 @@ fn solve_station_body(
     let law = opts.law;
     let equal_setback = opts.equal_setback;
     let sides = opts.sides.unwrap_or([0, 0, 0, 0]);
+    let pin = opts.pin.unwrap_or(seed);
     if tr.s() > MAX_S {
         return Err(SolidError::blend(
             OP,
@@ -2627,7 +2631,7 @@ fn solve_station_body(
                 k,
                 f0,
                 Point2::new(x[0], x[1]),
-                Point2::new(seed[0], seed[1]),
+                Point2::new(pin[0], pin[1]),
                 order,
                 [sides[0], sides[1]],
             )?,
@@ -2635,7 +2639,7 @@ fn solve_station_body(
                 k,
                 f1,
                 Point2::new(x[2], x[3]),
-                Point2::new(seed[2], seed[3]),
+                Point2::new(pin[2], pin[3]),
                 order,
                 [sides[2], sides[3]],
             )?,
