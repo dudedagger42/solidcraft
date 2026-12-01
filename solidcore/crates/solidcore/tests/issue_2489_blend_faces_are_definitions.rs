@@ -479,3 +479,79 @@ fn the_log_changes_no_result() {
     };
     assert_eq!(marks(&logged), 0);
 }
+
+/// #17875: a cylinder's rim chamfered keeps its definition, the chord turned about the
+/// axis (WR-421's cone). Chamfered by 5 its one face lies on the cone `rho = 15 - z`; by its
+/// radius 10 the offsets meet on the axis and the chamfer runs to its apex, the cone
+/// `rho = 10 - z` from the top's centre to the base's rim. Each is a chamfer face that
+/// carries its definition, a cone of half-angle 45 degrees about z with its apex at
+/// (0, 0, 5 + d), and the body is the cylinder less the ring the cone cuts off (the whole
+/// cone, `pi r^2 h / 3`, at the apex), with no failure of the whole-body check.
+#[test]
+fn a_cylinder_rim_chamfer_is_a_cone_by_its_definition_up_to_its_apex() {
+    use solidcore::mass::integrator::properties::{brep_volume, PropertyAttributes};
+    use solidcore::math::Point2;
+    use solidcore::surface::surface::SurfaceKind;
+    use solidcore::topology::brep::validation::{check_brep, CheckLevel};
+    use std::f64::consts::PI;
+    // (chamfer, the cone's apex height, the body's volume: pi (1000 - (1000 - (10 - d)^3) / 3)
+    // less, for d = 10, the whole cone)
+    for (d, apex_z, expected) in [(5.0, 15.0, PI * 2375.0 / 3.0), (10.0, 10.0, PI * 1000.0 / 3.0)] {
+        let mut k = kernel();
+        let mut b = create_cylinder(&mut k, Point3::new(0.0, 0.0, 0.0), 10.0, 10.0).unwrap();
+        let e = pick(&k, &b, [10.0, 0.0, 10.0]);
+        fillet_edges(&mut k, &mut b, &[e], d, 0, 1, 1.0).unwrap();
+        let chamfers: Vec<MadeBlendFace> = made(&k)
+            .into_iter()
+            .filter(|m| m.kind == BlendFaceKind::Chamfer)
+            .collect();
+        assert_eq!(chamfers.len(), 1, "chamfer {d}: one chamfer face: {chamfers:?}");
+        let s = b.face(chamfers[0].face).unwrap().surface.as_ref().unwrap();
+        assert!(
+            is_definition(s),
+            "chamfer {d}: the chamfer is a definition, not a bare net"
+        );
+        let SurfaceKind::Cone(cone) = s.kind() else {
+            panic!("chamfer {d}: the chamfer is a cone, not {:?}", s.kind());
+        };
+        let apex = cone.apex(&k).unwrap();
+        assert!(!apex.is_cylinder);
+        assert!(
+            apex.point.distance(Point3::new(0.0, 0.0, apex_z)) < 1e-9,
+            "chamfer {d}: apex {:?}",
+            apex.point
+        );
+        assert!(
+            (cone.semi_angle_deg().abs() - 45.0).abs() < 1e-9,
+            "chamfer {d}: half-angle {}",
+            cone.semi_angle_deg()
+        );
+        let dom = s.natural_uv_domain_with_nurb(&k).unwrap();
+        for i in 0..=8 {
+            for j in 0..=8 {
+                let u = dom.u_min() + (dom.u_max() - dom.u_min()) * f64::from(i) / 8.0;
+                let v = dom.v_min() + (dom.v_max() - dom.v_min()) * f64::from(j) / 8.0;
+                let q = s.evaluate_point(&k, Point2::new(u, v)).unwrap();
+                let rho = solidcore::math::det::hypot(q.x, q.y);
+                assert!(
+                    (rho - (apex_z - q.z)).abs() < 1e-9,
+                    "chamfer {d}: {q:?} is off the cone"
+                );
+            }
+        }
+        let store = AttributeStore::new();
+        let key_of = |_| ObjectKey(0);
+        let attrs = PropertyAttributes {
+            store: &store,
+            key_of: &key_of,
+        };
+        let volume = brep_volume(&k, &mut b, 1e-9, &attrs).unwrap();
+        assert!(
+            (volume - expected).abs() < 1e-6 * expected,
+            "chamfer {d}: volume {volume}, expected {expected}"
+        );
+        let c = check_brep(&mut k, &mut b, CheckLevel::Level2).unwrap();
+        let fails: Vec<String> = c.failures().map(|r| format!("{r:?}")).collect();
+        assert!(fails.is_empty(), "chamfer {d}: {fails:?}");
+    }
+}
