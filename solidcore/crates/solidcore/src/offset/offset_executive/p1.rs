@@ -4076,7 +4076,7 @@ fn seams_onto_iso_curves(
         }
     }
     let mut replaced = false;
-    for e in seams {
+    for &e in &seams {
         let Some(iso) = seam_iso_curve(kernel, brep, f, e)? else {
             continue;
         };
@@ -4090,6 +4090,99 @@ fn seams_onto_iso_curves(
                 .map(|_| ())
         })?;
     }
+    for e in seams {
+        seam_use_onto_other_side(kernel, brep, f, e)?;
+    }
+    Ok(())
+}
+
+/// Not upstream (#20446): a seam edge `e` of face `f` one of whose two uses on `f` has a UV
+/// trim curve along one boundary of the surface's domain, the other none, gives the other
+/// the same curve on the opposite boundary, where the two boundaries are the same points of
+/// the surface within the edge's tolerance. A net closed to a rounding error only is open to
+/// the drop that would build the missing trim, which then puts both uses on one side.
+///
+/// # Errors
+///
+/// Those of the topology queries, the evaluations, the curve's transform and
+/// [`eu::set_uv_trim_curve`].
+fn seam_use_onto_other_side(kernel: &Kernel, brep: &mut Brep, f: FaceId, e: EdgeId) -> Result<()> {
+    use crate::geom::axis2_placement::Axis2Placement;
+    let mut uses = Vec::new();
+    for u in edge::edgeuses(brep, e, None, None)? {
+        if eu::face(brep, u)? == Some(f) {
+            uses.push(u);
+        }
+    }
+    let [a, b] = uses[..] else {
+        return Ok(());
+    };
+    let (with, without) = match (
+        brep.edgeuse(a)?.uv_trim_curve.is_some(),
+        brep.edgeuse(b)?.uv_trim_curve.is_some(),
+    ) {
+        (true, false) => (a, b),
+        (false, true) => (b, a),
+        _ => return Ok(()),
+    };
+    let Some(surface) = face::surface(brep, f)? else {
+        return Ok(());
+    };
+    let Some(trim) = brep.edgeuse(with)?.uv_trim_curve.as_ref() else {
+        return Ok(());
+    };
+    let domain = surface.natural_uv_domain_with_nurb(kernel)?;
+    let ivl = trim.natural_interval();
+    let mut points = Vec::with_capacity(3);
+    for t in [ivl.min(), ivl.evaluate(0.5), ivl.max()] {
+        points.push(trim.evaluate_point(kernel, t)?);
+    }
+    let across = |at: f64, lo: f64, hi: f64| {
+        let near = 1e-9 * (1.0 + hi.abs().max(lo.abs()));
+        if (at - hi).abs() <= near {
+            Some(lo - hi)
+        } else if (at - lo).abs() <= near {
+            Some(hi - lo)
+        } else {
+            None
+        }
+    };
+    let iso = |c: fn(&Vec3) -> f64| {
+        let at = c(&points[0]);
+        points.iter().all(|p| (c(p) - at).abs() <= 1e-9 * (1.0 + at.abs()))
+    };
+    let step = if iso(|p| p.x) {
+        across(points[0].x, domain.u_min(), domain.u_max()).map(|d| Vec3::new(d, 0.0, 0.0))
+    } else if iso(|p| p.y) {
+        across(points[0].y, domain.v_min(), domain.v_max()).map(|d| Vec3::new(0.0, d, 0.0))
+    } else {
+        None
+    };
+    let Some(step) = step else {
+        return Ok(());
+    };
+    let tolerance = edge::tolerance(brep, e)?;
+    for p in &points {
+        let here = surface.evaluate_point(kernel, crate::math::Point2::new(p.x, p.y))?;
+        let there =
+            surface.evaluate_point(kernel, crate::math::Point2::new(p.x + step.x, p.y + step.y))?;
+        if !here.closer_than(tolerance, there) {
+            return Ok(());
+        }
+    }
+    let mut moved = trim.clone();
+    let mut axis = Axis2Placement::default();
+    axis.set_canonical(step, Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0))?;
+    moved.transform(kernel, &axis, None)?;
+    moved.convert_to_2d(kernel)?;
+    eu::set_uv_trim_curve(
+        brep,
+        without,
+        eu::UvTrimCurveArg::New(Box::new(moved)),
+        0.0,
+        true,
+        None,
+    )?;
     Ok(())
 }
 
