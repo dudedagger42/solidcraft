@@ -58,26 +58,25 @@ fn plate(
     (b, rims)
 }
 
-/// Chamfers the edges through `rims` by `d` in one call: `None` where it builds, else the
-/// reason it is refused.
+/// Chamfers the edges through `rims` by `d` in one call: the reason it is refused, if it is.
 fn try_chamfer(
     k: &mut Kernel,
     b: &mut Brep,
     rims: &[Point3],
     d: f64,
-) -> Option<Option<NoRoomReason>> {
+) -> Result<(), Option<NoRoomReason>> {
     let edges: Vec<EdgeId> = rims.iter().map(|&q| pick(k, b, q)).collect();
     let mut session = FilletSession::new(k, b).unwrap();
     session
         .prepare_constant_radius_edges(k, &edges, d, 0, 2, 0.0)
         .unwrap();
     let done = session.do_fillet(k);
-    done.is_err().then(|| session.error_info().no_room_reason())
+    done.map_err(|_| session.error_info().no_room_reason())
 }
 
 /// Chamfers the edges through `rims` by `d` in one call, which builds.
 fn chamfer(k: &mut Kernel, b: &mut Brep, rims: &[Point3], d: f64) {
-    assert_eq!(try_chamfer(k, b, rims, d), None, "refused");
+    assert_eq!(try_chamfer(k, b, rims, d), Ok(()));
 }
 
 /// A 39 x 39 x 10 plate with 2 x 2 holes of radius 2, 13 apart, every top rim chamfered 0.5 in
@@ -117,7 +116,7 @@ fn hole_rims_whose_bands_overlap_are_sampled_and_refused() {
     }
     k.work_counters.reset();
     let refused = try_chamfer(&mut k, &mut b, &rims, 0.5);
-    assert_eq!(refused, Some(Some(NoRoomReason::BandsOverlap)));
+    assert_eq!(refused, Err(Some(NoRoomReason::BandsOverlap)));
     assert!(k.work_counters.band_pairs_sampled() > 0);
 }
 
