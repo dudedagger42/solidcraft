@@ -5401,7 +5401,9 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
             // clean. Anything else (a closed input left open, a gap the stitch left, a
             // failed unify, an invalid body) returns the orientation's failure.
             Err(e) if lamina > 0 && gathered_both_sides(&e) => {
-                if !access.finish_keeps_open_result(k, target, &e)? {
+                let keeps = access.finish_keeps_open_result(k, target, &e)?;
+                eprintln!("PROBE3429 arm lamina {lamina} keeps {keeps}");
+                if !keeps {
                     return Err(e);
                 }
                 let mut unified_not_solid = false;
@@ -5414,10 +5416,16 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
                 ) {
                     Ok(()) => {}
                     Err(unify) if unify.is_unported_or_cancelled() => return Err(unify),
-                    Err(_) => return Err(e),
+                    Err(unify) => {
+                        eprintln!("PROBE3429 unify failed: {unify}");
+                        return Err(e);
+                    }
                 }
             }
-            other => other?,
+            other => {
+                eprintln!("PROBE3429 orient other: ok={} lamina {lamina}", other.is_ok());
+                other?
+            }
         }
         Ok(())
     }

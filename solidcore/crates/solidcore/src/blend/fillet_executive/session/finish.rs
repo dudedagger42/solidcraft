@@ -351,6 +351,7 @@ impl OpenInput {
             result,
             crate::topology::brep::validation::CheckLevel::Level2,
         )?;
+        eprintln!("PROBE3429 check_kept lines {:?}", check.lines());
         if check.lines().is_empty() {
             Ok(())
         } else {
@@ -392,10 +393,12 @@ impl OpenInput {
         for (edge, (curve, interval, _)) in &lamina {
             for vertex in crate::topology::edge::vertices(result, *edge, None)? {
                 let Some(vertex) = vertex else {
+                    eprintln!("PROBE3429 keeps: edge {edge:?} has no vertex");
                     return Ok(false);
                 };
                 let point = crate::topology::vertex::point(result, vertex)?;
                 if !on_one_of(k, &self.boundary, point, tolerance, false)? {
+                    eprintln!("PROBE3429 keeps: edge {edge:?} end {point:?} off the boundary, kind {:.40}", format!("{:?}", curve.kind()));
                     return Ok(false);
                 }
             }
@@ -403,6 +406,7 @@ impl OpenInput {
                 .iter()
                 .any(|face| self.faces.binary_search(face).is_ok());
             if on_input_face && !runs_along_one_of(k, &self.boundary, curve, interval, tolerance)? {
+                eprintln!("PROBE3429 keeps: edge {edge:?} on input face not along boundary, kind {:.40} interval {interval:?}", format!("{:?}", curve.kind()));
                 return Ok(false);
             }
             let middle = curve.evaluate_point(k, interval.mid())?;
@@ -411,6 +415,7 @@ impl OpenInput {
                 .filter(|(other, _)| other != edge)
                 .map(|(_, piece)| piece);
             if on_one_of(k, others, middle, tolerance, true)? {
+                eprintln!("PROBE3429 keeps: edge {edge:?} lies on another lamina edge, kind {:.40}", format!("{:?}", curve.kind()));
                 return Ok(false);
             }
         }
