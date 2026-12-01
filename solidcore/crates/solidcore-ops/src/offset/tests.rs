@@ -6005,18 +6005,25 @@ fn pipe_with_branch(pipe: f64, branch: f64) -> Body {
         .unwrap()
 }
 
-/// The index of the edge of `body` nearest `p`.
-fn nearest_edge(body: &Body, p: [f64; 3]) -> usize {
+/// The edges of `body` where the branch meets the pipe: inside the branch's radius across
+/// x and y, between the pipe's top and the branch's lowest join.
+fn junction_edges(body: &Body, pipe: f64, branch: f64) -> Vec<usize> {
     let k = Kernel::default();
     let b = body.lock();
-    let p = Point3::new(p[0], p[1], p[2]);
-    let d: Vec<f64> = b
-        .edge_list()
-        .iter()
-        .map(|&e| edge_closest_point(&k, &b, e, p).map_or(f64::MAX, |c| c.closest.distance))
-        .collect();
-    eprintln!("PROBE edge distances {d:?}");
-    (0..d.len()).min_by(|&i, &j| d[i].total_cmp(&d[j])).unwrap()
+    let low = (pipe * pipe - branch * branch).sqrt() - 1e-6;
+    let mut found = Vec::new();
+    for (i, &e) in b.edge_list().iter().enumerate() {
+        let bx = solidcore::query::api_queries::edge_bounding_box(&k, &b, e, true).unwrap();
+        let (lo, hi) = (bx.min(), bx.max());
+        eprintln!("PROBE edge {i}: {lo:?} {hi:?}");
+        let r = branch + 1e-6;
+        if lo.x > -r && hi.x < r && lo.y > -r && hi.y < r && lo.z > low && hi.z < pipe + 1e-6 {
+            if hi.y - lo.y > 1.0 {
+                found.push(i);
+            }
+        }
+    }
+    found
 }
 
 #[test]
@@ -6032,10 +6039,7 @@ fn probe_20446() {
         (24.0, 9.0, Blend::Chord, 7.5, 1.2),
     ] {
         let body = pipe_with_branch(pipe, branch);
-        let z = (pipe * pipe - branch * branch).sqrt();
-        let rim = nearest_edge(&body, [branch, 0.0, z]);
-        let rim2 = nearest_edge(&body, [-branch, 0.0, z]);
-        let rims: Vec<usize> = if rim == rim2 { vec![rim] } else { vec![rim, rim2] };
+        let rims = junction_edges(&body, pipe, branch);
         let t0 = std::time::Instant::now();
         let v0 = volume(&body);
         if let Err(e) = blend(&body, kind, &rims, &vec![size; rims.len()], &[], Corners::Filled) {
