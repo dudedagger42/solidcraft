@@ -10167,10 +10167,12 @@ fn ellipse_perimeter(a: f64, b: f64) -> f64 {
 /// #21547: a round of radius `r` on the top rim of [`drafted_ellipse`]. The rim is a tangent
 /// chain of four edges between the top and four drafted B-spline walls, each wall a fit of
 /// the profile's offset that is only G0 across its inner knots, so the round's stations
-/// cross a slight tangent kink of the wall. The round was refused by the check: the blend
-/// face's definition failed to evaluate at one station next to such a kink, and the gap test
-/// measured from that undefined point (`Bad Repeated CPts`, a 9.4 mm edge gap at the issue's
-/// sizes).
+/// cross a slight tangent kink of the wall. The round was refused by the check (at the
+/// issue's sizes): the blend face's definition failed to evaluate at a station next to such
+/// a kink, and the gap test measured from that undefined point (a 9.4 mm edge gap); and the
+/// rail's uv curve crossed the kink's line beside the station, so the rail on the wall took
+/// a knot 1e-7 from it (`Bad Repeated CPts`). The issue's part also intersects a block,
+/// which clips the lower wall, not the rim: left out here.
 ///
 /// Closed form. The wall stands at depth z a distance z tan(taper) outside the rim, so a
 /// section of the solid at depth z has the area A + L z t + pi z^2 t^2 (A = pi a b, L the
@@ -10180,7 +10182,8 @@ fn ellipse_perimeter(a: f64, b: f64) -> f64 {
 /// a = 90 degrees - taper; the round takes the kite O T1 C T2 less the sector C T1 T2, as in
 /// [`leaning_end_cut`]. A point of that section a distance x inside the rim sweeps
 /// L - 2 pi x round the convex rim, so the round takes S L - 2 pi Mx, S the section's area
-/// and Mx its first moment in x.
+/// and Mx its first moment in x. The body is checked against its closed form to the wall's
+/// fit, and what the round takes, the volumes before less after, to TAKEN_TOL of itself.
 #[test]
 fn a_round_on_the_top_rim_of_a_drafted_ellipse_matches_its_closed_form() {
     all_fixes();
@@ -10235,9 +10238,14 @@ fn a_round_on_the_top_rim_of_a_drafted_ellipse_matches_its_closed_form() {
         let from_c = 2.0 * r * det::sin(sector_angle / 2.0) / (3.0 * sector_angle / 2.0);
         let sector_x = c[0] - bis[0] * from_c;
         let (s, mx) = (s1 + s2 - sector, m1 + m2 - sector * sector_x);
-        let expected = drafted - (s * l - 2.0 * PI * mx);
-        let v = volume(&body);
-        assert!(rel(v, expected) < 1e-6, "{case}: {v} {expected}");
+        let taken = v - volume(&body);
+        let want = s * l - 2.0 * PI * mx;
+        let off = (taken - want).abs() / want;
+        eprintln!("LF6 {case}: taken {taken} want {want} rel {off:e}");
+        assert!(
+            off < 1e-6,
+            "{case}: the round takes {taken}, {want} in closed form"
+        );
     }
 }
 

@@ -244,10 +244,13 @@ impl Drop for NetScope<'_> {
 /// are one allocation ([`Arc::ptr_eq`]). The memo holds one while it keeps a station, so
 /// an identity is never reused while a station is kept for it.
 ///
-/// Not upstream: it also keeps what a station reads of the definition's leader and law that
-/// is the same at every station, their distinct knots, multiplicities and degree
-/// ([`DefinitionIdentity::knots`]): a definition whose leader or law changes is made anew or
-/// renewed, which gives it a new identity, as the memo's stations need.
+/// Not upstream: it also keeps what a station reads of the definition's leader, law and
+/// first seed that is the same at every station, their distinct knots, multiplicities and
+/// degree ([`DefinitionIdentity::knots`], [`DefinitionIdentity::seed_knots`]): a definition
+/// whose leader or law changes is made anew or renewed, which gives it a new identity, as
+/// the memo's stations need. The seeds' knots are the stations' and stay with the
+/// identity: moving the seeds rewrites their control points only, a definition carried to
+/// other supports keeps its seeds, and a continued definition is renewed.
 #[derive(Default)]
 pub struct DefinitionIdentity {
     /// The leader's knots, multiplicities and degree, once read.

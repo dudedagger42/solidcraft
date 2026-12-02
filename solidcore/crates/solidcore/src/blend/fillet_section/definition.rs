@@ -651,12 +651,8 @@ pub fn evaluate_definition(
         // on the two sides a solve that takes the piece each iterate's value is in has
         // no fixed point on the line (each piece's foot lies on the other's side)
         let (mut seeded, _) = feet_on_knots(k, faces, seed, dir, before, tr.s() + tr.e() + 1)?;
-        // a foot on a piece that ends on a line the face kinks across (C0) keeps that piece
-        // over the span, the one Build solved the span's stations on (Build puts a station
-        // wherever a foot crosses a line): near such a line each piece's foot can lie on the
-        // other's side, and a solve that takes the piece each iterate's value is in has no
-        // fixed point there. The piece is named on its line (the pin), the solve starting
-        // from the seed; an iterate that stays in the piece reads what it read without it
+        // the same at a C0 line the seed is off: the foot keeps its span's piece (Build's),
+        // named on that line (the pin) while the solve starts from the seed
         let (pieces, kink_station) = span_pieces(k, def, faces, s, before)?;
         let mut pin = seed;
         let mut kept = [false; 4];

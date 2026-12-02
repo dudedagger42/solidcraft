@@ -2024,8 +2024,11 @@ impl GnSectionFsg {
                         // side), while the one piece's foot is smooth in s through it. It
                         // is that piece's foot the station keeps, the value the feet's uv
                         // curves (the definition's seeds, the rails' trims) take there: on
-                        // the line, so that they cross it at the station and not inside a
-                        // span beside it, the kink's step from it
+                        // the line to the secant's 1e-12 (1 + |k|), so that they cross it
+                        // at the station and not inside a span beside it, the kink's step
+                        // from it. (A curve on the face merges a crossing with its knots
+                        // within 1e-12 of the face's domain size: a face whose domain lies
+                        // far from 0 next to its size could still split a few 1e-12 off)
                         let after = if xb > xa { 1 } else { -1 };
                         let mut ai_after = [0_i32; 4];
                         let mut ai_before = [0_i32; 4];
@@ -2035,10 +2038,14 @@ impl GnSectionFsg {
                         }
                         // (the bracket's start on that piece too: at a.s its foot is
                         // still on xa's side unless the piece crosses the line before a,
-                        // a kink's step before it, which leaves no bracket)
+                        // a kink's step before it, which leaves no bracket. A station an
+                        // earlier coordinate's pass placed keeps the pieces it was solved
+                        // on, the ones after its own line)
                         let mut start = [0, 1, 2, 3].map(|q2| param(a, q2, 0, 0));
-                        if let Some(sq) = start.get_mut(q) {
+                        let mut from_sides = a.before.map(|x| -x);
+                        if let (Some(sq), Some(fq)) = (start.get_mut(q), from_sides.get_mut(q)) {
                             *sq = dk;
+                            *fq = after;
                         }
                         let from = solve_top(
                             k,
@@ -2051,7 +2058,7 @@ impl GnSectionFsg {
                             tr,
                             solve_tol(a.s)?,
                             self.order,
-                            Some(ai_after),
+                            Some(from_sides),
                             false,
                             law,
                         )?;
@@ -2059,9 +2066,11 @@ impl GnSectionFsg {
                         if (xa_after < 0.0) != (xa < dk) {
                             return Err(SolidError::blend(
                                 OP_CERTIFY,
-                                BlendFailure::NotConverged(
-                                    "a foot's piece past a knot line crosses it before the                                      station before the crossing: no bracket to place it in",
-                                ),
+                                BlendFailure::Defect {
+                                    why: "a foot's piece after a knot line crosses it before \
+                                          the station before the crossing: no bracket to place \
+                                          the crossing station in",
+                                },
                             ));
                         }
                         let (mut s0, mut s1, mut x0, mut x1) = (a.s, b.s, xa_after, xb - dk);
@@ -2120,9 +2129,10 @@ impl GnSectionFsg {
                         if !placed {
                             return Err(SolidError::blend(
                                 OP_CERTIFY,
-                                BlendFailure::NotConverged(
-                                    "the secant placing a station where a foot crosses a knot                                      line did not reach the line",
-                                ),
+                                BlendFailure::Defect {
+                                    why: "the secant placing a station where a foot crosses a \
+                                          knot line did not reach the line in its 60 rounds",
+                                },
                             ));
                         }
                         if let Some(mut st) = at {

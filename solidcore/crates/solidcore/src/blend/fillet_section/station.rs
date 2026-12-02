@@ -2875,8 +2875,8 @@ pub struct FootPiece {
 }
 
 /// The pieces [`FootPiece`] the feet `x` lie in on their supports: none for a support that is
-/// not a B-spline or is a blend's definition, nor for a foot on a knot line (within the margin a crossing station is
-/// placed by, [`feet_on_knots`]'), which names no piece.
+/// not a B-spline or is a blend's definition, nor for a foot on a knot line (within the
+/// margin a crossing station is placed by, [`feet_on_knots`]'s), which names no piece.
 ///
 /// # Errors
 ///
