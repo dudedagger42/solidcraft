@@ -12187,7 +12187,7 @@ fn probe_21345_roof_strip() {
         let before = volume(&b);
         let t = std::time::Instant::now();
         match blend(&b, Blend::Round, &edges, &[r], &[], Corners::Filled) {
-            Ok(()) => eprintln!(
+            Ok(_) => eprintln!(
                 "probe21345 r {r}: built {} -> {} valid {} ({:?})",
                 before,
                 volume(&b),
