@@ -52,6 +52,7 @@ pub mod curve;
 pub mod deform;
 pub mod eval;
 pub mod faceted_exchange;
+pub mod flat_cap;
 pub mod gap_wedge;
 pub mod geom;
 pub mod heal;

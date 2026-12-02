@@ -73,6 +73,7 @@ pub mod faceted_exchange;
 pub mod facing_trough;
 pub mod file;
 pub mod fit_projection;
+pub mod flat_cap;
 pub mod footprint;
 pub mod form_cage;
 pub mod form_curves;
