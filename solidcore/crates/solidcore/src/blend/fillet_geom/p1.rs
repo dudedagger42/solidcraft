@@ -3336,8 +3336,10 @@ pub fn classify_face_point(
 ) -> Result<i32> {
     crate::profile::profile_scope!(k, "cfp::all");
     let s_dom1 = crate::profile::Profiler::scope(&k.profiler, "cfp::domains_drops");
+    let s_d = crate::profile::Profiler::scope(&k.profiler, "cfp::domain");
     let face_domain1 = face2::uv_domain(brep, orig_face)?;
     let face_domain1 = uv_domain_from_uv_trim_curves(k, brep, orig_face, face_domain1)?;
+    drop(s_d);
 
     // Use Normalize: it should be over the Face it's in, and don't bother finding the
     // closest approach if it's not.
@@ -3346,8 +3348,10 @@ pub fn classify_face_point(
         success1 = false;
     }
 
+    let s_d = crate::profile::Profiler::scope(&k.profiler, "cfp::domain");
     let face_domain2 = face2::uv_domain(brep, new_face)?;
     let face_domain2 = uv_domain_from_uv_trim_curves(k, brep, new_face, face_domain2)?;
+    drop(s_d);
 
     let (stat2, mut success2, uv2, gap2) = normalized_drop(k, brep, new_face, pos, &face_domain2)?;
     if success2 && !face_domain2.contains_point(uv2, 0.0) {
