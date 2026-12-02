@@ -218,3 +218,60 @@ fn a_variable_round_whose_balls_fold_is_refused_by_each_call() {
         assert_eq!(b.to_record().unwrap().0, before, "{call}");
     }
 }
+
+/// lf7 probe (#5141, never in a PR): the V-band part through ops.
+#[test]
+fn lf7_probe_v_band_part_ops() {
+    use solidcore::sweep::api_brep::create_linear_sweep;
+    all_fixes();
+    let along_x = |yz: Vec<(f64, f64)>, x0: f64, len: f64| -> Body {
+        built(move |k| {
+            let n = yz.len();
+            let mut curves = Vec::new();
+            for i in 0..n {
+                let (a, b) = (yz[i], yz[(i + 1) % n]);
+                curves.push(Curve::from(create_line_segment(
+                    Vec3::new(x0, a.0, a.1),
+                    Vec3::new(x0, b.0, b.1),
+                )?));
+            }
+            let refs: Vec<Option<&Curve>> = curves.iter().map(Some).collect();
+            create_linear_sweep(k, &refs, Vec3::new(1.0, 0.0, 0.0), len, true)
+        })
+    };
+    let outer = vec![(24.1216, 0.0), (36.3280, -9.8739), (44.3152, 0.0)];
+    let band = vec![
+        (24.1216, 0.0),
+        (36.3280, -9.8739),
+        (44.3152, 0.0),
+        (42.0, 0.0),
+        (36.3750, -6.9537),
+        (27.7787, 0.0),
+    ];
+    for d in [[12.0, 1.0], [12.0, 2.5], [12.0, 3.0], [8.0, 2.5], [8.0, 3.0], [8.0, 5.0], [3.0, 3.0]] {
+        for up in [true, false] {
+            let plate = make_box([0.0; 3], [70.0, 57.0, 5.0]).unwrap();
+            let b = boolean(plate, along_x(outer.clone(), 68.0, 2.0), BooleanOp::Union)
+                .unwrap()
+                .unwrap();
+            let b = boolean(b, along_x(band.clone(), 70.0, 12.0), BooleanOp::Union)
+                .unwrap()
+                .unwrap();
+            let before = volume(&b);
+            let e = edge_at(&b, [82.0, 25.95, 0.0]);
+            let faces = edge_faces_along(&b, e, [0.0, 0.0, 1.0]).unwrap();
+            let (top, cap) = if faces[0].1 > faces[1].1 {
+                (faces[0].0, faces[1].0)
+            } else {
+                (faces[1].0, faces[0].0)
+            };
+            let first = if up { top } else { cap };
+            let r = chamfer_sides(&b, &[e], &[first], d[0], ChamferSecond::Distance(d[1]));
+            let want = before - d[0] * d[1] / 2.0 * (27.7787 - 24.1216);
+            match r {
+                Ok(()) => eprintln!("LF7O d {d:?} top-first {up}: built vol {} want {want}", volume(&b)),
+                Err(e) => eprintln!("LF7O d {d:?} top-first {up}: refused {e} / {e:?}"),
+            }
+        }
+    }
+}
