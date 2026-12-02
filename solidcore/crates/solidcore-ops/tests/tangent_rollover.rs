@@ -4776,3 +4776,64 @@ fn lf7_probe_13696() {
         }
     }
 }
+
+/// lf7 #13682 probe (never in a PR).
+#[test]
+fn lf7_probe_13682() {
+    use solidcore_ops::sweep::Curve as C;
+    let loft = || {
+        let sq = [(-15.0, -15.0), (15.0, -15.0), (15.0, 15.0), (-15.0, 15.0)];
+        let square: Vec<C> = (0..4)
+            .map(|i| {
+                let (a, b) = (sq[i], sq[(i + 1) % 4]);
+                C::Line {
+                    start: [a.0, a.1, 0.0],
+                    end: [b.0, b.1, 0.0],
+                }
+            })
+            .collect();
+        let circle: Vec<C> = (0..4)
+            .map(|i| {
+                let a0 = (-135.0 + 90.0 * f64::from(i)).to_radians();
+                C::Arc {
+                    center: [0.0, 0.0, 30.0],
+                    axis: [0.0, 0.0, 1.0],
+                    reference: [1.0, 0.0, 0.0],
+                    radius: 10.0,
+                    start: a0,
+                    end: a0 + PI / 2.0,
+                }
+            })
+            .collect();
+        solidcore_ops::sweep::loft(&[square, circle], 1, true).unwrap()
+    };
+    let arcs = [[0.0, -10.0, 30.0], [10.0, 0.0, 30.0], [0.0, 10.0, 30.0], [-10.0, 0.0, 30.0]];
+    for (name, kind, n, r) in [
+        ("one arc round 0.5", Blend::Round, 1, 0.5),
+        ("one arc round 2", Blend::Round, 1, 2.0),
+        ("four arcs round 0.5", Blend::Round, 4, 0.5),
+        ("four arcs chamfer 1", Blend::Chamfer, 4, 1.0),
+        ("one arc chamfer 1", Blend::Chamfer, 1, 1.0),
+    ] {
+        let b = loft();
+        let (_, before) = common::kernel_copy(&b);
+        let n_before = before.face_list().len();
+        let e: Vec<usize> = arcs[..n].iter().map(|&p| edge_at(&b, p)).collect();
+        let r = blend(&b, kind, &e, &[r], &[], Corners::Filled);
+        let (_, after) = common::kernel_copy(&b);
+        let mut kinds = Vec::new();
+        for &f in after.face_list() {
+            let s = after.face(f).unwrap().surface.as_ref().unwrap();
+            kinds.push(format!(
+                "{}{}",
+                solidcore::blend::definition_check::surface_kind_name(s),
+                if s.procedural_blend().is_some() { "+def" } else { "" }
+            ));
+        }
+        eprintln!(
+            "LF7M {name}: {:?} faces {n_before} -> {} {kinds:?}",
+            r.err().map(|e| e.to_string()),
+            after.face_list().len()
+        );
+    }
+}
