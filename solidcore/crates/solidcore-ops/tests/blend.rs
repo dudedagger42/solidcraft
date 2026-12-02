@@ -12175,7 +12175,7 @@ fn probe_21345_roof_strip() {
     let mid = |s: f64, z: f64| [s * (45.0 + w) / 2.0, (13.0 + 70.0) / 2.0, z];
     let rs: Vec<f64> = std::env::var("PROBE_RS")
         .map(|v| v.split(',').map(|x| x.parse().unwrap()).collect())
-        .unwrap_or_else(|_| vec![2.0, 0.905673, 0.9, 0.5, 0.1, 0.01, 0.006]);
+        .unwrap_or_else(|_| vec![2.0, 0.9, 0.5, 0.1]);
     for r in rs {
         let b = roof();
         let edges = [

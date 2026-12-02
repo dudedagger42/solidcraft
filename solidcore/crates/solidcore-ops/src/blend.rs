@@ -873,6 +873,12 @@ fn blend_failure_unsized(
     } else if info.code != FilletErrorType::NoRoom as i32 {
         Err(e)
     } else {
+        if std::env::var("PROBE_NOROOM").is_ok() {
+            eprintln!(
+                "probe-noroom: status {} comment {:?} edge {:?} loc {:?} reason {:?}",
+                info.status, info.comment, info.edge, info.location, info.no_room
+            );
+        }
         Ok(Refusal::NoRoom)
     }
 }
