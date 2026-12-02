@@ -184,3 +184,37 @@ fn lf6_probe_rim_rounds_scaling() {
         eprintln!("LF6P n={n} ms={:.0} {:?}", t0.elapsed().as_secs_f64() * 1e3, k.work_counters);
     }
 }
+
+#[test]
+#[ignore = "lf6 probe"]
+fn lf6_probe_rounded_box_rim() {
+    let mut k = Kernel::default();
+    let mut b = create_box(&mut k, Point3::ZERO, 60.0, 40.0, 30.0).unwrap();
+    let ends = |k: &Kernel, b: &Brep, f: &dyn Fn(Point3, Point3) -> bool| -> Vec<EdgeId> {
+        b.edges()
+            .iter()
+            .filter(|(_, e)| {
+                let c = e.curve.as_ref().unwrap();
+                let p = c.evaluate_point(k, e.interval.min()).unwrap();
+                let q = c.evaluate_point(k, e.interval.max()).unwrap();
+                f(p, q)
+            })
+            .map(|(id, _)| id)
+            .collect()
+    };
+    let up = ends(&k, &b, &|p, q| (p.x - q.x).abs() < 1e-9 && (p.y - q.y).abs() < 1e-9);
+    assert_eq!(up.len(), 4);
+    let t0 = std::time::Instant::now();
+    fillet_edges(&mut k, &mut b, &up, 5.0, 1, 1, 1.0).unwrap();
+    eprintln!("LF6R corners ms={:.0}", t0.elapsed().as_secs_f64() * 1e3);
+    let top = ends(&k, &b, &|p, q| (p.z - 30.0).abs() < 1e-9 && (q.z - 30.0).abs() < 1e-9);
+    eprintln!("LF6R top edges {}", top.len());
+    for run in 0..3 {
+        let mut kk = Kernel::default();
+        let mut bb = b.clone();
+        kk.work_counters.reset();
+        let t0 = std::time::Instant::now();
+        fillet_edges(&mut kk, &mut bb, &top, 3.0, 1, 1, 1.0).unwrap();
+        eprintln!("LF6R rim run {run} ms={:.0} {:?}", t0.elapsed().as_secs_f64() * 1e3, kk.work_counters);
+    }
+}
