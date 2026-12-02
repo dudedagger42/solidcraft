@@ -2145,6 +2145,10 @@ impl Curve {
                                 self.natural_interval(),
                                 self.knots(k, None).map(|(k, _)| k)
                             );
+                            let bt = std::backtrace::Backtrace::force_capture().to_string();
+                            for l in bt.lines().filter(|l| l.contains("solidcore::")).take(40) {
+                                eprintln!("LF7B {}", l.trim());
+                            }
                         }
                         return Err(Failure::new(OP_GLOBAL, CurveFailure::CacheNotBuilt)
                             .caused_by(e)
