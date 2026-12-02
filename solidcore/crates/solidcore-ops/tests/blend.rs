@@ -10182,8 +10182,10 @@ fn ellipse_perimeter(a: f64, b: f64) -> f64 {
 /// a = 90 degrees - taper; the round takes the kite O T1 C T2 less the sector C T1 T2, as in
 /// [`leaning_end_cut`]. A point of that section a distance x inside the rim sweeps
 /// L - 2 pi x round the convex rim, so the round takes S L - 2 pi Mx, S the section's area
-/// and Mx its first moment in x. The body is checked against its closed form to the wall's
-/// fit, and what the round takes, the volumes before less after, to TAKEN_TOL of itself.
+/// and Mx its first moment in x. The drafted wall is a fit of its offset within the zone
+/// tolerance (1e-5), so the body is checked against its closed form to 1e-6 of itself, and
+/// what the round takes (the volumes before less after) to that fit over the band the round
+/// takes from the wall: the zone tolerance times L times the round's tangent length there.
 #[test]
 fn a_round_on_the_top_rim_of_a_drafted_ellipse_matches_its_closed_form() {
     all_fixes();
@@ -10240,11 +10242,14 @@ fn a_round_on_the_top_rim_of_a_drafted_ellipse_matches_its_closed_form() {
         let (s, mx) = (s1 + s2 - sector, m1 + m2 - sector * sector_x);
         let taken = v - volume(&body);
         let want = s * l - 2.0 * PI * mx;
-        let off = (taken - want).abs() / want;
-        eprintln!("LF6 {case}: taken {taken} want {want} rel {off:e}");
+        let fit = solidcore::geom::tol::ZONE_TOL_3D * l * tangent;
+        eprintln!(
+            "LF6 {case}: taken {taken} want {want} off {:e} fit {fit:e}",
+            (taken - want).abs()
+        );
         assert!(
-            off < 1e-6,
-            "{case}: the round takes {taken}, {want} in closed form"
+            (taken - want).abs() <= fit,
+            "{case}: the round takes {taken}, {want} in closed form (the wall's fit allows {fit})"
         );
     }
 }
