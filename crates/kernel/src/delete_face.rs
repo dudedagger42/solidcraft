@@ -3084,4 +3084,46 @@ mod tests {
         assert_eq!(back.face_count(), plain.face_count());
         sound(&back);
     }
+
+    /// A shaft with flats at x = ±8 is two cylinder faces. Deleting the x = 8 flat joins them
+    /// into one that closes round over it; a vertex loop on either face stays on the joined one.
+    #[test]
+    fn a_vertex_loop_on_a_joined_shaft_face_stays() {
+        use solidcore_record::brep::{Loop, Vertex};
+
+        let shaft = cylinder(Vec3::ZERO, Vec3::Z, 10.0, 40.0).unwrap();
+        let right = box_solid(Vec3::new(8.0, -11.0, -1.0), Vec3::new(13.0, 11.0, 41.0)).unwrap();
+        let left = box_solid(Vec3::new(-13.0, -11.0, -1.0), Vec3::new(-8.0, 11.0, 41.0)).unwrap();
+        let one = boolean(&shaft, &right, BoolOp::Cut).unwrap().unwrap();
+        let flatted = boolean(&one, &left, BoolOp::Cut).unwrap().unwrap();
+        let mut record = crate::brep_record(&flatted).unwrap();
+        let points = [Vec3::new(0.0, 10.0, 20.0), Vec3::new(0.0, -10.0, 20.0)];
+        for p in points {
+            let face = flatted.nearest_face(p).unwrap().1;
+            let vertex = u32::try_from(record.vertices.len()).unwrap();
+            record.vertices.push(Vertex { point: [p.x, p.y, p.z], tolerance: record.tolerance });
+            record.faces[face].loops.push(Loop::Vertex { vertex });
+        }
+        let input = crate::Body::from_record(record.canonical().unwrap().brep).unwrap();
+        let flat = faces_where(&input, |p| (p.x - 8.0).abs() < 1e-6);
+        assert_eq!(flat.len(), 1, "{flat:?}");
+        let healed = delete_faces(&input, &flat).unwrap();
+        let segment = 100.0 * 0.8f64.acos() - 48.0;
+        let want = 40.0 * (100.0 * std::f64::consts::PI - segment);
+        let v = healed.volume_at(1e-3).unwrap();
+        assert!((v - want).abs() < 1e-6 * want, "{v} vs {want}");
+        let record = healed.record();
+        let kept: Vec<Vec3> = record
+            .faces
+            .iter()
+            .flat_map(|face| &face.loops)
+            .filter_map(|l| match l {
+                Loop::Vertex { vertex } => Some(Vec3::from(record.vertices[*vertex as usize].point)),
+                Loop::Edges { .. } => None,
+            })
+            .collect();
+        for p in points {
+            assert!(kept.iter().any(|k| (k.x - p.x).hypot(k.y - p.y).hypot(k.z - p.z) < 1e-9), "the vertex loop at {p:?} is gone: {kept:?}");
+        }
+    }
 }
