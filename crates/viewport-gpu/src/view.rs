@@ -4000,10 +4000,8 @@ pub fn split_push(ds: Option<wgpu::DepthStencilState>) -> (Option<wgpu::DepthSte
     let Some(d) = ds else { return (None, Push::default()) };
     let reversed = reversed_depth(Some(d.format));
     let away = if reversed { -1.0 } else { 1.0 };
-    let push = Push {
-        steps: if reversed { -f64::from(d.bias.constant) } else { 0.0 },
-        slide: away * f64::from(d.bias.slope_scale) / f64::from(FACE_SLOPE),
-    };
+    let push =
+        Push { steps: if reversed { -f64::from(d.bias.constant) } else { 0.0 }, slide: away * f64::from(d.bias.slope_scale) / f64::from(FACE_SLOPE) };
     let bias = wgpu::DepthBiasState { constant: if reversed { 0 } else { d.bias.constant }, slope_scale: 0.0, ..d.bias };
     (Some(wgpu::DepthStencilState { bias, ..d }), push)
 }
@@ -8236,7 +8234,7 @@ mod glass_tests {
             pv_slot: none(),
             pv_hide: false,
             preview_bounds: None,
-            view_proj: view_proj,
+            view_proj,
             turned_depth: None,
             back: [0.0, 0.0, 1.0],
             size_px: [SIZE as f32; 2],
@@ -9670,8 +9668,9 @@ mod glass_tests {
         for (depth_fmt, oit) in
             [(wgpu::TextureFormat::Depth32Float, true), (wgpu::TextureFormat::Depth32Float, false), (wgpu::TextureFormat::Depth24Plus, false)]
         {
-            let run_px =
-                |sc: GpuScene, sk: GpuScene| middle_pixel_on_depth(wgpu::TextureFormat::Rgba8Unorm, Some(depth_fmt), sc, sk, oit, 1, [0.0; 4], TEST_VIEW);
+            let run_px = |sc: GpuScene, sk: GpuScene| {
+                middle_pixel_on_depth(wgpu::TextureFormat::Rgba8Unorm, Some(depth_fmt), sc, sk, oit, 1, [0.0; 4], TEST_VIEW)
+            };
 
             // Baseline: opaque white tilted quad alone at z = y + 0.01.
             let mut solo = GpuScene::default();
