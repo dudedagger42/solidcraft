@@ -1997,3 +1997,69 @@ fn certify_the_moved_rows_skins_within_t() {
         );
     }
 }
+
+/// #15600: each moved row's rails, where the round meets the box's two faces, lie on the
+/// law's contact lines: the ball at edge position `s` touches face A where it stands `r(s)`
+/// from face B (the feet of the balls' centres, which the envelope meets the planes along).
+/// At 2001 positions along each rail, its distance from the other face less `r(s)` is within
+/// T = 4 x the edge tolerance.
+#[test]
+fn the_moved_law_rounds_rails_lie_on_their_contact_lines() {
+    let mut worst_rows = Vec::new();
+    for c in &MOVED_ROWS {
+        let row = build_row(c);
+        let r = row.law(false);
+        let t = 4.0 * row.tol;
+        let r_max = (0..=200)
+            .map(|i| r(row.len * f64::from(i) / 200.0).0)
+            .fold(0.0_f64, f64::max);
+        let (o, e) = (row.origin, row.e);
+        let mut worst = (0.0_f64, 0.0_f64);
+        let mut rails = 0;
+        for (on, other) in [(row.na, row.nb), (row.nb, row.na)] {
+            for &edge_id in solidcore::topology::brep::p1::edges(&row.body, None)
+                .unwrap()
+                .iter()
+            {
+                let ivl = edge::interval(&row.body, edge_id).unwrap();
+                let curve = edge::curve(&row.body, edge_id).unwrap().unwrap();
+                let at = |u: f64| {
+                    let p = curve.evaluate_point(&row.k, u).unwrap();
+                    Vec3::new(p.x, p.y, p.z) - o
+                };
+                // a rail: on the face (its distance along `on` 0) and within the law's
+                // reach of the other face, off the edge
+                let mid = at(0.5 * (ivl.min() + ivl.max()));
+                let off_other = mid.dot(other);
+                if mid.dot(on).abs() > 1e-9 || off_other < 1e-6 || off_other > 1.5 * r_max {
+                    continue;
+                }
+                rails += 1;
+                for i in 0..=2000 {
+                    let u = ivl.min() + (ivl.max() - ivl.min()) * f64::from(i) / 2000.0;
+                    let q = at(u);
+                    let s = q.dot(e);
+                    if !(0.0..=row.len).contains(&s) {
+                        continue;
+                    }
+                    let w = q.dot(other) - r(s).0;
+                    if w.abs() > worst.0.abs() {
+                        worst = (w, s);
+                    }
+                }
+            }
+        }
+        assert_eq!(rails, 2, "{}: two rails", c.name);
+        eprintln!(
+            "{}: rail off its contact line by {:.3e} at s = {:.3} (T = {t:.0e})",
+            c.name, worst.0, worst.1
+        );
+        if worst.0.abs() > t {
+            worst_rows.push((c.name, worst.0));
+        }
+    }
+    assert!(
+        worst_rows.is_empty(),
+        "rails off their contact lines by more than T: {worst_rows:?}"
+    );
+}
