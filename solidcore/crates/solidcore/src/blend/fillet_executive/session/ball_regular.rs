@@ -799,6 +799,22 @@ pub(crate) fn ball_section_at(
     guess: Option<&TsectPnt>,
     seam: SeamDomain,
 ) -> Result<Option<TsectPnt>> {
+    let lf6_t0 = std::time::Instant::now();
+    let lf6_r = lf6_ball_section_at(k, target, solver, edge_curve, t, guess, seam);
+    eprintln!("LF6BS {:.1} {:?}", lf6_t0.elapsed().as_secs_f64() * 1e6, edge_curve.name());
+    lf6_r
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lf6_ball_section_at(
+    k: &Kernel,
+    target: &mut Brep,
+    solver: &mut SolverObject,
+    edge_curve: &Curve,
+    t: f64,
+    guess: Option<&TsectPnt>,
+    seam: SeamDomain,
+) -> Result<Option<TsectPnt>> {
     k.work_counters.add_ball_section();
     let ops = ops_of(solver);
     let bases: [Surface; 2] = {
