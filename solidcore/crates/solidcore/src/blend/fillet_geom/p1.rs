@@ -1863,7 +1863,23 @@ impl FilletBrep {
     /// # Errors
     ///
     /// [`SolidError::NotFound`] when `eu` is not a fillet edge use.
+    #[track_caller]
     pub fn fillet_edgeuse(&self, eu: EdgeuseId) -> Result<&FilletEdgeuse> {
+        if !self.edgeuses.contains_key(&eu) {
+            let bt = std::backtrace::Backtrace::force_capture().to_string();
+            let frames: Vec<&str> = bt
+                .lines()
+                .filter(|l| l.contains("solidcore::blend") && !l.contains("fillet_edgeuse"))
+                .take(12)
+                .map(str::trim)
+                .collect();
+            eprintln!(
+                "LF6U missing fillet_edgeuse {eu:?} at {} (edge {:?}) :: {}",
+                core::panic::Location::caller(),
+                self.brep().edgeuse(eu).ok().and_then(|u| u.edge),
+                frames.join(" <- ")
+            );
+        }
         self.edgeuses.get(&eu).ok_or(SolidError::NotFound {
             operation: OP_EDGEUSE,
             entity: EntityRef::Edgeuse(eu),
