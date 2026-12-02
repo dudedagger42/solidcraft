@@ -382,8 +382,23 @@ fn verdict(what: &str, check: Result<DecodedCheck>, operands: &[Operand]) -> Res
 /// thread's work stops it ([`solidcraft_smlib::Brep::check_owned`]), as it stops a feature's
 /// detached check ([`KeptCheck`]): an import stopped part way stops in the check too.
 pub fn failing_check(body: &Body) -> Result<Option<CheckFailure>> {
+    failing_check_from(body, None, None)
+}
+
+/// DIAGNOSTIC (diag/check-face-detail, never upstream): [`failing_check`], and with
+/// `SOLIDCRAFT_CHECK_DETAIL=1` a failure's full check text and the faces and edges it names
+/// ([`check_detail`]) on stderr, `label` naming the body and `face_origin` each face's STEP entity.
+pub fn failing_check_from(body: &Body, label: Option<&str>, face_origin: Option<&[u64]>) -> Result<Option<CheckFailure>> {
     if body.is_mesh() || body.smlib_refusal().is_some() {
         return Ok(None);
+    }
+    if solidcore_ops::check::detail_wanted() {
+        let copy = body.smlib()?.try_clone().map_err(|e| KernelError::smlib("SMLib copy", e))?;
+        let check = copy.check_owned(solidcraft_smlib::CheckLevel::All).map_err(|e| KernelError::smlib("SMLib's check", e))?;
+        if !check.is_valid() {
+            say_detail(&check_detail(body, &check, label, face_origin));
+        }
+        return Ok(CheckFailure::of(&check));
     }
     let copy = body.smlib()?.try_clone().map_err(|e| KernelError::smlib("SMLib copy", e))?;
     let check = copy.check_owned(solidcraft_smlib::CheckLevel::All).map_err(|e| KernelError::smlib("SMLib's check", e))?;
@@ -417,6 +432,253 @@ pub(crate) fn failing_check_local(body: &Body, faces: &[usize], edges: &[usize])
     let Some((faces, edges)) = numbered else { return failing_check(body) };
     let check = brep.check_local(&faces, &edges, CheckLevel::All).map_err(|e| KernelError::smlib("SMLib's check", e))?;
     Ok(CheckFailure::of(&check))
+}
+
+/// DIAGNOSTIC: the check's full text, then each face and edge its lines name (`[face F]`,
+/// `[edge E]`, `[edge E face F]`, SMLib's indices) as the body's record has it: its record index,
+/// STEP entity (from `face_origin`), surface or curve, a point, its box, its loops and edges, its
+/// knots and its pcurves' knots.
+pub fn check_detail(body: &Body, check: &solidcraft_smlib::CheckReport, label: Option<&str>, face_origin: Option<&[u64]>) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    let _ = writeln!(out, "=== SOLIDCRAFT_CHECK_DETAIL {} ===", label.unwrap_or("body"));
+    let _ = writeln!(out, "SMLib check: {} failed tests:", check.failures);
+    for l in check.text.lines() {
+        let _ = writeln!(out, "  {l}");
+    }
+    // SMLib's face and edge index -> the record's
+    let order = match crate::native::smlib_operand_ordered(body) {
+        Ok((_, Some(o))) => {
+            if !o.pieces.is_empty() {
+                let _ = writeln!(out, "note: SMLib split {} record edges into pieces; edge indices may be off", o.pieces.len());
+            }
+            Some(o)
+        }
+        Ok((_, None)) => {
+            let _ = writeln!(out, "note: SMLib numbers this body unlike its record; indices below are SMLib's, mapped as identity");
+            None
+        }
+        Err(e) => {
+            let _ = writeln!(out, "note: no SMLib order ({e}); indices mapped as identity");
+            None
+        }
+    };
+    let face_of = |s: usize| order.as_ref().and_then(|o| o.faces.get(s).copied()).unwrap_or(s);
+    let edge_of = |s: usize| order.as_ref().and_then(|o| o.edges.get(s).copied()).unwrap_or(s);
+    let mut faces: Vec<usize> = Vec::new();
+    let mut edges: Vec<(usize, Option<usize>)> = Vec::new();
+    for l in check.text.lines() {
+        let mut rest = l;
+        while let Some(at) = rest.find(" [") {
+            rest = &rest[at + 2..];
+            let Some((tag, after)) = rest.split_once(']') else { break };
+            let words: Vec<&str> = tag.split_whitespace().collect();
+            let num = |i: usize| words.get(i).and_then(|w| w.parse::<usize>().ok());
+            match words.first().copied() {
+                Some("face") => {
+                    if let Some(f) = num(1).filter(|f| !faces.contains(f)) {
+                        faces.push(f);
+                    }
+                }
+                Some("edge") => {
+                    let face = if words.get(2) == Some(&"face") { num(3) } else { None };
+                    if let Some(e) = num(1).filter(|e| !edges.contains(&(*e, face))) {
+                        edges.push((e, face));
+                    }
+                    if let Some(f) = face.filter(|f| !faces.contains(f)) {
+                        faces.push(f);
+                    }
+                }
+                _ => {}
+            }
+            rest = after;
+        }
+    }
+    if faces.is_empty() && edges.is_empty() {
+        let _ = writeln!(out, "no [face]/[edge] tags in the check text: no entity could be named");
+    }
+    let rec = body.record();
+    let vertex = |v: u32| rec.vertices.get(v as usize).map(|x| x.point);
+    let fmt_pt = |p: [f64; 3]| format!("({:.6}, {:.6}, {:.6})", p[0], p[1], p[2]);
+    let boxed = |pts: &mut dyn Iterator<Item = [f64; 3]>| -> Option<([f64; 3], [f64; 3])> {
+        let mut b: Option<([f64; 3], [f64; 3])> = None;
+        for p in pts {
+            let (lo, hi) = b.get_or_insert((p, p));
+            for d in 0..3 {
+                lo[d] = lo[d].min(p[d]);
+                hi[d] = hi[d].max(p[d]);
+            }
+        }
+        b
+    };
+    let fmt_box = |b: Option<([f64; 3], [f64; 3])>| b.map_or("-".to_string(), |(lo, hi)| format!("{} .. {}", fmt_pt(lo), fmt_pt(hi)));
+    let step_of = |r: usize| face_origin.and_then(|o| o.get(r)).map_or("-".to_string(), |id| format!("#{id}"));
+    for s in faces {
+        let r = face_of(s);
+        let Some(face) = rec.faces.get(r) else {
+            let _ = writeln!(out, "FACE smlib {s} -> record {r}: no such record face");
+            continue;
+        };
+        let mut loop_edges = 0usize;
+        let mut kinds = Vec::new();
+        let mut seen = Vec::new();
+        let mut seams = Vec::new();
+        let mut pts = Vec::new();
+        for lp in &face.loops {
+            match lp {
+                solidcore_record::brep::Loop::Edges { edges } => {
+                    kinds.push(format!("edges({})", edges.len()));
+                    loop_edges += edges.len();
+                    for oe in edges {
+                        if seen.contains(&oe.edge) {
+                            seams.push(oe.edge);
+                        }
+                        seen.push(oe.edge);
+                        if let Some(e) = rec.edges.get(oe.edge as usize) {
+                            pts.extend(e.vertices.iter().filter_map(|v| vertex(*v)));
+                        }
+                    }
+                }
+                solidcore_record::brep::Loop::Vertex { vertex: v } => {
+                    kinds.push("vertex".to_string());
+                    pts.extend(vertex(*v));
+                }
+            }
+        }
+        let _ = writeln!(
+            out,
+            "FACE smlib {s} record {r} step {} surface {} nurbs-form {} domain u[{:.9}, {:.9}] v[{:.9}, {:.9}]",
+            step_of(r),
+            surface_words(&face.surface),
+            face.nurbs.as_ref().map_or("no".to_string(), surface_words),
+            face.domain[0][0],
+            face.domain[0][1],
+            face.domain[1][0],
+            face.domain[1][1],
+        );
+        let _ = writeln!(
+            out,
+            "  loops {} [{}] edges {} seam edges (used twice) {:?} point {} box(loop vertices) {} box(control net) {}",
+            face.loops.len(),
+            kinds.join(", "),
+            loop_edges,
+            seams,
+            pts.first().map_or("-".to_string(), |p| fmt_pt(*p)),
+            fmt_box(boxed(&mut pts.iter().copied())),
+            fmt_box(boxed(&mut net_points(face.nurbs.as_ref().unwrap_or(&face.surface)).into_iter())),
+        );
+        let _ = writeln!(out, "  surface {:?}", short(&face.surface));
+        for (li, lp) in face.loops.iter().enumerate() {
+            if let solidcore_record::brep::Loop::Edges { edges } = lp {
+                let list: Vec<String> = edges.iter().map(|oe| format!("{}{}", oe.edge, if oe.forward { "+" } else { "-" })).collect();
+                let _ = writeln!(out, "  loop {li}: {}", list.join(" "));
+            }
+        }
+    }
+    for (s, f) in edges {
+        let r = edge_of(s);
+        let Some(edge) = rec.edges.get(r) else {
+            let _ = writeln!(out, "EDGE smlib {s} -> record {r}: no such record edge");
+            continue;
+        };
+        let owners: Vec<String> = edge.uses.iter().map(|u| format!("{} ({})", u.face, step_of(u.face as usize))).collect();
+        let _ = writeln!(
+            out,
+            "EDGE smlib {s} record {r}{} curve {} interval [{:.9}, {:.9}] tol {} faces [{}] start {} end {}",
+            f.map_or(String::new(), |f| format!(" (use on smlib face {f} = record face {})", face_of(f))),
+            curve_words(&edge.curve),
+            edge.interval[0],
+            edge.interval[1],
+            edge.tolerance,
+            owners.join(", "),
+            vertex(edge.vertices[0]).map_or("-".to_string(), fmt_pt),
+            vertex(edge.vertices[1]).map_or("-".to_string(), fmt_pt),
+        );
+        let _ = writeln!(out, "  curve knots {:?}", curve_knots(edge.nurbs.as_ref().unwrap_or(&edge.curve)));
+        for u in &edge.uses {
+            let Some(solidcore_record::brep::Loop::Edges { edges }) = rec.faces.get(u.face as usize).and_then(|x| x.loops.get(u.r#loop as usize)) else {
+                continue;
+            };
+            let Some(oe) = edges.get(u.position as usize) else { continue };
+            let (knots, pts) = match &oe.pcurve {
+                solidcore_record::brep::Curve2::Spline { knots, points } => (knots, points.iter().map(|p| format!("({:.9}, {:.9})", p[0], p[1])).collect::<Vec<_>>()),
+                solidcore_record::brep::Curve2::RationalSpline { knots, homogeneous } => {
+                    (knots, homogeneous.iter().map(|h| format!("({:.9}, {:.9}; w {:.6})", h[0] / h[2], h[1] / h[2], h[2])).collect())
+                }
+            };
+            let _ = writeln!(out, "  pcurve on face {} loop {} pos {} forward {}: knots {:?}", u.face, u.r#loop, u.position, oe.forward, knots);
+            let _ = writeln!(out, "    uv control points {}", pts.join(" "));
+        }
+    }
+    let _ = write!(out, "=== end ===");
+    out
+}
+
+#[allow(clippy::print_stderr)]
+fn say_detail(text: &str) {
+    eprintln!("{text}");
+}
+
+fn surface_words(s: &solidcore_record::brep::Surface) -> String {
+    use solidcore_record::brep::Surface as S;
+    match s {
+        S::Plane { .. } => "plane".into(),
+        S::PlaneThrough { .. } => "plane(3 points)".into(),
+        S::Cylinder { radius, .. } => format!("cylinder r={radius}"),
+        S::Cone { radius_at_origin, half_angle, .. } => format!("cone r0={radius_at_origin} half_angle={half_angle}"),
+        S::Sphere { radius, .. } => format!("sphere r={radius}"),
+        S::Torus { major_radius, minor_radius, tube_start, .. } => format!("torus R={major_radius} r={minor_radius} tube_start={tube_start}"),
+        S::BallPatch { radius, .. } => format!("ball patch r={radius}"),
+        S::Spline { u_knots, v_knots, points } => {
+            format!("bspline {}x{} u_knots {:?} v_knots {:?}", points.len(), points.first().map_or(0, Vec::len), u_knots, v_knots)
+        }
+        S::RationalSpline { u_knots, v_knots, homogeneous } => {
+            format!("rational bspline {}x{} u_knots {:?} v_knots {:?}", homogeneous.len(), homogeneous.first().map_or(0, Vec::len), u_knots, v_knots)
+        }
+        S::PlacedRevolution { forward, .. } => format!("placed revolution forward={forward}"),
+        S::Blend { .. } => "blend".into(),
+        S::Sweep { .. } => "sweep".into(),
+    }
+}
+
+/// The surface without its (possibly large) nets: frames and sizes of analytic ones.
+fn short(s: &solidcore_record::brep::Surface) -> String {
+    use solidcore_record::brep::Surface as S;
+    match s {
+        S::Spline { .. } | S::RationalSpline { .. } | S::Blend { .. } | S::Sweep { .. } => surface_words(s),
+        S::PlacedRevolution { origin, axis, forward, .. } => format!("placed revolution origin {origin:?} axis {axis:?} forward {forward}"),
+        other => format!("{other:?}"),
+    }
+}
+
+fn net_points(s: &solidcore_record::brep::Surface) -> Vec<[f64; 3]> {
+    use solidcore_record::brep::Surface as S;
+    match s {
+        S::Spline { points, .. } => points.iter().flatten().copied().collect(),
+        S::RationalSpline { homogeneous, .. } => homogeneous.iter().flatten().map(|h| [h[0] / h[3], h[1] / h[3], h[2] / h[3]]).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn curve_words(c: &solidcore_record::brep::Curve) -> String {
+    use solidcore_record::brep::Curve as C;
+    match c {
+        C::Line { .. } => "line".into(),
+        C::Circle { radius, .. } => format!("circle r={radius}"),
+        C::Ellipse { radii, .. } => format!("ellipse {radii:?}"),
+        C::Polyline { points } => format!("polyline {}", points.len()),
+        C::Spline { points, .. } => format!("bspline {} points", points.len()),
+        C::RationalSpline { homogeneous, .. } => format!("rational bspline {} points", homogeneous.len()),
+        C::SurfaceIntersection { .. } => "intersection curve".into(),
+    }
+}
+
+fn curve_knots(c: &solidcore_record::brep::Curve) -> Option<&[f64]> {
+    use solidcore_record::brep::Curve as C;
+    match c {
+        C::Spline { knots, .. } | C::RationalSpline { knots, .. } => Some(knots.as_slice()),
+        _ => None,
+    }
 }
 
 /// What SMLib's check failed in a body: how many tests failed, and each test that failed, where
@@ -456,9 +718,14 @@ impl CheckFailure {
         // "AssertValid skipped" says why the second half of the check did not run: not a test failed.
         for line in check.text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("AssertValid skipped")) {
             // The test's name ends where its values or its owner start.
-            let name =
-                [line.find(" ("), line.find(" [owner")].into_iter().flatten().min().map_or(line, |end| line.get(..end).unwrap_or(line)).trim_end();
-            let owner = line.rsplit_once("[owner ").and_then(|(_, rest)| rest.strip_suffix(']')).map(str::trim).filter(|o| !o.is_empty());
+            let name = [line.find(" ("), line.find(" [owner"), line.find(" [face"), line.find(" [edge")]
+                .into_iter()
+                .flatten()
+                .min()
+                .map_or(line, |end| line.get(..end).unwrap_or(line))
+                .trim_end();
+            let owner =
+                line.rsplit_once("[owner ").and_then(|(_, rest)| rest.split_once(']')).map(|(owner, _)| owner.trim()).filter(|o| !o.is_empty());
             let i = match tests.iter().position(|t| t.name == name) {
                 Some(i) => i,
                 None => {

@@ -166,7 +166,12 @@ impl Outcome {
 pub(super) fn check(job: &Job) -> Outcome {
     // On a worker thread: the span says which part it checks (#22473).
     let _span = solidcraft_profile::span("import", "step.check").arg("part", &job.label);
-    check_body(&job.body)
+    match crate::validation::failing_check_from(&job.body, Some(&job.label), Some(&job.source.face_origin)) {
+        Ok(None) => Outcome::Passes,
+        Ok(Some(failure)) => Outcome::NeedsRepair(failure),
+        Err(_) if solidcraft_smlib::stop::current().is_some_and(|s| s.is_stopped()) => Outcome::Stopped,
+        Err(e) => Outcome::CouldNotRun(format!("SMLib's check could not run: {e}")),
+    }
 }
 
 /// SMLib's check of `body`, as [`check`] says it.
