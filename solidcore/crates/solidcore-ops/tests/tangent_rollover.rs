@@ -4758,3 +4758,18 @@ fn lf7_probe_20532() {
     );
     report("E", &e, &[[30.0, 10.0, 10.0]], 1.0, 8791.8420);
 }
+
+/// lf7 #13696 probe (never in a PR).
+#[test]
+fn lf7_probe_13696() {
+    for r in [0.5, 0.55, 0.6, 1.0, 2.0] {
+        let b = make_box([0.0; 3], [20.0; 3]).unwrap();
+        let e = edge_at(&b, [10.0, 20.0, 20.0]);
+        blend(&b, Blend::Round, &[e], &[3.0], &[], Corners::Filled).unwrap();
+        let top = edge_at(&b, [0.0, 8.0, 20.0]);
+        match blend(&b, Blend::Round, &[top], &[r], &[], Corners::Filled) {
+            Ok(_) => eprintln!("LF7T r {r}: builds {:.6}", b.volume(1e-9).unwrap()),
+            Err(err) => eprintln!("LF7T r {r}: refused {err} / {err:?}"),
+        }
+    }
+}
