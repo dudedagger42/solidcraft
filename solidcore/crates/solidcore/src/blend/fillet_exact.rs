@@ -3674,6 +3674,7 @@ fn keep_circle_chord(
 ) -> Result<()> {
     use crate::surface::procedural_blend::chamfer::ChamferDefinition;
     let Some((spine, feet)) = circle_chord_feet(blend) else {
+        eprintln!("LF7P no feet {:?}", blend.offsets.map(|o| o.kind));
         return Ok(());
     };
     // each face's unit normal at its foot towards the spine, in the half-plane
@@ -3716,6 +3717,13 @@ fn keep_circle_chord(
     let Some(surface) = pseudo.geom_mut(g)?.fillet_surface_mut(None)? else {
         return Ok(());
     };
+    eprintln!(
+        "LF7P keep_circle_chord net {} recertify {:?} feet {:?} implicit {:?}",
+        crate::blend::definition_check::surface_kind_name(surface),
+        round.recertify(k, surface),
+        circle_chord_feet(blend),
+        circle_chord_implicit(blend)
+    );
     if !matches!(surface.kind(), SurfaceKind::Cone(_)) || round.recertify(k, surface).is_err() {
         return Ok(());
     }

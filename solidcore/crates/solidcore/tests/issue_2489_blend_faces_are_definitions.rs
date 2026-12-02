@@ -561,3 +561,37 @@ fn a_cylinder_rim_chamfer_is_a_cone_by_its_definition_up_to_its_apex() {
         assert!(fails.is_empty(), "chamfer {d}: {fails:?}");
     }
 }
+
+#[test]
+fn lf7_probe_ridges() {
+    use solidcore::primitive::api_primitives::create_cone;
+    use solidcore::boolean::api_brep::boolean_difference;
+    for (name, d) in [("parallel", 2.0), ("square", 2.0)] {
+        let mut k = kernel();
+        let (mut b, at) = if name == "parallel" {
+            let a = create_cone(&mut k, Point3::new(0.0, 0.0, 0.0), 20.0, 10.0, 10.0).unwrap();
+            let bb = create_cone(&mut k, Point3::new(0.0, 0.0, -10.0), 10.0, 20.0, 10.0).unwrap();
+            match boolean_union(&mut k, a, bb) {
+                Ok(r) => (r, [20.0, 0.0, 0.0]),
+                Err(e) => { eprintln!("LF7P {name}: union {e:?}"); continue; }
+            }
+        } else {
+            let a = create_cone(&mut k, Point3::new(0.0, 0.0, 0.0), 30.0, 20.0, 10.0).unwrap();
+            let bb = create_cone(&mut k, Point3::new(0.0, 0.0, -1.0), 9.0, 21.0, 12.0).unwrap();
+            match boolean_difference(&mut k, a, bb) {
+                Ok(r) => (r, [20.0, 0.0, 10.0]),
+                Err(e) => { eprintln!("LF7P {name}: diff {e:?}"); continue; }
+            }
+        };
+        eprintln!("LF7P {name}: faces {}", b.face_list().len());
+        let e = pick(&k, &b, at);
+        match fillet_edges(&mut k, &mut b, &[e], d, 0, 1, 1.0) {
+            Ok(_) => {}
+            Err(e) => { eprintln!("LF7P {name}: chamfer {e:?}"); continue; }
+        }
+        for m in made(&k) {
+            let s = b.face(m.face).unwrap().surface.as_ref().unwrap();
+            eprintln!("LF7P {name}: face {:?} kind {} def {}", m.kind, solidcore::blend::definition_check::surface_kind_name(s), is_definition(s));
+        }
+    }
+}
