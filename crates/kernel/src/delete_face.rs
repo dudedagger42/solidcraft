@@ -1344,6 +1344,7 @@ impl Gap {
                 if let Some(slot) = asm.faces.get_mut(g) {
                     *slot = None;
                 }
+                asm.move_vertex_loops(g, f);
                 merged_into.insert(g, f);
             }
             for fs in efaces.values_mut().chain(vfaces.values_mut()) {
