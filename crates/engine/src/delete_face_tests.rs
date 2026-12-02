@@ -109,3 +109,33 @@ fn a_stale_name_deletes_nothing_when_the_point_holds_no_face_or_several() {
         assert!(volume(&mut s, "B") < 24000.0 - 1.0, "{point:?}: the fillet stays");
     }
 }
+
+/// A 60 x 40 x 10 plate with a blind hole, r3 and 5 deep from the top at (30, 20), and a point on
+/// the hole's wall. The wall alone leaves the floor with no edge, so the plain heal refuses it.
+fn blind_hole() -> (Session, Value) {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 60, "width": 40, "height": 10, "body_name": "Plate"}));
+    run(&mut s, "solid.cylinder", json!({"base": [30, 20, 5], "radius": 3, "height": 6, "body_name": "Drill"}));
+    run(&mut s, "solid.combine", json!({"target": "Plate", "tools": ["Drill"], "operation": "cut"}));
+    assert!(volume(&mut s, "Plate") < 24000.0 - 100.0);
+    (s, json!([[33, 20, 7.5]]))
+}
+
+fn faces(s: &Session, body: &str) -> usize {
+    s.model.state().body(body).map_or(0, |b| b.body.face_count())
+}
+
+/// The wall alone deletes the floor it closes in too: the plate heals whole, the reply says the
+/// face it added, and one undo puts the hole back.
+#[test]
+fn a_blind_holes_wall_alone_takes_its_floor_and_says_so() {
+    let (mut s, wall) = blind_hole();
+    let holed = volume(&mut s, "Plate");
+    let r = run(&mut s, "face.delete", json!({"faces": wall, "body": "Plate"}));
+    assert!((volume(&mut s, "Plate") - 24000.0).abs() < 1e-3 * 24000.0, "{}", volume(&mut s, "Plate"));
+    assert_eq!(faces(&s, "Plate"), 6);
+    let warning = r["warning"].as_str().unwrap_or_default();
+    assert!(warning.contains("Delete Face: also removed 1 face (the face closed in by the pick)"), "{r}");
+    run(&mut s, "edit.undo", json!({}));
+    assert!((volume(&mut s, "Plate") - holed).abs() < 1e-6 * holed, "one undo step");
+}
