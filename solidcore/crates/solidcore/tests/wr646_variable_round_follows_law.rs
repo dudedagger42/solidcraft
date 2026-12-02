@@ -2063,3 +2063,34 @@ fn lf7_probe_19189_edges() {
         eprintln!("LF7B face {} {}:\n{}", f.index(), solidcore::blend::definition_check::surface_kind_name(srf), lines.join("\n"));
     }
 }
+
+/// lf7 #19189 trim probe (never in a PR).
+#[test]
+fn lf7_probe_19189_trims() {
+    use solidcore::boolean::api_brep::boolean_union;
+    use solidcore::curve::curve::p5::make_curve_cache;
+    use solidcore::primitive::api_primitives::create_sphere;
+    use solidcore::topology::edgeuse::p1::uv_trim_curve;
+    let mut k = Kernel::default();
+    let b = create_box(&mut k, Vec3::ZERO, 50.0, 50.0, 50.0).unwrap();
+    let s = create_sphere(&mut k, Vec3::new(64.999, 25.0, 25.0), 15.0).unwrap();
+    let b = boolean_union(&mut k, b, s).unwrap();
+    for &e in b.edge_list() {
+        let c3 = edge::curve(&b, e).unwrap().unwrap();
+        let kind3: String = format!("{:?}", c3.kind()).chars().take(10).collect();
+        for eu in solidcore::topology::edge::edgeuses(&b, e, None, None).unwrap() {
+            let (uv, _) = uv_trim_curve(&b, eu).unwrap();
+            let Some(uv) = uv else { continue };
+            let kind: String = format!("{:?}", uv.kind()).chars().take(10).collect();
+            let ivl = uv.natural_interval();
+            let knots = uv.knots(&k, None).map(|(k, _)| k).unwrap_or_default();
+            let cache = make_curve_cache::<()>(&k, uv, None);
+            eprintln!(
+                "LF7U e{} {kind3} eu{}: uv {kind} ivl {ivl:?} knots {knots:?} cache {:?}",
+                e.index(),
+                eu.index(),
+                cache.as_ref().map(|c| c.spans().len()).map_err(|e| format!("{e:?}").chars().take(300).collect::<String>())
+            );
+        }
+    }
+}
