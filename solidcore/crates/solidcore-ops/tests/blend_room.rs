@@ -408,13 +408,16 @@ fn lf6_probe_18506_spindle_torus_slot() {
     let cut = make_box([-7.0, -40.0, -4.5], [14.0, 80.0, 9.0]).unwrap();
     let b = solidcore_ops::boolean::boolean(b, cut, BooleanOp::Subtract).unwrap().unwrap();
     println!("LF6T cut vol={:.4}", volume(&b));
-    for r in [2.0, 1.0, 0.5] {
+    let all = [[-7.0, 1.651952215020458e-7, 1.6241418636143585], [7.0, -4.1292499834791005, 2.350600328901952], [7.0, 4.1292499834791005, 2.350600328901952]];
+    let sets: Vec<Vec<[f64; 3]>> = vec![all.to_vec(), vec![all[0]], vec![all[1]], vec![all[1], all[2]]];
+    for (si, picks) in sets.iter().enumerate() {
+    for r in [2.0, 1.8, 1.6, 1.4, 1.2] {
         let c = b.copy().unwrap();
-        let picks = [[-7.0, 1.651952215020458e-7, 1.6241418636143585], [7.0, -4.1292499834791005, 2.350600328901952], [7.0, 4.1292499834791005, 2.350600328901952]];
         let edges: Vec<(usize, f64)> = picks.iter().map(|p| lf6_nearest(&c, *p)).collect();
         let idx: Vec<usize> = edges.iter().map(|e| e.0).collect();
         let res = blend(&c, Blend::Round, &idx, &[r], &[], Corners::Filled);
         let valid = res.is_ok() && c.check(CheckLevel::All).map(|x| x.is_valid()).unwrap_or(false);
-        println!("LF6T r={r} picks={edges:?} valid={valid} -> {:?}", res.map(|_| "ok"));
+        println!("LF6T set={si} r={r} valid={valid} -> {:?}", res.map(|_| "ok"));
+    }
     }
 }
