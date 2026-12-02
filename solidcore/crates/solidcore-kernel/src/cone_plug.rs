@@ -212,6 +212,14 @@ mod tests {
 
     const Z: Vec3 = Vec3::new(0.0, 0.0, 1.0);
 
+    /// Whether two profiles have the same points, within rounding.
+    fn near(p: &[[f64; 2]], q: &[[f64; 2]]) -> bool {
+        p.len() == q.len()
+            && p.iter()
+                .zip(q)
+                .all(|(a, b)| (a[0] - b[0]).abs() < 1e-12 && (a[1] - b[1]).abs() < 1e-12)
+    }
+
     /// A hole of radius 3 through a plate from z 0 to 5, its rim chamfered by 1: the chamfer's
     /// cone has its apex on the axis at z 1 and a half-angle of 45 degrees.
     fn hole_chamfer() -> (Cone, Vec<Vec3>, Vec<Cylinder>) {
@@ -245,9 +253,13 @@ mod tests {
         let (cone, rims, walls) = hole_chamfer();
         let p = plug(&[cone], &rims, &walls, &[underside(true)], 1e-9).unwrap();
         assert!(p.add);
-        assert_eq!(
-            p.profile,
-            vec![[0.0, -1.0], [3.0, -1.0], [3.0, 3.0], [0.0, 0.0]]
+        assert!(
+            near(
+                &p.profile,
+                &[[0.0, -1.0], [3.0, -1.0], [3.0, 3.0], [0.0, 0.0]]
+            ),
+            "{:?}",
+            p.profile
         );
         let world = |[rho, h]: [f64; 2]| p.origin + p.x * rho + p.axis * h;
         assert!(((world([3.0, 3.0]) - Vec3::new(0.0, 0.0, 4.0)).len() - 3.0).abs() < 1e-12);
@@ -276,14 +288,11 @@ mod tests {
             r: 3.0,
         }];
         let p = plug(&[cone], &rims, &walls, &[underside(true)], 1e-9).unwrap();
-        let [b, c, d] = p.profile[..] else {
-            panic!("{:?}", p.profile)
-        };
         assert!(
-            (b[0] - 1.0).abs() < 1e-12 && (b[1] - 1.0).abs() < 1e-12,
-            "{b:?}"
+            near(&p.profile, &[[1.0, 1.0], [3.0, 1.0], [3.0, 3.0]]),
+            "{:?}",
+            p.profile
         );
-        assert_eq!((c, d), ([3.0, 1.0], [3.0, 3.0]));
         // a floor deleted under it would let the cone run on into the plate: not this plug
         assert_eq!(
             plug(&[cone], &rims, &walls, &[underside(false)], 1e-9),
