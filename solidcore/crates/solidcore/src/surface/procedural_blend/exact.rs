@@ -698,7 +698,7 @@ impl ExactRound {
                     .map(|x| (*x - o).length())
                     .fold(0.0_f64, f64::max);
                 let turn = det::atan2(n2.cross(n).length(), n2.dot(n).abs());
-                turn * reach
+                turn * (reach + (o2 - o).length())
                     + (o2 - o).dot(n).abs()
                     + 64.0 * f64::EPSILON * (reach + (o2 - o).length())
             }

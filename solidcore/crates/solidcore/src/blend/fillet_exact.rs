@@ -3686,11 +3686,28 @@ fn keep_circle_chord(
     let refused = |why| SolidError::invalid_input(OP_CIRCLE_CHORD, why);
     let (spine, feet) =
         circle_chord_feet(blend).ok_or_else(|| refused("the class gives the chamfer no feet"))?;
+    let mut inputs = inputs;
     let offsets = inputs.offsets.map(f64::abs);
     let s = ops.solver();
     let chamfer = match s.chamfer {
         Some(c) if c.holds(offsets) => c,
-        Some(_) => return Err(refused("the chamfer's sizes are not its solver's offsets")),
+        // (the class's offsets are measured on the offset faces, to the solver's tolerance,
+        // not to rounding: sizes within the class's tolerance of them are the solver's, and
+        // the definition is read with their own offsets)
+        Some(c) => {
+            let own = c.offsets()?;
+            if own
+                .iter()
+                .zip(offsets)
+                .any(|(a, b)| !((a - b).abs() <= inputs.tol))
+            {
+                return Err(refused("the chamfer's sizes are not its solver's offsets"));
+            }
+            for (o, a) in inputs.offsets.iter_mut().zip(own) {
+                *o = o.signum() * a;
+            }
+            c
+        }
         None => {
             // each face's unit normal at its foot towards the spine, in the half-plane
             let mut inward = [Point2::new(0.0, 0.0); 2];
@@ -3728,7 +3745,8 @@ fn keep_circle_chord(
         return Err(Failure::new(
             OP,
             BlendFailure::Defect {
-                why: "the fillet geometry has no surface though the exact build that just                       succeeded stored one in it",
+                why: "the fillet geometry has no surface though the exact build that just \
+                      succeeded stored one in it",
             },
         )
         .with_status(SM_ERR_NULL_POINTER)
