@@ -218,3 +218,89 @@ fn a_variable_round_whose_balls_fold_is_refused_by_each_call() {
         assert_eq!(b.to_record().unwrap().0, before, "{call}");
     }
 }
+
+/// PROBE lf6 F2 cause 3 (not for a PR).
+fn lf6_kink_prism(kink: f64, convex: bool, h: f64) -> Body {
+    let t = if convex { -kink } else { kink }.to_radians();
+    let (u, n) = ([t.cos(), t.sin()], [t.sin(), -t.cos()]);
+    let mut p = vec![
+        (0.0, 0.0),
+        (50.0, 0.0),
+        (50.0 + 40.0 * u[0], 40.0 * u[1]),
+        (50.0 + 40.0 * u[0] + 30.0 * n[0], 40.0 * u[1] + 30.0 * n[1]),
+        (0.0, -30.0),
+    ];
+    p.reverse();
+    prism(&p, h)
+}
+
+fn lf6_top_chain(b: &Body, h: f64) -> Vec<usize> {
+    let (record, _order) = b.to_record().unwrap();
+    let near = |i: u32| {
+        let q = record.vertices[i as usize].point;
+        (q[2] - h).abs() < 1e-9 && ((q[0] - 50.0).powi(2) + q[1].powi(2)).sqrt() < 1.0
+    };
+    let top = |i: u32| (record.vertices[i as usize].point[2] - h).abs() < 1e-9;
+    let mut out = Vec::new();
+    for (i, e) in record.edges.iter().enumerate() {
+        let [s, t] = e.vertices;
+        if top(s) && top(t) && (near(s) || near(t)) {
+            out.push(i);
+        }
+    }
+    out
+}
+
+#[test]
+#[ignore]
+fn lf6_probe_round_past_a_narrow_corner_round() {
+    for fixes in ["all", "rig"] {
+        for kink in [3.1, 9.1] {
+            for convex in [false, true] {
+                for big in [1.5, 1.9, 1.99, 2.0, 2.5, 5.0, 8.0] {
+                    if fixes == "all" {
+                        all_fixes();
+                    } else {
+                        session::set_thread_fixes(
+                            solidcraft_fixes::solidcraft_fix_names(),
+                        )
+                        .unwrap();
+                    }
+                    let h = 12.0;
+                    let b = lf6_kink_prism(kink, convex, h);
+                    let up = edge_at(&b, [50.0, 0.0, h / 2.0]);
+                    let r1 = blend(&b, Blend::Round, &[up], &[2.0], &[], Corners::Filled);
+                    let chain = lf6_top_chain(&b, h);
+                    let before = volume(&b);
+                    let t0 = std::time::Instant::now();
+                    let r = {
+                        let (_rec, order) = b.to_record().unwrap();
+                        blend_ordered_probe(&b, &order, &chain, big)
+                    };
+                    let ms = t0.elapsed().as_millis();
+                    let valid = r.is_ok() && b.check(CheckLevel::All).map(|c| c.is_valid()).unwrap_or(false);
+                    println!(
+                        "LF6F2 fixes={fixes} kink={kink} convex={convex} R={big} corner={:?} chain={} ms={ms} valid={valid} off={:.6} -> {:?}",
+                        r1.as_ref().map(|_| "ok").map_err(|e| format!("{e:?}")),
+                        chain.len(),
+                        before - volume(&b),
+                        r.map(|_| "ok")
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn lf6_probe_order_edges(order: &Order, chain: &[usize]) -> Vec<usize> {
+    let _ = order;
+    chain.to_vec()
+}
+
+fn blend_ordered_probe(b: &Body, order: &Order, chain: &[usize], r: f64) -> Result<Blended> {
+    let edges = lf6_probe_order_edges(order, chain);
+    blend_ordered(b, order, Blend::Round, &edges, &[r], &[], Corners::Filled, BlendOptions::default())
+}
+
+#[path = "../../solidcore/tests/support/solidcraft_fixes.rs"]
+mod solidcraft_fixes;
