@@ -2886,17 +2886,18 @@ pub fn may_kink(face: &Surface) -> bool {
 }
 
 /// Whether the net `n` turns across its knot line `kn` of direction `c` (0 a line of
-/// constant u). A knot of multiplicity the degree puts the line on a control row i (the
-/// row before the knot's first place in the knot vector), and the face is G1 across it
-/// exactly where `det[R_{i-1}, R_i, R_{i+1}, R_i']` vanishes along the line, R the rows
-/// as homogeneous curves in the other parameter and ' along it (rational nets too): on
-/// each of the line's spans a polynomial of degree under `4 q`, which `4 q` points decide.
-/// The line turns where that determinant, enclosed in interval arithmetic from the stored
-/// net, holds no 0 at one of them; a knot past the degree's multiplicity parts the face,
-/// and a row the net lacks is taken as turning. A knot under the degree's multiplicity
-/// does not turn.
+/// constant u) on the line's span holding `at`, the other parameter. A knot of
+/// multiplicity the degree puts the line on a control row i (the row before the knot's
+/// first place in the knot vector), and the face is G1 across it exactly where
+/// `det[R_{i-1}, R_i, R_{i+1}, R_i']` vanishes along the line, R the rows as homogeneous
+/// curves in the other parameter and ' along it (rational nets too): on each of the line's
+/// spans a polynomial of degree under `4 q`, which `4 q` points decide. The line turns on
+/// that span where the determinant, enclosed in interval arithmetic from the stored net,
+/// holds no 0 at one of them; a knot past the degree's multiplicity parts the face, and a
+/// row the net lacks is taken as turning. A knot under the degree's multiplicity does not
+/// turn.
 #[must_use]
-pub fn knot_line_turns(n: &Nurbs, c: usize, kn: f64) -> bool {
+pub fn knot_line_turns(n: &Nurbs, c: usize, kn: f64, at: f64) -> bool {
     let (kv, p, count, ov, q, ocount) = if c == 0 {
         (&n.u, n.p, n.nu, &n.v, n.q, n.nv)
     } else {
@@ -2928,10 +2929,11 @@ pub fn knot_line_turns(n: &Nurbs, c: usize, kn: f64) -> bool {
         Ivl::from(n.pw.get(4 * at + d).copied().unwrap_or(f64::NAN))
     };
     let samples = 4 * q.max(1);
-    for kk in q..ocount {
+    {
+        let kk = span(ov, q, ocount, at);
         let (a, b) = (knot(ov, kk as isize), knot(ov, kk as isize + 1));
         if a >= b {
-            continue;
+            return false;
         }
         for l in 0..samples {
             let t = a + (b - a) * (l as f64 + 0.5) / samples as f64;
@@ -3035,7 +3037,7 @@ pub fn foot_pieces(
                 kn > first
                     && kn < last
                     && kv.iter().filter(|&&kj| kj == kn).count() >= p
-                    && knot_line_turns(&n, c, kn)
+                    && knot_line_turns(&n, c, kn, x.get(2 * f + 1 - c).copied().unwrap_or(f64::NAN))
             };
             if let Some(slot) = pieces.get_mut(q) {
                 *slot = Some(FootPiece {

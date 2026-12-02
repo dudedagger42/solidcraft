@@ -2010,7 +2010,11 @@ impl GnSectionFsg {
                     next.push(*a);
                     for &dk in &inner {
                         let q = 2 * f + c;
-                        let kinks = turns && knot_line_turns(nf, c, dk);
+                        // (on the line's spans the feet's other parameter is in at either station)
+                        let other = q ^ 1;
+                        let kinks = turns
+                            && (knot_line_turns(nf, c, dk, param(a, other, 0, 0))
+                                || knot_line_turns(nf, c, dk, param(b, other, 0, 0)));
                         let xa = param(a, q, 0, 0);
                         let xb = param(b, q, 0, 0);
                         if !crosses_knot(xa, xb, dk) {
