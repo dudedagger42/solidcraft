@@ -2874,8 +2874,18 @@ pub struct FootPiece {
     pub hi_kink: bool,
 }
 
-/// The pieces [`FootPiece`] the feet `x` lie in on their supports: none for a support that is
-/// not a B-spline or is a blend's definition, nor for a foot on a knot line (within the
+/// Whether `face` may turn across a knot line of its net: only a stored B-spline surface.
+/// Every other kind is smooth by its type, though its net's knots may be full (a rational
+/// circle's quarter knots are G1 lines of multiplicity 2 on a degree-2 net), and a support
+/// that is a definition is solved on S, not its net, whose knot lines are the stations
+/// ([`surface_partials_pinned`] takes no pin there).
+#[must_use]
+pub fn may_kink(face: &Surface) -> bool {
+    matches!(face.kind(), SurfaceKind::BSpline(_))
+}
+
+/// The pieces [`FootPiece`] the feet `x` lie in on their supports: none for a support that
+/// [`may_kink`] says cannot turn at its knots, nor for a foot on a knot line (within the
 /// margin a crossing station is placed by, [`feet_on_knots`]'s), which names no piece.
 ///
 /// # Errors
@@ -2888,9 +2898,7 @@ pub fn foot_pieces(
 ) -> Result<[Option<FootPiece>; 4]> {
     let mut pieces = [None; 4];
     for (f, face) in faces.into_iter().enumerate() {
-        // (a support that is a definition is solved on S, not its net, whose knot lines
-        // are the stations: [`surface_partials_pinned`] takes no pin there)
-        if matches!(face.kind(), SurfaceKind::ProceduralBlend(_)) {
+        if !may_kink(face) {
             continue;
         }
         let Some(bs) = as_b_spline(k, face)? else {

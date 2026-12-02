@@ -27,8 +27,8 @@ use super::definition_box::{definition_enclosable, gn_def_face_of, GnDefs};
 use super::form::{gn_form, gn_form_normalized, hermite_knots, hermite_points_sided};
 use super::series::{Trunc, VSer};
 use super::station::{
-    feet_on_knots, gn_solve_station_with, smax, surface_partials, vec3, GnStation, Nurbs,
-    StationOptions,
+    feet_on_knots, gn_solve_station_with, may_kink, smax, surface_partials, vec3, GnStation,
+    Nurbs, StationOptions,
 };
 use super::tay::{
     acos_clamped, gn_area_sum, gn_half_angle, gn_invert, gn_target, gn_wedge_cos, GnAreaCells,
@@ -2000,8 +2000,10 @@ impl GnSectionFsg {
         // a station wherever a foot crosses a knot line of its face: the face is only as
         // smooth there as the knot allows, and a span's enclosures are taken on one side
         for (f, nf) in face_n.iter().enumerate() {
+            let turns = faces.get(f).copied().is_some_and(may_kink);
             for c in 0..2 {
                 let inner = inner_knots(nf, c);
+                let (kv, deg) = if c == 0 { (&nf.u, nf.p) } else { (&nf.v, nf.q) };
                 let mut next: Vec<GnStation> = Vec::new();
                 for pair in stations.windows(2) {
                     k.check_cancelled(OP_CERTIFY)?;
@@ -2009,6 +2011,8 @@ impl GnSectionFsg {
                     next.push(*a);
                     for &dk in &inner {
                         let q = 2 * f + c;
+                        let kinks = turns
+                            && kv.iter().filter(|&&kj| kj == dk).count() >= deg;
                         let xa = param(a, q, 0, 0);
                         let xb = param(b, q, 0, 0);
                         if !crosses_knot(xa, xb, dk) {
@@ -2035,6 +2039,89 @@ impl GnSectionFsg {
                         if let (Some(x), Some(y)) = (ai_after.get_mut(q), ai_before.get_mut(q)) {
                             *x = after;
                             *y = -after;
+                        }
+                        if !kinks {
+                            // a line the face does not turn across (multiplicity under
+                            // its degree, or a kind smooth by type: [`may_kink`]): the
+                            // pieces' feet are one, and the crossing is placed as before
+                            let (mut s0, mut s1, mut x0, mut x1) = (a.s, b.s, xa - dk, xb - dk);
+                            let mut at: Option<GnStation> = None;
+                            for _ in 0..60 {
+                                k.check_cancelled(OP_CERTIFY)?;
+                                let mut ds = s0 - x0 * (s1 - s0) / (x1 - x0);
+                                let inside = ds > s0 && ds < s1;
+                                if !inside {
+                                    ds = 0.5 * (s0 + s1);
+                                }
+                                let t = (ds - a.s) / (b.s - a.s);
+                                let mut seed = [0.0_f64; 4];
+                                for (q2, sq) in seed.iter_mut().enumerate() {
+                                    *sq = (1.0 - t) * param(a, q2, 0, 0) + t * param(b, q2, 0, 0);
+                                }
+                                // (the seed names the piece: kept on xa's side of the line)
+                                if let Some(sq) = seed.get_mut(q) {
+                                    *sq = if after > 0 {
+                                        smin(*sq, dk)
+                                    } else {
+                                        smax(*sq, dk)
+                                    };
+                                }
+                                let tol_ds = solve_tol(ds)?;
+                                let st = solve_top(
+                                    k,
+                                    faces,
+                                    center,
+                                    ds,
+                                    seed,
+                                    r,
+                                    side,
+                                    tr,
+                                    tol_ds,
+                                    self.order,
+                                    Some(ai_before),
+                                    false,
+                                    law,
+                                )?;
+                                let x = param(&st, q, 0, 0) - dk;
+                                at = Some(st);
+                                if x.abs() <= 1.0e-12 * (1.0 + dk.abs()) {
+                                    break;
+                                }
+                                if (x < 0.0) == (x0 < 0.0) {
+                                    s0 = ds;
+                                    x0 = x;
+                                } else {
+                                    s1 = ds;
+                                    x1 = x;
+                                }
+                            }
+                            if let Some(st) = at {
+                                // on the knot line the face's derivatives of order n + 1
+                                // differ on its two sides, and with them the jets'
+                                // s-derivatives: the station is solved on the piece after it
+                                // (the foot moves on to xb's side) and on the piece before,
+                                // for the span ending there (3bc54a4)
+                                let on = [0, 1, 2, 3].map(|q2| param(&st, q2, 0, 0));
+                                let tol_on = solve_tol(st.s)?;
+                                let mut st = solve_top(
+                                    k,
+                                    faces,
+                                    center,
+                                    st.s,
+                                    on,
+                                    r,
+                                    side,
+                                    tr,
+                                    tol_on,
+                                    self.order,
+                                    Some(ai_after),
+                                    false,
+                                    law,
+                                )?;
+                                st.before = ai_before;
+                                next.push(st);
+                            }
+                            continue;
                         }
                         // (the bracket's start on that piece too: at a.s its foot is
                         // still on xa's side unless the piece crosses the line before a,

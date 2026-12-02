@@ -44,7 +44,8 @@ use super::interval::Ivl;
 use super::section::gn_equal_area_w;
 use super::series::{Ser, Trunc, VSer, MAX_E, MAX_K, MAX_S};
 use super::station::{
-    feet_on_knots, foot_pieces, gn_solve_station_with, FootPiece, GnStation, StationOptions,
+    feet_on_knots, foot_pieces, gn_solve_station_with, may_kink, FootPiece, GnStation,
+    StationOptions,
 };
 use super::tay::{gn_area_sum, gn_half_angle, gn_invert, gn_target, gn_wedge_cos, Ring, Tay, TAY};
 use crate::error::blend::{BlendFailure, SectionDegeneracy};
@@ -965,6 +966,9 @@ fn span_pieces(
     before: bool,
 ) -> Result<([Option<FootPiece>; 4], bool)> {
     let none = ([None; 4], false);
+    if !faces.into_iter().any(may_kink) {
+        return Ok(none);
+    }
     let Some(seed) = def.seeds.first() else {
         return Ok(none);
     };
@@ -1017,13 +1021,9 @@ fn span_pieces(
         return Ok((pieces, false));
     };
     let others = foot_pieces(k, faces, y)?;
+    // (adjacent pieces: a crossing station parts the seeds' spans at every line a foot crosses)
     let parted = pieces.iter().zip(&others).any(|(a, b)| match (a, b) {
-        (Some(a), Some(b)) if a.lo != b.lo => {
-            // the line between them (or a piece skipped between)
-            (a.hi == b.lo && a.hi_kink)
-                || (b.hi == a.lo && a.lo_kink)
-                || (a.hi != b.lo && b.hi != a.lo)
-        }
+        (Some(a), Some(b)) => (a.hi == b.lo && a.hi_kink) || (b.hi == a.lo && a.lo_kink),
         _ => false,
     });
     Ok((pieces, parted))
