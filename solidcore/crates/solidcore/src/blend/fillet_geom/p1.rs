@@ -2288,6 +2288,22 @@ impl FilletBrep {
         Ok(())
     }
 
+    fn lf6_probe_ref(&self, eu: EdgeuseId, how: &str) {
+        for (gi, g) in self.geoms.iter().enumerate() {
+            let (r, sd) = (g.ref_eus.contains(&eu), g.side_eus.contains(&eu));
+            if r || sd {
+                let bt = std::backtrace::Backtrace::force_capture().to_string();
+                let frames: Vec<&str> = bt
+                    .lines()
+                    .filter(|l| l.contains("solidcore::blend") && !l.contains("lf6_probe"))
+                    .take(8)
+                    .map(str::trim)
+                    .collect();
+                eprintln!("LF6D {how} deletes {eu:?} still in geom {gi} ref={r} side={sd} :: {}", frames.join(" <- "));
+            }
+        }
+    }
+
     // ---- SmFilletEdge ---------------------------------------------------------------
 
     /// `SmFilletEdge::~SmFilletEdge`: deletes the curve classification, every edge use
@@ -2320,6 +2336,7 @@ impl FilletBrep {
             self.brep.vertex_mut(v)?.vertexuses.retain(|&x| x != vu);
             // delete pEU (~SmTopology: unlinked from the edge's list)
             self.brep.edge_mut(e)?.edgeuses.retain(|&x| x != eu);
+            self.lf6_probe_ref(eu, "delete_fillet_edge");
             self.edgeuses.remove(&eu);
             // delete pVU
             self.vertexuses.remove(&vu);
@@ -2361,6 +2378,7 @@ impl FilletBrep {
         self.brep.set_editing_enabled(inner_editing);
         deleted?;
         for eu in uses {
+            self.lf6_probe_ref(eu, "delete_wire_fillet_edge");
             self.edgeuses.remove(&eu);
         }
         for vu in vus {
