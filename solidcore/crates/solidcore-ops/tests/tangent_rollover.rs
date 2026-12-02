@@ -4837,3 +4837,33 @@ fn lf7_probe_13682() {
         );
     }
 }
+
+/// lf7 #19189 cause probe (never in a PR).
+#[test]
+fn lf7_probe_19189() {
+    let round = |b: &Body, p: [f64; 3]| {
+        let e = edge_at(b, p);
+        blend(b, Blend::Round, &[e], &[5.0], &[], Corners::Filled)
+            .err()
+            .map(|e| format!("{e} / {e:?}"))
+    };
+    for dip in [2e-5, 1e-4, 1e-3, 1e-2, 0.1, 1.0] {
+        let b = make_box([0.0; 3], [50.0; 3]).unwrap();
+        let s = solidcore_ops::make_sphere([65.0 - dip, 25.0, 25.0], 15.0).unwrap();
+        let b = boolean(b, s, BooleanOp::Union).unwrap().unwrap();
+        eprintln!("LF7S sphere dip {dip:e}: (50,0,25) {:?}", round(&b, [50.0, 0.0, 25.0]));
+    }
+    for (name, r) in [("boss r 0.0245", 0.0245), ("boss r 1", 1.0), ("boss r 10", 10.0)] {
+        let b = make_box([0.0; 3], [50.0; 3]).unwrap();
+        // a cylinder boss along x on the +X face, about (50, 25, 25)
+        let c = solidcore_ops::make_cylinder([0.0, 0.0, 0.0], r, 2.0).unwrap();
+        let c = {
+            // rebuild along x: a box-free way, sweep a cylinder along z then rotate is not
+            // available here; use a sphere-free stand-in: a short cylinder along z at the top face
+            let _ = c;
+            solidcore_ops::make_cylinder([25.0, 25.0, 50.0], r, 2.0).unwrap()
+        };
+        let b = boolean(b, c, BooleanOp::Union).unwrap().unwrap();
+        eprintln!("LF7S top-face {name}: (50,0,50)-edge {:?}", round(&b, [50.0, 25.0, 50.0]));
+    }
+}
