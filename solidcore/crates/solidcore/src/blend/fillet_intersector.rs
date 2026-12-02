@@ -2186,6 +2186,15 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
             knots = more_knots;
             round += 1;
         };
+        {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            format!("{:?}", built.fillet_surface).hash(&mut h);
+            format!("{:?}", built.center_line).hash(&mut h);
+            format!("{:?}", built.curve1).hash(&mut h);
+            format!("{:?}", built.curve2).hash(&mut h);
+            eprintln!("LF7H {:016x} rounds {round} stations {}", h.finish(), pnts.len());
+        }
         let FlushGeometry {
             fillet_geom,
             center_line,
@@ -2413,6 +2422,7 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
             // proved inside the solve's basin; a solve that fails from it is refused, not
             // retried from another start (#15034 rule 5: a solve that does not converge is a
             // defect, never "no section"; a cancellation or a port failure is passed on)
+            eprintln!("LF7C solve");
             let mid = match self.try_solve_mid_point(solver, k, pj, pj1, frac) {
                 Ok(Some(found)) => found,
                 Err(e)
