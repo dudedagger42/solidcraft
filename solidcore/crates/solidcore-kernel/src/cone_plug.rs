@@ -9,6 +9,11 @@
 //! turned about the cone's axis; the caller adds it to the body with a boolean, which trims it
 //! against every other face of the part.
 //!
+//! A chamfer on a pin's top edge is a cone between the wall and the top. When the top is deleted
+//! the cone runs on the other way, narrowing to its apex over the pin: the plug is then the cone
+//! from the chamfer's narrow rim to the apex, air that becomes material, and the pin gets a
+//! pointed tip.
+//!
 //! Every function checks its input and returns `None` for a shape that is not this one (a wall
 //! not on the cone's axis or not of the cone's radius where they meet, an end plane not square to
 //! the axis, a wall running away from the apex) or a number that is not finite; nothing here
@@ -87,8 +92,14 @@ pub struct Plug {
 /// The plug is the region inside the walls and outside the cone, from the rim down to the end
 /// plane. With the apex short of the end plane it is the cylinder with a conical dent; with the
 /// apex past a kept end plane it is a ring whose inside is the cone, and the hole goes through.
-/// `None` when the faces are not that shape, the cone is not a hole's (convex), or the apex lies
-/// past a deleted floor (the cone would run on into the material under it).
+/// The walls are a hole's: the cone is concave.
+///
+/// With no walls, the deleted faces are a pin's top: `ends` are deleted planes at the rim,
+/// square to the axis and facing the apex, closing a convex cone's narrow end. The plug is the
+/// cone from the rim to its apex.
+///
+/// `None` when the faces are not one of those shapes, or the apex lies past a deleted floor (the
+/// cone would run on into the material under it).
 #[must_use]
 pub fn plug(
     cones: &[Cone],
@@ -98,7 +109,7 @@ pub fn plug(
     tol: f64,
 ) -> Option<Plug> {
     let cone = *cones.first()?;
-    if !tol.is_finite() || tol <= 0.0 || cone.convex {
+    if !tol.is_finite() || tol <= 0.0 {
         return None;
     }
     let Cone { v, half, .. } = cone;
@@ -137,21 +148,33 @@ pub fn plug(
             return None;
         }
     }
-    // The walls: on the cone's axis, of its radius at the rim.
-    if walls.is_empty() {
-        return None;
-    }
-    for w in walls {
-        let wa = w.a.normalized()?;
-        if !w.o.is_finite()
-            || wa.cross(a).len() > 1e-9
-            || off_axis(w.o) > tol
-            || (w.r - r).abs() > tol
-        {
-            return None;
+    // A direction square to the axis, from the world axis least along it.
+    let world = [
+        Vec3::new(1.0, 0.0, 0.0),
+        Vec3::new(0.0, 1.0, 0.0),
+        Vec3::new(0.0, 0.0, 1.0),
+    ];
+    let least = world
+        .into_iter()
+        .min_by(|p, q| p.dot(a).abs().total_cmp(&q.dot(a).abs()))?;
+    let x = a.cross(least).normalized()?;
+    let point = |[rho, h]: [f64; 2]| v + x * rho + a * h;
+    let plug = |profile: Vec<[f64; 2]>, middle: [f64; 2]| {
+        let n = profile.len() as f64;
+        let centre = profile
+            .iter()
+            .fold([0.0, 0.0], |s, p| [s[0] + p[0] / n, s[1] + p[1] / n]);
+        Plug {
+            inside: point(centre),
+            middle: point(middle),
+            profile,
+            origin: v,
+            x,
+            axis: a,
+            add: true,
         }
-    }
-    // The end: one plane square to the axis, on the apex's side of the rim.
+    };
+    // The end: the planes square to the axis, at one height along it.
     let (end, others) = ends.split_first()?;
     let at = |e: &EndPlane| {
         let n = e.n.normalized()?;
@@ -167,6 +190,35 @@ pub fn plug(
             return None;
         }
     }
+    if walls.is_empty() {
+        // A pin's top: deleted flat faces closing the cone's narrow end at the rim, facing the
+        // apex. The plug is the cone from the rim to its apex.
+        let faces_apex = ends
+            .iter()
+            .all(|e| e.n.normalized().is_some_and(|n| n.dot(a) < 0.0));
+        if !cone.convex || end.kept || (h_end - h_rim).abs() > tol || !faces_apex {
+            return None;
+        }
+        return Some(plug(
+            vec![[0.0, 0.0], [r, h_rim], [0.0, h_rim]],
+            [r * 0.5, h_rim],
+        ));
+    }
+    if cone.convex {
+        return None;
+    }
+    // The walls: on the cone's axis, of its radius at the rim.
+    for w in walls {
+        let wa = w.a.normalized()?;
+        if !w.o.is_finite()
+            || wa.cross(a).len() > 1e-9
+            || off_axis(w.o) > tol
+            || (w.r - r).abs() > tol
+        {
+            return None;
+        }
+    }
+    // The end on the apex's side of the rim.
     if h_end >= h_rim - tol {
         return None;
     }
@@ -179,31 +231,8 @@ pub fn plug(
     } else {
         return None;
     };
-    // A direction square to the axis, from the world axis least along it.
-    let world = [
-        Vec3::new(1.0, 0.0, 0.0),
-        Vec3::new(0.0, 1.0, 0.0),
-        Vec3::new(0.0, 0.0, 1.0),
-    ];
-    let least = world
-        .into_iter()
-        .min_by(|p, q| p.dot(a).abs().total_cmp(&q.dot(a).abs()))?;
-    let x = a.cross(least).normalized()?;
-    let point = |[rho, h]: [f64; 2]| v + x * rho + a * h;
-    let n = profile.len() as f64;
-    let centre = profile
-        .iter()
-        .fold([0.0, 0.0], |s, p| [s[0] + p[0] / n, s[1] + p[1] / n]);
-    let middle = point([r, (h_rim + h_end) * 0.5]);
-    Some(Plug {
-        inside: point(centre),
-        middle,
-        profile,
-        origin: v,
-        x,
-        axis: a,
-        add: true,
-    })
+    let middle = [r, (h_rim + h_end) * 0.5];
+    Some(plug(profile, middle))
 }
 
 #[cfg(test)]
@@ -317,6 +346,51 @@ mod tests {
             ),
             None
         );
+    }
+
+    /// A pin of radius 5 whose top at z 10 is chamfered by 1: the cone from the rim (r 4 at
+    /// z 10) to its apex at z 14 is the plug, air to be added over the deleted top.
+    #[test]
+    fn a_pins_top_under_a_chamfer_is_a_plug_to_the_apex() {
+        let cone = Cone {
+            v: Vec3::new(0.0, 0.0, 14.0),
+            a: -Z,
+            half: std::f64::consts::FRAC_PI_4,
+            convex: true,
+        };
+        let rims = [Vec3::new(4.0, 0.0, 10.0), Vec3::new(0.0, 4.0, 10.0)];
+        let top = EndPlane {
+            n: Z,
+            d: 10.0,
+            kept: false,
+        };
+        let p = plug(&[cone], &rims, &[], &[top], 1e-9).unwrap();
+        assert!(p.add);
+        let world = |[rho, h]: [f64; 2]| p.origin + p.x * rho + p.axis * h;
+        let [a, b, c] = p.profile[..] else {
+            panic!("{:?}", p.profile)
+        };
+        assert!((world(a) - Vec3::new(0.0, 0.0, 14.0)).len() < 1e-12);
+        assert!(((world(b) - Vec3::new(0.0, 0.0, 10.0)).len() - 4.0).abs() < 1e-12);
+        assert!((world(c) - Vec3::new(0.0, 0.0, 10.0)).len() < 1e-12);
+        assert!(p.inside.z > 10.0 && p.inside.z < 14.0);
+        assert!((p.middle.z - 10.0).abs() < 1e-12);
+        // a top kept, not at the rim, facing away from the apex, or under a hole's cone
+        let kept = EndPlane { kept: true, ..top };
+        assert_eq!(plug(&[cone], &rims, &[], &[kept], 1e-9), None);
+        let low = EndPlane { d: 9.0, ..top };
+        assert_eq!(plug(&[cone], &rims, &[], &[low], 1e-9), None);
+        let down = EndPlane {
+            n: -Z,
+            d: -10.0,
+            kept: false,
+        };
+        assert_eq!(plug(&[cone], &rims, &[], &[down], 1e-9), None);
+        let hole = Cone {
+            convex: false,
+            ..cone
+        };
+        assert_eq!(plug(&[hole], &rims, &[], &[top], 1e-9), None);
     }
 
     /// Shapes that are not a hole's wall under its chamfer give no plug.
