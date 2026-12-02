@@ -165,6 +165,7 @@ type SectionInputs = (
 
 impl BandCutCache {
     fn new(k: &Kernel, body: &mut Brep) -> Result<Self> {
+        crate::profile::profile_scope!(k, "band_cuts::cache_new");
         let mut edges = Vec::new();
         let mut unseen = false;
         for e in crate::topology::brep::p1::edges(body, None)? {
@@ -264,6 +265,7 @@ fn edges_crossing_plane(
     origin: Point3,
     normal: Vec3,
 ) -> Result<Vec<Point3>> {
+    crate::profile::profile_scope!(k, "band_cuts::edges_crossing_plane");
     let mut crossings = Vec::new();
     let x = if normal.x.abs() < 0.9 {
         Vec3::new(1.0, 0.0, 0.0).cross(normal)
@@ -365,6 +367,7 @@ fn keeps_material_behind(
     chord: bool,
     crossings: &mut PlaneCrossings,
 ) -> Result<bool> {
+    crate::profile::profile_scope!(k, "band_cuts::keeps_material_behind");
     let [rail1, rail2] = rails;
     let a = rail1 - centre;
     let b = rail2 - centre;
@@ -533,6 +536,7 @@ fn section_points(
     t: f64,
     near: Option<&TsectPnt>,
 ) -> Result<Option<(TsectPnt, [Point3; 3])>> {
+    crate::profile::profile_scope!(k, "band_cuts::section_points");
     let Some(pnt) = ball_section_at(k, target, solver, edge_curve, t, near, SeamDomain::Wrapped)?
     else {
         return Ok(None);
@@ -593,6 +597,7 @@ fn keeps(
     judge: Judge<'_>,
     near: &mut Option<TsectPnt>,
 ) -> Result<Section> {
+    crate::profile::profile_scope!(k, "band_cuts::keeps");
     let mut out = Section {
         found: false,
         keeps: true,
@@ -1876,6 +1881,7 @@ fn point_in_material(
     point: Point3,
     zone: f64,
 ) -> Result<bool> {
+    crate::profile::profile_scope!(k, "band_cuts::point_in_material");
     let class = query.point_3d_classify(k, body, point, zone, true)?;
     if class.point_class() != PointClassType::Region {
         return Ok(false);
@@ -2032,6 +2038,7 @@ pub(crate) fn band_sections(
     solver: &mut SolverObject,
     cache_slot: &mut Option<BandCutCache>,
 ) -> Result<Option<BandSections>> {
+    crate::profile::profile_scope!(k, "band_cuts::band_sections");
     let base = solver.base();
     if base.surface(0)?.is_none() || base.surface(1)?.is_none() {
         return Ok(None);
@@ -2143,6 +2150,7 @@ pub(crate) fn band_cut_of(
     s: &mut BandSections,
     beyond: [bool; 2],
 ) -> Result<Option<BandCut>> {
+    crate::profile::profile_scope!(k, "band_cuts::band_cut_of");
     let cache = match cache_slot {
         Some(c) => c,
         None => cache_slot.insert(BandCutCache::new(k, target)?),

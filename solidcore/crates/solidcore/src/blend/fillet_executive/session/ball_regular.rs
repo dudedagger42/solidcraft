@@ -799,6 +799,7 @@ pub(crate) fn ball_section_at(
     guess: Option<&TsectPnt>,
     seam: SeamDomain,
 ) -> Result<Option<TsectPnt>> {
+    crate::profile::profile_scope!(k, "ball_regular::ball_section_at");
     k.work_counters.add_ball_section();
     let ops = ops_of(solver);
     let bases: [Surface; 2] = {
