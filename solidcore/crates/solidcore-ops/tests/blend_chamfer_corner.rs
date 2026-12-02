@@ -972,14 +972,13 @@ fn probe_12316_groove_segments() {
         .unwrap_or_else(|_| vec![0.5]);
     for (name, groove) in [
         ("both", vec![[0.0, 10.0, 40.0], [-10.0, 0.0, 20.0], [10.0, 0.0, 20.0]]),
-        ("vert", vec![[-10.0, 0.0, 20.0], [10.0, 0.0, 20.0]]),
-        ("arc", vec![[0.0, 10.0, 40.0]]),
     ] {
         for &d in &ds {
-            for segs in [vec![[-20.0, 0.0, 40.0], [20.0, 0.0, 40.0]], vec![[-20.0, 0.0, 40.0]]] {
+            for segs in [vec![[-20.0, 0.0, 40.0], [20.0, 0.0, 40.0]]] {
                 let b = body();
                 let g: Vec<usize> = groove.iter().map(|&p| edge_at(&b, p)).collect();
                 blend(&b, Blend::Chamfer, &g, &[0.5], &[], Corners::Filled).unwrap();
+                eprintln!("probe12316 ---- second chamfer");
                 let e: Vec<usize> = segs.iter().map(|&p| edge_at(&b, p)).collect();
                 let t = std::time::Instant::now();
                 match blend(&b, Blend::Chamfer, &e, &[d], &[], Corners::Filled) {
