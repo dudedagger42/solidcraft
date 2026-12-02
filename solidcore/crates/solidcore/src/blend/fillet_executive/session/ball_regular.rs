@@ -801,7 +801,7 @@ pub(crate) fn ball_section_at(
 ) -> Result<Option<TsectPnt>> {
     let lf6_t0 = std::time::Instant::now();
     let lf6_r = lf6_ball_section_at(k, target, solver, edge_curve, t, guess, seam);
-    eprintln!("LF6BS {:.1} {:?}", lf6_t0.elapsed().as_secs_f64() * 1e6, edge_curve.name());
+    eprintln!("LF6BS {:.1} {:?}", lf6_t0.elapsed().as_secs_f64() * 1e6, edge_curve.kind().name());
     lf6_r
 }
 
