@@ -328,24 +328,25 @@ fn lf6_probe_f8_curved_edges() {
     use solidcore_ops::BooleanOp;
     all_fixes();
     // A: cylinder r 15 along X crossed by cylinder r 10 along Z (core#3333's twin edges)
+    for seam_down in [true, false] {
     for (kind, d) in [(Blend::Chamfer, 1.0), (Blend::Round, 1.0)] {
         for z in [15.0f64, -15.0] {
             let x = make_cylinder([0.0, 0.0, 0.0], 15.0, 60.0).unwrap();
-            x.transform(&[
-                [0.0, 0.0, -1.0, 0.0],
-                [0.0, 1.0, 0.0, 0.0],
-                [1.0, 0.0, 0.0, 0.0],
-                [-30.0, 0.0, 0.0, 1.0],
-            ])
-            .unwrap();
+            let rows = if seam_down {
+                [[0.0, 0.0, -1.0, 0.0], [0.0, 1.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0], [-30.0, 0.0, 0.0, 1.0]]
+            } else {
+                [[0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [1.0, 0.0, 0.0, 0.0], [-30.0, 0.0, 0.0, 1.0]]
+            };
+            x.transform(&rows).unwrap();
             let zc = make_cylinder([0.0, 0.0, -30.0], 10.0, 60.0).unwrap();
             let b = solidcore_ops::boolean::boolean(x, zc, BooleanOp::Union).unwrap().unwrap();
             let v0 = volume(&b);
             let (e, dist) = lf6_nearest(&b, [75.0f64.sqrt(), 5.0, z.signum() * 200.0f64.sqrt()]);
             let r = blend(&b, kind, &[e], &[d], &[], Corners::Filled);
             let valid = r.is_ok() && b.check(CheckLevel::All).map(|c| c.is_valid()).unwrap_or(false);
-            println!("LF6F8 A {kind:?} {d} edge z={z} dist={dist:.1e} valid={valid} dv={:.6} -> {:?}", volume(&b) - v0, r.map(|_| "ok"));
+            println!("LF6F8 A seam_down={seam_down} {kind:?} {d} edge z={z} dist={dist:.1e} valid={valid} dv={:.6} -> {:?}", volume(&b) - v0, r.map(|_| "ok"));
         }
+    }
     }
     // B: turned roller, shoulder 10 -> 13 at z = 20 (core#3327)
     let h = std::f64::consts::FRAC_1_SQRT_2;
