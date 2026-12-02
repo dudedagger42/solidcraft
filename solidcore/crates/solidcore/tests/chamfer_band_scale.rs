@@ -912,3 +912,68 @@ fn lf7_probe_sheared_strip() {
         }
     }
 }
+
+/// lf7 probe (#5141, never in a PR): the whole part.
+#[test]
+fn lf7_probe_v_band_part() {
+    use solidcore::boolean::api_brep::boolean_union;
+    let along_x = |k: &mut Kernel, yz: &[(f64, f64)], x0: f64, len: f64| -> Brep {
+        let n = yz.len();
+        let curves: Vec<Curve> = (0..n)
+            .map(|i| {
+                let (a, b) = (yz[i], yz[(i + 1) % n]);
+                Curve::from(
+                    create_line_segment(Vec3::new(x0, a.0, a.1), Vec3::new(x0, b.0, b.1))
+                        .unwrap(),
+                )
+            })
+            .collect();
+        let refs: Vec<Option<&Curve>> = curves.iter().map(Some).collect();
+        create_linear_sweep(k, &refs, Vec3::new(1.0, 0.0, 0.0), len, true).unwrap()
+    };
+    let outer = [(24.1216, 0.0), (36.3280, -9.8739), (44.3152, 0.0)];
+    let band = [
+        (24.1216, 0.0),
+        (36.3280, -9.8739),
+        (44.3152, 0.0),
+        (42.0, 0.0),
+        (36.3750, -6.9537),
+        (27.7787, 0.0),
+    ];
+    for d in [[12.0, 1.0], [12.0, 2.5], [12.0, 3.0], [8.0, 2.5], [8.0, 3.0], [8.0, 5.0], [3.0, 3.0]] {
+        let mut k = kernel();
+        let plate = create_box(&mut k, Point3::new(0.0, 0.0, 0.0), 70.0, 57.0, 5.0).unwrap();
+        let wedge = along_x(&mut k, &outer, 68.0, 2.0);
+        let arms = along_x(&mut k, &band, 70.0, 12.0);
+        let b = boolean_union(&mut k, plate, wedge).unwrap();
+        let mut b = boolean_union(&mut k, b, arms).unwrap();
+        let store = AttributeStore::new();
+        let key_of = |_| ObjectKey(0);
+        let attrs = PropertyAttributes {
+            store: &store,
+            key_of: &key_of,
+        };
+        let before = brep_volume(&k, &mut b, 1e-9, &attrs).unwrap();
+        let e = pick(&k, &b, [82.0, 25.95, 0.0]);
+        let (r, fit, comment) = {
+            let mut s = FilletSession::new(&mut k, &mut b).unwrap();
+            s.prepare_chamfers_along(&k, &[e], &[ChamferSize::Distances(d)], &[])
+                .unwrap();
+            s.create_corners(&k, None).unwrap();
+            let r = s.do_filleting(&mut k, None);
+            let fit = s.fit_size().map(|f| (f.size, f.kind));
+            (r, fit, s.error_info().comment.clone())
+        };
+        let want = before - d[0] * d[1] / 2.0 * (27.7787 - 24.1216);
+        match r {
+            Ok(()) => {
+                let v = brep_volume(&k, &mut b, 1e-9, &attrs).unwrap();
+                eprintln!("LF7V d {d:?}: built vol {v} want {want} diff {:e} (before {before})", v - want);
+            }
+            Err(e) => {
+                let s = format!("{e:?}");
+                eprintln!("LF7V d {d:?}: refused {} fit {fit:?} comment {comment}", &s[..s.len().min(700)]);
+            }
+        }
+    }
+}
