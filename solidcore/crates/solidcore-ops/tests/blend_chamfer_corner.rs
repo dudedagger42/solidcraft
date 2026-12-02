@@ -956,3 +956,46 @@ fn a_chamfer_past_a_bevelled_foot_s_corner_facet_builds_at_an_imported_tolerance
         assert_eq!(b.counts().unwrap()[0], faces + 1, "tolerance {tolerance}");
     }
 }
+
+/// PROBE (lf14, #12316; never to merge).
+#[test]
+fn probe_12316_groove_segments() {
+    use solidcore_ops::{boolean::boolean, make_cylinder, BooleanOp};
+    all_fixes();
+    let body = || {
+        let b = make_box([-30.0, 0.0, 0.0], [60.0, 25.0, 40.0]).unwrap();
+        let c = make_cylinder([0.0, 0.0, -1.0], 10.0, 42.0).unwrap();
+        boolean(b, c, BooleanOp::Subtract).unwrap().unwrap()
+    };
+    let ds: Vec<f64> = std::env::var("PROBE_DS")
+        .map(|v| v.split(',').map(|x| x.parse().unwrap()).collect())
+        .unwrap_or_else(|_| vec![0.5, 0.3, 0.1, 0.0119]);
+    for (name, groove) in [
+        ("both", vec![[0.0, 10.0, 40.0], [-10.0, 0.0, 20.0], [10.0, 0.0, 20.0]]),
+        ("vert", vec![[-10.0, 0.0, 20.0], [10.0, 0.0, 20.0]]),
+        ("arc", vec![[0.0, 10.0, 40.0]]),
+    ] {
+        for &d in &ds {
+            for segs in [vec![[-20.0, 0.0, 40.0], [20.0, 0.0, 40.0]], vec![[-20.0, 0.0, 40.0]]] {
+                let b = body();
+                let g: Vec<usize> = groove.iter().map(|&p| edge_at(&b, p)).collect();
+                blend(&b, Blend::Chamfer, &g, &[0.5], &[], Corners::Filled).unwrap();
+                let e: Vec<usize> = segs.iter().map(|&p| edge_at(&b, p)).collect();
+                let t = std::time::Instant::now();
+                match blend(&b, Blend::Chamfer, &e, &[d], &[], Corners::Filled) {
+                    Ok(_) => eprintln!(
+                        "probe12316 {name} d {d} n {}: built valid {} ({:?})",
+                        segs.len(),
+                        b.check(CheckLevel::All).unwrap().is_valid(),
+                        t.elapsed()
+                    ),
+                    Err(err) => eprintln!(
+                        "probe12316 {name} d {d} n {}: {err:?} ({:?})",
+                        segs.len(),
+                        t.elapsed()
+                    ),
+                }
+            }
+        }
+    }
+}
