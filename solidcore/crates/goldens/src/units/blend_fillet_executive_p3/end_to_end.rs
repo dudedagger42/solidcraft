@@ -4689,7 +4689,7 @@ mod lf7_probe_13670_13700 {
         let status = match &result {
             Ok(Ok(_)) => "ok".to_string(),
             Ok(Err(e)) => format!("err {e:?}").chars().take(600).collect(),
-            Err(e) => format!("harness {e:?}").chars().take(300).collect(),
+            Err(_) => "harness error".to_string(),
         };
         let after = check_brep(&mut k, &mut body, CheckLevel::Level2)
             .map(|c| c.lines())
