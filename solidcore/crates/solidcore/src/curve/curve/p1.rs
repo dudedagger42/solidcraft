@@ -2136,6 +2136,16 @@ impl Curve {
                     Ok(c) => c,
                     Err(e) if e.is_unported_or_cancelled() => return Err(e),
                     Err(e) => {
+                        {
+                            let kind: String = format!("{:?}", self.kind()).chars().take(1500).collect();
+                            eprintln!(
+                                "LF7C cache failed: dim {} ivl {:?} knots {:?}
+  {kind}",
+                                self.dim(),
+                                self.natural_interval(),
+                                self.knots(k, None).map(|(k, _)| k)
+                            );
+                        }
                         return Err(Failure::new(OP_GLOBAL, CurveFailure::CacheNotBuilt)
                             .caused_by(e)
                             .into_error())
