@@ -166,17 +166,12 @@ impl Outcome {
 pub(super) fn check(job: &Job) -> Outcome {
     // On a worker thread: the span says which part it checks (#22473).
     let _span = solidcraft_profile::span("import", "step.check").arg("part", &job.label);
-    match crate::validation::failing_check_from(&job.body, Some(&job.label), Some(&job.source.face_origin)) {
-        Ok(None) => Outcome::Passes,
-        Ok(Some(failure)) => Outcome::NeedsRepair(failure),
-        Err(_) if solidcraft_smlib::stop::current().is_some_and(|s| s.is_stopped()) => Outcome::Stopped,
-        Err(e) => Outcome::CouldNotRun(format!("SMLib's check could not run: {e}")),
-    }
+    check_body(&job.body, Some(&job.label), Some(&job.source.face_origin))
 }
 
 /// SMLib's check of `body`, as [`check`] says it.
-fn check_body(body: &Body) -> Outcome {
-    match crate::validation::failing_check(body) {
+fn check_body(body: &Body, label: Option<&str>, face_origin: Option<&[u64]>) -> Outcome {
+    match crate::validation::failing_check_from(body, label, face_origin) {
         Ok(None) => Outcome::Passes,
         Ok(Some(failure)) => Outcome::NeedsRepair(failure),
         Err(_) if solidcraft_smlib::stop::current().is_some_and(|s| s.is_stopped()) => Outcome::Stopped,
@@ -238,7 +233,7 @@ fn heal_item(jobs: &[Job], outcomes: &[Outcome], item: u64, of: &[usize], heals:
     let part = &first.source;
     let own = match of.iter().find(|k| jobs.get(**k).is_some_and(|j| j.m == IDENTITY)) {
         Some(k) => outcomes.get(*k).cloned().unwrap_or(Outcome::Passes),
-        None => check_body(&part.body),
+        None => check_body(&part.body, Some(&first.label), Some(&part.face_origin)),
     };
     let own = match own {
         Outcome::NeedsRepair(failure) => failure,
@@ -296,7 +291,7 @@ fn heal_item(jobs: &[Job], outcomes: &[Outcome], item: u64, of: &[usize], heals:
             }
         } else {
             match place(&job.m) {
-                Ok(body) => check_body(&body),
+                Ok(body) => check_body(&body, Some("healed part re-checked (no STEP ids)"), None),
                 Err(e) => Outcome::CouldNotRun(format!("SMLib's check could not run: {e}")),
             }
         };
