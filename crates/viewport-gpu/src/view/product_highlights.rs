@@ -3,21 +3,39 @@
 use super::*;
 
 const DEPTH_SHADER: &str = r#"
-struct U { vp: mat4x4<f32> };
+// The viewport's uniforms (viewport.wgsl's `U`) as far as `eye`.
+struct U { vp: mat4x4<f32>, back: vec4<f32>, screen: vec4<f32>, skip: array<vec4<f32>, 11>, eye: vec4<f32> };
 @group(0) @binding(0) var<uniform> u: U;
-// As viewport.wgsl's `FACE_PUSH` and `face_pushed` (`split_push`).
+// As viewport.wgsl's `FACE_PUSH`, `face_pushed`, `FACE_SLIDE` and `slid_z` for a face of unknown
+// normal (`split_push`).
 override FACE_PUSH: f32 = 0.0;
-fn face_pushed(c: vec4<f32>) -> vec4<f32> {
-    return vec4<f32>(c.xy, c.z * (1.0 - FACE_PUSH * 1.1920929e-7), c.w);
+override FACE_SLIDE: f32 = 0.0;
+fn face_at(p: vec3<f32>) -> vec4<f32> {
+    let c = u.vp * vec4<f32>(p, 1.0);
+    var z = c.z;
+    if (FACE_SLIDE != 0.0 && c.w > 1e-6) {
+        let b = normalize(u.back.xyz);
+        var a = vec3<f32>(0.0, 0.0, 1.0);
+        if (abs(b.z) > 0.9) { a = vec3<f32>(1.0, 0.0, 0.0); }
+        let cs = u.vp * vec4<f32>(p + normalize(cross(b, a)), 1.0);
+        var toward = b;
+        if (u.eye.w > 0.5) { toward = normalize(u.eye.xyz - p); }
+        if (cs.w > 1e-6) {
+            let ppm = max(length((cs.xy / cs.w - c.xy / c.w) * u.screen.xy * 0.5), 1e-9);
+            let q = u.vp * vec4<f32>(p - toward * (FACE_SLIDE * min(1.7320508 / ppm, 1.0)), 1.0);
+            if (q.w > 1e-6) { z = q.z / q.w * c.w; }
+        }
+    }
+    return vec4<f32>(c.xy, z * (1.0 - FACE_PUSH * 1.1920929e-7), c.w);
 }
 @vertex
 fn vs(@location(0) p: vec3<f32>) -> @builtin(position) vec4<f32> {
-    return face_pushed(u.vp * vec4<f32>(p, 1.0));
+    return face_at(p);
 }
 @vertex
 fn vs_inst(@location(0) p: vec3<f32>, @location(3) r0: vec4<f32>, @location(4) r1: vec4<f32>, @location(5) r2: vec4<f32>) -> @builtin(position) vec4<f32> {
     let q = vec4<f32>(p, 1.0);
-    return face_pushed(u.vp * vec4<f32>(dot(r0,q), dot(r1,q), dot(r2,q), 1.0));
+    return face_at(vec3<f32>(dot(r0,q), dot(r1,q), dot(r2,q)));
 }
 @fragment
 fn fs() -> @location(0) vec4<f32> { return vec4<f32>(0.0); }

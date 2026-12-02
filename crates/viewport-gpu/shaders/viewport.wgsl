@@ -57,6 +57,57 @@ fn face_pushed(c: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(c.xy, c.z * (1.0 - FACE_PUSH * 1.1920929e-7), c.w);
 }
 
+/// How many slides (`face_slide`) a pipeline's surfaces go away from the eye (negative: toward
+/// it), in place of the GPU's slope bias (`split_push` in view.rs).
+override FACE_SLIDE: f32 = 0.0;
+/// The pixels of a face's own depth slope it slides back (`FACE_SLOPE` in view.rs).
+const SLIDE_PX: f32 = 1.0;
+/// The most a face slides back, in millimetres along its own normal (`SLIDE_MM` in view.rs).
+const SLIDE_MM: f32 = 0.5;
+
+fn toward_eye(p: vec3<f32>) -> vec3<f32> {
+    if (u.eye.w > 0.5) { return normalize(u.eye.xyz - p); }
+    return normalize(u.back.xyz);
+}
+
+/// Millimetres per pixel across the view at the world point `p` (clip position `c`); 0 unknown.
+fn mm_per_px(p: vec3<f32>, c: vec4<f32>) -> f32 {
+    let b = normalize(u.back.xyz);
+    var a = vec3<f32>(0.0, 0.0, 1.0);
+    if (abs(b.z) > 0.9) { a = vec3<f32>(1.0, 0.0, 0.0); }
+    let cs = u.vp * vec4<f32>(p + normalize(cross(b, a)), 1.0);
+    if (cs.w <= 1e-6 || c.w <= 1e-6) { return 0.0; }
+    let ppm = length((cs.xy / cs.w - c.xy / c.w) * u.screen.xy * 0.5);
+    if (ppm < 1e-9) { return 0.0; }
+    return 1.0 / ppm;
+}
+
+/// How far (mm, along the view) a face at `p` (clip `c`) with normal `n` slides back: the depth
+/// it gains over `SLIDE_PX` pixels, so its edges draw whole on it however steep it is, but at
+/// most `SLIDE_MM` along its normal, so an edge behind a wall thicker than that stays hidden at
+/// any distance and angle (#25519: the GPU's slope bias grew with the pixel's size). An unknown
+/// normal (zero: lines, flat placements) slides as a face turned 60° does.
+fn face_slide(p: vec3<f32>, c: vec4<f32>, n: vec3<f32>) -> f32 {
+    var d = 0.5;
+    if (dot(n, n) > 0.25) { d = max(abs(dot(normalize(n), toward_eye(p))), 0.02); }
+    let tan_t = sqrt(max(1.0 - d * d, 0.0)) / d;
+    return min(SLIDE_PX * mm_per_px(p, c) * tan_t, SLIDE_MM / d);
+}
+
+/// Clip z of `p` (clip position `c`) slid back `FACE_SLIDE` slides (`face_slide`), at `c`'s w.
+fn slid_z(p: vec3<f32>, c: vec4<f32>, n: vec3<f32>) -> f32 {
+    if (FACE_SLIDE == 0.0) { return c.z; }
+    let q = u.vp * vec4<f32>(p - toward_eye(p) * (FACE_SLIDE * face_slide(p, c, n)), 1.0);
+    if (q.w <= 1e-6 || c.w <= 1e-6) { return c.z; }
+    return q.z / q.w * c.w;
+}
+
+/// A face's clip position: `p` with normal `n` slid (`slid_z`) and pushed (`face_pushed`).
+fn face_at(p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
+    let c = u.vp * vec4<f32>(p, 1.0);
+    return face_pushed(vec4<f32>(c.xy, slid_z(p, c, n), c.w));
+}
+
 /// Clip-space depth measured the usual way (0 at the near plane, w at the far one), whichever
 /// way the depth buffer runs.
 fn near_z(c: vec4<f32>) -> f32 {
@@ -239,8 +290,8 @@ fn tri_vertex(local: vec3<f32>, n: vec3<f32>, c: u32) -> TOut {
     let e = palette_entry(c);
     let m = motion_of(e);
     let p = placed_by(m, local);
-    o.pos = face_pushed(u.vp * vec4<f32>(p, 1.0));
     o.n = turned_by(m, n);
+    o.pos = face_at(p, o.n);
     o.c = unpack_color(e.x);
     o.h = finish_h(c, e.y & 255u);
     o.wp = p;
@@ -283,8 +334,8 @@ fn vs_tri_inst(
     let wp = placed_by(m, vec3<f32>(dot(r0, q), dot(r1, q), dot(r2, q)));
     let pn = vec3<f32>(dot(r0.xyz, n), dot(r1.xyz, n), dot(r2.xyz, n));
     var o: TOut;
-    o.pos = face_pushed(u.vp * vec4<f32>(wp, 1.0));
     o.n = turned_by(m, pn);
+    o.pos = face_at(wp, o.n);
     o.c = placement_color(word, e);
     o.h = finish_h(c, e.y & 255u);
     o.wp = wp;
@@ -321,7 +372,7 @@ fn vs_tri_inst_flat(
     let e = palette_entry(c);
     let wp = placed_by(placement_motion(s, e), vec3<f32>(dot(r0, q), dot(r1, q), dot(r2, q)));
     var o: FOut;
-    o.pos = face_pushed(u.vp * vec4<f32>(wp, 1.0));
+    o.pos = face_at(wp, vec3<f32>(0.0));
     o.rp = wp - u.eye.xyz;
     o.c = placement_color(word, e);
     o.h = finish_h(c, e.y & 255u);
@@ -364,7 +415,7 @@ fn fs_solid_whole_flat(i: FOut, @builtin(front_facing) front: bool) -> @location
 fn fs_solid_cut_flat(i: FOut, @builtin(front_facing) front: bool) -> CutOut {
     let t = flat_fragment(i, front);
     var o: CutOut;
-    o.depth = pushed(cap_depth(t.wp, t.pos.z));
+    o.depth = cap_pushed(t.wp, t.n, t.pos.z);
     if (!past_entry(kept_span(t.wp))) { discard; }
     o.c = vec4<f32>(0.0);
     return o;
@@ -460,21 +511,32 @@ struct CutOut {
 @fragment
 fn fs_solid_cut(i: TOut, @builtin(front_facing) front: bool) -> CutOut {
     var o: CutOut;
-    // Derivatives (in `pushed`) first, before the discard.
-    o.depth = pushed(cap_depth(i.wp, i.pos.z));
+    o.depth = cap_pushed(i.wp, i.n, i.pos.z);
     if (!past_entry(kept_span(i.wp))) { discard; }
     o.c = vec4<f32>(0.0);
     return o;
 }
 
-/// A depth the shader writes itself, pushed back like the faces the GPU pushes (`FACE_BIAS`,
-/// which does not apply then): its own slope over `depth.z` pixels and `depth.y` depth steps.
-fn pushed(z: f32) -> f32 {
-    let slope = max(abs(dpdx(z)), abs(dpdy(z)));
+/// A depth the shader writes itself at the world point `at` with normal `n`, pushed back like the
+/// faces the GPU draws (`FACE_BIAS`, which does not apply then): `depth.y` depth steps and
+/// `depth.z` slides (`face_slide`).
+fn pushed(z: f32, at: vec3<f32>, n: vec3<f32>) -> f32 {
     // One step: 2⁻²⁴ in a 24-bit buffer; a float buffer's steps follow the value (2⁻²³ of it).
     let step = select(1.0 / 16777216.0, abs(z) * 1.1920929e-7, reversed());
-    let push = slope * u.depth.z + step * u.depth.y;
-    return clamp(z - select(-push, push, reversed()), 0.0, 1.0);
+    let push = step * u.depth.y;
+    let c = u.vp * vec4<f32>(at, 1.0);
+    let q = u.vp * vec4<f32>(at - toward_eye(at) * (u.depth.z * face_slide(at, c, n)), 1.0);
+    var slid = 0.0;
+    if (c.w > 1e-6 && q.w > 1e-6) { slid = q.z / q.w - c.z / c.w; }
+    return clamp(z - select(-push, push, reversed()) + slid, 0.0, 1.0);
+}
+
+/// The section cap's depth (`cap_depth`) pushed back (`pushed`): slid by the section plane where
+/// it is the cap, else by the face `n` itself.
+fn cap_pushed(wp: vec3<f32>, n: vec3<f32>, z: f32) -> f32 {
+    let s = kept_span(wp);
+    if (!past_entry(s)) { return pushed(z, wp, n); }
+    return pushed(cap_depth(wp, z), wp + view_ray(wp) * s.lo, u.clip[s.k].xyz);
 }
 
 fn view_ray(wp: vec3<f32>) -> vec3<f32> {
@@ -1421,6 +1483,8 @@ fn line_vertex(vi: u32, local_a: vec3<f32>, local_b: vec3<f32>, c: u32, wbits: u
         let g = grazing(p, turned_by(m, octahedral(wbits & 4095u)), turned_by(m, octahedral((wbits >> 12u) & 4095u)));
         z = lifted_z(p, base, wd * 0.5 * g + 1.0, half);
     }
+    // Slid as a face is where the line's depth is pushed back as one (`EDGE_DEPTH_BIAS`).
+    z = slid_z(select(pa, pb, t > 0.5), vec4<f32>(base.xy, z, base.w), vec3<f32>(0.0));
     var o: LOut;
     o.pos = face_pushed(vec4<f32>(base.xy + off / half * base.w, z, base.w));
     let col = palette(c);

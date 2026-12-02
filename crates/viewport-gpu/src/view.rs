@@ -3972,33 +3972,51 @@ pub fn depth_bias(reversed: bool, b: wgpu::DepthBiasState) -> wgpu::DepthBiasSta
     if reversed { wgpu::DepthBiasState { constant: -b.constant, slope_scale: -b.slope_scale, clamp: -b.clamp } } else { b }
 }
 
-/// `ds` with its constant depth bias taken off for the vertex shader to apply (`FACE_PUSH` in
-/// viewport.wgsl), and those steps (positive: away from the eye), where depth is reversed. A
-/// float buffer's constant bias counts steps at the triangle's largest depth, so a triangle
-/// reaching from near the eye (or cut by the near plane) to far away went back by a share of the
-/// depth range where it was near: about half a millimetre 20 mm from the eye, and the face behind
-/// it showed through (#21024). The shader takes the steps of each vertex's own depth instead.
-/// Other formats count steps evenly and keep the GPU's bias (0 steps).
-pub fn split_push(ds: Option<wgpu::DepthStencilState>) -> (Option<wgpu::DepthStencilState>, f64) {
-    match ds {
-        Some(d) if reversed_depth(Some(d.format)) && d.bias.constant != 0 => {
-            let steps = -f64::from(d.bias.constant);
-            (Some(wgpu::DepthStencilState { bias: wgpu::DepthBiasState { constant: 0, ..d.bias }, ..d }), steps)
-        }
-        ds => (ds, 0.0),
-    }
+/// What the vertex shader pushes a pipeline's surfaces by, in place of the GPU's depth bias
+/// ([`split_push`]): `FACE_PUSH` and `FACE_SLIDE` in viewport.wgsl.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Push {
+    /// Depth steps of each vertex's own depth (positive: away from the eye), where depth is
+    /// reversed.
+    pub steps: f64,
+    /// Slides away from the eye (negative: toward it): `face_slide`, a face's depth over
+    /// [`FACE_SLOPE`] pixels, at most [`SLIDE_MM`] along its normal.
+    pub slide: f64,
 }
 
-/// The vertex stage's options for a pipeline pushed `push[0].1` steps ([`split_push`]): the
-/// `FACE_PUSH` constant, or none at 0 (so a module without it can take them too).
-pub fn push_options<'a>(push: &'a [(&'static str, f64); 1]) -> wgpu::PipelineCompilationOptions<'a> {
-    let constants: &[(&str, f64)] = if push[0].1 == 0.0 { &[] } else { push };
-    wgpu::PipelineCompilationOptions { constants, ..Default::default() }
+/// `ds` with its depth bias taken off for the vertex shader to apply ([`Push`]).
+///
+/// The slope bias becomes slides (`FACE_SLIDE`): the GPU's counts the face's depth over a pixel
+/// however large that pixel is in the world, so from far enough away it pushed a face back
+/// further than a thin wall is thick and the edges behind the wall showed through (#25519).
+///
+/// The constant bias becomes steps (`FACE_PUSH`) where depth is reversed: a float buffer's
+/// constant bias counts steps at the triangle's largest depth, so a triangle reaching from near
+/// the eye (or cut by the near plane) to far away went back by a share of the depth range where
+/// it was near: about half a millimetre 20 mm from the eye, and the face behind it showed through
+/// (#21024). The shader takes the steps of each vertex's own depth instead. Other formats count
+/// steps evenly and keep the GPU's constant bias.
+pub fn split_push(ds: Option<wgpu::DepthStencilState>) -> (Option<wgpu::DepthStencilState>, Push) {
+    let Some(d) = ds else { return (None, Push::default()) };
+    let reversed = reversed_depth(Some(d.format));
+    let away = if reversed { -1.0 } else { 1.0 };
+    let push = Push {
+        steps: if reversed { -f64::from(d.bias.constant) } else { 0.0 },
+        slide: away * f64::from(d.bias.slope_scale) / f64::from(FACE_SLOPE),
+    };
+    let bias = wgpu::DepthBiasState { constant: if reversed { 0 } else { d.bias.constant }, slope_scale: 0.0, ..d.bias };
+    (Some(wgpu::DepthStencilState { bias, ..d }), push)
 }
 
-/// The `FACE_PUSH` constant for [`push_options`].
-pub fn face_push(steps: f64) -> [(&'static str, f64); 1] {
-    [("FACE_PUSH", steps)]
+/// The vertex stage's options for a pipeline pushed by `push` ([`face_push`]).
+pub fn push_options<'a>(push: &'a [(&'static str, f64)]) -> wgpu::PipelineCompilationOptions<'a> {
+    wgpu::PipelineCompilationOptions { constants: push, ..Default::default() }
+}
+
+/// The `FACE_PUSH` and `FACE_SLIDE` constants for [`push_options`]: only those not 0, so a module
+/// without them can take a pipeline that does not push.
+pub fn face_push(push: Push) -> Vec<(&'static str, f64)> {
+    [("FACE_PUSH", push.steps), ("FACE_SLIDE", push.slide)].into_iter().filter(|(_, v)| *v != 0.0).collect()
 }
 
 /// The depth of the far plane, which a depth buffer is cleared to.
@@ -4849,23 +4867,30 @@ fn highlight_depth(format: Option<wgpu::TextureFormat>) -> Option<wgpu::DepthSte
 /// See [`highlight_depth`]. Negative: toward the eye (depth grows away from it).
 const HIGHLIGHT_BIAS: wgpu::DepthBiasState = wgpu::DepthBiasState { constant: -8, slope_scale: -1.0, clamp: 0.0 };
 
-/// Opaque faces are drawn pushed back from the eye by a few depth steps and by their own depth
-/// slope over [`FACE_SLOPE`] pixels, so whatever lies on a face (its edges, an origin plane, a
-/// sketch, a decal) is drawn over it at any angle, and an edge behind it stays hidden however
-/// large the scene (#1434, #1739). The CPU renderer has the same rule (`raster.rs`, #983).
-/// Lines used to be pulled toward the eye by a share of the depth range instead, which on a large
-/// design reached tens of millimetres. Positive: away from the eye.
+/// Opaque faces are drawn pushed back from the eye by a few depth steps and slid back by their own
+/// depth over [`FACE_SLOPE`] pixels, at most [`SLIDE_MM`] along their normal, so whatever lies on
+/// a face (its edges, an origin plane, a sketch, a decal) is drawn over it at any angle, and an
+/// edge behind it stays hidden however large the scene (#1434, #1739, #25519). The vertex shader
+/// applies both ([`split_push`]); the slope bias here only names how many slides. The CPU
+/// renderer pushes by the face's slope (`raster.rs`, #983). Lines used to be pulled toward the
+/// eye by a share of the depth range instead, which on a large design reached tens of
+/// millimetres. Positive: away from the eye.
 pub const FACE_BIAS: wgpu::DepthBiasState = wgpu::DepthBiasState { constant: FACE_STEPS, slope_scale: FACE_SLOPE, clamp: 0.0 };
 /// The depth steps of [`FACE_BIAS`]: f32 rounding between a face and what lies on it (the GPU
 /// evaluates planned bodies in f32; edges and overlays come from the CPU).
 pub const FACE_STEPS: i32 = 8;
-/// The pixels of [`FACE_BIAS`]: half a 2 px line, so edges (1.2 px) draw whole on a steep face.
-/// It is also how far behind a face an edge may show, in that face's own depth per pixel: at 10 m
-/// a pixel is about 9 mm, and a face turned 25° gains 4 mm of depth across it, so a larger value
-/// let a washer 12 mm behind a plate show through it (#1434). A thicker line (a selected edge,
-/// 3.5 px) may lose its outer edge on one side where it lies on a steep face. The section cap,
-/// which writes its own depth, adds the same in the shader.
+/// The pixels of [`FACE_BIAS`]'s slide: half a 2 px line, so edges (1.3 px) draw whole on a steep
+/// face while that is less than [`SLIDE_MM`] along its normal. A thicker line (a selected edge,
+/// 3.5 px) may lose its outer edge on one side where it lies on a steep face. As `SLIDE_PX` in
+/// viewport.wgsl.
 pub const FACE_SLOPE: f32 = 1.0;
+/// The most [`FACE_BIAS`] slides a face back, in millimetres along its normal: an edge behind a
+/// wall thicker than this stays hidden at any distance and angle. The slope term alone grew with
+/// the size of a pixel, so from far enough away it passed edges behind a 2 mm wall (#25519): at
+/// 10 m a pixel is about 9 mm. From far away the edges on a steep face draw whole only on the
+/// face's side of them once half a line's depth there passes this. As `SLIDE_MM` in
+/// viewport.wgsl.
+pub const SLIDE_MM: f32 = 0.5;
 /// The model's edges' depth, written before its see-through faces are drawn (`line_depth`): pushed
 /// back as [`FACE_BIAS`] pushes an opaque face, so a see-through face at or behind an edge fails
 /// and leaves the edge crisp, while a see-through face in front of an edge still passes and tints
