@@ -340,7 +340,7 @@ pub use curvature_comb::edge_comb;
 pub use curvature_comb::edge_distance;
 pub use curvature_comb::edge_middle;
 pub use curvature_comb::iso_comb;
-pub use delete_face::delete_faces;
+pub use delete_face::{Growth, Grown, delete_faces, delete_faces_grown};
 pub use distance::BodyDistance;
 pub use distance::DistanceShape;
 pub use distance::Members;
