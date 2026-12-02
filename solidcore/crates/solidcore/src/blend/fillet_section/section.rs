@@ -27,8 +27,8 @@ use super::definition_box::{definition_enclosable, gn_def_face_of, GnDefs};
 use super::form::{gn_form, gn_form_normalized, hermite_knots, hermite_points_sided};
 use super::series::{Trunc, VSer};
 use super::station::{
-    feet_on_knots, gn_solve_station_with, may_kink, smax, surface_partials, vec3, GnStation,
-    Nurbs, StationOptions,
+    feet_on_knots, gn_solve_station_with, knot_line_turns, may_kink, smax, surface_partials, vec3,
+    GnStation, Nurbs, StationOptions,
 };
 use super::tay::{
     acos_clamped, gn_area_sum, gn_half_angle, gn_invert, gn_target, gn_wedge_cos, GnAreaCells,
@@ -2003,7 +2003,6 @@ impl GnSectionFsg {
             let turns = faces.get(f).copied().is_some_and(may_kink);
             for c in 0..2 {
                 let inner = inner_knots(nf, c);
-                let (kv, deg) = if c == 0 { (&nf.u, nf.p) } else { (&nf.v, nf.q) };
                 let mut next: Vec<GnStation> = Vec::new();
                 for pair in stations.windows(2) {
                     k.check_cancelled(OP_CERTIFY)?;
@@ -2011,8 +2010,7 @@ impl GnSectionFsg {
                     next.push(*a);
                     for &dk in &inner {
                         let q = 2 * f + c;
-                        let kinks = turns
-                            && kv.iter().filter(|&&kj| kj == dk).count() >= deg;
+                        let kinks = turns && knot_line_turns(nf, c, dk);
                         let xa = param(a, q, 0, 0);
                         let xb = param(b, q, 0, 0);
                         if !crosses_knot(xa, xb, dk) {

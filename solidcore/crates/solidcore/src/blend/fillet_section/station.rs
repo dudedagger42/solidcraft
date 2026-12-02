@@ -20,6 +20,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
+use super::interval::Ivl;
 use super::series::{inv_sqrt_scalar, GnScalar, InvSqrtSeries, Ser, Trunc, VSer, MAX_K, MAX_S, V3};
 use crate::error::blend::{BlendFailure, SectionDegeneracy, SectionLimit, SectionProof};
 use crate::error::{Failure, Result, SolidError};
@@ -2884,6 +2885,115 @@ pub fn may_kink(face: &Surface) -> bool {
     matches!(face.kind(), SurfaceKind::BSpline(_))
 }
 
+/// Whether the net `n` turns across its knot line `kn` of direction `c` (0 a line of
+/// constant u). A knot of multiplicity the degree puts the line on a control row i (the
+/// row before the knot's first place in the knot vector), and the face is G1 across it
+/// exactly where `det[R_{i-1}, R_i, R_{i+1}, R_i']` vanishes along the line, R the rows
+/// as homogeneous curves in the other parameter and ' along it (rational nets too): on
+/// each of the line's spans a polynomial of degree under `4 q`, which `4 q` points decide.
+/// The line turns where that determinant, enclosed in interval arithmetic from the stored
+/// net, holds no 0 at one of them; a knot past the degree's multiplicity parts the face,
+/// and a row the net lacks is taken as turning. A knot under the degree's multiplicity
+/// does not turn.
+#[must_use]
+pub fn knot_line_turns(n: &Nurbs, c: usize, kn: f64) -> bool {
+    let (kv, p, count, ov, q, ocount) = if c == 0 {
+        (&n.u, n.p, n.nu, &n.v, n.q, n.nv)
+    } else {
+        (&n.v, n.q, n.nv, &n.u, n.p, n.nu)
+    };
+    let m = kv.iter().filter(|&&x| x == kn).count();
+    if m < p {
+        return false;
+    }
+    if m > p {
+        return true;
+    }
+    let Some(i) = kv
+        .iter()
+        .position(|&x| x == kn)
+        .and_then(|f| f.checked_sub(1))
+    else {
+        return true;
+    };
+    if i == 0 || i + 1 >= count {
+        return true;
+    }
+    let cp = |row: usize, j: usize, d: usize| -> Ivl {
+        let at = if c == 0 {
+            row * n.nv + j
+        } else {
+            j * n.nv + row
+        };
+        Ivl::from(n.pw.get(4 * at + d).copied().unwrap_or(f64::NAN))
+    };
+    let samples = 4 * q.max(1);
+    for kk in q..ocount {
+        let (a, b) = (knot(ov, kk as isize), knot(ov, kk as isize + 1));
+        if a >= b {
+            continue;
+        }
+        for l in 0..samples {
+            let t = a + (b - a) * (l as f64 + 0.5) / samples as f64;
+            let ders = ders_basis::<Ivl>(ov, kk, q, Ivl::from(t), 1);
+            let zero = Ivl::from(0.0);
+            let mut rows = [[zero; 4]; 4];
+            for (jj, (&nb, &nd)) in ders
+                .first()
+                .into_iter()
+                .flatten()
+                .zip(ders.get(1).into_iter().flatten())
+                .enumerate()
+            {
+                let j = kk + jj - q;
+                for d in 0..4 {
+                    for (slot, row) in [(0, i - 1), (1, i), (2, i + 1)] {
+                        if let Some(x) = rows.get_mut(slot).and_then(|r| r.get_mut(d)) {
+                            *x = *x + nb * cp(row, j, d);
+                        }
+                    }
+                    if let Some(x) = rows.get_mut(3).and_then(|r| r.get_mut(d)) {
+                        *x = *x + nd * cp(i, j, d);
+                    }
+                }
+            }
+            // det[R_{i-1}, R_i, R_{i+1}, R_i'] = det[R_i, R_i - R_{i-1}, R_{i+1} - R_i, R_i']
+            let [before, on, after, along] = rows;
+            let cols = [
+                on,
+                [0, 1, 2, 3].map(|d| on[d] - before[d]),
+                [0, 1, 2, 3].map(|d| after[d] - on[d]),
+                along,
+            ];
+            let det = det4(&cols);
+            if !det.is_finite() || det.mig() > 0.0 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// The determinant of the 4 x 4 matrix of columns `m`, by cofactors along the first.
+fn det4(m: &[[Ivl; 4]; 4]) -> Ivl {
+    let [[a0, a1, a2, a3], b, c, d] = *m;
+    // the 3 x 3 minor of columns b, c, d without row r
+    let minor = |r: usize| -> Ivl {
+        let keep = |v: [Ivl; 4]| -> [Ivl; 3] {
+            let [v0, v1, v2, v3] = v;
+            match r {
+                0 => [v1, v2, v3],
+                1 => [v0, v2, v3],
+                2 => [v0, v1, v3],
+                _ => [v0, v1, v2],
+            }
+        };
+        let ([b0, b1, b2], [c0, c1, c2], [d0, d1, d2]) = (keep(b), keep(c), keep(d));
+        b0 * (c1 * d2 - c2 * d1) - b1 * (c0 * d2 - c2 * d0) + b2 * (c0 * d1 - c1 * d0)
+    };
+    a0 * minor(0) - a1 * minor(1) + a2 * minor(2) - a3 * minor(3)
+}
+
 /// The pieces [`FootPiece`] the feet `x` lie in on their supports: none for a support that
 /// [`may_kink`] says cannot turn at its knots, nor for a foot on a knot line (within the
 /// margin a crossing station is placed by, [`feet_on_knots`]'s), which names no piece.
@@ -2921,8 +3031,12 @@ pub fn foot_pieces(
             }
             // inside the domain (knots p and count bound it), of multiplicity at least p
             let (first, last) = (knot(kv, p as isize), knot(kv, count as isize));
-            let kink =
-                |kn: f64| kn > first && kn < last && kv.iter().filter(|&&kj| kj == kn).count() >= p;
+            let kink = |kn: f64| {
+                kn > first
+                    && kn < last
+                    && kv.iter().filter(|&&kj| kj == kn).count() >= p
+                    && knot_line_turns(&n, c, kn)
+            };
             if let Some(slot) = pieces.get_mut(q) {
                 *slot = Some(FootPiece {
                     lo,
