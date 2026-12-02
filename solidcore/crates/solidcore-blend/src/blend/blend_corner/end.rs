@@ -1272,6 +1272,7 @@ fn run_on_into_the_part(
     if on_g || !within {
         return Ok(None);
     }
+    eprintln!("probe-end run_on_into_the_part fit {fit} far {:?} vertex {:?} side {:?}", vertex::point(target, far).ok(), corner.vertex.and_then(|v| vertex::point(target, v).ok()), edge_of(target, side_eu).ok().map(|e| (edge::start_vertex(target, e).ok().flatten().and_then(|v| vertex::point(target, v).ok()), edge::end_vertex(target, e).ok().flatten().and_then(|v| vertex::point(target, v).ok()))));
     Ok(Some(EndRefusal {
         comment: describe_end_past_side_edge(fit),
         fit,
@@ -2298,6 +2299,7 @@ fn end_refusal_past_side_edge(
     if !past {
         return Ok(None);
     }
+    eprintln!("probe-end past_side_edge fit {fit} vertex {:?} side {:?}", corner.vertex.and_then(|v| vertex::point(target, v).ok()), edge_of(target, side_eu).ok().map(|e| (edge::start_vertex(target, e).ok().flatten().and_then(|v| vertex::point(target, v).ok()), edge::end_vertex(target, e).ok().flatten().and_then(|v| vertex::point(target, v).ok()))));
     Ok(Some(EndRefusal {
         comment: describe_end_past_side_edge(fit),
         fit,
