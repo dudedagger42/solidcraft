@@ -890,6 +890,7 @@ fn lf7_probe_sheared_strip() {
             let mut s = FilletSession::new(&mut k, &mut b).unwrap();
             s.prepare_chamfers_along(&k, &[e], &[ChamferSize::Distances(d)], &[])
                 .unwrap();
+            s.create_corners(&k, None).unwrap();
             let r = s.do_filleting(&mut k, None);
             let fit = s.fit_size().map(|f| (f.size, f.kind));
             (r, fit, s.error_info().comment.clone())
