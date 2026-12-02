@@ -280,16 +280,33 @@ pub fn plan(
         }
         plans.push(p);
     }
-    for (i, (a, pa)) in wedges.iter().zip(&plans).enumerate() {
-        for (c, pc) in wedges.iter().zip(&plans).skip(i + 1) {
+    for (i, ((a, pa), &da)) in wedges.iter().zip(&plans).zip(each).enumerate() {
+        for ((c, pc), &dc) in wedges.iter().zip(&plans).zip(each).skip(i + 1) {
             let apart = line_distance(a.start, a.along, c.start, c.along);
-            if apart <= pa.reach + pc.reach + tolerance {
+            if apart <= pa.reach + pc.reach + tolerance && !one_prism(a, da, c, dc, apart, tolerance) {
                 return Ok(None);
             }
         }
     }
     Ok(Some(plans))
 }
+
+/// Whether wedges `a` and `c`, blended `da` and `dc`, carry one prism: their edges lie on one
+/// line (`apart` the lines' distance) between faces in the same two planes, of one size.
+fn one_prism(a: &StraightWedge, da: f64, c: &StraightWedge, dc: f64, apart: f64, tolerance: f64) -> bool {
+    let same = |u: Vec3, v: Vec3| (u - v).length() <= ONE_PRISM_ANGLE;
+    let planes = |p: [Vec3; 2], q: [Vec3; 2]| {
+        (same(p[0], q[0]) && same(p[1], q[1])) || (same(p[0], q[1]) && same(p[1], q[0]))
+    };
+    apart <= tolerance
+        && a.along.cross(c.along).length() <= ONE_PRISM_ANGLE
+        && a.concave == c.concave
+        && (da - dc).abs() <= tolerance
+        && planes(a.normals, c.normals)
+}
+
+/// The most two unit directions differ by for [`one_prism`] to take them as one.
+const ONE_PRISM_ANGLE: f64 = 1e-9;
 
 /// [`plan`] for one wedge `w`, `d` the distance or radius, `size` the part's.
 fn one(w: &StraightWedge, kind: RunOutKind, d: f64, size: f64, tolerance: f64) -> Option<RunOut> {

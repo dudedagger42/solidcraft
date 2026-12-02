@@ -970,6 +970,17 @@ fn probe_12316_groove_segments() {
     let ds: Vec<f64> = std::env::var("PROBE_DS")
         .map(|v| v.split(',').map(|x| x.parse().unwrap()).collect())
         .unwrap_or_else(|_| vec![0.5]);
+    {
+        let b = body();
+        let g: Vec<usize> = [[0.0, 10.0, 40.0], [-10.0, 0.0, 20.0], [10.0, 0.0, 20.0]].iter().map(|&p| edge_at(&b, p)).collect();
+        blend(&b, Blend::Chamfer, &g, &[0.5], &[], Corners::Filled).unwrap();
+        let v0 = common::volume(&b);
+        let l = edge_at(&b, [-20.0, 0.0, 40.0]);
+        blend(&b, Blend::Chamfer, &[l], &[0.5], &[], Corners::Filled).unwrap();
+        let r = edge_at(&b, [20.0, 0.0, 40.0]);
+        blend(&b, Blend::Chamfer, &[r], &[0.5], &[], Corners::Filled).unwrap();
+        eprintln!("probe12316 seq: {v0} -> {} valid {}", common::volume(&b), b.check(CheckLevel::All).unwrap().is_valid());
+    }
     for (name, groove) in [
         ("both", vec![[0.0, 10.0, 40.0], [-10.0, 0.0, 20.0], [10.0, 0.0, 20.0]]),
     ] {
@@ -983,8 +994,9 @@ fn probe_12316_groove_segments() {
                 let t = std::time::Instant::now();
                 match blend(&b, Blend::Chamfer, &e, &[d], &[], Corners::Filled) {
                     Ok(_) => eprintln!(
-                        "probe12316 {name} d {d} n {}: built valid {} ({:?})",
+                        "probe12316 {name} d {d} n {}: built vol {} valid {} ({:?})",
                         segs.len(),
+                        common::volume(&b),
                         b.check(CheckLevel::All).unwrap().is_valid(),
                         t.elapsed()
                     ),
