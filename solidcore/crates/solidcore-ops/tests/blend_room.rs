@@ -275,3 +275,33 @@ fn lf7_probe_v_band_part_ops() {
         }
     }
 }
+
+/// lf7 probe (#2692, never in a PR): a distance-angle chamfer whose plane, run on, meets a
+/// lower ledge.
+#[test]
+fn lf7_probe_ledge_2692() {
+    all_fixes();
+    let t = (15.0_f64).to_radians().tan();
+    for (top_first, d) in [(true, 16.2), (false, 15.0), (false, 16.0)] {
+        let tower = make_box([0.0; 3], [30.0, 20.0, 24.0]).unwrap();
+        let ledge = make_box([30.0, 0.0, 0.0], [60.0, 20.0, 8.0]).unwrap();
+        let b = solidcore_ops::boolean::boolean(tower, ledge, BooleanOp::Union)
+            .unwrap()
+            .unwrap();
+        let before = volume(&b);
+        let e = edge_at(&b, [30.0, 10.0, 24.0]);
+        let faces = edge_faces_along(&b, e, [0.0, 0.0, 1.0]).unwrap();
+        let (top, side) = if faces[0].1 > faces[1].1 {
+            (faces[0].0, faces[1].0)
+        } else {
+            (faces[1].0, faces[0].0)
+        };
+        let first = if top_first { top } else { side };
+        let r = chamfer_sides(&b, &[e], &[first], d, ChamferSecond::Angle(15f64.to_radians()));
+        let want = before - 0.5 * d * (d * t) * 20.0;
+        match r {
+            Ok(()) => eprintln!("LF7L top-first {top_first} d {d}: built vol {} want {want} (before {before})", volume(&b)),
+            Err(e) => eprintln!("LF7L top-first {top_first} d {d}: refused {e}"),
+        }
+    }
+}
