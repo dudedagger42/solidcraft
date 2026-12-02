@@ -596,7 +596,7 @@ pub fn delete_faces_grown(body: &Body, faces: &[usize]) -> Result<Grown> {
     // Each rule gives the larger selections to try, in order; the first that heals wins.
     let enclosed = || vec![enclosed_faces(&rec, &del)];
     let emptied = || emptied_rounds(body, &rec, &del);
-    let stranded = || if refused.to_string().contains(OPEN_GAP) { vec![stranded_faces(&rec, &del)] } else { Vec::new() };
+    let stranded = || if refused.to_string().contains(OPEN_GAP) && del.is_empty() { vec![stranded_faces(&rec, &del)] } else { Vec::new() };
     // The faces an open-gap refusal names are tried before the corner solve's guess: the
     // refusal has already healed with them.
     let rules: [(Growth, &dyn Fn() -> Vec<Vec<usize>>); 3] =
