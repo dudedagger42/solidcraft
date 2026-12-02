@@ -2431,6 +2431,9 @@ pub struct StationOptions<'a> {
     pub top: usize,
     /// `pSides`.
     pub sides: Option<[i32; 4]>,
+    /// Where `sides` name the pieces, on a knot line (the seed when none): a foot's piece
+    /// named on a line its seed is off.
+    pub pin: Option<[f64; 4]>,
     /// `bBefore`.
     pub before: bool,
 }
@@ -2608,6 +2611,7 @@ fn solve_station_body(
     let law = opts.law;
     let equal_setback = opts.equal_setback;
     let sides = opts.sides.unwrap_or([0, 0, 0, 0]);
+    let pin = opts.pin.unwrap_or(seed);
     if tr.s() > MAX_S {
         return Err(SolidError::blend(
             OP,
@@ -2627,7 +2631,7 @@ fn solve_station_body(
                 k,
                 f0,
                 Point2::new(x[0], x[1]),
-                Point2::new(seed[0], seed[1]),
+                Point2::new(pin[0], pin[1]),
                 order,
                 [sides[0], sides[1]],
             )?,
@@ -2635,7 +2639,7 @@ fn solve_station_body(
                 k,
                 f1,
                 Point2::new(x[2], x[3]),
-                Point2::new(seed[2], seed[3]),
+                Point2::new(pin[2], pin[3]),
                 order,
                 [sides[2], sides[3]],
             )?,
@@ -2852,6 +2856,76 @@ pub fn feet_on_knots(
         }
     }
     Ok((sides, other))
+}
+
+/// The piece of a B-spline support a foot coordinate lies in, between two knot lines, and
+/// whether the support is only C0 across each of them: a line of multiplicity at least the
+/// degree, inside the domain, where the face may turn, so that a foot near it is
+/// two-valued, one on each piece.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FootPiece {
+    /// The line the piece starts on.
+    pub lo: f64,
+    /// The line it ends on.
+    pub hi: f64,
+    /// Whether the face is only C0 across `lo`.
+    pub lo_kink: bool,
+    /// Whether the face is only C0 across `hi`.
+    pub hi_kink: bool,
+}
+
+/// The pieces [`FootPiece`] the feet `x` lie in on their supports: none for a support that is
+/// not a B-spline or is a blend's definition, nor for a foot on a knot line (within the
+/// margin a crossing station is placed by, [`feet_on_knots`]'s), which names no piece.
+///
+/// # Errors
+///
+/// Those of a face's NURB.
+pub fn foot_pieces(
+    k: &Kernel,
+    faces: [&Surface; 2],
+    x: [f64; 4],
+) -> Result<[Option<FootPiece>; 4]> {
+    let mut pieces = [None; 4];
+    for (f, face) in faces.into_iter().enumerate() {
+        // (a support that is a definition is solved on S, not its net, whose knot lines
+        // are the stations: [`surface_partials_pinned`] takes no pin there)
+        if matches!(face.kind(), SurfaceKind::ProceduralBlend(_)) {
+            continue;
+        }
+        let Some(bs) = as_b_spline(k, face)? else {
+            continue;
+        };
+        let n = NurbsMemo::of(k, &bs)?;
+        for c in 0..2 {
+            let (kv, p, count) = if c == 0 {
+                (&n.u, n.p, n.nu)
+            } else {
+                (&n.v, n.q, n.nv)
+            };
+            let q = 2 * f + c;
+            let xq = x.get(q).copied().unwrap_or(f64::NAN);
+            let j = span(kv, p, count, xq);
+            let (lo, hi) = (knot(kv, j as isize), knot(kv, j as isize + 1));
+            let on = |kn: f64| (xq - kn).abs() <= 1.0e-9 * (1.0 + kn.abs());
+            if on(lo) || on(hi) {
+                continue;
+            }
+            // inside the domain (knots p and count bound it), of multiplicity at least p
+            let (first, last) = (knot(kv, p as isize), knot(kv, count as isize));
+            let kink =
+                |kn: f64| kn > first && kn < last && kv.iter().filter(|&&kj| kj == kn).count() >= p;
+            if let Some(slot) = pieces.get_mut(q) {
+                *slot = Some(FootPiece {
+                    lo,
+                    hi,
+                    lo_kink: kink(lo),
+                    hi_kink: kink(hi),
+                });
+            }
+        }
+    }
+    Ok(pieces)
 }
 
 /// A unit vector check helper for tests and callers: `Vec3` of a `V3<f64>`.
