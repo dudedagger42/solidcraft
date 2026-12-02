@@ -974,7 +974,7 @@ fn probe_12316_groove_segments() {
         ("both", vec![[0.0, 10.0, 40.0], [-10.0, 0.0, 20.0], [10.0, 0.0, 20.0]]),
     ] {
         for &d in &ds {
-            for segs in [vec![[-20.0, 0.0, 40.0], [20.0, 0.0, 40.0]]] {
+            for segs in [vec![[-20.0, 0.0, 40.0]], vec![[-20.0, 0.0, 40.0], [20.0, 0.0, 40.0]]] {
                 let b = body();
                 let g: Vec<usize> = groove.iter().map(|&p| edge_at(&b, p)).collect();
                 blend(&b, Blend::Chamfer, &g, &[0.5], &[], Corners::Filled).unwrap();
