@@ -3220,6 +3220,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
         comment: &str,
         cause: SolidError,
     ) -> Result<()> {
+        eprintln!("LF6E solver failure {comment}: {cause:?}");
         self.error.edge = Some(edge);
         self.error.code = 4; // SM_FILERR_EDGE_PROBLEM
         self.error.status = status;
@@ -4100,8 +4101,10 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
     /// `NoteError(NoRoom, comment)` (`NoRoom` is not an upstream code), then `SM_ERR`; the
     /// error info also names the refusal (`reason`, not upstream).
     pub(super) fn record_no_room(&mut self, reason: NoRoomReason, comment: &str) -> Result<()> {
+        eprintln!("LF6E record_no_room {reason:?}: {comment}");
         // The generic NoteError overload changes exactly these two members.
         self.error.code = FilletErrorType::NoRoom as i32;
+        eprintln!("LF6E noroom site p3:4104");
         self.error.comment = comment.into();
         self.error.no_room = Some(reason);
         self.error.no_room_without_site = true;
@@ -4503,6 +4506,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
         };
         let g = |x: f64| c_general(x, 0, 7);
         self.error.code = FilletErrorType::NoRoom as i32;
+        eprintln!("LF6E noroom site p3:4505");
         self.error.comment = if cut.chamfer {
             format!(
                 "Fillet Error: the chamfer would break through the part's boundary between its sides along the edge: a chamfer set back less than {} stays inside the part",
@@ -4662,6 +4666,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
             )
         };
         self.error.code = FilletErrorType::NoRoom as i32;
+        eprintln!("LF6E noroom site p3:4664");
         self.error.comment = why;
         self.error.no_room = Some(reason);
         self.error.no_room_without_site = true;
@@ -4880,6 +4885,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
             };
             let radius = past.map_or(open.radius, |p| p.radius);
             self.error.code = FilletErrorType::NoRoom as i32;
+            eprintln!("LF6E noroom site p3:4882");
             self.error.comment = if open.partial {
                 format!(
                     "Fillet Error: the rolling ball is as wide as a face it rolls on along part of the edge only (the face's radius across the edge reaches {}): a radius below {} rolls",
@@ -4976,6 +4982,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
         if let Some((past, solver)) = least {
             let g = |x: f64| c_general(x, 0, 7);
             self.error.code = FilletErrorType::NoRoom as i32;
+            eprintln!("LF6E noroom site p3:4978");
             self.error.comment = format!(
                 "Fillet Error: every position of the rolling ball on the edge's faces lies past an end of the edge (its rail leaves the face it rolls on before either end, at ({}, {}, {})): a radius below {} has a section between the edge's ends",
                 g(past.at.x),
@@ -5020,6 +5027,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
         };
         let g = |x: f64| c_general(x, 0, 7);
         self.error.code = FilletErrorType::NoRoom as i32;
+        eprintln!("LF6E noroom site p3:5022");
         self.error.comment = if cut.chamfer {
             format!(
                 "Fillet Error: the chamfer would take all of the part between its sides along the edge and cut it into pieces: a chamfer set back less than {} keeps it whole",

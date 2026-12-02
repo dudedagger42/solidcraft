@@ -961,6 +961,12 @@ impl Failure {
     #[track_caller]
     pub fn new(operation: &'static str, reason: impl Into<Reason>) -> Self {
         let reason = reason.into();
+        {
+            let d = format!("{reason:?}");
+            if d.contains("NoRoom") {
+                eprintln!("LF6F {operation} {d} at {}", core::panic::Location::caller());
+            }
+        }
         Self {
             operation,
             entity: reason.entity(),
