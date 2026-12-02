@@ -600,7 +600,7 @@ pub fn delete_faces_grown(body: &Body, faces: &[usize]) -> Result<Grown> {
     let enclosed = || vec![enclosed_faces(&rec, &del)];
     let emptied = || emptied_rounds(body, &rec, &del);
     let stranded = || if refused.to_string().contains(OPEN_GAP) { vec![stranded_faces(&rec, &del)] } else { Vec::new() };
-    let lump = || fallen_lump(body, &rec, &del).into_iter().collect();
+    let lump = || if del.is_empty() { fallen_lump(body, &rec, &del).into_iter().collect() } else { Vec::new() };
     // The faces an open-gap refusal names are tried before the corner solve's guess: the
     // refusal has already healed with them.
     let rules: [(Growth, &dyn Fn() -> Vec<Vec<usize>>); 4] =
