@@ -2338,6 +2338,10 @@ impl FilletBrep {
             self.brep.edge_mut(e)?.edgeuses.retain(|&x| x != eu);
             self.lf6_probe_ref(eu, "delete_fillet_edge");
             self.edgeuses.remove(&eu);
+            for g in &mut self.geoms {
+                g.ref_eus.retain(|&x| x != eu);
+                g.side_eus.retain(|&x| x != eu);
+            }
             // delete pVU
             self.vertexuses.remove(&vu);
         }
@@ -2380,6 +2384,10 @@ impl FilletBrep {
         for eu in uses {
             self.lf6_probe_ref(eu, "delete_wire_fillet_edge");
             self.edgeuses.remove(&eu);
+            for g in &mut self.geoms {
+                g.ref_eus.retain(|&x| x != eu);
+                g.side_eus.retain(|&x| x != eu);
+            }
         }
         for vu in vus {
             if self.brep.vertexuse(vu).is_err() {
