@@ -16,7 +16,9 @@
 //! anything else is the executives' to refuse or settle. Two edges whose lines come within
 //! their sections' reaches of each other get no plan: their prisms would cut into each other's
 //! band, which the blend executives settle and the prisms do not. Two edges on one line between
-//! faces in the same two planes, at one size, carry one prism and are planned (#12316).
+//! faces in the same two planes, at one size, carry one prism and are planned
+//! (tangency-labs/solidcraft#12316); where their pieces of it meet, the application finds the
+//! second's band already cut and refuses.
 //!
 //! A concave edge's fill ends where the faces at the edge's ends, carried on, close it. Where
 //! those faces are extrusions along one of the edge's faces' normals (a section extruded, its
