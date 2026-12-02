@@ -7418,3 +7418,51 @@ fn a_pipe_with_a_chord_rounded_branch_shells_inward() {
         "volume {got:.4} outside [{lo:.4}, {hi:.4}] (sharp tee shelled {sharp:.4})"
     );
 }
+
+/// lf7 probe (#14775, never in a PR).
+#[test]
+fn lf7_probe_14775() {
+    all_fixes();
+    let top22 = |b: &Body, o: &Order| {
+        face(b, o, |bx| (bx.min().z - 22.0).abs() < 1e-9 && (bx.max().z - 22.0).abs() < 1e-9)
+    };
+    let verticals = [[-75.0, -30.0, 11.0], [-75.0, 30.0, 11.0], [75.0, -30.0, 11.0], [75.0, 30.0, 11.0]];
+    for c in [1.0, 2.0, 4.0] {
+        let b = make_box([-75.0, -30.0, 0.0], [150.0, 60.0, 22.0]).unwrap();
+        let e: Vec<usize> = verticals.iter().map(|&p| edge_at(&b, p)).collect();
+        blend(&b, Blend::Chamfer, &e, &[c], &[], Corners::Filled).unwrap();
+        let o = order(&b);
+        let t = top22(&b, &o);
+        let r = shell(&b, &o, &[t], -4.5);
+        eprintln!("LF7S s1 chamfer {c}: {:?} vol {:?}", r.as_ref().err(), r.is_ok().then(|| volume(&b)));
+    }
+    let d = 4.6 / 2.0_f64.sqrt();
+    for (round, ch) in [(4.6, 2.0), (4.6, 1.0), (4.6, 0.0)] {
+        let b = make_box([-75.0, -30.0, 0.0], [150.0, 60.0, 22.0]).unwrap();
+        let e: Vec<usize> = verticals.iter().map(|&p| edge_at(&b, p)).collect();
+        blend(&b, Blend::Round, &e, &[round], &[], Corners::Filled).unwrap();
+        if ch > 0.0 {
+            let mut pts = vec![[0.0, -30.0, 22.0], [0.0, 30.0, 22.0], [-75.0, 0.0, 22.0], [75.0, 0.0, 22.0]];
+            for sx in [-1.0, 1.0] {
+                for sy in [-1.0, 1.0] {
+                    pts.push([sx * (75.0 - 4.6 + d), sy * (30.0 - 4.6 + d), 22.0]);
+                }
+            }
+            let loop_edges: Vec<usize> = pts.iter().map(|&p| edge_at(&b, p)).collect();
+            let r = blend(&b, Blend::Chamfer, &loop_edges, &[ch], &[], Corners::Filled);
+            if let Err(e) = r {
+                eprintln!("LF7S s2 round {round} chamfer {ch}: chamfer refused {e}");
+                continue;
+            }
+        }
+        let before = volume(&b);
+        let o = order(&b);
+        let t = top22(&b, &o);
+        let r = shell(&b, &o, &[t], -4.5);
+        eprintln!(
+            "LF7S s2 round {round} chamfer {ch}: before {before} shell {:?} vol {:?}",
+            r.as_ref().err().map(|e| e.to_string()),
+            r.is_ok().then(|| volume(&b))
+        );
+    }
+}
