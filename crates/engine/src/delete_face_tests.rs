@@ -128,7 +128,7 @@ fn probe_gabe_checklist_cases() {
             Ok(_) => {
                 let after = volume(&mut s, body);
                 let ok = want.is_none_or(|w| (after - w).abs() < 1e-3 * w);
-                out.push(format!("{name}: {} before={before:.4} after={after:.4} want={want:?}", if ok { "OK" } else { "WRONG VOLUME" }));
+                out.push(format!("{name}: {} before={before:.6} after={after:.6} want={want:?}", if ok { "OK" } else { "WRONG VOLUME" }));
             }
         }
     };
@@ -203,5 +203,23 @@ fn probe_gabe_checklist_cases() {
     try_case("16 chamfer where arc meets side", &|s| { corner(s)?; ex(s, "solid.chamfer", json!({"edges": [[160, 90, 5]], "distance": 2})) }, "P", json!([[159.9, 89.0, 5]]), None);
     // 17: a plain box corner edge chamfered 5.
     try_case("17 box edge chamfer 5", &|s| { ex(s, "solid.box", json!({"length": 40, "width": 30, "height": 20, "body_name": "B"}))?; ex(s, "solid.chamfer", json!({"edges": [[40, 15, 20]], "distance": 5})) }, "B", json!([[37.5, 15, 17.5]]), Some(24000.0));
+    // The "your design" cases (1, 5, 9, 12, 13, 14) on Gabe's gabe-tests.sc, read from a local
+    // path only (the design stays private): their volumes as replayed on 3a8a6559d39.
+    if let Ok(path) = std::env::var("LF20_GABE_SC") {
+        let design = |s: &mut Session| ex(s, "doc.open", json!({"path": path.clone()}));
+        let cases: [(&str, Value, f64); 6] = [
+            ("1 design hole chamfer", json!([[71.41, 43.96, 9.5]]), 152176.81356797335),
+            ("5 design pocket rim chamfer", json!([[119, 42.5, 9.5]]), 152154.0171105529),
+            ("9 design cross hole wall", json!([[82.42, -10.2, 4]]), 152159.82614159302),
+            ("12 design arc corner", json!([[132.84, 98.99, 5]]), 152723.09902320823),
+            ("13 design sketched chamfer", json!([[158.76, 80.32, 5]]), 152542.5729420172),
+            ("14 design arc and chamfer", json!([[132.84, 98.99, 5], [158.76, 80.32, 5]]), 154081.21497468432),
+        ];
+        for (label, pick, want) in cases {
+            try_case(label, &design, "Base Plate", pick, Some(want));
+        }
+    } else {
+        out.push("design cases skipped: LF20_GABE_SC unset".into());
+    }
     panic!("PROBE\n{}", out.join("\n"));
 }
