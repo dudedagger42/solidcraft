@@ -198,6 +198,16 @@ const SKIN_STATION_FACTOR: usize = 64;
 /// the solver's section there.
 type SkinSplit = (usize, f64, TsectPnt);
 
+type MidCache = std::collections::HashMap<[u64; 8], TsectPnt>;
+const MODE_CACHE: bool = false;
+fn mid_key(a: &TsectPnt, b: &TsectPnt) -> [u64; 8] {
+    let (pa, pb) = (a.crv_pos(), b.crv_pos());
+    [
+        a.curve_parameter.to_bits(), pa.x.to_bits(), pa.y.to_bits(), pa.z.to_bits(),
+        b.curve_parameter.to_bits(), pb.x.to_bits(), pb.y.to_bits(), pb.z.to_bits(),
+    ]
+}
+
 /// What the skin check finds (#15256): the spans it splits, the largest distance it
 /// measured (infinite where a span's section could not be placed on the skin), and where it
 /// last computed a value that is not finite (a distance, or the balls' rate or speed).
@@ -2122,6 +2132,7 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
         let station_cap = pnts.len().saturating_mul(SKIN_STATION_FACTOR);
         let (deviations, curve_types) = (out.deviations.len(), out.curve_types.len());
         let mut round = 0;
+        let mut mid_cache: MidCache = std::collections::HashMap::new();
         let built = loop {
             k.check_cancelled(OP_FLUSH)?;
             out.deviations.truncate(deviations);
@@ -2155,7 +2166,7 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
                 splits,
                 worst,
                 not_finite_at,
-            } = self.skin_splits(solver, k, &pnts, &skins)?;
+            } = self.skin_splits_cached(solver, k, &pnts, &skins, &mut mid_cache)?;
             if splits.is_empty() {
                 break built;
             }
@@ -2186,6 +2197,13 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
             knots = more_knots;
             round += 1;
         };
+        {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            format!("{:?}", built.fillet_surface).hash(&mut h);
+            format!("{:?}", built.center_line).hash(&mut h);
+            eprintln!("LF7H {:016x} rounds {round} stations {}", h.finish(), pnts.len());
+        }
         let FlushGeometry {
             fillet_geom,
             center_line,
@@ -2331,6 +2349,17 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
         pnts: &[TsectPnt],
         skins: &[&Surface],
     ) -> Result<SkinCheck> {
+        self.skin_splits_cached(solver, k, pnts, skins, &mut std::collections::HashMap::new())
+    }
+
+    fn skin_splits_cached<S: FilletSolverOps<FilletGeom = G>>(
+        &self,
+        solver: &mut S,
+        k: &Kernel,
+        pnts: &[TsectPnt],
+        skins: &[&Surface],
+        mid_cache: &mut MidCache,
+    ) -> Result<SkinCheck> {
         let tol = self.base.base.this_approx_tol_3d;
         let (Some(first), Some(last)) = (pnts.first(), pnts.last()) else {
             solver.reload_surface_offsets()?;
@@ -2413,6 +2442,14 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
             // proved inside the solve's basin; a solve that fails from it is refused, not
             // retried from another start (#15034 rule 5: a solve that does not converge is a
             // defect, never "no section"; a cancellation or a port failure is passed on)
+            let key = mid_key(pj, pj1);
+            let cached = mid_cache.get(&key).cloned();
+            if MODE_CACHE {
+                if let Some(c) = cached.clone() {
+                    mids.push((j, knot, net, c));
+                    continue;
+                }
+            }
             let mid = match self.try_solve_mid_point(solver, k, pj, pj1, frac) {
                 Ok(Some(found)) => found,
                 Err(e)
@@ -2444,6 +2481,11 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
                     .into_error());
                 }
             };
+            if let Some(c) = &cached {
+                let same = format!("{c:?}") == format!("{mid:?}");
+                eprintln!("LF7S hit same={same}");
+            }
+            mid_cache.insert(key, mid.clone());
             mids.push((j, knot, net, mid));
         }
 
