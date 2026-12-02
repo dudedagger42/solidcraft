@@ -100,6 +100,7 @@ fn delete_in_drawing(s: &mut Session, p: &Value, items: &[Sel]) -> Result<Value>
             sketches: None,
             fills: None,
             images: None,
+            warnings: Vec::new(),
             param_warnings: Vec::new(),
         })
         .map_err(|error| bad(cmd, error.to_string()));
@@ -205,6 +206,7 @@ fn delete_in_drawing(s: &mut Session, p: &Value, items: &[Sel]) -> Result<Value>
         sketches: Some(listed(&gone.sketches)),
         fills: Some(listed(&gone.fills)),
         images: (!gone.images.is_empty()).then(|| listed(&gone.images)),
+        warnings: Vec::new(),
         param_warnings: Vec::new(),
     };
     serde_json::to_value(reply).map_err(|e| bad(cmd, e.to_string()))
@@ -392,8 +394,12 @@ fn apply(s: &mut Session, p: &Value) -> Result<Value> {
         done = true;
     }
     // Faces of a body that is going anyway are left to it; the rest become Delete Face features.
+    let mut warnings = Vec::new();
     for (body, points) in faces.iter().filter(|(b, _)| !bodies.contains(b)) {
-        sub(s, "face.delete", json!({ "faces": points, "body": body }))?;
+        let made = sub(s, "face.delete", json!({ "faces": points, "body": body }))?;
+        if let Some(id) = made.get("feature").and_then(Value::as_u64) {
+            warnings.extend(s.model.state().grown_faces(id).map(solidcraft_doc::GrownFaces::notice));
+        }
         done = true;
     }
     if !features.is_empty() {
@@ -487,6 +493,7 @@ fn apply(s: &mut Session, p: &Value) -> Result<Value> {
         sketches: None,
         fills: None,
         images: None,
+        warnings,
         param_warnings: Vec::new(),
     };
     serde_json::to_value(reply).map_err(|e| bad(cmd, e.to_string()))
