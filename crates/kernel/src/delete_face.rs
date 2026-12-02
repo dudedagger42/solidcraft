@@ -3084,4 +3084,29 @@ mod tests {
         assert_eq!(back.face_count(), plain.face_count());
         sound(&back);
     }
+
+    /// A blind hole's wall picked alone: its floor has no edge left on the rest of the body, so
+    /// it goes with the wall and the hole closes, in a plain plate and where the floor lies on a
+    /// plate under a pin (the hole cut down through the pin to the plate's top).
+    #[test]
+    fn deleting_a_blind_holes_wall_alone_closes_the_hole() {
+        let plate = box_solid(Vec3::ZERO, Vec3::new(60.0, 40.0, 10.0)).unwrap();
+        let drill = cylinder(Vec3::new(30.0, 20.0, 5.0), Vec3::Z, 3.0, 6.0).unwrap();
+        let holed = boolean(&plate, &drill, BoolOp::Cut).unwrap().unwrap();
+        let wall = holed.nearest_face(Vec3::new(33.0, 20.0, 7.0)).unwrap().1;
+        let healed = delete_faces(&holed, &[wall]).unwrap();
+        assert!((healed.volume_at(1e-8).unwrap() - 24000.0).abs() < 1e-6);
+        assert_eq!(healed.face_count(), 6);
+
+        let plate = box_solid(Vec3::ZERO, Vec3::new(160.0, 100.0, 10.0)).unwrap();
+        let pin = cylinder(Vec3::new(80.0, 30.0, 10.0), Vec3::Y, 2.5, 40.0).unwrap();
+        let pinned = boolean(&plate, &pin, BoolOp::Union).unwrap().unwrap();
+        let want = pinned.volume_at(1e-8).unwrap();
+        let drill = cylinder(Vec3::new(80.0, 50.0, 10.0), Vec3::Z, 1.0, 4.0).unwrap();
+        let holed = boolean(&pinned, &drill, BoolOp::Cut).unwrap().unwrap();
+        let wall = holed.nearest_face(Vec3::new(81.0, 50.0, 11.0)).unwrap().1;
+        let healed = delete_faces(&holed, &[wall]).unwrap();
+        assert!((healed.volume_at(1e-8).unwrap() - want).abs() < 1e-6 * want, "{} against {want}", healed.volume_at(1e-8).unwrap());
+        assert_eq!(healed.face_count(), pinned.face_count());
+    }
 }
