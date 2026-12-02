@@ -319,3 +319,65 @@ fn lf6_nearest(b: &Body, p: [f64; 3]) -> (usize, f64) {
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .unwrap()
 }
+
+/// PROBE lf6 F8 stand-ins (not for a PR).
+#[test]
+#[ignore]
+fn lf6_probe_f8_curved_edges() {
+    use solidcore_ops::sweep::{revolve, Curve as SC};
+    use solidcore_ops::BooleanOp;
+    all_fixes();
+    // A: cylinder r 15 along X crossed by cylinder r 10 along Z (core#3333's twin edges)
+    for (kind, d) in [(Blend::Chamfer, 1.0), (Blend::Round, 1.0)] {
+        for z in [15.0, -15.0] {
+            let x = make_cylinder([0.0, 0.0, 0.0], 15.0, 60.0).unwrap();
+            x.transform(&[
+                [0.0, 0.0, -1.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0, 0.0],
+                [-30.0, 0.0, 0.0, 1.0],
+            ])
+            .unwrap();
+            let zc = make_cylinder([0.0, 0.0, -30.0], 10.0, 60.0).unwrap();
+            let b = solidcore_ops::boolean::boolean(x, zc, BooleanOp::Union).unwrap().unwrap();
+            let v0 = volume(&b);
+            let (e, dist) = lf6_nearest(&b, [10.0, 0.0, z]);
+            let r = blend(&b, kind, &[e], &[d], &[], Corners::Filled);
+            let valid = r.is_ok() && b.check(CheckLevel::All).map(|c| c.is_valid()).unwrap_or(false);
+            println!("LF6F8 A {kind:?} {d} edge z={z} dist={dist:.1e} valid={valid} dv={:.6} -> {:?}", volume(&b) - v0, r.map(|_| "ok"));
+        }
+    }
+    // B: turned roller, shoulder 10 -> 13 at z = 20 (core#3327)
+    for (at, r) in [([13.0, 0.0, 20.0], 2.0), ([10.0, 0.0, 20.0], 2.0), ([13.0, 0.0, 20.0], 0.5), ([13.0, 0.0, 30.0], 2.0)] {
+        let p = [[0.0, 0.0], [10.0, 0.0], [10.0, 20.0], [13.0, 20.0], [13.0, 30.0], [0.0, 30.0]];
+        let prof: Vec<SC> = (0..p.len())
+            .map(|i| {
+                let (a, c) = (p[i], p[(i + 1) % p.len()]);
+                SC::Line { start: [a[0], 0.0, a[1]], end: [c[0], 0.0, c[1]] }
+            })
+            .collect();
+        let b = revolve(&prof, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 2.0 * std::f64::consts::PI, true).unwrap();
+        let v0 = volume(&b);
+        let (e, dist) = lf6_nearest(&b, at);
+        let res = blend(&b, Blend::Round, &[e], &[r], &[], Corners::Filled);
+        let valid = res.is_ok() && b.check(CheckLevel::All).map(|c| c.is_valid()).unwrap_or(false);
+        println!("LF6F8 B round {r} at {at:?} dist={dist:.1e} valid={valid} dv={:.6} -> {:?}", volume(&b) - v0, res.map(|_| "ok"));
+    }
+    // C: #12843, cylinder r 6.75 x 60, both end circles rounded 6.74, then cut from r 7.5
+    {
+        let t = make_cylinder([0.0, 0.0, 0.0], 6.75, 60.0).unwrap();
+        let ends = [lf6_nearest(&t, [6.75, 0.0, 0.0]).0, lf6_nearest(&t, [6.75, 0.0, 60.0]).0];
+        let res = blend(&t, Blend::Round, &ends, &[6.74], &[], Corners::Filled);
+        let vt = volume(&t);
+        let plain = std::f64::consts::PI * 6.75 * 6.75 * 60.0;
+        let valid = res.is_ok() && t.check(CheckLevel::All).map(|c| c.is_valid()).unwrap_or(false);
+        println!("LF6F8 C round 6.74 valid={valid} vol={vt:.4} plain={plain:.4} -> {:?}", res.map(|_| "ok"));
+        let outer = make_cylinder([0.0, 0.0, 0.0], 7.5, 60.0).unwrap();
+        let vo = volume(&outer);
+        let cut = solidcore_ops::boolean::boolean(outer, t, BooleanOp::Subtract);
+        match cut {
+            Ok(Some(c)) => println!("LF6F8 C cut vol={:.4} want={:.4}", volume(&c), vo - vt),
+            other => println!("LF6F8 C cut -> {:?}", other.map(|o| o.is_some())),
+        }
+    }
+}
