@@ -93,6 +93,7 @@ pub mod joint_turn;
 pub mod keep_edge;
 pub mod label;
 pub mod line_split;
+pub mod lump;
 pub mod measure;
 pub mod mesh_edit;
 pub mod mid_joint;
