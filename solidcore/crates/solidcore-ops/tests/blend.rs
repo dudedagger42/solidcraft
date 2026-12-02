@@ -12153,3 +12153,48 @@ fn distance_angle_chamfer_on_rounded_pocket_in_cylinder_keeps_coherent_chain_sid
         );
     }
 }
+
+/// PROBE (lf12, #21345; never to merge).
+#[test]
+fn probe_21345_roof_strip() {
+    all_fixes();
+    let w = 45.0 * 0.01 / 57.01;
+    let roof = || {
+        swept(
+            &[
+                segment((-45.0, 0.0), (45.0, 0.0)),
+                segment((45.0, 0.0), (45.0, 13.0)),
+                segment((45.0, 13.0), (w, 70.0)),
+                segment((w, 70.0), (-w, 70.0)),
+                segment((-w, 70.0), (-45.0, 13.0)),
+                segment((-45.0, 13.0), (-45.0, 0.0)),
+            ],
+            10.0,
+        )
+    };
+    let mid = |s: f64, z: f64| [s * (45.0 + w) / 2.0, (13.0 + 70.0) / 2.0, z];
+    let rs: Vec<f64> = std::env::var("PROBE_RS")
+        .map(|v| v.split(',').map(|x| x.parse().unwrap()).collect())
+        .unwrap_or_else(|_| vec![2.0, 0.905673, 0.9, 0.5, 0.1, 0.01, 0.006]);
+    for r in rs {
+        let b = roof();
+        let edges = [
+            edge_at(&b, mid(-1.0, 0.0)),
+            edge_at(&b, mid(-1.0, 10.0)),
+            edge_at(&b, mid(1.0, 0.0)),
+            edge_at(&b, mid(1.0, 10.0)),
+        ];
+        let before = volume(&b);
+        let t = std::time::Instant::now();
+        match blend(&b, Blend::Round, &edges, &[r], &[], Corners::Filled) {
+            Ok(()) => eprintln!(
+                "probe21345 r {r}: built {} -> {} valid {} ({:?})",
+                before,
+                volume(&b),
+                b.check(CheckLevel::All).unwrap().is_valid(),
+                t.elapsed()
+            ),
+            Err(e) => eprintln!("probe21345 r {r}: {e:?} ({:?})", t.elapsed()),
+        }
+    }
+}
