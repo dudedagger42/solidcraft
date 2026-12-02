@@ -4768,7 +4768,10 @@ fn lf7_probe_13696() {
         blend(&b, Blend::Round, &[e], &[3.0], &[], Corners::Filled).unwrap();
         let top = edge_at(&b, [0.0, 8.0, 20.0]);
         match blend(&b, Blend::Round, &[top], &[r], &[], Corners::Filled) {
-            Ok(_) => eprintln!("LF7T r {r}: builds {:.6}", b.volume(1e-9).unwrap()),
+            Ok(_) => {
+                let report = b.check(CheckLevel::All).unwrap();
+                eprintln!("LF7T r {r}: builds {:.6} check {report:?}", b.volume(1e-9).unwrap());
+            }
             Err(err) => eprintln!("LF7T r {r}: refused {err} / {err:?}"),
         }
     }
