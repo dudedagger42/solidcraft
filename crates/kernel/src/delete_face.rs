@@ -3541,4 +3541,126 @@ mod tests {
             sound(&grown.body);
         }
     }
+
+    #[test]
+    fn zz_explore_one_pick_cases() {
+        use super::delete_faces_grown;
+        use solidcraft_geom::Vec3Geom;
+        let plate = || box_solid(Vec3::ZERO, Vec3::new(60.0, 40.0, 10.0)).unwrap();
+        let join = |a: &crate::Body, b: &crate::Body| boolean(a, b, BoolOp::Union).unwrap().unwrap();
+        let report = |name: &str, b: &crate::Body, picks: &[Vec3]| {
+            let faces: Vec<usize> = picks.iter().map(|p| b.nearest_face(*p).unwrap().1).collect();
+            let rec = crate::brep_record(b).unwrap();
+            let kinds: Vec<&str> = faces.iter().map(|f| super::surface_kind(&rec, *f)).collect();
+            let plain = delete_faces(b, &faces);
+            let grown = delete_faces_grown(b, &faces);
+            println!(
+                "CASE {name}: faces {} picks {faces:?} {kinds:?} vol {:.4}\n  plain: {}\n  grown: {}",
+                b.face_count(),
+                b.volume_at(1e-6).unwrap(),
+                match &plain { Ok(r) => format!("OK faces {} vol {:.4}", r.face_count(), r.volume_at(1e-6).unwrap_or(-1.0)), Err(e) => format!("ERR {e}") },
+                match &grown { Ok(r) => format!("OK added {:?} {:?} faces {} vol {:.4}", r.added, r.growth, r.body.face_count(), r.body.volume_at(1e-6).unwrap_or(-1.0)), Err(e) => format!("ERR {e}") },
+            );
+        };
+        // Tetra on the plate: base (20,10),(40,10),(30,30) at z 10, apex (30,17,20).
+        let a = Vec3::new(20.0, 10.0, 10.0);
+        let bb = Vec3::new(40.0, 10.0, 10.0);
+        let c = Vec3::new(30.0, 30.0, 10.0);
+        let apex = Vec3::new(30.0, 17.0, 20.0);
+        let plane_of = |p: Vec3, q: Vec3, r: Vec3, inside: Vec3| {
+            let n = (q - p).cross(r - p);
+            let d = n.dot(p);
+            if n.dot(inside) <= d { half(n, d) } else { half(-n, -d) }
+        };
+        let centroid = (a + bb + c + apex) / 4.0;
+        let tetra = crate::convex_polyhedron(&[
+            half(Vec3::new(0.0, 0.0, -1.0), -9.0),
+            plane_of(a, bb, apex, centroid),
+            plane_of(bb, c, apex, centroid),
+            plane_of(c, a, apex, centroid),
+        ])
+        .unwrap();
+        let t = join(&plate(), &tetra);
+        for (k, f) in [(a + bb + apex) / 3.0, (bb + c + apex) / 3.0, (c + a + apex) / 3.0].iter().enumerate() {
+            report(&format!("tetra side {k}"), &t, &[*f]);
+        }
+        // Ramp wedge: x 20..40, y 10..30, top rising from z 10 at x 20 to z 20 at x 40.
+        let ramp = crate::convex_polyhedron(&[
+            half(Vec3::new(0.0, 0.0, -1.0), -9.0),
+            half(Vec3::new(1.0, 0.0, 0.0), 40.0),
+            half(Vec3::new(0.0, -1.0, 0.0), -10.0),
+            half(Vec3::new(0.0, 1.0, 0.0), 30.0),
+            half(Vec3::new(-1.0, 0.0, 2.0), 0.0),
+        ])
+        .unwrap();
+        let r = join(&plate(), &ramp);
+        report("ramp slope", &r, &[Vec3::new(30.0, 20.0, 15.0)]);
+        report("ramp end", &r, &[Vec3::new(40.0, 20.0, 15.0)]);
+        report("ramp side", &r, &[Vec3::new(35.0, 10.0, 12.0)]);
+        // V notch block (40x20x10, mouth x 15..25 at y 0, apex (20,5)).
+        let block = box_solid(Vec3::ZERO, Vec3::new(40.0, 20.0, 10.0)).unwrap();
+        let wedge = crate::convex_polyhedron(&[
+            half(Vec3::new(0.0, 0.0, -1.0), 1.0),
+            half(Vec3::new(0.0, 0.0, 1.0), 11.0),
+            half(Vec3::new(0.0, -1.0, 0.0), 1.0),
+            half(Vec3::new(-1.0, 1.0, 0.0), -15.0),
+            half(Vec3::new(1.0, 1.0, 0.0), 25.0),
+        ])
+        .unwrap();
+        let notched = boolean(&block, &wedge, BoolOp::Cut).unwrap().unwrap();
+        report("notch one wall", &notched, &[Vec3::new(17.5, 2.5, 5.0)]);
+        report("notch both walls", &notched, &[Vec3::new(17.5, 2.5, 5.0), Vec3::new(22.5, 2.5, 5.0)]);
+        // Flat arrow (plate 60x40x10) notched in its back edge (y 40): mouth x 25..35, apex (30, 32).
+        let arrow_cut = crate::convex_polyhedron(&[
+            half(Vec3::new(0.0, 0.0, -1.0), 1.0),
+            half(Vec3::new(0.0, 0.0, 1.0), 11.0),
+            half(Vec3::new(0.0, 1.0, 0.0), 41.0),
+            half(Vec3::new(-1.0, -1.0, 0.0), -65.0),
+            half(Vec3::new(1.0, -1.0, 0.0), -5.0),
+        ])
+        .unwrap();
+        let arrow = boolean(&plate(), &arrow_cut, BoolOp::Cut).unwrap().unwrap();
+        report("arrow one wall", &arrow, &[Vec3::new(27.5, 37.5, 5.0)]);
+        // Box boss 20x20x10 on the plate.
+        let boss = join(&plate(), &box_solid(Vec3::new(20.0, 10.0, 10.0), Vec3::new(40.0, 30.0, 20.0)).unwrap());
+        report("box boss side", &boss, &[Vec3::new(20.0, 20.0, 15.0)]);
+        report("box boss top", &boss, &[Vec3::new(30.0, 20.0, 20.0)]);
+        report("box boss two sides", &boss, &[Vec3::new(20.0, 20.0, 15.0), Vec3::new(30.0, 10.0, 15.0)]);
+        // Truncated pyramid: base 20..40 x 10..30 at z 10, top 25..35 x 15..25 at z 15.
+        let frustum = crate::convex_polyhedron(&[
+            half(Vec3::new(0.0, 0.0, -1.0), -9.0),
+            half(Vec3::new(0.0, 0.0, 1.0), 15.0),
+            half(Vec3::new(-1.0, 0.0, 1.0), -10.0),
+            half(Vec3::new(1.0, 0.0, 1.0), 50.0),
+            half(Vec3::new(0.0, -1.0, 1.0), 0.0),
+            half(Vec3::new(0.0, 1.0, 1.0), 40.0),
+        ])
+        .unwrap();
+        let fr = join(&plate(), &frustum);
+        report("frustum top", &fr, &[Vec3::new(30.0, 20.0, 15.0)]);
+        report("frustum side", &fr, &[Vec3::new(22.5, 20.0, 12.5)]);
+        // Hex boss r 10 at (30, 20), 10 high.
+        let hs: Vec<crate::HalfSpace> = (0..6)
+            .map(|k| {
+                let t = std::f64::consts::PI / 3.0 * k as f64;
+                let n = Vec3::new(t.cos(), t.sin(), 0.0);
+                half(n, n.dot(Vec3::new(30.0, 20.0, 0.0)) + 8.0)
+            })
+            .chain([half(Vec3::new(0.0, 0.0, -1.0), -9.0), half(Vec3::Z, 20.0)])
+            .collect();
+        let hex = join(&plate(), &crate::convex_polyhedron(&hs).unwrap());
+        report("hex side", &hex, &[Vec3::new(38.0, 20.0, 15.0)]);
+        // Pin r 5 h 10 on the plate.
+        let pin = join(&plate(), &cylinder(Vec3::new(30.0, 20.0, 10.0), Vec3::Z, 5.0, 10.0).unwrap());
+        report("pin wall", &pin, &[Vec3::new(35.0, 20.0, 15.0)]);
+        report("pin top", &pin, &[Vec3::new(30.0, 20.0, 20.0)]);
+        // Boss flush with the plate edge.
+        let flush = join(&plate(), &box_solid(Vec3::new(0.0, 10.0, 10.0), Vec3::new(20.0, 30.0, 20.0)).unwrap());
+        report("flush boss inner side", &flush, &[Vec3::new(20.0, 20.0, 15.0)]);
+        report("flush boss top", &flush, &[Vec3::new(10.0, 20.0, 20.0)]);
+        // Pocket 20x20x5 in the plate.
+        let pocket = boolean(&plate(), &box_solid(Vec3::new(20.0, 10.0, 5.0), Vec3::new(40.0, 30.0, 11.0)).unwrap(), BoolOp::Cut).unwrap().unwrap();
+        report("pocket wall", &pocket, &[Vec3::new(20.0, 20.0, 7.0)]);
+        report("pocket floor", &pocket, &[Vec3::new(30.0, 20.0, 5.0)]);
+    }
 }
