@@ -2033,3 +2033,33 @@ fn lf7_probe_19189_session() {
         eprintln!("LF7E fixes {fixes}: {:?}\n  info {:?}", r.as_ref().err(), info);
     }
 }
+
+/// lf7 #19189 edge probe (never in a PR).
+#[test]
+fn lf7_probe_19189_edges() {
+    use solidcore::boolean::api_brep::boolean_union;
+    use solidcore::primitive::api_primitives::create_sphere;
+    let mut k = Kernel::default();
+    let b = create_box(&mut k, Vec3::ZERO, 50.0, 50.0, 50.0).unwrap();
+    let s = create_sphere(&mut k, Vec3::new(64.999, 25.0, 25.0), 15.0).unwrap();
+    let b = boolean_union(&mut k, b, s).unwrap();
+    for f in b.face_list() {
+        let srf = b.face(*f).unwrap().surface.as_ref().unwrap();
+        let mut lines = Vec::new();
+        for e in solidcore::topology::topology_traverser::face_edges(&b, *f).unwrap_or_default() {
+            let ivl = edge::interval(&b, e).unwrap();
+            let c = edge::curve(&b, e).unwrap();
+            let desc = match c {
+                Some(c) => {
+                    let p0 = c.evaluate_point(&k, ivl.min()).unwrap();
+                    let p1 = c.evaluate_point(&k, ivl.max()).unwrap();
+                    let kn = c.knots(&k, None).map(|(k, _)| k.len()).unwrap_or(0);
+                    format!("{} ivl [{:.6},{:.6}] knots {kn} p0 {:.4?} p1 {:.4?}", format!("{:?}", c.kind()).chars().take(14).collect::<String>(), ivl.min(), ivl.max(), [p0.x, p0.y, p0.z], [p1.x, p1.y, p1.z])
+                }
+                None => "no curve".into(),
+            };
+            lines.push(format!("    e{} {desc}", e.index()));
+        }
+        eprintln!("LF7B face {} {}:\n{}", f.index(), solidcore::blend::definition_check::surface_kind_name(srf), lines.join("\n"));
+    }
+}
