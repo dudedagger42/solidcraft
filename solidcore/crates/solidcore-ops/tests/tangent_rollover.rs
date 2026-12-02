@@ -4706,3 +4706,55 @@ fn lf7_probe_f14() {
         }
     }
 }
+
+/// lf7 #20532 replay (never in a PR).
+#[test]
+fn lf7_probe_20532() {
+    let sub = |a: Body, b: Body| boolean(a, b, BooleanOp::Subtract).unwrap().unwrap();
+    let add = |a: Body, b: Body| boolean(a, b, BooleanOp::Union).unwrap().unwrap();
+    let report = |name: &str, b: &Body, edges: &[[f64; 3]], r: f64, want: f64| {
+        let e: Vec<usize> = edges.iter().map(|&p| edge_at(b, p)).collect();
+        match blend(b, Blend::Round, &e, &[r], &[], Corners::Filled) {
+            Ok(_) => {
+                let v = b.volume(1e-9).unwrap();
+                eprintln!("LF7R {name}: builds {v:.7} want {want} diff {:e}", v - want);
+            }
+            Err(err) => eprintln!("LF7R {name}: refused {err}"),
+        }
+    };
+    // A
+    let a = sub(
+        make_box([0.0; 3], [30.0, 20.0, 10.0]).unwrap(),
+        make_cylinder([10.0, 6.0, 5.0], 5.0, 5.0).unwrap(),
+    );
+    report("A", &a, &[[15.0, 6.0, 10.0]], 1.0, 5600.2578);
+    // B
+    let b = add(
+        make_cylinder([0.0; 3], 20.0, 10.0).unwrap(),
+        make_cylinder([0.0, 0.0, 10.0], 10.0, 1.0).unwrap(),
+    );
+    let b = sub(b, make_cylinder([0.0; 3], 6.0, 11.0).unwrap());
+    report("B", &b, &[[0.0, 10.0, 10.0], [0.0, 10.0, 11.0]], 1.0, 11645.2566);
+    // C
+    let c = add(
+        make_box([0.0, 0.0, -5.0], [30.0, 30.0, 5.0]).unwrap(),
+        make_box([0.0; 3], [5.0, 30.0, 20.0]).unwrap(),
+    );
+    let c = sub(c, make_box([0.0, 10.0, -1.0], [5.0, 10.0, 11.0]).unwrap());
+    report("C", &c, &[[5.0, 5.0, 0.0], [5.0, 15.0, 0.0]], 0.5, 6950.0);
+    // D
+    let d = sub(
+        make_box([0.0; 3], [40.0, 40.0, 30.0]).unwrap(),
+        make_cylinder([20.0, 20.0, 0.0], 10.0, 30.0).unwrap(),
+    );
+    let d = sub(d, make_box([18.5, 18.0, 27.0], [3.0, 15.0, 3.0]).unwrap());
+    let d = sub(d, make_cylinder([20.0, 33.0, 27.0], 1.5, 3.0).unwrap());
+    let d = sub(d, make_cylinder([20.0, 33.3, 0.0], 1.19, 30.0).unwrap());
+    report("D", &d, &[[20.0, 30.0, 27.0]], 0.3, 38417.1045);
+    // E
+    let e = add(
+        make_box([0.0; 3], [40.0, 20.0, 10.0]).unwrap(),
+        make_cylinder([35.0, 10.0, 10.0], 5.0, 10.0).unwrap(),
+    );
+    report("E", &e, &[[30.0, 10.0, 10.0]], 1.0, 8791.8420);
+}
