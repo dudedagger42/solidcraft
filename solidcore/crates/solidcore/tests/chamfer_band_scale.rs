@@ -864,3 +864,50 @@ fn opposing_chamfers_on_a_skewed_or_tapered_face_name_their_fit() {
         fit_tiny.size
     );
 }
+
+/// lf7 probe (#5141, never in a PR).
+#[test]
+fn lf7_probe_sheared_strip() {
+    let w = 3.66;
+    let run_x = 9.0 / 0.809;
+    let corners = [(0.0, 0.0), (w, 0.0), (w + run_x, -9.0), (run_x, -9.0)];
+    for d in [
+        [8.0, 1.0],
+        [8.0, 2.5],
+        [8.0, 2.9],
+        [8.0, 3.0],
+        [8.0, 5.0],
+        [1.0, 8.0],
+        [3.0, 8.0],
+        [5.0, 8.0],
+        [3.0, 3.0],
+        [2.0, 2.0],
+    ] {
+        let mut k = kernel();
+        let (mut b, _) = prism(&mut k, &corners, 12.0);
+        let e = pick(&k, &b, [w / 2.0, 0.0, 12.0]);
+        let (r, fit, comment) = {
+            let mut s = FilletSession::new(&mut k, &mut b).unwrap();
+            s.prepare_chamfers_along(&k, &[e], &[ChamferSize::Distances(d)], &[])
+                .unwrap();
+            let r = s.do_filleting(&mut k, None);
+            let fit = s.fit_size().map(|f| (f.size, f.kind));
+            (r, fit, s.error_info().comment.clone())
+        };
+        let store = AttributeStore::new();
+        let key_of = |_| ObjectKey(0);
+        let attrs = PropertyAttributes {
+            store: &store,
+            key_of: &key_of,
+        };
+        let full = w * 9.0 * 12.0;
+        let want = full - d[0] * d[1] / 2.0 * w;
+        match r {
+            Ok(()) => {
+                let v = brep_volume(&k, &mut b, 1e-9, &attrs).unwrap();
+                eprintln!("LF7P d {d:?}: built vol {v} want {want} diff {:e}", v - want);
+            }
+            Err(e) => eprintln!("LF7P d {d:?}: refused {e:?} fit {fit:?} comment {comment}"),
+        }
+    }
+}
