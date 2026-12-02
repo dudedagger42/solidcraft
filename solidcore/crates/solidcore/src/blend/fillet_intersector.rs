@@ -2186,6 +2186,13 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
             knots = more_knots;
             round += 1;
         };
+        {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            format!("{:?}", built.fillet_surface).hash(&mut h);
+            format!("{:?}", built.center_line).hash(&mut h);
+            eprintln!("LF7H {:016x} rounds {round} stations {}", h.finish(), pnts.len());
+        }
         let FlushGeometry {
             fillet_geom,
             center_line,
