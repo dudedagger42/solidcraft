@@ -1997,3 +1997,39 @@ fn certify_the_moved_rows_skins_within_t() {
         );
     }
 }
+
+/// lf7 #19189 probe (never in a PR).
+#[test]
+fn lf7_probe_19189_session() {
+    use solidcore::boolean::api_brep::boolean_union;
+    use solidcore::primitive::api_primitives::create_sphere;
+    use solidcore::kernel::{KernelOptions, UpstreamFixes};
+    for fixes in [false, true] {
+        let mut k = Kernel::new(&KernelOptions::default());
+        if fixes {
+            k.fixes = UpstreamFixes::all();
+        }
+        let b = create_box(&mut k, Vec3::ZERO, 50.0, 50.0, 50.0).unwrap();
+        let s = create_sphere(&mut k, Vec3::new(64.999, 25.0, 25.0), 15.0).unwrap();
+        let mut b = boolean_union(&mut k, b, s).unwrap();
+        let q = Point3::new(50.0, 0.0, 25.0);
+        let e = *b
+            .edge_list()
+            .iter()
+            .find(|&&e| {
+                solidcore::query::api_queries::edge_closest_point(&k, &b, e, q)
+                    .is_ok_and(|c| c.closest.distance < 1e-9)
+            })
+            .unwrap();
+        let faces = edge::faces(&b, e, None).unwrap();
+        for f in &faces {
+            let s = b.face(*f).unwrap().surface.as_ref().unwrap();
+            eprintln!("LF7E fixes {fixes}: edge face {:?} kind {}", f, solidcore::blend::definition_check::surface_kind_name(s));
+        }
+        let mut s = FilletSession::new(&mut k, &mut b).unwrap();
+        s.prepare_constant_radius_edges(&mut k, &[e], 5.0, 1, 1, 1.0).unwrap();
+        let r = s.do_fillet(&mut k);
+        let info = s.error_info();
+        eprintln!("LF7E fixes {fixes}: {:?}\n  info {:?}", r.as_ref().err(), info);
+    }
+}
