@@ -4647,3 +4647,97 @@ fn a_round_wider_than_a_strip_rolls_on_the_strip_s_sharp_rim() {
         b.volume(1e-10).unwrap()
     );
 }
+
+/// lf7 F14 sweep probes (never in a PR).
+#[test]
+fn lf7_probe_f14() {
+    use solidcore::curve::curve::Curve;
+    use solidcore::primitive::api_curves::{create_arc, create_line_segment};
+    use solidcore::Vec3 as V;
+    // #16657
+    for d in [-1e-3, 5e-6] {
+        let b = arm_boss_foot_only();
+        let before = b.volume(1e-9).unwrap();
+        let e = edge_at(&b, [-36.0, -65.0, 2.5]);
+        let r4 = 25.0 - 205f64.sqrt() + d;
+        let r = blend(&b, Blend::Round, &[e], &[r4], &[], Corners::Filled);
+        match r {
+            Ok(_) => eprintln!(
+                "LF7F 16657 d {d:e}: diff {:e}",
+                b.volume(1e-9).unwrap() - (before + 5.0 * r4 * r4 * (1.0 - PI / 4.0))
+            ),
+            Err(e) => eprintln!("LF7F 16657 d {d:e}: refused {e:?}"),
+        }
+    }
+    // #17437
+    {
+        let b = make_box([0.0; 3], [20.0, 10.0, 5.0]).unwrap();
+        blend(&b, Blend::Round, &[0], &[2.0], &[], Corners::Filled).unwrap();
+        let (rec, _) = b.to_record().unwrap();
+        let kinds: Vec<String> = rec
+            .faces
+            .iter()
+            .map(|f| match &f.surface {
+                RecordSurface::Cylinder { .. } => "cylinder".into(),
+                RecordSurface::Cone { half_angle, .. } => format!("cone({half_angle})"),
+                _ => "other".into(),
+            })
+            .collect();
+        eprintln!("LF7F 17437 kinds {kinds:?}");
+    }
+    // #19189
+    {
+        let b = make_box([0.0; 3], [50.0; 3]).unwrap();
+        let s = solidcore_ops::make_sphere([64.99998, 25.0, 25.0], 15.0).unwrap();
+        let b = boolean(b, s, BooleanOp::Union).unwrap().unwrap();
+        let before = b.volume(1e-9).unwrap();
+        let picks = [[0.0, 0.0, 25.0], [0.0, 50.0, 25.0], [50.0, 0.0, 25.0], [50.0, 50.0, 25.0]];
+        let e: Vec<usize> = picks.iter().map(|&p| edge_at(&b, p)).collect();
+        let r = blend(&b, Blend::Round, &e, &[5.0], &[], Corners::Filled);
+        let want = before - 4.0 * 25.0 * (1.0 - PI / 4.0) * 50.0;
+        match r {
+            Ok(_) => eprintln!("LF7F 19189: built diff {:e}", b.volume(1e-9).unwrap() - want),
+            Err(e) => eprintln!("LF7F 19189: refused {e} / {e:?}"),
+        }
+        for (i, &p) in picks.iter().enumerate() {
+            let b = make_box([0.0; 3], [50.0; 3]).unwrap();
+            let s = solidcore_ops::make_sphere([64.99998, 25.0, 25.0], 15.0).unwrap();
+            let b = boolean(b, s, BooleanOp::Union).unwrap().unwrap();
+            let e = edge_at(&b, p);
+            let r = blend(&b, Blend::Round, &[e], &[5.0], &[], Corners::Filled);
+            eprintln!("LF7F 19189 edge {i} {p:?}: {:?}", r.err().map(|e| e.to_string()));
+        }
+    }
+    // #13682 (Marcus's; comment only)
+    {
+        let sq = [(-15.0, -15.0), (15.0, -15.0), (15.0, 15.0), (-15.0, 15.0)];
+        let square: Vec<Curve> = (0..4)
+            .map(|i| {
+                let (a, c) = (sq[i], sq[(i + 1) % 4]);
+                Curve::from(create_line_segment(V::new(a.0, a.1, 0.0), V::new(c.0, c.1, 0.0)).unwrap())
+            })
+            .collect();
+        let circle: Vec<Curve> = (0..4)
+            .map(|i| {
+                let a0 = -135.0 + 90.0 * f64::from(i);
+                Curve::from(create_arc(V::new(0.0, 0.0, 30.0), 10.0, a0, a0 + 90.0).unwrap())
+            })
+            .collect();
+        match solidcore_ops::sweep::loft(&[square, circle], 1, true) {
+            Ok(b) => {
+                let p = [0.0, -10.0, 30.0];
+                let e = edge_at(&b, p);
+                let faces_before = b.lock().face_list().len();
+                let r = blend(&b, Blend::Round, &[e], &[0.5], &[], Corners::Filled);
+                let g = b.lock();
+                let defs = g
+                    .face_list()
+                    .iter()
+                    .filter(|&&f| g.face(f).ok().and_then(|x| x.surface.as_ref()).is_some_and(|s| s.procedural_blend().is_some()))
+                    .count();
+                eprintln!("LF7F 13682: {:?} faces {} -> {} definitions {defs}", r.err().map(|e| e.to_string()), faces_before, g.face_list().len());
+            }
+            Err(e) => eprintln!("LF7F 13682 loft: {e}"),
+        }
+    }
+}
