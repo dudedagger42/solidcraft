@@ -960,8 +960,6 @@ fn dragging_the_base_dot_offsets_one_side_into_two_sides_and_back() {
     // Gabe's offset extrude (Distance -27 mm, Distance 2 15.5 mm): the dot sets the offset anew,
     // and back onto the sketch it is One Side.
     let mut h = make(json!({"distance":"-27 mm","distance2":"15.5 mm"}));
-    h.call("ui.view", json!({"view":"fit"}));
-    h.frames(4);
     open(&mut h);
     h.step(&json!({"drag":[base, on_arrow(&h, -10.0)]})).unwrap();
     let (direction, distance, distance2) = dialog_sides(&h);
@@ -977,12 +975,11 @@ fn dragging_the_base_dot_offsets_one_side_into_two_sides_and_back() {
 fn a_click_on_the_base_dot_keeps_the_sides() {
     for params in [json!({"distance":"10 mm"}), json!({"distance":"-27 mm","distance2":"15.5 mm"})] {
         let mut h = make(params.clone());
-        h.call("ui.view", json!({"view":"fit"}));
-        h.frames(4);
         open(&mut h);
         let before = dialog_sides(&h);
         let at = h.at(&json!({"world":[5,5,0]})).unwrap();
         let at = egui::pos2(at[0] as f32, at[1] as f32);
+        assert!(h.ctx.content_rect().contains(at), "{params}: the dot is in view at {at:?}");
         h.app.synthetic.push(egui::Event::PointerMoved(at + egui::vec2(0.0, 3.0)));
         h.frame();
         for pressed in [true, false] {
@@ -993,6 +990,9 @@ fn a_click_on_the_base_dot_keeps_the_sides() {
                 modifiers: h.app.synthetic_mods,
             });
             h.frames(3);
+            if pressed {
+                assert!(h.ctx.is_being_dragged(egui::Id::unique("sc_base_dot")), "{params}: the press is the dot's");
+            }
         }
         assert_eq!(dialog_sides(&h), before, "{params}");
     }
