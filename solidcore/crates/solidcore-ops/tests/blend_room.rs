@@ -273,3 +273,49 @@ fn lf6_probe_cusp_end_on_an_earlier_round() {
         );
     }
 }
+
+/// PROBE lf6 F2 cause 1 sphere variant of #19788 (not for a PR).
+#[test]
+#[ignore]
+fn lf6_probe_cusp_on_a_sphere_pocket() {
+    all_fixes();
+    for (r0, r) in [(2.0, 2.0), (2.0, 1.0), (2.0, 0.5)] {
+        let b = make_sphere([0.0, 0.0, 0.0], 50.0).unwrap();
+        let cut = make_box([-20.0, -60.0, 22.0], [40.0, 120.0, 38.0]).unwrap();
+        let b = solidcore_ops::boolean::boolean(b, cut, solidcore_ops::BooleanOp::Subtract)
+            .unwrap()
+            .unwrap();
+        let top = (2500.0f64 - 400.0).sqrt();
+        let walls: Vec<usize> = [-20.0, 20.0]
+            .iter()
+            .map(|&x| {
+                let (e, d) = lf6_nearest(&b, [x, 0.0, top]);
+                assert!(d < 1e-6, "{d}");
+                e
+            })
+            .collect();
+        let w = blend(&b, Blend::Round, &walls, &[r0], &[], Corners::Filled);
+        let before = volume(&b);
+        let (floor, d) = lf6_nearest(&b, [0.0, (2500.0f64 - 484.0).sqrt(), 22.0]);
+        let res = blend(&b, Blend::Round, &[floor], &[r], &[], Corners::Filled);
+        let valid = res.is_ok() && b.check(CheckLevel::All).map(|x| x.is_valid()).unwrap_or(false);
+        println!(
+            "LF6S r0={r0} r={r} walls={:?} floor_d={d:.1e} valid={valid} off={:.6} -> {:?}",
+            w.map(|_| "ok"),
+            before - volume(&b),
+            res.map(|_| "ok")
+        );
+    }
+}
+
+fn lf6_nearest(b: &Body, p: [f64; 3]) -> (usize, f64) {
+    use solidcore::query::api_queries::edge_closest_point;
+    let (k, brep) = kernel_copy(b);
+    let q = solidcore::Vec3::new(p[0], p[1], p[2]);
+    brep.edge_list()
+        .iter()
+        .enumerate()
+        .map(|(i, &e)| (i, edge_closest_point(&k, &brep, e, q).unwrap().closest.distance))
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .unwrap()
+}
