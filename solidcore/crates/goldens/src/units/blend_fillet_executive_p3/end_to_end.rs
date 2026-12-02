@@ -4663,3 +4663,63 @@ mod lf7_probe_19475 {
         }
     }
 }
+
+#[cfg(test)]
+mod lf7_probe_13670_13700 {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::round_definition_rows::{counts, inputs};
+    use super::*;
+    use solidcore::kernel::UpstreamFixes;
+    use solidcore::topology::brep::validation::{check_brep, CheckLevel};
+
+    fn run(name: &str, all_fixes: bool) {
+        let input = inputs(name).real_solid.expect("a real solid");
+        let mut k = Kernel::default();
+        if all_fixes {
+            for &n in UpstreamFixes::NAMES {
+                *k.fixes.flag_mut(n).unwrap() = true;
+            }
+        }
+        let mut body = build(&mut k, &input).unwrap().unwrap();
+        let before = check_brep(&mut k, &mut body, CheckLevel::Level2)
+            .map(|c| c.lines())
+            .unwrap_or_default();
+        let (selected, _) = select_edges(&k, &body, &input).ok().unwrap();
+        let result = fillet_selected(&mut k, &mut body, &selected, &input);
+        let status = match &result {
+            Ok(Ok(_)) => "ok".to_string(),
+            Ok(Err(e)) => format!("err {e:?}").chars().take(600).collect(),
+            Err(e) => format!("harness {e:?}").chars().take(300).collect(),
+        };
+        let after = check_brep(&mut k, &mut body, CheckLevel::Level2)
+            .map(|c| c.lines())
+            .unwrap_or_default();
+        let vol = solidcore::mass::integrator::properties::brep_mass_properties_default(
+            &k, &mut body, 1e-6, 1.0, Vec3::ZERO,
+        )
+        .map(|m| m.properties.volume);
+        eprintln!(
+            "LF7G {name} fixes {all_fixes}: {status}
+  counts {:?} volume {vol:?}
+  operand check {before:?}
+  result check {after:?}",
+            counts(&body, 0)
+        );
+    }
+
+    #[test]
+    fn lf7_probe_13670_13700() {
+        for name in [
+            "stubs4-degenerate-caps_coons-e5-r0.5",
+            "stubs4-delete-edge-sphere_diff_3cylinders-e1-r0.1",
+            "stubs4-delete-edge-sphere_diff_3cylinders-e2-r0.1",
+            "stubs4-delete-edge-sphere_diff_3cylinders-e2-r0.5",
+            "stubs4-delete-edge-sphere_diff_3cylinders-e5-r0.1",
+            "stubs4-delete-edge-sphere_diff_3cylinders-e5-r0.5",
+        ] {
+            for all_fixes in [false, true] {
+                run(name, all_fixes);
+            }
+        }
+    }
+}
