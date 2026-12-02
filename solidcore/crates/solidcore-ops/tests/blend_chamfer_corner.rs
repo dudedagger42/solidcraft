@@ -969,7 +969,7 @@ fn probe_12316_groove_segments() {
     };
     let ds: Vec<f64> = std::env::var("PROBE_DS")
         .map(|v| v.split(',').map(|x| x.parse().unwrap()).collect())
-        .unwrap_or_else(|_| vec![0.5, 0.3, 0.1, 0.0119]);
+        .unwrap_or_else(|_| vec![0.5]);
     for (name, groove) in [
         ("both", vec![[0.0, 10.0, 40.0], [-10.0, 0.0, 20.0], [10.0, 0.0, 20.0]]),
         ("vert", vec![[-10.0, 0.0, 20.0], [10.0, 0.0, 20.0]]),

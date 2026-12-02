@@ -729,6 +729,13 @@ impl<O: Copy> FilletExecutive<O> {
     /// `NoteFitRadius(dRadius, pEdge, lKind)` (the fork's): a refusal's largest size that
     /// builds, for the blend of `edge`.
     pub fn note_fit_radius(&mut self, radius: f64, edge: Option<O>, kind: FitKind) {
+        if std::env::var_os("PROBE_FIT").is_some() {
+            let bt = std::backtrace::Backtrace::force_capture().to_string();
+            let frames: Vec<&str> = bt.lines().filter(|l| l.contains("solidcore") && !l.contains("backtrace") && l.trim_start().chars().next().is_some_and(|c| c.is_ascii_digit())).take(14).collect();
+            eprintln!("probe-fit: {radius} {kind:?}
+  {}", frames.join("
+  "));
+        }
         self.fit_radius = radius;
         self.fit_edge = edge;
         self.fit_kind = kind;

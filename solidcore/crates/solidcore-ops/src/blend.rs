@@ -591,6 +591,9 @@ fn session_refusal_in(
     names: Names<'_>,
 ) -> std::result::Result<SessionRefusal, SolidError> {
     let info = s.error_info();
+    if std::env::var_os("PROBE_FIT").is_some() {
+        eprintln!("probe-refusal: e {e:?} status {} code {} comment {:?} edge {:?} loc {:?} reason {:?}", info.status, info.code, info.comment, info.edge, info.location, info.no_room);
+    }
     if let SolidError::BlendRefused {
         refusal: BlendRefusal::SetbackTooShort { vertex, least, why },
         ..
