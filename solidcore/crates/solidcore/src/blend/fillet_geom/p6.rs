@@ -1858,6 +1858,7 @@ impl FilletBrep {
         corners: &[FilletCorner],
     ) -> Result<bool> {
         let fe = self.fillet_edge(e)?;
+        crate::profile::profile_scope!(k, "ssf::should_swap_faces");
         let interval = self.brep().edge(e)?.interval;
 
         // Find a point to drop (SmPoint3d(): SM_UNDEF_DOUBLE coordinates).

@@ -3334,6 +3334,8 @@ pub fn classify_face_point(
     orig_face: FaceId,
     new_face: FaceId,
 ) -> Result<i32> {
+    crate::profile::profile_scope!(k, "cfp::all");
+    let s_dom1 = crate::profile::Profiler::scope(&k.profiler, "cfp::domains_drops");
     let face_domain1 = face2::uv_domain(brep, orig_face)?;
     let face_domain1 = uv_domain_from_uv_trim_curves(k, brep, orig_face, face_domain1)?;
 
@@ -3352,6 +3354,8 @@ pub fn classify_face_point(
         success2 = false;
     }
 
+    drop(s_dom1);
+    let s_dom1 = crate::profile::Profiler::scope(&k.profiler, "cfp::undecided_after_drop");
     // Best situation: the point drops to one Face and not the other.
     if stat1 && !stat2 {
         return Ok(1);
@@ -3376,6 +3380,8 @@ pub fn classify_face_point(
         }
     }
 
+    drop(s_dom1);
+    crate::profile::profile_scope!(k, "cfp::point_3d_classify_pair");
     // If we're still here, we'll have to do the more expensive point-in-Face test.
     let guess_uv = if success1 { Some(uv1) } else { None };
     // SmTol::GetZoneTol3d(pOrigFace): the face's tolerance returned as an SmZoneTol3d,
