@@ -866,7 +866,8 @@ fn on_neighbours(body: &Body, result: Body, neighbour: impl Fn(usize) -> Option<
 
 /// Run a hole's chamfer on to its apex where the hole's wall is deleted (with its floor, for a
 /// blind hole): the chamfer's cone has nothing left to stop at, so the hole becomes a cone to a
-/// point, or a conical through hole where the apex lies past the underside. Like
+/// point, or a conical through hole where the apex lies past the underside. A pin's chamfer runs
+/// on the same way where the pin's top is deleted, and the pin gets a pointed tip. Like
 /// [`heal_by_wedge`] this is a boolean: the plug between the wall and the cone run on
 /// ([`solidcore_ops::cone_plug::plug`], which checks the shape and gives the profile) is turned
 /// about the cone's axis and added to the body, which trims it against every other face of the
@@ -2605,6 +2606,67 @@ mod tests {
             assert!((v - 1200.0 * thick).abs() < 1e-6 * 1200.0 * thick, "{thick}: {v}");
             assert_eq!(plain.face_count(), 6, "{thick}");
         }
+    }
+
+    /// A plate with a pin (r 5, 10 high) whose top edge is chamfered by 1.
+    fn chamfered_pin() -> crate::Body {
+        let plate = box_solid(Vec3::ZERO, Vec3::new(40.0, 30.0, 5.0)).unwrap();
+        let pin = cylinder(Vec3::new(20.0, 15.0, 5.0), Vec3::Z, 5.0, 10.0).unwrap();
+        let pinned = boolean(&plate, &pin, BoolOp::Union).unwrap().unwrap();
+        chamfer(&pinned, &[Vec3::new(25.0, 15.0, 15.0)], 1.0).unwrap()
+    }
+
+    /// A chamfered pin's top alone: the plain heal refuses it (its only neighbour is the
+    /// chamfer's cone), and the cone runs on to its apex 5 over the wall's top: a pointed pin.
+    #[test]
+    fn deleting_a_chamfered_pins_top_gives_the_pointed_pin() {
+        use std::f64::consts::PI;
+        let chamfered = chamfered_pin();
+        let top = faces_where(&chamfered, |p| (p.z - 15.0).abs() < 1e-6);
+        assert_eq!(top.len(), 1, "{top:?}");
+        assert!(super::heal_selection(&chamfered, &top).is_err());
+        let pointed = delete_faces(&chamfered, &top).unwrap();
+        let want = 6000.0 + 225.0 * PI + 125.0 * PI / 3.0;
+        let v = pointed.volume_at(1e-3).unwrap();
+        assert!((v - want).abs() < 1e-6 * want, "{v} vs {want}");
+        assert_eq!(pointed.face_count(), 8);
+        assert_eq!(cone_faces(&pointed, false).len(), 1);
+        assert_eq!(pointed.unmeshed_faces(), 0);
+        assert!(widest_edge_tolerance(&pointed) <= widest_edge_tolerance(&chamfered), "{}", widest_edge_tolerance(&pointed));
+        sound(&pointed);
+        let b = pointed.exact_bounds().unwrap();
+        assert!((b.max.z - 19.0).abs() < 1e-6, "{:?}", b.max);
+    }
+
+    /// A post standing alone (r 10, 30 high, a 2 mm top chamfer): its top gives the post with a
+    /// cone 10 high on it.
+    #[test]
+    fn deleting_a_chamfered_posts_top_gives_the_pointed_post() {
+        let post = cylinder(Vec3::ZERO, Vec3::Z, 10.0, 30.0).unwrap();
+        let chamfered = chamfer(&post, &[Vec3::new(10.0, 0.0, 30.0)], 2.0).unwrap();
+        let top = faces_where(&chamfered, |p| (p.z - 30.0).abs() < 1e-6);
+        assert_eq!(top.len(), 1, "{top:?}");
+        let pointed = delete_faces(&chamfered, &top).unwrap();
+        let want = 2800.0 * std::f64::consts::PI + 1000.0 * std::f64::consts::PI / 3.0;
+        let v = pointed.volume_at(1e-3).unwrap();
+        assert!((v - want).abs() < 1e-6 * want, "{v} vs {want}");
+        assert_eq!(pointed.face_count(), 3);
+        sound(&pointed);
+    }
+
+    /// The control for the pin: a square boss with its top edges chamfered. Its chamfers are
+    /// planes, so no cone runs on: deleting its top gives exactly what the plain heal gives.
+    #[test]
+    fn deleting_a_chamfered_square_boss_top_is_the_plain_heal() {
+        let plate = box_solid(Vec3::ZERO, Vec3::new(40.0, 30.0, 5.0)).unwrap();
+        let boss = box_solid(Vec3::new(15.0, 10.0, 5.0), Vec3::new(25.0, 20.0, 15.0)).unwrap();
+        let bossed = boolean(&plate, &boss, BoolOp::Union).unwrap().unwrap();
+        let rim = [Vec3::new(20.0, 10.0, 15.0), Vec3::new(20.0, 20.0, 15.0), Vec3::new(15.0, 15.0, 15.0), Vec3::new(25.0, 15.0, 15.0)];
+        let chamfered = chamfer(&bossed, &rim, 1.0).unwrap();
+        let top = faces_where(&chamfered, |p| (p.z - 15.0).abs() < 1e-6);
+        assert_eq!(top.len(), 1, "{top:?}");
+        let outcome = |r: crate::Result<crate::Body>| r.map(|b| (b.face_count(), b.volume_at(1e-3).unwrap())).map_err(|e| e.to_string());
+        assert_eq!(outcome(delete_faces(&chamfered, &top)), outcome(super::heal_selection(&chamfered, &top)));
     }
 
     /// The control: a rectangular pocket with its rim chamfered. Its walls are planes, so no cone
