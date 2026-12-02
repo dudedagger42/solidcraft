@@ -592,7 +592,7 @@ pub fn delete_faces_grown(body: &Body, faces: &[usize]) -> Result<Grown> {
     }
     // Each rule gives the larger selections to try, in order; the first that heals wins.
     let enclosed = || vec![enclosed_faces(&rec, &del)];
-    let emptied = || if del.is_empty() { emptied_rounds(body, &rec, &del) } else { Vec::new() };
+    let emptied = || emptied_rounds(body, &rec, &del);
     let rules: [(Growth, &dyn Fn() -> Vec<Vec<usize>>); 2] = [(Growth::Enclosed, &enclosed), (Growth::Emptied, &emptied)];
     for (growth, sets) in rules {
         for added in sets() {
