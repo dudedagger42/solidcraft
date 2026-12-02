@@ -8164,7 +8164,15 @@ mod glass_tests {
 
     /// [`middle_pixel_cut`] into a target of `format`.
     fn middle_pixel_on(format: wgpu::TextureFormat, scene: GpuScene, sketch: GpuScene, oit: bool, samples: u32, clip: [f32; 4]) -> Option<[u8; 4]> {
-        middle_pixel_on_depth(format, None, scene, sketch, oit, samples, clip)
+        middle_pixel_on_depth(format, None, scene, sketch, oit, samples, clip, TEST_VIEW)
+    }
+
+    /// The view of [`middle_pixel_on_depth`]: orthographic, 20 units across its 64 pixels.
+    const TEST_VIEW: [[f32; 4]; 4] = seen_across(10.0);
+
+    /// An orthographic view looking down Z, `2 * half` units across: depth 0.5 at z = 0.
+    const fn seen_across(half: f32) -> [[f32; 4]; 4] {
+        [[1.0 / half, 0.0, 0.0, 0.0], [0.0, 1.0 / half, 0.0, 0.0], [0.0, 0.0, -0.1 / half, 0.0], [0.0, 0.0, 0.5, 1.0]]
     }
 
     /// [`middle_pixel_on`] with an optional explicit depth format (to test both reversed and
@@ -8177,6 +8185,7 @@ mod glass_tests {
         oit: bool,
         samples: u32,
         clip: [f32; 4],
+        view_proj: [[f32; 4]; 4],
     ) -> Option<[u8; 4]> {
         const SIZE: u32 = 64;
         let (_, device, queue) = crate::open_headless(crate::test_env::policy()).ok()?;
@@ -8202,7 +8211,7 @@ mod glass_tests {
             pv_slot: none(),
             pv_hide: false,
             preview_bounds: None,
-            view_proj: [[0.1, 0.0, 0.0, 0.0], [0.0, 0.1, 0.0, 0.0], [0.0, 0.0, -0.01, 0.0], [0.0, 0.0, 0.5, 1.0]],
+            view_proj: view_proj,
             turned_depth: None,
             back: [0.0, 0.0, 1.0],
             size_px: [SIZE as f32; 2],
@@ -9637,7 +9646,7 @@ mod glass_tests {
             [(wgpu::TextureFormat::Depth32Float, true), (wgpu::TextureFormat::Depth32Float, false), (wgpu::TextureFormat::Depth24Plus, false)]
         {
             let run_px =
-                |sc: GpuScene, sk: GpuScene| middle_pixel_on_depth(wgpu::TextureFormat::Rgba8Unorm, Some(depth_fmt), sc, sk, oit, 1, [0.0; 4]);
+                |sc: GpuScene, sk: GpuScene| middle_pixel_on_depth(wgpu::TextureFormat::Rgba8Unorm, Some(depth_fmt), sc, sk, oit, 1, [0.0; 4], TEST_VIEW);
 
             // Baseline: opaque white tilted quad alone at z = y + 0.01.
             let mut solo = GpuScene::default();
@@ -9693,6 +9702,57 @@ mod glass_tests {
             add_tilted(&mut sk, 4.0, 0.0, cg, 2);
             let px = run_px(base, sk).unwrap();
             assert!(px[1] > px[0] + 20, "{depth_fmt:?} oit={oit}: coplanar sketch fill must still tint opaque face: {px:?}");
+        }
+    }
+
+    /// #25519: an edge 2 mm behind a face turned 33° to the view showed through it once a pixel
+    /// was a few millimetres across, because the face's slope bias (its depth over a pixel) grew
+    /// with the pixel. Its slide is now at most [`SLIDE_MM`] along its normal, so the edge stays
+    /// hidden from far away, while an edge lying on a steep face still draws over it half a line
+    /// off its centre (#1434's reason for the slope term) where pixels are small. On reversed and
+    /// standard depth buffers.
+    #[test]
+    fn edge_behind_a_thin_tilted_wall_stays_hidden_from_far_away() {
+        let (white, black) = ([250, 250, 250, 255], [0, 0, 0, 255]);
+        // A face through the origin turned `deg` about X (z = y tan), `half` units across the
+        // view, and a line along X `px` pixels below the middle pixel's centre, `behind` mm
+        // behind the face along its normal.
+        let scene = |half: f32, deg: f32, behind: f32, px: f32| {
+            let (sin, cos) = deg.to_radians().sin_cos();
+            let mut sc = GpuScene::default();
+            let face = sc.color(white);
+            let edge = sc.color(black);
+            let r = 0.8 * half;
+            for [x, y] in [[-r, -r], [r, -r], [r, r], [-r, -r], [r, r], [-r, r]] {
+                sc.tri([x, y, y * sin / cos], [0.0, -sin, cos], face);
+            }
+            let pixel = 2.0 * half / 64.0;
+            let y = -pixel / 2.0 - px * pixel;
+            let z = y * sin / cos - behind / cos;
+            sc.line([-r, y, z], [r, y, z], edge, 1.3, false);
+            sc
+        };
+        for depth in [wgpu::TextureFormat::Depth32Float, wgpu::TextureFormat::Depth24Plus] {
+            let seen = |half: f32, sc: GpuScene| {
+                middle_pixel_on_depth(wgpu::TextureFormat::Rgba8Unorm, Some(depth), sc, GpuScene::default(), false, 1, [0.0; 4], seen_across(half))
+            };
+            let Some(near) = seen(10.0, scene(10.0, 33.0, 2.0, 0.0)) else {
+                eprintln!("skipping: no GPU adapter");
+                return;
+            };
+            assert!(near[0] > 150, "{depth:?}: 0.3 mm a pixel, the edge behind the wall is hidden: {near:?}");
+            // The issue's 1000, 2000 and 10000 mm plates (about 1.5, 3 and 15 mm a pixel), and
+            // further.
+            for half in [500.0, 1000.0, 5000.0, 50000.0] {
+                let px = seen(half, scene(half, 33.0, 2.0, 0.0)).unwrap();
+                assert!(px[0] > 150, "{depth:?}: {} mm a pixel, the edge 2 mm behind the wall is hidden: {px:?}", half / 32.0);
+            }
+            // An edge on a face turned 70°, the middle pixel 0.55 px off its centre on the side
+            // where the face comes toward the eye: 0.3 and 0.5 mm a pixel.
+            for half in [10.0, 16.0] {
+                let px = seen(half, scene(half, 70.0, 0.0, 0.55)).unwrap();
+                assert!(px[0] < 100, "{depth:?}: {} mm a pixel, the edge draws whole on the steep face: {px:?}", half / 32.0);
+            }
         }
     }
 
