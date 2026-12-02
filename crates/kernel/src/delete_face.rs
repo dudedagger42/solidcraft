@@ -974,7 +974,7 @@ fn heal_by_flat_cap(body: &Body, faces: &[usize]) -> Result<Option<Body>> {
             let across = edge_faces.get(&e).map(Vec::as_slice).unwrap_or_default();
             if across.iter().any(|g| !del.contains(g)) {
                 if across.len() != 2 {
-                    return Ok(None);
+                    return { eprintln!("H2PROBE none at 1"); Ok(None) };
                 }
                 rim.insert(e);
             }
@@ -985,7 +985,7 @@ fn heal_by_flat_cap(body: &Body, faces: &[usize]) -> Result<Option<Body>> {
     let mut curves = Vec::new();
     let mut parent: Vec<usize> = (0..rec.vertices.len()).collect();
     for &e in &rim {
-        let Some(edge) = rec.edges.get(e as usize) else { return Ok(None) };
+        let Some(edge) = rec.edges.get(e as usize) else { return { eprintln!("H2PROBE none at 2"); Ok(None) } };
         for &v in &edge.vertices {
             *ends.entry(v).or_default() += 1;
         }
@@ -997,7 +997,7 @@ fn heal_by_flat_cap(body: &Body, faces: &[usize]) -> Result<Option<Body>> {
     }
     let roots: BTreeSet<usize> = ends.keys().map(|&v| crate::heal::find(&mut parent, v as usize)).collect();
     if curves.is_empty() || ends.values().any(|&k| k != 2) || roots.len() != 1 {
-        return Ok(None);
+        return { eprintln!("H2PROBE none at 3"); Ok(None) };
     }
     // Points of each deleted face (its corners and a point inside it), and the body's box.
     let arr = |p: Vec3| [p.x, p.y, p.z];
@@ -1009,7 +1009,7 @@ fn heal_by_flat_cap(body: &Body, faces: &[usize]) -> Result<Option<Body>> {
             .flat_map(|e| e.vertices)
             .filter_map(|v| rec.vertices.get(v as usize).map(|v| v.point))
             .collect();
-        let Ok(inside) = crate::surface_untrim::face_point(body, f) else { return Ok(None) };
+        let Ok(inside) = crate::surface_untrim::face_point(body, f) else { return { eprintln!("H2PROBE none at 4"); Ok(None) } };
         at.push(arr(inside));
         points.push(at);
     }
@@ -1018,13 +1018,17 @@ fn heal_by_flat_cap(body: &Body, faces: &[usize]) -> Result<Option<Body>> {
     let extent: Vec<[f64; 3]> =
         [lo.x, hi.x].into_iter().flat_map(|x| [lo.y, hi.y].into_iter().flat_map(move |y| [[x, y, lo.z], [x, y, hi.z]])).collect();
     let tol = body.size().max(1e-9) * 1e-6;
-    let Some(s) = slab(&curves, &points, &extent, tol) else { return Ok(None) };
+    eprintln!("H2PROBE curves {:?} points {:?} extent {:?}", curves, points, extent);
+    let Some(s) = slab(&curves, &points, &extent, tol) else { return { eprintln!("H2PROBE none at 5"); Ok(None) } };
     let sides: Vec<crate::HalfSpace> = s.sides.iter().map(|(n, d)| crate::HalfSpace { n: Vec3::from(*n), d: *d }).collect();
-    let Ok((tool, side_of)) = crate::polyhedron::convex_polyhedron_sides(&sides) else { return Ok(None) };
-    let Ok(Some(result)) = crate::boolean(body, &tool, crate::BoolOp::Cut) else { return Ok(None) };
+    let Ok((tool, side_of)) = crate::polyhedron::convex_polyhedron_sides(&sides) else { return { eprintln!("H2PROBE none at 6"); Ok(None) } };
+    let Ok(Some(result)) = crate::boolean(body, &tool, crate::BoolOp::Cut) else { return { eprintln!("H2PROBE none at 7"); Ok(None) } };
     // The cut took away the deleted faces and touched nothing else: every kept face comes
     // through whole, and the one new face is the slab's side on the loop's plane, the cap.
-    let Some(history) = result.history() else { return Ok(None) };
+    eprintln!("H2PROBE result faces {}", result.face_count());
+    let Some(history) = result.history() else { return { eprintln!("H2PROBE none at 8"); Ok(None) } };
+    for (i, f) in history.faces.iter().enumerate() { eprintln!("H2PROBE hist {i} {:?} {:?}", f.change, f.origins); }
+    eprintln!("H2PROBE side_of {:?}", side_of);
     let mut through: BTreeSet<usize> = BTreeSet::new();
     let mut caps = 0;
     for f in &history.faces {
@@ -1036,18 +1040,18 @@ fn heal_by_flat_cap(body: &Body, faces: &[usize]) -> Result<Option<Body>> {
             Some(face) if f.change == Change::Kept && from_body.next().is_none() => {
                 through.insert(face);
             }
-            Some(_) => return Ok(None),
+            Some(_) => return { eprintln!("H2PROBE none at 9"); Ok(None) },
             None if f.origins.iter().all(|o| matches!(*o, FaceOrigin::Face { operand: 1, face } if side_of.get(face) == Some(&0))) => {
                 caps += 1;
             }
-            None => return Ok(None),
+            None => return { eprintln!("H2PROBE none at 10"); Ok(None) },
         }
     }
     if caps != 1 || through.len() + del.len() != rec.faces.len() || through.iter().any(|f| del.contains(f)) {
-        return Ok(None);
+        return { eprintln!("H2PROBE none at 11"); Ok(None) };
     }
     if !matches!(checked_locally(body, &result), Ok(None)) {
-        return Ok(None);
+        return { eprintln!("H2PROBE none at 12"); Ok(None) };
     }
     on_neighbours(body, result, |_| None)
 }
