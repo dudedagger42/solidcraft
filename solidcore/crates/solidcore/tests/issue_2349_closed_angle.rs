@@ -463,3 +463,32 @@ fn closed_turn_is_mitred_under_auto_and_refused_as_not_swept_yet() {
     );
     assert!(info.comment.contains("two rounds"), "{}", info.comment);
 }
+
+#[test]
+fn lf7_probe_13748() {
+    for r in [0.5, 1.0, 1.5] {
+        let mut k = new_blend_kernel();
+        let (b, _, mitre) = closed_mitre(&mut k, r);
+        let tol = edge::tolerance(&b, mitre).unwrap();
+        let c = edge::curve(&b, mitre).unwrap().unwrap();
+        let ivl = edge::interval(&b, mitre).unwrap();
+        let (mut wh, mut w3) = (0.0_f64, 0.0_f64);
+        for i in 0..=32 {
+            let p = c
+                .evaluate_point(&k, ivl.evaluate(f64::from(i) / 32.0))
+                .unwrap();
+            let (h1, h2) = off_the_ends(p, r);
+            let d1 = distance_to_profile(p.x, p.y, 0.0, 0.5);
+            let d2 = distance_to_profile(p.x, p.y, 0.5, 1.0);
+            let t1 = (det::hypot(r - d1, p.z - 10.0 + r) - r).abs();
+            let t2 = (det::hypot(r - d2, p.z - 10.0 + r) - r).abs();
+            wh = wh.max(h1.max(h2));
+            w3 = w3.max(t1.max(t2));
+            eprintln!(
+                "LF7M r {r} i {i} z {:.6} y {:e} horiz {h1:e} {h2:e} true {t1:e} {t2:e}",
+                p.z, p.y
+            );
+        }
+        eprintln!("LF7S r {r} tol {tol:e} worst horiz {wh:e} worst true {w3:e}");
+    }
+}
