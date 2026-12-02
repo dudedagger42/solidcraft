@@ -329,7 +329,7 @@ fn lf6_probe_f8_curved_edges() {
     all_fixes();
     // A: cylinder r 15 along X crossed by cylinder r 10 along Z (core#3333's twin edges)
     for (kind, d) in [(Blend::Chamfer, 1.0), (Blend::Round, 1.0)] {
-        for z in [15.0, -15.0] {
+        for z in [15.0f64, -15.0] {
             let x = make_cylinder([0.0, 0.0, 0.0], 15.0, 60.0).unwrap();
             x.transform(&[
                 [0.0, 0.0, -1.0, 0.0],
