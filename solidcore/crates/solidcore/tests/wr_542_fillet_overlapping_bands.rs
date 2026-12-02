@@ -170,3 +170,17 @@ fn pegboard_timings() {
         );
     }
 }
+
+#[test]
+#[ignore = "lf6 probe"]
+fn lf6_probe_rim_rounds_scaling() {
+    for n in [6usize, 12, 24, 48] {
+        let mut k = Kernel::default();
+        let (mut b, rims) = plate(&mut k, [400.0, 500.0, 5.25], [6, 8], 6.0, 40.0);
+        let edges: Vec<EdgeId> = rims[..n].iter().map(|&q| pick(&k, &b, q)).collect();
+        k.work_counters.reset();
+        let t0 = std::time::Instant::now();
+        fillet_edges(&mut k, &mut b, &edges, 1.0, 1, 1, 1.0).unwrap();
+        eprintln!("LF6P n={n} ms={:.0} {:?}", t0.elapsed().as_secs_f64() * 1e3, k.work_counters);
+    }
+}
