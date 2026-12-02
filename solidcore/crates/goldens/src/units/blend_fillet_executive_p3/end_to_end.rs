@@ -4569,3 +4569,97 @@ mod issue_21421_round_ends_on_the_sphere_seam {
     }
 }
 
+
+#[cfg(test)]
+mod lf7_probe_19475 {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::round_definition_rows::inputs;
+    use super::*;
+
+    #[test]
+    fn lf7_probe_19475() {
+        let name = "source-file-box_with_large_fillet-edge4";
+        let input = inputs(name).real_solid.expect("a real solid");
+        let mut k = Kernel::default();
+        let mut body = build(&mut k, &input).unwrap().unwrap();
+        let (selected, _) = select_edges(&k, &body, &input).ok().unwrap();
+        let result = fillet_selected(&mut k, &mut body, &selected, &input).ok().unwrap();
+        assert!(result.is_ok(), "{result:?}");
+        {
+            use solidcore::blend::definition_check::{surface_kind_name, BlendFaceLog};
+            use solidcore::math::{Point2, Point3};
+            use solidcore::nurbs::knots::Side;
+            use solidcore::query::api_queries::surface_closest_point;
+            let mut k2 = Kernel::default();
+            let mut b2 = build(&mut k2, &input).unwrap().unwrap();
+            let (sel2, _) = select_edges(&k2, &b2, &input).ok().unwrap();
+            for &e in &sel2 {
+                let c = edge::curve(&b2, e).unwrap().unwrap();
+                let ivl = edge::interval(&b2, e).unwrap();
+                let mut len = 0.0;
+                let mut prev = c.evaluate_point(&k2, ivl.min()).unwrap();
+                for i in 1..=2000 {
+                    let q = c.evaluate_point(&k2, ivl.evaluate(f64::from(i) / 2000.0)).unwrap();
+                    len += q.distance(prev);
+                    prev = q;
+                }
+                eprintln!("LF7E edge {e:?} length {len:.6}");
+            }
+            k2.blend_face_log = Some(BlendFaceLog::default());
+            let r2 = fillet_selected(&mut k2, &mut b2, &sel2, &input).ok().unwrap();
+            assert!(r2.is_ok());
+            let made: Vec<_> = k2.blend_face_log.as_ref().unwrap().last().iter().map(|m| m.face).collect();
+            let r = 0.1;
+            for &f in &made {
+                let s = b2.face(f).unwrap().surface.clone().unwrap();
+                let dom = b2.face(f).unwrap().uv_domain;
+                let area = solidcore::mass::integrator::properties::face_area(&k2, &mut b2, f, 1e-9).unwrap();
+                let mut supports = Vec::new();
+                for e in solidcore::topology::topology_traverser::face_edges(&b2, f).unwrap() {
+                    for g in edge::faces(&b2, e, None).unwrap() {
+                        if !made.contains(&g) && !supports.contains(&g) {
+                            supports.push(g);
+                        }
+                    }
+                }
+                let mut worst = 0.0_f64;
+                for i in 1..20 {
+                    for j in 1..20 {
+                        let uv = Point2::new(
+                            dom.u_min() + (dom.u_max() - dom.u_min()) * f64::from(i) / 20.0,
+                            dom.v_min() + (dom.v_max() - dom.v_min()) * f64::from(j) / 20.0,
+                        );
+                        let p: Point3 = s.evaluate_point(&k2, uv).unwrap();
+                        let n = s.evaluate_normal(&k2, uv, Side::Right, Side::Right).unwrap();
+                        let mut best = f64::MAX;
+                        for c in [p + n * r, p - n * r] {
+                            let mut dev = 0.0_f64;
+                            for &g in &supports {
+                                let gs = b2.face(g).unwrap().surface.clone().unwrap();
+                                if let Ok(cp) = surface_closest_point(&k2, &gs, c) {
+                                    dev = dev.max((cp.closest.point.distance(c) - r).abs());
+                                }
+                            }
+                            best = best.min(dev);
+                        }
+                        worst = worst.max(best);
+                    }
+                }
+                eprintln!(
+                    "LF7F face {f:?} kind {} area {area:.9} supports {supports:?} worst dev from true round {worst:e}",
+                    surface_kind_name(&s)
+                );
+            }
+        }
+        for acc in [1e-4, 1e-5, 1e-6, 1e-7, 1e-8, 1e-9] {
+            let m = solidcore::mass::integrator::properties::brep_mass_properties_default(
+                &k, &mut body, acc, 1.0, Vec3::ZERO,
+            )
+            .unwrap();
+            eprintln!(
+                "LF7A acc {acc:e} area {:.9} volume {:.9}",
+                m.properties.area, m.properties.volume
+            );
+        }
+    }
+}
