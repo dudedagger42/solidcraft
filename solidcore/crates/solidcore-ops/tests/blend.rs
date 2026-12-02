@@ -5076,8 +5076,8 @@ fn collinear_chamfers_either_side_of_a_groove_run_out_together() {
 }
 
 /// The run-out plan of the groove's top front edges: one prism for the two at one size; none
-/// for two sizes, or where the right edge's front face is tilted 30 degrees about their line
-/// (the two prisms would cut into each other's band), though each alone has one.
+/// for two sizes, or where the front face right of the groove's middle is tilted 30 degrees
+/// about their line (the two prisms would cut into each other's band), though each alone has one.
 #[test]
 fn collinear_edges_share_a_run_out_only_as_one_prism() {
     use solidcore::blend::run_out::{plan, RunOutKind};
@@ -5087,24 +5087,24 @@ fn collinear_edges_share_a_run_out_only_as_one_prism() {
     let wedge = extrude(
         &[
             Curve::Line {
-                start: [10.5, 0.0, 40.0],
-                end: [10.5, 41.0 * tan, -1.0],
+                start: [0.0, 0.0, 40.0],
+                end: [0.0, 41.0 * tan, -1.0],
             },
             Curve::Line {
-                start: [10.5, 41.0 * tan, -1.0],
-                end: [10.5, -1.0, -1.0],
+                start: [0.0, 41.0 * tan, -1.0],
+                end: [0.0, -1.0, -1.0],
             },
             Curve::Line {
-                start: [10.5, -1.0, -1.0],
-                end: [10.5, -1.0, 40.0],
+                start: [0.0, -1.0, -1.0],
+                end: [0.0, -1.0, 40.0],
             },
             Curve::Line {
-                start: [10.5, -1.0, 40.0],
-                end: [10.5, 0.0, 40.0],
+                start: [0.0, -1.0, 40.0],
+                end: [0.0, 0.0, 40.0],
             },
         ],
         [1.0, 0.0, 0.0],
-        20.0,
+        31.0,
         0.0,
         DraftCorner::default(),
         true,
