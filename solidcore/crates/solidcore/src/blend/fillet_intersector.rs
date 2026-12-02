@@ -2483,7 +2483,19 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
             };
             if let Some(c) = &cached {
                 let same = format!("{c:?}") == format!("{mid:?}");
-                eprintln!("LF7S hit same={same}");
+                let d3 = (c.crv_pos() - mid.crv_pos()).length();
+                let du = |i: SrfIndex| {
+                    let (a, b) = (c.uv_pos(i), mid.uv_pos(i));
+                    (a.x - b.x).abs().max((a.y - b.y).abs())
+                };
+                eprintln!(
+                    "LF7S hit same={same} d3={d3:e} duv={:e} {:e} span {}..{} tol {:e}",
+                    du(SrfIndex::First),
+                    du(SrfIndex::Second),
+                    pj.curve_parameter,
+                    pj1.curve_parameter,
+                    self.base.base.this_approx_tol_3d
+                );
             }
             mid_cache.insert(key, mid.clone());
             mids.push((j, knot, net, mid));
