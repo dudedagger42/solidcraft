@@ -572,14 +572,14 @@ fn lf7_probe_ridges() {
             let a = create_cone(&mut k, Point3::new(0.0, 0.0, 0.0), 20.0, 10.0, 10.0).unwrap();
             let bb = create_cone(&mut k, Point3::new(0.0, 0.0, -10.0), 10.0, 20.0, 10.0).unwrap();
             match boolean_union(&mut k, a, bb) {
-                Ok(r) => (r, [20.0, 0.0, 0.0]),
+                Ok(r) => (r, [0.0, 20.0, 0.0]),
                 Err(e) => { eprintln!("LF7P {name}: union {e:?}"); continue; }
             }
         } else {
             let a = create_cone(&mut k, Point3::new(0.0, 0.0, 0.0), 30.0, 20.0, 10.0).unwrap();
             let bb = create_cone(&mut k, Point3::new(0.0, 0.0, -1.0), 9.0, 21.0, 12.0).unwrap();
             match boolean_difference(&mut k, a, bb) {
-                Ok(r) => (r, [20.0, 0.0, 10.0]),
+                Ok(r) => (r, [0.0, 20.0, 10.0]),
                 Err(e) => { eprintln!("LF7P {name}: diff {e:?}"); continue; }
             }
         };
