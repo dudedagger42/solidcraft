@@ -247,3 +247,29 @@ fn lf6_probe_end_on_an_earlier_round() {
         }
     }
 }
+
+/// PROBE lf6 F2 cause 1 cusp (not for a PR).
+#[test]
+#[ignore]
+fn lf6_probe_cusp_end_on_an_earlier_round() {
+    all_fixes();
+    for (r0, r) in [(2.0, 1.0), (2.0, 0.5), (2.0, 1.9), (2.0, 2.5)] {
+        let b = make_box([0.0, 0.0, 0.0], [40.0, 40.0, 40.0]).unwrap();
+        let cut = make_box([10.0, -1.0, 20.0], [20.0, 42.0, 21.0]).unwrap();
+        let b = solidcore_ops::boolean::boolean(b, cut, solidcore_ops::BooleanOp::Subtract)
+            .unwrap()
+            .unwrap();
+        let walls = [edge_at(&b, [10.0, 0.0, 30.0]), edge_at(&b, [30.0, 0.0, 30.0])];
+        let w = blend(&b, Blend::Round, &walls, &[r0], &[], Corners::Filled);
+        let before = volume(&b);
+        let floor = edge_at(&b, [20.0, 0.0, 20.0]);
+        let res = blend(&b, Blend::Round, &[floor], &[r], &[], Corners::Filled);
+        let valid = res.is_ok() && b.check(CheckLevel::All).map(|x| x.is_valid()).unwrap_or(false);
+        println!(
+            "LF6Q r0={r0} r={r} walls={:?} valid={valid} off={:.6} -> {:?}",
+            w.map(|_| "ok"),
+            before - volume(&b),
+            res.map(|_| "ok")
+        );
+    }
+}
