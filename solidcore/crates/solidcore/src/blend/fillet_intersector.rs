@@ -198,6 +198,28 @@ const SKIN_STATION_FACTOR: usize = 64;
 /// the solver's section there.
 type SkinSplit = (usize, f64, TsectPnt);
 
+/// The middle sections the skin check solved on one curve (#15482), by their spans' two
+/// stations ([`mid_key`]): a span kept in one round is measured again against the next
+/// round's skin, from the same section.
+type MidSections = std::collections::HashMap<[u64; 8], TsectPnt>;
+
+/// A span's key in [`MidSections`]: its stations' parameters and 3D points, by their bits.
+/// Stations are never edited once placed (the rounds and the span equalisation only insert),
+/// so the key names the span, and the section the solver found from them.
+fn mid_key(a: &TsectPnt, b: &TsectPnt) -> [u64; 8] {
+    let (pa, pb) = (a.crv_pos(), b.crv_pos());
+    [
+        a.curve_parameter.to_bits(),
+        pa.x.to_bits(),
+        pa.y.to_bits(),
+        pa.z.to_bits(),
+        b.curve_parameter.to_bits(),
+        pb.x.to_bits(),
+        pb.y.to_bits(),
+        pb.z.to_bits(),
+    ]
+}
+
 /// What the skin check finds (#15256): the spans it splits, the largest distance it
 /// measured (infinite where a span's section could not be placed on the skin), and where it
 /// last computed a value that is not finite (a distance, or the balls' rate or speed).
@@ -2122,6 +2144,8 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
         let station_cap = pnts.len().saturating_mul(SKIN_STATION_FACTOR);
         let (deviations, curve_types) = (out.deviations.len(), out.curve_types.len());
         let mut round = 0;
+        // (#15482) each span's middle section, kept across the rounds
+        let mut mid_sections = MidSections::new();
         let built = loop {
             k.check_cancelled(OP_FLUSH)?;
             out.deviations.truncate(deviations);
@@ -2155,7 +2179,7 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
                 splits,
                 worst,
                 not_finite_at,
-            } = self.skin_splits(solver, k, &pnts, &skins)?;
+            } = self.skin_splits_kept(solver, k, &pnts, &skins, &mut mid_sections)?;
             if splits.is_empty() {
                 break built;
             }
@@ -2331,6 +2355,26 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
         pnts: &[TsectPnt],
         skins: &[&Surface],
     ) -> Result<SkinCheck> {
+        self.skin_splits_kept(solver, k, pnts, skins, &mut MidSections::new())
+    }
+
+    /// [`Self::skin_splits`] with the middle sections solved in earlier rounds of the same
+    /// curve (#15482): a span's section is solved once, from its two stations, and kept in
+    /// `mid_sections` for the rounds after; every span is still measured against this
+    /// round's skin. A re-solve of the same span lands within rounding of the first (the
+    /// solver carries state between solves), so the kept section is the first solve's.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Self::skin_splits`].
+    fn skin_splits_kept<S: FilletSolverOps<FilletGeom = G>>(
+        &self,
+        solver: &mut S,
+        k: &Kernel,
+        pnts: &[TsectPnt],
+        skins: &[&Surface],
+        mid_sections: &mut MidSections,
+    ) -> Result<SkinCheck> {
         let tol = self.base.base.this_approx_tol_3d;
         let (Some(first), Some(last)) = (pnts.first(), pnts.last()) else {
             solver.reload_surface_offsets()?;
@@ -2413,6 +2457,11 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
             // proved inside the solve's basin; a solve that fails from it is refused, not
             // retried from another start (#15034 rule 5: a solve that does not converge is a
             // defect, never "no section"; a cancellation or a port failure is passed on)
+            let key = mid_key(pj, pj1);
+            if let Some(kept) = mid_sections.get(&key) {
+                mids.push((j, knot, net, kept.clone()));
+                continue;
+            }
             let mid = match self.try_solve_mid_point(solver, k, pj, pj1, frac) {
                 Ok(Some(found)) => found,
                 Err(e)
@@ -2444,6 +2493,7 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
                     .into_error());
                 }
             };
+            mid_sections.insert(key, mid.clone());
             mids.push((j, knot, net, mid));
         }
 
