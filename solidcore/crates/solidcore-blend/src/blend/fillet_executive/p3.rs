@@ -4385,6 +4385,20 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
             {
                 first.check = BallCheck::Regular;
             }
+            // (#12030) the section judged NotEnclosed may lie off its station's plane, so its
+            // `works` bounds nothing; a face as wide as the ball along part of the edge only
+            // (#2652) names its least radius toward the ball there, which caps it
+            if first.check == BallCheck::NotEnclosed
+                && first.ball
+                && !first.law
+                && first.works > 0.0
+            {
+                if let Some(zone) = access.creation_ball_zone_open(k, solver, None)? {
+                    if zone.partial && zone.radius < first.works {
+                        first.works = zone.radius;
+                    }
+                }
+            }
             if first.check != BallCheck::Regular
                 && (worst.check == BallCheck::Regular || first.works < worst.works)
             {
