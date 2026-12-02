@@ -275,14 +275,22 @@ fn lf6_top_chain(b: &Body, h: f64) -> Vec<usize> {
 #[ignore]
 fn lf6_probe_round_past_a_narrow_corner_round() {
     all_fixes();
+    for foot in [true, false] {
     for kink in [3.1, 9.1] {
-        for big in [1.5, 1.9, 1.99, 2.5, 5.0] {
+        for big in [1.5, 1.9, 1.99, 2.5, 5.0, 8.0] {
             let h = 12.0;
             let b = lf6_arc_kink_prism(kink, 40.0, h);
+            let b = if foot {
+                let slab = make_box([-40.0, -45.0, -5.0], [80.0, 70.0, 5.0]).unwrap();
+                solidcore_ops::boolean::boolean(b, slab, BooleanOp::Union).unwrap().unwrap()
+            } else {
+                b
+            };
+            let z = if foot { 0.0 } else { h };
             let before0 = volume(&b);
             let up = edge_at(&b, [0.0, 0.0, h / 2.0]);
             let r1 = blend(&b, Blend::Round, &[up], &[2.0], &[], Corners::Filled);
-            let chain = lf6_top_chain(&b, h);
+            let chain = lf6_top_chain(&b, z);
             let before = volume(&b);
             let t0 = std::time::Instant::now();
             let (_rec, order) = b.to_record().unwrap();
@@ -299,12 +307,13 @@ fn lf6_probe_round_past_a_narrow_corner_round() {
             let ms = t0.elapsed().as_millis();
             let valid = r.is_ok() && b.check(CheckLevel::All).map(|c| c.is_valid()).unwrap_or(false);
             println!(
-                "LF6F2 kink={kink} R={big} v0={before0:.4} corner={:?} chain={} ms={ms} valid={valid} off={:.6} -> {:?}",
+                "LF6F2 foot={foot} kink={kink} R={big} v0={before0:.4} corner={:?} chain={} ms={ms} valid={valid} off={:.6} -> {:?}",
                 r1.as_ref().map(|_| "ok").map_err(|e| format!("{e:?}")),
                 chain.len(),
                 before - volume(&b),
                 r.map(|_| "ok")
             );
         }
+    }
     }
 }
