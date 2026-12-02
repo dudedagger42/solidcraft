@@ -3128,4 +3128,30 @@ mod tests {
         assert!((healed.volume_at(1e-8).unwrap() - want).abs() < 1e-6 * want, "{} against {want}", healed.volume_at(1e-8).unwrap());
         assert_eq!(healed.face_count(), pinned.face_count());
     }
+
+    /// Only a face whose every edge borders the chosen faces goes along: a blind hole's floor
+    /// does when its wall is chosen, a notch's floor does not when its three walls are (one of
+    /// its edges is on the plate's side).
+    #[test]
+    fn only_a_face_with_no_free_edge_goes_with_the_chosen_faces() {
+        use std::collections::BTreeSet;
+
+        use super::enclosed_faces;
+
+        let plate = box_solid(Vec3::ZERO, Vec3::new(60.0, 40.0, 10.0)).unwrap();
+        let drill = cylinder(Vec3::new(30.0, 20.0, 5.0), Vec3::Z, 3.0, 6.0).unwrap();
+        let holed = boolean(&plate, &drill, BoolOp::Cut).unwrap().unwrap();
+        let rec = crate::brep_record(&holed).unwrap();
+        let wall = holed.nearest_face(Vec3::new(33.0, 20.0, 7.0)).unwrap().1;
+        let floor = holed.nearest_face(Vec3::new(30.0, 20.0, 5.0)).unwrap().1;
+        assert_eq!(enclosed_faces(&rec, &BTreeSet::from([wall])), vec![floor]);
+
+        let notch = box_solid(Vec3::new(50.0, 15.0, 5.0), Vec3::new(61.0, 25.0, 11.0)).unwrap();
+        let notched = boolean(&plate, &notch, BoolOp::Cut).unwrap().unwrap();
+        let rec = crate::brep_record(&notched).unwrap();
+        let walls: BTreeSet<usize> =
+            [Vec3::new(55.0, 15.0, 7.0), Vec3::new(55.0, 25.0, 7.0), Vec3::new(50.0, 20.0, 7.0)].iter().map(|p| notched.nearest_face(*p).unwrap().1).collect();
+        assert_eq!(walls.len(), 3);
+        assert!(enclosed_faces(&rec, &walls).is_empty());
+    }
 }
