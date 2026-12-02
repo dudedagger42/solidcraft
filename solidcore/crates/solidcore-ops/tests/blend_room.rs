@@ -218,3 +218,32 @@ fn a_variable_round_whose_balls_fold_is_refused_by_each_call() {
         assert_eq!(b.to_record().unwrap().0, before, "{call}");
     }
 }
+
+/// PROBE lf6 F2 cause 1 (not for a PR): an End on an earlier round.
+#[test]
+#[ignore]
+fn lf6_probe_end_on_an_earlier_round() {
+    all_fixes();
+    for corner in [2.0, 5.0] {
+        for r in [0.5, 1.0, 1.9, 3.0] {
+            let b = make_box([0.0, 0.0, 0.0], [40.0, 40.0, 20.0]).unwrap();
+            let ups: Vec<usize> = [[0.0, 0.0], [40.0, 0.0], [40.0, 40.0], [0.0, 40.0]]
+                .iter()
+                .map(|p| edge_at(&b, [p[0], p[1], 10.0]))
+                .collect();
+            let c = blend(&b, Blend::Round, &ups, &[corner], &[], Corners::Filled);
+            let before = volume(&b);
+            let top = edge_at(&b, [20.0, 0.0, 20.0]);
+            let t0 = std::time::Instant::now();
+            let res = blend(&b, Blend::Round, &[top], &[r], &[], Corners::Filled);
+            let ms = t0.elapsed().as_millis();
+            let valid = res.is_ok() && b.check(CheckLevel::All).map(|x| x.is_valid()).unwrap_or(false);
+            println!(
+                "LF6C corner={corner} r={r} uprights={:?} ms={ms} valid={valid} off={:.6} -> {:?}",
+                c.map(|_| "ok"),
+                before - volume(&b),
+                res.map(|_| "ok")
+            );
+        }
+    }
+}
