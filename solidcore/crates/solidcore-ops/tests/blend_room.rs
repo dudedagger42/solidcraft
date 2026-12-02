@@ -251,10 +251,10 @@ fn lf7_probe_v_band_part_ops() {
     for d in [[12.0, 1.0], [12.0, 2.5], [12.0, 3.0], [8.0, 2.5], [8.0, 3.0], [8.0, 5.0], [3.0, 3.0]] {
         for up in [true, false] {
             let plate = make_box([0.0; 3], [70.0, 57.0, 5.0]).unwrap();
-            let b = boolean(plate, along_x(outer.clone(), 68.0, 2.0), BooleanOp::Union)
+            let b = solidcore_ops::boolean::boolean(plate, along_x(outer.clone(), 68.0, 2.0), BooleanOp::Union)
                 .unwrap()
                 .unwrap();
-            let b = boolean(b, along_x(band.clone(), 70.0, 12.0), BooleanOp::Union)
+            let b = solidcore_ops::boolean::boolean(b, along_x(band.clone(), 70.0, 12.0), BooleanOp::Union)
                 .unwrap()
                 .unwrap();
             let before = volume(&b);
