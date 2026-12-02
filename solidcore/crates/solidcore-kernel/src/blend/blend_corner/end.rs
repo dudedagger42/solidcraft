@@ -3533,6 +3533,21 @@ pub fn calc_end_edge_geom(
         )? {
             return Ok(EndEdges::Refused(refusal));
         }
+        {
+            let pt = |v: VertexId| crate::topology::vertex::point(pseudo.brep(), v).ok();
+            let side_ends = (edge::start_vertex(target, side_edge).ok().flatten(), edge::end_vertex(target, side_edge).ok().flatten());
+            eprintln!(
+                "PROBE3462 P1 globalmerge: miss {:?} at {:?} class {:?} | other {:?} at {:?} {:?} | side edge ends {:?} {:?}",
+                miss_fv,
+                pt(miss_fv),
+                record.point_class(),
+                other_end,
+                other_end.and_then(pt),
+                other_end.and_then(|v| pseudo.fillet_vertex(v).ok().map(|r| (r.point_class(), r.status))),
+                side_ends.0.and_then(|v| crate::topology::vertex::point(target, v).ok()),
+                side_ends.1.and_then(|v| crate::topology::vertex::point(target, v).ok()),
+            );
+        }
         let rib = rib_of(end_rib)?;
         pseudo.delete_wire_fillet_edge(k, rib)?;
         corner.edges.clear();

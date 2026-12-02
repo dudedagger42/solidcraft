@@ -2931,6 +2931,15 @@ impl FilletBrep {
                             // check for faces that 'leaked out' of the closed loop
                             if Some(f) == adj_orig_face {
                                 bad_trim = true;
+                                eprintln!(
+                                    "PROBE3462 P2 leak: brep_edge {:?} ends {:?} {:?} matched {:?} adj {:?} collected {}",
+                                    brep_edge,
+                                    edge::start_vertex(target, brep_edge).ok().flatten().and_then(|v| crate::topology::vertex::point(target, v).ok()),
+                                    edge::end_vertex(target, brep_edge).ok().flatten().and_then(|v| crate::topology::vertex::point(target, v).ok()),
+                                    matched_orig_face,
+                                    adj_orig_face,
+                                    collected_faces.len()
+                                );
                             }
 
                             if !del_faces.contains(&f) {

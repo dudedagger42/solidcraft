@@ -9288,6 +9288,25 @@ fn a_full_round_whose_rails_meet_along_part_of_one_of_them() {
     }
 }
 
+/// PROBE #3462 (never merge).
+#[test]
+fn probe_3462() {
+    solidcore_ops::session::set_thread_fixes(solidcraft_fixes::solidcraft_fix_names()).unwrap();
+    for r in [0.45, 0.5, 1.0] {
+        let b = make_box([-16.0, 43.0, 0.0], [16.0, 5.0, 8.0]).unwrap();
+        let riser = make_box([-8.0, 43.0, 8.0], [3.0, 5.0, 2.5]).unwrap();
+        let b = solidcore_ops::boolean::boolean(b, riser, solidcore_ops::BooleanOp::Union).unwrap().unwrap();
+        let e = edge_at(&b, [-8.0, 45.5, 8.0]);
+        blend(&b, Blend::Round, &[e], &[2.0], &[], Corners::Filled).unwrap();
+        let slot = make_box([-12.4505, 45.5, -1.0], [2.0, 3.5, 10.0]).unwrap();
+        let b = solidcore_ops::boolean::boolean(b, slot, solidcore_ops::BooleanOp::Subtract).unwrap().unwrap();
+        let e = edge_at(&b, [-10.4505, 48.0, 4.0]);
+        eprintln!("PROBE3462 r {r}");
+        let res = blend(&b, Blend::Round, &[e], &[r], &[], Corners::Filled);
+        eprintln!("PROBE3462 r {r} result {:?}", res.map(|_| volume(&b)));
+    }
+}
+
 /// The half capsule's outline from pole to pole (the line x = 5 and its two quarter arcs) is
 /// one chain that ends at the spheres' poles, where it runs on into the arcs left sharp. A
 /// chamfer or a round of it failed ("Fillet Surface Computation Failure", status 1001): the
