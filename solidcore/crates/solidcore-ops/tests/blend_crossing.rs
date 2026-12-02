@@ -1058,3 +1058,138 @@ fn rounds_either_side_of_a_notch_in_one_chamfered_edge_build() {
         }
     }
 }
+
+/// PROBE lf6 #16936 (not for a PR): a decagon of side 10, 10 tall, with a 6 tall top drafted in
+/// at 45 degrees, and a groove 0.5 deep (a cylinder r 3 whose axis lies 2.5 above the slope facing
+/// -y, along its fall line) cut down that slope.
+fn lf6_decagon_node() -> Body {
+    let r0 = 10.0 / (2.0 * (18.0f64).to_radians().sin());
+    let pts: Vec<[f64; 2]> = (0..10)
+        .map(|i| {
+            let a = (36.0 * f64::from(i)).to_radians();
+            [r0 * a.cos(), r0 * a.sin()]
+        })
+        .collect();
+    let decagon = |z: f64| -> Vec<solidcore::curve::curve::Curve> {
+        (0..10)
+            .map(|i| {
+                let (a, c) = (pts[i], pts[(i + 1) % 10]);
+                solidcore::curve::curve::Curve::from(
+                    solidcore::primitive::api_curves::create_line_segment(
+                        Vec3::new(a[0], a[1], z),
+                        Vec3::new(c[0], c[1], z),
+                    )
+                    .unwrap(),
+                )
+            })
+            .collect()
+    };
+    let prism = built(|k| {
+        let c = decagon(0.0);
+        let refs: Vec<Option<&solidcore::curve::curve::Curve>> = c.iter().map(Some).collect();
+        solidcore::sweep::api_brep::create_taper_extrude(k, &refs, 10.0, 0.0, 3, false)
+    });
+    let top = built(|k| {
+        let c = decagon(10.0);
+        let refs: Vec<Option<&solidcore::curve::curve::Curve>> = c.iter().map(Some).collect();
+        solidcore::sweep::api_brep::create_taper_extrude(k, &refs, 6.0, 45.0, 3, false)
+    });
+    let node = boolean(prism, top, BooleanOp::Union).unwrap().unwrap();
+    let s = std::f64::consts::FRAC_1_SQRT_2;
+    let len = (31.36774f64.powi(2) * 2.0).sqrt();
+    let groove = make_cylinder([0.0, 0.0, 0.0], 3.0, len).unwrap();
+    // rows: the images of x, y, z (the axis along (0, -1, -1) / sqrt 2), then the translation
+    groove
+        .transform(&[
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, -s, s, 0.0],
+            [0.0, -s, -s, 0.0],
+            [0.0, 0.0, 28.92395, 1.0],
+        ])
+        .unwrap();
+    boolean(node, groove, BooleanOp::Subtract).unwrap().unwrap()
+}
+
+/// The edge of `b` nearest `p`, with its distance.
+fn lf6_nearest_edge(b: &Body, p: [f64; 3]) -> (usize, f64) {
+    use solidcore::query::api_queries::edge_closest_point;
+    let (k, brep) = kernel_copy(b);
+    let q = Vec3::new(p[0], p[1], p[2]);
+    brep.edge_list()
+        .iter()
+        .enumerate()
+        .map(|(i, &e)| (i, edge_closest_point(&k, &brep, e, q).unwrap().closest.distance))
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .unwrap()
+}
+
+fn lf6_hips(b: &Body) -> Vec<usize> {
+    let r0 = 10.0 / (2.0 * (18.0f64).to_radians().sin());
+    let r = r0 - 3.0 / (18.0f64).to_radians().cos();
+    (0..10)
+        .map(|i| {
+            let a = (36.0 * f64::from(i)).to_radians();
+            let (e, d) = lf6_nearest_edge(b, [r * a.cos(), r * a.sin(), 13.0]);
+            assert!(d < 1e-6, "hip {i}: {d}");
+            e
+        })
+        .collect()
+}
+
+fn lf6_groove_edges(b: &Body) -> Vec<usize> {
+    [
+        [1.6583, -12.388, 13.0],
+        [-1.6583, -12.388, 13.0],
+        [0.0, -8.682, 16.0],
+        [0.0, -15.388, 9.294],
+    ]
+    .iter()
+    .map(|&p| {
+        let (e, d) = lf6_nearest_edge(b, p);
+        println!("LF6N groove edge near {p:?}: {e} at {d:.2e}");
+        e
+    })
+    .collect()
+}
+
+#[test]
+#[ignore]
+fn lf6_probe_16936_rounds_meet_near_the_top() {
+    for fixes in ["all", "rig"] {
+        for hips_first in [true, false] {
+            if fixes == "all" {
+                all_fixes();
+            } else {
+                session::set_thread_fixes(solidcraft_fixes_lf6::solidcraft_fix_names()).unwrap();
+            }
+            let b = lf6_decagon_node();
+            let v0 = volume(&b);
+            let mut log = Vec::new();
+            let steps: [(&str, f64); 2] = if hips_first {
+                [("hips", 5.0), ("groove", 1.0)]
+            } else {
+                [("groove", 1.0), ("hips", 5.0)]
+            };
+            for (what, r) in steps {
+                let edges = if what == "hips" { lf6_hips(&b) } else { lf6_groove_edges(&b) };
+                let t0 = std::time::Instant::now();
+                let res = blend(&b, Blend::Round, &edges, &[r], &[], Corners::Filled);
+                let ms = t0.elapsed().as_millis();
+                let ok = res.is_ok();
+                log.push(format!("{what} r{r}: {ms} ms {:?}", res.map(|_| "ok")));
+                if !ok {
+                    break;
+                }
+            }
+            let valid = b.check(CheckLevel::All).map(|c| c.is_valid()).unwrap_or(false);
+            println!(
+                "LF6N fixes={fixes} hips_first={hips_first} v0={v0:.4} v={:.4} valid={valid} :: {}",
+                volume(&b),
+                log.join(" | ")
+            );
+        }
+    }
+}
+
+#[path = "../../solidcore/tests/support/solidcraft_fixes.rs"]
+mod solidcraft_fixes_lf6;
