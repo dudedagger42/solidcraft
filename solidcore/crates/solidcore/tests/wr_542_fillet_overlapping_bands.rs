@@ -211,8 +211,20 @@ fn lf6_probe_rounded_box_rim() {
         let top = ends(&k, &b, &|p, q| (p.z - 30.0).abs() < 1e-9 && (q.z - 30.0).abs() < 1e-9);
         eprintln!("LF6R top edges {}", top.len());
         k.work_counters.reset();
+        #[cfg(feature = "profile")]
+        let _ = k.take_profile();
         let t0 = std::time::Instant::now();
         fillet_edges(&mut k, &mut b, &top, 3.0, 1, 1, 1.0).unwrap();
         eprintln!("LF6R rim run {run} ms={:.0} {:?}", t0.elapsed().as_secs_f64() * 1e3, k.work_counters);
+        #[cfg(feature = "profile")]
+        if run == 2 {
+            let mut out = Vec::new();
+            k.take_profile().write_jsonl(&mut out).unwrap();
+            for line in String::from_utf8(out).unwrap().lines() {
+                if line.contains("\"summary\"") {
+                    eprintln!("LF6PROF {line}");
+                }
+            }
+        }
     }
 }
