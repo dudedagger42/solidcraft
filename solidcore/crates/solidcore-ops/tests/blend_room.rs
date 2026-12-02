@@ -385,3 +385,36 @@ fn lf6_probe_f8_curved_edges() {
         }
     }
 }
+
+/// PROBE lf6 #18506 (not for a PR): an arc from the origin to (0, 0, 25), its centre 0.788 off
+/// the axis, revolved about Z (a spindle torus), the bottom cut by a 14 x 9 slot through Y.
+#[test]
+#[ignore]
+fn lf6_probe_18506_spindle_torus_slot() {
+    use solidcore_ops::sweep::{revolve, Curve as SC};
+    use solidcore_ops::BooleanOp;
+    all_fixes();
+    let (cx, cz) = (0.7881679963871777f64, 12.5f64);
+    let rr = (cx * cx + cz * cz).sqrt();
+    // the arc on the +x side, from the origin up to (0, 0, 25), about (cx, 0, cz) in the XZ plane
+    let a0 = (-cz).atan2(-cx);
+    let a1 = (25.0 - cz).atan2(-cx);
+    let (s, e) = if a1 > a0 { (a0, a1) } else { (a0, a1 + 2.0 * std::f64::consts::PI) };
+    let arc = SC::Arc { center: [cx, 0.0, cz], axis: [0.0, -1.0, 0.0], reference: [1.0, 0.0, 0.0], radius: rr, start: s, end: e };
+    let line = SC::Line { start: [0.0, 0.0, 25.0], end: [0.0, 0.0, 0.0] };
+    let body = revolve(&[arc, line], [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 2.0 * std::f64::consts::PI, true);
+    let b = match body { Ok(b) => b, Err(e) => { println!("LF6T revolve -> {e:?}"); return; } };
+    println!("LF6T body vol={:.4}", volume(&b));
+    let cut = make_box([-7.0, -40.0, -4.5], [14.0, 80.0, 9.0]).unwrap();
+    let b = solidcore_ops::boolean::boolean(b, cut, BooleanOp::Subtract).unwrap().unwrap();
+    println!("LF6T cut vol={:.4}", volume(&b));
+    for r in [2.0, 1.0, 0.5] {
+        let c = b.copy().unwrap();
+        let picks = [[-7.0, 1.651952215020458e-7, 1.6241418636143585], [7.0, -4.1292499834791005, 2.350600328901952], [7.0, 4.1292499834791005, 2.350600328901952]];
+        let edges: Vec<(usize, f64)> = picks.iter().map(|p| lf6_nearest(&c, *p)).collect();
+        let idx: Vec<usize> = edges.iter().map(|e| e.0).collect();
+        let res = blend(&c, Blend::Round, &idx, &[r], &[], Corners::Filled);
+        let valid = res.is_ok() && c.check(CheckLevel::All).map(|x| x.is_valid()).unwrap_or(false);
+        println!("LF6T r={r} picks={edges:?} valid={valid} -> {:?}", res.map(|_| "ok"));
+    }
+}

@@ -3220,6 +3220,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
         comment: &str,
         cause: SolidError,
     ) -> Result<()> {
+        eprintln!("LF6E solver failure {comment}: {cause:?}");
         self.error.edge = Some(edge);
         self.error.code = 4; // SM_FILERR_EDGE_PROBLEM
         self.error.status = status;
