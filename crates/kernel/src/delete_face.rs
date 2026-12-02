@@ -607,10 +607,11 @@ fn heal_selection(body: &Body, faces: &[usize]) -> Result<Body> {
     if faces.is_empty() {
         return Err(fail("no faces given"));
     }
-    let del: BTreeSet<usize> = faces.iter().copied().collect();
+    let mut del: BTreeSet<usize> = faces.iter().copied().collect();
     if let Some(bad) = del.iter().find(|f| **f >= n) {
         return Err(fail(format!("there is no face {bad} (the body has {n})")));
     }
+    del.extend(enclosed_faces(&rec, &del));
     if del.len() >= n {
         return Err(fail("that would delete every face"));
     }
@@ -638,6 +639,24 @@ fn heal_selection(body: &Body, faces: &[usize]) -> Result<Body> {
         Err(e @ KernelError::Invalid(_)) if round_chain(&rec, &del) => delete_fillet_chain(body, &del)?.ok_or(e),
         outcome => outcome?,
     }
+}
+
+/// Faces left with no edge on the rest of the body once `del` goes (a blind hole's floor when
+/// its wall is chosen): every edge of theirs is shared with a chosen face. They go with it.
+fn enclosed_faces(rec: &solidcore_record::brep::Brep, del: &BTreeSet<usize>) -> Vec<usize> {
+    let mut owners: HashMap<u32, Vec<usize>> = HashMap::new();
+    for f in 0..rec.faces.len() {
+        for e in crate::offset::face_edges(rec, f) {
+            owners.entry(e).or_default().push(f);
+        }
+    }
+    (0..rec.faces.len())
+        .filter(|f| !del.contains(f))
+        .filter(|&f| {
+            let edges = crate::offset::face_edges(rec, f);
+            !edges.is_empty() && edges.iter().all(|e| owners.get(e).is_some_and(|fs| fs.iter().any(|g| *g != f && del.contains(g))))
+        })
+        .collect()
 }
 
 /// The planar heal moves the neighbours' corners and stretches their edges by the gap alone, not
