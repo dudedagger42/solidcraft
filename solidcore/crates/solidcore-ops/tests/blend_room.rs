@@ -219,26 +219,46 @@ fn a_variable_round_whose_balls_fold_is_refused_by_each_call() {
     }
 }
 
-/// PROBE lf6 F2 cause 3 (not for a PR).
-fn lf6_kink_prism(kink: f64, convex: bool, h: f64) -> Body {
-    let t = if convex { -kink } else { kink }.to_radians();
-    let (u, n) = ([t.cos(), t.sin()], [t.sin(), -t.cos()]);
-    let mut p = vec![
-        (0.0, 0.0),
-        (50.0, 0.0),
-        (50.0 + 40.0 * u[0], 40.0 * u[1]),
-        (50.0 + 40.0 * u[0] + 30.0 * n[0], 40.0 * u[1] + 30.0 * n[1]),
-        (0.0, -30.0),
+/// PROBE lf6 F2 cause 3 (not for a PR): a prism h tall whose top outline is two arcs of
+/// radius `rad` (walls bulging out, material below) meeting at K = origin with an inward kink
+/// of `kink` degrees, closed by lines down to y = -30.
+fn lf6_arc_kink_prism(kink: f64, rad: f64, h: f64) -> Body {
+    use solidcore_ops::sweep::{extrude, Curve as SCurve, DraftCorner};
+    use std::f64::consts::FRAC_PI_2;
+    let k = kink.to_radians();
+    let beta = 0.5;
+    let c1 = [0.0, -rad];
+    let t0 = FRAC_PI_2 + k;
+    let c2 = [rad * k.sin(), -rad * k.cos()];
+    let l = [c1[0] + rad * (FRAC_PI_2 + beta).cos(), c1[1] + rad * (FRAC_PI_2 + beta).sin()];
+    let r = [c2[0] + rad * (t0 - beta).cos(), c2[1] + rad * (t0 - beta).sin()];
+    let arc = |c: [f64; 2], a0: f64, a1: f64| SCurve::Arc {
+        center: [c[0], c[1], 0.0],
+        axis: [0.0, 0.0, 1.0],
+        reference: [1.0, 0.0, 0.0],
+        radius: rad,
+        start: a0,
+        end: a1,
+    };
+    let line = |a: [f64; 2], b: [f64; 2]| SCurve::Line {
+        start: [a[0], a[1], 0.0],
+        end: [b[0], b[1], 0.0],
+    };
+    let profile = vec![
+        arc(c2, t0 - beta, t0),
+        arc(c1, FRAC_PI_2, FRAC_PI_2 + beta),
+        line(l, [l[0], -30.0]),
+        line([l[0], -30.0], [r[0], -30.0]),
+        line([r[0], -30.0], r),
     ];
-    p.reverse();
-    prism(&p, h)
+    extrude(&profile, [0.0, 0.0, 1.0], h, 0.0, DraftCorner::default(), true).unwrap()
 }
 
 fn lf6_top_chain(b: &Body, h: f64) -> Vec<usize> {
     let (record, _order) = b.to_record().unwrap();
     let near = |i: u32| {
         let q = record.vertices[i as usize].point;
-        (q[2] - h).abs() < 1e-9 && ((q[0] - 50.0).powi(2) + q[1].powi(2)).sqrt() < 1.0
+        (q[2] - h).abs() < 1e-9 && (q[0].powi(2) + q[1].powi(2)).sqrt() < 1.0
     };
     let top = |i: u32| (record.vertices[i as usize].point[2] - h).abs() < 1e-9;
     let mut out = Vec::new();
@@ -254,53 +274,37 @@ fn lf6_top_chain(b: &Body, h: f64) -> Vec<usize> {
 #[test]
 #[ignore]
 fn lf6_probe_round_past_a_narrow_corner_round() {
-    for fixes in ["all", "rig"] {
-        for kink in [3.1, 9.1] {
-            for convex in [false, true] {
-                for big in [1.5, 1.9, 1.99, 2.0, 2.5, 5.0, 8.0] {
-                    if fixes == "all" {
-                        all_fixes();
-                    } else {
-                        session::set_thread_fixes(
-                            solidcraft_fixes::solidcraft_fix_names(),
-                        )
-                        .unwrap();
-                    }
-                    let h = 12.0;
-                    let b = lf6_kink_prism(kink, convex, h);
-                    let up = edge_at(&b, [50.0, 0.0, h / 2.0]);
-                    let r1 = blend(&b, Blend::Round, &[up], &[2.0], &[], Corners::Filled);
-                    let chain = lf6_top_chain(&b, h);
-                    let before = volume(&b);
-                    let t0 = std::time::Instant::now();
-                    let r = {
-                        let (_rec, order) = b.to_record().unwrap();
-                        blend_ordered_probe(&b, &order, &chain, big)
-                    };
-                    let ms = t0.elapsed().as_millis();
-                    let valid = r.is_ok() && b.check(CheckLevel::All).map(|c| c.is_valid()).unwrap_or(false);
-                    println!(
-                        "LF6F2 fixes={fixes} kink={kink} convex={convex} R={big} corner={:?} chain={} ms={ms} valid={valid} off={:.6} -> {:?}",
-                        r1.as_ref().map(|_| "ok").map_err(|e| format!("{e:?}")),
-                        chain.len(),
-                        before - volume(&b),
-                        r.map(|_| "ok")
-                    );
-                }
-            }
+    all_fixes();
+    for kink in [3.1, 9.1] {
+        for big in [1.5, 1.9, 1.99, 2.5, 5.0] {
+            let h = 12.0;
+            let b = lf6_arc_kink_prism(kink, 40.0, h);
+            let before0 = volume(&b);
+            let up = edge_at(&b, [0.0, 0.0, h / 2.0]);
+            let r1 = blend(&b, Blend::Round, &[up], &[2.0], &[], Corners::Filled);
+            let chain = lf6_top_chain(&b, h);
+            let before = volume(&b);
+            let t0 = std::time::Instant::now();
+            let (_rec, order) = b.to_record().unwrap();
+            let r = blend_ordered(
+                &b,
+                &order,
+                Blend::Round,
+                &chain,
+                &[big],
+                &[],
+                Corners::Filled,
+                BlendOptions::default(),
+            );
+            let ms = t0.elapsed().as_millis();
+            let valid = r.is_ok() && b.check(CheckLevel::All).map(|c| c.is_valid()).unwrap_or(false);
+            println!(
+                "LF6F2 kink={kink} R={big} v0={before0:.4} corner={:?} chain={} ms={ms} valid={valid} off={:.6} -> {:?}",
+                r1.as_ref().map(|_| "ok").map_err(|e| format!("{e:?}")),
+                chain.len(),
+                before - volume(&b),
+                r.map(|_| "ok")
+            );
         }
     }
 }
-
-fn lf6_probe_order_edges(order: &Order, chain: &[usize]) -> Vec<usize> {
-    let _ = order;
-    chain.to_vec()
-}
-
-fn blend_ordered_probe(b: &Body, order: &Order, chain: &[usize], r: f64) -> Result<Blended> {
-    let edges = lf6_probe_order_edges(order, chain);
-    blend_ordered(b, order, Blend::Round, &edges, &[r], &[], Corners::Filled, BlendOptions::default())
-}
-
-#[path = "../../solidcore/tests/support/solidcraft_fixes.rs"]
-mod solidcraft_fixes;
