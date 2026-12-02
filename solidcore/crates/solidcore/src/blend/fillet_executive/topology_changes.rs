@@ -49,6 +49,7 @@ pub fn update_topology_changes<O: Copy + PartialEq>(
     if users.len() < 2 {
         return Ok(());
     }
+    let change_faces = crate::profile::Profiler::scope(&k.profiler, "tc::change_faces");
     let mut faces = Vec::new();
     for user in users {
         if let Some(face) = access.change_face(user)? {
@@ -57,9 +58,11 @@ pub fn update_topology_changes<O: Copy + PartialEq>(
             }
         }
     }
+    drop(change_faces);
     if faces.is_empty() {
         return Ok(());
     }
+    crate::profile::profile_scope!(k, "tc::change_geometries");
     for &solver in solvers {
         for geometry in access.change_geometries(solver)? {
             for &face in &faces {

@@ -131,6 +131,7 @@ impl LiveGeometryInsertion<'_> {
             &mut InsertionGeometry<'_>,
         ) -> Result<T>,
     ) -> Result<T> {
+        let setup = crate::profile::Profiler::scope(&self.k.profiler, "ins::geometry_setup");
         let mut geometry = InsertionGeometry::new(target, pseudo, self.intermediate)?
             .with_notifications(
                 self.curves,
@@ -140,6 +141,7 @@ impl LiveGeometryInsertion<'_> {
                     context: self.context,
                 },
             )?;
+        drop(setup);
         call(self.k, self.ti, &mut geometry)
     }
     pub(super) fn marker_scope<T>(
@@ -150,8 +152,11 @@ impl LiveGeometryInsertion<'_> {
         editing: bool,
         body: impl FnOnce(&mut Self, &mut Brep, &FaceMarker) -> Result<T>,
     ) -> Result<T> {
+        let begin = crate::profile::Profiler::scope(&self.k.profiler, "ins::marker_begin");
         let marker = begin_face_marker(self.attributes, target, face, id, editing)?;
+        drop(begin);
         let result = body(self, target, &marker);
+        crate::profile::profile_scope!(self.k, "ins::marker_end");
         let cleanup = end_face_marker(self.attributes, target, marker);
         match result {
             Err(error) => Err(error),
@@ -208,6 +213,7 @@ impl LiveGeometryInsertion<'_> {
         face: FaceId,
         other: Option<FilletObject>,
     ) -> Result<()> {
+        crate::profile::profile_scope!(self.k, "ins::register_bound_handle");
         let actual = if target.face(face)?.surface.is_some() {
             Some(
                 SurfaceBinding::capture_in_body(self.context, target, InsertionBody::Target, face)?
@@ -252,6 +258,7 @@ impl LiveGeometryInsertion<'_> {
                 ti: Some(FilletObject::Intersector),
                 classifications: None,
             };
+            crate::profile::profile_scope!(k, "ins::ti_merge");
             let attempt = ti.merge_curve_on_surfaces_linked_attempt(k, geometry, &input);
             // MergeCurveOnSurfaces deletes its temporary curves (`SmObjDelete
             // sCleanBSC`) on every return, before its status reaches this caller.
@@ -344,6 +351,7 @@ impl IntersectionTopologyContext for LiveGeometryInsertion<'_> {
             .map(InsertionSurface::Face))
     }
     fn attribute_edges(&self) -> Result<Vec<EdgeId>> {
+        crate::profile::profile_scope!(self.k, "ins::attribute_edges");
         edge_attribute_users(self.attributes, self.edge_attribute, self.intermediate)
     }
     fn with_face_scope<T>(
@@ -420,6 +428,7 @@ impl IntersectionTopologyContext for LiveGeometryInsertion<'_> {
         managed: EdgeId,
         deleted: &mut Vec<EdgeId>,
     ) -> Result<()> {
+        crate::profile::profile_scope!(self.k, "ins::merge_curve");
         let primary = edgeuse::p1::primary_edgeuse(pseudo.brep(), edge)?
             .ok_or_else(|| built_defect("SmFilletEdge::GetOriginalUVCurve", PSEUDO_EDGE_USES))?;
         let mate = edgeuse::p1::mate(pseudo.brep(), primary)?
@@ -473,6 +482,7 @@ impl IntersectionTopologyContext for LiveGeometryInsertion<'_> {
         marker: &FaceMarker,
         face: FaceId,
     ) -> Result<()> {
+        crate::profile::profile_scope!(self.k, "ins::update_topology");
         self.update_changes(pseudo, target, marker, face)
     }
     fn register_intersection(
@@ -482,6 +492,7 @@ impl IntersectionTopologyContext for LiveGeometryInsertion<'_> {
         face: FaceId,
         surface: &Option<InsertionSurface>,
     ) -> Result<()> {
+        crate::profile::profile_scope!(self.k, "ins::register_intersection");
         match surface {
             Some(InsertionSurface::Face(binding)) => {
                 self.register_bound_intersection(target, face, Some(binding))
@@ -594,6 +605,7 @@ impl TopologyInsertionAccess<FilletObject> for LiveInsertionAccess<'_, '_> {
         let FilletObject::Geometry(g) = geom else {
             return Err(invalid("insertion geometry is not retained"));
         };
+        crate::profile::profile_scope!(k, "ins::geom_topology");
         self.with_context(k, executive, |context, pseudo, target| {
             let id = pseudo
                 .geom(g)?
@@ -616,6 +628,7 @@ impl TopologyInsertionAccess<FilletObject> for LiveInsertionAccess<'_, '_> {
         let FilletObject::Corner(id) = corner else {
             return Err(invalid("insertion corner is not retained"));
         };
+        crate::profile::profile_scope!(k, "ins::corner_topology");
         self.with_context(k, executive, |context, pseudo, target| {
             context.insert_corner(pseudo, target, id)
         })
