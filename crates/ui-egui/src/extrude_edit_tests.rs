@@ -899,8 +899,7 @@ fn dialog_sides(h: &Harness) -> (usize, f64, f64) {
 
 /// Two Sides with both sides below the sketch (Distance -27 mm, Distance 2 15.5 mm, an extrude
 /// offset from it): the second arrow lies along the first, and a press anywhere on its line or
-/// head takes it, as a press anywhere on the first arrow takes that one. Before, the first arrow
-/// took every press on the shared line and left the second only the corners of its head.
+/// head takes it, as a press anywhere on the first arrow takes that one.
 #[test]
 fn two_sides_second_arrow_takes_a_press_anywhere_on_its_line_like_the_first() {
     let open_offset = || {
@@ -957,6 +956,45 @@ fn dragging_the_base_dot_offsets_one_side_into_two_sides_and_back() {
         let bounds = h.app.session.world_state().unwrap().body("Main").unwrap().mesh().bounds();
         let (lo, hi) = if off > 0.0 { (3.0, 10.0) } else { (-10.0, -3.0) };
         assert!((bounds.min.z - lo).abs() < 1e-7 && (bounds.max.z - hi).abs() < 1e-7, "{params}: {bounds:?}");
+    }
+    // Gabe's offset extrude (Distance -27 mm, Distance 2 15.5 mm): the dot sets the offset anew,
+    // and back onto the sketch it is One Side.
+    let mut h = make(json!({"distance":"-27 mm","distance2":"15.5 mm"}));
+    h.call("ui.view", json!({"view":"fit"}));
+    h.frames(4);
+    open(&mut h);
+    h.step(&json!({"drag":[base, on_arrow(&h, -10.0)]})).unwrap();
+    let (direction, distance, distance2) = dialog_sides(&h);
+    assert_eq!((direction, distance), (crate::dialogs::TWO_SIDES, -27.0));
+    assert!((distance2 - 10.0).abs() <= 0.5, "Distance 2 {distance2}");
+    h.step(&json!({"drag":[base, on_arrow(&h, -5.0), base]})).unwrap();
+    assert_eq!(dialog_sides(&h).0, 0, "dragged back onto the sketch, One Side");
+}
+
+/// A click on the base dot, without a drag, changes nothing: One Side stays One Side, and an
+/// offset Two Sides extrude keeps its offset.
+#[test]
+fn a_click_on_the_base_dot_keeps_the_sides() {
+    for params in [json!({"distance":"10 mm"}), json!({"distance":"-27 mm","distance2":"15.5 mm"})] {
+        let mut h = make(params.clone());
+        h.call("ui.view", json!({"view":"fit"}));
+        h.frames(4);
+        open(&mut h);
+        let before = dialog_sides(&h);
+        let at = h.at(&json!({"world":[5,5,0]})).unwrap();
+        let at = egui::pos2(at[0] as f32, at[1] as f32);
+        h.app.synthetic.push(egui::Event::PointerMoved(at + egui::vec2(0.0, 3.0)));
+        h.frame();
+        for pressed in [true, false] {
+            h.app.synthetic.push(egui::Event::PointerButton {
+                pos: at + egui::vec2(0.0, 3.0),
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: h.app.synthetic_mods,
+            });
+            h.frames(3);
+        }
+        assert_eq!(dialog_sides(&h), before, "{params}");
     }
 }
 

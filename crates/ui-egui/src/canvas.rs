@@ -1961,14 +1961,8 @@ pub(crate) fn box_size(ui: &egui::Ui, area: egui::Id, label: &str, note: Option<
 /// How far (logical points) from an arrow's stem a press still takes the arrow.
 const ARROW_STEM_REACH: f32 = 6.0;
 
-/// How far (logical points) from an extrude's base dot a press takes the dot.
-const BASE_DOT_REACH: f32 = 8.0;
-
-/// An extrude's base dot, at `bs` on the sketch, offsets the extrude (#25590): dragged off the
-/// sketch along `n2` (where Distance 2 goes), One Side becomes Two Sides with the drag as
-/// Distance 2, and the second arrow shows the offset; the dot and the first side stay put.
-/// Dragged back onto the sketch, Two Sides is One Side again. Taken after the arrows, so the
-/// dot is on top of the stems that start there.
+/// An extrude's base dot offsets it along `n2` (#25590): One Side becomes Two Sides with the
+/// drag as Distance 2, and back on the sketch it is One Side again. The dot itself stays put.
 fn drag_base_dot(
     doc: &solidcraft_engine::doc::Document,
     ui: &mut egui::Ui,
@@ -1984,16 +1978,26 @@ fn drag_base_dot(
     if !one_side && !crate::dialogs::two_sided(*direction) {
         return;
     }
-    let r = ui.interact(
-        egui::Rect::from_center_size(bs, vec2(2.0 * BASE_DOT_REACH, 2.0 * BASE_DOT_REACH)),
-        egui::Id::unique("sc_base_dot"),
-        egui::Sense::DRAG,
-    );
+    let hover = ui.input(|i| i.pointer.hover_pos());
+    let area = match hover {
+        Some(p) if p.distance(bs) <= ARROW_STEM_REACH => egui::Rect::from_center_size(bs, vec2(2.0 * ARROW_STEM_REACH, 2.0 * ARROW_STEM_REACH)),
+        _ => egui::Rect::NOTHING,
+    };
+    let r = ui.interact(area, egui::Id::unique("sc_base_dot"), egui::Sense::DRAG);
     crate::scenario::publish_handle("base_dot", bs);
     if r.hovered() || r.dragged() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
     }
-    let Some(v) = r.interact_pointer_pos().filter(|_| r.dragged()).and_then(|p| along(proj, p, base, n2)) else { return };
+    // A press alone changes nothing; the drag counts from where the press was.
+    let (origin, moved) = ui.input(|i| (i.pointer.press_origin(), i.pointer.is_decidedly_dragging()));
+    let Some(v) = r
+        .interact_pointer_pos()
+        .filter(|_| r.dragged() && moved)
+        .zip(origin)
+        .and_then(|(p, o)| Some(along(proj, p, base, n2)? - along(proj, o, base, n2)?))
+    else {
+        return;
+    };
     crate::tool_modifiers::set_manipulator_dragging(true);
     let free = crate::tool_modifiers::manipulator_free();
     let step = snap_step(half_height);
@@ -2254,8 +2258,7 @@ struct ArrowLine {
     look: ArrowLook,
     /// The most a drag may reach: a blend's largest size that fits ([`blend_drag_cap`]).
     max: Option<f64>,
-    /// Another arrow drawn along this one, from its base to its tip on screen: where it is the
-    /// shorter, its line and head are its own, as this arrow's are (#25589).
+    /// A shorter arrow along this one (base, tip on screen) keeps its line and head (#25589).
     give_way: Option<(Pos2, Pos2)>,
 }
 
