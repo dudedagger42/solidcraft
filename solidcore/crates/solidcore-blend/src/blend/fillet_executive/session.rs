@@ -122,6 +122,7 @@ mod trace_reach;
 mod trim_at_creases;
 mod two_offsets;
 pub use original_trim::{OriginalSurfaceDeletion, OriginalSurfaceSelection};
+pub use plan::{record_blend_plans, take_recorded_plans, RecordedPlan};
 
 const OP: &str = "blend::fillet_executive::session";
 
@@ -511,6 +512,8 @@ struct SessionObjects<'target> {
     bands_meeting_at_free_ends: Vec<EdgeId>,
     /// The blend plan of this session (`plan` module).
     plan: Option<crate::blend::plan::blend_plan::BlendPlan>,
+    /// Where this session's plan is kept among the recorded plans (`plan::record_blend_plans`).
+    plan_slot: Option<usize>,
 }
 
 impl SessionObjects<'_> {
@@ -2169,6 +2172,7 @@ impl<'target> FilletSession<'target> {
                 run_ons_along_rails: Vec::new(),
                 bands_meeting_at_free_ends: Vec::new(),
                 plan: None,
+                plan_slot: None,
             },
             _gn_scope: gn_scope,
         })
@@ -4826,6 +4830,9 @@ impl BrepCreationAccess<FilletObject> for SessionObjects<'_> {
         k: &mut Kernel,
         executive: &mut FilletExecutive<FilletObject>,
     ) -> Result<()> {
+        // the first step of every `create_fillet_brep`: a plan of an earlier call is dropped,
+        // so a refusal before the trace leaves none
+        self.plan = None;
         executive.process_smooth_edge_sequences_narrow(k, self)
     }
 

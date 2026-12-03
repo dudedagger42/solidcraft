@@ -1,26 +1,277 @@
-//! The plain trace producer: reports into a track what its mechanism did for a chain.
+//! The plain trace producer: one piece per solver geometry, its rails the geometry's, each
+//! foot on the face beside the picked edge.
 //!
-//! Upstream: none (solidcore's; the blend track's contract, step 0).
+//! Upstream: none (solidcore's; the blend track, BT-03).
 //!
-//! Reads each solver's `FilletGeom` (`rails`, `center_line_curve`, `off_surfs`) and
+//! Reads each solver's `FilletGeom` (`rails`, `exact_class`, `deviations`) and
 //! `FilletSolver::edgeuses`. Writes one piece per solver geometry with `Support::Face` on both
-//! sides.
+//! sides, placed on the track by the ends of its rails, each taken to the picked edge's
+//! closest point. Where two pieces meet at a vertex of the chain and one side's face changes
+//! there across an edge that only splits one surface, it writes that `Switch` (a
+//! representation border).
 //!
-//! Deviations: not ported. Reports nothing until its piece fills it.
+//! Deviations: not ported. Side A of each chain edge is the edge use whose orientation, run
+//! the chain's way, is that of the first chain edge's first edge use (on a consistently
+//! oriented body the face on one side of the run is always on the same side). A border is
+//! written only where `query::faces_continue` proves it a split; any other change of face at
+//! a vertex is left to the vertex's own event (the vertex region producer, BT-16). A rail of
+//! a geometry that is not its first (`other_rails1`, `other_rails2`) is not read.
 
+use crate::blend::fillet_geom::p1::{FilletGeom, FilletSolverId};
+use crate::blend::ids::FilletGeomId;
+use crate::blend::plan::event::{EventKind, EventSource, Place, Resolution, SwitchChoice};
+use crate::blend::plan::piece::{Enclosure, Rail, SpineRange};
 use crate::blend::plan::produce::{Claimed, ProduceCx};
-use crate::blend::plan::track::{Chain, TrackBuilder};
-use crate::Result;
+use crate::blend::plan::support::{Side, Support};
+use crate::blend::plan::track::{Chain, ChainEdge, PieceDraft, TrackBuilder};
+use crate::geom::extent1d::Extent1d;
+use crate::kernel::Kernel;
+use crate::math::Point3;
+use crate::nurbs::b_spline_surface_n_lib::p2::OrientType;
+use crate::query::api_queries::curve_closest_point;
+use crate::query::border::Border;
+use crate::query::faces_continue::{faces_continue, Continues};
+use crate::topology::edgeuse::p1 as eu;
+use crate::topology::{edge, vertex, Brep, EdgeId, EdgeuseId, FaceId, VertexId};
+use crate::{Result, SolidError};
 
-/// The plain trace producer ([`crate::blend::plan::produce::ProduceFn`]). Until its piece
-/// fills it, it claims nothing.
+const OP: &str = "blend::plan::produce::trace";
+
+/// Where one solver lies on the chain: its chain edge, its edge uses in side order, their
+/// faces and its id.
+struct OnChain {
+    at: usize,
+    order: [usize; 2],
+    faces: [FaceId; 2],
+    solver: FilletSolverId,
+}
+
+/// The plain trace producer ([`crate::blend::plan::produce::ProduceFn`]).
 ///
 /// # Errors
-/// None yet.
-pub fn produce(
-    _cx: &mut ProduceCx<'_>,
-    _chain: &Chain,
-    _out: &mut TrackBuilder,
-) -> Result<Claimed> {
-    Ok(Claimed::Nothing)
+/// A query on the body or the session's pseudo B-rep fails.
+pub fn produce(cx: &mut ProduceCx<'_>, chain: &Chain, out: &mut TrackBuilder) -> Result<Claimed> {
+    let Some(first) = chain.edges.first() else {
+        return Ok(Claimed::Nothing);
+    };
+    let Some(reference) = first_use_of(cx, first.edge)? else {
+        return Ok(Claimed::Nothing);
+    };
+    let along = eu::orientation(&*cx.target, reference)? == OrientType::Same;
+    let mut drafts: Vec<(usize, PieceDraft)> = Vec::new();
+    for (at, ce) in chain.edges.iter().enumerate() {
+        for (index, solver) in cx.solvers.iter().enumerate() {
+            let Some(solver) = solver else { continue };
+            let base = solver.base();
+            let [Some(u0), Some(u1)] = base.edgeuses else {
+                continue;
+            };
+            if eu::edge(&*cx.target, u0)? != Some(ce.edge) {
+                continue;
+            }
+            let same = (eu::orientation(&*cx.target, u0)? == OrientType::Same) != ce.reversed;
+            let order = if same == along { [0, 1] } else { [1, 0] };
+            let uses = [u0, u1];
+            let on = OnChain {
+                at,
+                order,
+                faces: [
+                    face_of(&*cx.target, uses[order[0]])?,
+                    face_of(&*cx.target, uses[order[1]])?,
+                ],
+                solver: FilletSolverId(u32::try_from(index).unwrap_or(u32::MAX)),
+            };
+            for &g in &base.fillet_geoms {
+                if let Some(d) = draft(cx, chain, &on, cx.pseudo.geom(g)?, g)? {
+                    drafts.push((at, d));
+                }
+            }
+        }
+    }
+    if drafts.is_empty() {
+        return Ok(Claimed::Nothing);
+    }
+    drafts.sort_by(|(_, a), (_, b)| a.spine.t0.total_cmp(&b.spine.t0));
+    for pair in drafts.windows(2) {
+        if let [(i, early), (j, late)] = pair {
+            if i != j {
+                switches(cx, chain, *i, early, late, out)?;
+            }
+        }
+    }
+    for (_, d) in drafts {
+        out.piece(d)?;
+    }
+    Ok(Claimed::Recorded)
+}
+
+/// The first edge use of the solver on `e`, if a solver blends it.
+fn first_use_of(cx: &ProduceCx<'_>, e: EdgeId) -> Result<Option<EdgeuseId>> {
+    for solver in cx.solvers.iter().flatten() {
+        if let Some(u0) = solver.base().edgeuses[0] {
+            if eu::edge(&*cx.target, u0)? == Some(e) {
+                return Ok(Some(u0));
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn face_of(b: &Brep, u: EdgeuseId) -> Result<FaceId> {
+    eu::face(b, u)?
+        .ok_or_else(|| SolidError::invalid_input(OP, "a solver's edge use has no face"))
+}
+
+/// The piece of one solver geometry, or `None` for a geometry without both rails.
+fn draft(
+    cx: &ProduceCx<'_>,
+    chain: &Chain,
+    on: &OnChain,
+    geom: &FilletGeom,
+    g: FilletGeomId,
+) -> Result<Option<PieceDraft>> {
+    let (Some(Some(r0)), Some(Some(r1))) = (
+        geom.rails.get(on.order[0]).copied(),
+        geom.rails.get(on.order[1]).copied(),
+    ) else {
+        return Ok(None);
+    };
+    let Some(ce) = chain.edges.get(on.at) else {
+        return Ok(None);
+    };
+    let rails = [rail(cx, r0)?, rail(cx, r1)?];
+    let (mut t0, mut t1) = (f64::INFINITY, f64::NEG_INFINITY);
+    for r in &rails {
+        for u in r.range {
+            let t = t_of(cx.k, &*cx.target, ce, r.curve.evaluate_point(cx.k, u)?, cx.tol)?;
+            t0 = t0.min(t);
+            t1 = t1.max(t);
+        }
+    }
+    if chain.closed && t1 - t0 <= cx.tol {
+        // a rail round the whole of a closed chain starts and ends at one place
+        t0 = 0.0;
+        t1 = chain.edges.last().map_or(0.0, |e| e.t1);
+    }
+    let bound = |side: usize| {
+        let deviation = geom.deviations.get(on.order[side]).copied().unwrap_or(0.0);
+        deviation.max(cx.tol)
+    };
+    let enclosure = if geom.exact_class {
+        Enclosure::Exact
+    } else {
+        Enclosure::Bracketed {
+            bound: [bound(0), bound(1)],
+        }
+    };
+    Ok(Some(PieceDraft {
+        spine: SpineRange { t0, t1 },
+        support: on.faces.map(|face| Support::Face { face }),
+        across: [Vec::new(), Vec::new()],
+        rails,
+        enclosure,
+        solver: Some(on.solver),
+        geom: Some(g),
+    }))
+}
+
+/// The rail edge `e` of the pseudo B-rep as a rail.
+fn rail(cx: &ProduceCx<'_>, e: EdgeId) -> Result<Rail> {
+    let b = cx.pseudo.brep();
+    let curve = edge::curve(b, e)?
+        .cloned()
+        .ok_or_else(|| SolidError::invalid_input(OP, "a rail edge has no curve"))?;
+    let interval = edge::interval(b, e)?;
+    Ok(Rail {
+        curve,
+        range: [interval.min(), interval.max()],
+        pseudo_edge: Some(e),
+    })
+}
+
+/// The track parameter of `p`: its closest point on the chain edge `ce`, as arc length along
+/// the chain.
+fn t_of(k: &Kernel, b: &Brep, ce: &ChainEdge, p: Point3, tol: f64) -> Result<f64> {
+    let curve = edge::curve(b, ce.edge)?
+        .ok_or_else(|| SolidError::invalid_input(OP, "a picked edge has no curve"))?;
+    let interval = edge::interval(b, ce.edge)?;
+    let u = curve_closest_point(k, curve, p)?
+        .parameter
+        .clamp(interval.min(), interval.max());
+    let arc = curve.length(k, &Extent1d::from_min_max(interval.min(), u), tol)?;
+    Ok(if ce.reversed { ce.t1 - arc } else { ce.t0 + arc })
+}
+
+/// The `Switch` of each side whose face changes from `early` to `late` at the vertex after
+/// chain edge `at`, where the edge between the two faces only splits one surface.
+fn switches(
+    cx: &ProduceCx<'_>,
+    chain: &Chain,
+    at: usize,
+    early: &PieceDraft,
+    late: &PieceDraft,
+    out: &mut TrackBuilder,
+) -> Result<()> {
+    let Some(ce) = chain.edges.get(at) else {
+        return Ok(());
+    };
+    let v = if ce.reversed {
+        edge::start_vertex(&*cx.target, ce.edge)?
+    } else {
+        edge::end_vertex(&*cx.target, ce.edge)?
+    };
+    let Some(v) = v else { return Ok(()) };
+    let point = cx.target.vertex(v)?.point;
+    for (side, (from, to)) in [Side::A, Side::B]
+        .into_iter()
+        .zip(early.support.iter().zip(&late.support))
+    {
+        let (Support::Face { face: from }, Support::Face { face: to }) = (*from, *to) else {
+            continue;
+        };
+        if from == to {
+            continue;
+        }
+        let Some(split) = splitting_edge(&*cx.target, v, from, to, chain)? else {
+            continue;
+        };
+        out.event(
+            Place { t: ce.t1, point },
+            EventKind::Switch {
+                side,
+                border: Border::Smooth {
+                    edge: split,
+                    beyond: to,
+                    same_surface: true,
+                },
+                choice: SwitchChoice::Next,
+            },
+            EventSource::Trace,
+            0.0,
+            Resolution::Continues,
+            cx.tol,
+        );
+    }
+    Ok(())
+}
+
+/// The edge at `v` between faces `f` and `g`, not of the chain, that `faces_continue` proves
+/// a split of one surface.
+fn splitting_edge(
+    b: &Brep,
+    v: VertexId,
+    f: FaceId,
+    g: FaceId,
+    chain: &Chain,
+) -> Result<Option<EdgeId>> {
+    let of_g = vertex::edges(b, v, Some(g))?;
+    for e in vertex::edges(b, v, Some(f))? {
+        if !of_g.contains(&e) || chain.edges.iter().any(|c| c.edge == e) {
+            continue;
+        }
+        if faces_continue(b, f, g, e)? == Continues::Proved {
+            return Ok(Some(e));
+        }
+    }
+    Ok(None)
 }

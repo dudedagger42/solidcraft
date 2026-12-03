@@ -15,9 +15,10 @@
 //!
 //! Deviations: not ported. [`TrackBuilder::finish`] links a piece's ends to events within
 //! the largest tolerance any [`TrackBuilder::event`] or [`TrackBuilder::switch`] call was
-//! given (`0.0` if none). A piece split by [`TrackBuilder::switch`] keeps its rails' curves;
-//! each part takes the stretch of each rail's range proportional to its stretch of the
-//! track.
+//! given (`0.0` if none); on a closed chain the end `t` of the chain's length is the place
+//! `t = 0`. [`TrackBuilder::switch`] takes the later part's rails (BT-03, the integration
+//! owner's sign-off on BT-01's review): the earlier part keeps its rails' curves, each cut
+//! at the stretch of its range proportional to its stretch of the track.
 
 use super::blend_plan::{SectionKind, SizeLaw};
 use super::event::{Event, EventKind, EventSource, Place, Resolution, SwitchChoice};
@@ -116,6 +117,20 @@ pub struct PieceDraft {
     pub geom: Option<FilletGeomId>,
 }
 
+/// The length of a closed chain (where `t` wraps round to `0`); `None` for an open one.
+fn closed_length(chain: &Chain) -> Option<f64> {
+    chain
+        .closed
+        .then(|| chain.edges.last().map(|e| e.t1))
+        .flatten()
+}
+
+/// Whether `a` and `b` are one place on the track: within `tol`, or across the wrap of a
+/// closed chain of length `length`.
+fn same_place(a: f64, b: f64, length: Option<f64>, tol: f64) -> bool {
+    (a - b).abs() <= tol || length.is_some_and(|l| ((a - b).abs() - l).abs() <= tol)
+}
+
 /// A count as an id, saturating at `u32::MAX` (no track holds that many).
 fn id_of(count: usize) -> u32 {
     u32::try_from(count).unwrap_or(u32::MAX)
@@ -195,15 +210,19 @@ impl TrackBuilder {
     }
 
     /// Records that `side`'s foot switches support at `at`: splits the piece that holds
-    /// `at.t` there, adds the `Switch` event, and gives the later part the support `to` and
-    /// the border appended to its `across`. At a piece's start (within `tol`) the whole
-    /// piece is the later part. The same switch again (an equal `Switch` within `tol`) changes
+    /// `at.t` there, adds the `Switch` event, and gives the later part the support `to`, the
+    /// border appended to its `across`, and the rails `rails` (the foot on `to` runs on
+    /// another curve). At a piece's start (within `tol`) the whole piece is the later part. The same switch again (an equal `Switch` within `tol`) changes
     /// nothing and gives the same event.
     ///
     /// # Errors
     /// [`SolidError::InvalidInput`]: `choice` is [`SwitchChoice::Stop`] (nothing continues
     /// it, so there is no later part: record it with [`Self::event`]), `tol` is negative or
     /// not finite, or no piece holds `at.t` short of its end.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the contract's signature (blend track design §2.4)"
+    )]
     pub fn switch(
         &mut self,
         side: Side,
@@ -211,6 +230,7 @@ impl TrackBuilder {
         border: Border,
         choice: SwitchChoice,
         to: Support,
+        rails: [Rail; 2],
         margin: f64,
         tol: f64,
     ) -> Result<EventId> {
@@ -279,6 +299,7 @@ impl TrackBuilder {
         if let Some(part) = part {
             *of_side_mut(&mut part.support, side) = to;
             of_side_mut(&mut part.across, side).push(border);
+            part.rails = rails;
         }
         Ok(self.event(
             at,
@@ -288,6 +309,25 @@ impl TrackBuilder {
             Resolution::Continues,
             tol,
         ))
+    }
+
+    /// The chain the track blends.
+    #[must_use]
+    pub const fn chain(&self) -> &Chain {
+        &self.chain
+    }
+
+    /// The stretches of the pieces added so far, in the order they were added.
+    #[must_use]
+    pub fn spines(&self) -> Vec<SpineRange> {
+        self.pieces.iter().map(|(_, p)| p.spine).collect()
+    }
+
+    /// Whether an event lies at `t` (within `tol`; on a closed chain its length is `t = 0`).
+    #[must_use]
+    pub fn has_event_at(&self, t: f64, tol: f64) -> bool {
+        let length = closed_length(&self.chain);
+        self.events.iter().any(|e| same_place(e.at.t, t, length, tol))
     }
 
     /// Sets `first_size` of an event (`plan::size`).
@@ -326,10 +366,11 @@ impl TrackBuilder {
         pieces
             .sort_by(|(a_id, a), (b_id, b)| a.spine.t0.total_cmp(&b.spine.t0).then(a_id.cmp(b_id)));
         events.sort_by(|a, b| a.at.t.total_cmp(&b.at.t).then(a.id.cmp(&b.id)));
+        let length = closed_length(&chain);
         let event_at = |t: f64| {
             events
                 .iter()
-                .find(|e| (e.at.t - t).abs() <= tol)
+                .find(|e| same_place(e.at.t, t, length, tol))
                 .map(|e| e.id)
         };
         let mut linked: Vec<Piece> = Vec::new();
@@ -425,6 +466,11 @@ mod tests {
             range: [x0, x1],
             pseudo_edge: None,
         }
+    }
+
+    /// Rails over `[t0, t1]`, the later part's after a switch.
+    fn rails(t0: f64, t1: f64) -> [Rail; 2] {
+        [rail(-1.0, t0, t1), rail(3.0, t0, t1)]
     }
 
     /// A piece over `[t0, t1]` of a straight chain along x, its rails on faces 1 and 2.
@@ -629,6 +675,7 @@ mod tests {
                 border,
                 SwitchChoice::Next,
                 face(4),
+                rails(12.0, 30.0),
                 0.0,
                 tol,
             )
@@ -664,6 +711,7 @@ mod tests {
                 border,
                 SwitchChoice::Next,
                 face(4),
+                rails(12.0, 30.0),
                 0.0,
                 TOL,
             )
@@ -684,6 +732,12 @@ mod tests {
             assert_eq!(early.rails[side].range, [0.0, 12.0]);
             assert_eq!(late.rails[side].range, [12.0, 30.0]);
         }
+        let k = crate::kernel::Kernel::default();
+        let late_b = late.rails[1].curve.evaluate_point(&k, late.rails[1].range[0]);
+        assert!(
+            (late_b.unwrap().y - 3.0).abs() < 1e-12,
+            "the later part's rails are the switch's"
+        );
         let switch = track.event(s).unwrap();
         assert_eq!(
             switch.kind,
@@ -720,6 +774,7 @@ mod tests {
             border,
             SwitchChoice::Pipe,
             pipe,
+            rails(10.0, 30.0),
             0.0,
             TOL,
         )
@@ -731,6 +786,7 @@ mod tests {
                 border,
                 SwitchChoice::Stop,
                 pipe,
+                rails(10.0, 30.0),
                 0.0,
                 TOL
             )
@@ -742,6 +798,7 @@ mod tests {
                 border,
                 SwitchChoice::Pipe,
                 pipe,
+                rails(30.0, 30.0),
                 0.0,
                 TOL
             )
@@ -751,6 +808,40 @@ mod tests {
         assert_eq!(track.pieces[0].support, [face(1), face(2)]);
         assert_eq!(track.pieces[1].support, [pipe, face(2)]);
         assert_eq!(track.pieces[1].across[0], [border]);
+    }
+
+    /// On a closed chain the end of the chain is the place `t = 0`: a piece round the whole
+    /// chain starts and ends on its one `Closes` event.
+    #[test]
+    fn a_closed_chain_s_piece_ends_on_its_closes_event() {
+        let chain = Chain {
+            edges: vec![ChainEdge {
+                edge: EdgeId::from_index(7),
+                reversed: false,
+                t0: 0.0,
+                t1: 30.0,
+            }],
+            closed: true,
+        };
+        let mut b = TrackBuilder::new(
+            TrackId(3),
+            chain,
+            SizeLaw::Constant(4.0),
+            SectionKind::Circle,
+        );
+        b.piece(draft(0.0, 30.0)).unwrap();
+        let c = b.event(
+            place(0.0),
+            EventKind::Closes,
+            EventSource::Topology,
+            0.0,
+            Resolution::Continues,
+            TOL,
+        );
+        assert!(b.has_event_at(30.0, TOL) && !b.has_event_at(15.0, TOL));
+        assert_eq!(b.spines(), [SpineRange { t0: 0.0, t1: 30.0 }]);
+        let track = b.finish().unwrap();
+        assert_eq!(track.pieces[0].ends, [c, c]);
     }
 
     /// `size` sets an event's first size, and refuses an event the track does not have.

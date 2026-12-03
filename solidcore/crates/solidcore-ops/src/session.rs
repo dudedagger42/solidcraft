@@ -652,6 +652,75 @@ pub fn take_failure_code() -> Option<FailureCode> {
     CODE.with(Cell::take)
 }
 
+/// A blend plan of a kernel session (the blend track's `BlendPlan`), as counts and as its
+/// canonical text.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlanSummary {
+    /// Its tracks.
+    pub tracks: usize,
+    /// Its pieces, over every track.
+    pub pieces: usize,
+    /// Events by kind name ("Switch", "Meet", "End", "Fold", "Collapse", "Closes",
+    /// "VertexRegion"), sorted by name.
+    pub events: Vec<(&'static str, usize)>,
+    /// `Some(size)` when the plan refuses and the event names a size.
+    pub refused_size: Option<f64>,
+    /// The canonical form's text, or why it could not be made.
+    pub canonical: String,
+    /// The defects recorded with the plan (an observation's; empty when it is sound).
+    pub defects: Vec<String>,
+}
+
+/// The blend plans of the last kernel call on this thread, one per kernel session the call
+/// ran, in order. Taken like [`take_failure_code`]. Empty when that call ran no fillet
+/// session. A blend that runs several kernel calls (its turns) gives its last call's.
+#[must_use]
+pub fn take_blend_plans() -> Vec<PlanSummary> {
+    use solidcore::blend::plan::blend_plan::PlanOutcome;
+    use solidcore::blend::plan::event::EventKind;
+    solidcore::blend::fillet_executive::session::take_recorded_plans()
+        .into_iter()
+        .map(|recorded| {
+            let plan = recorded.plan;
+            let mut events: Vec<(&'static str, usize)> = Vec::new();
+            for e in plan.tracks.iter().flat_map(|t| &t.events) {
+                let name = match e.kind {
+                    EventKind::Switch { .. } => "Switch",
+                    EventKind::Meet { .. } => "Meet",
+                    EventKind::End { .. } => "End",
+                    EventKind::Fold { .. } => "Fold",
+                    EventKind::Collapse { .. } => "Collapse",
+                    EventKind::Closes => "Closes",
+                    EventKind::VertexRegion { .. } => "VertexRegion",
+                };
+                match events.iter_mut().find(|(n, _)| *n == name) {
+                    Some((_, count)) => *count += 1,
+                    None => events.push((name, 1)),
+                }
+            }
+            events.sort_unstable();
+            let refused_size = match plan.outcome() {
+                PlanOutcome::Refused { track, event } => plan
+                    .track(track)
+                    .and_then(|t| t.event(event))
+                    .and_then(|e| e.first_size)
+                    .map(|fit| fit.size),
+                PlanOutcome::Builds => None,
+            };
+            PlanSummary {
+                tracks: plan.tracks.len(),
+                pieces: plan.tracks.iter().map(|t| t.pieces.len()).sum(),
+                events,
+                refused_size,
+                canonical: recorded
+                    .canonical
+                    .map_or_else(|why| format!("canonical plan: {why}"), |c| c.text()),
+                defects: plan.defects.iter().map(|d| format!("{d:?}")).collect(),
+            }
+        })
+        .collect()
+}
+
 /// How a call's value reads: whether it is a refusal, for the calls whose answer can carry one.
 pub trait Answer {
     /// The refusal this value carries, if it is one.
@@ -787,6 +856,7 @@ fn run_with<T: Answer>(
     }
     let mut k = take();
     start_clean(&mut k);
+    solidcore::blend::fillet_executive::session::record_blend_plans();
     k.fixes = current_fixes();
     k.certify_geometry = certifies();
     // The call's fuel: a tank the kernel's checks spend, joined with the application's token
