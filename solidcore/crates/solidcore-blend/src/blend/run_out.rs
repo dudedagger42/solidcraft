@@ -484,9 +484,11 @@ fn fits(k: &Kernel, b: &mut Brep, w: &StraightWedge, reach: f64, tolerance: f64)
 
 /// Whether a face of `w` runs on past an end of the edge only as a sliver narrower than the
 /// blend's band (tangency-labs/solidcraft#19967): the face's other edge at that end is a
-/// straight line that leaves it going on past the end (not back along the edge) and stops
-/// within `reach` of the edge's line on the face's side, so the band, `reach` wide, runs off
-/// the face there across that edge's far end.
+/// straight line that leaves it going on past the end and stops within `reach` of the edge's
+/// line on the face's side, so the band, `reach` wide, runs off the face there across that
+/// edge's far end. A face whose edge there is square to the edge or leans back along it ends
+/// at the end: the band ends on the face across the end, which is the executives' to settle
+/// however narrow (tangency-labs/solidcraft#3462's strip before a cove).
 fn sliver_end(k: &Kernel, b: &Brep, w: &StraightWedge, reach: f64, tolerance: f64) -> Result<bool> {
     for (v, past) in w.vertices.into_iter().zip([w.along * -1.0, w.along]) {
         let at = vertex::point(b, v)?;
@@ -508,7 +510,7 @@ fn sliver_end(k: &Kernel, b: &Brep, w: &StraightWedge, reach: f64, tolerance: f6
                 };
                 let run = vertex::point(b, far)? - at;
                 let wide = run.dot(into);
-                if straight && run.dot(past) >= -tolerance && wide >= -tolerance && wide < reach - tolerance
+                if straight && run.dot(past) > tolerance && wide >= -tolerance && wide < reach - tolerance
                 {
                     return Ok(true);
                 }
