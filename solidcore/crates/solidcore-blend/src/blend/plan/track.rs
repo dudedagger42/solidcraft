@@ -155,8 +155,8 @@ impl TrackBuilder {
     }
 
     /// Adds an event. An event at the same `t` (within `tol`) with an equal `kind` is the
-    /// same event: its id is returned and nothing is added. A `tol` that is negative or not a
-    /// number is taken as `0.0`.
+    /// same event: its id is returned and nothing is added. A `tol` that is negative or not
+    /// finite is taken as `0.0`.
     pub fn event(
         &mut self,
         at: Place,
@@ -166,7 +166,11 @@ impl TrackBuilder {
         resolution: Resolution,
         tol: f64,
     ) -> EventId {
-        let tol = if tol >= 0.0 { tol } else { 0.0 };
+        let tol = if tol.is_finite() && tol >= 0.0 {
+            tol
+        } else {
+            0.0
+        };
         if tol > self.tol {
             self.tol = tol;
         }
@@ -199,7 +203,7 @@ impl TrackBuilder {
     /// # Errors
     /// [`SolidError::InvalidInput`]: `choice` is [`SwitchChoice::Stop`] (nothing continues
     /// it, so there is no later part: record it with [`Self::event`]), `tol` is negative or
-    /// not a number, or no piece holds `at.t` short of its end.
+    /// not finite, or no piece holds `at.t` short of its end.
     pub fn switch(
         &mut self,
         side: Side,
@@ -216,10 +220,10 @@ impl TrackBuilder {
                 "a Stop switch has no later piece: record it as an event",
             ));
         }
-        if tol.is_nan() || tol < 0.0 {
+        if !tol.is_finite() || tol < 0.0 {
             return Err(SolidError::invalid_input(
                 OP,
-                "a switch's tolerance is negative or not a number",
+                "a switch's tolerance is negative or not finite",
             ));
         }
         let t = at.t;
