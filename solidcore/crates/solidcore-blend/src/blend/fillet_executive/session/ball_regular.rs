@@ -1035,7 +1035,9 @@ pub fn ball_is_regular(
             ch.and_then(|c| c.constant_setback()),
         );
     }
-    if matches!(solver, SolverObject::ConstantDistance(_)) && std::env::var_os("PROBE_CD").is_some() {
+    if (matches!(solver, SolverObject::ConstantDistance(_)) || solver.base().chamfer.is_some())
+        && std::env::var_os("PROBE_CD").is_some()
+    {
         if let Err(e) = probe_cd(k, target, solver) {
             eprintln!("PCD probe error {e}");
         }
@@ -1529,7 +1531,7 @@ fn probe_cd_section(
     curve: &Curve,
     t: f64,
     near: &mut Option<TsectPnt>,
-) -> Result<Option<(Point3, Vec3, Point3, f64, [Point3; 2], [Vec3; 2], [Vec3; 2])>> {
+) -> Result<Option<(Point3, Vec3, Point3, f64, [Point3; 2], [Vec3; 2], [Vec3; 2], BallStation)>> {
     let pv = curve.evaluate(k, t, 1, true, false)?;
     let (Some(&p), Some(&tan)) = (pv.first(), pv.get(1)) else {
         return Ok(None);
@@ -1571,7 +1573,8 @@ fn probe_cd_section(
         }
     }
     let r = (c - s[0]).length();
-    Ok(Some((p, tu, c, r, s, n, ne)))
+    let judged = judge_ball_at(k, solver, &pnt).unwrap_or_default();
+    Ok(Some((p, tu, c, r, s, n, ne, judged)))
 }
 
 fn probe_wedge(n: [Vec3; 2]) -> f64 {
@@ -1585,7 +1588,7 @@ pub(crate) fn probe_cd(k: &Kernel, target: &mut Brep, solver: &mut SolverObject)
     let setback = base.station_setback();
     let dist = match solver {
         SolverObject::ConstantDistance(s) => s.distance,
-        _ => return Ok(()),
+        _ => -1.0,
     };
     let Some(edgeuse) = solver.base().edgeuse(0)? else {
         return Ok(());
@@ -1615,7 +1618,7 @@ pub(crate) fn probe_cd(k: &Kernel, target: &mut Brep, solver: &mut SolverObject)
     for i in 0..=n {
         let t = ivl.min() + (ivl.max() - ivl.min()) * (i as f64 + 0.5) / (n as f64 + 1.0);
         let got = probe_cd_section(k, target, solver, &curve, t, &mut near);
-        let Ok(Some((p, tu, c, r, s, nn, ne))) = got else {
+        let Ok(Some((p, tu, c, r, s, nn, ne, judged))) = got else {
             missing += 1;
             eprintln!("PCD i {i} t {t:.6} NO SECTION {:?}", got.err().map(|e| format!("{e}")));
             prev = None;
@@ -1652,8 +1655,11 @@ pub(crate) fn probe_cd(k: &Kernel, target: &mut Brep, solver: &mut SolverObject)
             let nf = g.cross(d0);
             let ng = g.cross(d1);
             let twist = nf.dot(ng);
+            if judged.check != BallCheck::Regular && judged.check != BallCheck::Unjudged {
+                flag = format!(" JUDGED {:?} prog {:.3e} encl {:.3e}", judged.check, judged.progress, judged.enclosed);
+            }
             if a0 < 0.0 || a1 < 0.0 || twist < 0.0 || ac < 0.0 {
-                flag = format!(" FLAG railfwd [{a0:.3},{a1:.3}] cfwd {ac:.3} twist {twist:.3e}");
+                flag += &format!(" FLAG railfwd [{a0:.3},{a1:.3}] cfwd {ac:.3} twist {twist:.3e}");
             }
             if (i % every == 0) || !flag.is_empty() {
                 eprintln!(
