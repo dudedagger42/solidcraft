@@ -5443,7 +5443,6 @@ mod split_suite {
     /// Invariant 3 on the plans: the canonical plan of a split row the session builds agrees
     /// with its unsplit base's.
     #[test]
-    #[ignore = "needs BT-03"]
     fn split_plans_agree_with_the_unsplit_plan() {
         let rows: Vec<&SplitRow> = SPLIT_ROWS
             .iter()

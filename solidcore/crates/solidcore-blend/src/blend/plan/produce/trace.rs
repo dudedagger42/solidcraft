@@ -118,8 +118,7 @@ fn first_use_of(cx: &ProduceCx<'_>, e: EdgeId) -> Result<Option<EdgeuseId>> {
 }
 
 fn face_of(b: &Brep, u: EdgeuseId) -> Result<FaceId> {
-    eu::face(b, u)?
-        .ok_or_else(|| SolidError::invalid_input(OP, "a solver's edge use has no face"))
+    eu::face(b, u)?.ok_or_else(|| SolidError::invalid_input(OP, "a solver's edge use has no face"))
 }
 
 /// The piece of one solver geometry, or `None` for a geometry without both rails.
@@ -143,7 +142,13 @@ fn draft(
     let (mut t0, mut t1) = (f64::INFINITY, f64::NEG_INFINITY);
     for r in &rails {
         for u in r.range {
-            let t = t_of(cx.k, &*cx.target, ce, r.curve.evaluate_point(cx.k, u)?, cx.tol)?;
+            let t = t_of(
+                cx.k,
+                &*cx.target,
+                ce,
+                r.curve.evaluate_point(cx.k, u)?,
+                cx.tol,
+            )?;
             t0 = t0.min(t);
             t1 = t1.max(t);
         }
@@ -199,7 +204,11 @@ fn t_of(k: &Kernel, b: &Brep, ce: &ChainEdge, p: Point3, tol: f64) -> Result<f64
         .parameter
         .clamp(interval.min(), interval.max());
     let arc = curve.length(k, &Extent1d::from_min_max(interval.min(), u), tol)?;
-    Ok(if ce.reversed { ce.t1 - arc } else { ce.t0 + arc })
+    Ok(if ce.reversed {
+        ce.t1 - arc
+    } else {
+        ce.t0 + arc
+    })
 }
 
 /// The `Switch` of each side whose face changes from `early` to `late` at the vertex after

@@ -134,7 +134,10 @@ fn pieces_end_in_events(track: &BlendTrack, tol: f64) -> Result<(), PlanDefect> 
                 end: u8::from(track.event(e0).is_some()),
             });
         };
-        for (end, (event, t)) in [(a, piece.spine.t0), (z, piece.spine.t1)].into_iter().enumerate() {
+        for (end, (event, t)) in [(a, piece.spine.t0), (z, piece.spine.t1)]
+            .into_iter()
+            .enumerate()
+        {
             if !same(event.at.t, t) {
                 return Err(PlanDefect::PieceWithoutEvent {
                     track: track.id.0,

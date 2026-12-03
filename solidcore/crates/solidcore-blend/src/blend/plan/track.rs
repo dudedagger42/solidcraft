@@ -327,7 +327,9 @@ impl TrackBuilder {
     #[must_use]
     pub fn has_event_at(&self, t: f64, tol: f64) -> bool {
         let length = closed_length(&self.chain);
-        self.events.iter().any(|e| same_place(e.at.t, t, length, tol))
+        self.events
+            .iter()
+            .any(|e| same_place(e.at.t, t, length, tol))
     }
 
     /// Sets `first_size` of an event (`plan::size`).
@@ -733,7 +735,9 @@ mod tests {
             assert_eq!(late.rails[side].range, [12.0, 30.0]);
         }
         let k = crate::kernel::Kernel::default();
-        let late_b = late.rails[1].curve.evaluate_point(&k, late.rails[1].range[0]);
+        let late_b = late.rails[1]
+            .curve
+            .evaluate_point(&k, late.rails[1].range[0]);
         assert!(
             (late_b.unwrap().y - 3.0).abs() < 1e-12,
             "the later part's rails are the switch's"

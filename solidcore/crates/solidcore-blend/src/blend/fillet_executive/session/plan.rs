@@ -198,7 +198,11 @@ impl SessionObjects<'_> {
 
     /// The blended edges, each once, in the order of the solvers.
     fn picked_edges(&self) -> Result<Vec<EdgeId>> {
-        Ok(self.picked_solvers()?.into_iter().map(|(e, ..)| e).collect())
+        Ok(self
+            .picked_solvers()?
+            .into_iter()
+            .map(|(e, ..)| e)
+            .collect())
     }
 
     /// The chains of the blended edges (design §2.4): maximal runs joined at vertices where
@@ -252,8 +256,7 @@ impl SessionObjects<'_> {
                     .iter()
                     .map(|&(e, reversed)| ends(b, e).map(|[s, z]| if reversed { z } else { s }))
                     .collect::<Result<_>>()?;
-                if let Some(lowest) = (0..starts.len()).min_by_key(|&i| starts.get(i).copied())
-                {
+                if let Some(lowest) = (0..starts.len()).min_by_key(|&i| starts.get(i).copied()) {
                     run.rotate_left(lowest);
                 }
             }

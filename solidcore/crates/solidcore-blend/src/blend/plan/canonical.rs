@@ -146,7 +146,9 @@ fn near3(a: [f64; 3], b: [f64; 3], tol: f64) -> bool {
 fn size_near(a: SizeLaw, b: SizeLaw, tol: f64) -> bool {
     match (a, b) {
         (SizeLaw::Constant(x), SizeLaw::Constant(y)) => near(x, y, tol),
-        (SizeLaw::Offsets(x), SizeLaw::Offsets(y)) => near(x[0], y[0], tol) && near(x[1], y[1], tol),
+        (SizeLaw::Offsets(x), SizeLaw::Offsets(y)) => {
+            near(x[0], y[0], tol) && near(x[1], y[1], tol)
+        }
         (a, b) => a == b,
     }
 }
@@ -178,9 +180,11 @@ impl CanonicalTrack {
                             }
                     })
             })
-            && self.events.iter().zip(&o.events).all(|(a, b)| {
-                opt(a.t, b.t) && a.what == b.what && near3(a.point, b.point, tol)
-            })
+            && self
+                .events
+                .iter()
+                .zip(&o.events)
+                .all(|(a, b)| opt(a.t, b.t) && a.what == b.what && near3(a.point, b.point, tol))
     }
 }
 
@@ -190,22 +194,24 @@ fn xyz(p: Point3) -> [f64; 3] {
 
 /// The surface class of `face`.
 fn class(b: &Brep, face: FaceId) -> Result<&'static str> {
-    Ok(match surface(b, face)?.map(crate::surface::surface::Surface::kind) {
-        None => "None",
-        Some(SurfaceKind::Cone(_)) => "Cone",
-        Some(SurfaceKind::BSpline(_)) => "BSpline",
-        Some(SurfaceKind::CurveBounded(_)) => "CurveBounded",
-        Some(SurfaceKind::Plane(_)) => "Plane",
-        Some(SurfaceKind::SurfOfRevolution(_)) => "Revolution",
-        Some(SurfaceKind::Step(_)) => "Step",
-        Some(SurfaceKind::OffsetSurface(_)) => "Offset",
-        Some(SurfaceKind::SrfInVolume(_)) => "InVolume",
-        Some(SurfaceKind::Sphere(_)) => "Sphere",
-        Some(SurfaceKind::Torus(_)) => "Torus",
-        Some(SurfaceKind::SurfOfExtrusion(_)) => "Extrusion",
-        Some(SurfaceKind::ProceduralBlend(_)) => "ProceduralBlend",
-        Some(SurfaceKind::BallPatch(_)) => "BallPatch",
-    })
+    Ok(
+        match surface(b, face)?.map(crate::surface::surface::Surface::kind) {
+            None => "None",
+            Some(SurfaceKind::Cone(_)) => "Cone",
+            Some(SurfaceKind::BSpline(_)) => "BSpline",
+            Some(SurfaceKind::CurveBounded(_)) => "CurveBounded",
+            Some(SurfaceKind::Plane(_)) => "Plane",
+            Some(SurfaceKind::SurfOfRevolution(_)) => "Revolution",
+            Some(SurfaceKind::Step(_)) => "Step",
+            Some(SurfaceKind::OffsetSurface(_)) => "Offset",
+            Some(SurfaceKind::SrfInVolume(_)) => "InVolume",
+            Some(SurfaceKind::Sphere(_)) => "Sphere",
+            Some(SurfaceKind::Torus(_)) => "Torus",
+            Some(SurfaceKind::SurfOfExtrusion(_)) => "Extrusion",
+            Some(SurfaceKind::ProceduralBlend(_)) => "ProceduralBlend",
+            Some(SurfaceKind::BallPatch(_)) => "BallPatch",
+        },
+    )
 }
 
 fn border(b: &Brep, border: &Border) -> Result<String> {
@@ -244,7 +250,9 @@ fn what(b: &Brep, e: &Event, swap: bool) -> Result<String> {
             choice,
         } => format!("Switch {} {} {choice:?}", side(*s), border(b, br)?),
         EventKind::Meet { on, contact, .. } => format!("Meet {contact:?} on {}", class(b, *on)?),
-        EventKind::End { end, on, across, .. } => {
+        EventKind::End {
+            end, on, across, ..
+        } => {
             let across: Vec<String> = across
                 .iter()
                 .filter(|x| !x.is_representation_only())
@@ -400,15 +408,28 @@ fn track(k: &Kernel, b: &Brep, t: &BlendTrack, tol: f64) -> Result<CanonicalTrac
             continue;
         };
         let key = |f: &Foot| (f.support, f.class, f.ends.map(|e| e[0]).unwrap_or([0.0; 3]));
-        let s = *swap.get_or_insert_with(|| key(&fb).partial_cmp(&key(&fa)) == Some(core::cmp::Ordering::Less));
+        let s = *swap.get_or_insert_with(|| {
+            key(&fb).partial_cmp(&key(&fa)) == Some(core::cmp::Ordering::Less)
+        });
         let feet = if s { [fb, fa] } else { [fa, fb] };
         let span = if !positioned {
             None
         } else {
             match (map(first.spine.t0), map(last.spine.t1)) {
                 (Some(a), Some(z)) => {
-                    let (a, z) = if a <= z || t.chain.closed { (a, z) } else { (z, a) };
-                    Some([a, if t.chain.closed && z < a { z + length } else { z }])
+                    let (a, z) = if a <= z || t.chain.closed {
+                        (a, z)
+                    } else {
+                        (z, a)
+                    };
+                    Some([
+                        a,
+                        if t.chain.closed && z < a {
+                            z + length
+                        } else {
+                            z
+                        },
+                    ])
                 }
                 _ => None,
             }
