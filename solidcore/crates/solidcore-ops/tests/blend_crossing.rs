@@ -1217,9 +1217,9 @@ fn rounds_converging_onto_a_rounded_cap_name_no_size_below_one_that_builds() {
 /// `P`) and the V edge from `Q` to the origin, with a 0.687 wall `PQ` between them, and the
 /// mirror image on the left. Returns the part and the bottom edges of the chain and of the V.
 fn notched_arc_block() -> (Body, [usize; 3]) {
-    let p = [3.995_872_981_732_775, 2.069_540_797_824_006];
+    let p: [f64; 2] = [3.995_872_981_732_775, 2.069_540_797_824_006];
     let q = [3.325_878_449_210_181, 2.222_280_932_078_408_7];
-    let tp = p[1].atan2(p[0]);
+    let tp = det::atan2(p[1], p[0]);
     let line = |a: [f64; 2], b: [f64; 2]| Curve::Line {
         start: [a[0], a[1], 0.0],
         end: [b[0], b[1], 0.0],
@@ -1242,7 +1242,7 @@ fn notched_arc_block() -> (Body, [usize; 3]) {
         line(q, [0.0, 0.0]),
         line([0.0, 0.0], [-q[0], q[1]]),
         line([-q[0], q[1]], [-p[0], p[1]]),
-        arc(PI - tp),
+        arc(core::f64::consts::PI - tp),
         line([-4.5, 0.0], [-4.5, -2.8]),
         line([-4.5, -2.8], [-3.7, -2.8]),
         line([-3.7, -2.8], [-2.5, -4.0]),
