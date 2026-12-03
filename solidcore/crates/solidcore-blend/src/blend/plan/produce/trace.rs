@@ -157,9 +157,6 @@ fn draft(
     if swapped {
         core::mem::swap(&mut r0, &mut r1);
     }
-    let Some(ce) = chain.edges.get(on.at) else {
-        return Ok(None);
-    };
     let rails = [rail(cx, r0)?, rail(cx, r1)?];
     // a rail on a face its geometry rolled onto past a split names that face
     let support = [on_face(r0)?.unwrap_or(fa), on_face(r1)?.unwrap_or(fb)];
@@ -169,7 +166,7 @@ fn draft(
             let t = t_of(
                 cx.k,
                 &*cx.target,
-                ce,
+                chain,
                 r.curve.evaluate_point(cx.k, u)?,
                 cx.tol,
             )?;
@@ -229,15 +226,29 @@ fn rail(cx: &ProduceCx<'_>, e: EdgeId) -> Result<Rail> {
     })
 }
 
-/// The track parameter of `p`: its closest point on the chain edge `ce`, as arc length along
-/// the chain.
-fn t_of(k: &Kernel, b: &Brep, ce: &ChainEdge, p: Point3, tol: f64) -> Result<f64> {
+/// The track parameter of `p`: its closest point on the chain (the first chain edge that is
+/// nearest), as arc length along the chain. A geometry may run over several chain edges (a
+/// solver of a smooth sequence).
+fn t_of(k: &Kernel, b: &Brep, chain: &Chain, p: Point3, tol: f64) -> Result<f64> {
+    let mut best: Option<(f64, &ChainEdge, f64)> = None;
+    for ce in &chain.edges {
+        let curve = edge::curve(b, ce.edge)?
+            .ok_or_else(|| SolidError::invalid_input(OP, "a picked edge has no curve"))?;
+        let interval = edge::interval(b, ce.edge)?;
+        let u = curve_closest_point(k, curve, p)?
+            .parameter
+            .clamp(interval.min(), interval.max());
+        let d = curve.evaluate_point(k, u)?.distance(p);
+        if best.is_none_or(|(nearest, ..)| d < nearest - tol) {
+            best = Some((d, ce, u));
+        }
+    }
+    let Some((_, ce, u)) = best else {
+        return Err(SolidError::invalid_input(OP, "a chain with no edge"));
+    };
     let curve = edge::curve(b, ce.edge)?
         .ok_or_else(|| SolidError::invalid_input(OP, "a picked edge has no curve"))?;
     let interval = edge::interval(b, ce.edge)?;
-    let u = curve_closest_point(k, curve, p)?
-        .parameter
-        .clamp(interval.min(), interval.max());
     let arc = curve.length(k, &Extent1d::from_min_max(interval.min(), u), tol)?;
     Ok(if ce.reversed {
         ce.t1 - arc
