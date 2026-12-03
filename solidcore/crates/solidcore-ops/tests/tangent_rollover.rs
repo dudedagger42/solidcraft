@@ -2051,7 +2051,7 @@ fn four_edge_recess_floor_vertex(mirrored: bool) -> Body {
             [1.0 / s2, -1.0 / s2, 0.0, 0.0],
             [-1.0 / s6, -1.0 / s6, 2.0 / s6, 0.0],
             [10.0, 0.0, 5.0, 1.0],
-            ]
+        ]
     };
     cutter.transform(&matrix).unwrap();
     boolean(step, cutter, BooleanOp::Subtract).unwrap().unwrap()
@@ -4715,7 +4715,10 @@ mod split_suite {
         /// Builds, with this volume (closed form), within 1e-6 mm^3.
         Volume(fn() -> f64),
         /// Refused naming this size (closed form), within 1e-6 mm.
-        #[expect(dead_code, reason = "no row is refused today: the row format keeps the case")]
+        #[expect(
+            dead_code,
+            reason = "no row is refused today: the row format keeps the case"
+        )]
         Refused(fn() -> f64),
     }
 
@@ -4973,10 +4976,10 @@ mod split_suite {
         row("corner3-corner-strip-far-round", Corner3, R, &[split!(TOP, [0.0, 6.0, 0.0], Y)], C3_FAR, [P, P]),
         row("corner3-corner-strip-far-chamfer", Corner3, C, &[split!(TOP, [0.0, 6.0, 0.0], Y)], C3_FAR, [P, P]),
         // the rows that fail today
-        row("box-2strips-round", Bx, R, &[split!(TOP, [0.0, 1.0, 0.0], Y), split!(TOP, [0.0, 2.5, 0.0], Y)], BOX_E, [F("failed inside: BlendFailed 1001, Corner Edge Computation Failure"), F("failed inside: the corner step")]),
-        row("box-2strips-chamfer", Bx, C, &[split!(TOP, [0.0, 1.0, 0.0], Y), split!(TOP, [0.0, 2.5, 0.0], Y)], BOX_E, [F("failed inside: BlendFailed 1001, Corner Edge Computation Failure"), F("failed inside: the corner step")]),
-        row("box-3strips-round", Bx, R, &[split!(TOP, [0.0, 1.0, 0.0], Y), split!(TOP, [0.0, 2.0, 0.0], Y), split!(TOP, [0.0, 3.0, 0.0], Y)], BOX_E, [F("failed inside: BlendFailed 1001, Corner Edge Computation Failure"), F("failed inside: the corner step")]),
-        row("box-3strips-chamfer", Bx, C, &[split!(TOP, [0.0, 1.0, 0.0], Y), split!(TOP, [0.0, 2.0, 0.0], Y), split!(TOP, [0.0, 3.0, 0.0], Y)], BOX_E, [F("failed inside: BlendFailed 1001, Corner Edge Computation Failure"), F("failed inside: the corner step")]),
+        row("box-2strips-round", Bx, R, &[split!(TOP, [0.0, 1.0, 0.0], Y), split!(TOP, [0.0, 2.5, 0.0], Y)], BOX_E, [F("failed inside: BlendFailed 1001, Corner Edge Computation Failure"), F("failed inside: corner step, Corner Edge Computation Failure")]),
+        row("box-2strips-chamfer", Bx, C, &[split!(TOP, [0.0, 1.0, 0.0], Y), split!(TOP, [0.0, 2.5, 0.0], Y)], BOX_E, [F("failed inside: BlendFailed 1001, Corner Edge Computation Failure"), F("failed inside: corner step, Corner Edge Computation Failure")]),
+        row("box-3strips-round", Bx, R, &[split!(TOP, [0.0, 1.0, 0.0], Y), split!(TOP, [0.0, 2.0, 0.0], Y), split!(TOP, [0.0, 3.0, 0.0], Y)], BOX_E, [F("failed inside: BlendFailed 1001, Corner Edge Computation Failure"), F("failed inside: corner step, Corner Edge Computation Failure")]),
+        row("box-3strips-chamfer", Bx, C, &[split!(TOP, [0.0, 1.0, 0.0], Y), split!(TOP, [0.0, 2.0, 0.0], Y), split!(TOP, [0.0, 3.0, 0.0], Y)], BOX_E, [F("failed inside: BlendFailed 1001, Corner Edge Computation Failure"), F("failed inside: corner step, Corner Edge Computation Failure")]),
         row("lblock-2strips-floor-round", LBlock, R, &[split!(FLOOR, [0.0, 19.0, 0.0], Y), split!(FLOOR, [0.0, 17.5, 0.0], Y)], L_E, [F("refused: TooLarge 2.49, RailLeavesFace"), F("refused: ConcaveOverflow, no size")]),
         row("lblock-2strips-floor-chamfer", LBlock, C, &[split!(FLOOR, [0.0, 19.0, 0.0], Y), split!(FLOOR, [0.0, 17.5, 0.0], Y)], L_E, [F("refused: TooLarge 2.49, RailLeavesFace"), F("refused: ConcaveOverflow, no size")]),
         row("lblock-3strips-floor-round", LBlock, R, &[split!(FLOOR, [0.0, 19.0, 0.0], Y), split!(FLOOR, [0.0, 18.0, 0.0], Y), split!(FLOOR, [0.0, 17.0, 0.0], Y)], L_E, [F("refused: TooLarge 1.99, RailLeavesFace"), F("refused: ConcaveOverflow, no size")]),
@@ -4995,12 +4998,12 @@ mod split_suite {
         row("bossfoot-slant-cyl-chamfer", BossFoot, C, &[split!(BOSS, [30.0, 30.0, 13.0], [0.05, 0.0, 1.0])], FOOT_E, [F("refused: TooLarge 2.49, RailLeavesFace"), F("refused: RailLeavesFace, no size")]),
         row("twoedges-slant-both-round", TwoEdges, R, &[split!(TOP, [0.0, 2.0, 0.0], [-0.65, 1.0, 0.0])], TWO_E, [P, P]),
         row("twoedges-slant-both-chamfer", TwoEdges, C, &[split!(TOP, [0.0, 2.0, 0.0], [-0.65, 1.0, 0.0])], TWO_E, [P, P]),
-        row("corner3-corner-strip-top-round", Corner3, R, &[split!(TOP, [0.0, 2.0, 0.0], Y)], C3_TOP, [F("refused: TooLarge 2.00, no reason"), F("failed inside: the corner step")]),
-        row("corner3-corner-strip-top-chamfer", Corner3, C, &[split!(TOP, [0.0, 2.0, 0.0], Y)], C3_TOP, [F("failed inside: BlendFailed 1001, Unable to Compute Geometry"), F("failed inside: the corner step")]),
-        row("corner3-corner-strip-front-round", Corner3, R, &[split!(FRONT, [0.0, 0.0, 18.0], Z)], C3_FRONT, [F("refused: TooLarge 2.00, no reason"), F("failed inside: the corner step")]),
-        row("corner3-corner-strip-front-chamfer", Corner3, C, &[split!(FRONT, [0.0, 0.0, 18.0], Z)], C3_FRONT, [F("failed inside: BlendFailed 1001, Unable to Compute Geometry"), F("failed inside: the corner step")]),
-        row("cylrim-across-top-chamfer", CylRim, C, &[split!(DISC, [5.0, 0.0, 0.0], X)], RIM_E2, [F("failed inside: BlendFailed 1001, Corner Edge Computation Failure"), F("failed inside: the corner step")]),
-        row("cylrim-across-top-1pick-chamfer", CylRim, C, &[split!(DISC, [5.0, 0.0, 0.0], X)], RIM_E, [F("failed inside: BlendFailed 1001, Corner Edge Computation Failure"), F("failed inside: the corner step")]),
+        row("corner3-corner-strip-top-round", Corner3, R, &[split!(TOP, [0.0, 2.0, 0.0], Y)], C3_TOP, [F("refused: TooLarge 2.00, no reason"), F("failed inside: corner step, Unable to Compute Geometry")]),
+        row("corner3-corner-strip-top-chamfer", Corner3, C, &[split!(TOP, [0.0, 2.0, 0.0], Y)], C3_TOP, [F("failed inside: BlendFailed 1001, Unable to Compute Geometry"), F("failed inside: corner step, Unable to Compute Geometry")]),
+        row("corner3-corner-strip-front-round", Corner3, R, &[split!(FRONT, [0.0, 0.0, 18.0], Z)], C3_FRONT, [F("refused: TooLarge 2.00, no reason"), F("failed inside: corner step, Unable to Compute Geometry")]),
+        row("corner3-corner-strip-front-chamfer", Corner3, C, &[split!(FRONT, [0.0, 0.0, 18.0], Z)], C3_FRONT, [F("failed inside: BlendFailed 1001, Unable to Compute Geometry"), F("failed inside: corner step, Unable to Compute Geometry")]),
+        row("cylrim-across-top-chamfer", CylRim, C, &[split!(DISC, [5.0, 0.0, 0.0], X)], RIM_E2, [F("failed inside: BlendFailed 1001, Corner Edge Computation Failure"), F("failed inside: corner step, Corner Edge Computation Failure")]),
+        row("cylrim-across-top-1pick-chamfer", CylRim, C, &[split!(DISC, [5.0, 0.0, 0.0], X)], RIM_E, [F("failed inside: BlendFailed 1001, Corner Edge Computation Failure"), F("failed inside: corner step, Corner Edge Computation Failure")]),
         ]
     };
 
@@ -5075,7 +5078,11 @@ mod split_suite {
             b = split_by(&b, s);
         }
         let v = b.volume(1e-9).unwrap();
-        assert!(rel(v, solid) <= 1e-9, "{}: split body {v}, base {solid}", r.id);
+        assert!(
+            rel(v, solid) <= 1e-9,
+            "{}: split body {v}, base {solid}",
+            r.id
+        );
         b
     }
 
@@ -5102,9 +5109,15 @@ mod split_suite {
     /// What a blend gave.
     #[derive(Clone, Debug)]
     enum Outcome {
-        Built { volume: f64, valid: bool },
+        Built {
+            volume: f64,
+            valid: bool,
+        },
         /// A refusal, with the size it names (if any) and its reason.
-        Refused { size: Option<f64>, why: String },
+        Refused {
+            size: Option<f64>,
+            why: String,
+        },
         /// A failure inside, with no refusal reason: its typed failure.
         Failed(String),
     }
@@ -5112,10 +5125,16 @@ mod split_suite {
     impl Outcome {
         fn meets(&self, expect: Expect) -> bool {
             match (self, expect) {
-                (Self::Built { volume, valid: true }, Expect::Volume(v)) => {
-                    (volume - v()).abs() <= 1e-6
+                (
+                    Self::Built {
+                        volume,
+                        valid: true,
+                    },
+                    Expect::Volume(v),
+                ) => (volume - v()).abs() <= 1e-6,
+                (Self::Refused { size: Some(s), .. }, Expect::Refused(v)) => {
+                    (s - v()).abs() <= 1e-6
                 }
-                (Self::Refused { size: Some(s), .. }, Expect::Refused(v)) => (s - v()).abs() <= 1e-6,
                 _ => false,
             }
         }
@@ -5124,8 +5143,14 @@ mod split_suite {
         fn same_as(&self, other: &Self) -> bool {
             match (self, other) {
                 (
-                    Self::Built { volume: a, valid: true },
-                    Self::Built { volume: b, valid: true },
+                    Self::Built {
+                        volume: a,
+                        valid: true,
+                    },
+                    Self::Built {
+                        volume: b,
+                        valid: true,
+                    },
                 ) => rel(*a, *b) <= 1e-9,
                 (Self::Refused { size: Some(a), .. }, Self::Refused { size: Some(b), .. }) => {
                     rel(*a, *b) <= 1e-9
@@ -5173,7 +5198,7 @@ mod split_suite {
                 size: Some(*size),
                 why: format!("TooLarge {why:?}"),
             },
-            Error::NoRoom { .. }
+            Error::NoRoom
             | Error::CornerUnsupported { .. }
             | Error::Unsupported(..)
             | Error::RoundsCross { .. }
@@ -5252,8 +5277,10 @@ mod split_suite {
             let (failed, recorded) = {
                 let mut s = FilletSession::new(k, br)?;
                 let prepared = if kind == Blend::Chamfer {
-                    let sizes: Vec<ChamferSize> =
-                        es.iter().map(|_| ChamferSize::Distances([size, size])).collect();
+                    let sizes: Vec<ChamferSize> = es
+                        .iter()
+                        .map(|_| ChamferSize::Distances([size, size]))
+                        .collect();
                     s.prepare_chamfers(k, &es, &sizes)
                 } else {
                     s.prepare_constant_radius_edges(k, &es, size, 1, 1, 1.0)
@@ -5285,14 +5312,23 @@ mod split_suite {
         });
         match ran {
             Ok(SessionRun { failed: None, plan }) => (built(b), plan),
-            Ok(SessionRun { failed: Some(o), plan }) => (o, plan),
+            Ok(SessionRun {
+                failed: Some(o),
+                plan,
+            }) => (o, plan),
             Err(e) => (ops_outcome(&e), None),
         }
     }
 
     /// `kind` at `size` on the edges through `picks` of `body()`, at `level`. A panic is a
     /// failure inside.
-    fn run(body: &dyn Fn() -> Body, picks: &[[f64; 3]], kind: Blend, size: f64, level: Level) -> Outcome {
+    fn run(
+        body: &dyn Fn() -> Body,
+        picks: &[[f64; 3]],
+        kind: Blend,
+        size: f64,
+        level: Level,
+    ) -> Outcome {
         catch_unwind(AssertUnwindSafe(|| {
             let b = body();
             let edges = picked(&b, picks);
@@ -5333,7 +5369,10 @@ mod split_suite {
                         .unwrap()
                 })
                 .collect();
-            workers.into_iter().flat_map(|w| w.join().unwrap()).collect()
+            workers
+                .into_iter()
+                .flat_map(|w| w.join().unwrap())
+                .collect()
         });
         out.sort_by_key(|(i, _)| *i);
         out.into_iter().map(|(_, r)| r).collect()
@@ -5373,7 +5412,11 @@ mod split_suite {
                 }
             }
         }
-        assert!(wrong.is_empty(), "rows marked passing that do not:\n{}", wrong.join("\n"));
+        assert!(
+            wrong.is_empty(),
+            "rows marked passing that do not:\n{}",
+            wrong.join("\n")
+        );
     }
 
     #[test]
@@ -5451,8 +5494,20 @@ mod split_suite {
         let plate = make_box([0.0; 3], [60.0, 40.0, 10.0]).unwrap();
         let edges = picked(&plate, &[[60.0, 20.0, 10.0]]);
         let options = BlendOptions::default();
-        blend_with(&plate, Blend::Round, &edges, &[8.0], &[], Corners::Filled, options).unwrap();
-        union(plate, make_cylinder([38.0, 20.0, 10.0], 10.0, 15.0).unwrap())
+        blend_with(
+            &plate,
+            Blend::Round,
+            &edges,
+            &[8.0],
+            &[],
+            Corners::Filled,
+            options,
+        )
+        .unwrap();
+        union(
+            plate,
+            make_cylinder([38.0, 20.0, 10.0], 10.0, 15.0).unwrap(),
+        )
     }
 
     const FOOT: &[[f64; 3]] = &[[38.0, 30.0, 10.0]];
@@ -5542,13 +5597,18 @@ mod split_suite {
                 });
             }
         }
-        let held = par_map(&cases, |c| named_size_holds(c.body, c.picks, c.kind, c.size, c.level));
+        let held = par_map(&cases, |c| {
+            named_size_holds(c.body, c.picks, c.kind, c.size, c.level)
+        });
         let mut wrong = Vec::new();
         for (c, held) in cases.iter().zip(&held) {
             match (c.today, held) {
                 (Today::Passes, Err(why)) => wrong.push(format!("{} {:?}: {why}", c.id, c.level)),
                 (Today::Fails(_), Ok(())) => {
-                    wrong.push(format!("{} {:?}: now holds (flip its `today`)", c.id, c.level));
+                    wrong.push(format!(
+                        "{} {:?}: now holds (flip its `today`)",
+                        c.id, c.level
+                    ));
                 }
                 _ => {}
             }
@@ -5622,9 +5682,11 @@ mod split_suite {
                 run(&|| make().0, &[pick], Blend::Round, size, level)
             });
             for (((name, ..), level), o) in runs.iter().zip(&got) {
-                let first = &got[if *level == Level::Ops { 0 } else { 1 }];
+                let first = &got[usize::from(*level == Level::Session)];
                 if !matches!(o, Outcome::Built { valid: true, .. }) || !o.same_as(first) {
-                    wrong.push(format!("{name} {level:?}: {o:?}, first placement {first:?}"));
+                    wrong.push(format!(
+                        "{name} {level:?}: {o:?}, first placement {first:?}"
+                    ));
                 }
             }
         }
