@@ -1,0 +1,30 @@
+name: blend-track claims
+on:
+  issue_comment:
+    types: [created]
+permissions:
+  issues: write
+jobs:
+  claim:
+    if: ${{ !github.event.issue.pull_request && startsWith(github.event.issue.title, 'BT-') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const body = (context.payload.comment.body || '').trim();
+            const issue = context.payload.issue;
+            const who = context.payload.comment.user.login;
+            const labels = issue.labels.map(l => l.name);
+            const say = (t) => github.rest.issues.createComment({ ...context.repo, issue_number: issue.number, body: t });
+            if (/^\/claim\b/.test(body)) {
+              if (labels.includes('critical-path')) return say(`@${who} this piece is critical-path (owner team). Please pick an \`open\` + \`ready\` piece.`);
+              if (!labels.includes('ready')) return say(`@${who} this piece is not \`ready\` yet (its dependencies are not merged). Please pick an \`open\` + \`ready\` piece.`);
+              if (labels.includes('claimed')) return say(`@${who} already claimed. Please pick another \`open\` + \`ready\` piece.`);
+              await github.rest.issues.addLabels({ ...context.repo, issue_number: issue.number, labels: ['claimed'] });
+              return say(`Claimed by @${who}. Open a draft PR into \`blend-track\` within 12 h, or the claim lapses. Release with \`/unclaim\`.`);
+            }
+            if (/^\/unclaim\b/.test(body) && labels.includes('claimed')) {
+              await github.rest.issues.removeLabel({ ...context.repo, issue_number: issue.number, name: 'claimed' });
+              return say(`Released by @${who}; the piece is open again.`);
+            }
