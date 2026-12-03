@@ -1870,6 +1870,10 @@ fn dip_pass(
     if !(r > EFF_ZERO) {
         return Ok(first);
     }
+    let probe_chamfer = solver.base().chamfer.is_some();
+    if probe_chamfer {
+        eprintln!("CHJ solver r {r:.6} closed {closed} scan {:?} works {:.6}", first.check, first.works);
+    }
     let n = STEPS;
     let t_at = |j: usize| ivl.evaluate((j as f64 + 0.5) / n as f64);
     let mut wedges = Vec::new();
@@ -1897,7 +1901,11 @@ fn dip_pass(
             Ok(wedge_at(k, target, solver, &curve, wrap(t))?.unwrap_or(BIG_DOUBLE))
         })?;
         let t_w = wrap(t_w);
-        let Some((works, check)) = dip_limit(k, target, solver, &curve, t_w, least, r)? else {
+        let limit = dip_limit(k, target, solver, &curve, t_w, least, r)?;
+        if probe_chamfer {
+            eprintln!("CHJ dip r {r:.6} t {t_w:.6} wedge {least:.4} limit {limit:?}");
+        }
+        let Some((works, check)) = limit else {
             continue;
         };
         let (lo, hi) = if closed {
@@ -1917,6 +1925,9 @@ fn dip_pass(
         })?;
         let works = smos_min(works, near_least);
         if result.check == BallCheck::Regular || works < result.works * (1.0 - 1.0e-3) {
+            if probe_chamfer {
+                eprintln!("CHJ refuse r {r:.6} works {works:.6} {check:?}");
+            }
             result = BallStation {
                 check,
                 radius: r,
