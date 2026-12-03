@@ -561,3 +561,44 @@ fn a_chamfer_running_across_a_sliver_at_its_edges_end_is_carried_on() {
         }
     }
 }
+
+/// #19967 case 3 as reported: the knee's four sloped edges in one chamfer feature. The lines
+/// of the two edges on each side meet at (5.25, 5, 3.375) and (-0.25, 5, 3.375), outside the
+/// part, but the edges themselves stay 2 apart, farther than both chamfers reach: one feature
+/// takes what each chamfer carried on takes, the knee kept within all four half-spaces, and
+/// the same as the four chamfered one after another. Too large for the faces beside the edges,
+/// it is refused, the part untouched.
+#[test]
+fn chamfers_running_across_slivers_at_four_edges_ends_build_in_one_feature() {
+    all_fixes();
+    let halves = knee_halves();
+    let b = knee();
+    for d in [0.02, 0.5] {
+        let c = b.copy().unwrap();
+        let edges: Vec<usize> = knee_slopes().iter().map(|s| edge_at(&c, s.0)).collect();
+        let r = blend(&c, Blend::Chamfer, &edges, &[d], &[], Corners::Filled);
+        assert!(r.is_ok(), "d {d}: {r:?}");
+        assert!(c.check(CheckLevel::All).unwrap().is_valid(), "d {d}");
+        assert_eq!(c.solid_count().unwrap(), 1, "d {d}");
+        let mut kept = halves.clone();
+        for (p, wall, slope) in knee_slopes() {
+            kept.push(chamfer_half(halves[wall], halves[slope], p, d));
+        }
+        let want = polytope_volume(&kept);
+        let v = volume(&c);
+        assert!(rel(v, want) < 1e-8, "d {d}: {v} vs {want}");
+        let each = b.copy().unwrap();
+        for (p, _, _) in knee_slopes() {
+            let e = edge_at(&each, p);
+            blend(&each, Blend::Chamfer, &[e], &[d], &[], Corners::Filled).unwrap();
+        }
+        assert!(rel(volume(&each), v) < 1e-9, "d {d}: {} vs {v}", volume(&each));
+        assert_eq!(each.counts().unwrap(), c.counts().unwrap(), "d {d}");
+    }
+    let c = b.copy().unwrap();
+    let before = c.to_record().unwrap().0;
+    let edges: Vec<usize> = knee_slopes().iter().map(|s| edge_at(&c, s.0)).collect();
+    let r = blend(&c, Blend::Chamfer, &edges, &[4.0], &[], Corners::Filled);
+    assert!(r.is_err(), "{r:?}");
+    assert_eq!(c.to_record().unwrap().0, before);
+}
