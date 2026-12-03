@@ -3269,4 +3269,95 @@ mod tests {
         let e = emboss_cylinder_at(&slotted, other, &plane(), &[profile()], 1.).unwrap_err();
         assert!(e.to_string().contains("no longer identifies"), "{e}");
     }
+
+
+    fn rect(lo: f64, hi: f64) -> Region2 {
+        Region2 { outer: Loop2::polygon(&[Vec2::new(-2., lo), Vec2::new(2., lo), Vec2::new(2., hi), Vec2::new(-2., hi)]), holes: vec![] }
+    }
+
+    #[test]
+    fn a_second_emboss_beside_the_first_on_a_cylinder_wall_adds_its_exact_volume() {
+        let body = solidcraft_kernel::cylinder(Vec3::ZERO, Vec3::Z, 10., 20.).unwrap();
+        let (first, second) = (rect(12., 16.), rect(3., 7.));
+        for depth in [1., -1.] {
+            let one = emboss_cylinder(&body, &plane(), std::slice::from_ref(&first), depth).unwrap();
+            let alone = emboss_cylinder(&body, &plane(), std::slice::from_ref(&second), depth).unwrap();
+            assert!(infer_cylinder_emboss(&one, &plane(), std::slice::from_ref(&second), depth).unwrap().is_some());
+            let two = emboss_cylinder(&one, &plane(), std::slice::from_ref(&second), depth).unwrap();
+            assert!(two.validity().is_empty());
+            let expected = volume(&one) + volume(&alone) - volume(&body);
+            assert!((volume(&two) - expected).abs() < 1e-6, "{} vs {expected}", volume(&two));
+            let sector = 0.5 * 0.4 * ((10. + depth) * (10. + depth) - 100.) * 4.;
+            assert!((volume(&two) - volume(&body) - 2. * sector).abs() < 1e-6, "{}", volume(&two) - volume(&body));
+        }
+    }
+
+    #[test]
+    fn a_second_emboss_overlapping_the_first_on_a_cylinder_wall_is_still_refused() {
+        let body = solidcraft_kernel::cylinder(Vec3::ZERO, Vec3::Z, 10., 20.).unwrap();
+        for depth in [1., -1.] {
+            let one = emboss_cylinder(&body, &plane(), &[rect(12., 16.)], depth).unwrap();
+            refused_for_overlap(emboss_cylinder(&one, &plane(), &[rect(10., 14.)], depth));
+        }
+    }
+
+    fn refused_for_overlap(result: Result<Body>) {
+        let e = result.unwrap_err().to_string();
+        let named = ["earlier emboss or opening", "runs into another part", "breaks through another face"];
+        assert!(named.iter().any(|n| e.contains(n)), "{e}");
+    }
+
+    #[test]
+    fn a_raised_emboss_over_an_earlier_sunk_one_is_refused() {
+        let body = solidcraft_kernel::cylinder(Vec3::ZERO, Vec3::Z, 10., 20.).unwrap();
+        let one = emboss_cylinder(&body, &plane(), &[rect(12., 16.)], -1.).unwrap();
+        refused_for_overlap(emboss_cylinder(&one, &plane(), &[rect(10., 14.)], 1.));
+    }
+
+    #[test]
+    fn a_sunk_emboss_over_an_earlier_raised_one_is_refused() {
+        let body = solidcraft_kernel::cylinder(Vec3::ZERO, Vec3::Z, 10., 20.).unwrap();
+        let one = emboss_cylinder(&body, &plane(), &[rect(12., 16.)], 1.).unwrap();
+        refused_for_overlap(emboss_cylinder(&one, &plane(), &[rect(10., 14.)], -1.));
+    }
+
+    #[test]
+    fn a_raised_emboss_over_a_hole_in_the_wall_is_refused() {
+        let body = solidcraft_kernel::cylinder(Vec3::ZERO, Vec3::Z, 10., 20.).unwrap();
+        let hole = solidcraft_kernel::cylinder(Vec3::new(0., 0., 10.), Vec3::Y, 1., 12.).unwrap();
+        let holed = solidcraft_kernel::boolean(&body, &hole, solidcraft_kernel::BoolOp::Cut).unwrap().unwrap();
+        refused_for_overlap(emboss_cylinder(&holed, &plane(), &[rect(8., 12.)], 1.));
+    }
+
+    /// solidcore#3431: a rectangle `2 w` wide and 4 tall on a plane tangent to a radius-30 wall,
+    /// embossed `d` deep, keeps its straight ends however far the wall falls from the plane at
+    /// them (7.6 at w = 20). The added section is ∫ (√((30 + d)² − y²) − √(30² − y²)) dy over
+    /// |y| ≤ w, 4 tall.
+    #[test]
+    fn a_projected_emboss_reaches_the_wall_at_a_wide_profiles_ends() {
+        let cyl = solidcraft_kernel::cylinder(Vec3::ZERO, Vec3::Z, 30., 20.).unwrap();
+        let wall = face_where(&cyl, |s| matches!(s, Surf::Cylinder { convex: true, .. }));
+        let sketch = Plane::new(Vec3::new(30., 0., 10.), Vec3::Y, Vec3::Z).unwrap();
+        let quarter = |r: f64, y: f64| 0.5 * (y * (r * r - y * y).sqrt() + r * r * (y / r).asin());
+        for (w, d) in [(20., 0.5), (2., 0.5), (20., 3.), (25., -3.)] {
+            let rect =
+                Region2 { outer: Loop2::polygon(&[Vec2::new(-w, -2.), Vec2::new(w, -2.), Vec2::new(w, 2.), Vec2::new(-w, 2.)]), holes: vec![] };
+            let want = 4. * 2. * (quarter(30. + d, w) - quarter(30., w));
+            let result = emboss_project_face(&cyl, wall, Vec3::new(30., 0., 10.), &sketch, &[rect], d).unwrap();
+            let added = volume(&result) - volume(&cyl);
+            assert!((added - want).abs() < 1e-4 * want.abs(), "w {w}, d {d}: added {added}, want {want}");
+        }
+        // 58 wide and 10 deep, past the ring's inner circle (r 28) on the overlap side: it builds.
+        let (w, d) = (29., 10.);
+        let rect = Region2 { outer: Loop2::polygon(&[Vec2::new(-w, -2.), Vec2::new(w, -2.), Vec2::new(w, 2.), Vec2::new(-w, 2.)]), holes: vec![] };
+        let want = 4. * 2. * (quarter(30. + d, w) - quarter(30., w));
+        let result = emboss_project_face(&cyl, wall, Vec3::new(30., 0., 10.), &sketch, &[rect], d).unwrap();
+        let added = volume(&result) - volume(&cyl);
+        assert!((added - want).abs() < 1e-4 * want, "w {w}, d {d}: added {added}, want {want}");
+        // 70 wide, its ends would pass the wall: refused, not cut short.
+        let wide =
+            Region2 { outer: Loop2::polygon(&[Vec2::new(-35., -2.), Vec2::new(35., -2.), Vec2::new(35., 2.), Vec2::new(-35., 2.)]), holes: vec![] };
+        let e = emboss_project_face(&cyl, wall, Vec3::new(30., 0., 10.), &sketch, &[wide], 0.5).unwrap_err();
+        assert!(e.to_string().contains("not fitting the selected target face"), "{e}");
+    }
 }
