@@ -4659,3 +4659,34 @@ fn reported_tangent_rollover_cases_still_build() {
     slot_roots_beside_a_hole_s_seam_have_their_bands_checked();
     slot_roots_on_both_sides_of_a_hole_s_seam_build_apart_or_are_refused_overlapping();
 }
+
+/// PROBE ONLY (t2/probe-r10, solidcraft#16818): the slot case above with SolidCraft's fixes
+/// (fixes.json) kept on through the blend, and with none, timed. Asserts nothing.
+#[test]
+fn probe_r10_16818_slot_round_with_fixes_on() {
+    let r4 = 9.0;
+    let d = 2.0;
+    let (v, w) = (-65.0 - r4, top_end_on_side());
+    let step = (v - w) / 16.0;
+    let ys = v - 8.5 * step;
+    let width = 0.04;
+    for keep_fixes in [false, true] {
+        fixes();
+        let b = arm_boss_and_foot_round(r4);
+        let slot = make_box([-38.6, ys - width / 2.0, 5.0], [2.3, width, 2.0]).unwrap();
+        let b = boolean(b, slot, BooleanOp::Subtract).unwrap().unwrap();
+        let rim = top_rim(&b, r4);
+        if !keep_fixes {
+            session::set_thread_fixes(std::iter::empty::<&str>()).unwrap();
+        }
+        let t = std::time::Instant::now();
+        let result = blend(&b, Blend::Round, &rim, &[d], &[], Corners::Filled);
+        let ms = t.elapsed().as_secs_f64() * 1000.0;
+        fixes();
+        let shown = match &result {
+            Ok(_) => "Ok(built)".to_string(),
+            Err(e) => format!("Err({e:?})"),
+        };
+        println!("R10 16818 fixes_on={keep_fixes} {ms:.0}ms {shown}");
+    }
+}
