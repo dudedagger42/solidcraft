@@ -420,24 +420,26 @@ fn polygon_halves(pts: &[[f64; 2]], u: usize, v: usize) -> Vec<Half> {
         .collect()
 }
 
-/// The knee's half-spaces: the silhouette's (in y, z) and x in [0, 5], the outline's (in x, y)
-/// and z in [-1, 4].
+/// The knee's half-spaces: the silhouette's (in y, z) then the outline's (in x, y).
 fn knee_halves() -> Vec<Half> {
     let mut h = polygon_halves(&KNEE_SIDE, 1, 2);
     h.extend(polygon_halves(&KNEE_OUTLINE, 0, 1));
-    h.extend([
-        ([1.0, 0.0, 0.0], 5.0),
-        ([-1.0, 0.0, 0.0], 0.0),
-        ([0.0, 0.0, 1.0], 4.0),
-        ([0.0, 0.0, -1.0], 1.0),
-    ]);
     h
 }
 
 /// The volume of the convex polytope `halves` bound, in closed form: its vertices where three
 /// planes meet within the rest, each face's polygon about its centroid, and the cones from the
-/// polytope's centroid over the faces.
-fn polytope_volume(halves: &[Half]) -> f64 {
+/// polytope's centroid over the faces. A plane given twice counts once.
+fn polytope_volume(given: &[Half]) -> f64 {
+    let mut halves: Vec<Half> = Vec::new();
+    for &(m, d) in given {
+        let twice = halves
+            .iter()
+            .any(|&(n, e)| dot(add(m, n, -1.0), add(m, n, -1.0)) < 1e-24 && (d - e).abs() < 1e-12);
+        if !twice {
+            halves.push((m, d));
+        }
+    }
     let n = halves.len();
     let mut on: Vec<Vec<[f64; 3]>> = vec![Vec::new(); n];
     for i in 0..n {
@@ -533,8 +535,8 @@ fn knee_slopes() -> [([f64; 3], usize, usize); 4] {
 /// slope. The part is convex and the edges and the faces round their ends flat, so the chamfer
 /// carried on until it leaves the part takes exactly the part's material beyond its plane: the
 /// knee kept within each chamfer's half-space, a convex polytope whose volume is closed form.
-/// One edge at 0.5 is built so (the run-out), valid, one solid; 0.0169, within the sliver,
-/// builds as before.
+/// Each edge alone at 0.02 and 0.5 is built so (the run-out), valid, one solid; at 0.0169,
+/// within the sliver, the blend executives build the same.
 #[test]
 fn a_chamfer_running_across_a_sliver_at_its_edges_end_is_carried_on() {
     all_fixes();
@@ -542,19 +544,20 @@ fn a_chamfer_running_across_a_sliver_at_its_edges_end_is_carried_on() {
     let part = polytope_volume(&halves);
     let b = knee();
     assert!(rel(volume(&b), part) < 1e-9, "{} vs {part}", volume(&b));
-    for d in [0.0169, 0.5] {
-        let (p, wall, slope) = knee_slopes()[0];
-        let c = b.copy().unwrap();
-        let e = edge_at(&c, p);
-        let r = blend(&c, Blend::Chamfer, &[e], &[d], &[], Corners::Filled);
-        assert!(r.is_ok(), "d {d}: {r:?}");
-        assert!(c.check(CheckLevel::All).unwrap().is_valid(), "d {d}");
-        assert_eq!(c.solid_count().unwrap(), 1, "d {d}");
-        let mut kept = halves.clone();
-        kept.push(chamfer_half(halves[wall], halves[slope], p, d));
-        let want = polytope_volume(&kept);
-        let v = volume(&c);
-        eprintln!("d {d}: {v} want {want} part {part}");
-        assert!(rel(v, want) < 1e-8, "d {d}: {v} vs {want}");
+    for (p, wall, slope) in knee_slopes() {
+        for d in [0.0169, 0.02, 0.5] {
+            let c = b.copy().unwrap();
+            let e = edge_at(&c, p);
+            let r = blend(&c, Blend::Chamfer, &[e], &[d], &[], Corners::Filled);
+            assert!(r.is_ok(), "{p:?} d {d}: {r:?}");
+            assert!(c.check(CheckLevel::All).unwrap().is_valid(), "{p:?} d {d}");
+            assert_eq!(c.solid_count().unwrap(), 1, "{p:?} d {d}");
+            let mut kept = halves.clone();
+            kept.push(chamfer_half(halves[wall], halves[slope], p, d));
+            let want = polytope_volume(&kept);
+            let v = volume(&c);
+            eprintln!("{p:?} d {d}: {v} want {want} part {part}");
+            assert!(rel(v, want) < 1e-8, "{p:?} d {d}: {v} vs {want}");
+        }
     }
 }
