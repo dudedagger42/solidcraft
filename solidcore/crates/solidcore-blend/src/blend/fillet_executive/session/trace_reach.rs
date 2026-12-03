@@ -94,7 +94,7 @@ fn leaving_tangent(
 /// backward past either end vertex (orthogonal or acute corners, or a closed edge).
 fn oblique_end_reach(
     k: &Kernel,
-    target: &Brep,
+    target: &mut Brep,
     edge_id: EdgeId,
     edge_faces: [Option<FaceId>; 2],
     d_rail: f64,
@@ -127,6 +127,10 @@ fn oblique_end_reach(
             let shares_face = edge::is_connected_to_face(target, side, face0)?
                 || edge::is_connected_to_face(target, side, face1)?;
             if !shares_face {
+                continue;
+            }
+            // a smooth side edge ends no face: the rail rolls on across it (solidcore#3398)
+            if edge::is_tangent_edge(k, target, side, 2.0, false)? {
                 continue;
             }
             let Some(t_side) = leaving_tangent(k, target, side, v)? else {
