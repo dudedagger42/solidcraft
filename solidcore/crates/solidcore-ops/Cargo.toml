@@ -18,6 +18,11 @@ autotests = false
 name = "ops"
 path = "tests/ops/main.rs"
 
+# PROBE ONLY
+[[test]]
+name = "probe_3459b_sweep"
+path = "tests/probe_3459b_sweep.rs"
+
 # The rig's runner keeps its own target: CI and the docs call it by name (`--test kernel_cases`).
 [[test]]
 name = "kernel_cases"
