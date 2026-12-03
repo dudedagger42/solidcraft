@@ -15,11 +15,14 @@
 //! meets a curved face, or a face of it going on past the end only as a sliver narrower than
 //! the band (tangency-labs/solidcraft#19967), along whose own faces the blend's band fits,
 //! gets a plan ([`fits`]): anything else is the executives' to refuse or settle. Two edges
-//! whose lines come within their sections' reaches of each other get no plan: their prisms
-//! would cut into each other's band, which the blend executives settle and the prisms do not.
-//! Two edges on one line between faces in the same two planes, at one size, carry one prism
-//! and are planned (tangency-labs/solidcraft#12316); where their pieces of it meet, the
-//! application finds the second's band already cut and refuses.
+//! that come within their sections' reaches of each other, each taken a reach on past its
+//! ends, get no plan, and nor do two whose lines stay that close across the whole part
+//! ([`in_reach`]): their prisms would cut into each other's band, which the blend executives
+//! settle and the prisms do not. Two edges whose lines only meet well past their ends (the
+//! sloped edges either side of a part's end, tangency-labs/solidcraft#19967) are planned, each
+//! prism cut on its own. Two edges on one line between faces in the same two planes, at one
+//! size, carry one prism and are planned (tangency-labs/solidcraft#12316); where their pieces
+//! of it meet, the application finds the second's band already cut and refuses.
 //!
 //! A concave edge's fill ends where the faces at the edge's ends, carried on, close it. Where
 //! those faces are extrusions along one of the edge's faces' normals (a section extruded, its
@@ -246,8 +249,8 @@ pub fn slab_is_prism(k: &Kernel, b: &Brep, s: &BackingSlab) -> Result<bool> {
 /// (`kind`): `None` where an edge has no wedge ([`straight_wedge`]), a size is not positive and
 /// finite, the faces are too close to flat or to folded for the section, no face at an edge's
 /// ends is curved nor a face of the edge a sliver past one, or a face of the edge is too narrow
-/// for the blend's contact line ([`fits`]), or two edges' lines come within their sections'
-/// reaches of each other and they do not carry one prism ([`one_prism`]).
+/// for the blend's contact line ([`fits`]), or two edges are in reach of each other
+/// ([`in_reach`]) and they do not carry one prism ([`one_prism`]).
 ///
 /// # Errors
 /// The kernel's errors from the wedges and the bounding box.
@@ -288,7 +291,7 @@ pub fn plan(
     for (i, ((a, pa), &da)) in wedges.iter().zip(&plans).zip(each).enumerate() {
         for ((c, pc), &dc) in wedges.iter().zip(&plans).zip(each).skip(i + 1) {
             let apart = line_distance(a.start, a.along, c.start, c.along);
-            if apart <= pa.reach + pc.reach + tolerance
+            if in_reach([a, c], [pa.reach, pc.reach], apart, size, tolerance)
                 && !one_prism([a, c], [da, dc], apart, tolerance)
             {
                 return Ok(None);
@@ -296,6 +299,31 @@ pub fn plan(
         }
     }
     Ok(Some(plans))
+}
+
+/// Whether the prisms of wedges `a` and `c`, reaching `reach` from their edges, may cut into
+/// each other's band (`apart` the distance between their lines, `size` the part's): the edges,
+/// each carried on a reach past both its ends, come within both reaches of each other, or the
+/// lines do and stay within that of each other across the part's size (parallel, or so near it
+/// that each prism runs beside the other's band wherever the part is). Lines that only come
+/// that close well past both edges' ends meet where the prisms are out past each edge's end,
+/// and are not in reach.
+fn in_reach(
+    [a, c]: [&StraightWedge; 2],
+    reach: [f64; 2],
+    apart: f64,
+    size: f64,
+    tolerance: f64,
+) -> bool {
+    let within = reach[0] + reach[1] + tolerance;
+    if apart > within {
+        return false;
+    }
+    if a.along.cross(c.along).length() * size <= within {
+        return true;
+    }
+    let carried = |w: &StraightWedge, r: f64| [w.start - w.along * r, w.end + w.along * r];
+    segment_distance(carried(a, reach[0]), carried(c, reach[1])) <= within
 }
 
 /// Whether two wedges blended `d` carry one prism: their edges lie on one line (`apart` the
@@ -532,6 +560,30 @@ fn leaving_tangent(k: &Kernel, b: &Brep, e: EdgeId, v: VertexId) -> Result<Optio
     Ok(Some(d * (1.0 / len)))
 }
 
+/// The least distance between the segments `[p0, p1]` and `[q0, q1]`, each of positive length.
+fn segment_distance([p0, p1]: [Point3; 2], [q0, q1]: [Point3; 2]) -> f64 {
+    let (u, v, r) = (p1 - p0, q1 - q0, p0 - q0);
+    let (a, e, f) = (u.dot(u), v.dot(v), v.dot(r));
+    let (b, c) = (u.dot(v), u.dot(r));
+    let denom = a * e - b * b;
+    // the closest point's parameter on the first segment, from the lines' closest points, then
+    // the second's from it, each clamped to its segment and the first found again from it
+    let mut s = if denom > EFF_ZERO * a * e {
+        ((b * f - c * e) / denom).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let mut t = (b * s + f) / e;
+    if t < 0.0 {
+        t = 0.0;
+        s = (-c / a).clamp(0.0, 1.0);
+    } else if t > 1.0 {
+        t = 1.0;
+        s = ((b - c) / a).clamp(0.0, 1.0);
+    }
+    ((p0 + u * s) - (q0 + v * t)).length()
+}
+
 /// The least distance between the line through `p` along unit `u` and the line through `q`
 /// along unit `v`.
 fn line_distance(p: Point3, u: Vec3, q: Point3, v: Vec3) -> f64 {
@@ -621,5 +673,31 @@ mod tests {
         let leaning = leaning_box(&mut k, zone * 50.0)?;
         assert!(!slab_is_prism(&k, &leaning, &along_z)?);
         Ok(())
+    }
+
+    /// Segments' distances: crossing, skew past an end, side by side and end to end.
+    #[test]
+    fn segment_distances_measure_the_segments_not_their_lines() {
+        let p = |x: f64, y: f64, z: f64| Point3::new(x, y, z);
+        let d = |a: [Point3; 2], b: [Point3; 2]| segment_distance(a, b);
+        let across = [p(0.0, 0.0, 0.0), p(2.0, 0.0, 0.0)];
+        assert!((d(across, [p(1.0, -1.0, 1.0), p(1.0, 1.0, 1.0)]) - 1.0).abs() < 1e-15);
+        // the lines cross at the origin, the second segment 3 on from it
+        let on = d(across, [p(0.0, 3.0, 0.0), p(0.0, 5.0, 0.0)]);
+        assert!((on - 3.0).abs() < 1e-15, "{on}");
+        assert!(
+            line_distance(
+                p(0.0, 0.0, 0.0),
+                Vec3::new(1.0, 0.0, 0.0),
+                p(0.0, 3.0, 0.0),
+                Vec3::new(0.0, 1.0, 0.0)
+            ) < 1e-15
+        );
+        // parallel, beside each other and one on past the other's end
+        assert!((d(across, [p(1.0, 2.0, 0.0), p(5.0, 2.0, 0.0)]) - 2.0).abs() < 1e-15);
+        let past = d(across, [p(5.0, 4.0, 0.0), p(9.0, 4.0, 0.0)]);
+        assert!((past - 5.0).abs() < 1e-15, "{past}");
+        // the same segment
+        assert!(d(across, across) < 1e-15);
     }
 }
