@@ -1338,7 +1338,8 @@ impl SurfPtGlobalSolver<'_> {
     /// #24997), not the face, and an extension carried on past a closed surface's seam can
     /// curve back into the material nearer the point than the face is. A `found` already on
     /// an extension, or a surface whose natural domain cannot be read, takes any nearer minimum
-    /// in `domains`, as before.
+    /// in `domains`, as before. Without starts (a surface without B-spline net) the domain is
+    /// not read.
     fn nearer_net_minimum<O: SolutionObject>(
         &mut self,
         k: &Kernel,
@@ -3050,5 +3051,115 @@ mod tests {
             "foot {uv:?} off the face, {d} away"
         );
         assert!((d - 0.740_083_445).abs() < 1e-6, "foot {uv:?}: {d}");
+    }
+
+    /// A minimise that ends off a lazy analytic surface (a cylinder without its NURB) has no
+    /// net to start from, so its check for a nearer net minimum must not make and keep the
+    /// surface's NURB to read its natural domain: a solver built later tests whether the
+    /// surface has one ([`Surface::stand_in_key_domain`]), and would take another path.
+    #[test]
+    fn an_off_surface_minimum_on_a_lazy_cylinder_keeps_it_lazy() {
+        use crate::geom::vector3d::Vec3;
+        use crate::surface::cone::Cone;
+
+        let k = Kernel::default();
+        let s = Surface::from(Cone::new_cylinder_bounded(
+            Point3::ZERO,
+            Vec3::X,
+            Vec3::Y,
+            2.0,
+            0.0,
+            360.0,
+            3.0,
+            false,
+            false,
+            false,
+        ));
+        let lazy = |s: &Surface| match s.kind() {
+            SurfaceKind::Cone(c) => c.rev().base().gw_nurb().is_none(),
+            _ => unreachable!(),
+        };
+        assert!(lazy(&s));
+        let domain = s.step_uv_domain();
+        let mut g = SurfPtGlobalSolver::new(
+            &k,
+            &s,
+            &domain,
+            SolverOperation::Minimize,
+            Point3::new(5.0, 0.3, 1.0),
+            1e-6,
+            None,
+            SolutionRequested::Single,
+        )
+        .unwrap();
+        let solved = g.solve(&k, Some(Srf)).unwrap();
+        assert_eq!(solved.len(), 1);
+        assert!(solved.get(0).unwrap().start.solution_value > 1.0);
+        assert!(lazy(&s), "the solve kept a NURB on the cylinder");
+    }
+
+    fn lazy_cyl() -> Surface {
+        Surface::from(crate::surface::cone::Cone::new_cylinder_bounded(
+            Point3::ZERO,
+            crate::geom::vector3d::Vec3::X,
+            crate::geom::vector3d::Vec3::Y,
+            2.0,
+            0.0,
+            360.0,
+            3.0,
+            false,
+            false,
+            false,
+        ))
+    }
+
+    fn is_lazy(s: &Surface) -> bool {
+        match s.kind() {
+            SurfaceKind::Cone(c) => c.rev().base().gw_nurb().is_none(),
+            _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn zz_probe_stages() {
+        let k = Kernel::default();
+        let s = lazy_cyl();
+        let domain = s.step_uv_domain();
+        eprintln!("PROBE domain {domain:?} lazy0 {}", is_lazy(&s));
+        let mut g = SurfPtGlobalSolver::new(&k, &s, &domain, SolverOperation::Minimize,
+            Point3::new(5.0, 0.3, 1.0), 1e-6, None, SolutionRequested::Single).unwrap();
+        eprintln!("PROBE after new {}", is_lazy(&s));
+        let r = g.find_rough_guess(&k);
+        eprintln!("PROBE after rough {} {:?}", is_lazy(&s), r.as_ref().map(|r| r.uv));
+        let mut uv = r.map(|r| r.uv).unwrap_or(Point2::new(10.0, 1.0));
+        let _ = g.refine_guess(&k, &mut uv);
+        eprintln!("PROBE after refine {} {uv:?}", is_lazy(&s));
+        let _ = g.seams_status_ignored(&k, uv);
+        eprintln!("PROBE after seams_status {}", is_lazy(&s));
+        let _ = g.crease_subdomains();
+        eprintln!("PROBE after crease {}", is_lazy(&s));
+        let s2 = lazy_cyl();
+        let mut g2 = SurfPtGlobalSolver::new(&k, &s2, &domain, SolverOperation::Minimize,
+            Point3::new(5.0, 0.3, 1.0), 1e-6, None, SolutionRequested::Single).unwrap();
+        let solved = g2.solve(&k, Some(Srf));
+        eprintln!("PROBE after solve {} {:?}", is_lazy(&s2), solved.as_ref().ok().and_then(|x| x.get(0)).map(|x| (x.start.parameters, x.start.solution_value)));
+    }
+
+    #[test]
+    fn zz_probe_direct() {
+        let k = Kernel::default();
+        let s = lazy_cyl();
+        let domain = s.step_uv_domain();
+        let mut g = SurfPtGlobalSolver::new(&k, &s, &domain, SolverOperation::Minimize,
+            Point3::new(5.0, 0.3, 1.0), 1e-6, None, SolutionRequested::Single).unwrap();
+        let mut found: Solution<Srf> = Solution::new();
+        found.num_variables = 2;
+        found.num_objects = 1;
+        found.objects[0] = Some(Srf);
+        found.start.parameters[0] = 3.4;
+        found.start.parameters[1] = 1.0;
+        found.start.solution_value = 3.0;
+        let r = g.nearer_net_minimum(&k, Some(Srf), &[domain], Point2::new(3.4, 1.0), &found);
+        eprintln!("PROBE direct {} {:?}", is_lazy(&s), r.map(|x| x.is_some()));
     }
 }
