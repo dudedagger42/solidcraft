@@ -106,3 +106,39 @@ fn probe_case4() {
         }
     }
 }
+
+#[test]
+fn probe_case1_and_2() {
+    let l = |a: [f64; 2], b: [f64; 2]| Seg2::Line { a: Vec2::new(a[0], a[1]), b: Vec2::new(b[0], b[1]) };
+    let start = (-20.0f64).atan2(-78.75);
+    let segs = vec![
+        l([0.0, 0.0], [12.0, 0.0]),
+        l([12.0, 0.0], [12.0, -24.0]),
+        l([12.0, -24.0], [2.5, -24.0]),
+        Seg2::Arc { center: Vec2::new(81.25, -4.0), radius: 81.25, start, sweep: -std::f64::consts::PI - start },
+        l([0.0, -4.0], [0.0, 0.0]),
+    ];
+    let hull = extrude(&Plane::XZ, &[Region2 { outer: Loop2 { segs }, holes: vec![] }], 0.0, 9.0).unwrap().pop().unwrap();
+    eprintln!("hull vol {}", vol(&hull));
+    let first = chamfer(&hull, &tangent_chain(&hull, &[Vec3::new(0.0, 0.0, 2.0)]).unwrap(), 2.0);
+    match first {
+        Ok(m) => {
+            eprintln!("case1 first ok vol {}", vol(&m));
+            match chamfer(&m, &[Vec3::new(3.532, 1.0, 24.0)], 0.5) {
+                Ok(n) => eprintln!("case1 second ok vol {} validity {:?}", vol(&n), n.validity()),
+                Err(e) => eprintln!("case1 second ERR {e}"),
+            }
+        }
+        Err(e) => eprintln!("case1 first ERR {e}"),
+    }
+    let bar = solidcraft_kernel::box_solid(Vec3::new(-2.0, -11.0, 0.0), Vec3::new(2.0, 0.0, 5.0)).unwrap();
+    let neck = solidcraft_kernel::cylinder(Vec3::new(0.0, -15.0, 2.5), Vec3::Y, 1.5, 5.0).unwrap();
+    let bar = boolean(&bar, &neck, BoolOp::Union).unwrap().unwrap();
+    eprintln!("case2 bar vol {}", vol(&bar));
+    for d in [0.49, 0.5, 0.51] {
+        match chamfer(&bar, &[Vec3::new(2.0, -11.0, 2.5), Vec3::new(-2.0, -11.0, 2.5)], d) {
+            Ok(m) => eprintln!("case2 d {d} ok vol {} validity {:?}", vol(&m), m.validity()),
+            Err(e) => eprintln!("case2 d {d} ERR {e}"),
+        }
+    }
+}
