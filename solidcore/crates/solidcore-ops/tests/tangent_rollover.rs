@@ -4975,7 +4975,8 @@ mod split_suite {
         // controls: a corner's split outside its bands
         row("corner3-corner-strip-far-round", Corner3, R, &[split!(TOP, [0.0, 6.0, 0.0], Y)], C3_FAR, [P, P]),
         row("corner3-corner-strip-far-chamfer", Corner3, C, &[split!(TOP, [0.0, 6.0, 0.0], Y)], C3_FAR, [P, P]),
-        // the rows that fail today
+        // the rows that fail today, and the slanted splits across a plane's rail, which fail
+        // only in the application (EXPERIMENT.md) and pass at both levels here
         row("box-2strips-round", Bx, R, &[split!(TOP, [0.0, 1.0, 0.0], Y), split!(TOP, [0.0, 2.5, 0.0], Y)], BOX_E, [F("failed inside: BlendFailed 1001, Corner Edge Computation Failure"), F("failed inside: corner step, Corner Edge Computation Failure")]),
         row("box-2strips-chamfer", Bx, C, &[split!(TOP, [0.0, 1.0, 0.0], Y), split!(TOP, [0.0, 2.5, 0.0], Y)], BOX_E, [F("failed inside: BlendFailed 1001, Corner Edge Computation Failure"), F("failed inside: corner step, Corner Edge Computation Failure")]),
         row("box-3strips-round", Bx, R, &[split!(TOP, [0.0, 1.0, 0.0], Y), split!(TOP, [0.0, 2.0, 0.0], Y), split!(TOP, [0.0, 3.0, 0.0], Y)], BOX_E, [F("failed inside: BlendFailed 1001, Corner Edge Computation Failure"), F("failed inside: corner step, Corner Edge Computation Failure")]),
@@ -5273,7 +5274,11 @@ mod split_suite {
         let ran = session::with_body("split_suite", b, |k, br| {
             let all = br.edge_list().to_vec();
             let es: Vec<EdgeId> = edges.iter().map(|&i| all[i]).collect();
-            let input = br.clone_standing_for_self()?;
+            let input = if plan {
+                Some(br.clone_standing_for_self()?)
+            } else {
+                None
+            };
             let (failed, recorded) = {
                 let mut s = FilletSession::new(k, br)?;
                 let prepared = if kind == Blend::Chamfer {
@@ -5299,8 +5304,8 @@ mod split_suite {
                 (step.err().map(|e| session_outcome(&s, &e)), s.take_plan())
             };
             let plan = recorded
-                .filter(|_| plan)
-                .map(|p| p.canonical(k, &input).map_err(|e| e.to_string()));
+                .zip(input.as_ref())
+                .map(|(p, input)| p.canonical(k, input).map_err(|e| e.to_string()));
             if failed.is_some() {
                 return Ok(SessionRun { failed, plan });
             }
@@ -5320,8 +5325,8 @@ mod split_suite {
         }
     }
 
-    /// `kind` at `size` on the edges through `picks` of `body()`, at `level`. A panic is a
-    /// failure inside.
+    /// `kind` at `size` on the edges through `picks` of `body()`, at `level`. A panic of the
+    /// blend is a failure inside; one of the body or the picks fails the test.
     fn run(
         body: &dyn Fn() -> Body,
         picks: &[[f64; 3]],
@@ -5329,13 +5334,11 @@ mod split_suite {
         size: f64,
         level: Level,
     ) -> Outcome {
-        catch_unwind(AssertUnwindSafe(|| {
-            let b = body();
-            let edges = picked(&b, picks);
-            match level {
-                Level::Ops => ops_level(&b, kind, size, &edges),
-                Level::Session => session_level(&b, kind, size, &edges, false).0,
-            }
+        let b = body();
+        let edges = picked(&b, picks);
+        catch_unwind(AssertUnwindSafe(|| match level {
+            Level::Ops => ops_level(&b, kind, size, &edges),
+            Level::Session => session_level(&b, kind, size, &edges, false).0,
         }))
         .unwrap_or_else(|p| {
             let why = p
@@ -5350,7 +5353,7 @@ mod split_suite {
     /// `f` over `items` on a few threads (each with SolidCraft's fixes), in order.
     fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
         let next = AtomicUsize::new(0);
-        let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(8));
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(6));
         let mut out: Vec<(usize, R)> = std::thread::scope(|scope| {
             let workers: Vec<_> = (0..threads)
                 .map(|_| {
@@ -5520,26 +5523,41 @@ mod split_suite {
         SizeRow { id: "foot-round-3", kind: R, size: 3.0, today: [P, P] },
         SizeRow { id: "foot-round-4.5", kind: R, size: 4.5, today: [F("refused naming 3.99, but 4 builds"), F("refused naming no size")] },
         SizeRow { id: "foot-round-6", kind: R, size: 6.0, today: [F("refused naming 3.99, but 4 builds"), F("refused naming no size")] },
-        SizeRow { id: "foot-round-9", kind: R, size: 9.0, today: [P, P] },
+        SizeRow { id: "foot-round-9", kind: R, size: 9.0, today: [F("builds, although 4.5 is refused naming 3.99"), P] },
         SizeRow { id: "foot-chamfer-3", kind: C, size: 3.0, today: [P, P] },
         SizeRow { id: "foot-chamfer-4.5", kind: C, size: 4.5, today: [F("refused naming 3.99, but 4 builds"), F("refused naming no size")] },
         SizeRow { id: "foot-chamfer-6", kind: C, size: 6.0, today: [F("refused naming 3.99, but 4 builds"), F("refused naming no size")] },
-        SizeRow { id: "foot-chamfer-9", kind: C, size: 9.0, today: [P, P] },
+        SizeRow { id: "foot-chamfer-9", kind: C, size: 9.0, today: [F("builds, although 4.5 is refused naming 3.99"), P] },
         ]
     };
 
     /// Invariant 4 for one blend: a refusal names a size `s`; `s` builds a valid body and
-    /// `s + max(1e-3 s, 1e3 tol)` is refused. A blend that builds names nothing and holds it.
+    /// `s + max(1e-3 s, 1e3 tol)` is refused. A blend that builds names nothing and holds it
+    /// here (the probe rows also check it against the sizes the others name).
     fn named_size_holds(
         body: &dyn Fn() -> Body,
         picks: &[[f64; 3]],
         kind: Blend,
         size: f64,
         level: Level,
+    ) -> (Outcome, Result<(), String>) {
+        let asked = run(body, picks, kind, size, level);
+        (
+            asked.clone(),
+            named_size_of(body, picks, kind, level, &asked),
+        )
+    }
+
+    fn named_size_of(
+        body: &dyn Fn() -> Body,
+        picks: &[[f64; 3]],
+        kind: Blend,
+        level: Level,
+        asked: &Outcome,
     ) -> Result<(), String> {
-        let named = match run(body, picks, kind, size, level) {
+        let named = match asked {
             Outcome::Built { valid: true, .. } => return Ok(()),
-            Outcome::Refused { size: Some(s), .. } => s,
+            Outcome::Refused { size: Some(s), .. } => *s,
             other => return Err(format!("{other:?}")),
         };
         let tol = body().tolerance().unwrap();
@@ -5597,9 +5615,30 @@ mod split_suite {
                 });
             }
         }
-        let held = par_map(&cases, |c| {
+        let ran = par_map(&cases, |c| {
             named_size_holds(c.body, c.picks, c.kind, c.size, c.level)
         });
+        // a size above one a refusal names must not build either
+        let held: Vec<Result<(), String>> = cases
+            .iter()
+            .zip(&ran)
+            .map(|(c, (asked, held))| {
+                let below = cases.iter().zip(&ran).find_map(|(o, (got, _))| match got {
+                    Outcome::Refused { size: Some(s), .. }
+                        if o.kind == c.kind && o.level == c.level && *s < c.size =>
+                    {
+                        Some((o.id, *s))
+                    }
+                    _ => None,
+                });
+                match (asked, below) {
+                    (Outcome::Built { .. }, Some((id, s))) => {
+                        Err(format!("builds, although {id} is refused naming {s}"))
+                    }
+                    _ => held.clone(),
+                }
+            })
+            .collect();
         let mut wrong = Vec::new();
         for (c, held) in cases.iter().zip(&held) {
             match (c.today, held) {
@@ -5637,8 +5676,9 @@ mod split_suite {
         (b, pick)
     }
 
-    /// The cylinder of the rim rows with a notch at `degrees` round it from its seam, and a
-    /// point on the rim opposite the notch, off its seam.
+    /// The cylinder of the rim rows with a notch 4 wide and 3 deep at `degrees` round it from
+    /// its seam, and a point on the rim opposite the notch, off its seam. Rounded r 1: the
+    /// rim rows' r 3 is wider than the notch's walls.
     fn notched_rim(degrees: f64) -> (Body, [f64; 3]) {
         let (s, c) = degrees.to_radians().sin_cos();
         let notch = make_box([15.0 * c - 2.0, 15.0 * s - 2.0, 17.0], [4.0, 4.0, 4.0]).unwrap();
@@ -5707,10 +5747,7 @@ mod split_suite {
             .flat_map(|r| LEVELS.map(|l| (r, l)))
             .collect();
         let held = par_map(&probes, |(r, level)| {
-            (
-                run(&plate_and_boss, FOOT, r.kind, r.size, *level),
-                named_size_holds(&plate_and_boss, FOOT, r.kind, r.size, *level),
-            )
+            named_size_holds(&plate_and_boss, FOOT, r.kind, r.size, *level)
         });
         for ((r, level), (o, held)) in probes.iter().zip(held) {
             println!("SIZE|{}|{level:?}|{o:?}|{held:?}", r.id);
