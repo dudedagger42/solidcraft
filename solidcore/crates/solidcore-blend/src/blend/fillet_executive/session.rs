@@ -8125,12 +8125,14 @@ impl SolverGeometryAccess<FilletObject> for SessionObjects<'_> {
                     near_ends.extend_from_slice(pair);
                 }
             }
+            eprintln!("DBG19967 near {near_ends:?}");
             self.bands_meeting_at_free_ends = near_ends;
             return Ok(false);
         }
         if crossing.is_empty() {
             return Ok(true);
         }
+        eprintln!("DBG19967 crossing {crossing:?}");
         self.bands_crossing_past_ends = crossing;
         Ok(false)
     }
