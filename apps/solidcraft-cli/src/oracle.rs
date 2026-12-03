@@ -333,3 +333,21 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let failed = results.iter().filter(|r| !r["pass"].as_bool().unwrap_or(false) && !r["skipped"].as_bool().unwrap_or(false)).count();
     if failed > 0 { Err(format!("{failed} oracle case(s) failed")) } else { Ok(()) }
 }
+
+#[cfg(test)]
+mod diag_25697 {
+    #[test]
+    fn diag_77_step() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/oracle/77-fillet-variable-linear");
+        let recipe = super::read_json(&format!("{dir}/recipe.json")).unwrap();
+        let script = super::recipe::to_script(&recipe).unwrap();
+        let mut s = solidcraft_engine::Session::default();
+        s.run_script(&script).unwrap();
+        let st = s.model.state();
+        let bytes = solidcraft_engine::io::export(&st, &[], solidcraft_engine::io::Format::Step, "oracle").unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        println!("DIAG-STEP-BEGIN\n{text}\nDIAG-STEP-END");
+        let imp = solidcraft_engine::kernel::step_import(&text).unwrap();
+        println!("DIAG-WARN {:?}", imp.warnings);
+    }
+}
