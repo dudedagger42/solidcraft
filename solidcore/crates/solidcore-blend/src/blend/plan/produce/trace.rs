@@ -196,10 +196,15 @@ fn rail(cx: &ProduceCx<'_>, e: EdgeId) -> Result<Rail> {
     let curve = edge::curve(b, e)?
         .cloned()
         .ok_or_else(|| SolidError::invalid_input(OP, "a rail edge has no curve"))?;
-    let interval = edge::interval(b, e)?;
+    let mut range = edge::interval(b, e).map(|i| [i.min(), i.max()])?;
+    if !(range[0].is_finite() && range[1].is_finite() && range[0] <= range[1]) {
+        // a pseudo-B-rep rail edge leaves its interval unset: the rail is its whole curve
+        let natural = curve.natural_interval();
+        range = [natural.min(), natural.max()];
+    }
     Ok(Rail {
         curve,
-        range: [interval.min(), interval.max()],
+        range,
         pseudo_edge: Some(e),
     })
 }
