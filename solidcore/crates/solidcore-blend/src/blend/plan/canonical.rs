@@ -5,11 +5,13 @@
 //!
 //! Deviations: not ported. A foot is told by its support's kind and surface class and by the
 //! two ends of its rail over the merged piece (sorted, so neither the rail's direction nor
-//! the piece's side matters); the two feet of a track are ordered by its first piece. An
-//! open track runs from its lexicographically lower end. A closed track's places are taken
-//! from its first event that is not `Closes` (its `Closes` lies at the lowest vertex, which a
-//! split may move); a closed track with no other event has no place to measure from, and its
-//! feet are told by kind and class only.
+//! the piece's side matters; the rail between its ends is not compared); a track's two feet
+//! are ordered by its first piece, and tracks by length and first foot. An open track runs
+//! from its lower end. A closed track's places are measured from its event at the lowest
+//! point other than `Closes` (its `Closes` lies at the lowest vertex, which a split may move);
+//! a closed track with no other event has no place to measure from, and its feet are told by
+//! kind and class only. A closed track's direction is the chain's. Points are compared
+//! rounded to a micrometre where they order things.
 
 use core::fmt::Write as _;
 
@@ -74,11 +76,17 @@ impl BlendPlan {
     /// A face's surface or a rail cannot be read.
     pub fn canonical(&self, k: &Kernel, b: &Brep) -> Result<CanonicalPlan> {
         let tol = b.tolerance();
-        let tracks = self
+        let mut tracks: Vec<CanonicalTrack> = self
             .tracks
             .iter()
             .map(|t| track(k, b, t, tol))
             .collect::<Result<_>>()?;
+        // tracks in a canonical order, not the picks'
+        tracks.sort_by(|a, b| {
+            a.key()
+                .partial_cmp(&b.key())
+                .unwrap_or(core::cmp::Ordering::Equal)
+        });
         Ok(CanonicalPlan { tracks })
     }
 }
@@ -156,6 +164,16 @@ fn size_near(a: SizeLaw, b: SizeLaw, tol: f64) -> bool {
 }
 
 impl CanonicalTrack {
+    /// What orders tracks: open first, then by length and the first foot's end, rounded.
+    fn key(&self) -> (bool, f64, [f64; 3]) {
+        let first = self
+            .pieces
+            .first()
+            .and_then(|p| p.feet[0].ends)
+            .map_or([0.0; 3], |e| rounded(e[0]));
+        (self.closed, (self.length * 1e3).round(), first)
+    }
+
     fn agrees(&self, o: &Self, tol: f64) -> bool {
         let opt = |a: Option<f64>, b: Option<f64>| match (a, b) {
             (Some(a), Some(b)) => near(a, b, tol),
@@ -188,6 +206,11 @@ impl CanonicalTrack {
                 .zip(&o.events)
                 .all(|(a, b)| opt(a.t, b.t) && a.what == b.what && near3(a.point, b.point, tol))
     }
+}
+
+/// `p` rounded to a micrometre, so that a tie read through two splits still ties.
+fn rounded(p: [f64; 3]) -> [f64; 3] {
+    p.map(|x| (x * 1e3).round() / 1e3 + 0.0)
 }
 
 fn xyz(p: Point3) -> [f64; 3] {
@@ -332,9 +355,12 @@ fn run_ends(k: &Kernel, run: &[&Piece], side: usize) -> Result<[[f64; 3]; 2]> {
 fn track(k: &Kernel, b: &Brep, t: &BlendTrack, tol: f64) -> Result<CanonicalTrack> {
     let length = t.chain.edges.last().map_or(0.0, |e| e.t1);
     let kept: Vec<&Event> = t.events.iter().filter(|e| !dropped(e)).collect();
+    let closed = t.chain.closed.then_some(length);
+    let same =
+        |a: f64, b: f64| near(a, b, tol) || closed.is_some_and(|l| near((a - b).abs(), l, tol));
     let boundary = |at: f64| {
         kept.iter()
-            .any(|e| !matches!(e.kind, EventKind::Closes) && near(e.at.t, at, tol))
+            .any(|e| !matches!(e.kind, EventKind::Closes) && same(e.at.t, at))
     };
     // runs of pieces with no kept event between them
     let mut runs: Vec<Vec<&Piece>> = Vec::new();
@@ -344,11 +370,16 @@ fn track(k: &Kernel, b: &Brep, t: &BlendTrack, tol: f64) -> Result<CanonicalTrac
             _ => runs.push(vec![p]),
         }
     }
+    // a closed track's places are measured from its event at the lowest point
     let anchor = kept
         .iter()
         .filter(|e| !matches!(e.kind, EventKind::Closes))
-        .map(|e| e.at.t)
-        .next();
+        .min_by(|a, b| {
+            rounded(xyz(a.at.point))
+                .partial_cmp(&rounded(xyz(b.at.point)))
+                .unwrap_or(core::cmp::Ordering::Equal)
+        })
+        .map(|e| e.at.t);
     if t.chain.closed && runs.len() > 1 && !boundary(0.0) {
         // the closure point is no boundary: the last run goes on into the first
         if let Some(last) = runs.pop() {
@@ -362,7 +393,7 @@ fn track(k: &Kernel, b: &Brep, t: &BlendTrack, tol: f64) -> Result<CanonicalTrac
     // the direction of an open track: from its lower end
     let reversed = !t.chain.closed
         && match (kept.first(), kept.last()) {
-            (Some(a), Some(z)) => xyz(z.at.point) < xyz(a.at.point),
+            (Some(a), Some(z)) => rounded(xyz(z.at.point)) < rounded(xyz(a.at.point)),
             _ => false,
         };
     let map = |at: f64| -> Option<f64> {
@@ -376,7 +407,6 @@ fn track(k: &Kernel, b: &Brep, t: &BlendTrack, tol: f64) -> Result<CanonicalTrac
     };
     let positioned = !t.chain.closed || anchor.is_some();
     let mut pieces = Vec::with_capacity(runs.len());
-    let mut swap = None;
     for run in &runs {
         let (Some(first), Some(last)) = (run.first(), run.last()) else {
             continue;
@@ -412,18 +442,7 @@ fn track(k: &Kernel, b: &Brep, t: &BlendTrack, tol: f64) -> Result<CanonicalTrac
         let (Some(fb), Some(fa)) = (feet.pop(), feet.pop()) else {
             continue;
         };
-        // ends rounded to a micrometre, so that a tie read through two splits still ties
-        let key = |f: &Foot| {
-            let rounded = f
-                .ends
-                .map_or([0.0; 3], |e| e[0])
-                .map(|x| (x * 1e3).round() / 1e3 + 0.0);
-            (f.support, f.class, rounded)
-        };
-        let s = *swap.get_or_insert_with(|| {
-            key(&fb).partial_cmp(&key(&fa)) == Some(core::cmp::Ordering::Less)
-        });
-        let feet = if s { [fb, fa] } else { [fa, fb] };
+        let feet = [fa, fb];
         let span = if positioned {
             match (map(first.spine.t0), map(last.spine.t1)) {
                 (Some(a), Some(z)) => {
@@ -448,7 +467,29 @@ fn track(k: &Kernel, b: &Brep, t: &BlendTrack, tol: f64) -> Result<CanonicalTrac
         };
         pieces.push(CanonicalPiece { t: span, feet });
     }
-    let swap = swap.unwrap_or(false);
+    let by_start = |a: &CanonicalPiece, b: &CanonicalPiece| {
+        a.t.map_or(-1.0, |t| t[0])
+            .partial_cmp(&b.t.map_or(-1.0, |t| t[0]))
+            .unwrap_or(core::cmp::Ordering::Equal)
+    };
+    pieces.sort_by(by_start);
+    // the feet are ordered by the first piece in canonical order
+    let key = |f: &Foot| {
+        (
+            f.support,
+            f.class,
+            rounded(f.ends.map_or([0.0; 3], |e| e[0])),
+        )
+    };
+    let swap = pieces.first().is_some_and(|p| {
+        let [fa, fb] = &p.feet;
+        key(fb).partial_cmp(&key(fa)) == Some(core::cmp::Ordering::Less)
+    });
+    if swap {
+        for p in &mut pieces {
+            p.feet.swap(0, 1);
+        }
+    }
     let mut events = Vec::with_capacity(kept.len());
     for e in &kept {
         let at = if matches!(e.kind, EventKind::Closes) {
@@ -473,7 +514,6 @@ fn track(k: &Kernel, b: &Brep, t: &BlendTrack, tol: f64) -> Result<CanonicalTrac
             .unwrap_or(core::cmp::Ordering::Equal)
     };
     events.sort_by(|a, b| by_t(&a.t, &b.t).then_with(|| a.what.cmp(&b.what)));
-    pieces.sort_by(|a, b| by_t(&a.t.map(|t| t[0]), &b.t.map(|t| t[0])));
     Ok(CanonicalTrack {
         closed: t.chain.closed,
         length,

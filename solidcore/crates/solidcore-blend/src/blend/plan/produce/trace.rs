@@ -11,8 +11,8 @@
 //! writes that `Switch` (a representation border). Where two pieces on the same faces meet at
 //! a vertex the seam of a side's face arrives at, it writes a `Switch` across that seam.
 //!
-//! Deviations: not ported. Side A of each chain edge is the edge use whose orientation, run
-//! the chain's way, is that of the first chain edge's first edge use (on a consistently
+//! Deviations: not ported. Side A of each chain edge is the edge use whose orientation, taken
+//! the way the chain runs over that edge, is that of the first chain edge's first edge use (on a consistently
 //! oriented body the face on one side of the run is always on the same side); each rail goes
 //! to the side of the face its pseudo-B-rep edge names (`FilletEdge::orig_face`). A border is
 //! written only where `query::faces_continue` proves it a split; any other change of face at
@@ -61,7 +61,9 @@ pub fn produce(cx: &mut ProduceCx<'_>, chain: &Chain, out: &mut TrackBuilder) ->
     let Some(reference) = first_use_of(cx, first.edge)? else {
         return Ok(Claimed::Nothing);
     };
-    let along = eu::orientation(&*cx.target, reference)? == OrientType::Same;
+    // side A is the first chain edge's first edge use's (design §2.3): `along` is that use's
+    // orientation run the chain's way
+    let along = (eu::orientation(&*cx.target, reference)? == OrientType::Same) != first.reversed;
     let mut drafts: Vec<(usize, PieceDraft)> = Vec::new();
     for (at, ce) in chain.edges.iter().enumerate() {
         for (index, solver) in cx.solvers.iter().enumerate() {

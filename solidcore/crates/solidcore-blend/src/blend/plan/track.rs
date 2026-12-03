@@ -317,6 +317,12 @@ impl TrackBuilder {
         &self.chain
     }
 
+    /// The events added so far, in the order they were added.
+    #[must_use]
+    pub fn events(&self) -> &[Event] {
+        &self.events
+    }
+
     /// The stretches of the pieces added so far, in the order they were added.
     #[must_use]
     pub fn spines(&self) -> Vec<SpineRange> {

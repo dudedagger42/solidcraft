@@ -844,6 +844,7 @@ fn run_with<T: Answer>(
         fn drop(&mut self) {
             CURRENT.with(|c| c.set(None));
             IN_CALL.with(|d| d.set(d.get().saturating_sub(1)));
+            solidcore::blend::fillet_executive::session::stop_recording_blend_plans();
         }
     }
     if in_call() || IN_HOOK.with(Cell::get) {

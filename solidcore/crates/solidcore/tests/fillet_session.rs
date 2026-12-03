@@ -967,6 +967,82 @@ mod plan_records {
         rails_are_built(&k, &b, &plan);
     }
 
+    /// Rounds the edges of `b` through `points` at `size` in one session; the plan.
+    fn rounded(k: &mut Kernel, b: &mut Brep, points: &[Point3], size: f64) -> BlendPlan {
+        let edges: Vec<EdgeId> = points.iter().map(|&p| edge_through(k, b, p)).collect();
+        let plan = {
+            let mut s = FilletSession::new(k, b).unwrap();
+            s.prepare_constant_radius_edges(k, &edges, size, 1, 1, 1.0)
+                .unwrap();
+            s.do_fillet(k).unwrap();
+            s.take_plan().unwrap()
+        };
+        stitch_and_orient(k, b, &StitchAndOrientOptions::default()).unwrap();
+        plan
+    }
+
+    /// The top edges of a box whose vertical edges are rounded r 5 continue each other G1:
+    /// three of them (two lines and the arc between, run against at least one edge's own
+    /// direction) are one open chain of their lengths; all eight are one closed chain, which
+    /// starts at its lowest vertex.
+    #[test]
+    fn tangent_edges_make_one_chain() {
+        let mut k = Kernel::default();
+        let base = |k: &mut Kernel| {
+            let mut b = create_box(k, Point3::new(0.0, 0.0, 0.0), 40.0, 30.0, 20.0).unwrap();
+            let verticals = [(0.0, 0.0), (40.0, 0.0), (40.0, 30.0), (0.0, 30.0)];
+            rounded(
+                k,
+                &mut b,
+                &verticals.map(|(x, y)| Point3::new(x, y, 10.0)),
+                5.0,
+            );
+            b
+        };
+        let arc = 5.0 * PI / 2.0;
+        let c = 5.0 * (1.0 - core::f64::consts::FRAC_1_SQRT_2);
+        let three = [
+            Point3::new(20.0, 0.0, 20.0),
+            Point3::new(c, c, 20.0),
+            Point3::new(0.0, 15.0, 20.0),
+        ];
+        let mut open = base(&mut k);
+        let plan = rounded(&mut k, &mut open, &three, 1.0);
+        let [track] = plan.tracks.as_slice() else {
+            panic!("{:?}", plan.tracks.len());
+        };
+        let chain = &track.chain;
+        assert!(!chain.closed);
+        assert_eq!(chain.edges.len(), 3);
+        let length = 35.0 + 25.0 + arc;
+        assert!((chain.edges[2].t1 - length).abs() < 1e-6, "{chain:?}");
+        for pair in chain.edges.windows(2) {
+            assert!((pair[0].t1 - pair[1].t0).abs() < 1e-12);
+        }
+        let all: Vec<Point3> = [
+            (20.0, 0.0),
+            (40.0, 15.0),
+            (20.0, 30.0),
+            (0.0, 15.0),
+            (c, c),
+            (40.0 - c, c),
+            (40.0 - c, 30.0 - c),
+            (c, 30.0 - c),
+        ]
+        .map(|(x, y)| Point3::new(x, y, 20.0))
+        .to_vec();
+        let mut b = base(&mut k);
+        let plan = rounded(&mut k, &mut b, &all, 1.0);
+        let [track] = plan.tracks.as_slice() else {
+            panic!("{:?}", plan.tracks.len());
+        };
+        let chain = &track.chain;
+        assert!(chain.closed);
+        assert_eq!(chain.edges.len(), 8);
+        let length = 2.0 * (30.0 + 20.0) + 4.0 * arc;
+        assert!((chain.edges[7].t1 - length).abs() < 1e-6, "{chain:?}");
+    }
+
     /// While recording is on, each session's last plan is kept with its canonical form, and
     /// taking them empties the record.
     #[test]

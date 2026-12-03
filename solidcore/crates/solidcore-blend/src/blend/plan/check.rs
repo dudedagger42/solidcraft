@@ -182,6 +182,18 @@ fn pieces_end_in_events(track: &BlendTrack, tol: f64) -> Result<(), PlanDefect> 
             }
         }
     }
+    if let (Some(l), Some(first), Some(last)) = (length, track.pieces.first(), track.pieces.last())
+    {
+        // a closed track's pieces go all the way round
+        let gap = first.spine.t0 + (l - last.spine.t1);
+        if gap.abs() > tol {
+            return Err(PlanDefect::GapBetweenPieces {
+                track: track.id.0,
+                after_piece: last.id.0,
+                gap,
+            });
+        }
+    }
     let span = track
         .pieces
         .first()

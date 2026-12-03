@@ -1065,27 +1065,38 @@ What the code does where this section left a choice open, or departs from it:
   switch is a no-op. Added read accessors `chain()`, `spines()`, `has_event_at()`.
 - `read.rs` is plain lookups (BT-01).
 - A plan from an earlier call is dropped at `creation_smooth`, the first step of every
-  `create_fillet_brep`: a refusal before the trace leaves no plan (BT-03).
-- The recorder (BT-03) builds chains as 2.4 says; a chain's size and section are its first solver's.
-  Until BT-16, BT-17 and BT-20 record them, it gives each chain end and inner vertex no producer gave an
-  event the event the session's corner there stands for (`End` for an End corner, `VertexRegion`
-  otherwise, `Closes` at a closed chain's start); an open chain's end event lies where its pieces end.
-- The trace (BT-03): side A of each chain edge follows the first edge use's orientation run the chain's
-  way, and a rail goes to the face its pseudo-B-rep edge names (`orig_face`), which is also its piece's
+  `create_fillet_brep`, with its kept copy (below): a refusal before the trace leaves no plan (BT-03).
+- The recorder (BT-03) builds chains as 2.4 says (G1 against the chain's end edge; a chain closes only
+  where its last edge continues its first G1); a chain's size and section are its first solver's.
+  Until BT-16, BT-17 and BT-20 record them, it gives each chain end and inner vertex that no event
+  names the event the session's corner there stands for (`End` for an End corner, `VertexRegion`
+  otherwise, `Closes` at a closed chain's start; a corner with no blend class is a `NotRecorded`
+  defect). An open chain's end event lies at the `t` where its pieces end, its point the vertex's.
+  **BT-16, BT-17 and BT-20 delete this fallback** in `session/plan.rs` when they record these events.
+- The trace (BT-03): side A is the first chain edge's first edge use's side; on each chain edge it is
+  the edge use whose orientation, taken the way the chain runs over that edge, matches, and a rail goes to the face its pseudo-B-rep edge names (`orig_face`), which is also its piece's
   support; a rail's range is the stretch of its curve between its edge's vertices. Where a side's face
   changes between two pieces across an edge `faces_continue` proves a split, it writes that `Switch`
   (`Smooth`, `same_surface: true`); where two pieces on the same faces meet at a vertex a side face's
   seam arrives at, a `Switch` across that `Border::Seam` (the old pipeline's seam pieces; BT-19 reports
   them). Pieces are `Exact` for an exact-class geometry, else `Bracketed` by the geometry's deviations.
-- `check` (BT-03): invariants 1 and 2. Invariant 1 measures the distance to the support's surface over its
+- `check` (BT-03): invariants 1 and 2 (a closed track's pieces must go all the way round). Invariant 1 measures the distance to the support's surface over its
   natural domain grown by half (not the trimmed face: BT-08), to the pipe for `EdgePipe`; `Blend` is not
   measured yet. A failed query is `NotRecorded { producer: "check" }`.
 - `canonical` (BT-03): a foot is its support kind, its surface class and the two ends of its rail over
-  the merged piece; an open track runs from its lower end; a closed track's places are taken from its
-  first event other than `Closes`, and with none its feet are compared by kind and class only.
-- Ops: `run_with` turns on `record_blend_plans` at each kernel call's start; `take_blend_plans` gives the
-  last kernel call's plans (a blend that runs several kernel calls gives its last call's), and
-  `PlanSummary` carries `defects`.
+  the merged piece (not the rail between them); feet are ordered by the first piece, tracks by length and
+  first foot; an open track runs from its lower end; a closed track's places are measured from its event
+  at the lowest point other than `Closes` (with none, its feet are compared by kind and class only), and
+  its direction is the chain's.
+- Ops: `run_with` turns `record_blend_plans` on at each kernel call's start and off at its end (so a
+  session outside ops keeps nothing); a session keeps the plan of its classification or failure with
+  its canonical form. `take_blend_plans` gives the last kernel call's plans (a blend that runs several
+  kernel calls gives its last call's); `PlanSummary` carries `defects`.
+- Cost (BT-03), counted, every fillet, at `Traced` and `Classified` (and `Failed`): per piece the trace
+  makes 4 closest points and 4 arc lengths on the picked edge, 2 closest points per rail for its
+  stretch, and `check` 34 rail evaluations and 34 surface projections; per chain one arc length per
+  edge and one G1 test per joint. In ops, the canonical form adds 4 rail evaluations per merged piece,
+  once per session.
 - The session-level plan tests are in `solidcore/crates/solidcore/tests/fillet_session.rs`
   (`plan_records`).
 - The split suite (BT-02) runs its session level inside `session::with_body` on the ops body, with

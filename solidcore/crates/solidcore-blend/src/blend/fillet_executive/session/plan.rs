@@ -22,9 +22,11 @@
 //! Deviations: not ported. Until the end, vertex region and closure producers record them
 //! (BT-16, BT-17, BT-20), the recorder gives a chain's ends and inner vertices that no producer
 //! gave an event the event the session's corner there stands for: an `End` for an End corner,
-//! a `VertexRegion` for any other, `Closes` at the start of a closed chain. An open chain's end
-//! event lies where its pieces end (a corner sets them back from its vertex), at the vertex's
-//! point. A chain's size and
+//! a `VertexRegion` for any other, `Closes` at the start of a closed chain; an event that
+//! already names the vertex (or a `Closes`) is left as it is, and a corner with no blend class
+//! is a `NotRecorded` defect. An open chain's end event lies at the `t` where its pieces end
+//! (a corner sets them back from its vertex), its point the vertex's. BT-16, BT-17 and BT-20
+//! delete this fallback when they record these events. A chain's size and
 //! section are its first solver's; a radius law's index is that solver's.
 
 use std::cell::{Cell, RefCell};
@@ -57,22 +59,36 @@ pub struct RecordedPlan {
 
 thread_local! {
     static RECORDING: Cell<bool> = const { Cell::new(false) };
-    static RECORDED: RefCell<Vec<RecordedPlan>> = const { RefCell::new(Vec::new()) };
+    /// Bumped at each clear or take: a session's slot of an earlier generation is gone.
+    static GENERATION: Cell<u64> = const { Cell::new(0) };
+    static RECORDED: RefCell<Vec<Option<RecordedPlan>>> = const { RefCell::new(Vec::new()) };
 }
 
-/// From now on, on this thread, each session's last plan is kept for
-/// [`take_recorded_plans`], with its canonical form; the plans kept so far are dropped. A
-/// caller that runs one blend call per kernel call turns it on at each call's start.
+/// From now on, on this thread, each session's last plan (of its classification, or of its
+/// failure) is kept for [`take_recorded_plans`], with its canonical form, until
+/// [`stop_recording_blend_plans`]; the plans kept so far are dropped. A caller that runs a
+/// kernel call turns it on at the call's start and off at its end.
 pub fn record_blend_plans() {
     RECORDING.with(|r| r.set(true));
+    GENERATION.with(|g| g.set(g.get().wrapping_add(1)));
     RECORDED.with(|r| r.borrow_mut().clear());
+}
+
+/// Stops keeping plans on this thread; those kept so far stay for [`take_recorded_plans`].
+pub fn stop_recording_blend_plans() {
+    RECORDING.with(|r| r.set(false));
 }
 
 /// The plans kept since [`record_blend_plans`] or the last take, one per session, in the
 /// order the sessions first recorded.
 #[must_use]
 pub fn take_recorded_plans() -> Vec<RecordedPlan> {
-    RECORDED.with(|r| core::mem::take(&mut *r.borrow_mut()))
+    GENERATION.with(|g| g.set(g.get().wrapping_add(1)));
+    RECORDED
+        .with(|r| core::mem::take(&mut *r.borrow_mut()))
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 impl FilletSession<'_> {
@@ -131,7 +147,7 @@ impl SessionObjects<'_> {
                     not_recorded(&mut defects, name, &e);
                 }
             }
-            if let Err(e) = self.seed_vertex_events(&mut out, id, tol) {
+            if let Err(e) = self.seed_vertex_events(&mut out, id, tol, &mut defects) {
                 not_recorded(&mut defects, "record_plan", &e);
             }
             match out.finish() {
@@ -150,7 +166,7 @@ impl SessionObjects<'_> {
         if let Err(defect) = plan.check(k, self.target) {
             plan.defects.push(defect);
         }
-        if RECORDING.with(Cell::get) {
+        if RECORDING.with(Cell::get) && stage != PlanStage::Traced {
             self.keep_recorded(k, &plan);
         }
         self.plan = Some(plan);
@@ -163,15 +179,33 @@ impl SessionObjects<'_> {
             plan: plan.clone(),
             canonical: plan.canonical(k, self.target).map_err(|e| e.to_string()),
         };
+        let generation = GENERATION.with(Cell::get);
         RECORDED.with(|r| {
             let mut kept = r.borrow_mut();
-            if let Some(old) = self.plan_slot.and_then(|slot| kept.get_mut(slot)) {
-                *old = recorded;
+            let slot = self
+                .plan_slot
+                .filter(|&(g, _)| g == generation)
+                .and_then(|(_, i)| kept.get_mut(i));
+            if let Some(old) = slot {
+                *old = Some(recorded);
             } else {
-                self.plan_slot = Some(kept.len());
-                kept.push(recorded);
+                self.plan_slot = Some((generation, kept.len()));
+                kept.push(Some(recorded));
             }
         });
+    }
+
+    /// Drops this session's plan, and its kept one: a call starts (`creation_smooth`).
+    pub(super) fn forget_plan(&mut self) {
+        self.plan = None;
+        let generation = GENERATION.with(Cell::get);
+        if let Some((_, i)) = self.plan_slot.filter(|&(g, _)| g == generation) {
+            RECORDED.with(|r| {
+                if let Some(old) = r.borrow_mut().get_mut(i) {
+                    *old = None;
+                }
+            });
+        }
     }
 
     /// The blended edges, each once, in the order of the solvers (the caller's order): each
@@ -229,9 +263,10 @@ impl SessionObjects<'_> {
             let mut closed = s0 == z0;
             for forward in [true, false] {
                 let mut at = if forward { z0 } else { s0 };
+                let mut end = e0;
                 while !closed {
                     let Some((i, e, reversed, next)) =
-                        next_in_chain(k, b, &picks, &used, at, forward, ang_tol_deg)?
+                        next_in_chain(k, b, &picks, &used, end, at, forward, ang_tol_deg)?
                     else {
                         break;
                     };
@@ -244,7 +279,12 @@ impl SessionObjects<'_> {
                         run.insert(0, (e, reversed));
                     }
                     at = next;
-                    closed = forward && at == s0;
+                    end = e;
+                    if forward && at == s0 {
+                        // back at the first edge's start: closed only where it continues G1
+                        closed = test_g1_continuity(k, b, s0, Some(e), Some(e0), ang_tol_deg)?.0;
+                        break;
+                    }
                 }
             }
             if closed && run.len() > 1 {
@@ -277,9 +317,16 @@ impl SessionObjects<'_> {
         Ok(chains)
     }
 
-    /// Gives each end and inner vertex of `out`'s chain that no producer gave an event the
-    /// event the session's corner there stands for (see the module's deviations).
-    fn seed_vertex_events(&self, out: &mut TrackBuilder, id: TrackId, tol: f64) -> Result<()> {
+    /// Gives each end and inner vertex of `out`'s chain that no event names yet the event the
+    /// session's corner there stands for (see the module's deviations); a corner with no blend
+    /// class is a defect, not an event.
+    fn seed_vertex_events(
+        &self,
+        out: &mut TrackBuilder,
+        id: TrackId,
+        tol: f64,
+        defects: &mut Vec<PlanDefect>,
+    ) -> Result<()> {
         let chain = out.chain().clone();
         let b: &Brep = self.target;
         // an open chain's ends lie where its pieces end (a corner sets them back from the
@@ -301,7 +348,11 @@ impl SessionObjects<'_> {
                 places.push((last_t.unwrap_or(ce.t1), to, vec![(id, 1)]));
             }
         }
-        if chain.closed && !out.has_event_at(0.0, tol) {
+        let has_closes = out
+            .events()
+            .iter()
+            .any(|e| matches!(e.kind, EventKind::Closes));
+        if chain.closed && !has_closes {
             let start = chain
                 .edges
                 .first()
@@ -323,15 +374,22 @@ impl SessionObjects<'_> {
         }
         for (t, v, tracks) in places {
             let Some(v) = v else { continue };
-            if out.has_event_at(t, tol) {
+            let named = out.events().iter().any(|e| match e.kind {
+                EventKind::End { vertex, .. } => vertex == Some(v),
+                EventKind::VertexRegion { vertex, .. } => vertex == v,
+                _ => false,
+            });
+            if named {
                 continue;
             }
-            let Some(corner) = self
-                .corners
-                .iter()
-                .find(|c| c.vertex == Some(v))
-                .map(|c| c.blend.unwrap_or_default())
-            else {
+            let Some(corner) = self.corners.iter().find(|c| c.vertex == Some(v)) else {
+                continue;
+            };
+            let Some(corner) = corner.blend else {
+                defects.push(PlanDefect::NotRecorded {
+                    producer: "record_plan",
+                    why: "a corner of the chain has no blend class to name its event".into(),
+                });
                 continue;
             };
             let kind = if corner.is_end() {
@@ -406,25 +464,21 @@ fn edge_length(k: &Kernel, b: &Brep, e: EdgeId) -> Result<f64> {
     curve.length(k, &edge::interval(b, e)?, b.tolerance())
 }
 
-/// The next unused pick at `at` that continues the chain G1, with whether the chain runs
+/// The next unused pick at `at` that continues the chain's end edge `end` G1, with whether the chain runs
 /// against it and the vertex at its other end. `forward`: the chain runs on from `at`;
 /// otherwise it runs into `at`.
+#[expect(clippy::too_many_arguments, reason = "the walk's state")]
 fn next_in_chain(
     k: &Kernel,
     b: &Brep,
     picks: &[(EdgeId, &SolverObject, usize)],
     used: &[bool],
+    end: EdgeId,
     at: Option<VertexId>,
     forward: bool,
     ang_tol_deg: f64,
 ) -> Result<Option<NextEdge>> {
     let Some(v) = at else { return Ok(None) };
-    let touching: Vec<EdgeId> = picks
-        .iter()
-        .zip(used)
-        .filter(|(_, &u)| u)
-        .map(|((e, ..), _)| *e)
-        .collect();
     for (i, ((e, ..), &u)) in picks.iter().zip(used).enumerate() {
         if u {
             continue;
@@ -433,14 +487,7 @@ fn next_in_chain(
         if s != Some(v) && z != Some(v) {
             continue;
         }
-        let mut g1 = false;
-        for &done in &touching {
-            let [ds, dz] = ends(b, done)?;
-            if ds == Some(v) || dz == Some(v) {
-                g1 |= test_g1_continuity(k, b, Some(v), Some(done), Some(*e), ang_tol_deg)?.0;
-            }
-        }
-        if !g1 {
+        if !test_g1_continuity(k, b, Some(v), Some(end), Some(*e), ang_tol_deg)?.0 {
             continue;
         }
         // running on from `v`, the chain runs with the edge when the edge starts at `v`;
