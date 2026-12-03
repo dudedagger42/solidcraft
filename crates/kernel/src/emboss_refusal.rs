@@ -1,6 +1,6 @@
 //! Why an emboss along a face's normal, stopped at a face's edge or on several faces is refused
 //! (#21423). The maths that decides it is the plastic feature crate's
-//! (`solidcraft_features_plastic::emboss_direction`); the kernel error carries it.
+//! (`solidcraft_feature_plastic::emboss_direction`); the kernel error carries it.
 
 /// Why an emboss raised along a face's normal, stopped at a face's edge or put on several faces
 /// is refused, in words that say what to change.
@@ -52,7 +52,7 @@ pub enum EmbossRefusal {
     #[error("the depth reaches the sphere's centre: make it smaller")]
     DepthReachesCentre,
     /// Normal to face on a sphere: the profiles reach so far from their middle that a length
-    /// would shrink by more than a tenth (`SIZE_TOLERANCE` in features-plastic).
+    /// would shrink by more than a tenth (`SIZE_TOLERANCE` in feature-plastic).
     #[error(
         "on this sphere a profile keeps its size within 10% only within {most:.2} mm of the middle of the profiles, and they reach {reach:.2} mm: make them smaller, or use Normal to sketch"
     )]
@@ -63,7 +63,7 @@ pub enum EmbossRefusal {
         reach: f64,
     },
     /// Normal to face on a cone, torus or freeform face: the face's normal turns so far under the
-    /// profiles that a length would change by more than a tenth (`SIZE_TOLERANCE` in features-plastic).
+    /// profiles that a length would change by more than a tenth (`SIZE_TOLERANCE` in feature-plastic).
     #[error("this face curves too much under the profiles for them to keep their size within 10%: make them smaller, or use Normal to sketch")]
     CurvesTooMuch,
     /// Normal to face: the face has no normal at a point under the profiles.
