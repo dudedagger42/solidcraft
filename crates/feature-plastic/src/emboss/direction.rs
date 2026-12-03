@@ -22,8 +22,8 @@ use super::{
     infer_cylinder_emboss, record, wall_angles,
 };
 use crate::ops::emboss_direction::{self as ops, EmbossRefusal, FaceKind, Route, TangentWall, WallFrame};
-use solidcore_record::brep::Brep;
 use cad_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
+use solidcore_record::brep::Brep;
 use solidcraft_kernel::body::Body;
 use solidcraft_kernel::offset::{Surf, face_edges, surf_of};
 use solidcraft_kernel::{BoolOp, KernelError, Result, guard};
