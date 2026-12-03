@@ -167,6 +167,7 @@ fn draft(
                 cx.k,
                 &*cx.target,
                 chain,
+                on.at,
                 r.curve.evaluate_point(cx.k, u)?,
                 cx.tol,
             )?;
@@ -226,12 +227,12 @@ fn rail(cx: &ProduceCx<'_>, e: EdgeId) -> Result<Rail> {
     })
 }
 
-/// The track parameter of `p`: its closest point on the chain (the first chain edge that is
-/// nearest), as arc length along the chain. A geometry may run over several chain edges (a
-/// solver of a smooth sequence).
-fn t_of(k: &Kernel, b: &Brep, chain: &Chain, p: Point3, tol: f64) -> Result<f64> {
+/// The track parameter of `p`: its closest point on the solver's chain edge `own` where `p`
+/// lies on it, else on the nearest chain edge (a geometry may run over several: a solver of a
+/// smooth sequence), as arc length along the chain.
+fn t_of(k: &Kernel, b: &Brep, chain: &Chain, own: usize, p: Point3, tol: f64) -> Result<f64> {
     let mut best: Option<(f64, &ChainEdge, f64)> = None;
-    for ce in &chain.edges {
+    for ce in chain.edges.get(own).into_iter().chain(&chain.edges) {
         let curve = edge::curve(b, ce.edge)?
             .ok_or_else(|| SolidError::invalid_input(OP, "a picked edge has no curve"))?;
         let interval = edge::interval(b, ce.edge)?;
@@ -241,6 +242,9 @@ fn t_of(k: &Kernel, b: &Brep, chain: &Chain, p: Point3, tol: f64) -> Result<f64>
         let d = curve.evaluate_point(k, u)?.distance(p);
         if best.is_none_or(|(nearest, ..)| d < nearest - tol) {
             best = Some((d, ce, u));
+        }
+        if d <= tol {
+            break;
         }
     }
     let Some((_, ce, u)) = best else {
