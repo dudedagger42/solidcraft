@@ -18,7 +18,10 @@ use super::track::BlendTrack;
 use crate::error::blend::PlanDefect;
 use crate::kernel::Kernel;
 use crate::math::Point3;
-use crate::query::api_queries::{edge_closest_point, surface_closest_point};
+use crate::query::api_queries::edge_closest_point;
+use crate::surface::surface::p4::NoObject;
+use crate::surface::surface::p5::DropPointOptions;
+use crate::surface::surface::Surface;
 use crate::topology::face::p2::surface;
 use crate::topology::Brep;
 
@@ -96,10 +99,7 @@ fn distance_to_support(
                     why: "a support face has no surface".into(),
                 });
             };
-            Ok(surface_closest_point(k, s, p)
-                .map_err(|e| failed(&e))?
-                .closest
-                .distance)
+            surface_distance(k, s, p).map_err(|e| failed(&e))
         }
         Support::EdgePipe { edge, .. } => {
             let SizeLaw::Constant(radius) = size else {
@@ -113,6 +113,31 @@ fn distance_to_support(
         }
         Support::Blend { .. } => Ok(0.0),
     }
+}
+
+/// The distance from `p` to the surface `s`, over its natural domain grown by half on each
+/// side: a rail's end on the face's edge, or past it by a tolerance, still finds its foot.
+fn surface_distance(k: &Kernel, s: &Surface, p: Point3) -> crate::Result<f64> {
+    let mut domain = s.natural_uv_domain_with_nurb(k)?;
+    domain.expand_relative(0.5);
+    let drop = s.drop_point::<NoObject>(
+        k,
+        p,
+        &domain,
+        &DropPointOptions {
+            want_solutions: true,
+            ..DropPointOptions::default()
+        },
+    )?;
+    drop.solutions
+        .as_slice()
+        .iter()
+        .map(|solution| solution.start.solution_value)
+        .reduce(f64::min)
+        .filter(|_| drop.success)
+        .ok_or_else(|| {
+            crate::SolidError::invalid_input("blend::plan::check", "no foot on a support")
+        })
 }
 
 /// Invariant 2: every piece ends in an event; pieces are contiguous; a stop has a refusal.
