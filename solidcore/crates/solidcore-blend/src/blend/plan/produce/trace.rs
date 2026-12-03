@@ -12,7 +12,8 @@
 //!
 //! Deviations: not ported. Side A of each chain edge is the edge use whose orientation, run
 //! the chain's way, is that of the first chain edge's first edge use (on a consistently
-//! oriented body the face on one side of the run is always on the same side). A border is
+//! oriented body the face on one side of the run is always on the same side); each rail goes
+//! to the side of the face its pseudo-B-rep edge names (`FilletEdge::orig_face`). A border is
 //! written only where `query::faces_continue` proves it a split; any other change of face at
 //! a vertex is left to the vertex's own event (the vertex region producer, BT-16). A rail of
 //! a geometry that is not its first (`other_rails1`, `other_rails2`) is not read.
@@ -137,9 +138,17 @@ fn draft(
     geom: &FilletGeom,
     g: FilletGeomId,
 ) -> Result<Option<PieceDraft>> {
-    let [Some(r0), Some(r1)] = sided(geom.rails, on.flip) else {
+    let [Some(mut r0), Some(mut r1)] = sided(geom.rails, on.flip) else {
         return Ok(None);
     };
+    let on_face =
+        |r: EdgeId| -> Result<Option<FaceId>> { Ok(cx.pseudo.fillet_edge(r)?.original_face()) };
+    let [fa, fb] = on.faces;
+    // the rails name their faces: they win over the edge uses' orientation
+    let swapped = on_face(r0)? == Some(fb) || on_face(r1)? == Some(fa);
+    if swapped {
+        core::mem::swap(&mut r0, &mut r1);
+    }
     let Some(ce) = chain.edges.get(on.at) else {
         return Ok(None);
     };
@@ -167,7 +176,7 @@ fn draft(
         Enclosure::Exact
     } else {
         Enclosure::Bracketed {
-            bound: sided(geom.deviations, on.flip).map(|d| d.max(cx.tol)),
+            bound: sided(sided(geom.deviations, on.flip), swapped).map(|d| d.max(cx.tol)),
         }
     };
     Ok(Some(PieceDraft {
