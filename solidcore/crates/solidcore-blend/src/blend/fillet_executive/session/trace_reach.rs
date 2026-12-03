@@ -32,6 +32,7 @@ use crate::kernel::Kernel;
 use crate::math::det;
 use crate::math::{Point3, Vec3, EFF_ZERO_RAD, EFF_ZERO_SQRT, PI};
 use crate::nurbs::knots::Side;
+use crate::query::edge_turn::convex_at;
 use crate::surface::surface::p4::NoObject;
 use crate::surface::surface::p5::DropPointOptions;
 use crate::surface::surface::Surface;
@@ -92,6 +93,8 @@ fn leaving_tangent(
 /// one of `edge_id`'s faces leaves that vertex obliquely backward (past the end of
 /// `edge_id` at an obtuse interior corner). Returns `0.0` when no side edge runs
 /// backward past either end vertex (orthogonal or acute corners, or a closed edge).
+/// A smooth side edge counts only where `edge_id` is not concave at that vertex
+/// (solidcore#3398): a concave blend rolls on across it onto the next face.
 fn oblique_end_reach(
     k: &Kernel,
     target: &mut Brep,
@@ -105,6 +108,9 @@ fn oblique_end_reach(
     // oblique corner intersections; cap `cot(theta)` for near-collinear numerical jitter so
     // the projection stays finite and bounded (exact down to ~0.057 deg).
     const MIN_SLOPE_SIN: f64 = 1.0e-3;
+    // the angle (degrees) within which a side edge's faces count as tangent, and within which
+    // the filleted edge's faces at the vertex leave its convexity undecided
+    const SMOOTH_SIDE_EDGE_DEG: f64 = 2.0;
     if edge::is_closed(target, edge_id)? {
         return Ok(0.0);
     }
@@ -120,6 +126,8 @@ fn oblique_end_reach(
         let Some(t_fil) = leaving_tangent(k, target, edge_id, v)? else {
             continue;
         };
+        // whether `edge_id` is concave at `v`, asked only once a smooth side edge is met
+        let mut concave_here: Option<bool> = None;
         for side in vertex::edges(target, v, None)? {
             if side == edge_id || edge::is_closed(target, side)? {
                 continue;
@@ -129,9 +137,32 @@ fn oblique_end_reach(
             if !shares_face {
                 continue;
             }
-            // a smooth side edge ends no face: the rail rolls on across it (solidcore#3398)
-            if edge::is_tangent_edge(k, target, side, 2.0, false)? {
-                continue;
+            // A smooth side edge of a concave edge's face is no oblique end corner
+            // (solidcore#3398). The face runs on tangentially across it into the side edge's
+            // other face, and a concave blend, lying in the void between its faces, rolls on
+            // onto that face: it never needs its own face's extension past the vertex. That
+            // extension lies behind the face it runs on into, in the solid, and where the face
+            // is an earlier round's, reaching along it wraps the round's face round most of its
+            // turn, so the room checks find sections there that refuse the blend. A convex
+            // blend cuts into the solid instead: there, the sections past such a corner are
+            // where its cut meets the side edge's other face, and the room checks rely on them
+            // (the chamfer of tangency-labs/solidcraft#21937 is refused as too large only with
+            // them). A sharp side edge, or a vertex where the edge's convexity is not
+            // decided (its faces tangent there), keeps the reach (#22381).
+            if edge::is_tangent_edge(k, target, side, SMOOTH_SIDE_EDGE_DEG, false)? {
+                let concave = match concave_here {
+                    Some(concave) => concave,
+                    None => {
+                        let convex =
+                            convex_at(k, target, edge_id, v, SMOOTH_SIDE_EDGE_DEG.to_radians())?;
+                        let concave = convex == Some(false);
+                        concave_here = Some(concave);
+                        concave
+                    }
+                };
+                if concave {
+                    continue;
+                }
             }
             let Some(t_side) = leaving_tangent(k, target, side, v)? else {
                 continue;
