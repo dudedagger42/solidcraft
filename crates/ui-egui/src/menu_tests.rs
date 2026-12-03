@@ -3553,6 +3553,7 @@ fn drawn_control_polygon_uses_the_palette_checkbox() {
     h.step(&json!({"click":{"handle":"sketch_palette:options_fold"}})).unwrap();
     h.settle();
     for shown in [false, true] {
+        eprintln!("DBG toggle={:?} options={:?} finish={:?} scroll={:?} content={:?}", crate::scenario::handle_at("sketch_palette:toggle:show_control_polygons"), crate::scenario::rect_of("sketch_palette:options"), crate::scenario::rect_of("sketch_palette:finish"), crate::scenario::count_of("sketch_palette:options:scroll_y"), crate::scenario::count_of("sketch_palette:options:content_height"));
         h.step(&json!({"click":{"handle":"sketch_palette:toggle:show_control_polygons"}})).unwrap();
         h.settle();
         check(&h, shown);

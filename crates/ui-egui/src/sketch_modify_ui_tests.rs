@@ -1216,6 +1216,8 @@ fn rectangular_pattern_distance_type_shows_its_fields_and_is_kept_when_editing()
     h.frames(5);
     let (at, dir) = crate::canvas::anchor(&h.app, h.app.dialog.as_ref().unwrap()).expect("an anchor");
     let to = at + dir.expect("a direction") * 60.0;
+    eprintln!("DBG arrow={:?} to={:?} axis={:?}", crate::scenario::handle_at("arrow"), h.at(&json!({"world": [to.x, to.y, to.z]})), h.app.viewport.layout.as_ref().map(|l| (l.viewport, l.axis_view)));
+    for (n, r) in crate::scenario::rects("") { if r.width() > 60.0 && r.height() > 60.0 { eprintln!("DBG rect {n} {r:?}"); } }
     h.step(&json!({"drag": [{"handle": "arrow"}, {"world": [to.x, to.y, to.z]}], "ctrl": true})).unwrap();
     let Some(Kind::SketchModify(Mod::PatternRect { extent, spacing, .. })) = h.app.dialog.as_ref().map(|d| &d.kind) else {
         panic!("the pattern window")
