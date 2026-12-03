@@ -3196,7 +3196,23 @@ fn blend_on_body(
                 roll_over: RollOverStep::No,
                 contract,
             };
-            if let Err(e) = pass_or_refuse(k, b, p)? {
+            let mut stopped = Stopped::default();
+            let refused = match pass(k, b, p, &mut stopped)? {
+                Ok(_) => None,
+                Err(Refused::Corner(corner)) => Some(Error::CornerRefused { corner }),
+                Err(Refused::Error(e)) => Some(e),
+            };
+            if let Some(e) = refused {
+                // (#19967) chamfers whose bands meet only near free ends of their edges, or
+                // cross past them, by their places in `edges`, for [`crossing_in_turns`]
+                let noted = if stopped.meeting.is_empty() {
+                    &stopped.crossing
+                } else {
+                    &stopped.meeting
+                };
+                let at = |e: &EdgeId| picked.iter().position(|a| a == e);
+                let (pairs, _) = noted.as_chunks::<2>();
+                crossing.extend(pairs.iter().filter_map(|[x, y]| Some([at(x)?, at(y)?])));
                 return Ok(Err(e));
             }
             return Ok(done(k, b, expect, contract)?.map(|()| Blended {
@@ -3417,13 +3433,7 @@ fn blend_on_body(
     // pairs, by their places in `edges`, for [`crossing_in_turns`]
     if !merged && made.is_err() && stopped.overflow.is_none() {
         let at = |e: &EdgeId| asked.iter().position(|a| a == e);
-        eprintln!("DBG19967 map merged {merged} err {} overflow {:?} crossing {:?} asked {asked:?}", made.is_err(), stopped.overflow, stopped.crossing);
-    let noted = if kind == Blend::Chamfer && !stopped.meeting.is_empty() {
-        &stopped.meeting
-    } else {
-        &stopped.crossing
-    };
-    let (pairs, _) = noted.as_chunks::<2>();
+        let (pairs, _) = stopped.crossing.as_chunks::<2>();
         crossing.extend(pairs.iter().filter_map(|[x, y]| Some([at(x)?, at(y)?])));
     }
     if stopped.overflow.is_some() {
