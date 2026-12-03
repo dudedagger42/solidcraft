@@ -8,7 +8,8 @@
 //! sides (the face a rail's pseudo-B-rep edge names, else the edge use's), placed on the track
 //! by the ends of its rails, each taken to the picked edge's closest point. Where one side's
 //! face changes from one piece to the next across an edge that only splits one surface, it
-//! writes that `Switch` (a representation border).
+//! writes that `Switch` (a representation border). Where two pieces on the same faces meet at
+//! a vertex the seam of a side's face arrives at, it writes a `Switch` across that seam.
 //!
 //! Deviations: not ported. Side A of each chain edge is the edge use whose orientation, run
 //! the chain's way, is that of the first chain edge's first edge use (on a consistently
@@ -34,7 +35,7 @@ use crate::query::border::Border;
 use crate::query::faces_continue::{faces_continue, Continues};
 use crate::topology::edgeuse::p1 as eu;
 use crate::topology::topology_traverser::face_edges;
-use crate::topology::{edge, Brep, EdgeId, EdgeuseId, FaceId};
+use crate::topology::{edge, vertex, Brep, EdgeId, EdgeuseId, FaceId};
 use crate::{Result, SolidError};
 
 const OP: &str = "blend::plan::produce::trace";
@@ -93,8 +94,14 @@ pub fn produce(cx: &mut ProduceCx<'_>, chain: &Chain, out: &mut TrackBuilder) ->
     }
     drafts.sort_by(|(_, a), (_, b)| a.spine.t0.total_cmp(&b.spine.t0));
     for pair in drafts.windows(2) {
-        if let [(_, early), (_, late)] = pair {
-            switches(cx, chain, early, late, out)?;
+        if let [(i, early), (j, late)] = pair {
+            if early.support == late.support {
+                if i != j {
+                    seams(cx, chain, *i, early, out)?;
+                }
+            } else {
+                switches(cx, chain, early, late, out)?;
+            }
         }
     }
     for (_, d) in drafts {
@@ -297,6 +304,66 @@ fn switches(
         );
     }
     Ok(())
+}
+
+/// Where two pieces on the same faces meet at the vertex after chain edge `at`, the seam of
+/// a side's face that arrives there: a `Switch` across that `Border::Seam` (the old pipeline
+/// ends a piece at a seam's vertex; BT-19 reports it, BT-56 removes it).
+fn seams(
+    cx: &ProduceCx<'_>,
+    chain: &Chain,
+    at: usize,
+    early: &PieceDraft,
+    out: &mut TrackBuilder,
+) -> Result<()> {
+    let b: &Brep = cx.target;
+    let Some(ce) = chain.edges.get(at) else {
+        return Ok(());
+    };
+    let v = if ce.reversed {
+        edge::start_vertex(b, ce.edge)?
+    } else {
+        edge::end_vertex(b, ce.edge)?
+    };
+    let Some(v) = v else { return Ok(()) };
+    let point = b.vertex(v)?.point;
+    for (side, support) in [Side::A, Side::B].into_iter().zip(&early.support) {
+        let Support::Face { face } = *support else {
+            continue;
+        };
+        for e in vertex::edges(b, v, Some(face))? {
+            if chain.edges.iter().any(|c| c.edge == e) || !is_seam_of(b, e, face)? {
+                continue;
+            }
+            out.event(
+                Place { t: ce.t1, point },
+                EventKind::Switch {
+                    side,
+                    border: Border::Seam { edge: e },
+                    choice: SwitchChoice::Next,
+                },
+                EventSource::Trace,
+                0.0,
+                Resolution::Continues,
+                cx.tol,
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Whether both uses of `e` lie on `face`: a seam of its closed surface.
+fn is_seam_of(b: &Brep, e: EdgeId, face: FaceId) -> Result<bool> {
+    let uses = &b.edge(e)?.edgeuses;
+    if uses.len() != 2 {
+        return Ok(false);
+    }
+    for &u in uses {
+        if eu::face(b, u)? != Some(face) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// An edge of both faces `f` and `g`, not of the chain, that `faces_continue` proves a split

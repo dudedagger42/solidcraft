@@ -412,7 +412,14 @@ fn track(k: &Kernel, b: &Brep, t: &BlendTrack, tol: f64) -> Result<CanonicalTrac
         let (Some(fb), Some(fa)) = (feet.pop(), feet.pop()) else {
             continue;
         };
-        let key = |f: &Foot| (f.support, f.class, f.ends.map_or([0.0; 3], |e| e[0]));
+        // ends rounded to a micrometre, so that a tie read through two splits still ties
+        let key = |f: &Foot| {
+            let rounded = f
+                .ends
+                .map_or([0.0; 3], |e| e[0])
+                .map(|x| (x * 1e3).round() / 1e3 + 0.0);
+            (f.support, f.class, rounded)
+        };
         let s = *swap.get_or_insert_with(|| {
             key(&fb).partial_cmp(&key(&fa)) == Some(core::cmp::Ordering::Less)
         });
