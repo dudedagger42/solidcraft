@@ -450,9 +450,6 @@ fn collapsed_boundary_limit(
 
     let c = g(0, 0)?;
     let m_len = c.length();
-    if d(1, 0)?.cross(d(0, 1)?).length() > 10.0 * EFF_ZERO * m_len * span {
-        return Ok(false);
-    }
     if m_len < EFF_ZERO {
         return Err(SolidError::surface(OP_EVAL, SurfaceFailure::NoNormal));
     }
