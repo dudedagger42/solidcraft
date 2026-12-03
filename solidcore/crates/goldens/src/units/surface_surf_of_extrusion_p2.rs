@@ -2810,6 +2810,39 @@ mod tests {
     /// - `gen0188`, `gen1119`: curves 1 and 2 end inside both domains, with an arc of their
     ///   component in no curve between them (main leaves the same arc uncovered).
     #[test]
+    fn probe_m1203g_rows() {
+        use crate::certify::tube::{self, AnswerCurve, System};
+        for name in ["gen1055", "gen0188", "gen1119"] {
+            let k = Kernel::default();
+            let (s, d, r) = global_answer(&k, name);
+            eprintln!("PROBE row {name}: n={} types={:?} dev={:?}", r.curves_3d.len(), r.curve_types, r.deviations);
+            eprintln!("PROBE   s0={} s1={}", format!("{:?}", s[0].kind()).chars().take(300).collect::<String>(), format!("{:?}", s[1].kind()).chars().take(300).collect::<String>());
+            eprintln!("PROBE   d0={:?} d1={:?}", d[0], d[1]);
+            for (i, c) in r.curves_3d.iter().enumerate() {
+                let iv = c.natural_interval();
+                let ev = |t: f64| c.evaluate_point(&k, iv.min() + t * (iv.max() - iv.min())).unwrap();
+                let uvp = |cc: &Option<solidcore::curve::curve::Curve>, t: f64| cc.as_ref().map(|u| {
+                    let j = u.natural_interval();
+                    u.evaluate_point(&k, j.min() + t * (j.max() - j.min())).unwrap()
+                });
+                for t in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                    let p = ev(t);
+                    let a = uvp(&r.surface1_uv_curves[i], t);
+                    let b = uvp(&r.surface2_uv_curves[i], t);
+                    let ds = |si: usize, q: Option<solidcore::geom::vector3d::Point3>| q.map(|q| s[si].evaluate_point(&k, Point2::new(q.x, q.y)).unwrap().distance(p));
+                    eprintln!("PROBE   c{i} t={t}: p={p:?} uv1={a:?} uv2={b:?} |S1-p|={:?} |S2-p|={:?}", ds(0, a), ds(1, b));
+                }
+            }
+            let crossing: Vec<usize> = (0..r.curves_3d.len()).filter(|&i| r.curve_types[i] == solidcore::surface::surface::p2::TsectCurveType::Crossing).collect();
+            let curves: Vec<AnswerCurve<'_>> = crossing.iter().map(|&i| AnswerCurve { curve: &r.curves_3d[i], uv: [r.surface1_uv_curves[i].as_ref(), r.surface2_uv_curves[i].as_ref()] }).collect();
+            let sys = System::new(&k, [&s[0], &s[1]], [&d[0], &d[1]]);
+            for c in tube::components(&k, &sys, &curves) {
+                match c { Ok(c) => eprintln!("PROBE   comp ok {:?} ends={:?}", c.curves, c.tube.ends), Err(e) => eprintln!("PROBE   comp err {e}") }
+            }
+        }
+    }
+
+    #[test]
     fn moved_count_rows_are_certified_components() {
         let each = |n: usize| -> Vec<Vec<usize>> { (0..n).map(|i| vec![i]).collect() };
         let rows = [
