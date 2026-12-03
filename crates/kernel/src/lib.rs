@@ -37,6 +37,9 @@ mod continuity_order;
 mod coplanar_tests;
 mod corner_g2;
 mod curvature_comb;
+pub mod datum;
+#[cfg(test)]
+mod datum_tests;
 mod delete_face;
 mod distance;
 mod draft_corners;
@@ -339,7 +342,7 @@ pub use curvature_comb::edge_comb;
 pub use curvature_comb::edge_distance;
 pub use curvature_comb::edge_middle;
 pub use curvature_comb::iso_comb;
-pub use delete_face::delete_faces;
+pub use delete_face::{Grown, Growth, delete_faces, delete_faces_grown};
 pub use distance::BodyDistance;
 pub use distance::DistanceShape;
 pub use distance::Members;
@@ -457,11 +460,15 @@ pub use ops::transform;
 pub use ops::transform_matrix;
 pub use ops::union_all;
 pub use ops::union_apart;
+pub use point_path::EdgeLine;
+pub use point_path::PARALLEL_ANGLE;
 pub use point_path::PathPiece;
 pub use point_path::PointPath;
 pub use point_path::SpaceBezier;
 pub use point_path::along_path;
 pub use point_path::curve_path;
+pub use point_path::directions_parallel;
+pub use point_path::edge_line;
 pub use point_path::edge_path;
 pub use point_path::face_section_along;
 pub use point_path::polyline_fraction_at;
@@ -479,7 +486,7 @@ pub use prism::fill_channel;
 pub use prism::fill_margin;
 pub use prism::{
     BoundaryLoop, InputBoundary, RegionWithHistory, planar_faces_on, planar_regions_boolean, planar_regions_boolean_with_history,
-    plane_section_regions, region_place, regions_overlap,
+    plane_section_regions, region_place, region_reach_lower, regions_overlap,
 };
 pub use prism::{BridgedWalls, ChannelFill, Contour, FillFailure, FillNote, FillOptions, FillRefusal, FillSide};
 pub use prism_curve::PlanarPiece;
@@ -534,10 +541,10 @@ pub use route::loft_to_point_with_rails;
 pub use route::loft_with_rails;
 pub use route::loft_with_rails_joined;
 pub use route::loft_with_rails_shaped;
-pub use route::mesh;
 pub use route::offset_faces;
 pub use route::planar;
 pub use route::points;
+pub use route::probe;
 pub use route::profiles;
 pub use route::projection;
 pub use route::query;
@@ -573,12 +580,6 @@ pub use solidcore_ops::MaterialSides;
 pub use solidcore_ops::affine::direction_cosine;
 pub use solidcore_ops::edge_contacts::{EdgeOnFace, FlushEdges, OpenStretch, SideEdges, flush_edges};
 pub use solidcore_ops::error::{DomeRefusal, DomeShape};
-pub use solidcore_ops::isolated::hold_a_kernel;
-pub use solidcore_ops::isolated::start;
-pub use solidcore_ops::isolated::stop::Stop;
-/// A limit on the kernel work of a call, in the kernel's checks for a stop (a count of work, the
-/// same on every machine): for work that may go nowhere, stopped rather than left to run.
-pub use solidcore_ops::isolated::stop::within_polls;
 pub use solidcore_ops::measure::ParallelTurnError;
 pub use solidcore_ops::measure::angle_between_deg;
 pub use solidcore_ops::measure::coaxial_overlap;
@@ -597,25 +598,32 @@ pub use solidcore_tess::GuidedMesh;
 pub use solidcraft_kernel_api as api;
 pub use solidcraft_kernel_api::EdgeExact;
 pub use solidcraft_kernel_api::FaceExact;
+pub use solidcraft_smlib::hold_a_kernel;
+pub use solidcraft_smlib::start;
+pub use solidcraft_smlib::stop::Stop;
+/// A limit on the kernel work of a call, in the kernel's checks for a stop (a count of work, the
+/// same on every machine): for work that may go nowhere, stopped rather than left to run.
+pub use solidcraft_smlib::stop::within_polls;
 
 pub use route::runtime::stop_token;
-pub use solidcore_ops::isolated::trace as smlib_trace;
+pub use solidcraft_smlib::trace as smlib_trace;
 /// Solidcore's own profiler, written as JSON Lines (feature `solidcore-profile`): the kernel's
 /// scopes and counted work of the calls this process made.
 #[cfg(feature = "solidcore-profile")]
-pub use solidcore_ops::isolated::write_kernel_profiles;
+pub use solidcraft_smlib::write_kernel_profiles;
 
 pub use rigor::with_rigor;
 pub use route::split_body;
 pub use route::split_body_by_faces;
 pub use route::split_body_by_sheet_where_it_cuts;
 pub use route::split_faces;
+pub use route::split_faces_where_crossed;
 pub use route::split_faces_with_map;
 pub use route::trim_keep;
-/// [`solidcore_ops::isolated::profiled`]: each solidcore-ops call's kernel profile, scoped per call
+/// [`solidcraft_smlib::profiled`]: each solidcore-ops call's kernel profile, scoped per call
 /// (feature `solidcore-profile`).
 #[cfg(feature = "solidcore-profile")]
-pub use solidcore_ops::isolated::profiled;
+pub use solidcraft_smlib::profiled;
 pub use splitface::face_split_extended;
 pub use splitface::face_split_if_on_face;
 pub use splitface::has_cap_at;
@@ -821,7 +829,7 @@ pub enum KernelError {
     /// where none did. The same words as [`KernelError::Failed`] of `{call}: {error}{note}`, so
     /// a caller reads the cause from `error` and never from the words.
     #[error("the operation failed: {}", wrapper_words(.call, .error, .note))]
-    Wrapper { call: String, error: Box<solidcore_ops::isolated::Error>, note: String },
+    Wrapper { call: String, error: Box<solidcraft_smlib::Error>, note: String },
     /// A blend or other size too large for the geometry around it (a smaller size may work);
     /// shown like any feature that isn't supported yet.
     #[error("the operation failed: not supported yet: {0}")]
@@ -848,6 +856,10 @@ pub enum KernelError {
     /// largest wall that works where the kernel names one. The same words as an invalid input.
     #[error("invalid input: {}", fold_words(.op, .largest))]
     WallFolds { op: String, largest: Option<f64> },
+    /// A datum construction the inputs do not allow (parallel planes, a curve that is not a
+    /// circle, ...), as solidcore-ops states it: the caller words it for the construct asked.
+    #[error("invalid input: {0}")]
+    Datum(solidcore_ops::datum::DatumRefusal),
 }
 
 /// The words of [`KernelError::WallFolds`] after "invalid input: ".
@@ -857,7 +869,7 @@ pub(crate) fn fold_words(op: &str, largest: &Option<f64>) -> String {
 }
 
 /// The words of [`KernelError::Wrapper`] after "the operation failed: ".
-pub(crate) fn wrapper_words(call: &str, error: &solidcore_ops::isolated::Error, note: &str) -> String {
+pub(crate) fn wrapper_words(call: &str, error: &solidcraft_smlib::Error, note: &str) -> String {
     format!("{call}: {error}{note}")
 }
 
@@ -882,7 +894,7 @@ impl From<solidcore_tess::TessError> for KernelError {
 }
 
 /// Why a kernel step failed: a message, or an error of the solidcore wrapper, which may be a
-/// panic the wrapper caught ([`solidcore_ops::isolated::Error::Internal`]).
+/// panic the wrapper caught ([`solidcraft_smlib::Error::Internal`]).
 pub(crate) trait Cause: std::fmt::Display {
     /// The panic's message, when the cause is one.
     fn panic(&self) -> Option<&str> {
@@ -890,28 +902,28 @@ pub(crate) trait Cause: std::fmt::Display {
     }
 
     /// The wrapper's error, when the cause is one: [`KernelError::smlib`] keeps it whole.
-    fn wrapper(&self) -> Option<&solidcore_ops::isolated::Error> {
+    fn wrapper(&self) -> Option<&solidcraft_smlib::Error> {
         None
     }
 }
 
-impl Cause for solidcore_ops::isolated::Error {
+impl Cause for solidcraft_smlib::Error {
     fn panic(&self) -> Option<&str> {
         match self {
-            solidcore_ops::isolated::Error::Internal(m) => Some(m),
+            solidcraft_smlib::Error::Internal(m) => Some(m),
             _ => None,
         }
     }
 
-    fn wrapper(&self) -> Option<&solidcore_ops::isolated::Error> {
+    fn wrapper(&self) -> Option<&solidcraft_smlib::Error> {
         Some(self)
     }
 }
 
 impl Cause for str {}
 impl Cause for String {}
-impl Cause for solidcore_ops::isolated::CheckReport {}
-impl Cause for solidcore_ops::isolated::export::ExportError {}
+impl Cause for solidcraft_smlib::CheckReport {}
+impl Cause for solidcraft_smlib::export::ExportError {}
 impl Cause for solidcore_record::brep::history::Failed {}
 impl Cause for solidcore_ops::pcurve::Error {}
 impl Cause for solidcraft_geom::brep::eval::Error {}
@@ -920,7 +932,7 @@ impl<T: Cause + ?Sized> Cause for &T {
         (**self).panic()
     }
 
-    fn wrapper(&self) -> Option<&solidcore_ops::isolated::Error> {
+    fn wrapper(&self) -> Option<&solidcraft_smlib::Error> {
         (**self).wrapper()
     }
 }
@@ -962,12 +974,12 @@ impl KernelError {
     }
 
     /// The status a failed call of the solidcore wrapper ([`KernelError::Wrapper`]) stands for,
-    /// read from its error's fields: SMLib's own ([`solidcore_ops::isolated::Error::Status`]), or
+    /// read from its error's fields: SMLib's own ([`solidcraft_smlib::Error::Status`]), or
     /// solidcore-ops' (its `Status`, and the status a `BlendFailed` stands for) that a refusal
     /// carries. `None` for a wrapper error that names none, and for every other error.
     pub fn wrapper_status(&self) -> Option<i32> {
         use solidcore_ops::Error as Ops;
-        use solidcore_ops::isolated::Error as SmError;
+        use solidcraft_smlib::Error as SmError;
         let KernelError::Wrapper { error, .. } = self else { return None };
         match &**error {
             SmError::Status(s)
@@ -996,7 +1008,7 @@ impl KernelError {
 
 /// The native kernel call running right now (SMLib), for crash reports.
 pub fn native_call_in_flight() -> Option<String> {
-    solidcore_ops::isolated::current_call()
+    solidcraft_smlib::current_call()
 }
 
 thread_local! {
@@ -1006,13 +1018,13 @@ thread_local! {
 /// Is this thread inside [`guard`], an SMLib call or the mesher's own guard? (A panic now will be
 /// caught and turned into an error; the engine's crash reports mark it recovered.)
 pub fn guarded() -> bool {
-    GUARDED.with(std::cell::Cell::get) > 0 || solidcore_ops::isolated::in_call() || solidcore_tess::guarded()
+    GUARDED.with(std::cell::Cell::get) > 0 || solidcraft_smlib::in_call() || solidcore_tess::guarded()
 }
 
 /// A panic inside a solidcore call, caught there and reported as the kernel's internal error
 /// ([`KernelError::Internal`]): the crash-report check (`diagnostics.crash_test`'s kernel mode).
 pub fn crash_test() -> Result<()> {
-    solidcore_ops::isolated::crash_test().map_err(|e| KernelError::smlib("crash test", e))
+    solidcraft_smlib::crash_test().map_err(|e| KernelError::smlib("crash test", e))
 }
 
 /// Is this thread a Rayon pool thread?

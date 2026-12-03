@@ -1080,7 +1080,7 @@ fn revolved_planar_faces_come_out_whole() {
 /// Controls, which measured before the fix too: square (dx 0) the edge sweeps a plane, a rise
 /// of 1e-9 is not written as a cone, and at dx 1e-5 the cone is tall enough to read back. The
 /// 1e-6 relative bound is Measure's accuracy with room (the doc of
-/// `solidcore_ops::isolated::MEASURE_ACCURACY`: analytic primitives within 2e-7 of their
+/// `solidcraft_smlib::MEASURE_ACCURACY`: analytic primitives within 2e-7 of their
 /// closed forms): it shows the body measures at the right volume, not that it resolves the
 /// rise (1e-9 changes the volume by 1e-10 relative).
 #[test]
@@ -1536,6 +1536,7 @@ fn hostile_params_never_panic() {
         "friction",
         "from",
         "gap",
+        "group",
         "head",
         "head_gap",
         "height",
@@ -1597,6 +1598,7 @@ fn hostile_params_never_panic() {
         "reference_style",
         "references",
         "refs",
+        "remove",
         "reverse",
         "rho",
         "scale",
@@ -1692,9 +1694,10 @@ fn hostile_params_never_panic() {
                                                 | "file.export_stl"
                                                 | "file.export_urdf"
                                                 | "file.export_urdf_options"
+                                                | "file.package"
                                         ))
                                 {
-                                    continue; // parameter, script and export files: covered by their own tests (no stray files)
+                                    continue; // parameter, script, export and package files: covered by their own tests (no stray files)
                                 }
                                 let mut s = copy_with_history(&start);
                                 let p = json!({ k: v.clone() });
