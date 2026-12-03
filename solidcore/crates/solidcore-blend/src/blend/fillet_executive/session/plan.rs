@@ -252,11 +252,13 @@ impl SessionObjects<'_> {
             }
             if closed && run.len() > 1 {
                 // a closed chain starts at its lowest vertex (design §2.4)
-                let starts: Vec<VertexId> = run
+                let starts: Vec<Option<VertexId>> = run
                     .iter()
                     .map(|&(e, reversed)| ends(b, e).map(|[s, z]| if reversed { z } else { s }))
                     .collect::<Result<_>>()?;
-                if let Some(lowest) = (0..starts.len()).min_by_key(|&i| starts.get(i).copied()) {
+                if let Some(lowest) =
+                    (0..starts.len()).min_by_key(|&i| starts.get(i).copied().flatten())
+                {
                     run.rotate_left(lowest);
                 }
             }
@@ -283,7 +285,7 @@ impl SessionObjects<'_> {
     fn seed_vertex_events(&self, out: &mut TrackBuilder, id: TrackId, tol: f64) -> Result<()> {
         let chain = out.chain().clone();
         let b: &Brep = self.target;
-        let mut places: Vec<(f64, VertexId, Vec<(TrackId, u8)>)> = Vec::new();
+        let mut places: Vec<(f64, Option<VertexId>, Vec<(TrackId, u8)>)> = Vec::new();
         for (i, ce) in chain.edges.iter().enumerate() {
             let [s, z] = ends(b, ce.edge)?;
             let (from, to) = if ce.reversed { (z, s) } else { (s, z) };
@@ -303,7 +305,7 @@ impl SessionObjects<'_> {
                 .first()
                 .map(|ce| ends(b, ce.edge).map(|[s, z]| if ce.reversed { z } else { s }))
                 .transpose()?;
-            if let Some(v) = start {
+            if let Some(v) = start.flatten() {
                 out.event(
                     Place {
                         t: 0.0,
@@ -318,6 +320,7 @@ impl SessionObjects<'_> {
             }
         }
         for (t, v, tracks) in places {
+            let Some(v) = v else { continue };
             if out.has_event_at(t, tol) {
                 continue;
             }
