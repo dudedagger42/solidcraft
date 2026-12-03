@@ -129,8 +129,26 @@ fn oblique_end_reach(
             if !shares_face {
                 continue;
             }
-            // a smooth side edge ends no face: the rail rolls on across it (solidcore#3398)
-            if edge::is_tangent_edge(k, target, side, 2.0, false)? {
+            let tangent_side = edge::is_tangent_edge(k, target, side, 2.0, false)?;
+            let dbg = std::env::var("SO_DBG").is_ok();
+            let skip = std::env::var("SO_SKIP").map(|v| v == "1").unwrap_or(false);
+            if dbg {
+                let kind = |b: &Brep, f: FaceId| -> String {
+                    match b.face(f).ok().and_then(|x| x.surface.as_ref()) {
+                        Some(s) => format!("{:?}", s.kind()).split(|c: char| c == '(' || c == ' ' || c == '{').next().unwrap_or("?").to_string(),
+                        None => "none".into(),
+                    }
+                };
+                let sf = edge::faces(target, side, None)?;
+                let sfk: Vec<String> = sf.iter().map(|&f| format!("{f:?}:{}{}", kind(target, f), if Some(f)==face0 {"*0"} else if Some(f)==face1 {"*1"} else {""})).collect();
+                let ef: Vec<String> = [face0, face1].iter().map(|f| f.map(|f| format!("{f:?}:{}", kind(target, f))).unwrap_or_default()).collect();
+                let fil_tan = edge::is_tangent_edge(k, target, edge_id, 2.0, false)?;
+                let other_edges: Vec<String> = vertex::edges(target, v, None)?.iter().map(|&e| format!("{e:?}{}", if edge::is_tangent_edge(k, target, e, 2.0, false).unwrap_or(false) {"t"} else {""})).collect();
+                let ts = leaving_tangent(k, target, side, v)?;
+                let (cb, st) = ts.map(|t| (t.dot(-t_fil), t.cross(t_fil).length())).unwrap_or((f64::NAN, f64::NAN));
+                eprintln!("SODBG v={:?} p={:?} fil={edge_id:?} filtan={fil_tan} efaces={ef:?} side={side:?} sidetan={tangent_side} sfaces={sfk:?} vedges={other_edges:?} cos_back={cb:.4} sin={st:.4} proj={:.4} d_rail={d_rail:.4} r={radius}", v, vertex::point(target, v).ok(), d_rail * cb / smos_max(st, MIN_SLOPE_SIN));
+            }
+            if skip && tangent_side {
                 continue;
             }
             let Some(t_side) = leaving_tangent(k, target, side, v)? else {
@@ -145,6 +163,9 @@ fn oblique_end_reach(
                 }
             }
         }
+    }
+    if std::env::var("SO_DBG").is_ok() {
+        eprintln!("SODBG result fil={edge_id:?} max_along={max_along}");
     }
     Ok(if max_along > 0.0 {
         2.0 * max_along + radius
