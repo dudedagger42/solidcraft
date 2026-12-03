@@ -99,7 +99,9 @@ fn schemas_and_the_key_check_agree() {
             "body_name",
             "body_names",
             "depth",
+            "direction",
             "face",
+            "faces",
             "mode",
             "name",
             "offset_x",
@@ -107,6 +109,7 @@ fn schemas_and_the_key_check_agree() {
             "participants",
             "profiles",
             "sketch",
+            "stop_at_edge",
             "targets",
         ],
     );
