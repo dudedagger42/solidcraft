@@ -2275,6 +2275,7 @@ fn blend_impl_in(
             // (#22798) rounds refused only for bands that cross past free ends of their edges,
             // and (#19967) chamfers for bands that meet near them, built in turns; where they
             // do not build, the refusal stands
+            eprintln!("DBG19967 gate kind {kind:?} in_turn {in_turn:?} crossing {crossing:?}");
             let in_turns = in_turn == InTurn::No
                 && matches!(kind, Blend::Round | Blend::Chamfer)
                 && corners == Corners::Filled
@@ -2423,6 +2424,7 @@ fn crossing_in_turns(
             }
         }
     }
+    eprintln!("DBG19967 places {places:?} chains {chain_of:?} turns {turn_of:?}");
     let turns = turn_of.iter().flatten().max().map_or(0, |&t| t + 1);
     if turns < 2 {
         return Ok(None);
@@ -2795,6 +2797,7 @@ fn in_turns(
                         continue;
                     }
                     if whole && later && !same_ends(edge_end_points(b, e)?, ends_of.get(i).copied().flatten()) {
+                        eprintln!("DBG19967 not whole {i} {:?} {:?}", edge_end_points(b, e)?, ends_of.get(i));
                         return Ok(Ok::<_, Error>(None));
                     }
                     match build {
@@ -2865,7 +2868,10 @@ fn in_turns(
         let made = match turn {
             Ok(made) => made,
             Err(e @ (Error::Cancelled | Error::OutOfFuel { .. })) => return Err(e),
-            Err(_) => return Ok(None),
+            Err(e) => {
+                eprintln!("DBG19967 turn {t} refused {e:?}");
+                return Ok(None);
+            }
         };
         with_body("blend_in_turns", &out, |_, b| {
             let faces = b.face_list().to_vec();
