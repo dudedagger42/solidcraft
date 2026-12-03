@@ -317,3 +317,11 @@ fn probe_bc_0_8() {
 fn probe_bc_1_0() {
     probe("bc", b_centred, 1.0);
 }
+#[test]
+fn probe_boff_0_8() {
+    probe("boff", b_off, 0.8);
+}
+#[test]
+fn probe_boff_0_87() {
+    probe("boff", b_off, 0.87);
+}
