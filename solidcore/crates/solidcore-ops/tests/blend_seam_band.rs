@@ -899,7 +899,8 @@ fn a_refused_chamfer_on_a_cross_hole_names_one_distance_whatever_its_seams() {
         let body = || {
             let b = x_pin_seams(0.8, pin_seam, hole_seam);
             // the opening at 45 degrees about the hole, off every seam placed
-            let (x, y) = (10.0 + std::f64::consts::FRAC_1_SQRT_2, 0.8 + std::f64::consts::FRAC_1_SQRT_2);
+            let half = std::f64::consts::FRAC_1_SQRT_2;
+            let (x, y) = (10.0 + half, 0.8 + half);
             let e = edge_within(&b, [x, y, (6.25 - y * y).sqrt()], 1e-6);
             (b, e)
         };
