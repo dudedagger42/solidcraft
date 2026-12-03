@@ -1,4 +1,5 @@
 use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
+use solidcraft_geom::prelude::*;
 use solidcraft_kernel::{Body, BoolOp, boolean, chamfer, extrude, tangent_chain};
 
 fn poly(pts: &[[f64; 2]]) -> Region2 {
@@ -29,9 +30,8 @@ fn knee() -> Body {
 }
 
 fn block() -> Body {
-    let a = 0.4778;
     let l = |a: [f64; 2], b: [f64; 2]| Seg2::Line { a: Vec2::new(a[0], a[1]), b: Vec2::new(b[0], b[1]) };
-    let (p, q) = ([3.995872981732775, 2.069540797824006], [3.325878449210181, 2.2222809320784087]);
+    let (p, q): ([f64; 2], [f64; 2]) = ([3.995872981732775, 2.069540797824006], [3.325878449210181, 2.2222809320784087]);
     let segs = vec![
         l([2.5, -5.0], [2.5, -4.0]),
         l([2.5, -4.0], [3.7, -2.8]),
@@ -49,7 +49,6 @@ fn block() -> Body {
         l([-2.5, -4.0], [-2.5, -5.0]),
         l([-2.5, -5.0], [2.5, -5.0]),
     ];
-    let _ = a;
     extrude(&Plane::XY, &[Region2 { outer: Loop2 { segs }, holes: vec![] }], 0.0, 5.0).unwrap().pop().unwrap()
 }
 
