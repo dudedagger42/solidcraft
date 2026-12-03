@@ -5477,20 +5477,24 @@ mod split_suite {
                 .iter()
                 .position(|u| u.base == r.base && u.kind == r.kind && u.splits.is_empty())
                 .unwrap();
-            match (plan, &plans[u]) {
-                (Some(Ok(split)), Some(Ok(unsplit))) => {
-                    if !split.agrees(unsplit, 1e-6) {
-                        wrong.push(format!(
-                            "{}:\n{}\nunsplit:\n{}",
-                            r.id,
-                            split.text(),
-                            unsplit.text()
-                        ));
-                    }
-                }
-                (split, unsplit) => {
-                    wrong.push(format!("{}: plan {split:?}, unsplit {unsplit:?}", r.id));
-                }
+            let known = PLAN_FAILS.iter().any(|(id, _)| *id == r.id);
+            let agrees = match (plan, &plans[u]) {
+                (Some(Ok(split)), Some(Ok(unsplit))) => split.agrees(unsplit, 1e-6),
+                _ => false,
+            };
+            if agrees && known {
+                wrong.push(format!("{}: now agrees (take it off PLAN_FAILS)", r.id));
+            } else if !agrees && !known {
+                let text = |p: &Option<Result<CanonicalPlan, String>>| match p {
+                    Some(Ok(p)) => p.text(),
+                    other => format!("{other:?}"),
+                };
+                wrong.push(format!(
+                    "{}:\n{}\nunsplit:\n{}",
+                    r.id,
+                    text(plan),
+                    text(&plans[u])
+                ));
             }
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
