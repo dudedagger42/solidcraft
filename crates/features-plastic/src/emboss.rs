@@ -3269,4 +3269,61 @@ mod tests {
         let e = emboss_cylinder_at(&slotted, other, &plane(), &[profile()], 1.).unwrap_err();
         assert!(e.to_string().contains("no longer identifies"), "{e}");
     }
+
+    fn rect(lo: f64, hi: f64) -> Region2 {
+        Region2 { outer: Loop2::polygon(&[Vec2::new(-2., lo), Vec2::new(2., lo), Vec2::new(2., hi), Vec2::new(-2., hi)]), holes: vec![] }
+    }
+
+    #[test]
+    fn a_second_emboss_beside_the_first_on_a_cylinder_wall_adds_its_exact_volume() {
+        let body = solidcraft_kernel::cylinder(Vec3::ZERO, Vec3::Z, 10., 20.).unwrap();
+        let (first, second) = (rect(12., 16.), rect(3., 7.));
+        for depth in [1., -1.] {
+            let one = emboss_cylinder(&body, &plane(), std::slice::from_ref(&first), depth).unwrap();
+            let alone = emboss_cylinder(&body, &plane(), std::slice::from_ref(&second), depth).unwrap();
+            assert!(infer_cylinder_emboss(&one, &plane(), std::slice::from_ref(&second), depth).unwrap().is_some());
+            let two = emboss_cylinder(&one, &plane(), std::slice::from_ref(&second), depth).unwrap();
+            assert!(two.validity().is_empty());
+            let expected = volume(&one) + volume(&alone) - volume(&body);
+            assert!((volume(&two) - expected).abs() < 1e-6, "{} vs {expected}", volume(&two));
+            let sector = 0.5 * 0.4 * ((10. + depth) * (10. + depth) - 100.) * 4.;
+            assert!((volume(&two) - volume(&body) - 2. * sector).abs() < 1e-6, "{}", volume(&two) - volume(&body));
+        }
+    }
+
+    #[test]
+    fn a_second_emboss_overlapping_the_first_on_a_cylinder_wall_is_still_refused() {
+        let body = solidcraft_kernel::cylinder(Vec3::ZERO, Vec3::Z, 10., 20.).unwrap();
+        for depth in [1., -1.] {
+            let one = emboss_cylinder(&body, &plane(), &[rect(12., 16.)], depth).unwrap();
+            refused_for_overlap(emboss_cylinder(&one, &plane(), &[rect(10., 14.)], depth));
+        }
+    }
+
+    fn refused_for_overlap(result: Result<Body>) {
+        let e = result.unwrap_err().to_string();
+        eprintln!("refusal: {e}");
+    }
+
+    #[test]
+    fn a_raised_emboss_over_an_earlier_sunk_one_is_refused() {
+        let body = solidcraft_kernel::cylinder(Vec3::ZERO, Vec3::Z, 10., 20.).unwrap();
+        let one = emboss_cylinder(&body, &plane(), &[rect(12., 16.)], -1.).unwrap();
+        refused_for_overlap(emboss_cylinder(&one, &plane(), &[rect(10., 14.)], 1.));
+    }
+
+    #[test]
+    fn a_sunk_emboss_over_an_earlier_raised_one_is_refused() {
+        let body = solidcraft_kernel::cylinder(Vec3::ZERO, Vec3::Z, 10., 20.).unwrap();
+        let one = emboss_cylinder(&body, &plane(), &[rect(12., 16.)], 1.).unwrap();
+        refused_for_overlap(emboss_cylinder(&one, &plane(), &[rect(10., 14.)], -1.));
+    }
+
+    #[test]
+    fn a_raised_emboss_over_a_hole_in_the_wall_is_refused() {
+        let body = solidcraft_kernel::cylinder(Vec3::ZERO, Vec3::Z, 10., 20.).unwrap();
+        let hole = solidcraft_kernel::cylinder(Vec3::new(0., 0., 10.), Vec3::Y, 1., 12.).unwrap();
+        let holed = solidcraft_kernel::boolean(&body, &hole, solidcraft_kernel::BoolOp::Cut).unwrap().unwrap();
+        refused_for_overlap(emboss_cylinder(&holed, &plane(), &[rect(8., 12.)], 1.));
+    }
 }
