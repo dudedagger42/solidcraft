@@ -1242,3 +1242,38 @@ fn lf28_probe_boss_wall_rounds() {
         }
     }
 }
+
+#[test]
+fn lf28_probe_keyway_d() {
+    for fixes in [false, true] {
+        if fixes {
+            all_fixes();
+        }
+        let sub = |a: Body, b: Body| boolean(a, b, BooleanOp::Subtract).unwrap().unwrap();
+        let mut p = make_box([0.0; 3], [40.0, 40.0, 30.0]).unwrap();
+        p = sub(p, make_cylinder([20.0, 20.0, 0.0], 10.0, 30.0).unwrap());
+        p = sub(p, make_box([18.5, 18.0, 27.0], [3.0, 15.0, 3.0]).unwrap());
+        p = sub(p, make_cylinder([20.0, 33.0, 27.0], 1.5, 3.0).unwrap());
+        p = sub(p, make_cylinder([20.0, 33.3, 0.0], 1.19, 30.0).unwrap());
+        let before = p.volume(1e-8).unwrap();
+        let e = edge_at(&p, [20.0, 30.0, 27.0]);
+        for tc in [false, true] {
+            let c = p.copy().unwrap();
+            let edges = if tc {
+                solidcore_ops::tangent_chain(&c, None, &[e], &[], 1f64.to_radians()).map(|t| t.members).unwrap_or(vec![e])
+            } else {
+                vec![e]
+            };
+            let res = blend(&c, Blend::Round, &edges, &[0.3], &[], Corners::Filled);
+            let extra = match &res {
+                Ok(_) => format!(
+                    "vol {} valid {:?}",
+                    c.volume(1e-8).map_or(f64::NAN, |v| v),
+                    c.check(CheckLevel::All).map(|x| x.is_valid())
+                ),
+                Err(_) => String::new(),
+            };
+            println!("LF28D fixes={fixes} chain={tc} edges={} before={before}: {res:?} {extra}", edges.len());
+        }
+    }
+}
