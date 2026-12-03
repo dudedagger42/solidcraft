@@ -5581,6 +5581,8 @@ mod split_suite {
         size: f64,
         level: Level,
         today: Today,
+        /// One of the probe rows, on one body: their sizes are compared with each other.
+        probe: bool,
     }
 
     #[test]
@@ -5598,6 +5600,7 @@ mod split_suite {
                         size: r.size,
                         level,
                         today: r.today[l],
+                        probe: false,
                     });
                 }
             }
@@ -5612,6 +5615,7 @@ mod split_suite {
                     size: r.size,
                     level,
                     today: r.today[l],
+                    probe: true,
                 });
             }
         }
@@ -5625,7 +5629,11 @@ mod split_suite {
             .map(|(c, (asked, held))| {
                 let below = cases.iter().zip(&ran).find_map(|(o, (got, _))| match got {
                     Outcome::Refused { size: Some(s), .. }
-                        if o.kind == c.kind && o.level == c.level && *s < c.size =>
+                        if o.probe
+                            && c.probe
+                            && o.kind == c.kind
+                            && o.level == c.level
+                            && *s < c.size =>
                     {
                         Some((o.id, *s))
                     }
