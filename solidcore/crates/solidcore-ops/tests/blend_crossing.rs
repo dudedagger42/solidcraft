@@ -1058,3 +1058,26 @@ fn rounds_either_side_of_a_notch_in_one_chamfered_edge_build() {
         }
     }
 }
+
+#[test]
+fn lf28_bisect_keyway_d() {
+    all_fixes();
+    let sub = |a: Body, b: Body| boolean(a, b, BooleanOp::Subtract).unwrap().unwrap();
+    let mut p = make_box([0.0; 3], [40.0, 40.0, 30.0]).unwrap();
+    p = sub(p, make_cylinder([20.0, 20.0, 0.0], 10.0, 30.0).unwrap());
+    p = sub(p, make_box([18.5, 18.0, 27.0], [3.0, 15.0, 3.0]).unwrap());
+    p = sub(p, make_cylinder([20.0, 33.0, 27.0], 1.5, 3.0).unwrap());
+    p = sub(p, make_cylinder([20.0, 33.3, 0.0], 1.19, 30.0).unwrap());
+    let e = edge_at(&p, [20.0, 30.0, 27.0]);
+    let c = p.copy().unwrap();
+    let res = blend(&c, Blend::Round, &[e], &[0.3], &[], Corners::Filled);
+    let extra = match &res {
+        Ok(_) => format!(
+            "vol {} valid {:?}",
+            c.volume(1e-8).map_or(f64::NAN, |v| v),
+            c.check(CheckLevel::All).map(|x| x.is_valid())
+        ),
+        Err(_) => String::new(),
+    };
+    println!("LF28BISECT {res:?} {extra}");
+}
