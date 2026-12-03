@@ -130,8 +130,8 @@ fn oblique_end_reach(
                 continue;
             }
             let tangent_side = edge::is_tangent_edge(k, target, side, 2.0, false)?;
-            let dbg = std::env::var("SO_DBG").is_ok();
-            let skip = std::env::var("SO_SKIP").map(|v| v == "1").unwrap_or(false);
+            let dbg = std::fs::read_to_string("/tmp/claude-1001/-home-TheGabe/ca257587-853e-4fd7-9250-d48018409162/scratchpad/so/mode").unwrap_or_default().contains("dbg");
+            let skip = std::fs::read_to_string("/tmp/claude-1001/-home-TheGabe/ca257587-853e-4fd7-9250-d48018409162/scratchpad/so/mode").unwrap_or_default().contains("skip");
             if dbg {
                 let kind = |b: &Brep, f: FaceId| -> String {
                     match b.face(f).ok().and_then(|x| x.surface.as_ref()) {
@@ -164,7 +164,7 @@ fn oblique_end_reach(
             }
         }
     }
-    if std::env::var("SO_DBG").is_ok() {
+    if std::fs::read_to_string("/tmp/claude-1001/-home-TheGabe/ca257587-853e-4fd7-9250-d48018409162/scratchpad/so/mode").unwrap_or_default().contains("dbg") {
         eprintln!("SODBG result fil={edge_id:?} max_along={max_along}");
     }
     Ok(if max_along > 0.0 {
