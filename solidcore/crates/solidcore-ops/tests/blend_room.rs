@@ -485,12 +485,15 @@ fn polytope_volume(given: &[Half]) -> f64 {
         let x = unit(add(pts[0], c, -1.0));
         let y = cross(m, x);
         let mut ring = pts.clone();
+        // counterclockwise about `m` from `x`: by half turn, then by the turn between them
         ring.sort_by(|p, q| {
-            let angle = |p: &[f64; 3]| {
+            let at = |p: &[f64; 3]| {
                 let r = add(*p, c, -1.0);
-                det::atan2(dot(r, y), dot(r, x))
+                let (u, v) = (dot(r, x), dot(r, y));
+                (u32::from(v < 0.0 || (v == 0.0 && u < 0.0)), u, v)
             };
-            angle(p).total_cmp(&angle(q))
+            let ((hp, up, vp), (hq, uq, vq)) = (at(p), at(q));
+            hp.cmp(&hq).then((uq * vp).total_cmp(&(up * vq)))
         });
         let mut area = 0.0;
         for i in 0..ring.len() {
