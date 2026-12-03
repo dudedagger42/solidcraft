@@ -11,6 +11,8 @@
 //! split may move); a closed track with no other event has no place to measure from, and its
 //! feet are told by kind and class only.
 
+use core::fmt::Write as _;
+
 use super::blend_plan::{BlendPlan, SectionKind, SizeLaw};
 use super::event::{Event, EventKind, Resolution};
 use super::piece::Piece;
@@ -277,10 +279,10 @@ fn what(b: &Brep, e: &Event, swap: bool) -> Result<String> {
         }
     };
     if let Resolution::Refuses(reason) = e.resolution {
-        w.push_str(&format!(" refuses {reason:?}"));
+        let _ = write!(w, " refuses {reason:?}");
     }
     if let Some(fit) = e.first_size {
-        w.push_str(&format!(" first size {:.6}", fit.size));
+        let _ = write!(w, " first size {:.6}", fit.size);
     }
     Ok(w)
 }
@@ -407,14 +409,12 @@ fn track(k: &Kernel, b: &Brep, t: &BlendTrack, tol: f64) -> Result<CanonicalTrac
         let (Some(fb), Some(fa)) = (feet.pop(), feet.pop()) else {
             continue;
         };
-        let key = |f: &Foot| (f.support, f.class, f.ends.map(|e| e[0]).unwrap_or([0.0; 3]));
+        let key = |f: &Foot| (f.support, f.class, f.ends.map_or([0.0; 3], |e| e[0]));
         let s = *swap.get_or_insert_with(|| {
             key(&fb).partial_cmp(&key(&fa)) == Some(core::cmp::Ordering::Less)
         });
         let feet = if s { [fb, fa] } else { [fa, fb] };
-        let span = if !positioned {
-            None
-        } else {
+        let span = if positioned {
             match (map(first.spine.t0), map(last.spine.t1)) {
                 (Some(a), Some(z)) => {
                     let (a, z) = if a <= z || t.chain.closed {
@@ -433,6 +433,8 @@ fn track(k: &Kernel, b: &Brep, t: &BlendTrack, tol: f64) -> Result<CanonicalTrac
                 }
                 _ => None,
             }
+        } else {
+            None
         };
         pieces.push(CanonicalPiece { t: span, feet });
     }

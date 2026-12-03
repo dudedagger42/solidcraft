@@ -41,7 +41,8 @@ const OP: &str = "blend::plan::produce::trace";
 /// faces and its id.
 struct OnChain {
     at: usize,
-    order: [usize; 2],
+    /// The solver's second edge use is side A.
+    flip: bool,
     faces: [FaceId; 2],
     solver: FilletSolverId,
 }
@@ -70,15 +71,12 @@ pub fn produce(cx: &mut ProduceCx<'_>, chain: &Chain, out: &mut TrackBuilder) ->
                 continue;
             }
             let same = (eu::orientation(&*cx.target, u0)? == OrientType::Same) != ce.reversed;
-            let order = if same == along { [0, 1] } else { [1, 0] };
-            let uses = [u0, u1];
+            let flip = same != along;
+            let [ua, ub] = sided([u0, u1], flip);
             let on = OnChain {
                 at,
-                order,
-                faces: [
-                    face_of(&*cx.target, uses[order[0]])?,
-                    face_of(&*cx.target, uses[order[1]])?,
-                ],
+                flip,
+                faces: [face_of(&*cx.target, ua)?, face_of(&*cx.target, ub)?],
                 solver: FilletSolverId(u32::try_from(index).unwrap_or(u32::MAX)),
             };
             for &g in &base.fillet_geoms {
@@ -105,6 +103,16 @@ pub fn produce(cx: &mut ProduceCx<'_>, chain: &Chain, out: &mut TrackBuilder) ->
     Ok(Claimed::Recorded)
 }
 
+/// `pair` in side order: swapped when `flip`.
+const fn sided<T: Copy>(pair: [T; 2], flip: bool) -> [T; 2] {
+    let [a, b] = pair;
+    if flip {
+        [b, a]
+    } else {
+        [a, b]
+    }
+}
+
 /// The first edge use of the solver on `e`, if a solver blends it.
 fn first_use_of(cx: &ProduceCx<'_>, e: EdgeId) -> Result<Option<EdgeuseId>> {
     for solver in cx.solvers.iter().flatten() {
@@ -129,10 +137,7 @@ fn draft(
     geom: &FilletGeom,
     g: FilletGeomId,
 ) -> Result<Option<PieceDraft>> {
-    let (Some(Some(r0)), Some(Some(r1))) = (
-        geom.rails.get(on.order[0]).copied(),
-        geom.rails.get(on.order[1]).copied(),
-    ) else {
+    let [Some(r0), Some(r1)] = sided(geom.rails, on.flip) else {
         return Ok(None);
     };
     let Some(ce) = chain.edges.get(on.at) else {
@@ -158,15 +163,11 @@ fn draft(
         t0 = 0.0;
         t1 = chain.edges.last().map_or(0.0, |e| e.t1);
     }
-    let bound = |side: usize| {
-        let deviation = geom.deviations.get(on.order[side]).copied().unwrap_or(0.0);
-        deviation.max(cx.tol)
-    };
     let enclosure = if geom.exact_class {
         Enclosure::Exact
     } else {
         Enclosure::Bracketed {
-            bound: [bound(0), bound(1)],
+            bound: sided(geom.deviations, on.flip).map(|d| d.max(cx.tol)),
         }
     };
     Ok(Some(PieceDraft {

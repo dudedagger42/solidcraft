@@ -163,16 +163,11 @@ impl SessionObjects<'_> {
         };
         RECORDED.with(|r| {
             let mut kept = r.borrow_mut();
-            match self.plan_slot.filter(|&slot| slot < kept.len()) {
-                Some(slot) => {
-                    if let Some(old) = kept.get_mut(slot) {
-                        *old = recorded;
-                    }
-                }
-                None => {
-                    self.plan_slot = Some(kept.len());
-                    kept.push(recorded);
-                }
+            if let Some(old) = self.plan_slot.and_then(|slot| kept.get_mut(slot)) {
+                *old = recorded;
+            } else {
+                self.plan_slot = Some(kept.len());
+                kept.push(recorded);
             }
         });
     }
@@ -285,7 +280,7 @@ impl SessionObjects<'_> {
     fn seed_vertex_events(&self, out: &mut TrackBuilder, id: TrackId, tol: f64) -> Result<()> {
         let chain = out.chain().clone();
         let b: &Brep = self.target;
-        let mut places: Vec<(f64, Option<VertexId>, Vec<(TrackId, u8)>)> = Vec::new();
+        let mut places: Vec<VertexPlace> = Vec::new();
         for (i, ce) in chain.edges.iter().enumerate() {
             let [s, z] = ends(b, ce.edge)?;
             let (from, to) = if ce.reversed { (z, s) } else { (s, z) };
@@ -376,6 +371,13 @@ impl SessionObjects<'_> {
     }
 }
 
+/// A vertex of a chain, at its `t`, with the tracks that arrive there and by which end.
+type VertexPlace = (f64, Option<VertexId>, Vec<(TrackId, u8)>);
+
+/// The next pick of a chain: its index among the picks, its edge, whether the chain runs
+/// against it, and the vertex at its far end.
+type NextEdge = (usize, EdgeId, bool, Option<VertexId>);
+
 /// What a producer or the recorder could not record, as a defect of the plan.
 fn not_recorded(defects: &mut Vec<PlanDefect>, producer: &'static str, e: &crate::SolidError) {
     defects.push(PlanDefect::NotRecorded {
@@ -408,7 +410,7 @@ fn next_in_chain(
     at: Option<VertexId>,
     forward: bool,
     ang_tol_deg: f64,
-) -> Result<Option<(usize, EdgeId, bool, Option<VertexId>)>> {
+) -> Result<Option<NextEdge>> {
     let Some(v) = at else { return Ok(None) };
     let touching: Vec<EdgeId> = picks
         .iter()
