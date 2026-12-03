@@ -319,8 +319,11 @@ fn run_ends(k: &Kernel, run: &[&Piece], side: usize) -> Result<[[f64; 3]; 2]> {
         return Ok([[0.0; 3]; 2]);
     };
     let start = away(*first, ends.get(1))[0];
-    let n = ends.len();
-    let end = away(*last, n.checked_sub(2).and_then(|i| ends.get(i)))[0];
+    let end = if ends.len() == 1 {
+        first[1]
+    } else {
+        away(*last, ends.len().checked_sub(2).and_then(|i| ends.get(i)))[0]
+    };
     let mut pair = [xyz(start), xyz(end)];
     pair.sort_by(|a, b| a.partial_cmp(b).unwrap_or(core::cmp::Ordering::Equal));
     Ok(pair)

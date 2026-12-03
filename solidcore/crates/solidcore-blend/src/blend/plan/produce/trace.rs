@@ -5,10 +5,10 @@
 //!
 //! Reads each solver's `FilletGeom` (`rails`, `exact_class`, `deviations`) and
 //! `FilletSolver::edgeuses`. Writes one piece per solver geometry with `Support::Face` on both
-//! sides, placed on the track by the ends of its rails, each taken to the picked edge's
-//! closest point. Where two pieces meet at a vertex of the chain and one side's face changes
-//! there across an edge that only splits one surface, it writes that `Switch` (a
-//! representation border).
+//! sides (the face a rail's pseudo-B-rep edge names, else the edge use's), placed on the track
+//! by the ends of its rails, each taken to the picked edge's closest point. Where one side's
+//! face changes from one piece to the next across an edge that only splits one surface, it
+//! writes that `Switch` (a representation border).
 //!
 //! Deviations: not ported. Side A of each chain edge is the edge use whose orientation, run
 //! the chain's way, is that of the first chain edge's first edge use (on a consistently
@@ -33,7 +33,8 @@ use crate::query::api_queries::curve_closest_point;
 use crate::query::border::Border;
 use crate::query::faces_continue::{faces_continue, Continues};
 use crate::topology::edgeuse::p1 as eu;
-use crate::topology::{edge, vertex, Brep, EdgeId, EdgeuseId, FaceId, VertexId};
+use crate::topology::topology_traverser::face_edges;
+use crate::topology::{edge, Brep, EdgeId, EdgeuseId, FaceId};
 use crate::{Result, SolidError};
 
 const OP: &str = "blend::plan::produce::trace";
@@ -92,10 +93,8 @@ pub fn produce(cx: &mut ProduceCx<'_>, chain: &Chain, out: &mut TrackBuilder) ->
     }
     drafts.sort_by(|(_, a), (_, b)| a.spine.t0.total_cmp(&b.spine.t0));
     for pair in drafts.windows(2) {
-        if let [(i, early), (j, late)] = pair {
-            if i != j {
-                switches(cx, chain, *i, early, late, out)?;
-            }
+        if let [(_, early), (_, late)] = pair {
+            switches(cx, chain, early, late, out)?;
         }
     }
     for (_, d) in drafts {
@@ -153,6 +152,8 @@ fn draft(
         return Ok(None);
     };
     let rails = [rail(cx, r0)?, rail(cx, r1)?];
+    // a rail on a face its geometry rolled onto past a split names that face
+    let support = [on_face(r0)?.unwrap_or(fa), on_face(r1)?.unwrap_or(fb)];
     let (mut t0, mut t1) = (f64::INFINITY, f64::NEG_INFINITY);
     for r in &rails {
         for u in r.range {
@@ -181,7 +182,7 @@ fn draft(
     };
     Ok(Some(PieceDraft {
         spine: SpineRange { t0, t1 },
-        support: on.faces.map(|face| Support::Face { face }),
+        support: support.map(|face| Support::Face { face }),
         across: [Vec::new(), Vec::new()],
         rails,
         enclosure,
@@ -198,9 +199,19 @@ fn rail(cx: &ProduceCx<'_>, e: EdgeId) -> Result<Rail> {
         .ok_or_else(|| SolidError::invalid_input(OP, "a rail edge has no curve"))?;
     let mut range = edge::interval(b, e).map(|i| [i.min(), i.max()])?;
     if !(range[0].is_finite() && range[1].is_finite() && range[0] <= range[1]) {
-        // a pseudo-B-rep rail edge leaves its interval unset: the rail is its whole curve
+        // a pseudo-B-rep rail edge leaves its interval unset: its stretch of the curve runs
+        // between its vertices (the whole curve where it has none)
         let natural = curve.natural_interval();
         range = [natural.min(), natural.max()];
+        if let (Some(v0), Some(v1)) = (edge::start_vertex(b, e)?, edge::end_vertex(b, e)?) {
+            let at = |v| -> Result<f64> {
+                Ok(curve_closest_point(cx.k, &curve, b.vertex(v)?.point)?.parameter)
+            };
+            let (u0, u1) = (at(v0)?, at(v1)?);
+            if (u1 - u0).abs() > 0.0 {
+                range = [u0.min(u1), u0.max(u1)];
+            }
+        }
     }
     Ok(Rail {
         curve,
@@ -226,41 +237,50 @@ fn t_of(k: &Kernel, b: &Brep, ce: &ChainEdge, p: Point3, tol: f64) -> Result<f64
     })
 }
 
-/// The `Switch` of each side whose face changes from `early` to `late` at the vertex after
-/// chain edge `at`, where the edge between the two faces only splits one surface.
+/// The `Switch` of each side whose face changes from `early` to `late`, where the two faces
+/// share an edge (not of the chain) that only splits one surface. It lies where `early`'s
+/// rail of that side ends.
 fn switches(
     cx: &ProduceCx<'_>,
     chain: &Chain,
-    at: usize,
     early: &PieceDraft,
     late: &PieceDraft,
     out: &mut TrackBuilder,
 ) -> Result<()> {
-    let Some(ce) = chain.edges.get(at) else {
-        return Ok(());
-    };
-    let v = if ce.reversed {
-        edge::start_vertex(&*cx.target, ce.edge)?
-    } else {
-        edge::end_vertex(&*cx.target, ce.edge)?
-    };
-    let Some(v) = v else { return Ok(()) };
-    let point = cx.target.vertex(v)?.point;
-    for (side, (from, to)) in [Side::A, Side::B]
-        .into_iter()
-        .zip(early.support.iter().zip(&late.support))
-    {
+    for (side, ((from, to), (rail, next))) in [Side::A, Side::B].into_iter().zip(
+        early
+            .support
+            .iter()
+            .zip(&late.support)
+            .zip(early.rails.iter().zip(&late.rails)),
+    ) {
         let (Support::Face { face: from }, Support::Face { face: to }) = (*from, *to) else {
             continue;
         };
         if from == to {
             continue;
         }
-        let Some(split) = splitting_edge(&*cx.target, v, from, to, chain)? else {
+        let Some(split) = splitting_edge(&*cx.target, from, to, chain)? else {
+            continue;
+        };
+        let mut ends = Vec::with_capacity(2);
+        for u in rail.range {
+            ends.push(rail.curve.evaluate_point(cx.k, u)?);
+        }
+        let start = next.curve.evaluate_point(cx.k, next.range[0])?;
+        let finish = next.curve.evaluate_point(cx.k, next.range[1])?;
+        let near = |p: Point3| p.distance(start).min(p.distance(finish));
+        let Some(point) = ends
+            .into_iter()
+            .min_by(|a, b| near(*a).total_cmp(&near(*b)))
+        else {
             continue;
         };
         out.event(
-            Place { t: ce.t1, point },
+            Place {
+                t: early.spine.t1,
+                point,
+            },
             EventKind::Switch {
                 side,
                 border: Border::Smooth {
@@ -279,17 +299,11 @@ fn switches(
     Ok(())
 }
 
-/// The edge at `v` between faces `f` and `g`, not of the chain, that `faces_continue` proves
-/// a split of one surface.
-fn splitting_edge(
-    b: &Brep,
-    v: VertexId,
-    f: FaceId,
-    g: FaceId,
-    chain: &Chain,
-) -> Result<Option<EdgeId>> {
-    let of_g = vertex::edges(b, v, Some(g))?;
-    for e in vertex::edges(b, v, Some(f))? {
+/// An edge of both faces `f` and `g`, not of the chain, that `faces_continue` proves a split
+/// of one surface.
+fn splitting_edge(b: &Brep, f: FaceId, g: FaceId, chain: &Chain) -> Result<Option<EdgeId>> {
+    let of_g = face_edges(b, g)?;
+    for e in face_edges(b, f)? {
         if !of_g.contains(&e) || chain.edges.iter().any(|c| c.edge == e) {
             continue;
         }
