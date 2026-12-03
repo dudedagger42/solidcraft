@@ -795,3 +795,25 @@ fn rounds_overlapping_past_a_tab_corner_are_refused() {
         assert!(c.check(CheckLevel::All).unwrap().is_valid(), "{centre:?}");
     }
 }
+
+#[test]
+fn lf28_bisect_3398() {
+    all_fixes();
+    let ball = make_sphere([0.0; 3], 25.0).unwrap();
+    let slot = make_box([-7.5, -30.0, 16.0], [15.0, 60.0, 30.0]).unwrap();
+    let p = boolean(ball, slot, BooleanOp::Subtract).unwrap().unwrap();
+    let chain = |b: &Body, pts: &[[f64; 3]]| -> Vec<usize> {
+        let picked: Vec<usize> = pts.iter().map(|&q| solidcore_ops::pick::edges(b, &[q], 1e-3).unwrap().unwrap()[0]).collect();
+        solidcore_ops::tangent_chain(b, None, &picked, &[], 1f64.to_radians()).unwrap().members
+    };
+    let r2 = chain(&p, &[[-7.5, 5.0, 23.318447632722037], [7.5, 5.0, 23.318447632722037], [7.5, -5.0, 23.318447632722037]]);
+    let first = blend(&p, Blend::Round, &r2, &[2.0], &[], Corners::Filled);
+    println!("LF28R2 {first:?} r2={} r1={}", r2.len(), 0);
+    let r1 = chain(&p, &[[-7.5, 5.0, 16.0], [7.5, 5.0, 16.0]]);
+    let res = blend(&p, Blend::Round, &r1, &[1.0], &[], Corners::Filled);
+    let extra = match &res {
+        Ok(_) => format!("vol {} valid {:?}", p.volume(1e-8).map_or(f64::NAN, |v| v), p.check(CheckLevel::All).map(|x| x.is_valid())),
+        Err(_) => String::new(),
+    };
+    println!("LF28BISECT {res:?} {extra}");
+}
