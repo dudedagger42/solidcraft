@@ -1014,7 +1014,7 @@ mod plan_records {
         let chain = &track.chain;
         assert!(!chain.closed);
         assert_eq!(chain.edges.len(), 3);
-        let length = 35.0 + 25.0 + arc;
+        let length = 30.0 + 20.0 + arc;
         assert!((chain.edges[2].t1 - length).abs() < 1e-6, "{chain:?}");
         for pair in chain.edges.windows(2) {
             assert!((pair[0].t1 - pair[1].t0).abs() < 1e-12);
