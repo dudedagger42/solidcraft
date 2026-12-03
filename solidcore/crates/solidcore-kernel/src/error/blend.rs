@@ -64,6 +64,7 @@ mod keep;
 mod law_corner;
 mod no_room;
 mod overflow;
+mod plan;
 mod rational;
 mod refusal;
 mod removal;
@@ -92,6 +93,7 @@ pub use law_corner::LawCornerSearch;
 pub use no_room::{no_room_class, FitKind, FitSize, NoRoomReason};
 pub use overflow::OverflowDrop;
 pub use overflow::OverflowInput;
+pub use plan::PlanDefect;
 pub use rational::NodalArc;
 pub use rational::SectionShape;
 pub use rational::WeightStep;
@@ -5509,6 +5511,7 @@ mod tests {
             ("blend/law_corner.rs", include_str!("blend/law_corner.rs")),
             ("blend/no_room.rs", include_str!("blend/no_room.rs")),
             ("blend/overflow.rs", include_str!("blend/overflow.rs")),
+            ("blend/plan.rs", include_str!("blend/plan.rs")),
             ("blend/rational.rs", include_str!("blend/rational.rs")),
             ("blend/refusal.rs", include_str!("blend/refusal.rs")),
             ("blend/removal.rs", include_str!("blend/removal.rs")),
