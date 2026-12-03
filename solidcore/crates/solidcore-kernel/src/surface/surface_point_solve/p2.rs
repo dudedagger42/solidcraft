@@ -1281,6 +1281,15 @@ impl SurfPtGlobalSolver<'_> {
             if let Some(nearer) =
                 self.nearer_net_minimum(k, surface_obj, &domain_list, rough.uv, &sol)?
             {
+                if std::env::var_os("PROBE_NNM").is_some() {
+                    eprintln!(
+                        "PROBE_NNM pt={:?} old=({:?},{:?}) d={:e} new=({:?},{:?}) d={:e} kind={:?}",
+                        self.base.test_point(),
+                        sol.start.param(0).ok(), sol.start.param(1).ok(), sol.start.solution_value,
+                        nearer.start.param(0).ok(), nearer.start.param(1).ok(), nearer.start.solution_value,
+                        format!("{:?}", self.base.surface().kind()).chars().take(60).collect::<String>()
+                    );
+                }
                 sol = nearer;
                 stat_ok = true;
             }
