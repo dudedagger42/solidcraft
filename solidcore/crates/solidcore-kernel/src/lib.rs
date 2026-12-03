@@ -47,10 +47,12 @@ pub mod topology;
 
 pub mod blend;
 pub mod boolean;
+pub mod cone_plug;
 pub mod curve;
 pub mod deform;
 pub mod eval;
 pub mod faceted_exchange;
+pub mod flat_cap;
 pub mod gap_wedge;
 pub mod geom;
 pub mod heal;
