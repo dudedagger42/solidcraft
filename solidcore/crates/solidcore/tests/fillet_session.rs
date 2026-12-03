@@ -1034,7 +1034,7 @@ mod plan_records {
         let mut b = base(&mut k);
         let plan = rounded(&mut k, &mut b, &all, 1.0);
         let [track] = plan.tracks.as_slice() else {
-            panic!("{:?}", plan.tracks.len());
+            panic!("{:?} {:?}", plan.tracks.len(), plan.defects);
         };
         let chain = &track.chain;
         assert!(chain.closed);
