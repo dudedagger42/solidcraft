@@ -148,6 +148,15 @@ fn oblique_end_reach(
                 let (cb, st) = ts.map(|t| (t.dot(-t_fil), t.cross(t_fil).length())).unwrap_or((f64::NAN, f64::NAN));
                 eprintln!("SODBG v={:?} p={:?} fil={edge_id:?} filtan={fil_tan} efaces={ef:?} side={side:?} sidetan={tangent_side} sfaces={sfk:?} vedges={other_edges:?} cos_back={cb:.4} sin={st:.4} proj={:.4} d_rail={d_rail:.4} r={radius}", v, vertex::point(target, v).ok(), d_rail * cb / smos_max(st, MIN_SLOPE_SIN));
             }
+            let mode = std::fs::read_to_string("/tmp/claude-1001/-home-TheGabe/ca257587-853e-4fd7-9250-d48018409162/scratchpad/so/mode").unwrap_or_default();
+            let keep_ids: Vec<String> = mode.split_whitespace().filter_map(|t| t.strip_prefix("keep=")).map(String::from).collect();
+            let fil_num = format!("{edge_id:?}").trim_start_matches("EdgeId(").trim_end_matches(')').to_string();
+            let skip = skip && !keep_ids.contains(&fil_num);
+            if dbg {
+                let cf = crate::query::edge_turn::convex_at(k, target, edge_id, v, 2f64.to_radians()).ok().flatten();
+                let cs = crate::query::edge_turn::convex_at(k, target, side, v, 2f64.to_radians()).ok().flatten();
+                eprintln!("SODBG2 v={v:?} fil={edge_id:?} side={side:?} fil_convex={cf:?} side_convex={cs:?}");
+            }
             if skip && tangent_side {
                 continue;
             }
