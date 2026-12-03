@@ -18,7 +18,7 @@ impl BlendPlan {
     ///
     /// # Errors
     /// The first [`PlanDefect`] found. Until BT-03 builds it, none.
-    pub fn check(&self, _k: &Kernel, _b: &mut Brep) -> core::result::Result<(), PlanDefect> {
+    pub fn check(&self, _k: &Kernel, _b: &mut Brep) -> Result<(), PlanDefect> {
         Ok(())
     }
 }

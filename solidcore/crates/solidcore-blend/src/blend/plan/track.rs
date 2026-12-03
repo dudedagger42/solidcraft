@@ -338,7 +338,7 @@ impl TrackBuilder {
                 .zip([draft.spine.t0, draft.spine.t1])
                 .enumerate()
             {
-                *slot = event_at(t).ok_or(PlanDefect::PieceWithoutEvent {
+                *slot = event_at(t).ok_or_else(|| PlanDefect::PieceWithoutEvent {
                     track: id.0,
                     piece: piece_id.0,
                     end: u8::from(end == 1),
