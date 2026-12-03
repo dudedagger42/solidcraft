@@ -3417,7 +3417,8 @@ fn blend_on_body(
     // pairs, by their places in `edges`, for [`crossing_in_turns`]
     if !merged && made.is_err() && stopped.overflow.is_none() {
         let at = |e: &EdgeId| asked.iter().position(|a| a == e);
-        let noted = if kind == Blend::Chamfer && !stopped.meeting.is_empty() {
+        eprintln!("DBG19967 map merged {merged} err {} overflow {:?} crossing {:?} asked {asked:?}", made.is_err(), stopped.overflow, stopped.crossing);
+    let noted = if kind == Blend::Chamfer && !stopped.meeting.is_empty() {
         &stopped.meeting
     } else {
         &stopped.crossing
