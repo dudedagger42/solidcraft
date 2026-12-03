@@ -46,6 +46,7 @@ use crate::blend::fillet_executive::session::ball_regular::{BallCheck, BallStati
 use crate::blend::fillet_geom::p1::{FilStatus, FilletCornerType, FilletEdgeType, FilletErrorType};
 use crate::blend::fillet_solver::p1::FilletSurfaceGenerator;
 use crate::blend::fillet_solver::p5::RailsFit;
+use crate::blend::plan::blend_plan::PlanStage;
 use crate::boolean::topology_intersector::p1::TopologyIntersector;
 use crate::error::blend::BlendFailure;
 pub use crate::error::blend::{FitKind, FitSize, NoRoomReason};
@@ -2357,6 +2358,25 @@ pub trait BrepCreationAccess<O: ClassObject + SolutionObject + Ord>:
     /// # Errors
     /// Those of the sizing and the face's interior-point query.
     fn creation_bands_meet(&mut self, k: &mut Kernel, solvers: &[O]) -> Result<Vec<BandFit<O>>>;
+
+    /// Record the blend plan at `stage` (`blend::plan`). The live session's objects record
+    /// it; an adapter without a live session has none.
+    ///
+    /// # Errors
+    /// None while the plan is an observation; never at [`PlanStage::Failed`].
+    fn creation_record_plan(&mut self, _k: &Kernel, _stage: PlanStage) -> Result<()> {
+        Ok(())
+    }
+
+    /// The closure gate (`blend::plan::closure`): invariant 6 on the plan's face
+    /// arrangement, before any surface or B-rep edit. Nothing to check until BT-53 builds
+    /// it.
+    ///
+    /// # Errors
+    /// None until BT-53.
+    fn creation_check_closure(&mut self, _k: &Kernel) -> Result<()> {
+        Ok(())
+    }
 }
 
 /// A band contact's limiting size and the target entities that locate it.
@@ -5018,6 +5038,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
             self.create_corner_vertices(k, access)?;
             self.adjust_corner_topology(k, access)?;
             self.calculate_solver_geometry(k, access)?;
+            access.creation_record_plan(k, PlanStage::Traced)?;
             self.refuse_blends_larger_than_faces(k, access)?;
             self.refuse_face_consuming_blends(k, access)?;
             self.refuse_overlapping_bands(k, access)?;
@@ -5030,11 +5051,14 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
             if let Err(failed) = self.classify_solver_rails(k, access) {
                 return self.refuse_rollover_past_its_fit(k, access, failed);
             }
+            access.creation_record_plan(k, PlanStage::Classified)?;
+            access.creation_check_closure(k)?;
             let fillet = self.build_fillet_faces(k, access)?;
             self.stitch_fillet_faces(k, access, fillet)?;
             Ok(())
         })();
         if let Err(err) = build_result {
+            access.creation_record_plan(k, PlanStage::Failed)?;
             if has_tight_corner
                 && !err.is_unported_or_cancelled()
                 && self.error.code != FilletErrorType::NoRoom as i32

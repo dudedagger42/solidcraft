@@ -113,6 +113,7 @@ mod original_merge;
 mod original_trim;
 mod overflow_first;
 mod piecewise;
+mod plan;
 mod planar_bands;
 mod surface;
 mod tangent_rollover;
@@ -508,6 +509,8 @@ struct SessionObjects<'target> {
     run_ons_along_rails: Vec<EdgeId>,
     /// (not upstream, #19967) [`FilletSession::bands_meeting_at_free_ends`].
     bands_meeting_at_free_ends: Vec<EdgeId>,
+    /// The blend plan of this session (`plan` module).
+    plan: Option<crate::blend::plan::blend_plan::BlendPlan>,
 }
 
 impl SessionObjects<'_> {
@@ -2165,6 +2168,7 @@ impl<'target> FilletSession<'target> {
                 bands_crossing_past_ends: Vec::new(),
                 run_ons_along_rails: Vec::new(),
                 bands_meeting_at_free_ends: Vec::new(),
+                plan: None,
             },
             _gn_scope: gn_scope,
         })
@@ -4809,6 +4813,14 @@ impl crate::blend::fillet_executive::p1::SmoothSequenceAccess<FilletObject> for 
 }
 
 impl BrepCreationAccess<FilletObject> for SessionObjects<'_> {
+    fn creation_record_plan(
+        &mut self,
+        k: &Kernel,
+        stage: crate::blend::plan::blend_plan::PlanStage,
+    ) -> Result<()> {
+        self.record_plan(k, stage)
+    }
+
     fn creation_smooth(
         &mut self,
         k: &mut Kernel,
