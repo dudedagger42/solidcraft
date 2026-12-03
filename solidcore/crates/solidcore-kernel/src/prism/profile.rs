@@ -906,7 +906,7 @@ pub fn conic_factor(w: f64) -> Option<(f64, f64)> {
 /// The arc-to-chord region of a rational quadratic arc of weight `w`: its area over the control
 /// triangle's, `f`, and its centroid's share of the median from the chord's midpoint to the apex,
 /// `w^2 (f - 2/3) / ((w^2 - 1) f)` (slices `2 sqrt(c y^2 - 2 y + 1)`, `c = 1 - 1/w^2`).
-pub(crate) fn conic_segment(w: f64) -> Option<(f64, f64)> {
+pub fn conic_segment(w: f64) -> Option<(f64, f64)> {
     let (f, _) = conic_factor(w)?;
     let e = 1.0 - w;
     let lifted = if e.abs() <= 0.5 {
