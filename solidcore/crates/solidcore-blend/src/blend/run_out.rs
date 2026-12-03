@@ -12,7 +12,7 @@
 //! line, the two contact lines (the radius times the cotangent of half the faces' angle in along
 //! each face) and the round's arc, whose centre lies on the bisector at the radius over the sine of
 //! that half angle. Only an edge one of whose ends meets a curved face, or for a chamfer a face of
-//! it going on past the end only as a sliver narrower than the band
+//! it whose boundary there leans forward and ends within the band's reach
 //! (tangency-labs/solidcraft#19967), along whose own faces the blend's band fits, gets a plan
 //! ([`fits`]): anything else is the executives' to refuse or settle. Two edges that come within
 //! their sections' reaches of each other, each taken a reach on past its ends, get no plan, and nor
@@ -32,7 +32,7 @@
 //! tangency-labs/solidcraft#22821).
 
 use crate::blend::carried_face::plane_normal;
-use crate::blend::straight_wedge::{straight_wedge, StraightWedge};
+use crate::blend::straight_wedge::{straight_wedge, StraightWedge, CORNER};
 use crate::geom::tol::{brep_approx_tol_3d, brep_zone_tol_3d, SmallTopoType};
 use crate::math::det;
 use crate::math::EFF_ZERO;
@@ -248,9 +248,10 @@ pub fn slab_is_prism(k: &Kernel, b: &Brep, s: &BackingSlab) -> Result<bool> {
 /// The run-outs of `edges` of `b`, `each` the chamfer's distance or the round's radius of each
 /// (`kind`): `None` where an edge has no wedge ([`straight_wedge`]), a size is not positive and
 /// finite, the faces are too close to flat or to folded for the section, no face at an edge's ends
-/// is curved nor (for a chamfer) a face of the edge a sliver past one, or a face of the edge is too
-/// narrow for the blend's contact line ([`fits`]), or two edges are in reach of each other
-/// ([`in_reach`]) and they do not carry one prism ([`one_prism`]).
+/// is curved nor (for a chamfer) has a face of the edge a boundary leaning forward that ends within
+/// reach, or a face of the edge is too narrow for the blend's contact line ([`fits`]), or two
+/// edges are in reach of each other ([`in_reach`]) and they do not carry one prism
+/// ([`one_prism`]).
 ///
 /// # Errors
 /// The kernel's errors from the wedges and the bounding box.
@@ -308,6 +309,11 @@ pub fn plan(
 /// that each prism runs beside the other's band wherever the part is). Lines that only come
 /// that close well past both edges' ends meet where the prisms are out past each edge's end,
 /// and are not in reach.
+///
+/// The reach each edge is carried on by is a margin, not a bound on how far its cut runs past
+/// the end: the cut leaves the part where the end's faces fall away below the blend's plane,
+/// farther the less steeply they fall (on #19967's knee about 1.5 reaches, so its two chamfers
+/// meet on the top's corner edge from about 0.596, and are taken in reach from about 0.523).
 fn in_reach(
     [a, c]: [&StraightWedge; 2],
     reach: [f64; 2],
@@ -442,13 +448,16 @@ fn one(w: &StraightWedge, kind: RunOutKind, d: f64, size: f64, tolerance: f64) -
 /// its middle on an edge shorter than twice that): the blend's band lies on the edge's own
 /// faces, and only what its ends meet is too narrow for it. An end meets what the blend is
 /// wider than where a face there that is not one of the edge's two is curved (the narrow round
-/// or cove), or, for a chamfer, where a face of the edge runs on past the end only as a sliver:
-/// its straight edge leaving the end goes on past it ([`sliver_end`]). There the chamfer's
-/// plane carried on is the chamfer; a round's end across a sliver (where it meets the band of
-/// another round converging on it, tangency-labs/solidcraft#21345's roof) stays the
-/// executives'. A face narrower than the band along the edge is the blend executives' refusal
-/// to give, with the largest size that fits; an edge ending on flat faces as wide as the band
-/// is theirs to settle.
+/// or cove), or, for a chamfer, where the boundary of a face of the edge leans forward from
+/// the end and ends within reach of the edge's line ([`sliver_end`]). Between planes the
+/// chamfer is a half-space cut, and the prism carried on past the end is that same half-space
+/// continued, so it is the chamfer there too. A round is not: its cylinder carried on past the
+/// end is tangent to neither face beyond it, so the faces past the end would meet it in a
+/// crease, and a round's end there stays the executives' (where another round's band converges
+/// on it, tangency-labs/solidcraft#21345's roof, they name the size the bands meet at). A face
+/// narrower than the band along the edge is the blend executives' refusal to give, with the
+/// largest size that fits; an edge ending on flat faces as wide as the band is theirs to
+/// settle.
 fn fits(
     k: &Kernel,
     b: &mut Brep,
@@ -499,13 +508,15 @@ fn fits(
     Ok(true)
 }
 
-/// Whether a face of `w` runs on past an end of the edge only as a sliver narrower than the
-/// blend's band (tangency-labs/solidcraft#19967): the face's other edge at that end is a
-/// straight line that leaves it going on past the end and stops within `reach` of the edge's
-/// line on the face's side, so the band, `reach` wide, runs off the face there across that
-/// edge's far end. A face whose edge there is square to the edge or leans back along it ends
-/// at the end: the band ends on the face across the end, which is the executives' to settle
-/// however narrow (tangency-labs/solidcraft#3462's strip before a cove).
+/// Whether a face of `w` has, at an end of the edge, a boundary leaning forward that ends within
+/// reach (tangency-labs/solidcraft#19967, a 0.017 strip of slope): the face's other edge at
+/// that end is a straight line that leaves it leaning forward past the end (more than the
+/// least corner sine, [`CORNER`], of its length) and stops within `reach` of the edge's line on
+/// the face's side, so the band, `reach` wide, runs off the face there across that edge's far
+/// end. Whether that counts as narrow is relative to the reach, not to the part. A face whose
+/// edge there is square to the edge or leans back along it ends at the end: the band ends on
+/// the face across the end, which is the executives' to settle however close it is
+/// (tangency-labs/solidcraft#3462's strip before a cove).
 fn sliver_end(k: &Kernel, b: &Brep, w: &StraightWedge, reach: f64, tolerance: f64) -> Result<bool> {
     for (v, past) in w.vertices.into_iter().zip([w.along * -1.0, w.along]) {
         let at = vertex::point(b, v)?;
@@ -528,7 +539,7 @@ fn sliver_end(k: &Kernel, b: &Brep, w: &StraightWedge, reach: f64, tolerance: f6
                 let run = vertex::point(b, far)? - at;
                 let wide = run.dot(into);
                 if straight
-                    && run.dot(past) > tolerance
+                    && run.dot(past) > run.length() * CORNER
                     && wide >= -tolerance
                     && wide < reach - tolerance
                 {
