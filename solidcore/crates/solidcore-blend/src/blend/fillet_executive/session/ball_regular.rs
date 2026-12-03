@@ -1571,18 +1571,71 @@ fn wedge_at(
 #[derive(Debug, Clone, Copy)]
 struct DipTrial {
     /// Found, its centre in the station's plane (to the solver's tolerance), and judged
-    /// [`BallCheck::Regular`].
+    /// [`BallCheck::Regular`]; for a chamfer also its contacts' tangent planes apart
+    /// ([`chamfer_wedge_floor`]).
     good: bool,
-    /// Found in the station's plane and judged not regular: a fold (`Regressive`) or a face
-    /// curving tighter than the ball (`NotEnclosed`).
+    /// Judged not to work: a fold (`Regressive`) or a face curving tighter than the ball
+    /// (`NotEnclosed`) found in the station's plane; for a chamfer also `Regressive` where its
+    /// section is not found in the plane or its contacts' tangent planes are parallel there.
     judged_not: Option<BallCheck>,
     /// The ball's centre, the first face's offset point.
     centre: Point3,
+    /// For a chamfer's good section, the sine of half the wedge between the tangent planes at
+    /// its contacts (the ball's centre runs along their bisector at `1 / half` per unit of
+    /// radius); else `None`.
+    half: Option<f64>,
+}
+
+/// The least wedge in radians between the tangent planes at a chamfer's contacts, `chord`
+/// apart, for its section to stand (#3459): below it the two planes are parallel to within the
+/// solver's tolerance `tol` across the chord, so the chamfer's line meets neither face at an
+/// angle the trace can resolve. Where the offsets touch (a cross hole's thin wall) the wedge
+/// closes to zero.
+fn chamfer_wedge_floor(tol: f64, chord: f64) -> f64 {
+    if chord > tol {
+        det::asin(tol / chord)
+    } else {
+        std::f64::consts::FRAC_PI_2
+    }
+}
+
+/// The sine of half the wedge between the tangent planes at a section's contacts, toward the
+/// ball whose centre is `centre`, and the contacts' distance apart; `None` where a face has no
+/// jet there.
+fn contact_wedge(
+    k: &Kernel,
+    solver: &mut SolverObject,
+    pnt: &TsectPnt,
+    centre: Point3,
+) -> Result<Option<(f64, f64)>> {
+    let ops = ops_of(solver);
+    let mut jets = [None, None];
+    for (rail, (jet, side)) in jets
+        .iter_mut()
+        .zip([SrfIndex::First, SrfIndex::Second])
+        .enumerate()
+    {
+        let slot = ops.solver().surface(rail)?.ok_or_else(surfaces_checked)?;
+        let base = slot.surface.surface.base_surface();
+        *jet = face_jet_at(k, base, pnt.uv_pos(side), centre)?;
+    }
+    let [Some(j0), Some(j1)] = jets else {
+        return Ok(None);
+    };
+    // the wedge is 180 degrees less the angle between the normals toward the ball, so its half's
+    // sine is the cosine of half that angle: |n0 + n1| / 2
+    Ok(Some((0.5 * (j0.n + j1.n).length(), (j1.s - j0.s).length())))
 }
 
 /// The constant ball's section at the edge's `t` at the trial `radius`, its offsets back at the
 /// solver's own after; `near` the guess where the edge point's drops find none, then this
 /// section when it is good.
+///
+/// For a chamfer (a solver with a chamfer definition: its section is the chord between the
+/// ball's contacts, so only those are judged), a section that is not found in the station's
+/// plane, or whose contacts' tangent planes are parallel there, does not stand: past the
+/// radius where the faces' offsets touch the rails cease, and the chamfer's trace leaves the
+/// plane (#3459).
 fn dip_trial(
     k: &Kernel,
     target: &mut Brep,
@@ -1592,15 +1645,18 @@ fn dip_trial(
     radius: f64,
     near: &mut Near,
 ) -> Result<DipTrial> {
+    let chamfer = solver.base().chamfer.is_some();
     let mut trial = DipTrial {
         good: false,
         judged_not: None,
         centre: Point3::UNDEF,
+        half: None,
     };
     let own = ball_law(k, solver, &TsectPnt::new())?.r[0];
     if !set_ball_radius(solver, radius)? {
         return Ok(trial);
     }
+    let ceased = chamfer.then_some(BallCheck::Regressive);
     let result = (|| -> Result<()> {
         let Some(pnt) = ball_section_at(
             k,
@@ -1612,6 +1668,7 @@ fn dip_trial(
             SeamDomain::Wrapped,
         )?
         else {
+            trial.judged_not = ceased;
             return Ok(());
         };
         let pv = edge_curve.evaluate(k, t, 1, true, false)?;
@@ -1631,7 +1688,20 @@ fn dip_trial(
             .surface
             .evaluate_point_extending(k, pnt.uv_pos(SrfIndex::First))?;
         if !((centre - point).dot(normal).abs() <= tol) {
-            return Ok(()); // the plane moved: a ball elsewhere along the edge
+            // the plane moved: a ball elsewhere along the edge
+            trial.judged_not = ceased;
+            return Ok(());
+        }
+        if chamfer {
+            let Some((half, chord)) = contact_wedge(k, solver, &pnt, centre)? else {
+                return Ok(());
+            };
+            if !(2.0 * det::asin(smos_min(1.0, half)) >= chamfer_wedge_floor(tol, chord)) {
+                trial.centre = centre;
+                trial.judged_not = ceased;
+                return Ok(());
+            }
+            trial.half = Some(half);
         }
         let station = judge_ball_at(k, solver, &pnt)?;
         trial.centre = centre;
@@ -1668,7 +1738,14 @@ fn dip_trial(
 /// there before the fold); one whose centre moves more than a whole step's limit has jumped to
 /// another branch, and proves nothing. The limit stands only where the trial just above it was
 /// judged: a fold, or a face curving tighter than the ball. No section found is never proof
-/// (#16768).
+/// (#16768), except for a chamfer ([`dip_trial`]): its rails cease where no section is found in
+/// the plane.
+///
+/// For a chamfer the wedge in the centre test is the one between the tangent planes at the
+/// contacts, the lesser of the two sections': the centre runs along their bisector, and as
+/// the offsets close in on touching that wedge closes and the centre's run per unit of radius
+/// grows as `1 / sin(wedge / 2)`, which bounds it over the step from its larger end.
+#[allow(clippy::too_many_lines)] // one judgement: the quick pass, the climb and the bisection
 fn dip_limit(
     k: &Kernel,
     target: &mut Brep,
@@ -1678,24 +1755,36 @@ fn dip_limit(
     wedge: f64,
     r: f64,
 ) -> Result<Option<(f64, BallCheck)>> {
-    let half = det::sin(0.5 * wedge.to_radians());
-    if !(half > EFF_ZERO) {
+    let edge_half = det::sin(0.5 * wedge.to_radians());
+    if !(edge_half > EFF_ZERO) {
         return Ok(None);
     }
-    let step_limit = |from: f64, to: f64| 3.0 * (from - to).abs() / half;
+    // a chamfer's sections carry their contacts' half wedge; a fillet's use the edge's
+    let half_of = |a: Option<f64>, b: Option<f64>| match (a, b) {
+        (Some(a), Some(b)) => smos_min(a, b),
+        _ => edge_half,
+    };
+    let step_limit = |from: f64, to: f64, half: f64| {
+        if half > EFF_ZERO {
+            3.0 * (from - to).abs() / half
+        } else {
+            BIG_DOUBLE
+        }
+    };
     let mut near = Near::default();
     let mut fine = true;
-    let mut last: Option<(Point3, f64)> = None;
+    let mut last: Option<(Point3, f64, Option<f64>)> = None;
     for factor in QUICK {
         let radius = r * factor;
         let trial = dip_trial(k, target, solver, edge_curve, t, radius, &mut near)?;
-        let steady = last
-            .is_none_or(|(centre, from)| centre.distance(trial.centre) <= step_limit(from, radius));
+        let steady = last.is_none_or(|(centre, from, half)| {
+            centre.distance(trial.centre) <= step_limit(from, radius, half_of(half, trial.half))
+        });
         if !trial.good || !steady {
             fine = false;
             break;
         }
-        last = Some((trial.centre, radius));
+        last = Some((trial.centre, radius, trial.half));
     }
     if fine {
         return Ok(None);
@@ -1703,12 +1792,14 @@ fn dip_limit(
     let mut near = Near::default();
     let mut lo = 0.0;
     let mut centre = Point3::UNDEF;
+    let mut lo_half = None;
     let mut radius = 0.5 * r;
     for _ in 0..HALVINGS {
         let trial = dip_trial(k, target, solver, edge_curve, t, radius, &mut near)?;
         if trial.good {
             lo = radius;
             centre = trial.centre;
+            lo_half = trial.half;
             break;
         }
         radius *= 0.5;
@@ -1720,12 +1811,15 @@ fn dip_limit(
     for _ in 0..CLIMB_STEPS {
         let radius = smos_min(r, lo * CLIMB);
         let trial = dip_trial(k, target, solver, edge_curve, t, radius, &mut near)?;
-        if trial.good && centre.distance(trial.centre) <= step_limit(lo, radius) {
+        if trial.good
+            && centre.distance(trial.centre) <= step_limit(lo, radius, half_of(lo_half, trial.half))
+        {
             if radius >= r {
                 return Ok(None); // regular up to the ball's radius
             }
             lo = radius;
             centre = trial.centre;
+            lo_half = trial.half;
         } else {
             hi = Some((radius, trial.judged_not));
             break;
@@ -1738,11 +1832,14 @@ fn dip_limit(
         let mid = 0.5 * (lo + hi);
         let trial = dip_trial(k, target, solver, edge_curve, t, mid, &mut near)?;
         if trial.good {
-            if centre.distance(trial.centre) > step_limit(lo, lo * CLIMB) {
+            if centre.distance(trial.centre)
+                > step_limit(lo, lo * CLIMB, half_of(lo_half, trial.half))
+            {
                 return Ok(None); // another branch
             }
             lo = mid;
             centre = trial.centre;
+            lo_half = trial.half;
         } else {
             hi = mid;
             above = trial.judged_not;
