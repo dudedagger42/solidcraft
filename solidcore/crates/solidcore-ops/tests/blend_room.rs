@@ -9,6 +9,7 @@ mod common;
 mod solidcraft_fixes;
 
 use solidcore::curve::curve::Curve;
+use solidcore::math::det;
 use solidcore::primitive::api_curves::create_line_segment;
 use solidcore::sweep::api_brep::create_taper_extrude;
 use solidcore::Vec3;
@@ -309,6 +310,257 @@ fn a_round_whose_end_rail_stops_short_of_its_face_is_refused_by_size() {
             round_slot_front_edge(&b, size).unwrap();
             assert!(b.check(CheckLevel::All).unwrap().is_valid(), "r {r}");
             assert_eq!(b.solid_count().unwrap(), 1, "r {r}");
+        }
+    }
+}
+
+/// #19967's knee (case 3): the side silhouette, in (y, z), extruded along x from 0 to 5,
+/// counterclockwise.
+const KNEE_SIDE: [[f64; 2]; 8] = [
+    [0.0, 0.0],
+    [10.0, 0.0],
+    [10.0, 1.0],
+    [9.531_835_411_215_479, 1.675_561_720_794_196],
+    [6.0, 3.0],
+    [4.0, 3.0],
+    [0.468_164_588_784_522_3, 1.675_561_720_794_196],
+    [0.0, 1.0],
+];
+
+/// #19967's knee (case 3): the outline, in (x, y), extruded along z from -1 to 4,
+/// counterclockwise.
+const KNEE_OUTLINE: [[f64; 2]; 12] = [
+    [1.5, 0.0],
+    [3.5, 0.0],
+    [4.121_267_812_518_166, 0.485_071_250_072_665_94],
+    [5.0, 4.0],
+    [5.0, 6.0],
+    [4.121_267_812_518_166, 9.514_928_749_927_334],
+    [3.5, 10.0],
+    [1.5, 10.0],
+    [0.878_732_187_481_833_5, 9.514_928_749_927_334],
+    [0.0, 6.0],
+    [0.0, 4.0],
+    [0.878_732_187_481_833_5, 0.485_071_250_072_665_94],
+];
+
+/// The knee: the silhouette's prism along x and the outline's along z, intersected. Each of
+/// its four sloped edges (outline wall against the upper silhouette slope) ends at an outline
+/// corner where the upper slope is only 0.017 wide before it creases down onto the lower one.
+fn knee() -> Body {
+    use solidcore::boolean::api_brep::boolean_intersection;
+    use solidcore::kernel::Kernel;
+    built(|k| {
+        let polygon = |pts: Vec<Vec3>| -> Vec<Curve> {
+            (0..pts.len())
+                .map(|i| {
+                    Curve::from(create_line_segment(pts[i], pts[(i + 1) % pts.len()]).unwrap())
+                })
+                .collect()
+        };
+        let extrude = |k: &mut Kernel, curves: &[Curve], h: f64| {
+            let refs: Vec<Option<&Curve>> = curves.iter().map(Some).collect();
+            create_taper_extrude(k, &refs, h, 0.0, 3, false)
+        };
+        let side = polygon(
+            KNEE_SIDE
+                .iter()
+                .map(|p| Vec3::new(0.0, p[0], p[1]))
+                .collect(),
+        );
+        let side = extrude(k, &side, 5.0)?;
+        let outline = polygon(
+            KNEE_OUTLINE
+                .iter()
+                .map(|p| Vec3::new(p[0], p[1], -1.0))
+                .collect(),
+        );
+        let outline = extrude(k, &outline, 5.0)?;
+        boolean_intersection(k, side, outline)
+    })
+}
+
+/// A half-space `n . p <= c`, `n` a unit vector.
+type Half = ([f64; 3], f64);
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn unit(a: [f64; 3]) -> [f64; 3] {
+    let l = det::sqrt(dot(a, a));
+    [a[0] / l, a[1] / l, a[2] / l]
+}
+
+fn add(a: [f64; 3], b: [f64; 3], s: f64) -> [f64; 3] {
+    [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s]
+}
+
+/// The half-spaces of a counterclockwise polygon's prism, in the plane of axes `u` and `v`.
+fn polygon_halves(pts: &[[f64; 2]], u: usize, v: usize) -> Vec<Half> {
+    (0..pts.len())
+        .map(|i| {
+            let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
+            let mut n = [0.0; 3];
+            n[u] = b[1] - a[1];
+            n[v] = a[0] - b[0];
+            let n = unit(n);
+            let mut at = [0.0; 3];
+            at[u] = a[0];
+            at[v] = a[1];
+            (n, dot(n, at))
+        })
+        .collect()
+}
+
+/// The knee's half-spaces: the silhouette's (in y, z) then the outline's (in x, y).
+fn knee_halves() -> Vec<Half> {
+    let mut h = polygon_halves(&KNEE_SIDE, 1, 2);
+    h.extend(polygon_halves(&KNEE_OUTLINE, 0, 1));
+    h
+}
+
+/// The volume of the convex polytope `halves` bound, in closed form: its vertices where three
+/// planes meet within the rest, each face's polygon about its centroid, and the cones from the
+/// polytope's centroid over the faces. A plane given twice counts once.
+fn polytope_volume(given: &[Half]) -> f64 {
+    let mut halves: Vec<Half> = Vec::new();
+    for &(m, d) in given {
+        let twice = halves
+            .iter()
+            .any(|&(n, e)| dot(add(m, n, -1.0), add(m, n, -1.0)) < 1e-24 && (d - e).abs() < 1e-12);
+        if !twice {
+            halves.push((m, d));
+        }
+    }
+    let n = halves.len();
+    let mut on: Vec<Vec<[f64; 3]>> = vec![Vec::new(); n];
+    for i in 0..n {
+        for j in i + 1..n {
+            for l in j + 1..n {
+                let [(a, ca), (b, cb), (c, cc)] = [halves[i], halves[j], halves[l]];
+                let det = dot(a, cross(b, c));
+                if det.abs() < 1e-12 {
+                    continue;
+                }
+                let p = add(
+                    add(cross(b, c).map(|x| x * ca / det), cross(c, a), cb / det),
+                    cross(a, b),
+                    cc / det,
+                );
+                if halves.iter().all(|&(m, d)| dot(m, p) <= d + 1e-9) {
+                    for f in [i, j, l] {
+                        if !on[f]
+                            .iter()
+                            .any(|q| dot(add(*q, p, -1.0), add(*q, p, -1.0)) < 1e-18)
+                        {
+                            on[f].push(p);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let all: Vec<[f64; 3]> = on.iter().flatten().copied().collect();
+    let g = all
+        .iter()
+        .fold([0.0; 3], |s, p| add(s, *p, 1.0 / all.len() as f64));
+    let mut volume = 0.0;
+    for (f, pts) in on.iter().enumerate() {
+        if pts.len() < 3 {
+            continue;
+        }
+        let (m, d) = halves[f];
+        let c = pts
+            .iter()
+            .fold([0.0; 3], |s, p| add(s, *p, 1.0 / pts.len() as f64));
+        let x = unit(add(pts[0], c, -1.0));
+        let y = cross(m, x);
+        let mut ring = pts.clone();
+        // counterclockwise about `m` from `x`: by half turn, then by the turn between them
+        ring.sort_by(|p, q| {
+            let at = |p: &[f64; 3]| {
+                let r = add(*p, c, -1.0);
+                let (u, v) = (dot(r, x), dot(r, y));
+                (u32::from(v < 0.0 || (v == 0.0 && u < 0.0)), u, v)
+            };
+            let ((hp, up, vp), (hq, uq, vq)) = (at(p), at(q));
+            hp.cmp(&hq).then((uq * vp).total_cmp(&(up * vq)))
+        });
+        let mut area = 0.0;
+        for i in 0..ring.len() {
+            area += dot(cross(ring[i], ring[(i + 1) % ring.len()]), m) / 2.0;
+        }
+        volume += area * (d - dot(m, g)) / 3.0;
+    }
+    volume
+}
+
+/// The half-space an equal chamfer of `d` keeps of the convex edge through `p` between the
+/// planes of `a` and `b`: behind the plane through both contact lines.
+fn chamfer_half(a: Half, b: Half, p: [f64; 3], d: f64) -> Half {
+    let along = unit(cross(a.0, b.0));
+    let into = |n: [f64; 3], other: [f64; 3]| {
+        let i = unit(cross(n, along));
+        if dot(i, other) > 0.0 {
+            i.map(|x| -x)
+        } else {
+            i
+        }
+    };
+    let (ia, ib) = (into(a.0, b.0), into(b.0, a.0));
+    let m = unit(add(ia, ib, 1.0)).map(|x| -x);
+    (m, dot(m, add(p, ia, d)))
+}
+
+/// The knee's four sloped edges, each a point on it and its two faces' half-spaces (outline
+/// wall, upper silhouette slope) among [`knee_halves`].
+fn knee_slopes() -> [([f64; 3], usize, usize); 4] {
+    let wall = |i: usize| 8 + i;
+    [
+        ([4.5, 2.0, 2.25], wall(2), 5),
+        ([4.5, 8.0, 2.25], wall(4), 3),
+        ([0.5, 8.0, 2.25], wall(8), 3),
+        ([0.5, 2.0, 2.25], wall(10), 5),
+    ]
+}
+
+/// #19967 case 3: the knee's sloped edges end at outline corners where the upper slope runs
+/// on only 0.017 before it creases down, so a chamfer wider than that cannot end there on the
+/// slope. The part is convex and the edges and the faces round their ends flat, so the chamfer
+/// carried on until it leaves the part takes exactly the part's material beyond its plane: the
+/// knee kept within each chamfer's half-space, a convex polytope whose volume is closed form.
+/// Each edge alone at 0.02 and 0.5 is built so (the run-out), valid, one solid; at 0.0169,
+/// within the sliver, the blend executives build the same.
+#[test]
+fn a_chamfer_running_across_a_sliver_at_its_edges_end_is_carried_on() {
+    all_fixes();
+    let halves = knee_halves();
+    let part = polytope_volume(&halves);
+    let b = knee();
+    assert!(rel(volume(&b), part) < 1e-9, "{} vs {part}", volume(&b));
+    for (p, wall, slope) in knee_slopes() {
+        for d in [0.0169, 0.02, 0.5] {
+            let c = b.copy().unwrap();
+            let e = edge_at(&c, p);
+            let r = blend(&c, Blend::Chamfer, &[e], &[d], &[], Corners::Filled);
+            assert!(r.is_ok(), "{p:?} d {d}: {r:?}");
+            assert!(c.check(CheckLevel::All).unwrap().is_valid(), "{p:?} d {d}");
+            assert_eq!(c.solid_count().unwrap(), 1, "{p:?} d {d}");
+            let mut kept = halves.clone();
+            kept.push(chamfer_half(halves[wall], halves[slope], p, d));
+            let want = polytope_volume(&kept);
+            let v = volume(&c);
+            eprintln!("{p:?} d {d}: {v} want {want} part {part}");
+            assert!(rel(v, want) < 1e-8, "{p:?} d {d}: {v} vs {want}");
         }
     }
 }
