@@ -1226,7 +1226,7 @@ fn lf28_probe_boss_wall_rounds() {
             all_fixes();
         }
         let p = lf28_boss();
-        let edges = vec![edge_at(&p, [10.0, 0.0, 10.0]), edge_at(&p, [10.0, 0.0, 11.0])];
+        let edges = vec![edge_at(&p, [0.0, -10.0, 10.0]), edge_at(&p, [0.0, -10.0, 11.0])];
         for r in [0.5, 0.6, 0.99, 0.999_99, 1.0, 1.000_01, 1.01, 1.2] {
             let c = p.copy().unwrap();
             let res = blend(&c, Blend::Round, &edges, &[r], &[], Corners::Filled);
