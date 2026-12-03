@@ -1210,3 +1210,35 @@ fn rounds_converging_onto_a_rounded_cap_name_no_size_below_one_that_builds() {
         }
     }
 }
+
+fn lf28_boss() -> Body {
+    let disc = make_cylinder([0.0; 3], 20.0, 10.0).unwrap();
+    let boss = make_cylinder([0.0, 0.0, 10.0], 10.0, 1.0).unwrap();
+    let joined = boolean(disc, boss, BooleanOp::Union).unwrap().unwrap();
+    let bore = make_cylinder([0.0; 3], 6.0, 11.0).unwrap();
+    boolean(joined, bore, BooleanOp::Subtract).unwrap().unwrap()
+}
+
+#[test]
+fn lf28_probe_boss_wall_rounds() {
+    for fixes in [false, true] {
+        if fixes {
+            all_fixes();
+        }
+        let p = lf28_boss();
+        let edges = vec![edge_at(&p, [10.0, 0.0, 10.0]), edge_at(&p, [10.0, 0.0, 11.0])];
+        for r in [0.5, 0.6, 0.99, 0.999_99, 1.0, 1.000_01, 1.01, 1.2] {
+            let c = p.copy().unwrap();
+            let res = blend(&c, Blend::Round, &edges, &[r], &[], Corners::Filled);
+            let extra = match &res {
+                Ok(_) => format!(
+                    "vol {} valid {}",
+                    c.volume(1e-8).map_or(f64::NAN, |v| v),
+                    c.check(CheckLevel::All).map(|x| x.is_valid()).unwrap_or(false)
+                ),
+                Err(_) => String::new(),
+            };
+            println!("LF28 fixes={fixes} r={r}: {res:?} {extra}");
+        }
+    }
+}
