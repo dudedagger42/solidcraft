@@ -985,3 +985,34 @@ mod plan_records {
         assert!(take_recorded_plans().is_empty());
     }
 }
+
+#[test]
+#[allow(clippy::unwrap_used)]
+fn zz_debug_plan() {
+    use solidcore::blend::fillet_executive::session::{record_blend_plans, take_recorded_plans};
+    use solidcore::topology::face::p2::surface;
+    use solidcore::blend::plan::support::Support;
+    record_blend_plans();
+    let mut k = Kernel::default();
+    let mut b = create_box(&mut k, Point3::new(0.0, 0.0, 0.0), 40.0, 30.0, 20.0).unwrap();
+    let e = b.edges().ids().find(|&e| edge_closest_point(&k, &b, e, Point3::new(20.0, 0.0, 20.0)).unwrap().closest.distance < 1e-9).unwrap();
+    let mut s = FilletSession::new(&mut k, &mut b).unwrap();
+    s.prepare_constant_radius_edges(&mut k, &[e], 4.0, 1, 1, 1.0).unwrap();
+    s.do_fillet(&mut k).unwrap();
+    drop(s);
+    let kept = take_recorded_plans();
+    let p = &kept[0];
+    eprintln!("DBG canonical {}", p.canonical.as_ref().map(|c| c.text()).unwrap_or_default());
+    eprintln!("DBG defects {:?}", p.plan.defects);
+    for piece in &p.plan.tracks[0].pieces {
+        for (r, sup) in piece.rails.iter().zip(&piece.support) {
+            let a = r.curve.evaluate_point(&k, r.range[0]).unwrap();
+            let z = r.curve.evaluate_point(&k, r.range[1]).unwrap();
+            eprintln!("DBG rail {:?} {a:?} {z:?} support {sup:?}", r.range);
+            if let Support::Face { face } = sup {
+                eprintln!("DBG surf {:?}", surface(&b, *face).map(|s| s.map(|s| format!("{:?}", s.kind()).chars().take(300).collect::<String>())));
+            }
+        }
+    }
+    panic!("debug");
+}
