@@ -913,7 +913,9 @@ fn a_refused_chamfer_on_a_cross_hole_names_one_distance_whatever_its_seams() {
             let mut edges = Vec::new();
             for at in [45.0_f64, -70.0] {
                 let (x, y) = (10.0 + at.to_radians().cos(), 0.8 + at.to_radians().sin());
-                let e = edge_within(&b, [x, y, (6.25 - y * y).sqrt()], 1e-6);
+                // the edge holds the two cylinders' intersection to within its tolerance (2.2e-6
+                // at -70 degrees)
+                let e = edge_within(&b, [x, y, (6.25 - y * y).sqrt()], 1e-5);
                 if !edges.contains(&e) {
                     edges.push(e);
                 }
