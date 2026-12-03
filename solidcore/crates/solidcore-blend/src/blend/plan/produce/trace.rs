@@ -197,20 +197,20 @@ fn rail(cx: &ProduceCx<'_>, e: EdgeId) -> Result<Rail> {
     let curve = edge::curve(b, e)?
         .cloned()
         .ok_or_else(|| SolidError::invalid_input(OP, "a rail edge has no curve"))?;
+    // the rail's stretch of its curve runs between its edge's vertices (a pseudo-B-rep rail
+    // edge's curve and interval may reach past them); else its interval, else the curve
     let mut range = edge::interval(b, e).map(|i| [i.min(), i.max()])?;
     if !(range[0].is_finite() && range[1].is_finite() && range[0] <= range[1]) {
-        // a pseudo-B-rep rail edge leaves its interval unset: its stretch of the curve runs
-        // between its vertices (the whole curve where it has none)
         let natural = curve.natural_interval();
         range = [natural.min(), natural.max()];
-        if let (Some(v0), Some(v1)) = (edge::start_vertex(b, e)?, edge::end_vertex(b, e)?) {
-            let at = |v| -> Result<f64> {
-                Ok(curve_closest_point(cx.k, &curve, b.vertex(v)?.point)?.parameter)
-            };
-            let (u0, u1) = (at(v0)?, at(v1)?);
-            if (u1 - u0).abs() > 0.0 {
-                range = [u0.min(u1), u0.max(u1)];
-            }
+    }
+    if let (Some(v0), Some(v1)) = (edge::start_vertex(b, e)?, edge::end_vertex(b, e)?) {
+        let at = |v| -> Result<f64> {
+            Ok(curve_closest_point(cx.k, &curve, b.vertex(v)?.point)?.parameter)
+        };
+        let (u0, u1) = (at(v0)?, at(v1)?);
+        if v0 != v1 && u0 != u1 {
+            range = [u0.min(u1), u0.max(u1)];
         }
     }
     Ok(Rail {
