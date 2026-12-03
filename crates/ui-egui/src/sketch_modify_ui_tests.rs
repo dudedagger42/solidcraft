@@ -1218,7 +1218,12 @@ fn rectangular_pattern_distance_type_shows_its_fields_and_is_kept_when_editing()
     let to = at + dir.expect("a direction") * 60.0;
     eprintln!("DBG arrow={:?} to={:?} axis={:?}", crate::scenario::handle_at("arrow"), h.at(&json!({"world": [to.x, to.y, to.z]})), h.app.viewport.layout.as_ref().map(|l| (l.viewport, l.axis_view)));
     for (n, r) in crate::scenario::rects("") { if r.width() > 60.0 && r.height() > 60.0 { eprintln!("DBG rect {n} {r:?}"); } }
+    let arrow = crate::scenario::handle_at("arrow").unwrap();
+    for (n, r) in crate::scenario::rects("") { if r.contains(arrow) { eprintln!("DBG under-arrow rect {n} {r:?}"); } }
+    for (n, p) in crate::scenario::handles("") { if (p - arrow).length() < 40.0 { eprintln!("DBG near-arrow handle {n} {p:?}"); } }
+    eprintln!("DBG layer_at {:?}", h.ctx.layer_id_at(arrow));
     h.step(&json!({"drag": [{"handle": "arrow"}, {"world": [to.x, to.y, to.z]}], "ctrl": true})).unwrap();
+    eprintln!("DBG after palette={:?} arrow={:?}", crate::scenario::rect_of("sketch_palette:outer"), crate::scenario::handle_at("arrow"));
     let Some(Kind::SketchModify(Mod::PatternRect { extent, spacing, .. })) = h.app.dialog.as_ref().map(|d| &d.kind) else {
         panic!("the pattern window")
     };
