@@ -4569,3 +4569,24 @@ mod issue_21421_round_ends_on_the_sphere_seam {
     }
 }
 
+
+#[cfg(test)]
+mod lf28_probe {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::round_definition_rows::inputs;
+    use super::*;
+
+    #[test]
+    fn lf28_probe_e30() {
+        let name = "sweep4-native-crash-sphere_diff_3cylinders-e30-r0.1";
+        let input = inputs(name).real_solid.expect("a real solid");
+        let mut k = Kernel::default();
+        let mut body = build(&mut k, &input).unwrap().unwrap();
+        let (selected, _) = select_edges(&k, &body, &input).ok().unwrap();
+        let result = fillet_selected(&mut k, &mut body, &selected, &input).ok().unwrap();
+        println!("LF28 {name}: {result:?}");
+        if let Err(e) = &result {
+            println!("LF28 display: {e}");
+        }
+    }
+}
