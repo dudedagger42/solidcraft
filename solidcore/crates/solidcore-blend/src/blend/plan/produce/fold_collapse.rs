@@ -2,7 +2,8 @@
 //!
 //! Upstream: none (solidcore's; the blend track's contract, step 0).
 //!
-//! Reads the error record of `refuse_irregular_balls`, `refuse_collapsed_offsets` and `refuse_balls_past_an_end`, and closed edges. Writes `EventKind::{Fold, Collapse, Closes}`.
+//! Reads the error record of `refuse_irregular_balls`, `refuse_collapsed_offsets` and
+//! `refuse_balls_past_an_end`, and closed edges. Writes `EventKind::{Fold, Collapse, Closes}`.
 //!
 //! Deviations: not ported. Reports nothing until its piece fills it.
 

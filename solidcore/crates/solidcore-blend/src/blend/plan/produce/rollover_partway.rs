@@ -2,7 +2,9 @@
 //!
 //! Upstream: none (solidcore's; the blend track's contract, step 0).
 //!
-//! Reads `FilletGeomType::TangentRollover` geometries, `FilletEdgeType::{OnEdge, OnExtendEdge}` and the recovery's results (`fillet_solver/p5/recovery.rs`). Writes a `Smooth` switch with `SwitchChoice::Next` at each crossing.
+//! Reads `FilletGeomType::TangentRollover` geometries, `FilletEdgeType::{OnEdge, OnExtendEdge}` and
+//! the recovery's results (`fillet_solver/p5/recovery.rs`). Writes a `Smooth` switch with
+//! `SwitchChoice::Next` at each crossing.
 //!
 //! Deviations: not ported. Reports nothing until its piece fills it.
 

@@ -2,7 +2,8 @@
 //!
 //! Upstream: none (solidcore's; the blend track's contract, step 0).
 //!
-//! Reads `FilletSolver::rolled_edges` (`edge_support.rs`). Writes a switch with `SwitchChoice::Pipe` onto `Support::EdgePipe`.
+//! Reads `FilletSolver::rolled_edges` (`edge_support.rs`). Writes a switch with
+//! `SwitchChoice::Pipe` onto `Support::EdgePipe`.
 //!
 //! Deviations: not ported. Reports nothing until its piece fills it.
 

@@ -14,8 +14,8 @@
 //! [`PlanStage::Failed`] it never fails, in every step of the rebuild.
 //!
 //! Deviations: not ported. Step 0 records the call's input and no tracks: BT-03 builds the
-//! chains and runs the producers. The invariants are checked after each record in builds
-//! with debug assertions.
+//! chains and runs the producers. The invariants are checked after every record, in every
+//! build profile, while the plan is an observation: a defect is stored on the plan.
 
 use super::{FilletSession, SessionObjects};
 use crate::blend::plan::blend_plan::{BlendPlan, PlanInput, PlanStage, Policy};
@@ -26,8 +26,10 @@ use crate::kernel::Kernel;
 use crate::topology::EdgeId;
 
 impl FilletSession<'_> {
-    /// The plan recorded by the last `do_fillet`, `create_corners` or `create_fillet_brep` on
-    /// this session. It is there after a refused or failed blend too (`PlanStage::Failed`).
+    /// The plan recorded by the last `create_fillet_brep` on this session (`do_fillet` and
+    /// `do_filleting` run it), after its trace and its classification, and after a failure
+    /// inside its build too (`PlanStage::Failed`). A refusal before the trace records
+    /// nothing.
     #[must_use]
     pub fn plan(&self) -> Option<&BlendPlan> {
         self.objects.plan.as_ref()
@@ -66,10 +68,8 @@ impl SessionObjects<'_> {
             stage,
             defects,
         };
-        if cfg!(debug_assertions) {
-            if let Err(defect) = plan.check(k, self.target) {
-                plan.defects.push(defect);
-            }
+        if let Err(defect) = plan.check(k, self.target) {
+            plan.defects.push(defect);
         }
         self.plan = Some(plan);
         Ok(())

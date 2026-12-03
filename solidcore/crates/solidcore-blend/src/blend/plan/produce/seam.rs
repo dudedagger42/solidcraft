@@ -2,7 +2,9 @@
 //!
 //! Upstream: none (solidcore's; the blend track's contract, step 0).
 //!
-//! Reads `chain_seams.rs`, `seam_pieces.rs` and `FilletSolver::seam_domain`. Writes nothing but a check: every seam a band crosses is a `Border::Seam` with no event; a seam that ends a piece is `PlanDefect::SeamEndsPiece`.
+//! Reads `chain_seams.rs`, `seam_pieces.rs` and `FilletSolver::seam_domain`. Writes nothing but a
+//! check: every seam a band crosses is a `Border::Seam` with no event; a seam that ends a piece is
+//! `PlanDefect::SeamEndsPiece`.
 //!
 //! Deviations: not ported. Reports nothing until its piece fills it.
 

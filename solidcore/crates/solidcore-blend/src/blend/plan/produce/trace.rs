@@ -2,7 +2,9 @@
 //!
 //! Upstream: none (solidcore's; the blend track's contract, step 0).
 //!
-//! Reads each solver's `FilletGeom` (`rails`, `center_line_curve`, `off_surfs`) and `FilletSolver::edgeuses`. Writes one piece per solver geometry with `Support::Face` on both sides.
+//! Reads each solver's `FilletGeom` (`rails`, `center_line_curve`, `off_surfs`) and
+//! `FilletSolver::edgeuses`. Writes one piece per solver geometry with `Support::Face` on both
+//! sides.
 //!
 //! Deviations: not ported. Reports nothing until its piece fills it.
 

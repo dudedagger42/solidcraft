@@ -2,7 +2,9 @@
 //!
 //! Upstream: none (solidcore's; the blend track's contract, step 0).
 //!
-//! Reads `FilletEdgeType::CliffRail`, `FilletGeomType::CliffRollover`, `session/cliff_overflow.rs` and `session/trim_at_creases.rs`. Writes a switch with `SwitchChoice::Continue` onto `Support::Continued`.
+//! Reads `FilletEdgeType::CliffRail`, `FilletGeomType::CliffRollover`, `session/cliff_overflow.rs`
+//! and `session/trim_at_creases.rs`. Writes a switch with `SwitchChoice::Continue` onto
+//! `Support::Continued`.
 //!
 //! Deviations: not ported. Reports nothing until its piece fills it.
 

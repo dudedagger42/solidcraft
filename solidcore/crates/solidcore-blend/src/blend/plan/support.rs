@@ -20,6 +20,24 @@ pub enum Side {
     B = 1,
 }
 
+/// The element of `pair` for `side`.
+pub(super) fn of_side<T>(pair: &[T; 2], side: Side) -> &T {
+    let [a, b] = pair;
+    match side {
+        Side::A => a,
+        Side::B => b,
+    }
+}
+
+/// The element of `pair` for `side`, to change.
+pub(super) fn of_side_mut<T>(pair: &mut [T; 2], side: Side) -> &mut T {
+    let [a, b] = pair;
+    match side {
+        Side::A => a,
+        Side::B => b,
+    }
+}
+
 /// What one foot of the ball rests on over one piece.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Support {

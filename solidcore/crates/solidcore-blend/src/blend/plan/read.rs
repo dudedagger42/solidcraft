@@ -11,19 +11,10 @@ use super::blend_plan::{BlendPlan, PlanOutcome};
 use super::event::{Event, EventKind, Resolution};
 use super::piece::{Piece, Rail, SpineRange};
 use super::stage::Stage;
-use super::support::{Side, Support};
+use super::support::{of_side, Side, Support};
 use super::track::{BlendTrack, EventId, PieceId, TrackId};
 use crate::query::border::Border;
 use crate::topology::{EdgeId, FaceId, VertexId};
-
-/// The element of `pair` for `side`.
-fn of_side<T>(pair: &[T; 2], side: Side) -> &T {
-    let [a, b] = pair;
-    match side {
-        Side::A => a,
-        Side::B => b,
-    }
-}
 
 impl BlendPlan {
     /// The track `id`.
@@ -220,5 +211,181 @@ impl BlendTrack {
             .iter()
             .map(|p| (p, of_side(&p.rails, side)))
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::blend::plan::blend_plan::{PlanInput, PlanStage, Policy, SectionKind, SizeLaw};
+    use crate::blend::plan::event::{EventSource, Place, SwitchChoice};
+    use crate::blend::plan::piece::Enclosure;
+    use crate::blend::plan::track::{Chain, ChainEdge, PieceDraft, TrackBuilder};
+    use crate::curve::curve::Curve;
+    use crate::error::blend::NoRoomReason;
+    use crate::math::Point3;
+    use crate::primitive::api_curves::create_line_segment;
+
+    const TOL: f64 = 1e-9;
+
+    fn face(i: u32) -> Support {
+        Support::Face {
+            face: FaceId::from_index(i),
+        }
+    }
+
+    fn rail(y: f64) -> Rail {
+        let line =
+            create_line_segment(Point3::new(0.0, y, 0.0), Point3::new(30.0, y, 0.0)).unwrap();
+        Rail {
+            curve: Curve::from(line),
+            range: [0.0, 30.0],
+            pseudo_edge: None,
+        }
+    }
+
+    fn place(t: f64) -> Place {
+        Place {
+            t,
+            point: Point3::new(t, 0.0, 0.0),
+        }
+    }
+
+    /// A track over `[0, 30]` on faces 1 and 2 whose side B switches onto face 4 across a
+    /// border with face 3 behind it at 12, ending in `last`'s resolution at 30.
+    fn track(id: u32, closed: bool, last: Resolution) -> BlendTrack {
+        let chain = Chain {
+            edges: vec![ChainEdge {
+                edge: EdgeId::from_index(7 + id),
+                reversed: false,
+                t0: 0.0,
+                t1: 30.0,
+            }],
+            closed,
+        };
+        let mut b = TrackBuilder::new(
+            TrackId(id),
+            chain,
+            SizeLaw::Constant(4.0),
+            SectionKind::Circle,
+        );
+        b.piece(PieceDraft {
+            spine: SpineRange { t0: 0.0, t1: 30.0 },
+            support: [face(1), face(2)],
+            across: [Vec::new(), Vec::new()],
+            rails: [rail(-1.0), rail(1.0)],
+            enclosure: Enclosure::Exact,
+            solver: None,
+            geom: None,
+        })
+        .unwrap();
+        let start = if closed {
+            EventKind::Closes
+        } else {
+            EventKind::Fold { side: Side::A }
+        };
+        b.event(
+            place(0.0),
+            start,
+            EventSource::Trace,
+            0.0,
+            Resolution::Continues,
+            TOL,
+        );
+        b.event(
+            place(30.0),
+            EventKind::Fold { side: Side::B },
+            EventSource::Trace,
+            0.0,
+            last,
+            TOL,
+        );
+        let border = Border::Smooth {
+            edge: EdgeId::from_index(9),
+            beyond: FaceId::from_index(3),
+            same_surface: false,
+        };
+        b.switch(
+            Side::B,
+            place(12.0),
+            border,
+            SwitchChoice::Next,
+            face(4),
+            0.0,
+            TOL,
+        )
+        .unwrap();
+        b.finish().unwrap()
+    }
+
+    fn plan(tracks: Vec<BlendTrack>) -> BlendPlan {
+        BlendPlan {
+            input: PlanInput {
+                picks: Vec::new(),
+                policy: Policy {
+                    smooth: SwitchChoice::Next,
+                    convex_blend_at_rim: SwitchChoice::Continue,
+                    concave_blend_at_rim: SwitchChoice::Pipe,
+                    wall: SwitchChoice::Continue,
+                    open: SwitchChoice::Stop,
+                    turn: crate::blend::blend_corner::TurnChoice::Mitre,
+                    chamfer_corner: crate::blend::blend_corner::BlendChamferCorner::Mitre,
+                },
+            },
+            tracks,
+            arrangement: None,
+            stages: Vec::new(),
+            stage: PlanStage::Traced,
+            defects: Vec::new(),
+        }
+    }
+
+    /// At a piece boundary the later piece holds `t`; a closed track's ends are its `Closes`
+    /// twice; the outcome is the first refusal in track order; the band faces are sorted,
+    /// each once, faces behind an `across` border included.
+    #[test]
+    fn the_consumer_api_reads_boundaries_ends_outcome_and_band_faces() {
+        let open = track(0, false, Resolution::Continues);
+        assert_eq!(open.piece_at(12.0).unwrap().spine.t0, 12.0);
+        assert_eq!(open.piece_at(5.0).unwrap().spine.t0, 0.0);
+        assert_eq!(open.support_at(Side::B, 12.0), Some(&face(4)));
+        assert_eq!(open.support_at(Side::B, 11.0), Some(&face(2)));
+        assert_eq!(open.rail(Side::A).len(), 2);
+        let [first, last] = open.ends().unwrap();
+        assert_eq!((first.at.t, last.at.t), (0.0, 30.0));
+        assert_eq!(open.events_in(SpineRange { t0: 5.0, t1: 30.0 }).len(), 2);
+
+        let closed = track(1, true, Resolution::Continues);
+        let [a, z] = closed.ends().unwrap();
+        assert!(matches!(a.kind, EventKind::Closes) && matches!(z.kind, EventKind::Closes));
+
+        let refusing = Resolution::Refuses(NoRoomReason::BallDoesNotFit);
+        let p = plan(vec![
+            open.clone(),
+            track(1, false, refusing),
+            track(2, false, refusing),
+        ]);
+        let refused = p.track(TrackId(1)).unwrap().events.last().unwrap().id;
+        assert_eq!(
+            p.outcome(),
+            PlanOutcome::Refused {
+                track: TrackId(1),
+                event: refused
+            }
+        );
+        assert_eq!(plan(vec![open]).outcome(), PlanOutcome::Builds);
+        let faces: Vec<u32> = p.band_faces().iter().map(|f| f.index()).collect();
+        assert_eq!(faces, [1, 2, 3, 4]);
+        assert_eq!(p.pieces_on_face(FaceId::from_index(4)).len(), 3);
+        assert_eq!(
+            p.track_of_edge(EdgeId::from_index(8)).unwrap().0.id,
+            TrackId(1)
+        );
+        assert_eq!(
+            p.stages(),
+            [Stage {
+                tracks: vec![TrackId(0), TrackId(1), TrackId(2)]
+            }]
+        );
     }
 }

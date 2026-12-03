@@ -2,7 +2,8 @@
 //!
 //! Upstream: none (solidcore's; the blend track's contract, step 0).
 //!
-//! Reads `carried_face::carried_faces`. Writes the `Smooth` borders a carried face stands for, in `across`.
+//! Reads `carried_face::carried_faces`. Writes the `Smooth` borders a carried face stands for, in
+//! `across`.
 //!
 //! Deviations: not ported. Reports nothing until its piece fills it.
 

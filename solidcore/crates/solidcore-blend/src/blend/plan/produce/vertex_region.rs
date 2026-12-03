@@ -2,7 +2,8 @@
 //!
 //! Upstream: none (solidcore's; the blend track's contract, step 0).
 //!
-//! Reads `blend_corner::classify`'s result per corner and `FilletCornerType`. Writes `EventKind::VertexRegion`.
+//! Reads `blend_corner::classify`'s result per corner and `FilletCornerType`. Writes
+//! `EventKind::VertexRegion`.
 //!
 //! Deviations: not ported. Reports nothing until its piece fills it.
 

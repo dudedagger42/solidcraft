@@ -22,7 +22,7 @@
 use super::blend_plan::{SectionKind, SizeLaw};
 use super::event::{Event, EventKind, EventSource, Place, Resolution, SwitchChoice};
 use super::piece::{Enclosure, Piece, Rail, SpineRange};
-use super::support::{Side, Support};
+use super::support::{of_side_mut, Side, Support};
 use crate::blend::fillet_geom::p1::FilletSolverId;
 use crate::blend::ids::FilletGeomId;
 use crate::error::blend::{FitSize, PlanDefect};
@@ -116,15 +116,6 @@ pub struct PieceDraft {
     pub geom: Option<FilletGeomId>,
 }
 
-/// The element of `pair` for `side`.
-fn of_side<T>(pair: &mut [T; 2], side: Side) -> &mut T {
-    let [a, b] = pair;
-    match side {
-        Side::A => a,
-        Side::B => b,
-    }
-}
-
 /// A count as an id, saturating at `u32::MAX` (no track holds that many).
 fn id_of(count: usize) -> u32 {
     u32::try_from(count).unwrap_or(u32::MAX)
@@ -145,11 +136,11 @@ impl TrackBuilder {
         }
     }
 
-    /// Adds a piece over `spine`. Pieces may be added in any order and must not overlap.
+    /// Adds a piece over `spine`. Pieces may be added in any order and must not overlap:
+    /// [`Self::finish`] reports an overlap past its tolerance as a negative gap.
     ///
     /// # Errors
-    /// [`SolidError::InvalidInput`]: the spine is not finite or runs backwards, or it
-    /// overlaps a piece already added.
+    /// [`SolidError::InvalidInput`]: the spine is not finite or runs backwards.
     pub fn piece(&mut self, piece: PieceDraft) -> Result<PieceId> {
         let SpineRange { t0, t1 } = piece.spine;
         if !(t0.is_finite() && t1.is_finite() && t0 <= t1) {
@@ -158,23 +149,14 @@ impl TrackBuilder {
                 "a piece's spine is not finite, or runs backwards",
             ));
         }
-        if self
-            .pieces
-            .iter()
-            .any(|(_, p)| t0 < p.spine.t1 && p.spine.t0 < t1)
-        {
-            return Err(SolidError::invalid_input(
-                OP,
-                "a piece overlaps a piece already added",
-            ));
-        }
         let id = PieceId(id_of(self.pieces.len()));
         self.pieces.push((id, piece));
         Ok(id)
     }
 
     /// Adds an event. An event at the same `t` (within `tol`) with an equal `kind` is the
-    /// same event: its id is returned and nothing is added.
+    /// same event: its id is returned and nothing is added. A `tol` that is negative or not a
+    /// number is taken as `0.0`.
     pub fn event(
         &mut self,
         at: Place,
@@ -184,6 +166,7 @@ impl TrackBuilder {
         resolution: Resolution,
         tol: f64,
     ) -> EventId {
+        let tol = if tol >= 0.0 { tol } else { 0.0 };
         if tol > self.tol {
             self.tol = tol;
         }
@@ -210,12 +193,13 @@ impl TrackBuilder {
     /// Records that `side`'s foot switches support at `at`: splits the piece that holds
     /// `at.t` there, adds the `Switch` event, and gives the later part the support `to` and
     /// the border appended to its `across`. At a piece's start (within `tol`) the whole
-    /// piece is the later part.
+    /// piece is the later part. The same switch again (an equal `Switch` within `tol`) changes
+    /// nothing and gives the same event.
     ///
     /// # Errors
     /// [`SolidError::InvalidInput`]: `choice` is [`SwitchChoice::Stop`] (nothing continues
-    /// it, so there is no later part: record it with [`Self::event`]), or no piece holds
-    /// `at.t` short of its end.
+    /// it, so there is no later part: record it with [`Self::event`]), `tol` is negative or
+    /// not a number, or no piece holds `at.t` short of its end.
     pub fn switch(
         &mut self,
         side: Side,
@@ -232,7 +216,25 @@ impl TrackBuilder {
                 "a Stop switch has no later piece: record it as an event",
             ));
         }
+        if !(tol >= 0.0) {
+            return Err(SolidError::invalid_input(
+                OP,
+                "a switch's tolerance is negative or not a number",
+            ));
+        }
         let t = at.t;
+        let kind = EventKind::Switch {
+            side,
+            border,
+            choice,
+        };
+        if let Some(same) = self
+            .events
+            .iter()
+            .find(|e| (e.at.t - t).abs() <= tol && e.kind == kind)
+        {
+            return Ok(same.id);
+        }
         let next_id = PieceId(id_of(self.pieces.len()));
         let Some((_, held)) = self
             .pieces
@@ -271,16 +273,12 @@ impl TrackBuilder {
             None => Some(held),
         };
         if let Some(part) = part {
-            *of_side(&mut part.support, side) = to;
-            of_side(&mut part.across, side).push(border);
+            *of_side_mut(&mut part.support, side) = to;
+            of_side_mut(&mut part.across, side).push(border);
         }
         Ok(self.event(
             at,
-            EventKind::Switch {
-                side,
-                border,
-                choice,
-            },
+            kind,
             EventSource::Trace,
             margin,
             Resolution::Continues,
@@ -586,17 +584,58 @@ mod tests {
         }
     }
 
-    /// Overlapping pieces, and a spine that runs backwards, are refused.
+    /// A spine that runs backwards is refused; overlapping pieces are a negative gap at
+    /// `finish`.
     #[test]
     fn a_piece_must_not_overlap_another_or_run_backwards() {
         let mut b = builder();
-        b.piece(draft(0.0, 10.0)).unwrap();
-        assert!(b.piece(draft(9.0, 20.0)).is_err());
         assert!(b.piece(draft(20.0, 10.0)).is_err());
-        assert!(
-            b.piece(draft(10.0, 20.0)).is_ok(),
-            "touching is not overlapping"
+        assert!(b.piece(draft(0.0, f64::NAN)).is_err());
+        let p = b.piece(draft(0.0, 10.0)).unwrap();
+        b.piece(draft(9.0, 30.0)).unwrap();
+        for t in [0.0, 9.0, 10.0, 30.0] {
+            end_event(&mut b, t);
+        }
+        assert_eq!(
+            b.finish().unwrap_err(),
+            PlanDefect::GapBetweenPieces {
+                track: 3,
+                after_piece: p.0,
+                gap: -1.0
+            }
         );
+    }
+
+    /// The same switch twice changes the piece once; a negative tolerance is refused.
+    #[test]
+    fn a_repeated_switch_changes_nothing() {
+        let mut b = builder();
+        b.piece(draft(0.0, 30.0)).unwrap();
+        end_event(&mut b, 0.0);
+        end_event(&mut b, 30.0);
+        let border = Border::Smooth {
+            edge: EdgeId::from_index(9),
+            beyond: FaceId::from_index(4),
+            same_surface: false,
+        };
+        let switch = |b: &mut TrackBuilder, tol: f64| {
+            b.switch(
+                Side::A,
+                place(12.0),
+                border,
+                SwitchChoice::Next,
+                face(4),
+                0.0,
+                tol,
+            )
+        };
+        let s = switch(&mut b, TOL).unwrap();
+        assert_eq!(switch(&mut b, TOL).unwrap(), s);
+        assert!(switch(&mut b, -1.0).is_err());
+        let track = b.finish().unwrap();
+        assert_eq!(track.pieces.len(), 2);
+        assert_eq!(track.pieces[1].across[0], [border]);
+        assert_eq!(track.events.len(), 3);
     }
 
     /// A switch inside a piece splits it there: the earlier part keeps its supports, the

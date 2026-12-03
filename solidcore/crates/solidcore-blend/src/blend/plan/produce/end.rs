@@ -2,7 +2,8 @@
 //!
 //! Upstream: none (solidcore's; the blend track's contract, step 0).
 //!
-//! Reads the corners whose `BlendCorner::event` is `End`, `BlendEnd` and `blend_corner/end.rs`. Writes `EventKind::End`.
+//! Reads the corners whose `BlendCorner::event` is `End`, `BlendEnd` and `blend_corner/end.rs`.
+//! Writes `EventKind::End`.
 //!
 //! Deviations: not ported. Reports nothing until its piece fills it.
 

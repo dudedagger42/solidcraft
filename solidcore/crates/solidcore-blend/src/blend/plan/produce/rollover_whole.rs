@@ -2,7 +2,9 @@
 //!
 //! Upstream: none (solidcore's; the blend track's contract, step 0).
 //!
-//! Reads `FilletSolver::rolled_faces` and `rollover_proof` (`fillet_tangent_rollover.rs`, `session/tangent_rollover.rs`). Writes the piece's support becomes the face beyond, with the `Smooth` border in `across`.
+//! Reads `FilletSolver::rolled_faces` and `rollover_proof` (`fillet_tangent_rollover.rs`,
+//! `session/tangent_rollover.rs`). Writes the piece's support becomes the face beyond, with the
+//! `Smooth` border in `across`.
 //!
 //! Deviations: not ported. Reports nothing until its piece fills it.
 

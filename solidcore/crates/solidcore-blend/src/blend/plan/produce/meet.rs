@@ -2,7 +2,8 @@
 //!
 //! Upstream: none (solidcore's; the blend track's contract, step 0).
 //!
-//! Reads `session/touching_rails.rs`, `bands_crossing_past_ends`, `bands_meeting_at_free_ends` and `run_ons_along_rails`. Writes `EventKind::Meet`.
+//! Reads `session/touching_rails.rs`, `bands_crossing_past_ends`, `bands_meeting_at_free_ends` and
+//! `run_ons_along_rails`. Writes `EventKind::Meet`.
 //!
 //! Deviations: not ported. Reports nothing until its piece fills it.
 
