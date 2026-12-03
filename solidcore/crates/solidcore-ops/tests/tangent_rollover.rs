@@ -4647,3 +4647,1148 @@ fn a_round_wider_than_a_strip_rolls_on_the_strip_s_sharp_rim() {
         b.volume(1e-10).unwrap()
     );
 }
+
+/// lf33 probe (blend-track council, first experiment), test code on a probe branch only. Every
+/// test here is `#[ignore]` and prints one `PROBE|...` line per run; nothing is asserted. Run:
+/// `cargo test -p solidcore-ops --test tangent_rollover -- --ignored probe_ --nocapture`.
+mod probe {
+    #![allow(
+        clippy::all,
+        clippy::pedantic,
+        clippy::disallowed_methods,
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing,
+        dead_code,
+        unused
+    )]
+    use super::fixes;
+    use solidcore::blend::fillet_executive::session::FilletSession;
+    use solidcore::blend::fillet_section::section::GN_THUMBWEIGHT_EQUAL_AREA;
+    use solidcore::blend::fillet_solver::p1::FilletSurfaceGeneratorType;
+    use solidcore::surface::procedural_blend::chamfer::ChamferSize;
+    use solidcore::topology::brep::p5::{stitch_and_orient, StitchAndOrientOptions};
+    use solidcore::SolidError;
+    use solidcore_ops::blend::{
+        blend, chamfer_sides, edge_faces_along, fillet_variable_from, tangent_chain, Blend,
+        ChamferSecond, Corners,
+    };
+    use solidcore_ops::boolean::boolean;
+    use solidcore_ops::split::{split_faces, Tool};
+    use solidcore_ops::{
+        make_box, make_cylinder, make_sphere, make_torus, session, Body, BooleanOp, CheckLevel,
+        Error,
+    };
+    use solidcore_record::brep::Surface as RecordSurface;
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::time::Instant;
+
+    const X: [f64; 3] = [1.0, 0.0, 0.0];
+    const Y: [f64; 3] = [0.0, 1.0, 0.0];
+    const Z: [f64; 3] = [0.0, 0.0, 1.0];
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub enum K {
+        Round,
+        G2,
+        Chamfer,
+        Chamfer2,
+        Variable,
+        Chord,
+    }
+
+    impl K {
+        fn name(self) -> &'static str {
+            match self {
+                K::Round => "round",
+                K::G2 => "g2",
+                K::Chamfer => "chamfer",
+                K::Chamfer2 => "chamfer2",
+                K::Variable => "variable",
+                K::Chord => "chord",
+            }
+        }
+    }
+
+    /// A split of the face through `face` by the plane through `origin` normal to `normal`.
+    #[derive(Clone, Copy, Debug)]
+    pub struct Cut {
+        face: [f64; 3],
+        origin: [f64; 3],
+        normal: [f64; 3],
+    }
+
+    const fn cut(face: [f64; 3], origin: [f64; 3], normal: [f64; 3]) -> Cut {
+        Cut {
+            face,
+            origin,
+            normal,
+        }
+    }
+
+    /// One run: a base body, splits, picked edge points (tangent chain on, as the app), a size
+    /// and a section kind. `start` is a variable law's start point, `along` the direction
+    /// whose most-facing face takes a two-distance chamfer's first distance.
+    #[derive(Clone, Debug)]
+    pub struct R {
+        fam: &'static str,
+        var: String,
+        base: fn() -> Body,
+        cuts: Vec<Cut>,
+        edges: Vec<[f64; 3]>,
+        size: f64,
+        kind: K,
+        start: [f64; 3],
+        along: [f64; 3],
+    }
+
+    #[derive(Clone, Debug)]
+    pub enum Out {
+        Built { vol: f64, valid: bool, note: String },
+        NoPath(String),
+        SolveFailed(String),
+        Other(String),
+        Setup(String),
+        NotRun(String),
+    }
+
+    impl Out {
+        fn cat(&self) -> &'static str {
+            match self {
+                Out::Built { valid: true, .. } => "built",
+                Out::Built { valid: false, .. } => "built-invalid",
+                Out::NoPath(_) => "no-path",
+                Out::SolveFailed(_) => "solve-failed",
+                Out::Other(_) => "other",
+                Out::Setup(_) => "setup",
+                Out::NotRun(_) => "not-run",
+            }
+        }
+        fn detail(&self) -> String {
+            match self {
+                Out::Built { note, .. } => note.clone(),
+                Out::NoPath(s)
+                | Out::SolveFailed(s)
+                | Out::Other(s)
+                | Out::Setup(s)
+                | Out::NotRun(s) => s.clone(),
+            }
+        }
+        fn vol(&self) -> f64 {
+            match self {
+                Out::Built { vol, .. } => *vol,
+                _ => f64::NAN,
+            }
+        }
+    }
+
+    fn trunc(s: &str, n: usize) -> String {
+        s.replace('\n', " ").replace('|', "/").chars().take(n).collect()
+    }
+
+    fn variant(d: &str) -> String {
+        d.split(|c: char| !c.is_alphanumeric())
+            .next()
+            .unwrap_or("")
+            .to_string()
+    }
+
+    fn unit(v: [f64; 3]) -> [f64; 3] {
+        let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        [v[0] / l, v[1] / l, v[2] / l]
+    }
+
+    fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    }
+
+    // ---------------------------------------------------------------- bodies
+
+    fn bx(o: [f64; 3], s: [f64; 3]) -> Body {
+        make_box(o, s).unwrap()
+    }
+    fn cy(o: [f64; 3], r: f64, h: f64) -> Body {
+        make_cylinder(o, r, h).unwrap()
+    }
+    fn op(a: Body, b: Body, o: BooleanOp) -> Body {
+        boolean(a, b, o).unwrap().unwrap()
+    }
+    fn uni(a: Body, b: Body) -> Body {
+        op(a, b, BooleanOp::Union)
+    }
+    fn sub(a: Body, b: Body) -> Body {
+        op(a, b, BooleanOp::Subtract)
+    }
+    fn isect(a: Body, b: Body) -> Body {
+        op(a, b, BooleanOp::Intersect)
+    }
+    /// Rows: images of x, y, z; row 3 the translation.
+    fn moved(b: Body, m: [[f64; 4]; 4]) -> Body {
+        b.transform(&m).unwrap();
+        b
+    }
+    fn picks_raw(b: &Body, pts: &[[f64; 3]]) -> Result<Vec<usize>, String> {
+        match solidcore_ops::pick::edges(b, pts, 1e-4) {
+            Ok(Ok(v)) => Ok(v),
+            Ok(Err(_)) => Err("pick: a point picks no edge".into()),
+            Err(e) => Err(format!("pick {e:?}")),
+        }
+    }
+    /// The edges through `pts` and their tangent chains (the app's tangent_chain: true).
+    fn picks(b: &Body, pts: &[[f64; 3]]) -> Result<Vec<usize>, String> {
+        let p = picks_raw(b, pts)?;
+        match tangent_chain(b, None, &p, &[], 2f64.to_radians()) {
+            Ok(c) => Ok(c.members),
+            Err(e) => Err(format!("chain {e:?}")),
+        }
+    }
+    fn rounded(b: Body, pts: &[[f64; 3]], r: f64) -> Body {
+        let e = picks(&b, pts).unwrap();
+        blend(&b, Blend::Round, &e, &[r], &[], Corners::Filled).unwrap();
+        b
+    }
+    fn chamfered(b: Body, pts: &[[f64; 3]], d: f64) -> Body {
+        let e = picks(&b, pts).unwrap();
+        blend(&b, Blend::Chamfer, &e, &[d], &[], Corners::Filled).unwrap();
+        b
+    }
+
+    fn box_b() -> Body {
+        bx([0.0; 3], [40.0, 30.0, 20.0])
+    }
+    fn cyl_c() -> Body {
+        cy([0.0; 3], 15.0, 20.0)
+    }
+    fn l_block() -> Body {
+        uni(
+            bx([0.0; 3], [40.0, 30.0, 10.0]),
+            bx([0.0, 20.0, 10.0], [40.0, 10.0, 20.0]),
+        )
+    }
+    fn boss() -> Body {
+        uni(
+            bx([0.0; 3], [60.0, 60.0, 10.0]),
+            cy([30.0, 30.0, 10.0], 10.0, 15.0),
+        )
+    }
+    fn chain_b6() -> Body {
+        rounded(box_b(), &[[0.0, 0.0, 10.0]], 5.0)
+    }
+    /// A cylinder r 15, 40 tall, cut flat at x = 8: two straight convex plane-cylinder edges
+    /// at y = +-sqrt(161).
+    fn flat_cyl() -> Body {
+        isect(
+            cy([0.0; 3], 15.0, 40.0),
+            bx([-20.0, -20.0, -1.0], [28.0, 40.0, 42.0]),
+        )
+    }
+    const Y0: f64 = 12.688_577_540_449_52; // sqrt(161)
+
+    // ---------------------------------------------------------------- running
+
+    fn split_by(b: &Body, c: &Cut) -> Result<Body, String> {
+        let (_, order) = b.to_record().map_err(|e| format!("record {e:?}"))?;
+        let f = b
+            .face_at(&order, c.face, 1e-5)
+            .map_err(|e| format!("face_at {e:?}"))?
+            .ok_or_else(|| format!("no face at {:?}", c.face))?;
+        let n = unit(c.normal);
+        let a = if n[0].abs() < 0.9 { X } else { Y };
+        let u = unit(cross(n, a));
+        let v = cross(n, u);
+        let tool = Tool {
+            surface: RecordSurface::Plane {
+                origin: c.origin,
+                u_axis: u,
+                v_axis: v,
+            },
+            domain: [[-500.0, 500.0], [-500.0, 500.0]],
+        };
+        match split_faces(b, &order, &[f], &[tool]) {
+            Ok(Some((s, _))) => Ok(s),
+            Ok(None) => Err("split: nothing split".into()),
+            Err(e) => Err(format!("split {e:?}")),
+        }
+    }
+
+    fn made(r: &R) -> Result<Body, String> {
+        let mut b = (r.base)();
+        for c in &r.cuts {
+            b = split_by(&b, c)?;
+        }
+        Ok(b)
+    }
+
+    fn built(b: &Body, note: String) -> Out {
+        let valid = b
+            .check(CheckLevel::All)
+            .map(|r| r.is_valid())
+            .unwrap_or(false);
+        let vol = b.volume(1e-9).unwrap_or(f64::NAN);
+        Out::Built { vol, valid, note }
+    }
+
+    const NO_PATH: &[&str] = &[
+        "TooLarge",
+        "NoRoom",
+        "CornerUnsupported",
+        "Unsupported",
+        "EdgeNotBlendable",
+        "RoundsCross",
+        "TurnRefused",
+        "CornerRefused",
+        "SetbackTooShort",
+        "SetbackTooLong",
+        "ChamferAngleTooLarge",
+        "RoundTooSmall",
+        "ContinuesInto",
+        "OffsetRefused",
+        "Refused",
+        "WallsTouch",
+        "FaceClosesToPoint",
+        "RoomRunsOut",
+        "Unported",
+        "WallFolds",
+    ];
+    const SOLVE: &[&str] = &[
+        "BlendFailed",
+        "Status",
+        "BlendNotCertified",
+        "Exception",
+        "Internal",
+        "DefinitionNotCertified",
+        "Invariant",
+        "Degenerate",
+        "UnsureRegion",
+    ];
+
+    fn ops_fail(e: &Error) -> Out {
+        let d = trunc(&format!("{e:?}"), 260);
+        let v = variant(&d);
+        if NO_PATH.contains(&v.as_str()) {
+            Out::NoPath(d)
+        } else if SOLVE.contains(&v.as_str()) {
+            Out::SolveFailed(d)
+        } else {
+            Out::Other(d)
+        }
+    }
+
+    fn run_ops(b: &Body, r: &R, edges: &[usize]) -> Out {
+        let s = r.size;
+        let res: Result<(), Error> = match r.kind {
+            K::Round => blend(b, Blend::Round, edges, &[s], &[], Corners::Filled).map(|_| ()),
+            K::G2 => blend(b, Blend::Curvature, edges, &[s], &[], Corners::Filled).map(|_| ()),
+            K::Chamfer => blend(b, Blend::Chamfer, edges, &[s], &[], Corners::Filled).map(|_| ()),
+            K::Chord => blend(b, Blend::Chord, edges, &[s], &[], Corners::Filled).map(|_| ()),
+            K::Chamfer2 => {
+                let mut along = Vec::new();
+                for &e in edges {
+                    match edge_faces_along(b, e, r.along) {
+                        Ok(f) => along.push(if f[0].1 >= f[1].1 { f[0].0 } else { f[1].0 }),
+                        Err(e) => return Out::Setup(format!("along {e:?}")),
+                    }
+                }
+                chamfer_sides(b, edges, &along, s, ChamferSecond::Distance(0.625 * s))
+            }
+            K::Variable => {
+                if edges.len() != 1 {
+                    return Out::NotRun("a variable law on edges that are not one edge".into());
+                }
+                fillet_variable_from(
+                    b,
+                    edges[0],
+                    r.start,
+                    1,
+                    &[0.0, 0.0, 1.0, 1.0],
+                    &[0.75 * s, 1.25 * s],
+                )
+            }
+        };
+        match res {
+            Ok(()) => built(b, String::new()),
+            Err(e) => ops_fail(&e),
+        }
+    }
+
+    struct KOut(Out);
+    impl session::Answer for KOut {}
+
+    const K_NO_PATH: &[&str] = &[
+        "FilletRefused",
+        "BlendRefused",
+        "RoundRefused",
+        "Unsupported",
+        "Unported",
+        "InvalidInput",
+    ];
+
+    fn kernel_fail(s: &FilletSession<'_>, e: &SolidError) -> Out {
+        let info = s.error_info();
+        let reason = info.no_room_reason();
+        let v = variant(&format!("{e:?}"));
+        let msg = trunc(
+            &format!("{v} code {} reason {:?} kind {:?}: {e}", info.code, reason, e.kind()),
+            300,
+        );
+        if reason.is_some() || K_NO_PATH.contains(&v.as_str()) {
+            Out::NoPath(msg)
+        } else {
+            Out::SolveFailed(msg)
+        }
+    }
+
+    /// The kernel's fillet session alone (no ops pre-edits, retries, run-outs or turns):
+    /// prepare, corners (a chamfer's bevelled), filleting, then stitch.
+    fn run_kernel(b: &Body, r: &R, edges: &[usize]) -> Out {
+        if matches!(r.kind, K::Chamfer2 | K::Variable) {
+            return Out::NotRun("kernel probe drives round, g2, chord and equal chamfer".into());
+        }
+        let kind = r.kind;
+        let size = r.size;
+        let idx = edges.to_vec();
+        let got = session::with_body("lf33_probe", b, |k, br| {
+            let list = br.edge_list().to_vec();
+            let es: Vec<_> = idx.iter().map(|&i| list[i]).collect();
+            let n = es.len();
+            let sizes = vec![size; n];
+            let (failed, rolls) = {
+                let mut s = FilletSession::new(k, br)?;
+                let prep = match kind {
+                    K::Round => s.prepare_per_edge_constant_radius(
+                        k,
+                        &es,
+                        &sizes,
+                        &[FilletSurfaceGeneratorType::Circular],
+                        1,
+                        1.0,
+                    ),
+                    K::G2 => s.prepare_per_edge_constant_radius(
+                        k,
+                        &es,
+                        &sizes,
+                        &[FilletSurfaceGeneratorType::BlendCurve],
+                        2,
+                        GN_THUMBWEIGHT_EQUAL_AREA,
+                    ),
+                    K::Chord => s.prepare_per_edge_constant_distance(
+                        k,
+                        &es,
+                        &sizes,
+                        &[FilletSurfaceGeneratorType::Circular],
+                        1,
+                        1.0,
+                    ),
+                    _ => {
+                        let c: Vec<ChamferSize> =
+                            (0..n).map(|_| ChamferSize::Distances([size, size])).collect();
+                        s.prepare_chamfers_along(k, &es, &c, &[]).map(|_| ())
+                    }
+                };
+                let chamfer = kind == K::Chamfer;
+                let step = prep
+                    .and_then(|()| s.create_corners(k, None))
+                    .and_then(|()| {
+                        if chamfer {
+                            for id in s.fillet_corners()? {
+                                s.set_corner_bevel(id, true)?;
+                            }
+                        }
+                        Ok(())
+                    })
+                    .and_then(|()| s.do_filleting(k, None));
+                let rolls = s.roll_overs().len();
+                match step {
+                    Ok(()) => (None, rolls),
+                    Err(e) => (Some(kernel_fail(&s, &e)), rolls),
+                }
+            };
+            if let Some(f) = failed {
+                return Ok(KOut(f));
+            }
+            if let Err(e) = stitch_and_orient(k, br, &StitchAndOrientOptions::default()) {
+                return Ok(KOut(Out::SolveFailed(trunc(&format!("stitch: {e}"), 200))));
+            }
+            br.refresh_cached_topology();
+            Ok(KOut(Out::NotRun(format!("KBUILT rollovers {rolls}"))))
+        });
+        match got {
+            Ok(KOut(Out::NotRun(s))) if s.starts_with("KBUILT") => built(b, s),
+            Ok(KOut(o)) => o,
+            Err(e) => {
+                let d = trunc(&format!("{e:?}"), 260);
+                let v = variant(&d);
+                if NO_PATH.contains(&v.as_str()) {
+                    Out::NoPath(format!("with_body {d}"))
+                } else {
+                    Out::SolveFailed(format!("with_body {d}"))
+                }
+            }
+        }
+    }
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Level {
+        Kernel,
+        Ops,
+    }
+
+    fn run(r: &R, level: Level) -> (Out, f64) {
+        let t = Instant::now();
+        let o = catch_unwind(AssertUnwindSafe(|| {
+            let b = match made(r) {
+                Ok(b) => b,
+                Err(e) => return Out::Setup(e),
+            };
+            let edges = match picks(&b, &r.edges) {
+                Ok(e) => e,
+                Err(e) => return Out::Setup(e),
+            };
+            match level {
+                Level::Kernel => run_kernel(&b, r, &edges),
+                Level::Ops => run_ops(&b, r, &edges),
+            }
+        }))
+        .unwrap_or_else(|p| {
+            let m = p
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| p.downcast_ref::<&str>().map(|s| (*s).to_string()))
+                .unwrap_or_default();
+            Out::Other(format!("panic {}", trunc(&m, 200)))
+        });
+        (o, t.elapsed().as_secs_f64())
+    }
+
+    fn same_vol(a: f64, b: f64) -> bool {
+        (a - b).abs() <= 1e-3_f64.max(1e-7 * b.abs())
+    }
+
+    /// The split run against its unsplit reference.
+    fn verdict(o: &Out, reference: &Out) -> &'static str {
+        match (reference, o) {
+            (Out::Built { valid: true, vol: rv, .. }, Out::Built { valid: true, vol, .. }) => {
+                if same_vol(*vol, *rv) {
+                    "same"
+                } else {
+                    "BUILT-WRONG"
+                }
+            }
+            (Out::Built { valid: true, .. }, Out::Built { valid: false, .. }) => "BUILT-INVALID",
+            (Out::Built { valid: true, .. }, Out::NoPath(_)) => "NO-PATH",
+            (Out::Built { valid: true, .. }, Out::SolveFailed(_)) => "SOLVE-FAILED",
+            (Out::Built { valid: true, .. }, Out::Other(_)) => "OTHER",
+            (_, Out::Setup(_)) => "setup",
+            (_, Out::NotRun(_)) => "n/a",
+            (Out::NotRun(_), _) => "n/a",
+            _ => {
+                if variant(&reference.detail()) == variant(&o.detail())
+                    && reference.cat() == o.cat()
+                {
+                    "ref-fails-same"
+                } else {
+                    "ref-fails-differs"
+                }
+            }
+        }
+    }
+
+    fn line(item: &str, level: Level, r: &R, o: &Out, reference: Option<&Out>, secs: f64) {
+        let lv = if level == Level::Kernel { "kernel" } else { "ops" };
+        let (v, rv) = match reference {
+            Some(rf) => (verdict(o, rf), rf.vol()),
+            None => ("-", f64::NAN),
+        };
+        println!(
+            "PROBE|{item}|{lv}|{}|{}|{}|{}|{v}|{}|{:.6}|{:.6}|{:.2}",
+            r.fam,
+            r.var,
+            r.kind.name(),
+            o.cat(),
+            trunc(&o.detail(), 300),
+            o.vol(),
+            rv,
+            secs
+        );
+    }
+
+    /// Runs `rs` at `level`, each family's `none` first as the reference for its splits.
+    fn suite(item: &str, rs: &[R], level: Level) {
+        fixes();
+        let mut refs: Vec<(String, Out)> = Vec::new();
+        for r in rs {
+            let key = format!("{}|{}|{}", r.fam, r.kind.name(), r.size);
+            let (o, secs) = run(r, level);
+            if r.var == "none" {
+                line(item, level, r, &o, None, secs);
+                refs.push((key, o));
+                continue;
+            }
+            let rf = refs.iter().find(|(k, _)| *k == key).map(|(_, o)| o.clone());
+            line(item, level, r, &o, rf.as_ref(), secs);
+        }
+    }
+
+    // ---------------------------------------------------------------- item 1: split suite
+
+    struct V {
+        var: &'static str,
+        cuts: Vec<Cut>,
+        edges: Vec<[f64; 3]>,
+    }
+    fn v(var: &'static str, cuts: &[Cut], edges: &[[f64; 3]]) -> V {
+        V {
+            var,
+            cuts: cuts.to_vec(),
+            edges: edges.to_vec(),
+        }
+    }
+
+    fn fam(out: &mut Vec<R>, fam: &'static str, base: fn() -> Body, size: f64, vs: Vec<V>) {
+        for kind in [K::Round, K::Chamfer] {
+            for x in &vs {
+                out.push(R {
+                    fam,
+                    var: x.var.to_string(),
+                    base,
+                    cuts: x.cuts.clone(),
+                    edges: x.edges.clone(),
+                    size,
+                    kind,
+                    start: [0.0; 3],
+                    along: Z,
+                });
+            }
+        }
+    }
+
+    /// Member C's split recipes (`council/e1-mini/gen_run.py`, `gen2.py`, `gen3.py`), less the
+    /// seam/pole rows, each with its family's unsplit body as the reference.
+    pub fn split_suite() -> Vec<R> {
+        let mut o = Vec::new();
+        let top = [20.0, 15.0, 20.0];
+        let front = [20.0, 0.0, 5.0];
+        let e = [[20.0, 0.0, 20.0]];
+        fam(
+            &mut o,
+            "box-convex",
+            box_b,
+            4.0,
+            vec![
+                v("none", &[], &e),
+                v("ctl-par-out", &[cut(top, [0.0, 8.0, 0.0], Y)], &e),
+                v("ctl-2strips-out", &[cut(top, [0.0, 8.0, 0.0], Y), cut(top, [0.0, 12.0, 0.0], Y)], &e),
+                v("par-in-top", &[cut(top, [0.0, 2.0, 0.0], Y)], &e),
+                v("par-in-both", &[cut(top, [0.0, 2.0, 0.0], Y), cut(front, [0.0, 0.0, 18.5], Z)], &e),
+                v("2strips-in", &[cut(top, [0.0, 1.0, 0.0], Y), cut(top, [0.0, 2.5, 0.0], Y)], &e),
+                v("3strips-in", &[cut(top, [0.0, 1.0, 0.0], Y), cut(top, [0.0, 2.0, 0.0], Y), cut(top, [0.0, 3.0, 0.0], Y)], &e),
+                v("1in-1out", &[cut(top, [0.0, 2.0, 0.0], Y), cut(top, [0.0, 8.0, 0.0], Y)], &e),
+                v("split-at-rail", &[cut(top, [0.0, 4.0, 0.0], Y)], &e),
+                v("split-just-past-rail", &[cut(top, [0.0, 4.001, 0.0], Y)], &e),
+                v("split-just-before-rail", &[cut(top, [0.0, 3.999, 0.0], Y)], &e),
+                v("oblique-cross-rail", &[cut(top, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], &e),
+                v("oblique-cross-edge+rail", &[cut(top, [10.0, 0.0, 0.0], [1.0, -1.0, 0.0])], &[[5.0, 0.0, 20.0], [25.0, 0.0, 20.0]]),
+                v("across", &[cut(top, [15.0, 0.0, 0.0], X)], &[[7.0, 0.0, 20.0], [30.0, 0.0, 20.0]]),
+                v("across-1pick", &[cut(top, [15.0, 0.0, 0.0], X)], &[[30.0, 0.0, 20.0]]),
+                v("across-short", &[cut(top, [39.7, 0.0, 0.0], X)], &[[20.0, 0.0, 20.0], [39.85, 0.0, 20.0]]),
+                v("in-top+across", &[cut(top, [0.0, 2.0, 0.0], Y), cut(top, [15.0, 0.0, 0.0], X)], &[[7.0, 0.0, 20.0], [30.0, 0.0, 20.0]]),
+            ],
+        );
+        let side = [0.0, 15.0, 10.0];
+        let e = [[0.0, 15.0, 20.0]];
+        let two = [[0.0, 15.0, 20.0], [14.772116295183121, 2.6047226650039548, 20.0]];
+        fam(
+            &mut o,
+            "cyl-rim",
+            cyl_c,
+            3.0,
+            vec![
+                v("none", &[], &e),
+                v("ctl-par-out", &[cut(side, [0.0, 0.0, 12.0], Z)], &e),
+                v("ctl-2strips-out", &[cut(side, [0.0, 0.0, 12.0], Z), cut(side, [0.0, 0.0, 8.0], Z)], &e),
+                v("par-in-side", &[cut(side, [0.0, 0.0, 18.5], Z)], &e),
+                v("2strips-in-side", &[cut(side, [0.0, 0.0, 19.0], Z), cut(side, [0.0, 0.0, 18.0], Z)], &e),
+                v("3strips-in-side", &[cut(side, [0.0, 0.0, 19.0], Z), cut(side, [0.0, 0.0, 18.2], Z), cut(side, [0.0, 0.0, 17.5], Z)], &e),
+                v("split-at-rail", &[cut(side, [0.0, 0.0, 17.0], Z)], &e),
+                v("oblique-cross-rail-side", &[cut(side, [0.0, 0.0, 17.0], [-0.05, 0.0, 1.0])], &e),
+                v("across-top", &[cut([0.0, 0.0, 20.0], [5.0, 0.0, 0.0], X)], &two),
+                v("across-top-1pick", &[cut([0.0, 0.0, 20.0], [5.0, 0.0, 0.0], X)], &e),
+                v("chord-in-top", &[cut([0.0, 0.0, 20.0], [13.5, 0.0, 0.0], X)], &two),
+                v("top-chord-x2", &[cut([0.0, 0.0, 20.0], [13.5, 0.0, 0.0], X), cut([0.0, 0.0, 20.0], [-13.5, 0.0, 0.0], X)], &[[0.0, 15.0, 20.0], [14.772116295183121, 2.6047226650039548, 20.0], [-14.772116295183121, -2.6047226650039548, 20.0], [0.0, -15.0, 20.0]]),
+                v("top-ring-2chords-in-band", &[cut([0.0, 0.0, 20.0], [13.0, 0.0, 0.0], X), cut([13.8, 0.0, 20.0], [14.0, 0.0, 0.0], X)], &two),
+            ],
+        );
+        let fl = [20.0, 10.0, 10.0];
+        let wl = [20.0, 20.0, 20.0];
+        let e = [[20.0, 20.0, 10.0]];
+        fam(
+            &mut o,
+            "L-concave",
+            l_block,
+            4.0,
+            vec![
+                v("none", &[], &e),
+                v("ctl-par-out", &[cut(fl, [0.0, 10.0, 0.0], Y)], &e),
+                v("par-in-floor", &[cut(fl, [0.0, 18.0, 0.0], Y)], &e),
+                v("par-in-wall", &[cut(wl, [0.0, 0.0, 12.0], Z)], &e),
+                v("par-in-both", &[cut(fl, [0.0, 18.0, 0.0], Y), cut(wl, [0.0, 0.0, 12.0], Z)], &e),
+                v("2strips-in-floor", &[cut(fl, [0.0, 19.0, 0.0], Y), cut(fl, [0.0, 17.5, 0.0], Y)], &e),
+                v("2strips-in-wall", &[cut(wl, [0.0, 0.0, 11.0], Z), cut(wl, [0.0, 0.0, 12.5], Z)], &e),
+                v("3strips-in-floor", &[cut(fl, [0.0, 19.0, 0.0], Y), cut(fl, [0.0, 18.0, 0.0], Y), cut(fl, [0.0, 17.0, 0.0], Y)], &e),
+                v("1in-1out-floor", &[cut(fl, [0.0, 18.0, 0.0], Y), cut(fl, [0.0, 10.0, 0.0], Y)], &e),
+                v("split-at-rail", &[cut(fl, [0.0, 16.0, 0.0], Y)], &e),
+                v("oblique-cross-rail", &[cut(fl, [0.0, 18.0, 0.0], [0.1, 1.0, 0.0])], &e),
+                v("oblique-wall-cross-rail", &[cut(wl, [20.0, 0.0, 14.0], [0.1, 0.0, 1.0])], &e),
+                v("across", &[cut(fl, [15.0, 0.0, 0.0], X)], &[[7.0, 20.0, 10.0], [30.0, 20.0, 10.0]]),
+            ],
+        );
+        let cs = [30.0, 40.0, 20.0];
+        let pl = [5.0, 5.0, 10.0];
+        let e = [[30.0, 40.0, 10.0]];
+        fam(
+            &mut o,
+            "boss-foot",
+            boss,
+            3.0,
+            vec![
+                v("none", &[], &e),
+                v("ctl-par-out", &[cut(cs, [0.0, 0.0, 18.0], Z)], &e),
+                v("par-in-cyl", &[cut(cs, [0.0, 0.0, 11.5], Z)], &e),
+                v("2strips-in-cyl", &[cut(cs, [0.0, 0.0, 11.0], Z), cut(cs, [0.0, 0.0, 12.0], Z)], &e),
+                v("3strips-in-cyl", &[cut(cs, [0.0, 0.0, 11.0], Z), cut(cs, [0.0, 0.0, 11.8], Z), cut(cs, [0.0, 0.0, 12.5], Z)], &e),
+                v("1in-1out-cyl", &[cut(cs, [0.0, 0.0, 11.5], Z), cut(cs, [0.0, 0.0, 18.0], Z)], &e),
+                v("oblique-cross-rail-cyl", &[cut(cs, [30.0, 30.0, 13.0], [0.05, 0.0, 1.0])], &e),
+                v("across-plate", &[cut(pl, [0.0, 30.0, 0.0], Y)], &[[30.0, 40.0, 10.0], [30.0, 20.0, 10.0]]),
+                v("across-plate-1pick", &[cut(pl, [0.0, 30.0, 0.0], Y)], &e),
+                v("chord-in-plate", &[cut(pl, [41.5, 0.0, 0.0], X)], &[[30.0, 40.0, 10.0], [39.84807753012208, 31.736481776669304, 10.0]]),
+                v("2chords-plate", &[cut(pl, [41.5, 0.0, 0.0], X), cut(pl, [0.0, 41.5, 0.0], Y)], &[[30.0, 40.0, 10.0], [39.84807753012208, 31.736481776669304, 10.0], [37.071067811865476, 37.071067811865476, 10.0]]),
+            ],
+        );
+        let c3 = [[20.0, 0.0, 20.0], [0.0, 15.0, 20.0], [0.0, 0.0, 10.0]];
+        fam(
+            &mut o,
+            "corner3",
+            box_b,
+            4.0,
+            vec![
+                v("none", &[], &c3),
+                v("ctl-far", &[cut(top, [0.0, 20.0, 0.0], Y)], &[[20.0, 0.0, 20.0], [0.0, 10.0, 20.0], [0.0, 25.0, 20.0], [0.0, 0.0, 10.0]]),
+                v("split-top-out-band-6", &[cut(top, [0.0, 6.0, 0.0], Y)], &[[20.0, 0.0, 20.0], [0.0, 15.0, 20.0], [0.0, 3.0, 20.0], [0.0, 0.0, 10.0]]),
+                v("split-top-at-4.5", &[cut(top, [0.0, 4.5, 0.0], Y)], &[[20.0, 0.0, 20.0], [0.0, 15.0, 20.0], [0.0, 3.0, 20.0], [0.0, 0.0, 10.0]]),
+                v("split-top-in-band-2", &[cut(top, [0.0, 2.0, 0.0], Y)], &[[20.0, 0.0, 20.0], [0.0, 15.0, 20.0], [0.0, 1.0, 20.0], [0.0, 0.0, 10.0]]),
+                v("split-front-in-band", &[cut(front, [0.0, 0.0, 18.0], Z)], &[[20.0, 0.0, 20.0], [0.0, 15.0, 20.0], [0.0, 0.0, 10.0], [0.0, 0.0, 19.0]]),
+            ],
+        );
+        let fr = [20.0, 0.0, 10.0];
+        let e = [[20.0, 0.0, 20.0]];
+        fam(
+            &mut o,
+            "chain-short-piece",
+            chain_b6,
+            3.0,
+            vec![
+                v("none", &[], &e),
+                v("ctl-far", &[cut(fr, [25.0, 0.0, 0.0], X)], &[[10.0, 0.0, 20.0]]),
+                v("piece-1mm", &[cut(fr, [6.0, 0.0, 0.0], X)], &e),
+                v("piece-0.1mm", &[cut(fr, [5.1, 0.0, 0.0], X)], &e),
+                v("piece-0.01mm", &[cut(fr, [5.01, 0.0, 0.0], X)], &e),
+            ],
+        );
+        let tw = [[20.0, 0.0, 20.0], [20.0, 30.0, 20.0]];
+        fam(
+            &mut o,
+            "box-two-edges",
+            box_b,
+            6.0,
+            vec![
+                v("none", &[], &tw),
+                v("split-between-bands", &[cut(top, [0.0, 15.0, 0.0], Y)], &tw),
+                v("split-in-one-band", &[cut(top, [0.0, 3.0, 0.0], Y)], &tw),
+                v("oblique-through-both", &[cut(top, [0.0, 2.0, 0.0], [-0.65, 1.0, 0.0])], &tw),
+            ],
+        );
+        o
+    }
+
+    #[test]
+    #[ignore = "lf33 probe"]
+    fn probe_item1_ops() {
+        suite("1", &split_suite(), Level::Ops);
+    }
+
+    #[test]
+    #[ignore = "lf33 probe"]
+    fn probe_item1_kernel() {
+        suite("1", &split_suite(), Level::Kernel);
+    }
+
+    // ---------------------------------------------------------------- item 2: axes grid
+
+    /// {round, g2, chamfer, chamfer2, variable} x {open, join, corner} x {plane, cylinder},
+    /// each at two sizes, unsplit then with the slanted split that crosses the first edge's
+    /// rail partway.
+    pub fn grid() -> Vec<R> {
+        let mut o = Vec::new();
+        let a = 68f64.to_radians();
+        let q = [15.0 * a.cos(), 15.0 * a.sin(), 20.0];
+        let t = [-a.sin(), a.cos(), 0.1];
+        let plane_cut = cut([20.0, 15.0, 20.0], [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0]);
+        let cyl_cut = cut([-15.0, 0.0, 20.0], q, t);
+        let sets: [(&str, fn() -> Body, Cut, [&[[f64; 3]]; 3], [f64; 2], [f64; 3], [f64; 3]); 2] = [
+            (
+                "plane",
+                box_b,
+                plane_cut,
+                [
+                    &[[20.0, 0.0, 20.0]],
+                    &[[20.0, 0.0, 20.0], [40.0, 0.0, 10.0]],
+                    &[[20.0, 0.0, 20.0], [40.0, 0.0, 10.0], [40.0, 15.0, 20.0]],
+                ],
+                [4.0, 2.5],
+                [0.0, 0.0, 20.0],
+                [0.1, -0.2, 1.0],
+            ),
+            (
+                "cyl",
+                flat_cyl,
+                cyl_cut,
+                [
+                    &[[8.0, Y0, 20.0]],
+                    &[[8.0, Y0, 20.0], [8.0, 0.0, 40.0]],
+                    &[[8.0, Y0, 20.0], [8.0, 0.0, 40.0], [0.0, 15.0, 40.0]],
+                ],
+                [3.0, 2.0],
+                [8.0, Y0, 0.0],
+                [-0.3, 1.0, 0.1],
+            ),
+        ];
+        for (surf, base, c, ends, sizes, start, along) in sets {
+            for kind in [K::Round, K::G2, K::Chamfer, K::Chamfer2, K::Variable] {
+                for (ei, end) in ["open", "join", "corner"].iter().enumerate() {
+                    for size in sizes {
+                        let fam: &'static str = Box::leak(
+                            format!("{}-{}-{}", surf, end, kind.name()).into_boxed_str(),
+                        );
+                        for (var, cuts) in [("none", vec![]), ("slanted", vec![c])] {
+                            o.push(R {
+                                fam,
+                                var: var.to_string(),
+                                base,
+                                cuts,
+                                edges: ends[ei].to_vec(),
+                                size,
+                                kind,
+                                start,
+                                along,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        o
+    }
+
+    #[test]
+    #[ignore = "lf33 probe"]
+    fn probe_item2_ops() {
+        suite("2", &grid(), Level::Ops);
+    }
+
+    #[test]
+    #[ignore = "lf33 probe"]
+    fn probe_item2_kernel() {
+        let g: Vec<R> = grid()
+            .into_iter()
+            .filter(|r| matches!(r.kind, K::Round | K::G2 | K::Chamfer))
+            .collect();
+        suite("2", &g, Level::Kernel);
+    }
+
+    // ---------------------------------------------------------------- item 3: L-block layer
+
+    /// The L-block two-strip case at the kernel session and at ops, with the expected
+    /// closed-form volume: 20000 + 40 r^2 (1 - pi / 4) for a round, 20000 + 40 d^2 / 2 for a
+    /// chamfer; ops also without the tangent chain.
+    #[test]
+    #[ignore = "lf33 probe"]
+    fn probe_item3_lblock() {
+        fixes();
+        let fl = [20.0, 10.0, 10.0];
+        for kind in [K::Round, K::Chamfer] {
+            for (var, cuts) in [
+                ("none", vec![]),
+                ("2strips-in-floor", vec![cut(fl, [0.0, 19.0, 0.0], Y), cut(fl, [0.0, 17.5, 0.0], Y)]),
+                ("1strip-in-floor-19", vec![cut(fl, [0.0, 19.0, 0.0], Y)]),
+                ("1strip-in-floor-17.5", vec![cut(fl, [0.0, 17.5, 0.0], Y)]),
+            ] {
+                let r = R {
+                    fam: "L-trace",
+                    var: var.to_string(),
+                    base: l_block,
+                    cuts,
+                    edges: vec![[20.0, 20.0, 10.0]],
+                    size: 4.0,
+                    kind,
+                    start: [0.0; 3],
+                    along: Z,
+                };
+                let expect = if kind == K::Round {
+                    20000.0 + 40.0 * 16.0 * (1.0 - std::f64::consts::PI / 4.0)
+                } else {
+                    20000.0 + 40.0 * 8.0
+                };
+                for level in [Level::Kernel, Level::Ops] {
+                    let (o, secs) = run(&r, level);
+                    let lv = if level == Level::Kernel { "kernel" } else { "ops" };
+                    println!(
+                        "PROBE|3|{lv}|L-trace|{var}|{}|{}|{}|{}|{:.6}|{:.6}|{secs:.2}",
+                        kind.name(),
+                        o.cat(),
+                        trunc(&o.detail(), 300),
+                        if same_vol(o.vol(), expect) { "expected" } else { "differs" },
+                        o.vol(),
+                        expect
+                    );
+                }
+                // ops on the picked edge alone (no chain walk)
+                let t = Instant::now();
+                let o = catch_unwind(AssertUnwindSafe(|| {
+                    let b = made(&r).unwrap();
+                    let e = picks_raw(&b, &r.edges).unwrap();
+                    run_ops(&b, &r, &e)
+                }))
+                .unwrap_or_else(|_| Out::Other("panic".into()));
+                println!(
+                    "PROBE|3|ops-nochain|L-trace|{var}|{}|{}|{}|{}|{:.6}|{:.6}|{:.2}",
+                    kind.name(),
+                    o.cat(),
+                    trunc(&o.detail(), 300),
+                    if same_vol(o.vol(), expect) { "expected" } else { "differs" },
+                    o.vol(),
+                    expect,
+                    t.elapsed().as_secs_f64()
+                );
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- item 4: reason census
+
+    fn rot_y(deg: f64, t: [f64; 3]) -> [[f64; 4]; 4] {
+        let (s, c) = deg.to_radians().sin_cos();
+        [
+            [c, 0.0, -s, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [s, 0.0, c, 0.0],
+            [t[0], t[1], t[2], 1.0],
+        ]
+    }
+    fn rot_x(deg: f64, t: [f64; 3]) -> [[f64; 4]; 4] {
+        let (s, c) = deg.to_radians().sin_cos();
+        [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, c, s, 0.0],
+            [0.0, -s, c, 0.0],
+            [t[0], t[1], t[2], 1.0],
+        ]
+    }
+
+    fn s3064() -> Body {
+        let b = rounded(
+            bx([-15.0, -25.0, 1.0], [30.0, 50.0, 28.1]),
+            &[[15.0, 25.0, 10.0], [-15.0, 25.0, 10.0], [15.0, -25.0, 10.0], [-15.0, -25.0, 10.0]],
+            8.0,
+        );
+        uni(bx([-40.0, -50.0, 0.0], [80.0, 100.0, 1.0]), b)
+    }
+    fn s4429() -> Body {
+        let d = moved(bx([-4.0, -40.0, -4.0], [8.0, 50.0, 8.0]), rot_y(45.0, [0.0, 0.0, 10.0]));
+        sub(bx([-15.0, -27.0, 0.0], [30.0, 27.0, 20.0]), d)
+    }
+    fn s7662() -> Body {
+        let p = sub(bx([-10.0, -10.0, 0.0], [20.0, 20.0, 5.0]), bx([-1.0, -0.15, 4.5], [2.0, 0.3, 1.0]));
+        sub(p, cy([1.0, 0.0, 4.5], 0.5, 1.0))
+    }
+    fn s10805() -> Body {
+        let t = sub(cy([0.0; 3], 20.0, 82.0), cy([0.0, 0.0, -1.0], 17.0, 84.0));
+        sub(t, bx([-3.0, -25.0, 76.0], [6.0, 50.0, 7.0]))
+    }
+    fn s11995() -> Body {
+        uni(cy([0.0; 3], 35.0, 7.5), bx([-2.0, 20.0, 0.0], [4.0, 20.0, 15.5]))
+    }
+    fn s15082() -> Body {
+        let p = uni(bx([-60.0, -4.56, 0.0], [40.0, 9.12, 3.5]), cy([-60.0, 0.0, 0.0], 4.56, 3.5));
+        sub(p, cy([-60.0, 0.0, -1.0], 2.0, 5.5))
+    }
+    fn s12979() -> Body {
+        rounded(bx([-45.0, -50.0, 0.0], [90.0, 19.0, 12.0]), &[[0.0, -31.0, 12.0]], 5.0)
+    }
+    fn s14073() -> Body {
+        let p = rounded(
+            bx([-50.0, -35.0, 0.0], [100.0, 70.0, 10.0]),
+            &[[50.0, 35.0, 5.0], [-50.0, 35.0, 5.0], [50.0, -35.0, 5.0], [-50.0, -35.0, 5.0]],
+            10.0,
+        );
+        chamfered(p, &[[0.0, -35.0, 0.0]], 3.0)
+    }
+    fn s15072() -> Body {
+        let l = uni(bx([0.0; 3], [10.0, 12.0, 4.0]), bx([0.0, 0.0, 4.0], [10.0, 4.0, 8.0]));
+        rounded(l, &[[5.0, 4.0, 4.0]], 3.0)
+    }
+    fn s12030() -> Body {
+        uni(
+            uni(cy([0.0; 3], 20.0, 40.0), cy([25.0, 10.0, 0.0], 20.0, 40.0)),
+            cy([10.0, -25.0, 0.0], 20.0, 40.0),
+        )
+    }
+    fn s17390() -> Body {
+        uni(bx([-30.0, -20.0, -5.0], [60.0, 44.0, 5.0]), bx([-20.0, 0.0, 0.0], [40.0, 4.0, 10.0]))
+    }
+    fn s2708() -> Body {
+        rounded(
+            bx([-50.0, -30.0, 0.0], [100.0, 60.0, 10.0]),
+            &[[50.0, 30.0, 5.0], [-50.0, 30.0, 5.0], [50.0, -30.0, 5.0], [-50.0, -30.0, 5.0]],
+            10.0,
+        )
+    }
+    fn s5535() -> Body {
+        let cap = isect(make_sphere([0.0; 3], 30.0).unwrap(), bx([-40.0, -40.0, 10.0], [80.0, 80.0, 30.0]));
+        uni(cap, cy([0.0, 0.0, -10.0], 8.0, 20.5))
+    }
+    fn s18506() -> Body {
+        let c = moved(cy([0.0; 3], 6.0, 14.0), rot_y(90.0, [-7.0, 0.0, 2.0]));
+        let a = uni(bx([-7.0, -6.0, 0.0], [14.0, 12.0, 2.0]), c);
+        isect(a, bx([-10.0, -10.0, 0.0], [20.0, 20.0, 20.0]))
+    }
+    fn s5061() -> Body {
+        sub(cy([0.0; 3], 39.5, 60.0), bx([-5.0, -50.0, 40.0], [10.0, 100.0, 25.0]))
+    }
+    fn s12906() -> Body {
+        let ring = sub(cy([0.0; 3], 30.0, 20.0), cy([0.0, 0.0, -1.0], 25.0, 22.0));
+        uni(ring, bx([29.0, -2.0, 0.0], [10.0, 4.0, 20.0]))
+    }
+    fn s12925() -> Body {
+        uni(bx([0.0, -40.0, 0.0], [150.0, 80.0, 6.5]), bx([140.0, -33.0, 6.5], [15.0, 10.0, 10.1]))
+    }
+    fn s16404() -> Body {
+        let b = uni(cy([0.0; 3], 25.0, 15.0), cy([0.0, 0.0, 15.0], 17.5, 25.0));
+        sub(b, cy([0.0, 0.0, -1.0], 15.5, 42.0))
+    }
+    fn s17224() -> Body {
+        let c = moved(cy([0.0; 3], 25.0, 80.0), rot_x(-90.0, [-25.0, -40.0, 25.0]));
+        sub(make_sphere([0.0; 3], 25.0).unwrap(), c)
+    }
+    fn s4047() -> Body {
+        sub(cy([0.0; 3], 8.15, 10.0), bx([-10.0, -12.0, 5.0], [8.0, 8.0, 6.0]))
+    }
+    fn s4989() -> Body {
+        let c = moved(bx([-1.0, -20.0, -1.0], [32.0, 20.0, 30.0]), rot_x(-10.0, [0.0, 0.0, 0.0]));
+        sub(bx([0.0; 3], [30.0, 20.0, 15.0]), c)
+    }
+    fn s15388() -> Body {
+        let a = rounded(bx([0.0; 3], [20.0, 20.0, 20.0]), &[[20.0, 0.0, 10.0]], 5.0);
+        uni(a, bx([19.0, 0.0, 0.0], [21.0, 20.0, 20.0]))
+    }
+    fn s3462() -> Body {
+        uni(bx([0.0; 3], [30.0, 48.0, 9.7]), bx([0.0; 3], [30.0, 47.2, 10.5]))
+    }
+    fn s3982() -> Body {
+        let p = sub(bx([0.0; 3], [50.0, 30.0, 3.0]), bx([10.0, 8.0, -1.0], [25.0, 4.0, 5.0]));
+        sub(p, bx([10.0, 18.0, -1.0], [25.0, 4.0, 5.0]))
+    }
+    fn s16948() -> Body {
+        let d = sub(cy([0.0; 3], 22.5, 7.5), bx([12.0, -2.0, -1.0], [15.0, 4.0, 10.0]));
+        let d = sub(d, bx([12.0, 7.0, -1.0], [15.0, 2.0, 10.0]));
+        sub(d, bx([12.0, -9.0, -1.0], [15.0, 2.0, 10.0]))
+    }
+    fn s2375() -> Body {
+        isect(cy([0.0; 3], 20.0, 10.0), bx([0.0, -30.0, -1.0], [30.0, 60.0, 12.0]))
+    }
+    fn s7859() -> Body {
+        sub(bx([-30.0, -30.0, 0.0], [60.0, 60.0, 20.0]), make_torus([0.0, 0.0, 20.0], 20.0, 4.0).unwrap())
+    }
+    fn s15133() -> Body {
+        let c = moved(cy([0.0, 0.0, -60.0], 10.0, 120.0), rot_y(20.0, [0.0; 3]));
+        sub(make_sphere([0.0; 3], 50.0).unwrap(), c)
+    }
+    fn s15407() -> Body {
+        let p = sub(bx([0.0; 3], [60.0, 30.0, 5.0]), cy([15.0, 15.0, -1.0], 3.0, 7.0));
+        sub(p, cy([45.0, 15.0, -1.0], 3.0, 7.0))
+    }
+
+    fn st(issue: &'static str, base: fn() -> Body, edges: &[[f64; 3]], kind: K, size: f64) -> R {
+        R {
+            fam: issue,
+            var: "stand-in".into(),
+            base,
+            cuts: Vec::new(),
+            edges: edges.to_vec(),
+            size,
+            kind,
+            start: [0.0; 3],
+            along: Z,
+        }
+    }
+
+    /// Synthetic stand-ins of the open "operation failed" issues, built from the issue text
+    /// only (no reporter file).
+    pub fn standins() -> Vec<R> {
+        let a = 20f64.to_radians();
+        let t = 48.989_794_855_663_56; // sqrt(2400)
+        let p15133 = [t * a.sin(), 10.0, t * a.cos()];
+        let y4989 = 15.0 * 10f64.to_radians().tan();
+        let mut v = vec![
+            st("#3064", s3064, &[[0.0, -25.0, 1.0]], K::Round, 6.0),
+            st("#4429", s4429, &[[2.828_427_124_746_19, -27.0, 7.171_572_875_253_81], [0.0, -27.0, 20.0]], K::Chamfer, 1.0),
+            st("#7662", s7662, &[[0.0, -0.15, 5.0], [1.5, 0.0, 5.0]], K::Chamfer, 0.05),
+            st("#10805", s10805, &[[-20.0, 0.0, 82.0], [20.0, 0.0, 82.0]], K::Round, 0.5),
+            st("#11995", s11995, &[[35.0, 0.0, 7.5]], K::Round, 1.0),
+            st("#15082", s15082, &[[-64.56, 0.0, 3.5]], K::Chamfer, 1.0),
+            st("#12979", s12979, &[[0.0, -50.0, 12.0], [-45.0, -50.0, 6.0], [45.0, -50.0, 6.0], [45.0, -40.0, 12.0], [-45.0, -40.0, 12.0]], K::Round, 5.0),
+            st("#14073", s14073, &[[0.0, -35.0, 3.0]], K::Round, 1.0),
+            st("#15072", s15072, &[[0.0, 8.0, 4.0]], K::Chamfer, 1.0),
+            st("#12030", s12030, &[[-20.0, 0.0, 40.0], [45.0, 10.0, 40.0], [10.0, -45.0, 40.0]], K::Round, 2.0),
+            st("#17390", s17390, &[[0.0, 0.0, 10.0], [0.0, 4.0, 10.0]], K::Chord, 5.0),
+            st("#2708", s2708, &[[0.0, -30.0, 10.0]], K::G2, 3.0),
+            st("#5535", s5535, &[[28.284_271_247_461_9, 0.0, 10.0]], K::Round, 2.0),
+            st("#18506", s18506, &[[-7.0, 0.0, 8.0], [7.0, 0.0, 8.0]], K::Round, 2.0),
+            st("#5061", s5061, &[[39.5, 0.0, 60.0], [-39.5, 0.0, 60.0]], K::Round, 2.0),
+            st("#12906", s12906, &[[29.933_259_094_191_53, 2.0, 10.0]], K::Chamfer, 1.0),
+            st("#12925", s12925, &[[147.25, -33.0, 6.5]], K::Round, 2.0),
+            st("#16404", s16404, &[[17.5, 0.0, 15.0]], K::Round, 2.0),
+            st("#17224-r6", s17224, &[[0.0, 0.0, 25.0]], K::Round, 6.0),
+            st("#17224-r2", s17224, &[[0.0, 0.0, 25.0]], K::Round, 2.0),
+            st("#4047", s4047, &[[2.142088, 7.86345719135394, 10.0]], K::Chamfer, 1.0),
+            st("#4989", s4989, &[[15.0, y4989, 15.0]], K::Chamfer, 1.0),
+            st("#15388", s15388, &[[19.0, 2.0, 10.0]], K::Round, 1.0),
+            st("#3462", s3462, &[[15.0, 47.2, 10.5]], K::Round, 1.0),
+            st("#3982", s3982, &[[25.0, 0.0, 3.0], [25.0, 8.0, 3.0], [25.0, 18.0, 3.0]], K::Round, 1.0),
+            st("#16948", s16948, &[[22.024758795501032, 4.6, 7.5], [19.54866747376915, 11.14, 7.5], [22.024758795501032, -4.6, 7.5], [19.54866747376915, -11.14, 7.5]], K::Round, 2.0),
+            st("#7859", s7859, &[[24.0, 0.0, 20.0]], K::Chamfer, 1.0),
+            st("#15133", s15133, &[p15133], K::Chamfer, 1.0),
+            st("#15407", s15407, &[[30.0, 0.0, 5.0], [30.0, 30.0, 5.0], [0.0, 15.0, 5.0], [60.0, 15.0, 5.0], [30.0, 0.0, 0.0], [30.0, 30.0, 0.0], [0.0, 15.0, 0.0], [60.0, 15.0, 0.0], [0.0, 0.0, 2.5], [60.0, 0.0, 2.5], [0.0, 30.0, 2.5], [60.0, 30.0, 2.5], [18.0, 15.0, 5.0], [48.0, 15.0, 5.0], [18.0, 15.0, 0.0], [48.0, 15.0, 0.0]], K::Chamfer, 0.5),
+        ];
+        let mut var = st("#2375/#12376", s2375, &[[20.0, 0.0, 10.0]], K::Variable, 1.5);
+        var.start = [0.0, -20.0, 10.0];
+        v.push(var);
+        v
+    }
+
+    #[test]
+    #[ignore = "lf33 probe"]
+    fn probe_item4_census() {
+        fixes();
+        for r in standins() {
+            for level in [Level::Kernel, Level::Ops] {
+                let (o, secs) = run(&r, level);
+                line("4", level, &r, &o, None, secs);
+            }
+        }
+    }
+}
