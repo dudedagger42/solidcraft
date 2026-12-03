@@ -760,7 +760,10 @@ fn x_pin_seams(y: f64, pin_seam: f64, hole_seam: f64) -> Body {
     let map = then(&lay, &translation([-5.0, 0.0, 0.0]).unwrap()).unwrap();
     pin.transform(&map).unwrap();
     let joined = boolean(block, pin, BooleanOp::Union).unwrap().unwrap();
-    let hole = seam_at(make_cylinder([0.0, 0.0, -5.0], 1.0, 10.0).unwrap(), hole_seam);
+    let hole = seam_at(
+        make_cylinder([0.0, 0.0, -5.0], 1.0, 10.0).unwrap(),
+        hole_seam,
+    );
     hole.transform(&translation([10.0, y, 0.0]).unwrap())
         .unwrap();
     boolean(joined, hole, BooleanOp::Subtract).unwrap().unwrap()
@@ -862,7 +865,12 @@ fn chamfers_name_the_thin_wall(
 #[test]
 fn chamfers_past_an_off_centre_cross_holes_thin_wall_name_the_distance() {
     all_fixes();
-    chamfers_name_the_thin_wall(|| x_pin_top(0.8), &[0.87, 0.9, 1.0], 0.868, &[0.8, 0.5, 0.3]);
+    chamfers_name_the_thin_wall(
+        || x_pin_top(0.8),
+        &[0.87, 0.9, 1.0],
+        0.868,
+        &[0.8, 0.5, 0.3],
+    );
 }
 
 /// The centred X-pin: its narrowest wedge 66.422 degrees, the half wall 0.75, so the limit is
