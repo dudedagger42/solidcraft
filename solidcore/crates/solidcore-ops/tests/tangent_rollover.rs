@@ -5305,7 +5305,13 @@ mod split_suite {
             };
             let plan = recorded
                 .zip(input.as_ref())
-                .map(|(p, input)| p.canonical(k, input).map_err(|e| e.to_string()));
+                .map(|(p, input)| {
+                    if p.defects.is_empty() {
+                        p.canonical(k, input).map_err(|e| e.to_string())
+                    } else {
+                        Err(format!("defects {:?}", p.defects))
+                    }
+                });
             if failed.is_some() {
                 return Ok(SessionRun { failed, plan });
             }
