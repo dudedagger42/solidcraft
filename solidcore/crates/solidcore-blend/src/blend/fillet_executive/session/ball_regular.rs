@@ -1028,6 +1028,20 @@ pub fn ball_is_regular(
     target: &mut Brep,
     solver: &mut SolverObject,
 ) -> Result<BallStation> {
+    if std::env::var_os("PROBE_CD").is_some() {
+        let b = solver.base();
+        let ch = b.chamfer;
+        eprintln!(
+            "PCD solver {:?} rolls {:?} radii {:?} chamfer wedge {:?} setbacks {:?} offsets {:?} stationwise {:?}",
+            solver.solver_type().ok(),
+            rolls_a_ball(solver),
+            constant_radii(solver),
+            ch.map(|c| c.wedge.to_degrees()),
+            ch.map(|c| c.setbacks()),
+            ch.map(|c| c.offsets().ok()),
+            ch.and_then(|c| c.constant_setback()),
+        );
+    }
     if matches!(solver, SolverObject::ConstantDistance(_)) && std::env::var_os("PROBE_CD").is_some() {
         if let Err(e) = probe_cd(k, target, solver) {
             eprintln!("PCD probe error {e}");
@@ -2055,7 +2069,7 @@ pub(crate) fn probe_cd(k: &Kernel, target: &mut Brep, solver: &mut SolverObject)
     let Some(edge_id) = eu::edge(target, edgeuse)? else {
         return Ok(());
     };
-    let Some(curve) = edge::evaluation_curve(target, edge_id)?.cloned() else {
+    let Some(curve) = edge::evaluation_curve(target, edge_id)? else {
         return Ok(());
     };
     let ivl = edge::interval(target, edge_id)?;
