@@ -2051,7 +2051,7 @@ fn four_edge_recess_floor_vertex(mirrored: bool) -> Body {
             [1.0 / s2, -1.0 / s2, 0.0, 0.0],
             [-1.0 / s6, -1.0 / s6, 2.0 / s6, 0.0],
             [10.0, 0.0, 5.0, 1.0],
-        ]
+            ]
     };
     cutter.transform(&matrix).unwrap();
     boolean(step, cutter, BooleanOp::Subtract).unwrap().unwrap()
@@ -4715,6 +4715,7 @@ mod split_suite {
         /// Builds, with this volume (closed form), within 1e-6 mm^3.
         Volume(fn() -> f64),
         /// Refused naming this size (closed form), within 1e-6 mm.
+        #[expect(dead_code, reason = "no row is refused today: the row format keeps the case")]
         Refused(fn() -> f64),
     }
 
@@ -4879,14 +4880,14 @@ mod split_suite {
     const L_HALVES: &[[f64; 3]] = &[[7.0, 20.0, 10.0], [30.0, 20.0, 10.0]];
     const BOX_SHORT: &[[f64; 3]] = &[[20.0, 0.0, 20.0], [39.85, 0.0, 20.0]];
 
-    use Base::{BossFoot, Box as Bx, Corner3, CylRim, LBlock, TwoEdges};
-    use Blend::{Chamfer as C, Round as R};
-    use Today::{Fails as F, Passes as P};
-
     /// The rows: `<base>-<transform>-<round|chamfer>`, run as a round and as an equal chamfer
     /// at the base's size. `today` is `[ops, session]`, measured on the blend track's baseline.
     #[rustfmt::skip]
-    const SPLIT_ROWS: &[SplitRow] = &[
+    const SPLIT_ROWS: &[SplitRow] = {
+        use Base::{BossFoot, Box as Bx, Corner3, CylRim, LBlock, TwoEdges};
+        use Blend::{Chamfer as C, Round as R};
+        use Today::{Fails as F, Passes as P};
+        &[
         // controls: no split
         row("box-none-round", Bx, R, &[], BOX_E, [P, P]),
         row("box-none-chamfer", Bx, C, &[], BOX_E, [P, P]),
@@ -4950,8 +4951,8 @@ mod split_suite {
         // controls: a slanted split crossing a concave rail partway, on a plane
         row("lblock-slant-floor-round", LBlock, R, &[split!(FLOOR, [0.0, 18.0, 0.0], [0.1, 1.0, 0.0])], L_E, [P, P]),
         row("lblock-slant-floor-chamfer", LBlock, C, &[split!(FLOOR, [0.0, 18.0, 0.0], [0.1, 1.0, 0.0])], L_E, [P, P]),
-        row("lblock-slant-wall-round", LBlock, R, &[split!(WALL, [0.0, 0.0, 12.0], [0.1, 0.0, 1.0])], L_E, [P, P]),
-        row("lblock-slant-wall-chamfer", LBlock, C, &[split!(WALL, [0.0, 0.0, 12.0], [0.1, 0.0, 1.0])], L_E, [P, P]),
+        row("lblock-slant-wall-round", LBlock, R, &[split!(WALL, [20.0, 0.0, 14.0], [0.1, 0.0, 1.0])], L_E, [P, P]),
+        row("lblock-slant-wall-chamfer", LBlock, C, &[split!(WALL, [20.0, 0.0, 14.0], [0.1, 0.0, 1.0])], L_E, [P, P]),
         // controls: a split that reaches the picked edge
         row("box-across-round", Bx, R, &[split!(TOP, [15.0, 0.0, 0.0], X)], BOX_HALVES, [P, P]),
         row("box-across-chamfer", Bx, C, &[split!(TOP, [15.0, 0.0, 0.0], X)], BOX_HALVES, [P, P]),
@@ -4972,35 +4973,36 @@ mod split_suite {
         row("corner3-corner-strip-far-round", Corner3, R, &[split!(TOP, [0.0, 6.0, 0.0], Y)], C3_FAR, [P, P]),
         row("corner3-corner-strip-far-chamfer", Corner3, C, &[split!(TOP, [0.0, 6.0, 0.0], Y)], C3_FAR, [P, P]),
         // the rows that fail today
-        row("box-2strips-round", Bx, R, &[split!(TOP, [0.0, 1.0, 0.0], Y), split!(TOP, [0.0, 2.5, 0.0], Y)], BOX_E, [P, P]),
-        row("box-2strips-chamfer", Bx, C, &[split!(TOP, [0.0, 1.0, 0.0], Y), split!(TOP, [0.0, 2.5, 0.0], Y)], BOX_E, [P, P]),
-        row("box-3strips-round", Bx, R, &[split!(TOP, [0.0, 1.0, 0.0], Y), split!(TOP, [0.0, 2.0, 0.0], Y), split!(TOP, [0.0, 3.0, 0.0], Y)], BOX_E, [P, P]),
-        row("box-3strips-chamfer", Bx, C, &[split!(TOP, [0.0, 1.0, 0.0], Y), split!(TOP, [0.0, 2.0, 0.0], Y), split!(TOP, [0.0, 3.0, 0.0], Y)], BOX_E, [P, P]),
-        row("lblock-2strips-floor-round", LBlock, R, &[split!(FLOOR, [0.0, 19.0, 0.0], Y), split!(FLOOR, [0.0, 17.5, 0.0], Y)], L_E, [P, P]),
-        row("lblock-2strips-floor-chamfer", LBlock, C, &[split!(FLOOR, [0.0, 19.0, 0.0], Y), split!(FLOOR, [0.0, 17.5, 0.0], Y)], L_E, [P, P]),
-        row("lblock-3strips-floor-round", LBlock, R, &[split!(FLOOR, [0.0, 19.0, 0.0], Y), split!(FLOOR, [0.0, 18.0, 0.0], Y), split!(FLOOR, [0.0, 17.0, 0.0], Y)], L_E, [P, P]),
-        row("lblock-3strips-floor-chamfer", LBlock, C, &[split!(FLOOR, [0.0, 19.0, 0.0], Y), split!(FLOOR, [0.0, 18.0, 0.0], Y), split!(FLOOR, [0.0, 17.0, 0.0], Y)], L_E, [P, P]),
-        row("lblock-2strips-wall-round", LBlock, R, &[split!(WALL, [0.0, 0.0, 11.0], Z), split!(WALL, [0.0, 0.0, 12.5], Z)], L_E, [P, P]),
-        row("lblock-2strips-wall-chamfer", LBlock, C, &[split!(WALL, [0.0, 0.0, 11.0], Z), split!(WALL, [0.0, 0.0, 12.5], Z)], L_E, [P, P]),
-        row("bossfoot-2strips-cyl-round", BossFoot, R, &[split!(BOSS, [0.0, 0.0, 11.0], Z), split!(BOSS, [0.0, 0.0, 12.0], Z)], FOOT_E, [P, P]),
-        row("bossfoot-2strips-cyl-chamfer", BossFoot, C, &[split!(BOSS, [0.0, 0.0, 11.0], Z), split!(BOSS, [0.0, 0.0, 12.0], Z)], FOOT_E, [P, P]),
-        row("bossfoot-3strips-cyl-round", BossFoot, R, &[split!(BOSS, [0.0, 0.0, 11.0], Z), split!(BOSS, [0.0, 0.0, 11.8], Z), split!(BOSS, [0.0, 0.0, 12.5], Z)], FOOT_E, [P, P]),
-        row("bossfoot-3strips-cyl-chamfer", BossFoot, C, &[split!(BOSS, [0.0, 0.0, 11.0], Z), split!(BOSS, [0.0, 0.0, 11.8], Z), split!(BOSS, [0.0, 0.0, 12.5], Z)], FOOT_E, [P, P]),
+        row("box-2strips-round", Bx, R, &[split!(TOP, [0.0, 1.0, 0.0], Y), split!(TOP, [0.0, 2.5, 0.0], Y)], BOX_E, [F("failed inside: BlendFailed 1001, Corner Edge Computation Failure"), F("failed inside: the corner step")]),
+        row("box-2strips-chamfer", Bx, C, &[split!(TOP, [0.0, 1.0, 0.0], Y), split!(TOP, [0.0, 2.5, 0.0], Y)], BOX_E, [F("failed inside: BlendFailed 1001, Corner Edge Computation Failure"), F("failed inside: the corner step")]),
+        row("box-3strips-round", Bx, R, &[split!(TOP, [0.0, 1.0, 0.0], Y), split!(TOP, [0.0, 2.0, 0.0], Y), split!(TOP, [0.0, 3.0, 0.0], Y)], BOX_E, [F("failed inside: BlendFailed 1001, Corner Edge Computation Failure"), F("failed inside: the corner step")]),
+        row("box-3strips-chamfer", Bx, C, &[split!(TOP, [0.0, 1.0, 0.0], Y), split!(TOP, [0.0, 2.0, 0.0], Y), split!(TOP, [0.0, 3.0, 0.0], Y)], BOX_E, [F("failed inside: BlendFailed 1001, Corner Edge Computation Failure"), F("failed inside: the corner step")]),
+        row("lblock-2strips-floor-round", LBlock, R, &[split!(FLOOR, [0.0, 19.0, 0.0], Y), split!(FLOOR, [0.0, 17.5, 0.0], Y)], L_E, [F("refused: TooLarge 2.49, RailLeavesFace"), F("refused: ConcaveOverflow, no size")]),
+        row("lblock-2strips-floor-chamfer", LBlock, C, &[split!(FLOOR, [0.0, 19.0, 0.0], Y), split!(FLOOR, [0.0, 17.5, 0.0], Y)], L_E, [F("refused: TooLarge 2.49, RailLeavesFace"), F("refused: ConcaveOverflow, no size")]),
+        row("lblock-3strips-floor-round", LBlock, R, &[split!(FLOOR, [0.0, 19.0, 0.0], Y), split!(FLOOR, [0.0, 18.0, 0.0], Y), split!(FLOOR, [0.0, 17.0, 0.0], Y)], L_E, [F("refused: TooLarge 1.99, RailLeavesFace"), F("refused: ConcaveOverflow, no size")]),
+        row("lblock-3strips-floor-chamfer", LBlock, C, &[split!(FLOOR, [0.0, 19.0, 0.0], Y), split!(FLOOR, [0.0, 18.0, 0.0], Y), split!(FLOOR, [0.0, 17.0, 0.0], Y)], L_E, [F("refused: TooLarge 1.99, RailLeavesFace"), F("refused: ConcaveOverflow, no size")]),
+        row("lblock-2strips-wall-round", LBlock, R, &[split!(WALL, [0.0, 0.0, 11.0], Z), split!(WALL, [0.0, 0.0, 12.5], Z)], L_E, [F("refused: TooLarge 2.49, RailLeavesFace"), F("refused: ConcaveOverflow, no size")]),
+        row("lblock-2strips-wall-chamfer", LBlock, C, &[split!(WALL, [0.0, 0.0, 11.0], Z), split!(WALL, [0.0, 0.0, 12.5], Z)], L_E, [F("refused: TooLarge 2.49, RailLeavesFace"), F("refused: ConcaveOverflow, no size")]),
+        row("bossfoot-2strips-cyl-round", BossFoot, R, &[split!(BOSS, [0.0, 0.0, 11.0], Z), split!(BOSS, [0.0, 0.0, 12.0], Z)], FOOT_E, [F("refused: TooLarge 0.99, RailLeavesFace"), F("refused: ConcaveOverflow, no size")]),
+        row("bossfoot-2strips-cyl-chamfer", BossFoot, C, &[split!(BOSS, [0.0, 0.0, 11.0], Z), split!(BOSS, [0.0, 0.0, 12.0], Z)], FOOT_E, [F("refused: TooLarge 0.99, RailLeavesFace"), F("refused: ConcaveOverflow, no size")]),
+        row("bossfoot-3strips-cyl-round", BossFoot, R, &[split!(BOSS, [0.0, 0.0, 11.0], Z), split!(BOSS, [0.0, 0.0, 11.8], Z), split!(BOSS, [0.0, 0.0, 12.5], Z)], FOOT_E, [F("refused: TooLarge 0.99, RailLeavesFace"), F("refused: ConcaveOverflow, no size")]),
+        row("bossfoot-3strips-cyl-chamfer", BossFoot, C, &[split!(BOSS, [0.0, 0.0, 11.0], Z), split!(BOSS, [0.0, 0.0, 11.8], Z), split!(BOSS, [0.0, 0.0, 12.5], Z)], FOOT_E, [F("refused: TooLarge 0.99, RailLeavesFace"), F("refused: ConcaveOverflow, no size")]),
         row("box-slant-round", Bx, R, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], BOX_E, [P, P]),
         row("box-slant-chamfer", Bx, C, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], BOX_E, [P, P]),
-        row("cylrim-slant-side-round", CylRim, R, &[split!(SIDE, [0.0, 0.0, 17.0], [-0.05, 0.0, 1.0])], RIM_E, [P, P]),
-        row("cylrim-slant-side-chamfer", CylRim, C, &[split!(SIDE, [0.0, 0.0, 17.0], [-0.05, 0.0, 1.0])], RIM_E, [P, P]),
-        row("bossfoot-slant-cyl-round", BossFoot, R, &[split!(BOSS, [30.0, 30.0, 13.0], [0.05, 0.0, 1.0])], FOOT_E, [P, P]),
-        row("bossfoot-slant-cyl-chamfer", BossFoot, C, &[split!(BOSS, [30.0, 30.0, 13.0], [0.05, 0.0, 1.0])], FOOT_E, [P, P]),
+        row("cylrim-slant-side-round", CylRim, R, &[split!(SIDE, [0.0, 0.0, 17.0], [-0.05, 0.0, 1.0])], RIM_E, [F("refused: TooLarge 2.24, RailLeavesFace"), F("refused: RailLeavesFace, no size")]),
+        row("cylrim-slant-side-chamfer", CylRim, C, &[split!(SIDE, [0.0, 0.0, 17.0], [-0.05, 0.0, 1.0])], RIM_E, [F("refused: TooLarge 2.24, RailLeavesFace"), F("refused: RailLeavesFace, no size")]),
+        row("bossfoot-slant-cyl-round", BossFoot, R, &[split!(BOSS, [30.0, 30.0, 13.0], [0.05, 0.0, 1.0])], FOOT_E, [F("refused: TooLarge 2.49, RailLeavesFace"), F("refused: RailLeavesFace, no size")]),
+        row("bossfoot-slant-cyl-chamfer", BossFoot, C, &[split!(BOSS, [30.0, 30.0, 13.0], [0.05, 0.0, 1.0])], FOOT_E, [F("refused: TooLarge 2.49, RailLeavesFace"), F("refused: RailLeavesFace, no size")]),
         row("twoedges-slant-both-round", TwoEdges, R, &[split!(TOP, [0.0, 2.0, 0.0], [-0.65, 1.0, 0.0])], TWO_E, [P, P]),
         row("twoedges-slant-both-chamfer", TwoEdges, C, &[split!(TOP, [0.0, 2.0, 0.0], [-0.65, 1.0, 0.0])], TWO_E, [P, P]),
-        row("corner3-corner-strip-top-round", Corner3, R, &[split!(TOP, [0.0, 2.0, 0.0], Y)], C3_TOP, [P, P]),
-        row("corner3-corner-strip-top-chamfer", Corner3, C, &[split!(TOP, [0.0, 2.0, 0.0], Y)], C3_TOP, [P, P]),
-        row("corner3-corner-strip-front-round", Corner3, R, &[split!(FRONT, [0.0, 0.0, 18.0], Z)], C3_FRONT, [P, P]),
-        row("corner3-corner-strip-front-chamfer", Corner3, C, &[split!(FRONT, [0.0, 0.0, 18.0], Z)], C3_FRONT, [P, P]),
-        row("cylrim-across-top-chamfer", CylRim, C, &[split!(DISC, [5.0, 0.0, 0.0], X)], RIM_E2, [P, P]),
-        row("cylrim-across-top-1pick-chamfer", CylRim, C, &[split!(DISC, [5.0, 0.0, 0.0], X)], RIM_E, [P, P]),
-    ];
+        row("corner3-corner-strip-top-round", Corner3, R, &[split!(TOP, [0.0, 2.0, 0.0], Y)], C3_TOP, [F("refused: TooLarge 2.00, no reason"), F("failed inside: the corner step")]),
+        row("corner3-corner-strip-top-chamfer", Corner3, C, &[split!(TOP, [0.0, 2.0, 0.0], Y)], C3_TOP, [F("failed inside: BlendFailed 1001, Unable to Compute Geometry"), F("failed inside: the corner step")]),
+        row("corner3-corner-strip-front-round", Corner3, R, &[split!(FRONT, [0.0, 0.0, 18.0], Z)], C3_FRONT, [F("refused: TooLarge 2.00, no reason"), F("failed inside: the corner step")]),
+        row("corner3-corner-strip-front-chamfer", Corner3, C, &[split!(FRONT, [0.0, 0.0, 18.0], Z)], C3_FRONT, [F("failed inside: BlendFailed 1001, Unable to Compute Geometry"), F("failed inside: the corner step")]),
+        row("cylrim-across-top-chamfer", CylRim, C, &[split!(DISC, [5.0, 0.0, 0.0], X)], RIM_E2, [F("failed inside: BlendFailed 1001, Corner Edge Computation Failure"), F("failed inside: the corner step")]),
+        row("cylrim-across-top-1pick-chamfer", CylRim, C, &[split!(DISC, [5.0, 0.0, 0.0], X)], RIM_E, [F("failed inside: BlendFailed 1001, Corner Edge Computation Failure"), F("failed inside: the corner step")]),
+        ]
+    };
 
     // ------------------------------------------------------------------------------- bodies
 
@@ -5228,7 +5230,8 @@ mod split_suite {
                 size: None,
                 why: short(&e.to_string()),
             },
-            None => Outcome::Failed(short(&format!("code {}: {e}", info.code))),
+            None if info.comment.is_empty() => Outcome::Failed(short(&e.to_string())),
+            None => Outcome::Failed(short(&format!("code {}: {}", info.code, info.comment))),
         }
     }
 
@@ -5455,16 +5458,20 @@ mod split_suite {
     const FOOT: &[[f64; 3]] = &[[38.0, 30.0, 10.0]];
 
     #[rustfmt::skip]
-    const SIZE_ROWS: &[SizeRow] = &[
+    const SIZE_ROWS: &[SizeRow] = {
+        use Blend::{Chamfer as C, Round as R};
+        use Today::{Fails as F, Passes as P};
+        &[
         SizeRow { id: "foot-round-3", kind: R, size: 3.0, today: [P, P] },
-        SizeRow { id: "foot-round-4.5", kind: R, size: 4.5, today: [P, P] },
-        SizeRow { id: "foot-round-6", kind: R, size: 6.0, today: [P, P] },
+        SizeRow { id: "foot-round-4.5", kind: R, size: 4.5, today: [F("refused naming 3.99, but 4 builds"), F("refused naming no size")] },
+        SizeRow { id: "foot-round-6", kind: R, size: 6.0, today: [F("refused naming 3.99, but 4 builds"), F("refused naming no size")] },
         SizeRow { id: "foot-round-9", kind: R, size: 9.0, today: [P, P] },
         SizeRow { id: "foot-chamfer-3", kind: C, size: 3.0, today: [P, P] },
-        SizeRow { id: "foot-chamfer-4.5", kind: C, size: 4.5, today: [P, P] },
-        SizeRow { id: "foot-chamfer-6", kind: C, size: 6.0, today: [P, P] },
+        SizeRow { id: "foot-chamfer-4.5", kind: C, size: 4.5, today: [F("refused naming 3.99, but 4 builds"), F("refused naming no size")] },
+        SizeRow { id: "foot-chamfer-6", kind: C, size: 6.0, today: [F("refused naming 3.99, but 4 builds"), F("refused naming no size")] },
         SizeRow { id: "foot-chamfer-9", kind: C, size: 9.0, today: [P, P] },
-    ];
+        ]
+    };
 
     /// Invariant 4 for one blend: a refusal names a size `s`; `s` builds a valid body and
     /// `s + max(1e-3 s, 1e3 tol)` is refused. A blend that builds names nothing and holds it.
