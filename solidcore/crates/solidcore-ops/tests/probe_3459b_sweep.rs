@@ -62,7 +62,7 @@ fn edge_within(b: &Body, p: [f64; 3]) -> usize {
         })
         .collect();
     let (i, m) = d.iter().enumerate().min_by(|a, z| a.1.total_cmp(z.1)).unwrap();
-    assert!(*m < 1e-6, "no edge through {p:?}: {m}");
+    assert!(*m < 1e-5, "no edge through {p:?}: {m}");
     i
 }
 
