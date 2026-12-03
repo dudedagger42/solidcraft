@@ -660,8 +660,8 @@ pub struct PlanSummary {
     pub tracks: usize,
     /// Its pieces, over every track.
     pub pieces: usize,
-    /// Events by kind name ("Switch", "Meet", "End", "Fold", "Collapse", "Closes",
-    /// "VertexRegion"), sorted by name.
+    /// Events by kind name (`Switch`, `Meet`, `End`, `Fold`, `Collapse`, `Closes`,
+    /// `VertexRegion`), sorted by name.
     pub events: Vec<(&'static str, usize)>,
     /// `Some(size)` when the plan refuses and the event names a size.
     pub refused_size: Option<f64>,
