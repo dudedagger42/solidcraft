@@ -9,6 +9,7 @@ mod common;
 mod solidcraft_fixes;
 
 use solidcore::curve::curve::Curve;
+use solidcore::math::det;
 use solidcore::primitive::api_curves::create_line_segment;
 use solidcore::sweep::api_brep::create_taper_extrude;
 use solidcore::Vec3;
@@ -395,7 +396,7 @@ fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 }
 
 fn unit(a: [f64; 3]) -> [f64; 3] {
-    let l = dot(a, a).sqrt();
+    let l = det::sqrt(dot(a, a));
     [a[0] / l, a[1] / l, a[2] / l]
 }
 
@@ -487,7 +488,7 @@ fn polytope_volume(given: &[Half]) -> f64 {
         ring.sort_by(|p, q| {
             let angle = |p: &[f64; 3]| {
                 let r = add(*p, c, -1.0);
-                dot(r, y).atan2(dot(r, x))
+                det::atan2(dot(r, y), dot(r, x))
             };
             angle(p).total_cmp(&angle(q))
         });
