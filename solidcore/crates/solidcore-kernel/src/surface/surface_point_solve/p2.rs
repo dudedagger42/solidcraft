@@ -84,6 +84,9 @@ use crate::surface::surface::{Surface, SurfaceKind};
 
 use super::p1::{control_point, ErrorNormType, SurfPtGlobalSolver, SurfPtSolveStepper};
 
+/// probe only
+pub static PROBE_NNM_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 const OP_ROUGH: &str = "surface::surface_point_solve::p2::SurfPtGlobalSolver::find_rough_guess";
 const OP_POLY: &str = "surface::surface_point_solve::p2::SurfPtGlobalSolver::find_polygon_guess";
 const OP_SOLVE: &str = "surface::surface_point_solve::p2::SurfPtGlobalSolver::solve";
