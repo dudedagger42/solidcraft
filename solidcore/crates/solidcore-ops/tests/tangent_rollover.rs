@@ -5,6 +5,9 @@
 //! edge (SolidCraft's fuzz `atomic_commands` seed 2, body `b27`): refused, naming the radius at
 //! which it first has a section between the edge's ends, and that radius builds.
 //!
+//! And a concave round of a slot's floor whose ends meet earlier rounds of the slot's walls,
+//! whose rails on the walls are smooth edges: no oblique corner (solidcore#3398).
+//!
 //! The body is an L step swept 10 along z, its section in the xy plane: a wall x = 0 standing on
 //! a strip y = 0 that is `w` wide, then a cliff x = w down to y = -5. The cliff's rim (w, 0) is
 //! rounded `r1` first, which leaves the strip flat for `a = w - r1` and runs it on tangentially
@@ -32,7 +35,7 @@ use solidcore_ops::blend::{blend, Blend, Corners};
 use solidcore_ops::boolean::boolean;
 use solidcore_ops::split::{split_faces, Tool};
 use solidcore_ops::{
-    blend_with, make_box, make_cylinder, session, BlendOptions, Body, BooleanOp, CheckLevel,
+    blend_with, make_box, make_cylinder, make_sphere, session, tangent_chain, BlendOptions, Body, BooleanOp, CheckLevel,
     Contract, Error, RoomReason,
 };
 use solidcore_record::brep::Surface as RecordSurface;
@@ -4658,4 +4661,39 @@ fn reported_tangent_rollover_cases_still_build() {
     a_lone_round_between_two_cylinders_rolls_over_the_seam_of_one();
     slot_roots_beside_a_hole_s_seam_have_their_bands_checked();
     slot_roots_on_both_sides_of_a_hole_s_seam_build_apart_or_are_refused_overlapping();
+}
+
+/// A ball r 25 with a slot 15 wide cut across it down to z = 16, its walls' edges on the ball
+/// rounded 2, then the slot floor's edges rounded 1 and 0.9. The floor's chains end on the wall
+/// rounds' rails, smooth edges of the rounds' faces (solidcore#3398).
+#[test]
+fn a_slot_floor_round_ending_on_earlier_wall_rounds_builds() {
+    fixes();
+    let chain = |b: &Body, at: &[[f64; 3]]| -> Vec<usize> {
+        let picked: Vec<usize> = at.iter().map(|&p| edge_at(b, p)).collect();
+        tangent_chain(b, None, &picked, &[], 1f64.to_radians())
+            .unwrap()
+            .members
+    };
+    let wall_z = (625.0_f64 - 7.5 * 7.5 - 25.0).sqrt();
+    let ball = make_sphere([0.0; 3], 25.0).unwrap();
+    let slot = make_box([-7.5, -30.0, 16.0], [15.0, 60.0, 30.0]).unwrap();
+    let part = boolean(ball, slot, BooleanOp::Subtract).unwrap().unwrap();
+    let walls = chain(
+        &part,
+        &[[-7.5, 5.0, wall_z], [7.5, 5.0, wall_z], [7.5, -5.0, wall_z]],
+    );
+    blend(&part, Blend::Round, &walls, &[2.0], &[], Corners::Filled).unwrap();
+    for r in [1.0, 0.9] {
+        let c = part.copy().unwrap();
+        let floor = chain(&c, &[[-7.5, 5.0, 16.0], [7.5, 5.0, 16.0]]);
+        assert_eq!(floor.len(), 6);
+        blend(&c, Blend::Round, &floor, &[r], &[], Corners::Filled)
+            .unwrap_or_else(|e| panic!("{r}: {e:?}"));
+        assert!(c.check(CheckLevel::All).unwrap().is_valid(), "{r}");
+        if r == 1.0 {
+            let v = c.volume(1e-8).unwrap();
+            assert!((v - 61_952.427_055).abs() < 1e-5, "{v}");
+        }
+    }
 }
