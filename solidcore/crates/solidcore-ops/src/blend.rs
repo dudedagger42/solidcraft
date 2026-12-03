@@ -49,7 +49,9 @@ use solidcore::blend::blend_corner::separate_ends::{
     plan as separate_end_plan, SectionKind, SeparateEndPlan,
 };
 use solidcore::blend::blend_corner::{BlendCornerEvent, TurnChoice};
-use solidcore::blend::blend_refusal::{BlendRefusal, NotBlendable, SetbackTooShortWhy};
+use solidcore::blend::blend_refusal::{
+    chains_among, BlendRefusal, NotBlendable, SetbackTooShortWhy,
+};
 use solidcore::blend::chain_seams::{
     seam_turns_for_open_round, seam_turns_off_chain, seams_back, turn_seams, TurnedSeam,
 };
@@ -389,6 +391,10 @@ struct Stopped {
     /// each other's run-ons past free ends, where the session then failed
     /// (`FilletSession::run_ons_along_rails`, #24996). Built in turns either way.
     crossing: Vec<EdgeId>,
+    /// The edges of each two blends whose bands overlap only near free ends of both their
+    /// edges, or cross past them (the kernel's `FilletSession::bands_meeting_at_free_ends`,
+    /// #19967). Chamfers are built in turns for these.
+    meeting: Vec<EdgeId>,
 }
 
 /// The kernel's reason for a blend too large, as ops names it; `None` for the reasons it does
@@ -1291,6 +1297,7 @@ fn pass_on(
                         stopped.mitred = s.mitred_edges();
                     }
                     stopped.crossing = s.bands_crossing_past_ends().to_vec();
+                    stopped.meeting = s.bands_meeting_at_free_ends().to_vec();
                     // (#24996) rounds on one surface whose run-ons the merge could not take
                     // together, built in turns as crossing bands are
                     for pair in s.run_ons_along_rails().chunks(2) {
@@ -2266,9 +2273,10 @@ fn blend_impl_in(
                 Ok(None) | Err(_) => {}
             }
             // (#22798) rounds refused only for bands that cross past free ends of their edges,
-            // built in turns; where they do not build, the refusal stands
+            // and (#19967) chamfers for bands that meet near them, built in turns; where they
+            // do not build, the refusal stands
             let in_turns = in_turn == InTurn::No
-                && kind == Blend::Round
+                && matches!(kind, Blend::Round | Blend::Chamfer)
                 && corners == Corners::Filled
                 && !crossing.is_empty();
             if in_turns {
@@ -2277,7 +2285,7 @@ fn blend_impl_in(
                     edges,
                     each: &each,
                 };
-                match crossing_in_turns(body, asked, options, &crossing) {
+                match crossing_in_turns(body, asked, kind, options, &crossing) {
                     Ok(Some(made)) => return Ok(made),
                     Err(e @ (Error::Cancelled | Error::OutOfFuel { .. })) => return Err(e),
                     Ok(None) | Err(_) => {}
@@ -2321,6 +2329,10 @@ struct Asked<'a> {
     each: &'a [f64],
 }
 
+/// The tangency within which [`crossing_in_turns`] keeps a chain of asked edges in one turn:
+/// the band check's.
+const TURN_CHAIN_TANGENCY: f64 = 10.0 * (std::f64::consts::PI / 180.0);
+
 /// The attribute id of the faces a turn of [`crossing_in_turns`] made, below [`PICKED_ID`] and
 /// the kernel's own separate-End mark (`ids::USER_1 - 2`).
 const TURN_MADE_ID: u64 = ids::USER_1 - 3;
@@ -2357,6 +2369,7 @@ impl AttributeHandlers for TurnMade {}
 fn crossing_in_turns(
     body: &Body,
     asked: Asked<'_>,
+    kind: Blend,
     options: BlendOptions,
     crossing: &[[usize; 2]],
 ) -> Result<Option<Blended>> {
@@ -2364,16 +2377,37 @@ fn crossing_in_turns(
     let Some(places) = native_places(body, order, edges)? else {
         return Ok(None);
     };
+    // (#19967) a tangent chain is one turn: an edge of it alone cannot end its blend where the
+    // chain runs on
+    let chain_of = with_body("blend_in_turns", body, |k, b| {
+        let native = b.edge_list().to_vec();
+        let at: Option<Vec<EdgeId>> = places.iter().map(|&p| native.get(p).copied()).collect();
+        let Some(at) = at else {
+            return Ok(Ok::<_, Error>(None));
+        };
+        Ok(Ok(Some(chains_among(k, b, &at, TURN_CHAIN_TANGENCY)?)))
+    })??;
+    let Some(chain_of) = chain_of else {
+        return Ok(None);
+    };
+    let chain = |i: usize| chain_of.get(i).copied().unwrap_or(i);
+    if crossing.iter().any(|&[a, b]| chain(a) == chain(b)) {
+        return Ok(None);
+    }
     let mut by_place: Vec<usize> = (0..edges.len()).collect();
     by_place.sort_unstable_by_key(|&i| places.get(i).copied().unwrap_or(usize::MAX));
     let mut turn_of: Vec<Option<usize>> = vec![None; edges.len()];
     for &i in &by_place {
+        if turn_of.get(i).copied().flatten().is_some() {
+            continue;
+        }
+        let members: Vec<usize> = (0..edges.len()).filter(|&j| chain(j) == chain(i)).collect();
         let taken: Vec<usize> = crossing
             .iter()
             .filter_map(|&[a, b]| {
-                let other = if a == i {
+                let other = if members.contains(&a) {
                     b
-                } else if b == i {
+                } else if members.contains(&b) {
                     a
                 } else {
                     return None;
@@ -2383,8 +2417,10 @@ fn crossing_in_turns(
             .collect();
         // at most as many turns are taken as it has crossings, so one is free
         let first = (0..=taken.len()).find(|t| !taken.contains(t));
-        if let (Some(slot), Some(first)) = (turn_of.get_mut(i), first) {
-            *slot = Some(first);
+        for j in members {
+            if let (Some(slot), Some(first)) = (turn_of.get_mut(j), first) {
+                *slot = Some(first);
+            }
         }
     }
     let turns = turn_of.iter().flatten().max().map_or(0, |&t| t + 1);
@@ -2401,11 +2437,12 @@ fn crossing_in_turns(
             places: &places,
             turn_of: &turn_of,
             build: TurnBuild::Blend {
-                kind: Blend::Round,
+                kind,
                 each,
                 options,
             },
             caps: None,
+            whole: kind == Blend::Chamfer,
         };
         if let Some((out, made)) = in_turns(body, turned, &sequence)? {
             body.take_from(&out);
@@ -2497,6 +2534,7 @@ fn turned_over_in_turns(
             options,
         },
         caps: None,
+        whole: false,
     };
     match in_turns(body, turned, &[0, 1]) {
         Ok(Some((out, made))) => {
@@ -2612,6 +2650,7 @@ fn sides_turned_over_in_turns(
             contract,
         },
         caps: None,
+        whole: false,
     };
     match in_turns(body, turned, &[0, 1]) {
         Ok(Some((out, _))) => {
@@ -2633,6 +2672,9 @@ struct Turned<'a> {
     /// (#23551) The radius at which every turn after the first also rounds the sharp edges of
     /// the faces the earlier turns made ([`full_round_in_turns`]).
     caps: Option<f64>,
+    /// (#19967) Whether each turn after the first needs every edge it takes still whole: the
+    /// ends it had in `body`, so no earlier turn cut into it.
+    whole: bool,
 }
 
 /// How each turn of [`in_turns`] builds its asked edges.
@@ -2702,14 +2744,17 @@ fn in_turns(
         turn_of,
         build,
         caps,
+        whole,
     } = turned;
     let out = body.copy()?;
+    let mut ends_of = Vec::new();
     with_body("blend_in_turns", &out, |_, b| {
         let native = b.edge_list().to_vec();
         for (i, place) in places.iter().enumerate() {
             let Some(&e) = native.get(*place) else {
                 return Ok(Err(Error::Exception));
             };
+            ends_of.push(edge_end_points(b, e)?);
             b.add_attribute(
                 EntityRef::Edge(e),
                 Attribute::application(PICKED_ID, Behavior::Copy, Picked(i)),
@@ -2748,6 +2793,9 @@ fn in_turns(
                 for (place, &e) in edges.iter().enumerate() {
                     if picked_on(b, e).is_none_or(|(_, p)| p != i) {
                         continue;
+                    }
+                    if whole && later && !same_ends(edge_end_points(b, e)?, ends_of.get(i).copied().flatten()) {
+                        return Ok(Ok::<_, Error>(None));
                     }
                     match build {
                         TurnBuild::Blend { each, .. } => {
@@ -2859,6 +2907,27 @@ fn in_turns(
     Ok(Some((out, made)))
 }
 
+/// The points of `e`'s two vertices; `None` for an edge without both.
+fn edge_end_points(b: &Brep, e: EdgeId) -> solidcore::Result<Option<[Vec3; 2]>> {
+    let (Some(v0), Some(v1)) = (edge::start_vertex(b, e)?, edge::end_vertex(b, e)?) else {
+        return Ok(None);
+    };
+    Ok(Some([vertex::point(b, v0)?, vertex::point(b, v1)?]))
+}
+
+/// Whether `now`'s ends are `was`'s, in either order, within [`WHOLE_EDGE_TOLERANCE`].
+fn same_ends(now: Option<[Vec3; 2]>, was: Option<[Vec3; 2]>) -> bool {
+    let (Some([a0, a1]), Some([b0, b1])) = (now, was) else {
+        return false;
+    };
+    let near = |p: Vec3, q: Vec3| (p - q).length() <= WHOLE_EDGE_TOLERANCE;
+    (near(a0, b0) && near(a1, b1)) || (near(a0, b1) && near(a1, b0))
+}
+
+/// How far a vertex of an asked edge may move between turns of [`in_turns`] for the edge to
+/// count as whole.
+const WHOLE_EDGE_TOLERANCE: f64 = 1e-6;
+
 /// Whether `e` bounds a face an earlier turn made ([`TurnMade`]) and its faces are not
 /// tangent along it: a cap of that face, which [`full_round_in_turns`]' second turn rounds.
 fn sharp_edge_of_made(k: &Kernel, b: &mut Brep, e: EdgeId) -> solidcore::Result<bool> {
@@ -2934,6 +3003,7 @@ fn full_round_in_turns(
             options,
         },
         caps: Some(radius),
+        whole: false,
     };
     match in_turns(body, turned, &[0, 1]) {
         Ok(Some((out, made))) => {
@@ -3341,7 +3411,12 @@ fn blend_on_body(
     // pairs, by their places in `edges`, for [`crossing_in_turns`]
     if !merged && made.is_err() && stopped.overflow.is_none() {
         let at = |e: &EdgeId| asked.iter().position(|a| a == e);
-        let (pairs, _) = stopped.crossing.as_chunks::<2>();
+        let noted = if kind == Blend::Chamfer {
+        &stopped.meeting
+    } else {
+        &stopped.crossing
+    };
+    let (pairs, _) = noted.as_chunks::<2>();
         crossing.extend(pairs.iter().filter_map(|[x, y]| Some([at(x)?, at(y)?])));
     }
     if stopped.overflow.is_some() {
