@@ -4454,3 +4454,74 @@ fn each_action_computes_only_the_features_it_changes() {
     let hole = json!({"position": [60, -20, 0], "direction": [0, 0, -1], "diameter": 3, "depth": 4, "name": "H6"});
     assert_eq!(step(&mut reopened, "solid.hole", hole), 1, "a feature added after opening is the only one computed");
 }
+
+mod lf31_probe {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    fn timed(name: &str, limit: u64, f: impl FnOnce() -> String + Send + 'static) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let t = Instant::now();
+        std::thread::Builder::new().stack_size(256 << 20).spawn(move || {
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| "PANIC".into());
+            let _ = tx.send(r);
+        }).unwrap();
+        match rx.recv_timeout(Duration::from_secs(limit)) {
+            Ok(r) => eprintln!("PROBE {name}: {:.2}s {r}", t.elapsed().as_secs_f64()),
+            Err(_) => eprintln!("PROBE {name}: TIMEOUT after {limit}s"),
+        }
+    }
+
+    fn fillet(mut s: Session, params: Value) -> String {
+        let before = s.model.state().bodies.iter().map(|b| b.body.face_count()).sum::<usize>();
+        match s.execute("solid.fillet", &params) {
+            Err(e) => format!("ERR {e}"),
+            Ok(_) => {
+                let err: Vec<String> = s.model.results.iter().filter_map(|r| r.error.as_ref().map(|e| format!("{}: {e}", r.name))).collect();
+                let bodies = &s.model.state().bodies;
+                let after = bodies.iter().map(|b| b.body.face_count()).sum::<usize>();
+                let vol: Vec<String> = bodies.iter().map(|b| {
+                    let v = b.body.mesh(&solidcraft_kernel::MeshTolerance::chord(0.001)).map(|m| m.measure().volume).unwrap_or(f64::NAN);
+                    format!("{v:.4} valid={}", b.body.validity().is_empty())
+                }).collect();
+                format!("faces {before}->{after} vols {vol:?} errors {err:?}")
+            }
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn lf31_probe_all() {
+        // #2708: G2 r5 round of the top loop of a rounded-rectangle prism.
+        timed("2708-loop-g2-r5", 900, || {
+            let mut s = Session::default();
+            run(&mut s, "solid.box", json!({"corner": [0, 0, 0], "length": 200, "width": 150, "height": 60}));
+            run(&mut s, "solid.fillet", json!({"edges": [[0, 0, 30], [200, 0, 30], [200, 150, 30], [0, 150, 30]], "radius": "20"}));
+            let d = 20.0 * std::f64::consts::FRAC_1_SQRT_2;
+            let edges = json!([[100, 0, 60], [200, 75, 60], [100, 150, 60], [0, 75, 60],
+                [180.0 + d, 20.0 - d, 60], [180.0 + d, 130.0 + d, 60], [20.0 - d, 130.0 + d, 60], [20.0 - d, 20.0 - d, 60]]);
+            fillet(s, json!({"edges": edges, "radius": "5", "type": "curvature"}))
+        });
+        // #13383: the sample plate's boss top rim, curvature r2 and r3.
+        for r in ["2 mm", "3 mm"] {
+            timed(&format!("13383-boss-rim-{r}"), 900, move || {
+                let mut s = Session::default();
+                s.run_script(&crate::sample::script()).unwrap();
+                fillet(s, json!({"body": "Plate", "edges": [[28.0, 25.0, 22.0]], "radius": r, "type": "curvature"}))
+            });
+        }
+        timed("13383-boss-rim-constant-2", 300, || {
+            let mut s = Session::default();
+            s.run_script(&crate::sample::script()).unwrap();
+            fillet(s, json!({"body": "Plate", "edges": [[28.0, 25.0, 22.0]], "radius": "2 mm"}))
+        });
+        // #13730: R10 x 20 cylinder, top rim G2 r9.99 (and 9 for comparison).
+        for r in [9.0, 9.99] {
+            timed(&format!("13730-cyl-rim-{r}"), 1500, move || {
+                let mut s = Session::default();
+                run(&mut s, "solid.cylinder", json!({"diameter": 20, "height": 20}));
+                fillet(s, json!({"edges": [[10, 0, 20]], "radius": r, "type": "curvature"}))
+            });
+        }
+    }
+}

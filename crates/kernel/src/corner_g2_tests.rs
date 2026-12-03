@@ -441,3 +441,19 @@ fn a_shell_under_a_g2_corner_is_sized_by_the_patch_on_its_face() {
     assert!(refused.contains("would fold"), "{refused}");
     assert!(named > 1.25 && named < 2.0, "offered {named}: {refused}");
 }
+
+#[test]
+#[ignore]
+fn lf31_probe_14427() {
+    let body = box_solid(Vec3::ZERO, Vec3::new(40.0, 30.0, 20.0)).unwrap();
+    let edges = [Vec3::new(20.0, 30.0, 20.0), Vec3::new(40.0, 15.0, 20.0), Vec3::new(40.0, 30.0, 10.0)];
+    let corner = Vec3::new(40.0, 30.0, 20.0);
+    for sb in [3.5, 3.5595, 3.56, 3.6, 3.75, 4.0, 4.5] {
+        let t = std::time::Instant::now();
+        let g2 = fillet_g2_corners(&body, &edges, 3.0, &[(corner, sb)]);
+        let plain = fillet_setback(&body, &edges, 3.0, &[(corner, sb)]);
+        eprintln!("PROBE 14427 setback {sb}: g2 {:?} | plain {:?} ({:.1}s)",
+            g2.map(|b| (b.face_count(), b.validity().is_empty())).map_err(|e| e.to_string()),
+            plain.map(|b| b.face_count()).map_err(|e| e.to_string()), t.elapsed().as_secs_f64());
+    }
+}
