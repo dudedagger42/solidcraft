@@ -266,3 +266,50 @@ fn rep_boff_1_0() {
     all_fixes();
     chamfer("boff", b_off, 1.0);
 }
+
+fn probe(name: &str, make: fn() -> (Body, usize), d: f64) {
+    all_fixes();
+    std::env::set_var("PROBE_CD", "1");
+    eprintln!("==== PROBE {name} d={d}");
+    chamfer(name, make, d);
+}
+#[test]
+fn probe_boff_0_3() {
+    probe("boff", b_off, 0.3);
+}
+#[test]
+fn probe_boff_0_306() {
+    probe("boff", b_off, 0.306);
+}
+#[test]
+fn probe_boff_0_34() {
+    probe("boff", b_off, 0.34);
+}
+#[test]
+fn probe_boff_0_36() {
+    probe("boff", b_off, 0.36);
+}
+#[test]
+fn probe_boff_0_4() {
+    probe("boff", b_off, 0.4);
+}
+#[test]
+fn probe_boff_0_5() {
+    probe("boff", b_off, 0.5);
+}
+#[test]
+fn probe_a_0_9() {
+    probe("a", stand_in_a, 0.9);
+}
+#[test]
+fn probe_a_1_0() {
+    probe("a", stand_in_a, 1.0);
+}
+#[test]
+fn probe_bc_0_8() {
+    probe("bc", b_centred, 0.8);
+}
+#[test]
+fn probe_bc_1_0() {
+    probe("bc", b_centred, 1.0);
+}

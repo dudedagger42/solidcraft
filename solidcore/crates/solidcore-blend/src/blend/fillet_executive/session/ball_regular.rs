@@ -1021,6 +1021,11 @@ pub fn ball_is_regular(
     target: &mut Brep,
     solver: &mut SolverObject,
 ) -> Result<BallStation> {
+    if matches!(solver, SolverObject::ConstantDistance(_)) && std::env::var_os("PROBE_CD").is_some() {
+        if let Err(e) = probe_cd(k, target, solver) {
+            eprintln!("PCD probe error {e}");
+        }
+    }
     let mut first = BallStation {
         check: BallCheck::Regular,
         ..BallStation::default()
@@ -1496,6 +1501,162 @@ fn section_moves_rigidly(solver: &SolverObject, curve: &Curve) -> Result<bool> {
         }
     }
     Ok(true)
+}
+
+// ---- PROBE ONLY (t2/probe-3459b-chamfer, never a PR) ------------------------------------------
+
+/// One constant-distance section at the edge's `t`: (edge point, edge tangent, centre, radius,
+/// contacts, contact normals toward the centre, edge-point normals toward the centre).
+#[allow(clippy::type_complexity)]
+fn probe_cd_section(
+    k: &Kernel,
+    target: &mut Brep,
+    solver: &mut SolverObject,
+    curve: &Curve,
+    t: f64,
+    near: &mut Option<TsectPnt>,
+) -> Result<Option<(Point3, Vec3, Point3, f64, [Point3; 2], [Vec3; 2], [Vec3; 2])>> {
+    let pv = curve.evaluate(k, t, 1, true, false)?;
+    let (Some(&p), Some(&tan)) = (pv.first(), pv.get(1)) else {
+        return Ok(None);
+    };
+    let tu = tan.unitize()?;
+    let Some(pnt) = ball_section_at(k, target, solver, curve, t, near.as_ref(), SeamDomain::Wrapped)?
+    else {
+        return Ok(None);
+    };
+    *near = Some(pnt.clone());
+    let ops = ops_of(solver);
+    let uvs = [pnt.uv_pos(SrfIndex::First), pnt.uv_pos(SrfIndex::Second)];
+    ops.setup_offset_values(&pnt, None)?;
+    let mut on = [Point3::UNDEF; 2];
+    for (rail, dst) in on.iter_mut().enumerate() {
+        let slot = ops.solver_mut().surface_mut(rail)?.ok_or_else(surfaces_checked)?;
+        *dst = slot.surface.surface.evaluate_point_extending(k, uvs[rail])?;
+    }
+    ops.solver_mut().reload_surface_offsets()?;
+    let c = on[0];
+    let mut s = [Point3::UNDEF; 2];
+    let mut n = [Vec3::UNDEF; 2];
+    let mut ne = [Vec3::UNDEF; 2];
+    for rail in 0..2 {
+        let slot = ops.solver().surface(rail)?.ok_or_else(surfaces_checked)?;
+        let base = slot.surface.surface.base_surface().clone();
+        let Some(j) = face_jet_at(k, &base, uvs[rail], c)? else {
+            return Ok(None);
+        };
+        s[rail] = j.s;
+        n[rail] = j.n;
+        let mut dom = base.natural_uv_domain_with_nurb(k)?;
+        ops.setup_offset_extension(k, &base, &mut dom)?;
+        let drop = base.drop_point::<NoObject>(k, p, &dom, &DropPointOptions::default())?;
+        if drop.success {
+            if let Some(je) = face_jet_at(k, &base, drop.result_uv, c)? {
+                ne[rail] = je.n;
+            }
+        }
+    }
+    let r = (c - s[0]).length();
+    Ok(Some((p, tu, c, r, s, n, ne)))
+}
+
+fn probe_wedge(n: [Vec3; 2]) -> f64 {
+    // interior wedge between the tangent planes, normals toward the ball
+    (std::f64::consts::PI - n[0].dot(n[1]).clamp(-1.0, 1.0).acos()).to_degrees()
+}
+
+/// PROBE: a constant-distance solver's sections along its edge (`PROBE_CD` set).
+pub(crate) fn probe_cd(k: &Kernel, target: &mut Brep, solver: &mut SolverObject) -> Result<()> {
+    let base = solver.base();
+    let setback = base.station_setback();
+    let dist = match solver {
+        SolverObject::ConstantDistance(s) => s.distance,
+        _ => return Ok(()),
+    };
+    let Some(edgeuse) = solver.base().edgeuse(0)? else {
+        return Ok(());
+    };
+    let Some(edge_id) = eu::edge(target, edgeuse)? else {
+        return Ok(());
+    };
+    let Some(curve) = edge::evaluation_curve(target, edge_id)?.cloned() else {
+        return Ok(());
+    };
+    let ivl = edge::interval(target, edge_id)?;
+    let closed = edge::is_closed(target, edge_id)?;
+    eprintln!(
+        "PCD enter edge {edge_id:?} dist {dist} setback {setback:?} ivl [{:.6},{:.6}] closed {closed}",
+        ivl.min(),
+        ivl.max()
+    );
+    let n: usize = std::env::var("PROBE_CD_N").ok().and_then(|s| s.parse().ok()).unwrap_or(720);
+    let every: usize = std::env::var("PROBE_CD_EVERY").ok().and_then(|s| s.parse().ok()).unwrap_or(24);
+    let mut near: Option<TsectPnt> = None;
+    let mut prev: Option<(f64, Point3, Point3, Point3, Point3)> = None;
+    let mut missing = 0usize;
+    let mut min_we = (BIG_DOUBLE, 0.0);
+    let mut min_wc = (BIG_DOUBLE, 0.0);
+    let mut max_r = (0.0, 0.0);
+    let mut max_off = (0.0, 0.0);
+    for i in 0..=n {
+        let t = ivl.min() + (ivl.max() - ivl.min()) * (i as f64 + 0.5) / (n as f64 + 1.0);
+        let got = probe_cd_section(k, target, solver, &curve, t, &mut near);
+        let Ok(Some((p, tu, c, r, s, nn, ne))) = got else {
+            missing += 1;
+            eprintln!("PCD i {i} t {t:.6} NO SECTION {:?}", got.err().map(|e| format!("{e}")));
+            prev = None;
+            continue;
+        };
+        let we = probe_wedge(ne);
+        let wc = probe_wedge(nn);
+        let off = (c - p).dot(tu);
+        let off_s = [(s[0] - p).dot(tu), (s[1] - p).dot(tu)];
+        // setbacks: each contact's distance to the edge point, in the plane
+        let sb = [(s[0] - p).length(), (s[1] - p).length()];
+        if we < min_we.0 {
+            min_we = (we, t);
+        }
+        if wc < min_wc.0 {
+            min_wc = (wc, t);
+        }
+        if r > max_r.0 {
+            max_r = (r, t);
+        }
+        if off.abs() > max_off.0 {
+            max_off = (off.abs(), t);
+        }
+        let mut flag = String::new();
+        if let Some((_pt, pp, pc, ps0, ps1)) = prev {
+            let dp = p - pp;
+            let dc = c - pc;
+            let d0 = s[0] - ps0;
+            let d1 = s[1] - ps1;
+            let fwd = dp.length().max(1e-300);
+            let (a0, a1, ac) = (d0.dot(tu) / fwd, d1.dot(tu) / fwd, dc.dot(tu) / fwd);
+            // ruled surface normal at each rail: (G - F) x rail step
+            let g = s[1] - s[0];
+            let nf = g.cross(d0);
+            let ng = g.cross(d1);
+            let twist = nf.dot(ng);
+            if a0 < 0.0 || a1 < 0.0 || twist < 0.0 || ac < 0.0 {
+                flag = format!(" FLAG railfwd [{a0:.3},{a1:.3}] cfwd {ac:.3} twist {twist:.3e}");
+            }
+            if (i % every == 0) || !flag.is_empty() {
+                eprintln!(
+                    "PCD i {i} t {t:.6} p ({:.4},{:.4},{:.4}) r {r:.5} we {we:.3} wc {wc:.3} off {off:.2e} offs [{:.2e},{:.2e}] sb [{:.4},{:.4}] s0 ({:.4},{:.4},{:.4}) s1 ({:.4},{:.4},{:.4}) fwd [{a0:.3},{a1:.3},{ac:.3}]{flag}",
+                    p.x, p.y, p.z, off_s[0], off_s[1], sb[0], sb[1], s[0].x, s[0].y, s[0].z, s[1].x, s[1].y, s[1].z
+                );
+            }
+        } else if i % every == 0 {
+            eprintln!("PCD i {i} t {t:.6} p ({:.4},{:.4},{:.4}) r {r:.5} we {we:.3} wc {wc:.3} off {off:.2e} sb [{:.4},{:.4}]", p.x, p.y, p.z, sb[0], sb[1]);
+        }
+        prev = Some((t, p, c, s[0], s[1]));
+    }
+    eprintln!(
+        "PCD summary dist {dist} n {n} missing {missing} min edge wedge {:.3} at {:.5}, min contact wedge {:.3} at {:.5}, max r {:.5} at {:.5}, max |off-plane| {:.2e} at {:.5}",
+        min_we.0, min_we.1, min_wc.0, min_wc.1, max_r.0, max_r.1, max_off.0, max_off.1
+    );
+    Ok(())
 }
 
 #[cfg(test)]
