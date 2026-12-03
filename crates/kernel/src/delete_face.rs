@@ -1638,7 +1638,7 @@ impl Gap {
                             .filter_map(|v| position(&self.asm, &self.moved, v).ok())
                             .map(|p| key(p, q * 10.0))
                             .collect();
-                        before.len() >= 3 && after.len() < 3
+                        before.len() < usize::MAX && after.len() < 3
                     })
             })
             .collect::<BTreeSet<usize>>()
