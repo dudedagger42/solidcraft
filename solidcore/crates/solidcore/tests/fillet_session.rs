@@ -827,6 +827,7 @@ fn a_session_run_step_by_step_reads_its_rounds_as_do_fillet_does() {
 
 /// The blend plan a session records (blend track BT-01, BT-03): the plain trace's pieces, the
 /// events at the chain's ends, and rails that are the built rails.
+#[allow(clippy::unwrap_used)] // test helpers
 mod plan_records {
     use solidcore::blend::blend_corner::{BlendChamferCorner, BlendEnd, TurnChoice};
     use solidcore::blend::fillet_executive::session::{
