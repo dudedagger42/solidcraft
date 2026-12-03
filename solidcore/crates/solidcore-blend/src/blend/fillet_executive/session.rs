@@ -7541,7 +7541,7 @@ impl SolverGeometryAccess<FilletObject> for SessionObjects<'_> {
                                 continue;
                             }
                             if !sample_off_face(k, self.target, *face_a, p)? {
-                                return Ok(false);
+                                { eprintln!("DBG19967 refuse at 7544"); return Ok(false); }
                             }
                         }
                     }
@@ -7671,7 +7671,7 @@ impl SolverGeometryAccess<FilletObject> for SessionObjects<'_> {
                                     solvers,
                                 )?
                             {
-                                return Ok(false);
+                                { eprintln!("DBG19967 refuse at 7674"); return Ok(false); }
                             }
                         }
                         let rb_a = rail_bounds.get(a).and_then(|r| r.get(ia));
@@ -7974,7 +7974,7 @@ impl SolverGeometryAccess<FilletObject> for SessionObjects<'_> {
                                         )? {
                                             continue;
                                         }
-                                        return Ok(false);
+                                        { eprintln!("DBG19967 refuse at 7977"); return Ok(false); }
                                     }
                                     // Not the fork's (#22798): past a free end of edge `b`
                                     // (no other blended edge meets it there), and past one
@@ -7993,7 +7993,7 @@ impl SolverGeometryAccess<FilletObject> for SessionObjects<'_> {
                                         tol,
                                     );
                                     if !matches!(past_a, Ok(true)) {
-                                        return Ok(false);
+                                        { eprintln!("DBG19967 refuse at 7996"); return Ok(false); }
                                     }
                                     let pair = [edge_a, edge_b];
                                     let noted = crossing
@@ -8104,8 +8104,9 @@ impl SolverGeometryAccess<FilletObject> for SessionObjects<'_> {
                                         tol,
                                         apart,
                                     )?;
+                                eprintln!("DBG19967 plain p {p:?} foot_p {foot_p:?} e {e:?} width {width} ends {run_free_ends:?} near_b {near_b} near_a {near_a}");
                                 if !near_a {
-                                    return Ok(false);
+                                    { eprintln!("DBG19967 refuse at 8108"); return Ok(false); }
                                 }
                                 let pair = [edge_a, edge_b];
                                 if !near_ends.chunks(2).any(|c| c == pair || c == [edge_b, edge_a]) {
