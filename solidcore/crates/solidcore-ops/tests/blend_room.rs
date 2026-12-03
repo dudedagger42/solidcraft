@@ -451,17 +451,16 @@ fn polytope_volume(given: &[Half]) -> f64 {
                     continue;
                 }
                 let p = add(
-                    add(
-                        cross(b, c).map(|x| x * ca / det),
-                        cross(c, a),
-                        cb / det,
-                    ),
+                    add(cross(b, c).map(|x| x * ca / det), cross(c, a), cb / det),
                     cross(a, b),
                     cc / det,
                 );
                 if halves.iter().all(|&(m, d)| dot(m, p) <= d + 1e-9) {
                     for f in [i, j, l] {
-                        if !on[f].iter().any(|q| dot(add(*q, p, -1.0), add(*q, p, -1.0)) < 1e-18) {
+                        if !on[f]
+                            .iter()
+                            .any(|q| dot(add(*q, p, -1.0), add(*q, p, -1.0)) < 1e-18)
+                        {
                             on[f].push(p);
                         }
                     }
@@ -592,7 +591,11 @@ fn chamfers_running_across_slivers_at_four_edges_ends_build_in_one_feature() {
             let e = edge_at(&each, p);
             blend(&each, Blend::Chamfer, &[e], &[d], &[], Corners::Filled).unwrap();
         }
-        assert!(rel(volume(&each), v) < 1e-9, "d {d}: {} vs {v}", volume(&each));
+        assert!(
+            rel(volume(&each), v) < 1e-9,
+            "d {d}: {} vs {v}",
+            volume(&each)
+        );
         assert_eq!(each.counts().unwrap(), c.counts().unwrap(), "d {d}");
     }
     let c = b.copy().unwrap();

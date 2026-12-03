@@ -309,7 +309,13 @@ pub fn plan(
 /// that each prism runs beside the other's band wherever the part is). Lines that only come
 /// that close well past both edges' ends meet where the prisms are out past each edge's end,
 /// and are not in reach.
-fn in_reach([a, c]: [&StraightWedge; 2], reach: [f64; 2], apart: f64, size: f64, tolerance: f64) -> bool {
+fn in_reach(
+    [a, c]: [&StraightWedge; 2],
+    reach: [f64; 2],
+    apart: f64,
+    size: f64,
+    tolerance: f64,
+) -> bool {
     let within = reach[0] + reach[1] + tolerance;
     if apart > within {
         return false;
@@ -510,7 +516,10 @@ fn sliver_end(k: &Kernel, b: &Brep, w: &StraightWedge, reach: f64, tolerance: f6
                 };
                 let run = vertex::point(b, far)? - at;
                 let wide = run.dot(into);
-                if straight && run.dot(past) > tolerance && wide >= -tolerance && wide < reach - tolerance
+                if straight
+                    && run.dot(past) > tolerance
+                    && wide >= -tolerance
+                    && wide < reach - tolerance
                 {
                     return Ok(true);
                 }
@@ -677,7 +686,14 @@ mod tests {
         // the lines cross at the origin, the second segment 3 on from it
         let on = d(across, [p(0.0, 3.0, 0.0), p(0.0, 5.0, 0.0)]);
         assert!((on - 3.0).abs() < 1e-15, "{on}");
-        assert!(line_distance(p(0.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0), p(0.0, 3.0, 0.0), Vec3::new(0.0, 1.0, 0.0)) < 1e-15);
+        assert!(
+            line_distance(
+                p(0.0, 0.0, 0.0),
+                Vec3::new(1.0, 0.0, 0.0),
+                p(0.0, 3.0, 0.0),
+                Vec3::new(0.0, 1.0, 0.0)
+            ) < 1e-15
+        );
         // parallel, beside each other and one on past the other's end
         assert!((d(across, [p(1.0, 2.0, 0.0), p(5.0, 2.0, 0.0)]) - 2.0).abs() < 1e-15);
         let past = d(across, [p(5.0, 4.0, 0.0), p(9.0, 4.0, 0.0)]);
