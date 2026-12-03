@@ -4,19 +4,20 @@
 //! whole of the edge's line as a prism and cutting the part's material within it from a convex
 //! edge, or adding the air within it to a concave one.
 //!
-//! Not upstream (solidcore's). [`plan`] measures each edge's wedge ([`straight_wedge`]) and
-//! lays out its section square to the edge, the prism's extent along the edge's line, and the
-//! points the application finds its pieces and faces by: all the geometry is here, the
-//! application only extrudes, intersects, cuts and joins. The section is the triangle of the
-//! edge's line and the lines the chamfer's distance in along each face, or for a round the
-//! region between the edge's line, the two contact lines (the radius times the cotangent of
-//! half the faces' angle in along each face) and the round's arc, whose centre lies on the
-//! bisector at the radius over the sine of that half angle. Only an edge one of whose ends
-//! meets a curved face, along whose own faces the blend's band fits, gets a plan ([`fits`]):
-//! anything else is the executives' to refuse or settle. Two edges whose lines come within
-//! their sections' reaches of each other get no plan: their prisms would cut into each other's
-//! band, which the blend executives settle and the prisms do not. Two edges on one line between
-//! faces in the same two planes, at one size, carry one prism and are planned
+//! Not upstream (solidcore's). [`plan`] measures each edge's wedge ([`straight_wedge`]) and lays
+//! out its section square to the edge, the prism's extent along the edge's line, and the points the
+//! application finds its pieces and faces by: all the geometry is here, the application only
+//! extrudes, intersects, cuts and joins. The section is the triangle of the edge's line and the
+//! lines the chamfer's distance in along each face, or for a round the region between the edge's
+//! line, the two contact lines (the radius times the cotangent of half the faces' angle in along
+//! each face) and the round's arc, whose centre lies on the bisector at the radius over the sine of
+//! that half angle. Only an edge one of whose ends meets a curved face, or for a chamfer a face of
+//! it going on past the end only as a sliver narrower than the band
+//! (tangency-labs/solidcraft#19967), along whose own faces the blend's band fits, gets a plan
+//! ([`fits`]): anything else is the executives' to refuse or settle. Two edges whose lines come
+//! within their sections' reaches of each other get no plan: their prisms would cut into each
+//! other's band, which the blend executives settle and the prisms do not. Two edges on one line
+//! between faces in the same two planes, at one size, carry one prism and are planned
 //! (tangency-labs/solidcraft#12316); where their pieces of it meet, the application finds the
 //! second's band already cut and refuses.
 //!
@@ -243,10 +244,10 @@ pub fn slab_is_prism(k: &Kernel, b: &Brep, s: &BackingSlab) -> Result<bool> {
 
 /// The run-outs of `edges` of `b`, `each` the chamfer's distance or the round's radius of each
 /// (`kind`): `None` where an edge has no wedge ([`straight_wedge`]), a size is not positive and
-/// finite, the faces are too close to flat or to folded for the section, no face at an edge's
-/// ends is curved or a face of the edge is too narrow for the blend's contact line ([`fits`]),
-/// or two edges' lines come within their sections' reaches of each other and they do not carry
-/// one prism ([`one_prism`]).
+/// finite, the faces are too close to flat or to folded for the section, no face at an edge's ends
+/// is curved nor (for a chamfer) a face of the edge a sliver past one, or a face of the edge is too
+/// narrow for the blend's contact line ([`fits`]), or two edges' lines come within their sections'
+/// reaches of each other and they do not carry one prism ([`one_prism`]).
 ///
 /// # Errors
 /// The kernel's errors from the wedges and the bounding box.
@@ -279,7 +280,7 @@ pub fn plan(
         let Some(p) = one(w, kind, d, size, tolerance) else {
             return Ok(None);
         };
-        if !fits(k, b, w, p.reach, tolerance)? {
+        if !fits(k, b, w, kind, p.reach, tolerance)? {
             return Ok(None);
         }
         plans.push(p);
@@ -407,15 +408,27 @@ fn one(w: &StraightWedge, kind: RunOutKind, d: f64, size: f64, tolerance: f64) -
     })
 }
 
-/// Whether the run-out is the blend `w` asks for: a face at one of the edge's ends that is not
-/// one of its two faces is curved (the narrow round or cove the blend is wider than), and each
-/// of the edge's two faces holds the blend's contact line, `reach` in from the edge, along the
-/// edge from `reach` past its start to `reach` before its end (from its middle on an edge
-/// shorter than twice that): the blend's band lies on the edge's own faces, and only what its
-/// ends meet is too narrow for it. A face narrower than the band is the blend executives'
-/// refusal to give, with the largest size that fits; an edge ending on flat faces only is
-/// theirs to settle.
-fn fits(k: &Kernel, b: &mut Brep, w: &StraightWedge, reach: f64, tolerance: f64) -> Result<bool> {
+/// Whether the run-out is the blend `w` asks for: an end of the edge meets what the blend is
+/// wider than, and each of the edge's two faces holds the blend's contact line, `reach` in
+/// from the edge, along the edge from `reach` past its start to `reach` before its end (from
+/// its middle on an edge shorter than twice that): the blend's band lies on the edge's own
+/// faces, and only what its ends meet is too narrow for it. An end meets what the blend is
+/// wider than where a face there that is not one of the edge's two is curved (the narrow round
+/// or cove), or, for a chamfer, where a face of the edge runs on past the end only as a sliver:
+/// its straight edge leaving the end goes on past it ([`sliver_end`]). There the chamfer's
+/// plane carried on is the chamfer; a round's end across a sliver (where it meets the band of
+/// another round converging on it, tangency-labs/solidcraft#21345's roof) stays the
+/// executives'. A face narrower than the band along the edge is the blend executives' refusal
+/// to give, with the largest size that fits; an edge ending on flat faces as wide as the band
+/// is theirs to settle.
+fn fits(
+    k: &Kernel,
+    b: &mut Brep,
+    w: &StraightWedge,
+    kind: RunOutKind,
+    reach: f64,
+    tolerance: f64,
+) -> Result<bool> {
     let mut curved_end = false;
     for v in w.vertices {
         for f in vertex::faces(b, v)? {
@@ -424,7 +437,9 @@ fn fits(k: &Kernel, b: &mut Brep, w: &StraightWedge, reach: f64, tolerance: f64)
             }
         }
     }
-    if !curved_end {
+    let narrow_end =
+        curved_end || (kind == RunOutKind::Chamfer && sliver_end(k, b, w, reach, tolerance)?);
+    if !narrow_end {
         return Ok(false);
     }
     // an edge another edge goes on from tangentially (the section of an earlier round running
@@ -454,6 +469,47 @@ fn fits(k: &Kernel, b: &mut Brep, w: &StraightWedge, reach: f64, tolerance: f64)
         }
     }
     Ok(true)
+}
+
+/// Whether a face of `w` runs on past an end of the edge only as a sliver narrower than the
+/// blend's band (tangency-labs/solidcraft#19967): the face's other edge at that end is a
+/// straight line that leaves it going on past the end and stops within `reach` of the edge's
+/// line on the face's side, so the band, `reach` wide, runs off the face there across that
+/// edge's far end. A face whose edge there is square to the edge or leans back along it ends
+/// at the end: the band ends on the face across the end, which is the executives' to settle
+/// however narrow (tangency-labs/solidcraft#3462's strip before a cove).
+fn sliver_end(k: &Kernel, b: &Brep, w: &StraightWedge, reach: f64, tolerance: f64) -> Result<bool> {
+    for (v, past) in w.vertices.into_iter().zip([w.along * -1.0, w.along]) {
+        let at = vertex::point(b, v)?;
+        for other in vertex::edges(b, v, None)? {
+            if other == w.edge {
+                continue;
+            }
+            let on = edge::faces(b, other, None)?;
+            for (face, &into) in w.faces.iter().zip(&w.into) {
+                if !on.contains(face) {
+                    continue;
+                }
+                let straight = match edge::curve(b, other)? {
+                    Some(c) => c.is_linear(k, tolerance, false)?.linear,
+                    None => false,
+                };
+                let Some(far) = edge::other_vertex(b, other, Some(v))? else {
+                    continue;
+                };
+                let run = vertex::point(b, far)? - at;
+                let wide = run.dot(into);
+                if straight
+                    && run.dot(past) > tolerance
+                    && wide >= -tolerance
+                    && wide < reach - tolerance
+                {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// How many steps along the edge [`fits`] tries the contact lines at.
