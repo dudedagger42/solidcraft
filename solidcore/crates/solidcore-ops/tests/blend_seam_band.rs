@@ -882,7 +882,7 @@ fn chamfers_past_a_centred_cross_holes_thin_wall_name_the_distance() {
 }
 
 /// The plate stand-in: its narrowest wedge 49.615 degrees. 0.9 builds on main and 1.0 gave a
-/// bare 1001 (Unable to Compute Geometry); now 1.0 names the distance that fits, about 0.95.
+/// bare 1001 (Unable to Compute Geometry); now 1.0 names the distance that fits, about 0.93.
 #[test]
 fn a_chamfer_past_the_plate_pins_thin_wall_names_the_distance() {
     all_fixes();
