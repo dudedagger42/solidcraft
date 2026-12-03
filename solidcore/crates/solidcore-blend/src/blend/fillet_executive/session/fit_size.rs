@@ -30,6 +30,7 @@
 
 // the fork's NaN-safe tests (`!(a > b)`) are kept as written
 #![allow(clippy::neg_cmp_op_on_partial_ord)]
+thread_local! { static PROBE_FIT_ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 use crate::blend::blend_corner::end::{ball_touching_with, end_face_runs_on_past_a_side_edge};
 use crate::blend::blend_corner::swept::SweptSolvers;
 use crate::blend::fillet_corner::p3::FilletCorner;
@@ -443,6 +444,9 @@ fn ball_touching(
         return Ok(None);
     }
     let (_, n) = st.toward(k, solver, lk, drop.result_uv)?;
+    if PROBE_FIT_ON.with(|p| p.get()) {
+        eprintln!("PROBE_Q lk={lk} q={q:?} uv={:?} n={n:?} max={max}", drop.result_uv);
+    }
     let (ratio_k, ratio_j) = (
         ratio.get(lk).copied().unwrap_or(1.0),
         ratio.get(lj).copied().unwrap_or(1.0),
@@ -463,11 +467,15 @@ fn ball_touching(
             },
         )?;
         if !foot.success {
+            if PROBE_FIT_ON.with(|p| p.get()) { eprintln!("PROBE_H rho={rho} c={c:?} foot failed"); }
             return Ok(None);
         }
         st.guess = Some(foot.result_uv);
         let (f, nj) = st.toward(k, solver, lj, foot.result_uv)?;
         let value = (c - f).dot(nj) - rho * ratio_j;
+        if PROBE_FIT_ON.with(|p| p.get()) {
+            eprintln!("PROBE_H rho={rho:.9} c=({:.6},{:.6},{:.6}) uv=({:.9},{:.9}) f=({:.6},{:.6},{:.6}) nj=({:.5},{:.5},{:.5}) |c-f|={:.6} h={value:.9}", c.x,c.y,c.z, foot.result_uv.x, foot.result_uv.y, f.x,f.y,f.z, nj.x,nj.y,nj.z, c.distance(f));
+        }
         st.foot_at = f;
         Ok(Some(value))
     };
@@ -805,6 +813,16 @@ pub fn largest_size_on_its_faces(
             if f2 < least {
                 least = f2;
                 least_at = x2;
+            }
+            {
+                let t = ivl.evaluate(smos_max(0.0, smos_min(1.0, least_at)));
+                eprintln!("PROBE_FIT rail={rail} edge={e:?} least={least} at={least_at} q={:?}", curve.evaluate_point(k, t)?);
+                PROBE_FIT_ON.with(|p| p.set(true));
+                solidcore_kernel::surface::surface_point_solve::p2::PROBE_NNM_ON.store(true, std::sync::atomic::Ordering::Relaxed);
+                let again = rho_at(solver, least_at);
+                solidcore_kernel::surface::surface_point_solve::p2::PROBE_NNM_ON.store(false, std::sync::atomic::Ordering::Relaxed);
+                PROBE_FIT_ON.with(|p| p.set(false));
+                eprintln!("PROBE_FIT again={:?}", again.as_ref().ok());
             }
             if found.is_none_or(|(r, _, _)| least < r) {
                 let t = ivl.evaluate(smos_max(0.0, smos_min(1.0, least_at)));

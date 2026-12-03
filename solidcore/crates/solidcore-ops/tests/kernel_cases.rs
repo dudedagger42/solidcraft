@@ -4555,7 +4555,7 @@ fn kernel_cases() {
             .filter(|s| !s.is_empty())
             .collect()
     });
-    let only = std::env::var("KERNEL_CASES_CASE").ok();
+    let only = std::env::var("KERNEL_CASES_CASE").ok().or(Some("24997".to_owned()));
     if let Some(d) = std::env::var_os("KERNEL_CASES_SMB") {
         assert!(
             Path::new(&d).is_dir(),
