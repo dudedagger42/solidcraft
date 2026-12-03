@@ -1,0 +1,65 @@
+[
+ {
+  "command": "solid.box",
+  "params": {
+   "length": 30,
+   "width": 30,
+   "height": 5,
+   "corner": [
+    0,
+    0,
+    -5
+   ],
+   "name": "Base"
+  }
+ },
+ {
+  "command": "solid.box",
+  "params": {
+   "length": 5,
+   "width": 30,
+   "height": 20,
+   "corner": [
+    0,
+    0,
+    0
+   ],
+   "operation": "join",
+   "name": "Wall"
+  }
+ },
+ {
+  "command": "solid.box",
+  "params": {
+   "length": 5,
+   "width": 10,
+   "height": 11,
+   "corner": [
+    0,
+    10,
+    -1
+   ],
+   "operation": "cut",
+   "name": "Notch"
+  }
+ },
+ {
+  "command": "solid.fillet",
+  "params": {
+   "edges": [
+    [
+     5,
+     5,
+     0
+    ],
+    [
+     5,
+     15,
+     0
+    ]
+   ],
+   "radius": "0.5",
+   "name": "CornerRound"
+  }
+ }
+]

@@ -1,0 +1,87 @@
+[
+ {
+  "command": "solid.box",
+  "params": {
+   "length": 40,
+   "width": 40,
+   "height": 30,
+   "corner": [
+    0,
+    0,
+    0
+   ],
+   "name": "Block"
+  }
+ },
+ {
+  "command": "solid.cylinder",
+  "params": {
+   "radius": 10,
+   "height": 30,
+   "base": [
+    20,
+    20,
+    0
+   ],
+   "operation": "cut",
+   "name": "Bore"
+  }
+ },
+ {
+  "command": "solid.box",
+  "params": {
+   "length": 3,
+   "width": 15,
+   "height": 3,
+   "corner": [
+    18.5,
+    18,
+    27
+   ],
+   "operation": "cut",
+   "name": "Keyway"
+  }
+ },
+ {
+  "command": "solid.cylinder",
+  "params": {
+   "radius": 1.5,
+   "height": 3,
+   "base": [
+    20,
+    33,
+    27
+   ],
+   "operation": "cut",
+   "name": "KeywayEnd"
+  }
+ },
+ {
+  "command": "solid.cylinder",
+  "params": {
+   "radius": 1.19,
+   "height": 30,
+   "base": [
+    20,
+    33.3,
+    0
+   ],
+   "operation": "cut",
+   "name": "Hole"
+  }
+ },
+ {
+  "command": "solid.fillet",
+  "params": {
+   "edges": [
+    [
+     20,
+     30,
+     27
+    ]
+   ],
+   "radius": "0.3",
+   "name": "FloorRound"
+  }
+ }
+]
