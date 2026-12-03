@@ -216,7 +216,7 @@ impl TrackBuilder {
                 "a Stop switch has no later piece: record it as an event",
             ));
         }
-        if !(tol >= 0.0) {
+        if tol.is_nan() || tol < 0.0 {
             return Err(SolidError::invalid_input(
                 OP,
                 "a switch's tolerance is negative or not a number",
