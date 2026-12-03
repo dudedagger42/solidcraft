@@ -22,7 +22,9 @@
 //! Deviations: not ported. Until the end, vertex region and closure producers record them
 //! (BT-16, BT-17, BT-20), the recorder gives a chain's ends and inner vertices that no producer
 //! gave an event the event the session's corner there stands for: an `End` for an End corner,
-//! a `VertexRegion` for any other, `Closes` at the start of a closed chain. A chain's size and
+//! a `VertexRegion` for any other, `Closes` at the start of a closed chain. An open chain's end
+//! event lies where its pieces end (a corner sets them back from its vertex), at the vertex's
+//! point. A chain's size and
 //! section are its first solver's; a radius law's index is that solver's.
 
 use std::cell::{Cell, RefCell};
@@ -280,18 +282,23 @@ impl SessionObjects<'_> {
     fn seed_vertex_events(&self, out: &mut TrackBuilder, id: TrackId, tol: f64) -> Result<()> {
         let chain = out.chain().clone();
         let b: &Brep = self.target;
+        // an open chain's ends lie where its pieces end (a corner sets them back from the
+        // vertex)
+        let spines = out.spines();
+        let first = spines.iter().map(|s| s.t0).reduce(f64::min);
+        let last_t = spines.iter().map(|s| s.t1).reduce(f64::max);
         let mut places: Vec<VertexPlace> = Vec::new();
         for (i, ce) in chain.edges.iter().enumerate() {
             let [s, z] = ends(b, ce.edge)?;
             let (from, to) = if ce.reversed { (z, s) } else { (s, z) };
             if i == 0 && !chain.closed {
-                places.push((ce.t0, from, vec![(id, 0)]));
+                places.push((first.unwrap_or(ce.t0), from, vec![(id, 0)]));
             }
             let last = i + 1 == chain.edges.len();
             if !last {
                 places.push((ce.t1, to, vec![(id, 0), (id, 1)]));
             } else if !chain.closed {
-                places.push((ce.t1, to, vec![(id, 1)]));
+                places.push((last_t.unwrap_or(ce.t1), to, vec![(id, 1)]));
             }
         }
         if chain.closed && !out.has_event_at(0.0, tol) {

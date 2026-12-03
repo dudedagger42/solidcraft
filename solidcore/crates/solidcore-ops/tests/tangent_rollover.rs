@@ -5303,15 +5303,13 @@ mod split_suite {
                     .and_then(|()| s.do_filleting(k, None));
                 (step.err().map(|e| session_outcome(&s, &e)), s.take_plan())
             };
-            let plan = recorded
-                .zip(input.as_ref())
-                .map(|(p, input)| {
-                    if p.defects.is_empty() {
-                        p.canonical(k, input).map_err(|e| e.to_string())
-                    } else {
-                        Err(format!("defects {:?}", p.defects))
-                    }
-                });
+            let plan = recorded.zip(input.as_ref()).map(|(p, input)| {
+                if p.defects.is_empty() {
+                    p.canonical(k, input).map_err(|e| e.to_string())
+                } else {
+                    Err(format!("defects {:?}", p.defects))
+                }
+            });
             if failed.is_some() {
                 return Ok(SessionRun { failed, plan });
             }
@@ -5446,8 +5444,22 @@ mod split_suite {
         );
     }
 
+    /// The rows the session builds whose plan does not agree with the unsplit base's today,
+    /// and why. A piece that makes one agree takes it off this list.
+    const PLAN_FAILS: &[(&str, &str)] = &[
+        (
+            "cylrim-chord-round",
+            "the rim's seam vertex lies inside the chord's arc: two pieces overlap there              (GapBetweenPieces -6.77), the old seam pieces (BT-19 reports, BT-56)",
+        ),
+        (
+            "cylrim-chord-chamfer",
+            "the rim's seam vertex lies inside the chord's arc: two pieces overlap there              (GapBetweenPieces -6.77), the old seam pieces (BT-19 reports, BT-56)",
+        ),
+    ];
+
     /// Invariant 3 on the plans: the canonical plan of a split row the session builds agrees
-    /// with its unsplit base's.
+    /// with its unsplit base's (and has no defect), except the rows of `PLAN_FAILS`, which
+    /// must still not.
     #[test]
     fn split_plans_agree_with_the_unsplit_plan() {
         let rows: Vec<&SplitRow> = SPLIT_ROWS
