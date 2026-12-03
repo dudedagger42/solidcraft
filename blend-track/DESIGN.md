@@ -95,6 +95,75 @@ and "corner plus strip" rows of the split suite cannot be made to pass on planes
 **without a new special case per row**, stop, and report to the integration owner. That result
 means this is not one object, and the remaining pieces do not start.
 
+### 1.5 Corners (§3.2)
+
+`generic-blend.md` §3.2 says one class, `SmBlendCorner`, classifies every blended vertex once and
+builds one corner event, and that a configuration the table does not name is a Setback. A design
+review of the corner code (upstream `main` `63cb5ee5c2b`, read only, nothing run) found:
+
+- **None of the three clauses holds on main.** There is no corner type: a blend corner is a
+  three-field tag (`event`, `turn`, `end`) on the old corner object. A vertex is classified in four
+  or more places: the edge-count ladder in `FilletCorner::create`, a cascade of six overrides in
+  `session.rs`, a post-pass over all corners, a second Setback classification after the corners
+  exist, a classifier in the topology step, and ops running the session again. A configuration the
+  table does not name falls to the old N x N corner with an uncertified patch, an old 3x2 or 4x3
+  corner, or "Corner Case Not Implemented".
+- **The Setback cannot be the catch-all, by definition.** It exists only where every edge at the
+  vertex is blended; every "no kind" exit of the factory is a vertex where that is not so. The
+  class needs a named "not built" arm.
+- **The Setback's fill is built and certified; its inputs are not split-invariant.** Its room is the
+  chord of one B-rep edge, its edge count is raw, two tangent edges at the vertex switch it off,
+  and beside curved faces its footprint is checked against every edge of the face. Routing more
+  corners to it would move the track's root cause (the rail is not a value) into the catch-all.
+
+Verdict: the missing corner class is part of the root cause, not a bigger or co-equal one.
+
+| part | what | relation to the root cause |
+|---|---|---|
+| A | what the classifier counts and what the builders read (about 17-19 issues) | the rail-as-value defect at a vertex; already BT-45 to BT-47 and BT-46 |
+| B1 | one corner type and one total classifier | separate; changes no result; makes the corner code checkable and countable |
+| B2 | fills nobody builds (at least 7-9 issues; a floor, refusals only) | separate, real, smaller; geometry work outside the track (1.3) |
+
+A complete table would fix 0 of the 12 "solve failed, corner step" runs of `EXPERIMENT.md`: in each
+the vertex gets a kind the table already names and the input is wrong (a split vertex counted as an
+event, a side edge in several collinear pieces). That is read from the dispatch, not printed; BT-62
+prints it.
+
+What changes in the rebuild. The critical path and the gate (1.4) do not. `CornerClass` (BT-61) is
+one sum type with exactly one value for every blended vertex, including `Legacy` (built by an old
+corner, uncertified; a list that only shrinks) and `Unbuilt` (not built, with its name; replaces
+"Corner Case Not Implemented"). Order: BT-61, then the census (BT-16, amended) and the corner suite
+rows (BT-62), now. After the gate: BT-63 (a setback is asked before classification), then BT-46
+(the one corner classifier), then BT-64 (the Setback reads the plan). BT-65 shrinks `Legacy` one
+exit per pull request, after the census, each with the maintainer's go. Amended pieces: BT-07,
+BT-16, BT-25, BT-26, BT-46, BT-48, BT-50, BT-52, BT-53, BT-54, BT-58, BT-59, step 3's bar (3.3),
+the hands-off list (5.1).
+
+New fills stay out of the track. Their backlog is the declining exits of `classify_setback`, to be
+ordered by the census:
+
+| exit of `classify_setback` | what it needs | upstream issue |
+|---|---|---|
+| mixed convexity with a G1 fill, or beside a curved face | a saddle certificate for order 1; a kept-region test on curved faces | core#2361, core#2360 |
+| a curved face with a G2 section or an ease | a G2 fill beside curved faces | core#2346, core#2347 |
+| a face that is no plane or natural quadric | a face model for the fill | none found |
+| a curved edge between planes | the planar fill asks straight edges | none found |
+| variable-radius or two-offset blends | end jets from a law | none found (core#2356 is near) |
+| open hole beside a curved face | open fill on curved faces | core#2343 |
+| nothing up to twice the setback certifies | a typed refusal with its size | #16398 |
+| growth assumed monotone in the scale | a proof | core#2344 |
+| not all-blended vertices (the `Unbuilt` list) | a decision first: composition of Ends and Turns, or a refusal | core#3295 is the user-facing case |
+
+Not done in this track: making the Setback the catch-all by decree (it turns designs that build
+today into refusals); "Setback as a class" before the classifier counts real edges; the Roll-over as
+a corner patch (its geometry exists; it lacks support composition, which the track supplies);
+deleting `fillet_corner/**` (those are the builders the class dispatches to).
+
+What would change this: BT-62's probe printing, on the six recipes, a corner kind the table does not
+name (part B then explains some of the 12 failures); BT-16's census showing that many corpus and
+golden corners are `Legacy` and fail `check_brep` level 2 (BT-65 then moves up); the Setback rows of
+BT-62 passing on main (BT-64 is then not needed).
+
 ---------------------------------------------------------------------------------------------------
 
 ## 2. The interface (step 0's contract)
@@ -377,6 +446,11 @@ pub struct Event {
     pub resolution: Resolution,
 }
 ```
+
+BT-61 amends `VertexRegion`: it carries a `CornerClass` (1.5) instead of a bare `BlendCorner`,
+with `tracks: Vec<RegionArm>` (`RegionArm { track, end, handover: f64 }`: where each arriving
+track hands over to the region), its `footprint`, and the counts `faces` and `free_edges` that
+the arrangement reads. `CornerClass::as_blend_corner()` keeps the `BlendCorner` view working.
 
 ```rust
 // solidcore/crates/solidcore-blend/src/blend/plan/piece.rs
@@ -1305,11 +1379,11 @@ A step is done when its bar holds on the integration branch after that day's mai
 
 | step | pieces | bar |
 |---|---|---|
-| 0 Contract and observation | BT-01 to BT-20 | builds for every target incl. wasm32; **no golden moves**; all kernel cases keep their status; the split suite runs at both levels with every row's `today` measured; for every kernel case of area `fillets` that builds, the recorded plan passes `check` and its rails match the built faces' rail edges within the body's tolerance; each shadow producer's named tests (4.6) assert its record |
+| 0 Contract and observation | BT-01 to BT-20, BT-61, BT-62 | builds for every target incl. wasm32; **no golden moves**; all kernel cases keep their status; the split suite runs at both levels with every row's `today` measured; for every kernel case of area `fillets` that builds, the recorded plan passes `check` and its rails match the built faces' rail edges within the body's tolerance; each shadow producer's named tests (4.6) assert its record |
 | corpus | BT-21 to BT-36 | at least 120 of the 166 listed issues have a verdict; every reproduced one has a known-failing stand-in with a bucket; the census table exists |
 | 1 Support as a list | BT-37, BT-39, BT-42 | rows `2strips*`, `3strips*` pass at both levels on planes and cylinders; the `LBlock` wrong bodies are gone; `corner-strip-*` rows are no worse; **no row passes by a branch that names the row's shape** (reviewed against 1.4); `or_carried_on` and its helpers deleted for the cases covered; every golden that moves is blessed with its justification |
 | 2 Switch in the trace | BT-38, BT-40, BT-41 | rows `slant*` pass at both levels; the probe rows meet invariant 4; no surface extension is used to find a border (`first_crossing` only); the edge pipe and the crease are the driver's choices |
-| 3 Ends and corner dispatch | BT-45, BT-46, BT-47, BT-43, BT-44 | rows `corner-strip-*` and `across-top*` pass; `run_out` and `without_splits_at_picks` deleted; an End across two faces, on a sliver and on an earlier round each has a passing case; the corner class of a vertex does not change when a split vertex is added near it (a suite row per corner kind) |
+| 3 Ends and corner dispatch | BT-45, BT-63, BT-46, BT-47, BT-43, BT-44, BT-64 | rows `corner-strip-*` and `across-top*` pass; `run_out` and `without_splits_at_picks` deleted; an End across two faces, on a sliver and on an earlier round each has a passing case; the corner class of a vertex does not change when a split vertex is added near it (a suite row per corner kind); the four Setback rows of BT-62 and `corner-split-through-vertex` pass; the census (BT-16) is equal for split and unsplit bodies in canonical form |
 | 4 Sizes from events | BT-48, BT-49, BT-51, BT-55 | invariant 4 holds on every refusing suite row and corpus case of bucket Z; `with_largest_fit` and `largest_that_fits*` deleted; a refusal's wall time is not gated, but the count of builds per refusal is 1 |
 | 5 Meets and closure | BT-50, BT-52, BT-53, BT-54 | invariants 6 and 7 hold; "Unable to Make Topology" between vertex regions is a named refusal; the two-bands control (two top edges of the 30 mm wide box: builds to r 15.00, refused at 15.01 naming 15) still holds; the five `*_in_turns` drivers and the `Auto` to `Mitre` retry deleted; the layer gate's list is empty |
 | 6 Seams | BT-56, BT-57 | the seam rows stay equal; the chamfer added volume is the same at every seam placement; `chain_seams.rs` and `seam_pieces.rs` deleted; the grep gate's list is empty after BT-58 |
@@ -1357,22 +1431,31 @@ in the order given. Everyone else reads them.
 
 | file | pieces, in order |
 |---|---|
-| `solidcore/crates/solidcore-blend/src/blend/fillet_executive/session.rs` | BT-01, BT-03, BT-37, BT-46, BT-50, BT-58 |
+| `solidcore/crates/solidcore-blend/src/blend/fillet_executive/session.rs` | BT-01, BT-03, BT-37, BT-63 (`set_back_marked_corners`, `set_corner_setback`), BT-46, BT-50, BT-58 |
 | `.../fillet_executive/p3.rs` | BT-01, BT-47, BT-49, BT-51, BT-58 |
 | `.../fillet_executive/session/plan.rs` | BT-01, BT-03, BT-37, BT-53, BT-54 |
-| `.../blend/plan/build.rs` | BT-37 lays it out with one function per arm; then BT-38 (the trace switch), BT-40 (`Pipe` arm), BT-41 (`Continue` arm), BT-45 (end walk), BT-46 (region seeding), BT-50 (meet pass), each its own function only |
+| `.../blend/plan/build.rs` | BT-37 lays it out with one function per arm; then BT-38 (the trace switch), BT-40 (`Pipe` arm), BT-41 (`Continue` arm), BT-45 (end walk), BT-46 (region seeding), BT-50 (meet pass), BT-64 (region `handover` and `footprint`), each its own function only |
 | `.../blend/plan/check.rs` | BT-01, BT-03, BT-53 |
 | `.../fillet_executive/session/fit_size.rs` | BT-49, then BT-50 |
 | `.../fillet_executive/session/tangent_rollover.rs`, `.../blend/fillet_tangent_rollover.rs` | BT-37, BT-39, BT-58 |
 | `.../fillet_solver/p1.rs` | BT-37, BT-58 |
 | `.../fillet_solver/p4.rs`, `.../fillet_solver/p5/recovery.rs`, `.../fillet_solver/trace_reach.rs`, `.../session/trace_reach.rs` | BT-38 |
 | `.../blend_corner/end.rs`, `.../fillet_geom/p2.rs` | BT-45, BT-47 |
-| `.../blend_corner.rs` (`classify`) | BT-46 |
-| `solidcore/crates/solidcore-ops/src/blend.rs` | BT-04 (error-mapping functions only: `room_reason`, `session_refusal`, `session_refusal_in`, `blend_failure`, `narrowed`, `turn_refusal`, `refused`, `blend_failure_unsized`, `chamfer_sized`, `failure`, `session_failure`, `noted_failure`, `noted`), then BT-42, BT-43, BT-44, BT-54, BT-57 |
+| `.../blend_corner.rs` (`classify`, `classify_region`) | BT-46 |
+| `.../blend/fillet_corner/p3.rs` (`FilletCorner::create`) | BT-46 |
+| `.../blend_corner/{ball,chamfer,mixed,rollover,support_ball,swept,tight_corner}.rs` | BT-46 (call sites only) |
+| `.../blend_corner/setback.rs` | BT-64 (`set_backs`, `overlap_largest`, `overlapping_setbacks`, the inputs of `classify_setback`, the two `face4::edges` loops), then BT-65 (the predicate only, `can_set_back`); the fill (`blend_setback/**`) is not shared |
+| `.../blend_corner/piece.rs`, `.../blend_corner/on_face.rs` | BT-64 |
+| `.../blend/plan/event.rs` (`VertexRegion`) | BT-01, then BT-61 |
+| `solidcore/crates/solidcore-kernel/src/blend/blend_corner.rs` (one `pub mod` line), new `.../blend_corner/class.rs` | BT-61 |
+| `solidcore/crates/solidcore-kernel/src/error/blend/plan.rs` | BT-01, then BT-61 (`PlanDefect::RegionWithoutClass`) |
+| `solidcore/crates/solidcore-ops/src/blend.rs` | BT-04 (error-mapping functions only: `room_reason`, `session_refusal`, `session_refusal_in`, `blend_failure`, `narrowed`, `turn_refusal`, `refused`, `blend_failure_unsized`, `chamfer_sized`, `failure`, `session_failure`, `noted_failure`, `noted`), then BT-42, BT-43, BT-44, BT-63 (`corners` only), BT-54, BT-57 |
 | `solidcore/crates/solidcore-ops/src/session.rs` | BT-03 |
 | `solidcore/crates/solidcore-ops/src/error.rs` | BT-04 |
-| `crates/kernel/src/blend.rs`, `crates/doc/src/eval.rs`, `crates/smlib/src/core/blend.rs` | BT-04 (match arms for new error variants only), BT-42, BT-55 |
-| `solidcore/crates/solidcore-ops/tests/tangent_rollover.rs` | BT-02 owns the suite section; any piece may flip the `today` of rows it fixes (one line each) and BT-05, BT-06 append rows |
+| `crates/kernel/src/blend.rs`, `crates/doc/src/eval.rs`, `crates/smlib/src/core/blend.rs` | BT-04 (match arms for new error variants only), BT-42, BT-63 (`crates/smlib/src/core/blend.rs`: the setback request only), BT-55 |
+| the goldens runner's blend caller | BT-63 (the setback request only) |
+| `xtask/blend-plan/legacy-corners.txt` | BT-07 (creates and seeds it), then BT-65 (one line removed per exit) |
+| `solidcore/crates/solidcore-ops/tests/tangent_rollover.rs` | BT-02 owns the suite section; any piece may flip the `today` of rows it fixes (one line each) and BT-05, BT-06, BT-62 append rows |
 | `solidcore/docs/generic-blend.md` | BT-59 |
 | `solidcore/scripts/ci/panic-sites.tsv` | any piece, its own rows only |
 
@@ -1380,17 +1463,18 @@ in the order given. Everyone else reads them.
 
 ### 4.3 Summary
 
-60 pieces. 14 are critical path (the integration owner's), 46 are open. Longest dependency chain:
-10 pieces (BT-01, BT-03, BT-37, BT-38, BT-45, BT-47, BT-49, BT-51, BT-58, BT-60). 32 of the 46 open
+65 pieces. 15 are critical path (the integration owner's), 50 are open. Longest dependency chain:
+10 pieces (BT-01, BT-03, BT-37, BT-38, BT-45, BT-47, BT-49, BT-51, BT-58, BT-60). 33 of the 50 open
 pieces depend on nothing but step 0.
 
 | wave | pieces | may start when |
 |---|---|---|
 | step 0 | BT-01, BT-02 (in parallel), then BT-03 | now |
 | wave 1 (open, all parallel) | BT-04 to BT-36 | BT-01 merged (BT-04, BT-06, BT-21 to BT-35 need only the baseline; start at once) |
+| wave 1: corners (1.5) | BT-61 (critical path), BT-62 | now (BT-01, BT-02 merged); BT-16 waits for BT-61 |
 | steps 1 and 2 (critical core, then open conversions) | BT-37, BT-38; BT-39 to BT-42 | BT-03, BT-08 and the piece's shadow producer merged |
-| steps 3 to 5 | BT-43 to BT-55 | as each lists (BT-48 and BT-52 may start right after BT-03) |
-| step 6 and close | BT-56 to BT-60 | as each lists |
+| steps 3 to 5 | BT-43 to BT-55, BT-63, BT-64 | as each lists (BT-48 and BT-52 may start right after BT-03) |
+| step 6 and close | BT-56 to BT-60, BT-65 | as each lists (BT-65: after the census, one pull request per exit) |
 
 Legend: **[CP]** critical path, integration owner only. **[OPEN]** any contributor.
 
@@ -1477,12 +1561,17 @@ Legend: **[CP]** critical path, integration owner only. **[OPEN]** any contribut
 - Deletes: nothing. Issues: candidates in the "invalid or unexpected result" family (#20175).
 
 **BT-07 [OPEN] The grep gate and the layer gate**
-- Goal: invariants 5 and 7 as two checks with shrinking allow-lists, run by `cargo xtask ci`.
-- Files: new `xtask/blend-plan/consumers.txt`, `xtask/blend-plan/layer.txt`, the xtask module that
-  reads them (follow `xtask/mesh-decisions/`), its registration.
+- Goal: invariants 5 and 7 as two checks with shrinking allow-lists, run by `cargo xtask ci`; and
+  a third list of the corners still built by an old corner or not built at all (1.5).
+- Files: new `xtask/blend-plan/consumers.txt`, `xtask/blend-plan/layer.txt`,
+  `xtask/blend-plan/legacy-corners.txt`, the xtask module that reads them (follow
+  `xtask/mesh-decisions/`), its registration.
 - Depends on: BT-01.
-- Acceptance: both lists are seeded with today's sites (file, function, pattern); the check fails on
-  a new site and on a listed site that is gone; the description gives both counts.
+- Acceptance: the lists are seeded with today's sites (file, function, pattern); the check fails on
+  a new site and on a listed site that is gone; the description gives the counts. The layer gate's
+  list includes ops' Roll-over sites (`Stopped::roll_overs`, `set_roll_over_pass`, `roll_over`).
+  `legacy-corners.txt` holds one line per (`FilletCornerKind`, `SetbackDecline`) pair that still
+  occurs and one per `Unbuilt` variant; it only shrinks.
 - Deletes: nothing. Issues: none.
 
 **BT-08 [OPEN] The border walker on planes and cylinders**
@@ -1505,6 +1594,68 @@ Legend: **[CP]** critical path, integration owner only. **[OPEN]** any contribut
   tolerance on every case.
 - Deletes: nothing. Issues: none.
 
+**BT-61 [CP] The corner contract: `CornerClass`, and what a `VertexRegion` carries**
+- Goal: one sum type that every blended vertex gets exactly one value of, and a `VertexRegion`
+  that carries it. Types only; no behaviour change. This amends BT-01's merged contract and must
+  land before BT-16 fills its producer.
+- Files: new `solidcore/crates/solidcore-kernel/src/blend/blend_corner/class.rs`; the kernel
+  crate's `blend_corner.rs` (one `pub mod` line); `solidcore-blend/src/blend/plan/event.rs`
+  (`VertexRegion`); `solidcore-kernel/src/error/blend/plan.rs` (`PlanDefect::RegionWithoutClass`).
+- The type:
+  ```rust
+  /// What is built at a blended vertex. Total: every blended vertex has exactly one.
+  pub enum CornerClass {
+      End(BlendEnd),                              // OnEndFace, Open, RunsOut, AtSmooth, Capped
+      Join(JoinKind),                             // Plain, Closed, Cliff { rim, cliff }, TightCorner
+      Turn { mode: BlendTurn, shape: TurnShape }, // ThreeEdges, EndFaceBetween, Closed
+      Ball(BallKind),                             // Sphere, Support
+      Chamfer(ChamferKind),                       // Mitre, Facet, Patch
+      Mixed,
+      RollOver { first: Side, kind: RollOverKind },   // Ledge, Cusp
+      Setback { order: u8, fill: SetbackFillKind, why: SetbackWhy },
+      /// Built by an old corner, uncertified. A list that only shrinks.
+      Legacy { kind: FilletCornerKind, declined: Option<SetbackDecline> },
+      /// Not built, with its name. Replaces "Corner Case Not Implemented".
+      Unbuilt(Unbuilt),   // TwoBlendsOfFiveOrMore, PartlyBlended, KnifeEdgeBesideTwo,
+                          // TwoEdgesNotSmooth, ClosedEdgeAmongFour, BlendedSheetEdge,
+                          // MixedOfFourEdges, MixedRailsCross
+  }
+  pub enum SetbackFillKind { Convex, Saddle, CurvedG1, Open }
+  pub enum SetbackWhy { Asked, G2, UnequalRadii, FourOrMore, MixedConvexity }
+  pub enum SetbackDecline { /* one variant per declining exit of classify_setback, 12 */ }
+  ```
+  `VertexRegion { vertex, class: CornerClass, tracks: Vec<RegionArm>, footprint, faces: u8,
+  free_edges: u8 }` with `RegionArm { track, end, handover: f64 }`: where each arriving track
+  hands over to the region. `CornerClass::as_blend_corner()` keeps BT-01's signature and upstream
+  #25510's `corner.turn` working.
+- Depends on: BT-01.
+- Acceptance: the workspace builds, wasm32 included; clippy clean; a unit test maps every
+  `BlendCornerEvent` and every `FilletCornerKind` to a `CornerClass` and back through
+  `as_blend_corner`; no golden moves.
+- Deletes: nothing. Issues: none.
+
+**BT-62 [OPEN] Corner rows of the split suite, and the kind probe**
+- Goal: the predictions of 1.5 are measured. Each row's `today` is recorded at kernel and ops
+  level, as BT-02 did.
+- Files: `solidcore-ops/tests/tangent_rollover.rs` (the suite section; rows only).
+- Rows (expected for each: equal to the unsplit body):
+  - `corner-strip-setback-planar`: box corner, radii 4 / 4 / 3, one picked edge split 2 mm from
+    the vertex. Predicted today: refused on room.
+  - `corner-split-through-vertex`: box corner, three equal rounds, a coplanar split line through
+    the vertex. Predicted today: the old 4x3 corner, not the Ball.
+  - `corner-strip-setback-curved`: the D-prism case of `issue_2343_curved_setback.rs` with a strip
+    edge on the top face inside the spring curve's reach. Predicted today: "a spring curve is not
+    shown to stay on its face".
+  - `corner-far-split-setback`: as the first row, with the split at the far third of the edge.
+    Predicted today: builds, with a different setback (the room changed).
+  - the probe: on the six recipes of `EXPERIMENT.md` item 1, record `kind`, `blend.event` and the
+    edge counts of every corner vertex.
+- Depends on: BT-02. The class assertions are added `#[ignore = "needs BT-16"]`.
+- Acceptance: the pull request description holds the table: predicted against measured, per row and
+  level; for the probe, the kind per vertex. A prediction that fails is reported to the integration
+  owner the same day, because 1.5 rests on it.
+- Deletes: nothing. Issues: none.
+
 ### 4.6 Wave 1: shadow producers
 
 Common to BT-10 through BT-20: fill one file under `plan/produce/`; read the mechanism named in the
@@ -1521,11 +1672,20 @@ nothing. Closes no issue.
 | **BT-13 [OPEN]** crease and continued face | `produce/crease.rs` | the overflow tests of `blend_overflow_first.rs`: `Support::Continued` with the rim's border |
 | **BT-14 [OPEN]** carried face | `produce/carried_face.rs` | the `carried_faces` tests of `solidcore-ops/tests/blend.rs`: the borders a carried face stands for |
 | **BT-15 [OPEN]** run-out | `produce/run_out.rs` | the run-out tests of `solidcore-ops/tests/blend.rs` (those that reach `blend_running_out`): an `End` whose `on` has more than one face |
-| **BT-16 [OPEN]** vertex regions | `produce/vertex_region.rs` | `blend.rs` corner tests, one per `BlendCornerEvent` (Turn, Join, Ball, Setback, Mixed, Chamfer): a `VertexRegion` with that corner and every arriving track |
+| **BT-16 [OPEN]** vertex regions (the census; amended below) | `produce/vertex_region.rs` | `blend.rs` corner tests, one per `BlendCornerEvent` (Turn, Join, Ball, Setback, Mixed, Chamfer): a `VertexRegion` with that corner and every arriving track |
 | **BT-17 [OPEN]** ends | `produce/end.rs` | one existing test per `BlendEnd` (OnEndFace, Open, RunsOut, AtSmooth, Capped): an `End` with that kind and its faces |
 | **BT-18 [OPEN]** meets | `produce/meet.rs` | `blend_crossing.rs`; the two-bands control at r 15.00: a `Meet { contact: Touch }` |
 | **BT-19 [OPEN]** seams | `produce/seam.rs` | `blend_seam_band.rs`; the seam rows of the suite: no event at a seam; where today a seam ends a piece, a recorded `SeamEndsPiece` defect and the count of them in the description |
 | **BT-20 [OPEN]** fold, collapse, closes | `produce/fold_collapse.rs` | `blend_room.rs` refusals of irregular balls and collapsed offsets: a refusing `Fold` or `Collapse` with the judge's size as `first_size`; a closed rim: one `Closes` |
+
+**BT-16, amended: the corner census.** Depends on BT-03 and BT-61. BT-16 records **every** blended
+vertex: a corner with `blend: None` as `Legacy { kind, declined }` with the `classify_setback` exit
+taken; the factory's seven "not implemented" and two `Unsupported` exits as refusing `Unbuilt`
+regions. It emits one census line per run: the count by `CornerClass`. Acceptance adds: one test
+per `FilletCornerKind` without a blend and one per `Unbuilt` variant (not only one per
+`BlendCornerEvent`); the pull request description holds the census over every `fillets` kernel case
+and every stand-in of BT-25 and BT-26, and the `check_brep` level 2 result of every body with a
+`Legacy` N x N corner.
 
 ### 4.7 Wave 1: the issue corpus
 
@@ -1561,6 +1721,9 @@ the stand-ins, and do not touch that pull request or its tests. Issues already c
 (#12316, #3462, #2692, #13670, #16657, #19475, #13406, #17130 among them) get a passing regression
 case, not a known-failing one. #19967 has two cases with different causes (case 3: an end across a
 sliver, bucket S; case 4: bands overlapping near free ends, bucket I): two stand-ins.
+
+BT-25 and BT-26 also tag each stand-in with its `CornerClass` from the census (BT-16) and, for
+`Legacy`, the `classify_setback` exit taken.
 
 **BT-36 [OPEN] The reason census**
 - Goal: one table of every corpus stand-in: issue, bucket, typed failure, "no path" (a refusal
@@ -1694,19 +1857,29 @@ sliver, bucket S; case 4: bands overlapping near free ends, bucket I): two stand
   walk crosses.
 - Issues (candidates): #3462's real fix, #19967 case 3, #12127, #17224.
 
-**BT-46 [CP] Corner dispatch from `VertexRegion`**
+**BT-46 [CP] The one corner classifier**
 - Goal: `create_corner_vertices` and `vertices_make_topology` take the corner's class from the
   plan's `VertexRegion`, which counts real edges only: representation borders at or near the vertex
-  do not change the class.
-- Files: `session.rs` (`create_corner_vertices`, `vertices_make_topology`), `blend_corner.rs`
-  (`classify`'s inputs), `plan/build.rs` (the region seeding), `plan/produce/vertex_region.rs`
-  (deleted).
-- Depends on: BT-37, BT-16. Coordinate with upstream #25510 (section 5.3): a Turn's mode is
-  `VertexRegion.corner.turn`.
+  do not change the class. One function decides it:
+  `blend_corner::classify_region(k, b, vertex, arriving, real_edges, asks) -> Result<CornerClass>`
+  runs the existing predicates in the existing order (End; Join / Turn / Mixed / RollOver; Chamfer;
+  Ball; support Ball; Setback; `Legacy`; `Unbuilt`) as one exhaustive `match`, with no `_ =>`. The
+  ladder in `FilletCorner::create` (`fillet_corner/p3.rs`) and the override cascade in `session.rs`
+  become calls of it; `FilletCorner` is made from the class.
+- Files: `session.rs` (`create_corner_vertices`, `vertices_make_topology`, the override cascade),
+  `blend_corner.rs` (`classify`'s inputs, `classify_region`), `fillet_corner/p3.rs` (`create`),
+  `blend_corner/{ball,chamfer,mixed,rollover,support_ball,swept,tight_corner}.rs` (call sites only),
+  `plan/build.rs` (the region seeding), `plan/produce/vertex_region.rs` (deleted).
+- Depends on: BT-37, BT-16, BT-61, BT-63. Coordinate with upstream #25510 (section 5.3): a Turn's
+  mode is `VertexRegion.corner.turn` (through `CornerClass::as_blend_corner`).
 - Acceptance: `corner-strip-*` rows pass; one suite row per corner kind with a split vertex 2 mm
-  from the corner gives the unsplit result; the patch builders are untouched.
-- Deletes: the edge-count input of the dispatch (`FilletCornerType` is then derived from the region;
-  the enum itself goes in BT-58 if nothing reads it).
+  from the corner gives the unsplit result; `corner-split-through-vertex` passes; `create` no longer
+  returns `Option`; "Corner Case Not Implemented" is unreachable and each former exit is a named
+  refusal with its place; the census of BT-16 is unchanged by this piece on unsplit bodies; at every
+  reader of `FilletCornerType` a note says whether it meant the masked type or the old kind; the
+  patch builders are untouched; no golden moves.
+- Deletes: the edge-count input of the dispatch; the ladder and the cascade as places that decide
+  a class (`FilletCornerType` is retired in BT-58).
 - Issues (candidates): #19788, #16948, #24318.
 
 **BT-47 [CP] Trim and classification read pieces**
@@ -1724,7 +1897,9 @@ sliver, bucket S; case 4: bands overlapping near free ends, bucket I): two stand
 **BT-48 [OPEN] First-event sizes**
 - Goal: `plan::size` computes `Event::first_size` by a 1-D solve on the size for one event: closed
   form on plane, cylinder, cone, sphere and torus support pairs; a bracketed root on one shared
-  evaluator elsewhere. Always "the first event as the size grows", never "the largest size".
+  evaluator elsewhere. Always "the first event as the size grows", never "the largest size". The
+  meeting of two vertex regions along one track (setback room, overlapping setbacks) is a `Meet`
+  and is sized here like any other.
 - Files: `plan/size.rs`; `band_room.rs` is read, not edited.
 - Depends on: BT-03 (it can start on shadow events); its bar needs BT-38.
 - Acceptance: on every refusing suite row the size equals the closed form (the distance at which
@@ -1750,7 +1925,9 @@ sliver, bucket S; case 4: bands overlapping near free ends, bucket I): two stand
 - Goal: the driver finds meetings of all rails on each shared face exactly (rail against rail on the
   face), per call; `refuse_overlapping_bands`, `geometry_bands_clear_other_rails`,
   `split_touching_rails` and the by-product lists (`bands_crossing_past_ends`,
-  `bands_meeting_at_free_ends`, `run_ons_along_rails`) are replaced by queries on `Meet`.
+  `bands_meeting_at_free_ends`, `run_ons_along_rails`) are replaced by queries on `Meet`. The
+  meeting of two vertex regions along one track (setback room, overlapping setbacks) is a `Meet`
+  too.
 - Files: `plan/build.rs` (the meet pass), `session/touching_rails.rs`, `session.rs` (the band
   functions named), `session/fit_size.rs` (`bands_meet_at`), `plan/produce/meet.rs` (deleted).
 - Depends on: BT-38, BT-18.
@@ -1778,7 +1955,9 @@ sliver, bucket S; case 4: bands overlapping near free ends, bucket I): two stand
 
 **BT-52 [OPEN] The per-face arrangement**
 - Goal: `plan::arrangement` projects every track onto each input face: rail stretches, region
-  boundaries and the loops left.
+  boundaries and the loops left. `complex_counts` reads `VertexRegion.faces` and `free_edges` (a
+  Setback adds 2n faces; an open Setback leaves a declared open boundary), not "a region counts as
+  one face".
 - Files: `plan/arrangement.rs`.
 - Depends on: BT-03, BT-18 (it can start on shadow plans).
 - Acceptance: unit tests on the six suite bases and the corpus's I cases: loops close; a face taken
@@ -1787,7 +1966,9 @@ sliver, bucket S; case 4: bands overlapping near free ends, bucket I): two stand
 
 **BT-53 [OPEN] The closure gate**
 - Goal: `plan::closure` checks invariant 6 on the arrangement before any surface or B-rep edit, and
-  turns an open loop or a failed count into a named refusal at the event nearest the gap.
+  turns an open loop or a failed count into a named refusal at the event nearest the gap. The count
+  takes each region's `faces` and `free_edges` from `VertexRegion` (as BT-52), not one face per
+  region.
 - Files: `plan/closure.rs`, `plan/check.rs` (invariant 6), `session/plan.rs`
   (`creation_check_closure`'s body).
 - Depends on: BT-52.
@@ -1800,16 +1981,18 @@ sliver, bucket S; case 4: bands overlapping near free ends, bucket I): two stand
 **BT-54 [CP] Stages; ops' cascade is one call**
 - Goal: `plan::stage` orders tracks by their `Support::Blend` references; the session builds and
   merges stage by stage; `solidcore-ops`' `blend_impl_in` becomes one session run. No retry on an
-  error.
+  error. The Roll-over is `CornerClass::RollOver` with a stage edge from the first blend to the
+  second (`Support::Blend`), so the kernel stops refusing what ops then builds.
 - Files: `plan/stage.rs`, `session/plan.rs`, `session/finish.rs`, `solidcore-ops/src/blend.rs`
   (`blend_impl_in`, `crossing_in_turns`, `turned_over_in_turns`, `turned_over_second`,
   `sides_turned_over_in_turns`, `in_turns`, `full_round_in_turns`, `separated_end_passes`,
-  `crossing_end_passes`, `overflow_first`, `chain_alone`, `roll_over`, `pass_or_refuse`, the
-  `Turn::Auto` to `Turn::Mitre` rerun).
+  `crossing_end_passes`, `overflow_first`, `chain_alone`, `roll_over`, `pass_or_refuse`,
+  `Stopped::roll_overs`, `set_roll_over_pass`, the `Turn::Auto` to `Turn::Mitre` rerun).
 - Depends on: BT-46, BT-50, BT-53.
 - Acceptance: step 5's bar; the full round at half the plate's thickness and the crossing chamfer
   cases build in one call; a stage cycle is `PlanDefect::StageCycle`, refused.
-- Deletes: every function listed that nothing calls afterwards.
+- Deletes: every function listed that nothing calls afterwards, `Stopped::roll_overs` and
+  `set_roll_over_pass` among them.
 - Issues (candidates): #23551, #19967 case 4, #12979, the rest of BT-23 and BT-24.
 
 **BT-55 [CP] The application's build search is deleted**
@@ -1824,6 +2007,46 @@ sliver, bucket S; case 4: bands overlapping near free ends, bucket I): two stand
   is empty.
 - Deletes: everything listed.
 - Issues (candidates): #16818 (the 202 s refusal), the slow-refusal reports of BT-31.
+
+**BT-63 [OPEN] A setback is asked before the corners are classified**
+- Goal: the corner's class depends on no request that arrives after classification. The second
+  door (`AddSetBackVertex` + `SetSetBackDist` on the made corner) is folded into the first
+  (`SetSetBackFill`) at every caller, so `set_back_marked_corners` no longer reclassifies.
+- Files: `session.rs` (`set_back_marked_corners`, `set_corner_setback`),
+  `solidcore-ops/src/blend.rs` (`corners`), `crates/smlib/src/core/blend.rs`, the goldens runner's
+  blend caller (all in 4.2).
+- Depends on: BT-61; the solidcore maintainer's answer on folding the two doors. Coordinate with
+  upstream #25510 (it touches the same callers).
+- Acceptance: `classify_setback` has one call site; `issue_2933_setback_from_the_filleted_vertex.rs`,
+  `issue_2365_nxn_setback_corners.rs` and `fork_smlib125_open_setbacks.rs` keep their results; no
+  golden moves.
+- Deletes: the second call of `classify_setback` (in `set_back_marked_corners`) and the
+  reconciliation around it.
+- Issues: none.
+
+**BT-64 [OPEN] The Setback reads the plan**
+- Goal: the Setback's inputs are geometric. Room = the track's length from the vertex to the next
+  real event, not the chord of one B-rep edge; the far claim comes from the next `VertexRegion`
+  on that track; `n` and the tangency test count real edges only; the footprint beside curved
+  faces is checked against real borders from the border walker. The handover of each arm is fixed
+  before any piece is built, where the closed-form models allow it
+  (`blend_setback::{model_rounds, fill_hole_probe, certified_scale}`); where they do not, the
+  handover is marked provisional in the plan, not hidden.
+- Files: `blend_corner/setback.rs` (`set_backs`, `overlap_largest`, `overlapping_setbacks`, the
+  inputs of `classify_setback`, the two `face4::edges` loops), `blend_corner/piece.rs`,
+  `blend_corner/on_face.rs`, `plan/build.rs` (region seeding: `handover`, `footprint`). These
+  functions of `setback.rs` are hands-off (5.1) until this piece lands; the fill
+  (`blend_setback/**`) stays safe to work on (5.4).
+- Depends on: BT-46, BT-09 (the walker), BT-48, BT-50 (region against region on one track is a
+  `Meet`).
+- Acceptance: the four `corner-*setback*` rows of BT-62 pass at both levels; every test of
+  `issue_2343_curved_setback.rs`, `issue_2365_nxn_setback_corners.rs`,
+  `issue_2933_setback_from_the_filleted_vertex.rs`, `fork_smlib104_setback_corner.rs` and
+  `fork_smlib125_open_setbacks.rs` keeps its result; no golden moves on unsplit bodies.
+- Deletes: the per-edge room rule as a size (the default setback rule, 1.5 r and the contact-line
+  minimum, stays).
+- Issues (candidates): #24318, #13649's class; the Setback share of the four wrong bodies of
+  `EXPERIMENT.md`.
 
 ### 4.10 Step 6 and close
 
@@ -1851,13 +2074,16 @@ sliver, bucket S; case 4: bands overlapping near free ends, bucket I): two stand
 - Issues: with BT-56.
 
 **BT-58 [CP] Legacy fields and shadow adapters are deleted**
-- Goal: nothing of the old carriers is left.
+- Goal: nothing of the old carriers is left. `FilletCornerType` is retired here, not earlier: 53
+  uses in 17 files, about 12 decision sites in the solver and geometry files. `FilletCornerKind`
+  stays as the selector of the old topology builders until `Legacy` is empty. Deleting
+  `fillet_corner/**` is not this track's.
 - Files: `fillet_solver/p1.rs` (`rolled_faces`, `rolled_edges`, `rollover_proof`, `RolledEdge`, and
   `SeamDomain` and `RailEndNames` where nothing reads them any more),
   `session.rs`, `p3.rs`, what is left of `session/tangent_rollover.rs` and
   `fillet_tangent_rollover.rs` beyond the numerical parts the driver calls, `plan/produce/` (the
   directory and `PRODUCERS`; `trace.rs` moves into `plan/build.rs`), `Rail::pseudo_edge`,
-  `BlendPlan::defects`, `PlanDefect::NotRecorded`.
+  `BlendPlan::defects`, `PlanDefect::NotRecorded`, `FilletCornerType` and its readers.
 - Depends on: BT-39 to BT-44, BT-47, BT-49, BT-50, BT-51, BT-54, BT-55, BT-57.
 - Acceptance: both gate lists are empty and the gates stay on; goldens unchanged by this piece.
 - Deletes: everything listed.
@@ -1868,8 +2094,16 @@ sliver, bucket S; case 4: bands overlapping near free ends, bucket I): two stand
   sequence of supports, not per "edge e between faces F1 and F2"; §3 gains the border table and the
   policy; §3.5 says a refusal is the plan's first refusing event with its size, not a judge run
   "before the construction it would make fail"; §6's status and open-work tables are brought up to
-  date. No issue or pull request numbers in the page.
-- Files: `solidcore/docs/generic-blend.md` and its figures.
+  date. No issue or pull request numbers in the page. §3.2: the two opening sentences say what is
+  true (one class; `Legacy` and `Unbuilt` named); the table gains Mixed, the support Ball, the cliff
+  and tight-corner Joins, and says what happens to the old 3x2 and 4x3 corners; the Setback row
+  drops "every corner not named above" and "until the curved Setback is the default"; the Roll-over
+  row is brought up to date; "No uncertified fill is ever returned" is scoped to the fill. §6: step
+  4 and the open-work rows for the old corner hierarchy and the closed Turn agree with the code.
+  The stale headers of `issue_2343_curved_setback.rs` and `issue_2365_nxn_setback_corners.rs` are
+  fixed.
+- Files: `solidcore/docs/generic-blend.md` and its figures; the header comments of
+  `issue_2343_curved_setback.rs` and `issue_2365_nxn_setback_corners.rs`.
 - Depends on: BT-38 for §2.1 and §3; BT-49 for §3.5. Each part rides in the upstream pull request
   that makes it true (section 6).
 - Acceptance: the maintainers' sign-off on the text.
@@ -1888,6 +2122,23 @@ sliver, bucket S; case 4: bands overlapping near free ends, bucket I): two stand
   rewritten as plain "must be empty" checks.
 - Issues: the confirmed list.
 
+**BT-65 [OPEN] The `Legacy` list shrinks, one exit per pull request**
+- Goal: an all-blended vertex that today falls to the old N x N patch becomes the Setback, only
+  where the certified fill already exists, in the order the census gives. Each step is a default
+  change with blessed goldens (`solidcore/AGENTS.md` §4b, no new `Kernel::fixes` field) and one
+  line removed from `xtask/blend-plan/legacy-corners.txt`. A case that no longer builds is listed
+  in the pull request with its typed refusal, as core#2933 did.
+- Files: `blend_corner/setback.rs` (the predicate only, as `can_set_back(..) ->
+  Result<SetbackVerdict, SetbackDecline>`), the gate file, goldens.
+- Depends on: BT-46, BT-64, the census of BT-16, and the solidcore maintainer's go for each exit.
+  Also settles the kernel / ops disagreement on a concave N x N setback (the kernel accepts one,
+  ops refuses).
+- Acceptance per exit: the census count of that `SetbackDecline` is 0; every case that changed has
+  old and new values and pictures; `check_brep` level 2 passes on every changed body.
+- Deletes: that exit; when the list is empty, `builds_setback`'s N x N arm.
+- Issues (candidates): #14427 and whatever the census ties to an exit.
+- Not in this piece: new fills. Those stay outside the track (1.5, 1.3).
+
 ### 4.11 Dependency table
 
 | piece | depends on | piece | depends on |
@@ -1901,15 +2152,15 @@ sliver, bucket S; case 4: bands overlapping near free ends, bucket I): two stand
 | BT-07 | 01 | BT-43 | 45, 15 |
 | BT-08 | 01 | BT-44 | 37, 46 |
 | BT-09 | 08 | BT-45 | 38, 17 |
-| BT-10 to BT-20 | 03 | BT-46 | 37, 16 |
+| BT-10 to BT-15, BT-17 to BT-20 | 03 | BT-46 | 37, 16, 61, 63 |
 | BT-21 to BT-35 | - | BT-47 | 45 |
 | BT-36 | 04, 21 to 35 | BT-48 | 03 (bar: 38) |
-| | | BT-49 | 47, 48 |
-| | | BT-50 | 38, 18 |
-| | | BT-51 | 49, 20 |
-| | | BT-52 | 03, 18 |
-| | | BT-53 | 52 |
-| | | BT-54 | 46, 50, 53 |
+| BT-16 | 03, 61 | BT-49 | 47, 48 |
+| BT-61 | 01 | BT-50 | 38, 18 |
+| BT-62 | 02 | BT-51 | 49, 20 |
+| BT-63 | 61 | BT-52 | 03, 18 |
+| BT-64 | 46, 09, 48, 50 | BT-53 | 52 |
+| BT-65 | 46, 64, 16 | BT-54 | 46, 50, 53 |
 | | | BT-55 | 49 |
 | | | BT-56 | 38, 09, 19 |
 | | | BT-57 | 56 |
@@ -1938,6 +2189,8 @@ inputs are still welcome anywhere: say so in the title and keep them minimal).
 - `.../blend/fillet_solver/p1.rs`, `p4.rs`, `p5/recovery.rs`, `trace_reach.rs`
 - `.../blend/fillet_geom/p1.rs`, `p2.rs`
 - `.../blend/blend_corner.rs` (the classification), `.../blend/blend_corner/end.rs`
+- `.../blend/blend_corner/setback.rs`: `set_backs`, `overlap_largest`, `overlapping_setbacks`, the
+  inputs of `classify_setback` and the footprint loops (the fill, `blend_setback/**`, stays safe)
 - `.../blend/fillet_corner/**` where it dispatches on `FilletCornerType`
 - `.../blend/fillet_tangent_rollover.rs`, `edge_support.rs`, `carried_face.rs`, `run_out.rs`,
   `chain_seams.rs`, `seam_pieces.rs`, `band_room.rs`
@@ -1989,7 +2242,8 @@ daily sync.
 - Section and surface generation: `solidcore-kernel/src/blend/fillet_section/**`, its certificate,
   the exact classes (`fillet_exact/**`), `surface/procedural_blend/**`, `fillet_standard_solver/**`,
   `fillet_custom_solver.rs`. Freeform faces, variable radius, G2 rounds, curved-on-curved edges.
-- Corner patch constructions, inside the builders: `blend_corner/ball.rs`, `setback.rs`, `mixed.rs`,
+- Corner patch constructions, inside the builders: `blend_corner/ball.rs`, `setback.rs` (not the
+  functions 5.1 names), `mixed.rs`,
   `swept.rs`, `chamfer.rs`, `support_ball.rs`, `tight_corner.rs`, `blend_setback/**` (not the
   classification, not `end.rs`).
 - The chamfer's distance definition (`chamfer_side.rs`, `procedural_blend/chamfer.rs`): #19966,
@@ -2020,20 +2274,21 @@ keywords for the issues whose stand-ins it makes pass, and for no others.
 | # | upstream pull request | pieces | behaviour change | closes (candidates, confirmed by BT-60) |
 |---|---|---|---|---|
 | U1 | Typed blend errors through ops | BT-04 | none visible; errors keep their kind | none |
-| U2 | Split-invariance suite, as known-failing rows | BT-02, BT-05, BT-06 | tests only | none |
+| U2 | Split-invariance suite, as known-failing rows | BT-02, BT-05, BT-06, BT-62 | tests only | none |
 | U3 | Issue stand-ins for the fillet and chamfer backlog (one pull request per family batch, so several small ones) | BT-21 to BT-35 | tests only | none |
-| U4 | The blend plan: types, border walker, recorder (observation only) | BT-01, BT-03, BT-07, BT-08, BT-09 | none; no golden moves | none |
+| U4 | The blend plan: types, border walker, recorder (observation only) | BT-01, BT-61, BT-03, BT-07, BT-08, BT-09 | none; no golden moves | none |
 | U5 | The plan records every existing support mechanism | BT-10 to BT-20 | none | none |
 | U6 | Step 1: a support is a sequence of faces | BT-37, BT-39, BT-42 | yes | the "wider than the face beside it" family; #20175, #20176 |
 | U7 | Step 2: a rail changes support partway, in the trace | BT-38, BT-40, BT-41, BT-59 (§2.1, §3) | yes | #20018, #15388, #22150, #24374, #24512 |
 | U8 | Step 3a: ends from events | BT-45, BT-47, BT-43 | yes | #3462's real fix, #19967 case 3, #12127 |
-| U9 | Step 3b: corner dispatch from vertex regions | BT-46, BT-44 | yes | #19788, #16948, #24318 |
+| U9 | Step 3b: corner dispatch from vertex regions | BT-63, BT-46, BT-64, BT-44 | yes | #19788, #16948, #24318 |
 | U10 | Step 4a: refusals name the first event's size | BT-48, BT-49, BT-51, BT-59 (§3.5) | yes | #12030, the Z bucket |
 | U11 | Step 4b: the application no longer searches sizes by building | BT-55 | faster refusals; same wording | #16818 |
 | U12 | Step 5a: band meetings, the face arrangement and the closure gate | BT-50, BT-52, BT-53 | yes | #13757 |
 | U13 | Step 5b: stages; one blend call is one session | BT-54 | yes | #23551, #19967 case 4, #12979 |
 | U14 | Step 6: seams are not events | BT-56, BT-57 | yes | #16404, #17224, #18376, #21939 |
 | U15 | The old carriers are deleted | BT-58, BT-59 (§6 status) | none | none |
+| U16 | The `Legacy` corner list shrinks (one pull request per exit, each with the maintainer's go) | BT-65 | yes, per exit | as the census ties them |
 
 Rules for the stack:
 - U1, U2 and U3 are independent of everything and go first, in parallel. They are useful even if the
