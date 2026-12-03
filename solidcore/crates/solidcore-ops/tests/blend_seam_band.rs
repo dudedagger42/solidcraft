@@ -533,17 +533,7 @@ fn seam_at(b: Body, seam: f64) -> Body {
 /// 0.8 (on one). Both seams are turned away from the openings: the pin's to its -Y side, the
 /// hole's to -X.
 fn x_pin(y: f64) -> Body {
-    let block = make_box([-20.0, -15.0, -15.0], [20.0, 30.0, 30.0]).unwrap();
-    // +Z laid onto +X (+X onto -Z, +Y kept): the seam at -Y stays at the pin's -Y side
-    let pin = seam_at(make_cylinder([0.0; 3], 2.5, 20.0).unwrap(), -90.0);
-    let lay = rotation([0.0; 3], [0.0, 1.0, 0.0], std::f64::consts::FRAC_PI_2).unwrap();
-    let map = then(&lay, &translation([-5.0, 0.0, 0.0]).unwrap()).unwrap();
-    pin.transform(&map).unwrap();
-    let joined = boolean(block, pin, BooleanOp::Union).unwrap().unwrap();
-    let hole = seam_at(make_cylinder([0.0, 0.0, -5.0], 1.0, 10.0).unwrap(), 180.0);
-    hole.transform(&translation([10.0, y, 0.0]).unwrap())
-        .unwrap();
-    boolean(joined, hole, BooleanOp::Subtract).unwrap().unwrap()
+    x_pin_seams(y, -90.0, 180.0)
 }
 
 /// The X-pin's opening edges through the points SolidCraft picks them at, (11, `y`, +-z) on the
@@ -752,7 +742,9 @@ fn the_narrowest_wedge_of_the_crossing_curve_is_off_its_middle() {
 }
 
 /// The X-pin of [`x_pin`] with its pin's seam at `pin_seam` and its hole's at `hole_seam`
-/// degrees (each as [`seam_at`] places it before the pin is laid along +X).
+/// degrees, each as [`seam_at`] places it about +Z. The pin's +Z is laid onto +X (+X onto -Z,
+/// +Y kept), so its seam at -90 stays at its -Y side, at 0 goes under it and at 180 over its
+/// top, across the top opening.
 fn x_pin_seams(y: f64, pin_seam: f64, hole_seam: f64) -> Body {
     let block = make_box([-20.0, -15.0, -15.0], [20.0, 30.0, 30.0]).unwrap();
     let pin = seam_at(make_cylinder([0.0; 3], 2.5, 20.0).unwrap(), pin_seam);
@@ -772,7 +764,7 @@ fn x_pin_seams(y: f64, pin_seam: f64, hole_seam: f64) -> Body {
 /// The plate stand-in of #3459's part B: a 160 x 100 x 10 plate, a pin r 2.5 along -Y from
 /// (82, 0, 4), 20 long, its seam on its underside, joined, and a vertical through hole r 1.0198
 /// at (81.4, -10.2), its seam at -X, cut; with its top opening's edge, asserted closed.
-fn plate_pin() -> (Body, usize) {
+fn plate_pin() -> (Body, Vec<usize>) {
     let plate = make_box([0.0; 3], [160.0, 100.0, 10.0]).unwrap();
     // about +Z with its seam at -Y; laid +Z onto -Y about +X, -Y goes to -Z: the underside
     let pin = seam_at(make_cylinder([0.0; 3], 2.5, 20.0).unwrap(), -90.0);
@@ -792,14 +784,14 @@ fn plate_pin() -> (Body, usize) {
         edge::is_closed(&brep, brep.edge_list()[i]).unwrap(),
         "the opening is one closed edge"
     );
-    (b, i)
+    (b, vec![i])
 }
 
-/// A chamfer of `d` on edge `e` of a fresh `body()`: the distance named when it is refused as
-/// too large; `Err` with what happened otherwise. A build is checked valid.
-fn chamfer_fit(body: impl Fn() -> (Body, usize), d: f64) -> Result<f64, String> {
+/// A chamfer of `d` on the edges `e` of a fresh `body()`: the distance named when it is refused
+/// as too large; `Err` with what happened otherwise. A build is checked valid.
+fn chamfer_fit(body: impl Fn() -> (Body, Vec<usize>), d: f64) -> Result<f64, String> {
     let (b, e) = body();
-    match blend(&b, Blend::Chamfer, &[e], &[d], &[], Corners::Filled) {
+    match blend(&b, Blend::Chamfer, &e, &[d], &[], Corners::Filled) {
         Err(Error::TooLarge {
             size,
             kind: FitKind::Distance,
@@ -813,18 +805,18 @@ fn chamfer_fit(body: impl Fn() -> (Body, usize), d: f64) -> Result<f64, String> 
     }
 }
 
-/// A chamfer of `d` on edge `e` of a fresh `body()` builds a valid solid.
-fn chamfer_builds(body: impl Fn() -> (Body, usize), d: f64) {
+/// A chamfer of `d` on the edges `e` of a fresh `body()` builds a valid solid.
+fn chamfer_builds(body: impl Fn() -> (Body, Vec<usize>), d: f64) {
     let (b, e) = body();
-    blend(&b, Blend::Chamfer, &[e], &[d], &[], Corners::Filled)
+    blend(&b, Blend::Chamfer, &e, &[d], &[], Corners::Filled)
         .unwrap_or_else(|why| panic!("{d} builds: {why:?}"));
     assert!(b.check(CheckLevel::All).unwrap().is_valid(), "{d}: valid");
 }
 
 /// The X-pin of [`x_pin`] at `y` with its top opening.
-fn x_pin_top(y: f64) -> (Body, usize) {
+fn x_pin_top(y: f64) -> (Body, Vec<usize>) {
     let b = x_pin(y);
-    let e = openings(&b, y, true, false)[0];
+    let e = openings(&b, y, true, false);
     (b, e)
 }
 
@@ -833,7 +825,7 @@ fn x_pin_top(y: f64) -> (Body, usize) {
 /// half the thin wall, where the faces' offsets touch and the chamfer's rails cease; the margin
 /// below it is the fit margin's. That distance and `smaller` build.
 fn chamfers_name_the_thin_wall(
-    body: impl Fn() -> (Body, usize) + Copy,
+    body: impl Fn() -> (Body, Vec<usize>) + Copy,
     sizes: &[f64],
     want: f64,
     smaller: &[f64],
@@ -845,8 +837,11 @@ fn chamfers_name_the_thin_wall(
             other => panic!("{d}: {other:?}, want just below {want}"),
         }
     }
-    // the limit's least near the dip is found by golden section on a limit that the climb from
-    // each size asked brackets afresh: one distance to a ten-thousandth
+    // the dip's search along the edge sees the faces' wedges alone, the same for every size
+    // asked, and the bisection resolves its radius to about 1e-8; but the climb to it starts at
+    // the size asked (r / 2^k, then steps of 1.25), so it meets the judge, which is not
+    // monotone in the radius close to where the offsets touch, at other trial radii: one
+    // distance to a ten-thousandth
     assert!(
         named.iter().all(|got| (got - named[0]).abs() < 1e-4),
         "one distance at every size asked: {named:?}"
@@ -881,18 +876,24 @@ fn chamfers_past_a_centred_cross_holes_thin_wall_name_the_distance() {
     chamfers_name_the_thin_wall(|| x_pin_top(0.0), &[1.2, 1.5], 1.146, &[1.0, 0.8]);
 }
 
-/// The plate stand-in: its narrowest wedge 49.615 degrees. 0.9 builds on main and 1.0 gave a
-/// bare 1001 (Unable to Compute Geometry); now 1.0 names the distance that fits, about 0.93.
+/// The plate stand-in: the hole r 1.0198 is 0.6 off the pin's axis toward -X, so the wall on
+/// that side is 2.5 - 0.6 - 1.0198 = 0.8802 thick, half of it 0.4401; its narrowest wedge is
+/// 49.615 degrees, so the ball `d tan(24.808)` reaches the half wall at `d` 0.952. 0.9 builds on
+/// main and 1.0 gave a bare 1001 (Unable to Compute Geometry); now 1.0 names the distance that
+/// fits.
 #[test]
 fn a_chamfer_past_the_plate_pins_thin_wall_names_the_distance() {
     all_fixes();
-    let named = chamfers_name_the_thin_wall(plate_pin, &[1.0, 1.2], 0.96, &[0.9, 0.5]);
+    let named = chamfers_name_the_thin_wall(plate_pin, &[1.0, 1.2], 0.952, &[0.9, 0.5]);
     assert!(named > 0.9, "{named}");
 }
 
 /// The off-centre X-pin's chamfer names the same distance whatever its seams' placement
-/// (#25530): the hole's seam at -X, +X, +Y (through the thin wall) and -Y, the pin's at -Y or
-/// -Z. A seam is the surfaces' parameterisation.
+/// (#25530): the hole's seam at -X, +X, +Y (through the thin wall) and -Y, the pin's at -Y, -Z,
+/// or over its top, across the opening, which it cuts into two edges (both chamfered: one closed
+/// chain, measured at its narrowest wedge; the thin wall lies inside one of them). A seam is the
+/// surfaces' parameterisation; the named distances agree as closely as one placement's do across
+/// the sizes asked ([`chamfers_name_the_thin_wall`]).
 #[test]
 fn a_refused_chamfer_on_a_cross_hole_names_one_distance_whatever_its_seams() {
     all_fixes();
@@ -903,14 +904,21 @@ fn a_refused_chamfer_on_a_cross_hole_names_one_distance_whatever_its_seams() {
         (-90.0, 90.0),
         (-90.0, -90.0),
         (0.0, 180.0),
+        (180.0, 180.0),
     ] {
         let body = || {
             let b = x_pin_seams(0.8, pin_seam, hole_seam);
-            // the opening at 45 degrees about the hole, off every seam placed
-            let half = std::f64::consts::FRAC_1_SQRT_2;
-            let (x, y) = (10.0 + half, 0.8 + half);
-            let e = edge_within(&b, [x, y, (6.25 - y * y).sqrt()], 1e-6);
-            (b, e)
+            // the opening at 45 and -70 degrees about the hole, off every seam placed and either
+            // side of the pin's over its top (at y 0); one edge picked twice is chamfered once
+            let mut edges = Vec::new();
+            for at in [45.0_f64, -70.0] {
+                let (x, y) = (10.0 + at.to_radians().cos(), 0.8 + at.to_radians().sin());
+                let e = edge_within(&b, [x, y, (6.25 - y * y).sqrt()], 1e-6);
+                if !edges.contains(&e) {
+                    edges.push(e);
+                }
+            }
+            (b, edges)
         };
         match chamfer_fit(body, 1.0) {
             Ok(got) => named.push(((pin_seam, hole_seam), got)),
@@ -919,7 +927,7 @@ fn a_refused_chamfer_on_a_cross_hole_names_one_distance_whatever_its_seams() {
     }
     let first = named[0].1;
     assert!(
-        named.iter().all(|(_, got)| (got - first).abs() < 1e-3),
+        named.iter().all(|(_, got)| (got - first).abs() < 1e-4),
         "{named:?}"
     );
     assert!(first < 0.868 && first > 0.818, "{named:?}");
