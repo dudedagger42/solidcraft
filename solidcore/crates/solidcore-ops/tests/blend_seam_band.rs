@@ -842,8 +842,10 @@ fn chamfers_name_the_thin_wall(
             other => panic!("{d}: {other:?}, want just below {want}"),
         }
     }
+    // the limit's least near the dip is found by golden section on a limit that the climb from
+    // each size asked brackets afresh: one distance to a ten-thousandth
     assert!(
-        named.iter().all(|got| (got - named[0]).abs() < 1e-6),
+        named.iter().all(|got| (got - named[0]).abs() < 1e-4),
         "one distance at every size asked: {named:?}"
     );
     chamfer_builds(body, named[0]);
@@ -896,8 +898,9 @@ fn a_refused_chamfer_on_a_cross_hole_names_one_distance_whatever_its_seams() {
     ] {
         let body = || {
             let b = x_pin_seams(0.8, pin_seam, hole_seam);
-            let z = (6.25_f64 - 0.04).sqrt();
-            let e = edge_within(&b, [10.0, -0.2, z], 1e-6);
+            // the opening at 45 degrees about the hole, off every seam placed
+            let (x, y) = (10.0 + std::f64::consts::FRAC_1_SQRT_2, 0.8 + std::f64::consts::FRAC_1_SQRT_2);
+            let e = edge_within(&b, [x, y, (6.25 - y * y).sqrt()], 1e-6);
             (b, e)
         };
         match chamfer_fit(body, 1.0) {
