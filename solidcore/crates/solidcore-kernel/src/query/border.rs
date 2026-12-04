@@ -970,6 +970,7 @@ mod tests {
         let top = face_at(k, &mut b, p(20.0, 15.0, 20.0));
         let cut =
             Curve::from(create_line_segment(p(0.0, 15.0, 20.0), p(40.0, 15.0, 20.0)).unwrap());
+        b.set_editing_enabled(true);
         let mut state = ArenaNotifyState::new(&b);
         let mut env = state.env(None);
         let curve_ref =
@@ -987,6 +988,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(made.len(), 1, "the top split in two");
+        b.set_editing_enabled(false);
         b.refresh_cached_topology();
         b
     }
