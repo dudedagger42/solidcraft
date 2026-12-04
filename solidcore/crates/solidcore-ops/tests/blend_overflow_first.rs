@@ -75,12 +75,51 @@ fn rounded(bytes: &[u8], at: &[[f64; 3]], r: f64) -> (usize, f64, Vec<bool>) {
     let edges = edges_at(bytes, at);
     let b = Body::from_smb(bytes.to_vec(), false).unwrap();
     let made = blend(&b, Blend::Round, &edges, &[r], &[], Corners::Filled).unwrap();
+    continued_past_a_rim();
     assert!(b.check(CheckLevel::All).unwrap().is_valid());
     (
         b.counts().unwrap()[0],
         b.volume(1e-8).unwrap(),
         made.dropped,
     )
+}
+
+/// The blend track's plan of the call (BT-13): a pass that overflows records its foot as
+/// `Support::Continued` past the rim it runs off, a `Convex` border, and its plan passes `check`.
+fn continued_past_a_rim() {
+    use solidcore::blend::plan::support::Support;
+    use solidcore::query::border::Border;
+    let plans = solidcore::blend::fillet_executive::session::take_recorded_plans();
+    let continued: Vec<_> = plans
+        .iter()
+        .filter(|p| {
+            p.plan.tracks.iter().flat_map(|t| &t.pieces).any(|piece| {
+                piece.support.iter().any(|s| {
+                    matches!(s, Support::Continued { face, past: Border::Convex { beyond, .. } }
+                        if face != beyond)
+                })
+            })
+        })
+        .collect();
+    let all: Vec<_> = plans
+        .iter()
+        .map(|p| {
+            (
+                p.plan.stage,
+                &p.plan.defects,
+                p.canonical
+                    .as_ref()
+                    .map(solidcore::blend::plan::canonical::CanonicalPlan::text),
+            )
+        })
+        .collect();
+    assert!(
+        !continued.is_empty(),
+        "no Continued foot past a rim: {all:#?}"
+    );
+    for p in continued {
+        assert!(p.plan.defects.is_empty(), "{:#?}", p.plan.defects);
+    }
 }
 
 /// The plate's two top edges rounded r 2 in one call: the hole-side edge (-15, 0, 2)
