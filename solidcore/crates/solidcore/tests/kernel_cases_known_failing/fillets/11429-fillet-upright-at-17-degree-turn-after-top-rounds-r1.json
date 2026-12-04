@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#11429",
+  "reason": "[S] the fillet is larger than the faces beside its edges allow (no room: an offset leaves none inside the body): the R1 round of the upright must carry on along the crease between the two earlier R2 top rounds, and is refused there while R2 builds"
+}
