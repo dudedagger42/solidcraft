@@ -258,12 +258,26 @@ fn t_of(k: &Kernel, b: &Brep, chain: &Chain, own: usize, p: Point3, tol: f64) ->
             .ok_or_else(|| SolidError::invalid_input(OP, "a picked edge has no curve"))?;
         let interval = edge::interval(b, ce.edge)?;
         let raw = curve_closest_point(k, curve, p)?.parameter;
-        // past the edge's low end is before it along the chain, unless the chain runs
-        // against the edge
+        // which end of the curve's interval the chain reaches the edge by, read from the
+        // points (an edge's vertices need not follow its curve's parameter)
+        let from = if ce.reversed {
+            edge::end_vertex(b, ce.edge)?
+        } else {
+            edge::start_vertex(b, ce.edge)?
+        };
+        let low_first = match from {
+            Some(v) => {
+                let at = b.vertex(v)?.point;
+                curve.evaluate_point(k, interval.min())?.distance(at)
+                    <= curve.evaluate_point(k, interval.max())?.distance(at)
+            }
+            None => !ce.reversed,
+        };
+        // past the end the chain reaches the edge by is before the edge along the chain
         let before = if raw < interval.min() - tol {
-            Some(!ce.reversed)
+            Some(low_first)
         } else if raw > interval.max() + tol {
-            Some(ce.reversed)
+            Some(!low_first)
         } else {
             None
         };
@@ -278,12 +292,12 @@ fn t_of(k: &Kernel, b: &Brep, chain: &Chain, own: usize, p: Point3, tol: f64) ->
             Some(next) if next != own => at = next,
             _ => {
                 let u = raw.clamp(interval.min(), interval.max());
-                let arc = curve.length(k, &Extent1d::from_min_max(interval.min(), u), tol)?;
-                return Ok(if ce.reversed {
-                    ce.t1 - arc
+                let stretch = if low_first {
+                    Extent1d::from_min_max(interval.min(), u)
                 } else {
-                    ce.t0 + arc
-                });
+                    Extent1d::from_min_max(u, interval.max())
+                };
+                return Ok(ce.t0 + curve.length(k, &stretch, tol)?);
             }
         }
     }
