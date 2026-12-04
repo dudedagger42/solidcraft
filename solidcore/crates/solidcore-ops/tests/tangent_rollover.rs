@@ -5444,6 +5444,40 @@ mod split_suite {
         );
     }
 
+    /// The closed, valid, wrong `lblock-2strips-floor` bodies (20087.47 and 20140, DESIGN.md
+    /// 3.1) are not built here: ops refuses them as too large (the rail leaves its 1 mm strip)
+    /// and the session as a concave overflow. The application builds them, carrying the strip
+    /// on and keeping only what stands over it (`crates/kernel` `blend_wrong_way_tests`).
+    /// Known-failing: a piece that builds the closed form here flips this test with the rows.
+    #[test]
+    fn lblock_2strips_floor_is_refused_at_both_levels_not_built_wrong() {
+        let runs: Vec<(&SplitRow, Level)> = SPLIT_ROWS
+            .iter()
+            .filter(|r| r.id.starts_with("lblock-2strips-floor-"))
+            .flat_map(|r| LEVELS.map(|l| (r, l)))
+            .collect();
+        assert_eq!(runs.len(), 4);
+        let got = par_map(&runs, |&(r, level)| {
+            run(&|| row_body(r), r.picks, r.kind, r.size, level)
+        });
+        let mut wrong = Vec::new();
+        for ((r, level), o) in runs.iter().zip(&got) {
+            let today = match (o, level) {
+                (Outcome::Refused { size: Some(s), why }, Level::Ops) => {
+                    why.contains("RailLeavesFace") && *s < r.size
+                }
+                (Outcome::Refused { size: None, why }, Level::Session) => {
+                    why.contains("ConcaveOverflow")
+                }
+                _ => false,
+            };
+            if !today {
+                wrong.push(format!("{} {level:?}: {}", r.id, o.sorted(r.expect)));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
     /// The rows the session builds whose plan does not agree with the unsplit base's today,
     /// and why. A piece that makes one agree takes it off this list.
     const PLAN_FAILS: &[(&str, &str)] = &[

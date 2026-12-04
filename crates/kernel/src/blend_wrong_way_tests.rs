@@ -68,29 +68,29 @@ fn l_block_two_floor_strips() -> Body {
     body
 }
 
-/// BT-06: the wrong `LBlock-2strips-floor` body is the application's. SMLib's blend refuses the
-/// 4 mm concave round and chamfer of the floor's back edge (solidcore's ops: too large, the rail
-/// leaves its face), and [`or_carried_on`]'s fallback, `concave_overflow_round` through
-/// `carried_on_round`, carries the 1 mm strip on as a slab, blends there and keeps only the
-/// added material over the strip's outline. Known-failing: the right bodies are the unsplit
-/// block's, `20640 - 160 pi` and 20320; the chamfer keeps the trapezoid over y 19 to 20
-/// (`40 * 3.5`), the round the spandrel's part over it.
+/// The wrong `LBlock-2strips-floor` bodies are the application's (BT-06). Both SMLib blends refuse
+/// the 4 mm concave round and chamfer of the floor's back edge (the contact line leaves the strip;
+/// 2.49 fits); `fillet_removing` and `chamfer_carrying_face` then take `blend::or_carried_on`'s
+/// fallback, `concave_overflow_round` through `carried_on_round`: the strip is carried on as a
+/// slab, the blend built there, and only the added material over the strip's outline (y 19 to 20)
+/// kept. Known-failing: the right bodies are the unsplit block's, `20640 - 160 pi` and 20320.
+/// What is built is the blend's section over y 19 to 20 alone: the chamfer's trapezoid
+/// `40 * 3.5`, the round's spandrel part `40 * (4 - int_3^4 sqrt(16 - u^2) du)`.
 #[test]
-fn the_wrong_l_block_two_strip_body_is_the_carried_on_fallback_s() {
+fn the_wrong_l_block_two_strip_bodies_are_the_carried_on_fallback_s() {
     let body = l_block_two_floor_strips();
-    assert_eq!(crate::measure(&body).unwrap().volume.round(), 20000.0);
     let pick = Vec3::new(20.0, 20.0, 10.0);
-    let plain = fillet(&body, &[pick], 4.0).expect_err("SMLib refuses the round");
-    eprintln!("BT06 plain round: {plain:?}");
-    let plain = chamfer(&body, &[pick], 4.0).expect_err("SMLib refuses the chamfer");
-    eprintln!("BT06 plain chamfer: {plain:?}");
+    for plain in [fillet(&body, &[pick], 4.0), chamfer(&body, &[pick], 4.0)] {
+        let e = plain.expect_err("SMLib refuses it");
+        assert!(matches!(&e, KernelError::TooLarge(why) if why.contains("2.49 mm")), "{e}");
+    }
     let (round, gone) = crate::fillet_removing(&body, &[pick], 4.0, FilletTurn::Mitre).unwrap();
     let chamfered = crate::chamfer_carrying_face(&body, &[pick], 4.0).unwrap();
-    eprintln!(
-        "BT06 round {:.9} valid {:?} gone {gone:?}; chamfer {:.9} valid {:?}",
-        crate::measure(&round).unwrap().volume,
-        round.validity(),
-        crate::measure(&chamfered).unwrap().volume,
-        chamfered.validity()
-    );
+    assert!(gone.is_empty());
+    let strip_round = 20160.0 - 160.0 * std::f64::consts::PI + 60.0 * 7f64.sqrt() + 320.0 * 0.75f64.asin();
+    for (got, wrong) in [(&round, strip_round), (&chamfered, 20140.0)] {
+        assert!(got.validity().is_empty(), "{:?}", got.validity());
+        let v = crate::measure(got).unwrap().volume;
+        assert!((v - wrong).abs() <= 1e-6, "{v} vs {wrong}");
+    }
 }
