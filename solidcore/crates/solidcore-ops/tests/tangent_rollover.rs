@@ -4668,12 +4668,15 @@ fn reported_tangent_rollover_cases_still_build() {
 /// measured result per level; a piece that fixes a row flips its `today` in the same change.
 mod split_suite {
     use super::fixes;
+    use solidcore::blend::chamfer_side::{faces_along, sides_kept_along_chains};
     use solidcore::blend::fillet_executive::session::FilletSession;
+    use solidcore::blend::fillet_section::section::GN_THUMBWEIGHT_EQUAL_AREA;
+    use solidcore::blend::fillet_solver::p1::FilletSurfaceGeneratorType;
     use solidcore::blend::plan::canonical::CanonicalPlan;
     use solidcore::surface::procedural_blend::chamfer::ChamferSize;
     use solidcore::topology::brep::p5::{stitch_and_orient, StitchAndOrientOptions};
-    use solidcore::{EdgeId, SolidError};
-    use solidcore_ops::blend::{tangent_chain, Blend, Corners};
+    use solidcore::{EdgeId, SolidError, Vec3};
+    use solidcore_ops::blend::{chamfer_sides_facing, tangent_chain, Blend, ChamferSecond, Corners};
     use solidcore_ops::boolean::boolean;
     use solidcore_ops::split::{split_faces, Tool};
     use solidcore_ops::{
@@ -4699,6 +4702,8 @@ mod split_suite {
         BossFoot,
         Corner3,
         TwoEdges,
+        Slot,
+        QuarterCyl,
     }
 
     /// A split of the support face through `face_at` by the plane through `origin` with `normal`.
@@ -4720,6 +4725,19 @@ mod split_suite {
             reason = "no row is refused today: the row format keeps the case"
         )]
         Refused(fn() -> f64),
+        /// What the unsplit base gives, by `Outcome::same_as`: the G2 round and the two-distance
+        /// chamfer (their generation and distance definition are non-goals), and the corner on a
+        /// cylinder (no closed form here).
+        Unsplit,
+    }
+
+    /// A two-distance chamfer: the row's size along the face of each picked edge that faces
+    /// `facing` most (kept along tangent chains, as `chamfer_sides_facing` keeps it), `distance`
+    /// along the other.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    struct Second {
+        distance: f64,
+        facing: [f64; 3],
     }
 
     /// Whether a row meets its expectation today, per level.
@@ -4732,8 +4750,10 @@ mod split_suite {
     struct SplitRow {
         id: &'static str,
         base: Base,
-        kind: Blend, // Blend::Round or Blend::Chamfer
+        kind: Blend, // Blend::Round, Blend::Curvature or Blend::Chamfer
         size: f64,
+        /// A two-distance chamfer's second distance (`kind` is `Blend::Chamfer`).
+        second: Option<Second>,
         splits: &'static [Split],
         /// A point on each picked edge, after the splits.
         picks: &'static [[f64; 3]],
@@ -4782,11 +4802,26 @@ mod split_suite {
     fn two_chamfer() -> f64 {
         22560.0
     }
+    fn slot_round() -> f64 {
+        23280.0 + 2317.5 * PI + 27.0 * PI * PI
+    }
+    fn slot_chamfer() -> f64 {
+        23640.0 + 2187.0 * PI
+    }
+    fn quarter_round() -> f64 {
+        1068.75 * PI + 13.5 * PI * PI
+    }
+    fn quarter_chamfer() -> f64 {
+        1093.5 * PI
+    }
 
     /// The closed form every row of `base` blended as `kind` must give: a split never changes
     /// the solid.
     const fn closed(base: Base, kind: Blend) -> Expect {
         let round = matches!(kind, Blend::Round);
+        if matches!(kind, Blend::Curvature) {
+            return Expect::Unsplit;
+        }
         Expect::Volume(match base {
             Base::Box if round => box_round,
             Base::Box => box_chamfer,
@@ -4800,6 +4835,10 @@ mod split_suite {
             Base::Corner3 => corner_chamfer,
             Base::TwoEdges if round => two_round,
             Base::TwoEdges => two_chamfer,
+            Base::Slot if round => slot_round,
+            Base::Slot => slot_chamfer,
+            Base::QuarterCyl if round => quarter_round,
+            Base::QuarterCyl => quarter_chamfer,
         })
     }
 
@@ -4807,7 +4846,7 @@ mod split_suite {
     const fn size_of(base: Base) -> f64 {
         match base {
             Base::Box | Base::LBlock | Base::Corner3 => 4.0,
-            Base::CylRim | Base::BossFoot => 3.0,
+            Base::CylRim | Base::BossFoot | Base::Slot | Base::QuarterCyl => 3.0,
             Base::TwoEdges => 6.0,
         }
     }
@@ -4825,10 +4864,39 @@ mod split_suite {
             base,
             kind,
             size: size_of(base),
+            second: None,
             splits,
             picks,
             expect: closed(base, kind),
             today,
+        }
+    }
+
+    /// A two-distance chamfer row: the base's size along the face that faces `facing`, half of
+    /// it along the other.
+    const fn row2(
+        id: &'static str,
+        base: Base,
+        facing: [f64; 3],
+        splits: &'static [Split],
+        picks: &'static [[f64; 3]],
+        today: [Today; 2],
+    ) -> SplitRow {
+        SplitRow {
+            second: Some(Second {
+                distance: size_of(base) / 2.0,
+                facing,
+            }),
+            expect: Expect::Unsplit,
+            ..row(id, base, Blend::Chamfer, splits, picks, today)
+        }
+    }
+
+    /// `r` gated on its unsplit base only.
+    const fn unsplit(r: SplitRow) -> SplitRow {
+        SplitRow {
+            expect: Expect::Unsplit,
+            ..r
         }
     }
 
@@ -4882,13 +4950,33 @@ mod split_suite {
     const BOX_HALVES: &[[f64; 3]] = &[[7.0, 0.0, 20.0], [30.0, 0.0, 20.0]];
     const L_HALVES: &[[f64; 3]] = &[[7.0, 20.0, 10.0], [30.0, 20.0, 10.0]];
     const BOX_SHORT: &[[f64; 3]] = &[[20.0, 0.0, 20.0], [39.85, 0.0, 20.0]];
+    /// The slot's half cylinder, on its half towards y = 0.
+    const SLOT_CYL: [f64; 3] = [50.606_601_717_798_21, 4.393_398_282_201_788, 10.0];
+    /// The quarter cylinder's side, half way round.
+    const QUARTER: [f64; 3] = [10.606_601_717_798_213, 10.606_601_717_798_213, 10.0];
+    /// The slot's front top edge: its tangent chain runs on round the half cylinder's rim and
+    /// back along the rear top edge.
+    const SLOT_E: &[[f64; 3]] = &[[20.0, 0.0, 20.0]];
+    const QUARTER_E: &[[f64; 3]] = &[[10.606_601_717_798_213, 10.606_601_717_798_213, 20.0]];
+    /// The three edges at the quarter cylinder's corner `(15,0,20)`: the rim, the top edge on
+    /// y = 0 and the upright edge.
+    const QUARTER_C3: &[[f64; 3]] = &[
+        [10.606_601_717_798_213, 10.606_601_717_798_213, 20.0],
+        [7.5, 0.0, 20.0],
+        [15.0, 0.0, 10.0],
+    ];
+    /// Two-distance chamfers' first faces: the top, except the upright edges' (the left face
+    /// at the box corner, the flat y = 0 at the quarter cylinder's).
+    const UP: [f64; 3] = [0.0, 0.0, 1.0];
+    const C3_UP: [f64; 3] = [-0.2, -0.1, 1.0];
+    const QUARTER_UP: [f64; 3] = [0.0, -0.1, 1.0];
 
     /// The rows: `<base>-<transform>-<round|chamfer>`, run as a round and as an equal chamfer
     /// at the base's size. `today` is `[ops, session]`, measured on the blend track's baseline.
     #[rustfmt::skip]
     const SPLIT_ROWS: &[SplitRow] = {
-        use Base::{BossFoot, Box as Bx, Corner3, CylRim, LBlock, TwoEdges};
-        use Blend::{Chamfer as C, Round as R};
+        use Base::{BossFoot, Box as Bx, Corner3, CylRim, LBlock, QuarterCyl as Q, Slot, TwoEdges};
+        use Blend::{Chamfer as C, Curvature as G, Round as R};
         use Today::{Fails as F, Passes as P};
         &[
         // controls: no split
@@ -5005,6 +5093,49 @@ mod split_suite {
         row("corner3-corner-strip-front-chamfer", Corner3, C, &[split!(FRONT, [0.0, 0.0, 18.0], Z)], C3_FRONT, [F("failed inside: BlendFailed 1001, Unable to Compute Geometry"), F("failed inside: corner step, Unable to Compute Geometry")]),
         row("cylrim-across-top-chamfer", CylRim, C, &[split!(DISC, [5.0, 0.0, 0.0], X)], RIM_E2, [F("failed inside: BlendFailed 1001, Corner Edge Computation Failure"), F("failed inside: corner step, Corner Edge Computation Failure")]),
         row("cylrim-across-top-1pick-chamfer", CylRim, C, &[split!(DISC, [5.0, 0.0, 0.0], X)], RIM_E, [F("failed inside: BlendFailed 1001, Corner Edge Computation Failure"), F("failed inside: corner step, Corner Edge Computation Failure")]),
+        // the axes extension (BT-05): `slant` crossed with the section (round, G2 round, equal
+        // chamfer, two-distance chamfer), the far vertex the split's strip reaches (open end,
+        // a Join into the next picked edge, a three-edge corner) and the support split (plane,
+        // cylinder). G2 and two-distance rows, and the quarter cylinder's corner, are gated on
+        // their unsplit base only.
+        row("box-none-g2", Bx, G, &[], BOX_E, [P, P]),
+        row2("box-none-chamfer2", Bx, UP, &[], BOX_E, [P, P]),
+        row("box-slant-g2", Bx, G, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], BOX_E, [P, P]),
+        row2("box-slant-chamfer2", Bx, UP, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], BOX_E, [P, P]),
+        row("corner3-none-g2", Corner3, G, &[], C3_E, [P, P]),
+        row2("corner3-none-chamfer2", Corner3, C3_UP, &[], C3_E, [P, P]),
+        row("corner3-slant-round", Corner3, R, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], C3_TOP, [P, P]),
+        row("corner3-slant-chamfer", Corner3, C, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], C3_TOP, [P, P]),
+        row("corner3-slant-g2", Corner3, G, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], C3_TOP, [P, P]),
+        row2("corner3-slant-chamfer2", Corner3, C3_UP, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], C3_TOP, [P, P]),
+        row("slot-none-round", Slot, R, &[], SLOT_E, [P, P]),
+        row("slot-none-chamfer", Slot, C, &[], SLOT_E, [P, P]),
+        row("slot-none-g2", Slot, G, &[], SLOT_E, [P, P]),
+        row2("slot-none-chamfer2", Slot, UP, &[], SLOT_E, [P, P]),
+        row("slot-slant-top-round", Slot, R, &[split!(TOP, [40.0, 1.5, 0.0], [0.1, 1.0, 0.0])], SLOT_E, [P, P]),
+        row("slot-slant-top-chamfer", Slot, C, &[split!(TOP, [40.0, 1.5, 0.0], [0.1, 1.0, 0.0])], SLOT_E, [P, P]),
+        row("slot-slant-top-g2", Slot, G, &[split!(TOP, [40.0, 1.5, 0.0], [0.1, 1.0, 0.0])], SLOT_E, [P, P]),
+        row2("slot-slant-top-chamfer2", Slot, UP, &[split!(TOP, [40.0, 1.5, 0.0], [0.1, 1.0, 0.0])], SLOT_E, [P, P]),
+        row("slot-slant-cyl-round", Slot, R, &[split!(SLOT_CYL, [0.0, 10.0, 17.0], [0.0, 0.1, 1.0])], SLOT_E, [P, P]),
+        row("slot-slant-cyl-chamfer", Slot, C, &[split!(SLOT_CYL, [0.0, 10.0, 17.0], [0.0, 0.1, 1.0])], SLOT_E, [P, P]),
+        row("slot-slant-cyl-g2", Slot, G, &[split!(SLOT_CYL, [0.0, 10.0, 17.0], [0.0, 0.1, 1.0])], SLOT_E, [P, P]),
+        row2("slot-slant-cyl-chamfer2", Slot, UP, &[split!(SLOT_CYL, [0.0, 10.0, 18.5], [0.0, 0.1, 1.0])], SLOT_E, [P, P]),
+        row("quarter-none-round", Q, R, &[], QUARTER_E, [P, P]),
+        row("quarter-none-chamfer", Q, C, &[], QUARTER_E, [P, P]),
+        row("quarter-none-g2", Q, G, &[], QUARTER_E, [P, P]),
+        row2("quarter-none-chamfer2", Q, QUARTER_UP, &[], QUARTER_E, [P, P]),
+        row("quarter-slant-side-round", Q, R, &[split!(QUARTER, [0.0, 0.0, 17.0], [-0.1, 0.1, 1.0])], QUARTER_E, [P, P]),
+        row("quarter-slant-side-chamfer", Q, C, &[split!(QUARTER, [0.0, 0.0, 17.0], [-0.1, 0.1, 1.0])], QUARTER_E, [P, P]),
+        row("quarter-slant-side-g2", Q, G, &[split!(QUARTER, [0.0, 0.0, 17.0], [-0.1, 0.1, 1.0])], QUARTER_E, [P, P]),
+        row2("quarter-slant-side-chamfer2", Q, QUARTER_UP, &[split!(QUARTER, [0.0, 0.0, 18.5], [-0.05, 0.05, 1.0])], QUARTER_E, [P, P]),
+        unsplit(row("quarter-corner-none-round", Q, R, &[], QUARTER_C3, [P, P])),
+        unsplit(row("quarter-corner-none-chamfer", Q, C, &[], QUARTER_C3, [P, P])),
+        row("quarter-corner-none-g2", Q, G, &[], QUARTER_C3, [P, P]),
+        row2("quarter-corner-none-chamfer2", Q, QUARTER_UP, &[], QUARTER_C3, [P, P]),
+        unsplit(row("quarter-corner-slant-side-round", Q, R, &[split!(QUARTER, [0.0, 0.0, 17.0], [-0.1, 0.1, 1.0])], QUARTER_C3, [P, P])),
+        unsplit(row("quarter-corner-slant-side-chamfer", Q, C, &[split!(QUARTER, [0.0, 0.0, 17.0], [-0.1, 0.1, 1.0])], QUARTER_C3, [P, P])),
+        row("quarter-corner-slant-side-g2", Q, G, &[split!(QUARTER, [0.0, 0.0, 17.0], [-0.1, 0.1, 1.0])], QUARTER_C3, [P, P]),
+        row2("quarter-corner-slant-side-chamfer2", Q, QUARTER_UP, &[split!(QUARTER, [0.0, 0.0, 18.5], [-0.05, 0.05, 1.0])], QUARTER_C3, [P, P]),
         ]
     };
 
@@ -5028,6 +5159,17 @@ mod split_suite {
                 make_box([0.0; 3], [60.0, 60.0, 10.0]).unwrap(),
                 make_cylinder([30.0, 30.0, 10.0], 10.0, 15.0).unwrap(),
             ),
+            Base::Slot => union(
+                make_box([0.0; 3], [40.0, 30.0, 20.0]).unwrap(),
+                make_cylinder([40.0, 15.0, 0.0], 15.0, 20.0).unwrap(),
+            ),
+            Base::QuarterCyl => boolean(
+                make_cylinder([0.0; 3], 15.0, 20.0).unwrap(),
+                make_box([0.0, 0.0, -1.0], [20.0, 20.0, 22.0]).unwrap(),
+                BooleanOp::Intersect,
+            )
+            .unwrap()
+            .unwrap(),
         }
     }
 
@@ -5140,6 +5282,14 @@ mod split_suite {
             }
         }
 
+        /// Meets `expect`, `unsplit` being what the row's unsplit base gave at the same level.
+        fn holds(&self, expect: Expect, unsplit: &Self) -> bool {
+            match expect {
+                Expect::Unsplit => self.same_as(unsplit),
+                _ => self.meets(expect),
+            }
+        }
+
         /// The same outcome as `other`: volumes and refusal sizes equal to `1e-9` relative.
         fn same_as(&self, other: &Self) -> bool {
             match (self, other) {
@@ -5161,14 +5311,16 @@ mod split_suite {
         }
 
         /// The outcome sorted as the suite reports it.
-        fn sorted(&self, expect: Expect) -> String {
-            if self.meets(expect) {
+        fn sorted(&self, expect: Expect, unsplit: &Self) -> String {
+            if self.holds(expect, unsplit) {
                 return "passes".into();
             }
             match self {
                 Self::Built { volume, valid } => {
-                    let wanted = match expect {
-                        Expect::Volume(v) | Expect::Refused(v) => v(),
+                    let wanted = match (expect, unsplit) {
+                        (Expect::Volume(v) | Expect::Refused(v), _) => v(),
+                        (Expect::Unsplit, Self::Built { volume, .. }) => *volume,
+                        (Expect::Unsplit, _) => f64::NAN,
                     };
                     let validity = if *valid { "" } else { ", invalid" };
                     format!("built wrong ({volume:.6}, expected {wanted:.6}{validity})")
@@ -5216,10 +5368,26 @@ mod split_suite {
         }
     }
 
-    fn ops_level(b: &Body, kind: Blend, size: f64, edges: &[usize]) -> Outcome {
+    fn ops_level(
+        b: &Body,
+        kind: Blend,
+        size: f64,
+        second: Option<Second>,
+        edges: &[usize],
+    ) -> Outcome {
         let options = BlendOptions::default();
-        match blend_with(b, kind, edges, &[size], &[], Corners::Filled, options) {
-            Ok(_) => built(b),
+        let done = match second {
+            Some(two) => chamfer_sides_facing(
+                b,
+                edges,
+                size,
+                ChamferSecond::Distance(two.distance),
+                two.facing,
+            ),
+            None => blend_with(b, kind, edges, &[size], &[], Corners::Filled, options).map(|_| ()),
+        };
+        match done {
+            Ok(()) => built(b),
             Err(e) => ops_outcome(&e),
         }
     }
@@ -5268,12 +5436,24 @@ mod split_suite {
         b: &Body,
         kind: Blend,
         size: f64,
+        second: Option<Second>,
         edges: &[usize],
         plan: bool,
     ) -> (Outcome, Option<Result<CanonicalPlan, String>>) {
         let ran = session::with_body("split_suite", b, |k, br| {
             let all = br.edge_list().to_vec();
             let es: Vec<EdgeId> = edges.iter().map(|&i| all[i]).collect();
+            let along = match second {
+                Some(two) => {
+                    let [x, y, z] = two.facing;
+                    let mut leans = Vec::new();
+                    for &e in &es {
+                        leans.push(faces_along(k, br, e, Vec3::new(x, y, z))?);
+                    }
+                    sides_kept_along_chains(k, br, &es, &leans)?
+                }
+                None => Vec::new(),
+            };
             let input = if plan {
                 Some(br.clone_standing_for_self()?)
             } else {
@@ -5281,14 +5461,26 @@ mod split_suite {
             };
             let (failed, recorded) = {
                 let mut s = FilletSession::new(k, br)?;
-                let prepared = if kind == Blend::Chamfer {
-                    let sizes: Vec<ChamferSize> = es
-                        .iter()
-                        .map(|_| ChamferSize::Distances([size, size]))
-                        .collect();
-                    s.prepare_chamfers(k, &es, &sizes)
-                } else {
-                    s.prepare_constant_radius_edges(k, &es, size, 1, 1, 1.0)
+                let prepared = match kind {
+                    Blend::Chamfer => {
+                        let other = second.map_or(size, |two| two.distance);
+                        let sizes: Vec<ChamferSize> = es
+                            .iter()
+                            .map(|_| ChamferSize::Distances([size, other]))
+                            .collect();
+                        s.prepare_chamfers_along(k, &es, &sizes, &along)
+                            .map(|_| ())
+                    }
+                    // as ops prepares it
+                    Blend::Curvature => s.prepare_per_edge_constant_radius(
+                        k,
+                        &es,
+                        &[size],
+                        &[FilletSurfaceGeneratorType::BlendCurve],
+                        2,
+                        GN_THUMBWEIGHT_EQUAL_AREA,
+                    ),
+                    _ => s.prepare_constant_radius_edges(k, &es, size, 1, 1, 1.0),
                 };
                 let step = prepared
                     .and_then(|()| s.create_corners(k, None))
@@ -5334,15 +5526,14 @@ mod split_suite {
     fn run(
         body: &dyn Fn() -> Body,
         picks: &[[f64; 3]],
-        kind: Blend,
-        size: f64,
+        (kind, size, second): (Blend, f64, Option<Second>),
         level: Level,
     ) -> Outcome {
         let b = body();
         let edges = picked(&b, picks);
         catch_unwind(AssertUnwindSafe(|| match level {
-            Level::Ops => ops_level(&b, kind, size, &edges),
-            Level::Session => session_level(&b, kind, size, &edges, false).0,
+            Level::Ops => ops_level(&b, kind, size, second, &edges),
+            Level::Session => session_level(&b, kind, size, second, &edges, false).0,
         }))
         .unwrap_or_else(|p| {
             let why = p
@@ -5390,17 +5581,35 @@ mod split_suite {
         static ALL: OnceLock<Vec<[Outcome; 2]>> = OnceLock::new();
         ALL.get_or_init(|| {
             par_map(SPLIT_ROWS, |r| {
-                LEVELS.map(|level| run(&|| row_body(r), r.picks, r.kind, r.size, level))
+                LEVELS.map(|level| run(&|| row_body(r), r.picks, r.how(), level))
             })
         })
     }
 
-    /// The unsplit row of `r`'s base and kind.
-    fn reference(r: &SplitRow) -> usize {
-        SPLIT_ROWS
-            .iter()
-            .position(|u| u.base == r.base && u.kind == r.kind && u.splits.is_empty())
+    impl SplitRow {
+        fn how(&self) -> (Blend, f64, Option<Second>) {
+            (self.kind, self.size, self.second)
+        }
+
+        /// An unsplit row of `r`'s base and section.
+        fn unsplit_of(&self, r: &Self) -> bool {
+            self.splits.is_empty()
+                && self.base == r.base
+                && self.kind == r.kind
+                && self.second == r.second
+        }
+    }
+
+    /// The unsplit row of `r` among `rows`: the one with `r`'s picks, else its base's.
+    fn reference_in(rows: &[&SplitRow], r: &SplitRow) -> usize {
+        rows.iter()
+            .position(|u| u.unsplit_of(r) && u.picks == r.picks)
+            .or_else(|| rows.iter().position(|u| u.unsplit_of(r)))
             .unwrap()
+    }
+
+    fn reference(r: &SplitRow) -> usize {
+        reference_in(&SPLIT_ROWS.iter().collect::<Vec<_>>(), r)
     }
 
     #[test]
@@ -5414,8 +5623,12 @@ mod split_suite {
                     continue;
                 }
                 let got = &all[i][l];
-                if !got.meets(r.expect) || !got.same_as(&unsplit[l]) {
-                    wrong.push(format!("{} {level:?}: {}", r.id, got.sorted(r.expect)));
+                if !got.holds(r.expect, &unsplit[l]) || !got.same_as(&unsplit[l]) {
+                    wrong.push(format!(
+                        "{} {level:?}: {}",
+                        r.id,
+                        got.sorted(r.expect, &unsplit[l])
+                    ));
                 }
             }
         }
@@ -5431,8 +5644,9 @@ mod split_suite {
         let all = outcomes();
         let mut fixed = Vec::new();
         for (i, r) in SPLIT_ROWS.iter().enumerate() {
+            let unsplit = &all[reference(r)];
             for (l, level) in LEVELS.iter().enumerate() {
-                if matches!(r.today[l], Today::Fails(_)) && all[i][l].meets(r.expect) {
+                if matches!(r.today[l], Today::Fails(_)) && all[i][l].holds(r.expect, &unsplit[l]) {
                     fixed.push(format!("{} {level:?}", r.id));
                 }
             }
@@ -5469,14 +5683,11 @@ mod split_suite {
         let plans = par_map(&rows, |r| {
             let b = row_body(r);
             let edges = picked(&b, r.picks);
-            session_level(&b, r.kind, r.size, &edges, true).1
+            session_level(&b, r.kind, r.size, r.second, &edges, true).1
         });
         let mut wrong = Vec::new();
         for (r, plan) in rows.iter().zip(&plans) {
-            let u = rows
-                .iter()
-                .position(|u| u.base == r.base && u.kind == r.kind && u.splits.is_empty())
-                .unwrap();
+            let u = reference_in(&rows, r);
             let known = PLAN_FAILS.iter().any(|(id, _)| *id == r.id);
             let agrees = match (plan, &plans[u]) {
                 (Some(Ok(split)), Some(Ok(unsplit))) => split.agrees(unsplit, 1e-6),
@@ -5562,7 +5773,7 @@ mod split_suite {
         size: f64,
         level: Level,
     ) -> (Outcome, Result<(), String>) {
-        let asked = run(body, picks, kind, size, level);
+        let asked = run(body, picks, (kind, size, None), level);
         (
             asked.clone(),
             named_size_of(body, picks, kind, level, &asked),
@@ -5583,11 +5794,11 @@ mod split_suite {
         };
         let tol = body().tolerance().unwrap();
         let next = named + (1e-3 * named).max(1e3 * tol);
-        match run(body, picks, kind, named, level) {
+        match run(body, picks, (kind, named, None), level) {
             Outcome::Built { valid: true, .. } => {}
             other => return Err(format!("named {named}, which gives {other:?}")),
         }
-        match run(body, picks, kind, next, level) {
+        match run(body, picks, (kind, next, None), level) {
             Outcome::Refused { .. } => Ok(()),
             other => Err(format!("named {named}, but {next} gives {other:?}")),
         }
@@ -5748,7 +5959,7 @@ mod split_suite {
                 .collect();
             let got = par_map(&runs, |&((_, make, size), level)| {
                 let pick = make().1;
-                run(&|| make().0, &[pick], Blend::Round, size, level)
+                run(&|| make().0, &[pick], (Blend::Round, size, None), level)
             });
             for (((name, ..), level), o) in runs.iter().zip(&got) {
                 let first = &got[usize::from(*level == Level::Session)];
@@ -5767,8 +5978,20 @@ mod split_suite {
     #[test]
     #[ignore = "a measurement, run by hand"]
     fn split_rows_report() {
-        for (r, got) in SPLIT_ROWS.iter().zip(outcomes()) {
-            let s = |l: usize| got[l].sorted(r.expect);
+        for base in [Base::Slot, Base::QuarterCyl] {
+            let b = base_body(base);
+            let (_, order) = b.to_record().unwrap();
+            let f = |p: [f64; 3]| b.face_at(&order, p, 1e-5).unwrap();
+            println!("PROBE|{base:?}|{:?}|top {:?} disc {:?}|cyl {:?} {:?}", b.counts(), f([20.0, 15.0, 20.0]), f([50.0, 15.0, 20.0]), f(SLOT_CYL), f([50.606_601_717_798_21, 25.606_601_717_798_21, 10.0]));
+        }
+        for r in SPLIT_ROWS.iter().filter(|r| matches!(r.base, Base::Slot | Base::QuarterCyl | Base::Corner3)) {
+            let b = row_body(r);
+            println!("PICKS|{}|{:?}|{:?}", r.id, b.counts(), picked(&b, r.picks));
+        }
+        let all = outcomes();
+        for (r, got) in SPLIT_ROWS.iter().zip(all) {
+            let unsplit = &all[reference(r)];
+            let s = |l: usize| got[l].sorted(r.expect, &unsplit[l]);
             println!("SPLIT|{}|{}|{}", r.id, s(0), s(1));
         }
         let probes: Vec<(&SizeRow, Level)> = SIZE_ROWS
