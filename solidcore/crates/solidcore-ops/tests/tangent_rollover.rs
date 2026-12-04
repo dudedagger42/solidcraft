@@ -5983,6 +5983,30 @@ mod split_suite {
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
+    #[test]
+    #[ignore = "probe"]
+    fn zz_fuel_probe() {
+        fixes();
+        let cases: &[(&str, Base, Blend, &[[f64; 3]])] = &[
+            ("box round", Base::Box, Blend::Round, BOX_E),
+            ("slot round", Base::Slot, Blend::Round, SLOT_E),
+            ("corner round", Base::Corner3, Blend::Round, C3_E),
+            ("box g2", Base::Box, Blend::Curvature, BOX_E),
+            ("quarter g2", Base::QuarterCyl, Blend::Curvature, QUARTER_E),
+        ];
+        for &(name, base, kind, picks) in cases {
+            for limit in [100_000u64, 1_000_000, 10_000_000] {
+                for level in LEVELS {
+                    let t = std::time::Instant::now();
+                    let o = solidcore_ops::fuel::within(solidcore_ops::fuel::Fuel::Limit(limit), || {
+                        run(&|| base_body(base), picks, (kind, size_of(base), None), level)
+                    });
+                    eprintln!("FUEL|{name}|{limit}|{level:?}|{:.1}s|{o:?}", t.elapsed().as_secs_f64());
+                }
+            }
+        }
+    }
+
     /// Prints every row's result at both levels as the suite sorts it: how the rows' `today`
     /// were measured.
     #[test]
