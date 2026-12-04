@@ -14,7 +14,11 @@
 //! radius carries nothing. A border lies inside the band where its edge comes nearer the chain
 //! edge than the middle of the piece's rail lies from the edge's line. An edge is smooth by
 //! `test_manifold_tangent_rollover` at the solver's tangency tolerance, as for the whole
-//! roll-over producer, and `same_surface` where `faces_continue` proves a split.
+//! roll-over producer, and `same_surface` where `faces_continue` proves a split. The application
+//! carries a face only for a single pick after the plain blend is refused; this records it on
+//! every chain edge of every session. A border is judged at the rail's middle, so one crossed
+//! partway is recorded on the whole piece (a partway switch is BT-11's). The border's nearness
+//! is the least 3D distance between its edge and the chain edge.
 
 use crate::blend::carried_face::{carried_faces, CarriedFace};
 use crate::blend::fillet_executive::session::SolverObject;
