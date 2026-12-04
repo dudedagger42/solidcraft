@@ -27,7 +27,7 @@ use super::blend_plan::{PlanInput, PlanStage};
 use super::track::{Chain, TrackBuilder};
 use crate::blend::fillet_corner::p3::FilletCorner;
 use crate::blend::fillet_executive::session::SolverObject;
-use crate::blend::fillet_geom::p1::FilletBrep;
+use crate::blend::fillet_geom::p1::{FilletBrep, FilletSolverId};
 use crate::kernel::Kernel;
 use crate::topology::Brep;
 use crate::Result;
@@ -44,6 +44,9 @@ pub struct ProduceCx<'a> {
     pub pseudo: &'a FilletBrep,
     /// The session's solvers, indexed by `FilletSolverId.0`.
     pub solvers: &'a [Option<SolverObject>],
+    /// The solvers the executive builds from, once it has joined smooth sequences (BT-03):
+    /// a producer reads these and no other. Empty: every live solver.
+    pub active: &'a [FilletSolverId],
     /// The session's corners, indexed by `FilletCornerId.0`.
     pub corners: &'a [FilletCorner],
     /// What the call asked for.

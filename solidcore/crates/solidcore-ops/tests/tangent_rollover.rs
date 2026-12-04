@@ -5303,9 +5303,13 @@ mod split_suite {
                     .and_then(|()| s.do_filleting(k, None));
                 (step.err().map(|e| session_outcome(&s, &e)), s.take_plan())
             };
-            let plan = recorded
-                .zip(input.as_ref())
-                .map(|(p, input)| p.canonical(k, input).map_err(|e| e.to_string()));
+            let plan = recorded.zip(input.as_ref()).map(|(p, input)| {
+                if p.defects.is_empty() {
+                    p.canonical(k, input).map_err(|e| e.to_string())
+                } else {
+                    Err(format!("defects {:?}", p.defects))
+                }
+            });
             if failed.is_some() {
                 return Ok(SessionRun { failed, plan });
             }
@@ -5440,10 +5444,23 @@ mod split_suite {
         );
     }
 
+    /// The rows the session builds whose plan does not agree with the unsplit base's today,
+    /// and why. A piece that makes one agree takes it off this list.
+    const PLAN_FAILS: &[(&str, &str)] = &[
+        (
+            "cylrim-chord-round",
+            "the rim's seam vertex lies inside the chord's arc: two pieces overlap there              (GapBetweenPieces -6.77), the old seam pieces (BT-19 reports, BT-56)",
+        ),
+        (
+            "cylrim-chord-chamfer",
+            "the rim's seam vertex lies inside the chord's arc: two pieces overlap there              (GapBetweenPieces -6.77), the old seam pieces (BT-19 reports, BT-56)",
+        ),
+    ];
+
     /// Invariant 3 on the plans: the canonical plan of a split row the session builds agrees
-    /// with its unsplit base's.
+    /// with its unsplit base's (and has no defect), except the rows of `PLAN_FAILS`, which
+    /// must still not.
     #[test]
-    #[ignore = "needs BT-03"]
     fn split_plans_agree_with_the_unsplit_plan() {
         let rows: Vec<&SplitRow> = SPLIT_ROWS
             .iter()
@@ -5460,20 +5477,24 @@ mod split_suite {
                 .iter()
                 .position(|u| u.base == r.base && u.kind == r.kind && u.splits.is_empty())
                 .unwrap();
-            match (plan, &plans[u]) {
-                (Some(Ok(split)), Some(Ok(unsplit))) => {
-                    if !split.agrees(unsplit, 1e-6) {
-                        wrong.push(format!(
-                            "{}:\n{}\nunsplit:\n{}",
-                            r.id,
-                            split.text(),
-                            unsplit.text()
-                        ));
-                    }
-                }
-                (split, unsplit) => {
-                    wrong.push(format!("{}: plan {split:?}, unsplit {unsplit:?}", r.id));
-                }
+            let known = PLAN_FAILS.iter().any(|(id, _)| *id == r.id);
+            let agrees = match (plan, &plans[u]) {
+                (Some(Ok(split)), Some(Ok(unsplit))) => split.agrees(unsplit, 1e-6),
+                _ => false,
+            };
+            if agrees && known {
+                wrong.push(format!("{}: now agrees (take it off PLAN_FAILS)", r.id));
+            } else if !agrees && !known {
+                let text = |p: &Option<Result<CanonicalPlan, String>>| match p {
+                    Some(Ok(p)) => p.text(),
+                    other => format!("{other:?}"),
+                };
+                wrong.push(format!(
+                    "{}:\n{}\nunsplit:\n{}",
+                    r.id,
+                    text(plan),
+                    text(&plans[u])
+                ));
             }
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));

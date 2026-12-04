@@ -824,3 +824,270 @@ fn a_session_run_step_by_step_reads_its_rounds_as_do_fillet_does() {
         "do_fillet {whole_counts:?}"
     );
 }
+
+/// The blend plan a session records (blend track BT-01, BT-03): the plain trace's pieces, the
+/// events at the chain's ends, and rails that are the built rails.
+#[allow(clippy::unwrap_used)] // test helpers
+mod plan_records {
+    use solidcore::blend::blend_corner::{BlendChamferCorner, BlendEnd, TurnChoice};
+    use solidcore::blend::fillet_executive::session::{
+        record_blend_plans, take_recorded_plans, FilletSession,
+    };
+    use solidcore::blend::plan::blend_plan::{BlendPlan, PlanStage, SectionKind, SizeLaw};
+    use solidcore::blend::plan::event::{EventKind, SwitchChoice};
+    use solidcore::blend::plan::support::Support;
+    use solidcore::math::{Point3, PI};
+    use solidcore::primitive::api_primitives::{create_box, create_cylinder};
+    use solidcore::query::api_queries::edge_closest_point;
+    use solidcore::surface::procedural_blend::chamfer::ChamferSize;
+    use solidcore::topology::brep::p5::{stitch_and_orient, StitchAndOrientOptions};
+    use solidcore::topology::{Brep, EdgeId};
+    use solidcore::Kernel;
+
+    /// The edge of `b` through `p`.
+    fn edge_through(k: &Kernel, b: &Brep, p: Point3) -> EdgeId {
+        b.edges()
+            .ids()
+            .find(|&e| edge_closest_point(k, b, e, p).unwrap().closest.distance < 1e-9)
+            .unwrap()
+    }
+
+    /// `kind` (a radius, or a chamfer's distance) on the edge of `b` through `p`, built; the
+    /// plan the session recorded, and the body's distance from each piece's rails.
+    fn blended(k: &mut Kernel, b: &mut Brep, p: Point3, size: f64, chamfer: bool) -> BlendPlan {
+        let e = edge_through(k, b, p);
+        let plan = {
+            let mut s = FilletSession::new(k, b).unwrap();
+            if chamfer {
+                s.prepare_chamfers(k, &[e], &[ChamferSize::Distances([size, size])])
+                    .unwrap();
+            } else {
+                s.prepare_constant_radius_edges(k, &[e], size, 1, 1, 1.0)
+                    .unwrap();
+            }
+            s.do_fillet(k).unwrap();
+            assert_eq!(s.plan().unwrap().input.picks, [e]);
+            s.take_plan().unwrap()
+        };
+        stitch_and_orient(k, b, &StitchAndOrientOptions::default()).unwrap();
+        plan
+    }
+
+    /// Every piece's rails lie on edges of the built body, within its tolerance, at 17
+    /// stations each.
+    fn rails_are_built(k: &Kernel, b: &Brep, plan: &BlendPlan) {
+        let tol = b.tolerance().max(1e-9);
+        for piece in plan.tracks.iter().flat_map(|t| &t.pieces) {
+            for rail in &piece.rails {
+                let [r0, r1] = rail.range;
+                for i in 0..=16 {
+                    let u = r0 + (r1 - r0) * f64::from(i) / 16.0;
+                    let p = rail.curve.evaluate_point(k, u).unwrap();
+                    let d = b
+                        .edges()
+                        .ids()
+                        .map(|e| edge_closest_point(k, b, e, p).unwrap().closest.distance)
+                        .fold(f64::INFINITY, f64::min);
+                    assert!(
+                        d <= tol,
+                        "a rail point {p:?} lies {d} from every built edge"
+                    );
+                }
+            }
+        }
+    }
+
+    /// A round and a chamfer on the box's top front edge: one open track of length 40, one
+    /// piece from end to end on the top and the front, an `End` on its end faces at each end,
+    /// today's policy, no defect; its rails are the built rails.
+    #[test]
+    fn a_box_edge_records_one_piece_between_its_ends() {
+        for chamfer in [false, true] {
+            let mut k = Kernel::default();
+            let mut b = create_box(&mut k, Point3::new(0.0, 0.0, 0.0), 40.0, 30.0, 20.0).unwrap();
+            let plan = blended(&mut k, &mut b, Point3::new(20.0, 0.0, 20.0), 4.0, chamfer);
+            assert_eq!(plan.stage, PlanStage::Classified);
+            assert!(plan.defects.is_empty(), "{:?}", plan.defects);
+            assert_eq!(plan.input.policy.smooth, SwitchChoice::Next);
+            assert_eq!(plan.input.policy.turn, TurnChoice::Mitre);
+            assert_eq!(plan.input.policy.chamfer_corner, BlendChamferCorner::Mitre);
+            let [track] = plan.tracks.as_slice() else {
+                panic!("{:?}", plan.tracks.len());
+            };
+            assert!(!track.chain.closed);
+            assert!((track.chain.edges[0].t1 - 40.0).abs() < 1e-9);
+            if chamfer {
+                assert_eq!(track.section, SectionKind::Chamfer);
+                assert_eq!(track.size, SizeLaw::Offsets([4.0, 4.0]));
+            } else {
+                assert_eq!(track.section, SectionKind::Circle);
+                assert_eq!(track.size, SizeLaw::Constant(4.0));
+            }
+            let [piece] = track.pieces.as_slice() else {
+                panic!("{:?}", track.pieces.len());
+            };
+            assert!(piece.spine.t0.abs() < 1e-6 && (piece.spine.t1 - 40.0).abs() < 1e-6);
+            assert!(piece
+                .support
+                .iter()
+                .all(|s| matches!(s, Support::Face { .. })));
+            assert_ne!(piece.support[0], piece.support[1]);
+            let ends: Vec<(f64, BlendEnd)> = track
+                .events
+                .iter()
+                .map(|e| match e.kind {
+                    EventKind::End { end, .. } => (e.at.t, end),
+                    ref other => panic!("{other:?}"),
+                })
+                .collect();
+            assert_eq!(ends.len(), 2, "{ends:?}");
+            assert!(ends[0].0.abs() < 1e-9 && (ends[1].0 - 40.0).abs() < 1e-9);
+            assert!(ends.iter().all(|(_, end)| *end == BlendEnd::OnEndFace));
+            rails_are_built(&k, &b, &plan);
+        }
+    }
+
+    /// A round on a cylinder's top rim: one closed track round the rim, one piece, its one
+    /// `Closes`; its rails are the built rails.
+    #[test]
+    fn a_rim_records_one_closed_piece() {
+        let mut k = Kernel::default();
+        let mut b = create_cylinder(&mut k, Point3::new(0.0, 0.0, 0.0), 15.0, 20.0).unwrap();
+        let plan = blended(&mut k, &mut b, Point3::new(0.0, 15.0, 20.0), 3.0, false);
+        assert!(plan.defects.is_empty(), "{:?}", plan.defects);
+        let [track] = plan.tracks.as_slice() else {
+            panic!("{:?}", plan.tracks.len());
+        };
+        assert!(track.chain.closed);
+        let length = 2.0 * PI * 15.0;
+        assert!((track.chain.edges[0].t1 - length).abs() < 1e-6);
+        assert_eq!(track.pieces.len(), 1);
+        assert!(matches!(track.ends().unwrap()[0].kind, EventKind::Closes));
+        assert_eq!(track.events.len(), 1);
+        rails_are_built(&k, &b, &plan);
+    }
+
+    /// Rounds the edges of `b` through `points` at `size` in one session; the plan.
+    fn rounded(k: &mut Kernel, b: &mut Brep, points: &[Point3], size: f64) -> BlendPlan {
+        let edges: Vec<EdgeId> = points.iter().map(|&p| edge_through(k, b, p)).collect();
+        let plan = {
+            let mut s = FilletSession::new(k, b).unwrap();
+            s.prepare_constant_radius_edges(k, &edges, size, 1, 1, 1.0)
+                .unwrap();
+            s.do_fillet(k).unwrap();
+            s.take_plan().unwrap()
+        };
+        stitch_and_orient(k, b, &StitchAndOrientOptions::default()).unwrap();
+        plan
+    }
+
+    /// The top edges of a box whose vertical edges are rounded r 5 continue each other G1:
+    /// three of them (two lines and the arc between) are one open chain of their lengths; all
+    /// eight are one closed chain. With one vertical left sharp, the seven top edges are one
+    /// open chain: it does not close across the sharp corner.
+    #[test]
+    fn tangent_edges_make_one_chain() {
+        let mut k = Kernel::default();
+        let base = |k: &mut Kernel| {
+            let mut b = create_box(k, Point3::new(0.0, 0.0, 0.0), 40.0, 30.0, 20.0).unwrap();
+            let verticals = [(0.0, 0.0), (40.0, 0.0), (40.0, 30.0), (0.0, 30.0)];
+            rounded(
+                k,
+                &mut b,
+                &verticals.map(|(x, y)| Point3::new(x, y, 10.0)),
+                5.0,
+            );
+            b
+        };
+        let arc = 5.0 * PI / 2.0;
+        let c = 5.0 * (1.0 - core::f64::consts::FRAC_1_SQRT_2);
+        let three = [
+            Point3::new(20.0, 0.0, 20.0),
+            Point3::new(c, c, 20.0),
+            Point3::new(0.0, 15.0, 20.0),
+        ];
+        let mut open = base(&mut k);
+        let plan = rounded(&mut k, &mut open, &three, 1.0);
+        let [track] = plan.tracks.as_slice() else {
+            panic!("{:?}", plan.tracks.len());
+        };
+        let chain = &track.chain;
+        assert!(!chain.closed);
+        assert_eq!(chain.edges.len(), 3);
+        let length = 30.0 + 20.0 + arc;
+        assert!((chain.edges[2].t1 - length).abs() < 1e-6, "{chain:?}");
+        for pair in chain.edges.windows(2) {
+            assert!((pair[0].t1 - pair[1].t0).abs() < 1e-12);
+        }
+        let all: Vec<Point3> = [
+            (20.0, 0.0),
+            (40.0, 15.0),
+            (20.0, 30.0),
+            (0.0, 15.0),
+            (c, c),
+            (40.0 - c, c),
+            (40.0 - c, 30.0 - c),
+            (c, 30.0 - c),
+        ]
+        .map(|(x, y)| Point3::new(x, y, 20.0))
+        .to_vec();
+        let mut b = base(&mut k);
+        let plan = rounded(&mut k, &mut b, &all, 1.0);
+        let [track] = plan.tracks.as_slice() else {
+            panic!("{:?} {:?}", plan.tracks.len(), plan.defects);
+        };
+        let chain = &track.chain;
+        assert!(chain.closed);
+        assert_eq!(chain.edges.len(), 8);
+        let length = 2.0 * (30.0 + 20.0) + 4.0 * arc;
+        assert!((chain.edges[7].t1 - length).abs() < 1e-6, "{chain:?}");
+
+        let mut sharp = create_box(&mut k, Point3::new(0.0, 0.0, 0.0), 40.0, 30.0, 20.0).unwrap();
+        let three_verticals = [(40.0, 0.0), (40.0, 30.0), (0.0, 30.0)];
+        rounded(
+            &mut k,
+            &mut sharp,
+            &three_verticals.map(|(x, y)| Point3::new(x, y, 10.0)),
+            5.0,
+        );
+        // the first pick starts at the sharp corner
+        let seven: Vec<Point3> = [
+            (20.0, 0.0),
+            (40.0, 15.0),
+            (20.0, 30.0),
+            (0.0, 15.0),
+            (40.0 - c, c),
+            (40.0 - c, 30.0 - c),
+            (c, 30.0 - c),
+        ]
+        .map(|(x, y)| Point3::new(x, y, 20.0))
+        .to_vec();
+        let plan = rounded(&mut k, &mut sharp, &seven, 1.0);
+        let chains: Vec<_> = plan.tracks.iter().map(|t| &t.chain).collect();
+        let [chain] = chains.as_slice() else {
+            panic!("{chains:?} {:?}", plan.defects);
+        };
+        assert!(!chain.closed);
+        assert_eq!(chain.edges.len(), 7);
+        let length = 35.0 + 20.0 + 30.0 + 25.0 + 3.0 * arc;
+        assert!((chain.edges[6].t1 - length).abs() < 1e-6, "{chain:?}");
+    }
+
+    /// While recording is on, each session's last plan is kept with its canonical form, and
+    /// taking them empties the record.
+    #[test]
+    fn a_recorded_plan_is_kept_with_its_canonical_form() {
+        record_blend_plans();
+        let mut k = Kernel::default();
+        let mut b = create_box(&mut k, Point3::new(0.0, 0.0, 0.0), 40.0, 30.0, 20.0).unwrap();
+        blended(&mut k, &mut b, Point3::new(20.0, 0.0, 20.0), 4.0, false);
+        let kept = take_recorded_plans();
+        let [one] = kept.as_slice() else {
+            panic!("{}", kept.len());
+        };
+        assert_eq!(one.plan.stage, PlanStage::Classified);
+        let text = one.canonical.as_ref().unwrap().text();
+        assert!(text.contains("track 0: open length 40.000000"), "{text}");
+        assert!(take_recorded_plans().is_empty());
+    }
+}

@@ -593,10 +593,11 @@ impl TrackBuilder {
     pub fn event(&mut self, at: Place, kind: EventKind, source: EventSource, margin: f64,
                  resolution: Resolution, tol: f64) -> EventId;
     /// Records that `side`'s foot switches support at `at`: splits the piece that holds `at.t`
-    /// there, adds the `Switch` event, and gives the later part the support `to` and the border
-    /// appended to its `across`.
+    /// there, adds the `Switch` event, and gives the later part the support `to`, the border
+    /// appended to its `across`, and the rails `rails` (BT-03). The earlier part keeps its
+    /// rails' curves, each cut at the stretch proportional to its stretch of the track.
     pub fn switch(&mut self, side: Side, at: Place, border: Border, choice: SwitchChoice,
-                  to: Support, margin: f64, tol: f64) -> Result<EventId>;
+                  to: Support, rails: [Rail; 2], margin: f64, tol: f64) -> Result<EventId>;
     /// Sets `first_size` of an event (`plan::size`).
     pub fn size(&mut self, event: EventId, fit: FitSize<EdgeId>) -> Result<()>;
     /// Orders pieces and events, links each piece's `ends`, and checks invariant 2. A piece end
@@ -972,6 +973,7 @@ if let Err(failed) = self.classify_solver_rails(k, access) {
 }
 access.creation_record_plan(k, PlanStage::Classified)?;        // new
 access.creation_check_closure(k)?;                             // new; default Ok(()); BT-53 fills it
+                                    // fn creation_check_closure(&mut self, _k: &Kernel) -> Result<()>
 let fillet = self.build_fillet_faces(k, access)?;
 ```
 
@@ -1008,6 +1010,8 @@ pub struct PlanSummary {
     /// `Some(size)` when the plan refuses and the event names a size.
     pub refused_size: Option<f64>,
     pub canonical: String,
+    /// The plan's defects, as text (BT-03; empty for a sound plan).
+    pub defects: Vec<String>,
 }
 ```
 
@@ -1119,6 +1123,69 @@ The other invariants are tests, not `check`:
 | 7 | Nothing above the session matches a blend error to try another construction | the layer gate (BT-07): a list of the sites in `solidcore-ops/src/blend.rs`, `crates/kernel/src/blend*.rs`, `crates/smlib/src/core/blend.rs` and `crates/doc/src/eval.rs` that match a blend `Err` and then call a blend, a boolean or a pass again; the list only shrinks and is empty after BT-55 |
 
 ---------------------------------------------------------------------------------------------------
+
+### 2.11 As built (BT-01 to BT-03)
+
+What the code does where this section left a choice open, or departs from it:
+- `PlanDefect`'s variants are in name order (`error/blend.rs` tests every enum under `error/blend/` is
+  sorted); `error/blend.rs` also has `mod plan;`. Every public item has a doc comment (`missing_docs`).
+- `session.rs` overrides `creation_record_plan` in its `BrepCreationAccess` impl; the live session
+  records, the goldens' adapter does not. `record_plan` carries `#[expect(clippy::unnecessary_wraps)]`
+  until BT-37 makes it fallible.
+- `TrackBuilder`: `finish` links ends within the largest `tol` any `event` or `switch` was given; on a
+  closed chain the chain's length is the place `t = 0`. `piece()` refuses only a non-finite or backwards
+  spine; `finish` reports an overlap as a negative `GapBetweenPieces`, and also reports
+  `EventWithoutResolution`. `switch` refuses `Stop` and a negative or non-finite `tol`; a repeated equal
+  switch is a no-op. Added read accessors `chain()`, `spines()`, `has_event_at()`.
+- `read.rs` is plain lookups (BT-01).
+- A plan from an earlier call is dropped at `creation_smooth`, the first step of every
+  `create_fillet_brep`, with its kept copy (below): a refusal before the trace leaves no plan (BT-03).
+- The recorder (BT-03) builds chains as 2.4 says (G1 against the chain's end edge; a chain closes only
+  where its last edge continues its first G1); a chain's size and section are its first solver's.
+  Until BT-16, BT-17 and BT-20 record them, it gives each chain end and inner vertex that no event
+  names the event the session's corner there stands for (`End` for an End corner, `VertexRegion`
+  otherwise, `Closes` at a closed chain's start; a corner with no blend class is a `NotRecorded`
+  defect; a vertex where the trace recorded a representation `Switch` carries none). An open chain's end event lies at the `t` where its pieces end, its point the vertex's.
+  **BT-16, BT-17 and BT-20 delete this fallback** in `session/plan.rs` when they record these events.
+- The trace (BT-03): side A is the first chain edge's first edge use's side; on each chain edge it is
+  the edge use whose orientation, taken the way the chain runs over that edge, matches, and a rail goes to the face its pseudo-B-rep edge names (`orig_face`), which is also its piece's
+  support; a rail's range is the stretch of its curve between its edge's vertices. Where a side's face
+  changes between two pieces across an edge `faces_continue` proves a split, it writes that `Switch`
+  (`Smooth`, `same_surface: true`); where two pieces on the same faces meet at a vertex a side face's
+  seam arrives at, a `Switch` across that `Border::Seam` (the old pipeline's seam pieces; BT-19 reports
+  them). Pieces are `Exact` for an exact-class geometry, else `Bracketed` by the geometry's deviations.
+- `check` (BT-03): invariants 1 and 2 (a closed track's pieces must go all the way round). Invariant 1 measures the distance to the support's surface over its
+  natural domain grown by half (not the trimmed face: BT-08), to the pipe for `EdgePipe`; `Blend` is not
+  measured yet. A failed query is `NotRecorded { producer: "check" }`.
+- `canonical` (BT-03): a foot is its support kind, its surface class and the two ends of its rail over
+  the merged piece (not the rail between them); feet are ordered by the first piece, tracks by length and
+  first foot; an open track runs from its lower end; a closed track's places are measured from its event
+  at the lowest point other than `Closes` (with none, its feet are compared by kind and class only), and
+  its direction is the chain's.
+- Ops: `run_with` turns `record_blend_plans` on at each kernel call's start and off at its end (so a
+  session outside ops keeps nothing); a session keeps the plan of its classification or failure with
+  its canonical form. `take_blend_plans` gives the last kernel call's plans (a blend that runs several
+  kernel calls gives its last call's); `PlanSummary` carries `defects`.
+- Cost (BT-03), counted, every fillet, at `Traced` and `Classified` (and `Failed`): per piece the trace
+  makes 4 rail-end evaluations, and 4 closest points, 4 arc lengths and 8 end evaluations on its own
+  chain edge (a place is measured from the end the chain reaches the edge by, read from the points; a
+  closed curve's parameter is brought back a period), 2 closest points per rail for its stretch, and
+  `check` 34 rail evaluations and 34 surface projections; per chain one arc length per edge and one G1
+  test per joint. In ops, the canonical form adds 4 rail evaluations per merged piece, at
+  `Classified` and at `Failed`.
+- Known, not handled (BT-03): a geometry that runs over several chain edges is placed on its own edge
+  only; one that crosses a closed chain's `t = 0` gets the complement of its span; a rail's parameters
+  on a periodic rail are not kept inside its interval. The `chord` rows of the split suite show the
+  second. `ProduceCx` gained `active`, the solvers the executive builds from after joining smooth
+  sequences (snapshotted at `creation_smooth`); `PlanInput.picks` are those solvers' edges. A
+  composite curve of a joined sequence is projected on globally, so a nearer stretch of the same
+  sequence can misplace a rail end (a narrow neck).
+- The session-level plan tests are in `solidcore/crates/solidcore/tests/fillet_session.rs`
+  (`plan_records`).
+- The split suite (BT-02) runs its session level inside `session::with_body` on the ops body, with
+  `create_corners`, the chamfer corners bevelled, `do_filleting` and `stitch_and_orient`; its seam rows use
+  a notch 4 wide and 3 deep and an r 1 rim round, rounds only. `split_plans_agree_with_the_unsplit_plan`
+  keeps a known-failing list (`PLAN_FAILS`: the `chord` rows, whose arc holds the rim's seam vertex).
 
 ## 3. Test assets
 
@@ -1238,7 +1305,9 @@ an equal chamfer at the base's size. "Fails" below is the ops-level result measu
 build one day older than the baseline; BT-02 re-measures both levels on the baseline sha and writes
 what it finds into `today`.
 
-Rows that fail today (28). These are the suite's reason to exist.
+Rows that fail today (28). These are the suite's reason to exist. (BT-02 measured 24 of them failing at
+ops and session level: `slant` and `slant-both` build the closed form at both levels and fail only in
+the application, so their `today` is `Passes`.)
 
 | transform | base | splits (face point; plane origin; normal) | picks | today, round / chamfer |
 |---|---|---|---|---|
@@ -1272,7 +1341,7 @@ Rows that pass today and must keep passing (controls). BT-02 enters all of them.
 | `1strip` (one strip inside the band) | `Box` top `(0,2,0)`,Y; `CylRim` side `(0,0,18.5)`,Z; `LBlock` floor `(0,18,0)`,Y and wall `(0,0,12)`,Z; `BossFoot` boss wall `(0,0,11.5)`,Z | one |
 | `1in-1out` | `Box` top y = 2 and 8; `LBlock` floor y = 18 and 10; `BossFoot` wall z = 11.5 and 18 | two |
 | `2strips-side`, `3strips-side` | `CylRim` side z = 19 and 18; z = 19, 18.2, 17.5 | two, three |
-| `slant-floor`, `slant-wall` | `LBlock` floor `(0,18,0)`, normal `(0.1,1,0)`; wall `(0,0,12)`, normal `(0.1,0,1)` | one |
+| `slant-floor`, `slant-wall` | `LBlock` floor `(0,18,0)`, normal `(0.1,1,0)`; wall `(20,0,14)`, normal `(0.1,0,1)` (BT-02: through `(0,0,12)` the plane meets the picked edge at the pick point) | one |
 | `across` (split reaching the picked edge, both halves picked) | `Box` top `(15,0,0)`,X with picks `(7,0,20)`, `(30,0,20)`; `LBlock` floor `(15,0,0)`,X with picks `(7,20,10)`, `(30,20,10)` | one |
 | `across-1pick` | `Box` top `(15,0,0)`,X with pick `(30,0,20)` and its tangent chain | one |
 | `across-short` (0.3 mm chain piece) | `Box` top `(39.7,0,0)`,X with picks `(20,0,20)`, `(39.85,0,20)` | one |
@@ -1288,8 +1357,9 @@ Congruent placements must give equal volumes to `1e-9` relative.
 Probe rows for invariant 4 (not metamorphic; no closed-form volume, so they gate only on the named
 size property): a plate `[0,0,0]`-`[60,40,10]` with an R 8 round on its top edge through
 `(60,20,10)`, joined with a boss of radius 10 and height 15 at `(38,20,10)`; the boss's foot through
-`(38,30,10)` is rounded at r 3, 4.5, 6 and 9 and chamfered at the same sizes. Today r 9 is refused
-naming 3.99 although 4.5 and 6 build: `Today::Fails`.
+`(38,30,10)` is rounded at r 3, 4.5, 6 and 9 and chamfered at the same sizes. Measured by BT-02: r and d 4.5 and 6 are refused at ops naming 3.99 while 4.0 builds, and refused with no
+size at session level; 9 builds although 4.5 is refused naming 3.99 (the test also checks that no probe
+size above a named one builds). All of 4.5, 6 and the ops level of 9 are `Today::Fails`.
 
 **The axes extension (BT-05)** crosses the `slant` transform with: section kind {round, G2 round,
 equal chamfer, two-distance chamfer}; the far vertex {open end, Join into a second picked edge, a
