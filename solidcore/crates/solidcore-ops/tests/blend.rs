@@ -5053,7 +5053,7 @@ fn the_faces_a_round_is_carried_on_past_are_the_kernels() {
     let plain = swept(&profile, 10.0);
     let e = nearest_edge(&plain, [20.0, 20.0, 5.0]);
     blend(&plain, Blend::Round, &[e], &[6.0], &[], Corners::Filled).unwrap();
-    assert_carried_plan(false, "the L");
+    assert_carried_plan(Carried::NoSession, "the L");
     // With its face y = 20 turning into a round of 16 at x = 24, both faces are still carried
     // on, and the round of 6 reaching x = 26 crosses the tangent edge at x = 24 on that side.
     let rounded = swept(
@@ -5076,19 +5076,32 @@ fn the_faces_a_round_is_carried_on_past_are_the_kernels() {
         2
     );
     blend(&rounded, Blend::Round, &[e], &[6.0], &[], Corners::Filled).unwrap();
-    assert_carried_plan(true, "the L turning into a round");
+    assert_carried_plan(Carried::Crossed, "the L turning into a round");
+    // A round of 3 touches y = 20 at x = 23, short of the tangent edge: it crosses nothing.
+    blend(&rounded, Blend::Round, &[e], &[3.0], &[], Corners::Filled).unwrap();
+    assert_carried_plan(Carried::Clear, "the L turning into a round, rounded 3");
 }
 
-/// The plan of the last blend's last session passes `check` and has one track. With
-/// `crossed`, one foot of each piece crosses one `Smooth` border, the one a carried face
-/// stands for, and the other none; without, no foot crosses a border, or the blend ran no
-/// fillet session (the plain L's round records no plan).
-fn assert_carried_plan(crossed: bool, what: &str) {
+/// What the plan of a blend on a carried face's edge says about the borders its feet cross.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Carried {
+    /// The blend ran no fillet session, so it recorded no plan.
+    NoSession,
+    /// A plan whose feet cross no border.
+    Clear,
+    /// A plan where one foot of each piece crosses exactly one `Smooth` border, the one a
+    /// carried face stands for, and the other foot none.
+    Crossed,
+}
+
+/// The plans of the last blend are as `want` says; a plan passes `check` and has one track.
+fn assert_carried_plan(want: Carried, what: &str) {
     let plans = solidcore_ops::session::take_blend_plans();
     let Some(plan) = plans.last() else {
-        assert!(!crossed, "{what}: no plan");
+        assert_eq!(want, Carried::NoSession, "{what}: no plan");
         return;
     };
+    assert_ne!(want, Carried::NoSession, "{what}: {}", plan.canonical);
     assert!(plan.defects.is_empty(), "{what}: {:?}", plan.defects);
     assert_eq!(plan.tracks, 1, "{what}: {}", plan.canonical);
     let pieces: Vec<&str> = plan
@@ -5097,13 +5110,13 @@ fn assert_carried_plan(crossed: bool, what: &str) {
         .filter(|l| l.trim_start().starts_with("piece"))
         .collect();
     assert!(!pieces.is_empty(), "{what}: {}", plan.canonical);
-    let want = if crossed { (1, 1) } else { (2, 0) };
+    let (clear, smooth) = if want == Carried::Crossed { (1, 1) } else { (2, 0) };
     for line in pieces {
         let got = (
             line.matches("across []").count(),
-            line.matches("across [\"Smooth ").count(),
+            line.matches("\"Smooth ").count(),
         );
-        assert_eq!(got, want, "{what}: {}", plan.canonical);
+        assert_eq!(got, (clear, smooth), "{what}: {}", plan.canonical);
     }
 }
 
@@ -5212,7 +5225,7 @@ fn a_round_is_carried_on_between_a_flat_end_and_a_sloped_one() {
     // the carried face ends on sharp edges only: a round of 6 crosses no border
     let e = nearest_edge(&b, [20.0, 20.0, 10.0]);
     blend(&b, Blend::Round, &[e], &[6.0], &[], Corners::Filled).unwrap();
-    assert_carried_plan(false, "the sloped L");
+    assert_carried_plan(Carried::NoSession, "the sloped L");
 }
 
 /// A block 60 x 25 x 40 at (-30, 0, 0) less a groove of radius 10 about z through the origin,
