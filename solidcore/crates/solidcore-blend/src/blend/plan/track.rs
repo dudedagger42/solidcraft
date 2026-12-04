@@ -808,7 +808,7 @@ mod tests {
                 border,
                 SwitchChoice::Pipe,
                 pipe,
-                rails(30.0, 30.0),
+                rails(10.0, 30.0),
                 0.0,
                 TOL
             )
