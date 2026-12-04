@@ -189,7 +189,7 @@ fn roll(
     if swapped {
         core::mem::swap(&mut r0, &mut r1);
     }
-    let side = if (rail == 1) != on.flip != swapped {
+    let side = if ((rail == 1) != on.flip) != swapped {
         Side::B
     } else {
         Side::A

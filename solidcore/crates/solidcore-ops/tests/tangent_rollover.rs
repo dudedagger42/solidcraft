@@ -4568,9 +4568,10 @@ fn a_round_wider_than_a_step_rolls_on_the_step_s_sharp_rim() {
     );
     assert!(
         plan.canonical.contains("EdgePipe Pipe")
-            && plan.canonical.lines().any(|l| l.contains("Switch")
-                && l.contains("Convex")
-                && l.contains(" Pipe at ")),
+            && plan
+                .canonical
+                .lines()
+                .any(|l| l.contains("Switch") && l.contains("Convex") && l.contains(" Pipe at ")),
         "{}",
         plan.canonical
     );
