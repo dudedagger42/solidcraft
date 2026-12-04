@@ -23,7 +23,8 @@
 //! (BT-16, BT-17, BT-20), the recorder gives a chain's ends and inner vertices that no producer
 //! gave an event the event the session's corner there stands for: an `End` for an End corner,
 //! a `VertexRegion` for any other, `Closes` at the start of a closed chain; an event that
-//! already names the vertex (or a `Closes`) is left as it is, and a corner with no blend class
+//! already names the vertex there (or a `Closes`) is left as it is, and a vertex where the
+//! trace recorded a representation `Switch` carries none (the track runs through it), and a corner with no blend class
 //! is a `NotRecorded` defect. An open chain's end event lies at the `t` where its pieces end
 //! (a corner sets them back from its vertex), its point the vertex's. BT-16, BT-17 and BT-20
 //! delete this fallback when they record these events. A chain's size and
@@ -387,7 +388,13 @@ impl SessionObjects<'_> {
                 };
                 names && (e.at.t - t).abs() <= tol
             });
-            if named {
+            // a vertex where the only other edges split a surface carries no event: the track
+            // runs through it (design §2.4)
+            let runs_through = out.events().iter().any(|e| {
+                matches!(&e.kind, EventKind::Switch { border, .. } if border.is_representation_only())
+                    && (e.at.t - t).abs() <= tol
+            });
+            if named || runs_through {
                 continue;
             }
             let Some(corner) = self.corners.iter().find(|c| c.vertex == Some(v)) else {
