@@ -2830,6 +2830,27 @@ fn a_chamfer_wider_than_the_round_its_edge_ends_on_runs_out_under_either_contrac
             );
         }
     }
+    // the session's plan of the blend it fails: an End past the cove across it and the
+    // slanted face beyond, one border between them; the run-out recorded it without a defect
+    let (b, _) = Body::from_record(&record, true).unwrap();
+    let e = nearest_edge(&b, [14.0, 7.906_404_014_109_142_5, 29.0]);
+    let plan = failed_plan(&b, &[e], 1.9);
+    assert_eq!(
+        plan.stage,
+        solidcore::blend::plan::blend_plan::PlanStage::Failed
+    );
+    assert!(
+        plan.ends
+            .iter()
+            .any(|(on, across)| on.len() == 2 && *across == 1),
+        "{:?}",
+        plan.ends
+    );
+    assert!(
+        !plan.defects.iter().any(|d| d.contains("run_out")),
+        "{:?}",
+        plan.defects
+    );
 }
 
 /// #24691: on the slot whose rims run into the post's foot tangentially, the chamfers by sides
@@ -5197,6 +5218,27 @@ fn collinear_chamfers_either_side_of_a_groove_run_out_together() {
         volume(&both),
         volume(&in_turn)
     );
+    // the session's plan of the pair it fails: at the groove each End lies across the groove's
+    // chamfers, a border between each two; the plan passes its check
+    let groove = chamfered_groove();
+    let edges = [
+        edge_at(&groove, [-20.0, 0.0, 40.0]),
+        edge_at(&groove, [20.0, 0.0, 40.0]),
+    ];
+    let plan = failed_plan(&groove, &edges, 0.5);
+    assert_eq!(
+        plan.stage,
+        solidcore::blend::plan::blend_plan::PlanStage::Failed
+    );
+    let across: Vec<_> = plan.ends.iter().filter(|(on, _)| on.len() > 1).collect();
+    assert_eq!(across.len(), 2, "{:?}", plan.ends);
+    assert!(
+        across.iter().all(|(on, n)| *n == on.len() - 1),
+        "{:?}",
+        plan.ends
+    );
+    assert_eq!(plan.check, Ok(()));
+    assert!(plan.defects.is_empty(), "{:?}", plan.defects);
 }
 
 /// The run-out plan of the groove's top front edges: one prism for the two at one size; none
@@ -14314,4 +14356,46 @@ fn a_rail_past_the_end_of_its_side_edge_at_a_vertex_of_four_edges_is_refused_in_
         [0.0, 0.0, 10.0],
         "has a rail whose end was not found on the edge between its other face and the face",
     );
+}
+
+/// What a fillet session records of a blend it fails: the plan's stage, each `End`'s faces
+/// with the number of its borders, the plan's defects and its check.
+struct FailedPlan {
+    stage: solidcore::blend::plan::blend_plan::PlanStage,
+    ends: Vec<(Vec<FaceId>, usize)>,
+    defects: Vec<String>,
+    check: Result<(), String>,
+}
+
+/// The equal chamfer `d` of `edges` of a copy of `b` in one fillet session, which fails (the
+/// blend the run-out then builds): the plan the session records.
+fn failed_plan(b: &Body, edges: &[usize], d: f64) -> FailedPlan {
+    use solidcore::blend::fillet_executive::session::FilletSession;
+    use solidcore::blend::plan::event::EventKind;
+    use solidcore::surface::procedural_blend::chamfer::ChamferSize;
+    let (mut k, mut brep) = kernel_copy(b);
+    let picked: Vec<EdgeId> = edges.iter().map(|&i| brep.edge_list()[i]).collect();
+    let plan = {
+        let mut s = FilletSession::new(&mut k, &mut brep).unwrap();
+        let sizes = vec![ChamferSize::Distances([d, d]); picked.len()];
+        s.prepare_chamfers(&k, &picked, &sizes).unwrap();
+        s.create_corners(&k, None).unwrap();
+        assert!(s.do_filleting(&mut k, None).is_err());
+        s.take_plan().unwrap()
+    };
+    let ends = plan
+        .tracks
+        .iter()
+        .flat_map(|t| &t.events)
+        .filter_map(|e| match &e.kind {
+            EventKind::End { on, across, .. } => Some((on.clone(), across.len())),
+            _ => None,
+        })
+        .collect();
+    FailedPlan {
+        stage: plan.stage,
+        ends,
+        defects: plan.defects.iter().map(|d| format!("{d:?}")).collect(),
+        check: plan.check(&k, &mut brep).map_err(|d| format!("{d:?}")),
+    }
 }
