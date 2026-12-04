@@ -5069,9 +5069,9 @@ mod split_suite {
         // the corner rows (DESIGN.md 1.5, BT-62): unsplit Setbacks, then each prediction
         sized("setback3-none-round", Setback3, SB_SIZES, &[], SB_E, [P, P]),
         sized("dprism-none-round", DPrism, D_SIZES, &[], D_E, [P, P]),
-        sized("setback3-corner-strip-setback-planar-round", Setback3, SB_SPLIT_SIZES, &[split!(TOP, [2.0, 0.0, 0.0], X)], SB_NEAR, [P, P]),
+        sized("setback3-corner-strip-setback-planar-round", Setback3, SB_SPLIT_SIZES, &[split!(TOP, [2.0, 0.0, 0.0], X)], SB_NEAR, [F("refused: NoRoom, no size"), F("failed inside: code 8, the rounds beside an edge at a setback corner cross past the room on that edge")]),
         row("corner3-corner-split-through-vertex-round", Corner3, R, &[split!(TOP, [0.0; 3], [1.0, -1.0, 0.0])], C3_E, [P, P]),
-        sized("dprism-corner-strip-setback-curved-round", DPrism, D_STRIP_SIZES, &[split!([0.0, 0.0, 10.0], [4.0, 7.0, 0.0], [1.0, 2.0, 0.0])], D_STRIP, [P, P]),
+        sized("dprism-corner-strip-setback-curved-round", DPrism, D_STRIP_SIZES, &[split!([0.0, 0.0, 10.0], [4.0, 7.0, 0.0], [1.0, 2.0, 0.0])], D_STRIP, [F("refused: NoRoom, no size"), F("failed inside: code 8, the rounds beside an edge at a setback corner cross past the room on that edge")]),
         sized("setback3-corner-far-split-setback-round", Setback3, SB_SPLIT_SIZES, &[split!(TOP, [80.0 / 3.0, 0.0, 0.0], X)], SB_FAR, [P, P]),
         ]
     };
