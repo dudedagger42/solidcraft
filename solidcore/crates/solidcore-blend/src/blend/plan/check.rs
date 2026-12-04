@@ -102,14 +102,11 @@ fn distance_to_support(
             surface_distance(k, s, p).map_err(|e| failed(&e))
         }
         Support::EdgePipe { edge, .. } => {
-            let SizeLaw::Constant(radius) = size else {
-                return Ok(0.0);
-            };
-            let to_edge = edge_closest_point(k, b, edge, p)
+            let _ = size;
+            Ok(edge_closest_point(k, b, edge, p)
                 .map_err(|e| failed(&e))?
                 .closest
-                .distance;
-            Ok((to_edge - radius).abs())
+                .distance)
         }
         Support::Blend { .. } => Ok(0.0),
     }
