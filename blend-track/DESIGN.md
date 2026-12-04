@@ -1071,7 +1071,7 @@ What the code does where this section left a choice open, or departs from it:
   Until BT-16, BT-17 and BT-20 record them, it gives each chain end and inner vertex that no event
   names the event the session's corner there stands for (`End` for an End corner, `VertexRegion`
   otherwise, `Closes` at a closed chain's start; a corner with no blend class is a `NotRecorded`
-  defect). An open chain's end event lies at the `t` where its pieces end, its point the vertex's.
+  defect; a vertex where the trace recorded a representation `Switch` carries none). An open chain's end event lies at the `t` where its pieces end, its point the vertex's.
   **BT-16, BT-17 and BT-20 delete this fallback** in `session/plan.rs` when they record these events.
 - The trace (BT-03): side A is the first chain edge's first edge use's side; on each chain edge it is
   the edge use whose orientation, taken the way the chain runs over that edge, matches, and a rail goes to the face its pseudo-B-rep edge names (`orig_face`), which is also its piece's

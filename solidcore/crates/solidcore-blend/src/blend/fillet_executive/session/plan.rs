@@ -22,12 +22,12 @@
 //! Deviations: not ported. Until the end, vertex region and closure producers record them
 //! (BT-16, BT-17, BT-20), the recorder gives a chain's ends and inner vertices that no producer
 //! gave an event the event the session's corner there stands for: an `End` for an End corner,
-//! a `VertexRegion` for any other, `Closes` at the start of a closed chain; an event that
-//! already names the vertex there (or a `Closes`) is left as it is, and a vertex where the
-//! trace recorded a representation `Switch` carries none (the track runs through it), and a corner with no blend class
-//! is a `NotRecorded` defect. An open chain's end event lies at the `t` where its pieces end
-//! (a corner sets them back from its vertex), its point the vertex's. BT-16, BT-17 and BT-20
-//! delete this fallback when they record these events. A chain's size and
+//! a `VertexRegion` for any other, `Closes` at the start of a closed chain. An event that
+//! already names the vertex there (or a `Closes`) is left as it is; a vertex where the trace
+//! recorded a representation `Switch` carries none (the track runs through it); a corner with
+//! no blend class is a `NotRecorded` defect. An open chain's end event lies at the `t` where
+//! its pieces end (a corner sets them back from its vertex), its point the vertex's. BT-16,
+//! BT-17 and BT-20 delete this fallback when they record these events. A chain's size and
 //! section are its first solver's; a radius law's index is that solver's.
 
 use std::cell::{Cell, RefCell};
