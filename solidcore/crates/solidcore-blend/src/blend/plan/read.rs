@@ -234,6 +234,10 @@ mod tests {
         }
     }
 
+    fn rails(_t0: f64, _t1: f64) -> [Rail; 2] {
+        [rail(-1.0), rail(1.0)]
+    }
+
     fn rail(y: f64) -> Rail {
         let line =
             create_line_segment(Point3::new(0.0, y, 0.0), Point3::new(30.0, y, 0.0)).unwrap();
@@ -311,6 +315,7 @@ mod tests {
             border,
             SwitchChoice::Next,
             face(4),
+            rails(12.0, 30.0),
             0.0,
             TOL,
         )
