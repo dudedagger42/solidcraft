@@ -100,9 +100,8 @@ pub fn produce(cx: &mut ProduceCx<'_>, chain: &Chain, out: &mut TrackBuilder) ->
                         )
                     })?;
                 for &g in &base.fillet_geoms {
-                    if let Some(r) =
-                        roll(cx, chain, &on, cx.pseudo.geom(g)?, rail, rolled, beyond)?
-                    {
+                    let geom = cx.pseudo.geom(g)?;
+                    if let Some(r) = roll(cx, chain, &on, geom, rail, rolled, beyond)? {
                         rolls.push(r);
                     }
                 }
