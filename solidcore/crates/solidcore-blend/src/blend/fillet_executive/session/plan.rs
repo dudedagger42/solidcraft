@@ -378,10 +378,14 @@ impl SessionObjects<'_> {
         }
         for (t, v, tracks) in places {
             let Some(v) = v else { continue };
-            let named = out.events().iter().any(|e| match e.kind {
-                EventKind::End { vertex, .. } => vertex == Some(v),
-                EventKind::VertexRegion { vertex, .. } => vertex == v,
-                _ => false,
+            // an event naming the vertex there (an open chain may start and end at one vertex)
+            let named = out.events().iter().any(|e| {
+                let names = match e.kind {
+                    EventKind::End { vertex, .. } => vertex == Some(v),
+                    EventKind::VertexRegion { vertex, .. } => vertex == v,
+                    _ => false,
+                };
+                names && (e.at.t - t).abs() <= tol
             });
             if named {
                 continue;
