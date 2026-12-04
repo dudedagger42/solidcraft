@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#4429",
+  "reason": "[S] the blend failed (status 1001): Fillet Solver Error: Unable to Process Rollover: the chamfer's foot on the front face runs from d = 0.81 onto the tangent R1 corner round, and the rollover onto it fails where 0.8 builds"
+}

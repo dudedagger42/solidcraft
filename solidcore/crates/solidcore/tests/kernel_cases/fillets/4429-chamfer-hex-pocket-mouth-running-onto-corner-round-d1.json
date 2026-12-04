@@ -1,0 +1,841 @@
+{
+  "area": "fillets",
+  "bodies": {
+    "b10": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b12": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b2": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b7": {
+      "keeping_splines": false,
+      "trusted": true
+    }
+  },
+  "calls": [
+    {
+      "inputs": [],
+      "op": "extrude",
+      "outputs": [
+        "b1"
+      ],
+      "params": {
+        "cap": true,
+        "corner": "curvature",
+        "direction": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "distance": 20.0,
+        "draft": 0.0,
+        "profile": [
+          {
+            "line": {
+              "end": [
+                10.0,
+                -27.0,
+                0.0
+              ],
+              "start": [
+                -10.5,
+                -27.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                10.0,
+                -20.0,
+                0.0
+              ],
+              "start": [
+                10.0,
+                -27.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                -10.5,
+                -20.0,
+                0.0
+              ],
+              "start": [
+                10.0,
+                -20.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                -10.5,
+                -27.0,
+                0.0
+              ],
+              "start": [
+                -10.5,
+                -20.0,
+                0.0
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "inputs": [
+        "b2"
+      ],
+      "op": "copy",
+      "outputs": [
+        "b4"
+      ],
+      "params": {}
+    },
+    {
+      "inputs": [
+        "b4"
+      ],
+      "op": "tagged",
+      "outputs": [
+        "b5"
+      ],
+      "params": {
+        "operand": 0
+      }
+    },
+    {
+      "inputs": [
+        "b5"
+      ],
+      "op": "blend_dropping",
+      "outputs": [
+        "b6"
+      ],
+      "params": {
+        "edges": {
+          "kind": "edge",
+          "picked": [
+            {
+              "at": [
+                [
+                  10.0,
+                  -27.0,
+                  0.0
+                ],
+                [
+                  10.0,
+                  -27.0,
+                  20.0
+                ]
+              ],
+              "index": 10
+            },
+            {
+              "at": [
+                [
+                  -10.5,
+                  -27.0,
+                  0.0
+                ],
+                [
+                  -10.5,
+                  -27.0,
+                  20.0
+                ]
+              ],
+              "index": 8
+            }
+          ],
+          "points": [
+            [
+              10.0,
+              -27.0,
+              10.0
+            ],
+            [
+              -10.5,
+              -27.0,
+              10.0
+            ]
+          ],
+          "tolerance": 1.4751522987805568
+        },
+        "kind": "round",
+        "sizes": [
+          1.0,
+          1.0
+        ],
+        "turn": "auto"
+      }
+    },
+    {
+      "inputs": [],
+      "op": "extrude",
+      "outputs": [
+        "b9"
+      ],
+      "params": {
+        "cap": true,
+        "corner": "curvature",
+        "direction": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "distance": 6.0,
+        "draft": 0.0,
+        "profile": [
+          {
+            "line": {
+              "end": [
+                7.4350000000000005,
+                -9.69,
+                0.0
+              ],
+              "start": [
+                3.435,
+                -16.61820323027551,
+                0.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                3.435,
+                -2.7617967697244907,
+                0.0
+              ],
+              "start": [
+                7.4350000000000005,
+                -9.69,
+                0.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                -4.5649999999999995,
+                -2.7617967697244907,
+                0.0
+              ],
+              "start": [
+                3.435,
+                -2.7617967697244907,
+                0.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                -8.565,
+                -9.69,
+                0.0
+              ],
+              "start": [
+                -4.5649999999999995,
+                -2.7617967697244907,
+                0.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                -4.5649999999999995,
+                -16.61820323027551,
+                0.0
+              ],
+              "start": [
+                -8.565,
+                -9.69,
+                0.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                3.435,
+                -16.61820323027551,
+                0.0
+              ],
+              "start": [
+                -4.5649999999999995,
+                -16.61820323027551,
+                0.0
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "inputs": [
+        "b7",
+        "b10"
+      ],
+      "op": "boolean_tagged",
+      "outputs": [
+        "b11"
+      ],
+      "params": {
+        "op": "subtract"
+      }
+    },
+    {
+      "inputs": [
+        "b12"
+      ],
+      "op": "copy",
+      "outputs": [
+        "b14"
+      ],
+      "params": {}
+    },
+    {
+      "inputs": [
+        "b14"
+      ],
+      "op": "tagged",
+      "outputs": [
+        "b15"
+      ],
+      "params": {
+        "operand": 0
+      }
+    },
+    {
+      "code": {
+        "call": "blend",
+        "kind": 6,
+        "operation": "blend::fillet_executive::session::finish"
+      },
+      "continued": true,
+      "error": "the blend failed (status 1001): failed: a step of the fillet executive failed (the error info says which): Fillet Solver Error: Unable to Process Rollover",
+      "inputs": [
+        "b15"
+      ],
+      "op": "blend_dropping",
+      "params": {
+        "edges": {
+          "kind": "edge",
+          "picked": [
+            {
+              "at": [
+                [
+                  7.4350000000000005,
+                  -27.0,
+                  9.69
+                ],
+                [
+                  3.435,
+                  -27.0,
+                  16.61820323027551
+                ]
+              ],
+              "index": 17
+            },
+            {
+              "at": [
+                [
+                  3.435,
+                  -27.0,
+                  16.61820323027551
+                ],
+                [
+                  -4.5649999999999995,
+                  -27.0,
+                  16.61820323027551
+                ]
+              ],
+              "index": 16
+            },
+            {
+              "at": [
+                [
+                  -4.5649999999999995,
+                  -27.0,
+                  16.61820323027551
+                ],
+                [
+                  -8.565,
+                  -27.0,
+                  9.69
+                ]
+              ],
+              "index": 15
+            },
+            {
+              "at": [
+                [
+                  -8.565,
+                  -27.0,
+                  9.69
+                ],
+                [
+                  -4.5649999999999995,
+                  -27.0,
+                  2.7617967697244907
+                ]
+              ],
+              "index": 14
+            },
+            {
+              "at": [
+                [
+                  -4.5649999999999995,
+                  -27.0,
+                  2.7617967697244907
+                ],
+                [
+                  3.435,
+                  -27.0,
+                  2.7617967697244907
+                ]
+              ],
+              "index": 19
+            },
+            {
+              "at": [
+                [
+                  3.435,
+                  -27.0,
+                  2.7617967697244907
+                ],
+                [
+                  7.4350000000000005,
+                  -27.0,
+                  9.69
+                ]
+              ],
+              "index": 18
+            }
+          ],
+          "points": [
+            [
+              5.434999999999999,
+              -27.0,
+              13.154101615137755
+            ],
+            [
+              -0.5649999999999991,
+              -27.0,
+              16.61820323027551
+            ],
+            [
+              -6.5649999999999995,
+              -27.0,
+              13.154101615137755
+            ],
+            [
+              -6.564999999999998,
+              -27.0,
+              6.225898384862246
+            ],
+            [
+              -0.5649999999999977,
+              -27.0,
+              2.7617967697244907
+            ],
+            [
+              5.435000000000002,
+              -27.0,
+              6.225898384862246
+            ]
+          ],
+          "tolerance": 1.4751522987805568
+        },
+        "kind": "chamfer",
+        "sizes": [
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "turn": "mitre"
+      }
+    },
+    {
+      "inputs": [
+        "b12"
+      ],
+      "op": "copy",
+      "outputs": [
+        "b16"
+      ],
+      "params": {}
+    },
+    {
+      "inputs": [
+        "b16"
+      ],
+      "op": "tagged",
+      "outputs": [
+        "b17"
+      ],
+      "params": {
+        "operand": 0
+      }
+    },
+    {
+      "inputs": [
+        "b17"
+      ],
+      "op": "blend_dropping",
+      "outputs": [
+        "b18"
+      ],
+      "params": {
+        "edges": {
+          "kind": "edge",
+          "picked": [
+            {
+              "at": [
+                [
+                  7.4350000000000005,
+                  -27.0,
+                  9.69
+                ],
+                [
+                  3.435,
+                  -27.0,
+                  16.61820323027551
+                ]
+              ],
+              "index": 17
+            },
+            {
+              "at": [
+                [
+                  3.435,
+                  -27.0,
+                  16.61820323027551
+                ],
+                [
+                  -4.5649999999999995,
+                  -27.0,
+                  16.61820323027551
+                ]
+              ],
+              "index": 16
+            },
+            {
+              "at": [
+                [
+                  -4.5649999999999995,
+                  -27.0,
+                  16.61820323027551
+                ],
+                [
+                  -8.565,
+                  -27.0,
+                  9.69
+                ]
+              ],
+              "index": 15
+            }
+          ],
+          "points": [
+            [
+              5.434999999999999,
+              -27.0,
+              13.154101615137755
+            ],
+            [
+              -0.5649999999999991,
+              -27.0,
+              16.61820323027551
+            ],
+            [
+              -6.5649999999999995,
+              -27.0,
+              13.154101615137755
+            ]
+          ],
+          "tolerance": 1.4751522987805568
+        },
+        "kind": "chamfer",
+        "sizes": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "turn": "mitre"
+      }
+    },
+    {
+      "inputs": [
+        "b12"
+      ],
+      "op": "copy",
+      "outputs": [
+        "b19"
+      ],
+      "params": {}
+    },
+    {
+      "inputs": [
+        "b19"
+      ],
+      "op": "tagged",
+      "outputs": [
+        "b20"
+      ],
+      "params": {
+        "operand": 0
+      }
+    },
+    {
+      "inputs": [
+        "b20"
+      ],
+      "op": "blend_dropping",
+      "outputs": [
+        "b21"
+      ],
+      "params": {
+        "edges": {
+          "kind": "edge",
+          "picked": [
+            {
+              "at": [
+                [
+                  -8.565,
+                  -27.0,
+                  9.69
+                ],
+                [
+                  -4.5649999999999995,
+                  -27.0,
+                  2.7617967697244907
+                ]
+              ],
+              "index": 14
+            }
+          ],
+          "points": [
+            [
+              -6.564999999999998,
+              -27.0,
+              6.225898384862246
+            ]
+          ],
+          "tolerance": 1.4751522987805568
+        },
+        "kind": "chamfer",
+        "sizes": [
+          1.0
+        ],
+        "turn": "mitre"
+      }
+    },
+    {
+      "inputs": [
+        "b12"
+      ],
+      "op": "copy",
+      "outputs": [
+        "b22"
+      ],
+      "params": {}
+    },
+    {
+      "inputs": [
+        "b22"
+      ],
+      "op": "tagged",
+      "outputs": [
+        "b23"
+      ],
+      "params": {
+        "operand": 0
+      }
+    },
+    {
+      "inputs": [
+        "b23"
+      ],
+      "op": "blend_dropping",
+      "outputs": [
+        "b24"
+      ],
+      "params": {
+        "edges": {
+          "kind": "edge",
+          "picked": [
+            {
+              "at": [
+                [
+                  -4.5649999999999995,
+                  -27.0,
+                  2.7617967697244907
+                ],
+                [
+                  3.435,
+                  -27.0,
+                  2.7617967697244907
+                ]
+              ],
+              "index": 19
+            }
+          ],
+          "points": [
+            [
+              -0.5649999999999977,
+              -27.0,
+              2.7617967697244907
+            ]
+          ],
+          "tolerance": 1.4751522987805568
+        },
+        "kind": "chamfer",
+        "sizes": [
+          1.0
+        ],
+        "turn": "mitre"
+      }
+    },
+    {
+      "inputs": [
+        "b12"
+      ],
+      "op": "copy",
+      "outputs": [
+        "b25"
+      ],
+      "params": {}
+    },
+    {
+      "inputs": [
+        "b25"
+      ],
+      "op": "tagged",
+      "outputs": [
+        "b26"
+      ],
+      "params": {
+        "operand": 0
+      }
+    },
+    {
+      "inputs": [
+        "b26"
+      ],
+      "op": "blend_dropping",
+      "outputs": [
+        "b27"
+      ],
+      "params": {
+        "edges": {
+          "kind": "edge",
+          "picked": [
+            {
+              "at": [
+                [
+                  3.435,
+                  -27.0,
+                  2.7617967697244907
+                ],
+                [
+                  7.4350000000000005,
+                  -27.0,
+                  9.69
+                ]
+              ],
+              "index": 18
+            }
+          ],
+          "points": [
+            [
+              5.435000000000002,
+              -27.0,
+              6.225898384862246
+            ]
+          ],
+          "tolerance": 1.4751522987805568
+        },
+        "kind": "chamfer",
+        "sizes": [
+          1.0
+        ],
+        "turn": "mitre"
+      }
+    }
+  ],
+  "case": "4429-chamfer-hex-pocket-mouth-running-onto-corner-round-d1",
+  "expected": {
+    "body_count": 1,
+    "method": "the chamfer's foot on the front face lies d from each hexagon edge, so at the hexagon's left corner it reaches d / sin 60 = 1.155 d along the bisector; the front face ends 0.935 from that corner where the R1 corner round starts, tangent to it, so from d = 0.81 the foot carries on onto the round (0.8 builds). Nothing else limits it: the pocket is 6 deep and its other corners are clear. One closed valid solid",
+    "outcome": "solid",
+    "source": "invariants",
+    "sources": [
+      "tangency-labs/solidcraft#4429"
+    ],
+    "what": "a 20.5 x 7 x 20 boss with R1 front corners and a hexagonal pocket (8 to a corner, 6 deep) in its front face, 0.935 from the left corner round: the pocket's mouth chamfered 1"
+  },
+  "expressible": false,
+  "operation_expressible": false,
+  "outcome": {
+    "engine_error": "step 7 (solid.chamfer): SMLib chamfer: operation: the blend failed (status 1001): failed: a step of the fillet executive failed (the error info says which): Fillet Solver Error: Unable to Process Rollover",
+    "ran": false
+  },
+  "records": "4429-chamfer-hex-pocket-mouth-running-onto-corner-round-d1.bodies.json.gz",
+  "result": [],
+  "rig": {
+    "error": "step 7 (solid.chamfer): SMLib chamfer: operation: the blend failed (status 1001): failed: a step of the fillet executive failed (the error info says which): Fillet Solver Error: Unable to Process Rollover",
+    "known_failing": "[fail] [S] the blend failed (status 1001): Fillet Solver Error: Unable to Process Rollover: the chamfer's foot on the front face runs from d = 0.81 onto the tangent R1 corner round, and the rollover onto it fails where 0.8 builds",
+    "measured": null,
+    "refused_with": null,
+    "status": "fail"
+  },
+  "sources": [
+    "tangency-labs/solidcraft#4429"
+  ],
+  "traced_ops": [
+    "extrude",
+    "copy",
+    "tagged",
+    "blend_dropping",
+    "extrude",
+    "boolean_tagged",
+    "copy",
+    "tagged",
+    "blend_dropping",
+    "copy",
+    "tagged",
+    "blend_dropping",
+    "copy",
+    "tagged",
+    "blend_dropping",
+    "copy",
+    "tagged",
+    "blend_dropping",
+    "copy",
+    "tagged",
+    "blend_dropping"
+  ],
+  "ungraded": [],
+  "what": "a 20.5 x 7 x 20 boss with R1 front corners and a hexagonal pocket (8 to a corner, 6 deep) in its front face, 0.935 from the left corner round: the pocket's mouth chamfered 1",
+  "why_not": [
+    "the failure is SolidCraft's, not a kernel operation's: step 7 (solid.chamfer): SMLib chamfer: operation: the blend failed (status 1001): failed: a step of the fillet executive failed (the error info says which): Fillet Solver Error: Unable to Process Rollover"
+  ]
+}
