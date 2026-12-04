@@ -774,7 +774,9 @@ fn wholly_past(r4: f64, d: f64) -> bool {
 /// corpus's fixes the corner's round's piece on the foot round, which the trace's own rollover
 /// traces again from the crossing (`ProcessRollOver`), lies up to about 1.2e-4 from the closed
 /// form (r4 10, d 2) and is not checked; the rail rolled before the trace along x = -36 is.
-fn assert_rim_round_builds(r4: f64, d: f64, corpus: bool) {
+///
+/// Returns the plans the rim's round recorded ([`session::take_blend_plans`]).
+fn assert_rim_round_builds(r4: f64, d: f64, corpus: bool) -> Vec<session::PlanSummary> {
     use solidcore::query::api_queries::edge_closest_point;
     use std::f64::consts::{FRAC_PI_2, PI};
     fixes();
@@ -784,6 +786,7 @@ fn assert_rim_round_builds(r4: f64, d: f64, corpus: bool) {
         session::set_thread_fixes(std::iter::empty::<&str>()).unwrap();
     }
     let result = blend(&b, Blend::Round, &rim, &[d], &[], Corners::Filled);
+    let plans = session::take_blend_plans();
     fixes();
     result.unwrap_or_else(|err| panic!("r4 {r4} d {d} corpus {corpus}: {err:?}"));
     let report = b.check(CheckLevel::All).unwrap();
@@ -854,6 +857,7 @@ fn assert_rim_round_builds(r4: f64, d: f64, corpus: bool) {
             on_rail([x, y, c[2]], "the contact on the corner's round");
         }
     }
+    plans
 }
 
 /// #15767 case 2: where [`wholly_past`], the round's rail on the arm's top along x = -36 lies off
@@ -881,9 +885,70 @@ fn a_rim_round_partly_on_the_top_rolls_onto_the_foot_round_partway() {
     for (r4, d) in [(8.0, 2.0), (8.0, 2.5), (9.0, 1.4)] {
         assert!(!wholly_past(r4, d), "r4 {r4} d {d}");
         for corpus in [true, false] {
-            assert_rim_round_builds(r4, d, corpus);
+            let plans = assert_rim_round_builds(r4, d, corpus);
+            assert_rolls_partway(&plans, &format!("r4 {r4} d {d} corpus {corpus}"));
         }
     }
+}
+
+/// The plan of a rim round that rolls onto the foot round partway (blend track BT-11): one
+/// track, no defect (it passes `check`), and one `Switch` onto the foot round with `Next`
+/// where the rail crosses the contact circle, between two pieces whose feet on that side
+/// rest on the top and then on the foot round across that border.
+fn assert_rolls_partway(plans: &[session::PlanSummary], case: &str) {
+    let [plan] = plans else {
+        panic!("{case}: {} plans: {plans:?}", plans.len());
+    };
+    let text = &plan.canonical;
+    assert!(plan.defects.is_empty(), "{case}: {:?}
+{text}", plan.defects);
+    assert_eq!(plan.tracks, 1, "{case}:
+{text}");
+    let switches: Vec<&str> = text
+        .lines()
+        .filter(|l| l.contains(": Switch "))
+        .collect();
+    let [switch] = switches[..] else {
+        panic!("{case}: switches {switches:?}
+{text}");
+    };
+    let what = switch.split(": ").nth(1).unwrap();
+    let (side, t) = (
+        what.split(' ').nth(1).unwrap(),
+        switch.trim().strip_prefix("event ").unwrap().split(':').next().unwrap(),
+    );
+    assert!(
+        what.starts_with(&format!("Switch {side} Smooth Torus Next at")),
+        "{case}: {switch}
+{text}"
+    );
+    let foot = |piece: &str| {
+        let feet = piece.split_once(": ").unwrap().1;
+        let mut feet = feet.split(" | ");
+        let (a, b) = (feet.next().unwrap(), feet.next().unwrap());
+        (if side == "A" { a } else { b }).to_owned()
+    };
+    let pieces: Vec<&str> = text.lines().filter(|l| l.contains("piece ")).collect();
+    let before = pieces
+        .iter()
+        .find(|l| l.contains(&format!("..{t}:")))
+        .unwrap_or_else(|| panic!("{case}: no piece ends at {t}
+{text}"));
+    let after = pieces
+        .iter()
+        .find(|l| l.contains(&format!("piece {t}..")))
+        .unwrap_or_else(|| panic!("{case}: no piece starts at {t}
+{text}"));
+    assert!(
+        foot(before).starts_with("Face Plane across []"),
+        "{case}: {before}
+{text}"
+    );
+    assert!(
+        foot(after).starts_with("Face Torus across [\"Smooth Torus\"]"),
+        "{case}: {after}
+{text}"
+    );
 }
 
 /// A real miss between the sections that propose the rollover (#15767 review): the foot round
