@@ -70,6 +70,7 @@ fn a_round_too_large_gives_the_kernels_code_to_the_caller_and_the_callback() {
 /// The split-invariance suite's rows that fail (blend track DESIGN.md 3.1; their bodies and
 /// picks as `tangent_rollover.rs` builds them): a blend's failure reaches the caller with the
 /// kernel's kind, never as a bare status.
+#[allow(clippy::disallowed_methods)] // the split planes' axes, not ops geometry
 mod split_rows {
     use solidcore_ops::blend::{tangent_chain, Blend, Corners};
     use solidcore_ops::boolean::boolean;
@@ -126,10 +127,19 @@ mod split_rows {
     ];
     const TWO_E: &[[f64; 3]] = &[[20.0, 0.0, 20.0], [20.0, 30.0, 20.0]];
 
+    /// A row: its id, base, splits, picks, and whether it is run as a round as well.
+    type Row = (
+        &'static str,
+        Base,
+        &'static [Split],
+        &'static [[f64; 3]],
+        bool,
+    );
+
     /// The 28 rows: 13 transforms as a round and as an equal chamfer, and the two
     /// chamfer-only rows.
     #[rustfmt::skip]
-    const ROWS: &[(&str, Base, &[Split], &[[f64; 3]], bool)] = {
+    const ROWS: &[Row] = {
         use Base::{BossFoot, Box as Bx, Corner3, CylRim, LBlock, TwoEdges};
         &[
         ("box-2strips", Bx, &[(TOP, [0.0, 1.0, 0.0], Y), (TOP, [0.0, 2.5, 0.0], Y)], BOX_E, true),
@@ -211,7 +221,7 @@ mod split_rows {
     /// Each row as a round (where it has one) and as an equal chamfer: what the ops call gave
     /// and the thread's failure code after it.
     fn run(
-        &(id, base, splits, picks, round): &(&str, Base, &[Split], &[[f64; 3]], bool),
+        &(id, base, splits, picks, round): &Row,
     ) -> Vec<(String, Result<(), Error>, Option<FailureCode>)> {
         let kinds: &[(Blend, &str)] = if round {
             &[(Blend::Round, "round"), (Blend::Chamfer, "chamfer")]
