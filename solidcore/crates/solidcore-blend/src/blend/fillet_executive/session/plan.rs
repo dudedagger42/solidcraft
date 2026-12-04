@@ -481,10 +481,7 @@ fn ends(b: &Brep, e: EdgeId) -> Result<[Option<VertexId>; 2]> {
 
 /// The length of `e`'s curve over its interval.
 fn edge_length(k: &Kernel, b: &Brep, e: EdgeId) -> Result<f64> {
-    let curve = edge::curve(b, e)?.ok_or_else(|| {
-        crate::SolidError::invalid_input("blend::plan::record", "a picked edge has no curve")
-    })?;
-    curve.length(k, &edge::interval(b, e)?, b.tolerance())
+    crate::blend::plan::produce::trace::edge_arc(k, b, e, &edge::interval(b, e)?, b.tolerance())
 }
 
 /// The next unused pick at `at` that continues the chain's end edge `end` G1, with whether the chain runs

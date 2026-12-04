@@ -286,7 +286,29 @@ fn t_of(k: &Kernel, b: &Brep, chain: &Chain, own: usize, p: Point3, tol: f64) ->
     } else {
         Extent1d::from_min_max(u, interval.max())
     };
-    Ok(ce.t0 + curve.length(k, &stretch, tol)?)
+    Ok(ce.t0 + edge_arc(k, b, ce.edge, &stretch, tol)?)
+}
+
+/// The length of the stretch `interval` of edge `e`'s curve, with the edge's zone tolerance
+/// where the edge owns the curve (as `mass::integrator::properties::edge_length`).
+///
+/// # Errors
+/// The edge has no curve; the length integration fails.
+pub(crate) fn edge_arc(
+    k: &Kernel,
+    b: &Brep,
+    e: EdgeId,
+    interval: &Extent1d,
+    accuracy: f64,
+) -> Result<f64> {
+    let curve = edge::curve(b, e)?
+        .ok_or_else(|| SolidError::invalid_input(OP, "a picked edge has no curve"))?;
+    let zone = if curve.owner().is_some() {
+        Some(edge::tolerance(b, e)?)
+    } else {
+        None
+    };
+    curve.length_with_zone_tol(k, interval, accuracy, zone)
 }
 
 /// The `Switch` of each side whose face changes from `early` to `late`, where the two faces
