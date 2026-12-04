@@ -418,10 +418,21 @@ pub fn first_crossing(
                 *s
             } else {
                 let s = parameter_of(k, curve, at)?;
-                if !(closed || (s >= interval.min() && s <= interval.max())) {
+                if closed {
+                    // a closed edge's curve may give the point a period away from its interval
+                    let (lo, hi) = (interval.min(), interval.max());
+                    let period = hi - lo;
+                    let s = if period > 0.0 {
+                        s - period * ((s - lo) / period).floor()
+                    } else {
+                        s
+                    };
+                    s.max(lo).min(hi)
+                } else if s >= interval.min() && s <= interval.max() {
+                    s
+                } else {
                     continue;
                 }
-                s
             };
             hits.push(Hit { t, at, edge: e, s });
         }
