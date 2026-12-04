@@ -330,11 +330,8 @@ fn meeting(
 fn other_end(cx: &ProduceCx<'_>, r: EdgeId, v: VertexId) -> Result<VertexId> {
     let pseudo = cx.pseudo.brep();
     let ends = [edge::start_vertex(pseudo, r)?, edge::end_vertex(pseudo, r)?];
-    ends.into_iter()
-        .flatten()
-        .find(|&x| x != v)
-        .or(Some(v))
-        .ok_or_else(|| SolidError::invalid_input(OP, "a rail has no end"))
+    // a closed rail's other end is `v` itself
+    Ok(ends.into_iter().flatten().find(|&x| x != v).unwrap_or(v))
 }
 
 /// The side edge the recovery recorded on the crossing's vertices (their point class object),
@@ -435,16 +432,6 @@ fn run_on(
             [r0, cut]
         };
     }
-    eprintln!("BT11 other exact {} dev {:?} home exact {} dev {:?} tol {}", other.exact, other.deviations, home.exact, home.deviations, cx.tol);
-    for r in [rail(cx, other.rails[0])?, rail(cx, other.rails[1])?] {
-        let mut ds = Vec::new();
-        for i in 0..=16 {
-            let u = r.range[0] + (r.range[1] - r.range[0]) * f64::from(i) / 16.0;
-            ds.push((u, r.curve.evaluate_point(cx.k, u)?));
-        }
-        eprintln!("BT11 full rail {:?} {:?}", r.range, ds);
-    }
-    for r in &rails { eprintln!("BT11 cut rail {:?}", r.range); }
     let s = c.side as usize;
     let mut across = [Vec::new(), Vec::new()];
     if let Some(slot) = across.get_mut(s) {
