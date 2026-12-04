@@ -5,8 +5,9 @@
 //! Upstream: none (solidcore's; the blend track, BT-14).
 //!
 //! Reads `carried_face::carried_faces`. Writes, on each piece over such an edge whose foot rests
-//! on a carried face, the `Smooth` borders of that face that lie nearer the edge than the foot's
-//! rail, in that side's `across`, nearest the edge first, with no event and no change of support.
+//! on a carried face, or on the face beyond one of its `Smooth` borders (the session rolled it
+//! over), the `Smooth` borders of that face that lie nearer the edge than the foot's rail, in
+//! that side's `across`, nearest the edge first, with no event and no change of support.
 //!
 //! Deviations: not ported. The reach `carried_faces` is asked with is the application's: a
 //! round's radius, a chord, a chamfer's larger distance or its distance by an angle; a variable
@@ -50,20 +51,18 @@ pub fn produce(cx: &mut ProduceCx<'_>, chain: &Chain, out: &mut TrackBuilder) ->
             continue;
         };
         for carried in carried_faces(cx.k, cx.target, link.edge, reach)? {
-            let on: Vec<&Foot> = feet
-                .iter()
-                .filter(|(_, _, support, _)| match *support {
-                    Support::Face { face } | Support::Continued { face, .. } => {
-                        face == carried.face
-                    }
-                    Support::EdgePipe { .. } | Support::Blend { .. } => false,
-                })
-                .collect();
-            if on.is_empty() {
-                continue;
-            }
             let borders = smooth_borders(cx, carried.face, link.edge, tangency)?;
-            for &&(piece, side, support, middle) in &on {
+            let on_side = |f: FaceId| {
+                f == carried.face
+                    || borders
+                        .iter()
+                        .any(|(_, b)| b.beyond().is_some_and(|x| x == f))
+            };
+            let on = feet.iter().filter(|(_, _, support, _)| match *support {
+                Support::Face { face } | Support::Continued { face, .. } => on_side(face),
+                Support::EdgePipe { .. } | Support::Blend { .. } => false,
+            });
+            for &(piece, side, support, middle) in on {
                 let foot = off_line(&carried, middle);
                 for (gap, border) in &borders {
                     if *gap < foot - cx.tol {
