@@ -899,6 +899,10 @@ fn a_rim_round_partly_on_the_top_rolls_onto_the_foot_round_partway() {
 /// that geometry (BT-03), not the partway record. A piece that makes the row pass takes it off.
 const PARTWAY_RAIL_OFF_SUPPORT: &[(f64, f64)] = &[(8.0, 2.0)];
 
+/// The known defect of the rows of [`PARTWAY_RAIL_OFF_SUPPORT`]: the trace's first piece, its
+/// side B (the foot round).
+const KNOWN_RAIL_OFF_SUPPORT: &str = "RailOffSupport { track: 0, piece: 0, side: 1,";
+
 /// The plan of a rim round that rolls onto the foot round partway (blend track BT-11): one
 /// track, no defect (it passes `check`), and one `Switch` with `Next` where the rail crosses
 /// the contact circle, between two pieces whose feet on that side rest on the top and on the
@@ -913,39 +917,27 @@ fn assert_rolls_partway(plans: &[session::PlanSummary], case: &str, known: bool)
     let text = &plan.canonical;
     if known {
         assert!(
-            matches!(&plan.defects[..], [d] if d.starts_with("RailOffSupport { track: 0, piece: 0, side: 1,")),
-            "{case}: the known defect is gone or changed (take the row off              PARTWAY_RAIL_OFF_SUPPORT): {:?}
-{text}",
+            matches!(&plan.defects[..], [d] if d.starts_with(KNOWN_RAIL_OFF_SUPPORT)),
+            "{case}: the known defect is gone or changed (take the row off              PARTWAY_RAIL_OFF_SUPPORT): {:?}\n{text}",
             plan.defects
         );
     } else {
         assert!(
             plan.defects.is_empty(),
-            "{case}: {:?}
-{text}",
+            "{case}: {:?}\n{text}",
             plan.defects
         );
     }
-    assert_eq!(
-        plan.tracks, 1,
-        "{case}:
-{text}"
-    );
+    assert_eq!(plan.tracks, 1, "{case}:\n{text}");
     let switches: Vec<&str> = text.lines().filter(|l| l.contains(": Switch ")).collect();
     let [switch] = switches[..] else {
-        panic!(
-            "{case}: switches {switches:?}
-{text}"
-        );
+        panic!("{case}: switches {switches:?}\n{text}");
     };
     let (place, what) = switch.trim().split_once(": ").unwrap();
     let t = place.strip_prefix("event ").unwrap();
     let words: Vec<&str> = what.split(' ').collect();
     let [_, side, "Smooth", beyond, "Next", "at", ..] = words[..] else {
-        panic!(
-            "{case}: {switch}
-{text}"
-        );
+        panic!("{case}: {switch}\n{text}");
     };
     let foot = |piece: &str| -> String {
         let (_, feet) = piece.split_once(": ").unwrap();
@@ -953,21 +945,15 @@ fn assert_rolls_partway(plans: &[session::PlanSummary], case: &str, known: bool)
         (if side == "A" { a } else { b }).to_owned()
     };
     let piece = |pattern: String| {
-        text.lines()
-            .find(|l| l.trim().starts_with("piece ") && l.contains(&pattern))
-            .map(foot)
-            .unwrap_or_else(|| {
-                panic!(
-                    "{case}: no piece {pattern}
-{text}"
-                )
-            })
+        let line = text
+            .lines()
+            .find(|l| l.trim().starts_with("piece ") && l.contains(&pattern));
+        foot(line.unwrap_or_else(|| panic!("{case}: no piece {pattern}\n{text}")))
     };
     let (before, after) = (piece(format!("..{t}:")), piece(format!("piece {t}..")));
     assert!(
         after.starts_with(&format!("Face {beyond} ")),
-        "{case}: after {after}
-{text}"
+        "{case}: after {after}\n{text}"
     );
     let class = |f: &str| f.split(' ').nth(1).unwrap().to_owned();
     let mut classes = [class(&before), class(&after)];
@@ -976,8 +962,7 @@ fn assert_rolls_partway(plans: &[session::PlanSummary], case: &str, known: bool)
         before.starts_with("Face ")
             && classes[0] != classes[1]
             && classes.contains(&"Plane".into()),
-        "{case}: before {before}, after {after}
-{text}"
+        "{case}: before {before}, after {after}\n{text}"
     );
 }
 
