@@ -18,7 +18,9 @@
 //!   solver's 3D tolerance), told leaving or coming back by the rail's direction against the
 //!   edge's binormal into the face. A rail along an edge leaves at the start of the stretch.
 //!   Tangent edges (the rollovers'), seams, the chain's own edges and a rail's ends are not
-//!   crossings.
+//!   crossings. The edge queries that make UV trim curves on demand run on a copy of the body
+//!   (`Brep::clone_standing_for_self`), made at the first place found, so the body is left as
+//!   it was.
 //! - A rail that comes back onto its face writes a `Switch` with `SwitchChoice::Next` onto
 //!   `Support::Face` of that face, the border typed from the face as at the leave (the contract
 //!   has no choice for a return). A rail whose first place comes back onto its face was off it
@@ -43,7 +45,7 @@ use crate::blend::plan::track::{Chain, TrackBuilder};
 use crate::geom::extent1d::Extent1d;
 use crate::intersect::api_intersectors::curve_contacts;
 use crate::kernel::Kernel;
-use crate::math::Point3;
+use crate::math::{Point3, EFF_ZERO};
 use crate::nurbs::b_spline_surface_n_lib::p2::OrientType;
 use crate::query::api_queries::curve_closest_point;
 use crate::query::border::Border;
@@ -87,6 +89,9 @@ pub fn produce(cx: &mut ProduceCx<'_>, chain: &Chain, out: &mut TrackBuilder) ->
     // side A as the trace takes it (design §2.3, §2.11)
     let along = (eu::orientation(&*cx.target, reference)? == OrientType::Same) != first.reversed;
     let (solvers, pseudo) = (cx.solvers, cx.pseudo);
+    // the edge queries make UV trim curves on demand: they run on a copy, so the producer
+    // leaves the body as it found it
+    let mut scratch = None;
     let mut found = Vec::new();
     for (at, ce) in chain.edges.iter().enumerate() {
         for (index, solver) in solvers.iter().enumerate() {
@@ -110,7 +115,17 @@ pub fn produce(cx: &mut ProduceCx<'_>, chain: &Chain, out: &mut TrackBuilder) ->
             let tol = base.approx_tol_3d.max(cx.tol);
             for &g in &base.fillet_geoms {
                 let geom = pseudo.geom(g)?;
-                crossings(cx, chain, at, geom, faces, flip, tol, &mut found)?;
+                crossings(
+                    cx,
+                    &mut scratch,
+                    chain,
+                    at,
+                    geom,
+                    faces,
+                    flip,
+                    tol,
+                    &mut found,
+                )?;
             }
         }
     }
@@ -180,7 +195,8 @@ fn face_of(b: &Brep, u: EdgeuseId) -> Result<FaceId> {
 /// `found`.
 #[allow(clippy::too_many_arguments)]
 fn crossings(
-    cx: &mut ProduceCx<'_>,
+    cx: &ProduceCx<'_>,
+    scratch: &mut Option<Brep>,
     chain: &Chain,
     at: usize,
     geom: &FilletGeom,
@@ -215,17 +231,27 @@ fn crossings(
             if chain.edges.iter().any(|c| c.edge == e) {
                 continue;
             }
-            let Some(border) = sharp_border(cx, face, e)? else {
+            let inner: Vec<_> = contacts(cx.k, &*cx.target, own, e, tol)?
+                .into_iter()
+                .filter(|&(u, _, _)| own.range[0] + tol < u && u < own.range[1] - tol)
+                .collect();
+            if inner.is_empty() {
+                continue;
+            }
+            if scratch.is_none() {
+                *scratch = Some(cx.target.clone_standing_for_self()?);
+            }
+            let Some(b) = scratch.as_mut() else {
                 continue;
             };
-            for (u, v, stretch) in contacts(cx.k, &*cx.target, own, e, tol)? {
-                if !(own.range[0] + tol < u && u < own.range[1] - tol) {
-                    continue;
-                }
+            let Some(border) = sharp_border(cx.k, b, face, e)? else {
+                continue;
+            };
+            for (u, v, stretch) in inner {
                 let leaves = if stretch {
                     true
                 } else {
-                    match heading(cx, own, u, e, face, v)? {
+                    match heading(cx.k, b, own, u, e, face, v)? {
                         Some(out) => out,
                         None => continue,
                     }
@@ -265,18 +291,18 @@ fn crossings(
 /// The border `e` is to `face` when it is sharp, with a face beyond: `Concave` where the
 /// body's material wedge there spans more than a half turn, else `Convex`. `None` for a seam,
 /// a tangent edge or an edge with nothing beyond.
-fn sharp_border(cx: &mut ProduceCx<'_>, face: FaceId, e: EdgeId) -> Result<Option<Border>> {
-    let others: Vec<FaceId> = edge::faces(&*cx.target, e, None)?
+fn sharp_border(k: &Kernel, b: &mut Brep, face: FaceId, e: EdgeId) -> Result<Option<Border>> {
+    let others: Vec<FaceId> = edge::faces(b, e, None)?
         .into_iter()
         .filter(|f| *f != face)
         .collect();
     let [beyond] = others[..] else {
         return Ok(None);
     };
-    if edge::is_tangent_edge(cx.k, cx.target, e, TANGENT_DEG, false)? {
+    if edge::is_tangent_edge(k, b, e, TANGENT_DEG, false)? {
         return Ok(None);
     }
-    Ok(Some(if is_concave_edge(cx.k, cx.target, e)? {
+    Ok(Some(if is_concave_edge(k, b, e)? {
         Border::Concave { edge: e, beyond }
     } else {
         Border::Convex { edge: e, beyond }
@@ -319,25 +345,25 @@ fn contacts(
 /// Whether `rail` heads out of `face` at its parameter `u`, where it meets edge `e` at the
 /// edge's parameter `v`: `Some(true)` out, `Some(false)` in, `None` along the edge.
 fn heading(
-    cx: &mut ProduceCx<'_>,
+    k: &Kernel,
+    b: &mut Brep,
     rail: &Rail,
     u: f64,
     e: EdgeId,
     face: FaceId,
     v: f64,
 ) -> Result<Option<bool>> {
-    let Some(use_) = edge::edgeuse_of_face(&*cx.target, e, Some(face))? else {
+    let Some(use_) = edge::edgeuse_of_face(b, e, Some(face))? else {
         return Ok(None);
     };
-    let inward =
-        evaluate_binormal(cx.k, cx.target, use_, v, true, &BinormalOptions::default())?.binormal;
-    let derivs = rail.curve.evaluate(cx.k, u, 1, true, false)?;
+    let inward = evaluate_binormal(k, b, use_, v, true, &BinormalOptions::default())?.binormal;
+    let derivs = rail.curve.evaluate(k, u, 1, true, false)?;
     let [_, tangent, ..] = *derivs.as_slice() else {
         return Ok(None);
     };
     let along = tangent.dot(inward);
     let scale = tangent.length() * inward.length();
-    if scale.is_nan() || scale <= 0.0 || along.abs() <= 1.0e-9 * scale {
+    if scale.is_nan() || scale <= 0.0 || along.abs() <= EFF_ZERO * scale {
         return Ok(None);
     }
     // out of the face is against the binormal, the rail running as its parameter grows
