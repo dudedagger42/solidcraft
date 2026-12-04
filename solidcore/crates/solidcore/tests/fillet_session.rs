@@ -982,9 +982,9 @@ mod plan_records {
     }
 
     /// The top edges of a box whose vertical edges are rounded r 5 continue each other G1:
-    /// three of them (two lines and the arc between, run against at least one edge's own
-    /// direction) are one open chain of their lengths; all eight are one closed chain, which
-    /// starts at its lowest vertex.
+    /// three of them (two lines and the arc between) are one open chain of their lengths; all
+    /// eight are one closed chain. With one vertical left sharp, the seven top edges are one
+    /// open chain: it does not close across the sharp corner.
     #[test]
     fn tangent_edges_make_one_chain() {
         let mut k = Kernel::default();
@@ -1041,6 +1041,36 @@ mod plan_records {
         assert_eq!(chain.edges.len(), 8);
         let length = 2.0 * (30.0 + 20.0) + 4.0 * arc;
         assert!((chain.edges[7].t1 - length).abs() < 1e-6, "{chain:?}");
+
+        let mut sharp = create_box(&mut k, Point3::new(0.0, 0.0, 0.0), 40.0, 30.0, 20.0).unwrap();
+        let three_verticals = [(40.0, 0.0), (40.0, 30.0), (0.0, 30.0)];
+        rounded(
+            &mut k,
+            &mut sharp,
+            &three_verticals.map(|(x, y)| Point3::new(x, y, 10.0)),
+            5.0,
+        );
+        // the first pick starts at the sharp corner
+        let seven: Vec<Point3> = [
+            (20.0, 0.0),
+            (40.0, 15.0),
+            (20.0, 30.0),
+            (0.0, 15.0),
+            (40.0 - c, c),
+            (40.0 - c, 30.0 - c),
+            (c, 30.0 - c),
+        ]
+        .map(|(x, y)| Point3::new(x, y, 20.0))
+        .to_vec();
+        let plan = rounded(&mut k, &mut sharp, &seven, 1.0);
+        let chains: Vec<_> = plan.tracks.iter().map(|t| &t.chain).collect();
+        let [chain] = chains.as_slice() else {
+            panic!("{chains:?}");
+        };
+        assert!(!chain.closed);
+        assert_eq!(chain.edges.len(), 7);
+        let length = 35.0 + 20.0 + 35.0 + 25.0 + 3.0 * arc;
+        assert!((chain.edges[6].t1 - length).abs() < 1e-6, "{chain:?}");
     }
 
     /// While recording is on, each session's last plan is kept with its canonical form, and

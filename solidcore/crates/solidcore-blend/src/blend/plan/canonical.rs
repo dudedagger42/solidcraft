@@ -175,8 +175,11 @@ impl CanonicalTrack {
     }
 
     fn agrees(&self, o: &Self, tol: f64) -> bool {
+        // on a closed track a place just before the anchor is one just short of its length
         let opt = |a: Option<f64>, b: Option<f64>| match (a, b) {
-            (Some(a), Some(b)) => near(a, b, tol),
+            (Some(a), Some(b)) => {
+                near(a, b, tol) || (self.closed && near((a - b).abs(), self.length, tol))
+            }
             (a, b) => a.is_none() && b.is_none(),
         };
         self.closed == o.closed

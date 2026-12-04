@@ -25,7 +25,7 @@ use crate::blend::plan::event::{EventKind, EventSource, Place, Resolution, Switc
 use crate::blend::plan::piece::{Enclosure, Rail, SpineRange};
 use crate::blend::plan::produce::{Claimed, ProduceCx};
 use crate::blend::plan::support::{Side, Support};
-use crate::blend::plan::track::{Chain, ChainEdge, PieceDraft, TrackBuilder};
+use crate::blend::plan::track::{Chain, PieceDraft, TrackBuilder};
 use crate::geom::extent1d::Extent1d;
 use crate::kernel::Kernel;
 use crate::math::Point3;
@@ -227,38 +227,53 @@ fn rail(cx: &ProduceCx<'_>, e: EdgeId) -> Result<Rail> {
     })
 }
 
-/// The track parameter of `p`: its closest point on the solver's chain edge `own` where `p`
-/// lies on it, else on the nearest chain edge (a geometry may run over several: a solver of a
-/// smooth sequence), as arc length along the chain.
+/// The track parameter of `p`: its closest point on the solver's chain edge `own`, or, where
+/// that point falls past one of the edge's ends, on the chain edge beyond that end (and so on:
+/// a solver of a smooth sequence runs over several), as arc length along the chain.
 fn t_of(k: &Kernel, b: &Brep, chain: &Chain, own: usize, p: Point3, tol: f64) -> Result<f64> {
-    let mut best: Option<(f64, &ChainEdge, f64)> = None;
-    for ce in chain.edges.get(own).into_iter().chain(&chain.edges) {
+    let n = chain.edges.len();
+    let mut at = own;
+    for _ in 0..n.max(1) {
+        let Some(ce) = chain.edges.get(at) else {
+            break;
+        };
         let curve = edge::curve(b, ce.edge)?
             .ok_or_else(|| SolidError::invalid_input(OP, "a picked edge has no curve"))?;
         let interval = edge::interval(b, ce.edge)?;
-        let u = curve_closest_point(k, curve, p)?
-            .parameter
-            .clamp(interval.min(), interval.max());
-        let d = curve.evaluate_point(k, u)?.distance(p);
-        if best.is_none_or(|(nearest, ..)| d < nearest - tol) {
-            best = Some((d, ce, u));
-        }
-        if d <= tol {
-            break;
+        let raw = curve_closest_point(k, curve, p)?.parameter;
+        // past the edge's low end is before it along the chain, unless the chain runs
+        // against the edge
+        let before = if raw < interval.min() - tol {
+            Some(!ce.reversed)
+        } else if raw > interval.max() + tol {
+            Some(ce.reversed)
+        } else {
+            None
+        };
+        let next = match before {
+            Some(true) if at > 0 => Some(at - 1),
+            Some(true) if chain.closed => Some(n - 1),
+            Some(false) if at + 1 < n => Some(at + 1),
+            Some(false) if chain.closed => Some(0),
+            _ => None,
+        };
+        match next {
+            Some(next) if next != own => at = next,
+            _ => {
+                let u = raw.clamp(interval.min(), interval.max());
+                let arc = curve.length(k, &Extent1d::from_min_max(interval.min(), u), tol)?;
+                return Ok(if ce.reversed {
+                    ce.t1 - arc
+                } else {
+                    ce.t0 + arc
+                });
+            }
         }
     }
-    let Some((_, ce, u)) = best else {
-        return Err(SolidError::invalid_input(OP, "a chain with no edge"));
-    };
-    let curve = edge::curve(b, ce.edge)?
-        .ok_or_else(|| SolidError::invalid_input(OP, "a picked edge has no curve"))?;
-    let interval = edge::interval(b, ce.edge)?;
-    let arc = curve.length(k, &Extent1d::from_min_max(interval.min(), u), tol)?;
-    Ok(if ce.reversed {
-        ce.t1 - arc
-    } else {
-        ce.t0 + arc
-    })
+    Err(SolidError::invalid_input(
+        OP,
+        "a rail end lies past every chain edge",
+    ))
 }
 
 /// The `Switch` of each side whose face changes from `early` to `late`, where the two faces
