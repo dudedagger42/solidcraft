@@ -1093,14 +1093,17 @@ What the code does where this section left a choice open, or departs from it:
   its canonical form. `take_blend_plans` gives the last kernel call's plans (a blend that runs several
   kernel calls gives its last call's); `PlanSummary` carries `defects`.
 - Cost (BT-03), counted, every fillet, at `Traced` and `Classified` (and `Failed`): per piece the trace
-  makes 4 rail-end evaluations, 4 closest points and 4 arc lengths on its own chain edge (one more
-  closest point per chain edge a rail end lies beyond), 2 closest points per rail for its stretch, and
+  makes 4 rail-end evaluations, and 4 closest points, 4 arc lengths and 8 end evaluations on its own
+  chain edge (a place is measured from the end the chain reaches the edge by, read from the points; a
+  closed curve's parameter is brought back a period), 2 closest points per rail for its stretch, and
   `check` 34 rail evaluations and 34 surface projections; per chain one arc length per edge and one G1
   test per joint. In ops, the canonical form adds 4 rail evaluations per merged piece, at
   `Classified` and at `Failed`.
-- Known, not handled (BT-03): a geometry that crosses a closed chain's `t = 0` gets the complement of
-  its span; a rail's parameters on a periodic curve are not kept inside its interval. The `chord` rows
-  of the split suite show the first.
+- Known, not handled (BT-03): a geometry that runs over several chain edges is placed on its own edge
+  only; one that crosses a closed chain's `t = 0` gets the complement of its span; a rail's parameters
+  on a periodic rail are not kept inside its interval. The `chord` rows of the split suite show the
+  second. `ProduceCx` gained `active`, the solvers the executive builds from after joining smooth
+  sequences (snapshotted at `creation_smooth`).
 - The session-level plan tests are in `solidcore/crates/solidcore/tests/fillet_session.rs`
   (`plan_records`).
 - The split suite (BT-02) runs its session level inside `session::with_body` on the ops body, with
