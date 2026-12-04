@@ -512,6 +512,9 @@ struct SessionObjects<'target> {
     bands_meeting_at_free_ends: Vec<EdgeId>,
     /// The blend plan of this session (`plan` module).
     plan: Option<crate::blend::plan::blend_plan::BlendPlan>,
+    /// The solvers the executive builds from after joining smooth sequences (the plan reads
+    /// these), as `creation_smooth` leaves them.
+    plan_solvers: Vec<FilletSolverId>,
     /// Where this session's plan is kept among the recorded plans (`plan::record_blend_plans`):
     /// the record's generation and the index.
     plan_slot: Option<(u64, usize)>,
@@ -2173,6 +2176,7 @@ impl<'target> FilletSession<'target> {
                 run_ons_along_rails: Vec::new(),
                 bands_meeting_at_free_ends: Vec::new(),
                 plan: None,
+                plan_solvers: Vec::new(),
                 plan_slot: None,
             },
             _gn_scope: gn_scope,
@@ -4834,7 +4838,16 @@ impl BrepCreationAccess<FilletObject> for SessionObjects<'_> {
         // the first step of every `create_fillet_brep`: a plan of an earlier call is dropped,
         // so a refusal before the trace leaves none
         self.forget_plan();
-        executive.process_smooth_edge_sequences_narrow(k, self)
+        let smoothed = executive.process_smooth_edge_sequences_narrow(k, self);
+        self.plan_solvers = executive
+            .solvers
+            .iter()
+            .filter_map(|o| match o {
+                FilletObject::Solver(id) => Some(*id),
+                _ => None,
+            })
+            .collect();
+        smoothed
     }
 
     fn creation_extend_trace_to_its_rails(

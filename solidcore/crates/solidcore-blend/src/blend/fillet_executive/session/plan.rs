@@ -137,6 +137,7 @@ impl SessionObjects<'_> {
                 target: &mut *self.target,
                 pseudo: &self.pseudo,
                 solvers: &self.solvers,
+                active: &self.plan_solvers,
                 corners: &self.corners,
                 input: &input,
                 stage,
@@ -214,6 +215,9 @@ impl SessionObjects<'_> {
         let mut picks: Vec<(EdgeId, &SolverObject, usize)> = Vec::new();
         for (index, solver) in self.solvers.iter().enumerate() {
             let Some(solver) = solver else { continue };
+            if !active(&self.plan_solvers, index) {
+                continue;
+            }
             let Some(eu) = solver.base().edgeuse(0)? else {
                 continue;
             };
@@ -442,6 +446,14 @@ type VertexPlace = (f64, Option<VertexId>, Vec<(TrackId, u8)>);
 /// The next pick of a chain: its index among the picks, its edge, whether the chain runs
 /// against it, and the vertex at its far end.
 type NextEdge = (usize, EdgeId, bool, Option<VertexId>);
+
+/// Whether solver `index` is one the executive builds from (`active` empty: every one).
+fn active(active: &[crate::blend::fillet_geom::p1::FilletSolverId], index: usize) -> bool {
+    active.is_empty()
+        || active
+            .iter()
+            .any(|id| usize::try_from(id.0).ok() == Some(index))
+}
 
 /// What a producer or the recorder could not record, as a defect of the plan.
 fn not_recorded(defects: &mut Vec<PlanDefect>, producer: &'static str, e: &crate::SolidError) {

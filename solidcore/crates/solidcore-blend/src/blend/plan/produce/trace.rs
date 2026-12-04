@@ -68,6 +68,14 @@ pub fn produce(cx: &mut ProduceCx<'_>, chain: &Chain, out: &mut TrackBuilder) ->
     for (at, ce) in chain.edges.iter().enumerate() {
         for (index, solver) in cx.solvers.iter().enumerate() {
             let Some(solver) = solver else { continue };
+            let live = cx.active.is_empty()
+                || cx
+                    .active
+                    .iter()
+                    .any(|id| usize::try_from(id.0).ok() == Some(index));
+            if !live {
+                continue;
+            }
             let base = solver.base();
             let [Some(u0), Some(u1)] = base.edgeuses else {
                 continue;
@@ -124,7 +132,16 @@ const fn sided<T: Copy>(pair: [T; 2], flip: bool) -> [T; 2] {
 
 /// The first edge use of the solver on `e`, if a solver blends it.
 fn first_use_of(cx: &ProduceCx<'_>, e: EdgeId) -> Result<Option<EdgeuseId>> {
-    for solver in cx.solvers.iter().flatten() {
+    for (index, solver) in cx.solvers.iter().enumerate() {
+        let Some(solver) = solver else { continue };
+        if !cx.active.is_empty()
+            && !cx
+                .active
+                .iter()
+                .any(|id| usize::try_from(id.0).ok() == Some(index))
+        {
+            continue;
+        }
         if let Some(u0) = solver.base().edgeuses[0] {
             if eu::edge(&*cx.target, u0)? == Some(e) {
                 return Ok(Some(u0));
