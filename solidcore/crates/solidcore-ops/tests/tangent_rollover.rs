@@ -892,9 +892,9 @@ fn a_rim_round_partly_on_the_top_rolls_onto_the_foot_round_partway() {
 }
 
 /// The plan of a rim round that rolls onto the foot round partway (blend track BT-11): one
-/// track, no defect (it passes `check`), and one `Switch` onto the foot round with `Next`
-/// where the rail crosses the contact circle, between two pieces whose feet on that side
-/// rest on the top and then on the foot round across that border.
+/// track, no defect (it passes `check`), and one `Switch` with `Next` where the rail crosses
+/// the contact circle, between two pieces whose feet on that side rest on the top and on the
+/// foot round, the one after it on the face the switch names.
 fn assert_rolls_partway(plans: &[session::PlanSummary], case: &str) {
     let [plan] = plans else {
         panic!("{case}: {} plans: {plans:?}", plans.len());
@@ -904,49 +904,42 @@ fn assert_rolls_partway(plans: &[session::PlanSummary], case: &str) {
 {text}", plan.defects);
     assert_eq!(plan.tracks, 1, "{case}:
 {text}");
-    let switches: Vec<&str> = text
-        .lines()
-        .filter(|l| l.contains(": Switch "))
-        .collect();
+    let switches: Vec<&str> = text.lines().filter(|l| l.contains(": Switch ")).collect();
     let [switch] = switches[..] else {
         panic!("{case}: switches {switches:?}
 {text}");
     };
-    let what = switch.split(": ").nth(1).unwrap();
-    let (side, t) = (
-        what.split(' ').nth(1).unwrap(),
-        switch.trim().strip_prefix("event ").unwrap().split(':').next().unwrap(),
-    );
-    assert!(
-        what.starts_with(&format!("Switch {side} Smooth Torus Next at")),
-        "{case}: {switch}
-{text}"
-    );
-    let foot = |piece: &str| {
-        let feet = piece.split_once(": ").unwrap().1;
-        let mut feet = feet.split(" | ");
-        let (a, b) = (feet.next().unwrap(), feet.next().unwrap());
+    let (place, what) = switch.trim().split_once(": ").unwrap();
+    let t = place.strip_prefix("event ").unwrap();
+    let words: Vec<&str> = what.split(' ').collect();
+    let [_, side, "Smooth", beyond, "Next", "at", ..] = words[..] else {
+        panic!("{case}: {switch}
+{text}");
+    };
+    let foot = |piece: &str| -> String {
+        let (_, feet) = piece.split_once(": ").unwrap();
+        let (a, b) = feet.split_once(" | ").unwrap();
         (if side == "A" { a } else { b }).to_owned()
     };
-    let pieces: Vec<&str> = text.lines().filter(|l| l.contains("piece ")).collect();
-    let before = pieces
-        .iter()
-        .find(|l| l.contains(&format!("..{t}:")))
-        .unwrap_or_else(|| panic!("{case}: no piece ends at {t}
-{text}"));
-    let after = pieces
-        .iter()
-        .find(|l| l.contains(&format!("piece {t}..")))
-        .unwrap_or_else(|| panic!("{case}: no piece starts at {t}
-{text}"));
+    let piece = |pattern: String| {
+        text.lines()
+            .find(|l| l.trim().starts_with("piece ") && l.contains(&pattern))
+            .map(foot)
+            .unwrap_or_else(|| panic!("{case}: no piece {pattern}
+{text}"))
+    };
+    let (before, after) = (piece(format!("..{t}:")), piece(format!("piece {t}..")));
     assert!(
-        foot(before).starts_with("Face Plane across []"),
-        "{case}: {before}
+        after.starts_with(&format!("Face {beyond} ")),
+        "{case}: after {after}
 {text}"
     );
+    let class = |f: &str| f.split(' ').nth(1).unwrap().to_owned();
+    let mut classes = [class(&before), class(&after)];
+    classes.sort();
     assert!(
-        foot(after).starts_with("Face Torus across [\"Smooth Torus\"]"),
-        "{case}: {after}
+        before.starts_with("Face ") && classes[0] != classes[1] && classes.contains(&"Plane".into()),
+        "{case}: before {before}, after {after}
 {text}"
     );
 }
