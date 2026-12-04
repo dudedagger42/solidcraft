@@ -4702,7 +4702,9 @@ mod split_suite {
         BossFoot,
         Corner3,
         TwoEdges,
+        /// The box with a half cylinder of radius 15 on its x = 40 end, its sides tangent.
         Slot,
+        /// The quarter x, y >= 0 of the cylinder of radius 15, height 20.
         QuarterCyl,
     }
 
@@ -4765,7 +4767,9 @@ mod split_suite {
     // The closed forms (DESIGN.md 3.1 derives each): a straight edge of length L between square
     // planes loses or gains `r^2 (1 - pi/4) L` to a round and `d^2 / 2 L` to a chamfer; a
     // circular edge gains or loses the section's ring by Pappus; a box corner's ball and mitre by
-    // inclusion and exclusion.
+    // inclusion and exclusion. The slot's chain is two straight edges of 40 and a half turn of
+    // the rim of radius 15 (its base 24000 + 2250 pi); the quarter cylinder's rim is a quarter
+    // turn (its base 1125 pi); both end square on a flat.
     fn box_round() -> f64 {
         24000.0 - 160.0 * (4.0 - PI)
     }
@@ -5581,7 +5585,13 @@ mod split_suite {
         static ALL: OnceLock<Vec<[Outcome; 2]>> = OnceLock::new();
         ALL.get_or_init(|| {
             par_map(SPLIT_ROWS, |r| {
-                LEVELS.map(|level| run(&|| row_body(r), r.picks, r.how(), level))
+                LEVELS.map(|level| {
+                    let t = std::time::Instant::now();
+                    eprintln!("START|{}|{level:?}", r.id);
+                    let o = run(&|| row_body(r), r.picks, r.how(), level);
+                    eprintln!("END|{}|{level:?}|{:.1}s|{o:?}", r.id, t.elapsed().as_secs_f64());
+                    o
+                })
             })
         })
     }
