@@ -918,7 +918,7 @@ fn assert_rolls_partway(plans: &[session::PlanSummary], case: &str, known: bool)
     if known {
         assert!(
             matches!(&plan.defects[..], [d] if d.starts_with(KNOWN_RAIL_OFF_SUPPORT)),
-            "{case}: the known defect is gone or changed (take the row off              PARTWAY_RAIL_OFF_SUPPORT): {:?}\n{text}",
+            "{case}: the known defect is gone or changed (take the row off the list): {:?}\n{text}",
             plan.defects
         );
     } else {
