@@ -192,7 +192,7 @@ fn draft(
             t1 = t1.max(t);
         }
     }
-    if chain.closed && t1 - t0 <= cx.tol {
+    if chain.closed && chain.edges.len() == 1 && t1 - t0 <= cx.tol {
         // a rail round the whole of a closed chain starts and ends at one place
         t0 = 0.0;
         t1 = chain.edges.last().map_or(0.0, |e| e.t1);
@@ -254,9 +254,20 @@ fn t_of(k: &Kernel, b: &Brep, chain: &Chain, own: usize, p: Point3, tol: f64) ->
     let curve = edge::curve(b, ce.edge)?
         .ok_or_else(|| SolidError::invalid_input(OP, "a picked edge has no curve"))?;
     let interval = edge::interval(b, ce.edge)?;
-    let u = curve_closest_point(k, curve, p)?
-        .parameter
-        .clamp(interval.min(), interval.max());
+    let mut u = curve_closest_point(k, curve, p)?.parameter;
+    if !(interval.min()..=interval.max()).contains(&u) {
+        // a closed curve's parameter may come back a period away from the edge's interval
+        let natural = curve.natural_interval();
+        let period = natural.max() - natural.min();
+        if period.is_finite() && period > 0.0 {
+            for shifted in [u + period, u - period] {
+                if (interval.min()..=interval.max()).contains(&shifted) {
+                    u = shifted;
+                }
+            }
+        }
+    }
+    let u = u.clamp(interval.min(), interval.max());
     let from = if ce.reversed {
         edge::end_vertex(b, ce.edge)?
     } else {
