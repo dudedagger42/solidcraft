@@ -53,7 +53,10 @@ fn assert_rollover_plan(rolled: bool, what: &str) {
     use solidcore::blend::plan::support::Support;
     use solidcore::query::border::Border;
     let recorded = take_recorded_plans();
-    let plan = &recorded.last().unwrap_or_else(|| panic!("{what}: no plan")).plan;
+    let plan = &recorded
+        .last()
+        .unwrap_or_else(|| panic!("{what}: no plan"))
+        .plan;
     assert!(plan.defects.is_empty(), "{what}: {:?}", plan.defects);
     let [track] = plan.tracks.as_slice() else {
         panic!("{what}: {} tracks", plan.tracks.len());
@@ -69,11 +72,19 @@ fn assert_rollover_plan(rolled: bool, what: &str) {
         let [side] = crossing.as_slice() else {
             panic!("{feet}");
         };
-        let [Border::Smooth { beyond, same_surface: false, .. }] = piece.across[*side].as_slice()
+        let [Border::Smooth {
+            beyond,
+            same_surface: false,
+            ..
+        }] = piece.across[*side].as_slice()
         else {
             panic!("{feet}");
         };
-        assert_eq!(piece.support[*side], Support::Face { face: *beyond }, "{feet}");
+        assert_eq!(
+            piece.support[*side],
+            Support::Face { face: *beyond },
+            "{feet}"
+        );
     }
 }
 
