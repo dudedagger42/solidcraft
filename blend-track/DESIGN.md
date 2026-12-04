@@ -1103,7 +1103,9 @@ What the code does where this section left a choice open, or departs from it:
   only; one that crosses a closed chain's `t = 0` gets the complement of its span; a rail's parameters
   on a periodic rail are not kept inside its interval. The `chord` rows of the split suite show the
   second. `ProduceCx` gained `active`, the solvers the executive builds from after joining smooth
-  sequences (snapshotted at `creation_smooth`).
+  sequences (snapshotted at `creation_smooth`); `PlanInput.picks` are those solvers' edges. A
+  composite curve of a joined sequence is projected on globally, so a nearer stretch of the same
+  sequence can misplace a rail end (a narrow neck).
 - The session-level plan tests are in `solidcore/crates/solidcore/tests/fillet_session.rs`
   (`plan_records`).
 - The split suite (BT-02) runs its session level inside `session::with_body` on the ops body, with
