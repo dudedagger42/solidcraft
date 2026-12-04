@@ -5081,10 +5081,14 @@ fn the_faces_a_round_is_carried_on_past_are_the_kernels() {
 
 /// The plan of the last blend's last session passes `check` and has one track. With
 /// `crossed`, one foot of each piece crosses one `Smooth` border, the one a carried face
-/// stands for, and the other none; without, no foot crosses a border.
+/// stands for, and the other none; without, no foot crosses a border, or the blend ran no
+/// fillet session (the plain L's round records no plan).
 fn assert_carried_plan(crossed: bool, what: &str) {
     let plans = solidcore_ops::session::take_blend_plans();
-    let plan = plans.last().unwrap_or_else(|| panic!("{what}: no plan"));
+    let Some(plan) = plans.last() else {
+        assert!(!crossed, "{what}: no plan");
+        return;
+    };
     assert!(plan.defects.is_empty(), "{what}: {:?}", plan.defects);
     assert_eq!(plan.tracks, 1, "{what}: {}", plan.canonical);
     let pieces: Vec<&str> = plan
