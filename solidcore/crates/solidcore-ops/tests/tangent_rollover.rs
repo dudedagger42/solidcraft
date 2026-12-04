@@ -5589,6 +5589,10 @@ mod split_suite {
             "cylrim-chord-chamfer",
             "the rim's seam vertex lies inside the chord's arc: two pieces overlap there              (GapBetweenPieces -6.77), the old seam pieces (BT-19 reports, BT-56)",
         ),
+        (
+            "corner3-corner-split-through-vertex-round",
+            "the corner is the old 4x3 corner, which has no blend class: NotRecorded and              PieceWithoutEvent at the vertex (BT-16, BT-46)",
+        ),
     ];
 
     /// Invariant 3 on the plans: the canonical plan of a split row the session builds agrees
