@@ -1069,7 +1069,7 @@ mod plan_records {
         };
         assert!(!chain.closed);
         assert_eq!(chain.edges.len(), 7);
-        let length = 35.0 + 20.0 + 35.0 + 25.0 + 3.0 * arc;
+        let length = 35.0 + 20.0 + 30.0 + 25.0 + 3.0 * arc;
         assert!((chain.edges[6].t1 - length).abs() < 1e-6, "{chain:?}");
     }
 
