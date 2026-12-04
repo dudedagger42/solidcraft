@@ -1065,7 +1065,7 @@ mod plan_records {
         let plan = rounded(&mut k, &mut sharp, &seven, 1.0);
         let chains: Vec<_> = plan.tracks.iter().map(|t| &t.chain).collect();
         let [chain] = chains.as_slice() else {
-            panic!("{chains:?}");
+            panic!("{chains:?} {:?}", plan.defects);
         };
         assert!(!chain.closed);
         assert_eq!(chain.edges.len(), 7);
