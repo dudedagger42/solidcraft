@@ -44,6 +44,39 @@ fn fixes() {
     session::set_thread_fixes(solidcraft_fixes::solidcraft_fix_names()).unwrap();
 }
 
+/// The plan of the last blend call's last session passes `check` and has one track. With
+/// `rolled`, one foot of each piece rests on the face beyond the strip the whole length, and
+/// that side's `across` holds the one `Smooth` border to it (a split would be
+/// `same_surface`); without, no foot crosses a border.
+fn assert_rollover_plan(rolled: bool, what: &str) {
+    use solidcore::blend::fillet_executive::session::take_recorded_plans;
+    use solidcore::blend::plan::support::Support;
+    use solidcore::query::border::Border;
+    let recorded = take_recorded_plans();
+    let plan = &recorded.last().unwrap_or_else(|| panic!("{what}: no plan")).plan;
+    assert!(plan.defects.is_empty(), "{what}: {:?}", plan.defects);
+    let [track] = plan.tracks.as_slice() else {
+        panic!("{what}: {} tracks", plan.tracks.len());
+    };
+    assert!(!track.pieces.is_empty(), "{what}: no piece");
+    for piece in &track.pieces {
+        let feet = format!("{what}: {:?} across {:?}", piece.support, piece.across);
+        let crossing: Vec<usize> = (0..2).filter(|&s| !piece.across[s].is_empty()).collect();
+        if !rolled {
+            assert!(crossing.is_empty(), "{feet}");
+            continue;
+        }
+        let [side] = crossing.as_slice() else {
+            panic!("{feet}");
+        };
+        let [Border::Smooth { beyond, same_surface: false, .. }] = piece.across[*side].as_slice()
+        else {
+            panic!("{feet}");
+        };
+        assert_eq!(piece.support[*side], Support::Face { face: *beyond }, "{feet}");
+    }
+}
+
 /// The L step with a strip `w` wide.
 fn step(w: f64) -> Body {
     let base = make_box([-10.0, -5.0, 0.0], [10.0 + w, 5.0, LENGTH]).unwrap();
@@ -86,6 +119,9 @@ fn rounded(w: f64, r1: f64, r: f64) -> f64 {
     }
     let e = edge_at(&b, [0.0, 0.0, LENGTH / 2.0]);
     blend(&b, Blend::Round, &[e], &[r], &[], Corners::Filled).unwrap();
+    if r1 > 0.0 {
+        assert_rollover_plan(r > w - r1, &format!("w {w} r1 {r1} r {r}"));
+    }
     let report = b.check(CheckLevel::All).unwrap();
     assert!(report.is_valid(), "w {w} r1 {r1} r {r}: {report}");
     b.volume(1e-9).unwrap()
@@ -240,6 +276,7 @@ fn a_chamfer_past_the_flat_rolls_onto_the_rim_s_round() {
         let e = edge_at(&b, [0.0, 0.0, LENGTH / 2.0]);
         blend(&b, Blend::Chamfer, &[e], &[d], &[], Corners::Filled)
             .unwrap_or_else(|err| panic!("d {d}: {err:?}"));
+        assert_rollover_plan(d > w - r1, &format!("d {d}"));
         let report = b.check(CheckLevel::All).unwrap();
         assert!(report.is_valid(), "d {d}: {report}");
         let v = b.volume(1e-9).unwrap();
@@ -404,6 +441,7 @@ fn full_length_convex_rollover_builds() {
         let e = edge_at(&b, [0.0, 0.0, LENGTH / 2.0]);
         blend(&b, Blend::Round, &[e], &[r], &[], Corners::Filled)
             .unwrap_or_else(|err| panic!("w {w} r1 {r1} r {r}: {err:?}"));
+        assert_rollover_plan(true, &format!("w {w} r1 {r1} r {r}"));
         let report = b.check(CheckLevel::All).unwrap();
         assert!(report.is_valid(), "w {w} r1 {r1} r {r}: {report}");
         let c = (det::powi(r1 - r, 2) - det::powi(r - a, 2)).sqrt() - r1;
@@ -469,6 +507,7 @@ fn full_length_convex_rollover_builds() {
     blend(&b, Blend::Round, &[e], &[r1], &[], Corners::Filled).unwrap();
     let e = edge_at(&b, [0.0, 0.0, LENGTH / 2.0]);
     blend(&b, Blend::Round, &[e], &[r], &[], Corners::Filled).unwrap();
+    assert_rollover_plan(false, "control");
     let v = b.volume(1e-9).unwrap();
     let e = w * 10.0 * LENGTH
         - LENGTH * r1 * r1 * (1.0 - PI / 4.0)
