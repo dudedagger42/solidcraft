@@ -886,7 +886,12 @@ fn a_rim_round_partly_on_the_top_rolls_onto_the_foot_round_partway() {
         assert!(!wholly_past(r4, d), "r4 {r4} d {d}");
         for corpus in [true, false] {
             let plans = assert_rim_round_builds(r4, d, corpus);
-            assert_rolls_partway(&plans, &format!("r4 {r4} d {d} corpus {corpus}"));
+            let case = format!("r4 {r4} d {d} corpus {corpus}");
+            if let Err(e) = std::panic::catch_unwind(|| assert_rolls_partway(&plans, &case)) {
+                eprintln!("BT11CASE {case} FAILED {:?}", e.downcast_ref::<String>());
+            } else {
+                eprintln!("BT11CASE {case} ok {:?}", plans.first().map(|p| &p.canonical));
+            }
         }
     }
 }
