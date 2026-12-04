@@ -68,12 +68,10 @@ fn l_block_two_floor_strips() -> Body {
     body
 }
 
-/// The wrong `LBlock-2strips-floor` bodies are the application's (BT-06). Both SMLib blends refuse
-/// the 4 mm concave round and chamfer of the floor's back edge (the contact line leaves the strip;
-/// 2.49 fits); `fillet_removing` and `chamfer_carrying_face` then take `blend::or_carried_on`'s
-/// fallback, `concave_overflow_round` through `carried_on_round`: the strip is carried on as a
-/// slab, the blend built there, and only the added material over the strip's outline (y 19 to 20)
-/// kept. Known-failing: the right bodies are the unsplit block's, `20640 - 160 pi` and 20320.
+/// The wrong `LBlock-2strips-floor` bodies are the application's (BT-06). SMLib refuses the 4 mm
+/// round and chamfer (2.49 fits); `fillet_removing` and `chamfer_carrying_face` then call
+/// `concave_overflow_round`, which `carried_on_round` builds: the strip is carried on as a slab,
+/// the blend built there, and only the added material over the strip's outline (y 19 to 20) kept. Known-failing: the right bodies are the unsplit block's, `20640 - 160 pi` and 20320.
 /// What is built is the blend's section over y 19 to 20 alone: the chamfer's trapezoid
 /// `40 * 3.5`, the round's spandrel part `40 * (4 - int_3^4 sqrt(16 - u^2) du)`.
 #[test]

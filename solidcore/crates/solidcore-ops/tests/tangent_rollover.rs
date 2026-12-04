@@ -5464,7 +5464,7 @@ mod split_suite {
         for ((r, level), o) in runs.iter().zip(&got) {
             let today = match (o, level) {
                 (Outcome::Refused { size: Some(s), why }, Level::Ops) => {
-                    why.contains("RailLeavesFace") && *s < r.size
+                    why.contains("RailLeavesFace") && (*s - 2.49).abs() < 1e-2
                 }
                 (Outcome::Refused { size: None, why }, Level::Session) => {
                     why.contains("ConcaveOverflow")
