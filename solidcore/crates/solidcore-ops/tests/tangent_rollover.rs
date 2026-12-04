@@ -4544,7 +4544,8 @@ fn a_lone_curved_round_rolls_over_a_narrow_face_onto_the_smooth_face_beyond() {
 }
 
 /// A concave round (r 10) wider than the step's narrow cylinder face rolls on the step's sharp
-/// far rim: the stepped cylinder's volume is the closed form (Pappus over the fill region).
+/// far rim: the stepped cylinder's volume is the closed form (Pappus over the fill region). Its
+/// plan's step-side foot rests on the rim's pipe.
 #[test]
 fn a_round_wider_than_a_step_rolls_on_the_step_s_sharp_rim() {
     fixes();
@@ -4557,6 +4558,22 @@ fn a_round_wider_than_a_step_rolls_on_the_step_s_sharp_rim() {
     .unwrap();
     let e = edge_at(&b, [5.5, 0.0, 10.0]);
     blend(&b, Blend::Round, &[e], &[10.0], &[], Corners::Filled).unwrap();
+    let plans = session::take_blend_plans();
+    let plan = plans.last().expect("the blend recorded a plan");
+    assert!(
+        plan.defects.is_empty(),
+        "{:?}\n{}",
+        plan.defects,
+        plan.canonical
+    );
+    assert!(
+        plan.canonical.contains("EdgePipe Pipe")
+            && plan.canonical.lines().any(|l| l.contains("Switch")
+                && l.contains("Convex")
+                && l.contains(" Pipe at ")),
+        "{}",
+        plan.canonical
+    );
     let report = b.check(CheckLevel::All).unwrap();
     assert!(report.is_valid(), "{report}");
 
