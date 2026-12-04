@@ -21,7 +21,7 @@
 //! the crease's). A geometry's rails beyond its first (`other_rails1`, `other_rails2`) are not
 //! read, as in the trace.
 
-use crate::blend::fillet_geom::p1::{FilletGeom, FilletGeomType};
+use crate::blend::fillet_geom::p1::FilletGeomType;
 use crate::blend::ids::FilletGeomId;
 use crate::blend::plan::event::{EventKind, EventSource, Place, Resolution, SwitchChoice};
 use crate::blend::plan::piece::{Rail, SpineRange};
@@ -106,6 +106,20 @@ pub fn produce(cx: &mut ProduceCx<'_>, chain: &Chain, out: &mut TrackBuilder) ->
                 geoms: &base.fillet_geoms,
             };
             for &g in on.geoms {
+                {
+                    let gg = cx.pseudo.geom(g)?;
+                    let mut info = Vec::new();
+                    for r in gg.rails.into_iter().flatten() {
+                        let pb = cx.pseudo.brep();
+                        let vs = [edge::start_vertex(pb, r)?, edge::end_vertex(pb, r)?];
+                        let mut pts = Vec::new();
+                        for v in vs.into_iter().flatten() {
+                            pts.push((cx.pseudo.vertex_point(v)?, cx.pseudo.fillet_vertex(v)?.point_class_object(), v));
+                        }
+                        info.push((r, cx.pseudo.fillet_edge(r)?.original_face(), pts));
+                    }
+                    eprintln!("BT11 at {at} solver {index} geom {g:?} type {:?} faces {:?} flip {flip} rails {info:?}", gg.fillet_geom_type(), on.faces);
+                }
                 if cx.pseudo.geom(g)?.fillet_geom_type() == FilletGeomType::TangentRollover {
                     crossings.extend(crossings_of(cx, chain, &on, g)?);
                 }
@@ -113,9 +127,11 @@ pub fn produce(cx: &mut ProduceCx<'_>, chain: &Chain, out: &mut TrackBuilder) ->
         }
     }
     if crossings.is_empty() {
+        eprintln!("BT11 no crossings; spines {:?} stage {:?}", out.spines(), cx.stage);
         return Ok(Claimed::Nothing);
     }
     let boundaries = boundaries(&out.spines(), cx.tol);
+    eprintln!("BT11 spines {:?} boundaries {boundaries:?} crossings {:?}", out.spines(), crossings.iter().map(|c| (c.side, c.t, c.t_far, c.edge, c.rolled, c.before)).collect::<Vec<_>>());
     for c in crossings {
         let t = boundaries
             .iter()
