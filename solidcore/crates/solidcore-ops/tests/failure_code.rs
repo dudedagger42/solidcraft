@@ -3,6 +3,9 @@
 //! for the same failure whatever its numbers.
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)] // test helpers
 
+#[path = "../../solidcore/tests/support/solidcraft_fixes.rs"]
+mod solidcraft_fixes;
+
 mod common;
 
 use std::sync::{Arc, Mutex};
@@ -256,8 +259,10 @@ mod split_rows {
                     std::thread::Builder::new()
                         .stack_size(64 << 20)
                         .spawn_scoped(scope, || {
-                            session::set_thread_fixes(solidcraft_fixes::solidcraft_fix_names())
-                                .unwrap();
+                            session::set_thread_fixes(
+                                super::solidcraft_fixes::solidcraft_fix_names(),
+                            )
+                            .unwrap();
                             let mut done = Vec::new();
                             while let Some(row) =
                                 ROWS.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
