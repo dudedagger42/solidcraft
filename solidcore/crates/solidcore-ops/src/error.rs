@@ -515,6 +515,21 @@ pub enum Error {
         /// The kernel's statement of it.
         phrase: String,
     },
+    /// A fillet or chamfer the kernel failed or refused where ops gives no refusal of its own
+    /// for it (a kernel `BlendFailure`, a fit, an edge's or corner's refusal or a round's room
+    /// that reaches ops untyped): the kernel's kind, the routine, the point of its site where it
+    /// names one, and the status it stands for. Displays as that [`Error::Status`] does.
+    BlendStatus {
+        /// The kernel's kind of the failure ([`solidcore::error::ErrorKind::code`] is the
+        /// [`FailureCode::kind`]).
+        kind: solidcore::error::ErrorKind,
+        /// The kernel routine that failed ([`SolidError::operation`]).
+        operation: &'static str,
+        /// The point of the failure's site, where the kernel names one.
+        at: Option<[f64; 3]>,
+        /// The status the failure stands for (1001 `SM_ERR`, ...).
+        status: i32,
+    },
     /// A datum construction refused, and why: its typed refusal ([`crate::datum::DatumRefusal`]).
     Datum(crate::datum::DatumRefusal),
     /// A development refused, and why: the kernel's reason and the record face it reads ([`crate::develop::DevelopRefusal`]).
@@ -675,6 +690,7 @@ impl Error {
             Error::ChamferAngleTooLarge { .. } => "ChamferAngleTooLarge",
             Error::OffsetRefused { .. } => "OffsetRefused",
             Error::BlendFailed { .. } => "BlendFailed",
+            Error::BlendStatus { .. } => "BlendStatus",
             Error::Dome(..) => "Dome",
         }
     }
@@ -1502,6 +1518,9 @@ impl std::fmt::Display for Error {
             Error::BlendFailed { status, phrase, .. } => {
                 write!(f, "the blend failed (status {status}): {phrase}")
             }
+            Error::BlendStatus { status, .. } => {
+                std::fmt::Display::fmt(&Error::Status(*status), f)
+            }
         }
     }
 }
@@ -1513,7 +1532,8 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 /// A kernel error as the operation's, by its type: input it refuses in its words
 /// ([`Error::Refused`]), a kernel status where it stands for one (not converged, the kernel's
-/// other failures), a refusal of what the kernel does
+/// other failures), a blend's failure or refusal with its kind, routine and site
+/// ([`Error::BlendStatus`]), a refusal of what the kernel does
 /// not support or has not ported, a cancellation, a broken invariant of the kernel's
 /// ([`Error::Invariant`]), or a call made before the preparation it needs.
 ///
@@ -1612,15 +1632,31 @@ fn typed(e: SolidError) -> Error {
             };
             Error::NotOneFoot { found: *found }
         }
+        // a blend's failure or refusal ops gives no refusal of its own keeps its kind, routine and
+        // site; a blend certificate that ran out of its work budget is a refusal of its own
+        e if e.blend_failure().is_some()
+            || matches!(
+                e,
+                SolidError::FilletRefused { .. }
+                    | SolidError::BlendRefused { .. }
+                    | SolidError::RoundRefused { .. }
+            ) =>
+        {
+            match e.blend_failure() {
+                Some(&BlendFailure::NotCertified { halvings, stations }) => {
+                    Error::BlendNotCertified { halvings, stations }
+                }
+                _ => Error::BlendStatus {
+                    kind: e.kind(),
+                    operation: e.operation(),
+                    at: e.site().and_then(|s| s.at).map(|p| [p.x, p.y, p.z]),
+                    status: e.sm_status().unwrap_or(SM_ERR),
+                },
+            }
+        }
         // the kernel's statuses (Upstream, Failed, the refusals the families map further), and any
         // kind the kernel adds by the status it stands for
-        e => match e.blend_failure() {
-            // a blend certificate that ran out of its work budget: a refusal of its own
-            Some(&BlendFailure::NotCertified { halvings, stations }) => {
-                Error::BlendNotCertified { halvings, stations }
-            }
-            _ => Error::Status(e.sm_status().unwrap_or(SM_ERR)),
-        },
+        e => Error::Status(e.sm_status().unwrap_or(SM_ERR)),
     }
 }
 
@@ -1680,5 +1716,76 @@ mod datum_tests {
                 why: DevelopFailure::NotExactClass,
             })
         );
+    }
+}
+
+/// A blend's failure or refusal ops gives no refusal of its own for keeps the kernel's kind,
+/// routine and site, and words as the status it stands for.
+#[cfg(test)]
+mod blend_status_tests {
+    use super::{status, Error};
+    use solidcore::error::blend::{
+        BlendFailure, FitKind, FitSize, NoRoomReason, SolverFailure, TraceFailure,
+    };
+    use solidcore::error::{ErrorKind, Failure, Reason, Site};
+    use solidcore::{Point3, SolidError};
+
+    #[test]
+    fn every_blend_failure_keeps_its_kind_routine_and_site() {
+        let at = Point3::new(1.0, 2.0, 3.0);
+        for b in [
+            BlendFailure::Failed("x"),
+            BlendFailure::NoRoom(NoRoomReason::BandsOverlap),
+            BlendFailure::Trace(TraceFailure::BaseDerivativeZero),
+            BlendFailure::Solver(SolverFailure::ClassificationEdgePointNotOnEdge),
+            BlendFailure::CornerCurvesDoNotMeet,
+        ] {
+            let e = Failure::new("blend::fillet_executive::p3", Reason::Blend(b))
+                .or_at(Site::point(at))
+                .into_error();
+            let (kind, code) = (e.kind(), e.sm_status().unwrap());
+            let typed = status(e);
+            assert_eq!(
+                typed,
+                Error::BlendStatus {
+                    kind,
+                    operation: "blend::fillet_executive::p3",
+                    at: Some([1.0, 2.0, 3.0]),
+                    status: code,
+                },
+                "{b:?}"
+            );
+            assert_ne!(kind.code(), 0, "{b:?}");
+            assert_eq!(typed.to_string(), Error::Status(code).to_string());
+        }
+    }
+
+    #[test]
+    fn a_fit_reaching_ops_untyped_keeps_its_kind() {
+        let e = SolidError::FilletRefused {
+            operation: "blend::fillet_executive::p3",
+            code: 1001,
+            entity: None,
+            reason: Some(NoRoomReason::BallDoesNotFit),
+            fit: FitSize {
+                size: 1.0,
+                edge: None,
+                kind: FitKind::Radius,
+            },
+        };
+        assert_eq!(
+            status(e),
+            Error::BlendStatus {
+                kind: ErrorKind::FilletTooLarge,
+                operation: "blend::fillet_executive::p3",
+                at: None,
+                status: 1001,
+            }
+        );
+    }
+
+    #[test]
+    fn a_status_of_no_blend_stays_a_status() {
+        assert_eq!(status(SolidError::sm_err("boolean")), Error::Status(1001));
     }
 }

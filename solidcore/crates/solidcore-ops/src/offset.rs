@@ -1033,7 +1033,9 @@ pub fn draft_with(
                 },
                 // a bare status once blends were found to follow the faces: the kernel failed
                 // moving the faces with those blends off (#25310), which names the reason
-                (Error::Status(_), None) if exec.followed_blends() > 0 => {
+                (Error::Status(_) | Error::BlendStatus { .. }, None)
+                    if exec.followed_blends() > 0 =>
+                {
                     Error::BlendsNotFollowed {
                         exact: false,
                         why: "the drafted faces could not be moved with their blends taken off"

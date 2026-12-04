@@ -72,7 +72,7 @@ fn offset_error(call: &'static str, e: solidcore_ops::Error, detail: Option<Stri
         Ops::Internal(what) => Error::Internal(what),
         Ops::BlendsNotFollowed { exact, why } => Error::BlendsNotFollowed { exact, why },
         Ops::DraftCutsThrough { at, depth } => Error::DraftCutsThrough { at, depth },
-        Ops::Status(code) => Error::Solidcore(detail.unwrap_or_else(|| format!("{call}: status {code}"))),
+        Ops::Status(code) | Ops::BlendStatus { status: code, .. } => Error::Solidcore(detail.unwrap_or_else(|| format!("{call}: status {code}"))),
         e => refused(e, detail.unwrap_or_default()),
     }
 }
