@@ -919,22 +919,33 @@ fn assert_rolls_partway(plans: &[session::PlanSummary], case: &str, known: bool)
             plan.defects
         );
     } else {
-        assert!(plan.defects.is_empty(), "{case}: {:?}
-{text}", plan.defects);
+        assert!(
+            plan.defects.is_empty(),
+            "{case}: {:?}
+{text}",
+            plan.defects
+        );
     }
-    assert_eq!(plan.tracks, 1, "{case}:
-{text}");
+    assert_eq!(
+        plan.tracks, 1,
+        "{case}:
+{text}"
+    );
     let switches: Vec<&str> = text.lines().filter(|l| l.contains(": Switch ")).collect();
     let [switch] = switches[..] else {
-        panic!("{case}: switches {switches:?}
-{text}");
+        panic!(
+            "{case}: switches {switches:?}
+{text}"
+        );
     };
     let (place, what) = switch.trim().split_once(": ").unwrap();
     let t = place.strip_prefix("event ").unwrap();
     let words: Vec<&str> = what.split(' ').collect();
     let [_, side, "Smooth", beyond, "Next", "at", ..] = words[..] else {
-        panic!("{case}: {switch}
-{text}");
+        panic!(
+            "{case}: {switch}
+{text}"
+        );
     };
     let foot = |piece: &str| -> String {
         let (_, feet) = piece.split_once(": ").unwrap();
@@ -945,8 +956,12 @@ fn assert_rolls_partway(plans: &[session::PlanSummary], case: &str, known: bool)
         text.lines()
             .find(|l| l.trim().starts_with("piece ") && l.contains(&pattern))
             .map(foot)
-            .unwrap_or_else(|| panic!("{case}: no piece {pattern}
-{text}"))
+            .unwrap_or_else(|| {
+                panic!(
+                    "{case}: no piece {pattern}
+{text}"
+                )
+            })
     };
     let (before, after) = (piece(format!("..{t}:")), piece(format!("piece {t}..")));
     assert!(
@@ -958,7 +973,9 @@ fn assert_rolls_partway(plans: &[session::PlanSummary], case: &str, known: bool)
     let mut classes = [class(&before), class(&after)];
     classes.sort();
     assert!(
-        before.starts_with("Face ") && classes[0] != classes[1] && classes.contains(&"Plane".into()),
+        before.starts_with("Face ")
+            && classes[0] != classes[1]
+            && classes.contains(&"Plane".into()),
         "{case}: before {before}, after {after}
 {text}"
     );

@@ -391,9 +391,10 @@ fn run_on(
         interval.max()
     };
     let d = curve.evaluate(cx.k, u, 1, false, true)?;
-    let mut into: Vec3 = d.get(1).copied().ok_or_else(|| {
-        SolidError::invalid_input(OP, "a picked edge's curve gives no tangent")
-    })?;
+    let mut into: Vec3 = d
+        .get(1)
+        .copied()
+        .ok_or_else(|| SolidError::invalid_input(OP, "a picked edge's curve gives no tangent"))?;
     if u == interval.max() {
         into = -into;
     }
