@@ -575,7 +575,7 @@ pub enum Growth {
     /// Faces whose every edge borders the pick: a blind hole's floor when its wall is picked.
     Enclosed,
     /// Neighbours the heal shrinks to nothing: the rest of a wedge or tetra, the other wall of
-    /// a notch.
+    /// a notch, the other walls of a sliver hole.
     Emptied,
     /// Faces the pick leaves standing with at most one other face to meet: the last side of a
     /// wall whose top, ends and other side are picked.
@@ -1953,9 +1953,8 @@ impl Gap {
     }
 
     /// The planar or moving cylindrical neighbours the solve shrinks to nothing: every loop had
-    /// three or more distinct corners and has fewer once the corners move and the dropped ones go
-    /// (a sliver hole's arc wall when a flat wall is picked). A loop of round edges (a
-    /// counterbore's floor) has fewer to start with and never counts.
+    /// three or more distinct corners and has fewer once the corners move and the dropped ones go.
+    /// A loop of round edges (a counterbore's floor) has fewer to start with and never counts.
     fn emptied(&self, size: f64) -> Vec<usize> {
         let q = size * 1e-7;
         self.planes
@@ -4064,6 +4063,8 @@ mod tests {
 
     /// A sliver through-hole cut by an arc past a corner: two flat walls and an arc wall, with no
     /// two left able to close it. Any one wall takes the other two along and the plate is whole.
+    /// An obround boss, whose flat side's pick may now empty its round ends, still gives the plate
+    /// or the plain refusal.
     #[test]
     fn one_wall_of_a_sliver_hole_takes_the_other_two_along() {
         use super::{Growth, delete_faces_grown};
@@ -4081,9 +4082,29 @@ mod tests {
             let grown = delete_faces_grown(&holed, &[face]).unwrap_or_else(|e| panic!("{wall:?}: {e}"));
             assert_eq!((grown.added.len(), grown.growth), (2, Some(Growth::Emptied)), "{wall:?}");
             let v = grown.body.volume_at(1e-8).unwrap();
-            assert!((v - 24000.0).abs() < 1e-6 * 24000.0, "{wall:?}: {v}");
+            assert!((v - 24000.0).abs() < 1e-6, "{wall:?}: {v}");
             assert_eq!(grown.body.face_count(), 6, "{wall:?}");
             sound(&grown.body);
+        }
+        let (rec, size) = (crate::brep_record(&holed).unwrap(), holed.size().max(1e-9));
+        let flat = holed.nearest_face(Vec3::new(40.0, 17.5, 5.0)).unwrap().1;
+        let gap = super::Gap::new(&rec, &std::collections::BTreeSet::from([flat]), size, &holed).unwrap();
+        assert!(gap.emptied(size).contains(&holed.nearest_face(arc).unwrap().1));
+
+        let boss = box_solid(Vec3::new(20.0, 15.0, 10.0), Vec3::new(40.0, 25.0, 15.0)).unwrap();
+        let mut obround = boolean(&plate, &boss, BoolOp::Union).unwrap().unwrap();
+        for x in [20.0, 40.0] {
+            let end = cylinder(Vec3::new(x, 20.0, 10.0), Vec3::Z, 5.0, 5.0).unwrap();
+            obround = boolean(&obround, &end, BoolOp::Union).unwrap().unwrap();
+        }
+        let side = obround.nearest_face(Vec3::new(30.0, 15.0, 12.5)).unwrap().1;
+        match (delete_faces(&obround, &[side]), delete_faces_grown(&obround, &[side])) {
+            (Err(_), Ok(grown)) => {
+                assert!((grown.body.volume_at(1e-8).unwrap() - 24000.0).abs() < 1e-6, "{:?}", grown.growth);
+                sound(&grown.body);
+            }
+            (Err(plain), Err(e)) => assert_eq!(e.to_string(), plain.to_string()),
+            (Ok(_), grown) => assert!(grown.is_ok_and(|g| g.added.is_empty())),
         }
     }
 
