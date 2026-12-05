@@ -77,15 +77,27 @@ fn explicit_rebind_preserves_geometry_dimensions_context_and_one_undo() {
 #[test]
 fn unsupported_face_has_explicit_fixed_alternative_and_no_live_projection() {
     let mut s = Session::default();
-    // A coil's end: a coil reports no roles for the faces it sweeps (Traced::unnamed), so its
-    // flat end has no construction certificate and no exact history name to attach by.
-    run(&mut s, "solid.coil", json!({"diameter":40,"revolutions":1.5,"pitch":8,"section":"square","section_size":4,"body_name":"Coil"}));
-    let mut pick = {
-        let world = s.world_state().unwrap();
-        let body = world.body("Coil").unwrap();
-        let face = body.body.faces(0.01).unwrap().into_iter().find(|face| face.plane_normal.is_some()).unwrap();
-        json!({"body":"Coil","index":face.index,"face":[face.centroid.x,face.centroid.y,face.centroid.z]})
+    // A far face piece beside a tab: the tab splits the face, so neither piece has a construction
+    // certificate or an exact history name to attach by.
+    run(&mut s, "sketch.create", json!({"plane": "XY"}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [300, 300]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "sheet.flange", json!({"type": "base", "sketch": "Sketch1"}));
+    run(&mut s, "sheet.flange", json!({"type": "edge", "edges": [[120, 300, 0]], "height": 90}));
+    let flange = s.doc.features.last().map_or(0, |f| f.id);
+    let far = |s: &mut Session| -> Vec<Value> {
+        let faces = run(s, "model.faces", json!({"body": "Body1"}));
+        let stem = format!("F{flange}:far:");
+        faces["faces"].as_array().unwrap().iter().filter(|f| f["name"].as_str().is_some_and(|n| n.starts_with(&stem))).cloned().collect()
     };
+    let whole = far(&mut s);
+    let z = whole[0]["point"][2].as_f64().unwrap();
+    run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 300, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [100, z], "p1": [200, z - 20.0]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "sheet.tab", json!({"sketch": "Sketch2"}));
+    let piece = far(&mut s).into_iter().find(|f| (f["point"][2].as_f64().unwrap() - z).abs() < 1e-6).unwrap();
+    let mut pick = json!({"face": piece["point"], "body": "Body1", "index": piece["index"]});
     let before = s.doc.to_json();
     let error = s.execute("sketch.create", &json!({"plane":pick})).unwrap_err();
     assert!(error.to_string().contains("fixed"), "{error}");

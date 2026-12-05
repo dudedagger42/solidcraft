@@ -14498,15 +14498,29 @@ mod refused_ok_tests {
     fn create_sketch_on_a_face_that_cannot_keep_an_attachment_waits_for_use_fixed_plane() {
         let mut h = Harness::new();
         let run = |h: &mut Harness, command: &str, params: Value| h.app.run(command, params).unwrap();
-        // A coil's flat end has no history name: a coil reports no roles for the faces it sweeps.
-        run(&mut h, "solid.coil", json!({"diameter":40,"revolutions":1.5,"pitch":8,"section":"square","section_size":4,"body_name":"Coil"}));
-        let (index, point) = {
-            let world = h.app.session.world_state().unwrap();
-            let face = world.body("Coil").unwrap().body.faces(0.01).unwrap().into_iter().find(|face| face.plane_normal.is_some()).unwrap();
-            (face.index, face.centroid)
+        // A far face piece beside a tab: the tab splits the face, so neither piece has a history name.
+        run(&mut h, "sketch.create", json!({"plane":"XY"}));
+        run(&mut h, "sketch.rectangle.two_point", json!({"p0":[0,0],"p1":[300,300]}));
+        run(&mut h, "sketch.finish", json!({}));
+        run(&mut h, "sheet.flange", json!({"type":"base","sketch":"Sketch1"}));
+        run(&mut h, "sheet.flange", json!({"type":"edge","edges":[[120,300,0]],"height":90}));
+        let flange = h.app.session.doc.features.last().map_or(0, |f| f.id);
+        let far = |h: &mut Harness| -> Vec<Value> {
+            let faces = run(h, "model.faces", json!({"body":"Body1"}));
+            let stem = format!("F{flange}:far:");
+            faces["faces"].as_array().unwrap().iter().filter(|f| f["name"].as_str().is_some_and(|n| n.starts_with(&stem))).cloned().collect()
         };
+        let z = far(&mut h)[0]["point"][2].as_f64().unwrap();
+        run(&mut h, "sketch.create", json!({"plane":{"origin":[0,300,0],"x_dir":[1,0,0],"y_dir":[0,0,1]}}));
+        run(&mut h, "sketch.rectangle.two_point", json!({"p0":[100,z],"p1":[200,z-20.0]}));
+        run(&mut h, "sketch.finish", json!({}));
+        run(&mut h, "sheet.tab", json!({"sketch":"Sketch2"}));
+        let piece = far(&mut h).into_iter().find(|f| (f["point"][2].as_f64().unwrap() - z).abs() < 1e-6).unwrap();
+        let p = &piece["point"];
+        let point = Vec3::new(p[0].as_f64().unwrap(), p[1].as_f64().unwrap(), p[2].as_f64().unwrap());
+        let index = piece["index"].as_u64().unwrap() as usize;
         let before = h.app.session.doc.to_json();
-        let sel = Sel::Face { body: "Coil".into(), index, point };
+        let sel = Sel::Face { body: "Body1".into(), index, point };
         let error = start_sketch(&mut h.app, &sel).unwrap_err();
         assert!(error.contains("fixed"), "{error}");
         assert_eq!(h.app.session.doc.to_json(), before, "no sketch is made until the user chooses a fixed plane");
