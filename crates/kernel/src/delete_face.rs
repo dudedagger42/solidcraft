@@ -1959,7 +1959,6 @@ impl Gap {
         let q = size * 1e-7;
         self.planes
             .keys()
-            .chain(self.movers.keys())
             .copied()
             .filter(|f| !self.merged_into.contains_key(f))
             .filter(|&f| {
