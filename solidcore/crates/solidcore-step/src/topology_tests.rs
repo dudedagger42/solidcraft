@@ -8380,3 +8380,49 @@ fn a_round_pocket_whose_wall_the_file_leaves_out_gets_it_back() {
         assert!(check.is_valid(), "{depth}: {check}");
     }
 }
+
+/// solidcore#3510: a drill point (a 118° cone, radius 6 at its rim, placed where its radius is 3,
+/// reaching its apex through a vertex loop) closed by a disk, at the origin and in two oblique
+/// frames. Read, it passes the record check as a solid.
+#[test]
+fn a_drill_point_reaching_its_apex_passes_the_check() {
+    solidcore_ops::session::set_thread_fixes(solidcore::kernel::UpstreamFixes::NAMES.iter().copied()).unwrap();
+    let half = 1.02974425867665f64;
+    let k = 3.0 / det::tan(half);
+    let frames: [(V, V, V); 3] = [
+        ([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        ([12.5, -40.25, 7.0], [1.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0], [0.894427190999916, -0.447213595499958, 0.0]),
+        ([523.1, 211.7, -96.3], [0.0, -0.6, 0.8], [1.0, 0.0, 0.0]),
+    ];
+    let mut bad = Vec::new();
+    for (i, (o, z, x)) in frames.into_iter().enumerate() {
+        let at = |h: f64, r: f64| [o[0] + z[0] * h + x[0] * r, o[1] + z[1] * h + x[1] * r, o[2] + z[2] * h + x[2] * r];
+        let mut w = W::default();
+        let c = at(k, 0.0);
+        let v = w.vertex(at(k, 6.0));
+        let kc = w.circle(c, z, x, 6.0);
+        let rim = w.add(format!("EDGE_CURVE('',#{v},#{v},#{kc},.T.)"));
+        let apex = w.vertex(at(-k, 0.0));
+        let point = w.add(format!("VERTEX_LOOP('',#{apex})"));
+        let point = w.add(format!("FACE_BOUND('',#{point},.T.)"));
+        let a = w.axis(o, z, x);
+        let cone = w.add(format!("CONICAL_SURFACE('',#{a},3.,{})", real(half)));
+        let e = w.oe(rim, false);
+        let be = w.bound(&[e], false, true);
+        let side = w.face(&[point, be], cone, true);
+        let plane = w.plane(c, z, x);
+        let e = w.oe(rim, true);
+        let be = w.bound(&[e], false, true);
+        let disk = w.face(&[be], plane, true);
+        let shell = closed_shell(&mut w, &[side, disk]);
+        let solid = w.add(format!("MANIFOLD_SOLID_BREP('drill',#{shell})"));
+        let s = one_solid(&w.file_with_uncertainty(&[solid], 0.01));
+        let (body, _) = solidcore_ops::body::Body::from_record(&s.brep, true).unwrap();
+        let report = body.check(solidcore_ops::check::CheckLevel::All).unwrap();
+        eprintln!("frame {i}: {report}");
+        if !report.is_valid() {
+            bad.push(i);
+        }
+    }
+    assert!(bad.is_empty(), "frames failing the check: {bad:?}");
+}
