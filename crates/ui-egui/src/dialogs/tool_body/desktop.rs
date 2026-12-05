@@ -244,3 +244,29 @@ impl ToolBody for egui::Ui {
         crate::sketch_text::families(self.ctx())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{ToolBody as _, desktop_fields};
+    use std::time::Duration;
+
+    /// #26708: a freeze fails the test instead of hanging it.
+    #[test]
+    fn noting_a_visible_popup_does_not_freeze_the_frame() {
+        let (done, wait) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let ctx = egui::Context::default();
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                desktop_fields(ui, |host| host.popup_visible("sc_test_popup"));
+            });
+            // The frame's font texture goes to no renderer here.
+            out.textures_delta.clear();
+            let noted = ctx.data(|data| data.get_temp::<u64>(egui::Id::unique("sc_test_popup")));
+            let _ = done.send((noted, ctx.cumulative_frame_nr()));
+        });
+        let (noted, frame) = wait
+            .recv_timeout(Duration::from_secs(30))
+            .expect("popup_visible froze: it locked the egui context inside its own write lock");
+        assert_eq!(noted, Some(frame - 1));
+    }
+}
