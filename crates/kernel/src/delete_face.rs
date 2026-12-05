@@ -1725,6 +1725,26 @@ mod tests {
     /// A stopped removal of a round beside a curved face returns its own "cancelled" failure,
     /// not the planar healer's refusal.
     #[test]
+    fn probe_one_wall_of_a_sliver_hole() {
+        let corner = box_solid(Vec3::new(22.0, 10.0, -1.0), Vec3::new(40.0, 28.0, 11.0)).unwrap();
+        let disc = cylinder(Vec3::new(20.0, 30.0, -2.0), Vec3::Z, 425f64.sqrt(), 14.0).unwrap();
+        let sliver = boolean(&corner, &disc, BoolOp::Cut).unwrap().unwrap();
+        let plate = box_solid(Vec3::ZERO, Vec3::new(60.0, 40.0, 10.0)).unwrap();
+        let holed = boolean(&plate, &sliver, BoolOp::Cut).unwrap().unwrap();
+        assert_eq!(holed.face_count(), 9);
+        let arc = Vec3::new(20.0 + 425f64.sqrt() * 0.5f64.sqrt(), 30.0 - 425f64.sqrt() * 0.5f64.sqrt(), 5.0);
+        let mut bad = Vec::new();
+        for wall in [arc, Vec3::new(40.0, 17.5, 5.0), Vec3::new(32.5, 10.0, 5.0)] {
+            let face = holed.nearest_face(wall).unwrap().1;
+            match super::delete_faces_grown(&holed, &[face]) {
+                Ok(g) => eprintln!("PROBE {wall:?}: ok added {:?}", g.added),
+                Err(e) => { eprintln!("PROBE {wall:?}: {e}"); bad.push(e.to_string()); }
+            }
+        }
+        assert!(bad.is_empty(), "{bad:?}");
+    }
+
+    #[test]
     fn a_stopped_round_removal_beside_a_cylinder_keeps_its_own_error() {
         let plate = box_solid(Vec3::ZERO, Vec3::new(40.0, 30.0, 5.0)).unwrap();
         let boss = cylinder(Vec3::new(20.0, 15.0, 5.0), Vec3::Z, 5.0, 8.0).unwrap();
