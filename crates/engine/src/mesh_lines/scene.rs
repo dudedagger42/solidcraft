@@ -203,35 +203,42 @@ impl Facing {
     fn of(view: &View, shared: &Shared, placed: &Placement, id: usize, p: [Vec3; 3]) -> Self {
         // A positive projective scale preserves the projected winding. A facet seen edge on, its
         // normal at most `EDGE_ON` (cosine) toward the view, faces neither way whatever sign the
-        // mesh's own error gives it. So does one whose surface is edge on at each corner: a thin
-        // triangle's facet leans by the mesh's chord error over its own width, which can be far
-        // past that.
+        // mesh's own error gives it. A thin triangle's facet also leans by the mesh's chord error
+        // over its own width, which can be far past that, so where the surface at its corners
+        // faces one way only, or is edge on at each, the triangle does the same: a facet leaning
+        // the other way among neighbours that don't would draw a loop of silhouette round itself
+        // (#26246).
         let n = (p[1] - p[0]).cross(p[2] - p[0]);
-        if n.z.abs() <= EDGE_ON * n.len() || edge_on(view, shared, placed, id) {
+        let facet = if n.z.abs() <= EDGE_ON * n.len() {
             Self::EdgeOn
         } else if n.z > 0. {
             Self::Front
         } else {
             Self::Back
+        };
+        let Some(corners) = surface_toward(view, shared, placed, id) else { return facet };
+        match (corners.iter().any(|c| *c > EDGE_ON), corners.iter().any(|c| *c < -EDGE_ON)) {
+            (false, false) => Self::EdgeOn,
+            (true, false) => Self::Front,
+            (false, true) => Self::Back,
+            (true, true) => facet,
         }
     }
 }
 
-/// Whether the surface under triangle `id` is seen exactly side on: the surface normal at each
-/// of its corners is square to the view. Such a triangle's facet can still tilt either way (a
-/// surface swept along the view, like a bend seen along its axis, is meshed with triangles whose
-/// corners lie at different points of its curve), so its winding is no guide to a silhouette.
-fn edge_on(view: &View, shared: &Shared, placed: &Placement, id: usize) -> bool {
+/// The cosine of the angle between the surface normal and the view at each corner of triangle
+/// `id`, or `None` where the mesh has no normal for one of them.
+fn surface_toward(view: &View, shared: &Shared, placed: &Placement, id: usize) -> Option<[f64; 3]> {
     let mesh = &shared.mesh;
-    mesh.triangles.get(id).is_some_and(|t| {
-        t.iter().all(|i| {
-            let (Some(p), Some(n)) = (mesh.positions.get(*i as usize), mesh.normals.get(*i as usize)) else { return false };
-            let n = apply_vector(&placed.transform, *n);
-            let toward = view.toward(apply_point(&placed.transform, *p));
-            let scale = n.len() * toward.len();
-            scale > 0. && n.dot(toward).abs() <= EDGE_ON * scale
-        })
-    })
+    let corner = |i: &u32| {
+        let (p, n) = (mesh.positions.get(*i as usize)?, mesh.normals.get(*i as usize)?);
+        let n = apply_vector(&placed.transform, *n);
+        let toward = view.toward(apply_point(&placed.transform, *p));
+        let scale = n.len() * toward.len();
+        (scale > 0.).then(|| n.dot(toward) / scale)
+    };
+    let [a, b, c] = mesh.triangles.get(id)?;
+    Some([corner(a)?, corner(b)?, corner(c)?])
 }
 
 struct Projected {
