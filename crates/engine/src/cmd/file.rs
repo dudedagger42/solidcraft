@@ -6954,6 +6954,69 @@ Shape { geometry Box { size 2 2 2 } }",
         assert_eq!(provisional.world_state().unwrap().bodies.len(), shown);
     }
 
+    /// #25342: a design opened from another build's cache, rebuilt, edited and saved here keeps
+    /// this build's own model cache: opened again, nothing provisional is shown and the saved
+    /// model is the model.
+    #[test]
+    fn a_saved_design_stays_editable_after_its_rebuild() {
+        use std::io::{Read as _, Write as _};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("BOX na TEA v1.0.sc");
+        let mut s = Session::default();
+        s.execute("solid.box", &json!({"length": 10, "width": 20, "height": 30})).unwrap();
+        s.execute("file.save", &json!({"path": path})).unwrap();
+        let saved = std::fs::read(&path).unwrap();
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&saved)).unwrap();
+        let mut out = std::io::Cursor::new(Vec::new());
+        let mut zip = zip::ZipWriter::new(&mut out);
+        for i in 0..archive.len() {
+            let mut entry = archive.by_index(i).unwrap();
+            let name = entry.name().unwrap().to_string();
+            let mut data = Vec::new();
+            entry.read_to_end(&mut data).unwrap();
+            if name == "cache/model.json" {
+                let mut manifest: Value = serde_json::from_slice(&data).unwrap();
+                manifest["evaluation"] = json!(format!("{}/x86_64-macos", "0".repeat(64)));
+                data = serde_json::to_vec(&manifest).unwrap();
+            }
+            zip.start_file(name, zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated)).unwrap();
+            zip.write_all(&data).unwrap();
+        }
+        zip.finish().unwrap();
+        std::fs::write(&path, out.into_inner()).unwrap();
+        let opening = || {
+            let shown = std::sync::Arc::new(std::sync::Mutex::new(None));
+            let given = shown.clone();
+            let mut opened = Session {
+                open_stale: Some(Box::new(move |provisional| {
+                    if let Ok(mut slot) = given.lock() {
+                        *slot = Some(provisional);
+                    }
+                })),
+                ..Session::default()
+            };
+            opened.execute("doc.open", &json!({"path": path})).unwrap();
+            let provisional = shown.lock().unwrap().take();
+            (opened, provisional)
+        };
+        let (mut s, provisional) = opening();
+        assert!(provisional.is_some(), "another build's cache is shown first");
+        assert!(!s.provisional && !s.read_only);
+        let feature = s.doc.features[0].name.clone();
+        for length in [11, 12, 13] {
+            s.execute("timeline.redefine", &json!({"feature": feature, "command": "solid.box", "params": {"length": length, "width": 20, "height": 30}}))
+                .unwrap();
+        }
+        let body = s.world_state().unwrap().bodies[0].name.clone();
+        s.execute("body.rename", &json!({"body": body, "name": "Lid"})).unwrap();
+        s.execute("file.save", &json!({})).unwrap();
+        let (mut again, provisional) = opening();
+        assert!(provisional.is_none(), "this build's own cache is not shown as another build's");
+        assert_eq!(again.model.last_recomputed, 0, "the cache it just saved is its model");
+        let refused = again.execute("select.set", &json!({"bodies": ["Lid"]})).err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(!refused.contains(crate::PROVISIONAL_REFUSAL), "{refused}");
+    }
+
     #[test]
     fn save_uses_only_warm_meshes_and_open_preview_does_not_replace_evaluation() {
         let mut s = Session::default();
