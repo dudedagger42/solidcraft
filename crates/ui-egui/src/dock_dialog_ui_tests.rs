@@ -236,3 +236,27 @@ fn a_dragged_dialog_is_forgotten_when_the_next_opens_on_the_next_frame() {
         }
     }
 }
+
+#[test]
+fn a_tall_operation_dialog_ends_above_history_and_scrolls() {
+    use crate::scenario::Harness;
+    use serde_json::json;
+    let mut h = Harness::new();
+    h.call("ui.resize", json!({"width": 1400.0, "height": 700.0}));
+    h.app.run("sketch.create", json!({"plane":"XY","name":"Base"})).unwrap();
+    h.app.run("sketch.rectangle.two_point", json!({"p0":[0,0],"p1":[40,40]})).unwrap();
+    h.app.run("sketch.finish", json!({})).unwrap();
+    h.app.run("solid.extrude", json!({"sketch":"Base","distance":10})).unwrap();
+    h.step(&json!({"start":"solid.hole"})).unwrap();
+    if let Some(crate::dialogs::Dialog { kind: crate::dialogs::Kind::Hole { kind, opts, .. }, .. }) = h.app.dialog.as_mut() {
+        *kind = 1;
+        opts.tapped = true;
+    }
+    h.frames(10);
+    let history = h.app.shell.history.expect("History is shown");
+    let dialog = h.app.viewport.dialog_rect.unwrap();
+    assert!(dialog.bottom() <= history.top(), "the dialog {dialog:?} ends above History {history:?}");
+    let ok = crate::scenario::rect_of("dialog:ok").expect("OK");
+    assert!(dialog.contains_rect(ok), "OK {ok:?} is inside the dialog {dialog:?}");
+    assert!(ok.bottom() <= history.top(), "OK {ok:?} is above History {history:?}");
+}
