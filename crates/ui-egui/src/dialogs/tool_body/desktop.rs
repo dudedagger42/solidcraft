@@ -244,3 +244,29 @@ impl ToolBody for egui::Ui {
         crate::sketch_text::families(self.ctx())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{ToolBody as _, desktop_fields};
+    use std::time::Duration;
+
+    /// #26708: the desktop host notes the frame a popup was shown in. Asking the context for that
+    /// frame while its data is locked for writing waits on this thread's own lock for ever, so
+    /// opening the slicer list in Send to Slicer froze the app. Run on a thread of its own: a
+    /// freeze fails the test instead of hanging it.
+    #[test]
+    fn noting_a_visible_popup_does_not_freeze_the_frame() {
+        let (done, wait) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let ctx = egui::Context::default();
+            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                desktop_fields(ui, |host| host.popup_visible("sc_test_popup"));
+            });
+            let noted = ctx.data(|data| data.get_temp::<u64>(egui::Id::unique("sc_test_popup")));
+            let _ = done.send((noted, ctx.cumulative_frame_nr()));
+        });
+        let (noted, frame) = wait.recv_timeout(Duration::from_secs(30)).expect("popup_visible froze: it locked the egui context inside its own write lock");
+        // The frame it was shown in: the count of frames completed before it.
+        assert_eq!(noted, Some(frame - 1));
+    }
+}
