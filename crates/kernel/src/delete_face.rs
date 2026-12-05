@@ -1952,9 +1952,10 @@ impl Gap {
         Ok(Gap { asm, efaces, neighbours, planes, kept_whole, wraps, movers, moved, dropped, merged_into, untaken, stuck })
     }
 
-    /// The planar neighbours the solve shrinks to nothing: every loop had three or more distinct
-    /// corners and has fewer once the corners move and the dropped ones go. A loop of round edges
-    /// (a counterbore's floor) has fewer to start with and never counts.
+    /// The planar or moving cylindrical neighbours the solve shrinks to nothing: every loop had
+    /// three or more distinct corners and has fewer once the corners move and the dropped ones go
+    /// (a sliver hole's arc wall when a flat wall is picked). A loop of round edges (a
+    /// counterbore's floor) has fewer to start with and never counts.
     fn emptied(&self, size: f64) -> Vec<usize> {
         let q = size * 1e-7;
         self.planes
@@ -4055,6 +4056,31 @@ mod tests {
             assert_eq!((grown.added.len(), grown.growth), (1, Some(Growth::Emptied)), "{wall:?}");
             let v = grown.body.volume_at(1e-8).unwrap();
             assert!((v - whole).abs() < 1e-6 * whole, "{wall:?}: {v}");
+            assert_eq!(grown.body.face_count(), 6, "{wall:?}");
+            sound(&grown.body);
+        }
+    }
+
+    /// A sliver through-hole cut by an arc past a corner: two flat walls and an arc wall, with no
+    /// two left able to close it. Any one wall takes the other two along and the plate is whole.
+    #[test]
+    fn one_wall_of_a_sliver_hole_takes_the_other_two_along() {
+        use super::{Growth, delete_faces_grown};
+
+        let corner = box_solid(Vec3::new(22.0, 10.0, -1.0), Vec3::new(40.0, 28.0, 11.0)).unwrap();
+        let disc = cylinder(Vec3::new(20.0, 30.0, -2.0), Vec3::Z, 425f64.sqrt(), 14.0).unwrap();
+        let sliver = boolean(&corner, &disc, BoolOp::Cut).unwrap().unwrap();
+        let plate = box_solid(Vec3::ZERO, Vec3::new(60.0, 40.0, 10.0)).unwrap();
+        let holed = boolean(&plate, &sliver, BoolOp::Cut).unwrap().unwrap();
+        assert_eq!(holed.face_count(), 9);
+        let arc = Vec3::new(20.0 + 425f64.sqrt() * 0.5f64.sqrt(), 30.0 - 425f64.sqrt() * 0.5f64.sqrt(), 5.0);
+        for wall in [arc, Vec3::new(40.0, 17.5, 5.0), Vec3::new(32.5, 10.0, 5.0)] {
+            let face = holed.nearest_face(wall).unwrap().1;
+            assert!(delete_faces(&holed, &[face]).is_err(), "{wall:?}");
+            let grown = delete_faces_grown(&holed, &[face]).unwrap_or_else(|e| panic!("{wall:?}: {e}"));
+            assert_eq!((grown.added.len(), grown.growth), (2, Some(Growth::Emptied)), "{wall:?}");
+            let v = grown.body.volume_at(1e-8).unwrap();
+            assert!((v - 24000.0).abs() < 1e-6 * 24000.0, "{wall:?}: {v}");
             assert_eq!(grown.body.face_count(), 6, "{wall:?}");
             sound(&grown.body);
         }
