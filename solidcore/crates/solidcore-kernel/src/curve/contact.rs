@@ -516,7 +516,6 @@ mod tests {
     use crate::geom::extent2d::Extent2d;
     use crate::geom::vector2d::Vec2;
     use crate::math::{Point3, Vec3};
-    use std::f64::consts::PI;
 
     /// The meridian seam of a half torus: a circle of radius 8 about (30, 0, 0) in y = 0, over
     /// its upper half.
@@ -527,11 +526,12 @@ mod tests {
             Vec3::new(1.0, 0.0, 0.0),
             Vec3::new(0.0, 0.0, 1.0),
         );
-        Curve::from(Ellipse::create_canonical_circle(&k, &placement, 8.0, None, None).unwrap())
+        let arc = upper_half();
+        Curve::from(Ellipse::create_canonical_circle(&k, &placement, 8.0, Some(&arc), None).unwrap())
     }
 
     fn upper_half() -> Extent1d {
-        Extent1d::from_min_max(0.0, PI)
+        Extent1d::from_min_max(0.0, 180.0)
     }
 
     /// A cylinder of radius 0.95 about the z axis through (x, y).
