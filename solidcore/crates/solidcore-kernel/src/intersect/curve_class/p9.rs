@@ -815,17 +815,16 @@ impl<O: ClassObject> CurveClassification<O> {
             if let (Some(ends), Some((support, foreign_zone))) =
                 (edge.seam, self.native_foreign_support())
             {
-                let seam_clear = NativeSupport::curve(target, &edge.interval)
-                    .is_some_and(|seam| seam.clear_of_surface(support));
-                if seam_clear
-                    && ends.into_iter().flatten().all(|(point, zone)| {
-                        NativeSupport::point(point).outside_surface(
-                            k,
-                            zone.max(edge_zone),
-                            support,
-                            foreign_zone.max(source_zone),
-                        )
-                    })
+                let ends_outside = ends.into_iter().flatten().all(|(point, zone)| {
+                    NativeSupport::point(point).outside_surface(
+                        k,
+                        zone.max(edge_zone),
+                        support,
+                        foreign_zone.max(source_zone),
+                    )
+                });
+                if ends_outside
+                    && NativeSupport::clear_of_surface(k, target, &edge.interval, support)?
                 {
                     return Ok((Vec::new(), tolerance));
                 }
