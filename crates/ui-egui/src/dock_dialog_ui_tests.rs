@@ -253,6 +253,6 @@ fn a_tall_operation_dialog_ends_above_history_and_scrolls() {
     let history = h.app.shell.history.expect("History is shown");
     let dialog = h.app.viewport.dialog_rect.expect("the hole dialog");
     assert!(dialog.bottom() <= history.top(), "the dialog {dialog:?} ends above History {history:?}");
-    let ok = crate::scenario::handle_at("dialog:OK").expect("OK");
-    assert!(dialog.contains(ok) && ok.bottom() <= history.top(), "OK {ok:?} stays in the dialog {dialog:?} above History {history:?}");
+    let ok = crate::scenario::rect_of("dialog:ok").expect("OK");
+    assert!(dialog.contains_rect(ok) && ok.bottom() <= history.top(), "OK {ok:?} stays in the dialog {dialog:?} above History {history:?}");
 }
