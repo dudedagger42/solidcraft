@@ -16,7 +16,7 @@ use crate::curve::ellipse::{Ellipse, RadialSupport};
 use crate::geom::axis2_placement::axes_are_orthonormal;
 use crate::geom::extent1d::Extent1d;
 use crate::geom::interval_vector::{cross, dot, norm, unit};
-use crate::geom::tol::coincidence_reach_3d;
+use crate::geom::tol::{coincidence_reach_3d, rounding_of_copies};
 use crate::kernel::Kernel;
 use crate::math::{Point3, Vec3};
 use crate::surface::implicit::AnalyticSupport;
@@ -129,6 +129,31 @@ impl<'a> NativeSupport<'a> {
         support: &AnalyticSupport,
         surface_zone: f64,
     ) -> bool {
+        self.beyond_surface(k, zone, support, surface_zone, |z, size| {
+            coincidence_reach_3d(k, z, surface_zone, size)
+        })
+    }
+
+    /// As [`Self::outside_surface`], but with only the rounding of the copies as margin: for a
+    /// curve whose stated tolerance must not carry it across the surface.
+    pub(crate) fn clear_of_surface(
+        &self,
+        k: &Kernel,
+        zone: f64,
+        support: &AnalyticSupport,
+        surface_zone: f64,
+    ) -> bool {
+        self.beyond_surface(k, zone, support, surface_zone, |_, size| rounding_of_copies(size))
+    }
+
+    fn beyond_surface(
+        &self,
+        k: &Kernel,
+        zone: f64,
+        support: &AnalyticSupport,
+        surface_zone: f64,
+        margin: impl Fn(f64, f64) -> f64,
+    ) -> bool {
         let Some(zone) = self.zone(zone) else {
             return false;
         };
@@ -203,7 +228,7 @@ impl<'a> NativeSupport<'a> {
         let size = self.size().max(origin.max_dimension()) + radius;
         distance.is_finite()
             && size.is_finite()
-            && distance.mig() > coincidence_reach_3d(k, zone, surface_zone, size)
+            && distance.mig() > margin(zone, size)
     }
 
     /// Includes the actual owning curve's zone, abstaining on unknown numeric bounds.

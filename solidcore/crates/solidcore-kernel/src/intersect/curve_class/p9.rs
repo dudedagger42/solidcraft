@@ -743,6 +743,35 @@ impl<O: ClassObject> CurveClassification<O> {
         Ok(())
     }
 
+    /// Whether `target`, the curve of the seam `edge`, is clear of the foreign surface, and so is
+    /// each seam end that bounds material. Certified up front, like the separations above it.
+    fn misses_seam(
+        &self,
+        k: &Kernel,
+        source_zone: f64,
+        edge: &BoundaryEdge<O>,
+        target: &Curve,
+    ) -> bool {
+        let Some((support, foreign_zone)) = self.native_foreign_support() else {
+            return false;
+        };
+        let Some(ends) = edge.seam else {
+            return false;
+        };
+        let surface_zone = foreign_zone.max(source_zone);
+        let edge_zone = edge.zone_tol_3d;
+        NativeSupport::curve(target, &edge.interval)
+            .is_some_and(|trim| trim.clear_of_surface(k, edge_zone, support, surface_zone))
+            && ends.into_iter().flatten().all(|(point, zone)| {
+                NativeSupport::point(point).outside_surface(
+                    k,
+                    zone.max(edge_zone),
+                    support,
+                    surface_zone,
+                )
+            })
+    }
+
     /// The solutions of one edge of `IntersectEdges` and their intersection tolerance.
     /// `source_cache` keeps the source curve `working`'s cache across the edges, as
     /// upstream keeps it on the curve; the caller drops it whenever an insertion may
@@ -808,6 +837,11 @@ impl<O: ClassObject> CurveClassification<O> {
                     return Ok((Vec::new(), tolerance));
                 }
             }
+        }
+        // A seam bounds no material, so the curve misses it when the foreign surface keeps it off
+        // the seam, whatever the curve's own tolerance (solidcore#26776).
+        if ordinary && edge.seam.is_some() && self.misses_seam(k, source_zone, edge, &target) {
+            return Ok((Vec::new(), tolerance));
         }
         // A chart endpoint proved off the source must not replace an interior CCI root.
         let mut excluded_target_ends = [false; 2];
