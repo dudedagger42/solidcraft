@@ -117,7 +117,7 @@ fn a_coils_flat_end_takes_an_attached_sketch() {
         let face = body.body.faces(0.01).unwrap().into_iter().find(|face| face.plane_normal.is_some()).unwrap();
         json!({"body":"Coil","index":face.index,"face":[face.centroid.x,face.centroid.y,face.centroid.z]})
     };
-    let attach = |s: &mut Session| {
+    let attach = |s: &mut Session, feature: u64| {
         let pick = end_pick(s);
         let id = s
             .execute("sketch.create", &json!({"plane":pick,"project_edges":false}))
@@ -126,20 +126,21 @@ fn a_coils_flat_end_takes_an_attached_sketch() {
             .unwrap();
         let solidcraft_doc::FeatureKind::Sketch { plane, .. } = &s.doc.feature(id).unwrap().kind else { panic!("not a sketch") };
         let anchor = super::anchor(plane).expect("a durable attachment");
-        assert!(anchor.target.name.ends_with(":start") || anchor.target.name.ends_with(":end"), "{}", anchor.target.name);
+        let (start, end) = (format!("F{feature}:start"), format!("F{feature}:end"));
+        assert!(anchor.target.name == start || anchor.target.name == end, "{}", anchor.target.name);
         assert!(s.model.result(id).unwrap().error.is_none(), "{:?}", s.model.result(id).unwrap().error);
     };
     // A coil from its numbers.
     let mut s = Session::default();
-    run(&mut s, "solid.coil", json!({"diameter":40,"revolutions":1.5,"pitch":8,"section":"square","section_size":4,"body_name":"Coil"}));
-    attach(&mut s);
+    let coil = run(&mut s, "solid.coil", json!({"diameter":40,"revolutions":1.5,"pitch":8,"section":"square","section_size":4,"body_name":"Coil"}));
+    attach(&mut s, coil["feature"].as_u64().unwrap());
     // A coil from a sketched section on a plane through its axis.
     let mut s = Session::default();
     run(&mut s, "sketch.create", json!({"plane":"XZ","name":"Section"}));
     run(&mut s, "sketch.rectangle.two_point", json!({"p0":[18,0],"p1":[22,4]}));
     run(&mut s, "sketch.finish", json!({}));
-    run(&mut s, "solid.coil", json!({"sketch":"Section","revolutions":1.5,"pitch":8,"body_name":"Coil"}));
-    attach(&mut s);
+    let coil = run(&mut s, "solid.coil", json!({"sketch":"Section","revolutions":1.5,"pitch":8,"body_name":"Coil"}));
+    attach(&mut s, coil["feature"].as_u64().unwrap());
 }
 #[test]
 fn malformed_exact_face_and_path_leave_every_session_field_unchanged() {

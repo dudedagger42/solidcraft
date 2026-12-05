@@ -289,6 +289,32 @@ fn a_sphere_intersection_keeps_its_curved_face_after_an_edit_and_reopen() {
     ));
 }
 
+/// #19178: a design saved by 0.55.0, before coil ends had names, opens with no error or warning,
+/// keeps its sketch's five links, and its shaft keeps its own face names (the coil's caps do not
+/// rename them).
+#[test]
+fn a_design_saved_before_coil_ends_had_names_opens() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/coil-end-numbers-0.55.0.sc");
+    let mut s = Session::default();
+    let opened = s.execute("doc.open", &json!({"path": path.to_string_lossy()})).unwrap();
+    assert_eq!(opened["errors"], 0, "{opened}");
+    assert!(s.model.results.iter().all(|r| r.error.is_none() && r.warning.is_none()), "{:?}", s.model.results);
+    let state = s.model.state();
+    let links = &state.sketch(5).unwrap().sketch.links;
+    assert_eq!(links.len(), 5);
+    assert!(links.iter().all(|link| !link.lost), "{links:?}");
+    let faces: Vec<String> = s.execute("model.faces", &json!({"body": "Shaft"})).unwrap()["faces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["name"].as_str().unwrap().to_string())
+        .collect();
+    for name in ["F1:top", "F1:bottom", "F1:side#[F1:bottom]", "F1:side#[F1:top]"] {
+        assert!(faces.iter().any(|f| f == name), "{name} in {faces:?}");
+    }
+    assert!(!faces.iter().any(|f| f.starts_with("F1:side#[F3:")), "{faces:?}");
+}
+
 /// #7476: a cone's base and the flat top of a cut-off cone take a sketch, as a cylinder's caps
 /// do, on the origin and placed along a slanted axis. The sketch on the top follows the height.
 #[test]

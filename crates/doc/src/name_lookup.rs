@@ -2835,6 +2835,78 @@ mod tests {
         assert!(locate_face(&st, "F2:face:4", Vec3::new(25., 0., 5.)).is_none());
     }
 
+    /// A numeric coil of diameter 40 and square section 4 on the Z axis, from `base`.
+    fn numeric_coil(base: Vec3, turns: &str, pitch: &str, operation: Operation) -> FeatureKind {
+        FeatureKind::Coil {
+            base: crate::point_expr(base),
+            axis: crate::dir_expr(Vec3::Z),
+            axis_ref: None,
+            reversed: false,
+            sketch: None,
+            profiles: crate::ProfileSel::All,
+            diameter: Some("40".into()),
+            pitch: pitch.into(),
+            turns: turns.into(),
+            section_size: Some("4".into()),
+            section: crate::CoilSection::Square,
+            position: 0,
+            start_angle: None,
+            clockwise: false,
+            end_cut: Default::default(),
+            operation,
+            targets: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn old_coil_end_numbers_require_their_saved_face_or_edge_picks() {
+        use crate::{Document, Model};
+        let mut doc = Document::default();
+        doc.add_feature(
+            FeatureKind::Cylinder {
+                base: crate::point_expr(Vec3::ZERO),
+                axis: crate::dir_expr(Vec3::Z),
+                radius: "20".into(),
+                height: "40".into(),
+                operation: Operation::NewBody,
+                references: Vec::new(),
+            },
+            None,
+        )
+        .unwrap();
+        doc.add_feature(numeric_coil(Vec3::new(0., 0., 7.), "2", "10", Operation::Cut), None).unwrap();
+        let mut model = Model::new();
+        model.evaluate(&doc);
+        let reopened = Model::adopt(&doc, &model.saved(&doc).unwrap()).unwrap().state();
+        assert!(reopened.bodies[0].names.origin.is_none());
+        for st in [model.state(), reopened] {
+            let body = &st.bodies[0];
+            // 0.55.0 saved the coil's flat ends as result faces 8 (start) and 10 (end).
+            for (face, pick, now) in [("F2:face:8", Vec3::new(19., 0., 7.), "F2:start"), ("F2:face:10", Vec3::new(19., 0., 27.), "F2:end")] {
+                let hit = locate_face(&st, face, pick).unwrap();
+                assert_eq!(naming::face_names(body)[hit.face], now);
+                assert!(hit.on_point && !hit.verified);
+                assert!(locate_face(&st, face, Vec3::new(5., 5., 50.)).is_none());
+                assert!(locate_one(&st, None, face).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn old_standalone_coil_end_keeps_its_exact_synonym() {
+        use crate::{Document, Model};
+        let mut doc = Document::default();
+        doc.add_feature(numeric_coil(Vec3::ZERO, "1.5", "8", Operation::NewBody), None).unwrap();
+        let mut model = Model::new();
+        model.evaluate(&doc);
+        let st = model.state();
+        let hit = locate_one(&st, None, "F1:face:3").unwrap();
+        assert!(hit.verified);
+        assert_eq!(naming::face_names(&st.bodies[hit.body])[hit.face], "F1:start");
+        let end = locate_one(&st, None, "F1:face:7").unwrap();
+        assert_eq!(naming::face_names(&st.bodies[end.body])[end.face], "F1:end");
+    }
+
     fn blend_named_box(old_form_on_body: bool) -> ModelBody {
         let solid = solidcraft_kernel::box_solid(Vec3::ZERO, Vec3::new(10., 6., 4.)).unwrap();
         let mut body = ModelBody::new("BlendBox".into(), solid, 1);
