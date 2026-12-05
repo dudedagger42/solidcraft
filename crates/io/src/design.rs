@@ -110,7 +110,7 @@ impl From<solidcraft_format::FormatError> for IoError {
         match e {
             solidcraft_format::FormatError::Cancelled => cancelled(),
             solidcraft_format::FormatError::TooLarge { size, limit } => invalid(format!(
-                "expanded package too large ({} unpacked; the limit for design files unpacked is {}). {}",
+                "expanded package too large ({} unpacked; the limit is {}). {}",
                 crate::limits::describe(size),
                 crate::limits::describe(limit),
                 crate::limits::how_to_raise()
@@ -5790,6 +5790,28 @@ mod tests {
         assert!(message.contains("expanded package too large"), "{message}");
         assert!(message.contains(&crate::limits::describe(size as u64)), "{message}");
         assert!(message.contains(&crate::limits::describe(part_limit(&name) as u64)), "{message}");
+        assert!(message.contains(crate::limits::how_to_raise()), "{message}");
+    }
+
+    #[test]
+    fn a_total_unpacked_size_refusal_names_the_whole_total() {
+        const MIB: usize = 1 << 20;
+        let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let mut total = 0;
+        for i in 0..4 {
+            zip.start_file(format!("cache/{i}.bin"), options).unwrap();
+            zip.write_all(&vec![0; 5 * MIB]).unwrap();
+            total += 5 * MIB;
+        }
+        let bytes = zip.finish().unwrap().into_inner();
+        crate::limits::test_cap::set(Some(8 * MIB));
+        let limit = max_expanded();
+        let message = crate::read_design(&bytes).unwrap_err().to_string();
+        crate::limits::test_cap::set(None);
+        assert!(message.contains("expanded package too large"), "{message}");
+        assert!(message.contains(&crate::limits::describe(total as u64)), "{message}");
+        assert!(message.contains(&crate::limits::describe(limit as u64)), "{message}");
         assert!(message.contains(crate::limits::how_to_raise()), "{message}");
     }
 
