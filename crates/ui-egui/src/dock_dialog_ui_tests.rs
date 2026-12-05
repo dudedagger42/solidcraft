@@ -236,3 +236,23 @@ fn a_dragged_dialog_is_forgotten_when_the_next_opens_on_the_next_frame() {
         }
     }
 }
+
+#[test]
+fn a_tall_operation_dialog_ends_above_history_and_scrolls() {
+    use crate::scenario::Harness;
+    use serde_json::json;
+    let mut h = Harness::new();
+    h.call("ui.resize", json!({"width": 1400.0, "height": 800.0}));
+    h.app.run("solid.box", json!({"length":40,"width":30,"height":20})).unwrap();
+    h.step(&json!({"start":"solid.hole"})).unwrap();
+    if let Some(crate::dialogs::Dialog { kind: crate::dialogs::Kind::Hole { kind, opts, .. }, .. }) = h.app.dialog.as_mut() {
+        *kind = 1;
+        opts.tapped = true;
+    }
+    h.frames(8);
+    let history = h.app.shell.history.expect("History is shown");
+    let dialog = h.app.viewport.dialog_rect.expect("the hole dialog");
+    assert!(dialog.bottom() <= history.top(), "the dialog {dialog:?} ends above History {history:?}");
+    let ok = crate::scenario::handle_at("dialog:OK").expect("OK");
+    assert!(dialog.contains(ok) && ok.bottom() <= history.top(), "OK {ok:?} stays in the dialog {dialog:?} above History {history:?}");
+}
