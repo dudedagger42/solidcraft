@@ -626,6 +626,15 @@ pub(crate) fn sphere_tool(body: Body) -> Traced {
     round_primitive_tool(body, &["side", "sphere"])
 }
 
+/// A coil's body: one screw sweep, its flat ends named `start` and `end` as a sweep's caps are,
+/// so a sketch on one keeps its attachment (#19178); its swept faces have no role. Each end's
+/// second role records that a coil made it, even in a saved model without feature history, so
+/// an older numbered pick can find that end again.
+pub(crate) fn coil_tool(body: Body) -> Traced {
+    let coil = || vec!["coil".to_string()];
+    ProfileRoles { cap_synonyms: [coil(), coil()], ..ProfileRoles::swept(None, None) }.tool(body, None)
+}
+
 fn round_primitive_tool(body: Body, profile_roles: &[&str]) -> Traced {
     let roles = body.history().filter(|h| h.operands == 0).map(|h| {
         h.faces

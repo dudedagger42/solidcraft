@@ -1653,11 +1653,12 @@ fn numbered_face_feature(name: &str) -> Option<u64> {
 }
 
 /// Before a sphere's tool carried face history, its face in a boolean was numbered among
-/// the result's faces. Only a side of that same sphere under the saved pick can stand for it.
+/// the result's faces; so was a coil's flat end. Only a side of that same sphere, or an end of
+/// that same coil, under the saved pick can stand for it.
 fn numbered_sphere_faces(names: &Names, fid: u64) -> Vec<usize> {
-    let side = format!("F{fid}:side");
-    let sphere = format!("F{fid}:sphere");
-    // Only a sphere supplies the second role. A standalone sphere also carries its real
+    let roles: Vec<(String, String)> =
+        crate::history_names::FORMERLY_NUMBERED.iter().map(|(role, marker)| (format!("F{fid}{role}"), format!("F{fid}{marker}"))).collect();
+    // Only a sphere or a coil supplies the second role. A standalone one also carries its real
     // numbered synonym, and never needs its face identified by a former boolean result index.
     names
         .faces
@@ -1665,8 +1666,9 @@ fn numbered_sphere_faces(names: &Names, fid: u64) -> Vec<usize> {
         .zip(&names.info)
         .enumerate()
         .filter_map(|(face, (own, info))| {
-            (strip_piece(own) == side && info.synonyms.contains(&sphere) && !info.synonyms.iter().any(|s| numbered_face_feature(s) == Some(fid)))
-                .then_some(face)
+            (roles.iter().any(|(role, marker)| strip_piece(own) == role && info.synonyms.contains(marker))
+                && !info.synonyms.iter().any(|s| numbered_face_feature(s) == Some(fid)))
+            .then_some(face)
         })
         .collect()
 }
@@ -1706,23 +1708,29 @@ fn recover_numbered_sphere_edge(b: &ModelBody, names: &Names, wanted: &str, near
     Some(hit.ok_or_else(gone))
 }
 
-/// Incident faces of an edge or vertex with a former sphere result ordinal in its name.
-/// Every other incident face must still answer to its own name.
+/// Incident faces of an edge or vertex with a former sphere or coil result ordinal in its name.
+/// Every other incident face must still answer to its own name: a coil's swept face keeps its
+/// number, so a numbered name that still finds its face is that face, never a coil's end.
 fn numbered_sphere_parts(names: &Names, parts: &[impl AsRef<str>]) -> Option<Vec<Vec<usize>>> {
     if parts.len() > MAX_VERTEX_INCIDENT {
         return None;
     }
-    let mut candidates: Vec<_> =
-        parts.iter().map(|part| numbered_face_feature(part.as_ref()).map(|fid| numbered_sphere_faces(names, fid)).unwrap_or_default()).collect();
-    if candidates.iter().all(Vec::is_empty) {
-        return None;
-    }
-    for (part, faces) in parts.iter().zip(&mut candidates) {
-        if faces.is_empty() {
-            faces.extend((0..names.faces.len()).filter(|&face| crate::history_names::matches(names, face, part.as_ref()).is_some_and(exactly)));
-        }
-    }
-    Some(candidates)
+    let mut former = false;
+    let candidates: Vec<Vec<usize>> = parts
+        .iter()
+        .map(|part| {
+            let part = part.as_ref();
+            let own: Vec<usize> =
+                (0..names.faces.len()).filter(|&face| crate::history_names::matches(names, face, part).is_some_and(exactly)).collect();
+            if !own.is_empty() {
+                return own;
+            }
+            let numbered = numbered_face_feature(part).map(|fid| numbered_sphere_faces(names, fid)).unwrap_or_default();
+            former |= !numbered.is_empty();
+            numbered
+        })
+        .collect();
+    former.then_some(candidates)
 }
 
 /// The faces of body `b` (named `names`) that rib `fid` made: the ones named after it.
@@ -2833,6 +2841,78 @@ mod tests {
         assert!(locate_face(&st, "F1:face:4", Vec3::new(5., 0., 0.)).is_none());
         // A cylinder also calls its wall "side", but it did not use sphere result ordinals.
         assert!(locate_face(&st, "F2:face:4", Vec3::new(25., 0., 5.)).is_none());
+    }
+
+    /// A numeric coil of diameter 40 and square section 4 on the Z axis, from `base`.
+    fn numeric_coil(base: Vec3, turns: &str, pitch: &str, operation: Operation) -> FeatureKind {
+        FeatureKind::Coil {
+            base: crate::point_expr(base),
+            axis: crate::dir_expr(Vec3::Z),
+            axis_ref: None,
+            reversed: false,
+            sketch: None,
+            profiles: crate::ProfileSel::All,
+            diameter: Some("40".into()),
+            pitch: pitch.into(),
+            turns: turns.into(),
+            section_size: Some("4".into()),
+            section: crate::CoilSection::Square,
+            position: 0,
+            start_angle: None,
+            clockwise: false,
+            end_cut: Default::default(),
+            operation,
+            targets: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn old_coil_end_numbers_require_their_saved_face_or_edge_picks() {
+        use crate::{Document, Model};
+        let mut doc = Document::default();
+        doc.add_feature(
+            FeatureKind::Cylinder {
+                base: crate::point_expr(Vec3::ZERO),
+                axis: crate::dir_expr(Vec3::Z),
+                radius: "20".into(),
+                height: "40".into(),
+                operation: Operation::NewBody,
+                references: Vec::new(),
+            },
+            None,
+        )
+        .unwrap();
+        doc.add_feature(numeric_coil(Vec3::new(0., 0., 7.), "2", "10", Operation::Cut), None).unwrap();
+        let mut model = Model::new();
+        model.evaluate(&doc);
+        let reopened = Model::adopt(&doc, &model.saved(&doc).unwrap()).unwrap().state();
+        assert!(reopened.bodies[0].names.origin.is_none());
+        for st in [model.state(), reopened] {
+            let body = &st.bodies[0];
+            // 0.55.0 saved the coil's flat ends as result faces 8 (start) and 10 (end).
+            for (face, pick, now) in [("F2:face:8", Vec3::new(19., 0., 7.), "F2:start"), ("F2:face:10", Vec3::new(19., 0., 27.), "F2:end")] {
+                let hit = locate_face(&st, face, pick).unwrap();
+                assert_eq!(naming::face_names(body)[hit.face], now);
+                assert!(hit.on_point && !hit.verified);
+                assert!(locate_face(&st, face, Vec3::new(5., 5., 50.)).is_none());
+                assert!(locate_one(&st, None, face).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn old_standalone_coil_end_keeps_its_exact_synonym() {
+        use crate::{Document, Model};
+        let mut doc = Document::default();
+        doc.add_feature(numeric_coil(Vec3::ZERO, "1.5", "8", Operation::NewBody), None).unwrap();
+        let mut model = Model::new();
+        model.evaluate(&doc);
+        let st = model.state();
+        let hit = locate_one(&st, None, "F1:face:3").unwrap();
+        assert!(hit.verified);
+        assert_eq!(naming::face_names(&st.bodies[hit.body])[hit.face], "F1:start");
+        let end = locate_one(&st, None, "F1:face:7").unwrap();
+        assert_eq!(naming::face_names(&st.bodies[end.body])[end.face], "F1:end");
     }
 
     fn blend_named_box(old_form_on_body: bool) -> ModelBody {
