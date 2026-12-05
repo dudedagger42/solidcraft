@@ -239,11 +239,9 @@ impl<'a> NativeSupport<'a> {
                     .iter()
                     .copied()
                     .min_by(|u, v| norm(*u).lo.total_cmp(&norm(*v).lo));
-                nearest.and_then(unit).is_some_and(|d| {
-                    vectors
-                        .iter()
-                        .all(|&v| dot(d, v).lo > radius + margin)
-                })
+                nearest
+                    .and_then(unit)
+                    .is_some_and(|d| vectors.iter().all(|&v| dot(d, v).lo > radius + margin))
             };
             if clear {
                 continue;
@@ -329,9 +327,7 @@ impl<'a> NativeSupport<'a> {
             radial_distance - Ivl::from(radius)
         };
         let size = self.size().max(origin.max_dimension()) + radius;
-        distance.is_finite()
-            && size.is_finite()
-            && distance.mig() > margin(size)
+        distance.is_finite() && size.is_finite() && distance.mig() > margin(size)
     }
 
     /// Includes the actual owning curve's zone, abstaining on unknown numeric bounds.
