@@ -527,7 +527,9 @@ mod tests {
             Vec3::new(0.0, 0.0, 1.0),
         );
         let arc = upper_half();
-        Curve::from(Ellipse::create_canonical_circle(&k, &placement, 8.0, Some(&arc), None).unwrap())
+        let mut circle = Ellipse::create_canonical_circle(&k, &placement, 8.0, Some(&arc), None).unwrap();
+        circle.make_nurb(&k).unwrap();
+        Curve::from(circle)
     }
 
     fn upper_half() -> Extent1d {
