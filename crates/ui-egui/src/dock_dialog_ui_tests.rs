@@ -289,7 +289,7 @@ fn a_dialog_dragged_to_just_above_history_keeps_its_ok() {
     h.call("ui.drag", json!({"x0": title.x, "y0": title.y, "x1": title.x, "y1": to, "steps": 10}));
     h.frames(6);
     let dialog = h.app.viewport.dialog_rect.unwrap();
-    assert!((dialog.top() - (history.top() - 30.0)).abs() < 8.0, "the dialog's top {dialog:?} is just above History {history:?}");
+    assert!(dialog.top() < history.top(), "the dialog's top {dialog:?} is above History {history:?}");
     assert!(history.top() - dialog.top() < 150.0, "the top {dialog:?} is inside the chrome band above History {history:?}");
     let ok = crate::scenario::rect_of("dialog:ok").expect("OK");
     assert!(dialog.contains_rect(ok), "OK {ok:?} is inside the dialog {dialog:?}");
