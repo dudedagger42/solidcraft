@@ -4519,7 +4519,8 @@ fn a_notch_beside_a_half_torus_s_seam_within_tolerance_is_cut() {
     let turned = volume(&half_torus_notched(x * cos - y * sin, x * sin + y * cos), "Part");
     assert!((turned - 18946.342_086_3).abs() < 1e-6, "{turned}");
     let s = half_torus_notched(x, y);
-    let body = &s.model.state().body("Part").unwrap().body;
+    let state = s.model.state();
+    let body = &state.body("Part").unwrap().body;
     assert!(body.validity().is_empty() && body.shell_count() == 1, "{:?}", body.validity());
     let got = volume(&s, "Part");
     assert!((got - turned).abs() < 1e-6, "{got} vs {turned}");
