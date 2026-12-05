@@ -262,13 +262,17 @@ mod tests {
         let (done, wait) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let ctx = egui::Context::default();
-            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
                 desktop_fields(ui, |host| host.popup_visible("sc_test_popup"));
             });
+            // The frame's font texture goes to no renderer here.
+            out.textures_delta.clear();
             let noted = ctx.data(|data| data.get_temp::<u64>(egui::Id::unique("sc_test_popup")));
             let _ = done.send((noted, ctx.cumulative_frame_nr()));
         });
-        let (noted, frame) = wait.recv_timeout(Duration::from_secs(30)).expect("popup_visible froze: it locked the egui context inside its own write lock");
+        let (noted, frame) = wait
+            .recv_timeout(Duration::from_secs(30))
+            .expect("popup_visible froze: it locked the egui context inside its own write lock");
         // The frame it was shown in: the count of frames completed before it.
         assert_eq!(noted, Some(frame - 1));
     }
