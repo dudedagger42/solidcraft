@@ -5521,12 +5521,6 @@ fn unnamed_edges(f: &Feature) -> bool {
     matches!(&f.kind, FeatureKind::Fillet { body: None, .. } | FeatureKind::Chamfer { body: None, .. }) && f.edge_names.iter().any(|n| !n.is_empty())
 }
 
-/// A coil's body: one screw sweep, its flat ends named `start` and `end` as a sweep's caps are,
-/// so a sketch on one keeps its attachment (#19178); its swept faces have no role.
-fn coil_tool(body: Body) -> Traced {
-    crate::lineage::ProfileRoles::swept(None, None).tool(body, None)
-}
-
 /// A solid of its own: its faces are never named after the bodies it lies on.
 fn independent_solid(f: &Feature) -> bool {
     let kind = &f.kind;
@@ -11219,11 +11213,11 @@ fn apply_traced_with(
         }
         for (k, t) in tools.into_iter().enumerate() {
             let name = new_name(state, f, name_slots.get(k).copied().unwrap_or(k));
-            // A standalone pipe or sphere, including a patterned or mirrored copy, still answers
-            // to the numbered names used before its faces had roles.
+            // A standalone pipe, sphere or coil, including a patterned or mirrored copy, still
+            // answers to the numbered names used before its faces had roles.
             let was_numbered = |id: u64| {
                 let g = if id == f.id { Some(f) } else { doc.feature(id) };
-                g.is_some_and(|g| matches!(g.kind, FeatureKind::Pipe { .. } | FeatureKind::Sphere { .. }))
+                g.is_some_and(|g| matches!(g.kind, FeatureKind::Pipe { .. } | FeatureKind::Sphere { .. } | FeatureKind::Coil { .. }))
             };
             let t = t.with_numbered_names(f.id, was_numbered);
             state.bodies.push(ModelBody::traced_new(name, t, f.id));
@@ -17539,7 +17533,7 @@ fn feature_tools_with_constructor(
                 // Clockwise changes rotation; negating pitch keeps the chosen propagation direction.
                 let pitch = if *clockwise { -p } else { p };
                 kernel::require_unfolded_screw_section(&ss.plane, region, *base, axis, pitch)?;
-                return Ok(vec![coil_tool(kernel::sweep_helix(&ss.plane, region, *base, axis, pitch, n)?)]);
+                return Ok(vec![crate::lineage::coil_tool(kernel::sweep_helix(&ss.plane, region, *base, axis, pitch, n)?)]);
             }
             let d = match diameter {
                 Some(diameter) => val(vals, diameter, Kind::Length)?,
@@ -17598,7 +17592,7 @@ fn feature_tools_with_constructor(
                 }
             };
             let region = Region2 { outer, holes: Vec::new() };
-            let coil = coil_tool(kernel::sweep_helix(&plane, &region, *base, axis, pitch, n)?);
+            let coil = crate::lineage::coil_tool(kernel::sweep_helix(&plane, &region, *base, axis, pitch, n)?);
             Ok(vec![coil.with_recipe(tool_recipe(doc, f, vals))])
         }
         FeatureKind::Loft { sections, rails, rail_fit, centerline, connectors, leave, .. } => {

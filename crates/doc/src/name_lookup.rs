@@ -1653,11 +1653,12 @@ fn numbered_face_feature(name: &str) -> Option<u64> {
 }
 
 /// Before a sphere's tool carried face history, its face in a boolean was numbered among
-/// the result's faces. Only a side of that same sphere under the saved pick can stand for it.
+/// the result's faces; so was a coil's flat end. Only a side of that same sphere, or an end of
+/// that same coil, under the saved pick can stand for it.
 fn numbered_sphere_faces(names: &Names, fid: u64) -> Vec<usize> {
-    let side = format!("F{fid}:side");
-    let sphere = format!("F{fid}:sphere");
-    // Only a sphere supplies the second role. A standalone sphere also carries its real
+    let roles: Vec<(String, String)> =
+        crate::history_names::FORMERLY_NUMBERED.iter().map(|(role, marker)| (format!("F{fid}{role}"), format!("F{fid}{marker}"))).collect();
+    // Only a sphere or a coil supplies the second role. A standalone one also carries its real
     // numbered synonym, and never needs its face identified by a former boolean result index.
     names
         .faces
@@ -1665,8 +1666,9 @@ fn numbered_sphere_faces(names: &Names, fid: u64) -> Vec<usize> {
         .zip(&names.info)
         .enumerate()
         .filter_map(|(face, (own, info))| {
-            (strip_piece(own) == side && info.synonyms.contains(&sphere) && !info.synonyms.iter().any(|s| numbered_face_feature(s) == Some(fid)))
-                .then_some(face)
+            (roles.iter().any(|(role, marker)| strip_piece(own) == role && info.synonyms.contains(marker))
+                && !info.synonyms.iter().any(|s| numbered_face_feature(s) == Some(fid)))
+            .then_some(face)
         })
         .collect()
 }
@@ -1706,23 +1708,29 @@ fn recover_numbered_sphere_edge(b: &ModelBody, names: &Names, wanted: &str, near
     Some(hit.ok_or_else(gone))
 }
 
-/// Incident faces of an edge or vertex with a former sphere result ordinal in its name.
-/// Every other incident face must still answer to its own name.
+/// Incident faces of an edge or vertex with a former sphere or coil result ordinal in its name.
+/// Every other incident face must still answer to its own name: a coil's swept face keeps its
+/// number, so a numbered name that still finds its face is that face, never a coil's end.
 fn numbered_sphere_parts(names: &Names, parts: &[impl AsRef<str>]) -> Option<Vec<Vec<usize>>> {
     if parts.len() > MAX_VERTEX_INCIDENT {
         return None;
     }
-    let mut candidates: Vec<_> =
-        parts.iter().map(|part| numbered_face_feature(part.as_ref()).map(|fid| numbered_sphere_faces(names, fid)).unwrap_or_default()).collect();
-    if candidates.iter().all(Vec::is_empty) {
-        return None;
-    }
-    for (part, faces) in parts.iter().zip(&mut candidates) {
-        if faces.is_empty() {
-            faces.extend((0..names.faces.len()).filter(|&face| crate::history_names::matches(names, face, part.as_ref()).is_some_and(exactly)));
-        }
-    }
-    Some(candidates)
+    let mut former = false;
+    let candidates: Vec<Vec<usize>> = parts
+        .iter()
+        .map(|part| {
+            let part = part.as_ref();
+            let own: Vec<usize> =
+                (0..names.faces.len()).filter(|&face| crate::history_names::matches(names, face, part).is_some_and(exactly)).collect();
+            if !own.is_empty() {
+                return own;
+            }
+            let numbered = numbered_face_feature(part).map(|fid| numbered_sphere_faces(names, fid)).unwrap_or_default();
+            former |= !numbered.is_empty();
+            numbered
+        })
+        .collect();
+    former.then_some(candidates)
 }
 
 /// The faces of body `b` (named `names`) that rib `fid` made: the ones named after it.

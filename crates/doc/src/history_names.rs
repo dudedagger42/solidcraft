@@ -831,8 +831,8 @@ fn qualify_at(named: Vec<Named>, adjacent: &[(usize, usize)], centres: Option<&d
 }
 
 /// A kernel index can move to another face on the next evaluation. Such a face cannot
-/// tell its neighbours apart. Sphere sides used to have only an index, so keep them
-/// out of their neighbours' names too (#19455), even on copies of the sphere.
+/// tell its neighbours apart. Sphere sides and coil ends used to have only an index, so keep
+/// them out of their neighbours' names too (#19455, #19178), even on copies of the sphere or coil.
 pub(crate) fn qualifies_neighbours(stem: &str, verified: bool, synonyms: &[String]) -> bool {
     if !verified && named_by_index(stem) {
         return false;
@@ -841,12 +841,23 @@ pub(crate) fn qualifies_neighbours(stem: &str, verified: bool, synonyms: &[Strin
         return true;
     }
     let (core, instance) = instance_suffix(stem);
-    let Some(feature) = crate::naming::strip_piece(core).strip_suffix(":side") else { return true };
-    !synonyms.iter().any(|s| {
-        let (role, copy) = instance_suffix(s);
-        copy == instance && role.strip_suffix(":sphere") == Some(feature)
-    })
+    let core = crate::naming::strip_piece(core);
+    // The face has `role`, and the second role (`marker`) of a feature that numbered it once.
+    let numbered_once = |role: &str, marker: &str| {
+        core.strip_suffix(role).is_some_and(|feature| {
+            synonyms.iter().any(|s| {
+                let (other, copy) = instance_suffix(s);
+                copy == instance && other.strip_suffix(marker) == Some(feature)
+            })
+        })
+    };
+    !FORMERLY_NUMBERED.iter().any(|(role, marker)| numbered_once(role, marker))
 }
+
+/// The role of a face that had only an index once, and the second role its feature gives it to
+/// say so (`F2:side` with `F2:sphere`, `F3:start` with `F3:coil`): see `lineage::sphere_tool`
+/// and `lineage::coil_tool`.
+pub(crate) const FORMERLY_NUMBERED: &[(&str, &str)] = &[(":side", ":sphere"), (":start", ":coil"), (":end", ":coil")];
 
 /// Whether `stem` names a face by its index alone (`F7:face:12`, `Body1:face:3`).
 pub(crate) fn named_by_index(stem: &str) -> bool {
