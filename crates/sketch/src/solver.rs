@@ -3307,25 +3307,27 @@ fn assert_same_outcome(with: &SolveReport, without: &SolveReport) {
 }
 
 /// Write a point's position into its two variables starting at `v`.
-/// An arc's ends follow its centre: when the seed moved the centre and did not construct an end,
+/// An arc's ends follow its centre: when the seed moved the centre and did not place an end,
 /// that end starts carried by the centre's displacement (the arc translates, keeping its radius).
 /// Left behind, the ends of an arc whose centre is put on the origin are turned by LM instead of
 /// following it (reference test 20-slot-constrained). A point held on a circle or an arc
-/// follows its centre the same way.
+/// follows its centre the same way. A floated centre counts: a slot whose centre line floats
+/// onto a line's middle otherwise left its sides behind, and LM folded them round its caps
+/// (#26218).
 fn carry_with_seeded(
     x: &mut [f64],
     x0: &[f64],
-    constructed: &[bool],
+    placed: &[bool],
     blocks: &[(Block, Vec<usize>)],
     lay: &Layout,
     sk: &Sketch,
     on_curve: &[(usize, usize)],
 ) {
     let var = |p: usize| lay.pvar.get(p).copied().flatten();
-    let built = |v: usize| constructed.get(v).copied().unwrap_or(false);
-    // How far the seed moved the centre `c`, when it constructed it and moved it at all.
+    let seeded = |v: usize| placed.get(v).copied().unwrap_or(false);
+    // How far the seed moved the centre `c`, when it placed it and moved it at all.
     let moved = |c: usize| {
-        let vc = var(c).filter(|v| built(*v))?;
+        let vc = var(c).filter(|v| seeded(*v))?;
         let (now, was) = (x.get(vc..vc + 2)?, x0.get(vc..vc + 2)?);
         let d = Vec2::new(now[0] - was[0], now[1] - was[1]);
         (d.x != 0.0 || d.y != 0.0).then_some(d)
@@ -3334,7 +3336,7 @@ fn carry_with_seeded(
     for (block, _) in blocks {
         let Block::Arc { c, a, b } = *block else { continue };
         let Some(d) = moved(c) else { continue };
-        carried.extend([a, b].into_iter().filter_map(var).filter(|v| !built(*v)).map(|v| (v, d)));
+        carried.extend([a, b].into_iter().filter_map(var).filter(|v| !seeded(*v)).map(|v| (v, d)));
     }
     // So does a point held on a circle or an arc: left behind, the points of a polygon on a
     // circle whose centre the seed moved further than the radius are pulled into one by LM, the
@@ -3344,7 +3346,7 @@ fn carry_with_seeded(
             continue;
         };
         let Some(d) = moved(*c) else { continue };
-        if !built(v) && !carried.iter().any(|(w, _)| *w == v) {
+        if !seeded(v) && !carried.iter().any(|(w, _)| *w == v) {
             carried.push((v, d));
         }
     }
@@ -4583,6 +4585,8 @@ fn solve_inner(
     let mut unseeded = None;
     // Per variable: the seed constructed it (a candidate to stay where it was put, see `pinned`).
     let mut constructed = vec![false; lay.n];
+    // Per variable: the seed placed it, floated or constructed (see `carry_with_seeded`).
+    let mut placed = vec![false; lay.n];
     if crate::construct::switch::seed_on() {
         let given: Vec<bool> = lay.pvar.iter().map(Option::is_none).collect();
         // A drag step solves against its reference and moves only held points. Any other solve
@@ -4599,6 +4603,9 @@ fn solve_inner(
                 && how.anchors()
             {
                 set_point(&mut x, v, *at);
+                if let Some(p) = placed.get_mut(v..v + 2) {
+                    p.fill(true);
+                }
                 // A floated cluster's pose is a guess at freedom the constraints leave: LM's
                 // start, never pinned.
                 if how.builds()
@@ -4628,7 +4635,7 @@ fn solve_inner(
     nudge_line_angles(sk, &lay, &mut x);
     nudge_arc_centres(sk, &lay, &mut x);
 
-    carry_with_seeded(&mut x, &x0, &constructed, &blocks, &lay, sk, &on_curve);
+    carry_with_seeded(&mut x, &x0, &placed, &blocks, &lay, sk, &on_curve);
     // The plain start, for the variables whose start the seed (or carrying along it) moved.
     let unseeded = unseeded.map(|plain: Vec<f64>| plain.into_iter().zip(&x).map(|(p, s)| (p != *s).then_some(p)).collect::<Vec<_>>());
 
