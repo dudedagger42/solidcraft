@@ -132,14 +132,13 @@ impl<'a> NativeSupport<'a> {
         support: &AnalyticSupport,
         surface_zone: f64,
     ) -> bool {
-        self.beyond_surface(k, zone, support, surface_zone, |z, size| {
+        self.beyond_surface(zone, support, surface_zone, |z, size| {
             coincidence_reach_3d(k, z, surface_zone, size)
         })
     }
 
     fn beyond_surface(
         &self,
-        k: &Kernel,
         zone: f64,
         support: &AnalyticSupport,
         surface_zone: f64,

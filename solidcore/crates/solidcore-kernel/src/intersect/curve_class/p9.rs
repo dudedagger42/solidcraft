@@ -843,7 +843,7 @@ impl<O: ClassObject> CurveClassification<O> {
         // the seam, whatever the curve's own tolerance (solidcore#26776).
         if ordinary
             && edge.seam.is_some()
-            && self.misses_seam(k, source_zone, edge, &target)?
+            && self.misses_seam(k, source_zone, edge, target)?
         {
             return Ok((Vec::new(), tolerance));
         }
