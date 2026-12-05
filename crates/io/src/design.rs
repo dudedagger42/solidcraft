@@ -109,6 +109,12 @@ impl From<solidcraft_format::FormatError> for IoError {
     fn from(e: solidcraft_format::FormatError) -> Self {
         match e {
             solidcraft_format::FormatError::Cancelled => cancelled(),
+            solidcraft_format::FormatError::TooLarge { size, limit } => invalid(format!(
+                "expanded package too large ({} unpacked; the limit for design files unpacked is {}). {}",
+                crate::limits::describe(size),
+                crate::limits::describe(limit),
+                crate::limits::how_to_raise()
+            )),
             e => invalid(e),
         }
     }
