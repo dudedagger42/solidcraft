@@ -809,6 +809,28 @@ impl<O: ClassObject> CurveClassification<O> {
                 }
             }
         }
+        // A seam the other face's surface provably misses is not met, whatever the curve's
+        // stated tolerance; its material ends keep the tolerant rule.
+        if ordinary && edge.seam.is_some() {
+            if let (Some(ends), Some((support, foreign_zone))) =
+                (edge.seam, self.native_foreign_support())
+            {
+                let seam_clear = NativeSupport::curve(target, &edge.interval)
+                    .is_some_and(|seam| seam.clear_of_surface(support));
+                if seam_clear
+                    && ends.into_iter().flatten().all(|(point, zone)| {
+                        NativeSupport::point(point).outside_surface(
+                            k,
+                            zone.max(edge_zone),
+                            support,
+                            foreign_zone.max(source_zone),
+                        )
+                    })
+                {
+                    return Ok((Vec::new(), tolerance));
+                }
+            }
+        }
         // A chart endpoint proved off the source must not replace an interior CCI root.
         let mut excluded_target_ends = [false; 2];
         if ordinary && edge.seam.is_some() {

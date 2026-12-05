@@ -16,7 +16,7 @@ use crate::curve::ellipse::{Ellipse, RadialSupport};
 use crate::geom::axis2_placement::axes_are_orthonormal;
 use crate::geom::extent1d::Extent1d;
 use crate::geom::interval_vector::{cross, dot, norm, unit};
-use crate::geom::tol::coincidence_reach_3d;
+use crate::geom::tol::{coincidence_reach_3d, zone_reach_3d};
 use crate::kernel::Kernel;
 use crate::math::{Point3, Vec3};
 use crate::surface::implicit::AnalyticSupport;
@@ -135,6 +135,18 @@ impl<'a> NativeSupport<'a> {
         if !surface_zone.is_finite() || surface_zone < 0.0 {
             return false;
         }
+        self.clear_by(support, |size| {
+            coincidence_reach_3d(k, zone, surface_zone, size)
+        })
+    }
+
+    /// The entire native boundary clears a foreign analytic surface by more than the
+    /// rounding of its copies alone: no zone tolerance on either side.
+    pub(crate) fn clear_of_surface(&self, support: &AnalyticSupport) -> bool {
+        self.clear_by(support, |size| zone_reach_3d(0.0, size))
+    }
+
+    fn clear_by(&self, support: &AnalyticSupport, margin: impl Fn(f64) -> f64) -> bool {
         let (placement, radius) = match support {
             AnalyticSupport::Plane { placement, .. } => (placement, 0.0),
             AnalyticSupport::Sphere { placement, radius }
@@ -203,7 +215,7 @@ impl<'a> NativeSupport<'a> {
         let size = self.size().max(origin.max_dimension()) + radius;
         distance.is_finite()
             && size.is_finite()
-            && distance.mig() > coincidence_reach_3d(k, zone, surface_zone, size)
+            && distance.mig() > margin(size)
     }
 
     /// Includes the actual owning curve's zone, abstaining on unknown numeric bounds.
