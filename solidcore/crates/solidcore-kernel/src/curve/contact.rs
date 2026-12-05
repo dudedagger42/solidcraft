@@ -213,6 +213,13 @@ impl<'a> NativeSupport<'a> {
             radial_distance - Ivl::from(radius)
         };
         let size = self.size().max(origin.max_dimension()) + radius;
+        if !matches!(self.geometry, Geometry::Point(_)) {
+            eprintln!(
+                "PROBE3 clear_by kind={} dist=[{:e},{:e}] mig={:e} margin={:e} size={:e} radius={:e}",
+                if matches!(self.geometry, Geometry::Ellipse(..)) { "ellipse" } else { "hull" },
+                distance.lo, distance.hi, distance.mig(), margin(size), size, radius
+            );
+        }
         distance.is_finite()
             && size.is_finite()
             && distance.mig() > margin(size)

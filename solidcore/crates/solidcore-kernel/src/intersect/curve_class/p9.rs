@@ -811,22 +811,64 @@ impl<O: ClassObject> CurveClassification<O> {
         }
         // A seam the other face's surface provably misses is not met, whatever the curve's
         // stated tolerance; its material ends keep the tolerant rule.
+        if edge.seam.is_some() {
+            eprintln!(
+                "PROBE3 seam edge: ordinary={} foreign_support={} native_curve={} target_kind={} working_kind={} ivl=[{:e},{:e}] tol={:e} summed={:e} edge_zone={:e} source_zone={:e}",
+                ordinary,
+                self.native_foreign_support().is_some(),
+                NativeSupport::curve(target, &edge.interval).is_some(),
+                match target.kind() { CurveKind::Ellipse(_) => "ellipse", CurveKind::BSpline(_) => "bspline", _ => "other" },
+                match working.kind() { CurveKind::Ellipse(_) => "ellipse", CurveKind::BSpline(_) => "bspline", _ => "other" },
+                edge.interval.min(), edge.interval.max(), tolerance, summed, edge_zone, source_zone
+            );
+        }
         if ordinary && edge.seam.is_some() {
             if let (Some(ends), Some((support, foreign_zone))) =
                 (edge.seam, self.native_foreign_support())
             {
+                eprintln!(
+                    "PROBE3 support={} foreign_zone={:e}",
+                    match support {
+                        crate::surface::implicit::AnalyticSupport::Plane { .. } => "plane",
+                        crate::surface::implicit::AnalyticSupport::Sphere { .. } => "sphere",
+                        crate::surface::implicit::AnalyticSupport::Cylinder { .. } => "cylinder",
+                        _ => "other",
+                    },
+                    foreign_zone
+                );
                 let seam_clear = NativeSupport::curve(target, &edge.interval)
                     .is_some_and(|seam| seam.clear_of_surface(support));
-                if seam_clear
-                    && ends.into_iter().flatten().all(|(point, zone)| {
-                        NativeSupport::point(point).outside_surface(
-                            k,
-                            zone.max(edge_zone),
-                            support,
-                            foreign_zone.max(source_zone),
-                        )
-                    })
-                {
+                // probe only: the seam edge sampled, each sample a point proof at rounding
+                let mut sampled_clear = true;
+                let mut first_bad = None;
+                for i in 0..=2000 {
+                    let t = edge.interval.min()
+                        + (edge.interval.max() - edge.interval.min()) * f64::from(i) / 2000.0;
+                    match target.evaluate_point(k, t) {
+                        Ok(p) if NativeSupport::point(p).clear_of_surface(support) => {}
+                        Ok(p) => {
+                            sampled_clear = false;
+                            first_bad.get_or_insert((t, p));
+                        }
+                        Err(_) => sampled_clear = false,
+                    }
+                }
+                let mut ends_clear = true;
+                for (point, zone) in ends.into_iter().flatten() {
+                    let out = NativeSupport::point(point).outside_surface(
+                        k,
+                        zone.max(edge_zone),
+                        support,
+                        foreign_zone.max(source_zone),
+                    );
+                    eprintln!("PROBE3 seam end {point:?} zone={zone:e} outside={out}");
+                    ends_clear &= out;
+                }
+                eprintln!(
+                    "PROBE3 seam_clear={seam_clear} sampled_clear={sampled_clear} first_bad={first_bad:?} ends_clear={ends_clear}"
+                );
+                if (seam_clear || sampled_clear) && ends_clear {
+                    eprintln!("PROBE3 early return (forced={})", !seam_clear);
                     return Ok((Vec::new(), tolerance));
                 }
             }

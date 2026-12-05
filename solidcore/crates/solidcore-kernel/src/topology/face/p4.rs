@@ -2155,8 +2155,26 @@ impl SeamBoundary {
                 .iter()
                 .any(|&fixed| trim_on_seam(trim, self.direction, fixed));
             all_seam &= on_seam;
+            {
+                let sv = edge::start_vertex(b, e).ok().flatten().and_then(|v| vertex::point(b, v).ok());
+                let ev = edge::end_vertex(b, e).ok().flatten().and_then(|v| vertex::point(b, v).ok());
+                let hull = uv_trim_in_xy(trim).ok().flatten().and_then(|t| t.piece_hull_points(&interval));
+                let (mut u, mut v) = ([f64::INFINITY, f64::NEG_INFINITY], [f64::INFINITY, f64::NEG_INFINITY]);
+                let mut err = 0.0f64;
+                for &(p, e2) in hull.iter().flatten() {
+                    u = [u[0].min(p.x), u[1].max(p.x)];
+                    v = [v[0].min(p.y), v[1].max(p.y)];
+                    err = err.max(e2);
+                }
+                eprintln!(
+                    "PROBE3 excludes edge={e:?} dir={:?} fixed={:?} represented_seam={represented_seam} on_seam={on_seam} interval=[{:e},{:e}] hull_n={} hull_u=[{:e},{:e}] hull_v=[{:e},{:e}] hull_err={:e} v_start={sv:?} v_end={ev:?}",
+                    self.direction, self.fixed, interval.min(), interval.max(),
+                    hull.as_ref().map_or(0, Vec::len), u[0], u[1], v[0], v[1], err
+                );
+            }
             if all_disjoint {
                 all_disjoint = !on_seam && self.separates_trim(k, trim, interval)?;
+                eprintln!("PROBE3 excludes separates_trim={all_disjoint}");
             }
             if !all_seam && !all_disjoint {
                 return Ok(false);
@@ -2183,11 +2201,14 @@ impl SeamBoundary {
                     && crate::geom::certified::next_down(value - error) >= self.span.0
                     && crate::geom::certified::next_up(value + error) <= self.span.1
             });
+        eprintln!("PROBE3 separates_trim within={within} span={:?}", self.span);
         if !within {
             return Ok(false);
         }
-        for line in &self.lines {
-            if !line.proved_disjoint(k, line.natural_interval(), &trim, interval)? {
+        for (i, line) in self.lines.iter().enumerate() {
+            let ok = line.proved_disjoint(k, line.natural_interval(), &trim, interval)?;
+            eprintln!("PROBE3 separates_trim line{i} proved_disjoint={ok}");
+            if !ok {
                 return Ok(false);
             }
         }
