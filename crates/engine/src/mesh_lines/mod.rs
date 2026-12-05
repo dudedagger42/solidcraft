@@ -12,7 +12,7 @@ mod coincide;
 mod meshes;
 mod progress;
 mod projection;
-mod scene;
+pub(crate) mod scene;
 
 pub(crate) use coincide::sketch_off_lines;
 pub(crate) use meshes::Ask;

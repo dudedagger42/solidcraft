@@ -17,6 +17,7 @@ use super::meshes::{Placement, Scene, WORKERS, claim, transformed_bounds};
 use super::progress::Stage;
 use super::projection::{Drawing, Line, Origin, Owner, Part, Path, View, bounds, clip, key, merge_lines, occluded, overlap, xy};
 
+pub(crate) static PROBE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const MAX_LINES: usize = 1_000_000;
 const MAX_SEGMENTS: usize = 4_000_000;
 const MAX_SHARED_TRIANGLES: usize = 2_000_000;
@@ -274,7 +275,7 @@ impl Projected {
                 *slot = b;
             }
         }
-        if std::env::var("PROBE_T4293").is_ok() {
+        if PROBE.load(Ordering::Relaxed) {
             let mut nb: Vec<Vec<usize>> = vec![Vec::new(); shared.mesh.triangles.len()];
             for e in &shared.edges {
                 if let Some(ts) = shared.incident.get(e.start..e.end) {
