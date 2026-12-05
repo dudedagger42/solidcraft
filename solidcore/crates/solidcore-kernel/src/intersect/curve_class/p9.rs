@@ -32,7 +32,7 @@
 use super::p1::{cull_or_refine_cci_in_3d, in_reach_region, src_zone_tol_3d_of, SourceReach};
 use super::p5::{insert_solutions, insert_solutions_mut, ClassGeometryMut};
 use super::CurveClassification;
-use crate::curve::contact::NativeSupport;
+use crate::curve::contact::{clear_of_surface, NativeSupport};
 use crate::curve::crv_on_surf::CrvOnSurf;
 use crate::curve::curve::p5::make_curve_cache;
 use crate::curve::curve::p6::DroppedPoint;
@@ -751,25 +751,26 @@ impl<O: ClassObject> CurveClassification<O> {
         source_zone: f64,
         edge: &BoundaryEdge<O>,
         target: &Curve,
-    ) -> bool {
+    ) -> Result<bool> {
         let Some((support, foreign_zone)) = self.native_foreign_support() else {
-            return false;
+            return Ok(false);
         };
         let Some(ends) = edge.seam else {
-            return false;
+            return Ok(false);
         };
         let surface_zone = foreign_zone.max(source_zone);
         let edge_zone = edge.zone_tol_3d;
-        NativeSupport::curve(target, &edge.interval)
-            .is_some_and(|trim| trim.clear_of_surface(k, edge_zone, support, surface_zone))
-            && ends.into_iter().flatten().all(|(point, zone)| {
-                NativeSupport::point(point).outside_surface(
-                    k,
-                    zone.max(edge_zone),
-                    support,
-                    surface_zone,
-                )
-            })
+        if !clear_of_surface(k, target, &edge.interval, support)? {
+            return Ok(false);
+        }
+        Ok(ends.into_iter().flatten().all(|(point, zone)| {
+            NativeSupport::point(point).outside_surface(
+                k,
+                zone.max(edge_zone),
+                support,
+                surface_zone,
+            )
+        }))
     }
 
     /// The solutions of one edge of `IntersectEdges` and their intersection tolerance.
@@ -840,7 +841,10 @@ impl<O: ClassObject> CurveClassification<O> {
         }
         // A seam bounds no material, so the curve misses it when the foreign surface keeps it off
         // the seam, whatever the curve's own tolerance (solidcore#26776).
-        if ordinary && edge.seam.is_some() && self.misses_seam(k, source_zone, edge, &target) {
+        if ordinary
+            && edge.seam.is_some()
+            && self.misses_seam(k, source_zone, edge, &target)?
+        {
             return Ok((Vec::new(), tolerance));
         }
         // A chart endpoint proved off the source must not replace an interior CCI root.
