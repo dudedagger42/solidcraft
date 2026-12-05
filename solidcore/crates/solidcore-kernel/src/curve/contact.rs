@@ -590,3 +590,44 @@ mod tests {
         assert!(proved(&plane_at_z(-1.0)));
     }
 }
+
+#[cfg(test)]
+mod probe26776 {
+    use super::*;
+    use crate::math::{Point3, Vec3};
+
+    #[test]
+    fn probe_seam_hull() {
+        let k = Kernel::default();
+        let placement = Axis2Placement::new(
+            Point3::new(30.0, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+        );
+        let arc = Extent1d::from_min_max(0.0, 180.0);
+        let mut circle = Ellipse::create_canonical_circle(&k, &placement, 8.0, Some(&arc), None).unwrap();
+        circle.make_nurb(&k).unwrap();
+        let curve = Curve::from(circle);
+        eprintln!("PROBE natural {:?}", curve.natural_interval());
+        match curve.piece_hull_points(&arc) {
+            None => eprintln!("PROBE hull None"),
+            Some(h) => {
+                eprintln!("PROBE hull n={}", h.len());
+                for (p, e) in h.iter() {
+                    eprintln!("PROBE pt {:?} {:?} err {e}", p.x, p.y);
+                }
+            }
+        }
+        let plane = AnalyticSupport::Plane {
+            placement: Axis2Placement::new(
+                Point3::new(0.0, 0.0, -1.0),
+                Vec3::new(1.0, 0.0, 0.0),
+                Vec3::new(0.0, 1.0, 0.0),
+            ),
+            uv_scale: crate::geom::vector2d::Vec2::new(1.0, 1.0),
+            domain: crate::geom::extent2d::Extent2d::new(),
+        };
+        eprintln!("PROBE shape some={}", SupportShape::of(&plane).is_some());
+        eprintln!("PROBE clear={:?}", clear_of_surface(&k, &curve, &arc, &plane));
+    }
+}
