@@ -274,6 +274,34 @@ impl Projected {
                 *slot = b;
             }
         }
+        if std::env::var("PROBE_T4293").is_ok() {
+            let mut nb: Vec<Vec<usize>> = vec![Vec::new(); shared.mesh.triangles.len()];
+            for e in &shared.edges {
+                if let Some(ts) = shared.incident.get(e.start..e.end) {
+                    for t in ts { for u in ts { if t != u { nb[*t].push(*u); } } }
+                }
+            }
+            let mut islands = [0usize; 3];
+            for (id, f) in facing.iter().enumerate() {
+                let n = &nb[id];
+                if n.is_empty() || n.iter().any(|u| facing[*u] == *f) { continue; }
+                let k = match f { Facing::Front => 0, Facing::Back => 1, Facing::EdgeOn => 2 };
+                islands[k] += 1;
+                if islands[k] <= 6 {
+                    let p = triangle(view, shared, placed, id).unwrap();
+                    let fn_ = (p[1] - p[0]).cross(p[2] - p[0]);
+                    let t = shared.mesh.triangles[id];
+                    let dots: Vec<String> = t.iter().map(|i| {
+                        let n = apply_vector(&placed.transform, shared.mesh.normals[*i as usize]);
+                        let toward = view.toward(apply_point(&placed.transform, shared.mesh.positions[*i as usize]));
+                        format!("{:.2e}", n.dot(toward) / (n.len() * toward.len()))
+                    }).collect();
+                    let nf: Vec<String> = n.iter().map(|u| format!("{:?}", facing[*u])).collect();
+                    eprintln!("island {f:?} face {:?} facet {:.3e} corners {dots:?} nbrs {nf:?} at {:?}", shared.mesh.tri_face.get(id), fn_.z / fn_.len(), p[0]);
+                }
+            }
+            eprintln!("islands front/back/edgeon {islands:?}");
+        }
         let mut result = Vec::new();
         let mut add = |a: Vec3, b: Vec3, origin: Origin| -> Result<(), Refused> {
             let (a, b) = (view.project(apply_point(&placed.transform, a))?, view.project(apply_point(&placed.transform, b))?);

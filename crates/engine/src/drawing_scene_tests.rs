@@ -9012,6 +9012,7 @@ fn assemble_compacts_real_views_only_when_sheet_exceeds_record_limit() {
 #[test]
 fn probe_t4293() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/shelled-y-pipe-hidden-0.54.1.sc");
+    unsafe { std::env::set_var("PROBE_T4293", "1") };
     let mut s = Session::default();
     s.execute("doc.open", &json!({"path": path.to_string_lossy()})).unwrap();
     eprintln!("dashes {:?}", LineKind::Hidden.dashes_mm(LineGroup::default()));
