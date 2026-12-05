@@ -5772,6 +5772,21 @@ mod tests {
         assert!(crate::read_design(&excessive).is_err());
     }
 
+    #[test]
+    fn an_unpacked_size_refusal_names_the_size_the_limit_and_the_remedy() {
+        let mut bomb = write_design_container(&document()).unwrap();
+        let central = bomb.windows(4).position(|v| v == b"PK\x01\x02").unwrap();
+        let name_length = u16::from_le_bytes([bomb[central + 28], bomb[central + 29]]) as usize;
+        let name = String::from_utf8(bomb[central + 46..central + 46 + name_length].to_vec()).unwrap();
+        let size = part_limit(&name) + 1;
+        bomb[central + 24..central + 28].copy_from_slice(&(size as u32).to_le_bytes());
+        let message = crate::read_design(&bomb).unwrap_err().to_string();
+        assert!(message.contains("expanded package too large"), "{message}");
+        assert!(message.contains(&crate::limits::describe(size as u64)), "{message}");
+        assert!(message.contains(&crate::limits::describe(part_limit(&name) as u64)), "{message}");
+        assert!(message.contains(crate::limits::how_to_raise()), "{message}");
+    }
+
     /// Printable text that compresses poorly (93 characters: about 6.5 bits each). No `*`, so
     /// it never ends a STEP comment.
     pub(super) fn noise(length: usize) -> String {
