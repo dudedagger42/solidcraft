@@ -290,6 +290,7 @@ fn a_dialog_dragged_to_just_above_history_keeps_its_ok() {
     h.frames(6);
     let dialog = h.app.viewport.dialog_rect.unwrap();
     assert!((dialog.top() - (history.top() - 30.0)).abs() < 8.0, "the dialog's top {dialog:?} is just above History {history:?}");
+    assert!(history.top() - dialog.top() < 150.0, "the top {dialog:?} is inside the chrome band above History {history:?}");
     let ok = crate::scenario::rect_of("dialog:ok").expect("OK");
     assert!(dialog.contains_rect(ok), "OK {ok:?} is inside the dialog {dialog:?}");
 }
@@ -324,6 +325,25 @@ fn a_history_beside_the_dialog_does_not_shorten_it() {
     let dialog = h.app.viewport.dialog_rect.unwrap();
     assert!(history.right() < dialog.left(), "History {history:?} is beside the dialog {dialog:?}");
     assert!(dialog.bottom() > history.top(), "the dialog {dialog:?} is not cut at History's top {history:?}");
+    let ok = crate::scenario::rect_of("dialog:ok").expect("OK");
+    assert!(dialog.contains_rect(ok), "OK {ok:?} is inside the dialog {dialog:?}");
+}
+
+#[test]
+fn a_weld_dialog_dragged_to_just_above_history_keeps_its_ok() {
+    use serde_json::json;
+    let mut h = crate::scenario::Harness::new();
+    h.call("ui.resize", json!({"width": 1400.0, "height": 700.0}));
+    h.app.start("weld.create");
+    h.frames(10);
+    let history = h.app.shell.history.expect("History is shown");
+    let title = crate::scenario::handle_at("dialog:title").unwrap();
+    let top = h.app.viewport.dialog_rect.unwrap().top();
+    let to = history.top() - 150.0 + (title.y - top);
+    h.call("ui.drag", json!({"x0": title.x, "y0": title.y, "x1": title.x, "y1": to, "steps": 10}));
+    h.frames(6);
+    let dialog = h.app.viewport.dialog_rect.unwrap();
+    assert!(history.top() - dialog.top() > 110.0, "the top {dialog:?} is 110-210 above History {history:?}");
     let ok = crate::scenario::rect_of("dialog:ok").expect("OK");
     assert!(dialog.contains_rect(ok), "OK {ok:?} is inside the dialog {dialog:?}");
 }
