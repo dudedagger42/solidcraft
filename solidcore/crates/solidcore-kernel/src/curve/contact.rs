@@ -428,7 +428,10 @@ mod tests {
             &EllipseOptions::default(),
         )
         .unwrap();
-        (Curve::from(circle), Extent1d::from_min_max(0.0, 180.0))
+        let curve = Curve::from(circle);
+        let whole = curve.natural_interval();
+        let half = Extent1d::from_min_max(whole.min(), whole.mid());
+        (curve, half)
     }
 
     fn cylinder_at(x: f64, y: f64) -> AnalyticSupport {
