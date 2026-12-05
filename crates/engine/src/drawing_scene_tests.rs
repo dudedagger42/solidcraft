@@ -9008,3 +9008,25 @@ fn assemble_compacts_real_views_only_when_sheet_exceeds_record_limit() {
         .sum();
     assert_eq!(view_segs_big, 2);
 }
+
+#[test]
+fn probe_t4293() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/shelled-y-pipe-hidden-0.54.1.sc");
+    let mut s = Session::default();
+    let opened = s.execute("doc.open", &json!({"path": path.to_string_lossy()})).unwrap();
+    eprintln!("opened {opened}");
+    run(&mut s, "drawing.open", json!({"drawing": "75s04tdb48j5h"}));
+    let sheet = s.drawing("test").unwrap().sheets[0].id;
+    let scene = built(&s, sheet).scene;
+    for g in &scene.groups {
+        if g.kind != ObjectKind::View { continue; }
+        eprintln!("== view {} items {}", ids::encode(g.object), g.items.len());
+        for item in &g.items {
+            let Item::Stroke { path, closed, width_mm, pattern } = item else { continue };
+            let len: f64 = path.iter().map(Seg2::length).sum();
+            let kinds: Vec<&str> = path.iter().map(|s| match s { Seg2::Line { .. } => "L", Seg2::Arc { .. } => "A", _ => "C" }).collect();
+            eprintln!("  w {width_mm} closed {closed} dash {:?} len {len:.3} n {} {:?} from {:?} to {:?}", pattern.as_ref().map(|p| (p.lengths_mm.clone(), p.phase_mm)), path.len(), kinds.iter().take(6).collect::<Vec<_>>(), path.first().map(|p| p.start()), path.last().map(|p| p.end()));
+        }
+    }
+    panic!("probe");
+}
