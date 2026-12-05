@@ -281,12 +281,17 @@ fn a_tall_operation_dialog_ends_above_history_and_scrolls() {
 fn a_dialog_dragged_to_just_above_history_keeps_its_ok() {
     use crate::scenario::Harness;
     use serde_json::json;
-    for mode in [crate::ui_kit::LayoutMode::Floating, crate::ui_kit::LayoutMode::Docked] {
+    for (mode, command) in [
+        (crate::ui_kit::LayoutMode::Floating, "solid.hole"),
+        (crate::ui_kit::LayoutMode::Docked, "solid.hole"),
+        (crate::ui_kit::LayoutMode::Floating, "weld.create"),
+        (crate::ui_kit::LayoutMode::Docked, "weld.create"),
+    ] {
         let mut h = Harness::new();
         h.call("ui.set", json!({"layout":mode}));
         h.call("ui.resize", json!({"width": 1400.0, "height": 800.0}));
         h.app.run("solid.box", json!({"length":40,"width":30,"height":20})).unwrap();
-        h.step(&json!({"start":"solid.hole"})).unwrap();
+        h.step(&json!({"start":command})).unwrap();
         h.frames(8);
         let history = h.app.shell.history.expect("History is shown");
         let title = crate::scenario::handle_at("dialog:title").unwrap();
@@ -294,6 +299,7 @@ fn a_dialog_dragged_to_just_above_history_keeps_its_ok() {
         h.frames(4);
         let dialog = h.app.viewport.dialog_rect.expect("the dragged dialog");
         assert!(dialog.top() < history.top(), "{mode:?}: dragged to {dialog:?}, History {history:?}");
+        assert!(history.top() - dialog.top() < 150.0, "{mode:?} {command}: the drop is not in the chrome band: {dialog:?}, History {history:?}");
         let ok = crate::scenario::rect_of("dialog:ok").expect("OK");
         assert!(dialog.contains_rect(ok), "{mode:?}: OK {ok:?} is outside the dialog {dialog:?}");
     }

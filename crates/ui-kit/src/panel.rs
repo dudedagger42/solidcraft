@@ -308,6 +308,7 @@ pub struct Panel<'a> {
     pub anchor: egui::Pos2,
     pub viewport: egui::Rect,
     pub height_bottom: Option<f32>,
+    pub pinned_height: f32,
     pub side: crate::frame::Side,
     pub frame: egui::Frame,
     pub width: f32,
@@ -747,6 +748,7 @@ impl<'a> Panel<'a> {
             anchor,
             viewport,
             height_bottom: None,
+            pinned_height: 0.0,
             side,
             frame,
             width: Tokens::get().form_card_width,
@@ -812,6 +814,14 @@ impl<'a> Panel<'a> {
         self
     }
 
+    /// A pinned drawing between the body and the footer, counted in the room the card needs.
+    pub fn pinned_height(mut self, height: f32) -> Self {
+        if height.is_finite() && height >= 0.0 {
+            self.pinned_height = height;
+        }
+        self
+    }
+
     fn card_bottom(&self, ctx: &egui::Context) -> f32 {
         let bottom = self.viewport.bottom();
         match self.height_bottom {
@@ -858,7 +868,7 @@ impl<'a> Panel<'a> {
     fn chrome(&self, ctx: &egui::Context) -> f32 {
         let t = Tokens::get();
         let gap = super::Container::new(ctx, super::Surface::Feature).gap();
-        t.form_header_height + t.form_footer_height + t.form_gap_y * 2.0 + self.frame.total_margin().sum().y + gap
+        t.form_header_height + t.form_footer_height + t.form_gap_y * 2.0 + self.frame.total_margin().sum().y + gap + self.pinned_height
     }
 
     /// One positioned frame supplies both the outer surface and its footer corners.

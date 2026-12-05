@@ -6610,6 +6610,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let label = spec.as_ref().map_or(heading.as_str(), |s| tr(s.label));
     let label = if d.editing.is_some() { heading.as_str() } else { label };
     let header = ToolHeader { icon, title: label };
+    let panel = if weld { panel.pinned_height(crate::weld_panel::diagram_height(&t)) } else { panel };
     let host = ToolHost::new(panel, header, actions, drag_key, moved, docked);
     let window = host.panel.window(ctx);
     let mut painted = false;
