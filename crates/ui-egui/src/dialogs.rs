@@ -6502,8 +6502,6 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     // Endplate Connector's dialog ends above History (the shared bounds let a tool sheet cover it).
     let drag_bounds = if matches!(d.kind, Kind::EndPlate(_)) { crate::shell::bottom_readout_rect(app, drag_bounds) } else { drag_bounds };
     let anchor = crate::frame::offset_anchor(docked, moved, drag_bounds, side);
-    // A dialog dragged onto History may cover it; one starting above it ends above it.
-    let above_history = crate::shell::bottom_readout_rect(app, drag_bounds).bottom();
     let mut keep = true;
     let mut ok = false;
     let mut applied = false;
@@ -6584,12 +6582,16 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     // The configuration table's card is resized by its edges, like the Parameters card (T-693).
     let sized = matches!(d.kind, Kind::Motion(crate::dialogs_motion::Mo::Configurations { .. })).then_some(CONFIGURATIONS_SIZE);
     let body_height = if weld { Some(vp.height()) } else { sized.as_ref().and_then(|size| size.height(ctx)) };
-    let panel = panel.body_height(body_height).height_bottom((anchor.y < above_history).then_some(above_history));
+    let panel = panel.body_height(body_height);
     let panel = if fixed_width {
         panel.width(sized.as_ref().and_then(|size| size.width(ctx)).unwrap_or_else(|| card_width(&d)).min(max_width))
     } else {
         panel.width((card_width(&d) + label_grow).min(max_width)).grow_label(grow_key)
     };
+    // Dragged onto bottom panels, a dialog may cover them; the panel keeps its header and footer clear.
+    let x = panel.bounded_anchor(ctx).x;
+    let column = if matches!(side, crate::frame::Side::Right) { egui::Rangef::new(x - panel.width, x) } else { egui::Rangef::new(x, x + panel.width) };
+    let panel = panel.height_bottom(Some(crate::shell::bottom_readout_under(app, drag_bounds, column).bottom()));
     let reset_scroll = d.reset_scroll;
     let panel = panel.reset_scroll(
         reset_scroll && matches!(d.kind, Kind::Appearance(_) | Kind::Motion(crate::dialogs_motion::Mo::Configurations { .. }) | Kind::ShaftSpline(_)),

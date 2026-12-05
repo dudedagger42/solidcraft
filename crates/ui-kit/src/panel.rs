@@ -767,14 +767,16 @@ impl<'a> Panel<'a> {
         self
     }
 
-    /// The card's height ends here when that is above the viewport's bottom; its placement is unchanged.
+    /// The card's height ends here when that is above the viewport's bottom and leaves room for its header
+    /// and footer; its placement is unchanged.
     pub fn height_bottom(mut self, bottom: Option<f32>) -> Self {
         self.height_bottom = bottom.filter(|b| b.is_finite());
         self
     }
 
-    fn height_limit(&self) -> f32 {
-        self.height_bottom.map_or(self.viewport.bottom(), |b| b.min(self.viewport.bottom()))
+    fn height_limit(&self, ctx: &egui::Context) -> f32 {
+        let bottom = self.viewport.bottom();
+        self.height_bottom.filter(|b| b - self.bounded_anchor(ctx).y >= self.chrome(ctx)).map_or(bottom, |b| b.min(bottom))
     }
 
     /// A newly opened manager starts at its first section. Later frames retain user scrolling.
@@ -847,9 +849,14 @@ impl<'a> Panel<'a> {
             ),
             crate::frame::Side::Left => within(self.anchor.x, viewport.left(), viewport.right() - width),
         };
-        let t = Tokens::get();
-        let chrome = t.form_header_height + t.form_footer_height + t.form_gap_y * 2.0 + self.frame.total_margin().sum().y + gap;
+        let chrome = self.chrome(ctx);
         egui::pos2(x, self.anchor.y.clamp(viewport.top(), (viewport.bottom() - chrome).max(viewport.top())))
+    }
+
+    fn chrome(&self, ctx: &egui::Context) -> f32 {
+        let t = Tokens::get();
+        let gap = super::Container::new(ctx, super::Surface::Feature).gap();
+        t.form_header_height + t.form_footer_height + t.form_gap_y * 2.0 + self.frame.total_margin().sum().y + gap
     }
 
     /// One positioned frame supplies both the outer surface and its footer corners.
@@ -883,7 +890,7 @@ impl<'a> Panel<'a> {
         let margin = frame.total_margin();
         let width = self.width.min(viewport.width().max(0.0));
         let inner_width = (width - margin.sum().x).max(0.0);
-        let height = (self.height_limit() - anchor.y - gap).max(0.0);
+        let height = (self.height_limit(ctx) - anchor.y - gap).max(0.0);
         // Place the card by its left edge, worked out from the outer width the window is held to.
         // Pivoting on the right edge subtracts the size egui measured last frame, and at a
         // fractional display scale rounding the left edge to a physical pixel changes the next
@@ -1015,7 +1022,7 @@ impl<'a> Panel<'a> {
                 }
                 None
             };
-            let bottom = self.height_limit()
+            let bottom = self.height_limit(ui.ctx())
                 - super::Container::new(ui.ctx(), super::Surface::Feature).gap()
                 - self.frame.inner_margin.bottomf()
                 - self.frame.stroke.width;
