@@ -2155,6 +2155,22 @@ impl SeamBoundary {
                 .iter()
                 .any(|&fixed| trim_on_seam(trim, self.direction, fixed));
             all_seam &= on_seam;
+            {
+                let ax = usize::from(self.direction != SurfParamType::U);
+                let fax = 1 - ax;
+                let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+                if let Some(net) = trim.b_spline_base().and_then(|bb| bb.gw_nurb()) {
+                    for q in net.cpts() {
+                        let c = if fax == 0 { q.x } else { q.y };
+                        lo = lo.min(c);
+                        hi = hi.max(c);
+                    }
+                }
+                let sep = self.separates_trim(k, trim, interval);
+                let sv = edge::start_vertex(b, e).ok().flatten().and_then(|v| crate::topology::vertex::point(b, v).ok());
+                let ev = edge::end_vertex(b, e).ok().flatten().and_then(|v| crate::topology::vertex::point(b, v).ok());
+                eprintln!("PROBE2 excludes edge={:?} interval={:?} represented_seam={} on_seam={} fixed={:?} dir={:?} trim_fixedcoord_ctrl=[{:e},{:e}] (nonspline trims print inf/-inf) separates_trim={:?} vertex_3d_start={:?} vertex_3d_end={:?} (vertex UVs not reachable: need &mut Brep)", e, interval, represented_seam, on_seam, self.fixed, self.direction, lo, hi, sep.as_ref().ok(), sv, ev);
+            }
             if all_disjoint {
                 all_disjoint = !on_seam && self.separates_trim(k, trim, interval)?;
             }
@@ -2183,11 +2199,14 @@ impl SeamBoundary {
                     && crate::geom::certified::next_down(value - error) >= self.span.0
                     && crate::geom::certified::next_up(value + error) <= self.span.1
             });
+        eprintln!("PROBE2 separates within={} npts={}", within, points.len());
         if !within {
             return Ok(false);
         }
         for line in &self.lines {
-            if !line.proved_disjoint(k, line.natural_interval(), &trim, interval)? {
+            let pd = line.proved_disjoint(k, line.natural_interval(), &trim, interval);
+            eprintln!("PROBE2 separates proved_disjoint={:?}", pd.as_ref().ok());
+            if !pd? {
                 return Ok(false);
             }
         }

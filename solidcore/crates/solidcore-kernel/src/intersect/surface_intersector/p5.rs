@@ -1293,6 +1293,25 @@ fn remove_covered_degenerate_curves_then_add_touching(
         }
         ii += 1;
     }
+    for i in 0..found.curves_3d.len() {
+        let deg = found.curves_3d[i].is_degenerate(k, EFF_ZERO, None);
+        let sp = found.curves_3d[i].evaluate_point(k, 0.0);
+        let ty = found.curve_types.get(i);
+        let (mut umin, mut umax, mut vmin, mut vmax) = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
+        let mut ncp = 0usize;
+        if let Some(c) = found.uv_curves[0].get(i) {
+            if let Some(net) = c.b_spline_base().and_then(|bb| bb.gw_nurb()) {
+                for q in net.cpts() {
+                    ncp += 1;
+                    umin = umin.min(q.x);
+                    umax = umax.max(q.x);
+                    vmin = vmin.min(q.y);
+                    vmax = vmax.max(q.y);
+                }
+            }
+        }
+        eprintln!("PROBE2 curve i={} type={:?} degenerate={:?} start3d={:?} uv1_ncp={} u=[{:e},{:e}] v=[{:e},{:e}]", i, ty, deg.ok(), sp.ok(), ncp, umin, umax, vmin, vmax);
+    }
     base.add_deferred_touching_points(k, found)
 }
 
