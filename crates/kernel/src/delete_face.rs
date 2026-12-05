@@ -4098,6 +4098,7 @@ mod tests {
             obround = boolean(&obround, &end, BoolOp::Union).unwrap().unwrap();
         }
         let side = obround.nearest_face(Vec3::new(30.0, 15.0, 12.5)).unwrap().1;
+        eprintln!("OBROUND plain {:?} grown {:?}", delete_faces(&obround, &[side]).map(|b| b.face_count()).map_err(|e| e.to_string()), delete_faces_grown(&obround, &[side]).map(|g| (g.added, g.growth, g.body.volume_at(1e-8).ok())).map_err(|e| e.to_string()));
         match (delete_faces(&obround, &[side]), delete_faces_grown(&obround, &[side])) {
             (Err(_), Ok(grown)) => {
                 assert!((grown.body.volume_at(1e-8).unwrap() - 24000.0).abs() < 1e-6, "{:?}", grown.growth);
