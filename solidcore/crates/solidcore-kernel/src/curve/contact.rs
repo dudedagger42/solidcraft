@@ -13,12 +13,12 @@
 use crate::blend::fillet_section::interval::Ivl;
 use crate::curve::curve::{Curve, CurveKind};
 use crate::curve::ellipse::{Ellipse, RadialSupport};
-use crate::geom::axis2_placement::axes_are_orthonormal;
-use crate::geom::extent1d::Extent1d;
-use crate::geom::interval_vector::{cross, dot, norm, unit};
 use crate::curve::proximity::{DEPTH, MAX_PIECES};
 use crate::error::Result;
+use crate::geom::axis2_placement::axes_are_orthonormal;
 use crate::geom::axis2_placement::Axis2Placement;
+use crate::geom::extent1d::Extent1d;
+use crate::geom::interval_vector::{cross, dot, norm, unit};
 use crate::geom::tol::{coincidence_reach_3d, rounding_of_copies};
 use crate::kernel::Kernel;
 use crate::math::{Point3, Vec3};
@@ -216,9 +216,7 @@ impl<'a> NativeSupport<'a> {
             radial_distance - Ivl::from(radius)
         };
         let size = self.size().max(origin.max_dimension()) + radius;
-        distance.is_finite()
-            && size.is_finite()
-            && distance.mig() > margin(zone, size)
+        distance.is_finite() && size.is_finite() && distance.mig() > margin(zone, size)
     }
 
     /// Includes the actual owning curve's zone, abstaining on unknown numeric bounds.
@@ -329,9 +327,9 @@ pub(crate) fn clear_of_surface(
         else {
             return Ok(false);
         };
-        let size = hull
-            .iter()
-            .fold(shape.size(), |size, (point, _)| size.max(point.max_dimension()));
+        let size = hull.iter().fold(shape.size(), |size, (point, _)| {
+            size.max(point.max_dimension())
+        });
         let margin = rounding_of_copies(size);
         let (first_gap, last_gap) = (shape.gap(first), shape.gap(last));
         if !(first_gap.abs() > first_error + margin && last_gap.abs() > last_error + margin)
@@ -565,7 +563,10 @@ mod tests {
 
     #[test]
     fn a_notch_clear_of_the_seam_arc_is_proved_clear() {
-        assert!(proved(&notch(37.988_123_118_605_57, 0.950_001_013_507_406_8)));
+        assert!(proved(&notch(
+            37.988_123_118_605_57,
+            0.950_001_013_507_406_8
+        )));
     }
 
     #[test]

@@ -8017,7 +8017,15 @@ fn a_notch_beside_a_half_torus_s_seam_is_cut_at_every_gap() {
             start: 0.0,
             end: TAU,
         }];
-        extrude(&circle, [0.0, 0.0, 1.0], 4.0, 0.0, DraftCorner::Curvature, true).unwrap()
+        extrude(
+            &circle,
+            [0.0, 0.0, 1.0],
+            4.0,
+            0.0,
+            DraftCorner::Curvature,
+            true,
+        )
+        .unwrap()
     };
     let cut_at = |x: f64, y: f64| {
         boolean(

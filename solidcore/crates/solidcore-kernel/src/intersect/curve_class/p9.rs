@@ -841,10 +841,7 @@ impl<O: ClassObject> CurveClassification<O> {
         }
         // A seam bounds no material, so the curve misses it when the foreign surface keeps it off
         // the seam, whatever the curve's own tolerance (solidcore#26776).
-        if ordinary
-            && edge.seam.is_some()
-            && self.misses_seam(k, source_zone, edge, target)?
-        {
+        if ordinary && edge.seam.is_some() && self.misses_seam(k, source_zone, edge, target)? {
             return Ok((Vec::new(), tolerance));
         }
         // A chart endpoint proved off the source must not replace an interior CCI root.
