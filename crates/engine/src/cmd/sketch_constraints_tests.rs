@@ -580,6 +580,35 @@ fn a_point_on_a_midpoint_or_a_curve_snap_is_held_there() {
     assert_eq!(sketch(&s).points.len(), points, "nothing made");
 }
 
+/// #26218: a slot whose centre line has a length dimension goes onto a fixed line's middle by its
+/// centre point (or its centre line): it slides across, keeping its length, width and shape.
+#[test]
+fn a_dimensioned_slot_centres_on_a_fixed_lines_midpoint() {
+    for a in ["p5", "l4"] {
+        let mut s = new_sketch();
+        run(&mut s, "sketch.line", json!({"points": [[0, 0], [0, 12]]}));
+        run(&mut s, "sketch.constraint.fix", json!({"entities": ["l1"]}));
+        let slot = run(&mut s, "sketch.slot.overall", json!({"p0": [20, 8], "p1": [20, 1], "width": 2.54}));
+        assert_eq!((slot["centre_line"].as_str(), slot["middle"].as_str()), (Some("l4"), Some("p5")), "{slot}");
+        run(&mut s, "sketch.dimension", json!({"entities": ["l4"], "value": "3.81"}));
+        run(&mut s, "sketch.constraint.midpoint", json!({"a": a, "b": "l1"}));
+        let sk = sketch(&s);
+        let at = |id: &str| sk.resolve_point(id).and_then(|i| sk.point(i)).unwrap();
+        assert!(at("p5").dist(Vec2::new(0.0, 6.0)) < 1e-7, "{a}: {:?}", at("p5"));
+        assert!((at("a1.center").dist(at("a2.center")) - 3.81).abs() < 1e-7, "{a}");
+        for arc in ["a1", "a2"] {
+            let r = sk.curve_index(arc).and_then(|c| sk.radius(c)).unwrap();
+            assert!((r - 1.27).abs() < 1e-3, "{a}: {arc} radius {r}");
+        }
+        // Each side still joins the two caps at their ends, a slot width apart.
+        for (side, ends) in [("l2", ["p1", "p2"]), ("l3", ["p3", "p4"])] {
+            let (p, q) = (at(ends[0]), at(ends[1]));
+            assert!((p.dist(q) - 3.81).abs() < 1e-6, "{a}: {side} {p:?} {q:?}");
+        }
+        assert!((at("p1").dist(at("p4")) - 2.54).abs() < 1e-3, "{a}");
+    }
+}
+
 #[test]
 fn drawing_from_a_line_midpoint_keeps_it_there() {
     let mut s = new_sketch();
