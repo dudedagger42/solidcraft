@@ -1392,3 +1392,105 @@ fn the_top_of_a_plate_with_two_modeled_threaded_holes_takes_a_sketch() {
     assert!((after - before - 1.0).abs() < 1e-6, "{before} -> {after}");
     assert!(timeline_errors(&s).is_empty(), "{:?}", timeline_errors(&s));
 }
+
+/// PROBE (not for merge): prints the face and edge names of coil bodies and a saved design.
+#[test]
+fn coil_names_probe() {
+    fn step(s: &mut Session, tag: &str, command: &str, params: Value) -> Option<Value> {
+        match s.execute(command, &params) {
+            Ok(v) => Some(v),
+            Err(e) => {
+                println!("PROBE|{tag}|ERR {command}: {e}");
+                None
+            }
+        }
+    }
+    fn dump(s: &mut Session, tag: &str, body: &str) {
+        if let Some(faces) = step(s, tag, "model.faces", json!({"body": body})) {
+            for f in faces["faces"].as_array().into_iter().flatten() {
+                println!("PROBE|{tag}|FACE|{}|{}|{}|{}", f["index"], f["name"], f["point"], f["verified"]);
+            }
+        }
+        if let Some(edges) = step(s, tag, "model.edges", json!({"body": body})) {
+            for e in edges["edges"].as_array().into_iter().flatten() {
+                println!("PROBE|{tag}|EDGE|{}|{}|{}", e["index"], e["name"], e["mid"]);
+            }
+        }
+        let world = s.world_state().unwrap();
+        if let Some(b) = world.body(body) {
+            for face in b.body.faces(0.01).unwrap() {
+                if face.plane_normal.is_some() {
+                    println!("PROBE|{tag}|FLAT|{}|{:?}|{:?}", face.index, face.centroid, face.plane_normal);
+                }
+            }
+        }
+    }
+    let groove = |s: &mut Session| {
+        run(s, "solid.cylinder", json!({"radius": 20, "height": 40, "body_name": "Shaft"}));
+        run(s, "sketch.create", json!({"plane": "YZ", "name": "Groove"}));
+        run(s, "sketch.rectangle.two_point", json!({"p0": [18, 5], "p1": [22, 9]}));
+        run(s, "sketch.finish", json!({}));
+        run(s, "solid.coil", json!({"sketch": "Groove", "revolutions": 2, "pitch": 10, "operation": "cut", "targets": ["Shaft"]}));
+    };
+    // A: a coil that is a body of its own.
+    let mut s = Session::default();
+    run(&mut s, "solid.coil", json!({"diameter":40,"revolutions":1.5,"pitch":8,"section":"square","section_size":4,"body_name":"Coil"}));
+    dump(&mut s, "A", "Coil");
+    // B: a sketched coil cut into a shaft, both ends inside it.
+    let mut s = Session::default();
+    groove(&mut s);
+    dump(&mut s, "B", "Shaft");
+    // C: a numeric coil cut into a shaft.
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"radius": 20, "height": 40, "body_name": "Shaft"}));
+    run(&mut s, "solid.coil", json!({"diameter":40,"revolutions":2,"pitch":10,"section":"square","section_size":4,"base":[0,0,7],"operation":"cut","targets":["Shaft"]}));
+    dump(&mut s, "C", "Shaft");
+    // D: a numeric coil joined to a shaft.
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"radius": 10, "height": 40, "body_name": "Shaft"}));
+    run(&mut s, "solid.coil", json!({"diameter":20,"revolutions":2,"pitch":10,"section":"square","section_size":4,"base":[0,0,7],"operation":"join","targets":["Shaft"]}));
+    dump(&mut s, "D", "Shaft");
+    // E: B and a coil of its own beside it, with a sketch that projects a flat end and one of its
+    // edges of each.
+    let mut s = Session::default();
+    groove(&mut s);
+    run(&mut s, "solid.coil", json!({"diameter":40,"revolutions":1.5,"pitch":8,"section":"square","section_size":4,"base":[100,0,0],"body_name":"Coil"}));
+    dump(&mut s, "E-coil", "Coil");
+    let mut refs = Vec::new();
+    for body in ["Shaft", "Coil"] {
+        let flats: Vec<(usize, [f64; 3])> = {
+            let world = s.world_state().unwrap();
+            let b = world.body(body).unwrap();
+            b.body
+                .faces(0.01)
+                .unwrap()
+                .into_iter()
+                .filter(|f| f.plane_normal.is_some_and(|n| n.z.abs() < 0.9))
+                .map(|f| (f.index, [f.centroid.x, f.centroid.y, f.centroid.z]))
+                .collect()
+        };
+        let faces = run(&mut s, "model.faces", json!({"body": body}));
+        let edges = run(&mut s, "model.edges", json!({"body": body}));
+        for (index, centroid) in flats {
+            let name = faces["faces"].as_array().unwrap().iter().find(|f| f["index"] == index).map(|f| f["name"].as_str().unwrap().to_string()).unwrap();
+            println!("PROBE|E|CAP|{body}|{index}|{name}|{centroid:?}");
+            refs.push(json!({"face": centroid, "body": body}));
+            if let Some(e) = edges["edges"].as_array().unwrap().iter().find(|e| e["name"].as_str().is_some_and(|n| n.split('|').any(|part| part == name))) {
+                println!("PROBE|E|CAPEDGE|{body}|{}|{}", e["name"], e["mid"]);
+                refs.push(json!({"edge": e["mid"], "body": body}));
+            }
+        }
+    }
+    step(&mut s, "E", "sketch.create", json!({"plane": "XY", "offset": "60 mm", "name": "Refs"}));
+    for r in refs {
+        if let Some(v) = step(&mut s, "E", "sketch.project", json!({"refs": [r.clone()]})) {
+            println!("PROBE|E|PROJECTED|{r}|{v}");
+        }
+    }
+    step(&mut s, "E", "sketch.finish", json!({}));
+    for r in &s.model.results {
+        println!("PROBE|E|RESULT|{:?}|{:?}", r.error, r.warning);
+    }
+    let doc = serde_json::to_string(&serde_json::from_str::<Value>(&s.doc.to_json()).unwrap()).unwrap();
+    println!("PROBE|E|DOC|{doc}");
+}
