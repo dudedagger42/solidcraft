@@ -41,6 +41,17 @@ fn sphere_pieces_keep_their_bounds_without_renaming_their_neighbours() {
     assert!(names.verified(2) && names.verified(3));
 }
 
+/// #19178: a coil end marked `coil` (formerly numbered) does not qualify its neighbour, as a
+/// sphere side does not; an unmarked `start` still does.
+#[test]
+fn a_coil_end_does_not_qualify_its_neighbour_but_an_unmarked_start_does() {
+    let mut faces = named(&["F1:side", "F1:side", "F3:start", "F4:start"]);
+    faces[2].synonyms.push("F3:coil".into());
+    let names = qualify(faces, &[(0, 2), (1, 3)]);
+    assert_eq!(names.faces[0], "F1:side");
+    assert_eq!(names.faces[1], "F1:side#[F4:start]");
+}
+
 #[test]
 fn pieces_are_told_apart_by_the_faces_only_they_touch() {
     // A top face cut in two by a slot: each piece touches the front and back walls (common),
