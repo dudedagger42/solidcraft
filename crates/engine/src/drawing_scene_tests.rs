@@ -762,6 +762,37 @@ fn a_sheets_view_dashes_each_parts_hidden_lines_by_its_own_style() {
     assert_eq!(dashed("visible", "visible"), 0);
 }
 
+/// #26246 (T-4293): a shelled pipe bent on a 30 mm radius, drawn from its mesh. Seen along the
+/// bend's axis, the bore's outline runs along a row of thin triangles whose facets lean the other
+/// way from the surface at their corners; each was drawn as a closed loop shorter than one dash, so
+/// the outline came out solid. Its hidden lines in the front and top views are dashed strokes, none
+/// a loop shorter than the hidden line's dash and gap.
+#[test]
+fn a_bent_pipes_hidden_bore_is_dashed_lines_not_loops_shorter_than_a_dash() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/shelled-y-pipe-hidden-0.54.1.sc");
+    let mut s = Session::default();
+    let opened = s.execute("doc.open", &json!({"path": path.to_string_lossy()})).unwrap();
+    assert_eq!(opened["errors"], 0, "{opened}");
+    run(&mut s, "drawing.open", json!({"drawing": "75s04tdb48j5h"}));
+    let d = s.drawing("test").unwrap().clone();
+    let scene = built(&s, d.sheets[0].id).scene;
+    let period: f64 = LineKind::Hidden.dashes_mm(d.line_group).unwrap().iter().sum();
+    for view in ["3r3htx3rsdn7c", "2h3qfmrr8rbch"] {
+        let group = scene.groups.iter().find(|g| g.object == ids::decode(view).unwrap()).unwrap();
+        let hidden: Vec<(bool, f64)> = group
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Stroke { path, closed, pattern: Some(_), .. } => Some((*closed, path.iter().map(Seg2::length).sum())),
+                _ => None,
+            })
+            .collect();
+        assert!(!hidden.is_empty(), "{view}");
+        let loops: Vec<f64> = hidden.iter().filter(|(closed, length)| *closed && *length < period).map(|(_, length)| *length).collect();
+        assert!(loops.is_empty(), "{view}: {} of {} hidden strokes are loops shorter than a dash: {loops:?}", loops.len(), hidden.len());
+    }
+}
+
 /// A view in a style the paper scene can't draw yet fails with the snapshot's reason, and a view
 /// with nothing to measure is a placeholder; each draws nothing, and the sheet's other views and
 /// its border are drawn all the same. The command says why for each.
