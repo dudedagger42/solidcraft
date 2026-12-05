@@ -7990,6 +7990,7 @@ fn a_notch_whose_wall_passes_a_torus_s_seam_within_the_tolerance_is_cut() {
 /// y = 0 on either side. The cut must be valid and take the volume of the same notch turned
 /// 40 deg about z, clear of the seam, at every gap.
 #[test]
+#[allow(clippy::disallowed_methods)] // degree conversion, as the tilted-extrusion test above
 fn a_notch_beside_a_half_torus_s_seam_is_cut_at_every_gap() {
     all_fixes();
     let (ring, tube, r) = (30.0, 8.0, 0.95);
@@ -8027,7 +8028,7 @@ fn a_notch_beside_a_half_torus_s_seam_is_cut_at_every_gap() {
         .unwrap_or_else(|e| panic!("notch at ({x}, {y}): {e:?}"))
         .unwrap()
     };
-    let (sin40, cos40) = 40f64.to_radians().sin_cos();
+    let (sin40, cos40) = det::sin_cos(40.0 * PI / 180.0);
     for d in [1e-7, 1.0135e-6, 4e-6, 1e-5] {
         for side in [1.0, -1.0] {
             let (sin, cos) = det::sin_cos((r + d) / rim);
