@@ -5521,6 +5521,12 @@ fn unnamed_edges(f: &Feature) -> bool {
     matches!(&f.kind, FeatureKind::Fillet { body: None, .. } | FeatureKind::Chamfer { body: None, .. }) && f.edge_names.iter().any(|n| !n.is_empty())
 }
 
+/// A coil's body: one screw sweep, its flat ends named `start` and `end` as a sweep's caps are,
+/// so a sketch on one keeps its attachment (#19178); its swept faces have no role.
+fn coil_tool(body: Body) -> Traced {
+    crate::lineage::ProfileRoles::swept(None, None).tool(body, None)
+}
+
 /// A solid of its own: its faces are never named after the bodies it lies on.
 fn independent_solid(f: &Feature) -> bool {
     let kind = &f.kind;
@@ -17533,7 +17539,7 @@ fn feature_tools_with_constructor(
                 // Clockwise changes rotation; negating pitch keeps the chosen propagation direction.
                 let pitch = if *clockwise { -p } else { p };
                 kernel::require_unfolded_screw_section(&ss.plane, region, *base, axis, pitch)?;
-                return Ok(unnamed(vec![kernel::sweep_helix(&ss.plane, region, *base, axis, pitch, n)?]));
+                return Ok(vec![coil_tool(kernel::sweep_helix(&ss.plane, region, *base, axis, pitch, n)?)]);
             }
             let d = match diameter {
                 Some(diameter) => val(vals, diameter, Kind::Length)?,
@@ -17592,7 +17598,7 @@ fn feature_tools_with_constructor(
                 }
             };
             let region = Region2 { outer, holes: Vec::new() };
-            let coil = Traced::unnamed(kernel::sweep_helix(&plane, &region, *base, axis, pitch, n)?);
+            let coil = coil_tool(kernel::sweep_helix(&plane, &region, *base, axis, pitch, n)?);
             Ok(vec![coil.with_recipe(tool_recipe(doc, f, vals))])
         }
         FeatureKind::Loft { sections, rails, rail_fit, centerline, connectors, leave, .. } => {
