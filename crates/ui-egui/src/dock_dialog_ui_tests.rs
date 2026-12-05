@@ -237,10 +237,12 @@ fn a_dragged_dialog_is_forgotten_when_the_next_opens_on_the_next_frame() {
     }
 }
 
+
 #[test]
 fn a_tall_operation_dialog_ends_above_history_and_scrolls() {
     use crate::scenario::Harness;
     use serde_json::json;
+    use solidcore_record::Vec3;
     let mut h = Harness::new();
     h.call("ui.resize", json!({"width": 1400.0, "height": 800.0}));
     h.app.run("solid.box", json!({"length":40,"width":30,"height":20})).unwrap();
@@ -253,6 +255,49 @@ fn a_tall_operation_dialog_ends_above_history_and_scrolls() {
     let history = h.app.shell.history.expect("History is shown");
     let dialog = h.app.viewport.dialog_rect.expect("the hole dialog");
     assert!(dialog.bottom() <= history.top(), "the dialog {dialog:?} ends above History {history:?}");
+    let body = crate::scenario::rect_of("dialog:body:viewport").expect("the scrolling body");
+    let content = crate::scenario::count_of("dialog:body:content_height").expect("the body's content height");
+    assert!(content > f64::from(body.height()), "the body scrolls: content {content} in {body:?}");
     let ok = crate::scenario::rect_of("dialog:ok").expect("OK");
     assert!(dialog.contains_rect(ok) && ok.bottom() <= history.top(), "OK {ok:?} stays in the dialog {dialog:?} above History {history:?}");
+    let face = crate::dialogs::face_sel(&h.app.session, Vec3::new(20.0, 15.0, 20.0)).expect("the top face");
+    let d = h.app.dialog.as_mut().unwrap();
+    d.pick(&h.app.session, face);
+    h.frames_after_preview(3);
+    let before = h.app.session.doc.features.len();
+    h.step(&json!({"click":{"handle":"dialog:ok"}})).unwrap();
+    if let Some(job) = h.app.applying.as_mut()
+        && job.ready.is_none()
+    {
+        job.ready = Some(job.done.recv_timeout(std::time::Duration::from_secs(30)).unwrap());
+    }
+    h.frames(3);
+    assert!(h.app.dialog.is_none(), "OK closes the dialog");
+    assert_eq!(h.app.session.doc.features.len(), before + 1, "OK adds the hole");
+}
+
+/// A dialog dragged to just above History keeps its header and footer: the card is never cut
+/// below them, so OK stays inside it.
+#[test]
+fn a_dialog_dragged_to_just_above_history_keeps_its_ok() {
+    use crate::scenario::Harness;
+    use serde_json::json;
+    for mode in [crate::ui_kit::LayoutMode::Floating, crate::ui_kit::LayoutMode::Docked] {
+        let mut h = Harness::new();
+        h.call("ui.set", json!({"layout":mode}));
+        h.call("ui.resize", json!({"width": 1400.0, "height": 800.0}));
+        h.app.run("solid.box", json!({"length":40,"width":30,"height":20})).unwrap();
+        h.step(&json!({"start":"solid.hole"})).unwrap();
+        h.frames(8);
+        let history = h.app.shell.history.expect("History is shown");
+        let rest = h.app.viewport.dialog_rect.expect("the hole dialog");
+        let title = crate::scenario::handle_at("dialog:title").unwrap();
+        let dy = history.top() - 30.0 - rest.top();
+        h.call("ui.drag", json!({"x0": title.x, "y0": title.y, "x1": title.x, "y1": title.y + dy, "steps": 8}));
+        h.frames(4);
+        let dialog = h.app.viewport.dialog_rect.expect("the dragged dialog");
+        assert!(dialog.top() < history.top() && history.top() - dialog.top() < 40.0, "{mode:?}: dragged to {dialog:?}, History {history:?}");
+        let ok = crate::scenario::rect_of("dialog:ok").expect("OK");
+        assert!(dialog.contains_rect(ok), "{mode:?}: OK {ok:?} is outside the dialog {dialog:?}");
+    }
 }
