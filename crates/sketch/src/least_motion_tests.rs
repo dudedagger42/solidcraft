@@ -132,13 +132,17 @@ fn zz_probe_26218() {
         sk.add_constraint(ConstraintKind::Midpoint { p: mid, l: l1 }, None).unwrap();
         let crate::CurveKind::Line { a: la, b: lb } = sk.curves[l1].kind else { panic!() };
         let mut t = sk.clone();
-        let r = solve_with(&mut t, &Hold { points: vec![la, lb], radii: vec![l1] }, None, Analysis::StatusOnly, None);
-        eprintln!("PROBE held: ok={} {r:?} mid={:?}", r.ok(), t.points[mid].pos);
+        let hold = Hold { points: vec![la, lb], radii: vec![l1] };
+        let r = crate::construct::switch::without_differential(|| solve_with(&mut t, &hold, None, Analysis::Full, None));
+        eprintln!("PROBE held: ok={} failing={:?} folded={:?} res={}", r.ok(), r.failing, r.folded, r.max_residual);
         let mut t = sk.clone();
-        let r = solve_with(&mut t, &Hold::default(), None, Analysis::StatusOnly, None);
-        eprintln!("PROBE plain: ok={} {r:?} mid={:?}", r.ok(), t.points[mid].pos);
+        let r = crate::construct::switch::without_differential(|| crate::construct::switch::without_seed(|| solve_with(&mut t, &hold, None, Analysis::Full, None)));
+        eprintln!("PROBE held unseeded: ok={} failing={:?} pts={:?}", r.ok(), r.failing, t.points.iter().map(|p| p.pos).collect::<Vec<_>>());
         let mut t = sk.clone();
-        let r = crate::solve(&mut t);
-        eprintln!("PROBE full: ok={} {r:?}", r.ok());
+        let r = crate::construct::switch::without_differential(|| crate::solver::probe_inner(&mut t, &hold));
+        eprintln!("PROBE seeded inner (no sense): ok={} failing={:?} pts={:?}", r.ok(), r.failing, t.points.iter().map(|p| p.pos).collect::<Vec<_>>());
+        let mut t = sk.clone();
+        let r = crate::construct::switch::without_differential(|| solve_with(&mut t, &Hold::default(), None, Analysis::Full, None));
+        eprintln!("PROBE plain: ok={} failing={:?} folded={:?}", r.ok(), r.failing, r.folded);
     }
 }

@@ -4336,6 +4336,11 @@ fn settle(sk: &mut Sketch, before: &[ArcSense], restore: bool) -> Vec<(usize, Tu
 /// the arc reflected across the line that stayed and solved again). A solve that would loop
 /// the arc round the other way, or fold a line back onto it, is refused as a fold is: the
 /// geometry stays and the tangent constraints are reported as `folded`.
+#[cfg(test)]
+pub(crate) fn probe_inner(sk: &mut Sketch, hold: &Hold) -> SolveReport {
+    solve_inner(sk, hold, None, Analysis::Full, None, &mut Budget::full())
+}
+
 fn solve_sensed(
     sk: &mut Sketch,
     hold: &Hold,
