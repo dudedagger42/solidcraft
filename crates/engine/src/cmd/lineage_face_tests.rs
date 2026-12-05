@@ -303,6 +303,22 @@ fn a_design_saved_before_coil_ends_had_names_opens() {
     let links = &state.sketch(5).unwrap().sketch.links;
     assert_eq!(links.len(), 5);
     assert!(links.iter().all(|link| !link.lost), "{links:?}");
+    // The sketch's points stay where 0.55.0 saved them.
+    let sk = &state.sketch(5).unwrap().sketch;
+    for (id, x, y) in [
+        ("origin", 0., 0.),
+        ("p1", 0., 18.),
+        ("p2", 0., 20.),
+        ("p3", 0., 20.),
+        ("p4", 0., 20.),
+        ("p5", 118., 0.),
+        ("p6", 122., 0.),
+        ("p7", 82., 0.),
+        ("p8", 78., 0.),
+    ] {
+        let pos = sk.points[sk.resolve_point(id).unwrap()].pos;
+        assert!((pos.x - x).abs() < 1e-6 && (pos.y - y).abs() < 1e-6, "{id} at {pos:?}");
+    }
     let faces: Vec<String> = s.execute("model.faces", &json!({"body": "Shaft"})).unwrap()["faces"]
         .as_array()
         .unwrap()
@@ -312,7 +328,7 @@ fn a_design_saved_before_coil_ends_had_names_opens() {
     for name in ["F1:top", "F1:bottom", "F1:side#[F1:bottom]", "F1:side#[F1:top]"] {
         assert!(faces.iter().any(|f| f == name), "{name} in {faces:?}");
     }
-    assert!(!faces.iter().any(|f| f.starts_with("F1:side#[F3:")), "{faces:?}");
+    assert!(!faces.iter().any(|f| f.starts_with("F1:side") && (f.contains("F3:start") || f.contains("F3:end"))), "{faces:?}");
 }
 
 /// #7476: a cone's base and the flat top of a cut-off cone take a sketch, as a cylinder's caps

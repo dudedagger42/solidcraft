@@ -2897,6 +2897,21 @@ mod tests {
                 assert!(locate_face(&st, face, Vec3::new(5., 5., 50.)).is_none());
                 assert!(locate_one(&st, None, face).is_err());
             }
+            // 0.55.0 saved each coil end edge by its two numbered faces and a point on the edge.
+            for (edge, pick, now) in [
+                ("F2:face:7|F2:face:8", Vec3::new(19., 0., 5.), "F2:start"),
+                ("F2:face:14|F2:face:8", Vec3::new(18., 0., 7.), "F2:start"),
+                ("F2:face:8|F2:face:9", Vec3::new(19., 0., 9.), "F2:start"),
+                ("F2:face:10|F2:face:11", Vec3::new(18., 0., 27.), "F2:end"),
+            ] {
+                let hit = locate_edge(body, edge, pick).unwrap();
+                let index = edge_name_index(body);
+                let current = &index.names[hit.edge];
+                assert!(current.contains(now), "{edge} is now {current}");
+                assert!(hit.on_point && hit.point.dist(pick) < 1e-6, "{edge}");
+            }
+            // The same stale name with the saved point of another edge finds nothing.
+            assert!(locate_projected_edge(body, "F2:face:7|F2:face:8", Vec3::new(18., 0., 7.)).is_err());
         }
     }
 

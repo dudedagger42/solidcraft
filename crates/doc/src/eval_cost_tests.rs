@@ -10945,8 +10945,8 @@ fn cosmetic_tapped_hole_feature_pattern_has_no_duplicate_threads() {
     }
 }
 
-// Reproduce the previous hash without the body-copy thread marker.
-fn fingerprint_before_copied_threads(
+// Reproduce the previous hash without the body-copy thread and coil end markers.
+fn fingerprint_before_salts(
     doc: &Document,
     prev: u64,
     f: &Feature,
@@ -11041,7 +11041,7 @@ fn saved_body_copies_without_thread_marker_rebuild() {
         let prev = model.results[model.results.len() - 2].fingerprint;
         let steps = ImportDigests::default();
         let current = fingerprint(&doc, prev, f, &vals, false, &steps);
-        let legacy = fingerprint_before_copied_threads(&doc, prev, f, &vals, false, &steps);
+        let legacy = fingerprint_before_salts(&doc, prev, f, &vals, false, &steps);
         assert_ne!(current, legacy);
         let old_chain = model.result(id).unwrap().fingerprint ^ current ^ legacy;
         saved.records["states"].as_array_mut().unwrap().last_mut().unwrap()["threads"] = serde_json::json!([[0, 1]]);
@@ -11052,6 +11052,34 @@ fn saved_body_copies_without_thread_marker_rebuild() {
         let rebuilt = built(&doc);
         assert_eq!(rebuilt.state().threads, expected);
     }
+}
+
+#[test]
+fn saved_coils_without_end_names_rebuild_once() {
+    let mut doc = Document::new("coil ends");
+    block(&mut doc, "Plate", Vec3::new(10.0, 0.0, 0.0), [30.0, 30.0, 10.0]);
+    let kind = serde_json::from_value(serde_json::json!({
+        "type": "coil", "base": ["0", "0", "0"], "diameter": "20", "pitch": "8",
+        "turns": "2", "section_size": "1", "operation": "new_body"
+    }))
+    .unwrap();
+    let id = doc.add_feature(kind, None).unwrap();
+    let model = built(&doc);
+    let mut saved = model.saved(&doc).unwrap();
+    // Simulate a pre-change result: the old chain hash without the coil end marker.
+    let vals = super::evaluation_values(&doc).0;
+    let f = doc.feature(id).unwrap();
+    let prev = model.results[model.results.len() - 2].fingerprint;
+    let steps = ImportDigests::default();
+    let current = fingerprint(&doc, prev, f, &vals, false, &steps);
+    let legacy = fingerprint_before_salts(&doc, prev, f, &vals, false, &steps);
+    assert_ne!(current, legacy);
+    let old_chain = model.result(id).unwrap().fingerprint ^ current ^ legacy;
+    let features = saved.records["features"].as_array_mut().unwrap();
+    features.last_mut().unwrap()["fingerprint"] = serde_json::json!(format!("{old_chain:016x}"));
+    assert!(Model::adopt(&doc, &saved).is_err(), "old fingerprint must reject a coil saved before its end names");
+    let rebuilt = built(&doc);
+    assert!(rebuilt.result(id).is_some_and(|r| r.error.is_none()));
 }
 
 #[test]

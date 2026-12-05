@@ -30,7 +30,7 @@ tool built from a sketch, cut from each target, the cut body split into lumps) i
 | a body of the model before the feature | as they were |
 | a moved copy of one (pattern, mirror) | `<name>@F<feature>.<instance>` |
 | the cavity side of a shell grown outward | `F<feature>:inner(<name>)` |
-| a body the feature built | by role: `F<feature>:side:<sketch curve>`, `start`/`top`/`bottom`/`end` caps, `+x`… box sides, `side` for a sphere’s surface, `face:<k>` imported faces, `link:<digest>` faces of a linked design (see below) |
+| a body the feature built | by role: `F<feature>:side:<sketch curve>`, `start`/`top`/`bottom`/`end` caps (a coil's flat ends are `start`/`end`), `+x`… box sides, `side` for a sphere’s surface, `face:<k>` imported faces, `link:<digest>` faces of a linked design (see below) |
 | a copied tool of a patterned feature | `F<feature>:<role>@F<pattern>.<instance>` |
 
 `crates/doc/src/history_names.rs` names each face of the result from its origins: a kept or
@@ -75,7 +75,7 @@ their face by place; Update Links warns about joints that do.
 A body made by an operation that does not report history yet (some kernel paths return none; see
 the kernel's handoff lists, and the doc features that do not compose it yet: sheet metal, plastic
 and surface features, emboss, rib, replace face, the faceted thread cut), or a face whose role
-is not known exactly (a loft's sides, a coil's or pipe's generated profile, a hole's tool), is
+is not known exactly (a loft's sides, a coil's swept faces, a pipe's generated profile, a hole's tool), is
 named the old way, from geometry, and its names are marked **unverified** (`model.faces` reports
 `exact: false`). A reference that resolves through an unverified name while its stored point no
 longer lies on the face says so: `face ... was found by geometry, not exact history; check it`.
@@ -89,7 +89,8 @@ longer lies on the face says so: `face ... was found by geometry, not exact hist
    piece, which the faces listed in its name still bound;
 3. the pieces of it (it was split, or it is on several bodies): the one nearest the reference's
    point, and the feature says it was split;
-4. for a sphere face numbered in an older boolean result, the one side of that sphere under the
+4. for a sphere face numbered in an older boolean result, or a coil end numbered by an older
+   save (`F<feature>:face:<k>`), the one side of that sphere or the one end of that coil under the
    saved point. The same rule applies to an old edge or vertex pick that names that face.
    A missing or ambiguous pick leaves the reference unresolved.
 5. nothing: the feature falls back to the geometry it recorded and says the face no longer exists.
