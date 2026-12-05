@@ -998,6 +998,7 @@ impl SurfaceIntersector<'_> {
         // intersection never reaches. The curve it runs beside is traced from its own
         // start points, or found as an interior curve. A degenerate one stays the touching
         // point upstream makes of it.
+        eprintln!("PROBE26776 sp class={:?} type={:?}", class, sol.solution_type);
         if class.beside_seam && !is_degenerate {
             return Ok(());
         }
@@ -1311,8 +1312,12 @@ impl SurfaceIntersector<'_> {
 
         // Not upstream (solidcraft#19261): on a seam the curve runs along, only where the
         // intersection is (`root_beside_seam`)
+        let probe_before = next_uvs;
         if let Some(uvs) = self.root_beside_seam(k, next_uvs, &prev_tsp, &previous_uv)? {
             next_uvs = uvs;
+        }
+        if probe_before.iter().chain(next_uvs.iter()).any(|q| q.x.abs() < 1e-4 || (q.x - std::f64::consts::TAU).abs() < 1e-4 || (q.x - std::f64::consts::PI).abs() < 1e-4 || q.y.abs() < 1e-4 || (q.y - std::f64::consts::TAU).abs() < 1e-4) {
+            eprintln!("PROBE26776 pt before={:?} after={:?} rescued={}", probe_before, next_uvs, probe_before != next_uvs);
         }
 
         // compute actual step to guess step

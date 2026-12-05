@@ -1678,6 +1678,9 @@ impl SurfaceIntersector<'_> {
                 // Not upstream: the point's two surface points are apart, and from them the
                 // gap grows: the seam passes the other surface here without meeting it
                 let passes = seam && own_gap.length() > w.scaled_zero && own_gap.dot(g) > 0.0;
+                if seam {
+                    eprintln!("PROBE26776 side gap={:e} dot={:e} zero={:e} passes={}", own_gap.length(), own_gap.dot(g), w.scaled_zero, passes);
+                }
 
                 // classify this side
                 if !zero && mono && div && (open || passes) {
