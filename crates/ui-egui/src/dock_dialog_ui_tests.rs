@@ -237,7 +237,6 @@ fn a_dragged_dialog_is_forgotten_when_the_next_opens_on_the_next_frame() {
     }
 }
 
-
 #[test]
 fn a_tall_operation_dialog_ends_above_history_and_scrolls() {
     use crate::scenario::Harness;
