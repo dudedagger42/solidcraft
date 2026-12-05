@@ -6499,8 +6499,11 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let moved = crate::frame::dock_offset_of(ctx, drag_key, d.opened);
     let docked = egui::pos2(side.anchor_x(placement), top);
     let drag_bounds = crate::shell::tool_drag_rect(app, vp);
-    let drag_bounds = crate::shell::bottom_readout_rect(app, drag_bounds);
+    // Endplate Connector's dialog ends above History (the shared bounds let a tool sheet cover it).
+    let drag_bounds = if matches!(d.kind, Kind::EndPlate(_)) { crate::shell::bottom_readout_rect(app, drag_bounds) } else { drag_bounds };
     let anchor = crate::frame::offset_anchor(docked, moved, drag_bounds, side);
+    // A dialog dragged onto History may cover it; one starting above it ends above it.
+    let above_history = crate::shell::bottom_readout_rect(app, drag_bounds).bottom();
     let mut keep = true;
     let mut ok = false;
     let mut applied = false;
@@ -6581,7 +6584,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     // The configuration table's card is resized by its edges, like the Parameters card (T-693).
     let sized = matches!(d.kind, Kind::Motion(crate::dialogs_motion::Mo::Configurations { .. })).then_some(CONFIGURATIONS_SIZE);
     let body_height = if weld { Some(vp.height()) } else { sized.as_ref().and_then(|size| size.height(ctx)) };
-    let panel = panel.body_height(body_height);
+    let panel = panel.body_height(body_height).height_bottom((anchor.y < above_history).then_some(above_history));
     let panel = if fixed_width {
         panel.width(sized.as_ref().and_then(|size| size.width(ctx)).unwrap_or_else(|| card_width(&d)).min(max_width))
     } else {
