@@ -203,11 +203,8 @@ impl Facing {
     fn of(view: &View, shared: &Shared, placed: &Placement, id: usize, p: [Vec3; 3]) -> Self {
         // A positive projective scale preserves the projected winding. A facet seen edge on, its
         // normal at most `EDGE_ON` (cosine) toward the view, faces neither way whatever sign the
-        // mesh's own error gives it. A thin triangle's facet also leans by the mesh's chord error
-        // over its own width, which can be far past that, so where the surface at its corners
-        // faces one way only, or is edge on at each, the triangle does the same: a facet leaning
-        // the other way among neighbours that don't would draw a loop of silhouette round itself
-        // (#26246).
+        // mesh's own error gives it. A thin triangle's facet can lean the other way by the chord
+        // error over its width, so where its corners agree the surface decides (#26246).
         let n = (p[1] - p[0]).cross(p[2] - p[0]);
         let facet = if n.z.abs() <= EDGE_ON * n.len() {
             Self::EdgeOn
@@ -227,7 +224,7 @@ impl Facing {
 }
 
 /// The cosine of the angle between the surface normal and the view at each corner of triangle
-/// `id`, or `None` where the mesh has no normal for one of them.
+/// `id`, or `None` where a corner has no usable normal.
 fn surface_toward(view: &View, shared: &Shared, placed: &Placement, id: usize) -> Option<[f64; 3]> {
     let mesh = &shared.mesh;
     let corner = |i: &u32| {

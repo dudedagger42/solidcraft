@@ -765,8 +765,7 @@ fn a_sheets_view_dashes_each_parts_hidden_lines_by_its_own_style() {
 /// #26246 (T-4293): a shelled pipe bent on a 30 mm radius, drawn from its mesh. Seen along the
 /// bend's axis, the bore's outline runs along a row of thin triangles whose facets lean the other
 /// way from the surface at their corners; each was drawn as a closed loop shorter than one dash, so
-/// the outline came out solid. Its hidden lines in the front and top views are dashed strokes, none
-/// a loop shorter than the hidden line's dash and gap.
+/// the outline came out solid.
 #[test]
 fn a_bent_pipes_hidden_bore_is_dashed_lines_not_loops_shorter_than_a_dash() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/shelled-y-pipe-hidden-0.54.1.sc");
