@@ -768,10 +768,10 @@ other side is the face itself. Such a run, proved within the intersection tolera
 known to its tolerance, not a crossing of the seam (`runs_along_seam`,
 `proto_topology/p3.rs`): a drill whose wall passed within the tolerance of a cut ball's rim
 vertex on the seam was left open there (tangency-labs/solidcore#3339).
-A curve whose surface's exact support (the other face's surface) keeps every point of the curve clear of
-the seam misses it outright, so the seam takes no vertex from it, whatever the curve's own tolerance:
-the rule that applies to seam ends which bound material is unchanged (`misses_seam`, `p9.rs`;
-tangency-labs/solidcore#26776).
+A curve misses a seam edge outright, whatever its own tolerance, when the other face's exact surface
+(a plane, cylinder or sphere) is proved clear of the seam's curve to rounding and every seam end that
+bounds material is outside that surface's band by the rule above (`misses_seam`, `p9.rs`;
+tangency-labs/solidcraft#26776).
 
 A proto vertex can also stand on a seam that no curve meets. Near a tangent touch a crossing is
 known along an edge only to tolerance / sin θ, so one proto vertex (one point, "One point or two")

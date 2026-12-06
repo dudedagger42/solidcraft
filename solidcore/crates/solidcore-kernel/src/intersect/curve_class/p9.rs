@@ -748,6 +748,7 @@ impl<O: ClassObject> CurveClassification<O> {
     fn misses_seam(
         &self,
         k: &Kernel,
+        working: &Curve,
         source_zone: f64,
         edge: &BoundaryEdge<O>,
         target: &Curve,
@@ -758,7 +759,12 @@ impl<O: ClassObject> CurveClassification<O> {
         let Some(ends) = edge.seam else {
             return Ok(false);
         };
-        let surface_zone = foreign_zone.max(source_zone);
+        let Some(source) = NativeSupport::curve(working, &self.interval()) else {
+            return Ok(false);
+        };
+        let Some(surface_zone) = source.zone(source_zone).map(|zone| foreign_zone.max(zone)) else {
+            return Ok(false);
+        };
         let edge_zone = edge.zone_tol_3d;
         if !clear_of_surface(k, target, &edge.interval, support)? {
             return Ok(false);
@@ -840,8 +846,8 @@ impl<O: ClassObject> CurveClassification<O> {
             }
         }
         // A seam bounds no material, so the curve misses it when the foreign surface keeps it off
-        // the seam, whatever the curve's own tolerance (solidcore#26776).
-        if ordinary && edge.seam.is_some() && self.misses_seam(k, source_zone, edge, target)? {
+        // the seam, whatever the curve's own tolerance (tangency-labs/solidcraft#26776).
+        if ordinary && self.misses_seam(k, working, source_zone, edge, target)? {
             return Ok((Vec::new(), tolerance));
         }
         // A chart endpoint proved off the source must not replace an interior CCI root.

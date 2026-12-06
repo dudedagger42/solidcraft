@@ -15,11 +15,10 @@ use crate::curve::curve::{Curve, CurveKind};
 use crate::curve::ellipse::{Ellipse, RadialSupport};
 use crate::curve::proximity::{DEPTH, MAX_PIECES};
 use crate::error::Result;
-use crate::geom::axis2_placement::axes_are_orthonormal;
-use crate::geom::axis2_placement::Axis2Placement;
+use crate::geom::axis2_placement::{axes_are_orthonormal, Axis2Placement};
 use crate::geom::extent1d::Extent1d;
 use crate::geom::interval_vector::{cross, dot, norm, unit};
-use crate::geom::tol::{coincidence_reach_3d, rounding_of_copies};
+use crate::geom::tol::{coincidence_reach_3d, zone_reach_3d};
 use crate::kernel::Kernel;
 use crate::math::{Point3, Vec3};
 use crate::surface::implicit::AnalyticSupport;
@@ -132,18 +131,6 @@ impl<'a> NativeSupport<'a> {
         support: &AnalyticSupport,
         surface_zone: f64,
     ) -> bool {
-        self.beyond_surface(zone, support, surface_zone, |z, size| {
-            coincidence_reach_3d(k, z, surface_zone, size)
-        })
-    }
-
-    fn beyond_surface(
-        &self,
-        zone: f64,
-        support: &AnalyticSupport,
-        surface_zone: f64,
-        margin: impl Fn(f64, f64) -> f64,
-    ) -> bool {
         let Some(zone) = self.zone(zone) else {
             return false;
         };
@@ -216,7 +203,9 @@ impl<'a> NativeSupport<'a> {
             radial_distance - Ivl::from(radius)
         };
         let size = self.size().max(origin.max_dimension()) + radius;
-        distance.is_finite() && size.is_finite() && distance.mig() > margin(zone, size)
+        distance.is_finite()
+            && size.is_finite()
+            && distance.mig() > coincidence_reach_3d(k, zone, surface_zone, size)
     }
 
     /// Includes the actual owning curve's zone, abstaining on unknown numeric bounds.
@@ -296,10 +285,11 @@ fn xyz(point: Point3) -> [Ivl; 3] {
 
 const OP_CLEAR: &str = "curve::contact::clear_of_surface";
 
-/// Proves that `curve` over `interval` keeps off `support`, by subdivision. Each piece's hull,
-/// with its point errors, lies on one side of the surface beyond the rounding of the copies.
-/// A piece whose ends are near the surface or on opposite sides gives no proof at once, nor
-/// does exhausted work, nor any support but a plane, cylinder or sphere.
+/// Proves that `curve` over `interval` misses `support` (tangency-labs/solidcraft#26776). On each
+/// piece, every point's error box lies beyond the margin on one side of a plane, or outside or
+/// inside a cylinder or sphere. An end that is near the surface, or on the other side from the
+/// other end, gives no proof at once; so does exhausted work, or any support but a plane,
+/// cylinder or sphere.
 ///
 /// # Errors
 /// The kernel's cancellation.
@@ -327,17 +317,20 @@ pub(crate) fn clear_of_surface(
         else {
             return Ok(false);
         };
-        let size = hull.iter().fold(shape.size(), |size, (point, _)| {
-            size.max(point.max_dimension())
-        });
-        let margin = rounding_of_copies(size);
-        let (first_gap, last_gap) = (shape.gap(first), shape.gap(last));
-        if !(first_gap.abs() > first_error + margin && last_gap.abs() > last_error + margin)
-            || first_gap.is_sign_positive() != last_gap.is_sign_positive()
+        let size = hull
+            .iter()
+            .fold(shape.size(), |size, (point, _)| size.max(point.max_dimension()));
+        let margin = zone_reach_3d(0.0, size);
+        let ends = [
+            shape.gap(boxed(first, first_error)),
+            shape.gap(boxed(last, last_error)),
+        ];
+        if ends.iter().any(|gap| !(gap.mig() > margin)) || (ends[0].lo > 0.0) != (ends[1].lo > 0.0)
         {
             return Ok(false);
         }
-        if shape.clears(&hull, margin) {
+        let points: Vec<[Ivl; 3]> = hull.iter().map(|&(p, e)| boxed(p, e)).collect();
+        if shape.clears(&points, margin) {
             continue;
         }
         let mid = piece.mid();
@@ -350,16 +343,53 @@ pub(crate) fn clear_of_surface(
     Ok(true)
 }
 
-/// The surface's shape for [`clear_of_surface`]: a signed gap for each point, and a bound on
-/// the gaps over a convex hull.
+/// A point's coordinates, each with the error box of its curve point.
+fn boxed(point: Point3, error: f64) -> [Ivl; 3] {
+    let e = Ivl::new(-error, error);
+    let [x, y, z] = xyz(point);
+    [x + e, y + e, z + e]
+}
+
+fn vector_ivl(v: Vec3) -> [Ivl; 3] {
+    [Ivl::from(v.x), Ivl::from(v.y), Ivl::from(v.z)]
+}
+
+fn sub_ivl(a: [Ivl; 3], b: [Ivl; 3]) -> [Ivl; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn scale_ivl(a: [Ivl; 3], t: Ivl) -> [Ivl; 3] {
+    [a[0] * t, a[1] * t, a[2] * t]
+}
+
+/// The origin and the normal (the cross product of the x and y axes) of a placement whose axes
+/// are orthonormal.
+fn frame(placement: &Axis2Placement) -> Option<(Point3, [Ivl; 3])> {
+    let (x, y) = (placement.x_axis(), placement.y_axis());
+    if !axes_are_orthonormal(x, y) {
+        return None;
+    }
+    Some((placement.origin(), cross(vector_ivl(x), vector_ivl(y))))
+}
+
+/// The offset of a point from the axis of a cylinder, or from the centre of a sphere (no axis).
+fn offset_from_axis(origin: Point3, axis: Option<[Ivl; 3]>, point: [Ivl; 3]) -> [Ivl; 3] {
+    let vector = sub_ivl(point, xyz(origin));
+    match axis {
+        None => vector,
+        Some(axis) => sub_ivl(vector, scale_ivl(axis, dot(axis, vector) / dot(axis, axis))),
+    }
+}
+
+/// The surface, for [`clear_of_surface`].
 enum SupportShape {
     Plane {
-        origin: [f64; 3],
-        normal: [f64; 3],
+        origin: Point3,
+        normal: [Ivl; 3],
     },
     Radial {
-        origin: [f64; 3],
-        axis: Option<[f64; 3]>,
+        origin: Point3,
+        axis: Option<[Ivl; 3]>,
         radius: f64,
     },
 }
@@ -383,7 +413,7 @@ impl SupportShape {
         }
     }
 
-    fn radial(origin: [f64; 3], axis: Option<[f64; 3]>, radius: f64) -> Option<Self> {
+    fn radial(origin: Point3, axis: Option<[Ivl; 3]>, radius: f64) -> Option<Self> {
         (radius.is_finite() && radius >= 0.0).then_some(Self::Radial {
             origin,
             axis,
@@ -393,117 +423,67 @@ impl SupportShape {
 
     fn size(&self) -> f64 {
         match self {
-            Self::Plane { origin, .. } => max_abs(*origin),
-            Self::Radial { origin, radius, .. } => max_abs(*origin) + radius,
+            Self::Plane { origin, .. } => origin.max_dimension(),
+            Self::Radial { origin, radius, .. } => origin.max_dimension() + radius,
         }
     }
 
-    /// The signed gap of `point` from the surface: its distance from the plane, or its distance
-    /// from the cylinder's axis (or the sphere's centre) less the radius.
-    fn gap(&self, point: Point3) -> f64 {
+    /// The signed gap from the surface: the distance from the plane, or the radial distance
+    /// less the radius.
+    fn gap(&self, point: [Ivl; 3]) -> Ivl {
         match self {
             Self::Plane { origin, normal } => {
-                dot3(*normal, sub3([point.x, point.y, point.z], *origin))
+                dot(*normal, sub_ivl(point, xyz(*origin))) / norm(*normal)
             }
-            Self::Radial { radius, .. } => norm3(self.offset(point)) - radius,
+            Self::Radial {
+                origin,
+                axis,
+                radius,
+            } => norm(offset_from_axis(*origin, *axis, point)) - Ivl::from(*radius),
         }
     }
 
-    /// Whether the hull's points, less their errors, all lie beyond `margin` on one side. A
-    /// convex hull is no nearer the surface than its support in any unit direction.
-    fn clears(&self, hull: &[(Point3, f64)], margin: f64) -> bool {
+    /// Whether the hull, its points given as error boxes, lies beyond `margin` of the surface on
+    /// one side. A plane's gap is linear, so the least gap over the vertices bounds the hull. A
+    /// radial distance is convex: the hull is inside when every vertex's offset is below the
+    /// radius, and outside when a direction bounds every vertex's offset from below.
+    fn clears(&self, points: &[[Ivl; 3]], margin: f64) -> bool {
         match self {
             Self::Plane { .. } => {
-                let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
-                for &(point, error) in hull {
-                    let gap = self.gap(point);
-                    low = low.min(gap - error);
-                    high = high.max(gap + error);
-                }
-                low > margin || high < -margin
+                let gaps: Vec<Ivl> = points.iter().map(|&p| self.gap(p)).collect();
+                gaps.iter().all(|g| g.lo > margin) || gaps.iter().all(|g| g.hi < -margin)
             }
-            Self::Radial { radius, .. } => {
-                let offsets: Vec<([f64; 3], f64)> = hull
+            Self::Radial {
+                origin,
+                axis,
+                radius,
+            } => {
+                let offsets: Vec<[Ivl; 3]> = points
                     .iter()
-                    .map(|&(point, error)| (self.offset(point), error))
+                    .map(|&p| offset_from_axis(*origin, *axis, p))
                     .collect();
-                let nearest = offsets
+                let inner = (Ivl::from(*radius) - Ivl::from(margin)).lo;
+                if offsets.iter().all(|v| norm(*v).hi < inner) {
+                    return true;
+                }
+                let Some(nearest) = offsets
                     .iter()
-                    .map(|(offset, _)| *offset)
-                    .min_by(|a, b| norm3(*a).total_cmp(&norm3(*b)));
-                let Some(direction) = nearest.map(unit3) else {
+                    .min_by(|a, b| norm(**a).mid().total_cmp(&norm(**b).mid()))
+                else {
                     return false;
                 };
-                if norm3(direction) == 0.0 {
-                    return false;
-                }
+                let direction = nearest.map(|c| Ivl::from(c.mid()));
                 let low = offsets
                     .iter()
-                    .map(|(offset, error)| dot3(direction, *offset) - error)
+                    .map(|v| dot(direction, *v).lo)
                     .fold(f64::INFINITY, f64::min);
-                low > radius + margin
+                if !low.is_finite() {
+                    return false;
+                }
+                let outer = (Ivl::from(*radius) + Ivl::from(margin)).hi;
+                (Ivl::from(low) / norm(direction)).lo > outer
             }
         }
-    }
-
-    /// A point's offset from the cylinder's axis (or the sphere's centre).
-    fn offset(&self, point: Point3) -> [f64; 3] {
-        let Self::Radial { origin, axis, .. } = self else {
-            return [0.0; 3];
-        };
-        let vector = sub3([point.x, point.y, point.z], *origin);
-        match axis {
-            Some(axis) => sub3(vector, scale3(*axis, dot3(*axis, vector))),
-            None => vector,
-        }
-    }
-}
-
-/// The origin and unit z axis of a placement, when its x and y axes are orthonormal.
-fn frame(placement: &Axis2Placement) -> Option<([f64; 3], [f64; 3])> {
-    let (x, y) = (placement.x_axis(), placement.y_axis());
-    if !axes_are_orthonormal(x, y) {
-        return None;
-    }
-    let origin = placement.origin();
-    let normal = unit3(cross3([x.x, x.y, x.z], [y.x, y.y, y.z]));
-    Some(([origin.x, origin.y, origin.z], normal))
-}
-
-fn max_abs(point: [f64; 3]) -> f64 {
-    point.iter().fold(0.0, |m, v| m.max(v.abs()))
-}
-
-fn sub3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn scale3(a: [f64; 3], s: f64) -> [f64; 3] {
-    [a[0] * s, a[1] * s, a[2] * s]
-}
-
-fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn cross3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-fn norm3(a: [f64; 3]) -> f64 {
-    dot3(a, a).sqrt()
-}
-
-fn unit3(a: [f64; 3]) -> [f64; 3] {
-    let n = norm3(a);
-    if n > 0.0 {
-        scale3(a, 1.0 / n)
-    } else {
-        a
     }
 }
 
@@ -532,25 +512,32 @@ mod tests {
         Extent1d::from_min_max(0.0, 0.5)
     }
 
-    /// A cylinder of radius 0.95 about the z axis through (x, y).
-    fn notch(x: f64, y: f64) -> AnalyticSupport {
+    fn placed(x: f64, y: f64, z: f64) -> Axis2Placement {
+        Axis2Placement::new(
+            Point3::new(x, y, z),
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+        )
+    }
+
+    /// A cylinder of the given radius about the z axis through (x, y).
+    fn cylinder(x: f64, y: f64, radius: f64) -> AnalyticSupport {
         AnalyticSupport::Cylinder {
-            placement: Axis2Placement::new(
-                Point3::new(x, y, 0.0),
-                Vec3::new(1.0, 0.0, 0.0),
-                Vec3::new(0.0, 1.0, 0.0),
-            ),
-            radius: 0.95,
+            placement: placed(x, y, 0.0),
+            radius,
+        }
+    }
+
+    fn sphere(x: f64, y: f64, z: f64, radius: f64) -> AnalyticSupport {
+        AnalyticSupport::Sphere {
+            placement: placed(x, y, z),
+            radius,
         }
     }
 
     fn plane_at_z(z: f64) -> AnalyticSupport {
         AnalyticSupport::Plane {
-            placement: Axis2Placement::new(
-                Point3::new(0.0, 0.0, z),
-                Vec3::new(1.0, 0.0, 0.0),
-                Vec3::new(0.0, 1.0, 0.0),
-            ),
+            placement: placed(0.0, 0.0, z),
             uv_scale: Vec2::new(1.0, 1.0),
             domain: Extent2d::new(),
         }
@@ -563,20 +550,36 @@ mod tests {
 
     #[test]
     fn a_notch_clear_of_the_seam_arc_is_proved_clear() {
-        assert!(proved(&notch(
+        assert!(proved(&cylinder(
             37.988_123_118_605_57,
-            0.950_001_013_507_406_8
+            0.950_001_013_507_406_8,
+            0.95
         )));
     }
 
     #[test]
     fn a_notch_tangent_to_the_seam_arc_is_not_proved_clear() {
-        assert!(!proved(&notch(37.988_123_118_605_57, 0.95)));
+        assert!(!proved(&cylinder(37.988_123_118_605_57, 0.95, 0.95)));
     }
 
     #[test]
     fn a_notch_crossing_the_seam_arc_is_not_proved_clear() {
-        assert!(!proved(&notch(37.988_123_118_605_57, 0.9499)));
+        assert!(!proved(&cylinder(37.988_123_118_605_57, 0.9499, 0.95)));
+    }
+
+    #[test]
+    fn a_cylinder_crossing_the_arc_inside_with_both_ends_outside_is_not_proved_clear() {
+        assert!(!proved(&cylinder(30.0, 0.5, 0.95)));
+    }
+
+    #[test]
+    fn a_cylinder_holding_the_arc_is_proved_clear() {
+        assert!(proved(&cylinder(30.0, 0.0, 10.0)));
+    }
+
+    #[test]
+    fn a_sphere_clear_of_the_seam_arc_is_proved_clear() {
+        assert!(proved(&sphere(30.0, 5.0, 0.0, 2.0)));
     }
 
     #[test]
