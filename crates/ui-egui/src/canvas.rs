@@ -1502,7 +1502,18 @@ fn draw(app: &SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj,
             ui,
             painter,
             proj,
-            ArrowLine { base, bs, n, l: half + baseline, signed, clear_px: clear, look: look1, max: blend_cap, rival: two_sides_pair.then(|| egui::Id::unique("sc_manipulator2")), head_on_value },
+            ArrowLine {
+                base,
+                bs,
+                n,
+                l: half + baseline,
+                signed,
+                clear_px: clear,
+                look: look1,
+                max: blend_cap,
+                rival: two_sides_pair.then(|| egui::Id::unique("sc_manipulator2")),
+                head_on_value,
+            },
             arrow_id,
             half_height,
             &stops,
@@ -2314,7 +2325,8 @@ fn extent_arrow(
 ) -> Option<Pos2> {
     let l = crate::length_input::eval(doc, value, ValueKind::Length).ok().filter(|v| v.is_finite())?;
     let scale = if ahead > 0.0 { ahead } else { 1.0 };
-    let line = ArrowLine { base, bs, n, l: l * scale, signed: false, clear_px: 0.0, look: ArrowLook::Plain, max: None, rival: None, head_on_value: false };
+    let line =
+        ArrowLine { base, bs, n, l: l * scale, signed: false, clear_px: 0.0, look: ArrowLook::Plain, max: None, rival: None, head_on_value: false };
     let ts = if scale != 1.0 || behind > 0.0 {
         let mut shown = format_len(doc, l * scale);
         let original = shown.clone();
@@ -2482,8 +2494,7 @@ fn drag_arrow_to(
         let d = to_segment(p, own.0, own.1);
         let yields = rival_seg.is_some_and(|(a, b)| {
             let other = to_segment(p, a, b);
-            other <= ARROW_STEM_REACH
-                && (other < d - 0.5 || (other <= d + 0.5 && (b - a).length() < (own.1 - own.0).length()))
+            other <= ARROW_STEM_REACH && (other < d - 0.5 || (other <= d + 0.5 && (b - a).length() < (own.1 - own.0).length()))
         });
         d <= ARROW_STEM_REACH && !yields
     };
@@ -2493,9 +2504,8 @@ fn drag_arrow_to(
     } else {
         on_stem.map_or(at_tip, |p| egui::Rect::from_center_size(p, vec2(2.0 * ARROW_STEM_REACH, 2.0 * ARROW_STEM_REACH)))
     };
-    let press_on_stem = ui
-        .input(|i| i.pointer.press_origin())
-        .is_some_and(|p| !crate::place_gizmo::drawn_at(p) && !at_tip.contains(p) && on_own_stem(p));
+    let press_on_stem =
+        ui.input(|i| i.pointer.press_origin()).is_some_and(|p| !crate::place_gizmo::drawn_at(p) && !at_tip.contains(p) && on_own_stem(p));
     // Taken presses are the primary button's; what egui reads back for them is filtered again.
     let r = crate::motion::primary_only(take_press(ui, crate::motion::handle(ui, area, id, egui::Sense::DRAG), on_stem.is_some() && press_on_stem));
     let double = r.contains_pointer() && ui.input(|i| i.pointer.button_double_clicked(egui::PointerButton::Primary));
