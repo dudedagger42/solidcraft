@@ -4202,33 +4202,38 @@ mod tests {
     #[test]
     fn a_dragged_value_box_leaves_the_navigation_bar_unhovered() {
         use egui::{Event, PointerButton, Shape};
+        let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        let look = |h: &crate::scenario::Harness, slot: egui::Rect| {
+            let mut seen = Vec::new();
+            for shape in &h.shapes {
+                crate::ui_kit::test_support::each_shape(&shape.shape, &mut |shape| match shape {
+                    Shape::Rect(r) if r.rect.intersects(slot) => seen.push(format!("{:?} {:?}", r.rect, r.fill)),
+                    Shape::Text(t) => seen.push(t.galley.text().to_owned()),
+                    _ => {}
+                });
+            }
+            seen.sort();
+            seen
+        };
         let mut h = moving_body();
         let first = main_box(&h);
         let from = egui::pos2(first.left() + 4.0, first.center().y);
-        let slot = crate::scenario::handle_at("nav:slot:fit").expect("the Fit slot is on the bar");
-        let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        let slot = crate::scenario::rect_of("nav:slot:fit").expect("the Fit slot is on the bar");
+        let idle = look(&h, slot);
+
+        let mut control = moving_body();
+        control.frame_with(vec![Event::PointerMoved(slot.center())]);
+        control.frames(90);
+        assert_ne!(look(&control, slot), idle, "a hovered slot shows its fill and tip");
+
         h.frame_with(vec![Event::PointerMoved(from)]);
         h.frame_with(vec![button(from, true)]);
         for i in 1..=8 {
-            let at = from + (slot - from) * (i as f32 / 8.0);
-            h.frame_with(vec![Event::PointerMoved(at)]);
+            h.frame_with(vec![Event::PointerMoved(from + (slot.center() - from) * (i as f32 / 8.0))]);
         }
-        for _ in 0..90 {
-            h.frame();
-        }
+        h.frames(90);
         assert!(h.ctx.dragged_id().is_some(), "the box is still held");
-        let hover = solidcraft_theme::Tokens::get().nav_hover;
-        let mut lit = false;
-        let mut texts = Vec::new();
-        for shape in &h.shapes {
-            crate::ui_kit::test_support::each_shape(&shape.shape, &mut |shape| match shape {
-                Shape::Rect(r) if r.fill == hover => lit = true,
-                Shape::Text(t) => texts.push(t.galley.text().to_owned()),
-                _ => {}
-            });
-        }
-        assert!(!lit, "no hover fill on the bar while the box is dragged");
-        assert!(!texts.iter().any(|t| t.contains("Fit")), "no tip while the box is dragged: {texts:?}");
+        assert_eq!(look(&h, slot), idle, "no hover fill or tip while the box is dragged");
     }
 
     /// One frame in which `key` is pressed, with no frame of its own before or after it.
