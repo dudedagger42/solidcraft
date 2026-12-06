@@ -284,8 +284,6 @@ fn a_dialog_dragged_to_just_above_history_keeps_its_ok() {
     for (mode, command) in [
         (crate::ui_kit::LayoutMode::Floating, "solid.hole"),
         (crate::ui_kit::LayoutMode::Docked, "solid.hole"),
-        (crate::ui_kit::LayoutMode::Floating, "weld.create"),
-        (crate::ui_kit::LayoutMode::Docked, "weld.create"),
     ] {
         let mut h = Harness::new();
         h.call("ui.set", json!({"layout":mode}));

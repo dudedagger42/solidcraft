@@ -6595,7 +6595,8 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         crate::frame::Side::Right => egui::Rangef::new(edge - width, edge),
         crate::frame::Side::Left => egui::Rangef::new(edge, edge + width),
     };
-    let panel = panel.height_bottom(Some(crate::shell::bottom_readout_under(app, drag_bounds, column).bottom()));
+    // Weld fills the tool height; only the other dialogs end above the bottom panels.
+    let panel = if weld { panel } else { panel.height_bottom(Some(crate::shell::bottom_readout_under(app, drag_bounds, column).bottom())) };
     let reset_scroll = d.reset_scroll;
     let panel = panel.reset_scroll(
         reset_scroll && matches!(d.kind, Kind::Appearance(_) | Kind::Motion(crate::dialogs_motion::Mo::Configurations { .. }) | Kind::ShaftSpline(_)),
@@ -6610,7 +6611,6 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let label = spec.as_ref().map_or(heading.as_str(), |s| tr(s.label));
     let label = if d.editing.is_some() { heading.as_str() } else { label };
     let header = ToolHeader { icon, title: label };
-    let panel = if weld { panel.pinned_height(crate::weld_panel::diagram_height(&t)) } else { panel };
     let host = ToolHost::new(panel, header, actions, drag_key, moved, docked);
     let window = host.panel.window(ctx);
     let mut painted = false;
