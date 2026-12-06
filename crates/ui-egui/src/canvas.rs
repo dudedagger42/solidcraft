@@ -4198,6 +4198,39 @@ mod tests {
         assert!((main_box(&h).min - first.min - by).length() < 0.5, "and stays there");
     }
 
+    /// #25569: while a value box is dragged, the controls under the pointer show no hover fill and no tip.
+    #[test]
+    fn a_dragged_value_box_leaves_the_navigation_bar_unhovered() {
+        use egui::{Event, PointerButton, Shape};
+        let mut h = moving_body();
+        let first = main_box(&h);
+        let from = egui::pos2(first.left() + 4.0, first.center().y);
+        let slot = crate::scenario::handle_at("nav:slot:fit").expect("the Fit slot is on the bar");
+        let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        h.frame_with(vec![Event::PointerMoved(from)]);
+        h.frame_with(vec![button(from, true)]);
+        for i in 1..=8 {
+            let at = from + (slot - from) * (i as f32 / 8.0);
+            h.frame_with(vec![Event::PointerMoved(at)]);
+        }
+        for _ in 0..90 {
+            h.frame();
+        }
+        assert!(h.ctx.dragged_id().is_some(), "the box is still held");
+        let hover = solidcraft_theme::Tokens::get().nav_hover;
+        let mut lit = false;
+        let mut texts = Vec::new();
+        for shape in &h.shapes {
+            crate::ui_kit::test_support::each_shape(&shape.shape, &mut |shape| match shape {
+                Shape::Rect(r) if r.fill == hover => lit = true,
+                Shape::Text(t) => texts.push(t.galley.text().to_owned()),
+                _ => {}
+            });
+        }
+        assert!(!lit, "no hover fill on the bar while the box is dragged");
+        assert!(!texts.iter().any(|t| t.contains("Fit")), "no tip while the box is dragged: {texts:?}");
+    }
+
     /// One frame in which `key` is pressed, with no frame of its own before or after it.
     fn press(h: &mut crate::scenario::Harness, key: egui::Key, modifiers: egui::Modifiers) {
         h.frame_with(vec![egui::Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers }]);
