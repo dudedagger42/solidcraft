@@ -3078,9 +3078,9 @@ fn save_limit_warning(
         "Design saved. Reopening it requires a higher file-size limit for its unpacked contents.".to_owned()
     } else if bytes as u64 > default.design {
         format!(
-            "Saved, but the design is {} MB, over the {} MB default for \"Largest file to open\". A SolidCraft at the default limit needs it raised to open this file.",
-            bytes >> 20,
-            default.design >> 20
+            "Saved, but the design is {}, over the {} default for \"Largest file to open\". A SolidCraft at the default limit needs it raised to open this file.",
+            solidcraft_io::limits::describe(bytes as u64),
+            solidcraft_io::limits::describe(default.design)
         )
     } else if over_default_expanded {
         "Saved, but its unpacked contents are over the default limits. A SolidCraft at the default limit needs them raised to open this file."
@@ -3190,7 +3190,7 @@ fn write_bytes(
     s.path = Some(path.to_string());
     s.disk = disk;
     s.read_only = false;
-    // Inspect the directory once. A save over the opening limit keeps its history for the next save.
+    // A save over the opening limit keeps its history for the next save.
     let reader = if format == "container" { DesignContainerReader::from_written_bytes(&bytes).ok() } else { None };
     let default = solidcraft_io::limits::FileLimits::DEFAULT;
     let over_default_expanded =
@@ -7305,6 +7305,8 @@ Shape { geometry Box { size 2 2 2 } }",
                 && on_disk.ends_with(how_to_raise()),
             "{on_disk}"
         );
+        let just_over = save_limit_warning(2 * MB as usize + 1, false, default, false).unwrap();
+        assert!(just_over.contains("the design is 3 MB, over the 2 MB default for"), "{just_over}");
         let unpacked = save_limit_warning(1024, false, default, true).unwrap();
         assert!(
             unpacked.contains(
