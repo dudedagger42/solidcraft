@@ -10,7 +10,7 @@
 //! chooses a witness: outward-rounded projections must separate the entire hulls.
 //! Deviations: no upstream counterpart. No recursion.
 
-use crate::blend::fillet_section::interval::Ivl;
+use crate::blend::fillet_section::interval::{round_up, Ivl};
 use crate::curve::curve::{Curve, CurveKind};
 use crate::curve::ellipse::{Ellipse, RadialSupport};
 use crate::curve::proximity::{DEPTH, MAX_PIECES};
@@ -139,9 +139,75 @@ impl<'a> NativeSupport<'a> {
         if !surface_zone.is_finite() || surface_zone < 0.0 {
             return false;
         }
-        self.clear_by(support, |size| {
-            coincidence_reach_3d(k, zone, surface_zone, size)
-        })
+        let (placement, radius) = match support {
+            AnalyticSupport::Plane { placement, .. } => (placement, 0.0),
+            AnalyticSupport::Sphere { placement, radius }
+            | AnalyticSupport::Cylinder { placement, radius } => (placement, *radius),
+            _ => return false,
+        };
+        let origin = placement.origin();
+        let (x_axis, y_axis) = (placement.x_axis(), placement.y_axis());
+        if !axes_are_orthonormal(x_axis, y_axis)
+            || !radius.is_finite()
+            || radius < 0.0
+            || ![origin.x, origin.y, origin.z].iter().all(|v| v.is_finite())
+        {
+            return false;
+        }
+        let Some(axis) = unit(cross(xyz(x_axis), xyz(y_axis))) else {
+            return false;
+        };
+        let distance = if matches!(support, AnalyticSupport::Plane { .. }) {
+            let Some(projected) = self.project(origin, axis) else {
+                return false;
+            };
+            projected
+        } else {
+            let radial = |vector: [Ivl; 3]| {
+                if matches!(support, AnalyticSupport::Cylinder { .. }) {
+                    let along = dot(vector, axis);
+                    let [x, y, z] = vector;
+                    let [nx, ny, nz] = axis;
+                    [x - nx * along, y - ny * along, z - nz * along]
+                } else {
+                    vector
+                }
+            };
+            let delta = |point: Point3| {
+                let [x, y, z] = xyz(point);
+                let [ox, oy, oz] = xyz(origin);
+                radial([x - ox, y - oy, z - oz])
+            };
+            let radial_distance = match &self.geometry {
+                Geometry::Point(point) => norm(delta(*point)),
+                Geometry::Ellipse(ellipse, _) => {
+                    let position = ellipse.position();
+                    let center = delta(position.origin());
+                    let a =
+                        radial(xyz(position.x_axis()).map(|v| v * Ivl::from(ellipse.x_radius())));
+                    let b =
+                        radial(xyz(position.y_axis()).map(|v| v * Ivl::from(ellipse.y_radius())));
+                    let aa = dot(a, a);
+                    let bb = dot(b, b);
+                    let half = Ivl::from(0.5);
+                    let mean = dot(center, center) + (aa + bb) * half;
+                    let first = norm([
+                        dot(center, a) * Ivl::from(2.0),
+                        dot(center, b) * Ivl::from(2.0),
+                        Ivl::from(0.0),
+                    ]);
+                    let second = norm([(aa - bb) * half, dot(a, b), Ivl::from(0.0)]);
+                    let variation = first + second;
+                    (mean + Ivl::new(-variation.hi, variation.hi)).sqrt()
+                }
+                Geometry::Hull(_) => return false,
+            };
+            radial_distance - Ivl::from(radius)
+        };
+        let size = self.size().max(origin.max_dimension()) + radius;
+        distance.is_finite()
+            && size.is_finite()
+            && distance.mig() > coincidence_reach_3d(k, zone, surface_zone, size)
     }
 
     /// Proves that `curve` over `interval` has no point within the rounding of copies of a
@@ -239,9 +305,11 @@ impl<'a> NativeSupport<'a> {
                     .iter()
                     .copied()
                     .min_by(|u, v| norm(*u).lo.total_cmp(&norm(*v).lo));
+                let reach = round_up(radius + margin);
                 nearest
                     .and_then(unit)
-                    .is_some_and(|d| vectors.iter().all(|&v| dot(d, v).lo > radius + margin))
+                    .is_some_and(|d| vectors.iter().all(|&v| dot(d, v).lo > reach))
+                    || hull.iter().all(|&h| below(signed(h)))
             };
             if clear {
                 continue;
@@ -258,76 +326,6 @@ impl<'a> NativeSupport<'a> {
             }
         }
         Ok(true)
-    }
-
-    fn clear_by(&self, support: &AnalyticSupport, margin: impl Fn(f64) -> f64) -> bool {
-        let (placement, radius) = match support {
-            AnalyticSupport::Plane { placement, .. } => (placement, 0.0),
-            AnalyticSupport::Sphere { placement, radius }
-            | AnalyticSupport::Cylinder { placement, radius } => (placement, *radius),
-            _ => return false,
-        };
-        let origin = placement.origin();
-        let (x_axis, y_axis) = (placement.x_axis(), placement.y_axis());
-        if !axes_are_orthonormal(x_axis, y_axis)
-            || !radius.is_finite()
-            || radius < 0.0
-            || ![origin.x, origin.y, origin.z].iter().all(|v| v.is_finite())
-        {
-            return false;
-        }
-        let Some(axis) = unit(cross(xyz(x_axis), xyz(y_axis))) else {
-            return false;
-        };
-        let distance = if matches!(support, AnalyticSupport::Plane { .. }) {
-            let Some(projected) = self.project(origin, axis) else {
-                return false;
-            };
-            projected
-        } else {
-            let radial = |vector: [Ivl; 3]| {
-                if matches!(support, AnalyticSupport::Cylinder { .. }) {
-                    let along = dot(vector, axis);
-                    let [x, y, z] = vector;
-                    let [nx, ny, nz] = axis;
-                    [x - nx * along, y - ny * along, z - nz * along]
-                } else {
-                    vector
-                }
-            };
-            let delta = |point: Point3| {
-                let [x, y, z] = xyz(point);
-                let [ox, oy, oz] = xyz(origin);
-                radial([x - ox, y - oy, z - oz])
-            };
-            let radial_distance = match &self.geometry {
-                Geometry::Point(point) => norm(delta(*point)),
-                Geometry::Ellipse(ellipse, _) => {
-                    let position = ellipse.position();
-                    let center = delta(position.origin());
-                    let a =
-                        radial(xyz(position.x_axis()).map(|v| v * Ivl::from(ellipse.x_radius())));
-                    let b =
-                        radial(xyz(position.y_axis()).map(|v| v * Ivl::from(ellipse.y_radius())));
-                    let aa = dot(a, a);
-                    let bb = dot(b, b);
-                    let half = Ivl::from(0.5);
-                    let mean = dot(center, center) + (aa + bb) * half;
-                    let first = norm([
-                        dot(center, a) * Ivl::from(2.0),
-                        dot(center, b) * Ivl::from(2.0),
-                        Ivl::from(0.0),
-                    ]);
-                    let second = norm([(aa - bb) * half, dot(a, b), Ivl::from(0.0)]);
-                    let variation = first + second;
-                    (mean + Ivl::new(-variation.hi, variation.hi)).sqrt()
-                }
-                Geometry::Hull(_) => return false,
-            };
-            radial_distance - Ivl::from(radius)
-        };
-        let size = self.size().max(origin.max_dimension()) + radius;
-        distance.is_finite() && size.is_finite() && distance.mig() > margin(size)
     }
 
     /// Includes the actual owning curve's zone, abstaining on unknown numeric bounds.
@@ -450,15 +448,49 @@ mod tests {
         assert!(!clear(0.9499));
     }
 
-    #[test]
-    fn an_arc_that_a_plane_crosses_is_not_clear_of_it() {
-        let k = Kernel::default();
-        let (arc, interval) = upper_half(&k);
-        let plane = AnalyticSupport::Plane {
-            placement: Axis2Placement::new(Point3::new(0.0, 0.0, 4.0), Vec3::X, Vec3::Y),
+    fn plane_at(z: f64) -> AnalyticSupport {
+        AnalyticSupport::Plane {
+            placement: Axis2Placement::new(Point3::new(0.0, 0.0, z), Vec3::X, Vec3::Y),
             uv_scale: crate::math::Vec2::new(1.0, 1.0),
             domain: crate::geom::extent2d::Extent2d::default(),
+        }
+    }
+
+    fn clear_of(support: &AnalyticSupport) -> bool {
+        let k = Kernel::default();
+        let (arc, interval) = upper_half(&k);
+        NativeSupport::clear_of_surface(&k, &arc, &interval, support).unwrap()
+    }
+
+    #[test]
+    fn an_arc_is_clear_of_a_plane_it_does_not_reach() {
+        assert!(clear_of(&plane_at(-1.0)));
+        assert!(!clear_of(&plane_at(4.0)));
+    }
+
+    #[test]
+    fn an_arc_is_clear_of_a_sphere_that_passes_it_by_a_micron() {
+        let (sin, cos) = 40f64.to_radians().sin_cos();
+        let sphere = |y: f64| AnalyticSupport::Sphere {
+            placement: Axis2Placement::new(
+                Point3::new(30.0 + 8.0 * cos, y, 8.0 * sin),
+                Vec3::X,
+                Vec3::Y,
+            ),
+            radius: 0.95,
         };
-        assert!(!NativeSupport::clear_of_surface(&k, &arc, &interval, &plane).unwrap());
+        assert!(clear_of(&sphere(0.950_001_013_507_406_8)));
+        assert!(!clear_of(&sphere(0.95)));
+        assert!(!clear_of(&sphere(0.9499)));
+    }
+
+    #[test]
+    fn an_arc_inside_a_cylinder_is_clear_of_it_and_one_it_crosses_is_not() {
+        let about_the_centre = |radius: f64| AnalyticSupport::Cylinder {
+            placement: Axis2Placement::new(Point3::new(30.0, 0.0, 0.0), Vec3::X, Vec3::Y),
+            radius,
+        };
+        assert!(clear_of(&about_the_centre(20.0)));
+        assert!(!clear_of(&about_the_centre(4.0)));
     }
 }
