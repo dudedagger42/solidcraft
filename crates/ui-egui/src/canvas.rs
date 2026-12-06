@@ -2486,8 +2486,13 @@ fn drag_arrow_to(
     let on_handle = hover.is_some_and(crate::place_gizmo::drawn_at);
     let own = (start(tail, ts), ts);
     let seg_id = id.with("arrow segment");
-    let rival_seg = rival.and_then(|r| ui.data(|d| d.get_temp::<(Pos2, Pos2)>(r.with("arrow segment"))));
-    ui.data_mut(|d| d.insert_temp(seg_id, own));
+    let pass = ui.ctx().cumulative_pass_nr();
+    // A rival not drawn in this pass or the one before is gone.
+    let rival_seg = rival
+        .and_then(|r| ui.data(|d| d.get_temp::<(u64, Pos2, Pos2)>(r.with("arrow segment"))))
+        .filter(|(at, ..)| pass.saturating_sub(*at) <= 1)
+        .map(|(_, a, b)| (a, b));
+    ui.data_mut(|d| d.insert_temp(seg_id, (pass, own.0, own.1)));
     // Where another arrow lies along this one, a press on the shared line goes to the arrow whose
     // line is nearer, and on a tie to the shorter one.
     let on_own_stem = |p: Pos2| {

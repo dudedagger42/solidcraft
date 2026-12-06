@@ -1010,6 +1010,22 @@ fn two_sides_on_one_side_each_arrow_takes_a_press_on_its_own_shaft() {
     open(&mut h);
     let (d1, d2) = drag_along_arrow(&mut h, "arrow", 0.85, -0.2);
     assert!((d2 - 15.5).abs() < 1e-9 && d1 > -25.0, "a press on Distance 1's shaft past Distance 2's head moves Distance 1: {d1} {d2}");
+    let mut h = make(json!({"distance":"-27 mm","distance2":"15.5 mm"}));
+    open(&mut h);
+    let (base, _) = crate::canvas::anchor(&h.app, h.app.dialog.as_ref().unwrap()).unwrap();
+    let at = h.at(&json!({"world":[base.x, base.y, base.z]})).unwrap();
+    let bs = egui::pos2(at[0] as f32, at[1] as f32);
+    let along = (crate::scenario::handle_at("arrow2").unwrap() - bs) * 0.5;
+    if let Some(crate::dialogs::Kind::Extrude { distance2, .. }) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+        distance2.clear();
+    }
+    h.frames(4);
+    let (from, to) = (bs + along, bs + along * 1.4);
+    h.step(&json!({"drag":[[from.x, from.y], [to.x, to.y]],"ctrl":true})).unwrap();
+    h.frames(4);
+    let Some(crate::dialogs::Kind::Extrude { distance, .. }) = h.app.dialog.as_ref().map(|d| &d.kind) else { panic!("Extrude") };
+    let d1 = h.app.session.doc.eval(distance, solidcraft_engine::doc::expr::Kind::Length).unwrap();
+    assert!(d1 < -30.0, "with no arrow 2 a press where it lay moves Distance 1: {d1}");
 }
 
 /// Two Sides with the sides opposite (the usual case): each arrow takes a press on its own shaft.
