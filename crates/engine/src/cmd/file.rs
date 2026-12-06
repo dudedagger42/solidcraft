@@ -3193,9 +3193,8 @@ fn write_bytes(
     // Inspect the directory once. A save over the opening limit keeps its history for the next save.
     let reader = if format == "container" { DesignContainerReader::from_written_bytes(&bytes).ok() } else { None };
     let default = solidcraft_io::limits::FileLimits::DEFAULT;
-    let over_default_expanded = format == "container"
-        && solidcraft_io::limits::effective() != default
-        && solidcraft_io::exceeds_expanded_limits(&bytes, default);
+    let over_default_expanded =
+        format == "container" && solidcraft_io::limits::effective() != default && solidcraft_io::exceeds_expanded_limits(&bytes, default);
     let limit_warning = save_limit_warning(
         bytes.len(),
         reader.as_ref().is_some_and(DesignContainerReader::exceeds_expanded_open_limit),
