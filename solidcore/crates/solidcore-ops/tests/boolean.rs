@@ -16,8 +16,8 @@ use solidcore_ops::boolean::{boolean, imprint, union_all, union_all_with, union_
 use solidcore_ops::prism::extrude_planar_regions;
 use solidcore_ops::sweep::{extrude, join_arcs, revolve, zone_tolerance, Curve, DraftCorner, Join};
 use solidcore_ops::{
-    blend, make_box, make_cone, make_sphere, session, Blend, Body, BooleanOp, CheckLevel, Contract,
-    Corners, Error, PointClass,
+    blend, make_box, make_cone, make_sphere, make_torus, session, Blend, Body, BooleanOp, CheckLevel,
+    Contract, Corners, Error, PointClass,
 };
 use solidcore_record::brep::{Brep as Record, Surface};
 use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2};
@@ -7962,7 +7962,7 @@ fn a_notch_whose_wall_passes_a_torus_s_seam_within_the_tolerance_is_cut() {
         )
         .unwrap()
     };
-    for d in [1e-6, 5e-6, 1e-5, 2e-5, 5e-5] {
+    for d in [1e-6, 5e-6, 1e-5, 1.1e-5, 1.4e-5, 2e-5, 5e-5] {
         for side in [1.0, -1.0] {
             let (sin, cos) = det::sin_cos((r + d) / rim);
             let (x, y) = (rim * cos, rim * sin);
@@ -7981,6 +7981,70 @@ fn a_notch_whose_wall_passes_a_torus_s_seam_within_the_tolerance_is_cut() {
             assert!(
                 (v - want).abs() <= 1e-8 * want,
                 "d {d} side {side}: {v} vs {want}"
+            );
+        }
+    }
+}
+
+/// solidcraft#26776: a notch on a half torus's rim, its wall a gap `d` short of the seam plane
+/// y = 0 on either side. The cut must be valid and take the volume of the same notch turned
+/// 40 deg about z, clear of the seam, at every gap.
+#[test]
+#[allow(clippy::disallowed_methods)] // degree conversion, as the tilted-extrusion test above
+fn a_notch_beside_a_half_torus_s_seam_is_cut_at_every_gap() {
+    all_fixes();
+    let (ring, tube, r) = (30.0, 8.0, 0.95);
+    let rim = ring + tube;
+    let half_torus = || {
+        let torus = make_torus([0.0; 3], ring, tube).unwrap();
+        let lower = make_box([-39.0, -39.0, -9.0], [78.0, 78.0, 9.0]).unwrap();
+        boolean(torus, lower, BooleanOp::Subtract).unwrap().unwrap()
+    };
+    let notch = |x: f64, y: f64| {
+        let circle = [Curve::Arc {
+            center: [x, y, 0.0],
+            axis: [0.0, 0.0, 1.0],
+            reference: [1.0, 0.0, 0.0],
+            radius: r,
+            start: 0.0,
+            end: TAU,
+        }];
+        extrude(
+            &circle,
+            [0.0, 0.0, 1.0],
+            4.0,
+            0.0,
+            DraftCorner::Curvature,
+            true,
+        )
+        .unwrap()
+    };
+    let cut_at = |x: f64, y: f64| {
+        boolean(
+            round_tripped(&half_torus()),
+            round_tripped(&notch(x, y)),
+            BooleanOp::Subtract,
+        )
+        .unwrap_or_else(|e| panic!("notch at ({x}, {y}): {e:?}"))
+        .unwrap()
+    };
+    let (sin40, cos40) = det::sin_cos(40.0 * PI / 180.0);
+    for d in [1e-7, 1.0135e-6, 4e-6, 1e-5] {
+        for side in [1.0, -1.0] {
+            let (sin, cos) = det::sin_cos((r + d) / rim);
+            let (x, y) = (rim * cos, side * rim * sin);
+            let turned = cut_at(x * cos40 - y * sin40, x * sin40 + y * cos40);
+            let control = (turned.counts().unwrap(), volume(&turned));
+            let cut = cut_at(x, y);
+            let report = cut.check(CheckLevel::All).unwrap();
+            assert!(report.is_valid(), "d {d} side {side}: {}", report.text);
+            assert_eq!(cut.solid_count().unwrap(), 1, "d {d} side {side}");
+            assert_eq!(cut.counts().unwrap(), control.0, "d {d} side {side}");
+            let v = volume(&cut);
+            assert!(
+                (v - control.1).abs() <= 1e-8 * control.1,
+                "d {d} side {side}: {v} vs {}",
+                control.1
             );
         }
     }
