@@ -139,22 +139,7 @@ impl<'a> NativeSupport<'a> {
         if !surface_zone.is_finite() || surface_zone < 0.0 {
             return false;
         }
-        let (placement, radius) = match support {
-            AnalyticSupport::Plane { placement, .. } => (placement, 0.0),
-            AnalyticSupport::Sphere { placement, radius }
-            | AnalyticSupport::Cylinder { placement, radius } => (placement, *radius),
-            _ => return false,
-        };
-        let origin = placement.origin();
-        let (x_axis, y_axis) = (placement.x_axis(), placement.y_axis());
-        if !axes_are_orthonormal(x_axis, y_axis)
-            || !radius.is_finite()
-            || radius < 0.0
-            || ![origin.x, origin.y, origin.z].iter().all(|v| v.is_finite())
-        {
-            return false;
-        }
-        let Some(axis) = unit(cross(xyz(x_axis), xyz(y_axis))) else {
+        let Some((origin, radius, axis)) = frame(support) else {
             return false;
         };
         let distance = if matches!(support, AnalyticSupport::Plane { .. }) {
@@ -222,22 +207,7 @@ impl<'a> NativeSupport<'a> {
         interval: &Extent1d,
         support: &AnalyticSupport,
     ) -> Result<bool> {
-        let (placement, radius) = match support {
-            AnalyticSupport::Plane { placement, .. } => (placement, 0.0),
-            AnalyticSupport::Sphere { placement, radius }
-            | AnalyticSupport::Cylinder { placement, radius } => (placement, *radius),
-            _ => return Ok(false),
-        };
-        let origin = placement.origin();
-        let (x_axis, y_axis) = (placement.x_axis(), placement.y_axis());
-        if !axes_are_orthonormal(x_axis, y_axis)
-            || !radius.is_finite()
-            || radius < 0.0
-            || ![origin.x, origin.y, origin.z].iter().all(|v| v.is_finite())
-        {
-            return Ok(false);
-        }
-        let Some(axis) = unit(cross(xyz(x_axis), xyz(y_axis))) else {
+        let Some((origin, radius, axis)) = frame(support) else {
             return Ok(false);
         };
         let plane = matches!(support, AnalyticSupport::Plane { .. });
@@ -404,6 +374,27 @@ impl<'a> NativeSupport<'a> {
         };
         projected.is_finite().then_some(projected)
     }
+}
+
+/// A plane, sphere or cylinder's origin, radius (0 for a plane) and unit axis, when its
+/// placement is orthonormal and finite.
+fn frame(support: &AnalyticSupport) -> Option<(Point3, f64, [Ivl; 3])> {
+    let (placement, radius) = match support {
+        AnalyticSupport::Plane { placement, .. } => (placement, 0.0),
+        AnalyticSupport::Sphere { placement, radius }
+        | AnalyticSupport::Cylinder { placement, radius } => (placement, *radius),
+        _ => return None,
+    };
+    let origin = placement.origin();
+    let (x_axis, y_axis) = (placement.x_axis(), placement.y_axis());
+    if !axes_are_orthonormal(x_axis, y_axis)
+        || !radius.is_finite()
+        || radius < 0.0
+        || ![origin.x, origin.y, origin.z].iter().all(|v| v.is_finite())
+    {
+        return None;
+    }
+    Some((origin, radius, unit(cross(xyz(x_axis), xyz(y_axis)))?))
 }
 
 fn xyz(point: Point3) -> [Ivl; 3] {

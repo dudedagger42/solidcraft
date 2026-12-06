@@ -770,7 +770,7 @@ known to its tolerance, not a crossing of the seam (`runs_along_seam`,
 vertex on the seam was left open there (tangency-labs/solidcore#3339). A seam that the other
 face's surface provably misses (proved clear by the rounding of copies alone, with every end of
 it that bounds material outside that surface by the tolerant rule) is not met, whatever the
-curve's stated tolerance (tangency-labs/solidcraft#26776).
+curve's stated tolerance.
 
 A proto vertex can also stand on a seam that no curve meets. Near a tangent touch a crossing is
 known along an edge only to tolerance / sin θ, so one proto vertex (one point, "One point or two")
