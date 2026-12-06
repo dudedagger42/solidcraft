@@ -59,7 +59,23 @@ fn max_part() -> usize {
     max_design()
 }
 fn max_expanded() -> usize {
-    max_step_part().saturating_add(max_design())
+    expanded_in(in_force())
+}
+fn in_force() -> crate::limits::FileLimits {
+    crate::limits::FileLimits { step: max_step_part() as u64, design: max_design() as u64 }
+}
+fn expanded_in(limits: crate::limits::FileLimits) -> usize {
+    usize::try_from(limits.step.saturating_add(limits.design)).unwrap_or(usize::MAX)
+}
+fn part_limit_in(name: &str, limits: crate::limits::FileLimits) -> usize {
+    let limit = if name == FORM_DRAFT_ENTRY {
+        MAX_FORM_DRAFT_BYTES as u64
+    } else if name.ends_with(".step") || name.ends_with(".records") || name.ends_with(".mesh") {
+        limits.step
+    } else {
+        limits.design
+    };
+    usize::try_from(limit).unwrap_or(usize::MAX)
 }
 const MESH_MAGIC: &[u8; 8] = b"SCMESH01";
 const SHADED_MESH_MAGIC: &[u8; 8] = b"SCMESH02";
@@ -143,20 +159,11 @@ thread_local! {
 }
 
 fn checked_expanded() -> usize {
-    let limits = CHECKED_AGAINST.with(std::cell::Cell::get);
-    usize::try_from(limits.step.saturating_add(limits.design)).unwrap_or(usize::MAX)
+    expanded_in(CHECKED_AGAINST.with(std::cell::Cell::get))
 }
 
 fn checked_part_limit(name: &str) -> usize {
-    let limits = CHECKED_AGAINST.with(std::cell::Cell::get);
-    let limit = if name == FORM_DRAFT_ENTRY {
-        MAX_FORM_DRAFT_BYTES as u64
-    } else if name.ends_with(".step") || name.ends_with(".records") || name.ends_with(".mesh") {
-        limits.step
-    } else {
-        limits.design
-    };
-    usize::try_from(limit).unwrap_or(usize::MAX)
+    part_limit_in(name, CHECKED_AGAINST.with(std::cell::Cell::get))
 }
 
 /// [`WRITTEN_LIMITS`] opening against the limits [`exceeds_expanded_limits`] is given.
@@ -251,15 +258,7 @@ impl std::ops::DerefMut for PackageWriter {
 /// The uncompressed size a part may have. STEP, import record and mesh blobs may be larger than
 /// the design file because they are stored compressed when they would not fit otherwise.
 fn part_limit(name: &str) -> usize {
-    if name == FORM_DRAFT_ENTRY {
-        MAX_FORM_DRAFT_BYTES
-    } else if name.ends_with(".step") || name.ends_with(".records") {
-        max_step_part()
-    } else if name.ends_with(".mesh") {
-        max_mesh_part()
-    } else {
-        max_part()
-    }
+    part_limit_in(name, in_force())
 }
 
 impl PackageWriter {
