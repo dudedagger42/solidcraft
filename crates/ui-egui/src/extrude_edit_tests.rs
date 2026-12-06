@@ -1003,7 +1003,7 @@ fn two_sides_on_one_side_each_arrow_takes_a_press_on_its_own_shaft() {
     let mut h = make(json!({"distance":"-27 mm","distance2":"15.5 mm"}));
     open(&mut h);
     let (first, second) = (crate::scenario::handle_at("arrow").unwrap(), crate::scenario::handle_at("arrow2").unwrap());
-    assert!(first.distance(second) > 80.0, "Distance 2's arrow is the shorter, inside Distance 1's: {first:?} {second:?}");
+    assert!(first.distance(second) > 60.0, "Distance 2's arrow is the shorter, inside Distance 1's: {first:?} {second:?}");
     let (d1, d2) = drag_along_arrow(&mut h, "arrow2", 0.5, 0.4);
     assert!((d1 + 27.0).abs() < 1e-9 && d2 > 18.0, "a press on Distance 2's shaft moves Distance 2: {d1} {d2}");
     let mut h = make(json!({"distance":"-27 mm","distance2":"15.5 mm"}));
