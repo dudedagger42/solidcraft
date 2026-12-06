@@ -980,6 +980,28 @@ fn two_sides_second_arrow_stays_put_when_the_first_distance_turns_negative() {
     assert!(first > 0.0 && second > 0.0, "the first arrow turned below the sketch, the second stayed below it: {first} {second}");
 }
 
+/// Two Sides with both distances below the sketch: Distance 2's arrow lies along Distance 1's
+/// (#25589). A press on Distance 2's own shaft takes Distance 2, not Distance 1.
+#[test]
+fn two_sides_on_one_side_second_arrow_takes_a_press_on_its_own_shaft() {
+    let mut h = make(json!({"distance":"-27 mm","distance2":"15.5 mm"}));
+    open(&mut h);
+    let (base, _) = crate::canvas::anchor(&h.app, h.app.dialog.as_ref().unwrap()).unwrap();
+    let at = h.at(&json!({"world":[base.x, base.y, base.z]})).unwrap();
+    let bs = egui::pos2(at[0] as f32, at[1] as f32);
+    let (tip1, tip2) = (crate::scenario::handle_at("arrow").unwrap(), crate::scenario::handle_at("arrow2").unwrap());
+    let along = tip2 - bs;
+    assert!(along.length() > 40.0 && (tip1 - bs).length() > along.length() + 40.0, "the second arrow is the shorter, inside the first: {bs:?} {tip1:?} {tip2:?}");
+    let from = bs + along * 0.5;
+    let to = from + along * 0.4;
+    h.step(&json!({"drag":[[from.x, from.y], [to.x, to.y]],"ctrl":true})).unwrap();
+    h.frames(4);
+    let Some(crate::dialogs::Kind::Extrude { distance, distance2, .. }) = h.app.dialog.as_ref().map(|d| &d.kind) else { panic!("Extrude") };
+    let eval = |text: &str| h.app.session.doc.eval(text, solidcraft_engine::doc::expr::Kind::Length).unwrap();
+    assert!((eval(distance) + 27.0).abs() < 1e-9, "Distance 1 is left alone: {distance}");
+    assert!(eval(distance2) > 18.0, "Distance 2 follows the drag from its own shaft: {distance2}");
+}
+
 /// The texts painted in the main value box in the view, left to right.
 fn value_box_texts(h: &Harness) -> Vec<String> {
     fn walk(shape: &egui::Shape, area: egui::Rect, out: &mut Vec<(f32, String)>) {
