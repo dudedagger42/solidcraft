@@ -8021,8 +8021,8 @@ fn a_notch_beside_a_half_torus_s_seam_is_cut_at_every_gap() {
     };
     let cut_at = |x: f64, y: f64| {
         boolean(
-            round_tripped(&half_torus()),
-            round_tripped(&notch(x, y)),
+            half_torus(),
+            notch(x, y),
             BooleanOp::Subtract,
         )
         .unwrap_or_else(|e| panic!("notch at ({x}, {y}): {e:?}"))
