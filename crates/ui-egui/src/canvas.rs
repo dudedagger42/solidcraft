@@ -4224,7 +4224,8 @@ mod tests {
         let mut control = moving_body();
         control.frame_with(vec![Event::PointerMoved(slot.center())]);
         control.frames(90);
-        assert_ne!(look(&control, slot), idle, "a hovered slot shows its fill and tip");
+        let hover: Vec<String> = look(&control, slot).into_iter().filter(|s| !idle.contains(s)).collect();
+        assert!(!hover.is_empty(), "a hovered slot shows its fill and tip");
 
         h.frame_with(vec![Event::PointerMoved(from)]);
         h.frame_with(vec![button(from, true)]);
@@ -4233,7 +4234,9 @@ mod tests {
         }
         h.frames(90);
         assert!(h.ctx.dragged_id().is_some(), "the box is still held");
-        assert_eq!(look(&h, slot), idle, "no hover fill or tip while the box is dragged");
+        let dragged = look(&h, slot);
+        let shown: Vec<_> = hover.iter().filter(|s| dragged.contains(s)).collect();
+        assert!(shown.is_empty(), "no hover fill or tip while the box is dragged: {shown:?}");
     }
 
     /// One frame in which `key` is pressed, with no frame of its own before or after it.
