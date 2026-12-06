@@ -3063,13 +3063,22 @@ fn errored_cache_note(s: &Session) -> Option<String> {
     }
 }
 
-/// A successful save can exceed the opening limit on disk or when its contents are unpacked.
-fn save_limit_warning(bytes: usize, over_expanded_limit: bool) -> Option<String> {
+/// A successful save can exceed the opening limit in force or the default one, on disk or when its
+/// contents are unpacked.
+fn save_limit_warning(bytes: usize, over_expanded_limit: bool, default: solidcraft_io::limits::FileLimits, over_default_expanded: bool) -> Option<String> {
     let limit = solidcraft_io::limits::max_design_bytes();
     let reason = if bytes > limit {
         format!("Saved, but the design is {} MB, over the {} MB \"Largest file to open\" limit:", bytes >> 20, limit >> 20)
     } else if over_expanded_limit {
         "Design saved. Reopening it requires a higher file-size limit for its unpacked contents.".to_owned()
+    } else if bytes as u64 > default.design {
+        format!(
+            "Saved, but the design is {} MB, over the {} MB default for \"Largest file to open\". A SolidCraft at the default limit needs it raised to open this file.",
+            bytes >> 20,
+            default.design >> 20
+        )
+    } else if over_default_expanded {
+        "Saved, but its unpacked contents are over the default limits. A SolidCraft at the default limit needs them raised to open this file.".to_owned()
     } else {
         return None;
     };
@@ -3177,7 +3186,9 @@ fn write_bytes(
     s.read_only = false;
     // Inspect the directory once. A save over the opening limit keeps its history for the next save.
     let reader = if format == "container" { DesignContainerReader::from_written_bytes(&bytes).ok() } else { None };
-    let limit_warning = save_limit_warning(bytes.len(), reader.as_ref().is_some_and(DesignContainerReader::exceeds_expanded_open_limit));
+    let default = solidcraft_io::limits::FileLimits::DEFAULT;
+    let over_default_expanded = format == "container" && solidcraft_io::exceeds_expanded_limits(&bytes, default);
+    let limit_warning = save_limit_warning(bytes.len(), reader.as_ref().is_some_and(DesignContainerReader::exceeds_expanded_open_limit), default, over_default_expanded);
     let cache_not_saved = missing_save_cache(s, cache, skip_reason, reader.as_ref());
     if let Some(note) = partial_save_cache_note(s, cache, reader.as_ref()) {
         notes.push(note);

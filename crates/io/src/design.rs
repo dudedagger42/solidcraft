@@ -137,6 +137,41 @@ const LIMITS: Limits = Limits {
 /// is still written in full, never refused (data loss), and the caller says it is over the limit.
 const SAVE_LIMITS: Limits = Limits { max_expanded: || usize::MAX, part_limit: |_| usize::MAX, ..LIMITS };
 
+thread_local! {
+    /// The limits [`exceeds_expanded_limits`] checks against while it reads a directory.
+    static CHECKED_AGAINST: std::cell::Cell<crate::limits::FileLimits> = const { std::cell::Cell::new(crate::limits::FileLimits::DEFAULT) };
+}
+
+fn checked_expanded() -> usize {
+    let limits = CHECKED_AGAINST.with(std::cell::Cell::get);
+    usize::try_from(limits.step.saturating_add(limits.design)).unwrap_or(usize::MAX)
+}
+
+fn checked_part_limit(name: &str) -> usize {
+    let limits = CHECKED_AGAINST.with(std::cell::Cell::get);
+    let limit = if name == FORM_DRAFT_ENTRY {
+        MAX_FORM_DRAFT_BYTES as u64
+    } else if name.ends_with(".step") || name.ends_with(".records") || name.ends_with(".mesh") {
+        limits.step
+    } else {
+        limits.design
+    };
+    usize::try_from(limit).unwrap_or(usize::MAX)
+}
+
+/// [`WRITTEN_LIMITS`] opening against the limits [`exceeds_expanded_limits`] is given.
+const CHECKED_LIMITS: Limits = Limits { max_expanded: checked_expanded, part_limit: checked_part_limit, ..WRITTEN_LIMITS };
+
+/// Whether the directory of container `bytes` exceeds a part or total opening limit of `limits`,
+/// as [`DesignContainerReader::exceeds_expanded_open_limit`] reports for the limits in force. False
+/// when the bytes can't be read as a container at all.
+pub fn exceeds_expanded_limits(bytes: &[u8], limits: crate::limits::FileLimits) -> bool {
+    let before = CHECKED_AGAINST.with(|checked| checked.replace(limits));
+    let exceeds = Reader::with_open_limits(Cursor::new(bytes), WRITTEN_LIMITS, Some(CHECKED_LIMITS)).is_ok_and(|reader| reader.exceeds_expanded_open_limit);
+    CHECKED_AGAINST.with(|checked| checked.set(before));
+    exceeds
+}
+
 /// [`LIMITS`] for reading back a container this process just wrote: no open-size check, since the
 /// bytes don't come from outside and a save may be over that limit (#18686).
 const WRITTEN_LIMITS: Limits = Limits { check_size: |_| Ok(()), ..SAVE_LIMITS };
