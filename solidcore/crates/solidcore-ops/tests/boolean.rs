@@ -16,8 +16,8 @@ use solidcore_ops::boolean::{boolean, imprint, union_all, union_all_with, union_
 use solidcore_ops::prism::extrude_planar_regions;
 use solidcore_ops::sweep::{extrude, join_arcs, revolve, zone_tolerance, Curve, DraftCorner, Join};
 use solidcore_ops::{
-    blend, make_box, make_cone, make_sphere, session, Blend, Body, BooleanOp, CheckLevel, Contract,
-    Corners, Error, PointClass,
+    blend, make_box, make_cone, make_sphere, make_torus, session, Blend, Body, BooleanOp, CheckLevel,
+    Contract, Corners, Error, PointClass,
 };
 use solidcore_record::brep::{Brep as Record, Surface};
 use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2};
@@ -7995,18 +7995,10 @@ fn a_notch_beside_a_half_torus_s_seam_is_cut_at_every_gap() {
     all_fixes();
     let (ring, tube, r) = (30.0, 8.0, 0.95);
     let rim = ring + tube;
-    let torus = || {
-        let profile = [Curve::Arc {
-            center: [ring, 0.0, 0.0],
-            axis: [0.0, -1.0, 0.0],
-            reference: [1.0, 0.0, 0.0],
-            radius: tube,
-            start: 0.0,
-            end: TAU,
-        }];
-        let full = revolve(&profile, [0.0; 3], [0.0, 0.0, -1.0], TAU, true).unwrap();
+    let half_torus = || {
+        let torus = make_torus([0.0; 3], ring, tube).unwrap();
         let lower = make_box([-39.0, -39.0, -9.0], [78.0, 78.0, 9.0]).unwrap();
-        boolean(full, lower, BooleanOp::Subtract).unwrap().unwrap()
+        boolean(torus, lower, BooleanOp::Subtract).unwrap().unwrap()
     };
     let notch = |x: f64, y: f64| {
         let circle = [Curve::Arc {
@@ -8029,7 +8021,7 @@ fn a_notch_beside_a_half_torus_s_seam_is_cut_at_every_gap() {
     };
     let cut_at = |x: f64, y: f64| {
         boolean(
-            round_tripped(&torus()),
+            round_tripped(&half_torus()),
             round_tripped(&notch(x, y)),
             BooleanOp::Subtract,
         )
