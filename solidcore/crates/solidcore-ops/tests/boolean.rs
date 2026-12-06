@@ -16,7 +16,7 @@ use solidcore_ops::boolean::{boolean, imprint, union_all, union_all_with, union_
 use solidcore_ops::prism::extrude_planar_regions;
 use solidcore_ops::sweep::{extrude, join_arcs, revolve, zone_tolerance, Curve, DraftCorner, Join};
 use solidcore_ops::{
-    blend, make_box, make_cone, make_sphere, make_torus, session, Blend, Body, BooleanOp, CheckLevel,
+    blend, make_box, make_cone, make_cylinder, make_sphere, make_torus, session, Blend, Body, BooleanOp, CheckLevel,
     Contract, Corners, Error, PointClass,
 };
 use solidcore_record::brep::{Brep as Record, Surface};
@@ -8000,25 +8000,7 @@ fn a_notch_beside_a_half_torus_s_seam_is_cut_at_every_gap() {
         let lower = make_box([-39.0, -39.0, -9.0], [78.0, 78.0, 9.0]).unwrap();
         boolean(torus, lower, BooleanOp::Subtract).unwrap().unwrap()
     };
-    let notch = |x: f64, y: f64| {
-        let circle = [Curve::Arc {
-            center: [x, y, 0.0],
-            axis: [0.0, 0.0, 1.0],
-            reference: [1.0, 0.0, 0.0],
-            radius: r,
-            start: 0.0,
-            end: TAU,
-        }];
-        extrude(
-            &circle,
-            [0.0, 0.0, 1.0],
-            4.0,
-            0.0,
-            DraftCorner::Curvature,
-            true,
-        )
-        .unwrap()
-    };
+    let notch = |x: f64, y: f64| make_cylinder([x, y, 0.0], 0.95, 4.0).unwrap();
     let cut_at = |x: f64, y: f64| {
         boolean(
             round_tripped(&half_torus()),
