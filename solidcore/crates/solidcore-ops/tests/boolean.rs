@@ -16,7 +16,7 @@ use solidcore_ops::boolean::{boolean, imprint, union_all, union_all_with, union_
 use solidcore_ops::prism::extrude_planar_regions;
 use solidcore_ops::sweep::{extrude, join_arcs, revolve, zone_tolerance, Curve, DraftCorner, Join};
 use solidcore_ops::{
-    blend, make_box, make_cone, make_cylinder, make_sphere, make_torus, session, Blend, Body, BooleanOp, CheckLevel,
+    blend, make_box, make_cone, make_sphere, make_torus, session, Blend, Body, BooleanOp, CheckLevel,
     Contract, Corners, Error, PointClass,
 };
 use solidcore_record::brep::{Brep as Record, Surface};
