@@ -4233,7 +4233,8 @@ mod tests {
         let mut control = make();
         control.frame_with(vec![Event::PointerMoved(slot.center())]);
         control.frames(90);
-        let hover: Vec<String> = look(&control, slot).into_iter().filter(|s| !idle.contains(s)).collect();
+        let exact = format!("{slot:?} ");
+        let hover: Vec<String> = look(&control, slot).into_iter().filter(|s| !idle.contains(s) && (s.starts_with(&exact) || !s.starts_with("[["))).collect();
         assert!(!hover.is_empty(), "a hovered slot shows its fill and tip");
 
         let calm = |h: &crate::scenario::Harness, when: &str| {
