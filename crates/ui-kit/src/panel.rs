@@ -767,8 +767,7 @@ impl<'a> Panel<'a> {
         self
     }
 
-    /// The card's height ends here when that is above the viewport's bottom and leaves room for its header
-    /// and footer; its placement is unchanged.
+    /// The card's height ends here, if that leaves room for its header and footer.
     pub fn height_bottom(mut self, bottom: Option<f32>) -> Self {
         self.height_bottom = bottom.filter(|b| b.is_finite());
         self

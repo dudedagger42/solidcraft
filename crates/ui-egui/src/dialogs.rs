@@ -6588,10 +6588,12 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     } else {
         panel.width((card_width(&d) + label_grow).min(max_width)).grow_label(grow_key)
     };
-    // Dragged onto bottom panels, a dialog may cover them; the panel keeps its header and footer clear.
     let x = panel.bounded_anchor(ctx).x;
-    let column =
-        if matches!(side, crate::frame::Side::Right) { egui::Rangef::new(x - panel.width, x) } else { egui::Rangef::new(x, x + panel.width) };
+    let width = panel.width.min(drag_bounds.width().max(0.0));
+    let column = match side {
+        crate::frame::Side::Right => egui::Rangef::new(x - width, x),
+        crate::frame::Side::Left => egui::Rangef::new(x, x + width),
+    };
     // Weld fills the tool height.
     let panel = panel.height_bottom((!weld).then(|| crate::shell::bottom_readout_under(app, drag_bounds, column).bottom()));
     let reset_scroll = d.reset_scroll;

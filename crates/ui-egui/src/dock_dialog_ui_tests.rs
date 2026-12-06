@@ -276,7 +276,15 @@ fn a_tall_operation_dialog_ends_above_history_and_scrolls() {
     assert!(f64::from(body.height()) < content, "the body {body:?} scrolls its {content} px of rows");
     let features = h.app.session.doc.features.len();
     h.step(&json!({"click": {"handle": "dialog:OK"}})).unwrap();
-    h.frames(20);
+    h.frames(2);
+    for _ in 0..500 {
+        if h.app.applying.is_none() {
+            break;
+        }
+        h.frames(1);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    h.frames(2);
     assert!(h.app.dialog.is_none(), "OK closes the dialog");
     assert_eq!(h.app.session.doc.features.len(), features + 1, "OK adds the hole");
 }
