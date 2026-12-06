@@ -7259,15 +7259,39 @@ Shape { geometry Box { size 2 2 2 } }",
 
     #[test]
     fn save_limit_warning_covers_disk_and_expanded_limits() {
+        use solidcraft_io::limits::FileLimits;
         let limit = solidcraft_io::limits::max_design_bytes();
-        assert!(save_limit_warning(limit, false).is_none());
-        let expanded = save_limit_warning(1024, true).unwrap();
+        let default = FileLimits::DEFAULT;
+        assert!(save_limit_warning(limit, false, default, false).is_none());
+        let expanded = save_limit_warning(1024, true, default, false).unwrap();
         assert!(
             expanded.contains("Reopening") && expanded.contains("unpacked") && expanded.contains(solidcraft_io::limits::how_to_raise()),
             "{expanded}"
         );
-        let on_disk = save_limit_warning(limit + 1, false).unwrap();
+        let on_disk = save_limit_warning(limit + 1, false, default, false).unwrap();
         assert!(on_disk.contains("Largest file to open") && on_disk.contains(solidcraft_io::limits::how_to_raise()), "{on_disk}");
+    }
+
+    #[test]
+    fn save_limit_warning_names_the_default_when_the_limit_is_raised() {
+        use solidcraft_io::limits::{FileLimits, MB, how_to_raise};
+        let default = FileLimits { step: MB, design: 2 * MB };
+        let on_disk = save_limit_warning(3 * MB as usize, false, default, false).unwrap();
+        assert!(
+            on_disk.contains("the design is 3 MB, over the 2 MB default for \"Largest file to open\". A SolidCraft at the default limit needs it raised to open this file.")
+                && on_disk.ends_with(how_to_raise()),
+            "{on_disk}"
+        );
+        let unpacked = save_limit_warning(1024, false, default, true).unwrap();
+        assert!(
+            unpacked.contains("Saved, but its unpacked contents are over the default limits. A SolidCraft at the default limit needs them raised to open this file.")
+                && unpacked.ends_with(how_to_raise()),
+            "{unpacked}"
+        );
+        assert!(save_limit_warning(2 * MB as usize, false, default, false).is_none());
+        assert!(save_limit_warning(1024, false, default, false).is_none());
+        let over = save_limit_warning(solidcraft_io::limits::max_design_bytes() + 1, false, default, true).unwrap();
+        assert!(over.contains("over the") && over.contains("\"Largest file to open\" limit:") && !over.contains("default"), "{over}");
     }
 
     #[test]
