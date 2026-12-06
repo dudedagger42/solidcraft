@@ -4198,9 +4198,19 @@ mod tests {
         assert!((main_box(&h).min - first.min - by).length() < 0.5, "and stays there");
     }
 
-    /// #25569: while a value box is dragged, the controls under the pointer show no hover fill and no tip.
-    #[test]
-    fn a_dragged_value_box_leaves_the_navigation_bar_unhovered() {
+    fn extruding() -> crate::scenario::Harness {
+        let mut h = crate::scenario::Harness::new();
+        h.app.run("sketch.create", serde_json::json!({"plane": "XY", "name": "Base"})).unwrap();
+        h.app.run("sketch.rectangle.two_point", serde_json::json!({"p0": [0, 0], "p1": [10, 10]})).unwrap();
+        h.app.run("sketch.finish", serde_json::json!({})).unwrap();
+        h.app.start("solid.extrude");
+        h.frames(7);
+        h
+    }
+
+    /// Press the value box at `press` of its frame, take the pointer over the Fit slot (in `steps`
+    /// frames, or inside the press frame), and see nothing the hovered slot shows on any frame.
+    fn drag_over_the_bar(make: fn() -> crate::scenario::Harness, press: impl Fn(egui::Rect) -> egui::Pos2, steps: usize, same_frame: bool) {
         use egui::{Event, PointerButton, Shape};
         let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
         let look = |h: &crate::scenario::Harness, slot: egui::Rect| {
@@ -4215,28 +4225,67 @@ mod tests {
             seen.sort();
             seen
         };
-        let mut h = moving_body();
-        let first = main_box(&h);
-        let from = egui::pos2(first.left() + 4.0, first.center().y);
+        let mut h = make();
+        let from = press(main_box(&h));
         let slot = crate::scenario::rect_of("nav:slot:fit").expect("the Fit slot is on the bar");
         let idle = look(&h, slot);
 
-        let mut control = moving_body();
+        let mut control = make();
         control.frame_with(vec![Event::PointerMoved(slot.center())]);
         control.frames(90);
         let hover: Vec<String> = look(&control, slot).into_iter().filter(|s| !idle.contains(s)).collect();
         assert!(!hover.is_empty(), "a hovered slot shows its fill and tip");
 
+        let calm = |h: &crate::scenario::Harness, when: &str| {
+            let shown: Vec<_> = hover.iter().filter(|s| look(h, slot).contains(s)).cloned().collect();
+            assert!(shown.is_empty(), "no hover fill or tip {when}: {shown:?}, dragged {:?}", h.ctx.dragged_id());
+        };
         h.frame_with(vec![Event::PointerMoved(from)]);
-        h.frame_with(vec![button(from, true)]);
-        for i in 1..=8 {
-            h.frame_with(vec![Event::PointerMoved(from + (slot.center() - from) * (i as f32 / 8.0))]);
+        if same_frame {
+            h.frame_with(vec![button(from, true), Event::PointerMoved(slot.center())]);
+            calm(&h, "on the press frame");
+        } else {
+            h.frame_with(vec![button(from, true)]);
+            calm(&h, "after the press");
         }
-        h.frames(90);
+        for i in 1..=steps {
+            h.frame_with(vec![Event::PointerMoved(from + (slot.center() - from) * (i as f32 / steps as f32))]);
+            calm(&h, &format!("while the box is dragged (step {i})"));
+        }
+        for _ in 0..90 {
+            h.frame();
+        }
         assert!(h.ctx.dragged_id().is_some(), "the box is still held");
-        let dragged = look(&h, slot);
-        let shown: Vec<_> = hover.iter().filter(|s| dragged.contains(s)).collect();
-        assert!(shown.is_empty(), "no hover fill or tip while the box is dragged: {shown:?}");
+        calm(&h, "while the box is held");
+    }
+
+    /// #25569: while a value box is dragged, the controls under the pointer show no hover fill and no tip.
+    #[test]
+    fn a_dragged_value_box_leaves_the_navigation_bar_unhovered() {
+        drag_over_the_bar(moving_body, |r| egui::pos2(r.left() + 4.0, r.center().y), 8, false);
+    }
+
+    #[test]
+    fn a_dragged_value_box_leaves_the_navigation_bar_unhovered_extrude() {
+        drag_over_the_bar(extruding, |r| egui::pos2(r.left() + 4.0, r.center().y), 8, false);
+    }
+
+    #[test]
+    fn a_dragged_value_box_leaves_the_navigation_bar_unhovered_jump() {
+        drag_over_the_bar(moving_body, |r| egui::pos2(r.left() + 4.0, r.center().y), 1, false);
+    }
+
+    #[test]
+    fn a_dragged_value_box_leaves_the_navigation_bar_unhovered_caption_and_margin() {
+        drag_over_the_bar(moving_body, |r| egui::pos2(r.left() + 30.0, r.center().y), 8, false);
+        drag_over_the_bar(moving_body, |r| egui::pos2(r.left() + 2.5, r.center().y), 8, false);
+        drag_over_the_bar(moving_body, |r| egui::pos2(r.center().x - 30.0, r.top() + 2.5), 8, false);
+        drag_over_the_bar(moving_body, |r| egui::pos2(r.left() + 0.5, r.top() + 0.5), 8, false);
+    }
+
+    #[test]
+    fn a_dragged_value_box_leaves_the_navigation_bar_unhovered_press_frame() {
+        drag_over_the_bar(moving_body, |r| egui::pos2(r.left() + 4.0, r.center().y), 8, true);
     }
 
     /// One frame in which `key` is pressed, with no frame of its own before or after it.
