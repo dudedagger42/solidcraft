@@ -8000,7 +8000,25 @@ fn a_notch_beside_a_half_torus_s_seam_is_cut_at_every_gap() {
         let lower = make_box([-39.0, -39.0, -9.0], [78.0, 78.0, 9.0]).unwrap();
         boolean(torus, lower, BooleanOp::Subtract).unwrap().unwrap()
     };
-    let notch = |x: f64, y: f64| make_cylinder([x, y, 0.0], 0.95, 4.0).unwrap();
+    let notch = |x: f64, y: f64| {
+        let circle = [Curve::Arc {
+            center: [x, y, 0.0],
+            axis: [0.0, 0.0, 1.0],
+            reference: [1.0, 0.0, 0.0],
+            radius: r,
+            start: 0.7,
+            end: 0.7 + TAU,
+        }];
+        extrude(
+            &circle,
+            [0.0, 0.0, 1.0],
+            4.0,
+            0.0,
+            DraftCorner::Curvature,
+            true,
+        )
+        .unwrap()
+    };
     let cut_at = |x: f64, y: f64| {
         boolean(
             round_tripped(&half_torus()),
