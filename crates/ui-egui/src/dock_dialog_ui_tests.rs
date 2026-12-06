@@ -281,10 +281,7 @@ fn a_tall_operation_dialog_ends_above_history_and_scrolls() {
 fn a_dialog_dragged_to_just_above_history_keeps_its_ok() {
     use crate::scenario::Harness;
     use serde_json::json;
-    for (mode, command) in [
-        (crate::ui_kit::LayoutMode::Floating, "solid.hole"),
-        (crate::ui_kit::LayoutMode::Docked, "solid.hole"),
-    ] {
+    for (mode, command) in [(crate::ui_kit::LayoutMode::Floating, "solid.hole"), (crate::ui_kit::LayoutMode::Docked, "solid.hole")] {
         let mut h = Harness::new();
         h.call("ui.set", json!({"layout":mode}));
         h.call("ui.resize", json!({"width": 1400.0, "height": 800.0}));
