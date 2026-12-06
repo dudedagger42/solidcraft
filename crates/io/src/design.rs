@@ -167,7 +167,8 @@ const CHECKED_LIMITS: Limits = Limits { max_expanded: checked_expanded, part_lim
 /// when the bytes can't be read as a container at all.
 pub fn exceeds_expanded_limits(bytes: &[u8], limits: crate::limits::FileLimits) -> bool {
     let before = CHECKED_AGAINST.with(|checked| checked.replace(limits));
-    let exceeds = Reader::with_open_limits(Cursor::new(bytes), WRITTEN_LIMITS, Some(CHECKED_LIMITS)).is_ok_and(|reader| reader.exceeds_expanded_open_limit);
+    let exceeds =
+        Reader::with_open_limits(Cursor::new(bytes), WRITTEN_LIMITS, Some(CHECKED_LIMITS)).is_ok_and(|reader| reader.exceeds_expanded_open_limit);
     CHECKED_AGAINST.with(|checked| checked.set(before));
     exceeds
 }
