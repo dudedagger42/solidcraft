@@ -145,7 +145,7 @@ fn placing_leaves_the_callers_dimensions_as_they_were() {
     let ids = |d: &Drawing| d.dimensions.iter().map(|d| d.id).collect::<Vec<_>>();
     let before = ids(&record);
     let kind = record.dimensions[0].kind.clone();
-    let new = NewDimension { view, kind, offset_mm: None, text: None, decimals: None, override_text: None, choose_diameter: false };
+    let new = NewDimension { view, kind, offset_mm: None, text: None, decimals: None, override_text: None, choose_diameter: false, fit_sheet: false };
     let (dimension, read) = placed(&mut s, &mut record, ADD, new).unwrap().unwrap_or_else(|e| panic!("{}", e.error()));
     assert!(!before.contains(&dimension.id) && read.is_some_and(|r| r.status == Status::Ok));
     assert_eq!(ids(&record), before);
@@ -1226,6 +1226,67 @@ fn a_default_linear_dimension_uses_the_side_inside_the_drawing_space() {
     assert_eq!(automatic["record"]["offset_mm"], json!(-10.0));
     assert_eq!(manual["record"]["offset_mm"], json!(10.0));
     assert!(drawn_box(&sheet, &manual).max.y > paper.y);
+}
+
+/// The box's lower edge is 4 mm above the title block. The usual 10 mm offset puts its
+/// dimension text inside the block, while the opposite offset clears it.
+#[test]
+fn a_default_linear_dimension_keeps_clear_of_the_title_block() {
+    let (mut s, view) = front_view();
+    run(&mut s, "drawing.sheet.set", json!({"sheet": "Sheet 1", "title_block": "compact"}));
+    let view = ids::encode(view);
+    run(&mut s, "drawing.view.edit", json!({"view": view, "set": {"place": {"at": [350.0, 78.0]}}}));
+    let record = &s.drawing("test").unwrap().sheets[0];
+    let space = record.drawing_space().unwrap();
+    let block = record.title_block_outline().unwrap().unwrap();
+    let kind = json!({"linear": {"a": [0, 0, 0], "b": [80, 0, 0], "direction": "horizontal"}});
+    let automatic = run(&mut s, ADD, json!({"view": view, "kind": kind}));
+    let manual = run(&mut s, ADD, json!({"view": view, "kind": kind, "offset_mm": -10.0}));
+    let sheet = sheet_now(&s);
+    let requested = drawn_box(&sheet, &manual);
+    assert!(space.contains(requested.min) && space.contains(requested.max), "the requested dimension {requested:?} leaves {space:?}");
+    assert!(block.overlaps(&requested), "the requested dimension {requested:?} misses the title block {block:?}");
+    let bounds = drawn_box(&sheet, &automatic);
+    assert!(!block.overlaps(&bounds), "the default dimension {bounds:?} overlaps the title block {block:?}");
+    assert!(space.contains(bounds.min) && space.contains(bounds.max), "the default dimension {bounds:?} leaves {space:?}");
+    assert_eq!(automatic["record"]["offset_mm"], json!(10.0));
+    assert_eq!(manual["record"]["offset_mm"], json!(-10.0));
+}
+
+/// A chain can flip above its points. The taller block's baseline needs both a flip and a
+/// shorter offset to bring its outer row inside the border.
+#[test]
+fn default_chain_and_baseline_sets_fit_inside_the_drawing_space() {
+    for (baseline, height, bottom, fitted_offset) in [(false, 30.0, 11.0, 10.0), (true, 251.0, 17.0, 7.0)] {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"length": 80, "width": 40, "height": height, "body_name": "Block"}));
+        run(&mut s, "solid.chamfer", json!({"body": "Block", "edges": [[80, 20, height]], "distance": 10}));
+        run(&mut s, "drawing.create", json!({"template": "iso-a3-part", "omit_first_sheet_title_block": true}));
+        let view = run(
+            &mut s,
+            "drawing.view.base",
+            json!({"sheet": "Sheet 1", "view": "front", "scale": "1:1", "position_mm": [200.0, bottom + height * 0.5]}),
+        )["view"]
+            .clone();
+        let middle = [70.0, 0.0, height];
+        let kind = if baseline {
+            json!({"baseline": {"origin": [0, 0, 0], "targets": [middle, [80.0, 0.0, 0.0]], "direction": "horizontal"}})
+        } else {
+            json!({"chain": {"points": [[0.0, 0.0, 0.0], middle, [80.0, 0.0, 0.0]], "direction": "horizontal"}})
+        };
+        let automatic = run(&mut s, ADD, json!({"view": view, "kind": kind}));
+        let manual = run(&mut s, ADD, json!({"view": view, "kind": kind, "offset_mm": -10.0}));
+        let opposite = run(&mut s, ADD, json!({"view": view, "kind": kind, "offset_mm": 10.0}));
+        let sheet = sheet_now(&s);
+        let space = s.drawing("test").unwrap().sheets[0].drawing_space().unwrap();
+        let fits = |bounds: Aabb2| space.contains(bounds.min) && space.contains(bounds.max);
+        let bounds = drawn_box(&sheet, &automatic);
+        assert!(fits(bounds), "default set {kind} draws at {bounds:?}, outside {space:?}");
+        assert_eq!(automatic["record"]["offset_mm"], json!(fitted_offset));
+        assert_eq!(manual["record"]["offset_mm"], json!(-10.0));
+        assert!(drawn_box(&sheet, &manual).min.y < 0.0);
+        assert_eq!(fits(drawn_box(&sheet, &opposite)), !baseline);
+    }
 }
 
 /// An ordinate set moved out past its view's outline keeps off the next view. The block from the front,
