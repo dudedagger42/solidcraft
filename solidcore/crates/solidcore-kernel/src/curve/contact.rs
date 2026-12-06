@@ -470,7 +470,7 @@ mod tests {
 
     #[test]
     fn an_arc_is_clear_of_a_sphere_that_passes_it_by_a_micron() {
-        let (sin, cos) = 40f64.to_radians().sin_cos();
+        let (sin, cos) = crate::math::det::sin_cos(40f64.to_radians());
         let sphere = |y: f64| AnalyticSupport::Sphere {
             placement: Axis2Placement::new(
                 Point3::new(30.0 + 8.0 * cos, y, 8.0 * sin),
