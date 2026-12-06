@@ -16,8 +16,8 @@ use solidcore_ops::boolean::{boolean, imprint, union_all, union_all_with, union_
 use solidcore_ops::prism::extrude_planar_regions;
 use solidcore_ops::sweep::{extrude, join_arcs, revolve, zone_tolerance, Curve, DraftCorner, Join};
 use solidcore_ops::{
-    blend, make_box, make_cone, make_sphere, make_torus, session, Blend, Body, BooleanOp, CheckLevel,
-    Contract, Corners, Error, PointClass,
+    blend, make_box, make_cone, make_sphere, make_torus, session, Blend, Body, BooleanOp,
+    CheckLevel, Contract, Corners, Error, PointClass,
 };
 use solidcore_record::brep::{Brep as Record, Surface};
 use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2};
@@ -8020,12 +8020,8 @@ fn a_notch_beside_a_half_torus_s_seam_is_cut_at_every_gap() {
         .unwrap()
     };
     let cut_at = |x: f64, y: f64| {
-        boolean(
-            half_torus(),
-            notch(x, y),
-            BooleanOp::Subtract,
-        )
-        .unwrap_or_else(|e| panic!("notch at ({x}, {y}): {e:?}"))
+        boolean(half_torus(), notch(x, y), BooleanOp::Subtract)
+            .unwrap_or_else(|e| panic!("notch at ({x}, {y}): {e:?}"))
         .unwrap()
     };
     let (sin40, cos40) = det::sin_cos(40.0 * PI / 180.0);

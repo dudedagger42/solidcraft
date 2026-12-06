@@ -317,16 +317,15 @@ pub(crate) fn clear_of_surface(
         else {
             return Ok(false);
         };
-        let size = hull
-            .iter()
-            .fold(shape.size(), |size, (point, _)| size.max(point.max_dimension()));
+        let size = hull.iter().fold(shape.size(), |size, (point, _)| {
+            size.max(point.max_dimension())
+        });
         let margin = zone_reach_3d(0.0, size);
         let ends = [
             shape.gap(boxed(first, first_error)),
             shape.gap(boxed(last, last_error)),
         ];
-        if !ends.iter().all(|gap| gap.mig() > margin) || (ends[0].lo > 0.0) != (ends[1].lo > 0.0)
-        {
+        if !ends.iter().all(|gap| gap.mig() > margin) || (ends[0].lo > 0.0) != (ends[1].lo > 0.0) {
             return Ok(false);
         }
         let points: Vec<[Ivl; 3]> = hull.iter().map(|&(p, e)| boxed(p, e)).collect();
