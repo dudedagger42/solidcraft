@@ -6591,4 +6591,11 @@ mod tests {
         let restored = crate::read_design(&modified).unwrap();
         assert_eq!(restored.to_json(), doc.to_json());
     }
+
+    #[test]
+    fn a_container_is_checked_against_the_limits_given() {
+        let bytes = write_design_container(&Document::new("Given limits")).unwrap();
+        assert!(exceeds_expanded_limits(&bytes, crate::limits::FileLimits { step: 1, design: 1 }));
+        assert!(!exceeds_expanded_limits(&bytes, crate::limits::FileLimits::from_mb(64, 64)));
+    }
 }
