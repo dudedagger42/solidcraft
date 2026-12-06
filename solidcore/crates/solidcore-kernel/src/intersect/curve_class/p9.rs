@@ -811,12 +811,10 @@ impl<O: ClassObject> CurveClassification<O> {
         }
         // A seam the other face's surface provably misses is not met, whatever the curve's
         // stated tolerance; its material ends keep the tolerant rule.
-        if ordinary {
-            if let (Some(ends), Some((support, foreign_zone)), Some(source_zone)) = (
-                edge.seam,
+        if let (true, Some(ends)) = (ordinary, edge.seam) {
+            if let (Some((support, foreign_zone)), Some(source_zone)) = (
                 self.native_foreign_support(),
-                NativeSupport::curve(working, &self.interval())
-                    .and_then(|source| source.zone(source_zone)),
+                NativeSupport::curve_zone(working, source_zone),
             ) {
                 let ends_outside = ends.into_iter().flatten().all(|(point, zone)| {
                     NativeSupport::point(point).outside_surface(

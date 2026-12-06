@@ -330,13 +330,20 @@ impl<'a> NativeSupport<'a> {
 
     /// Includes the actual owning curve's zone, abstaining on unknown numeric bounds.
     pub(crate) fn zone(&self, zone: f64) -> Option<f64> {
-        if !zone.is_finite()
-            || zone < 0.0
-            || self.owner_zone.is_some_and(|z| !z.is_finite() || z < 0.0)
+        Self::with_owner_zone(self.owner_zone, zone)
+    }
+
+    /// [`Self::zone`] of `curve`, without building its support.
+    pub(crate) fn curve_zone(curve: &Curve, zone: f64) -> Option<f64> {
+        Self::with_owner_zone(curve.owner_zone_tol_3d(), zone)
+    }
+
+    fn with_owner_zone(owner_zone: Option<f64>, zone: f64) -> Option<f64> {
+        if !zone.is_finite() || zone < 0.0 || owner_zone.is_some_and(|z| !z.is_finite() || z < 0.0)
         {
             return None;
         }
-        Some(zone.max(self.owner_zone.unwrap_or(zone)))
+        Some(zone.max(owner_zone.unwrap_or(zone)))
     }
 
     fn radial(&self) -> Option<RadialSupport> {
@@ -466,6 +473,7 @@ mod tests {
     fn an_arc_is_clear_of_a_plane_it_does_not_reach() {
         assert!(clear_of(&plane_at(-1.0)));
         assert!(!clear_of(&plane_at(4.0)));
+        assert!(clear_of(&plane_at(9.0)));
     }
 
     #[test]
