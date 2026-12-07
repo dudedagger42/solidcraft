@@ -354,13 +354,13 @@
   "case": "20980-fillet-capped-tube-foot-on-front-face-r1",
   "expected": {
     "body_count": 1,
-    "method": "no closed form is claimed here (the thread's derivation is 6.7542380 mm3 added, not re-derived here): the expectation is that it builds one closed body",
+    "method": "no closed form is claimed here: the thread of the issue derives the added volume independently (the section by quadrature, the caps by Pappus: 6.7542380 mm3 on the front face), which is the thread's and not re-derived here. The expectation is that it builds one closed body",
     "outcome": "solid",
     "source": "analytic",
     "sources": [
       "tangency-labs/solidcraft#20980"
     ],
-    "what": "the same block and tube as the all-edges case of this issue, with only the three edges of the tube's foot on the front face rounded R1 (the issue: builds)"
+    "what": "a block (a YZ section (0,0), (60,0), (60,40), (30,40), (0,25) extruded 100 along X; its front face y = 0 meets the slope, which rises 1 in 2, at the sharp edge y = 0, z = 25) with a tube R3 along X from x = 20 to 80 at y = 0.5, z = 25, closed with a sphere R3 at each end, joined; the three edges of the tube's foot on the front face rounded R1 (the issue's own script, case 2, with its picks on the front face only: the issue says this builds, and the same call with the slope's four edges too, which crosses the crease, was refused on the issue's releases and is fixed upstream by #25421, not yet in the track)"
   },
   "expressible": true,
   "operation_expressible": true,
@@ -410,6 +410,6 @@
     "blend_dropping"
   ],
   "ungraded": [],
-  "what": "the same block and tube as the all-edges case of this issue, with only the three edges of the tube's foot on the front face rounded R1 (the issue: builds)",
+  "what": "a block (a YZ section (0,0), (60,0), (60,40), (30,40), (0,25) extruded 100 along X; its front face y = 0 meets the slope, which rises 1 in 2, at the sharp edge y = 0, z = 25) with a tube R3 along X from x = 20 to 80 at y = 0.5, z = 25, closed with a sphere R3 at each end, joined; the three edges of the tube's foot on the front face rounded R1 (the issue's own script, case 2, with its picks on the front face only: the issue says this builds, and the same call with the slope's four edges too, which crosses the crease, was refused on the issue's releases and is fixed upstream by #25421, not yet in the track)",
   "why_not": []
 }
