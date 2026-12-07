@@ -1,4 +1,4 @@
 {
   "issue": "tangency-labs/solidcraft#19184",
-  "reason": "[T] SizeBelowResolution (status 1007): the size 2e-5 is below eight times the body's tolerance 1e-5, the smallest a fillet or chamfer builds; the text also says the picked edge continues tangentially into the corner round, which tangent_chain false does not change. 1e-4 builds on the same body; a chamfer this small is a request the reporter's own acid test makes, and other kernels build it"
+  "reason": "[T] SizeBelowResolution (status 1007): the size 2e-5 is below eight times the body's tolerance 1e-5, the smallest a fillet or chamfer builds; the text also says the picked edge continues tangentially into the corner round, which tangent_chain false does not change. 1e-4 builds on the same body; a chamfer this small is a request the acid-5 test makes, and other kernels build it"
 }

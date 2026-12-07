@@ -266,7 +266,7 @@
   "case": "20532-fillet-foot-and-top-of-a-boss-as-high-as-the-rounds-r0-5",
   "expected": {
     "body_count": 1,
-    "method": "V0 = 3704 pi. The foot round adds the section 0.5^2 (1 - pi/4) hugging the corner (10, 10), its centroid 0.22337 x 0.5 outside the wall; the top round takes the same section from the corner (10, 11), centroid 0.22337 x 0.5 inside the wall. By Pappus V = 3704 pi + 2 pi x 0.25 (1 - pi/4) ((10 + 0.5 x 0.22337) - (10 - 0.5 x 0.22337)) = 11636.534485 mm3",
+    "method": "V0 = 3704 pi. The foot round adds the section 0.5^2 (1 - pi/4) hugging the corner (10, 10), its centroid c x 0.5, c = (5/6 - pi/4)/(1 - pi/4) = 0.2233679389, outside the wall; the top round takes the same section from the corner (10, 11), centroid c x 0.5, c = (5/6 - pi/4)/(1 - pi/4) = 0.2233679389, inside the wall. By Pappus V = 3704 pi + 2 pi x 0.25 (1 - pi/4) ((10 + 0.5 c) - (10 - 0.5 c)) = 11636.534485 mm3",
     "outcome": "solid",
     "source": "analytic",
     "sources": [

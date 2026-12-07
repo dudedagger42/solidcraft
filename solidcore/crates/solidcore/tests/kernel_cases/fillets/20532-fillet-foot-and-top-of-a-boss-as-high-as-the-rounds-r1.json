@@ -269,17 +269,18 @@
   "case": "20532-fillet-foot-and-top-of-a-boss-as-high-as-the-rounds-r1",
   "expected": {
     "body_count": 1,
-    "method": "V0 = pi (400 x 10 + 100 x 1 - 36 x 11) = 3704 pi = 11636.459189 mm3. In the half-plane (rho, z): the foot round (concave, corner (10, 10)) fills the corner between the wall and the disc top outside its ball, centre (11, 11): the added section is bounded by the wall rho = 10, so V_foot = pi integral over z in [10, 11] of (rho_arc(z)^2 - 100) dz = 13.784995 mm3 (rho_arc = 11 - sqrt(1 - (11 - z)^2)). It consumes the whole wall, so the top round (convex, R1) rolls on the boss top z = 11 and on the foot round's surface: its ball, centre (rho_c, 10), touches the foot round's circle externally, (rho_c - 11)^2 + 1 = 4, rho_c = 11 - sqrt 3 (the thread's 'S-shaped' profile); it touches that circle at (11 - sqrt3/2, 10.5), and removes V_top = pi integral over z in [10.5, 11] of (rho_arc(z)^2 - (rho_c + sqrt(1 - (z - 10)^2))^2) dz = 4.987582 mm3. V = V0 + V_foot - V_top = 11645.256602 mm3 (the thread's hand figure 11645.2566 agrees; quadrature by 5-point Gauss on 200 panels)",
+    "method": "V0 = pi (400 x 10 + 100 x 1 - 36 x 11) = 3704 pi = 11636.459189 mm3. Both R1 balls take the whole 1 mm wall. In the half-plane (rho, z) put the foot ball's centre at (a, 11) and the top ball's centre at (a - sqrt 3, 10), the two touching each other: a one-parameter family of S-profiles, and a one-call blend has no order, so it could build any member of it. The two ends: foot first (the thread's build), a = 11, the foot ball still meets the old wall at its top end (10, 11); top first, the top round going first with centre (9, 10), the foot ball then rolls on it, a = 9 + sqrt 3, and the top ball still meets the old wall at its foot (10, 10). The symmetric member, a = 10 + sqrt 3 / 2, crosses the old wall at its middle (10, 10.5). V(a) = 3640 pi + pi [ integral over t in [0, pi/3] of ((a - sin t)^2 - 36) sin t dt + integral over t in [pi/6, pi/2] of ((a - sqrt 3 + cos t)^2 - 36) cos t dt ], evaluated with the elementary antiderivatives: foot first (a = 11) 11645.256617254 (V_foot = 13.785016622, V_top = 4.987588264), symmetric 11636.782356058, top first (a = 9 + sqrt 3) 11628.420872965. V rises with a. The expectation is the interval between the two sequential orders; which member one call should build is not settled, and the control 20532-fillet-foot-then-top-of-a-boss-as-high-as-the-rounds-r1 (foot, then top, in two calls) is meant to fix the upper limit",
     "outcome": "solid",
     "source": "analytic",
     "sources": [
       "tangency-labs/solidcraft#20532"
     ],
-    "tolerance": {
-      "rel": 1e-08
-    },
-    "volume_mm3": 11645.256602,
-    "what": "a disc R20 x 10 with a boss R10 x 1 on top and a bore R6 through both; the boss wall, 1 mm high, has two edges, the circle at its foot (z = 10) and the circle at its top (z = 11), and both are rounded R1 in one call (variant B of the issue: the rounds are as high as the wall). Asked one after the other, foot first, the same edges build"
+    "valid_after_reimport": true,
+    "volume_mm3": [
+      11628.420873,
+      11645.256617
+    ],
+    "what": "a disc R20 x 10 with a boss R10 x 1 on top and a bore R6 through both; the boss wall, 1 mm high, has two edges, the circle at its foot (z = 10) and the circle at its top (z = 11), and both are rounded R1 in one call (variant B of the issue: the rounds are as high as the wall). Asked one after the other, foot first, the same edges build (the thread's build, per the thread)"
   },
   "expressible": true,
   "operation_expressible": true,
@@ -292,7 +293,7 @@
   "result": [],
   "rig": {
     "error": "step 4 (solid.fillet): not supported yet: the fillet is larger than the faces beside its edges allow, at the edge at (-8.179, -5.754, 10.000): one blend runs inside the band another takes off a face they share; the largest radius that fits is 0.5 mm",
-    "known_failing": "[unsupported] [I] NoRoom (not supported yet: the fillet is larger than the faces beside its edges allow; one blend runs inside the band another takes off a face they share; the largest radius that fits is 0.5 mm): the foot round and the top round of a 1 mm wall take the whole wall between them; the issue's 0.45.0 message was 'SMLib's result is not a closed solid', and the one-after-the-other build gives the figure above. Whether one call should build it (the second ball on the first round's surface) is not settled; the expectation is the sequential result",
+    "known_failing": "[unsupported] [I] NoRoom (not supported yet: the fillet is larger than the faces beside its edges allow; one blend runs inside the band another takes off a face they share; the largest radius that fits is 0.5 mm): the foot round and the top round of a 1 mm wall take the whole wall between them; the issue's 0.45.0 message was 'SMLib's result is not a closed solid'. The expectation is the interval between the two sequential orders (top first 11628.4209, foot first 11645.2566); which member one call should build (the second ball on the first round's surface) is not settled",
     "measured": null,
     "refused_with": null,
     "status": "unsupported"

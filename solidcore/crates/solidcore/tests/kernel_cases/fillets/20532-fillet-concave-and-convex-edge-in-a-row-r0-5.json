@@ -371,16 +371,17 @@
   "case": "20532-fillet-concave-and-convex-edge-in-a-row-r0-5",
   "expected": {
     "body_count": 1,
-    "method": "V0 = 30 x 30 x 5 + 5 x 30 x 20 - 5 x 10 x 11 (the notch takes the wall's 10 and the base's 1) = 6950.0000 mm3. The concave round adds r^2 (1 - pi/4) = 0.053650 mm2 x 10 mm = 0.536505 mm3 and the convex one takes the same, so the volume stays at V0 up to what happens at the four vertices where the two meet or end (the issue's hand figure is 6950.0000 and one-after-the-other builds give it). The vertex blends have no closed form, so the expectation is the interval V0 +- 0.11 mm3, the cross-section 0.0537 mm2 times 0.5 mm at each of the four ends, with a factor 1 on that bound as an allowance of this case, not a derivation",
+    "method": "V0 = 30 x 30 x 5 + 5 x 30 x 20 - 5 x 10 x 11 (the notch takes the wall's 10 and the base's 1) = 6950 mm3. Every end of both rounds lies on a plane at right angles to the edge line x = 5, z = 0, and each such plane is already a face of the body there, facing the same way as the end face the round needs: y = 0 is the box's end, and the concave round runs out through it; y = 10 is the wall's notch face, facing +y, where the concave round's added section (x 5 to 5.5, z 0 to 0.5) ends and the convex round's removed section (x 5 to 5.5, z -0.5 to 0) ends, the two sections not overlapping; y = 20 is the notch's other face, facing -y, where the convex round's removed section ends and the base continues past it. So each round is an exact prism of its section r^2 (1 - pi/4) = 0.0536504591506 mm2 over 10 mm, with flat ends coplanar with existing faces: V = 6950 + 0.536504591506 - 0.536504591506 = 6950 mm3 exactly. The result does not depend on the order of the two rounds (the issue builds 6950.0000 one after the other in either order)",
     "outcome": "solid",
     "source": "analytic",
     "sources": [
       "tangency-labs/solidcraft#20532"
     ],
-    "volume_mm3": [
-      6949.89,
-      6950.11
-    ],
+    "tolerance": {
+      "rel": 1e-09
+    },
+    "valid_after_reimport": true,
+    "volume_mm3": 6950,
     "what": "an L of two boxes, a base 30 x 30 x 5 (z -5 to 0) and a wall 5 thick (x 0 to 5, z 0 to 20), with a notch cut from the wall's foot (x 0 to 5, y 10 to 20, z -1 to 10): the line x = 5, z = 0 is then two edges in a row, concave from y = 0 to 10 (the corner between the wall and the base's top) and convex from y = 10 to 20 (the base's top meets the notch's face); both are rounded R0.5 in one call, picked at (5, 5, 0) and (5, 15, 0) (variant C of the issue: a concave and a convex round meeting at a vertex)"
   },
   "expressible": true,
@@ -394,7 +395,7 @@
   "result": [],
   "rig": {
     "error": "step 4 (solid.fillet): invalid input: not supported yet: a convex and a concave round meeting at a vertex of four edges are not supported unless one continues the other across a tangent seam: they lie on opposite sides of their faces there and have no crossing to mitre on, at any size (#10876)",
-    "known_failing": "[unsupported] [I] NoRoom (invalid input: not supported yet: a convex and a concave round meeting at a vertex of four edges are not supported unless one continues the other across a tangent seam; they lie on opposite sides of their faces there and have no crossing to mitre on, at any size; #10876): refused by name; each edge alone builds, and so do the two one after the other in either order",
+    "known_failing": "[unsupported] [I] NoRoom (invalid input: not supported yet: a convex and a concave round meeting at a vertex of four edges are not supported unless one continues the other across a tangent seam; they lie on opposite sides of their faces there and have no crossing to mitre on, at any size; #10876): refused by name; each edge alone builds, and so do the two one after the other in either order (expected 6950 exactly: both rounds end flat on the faces y = 10 and y = 20)",
     "measured": null,
     "refused_with": null,
     "status": "unsupported"

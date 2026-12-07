@@ -410,7 +410,8 @@
     "outcome": "solid",
     "source": "analytic",
     "sources": [
-      "tangency-labs/solidcore#3398"
+      "tangency-labs/solidcore#3398",
+      "tangency-labs/solidcore#3422"
     ],
     "valid_after_reimport": true,
     "what": "a sphere R25 at the origin with a slot 15 wide (x -7.5 to 7.5) cut from z = 16 up through it; the three edges where the slot's walls meet the sphere, picked at (-7.5, 0, 23.848) and (7.5, +-9.666, 21.782), rounded R2 (their tangent chains), then the six edges of the slot's floor ring, picked at (-7.5, 0, 16), (7.5, 0, 16) and (+-8.196, +-15.766, 16), rounded R0.5 (the synthetic body of the 12-03 comment on the issue, which the thread says is the same body and edge set as the ticket it came from) (the control: the thread says it builds)"
@@ -447,7 +448,8 @@
     "status": "pass"
   },
   "sources": [
-    "tangency-labs/solidcore#3398"
+    "tangency-labs/solidcore#3398",
+    "tangency-labs/solidcore#3422"
   ],
   "traced_ops": [
     "make_sphere",

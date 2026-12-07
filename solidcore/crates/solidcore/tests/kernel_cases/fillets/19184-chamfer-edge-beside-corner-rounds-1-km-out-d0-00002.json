@@ -506,7 +506,7 @@
   "case": "19184-chamfer-edge-beside-corner-rounds-1-km-out-d0-00002",
   "expected": {
     "body_count": 1,
-    "method": "the body before the chamfer: the box less the four vertical rounds, 4 x 10 x 1.3^2 (1 - pi/4), and less the top loop's round: the straight sides 2 (27.4 + 17.4) = 89.6 mm of the section 1.29^2 (1 - pi/4), plus the four corner arcs, a torus of 2 pi rho x section with rho = 1.3 - 0.22337 x 1.29 (the removed corner region's centroid lies 0.22337 r from the edge): V0 = 5951.224615 mm3 (a hand-integrated figure; the CLI's measure of that body agrees to 1e-11 relative). The chamfer takes d^2/2 x 27.4 mm3 off the bottom edge, 27.4 mm = 30 - 2 x 1.3 being its straight run between the corner rounds: V = 5951.224615033 mm3 (the issue's expectation is that the stage builds)",
+    "method": "the body before the chamfer: the box less the four vertical rounds, 4 x 10 x 1.3^2 (1 - pi/4), and less the top loop's round: the straight sides 2 (27.4 + 17.4) = 89.6 mm of the section 1.29^2 (1 - pi/4), plus the four corner arcs, a torus of 2 pi rho x section with rho = 1.3 - 0.22337 x 1.29 (the removed corner region's centroid lies 0.22337 r from the edge): V0 = 5951.224615 mm3 (a hand-integrated figure; the CLI's measure of that body agrees to 1e-11 relative). The chamfer takes d^2/2 x 27.4 mm3 off the bottom edge, 27.4 mm = 30 - 2 x 1.3 being its straight run between the corner rounds: V = 5951.224615033 mm3 (the issue's expectation is that the stage builds); the volume cannot see the chamfer (5.5e-9 mm3), so the grade is that it builds, with one chamfer face more than the stage-3 body (the d1e-4 control's raw counts: 19 faces, 43 edges, 26 vertices)",
     "outcome": "solid",
     "source": "analytic",
     "sources": [
@@ -515,6 +515,7 @@
     "tolerance": {
       "abs_mm": 0.0001
     },
+    "valid_after_reimport": true,
     "volume_mm3": 5951.224615,
     "what": "a box 30 x 20 x 10 with its corner at (1000, 1000, 1000), 1 km from the origin (the acid-5 test's first stages): its four vertical edges rounded R1.3, then the top loop (the edge at y = 1000, z = 1010 with its tangent chain: the four sides and the four corner arcs) rounded R1.29, then the bottom edge along X at y = 1000, z = 1000 chamfered 2e-05 x 2e-05 with tangent_chain false"
   },
@@ -529,7 +530,7 @@
   "result": [],
   "rig": {
     "error": "step 4 (solid.chamfer): SMLib chamfer: operation: the blend failed (status 1007): invalid_input: the size 0.00002 is below eight times the body's tolerance 0.00001, the smallest a fillet builds (a picked edge continues tangentially into the edge at (1000.381, 1000.381, 1000.000), which is not blended with it, and the blend cannot end there: with tangent propagation on, tangent_chain: true, its tangent chain is blended as one)",
-    "known_failing": "[unsupported] [T] SizeBelowResolution (status 1007): the size 2e-5 is below eight times the body's tolerance 1e-5, the smallest a fillet or chamfer builds; the text also says the picked edge continues tangentially into the corner round, which tangent_chain false does not change. 1e-4 builds on the same body; a chamfer this small is a request the reporter's own acid test makes, and other kernels build it",
+    "known_failing": "[unsupported] [T] SizeBelowResolution (status 1007): the size 2e-5 is below eight times the body's tolerance 1e-5, the smallest a fillet or chamfer builds; the text also says the picked edge continues tangentially into the corner round, which tangent_chain false does not change. 1e-4 builds on the same body; a chamfer this small is a request the acid-5 test makes, and other kernels build it",
     "measured": null,
     "refused_with": null,
     "status": "fail"

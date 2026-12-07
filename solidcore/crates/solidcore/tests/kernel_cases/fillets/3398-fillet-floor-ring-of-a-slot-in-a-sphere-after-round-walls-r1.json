@@ -409,12 +409,14 @@
   "case": "3398-fillet-floor-ring-of-a-slot-in-a-sphere-after-round-walls-r1",
   "expected": {
     "body_count": 1,
-    "method": "no closed form (the rounds of a slot's walls in a sphere meet the floor ring at oblique vertices); the expectation is an invariant: the R1 round builds one closed, valid body. The thread's bisection puts the last build on 11-25 and the first refusal at the merge of #22381 (11-26)",
+    "method": "no closed form: the floor-to-R2-round edges end in a cusp where the round becomes tangent to the sphere, and the band's floor foot runs off the sliver there. Invariant: one closed, valid body. Lower bound (documentation): V0 = 61939.919397 by quadrature, plus the straight wall parts 2 x 27.037012 x (1 - pi/4), = 61951.523782. The thread's bisection puts the last build on 11-25 and the first refusal at the merge of #22381 (11-26); the same six picks are solidcore#3422's",
     "outcome": "solid",
     "source": "analytic",
     "sources": [
-      "tangency-labs/solidcore#3398"
+      "tangency-labs/solidcore#3398",
+      "tangency-labs/solidcore#3422"
     ],
+    "valid_after_reimport": true,
     "what": "a sphere R25 at the origin with a slot 15 wide (x -7.5 to 7.5) cut from z = 16 up through it; the three edges where the slot's walls meet the sphere, picked at (-7.5, 0, 23.848) and (7.5, +-9.666, 21.782), rounded R2 (their tangent chains), then the six edges of the slot's floor ring, picked at (-7.5, 0, 16), (7.5, 0, 16) and (+-8.196, +-15.766, 16), rounded R1 (the synthetic body of the 12-03 comment on the issue, which the thread says is the same body and edge set as the ticket it came from)"
   },
   "expressible": true,
@@ -428,13 +430,14 @@
   "result": [],
   "rig": {
     "error": "step 4 (solid.fillet): not supported yet: the fillet is larger than the faces beside its edges allow",
-    "known_failing": "[unsupported] [S] NoRoom (not supported yet: the fillet is larger than the faces beside its edges allow, no size named): the R1 round of the slot's floor ring, whose edges meet the R2 rounds of the walls at oblique end vertices, is refused since #22381 (11-26) set a positive trace reach there; R0.5 builds (seen as Z: no size is named)",
+    "known_failing": "[unsupported] [S] NoRoom (not supported yet: the fillet is larger than the faces beside its edges allow, no size named): the R1 round of the slot's floor ring, whose edges meet the R2 rounds of the walls at oblique end vertices, is refused since #22381 (11-26) set a positive trace reach there; R0.5 builds (seen as Z: no size is named) (the report's 11-24 trim_leaks is not reproduced on this body; also #3422)",
     "measured": null,
     "refused_with": null,
     "status": "unsupported"
   },
   "sources": [
-    "tangency-labs/solidcore#3398"
+    "tangency-labs/solidcore#3398",
+    "tangency-labs/solidcore#3422"
   ],
   "traced_ops": [
     "make_sphere",

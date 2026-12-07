@@ -347,17 +347,17 @@
   "case": "20532-fillet-concave-edge-alone-beside-a-notch-r0-5",
   "expected": {
     "body_count": 1,
-    "method": "V0 = 6950.0000 mm3 as in the concave-and-convex case. The round adds r^2 (1 - pi/4) = 0.053650 mm2 x 10 mm = 0.536505 mm3 plus what its two ends add (at most the section times 0.5 mm each, 0.027 mm3 each): V in [V0, V0 + 0.590505]; no closed form for the ends",
+    "method": "V0 + 10 r^2 (1 - pi/4), V0 = 30 x 30 x 5 + 5 x 30 x 20 - 5 x 10 x 11 = 6950 mm3 and r^2 (1 - pi/4) = 0.0536504591506 mm2; the round runs out through the face y = 0 and ends flat on the notch face y = 10",
     "outcome": "solid",
     "source": "analytic",
     "sources": [
       "tangency-labs/solidcraft#20532"
     ],
+    "tolerance": {
+      "rel": 1e-09
+    },
     "valid_after_reimport": true,
-    "volume_mm3": [
-      6950,
-      6950.590505
-    ],
+    "volume_mm3": 6950.5365045915,
     "what": "the L and notch of the concave-and-convex case of this issue, with only the concave edge (x = 5, z = 0, y from 0 to 10), picked at (5, 5, 0), rounded R0.5 with tangent_chain false (the control: the issue says each edge builds alone)"
   },
   "expressible": true,
