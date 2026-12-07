@@ -1,4 +1,4 @@
 {
   "issue": "tangency-labs/solidcraft#24200",
-  "reason": "[I] SMLib fillet: operation: SMLib's result is not a closed solid (the issue's own refusal, before and after #24045): the two rounds' rails are 5e-5 apart, past the solvers' tolerance of 4e-5, so the rails are not split where they nearly touch, and the insertion of the rails into the floor takes them as touching; at 2 r + 1e-4 it builds, and so does the mirrored boss at the +x wall"
+  "reason": "[I] SMLib fillet: operation: SMLib's result is not a closed solid (the issue's own refusal, before and after #24045): the two rounds' rails are 5e-5 apart, past the solvers' tolerance of 4e-5, so the rails are not split where they nearly touch, and the insertion of the rails into the floor takes them as touching; at 2 r + 1e-4 it builds at the -x wall (run on 0.56; the issue reports the +5e-5 placements refused at either wall, and the +x wall was not run)"
 }

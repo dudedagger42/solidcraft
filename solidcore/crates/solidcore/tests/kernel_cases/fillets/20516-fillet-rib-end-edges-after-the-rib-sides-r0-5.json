@@ -533,15 +533,15 @@
   "case": "20516-fillet-rib-end-edges-after-the-rib-sides-r0-5",
   "expected": {
     "body_count": 1,
-    "method": "V0 = 4000 + 160 = 4160. With A = r^2 (1 - pi/4) = 0.053650 the convex edges (two long outer 20 each, the end's outer edge 4 and its two side edges 2 each: 48 long) take 48 A and the concave ones (two long 20 each and the end's line on the wall, 4: 44 long) give back 44 A, so V = 4160 - 4 A = 4159.785 before the eight corners, where the rounds meet. Each corner's overlap or gap is below r^3 / 2 = 0.0625 (a strip's overlap at a right angle is 2 M with M = r^3 (5/6 - pi/4) = 0.0060); there are eight corners, so the interval is 4159.785 +- 0.1",
+    "method": "V0 = 4000 + 160 = 4160. With A = r^2 (1 - pi/4) = 0.053650 the convex edges (two long outer 20 each, the end's outer edge 4 and its two side edges 2 each: 48 long) take 48 A and the concave ones (two long 20 each and the end's line on the wall, 4: 44 long) give back 44 A, so V = 4160 - 4 A = 4159.785 before the eight corners, where the rounds meet. Each corner's overlap or gap is below r^3 / 2 = 0.0625; there are eight corners, so the interval is 4159.785 +- 0.5",
     "outcome": "solid",
     "source": "analytic",
     "sources": [
       "tangency-labs/solidcraft#20516"
     ],
     "volume_mm3": [
-      4159.685,
-      4159.885
+      4159.285,
+      4160.285
     ],
     "what": "a 20 x 5 x 40 wall (x -10 to 10, y -5 to 0) with a 4 x 2 x 20 rib joined on its face y = 0 (x -2 to 2, z 10 to 30); the rib's four long edges rounded 0.5 (two outer, two where it meets the wall), then the four edges of the rib's top end at z = 30 (the outer edge, the two side edges and the line where the end meets the wall) rounded 0.5 in a second call (variant C of the thread; the issue quotes Fillet Corner Error: Corner Edge Computation Failure)"
   },

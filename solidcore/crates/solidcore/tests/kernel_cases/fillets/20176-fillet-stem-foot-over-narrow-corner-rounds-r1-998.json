@@ -928,15 +928,15 @@
   "case": "20176-fillet-stem-foot-over-narrow-corner-rounds-r1-998",
   "expected": {
     "body_count": 1,
-    "method": "no closed form for the stem on the revolved bar. The model before the foot round measures one closed body of 380336.75 mm3 (the report's own measurement); the foot round fills a concave edge, so it only adds material: V >= V0. It adds at most r^2 (1 - pi/4) = 0.8567 mm2 of section along the foot loop: the outline of the stem is 128.01 mm long (the sum of its five arcs and its one line) and the loop rises and falls by at most 2 * 22.5 = 45 mm over the bar's bulge, so its length is at most 173.01 and V <= 380484.96",
+    "method": "no closed form for the stem on the revolved bar. The body before the foot round is derived from the script by integration (no kernel): the bar pi * int R(x)^2 dx with the R5 and R10 profile rounds as tangent circles = 330341.110; the stem above the bar, the outline area 1186.198 integrated with 62 - sqrt(R^2 - y^2) = 49996.543; the six R2 corner rounds, each r^2 (tan(phi / 2) - phi / 2) times its height above the bar, taking at the convex turns (19.08, 23.30, 6.32 degrees) and adding at the concave kinks (5.31, 3.11, 9.05 degrees) = -0.780; V0 = 380336.873 (the reporter's own measurement, 380336.75, agrees to 3e-7). The foot round fills a concave edge, so it only adds material: V >= 380336.8 (V0 rounded down). The bar is convex and its ridge (y = 0) and bulge top (x = 0) lie inside the stem's footprint, so the bar falls away from every foot point and the empty wedge at the foot is at least 90 degrees: the round's section is at most r^2 (1 - pi/4) = 0.8567 mm2. The outline of the stem is 128.01 mm long (five arcs and one line); the 3D foot loop is 132.62 mm, and the Pappus lengthening of the section's centroid path is at most 11.2 mm at R8, so the length is at most 173.01 and V <= 380485.09",
     "outcome": "solid",
     "source": "analytic",
     "sources": [
       "tangency-labs/solidcraft#20176"
     ],
     "volume_mm3": [
-      380336.75,
-      380484.96
+      380336.8,
+      380485.09
     ],
     "what": "a bar made by revolving a profile about X (outer radius 17.5 to 22.5 mm with a bulge in the middle, its profile corners rounded 5 and 10), a D-shaped stem profile at z = 65 (arcs and one line, about 43 x 33 mm) extruded 55 mm down and joined to the bar so it runs into the bulge, the stem's six vertical edges rounded 2 (tangent_chain false: the R2 corner rounds, three of them concave faces 0.11 to 0.32 mm wide where the outline kinks inward), then the edge where the stem meets the bar rounded 1.998 along its tangent chain all the way round the stem (the script of #19949, its last step at radius 1.998 instead of 8)"
   },
@@ -951,7 +951,7 @@
   "result": [],
   "rig": {
     "error": "step 22 (solid.fillet): SMLib fillet: operation: the blend failed (status 1001): not_found: the fillet edge matches none of the 41 edges of the fillet B-rep (tangent propagation blended the picked edges' tangent chain with them; with it off, tangent_chain: false, only the picked edges are blended)",
-    "known_failing": "[unsupported] [S] SMLib status 1001 (not_found: the fillet edge matches none of the 41 edges of the fillet B-rep; the issue quotes status 1001, Fillet Surface Computation Failure, at 1.9 and 1.99, and says its search of the largest radius tries 1.998 and fails this way): the blends of the three narrow corner edges are a few thousandths of a millimetre long ((2 - r) times the kink's angle); R1.5 and R1.9 build (R1.9 is a passing case here), R1.95 and R1.99 are refused by SolidCraft's check of the built result (SmBrep gap tests), R2.5 is refused naming 2 mm",
+    "known_failing": "[unsupported] [S] SMLib status 1001 (not_found: the fillet edge matches none of the 41 edges of the fillet B-rep; the issue quotes status 1001, Fillet Surface Computation Failure, at 1.9 and 1.99, and says its search of the largest radius tries 1.998 and fails this way): the blends of the three narrow corner edges are a few thousandths of a millimetre long ((2 - r) times the kink's angle); R1.5 and R1.9 build (R1.9 is a passing case here), the issue's own R1.99 still does not build on 0.56 (nor R1.95): the kernel's body fails SolidCraft's result check (SmBrep gap tests), which the corpus cannot grade yet (a 1.99 stand-in is a follow-up for when the rig grades that check); R2.5 is refused naming 2 mm",
     "measured": null,
     "refused_with": null,
     "status": "fail"

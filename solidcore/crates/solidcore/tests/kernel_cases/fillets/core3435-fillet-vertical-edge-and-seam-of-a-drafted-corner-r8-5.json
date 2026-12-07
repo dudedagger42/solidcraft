@@ -679,10 +679,10 @@
       }
     }
   ],
-  "case": "3435-fillet-vertical-edge-and-seam-of-a-drafted-corner-r8-5",
+  "case": "core3435-fillet-vertical-edge-and-seam-of-a-drafted-corner-r8-5",
   "expected": {
     "body_count": 1,
-    "method": "V0 of the drafted box: the section is (300 + t)(150 + t) with t = (60 - z) tan 8 degrees, so V0 = 300 * 150 * 60 + 450 * 1800 tan 8 + 72000 tan^2 8 = 2815260.2. The top rounds: the two undrafted top edges (300 and 150 long, 90 degrees) take A90 = r^2 (1 - pi/4) = 15.505 mm2 each along their length, the two drafted ones (98 degrees inside) A98 = r^2 (cot 49 degrees - (pi - 1.7104) / 2) = 11.105 mm2: 450 (15.505 + 11.105) = 11974.5, of which the four corners give back at most r^3 each (the overlap lies inside a cube of r): 2456.5. The two vertical rounds take at most A90 * 60 / cos 8 degrees = 939 each, and their seam parts at most 14 * A90 = 217 each. So V is in [V0 - 11974.5 - 2 (939 + 217), V0 + 2456.5 - 11974.5] with no tighter closed form for the corners, which is what the rounds' meeting at the drafted corner would pin",
+    "method": "V0 of the drafted box: the section is (300 + t)(150 + t) with t = (60 - z) tan 8 degrees, so V0 = 300 * 150 * 60 + 450 * 1800 tan 8 + 72000 tan^2 8 = 2815260.2. The top rounds: the two undrafted top edges (300 and 150 long, 90 degrees) take A90 = r^2 (1 - pi/4) = 15.505 mm2 each along their length, the two drafted ones (98 degrees inside) A98 = r^2 (cot 49 degrees - (pi - 1.7104) / 2) = 11.105 mm2: 450 (15.505 + 11.105) = 11974.5, of which the four corners give back at most r^3 each (the overlap lies inside a cube of r): 2456.5. The two vertical rounds take at most A90 * 61.18 = 949 each (the drafted corner's edge is 60 sqrt(1 + 2 tan^2 8 degrees) = 61.18 long, its two faces meet at 91.1 degrees so its section is below A90; the far corner's edge is 60 long), and their seam parts at most 14 * A90 = 217 each. So V is in [V0 - 11974.5 - 2 (949 + 217), V0 + 2456.5 - 11974.5] with no tighter closed form for the corners, which is what the rounds' meeting at the drafted corner would pin",
     "outcome": "solid",
     "source": "analytic",
     "sources": [
@@ -692,7 +692,7 @@
       2800900.0,
       2805750.0
     ],
-    "what": "a 300 x 150 x 60 box at (100, 100, 0) with its faces y = 100 and x = 100 drafted 8 degrees about the neutral plane z = 60 (leaning outward going down, so the drafted corner's vertical edge runs from (100, 100, 60) to (98.59, 98.59, 50)); the four top edges rounded 8.5, then the vertical edge at the far corner (400, 250) with the seam of its top round (tangent_chain false), then the vertical edge of the drafted corner with the seam of its top round (the issue's three rounds in its order; the issue quotes the last as refused, larger than the faces beside its edges allow, and it builds today)"
+    "what": "solidcore#3435: a 300 x 150 x 60 box at (100, 100, 0) with its faces y = 100 and x = 100 drafted 8 degrees about the neutral plane z = 60 (leaning outward going down, so the drafted corner's vertical edge runs from (100, 100, 60) to (98.59, 98.59, 50)); the four top edges rounded 8.5, then the vertical edge at the far corner (400, 250) with the seam of its top round (tangent_chain false), then the vertical edge of the drafted corner with the seam of its top round (the issue's three rounds in its order; the issue quotes the last as refused, larger than the faces beside its edges allow, and it builds today)"
   },
   "expressible": true,
   "operation_expressible": true,
@@ -704,7 +704,7 @@
       "vertices": 18
     }
   },
-  "records": "3435-fillet-vertical-edge-and-seam-of-a-drafted-corner-r8-5.bodies.json.gz",
+  "records": "core3435-fillet-vertical-edge-and-seam-of-a-drafted-corner-r8-5.bodies.json.gz",
   "result": [
     {
       "body": "Body1",
@@ -745,6 +745,6 @@
     "blend_dropping_turns"
   ],
   "ungraded": [],
-  "what": "a 300 x 150 x 60 box at (100, 100, 0) with its faces y = 100 and x = 100 drafted 8 degrees about the neutral plane z = 60 (leaning outward going down, so the drafted corner's vertical edge runs from (100, 100, 60) to (98.59, 98.59, 50)); the four top edges rounded 8.5, then the vertical edge at the far corner (400, 250) with the seam of its top round (tangent_chain false), then the vertical edge of the drafted corner with the seam of its top round (the issue's three rounds in its order; the issue quotes the last as refused, larger than the faces beside its edges allow, and it builds today)",
+  "what": "solidcore#3435: a 300 x 150 x 60 box at (100, 100, 0) with its faces y = 100 and x = 100 drafted 8 degrees about the neutral plane z = 60 (leaning outward going down, so the drafted corner's vertical edge runs from (100, 100, 60) to (98.59, 98.59, 50)); the four top edges rounded 8.5, then the vertical edge at the far corner (400, 250) with the seam of its top round (tangent_chain false), then the vertical edge of the drafted corner with the seam of its top round (the issue's three rounds in its order; the issue quotes the last as refused, larger than the faces beside its edges allow, and it builds today)",
   "why_not": []
 }

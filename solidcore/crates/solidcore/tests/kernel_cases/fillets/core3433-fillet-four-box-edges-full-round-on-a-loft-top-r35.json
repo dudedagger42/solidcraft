@@ -527,7 +527,7 @@
       }
     }
   ],
-  "case": "3433-fillet-four-box-edges-full-round-on-a-loft-top-r35",
+  "case": "core3433-fillet-four-box-edges-full-round-on-a-loft-top-r35",
   "expected": {
     "body_count": 1,
     "method": "the loft's section is a rectangle with sides linear in z (70 + 70 t, 50 + 20 t, t in 0..1), so its volume is 100 * (3500 + (1400 + 3500) / 2 + 1400 / 3) = 641666.667. The rounded box is a stadium prism, the 140 x 70 rectangle with its corners rounded 35: 70 * 70 + pi * 35^2 = 8748.451 mm2, 50 high: 437422.550. The expected solid is the one the issue gets by rounding the box first and then joining it: V = 1079089.217",
@@ -549,11 +549,11 @@
     "kernel_error": "the blend failed (status 1001): trim_leaks: the faces the rails enclose reach past the rails (the trim loop does not separate): the faces a fillet's rails enclose on the body reach past its rails (the trim leaks)",
     "ran": false
   },
-  "records": "3433-fillet-four-box-edges-full-round-on-a-loft-top-r35.bodies.json.gz",
+  "records": "core3433-fillet-four-box-edges-full-round-on-a-loft-top-r35.bodies.json.gz",
   "result": [],
   "rig": {
     "error": "step 9 (solid.fillet): SMLib fillet: operation: the blend failed (status 1001): stage_failed: a rail's edge of the fillet B-rep lies between two faces, neither of them this fillet's own, though every rail is an edge of its own fillet's face (failing edge: pick #1/4 at (-70.000, -35.000, 125.000))",
-    "known_failing": "[unsupported] [S] SMLib status 1001 (stage_failed: a rail's edge of the fillet B-rep lies between two faces, neither of them this fillet's own, though every rail is an edge of its own fillet's face; failing edge pick 1 at (-70.000, -35.000, 125.000)): the round's feet end where the box's edges run straight on into the loft's corner edges; R3 builds, R25 gives trim_leaks, the box rounded before it is joined builds",
+    "known_failing": "[unsupported] [S] SMLib status 1001 (stage_failed: a rail's edge of the fillet B-rep lies between two faces, neither of them this fillet's own, though every rail is an edge of its own fillet's face; failing edge pick 1 at (-70.000, -35.000, 125.000)): the round's feet end where the box's edges run straight on into the loft's corner edges; R3 builds (run here); R25 gives trim_leaks and the box rounded before it is joined builds (the issue, on 0.51.0-nightly, not run here)",
     "measured": null,
     "refused_with": null,
     "status": "fail"

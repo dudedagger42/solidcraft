@@ -261,15 +261,15 @@
   "case": "20516-fillet-top-edges-of-a-cylinder-with-a-flat-at-y-6-r2",
   "expected": {
     "body_count": 1,
-    "method": "V0 = 20 (pi 10^2 - segment) with the segment 10^2 acos(0.6) - 6 * 8 = 44.7295, so V0 = 5388.5949. Removed along the loop at r = 2: the flat's edge (16 long, 90 degrees) takes A * 16 with A = r^2 (1 - pi/4) = 0.858407; the arc (sweep 253.74 degrees = 4.42870 rad, convex, radius 10) takes the section turned about the axis (Pappus), 4.42870 (A * 10 - M) with M = r^3 (5/6 - pi/4) the section's first moment about the wall = 0.383373: 36.3237. At each of the two corners (interior angle 126.87 degrees) the two strips overlap by 2 M cot(63.43 degrees) = 0.3834, which is given back: V = 5388.5949 - 13.7345 - 36.3237 + 0.7667 = 5339.310. The same formula gives 5006.483 and 3100.196 for the flat at y = 5 and y = 0, where the issue measures builds of 5006.4889 and 3100.2293 (the corner is a curved mitre, which the formula takes as straight: 0.006 and 0.034 apart), so the interval is +-0.1",
+    "method": "V0 = 20 (pi 10^2 - segment) with the segment 10^2 acos(0.6) - 6 * 8 = 44.7295, so V0 = 5388.5949. Removed along the loop at r = 2: the flat's edge (16 long, 90 degrees) takes A * 16 with A = r^2 (1 - pi/4) = 0.858407; the arc (sweep 253.74 degrees = 4.42870 rad, convex, radius 10) takes the section turned about the axis (Pappus), 4.42870 (A * 10 - M) with M = r^3 (5/6 - pi/4) the section's first moment about the wall = 0.383373: 36.3237. At each of the two corners (interior angle 126.87 degrees) the two strips overlap by 2 M cot(63.43 degrees) = 0.3834, which is given back: V = 5388.5949 - 13.7345 - 36.3237 + 0.7667 = 5339.310. The corner is a curved mitre (a cylinder round meets a plane round), which the formula takes as straight; its overlap is at most the section A = 0.858 along the strip's length r cot(63.43 degrees) = 1 at the corner, so each corner's term is off by at most 0.858 (the formula gives 0.383) and the two corners by at most 1.72: the interval is V +- 1.72",
     "outcome": "solid",
     "source": "analytic",
     "sources": [
       "tangency-labs/solidcraft#20516"
     ],
     "volume_mm3": [
-      5339.2,
-      5339.4
+      5337.59,
+      5341.03
     ],
     "what": "a cylinder R10 and 20 high (axis Z) with a flat cut at y = 6 (a 20 x 10 x 20 box removed from y = 6 up), then the flat's top edge and the cylinder's top arc rounded 2 in one call (one closed loop: the flat's top edge meets the arc at the two corners (+-8, 6, 20), where they are not tangent); the issue's own first script"
   },
