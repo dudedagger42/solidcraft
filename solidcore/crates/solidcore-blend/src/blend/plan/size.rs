@@ -312,7 +312,7 @@ pub fn size_through_bracketed(
         ));
     }
     let mut g = |r: f64| -> Result<f64> { Ok(distance(q + n * r)? - r) };
-    if !(g(0.0)? > 0.0) || g(upper)? > 0.0 {
+    if !(g(0.0)? > 0.0 && g(upper)? <= 0.0) {
         return Ok(None);
     }
     let (mut lo, mut hi) = (0.0_f64, upper);
@@ -586,7 +586,7 @@ pub fn bands_meet(on: [&BallSide; 2], others: [&BallSide; 2]) -> Option<f64> {
         let n = foot.normal(origin)?;
         let m = m * other.sign;
         let den = 1.0 - m.dot(n);
-        if !(den > 0.0) {
+        if !(den > 0.0 && den.is_finite()) {
             return None;
         }
         // r(q) = (q - o) . m / den: its value at the plane's origin and its slope on the plane
@@ -610,8 +610,10 @@ pub fn bands_meet(on: [&BallSide; 2], others: [&BallSide; 2]) -> Option<f64> {
 pub fn collapse_size(foot: &BallSide) -> Option<f64> {
     let radius = match foot.surface {
         Implicit::Cone {
-            radius, tan_angle, ..
-        } if tan_angle == 0.0 => radius,
+            radius,
+            tan_angle: 0.0,
+            ..
+        } => radius,
         Implicit::Sphere { radius, .. } => radius,
         _ => return None,
     };
