@@ -124,6 +124,9 @@ pub(crate) fn toggle_radial(t: &mut Tool) -> bool {
 
 /// `live` measures a circle's size as a diameter and an arc's as a radius: the box shows the one its label names.
 fn radial_live(t: &Tool, mut lv: Vec<(f64, Vec2)>) -> Vec<(f64, Vec2)> {
+    if t.radial.is_none() || !has_radial_box(t.cmd) {
+        return lv;
+    }
     let circle = t.cmd.starts_with("sketch.circle.");
     for (b, v) in t.dims.iter().zip(&mut lv) {
         match (b.label, circle) {
