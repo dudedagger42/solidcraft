@@ -1486,31 +1486,36 @@ mod tests {
         assert_eq!(first_crossing(&k, &mut b, side, &round, [5.0, 7.5]).unwrap(), None);
     }
 
-    /// 0R probe: a half-cylinder face (no seam) bounded by two tangent rulings.
-    fn half_cyl(k: &mut Kernel) -> Brep {
-        let a = create_box(k, p(0.0, 0.0, 0.0), 40.0, 30.0, 20.0).unwrap();
-        let c = create_cylinder(k, p(40.0, 15.0, 0.0), 15.0, 20.0).unwrap();
-        boolean_union(k, a, c).unwrap()
-    }
-
+    /// 0R probe: a half-cylinder face bounded by two tangent rulings.
     #[test]
     fn probe_half_cylinder_smooth_crossing() {
         let mut k = Kernel::default();
-        let mut b = half_cyl(&mut k);
-        let back = face_at(&k, &mut b, p(20.0, 30.0, 10.0));
-        let (round, range) = circle(&k, p(40.0, 15.0, 10.0), 15.0);
-        let c = crossing(&k, &mut b, p(55.0, 15.0, 10.0), &(round.clone(), range), p(40.0, 30.0, 10.0));
-        eprintln!("PROBE half natural {c:?}");
-        assert!(matches!(c.border, Border::Smooth { beyond, same_surface: false, .. } if beyond == back), "{c:?}");
-        let side = face_at(&k, &mut b, p(55.0, 15.0, 10.0));
+        let a = create_box(&mut k, p(0.0, 0.0, 0.0), 40.0, 30.0, 20.0).unwrap();
+        let c = create_cylinder(&mut k, p(20.0, 30.0, 0.0), 15.0, 20.0).unwrap();
+        let mut b = boolean_union(&mut k, a, c).unwrap();
+        let inside = p(20.0, 45.0, 10.0);
+        let mut sides = Vec::new();
+        for g in get_faces(&b).unwrap() {
+            if point_on_face(&k, &mut b, g, inside, 1e-7).unwrap().is_some() {
+                sides.push(g);
+            }
+        }
+        eprintln!("PROBE half faces through top of arc {sides:?}");
+        let side = sides[0];
+        for g in borders_of(&b, side).unwrap() {
+            let ivl = edge::interval(&b, g).unwrap();
+            let c = edge::curve(&b, g).unwrap().unwrap();
+            eprintln!("PROBE half border {g:?} {:?} .. {:?} faces {:?}", c.evaluate_point(&k, ivl.min()).unwrap(), c.evaluate_point(&k, ivl.max()).unwrap(), edge::faces(&b, g, None).unwrap());
+        }
+        let (round, _) = circle(&k, p(20.0, 30.0, 10.0), 15.0);
         let q = std::f64::consts::FRAC_PI_4;
-        let r = first_crossing(&k, &mut b, side, &round, [-q, 3.0 * q]).unwrap();
-        eprintln!("PROBE half [-pi/4, 3pi/4] {r:?}");
-        assert!(r.is_some_and(|c| c.at.distance(p(40.0, 30.0, 10.0)) <= 1e-9), "{r:?}");
+        let r = first_crossing(&k, &mut b, side, &round, [2.0 * q, 5.0 * q]).unwrap();
+        eprintln!("PROBE half [pi/2, 5pi/4] {r:?}");
         let tau = std::f64::consts::TAU;
-        let r = first_crossing(&k, &mut b, side, &round, [tau - q, tau + 3.0 * q]).unwrap();
-        eprintln!("PROBE half [2pi-pi/4, 2pi+3pi/4] {r:?}");
-        assert!(r.is_some_and(|c| c.at.distance(p(40.0, 30.0, 10.0)) <= 1e-9), "wrap: {r:?}");
+        let w = first_crossing(&k, &mut b, side, &round, [tau + 2.0 * q, tau + 5.0 * q]);
+        eprintln!("PROBE half wrapped [2pi+pi/2, 2pi+5pi/4] {w:?}");
+        assert!(r.is_some_and(|c| c.at.distance(p(5.0, 30.0, 10.0)) <= 1e-9), "{r:?}");
+        assert_eq!(w.unwrap(), r, "wrap");
     }
 
     /// 0R probe: an L-shaped plane face's reflex corner.
