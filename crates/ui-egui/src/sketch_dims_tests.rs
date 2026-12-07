@@ -1924,5 +1924,9 @@ fn menu_row_click_switches_and_places_nothing() {
     assert!(state.sketch(h.app.session.active_sketch.unwrap()).unwrap().sketch.curves.is_empty(), "row click placed a circle");
     type_value(&mut h, "5");
     h.step(&json!({"key": "Enter"})).unwrap();
-    assert!(sketch_constraints(&h).iter().any(|k| matches!(k, ConstraintKind::Radius { value, .. } if (*value - 5.0).abs() < 1e-6)), "{:?}", sketch_constraints(&h));
+    assert!(
+        sketch_constraints(&h).iter().any(|k| matches!(k, ConstraintKind::Radius { value, .. } if (*value - 5.0).abs() < 1e-6)),
+        "{:?}",
+        sketch_constraints(&h)
+    );
 }
