@@ -303,13 +303,13 @@
   "case": "11429-fillet-upright-at-17-degree-turn-after-top-rounds-r1",
   "expected": {
     "body_count": 1,
-    "method": "after the top rounds, the upright edge runs at its top end into the crease where the two R2 top rounds meet, on in its own direction; the R1 round (smaller than the top rounds' R2, which builds) rolls on the two side faces, 17 degrees apart, and carries on along that shallow crease between the top rounds; nothing in the faces it rolls on is narrower than its setback (r tan(8.5 deg) = 0.149): one closed valid solid",
+    "method": "the three edges meet at the 17 degree vertex in one blend; the R1 upright shares the corner with the two R2 top rounds of the same call, and the call is refused for that mix of sizes while R2 alone builds; nothing in the faces they roll on is narrower than the setback (r tan(8.5 deg) = 0.149): one closed valid solid",
     "outcome": "solid",
     "source": "invariants",
     "sources": [
       "tangency-labs/solidcraft#11429"
     ],
-    "what": "a 20 high prism whose outline turns 17 degrees at one corner: the two top edges meeting at that corner rounded R2, then the upright edge at the corner rounded R1 (tangent chain on)"
+    "what": "a 20 high prism whose outline turns 17 degrees at one corner: the two top edges meeting at that corner and the upright edge at the corner blended in one call, R2, R2 and R1 (SolidCraft re-blends the earlier round's edges together with the new one)"
   },
   "expressible": true,
   "operation_expressible": true,
@@ -340,6 +340,6 @@
     "blend_dropping"
   ],
   "ungraded": [],
-  "what": "a 20 high prism whose outline turns 17 degrees at one corner: the two top edges meeting at that corner rounded R2, then the upright edge at the corner rounded R1 (tangent chain on)",
+  "what": "a 20 high prism whose outline turns 17 degrees at one corner: the two top edges meeting at that corner and the upright edge at the corner blended in one call, R2, R2 and R1 (SolidCraft re-blends the earlier round's edges together with the new one)",
   "why_not": []
 }
