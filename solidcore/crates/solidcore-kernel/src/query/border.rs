@@ -1465,4 +1465,92 @@ mod tests {
             Err(SolidError::Unsupported { .. })
         ));
     }
+
+    /// 0R probe: the cylinder's seam point and an arc whose interior crosses it.
+    #[test]
+    fn probe_seam_in_rail_interior() {
+        let mut k = Kernel::default();
+        let mut b = cyl_rim(&mut k);
+        let (s1, c1) = det::sin_cos(1.0);
+        let side = face_at(&k, &mut b, p(15.0 * c1, 15.0 * s1, 10.0));
+        for g in borders_of(&b, side).unwrap() {
+            if edge::faces(&b, g, None).unwrap() == [side] {
+                let ivl = edge::interval(&b, g).unwrap();
+                let pt = edge::curve(&b, g).unwrap().unwrap().evaluate_point(&k, ivl.mid()).unwrap();
+                eprintln!("PROBE seam mid {pt:?}");
+            }
+        }
+        let (round, _) = circle(&k, p(0.0, 0.0, 17.0), 15.0);
+        eprintln!("PROBE rail start {:?}", round.evaluate_point(&k, 0.0).unwrap());
+        assert_eq!(first_crossing(&k, &mut b, side, &round, [-1.0, 1.0]).unwrap(), None);
+        assert_eq!(first_crossing(&k, &mut b, side, &round, [5.0, 7.5]).unwrap(), None);
+    }
+
+    /// 0R probe: a half-cylinder face (no seam) bounded by two tangent rulings.
+    fn half_cyl(k: &mut Kernel) -> Brep {
+        let a = create_box(k, p(0.0, 0.0, 0.0), 40.0, 30.0, 20.0).unwrap();
+        let c = create_cylinder(k, p(40.0, 15.0, 0.0), 15.0, 20.0).unwrap();
+        boolean_union(k, a, c).unwrap()
+    }
+
+    #[test]
+    fn probe_half_cylinder_smooth_crossing() {
+        let mut k = Kernel::default();
+        let mut b = half_cyl(&mut k);
+        let back = face_at(&k, &mut b, p(20.0, 30.0, 10.0));
+        let (round, range) = circle(&k, p(40.0, 15.0, 10.0), 15.0);
+        let c = crossing(&k, &mut b, p(55.0, 15.0, 10.0), &(round.clone(), range), p(40.0, 30.0, 10.0));
+        eprintln!("PROBE half natural {c:?}");
+        assert!(matches!(c.border, Border::Smooth { beyond, same_surface: false, .. } if beyond == back), "{c:?}");
+        let side = face_at(&k, &mut b, p(55.0, 15.0, 10.0));
+        let q = std::f64::consts::FRAC_PI_4;
+        let r = first_crossing(&k, &mut b, side, &round, [-q, 3.0 * q]).unwrap();
+        eprintln!("PROBE half [-pi/4, 3pi/4] {r:?}");
+        assert!(r.is_some_and(|c| c.at.distance(p(40.0, 30.0, 10.0)) <= 1e-9), "{r:?}");
+        let tau = std::f64::consts::TAU;
+        let r = first_crossing(&k, &mut b, side, &round, [tau - q, tau + 3.0 * q]).unwrap();
+        eprintln!("PROBE half [2pi-pi/4, 2pi+3pi/4] {r:?}");
+        assert!(r.is_some_and(|c| c.at.distance(p(40.0, 30.0, 10.0)) <= 1e-9), "wrap: {r:?}");
+    }
+
+    /// 0R probe: an L-shaped plane face's reflex corner.
+    #[test]
+    fn probe_reflex_corner() {
+        let mut k = Kernel::default();
+        let a = create_box(&mut k, p(0.0, 0.0, 0.0), 40.0, 30.0, 10.0).unwrap();
+        let c = create_box(&mut k, p(0.0, 0.0, 0.0), 10.0, 60.0, 10.0).unwrap();
+        let mut b = boolean_union(&mut k, a, c).unwrap();
+        let top = face_at(&k, &mut b, p(5.0, 5.0, 10.0));
+        let (r1, g1) = segment(p(5.0, 35.0, 10.0), p(20.0, 20.0, 10.0));
+        let x = first_crossing(&k, &mut b, top, &r1, g1).unwrap();
+        eprintln!("PROBE reflex through-in {x:?}");
+        assert_eq!(x, None);
+        let (r2, g2) = segment(p(5.0, 25.0, 10.0), p(15.0, 35.0, 10.0));
+        let x = first_crossing(&k, &mut b, top, &r2, g2).unwrap();
+        eprintln!("PROBE reflex out {x:?}");
+        assert!(x.is_some_and(|c| c.at.distance(p(10.0, 30.0, 10.0)) <= 1e-9 && matches!(c.border, Border::Convex { .. })), "{x:?}");
+        let (r3, g3) = segment(p(5.0, 20.0, 10.0), p(25.0, 30.0, 10.0));
+        let x = first_crossing(&k, &mut b, top, &r3, g3).unwrap();
+        eprintln!("PROBE reflex along y=30 edge end {x:?}");
+    }
+
+    /// 0R probe: a rail along the split line, and a rail that starts on the rim heading out.
+    #[test]
+    fn probe_along_border_and_start_on_rim() {
+        let mut k = Kernel::default();
+        let mut b = split_box(&mut k);
+        let near = face_at(&k, &mut b, p(20.0, 5.0, 20.0));
+        let (r, g) = segment(p(5.0, 15.0, 20.0), p(30.0, 15.0, 20.0));
+        let x = first_crossing(&k, &mut b, near, &r, g).unwrap();
+        eprintln!("PROBE along split {x:?}");
+        assert_eq!(x, None);
+        let (r, g) = segment(p(5.0, 15.0, 20.0), p(45.0, 15.0, 20.0));
+        let x = first_crossing(&k, &mut b, near, &r, g).unwrap();
+        eprintln!("PROBE along split past the end {x:?}");
+        assert!(x.is_some_and(|c| c.at.distance(p(40.0, 15.0, 20.0)) <= 1e-9), "{x:?}");
+        let (r, g) = segment(p(20.0, 0.0, 20.0), p(20.0, -5.0, 20.0));
+        let x = first_crossing(&k, &mut b, near, &r, g).unwrap();
+        eprintln!("PROBE start on rim heading out {x:?}");
+        assert!(x.is_some_and(|c| c.curve_t == g[0]), "{x:?}");
+    }
 }
