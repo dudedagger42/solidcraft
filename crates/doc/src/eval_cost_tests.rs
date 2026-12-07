@@ -10946,14 +10946,7 @@ fn cosmetic_tapped_hole_feature_pattern_has_no_duplicate_threads() {
 }
 
 // Reproduce the previous hash without the body-copy thread and coil end markers.
-fn fingerprint_before_salts(
-    doc: &Document,
-    prev: u64,
-    f: &Feature,
-    vals: &BTreeMap<String, Value>,
-    rolled_back: bool,
-    steps: &ImportDigests,
-) -> u64 {
+fn fingerprint_before_salts(doc: &Document, prev: u64, f: &Feature, vals: &BTreeMap<String, Value>, rolled_back: bool, steps: &ImportDigests) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     prev.hash(&mut h);
     rolled_back.hash(&mut h);
