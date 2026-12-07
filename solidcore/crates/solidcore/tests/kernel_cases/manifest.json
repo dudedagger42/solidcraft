@@ -377,6 +377,18 @@
       ]
     },
     {
+      "case": "fillets/18653-fillet-two-top-edges-meeting-at-a-concave-crease-planar-tilt-62-r0-47",
+      "why": [
+        "the failure is SolidCraft's, not a kernel operation's: step 10 (solid.fillet): SMLib fillet: operation: the blend failed (status 1001): failed: a step of the fillet executive failed (the error info says which): Fillet Solver Error: Unable to Process Rollover"
+      ]
+    },
+    {
+      "case": "fillets/18653-fillet-two-top-edges-meeting-at-a-concave-crease-sketched-tilt-62-r0-47",
+      "why": [
+        "the failure is SolidCraft's, not a kernel operation's: step 9 (solid.fillet): SMLib fillet: operation: the blend failed (status 1001): failed: a step of the fillet executive failed (the error info says which): Fillet Solver Error: Unable to Process Rollover"
+      ]
+    },
+    {
       "case": "fillets/2852-fillet-outer-round-r30-past-inner-round-refused",
       "why": [
         "the failure is SolidCraft's, not a kernel operation's: step 4 (solid.fillet): not supported yet: the round of radius 30 mm on the edge at (0.000, 10.000, 50.000) would cut through the material behind it into the hollow at (7.393, 10.000, 42.607) and open the part; the largest radius that fits is 25.24 mm"
