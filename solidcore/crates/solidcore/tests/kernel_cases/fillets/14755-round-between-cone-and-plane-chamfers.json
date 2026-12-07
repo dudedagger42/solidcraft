@@ -59,7 +59,8 @@
     "outcome": "solid",
     "source": "analytic",
     "sources": [
-      "tangency-labs/solidcraft#14755"
+      "tangency-labs/solidcraft#14755",
+      "tangency-labs/solidcraft#16822"
     ],
     "tolerance": {
       "rel": 1e-07
@@ -78,7 +79,8 @@
     }
   ],
   "sources": [
-    "tangency-labs/solidcraft#14755"
+    "tangency-labs/solidcraft#14755",
+    "tangency-labs/solidcraft#16822"
   ],
   "ungraded": [],
   "what": "a cylinder r22.5 from z = 0 to 30 about the z axis, joined with a bar (0 <= x <= 110, |y| <= 9, 0 <= z <= 7.5); the cylinder's bottom rim chamfered 7.5 (the cone rho = 15 + z up to z = 7.5), then the bar's two bottom long edges chamfered 7.5 up the wall at 30 degrees to it (the planes |y| = 9 - (7.5 - z)/sqrt 3). The concave edge where the cone meets the plane chamfer of the y < 0 side, from (14.2546, -4.6699, 0) to (20.6216, -9, 7.5), rounded R5 must give one closed solid, as it does at R4.5 and R8: the round ends on the bottom face's plane and on the bar's top face's plane, both at a slant to its sections",
