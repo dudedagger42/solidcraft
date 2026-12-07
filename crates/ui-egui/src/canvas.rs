@@ -1048,6 +1048,9 @@ fn draw(app: &SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj,
     // Two sides: the second distance gets its own arrow, the other way from the first side.
     // A second side through all or to an object has no distance to drag.
     let second_is_distance = !crate::dialogs::object_on(&d.inputs, crate::dialogs::TO_OBJECT2) && !matches!(d.kind, Kind::Extrude { all2: true, .. });
+    let two_sides_pair = second_is_distance
+        && dir.is_some()
+        && matches!(d.kind, Kind::Extrude { direction: crate::dialogs::TWO_SIDES | crate::dialogs::TWO_SIDES_REVERSED, .. });
     if let (Kind::Extrude { direction: crate::dialogs::TWO_SIDES | crate::dialogs::TWO_SIDES_REVERSED, distance2, .. }, Some(n)) = (&mut d.kind, dir)
         && second_is_distance
     {
@@ -1060,22 +1063,21 @@ fn draw(app: &SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj,
         // While its text does not evaluate (cleared, or a `-` typed first) there is no arrow,
         // but the box stays below the base so the typing can be finished there.
         let ts = crate::length_input::eval(&app.session.doc, distance2, ValueKind::Length).ok().filter(|v| v.is_finite()).and_then(|l2| {
-            drag_arrow(
-                &app.session.doc,
-                ui,
-                painter,
-                proj,
+            let line = ArrowLine {
                 base,
                 bs,
-                n2,
-                l2,
-                true,
-                egui::Id::unique("sc_manipulator2"),
-                half_height,
-                0.0,
-                decimals,
-                distance2,
-            )
+                n: n2,
+                l: l2,
+                signed: true,
+                clear_px: 0.0,
+                look: ArrowLook::Plain,
+                max: None,
+                rival: Some(egui::Id::unique("sc_manipulator")),
+                head_on_value: false,
+            };
+            let ink = [t.manipulator, t.accent];
+            drag_arrow_to(&app.session.doc, ui, painter, proj, line, egui::Id::unique("sc_manipulator2"), half_height, &[], decimals, distance2, ink)
+                .map(|(ts, _, _)| ts)
         });
         if let Some(tip) = ts {
             handles.push(arrow_grab(bs, tip));
@@ -1517,7 +1519,18 @@ fn draw(app: &SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj,
             ui,
             painter,
             proj,
-            ArrowLine { base, bs, n, l: half + baseline, signed, clear_px: clear, look: look1, max: blend_cap, head_on_value },
+            ArrowLine {
+                base,
+                bs,
+                n,
+                l: half + baseline,
+                signed,
+                clear_px: clear,
+                look: look1,
+                max: blend_cap,
+                rival: two_sides_pair.then(|| egui::Id::unique("sc_manipulator2")),
+                head_on_value,
+            },
             arrow_id,
             half_height,
             &stops,
@@ -2334,7 +2347,8 @@ fn extent_arrow(
 ) -> Option<Pos2> {
     let l = crate::length_input::eval(doc, value, ValueKind::Length).ok().filter(|v| v.is_finite())?;
     let scale = if ahead > 0.0 { ahead } else { 1.0 };
-    let line = ArrowLine { base, bs, n, l: l * scale, signed: false, clear_px: 0.0, look: ArrowLook::Plain, max: None, head_on_value: false };
+    let line =
+        ArrowLine { base, bs, n, l: l * scale, signed: false, clear_px: 0.0, look: ArrowLook::Plain, max: None, rival: None, head_on_value: false };
     let ts = if scale != 1.0 || behind > 0.0 {
         let mut shown = format_len(doc, l * scale);
         let original = shown.clone();
@@ -2371,7 +2385,7 @@ fn drag_arrow_looked(
     look: ArrowLook,
     value: &mut String,
 ) -> Option<Pos2> {
-    let line = ArrowLine { base, bs, n, l, signed, clear_px, look, max: None, head_on_value };
+    let line = ArrowLine { base, bs, n, l, signed, clear_px, look, max: None, rival: None, head_on_value };
     let t = Tokens::get();
     drag_arrow_to(doc, ui, painter, proj, line, id, half_height, &[], decimals, value, [t.manipulator, t.accent]).map(|(ts, _, _)| ts)
 }
@@ -2389,6 +2403,8 @@ struct ArrowLine {
     look: ArrowLook,
     /// The most a drag may reach: a blend's largest size that fits ([`blend_drag_cap`]).
     max: Option<f64>,
+    /// The other arrow of an Extrude's Two Sides, which may lie along this one.
+    rival: Option<egui::Id>,
     /// A value shorter than the arrow's shortest length keeps the head on the value's point and
     /// the shortest length behind it (a fillet's or chamfer's arrow, [`arrow_ends`]), instead of
     /// the tail on the base and the head past the value.
@@ -2471,7 +2487,7 @@ fn drag_arrow_to(
     value: &mut String,
     ink: [Color32; 2],
 ) -> Option<(Pos2, Option<crate::extrude_face_snap::Stop>, bool)> {
-    let ArrowLine { base, bs, n, l, signed, clear_px, look, max, head_on_value } = line;
+    let ArrowLine { base, bs, n, l, signed, clear_px, look, max, rival, head_on_value } = line;
     let mut stopped = None;
     let min = f64::from(40.0 + clear_px) * 2.0 * half_height / f64::from(proj.rect.height().max(1.0));
     // The arrow's tail and head on screen for a value.
@@ -2490,15 +2506,33 @@ fn drag_arrow_to(
     // (the turn ring's grip) keeps the pointer: the arrow then answers nowhere.
     let hover = ui.input(|i| i.pointer.hover_pos());
     let on_handle = hover.is_some_and(crate::place_gizmo::drawn_at);
-    let on_stem = hover.filter(|p| !on_handle && !at_tip.contains(*p) && to_segment(*p, start(tail, ts), ts) <= ARROW_STEM_REACH);
+    let own = (start(tail, ts), ts);
+    let seg_id = id.with("arrow segment");
+    let pass = ui.ctx().cumulative_pass_nr();
+    // A rival not drawn in this pass or the one before is gone.
+    let rival_seg = rival
+        .and_then(|r| ui.data(|d| d.get_temp::<(u64, Pos2, Pos2)>(r.with("arrow segment"))))
+        .filter(|(at, ..)| pass.saturating_sub(*at) <= 1)
+        .map(|(_, a, b)| (a, b));
+    ui.data_mut(|d| d.insert_temp(seg_id, (pass, own.0, own.1)));
+    // Where another arrow lies along this one, a press on the shared line goes to the arrow whose
+    // line is nearer, and on a tie to the shorter one.
+    let on_own_stem = |p: Pos2| {
+        let d = to_segment(p, own.0, own.1);
+        let yields = rival_seg.is_some_and(|(a, b)| {
+            let other = to_segment(p, a, b);
+            other <= ARROW_STEM_REACH && (other < d - 0.5 || (other <= d + 0.5 && (b - a).length() < (own.1 - own.0).length()))
+        });
+        d <= ARROW_STEM_REACH && !yields
+    };
+    let on_stem = hover.filter(|p| !on_handle && !at_tip.contains(*p) && on_own_stem(*p));
     let area = if on_handle {
         egui::Rect::NOTHING
     } else {
         on_stem.map_or(at_tip, |p| egui::Rect::from_center_size(p, vec2(2.0 * ARROW_STEM_REACH, 2.0 * ARROW_STEM_REACH)))
     };
-    let press_on_stem = ui
-        .input(|i| i.pointer.press_origin())
-        .is_some_and(|p| !crate::place_gizmo::drawn_at(p) && !at_tip.contains(p) && to_segment(p, start(tail, ts), ts) <= ARROW_STEM_REACH);
+    let press_on_stem =
+        ui.input(|i| i.pointer.press_origin()).is_some_and(|p| !crate::place_gizmo::drawn_at(p) && !at_tip.contains(p) && on_own_stem(p));
     // Taken presses are the primary button's; what egui reads back for them is filtered again.
     let r = crate::motion::primary_only(take_press(ui, crate::motion::handle(ui, area, id, egui::Sense::DRAG), on_stem.is_some() && press_on_stem));
     let double = r.contains_pointer() && ui.input(|i| i.pointer.button_double_clicked(egui::PointerButton::Primary));

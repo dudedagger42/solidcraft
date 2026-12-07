@@ -980,6 +980,67 @@ fn two_sides_second_arrow_stays_put_when_the_first_distance_turns_negative() {
     assert!(first > 0.0 && second > 0.0, "the first arrow turned below the sketch, the second stayed below it: {first} {second}");
 }
 
+/// Drags from a point `from` of the way along the arrow from the base to `tip` (a fraction of that
+/// line, 1.0 being the tip) by `by` of the line, and returns the two distances in mm.
+fn drag_along_arrow(h: &mut Harness, tip: &str, from: f32, by: f32) -> (f64, f64) {
+    let (base, _) = crate::canvas::anchor(&h.app, h.app.dialog.as_ref().unwrap()).unwrap();
+    let at = h.at(&json!({"world":[base.x, base.y, base.z]})).unwrap();
+    let bs = egui::pos2(at[0] as f32, at[1] as f32);
+    let along = crate::scenario::handle_at(tip).unwrap() - bs;
+    let (from, to) = (bs + along * from, bs + along * (from + by));
+    h.step(&json!({"drag":[[from.x, from.y], [to.x, to.y]],"ctrl":true})).unwrap();
+    h.frames(4);
+    let Some(crate::dialogs::Kind::Extrude { distance, distance2, .. }) = h.app.dialog.as_ref().map(|d| &d.kind) else { panic!("Extrude") };
+    let eval = |text: &str| h.app.session.doc.eval(text, solidcraft_engine::doc::expr::Kind::Length).unwrap();
+    (eval(distance), eval(distance2))
+}
+
+/// Two Sides with both distances below the sketch: Distance 2's arrow lies along Distance 1's
+/// (#25589). A press on Distance 2's own shaft takes Distance 2; a press on Distance 1's shaft
+/// past Distance 2's head still takes Distance 1.
+#[test]
+fn two_sides_on_one_side_each_arrow_takes_a_press_on_its_own_shaft() {
+    let mut h = make(json!({"distance":"-27 mm","distance2":"15.5 mm"}));
+    open(&mut h);
+    let (first, second) = (crate::scenario::handle_at("arrow").unwrap(), crate::scenario::handle_at("arrow2").unwrap());
+    assert!(first.distance(second) > 60.0, "Distance 2's arrow is the shorter, inside Distance 1's: {first:?} {second:?}");
+    let (d1, d2) = drag_along_arrow(&mut h, "arrow2", 0.5, 0.4);
+    assert!((d1 + 27.0).abs() < 1e-9 && d2 > 18.0, "a press on Distance 2's shaft moves Distance 2: {d1} {d2}");
+    let mut h = make(json!({"distance":"-27 mm","distance2":"15.5 mm"}));
+    open(&mut h);
+    let (d1, d2) = drag_along_arrow(&mut h, "arrow", 0.85, -0.2);
+    assert!((d2 - 15.5).abs() < 1e-9 && d1 > -25.0, "a press on Distance 1's shaft past Distance 2's head moves Distance 1: {d1} {d2}");
+    let mut h = make(json!({"distance":"-27 mm","distance2":"15.5 mm"}));
+    open(&mut h);
+    let (base, _) = crate::canvas::anchor(&h.app, h.app.dialog.as_ref().unwrap()).unwrap();
+    let at = h.at(&json!({"world":[base.x, base.y, base.z]})).unwrap();
+    let bs = egui::pos2(at[0] as f32, at[1] as f32);
+    let along = (crate::scenario::handle_at("arrow2").unwrap() - bs) * 0.5;
+    if let Some(crate::dialogs::Kind::Extrude { distance2, .. }) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+        distance2.clear();
+    }
+    h.frames(4);
+    let (from, to) = (bs + along, bs + along * 1.4);
+    h.step(&json!({"drag":[[from.x, from.y], [to.x, to.y]],"ctrl":true})).unwrap();
+    h.frames(4);
+    let Some(crate::dialogs::Kind::Extrude { distance, .. }) = h.app.dialog.as_ref().map(|d| &d.kind) else { panic!("Extrude") };
+    let d1 = h.app.session.doc.eval(distance, solidcraft_engine::doc::expr::Kind::Length).unwrap();
+    assert!(d1 < -30.0, "with no arrow 2 a press where it lay moves Distance 1: {d1}");
+}
+
+/// Two Sides with the sides opposite (the usual case): each arrow takes a press on its own shaft.
+#[test]
+fn two_sides_on_opposite_sides_each_arrow_takes_a_press_on_its_own_shaft() {
+    let mut h = make(json!({"distance":"20 mm","distance2":"15.5 mm"}));
+    open(&mut h);
+    let (d1, d2) = drag_along_arrow(&mut h, "arrow2", 0.5, 0.4);
+    assert!((d1 - 20.0).abs() < 1e-9 && d2 > 18.0, "Distance 2's shaft moves Distance 2: {d1} {d2}");
+    let mut h = make(json!({"distance":"20 mm","distance2":"15.5 mm"}));
+    open(&mut h);
+    let (d1, d2) = drag_along_arrow(&mut h, "arrow", 0.5, 0.4);
+    assert!((d2 - 15.5).abs() < 1e-9 && d1 > 23.0, "Distance 1's shaft moves Distance 1: {d1} {d2}");
+}
+
 /// The texts painted in the main value box in the view, left to right.
 fn value_box_texts(h: &Harness) -> Vec<String> {
     fn walk(shape: &egui::Shape, area: egui::Rect, out: &mut Vec<(f32, String)>) {
