@@ -613,8 +613,8 @@ pub fn collapse_size(foot: &BallSide) -> Option<f64> {
             radius,
             tan_angle: 0.0,
             ..
-        } => radius,
-        Implicit::Sphere { radius, .. } => radius,
+        }
+        | Implicit::Sphere { radius, .. } => radius,
         _ => return None,
     };
     (foot.sign < 0.0 && radius > 0.0).then_some(radius)
