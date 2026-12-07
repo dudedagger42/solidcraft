@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#18653",
+  "reason": "[S] SMLib status 1001 (Fillet Solver Error: Unable to Process Rollover): the upright wall's round has its contact line reach the crease before the two rounds meet and roll onto the turned wall, and the mitred corner has no cross-section edge for the roll-over; the same plate tilted 25 degrees builds"
+}

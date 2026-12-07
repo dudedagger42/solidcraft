@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#17991",
+  "reason": "[S] the fillet is larger than the faces beside its edges allow, at the edge at (0.000, 57.000, -40.000): a contact line leaves the face it rolls on; the largest radius that fits is 1.99 mm: the neck's R8 round runs 8 down the front face from z = -30 to -38 and leaves 2 mm for the bottom round, which needs 8, while the other order builds (the issue quotes status 1001 for this order)"
+}

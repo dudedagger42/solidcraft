@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#16936",
+  "reason": "[S] SMLib status 1001 (trim_leaks: the faces the rails enclose reach past the rails): the 5 mm hip rounds need more of the slope than the groove's 1 mm rounds leave (the thread's text for this order has changed twice: 0.41.0 the fillet body is not built, main 564780d4c Unable to Process Rollover, now trim_leaks); each set of rounds builds alone"
+}
