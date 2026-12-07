@@ -1,5 +1,6 @@
 //! The parts of the blend corner the layers below it name.
 
+pub mod class;
 pub mod event;
 pub mod mixed;
 pub mod on_face;

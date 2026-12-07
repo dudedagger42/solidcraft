@@ -39,7 +39,9 @@ use crate::blend::plan::blend_plan::{
     BlendPlan, PlanInput, PlanStage, Policy, SectionKind, SizeLaw,
 };
 use crate::blend::plan::canonical::CanonicalPlan;
-use crate::blend::plan::event::{EventKind, EventSource, Place, Resolution, SwitchChoice};
+use crate::blend::plan::event::{
+    CornerClass, EventKind, EventSource, Footprint, Place, RegionArm, Resolution, SwitchChoice,
+};
 use crate::blend::plan::produce::{ProduceCx, PRODUCERS};
 use crate::blend::plan::track::{Chain, ChainEdge, TrackBuilder, TrackId};
 use crate::error::blend::PlanDefect;
@@ -397,19 +399,28 @@ impl SessionObjects<'_> {
             if named || runs_through {
                 continue;
             }
-            let Some(corner) = self.corners.iter().find(|c| c.vertex == Some(v)) else {
+            let Some(made) = self.corners.iter().find(|c| c.vertex == Some(v)) else {
                 continue;
             };
-            let Some(corner) = corner.blend else {
+            // the tag's class: a Chamfer's kind and a Setback's fill are the vertex region
+            // producer's to read from the corner
+            let class = made.blend.and_then(|tag| {
+                CornerClass::from_tag(
+                    tag,
+                    made.solver_eus.as_ref().map_or(0, Vec::len),
+                    made.all_eus.as_ref().map_or(0, Vec::len),
+                )
+            });
+            let Some(class) = class else {
                 defects.push(PlanDefect::NotRecorded {
                     producer: "record_plan",
                     why: "a corner of the chain has no blend class to name its event".into(),
                 });
                 continue;
             };
-            let kind = if corner.is_end() {
+            let kind = if let CornerClass::End(end) = class {
                 EventKind::End {
-                    end: corner.end,
+                    end,
                     vertex: Some(v),
                     on: Vec::new(),
                     across: Vec::new(),
@@ -417,8 +428,18 @@ impl SessionObjects<'_> {
             } else {
                 EventKind::VertexRegion {
                     vertex: v,
-                    corner,
-                    tracks,
+                    class,
+                    tracks: tracks
+                        .into_iter()
+                        .map(|(track, end)| RegionArm {
+                            track,
+                            end,
+                            handover: t,
+                        })
+                        .collect(),
+                    footprint: Footprint::default(),
+                    faces: 1,
+                    free_edges: 0,
                 }
             };
             out.event(

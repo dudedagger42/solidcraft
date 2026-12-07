@@ -9,11 +9,15 @@
 use super::piece::SpineRange;
 use super::support::Side;
 use super::track::{EventId, TrackId};
-use crate::blend::blend_corner::{BlendCorner, BlendEnd};
+use crate::blend::blend_corner::BlendEnd;
 use crate::error::blend::{FitSize, NoRoomReason};
 use crate::math::Point3;
 use crate::query::border::Border;
 use crate::topology::{EdgeId, FaceId, VertexId};
+pub use solidcore_kernel::blend::blend_corner::class::{
+    BallKind, ChamferKind, CornerClass, JoinKind, RollOverKind, SetbackDecline, SetbackFillKind,
+    SetbackWhy, TurnShape, Unbuilt,
+};
 
 /// A place on a track: its parameter and the spine point there.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -123,20 +127,59 @@ pub enum EventKind {
     },
     /// The track closes on itself at its start. A closed track has exactly one, at `t = 0`.
     Closes,
-    /// A vertex of the picked chain where the blend's faces are joined by a declared
-    /// construction, chosen once: `corner.event` is Join, Turn, Ball, Setback, End, Mixed,
-    /// Chamfer, ... (`BlendCornerEvent`), `corner.turn` the Turn's mode. `tracks` lists every
-    /// track that arrives, with the end it arrives by (`0` start, `1` end). Mixed-convexity
-    /// and unequal-radius corners are constructions seeded here; they are not envelope
-    /// events.
+    /// A blended vertex of the picked chain, with what is built there, chosen once
+    /// ([`CornerClass`]; its tag, with a Turn's mode, is `class.as_blend_corner()`). `tracks`
+    /// lists every track that arrives. Mixed-convexity and unequal-radius corners are
+    /// constructions seeded here; they are not envelope events.
     VertexRegion {
         /// The vertex.
         vertex: VertexId,
-        /// The construction chosen there.
-        corner: BlendCorner,
-        /// Every track that arrives, with the end it arrives by.
-        tracks: Vec<(TrackId, u8)>,
+        /// What is built there.
+        class: CornerClass,
+        /// Every track that arrives, with where it hands over to the region.
+        tracks: Vec<RegionArm>,
+        /// What the region takes of the faces at the vertex.
+        footprint: Footprint,
+        /// The faces the region's construction adds to the cut complex.
+        faces: u8,
+        /// The edges of the region's boundary that it leaves open, declared (an open
+        /// Setback's hole).
+        free_edges: u8,
     },
+}
+
+/// One track arriving at a vertex region.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RegionArm {
+    /// The track.
+    pub track: TrackId,
+    /// The end it arrives by (`0` start, `1` end).
+    pub end: u8,
+    /// The track parameter where its last piece ends and the region begins.
+    pub handover: f64,
+}
+
+/// How far a vertex region's extent is known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RegionExtent {
+    /// Not measured: the handovers are where the recorded pieces end, and no reach is
+    /// given.
+    #[default]
+    Unmeasured,
+    /// From a model that does not fix it before the pieces are built: it may move.
+    Provisional,
+    /// Fixed before any piece is built.
+    Fixed,
+}
+
+/// What a vertex region takes of the faces at its vertex.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Footprint {
+    /// How far the handovers and the reaches are known.
+    pub extent: RegionExtent,
+    /// Each face the region lies on, with a bound on how far from the vertex it reaches
+    /// along that face. In ring order about the vertex.
+    pub reach: Vec<(FaceId, f64)>,
 }
 
 /// An event of a track.

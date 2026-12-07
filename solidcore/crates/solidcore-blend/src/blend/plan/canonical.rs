@@ -291,7 +291,8 @@ fn what(b: &Brep, e: &Event, swap: bool) -> Result<String> {
         EventKind::Fold { side: s } => format!("Fold {}", side(*s)),
         EventKind::Collapse { side: s } => format!("Collapse {}", side(*s)),
         EventKind::Closes => "Closes".into(),
-        EventKind::VertexRegion { corner, tracks, .. } => {
+        EventKind::VertexRegion { class, tracks, .. } => {
+            let corner = class.as_blend_corner();
             let event = match corner.event {
                 BlendCornerEvent::CliffJoin { .. } => "CliffJoin".into(),
                 other => format!("{other:?}"),

@@ -540,8 +540,15 @@ mod tests {
             place(t),
             EventKind::VertexRegion {
                 vertex: crate::topology::VertexId::from_index(5),
-                corner: crate::blend::blend_corner::BlendCorner::default(),
-                tracks: vec![(TrackId(3), 0)],
+                class: crate::blend::plan::event::CornerClass::Mixed,
+                tracks: vec![crate::blend::plan::event::RegionArm {
+                    track: TrackId(3),
+                    end: 0,
+                    handover: t,
+                }],
+                footprint: crate::blend::plan::event::Footprint::default(),
+                faces: 1,
+                free_edges: 0,
             },
             EventSource::Topology,
             0.0,

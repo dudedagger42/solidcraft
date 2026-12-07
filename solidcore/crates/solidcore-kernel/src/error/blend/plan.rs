@@ -93,6 +93,14 @@ pub enum PlanDefect {
         /// The event.
         event: u32,
     },
+    /// A track reaches a blended vertex that no event of it names with a class: neither an
+    /// `End` nor a `VertexRegion` there, or a region that lists no arm for the track.
+    RegionWithoutClass {
+        /// The track that reaches the vertex.
+        track: u32,
+        /// The vertex.
+        vertex: u32,
+    },
     /// A seam ends a piece (a parameterisation boundary taken for a support boundary).
     SeamEndsPiece {
         /// The track of the piece.
