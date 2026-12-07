@@ -468,7 +468,7 @@ pub(super) fn show(app: &mut SolveApp, ctx: &egui::Context, e: &mut Edit, at: Po
                     left || (e.live.is_none() && (r.has_focus() || row_state.focused) && in_viewport && ui.input(|i| i.pointer.primary_pressed()));
                 let field = if left && enter {
                     Some(true)
-                } else if crate::context_menu::dimension_placement_open(app) || (in_row && !left_click_outside) {
+                } else if crate::context_menu::placement_menu_open(app) || (in_row && !left_click_outside) {
                     None
                 } else if e.fresh > 0
                     || on_window

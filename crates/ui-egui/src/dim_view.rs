@@ -2383,7 +2383,7 @@ fn edit_box(app: &mut SolveApp, ctx: &egui::Context) {
                         r.lost_focus() || (e.live.is_none() && r.has_focus() && in_viewport && ui.input(|i| i.pointer.primary_pressed()));
                     if (r.lost_focus() || pad_key.is_some()) && enter {
                         done = Some(true);
-                    } else if crate::context_menu::dimension_placement_open(app) {
+                    } else if crate::context_menu::placement_menu_open(app) {
                         // Keep the live placement box open while its right-click radius/diameter
                         // menu is open, without stealing focus away from the menu.
                     } else if e.fresh > 0

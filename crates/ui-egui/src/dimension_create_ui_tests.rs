@@ -3309,10 +3309,9 @@ fn radial_dimension_placement_switches_between_radius_and_diameter_and_preserves
     assert_eq!(crate::dim_view::current_radial_prefix(&h.app), Some("Ø"));
     assert!(crate::scenario::rect_of("dim:radial_prefix").is_some());
 
-    crate::context_menu::open_for(&mut h.app, egui::pos2(300.0, 200.0), crate::context_menu::Target::DimensionPlacement);
-    h.frames(1);
-    let menu = crate::context_menu::items(&h.app, &crate::context_menu::Target::DimensionPlacement);
-    assert_eq!(menu.len(), 1);
+    h.step(&json!({"click": {"sketch": [20, 20]}, "button": "right"})).unwrap();
+    h.frames(2);
+    let menu = crate::context_menu::items(&h.app, &crate::context_menu::Target::Viewport);
     assert_eq!(menu[0].label, "Switch to Radius");
     crate::context_menu::run_item(&mut h.app, &menu[0], egui::pos2(300.0, 200.0));
     crate::context_menu::close(&mut h.app);
@@ -3321,10 +3320,9 @@ fn radial_dimension_placement_switches_between_radius_and_diameter_and_preserves
     assert_eq!(crate::dim_view::current_radial_prefix(&h.app), Some("R"));
 
     // Right-click menu toggles back to Diameter ("Ø"), and `sketch.toggle_diameter` switches to Radius ("R") then commits.
-    crate::context_menu::open_for(&mut h.app, egui::pos2(300.0, 200.0), crate::context_menu::Target::DimensionPlacement);
-    h.frames(1);
-    let menu = crate::context_menu::items(&h.app, &crate::context_menu::Target::DimensionPlacement);
-    assert_eq!(menu.len(), 1);
+    h.step(&json!({"click": {"sketch": [20, 20]}, "button": "right"})).unwrap();
+    h.frames(2);
+    let menu = crate::context_menu::items(&h.app, &crate::context_menu::Target::Viewport);
     assert_eq!(menu[0].label, "Switch to Diameter");
     crate::context_menu::run_item(&mut h.app, &menu[0], egui::pos2(300.0, 200.0));
     crate::context_menu::close(&mut h.app);
@@ -3366,6 +3364,42 @@ fn radial_dimension_placement_switches_between_radius_and_diameter_and_preserves
     h.frames(2);
     assert_eq!(crate::dim_view::placing_radial(&h.app), Some(false));
     assert_eq!(crate::dim_view::current_radial_prefix(&h.app), Some("R"));
+    crate::dim_view::cancel();
+}
+
+/// #26227: a right-click while placing a radial dimension opens the normal sketch menu, the
+/// radius/diameter switch on top of it, and keeps the live box.
+#[test]
+fn right_click_while_placing_a_circle_dimension_opens_the_sketch_menu_with_the_radius_switch() {
+    use solidcraft_engine::sketch::ConstraintKind;
+    crate::dim_view::cancel();
+    let mut h = Harness::new();
+    h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
+    h.app.run("sketch.circle.center", json!({"center": [0, 0], "radius": 10})).unwrap();
+    h.call("ui.view", json!({"view": "top"}));
+    h.app.cam.distance = 120.0;
+    h.app.cam.target = solidcraft_kernel::api::record::Vec3::new(0.0, 0.0, 0.0);
+    h.settle();
+    h.step(&json!({"start": "sketch.dimension"})).unwrap();
+    h.step(&json!({"click": {"sketch": [10, 0]}})).unwrap();
+    h.frames(2);
+    h.step(&json!({"move": {"sketch": [20, 20]}})).unwrap();
+    h.step(&json!({"click": {"sketch": [20, 20]}, "button": "right"})).unwrap();
+    h.frames(2);
+    assert!(h.app.viewport.context_menu.is_some());
+    assert_eq!(h.app.menu.target, crate::context_menu::Target::Viewport);
+    let menu = crate::context_menu::items(&h.app, &crate::context_menu::Target::Viewport);
+    assert_eq!((menu[0].id.as_str(), menu[0].label.as_str()), ("ui.togglePlacementDiameter", "Switch to Radius"));
+    assert_eq!(menu[1].id, "-");
+    assert!(menu.iter().any(|i| i.id == "ui.finishSketch"), "the whole sketch menu follows");
+    assert_eq!(crate::dim_view::placing_radial(&h.app), Some(true), "the dimension in progress stays");
+    crate::context_menu::run_item(&mut h.app, &menu[0], egui::pos2(300.0, 200.0));
+    crate::context_menu::close(&mut h.app);
+    h.frames(2);
+    assert_eq!(crate::dim_view::placing_radial(&h.app), Some(false));
+    h.step(&json!({"key": "Enter"})).unwrap();
+    h.settle();
+    assert!(matches!(sketch_dimensions(&h).last(), Some(ConstraintKind::Radius { value, .. }) if (*value - 10.0).abs() < 1e-6));
     crate::dim_view::cancel();
 }
 

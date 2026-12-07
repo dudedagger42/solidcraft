@@ -94,8 +94,6 @@ pub enum Target {
     SelectionFilter,
     /// Selection mode: what a click on the model picks, the current one marked (#4255).
     SelectionMode,
-    /// Placing a radial dimension on a circle or arc: switch between radius and diameter.
-    DimensionPlacement,
     /// The mouse mappings (Preferences › Navigation), from the status bar (#7023).
     Navigation,
     /// An assembly joint.
@@ -902,11 +900,6 @@ pub fn items(app: &SolveApp, target: &Target) -> Vec<Item> {
                 .map(|(filter, label)| choice(app, "select.filter", label, json!({"mode": filter}), &json!(mode)))
                 .collect()
         }
-        Target::DimensionPlacement => crate::dim_view::placing_radial(app)
-            .map(|diameter| {
-                vec![act("ui.togglePlacementDiameter", if diameter { "Switch to Radius" } else { "Switch to Diameter" }, "dimension").key("Tab")]
-            })
-            .unwrap_or_default(),
     };
     if !crate::render_workspace::active(app) {
         v.extend(crate::browser::folded_folder_items(app, target));
@@ -1208,6 +1201,11 @@ fn viewport_items(app: &SolveApp) -> Vec<Item> {
     };
     let has = |f: fn(&Sel) -> bool| sel.iter().any(f);
     let mut v = Vec::new();
+    if let Some(diameter) = crate::tools::placing_radial_switch(app) {
+        let label = if diameter { tr!(app, "ui.switch_to_radius") } else { tr!(app, "ui.switch_to_diameter") };
+        v.push(act("ui.togglePlacementDiameter", label, "dimension"));
+        v.push(Item::sep());
+    }
     if let Some((_, label)) = &app.last_command {
         let key = crate::keymap::display_for(app, "edit.repeat").unwrap_or_default();
         v.push(act("ui.repeat", &format!("Repeat {label}"), "redo").key(&key));
@@ -2817,7 +2815,11 @@ pub fn run_item(app: &mut SolveApp, item: &Item, at: Pos2) {
         }
         "ui.loftAddConnector" => crate::loft_handles::add_from_menu(app),
         "ui.togglePlacementDiameter" => {
-            crate::dim_view::toggle_radial_placement(app);
+            if !crate::dim_view::toggle_radial_placement(app)
+                && let Some(t) = app.tool.as_mut()
+            {
+                crate::sketch_dims::toggle_radial(t);
+            }
         }
         "ui.horizontalConstraint" | "ui.verticalConstraint" => {
             let selection = app.session.selection.clone();
@@ -3426,9 +3428,9 @@ fn radial_active(app: &SolveApp) -> bool {
     app.menu.radial && app.preferences.radial_context_menu && !crate::mouse_gesture::active(app)
 }
 
-/// Whether the right-click radius/diameter placement menu for `sketch.dimension` is open.
-pub(crate) fn dimension_placement_open(app: &SolveApp) -> bool {
-    app.viewport.context_menu.is_some() && matches!(app.menu.target, Target::DimensionPlacement)
+/// Whether a menu is open while a circle or arc is being placed: its size box stays as it is.
+pub(crate) fn placement_menu_open(app: &SolveApp) -> bool {
+    app.viewport.context_menu.is_some() && crate::tools::placing_radial_switch(app).is_some()
 }
 
 fn open_target(app: &mut SolveApp, at: Pos2, target: Target) {
@@ -3550,7 +3552,6 @@ pub fn check_target(app: &SolveApp, target: &Target) -> Result<(), String> {
         | Target::NamedViews
         | Target::ViewGizmo
         | Target::Quick => true,
-        Target::DimensionPlacement => crate::dim_view::placing_radial(app).is_some(),
         Target::Body { name } => crate::open_meshing::session_world(&app.session).body(name).is_some(),
         Target::Sketch { id } | Target::ReplaceSketchFile { sketch: id, .. } => {
             doc.feature(*id).is_some_and(|f| matches!(f.kind, FeatureKind::Sketch { .. }))

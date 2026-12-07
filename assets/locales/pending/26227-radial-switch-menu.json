@@ -1,0 +1,18 @@
+{
+  "en": {
+    "ui.switch_to_diameter": "Switch to Diameter",
+    "ui.switch_to_radius": "Switch to Radius"
+  },
+  "de": {
+    "ui.switch_to_diameter": "Zu Durchmesser wechseln",
+    "ui.switch_to_radius": "Zu Radius wechseln"
+  },
+  "es": {
+    "ui.switch_to_diameter": "Cambiar a diámetro",
+    "ui.switch_to_radius": "Cambiar a radio"
+  },
+  "fr": {
+    "ui.switch_to_diameter": "Passer en diamètre",
+    "ui.switch_to_radius": "Passer en rayon"
+  }
+}
