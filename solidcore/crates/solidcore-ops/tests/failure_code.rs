@@ -290,6 +290,11 @@ mod split_rows {
                 .collect()
         });
         assert_eq!(all.len(), 28);
+        let mut got: Vec<String> = all.iter().map(|(id, r, _)| format!("{id}: {}", r.as_ref().err().map_or("built", Error::name))).collect();
+        got.sort();
+        eprintln!("OUTCOMES
+{}", got.join("
+"));
         let wrong: Vec<String> = all
             .iter()
             .filter_map(|(id, r, code)| match (r, code) {

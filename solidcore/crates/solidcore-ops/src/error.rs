@@ -515,17 +515,16 @@ pub enum Error {
         /// The kernel's statement of it.
         phrase: String,
     },
-    /// A fillet or chamfer the kernel failed or refused where ops gives no refusal of its own
-    /// for it (a kernel `BlendFailure`, a fit, an edge's or corner's refusal or a round's room
-    /// that reaches ops untyped): the kernel's kind, the routine, the point of its site where it
-    /// names one, and the status it stands for. Displays as that [`Error::Status`] does.
+    /// A blend failure ops has no refusal of its own for: the kernel's kind, routine, site point
+    /// and status. Displays as [`Error::Status`] does.
     BlendStatus {
         /// The kernel's kind of the failure ([`solidcore::error::ErrorKind::code`] is the
         /// [`FailureCode::kind`]).
         kind: solidcore::error::ErrorKind,
         /// The kernel routine that failed ([`SolidError::operation`]).
         operation: &'static str,
-        /// The point of the failure's site, where the kernel names one.
+        /// The point of the failure's site, where the kernel names one. The site's edge, face and
+        /// vertex ids are not kept: they name kernel entities its callers cannot resolve.
         at: Option<[f64; 3]>,
         /// The status the failure stands for (1001 `SM_ERR`, ...).
         status: i32,
