@@ -3652,3 +3652,132 @@ fn dimension_orientation_shortcut_cycles_when_enabled() {
     h.step(&json!({"key": "Escape"})).unwrap();
     crate::dim_view::cancel();
 }
+
+fn probe_state(h: &Harness, label: &str) {
+    let t = h.app.tool.as_ref();
+    eprintln!(
+        "PROBE {label}: tool={:?} pts={:?} dims={:?} menu_open={} target={:?} placing_radial={:?} editing={} live={:?} prefix={:?}",
+        t.map(|t| t.cmd),
+        t.map(|t| t.pts.len()),
+        t.map(|t| t.dims.iter().map(|d| d.label).collect::<Vec<_>>()),
+        h.app.viewport.context_menu.is_some(),
+        h.app.menu.target,
+        crate::dim_view::placing_radial(&h.app),
+        crate::dim_view::editing(),
+        crate::dim_view::live(),
+        crate::dim_view::current_radial_prefix(&h.app),
+    );
+}
+
+fn probe_sketch() -> Harness {
+    crate::dim_view::cancel();
+    let mut h = Harness::new();
+    h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
+    h.call("ui.view", json!({"view": "top"}));
+    h.app.cam.distance = 120.0;
+    h.app.cam.target = solidcore_record::Vec3::new(0.0, 0.0, 0.0);
+    h.settle();
+    h
+}
+
+#[test]
+fn probe_26227_circle_tool_right_click() {
+    let mut h = probe_sketch();
+    h.step(&json!({"start": "sketch.circle.center"})).unwrap();
+    h.step(&json!({"click": {"sketch": [0, 0]}})).unwrap();
+    h.step(&json!({"move": {"sketch": [10, 5]}})).unwrap();
+    h.frames(3);
+    probe_state(&h, "circle before right-click");
+    h.step(&json!({"click": {"sketch": [10, 5]}, "button": "right"})).unwrap();
+    h.frames(2);
+    probe_state(&h, "circle after 1st right-click");
+    h.step(&json!({"click": {"sketch": [10, 5]}, "button": "right"})).unwrap();
+    h.frames(2);
+    probe_state(&h, "circle after 2nd right-click");
+}
+
+#[test]
+fn probe_26227_arc_tool_right_click() {
+    let mut h = probe_sketch();
+    h.step(&json!({"start": "sketch.arc.center_point"})).unwrap();
+    h.step(&json!({"click": {"sketch": [0, 0]}})).unwrap();
+    h.step(&json!({"move": {"sketch": [10, 5]}})).unwrap();
+    h.frames(3);
+    probe_state(&h, "arc before right-click");
+    h.step(&json!({"click": {"sketch": [10, 5]}, "button": "right"})).unwrap();
+    h.frames(2);
+    probe_state(&h, "arc after 1st right-click");
+    h.step(&json!({"click": {"sketch": [10, 5]}, "button": "right"})).unwrap();
+    h.frames(2);
+    probe_state(&h, "arc after 2nd right-click");
+}
+
+#[test]
+fn probe_26227_dimension_tool_right_click() {
+    let mut h = probe_sketch();
+    h.app.run("sketch.circle.center", json!({"center": [0, 0], "radius": 10})).unwrap();
+    h.settle();
+    h.step(&json!({"start": "sketch.dimension"})).unwrap();
+    h.step(&json!({"click": {"sketch": [10, 0]}})).unwrap();
+    h.frames(4);
+    probe_state(&h, "dim live before right-click");
+    h.step(&json!({"move": {"sketch": [20, 20]}})).unwrap();
+    h.frames(2);
+    h.step(&json!({"click": {"sketch": [20, 20]}, "button": "right"})).unwrap();
+    h.frames(2);
+    probe_state(&h, "dim live after right-click");
+    let open = h.app.viewport.context_menu.is_some() && h.app.menu.target == crate::context_menu::Target::DimensionPlacement;
+    if open {
+        let menu = crate::context_menu::items(&h.app, &crate::context_menu::Target::DimensionPlacement);
+        eprintln!("PROBE menu items: {:?}", menu.iter().map(|i| (i.id.clone(), i.label.clone())).collect::<Vec<_>>());
+    }
+}
+
+#[test]
+fn probe_26227_dimension_tool_pinned_right_click() {
+    let mut h = probe_sketch();
+    h.app.run("sketch.circle.center", json!({"center": [0, 0], "radius": 10})).unwrap();
+    h.settle();
+    h.step(&json!({"start": "sketch.dimension"})).unwrap();
+    h.step(&json!({"click": {"sketch": [10, 0]}})).unwrap();
+    h.frames(4);
+    h.step(&json!({"click": {"sketch": [20, 20]}})).unwrap();
+    h.frames(3);
+    probe_state(&h, "dim pinned before right-click");
+    h.step(&json!({"click": {"sketch": [-20, -20]}, "button": "right"})).unwrap();
+    h.frames(2);
+    probe_state(&h, "dim pinned after right-click");
+}
+
+#[test]
+fn probe_26227_dimension_tool_tab() {
+    let mut h = probe_sketch();
+    h.app.run("sketch.circle.center", json!({"center": [0, 0], "radius": 10})).unwrap();
+    h.settle();
+    h.step(&json!({"start": "sketch.dimension"})).unwrap();
+    h.step(&json!({"click": {"sketch": [10, 0]}})).unwrap();
+    h.frames(4);
+    probe_state(&h, "dim before Tab");
+    h.step(&json!({"key": "Tab"})).unwrap();
+    h.step(&json!({"move": {"sketch": [20, 20]}})).unwrap();
+    h.frames(2);
+    probe_state(&h, "dim after Tab");
+    h.step(&json!({"key": "Tab"})).unwrap();
+    h.frames(2);
+    probe_state(&h, "dim after 2nd Tab");
+    h.step(&json!({"click": {"sketch": [-20, -20]}, "button": "right"})).unwrap();
+    h.frames(2);
+    probe_state(&h, "dim hover-placing after right-click");
+}
+
+#[test]
+fn probe_26227_circle_tool_tab() {
+    let mut h = probe_sketch();
+    h.step(&json!({"start": "sketch.circle.center"})).unwrap();
+    h.step(&json!({"click": {"sketch": [0, 0]}})).unwrap();
+    h.step(&json!({"move": {"sketch": [10, 5]}})).unwrap();
+    h.frames(3);
+    h.step(&json!({"key": "Tab"})).unwrap();
+    h.frames(2);
+    probe_state(&h, "circle after Tab");
+}
