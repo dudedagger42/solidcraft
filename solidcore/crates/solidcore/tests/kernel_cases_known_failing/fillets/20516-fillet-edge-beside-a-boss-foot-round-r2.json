@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#20516",
+  "reason": "[I] not supported yet: the fillet is larger than the faces beside its edges allow, at the edge at (60.000, 30.000, 20.000): a contact line leaves the face it rolls on; the largest radius that fits is 0.99 mm (the issue quotes status 1001, Unable to Process Rollover); a gap of 2.1 mm between the foot round and the edge builds, and so do the two rounds in the other order (the thread)"
+}
