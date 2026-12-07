@@ -235,7 +235,11 @@ pub fn size_through(q: Point3, n: Vec3, other: &BallSide) -> Option<f64> {
         Implicit::Sphere { centre, radius } => {
             // |v + r n| = R + s r: the squares of r cancel
             let v = q - centre;
-            (v.dot(v) - radius * radius, 2.0 * (v.dot(n) - s * radius), 0.0)
+            (
+                v.dot(v) - radius * radius,
+                2.0 * (v.dot(n) - s * radius),
+                0.0,
+            )
         }
         Implicit::Torus {
             centre,
@@ -529,11 +533,7 @@ pub fn first_on_border(
 /// or `tol` along it if more) down to `tol` along the segment of `length`. Gives the parameter, the value and how far the values at the last
 /// bracket's ends are from it. `None` where the slope does not change sign that way, or `f`
 /// has no value where it is asked.
-fn least_along(
-    f: &dyn Fn(f64) -> Option<f64>,
-    length: f64,
-    tol: f64,
-) -> Option<(f64, f64, f64)> {
+fn least_along(f: &dyn Fn(f64) -> Option<f64>, length: f64, tol: f64) -> Option<(f64, f64, f64)> {
     if !(length > 0.0 && tol > 0.0) {
         return None;
     }
@@ -594,8 +594,7 @@ pub fn bands_meet(on: [&BallSide; 2], others: [&BallSide; 2]) -> Option<f64> {
     }
     let [(r1, g1), (r2, g2)] = <[(f64, Vec3); 2]>::try_from(lines).ok()?;
     let (l1, l2) = (g1.length(), g2.length());
-    if !(l1 > 0.0 && l2 > 0.0) || g1.dot(g2) >= 0.0 || g1.cross(g2).length() > PARALLEL * l1 * l2
-    {
+    if !(l1 > 0.0 && l2 > 0.0) || g1.dot(g2) >= 0.0 || g1.cross(g2).length() > PARALLEL * l1 * l2 {
         return None;
     }
     // r2 = alpha - lambda r1 all over the plane; they are equal where r1 = alpha / (1 + lambda)
@@ -807,8 +806,7 @@ fn meet_size(
         return Ok(None);
     }
     let mid = |r: &SpineRange| 0.5 * (r.t0 + r.t1);
-    let (Some(p1), Some(p2)) = (track.piece_at(mid(range)), them.piece_at(mid(other_range)))
-    else {
+    let (Some(p1), Some(p2)) = (track.piece_at(mid(range)), them.piece_at(mid(other_range))) else {
         return Ok(None);
     };
     let (Some((f1, o1)), Some((f2, o2))) = (
@@ -1139,7 +1137,12 @@ mod tests {
             axis: Z,
             through: p(0.0, 10.0, 20.0),
         };
-        close(first_on_border(&top, &rim, &circle, None, 1e-9).unwrap().size, 5.0);
+        close(
+            first_on_border(&top, &rim, &circle, None, 1e-9)
+                .unwrap()
+                .size,
+            5.0,
+        );
         let off = BorderCurve::Circle {
             centre: p(1.0, 0.0, 20.0),
             axis: Z,
@@ -1165,14 +1168,17 @@ mod tests {
             c,
         );
         let (a, b) = (p(-20.0, 12.0, 0.0), p(20.0, 12.0, 0.0));
-        let f = first_on_border(&plate, &leaning, &BorderCurve::Segment([a, b]), None, 1e-9)
-            .unwrap();
+        let f =
+            first_on_border(&plate, &leaning, &BorderCurve::Segment([a, b]), None, 1e-9).unwrap();
         assert!(f.bound > 0.0 || f.at == a || f.at == b);
         let n = plate.normal(a).unwrap();
         let least = (0..=4000)
             .filter_map(|i| size_through(a + (b - a) * (f64::from(i) / 4000.0), n, &leaning))
             .fold(f64::INFINITY, f64::min);
-        assert!(f.size <= least + 1e-9 && least - f.size <= 1e-5, "{f:?} vs {least}");
+        assert!(
+            f.size <= least + 1e-9 && least - f.size <= 1e-5,
+            "{f:?} vs {least}"
+        );
     }
 
     /// The bisection on the slope finds an interior least value.
@@ -1195,7 +1201,10 @@ mod tests {
         let back = side(plane(p(0.0, 30.0, 0.0), Vec3::new(0.0, 1.0, 0.0)), c2);
         let (t1, t2) = (side(top, c1), side(top, c2));
         close(bands_meet([&t1, &t2], [&front, &back]).unwrap(), 15.0);
-        let end = side(plane(p(40.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0)), p(36.0, 4.0, 16.0));
+        let end = side(
+            plane(p(40.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0)),
+            p(36.0, 4.0, 16.0),
+        );
         assert_eq!(bands_meet([&t1, &t2], [&front, &end]), None);
     }
 
@@ -1306,7 +1315,12 @@ mod tests {
                     },
                     Resolution::Continues,
                 ),
-                event(1, 40.0, last, Resolution::Refuses(NoRoomReason::RailLeavesFace)),
+                event(
+                    1,
+                    40.0,
+                    last,
+                    Resolution::Refuses(NoRoomReason::RailLeavesFace),
+                ),
             ],
         }
     }
@@ -1347,7 +1361,10 @@ mod tests {
             choice: SwitchChoice::Next,
         };
         let tracks = [track(&k, &b, 0, 0.0, split)];
-        assert_eq!(first_size(&k, &b, &tracks, TrackId(0), EventId(1)).unwrap(), None);
+        assert_eq!(
+            first_size(&k, &b, &tracks, TrackId(0), EventId(1)).unwrap(),
+            None
+        );
         assert!(first_size(&k, &b, &tracks, TrackId(1), EventId(1)).is_err());
         assert!(first_size(&k, &b, &tracks, TrackId(0), EventId(9)).is_err());
     }
