@@ -1170,7 +1170,7 @@ mod tests {
         let (a, b) = (p(-20.0, 12.0, 0.0), p(20.0, 12.0, 0.0));
         let f =
             first_on_border(&plate, &leaning, &BorderCurve::Segment([a, b]), None, 1e-9).unwrap();
-        assert!(f.bound > 0.0 || f.at == a || f.at == b);
+        assert!(f.at != a && f.at != b, "{f:?}");
         let n = plate.normal(a).unwrap();
         let least = (0..=4000)
             .filter_map(|i| size_through(a + (b - a) * (f64::from(i) / 4000.0), n, &leaning))
