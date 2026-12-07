@@ -608,14 +608,14 @@ pub fn bands_meet(on: [&BallSide; 2], others: [&BallSide; 2]) -> Option<f64> {
 /// the ball varies (a cone, a torus) or that curves away from the ball.
 #[must_use]
 pub fn collapse_size(foot: &BallSide) -> Option<f64> {
-    let radius = match foot.surface {
-        Implicit::Cone {
-            radius,
-            tan_angle: 0.0,
-            ..
-        }
-        | Implicit::Sphere { radius, .. } => radius,
-        _ => return None,
+    let (Implicit::Cone {
+        radius,
+        tan_angle: 0.0,
+        ..
+    }
+    | Implicit::Sphere { radius, .. }) = foot.surface
+    else {
+        return None;
     };
     (foot.sign < 0.0 && radius > 0.0).then_some(radius)
 }
