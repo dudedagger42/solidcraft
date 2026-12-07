@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#20980",
+  "reason": "[S] SMLib status 1001 (the blend failed: SmFilletEdge::CalcFilletIntSideFace(): failure to calculate intersection of fillet surface with side face): the round of the sphere dimple's four rim edges, where it crosses the sharp crease between the flat bottom and the cone, fails at 4 mm; 1 and 2 build"
+}
