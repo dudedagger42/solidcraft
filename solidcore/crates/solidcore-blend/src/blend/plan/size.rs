@@ -546,7 +546,10 @@ fn first_on_segment(
     let e = p1 - p0;
     // a straight border lies on a plane or along a cylinder's or cone's generator; the foot's
     // normal is the same all along it
-    if matches!(foot.surface, Implicit::Sphere { .. } | Implicit::Torus { .. }) {
+    if matches!(
+        foot.surface,
+        Implicit::Sphere { .. } | Implicit::Torus { .. }
+    ) {
         return None;
     }
     let (n, n1) = (foot.normal(p0)?, foot.normal(p1)?);
@@ -1304,7 +1307,10 @@ mod tests {
         let f = |s: f64| Some((s - 0.3) * (s - 0.3) + 1.0);
         let (s, r, spread) = least_along(&f, [0.0, 1.0], 10.0, 1e-10).unwrap().unwrap();
         assert!((s - 0.3).abs() < 1e-6 && (r - 1.0).abs() < 1e-12 && spread < 1e-12);
-        assert_eq!(least_along(&|s: f64| Some(s), [0.0, 1.0], 10.0, 1e-10), Some(None));
+        assert_eq!(
+            least_along(&|s: f64| Some(s), [0.0, 1.0], 10.0, 1e-10),
+            Some(None)
+        );
         assert_eq!(least_along(&|_: f64| None, [0.0, 1.0], 10.0, 1e-10), None);
     }
 
@@ -1431,7 +1437,10 @@ mod tests {
             from: p(0.0, 0.0, 20.0),
             to: p(40.0, 0.0, 30.0),
         };
-        assert_eq!(first_on_border(&top, &front, &border, Some(&tilted), 1e-9), None);
+        assert_eq!(
+            first_on_border(&top, &front, &border, Some(&tilted), 1e-9),
+            None
+        );
     }
 
     // ------------------------------------------------------------------ from a plan
