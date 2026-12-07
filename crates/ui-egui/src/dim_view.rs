@@ -2402,7 +2402,9 @@ fn edit_box(app: &mut SolveApp, ctx: &egui::Context) {
                     } else if r.lost_focus() {
                         done = Some(false);
                     }
-                    if ui.input(|i| i.key_pressed(egui::Key::Escape)) || pad_key == Some(crate::ui_kit::PadKey::Cancel) {
+                    if (ui.input(|i| i.key_pressed(egui::Key::Escape)) && !crate::context_menu::placement_menu_open(app))
+                        || pad_key == Some(crate::ui_kit::PadKey::Cancel)
+                    {
                         done = Some(false);
                         // Esc cancels the whole dimension, picks included.
                         escaped = true;

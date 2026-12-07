@@ -498,7 +498,7 @@ pub(super) fn show(app: &mut SolveApp, ctx: &egui::Context, e: &mut Edit, at: Po
                     e.typed = true;
                     answer = Some(true);
                 }
-                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) && !crate::context_menu::placement_menu_open(app) {
                     answer = Some(false);
                     escaped = true;
                 }

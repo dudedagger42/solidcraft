@@ -3686,3 +3686,36 @@ fn dimension_orientation_shortcut_cycles_when_enabled() {
     h.step(&json!({"key": "Escape"})).unwrap();
     crate::dim_view::cancel();
 }
+
+fn placing_radial_dimension_setup() -> Harness {
+    crate::dim_view::cancel();
+    let mut h = Harness::new();
+    h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
+    h.app.run("sketch.circle.center", json!({"center": [0, 0], "radius": 10})).unwrap();
+    h.call("ui.view", json!({"view": "top"}));
+    h.app.cam.distance = 120.0;
+    h.app.cam.target = solidcraft_kernel::api::record::Vec3::new(0.0, 0.0, 0.0);
+    h.settle();
+    h.step(&json!({"start": "sketch.dimension"})).unwrap();
+    h.step(&json!({"click": {"sketch": [10, 0]}})).unwrap();
+    h.frames(2);
+    h.step(&json!({"move": {"sketch": [20, 20]}})).unwrap();
+    h
+}
+
+#[test]
+fn dimension_tool_escape_closes_the_placement_menu_before_the_dimension() {
+    let mut h = placing_radial_dimension_setup();
+    h.step(&json!({"click": {"sketch": [20, 20]}, "button": "right"})).unwrap();
+    h.frames(2);
+    assert!(h.app.viewport.context_menu.is_some());
+    h.step(&json!({"key": "Escape"})).unwrap();
+    h.frames(2);
+    assert!(h.app.viewport.context_menu.is_none());
+    assert!(crate::dim_view::placing_radial(&h.app).is_some(), "Escape with the menu open dropped the dimension too");
+    assert!(h.app.tool.is_some());
+    h.step(&json!({"key": "Escape"})).unwrap();
+    h.frames(2);
+    assert!(crate::dim_view::placing_radial(&h.app).is_none());
+    crate::dim_view::cancel();
+}

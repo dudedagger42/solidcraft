@@ -14,5 +14,29 @@
   "fr": {
     "ui.switch_to_diameter": "Passer en diamètre",
     "ui.switch_to_radius": "Passer en rayon"
+  },
+  "ar": {
+    "ui.switch_to_diameter": "التبديل إلى القطر",
+    "ui.switch_to_radius": "التبديل إلى نصف القطر"
+  },
+  "he": {
+    "ui.switch_to_diameter": "עבור לקוטר",
+    "ui.switch_to_radius": "עבור לרדיוס"
+  },
+  "ja": {
+    "ui.switch_to_diameter": "直径に切り替え",
+    "ui.switch_to_radius": "半径に切り替え"
+  },
+  "vi": {
+    "ui.switch_to_diameter": "Chuyển sang đường kính",
+    "ui.switch_to_radius": "Chuyển sang bán kính"
+  },
+  "zh": {
+    "ui.switch_to_diameter": "切换为直径",
+    "ui.switch_to_radius": "切换为半径"
+  },
+  "ko": {
+    "ui.switch_to_diameter": "지름으로 전환",
+    "ui.switch_to_radius": "반지름으로 전환"
   }
 }
