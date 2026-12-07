@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#19949",
+  "reason": "[S] not supported yet: the fillet is larger than the faces beside its edges allow, at the edge at (13.877, -15.911, 17.391): the rolling ball does not fit a face it rolls on; the largest radius that fits is 2 mm (the issue quotes the largest radius 0.157 mm, then 1.412 mm; 20175 wants a round that bridges the narrow R2 corner rounds instead); the R2 corner rounds are concave faces 0.11, 0.19 and 0.32 mm wide on the stem's chain, and R5 is refused the same way"
+}

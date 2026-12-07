@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#20516",
+  "reason": "[S] SMLib status 1001 (the trim at the creases is refused: a blend past its faces reaches every face of the body, its creases and rails enclose no part of it): the round's tangent line lies 0.0035 mm past the crease with the outer cylinder, and R2.497 and R2.52 build; the mirror lip (x = +1.535) builds"
+}

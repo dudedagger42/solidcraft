@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#24200",
+  "reason": "[I] SMLib fillet: operation: SMLib failed (status 1001), a bare status: both rails are split at their two crossings 0.038 mm apart, the round faces are built and stitched, and the insertion of the rails into the floor fails in boolean::topology_intersector::p3::merge_curve_classes; the same boss at gap 2 r - 1e-5 or 2 r - 3e-6 builds, and at 2 r - 1e-4 it is refused with the typed 'larger than the faces beside its edges allow'"
+}

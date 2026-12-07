@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcore#3433",
+  "reason": "[S] SMLib status 1001 (stage_failed: a rail's edge of the fillet B-rep lies between two faces, neither of them this fillet's own, though every rail is an edge of its own fillet's face; failing edge pick 1 at (-70.000, -35.000, 125.000)): the round's feet end where the box's edges run straight on into the loft's corner edges; R3 builds, R25 gives trim_leaks, the box rounded before it is joined builds"
+}
