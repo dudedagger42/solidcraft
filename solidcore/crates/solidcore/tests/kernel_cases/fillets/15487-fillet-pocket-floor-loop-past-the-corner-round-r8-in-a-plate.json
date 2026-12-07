@@ -530,16 +530,16 @@
   "case": "15487-fillet-pocket-floor-loop-past-the-corner-round-r8-in-a-plate",
   "expected": {
     "body_count": 1,
-    "method": "V0 = 120000 - 10 * (2400 - (4 - pi) * 5^2) = 96214.6018; the floor round adds between the pointed corner (q = 0, 2493.334) and the pushed-out one (q = r, 2550.561), by the thread's formulas for W = 60, H = 40, r = 5, R = 8",
+    "method": "V0 = 96214.601837 (the plate less the pocket with its rounded corners); the floor round adds the thread's lines term 2 (W + H)(1 - pi/4) R^2 - 8 R^3 (5/6 - pi/4) less its pointed-corner term (4 - pi) R [r^2 - (2/3) r^2] (W = 60, H = 40, r = 5, R = 8), which is the closed form solidcore/crates/solidcore/tests/issue_2403_chain_over_end_curve.rs::issue_15487_closed_pocket_four_tight_corners pins at 1e-9 (straight lengths W - 2R plus 4 (R/3)(R^2 - (1 - pi/4) r^2)): V = 98707.935631 mm3; the pushed-out corner the thread also describes would add 3.43 (R3) or 57.2 (R8) more and is not what the kernel builds",
     "outcome": "solid",
     "source": "analytic",
     "sources": [
       "tangency-labs/solidcraft#15487"
     ],
-    "volume_mm3": [
-      98707.926,
-      98765.173
-    ],
+    "tolerance": {
+      "rel": 1e-06
+    },
+    "volume_mm3": 98707.935631,
     "what": "a 100 x 60 x 20 plate with a 60 x 40 pocket 10 deep, the pocket's four upright corners rounded 5, then the four straight floor edges (the loop) rounded 8; the thread's plate, which is refused above 5"
   },
   "expressible": true,

@@ -653,15 +653,15 @@
   "case": "14073-fillet-eight-edges-along-a-chamfer-of-a-drafted-rounded-block-r1",
   "expected": {
     "body_count": 1,
-    "method": "closed valid solid; the drafted rounded prism has V0 = integral over z of (4 a b - (4 - pi) r^2), a = 50 + z tan5, b = 35 + z tan5, r = 10 + z tan5 = 70561.8 (the kernel's own build differs by 0.12 %, so the interval is wide); the chamfer takes a triangle of legs 3 and 3 at 95 degrees (area 4.4829) along the 322.83 bottom loop less 6.3 at the corners: 1419 (1447 without the corner term), and the round of 1 on the chamfer's edge at most 0.22 * 320 = 70 more",
+    "method": "closed valid solid; the R10 rounds are constant-radius blends on the drafted corner edges, which tilt by atan(sqrt 2 tan 5) = 7.053 degrees, so a horizontal section of each is an ellipse corner and each corner loses 100 (1 - (pi - 2 atan(1 / cos 7.053)) / (2 cos 7.053)) = 21.244 mm2 per mm of height; the drafted box is the integral of 4 (50 + z tan 5)(35 + z tan 5) over z 0..10 = 71497.5, so V0 = 71497.5 - 4 * 10 * 21.244 = 70647.8; the chamfer takes a triangle of legs 3 and 3 at 95 degrees (area 4.4829) along the 322.9 mm bottom loop (260 straight + four quarter ellipses of about 15.7), less 2 pi * 1.0 of loop length at the four corners where the wedge's centroid lies inside the edge: 4.4829 * 316.6 = 1419, within 3 % for the ellipse's arc lengths and centroid offset: 1380 to 1460; the R1 round on the chamfer's upper edge (interior angle about 140 degrees, 0.015 mm2 per mm over about 330 mm) removes under 10: V lies in [70647.8 - 1460 - 10, 70647.8 - 1380] = [69177, 69268]",
     "outcome": "solid",
     "source": "analytic",
     "sources": [
       "tangency-labs/solidcraft#14073"
     ],
     "volume_mm3": [
-      68728.0,
-      69426.0
+      69177.0,
+      69268.0
     ],
     "what": "a 100 x 70 rectangle extruded 10 with a 5 degree outward draft, its four corner edges rounded 10, the eight-edge bottom loop chamfered 3, then the eight edges along that chamfer rounded 1 (the eight edge points are the issue's own); the thread's reduction of the report: the same body with no draft builds"
   },

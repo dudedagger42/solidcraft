@@ -1,4 +1,4 @@
 {
   "issue": "tangency-labs/solidcraft#14073",
-  "reason": "[S] SMLib status 1001 (CalcFilletIntSideFace: failure to calculate intersection of fillet surface with side face): the thread finds the chamfer's flat and curved faces meeting at up to 1.1 degrees where they should be tangent, so the R1 round's mitred corners cannot close at the seam; the same body with no draft builds"
+  "reason": "[S] (or T: the chamfer leaves a seam that is not tangent) SMLib status 1001 (CalcFilletIntSideFace: failure to calculate intersection of fillet surface with side face): the thread finds the chamfer's flat and curved faces meeting at up to 1.1 degrees where they should be tangent, so the R1 round's mitred corners cannot close at the seam; the same body with no draft builds"
 }

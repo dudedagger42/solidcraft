@@ -240,7 +240,6 @@
         "kind": 6,
         "operation": "blend::fillet_executive::session::finish"
       },
-      "continued": true,
       "error": "the blend failed (status 1001): failed: a step of the fillet executive failed (the error info says which): Fillet Solver Error: Unable to Process Rollover",
       "inputs": [
         "b12"
@@ -301,139 +300,8 @@
           0.47
         ],
         "turn": "auto"
-      }
-    },
-    {
-      "inputs": [
-        "b9"
-      ],
-      "op": "copy",
-      "outputs": [
-        "b13"
-      ],
-      "params": {}
-    },
-    {
-      "inputs": [
-        "b13"
-      ],
-      "op": "tagged",
-      "outputs": [
-        "b14"
-      ],
-      "params": {
-        "operand": 0
-      }
-    },
-    {
-      "inputs": [
-        "b14"
-      ],
-      "op": "blend_dropping",
-      "outputs": [
-        "b15"
-      ],
-      "params": {
-        "edges": {
-          "kind": "edge",
-          "picked": [
-            {
-              "at": [
-                [
-                  -10.851267207,
-                  -38.5,
-                  20.408265418749664
-                ],
-                [
-                  4.999999999992562,
-                  -39.686269665941,
-                  -9.403632326717684
-                ]
-              ],
-              "index": 4
-            }
-          ],
-          "points": [
-            [
-              -2.985153415158622,
-              -39.888455210570406,
-              5.614257031007788
-            ]
-          ],
-          "tolerance": 5.102445569725747
-        },
-        "kind": "round",
-        "sizes": [
-          0.47
-        ],
-        "turn": "auto"
-      }
-    },
-    {
-      "inputs": [
-        "b9"
-      ],
-      "op": "copy",
-      "outputs": [
-        "b16"
-      ],
-      "params": {}
-    },
-    {
-      "inputs": [
-        "b16"
-      ],
-      "op": "tagged",
-      "outputs": [
-        "b17"
-      ],
-      "params": {
-        "operand": 0
-      }
-    },
-    {
-      "inputs": [
-        "b17"
-      ],
-      "op": "blend_dropping",
-      "outputs": [
-        "b18"
-      ],
-      "params": {
-        "edges": {
-          "kind": "edge",
-          "picked": [
-            {
-              "at": [
-                [
-                  -40.0,
-                  -38.5,
-                  75.22905861385323
-                ],
-                [
-                  -10.851267207,
-                  -38.5,
-                  20.408265418749664
-                ]
-              ],
-              "index": 3
-            }
-          ],
-          "points": [
-            [
-              -25.42563360350001,
-              -38.5,
-              47.818662016301474
-            ]
-          ],
-          "tolerance": 5.102445569725747
-        },
-        "kind": "round",
-        "sizes": [
-          0.47
-        ],
-        "turn": "auto"
-      }
+      },
+      "refused_as": "Unable to Process Rollover"
     }
   ],
   "case": "18653-fillet-two-top-edges-meeting-at-a-concave-crease-sketched-tilt-62-r0-47",
@@ -451,8 +319,8 @@
     ],
     "what": "a 3 thick plate whose top is tilted 62 degrees, cut to an extruded outline of an arc of the circle r 40 (from x = 5 to the crease at x = -10.851), the line y = -38.5 out to x = -40, the line x = -40 up to y = -30, the line y = -30 and the end x = 5; the two top edges (on the arc and on the line, 7.54 degrees off tangent) rounded 0.47 in one call (the issue's public script B-stage1)"
   },
-  "expressible": false,
-  "operation_expressible": false,
+  "expressible": true,
+  "operation_expressible": true,
   "outcome": {
     "engine_error": "step 9 (solid.fillet): SMLib fillet: operation: the blend failed (status 1001): failed: a step of the fillet executive failed (the error info says which): Fillet Solver Error: Unable to Process Rollover",
     "ran": false
@@ -476,17 +344,9 @@
     "boolean_tagged",
     "copy",
     "tagged",
-    "blend_dropping",
-    "copy",
-    "tagged",
-    "blend_dropping",
-    "copy",
-    "tagged",
     "blend_dropping"
   ],
   "ungraded": [],
   "what": "a 3 thick plate whose top is tilted 62 degrees, cut to an extruded outline of an arc of the circle r 40 (from x = 5 to the crease at x = -10.851), the line y = -38.5 out to x = -40, the line x = -40 up to y = -30, the line y = -30 and the end x = 5; the two top edges (on the arc and on the line, 7.54 degrees off tangent) rounded 0.47 in one call (the issue's public script B-stage1)",
-  "why_not": [
-    "the failure is SolidCraft's, not a kernel operation's: step 9 (solid.fillet): SMLib fillet: operation: the blend failed (status 1001): failed: a step of the fillet executive failed (the error info says which): Fillet Solver Error: Unable to Process Rollover"
-  ]
+  "why_not": []
 }
