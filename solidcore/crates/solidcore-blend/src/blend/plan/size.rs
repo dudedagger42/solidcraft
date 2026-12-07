@@ -619,7 +619,7 @@ fn first_on_segment(
     }
     let mut bound = 0.0;
     if along == Along::Quasiconvex {
-        if let Some((s, r, spread)) = least_along(&size, span, e.length(), tol)? {
+        if let Least::Inside { s, r, spread } = least_along(&size, span, e.length(), tol)? {
             if best.is_none_or(|(_, b)| r < b) {
                 best = Some((s, r));
                 bound = spread;
@@ -633,20 +633,30 @@ fn first_on_segment(
     })
 }
 
+/// Where [`least_along`] finds the least value.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Least {
+    /// At an end of the span.
+    AtEnd,
+    /// Inside it: at parameter `s`, value `r`, the values at the last bracket's ends within
+    /// `spread` of it.
+    Inside { s: f64, r: f64, spread: f64 },
+}
+
 /// The least value of a quasiconvex `f` over `span` of a segment of `length`, where it lies
 /// inside: bisection on the sign of its slope (central differences a [`SLOPE_STEP`] of the
 /// segment apart, or `tol` along it if more) down to `tol` along the segment. Gives the
 /// parameter, the value and how far the values at the last bracket's ends are from it;
-/// `Some(None)` when the slope does not fall at the start and rise at the end (the least is
-/// at an end); `None` when `f` has no value where it is asked.
+/// [`Least::AtEnd`] when the slope does not fall at the start and rise at the end; `None`
+/// when `f` has no value where it is asked.
 fn least_along(
     f: &dyn Fn(f64) -> Option<f64>,
     [s0, s1]: [f64; 2],
     length: f64,
     tol: f64,
-) -> Option<Option<(f64, f64, f64)>> {
+) -> Option<Least> {
     if !(length > 0.0 && tol > 0.0 && s1 > s0) {
-        return Some(None);
+        return Some(Least::AtEnd);
     }
     let h = (tol / length).max(SLOPE_STEP);
     let slope = |s: f64| -> Option<f64> {
@@ -654,7 +664,7 @@ fn least_along(
         Some((f(b)? - f(a)?) / (b - a))
     };
     if !(slope(s0)? < 0.0 && slope(s1)? > 0.0) {
-        return Some(None);
+        return Some(Least::AtEnd);
     }
     let (mut lo, mut hi) = (s0, s1);
     for _ in 0..STEPS {
@@ -671,7 +681,7 @@ fn least_along(
     let s = 0.5 * (lo + hi);
     let r = f(s)?;
     let spread = (f(lo)? - r).abs().max((f(hi)? - r).abs());
-    Some(Some((s, r, spread)))
+    Some(Least::Inside { s, r, spread })
 }
 
 /// The size at which two bands' feet first meet on one plane, both growing together: `on` is
@@ -1305,11 +1315,14 @@ mod tests {
     #[test]
     fn least_along_brackets_an_interior_least_value() {
         let f = |s: f64| Some((s - 0.3) * (s - 0.3) + 1.0);
-        let (s, r, spread) = least_along(&f, [0.0, 1.0], 10.0, 1e-10).unwrap().unwrap();
+        let Some(Least::Inside { s, r, spread }) = least_along(&f, [0.0, 1.0], 10.0, 1e-10)
+        else {
+            panic!("no interior least")
+        };
         assert!((s - 0.3).abs() < 1e-6 && (r - 1.0).abs() < 1e-12 && spread < 1e-12);
         assert_eq!(
             least_along(&|s: f64| Some(s), [0.0, 1.0], 10.0, 1e-10),
-            Some(None)
+            Some(Least::AtEnd)
         );
         assert_eq!(least_along(&|_: f64| None, [0.0, 1.0], 10.0, 1e-10), None);
     }
