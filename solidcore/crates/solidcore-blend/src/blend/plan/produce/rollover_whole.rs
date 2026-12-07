@@ -16,6 +16,10 @@
 //! split. `rollover_proof` is not read: proved after the trace or in closed form, the solver
 //! rolls on the face beyond from the start, and a rollover the proof refuses leaves the plan of
 //! the failure (`PlanStage::Failed`).
+//!
+//! Threshold: the producer picks the border's edge with the solver's own `tangency_tolerance`
+//! (the old mechanism's test), not `border_at`'s 0.5 degrees. An edge between the two is `Smooth`
+//! here and `Convex` or `Concave` to the border walker: a threshold difference, not a defect.
 
 use crate::blend::fillet_geom::p1::FilletSolverId;
 use crate::blend::fillet_solver::p1::test_manifold_tangent_rollover;
