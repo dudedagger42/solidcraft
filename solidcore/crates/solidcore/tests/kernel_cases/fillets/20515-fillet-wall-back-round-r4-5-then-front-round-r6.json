@@ -226,7 +226,7 @@
   "case": "20515-fillet-wall-back-round-r4-5-then-front-round-r6",
   "expected": {
     "body_count": 1,
-    "method": "closed valid solid, no volume pinned: the two rounds are independent cuts of one prism, so the other order (R6 on the front first, then R4.5 on the back) gives the same body and builds",
+    "method": "closed valid solid, no volume pinned: the other order (R6 on the front first, then R4.5 on the back) builds (3750.2568 in the thread), but in either order the later round rolls onto the earlier one, so the two orders need not give the same body",
     "outcome": "solid",
     "source": "invariants",
     "sources": [
