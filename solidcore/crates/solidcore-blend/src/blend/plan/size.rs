@@ -1315,8 +1315,7 @@ mod tests {
     #[test]
     fn least_along_brackets_an_interior_least_value() {
         let f = |s: f64| Some((s - 0.3) * (s - 0.3) + 1.0);
-        let Some(Least::Inside { s, r, spread }) = least_along(&f, [0.0, 1.0], 10.0, 1e-10)
-        else {
+        let Some(Least::Inside { s, r, spread }) = least_along(&f, [0.0, 1.0], 10.0, 1e-10) else {
             panic!("no interior least")
         };
         assert!((s - 0.3).abs() < 1e-6 && (r - 1.0).abs() < 1e-12 && spread < 1e-12);
