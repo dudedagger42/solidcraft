@@ -1031,7 +1031,8 @@ mod tests {
         let (s, c) = det::sin_cos(from);
         let mut frame = Axis2Placement::default();
         let _ = frame.set_canonical(center, Vec3::new(c, s, 0.0), Vec3::new(-s, c, 0.0));
-        let c = Curve::from(Ellipse::create_canonical_circle(k, &frame, radius, None, None).unwrap());
+        let c =
+            Curve::from(Ellipse::create_canonical_circle(k, &frame, radius, None, None).unwrap());
         let r = c.natural_interval();
         (c, [r.min(), r.max()])
     }
