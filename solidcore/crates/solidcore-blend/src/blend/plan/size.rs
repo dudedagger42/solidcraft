@@ -1227,6 +1227,50 @@ mod tests {
         assert_eq!(collapse_size(&ball), Some(6.0));
     }
 
+    /// 0R probe: a border that reaches the other support has a least size of 0, not the
+    /// size at its far end.
+    #[test]
+    fn a_border_reaching_the_other_support_is_first_met_at_zero() {
+        let c = p(5.0, 4.0, 16.0);
+        let top = side(plane(p(0.0, 0.0, 20.0), Z), c);
+        let front = side(plane(p(0.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0)), c);
+        for ends in [
+            [p(10.0, -5.0, 20.0), p(10.0, 20.0, 20.0)],
+            [p(0.0, 0.0, 20.0), p(0.0, 30.0, 20.0)],
+        ] {
+            let f = first_on_border(&top, &front, &BorderCurve::Segment(ends), None, 1e-9);
+            assert_eq!(f.map(|f| f.size), Some(0.0), "{ends:?}");
+        }
+    }
+
+    /// 0R probe: across a torus whose axis leans, the size along a straight border may dip
+    /// more than once (its least, about 1.005 near x = -19.9, is not at an end): not sized.
+    #[test]
+    fn a_leaning_torus_is_not_sized() {
+        let c = p(0.0, 0.0, 1.0);
+        let plate = side(plane(p(0.0, 0.0, 0.0), Z), c);
+        let axis = Vec3::new(-0.1, 0.0, 1.0).length_and_unit().unwrap().1;
+        let ring = side(
+            Implicit::Torus {
+                centre: p(0.0, 0.0, 9.0),
+                axis,
+                major: 20.0,
+                minor: 5.0,
+            },
+            c,
+        );
+        let border = BorderCurve::Segment([p(-25.0, 0.0, 0.0), p(40.0, 0.0, 0.0)]);
+        assert_eq!(first_on_border(&plate, &ring, &border, None, 1e-9), None);
+    }
+
+    /// 0R probe: a ball whose centre lands on the other support's axis still touches it.
+    #[test]
+    fn a_root_on_the_other_support_s_axis_is_kept() {
+        let inside = side(cylinder(p(0.0, 0.0, 0.0), 15.0), p(1.0, 0.0, 10.0));
+        let size = size_through(p(0.0, 0.0, 20.0), Vec3::new(0.0, 0.0, -1.0), &inside);
+        close(size.unwrap(), 15.0);
+    }
+
     // ------------------------------------------------------------------ from a plan
 
     fn face_on(b: &Brep, at: Point3, normal: Vec3) -> FaceId {
