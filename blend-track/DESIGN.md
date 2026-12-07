@@ -1180,6 +1180,41 @@ What the code does where this section left a choice open, or departs from it:
   sequences (snapshotted at `creation_smooth`); `PlanInput.picks` are those solvers' edges. A
   composite curve of a joined sequence is projected on globally, so a nearer stretch of the same
   sequence can misplace a rail end (a narrow neck).
+- The corner contract (BT-61), as built:
+  - `CornerClass` and its parts (`JoinKind`, `TurnShape`, `BallKind`, `ChamferKind`, `RollOverKind`,
+    `SetbackFillKind`, `SetbackWhy`, `SetbackDecline`, `Unbuilt`) are in the kernel crate's
+    `blend_corner/class.rs` and re-exported from `plan::event`, which is how the blend crate, ops and
+    applications' tests name them (the blend crate's `blend_corner.rs` is BT-46's and re-exports
+    nothing new).
+  - `RollOver { first: u8, kind }`: `first` is the index in the region's `tracks` of the arm built
+    first, not a `Side` (`Side` is the blend crate's, and names a foot, not a blend). `RollOverKind`
+    is the kernel's copy of `blend_corner::rollover::RollOverKind`; BT-46 makes that one a re-export.
+  - `TurnShape` has a fourth value, `TwoEdges`: two blended edges alone at a vertex where their
+    faces touch tangentially (the factory's two-of-two Turn).
+  - `SetbackDecline` has 13 values, one per exit of `classify_setback` that takes no Setback, in
+    its order: `NotAllBlended`, `NotConstantRound`, `TwoOffsets`, `EdgeWithoutCurve`, `TangentEdges`,
+    `FaceNotPlaneOrQuadric`, `CurvedEdgeBetweenPlanes`, `CurvedFaceNeedsCircular`, `MixedSections`,
+    `OpenBesideCurvedFace`, `EqualRounds`, `EaseBesideCurvedFace`, `MixedConvexity`.
+  - `Unbuilt::TwoEdgesNotSmooth` stands for two of the factory's exits: two edges alone that
+    neither continue each other nor shrink to the vertex, and one closed edge alone meeting itself
+    at an angle. `SetbackWhy` is the first that holds, in its order.
+  - `CornerClass::as_blend_corner()` is total: `RollOver`, `Legacy` and `Unbuilt` give the tag with
+    no event (`BlendCornerEvent::None`). `CornerClass::from_tag(tag, blended, edges)` is the way
+    back for a corner the blend corner built; the tag holds no Chamfer kind and no Setback order,
+    fill or reason, so those come out as `Mitre` and `1, Convex, Asked` until BT-16 reads them from
+    the corner. `name()` is the census key.
+  - `VertexRegion { vertex, class, tracks: Vec<RegionArm>, footprint: Footprint, faces, free_edges }`.
+    `RegionArm.handover` is the track parameter where the arm's last piece ends. `Footprint { extent,
+    reach }`: `extent` is `Unmeasured`, `Provisional` or `Fixed` (BT-64's "provisional" mark);
+    `reach` is, per face the region lies on, a bound on how far from the vertex it reaches along
+    that face, in ring order. `faces` is what the region adds to the cut complex and `free_edges`
+    the boundary edges it leaves open.
+  - Until BT-16, the recorder's fallback gives a region the class of its corner's tag, each arm's
+    handover the place of the event, an `Unmeasured` empty footprint, `faces: 1` and
+    `free_edges: 0`. The canonical form prints the tag (`as_blend_corner()`), as before.
+  - `PlanDefect::RegionWithoutClass { track, vertex }`: a track reaches a blended vertex that no
+    `End` or `VertexRegion` of it names, or whose region lists no arm for the track. Nothing emits
+    it yet: BT-16 does, in place of the fallback's `NotRecorded`.
 - The session-level plan tests are in `solidcore/crates/solidcore/tests/fillet_session.rs`
   (`plan_records`).
 - The split suite (BT-02) runs its session level inside `session::with_body` on the ops body, with
