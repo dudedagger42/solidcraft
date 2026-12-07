@@ -1486,6 +1486,10 @@ mod tests {
         assert_eq!(first_crossing(&k, &mut b, side, &round, [5.0, 7.5]).unwrap(), None);
     }
 
+    fn e30(b: &Brep) -> EdgeId {
+        get_edges(b).unwrap().into_iter().find(|&g| g == EdgeId::from_index(30)).unwrap()
+    }
+
     /// 0R probe: a half-cylinder face bounded by two tangent rulings.
     #[test]
     fn probe_half_cylinder_smooth_crossing() {
@@ -1508,6 +1512,15 @@ mod tests {
             eprintln!("PROBE half border {g:?} {:?} .. {:?} faces {:?}", c.evaluate_point(&k, ivl.min()).unwrap(), c.evaluate_point(&k, ivl.max()).unwrap(), edge::faces(&b, g, None).unwrap());
         }
         let (round, _) = circle(&k, p(20.0, 30.0, 10.0), 15.0);
+        eprintln!("PROBE rail natural {:?}", round.natural_interval());
+        for t in [0.0, 1.0, 2.0, 3.0, std::f64::consts::PI, 4.0, 6.0, 7.0] {
+            eprintln!("PROBE rail t={t} -> {:?} d={:?}", round.evaluate_point(&k, t).unwrap(), rail_tangent(&k, &round, t).unwrap());
+        }
+        eprintln!("PROBE param of (5,30,10) = {:?}", parameter_of(&k, &round, p(5.0, 30.0, 10.0)));
+        let full = round.natural_interval();
+        eprintln!("PROBE half natural range {:?}", first_crossing(&k, &mut b, side, &round, [full.min(), full.max()]));
+        let eu = edge::edgeuse_of_face(&b, e30(&b), Some(side)).unwrap().unwrap();
+        eprintln!("PROBE binormal at ruling {:?}", binormal(&k, &mut b, eu, 10.0));
         let q = std::f64::consts::FRAC_PI_4;
         let r = first_crossing(&k, &mut b, side, &round, [2.0 * q, 5.0 * q]).unwrap();
         eprintln!("PROBE half [pi/2, 5pi/4] {r:?}");
