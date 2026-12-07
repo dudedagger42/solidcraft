@@ -233,7 +233,9 @@ impl CornerClass {
             } else {
                 JoinKind::Plain
             }),
-            BlendCornerEvent::CliffJoin { rim, cliff } => Self::Join(JoinKind::Cliff { rim, cliff }),
+            BlendCornerEvent::CliffJoin { rim, cliff } => {
+                Self::Join(JoinKind::Cliff { rim, cliff })
+            }
             BlendCornerEvent::TightCornerJoin => Self::Join(JoinKind::TightCorner),
             BlendCornerEvent::Turn => Self::Turn {
                 mode: corner.turn,
@@ -263,9 +265,11 @@ impl CornerClass {
     pub const fn as_blend_corner(self) -> BlendCorner {
         let (event, turn, end) = match self {
             Self::End(end) => (BlendCornerEvent::End, BlendTurn::Mitre, end),
-            Self::Join(JoinKind::Plain | JoinKind::Closed) => {
-                (BlendCornerEvent::Join, BlendTurn::Mitre, BlendEnd::OnEndFace)
-            }
+            Self::Join(JoinKind::Plain | JoinKind::Closed) => (
+                BlendCornerEvent::Join,
+                BlendTurn::Mitre,
+                BlendEnd::OnEndFace,
+            ),
             Self::Join(JoinKind::Cliff { rim, cliff }) => (
                 BlendCornerEvent::CliffJoin { rim, cliff },
                 BlendTurn::Mitre,
@@ -277,9 +281,11 @@ impl CornerClass {
                 BlendEnd::OnEndFace,
             ),
             Self::Turn { mode, .. } => (BlendCornerEvent::Turn, mode, BlendEnd::OnEndFace),
-            Self::Ball(BallKind::Sphere) => {
-                (BlendCornerEvent::Ball, BlendTurn::Mitre, BlendEnd::OnEndFace)
-            }
+            Self::Ball(BallKind::Sphere) => (
+                BlendCornerEvent::Ball,
+                BlendTurn::Mitre,
+                BlendEnd::OnEndFace,
+            ),
             Self::Ball(BallKind::Support) => (
                 BlendCornerEvent::SupportBall,
                 BlendTurn::Mitre,
@@ -290,15 +296,21 @@ impl CornerClass {
                 BlendTurn::Mitre,
                 BlendEnd::OnEndFace,
             ),
-            Self::Mixed => (BlendCornerEvent::Mixed, BlendTurn::Mitre, BlendEnd::OnEndFace),
+            Self::Mixed => (
+                BlendCornerEvent::Mixed,
+                BlendTurn::Mitre,
+                BlendEnd::OnEndFace,
+            ),
             Self::Setback { .. } => (
                 BlendCornerEvent::Setback,
                 BlendTurn::Mitre,
                 BlendEnd::OnEndFace,
             ),
-            Self::RollOver { .. } | Self::Legacy { .. } | Self::Unbuilt(_) => {
-                (BlendCornerEvent::None, BlendTurn::Mitre, BlendEnd::OnEndFace)
-            }
+            Self::RollOver { .. } | Self::Legacy { .. } | Self::Unbuilt(_) => (
+                BlendCornerEvent::None,
+                BlendTurn::Mitre,
+                BlendEnd::OnEndFace,
+            ),
         };
         BlendCorner { event, turn, end }
     }
@@ -451,7 +463,17 @@ mod tests {
                 }],
             };
             for tag in tags {
-                for (blended, edges) in [(1, 1), (1, 2), (1, 3), (2, 2), (2, 3), (2, 4), (3, 3), (3, 4), (5, 5)] {
+                for (blended, edges) in [
+                    (1, 1),
+                    (1, 2),
+                    (1, 3),
+                    (2, 2),
+                    (2, 3),
+                    (2, 4),
+                    (3, 3),
+                    (3, 4),
+                    (5, 5),
+                ] {
                     let class = CornerClass::from_tag(tag, blended, edges);
                     if event == BlendCornerEvent::None {
                         assert_eq!(class, None);
@@ -490,8 +512,14 @@ mod tests {
             })
         };
         assert_eq!(class(BlendCornerEvent::Turn, 1, 3), turn(TurnShape::Closed));
-        assert_eq!(class(BlendCornerEvent::Turn, 2, 2), turn(TurnShape::TwoEdges));
-        assert_eq!(class(BlendCornerEvent::Turn, 2, 3), turn(TurnShape::ThreeEdges));
+        assert_eq!(
+            class(BlendCornerEvent::Turn, 2, 2),
+            turn(TurnShape::TwoEdges)
+        );
+        assert_eq!(
+            class(BlendCornerEvent::Turn, 2, 3),
+            turn(TurnShape::ThreeEdges)
+        );
         assert_eq!(
             class(BlendCornerEvent::Turn, 2, 4),
             turn(TurnShape::EndFaceBetween)
