@@ -259,7 +259,7 @@
     "sources": [
       "tangency-labs/solidcraft#12906"
     ],
-    "what": "a 100 x 3 x 180 wall (40500 mm3 after the cut) with a 30 x 150 window through it (x 35..65, z 15..165); the chamfer of 8 along the window's top edge on the front face (the edge at (50, 0, 165)), 8 being more than the 3 mm the top face of the window is wide (the thread's public minimal case from planes, the issue's size and step: a chamfer on the edge between a rib's top and a wall)"
+    "what": "a 100 x 3 x 180 wall (40500 mm3 after the cut) with a 30 x 150 window through it (x 35..65, z 15..165); the chamfer of 8 along the window's top edge on the front face (the edge at (50, 0, 165)), 8 being more than the 3 mm the top face of the window is wide (the thread's public minimal case from planes, the issue's size and step; the edge is the window's top edge in a 3 mm wall, the thread's reading of the report's edge)"
   },
   "expressible": false,
   "operation_expressible": true,
@@ -272,7 +272,7 @@
   "result": [],
   "rig": {
     "error": "refused, but not because \"the largest distance that fits is\": step 3 (solid.chamfer): SMLib chamfer: operation: the blend failed (status 1001): failed: a step of the fillet executive failed (the error info says which): Fillet Corner Error: Corner Geometry Computation Failure",
-    "known_failing": "[fail] [Z] SMLib status 1001 (Fillet Corner Error: Corner Geometry Computation Failure): the chamfer of 8 runs off the 3 mm top face of the window and fails inside the blend instead of being refused with the size that fits (3 mm, the wall's thickness); 3 mm builds (CornerClass, predicted: Legacy)",
+    "known_failing": "[fail] [Z] SMLib status 1001 (Fillet Corner Error: Corner Geometry Computation Failure): the chamfer of 8 runs off the 3 mm top face of the window and fails inside the blend instead of being refused with the size that fits (3 mm, the wall's thickness); 3 mm builds",
     "measured": null,
     "refused_with": "step 3 (solid.chamfer): SMLib chamfer: operation: the blend failed (status 1001): failed: a step of the fillet executive failed (the error info says which): Fillet Corner Error: Corner Geometry Computation Failure",
     "status": "fail"
@@ -291,6 +291,6 @@
   "ungraded": [
     "refusal \"the largest distance that fits is\": SolidCraft's wording of the kernel's error"
   ],
-  "what": "a 100 x 3 x 180 wall (40500 mm3 after the cut) with a 30 x 150 window through it (x 35..65, z 15..165); the chamfer of 8 along the window's top edge on the front face (the edge at (50, 0, 165)), 8 being more than the 3 mm the top face of the window is wide (the thread's public minimal case from planes, the issue's size and step: a chamfer on the edge between a rib's top and a wall)",
+  "what": "a 100 x 3 x 180 wall (40500 mm3 after the cut) with a 30 x 150 window through it (x 35..65, z 15..165); the chamfer of 8 along the window's top edge on the front face (the edge at (50, 0, 165)), 8 being more than the 3 mm the top face of the window is wide (the thread's public minimal case from planes, the issue's size and step; the edge is the window's top edge in a 3 mm wall, the thread's reading of the report's edge)",
   "why_not": []
 }

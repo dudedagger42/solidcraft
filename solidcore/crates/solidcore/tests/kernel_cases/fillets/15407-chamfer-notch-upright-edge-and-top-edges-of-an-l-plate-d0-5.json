@@ -223,14 +223,14 @@
   "case": "15407-chamfer-notch-upright-edge-and-top-edges-of-an-l-plate-d0-5",
   "expected": {
     "body_count": 1,
-    "method": "the straight parts take (1/2) d^2 * 20 off each top edge and add (1/2) d^2 * 4 on the upright one, and the corner is the mitre of the three chamfer planes, which meet at (20 + d/2, 20 + d/2, 4 - 3d/2): the top is lowered by r = max(0, min(x, y) - (20 - d)) over the plate and the notch's fill triangle, so V = 4 (1200 + d^2/2) - (20 d^2 + d^3/3 + 7 d^3/12) = 4800 - 18 d^2 - 11 d^3/12 = 4795.385417 mm3 at d = 0.5",
+    "method": "the closed form as the thread gives it, re-derived, and the same corner (a concave upright and two convex top chamfers, mitred) that solidcore-ops pins in blend_chamfer_corner.rs::an_l_block_s_inner_corner_of_three_chamfers_is_mitred (18000 - 15 s^2/2 - 11 s^3/12) with this plate's lengths and height: the straight parts take (1/2) d^2 * 20 off each top edge and add (1/2) d^2 * 4 on the upright one, and the corner is the mitre of the three chamfer planes, which meet at (20 + d/2, 20 + d/2, 4 - 3d/2): the top is lowered by r = max(0, min(x, y) - (20 - d)) over the plate and the notch's fill triangle, so V = 4 (1200 + d^2/2) - (20 d^2 + d^3/3 + 7 d^3/12) = 4800 - 18 d^2 - 11 d^3/12 = 4795.385417 mm3 at d = 0.5",
     "outcome": "solid",
     "source": "analytic",
     "sources": [
       "tangency-labs/solidcraft#15407"
     ],
     "tolerance": {
-      "abs_mm": 0.001
+      "rel": 1e-09
     },
     "volume_mm3": 4795.385416666667,
     "what": "an L-shaped plate 4 thick (0..40 by 0..20 and 0..20 by 0..40) with the chamfer 0.5 of the notch's concave upright edge at (20, 20, 2) and the two top edges beside it, through (30, 20, 4) and (20, 30, 4), in one call, so a concave and two convex chamfers meet at one corner (the thread's public reduction of the failing inside corners of the report's bracket, which the issue's selection of all edges reaches)"

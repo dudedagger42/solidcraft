@@ -484,7 +484,7 @@
   "case": "13706-chamfer-octahedron-all-edges-in-one-call-d2-449",
   "expected": {
     "body_count": 1,
-    "method": "the chamfer planes are |x| + |y| <= 8 and the other two pairs; at the corner (10, 0, 0) the four rails cross at (6, +-2, +-2), in the plane x = 6, which closes the corner with a square of side 4, taking the pyramid beyond x = 6 from the mitred solid (apex (8, 0, 0), base the square, height 2: 4 * 4 * 2 / 3 = 32/3) at each of the six corners: V = 2944/3 - 6 * 32/3 = 2752/3 = 917.333333 mm3",
+    "method": "the mitre of four chamfers at a corner is the point mitre, as for the one-after-another case: the solid is {|x| + |y| + |z| <= 10, |x| + |y| <= 8, |y| + |z| <= 8, |z| + |x| <= 8}, the four planes at the corner (10, 0, 0) meeting at (8, 0, 0); in one octant each chamfer takes the wedge beyond it, the integral of s (10 - s) for s from 8 to 10, 52/3, two wedges share 8/3, none is in all three: an octant loses 44, the octahedron 4000/3 loses 352: V = 2944/3 = 981.333333 mm3 (the flat-square corner would give 2752/3 = 917.333333)",
     "outcome": "solid",
     "source": "analytic",
     "sources": [
@@ -493,8 +493,8 @@
     "tolerance": {
       "abs_mm": 0.001
     },
-    "volume_mm3": 917.3333333333334,
-    "what": "the same octahedron with its twelve edges chamfered sqrt(6) in one call, so four chamfers meet at each corner; the corner is closed by a flat square (the issue's case chamfer/octahedron-all-edges: the issue quotes 'a blend corner of this kind is not supported yet')"
+    "volume_mm3": 981.3333333333334,
+    "what": "the same octahedron with its twelve edges chamfered sqrt(6) in one call, so four chamfers meet at each corner and the call asks the default corner, the mitre (the issue's case chamfer/octahedron-all-edges is the flat-square variant of this body, which ops builds only when asked for the facet; SolidCraft has no such option, and its refusal for this call is the issue's text)"
   },
   "expressible": true,
   "operation_expressible": true,
@@ -507,7 +507,7 @@
   "result": [],
   "rig": {
     "error": "step 6 (solid.chamfer): invalid input: not supported yet: the chamfer meets a corner of this kind at (0.000, -0.000, -10.000), which SMLib's blends do not handle yet (where its edges run on tangentially into each other, or meet in a way no blend corner builds): a mitre of four or more chamfers at a vertex is not built yet; their rails' crossings lie in one plane, which the facet closes",
-    "known_failing": "[unsupported] [I] not supported yet: the chamfer meets a corner of this kind at (0, 0, -10): a mitre of four or more chamfers at a vertex is not built yet; their rails' crossings lie in one plane, which the facet closes (CornerClass, predicted: Chamfer(Facet))",
+    "known_failing": "[unsupported] [I] not supported yet: the chamfer meets a corner of this kind at (0, 0, -10): a mitre of four or more chamfers at a vertex is not built yet; their rails' crossings lie in one plane, which the facet closes; the facet (2752/3) builds when asked (ops ChamferCorner::Facet) but SolidCraft cannot ask for it, and the chamfers one after another build the mitre",
     "measured": null,
     "refused_with": null,
     "status": "unsupported"
@@ -524,6 +524,6 @@
     "blend_dropping"
   ],
   "ungraded": [],
-  "what": "the same octahedron with its twelve edges chamfered sqrt(6) in one call, so four chamfers meet at each corner; the corner is closed by a flat square (the issue's case chamfer/octahedron-all-edges: the issue quotes 'a blend corner of this kind is not supported yet')",
+  "what": "the same octahedron with its twelve edges chamfered sqrt(6) in one call, so four chamfers meet at each corner and the call asks the default corner, the mitre (the issue's case chamfer/octahedron-all-edges is the flat-square variant of this body, which ops builds only when asked for the facet; SolidCraft has no such option, and its refusal for this call is the issue's text)",
   "why_not": []
 }

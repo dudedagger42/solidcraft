@@ -468,7 +468,7 @@
   "case": "12254-fillet-two-collinear-edges-meeting-at-a-six-edge-corner-r1",
   "expected": {
     "body_count": 1,
-    "method": "each of the two rounds alone builds and the two share no face at the corner, so the result is the two single rounds: the concave edge is 15 long (x 0..15) and the round adds (1 - pi/4) r^2 per unit length, the convex edge is 5 long (x 15..20) and the round takes the same per unit length, each ending square on the plane x = 15: V = 6750 + (15 - 5)(1 - pi/4) = 6752.146018 mm3 (r 1 and 2 give 6750 - 5 (1 - pi/4) = 6748.926991, the thread's value)",
+    "method": "each of the two rounds alone builds and the two share no face at the corner, so the result is the two single rounds: the concave edge is 15 long (x 0..15) and the round adds (1 - pi/4) r^2 per unit length, the convex edge is 5 long (x 15..20) and the round takes the same per unit length, each ending square on the plane x = 15: V = 6750 + (15 - 5)(1 - pi/4) = 6752.146018 mm3 (the thread's values: both edges R1 give this; the concave edge R1 and the convex R2 give 6750 + 15 (1 - pi/4) - 20 (1 - pi/4) = 6748.926991)",
     "outcome": "solid",
     "source": "analytic",
     "sources": [
@@ -491,7 +491,7 @@
   "result": [],
   "rig": {
     "error": "step 5 (solid.fillet): invalid input: not supported yet: the fillet meets a corner of this kind, which SMLib's blends do not handle yet (where its edges run on tangentially into each other, or meet in a way no blend corner builds)",
-    "known_failing": "[unsupported] [I] not supported yet: the fillet meets a corner of this kind, which SMLib's blends do not handle yet (where its edges run on tangentially into each other, or meet in a way no blend corner builds): the six edges of the corner at (15, 5, 15) are not rounded in a fan the corner classes cover, two of them opposite each other with no face in common; each round alone builds (CornerClass, predicted: Unbuilt, as BT-16's census has not landed)",
+    "known_failing": "[unsupported] [I] not supported yet: the fillet meets a corner of this kind, which SMLib's blends do not handle yet (where its edges run on tangentially into each other, or meet in a way no blend corner builds): the six edges of the corner at (15, 5, 15) are not rounded in a fan the corner classes cover, two of them opposite each other with no face in common; each round alone builds",
     "measured": null,
     "refused_with": null,
     "status": "unsupported"
