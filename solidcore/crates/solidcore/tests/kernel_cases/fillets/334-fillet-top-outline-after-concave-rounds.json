@@ -156,7 +156,8 @@
     "source": "analytic",
     "sources": [
       "tangency-labs/solidcraft#334",
-      "tangency-labs/solidcraft#335"
+      "tangency-labs/solidcraft#335",
+      "tangency-labs/solidcraft#16822"
     ],
     "volume_mm3": 31433.50481953096,
     "what": "an R2 round on the whole top outline of two merged cylinders after their two concave vertical edges were rounded R5"
@@ -194,7 +195,8 @@
   },
   "sources": [
     "tangency-labs/solidcraft#334",
-    "tangency-labs/solidcraft#335"
+    "tangency-labs/solidcraft#335",
+    "tangency-labs/solidcraft#16822"
   ],
   "traced_ops": [
     "extrude",
