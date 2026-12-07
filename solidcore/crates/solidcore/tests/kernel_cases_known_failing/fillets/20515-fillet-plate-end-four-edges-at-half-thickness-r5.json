@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#20515",
+  "reason": "[S] the fillet is larger than the faces beside its edges allow; the blends take the whole of a face they roll on, and the largest radius that fits is 4.99 mm: at half the plate's thickness the four rounds consume the end face (an exact full round), which the refusal takes for a limit"
+}

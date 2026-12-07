@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#20515",
+  "reason": "[S] the fillet is larger than the faces beside its edges allow; a contact line leaves the face it rolls on, and the largest radius that fits is 5.49 mm: the R6 round after the R4.5 round on the same top is refused, while the other order builds"
+}

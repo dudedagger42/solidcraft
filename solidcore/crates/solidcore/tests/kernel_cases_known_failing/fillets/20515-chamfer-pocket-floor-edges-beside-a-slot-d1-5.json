@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#20515",
+  "reason": "[I] the chamfer is larger than the faces beside its edges allow; the chamfer's contact line leaves the face it runs along, and the largest distance that fits is 1 mm: the two floor chamfers of 1.5 are refused in one call, while each builds alone and as two calls"
+}
