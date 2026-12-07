@@ -37,6 +37,7 @@ use crate::geom::interval_vector::{cross as cross_ivl, dot as dot_ivl, norm as n
 use crate::kernel::Kernel;
 use crate::mass::integrator::properties::region_material;
 use crate::math::det;
+use crate::math::EFF_ZERO;
 use crate::math::{Point3, Vec3};
 use crate::nurbs::b_spline_surface_n_lib::p2::OrientType;
 use crate::nurbs::math::UNIT;
@@ -58,7 +59,7 @@ const NOT_CLOSED_FORM: &str =
     "border walker: closed form only for a plane or cylinder face with line and circle rails and edges";
 
 /// A dot product of two unit vectors within its rounding of zero: the rail runs along the
-/// border there and does not cross it.
+/// border there and does not cross it. A rail along an edge is expected to be exact.
 const ALONG: f64 = 16.0 * UNIT;
 
 /// What a face's boundary is to a rolling ball's foot that reaches it, at one place on the
@@ -164,11 +165,13 @@ pub struct Crossing {
 /// demand. It changes no topology and no geometry.
 ///
 /// The faces are smooth there when their use normals are within the kernel's angle tolerance
-/// (`Tolerances::ang_tol_deg`) of each other; else the edge is convex or concave there, read
+/// (`Tolerances::ang_tol_deg`, 0.5 degrees) of each other, not the 2 degrees the older
+/// tangency checks (`is_tangent_edge` in the legacy blend code) use: an edge with 1 degree between
+/// its faces is `Smooth` there and `Convex` or `Concave` here; else the edge is convex or concave there, read
 /// on the side of the material (on a sheet, below its upward side).
 ///
 /// # Errors
-/// `edge` does not bound `face`; `edge_t` is not in the edge's interval; the edge is
+/// `edge` does not bound `face`; `edge_t` is not in the edge's interval (within `EFF_ZERO`); the edge is
 /// non-manifold, or has the face on both sides without being a seam of its surface; the
 /// faces' normals are not proved non-zero there, or fold back on each other; a query fails.
 pub fn border_at(
@@ -185,9 +188,10 @@ pub fn border_at(
         ));
     }
     let interval = edge::interval(b, edge)?;
-    if !(edge_t >= interval.min() && edge_t <= interval.max()) {
+    if !(edge_t >= interval.min() - EFF_ZERO && edge_t <= interval.max() + EFF_ZERO) {
         return Err(SolidError::invalid_input(OP_AT, "a parameter off the edge"));
     }
+    let edge_t = edge_t.clamp(interval.min(), interval.max());
     if eu1::edge_is_lamina(b, edge)? {
         return Ok(Border::Open { edge });
     }
@@ -343,9 +347,10 @@ fn inner_use(b: &Brep, f: FaceId) -> Result<crate::topology::FaceuseId> {
 ///
 /// # Errors
 /// `rail` does not start inside `face` (within the body's tolerance) or does not lie on its
-/// surface; the range is not finite and increasing; the rail passes a vertex where the face
-/// meets itself; [`SolidError::Unsupported`] for a face that is not a plane or cylinder, a
-/// rail or a crossed edge that is not a line or circle.
+/// surface; the range is not finite and increasing, or not inside the rail's natural interval
+/// (within `EFF_ZERO`); the rail passes a vertex where the face meets itself;
+/// [`SolidError::Unsupported`] for a face that is not a plane or cylinder, a rail that is not
+/// a line or circle, or any edge of the face that is not a line or circle.
 pub fn first_crossing(
     k: &Kernel,
     b: &mut Brep,
@@ -358,6 +363,13 @@ pub fn first_crossing(
         return Err(SolidError::invalid_input(
             OP_CROSSING,
             "a range that is not finite and increasing",
+        ));
+    }
+    let natural = rail.natural_interval();
+    if r0 < natural.min() - EFF_ZERO || r1 > natural.max() + EFF_ZERO {
+        return Err(SolidError::invalid_input(
+            OP_CROSSING,
+            "a range outside the rail's interval",
         ));
     }
     let tol = b.tolerance().max(face2::tolerance(b, face)?);
@@ -896,9 +908,11 @@ pub fn borders_of(b: &Brep, face: FaceId) -> Result<Vec<EdgeId>> {
 mod tests {
     use super::*;
     use crate::boolean::api_brep::boolean_union;
+    use crate::curve::ellipse::Ellipse;
+    use crate::geom::axis2_placement::Axis2Placement;
     use crate::nurbs::math::CPoint;
     use crate::nurbs::srf_basic::Surface as NurbSurface;
-    use crate::primitive::api_curves::{create_analytic_circle, create_line_segment};
+    use crate::primitive::api_curves::create_line_segment;
     use crate::primitive::api_primitives::{
         create_box, create_cylinder, create_plane, create_sphere,
     };
@@ -1011,9 +1025,13 @@ mod tests {
         (c, [r.min(), r.max()])
     }
 
-    /// A rail: the whole circle of `radius` about `center` in its xy plane.
-    fn circle(k: &Kernel, center: Point3, radius: f64) -> (Curve, [f64; 2]) {
-        let c = Curve::from(create_analytic_circle(k, center, radius).unwrap());
+    /// A rail: the whole circle of `radius` about `center` in its xy plane, starting at angle
+    /// `from` radians.
+    fn circle_from(k: &Kernel, center: Point3, radius: f64, from: f64) -> (Curve, [f64; 2]) {
+        let (s, c) = det::sin_cos(from);
+        let mut frame = Axis2Placement::default();
+        let _ = frame.set_canonical(center, Vec3::new(c, s, 0.0), Vec3::new(-s, c, 0.0));
+        let c = Curve::from(Ellipse::create_canonical_circle(k, &frame, radius, None, None).unwrap());
         let r = c.natural_interval();
         (c, [r.min(), r.max()])
     }
@@ -1362,7 +1380,9 @@ mod tests {
             matches!(c.border, Border::Convex { beyond, .. } if beyond == top),
             "{c:?}"
         );
-        let (round, range) = circle(&k, p(0.0, 0.0, 17.0), 15.0);
+        let (round, range) = circle_from(&k, p(0.0, 0.0, 17.0), 15.0, 1.0);
+        let seam_t = parameter_of(&k, &round, p(15.0, 0.0, 17.0)).unwrap();
+        assert!(range[0] + 0.1 < seam_t && seam_t < range[1] - 0.1, "{seam_t}");
         assert_eq!(
             first_crossing(&k, &mut b, side, &round, range).unwrap(),
             None
@@ -1403,7 +1423,9 @@ mod tests {
             matches!(c.border, Border::Concave { beyond, .. } if beyond == plate),
             "{c:?}"
         );
-        let (round, range) = circle(&k, p(30.0, 30.0, 15.0), 10.0);
+        let (round, range) = circle_from(&k, p(30.0, 30.0, 15.0), 10.0, 1.0);
+        let seam_t = parameter_of(&k, &round, p(40.0, 30.0, 15.0)).unwrap();
+        assert!(range[0] + 0.1 < seam_t && seam_t < range[1] - 0.1, "{seam_t}");
         assert_eq!(
             first_crossing(&k, &mut b, wall, &round, range).unwrap(),
             None
@@ -1455,6 +1477,11 @@ mod tests {
         let (outside, range) = segment(p(50.0, 4.0, 20.0), p(60.0, 4.0, 20.0));
         assert!(matches!(
             first_crossing(&k, &mut b, top, &outside, range),
+            Err(SolidError::InvalidInput { .. })
+        ));
+        let (rail, _) = segment(p(10.0, 4.0, 20.0), p(30.0, 4.0, 20.0));
+        assert!(matches!(
+            first_crossing(&k, &mut b, top, &rail, [0.0, 2.0]),
             Err(SolidError::InvalidInput { .. })
         ));
         let mut ball = create_sphere(&mut k, p(0.0, 0.0, 0.0), 5.0).unwrap();
