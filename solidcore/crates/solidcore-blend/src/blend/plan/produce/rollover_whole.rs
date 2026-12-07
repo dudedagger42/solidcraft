@@ -15,7 +15,13 @@
 //! `rolled_edge_point` seeds the section); it is `same_surface` where `faces_continue` proves a
 //! split. `rollover_proof` is not read: proved after the trace or in closed form, the solver
 //! rolls on the face beyond from the start, and a rollover the proof refuses leaves the plan of
-//! the failure (`PlanStage::Failed`).
+//! the failure (`PlanStage::Failed`). The border's edge is measured from where the picked edge's
+//! rail left the face rolled off (as `rolled_edge_point` seeds it), not from the rail on the face
+//! beyond, so two shared seams choose the one the band crossed. Tangency probes build trims, so
+//! they run on one copy of the body made at the first rolled rail.
+//!
+//! No test has two tangent seams between the faces (two half cylinders); the seed point is the
+//! old mechanism's, so that case follows it by construction.
 //!
 //! Threshold: the producer picks the border's edge with the solver's own `tangency_tolerance`
 //! (the old mechanism's test), not `border_at`'s 0.5 degrees. An edge between the two is `Smooth`
@@ -26,8 +32,9 @@ use crate::blend::fillet_solver::p1::test_manifold_tangent_rollover;
 use crate::blend::plan::produce::{Claimed, ProduceCx};
 use crate::blend::plan::support::{of_side, Side, Support};
 use crate::blend::plan::track::{Chain, TrackBuilder};
-use crate::math::Point3;
-use crate::query::api_queries::curve_closest_point;
+use crate::geom::global_solver::SolverOperation;
+use crate::kernel::Kernel;
+use crate::math::{Point3, BIG_DOUBLE};
 use crate::query::border::Border;
 use crate::query::faces_continue::{faces_continue, Continues};
 use crate::topology::edgeuse::p1 as eu;
@@ -43,6 +50,7 @@ const OP: &str = "blend::plan::produce::rollover_whole";
 /// A query on the body fails; a rolled rail's faces share no smooth edge.
 pub fn produce(cx: &mut ProduceCx<'_>, _chain: &Chain, out: &mut TrackBuilder) -> Result<Claimed> {
     let mut claimed = Claimed::Nothing;
+    let mut copy: Option<Brep> = None;
     let (solvers, active) = (cx.solvers, cx.active);
     for (index, solver) in solvers.iter().enumerate() {
         let Some(solver) = solver else { continue };
@@ -81,7 +89,22 @@ pub fn produce(cx: &mut ProduceCx<'_>, _chain: &Chain, out: &mut TrackBuilder) -
                 rests.push((*piece, side, middle));
             }
             for (piece, side, middle) in rests {
-                let border = far_border(cx, from, onto, middle, base.tangency_tolerance)?;
+                if copy.is_none() {
+                    copy = Some(cx.target.clone_standing_for_self()?);
+                }
+                let Some(b) = copy.as_mut() else { continue };
+                let seed = match eu::edge(b, own)? {
+                    Some(picked) => closest_on_edge(cx.k, b, picked, middle)?.map(|(p, _)| p),
+                    None => None,
+                };
+                let border = far_border(
+                    cx.k,
+                    b,
+                    from,
+                    onto,
+                    seed.unwrap_or(middle),
+                    base.tangency_tolerance,
+                )?;
                 out.rest(piece, side, Support::Face { face: onto }, border)?;
                 claimed = Claimed::Recorded;
             }
@@ -90,23 +113,27 @@ pub fn produce(cx: &mut ProduceCx<'_>, _chain: &Chain, out: &mut TrackBuilder) -
     Ok(claimed)
 }
 
-/// The `Smooth` border between `from` and `onto` that a rail near `near` rolled over: of the
-/// edges they share that meet tangentially within `tangency_tol_rad`, the one nearest `near`.
+/// The `Smooth` border between `from` and `onto` that a rail left `from` near `near` rolled
+/// over: of the edges they share that meet tangentially within `tangency_tol_rad`, the one
+/// nearest `near`. Probes run on `b`, a copy, so the blend's own body is untouched.
 fn far_border(
-    cx: &mut ProduceCx<'_>,
+    k: &Kernel,
+    b: &mut Brep,
     from: FaceId,
     onto: FaceId,
     near: Point3,
     tangency_tol_rad: f64,
 ) -> Result<Border> {
     let mut best: Option<(EdgeId, f64)> = None;
-    for e in face_p4::edges(&*cx.target, onto, None, false, None)? {
-        if !edge::faces(&*cx.target, e, None)?.contains(&from)
-            || !test_manifold_tangent_rollover(cx.k, cx.target, e, tangency_tol_rad)?.0
+    for e in face_p4::edges(b, onto, None, false, None)? {
+        if !edge::faces(b, e, None)?.contains(&from)
+            || !test_manifold_tangent_rollover(k, b, e, tangency_tol_rad)?.0
         {
             continue;
         }
-        let distance = distance_to_edge(cx, e, near)?;
+        let Some((_, distance)) = closest_on_edge(k, b, e, near)? else {
+            continue;
+        };
         if best.is_none_or(|(_, d)| distance < d) {
             best = Some((e, distance));
         }
@@ -114,7 +141,6 @@ fn far_border(
     let (e, _) = best.ok_or_else(|| {
         SolidError::invalid_input(OP, "a rolled rail's faces share no smooth edge")
     })?;
-    let b: &Brep = cx.target;
     Ok(Border::Smooth {
         edge: e,
         beyond: onto,
@@ -122,15 +148,24 @@ fn far_border(
     })
 }
 
-/// The distance from `p` to edge `e` over its interval.
-fn distance_to_edge(cx: &ProduceCx<'_>, e: EdgeId, p: Point3) -> Result<f64> {
-    let b: &Brep = cx.target;
-    let curve = edge::curve(b, e)?
-        .ok_or_else(|| SolidError::invalid_input(OP, "a shared edge has no curve"))?;
+/// The point of edge `e` nearest `p`, found over the edge's own interval, and its distance.
+fn closest_on_edge(k: &Kernel, b: &Brep, e: EdgeId, p: Point3) -> Result<Option<(Point3, f64)>> {
+    let Some(curve) = edge::curve(b, e)?.cloned() else {
+        return Ok(None);
+    };
     let interval = edge::interval(b, e)?;
-    let u = curve_closest_point(cx.k, curve, p)?
-        .parameter
-        .max(interval.min())
-        .min(interval.max());
-    Ok(curve.evaluate_point(cx.k, u)?.distance(p))
+    let dropped = curve.drop_point(
+        k,
+        &interval,
+        p,
+        None,
+        BIG_DOUBLE,
+        None,
+        SolverOperation::Minimize,
+    )?;
+    if !dropped.success {
+        return Ok(None);
+    }
+    let on = curve.evaluate_point(k, dropped.parameter)?;
+    Ok(Some((on, (on - p).length())))
 }

@@ -85,6 +85,11 @@ fn assert_rollover_plan(rolled: bool, what: &str) {
             Support::Face { face: *beyond },
             "{feet}"
         );
+        assert_ne!(
+            piece.support[1 - *side],
+            Support::Face { face: *beyond },
+            "{feet}: both feet on one face"
+        );
     }
 }
 
