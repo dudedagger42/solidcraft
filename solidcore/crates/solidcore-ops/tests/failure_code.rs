@@ -289,6 +289,7 @@ mod split_rows {
                 .flat_map(|w| w.join().unwrap())
                 .collect()
         });
+        for (id, r, c) in &all { eprintln!("ROW {id}: {r:?} code {c:?}"); }
         assert_eq!(all.len(), 28);
         let wrong: Vec<String> = all
             .iter()
