@@ -3686,3 +3686,64 @@ fn dimension_orientation_shortcut_cycles_when_enabled() {
     h.step(&json!({"key": "Escape"})).unwrap();
     crate::dim_view::cancel();
 }
+
+fn probe0r_setup() -> Harness {
+    crate::dim_view::cancel();
+    let mut h = Harness::new();
+    h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
+    h.app.run("sketch.circle.center", json!({"center": [0, 0], "radius": 10})).unwrap();
+    h.call("ui.view", json!({"view": "top"}));
+    h.app.cam.distance = 120.0;
+    h.app.cam.target = solidcraft_kernel::api::record::Vec3::new(0.0, 0.0, 0.0);
+    h.settle();
+    h.step(&json!({"start": "sketch.dimension"})).unwrap();
+    h.step(&json!({"click": {"sketch": [10, 0]}})).unwrap();
+    h.frames(2);
+    h.step(&json!({"move": {"sketch": [20, 20]}})).unwrap();
+    h
+}
+
+#[test]
+fn probe0r_dimension_tool_closing_click_accepts_nothing() {
+    let mut h = probe0r_setup();
+    let before = sketch_dimensions(&h).len();
+    h.step(&json!({"click": {"sketch": [20, 20]}, "button": "right"})).unwrap();
+    h.frames(2);
+    assert!(h.app.viewport.context_menu.is_some());
+    h.step(&json!({"click": {"sketch": [-30, -30]}})).unwrap();
+    h.frames(2);
+    assert!(h.app.viewport.context_menu.is_none());
+    assert_eq!(sketch_dimensions(&h).len(), before, "the closing click placed a dimension");
+    assert!(crate::dim_view::placing_radial(&h.app).is_some(), "the dimension in progress was dropped");
+    crate::dim_view::cancel();
+}
+
+#[test]
+fn probe0r_dimension_tool_escape_closes_menu_first() {
+    let mut h = probe0r_setup();
+    h.step(&json!({"click": {"sketch": [20, 20]}, "button": "right"})).unwrap();
+    h.frames(2);
+    assert!(h.app.viewport.context_menu.is_some());
+    h.step(&json!({"key": "Escape"})).unwrap();
+    h.frames(2);
+    assert!(h.app.viewport.context_menu.is_none());
+    assert!(crate::dim_view::placing_radial(&h.app).is_some(), "Escape with the menu open dropped the dimension too");
+    assert!(h.app.tool.is_some());
+    crate::dim_view::cancel();
+}
+
+#[test]
+fn probe0r_dimension_tool_right_click_on_the_circle_keeps_placement() {
+    let mut h = probe0r_setup();
+    h.step(&json!({"move": {"sketch": [0, 10]}})).unwrap();
+    h.step(&json!({"click": {"sketch": [0, 10]}, "button": "right"})).unwrap();
+    h.frames(2);
+    assert!(h.app.viewport.context_menu.is_some());
+    let menu = crate::context_menu::items(&h.app, &crate::context_menu::Target::Viewport);
+    assert_eq!(menu[0].id, "ui.togglePlacementDiameter");
+    h.step(&json!({"click": {"handle": "menu:ui.togglePlacementDiameter"}})).unwrap();
+    h.frames(2);
+    assert_eq!(crate::dim_view::placing_radial(&h.app), Some(false), "row click on the circle lost placement");
+    assert!(h.app.tool.is_some());
+    crate::dim_view::cancel();
+}

@@ -1909,3 +1909,66 @@ fn closing_the_placement_menu_does_not_place_a_point_and_escape_exits_in_steps()
     h.step(&json!({"key": "Escape"})).unwrap();
     assert!(h.app.tool.is_none());
 }
+
+#[test]
+fn probe0r_menu_row_click_switches_and_places_nothing() {
+    use solidcraft_engine::sketch::ConstraintKind;
+    let mut h = drawing("sketch.circle.center");
+    right_click(&mut h, [20.0, 10.0, 0.0]);
+    h.step(&json!({"click": {"handle": "menu:ui.togglePlacementDiameter"}})).unwrap();
+    h.frames(2);
+    assert!(h.app.viewport.context_menu.is_none());
+    assert_eq!(box_labels(&h), ["Radius"]);
+    assert_eq!(h.app.tool.as_ref().map(|t| t.pts.len()), Some(1));
+    let state = crate::open_meshing::session_world(&h.app.session);
+    assert!(state.sketch(h.app.session.active_sketch.unwrap()).unwrap().sketch.curves.is_empty(), "row click placed a circle");
+    type_value(&mut h, "5");
+    h.step(&json!({"key": "Enter"})).unwrap();
+    assert!(sketch_constraints(&h).iter().any(|k| matches!(k, ConstraintKind::Radius { value, .. } if (*value - 5.0).abs() < 1e-6)), "{:?}", sketch_constraints(&h));
+}
+
+#[test]
+fn probe0r_other_radius_tools_still_finish_on_right_click() {
+    for cmd in ["sketch.slot.arc_center", "sketch.polygon.inscribed", "sketch.circle.three_point"] {
+        let mut h = drawing_loose(cmd);
+        right_click(&mut h, [20.0, 10.0, 0.0]);
+        assert!(h.app.viewport.context_menu.is_none(), "{cmd}: menu opened");
+        assert_eq!(h.app.tool.as_ref().map(|t| t.pts.len()), Some(0), "{cmd}: shape kept");
+    }
+}
+
+fn drawing_loose(command: &str) -> Harness {
+    let mut h = Harness::new();
+    h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
+    h.step(&json!({"start": command})).unwrap();
+    h.step(&json!({"click": {"world": [0, 0, 0]}})).unwrap();
+    h.step(&json!({"move": {"world": [20, 10, 0]}})).unwrap();
+    h
+}
+
+#[test]
+fn probe0r_three_point_arc_radius_stage_switches_to_diameter() {
+    use solidcraft_engine::sketch::ConstraintKind;
+    let mut h = Harness::new();
+    h.app.preferences.sketch_arc_tangent_snap = true;
+    h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
+    h.step(&json!({"start": "sketch.arc.three_point"})).unwrap();
+    h.step(&json!({"click": {"world": [0, 0, 0]}})).unwrap();
+    h.step(&json!({"click": {"world": [20, 0, 0]}})).unwrap();
+    h.step(&json!({"move": {"world": [10, 5, 0]}})).unwrap();
+    h.frames(2);
+    assert_eq!(box_labels(&h), ["Radius", "Sweep"]);
+    right_click(&mut h, [10.0, 5.0, 0.0]);
+    assert_eq!(h.app.tool.as_ref().map(|t| t.pts.len()), Some(2));
+    assert_eq!(switch_item(&h).label, "Switch to Diameter");
+    run_switch(&mut h);
+    assert_eq!(box_labels(&h), ["Diameter", "Sweep"]);
+    type_value(&mut h, "30");
+    h.step(&json!({"key": "Enter"})).unwrap();
+    h.frames(2);
+    if h.app.tool.as_ref().is_some_and(|t| t.pts.len() == 2) {
+        h.step(&json!({"click": {"world": [10, 5, 0]}})).unwrap();
+    }
+    let c = sketch_constraints(&h);
+    assert!(c.iter().any(|k| matches!(k, ConstraintKind::Diameter { value, .. } if (*value - 30.0).abs() < 1e-6)), "{c:?} {:?}", h.app.status);
+}
