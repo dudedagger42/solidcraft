@@ -160,7 +160,9 @@
     "refused_with": null,
     "status": "pass"
   },
-  "sources": null,
+  "sources": [
+    "tangency-labs/solidcraft#16822"
+  ],
   "traced_ops": [
     "extrude",
     "extrude",
