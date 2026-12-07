@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#20515",
+  "reason": "[S] the chamfer is larger than the faces beside its edges allow; the chamfers take the whole of a face they run along, and the largest distance that fits is 4.999 mm: four chamfers of half the plate's thickness consume the end face down to a line, and two calls of two edges each build it"
+}
