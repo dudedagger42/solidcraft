@@ -274,16 +274,17 @@
   "case": "3456-chamfer-concave-and-convex-edge-meeting-at-an-l-plate-s-front-corner-d1",
   "expected": {
     "body_count": 1,
-    "method": "the concave chamfer fills a triangle of legs 1 along 5: +2.5. The convex chamfer takes a triangle of legs 1 along 30: -15. Where the convex chamfer's plane (x + y = 24 in the section, 45 degrees) runs on over the concave chamfer's wedge it also takes the part of the wedge with y' < 1 + x', x', z' >= 0, x' + z' <= 1 (x' = x - 20, z' = z - 20, y' = 5 - y): the integral of (1 + x') over the triangle = 1/2 + 1/6 = 2/3. V = 8000 + 2.5 - 15 - 2/3 = 7986.833333 mm3 (the thread's value of the corner, re-derived)",
+    "method": "the concave chamfer fills a triangle of legs 1 along 5: +2.5. Two orders of the corner are candidates and the maintainers have not chosen (draft solidcraft#24936, the question on this issue). A, the convex chamfer's plane carried on over the concave wedge (the limit of the merged three-chamfer mitre as the third chamfer goes to 0): the convex chamfer takes a triangle of legs 1 along 30, -15, and the part of the wedge with y' < 1 + x' (x' = x - 20, z' = z - 20, y' = 5 - y; x', z' >= 0, x' + z' <= 1), the integral of (1 + x') = 1/2 + 1/6 = 2/3: V = 8000 + 2.5 - 15 - 2/3 = 7986.833333 mm3. B, the concave chamfer made whole and the convex one ending on its plane x' + z' = 1: it takes the integral of (29 - u) over the triangle u + v <= 1 = 29/2 - 1/6, V = 8000 + 2.5 - 29/2 + 1/6 = 7988.166667 mm3. The expectation is the interval between the two until the maintainers answer",
     "outcome": "solid",
     "source": "analytic",
     "sources": [
-      "tangency-labs/solidcore#3456"
+      "tangency-labs/solidcore#3456",
+      "tangency-labs/solidcraft#23136"
     ],
-    "tolerance": {
-      "rel": 1e-09
-    },
-    "volume_mm3": 7986.833333333333,
+    "volume_mm3": [
+      7986.833333333333,
+      7988.166666666667
+    ],
     "what": "a 50 x 5 x 50 plate (x, y, z) with a 30 x 5 x 30 box cut from its corner at (20, 0, 20), so it is an L-shaped plate of 8000 mm3; the concave inner-corner edge along y at (20, 20), 5 long, and the convex edge x = 20 on the front face y = 5, 30 long, from z = 20 to 50, meet at the vertex (20, 5, 20), where the third edge (convex, z = 20 on the front face) is left sharp; both chamfered 1 in one call (the issue's own replay: boxes, then the chamfer of the edges at (20, 2.5, 20) and (20, 5, 35))"
   },
   "expressible": true,
@@ -297,13 +298,14 @@
   "result": [],
   "rig": {
     "error": "step 3 (solid.chamfer): SMLib chamfer: operation: the blend failed (status 1001): not_found: the fillet edge matches none of the 10 edges of the fillet B-rep",
-    "known_failing": "[unsupported] [I] SMLib status 1001 (not_found: the fillet edge matches none of the 10 edges of the fillet B-rep): the concave edge and one convex edge, with the third edge at their vertex left sharp, are refused inside the blend because the fillet's edge is not found in its B-rep (the thread reads the cause as the corner taking a round's topology); each edge alone, and a fillet on both, build",
+    "known_failing": "[unsupported] [I] SMLib status 1001 (not_found: the fillet edge matches none of the 10 edges of the fillet B-rep): the concave edge and one convex edge, with the third edge at their vertex left sharp, are refused inside the blend because the fillet's edge is not found in its B-rep (the thread reads the cause as the corner taking a round's topology); each edge alone builds (the controls here) and a fillet on both builds (the issue's claim, not run here); the expected shape is open between two orders (draft solidcraft#24936), so the volume is an interval",
     "measured": null,
     "refused_with": null,
     "status": "fail"
   },
   "sources": [
-    "tangency-labs/solidcore#3456"
+    "tangency-labs/solidcore#3456",
+    "tangency-labs/solidcraft#23136"
   ],
   "traced_ops": [
     "extrude",

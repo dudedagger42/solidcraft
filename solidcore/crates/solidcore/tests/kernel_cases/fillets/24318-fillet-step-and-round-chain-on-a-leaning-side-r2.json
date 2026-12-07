@@ -376,7 +376,6 @@
         "kind": 6,
         "operation": "blend::fillet_executive::session::finish"
       },
-      "continued": true,
       "error": "the blend failed (status 1001): failed: a step of the fillet executive failed (the error info says which): Fillet Corner Error: Vertex Computation Failure",
       "inputs": [
         "b15"
@@ -480,187 +479,6 @@
         ],
         "turn": "auto"
       }
-    },
-    {
-      "inputs": [
-        "b12"
-      ],
-      "op": "copy",
-      "outputs": [
-        "b16"
-      ],
-      "params": {}
-    },
-    {
-      "inputs": [
-        "b16"
-      ],
-      "op": "tagged",
-      "outputs": [
-        "b17"
-      ],
-      "params": {
-        "operand": 0
-      }
-    },
-    {
-      "code": {
-        "call": "blend",
-        "kind": 126,
-        "operation": "blend::fillet_geom::trim_original_surfaces"
-      },
-      "continued": true,
-      "error": "the blend failed (status 1001): trim_leaks: the faces the rails enclose reach past the rails (the trim loop does not separate): the faces a fillet's rails enclose on the body reach past its rails (the trim leaks)",
-      "inputs": [
-        "b17"
-      ],
-      "op": "blend_dropping",
-      "params": {
-        "edges": {
-          "kind": "edge",
-          "picked": [
-            {
-              "at": [
-                [
-                  13.03708798216374,
-                  20.9,
-                  29.96291201783626
-                ],
-                [
-                  10.0,
-                  20.9,
-                  33.0
-                ]
-              ],
-              "index": 36
-            },
-            {
-              "at": [
-                [
-                  14.0,
-                  20.806404023916752,
-                  29.0
-                ],
-                [
-                  13.03708798216374,
-                  20.9,
-                  29.96291201783626
-                ]
-              ],
-              "index": 22
-            }
-          ],
-          "points": [
-            [
-              11.518543991081877,
-              20.9,
-              31.481456008918123
-            ],
-            [
-              13.520813048919765,
-              20.876545996953343,
-              29.479186951080237
-            ]
-          ],
-          "tolerance": 3.558541285775894
-        },
-        "kind": "round",
-        "sizes": [
-          2.0,
-          2.0
-        ],
-        "turn": "auto"
-      }
-    },
-    {
-      "inputs": [
-        "b12"
-      ],
-      "op": "copy",
-      "outputs": [
-        "b18"
-      ],
-      "params": {}
-    },
-    {
-      "inputs": [
-        "b18"
-      ],
-      "op": "tagged",
-      "outputs": [
-        "b19"
-      ],
-      "params": {
-        "operand": 0
-      }
-    },
-    {
-      "code": {
-        "call": "blend",
-        "kind": 126,
-        "operation": "blend::fillet_geom::trim_original_surfaces"
-      },
-      "error": "the blend failed (status 1001): trim_leaks: the faces the rails enclose reach past the rails (the trim loop does not separate): the faces a fillet's rails enclose on the body reach past its rails (the trim leaks)",
-      "inputs": [
-        "b19"
-      ],
-      "op": "blend_dropping",
-      "params": {
-        "edges": {
-          "kind": "edge",
-          "picked": [
-            {
-              "at": [
-                [
-                  13.03708798216374,
-                  20.9,
-                  29.96291201783626
-                ],
-                [
-                  10.0,
-                  20.9,
-                  33.0
-                ]
-              ],
-              "index": 36
-            },
-            {
-              "at": [
-                [
-                  14.0,
-                  20.806404023916752,
-                  29.0
-                ],
-                [
-                  13.03708798216374,
-                  20.9,
-                  29.96291201783626
-                ]
-              ],
-              "index": 22
-            }
-          ],
-          "points": [
-            [
-              11.518543991081877,
-              20.9,
-              31.481456008918123
-            ],
-            [
-              13.520813048919765,
-              20.876545996953343,
-              29.479186951080237
-            ]
-          ],
-          "tolerance": 3.558541285775894
-        },
-        "kind": "round",
-        "sizes": [
-          2.0,
-          2.0
-        ],
-        "turn": "auto"
-      }
     }
   ],
   "case": "24318-fillet-step-and-round-chain-on-a-leaning-side-r2",
@@ -678,7 +496,7 @@
   "operation_expressible": true,
   "outcome": {
     "engine_error": "step 16 (solid.fillet): SMLib fillet: operation: the blend failed (status 1001): failed: a step of the fillet executive failed (the error info says which): Fillet Corner Error: Vertex Computation Failure (failing edge: pick #1/4 at (11.518, 20.900, 31.482))",
-    "kernel_error": "the blend failed (status 1001): trim_leaks: the faces the rails enclose reach past the rails (the trim loop does not separate): the faces a fillet's rails enclose on the body reach past its rails (the trim leaks)",
+    "kernel_error": "the blend failed (status 1001): failed: a step of the fillet executive failed (the error info says which): Fillet Corner Error: Vertex Computation Failure",
     "ran": false
   },
   "records": "24318-fillet-step-and-round-chain-on-a-leaning-side-r2.bodies.json.gz",
@@ -698,12 +516,6 @@
     "copy",
     "extrude",
     "boolean_tagged",
-    "copy",
-    "tagged",
-    "blend_dropping",
-    "copy",
-    "tagged",
-    "blend_dropping",
     "copy",
     "tagged",
     "blend_dropping",
