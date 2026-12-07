@@ -257,6 +257,38 @@ mod split_rows {
             .collect()
     }
 
+    /// Each row's outcome today, by variant name (`built` where it builds), sorted by id.
+    const OUTCOMES: &[(&str, &str)] = &[
+        ("bossfoot-2strips-cyl-chamfer", "TooLarge"),
+        ("bossfoot-2strips-cyl-round", "TooLarge"),
+        ("bossfoot-3strips-cyl-chamfer", "TooLarge"),
+        ("bossfoot-3strips-cyl-round", "TooLarge"),
+        ("bossfoot-slant-cyl-chamfer", "TooLarge"),
+        ("bossfoot-slant-cyl-round", "TooLarge"),
+        ("box-2strips-chamfer", "BlendFailed"),
+        ("box-2strips-round", "BlendFailed"),
+        ("box-3strips-chamfer", "BlendFailed"),
+        ("box-3strips-round", "BlendFailed"),
+        ("box-slant-chamfer", "built"),
+        ("box-slant-round", "built"),
+        ("corner3-corner-strip-front-chamfer", "BlendFailed"),
+        ("corner3-corner-strip-front-round", "TooLarge"),
+        ("corner3-corner-strip-top-chamfer", "BlendFailed"),
+        ("corner3-corner-strip-top-round", "TooLarge"),
+        ("cylrim-across-top-1pick-chamfer", "BlendFailed"),
+        ("cylrim-across-top-chamfer", "BlendFailed"),
+        ("cylrim-slant-side-chamfer", "TooLarge"),
+        ("cylrim-slant-side-round", "TooLarge"),
+        ("lblock-2strips-floor-chamfer", "TooLarge"),
+        ("lblock-2strips-floor-round", "TooLarge"),
+        ("lblock-2strips-wall-chamfer", "TooLarge"),
+        ("lblock-2strips-wall-round", "TooLarge"),
+        ("lblock-3strips-floor-chamfer", "TooLarge"),
+        ("lblock-3strips-floor-round", "TooLarge"),
+        ("twoedges-slant-both-chamfer", "built"),
+        ("twoedges-slant-both-round", "built"),
+    ];
+
     /// None of the 28 rows fails with a bare [`Error::Status`], and each that fails leaves the
     /// kernel's kind of its failure (not ops' own, 0) in its failure code.
     #[test]
@@ -290,11 +322,13 @@ mod split_rows {
                 .collect()
         });
         assert_eq!(all.len(), 28);
-        let mut got: Vec<String> = all.iter().map(|(id, r, _)| format!("{id}: {}", r.as_ref().err().map_or("built", Error::name))).collect();
+        let mut got: Vec<(String, &str)> = all
+            .iter()
+            .map(|(id, r, _)| (id.clone(), r.as_ref().err().map_or("built", Error::name)))
+            .collect();
         got.sort();
-        eprintln!("OUTCOMES
-{}", got.join("
-"));
+        let want: Vec<(String, &str)> = OUTCOMES.iter().map(|&(id, o)| (id.to_string(), o)).collect();
+        assert_eq!(got, want, "a row's outcome moved");
         let wrong: Vec<String> = all
             .iter()
             .filter_map(|(id, r, code)| match (r, code) {
