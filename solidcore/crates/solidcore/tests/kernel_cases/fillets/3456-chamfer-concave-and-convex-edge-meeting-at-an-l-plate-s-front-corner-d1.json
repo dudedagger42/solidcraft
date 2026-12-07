@@ -297,7 +297,7 @@
   "result": [],
   "rig": {
     "error": "step 3 (solid.chamfer): SMLib chamfer: operation: the blend failed (status 1001): not_found: the fillet edge matches none of the 10 edges of the fillet B-rep",
-    "known_failing": "[unsupported] [I] SMLib status 1001 (not_found: the fillet edge matches none of the 10 edges of the fillet B-rep): the concave edge and one convex edge at a vertex of three edges become a corner of a class whose topology is a round's, so the B-rep edge is not found; each edge alone, and a fillet on both, build",
+    "known_failing": "[unsupported] [I] SMLib status 1001 (not_found: the fillet edge matches none of the 10 edges of the fillet B-rep): the concave edge and one convex edge, with the third edge at their vertex left sharp, are refused inside the blend because the fillet's edge is not found in its B-rep (the thread reads the cause as the corner taking a round's topology); each edge alone, and a fillet on both, build",
     "measured": null,
     "refused_with": null,
     "status": "fail"
