@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#20516",
+  "reason": "[P] SMLib status 1001 (SmFilletEdge::CalcFilletIntSideFace(): failure to calculate intersection of fillet surface with side face): the mirror edge at y = +1.5 builds (and, per the thread, so does the bar moved sideways to y 0 to 3); the thread's guess is the ball's seam or the start of its u range under the bar's end, not confirmed"
+}

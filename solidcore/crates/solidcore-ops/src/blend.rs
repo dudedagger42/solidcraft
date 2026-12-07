@@ -711,6 +711,7 @@ fn narrowed(s: &FilletSession<'_>, error: Error) -> Error {
             Some(p),
             Error::Status(..)
             | Error::BlendFailed { .. }
+            | Error::BlendStatus { .. }
             | Error::Unsupported(..)
             | Error::CornerUnsupported { .. },
         ) => Error::FaceClosesToPoint {
@@ -1218,7 +1219,7 @@ fn pass_turning_seams(
 /// step reports as "Corner Edge Computation Failure" (status 1001).
 fn seam_crossing(e: &Error) -> bool {
     match e {
-        Error::Status(1006) => true,
+        Error::Status(1006) | Error::BlendStatus { status: 1006, .. } => true,
         Error::BlendFailed { status, phrase, .. } => {
             *status == 1006
                 || (*status == 1001 && phrase.contains("Corner Edge Computation Failure"))
@@ -2269,7 +2270,8 @@ fn blend_impl_in(
             refused @ (Error::NoRoom
             | Error::TooLarge { .. }
             | Error::Status(_)
-            | Error::BlendFailed { .. }),
+            | Error::BlendFailed { .. }
+            | Error::BlendStatus { .. }),
         ) if matches!(kind, Blend::Chamfer | Blend::Round) && setbacks.is_empty() => {
             // a run-out that cannot be built (`body` untouched) leaves the kernel's refusal,
             // which says what to change, the answer

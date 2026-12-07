@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#10843",
+  "reason": "[Z] the blend failed (status 1001): Fillet Surface Computation Failure: the R1.3 round of a 1.1 thick plate's top loop fails inside instead of being refused with the size that fits (the wall's height, 1.1)"
+}

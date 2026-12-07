@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#10971",
+  "reason": "[S] the fillet is larger than the faces beside its edges allow; the largest radius that fits is 0.05 mm: the round's end runs across the 0.05 sliver of the back wall onto the opening's face, and the sliver's width is taken as the round's limit"
+}

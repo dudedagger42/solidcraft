@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#20515",
+  "reason": "[S] the chamfer is larger than the faces beside its edges allow; the blend runs off a face into the material, and the largest distance that fits is 1.503 mm: the chamfer of 2 on the bore's edge reaches under the pocket's sides, and 1.503 builds"
+}
