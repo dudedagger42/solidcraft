@@ -13,6 +13,10 @@
 //! And rounds on both edges of a boss's side wall as high as the radius, each band the whole
 //! wall, refused and not built open (SolidCraft #20532).
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)] // test helpers
+use solidcore::blend::fillet_executive::session::take_recorded_plans;
+use solidcore::blend::plan::event::{EventKind, MeetContact};
+use solidcore::blend::plan::support::Support;
+use solidcore::blend::plan::track::BlendTrack;
 use solidcore::math::det;
 
 mod common;
@@ -39,6 +43,83 @@ use solidcore_ops::*;
 
 const A: f64 = 12.744_373_655_385_26;
 const B: f64 = 22.692_759_633_669_36;
+
+/// A `Meet` of the plan of the last blend call, on the track `track`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Met {
+    track: u32,
+    other: u32,
+    contact: MeetContact,
+    range: [f64; 2],
+    other_range: [f64; 2],
+}
+
+/// The `Meet`s of the plan of the last blend call's last session, from every track. The plan
+/// passes `check`; each meet names another track of the plan, lies inside both tracks, is on a
+/// face both tracks have a foot on, and has its mirror on the other track.
+fn plan_meets(what: &str) -> Vec<Met> {
+    let recorded = take_recorded_plans();
+    let plan = &recorded
+        .last()
+        .unwrap_or_else(|| panic!("{what}: no plan"))
+        .plan;
+    assert!(plan.defects.is_empty(), "{what}: {:?}", plan.defects);
+    let length = |t: &BlendTrack| t.chain.edges.last().map_or(0.0, |e| e.t1);
+    let mut met = Vec::new();
+    for track in &plan.tracks {
+        for e in &track.events {
+            let EventKind::Meet {
+                other,
+                on,
+                range,
+                other_range,
+                contact,
+            } = &e.kind
+            else {
+                continue;
+            };
+            let them = plan
+                .track(*other)
+                .unwrap_or_else(|| panic!("{what}: a meet with no track {other:?}"));
+            assert_ne!(them.id, track.id, "{what}: a track meets itself");
+            let rests = |t: &BlendTrack| {
+                t.pieces.iter().any(|p| {
+                    p.support
+                        .iter()
+                        .any(|s| matches!(s, Support::Face { face } if face == on))
+                })
+            };
+            assert!(
+                rests(track) && rests(them),
+                "{what}: a meet on {on:?}, not a face both rest on"
+            );
+            for (r, t) in [(range, track), (other_range, them)] {
+                let tol = 1e-6;
+                assert!(
+                    r.t0 <= r.t1 && r.t0 >= -tol && r.t1 <= length(t) + tol,
+                    "{what}: {r:?} not inside a track of length {}",
+                    length(t)
+                );
+            }
+            met.push(Met {
+                track: track.id.0,
+                other: other.0,
+                contact: *contact,
+                range: [range.t0, range.t1],
+                other_range: [other_range.t0, other_range.t1],
+            });
+        }
+    }
+    for m in &met {
+        assert!(
+            met.iter()
+                .any(|n| n.track == m.other && n.other == m.track && n.contact == m.contact),
+            "{what}: {m:?} has no mirror in {met:?}"
+        );
+    }
+    eprintln!("MEETS {what}: {met:?}");
+    met
+}
 
 /// The part from #871.
 fn part() -> Body {
@@ -108,6 +189,7 @@ fn overlapping_rounds_are_refused_and_rounds_that_fit_close() {
     for r in [0.5, 0.62] {
         let c = p.copy().unwrap();
         blend(&c, Blend::Round, &edges, &[r], &[], Corners::Filled).unwrap();
+        plan_meets(&format!("rounds that fit r {r}"));
         let length = 2.0 * (21.5 + 20.0) + 2.0 * (5.2 + 7.1);
         let removed = 2.0 * length * r * r * (1.0 - std::f64::consts::FRAC_PI_4);
         let v = c.volume(1e-8).unwrap();
@@ -177,6 +259,7 @@ fn chamfers_crossing_at_a_ring_corner_are_refused_and_apart_build() {
     let whole = volume(&ring);
     let c = ring.copy().unwrap();
     blend(&c, Blend::Chamfer, &edges, &[0.5], &[], Corners::Filled).unwrap();
+    plan_meets("ring chamfers apart");
     let v = volume(&c);
     assert!(v > 0.99 * whole && v < whole, "{v} of {whole}");
     assert!(c.check(CheckLevel::All).unwrap().is_valid());
@@ -531,6 +614,7 @@ fn rounds_whose_rails_cross_past_their_edges_ends_on_a_sphere_are_mitred() {
                 let c = part.copy().unwrap();
                 let made = blend(&c, Blend::Round, edges, &[r * s], &[], Corners::Filled)
                     .unwrap_or_else(|e| panic!("scale {s}, edges {edges:?}, round {r}: {e:?}"));
+                plan_meets(&format!("sphere s {s} {edges:?} r {r}"));
                 // one face a round
                 assert_eq!(
                     made.made.len(),
@@ -839,6 +923,7 @@ fn rounds_meeting_a_tangent_chain_at_a_tab_corner_build() {
         let c = part.copy().unwrap();
         let made = blend(&c, Blend::Round, &edges, &[r], &[], Corners::Filled)
             .unwrap_or_else(|e| panic!("round {r}: {e:?}"));
+        plan_meets(&format!("tab r {r}"));
         assert_eq!(made.dropped, [false; 4], "round {r}");
         assert!(c.check(CheckLevel::All).unwrap().is_valid(), "round {r}");
         assert_eq!(c.solid_count().unwrap(), 1, "round {r}");
@@ -1015,6 +1100,7 @@ fn rounds_either_side_of_a_notch_in_one_chamfered_edge_build() {
             let c = part.copy().unwrap();
             let made = blend(&c, Blend::Round, picked, &[2.0], &[], Corners::Filled)
                 .unwrap_or_else(|e| panic!("gap {gap}, {} rounds: {e:?}", picked.len()));
+            plan_meets(&format!("notch gap {gap} {} rounds", picked.len()));
             // The rounds' faces: each within its band (between the side, 2 below the edge, and
             // the chamfer's contact, 1.236 in and 0.553 up), together spanning each edge. A
             // round made after the other may be split where the later one's run-on ends on it
@@ -1236,6 +1322,7 @@ fn rounds_converging_onto_a_hair_thin_cap_name_the_size_their_bands_meet_at() {
         }
         let c = body.copy().unwrap();
         blend(&c, Blend::Round, &edges, &[named[0]], &[], Corners::Filled).unwrap();
+        plan_meets(&format!("roof w {w} at the meeting size"));
         assert!(c.check(CheckLevel::All).unwrap().is_valid(), "w {w}");
         assert!(volume(&c) < volume(&body), "w {w}");
     }
@@ -1259,6 +1346,7 @@ fn rounds_meeting_at_a_roof_apex_build() {
     let (body, edges) = roof(0.0);
     let c = body.copy().unwrap();
     blend(&c, Blend::Round, &edges, &[2.0], &[], Corners::Filled).unwrap();
+    plan_meets("roof apex");
     assert!(c.check(CheckLevel::All).unwrap().is_valid());
     assert_eq!(kernel_copy(&c).1.face_list().len(), 11);
     let v = volume(&c);
@@ -1322,6 +1410,7 @@ fn rounds_as_high_as_a_boss_wall_on_both_its_edges_are_refused() {
     let (part, edges) = boss_on_disc();
     let c = part.copy().unwrap();
     blend(&c, Blend::Round, &edges, &[0.5], &[], Corners::Filled).unwrap();
+    plan_meets("boss r 0.5");
     assert!(c.check(CheckLevel::All).unwrap().is_valid());
     for r in [0.6, 0.99, 0.999_99] {
         let c = part.copy().unwrap();
@@ -1425,6 +1514,7 @@ fn chamfers_overlapping_near_free_ends_build_as_two_features_do() {
         let (part, [wall, arc, v]) = notched_arc_block();
         let one = part.copy().unwrap();
         chamfer(&one, &[wall, arc, v], d);
+        plan_meets(&format!("notched arc d {d}"));
         assert!(one.check(CheckLevel::All).unwrap().is_valid(), "{d}");
         // the chain first, then the V on what it left
         let chain_first = part.copy().unwrap();
@@ -1481,4 +1571,23 @@ fn chamfers_overlapping_near_free_ends_build_as_two_features_do() {
         matches!(refused, Err(Error::TooLarge { .. } | Error::NoRoom)),
         "chamfer 1.2 refused as too large"
     );
+}
+
+/// The two-bands control: the 30 wide block's two top edges rounded together, their bands
+/// meeting on the top at r 15.
+#[test]
+fn two_bands_meeting_on_the_top_record_a_touch() {
+    all_fixes();
+    let part = make_box([0.0; 3], [30.0, 20.0, 20.0]).unwrap();
+    let edges = [
+        edge_at(&part, [0.0, 10.0, 20.0]),
+        edge_at(&part, [30.0, 10.0, 20.0]),
+    ];
+    for r in [14.0, 15.0] {
+        let c = part.copy().unwrap();
+        blend(&c, Blend::Round, &edges, &[r], &[], Corners::Filled).unwrap();
+        let met = plan_meets(&format!("two bands r {r}"));
+        eprintln!("{met:?}");
+        assert!(c.check(CheckLevel::All).unwrap().is_valid(), "{r}");
+    }
 }
