@@ -1,0 +1,410 @@
+{
+  "area": "fillets",
+  "bodies": {
+    "b10": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b12": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b2": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b5": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b7": {
+      "keeping_splines": false,
+      "trusted": true
+    }
+  },
+  "calls": [
+    {
+      "inputs": [],
+      "op": "extrude",
+      "outputs": [
+        "b1"
+      ],
+      "params": {
+        "cap": true,
+        "corner": "curvature",
+        "direction": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "distance": 5.0,
+        "draft": 0.0,
+        "profile": [
+          {
+            "line": {
+              "end": [
+                30.0,
+                0.0,
+                -5.0
+              ],
+              "start": [
+                0.0,
+                0.0,
+                -5.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                30.0,
+                30.0,
+                -5.0
+              ],
+              "start": [
+                30.0,
+                0.0,
+                -5.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                0.0,
+                30.0,
+                -5.0
+              ],
+              "start": [
+                30.0,
+                30.0,
+                -5.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                0.0,
+                0.0,
+                -5.0
+              ],
+              "start": [
+                0.0,
+                30.0,
+                -5.0
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "inputs": [],
+      "op": "extrude",
+      "outputs": [
+        "b4"
+      ],
+      "params": {
+        "cap": true,
+        "corner": "curvature",
+        "direction": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "distance": 20.0,
+        "draft": 0.0,
+        "profile": [
+          {
+            "line": {
+              "end": [
+                5.0,
+                0.0,
+                0.0
+              ],
+              "start": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                5.0,
+                30.0,
+                0.0
+              ],
+              "start": [
+                5.0,
+                0.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                0.0,
+                30.0,
+                0.0
+              ],
+              "start": [
+                5.0,
+                30.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "start": [
+                0.0,
+                30.0,
+                0.0
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "inputs": [
+        "b2",
+        "b5"
+      ],
+      "op": "boolean_tagged",
+      "outputs": [
+        "b6"
+      ],
+      "params": {
+        "op": "union"
+      }
+    },
+    {
+      "inputs": [],
+      "op": "extrude",
+      "outputs": [
+        "b9"
+      ],
+      "params": {
+        "cap": true,
+        "corner": "curvature",
+        "direction": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "distance": 11.0,
+        "draft": 0.0,
+        "profile": [
+          {
+            "line": {
+              "end": [
+                5.0,
+                10.0,
+                -1.0
+              ],
+              "start": [
+                0.0,
+                10.0,
+                -1.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                5.0,
+                20.0,
+                -1.0
+              ],
+              "start": [
+                5.0,
+                10.0,
+                -1.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                0.0,
+                20.0,
+                -1.0
+              ],
+              "start": [
+                5.0,
+                20.0,
+                -1.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                0.0,
+                10.0,
+                -1.0
+              ],
+              "start": [
+                0.0,
+                20.0,
+                -1.0
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "inputs": [
+        "b7",
+        "b10"
+      ],
+      "op": "boolean_tagged",
+      "outputs": [
+        "b11"
+      ],
+      "params": {
+        "op": "subtract"
+      }
+    },
+    {
+      "inputs": [
+        "b12"
+      ],
+      "op": "copy",
+      "outputs": [
+        "b14"
+      ],
+      "params": {}
+    },
+    {
+      "inputs": [
+        "b14"
+      ],
+      "op": "tagged",
+      "outputs": [
+        "b15"
+      ],
+      "params": {
+        "operand": 0
+      }
+    },
+    {
+      "inputs": [
+        "b15"
+      ],
+      "op": "blend_dropping",
+      "outputs": [
+        "b16"
+      ],
+      "params": {
+        "edges": {
+          "kind": "edge",
+          "picked": [
+            {
+              "at": [
+                [
+                  4.999999999999999,
+                  0.0,
+                  0.0
+                ],
+                [
+                  5.0,
+                  10.0,
+                  0.0
+                ]
+              ],
+              "index": 9
+            }
+          ],
+          "points": [
+            [
+              5.0,
+              5.0,
+              0.0
+            ]
+          ],
+          "tolerance": 2.4632144504490263
+        },
+        "kind": "round",
+        "sizes": [
+          0.5
+        ],
+        "turn": "auto"
+      }
+    }
+  ],
+  "case": "20532-fillet-concave-edge-alone-beside-a-notch-r0-5",
+  "expected": {
+    "body_count": 1,
+    "method": "V0 = 6950.0000 mm3 as in the concave-and-convex case. The round adds r^2 (1 - pi/4) = 0.053650 mm2 x 10 mm = 0.536505 mm3 plus what its two ends add (at most the section times 0.5 mm each, 0.027 mm3 each): V in [V0, V0 + 0.590505]; no closed form for the ends",
+    "outcome": "solid",
+    "source": "analytic",
+    "sources": [
+      "tangency-labs/solidcraft#20532"
+    ],
+    "valid_after_reimport": true,
+    "volume_mm3": [
+      6950,
+      6950.590505
+    ],
+    "what": "the L and notch of the concave-and-convex case of this issue, with only the concave edge (x = 5, z = 0, y from 0 to 10), picked at (5, 5, 0), rounded R0.5 with tangent_chain false (the control: the issue says each edge builds alone)"
+  },
+  "expressible": true,
+  "operation_expressible": true,
+  "outcome": {
+    "ran": true,
+    "raw_counts": {
+      "edges": 38,
+      "faces": 14,
+      "vertices": 25
+    }
+  },
+  "records": "20532-fillet-concave-edge-alone-beside-a-notch-r0-5.bodies.json.gz",
+  "result": [
+    {
+      "body": "P",
+      "made": "b16"
+    }
+  ],
+  "rig": {
+    "error": null,
+    "known_failing": null,
+    "measured": {
+      "area_mm2": 3807.961282552276,
+      "body_count": 1,
+      "edges": 38,
+      "faces": 14,
+      "vertices": 25,
+      "volume_mm3": 6950.536504591506
+    },
+    "refused_with": null,
+    "status": "pass"
+  },
+  "sources": [
+    "tangency-labs/solidcraft#20532"
+  ],
+  "traced_ops": [
+    "extrude",
+    "extrude",
+    "boolean_tagged",
+    "extrude",
+    "boolean_tagged",
+    "copy",
+    "tagged",
+    "blend_dropping"
+  ],
+  "ungraded": [],
+  "what": "the L and notch of the concave-and-convex case of this issue, with only the concave edge (x = 5, z = 0, y from 0 to 10), picked at (5, 5, 0), rounded R0.5 with tangent_chain false (the control: the issue says each edge builds alone)",
+  "why_not": []
+}

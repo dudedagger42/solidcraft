@@ -1,0 +1,506 @@
+{
+  "area": "fillets",
+  "bodies": {
+    "b10": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b12": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b15": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b17": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b2": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b20": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b22": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b5": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b7": {
+      "keeping_splines": false,
+      "trusted": true
+    }
+  },
+  "calls": [
+    {
+      "inputs": [],
+      "op": "extrude",
+      "outputs": [
+        "b1"
+      ],
+      "params": {
+        "cap": true,
+        "corner": "curvature",
+        "direction": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "distance": 30.0,
+        "draft": 0.0,
+        "profile": [
+          {
+            "line": {
+              "end": [
+                40.0,
+                0.0,
+                0.0
+              ],
+              "start": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                40.0,
+                40.0,
+                0.0
+              ],
+              "start": [
+                40.0,
+                0.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                0.0,
+                40.0,
+                0.0
+              ],
+              "start": [
+                40.0,
+                40.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "start": [
+                0.0,
+                40.0,
+                0.0
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "inputs": [],
+      "op": "extrude",
+      "outputs": [
+        "b4"
+      ],
+      "params": {
+        "cap": true,
+        "corner": "curvature",
+        "direction": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "distance": 30.0,
+        "draft": 0.0,
+        "profile": [
+          {
+            "arc": {
+              "axis": [
+                0.0,
+                0.0,
+                1.0
+              ],
+              "center": [
+                20.0,
+                20.0,
+                0.0
+              ],
+              "end": 6.896285307179586,
+              "radius": 10.0,
+              "reference": [
+                1.0,
+                0.0,
+                0.0
+              ],
+              "start": 0.6131
+            }
+          }
+        ]
+      }
+    },
+    {
+      "inputs": [
+        "b2",
+        "b5"
+      ],
+      "op": "boolean_tagged",
+      "outputs": [
+        "b6"
+      ],
+      "params": {
+        "op": "subtract"
+      }
+    },
+    {
+      "inputs": [],
+      "op": "extrude",
+      "outputs": [
+        "b9"
+      ],
+      "params": {
+        "cap": true,
+        "corner": "curvature",
+        "direction": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "distance": 3.0,
+        "draft": 0.0,
+        "profile": [
+          {
+            "line": {
+              "end": [
+                21.5,
+                18.0,
+                27.0
+              ],
+              "start": [
+                18.5,
+                18.0,
+                27.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                21.5,
+                33.0,
+                27.0
+              ],
+              "start": [
+                21.5,
+                18.0,
+                27.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                18.5,
+                33.0,
+                27.0
+              ],
+              "start": [
+                21.5,
+                33.0,
+                27.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                18.5,
+                18.0,
+                27.0
+              ],
+              "start": [
+                18.5,
+                33.0,
+                27.0
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "inputs": [
+        "b7",
+        "b10"
+      ],
+      "op": "boolean_tagged",
+      "outputs": [
+        "b11"
+      ],
+      "params": {
+        "op": "subtract"
+      }
+    },
+    {
+      "inputs": [],
+      "op": "extrude",
+      "outputs": [
+        "b14"
+      ],
+      "params": {
+        "cap": true,
+        "corner": "curvature",
+        "direction": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "distance": 3.0,
+        "draft": 0.0,
+        "profile": [
+          {
+            "arc": {
+              "axis": [
+                0.0,
+                0.0,
+                1.0
+              ],
+              "center": [
+                20.0,
+                33.0,
+                27.0
+              ],
+              "end": 6.896285307179586,
+              "radius": 1.5,
+              "reference": [
+                1.0,
+                0.0,
+                0.0
+              ],
+              "start": 0.6131
+            }
+          }
+        ]
+      }
+    },
+    {
+      "inputs": [
+        "b12",
+        "b15"
+      ],
+      "op": "boolean_tagged",
+      "outputs": [
+        "b16"
+      ],
+      "params": {
+        "op": "subtract"
+      }
+    },
+    {
+      "inputs": [],
+      "op": "extrude",
+      "outputs": [
+        "b19"
+      ],
+      "params": {
+        "cap": true,
+        "corner": "curvature",
+        "direction": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "distance": 30.0,
+        "draft": 0.0,
+        "profile": [
+          {
+            "arc": {
+              "axis": [
+                0.0,
+                0.0,
+                1.0
+              ],
+              "center": [
+                20.0,
+                33.3,
+                0.0
+              ],
+              "end": 6.896285307179586,
+              "radius": 1.19,
+              "reference": [
+                1.0,
+                0.0,
+                0.0
+              ],
+              "start": 0.6131
+            }
+          }
+        ]
+      }
+    },
+    {
+      "inputs": [
+        "b17",
+        "b20"
+      ],
+      "op": "boolean_tagged",
+      "outputs": [
+        "b21"
+      ],
+      "params": {
+        "op": "subtract"
+      }
+    },
+    {
+      "inputs": [
+        "b22"
+      ],
+      "op": "copy",
+      "outputs": [
+        "b24"
+      ],
+      "params": {}
+    },
+    {
+      "inputs": [
+        "b24"
+      ],
+      "op": "tagged",
+      "outputs": [
+        "b25"
+      ],
+      "params": {
+        "operand": 0
+      }
+    },
+    {
+      "inputs": [
+        "b25"
+      ],
+      "op": "blend_dropping",
+      "outputs": [
+        "b26"
+      ],
+      "params": {
+        "edges": {
+          "kind": "edge",
+          "picked": [
+            {
+              "at": [
+                [
+                  21.5,
+                  29.886859966642596,
+                  27.0
+                ],
+                [
+                  18.5,
+                  29.886859966642596,
+                  27.0
+                ]
+              ],
+              "index": 23
+            }
+          ],
+          "points": [
+            [
+              19.993970754215745,
+              29.999998182409602,
+              27.000000000000004
+            ]
+          ],
+          "tolerance": 3.202562118716424
+        },
+        "kind": "round",
+        "sizes": [
+          0.3
+        ],
+        "turn": "auto"
+      }
+    }
+  ],
+  "case": "20532-fillet-keyway-floor-edge-on-a-bore-beside-a-hole-neck-r0-3",
+  "expected": {
+    "body_count": 1,
+    "method": "V0 = block 48000 less the bore 100 pi x 30, less the keyway 3 x (the strip outside the bore, the integral over x in [18.5, 21.5] of (33 - (20 + sqrt(100 - (x - 20)^2))) dx, plus the half circle pi 1.5^2/2), less the hole pi 1.19^2 x 27 below the keyway floor (its disc lies inside the keyway's end circle, 0.3 + 1.19 < 1.5): V0 = 38417.162663 mm3. The floor edge is convex (material outside the bore and below the floor): the round removes the corner section, the square 0.3 x 0.3 less a quarter disc, over the arc between the keyway walls: V_r = integral over rho in [10, 10.3] of h(rho) x rho x 2 asin(1.5/rho) drho with h the section's height at rho, = 0.058159 mm3 (the walls x = 18.5 and 21.5 trim it; the thread's hand figure, 0.05816, agrees). V = 38417.104504 mm3 (the thread's 38417.1045 agrees)",
+    "outcome": "solid",
+    "source": "analytic",
+    "sources": [
+      "tangency-labs/solidcraft#20532"
+    ],
+    "tolerance": {
+      "rel": 1e-08
+    },
+    "valid_after_reimport": true,
+    "volume_mm3": 38417.104504,
+    "what": "a block 40 x 40 x 30 with a bore R10 along Z at (20, 20); a keyway 3 wide and 3 deep (x 18.5 to 21.5, z 27 to 30) runs out from the bore in the top face and ends in a half circle R1.5 centred at (20, 33); a hole R1.19 through the block at (20, 33.3) comes within 0.01 mm of the keyway's round end (the keyway floor has a neck 0.01 mm wide there); one edge is rounded R0.3: the floor's edge on the bore, picked at (20, 30, 27), 3 mm from the neck (variant D of the issue: refused as 'the rounds would leave openings' on 0.45.0, builds from 12-02, and refused by the result check on main on 12-03)"
+  },
+  "expressible": true,
+  "operation_expressible": true,
+  "outcome": {
+    "ran": true,
+    "raw_counts": {
+      "edges": 36,
+      "faces": 14,
+      "vertices": 24
+    }
+  },
+  "records": "20532-fillet-keyway-floor-edge-on-a-bore-beside-a-hole-neck-r0-3.bodies.json.gz",
+  "result": [
+    {
+      "body": "P",
+      "made": "b26"
+    }
+  ],
+  "rig": {
+    "error": null,
+    "known_failing": null,
+    "measured": {
+      "area_mm2": 9473.051400825672,
+      "body_count": 1,
+      "edges": 33,
+      "faces": 13,
+      "vertices": 22,
+      "volume_mm3": 38417.10450398688
+    },
+    "refused_with": null,
+    "status": "pass"
+  },
+  "sources": [
+    "tangency-labs/solidcraft#20532"
+  ],
+  "traced_ops": [
+    "extrude",
+    "extrude",
+    "boolean_tagged",
+    "extrude",
+    "boolean_tagged",
+    "extrude",
+    "boolean_tagged",
+    "extrude",
+    "boolean_tagged",
+    "copy",
+    "tagged",
+    "blend_dropping"
+  ],
+  "ungraded": [],
+  "what": "a block 40 x 40 x 30 with a bore R10 along Z at (20, 20); a keyway 3 wide and 3 deep (x 18.5 to 21.5, z 27 to 30) runs out from the bore in the top face and ends in a half circle R1.5 centred at (20, 33); a hole R1.19 through the block at (20, 33.3) comes within 0.01 mm of the keyway's round end (the keyway floor has a neck 0.01 mm wide there); one edge is rounded R0.3: the floor's edge on the bore, picked at (20, 30, 27), 3 mm from the neck (variant D of the issue: refused as 'the rounds would leave openings' on 0.45.0, builds from 12-02, and refused by the result check on main on 12-03)",
+  "why_not": []
+}

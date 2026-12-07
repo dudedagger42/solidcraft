@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcore#3398",
+  "reason": "[S] NoRoom (not supported yet: the fillet is larger than the faces beside its edges allow, no size named): the R1 round of the slot's floor ring, whose edges meet the R2 rounds of the walls at oblique end vertices, is refused since #22381 (11-26) set a positive trace reach there; R0.5 builds (seen as Z: no size is named)"
+}

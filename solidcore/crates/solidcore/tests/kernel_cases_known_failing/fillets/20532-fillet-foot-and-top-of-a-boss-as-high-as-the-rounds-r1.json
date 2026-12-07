@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#20532",
+  "reason": "[I] NoRoom (not supported yet: the fillet is larger than the faces beside its edges allow; one blend runs inside the band another takes off a face they share; the largest radius that fits is 0.5 mm): the foot round and the top round of a 1 mm wall take the whole wall between them; the issue's 0.45.0 message was 'SMLib's result is not a closed solid', and the one-after-the-other build gives the figure above. Whether one call should build it (the second ball on the first round's surface) is not settled; the expectation is the sequential result"
+}

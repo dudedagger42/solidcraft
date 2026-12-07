@@ -1,0 +1,313 @@
+{
+  "area": "fillets",
+  "bodies": {
+    "b2": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b5": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b7": {
+      "keeping_splines": false,
+      "trusted": true
+    }
+  },
+  "calls": [
+    {
+      "inputs": [],
+      "op": "extrude",
+      "outputs": [
+        "b1"
+      ],
+      "params": {
+        "cap": true,
+        "corner": "curvature",
+        "direction": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "distance": 50.0,
+        "draft": 0.0,
+        "profile": [
+          {
+            "line": {
+              "end": [
+                50.0,
+                0.0,
+                0.0
+              ],
+              "start": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                50.0,
+                50.0,
+                0.0
+              ],
+              "start": [
+                50.0,
+                0.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                0.0,
+                50.0,
+                0.0
+              ],
+              "start": [
+                50.0,
+                50.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "start": [
+                0.0,
+                50.0,
+                0.0
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "inputs": [],
+      "op": "make_sphere",
+      "outputs": [
+        "b4"
+      ],
+      "params": {
+        "center": [
+          64.99998,
+          25.0,
+          25.0
+        ],
+        "radius": 15.0
+      }
+    },
+    {
+      "inputs": [
+        "b2",
+        "b5"
+      ],
+      "op": "boolean_tagged",
+      "outputs": [
+        "b6"
+      ],
+      "params": {
+        "op": "union"
+      }
+    },
+    {
+      "inputs": [
+        "b7"
+      ],
+      "op": "copy",
+      "outputs": [
+        "b9"
+      ],
+      "params": {}
+    },
+    {
+      "inputs": [
+        "b9"
+      ],
+      "op": "tagged",
+      "outputs": [
+        "b10"
+      ],
+      "params": {
+        "operand": 0
+      }
+    },
+    {
+      "inputs": [
+        "b10"
+      ],
+      "op": "blend_dropping",
+      "outputs": [
+        "b11"
+      ],
+      "params": {
+        "edges": {
+          "kind": "edge",
+          "picked": [
+            {
+              "at": [
+                [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                [
+                  0.0,
+                  0.0,
+                  50.0
+                ]
+              ],
+              "index": 10
+            },
+            {
+              "at": [
+                [
+                  0.0,
+                  50.0,
+                  0.0
+                ],
+                [
+                  0.0,
+                  50.0,
+                  50.0
+                ]
+              ],
+              "index": 8
+            },
+            {
+              "at": [
+                [
+                  50.0,
+                  0.0,
+                  0.0
+                ],
+                [
+                  50.0,
+                  0.0,
+                  50.0
+                ]
+              ],
+              "index": 12
+            },
+            {
+              "at": [
+                [
+                  50.0,
+                  50.0,
+                  0.0
+                ],
+                [
+                  50.0,
+                  50.0,
+                  50.0
+                ]
+              ],
+              "index": 6
+            }
+          ],
+          "points": [
+            [
+              0.0,
+              0.0,
+              25.0
+            ],
+            [
+              0.0,
+              50.0,
+              25.0
+            ],
+            [
+              50.0,
+              0.0,
+              25.0
+            ],
+            [
+              50.0,
+              50.0,
+              25.0
+            ]
+          ],
+          "tolerance": 5.339538376747048
+        },
+        "kind": "round",
+        "sizes": [
+          5.0,
+          5.0,
+          5.0,
+          5.0
+        ],
+        "turn": "auto"
+      }
+    }
+  ],
+  "case": "19189-fillet-four-vertical-edges-of-a-block-a-sphere-dips-2e-5-into-r5",
+  "expected": {
+    "body_count": 1,
+    "method": "the block 125000 plus the sphere 4/3 pi 15^3 = 14137.166941 less the cap of the sphere inside the block, height h = 2e-5: pi h^2 (3 R - h)/3 = 1.885e-8 (its disc, radius 0.0245, lies well inside the +X face). Each vertical round takes 5^2 (1 - pi/4) x 50 = 268.25 mm3, away from the sphere's cap, 25 mm from it. V = 138064.157758 mm3. The issue closed on 12-02 (fix #25491)",
+    "outcome": "solid",
+    "source": "analytic",
+    "sources": [
+      "tangency-labs/solidcraft#19189"
+    ],
+    "tolerance": {
+      "rel": 1e-09
+    },
+    "valid_after_reimport": true,
+    "volume_mm3": 138064.157758,
+    "what": "a block 50 x 50 x 50 with a sphere R15 centred at (64.99998, 25, 25) joined, so that it dips 2e-5 mm into the +X face (the 12-01 reduction in the thread of the issue: the groove and the cylinder of the acid test are not needed); the four vertical edges, at (0, 0, 25), (0, 50, 25), (50, 0, 25) and (50, 50, 25), rounded R5 with tangent_chain false. The thread's table has the round refused at the edge (50, 0, 25), 25 mm from the sphere's contact"
+  },
+  "expressible": true,
+  "operation_expressible": true,
+  "outcome": {
+    "ran": true,
+    "raw_counts": {
+      "edges": 26,
+      "faces": 11,
+      "vertices": 19
+    }
+  },
+  "records": "19189-fillet-four-vertical-edges-of-a-block-a-sphere-dips-2e-5-into-r5.bodies.json.gz",
+  "result": [
+    {
+      "body": "P",
+      "made": "b11"
+    }
+  ],
+  "rig": {
+    "error": null,
+    "known_failing": null,
+    "measured": {
+      "area_mm2": 17355.3055778158,
+      "body_count": 1,
+      "edges": 26,
+      "faces": 11,
+      "vertices": 19,
+      "volume_mm3": 138064.15775812246
+    },
+    "refused_with": null,
+    "status": "pass"
+  },
+  "sources": [
+    "tangency-labs/solidcraft#19189"
+  ],
+  "traced_ops": [
+    "extrude",
+    "make_sphere",
+    "boolean_tagged",
+    "copy",
+    "tagged",
+    "blend_dropping"
+  ],
+  "ungraded": [],
+  "what": "a block 50 x 50 x 50 with a sphere R15 centred at (64.99998, 25, 25) joined, so that it dips 2e-5 mm into the +X face (the 12-01 reduction in the thread of the issue: the groove and the cylinder of the acid test are not needed); the four vertical edges, at (0, 0, 25), (0, 50, 25), (50, 0, 25) and (50, 50, 25), rounded R5 with tangent_chain false. The thread's table has the round refused at the edge (50, 0, 25), 25 mm from the sphere's contact",
+  "why_not": []
+}

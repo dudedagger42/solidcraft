@@ -1,0 +1,277 @@
+{
+  "area": "fillets",
+  "bodies": {
+    "b2": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b5": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b7": {
+      "keeping_splines": false,
+      "trusted": true
+    }
+  },
+  "calls": [
+    {
+      "inputs": [],
+      "op": "extrude",
+      "outputs": [
+        "b1"
+      ],
+      "params": {
+        "cap": true,
+        "corner": "curvature",
+        "direction": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "distance": 10.0,
+        "draft": 0.0,
+        "profile": [
+          {
+            "line": {
+              "end": [
+                30.0,
+                0.0,
+                0.0
+              ],
+              "start": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                30.0,
+                20.0,
+                0.0
+              ],
+              "start": [
+                30.0,
+                0.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                0.0,
+                20.0,
+                0.0
+              ],
+              "start": [
+                30.0,
+                20.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "start": [
+                0.0,
+                20.0,
+                0.0
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "inputs": [],
+      "op": "extrude",
+      "outputs": [
+        "b4"
+      ],
+      "params": {
+        "cap": true,
+        "corner": "curvature",
+        "direction": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "distance": 5.0,
+        "draft": 0.0,
+        "profile": [
+          {
+            "arc": {
+              "axis": [
+                0.0,
+                0.0,
+                1.0
+              ],
+              "center": [
+                10.0,
+                6.0,
+                5.0
+              ],
+              "end": 6.896285307179586,
+              "radius": 5.0,
+              "reference": [
+                1.0,
+                0.0,
+                0.0
+              ],
+              "start": 0.6131
+            }
+          }
+        ]
+      }
+    },
+    {
+      "inputs": [
+        "b2",
+        "b5"
+      ],
+      "op": "boolean_tagged",
+      "outputs": [
+        "b6"
+      ],
+      "params": {
+        "op": "subtract"
+      }
+    },
+    {
+      "inputs": [
+        "b7"
+      ],
+      "op": "copy",
+      "outputs": [
+        "b9"
+      ],
+      "params": {}
+    },
+    {
+      "inputs": [
+        "b9"
+      ],
+      "op": "tagged",
+      "outputs": [
+        "b10"
+      ],
+      "params": {
+        "operand": 0
+      }
+    },
+    {
+      "inputs": [
+        "b10"
+      ],
+      "op": "blend_dropping",
+      "outputs": [
+        "b11"
+      ],
+      "params": {
+        "edges": {
+          "kind": "edge",
+          "picked": [
+            {
+              "at": [
+                [
+                  14.089340965789887,
+                  8.87702806130087,
+                  10.0
+                ],
+                [
+                  14.089340965789887,
+                  8.87702806130087,
+                  10.0
+                ]
+              ],
+              "index": 4
+            }
+          ],
+          "points": [
+            [
+              5.910659034210114,
+              3.122971938699133,
+              10.0
+            ]
+          ],
+          "tolerance": 1.8718286933869708
+        },
+        "kind": "round",
+        "sizes": [
+          1.0
+        ],
+        "turn": "auto"
+      }
+    }
+  ],
+  "case": "20532-fillet-rim-of-a-pocket-one-wall-thick-r1",
+  "expected": {
+    "body_count": 1,
+    "method": "plate 30 x 20 x 10 = 6000, less the pocket pi 5^2 5 = 125 pi. The rim is a convex edge of a plane and a cylinder, so the round takes a torus: the section is the unit corner less a quarter disc, area r^2 (1 - pi/4), its centroid 0.22337 r from the rim on the material side, because the removed corner region has centroid x = (5/6 - pi/4)/(1 - pi/4) r from the corner, so by Pappus 2 pi (5 + 0.22337) (1 - pi/4) = 7.043101 mm3 goes. V = 5600.257817 mm3",
+    "outcome": "solid",
+    "source": "analytic",
+    "sources": [
+      "tangency-labs/solidcraft#20532"
+    ],
+    "tolerance": {
+      "rel": 1e-09
+    },
+    "valid_after_reimport": true,
+    "volume_mm3": 5600.257817,
+    "what": "a plate 30 x 20 x 10 with a round pocket R5, 5 deep, centred at (10, 6) (its wall is 1 mm from the face y = 0); the pocket's top rim, the circle through (15, 6, 10), rounded R1 as wide as that wall: the round's outer edge, a circle of R6, touches the top face's outer edge at (10, 0, 10) (variant A of the issue: refused by the result check on 0.45.0, builds from 12-02)"
+  },
+  "expressible": true,
+  "operation_expressible": true,
+  "outcome": {
+    "ran": true,
+    "raw_counts": {
+      "edges": 19,
+      "faces": 9,
+      "vertices": 12
+    }
+  },
+  "records": "20532-fillet-rim-of-a-pocket-one-wall-thick-r1.bodies.json.gz",
+  "result": [
+    {
+      "body": "P",
+      "made": "b11"
+    }
+  ],
+  "rig": {
+    "error": null,
+    "known_failing": null,
+    "measured": {
+      "area_mm2": 2344.0406280534608,
+      "body_count": 1,
+      "edges": 19,
+      "faces": 9,
+      "vertices": 12,
+      "volume_mm3": 5600.257817212663
+    },
+    "refused_with": null,
+    "status": "pass"
+  },
+  "sources": [
+    "tangency-labs/solidcraft#20532"
+  ],
+  "traced_ops": [
+    "extrude",
+    "extrude",
+    "boolean_tagged",
+    "copy",
+    "tagged",
+    "blend_dropping"
+  ],
+  "ungraded": [],
+  "what": "a plate 30 x 20 x 10 with a round pocket R5, 5 deep, centred at (10, 6) (its wall is 1 mm from the face y = 0); the pocket's top rim, the circle through (15, 6, 10), rounded R1 as wide as that wall: the round's outer edge, a circle of R6, touches the top face's outer edge at (10, 0, 10) (variant A of the issue: refused by the result check on 0.45.0, builds from 12-02)",
+  "why_not": []
+}

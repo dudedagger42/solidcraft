@@ -1,0 +1,329 @@
+{
+  "area": "fillets",
+  "bodies": {
+    "b10": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b12": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b2": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b5": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b7": {
+      "keeping_splines": false,
+      "trusted": true
+    }
+  },
+  "calls": [
+    {
+      "inputs": [],
+      "op": "extrude",
+      "outputs": [
+        "b1"
+      ],
+      "params": {
+        "cap": true,
+        "corner": "curvature",
+        "direction": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "distance": 10.0,
+        "draft": 0.0,
+        "profile": [
+          {
+            "arc": {
+              "axis": [
+                0.0,
+                0.0,
+                1.0
+              ],
+              "center": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "end": 6.896285307179586,
+              "radius": 20.0,
+              "reference": [
+                1.0,
+                0.0,
+                0.0
+              ],
+              "start": 0.6131
+            }
+          }
+        ]
+      }
+    },
+    {
+      "inputs": [],
+      "op": "extrude",
+      "outputs": [
+        "b4"
+      ],
+      "params": {
+        "cap": true,
+        "corner": "curvature",
+        "direction": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "distance": 1.0,
+        "draft": 0.0,
+        "profile": [
+          {
+            "arc": {
+              "axis": [
+                0.0,
+                0.0,
+                1.0
+              ],
+              "center": [
+                0.0,
+                0.0,
+                10.0
+              ],
+              "end": 6.896285307179586,
+              "radius": 10.0,
+              "reference": [
+                1.0,
+                0.0,
+                0.0
+              ],
+              "start": 0.6131
+            }
+          }
+        ]
+      }
+    },
+    {
+      "inputs": [
+        "b2",
+        "b5"
+      ],
+      "op": "boolean_tagged",
+      "outputs": [
+        "b6"
+      ],
+      "params": {
+        "op": "union"
+      }
+    },
+    {
+      "inputs": [],
+      "op": "extrude",
+      "outputs": [
+        "b9"
+      ],
+      "params": {
+        "cap": true,
+        "corner": "curvature",
+        "direction": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "distance": 11.0,
+        "draft": 0.0,
+        "profile": [
+          {
+            "arc": {
+              "axis": [
+                0.0,
+                0.0,
+                1.0
+              ],
+              "center": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "end": 6.896285307179586,
+              "radius": 6.0,
+              "reference": [
+                1.0,
+                0.0,
+                0.0
+              ],
+              "start": 0.6131
+            }
+          }
+        ]
+      }
+    },
+    {
+      "inputs": [
+        "b7",
+        "b10"
+      ],
+      "op": "boolean_tagged",
+      "outputs": [
+        "b11"
+      ],
+      "params": {
+        "op": "subtract"
+      }
+    },
+    {
+      "inputs": [
+        "b12"
+      ],
+      "op": "copy",
+      "outputs": [
+        "b14"
+      ],
+      "params": {}
+    },
+    {
+      "inputs": [
+        "b14"
+      ],
+      "op": "tagged",
+      "outputs": [
+        "b15"
+      ],
+      "params": {
+        "operand": 0
+      }
+    },
+    {
+      "inputs": [
+        "b15"
+      ],
+      "op": "blend_dropping",
+      "outputs": [
+        "b16"
+      ],
+      "params": {
+        "edges": {
+          "kind": "edge",
+          "picked": [
+            {
+              "at": [
+                [
+                  8.178681931579773,
+                  5.754056122601737,
+                  10.0
+                ],
+                [
+                  8.178681931579773,
+                  5.754056122601737,
+                  10.0
+                ]
+              ],
+              "index": 3
+            },
+            {
+              "at": [
+                [
+                  8.178681931579773,
+                  5.754056122601737,
+                  11.0
+                ],
+                [
+                  8.178681931579773,
+                  5.754056122601737,
+                  11.0
+                ]
+              ],
+              "index": 6
+            }
+          ],
+          "points": [
+            [
+              -8.178681931579769,
+              -5.754056122601734,
+              10.0
+            ],
+            [
+              -8.178681931579773,
+              -5.754056122601736,
+              11.0
+            ]
+          ],
+          "tolerance": 2.37876513790491
+        },
+        "kind": "round",
+        "sizes": [
+          0.5,
+          0.5
+        ],
+        "turn": "auto"
+      }
+    }
+  ],
+  "case": "20532-fillet-foot-and-top-of-a-boss-as-high-as-the-rounds-r0-5",
+  "expected": {
+    "body_count": 1,
+    "method": "V0 = 3704 pi. The foot round adds the section 0.5^2 (1 - pi/4) hugging the corner (10, 10), its centroid 0.22337 x 0.5 outside the wall; the top round takes the same section from the corner (10, 11), centroid 0.22337 x 0.5 inside the wall. By Pappus V = 3704 pi + 2 pi x 0.25 (1 - pi/4) ((10 + 0.5 x 0.22337) - (10 - 0.5 x 0.22337)) = 11636.534485 mm3",
+    "outcome": "solid",
+    "source": "analytic",
+    "sources": [
+      "tangency-labs/solidcraft#20532"
+    ],
+    "tolerance": {
+      "rel": 1e-09
+    },
+    "valid_after_reimport": true,
+    "volume_mm3": 11636.534485,
+    "what": "the disc, boss and bore of the r1 case of this issue, with both edges rounded R0.5 in one call: the two rounds together just take the 1 mm wall (the largest radius the 0.56 refusal of the r1 case names)"
+  },
+  "expressible": true,
+  "operation_expressible": true,
+  "outcome": {
+    "ran": true,
+    "raw_counts": {
+      "edges": 11,
+      "faces": 7,
+      "vertices": 7
+    }
+  },
+  "records": "20532-fillet-foot-and-top-of-a-boss-as-high-as-the-rounds-r0-5.bodies.json.gz",
+  "result": [
+    {
+      "body": "P",
+      "made": "b16"
+    }
+  ],
+  "rig": {
+    "error": null,
+    "known_failing": null,
+    "measured": {
+      "area_mm2": 3994.270934462235,
+      "body_count": 1,
+      "edges": 11,
+      "faces": 7,
+      "vertices": 7,
+      "volume_mm3": 11636.534485285445
+    },
+    "refused_with": null,
+    "status": "pass"
+  },
+  "sources": [
+    "tangency-labs/solidcraft#20532"
+  ],
+  "traced_ops": [
+    "extrude",
+    "extrude",
+    "boolean_tagged",
+    "extrude",
+    "boolean_tagged",
+    "copy",
+    "tagged",
+    "blend_dropping"
+  ],
+  "ungraded": [],
+  "what": "the disc, boss and bore of the r1 case of this issue, with both edges rounded R0.5 in one call: the two rounds together just take the 1 mm wall (the largest radius the 0.56 refusal of the r1 case names)",
+  "why_not": []
+}
