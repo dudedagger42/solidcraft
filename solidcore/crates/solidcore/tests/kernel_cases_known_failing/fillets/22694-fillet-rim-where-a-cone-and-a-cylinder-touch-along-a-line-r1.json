@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#22694",
+  "reason": "[G] SMLib status 1001 (unsupported: the round fades to nothing at (0, 0, 30), where the edge's faces touch: a fading round is not built yet): where the cone and the cylinder touch along a line, the rim's dihedral angle falls to 0 at the line and the two contacts of the round merge; the same rim builds when the cylinder leans 2 degrees"
+}
