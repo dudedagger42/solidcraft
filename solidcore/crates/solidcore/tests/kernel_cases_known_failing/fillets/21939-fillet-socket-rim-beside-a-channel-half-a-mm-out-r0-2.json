@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#21939",
+  "reason": "[P] SMLib status 1001 (the issue's text: not_found: the fillet edge matches none of the 12 edges of the fillet B-rep; 0.56.0 gives the bare status 1001): the channel's seam falls just past where it leaves the face, so the channel is split by a sliver (the thread's reading, not traced here); on 0.56.0 the round fails with the channel 0.495 to 0.516 mm out (run: 0.495, 0.496, 0.497, 0.499, 0.5, 0.516) and builds at 0.35, 0.45, 0.49, 0.518, 0.52 and 0.55"
+}

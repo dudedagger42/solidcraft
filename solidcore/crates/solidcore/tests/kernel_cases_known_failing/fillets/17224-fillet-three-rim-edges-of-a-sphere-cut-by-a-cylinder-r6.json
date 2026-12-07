@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#17224",
+  "reason": "[P] not supported yet: the fillet is larger than the faces beside its edges allow, at the edge at (7.713, -23.619, -2.765); the largest radius that fits is 1.339463 mm: on this rebuild, where the cylinder's seam is not where the reporter's file has it (the thread: the limit moves with the seam), the refusal names a small size at every radius from 1.34 up; the issue's own message on the reporter's file is Fillet Corner Error: Unable to Compute Geometry (status 1001), not reproduced here"
+}
