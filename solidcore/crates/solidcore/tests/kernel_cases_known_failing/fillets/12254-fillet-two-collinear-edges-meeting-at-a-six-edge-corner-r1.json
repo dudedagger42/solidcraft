@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#12254",
+  "reason": "[I] not supported yet: the fillet meets a corner of this kind, which SMLib's blends do not handle yet (where its edges run on tangentially into each other, or meet in a way no blend corner builds): the six edges of the corner at (15, 5, 15) are not rounded in a fan the corner classes cover, two of them opposite each other with no face in common; each round alone builds"
+}
