@@ -21,8 +21,13 @@
 //! value is at an end of the border, at its point nearest that axis, where it crosses a
 //! torus's core circle, or where a straight chain's end section meets it: those points are the
 //! closed form. A circle coaxial with both supports has one size all round. Along any other
-//! straight border the least value is bracketed: bisection on the sign of its slope, which
-//! holds it where the size has one local least value along the border.
+//! straight border (the foot's normal is fixed along it) the geometry decides: with the ball
+//! outside a convex body (outside a sphere, cylinder or cone) every offset of the other
+//! support bounds a convex set, so the size is quasiconvex along the border and its least is
+//! bracketed by bisection on the sign of its slope; with the ball inside one, the size is
+//! quasiconcave and least at an end; across a torus not coaxial with the foot's normal the
+//! border is not sized. A border that reaches the other support has size `0`, and one with a
+//! point no ball's foot passes is not sized: a closed form never skips a candidate.
 //!
 //! | Rust                            | holds                                                  |
 //! |---------------------------------|--------------------------------------------------------|
@@ -38,10 +43,14 @@
 //! distances, a chord and a radius law name no size here yet. A `Switch` is sized on `Face`
 //! and `Continued` supports whose surfaces are analytic, at a border that is a line segment or
 //! a circle; a representation border is not a limit and has none. A `Meet` is sized for two
-//! bands on one plane whose other supports are planes, with parallel chains and one size; the
-//! meeting of two vertex regions along one track waits for the regions' footprints (BT-61,
-//! BT-64). `Fold`, `End`, `Closes` and `VertexRegion` have no solve yet. Nothing here edits
-//! the body. No recursion.
+//! bands on one plane whose other supports are planes, with parallel chains and one size. A
+//! circle border with a reach is checked at its given point only (an arc whose start is out
+//! of reach names no size). A cone's distance past its apex is measured to the mirrored
+//! generator, so a support crossing its apex is not handled. `raw_distance` is
+//! `Implicit::distance` signed, and `max_abs` is `band_room`'s: both stay here until the
+//! piece may touch those files. The meeting of two vertex regions along one track waits for
+//! the regions' footprints (BT-61, BT-64). `Fold`, `End`, `Closes` and `VertexRegion` have
+//! no solve yet. Nothing here edits the body. No recursion.
 
 use super::blend_plan::{SectionKind, SizeLaw};
 use super::event::{Event, EventKind};
@@ -67,6 +76,30 @@ const STEPS: u32 = 200;
 
 /// Two directions count as parallel when their cross product is below this.
 const PARALLEL: f64 = 1e-9;
+
+/// A quadratic's coefficient this far below its largest, relative, is a rounding of zero.
+const NEGLIGIBLE: f64 = 1e-14;
+
+/// A discriminant below zero by less than this share of `c1^2` is a double root rounded down.
+const DOUBLE_ROOT: f64 = 1e-12;
+
+/// Newton's step is skipped where the equation's slope is below this: the root is a
+/// tangency there, and the step would only add rounding.
+const FLAT: f64 = 1e-12;
+
+/// A curved foot's offset has not collapsed while the centre lies its size from the foot's
+/// surface within this, relative: the normal there comes from rounded data, the collapse
+/// itself moves it by the size's order.
+const FOOT_SLACK: f64 = 1e-6;
+
+/// The two centres a radius off side A's rail lie two radii apart, so the ball's misses side
+/// B's rail by its rounding and the other by the order of a radius (for any wedge short of
+/// flat): anything past this share of the radius is not the ball's.
+const SIDE_MISS: f64 = 0.25;
+
+/// The step of a slope's central difference, as a share of the border: well past the
+/// size's rounding over it, well short of any feature along it.
+const SLOPE_STEP: f64 = 1e-6;
 
 /// An analytic support and the side of it the ball is on.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -176,8 +209,8 @@ fn quadratic_roots(c0: f64, c1: f64, c2: f64) -> Vec<f64> {
     if !(scale > 0.0 && scale.is_finite()) {
         return Vec::new();
     }
-    if c2.abs() <= 1e-14 * scale {
-        return if c1.abs() > 1e-14 * scale {
+    if c2.abs() <= NEGLIGIBLE * scale {
+        return if c1.abs() > NEGLIGIBLE * scale {
             vec![-c0 / c1]
         } else {
             Vec::new()
@@ -185,7 +218,7 @@ fn quadratic_roots(c0: f64, c1: f64, c2: f64) -> Vec<f64> {
     }
     let mut disc = c1 * c1 - 4.0 * c2 * c0;
     if disc < 0.0 {
-        if disc < -1e-12 * c1 * c1 {
+        if disc < -DOUBLE_ROOT * c1 * c1 {
             return Vec::new();
         }
         disc = 0.0;
@@ -201,13 +234,15 @@ fn quadratic_roots(c0: f64, c1: f64, c2: f64) -> Vec<f64> {
     roots
 }
 
-/// The least size `r > 0` at which the ball whose foot is `q`, centre `q + r n` (`n` the unit
-/// normal there toward the ball), touches `other`: the least root of
+/// The least size `r > 0` at which the ball whose foot is `q`, centre `q + r n` (`n` the
+/// normal there toward the ball, made unit), touches `other`: the least root of
 /// `other.distance(q + r n) = r` in closed form, each root polished by Newton's step on that
-/// equation and kept only where it holds to its rounding (squaring adds roots it does not
-/// have). `None` when no ball through `q` touches `other`.
+/// equation where the other support has a normal at the centre, and kept only where the
+/// equation holds to its rounding (squaring adds roots it does not have). `None` when no ball
+/// through `q` touches `other`.
 #[must_use]
 pub fn size_through(q: Point3, n: Vec3, other: &BallSide) -> Option<f64> {
+    let (_, n) = n.length_and_unit()?;
     let s = other.sign;
     let (c0, c1, c2) = match other.surface {
         Implicit::Plane { origin, normal } => {
@@ -269,9 +304,11 @@ pub fn size_through(q: Point3, n: Vec3, other: &BallSide) -> Option<f64> {
         .filter_map(|r0| {
             let mut r = r0;
             for _ in 0..2 {
-                let slope = other.normal(q + n * r).map(|m| m.dot(n) - 1.0)?;
-                if slope.abs() > 1e-12 {
-                    r -= g(r) / slope;
+                // on an axis or at a centre the normal is undefined: the root stands as solved
+                if let Some(slope) = other.normal(q + n * r).map(|m| m.dot(n) - 1.0) {
+                    if slope.abs() > FLAT {
+                        r -= g(r) / slope;
+                    }
                 }
             }
             let tol = RESIDUAL * (scale + r.abs());
@@ -280,24 +317,25 @@ pub fn size_through(q: Point3, n: Vec3, other: &BallSide) -> Option<f64> {
         .reduce(f64::min)
 }
 
-/// A size found by bisection: the exact one is within `bound` of `size`.
+/// A size found by bisection: the exact least root lies in `[size, size + bound]`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Bracketed {
-    /// The size.
+    /// The size: the last bracket's lower end, where the ball is proved not to touch yet.
     pub size: f64,
-    /// The half width of the last bracket.
+    /// The last bracket's width.
     pub bound: f64,
 }
 
-/// [`size_through`] on any support: the root of `distance(q + r n) = r` in `(0, upper]`,
-/// `distance` the signed distance to the other support, positive on the ball's side, by
-/// bisection to `tol`. `None` when `q` is not on the ball's side of the other support or no
-/// ball up to `upper` reaches it. The root is the least one where the equation changes sign
-/// once in the bracket, as it does while the ball grows into the other support.
+/// [`size_through`] on any support: the least root of `distance(q + r n) = r` in
+/// `(0, upper]`, by bisection to `tol`. `distance` is the signed distance to the other
+/// support, positive on the ball's side, and must be 1-Lipschitz (any true signed distance
+/// is): then `distance(q + r n) - r` never increases with `r`, so the bisection holds the
+/// least root. `None` when `q` is not on the ball's side of the other support or no ball up
+/// to `upper` reaches it.
 ///
 /// # Errors
-/// `InvalidInput` for a bracket or tolerance that is not positive and finite; those of
-/// `distance`.
+/// `InvalidInput` for a bracket or tolerance that is not positive and finite, or a zero
+/// `n`; those of `distance`.
 pub fn size_through_bracketed(
     q: Point3,
     n: Vec3,
@@ -311,6 +349,9 @@ pub fn size_through_bracketed(
             "a bracket or tolerance that is not positive and finite",
         ));
     }
+    let (_, n) = n
+        .length_and_unit()
+        .ok_or_else(|| SolidError::invalid_input(OP, "a zero normal"))?;
     let mut g = |r: f64| -> Result<f64> { Ok(distance(q + n * r)? - r) };
     if !(g(0.0)? > 0.0 && g(upper)? <= 0.0) {
         return Ok(None);
@@ -328,19 +369,23 @@ pub fn size_through_bracketed(
         }
     }
     Ok(Some(Bracketed {
-        size: 0.5 * (lo + hi),
-        bound: 0.5 * (hi - lo),
+        size: lo,
+        bound: hi - lo,
     }))
 }
 
-/// The size whose foot on `foot` is `q`, against `other`, with the ball's centre: kept only
-/// where the centre is still that far from the foot's own surface (a curved foot's offset
-/// has not collapsed before it).
-fn size_at(foot: &BallSide, other: &BallSide, q: Point3) -> Option<(f64, Point3)> {
+/// The size whose foot on `foot` is `q`, against `other`, with the ball's centre: `0` where
+/// `q` is already on or past the other support (within `tol`); otherwise kept only where the
+/// centre is still that far from the foot's own surface (a curved foot's offset has not
+/// collapsed before it). `None` when no ball's foot passes `q`.
+fn size_at(foot: &BallSide, other: &BallSide, q: Point3, tol: f64) -> Option<(f64, Point3)> {
+    if other.distance(q) <= tol {
+        return Some((0.0, q));
+    }
     let n = foot.normal(q)?;
     let r = size_through(q, n, other)?;
     let c = q + n * r;
-    ((foot.distance(c) - foot.distance(q) - r).abs() <= 1e-6 * (1.0 + r)).then_some((r, c))
+    ((foot.distance(c) - foot.distance(q) - r).abs() <= FOOT_SLACK * (1.0 + r)).then_some((r, c))
 }
 
 /// A border's curve, as the solves read it.
@@ -384,8 +429,8 @@ pub struct FirstSize {
     pub size: f64,
     /// The point of the border the foot first reaches.
     pub at: Point3,
-    /// `0` for a closed form; otherwise how far apart the sizes at the last bracket's ends
-    /// are from the size.
+    /// `0` for a closed form; otherwise how far below `size` the least may lie (the spread
+    /// of the sizes over the last bracket).
     pub bound: f64,
 }
 
@@ -408,29 +453,55 @@ fn about_axis(s: &Implicit, o: Point3, axis: Vec3, tol: f64) -> bool {
     }
 }
 
-/// The parameters in `[0, 1]` of the segment `p0 + s e` where it is nearest the line through
-/// `o` along the unit `axis`, and, for `ring > 0`, where it lies `ring` from that line.
-fn nearest_and_ring(p0: Point3, e: Vec3, o: Point3, axis: Vec3, ring: f64) -> Vec<f64> {
+/// The parameters in `[s0, s1]` of the segment `p0 + s e` where it is nearest the line
+/// through `o` along the unit `axis`, and, for `ring > 0`, where it lies `ring` from that
+/// line.
+fn nearest_and_ring(
+    p0: Point3,
+    e: Vec3,
+    o: Point3,
+    axis: Vec3,
+    ring: f64,
+    [s0, s1]: [f64; 2],
+) -> Vec<f64> {
     let (_, v) = about(o, axis, p0);
     let ep = e - axis * e.dot(axis);
     let ee = ep.dot(ep);
     let mut out = Vec::new();
     if ee > 0.0 {
-        out.push((-v.dot(ep) / ee).clamp(0.0, 1.0));
+        out.push((-v.dot(ep) / ee).clamp(s0, s1));
     }
     if ring > 0.0 {
         out.extend(
             quadratic_roots(v.dot(v) - ring * ring, 2.0 * v.dot(ep), ee)
                 .into_iter()
-                .filter(|s| (0.0..=1.0).contains(s)),
+                .filter(|s| (s0..=s1).contains(s)),
         );
     }
     out
 }
 
+/// How the size runs along a straight border, the foot's normal `n` fixed along it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Along {
+    /// A function of the distance from one line, or affine: least at the candidates.
+    Exact,
+    /// Quasiconvex (the ball outside a convex body: a plane's side, outside a sphere,
+    /// cylinder or cone, whose offsets are convex): least at an end or where its slope
+    /// changes sign.
+    Quasiconvex,
+    /// Quasiconcave (the ball inside a sphere, cylinder or cone): least at an end.
+    Ends,
+}
+
 /// The least size over `border`: `foot` is the support whose foot reaches it and `other` the
 /// support across the ball; with `reach`, only balls beside that straight stretch of chain
-/// count. `tol` is the body's tolerance. `None` when no ball's foot reaches the border.
+/// count. `tol` is the body's tolerance. A border that reaches the other support has size
+/// `0`. `None` when the border is not sized: a candidate point no ball's foot passes, a
+/// straight border along which the foot's normal turns or the size may dip more than once
+/// (a torus not coaxial with the foot's normal), a reach whose chain the foot's normal is not
+/// square to, or a circle not coaxial with both supports or whose given point is out of
+/// reach.
 #[must_use]
 pub fn first_on_border(
     foot: &BallSide,
@@ -439,11 +510,6 @@ pub fn first_on_border(
     reach: Option<&Reach>,
     tol: f64,
 ) -> Option<FirstSize> {
-    let size = |q: Point3| {
-        size_at(foot, other, q)
-            .filter(|&(_, c)| reach.is_none_or(|r| r.holds(c, tol)))
-            .map(|(r, _)| r)
-    };
     match *border {
         BorderCurve::Circle {
             centre,
@@ -456,96 +522,138 @@ pub fn first_on_border(
             if !coaxial {
                 return None;
             }
-            size(through).map(|r| FirstSize {
-                size: r,
-                at: through,
-                bound: 0.0,
-            })
+            let (r, c) = size_at(foot, other, through, tol)?;
+            reach
+                .is_none_or(|re| re.holds(c, tol))
+                .then_some(FirstSize {
+                    size: r,
+                    at: through,
+                    bound: 0.0,
+                })
         }
-        BorderCurve::Segment([p0, p1]) => {
-            let e = p1 - p0;
-            let mut params = vec![0.0, 1.0];
-            let plane = match foot.surface {
-                Implicit::Plane { normal, .. } => normal.length_and_unit().map(|(_, n)| n),
-                _ => None,
-            };
-            let parallel = |a: Vec3, n: Vec3| a.cross(n).length() <= PARALLEL;
-            let exact = plane.is_some_and(|n| match other.surface {
-                Implicit::Plane { .. } => true,
-                Implicit::Cone { origin, axis, .. } if parallel(axis, n) => {
-                    params.extend(nearest_and_ring(p0, e, origin, axis, 0.0));
-                    true
-                }
-                Implicit::Torus {
-                    centre,
-                    axis,
-                    major,
-                    ..
-                } if parallel(axis, n) => {
-                    params.extend(nearest_and_ring(p0, e, centre, axis, major));
-                    true
-                }
-                Implicit::Sphere { centre, .. } => {
-                    params.extend(nearest_and_ring(p0, e, centre, n, 0.0));
-                    true
-                }
-                Implicit::Cone { .. } | Implicit::Torus { .. } => false,
-            });
-            // a straight chain's end sections: a plane foot's normal is square to the chain,
-            // so a ball's centre lies in its foot's section
-            if let (Some(r), Some(n)) = (reach, plane) {
-                let d = r.to - r.from;
-                let ed = e.dot(d);
-                if n.dot(d).abs() <= PARALLEL * d.length() && ed != 0.0 {
-                    for end in [r.from, r.to] {
-                        let s = (end - p0).dot(d) / ed;
-                        if (0.0..=1.0).contains(&s) {
-                            params.push(s);
-                        }
-                    }
-                }
-            }
-            let at = |s: f64| p0 + e * s;
-            let mut best = params
-                .into_iter()
-                .filter_map(|s| size(at(s)).map(|r| (s, r)))
-                .reduce(|a, b| if b.1 < a.1 { b } else { a });
-            let mut bound = 0.0;
-            if !exact {
-                if let Some((s, r, spread)) = least_along(&|s| size(at(s)), e.length(), tol) {
-                    if best.is_none_or(|(_, r0)| r < r0) {
-                        best = Some((s, r));
-                        bound = spread;
-                    }
-                }
-            }
-            best.map(|(s, r)| FirstSize {
-                size: r,
-                at: at(s),
-                bound,
-            })
-        }
+        BorderCurve::Segment([p0, p1]) => first_on_segment(foot, other, p0, p1, reach, tol),
     }
 }
 
-/// The least value of `f` over `[0, 1]` where its slope changes sign once, from `-` to `+`:
-/// bisection on the sign of the slope (central differences a millionth of the segment apart,
-/// or `tol` along it if more) down to `tol` along the segment of `length`. Gives the parameter, the value and how far the values at the last
-/// bracket's ends are from it. `None` where the slope does not change sign that way, or `f`
-/// has no value where it is asked.
-fn least_along(f: &dyn Fn(f64) -> Option<f64>, length: f64, tol: f64) -> Option<(f64, f64, f64)> {
-    if !(length > 0.0 && tol > 0.0) {
+fn first_on_segment(
+    foot: &BallSide,
+    other: &BallSide,
+    p0: Point3,
+    p1: Point3,
+    reach: Option<&Reach>,
+    tol: f64,
+) -> Option<FirstSize> {
+    let e = p1 - p0;
+    // a straight border lies on a plane or along a cylinder's or cone's generator; the foot's
+    // normal is the same all along it
+    if matches!(foot.surface, Implicit::Sphere { .. } | Implicit::Torus { .. }) {
         return None;
     }
-    let h = (tol / length).max(1e-6);
+    let (n, n1) = (foot.normal(p0)?, foot.normal(p1)?);
+    if n.cross(n1).length() > PARALLEL || n.dot(n1) <= 0.0 {
+        return None;
+    }
+    // the stretch of the border in reach: with the normal square to the chain a ball's
+    // centre lies in its foot's section, so it is in reach where its foot is
+    let span = match reach {
+        None => [0.0, 1.0],
+        Some(r) => {
+            let d = r.to - r.from;
+            if n.dot(d).abs() > PARALLEL * d.length() {
+                return None;
+            }
+            let ed = e.dot(d);
+            if ed == 0.0 {
+                if !r.holds(p0, tol) {
+                    return None;
+                }
+                [0.0, 1.0]
+            } else {
+                let a = (r.from - p0).dot(d) / ed;
+                let b = (r.to - p0).dot(d) / ed;
+                let span = [a.min(b).max(0.0), a.max(b).min(1.0)];
+                if span[0] > span[1] {
+                    return None;
+                }
+                span
+            }
+        }
+    };
+    let [s0, s1] = span;
+    let mut params = vec![s0, s1];
+    let parallel = |a: Vec3| a.cross(n).length() <= PARALLEL;
+    let along = match other.surface {
+        Implicit::Plane { .. } => Along::Exact,
+        Implicit::Cone { origin, axis, .. } if parallel(axis) => {
+            params.extend(nearest_and_ring(p0, e, origin, axis, 0.0, span));
+            Along::Exact
+        }
+        Implicit::Torus {
+            centre,
+            axis,
+            major,
+            ..
+        } if parallel(axis) => {
+            params.extend(nearest_and_ring(p0, e, centre, axis, major, span));
+            Along::Exact
+        }
+        Implicit::Sphere { centre, .. } => {
+            params.extend(nearest_and_ring(p0, e, centre, n, 0.0, span));
+            Along::Exact
+        }
+        Implicit::Cone { .. } if other.sign > 0.0 => Along::Quasiconvex,
+        Implicit::Cone { .. } => Along::Ends,
+        Implicit::Torus { .. } => return None,
+    };
+    let at = |s: f64| p0 + e * s;
+    let size = |s: f64| size_at(foot, other, at(s), tol).map(|(r, _)| r);
+    let mut best: Option<(f64, f64)> = None;
+    for s in params {
+        let r = size(s)?;
+        if best.is_none_or(|(_, b)| r < b) {
+            best = Some((s, r));
+        }
+    }
+    let mut bound = 0.0;
+    if along == Along::Quasiconvex {
+        if let Some((s, r, spread)) = least_along(&size, span, e.length(), tol)? {
+            if best.is_none_or(|(_, b)| r < b) {
+                best = Some((s, r));
+                bound = spread;
+            }
+        }
+    }
+    best.map(|(s, r)| FirstSize {
+        size: r,
+        at: at(s),
+        bound,
+    })
+}
+
+/// The least value of a quasiconvex `f` over `span` of a segment of `length`, where it lies
+/// inside: bisection on the sign of its slope (central differences a [`SLOPE_STEP`] of the
+/// segment apart, or `tol` along it if more) down to `tol` along the segment. Gives the
+/// parameter, the value and how far the values at the last bracket's ends are from it;
+/// `Some(None)` when the slope does not fall at the start and rise at the end (the least is
+/// at an end); `None` when `f` has no value where it is asked.
+fn least_along(
+    f: &dyn Fn(f64) -> Option<f64>,
+    [s0, s1]: [f64; 2],
+    length: f64,
+    tol: f64,
+) -> Option<Option<(f64, f64, f64)>> {
+    if !(length > 0.0 && tol > 0.0 && s1 > s0) {
+        return Some(None);
+    }
+    let h = (tol / length).max(SLOPE_STEP);
     let slope = |s: f64| -> Option<f64> {
-        let (a, b) = ((s - h).max(0.0), (s + h).min(1.0));
+        let (a, b) = ((s - h).max(s0), (s + h).min(s1));
         Some((f(b)? - f(a)?) / (b - a))
     };
-    if !(slope(0.0)? < 0.0 && slope(1.0)? > 0.0) {
-        return None;
+    if !(slope(s0)? < 0.0 && slope(s1)? > 0.0) {
+        return Some(None);
     }
-    let (mut lo, mut hi) = (0.0_f64, 1.0_f64);
+    let (mut lo, mut hi) = (s0, s1);
     for _ in 0..STEPS {
         if (hi - lo) * length <= tol {
             break;
@@ -560,7 +668,7 @@ fn least_along(f: &dyn Fn(f64) -> Option<f64>, length: f64, tol: f64) -> Option<
     let s = 0.5 * (lo + hi);
     let r = f(s)?;
     let spread = (f(lo)? - r).abs().max((f(hi)? - r).abs());
-    Some((s, r, spread))
+    Some(Some((s, r, spread)))
 }
 
 /// The size at which two bands' feet first meet on one plane, both growing together: `on` is
@@ -659,7 +767,7 @@ fn ball_sides(k: &Kernel, b: &Brep, piece: &Piece, radius: f64) -> Result<Option
             best = Some((miss, c));
         }
     }
-    let Some((_, c)) = best.filter(|&(m, _)| m <= 0.25 * radius) else {
+    let Some((_, c)) = best.filter(|&(m, _)| m <= SIDE_MISS * radius) else {
         return Ok(None);
     };
     Ok(BallSide::toward(a, c)
@@ -780,7 +888,9 @@ fn switch_size(
         return Ok(None);
     };
     let reach = reach_of(b, track, piece)?;
-    Ok(first_on_border(&foot, &other, &curve, reach.as_ref(), tol).map(|f| f.size))
+    // a bracketed least may lie up to its bound below the size found: name the size that holds
+    Ok(first_on_border(&foot, &other, &curve, reach.as_ref(), tol)
+        .map(|f| (f.size - f.bound).max(0.0)))
 }
 
 fn meet_size(
@@ -959,7 +1069,10 @@ mod tests {
         let b = size_through_bracketed(q, n, &mut d, 20.0, 1e-12)
             .unwrap()
             .unwrap();
-        assert!((b.size - want).abs() <= b.bound + 1e-9, "{b:?} vs {want}");
+        assert!(
+            b.size <= want + 1e-9 && want <= b.size + b.bound + 1e-9,
+            "{b:?} vs {want}"
+        );
     }
 
     /// A box edge (planes at right angles): the foot passes a point of the top face at the
@@ -1174,11 +1287,13 @@ mod tests {
             first_on_border(&plate, &leaning, &BorderCurve::Segment([a, b]), None, 1e-9).unwrap();
         assert!(f.at != a && f.at != b, "{f:?}");
         let n = plate.normal(a).unwrap();
-        let least = (0..=4000)
-            .filter_map(|i| size_through(a + (b - a) * (f64::from(i) / 4000.0), n, &leaning))
+        // 40000 stations 0.001 apart: a grid's least is within f'' h^2 / 8 of the true one,
+        // under 1e-6 for any f'' below 8 (here it is about 0.1)
+        let least = (0..=40000)
+            .filter_map(|i| size_through(a + (b - a) * (f64::from(i) / 40000.0), n, &leaning))
             .fold(f64::INFINITY, f64::min);
         assert!(
-            f.size <= least + 1e-9 && least - f.size <= 1e-5,
+            f.size <= least + 1e-9 && least - f.size <= 1e-6,
             "{f:?} vs {least}"
         );
     }
@@ -1187,9 +1302,10 @@ mod tests {
     #[test]
     fn least_along_brackets_an_interior_least_value() {
         let f = |s: f64| Some((s - 0.3) * (s - 0.3) + 1.0);
-        let (s, r, spread) = least_along(&f, 10.0, 1e-10).unwrap();
+        let (s, r, spread) = least_along(&f, [0.0, 1.0], 10.0, 1e-10).unwrap().unwrap();
         assert!((s - 0.3).abs() < 1e-6 && (r - 1.0).abs() < 1e-12 && spread < 1e-12);
-        assert_eq!(least_along(&|s: f64| Some(s), 10.0, 1e-10), None);
+        assert_eq!(least_along(&|s: f64| Some(s), [0.0, 1.0], 10.0, 1e-10), Some(None));
+        assert_eq!(least_along(&|_: f64| None, [0.0, 1.0], 10.0, 1e-10), None);
     }
 
     /// The two long top edges of a box 30 wide: the bands meet at 15. Chains that are not
@@ -1269,6 +1385,53 @@ mod tests {
         let inside = side(cylinder(p(0.0, 0.0, 0.0), 15.0), p(1.0, 0.0, 10.0));
         let size = size_through(p(0.0, 0.0, 20.0), Vec3::new(0.0, 0.0, -1.0), &inside);
         close(size.unwrap(), 15.0);
+    }
+
+    /// Facing planes 20 apart (`m . n = -1`): the ball between them is 10.
+    #[test]
+    fn facing_planes_size_at_half_their_gap() {
+        let c = p(0.0, 0.0, 10.0);
+        let top = side(plane(p(0.0, 0.0, 20.0), Z), c);
+        let floor = side(plane(p(0.0, 0.0, 0.0), Z), c);
+        through(&top, &floor, p(3.0, 4.0, 20.0), 10.0);
+    }
+
+    /// Inside a lying cylinder (axis x, radius 10) with its foot on the chord plane z = 5:
+    /// `y^2 + (5 - r)^2 = (10 - r)^2`, so `r = (75 - y^2) / 10`, concave along a straight
+    /// border and least at an end.
+    #[test]
+    fn inside_a_cylinder_the_least_is_at_an_end() {
+        let c = p(0.0, 0.0, 2.0);
+        let chord = side(plane(p(0.0, 0.0, 5.0), Z), c);
+        let tube = side(
+            Implicit::Cone {
+                origin: p(0.0, 0.0, 0.0),
+                axis: Vec3::new(1.0, 0.0, 0.0),
+                radius: 10.0,
+                tan_angle: 0.0,
+            },
+            c,
+        );
+        assert!(tube.sign < 0.0);
+        let border = BorderCurve::Segment([p(-10.0, -6.0, 5.0), p(10.0, 4.0, 5.0)]);
+        let f = first_on_border(&chord, &tube, &border, None, 1e-9).unwrap();
+        close(f.size, 3.9);
+        assert!(f.bound == 0.0 && (f.at - p(-10.0, -6.0, 5.0)).length() < 1e-12);
+    }
+
+    /// A reach whose chain the foot's normal is not square to: a centre need not lie in its
+    /// foot's section, so the border is not sized.
+    #[test]
+    fn a_reach_off_square_is_not_sized() {
+        let c = p(5.0, 4.0, 16.0);
+        let top = side(plane(p(0.0, 0.0, 20.0), Z), c);
+        let front = side(plane(p(0.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0)), c);
+        let border = BorderCurve::Segment([p(0.0, 10.0, 20.0), p(40.0, 10.0, 20.0)]);
+        let tilted = Reach {
+            from: p(0.0, 0.0, 20.0),
+            to: p(40.0, 0.0, 30.0),
+        };
+        assert_eq!(first_on_border(&top, &front, &border, Some(&tilted), 1e-9), None);
     }
 
     // ------------------------------------------------------------------ from a plan
