@@ -1382,7 +1382,10 @@ mod tests {
         );
         let (round, range) = circle_from(&k, p(0.0, 0.0, 17.0), 15.0, 1.0);
         let seam_t = parameter_of(&k, &round, p(15.0, 0.0, 17.0)).unwrap();
-        assert!(range[0] + 0.1 < seam_t && seam_t < range[1] - 0.1, "{seam_t}");
+        assert!(
+            range[0] + 0.1 < seam_t && seam_t < range[1] - 0.1,
+            "{seam_t}"
+        );
         assert_eq!(
             first_crossing(&k, &mut b, side, &round, range).unwrap(),
             None
@@ -1425,7 +1428,10 @@ mod tests {
         );
         let (round, range) = circle_from(&k, p(30.0, 30.0, 15.0), 10.0, 1.0);
         let seam_t = parameter_of(&k, &round, p(40.0, 30.0, 15.0)).unwrap();
-        assert!(range[0] + 0.1 < seam_t && seam_t < range[1] - 0.1, "{seam_t}");
+        assert!(
+            range[0] + 0.1 < seam_t && seam_t < range[1] - 0.1,
+            "{seam_t}"
+        );
         assert_eq!(
             first_crossing(&k, &mut b, wall, &round, range).unwrap(),
             None
