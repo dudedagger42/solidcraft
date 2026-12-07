@@ -268,7 +268,7 @@
   "case": "20516-fillet-lip-of-a-slit-ring-r2-5",
   "expected": {
     "body_count": 1,
-    "method": "the cross-section is the annulus 7 < rho < 10 less the slit's wedge: area pi 51 - 15.810452 = 144.4108, V0 = 26 * that = 3754.6801. The round's ball has its centre 2.5 from the slit plane and 9.5 from the axis, so the plane's tangent point lies 0.0035 beyond the plane's outer edge and the round ends on the outer cylinder. The removed area is the part of the cross-section outside the ball, between its tangent directions, taken polar about the ball's centre out to where the ray leaves the wall: 2.0835507 mm2 (integrated numerically), so V = 3754.6801 - 26 * 2.0835507 = 3700.5078",
+    "method": "the cross-section is the annulus 7 < rho < 10 less the slit's wedge: area pi 51 - 15.810452 = 144.4108, V0 = 26 * that = 3754.6801. The round's ball has its centre 2.5 from the slit plane and 9.5 from the axis, so the plane's tangent point lies 0.0037 mm beyond the plane's outer edge and the round ends on the outer cylinder. The removed area is the part of the cross-section outside the ball, between its tangent directions, taken polar about the ball's centre out to where the ray leaves the wall: 2.0835507 mm2 (integrated numerically), so V = 3754.6801 - 26 * 2.0835507 = 3700.5078",
     "outcome": "solid",
     "source": "analytic",
     "sources": [
@@ -291,7 +291,7 @@
   "result": [],
   "rig": {
     "error": "step 9 (solid.fillet): SMLib fillet: operation: the blend failed (status 1001): not_found: a blend past its faces reaches every face of the body (its creases and rails enclose no part of it): a blend past its faces reaches every face of the body (its creases and rails enclose no part of it)",
-    "known_failing": "[unsupported] [S] SMLib status 1001 (the trim at the creases is refused: a blend past its faces reaches every face of the body, its creases and rails enclose no part of it): the round's tangent line lies 0.0035 mm past the crease with the outer cylinder, and R2.497 and R2.52 build; the mirror lip (x = +1.535) builds",
+    "known_failing": "[unsupported] [S] SMLib status 1001 (the trim at the creases is refused: a blend past its faces reaches every face of the body, its creases and rails enclose no part of it): the round's tangent point on the slit plane lies 0.0037 mm past the crease with the outer cylinder, and R2.497 and R2.52 build; the mirror lip (x = +1.535) builds",
     "measured": null,
     "refused_with": null,
     "status": "fail"

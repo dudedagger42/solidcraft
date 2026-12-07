@@ -938,7 +938,7 @@
       380336.75,
       380484.96
     ],
-    "what": "a bar made by revolving a profile about X (outer radius 17.5 to 22.5 mm with a bulge in the middle, its profile corners rounded 5 and 10), a D-shaped stem profile at z = 65 (arcs and one line, about 43 x 33 mm) extruded 55 mm down and joined to the bar so it runs into the bulge, the stem's six vertical edges rounded 2 (tangent_chain false: the R2 corner rounds, three of them concave faces 0.11 to 0.32 mm wide where the outline kinks inward), then the edge where the stem meets the bar rounded 1.998 along its tangent chain all the way round the stem (the script of #19949, whose last step's radius is 1.998)"
+    "what": "a bar made by revolving a profile about X (outer radius 17.5 to 22.5 mm with a bulge in the middle, its profile corners rounded 5 and 10), a D-shaped stem profile at z = 65 (arcs and one line, about 43 x 33 mm) extruded 55 mm down and joined to the bar so it runs into the bulge, the stem's six vertical edges rounded 2 (tangent_chain false: the R2 corner rounds, three of them concave faces 0.11 to 0.32 mm wide where the outline kinks inward), then the edge where the stem meets the bar rounded 1.998 along its tangent chain all the way round the stem (the script of #19949, its last step at radius 1.998 instead of 8)"
   },
   "expressible": true,
   "operation_expressible": true,
@@ -971,6 +971,6 @@
     "blend_dropping"
   ],
   "ungraded": [],
-  "what": "a bar made by revolving a profile about X (outer radius 17.5 to 22.5 mm with a bulge in the middle, its profile corners rounded 5 and 10), a D-shaped stem profile at z = 65 (arcs and one line, about 43 x 33 mm) extruded 55 mm down and joined to the bar so it runs into the bulge, the stem's six vertical edges rounded 2 (tangent_chain false: the R2 corner rounds, three of them concave faces 0.11 to 0.32 mm wide where the outline kinks inward), then the edge where the stem meets the bar rounded 1.998 along its tangent chain all the way round the stem (the script of #19949, whose last step's radius is 1.998)",
+  "what": "a bar made by revolving a profile about X (outer radius 17.5 to 22.5 mm with a bulge in the middle, its profile corners rounded 5 and 10), a D-shaped stem profile at z = 65 (arcs and one line, about 43 x 33 mm) extruded 55 mm down and joined to the bar so it runs into the bulge, the stem's six vertical edges rounded 2 (tangent_chain false: the R2 corner rounds, three of them concave faces 0.11 to 0.32 mm wide where the outline kinks inward), then the edge where the stem meets the bar rounded 1.998 along its tangent chain all the way round the stem (the script of #19949, its last step at radius 1.998 instead of 8)",
   "why_not": []
 }

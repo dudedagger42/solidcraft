@@ -271,7 +271,7 @@
       5339.2,
       5339.4
     ],
-    "what": "a cylinder R10 and 20 high (axis Z) with a flat cut at y = 6 (a 20 x 10 x 20 box removed from y = 6 up), then the flat's top edge and the cylinder's top arc rounded 2 in one call (they are one tangent-free loop: the flat's top edge meets the arc at the two corners (+-8, 6, 20)); the issue's own first script"
+    "what": "a cylinder R10 and 20 high (axis Z) with a flat cut at y = 6 (a 20 x 10 x 20 box removed from y = 6 up), then the flat's top edge and the cylinder's top arc rounded 2 in one call (one closed loop: the flat's top edge meets the arc at the two corners (+-8, 6, 20), where they are not tangent); the issue's own first script"
   },
   "expressible": true,
   "operation_expressible": true,
@@ -301,6 +301,6 @@
     "blend_dropping"
   ],
   "ungraded": [],
-  "what": "a cylinder R10 and 20 high (axis Z) with a flat cut at y = 6 (a 20 x 10 x 20 box removed from y = 6 up), then the flat's top edge and the cylinder's top arc rounded 2 in one call (they are one tangent-free loop: the flat's top edge meets the arc at the two corners (+-8, 6, 20)); the issue's own first script",
+  "what": "a cylinder R10 and 20 high (axis Z) with a flat cut at y = 6 (a 20 x 10 x 20 box removed from y = 6 up), then the flat's top edge and the cylinder's top arc rounded 2 in one call (one closed loop: the flat's top edge meets the arc at the two corners (+-8, 6, 20), where they are not tangent); the issue's own first script",
   "why_not": []
 }
