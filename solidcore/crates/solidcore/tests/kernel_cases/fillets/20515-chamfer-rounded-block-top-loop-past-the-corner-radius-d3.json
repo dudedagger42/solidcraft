@@ -870,7 +870,8 @@
     "outcome": "solid",
     "source": "analytic",
     "sources": [
-      "tangency-labs/solidcraft#20515"
+      "tangency-labs/solidcraft#20515",
+      "tangency-labs/solidcraft#12127"
     ],
     "volume_mm3": 11379.6755,
     "what": "a 40 x 30 x 10 block with its four vertical edges rounded R2, the top loop chamfered 3 (one edge picked, the tangent chain takes the rest): the chamfer is wider than the corner radius"
@@ -892,7 +893,8 @@
     "status": "unsupported"
   },
   "sources": [
-    "tangency-labs/solidcraft#20515"
+    "tangency-labs/solidcraft#20515",
+    "tangency-labs/solidcraft#12127"
   ],
   "traced_ops": [
     "extrude",
