@@ -223,18 +223,18 @@
   "case": "13696-fillet-edge-running-on-into-an-earlier-round-end-arc-r0-6",
   "expected": {
     "body_count": 1,
-    "method": "V1 = 8000 - 20 x 9 (1 - pi/4) = 7961.371669: the first round removes the section 3^2 (1 - pi/4) over the edge's 20 mm. The second round removes the section r^2 (1 - pi/4) = 0.07725666 per mm along the straight part, 17 mm (exact there: both supports are the planes x = 0 and z = 20, and the end plane y = 0 is square to the edge), and at most that section again over the end arc's length 3 pi/2 = 4.712389 mm, since a round of a convex edge removes the section's area times (1 - the centroid's depth / the edge's radius of curvature) per mm of the edge. How far the end runs on past y = 17 is not derived, and the bound assumes it does not pass the arc's end at (0, 20, 17). So V is in [V1 - 0.07725666 (17 + 3 pi/2), V1 - 0.07725666 x 17] = [7959.694243, 7960.058306]. The expectation is the issue's: the round builds one closed solid for every r from 0.5 to 0.6 and at 0.6",
+    "method": "cube 20 (V0 = 8000), its top back edge (y=20, z=20) rounded r3: removes 20 (9 - 9 pi/4) = 38.628331, V1 = 7961.371669. The end face's top edge (x=0, z=20, y 0..17) then rounded r0.6 alone, tangent_chain false: over y 0..17 it removes 17 A with A = r^2 (1 - pi/4) = 0.077256661, so 1.313363; at y=17 the edge goes on tangentially into the r3 round's end arc, and the r0.6 round's cylinder (axis x=0.6, z=19.4) runs on along y through the r3 round, cutting the part of its section under the round's surface z = 17 + sqrt(9 - (y-17)^2) until that surface drops below z = 19.4 at y = 17 + sqrt(6r - r^2) = 17 + 1.800000: with t = min(z_top, 20) - 19.4, the section's area under it is r t - (t sqrt(r^2 - t^2) + r^2 asin(t/r))/2, integrated over y 17..17+1.800000 (Simpson, 80000 steps) = 0.061522612. V = 7961.371669 - 1.313363 - 0.061522612 = 7959.996783559. The expectation is also the issue's: one closed solid at r 0.5 to 0.6",
     "outcome": "solid",
     "source": "analytic",
     "sources": [
       "tangency-labs/solidcraft#13696"
     ],
+    "tolerance": {
+      "rel": 1e-08
+    },
     "valid_after_reimport": true,
-    "volume_mm3": [
-      7959.694243,
-      7960.058306
-    ],
-    "what": "a 20 mm cube (0 to 20 in x, y and z) with its top edge at y = 20 (picked at (10, 20, 20)) rounded 3, then the top edge of the end face x = 0 (picked at (0, 8, 20), the tangent chain off, so exactly that edge) rounded 0.6: that edge runs from y = 0 to y = 17 and there runs on tangent into the end arc of the first round, a quarter circle of radius 3 in the plane x = 0 (the thread's rebuild of the issue's running-on End)"
+    "volume_mm3": 7959.996783559,
+    "what": "a 20 mm cube (0 to 20 in x, y and z) with its top edge at y = 20 (picked at (10, 20, 20)) rounded 3, then the top edge of the end face x = 0 (picked at (0, 8, 20), the tangent chain off, so exactly that edge) rounded 0.6: that edge runs from y = 0 to y = 17, where it goes on tangentially into the first round's end arc, and the 0.6 round runs on straight along y through the first round until it leaves the material (the thread's rebuild of the issue's running-on End)"
   },
   "expressible": true,
   "operation_expressible": true,
@@ -280,6 +280,6 @@
     "blend_dropping"
   ],
   "ungraded": [],
-  "what": "a 20 mm cube (0 to 20 in x, y and z) with its top edge at y = 20 (picked at (10, 20, 20)) rounded 3, then the top edge of the end face x = 0 (picked at (0, 8, 20), the tangent chain off, so exactly that edge) rounded 0.6: that edge runs from y = 0 to y = 17 and there runs on tangent into the end arc of the first round, a quarter circle of radius 3 in the plane x = 0 (the thread's rebuild of the issue's running-on End)",
+  "what": "a 20 mm cube (0 to 20 in x, y and z) with its top edge at y = 20 (picked at (10, 20, 20)) rounded 3, then the top edge of the end face x = 0 (picked at (0, 8, 20), the tangent chain off, so exactly that edge) rounded 0.6: that edge runs from y = 0 to y = 17, where it goes on tangentially into the first round's end arc, and the 0.6 round runs on straight along y through the first round until it leaves the material (the thread's rebuild of the issue's running-on End)",
   "why_not": []
 }
