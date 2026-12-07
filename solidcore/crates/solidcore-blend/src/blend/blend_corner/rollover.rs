@@ -76,19 +76,7 @@ pub struct RollOver {
     pub kind: RollOverKind,
 }
 
-/// The two configurations of the Roll-over event.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RollOverKind {
-    /// The ledge (#10876, [`classify_roll_over`]): B1 ends square on its end face E, a plane, at
-    /// a cliff. The second pass rounds B2's remainder and B1's end arc on E, its overflow at the
-    /// cliff trimmed at the creases.
-    Ledge,
-    /// The cusp (#22151, [`classify_cusp`]): B1 runs tangentially into B2, so their common face
-    /// T narrows to zero width at V (the blend corner's Mixed ring). B1 ends on B2's other face
-    /// E; the second pass rounds B2's remainder and B1's end on E as one tangent chain, its ball
-    /// rolling off T onto B1's surface. Nothing overflows: no cliff.
-    Cusp,
-}
+pub use solidcore_kernel::blend::blend_corner::class::RollOverKind;
 
 /// The Roll-over of a vertex the session's Mixed corner of rounds takes (#22151): a convex
 /// round B1 running tangentially into a concave round B2 across a tangent seam, their common

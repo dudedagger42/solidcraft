@@ -1187,8 +1187,8 @@ What the code does where this section left a choice open, or departs from it:
     applications' tests name them (the blend crate's `blend_corner.rs` is BT-46's and re-exports
     nothing new).
   - `RollOver { first: u8, kind }`: `first` is the index in the region's `tracks` of the arm built
-    first, not a `Side` (`Side` is the blend crate's, and names a foot, not a blend). `RollOverKind`
-    is the kernel's copy of `blend_corner::rollover::RollOverKind`; BT-46 makes that one a re-export.
+    first, not a `Side` (`Side` is the blend crate's, and names a foot, not a blend). There is one
+    `RollOverKind`, the kernel's; `blend_corner::rollover::RollOverKind` is a re-export of it.
   - `TurnShape` has a fourth value, `TwoEdges`: two blended edges alone at a vertex where their
     faces touch tangentially (the factory's two-of-two Turn).
   - `SetbackDecline` has 13 values, one per exit of `classify_setback` that takes no Setback, in
@@ -1198,6 +1198,8 @@ What the code does where this section left a choice open, or departs from it:
   - `Unbuilt::TwoEdgesNotSmooth` stands for two of the factory's exits: two edges alone that
     neither continue each other nor shrink to the vertex, and one closed edge alone meeting itself
     at an angle. `SetbackWhy` is the first that holds, in its order.
+  - The parts derive `Hash`; `CornerClass` does not, because `BlendEnd`, `BlendTurn` and
+    `FilletCornerKind` do not (they are not BT-61's files).
   - `CornerClass::as_blend_corner()` is total: `RollOver`, `Legacy` and `Unbuilt` give the tag with
     no event (`BlendCornerEvent::None`). `CornerClass::from_tag(tag, blended, edges)` is the way
     back for a corner the blend corner built; the tag holds no Chamfer kind and no Setback order,
@@ -1211,7 +1213,10 @@ What the code does where this section left a choice open, or departs from it:
     the boundary edges it leaves open.
   - Until BT-16, the recorder's fallback gives a region the class of its corner's tag, each arm's
     handover the place of the event, an `Unmeasured` empty footprint, `faces: 1` and
-    `free_edges: 0`. The canonical form prints the tag (`as_blend_corner()`), as before.
+    `free_edges: 0`.
+  - The canonical form prints a region's class: `name()` and what it carries, less the body's ids
+    (a `Cliff` Join's rim and face) and the order of the arms (a Roll-over's `first`). So a Turn
+    whose shape differs between a split and an unsplit body does not agree.
   - `PlanDefect::RegionWithoutClass { track, vertex }`: a track reaches a blended vertex that no
     `End` or `VertexRegion` of it names, or whose region lists no arm for the track. Nothing emits
     it yet: BT-16 does, in place of the fallback's `NotRecorded`.
@@ -1538,7 +1543,7 @@ in the order given. Everyone else reads them.
 |---|---|
 | `solidcore/crates/solidcore-blend/src/blend/fillet_executive/session.rs` | BT-01, BT-03, BT-37, BT-63 (`set_back_marked_corners`, `set_corner_setback`), BT-46, BT-50, BT-58 |
 | `.../fillet_executive/p3.rs` | BT-01, BT-47, BT-49, BT-51, BT-58 |
-| `.../fillet_executive/session/plan.rs` | BT-01, BT-03, BT-37, BT-53, BT-54 |
+| `.../fillet_executive/session/plan.rs` | BT-01, BT-03, BT-61 (the fallback's `VertexRegion` only), BT-37, BT-53, BT-54 |
 | `.../blend/plan/build.rs` | BT-37 lays it out with one function per arm; then BT-38 (the trace switch), BT-40 (`Pipe` arm), BT-41 (`Continue` arm), BT-45 (end walk), BT-46 (region seeding), BT-50 (meet pass), BT-64 (region `handover` and `footprint`), each its own function only |
 | `.../blend/plan/check.rs` | BT-01, BT-03, BT-53 |
 | `.../fillet_executive/session/fit_size.rs` | BT-49, then BT-50 |
@@ -1552,6 +1557,8 @@ in the order given. Everyone else reads them.
 | `.../blend_corner/setback.rs` | BT-64 (`set_backs`, `overlap_largest`, `overlapping_setbacks`, the inputs of `classify_setback`, the two `face4::edges` loops), then BT-65 (the predicate only, `can_set_back`); the fill (`blend_setback/**`) is not shared |
 | `.../blend_corner/piece.rs`, `.../blend_corner/on_face.rs` | BT-64 |
 | `.../blend/plan/event.rs` (`VertexRegion`) | BT-01, then BT-61 |
+| `.../blend/plan/canonical.rs` (the `VertexRegion` line), `.../blend/plan/track.rs` (its tests' `VertexRegion`) | BT-01, BT-03, then BT-61 |
+| `.../blend_corner/rollover.rs` (`RollOverKind`: a re-export of the kernel's) | BT-61 |
 | `solidcore/crates/solidcore-kernel/src/blend/blend_corner.rs` (one `pub mod` line), new `.../blend_corner/class.rs` | BT-61 |
 | `solidcore/crates/solidcore-kernel/src/error/blend/plan.rs` | BT-01, then BT-61 (`PlanDefect::RegionWithoutClass`) |
 | `solidcore/crates/solidcore-ops/src/blend.rs` | BT-04 (error-mapping functions only: `room_reason`, `session_refusal`, `session_refusal_in`, `blend_failure`, `narrowed`, `turn_refusal`, `refused`, `blend_failure_unsized`, `chamfer_sized`, `failure`, `session_failure`, `noted_failure`, `noted`), then BT-42, BT-43, BT-44, BT-63 (`corners` only), BT-54, BT-57 |
@@ -1706,17 +1713,19 @@ Legend: **[CP]** critical path, integration owner only. **[OPEN]** any contribut
 - Files: new `solidcore/crates/solidcore-kernel/src/blend/blend_corner/class.rs`; the kernel
   crate's `blend_corner.rs` (one `pub mod` line); `solidcore-blend/src/blend/plan/event.rs`
   (`VertexRegion`); `solidcore-kernel/src/error/blend/plan.rs` (`PlanDefect::RegionWithoutClass`).
+  The users of `VertexRegion`, that line only: `session/plan.rs` (the fallback), `plan/canonical.rs`,
+  `plan/track.rs` (tests); `blend_corner/rollover.rs` (`RollOverKind` becomes a re-export).
 - The type:
   ```rust
   /// What is built at a blended vertex. Total: every blended vertex has exactly one.
   pub enum CornerClass {
       End(BlendEnd),                              // OnEndFace, Open, RunsOut, AtSmooth, Capped
       Join(JoinKind),                             // Plain, Closed, Cliff { rim, cliff }, TightCorner
-      Turn { mode: BlendTurn, shape: TurnShape }, // ThreeEdges, EndFaceBetween, Closed
+      Turn { mode: BlendTurn, shape: TurnShape }, // TwoEdges, ThreeEdges, EndFaceBetween, Closed
       Ball(BallKind),                             // Sphere, Support
       Chamfer(ChamferKind),                       // Mitre, Facet, Patch
       Mixed,
-      RollOver { first: Side, kind: RollOverKind },   // Ledge, Cusp
+      RollOver { first: u8, kind: RollOverKind },     // Ledge, Cusp; `first`: an index in `tracks`
       Setback { order: u8, fill: SetbackFillKind, why: SetbackWhy },
       /// Built by an old corner, uncertified. A list that only shrinks.
       Legacy { kind: FilletCornerKind, declined: Option<SetbackDecline> },
@@ -1727,7 +1736,7 @@ Legend: **[CP]** critical path, integration owner only. **[OPEN]** any contribut
   }
   pub enum SetbackFillKind { Convex, Saddle, CurvedG1, Open }
   pub enum SetbackWhy { Asked, G2, UnequalRadii, FourOrMore, MixedConvexity }
-  pub enum SetbackDecline { /* one variant per declining exit of classify_setback, 12 */ }
+  pub enum SetbackDecline { /* one variant per declining exit of classify_setback, 13 */ }
   ```
   `VertexRegion { vertex, class: CornerClass, tracks: Vec<RegionArm>, footprint, faces: u8,
   free_edges: u8 }` with `RegionArm { track, end, handover: f64 }`: where each arriving track

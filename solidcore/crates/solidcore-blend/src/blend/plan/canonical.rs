@@ -16,11 +16,10 @@
 use core::fmt::Write as _;
 
 use super::blend_plan::{BlendPlan, SectionKind, SizeLaw};
-use super::event::{Event, EventKind, Resolution};
+use super::event::{CornerClass, Event, EventKind, JoinKind, Resolution};
 use super::piece::Piece;
 use super::support::Support;
 use super::track::BlendTrack;
-use crate::blend::blend_corner::BlendCornerEvent;
 use crate::kernel::Kernel;
 use crate::math::Point3;
 use crate::query::border::Border;
@@ -292,17 +291,7 @@ fn what(b: &Brep, e: &Event, swap: bool) -> Result<String> {
         EventKind::Collapse { side: s } => format!("Collapse {}", side(*s)),
         EventKind::Closes => "Closes".into(),
         EventKind::VertexRegion { class, tracks, .. } => {
-            let corner = class.as_blend_corner();
-            let event = match corner.event {
-                BlendCornerEvent::CliffJoin { .. } => "CliffJoin".into(),
-                other => format!("{other:?}"),
-            };
-            format!(
-                "VertexRegion {event} {:?} {:?} arriving {}",
-                corner.turn,
-                corner.end,
-                tracks.len()
-            )
+            format!("VertexRegion {} arriving {}", class_text(*class), tracks.len())
         }
     };
     if let Resolution::Refuses(reason) = e.resolution {
@@ -312,6 +301,27 @@ fn what(b: &Brep, e: &Event, swap: bool) -> Result<String> {
         let _ = write!(w, " first size {:.6}", fit.size);
     }
     Ok(w)
+}
+
+/// A corner's class with what it carries, less the body's ids and the order of the arms.
+fn class_text(class: CornerClass) -> String {
+    let name = class.name();
+    match class {
+        CornerClass::End(end) => format!("{name} {end:?}"),
+        CornerClass::Join(JoinKind::Cliff { .. }) => format!("{name} Cliff"),
+        CornerClass::Join(kind) => format!("{name} {kind:?}"),
+        CornerClass::Turn { mode, shape } => format!("{name} {mode:?} {shape:?}"),
+        CornerClass::Ball(kind) => format!("{name} {kind:?}"),
+        CornerClass::Chamfer(kind) => format!("{name} {kind:?}"),
+        CornerClass::Mixed => name.into(),
+        CornerClass::RollOver { kind, .. } => format!("{name} {kind:?}"),
+        CornerClass::Setback { order, fill, why } => format!("{name} {order} {fill:?} {why:?}"),
+        CornerClass::Legacy { kind, declined } => match declined {
+            Some(exit) => format!("{name} {kind:?} declined {exit:?}"),
+            None => format!("{name} {kind:?}"),
+        },
+        CornerClass::Unbuilt(why) => format!("{name} {why:?}"),
+    }
 }
 
 fn dropped(e: &Event) -> bool {

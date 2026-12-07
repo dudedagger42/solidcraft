@@ -62,7 +62,7 @@ pub enum CornerClass {
     Legacy {
         /// The old corner.
         kind: FilletCornerKind,
-        /// Where the Setback was asked and declined, the exit it took.
+        /// The exit `classify_setback` took, where it ran and took no Setback.
         declined: Option<SetbackDecline>,
     },
     /// Not built, with its name.
@@ -70,7 +70,7 @@ pub enum CornerClass {
 }
 
 /// How two blends join.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum JoinKind {
     /// Two blended edges continuing each other.
     Plain,
@@ -88,7 +88,7 @@ pub enum JoinKind {
 }
 
 /// The edges a Turn has to work with at its vertex.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TurnShape {
     /// Two blended edges alone, their faces touching tangentially there: both blends shrink
     /// to the vertex, which is the mitre.
@@ -102,7 +102,7 @@ pub enum TurnShape {
 }
 
 /// Which ball.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BallKind {
     /// The common ball's sphere between the rounds.
     Sphere,
@@ -112,7 +112,7 @@ pub enum BallKind {
 }
 
 /// How chamfers close at a vertex.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ChamferKind {
     /// Each chamfer plane run on to the mitre lines; no corner face.
     Mitre,
@@ -123,18 +123,23 @@ pub enum ChamferKind {
     Patch,
 }
 
-/// The two configurations of the Roll-over.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The two configurations of the Roll-over: a convex round B1 and a concave round B2 that
+/// share a face T at a vertex V, B1 built first and B2 in a second pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RollOverKind {
-    /// The first round ends square on its end face, a plane, at a cliff.
+    /// The ledge: B1 ends square on its end face E, a plane, at a cliff. The second pass
+    /// rounds B2's remainder and B1's end arc on E, its overflow at the cliff trimmed at the
+    /// creases.
     Ledge,
-    /// The first round runs tangentially into the second: their common face narrows to
-    /// zero width at the vertex. No cliff.
+    /// The cusp: B1 runs tangentially into B2, so their common face T narrows to zero width
+    /// at V (the blend corner's Mixed ring). B1 ends on B2's other face E; the second pass
+    /// rounds B2's remainder and B1's end on E as one tangent chain, its ball rolling off T
+    /// onto B1's surface. Nothing overflows: no cliff.
     Cusp,
 }
 
 /// Which fill closes a Setback's hole.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SetbackFillKind {
     /// Edges of one convexity between planes.
     Convex,
@@ -148,7 +153,7 @@ pub enum SetbackFillKind {
 
 /// Why a corner where every edge is blended is set back. Where several hold, the first in
 /// this order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SetbackWhy {
     /// A setback was asked at the vertex.
     Asked,
@@ -163,7 +168,7 @@ pub enum SetbackWhy {
 }
 
 /// The exits of `classify_setback` that take no Setback, in its order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SetbackDecline {
     /// Fewer than three edges, or an edge at the vertex that is not blended.
     NotAllBlended,
@@ -195,7 +200,7 @@ pub enum SetbackDecline {
 }
 
 /// The blended vertices nobody builds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Unbuilt {
     /// Two blended edges among five or more.
     TwoBlendsOfFiveOrMore,
@@ -435,6 +440,19 @@ mod tests {
         all
     }
 
+    fn unbuilt() -> [Unbuilt; 8] {
+        [
+            Unbuilt::TwoBlendsOfFiveOrMore,
+            Unbuilt::PartlyBlended,
+            Unbuilt::KnifeEdgeBesideTwo,
+            Unbuilt::TwoEdgesNotSmooth,
+            Unbuilt::ClosedEdgeAmongFour,
+            Unbuilt::BlendedSheetEdge,
+            Unbuilt::MixedOfFourEdges,
+            Unbuilt::MixedRailsCross,
+        ]
+    }
+
     /// Every event of the blend corner, with every End kind and Turn mode and at every
     /// count of edges the factory makes it at, has a class whose tag is the corner's own.
     #[test]
@@ -544,17 +562,7 @@ mod tests {
                 assert_eq!(class.name(), "Legacy");
             }
         }
-        let unbuilt = [
-            Unbuilt::TwoBlendsOfFiveOrMore,
-            Unbuilt::PartlyBlended,
-            Unbuilt::KnifeEdgeBesideTwo,
-            Unbuilt::TwoEdgesNotSmooth,
-            Unbuilt::ClosedEdgeAmongFour,
-            Unbuilt::BlendedSheetEdge,
-            Unbuilt::MixedOfFourEdges,
-            Unbuilt::MixedRailsCross,
-        ];
-        for why in unbuilt {
+        for why in unbuilt() {
             let class = CornerClass::Unbuilt(why);
             assert!(!class.is_built());
             assert_eq!(class.as_blend_corner(), BlendCorner::default());
@@ -566,37 +574,160 @@ mod tests {
         assert_eq!(roll_over.as_blend_corner(), BlendCorner::default());
     }
 
-    /// One name per variant, whatever it carries.
+    /// The names are the census's keys: one per variant, whatever it carries.
     #[test]
     fn a_class_s_name_is_its_variant() {
         let classes = [
-            CornerClass::End(BlendEnd::Capped),
-            CornerClass::Join(JoinKind::TightCorner),
-            CornerClass::Turn {
-                mode: BlendTurn::Swept,
-                shape: TurnShape::Closed,
-            },
-            CornerClass::Ball(BallKind::Support),
-            CornerClass::Chamfer(ChamferKind::Patch),
-            CornerClass::Mixed,
-            CornerClass::RollOver {
-                first: 1,
-                kind: RollOverKind::Cusp,
-            },
-            CornerClass::Setback {
-                order: 2,
-                fill: SetbackFillKind::Saddle,
-                why: SetbackWhy::G2,
-            },
-            CornerClass::Legacy {
-                kind: FilletCornerKind::FourByThree,
-                declined: Some(SetbackDecline::NotAllBlended),
-            },
-            CornerClass::Unbuilt(Unbuilt::PartlyBlended),
+            (CornerClass::End(BlendEnd::Capped), "End"),
+            (CornerClass::Join(JoinKind::TightCorner), "Join"),
+            (
+                CornerClass::Turn {
+                    mode: BlendTurn::Swept,
+                    shape: TurnShape::Closed,
+                },
+                "Turn",
+            ),
+            (CornerClass::Ball(BallKind::Support), "Ball"),
+            (CornerClass::Chamfer(ChamferKind::Patch), "Chamfer"),
+            (CornerClass::Mixed, "Mixed"),
+            (
+                CornerClass::RollOver {
+                    first: 1,
+                    kind: RollOverKind::Cusp,
+                },
+                "RollOver",
+            ),
+            (
+                CornerClass::Setback {
+                    order: 2,
+                    fill: SetbackFillKind::Saddle,
+                    why: SetbackWhy::G2,
+                },
+                "Setback",
+            ),
+            (
+                CornerClass::Legacy {
+                    kind: FilletCornerKind::FourByThree,
+                    declined: Some(SetbackDecline::NotAllBlended),
+                },
+                "Legacy",
+            ),
+            (CornerClass::Unbuilt(Unbuilt::PartlyBlended), "Unbuilt"),
         ];
-        let mut names: Vec<&str> = classes.iter().map(|c| c.name()).collect();
-        names.sort_unstable();
-        names.dedup();
-        assert_eq!(names.len(), classes.len());
+        for (class, name) in classes {
+            assert_eq!(class.name(), name);
+            match class {
+                CornerClass::End(_)
+                | CornerClass::Join(_)
+                | CornerClass::Turn { .. }
+                | CornerClass::Ball(_)
+                | CornerClass::Chamfer(_)
+                | CornerClass::Mixed
+                | CornerClass::RollOver { .. }
+                | CornerClass::Setback { .. }
+                | CornerClass::Legacy { .. }
+                | CornerClass::Unbuilt(_) => {}
+            }
+        }
+    }
+
+    /// What the tag does not hold comes out as the stated placeholders.
+    #[test]
+    fn a_tag_s_chamfer_and_setback_are_the_placeholders() {
+        let tag = |event| BlendCorner {
+            event,
+            ..BlendCorner::default()
+        };
+        assert_eq!(
+            CornerClass::from_tag(tag(BlendCornerEvent::Chamfer), 3, 3),
+            Some(CornerClass::Chamfer(ChamferKind::Mitre))
+        );
+        assert_eq!(
+            CornerClass::from_tag(tag(BlendCornerEvent::Setback), 3, 3),
+            Some(CornerClass::Setback {
+                order: 1,
+                fill: SetbackFillKind::Convex,
+                why: SetbackWhy::Asked,
+            })
+        );
+    }
+
+    /// The declining exits are thirteen, and each list above names every variant.
+    #[test]
+    fn the_lists_name_every_variant() {
+        let declines = [
+            SetbackDecline::NotAllBlended,
+            SetbackDecline::NotConstantRound,
+            SetbackDecline::TwoOffsets,
+            SetbackDecline::EdgeWithoutCurve,
+            SetbackDecline::TangentEdges,
+            SetbackDecline::FaceNotPlaneOrQuadric,
+            SetbackDecline::CurvedEdgeBetweenPlanes,
+            SetbackDecline::CurvedFaceNeedsCircular,
+            SetbackDecline::MixedSections,
+            SetbackDecline::OpenBesideCurvedFace,
+            SetbackDecline::EqualRounds,
+            SetbackDecline::EaseBesideCurvedFace,
+            SetbackDecline::MixedConvexity,
+        ];
+        assert_eq!(declines.len(), 13);
+        for d in declines {
+            match d {
+                SetbackDecline::NotAllBlended
+                | SetbackDecline::NotConstantRound
+                | SetbackDecline::TwoOffsets
+                | SetbackDecline::EdgeWithoutCurve
+                | SetbackDecline::TangentEdges
+                | SetbackDecline::FaceNotPlaneOrQuadric
+                | SetbackDecline::CurvedEdgeBetweenPlanes
+                | SetbackDecline::CurvedFaceNeedsCircular
+                | SetbackDecline::MixedSections
+                | SetbackDecline::OpenBesideCurvedFace
+                | SetbackDecline::EqualRounds
+                | SetbackDecline::EaseBesideCurvedFace
+                | SetbackDecline::MixedConvexity => {}
+            }
+        }
+        for u in unbuilt() {
+            match u {
+                Unbuilt::TwoBlendsOfFiveOrMore
+                | Unbuilt::PartlyBlended
+                | Unbuilt::KnifeEdgeBesideTwo
+                | Unbuilt::TwoEdgesNotSmooth
+                | Unbuilt::ClosedEdgeAmongFour
+                | Unbuilt::BlendedSheetEdge
+                | Unbuilt::MixedOfFourEdges
+                | Unbuilt::MixedRailsCross => {}
+            }
+        }
+        for shape in [
+            TurnShape::TwoEdges,
+            TurnShape::ThreeEdges,
+            TurnShape::EndFaceBetween,
+            TurnShape::Closed,
+        ] {
+            match shape {
+                TurnShape::TwoEdges
+                | TurnShape::ThreeEdges
+                | TurnShape::EndFaceBetween
+                | TurnShape::Closed => {}
+            }
+        }
+        for join in [
+            JoinKind::Plain,
+            JoinKind::Closed,
+            JoinKind::Cliff {
+                rim: [EdgeId::from_index(1), EdgeId::from_index(2)],
+                cliff: FaceId::from_index(3),
+            },
+            JoinKind::TightCorner,
+        ] {
+            match join {
+                JoinKind::Plain
+                | JoinKind::Closed
+                | JoinKind::Cliff { .. }
+                | JoinKind::TightCorner => {}
+            }
+        }
     }
 }
