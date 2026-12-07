@@ -327,7 +327,10 @@ mod split_rows {
             .map(|(id, r, _)| (id.clone(), r.as_ref().err().map_or("built", Error::name)))
             .collect();
         got.sort();
-        let want: Vec<(String, &str)> = OUTCOMES.iter().map(|&(id, o)| (id.to_string(), o)).collect();
+        let want: Vec<(String, &str)> = OUTCOMES
+            .iter()
+            .map(|&(id, o)| (id.to_string(), o))
+            .collect();
         assert_eq!(got, want, "a row's outcome moved");
         let wrong: Vec<String> = all
             .iter()
