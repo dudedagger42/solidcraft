@@ -291,7 +291,11 @@ fn what(b: &Brep, e: &Event, swap: bool) -> Result<String> {
         EventKind::Collapse { side: s } => format!("Collapse {}", side(*s)),
         EventKind::Closes => "Closes".into(),
         EventKind::VertexRegion { class, tracks, .. } => {
-            format!("VertexRegion {} arriving {}", class_text(*class), tracks.len())
+            format!(
+                "VertexRegion {} arriving {}",
+                class_text(*class),
+                tracks.len()
+            )
         }
     };
     if let Resolution::Refuses(reason) = e.resolution {
