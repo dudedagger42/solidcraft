@@ -806,7 +806,8 @@ fn an_arc_takes_a_typed_diameter_as_its_size() {
     close(measure(&s, is_diameter), 100.0);
 
     let mut s = session();
-    let both = json!({"command":"sketch.arc.center_point","params":{"center":[0,0],"start":[10,0],"end":[0,10]},"dimensions":{"radius":5,"diameter":10}});
+    let both =
+        json!({"command":"sketch.arc.center_point","params":{"center":[0,0],"start":[10,0],"end":[0,10]},"dimensions":{"radius":5,"diameter":10}});
     assert!(s.execute("sketch.draw.dimensioned", &both).is_err(), "radius and diameter are one size");
 
     let mut s = session();
