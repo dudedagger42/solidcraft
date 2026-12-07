@@ -1520,6 +1520,7 @@ in the order given. Everyone else reads them.
 | `solidcore/crates/solidcore-kernel/src/blend/blend_corner.rs` (one `pub mod` line), new `.../blend_corner/class.rs` | BT-61 |
 | `solidcore/crates/solidcore-kernel/src/error/blend/plan.rs` | BT-01, then BT-61 (`PlanDefect::RegionWithoutClass`) |
 | `solidcore/crates/solidcore-ops/src/blend.rs` | BT-04 (error-mapping functions only: `room_reason`, `session_refusal`, `session_refusal_in`, `blend_failure`, `narrowed`, `turn_refusal`, `refused`, `blend_failure_unsized`, `chamfer_sized`, `failure`, `session_failure`, `noted_failure`, `noted`), then BT-42, BT-43, BT-44, BT-63 (`corners` only), BT-54, BT-57 |
+| `.../blend/plan/track.rs` | BT-01, BT-03, BT-10 (`TrackBuilder::drafts`, `::rest`) |
 | `solidcore/crates/solidcore-ops/src/session.rs` | BT-03 |
 | `solidcore/crates/solidcore-ops/src/error.rs` | BT-04 |
 | `crates/kernel/src/blend.rs`, `crates/doc/src/eval.rs`, `crates/smlib/src/core/blend.rs` | BT-04 (match arms for new error variants only), BT-42, BT-63 (`crates/smlib/src/core/blend.rs`: the setback request only), BT-55 |
