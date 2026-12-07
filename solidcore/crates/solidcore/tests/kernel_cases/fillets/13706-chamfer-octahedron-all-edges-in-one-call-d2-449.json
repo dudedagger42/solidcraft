@@ -1,0 +1,529 @@
+{
+  "area": "fillets",
+  "bodies": {
+    "b2": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b5": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b7": {
+      "keeping_splines": false,
+      "trusted": true
+    }
+  },
+  "calls": [
+    {
+      "inputs": [],
+      "op": "extrude",
+      "outputs": [
+        "b1"
+      ],
+      "params": {
+        "cap": true,
+        "corner": "curvature",
+        "direction": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "distance": 12.0,
+        "draft": 0.6154797086703875,
+        "profile": [
+          {
+            "line": {
+              "end": [
+                0.0,
+                10.0,
+                0.0
+              ],
+              "start": [
+                10.0,
+                0.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                -10.0,
+                0.0,
+                0.0
+              ],
+              "start": [
+                0.0,
+                10.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                0.0,
+                -10.0,
+                0.0
+              ],
+              "start": [
+                -10.0,
+                0.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                10.0,
+                0.0,
+                0.0
+              ],
+              "start": [
+                0.0,
+                -10.0,
+                0.0
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "inputs": [],
+      "op": "extrude",
+      "outputs": [
+        "b4"
+      ],
+      "params": {
+        "cap": true,
+        "corner": "curvature",
+        "direction": [
+          -0.0,
+          -0.0,
+          -1.0
+        ],
+        "distance": 12.0,
+        "draft": 0.6154797086703875,
+        "profile": [
+          {
+            "line": {
+              "end": [
+                0.0,
+                10.0,
+                0.0
+              ],
+              "start": [
+                10.0,
+                0.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                -10.0,
+                0.0,
+                0.0
+              ],
+              "start": [
+                0.0,
+                10.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                0.0,
+                -10.0,
+                0.0
+              ],
+              "start": [
+                -10.0,
+                0.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                10.0,
+                0.0,
+                0.0
+              ],
+              "start": [
+                0.0,
+                -10.0,
+                0.0
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "inputs": [
+        "b2",
+        "b5"
+      ],
+      "op": "boolean_tagged",
+      "outputs": [
+        "b6"
+      ],
+      "params": {
+        "op": "union"
+      }
+    },
+    {
+      "inputs": [
+        "b7"
+      ],
+      "op": "copy",
+      "outputs": [
+        "b9"
+      ],
+      "params": {}
+    },
+    {
+      "inputs": [
+        "b9"
+      ],
+      "op": "tagged",
+      "outputs": [
+        "b10"
+      ],
+      "params": {
+        "operand": 0
+      }
+    },
+    {
+      "code": {
+        "call": "blend",
+        "kind": 6,
+        "operation": "blend::fillet_executive::p1::FilletExecutive::create_fillet_corners"
+      },
+      "error": "not supported yet: a corner of this kind is not supported yet by SMLib's blends at (0.000, -0.000, -10.000): a mitre of four or more chamfers at a vertex is not built yet; their rails' crossings lie in one plane, which the facet closes",
+      "inputs": [
+        "b10"
+      ],
+      "op": "blend_dropping",
+      "params": {
+        "edges": {
+          "kind": "edge",
+          "picked": [
+            {
+              "at": [
+                [
+                  10.0,
+                  0.0,
+                  0.0
+                ],
+                [
+                  -1.7763568394002505e-15,
+                  10.000000000000002,
+                  0.0
+                ]
+              ],
+              "index": 3
+            },
+            {
+              "at": [
+                [
+                  0.0,
+                  -10.000000000000002,
+                  0.0
+                ],
+                [
+                  10.0,
+                  0.0,
+                  0.0
+                ]
+              ],
+              "index": 5
+            },
+            {
+              "at": [
+                [
+                  -1.7763568394002505e-15,
+                  10.000000000000002,
+                  0.0
+                ],
+                [
+                  -10.000000000000002,
+                  -1.7763568394002505e-15,
+                  0.0
+                ]
+              ],
+              "index": 0
+            },
+            {
+              "at": [
+                [
+                  -10.000000000000002,
+                  -1.7763568394002505e-15,
+                  0.0
+                ],
+                [
+                  0.0,
+                  -10.000000000000002,
+                  0.0
+                ]
+              ],
+              "index": 7
+            },
+            {
+              "at": [
+                [
+                  10.0,
+                  0.0,
+                  0.0
+                ],
+                [
+                  0.0,
+                  -8.881784197001252e-16,
+                  9.999999999999993
+                ]
+              ],
+              "index": 4
+            },
+            {
+              "at": [
+                [
+                  10.0,
+                  0.0,
+                  0.0
+                ],
+                [
+                  0.0,
+                  -8.881784197001252e-16,
+                  -9.999999999999993
+                ]
+              ],
+              "index": 11
+            },
+            {
+              "at": [
+                [
+                  -10.000000000000002,
+                  -1.7763568394002505e-15,
+                  0.0
+                ],
+                [
+                  0.0,
+                  -8.881784197001252e-16,
+                  9.999999999999993
+                ]
+              ],
+              "index": 1
+            },
+            {
+              "at": [
+                [
+                  -10.000000000000002,
+                  -1.7763568394002505e-15,
+                  0.0
+                ],
+                [
+                  0.0,
+                  -8.881784197001252e-16,
+                  -9.999999999999993
+                ]
+              ],
+              "index": 9
+            },
+            {
+              "at": [
+                [
+                  -1.7763568394002505e-15,
+                  10.000000000000002,
+                  0.0
+                ],
+                [
+                  0.0,
+                  -8.881784197001252e-16,
+                  9.999999999999993
+                ]
+              ],
+              "index": 2
+            },
+            {
+              "at": [
+                [
+                  -1.7763568394002505e-15,
+                  10.000000000000002,
+                  0.0
+                ],
+                [
+                  0.0,
+                  -8.881784197001252e-16,
+                  -9.999999999999993
+                ]
+              ],
+              "index": 8
+            },
+            {
+              "at": [
+                [
+                  0.0,
+                  -10.000000000000002,
+                  0.0
+                ],
+                [
+                  0.0,
+                  -8.881784197001252e-16,
+                  9.999999999999993
+                ]
+              ],
+              "index": 6
+            },
+            {
+              "at": [
+                [
+                  0.0,
+                  -10.000000000000002,
+                  0.0
+                ],
+                [
+                  0.0,
+                  -8.881784197001252e-16,
+                  -9.999999999999993
+                ]
+              ],
+              "index": 10
+            }
+          ],
+          "points": [
+            [
+              5.0,
+              5.000000000000001,
+              0.0
+            ],
+            [
+              5.000000000000001,
+              -5.0,
+              0.0
+            ],
+            [
+              -5.000000000000001,
+              5.0,
+              0.0
+            ],
+            [
+              -5.0,
+              -5.000000000000001,
+              0.0
+            ],
+            [
+              5.0,
+              -4.440892098500626e-16,
+              4.9999999999999964
+            ],
+            [
+              5.0,
+              -4.440892098500626e-16,
+              -4.9999999999999964
+            ],
+            [
+              -5.0,
+              -4.440892098500626e-16,
+              4.9999999999999964
+            ],
+            [
+              -5.0,
+              -4.440892098500626e-16,
+              -4.9999999999999964
+            ],
+            [
+              0.0,
+              5.0,
+              4.9999999999999964
+            ],
+            [
+              0.0,
+              5.0,
+              -4.9999999999999964
+            ],
+            [
+              0.0,
+              -5.0,
+              4.9999999999999964
+            ],
+            [
+              0.0,
+              -5.0,
+              -4.9999999999999964
+            ]
+          ],
+          "tolerance": 1.733050807568877
+        },
+        "kind": "chamfer",
+        "sizes": [
+          2.449489742783178,
+          2.449489742783178,
+          2.449489742783178,
+          2.449489742783178,
+          2.449489742783178,
+          2.449489742783178,
+          2.449489742783178,
+          2.449489742783178,
+          2.449489742783178,
+          2.449489742783178,
+          2.449489742783178,
+          2.449489742783178
+        ],
+        "turn": "mitre"
+      }
+    }
+  ],
+  "case": "13706-chamfer-octahedron-all-edges-in-one-call-d2-449",
+  "expected": {
+    "body_count": 1,
+    "method": "the chamfer planes are |x| + |y| <= 8 and the other two pairs; at the corner (10, 0, 0) the four rails cross at (6, +-2, +-2), in the plane x = 6, which closes the corner with a square of side 4, taking the pyramid beyond x = 6 from the mitred solid (apex (8, 0, 0), base the square, height 2: 4 * 4 * 2 / 3 = 32/3) at each of the six corners: V = 2944/3 - 6 * 32/3 = 2752/3 = 917.333333 mm3",
+    "outcome": "solid",
+    "source": "analytic",
+    "sources": [
+      "tangency-labs/solidcraft#13706"
+    ],
+    "tolerance": {
+      "abs_mm": 0.001
+    },
+    "volume_mm3": 917.3333333333334,
+    "what": "the same octahedron with its twelve edges chamfered sqrt(6) in one call, so four chamfers meet at each corner; the corner is closed by a flat square (the issue's case chamfer/octahedron-all-edges: the issue quotes 'a blend corner of this kind is not supported yet')"
+  },
+  "expressible": true,
+  "operation_expressible": true,
+  "outcome": {
+    "engine_error": "step 6 (solid.chamfer): invalid input: not supported yet: the chamfer meets a corner of this kind at (0.000, -0.000, -10.000), which SMLib's blends do not handle yet (where its edges run on tangentially into each other, or meet in a way no blend corner builds): a mitre of four or more chamfers at a vertex is not built yet; their rails' crossings lie in one plane, which the facet closes",
+    "kernel_error": "not supported yet: a corner of this kind is not supported yet by SMLib's blends at (0.000, -0.000, -10.000): a mitre of four or more chamfers at a vertex is not built yet; their rails' crossings lie in one plane, which the facet closes",
+    "ran": false
+  },
+  "records": "13706-chamfer-octahedron-all-edges-in-one-call-d2-449.bodies.json.gz",
+  "result": [],
+  "rig": {
+    "error": "step 6 (solid.chamfer): invalid input: not supported yet: the chamfer meets a corner of this kind at (0.000, -0.000, -10.000), which SMLib's blends do not handle yet (where its edges run on tangentially into each other, or meet in a way no blend corner builds): a mitre of four or more chamfers at a vertex is not built yet; their rails' crossings lie in one plane, which the facet closes",
+    "known_failing": "[unsupported] [I] not supported yet: the chamfer meets a corner of this kind at (0, 0, -10): a mitre of four or more chamfers at a vertex is not built yet; their rails' crossings lie in one plane, which the facet closes (CornerClass, predicted: Chamfer(Facet))",
+    "measured": null,
+    "refused_with": null,
+    "status": "unsupported"
+  },
+  "sources": [
+    "tangency-labs/solidcraft#13706"
+  ],
+  "traced_ops": [
+    "extrude",
+    "extrude",
+    "boolean_tagged",
+    "copy",
+    "tagged",
+    "blend_dropping"
+  ],
+  "ungraded": [],
+  "what": "the same octahedron with its twelve edges chamfered sqrt(6) in one call, so four chamfers meet at each corner; the corner is closed by a flat square (the issue's case chamfer/octahedron-all-edges: the issue quotes 'a blend corner of this kind is not supported yet')",
+  "why_not": []
+}

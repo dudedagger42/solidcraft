@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#12906",
+  "reason": "[Z] SMLib status 1001 (Fillet Corner Error: Corner Geometry Computation Failure): the chamfer of 8 runs off the 3 mm top face of the window and fails inside the blend instead of being refused with the size that fits (3 mm, the wall's thickness); 3 mm builds (CornerClass, predicted: Legacy)"
+}

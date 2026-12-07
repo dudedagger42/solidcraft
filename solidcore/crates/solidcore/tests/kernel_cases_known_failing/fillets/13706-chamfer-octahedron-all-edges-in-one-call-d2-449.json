@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#13706",
+  "reason": "[I] not supported yet: the chamfer meets a corner of this kind at (0, 0, -10): a mitre of four or more chamfers at a vertex is not built yet; their rails' crossings lie in one plane, which the facet closes (CornerClass, predicted: Chamfer(Facet))"
+}
