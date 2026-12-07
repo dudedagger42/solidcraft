@@ -407,18 +407,6 @@
       ]
     },
     {
-      "case": "fillets/4047-chamfer-wall-edge-ending-on-a-cylinder-at-6-deg-d1",
-      "why": [
-        "the failure is SolidCraft's, not a kernel operation's: step 4 (solid.chamfer): body `B`: the operation failed: SMLib chamfer: SMLib's check refuses the result: 5 failed tests"
-      ]
-    },
-    {
-      "case": "fillets/4047-chamfer-wall-edge-ending-on-a-cylinder-at-9-99-deg-d1",
-      "why": [
-        "the failure is SolidCraft's, not a kernel operation's: step 4 (solid.chamfer): body `B`: the operation failed: SMLib chamfer: SMLib's check refuses the result: 8 failed tests"
-      ]
-    },
-    {
       "case": "fillets/477-fillet-cube-corner-rounds-as-wide-as-faces-refused",
       "why": [
         "the failure is SolidCraft's, not a kernel operation's: step 2 (solid.fillet): not supported yet: the fillet is larger than the faces beside its edges allow, at the edge at (10.000, 0.000, 0.000): its corners take the whole of the edge; the largest radius that fits is 19.99 mm"
@@ -541,7 +529,7 @@
     {
       "case": "history/cov-parameters-cyclic-expression-refused",
       "why": [
-        "the failure is SolidCraft's, not a kernel operation's: step 4 (parameters.change): expression: circular reference: A \u2192 B \u2192 A"
+        "the failure is SolidCraft's, not a kernel operation's: step 4 (parameters.change): expression: circular reference: A → B → A"
       ]
     },
     {
@@ -788,7 +776,7 @@
     {
       "case": "inspect/cov-continuity-refuses-too-few-samples",
       "why": [
-        "the failure is SolidCraft's, not a kernel operation's: step 2 (inspect.continuity): invalid parameters for `inspect.continuity`: `samples` must be 3\u2026257 stations along each edge"
+        "the failure is SolidCraft's, not a kernel operation's: step 2 (inspect.continuity): invalid parameters for `inspect.continuity`: `samples` must be 3…257 stations along each edge"
       ]
     },
     {
@@ -806,7 +794,7 @@
     {
       "case": "inspect/cov-isocurve-refuses-zero-curves",
       "why": [
-        "the failure is SolidCraft's, not a kernel operation's: step 2 (inspect.isocurve): invalid parameters for `inspect.isocurve`: `count` must be a whole number of curves each way, 1\u2026100"
+        "the failure is SolidCraft's, not a kernel operation's: step 2 (inspect.isocurve): invalid parameters for `inspect.isocurve`: `count` must be a whole number of curves each way, 1…100"
       ]
     },
     {
@@ -1189,7 +1177,7 @@
     {
       "case": "sheet-metal/570-flange-refuses-thickness-it-would-ignore",
       "why": [
-        "no kernel operation ran before the failure: step 4 (sheet.flange): invalid parameters for `sheet.flange`: `thickness` is not a sheet.flange parameter: the sheet metal rule sets it. Make a rule with sheet.manage_rules {name, thickness, \u2026} and pass its name as `rule`"
+        "no kernel operation ran before the failure: step 4 (sheet.flange): invalid parameters for `sheet.flange`: `thickness` is not a sheet.flange parameter: the sheet metal rule sets it. Make a rule with sheet.manage_rules {name, thickness, …} and pass its name as `rule`"
       ]
     },
     {
@@ -1495,7 +1483,7 @@
     {
       "case": "surfaces/cov-offset-tolerance-out-of-range-refused",
       "why": [
-        "the failure is SolidCraft's, not a kernel operation's: step 2 (surface.offset): invalid input: the offset tolerance must be 0.000001\u202610 mm"
+        "the failure is SolidCraft's, not a kernel operation's: step 2 (surface.offset): invalid input: the offset tolerance must be 0.000001…10 mm"
       ]
     },
     {

@@ -226,16 +226,22 @@
       38263.720044,
       38266.184338
     ],
-    "what": "a 40 x 40 x 20 box (x 0 to 40, y -20 to 20, z 0 to 20) with a vertical cylinder R10 (z -5 to 25) joined, its axis at x = 0 and y = 20 - 10 cos(6 deg) = 10.054781, so the cylinder wall leaves the box side y = 20 at 6 deg; the side's top edge, at y = 20 and z = 20, runs from the box end x = 40 to the cylinder at x = 10 sin(6 deg) = 1.0453, and a chamfer of 1 mm on it (picked at (25, 20, 20)) is asked (the public small case in the thread of the issue: a straight edge ending on a cylinder wall at a shallow angle)"
+    "what": "a 40 x 40 x 20 box (x 0 to 40, y -20 to 20, z 0 to 20) with a vertical cylinder R10 (z -5 to 25) joined, its axis at x = 0 and y = 20 - 10 cos(6 deg) = 10.054781, so the cylinder wall leaves the box side y = 20 at 6 deg; the side's top edge, at y = 20 and z = 20, runs from the box end x = 40 to the cylinder at x = 10 sin(6 deg) = 1.0453, and a chamfer of 1 mm on it (picked at (25, 20, 20)) is asked (the public small case in the thread of the issue: a straight edge ending on a cylinder wall at a shallow angle)",
+    "valid_after_reimport": true
   },
-  "expressible": false,
-  "operation_expressible": false,
+  "expressible": true,
+  "operation_expressible": true,
   "outcome": {
     "engine_error": "step 4 (solid.chamfer): body `B`: the operation failed: SMLib chamfer: SMLib's check refuses the result: 5 failed tests:\nSmFace::Test #34 Face has partially Coincident Edges: Face has partially Coincident Edges. [owner SmFace]\nSmBSplineCurve::Test #14 Bad CurveCusp: 3D BSplineCurve Warning: Extremely small radius of curvature (often an almost kink point - sometimes what's desired) (offset=2.5784254e-08, tolerance=0.00037055426) [owner SmBSplineCurve]\nSmBSplineCurve::Test #13 Bad CurveCusp: 2D BSplineCurve Warning: Extremely small radius of curvature (often an almost kink point - sometimes what's desired) (offset=2.5784254e-08, tolerance=0.00037055426) [owner SmBSplineCurve]\nSmBSplineCurve::Test #13 Bad CurveCusp: 2D BSplineCurve Warning: Extremely small radius of curvature (often an almost kink point - sometimes what's desired) (offset=1.275472e-08, tolerance=0.00037392532) [owner SmBSplineCurve]\nSmBSplineCurve::Test #15 Bad Repeated CPts: BSplineCurve has Internal Coincident ControlPoints (causes internal point singularity) (tolerance= 1e-06) [owner SmBSplineCurve]\n",
     "ran": false
   },
   "records": "4047-chamfer-wall-edge-ending-on-a-cylinder-at-6-deg-d1.bodies.json.gz",
-  "result": [],
+  "result": [
+    {
+      "body": "B",
+      "made": "b12"
+    }
+  ],
   "rig": {
     "error": "step 4 (solid.chamfer): body `B`: the operation failed: SMLib chamfer: SMLib's check refuses the result: 5 failed tests:\nSmFace::Test #34 Face has partially Coincident Edges: Face has partially Coincident Edges. [owner SmFace]\nSmBSplineCurve::Test #14 Bad CurveCusp: 3D BSplineCurve Warning: Extremely small radius of curvature (often an almost kink point - sometimes what's desired) (offset=2.5784254e-08, tolerance=0.00037055426) [owner SmBSplineCurve]\nSmBSplineCurve::Test #13 Bad CurveCusp: 2D BSplineCurve Warning: Extremely small radius of curvature (often an almost kink point - sometimes what's desired) (offset=2.5784254e-08, tolerance=0.00037055426) [owner SmBSplineCurve]\nSmBSplineCurve::Test #13 Bad CurveCusp: 2D BSplineCurve Warning: Extremely small radius of curvature (often an almost kink point - sometimes what's desired) (offset=1.275472e-08, tolerance=0.00037392532) [owner SmBSplineCurve]\nSmBSplineCurve::Test #15 Bad Repeated CPts: BSplineCurve has Internal Coincident ControlPoints (causes internal point singularity) (tolerance= 1e-06) [owner SmBSplineCurve]\n",
     "known_failing": "[unsupported] [G] the result check refuses it (SMLib's check refuses the result: 5 failed tests, CurveCusp and Repeated CPts on the end curve): a chamfer of a straight edge that ends on a cylinder wall leaving it at 6 degrees, below the 10 degree tangent tolerance, is built with a tangent end whose end curve starts with a hook; the same edge builds at 10.01 and 12 degrees and a fillet builds at 6",
@@ -256,7 +262,5 @@
   ],
   "ungraded": [],
   "what": "a 40 x 40 x 20 box (x 0 to 40, y -20 to 20, z 0 to 20) with a vertical cylinder R10 (z -5 to 25) joined, its axis at x = 0 and y = 20 - 10 cos(6 deg) = 10.054781, so the cylinder wall leaves the box side y = 20 at 6 deg; the side's top edge, at y = 20 and z = 20, runs from the box end x = 40 to the cylinder at x = 10 sin(6 deg) = 1.0453, and a chamfer of 1 mm on it (picked at (25, 20, 20)) is asked (the public small case in the thread of the issue: a straight edge ending on a cylinder wall at a shallow angle)",
-  "why_not": [
-    "the failure is SolidCraft's, not a kernel operation's: step 4 (solid.chamfer): body `B`: the operation failed: SMLib chamfer: SMLib's check refuses the result: 5 failed tests:\nSmFace::Test #34 Face has partially Coincident Edges: Face has partially Coincident Edges. [owner SmFace]\nSmBSplineCurve::Test #14 Bad CurveCusp: 3D BSplineCurve Warning: Extremely small radius of curvature (often an almost kink point - sometimes what's desired) (offset=2.5784254e-08, tolerance=0.00037055426) [owner SmBSplineCurve]\nSmBSplineCurve::Test #13 Bad CurveCusp: 2D BSplineCurve Warning: Extremely small radius of curvature (often an almost kink point - sometimes what's desired) (offset=2.5784254e-08, tolerance=0.00037055426) [owner SmBSplineCurve]\nSmBSplineCurve::Test #13 Bad CurveCusp: 2D BSplineCurve Warning: Extremely small radius of curvature (often an almost kink point - sometimes what's desired) (offset=1.275472e-08, tolerance=0.00037392532) [owner SmBSplineCurve]\nSmBSplineCurve::Test #15 Bad Repeated CPts: BSplineCurve has Internal Coincident ControlPoints (causes internal point singularity) (tolerance= 1e-06) [owner SmBSplineCurve]\n"
-  ]
+  "why_not": []
 }
