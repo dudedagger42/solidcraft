@@ -1,4 +1,0 @@
-{
-  "issue": "tangency-labs/solidcraft#17224",
-  "reason": "[P] not supported yet: the fillet is larger than the faces beside its edges allow, at the edge at (7.713, -23.619, -2.765); the largest radius that fits is 1.339463 mm: the issue's R2, which builds on the reporter's file (the issue; the thread), is refused on this rebuild with the cylinder's seam elsewhere"
-}

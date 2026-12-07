@@ -163,7 +163,7 @@
       "rel": 1e-11
     },
     "volume_mm3": 5999.999999972531,
-    "what": "a 10 x 20 x 30 box with the edge x = 10, z = 30 (20 long, picked at (10, 10, 30)) rounded 7.999992e-5 (the issue's box and radius: 8 tolerances less a millionth at a tolerance of 1e-5; here through the app's fillet, whose own smallest round is 5.657e-5, so this radius is above its limit, not at it)"
+    "what": "a 10 x 20 x 30 box with the edge x = 10, z = 30 (20 long, picked at (10, 10, 30)) rounded 7.999992e-5 (the issue's box and radius: 8 tolerances less a millionth at a tolerance of 1e-5; here through the app's fillet, whose own smallest round is 5.657e-5 (about 11 of its tolerances), so this radius is above the app's limit and does not reach the issue's condition: the issue's golden at tolerance 1e-5 is not expressible in the corpus)"
   },
   "expressible": true,
   "operation_expressible": true,
@@ -206,6 +206,6 @@
     "blend_dropping"
   ],
   "ungraded": [],
-  "what": "a 10 x 20 x 30 box with the edge x = 10, z = 30 (20 long, picked at (10, 10, 30)) rounded 7.999992e-5 (the issue's box and radius: 8 tolerances less a millionth at a tolerance of 1e-5; here through the app's fillet, whose own smallest round is 5.657e-5, so this radius is above its limit, not at it)",
+  "what": "a 10 x 20 x 30 box with the edge x = 10, z = 30 (20 long, picked at (10, 10, 30)) rounded 7.999992e-5 (the issue's box and radius: 8 tolerances less a millionth at a tolerance of 1e-5; here through the app's fillet, whose own smallest round is 5.657e-5 (about 11 of its tolerances), so this radius is above the app's limit and does not reach the issue's condition: the issue's golden at tolerance 1e-5 is not expressible in the corpus)",
   "why_not": []
 }
