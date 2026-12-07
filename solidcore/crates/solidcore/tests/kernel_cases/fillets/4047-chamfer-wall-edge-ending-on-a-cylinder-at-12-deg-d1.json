@@ -222,6 +222,7 @@
     "sources": [
       "tangency-labs/solidcraft#4047"
     ],
+    "valid_after_reimport": true,
     "volume_mm3": [
       38267.435139,
       38271.648445

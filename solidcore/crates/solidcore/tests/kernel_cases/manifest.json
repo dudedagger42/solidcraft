@@ -407,18 +407,6 @@
       ]
     },
     {
-      "case": "fillets/4047-chamfer-wall-edge-ending-on-a-cylinder-at-6-deg-d1",
-      "why": [
-        "the failure is SolidCraft's, not a kernel operation's: step 4 (solid.chamfer): body `B`: the operation failed: SMLib chamfer: SMLib's check refuses the result: 5 failed tests"
-      ]
-    },
-    {
-      "case": "fillets/4047-chamfer-wall-edge-ending-on-a-cylinder-at-9-99-deg-d1",
-      "why": [
-        "the failure is SolidCraft's, not a kernel operation's: step 4 (solid.chamfer): body `B`: the operation failed: SMLib chamfer: SMLib's check refuses the result: 8 failed tests"
-      ]
-    },
-    {
       "case": "fillets/477-fillet-cube-corner-rounds-as-wide-as-faces-refused",
       "why": [
         "the failure is SolidCraft's, not a kernel operation's: step 2 (solid.fillet): not supported yet: the fillet is larger than the faces beside its edges allow, at the edge at (10.000, 0.000, 0.000): its corners take the whole of the edge; the largest radius that fits is 19.99 mm"

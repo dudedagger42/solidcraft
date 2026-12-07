@@ -1,4 +1,0 @@
-{
-  "issue": "tangency-labs/solidcraft#17354",
-  "reason": "[G] not supported yet (the fillet is larger than the faces beside its edges allow, at the edge at (-2.716, 0, 24.852); the largest radius that fits is 1.339 mm): the issue's round of all three edges of the sphere and cylinder loop, whose faces meet at 4.17 degrees near the top, is refused by the edge-led trace; 1.3 builds, the issue's 6 does not"
-}

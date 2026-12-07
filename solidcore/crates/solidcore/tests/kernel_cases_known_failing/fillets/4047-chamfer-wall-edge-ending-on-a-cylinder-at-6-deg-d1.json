@@ -1,4 +1,4 @@
 {
   "issue": "tangency-labs/solidcraft#4047",
-  "reason": "[G] the result check refuses it (SMLib's check refuses the result: 5 failed tests, CurveCusp and Repeated CPts on the end curve): a chamfer of a straight edge that ends on a cylinder wall leaving it at 6 degrees, below the 10 degree tangent tolerance, is built with a tangent end whose end curve starts with a hook; the same edge builds at 10.01 and 12 degrees and a fillet builds at 6"
+  "reason": "[G] the result check refuses it (SMLib's check refuses the result: 5 failed tests, CurveCusp and Repeated CPts on the end curve): a chamfer of a straight edge that ends on a cylinder wall leaving it at 6 degrees, below the 10 degree tangent tolerance, is built with a tangent end whose end curve starts with a hook; the same edge builds at 10.01 and 12 degrees and a fillet builds at 6 (seen as T: validity of the result)"
 }

@@ -225,7 +225,8 @@
     "outcome": "solid",
     "source": "analytic",
     "sources": [
-      "tangency-labs/solidcraft#17224"
+      "tangency-labs/solidcraft#17224",
+      "tangency-labs/solidcraft#17354"
     ],
     "what": "a sphere of radius 25 about the origin with a cylinder of radius 15 cut right through it along y from a sketched circle, its axis at x = 0, |z| = 10.1 (the part of the 11-27 comment on the issue, whose volume is the issue's part's, V0 = 37611.196 mm3; the cylinder's seam is at the sketch circle's start, as in the issue's design, not where a primitive cylinder has it); the three edges of the cut's rim at the issue's picks (-11.698, -22.082, 0.712), (2.716, 0, 24.852) and (-11.698, 22.082, 0.712) (up to the sketch's orientation), rounded 6 in one call"
   },
@@ -246,7 +247,8 @@
     "status": "unsupported"
   },
   "sources": [
-    "tangency-labs/solidcraft#17224"
+    "tangency-labs/solidcraft#17224",
+    "tangency-labs/solidcraft#17354"
   ],
   "traced_ops": [
     "make_sphere",

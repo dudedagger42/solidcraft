@@ -1,4 +1,4 @@
 {
   "issue": "tangency-labs/solidcraft#4047",
-  "reason": "[G] the result check refuses it (SMLib's check refuses the result: 8 failed tests on the end curve, as at 6 degrees): the same chamfer with the wall leaving the cylinder at 9.99 degrees, just below the 10 degree tangent tolerance, is refused; at 10.01 degrees it builds"
+  "reason": "[G] the result check refuses it (SMLib's check refuses the result: 8 failed tests on the end curve, as at 6 degrees): the same chamfer with the wall leaving the cylinder at 9.99 degrees, just below the 10 degree tangent tolerance, is refused; at 10.01 degrees it builds (seen as T: validity of the result)"
 }
