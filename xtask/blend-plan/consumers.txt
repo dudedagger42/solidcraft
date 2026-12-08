@@ -1,0 +1,47 @@
+solidcore/crates/solidcore-blend/src/blend/blend_corner/end.rs:calc_end_cap_edges FilletEdgeType::OnEdge
+solidcore/crates/solidcore-blend/src/blend/fillet_corner/p2.rs:FilletCorner::adjust_concave_corner_topology_with FilletEdgeType::OnEdge
+solidcore/crates/solidcore-blend/src/blend/fillet_corner/p3.rs:FilletCorner::create_corner_patch_3x2_with FilletEdgeType::OnEdge, FilletEdgeType::OnExtendEdge
+solidcore/crates/solidcore-blend/src/blend/fillet_corner/topology.rs:FilletCorner::make_nx1_corner_topology rolled_faces
+solidcore/crates/solidcore-blend/src/blend/fillet_corner/topology/end_smooth.rs:FilletCorner::split_smooth_end_at_step_face FilletEdgeType::OnEdge
+solidcore/crates/solidcore-blend/src/blend/fillet_corner/topology/end_smooth.rs:find_step_wall_crossing FilletEdgeType::OnEdge
+solidcore/crates/solidcore-blend/src/blend/fillet_corner/topology/join.rs:rolled_sides rolled_faces
+solidcore/crates/solidcore-blend/src/blend/fillet_corner/topology/mixed_3x2.rs:FilletCorner::make_3x2_mixed_corner_topology FilletEdgeType::OnEdge, FilletEdgeType::OnExtendEdge
+solidcore/crates/solidcore-blend/src/blend/fillet_corner/topology/nx1_end.rs:FilletCorner::finish_nx1_end FilletEdgeType::OnEdge, FilletEdgeType::OnExtendEdge
+solidcore/crates/solidcore-blend/src/blend/fillet_corner/topology/nx1_end.rs:rolled_cap_split rolled_edges, rolled_faces
+solidcore/crates/solidcore-blend/src/blend/fillet_corner/topology/nx1_end.rs:split_rolled_cap FilletEdgeType::OnExtendEdge
+solidcore/crates/solidcore-blend/src/blend/fillet_executive/session.rs:band_rails rolled_faces
+solidcore/crates/solidcore-blend/src/blend/fillet_executive/session/ball_regular.rs:ball_section_at rolled_edges
+solidcore/crates/solidcore-blend/src/blend/fillet_executive/session/ball_regular.rs:judge_ball_at rolled_edges
+solidcore/crates/solidcore-blend/src/blend/fillet_executive/session/ball_regular.rs:section_moves_rigidly rolled_edges, rolled_faces
+solidcore/crates/solidcore-blend/src/blend/fillet_executive/session/fit_size.rs:closed_wall_seam_fit rolled_faces
+solidcore/crates/solidcore-blend/src/blend/fillet_executive/session/fit_size.rs:largest_size_on_its_faces rolled_faces
+solidcore/crates/solidcore-blend/src/blend/fillet_executive/session/original_merge.rs:MergeAccess::tag_merge_edge FilletEdgeType::OnEdge
+solidcore/crates/solidcore-blend/src/blend/fillet_executive/session/tangent_rollover.rs:FilletSession::roll_over_tangent_edges rollover_proof
+solidcore/crates/solidcore-blend/src/blend/fillet_executive/session/tangent_rollover.rs:SessionObjects::rolled_rails_on_their_faces rolled_edges, rolled_faces, rollover_proof
+solidcore/crates/solidcore-blend/src/blend/fillet_executive/session/tangent_rollover.rs:carried rolled_edges, rolled_faces
+solidcore/crates/solidcore-blend/src/blend/fillet_executive/session/tangent_rollover.rs:roll_solver_surface rolled_edges, rolled_faces
+solidcore/crates/solidcore-blend/src/blend/fillet_geom/p1.rs:FilletEdge::name FilletEdgeType::OnEdge, FilletEdgeType::OnExtendEdge
+solidcore/crates/solidcore-blend/src/blend/fillet_geom/p2.rs:FilletBrep::calc_join_section_with_solvers rolled_faces
+solidcore/crates/solidcore-blend/src/blend/fillet_geom/p2.rs:FilletBrep::calc_rail_int_edgeuse_with_solvers rolled_faces
+solidcore/crates/solidcore-blend/src/blend/fillet_geom/p2.rs:rolled_face_of rolled_faces
+solidcore/crates/solidcore-blend/src/blend/fillet_geom/p2.rs:rolls_anywhere rolled_faces
+solidcore/crates/solidcore-blend/src/blend/fillet_geom/p3.rs:FilletBrep::calc_corner_edge_geom_with_context_and_error_info FilletEdgeType::OnEdge, FilletEdgeType::OnExtendEdge
+solidcore/crates/solidcore-blend/src/blend/fillet_geom/p3.rs:FilletBrep::calc_corner_edge_geom_with_error_info FilletEdgeType::OnEdge, FilletEdgeType::OnExtendEdge
+solidcore/crates/solidcore-blend/src/blend/fillet_geom/p3.rs:FilletBrep::re_calc_fillet_geom_through FilletGeomType::TangentRollover
+solidcore/crates/solidcore-blend/src/blend/fillet_geom/p3.rs:FilletBrep::topology_split FilletGeomType::TangentRollover
+solidcore/crates/solidcore-blend/src/blend/fillet_geom/p5.rs:FilletBrep::calc_cross_section_in FilletGeomType::CliffRollover
+solidcore/crates/solidcore-blend/src/blend/fillet_geom/p5.rs:FilletBrep::extended_edge_awaits_rail FilletEdgeType::OnExtendEdge
+solidcore/crates/solidcore-blend/src/blend/fillet_geom/p5.rs:FilletBrep::rolled_piece_side_curve FilletGeomType::TangentRollover
+solidcore/crates/solidcore-blend/src/blend/fillet_geom/p5.rs:FilletBrep::trim_cliff_rails_resolved FilletGeomType::CliffRollover
+solidcore/crates/solidcore-blend/src/blend/fillet_geom/p5.rs:FilletBrep::trim_rail_curves_resolved FilletGeomType::CliffRollover
+solidcore/crates/solidcore-blend/src/blend/fillet_geom/p5.rs:rolled_face rolled_faces
+solidcore/crates/solidcore-blend/src/blend/fillet_geom/p6.rs:FilletBrep::rail_index_of_side_eu_resolved rolled_faces
+solidcore/crates/solidcore-blend/src/blend/fillet_geom/p6.rs:FilletBrep::rollover_guesses FilletGeomType::TangentRollover
+solidcore/crates/solidcore-blend/src/blend/fillet_solver/p1.rs:FilletSolver::new rolled_edges, rolled_faces, rollover_proof
+solidcore/crates/solidcore-blend/src/blend/fillet_solver/p1.rs:FilletSolver::split_fillet_geom_at_side_edge FilletGeomType::TangentRollover
+solidcore/crates/solidcore-blend/src/blend/fillet_solver/p2.rs:support_edge_at FilletEdgeType::OnExtendEdge
+solidcore/crates/solidcore-blend/src/blend/fillet_solver/p3.rs:FilletSolver::process_full_roll_over FilletEdgeType::OnExtendEdge, FilletGeomType::CliffRollover
+solidcore/crates/solidcore-blend/src/blend/fillet_solver/p5/recovery.rs:Recovery::segments FilletEdgeType::OnExtendEdge, FilletGeomType::CliffRollover, FilletGeomType::TangentRollover
+solidcore/crates/solidcore-blend/src/blend/fillet_standard_solver/p2.rs:cr_initial_body rolled_edges
+solidcore/crates/solidcore-blend/src/blend/fillet_tangent_rollover.rs:section_seeds rolled_faces
+solidcore/crates/solidcore-blend/src/blend/plan/track.rs:TrackBuilder::finish .geom, .solver

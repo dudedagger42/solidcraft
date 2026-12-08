@@ -675,6 +675,10 @@ jobs:
         run: |
           cargo xtask mesh-decisions
           cargo test -p xtask mesh_decisions --locked
+      - name: The blend track's gates
+        run: |
+          cargo xtask blend-plan
+          cargo test -p xtask blend_plan --locked
       - name: Apps compute no geometry
         run: |
           cargo xtask app-geometry
