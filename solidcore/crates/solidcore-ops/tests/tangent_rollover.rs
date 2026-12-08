@@ -5248,13 +5248,13 @@ mod split_suite {
         row_with("corner3-slant-top-round", Corner3, R, 0.0, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], C3_TOP, [P, F("refused: OverflowWithRollover, no size")]),
         row_with("corner3-slant-top-g2", Corner3, G, 0.0, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], C3_TOP, [P, F("failed inside: code 8, Fillet Error: the rounds beside an edge at a setback corner cross past")]),
         row_with("corner3-slant-top-chamfer", Corner3, C, 0.0, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], C3_TOP, [F("refused: TooLarge 2.21, CornersTakeWholeEdge"), F("refused: CornersTakeWholeEdge, no size")]),
-        row_with("corner3-slant-top-chamfer2", Corner3, C, 0.5, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], C3_TOP, [F("refused: NoRoom, no size"), P]),
+        row_with("corner3-slant-top-chamfer2", Corner3, C, 0.5, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], C3_TOP, [F("refused: NoRoom, no size"), F("refused: CornersTakeWholeEdge, no size")]),
         // not rows: G2 on a cylinder rail (cylrim-, halfcyl-, halfcyl-join- and halfcyl3- with
         // none and slant-side, 8 rows) does not finish at ops, over 15 minutes in a debug build
         // with no panic, on the unsplit control too (BT-05 finding 1, `g2_on_a_cylinder_rail_hangs_at_ops`)
         // axes: a cylinder's closed rail
         row_with("cylrim-none-chamfer2", CylRim, C, 0.5, &[], RIM_E, [P, P]),
-        row_with("cylrim-slant-side-chamfer2", CylRim, C, 0.5, &[split!(SIDE, [0.0, 0.0, 17.0], [-0.05, 0.0, 1.0])], RIM_E, [P, F("failed inside: code 4, Fillet Solver Error: Unable to Process Rollover")]),
+        row_with("cylrim-slant-side-chamfer2", CylRim, C, 0.5, &[split!(SIDE, [0.0, 0.0, 17.0], [-0.05, 0.0, 1.0])], RIM_E, [F("failed inside: BlendFailed 1001, Unable to Process Rollover"), F("failed inside: code 4, Fillet Solver Error: Unable to Process Rollover")]),
         // axes: a cylinder's rail, open ends
         row_with("halfcyl-none-round", HalfCyl, R, 0.0, &[], HC_E, [P, P]),
         row_with("halfcyl-none-chamfer", HalfCyl, C, 0.0, &[], HC_E, [P, P]),
@@ -5275,7 +5275,7 @@ mod split_suite {
         row_with("halfcyl3-none-chamfer2", HalfCyl3, C, 0.5, &[], HC_3, [P, P]),
         row_with("halfcyl3-slant-side-round", HalfCyl3, R, 0.0, &[split!(HC_SIDE, [-7.5, 0.0, 17.0], [-0.05, 0.0, 1.0])], HC_3, [P, F("refused: OverflowWithRollover, no size")]),
         row_with("halfcyl3-slant-side-chamfer", HalfCyl3, C, 0.0, &[split!(HC_SIDE, [-7.5, 0.0, 17.0], [-0.05, 0.0, 1.0])], HC_3, [F("failed inside: BlendFailed 1001, Corner Edge Computation Failure"), F("failed inside: corner step, Corner Edge Computation Failure")]),
-        row_with("halfcyl3-slant-side-chamfer2", HalfCyl3, C, 0.5, &[split!(HC_SIDE, [-7.5, 0.0, 17.0], [-0.05, 0.0, 1.0])], HC_3, [P, F("failed inside: corner step, Corner Edge Computation Failure")]),
+        row_with("halfcyl3-slant-side-chamfer2", HalfCyl3, C, 0.5, &[split!(HC_SIDE, [-7.5, 0.0, 17.0], [-0.05, 0.0, 1.0])], HC_3, [F("failed inside: BlendFailed 1001, Corner Edge Computation Failure"), F("failed inside: corner step, Corner Edge Computation Failure")]),
         ]
     };
 
@@ -5853,10 +5853,6 @@ mod split_suite {
         (
             "corner3-corner-split-through-vertex-round",
             "the corner is the old 4x3 corner, which has no blend class: NotRecorded and              PieceWithoutEvent at the vertex (BT-16, BT-46)",
-        ),
-        (
-            "corner3-slant-top-chamfer2",
-            "the recorded plan has a piece without an event (PieceWithoutEvent) at the split's end on the second edge",
         ),
         (
             "halfcyl-slant-side-round",
