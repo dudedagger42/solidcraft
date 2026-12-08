@@ -42,12 +42,8 @@ const PLAN_DIR: &str = "solidcore/crates/solidcore-blend/src/blend/plan";
 const PRODUCERS: &[&str] = &["produce/", "produce.rs", "build.rs"];
 
 const ROLLED: &[&str] = &["rolled_faces", "rolled_edges", "rollover_proof"];
-const MECHANISM_PATHS: &[(&str, &str)] = &[
-    ("FilletGeomType", "TangentRollover"),
-    ("FilletGeomType", "CliffRollover"),
-    ("FilletEdgeType", "OnEdge"),
-    ("FilletEdgeType", "OnExtendEdge"),
-];
+const MECHANISM_PATHS: &[(&str, &str)] =
+    &[("FilletGeomType", "TangentRollover"), ("FilletGeomType", "CliffRollover"), ("FilletEdgeType", "OnEdge"), ("FilletEdgeType", "OnExtendEdge")];
 
 pub const LAYER_FILES: &[&str] = &[
     "solidcore/crates/solidcore-ops/src/blend.rs",
@@ -342,7 +338,9 @@ fn crate_files(root: &Path) -> Result<Vec<PathBuf>, String> {
 }
 
 fn is_producer(rel: &str) -> bool {
-    rel.strip_prefix(PLAN_DIR).and_then(|r| r.strip_prefix('/')).is_some_and(|r| PRODUCERS.iter().any(|p| r == *p || (p.ends_with('/') && r.starts_with(p))))
+    rel.strip_prefix(PLAN_DIR)
+        .and_then(|r| r.strip_prefix('/'))
+        .is_some_and(|r| PRODUCERS.iter().any(|p| r == *p || (p.ends_with('/') && r.starts_with(p))))
 }
 
 pub fn consumers(root: &Path) -> Result<Sites, String> {
