@@ -1186,6 +1186,12 @@ What the code does where this section left a choice open, or departs from it:
   `create_corners`, the chamfer corners bevelled, `do_filleting` and `stitch_and_orient`; its seam rows use
   a notch 4 wide and 3 deep and an r 1 rim round, rounds only. `split_plans_agree_with_the_unsplit_plan`
   keeps a known-failing list (`PLAN_FAILS`: the `chord` rows, whose arc holds the rim's seam vertex).
+- The gates (BT-07): `cargo xtask blend-plan` reads `.solver` and `.geom` as a `Piece`'s only in files under
+  `blend/plan/` outside `produce/` and `build.rs`, not everywhere (by name they hit about 1300 times in 120
+  files of the old mechanism), so a consumer in `fillet_executive/**` reading `piece.solver` passes the grep
+  gate; making `Piece::solver` and `geom` `pub(in crate::blend::plan)` is the compiler's version. The goldens
+  crate is not scanned. The layer gate's `retry` pattern is a heuristic by name: a blend, boolean or pass call
+  in an `Err` arm, or two pass calls in a function that tests an `Err`.
 
 ## 3. Test assets
 
