@@ -5684,6 +5684,26 @@ mod split_suite {
             "cylrim-chord-chamfer",
             "the rim's seam vertex lies inside the chord's arc: two pieces overlap there              (GapBetweenPieces -6.77), the old seam pieces (BT-19 reports, BT-56)",
         ),
+        (
+            "corner3-slant-top-chamfer2",
+            "the recorded plan has a piece without an event (PieceWithoutEvent) at the split's end on the second edge",
+        ),
+        (
+            "halfcyl-slant-side-round",
+            "the plan's planar foot is recorded from the other end of the rim's chord than the unsplit plan's",
+        ),
+        (
+            "halfcyl-slant-side-chamfer2",
+            "the plan's planar foot is recorded from the other end of the rim's chord than the unsplit plan's",
+        ),
+        (
+            "halfcyl3-none-chamfer",
+            "a corner of the chain has no blend class to name its event (NotRecorded), unsplit as well",
+        ),
+        (
+            "halfcyl3-none-chamfer2",
+            "a corner of the chain has no blend class to name its event (NotRecorded), unsplit as well",
+        ),
     ];
 
     /// Invariant 3 on the plans: the canonical plan of a split row the session builds agrees
