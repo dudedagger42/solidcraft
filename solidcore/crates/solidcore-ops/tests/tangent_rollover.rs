@@ -4729,6 +4729,7 @@ mod split_suite {
     use solidcore::blend::plan::canonical::CanonicalPlan;
     use solidcore::surface::procedural_blend::chamfer::ChamferSize;
     use solidcore::topology::brep::p5::{stitch_and_orient, StitchAndOrientOptions};
+    use solidcore::topology::FaceId;
     use solidcore::{EdgeId, Kernel, SolidError};
     use solidcore_ops::blend::{tangent_chain, Blend, Corners};
     use solidcore_ops::boolean::boolean;
@@ -4772,6 +4773,20 @@ mod split_suite {
         HalfCyl3,
     }
 
+    /// A two-distance chamfer's second distance, and the direction the face that takes the
+    /// first (long) distance faces most nearly: the face the row's split cuts. No distance:
+    /// equal distances.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    struct Second {
+        distance: f64,
+        toward: [f64; 3],
+    }
+
+    const NO_SECOND: Second = Second {
+        distance: 0.0,
+        toward: [0.0; 3],
+    };
+
     /// A split of the support face through `face_at` by the plane through `origin` with `normal`.
     #[derive(Clone, Copy, Debug)]
     struct Split {
@@ -4810,7 +4825,7 @@ mod split_suite {
         /// A size for each pick where they differ (empty: `size` on every edge).
         sizes: &'static [f64],
         /// The chamfer's distance on the other face; 0 for equal distances.
-        second: f64,
+        second: Second,
         splits: &'static [Split],
         /// A point on each picked edge, after the splits.
         picks: &'static [[f64; 3]],
@@ -4928,7 +4943,7 @@ mod split_suite {
             kind,
             size: size_of(base),
             sizes: &[],
-            second: 0.0,
+            second: NO_SECOND,
             splits,
             picks,
             expect: closed(base, kind),
@@ -4936,8 +4951,19 @@ mod split_suite {
         }
     }
 
-    /// A row of `kind`; with `second` 0.5, a two-distance chamfer (or a G2 round) that has no
-    /// closed form.
+    /// A row of `kind`; with `second` 0.5 a two-distance chamfer (its second distance that
+    /// share of the base's size, the first distance on the face `long_toward` names), and with
+    /// `kind` `Curvature` a G2 round: neither has a closed form.
+    /// The direction the face carrying a two-distance chamfer's long distance faces most
+    /// nearly, on every edge of the base: the split face. A cylinder's side is the face
+    /// least facing up; a box's top, or its front for the edge the top does not touch.
+    const fn long_toward(base: Base) -> [f64; 3] {
+        match base {
+            Base::CylRim | Base::HalfCyl | Base::HalfCylJoin | Base::HalfCyl3 => [-0.1, 0.0, -1.0],
+            _ => [0.0, -0.3, 1.0],
+        }
+    }
+
     const fn row_with(
         id: &'static str,
         base: Base,
@@ -4952,7 +4978,10 @@ mod split_suite {
             return plain;
         }
         SplitRow {
-            second: second * size_of(base),
+            second: Second {
+                distance: second * size_of(base),
+                toward: long_toward(base),
+            },
             expect: Expect::Unsplit,
             ..plain
         }
@@ -5202,27 +5231,30 @@ mod split_suite {
         row_with("box-slant-chamfer2", Bx, C, 0.5, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], BOX_E, [P, P]),
         // axes: a plane's rail joining a second picked edge
         row_with("boxjoin-none-round", BoxJoin, R, 0.0, &[], BJ_E, [P, P]),
-        row_with("boxjoin-none-g2", BoxJoin, G, 0.0, &[], BJ_E, [F(" built invalid (23800.06)"), F(" built invalid (23800.06)")]),
+        row_with("boxjoin-none-g2", BoxJoin, G, 0.0, &[], BJ_E, [F("built invalid (23800.06)"), F("built invalid (23800.06)")]),
         row_with("boxjoin-none-chamfer", BoxJoin, C, 0.0, &[], BJ_E, [P, P]),
         row_with("boxjoin-none-chamfer2", BoxJoin, C, 0.5, &[], BJ_E, [P, P]),
-        row_with("boxjoin-slant-top-round", BoxJoin, R, 0.0, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], BJ_E, [F(" failed inside: BlendFailed 1001, Edge Computation Failure After Rollover Adjustment"), F(" failed inside: corner step, Edge Computation Failure After Rollover Adjustment")]),
-        row_with("boxjoin-slant-top-g2", BoxJoin, G, 0.0, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], BJ_E, [F(" failed inside: NotSolid"), F(" built invalid (0.00)")]),
+        row_with("boxjoin-slant-top-round", BoxJoin, R, 0.0, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], BJ_E, [F("failed inside: BlendFailed 1001, Edge Computation Failure After Rollover Adjustment"), F("failed inside: corner step, Edge Computation Failure After Rollover Adjustment")]),
+        row_with("boxjoin-slant-top-g2", BoxJoin, G, 0.0, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], BJ_E, [F("failed inside: NotSolid"), F("built invalid (0.00)")]),
         row_with("boxjoin-slant-top-chamfer", BoxJoin, C, 0.0, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], BJ_E, [P, P]),
         row_with("boxjoin-slant-top-chamfer2", BoxJoin, C, 0.5, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], BJ_E, [P, P]),
-        row_with("boxjoin-slant-front-round", BoxJoin, R, 0.0, &[split!(FRONT, [4.0, 0.0, 10.0], [1.0, 0.0, 0.1])], BJ_E, [P, F(" refused: CornersTakeWholeEdge, no size")]),
-        row_with("boxjoin-slant-front-g2", BoxJoin, G, 0.0, &[split!(FRONT, [4.0, 0.0, 10.0], [1.0, 0.0, 0.1])], BJ_E, [F(" built invalid (23800.06)"), F(" refused: CornersTakeWholeEdge, no size")]),
-        row_with("boxjoin-slant-front-chamfer", BoxJoin, C, 0.0, &[split!(FRONT, [4.0, 0.0, 10.0], [1.0, 0.0, 0.1])], BJ_E, [F(" refused: TooLarge 3.32, CornersTakeWholeEdge"), F(" refused: CornersTakeWholeEdge, no size")]),
-        row_with("boxjoin-slant-front-chamfer2", BoxJoin, C, 0.5, &[split!(FRONT, [4.0, 0.0, 10.0], [1.0, 0.0, 0.1])], BJ_E, [F(" refused: NoRoom, no size"), F(" refused: CornersTakeWholeEdge, no size")]),
+        row_with("boxjoin-slant-front-round", BoxJoin, R, 0.0, &[split!(FRONT, [4.0, 0.0, 10.0], [1.0, 0.0, 0.1])], BJ_E, [P, F("refused: CornersTakeWholeEdge, no size")]),
+        row_with("boxjoin-slant-front-g2", BoxJoin, G, 0.0, &[split!(FRONT, [4.0, 0.0, 10.0], [1.0, 0.0, 0.1])], BJ_E, [F("built invalid (23800.06)"), F("refused: CornersTakeWholeEdge, no size")]),
+        row_with("boxjoin-slant-front-chamfer", BoxJoin, C, 0.0, &[split!(FRONT, [4.0, 0.0, 10.0], [1.0, 0.0, 0.1])], BJ_E, [F("refused: TooLarge 3.32, CornersTakeWholeEdge"), F("refused: CornersTakeWholeEdge, no size")]),
+        row_with("boxjoin-slant-front-chamfer2", BoxJoin, C, 0.5, &[split!(FRONT, [4.0, 0.0, 10.0], [1.0, 0.0, 0.1])], BJ_E, [F("refused: NoRoom, no size"), F("refused: CornersTakeWholeEdge, no size")]),
         // axes: a plane's rail into a three-edge corner
         row_with("corner3-none-g2", Corner3, G, 0.0, &[], C3_E, [P, P]),
         row_with("corner3-none-chamfer2", Corner3, C, 0.5, &[], C3_E, [P, P]),
-        row_with("corner3-slant-top-round", Corner3, R, 0.0, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], C3_TOP, [P, F(" refused: OverflowWithRollover, no size")]),
-        row_with("corner3-slant-top-g2", Corner3, G, 0.0, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], C3_TOP, [P, F(" failed inside: code 8, Fillet Error: the rounds beside an edge at a setback corner cross past")]),
-        row_with("corner3-slant-top-chamfer", Corner3, C, 0.0, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], C3_TOP, [F(" refused: TooLarge 2.21, CornersTakeWholeEdge"), F(" refused: CornersTakeWholeEdge, no size")]),
-        row_with("corner3-slant-top-chamfer2", Corner3, C, 0.5, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], C3_TOP, [F(" refused: NoRoom, no size"), P]),
+        row_with("corner3-slant-top-round", Corner3, R, 0.0, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], C3_TOP, [P, F("refused: OverflowWithRollover, no size")]),
+        row_with("corner3-slant-top-g2", Corner3, G, 0.0, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], C3_TOP, [P, F("failed inside: code 8, Fillet Error: the rounds beside an edge at a setback corner cross past")]),
+        row_with("corner3-slant-top-chamfer", Corner3, C, 0.0, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], C3_TOP, [F("refused: TooLarge 2.21, CornersTakeWholeEdge"), F("refused: CornersTakeWholeEdge, no size")]),
+        row_with("corner3-slant-top-chamfer2", Corner3, C, 0.5, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], C3_TOP, [F("refused: NoRoom, no size"), P]),
+        // not rows: G2 on a cylinder rail (cylrim-, halfcyl-, halfcyl-join- and halfcyl3- with
+        // none and slant-side, 8 rows) does not finish at ops, over 15 minutes in a debug build
+        // with no panic, on the unsplit control too (BT-05 finding 1, `g2_on_a_cylinder_rail_hangs_at_ops`)
         // axes: a cylinder's closed rail
         row_with("cylrim-none-chamfer2", CylRim, C, 0.5, &[], RIM_E, [P, P]),
-        row_with("cylrim-slant-side-chamfer2", CylRim, C, 0.5, &[split!(SIDE, [0.0, 0.0, 17.0], [-0.05, 0.0, 1.0])], RIM_E, [P, F(" failed inside: code 4, Fillet Solver Error: Unable to Process Rollover")]),
+        row_with("cylrim-slant-side-chamfer2", CylRim, C, 0.5, &[split!(SIDE, [0.0, 0.0, 17.0], [-0.05, 0.0, 1.0])], RIM_E, [P, F("failed inside: code 4, Fillet Solver Error: Unable to Process Rollover")]),
         // axes: a cylinder's rail, open ends
         row_with("halfcyl-none-round", HalfCyl, R, 0.0, &[], HC_E, [P, P]),
         row_with("halfcyl-none-chamfer", HalfCyl, C, 0.0, &[], HC_E, [P, P]),
@@ -5241,9 +5273,9 @@ mod split_suite {
         row_with("halfcyl3-none-round", HalfCyl3, R, 0.0, &[], HC_3, [P, P]),
         row_with("halfcyl3-none-chamfer", HalfCyl3, C, 0.0, &[], HC_3, [P, P]),
         row_with("halfcyl3-none-chamfer2", HalfCyl3, C, 0.5, &[], HC_3, [P, P]),
-        row_with("halfcyl3-slant-side-round", HalfCyl3, R, 0.0, &[split!(HC_SIDE, [-7.5, 0.0, 17.0], [-0.05, 0.0, 1.0])], HC_3, [P, F(" refused: OverflowWithRollover, no size")]),
-        row_with("halfcyl3-slant-side-chamfer", HalfCyl3, C, 0.0, &[split!(HC_SIDE, [-7.5, 0.0, 17.0], [-0.05, 0.0, 1.0])], HC_3, [F(" failed inside: BlendFailed 1001, Corner Edge Computation Failure"), F(" failed inside: corner step, Corner Edge Computation Failure")]),
-        row_with("halfcyl3-slant-side-chamfer2", HalfCyl3, C, 0.5, &[split!(HC_SIDE, [-7.5, 0.0, 17.0], [-0.05, 0.0, 1.0])], HC_3, [P, F(" failed inside: corner step, Corner Edge Computation Failure")]),
+        row_with("halfcyl3-slant-side-round", HalfCyl3, R, 0.0, &[split!(HC_SIDE, [-7.5, 0.0, 17.0], [-0.05, 0.0, 1.0])], HC_3, [P, F("refused: OverflowWithRollover, no size")]),
+        row_with("halfcyl3-slant-side-chamfer", HalfCyl3, C, 0.0, &[split!(HC_SIDE, [-7.5, 0.0, 17.0], [-0.05, 0.0, 1.0])], HC_3, [F("failed inside: BlendFailed 1001, Corner Edge Computation Failure"), F("failed inside: corner step, Corner Edge Computation Failure")]),
+        row_with("halfcyl3-slant-side-chamfer2", HalfCyl3, C, 0.5, &[split!(HC_SIDE, [-7.5, 0.0, 17.0], [-0.05, 0.0, 1.0])], HC_3, [P, F("failed inside: corner step, Corner Edge Computation Failure")]),
         ]
     };
 
@@ -5473,14 +5505,13 @@ mod split_suite {
         }
     }
 
-    /// `sizes`: one for every edge, or one each.
     /// The face of each edge that a two-distance chamfer's first distance runs along: the one
-    /// facing more nearly along a fixed direction.
-    fn first_faces(b: &Body, edges: &[usize]) -> Vec<usize> {
+    /// facing more nearly toward `toward`.
+    fn first_faces(b: &Body, edges: &[usize], toward: [f64; 3]) -> Vec<usize> {
         edges
             .iter()
             .map(|&e| {
-                let faces = edge_faces_along(b, e, [0.3, 0.2, 0.9]).unwrap();
+                let faces = edge_faces_along(b, e, toward).unwrap();
                 if faces[0].1 > faces[1].1 {
                     faces[0].0
                 } else {
@@ -5490,10 +5521,12 @@ mod split_suite {
             .collect()
     }
 
-    fn ops_level(b: &Body, kind: Blend, sizes: &[f64], second: f64, edges: &[usize]) -> Outcome {
-        let done = if second > 0.0 {
-            let along = first_faces(b, edges);
-            chamfer_sides(b, edges, &along, sizes[0], ChamferSecond::Distance(second))
+    /// `sizes`: one for every edge, or one each.
+    fn ops_level(b: &Body, kind: Blend, sizes: &[f64], second: Second, edges: &[usize]) -> Outcome {
+        let done = if second.distance > 0.0 {
+            let along = first_faces(b, edges, second.toward);
+            let distance = ChamferSecond::Distance(second.distance);
+            chamfer_sides(b, edges, &along, sizes[0], distance)
         } else {
             let options = BlendOptions::default();
             blend_with(b, kind, edges, sizes, &[], Corners::Filled, options).map(|_| ())
@@ -5549,6 +5582,7 @@ mod split_suite {
         kind: Blend,
         sizes: &[f64],
         second: f64,
+        along: &[FaceId],
         es: &[EdgeId],
     ) -> solidcore::Result<()> {
         let size = |i: usize| sizes[if sizes.len() == 1 { 0 } else { i }];
@@ -5559,7 +5593,7 @@ mod split_suite {
                     ChamferSize::Distances([size(i), other])
                 })
                 .collect();
-            s.prepare_chamfers(k, es, &sizes)
+            s.prepare_chamfers_along(k, es, &sizes, along).map(|_| ())
         } else if kind == Blend::Curvature {
             let radii: Vec<f64> = (0..es.len()).map(size).collect();
             let curve = vec![FilletSurfaceGeneratorType::BlendCurve; es.len()];
@@ -5579,10 +5613,15 @@ mod split_suite {
         b: &Body,
         kind: Blend,
         sizes: &[f64],
-        second: f64,
+        second: Second,
         edges: &[usize],
         plan: bool,
     ) -> (Outcome, Option<Result<CanonicalPlan, String>>) {
+        let first = if second.distance > 0.0 {
+            first_faces(b, edges, second.toward)
+        } else {
+            Vec::new()
+        };
         let ran = session::with_body("split_suite", b, |k, br| {
             let all = br.edge_list().to_vec();
             let es: Vec<EdgeId> = edges.iter().map(|&i| all[i]).collect();
@@ -5591,9 +5630,11 @@ mod split_suite {
             } else {
                 None
             };
+            let faces = br.face_list().to_vec();
+            let along: Vec<FaceId> = first.iter().map(|&f| faces[f]).collect();
             let (failed, recorded) = {
                 let mut s = FilletSession::new(k, br)?;
-                let step = prepare(&mut s, k, kind, sizes, second, &es)
+                let step = prepare(&mut s, k, kind, sizes, second.distance, &along, &es)
                     .and_then(|()| s.create_corners(k, None))
                     .and_then(|()| {
                         if kind == Blend::Chamfer {
@@ -5641,7 +5682,7 @@ mod split_suite {
         size: f64,
         level: Level,
     ) -> Outcome {
-        run_sized(body, picks, kind, &[size], 0.0, level)
+        run_sized(body, picks, kind, &[size], NO_SECOND, level)
     }
 
     /// The size of each of `edges`, picked through `picks`: `sizes` has one for every edge,
@@ -5675,7 +5716,7 @@ mod split_suite {
         picks: &[[f64; 3]],
         kind: Blend,
         sizes: &[f64],
-        second: f64,
+        second: Second,
         level: Level,
     ) -> Outcome {
         let b = body();
@@ -5835,9 +5876,10 @@ mod split_suite {
         ),
     ];
 
-    /// The unsplit Setback rows blend something: their volume is below their base's.
+    /// The unsplit rows without a closed form (the Setbacks, G2, two-distance chamfers, the
+    /// Joins on a cylinder) blend something: their volume is below their base's.
     #[test]
-    fn unsplit_setback_rows_remove_material() {
+    fn unsplit_rows_without_a_closed_form_remove_material() {
         let all = outcomes();
         for (i, r) in SPLIT_ROWS.iter().enumerate() {
             if !matches!(r.expect, Expect::Unsplit) {
@@ -5877,6 +5919,10 @@ mod split_suite {
             let Some(u) = rows.iter().position(|u| {
                 u.base == r.base && u.kind == r.kind && u.second == r.second && u.splits.is_empty()
             }) else {
+                wrong.push(format!(
+                    "{}: no unsplit plan to compare (list it in PLAN_FAILS)",
+                    r.id
+                ));
                 continue;
             };
             let known = PLAN_FAILS.iter().any(|(id, _)| *id == r.id);
@@ -6164,6 +6210,23 @@ mod split_suite {
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
+    /// The repro of BT-05 finding 1: a G2 round on the unsplit rim cylinder, at ops, does not
+    /// finish.
+    #[test]
+    #[ignore = "hangs at ops: G2 on a cylinder rail (BT-05 finding 1), over 15 minutes in debug"]
+    fn g2_on_a_cylinder_rail_hangs_at_ops() {
+        fixes();
+        let o = run_sized(
+            &|| base_body(Base::CylRim),
+            RIM_E,
+            Blend::Curvature,
+            &[3.0],
+            NO_SECOND,
+            Level::Ops,
+        );
+        assert!(matches!(o, Outcome::Built { valid: true, .. }), "{o:?}");
+    }
+
     /// Prints every row's result at both levels as the suite sorts it: how the rows' `today`
     /// were measured.
     #[test]
@@ -6236,7 +6299,7 @@ mod split_suite {
                 let all = br.edge_list().to_vec();
                 let es: Vec<EdgeId> = edges.iter().map(|&i| all[i]).collect();
                 let mut s = FilletSession::new(k, br)?;
-                let made = prepare(&mut s, k, kind, &sizes, u.second, &es)
+                let made = prepare(&mut s, k, kind, &sizes, u.second.distance, &[], &es)
                     .and_then(|()| s.create_corners(k, None));
                 if let Err(e) = made {
                     return Ok(SeenCorners(Err(short(&e.to_string()))));
