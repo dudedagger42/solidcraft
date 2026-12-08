@@ -12787,8 +12787,10 @@ pub(crate) fn transient_messages(app: &mut SolveApp, ui: &egui::Ui, viewport: Re
     obstacles.extend(app.operations.rect);
     let view = window_message_rect(app, viewport);
     let mut free = crate::viewport_layout::free_rect(view, &obstacles).shrink(t.space_8);
+    let mut in_foot = false;
+    ui.ctx().data_mut(|d| d.insert_temp(corner_dropped_key(), false));
     if ToastPlace::current(ui.ctx()) == ToastPlace::Corner {
-        free = corner_free(view, &obstacles, corner_need(ui.ctx()));
+        (free, in_foot) = corner_free_foot(view, &obstacles, corner_need(ui.ctx()));
     }
     // Safe graphics mode (`safe_graphics`): one line with its one button, until closed.
     if let Some(line) = crate::safe_graphics::line(app) {
@@ -13046,11 +13048,19 @@ pub(crate) fn transient_messages(app: &mut SolveApp, ui: &egui::Ui, viewport: Re
         }
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
     }
-    // What the stack took, for the next frame's choice of place (`corner_need`).
+    // What the stack took, for the next frame's choice of place (`corner_need`). A toast the foot
+    // could not hold latches the old place until the stack empties.
     let top = shown.iter().map(|r| r.top()).reduce(f32::min);
     let bottom = shown.iter().map(|r| r.bottom()).reduce(f32::max);
-    let stack = top.zip(bottom).map_or(0.0, |(top, bottom)| bottom - top + 2.0 * t.space_8);
-    ui.ctx().data_mut(|d| d.insert_temp(corner_stack_key(), stack));
+    let mut stack = top.zip(bottom).map_or(0.0, |(top, bottom)| bottom - top + 2.0 * t.space_8);
+    let ctx = ui.ctx();
+    if in_foot && ctx.data(|d| d.get_temp::<bool>(corner_dropped_key())).unwrap_or(false) {
+        stack = f32::INFINITY;
+        ctx.request_repaint();
+    } else if stack > 0.0 && ctx.data(|d| d.get_temp::<f32>(corner_stack_key())).is_some_and(f32::is_infinite) {
+        stack = f32::INFINITY;
+    }
+    ctx.data_mut(|d| d.insert_temp(corner_stack_key(), stack));
     // The navigation bar is the chip's anchor, so it doesn't count as something to move past.
     let nav = app.viewport.layout.as_ref().map(|l| l.navigation);
     obstacles.retain(|o| Some(*o) != nav);
@@ -13092,6 +13102,11 @@ pub(crate) use crate::ui_kit::toast::{
 #[cfg(test)]
 use crate::ui_kit::toast::{action_spots as toast_action_spots, action_spots_trailing as toast_action_spots_trailing, countdown_arc};
 
+/// Set when a toast was not drawn this frame for want of room.
+fn corner_dropped_key() -> egui::Id {
+    egui::Id::unique("sc_corner_toast_dropped")
+}
+
 fn corner_stack_key() -> egui::Id {
     egui::Id::unique("sc_corner_stack_height")
 }
@@ -13116,6 +13131,11 @@ const CORNER_FOOT_FLOOR: f32 = 12.0;
 /// candidate column that is `TOAST_WIDTH` wide and high enough wins, otherwise the best of the rest:
 /// a tall enough place beats a flat one, then the wider.
 pub(crate) fn corner_free(view: Rect, obstacles: &[Rect], need: f32) -> Rect {
+    corner_free_foot(view, obstacles, need).0
+}
+
+/// [`corner_free`] and whether it is the column's foot.
+pub(crate) fn corner_free_foot(view: Rect, obstacles: &[Rect], need: f32) -> (Rect, bool) {
     let t = Tokens::get();
     let width = TOAST_WIDTH + 2.0 * t.space_8;
     // The column's right edge: the view's, then each obstacle's left edge, nearest the corner first (at most 16).
@@ -13125,7 +13145,7 @@ pub(crate) fn corner_free(view: Rect, obstacles: &[Rect], need: f32) -> Rect {
     rights.extend(lefts.into_iter().take(16));
     let min_height = 8.0 * t.space_8; // room for a one-line toast
     let mut best = Rect::NOTHING;
-    let (mut best_fits, mut best_tall) = (false, false);
+    let (mut best_fits, mut best_tall, mut best_foot) = (false, false, false);
     for right in rights {
         let left = (right - width).max(view.left());
         let column = Rect::from_min_max(pos2(left, view.top()), pos2(right, view.bottom()));
@@ -13136,11 +13156,8 @@ pub(crate) fn corner_free(view: Rect, obstacles: &[Rect], need: f32) -> Rect {
             .map(|o| o.bottom())
             .fold(column.top(), f32::max);
         let foot = Rect::from_min_max(pos2(column.left(), foot_top.min(column.bottom())), column.max).shrink(t.space_8);
-        let free = if foot.is_positive() && foot.height() >= need.max(min_height) && foot.width() >= TOAST_WIDTH - 0.5 {
-            foot
-        } else {
-            crate::viewport_layout::free_rect(column, obstacles).shrink(t.space_8)
-        };
+        let is_foot = foot.is_positive() && foot.height() >= need.max(min_height) && foot.width() >= TOAST_WIDTH - 0.5;
+        let free = if is_foot { foot } else { crate::viewport_layout::free_rect(column, obstacles).shrink(t.space_8) };
         // A strip of full width but a line high would hide the toast, so it does not fit.
         let tall = free.height() >= min_height;
         let fits = tall && free.width() >= TOAST_WIDTH - 0.5;
@@ -13150,12 +13167,13 @@ pub(crate) fn corner_free(view: Rect, obstacles: &[Rect], need: f32) -> Rect {
             best = free;
             best_fits = fits;
             best_tall = tall;
+            best_foot = is_foot;
         }
         if best_fits || left <= view.left() {
             break;
         }
     }
-    best
+    (best, best_foot)
 }
 
 fn paint_toast(ui: &egui::Ui, free: Rect, text: String, error: bool, computing: bool) -> Option<Rect> {
@@ -13191,7 +13209,11 @@ pub(crate) fn paint_toast_ext(
         ToastPlace::Corner => crate::ui_kit::toast::Place::Corner,
         ToastPlace::Centre => crate::ui_kit::toast::Place::Centre,
     };
-    crate::ui_kit::toast::show(ui, free, place, text, lead, actions, extras)
+    let shown = crate::ui_kit::toast::show(ui, free, place, text, lead, actions, extras);
+    if shown.is_none() {
+        ui.ctx().data_mut(|d| d.insert_temp(corner_dropped_key(), true));
+    }
+    shown
 }
 
 /// A click on a joint's glyph: the joint becomes the pick, as its Browser row would (Ctrl/Cmd

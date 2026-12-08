@@ -1885,6 +1885,31 @@ fn corner_toast_does_not_move_for_an_operation_dialog_clear_of_it() {
     }
 }
 
+/// A toast the foot could not hold is not lost: the stack goes to the old place beside the
+/// dialog and stays there while it shows (#27918).
+#[test]
+fn corner_stack_too_tall_for_the_foot_is_shown_beside_the_dialog() {
+    for mode in [LayoutMode::Floating, LayoutMode::Docked] {
+        let mut h = Harness::new();
+        h.app.home.open = false;
+        h.app.preferences.operations_panel = false;
+        h.call("ui.set", json!({"layout": mode}));
+        h.call("ui.resize", json!({"width":1600,"height":1000}));
+        h.app.run("solid.box", json!({"length":40,"width":30,"height":20})).unwrap();
+        h.app.start("solid.fillet");
+        let (job, _keep) = crate::deferred::Deferred::never_done("timeline.roll_to", json!({"position": 1}), h.app.session.revision);
+        h.app.deferred = Some(job);
+        h.app.status_undo = true;
+        h.app.status = Some(("Viewport message".into(), h.app.status_now_ms(), false));
+        h.frames(6);
+        let dialog = h.app.viewport.dialog_rect.expect("the dialog is open");
+        for name in ["toast", "toast:computing"] {
+            let toast = crate::scenario::rect_of(name).unwrap_or_else(|| panic!("{mode:?}: {name} is shown"));
+            assert!(!toast.intersects(dialog), "{mode:?}: {name} {toast:?} over {dialog:?}");
+        }
+    }
+}
+
 /// With a real dialog docked at the right edge, a long status toast stays `TOAST_WIDTH` wide left
 /// of it, clear of everything covered, and goes back to the corner when the dialog closes (#8804).
 #[test]
