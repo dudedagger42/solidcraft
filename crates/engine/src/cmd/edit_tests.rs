@@ -4884,3 +4884,62 @@ fn probe_dfg2_threaded_tube() {
         }
     }
 }
+
+#[test]
+fn probe_dfg2_tube_builds() {
+    let vol = |s: &mut Session| s.execute("inspect.measure", &json!({})).map(|v| v["total"]["volume_mm3"].as_f64().unwrap_or(f64::NAN)).unwrap_or(f64::NAN);
+    let build = |s: &mut Session, how: &str| match how {
+        "cyl_hole" => {
+            run(s, "solid.cylinder", json!({"diameter": 30, "height": 20, "body_name": "Tube"}));
+            run(s, "solid.hole", json!({"position": [0, 0, 20], "direction": [0, 0, -1], "diameter": 22}));
+        }
+        "extrude_rings" => {
+            run(s, "sketch.create", json!({"plane": "XY", "name": "Rings"}));
+            run(s, "sketch.circle.center", json!({"center": [0, 0], "diameter": 30}));
+            run(s, "sketch.circle.center", json!({"center": [0, 0], "diameter": 22}));
+            run(s, "sketch.finish", json!({}));
+            run(s, "solid.extrude", json!({"sketch": "Rings", "distance": 20, "body_name": "Tube"}));
+        }
+        _ => {
+            run(s, "sketch.create", json!({"plane": "XZ", "name": "Wall"}));
+            run(s, "sketch.rectangle.two_point", json!({"p0": [11, 0], "p1": [15, 20]}));
+            run(s, "sketch.finish", json!({}));
+            run(s, "solid.revolve", json!({"sketch": "Wall", "axis": {"origin": [0, 0, 0], "dir": [0, 0, 1]}, "body_name": "Tube"}));
+        }
+    };
+    let threads: [(&str, Option<Value>); 4] = [
+        ("none", None),
+        ("outer_full", Some(json!({"face": [15, 0, 10], "designation": "M30", "modeled": true}))),
+        ("outer_tip", Some(json!({"face": [15, 0, 10], "designation": "M30", "modeled": true, "tip": "both"}))),
+        ("inner_full", Some(json!({"face": [11, 0, 10], "modeled": true}))),
+    ];
+    for how in ["cyl_hole", "extrude_rings", "revolve"] {
+        for (tname, thread) in &threads {
+            for r in [2.0, 3.5] {
+                for ty in ["g2", "constant"] {
+                    let mut s = Session::default();
+                    build(&mut s, how);
+                    let name = format!("{how}/{tname}/r{r}/{ty}");
+                    let plain = vol(&mut s);
+                    if let Some(t) = thread
+                        && let Err(e) = s.execute("solid.thread", t)
+                    {
+                        eprintln!("DFG2T {name}: thread failed: {e}");
+                        break;
+                    }
+                    let sharp = vol(&mut s);
+                    if let Err(e) = s.execute("solid.fillet", &json!({"edges": [[0, 11, 20]], "radius": r, "type": ty})) {
+                        eprintln!("DFG2T {name}: fillet failed: {e}");
+                        continue;
+                    }
+                    let rounded = vol(&mut s);
+                    let d = r * (1.0 - std::f64::consts::FRAC_1_SQRT_2);
+                    match s.execute("face.delete", &json!({"faces": [[0, 11.0 + d, 20.0 - d]]})) {
+                        Ok(_) => eprintln!("DFG2T {name}: delete OK plain {plain:.3} sharp {sharp:.3} rounded {rounded:.3} after {:.3}", vol(&mut s)),
+                        Err(e) => eprintln!("DFG2T {name}: delete ERR plain {plain:.3} sharp {sharp:.3} rounded {rounded:.3}: {e}"),
+                    }
+                }
+            }
+        }
+    }
+}
