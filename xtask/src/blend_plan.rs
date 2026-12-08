@@ -18,7 +18,8 @@
 //!   builds again after an `Err`, that is, either a build ([`is_build`]: a blend, a boolean or a
 //!   pass) sits in an `Err` arm, in the body of an `if` whose condition tests an `Err`, or in an
 //!   `.or_else(..)` handler, or the function tests an `Err` anywhere (an `Err(..)` pattern,
-//!   `matches!` with one, `.is_err()`, `.is_ok()`, `.or_else(..)`) and has two or more builds.
+//!   `matches!` with one, `.is_err()`, `.is_ok()`, `.or_else(..)`) and calls two or more of
+//!   [`BUILD_NAMES`] (the ops passes and their drivers).
 //!   Known looseness: any `Err` pattern counts, so a plain `Err(e) => return Err(e)` plus two
 //!   builds is a site. Empty after BT-55.
 //! - [`LEGACY`]: the corners still built by an old corner or not built at all (1.5), one line per
@@ -52,7 +53,9 @@ const MECHANISM_PATHS: &[(&str, &str)] =
 
 /// The files whose module trees the layer gate reads, and the directories whose `blend*.rs`
 /// files it reads (DESIGN 2.10: `crates/kernel/src/blend*.rs`).
-pub const LAYER_FILES: &[&str] = &["solidcore/crates/solidcore-ops/src/blend.rs", "crates/smlib/src/core/blend.rs", "crates/doc/src/eval.rs"];
+pub const LAYER_FILES: &[&str] = &["solidcore/crates/solidcore-ops/src/blend.rs", "crates/smlib/src/core/blend.rs"];
+/// Read as one file: its submodules are the document's other features.
+pub const LAYER_ALONE: &[&str] = &["crates/doc/src/eval.rs"];
 pub const LAYER_GLOBS: &[&str] = &["crates/kernel/src"];
 
 const BUILD_NAMES: &[&str] = &[
@@ -61,7 +64,6 @@ const BUILD_NAMES: &[&str] = &[
     "blend_on_body",
     "blend_session",
     "blended_within",
-    "boolean",
     "chain_alone",
     "concave_overflow_round",
     "moved_faces_fill",
@@ -73,14 +75,14 @@ const BUILD_NAMES: &[&str] = &[
     "pass_turning_seams",
     "slab_fill",
     "taper",
-    "union_all",
-    "union_apart",
 ];
+
+const BOOLEANS: &[&str] = &["boolean", "union_all", "union_apart"];
 
 /// Whether a call builds a blend, runs a boolean or runs a pass again: `fillet*` and `chamfer*`
 /// (the kernel's and the application's blends) and [`BUILD_NAMES`].
 fn is_build(name: &str) -> bool {
-    name.starts_with("fillet") || name.starts_with("chamfer") || BUILD_NAMES.contains(&name)
+    name.starts_with("fillet") || name.starts_with("chamfer") || BUILD_NAMES.contains(&name) || BOOLEANS.contains(&name)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -157,6 +159,8 @@ impl Finder {
             if self.err_depth > 0 {
                 self.note("retry");
             }
+        }
+        if BUILD_NAMES.contains(&name) {
             let site = self.site();
             self.facts.entry(site).or_default().builds += 1;
         }
@@ -505,6 +509,7 @@ pub fn layer(root: &Path) -> Result<Sites, String> {
     for file in layer_roots(root)? {
         module_files(&file, false, &mut files)?;
     }
+    files.extend(LAYER_ALONE.iter().map(|rel| root.join(rel)));
     files.sort();
     files.dedup();
     let parsed = crate::parallel::map(&files, |file| {
