@@ -622,18 +622,25 @@ fn staying_on_the_point_after_a_switch_does_not_switch_back() {
 }
 
 #[test]
-fn esc_and_right_click_end_a_chain_drawing_arcs_as_they_end_a_line_chain() {
+fn esc_ends_a_chain_drawing_arcs_as_it_ends_a_line_chain_and_right_click_keeps_it() {
     for right_click in [false, true] {
         let mut h = chain_with_a_line(true);
         leave_and_rest(&mut h, [0.0, 0.0], REST);
         click_at(&mut h, [10.0, 10.0]);
         assert_eq!(tool(&h), Some("sketch.arc.tangent"));
         if right_click {
+            // A right-click keeps the chain and opens the view's menu (#26227); Esc closes it.
             let p = h.call("ui.at", json!({"sketch":[20.0, 20.0]}))["result"].clone();
             h.call("ui.click", json!({"x":p[0],"y":p[1],"button":"right"}));
-        } else {
+            h.frames(2);
+            assert!(h.app.viewport.context_menu.is_some());
+            assert_eq!((tool(&h), h.app.tool.as_ref().map(|t| t.pts.len())), (Some("sketch.arc.tangent"), Some(1)));
             h.step(&json!({"key":"Escape"})).unwrap();
+            h.frames(2);
+            assert!(h.app.viewport.context_menu.is_none());
+            assert_eq!(tool(&h), Some("sketch.arc.tangent"));
         }
+        h.step(&json!({"key":"Escape"})).unwrap();
         h.frames(2);
         // The chain has ended and the Line tool is out, with no point placed.
         let t = h.app.tool.as_ref().expect("the Line tool stays out");

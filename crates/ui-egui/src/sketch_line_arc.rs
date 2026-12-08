@@ -273,7 +273,7 @@ fn switch(app: &mut SolveApp) {
     app.set_tool_hint(hint);
 }
 
-/// Right-click or Esc while drawing tangent arcs: the chain ends as a line chain does, and the Line
+/// Esc while drawing tangent arcs: the chain ends as a line chain does, and the Line
 /// tool stays out. False when the tool isn't that.
 pub fn finish(app: &mut SolveApp) -> bool {
     // Dragging an arc out: Esc drops that arc only, and the chain goes on from its point.
