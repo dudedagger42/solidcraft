@@ -53,3 +53,42 @@ fn a_chamfer_of_a_hole_rim_still_builds() {
     let want = std::f64::consts::PI * (5.0 + 1.0 / 3.0);
     assert!((taken - want).abs() < 0.02 * want, "{taken} vs {want}");
 }
+
+/// The split suite's `LBlock` (a 40 x 30 x 10 floor, a 40 x 10 x 20 wall on its back), its floor
+/// split into strips at y = 19 and y = 17.5: the edge's floor face is the strip y 19 to 20.
+fn l_block_two_floor_strips() -> Body {
+    let floor = crate::box_solid(Vec3::new(0.0, 0.0, 0.0), Vec3::new(40.0, 30.0, 10.0)).unwrap();
+    let wall = crate::box_solid(Vec3::new(0.0, 20.0, 10.0), Vec3::new(40.0, 30.0, 30.0)).unwrap();
+    let mut body = boolean(&floor, &wall, BoolOp::Union).unwrap().unwrap();
+    for y in [19.0, 17.5] {
+        let face = body.face_at(Vec3::new(20.0, 10.0, 10.0), 1e-6).unwrap();
+        let plane = Plane::from_normal(Vec3::new(0.0, y, 0.0), Vec3::Y).unwrap();
+        body = crate::split_faces(&body, &[face], &crate::SplitTool::Plane(plane)).unwrap();
+    }
+    body
+}
+
+/// The wrong `LBlock-2strips-floor` bodies are the application's (BT-06). SMLib refuses the 4 mm
+/// round and chamfer (2.49 fits); `fillet_removing` and `chamfer_carrying_face` then call
+/// `concave_overflow_round`, which `carried_on_round` builds: the strip is carried on as a slab,
+/// the blend built there, and only the added material over the strip's outline (y 19 to 20) kept. Known-failing: the right bodies are the unsplit block's, `20640 - 160 pi` and 20320.
+/// What is built is the blend's section over y 19 to 20 alone: the chamfer's trapezoid
+/// `40 * 3.5`, the round's spandrel part `40 * (4 - int_3^4 sqrt(16 - u^2) du)`.
+#[test]
+fn the_wrong_l_block_two_strip_bodies_are_the_carried_on_fallback_s() {
+    let body = l_block_two_floor_strips();
+    let pick = Vec3::new(20.0, 20.0, 10.0);
+    for plain in [fillet(&body, &[pick], 4.0), chamfer(&body, &[pick], 4.0)] {
+        let e = plain.expect_err("SMLib refuses it");
+        assert!(matches!(&e, KernelError::TooLarge(why) if why.contains("2.49 mm")), "{e}");
+    }
+    let (round, gone) = crate::fillet_removing(&body, &[pick], 4.0, FilletTurn::Mitre).unwrap();
+    let chamfered = crate::chamfer_carrying_face(&body, &[pick], 4.0).unwrap();
+    assert!(gone.is_empty());
+    let strip_round = 20160.0 - 160.0 * std::f64::consts::PI + 60.0 * 7f64.sqrt() + 320.0 * 0.75f64.asin();
+    for (got, wrong) in [(&round, strip_round), (&chamfered, 20140.0)] {
+        assert!(got.validity().is_empty(), "{:?}", got.validity());
+        let v = crate::measure(got).unwrap().volume;
+        assert!((v - wrong).abs() <= 1e-6, "{v} vs {wrong}");
+    }
+}
