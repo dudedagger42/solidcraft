@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#13730",
+  "reason": "[G] SMLib G2 fillet: operation: the blend could not be certified within its tolerance in the work allowed (285 spans halved, 384 stations): the G2 section of a rim round that takes almost the whole top face does not certify; the issue saw it run for 20 minutes then 1001 on other kernel configurations"
+}

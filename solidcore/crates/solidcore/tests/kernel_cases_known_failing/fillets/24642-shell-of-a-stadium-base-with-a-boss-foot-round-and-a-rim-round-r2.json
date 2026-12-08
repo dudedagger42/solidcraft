@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#24642",
+  "reason": "[G] Folds: invalid input: shell: a wall of 1.5 mm does not fit, and no thinner wall builds either (the offset of the face the foot round and the base's side share folds: largest wall 2e-23), the foot round of a boss whose side is tangent to the base's side ends at that tangent point"
+}

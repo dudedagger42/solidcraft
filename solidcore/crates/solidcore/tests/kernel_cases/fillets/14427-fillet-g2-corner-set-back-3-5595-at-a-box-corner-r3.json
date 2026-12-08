@@ -1,0 +1,263 @@
+{
+  "area": "fillets",
+  "bodies": {
+    "b2": {
+      "keeping_splines": false,
+      "trusted": true
+    }
+  },
+  "calls": [
+    {
+      "inputs": [],
+      "op": "extrude",
+      "outputs": [
+        "b1"
+      ],
+      "params": {
+        "cap": true,
+        "corner": "curvature",
+        "direction": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "distance": 20.0,
+        "draft": 0.0,
+        "profile": [
+          {
+            "line": {
+              "end": [
+                40.0,
+                0.0,
+                0.0
+              ],
+              "start": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                40.0,
+                30.0,
+                0.0
+              ],
+              "start": [
+                40.0,
+                0.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                0.0,
+                30.0,
+                0.0
+              ],
+              "start": [
+                40.0,
+                30.0,
+                0.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "start": [
+                0.0,
+                30.0,
+                0.0
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "inputs": [
+        "b2"
+      ],
+      "op": "copy",
+      "outputs": [
+        "b4"
+      ],
+      "params": {}
+    },
+    {
+      "inputs": [
+        "b4"
+      ],
+      "op": "tagged",
+      "outputs": [
+        "b5"
+      ],
+      "params": {
+        "operand": 0
+      }
+    },
+    {
+      "code": {
+        "call": "blend",
+        "kind": 6,
+        "operation": "blend::fillet_executive::session::finish"
+      },
+      "error": "not supported yet: a corner of this kind is not supported yet by SMLib's blends at (40.000, 30.000, 20.000): SmBlendSetback: no G1 fill up to degree 9 is certified convex at these setbacks",
+      "inputs": [
+        "b5"
+      ],
+      "op": "blend_setback_open",
+      "params": {
+        "corners": {
+          "kind": "vertex",
+          "picked": [
+            {
+              "at": [
+                [
+                  40.0,
+                  30.0,
+                  20.0
+                ]
+              ],
+              "index": 3
+            }
+          ],
+          "points": [
+            [
+              40.0,
+              30.0,
+              20.0
+            ]
+          ],
+          "tolerance": 2.693582403567252
+        },
+        "edges": {
+          "kind": "edge",
+          "picked": [
+            {
+              "at": [
+                [
+                  40.0,
+                  30.0,
+                  0.0
+                ],
+                [
+                  40.0,
+                  30.0,
+                  20.0
+                ]
+              ],
+              "index": 4
+            },
+            {
+              "at": [
+                [
+                  40.0,
+                  0.0,
+                  20.0
+                ],
+                [
+                  40.0,
+                  30.0,
+                  20.0
+                ]
+              ],
+              "index": 2
+            },
+            {
+              "at": [
+                [
+                  40.0,
+                  30.0,
+                  20.0
+                ],
+                [
+                  0.0,
+                  30.0,
+                  20.0
+                ]
+              ],
+              "index": 3
+            }
+          ],
+          "points": [
+            [
+              40.0,
+              30.0,
+              10.0
+            ],
+            [
+              40.0,
+              15.0,
+              20.0
+            ],
+            [
+              20.0,
+              30.0,
+              20.0
+            ]
+          ],
+          "tolerance": 2.693582403567252
+        },
+        "kind": "round",
+        "setbacks": [
+          3.5595
+        ],
+        "sizes": [
+          3.0,
+          3.0,
+          3.0
+        ]
+      }
+    }
+  ],
+  "case": "14427-fillet-g2-corner-set-back-3-5595-at-a-box-corner-r3",
+  "expected": {
+    "body_count": 1,
+    "method": "no closed form (the G2 patch has none). The expectation is the issue's: the G2 corner at this setback builds one closed valid body. The setback 3.5595: 3.5595 is the least setback at which solidcore's own corner fill is certified convex (#13913); the plain path (rolling-ball corner with the same setback) builds at 3.7 on the released 0.56.0, and the G2 path refuses it",
+    "outcome": "solid",
+    "source": "invariants",
+    "sources": [
+      "tangency-labs/solidcraft#14427"
+    ],
+    "valid_after_reimport": true,
+    "what": "a box 40 x 30 x 20 with its corner (40, 30, 20) rounded 3 on the three edges that meet there (picked at (40, 30, 10), (40, 15, 20) and (20, 30, 20), tangent chain on), Corners: curvature (corner g2), the corner set back 3.5595 along each edge"
+  },
+  "expressible": true,
+  "operation_expressible": true,
+  "outcome": {
+    "engine_error": "step 2 (solid.fillet): invalid input: not supported yet: the fillet with open setback corners meets a corner of this kind at (40.000, 30.000, 20.000), which SMLib's blends do not handle yet (where its edges run on tangentially into each other, or meet in a way no blend corner builds): SmBlendSetback: no G1 fill up to degree 9 is certified convex at these setbacks",
+    "kernel_error": "not supported yet: a corner of this kind is not supported yet by SMLib's blends at (40.000, 30.000, 20.000): SmBlendSetback: no G1 fill up to degree 9 is certified convex at these setbacks",
+    "ran": false
+  },
+  "records": "14427-fillet-g2-corner-set-back-3-5595-at-a-box-corner-r3.bodies.json.gz",
+  "result": [],
+  "rig": {
+    "error": "step 2 (solid.fillet): invalid input: not supported yet: the fillet with open setback corners meets a corner of this kind at (40.000, 30.000, 20.000), which SMLib's blends do not handle yet (where its edges run on tangentially into each other, or meet in a way no blend corner builds): SmBlendSetback: no G1 fill up to degree 9 is certified convex at these setbacks",
+    "known_failing": "[unsupported] [G] NoRoom?",
+    "measured": null,
+    "refused_with": null,
+    "status": "unsupported"
+  },
+  "sources": [
+    "tangency-labs/solidcraft#14427"
+  ],
+  "traced_ops": [
+    "extrude",
+    "copy",
+    "tagged",
+    "blend_setback_open"
+  ],
+  "ungraded": [],
+  "what": "a box 40 x 30 x 20 with its corner (40, 30, 20) rounded 3 on the three edges that meet there (picked at (40, 30, 10), (40, 15, 20) and (20, 30, 20), tangent chain on), Corners: curvature (corner g2), the corner set back 3.5595 along each edge",
+  "why_not": []
+}
