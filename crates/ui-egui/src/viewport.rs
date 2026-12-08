@@ -12770,6 +12770,7 @@ pub(crate) fn transient_messages(app: &mut SolveApp, ui: &egui::Ui, viewport: Re
         && crate::safe_graphics::line(app).is_none()
         && !usage_notice_pending(app)
     {
+        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("sc_corner_stack_height"), 0.0_f32));
         return Vec::new();
     }
     let t = Tokens::get();
@@ -12783,7 +12784,7 @@ pub(crate) fn transient_messages(app: &mut SolveApp, ui: &egui::Ui, viewport: Re
     let view = window_message_rect(app, viewport);
     let mut free = crate::viewport_layout::free_rect(view, &obstacles).shrink(t.space_8);
     if ToastPlace::current(ui.ctx()) == ToastPlace::Corner {
-        free = corner_free(view, &obstacles);
+        free = corner_free(view, &obstacles, corner_need(ui.ctx()));
     }
     // Safe graphics mode (`safe_graphics`): one line with its one button, until closed.
     if let Some(line) = crate::safe_graphics::line(app) {
@@ -13041,6 +13042,11 @@ pub(crate) fn transient_messages(app: &mut SolveApp, ui: &egui::Ui, viewport: Re
         }
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
     }
+    // What the stack took, for the next frame's choice of place (`corner_need`).
+    let top = shown.iter().map(|r| r.top()).reduce(f32::min);
+    let bottom = shown.iter().map(|r| r.bottom()).reduce(f32::max);
+    let stack = top.zip(bottom).map_or(0.0, |(top, bottom)| bottom - top + 2.0 * t.space_8);
+    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("sc_corner_stack_height"), stack));
     // The navigation bar is the chip's anchor, so it doesn't count as something to move past.
     let nav = app.viewport.layout.as_ref().map(|l| l.navigation);
     obstacles.retain(|o| Some(*o) != nav);
@@ -13082,14 +13088,26 @@ pub(crate) use crate::ui_kit::toast::{
 #[cfg(test)]
 use crate::ui_kit::toast::{action_spots as toast_action_spots, action_spots_trailing as toast_action_spots_trailing, countdown_arc};
 
-/// Where the corner stack may go: the largest free rect in a `TOAST_WIDTH` column at the right of
-/// `view`, clear of `obstacles` (the axis view at the top, the view toolbar when a narrow
-/// window brings it under the column, docked panels), less the usual margin. A pane at the right
+/// The height the corner stack needs in its foot: a toast with buttons and one more above it, or
+/// what the stack took last frame if that was more.
+pub(crate) fn corner_need(ctx: &egui::Context) -> f32 {
+    let last = ctx.data(|d| d.get_temp::<f32>(egui::Id::new("sc_corner_stack_height"))).unwrap_or(0.0);
+    last.max(CORNER_FOOT_FLOOR * Tokens::get().space_8)
+}
+
+/// [`corner_need`]'s floor, in `space_8`s.
+const CORNER_FOOT_FLOOR: f32 = 20.0;
+
+/// Where the corner stack may go: in a `TOAST_WIDTH` column at the right of `view`, clear of
+/// `obstacles` (the axis view at the top, the view toolbar when a narrow window brings it under
+/// the column, docked panels), less the usual margin. The column's foot, below whatever hangs into
+/// it, comes first when it has `need` of height, so a short dialog leaves the corner alone (#27918);
+/// otherwise the largest free rect in the column. A pane at the right
 /// edge (an edge-docked dialog, the Assistant) moves the column, at full width, to its left edge
 /// rather than leaving a strip beside it (#8804, as the frame-rate readout does, #6755). The first
 /// candidate column that is `TOAST_WIDTH` wide and high enough wins, otherwise the best of the rest:
 /// a tall enough place beats a flat one, then the wider.
-pub(crate) fn corner_free(view: Rect, obstacles: &[Rect]) -> Rect {
+pub(crate) fn corner_free(view: Rect, obstacles: &[Rect], need: f32) -> Rect {
     let t = Tokens::get();
     let width = TOAST_WIDTH + 2.0 * t.space_8;
     // The column's right edge: the view's, then each obstacle's left edge, nearest the corner first (at most 16).
@@ -13103,16 +13121,14 @@ pub(crate) fn corner_free(view: Rect, obstacles: &[Rect]) -> Rect {
     for right in rights {
         let left = (right - width).max(view.left());
         let column = Rect::from_min_max(pos2(left, view.top()), pos2(right, view.bottom()));
-        // The corner first: the column's foot below whatever hangs into it, so a short dialog above
-        // the corner leaves the toast where it was (#27918); the largest free rect would be a
-        // taller but narrower strip beside the dialog.
+        // The foot first: the largest free rect can be a narrow strip beside a short dialog.
         let foot_top = obstacles
             .iter()
             .filter(|o| o.is_finite() && o.min.x < column.right() && o.max.x > column.left() && o.min.y < column.bottom())
             .map(|o| o.bottom())
             .fold(column.top(), f32::max);
         let foot = Rect::from_min_max(pos2(column.left(), foot_top.min(column.bottom())), column.max).shrink(t.space_8);
-        let free = if foot.is_positive() && foot.height() >= min_height && foot.width() >= TOAST_WIDTH - 0.5 {
+        let free = if foot.is_positive() && foot.height() >= need.max(min_height) && foot.width() >= TOAST_WIDTH - 0.5 {
             foot
         } else {
             crate::viewport_layout::free_rect(column, obstacles).shrink(t.space_8)

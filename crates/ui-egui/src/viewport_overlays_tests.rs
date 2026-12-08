@@ -961,7 +961,7 @@ fn toast_stays_in_free_content_above_history_and_navigation() {
                             + solidcraft_theme::Tokens::get().space_8;
                         view.max.y = (view.bottom() - clearance).max(view.top());
                     }
-                    let free = corner_free(view, &obstacles);
+                    let free = corner_free(view, &obstacles, CORNER_FOOT_FLOOR * Tokens::get().space_8);
                     if let Some(toast) = crate::scenario::rect_of("toast") {
                         assert!(toast.is_finite() && toast.is_positive());
                         assert!(content.contains_rect(toast), "{mode:?}, {scale}, {width}x{height}: {toast:?}");
@@ -1786,11 +1786,11 @@ fn corner_toasts_move_left_of_a_pane_at_the_right_edge_at_full_width() {
     let t = Tokens::get();
     let view = Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 1000.0));
     let axis = Rect::from_min_max(pos2(1600.0 - 8.0 - 110.0, 8.0), pos2(1592.0, 118.0));
-    let alone = corner_free(view, &[axis]);
+    let alone = corner_free(view, &[axis], 0.0);
     assert!((alone.right() - (view.right() - t.space_8)).abs() < 0.01, "no pane keeps the corner: {alone:?}");
     for width in [230.0, 280.0, 480.0, 760.0] {
         let pane = Rect::from_min_max(pos2(1600.0 - 8.0 - width, 40.0), pos2(1592.0, 990.0));
-        let free = corner_free(view, &[axis, pane]);
+        let free = corner_free(view, &[axis, pane], 0.0);
         assert!(free.width() >= TOAST_WIDTH - 0.5, "{width}: squeezed to {free:?}");
         assert!(!free.intersects(pane), "{width}: {free:?} over {pane:?}");
         assert!(free.right() <= pane.left() - t.space_8 + 0.01, "{width}: {free:?} not left of {pane:?}");
@@ -1800,7 +1800,7 @@ fn corner_toasts_move_left_of_a_pane_at_the_right_edge_at_full_width() {
     let small = Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 1000.0));
     let axis = Rect::from_min_max(pos2(1000.0 - 8.0 - 110.0, 8.0), pos2(992.0, 118.0));
     let pane = Rect::from_min_max(pos2(1000.0 - 8.0 - 760.0, 40.0), pos2(992.0, 990.0));
-    let free = corner_free(small, &[axis, pane]);
+    let free = corner_free(small, &[axis, pane], 0.0);
     assert!(free.width() > 40.0 && free.height() >= 8.0 * t.space_8, "a strip too flat to show a toast: {free:?}");
     assert!(!free.intersects(pane), "{free:?} over {pane:?}");
     // Hostile input never panics or loops, and gives a finite rect or nothing.
@@ -1815,7 +1815,7 @@ fn corner_toasts_move_left_of_a_pane_at_the_right_edge_at_full_width() {
         (Rect::NOTHING, vec![axis]),
     ];
     for (v, obstacles) in &cases {
-        let free = corner_free(*v, obstacles);
+        let free = corner_free(*v, obstacles, 0.0);
         assert!(!free.is_positive() || (free.is_finite() && v.contains_rect(free)), "{free:?} in {v:?}");
     }
 }
@@ -1827,14 +1827,39 @@ fn corner_toast_stays_in_the_corner_below_a_short_pane_at_the_right_edge() {
     let t = Tokens::get();
     let view = Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 1000.0));
     let axis = Rect::from_min_max(pos2(1600.0 - 8.0 - 110.0, 8.0), pos2(1592.0, 118.0));
-    let alone = corner_free(view, &[axis]);
+    let alone = corner_free(view, &[axis], CORNER_FOOT_FLOOR * Tokens::get().space_8);
     for (top, bottom) in [(278.0, 762.0), (130.0, 500.0), (200.0, 840.0)] {
         let pane = Rect::from_min_max(pos2(1330.0, top), pos2(1592.0, bottom));
-        let free = corner_free(view, &[axis, pane]);
+        let free = corner_free(view, &[axis, pane], CORNER_FOOT_FLOOR * Tokens::get().space_8);
         assert!((free.right() - alone.right()).abs() < 0.01, "{top}-{bottom}: moved off the right edge: {free:?}");
         assert!((free.bottom() - alone.bottom()).abs() < 0.01, "{top}-{bottom}: moved off the bottom: {free:?}");
         assert!(!free.intersects(pane), "{free:?} over {pane:?}");
         assert!(free.width() >= TOAST_WIDTH - 0.5 && free.height() >= 8.0 * t.space_8, "{free:?}");
+    }
+}
+
+/// A pane ending only a little above the corner leaves a foot too short for the stack: the stack
+/// goes left of the pane, and every toast, one with buttons and two stacked, is shown clear of it.
+#[test]
+fn corner_stack_with_buttons_is_never_lost_in_a_short_foot() {
+    let ctx = crate::fonts::test_context();
+    let t = Tokens::get();
+    let view = Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 1000.0));
+    let pane = Rect::from_min_max(pos2(1330.0, 278.0), pos2(1592.0, 1000.0 - 80.0));
+    let mut free = corner_free(view, &[pane], CORNER_FOOT_FLOOR * t.space_8);
+    assert!(!free.intersects(pane), "{free:?} over {pane:?}");
+    let mut shown = Vec::new();
+    draw(&ctx, |ui| {
+        for (text, actions) in [("Computing", &[][..]), ("Could not apply the change to the design", &[("Undo", ToastKind::Primary)][..])] {
+            let toast = paint_toast_ext(ui, free, text.into(), ToastLead::Dot(true), actions, ToastExtras::default()).expect("every toast is shown");
+            free.max.y = toast.rect.top() - t.space_8;
+            shown.push(toast.rect);
+        }
+        let last = paint_toast_ext(ui, free, "Third".into(), ToastLead::Dot(false), &[], ToastExtras::default()).expect("the third is shown");
+        shown.push(last.rect);
+    });
+    for r in &shown {
+        assert!(!r.intersects(pane), "{r:?} over {pane:?}");
     }
 }
 
