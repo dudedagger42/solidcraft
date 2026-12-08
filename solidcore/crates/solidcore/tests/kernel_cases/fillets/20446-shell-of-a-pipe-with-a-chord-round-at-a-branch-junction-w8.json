@@ -262,6 +262,13 @@
       "made": "b16"
     }
   ],
+  "rig": {
+    "error": "call 8 (shell) refused: the body is not a closed solid facing out: its pointer check fails",
+    "known_failing": "[unsupported] [P] call 8 (shell) refused: the body is not a closed solid facing out: its pointer check fails. The issue is closed (#25171, in the track: its ops test a_pipe_with_a_chord_rounded_branch_shells_inward builds this shape from primitives), but this entry's operand record is the chord round as exported from the released 0.56.0 (before the fix; its ring is closed only to about 1.7e-10, the thread's diagnosis), and the track's shell does not replay on it; re-export the operand on a build from the track and the listing comes off",
+    "measured": null,
+    "refused_with": null,
+    "status": "fail"
+  },
   "sources": [
     "tangency-labs/solidcraft#20446"
   ],
