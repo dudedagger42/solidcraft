@@ -6,6 +6,7 @@
 mod app_geometry;
 mod app_icons;
 mod assets;
+mod blend_plan;
 mod book;
 mod ci;
 mod external_corpus;
@@ -159,6 +160,12 @@ commands:
                   geometry: fails on a function outside display, export, previews and mesh bodies
                   that uses a mesh and xtask/mesh-decisions/ does not list, and on a listed one
                   that no longer does (the list only shrinks)
+  blend-plan [--print]
+                  the blend track's gates (blend-track/DESIGN.md 2.10): fails on a function that
+                  reads a mechanism's own value outside the plan's producers (xtask/blend-plan/consumers.txt),
+                  on one that matches a blend error to try another construction (layer.txt), and on a
+                  listed site that is gone (the lists only shrink); legacy-corners.txt names the
+                  corners still built by an old corner or not built; --print writes the current sites
   app-geometry [--print] [--base REF]
                   check that apps compute no geometry: fails on a function in crates/doc, engine,
                   ui-egui, io, kernel or geom that does vector maths, solves or mesh queries, is
@@ -212,7 +219,7 @@ commands:
   ci [--all] [--base REF]
                   the check before a push: runs what the change needs. Always fmt --check,
                   assets, icons, licences --check, lists, skills, layers, shared, ui-containers,
-                  mesh-decisions, app-geometry, ui-text-ids, clippy -D warnings, then the tests with the wasm
+                  mesh-decisions, blend-plan, app-geometry, ui-text-ids, clippy -D warnings, then the tests with the wasm
                   check alongside, then web-offline-test when Chrome is installed; and, when the
                   branch (against the merge-base with REF, default origin/main) changes their
                   paths, i18n --check, kernel-cases --coverage, plugin-examples and the
@@ -254,6 +261,7 @@ fn main() -> ExitCode {
         Some("fold-pending") => pending::run(&root()),
         Some("skills") => skills::run(&root()),
         Some("mesh-decisions") => mesh_decisions::run(&root()),
+        Some("blend-plan") => blend_plan::run(&root(), &rest),
         Some("app-geometry") => app_geometry::run(&root(), &rest),
         Some("ui-text-ids") => ui_text_ids::run(&root(), &rest),
         Some("fmt") => match rest[..] {
