@@ -151,8 +151,9 @@ several corners at once: pick the corners, set the size once, and every corner i
 cut alike in one undo step.
 
 Line draws a chain: each click adds a segment from the last point, and Esc (or **End Chain** in
-the right-click menu) ends the chain. While any shape is being drawn, a right-click keeps it and
-opens the sketch's menu; Esc closes the menu, then ends the shape, then the tool. To draw one separate line with a press, a drag and the release instead, turn on
+the right-click menu) ends the chain. A click on the chain's first point closes the outline and
+ends the Line tool. While any shape is being drawn, a right-click keeps it and opens the
+sketch's menu; Esc closes the menu, then ends the shape, then the tool. To draw one separate line with a press, a drag and the release instead, turn on
 **Preferences › Sketch › Press and drag draws one line**: the line runs from where you press to
 where you let go, snapping and lining up as clicks do, and ends there; clicks still draw a
 chain, and a drag shorter than about 24 points is still a click.

@@ -289,6 +289,29 @@ pub fn finish(app: &mut SolveApp) -> bool {
     true
 }
 
+/// The chain's last segment ends on the point its first began at: the outline is closed, and the
+/// Line tool is done.
+pub fn closed(app: &SolveApp, t: &Tool) -> bool {
+    if t.cmd != LINE && !in_arc_mode(t) {
+        return false;
+    }
+    let (Some(first), Some(last)) = (t.chain.back.get(1).and_then(|b| b.1.as_deref()), t.chain.curve.as_deref()) else { return false };
+    let state = crate::open_meshing::session_world(&app.session);
+    let Some(sketch) = app.session.active_sketch.and_then(|s| state.sketch(s)).map(|ss| &ss.sketch) else { return false };
+    let (Some(start), Some(end)) = (sketch.resolve_point(&format!("{first}.start")), sketch.resolve_point(&format!("{last}.end"))) else {
+        return false;
+    };
+    // Two lines back onto the start only retrace the first: an outline of lines takes three.
+    let segments = t.chain.back.iter().skip(1).filter_map(|b| b.1.as_deref()).chain([last]);
+    let arc = segments.clone().any(|id| {
+        sketch
+            .curve_index(id)
+            .and_then(|i| sketch.curves.get(i))
+            .is_some_and(|c| !matches!(c.kind, solidcraft_engine::sketch::CurveKind::Line { .. }))
+    });
+    start == end && (arc || segments.count() >= 3)
+}
+
 /// A click while drawing tangent arcs: the arc, by the tangent arc command, tangent to the chain's
 /// last curve, its end the chain's new last point.
 pub fn place_arc(app: &mut SolveApp, tool: &mut Tool, end: &(Vec2, Option<String>)) {
@@ -307,6 +330,9 @@ pub fn place_arc(app: &mut SolveApp, tool: &mut Tool, end: &(Vec2, Option<String
         tool.pts = vec![(end.0, Some(format!("{id}.end")))];
         if let Some(start) = drawn_from {
             tool.chain.placed(id, start);
+        }
+        if closed(app, tool) {
+            crate::sketch_tools::end_tool();
         }
     }
 }
