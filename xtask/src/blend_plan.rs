@@ -7,8 +7,8 @@
 //!   `rolled_faces`, `rolled_edges`, `rollover_proof` (a field, a method, a struct field or a
 //!   variable of that name), the paths `FilletGeomType::TangentRollover`,
 //!   `FilletGeomType::CliffRollover`, `FilletEdgeType::OnEdge`, `FilletEdgeType::OnExtendEdge`,
-//!   and `.solver` / `.geom` in a file that works on the plan (under `blend/plan/`, or naming
-//!   `blend::plan::`), where the field is a `Piece`'s. Read from the non-test Rust of the crates
+//!   and `.solver` / `.geom` in a file under `blend/plan/` (where the field is a `Piece`'s; the old
+//!   mechanism's own `.solver` and `.geom` are not `Piece`s). Read from the non-test Rust of the crates
 //!   under `solidcore/crates`, the goldens harness excepted. Empty after BT-58.
 //! - Invariant 7, [`LAYER`]: nothing above the session matches a blend error to try another
 //!   construction. A function of the files in [`LAYER_FILES`] is a site by one of these patterns:
@@ -352,8 +352,8 @@ pub fn consumers(root: &Path) -> Result<Sites, String> {
         if is_producer(&rel) {
             return Ok(Sites::new());
         }
-        let (ast, source) = parse(file)?;
-        let plan_file = rel.starts_with(&format!("{PLAN_DIR}/")) || source.contains("blend::plan::");
+        let (ast, _) = parse(file)?;
+        let plan_file = rel.starts_with(&format!("{PLAN_DIR}/"));
         Ok::<_, String>(scan_file(&ast, Gate::Consumers { plan_file }).into_iter().map(|(f, p)| (format!("{rel}:{f}"), p)).collect())
     })?;
     let mut found = Sites::new();
