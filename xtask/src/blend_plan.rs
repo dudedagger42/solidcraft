@@ -11,11 +11,16 @@
 //!   mechanism's own `.solver` and `.geom` are not `Piece`s). Read from the non-test Rust of the crates
 //!   under `solidcore/crates`, the goldens harness excepted. Empty after BT-58.
 //! - Invariant 7, [`LAYER`]: nothing above the session matches a blend error to try another
-//!   construction. A function of the files in [`LAYER_FILES`] is a site by one of these patterns:
-//!   a call of a `*_in_turns` driver, `set_roll_over_pass`, `roll_over`, `with_largest_fit`,
-//!   `largest_that_fits` or `largest_that_fits_within`; the `.roll_overs` field
-//!   (`Stopped::roll_overs`); or `retry`: it tests an `Err` (an `Err(..)` pattern, `.is_err()`,
-//!   `.or_else(..)`) and calls two or more of [`BUILDS`]. Empty after BT-55.
+//!   construction. A function of the module trees of [`LAYER_FILES`] and of the files
+//!   `crates/kernel/src/blend*.rs` is a site by one of these patterns: a call of a `*_in_turns`
+//!   driver, `set_roll_over_pass`, `roll_over`, `with_largest_fit`, `largest_that_fits` or
+//!   `largest_that_fits_within`; the `.roll_overs` field (`Stopped::roll_overs`); or `retry`: it
+//!   builds again after an `Err`, that is, either a build ([`is_build`]: a blend, a boolean or a
+//!   pass) sits in an `Err` arm, in the body of an `if` whose condition tests an `Err`, or in an
+//!   `.or_else(..)` handler, or the function tests an `Err` anywhere (an `Err(..)` pattern,
+//!   `matches!` with one, `.is_err()`, `.is_ok()`, `.or_else(..)`) and has two or more builds.
+//!   Known looseness: any `Err` pattern counts, so a plain `Err(e) => return Err(e)` plus two
+//!   builds is a site. Empty after BT-55.
 //! - [`LEGACY`]: the corners still built by an old corner or not built at all (1.5), one line per
 //!   `<FilletCornerKind>/<SetbackDecline>` pair that still occurs and one per `Unbuilt/<variant>`.
 //!   The census (BT-16) says which occur; this check keeps the names real and the list sorted.
@@ -45,31 +50,38 @@ const ROLLED: &[&str] = &["rolled_faces", "rolled_edges", "rollover_proof"];
 const MECHANISM_PATHS: &[(&str, &str)] =
     &[("FilletGeomType", "TangentRollover"), ("FilletGeomType", "CliffRollover"), ("FilletEdgeType", "OnEdge"), ("FilletEdgeType", "OnExtendEdge")];
 
-pub const LAYER_FILES: &[&str] = &[
-    "solidcore/crates/solidcore-ops/src/blend.rs",
-    "crates/kernel/src/blend.rs",
-    "crates/kernel/src/blend_corner.rs",
-    "crates/kernel/src/blend_smlib.rs",
-    "crates/kernel/src/blend_variable.rs",
-    "crates/smlib/src/core/blend.rs",
-    "crates/doc/src/eval.rs",
-];
+/// The files whose module trees the layer gate reads, and the directories whose `blend*.rs`
+/// files it reads (DESIGN 2.10: `crates/kernel/src/blend*.rs`).
+pub const LAYER_FILES: &[&str] = &["solidcore/crates/solidcore-ops/src/blend.rs", "crates/smlib/src/core/blend.rs", "crates/doc/src/eval.rs"];
+pub const LAYER_GLOBS: &[&str] = &["crates/kernel/src"];
 
-/// The calls that build a blend, run a pass or run a boolean on the result: two of them in a
-/// function that tests an `Err` is a retry.
-const RETRY_CALLS: &[&str] = &[
+const BUILD_NAMES: &[&str] = &[
     "blend_impl",
     "blend_impl_in",
     "blend_on_body",
     "blend_session",
+    "blended_within",
+    "boolean",
     "chain_alone",
-    "chamfer_sides_impl",
-    "fillet_removing",
-    "fillet_turning",
+    "concave_overflow_round",
+    "moved_faces_fill",
+    "or_carried_on",
+    "over_body_alone",
     "pass",
     "pass_on",
     "pass_or_refuse",
+    "pass_turning_seams",
+    "slab_fill",
+    "taper",
+    "union_all",
+    "union_apart",
 ];
+
+/// Whether a call builds a blend, runs a boolean or runs a pass again: `fillet*` and `chamfer*`
+/// (the kernel's and the application's blends) and [`BUILD_NAMES`].
+fn is_build(name: &str) -> bool {
+    name.starts_with("fillet") || name.starts_with("chamfer") || BUILD_NAMES.contains(&name)
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Gate {
@@ -90,6 +102,8 @@ struct Finder {
     scope: Vec<String>,
     found: Sites,
     facts: BTreeMap<String, Facts>,
+    /// How many `Err` arms, `if` bodies on an `Err` test and `.or_else` handlers the visit is in.
+    err_depth: usize,
 }
 
 impl Finder {
@@ -139,7 +153,10 @@ impl Finder {
         {
             self.note(format!("{name}()"));
         }
-        if RETRY_CALLS.contains(&name) {
+        if is_build(name) {
+            if self.err_depth > 0 {
+                self.note("retry");
+            }
             let site = self.site();
             self.facts.entry(site).or_default().builds += 1;
         }
@@ -153,6 +170,16 @@ impl Finder {
     }
 
     fn macro_args(&mut self, mac: &syn::Macro) {
+        if mac.path.is_ident("matches")
+            && let Ok((expr, pat, guard)) = mac.parse_body_with(matches_args)
+        {
+            self.visit_expr(&expr);
+            self.visit_pat(&pat);
+            if let Some(guard) = &guard {
+                self.visit_expr(guard);
+            }
+            return;
+        }
         let parser = syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated;
         if let Ok(args) = mac.parse_body_with(parser) {
             for e in &args {
@@ -173,6 +200,62 @@ impl Finder {
         }
         self.found
     }
+}
+
+/// The arguments of `matches!(expr, pat if guard)`.
+fn matches_args(input: syn::parse::ParseStream) -> syn::Result<(syn::Expr, syn::Pat, Option<syn::Expr>)> {
+    let expr: syn::Expr = input.parse()?;
+    input.parse::<syn::Token![,]>()?;
+    let pat = syn::Pat::parse_multi_with_leading_vert(input)?;
+    let guard = if input.peek(syn::Token![if]) {
+        input.parse::<syn::Token![if]>()?;
+        Some(input.parse::<syn::Expr>()?)
+    } else {
+        None
+    };
+    if input.peek(syn::Token![,]) {
+        input.parse::<syn::Token![,]>()?;
+    }
+    Ok((expr, pat, guard))
+}
+
+/// Whether a pattern or an expression tests an `Err`: an `Err(..)` pattern, `.is_err()`,
+/// `.is_ok()`, `.or_else(..)`, in a `matches!` too.
+#[derive(Default)]
+struct ErrProbe(bool);
+
+impl<'ast> Visit<'ast> for ErrProbe {
+    fn visit_pat_tuple_struct(&mut self, p: &'ast syn::PatTupleStruct) {
+        self.0 |= p.path.segments.last().is_some_and(|s| s.ident == "Err");
+        visit::visit_pat_tuple_struct(self, p);
+    }
+
+    fn visit_expr_method_call(&mut self, e: &'ast syn::ExprMethodCall) {
+        self.0 |= is_err_method(&e.method.to_string());
+        visit::visit_expr_method_call(self, e);
+    }
+
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        if mac.path.is_ident("matches")
+            && let Ok((expr, pat, guard)) = mac.parse_body_with(matches_args)
+        {
+            self.visit_expr(&expr);
+            self.visit_pat(&pat);
+            if let Some(guard) = &guard {
+                self.visit_expr(guard);
+            }
+        }
+    }
+}
+
+fn is_err_method(name: &str) -> bool {
+    matches!(name, "is_err" | "is_ok" | "or_else")
+}
+
+fn tests_err(probe: impl FnOnce(&mut ErrProbe)) -> bool {
+    let mut p = ErrProbe::default();
+    probe(&mut p);
+    p.0
 }
 
 impl<'ast> Visit<'ast> for Finder {
@@ -244,10 +327,41 @@ impl<'ast> Visit<'ast> for Finder {
         let name = e.method.to_string();
         self.named(&name);
         self.call(&name);
-        if matches!(name.as_str(), "is_err" | "or_else") {
+        if is_err_method(&name) {
             self.err_test();
         }
-        visit::visit_expr_method_call(self, e);
+        if name == "or_else" {
+            self.visit_expr(&e.receiver);
+            self.err_depth += 1;
+            for a in &e.args {
+                self.visit_expr(a);
+            }
+            self.err_depth -= 1;
+        } else {
+            visit::visit_expr_method_call(self, e);
+        }
+    }
+
+    fn visit_arm(&mut self, a: &'ast syn::Arm) {
+        self.visit_pat(&a.pat);
+        if let Some((_, guard)) = &a.guard {
+            self.visit_expr(guard);
+        }
+        let on_err = tests_err(|p| p.visit_pat(&a.pat));
+        self.err_depth += usize::from(on_err);
+        self.visit_expr(&a.body);
+        self.err_depth -= usize::from(on_err);
+    }
+
+    fn visit_expr_if(&mut self, e: &'ast syn::ExprIf) {
+        self.visit_expr(&e.cond);
+        let on_err = tests_err(|p| p.visit_expr(&e.cond));
+        self.err_depth += usize::from(on_err);
+        self.visit_block(&e.then_branch);
+        self.err_depth -= usize::from(on_err);
+        if let Some((_, other)) = &e.else_branch {
+            self.visit_expr(other);
+        }
     }
 
     fn visit_expr_call(&mut self, e: &'ast syn::ExprCall) {
@@ -308,7 +422,7 @@ impl<'ast> Visit<'ast> for Finder {
 }
 
 fn scan_file(ast: &syn::File, gate: Gate) -> Sites {
-    let mut finder = Finder { gate, scope: Vec::new(), found: BTreeMap::new(), facts: BTreeMap::new() };
+    let mut finder = Finder { gate, scope: Vec::new(), found: BTreeMap::new(), facts: BTreeMap::new(), err_depth: 0 };
     finder.visit_file(ast);
     finder.finish()
 }
@@ -361,17 +475,46 @@ pub fn consumers(root: &Path) -> Result<Sites, String> {
     Ok(found)
 }
 
-pub fn layer(root: &Path) -> Result<Sites, String> {
-    let mut found = Sites::new();
+/// The layer gate's roots: [`LAYER_FILES`] and each `blend*.rs` of [`LAYER_GLOBS`], test files left out.
+fn layer_roots(root: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut roots: Vec<PathBuf> = Vec::new();
     for rel in LAYER_FILES {
         let file = root.join(rel);
         if !file.is_file() {
             return Err(format!("{rel} is a layer-gate file but does not exist: take it off LAYER_FILES in xtask/src/blend_plan.rs"));
         }
-        let (ast, _) = parse(&file)?;
-        for (f, p) in scan_file(&ast, Gate::Layer) {
-            found.insert(format!("{rel}:{f}"), p);
-        }
+        roots.push(file);
+    }
+    for dir in LAYER_GLOBS {
+        let path = root.join(dir);
+        let mut found: Vec<PathBuf> = std::fs::read_dir(&path)
+            .map_err(|e| format!("{}: {e}", path.display()))?
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| {
+                p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("blend") && n.ends_with(".rs") && !n.ends_with("_tests.rs"))
+            })
+            .collect();
+        found.sort();
+        roots.extend(found);
+    }
+    Ok(roots)
+}
+
+pub fn layer(root: &Path) -> Result<Sites, String> {
+    let mut files = Vec::new();
+    for file in layer_roots(root)? {
+        module_files(&file, false, &mut files)?;
+    }
+    files.sort();
+    files.dedup();
+    let parsed = crate::parallel::map(&files, |file| {
+        let (ast, _) = parse(file)?;
+        let rel = relative(root, file);
+        Ok::<_, String>(scan_file(&ast, Gate::Layer).into_iter().map(|(f, p)| (format!("{rel}:{f}"), p)).collect::<Sites>())
+    })?;
+    let mut found = Sites::new();
+    for sites in parsed {
+        found.extend(sites?);
     }
     Ok(found)
 }
@@ -488,6 +631,9 @@ fn legacy(root: &Path, text: &str) -> Result<String, String> {
         }
     }
     if problems.is_empty() {
+        if lines.is_empty() && declines.is_none() {
+            return Ok("legacy-corners: not seeded yet (it waits for BT-61's class and BT-16's census)".to_owned());
+        }
         Ok(format!("legacy-corners: {} corners still built by an old corner or not built", lines.len()))
     } else {
         Err(format!("{} problem(s):\n  {}", problems.len(), problems.join("\n  ")))
@@ -556,6 +702,32 @@ mod tests {
         assert_eq!(patterns(&s, "drive"), ["crossing_in_turns()", "roll_over()", "set_roll_over_pass()"]);
         assert_eq!(patterns(&s, "fit"), ["largest_that_fits()", "with_largest_fit()"]);
         assert_eq!(patterns(&s, "stopped"), [".roll_overs"]);
+    }
+
+    #[test]
+    fn a_retry_builds_again_after_an_err() {
+        let s = layer_sites(
+            r#"
+            fn in_an_err_arm(b: &Body) -> R { match go(b) { Ok(x) => x, Err(_) => fillet(b, 0.5) } }
+            fn in_an_if_let(b: &Body) { if let Err(e) = go(b) { chamfer(b, e) } }
+            fn after_is_err(b: &Body) { let r = go(b); if r.is_err() { concave_overflow_round(b) } }
+            fn in_or_else(b: &Body) -> R { go(b).or_else(|_| boolean(b, b)) }
+            fn sequential(b: &Body) { let first = pass_on(b); if first.is_ok() { return first } pass_on(b) }
+            fn guarded(b: &Body) { let first = pass_on(b); let again = matches!(&first, Err(Refused::Error(e)) if seam(e)).then(|| pass_turning_seams(b)); }
+            fn one_build_after_a_test(b: &Body) { match go(b) { Err(e) => log(e), Ok(_) => {} } fillet(b, 1.0); }
+            fn two_builds_no_test(b: &Body) { fillet(b, 1.0); fillet(b, 2.0); }
+            fn an_err_before_the_build(b: &Body) { if let Err(e) = go(b) { log(e) } else { fillet(b, 1.0) } }
+            "#,
+        );
+        let keys: Vec<&str> = s.keys().map(String::as_str).collect();
+        assert_eq!(keys, ["after_is_err", "guarded", "in_an_err_arm", "in_an_if_let", "in_or_else", "sequential"]);
+        assert!(s.values().all(|p| p.len() == 1 && p.contains("retry")));
+    }
+
+    #[test]
+    fn matches_with_a_guard_is_read() {
+        let (e, pat, guard) = syn::parse::Parser::parse_str(matches_args, "&first, Err(Refused::Error(e)) | Err(_) if seam(e),").unwrap();
+        assert!(matches!(e, syn::Expr::Reference(_)) && matches!(pat, syn::Pat::Or(_)) && guard.is_some());
     }
 
     const LISTED: &str = "# note\na.rs:f rolled_edges, rolled_faces\nb.rs:g .roll_overs\n";
