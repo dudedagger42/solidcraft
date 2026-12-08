@@ -5661,7 +5661,7 @@ mod split_suite {
                 _ => false,
             };
             if !today {
-                wrong.push(format!("{} {level:?}: {}", r.id, o.sorted(r.expect)));
+                wrong.push(format!("{} {level:?}: {o:?}", r.id));
             }
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
