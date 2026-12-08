@@ -5396,9 +5396,6 @@ mod split_suite {
         }
     }
 
-    /// The kernel's fillet session alone on `b`: prepare, corners (a chamfer's bevelled, as
-    /// ops makes them), filleting, then stitch. With `plan`, the canonical form of the plan the
-    /// session recorded, on the body as it was before the blend.
     /// The session's preparation of `es` as ops prepares them; `sizes` one for every edge, or
     /// one each.
     fn prepare(
@@ -5422,6 +5419,9 @@ mod split_suite {
         }
     }
 
+    /// The kernel's fillet session alone on `b`: prepare, corners (a chamfer's bevelled, as
+    /// ops makes them), filleting, then stitch. With `plan`, the canonical form of the plan the
+    /// session recorded, on the body as it was before the blend.
     fn session_level(
         b: &Body,
         kind: Blend,
@@ -5649,6 +5649,24 @@ mod split_suite {
             "the corner is the old 4x3 corner, which has no blend class: NotRecorded and              PieceWithoutEvent at the vertex (BT-16, BT-46)",
         ),
     ];
+
+    /// The unsplit Setback rows blend something: their volume is below their base's.
+    #[test]
+    fn unsplit_setback_rows_remove_material() {
+        let all = outcomes();
+        for (i, r) in SPLIT_ROWS.iter().enumerate() {
+            if !matches!(r.expect, Expect::Unsplit) {
+                continue;
+            }
+            let base = base_body(r.base).volume(1e-9).unwrap();
+            for got in &all[reference(r)] {
+                let Outcome::Built { volume, .. } = got else {
+                    continue;
+                };
+                assert!(*volume < base, "{} (row {i}): {volume} is not below {base}", r.id);
+            }
+        }
+    }
 
     /// Invariant 3 on the plans: the canonical plan of a split row the session builds agrees
     /// with its unsplit base's (and has no defect), except the rows of `PLAN_FAILS`, which
@@ -6107,10 +6125,14 @@ mod split_suite {
             let body = if *unsplit { "unsplit" } else { "split" };
             match seen {
                 Ok(corners) => {
+                    let id = match (kind, r.id.strip_suffix("-chamfer")) {
+                        (Blend::Round, Some(p)) => format!("{p}-round"),
+                        _ => r.id.to_string(),
+                    };
                     for c in corners {
                         println!(
-                            "CORNER|{}|{kind:?}|{body}|({:.3}, {:.3}, {:.3})|{}|{}|{}/{}",
-                            r.id, c.at[0], c.at[1], c.at[2], c.kind, c.event, c.blended, c.all
+                            "CORNER|{id}|{kind:?}|{body}|({:.3}, {:.3}, {:.3})|{}|{}|{}/{}",
+                            c.at[0], c.at[1], c.at[2], c.kind, c.event, c.blended, c.all
                         );
                     }
                 }
