@@ -13118,6 +13118,12 @@ pub(crate) fn corner_need(ctx: &egui::Context) -> f32 {
 /// [`corner_need`]'s floor, in `space_8`s.
 const CORNER_FOOT_FLOOR: f32 = 12.0;
 
+/// [`corner_free_foot`] without the flag.
+#[cfg(test)]
+pub(crate) fn corner_free(view: Rect, obstacles: &[Rect], need: f32) -> Rect {
+    corner_free_foot(view, obstacles, need).0
+}
+
 /// Where the corner stack may go: in a `TOAST_WIDTH` column at the right of `view`, clear of
 /// `obstacles` (the axis view at the top, the view toolbar when a narrow window brings it under
 /// the column, docked panels), less the usual margin. The column's foot, below whatever hangs into
@@ -13127,11 +13133,7 @@ const CORNER_FOOT_FLOOR: f32 = 12.0;
 /// rather than leaving a strip beside it (#8804, as the frame-rate readout does, #6755). The first
 /// candidate column that is `TOAST_WIDTH` wide and high enough wins, otherwise the best of the rest:
 /// a tall enough place beats a flat one, then the wider.
-pub(crate) fn corner_free(view: Rect, obstacles: &[Rect], need: f32) -> Rect {
-    corner_free_foot(view, obstacles, need).0
-}
-
-/// [`corner_free`] and whether it is the column's foot.
+/// Returns whether the place is the column's foot.
 pub(crate) fn corner_free_foot(view: Rect, obstacles: &[Rect], need: f32) -> (Rect, bool) {
     let t = Tokens::get();
     let width = TOAST_WIDTH + 2.0 * t.space_8;
