@@ -4951,9 +4951,6 @@ mod split_suite {
         }
     }
 
-    /// A row of `kind`; with `second` 0.5 a two-distance chamfer (its second distance that
-    /// share of the base's size, the first distance on the face `long_toward` names), and with
-    /// `kind` `Curvature` a G2 round: neither has a closed form.
     /// The direction the face carrying a two-distance chamfer's long distance faces most
     /// nearly, on every edge of the base: the split face. A cylinder's side is the face
     /// least facing up; a box's top, or its front for the edge the top does not touch.
@@ -4964,6 +4961,9 @@ mod split_suite {
         }
     }
 
+    /// A row of `kind`; with `second` 0.5 a two-distance chamfer (its second distance that
+    /// share of the base's size, the first distance on the face `long_toward` names), and with
+    /// `kind` `Curvature` a G2 round: neither has a closed form.
     const fn row_with(
         id: &'static str,
         base: Base,
