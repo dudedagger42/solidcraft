@@ -1917,6 +1917,130 @@ fn closing_the_placement_menu_does_not_place_a_point_and_escape_exits_in_steps()
     assert!(h.app.tool.is_none());
 }
 
+/// The sketch drawing tools whose first click starts a shape, and the menu's first row for it.
+const SHAPE_TOOLS: &[&str] = &[
+    "sketch.line",
+    "sketch.rectangle.two_point",
+    "sketch.rectangle.center",
+    "sketch.rectangle.rounded",
+    "sketch.rectangle.three_point",
+    "sketch.rectangle.edge_center",
+    "sketch.circle.three_point",
+    "sketch.arc.three_point",
+    "sketch.polygon.inscribed",
+    "sketch.polygon.circumscribed",
+    "sketch.polygon.edge",
+    "sketch.slot.center_to_center",
+    "sketch.slot.overall",
+    "sketch.slot.center_point",
+    "sketch.slot.arc_three_point",
+    "sketch.slot.arc_center",
+    "sketch.ellipse",
+    "sketch.conic",
+    "sketch.line.midpoint",
+    "sketch.spline.fit_point",
+    "sketch.spline.control_point",
+    "sketch.construction_line",
+];
+
+fn curve_count(h: &Harness) -> usize {
+    let state = crate::open_meshing::session_world(&h.app.session);
+    state.sketch(h.app.session.active_sketch.unwrap()).unwrap().sketch.curves.len()
+}
+
+fn shape_points(h: &Harness) -> Option<usize> {
+    h.app.tool.as_ref().map(|t| t.pts.len())
+}
+
+/// #26227: in every drawing tool, a right-click with a shape under way keeps the tool and the
+/// shape and opens the sketch's normal menu, with no Radius/Diameter row; the click that closes
+/// the menu places nothing; Esc closes the menu, then ends the shape, then the tool.
+#[test]
+fn right_click_while_drawing_any_shape_keeps_it_and_opens_the_menu() {
+    for &command in SHAPE_TOOLS {
+        let mut h = Harness::new();
+        h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
+        h.step(&json!({"start": command})).unwrap();
+        h.step(&json!({"click": {"world": [0, 0, 0]}})).unwrap();
+        h.step(&json!({"move": {"world": [20, 10, 0]}})).unwrap();
+        let points = shape_points(&h).unwrap_or_default();
+        assert!(points > 0, "{command}: the first click starts a shape");
+        right_click(&mut h, [20.0, 10.0, 0.0]);
+        assert_eq!(h.app.tool.as_ref().map(|t| t.cmd), Some(command), "{command}: the tool stays");
+        assert_eq!(shape_points(&h), Some(points), "{command}: the shape stays");
+        assert!(menu_open(&h), "{command}: the menu opens");
+        assert_eq!(h.app.menu.target, crate::context_menu::Target::Viewport);
+        let menu = crate::context_menu::items(&h.app, &crate::context_menu::Target::Viewport);
+        assert!(menu.iter().all(|i| i.id != "ui.togglePlacementDiameter"), "{command}: no Radius/Diameter row");
+        assert!(menu.iter().any(|i| i.id == "ui.finishSketch"), "{command}: the sketch's own menu");
+
+        h.step(&json!({"click": {"world": [-30, -30, 0]}})).unwrap();
+        h.frames(2);
+        assert!(!menu_open(&h), "{command}: the click closes the menu");
+        assert_eq!(shape_points(&h), Some(points), "{command}: and places no point");
+        assert_eq!(curve_count(&h), 0, "{command}: nothing was drawn");
+
+        right_click(&mut h, [20.0, 10.0, 0.0]);
+        assert!(menu_open(&h), "{command}");
+        h.step(&json!({"key": "Escape"})).unwrap();
+        h.frames(2);
+        assert!(!menu_open(&h), "{command}: Escape closes the menu");
+        assert_eq!(shape_points(&h), Some(points), "{command}: and only the menu");
+        h.step(&json!({"key": "Escape"})).unwrap();
+        h.frames(2);
+        assert_eq!(shape_points(&h), Some(0), "{command}: the next Escape ends the shape");
+        h.step(&json!({"key": "Escape"})).unwrap();
+        h.frames(2);
+        assert!(h.app.tool.is_none(), "{command}: the one after ends the tool");
+    }
+}
+
+/// #26227: a right-click in a Line chain keeps the chain: after the menu, the next click draws
+/// on from the chain's last point.
+#[test]
+fn right_click_in_a_line_chain_keeps_drawing_from_its_last_point() {
+    let mut h = Harness::new();
+    h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
+    h.step(&json!({"start": "sketch.line"})).unwrap();
+    h.step(&json!({"click": {"world": [0, 0, 0]}})).unwrap();
+    h.step(&json!({"click": {"world": [20, 0, 0]}})).unwrap();
+    assert_eq!(curve_count(&h), 1);
+    right_click(&mut h, [20.0, 15.0, 0.0]);
+    assert!(menu_open(&h));
+    h.step(&json!({"click": {"world": [-30, -30, 0]}})).unwrap();
+    h.frames(2);
+    assert!(!menu_open(&h));
+    assert_eq!(curve_count(&h), 1, "the closing click draws nothing");
+    h.step(&json!({"click": {"world": [20, 15, 0]}})).unwrap();
+    assert_eq!(curve_count(&h), 2);
+    let state = crate::open_meshing::session_world(&h.app.session);
+    let sk = &state.sketch(h.app.session.active_sketch.unwrap()).unwrap().sketch;
+    let solidcraft_engine::sketch::Shape::Line { a, .. } = sk.shape(1).unwrap() else { panic!("a line") };
+    assert!((a.x - 20.0).abs() < 1e-6 && a.y.abs() < 1e-6, "the chain goes on from its last point: {a:?}");
+}
+
+/// #26227: a spline under way stays under way through the menu; Esc then finishes it, as before.
+#[test]
+fn right_click_while_placing_a_spline_keeps_its_points_and_escape_finishes_it() {
+    let mut h = Harness::new();
+    h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
+    h.step(&json!({"start": "sketch.spline.fit_point"})).unwrap();
+    for p in [[0, 0, 0], [10, 10, 0], [20, 0, 0]] {
+        h.step(&json!({"click": {"world": p}})).unwrap();
+    }
+    right_click(&mut h, [30.0, 10.0, 0.0]);
+    assert!(menu_open(&h));
+    assert_eq!(shape_points(&h), Some(3));
+    assert_eq!(curve_count(&h), 0, "the right-click did not finish the spline");
+    h.step(&json!({"key": "Escape"})).unwrap();
+    h.frames(2);
+    assert!(!menu_open(&h));
+    assert_eq!(curve_count(&h), 0);
+    h.step(&json!({"key": "Escape"})).unwrap();
+    h.frames(2);
+    assert_eq!(curve_count(&h), 1, "Escape finishes the spline");
+}
+
 /// #28157: clearing a Sketch draw tool's dimension box (Length on Line, Width on Two-Point
 /// Rectangle) means "not typed" rather than an empty-expression error: clicking or pressing
 /// Enter places the geometry freely without a bogus dimension or `expression: empty expression`.
