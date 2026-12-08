@@ -12770,7 +12770,7 @@ pub(crate) fn transient_messages(app: &mut SolveApp, ui: &egui::Ui, viewport: Re
         && crate::safe_graphics::line(app).is_none()
         && !usage_notice_pending(app)
     {
-        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("sc_corner_stack_height"), 0.0_f32));
+        ui.ctx().data_mut(|d| d.insert_temp(corner_stack_key(), 0.0_f32));
         return Vec::new();
     }
     let t = Tokens::get();
@@ -13046,7 +13046,7 @@ pub(crate) fn transient_messages(app: &mut SolveApp, ui: &egui::Ui, viewport: Re
     let top = shown.iter().map(|r| r.top()).reduce(f32::min);
     let bottom = shown.iter().map(|r| r.bottom()).reduce(f32::max);
     let stack = top.zip(bottom).map_or(0.0, |(top, bottom)| bottom - top + 2.0 * t.space_8);
-    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("sc_corner_stack_height"), stack));
+    ui.ctx().data_mut(|d| d.insert_temp(corner_stack_key(), stack));
     // The navigation bar is the chip's anchor, so it doesn't count as something to move past.
     let nav = app.viewport.layout.as_ref().map(|l| l.navigation);
     obstacles.retain(|o| Some(*o) != nav);
@@ -13088,10 +13088,14 @@ pub(crate) use crate::ui_kit::toast::{
 #[cfg(test)]
 use crate::ui_kit::toast::{action_spots as toast_action_spots, action_spots_trailing as toast_action_spots_trailing, countdown_arc};
 
+fn corner_stack_key() -> egui::Id {
+    egui::Id::unique("sc_corner_stack_height")
+}
+
 /// The height the corner stack needs in its foot: a toast with buttons and one more above it, or
 /// what the stack took last frame if that was more.
 pub(crate) fn corner_need(ctx: &egui::Context) -> f32 {
-    let last = ctx.data(|d| d.get_temp::<f32>(egui::Id::new("sc_corner_stack_height"))).unwrap_or(0.0);
+    let last = ctx.data(|d| d.get_temp::<f32>(corner_stack_key())).unwrap_or(0.0);
     last.max(CORNER_FOOT_FLOOR * Tokens::get().space_8)
 }
 
