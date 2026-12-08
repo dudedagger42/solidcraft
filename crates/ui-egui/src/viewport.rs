@@ -13100,7 +13100,7 @@ pub(crate) fn corner_need(ctx: &egui::Context) -> f32 {
 }
 
 /// [`corner_need`]'s floor, in `space_8`s.
-const CORNER_FOOT_FLOOR: f32 = 20.0;
+const CORNER_FOOT_FLOOR: f32 = 12.0;
 
 /// Where the corner stack may go: in a `TOAST_WIDTH` column at the right of `view`, clear of
 /// `obstacles` (the axis view at the top, the view toolbar when a narrow window brings it under
