@@ -205,13 +205,11 @@
       }
     },
     {
+      "error": "the body is not a closed solid facing out: its pointer check fails",
       "inputs": [
         "b15"
       ],
       "op": "shell",
-      "outputs": [
-        "b16"
-      ],
       "params": {
         "open_faces": {
           "kind": "face",
@@ -253,17 +251,14 @@
   "expressible": true,
   "operation_expressible": true,
   "outcome": {
-    "ran": true
+    "engine_error": "step 4 (solid.shell): the body is not a closed solid facing out: its pointer check fails",
+    "kernel_error": "the body is not a closed solid facing out: its pointer check fails",
+    "ran": false
   },
   "records": "20446-shell-of-a-pipe-with-a-chord-round-at-a-branch-junction-w8.bodies.json.gz",
-  "result": [
-    {
-      "body": "Body1",
-      "made": "b16"
-    }
-  ],
+  "result": [],
   "rig": {
-    "error": "call 8 (shell) refused: the body is not a closed solid facing out: its pointer check fails",
+    "error": "step 4 (solid.shell): the body is not a closed solid facing out: its pointer check fails",
     "known_failing": "[unsupported] [P] call 8 (shell) refused: the body is not a closed solid facing out: its pointer check fails. The issue is closed (#25171, in the track: its ops test a_pipe_with_a_chord_rounded_branch_shells_inward builds this shape from primitives), but this entry's operand record is the chord round as exported from the released 0.56.0 (before the fix; its ring is closed only to about 1.7e-10, the thread's diagnosis), and the track's shell does not replay on it; re-export the operand on a build from the track and the listing comes off",
     "measured": null,
     "refused_with": null,
