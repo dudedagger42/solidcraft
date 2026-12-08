@@ -1890,25 +1890,28 @@ fn corner_toast_does_not_move_for_an_operation_dialog_clear_of_it() {
 #[test]
 fn corner_stack_too_tall_for_the_foot_is_shown_beside_the_dialog() {
     for mode in [LayoutMode::Floating, LayoutMode::Docked] {
-        let mut h = Harness::new();
-        h.app.home.open = false;
-        h.app.preferences.operations_panel = false;
-        h.call("ui.set", json!({"layout": mode}));
-        h.call("ui.resize", json!({"width":1600,"height":1000}));
-        h.app.run("solid.box", json!({"length":40,"width":30,"height":20})).unwrap();
-        h.app.start("solid.fillet");
-        let (job, _keep) = crate::deferred::Deferred::never_done("timeline.roll_to", json!({"position": 1}), h.app.session.revision);
-        h.app.deferred = Some(job);
-        h.app.status_undo = true;
-        h.app.status = Some(("Viewport message".into(), h.app.status_now_ms(), false));
-        h.frames(5);
-        let at5: Vec<_> = ["toast", "toast:computing"].iter().map(|n| crate::scenario::rect_of(n)).collect();
-        h.frames(1);
-        let dialog = h.app.viewport.dialog_rect.expect("the dialog is open");
-        for (i, name) in ["toast", "toast:computing"].into_iter().enumerate() {
-            assert_eq!(crate::scenario::rect_of(name), at5[i], "{mode:?}: {name} moved between frames 5 and 6");
-            let toast = crate::scenario::rect_of(name).unwrap_or_else(|| panic!("{mode:?}: {name} is shown"));
-            assert!(!toast.intersects(dialog), "{mode:?}: {name} {toast:?} over {dialog:?}");
+        for height in [1000, 996, 992, 988] {
+            let mut h = Harness::new();
+            h.app.home.open = false;
+            h.app.preferences.operations_panel = false;
+            h.call("ui.set", json!({"layout": mode}));
+            h.call("ui.resize", json!({"width":1600,"height":height}));
+            h.app.run("solid.box", json!({"length":40,"width":30,"height":20})).unwrap();
+            h.app.start("solid.fillet");
+            let (job, _keep) = crate::deferred::Deferred::never_done("timeline.roll_to", json!({"position": 1}), h.app.session.revision);
+            h.app.deferred = Some(job);
+            h.app.status_undo = true;
+            let text = "A long message that wraps over several lines in the corner and carries the Undo button below it";
+            h.app.status = Some((text.into(), h.app.status_now_ms(), false));
+            h.frames(5);
+            let at5: Vec<_> = ["toast", "toast:computing"].iter().map(|n| crate::scenario::rect_of(n)).collect();
+            h.frames(1);
+            let dialog = h.app.viewport.dialog_rect.expect("the dialog is open");
+            for (i, name) in ["toast", "toast:computing"].into_iter().enumerate() {
+                assert_eq!(crate::scenario::rect_of(name), at5[i], "{mode:?}: {name} moved between frames 5 and 6");
+                let toast = crate::scenario::rect_of(name).unwrap_or_else(|| panic!("{mode:?}: {name} is shown"));
+                assert!(!toast.intersects(dialog), "{mode:?} {height}: {name} {toast:?} over {dialog:?}");
+            }
         }
     }
 }
