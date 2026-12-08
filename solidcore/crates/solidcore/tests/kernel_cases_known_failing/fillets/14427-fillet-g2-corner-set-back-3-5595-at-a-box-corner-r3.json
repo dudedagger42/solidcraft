@@ -1,4 +1,4 @@
 {
   "issue": "tangency-labs/solidcraft#14427",
-  "reason": "[G] NoRoom?"
+  "reason": "[G] unported (blend_setback_open, which the rig cannot replay yet): the G2 corner set back 3.5595 on a box corner rounded 3 is refused; the issue's refusal is the app's matched patch missing the rounds' curvature (2.09e-3 against 1.67e-3, 0.0537 deg against 0.0500); the released 0.56.0 refuses 3.5595 already on the plain path ('no G1 fill up to degree 9 is certified convex at these setbacks') and refuses the G2 patch at 3.7 (misses the curvature by 9.9e-4, turns 0.0550 deg against 0.0500)"
 }
