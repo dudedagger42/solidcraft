@@ -5856,11 +5856,15 @@ mod split_suite {
         ),
         (
             "halfcyl-slant-side-round",
-            "the plan's planar foot is recorded from the other end of the rim's chord than the unsplit plan's",
+            "the plan's planar foot is recorded from the other end of the rim's chord than the unsplit plan's: the canonical form reads one face piece reversed, not a different blend (for BT-03's owner)",
         ),
         (
             "halfcyl-slant-side-chamfer2",
-            "the plan's planar foot is recorded from the other end of the rim's chord than the unsplit plan's",
+            "the plan's planar foot is recorded from the other end of the rim's chord than the unsplit plan's: the canonical form reads one face piece reversed, not a different blend (for BT-03's owner)",
+        ),
+        (
+            "halfcyl-join-slant-side-chamfer2",
+            "the plan's planar foot is recorded from the other end of the rim's chord than the unsplit plan's: the canonical form reads one face piece reversed, not a different blend (for BT-03's owner)",
         ),
         (
             "halfcyl3-none-chamfer",
