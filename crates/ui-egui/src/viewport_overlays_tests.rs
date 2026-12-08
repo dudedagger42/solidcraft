@@ -1820,6 +1820,46 @@ fn corner_toasts_move_left_of_a_pane_at_the_right_edge_at_full_width() {
     }
 }
 
+/// A pane at the right edge that stops short of the corner (a short operation dialog) leaves the
+/// corner where it was: the toast stays at the bottom right, below the pane (#27918).
+#[test]
+fn corner_toast_stays_in_the_corner_below_a_short_pane_at_the_right_edge() {
+    let t = Tokens::get();
+    let view = Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 1000.0));
+    let axis = Rect::from_min_max(pos2(1600.0 - 8.0 - 110.0, 8.0), pos2(1592.0, 118.0));
+    let alone = corner_free(view, &[axis]);
+    for (top, bottom) in [(278.0, 762.0), (130.0, 500.0), (200.0, 840.0)] {
+        let pane = Rect::from_min_max(pos2(1330.0, top), pos2(1592.0, bottom));
+        let free = corner_free(view, &[axis, pane]);
+        assert!((free.right() - alone.right()).abs() < 0.01, "{top}-{bottom}: moved off the right edge: {free:?}");
+        assert!((free.bottom() - alone.bottom()).abs() < 0.01, "{top}-{bottom}: moved off the bottom: {free:?}");
+        assert!(!free.intersects(pane), "{free:?} over {pane:?}");
+        assert!(free.width() >= TOAST_WIDTH - 0.5 && free.height() >= 8.0 * t.space_8, "{free:?}");
+    }
+}
+
+/// An operation dialog that does not reach the toast's place does not move the toast (#27918).
+#[test]
+fn corner_toast_does_not_move_for_an_operation_dialog_clear_of_it() {
+    for mode in [LayoutMode::Floating, LayoutMode::Docked] {
+        let mut h = Harness::new();
+        h.app.home.open = false;
+        h.call("ui.set", json!({"layout": mode}));
+        h.call("ui.resize", json!({"width":1600,"height":1000}));
+        h.app.run("solid.box", json!({"length":40,"width":30,"height":20})).unwrap();
+        h.app.status = Some(("Viewport message".into(), h.app.status_now_ms(), false));
+        h.frames(3);
+        let alone = crate::scenario::rect_of("toast").expect("the toast without a dialog");
+        h.app.start("solid.fillet");
+        h.app.status = Some(("Viewport message".into(), h.app.status_now_ms(), false));
+        h.frames(3);
+        let dialog = h.app.viewport.dialog_rect.expect("the dialog is open");
+        let toast = crate::scenario::rect_of("toast").expect("the toast with the dialog");
+        assert!(dialog.bottom() < alone.top(), "{mode:?}: the dialog {dialog:?} must leave the toast's place {alone:?} free");
+        assert_eq!(toast, alone, "{mode:?}: the dialog moved the toast");
+    }
+}
+
 /// With a real dialog docked at the right edge, a long status toast stays `TOAST_WIDTH` wide left
 /// of it, clear of everything covered, and goes back to the corner when the dialog closes (#8804).
 #[test]
