@@ -13049,7 +13049,7 @@ pub(crate) fn transient_messages(app: &mut SolveApp, ui: &egui::Ui, viewport: Re
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
     }
     // What the stack took, for the next frame's choice of place (`corner_need`). A toast the foot
-    // could not hold latches the old place until the stack empties.
+    // could not hold latches the old place until nothing is due.
     let top = shown.iter().map(|r| r.top()).reduce(f32::min);
     let bottom = shown.iter().map(|r| r.bottom()).reduce(f32::max);
     let mut stack = top.zip(bottom).map_or(0.0, |(top, bottom)| bottom - top + 2.0 * t.space_8);
@@ -13057,7 +13057,7 @@ pub(crate) fn transient_messages(app: &mut SolveApp, ui: &egui::Ui, viewport: Re
     if in_foot && ctx.data(|d| d.get_temp::<bool>(corner_dropped_key())).unwrap_or(false) {
         stack = f32::INFINITY;
         ctx.request_repaint();
-    } else if stack > 0.0 && ctx.data(|d| d.get_temp::<f32>(corner_stack_key())).is_some_and(f32::is_infinite) {
+    } else if ctx.data(|d| d.get_temp::<f32>(corner_stack_key())).is_some_and(f32::is_infinite) {
         stack = f32::INFINITY;
     }
     ctx.data_mut(|d| d.insert_temp(corner_stack_key(), stack));

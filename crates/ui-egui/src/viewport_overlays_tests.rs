@@ -1901,9 +1901,12 @@ fn corner_stack_too_tall_for_the_foot_is_shown_beside_the_dialog() {
         h.app.deferred = Some(job);
         h.app.status_undo = true;
         h.app.status = Some(("Viewport message".into(), h.app.status_now_ms(), false));
-        h.frames(6);
+        h.frames(5);
+        let at5: Vec<_> = ["toast", "toast:computing"].iter().map(|n| crate::scenario::rect_of(n)).collect();
+        h.frames(1);
         let dialog = h.app.viewport.dialog_rect.expect("the dialog is open");
-        for name in ["toast", "toast:computing"] {
+        for (i, name) in ["toast", "toast:computing"].into_iter().enumerate() {
+            assert_eq!(crate::scenario::rect_of(name), at5[i], "{mode:?}: {name} moved between frames 5 and 6");
             let toast = crate::scenario::rect_of(name).unwrap_or_else(|| panic!("{mode:?}: {name} is shown"));
             assert!(!toast.intersects(dialog), "{mode:?}: {name} {toast:?} over {dialog:?}");
         }
