@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcore#3366",
+  "reason": "[T] SMLib shell: operation: the offset is refused: the body built is not a manifold solid, as its input was (the issue's text; the released 0.56.0 wraps it as 'a wall of 2 mm does not fit: the walls offset from this body do not close into a solid'): a 3 mm chamfer wider than the 2 mm wall on the rim of a -3 deg tapered rounded square; with the taper 0 or +3 deg, or a 3 mm round, it builds"
+}

@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#24642",
+  "reason": "[G] shell refused at every wall (a wall of 1.5 mm does not fit, and no thinner wall builds either; this stand-in's own result is Folds with the largest wall that works 1.18e-9, the issue's debug print 2.2e-23): the foot round of a boss whose side is tangent to the base's side ends at that tangent point; the face the fold proof meets a degenerate point on was not traced; with only the rim round the shell builds"
+}
