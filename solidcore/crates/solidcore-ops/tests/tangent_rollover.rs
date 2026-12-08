@@ -5663,7 +5663,11 @@ mod split_suite {
                 let Outcome::Built { volume, .. } = got else {
                     continue;
                 };
-                assert!(*volume < base, "{} (row {i}): {volume} is not below {base}", r.id);
+                assert!(
+                    *volume < base,
+                    "{} (row {i}): {volume} is not below {base}",
+                    r.id
+                );
             }
         }
     }
