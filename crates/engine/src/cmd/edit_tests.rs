@@ -4843,3 +4843,44 @@ fn timeline_reorder_before_sketch_names_the_sketch_and_tracks_rename() {
     let err_renamed = s.model.result(holes_id).unwrap().error.as_deref().unwrap_or_default().to_string();
     assert!(err_renamed.contains("unknown sketch `DrillPts` (it must come earlier in the timeline)"), "{err_renamed}");
 }
+
+#[test]
+fn probe_dfg2_threaded_tube() {
+    let vol = |s: &mut Session| s.execute("inspect.measure", &json!({})).map(|v| v["total"]["volume_mm3"].as_f64().unwrap_or(f64::NAN)).unwrap_or(f64::NAN);
+    let threads: [(&str, Option<Value>); 5] = [
+        ("plain", None),
+        ("outer_cosmetic", Some(json!({"face": [15, 0, 10], "designation": "M30"}))),
+        ("outer_modeled", Some(json!({"face": [15, 0, 10], "designation": "M30", "modeled": true}))),
+        ("outer_modeled_half", Some(json!({"face": [15, 0, 10], "designation": "M30", "modeled": true, "length": 10, "from": [15, 0, 0]}))),
+        ("inner_modeled_low", Some(json!({"face": [11, 0, 5], "modeled": true, "length": 8, "from": [11, 0, 0]}))),
+    ];
+    for (name, thread) in threads {
+        for (kind, ty) in [("g2", Some("g2")), ("g1", None)] {
+            let mut s = Session::default();
+            run(&mut s, "solid.cylinder", json!({"diameter": 30, "height": 20, "body_name": "Tube"}));
+            run(&mut s, "solid.hole", json!({"position": [0, 0, 20], "direction": [0, 0, -1], "diameter": 22}));
+            if let Some(t) = &thread
+                && let Err(e) = s.execute("solid.thread", t)
+            {
+                eprintln!("DFG2E {name}/{kind}: thread failed: {e}");
+                continue;
+            }
+            let sharp = vol(&mut s);
+            let mut f = json!({"edges": [[0, 11, 20]], "radius": 2});
+            if let Some(ty) = ty {
+                f["type"] = json!(ty);
+            }
+            if let Err(e) = s.execute("solid.fillet", &f) {
+                eprintln!("DFG2E {name}/{kind}: fillet failed: {e}");
+                continue;
+            }
+            let rounded = vol(&mut s);
+            let faces = s.execute("model.faces", &json!({})).map(|v| v.to_string()).unwrap_or_default();
+            eprintln!("DFG2E {name}/{kind}: faces {}", faces.chars().take(1500).collect::<String>());
+            match s.execute("face.delete", &json!({"faces": [[0, 11.586, 19.414]]})) {
+                Ok(_) => eprintln!("DFG2E {name}/{kind}: delete OK sharp {sharp:.4} rounded {rounded:.4} after {:.4}", vol(&mut s)),
+                Err(e) => eprintln!("DFG2E {name}/{kind}: delete ERR sharp {sharp:.4} rounded {rounded:.4}: {e}"),
+            }
+        }
+    }
+}
