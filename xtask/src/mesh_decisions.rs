@@ -295,7 +295,7 @@ fn declared_modules(items: &[syn::Item], here: &Path, dir: &Path, out: &mut Vec<
         if test_only(&m.attrs) {
             continue;
         }
-        let name = m.ident.to_string();
+        let name = syn::ext::IdentExt::unraw(&m.ident).to_string();
         let path = path_attribute(&m.attrs);
         match &m.content {
             Some((_, inner)) => {

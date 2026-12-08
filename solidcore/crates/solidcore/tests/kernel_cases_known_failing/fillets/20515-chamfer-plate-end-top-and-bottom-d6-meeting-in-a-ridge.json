@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#20515",
+  "reason": "[I] the chamfer is larger than the faces beside its edges allow; one blend runs inside the band another takes off a face they share, and the largest distance that fits is 5 mm: two chamfers of 6 on a 10 mm end meet in a ridge, refused in one call and built as two"
+}

@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#20515",
+  "reason": "[S] the chamfer is larger than the faces beside its edges allow; the blend would break through a wall into the hollow behind it, and the largest distance that fits is 4 mm: the chamfer of 5 opens a corner window into the pocket, and chamfering before cutting the pocket builds"
+}

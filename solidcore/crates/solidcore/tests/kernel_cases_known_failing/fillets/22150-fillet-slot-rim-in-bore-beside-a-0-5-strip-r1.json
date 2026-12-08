@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#22150",
+  "reason": "[S] the fillet is larger than the faces beside its edges allow, with no edge or size named: the R1 round of the slot's rim must roll over the 0.5 wide strip of the bore's face onto the face past it; R0.5 builds, and with the strip 1.5 wide R1 builds"
+}

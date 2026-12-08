@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#20516",
+  "reason": "[S] SMLib status 1001 (Fillet Corner Error: Corner Geometry Computation Failure, failing edge pick 1 at (1.500, 13.000, 15.000)): the chamfer's line on the key's side face (y = 13 - d) ends on the cone instead of the collar's flat top for d > 1.094; d = 1.0 builds (and 1.05, per the thread), and so does the key sketched with its chamfered cross-section (the thread)"
+}

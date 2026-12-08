@@ -1,0 +1,5 @@
+{
+  "issue": "tangency-labs/solidcraft#20980",
+  "reason": "[S] fixed upstream by #25421 (12-04), not yet in the track: on this track's solidcore the round of all 7 edges is refused (Fillet Corner Error: Unable to Compute Geometry) where the foot crosses the crease beside the far cap's seam edge, while the released 0.56.0 builds it; after the sync that brings #25421 the listing comes off",
+  "fails": "call 10 (blend_dropping) refused: the blend failed (status 1001): failed: a step of the fillet executive failed (the error info says which): Fillet Corner Error: Unable to Compute Geometry"
+}

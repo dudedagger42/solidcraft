@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#20515",
+  "reason": "[I] the fillet is larger than the faces beside its edges allow; one blend runs inside the band another takes off a face they share, and the largest radius that fits is 0.75 mm: the R1 rounds on both edges of a 1.5 high riser each build alone and overlap on the riser"
+}

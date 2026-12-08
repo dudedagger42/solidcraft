@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#9516",
+  "reason": "[G] SMLib G2 fillet: the blend failed (status 1001): Fillet Surface Computation Failure: at the full width of the top face the G2 section is marched along a centre line of no length, which shrinks with the top face's rail to a point on the axis"
+}

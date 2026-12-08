@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#20515",
+  "reason": "[S] the fillet is larger than the faces beside its edges allow; the blend runs off a face into the material, and the largest radius that fits is 1.49 mm: the R2 round on the bore's edge reaches under the pocket's sides, and smaller radii build"
+}

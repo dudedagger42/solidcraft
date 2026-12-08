@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#20516",
+  "reason": "[S] SMLib status 1001 (not_found: the fillet edge matches none of the 15 edges of the fillet B-rep; the issue quotes no fillet B-rep edge matches the fillet edge): r equals the plate's thickness, so each top round ends exactly on the bottom edge; r 1.49 in one call builds, and the thread builds the same three edges one after the other"
+}

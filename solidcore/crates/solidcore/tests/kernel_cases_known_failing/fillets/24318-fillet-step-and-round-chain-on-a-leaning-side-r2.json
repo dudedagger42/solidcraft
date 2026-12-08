@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#24318",
+  "reason": "[S] SMLib status 1001 (Fillet Corner Error: Vertex Computation Failure, failing edge pick #1/4 at (11.518, 20.900, 31.482)): at the fold the corner's ball touches the slanted face beyond the narrow R5 round, so the corner is not built; R1 builds, R2 does not"
+}

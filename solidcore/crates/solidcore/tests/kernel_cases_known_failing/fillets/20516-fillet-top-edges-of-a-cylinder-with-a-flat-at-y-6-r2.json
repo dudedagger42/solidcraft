@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#20516",
+  "reason": "[P] not supported yet: the fillet is larger than the faces beside its edges allow, no edge and no size named (the issue quotes status 1001, Fillet Surface Computation Failure); R0.5 builds, and so does the same flat at y = 5 or y = 0. Bucket P is the issue's own guess (the cylinder's seam lies about 0.15 mm from the flat's end and may leave a sliver face), not confirmed"
+}

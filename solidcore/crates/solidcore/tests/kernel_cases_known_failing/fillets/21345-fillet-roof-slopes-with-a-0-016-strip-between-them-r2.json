@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#21345",
+  "reason": "[I] the fillet is larger than the faces beside its edges allow; one blend runs inside the band another takes off a face they share, and the largest radius that fits is 0.006196 mm: the 0.016 mm strip of the top face between the two slopes limits the R2 rounds, while the same body without the strip builds"
+}

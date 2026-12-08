@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#16404",
+  "reason": "[S] a face beside the edge narrows to a point where the foot circle touches the base's rim, so no round of any size fits along that circle at that point (the thread's account); the message on 0.56.0 is \"a face beside the blend's edge narrows to a point at (25.000, 0.000, 15.000), where the edge touches another edge of that face tangentially, so no blend of any size fits there\"; the issue stays open for a round that tapers to zero width there"
+}

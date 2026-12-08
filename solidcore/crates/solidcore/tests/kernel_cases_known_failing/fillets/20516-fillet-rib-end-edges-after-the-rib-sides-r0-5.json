@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#20516",
+  "reason": "[S] not supported yet: a corner of this kind at (2.500, 0.000, 30.000), which SMLib's blends do not handle yet: a convex and a concave round run into each other at a point where their common face narrows to zero width (the issue quotes status 1001, Corner Edge Computation Failure); the same eight edges in one call, or the end line first and then the three outer edges, build"
+}

@@ -19,6 +19,8 @@
 //! `t = 0`. [`TrackBuilder::switch`] takes the later part's rails (BT-03, the integration
 //! owner's sign-off on BT-01's review): the earlier part keeps its rails' curves, each cut
 //! at the stretch of its range proportional to its stretch of the track.
+//! [`TrackBuilder::rest`] (BT-10) gives a piece a support decided before the trace with no
+//! event, and [`TrackBuilder::drafts`] reads the pieces so far.
 
 use super::blend_plan::{SectionKind, SizeLaw};
 use super::event::{Event, EventKind, EventSource, Place, Resolution, SwitchChoice};
@@ -327,6 +329,32 @@ impl TrackBuilder {
     #[must_use]
     pub fn spines(&self) -> Vec<SpineRange> {
         self.pieces.iter().map(|(_, p)| p.spine).collect()
+    }
+
+    /// The pieces added so far, with their ids, in the order they were added.
+    #[must_use]
+    pub fn drafts(&self) -> &[(PieceId, PieceDraft)] {
+        &self.pieces
+    }
+
+    /// Records that `side`'s foot rests on `to` over the whole of piece `piece`, past `border`
+    /// from the picked chain: a support decided before the trace, so no event and no split.
+    /// `border` is appended to that side's `across` once.
+    ///
+    /// # Errors
+    /// [`SolidError::InvalidInput`]: the track has no piece `piece`.
+    pub fn rest(&mut self, piece: PieceId, side: Side, to: Support, border: Border) -> Result<()> {
+        let (_, draft) = self
+            .pieces
+            .iter_mut()
+            .find(|(id, _)| *id == piece)
+            .ok_or_else(|| SolidError::invalid_input(OP, "the track has no such piece"))?;
+        *of_side_mut(&mut draft.support, side) = to;
+        let across = of_side_mut(&mut draft.across, side);
+        if !across.contains(&border) {
+            across.push(border);
+        }
+        Ok(())
     }
 
     /// Whether an event lies at `t` (within `tol`; on a closed chain its length is `t = 0`).
@@ -818,6 +846,34 @@ mod tests {
         assert_eq!(track.pieces[0].support, [face(1), face(2)]);
         assert_eq!(track.pieces[1].support, [pipe, face(2)]);
         assert_eq!(track.pieces[1].across[0], [border]);
+    }
+
+    /// `rest` changes one piece's support and adds its border once, with no event and no
+    /// split; a piece the track does not have is refused.
+    #[test]
+    fn rest_changes_one_piece_with_no_event() {
+        let mut b = builder();
+        b.piece(draft(0.0, 10.0)).unwrap();
+        let late = b.piece(draft(10.0, 30.0)).unwrap();
+        for t in [0.0, 10.0, 30.0] {
+            end_event(&mut b, t);
+        }
+        let border = Border::Smooth {
+            edge: EdgeId::from_index(9),
+            beyond: FaceId::from_index(4),
+            same_surface: false,
+        };
+        for _ in 0..2 {
+            b.rest(late, Side::B, face(4), border).unwrap();
+        }
+        assert!(b.rest(PieceId(5), Side::B, face(4), border).is_err());
+        assert_eq!(b.drafts().len(), 2);
+        assert_eq!(b.events().len(), 3);
+        let track = b.finish().unwrap();
+        assert_eq!(track.pieces[0].support, [face(1), face(2)]);
+        assert!(track.pieces[0].across[1].is_empty());
+        assert_eq!(track.pieces[1].support, [face(1), face(4)]);
+        assert_eq!(track.pieces[1].across[1], [border]);
     }
 
     /// On a closed chain the end of the chain is the place `t = 0`: a piece round the whole

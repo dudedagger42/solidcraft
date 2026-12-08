@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#20515",
+  "reason": "[S] the chamfer is larger than the faces beside its edges allow; the chamfer's offset does not fit a face it runs along, and the largest distance that fits is 2 mm: a chamfer of 3 past the R2 corner rounds is refused, and 2 builds"
+}

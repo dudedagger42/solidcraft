@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#13730",
+  "reason": "[G] SMLib G2 fillet: the blend could not be certified within its tolerance in the work allowed (285 spans halved, 384 stations): a G2 round of a rim on a cylinder R10 at r 9.99, 0.01 short of the full width, does not certify; a constant round of the same rim builds in under 0.4 s (thread, 0.40.0-rc.3), and the issue saw status 1001 or a run of over 20 minutes on other kernel configurations"
+}

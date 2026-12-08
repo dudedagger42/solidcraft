@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcore#3295",
+  "reason": "[I] not supported yet: the fillet meets a corner of this kind, which SMLib's blends do not handle yet (where its edges run on tangentially into each other, or meet in a way no blend corner builds): corner classifier: a partial set at a 3+3 vertex; at the tripod vertex three convex edges alternate with three concave ones that are not rounded; the three rounds share no face and each alone builds"
+}

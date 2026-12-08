@@ -1,0 +1,4 @@
+{
+  "issue": "tangency-labs/solidcraft#11429",
+  "reason": "[I] the fillet is larger than the faces beside its edges allow (no room: an offset leaves none inside the body): one blend of R2, R2 and R1 at a 17 degree vertex, as SolidCraft re-blends the earlier round's edges with the new one; refused while R2 alone builds"
+}
