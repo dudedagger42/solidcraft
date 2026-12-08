@@ -1971,6 +1971,7 @@ fn right_click_while_drawing_any_shape_keeps_it_and_opens_the_menu() {
         assert_eq!(h.app.menu.target, crate::context_menu::Target::Viewport);
         let menu = crate::context_menu::items(&h.app, &crate::context_menu::Target::Viewport);
         assert!(menu.iter().all(|i| i.id != "ui.togglePlacementDiameter"), "{command}: no Radius/Diameter row");
+        assert!(menu.iter().all(|i| i.id != "ui.endChain" && i.id != "ui.finishSpline"), "{command}: nothing drawn to end yet");
         assert!(menu.iter().any(|i| i.id == "ui.finishSketch"), "{command}: the sketch's own menu");
 
         h.step(&json!({"click": {"world": [-30, -30, 0]}})).unwrap();
@@ -2038,6 +2039,38 @@ fn right_click_while_placing_a_spline_keeps_its_points_and_escape_finishes_it() 
     h.step(&json!({"key": "Escape"})).unwrap();
     h.frames(2);
     assert_eq!(curve_count(&h), 1, "Escape finishes the spline");
+}
+
+/// #26227: with a Line chain or a spline under way, the menu's first row ends it as Esc does, so a
+/// mouse or a finger can finish without the keyboard.
+#[test]
+fn the_menu_rows_end_a_line_chain_and_finish_a_spline() {
+    let mut h = Harness::new();
+    h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
+    h.step(&json!({"start": "sketch.line"})).unwrap();
+    h.step(&json!({"click": {"world": [0, 0, 0]}})).unwrap();
+    h.step(&json!({"click": {"world": [20, 0, 0]}})).unwrap();
+    right_click(&mut h, [20.0, 15.0, 0.0]);
+    let menu = crate::context_menu::items(&h.app, &crate::context_menu::Target::Viewport);
+    assert_eq!((menu[0].id.as_str(), menu[0].label.as_str(), menu[1].id.as_str()), ("ui.endChain", "End Chain", "-"));
+    h.step(&json!({"click": {"handle": "menu:ui.endChain"}})).unwrap();
+    h.frames(2);
+    assert!(!menu_open(&h));
+    assert_eq!(h.app.tool.as_ref().map(|t| (t.cmd, t.pts.len())), Some(("sketch.line", 0)), "the chain ends, the tool stays");
+    assert_eq!(curve_count(&h), 1);
+
+    h.step(&json!({"start": "sketch.spline.fit_point"})).unwrap();
+    for p in [[0, 10, 0], [10, 20, 0], [20, 10, 0]] {
+        h.step(&json!({"click": {"world": p}})).unwrap();
+    }
+    right_click(&mut h, [30.0, 20.0, 0.0]);
+    let menu = crate::context_menu::items(&h.app, &crate::context_menu::Target::Viewport);
+    assert_eq!((menu[0].id.as_str(), menu[0].label.as_str()), ("ui.finishSpline", "Finish Spline"));
+    h.step(&json!({"click": {"handle": "menu:ui.finishSpline"}})).unwrap();
+    h.frames(2);
+    assert!(!menu_open(&h));
+    assert_eq!(curve_count(&h), 2, "the spline is finished");
+    assert_eq!(h.app.tool.as_ref().map(|t| t.pts.len()), Some(0));
 }
 
 /// #28157: clearing a Sketch draw tool's dimension box (Length on Line, Width on Two-Point

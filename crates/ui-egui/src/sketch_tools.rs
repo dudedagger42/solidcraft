@@ -1626,9 +1626,9 @@ pub fn hint(id: &str) -> Option<String> {
             "sketch.slot.arc_three_point" => "Arc slot: click start, a point on the arc, the end, then the width",
             "sketch.slot.arc_center" => "Arc slot: click the centre, the start, the end, then the width",
             "sketch.spline.fit_point" => {
-                "Spline: click fit points; click the start to close smoothly, or right-click to finish; then select the spline to drag its tangent handles"
+                "Spline: click fit points; click the start to close smoothly, or press Esc to finish; then select the spline to drag its tangent handles"
             }
-            "sketch.spline.control_point" | "sketch.spline.control_point_5" => "Control point spline: click control points; right-click to finish",
+            "sketch.spline.control_point" | "sketch.spline.control_point_5" => "Control point spline: click control points; Esc to finish",
             "sketch.text" => "Text: click where the text starts",
             "sketch.edit_text" => "Edit Text: click a letter interior or outline",
             "sketch.blend_curve" => "Blend curve: click the ends of two curves",

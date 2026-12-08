@@ -1,0 +1,154 @@
+{
+  "en": {
+    "ui.sketch_draw.end_chain": "End Chain",
+    "ui.sketch_draw.finish_spline": "Finish Spline"
+  },
+  "ar": {
+    "ui.sketch_draw.end_chain": "إنهاء السلسلة",
+    "ui.sketch_draw.finish_spline": "إنهاء المنحنى الشريحي"
+  },
+  "bg": {
+    "ui.sketch_draw.end_chain": "Завършване на веригата",
+    "ui.sketch_draw.finish_spline": "Завършване на сплайна"
+  },
+  "bs": {
+    "ui.sketch_draw.end_chain": "Završi lanac",
+    "ui.sketch_draw.finish_spline": "Završi splajn"
+  },
+  "ca": {
+    "ui.sketch_draw.end_chain": "Acabar la cadena",
+    "ui.sketch_draw.finish_spline": "Acabar l'spline"
+  },
+  "cs": {
+    "ui.sketch_draw.end_chain": "Ukončit řetězec",
+    "ui.sketch_draw.finish_spline": "Dokončit spline"
+  },
+  "da": {
+    "ui.sketch_draw.end_chain": "Afslut kæde",
+    "ui.sketch_draw.finish_spline": "Afslut spline"
+  },
+  "de": {
+    "ui.sketch_draw.end_chain": "Kette beenden",
+    "ui.sketch_draw.finish_spline": "Spline beenden"
+  },
+  "es": {
+    "ui.sketch_draw.end_chain": "Finalizar cadena",
+    "ui.sketch_draw.finish_spline": "Finalizar spline"
+  },
+  "eu": {
+    "ui.sketch_draw.end_chain": "Amaitu katea",
+    "ui.sketch_draw.finish_spline": "Amaitu spline-a"
+  },
+  "fi": {
+    "ui.sketch_draw.end_chain": "Lopeta ketju",
+    "ui.sketch_draw.finish_spline": "Lopeta splini"
+  },
+  "fr": {
+    "ui.sketch_draw.end_chain": "Terminer la chaîne",
+    "ui.sketch_draw.finish_spline": "Terminer la spline"
+  },
+  "gl": {
+    "ui.sketch_draw.end_chain": "Rematar a cadea",
+    "ui.sketch_draw.finish_spline": "Rematar a spline"
+  },
+  "he": {
+    "ui.sketch_draw.end_chain": "סיום שרשרת",
+    "ui.sketch_draw.finish_spline": "סיום ספליין"
+  },
+  "hr": {
+    "ui.sketch_draw.end_chain": "Završi lanac",
+    "ui.sketch_draw.finish_spline": "Završi spline"
+  },
+  "hu": {
+    "ui.sketch_draw.end_chain": "Lánc befejezése",
+    "ui.sketch_draw.finish_spline": "Spline befejezése"
+  },
+  "id": {
+    "ui.sketch_draw.end_chain": "Selesai Rantai",
+    "ui.sketch_draw.finish_spline": "Selesai Spline"
+  },
+  "it": {
+    "ui.sketch_draw.end_chain": "Termina catena",
+    "ui.sketch_draw.finish_spline": "Termina spline"
+  },
+  "ja": {
+    "ui.sketch_draw.end_chain": "チェーンを終了",
+    "ui.sketch_draw.finish_spline": "スプラインを終了"
+  },
+  "ka": {
+    "ui.sketch_draw.end_chain": "ჯაჭვის დასრულება",
+    "ui.sketch_draw.finish_spline": "სპლაინის დასრულება"
+  },
+  "ko": {
+    "ui.sketch_draw.end_chain": "체인 종료",
+    "ui.sketch_draw.finish_spline": "스플라인 종료"
+  },
+  "lo": {
+    "ui.sketch_draw.end_chain": "ສິ້ນສຸດຕ່ອງໂສ້",
+    "ui.sketch_draw.finish_spline": "ສິ້ນສຸດເສັ້ນໂຄ້ງສະປລາຍ"
+  },
+  "lv": {
+    "ui.sketch_draw.end_chain": "Pabeigt ķēdi",
+    "ui.sketch_draw.finish_spline": "Pabeigt splainu"
+  },
+  "ms": {
+    "ui.sketch_draw.end_chain": "Tamatkan Rantaian",
+    "ui.sketch_draw.finish_spline": "Tamatkan Splin"
+  },
+  "nb": {
+    "ui.sketch_draw.end_chain": "Avslutt kjede",
+    "ui.sketch_draw.finish_spline": "Fullfør spline"
+  },
+  "nl": {
+    "ui.sketch_draw.end_chain": "Keten beëindigen",
+    "ui.sketch_draw.finish_spline": "Spline voltooien"
+  },
+  "pl": {
+    "ui.sketch_draw.end_chain": "Zakończ łańcuch",
+    "ui.sketch_draw.finish_spline": "Zakończ splajn"
+  },
+  "pt-BR": {
+    "ui.sketch_draw.end_chain": "Encerrar cadeia",
+    "ui.sketch_draw.finish_spline": "Concluir spline"
+  },
+  "pt-PT": {
+    "ui.sketch_draw.end_chain": "Terminar cadeia",
+    "ui.sketch_draw.finish_spline": "Concluir spline"
+  },
+  "ro": {
+    "ui.sketch_draw.end_chain": "Încheie lanțul",
+    "ui.sketch_draw.finish_spline": "Finalizează spline-ul"
+  },
+  "ru": {
+    "ui.sketch_draw.end_chain": "Завершить цепочку",
+    "ui.sketch_draw.finish_spline": "Завершить сплайн"
+  },
+  "sr": {
+    "ui.sketch_draw.end_chain": "Заврши ланац",
+    "ui.sketch_draw.finish_spline": "Заврши сплајн"
+  },
+  "sv": {
+    "ui.sketch_draw.end_chain": "Avsluta kedja",
+    "ui.sketch_draw.finish_spline": "Avsluta spline"
+  },
+  "tr": {
+    "ui.sketch_draw.end_chain": "Zinciri bitir",
+    "ui.sketch_draw.finish_spline": "Spline'ı bitir"
+  },
+  "uk": {
+    "ui.sketch_draw.end_chain": "Завершити ланцюг",
+    "ui.sketch_draw.finish_spline": "Завершити сплайн"
+  },
+  "vi": {
+    "ui.sketch_draw.end_chain": "Kết thúc chuỗi",
+    "ui.sketch_draw.finish_spline": "Hoàn tất đường cong Spline"
+  },
+  "zh-TW": {
+    "ui.sketch_draw.end_chain": "結束連續鏈",
+    "ui.sketch_draw.finish_spline": "完成樣條曲線"
+  },
+  "zh": {
+    "ui.sketch_draw.end_chain": "结束连续链",
+    "ui.sketch_draw.finish_spline": "完成样条曲线"
+  }
+}

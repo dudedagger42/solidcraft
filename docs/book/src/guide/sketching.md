@@ -150,8 +150,9 @@ and a line joins the two cut ends. Fillet and chamfer take
 several corners at once: pick the corners, set the size once, and every corner is rounded or
 cut alike in one undo step.
 
-Line draws a chain: each click adds a segment from the last point, and a right-click or Esc
-ends the chain. To draw one separate line with a press, a drag and the release instead, turn on
+Line draws a chain: each click adds a segment from the last point, and Esc (or **End Chain** in
+the right-click menu) ends the chain. While any shape is being drawn, a right-click keeps it and
+opens the sketch's menu; Esc closes the menu, then ends the shape, then the tool. To draw one separate line with a press, a drag and the release instead, turn on
 **Preferences › Sketch › Press and drag draws one line**: the line runs from where you press to
 where you let go, snapping and lining up as clicks do, and ends there; clicks still draw a
 chain, and a drag shorter than about 24 points is still a click.
@@ -160,8 +161,8 @@ To round corners without changing tool, turn on **Preferences › Sketch › Res
 point to switch to a tangent arc**. With a segment drawn, move the pointer away from the chain's
 last point, bring it back and hold it still for about a third of a second: a label next to the
 pointer says Tangent Arc, and the next click ends an arc tangent to the last segment. The same
-gesture goes back to lines. Arcs and lines join into one chain, each click is one undo step, and a
-right-click or Esc ends the chain as usual.
+gesture goes back to lines. Arcs and lines join into one chain, each click is one undo step, and
+Esc or **End Chain** ends the chain as usual.
 
 Tools with several variants (line and midpoint line; two-point, three-point, centre and rounded
 rectangle; the circle, arc, slot, polygon and spline variants) share one toolbar button with a
@@ -471,7 +472,7 @@ older saved closed splines retain natural interpolation; older associative close
 also retain their saved natural fit. A legacy seam without a unique normal still refuses
 another offset. Periodic intent is stored on each curve and survives save, reopen and Break.
 While drawing a fit spline, click its starting point after three distinct samples to close
-it smoothly. Right-click finishes an ordinary natural fit. Offset accepts both ellipse
+it smoothly. Esc, or **Finish Spline** in the right-click menu, finishes an ordinary natural fit. Offset accepts both ellipse
 handles and dense fitted curves; the second click sets the side and distance from the curve.
 
 **Control Point Spline** draws a cubic unless you give it another degree. While the tool runs,

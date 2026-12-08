@@ -1268,6 +1268,16 @@ fn viewport_items(app: &SolveApp) -> Vec<Item> {
             v.insert(0, act("ui.togglePlacementDiameter", label, "dimension"));
             v.insert(1, Item::sep());
         }
+        // A Line chain or a spline under way: the row that ends it as Esc does, for a mouse or a finger.
+        if let Some(spline) = crate::tools::finish_row(app) {
+            let row = if spline {
+                act("ui.finishSpline", tr!(app, "ui.sketch_draw.finish_spline"), "finish")
+            } else {
+                act("ui.endChain", tr!(app, "ui.sketch_draw.end_chain"), "finish")
+            };
+            v.insert(0, row);
+            v.insert(1, Item::sep());
+        }
         v.extend(sketch_entity_items(app));
         v.push(Item::sep());
         v.push(cmd(app, "sketch.trim", "Trim"));
@@ -2874,6 +2884,7 @@ pub fn run_item(app: &mut SolveApp, item: &Item, at: Pos2) {
             crate::dialogs_frame::remove_picked(app);
         }
         "ui.loftAddConnector" => crate::loft_handles::add_from_menu(app),
+        "ui.endChain" | "ui.finishSpline" => crate::tools::finish(app),
         "ui.togglePlacementDiameter" => {
             if !crate::dim_view::toggle_radial_placement(app)
                 && let Some(t) = app.tool.as_mut()
