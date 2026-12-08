@@ -37,19 +37,14 @@ fn clicks_that_move_place_their_points() {
         ("sketch.rectangle.three_point", vec![[-20.0, 0.0], [20.0, 0.0], [20.0, 10.0]], None),
         ("sketch.circle.three_point", vec![[-20.0, 0.0], [20.0, 0.0], [0.0, 20.0]], None),
         ("sketch.ellipse", vec![[0.0, 0.0], [25.0, 0.0], [0.0, 10.0]], None),
-        ("sketch.spline.fit_point", vec![[-20.0, 0.0], [0.0, 10.0], [20.0, 0.0]], Some("right")),
+        ("sketch.spline.fit_point", vec![[-20.0, 0.0], [0.0, 10.0], [20.0, 0.0]], Some("Escape")),
     ] {
         let mut h = harness(command);
         for at in &points {
             moving_click(&mut h, *at, 12.0);
         }
-        match finish {
-            Some("right") => {
-                let p = h.call("ui.at", json!({"sketch":points[points.len() - 1]}))["result"].clone();
-                h.call("ui.click", json!({"x":p[0],"y":p[1],"button":"right"}));
-            }
-            Some(key) => h.step(&json!({"key":key})).unwrap(),
-            None => {}
+        if let Some(key) = finish {
+            h.step(&json!({"key":key})).unwrap();
         }
         h.settle();
         assert!(curves(&h) > 0, "{command}: nothing drawn; {:?} {:?}", h.app.tool, h.app.status);
