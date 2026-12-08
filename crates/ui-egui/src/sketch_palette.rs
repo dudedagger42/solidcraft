@@ -1692,7 +1692,7 @@ mod tests {
         for x in [10, 20, 30, 40, 50, 60] {
             h.step(&json!({"click": {"sketch": [x, (x / 10 % 2) * 10]}})).unwrap();
         }
-        h.step(&json!({"click": {"sketch": [60, 0]}, "button": "right"})).unwrap();
+        h.step(&json!({"key": "Escape"})).unwrap();
         h.settle();
         assert_eq!(control_splines(&h), [(7, 6, false)], "one control point spline, seven points at degree 6");
         // The next spline starts at 6 too; 12 is no degree and keeps 6.

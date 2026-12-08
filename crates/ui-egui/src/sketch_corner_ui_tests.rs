@@ -67,7 +67,7 @@ fn center_point_arc_runs_the_way_the_cursor_went_round() {
 }
 
 #[test]
-fn clicked_periodic_fit_closes_at_start_and_right_click_keeps_natural() {
+fn clicked_periodic_fit_closes_at_start_and_escape_keeps_natural() {
     let mut h = crate::scenario::Harness::new();
     h.app.run("sketch.create", json!({"plane":"XY"})).unwrap();
     h.settle();
@@ -89,7 +89,7 @@ fn clicked_periodic_fit_closes_at_start_and_right_click_keeps_natural() {
     for point in [[15, 2, 0], [20, 2, 0], [20, 6, 0]] {
         h.step(&json!({"click":{"world":point}})).unwrap();
     }
-    h.step(&json!({"click":{"world":[20,6,0]},"button":"right"})).unwrap();
+    h.step(&json!({"key":"Escape"})).unwrap();
     let sk = h.app.session.model.state().sketch(sid).unwrap().sketch.clone();
     assert_eq!(sk.curves.len(), 2);
     assert!(matches!(sk.curves[1].kind, CurveKind::Spline { periodic: false, .. }));
@@ -2047,7 +2047,7 @@ fn a_circle_centre_snapped_to_a_line_undone_and_redone_stays_on_it() {
 
 /// The tools that take their points one by one send a stored snap again too (#22766): after the
 /// Undo button took its curve away, a Midpoint Line, a Conic and the splines are drawn through
-/// the places clicked, and the tool goes on. A spline is sent on the right click that ends it.
+/// the places clicked, and the tool goes on. A spline is sent on the Esc that ends it.
 #[test]
 fn a_point_tool_whose_stored_click_lost_its_curve_to_undo_is_still_drawn() {
     let spline: &[[i32; 3]] = &[[30, 15, 0], [45, 10, 0], [50, 20, 0], [40, 25, 0], [25, 22, 0]];
@@ -2067,7 +2067,7 @@ fn a_point_tool_whose_stored_click_lost_its_curve_to_undo_is_still_drawn() {
             h.step(&json!({"click":{"world":at}})).unwrap();
         }
         if tool.starts_with("sketch.spline.") {
-            h.step(&json!({"click":{"world":after[after.len() - 1]},"button":"right"})).unwrap();
+            h.step(&json!({"key":"Escape"})).unwrap();
         }
         let sid = h.app.session.active_sketch.unwrap();
         let sk = h.app.session.model.state().sketch(sid).unwrap().sketch.clone();

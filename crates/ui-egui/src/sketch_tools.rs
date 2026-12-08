@@ -2123,8 +2123,8 @@ pub fn on_click(app: &mut SolveApp, tool: &mut Tool, proj: &Proj, pos: Pos2) {
         }
         Mode::Points(_) => {
             if periodic_start_snap(app, tool, proj, pos).is_some() {
-                // Only this deliberate click selects periodic interpolation. A
-                // right-click finish and all previously saved splines stay natural.
+                // Only this deliberate click selects periodic interpolation. An
+                // Esc finish and all previously saved splines stay natural.
                 // A stored click whose snap the Undo button took away goes as the place clicked.
                 let points: Vec<_> = tool.pts.iter().map(|p| arg(&crate::tools::standing(app, p))).collect();
                 let mut params = json!({"points": points, "periodic": true});

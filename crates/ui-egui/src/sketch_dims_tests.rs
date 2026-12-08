@@ -1940,7 +1940,6 @@ const SHAPE_TOOLS: &[&str] = &[
     "sketch.line.midpoint",
     "sketch.spline.fit_point",
     "sketch.spline.control_point",
-    "sketch.construction_line",
 ];
 
 fn curve_count(h: &Harness) -> usize {

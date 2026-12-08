@@ -1585,7 +1585,10 @@ pub(crate) fn drawing_shape(app: &SolveApp) -> bool {
     app.session.active_sketch.is_some()
         && app.tool.as_ref().is_some_and(|t| match t.kind {
             Kind::Draw(_) => !t.pts.is_empty(),
-            Kind::Ext => crate::sketch_tools::is_drawing_tool(t.cmd) && !(t.pts.is_empty() && t.picks.is_empty()),
+            // A construction line's right-click picks its reference again (its hint says so).
+            Kind::Ext => {
+                crate::sketch_tools::is_drawing_tool(t.cmd) && solidcraft_engine::cmd::construction_line_mode(t.cmd).is_none() && !t.pts.is_empty()
+            }
             _ => false,
         })
         && !crate::sketch3d::active(app)
