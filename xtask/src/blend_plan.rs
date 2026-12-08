@@ -59,7 +59,21 @@ pub const LAYER_FILES: &[&str] = &[
     "crates/doc/src/eval.rs",
 ];
 
-const RETRY_CALLS: &[&str] = &[];
+/// The calls that build a blend, run a pass or run a boolean on the result: two of them in a
+/// function that tests an `Err` is a retry.
+const RETRY_CALLS: &[&str] = &[
+    "blend_impl",
+    "blend_impl_in",
+    "blend_on_body",
+    "blend_session",
+    "chain_alone",
+    "chamfer_sides_impl",
+    "fillet_removing",
+    "fillet_turning",
+    "pass",
+    "pass_on",
+    "pass_or_refuse",
+];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Gate {
