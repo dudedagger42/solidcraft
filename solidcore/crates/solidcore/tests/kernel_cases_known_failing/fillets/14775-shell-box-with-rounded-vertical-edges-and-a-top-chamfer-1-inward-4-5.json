@@ -1,4 +1,4 @@
 {
   "issue": "tangency-labs/solidcraft#14775",
-  "reason": "[G] the kernel shell is refused: the offset is refused: an edge of its offset closes to nothing: a vertex moves onto or past the edge's other end (the thread's recheck on main names EdgeVanishes); a 1 mm chamfer round the top loop running over the 4.6 round corners, shelled 4.5 inward; with no chamfer it builds"
+  "reason": "[G] (offset event; seen as G) the kernel shell is refused: the offset is refused: an edge of its offset closes to nothing: a vertex moves onto or past the edge's other end (the thread's recheck on main names EdgeVanishes); a 1 mm chamfer round the top loop running over the 4.6 round corners, shelled 4.5 inward; with no chamfer it builds"
 }

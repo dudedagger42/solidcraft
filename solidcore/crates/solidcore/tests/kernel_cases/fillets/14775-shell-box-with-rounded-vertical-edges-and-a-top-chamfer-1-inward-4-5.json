@@ -503,7 +503,7 @@
   "result": [],
   "rig": {
     "error": "step 4 (solid.shell): invalid input: shell: a wall of 4.5 mm does not fit: an edge of the wall closes to nothing, where the wall is as thick as the part is there (a thin crest or ridge, for example); a wall of 2.25 mm builds",
-    "known_failing": "[unsupported] [G] the kernel shell is refused: the offset is refused: an edge of its offset closes to nothing: a vertex moves onto or past the edge's other end (the thread's recheck on main names EdgeVanishes); a 1 mm chamfer round the top loop running over the 4.6 round corners, shelled 4.5 inward; with no chamfer it builds",
+    "known_failing": "[unsupported] [G] (offset event; seen as G) the kernel shell is refused: the offset is refused: an edge of its offset closes to nothing: a vertex moves onto or past the edge's other end (the thread's recheck on main names EdgeVanishes); a 1 mm chamfer round the top loop running over the 4.6 round corners, shelled 4.5 inward; with no chamfer it builds",
     "measured": null,
     "refused_with": null,
     "status": "fail"
