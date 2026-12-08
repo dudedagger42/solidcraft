@@ -3406,4 +3406,44 @@ mod tests {
         let input = crate::Body::from_record(rounded.record().clone()).unwrap();
         same(&input, &[rounds[1], rounds[0], rounds[1]]);
     }
+
+    #[test]
+    fn probe_dfg2_tube_rim_rounds() {
+        let outer = cylinder(Vec3::ZERO, Vec3::Z, 15.0, 20.0).unwrap();
+        let bore = cylinder(Vec3::new(0.0, 0.0, -1.0), Vec3::Z, 11.0, 22.0).unwrap();
+        let tube = boolean(&outer, &bore, BoolOp::Cut).unwrap().unwrap();
+        let sharp = tube.volume_at(1e-6).unwrap();
+        let inner = Vec3::new(0.0, 11.0, 20.0);
+        let outer_rim = Vec3::new(0.0, 15.0, 20.0);
+        let cases: Vec<(&str, crate::Result<crate::Body>)> = vec![
+            ("g2_inner", crate::blend::fillet_g2(&tube, &[inner], 2.0)),
+            ("g1_inner", fillet(&tube, &[inner], 2.0)),
+            ("chamfer_inner", chamfer(&tube, &[inner], 2.0)),
+            ("g2_outer", crate::blend::fillet_g2(&tube, &[outer_rim], 2.0)),
+            ("g1_outer", fillet(&tube, &[outer_rim], 2.0)),
+        ];
+        for (name, made) in cases {
+            let made = match made {
+                Ok(b) => b,
+                Err(e) => {
+                    eprintln!("DFG2 {name}: blend failed: {e}");
+                    continue;
+                }
+            };
+            let record = crate::brep_record(&made).unwrap();
+            let kinds: Vec<String> = (0..record.faces.len()).map(|f| format!("{f}:{:?}", crate::offset::surf_of(&record, f).map(|s| format!("{s:?}").chars().take(60).collect::<String>()))).collect();
+            let rounds: Vec<usize> = (0..record.faces.len())
+                .filter(|&f| !matches!(crate::offset::surf_of(&record, f), Some(crate::offset::Surf::Plane { .. } | crate::offset::Surf::Cylinder { .. })))
+                .collect();
+            eprintln!("DFG2 {name}: faces {} rounds {rounds:?} blended vol {:.6} sharp {sharp:.6}", record.faces.len(), made.volume_at(1e-6).unwrap());
+            eprintln!("DFG2 {name}: kinds {kinds:?}");
+            for e in &record.edges {
+                let _ = e;
+            }
+            match delete_faces(&made, &rounds) {
+                Ok(b) => eprintln!("DFG2 {name}: delete OK faces {} vol {:.6} (sharp {sharp:.6})", b.face_count(), b.volume_at(1e-6).unwrap()),
+                Err(e) => eprintln!("DFG2 {name}: delete ERR {e}"),
+            }
+        }
+    }
 }
