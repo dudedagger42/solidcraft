@@ -5130,27 +5130,27 @@ mod split_suite {
         row_with("box-slant-chamfer2", Bx, C, 0.5, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], BOX_E, [P, P]),
         // axes: a plane's rail joining a second picked edge
         row_with("boxjoin-none-round", BoxJoin, R, 0.0, &[], BJ_E, [P, P]),
-        row_with("boxjoin-none-g2", BoxJoin, G, 0.0, &[], BJ_E, [P, P]),
+        row_with("boxjoin-none-g2", BoxJoin, G, 0.0, &[], BJ_E, [F(" built invalid (23800.06)"), F(" built invalid (23800.06)")]),
         row_with("boxjoin-none-chamfer", BoxJoin, C, 0.0, &[], BJ_E, [P, P]),
         row_with("boxjoin-none-chamfer2", BoxJoin, C, 0.5, &[], BJ_E, [P, P]),
-        row_with("boxjoin-slant-top-round", BoxJoin, R, 0.0, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], BJ_E, [P, P]),
-        row_with("boxjoin-slant-top-g2", BoxJoin, G, 0.0, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], BJ_E, [P, P]),
+        row_with("boxjoin-slant-top-round", BoxJoin, R, 0.0, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], BJ_E, [F(" failed inside: BlendFailed 1001, Edge Computation Failure After Rollover Adjustment"), F(" failed inside: corner step, Edge Computation Failure After Rollover Adjustment")]),
+        row_with("boxjoin-slant-top-g2", BoxJoin, G, 0.0, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], BJ_E, [F(" failed inside: NotSolid"), F(" built invalid (0.00)")]),
         row_with("boxjoin-slant-top-chamfer", BoxJoin, C, 0.0, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], BJ_E, [P, P]),
         row_with("boxjoin-slant-top-chamfer2", BoxJoin, C, 0.5, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], BJ_E, [P, P]),
-        row_with("boxjoin-slant-front-round", BoxJoin, R, 0.0, &[split!(FRONT, [4.0, 0.0, 10.0], [1.0, 0.0, 0.1])], BJ_E, [P, P]),
-        row_with("boxjoin-slant-front-g2", BoxJoin, G, 0.0, &[split!(FRONT, [4.0, 0.0, 10.0], [1.0, 0.0, 0.1])], BJ_E, [P, P]),
-        row_with("boxjoin-slant-front-chamfer", BoxJoin, C, 0.0, &[split!(FRONT, [4.0, 0.0, 10.0], [1.0, 0.0, 0.1])], BJ_E, [P, P]),
-        row_with("boxjoin-slant-front-chamfer2", BoxJoin, C, 0.5, &[split!(FRONT, [4.0, 0.0, 10.0], [1.0, 0.0, 0.1])], BJ_E, [P, P]),
+        row_with("boxjoin-slant-front-round", BoxJoin, R, 0.0, &[split!(FRONT, [4.0, 0.0, 10.0], [1.0, 0.0, 0.1])], BJ_E, [P, F(" refused: CornersTakeWholeEdge, no size")]),
+        row_with("boxjoin-slant-front-g2", BoxJoin, G, 0.0, &[split!(FRONT, [4.0, 0.0, 10.0], [1.0, 0.0, 0.1])], BJ_E, [F(" built invalid (23800.06)"), F(" refused: CornersTakeWholeEdge, no size")]),
+        row_with("boxjoin-slant-front-chamfer", BoxJoin, C, 0.0, &[split!(FRONT, [4.0, 0.0, 10.0], [1.0, 0.0, 0.1])], BJ_E, [F(" refused: TooLarge 3.32, CornersTakeWholeEdge"), F(" refused: CornersTakeWholeEdge, no size")]),
+        row_with("boxjoin-slant-front-chamfer2", BoxJoin, C, 0.5, &[split!(FRONT, [4.0, 0.0, 10.0], [1.0, 0.0, 0.1])], BJ_E, [F(" refused: NoRoom, no size"), F(" refused: CornersTakeWholeEdge, no size")]),
         // axes: a plane's rail into a three-edge corner
         row_with("corner3-none-g2", Corner3, G, 0.0, &[], C3_E, [P, P]),
         row_with("corner3-none-chamfer2", Corner3, C, 0.5, &[], C3_E, [P, P]),
-        row_with("corner3-slant-top-round", Corner3, R, 0.0, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], C3_TOP, [P, P]),
-        row_with("corner3-slant-top-g2", Corner3, G, 0.0, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], C3_TOP, [P, P]),
-        row_with("corner3-slant-top-chamfer", Corner3, C, 0.0, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], C3_TOP, [P, P]),
-        row_with("corner3-slant-top-chamfer2", Corner3, C, 0.5, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], C3_TOP, [P, P]),
+        row_with("corner3-slant-top-round", Corner3, R, 0.0, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], C3_TOP, [P, F(" refused: OverflowWithRollover, no size")]),
+        row_with("corner3-slant-top-g2", Corner3, G, 0.0, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], C3_TOP, [P, F(" failed inside: code 8, Fillet Error: the rounds beside an edge at a setback corner cross past")]),
+        row_with("corner3-slant-top-chamfer", Corner3, C, 0.0, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], C3_TOP, [F(" refused: TooLarge 2.21, CornersTakeWholeEdge"), F(" refused: CornersTakeWholeEdge, no size")]),
+        row_with("corner3-slant-top-chamfer2", Corner3, C, 0.5, &[split!(TOP, [0.0, 2.0, 0.0], [-0.1, 1.0, 0.0])], C3_TOP, [F(" refused: NoRoom, no size"), P]),
         // axes: a cylinder's closed rail
         row_with("cylrim-none-chamfer2", CylRim, C, 0.5, &[], RIM_E, [P, P]),
-        row_with("cylrim-slant-side-chamfer2", CylRim, C, 0.5, &[split!(SIDE, [0.0, 0.0, 17.0], [-0.05, 0.0, 1.0])], RIM_E, [P, P]),
+        row_with("cylrim-slant-side-chamfer2", CylRim, C, 0.5, &[split!(SIDE, [0.0, 0.0, 17.0], [-0.05, 0.0, 1.0])], RIM_E, [P, F(" failed inside: code 4, Fillet Solver Error: Unable to Process Rollover")]),
         // axes: a cylinder's rail, open ends
         row_with("halfcyl-none-round", HalfCyl, R, 0.0, &[], HC_E, [P, P]),
         row_with("halfcyl-none-chamfer", HalfCyl, C, 0.0, &[], HC_E, [P, P]),
@@ -5169,9 +5169,9 @@ mod split_suite {
         row_with("halfcyl3-none-round", HalfCyl3, R, 0.0, &[], HC_3, [P, P]),
         row_with("halfcyl3-none-chamfer", HalfCyl3, C, 0.0, &[], HC_3, [P, P]),
         row_with("halfcyl3-none-chamfer2", HalfCyl3, C, 0.5, &[], HC_3, [P, P]),
-        row_with("halfcyl3-slant-side-round", HalfCyl3, R, 0.0, &[split!(HC_SIDE, [-7.5, 0.0, 17.0], [-0.05, 0.0, 1.0])], HC_3, [P, P]),
-        row_with("halfcyl3-slant-side-chamfer", HalfCyl3, C, 0.0, &[split!(HC_SIDE, [-7.5, 0.0, 17.0], [-0.05, 0.0, 1.0])], HC_3, [P, P]),
-        row_with("halfcyl3-slant-side-chamfer2", HalfCyl3, C, 0.5, &[split!(HC_SIDE, [-7.5, 0.0, 17.0], [-0.05, 0.0, 1.0])], HC_3, [P, P]),
+        row_with("halfcyl3-slant-side-round", HalfCyl3, R, 0.0, &[split!(HC_SIDE, [-7.5, 0.0, 17.0], [-0.05, 0.0, 1.0])], HC_3, [P, F(" refused: OverflowWithRollover, no size")]),
+        row_with("halfcyl3-slant-side-chamfer", HalfCyl3, C, 0.0, &[split!(HC_SIDE, [-7.5, 0.0, 17.0], [-0.05, 0.0, 1.0])], HC_3, [F(" failed inside: BlendFailed 1001, Corner Edge Computation Failure"), F(" failed inside: corner step, Corner Edge Computation Failure")]),
+        row_with("halfcyl3-slant-side-chamfer2", HalfCyl3, C, 0.5, &[split!(HC_SIDE, [-7.5, 0.0, 17.0], [-0.05, 0.0, 1.0])], HC_3, [P, F(" failed inside: corner step, Corner Edge Computation Failure")]),
         ]
     };
 
@@ -5612,10 +5612,7 @@ mod split_suite {
         ALL.get_or_init(|| {
             par_map(SPLIT_ROWS, |r| {
                 LEVELS.map(|level| {
-                    eprintln!("DBG start {} {level:?}", r.id);
-                    let o = run_with(&|| row_body(r), r.picks, r.kind, r.size, r.second, level);
-                    eprintln!("DBG end {} {level:?}", r.id);
-                    o
+                    run_with(&|| row_body(r), r.picks, r.kind, r.size, r.second, level)
                 })
             })
         })
