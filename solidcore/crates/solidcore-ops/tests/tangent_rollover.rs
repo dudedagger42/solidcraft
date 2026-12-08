@@ -5620,7 +5620,10 @@ mod split_suite {
         ALL.get_or_init(|| {
             par_map(SPLIT_ROWS, |r| {
                 LEVELS.map(|level| {
-                    run_with(&|| row_body(r), r.picks, r.kind, r.size, r.second, level)
+                    eprintln!("DBG start {} {level:?}", r.id);
+                    let o = run_with(&|| row_body(r), r.picks, r.kind, r.size, r.second, level);
+                    eprintln!("DBG end {} {level:?}", r.id);
+                    o
                 })
             })
         })
