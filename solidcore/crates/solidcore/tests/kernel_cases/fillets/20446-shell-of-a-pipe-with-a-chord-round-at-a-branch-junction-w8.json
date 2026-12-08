@@ -1,0 +1,282 @@
+{
+  "area": "fillets",
+  "bodies": {
+    "b12": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b2": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b5": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b7": {
+      "keeping_splines": false,
+      "trusted": true
+    }
+  },
+  "calls": [
+    {
+      "inputs": [],
+      "op": "extrude",
+      "outputs": [
+        "b1"
+      ],
+      "params": {
+        "cap": true,
+        "corner": "curvature",
+        "direction": [
+          1.0,
+          0.0,
+          0.0
+        ],
+        "distance": 240.0,
+        "draft": 0.0,
+        "profile": [
+          {
+            "arc": {
+              "axis": [
+                1.0,
+                0.0,
+                0.0
+              ],
+              "center": [
+                -120.0,
+                0.0,
+                0.0
+              ],
+              "end": 6.896285307179586,
+              "radius": 25.0,
+              "reference": [
+                0.0,
+                1.0,
+                0.0
+              ],
+              "start": 0.6131
+            }
+          }
+        ]
+      }
+    },
+    {
+      "inputs": [],
+      "op": "extrude",
+      "outputs": [
+        "b4"
+      ],
+      "params": {
+        "cap": true,
+        "corner": "curvature",
+        "direction": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "distance": 75.0,
+        "draft": 0.0,
+        "profile": [
+          {
+            "arc": {
+              "axis": [
+                0.0,
+                0.0,
+                1.0
+              ],
+              "center": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "end": 6.896285307179586,
+              "radius": 10.0,
+              "reference": [
+                1.0,
+                0.0,
+                0.0
+              ],
+              "start": 0.6131
+            }
+          }
+        ]
+      }
+    },
+    {
+      "inputs": [
+        "b2",
+        "b5"
+      ],
+      "op": "boolean_tagged",
+      "outputs": [
+        "b6"
+      ],
+      "params": {
+        "op": "union"
+      }
+    },
+    {
+      "inputs": [
+        "b7"
+      ],
+      "op": "copy",
+      "outputs": [
+        "b9"
+      ],
+      "params": {}
+    },
+    {
+      "inputs": [
+        "b9"
+      ],
+      "op": "tagged",
+      "outputs": [
+        "b10"
+      ],
+      "params": {
+        "operand": 0
+      }
+    },
+    {
+      "inputs": [
+        "b10"
+      ],
+      "op": "blend_dropping",
+      "outputs": [
+        "b11"
+      ],
+      "params": {
+        "edges": {
+          "kind": "edge",
+          "picked": [
+            {
+              "at": [
+                [
+                  8.178681931579773,
+                  5.754056122601737,
+                  24.328806755325047
+                ],
+                [
+                  8.178681931579773,
+                  5.754056122601737,
+                  24.328806755325047
+                ]
+              ],
+              "index": 3
+            }
+          ],
+          "points": [
+            [
+              -8.178679406184417,
+              -5.754059711963856,
+              24.32880590634754
+            ]
+          ],
+          "tolerance": 13.076009026397779
+        },
+        "kind": "chord",
+        "sizes": [
+          8.0
+        ],
+        "turn": "mitre"
+      }
+    },
+    {
+      "inputs": [
+        "b12"
+      ],
+      "op": "copy",
+      "outputs": [
+        "b14"
+      ],
+      "params": {}
+    },
+    {
+      "inputs": [
+        "b14"
+      ],
+      "op": "tagged",
+      "outputs": [
+        "b15"
+      ],
+      "params": {
+        "operand": 0
+      }
+    },
+    {
+      "inputs": [
+        "b15"
+      ],
+      "op": "shell",
+      "outputs": [
+        "b16"
+      ],
+      "params": {
+        "open_faces": {
+          "kind": "face",
+          "picked": [
+            {
+              "at": [],
+              "index": 5
+            },
+            {
+              "at": [],
+              "index": 4
+            },
+            {
+              "at": [],
+              "index": 3
+            }
+          ]
+        },
+        "thickness": -1.0
+      }
+    }
+  ],
+  "case": "20446-shell-of-a-pipe-with-a-chord-round-at-a-branch-junction-w8",
+  "expected": {
+    "body_count": 1,
+    "method": "the thread's regression test (a_pipe_with_a_chord_rounded_branch_shells_inward) bounds the volume by closed forms: 38143.8 for the untouched wall and 40350.2 for the sharp wall plus the round (figures from the thread). Check by quadrature: the sharp pipe-and-branch wall, the outer union (pipe R25, branch R10 to z = 75) less the inner union (R24, R9), is 39726.23 mm3, inside the interval. The issue's expectation: the shell builds, one closed valid body (fixed by #25171; 0.44.1 built it, 0.45.0 to 0.56.0 as released refused with a UVEdge gap)",
+    "outcome": "solid",
+    "source": "analytic",
+    "sources": [
+      "tangency-labs/solidcraft#20446"
+    ],
+    "valid_after_reimport": true,
+    "volume_mm3": [
+      38143.8,
+      40350.2
+    ],
+    "what": "a pipe of diameter 50, 240 long (along X, x -120 to 120), with a branch of diameter 20 joined up to z = 75 (axis Z at the origin), a chord-type round 8 mm wide at the junction (picked at (10, 0, 25)), then shelled 1 inward with the two pipe ends and the branch end open (the issue's script)"
+  },
+  "expressible": true,
+  "operation_expressible": true,
+  "outcome": {
+    "ran": true
+  },
+  "records": "20446-shell-of-a-pipe-with-a-chord-round-at-a-branch-junction-w8.bodies.json.gz",
+  "result": [
+    {
+      "body": "Body1",
+      "made": "b16"
+    }
+  ],
+  "sources": [
+    "tangency-labs/solidcraft#20446"
+  ],
+  "traced_ops": [
+    "extrude",
+    "extrude",
+    "boolean_tagged",
+    "copy",
+    "tagged",
+    "blend_dropping",
+    "copy",
+    "tagged",
+    "shell"
+  ],
+  "ungraded": [],
+  "what": "a pipe of diameter 50, 240 long (along X, x -120 to 120), with a branch of diameter 20 joined up to z = 75 (axis Z at the origin), a chord-type round 8 mm wide at the junction (picked at (10, 0, 25)), then shelled 1 inward with the two pipe ends and the branch end open (the issue's script)",
+  "why_not": []
+}

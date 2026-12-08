@@ -29,7 +29,7 @@
           0.0,
           1.0
         ],
-        "distance": 10.0,
+        "distance": 15.0,
         "draft": 0.0,
         "profile": [
           {
@@ -45,7 +45,7 @@
                 0.0
               ],
               "end": 6.896285307179586,
-              "radius": 10.0,
+              "radius": 20.0,
               "reference": [
                 1.0,
                 0.0,
@@ -94,14 +94,14 @@
             {
               "at": [
                 [
-                  8.178681931579773,
-                  5.754056122601737,
-                  10.0
+                  16.357363863159545,
+                  11.508112245203474,
+                  15.0
                 ],
                 [
-                  8.178681931579773,
-                  5.754056122601737,
-                  10.0
+                  16.357363863159545,
+                  11.508112245203474,
+                  15.0
                 ]
               ],
               "index": 2
@@ -109,16 +109,16 @@
           ],
           "points": [
             [
-              -8.178681931579773,
-              -5.754056122601736,
-              10.0
+              -16.357363863159545,
+              -11.508112245203472,
+              15.0
             ]
           ],
-          "tolerance": 1.2610860140319744
+          "tolerance": 2.432823811676322
         },
         "kind": "round",
         "sizes": [
-          2.0
+          3.0
         ],
         "turn": "auto"
       }
@@ -148,12 +148,12 @@
                 1.0
               ],
               "center": [
-                8.881784197001252e-16,
                 1.7763568394002505e-15,
+                3.552713678800501e-15,
                 -9.0
               ],
               "end": 6.283185307179586,
-              "radius": 7.999999999999998,
+              "radius": 17.0,
               "reference": [
                 1.0,
                 0.0,
@@ -179,10 +179,10 @@
       }
     }
   ],
-  "case": "10422-extrude-cut-from-the-top-face-of-a-cylinder-with-a-rounded-rim-r2",
+  "case": "10422-extrude-cut-from-the-top-face-of-a-cylinder-with-a-rounded-rim-r3",
   "expected": {
     "body_count": 1,
-    "method": "V = the cylinder pi R^2 h = 3141.5927, less the rim round, less the cut. The round removes a ring with the section r^2 - pi r^2/4 beside the corner: by Pappus (the section's centroid is the square's centre moved by the quarter disc) 2 pi [r^2 (R - r/2) - (pi r^2/4)(R - r) - r^3/3] = 51.525840 mm3. The cut is the top face's disc, radius R - r = 8, 9 deep (z 1 to 10): pi 8^2 x 9 = 1809.5574. V = 1280.509445 mm3",
+    "method": "V = the cylinder pi R^2 h = 18849.5559, less the rim round, less the cut. The round removes a ring with the section r^2 - pi r^2/4 beside the corner: by Pappus 2 pi [r^2 (R - r/2) - (pi r^2/4)(R - r) - r^3/3] = 234.576949 mm3. The cut is the top face's disc, radius R - r = 17, 9 deep (z 6 to 15): pi 17^2 x 9 = 8171.2825. V = 10443.696480 mm3",
     "outcome": "solid",
     "source": "analytic",
     "sources": [
@@ -192,8 +192,8 @@
       "rel": 1e-06
     },
     "valid_after_reimport": true,
-    "volume_mm3": 1280.509445,
-    "what": "a cylinder R10, 10 high (axis Z, base at the origin), its top rim rounded 2, then the flat top face (picked at (0, 0, 10)) extruded 9 mm down as a cut (the issue's steps: the stand-in on the cylinder of the thread; the issue's own case was 'boolean Cut: no result' on 0.29.0)"
+    "volume_mm3": 10443.69648,
+    "what": "a cylinder R20, 15 high (axis Z, base at the origin), its top rim rounded 3, then the flat top face (picked at (0, 0, 15)) extruded 9 mm down as a cut (the stand-in of the first triage comment of the issue; the issue's own case was 'boolean Cut: no result' on 0.29.0)"
   },
   "expressible": true,
   "operation_expressible": true,
@@ -205,7 +205,7 @@
       "vertices": 5
     }
   },
-  "records": "10422-extrude-cut-from-the-top-face-of-a-cylinder-with-a-rounded-rim-r2.bodies.json.gz",
+  "records": "10422-extrude-cut-from-the-top-face-of-a-cylinder-with-a-rounded-rim-r3.bodies.json.gz",
   "result": [
     {
       "body": "Body1",
@@ -216,12 +216,12 @@
     "error": null,
     "known_failing": null,
     "measured": {
-      "area_mm2": 1653.311773526171,
+      "area_mm2": 5193.747656265117,
       "body_count": 1,
       "edges": 8,
       "faces": 5,
       "vertices": 5,
-      "volume_mm3": 1280.5094453001825
+      "volume_mm3": 10443.696480354247
     },
     "refused_with": null,
     "status": "pass"
@@ -238,6 +238,6 @@
     "boolean_tagged"
   ],
   "ungraded": [],
-  "what": "a cylinder R10, 10 high (axis Z, base at the origin), its top rim rounded 2, then the flat top face (picked at (0, 0, 10)) extruded 9 mm down as a cut (the issue's steps: the stand-in on the cylinder of the thread; the issue's own case was 'boolean Cut: no result' on 0.29.0)",
+  "what": "a cylinder R20, 15 high (axis Z, base at the origin), its top rim rounded 3, then the flat top face (picked at (0, 0, 15)) extruded 9 mm down as a cut (the stand-in of the first triage comment of the issue; the issue's own case was 'boolean Cut: no result' on 0.29.0)",
   "why_not": []
 }

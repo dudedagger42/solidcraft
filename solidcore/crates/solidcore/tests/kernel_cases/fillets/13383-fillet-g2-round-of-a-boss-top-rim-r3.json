@@ -216,7 +216,7 @@
   "case": "13383-fillet-g2-round-of-a-boss-top-rim-r3",
   "expected": {
     "body_count": 1,
-    "method": "V0 = 80 x 50 x 12 + pi 12^2 x 10 = 52523.8934 mm3. The G2 round takes a section of at most r^2/2 (the curve bulges toward the corner of the chord triangle), centroid at most R = 12 from the axis: by Pappus at most pi R r^2 = 339.2920 mm3, and more than nothing: V in [V0 - 339.2920, V0]. The issue's complaint is the time (31 s on main, 160 to 400 times a constant round on a circular edge); the rig cannot grade time, so this case guards that the round builds, closed and valid",
+    "method": "V0 = 80 x 50 x 12 + pi 12^2 x 10 = 52523.8934 mm3. The G2 default section takes off the area the ball's circle does (the equal-area thumbweight of the G^n section), A = r^2 (1 - pi/4) = 1.931417 mm2, and lies in the square [R - r, R] beside the rim, so by Pappus it removes between 2 pi (R - r) A and 2 pi R A: V in [52378.268046, 52414.674390]. The issue's complaint is the time (31.8 s on main in the thread, against 0.08 s for a constant round); the rig cannot grade time, so this case guards that the round builds, closed and valid",
     "outcome": "solid",
     "source": "analytic",
     "sources": [
@@ -224,10 +224,10 @@
     ],
     "valid_after_reimport": true,
     "volume_mm3": [
-      52184.601415,
-      52523.893421
+      52378.268046,
+      52414.67439
     ],
-    "what": "a plate 80 x 50 x 12 (z 0 to 12) with a cylinder R12, 10 high, joined on it, its axis at (40, 25) (the boss of the built-in sample, as the thread of the issue describes it: top outer rim, radius 12, top at z = 22); the rim picked at (52, 25, 22) rounded 3 with type curvature (G2)"
+    "what": "a reduced stand-in with the rim of the built-in sample's boss (R12 about (40, 25), top at z = 22): a plate 80 x 50 x 12 (z 0 to 12) with a cylinder R12, 10 high, joined on it; the rim picked at (52, 25, 22) rounded 3 with type curvature (G2)"
   },
   "expressible": true,
   "operation_expressible": true,
@@ -272,6 +272,6 @@
     "blend_dropping"
   ],
   "ungraded": [],
-  "what": "a plate 80 x 50 x 12 (z 0 to 12) with a cylinder R12, 10 high, joined on it, its axis at (40, 25) (the boss of the built-in sample, as the thread of the issue describes it: top outer rim, radius 12, top at z = 22); the rim picked at (52, 25, 22) rounded 3 with type curvature (G2)",
+  "what": "a reduced stand-in with the rim of the built-in sample's boss (R12 about (40, 25), top at z = 22): a plate 80 x 50 x 12 (z 0 to 12) with a cylinder R12, 10 high, joined on it; the rim picked at (52, 25, 22) rounded 3 with type curvature (G2)",
   "why_not": []
 }

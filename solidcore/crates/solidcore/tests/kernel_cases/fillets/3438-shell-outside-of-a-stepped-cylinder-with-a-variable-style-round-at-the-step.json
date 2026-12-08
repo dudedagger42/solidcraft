@@ -355,7 +355,7 @@
   "result": [],
   "rig": {
     "error": "step 4 (solid.shell): SMLib offset faces: operation: the offset is refused at face 0: its surface opens across its seam",
-    "known_failing": "[unsupported] [P] NoRoom?",
+    "known_failing": "[unsupported] [P] SMLib offset faces: the offset is refused at face 0: its surface opens across its seam (the reason after the colon is empty): an outside shell of a body whose concave circular edge carries a variable-style round (radius 5 at both ends); without the round, or on the inside, it builds",
     "measured": null,
     "refused_with": null,
     "status": "fail"

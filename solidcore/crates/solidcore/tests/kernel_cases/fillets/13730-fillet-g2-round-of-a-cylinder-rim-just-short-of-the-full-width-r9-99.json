@@ -122,7 +122,7 @@
   "case": "13730-fillet-g2-round-of-a-cylinder-rim-just-short-of-the-full-width-r9-99",
   "expected": {
     "body_count": 1,
-    "method": "V0 = pi 10^2 x 20 = 6283.1853 mm3. The G2 round takes a section of at most r^2/2 = 49.9001 mm2 (the curve bulges toward the corner of the chord triangle) whose centroid is at most R = 10 from the axis, so by Pappus it takes at most 2 pi 10 x 49.9001 = 3135.3126 mm3 and more than nothing: V in (V0 - 3135.3126, V0). No closed form for the quintic section. The expectation is the issue's: a G2 round just short of the full width builds one closed valid body (the issue allows a refusal that is an event of the geometry, in reasonable time)",
+    "method": "V0 = pi 10^2 x 20 = 6283.1853 mm3. The G2 default section (the G^n section with the equal-area thumbweight, GN_DEFAULT_THUMBWEIGHT in the section generator) takes off the area the ball's circle does, A = r^2 (1 - pi/4) = 21.417285 mm2, and lies in the square [R - r, R] beside the rim, so by Pappus it removes between 2 pi (R - r) A and 2 pi R A: V in [4937.497618, 6281.839619] mm3. The expectation is the issue's: a G2 round just short of the full width builds one closed valid body (the issue allows a refusal that is an event of the geometry, in reasonable time)",
     "outcome": "solid",
     "source": "analytic",
     "sources": [
@@ -130,8 +130,8 @@
     ],
     "valid_after_reimport": true,
     "volume_mm3": [
-      3147.872697,
-      6283.185307
+      4937.497618,
+      6281.839619
     ],
     "what": "a cylinder R10, 20 high (axis Z, base at the origin), its top rim rounded 9.99 with type curvature (G2), the radius 0.01 short of the full width of the top face (the case the issue found while retiring the G^n section generator)"
   },
@@ -146,7 +146,7 @@
   "result": [],
   "rig": {
     "error": "step 2 (solid.fillet): SMLib G2 fillet: operation: the blend could not be certified within its tolerance in the work allowed (285 spans halved, 384 stations)",
-    "known_failing": "[unsupported] [G] SMLib G2 fillet: operation: the blend could not be certified within its tolerance in the work allowed (285 spans halved, 384 stations): the G2 section of a rim round that takes almost the whole top face does not certify; the issue saw it run for 20 minutes then 1001 on other kernel configurations",
+    "known_failing": "[unsupported] [G] SMLib G2 fillet: the blend could not be certified within its tolerance in the work allowed (285 spans halved, 384 stations): a G2 round of a rim on a cylinder R10 at r 9.99, 0.01 short of the full width, does not certify; a constant round of the same rim builds in under 0.4 s (thread, 0.40.0-rc.3), and the issue saw status 1001 or a run of over 20 minutes on other kernel configurations",
     "measured": null,
     "refused_with": null,
     "status": "fail"

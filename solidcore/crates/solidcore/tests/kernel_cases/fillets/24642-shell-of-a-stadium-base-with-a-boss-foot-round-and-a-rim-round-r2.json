@@ -517,7 +517,7 @@
   "result": [],
   "rig": {
     "error": "step 6 (solid.shell): invalid input: shell: a wall of 1.5 mm does not fit, and no thinner wall builds either, so the wall is not the obstacle: a face of the body curves too tightly to offset inwards, or the body has faces too small or too many to offset into a solid (a curve cut as many tiny flat pieces, for example); round the tight bend or rebuild the body with smoother faces",
-    "known_failing": "[unsupported] [G] Folds: invalid input: shell: a wall of 1.5 mm does not fit, and no thinner wall builds either (the offset of the face the foot round and the base's side share folds: largest wall 2e-23), the foot round of a boss whose side is tangent to the base's side ends at that tangent point",
+    "known_failing": "[unsupported] [G] shell refused at every wall (a wall of 1.5 mm does not fit, and no thinner wall builds either; this stand-in's own result is Folds with the largest wall that works 1.18e-9, the issue's debug print 2.2e-23): the foot round of a boss whose side is tangent to the base's side ends at that tangent point; the face the fold proof meets a degenerate point on was not traced; with only the rim round the shell builds",
     "measured": null,
     "refused_with": null,
     "status": "fail"
