@@ -13103,7 +13103,20 @@ pub(crate) fn corner_free(view: Rect, obstacles: &[Rect]) -> Rect {
     for right in rights {
         let left = (right - width).max(view.left());
         let column = Rect::from_min_max(pos2(left, view.top()), pos2(right, view.bottom()));
-        let free = crate::viewport_layout::free_rect(column, obstacles).shrink(t.space_8);
+        // The corner first: the column's foot below whatever hangs into it, so a short dialog above
+        // the corner leaves the toast where it was (#27918); the largest free rect would be a
+        // taller but narrower strip beside the dialog.
+        let foot_top = obstacles
+            .iter()
+            .filter(|o| o.is_finite() && o.min.x < column.right() && o.max.x > column.left() && o.min.y < column.bottom())
+            .map(|o| o.bottom())
+            .fold(column.top(), f32::max);
+        let foot = Rect::from_min_max(pos2(column.left(), foot_top.min(column.bottom())), column.max).shrink(t.space_8);
+        let free = if foot.is_positive() && foot.height() >= min_height && foot.width() >= TOAST_WIDTH - 0.5 {
+            foot
+        } else {
+            crate::viewport_layout::free_rect(column, obstacles).shrink(t.space_8)
+        };
         // A strip of full width but a line high would hide the toast, so it does not fit.
         let tall = free.height() >= min_height;
         let fits = tall && free.width() >= TOAST_WIDTH - 0.5;
