@@ -155,10 +155,8 @@ impl Finder {
         {
             self.note(format!("{name}()"));
         }
-        if is_build(name) {
-            if self.err_depth > 0 {
-                self.note("retry");
-            }
+        if is_build(name) && self.err_depth > 0 {
+            self.note("retry");
         }
         if BUILD_NAMES.contains(&name) {
             let site = self.site();
