@@ -1229,6 +1229,17 @@ pub fn outline(s: &Session, view: u64, body: &str, face: usize, path: &[u64], at
     Some(Outline { seen, way })
 }
 
+/// Whether face `face` (its index among body `body`'s faces, placed through `path`) lies on a
+/// sphere in the design view `view` draws: a ball's outline, which a Dimension tool measures as a
+/// sphere. False for any other face, or a view that can't place it.
+pub fn face_is_sphere(s: &Session, view: u64, body: &str, face: usize, path: &[u64]) -> bool {
+    let Ok(d) = s.drawing(ADD) else { return false };
+    let Ok(face) = s.doc.face_reference(&s.model, &EdgePick::Index { body: body.to_owned(), index: face }, path) else { return false };
+    let mut sessions = crate::drawing_view::ViewSessions::new(s);
+    let from = sessions.of_view(d, view);
+    from.doc.face_is_sphere(&from.model, &face)
+}
+
 /// How a command's answer says where a reference stands with the model: the status's word, why
 /// it failed, is lost or can't be measured, and the candidates when several things match or the
 /// leads when it is lost. Balloons say it the same way.

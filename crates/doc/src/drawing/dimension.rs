@@ -1113,6 +1113,12 @@ impl Document {
         Ok(Lookup::new(self, model).on_cylinder(face)?.cylinder)
     }
 
+    /// Whether `face` lies on a sphere (the pieces it was cut into, all on one): a ball-shaped face,
+    /// whose outline a Dimension tool reads as a sphere's size.
+    pub fn face_is_sphere(&self, model: &Model, face: &ModelFace) -> bool {
+        Lookup::new(self, model).on_surface(face, "sphere", |c| matches!(c, Curved::Sphere(_)).then_some(())).is_ok()
+    }
+
     /// Whether `reference` still finds on `model` (this design's) the one edge, corner or face it
     /// names, neither lost nor cut into pieces: a repair keeps such a reference, whatever else its
     /// dimension lost.
@@ -2140,7 +2146,10 @@ impl<'a> Lookup<'a> {
             (LabelKind::SphericalDiameter, 2.0 * sphere.radius, (0.0, TAU))
         } else {
             let arc = contour_on(b, &seen, &sphere, &on.faces, &rim)?.ok_or_else(|| {
-                Status::Unmeasurable(format!("face `{}`'s contour in this view isn't on it: the view sees its rim, not its radius", face.name))
+                Status::Unmeasurable(format!(
+                    "face `{}`'s contour in this view isn't on it: the view shows only the rim where this ball-shaped face ends, not its curved outline, so no radius can be read here; try a view that looks straight at the face",
+                    face.name
+                ))
             })?;
             (LabelKind::SphericalRadius, sphere.radius, arc)
         };

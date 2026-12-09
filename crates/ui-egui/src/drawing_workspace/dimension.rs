@@ -139,6 +139,9 @@ pub(crate) struct Picked {
     /// silhouettes the stroke is, read once at the click ([`with_outline`]); none for an edge, a
     /// hover, or a face on no cylinder.
     outline: Option<DrawingOutline>,
+    /// For an outline, whether its face is a ball's (a sphere): its size is measured as a sphere's,
+    /// read once with `outline`.
+    ball: bool,
 }
 
 /// What drew a picked line: an edge of the body, or the outline (silhouette) of its curved face, by
@@ -395,9 +398,12 @@ pub(crate) fn kind_for(app: &SolveApp, picks: &[Picked], at: Vec2) -> Option<Val
 /// is ([`DrawingOutline::sides`]). An outline with an edge measures nothing.
 fn outline_kind(picks: &[Picked]) -> Option<Value> {
     let cylinder = |p: &Picked| json!({"cylinder": {"face": p.edge()}});
+    // A ball's outline is its size as a sphere (SR, or SØ for a whole ball), not a cylinder's.
+    let sphere = |p: &Picked| json!({"sphere": {"face": p.edge()}});
     match picks {
+        [one] if one.ball => Some(sphere(one)),
         [one] => (!one.is_part_of_cylinder()).then(|| cylinder(one)),
-        [a, b] if a.body == b.body && a.of == b.of && a.path == b.path => Some(cylinder(a)),
+        [a, b] if a.body == b.body && a.of == b.of && a.path == b.path => Some(if a.ball { sphere(a) } else { cylinder(a) }),
         [a, b] => {
             let (Shape::Straight(on_a), Shape::Straight(on_b)) = (a.shape, b.shape) else { return None };
             // Lines that meet at an angle ([`smaller_angle`]) aren't parallel: no distance across.
@@ -479,7 +485,7 @@ fn pick(app: &mut SolveApp, sheet: u64, point: Vec2, band: f64, draw: bool) -> R
     };
     Ok(Some((
         hit.view,
-        Picked { body: hit.body.body, of, path: hit.body.path, shape: shape_of(&hit.path), stroke: hit.path, turn: hit.turn, outline: None },
+        Picked { body: hit.body.body, of, path: hit.body.path, shape: shape_of(&hit.path), stroke: hit.path, turn: hit.turn, outline: None, ball: false },
     )))
 }
 
@@ -490,7 +496,8 @@ fn with_outline(app: &SolveApp, view: u64, picked: Picked) -> Picked {
     let Of::Outline(face) = picked.of else { return picked };
     let at = picked.stroke.first().map(|seg| seg.point_at(0.5));
     let outline = at.and_then(|at| solidcraft_engine::cmd::drawing_outline(&app.session, view, &picked.body, face, &picked.path, at));
-    Picked { outline, ..picked }
+    let ball = outline.is_none() && solidcraft_engine::cmd::drawing_face_is_sphere(&app.session, view, &picked.body, face, &picked.path);
+    Picked { outline, ball, ..picked }
 }
 
 /// The overall size of the body of a lone straight edge, when the draft asks for it: along the edge,
@@ -759,6 +766,7 @@ mod tests {
             stroke: Vec::new(),
             turn: Turn::default(),
             outline: None,
+            ball: false,
         };
         add(&mut app, &view, json!({"length": {"edge": picked.edge()}})).unwrap();
     }
@@ -779,6 +787,7 @@ mod tests {
             stroke: Vec::new(),
             turn: Turn::default(),
             outline: None,
+            ball: false,
         };
         let line = |z: f64| Shape::Straight([Vec2::new(0.0, z), Vec2::new(20.0, z)]);
         for picks in [[pick(bottom, line(0.0)), pick(top, line(10.0))], [pick(rim, Shape::Round(Vec2::new(10.0, 10.0))), pick(bottom, line(0.0))]] {
@@ -820,6 +829,7 @@ mod tests {
             stroke: Vec::new(),
             turn: Turn::default(),
             outline: None,
+            ball: false,
         };
         let line = |z: f64| Shape::Straight([Vec2::new(0.0, z), Vec2::new(20.0, z)]);
 
@@ -870,6 +880,7 @@ mod tests {
                 stroke: Vec::new(),
                 turn: Turn::default(),
                 outline: None,
+                ball: false,
             },
             Picked {
                 body: "Board".into(),
@@ -879,6 +890,7 @@ mod tests {
                 stroke: Vec::new(),
                 turn: Turn::default(),
                 outline: None,
+                ball: false,
             },
         ];
         let _ = occ1;
@@ -920,6 +932,7 @@ mod tests {
             stroke: Vec::new(),
             turn: Turn::default(),
             outline: None,
+            ball: false,
         };
 
         let plate_bottom = edge_on(&app, &|p| p.y.abs() < 1e-6 && p.z.abs() < 1e-6);

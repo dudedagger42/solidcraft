@@ -827,7 +827,7 @@ fn a_spheres_size_reads_on_its_contour_where_its_faces_are() {
     })]);
     let from_above = f.add(top, sphere(&cap), None);
     let r = f.resolve(from_above);
-    assert!(matches!(&r.status, Status::Unmeasurable(why) if why.contains("contour in this view isn't on it")), "{r:?}");
+    assert!(matches!(&r.status, Status::Unmeasurable(why) if why.contains("shows only the rim where this ball-shaped face ends")), "{r:?}");
     run(&mut f.s, "timeline.suppress", json!({"feature": cap_feature, "suppressed": true}));
     assert!(matches!(f.resolve(on_top).status, Status::Suppressed), "{:?}", f.resolve(on_top));
 }
