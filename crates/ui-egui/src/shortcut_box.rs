@@ -1224,6 +1224,16 @@ mod tests {
         assert_eq!(closest("fliet"), Some("Fillet"));
     }
 
+    /// T-5332: "No command matches 'Edit in Place'. Did you mean Edit in Place?": the suggestion
+    /// came from every command, including the ones search leaves out.
+    #[test]
+    fn command_search_does_not_suggest_a_command_it_leaves_out() {
+        solidcraft_engine_app::install();
+        let app = SolveApp::new(solidcraft_engine::Session::default(), Default::default());
+        assert!(hidden_now(&app).contains("component.edit_in_place"), "search leaves Edit in Place out");
+        assert_ne!(closest("Edit in Place"), Some("Edit in Place"));
+    }
+
     #[test]
     fn hostile_queries_and_non_finite_anchors_are_bounded() {
         let mut h = crate::scenario::Harness::new();
