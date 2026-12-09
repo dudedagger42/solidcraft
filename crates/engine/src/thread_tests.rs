@@ -5868,4 +5868,102 @@ fn an_older_designs_internal_taper_threads_keep_the_whole_wall_until_edited() {
     run(&mut reopened, "timeline.redefine", json!({"feature": id, "command": "solid.thread", "params": thread}));
     assert!(!marked(&reopened), "an edit drops the mark");
     assert!((length(&reopened) - l2).abs() < 1e-3, "{}", length(&reopened));
+// Repro for the large-NPT kernel failures (scratch branch, not for a PR): each case builds in a
+// fresh session and prints one `ITEM12` line with the size, the command that failed and the exact
+// error. Run: cargo test -p solidcraft-engine --lib -- --ignored --nocapture item12
+const ITEM12_SIZES: [(&str, f64); 10] =
+    [("5", 5.563), ("6", 6.625), ("8", 8.625), ("10", 10.75), ("12", 12.75), ("14", 14.0), ("16", 16.0), ("18", 18.0), ("20", 20.0), ("24", 24.0)];
+
+fn item12_try(s: &mut Session, id: &str, step: &str, command: &str, params: Value, started: std::time::Instant) -> bool {
+    match s.execute(command, &params) {
+        Ok(_) => true,
+        Err(e) => {
+            println!("ITEM12 {id}: FAIL at {step} ({command}) after {:.1}s: {e}", started.elapsed().as_secs_f64());
+            false
+        }
+    }
+}
+
+fn item12_case(kind: &str) {
+    for (label, inches) in ITEM12_SIZES {
+        let (d, h) = (inches * 25.4, inches * 25.4 * 1.2);
+        let designation = format!("{label} NPT");
+        let id = format!("{label}-NPT-{kind}");
+        let started = std::time::Instant::now();
+        let mut s = Session::default();
+        let ok = match kind {
+            "tapped" => {
+                item12_try(&mut s, &id, "block", "solid.cylinder", json!({"diameter": d * 1.6 + 20.0, "height": h}), started)
+                    && item12_try(
+                        &mut s,
+                        &id,
+                        "tapped hole",
+                        "solid.hole",
+                        json!({"position": [0, 0, h], "depth": h * 0.75, "thread": designation, "modeled": true}),
+                        started,
+                    )
+            }
+            "hole-then-thread" => {
+                item12_try(&mut s, &id, "block", "solid.cylinder", json!({"diameter": d * 1.6 + 20.0, "height": h}), started)
+                    && item12_try(&mut s, &id, "plain hole", "solid.hole", json!({"position": [0, 0, h], "depth": h * 0.75, "diameter": d}), started)
+                    && item12_try(
+                        &mut s,
+                        &id,
+                        "thread",
+                        "solid.thread",
+                        json!({"face": [d / 2.0, 0, h - 2.0], "designation": designation, "modeled": true, "from": [d / 2.0, 0, h]}),
+                        started,
+                    )
+            }
+            _ => {
+                let built = item12_try(&mut s, &id, "shaft", "solid.cylinder", json!({"diameter": d, "height": h}), started)
+                    && item12_try(
+                        &mut s,
+                        &id,
+                        "thread",
+                        "solid.thread",
+                        json!({"face": [d / 2.0, 0, h / 2.0], "designation": designation, "modeled": true, "from": [d / 2.0, 0, h]}),
+                        started,
+                    );
+                if built {
+                    println!("ITEM12 {id}: thread built in {:.1}s", started.elapsed().as_secs_f64());
+                    // The probe the harness used: intersect the threaded body with a one-pitch slab (B13).
+                    let rec = s.execute("model.threads", &json!({})).unwrap_or_default();
+                    let t = &rec["threads"][0];
+                    let (pitch, start) = (t["pitch"].as_f64().unwrap_or(3.0), t["start"].as_f64().unwrap_or(0.0));
+                    let mut probe = s.scratch();
+                    item12_try(
+                        &mut probe,
+                        &id,
+                        "probe: intersect with a plain cylinder",
+                        "solid.cylinder",
+                        json!({"diameter": 2.0 * d + 10.0, "height": pitch, "base": [0, 0, start + 0.5 * pitch], "operation": "intersect"}),
+                        started,
+                    );
+                }
+                built
+            }
+        };
+        if ok {
+            println!("ITEM12 {id}: ok in {:.1}s", started.elapsed().as_secs_f64());
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn item12_tapped() {
+    item12_case("tapped");
+}
+
+#[test]
+#[ignore]
+fn item12_hole_then_thread() {
+    item12_case("hole-then-thread");
+}
+
+#[test]
+#[ignore]
+fn item12_external() {
+    item12_case("external");
 }
