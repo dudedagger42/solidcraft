@@ -1928,10 +1928,12 @@ fn corner_toast_dropped_in_the_foot_is_placed_beside_the_dialog_and_kept_there()
         h.app.run("solid.box", json!({"length":40,"width":30,"height":20})).unwrap();
         h.app.start("solid.fillet");
         let text = "A message far too long for the room below the dialog, so it wraps over a dozen lines. ".repeat(8);
+        h.frames(3);
+        let dialog = h.app.viewport.dialog_rect.expect("the dialog is open");
+        assert!(crate::scenario::rect_of("toast").is_none(), "{mode:?}: no toast before the message");
         h.app.status_undo = true;
         h.app.status = Some((text, h.app.status_now_ms(), false));
         h.frames(3);
-        let dialog = h.app.viewport.dialog_rect.expect("the dialog is open");
         let placed = crate::scenario::rect_of("toast").unwrap_or_else(|| panic!("{mode:?}: the tall toast is shown"));
         assert!(!placed.intersects(dialog), "{mode:?}: {placed:?} over {dialog:?}");
         h.frames(3);
