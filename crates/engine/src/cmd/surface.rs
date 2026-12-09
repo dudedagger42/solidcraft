@@ -2156,6 +2156,29 @@ mod tests {
         assert!((volume(&s, "Walls") - 180.0).abs() < 1e-9);
     }
 
+    /// A Patch on edges picked on several surface bodies builds on one body (`body`) and takes
+    /// the picks on the others only where they close the loop (#23659): when they do not, the
+    /// refusal names the bodies the picks are on, besides the open loop.
+    #[test]
+    fn patch_names_the_picked_edges_that_are_on_another_body() {
+        let mut s = Session::default();
+        for (name, x0) in [("Near", 0), ("Far", 30)] {
+            run(&mut s, "sketch.create", json!({"plane": "XY", "name": name}));
+            run(&mut s, "sketch.rectangle.two_point", json!({"p0": [x0, 0], "p1": [x0 + 10, 6]}));
+            run(&mut s, "sketch.finish", json!({}));
+            run(&mut s, "surface.extrude", json!({"sketch": name, "distance": 3, "body_name": name}));
+        }
+        let features = s.doc.features.len();
+        let patch = |s: &mut Session, edges: Value| s.execute("surface.patch", &json!({"edges": edges, "body": "Near", "body_name": "Cap"}));
+        let e = patch(&mut s, json!([[5, 0, 3], [10, 3, 3], [35, 6, 3], [0, 3, 3]])).unwrap_err().to_string();
+        assert!(e.contains("closed loop") && e.contains("Far") && e.contains("not on Near"), "{e}");
+        assert_eq!(s.doc.features.len(), features);
+        // Picks all on the patch body say nothing of other bodies.
+        let e = patch(&mut s, json!([[5, 0, 3], [10, 3, 3]])).unwrap_err().to_string();
+        assert!(!e.contains("Far"), "{e}");
+        run(&mut s, "surface.patch", json!({"edges": [[5, 0, 3], [10, 3, 3], [5, 6, 3], [0, 3, 3]], "body": "Near", "body_name": "Cap"}));
+    }
+
     /// Surface Extrude with a taper (#10129): the walls of a closed profile lean by the angle and
     /// have no caps, the side walls of the solid Extrude with the same taper. A square of side
     /// a over a height h at α: four trapezoids, 4 (a + h tan α) h / cos α. A circle of radius r:
