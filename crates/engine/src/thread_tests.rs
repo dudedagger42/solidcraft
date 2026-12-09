@@ -5773,7 +5773,11 @@ fn an_internal_taper_thread_runs_its_standard_length_not_the_whole_hole() {
     assert!((length(&given) - 20.0).abs() < 1e-3, "{}", length(&given));
     let mut tapped = Session::default();
     run(&mut tapped, "solid.box", json!({"corner": [-20, -20, 0], "length": 40, "width": 40, "height": 30, "body_name": "Part"}));
-    run(&mut tapped, "solid.hole", json!({"position": [0, 0, 30], "direction": [0, 0, -1], "diameter": 17.5, "thread": "1/2-14 NPT", "targets": ["Part"]}));
+    run(
+        &mut tapped,
+        "solid.hole",
+        json!({"position": [0, 0, 30], "direction": [0, 0, -1], "diameter": 17.5, "thread": "1/2-14 NPT", "targets": ["Part"]}),
+    );
     assert!((length(&tapped) - l2).abs() < 1e-3, "{}", length(&tapped));
 }
 
@@ -5800,7 +5804,9 @@ fn an_older_designs_internal_taper_threads_keep_the_whole_wall_until_edited() {
     old["format"] = json!("solidcraft/80");
     old.as_object_mut().unwrap().remove("format_pending");
     let mut reopened = Session::new(solidcraft_doc::Document::from_json(&old.to_string()).unwrap());
-    let marked = |s: &Session| serde_json::from_str::<Value>(&s.doc.to_json()).unwrap()["features"].as_array().unwrap().iter().any(|f| f["full_taper_wall"] == json!(true));
+    let marked = |s: &Session| {
+        serde_json::from_str::<Value>(&s.doc.to_json()).unwrap()["features"].as_array().unwrap().iter().any(|f| f["full_taper_wall"] == json!(true))
+    };
     assert!(marked(&reopened), "the old thread is marked");
     assert!((length(&reopened) - 30.0).abs() < 1e-3, "{}", length(&reopened));
     run(&mut reopened, "timeline.redefine", json!({"feature": id, "command": "solid.thread", "params": thread}));
