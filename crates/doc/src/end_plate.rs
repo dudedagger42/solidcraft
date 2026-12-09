@@ -1235,6 +1235,12 @@ mod tests {
         assert!(why.contains("Channel 100x50x6"), "{why}");
         let why = misfit(&want, &variant(i_beam("210"), 40.0)).unwrap();
         assert!(why.contains("I-Beam 210x100x5.6"), "{why}");
+        // Profiles whose descriptions read the same (it names only height, width and web) say what
+        // differs: the flange.
+        let thin = library(serde_json::json!({"kind": "i_beam", "height": "200", "width": "100", "web": "5.6", "flange": "8.2"}));
+        let why = misfit(&want, &variant(thin, 40.0)).unwrap();
+        assert!(why.contains("I-Beam 200x100x5.6; the type's is I-Beam 200x100x5.6"), "{why}");
+        assert!(why.contains("flange thickness is 8.2 and the type's is 8.5"), "{why}");
         // About the other axis, or sloping the other way when the sign counts.
         assert!(misfit(&want, &Variant { axis: TiltAxis::Y, ..variant(i_beam("200"), 40.0) }).is_some());
         let signed = Variant { sign: Some(1), ..variant(i_beam("200"), 40.0) };
