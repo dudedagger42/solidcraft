@@ -189,7 +189,11 @@ fn patch(s: &mut Session, p: &Value) -> Result<Value> {
             return Err(bad(cmd, "too many edges"));
         }
         let body = str_(p, "body").map(str::to_string);
-        add_feature(
+        let elsewhere = match &body {
+            Some(body) => picks_on_other_bodies(s, body, &edges)?,
+            None => None,
+        };
+        let added = add_feature(
             s,
             p,
             FeatureKind::Patch {
@@ -202,7 +206,13 @@ fn patch(s: &mut Session, p: &Value) -> Result<Value> {
                 continuity: continuity.clone(),
                 points,
             },
-        )?
+        );
+        match (added, elsewhere) {
+            // The picks on other bodies only join the fill where they close the loop (#23659):
+            // an open loop says where the picks are.
+            (Err(e), Some(note)) if e.to_string().contains("do not form a closed loop") => return Err(bad(cmd, format!("the edges do not form a closed loop: {note}"))),
+            (added, _) => added?,
+        }
     } else {
         if !continuity.is_g0() || !points.is_empty() {
             return Err(bad(cmd, "`continuity` and `points` are for a patch on a loop of edges"));
@@ -231,6 +241,38 @@ fn patch(s: &mut Session, p: &Value) -> Result<Value> {
         o.insert("continuity".into(), serde_json::to_value(&continuity).unwrap_or(Value::Null));
     }
     Ok(v)
+}
+
+/// A patch is built on one body, but its picks can be made on other surface bodies too: says which
+/// picked edges lie on another body than `body` (an edge of another body strictly nearer than any
+/// of `body`'s, so a point on an edge they share stays a pick of `body`), and on which.
+fn picks_on_other_bodies(s: &Session, body: &str, edges: &[cad_values::Vec3]) -> Result<Option<String>> {
+    let state = s.world_state()?;
+    let Some(patch_body) = state.body(body).filter(|b| !b.body.is_mesh()) else { return Ok(None) };
+    let mut names: Vec<&str> = Vec::new();
+    let mut count = 0;
+    for &at in edges {
+        let own = crate::kernel::comb_edge_near(&patch_body.body, at)?.map_or(f64::INFINITY, |(d, _)| d);
+        let mut nearest: Option<(f64, &str)> = None;
+        for b in state.bodies.iter().filter(|b| b.name != body && !b.body.is_mesh()) {
+            if let Some((d, _)) = crate::kernel::comb_edge_near(&b.body, at)?
+                && nearest.is_none_or(|(best, _)| d < best)
+            {
+                nearest = Some((d, b.name.as_str()));
+            }
+        }
+        if let Some((_, name)) = nearest.filter(|(d, _)| *d + 1e-6 < own) {
+            count += 1;
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+    }
+    if count == 0 {
+        return Ok(None);
+    }
+    let names = names.join(", ");
+    Ok(Some(format!("{count} of the picked edges are on {names}, not on {body}; picks on another surface body join the patch only where they close the loop with the edges of {body}")))
 }
 
 /// Indices of the sketch's planar 3D loops (#741): `profiles_3d: [0, 2]`, as listed by
