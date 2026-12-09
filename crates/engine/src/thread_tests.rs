@@ -5746,3 +5746,33 @@ fn scale_and_sketch_inserts_refuse_a_point_that_is_not_numbers() {
     run(&mut s, "solid.scale", json!({"bodies": ["A"], "factor": 2, "origin": null}));
     run(&mut s, "sketch.insert_svg", json!({"text": svg, "at": null}));
 }
+
+/// An internal taper thread runs its standard's length from the hole's mouth, not the whole wall
+/// (the external one already did): a 1/2-14 NPT in a 30 mm deep hole is its effective thread length
+/// L2, 0.5337 in, and a length given is kept. A tapped Hole with the thread runs L2 too.
+#[test]
+fn an_internal_taper_thread_runs_its_standard_length_not_the_whole_hole() {
+    let l2 = 0.5337 * 25.4;
+    let plate = |s: &mut Session| {
+        run(s, "solid.box", json!({"corner": [-20, -20, 0], "length": 40, "width": 40, "height": 30, "body_name": "Part"}));
+        run(s, "solid.cylinder", json!({"base": [0, 0, -1], "radius": 17.5 / 2.0, "height": 32, "body_name": "Bore"}));
+        run(s, "solid.combine", json!({"target": "Part", "tools": ["Bore"], "operation": "cut"}));
+    };
+    let length = |s: &Session| {
+        let t = &s.model.state().threads[0];
+        (t.end - t.start).abs()
+    };
+    let r = 17.5 / 2.0;
+    let mut s = Session::default();
+    plate(&mut s);
+    run(&mut s, "solid.thread", json!({"face": [r, 0.0, 15.0], "designation": "1/2-14 NPT", "from": [r, 0, 30]}));
+    assert!((length(&s) - l2).abs() < 1e-3, "{}", length(&s));
+    let mut given = Session::default();
+    plate(&mut given);
+    run(&mut given, "solid.thread", json!({"face": [r, 0.0, 15.0], "designation": "1/2-14 NPT", "from": [r, 0, 30], "length": 20}));
+    assert!((length(&given) - 20.0).abs() < 1e-3, "{}", length(&given));
+    let mut tapped = Session::default();
+    run(&mut tapped, "solid.box", json!({"corner": [-20, -20, 0], "length": 40, "width": 40, "height": 30, "body_name": "Part"}));
+    run(&mut tapped, "solid.hole", json!({"position": [0, 0, 30], "direction": [0, 0, -1], "diameter": 17.5, "thread": "1/2-14 NPT", "targets": ["Part"]}));
+    assert!((length(&tapped) - l2).abs() < 1e-3, "{}", length(&tapped));
+}
