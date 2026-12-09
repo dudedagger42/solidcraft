@@ -289,7 +289,28 @@ pub(crate) fn typed(line: &str) -> Option<(&str, Result<Value, String>)> {
     Some((id, result))
 }
 
-fn closest(query: &str) -> Option<&'static str> {
+/// Whether search leaves command `id` out now (the set `refresh_hidden` keeps, worked out here
+/// when it has not been yet).
+fn search_hides(app: &SolveApp, c: &solidcraft_engine::CommandSpec) -> bool {
+    match &app.sbox.hidden {
+        Some((_, hidden)) => hidden.contains(c.id),
+        None => !listed(app, c),
+    }
+}
+
+/// The name of the command search leaves out that `query` names exactly, if any: "Did you mean"
+/// would only give the same name back, and typing it again finds nothing.
+fn hidden_named(app: &SolveApp, query: &str) -> Option<&'static str> {
+    let q = query.trim().to_lowercase();
+    command_specs()
+        .into_iter()
+        .filter(|c| search_hides(app, c))
+        .map(|c| solidcraft_ui_text::tr_command(c.id, c.label))
+        .find(|label| label.to_lowercase() == q)
+}
+
+/// The nearest name among the commands search can show: one it leaves out is not an answer.
+fn closest(app: &SolveApp, query: &str) -> Option<&'static str> {
     let q: Vec<_> = query.trim().to_lowercase().chars().take(128).collect();
     let limit = match q.len() {
         0..=2 => return None,
@@ -298,6 +319,7 @@ fn closest(query: &str) -> Option<&'static str> {
     };
     command_specs()
         .into_iter()
+        .filter(|c| !search_hides(app, c))
         .map(|c| {
             let label = solidcraft_ui_text::tr_command(c.id, c.label);
             (edit_distance(&q, label), label)
@@ -596,7 +618,13 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                                         ui.add_space(t.space_16);
                                         ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
                                             ui_kit::text(ui, &tr!("search.no_match", query = &query), ui_kit::Text::Heading("search_no_match"));
-                                            if let Some(label) = closest(&query) {
+                                            if let Some(label) = hidden_named(app, &query) {
+                                                ui_kit::text(
+                                                    ui,
+                                                    &tr!("search.not_here", label = label),
+                                                    ui_kit::Text::Report("search_suggest", false),
+                                                );
+                                            } else if let Some(label) = closest(app, &query) {
                                                 ui_kit::text(
                                                     ui,
                                                     &tr!("search.suggest", label = label),
@@ -1220,8 +1248,9 @@ mod tests {
         assert_eq!(command_score("mesure", "Remove Surface Binding"), 0);
         assert!(command_score("mesure", "Measure") > 0);
         assert!(command_score("ppl", "Press Pull") > 0);
-        assert_eq!(closest("xyzzy nothing"), None);
-        assert_eq!(closest("fliet"), Some("Fillet"));
+        let app = SolveApp::new(solidcraft_engine::Session::default(), Default::default());
+        assert_eq!(closest(&app, "xyzzy nothing"), None);
+        assert_eq!(closest(&app, "fliet"), Some("Fillet"));
     }
 
     /// T-5332: "No command matches 'Edit in Place'. Did you mean Edit in Place?": the suggestion
@@ -1231,7 +1260,11 @@ mod tests {
         solidcraft_engine_app::install();
         let app = SolveApp::new(solidcraft_engine::Session::default(), Default::default());
         assert!(hidden_now(&app).contains("component.edit_in_place"), "search leaves Edit in Place out");
-        assert_ne!(closest("Edit in Place"), Some("Edit in Place"));
+        assert_ne!(closest(&app, "Edit in Place"), Some("Edit in Place"));
+        assert_eq!(hidden_named(&app, " edit in place "), Some("Edit in Place"));
+        assert_eq!(hidden_named(&app, "Fillet"), None, "a command search lists is not one it leaves out");
+        assert_eq!(hidden_named(&app, "Edit in Plac"), None, "only an exact name");
+        assert_eq!(closest(&app, "fliet"), Some("Fillet"));
     }
 
     #[test]
@@ -1244,7 +1277,7 @@ mod tests {
         assert_eq!(h.app.sbox.text.chars().count(), MAX_QUERY);
         assert!(crate::scenario::rect_of("ribbon:search_popup").unwrap().is_finite());
         assert!(crate::scenario::handles("menu:").len() <= MAX_RESULTS);
-        assert_eq!(closest("fliet"), Some("Fillet"));
+        assert_eq!(closest(&h.app, "fliet"), Some("Fillet"));
         h.call("ui.palette", json!({"open":false}));
         assert!(!h.app.ui.palette_open);
     }
