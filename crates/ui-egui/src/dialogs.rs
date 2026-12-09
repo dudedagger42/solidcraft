@@ -12782,6 +12782,7 @@ pub fn for_feature(app: &SolveApp, id: u64, marker: Option<usize>) -> Option<Dia
             // Not a dialog option, and dropped by the edit: the edited hole's modelled thread is
             // made at the thread's size.
             face_as_drawn: _,
+            full_taper_wall: _,
             old_surface_start: _,
             mirror_outward: _,
             measure_from: _,

@@ -2037,6 +2037,13 @@ fn edit_feature(s: &mut Session, p: &Value) -> Result<Value> {
     {
         *face_as_drawn = false;
     }
+    // Likewise an old internal taper thread that runs the whole wall: an edit makes it as one made
+    // now, at its standard's length.
+    if nf.kind != f.kind
+        && let FeatureKind::Thread { full_taper_wall, .. } | FeatureKind::Hole { full_taper_wall, .. } = &mut nf.kind
+    {
+        *full_taper_wall = false;
+    }
     // A Thread of an older design that takes its series from its designation's words
     // (`series_from_designation`) does so until it is edited: an edit that changes it saves the
     // series it is built in, that of the words its designation comes to now (or the series the edit

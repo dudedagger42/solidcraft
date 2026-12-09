@@ -7062,6 +7062,7 @@ pub(super) fn hole_with(s: &mut Session, p: &Value, cmd: &'static str, hardware:
             // Never given: a hole made or redefined now sets its modelled thread's wall to the
             // thread's size. Only the format note keeps an older design's as drilled.
             face_as_drawn: false,
+            full_taper_wall: false,
             to: to.map(FacePick),
             to_ref,
             references,
@@ -8408,6 +8409,7 @@ fn thread(s: &mut Session, p: &Value) -> Result<Value> {
         // Never given: a thread made or redefined now sets its face to the thread's size. Only the
         // format note keeps an older design's modelled thread's face as drawn.
         face_as_drawn: false,
+        full_taper_wall: false,
         // Never given either: a thread made or redefined now saves its series. Only the format note
         // has an older design's Thread take its series from its designation's words.
         series_from_designation: false,

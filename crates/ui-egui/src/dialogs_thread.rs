@@ -1600,6 +1600,7 @@ pub(crate) fn reopen(d: &mut Dialog, s: &Session, feature: &Feature) {
         // Not a dialog option either, and dropped by the edit: the edited thread is made at the
         // thread's size.
         face_as_drawn: _,
+        full_taper_wall: _,
         // Dropped by the edit too, which saves the series the Series row shows.
         series_from_designation,
         additional_faces,

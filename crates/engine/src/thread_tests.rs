@@ -5776,3 +5776,32 @@ fn an_internal_taper_thread_runs_its_standard_length_not_the_whole_hole() {
     run(&mut tapped, "solid.hole", json!({"position": [0, 0, 30], "direction": [0, 0, -1], "diameter": 17.5, "thread": "1/2-14 NPT", "targets": ["Part"]}));
     assert!((length(&tapped) - l2).abs() < 1e-3, "{}", length(&tapped));
 }
+
+/// An internal taper thread saved before it ran its standard's length keeps the whole wall as the
+/// design opens, until it is edited: the Thread and the tapped Hole come back as long as the hole
+/// is deep, marked `full_taper_wall`, and a redefine makes them as one made now, L2 long.
+#[test]
+fn an_older_designs_internal_taper_threads_keep_the_whole_wall_until_edited() {
+    let l2 = 0.5337 * 25.4;
+    let r = 17.5 / 2.0;
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"corner": [-20, -20, 0], "length": 40, "width": 40, "height": 30, "body_name": "Part"}));
+    run(&mut s, "solid.hole", json!({"position": [0, 0, 30], "direction": [0, 0, -1], "diameter": 17.5, "targets": ["Part"]}));
+    let thread = json!({"face": [r, 0.0, 15.0], "designation": "1/2-14 NPT", "from": [r, 0, 30]});
+    let id = run(&mut s, "solid.thread", thread.clone())["feature"].as_u64().unwrap();
+    assert!(!s.doc.to_json().contains("full_taper_wall"), "a design made now carries no mark");
+    let length = |s: &Session| {
+        let t = &s.model.state().threads[0];
+        (t.end - t.start).abs()
+    };
+    assert!((length(&s) - l2).abs() < 1e-3, "{}", length(&s));
+    // What the last release saved: no pending changes.
+    let mut old: Value = serde_json::from_str(&s.doc.to_json()).unwrap();
+    old.as_object_mut().unwrap().remove("format_pending");
+    let mut reopened = Session::new(solidcraft_doc::Document::from_json(&old.to_string()).unwrap());
+    assert!(reopened.doc.to_json().contains("\"full_taper_wall\":true"), "the old thread is marked");
+    assert!((length(&reopened) - 30.0).abs() < 1e-3, "{}", length(&reopened));
+    run(&mut reopened, "timeline.redefine", json!({"feature": id, "command": "solid.thread", "params": thread}));
+    assert!(!reopened.doc.to_json().contains("full_taper_wall"), "an edit drops the mark");
+    assert!((length(&reopened) - l2).abs() < 1e-3, "{}", length(&reopened));
+}
