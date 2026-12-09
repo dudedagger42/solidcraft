@@ -693,6 +693,23 @@ impl Profile {
         }
     }
 
+    /// The dimensions in which this profile and `other` differ, each as `flange thickness is 7.9
+    /// and the type's is 7.7` (`others` names the other profile's value: "the type's"). Meant for
+    /// profiles whose [`description`](Self::description)s read the same, since it names only the
+    /// main sizes. Empty for two kinds and for profiles that agree.
+    pub fn differences(&self, other: &Profile, others: &str) -> Vec<String> {
+        let (Ok(serde_json::Value::Object(a)), Ok(serde_json::Value::Object(b))) = (serde_json::to_value(self), serde_json::to_value(other)) else {
+            return Vec::new();
+        };
+        a.iter()
+            .filter(|(key, _)| key.as_str() != "kind")
+            .filter_map(|(key, x)| {
+                let (x, y) = (x.as_f64()?, b.get(key)?.as_f64()?);
+                ((x - y).abs() > 1e-9).then(|| format!("{} is {} and {others} is {}", dimension_label(key).to_lowercase(), short(x), short(y)))
+            })
+            .collect()
+    }
+
     /// The profile with every defaulted dimension written out. A default radius is made smaller
     /// where the profile leaves less room for it than its usual size (a short leg, a narrow
     /// flange), so leaving radii out never makes a profile that does not fit.
