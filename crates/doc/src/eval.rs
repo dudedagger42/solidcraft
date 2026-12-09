@@ -26419,12 +26419,14 @@ fn hole_threads(
         // The modelled thread of a hole of a design saved before modelled threads set their face to
         // the thread's size is cut from the drill, as it was made.
         let face_as_drawn = matches!(src.kind, FeatureKind::Hole { face_as_drawn: true, .. });
+        let full_taper_wall = matches!(src.kind, FeatureKind::Hole { full_taper_wall: true, .. });
         let ask = thread::ThreadAsk {
             designation: Some(d),
             class: thread_class.as_deref(),
             tapped: true,
             hand: *hand,
             face_as_drawn,
+            full_taper_wall,
             ..Default::default()
         };
         if *modeled {

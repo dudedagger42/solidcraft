@@ -169,6 +169,10 @@ pub(super) struct ThreadAsk<'a> {
     /// ([`ThreadOn::narrow`]), a tapped hole is cut from its drill, and a face too far off the
     /// thread is refused naming the size to make it ([`thread_grooves`]).
     pub face_as_drawn: bool,
+    /// A taper thread of a design saved before an internal one ran its standard's length (its
+    /// feature's `full_taper_wall`): an internal one with no length given runs the whole wall, as
+    /// it was made. Never set for an external thread's sake: it already ran its standard length.
+    pub full_taper_wall: bool,
 }
 
 /// How one end of a thread's length meets its face.
@@ -559,8 +563,9 @@ pub(super) fn thread_on_in(st: &ModelState, feature: u64, component: Option<u64>
     };
     let from_side = |ends: &mut FaceEnds| start_side(ends, ask.from.map(along), along(p));
     // An external taper thread runs its standard length (ISO 7-1's useful thread, NPT's
-    // effective thread L2) unless told otherwise; an internal one the face, as a tapped hole.
-    let extent = match (ask.extent, taper && !cyl.internal) {
+    // effective thread L2) unless told otherwise, and so does an internal one (the standard's
+    // tapped length from the mouth); one saved before that runs the whole wall until it is edited.
+    let extent = match (ask.extent, taper && !(cyl.internal && ask.full_taper_wall)) {
         (Extent::Full, true) => groove.and_then(|g| g.thread_length).map_or(Extent::Full, Extent::Length),
         (e, _) => e,
     };
@@ -1130,6 +1135,7 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
         steep_flank,
         old_auto_size,
         face_as_drawn,
+        full_taper_wall,
         series_from_designation,
         additional_faces,
         target_bodies: _,
@@ -1181,6 +1187,7 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
         tapped: false,
         old_auto_size: *old_auto_size,
         face_as_drawn: *face_as_drawn,
+        full_taper_wall: *full_taper_wall,
     };
     if ease_out.is_some() && !*modeled {
         return Err(DocError::Invalid("a runout is cut only on a modelled thread".into()));
@@ -2036,6 +2043,7 @@ mod tests {
             tapped: false,
             old_auto_size: false,
             face_as_drawn: false,
+            full_taper_wall: false,
         }
     }
 

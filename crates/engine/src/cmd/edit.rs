@@ -2081,6 +2081,12 @@ fn edit_feature(s: &mut Session, p: &Value) -> Result<Value> {
     // A tapped hole's half-turn flank faces stay through an edit.
     if let (FeatureKind::Hole { half_turn_flanks: was, .. }, FeatureKind::Hole { half_turn_flanks, .. }) = (&f.kind, &mut nf.kind) {
         *half_turn_flanks = *was;
+    // Likewise an old internal taper thread that runs the whole wall: an edit makes it as one made
+    // now, at its standard's length.
+    if nf.kind != f.kind
+        && let FeatureKind::Thread { full_taper_wall, .. } | FeatureKind::Hole { full_taper_wall, .. } = &mut nf.kind
+    {
+        *full_taper_wall = false;
     }
     // A Thread of an older design that takes its series from its designation's words
     // (`series_from_designation`) does so until it is edited: an edit that changes it saves the

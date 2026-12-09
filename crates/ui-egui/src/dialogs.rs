@@ -12816,6 +12816,7 @@ pub fn for_feature(app: &SolveApp, id: u64, marker: Option<usize>) -> Option<Dia
             face_as_drawn: _,
             // Not a dialog option; the edit keeps it (`timeline.redefine`).
             half_turn_flanks: _,
+            full_taper_wall: _,
             old_surface_start: _,
             mirror_outward: _,
             measure_from: _,

@@ -647,6 +647,7 @@ pub(super) fn placement_local_feature(doc: &Document, f: &Feature, before: &Mode
             position_in_component: _,
             face_as_drawn: _,
             half_turn_flanks: _,
+            full_taper_wall: _,
             far: _,
             clearance: _,
         } => {
@@ -682,6 +683,7 @@ pub(super) fn placement_local_feature(doc: &Document, f: &Feature, before: &Mode
             steep_flank: _,
             old_auto_size: _,
             face_as_drawn: _,
+            full_taper_wall: _,
             series_from_designation: _,
             additional_faces: _,
             target_bodies,

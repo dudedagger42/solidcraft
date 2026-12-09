@@ -1807,6 +1807,12 @@ pub enum FeatureKind {
         /// Only the format note sets it; an edit keeps it.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         half_turn_flanks: bool,
+        /// A taper thread (NPT, R, Rc) of a design saved before an internal one ran its standard's
+        /// length from the mouth keeps running the whole wall, as it was made, until it is edited.
+        /// Only the format note sets it (`format/pending/taper-thread-length.rs`); an edit drops
+        /// it, and a thread made now never has it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        full_taper_wall: bool,
         /// To Object: drill down to the face (or point) here instead of `depth`. With `to_ref` it is
         /// only a point on the reference, so it names no face.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1941,6 +1947,12 @@ pub enum FeatureKind {
         /// has it.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         face_as_drawn: bool,
+        /// A taper thread (NPT, R, Rc) of a design saved before an internal one ran its standard's
+        /// length from the mouth keeps running the whole wall, as it was made, until it is edited.
+        /// Only the format note sets it (`format/pending/taper-thread-length.rs`); an edit drops
+        /// it, and a thread made now never has it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        full_taper_wall: bool,
         /// A Thread of a design saved before threads saved their series, with no form and a
         /// designation that is a text parameter or expression, takes its series on each rebuild
         /// from the words its designation comes to then, as the last release read its thread from
