@@ -16095,6 +16095,25 @@ mod settings_search_tests {
         }
     }
 
+    /// The pop-out windows' default size is not the main window's: its Layout row says so in its
+    /// label, and its help points to Appearance > Interface scale (T-4795).
+    #[test]
+    fn layout_pop_out_size_row_is_not_mistaken_for_the_interface_scale() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.home.open = false;
+        h.app.preferences.language = "en".into();
+        h.call("ui.resize", serde_json::json!({"width":1600,"height":1100}));
+        h.call("ui.prefs", serde_json::json!({"language":"en","open":"Layout"}));
+        let label = "Interface size in new pop-out windows";
+        h.app.prefs_window.shell.filter = label.into();
+        h.frames(5);
+        let (_, _, hits) = nav(&h.ctx);
+        let matching: Vec<_> = hits.iter().filter(|hit| hit.page == crate::prefs::PAGE_LAYOUT && hit.label == label).collect();
+        assert_eq!(matching.len(), 1, "the Layout row is named for the pop-out windows it sets");
+        let help = h.app.tr_by_id("window_size.new_windows_help");
+        assert!(help.contains("Appearance > Interface scale"), "{help}");
+    }
+
     /// A labelled row whose control reports no match of its own (a plain number field, as
     /// Sketch › Window steps has) drew when its label matched, but never counted as a result: the
     /// page heading stayed away and the window said "No matching preferences". It is a result now,
