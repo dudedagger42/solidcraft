@@ -210,7 +210,9 @@ fn patch(s: &mut Session, p: &Value) -> Result<Value> {
         match (added, elsewhere) {
             // The picks on other bodies only join the fill where they close the loop (#23659):
             // an open loop says where the picks are.
-            (Err(e), Some(note)) if e.to_string().contains("do not form a closed loop") => return Err(bad(cmd, format!("the edges do not form a closed loop: {note}"))),
+            (Err(e), Some(note)) if e.to_string().contains("do not form a closed loop") => {
+                return Err(bad(cmd, format!("the edges do not form a closed loop: {note}")));
+            }
             (added, _) => added?,
         }
     } else {
@@ -272,7 +274,9 @@ fn picks_on_other_bodies(s: &Session, body: &str, edges: &[cad_values::Vec3]) ->
         return Ok(None);
     }
     let names = names.join(", ");
-    Ok(Some(format!("{count} of the picked edges are on {names}, not on {body}; picks on another surface body join the patch only where they close the loop with the edges of {body}")))
+    Ok(Some(format!(
+        "{count} of the picked edges are on {names}, not on {body}; picks on another surface body join the patch only where they close the loop with the edges of {body}"
+    )))
 }
 
 /// Indices of the sketch's planar 3D loops (#741): `profiles_3d: [0, 2]`, as listed by
