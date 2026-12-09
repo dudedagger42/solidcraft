@@ -3694,3 +3694,30 @@ fn an_edit_naming_no_direction_keeps_the_stored_one_only_for_a_saved_hole() {
     assert!(e.contains("is not on a face of a body"), "{e}");
     assert!((volume(&mut now) - BOX_VOLUME).abs() < 1e-6, "the refused edit changed the hole");
 }
+
+/// A pick on the display facets of a concave face (a Ø16 bore, R8, in a block) lies in the air
+/// up to the mesh's sag off the exact face, on the open side. Such a pick, 0.02 mm off the face
+/// and within the fixed band of it, starts on the exact surface as a pick on a convex face's
+/// facets does; a start 1 mm off the face, in the air, is still not on a face and is refused.
+#[test]
+fn a_pick_on_the_open_side_of_a_concave_face_within_the_band_drills() {
+    let bore = || {
+        let mut s = crate::session();
+        run(&mut s, "solid.box", json!({"length": 60, "width": 60, "height": 20, "corner": [-30, -30, 0], "body_name": "Block"}));
+        run(&mut s, "solid.cylinder", json!({"radius": 8, "height": 30, "base": [0, 0, -5], "body_name": "Tool"}));
+        run(&mut s, "solid.combine", json!({"target": "Block", "tools": ["Tool"], "operation": "cut"}));
+        s
+    };
+    for off in [0.0186, 0.02] {
+        let mut s = bore();
+        let v0 = volume(&mut s);
+        let r = s.execute("solid.hole", &json!({"position": [8.0 - off, 0, 10], "diameter": 2, "name": "H"}));
+        assert!(r.is_ok(), "{off} mm off the concave face on the open side: {r:?}");
+        assert!(volume(&mut s) < v0, "{off} mm off: the hole drills");
+    }
+    let mut s = bore();
+    let v0 = volume(&mut s);
+    let e = s.execute("solid.hole", &json!({"position": [7.0, 0, 10], "diameter": 2})).unwrap_err().to_string();
+    assert!(e.contains("is not on a face of a body"), "{e}");
+    assert!((volume(&mut s) - v0).abs() < 1e-9, "the refused hole changed nothing");
+}
