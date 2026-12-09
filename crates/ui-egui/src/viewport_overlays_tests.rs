@@ -1916,6 +1916,29 @@ fn corner_stack_too_tall_for_the_foot_is_shown_beside_the_dialog() {
     }
 }
 
+/// A toast too tall for the foot under a short dialog is dropped once; the stack then goes beside
+/// the dialog and stays there while it shows (#27918).
+#[test]
+fn corner_toast_dropped_in_the_foot_is_placed_beside_the_dialog_and_kept_there() {
+    for mode in [LayoutMode::Floating, LayoutMode::Docked] {
+        let mut h = Harness::new();
+        h.app.home.open = false;
+        h.call("ui.set", json!({"layout": mode}));
+        h.call("ui.resize", json!({"width":1600,"height":1000}));
+        h.app.run("solid.box", json!({"length":40,"width":30,"height":20})).unwrap();
+        h.app.start("solid.fillet");
+        let text = "A message far too long for the room below the dialog, so it wraps over a dozen lines. ".repeat(8);
+        h.app.status_undo = true;
+        h.app.status = Some((text, h.app.status_now_ms(), false));
+        h.frames(3);
+        let dialog = h.app.viewport.dialog_rect.expect("the dialog is open");
+        let placed = crate::scenario::rect_of("toast").unwrap_or_else(|| panic!("{mode:?}: the tall toast is shown"));
+        assert!(!placed.intersects(dialog), "{mode:?}: {placed:?} over {dialog:?}");
+        h.frames(3);
+        assert_eq!(crate::scenario::rect_of("toast"), Some(placed), "{mode:?}: the toast moved while it showed");
+    }
+}
+
 /// With a real dialog docked at the right edge, a long status toast stays `TOAST_WIDTH` wide left
 /// of it, clear of everything covered, and goes back to the corner when the dialog closes (#8804).
 #[test]
