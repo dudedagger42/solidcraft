@@ -26253,10 +26253,22 @@ fn hole_threads(
             return Ok(Tapped::Cut(on));
         }
         let mut threads = Vec::new();
-        for (lo, _, wall) in &walls {
+        // A taper thread runs its standard's length from the entry unless a thread depth says
+        // otherwise, so it is told where it starts and how far, as a modelled one is.
+        let taper = crate::read_thread(d).is_ok_and(|t| t.taper.is_some());
+        for (index, (lo, hi, wall)) in walls.iter().enumerate() {
             if stop.is_some_and(|s| s <= *lo) {
                 break;
             }
+            let ask = if taper {
+                let extent = match stop {
+                    Some(s) if s < *hi => thread::Extent::Length(s - lo),
+                    _ => thread::Extent::Full,
+                };
+                thread::ThreadAsk { extent, from: Some(if index == 0 { p } else { p + dir * *lo }), ..ask }
+            } else {
+                ask
+            };
             threads.push(thread_on(st, id, *wall, &ask)?.info);
         }
         if let Some(depth) = thread_depth {

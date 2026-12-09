@@ -5797,11 +5797,13 @@ fn an_older_designs_internal_taper_threads_keep_the_whole_wall_until_edited() {
     assert!((length(&s) - l2).abs() < 1e-3, "{}", length(&s));
     // What the last release saved: no pending changes.
     let mut old: Value = serde_json::from_str(&s.doc.to_json()).unwrap();
+    old["format"] = json!("solidcraft/80");
     old.as_object_mut().unwrap().remove("format_pending");
     let mut reopened = Session::new(solidcraft_doc::Document::from_json(&old.to_string()).unwrap());
-    assert!(reopened.doc.to_json().contains("\"full_taper_wall\":true"), "the old thread is marked");
+    let marked = |s: &Session| serde_json::from_str::<Value>(&s.doc.to_json()).unwrap()["features"].as_array().unwrap().iter().any(|f| f["full_taper_wall"] == json!(true));
+    assert!(marked(&reopened), "the old thread is marked");
     assert!((length(&reopened) - 30.0).abs() < 1e-3, "{}", length(&reopened));
     run(&mut reopened, "timeline.redefine", json!({"feature": id, "command": "solid.thread", "params": thread}));
-    assert!(!reopened.doc.to_json().contains("full_taper_wall"), "an edit drops the mark");
+    assert!(!marked(&reopened), "an edit drops the mark");
     assert!((length(&reopened) - l2).abs() < 1e-3, "{}", length(&reopened));
 }
