@@ -1068,6 +1068,30 @@ mod tests {
         }
     }
 
+    /// The outline of a ball is a sphere's, not a cylinder's: a ball of radius 16 on a boss, seen
+    /// from above (down the boss), has one round outline that reads SR16.00, where the tool said
+    /// "isn't a cylinder".
+    #[test]
+    fn the_outline_of_a_ball_is_dimensioned_as_a_sphere() {
+        let mut s = solidcraft_engine_app::session();
+        s.execute("solid.sphere", &json!({"radius": 16, "center": [0, 0, 0], "body_name": "Ball"})).unwrap();
+        s.execute("solid.cylinder", &json!({"radius": 5, "height": 20, "base": [0, 0, -20], "axis": "Z", "operation": "join", "targets": ["Ball"]})).unwrap();
+        s.execute("drawing.create", &json!({})).unwrap();
+        let view = s.execute("drawing.view.base", &json!({"sheet": "Sheet 1", "view": "top", "scale": "1:1", "position_mm": [200, 150]})).unwrap()["view"].clone();
+        let mut app = SolveApp::new(s, crate::Services::default());
+        let sheet = app.session.doc.drawings[0].sheets[0].id;
+        // The ball's round outline, 16 from the view's middle at (200, 150).
+        let at = Vec2::new(216.0, 150.0);
+        let (picked_view, picked) = pick(&mut app, sheet, at, 1.0, true).unwrap().unwrap_or_else(|| panic!("nothing at {at:?}"));
+        assert!(picked.is_outline(), "an outline at {at:?}: {picked:?}");
+        let picked = with_outline(&app, picked_view, picked);
+        let kind = kind_for(&app, &[picked], Vec2::new(250.0, 150.0)).expect("the ball's outline measures");
+        assert!(kind.get("sphere").is_some(), "{kind}");
+        let added = add(&mut app, &view, kind.clone()).unwrap_or_else(|e| panic!("{kind}: {e}"));
+        let value = added["value"].as_f64().unwrap_or_else(|| panic!("no value in {added}"));
+        assert!((value - 16.0).abs() < 1e-6, "got {value}: {kind}");
+    }
+
     /// The distance between two outlines is read square to them in a turned view too: the sheet
     /// shows the lines turned, while the engine measures on the view as it is before its turn.
     #[test]
