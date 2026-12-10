@@ -19,6 +19,7 @@ solidcraft-feature-sheet-metal = { workspace = true }
 solidcraft-geom = { workspace = true }
 solidcraft-math = { workspace = true }
 solidcraft-kernel = { workspace = true }
+solidcore-record = { workspace = true }
 
 [features]
 default = ["solidcore"]
