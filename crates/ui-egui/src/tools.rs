@@ -1621,6 +1621,34 @@ pub(crate) fn placing_radial_switch(app: &SolveApp) -> Option<bool> {
     crate::dim_view::placing_radial(app).or_else(|| app.tool.as_ref().and_then(crate::sketch_dims::radial_box))
 }
 
+/// The drawing menu's row that ends what Esc would keep: a Line chain with a segment drawn, or a
+/// spline with two or more points (`Some(true)`).
+pub(crate) fn finish_row(app: &SolveApp) -> Option<bool> {
+    let t = app.tool.as_ref().filter(|t| !t.pts.is_empty() && app.session.active_sketch.is_some())?;
+    if (t.cmd == "sketch.line" && t.chain.drawn()) || crate::sketch_line_arc::in_arc_mode(t) {
+        Some(false)
+    } else if matches!(t.cmd, "sketch.spline.fit_point" | "sketch.spline.control_point" | "sketch.spline.control_point_5") && t.pts.len() >= 2 {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+/// A sketch drawing tool with a shape under way. A right-click keeps the shape and opens the
+/// view's menu, as it does for a circle or arc (#26227); Esc still ends the shape, then the tool.
+pub(crate) fn drawing_shape(app: &SolveApp) -> bool {
+    app.session.active_sketch.is_some()
+        && app.tool.as_ref().is_some_and(|t| match t.kind {
+            Kind::Draw(_) => !t.pts.is_empty(),
+            // A construction line's right-click picks its reference again (its hint says so).
+            Kind::Ext => {
+                crate::sketch_tools::is_drawing_tool(t.cmd) && solidcraft_engine::cmd::construction_line_mode(t.cmd).is_none() && !t.pts.is_empty()
+            }
+            _ => false,
+        })
+        && !crate::sketch3d::active(app)
+}
+
 /// Right click / Esc: end the current chain (line) or cancel the tool.
 pub fn finish(app: &mut SolveApp) {
     crate::dim_view::cancel();

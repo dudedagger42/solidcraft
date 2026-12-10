@@ -226,7 +226,7 @@ pub struct ViewportState {
     /// A tool's click moved on the way (#2448): egui takes a press that moves past its
     /// click distance, or is held past its click time, as a drag, so its release is the click.
     pub(crate) tool_click: bool,
-    /// The press now down closed the right-click menu of a circle or arc being drawn: its click is no point.
+    /// The press now down closed the right-click menu of a shape being drawn: its click is no point.
     pub(crate) menu_press: bool,
     /// The platform identified this frame's tip press.
     pub(crate) pen_line_press: Option<Pos2>,
@@ -11537,7 +11537,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
 
     // ---- interaction ----
     if ui.input(|i| i.pointer.primary_pressed()) {
-        app.viewport.menu_press = app.viewport.context_menu.is_some() && app.tool.as_ref().and_then(crate::sketch_dims::radial_box).is_some();
+        app.viewport.menu_press = app.viewport.context_menu.is_some() && crate::tools::drawing_shape(app);
     }
     let menu_click = ui.input(|i| i.pointer.button_released(egui::PointerButton::Primary)) && std::mem::take(&mut app.viewport.menu_press);
     if brush_pointer {
@@ -11830,6 +11830,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
         && primary_nav.is_none()
         && mode.is_none()
         && !crate::dim_view::consumed_outside_press()
+        && !app.viewport.menu_press
         && resp.drag_started_by(egui::PointerButton::Primary)
         && let Some(a) = ui.input(|i| i.pointer.press_origin()).filter(|a| rect.contains(*a))
     {
@@ -12222,9 +12223,9 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
             crate::pen_wheel::open(app, p, held_mods, true);
         }
         if resp.secondary_clicked() && !crate::mouse_gesture::took_press(app) && !chord && !finger_hold {
-            if crate::tools::placing_radial_switch(app).is_some() {
-                // Placing a dimension on a circle or arc, or drawing a circle or arc: the view's own
-                // menu, with Switch to Radius / Diameter at its top (`context_menu::viewport_items`);
+            if crate::tools::placing_radial_switch(app).is_some() || crate::tools::drawing_shape(app) {
+                // Placing a dimension, or drawing a shape: the view's own menu, with Switch to
+                // Radius / Diameter at its top for a circle or arc (`context_menu::viewport_items`);
                 // the tool and the shape stay.
                 crate::context_menu::open(app, p, held_mods);
             } else if app.tool.is_some() {
