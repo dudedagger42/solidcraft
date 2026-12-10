@@ -359,7 +359,8 @@ pub fn misfit(want: &Variant, got: &Variant) -> Option<String> {
             (Ok(w), Ok(g)) => {
                 let (shown_got, shown_want) = (g.description(), w.description());
                 // The description names only the main sizes: say what else differs.
-                let more = if shown_got == shown_want { format!(", but this end's {}", g.differences(&w, "the type's").join("; ")) } else { String::new() };
+                let more =
+                    if shown_got == shown_want { format!(", but this end's {}", g.differences(&w, "the type's").join("; ")) } else { String::new() };
                 return Some(format!("this end's profile is {shown_got}; the type's is {shown_want}{more}"));
             }
             (Err(e), _) | (_, Err(e)) => return Some(format!("the profile can't be worked out: {e}")),
