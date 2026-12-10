@@ -886,6 +886,25 @@ fn a_stopped_rebuild_does_not_fail_the_same_inputs_later() {
     assert_eq!(failures(&again), Vec::<String>::new(), "the value the stop caught, nothing stopped now, builds");
 }
 
+/// The guard against caching a stopped rebuild must not turn the cache off for a feature that
+/// really fails: the same failing inputs are answered from the cache the next time.
+#[test]
+fn a_genuinely_failing_feature_is_still_served_from_the_cache() {
+    let mut session = Session::default();
+    session.execute("parameters.add", &json!({"name": "t", "expression": "8 mm"})).unwrap();
+    session.execute("solid.box", &json!({"length": 60, "width": 40, "height": "t", "corner": [0, 0, 0], "name": "Plate"})).unwrap();
+    let failures = |s: &Session| s.model.results.iter().filter_map(|r| r.error.clone()).collect::<Vec<_>>();
+    let hits = |s: &Session| s.model.cache.lock().map(|c| c.hits).unwrap_or(0);
+    let mut first = session.scratch();
+    let _ = first.execute("parameters.change", &json!({"changes": {"t": -5}}));
+    assert!(!failures(&first).is_empty(), "a negative height fails");
+    let before = hits(&session);
+    let mut second = session.scratch();
+    let _ = second.execute("parameters.change", &json!({"changes": {"t": -5}}));
+    assert_eq!(failures(&second), failures(&first));
+    assert!(hits(&session) > before, "the failing feature came from the cache, not a second run");
+}
+
 #[test]
 fn computed_sketch_ownership_rejects_closed_targets_and_keeps_live_view_metadata() {
     use crate::{ViewContext, ViewDescriptor};
