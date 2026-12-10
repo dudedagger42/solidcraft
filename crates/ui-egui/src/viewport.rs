@@ -27642,6 +27642,28 @@ mod grid_plane_tests {
         assert!(origin_planes(&app).is_empty());
     }
 
+    /// #28555: a dialog waiting for an axis (Circular Pattern's Axis) shows the origin axes in the
+    /// view while the Origin is hidden, as a dialog waiting for a plane does the planes (#2581),
+    /// so one can be picked there; while it waits for its objects it doesn't.
+    #[test]
+    fn a_dialog_picking_an_axis_shows_the_origin_axes() {
+        let mut app = SolveApp::new(solidcraft_engine::Session::default(), crate::Services::default());
+        app.run("solid.box", json!({"length":40,"width":40,"height":40})).unwrap();
+        app.set_origin_shown(false);
+        app.start("solid.pattern.circular");
+        let d = app.dialog.as_ref().expect("the Circular Pattern dialog");
+        assert_eq!(d.active, 0, "it starts on its objects");
+        assert!(origin_axes(&app).is_empty(), "no axes while picking objects");
+        let axis = d.inputs.iter().position(|i| i.accept & crate::selection::AXES != 0).expect("an Axis input");
+        app.dialog.as_mut().unwrap().active = axis;
+        let names: Vec<_> = origin_axes(&app).into_iter().map(|(n, _)| n).collect();
+        assert_eq!(names, ["X", "Y", "Z"], "every origin axis is offered for the pattern axis");
+        app.dialog.as_mut().unwrap().active = 0;
+        assert!(origin_axes(&app).is_empty(), "back on its objects the axes are hidden again");
+        app.dialog = None;
+        assert!(origin_axes(&app).is_empty());
+    }
+
     /// #10778: Project's pick takes origin planes, but it must not bring hidden origin planes
     /// back: every line a plane projects, an origin axis already gives. The axes and point stay
     /// as today; other dialogs that pick a plane keep the reveal (#2581).
