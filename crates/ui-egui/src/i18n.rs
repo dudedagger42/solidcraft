@@ -922,6 +922,28 @@ mod tests {
         }
     }
 
+    /// English (UK) holds only the messages whose spelling differs; every other message is English's,
+    /// also one that is only in a pending file's `en` block: no key shows raw to an en-GB user.
+    #[test]
+    fn english_uk_shows_english_for_every_message_it_does_not_spell_differently() {
+        install();
+        let uk = Locale::for_language("en-GB");
+        let english = Locale::for_language("en");
+        assert_ne!(uk.text("ui.end_plate_title"), "ui.end_plate_title", "the Endplate Connector window's title");
+        assert_eq!(uk.text("ui.end_plate_title"), english.text("ui.end_plate_title"));
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/locales/pending");
+        let mut raw = Vec::new();
+        for entry in std::fs::read_dir(dir).unwrap().filter_map(Result::ok).filter(|e| e.path().extension().is_some_and(|x| x == "json")) {
+            let pending: BTreeMap<String, Messages> = serde_json::from_str(&std::fs::read_to_string(entry.path()).unwrap()).unwrap();
+            for id in pending.get("en").into_iter().flat_map(|m| m.keys()) {
+                if uk.text(id) == id.as_str() && english.text(id) != id.as_str() {
+                    raw.push(format!("{}: {id}", entry.file_name().to_string_lossy()));
+                }
+            }
+        }
+        assert!(raw.is_empty(), "keys an en-GB user would see raw: {raw:?}");
+    }
+
     /// The byte Windows-1252 gives `c`, with U+0080 to U+00FF standing for themselves (the
     /// bytes 1252 leaves undefined decode to those code points in the usual mis-reading).
     fn cp1252_byte(c: char) -> Option<u8> {
