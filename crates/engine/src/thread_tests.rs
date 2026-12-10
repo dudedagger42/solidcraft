@@ -5806,8 +5806,8 @@ fn scale_and_sketch_inserts_refuse_a_point_that_is_not_numbers() {
 // Repro for the large-NPT kernel failures (scratch branch, not for a PR): each case builds in a
 // fresh session and prints one `ITEM12` line with the size, the command that failed and the exact
 // error. Run: cargo test -p solidcraft-engine --lib -- --ignored --nocapture item12
-const ITEM12_SIZES: [(&str, f64); 10] =
-    [("5", 5.563), ("6", 6.625), ("8", 8.625), ("10", 10.75), ("12", 12.75), ("14", 14.0), ("16", 16.0), ("18", 18.0), ("20", 20.0), ("24", 24.0)];
+const ITEM12_SIZES: [(&str, f64); 11] =
+    [("4", 4.5), ("5", 5.563), ("6", 6.625), ("8", 8.625), ("10", 10.75), ("12", 12.75), ("14", 14.0), ("16", 16.0), ("18", 18.0), ("20", 20.0), ("24", 24.0)];
 
 fn item12_try(s: &mut Session, id: &str, step: &str, command: &str, params: Value, started: std::time::Instant) -> bool {
     match s.execute(command, &params) {
@@ -5819,6 +5819,13 @@ fn item12_try(s: &mut Session, id: &str, step: &str, command: &str, params: Valu
     }
 }
 
+fn item12_thread(mut p: Value, length: Option<f64>) -> Value {
+    if let Some(l) = length {
+        p["length"] = json!(l);
+    }
+    p
+}
+
 fn item12_case(kind: &str) {
     let only = std::env::var("ITEM12_ONLY").ok();
     for (label, inches) in ITEM12_SIZES {
@@ -5826,7 +5833,15 @@ fn item12_case(kind: &str) {
             continue;
         }
         println!("ITEM12 ---- {label} NPT {kind}");
-        let (d, h) = (inches * 25.4, inches * 25.4 * 1.2);
+        let d = inches * 25.4;
+        // ITEM12_DEPTH (mm) sets the hole depth, ITEM12_LENGTH (mm) the thread length, ITEM12_DEPTH_X a multiple of 0.9 x OD.
+        let depth_env: Option<f64> = std::env::var("ITEM12_DEPTH").ok().and_then(|v| v.parse().ok());
+        let depth_x: Option<f64> = std::env::var("ITEM12_DEPTH_X").ok().and_then(|v| v.parse().ok());
+        let length_env: Option<f64> = std::env::var("ITEM12_LENGTH").ok().and_then(|v| v.parse().ok());
+        let depth_over = depth_env.or(depth_x.map(|x| 0.9 * d * x));
+        let h = depth_over.map_or(d * 1.2, |dep| (d * 1.2).max(dep + 10.0));
+        let hole_depth = depth_over.unwrap_or(h * 0.75);
+        println!("ITEM12 params {label} NPT {kind}: OD {d:.3} mm, block height {h:.1}, hole depth {hole_depth:.1}, length {length_env:?}");
         let designation = format!("{label} NPT");
         let id = format!("{label}-NPT-{kind}");
         let started = std::time::Instant::now();
@@ -5839,19 +5854,19 @@ fn item12_case(kind: &str) {
                         &id,
                         "tapped hole",
                         "solid.hole",
-                        json!({"position": [0, 0, h], "depth": h * 0.75, "thread": designation, "modeled": true}),
+                        json!({"position": [0, 0, h], "depth": hole_depth, "thread": designation, "modeled": true}),
                         started,
                     )
             }
             "hole-then-thread" => {
                 item12_try(&mut s, &id, "block", "solid.cylinder", json!({"diameter": d * 1.6 + 20.0, "height": h}), started)
-                    && item12_try(&mut s, &id, "plain hole", "solid.hole", json!({"position": [0, 0, h], "depth": h * 0.75, "diameter": d}), started)
+                    && item12_try(&mut s, &id, "plain hole", "solid.hole", json!({"position": [0, 0, h], "depth": hole_depth, "diameter": d}), started)
                     && item12_try(
                         &mut s,
                         &id,
                         "thread",
                         "solid.thread",
-                        json!({"face": [d / 2.0, 0, h - 2.0], "designation": designation, "modeled": true, "from": [d / 2.0, 0, h]}),
+                        item12_thread(json!({"face": [d / 2.0, 0, h - 2.0], "designation": designation, "modeled": true, "from": [d / 2.0, 0, h]}), length_env),
                         started,
                     )
             }
@@ -5862,7 +5877,7 @@ fn item12_case(kind: &str) {
                         &id,
                         "thread",
                         "solid.thread",
-                        json!({"face": [d / 2.0, 0, h / 2.0], "designation": designation, "modeled": true, "from": [d / 2.0, 0, h]}),
+                        item12_thread(json!({"face": [d / 2.0, 0, h / 2.0], "designation": designation, "modeled": true, "from": [d / 2.0, 0, h]}), length_env),
                         started,
                     );
                 if built {
@@ -5916,4 +5931,32 @@ fn item12_trigger() {
     item12_case("external");
     std::env::set_var("ITEM12_ONLY", "14");
     item12_case("tapped");
+}
+
+fn item12_with(only: &str, kind: &str, vars: &[(&str, &str)]) {
+    // SAFETY-free scratch: the tests run one at a time (--test-threads 1).
+    for (k, v) in vars {
+        std::env::set_var(k, v);
+    }
+    std::env::set_var("ITEM12_ONLY", only);
+    item12_case(kind);
+    for (k, _) in vars {
+        std::env::remove_var(k);
+    }
+}
+
+/// Fable's confirmations (item12-fable.md): A (run-out), B (whole turns), C (budget site, via the P4 eprintln).
+#[test]
+#[ignore]
+fn item12_confirm() {
+    // A: 5 NPT tapped in a 100 mm hole (expect build); 4 NPT tapped in a 125 mm hole (expect fail).
+    item12_with("5", "tapped", &[("ITEM12_DEPTH", "100")]);
+    item12_with("4", "tapped", &[("ITEM12_DEPTH", "125")]);
+    // B: 12 NPT external, length L2 + 0.3 mm = 54.275 (expect build); 16 NPT external, length 63.5 (expect fail).
+    item12_with("12", "external", &[("ITEM12_LENGTH", "54.275")]);
+    item12_with("16", "external", &[("ITEM12_LENGTH", "63.5")]);
+    // C: 12 NPT tapped 1.15 x deeper (expect trace_curve), 14 NPT tapped 0.85 x as deep (expect to pass the union).
+    item12_with("12", "tapped", &[("ITEM12_DEPTH_X", "1.15")]);
+    item12_with("14", "tapped", &[("ITEM12_DEPTH_X", "0.85")]);
+    item12_with("14", "tapped", &[("ITEM12_DEPTH_X", "1.0")]);
 }
