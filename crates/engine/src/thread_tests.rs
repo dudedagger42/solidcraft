@@ -5868,6 +5868,8 @@ fn an_older_designs_internal_taper_threads_keep_the_whole_wall_until_edited() {
     run(&mut reopened, "timeline.redefine", json!({"feature": id, "command": "solid.thread", "params": thread}));
     assert!(!marked(&reopened), "an edit drops the mark");
     assert!((length(&reopened) - l2).abs() < 1e-3, "{}", length(&reopened));
+}
+
 // Repro for the large-NPT kernel failures (scratch branch, not for a PR): each case builds in a
 // fresh session and prints one `ITEM12` line with the size, the command that failed and the exact
 // error. Run: cargo test -p solidcraft-engine --lib -- --ignored --nocapture item12
