@@ -842,6 +842,50 @@ fn a_cancelled_computation_stops_promptly_and_is_never_cached() {
     assert!(again.computed.model.results.iter().all(|r| r.error.is_none()), "OK again finishes the cut");
 }
 
+/// The same Cancel through `execute` on a copy (a job that rebuilds a parameter change under the
+/// copy's stop token, as the off-thread jobs do): the extrude it stopped is reported cancelled,
+/// and a later rebuild of the same inputs, on another copy with nothing stopped, builds.
+#[test]
+fn a_stopped_rebuild_does_not_fail_the_same_inputs_later() {
+    use std::time::Duration;
+    let design = || {
+        let mut s = Session::default();
+        s.execute("parameters.add", &json!({"name": "t", "expression": "8 mm"})).unwrap();
+        s.execute("solid.box", &json!({"length": 60, "width": 40, "height": "t", "corner": [0, 0, 0], "name": "Plate"})).unwrap();
+        s
+    };
+    let failures = |s: &Session| s.model.results.iter().filter_map(|r| r.error.clone()).collect::<Vec<_>>();
+    // Stopped before it starts.
+    let session = design();
+    let stop = solidcraft_kernel::Stop::new();
+    stop.stop();
+    let mut stopped = session.scratch();
+    let _ = stop.within(|| stopped.execute("parameters.change", &json!({"changes": {"t": 6}})));
+    assert!(failures(&stopped).iter().any(|e| e.contains("cancelled")), "the stopped rebuild reports it: {:?}", failures(&stopped));
+    let mut again = session.scratch();
+    again.execute("parameters.change", &json!({"changes": {"t": 6}})).unwrap();
+    assert_eq!(failures(&again), Vec::<String>::new(), "the same value, nothing stopped, builds");
+    // Stopped while it runs.
+    let session = design();
+    let stop = solidcraft_kernel::Stop::new();
+    let (token, copy) = (stop.clone(), session.scratch());
+    let worker = std::thread::spawn(move || {
+        let mut copy = copy;
+        let mut value = 10.0;
+        while !token.is_stopped() {
+            value += 0.01;
+            let _ = token.within(|| copy.execute("parameters.change", &json!({"changes": {"t": value}})));
+        }
+        value
+    });
+    std::thread::sleep(Duration::from_millis(40));
+    stop.stop();
+    let last = worker.join().unwrap();
+    let mut again = session.scratch();
+    again.execute("parameters.change", &json!({"changes": {"t": last}})).unwrap();
+    assert_eq!(failures(&again), Vec::<String>::new(), "the value the stop caught, nothing stopped now, builds");
+}
+
 #[test]
 fn computed_sketch_ownership_rejects_closed_targets_and_keeps_live_view_metadata() {
     use crate::{ViewContext, ViewDescriptor};
