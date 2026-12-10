@@ -466,7 +466,7 @@ pub(super) fn layout(app: &mut SolveApp, ui: &mut egui::Ui) {
                 });
             });
             ui_kit::settings_form(ui, t.form_label_width + t.space_24 * 3.0, |ui| {
-                ui_kit::settings_row_help(ui, tr!(app, "window_size.interface_size"), tr!(app, "window_size.default_help"), |ui| {
+                ui_kit::settings_row_help(ui, tr!(app, "window_size.new_windows"), tr!(app, "window_size.new_windows_help"), |ui| {
                     use solidcraft_views::InterfaceSize;
                     let options = &mut app.preferences.pop_out_window_defaults;
                     let labels = InterfaceSize::ALL.map(|size| format!("{}%", u16::from(size)));

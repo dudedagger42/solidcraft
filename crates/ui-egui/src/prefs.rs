@@ -16096,7 +16096,7 @@ mod settings_search_tests {
     }
 
     /// The pop-out windows' default size is not the main window's: its Layout row says so in its
-    /// label, and its help points to Appearance > Interface scale (T-4795).
+    /// label, and its help points to Appearance › Interface scale.
     #[test]
     fn layout_pop_out_size_row_is_not_mistaken_for_the_interface_scale() {
         let mut h = crate::scenario::Harness::new();
@@ -16111,7 +16111,7 @@ mod settings_search_tests {
         let matching: Vec<_> = hits.iter().filter(|hit| hit.page == crate::prefs::PAGE_LAYOUT && hit.label == label).collect();
         assert_eq!(matching.len(), 1, "the Layout row is named for the pop-out windows it sets");
         let help = h.app.tr_by_id("window_size.new_windows_help");
-        assert!(help.contains("Appearance > Interface scale"), "{help}");
+        assert!(help.contains("Appearance › Interface scale"), "{help}");
     }
 
     /// A labelled row whose control reports no match of its own (a plain number field, as

@@ -1,0 +1,34 @@
+{
+  "en": {
+    "window_size.new_windows": "Interface size in new pop-out windows",
+    "window_size.new_windows_help": "How large the interface is in pop-out windows you open from now on, compared with the main window. Appearance › Interface scale sizes the interface in every window."
+  },
+  "ar": {
+    "window_size.new_windows": "حجم الواجهة في النوافذ المنبثقة الجديدة",
+    "window_size.new_windows_help": "حجم الواجهة في النوافذ المنبثقة التي تفتحها من الآن فصاعدًا، مقارنةً بالنافذة الرئيسية. يحدد المظهر › مقياس الواجهة حجم الواجهة في كل النوافذ."
+  },
+  "de": {
+    "window_size.new_windows": "Oberflächengröße in neuen separaten Fenstern",
+    "window_size.new_windows_help": "Größe der Benutzeroberfläche in separaten Fenstern, die Sie ab jetzt öffnen, im Vergleich zum Hauptfenster. Erscheinungsbild › Oberflächenskalierung legt die Größe der Oberfläche in allen Fenstern fest."
+  },
+  "he": {
+    "window_size.new_windows": "גודל הממשק בחלונות מנותקים חדשים",
+    "window_size.new_windows_help": "גודל הממשק בחלונות מנותקים שתפתחו מעתה, בהשוואה לחלון הראשי. מראה › קנה מידה של הממשק קובע את גודל הממשק בכל החלונות."
+  },
+  "ja": {
+    "window_size.new_windows": "新しい独立ウィンドウのインターフェイスのサイズ",
+    "window_size.new_windows_help": "これから開く独立ウィンドウのインターフェイスのサイズです。メインウィンドウとの比率で指定します。「外観」›「インターフェースの倍率」は、すべてのウィンドウのインターフェイスのサイズを決めます。"
+  },
+  "ko": {
+    "window_size.new_windows": "새 팝아웃 창의 인터페이스 크기",
+    "window_size.new_windows_help": "앞으로 여는 팝아웃 창의 인터페이스 크기이며, 기본 창과의 비율입니다. 모양 › 인터페이스 배율은 모든 창의 인터페이스 크기를 정합니다."
+  },
+  "vi": {
+    "window_size.new_windows": "Kích thước giao diện của cửa sổ tách mới",
+    "window_size.new_windows_help": "Kích thước giao diện của các cửa sổ tách bạn mở từ bây giờ, so với cửa sổ chính. Giao diện › Tỷ lệ giao diện đặt kích thước giao diện trong mọi cửa sổ."
+  },
+  "zh": {
+    "window_size.new_windows": "新弹出窗口的界面大小",
+    "window_size.new_windows_help": "今后打开的弹出窗口的界面大小，相对于主窗口。“外观”›“界面缩放”决定所有窗口的界面大小。"
+  }
+}
