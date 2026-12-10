@@ -2736,6 +2736,20 @@ mod tests {
         }
     }
 
+    /// T-5372: a command script opened as a design said "design file: missing field `name`".
+    #[test]
+    fn a_command_script_opened_as_a_design_says_what_it_is() {
+        let script = r#"{"commands": [{"command": "solid.box", "params": {"corner": [0, 0, 0], "length": 10, "width": 10, "height": 10}}]}"#;
+        for text in [script, r#"[{"command": "solid.box", "params": {}}]"#] {
+            let error = read(text).unwrap_err().to_string();
+            assert!(error.contains("command script") && error.contains("solidcraft-cli run"), "{error}");
+        }
+        for text in [r#"{"commands": []}"#, r#"{"commands": [{"name": 1}]}"#, r#"{"features": [], "commands": [{"command": "x"}]}"#, "[1, 2]"] {
+            let error = read(text).unwrap_err().to_string();
+            assert!(!error.contains("command script"), "{text}: {error}");
+        }
+    }
+
     #[test]
     fn periodic_markers_are_bounded_before_typed_decoding() {
         let curve = serde_json::json!({"id":"closed", "type":"spline", "pts":[0,1,2,3], "periodic":true});
