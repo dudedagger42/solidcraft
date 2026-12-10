@@ -231,8 +231,8 @@ fn tangent_walls(body: &Body, face: usize, laid: &Plane) -> Result<Vec<TangentWa
     for f in (0..rec.faces.len()).filter(|f| *f != face && face_edges(&rec, *f).iter().any(|e| edges.contains(e))) {
         let Some(Surf::Cylinder { o, a, r, convex: true }) = surf_of(&rec, f) else { continue };
         let Some(frame) = ops::touches(laid, (o, a, r, true), tol) else { continue };
-        let Some(angles) = wall_angles(&rec, f, o, a, Vec3::from(frame.radial), Vec3::from(frame.tangent)) else { continue };
-        let Some(heights) = face_axial_bounds(&rec, f, o, a)? else { continue };
+        let Some(angles) = wall_angles(body, f, o, a, Vec3::from(frame.radial), Vec3::from(frame.tangent)) else { continue };
+        let Some(heights) = face_axial_bounds(body, f, o, a)? else { continue };
         let wall = TangentWall { origin: o, axis: a, radius: r, frame, angles, heights };
         if ops::beside(&wall, tol) {
             walls.push(wall);
@@ -376,7 +376,7 @@ fn cell(body: &Body, rec: &Brep, face: usize, (lo, hi): (f64, f64)) -> Result<Bo
     for f in faces {
         let kind = kind_of(rec, f)?;
         let turn = match kind {
-            FaceKind::Cylinder { origin, axis, .. } => whole_turn(rec, f, origin, axis)?,
+            FaceKind::Cylinder { origin, axis, .. } => whole_turn(body, f, origin, axis)?,
             _ => None,
         };
         let slab = match (kind, turn) {
@@ -412,10 +412,10 @@ fn cell(body: &Body, rec: &Brep, face: usize, (lo, hi): (f64, f64)) -> Result<Bo
 
 /// A wall face `f` of the cylinder about `axis` through `o` that goes the whole way round: the
 /// base and length of the ring over it. `None` for a part of a turn.
-fn whole_turn(rec: &Brep, f: usize, o: Vec3, axis: Vec3) -> Result<Option<(Vec3, f64)>> {
+fn whole_turn(body: &Body, f: usize, o: Vec3, axis: Vec3) -> Result<Option<(Vec3, f64)>> {
     let Some((x, y)) = ops::axes_about(axis) else { return Ok(None) };
-    let Some(angles) = wall_angles(rec, f, o, axis, x, y) else { return Ok(None) };
-    let Some(heights) = face_axial_bounds(rec, f, o, axis)? else { return Ok(None) };
+    let Some(angles) = wall_angles(body, f, o, axis, x, y) else { return Ok(None) };
+    let Some(heights) = face_axial_bounds(body, f, o, axis)? else { return Ok(None) };
     Ok(ops::whole_turn_ring(o, axis, angles, heights))
 }
 
