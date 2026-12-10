@@ -16266,16 +16266,19 @@ fn faces_at(body: &Body, q: Vec3) -> usize {
 /// - in the air, only in the plane of a planar face (within that tolerance) inside the face's
 ///   outer boundary, over an opening in it (the mouth of a bore a counterbore is centred on) but
 ///   not past its edge (the notch of an L-shaped face), as solidcore classifies it against the
-///   face's outer trim loop; nowhere else, at any distance or body size: a start in the air is
-///   in the air;
+///   face's outer trim loop; nowhere else, at any distance or body size, but beside a concave
+///   face (below): a start in the air is in the air;
 /// - inside the material, within [`CURVED_FACE_BAND`] of a curved face (never more than the
 ///   face's own radius) that bends round the material where `p` is nearest it
 ///   ([`bends_round_the_material`]): a pick on that face's display facets, whose chords lie
 ///   inside the material of a convex face, starts on the face's exact surface and says how far
 ///   it moved. The band is a fixed length, the same for every part size. Inside a planar face,
 ///   which has no display sag, and beside a face that bends away from the material somewhere
-///   there (a bore, the inner side of a torus), whose facet chords lie in the air across that
-///   bend, a pick on the facets is not in the material, so a start there is, as by a plane.
+///   there (a bore, the inner side of a torus), a start in the material is in the material, so
+///   it is refused, as by a plane;
+/// - in the air, within [`CURVED_FACE_BAND`] of a face that bends away from the material there, a
+///   bore's wall, concave ([`on_the_open_side_of_a_concave_face`]): the facet chords of such a
+///   face lie in the air, so a pick on them starts on the exact surface and says how far it moved.
 pub fn on_a_face_exactly(st: &ModelState, p: Vec3) -> bool {
     if !p.is_finite() {
         return false;
@@ -16285,24 +16288,43 @@ pub fn on_a_face_exactly(st: &ModelState, p: Vec3) -> bool {
             return matches!(b.body.classify_point(p), Ok(kernel::PointClass::OnBoundary));
         }
         let tol = b.body.tolerance().max(1e-9);
-        if b.body.exact_bounds().is_ok_and(|bounds| !bounds.inflated(tol).contains(p)) {
+        // The band, not the tolerance: a pick on a concave face's facets lies that far outside the body.
+        if b.body.exact_bounds().is_ok_and(|bounds| !bounds.inflated(tol.max(CURVED_FACE_BAND)).contains(p)) {
             return false;
         }
         match b.body.classify_point(p) {
             Ok(kernel::PointClass::OnBoundary) => true,
-            Ok(kernel::PointClass::Outside) => over_a_mouth(&b.body, p),
-            Ok(kernel::PointClass::Inside) => b.body.faces_within(p, CURVED_FACE_BAND).unwrap_or_default().iter().any(|&(face, d)| {
-                let near = match kernel::face_surface(&b.body, face) {
-                    Some(kernel::FaceSurface::Plane { .. }) => false,
-                    Some(kernel::FaceSurface::Cylinder { radius, .. } | kernel::FaceSurface::Sphere { radius, .. }) => d <= radius,
-                    Some(kernel::FaceSurface::Torus { minor, .. }) => d <= minor,
-                    Some(kernel::FaceSurface::Cone { .. }) => true,
-                    None => b.body.planar_face(face).is_none(),
-                };
-                near && bends_round_the_material(&b.body, face, p)
-            }),
+            Ok(kernel::PointClass::Outside) => over_a_mouth(&b.body, p) || on_the_open_side_of_a_concave_face(&b.body, p),
+            Ok(kernel::PointClass::Inside) => b.body.faces_within(p, CURVED_FACE_BAND).unwrap_or_default().iter().any(|&(face, d)| curved_face_in_reach(&b.body, face, d) && bends_round_the_material(&b.body, face, p)),
             Err(_) => false,
         }
+    })
+}
+
+/// Whether a curved face `face` of `body`, `d` from a point, is one the band reaches: never more
+/// than its own radius off.
+fn curved_face_in_reach(body: &Body, face: usize, d: f64) -> bool {
+    match kernel::face_surface(body, face) {
+        Some(kernel::FaceSurface::Plane { .. }) => false,
+        Some(kernel::FaceSurface::Cylinder { radius, .. } | kernel::FaceSurface::Sphere { radius, .. }) => d <= radius,
+        Some(kernel::FaceSurface::Torus { minor, .. }) => d <= minor,
+        Some(kernel::FaceSurface::Cone { .. }) => true,
+        None => body.planar_face(face).is_none(),
+    }
+}
+
+/// Whether `p`, in the air, is within [`CURVED_FACE_BAND`] of a face that bends away from the
+/// material there (a bore, concave both ways or straight along one): a pick on that face's display
+/// facets lies in the air, a chord up to the mesh's sag off the exact surface on the open side, and
+/// starts on the exact surface as a pick on a convex face's facets does. A saddle is not taken: its
+/// chords lie in the material one way. Exact: the face's principal curvatures at the point nearest
+/// `p`, signed by its outward normal, as [`bends_round_the_material`] reads them.
+fn on_the_open_side_of_a_concave_face(body: &Body, p: Vec3) -> bool {
+    body.faces_within(p, CURVED_FACE_BAND).unwrap_or_default().iter().any(|&(face, d)| {
+        curved_face_in_reach(body, face, d)
+            && matches!(body.point_lies_on_face(face, p, CURVED_FACE_BAND), Ok(Some(foot))
+                if matches!(body.face_principal_curvatures_at(face, foot), Ok(Some([k1, k2]))
+                    if k1.min(k2) < 0.0 && k1.max(k2) <= CURVATURE_ROUNDING * k1.min(k2).abs()))
     })
 }
 
