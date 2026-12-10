@@ -5820,7 +5820,12 @@ fn item12_try(s: &mut Session, id: &str, step: &str, command: &str, params: Valu
 }
 
 fn item12_case(kind: &str) {
+    let only = std::env::var("ITEM12_ONLY").ok();
     for (label, inches) in ITEM12_SIZES {
+        if only.as_deref().is_some_and(|o| !o.split(',').any(|x| x == label)) {
+            continue;
+        }
+        println!("ITEM12 ---- {label} NPT {kind}");
         let (d, h) = (inches * 25.4, inches * 25.4 * 1.2);
         let designation = format!("{label} NPT");
         let id = format!("{label}-NPT-{kind}");
@@ -5901,4 +5906,14 @@ fn item12_hole_then_thread() {
 #[ignore]
 fn item12_external() {
     item12_case("external");
+}
+
+#[test]
+#[ignore]
+fn item12_trigger() {
+    // External at 12 and 16, tapped at 14.
+    std::env::set_var("ITEM12_ONLY", "12,16");
+    item12_case("external");
+    std::env::set_var("ITEM12_ONLY", "14");
+    item12_case("tapped");
 }

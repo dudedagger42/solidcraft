@@ -470,7 +470,9 @@ struct Step {
     hit_boundary: bool,
 }
 
+#[track_caller]
 fn too_many(op: &'static str) -> SolidError {
+    eprintln!("ITEM12-P4 too_many fired at {}", std::panic::Location::caller());
     SolidError::invalid_input(op, "the iteration does not terminate (non-finite values)")
 }
 
@@ -1512,6 +1514,9 @@ pub fn trace_curve_with<'s, V: IntersectorVirtuals<'s> + ?Sized>(
     while !done {
         k.check_cancelled(OP_TRACE)?;
         iterations += 1;
+        if iterations % 10_000 == 0 {
+            eprintln!("ITEM12-P4 trace iterations {iterations}");
+        }
         if iterations > MAX_TRACE_ITERATIONS {
             return Err(too_many(OP_TRACE));
         }

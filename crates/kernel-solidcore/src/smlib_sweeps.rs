@@ -3157,6 +3157,13 @@ mod imp {
         let brep =
             Brep::screw_sweep_with_options(&c, p(origin), p(axis), pitch, turns, options).map_err(|e| failed("screw sweep with a radial law", e))?;
         let body = body_of(brep, "screw sweep")?;
+        eprintln!(
+            "ITEM12-SWEEP pitch={pitch} turns={turns} origin={origin:?} axis={axis:?} law_len={} law_first={:?} law_last={:?} faces={} tolerance={tolerance:e}",
+            law.len(),
+            law.first(),
+            law.last(),
+            body.face_count()
+        );
         let roles = roles(&body, plane, None, &seeds(plane, pieces, |q| q), &[], true)?;
         with_history(body, &roles, pieces)
     }
