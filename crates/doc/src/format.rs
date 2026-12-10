@@ -643,6 +643,31 @@ fn parse_raw_drawings(raw: &serde_json::value::RawValue) -> RawDrawings<'_> {
 /// written back out as text and validated by the same streaming validator as a current one
 /// (`decode`), so every design rule exists once.
 pub fn read(s: &str) -> Result<Document> {
+    read_design(s).map_err(|e| if is_command_script(s) { DocError::Invalid(COMMAND_SCRIPT_NOT_A_DESIGN.into()) } else { e })
+}
+
+/// What opening a `solidcraft-cli` command script as a design says instead of a parse error: the
+/// app opens designs and exports scripts (Export Command Script), but only the command line runs one.
+const COMMAND_SCRIPT_NOT_A_DESIGN: &str =
+    "this is a solidcraft-cli command script, not a design: run it with `solidcraft-cli run <file>`; SolidCraft opens designs (.sc)";
+
+/// Whether `s` is a command script: `{"commands": [{"command": ...}, ...]}` or such a list on its
+/// own, with nothing of a design (`features`) in it. Looked at only after reading it as a design failed.
+fn is_command_script(s: &str) -> bool {
+    let Ok(v) = crate::json_budget::from_str_bounded(s, crate::json_budget::MAX_VALUE_MEMORY_BYTES) else { return false };
+    let steps = match &v {
+        Value::Array(steps) => steps,
+        Value::Object(o) if o.contains_key("features") => return false,
+        Value::Object(o) => match o.get("commands") {
+            Some(Value::Array(steps)) => steps,
+            _ => return false,
+        },
+        _ => return false,
+    };
+    !steps.is_empty() && steps.iter().all(|step| step.get("command").is_some_and(Value::is_string))
+}
+
+fn read_design(s: &str) -> Result<Document> {
     let header = crate::json_budget::peek_header(&DESIGN, s, true, true)?;
     if header.too_large {
         return Err(match DESIGN.newer(header.version, header.applied.as_deref()) {
