@@ -736,7 +736,7 @@ mod tests {
         let before = volume(&grooved);
         let lower = face_where(&grooved, |s| matches!(s, Surf::Cylinder { r, .. } if (r - 10.).abs() < 1e-9));
         let rec = record(&grooved).unwrap();
-        let at = match face_axial_bounds(&rec, lower, Vec3::ZERO, Vec3::Z).unwrap() {
+        let at = match face_axial_bounds(&grooved, lower, Vec3::ZERO, Vec3::Z).unwrap() {
             Some((lo, _)) if lo > 6. => Vec3::new(0., 10., 16.),
             _ => Vec3::new(0., 10., 4.),
         };
