@@ -5871,6 +5871,21 @@ fn an_older_designs_internal_taper_threads_keep_the_whole_wall_until_edited() {
 // Repro for the large-NPT kernel failures (scratch branch, not for a PR): each case builds in a
 // fresh session and prints one `ITEM12` line with the size, the command that failed and the exact
 // error. Run: cargo test -p solidcraft-engine --lib -- --ignored --nocapture item12
+static ITEM12_CFG: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+fn item12_get(k: &str) -> Option<String> {
+    ITEM12_CFG.lock().unwrap().iter().find(|(a, _)| a == k).map(|(_, v)| v.clone())
+}
+
+fn item12_set(k: &str, v: &str) {
+    item12_unset(k);
+    ITEM12_CFG.lock().unwrap().push((k.into(), v.into()));
+}
+
+fn item12_unset(k: &str) {
+    ITEM12_CFG.lock().unwrap().retain(|(a, _)| a != k);
+}
+
 const ITEM12_SIZES: [(&str, f64); 11] =
     [("4", 4.5), ("5", 5.563), ("6", 6.625), ("8", 8.625), ("10", 10.75), ("12", 12.75), ("14", 14.0), ("16", 16.0), ("18", 18.0), ("20", 20.0), ("24", 24.0)];
 
@@ -5892,7 +5907,7 @@ fn item12_thread(mut p: Value, length: Option<f64>) -> Value {
 }
 
 fn item12_case(kind: &str) {
-    let only = std::env::var("ITEM12_ONLY").ok();
+    let only = item12_get("ITEM12_ONLY");
     for (label, inches) in ITEM12_SIZES {
         if only.as_deref().is_some_and(|o| !o.split(',').any(|x| x == label)) {
             continue;
@@ -5900,9 +5915,9 @@ fn item12_case(kind: &str) {
         println!("ITEM12 ---- {label} NPT {kind}");
         let d = inches * 25.4;
         // ITEM12_DEPTH (mm) sets the hole depth, ITEM12_LENGTH (mm) the thread length, ITEM12_DEPTH_X a multiple of 0.9 x OD.
-        let depth_env: Option<f64> = std::env::var("ITEM12_DEPTH").ok().and_then(|v| v.parse().ok());
-        let depth_x: Option<f64> = std::env::var("ITEM12_DEPTH_X").ok().and_then(|v| v.parse().ok());
-        let length_env: Option<f64> = std::env::var("ITEM12_LENGTH").ok().and_then(|v| v.parse().ok());
+        let depth_env: Option<f64> = item12_get("ITEM12_DEPTH").and_then(|v| v.parse().ok());
+        let depth_x: Option<f64> = item12_get("ITEM12_DEPTH_X").and_then(|v| v.parse().ok());
+        let length_env: Option<f64> = item12_get("ITEM12_LENGTH").and_then(|v| v.parse().ok());
         let depth_over = depth_env.or(depth_x.map(|x| 0.9 * d * x));
         let h = depth_over.map_or(d * 1.2, |dep| (d * 1.2).max(dep + 10.0));
         let hole_depth = depth_over.unwrap_or(h * 0.75);
@@ -5992,21 +6007,21 @@ fn item12_external() {
 #[ignore]
 fn item12_trigger() {
     // External at 12 and 16, tapped at 14.
-    std::env::set_var("ITEM12_ONLY", "12,16");
+    item12_set("ITEM12_ONLY", "12,16");
     item12_case("external");
-    std::env::set_var("ITEM12_ONLY", "14");
+    item12_set("ITEM12_ONLY", "14");
     item12_case("tapped");
 }
 
 fn item12_with(only: &str, kind: &str, vars: &[(&str, &str)]) {
     // SAFETY-free scratch: the tests run one at a time (--test-threads 1).
     for (k, v) in vars {
-        std::env::set_var(k, v);
+        item12_set(k, v);
     }
-    std::env::set_var("ITEM12_ONLY", only);
+    item12_set("ITEM12_ONLY", only);
     item12_case(kind);
     for (k, _) in vars {
-        std::env::remove_var(k);
+        item12_unset(k);
     }
 }
 
