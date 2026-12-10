@@ -1,10 +1,10 @@
 {
-  "en": { "search.not_here": "{label} is not a search command: it is started from a menu or a dialog" },
-  "ar": { "search.not_here": "{label} ليس أمر بحث: يبدأ من قائمة أو مربع حوار" },
-  "de": { "search.not_here": "{label} ist kein Suchbefehl: Er wird über ein Menü oder einen Dialog gestartet" },
-  "he": { "search.not_here": "{label} אינה פקודת חיפוש: היא מופעלת מתפריט או מתיבת דו-שיח" },
-  "ja": { "search.not_here": "{label}は検索のコマンドではありません。メニューまたはダイアログから開始します" },
-  "ko": { "search.not_here": "{label}은(는) 검색 명령이 아닙니다. 메뉴나 대화 상자에서 시작합니다" },
-  "vi": { "search.not_here": "{label} không phải lệnh tìm kiếm: nó được bắt đầu từ một menu hoặc hộp thoại" },
-  "zh": { "search.not_here": "{label}不是搜索命令：它从菜单或对话框启动" }
+  "en": { "search.not_here": "Search does not list {label}: it needs values. To run it, type its id with the values: {id}" },
+  "ar": { "search.not_here": "لا يعرض البحث {label}: فهو يحتاج إلى قيم. لتشغيله، اكتب معرّفه مع القيم: {id}" },
+  "de": { "search.not_here": "Die Suche listet {label} nicht auf: Es braucht Werte. Zum Ausführen geben Sie seine ID mit den Werten ein: {id}" },
+  "he": { "search.not_here": "החיפוש אינו מציג את {label}: היא דורשת ערכים. כדי להריץ אותה, יש להקליד את המזהה שלה עם הערכים: {id}" },
+  "ja": { "search.not_here": "{label}は検索に表示されません。値が必要です。実行するには、IDと値を入力します：{id}" },
+  "ko": { "search.not_here": "검색에 {label}은(는) 표시되지 않습니다. 값이 필요합니다. 실행하려면 명령 ID와 값을 입력하세요: {id}" },
+  "vi": { "search.not_here": "Tìm kiếm không liệt kê {label}: lệnh này cần giá trị. Để chạy, hãy nhập mã lệnh cùng các giá trị: {id}" },
+  "zh": { "search.not_here": "搜索不列出{label}：它需要值。要运行它，请输入其ID和值：{id}" }
 }

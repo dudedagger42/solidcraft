@@ -291,7 +291,7 @@ pub(crate) fn typed(line: &str) -> Option<(&str, Result<Value, String>)> {
     Some((id, result))
 }
 
-/// Whether search leaves command `id` out now (the set `refresh_hidden` keeps, worked out here
+/// Whether search leaves command `c` out now (the set `refresh_hidden` keeps, worked out here
 /// when it has not been yet).
 fn search_hides(app: &SolveApp, c: &solidcraft_engine::CommandSpec) -> bool {
     match &app.sbox.hidden {
@@ -300,15 +300,16 @@ fn search_hides(app: &SolveApp, c: &solidcraft_engine::CommandSpec) -> bool {
     }
 }
 
-/// The name of the command search leaves out that `query` names exactly, if any: "Did you mean"
-/// would only give the same name back, and typing it again finds nothing.
-fn hidden_named(app: &SolveApp, query: &str) -> Option<&'static str> {
+/// The name and id of a command search leaves out that `query` names exactly, if any: "Did you
+/// mean" would only give the same name back. Every such command needs values, which search runs
+/// when its id is typed with them. Two hidden commands with one name give the first.
+fn hidden_named(app: &SolveApp, query: &str) -> Option<(&'static str, &'static str)> {
     let q = query.trim().to_lowercase();
     command_specs()
         .into_iter()
         .filter(|c| search_hides(app, c))
-        .map(|c| solidcraft_ui_text::tr_command(c.id, c.label))
-        .find(|label| label.to_lowercase() == q)
+        .map(|c| (solidcraft_ui_text::tr_command(c.id, c.label), c.id))
+        .find(|(label, _)| label.to_lowercase() == q)
 }
 
 /// The nearest name among the commands search can show: one it leaves out is not an answer.
@@ -620,11 +621,11 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                                         ui.add_space(t.space_16);
                                         ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
                                             ui_kit::text(ui, &tr!("search.no_match", query = &query), ui_kit::Text::Heading("search_no_match"));
-                                            if let Some(label) = hidden_named(app, &query) {
+                                            if let Some((label, id)) = hidden_named(app, &query) {
                                                 ui_kit::text(
                                                     ui,
-                                                    &tr!("search.not_here", label = label),
-                                                    ui_kit::Text::Report("search_suggest", false),
+                                                    &tr!("search.not_here", label = label, id = id),
+                                                    ui_kit::Text::Report("search_not_here", false),
                                                 );
                                             } else if let Some(label) = closest(app, &query) {
                                                 ui_kit::text(
@@ -1263,10 +1264,27 @@ mod tests {
         let app = SolveApp::new(solidcraft_engine::Session::default(), Default::default());
         assert!(hidden_now(&app).contains("component.edit_in_place"), "search leaves Edit in Place out");
         assert_ne!(closest(&app, "Edit in Place"), Some("Edit in Place"));
-        assert_eq!(hidden_named(&app, " edit in place "), Some("Edit in Place"));
+        assert_eq!(hidden_named(&app, " edit in place "), Some(("Edit in Place", "component.edit_in_place")));
         assert_eq!(hidden_named(&app, "Fillet"), None, "a command search lists is not one it leaves out");
         assert_eq!(hidden_named(&app, "Edit in Plac"), None, "only an exact name");
         assert_eq!(closest(&app, "fliet"), Some("Fillet"));
+    }
+
+    #[test]
+    fn a_hidden_commands_exact_name_says_how_to_run_it_instead_of_suggesting_itself() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.home.open = false;
+        open(&mut h.app, None);
+        h.app.sbox.text = "Edit in Place".into();
+        h.frames(3);
+        assert!(crate::scenario::rect_of("dialog:report:search_not_here").is_some(), "the line is shown");
+        assert!(crate::scenario::rect_of("dialog:report:search_suggest").is_none(), "no Did you mean");
+        let text = tr!("search.not_here", label = "Edit in Place", id = "component.edit_in_place");
+        assert!(text.contains("component.edit_in_place") && text.contains("Edit in Place"), "{text}");
+        h.app.sbox.text = "fliet".into();
+        h.frames(3);
+        assert!(crate::scenario::rect_of("dialog:report:search_suggest").is_some());
+        assert!(crate::scenario::rect_of("dialog:report:search_not_here").is_none());
     }
 
     #[test]
