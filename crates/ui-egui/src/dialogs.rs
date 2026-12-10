@@ -786,7 +786,8 @@ pub struct HoleOpts {
     pub custom_rows: Option<Box<crate::dialogs_thread::CustomRows>>,
     /// The Single hole's reference edge distances (`hole_refs`, #37).
     pub refs: Box<crate::hole_refs::Refs>,
-    /// Use the full useful cylindrical wall, independently of the drill extents.
+    /// Use the full useful cylindrical wall, independently of the drill extents (for a taper thread,
+    /// its standard length from the mouth).
     pub thread_full_depth: bool,
     pub thread_depth: String,
     /// The tapped thread's hand (right or left).

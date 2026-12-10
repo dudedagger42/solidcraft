@@ -101,7 +101,7 @@ pub fn suggested_thread(st: &ModelState, p: Vec3) -> Result<String> {
 /// its nominal diameter or else its drill), from the series' catalogue sizes, with the same fit
 /// check as a thread feature without an explicit size. This query does not change the model.
 pub fn suggested_thread_in(st: &ModelState, p: Vec3, series: ThreadItem) -> Result<String> {
-    thread_on(st, 0, p, &ThreadAsk { series: Some(series), ..Default::default() }).map(|t| t.info.designation)
+    thread_on(st, 0, p, &ThreadAsk { series: Some(series), from: Some(p), ..Default::default() }).map(|t| t.info.designation)
 }
 
 /// Why a Thread's `offset` below zero is refused, by the command (a typed value) and by evaluation

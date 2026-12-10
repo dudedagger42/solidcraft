@@ -5779,37 +5779,56 @@ fn an_internal_taper_thread_runs_its_standard_length_not_the_whole_hole() {
         json!({"position": [0, 0, 30], "direction": [0, 0, -1], "diameter": 17.5, "thread": "1/2-14 NPT", "targets": ["Part"]}),
     );
     assert!((length(&tapped) - l2).abs() < 1e-3, "{}", length(&tapped));
+    // A thread depth given is kept, also one that reaches the end of the wall, cosmetic and modelled.
+    for modeled in [false, true] {
+        let mut deep = Session::default();
+        run(&mut deep, "solid.box", json!({"corner": [-20, -20, 0], "length": 40, "width": 40, "height": 30, "body_name": "Part"}));
+        let hole = json!({"position": [0, 0, 30], "direction": [0, 0, -1], "diameter": 17.5, "thread": "1/2-14 NPT", "thread_depth": 30, "modeled": modeled, "targets": ["Part"]});
+        let id = run(&mut deep, "solid.hole", hole)["feature"].as_u64().unwrap();
+        let info = &deep.model.state().modelled_threads.get(&id).and_then(|v| v.first().cloned()).or_else(|| deep.model.state().threads.first().cloned()).unwrap();
+        assert!(((info.end - info.start).abs() - 30.0).abs() < 1e-3, "modeled {modeled}: {}", (info.end - info.start).abs());
+    }
 }
 
 /// An internal taper thread saved before it ran its standard's length keeps the whole wall as the
-/// design opens, until it is edited: the Thread and the tapped Hole come back as long as the hole
-/// is deep, marked `full_taper_wall`, and a redefine makes them as one made now, L2 long.
+/// design opens, until it is edited: a Thread, a tapped Hole and a tapped Hole whose thread is a
+/// text parameter come back as long as the hole is deep, marked `full_taper_wall`, and a redefine
+/// makes each as one made now, L2 long.
 #[test]
 fn an_older_designs_internal_taper_threads_keep_the_whole_wall_until_edited() {
     let l2 = 0.5337 * 25.4;
     let r = 17.5 / 2.0;
-    let mut s = Session::default();
-    run(&mut s, "solid.box", json!({"corner": [-20, -20, 0], "length": 40, "width": 40, "height": 30, "body_name": "Part"}));
-    run(&mut s, "solid.hole", json!({"position": [0, 0, 30], "direction": [0, 0, -1], "diameter": 17.5, "targets": ["Part"]}));
-    let thread = json!({"face": [r, 0.0, 15.0], "designation": "1/2-14 NPT", "from": [r, 0, 30]});
-    let id = run(&mut s, "solid.thread", thread.clone())["feature"].as_u64().unwrap();
-    assert!(!s.doc.to_json().contains("full_taper_wall"), "a design made now carries no mark");
     let length = |s: &Session| {
         let t = &s.model.state().threads[0];
         (t.end - t.start).abs()
     };
-    assert!((length(&s) - l2).abs() < 1e-3, "{}", length(&s));
-    // What the last release saved: no pending changes.
-    let mut old: Value = serde_json::from_str(&s.doc.to_json()).unwrap();
-    old["format"] = json!("solidcraft/80");
-    old.as_object_mut().unwrap().remove("format_pending");
-    let mut reopened = Session::new(solidcraft_doc::Document::from_json(&old.to_string()).unwrap());
     let marked = |s: &Session| {
         serde_json::from_str::<Value>(&s.doc.to_json()).unwrap()["features"].as_array().unwrap().iter().any(|f| f["full_taper_wall"] == json!(true))
     };
-    assert!(marked(&reopened), "the old thread is marked");
-    assert!((length(&reopened) - 30.0).abs() < 1e-3, "{}", length(&reopened));
-    run(&mut reopened, "timeline.redefine", json!({"feature": id, "command": "solid.thread", "params": thread}));
-    assert!(!marked(&reopened), "an edit drops the mark");
-    assert!((length(&reopened) - l2).abs() < 1e-3, "{}", length(&reopened));
+    let thread = json!({"face": [r, 0.0, 15.0], "designation": "1/2-14 NPT", "from": [r, 0, 30]});
+    let tapped = json!({"position": [0, 0, 30], "direction": [0, 0, -1], "diameter": 17.5, "thread": "1/2-14 NPT", "targets": ["Part"]});
+    let by_size = json!({"position": [0, 0, 30], "direction": [0, 0, -1], "diameter": 17.5, "thread": "Size", "targets": ["Part"]});
+    for (what, command, params) in [("Thread", "solid.thread", thread), ("Hole", "solid.hole", tapped), ("Hole by parameter", "solid.hole", by_size)] {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"corner": [-20, -20, 0], "length": 40, "width": 40, "height": 30, "body_name": "Part"}));
+        if what == "Thread" {
+            run(&mut s, "solid.hole", json!({"position": [0, 0, 30], "direction": [0, 0, -1], "diameter": 17.5, "targets": ["Part"]}));
+        }
+        if what == "Hole by parameter" {
+            run(&mut s, "parameters.add", json!({"name": "Size", "expression": "1/2-14 NPT", "unit": "text"}));
+        }
+        let id = run(&mut s, command, params.clone())["feature"].as_u64().unwrap();
+        assert!(!s.doc.to_json().contains("full_taper_wall"), "{what}: a design made now carries no mark");
+        assert!((length(&s) - l2).abs() < 1e-3, "{what}: {}", length(&s));
+        // What the last release saved: its last format, no pending changes.
+        let mut old: Value = serde_json::from_str(&s.doc.to_json()).unwrap();
+        old["format"] = json!("solidcraft/84");
+        old.as_object_mut().unwrap().remove("format_pending");
+        let mut reopened = Session::new(solidcraft_doc::Document::from_json(&old.to_string()).unwrap());
+        assert!(marked(&reopened), "{what}: the old thread is marked");
+        assert!((length(&reopened) - 30.0).abs() < 1e-3, "{what}: {}", length(&reopened));
+        run(&mut reopened, "timeline.redefine", json!({"feature": id, "command": command, "params": params}));
+        assert!(!marked(&reopened), "{what}: an edit drops the mark");
+        assert!((length(&reopened) - l2).abs() < 1e-3, "{what}: {}", length(&reopened));
+    }
 }

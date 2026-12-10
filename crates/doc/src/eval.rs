@@ -26233,6 +26233,10 @@ fn hole_threads(
             full_taper_wall,
             ..Default::default()
         };
+        // A taper thread with no thread depth runs its standard's length from the entry ([`thread_on`]);
+        // one given a depth that reaches the wall's end is asked for that length, not for "the whole
+        // wall", which would be the standard's.
+        let taper = crate::read_thread(d).is_ok_and(|t| t.taper.is_some());
         if *modeled {
             // Cut from the entry, as deep as `thread_depth` or along the whole wall:
             // at a blind hole's bottom the groove stops clear of it, or fades out
@@ -26241,6 +26245,7 @@ fn hole_threads(
             for (lo, hi, wall) in &walls {
                 let extent = match stop {
                     None => thread::Extent::Full,
+                    Some(s) if s >= *hi && taper => thread::Extent::Length(*hi - lo),
                     Some(s) if s >= *hi => thread::Extent::Full,
                     Some(s) if s > *lo => thread::Extent::Length(s - lo),
                     Some(_) => break,
@@ -26253,18 +26258,14 @@ fn hole_threads(
             return Ok(Tapped::Cut(on));
         }
         let mut threads = Vec::new();
-        // A taper thread runs its standard's length from the entry unless a thread depth says
-        // otherwise, so it is told where it starts and how far, as a modelled one is.
-        let taper = crate::read_thread(d).is_ok_and(|t| t.taper.is_some());
         for (index, (lo, hi, wall)) in walls.iter().enumerate() {
             if stop.is_some_and(|s| s <= *lo) {
                 break;
             }
+            // A taper thread is told where it starts and, with a thread depth, how far (the standard's
+            // length otherwise), as a modelled one is.
             let ask = if taper {
-                let extent = match stop {
-                    Some(s) if s < *hi => thread::Extent::Length(s - lo),
-                    _ => thread::Extent::Full,
-                };
+                let extent = stop.map_or(thread::Extent::Full, |s| thread::Extent::Length(s.min(*hi) - lo));
                 thread::ThreadAsk { extent, from: Some(if index == 0 { p } else { p + dir * *lo }), ..ask }
             } else {
                 ask

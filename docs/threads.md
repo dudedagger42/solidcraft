@@ -239,9 +239,10 @@ by half the groove's taper (1/32 for a taper of 1 in 16) of the axial travel per
 radial law that also makes runouts); its section reaches past the crest by the groove's reach, its
 edge following the cone of the groove's own taper, and the material beyond the major cone
 (external) or inside the minor cone (internal) is cut with it, as the die or tap cuts the crests,
-the crest cone at the standard's crest diameter forming the crest. An external taper thread runs
-its standard length unless `length` or `up_to` says otherwise (ISO 7-1's useful thread, NPT's
-effective thread L2); an internal one the face. A pipe thread has one start and turns one way. A
+the crest cone at the standard's crest diameter forming the crest. A taper thread runs its
+standard length unless `length` or `up_to` says otherwise (ISO 7-1's useful thread, NPT's
+effective thread L2), an internal one from the hole's mouth; an internal one in a design saved
+before that keeps the whole wall until it is edited. A pipe thread has one start and turns one way. A
 taper thread's chamfered tip is measured from the major diameter the taper has at that end. A taper
 thread's lines are not drawn in drawing views (they are not parallel to its axis).
 
