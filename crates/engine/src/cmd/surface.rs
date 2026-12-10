@@ -2240,8 +2240,11 @@ mod tests {
         let features = s.doc.features.len();
         let patch = |s: &mut Session, edges: Value| s.execute("surface.patch", &json!({"edges": edges, "body": "Near", "body_name": "Cap"}));
         let refused = patch(&mut s, json!([[5, 0, 3], [10, 3, 3], [35, 6, 3], [0, 3, 3]])).unwrap_err();
-        // Still the kernel's refusal, with its code, and the note beside it.
-        assert!(refused.error_code().is_some(), "{refused:?}");
+        // Still the refusal the kernel's words make, in the same class and with the same code as
+        // the open loop without a note, and the note beside it.
+        let plain = patch(&mut s, json!([[5, 0, 3], [10, 3, 3]])).unwrap_err();
+        assert_eq!(std::mem::discriminant(&refused), std::mem::discriminant(&plain), "{refused:?} vs {plain:?}");
+        assert_eq!(refused.error_code().is_some(), plain.error_code().is_some());
         let e = refused.to_string();
         assert!(e.starts_with("invalid input: the edges do not form a closed loop: "), "{e}");
         assert!(e.contains("1 picked edge is on `Far`, not on `Near`"), "{e}");
