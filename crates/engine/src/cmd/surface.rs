@@ -28,7 +28,7 @@ use crate::schema::surface_midsurface::{
 use crate::schema::surface_profile::{SurfaceExtrudeParams, SurfaceRevolveParams};
 use crate::schema::surface_ruled::SurfaceRuledParams;
 use crate::schema::{TypedContract, output_schema_for};
-use crate::{Result, Session};
+use crate::{EngineError, Result, Session};
 
 const PATCH_CONTRACT: TypedContract<PatchParams> = TypedContract::new();
 const STITCH_CONTRACT: TypedContract<StitchParams> = TypedContract::new();
@@ -189,10 +189,6 @@ fn patch(s: &mut Session, p: &Value) -> Result<Value> {
             return Err(bad(cmd, "too many edges"));
         }
         let body = str_(p, "body").map(str::to_string);
-        let elsewhere = match &body {
-            Some(body) => picks_on_other_bodies(s, body, &edges)?,
-            None => None,
-        };
         let added = add_feature(
             s,
             p,
@@ -200,20 +196,29 @@ fn patch(s: &mut Session, p: &Value) -> Result<Value> {
                 sketch: None,
                 profiles: ProfileSel::All,
                 profiles_3d: Vec::new(),
-                body: body.map(BodyName),
-                edges: edges.into_iter().map(Position).collect(),
+                body: body.clone().map(BodyName),
+                edges: edges.iter().copied().map(Position).collect(),
                 crown,
                 continuity: continuity.clone(),
                 points,
             },
         );
-        match (added, elsewhere) {
-            // The picks on other bodies only join the fill where they close the loop (#23659):
-            // an open loop says where the picks are.
-            (Err(e), Some(note)) if e.to_string().contains("do not form a closed loop") => {
-                return Err(bad(cmd, format!("the edges do not form a closed loop: {note}")));
+        match added {
+            // The picks on other bodies join the fill only where they close the loop (#23659):
+            // when it is open the refusal says where the picks are, as the kernel's own words.
+            Err(EngineError::Feature(mut failure)) if failure.error.contains("do not form a closed loop") => {
+                if let Some(note) = body.as_deref().and_then(|body| picks_on_other_bodies(s, body, &edges)) {
+                    failure.error = format!("{}: {note}", failure.error);
+                }
+                return Err(EngineError::Feature(failure));
             }
-            (added, _) => added?,
+            Err(EngineError::Other(text)) if text.contains("do not form a closed loop") => {
+                return Err(EngineError::Other(match body.as_deref().and_then(|body| picks_on_other_bodies(s, body, &edges)) {
+                    Some(note) => format!("{text}: {note}"),
+                    None => text,
+                }));
+            }
+            added => added?,
         }
     } else {
         if !continuity.is_g0() || !points.is_empty() {
@@ -245,38 +250,56 @@ fn patch(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(v)
 }
 
-/// A patch is built on one body, but its picks can be made on other surface bodies too: says which
-/// picked edges lie on another body than `body` (an edge of another body strictly nearer than any
-/// of `body`'s, so a point on an edge they share stays a pick of `body`), and on which.
-fn picks_on_other_bodies(s: &Session, body: &str, edges: &[cad_values::Vec3]) -> Result<Option<String>> {
-    let state = s.world_state()?;
-    let Some(patch_body) = state.body(body).filter(|b| !b.body.is_mesh()) else { return Ok(None) };
-    let mut names: Vec<&str> = Vec::new();
-    let mut count = 0;
+/// For a loop of picked edges the kernel found open: which picks lie on a surface body other than
+/// `body`, as the fill reads them (`loop_owners` in the kernel's fill: a pick within ten times the
+/// drawing tolerance of an edge of `body` is its own, any other is the nearest edge's within 5% of
+/// that body's size, `body` first on a tie), named so the refusal says where they are. None when
+/// none are, or when a body can't be read. The picks are edges of bodies: a pick on a sketch curve
+/// has no body here.
+fn picks_on_other_bodies(s: &Session, body: &str, edges: &[cad_values::Vec3]) -> Option<String> {
+    let state = s.model.state();
+    let first = state.body(body)?;
+    let others: Vec<&solidcraft_doc::ModelBody> = state.bodies.iter().filter(|b| b.name != body && b.body.is_surface()).collect();
+    let nearest = |b: &solidcraft_doc::ModelBody, at: cad_values::Vec3, tol: f64| b.body.nearest_edge(at, tol).ok().flatten();
+    let drawn = |b: &solidcraft_doc::ModelBody| (b.body.size() * 1e-4).max(1e-6);
+    let reach = |b: &solidcraft_doc::ModelBody| b.body.size() * 0.05 + 1e-6;
+    // The distinct edges picked on another body, by body and edge.
+    let mut elsewhere: Vec<(&str, usize)> = Vec::new();
     for &at in edges {
-        let own = crate::kernel::comb_edge_near(&patch_body.body, at)?.map_or(f64::INFINITY, |(d, _)| d);
-        let mut nearest: Option<(f64, &str)> = None;
-        for b in state.bodies.iter().filter(|b| b.name != body && !b.body.is_mesh()) {
-            if let Some((d, _)) = crate::kernel::comb_edge_near(&b.body, at)?
-                && nearest.is_none_or(|(best, _)| d < best)
-            {
-                nearest = Some((d, b.name.as_str()));
-            }
+        let tol = drawn(first);
+        if nearest(first, at, tol).is_some_and(|(_, d)| d <= tol * 10.0) {
+            continue;
         }
-        if let Some((_, name)) = nearest.filter(|(d, _)| *d + 1e-6 < own) {
-            count += 1;
-            if !names.contains(&name) {
-                names.push(name);
-            }
+        let best = std::iter::once(first)
+            .chain(others.iter().copied())
+            .filter_map(|b| nearest(b, at, drawn(b)).filter(|(_, d)| *d <= reach(b)).map(|(edge, d)| (b, edge, d)))
+            .reduce(|a, b| if b.2 < a.2 { b } else { a });
+        if let Some((owner, edge, _)) = best
+            && owner.name != body
+            && !elsewhere.contains(&(owner.name.as_str(), edge))
+        {
+            elsewhere.push((owner.name.as_str(), edge));
         }
     }
-    if count == 0 {
-        return Ok(None);
+    if elsewhere.is_empty() {
+        return None;
     }
-    let names = names.join(", ");
-    Ok(Some(format!(
-        "{count} of the picked edges are on {names}, not on {body}; picks on another surface body join the patch only where they close the loop with the edges of {body}"
-    )))
+    let mut names: Vec<&str> = Vec::new();
+    for (name, _) in &elsewhere {
+        if !names.contains(name) {
+            names.push(name);
+        }
+    }
+    let quoted: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
+    let list = match quoted.as_slice() {
+        [one] => one.clone(),
+        [init @ .., last] => format!("{} and {last}", init.join(", ")),
+        [] => return None,
+    };
+    let (count, verb) = if elsewhere.len() == 1 { ("1 picked edge".to_string(), "is") } else { (format!("{} picked edges", elsewhere.len()), "are") };
+    Some(format!(
+        "{count} {verb} on {list}, not on `{body}`; edges of another surface body join the patch only where they meet the edges picked on `{body}` end to end"
+    ))
 }
 
 /// Indices of the sketch's planar 3D loops (#741): `profiles_3d: [0, 2]`, as listed by
@@ -2216,9 +2239,17 @@ mod tests {
         }
         let features = s.doc.features.len();
         let patch = |s: &mut Session, edges: Value| s.execute("surface.patch", &json!({"edges": edges, "body": "Near", "body_name": "Cap"}));
-        let e = patch(&mut s, json!([[5, 0, 3], [10, 3, 3], [35, 6, 3], [0, 3, 3]])).unwrap_err().to_string();
-        assert!(e.contains("closed loop") && e.contains("Far") && e.contains("not on Near"), "{e}");
+        let refused = patch(&mut s, json!([[5, 0, 3], [10, 3, 3], [35, 6, 3], [0, 3, 3]])).unwrap_err();
+        // Still the kernel's refusal, with its code, and the note beside it.
+        assert!(refused.error_code().is_some(), "{refused:?}");
+        let e = refused.to_string();
+        assert!(e.starts_with("invalid input: the edges do not form a closed loop: "), "{e}");
+        assert!(e.contains("1 picked edge is on `Far`, not on `Near`"), "{e}");
         assert_eq!(s.doc.features.len(), features);
+        // A loop across both bodies that is open only because a pick on `Near` is missing: the
+        // note is information about where the picks are, not a verdict on `Far`'s.
+        let e = patch(&mut s, json!([[5, 0, 3], [35, 6, 3], [0, 3, 3]])).unwrap_err().to_string();
+        assert!(e.contains("closed loop") && e.contains("`Far`") && e.contains("end to end"), "{e}");
         // Picks all on the patch body say nothing of other bodies.
         let e = patch(&mut s, json!([[5, 0, 3], [10, 3, 3]])).unwrap_err().to_string();
         assert!(!e.contains("Far"), "{e}");
