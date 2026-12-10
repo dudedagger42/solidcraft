@@ -5785,7 +5785,14 @@ fn an_internal_taper_thread_runs_its_standard_length_not_the_whole_hole() {
         run(&mut deep, "solid.box", json!({"corner": [-20, -20, 0], "length": 40, "width": 40, "height": 30, "body_name": "Part"}));
         let hole = json!({"position": [0, 0, 30], "direction": [0, 0, -1], "diameter": 17.5, "thread": "1/2-14 NPT", "thread_depth": 30, "modeled": modeled, "targets": ["Part"]});
         let id = run(&mut deep, "solid.hole", hole)["feature"].as_u64().unwrap();
-        let info = &deep.model.state().modelled_threads.get(&id).and_then(|v| v.first().cloned()).or_else(|| deep.model.state().threads.first().cloned()).unwrap();
+        let info = &deep
+            .model
+            .state()
+            .modelled_threads
+            .get(&id)
+            .and_then(|v| v.first().cloned())
+            .or_else(|| deep.model.state().threads.first().cloned())
+            .unwrap();
         assert!(((info.end - info.start).abs() - 30.0).abs() < 1e-3, "modeled {modeled}: {}", (info.end - info.start).abs());
     }
 }
@@ -5808,7 +5815,8 @@ fn an_older_designs_internal_taper_threads_keep_the_whole_wall_until_edited() {
     let thread = json!({"face": [r, 0.0, 15.0], "designation": "1/2-14 NPT", "from": [r, 0, 30]});
     let tapped = json!({"position": [0, 0, 30], "direction": [0, 0, -1], "diameter": 17.5, "thread": "1/2-14 NPT", "targets": ["Part"]});
     let by_size = json!({"position": [0, 0, 30], "direction": [0, 0, -1], "diameter": 17.5, "thread": "Size", "targets": ["Part"]});
-    for (what, command, params) in [("Thread", "solid.thread", thread), ("Hole", "solid.hole", tapped), ("Hole by parameter", "solid.hole", by_size)] {
+    for (what, command, params) in [("Thread", "solid.thread", thread), ("Hole", "solid.hole", tapped), ("Hole by parameter", "solid.hole", by_size)]
+    {
         let mut s = Session::default();
         run(&mut s, "solid.box", json!({"corner": [-20, -20, 0], "length": 40, "width": 40, "height": 30, "body_name": "Part"}));
         if what == "Thread" {
