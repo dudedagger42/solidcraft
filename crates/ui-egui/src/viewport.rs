@@ -5642,12 +5642,15 @@ pub fn origin_plane_target(app: &SolveApp, proj: &Proj, name: &str) -> Option<Ve
 }
 
 pub fn origin_axes(app: &SolveApp) -> Vec<(&'static str, Vec3)> {
-    if !app.origin_visible() {
+    // While the Origin is hidden, a dialog picking an axis brings every axis back, as one picking
+    // a plane does the planes (#2581); Project and Measure keep a hidden Origin hidden (#28555).
+    let reveal = !app.origin_shown() && app.picking_axis() && !app.keeps_hidden_origin_planes();
+    if !app.origin_visible() && !reveal {
         return Vec::new();
     }
     [("X", Vec3::X), ("Y", Vec3::Y), ("Z", Vec3::Z)]
         .into_iter()
-        .filter(|(n, _)| !app.session.visibility.hidden_origin.iter().any(|h| h == n))
+        .filter(|(n, _)| reveal || !app.session.visibility.hidden_origin.iter().any(|h| h == n))
         .collect()
 }
 
@@ -7267,7 +7270,7 @@ fn pick_hits(app: &SolveApp, proj: &Proj, pos: Pos2, options: PickOptions<'_>) -
     let axis_wanted = crate::sketch_view::active_sketch(app).is_some()
         || app.dialog.as_ref().and_then(|dl| dl.active_input()).is_some_and(|i| i.accept & crate::selection::AXES != 0);
     if app.preferences.origin_axes_across_view && axis_wanted {
-        let axes_through = through || wireframe || app.picking_plane() || app.preferences.reference_geometry_through_bodies;
+        let axes_through = through || wireframe || app.picking_plane() || app.picking_axis() || app.preferences.reference_geometry_through_bodies;
         for (name, dir) in origin_axes(app) {
             let Some((t0, t1)) = line_in_view(&proj.vp, Vec3::ZERO, dir) else { continue };
             if !axes_through && hidden_from.is_some_and(|t| (axis_point_nearest_ray(dir, o, d) - o).dot(d) > t + slack) {
@@ -9127,6 +9130,7 @@ fn highlight_geometry_key_with(app: &SolveApp, model_key: u64, selected: &[Sel])
     crate::dialogs_move::drawn_as_layer(app).hash(&mut h);
     app.origin_visible().hash(&mut h);
     app.picking_plane().hash(&mut h);
+    app.picking_axis().hash(&mut h);
     app.preferences.reference_geometry_through_bodies.hash(&mut h);
     app.session.visibility.hidden_origin.hash(&mut h);
     app.session.visibility.hidden_bodies.hash(&mut h);
@@ -9781,7 +9785,7 @@ fn build_highlight_with_projection(app: &SolveApp, routes: &[(String, Vec<Vec3>)
             let origin = component_origin_item_with(&feature_names, &n).is_some();
             (n, feature, q, if origin { t.origin_plane } else { t.construction_plane })
         }));
-        let through = app.picking_plane() || app.preferences.reference_geometry_through_bodies;
+        let through = app.picking_plane() || app.picking_axis() || app.preferences.reference_geometry_through_bodies;
         for (name, feature, q, base) in &planes {
             let (selected, hovered) = plane_state(name, *feature);
             let fill = if hovered {
@@ -13926,7 +13930,7 @@ fn origin_hidden_key(app: &SolveApp, proj: &Proj) -> u64 {
 /// background pick-index threads on every frame. Exact occlusion is recomputed on the first
 /// frame after navigation stops.
 fn origin_hidden_for_frame(app: &SolveApp, proj: &Proj, ctx: &egui::Context, navigating: bool) -> bool {
-    if app.picking_plane() || app.preferences.reference_geometry_through_bodies || app.ui.visual_style == 2 {
+    if app.picking_plane() || app.picking_axis() || app.preferences.reference_geometry_through_bodies || app.ui.visual_style == 2 {
         return false;
     }
     let st = crate::open_meshing::shown_world(app);

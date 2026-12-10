@@ -4806,6 +4806,13 @@ impl SolveApp {
             || self.dialog.as_ref().is_some_and(|d| d.inputs.get(d.active).is_some_and(|i| i.accept & selection::PLANES != 0))
     }
 
+    /// Is a dialog waiting for an axis (Circular Pattern's Axis, Coil's axis, ...)? The origin axes
+    /// are shown for it, so they can be picked in the view rather than only in the browser, as
+    /// the planes are for [`Self::picking_plane`] (#28555).
+    pub fn picking_axis(&self) -> bool {
+        self.dialog.as_ref().is_some_and(|d| d.inputs.get(d.active).is_some_and(|i| i.accept & selection::AXES != 0))
+    }
+
     /// Is the Sketch Project dialog open, picking its geometry? Its pick takes origin planes,
     /// but Project must not bring hidden origin planes back (#10778): every line a plane
     /// projects, an origin axis already gives, so the planes only add noise over the geometry
@@ -4815,7 +4822,7 @@ impl SolveApp {
         self.dialog.as_ref().is_some_and(|d| matches!(d.kind, dialogs::Kind::SketchProject { .. }))
     }
 
-    /// Does the open dialog take origin planes without bringing hidden ones back? Project
+    /// Does the open dialog take origin planes or axes without bringing hidden ones back? Project
     /// (#10778), and Measure, which can measure to a plane picked in the browser but is often
     /// started mid-sketch, where the planes only get in the way (#25368).
     pub fn keeps_hidden_origin_planes(&self) -> bool {
