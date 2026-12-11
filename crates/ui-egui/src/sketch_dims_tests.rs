@@ -2261,7 +2261,8 @@ fn a_kept_corner_carries_into_the_new_variant_and_a_restart_starts_over() {
     assert!(corner, "one side starts at the first corner");
 
     h.step(&json!({"start": "sketch.rectangle.two_point"})).unwrap();
-    h.step(&json!({"click": {"world": [50, 50, 0]}})).unwrap();
+    h.step(&json!({"click": {"world": [30, 20, 0]}})).unwrap();
+    assert_eq!(shape_points(&h), Some(1), "the second rectangle has its first corner");
     right_click(&mut h, [40.0, 30.0, 0.0]);
     h.step(&json!({"click": {"handle": "menu:ui.sketchVariant:sketch.rectangle.center"}})).unwrap();
     h.frames(2);
