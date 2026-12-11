@@ -1862,7 +1862,11 @@ fn menu_open(h: &Harness) -> bool {
 }
 
 fn switch_item(h: &Harness) -> crate::ui_kit::Item {
-    crate::context_menu::items(&h.app, &crate::context_menu::Target::Viewport).remove(0)
+    // The tool's variants come first; the switch row is the one under them.
+    crate::context_menu::items(&h.app, &crate::context_menu::Target::Viewport)
+        .into_iter()
+        .find(|i| i.id == "ui.togglePlacementDiameter")
+        .expect("the Switch to Radius / Diameter row")
 }
 
 /// Click the menu's Switch to Radius / Diameter row where it is drawn.
@@ -1893,8 +1897,9 @@ fn right_click_while_drawing_a_circle_keeps_it_and_offers_radius() {
     assert!(menu_open(&h));
     assert_eq!(h.app.menu.target, crate::context_menu::Target::Viewport);
     let menu = crate::context_menu::items(&h.app, &crate::context_menu::Target::Viewport);
-    assert_eq!((menu[0].id.as_str(), menu[0].label.as_str()), ("ui.togglePlacementDiameter", "Switch to Radius"));
-    assert_eq!(menu[1].id, "-");
+    let at = menu.iter().position(|i| i.id == "ui.togglePlacementDiameter").unwrap();
+    assert_eq!(menu[at].label, "Switch to Radius");
+    assert_eq!((menu[at - 1].id.as_str(), menu[at + 1].id.as_str()), ("-", "-"), "set off by separators, under the variants");
     assert!(menu.iter().any(|i| i.id == "ui.finishSketch"), "the whole sketch menu follows");
     click_switch_row(&mut h);
     assert_eq!(box_labels(&h), ["Radius"]);
@@ -2257,7 +2262,7 @@ fn a_kept_corner_carries_into_the_new_variant_and_a_restart_starts_over() {
 
     h.step(&json!({"start": "sketch.rectangle.two_point"})).unwrap();
     h.step(&json!({"click": {"world": [50, 50, 0]}})).unwrap();
-    right_click(&mut h, [60.0, 60.0, 0.0]);
+    right_click(&mut h, [40.0, 30.0, 0.0]);
     h.step(&json!({"click": {"handle": "menu:ui.sketchVariant:sketch.rectangle.center"}})).unwrap();
     h.frames(2);
     assert_eq!(h.app.tool.as_ref().map(|t| (t.cmd, t.pts.len())), Some(("sketch.rectangle.center", 0)), "restarted clean");
