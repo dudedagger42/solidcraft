@@ -5741,3 +5741,72 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod t3_probe_22053 {
+    use super::*;
+    use crate::surface::cone::Cone;
+    use crate::surface::sphere::{Sphere, SphereOptions};
+    use crate::surface::surface::p1::StepSurface;
+
+    fn fl(upper: bool) -> EvaluateFlags {
+        EvaluateFlags {
+            u_side: Side::Left,
+            v_side: Side::Left,
+            only_upper_half: upper,
+            non_zero_tangents: false,
+        }
+    }
+
+    fn show(k: &Kernel, name: &str, off: &OffsetSurface, uv: Point2, inside: Point2) {
+        println!("PROBE {name} sing={:#x} uv={uv:?}", off.singularities());
+        match off.base_surface().evaluate_simple(k, uv, 4, 4, fl(true)) {
+            Ok(_) => println!("PROBE {name} base44 Ok"),
+            Err(e) => println!("PROBE {name} base44 Err {:?}", e.surface_failure()),
+        }
+        for (hu, hv, upper) in [
+            (1, 0, false),
+            (0, 1, false),
+            (1, 1, true),
+            (1, 1, false),
+            (2, 2, true),
+            (2, 0, true),
+            (0, 2, true),
+        ] {
+            for (tag, at) in [("pole", uv), ("inside", inside)] {
+                match off.evaluate_simple(k, at, hu, hv, fl(upper)) {
+                    Ok(m) => println!("PROBE {name} {tag} ({hu},{hv},{upper}) Ok {m:?}"),
+                    Err(e) => println!(
+                        "PROBE {name} {tag} ({hu},{hv},{upper}) Err {:?} {e}",
+                        e.surface_failure()
+                    ),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn t3_probe_22053_step_poles() {
+        let k = Kernel::default();
+        let sphere = Sphere::new(
+            &k,
+            Vec3::ZERO,
+            Vec3::X,
+            Vec3::Y,
+            Extent2d::from_bounds(0.0, -90.0, 360.0, 90.0),
+            5.0,
+            SphereOptions::default(),
+        )
+        .unwrap();
+        let base = Surface::from(StepSurface::new(Surface::from(sphere), true).unwrap());
+        let off = OffsetSurface::new(&k, 2.0, base, true, SS_UNKNOWN).unwrap();
+        show(&k, "sphere_n", &off, Point2::new(60.0, 90.0), Point2::new(60.0, 90.0 - 1e-6));
+        show(&k, "sphere_s", &off, Point2::new(60.0, -90.0), Point2::new(60.0, -90.0 + 1e-6));
+        let cone = Cone::new_bounded(
+            Vec3::ZERO, Vec3::X, Vec3::Y, 3.0, 0.0, 0.0, 360.0, 4.0, false, false, false,
+        );
+        let base = Surface::from(StepSurface::new(Surface::from(cone), true).unwrap());
+        let off = OffsetSurface::new(&k, 2.0, base, true, SS_UNKNOWN).unwrap();
+        show(&k, "cone", &off, Point2::new(60.0, 4.0), Point2::new(60.0, 4.0 - 1e-6));
+    }
+}
