@@ -1138,6 +1138,7 @@ impl<O: ClassObject> CurveClassification<O> {
         if ordinary && edge.seam.is_some() {
             let verdict =
                 self.seam_verdict(k, geometry, working, target, source_zone, edge, tolerance)?;
+            eprintln!("PROBE seam verdict {verdict:?} reach {reach:?} tolerance {tolerance:e}");
             if verdict == SeamVerdict::Unmet {
                 return Ok((Vec::new(), tolerance));
             }

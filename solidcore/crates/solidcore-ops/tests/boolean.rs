@@ -1229,6 +1229,7 @@ fn a_hole_whose_axis_misses_an_equal_crossing_holes_by_a_hair_cuts() {
     let r = 0.9;
     let want = 25.0 * 20.9 * 4.5 - PI * r * r * (4.5 + 20.9) + 16.0 / 3.0 * r * r * r;
     for d in [0.0, -1e-7, -1e-6, -5e-6, -1e-5, -2e-5, 1e-5, -1e-4, 1e-3] {
+        eprintln!("PROBE d = {d}");
         let block = make_box([0.0, -10.45, 0.0], [25.0, 20.9, 4.5]).unwrap();
         let along_z = solidcore_ops::make_cylinder([12.5, 0.0, -1.0], r, 6.5).unwrap();
         let first = boolean(block, along_z, BooleanOp::Subtract)
