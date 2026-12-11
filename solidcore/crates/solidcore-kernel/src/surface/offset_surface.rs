@@ -5741,3 +5741,119 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod t3_probe2_22053 {
+    use super::*;
+    use crate::surface::cone::Cone;
+    use crate::surface::srf_in_volume::SrfInVolume;
+    use crate::surface::surface::p1::StepSurface;
+    use crate::surface::volume::{Volume, VolumeKind};
+
+    fn fl(upper: bool) -> EvaluateFlags {
+        EvaluateFlags {
+            u_side: Side::Left,
+            v_side: Side::Left,
+            only_upper_half: upper,
+            non_zero_tangents: false,
+        }
+    }
+
+    const DOME: [[[f64; 3]; 4]; 4] = [
+        [[0.0, 0.0, 1.0], [0.0, 0.0, 1.0], [-0.0, 0.0, 1.0], [-0.0, 0.0, 1.0]],
+        [
+            [0.3333333333333333, 0.0, 0.8888888888888888],
+            [0.16666666666666669, 0.28867513459481287, 0.8888888888888888],
+            [-0.16666666666666657, 0.28867513459481287, 0.8888888888888888],
+            [-0.3333333333333333, 4.082155997157844e-17, 0.8888888888888888],
+        ],
+        [
+            [0.6666666666666666, 0.0, 0.5555555555555556],
+            [0.33333333333333337, 0.5773502691896257, 0.5555555555555556],
+            [-0.33333333333333315, 0.5773502691896257, 0.5555555555555556],
+            [-0.6666666666666666, 8.164311994315688e-17, 0.5555555555555556],
+        ],
+        [
+            [1.0, 0.0, 0.0],
+            [0.5000000000000001, 0.8660254037844386, 0.0],
+            [-0.4999999999999998, 0.8660254037844387, 0.0],
+            [-1.0, 1.2246467991473532e-16, 0.0],
+        ],
+    ];
+
+    fn bspline(rows: &[[[f64; 3]; 4]; 4]) -> Surface {
+        use crate::nurbs::b_spline_surface::BSplineSurface;
+        use crate::nurbs::math::CPoint;
+        use crate::nurbs::srf_basic::Surface as NlSurface;
+        let w = -f64::MAX;
+        let net = rows
+            .iter()
+            .map(|r| r.iter().map(|&[x, y, z]| CPoint::new(x, y, z, w)).collect())
+            .collect();
+        let knots = vec![0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0];
+        let nl = NlSurface::new(net, 2, 2, knots.clone(), knots).unwrap();
+        Surface::from(BSplineSurface::from_nurb(nl, false))
+    }
+
+    fn show(k: &Kernel, name: &str, off: &OffsetSurface, uv: Point2, reqs: &[(usize, usize, bool)]) {
+        println!("PROBE {name} sing={:#x}", off.singularities());
+        match off.evaluate_point(k, uv) {
+            Ok(p) => println!("PROBE {name} point Ok {p:?}"),
+            Err(e) => println!("PROBE {name} point Err {:?} {e}", e.surface_failure()),
+        }
+        for &(hu, hv, upper) in reqs {
+            match off.evaluate_simple(k, uv, hu, hv, fl(upper)) {
+                Ok(m) => println!("PROBE {name} ({hu},{hv},{upper}) Ok {m:?}"),
+                Err(e) => println!("PROBE {name} ({hu},{hv},{upper}) Err {:?} {e}", e.surface_failure()),
+            }
+        }
+    }
+
+    #[test]
+    fn t3_probe2_22053() {
+        let k = Kernel::default();
+        let all = [(0, 0, false), (1, 0, false), (0, 1, false), (1, 1, false), (2, 2, true), (3, 0, false)];
+        let cone = Cone::new_bounded(
+            Vec3::ZERO, Vec3::X, Vec3::Y, 3.0, 0.0, 0.0, 360.0, 4.0, false, false, false,
+        );
+        let base = Surface::from(StepSurface::new(Surface::from(cone.clone()), true).unwrap());
+        let off = OffsetSurface::new(&k, 2.0, base, true, SS_UNKNOWN).unwrap();
+        show(&k, "stepcone", &off, Point2::new(60.0, 4.0), &all);
+        let off = OffsetSurface::new(&k, 2.0, Surface::from(cone), true, SS_UNKNOWN).unwrap();
+        show(&k, "nativecone", &off, Point2::new(60.0, 4.0), &all);
+        let off = OffsetSurface::new(&k, 0.2, bspline(&DOME), true, SS_UMIN).unwrap();
+        show(&k, "dome", &off, Point2::new(0.0, 0.5), &all);
+        let mut rows = DOME;
+        rows[1] = rows[0];
+        let off = OffsetSurface::new(&k, 0.2, bspline(&rows), true, SS_UMIN).unwrap();
+        show(&k, "degen", &off, Point2::new(0.0, 0.5), &all);
+        // both sides collapsed at the corner (0, 0): row u = 0 and column v = 0 are the point
+        let mut rows = DOME;
+        for i in 0..4 {
+            rows[i][0] = rows[0][0];
+        }
+        let off = OffsetSurface::new(&k, 0.2, bspline(&rows), true, SS_UMIN | SS_VMIN).unwrap();
+        show(&k, "both", &off, Point2::new(0.0, 0.0), &all);
+        // neither side: a plane-like net whose Bu vanishes at (0, 0.5) only
+        let mut rows = [[[0.0; 3]; 4]; 4];
+        let e = [0.25, 0.0, 0.1];
+        for i in 0..4 {
+            for j in 0..4 {
+                rows[i][j] = [i as f64, j as f64, 0.0];
+            }
+        }
+        for j in 0..4 {
+            let sgn = if j >= 2 { -1.0 } else { 1.0 };
+            rows[1][j] = [
+                rows[0][j][0] + sgn * e[0],
+                rows[0][j][1] + sgn * e[1],
+                rows[0][j][2] + sgn * e[2],
+            ];
+        }
+        let off = OffsetSurface::new(&k, 0.2, bspline(&rows), true, SS_UMIN).unwrap();
+        show(&k, "neither", &off, Point2::new(0.0, 0.5), &all);
+        let siv = SrfInVolume::new(&k, bspline(&DOME), false, Volume::new(VolumeKind::Base), 0, 3).unwrap();
+        let off = OffsetSurface::new(&k, 0.2, Surface::from(siv), true, SS_UMIN).unwrap();
+        show(&k, "siv", &off, Point2::new(0.0, 0.5), &all);
+    }
+}
