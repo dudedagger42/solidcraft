@@ -1337,6 +1337,7 @@ fn a_hole_whose_axis_misses_a_nearly_equal_crossing_hole_by_a_hair_cuts() {
     for along_y_r in [r - 1e-6, r + 1e-6] {
         for d in [1e-7, -1e-7] {
             let what = format!("radius {along_y_r} d {d}");
+            eprintln!("PROBE case {what}");
             let want = 25.0 * 20.9 * 4.5 - PI * (r * r * 4.5 + along_y_r * along_y_r * 20.9)
                 + 16.0 / 3.0 * r * r * r;
             let block = make_box([0.0, -10.45, 0.0], [25.0, 20.9, 4.5]).unwrap();
@@ -8827,6 +8828,7 @@ fn turned(body: Body, angle: f64) -> Body {
 
 /// `a` less `b`, one valid solid: its face count and volume.
 fn cut_counted(a: Body, b: Body, what: &str) -> (usize, f64) {
+    eprintln!("PROBE case {what}");
     let cut = boolean(a, b, BooleanOp::Subtract);
     assert!(cut.is_ok(), "{what}: {:?}", cut.as_ref().err());
     let cut = cut.unwrap().unwrap();
