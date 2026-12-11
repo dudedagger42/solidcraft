@@ -82,9 +82,7 @@ pub(crate) fn kept_points(from: &str, to: &str, placed: usize) -> usize {
         }
     }
     let spline = |c: &str| c.starts_with("sketch.spline.");
-    if from == to {
-        placed
-    } else if spline(from) && spline(to) {
+    if from == to || (spline(from) && spline(to)) {
         placed
     } else if first(from).is_some() && first(from) == first(to) {
         placed.min(1)
