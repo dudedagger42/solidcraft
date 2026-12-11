@@ -458,6 +458,7 @@ mod sketch_text_handles;
 mod sketch_text_move;
 pub mod sketch_tools;
 mod sketch_transform_ui;
+mod sketch_variant_switch;
 mod sketch_view;
 pub mod smart_extrude;
 #[cfg(test)]

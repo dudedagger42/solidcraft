@@ -1319,6 +1319,9 @@ fn viewport_items(app: &SolveApp) -> Vec<Item> {
             v.insert(0, row);
             v.insert(1, Item::sep());
         }
+        // The running tool's sibling variants, as its ribbon dropdown lists them, above all of it.
+        let variants = crate::sketch_variant_switch::items(app);
+        v.splice(0..0, variants);
         v.extend(sketch_entity_items(app));
         v.push(Item::sep());
         v.push(cmd(app, "sketch.trim", "Trim"));
@@ -2916,6 +2919,10 @@ pub fn run_item(app: &mut SolveApp, item: &Item, at: Pos2) {
         return;
     }
     let p = p.clone();
+    if let Some(variant) = item.id.strip_prefix(crate::sketch_variant_switch::ROW) {
+        crate::sketch_variant_switch::switch(app, variant);
+        return;
+    }
     match item.id.as_str() {
         "appearance.library" if crate::render_workspace::active(app) => {
             app.start("appearance.library");

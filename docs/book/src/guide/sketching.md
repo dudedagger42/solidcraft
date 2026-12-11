@@ -154,7 +154,11 @@ Line draws a chain: each click adds a segment from the last point, and Esc (or *
 the right-click menu) ends the chain. A click on the chain's first point closes the outline and
 ends the chain; the Line tool stays on, and the next click starts a new chain. While any shape
 is being drawn, a right-click keeps it and opens the sketch's menu; Esc closes the menu, then
-ends the shape, then the tool. To draw one separate line with a press, a drag and the release instead, turn on
+ends the shape, then the tool.
+
+**Switching variant while drawing.** The top of that menu lists the running tool's other variants, the same entries as its Ribbon dropdown (a Rectangle lists 2-Point, 3-Point, Center, Edge Center and Rounded; a Circle lists Center Diameter, 2-Point, 3-Point, 2-Tangent and 3-Tangent; Arc, Slot, Polygon, Spline and Line list theirs), with the running one checked. Pick another to switch without starting over. The first corner of a rectangle is kept between 2-Point, 3-Point and Rounded; the first point of a circle between 2-Point and 3-Point; the centre of a polygon between Inscribed and Circumscribed; every point of a spline between its three variants. Any other switch (for example to or from Center Rectangle, Center Diameter Circle or Edge Polygon, where the first click means something else) starts the shape over with no point placed. Shapes already drawn stay. The tangent circles and Tangent Arc pick existing curves, so a right-click there still ends the tool.
+
+To draw one separate line with a press, a drag and the release instead, turn on
 **Preferences › Sketch › Press and drag draws one line**: the line runs from where you press to
 where you let go, snapping and lining up as clicks do, and ends there; clicks still draw a
 chain, and a drag shorter than about 24 points is still a click.

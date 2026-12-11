@@ -2094,7 +2094,10 @@ fn the_menu_rows_end_a_line_chain_and_finish_a_spline() {
     h.step(&json!({"click": {"world": [20, 0, 0]}})).unwrap();
     right_click(&mut h, [20.0, 15.0, 0.0]);
     let menu = crate::context_menu::items(&h.app, &crate::context_menu::Target::Viewport);
-    assert_eq!((menu[0].id.as_str(), menu[0].label.as_str(), menu[1].id.as_str()), ("ui.endChain", "End Chain", "-"));
+    // The Line tool's variants come first; End Chain is the row after them and their separator.
+    let first = menu.iter().position(|i| i.id == "ui.endChain").unwrap();
+    assert_eq!((menu[first].label.as_str(), menu[first + 1].id.as_str(), menu[first - 1].id.as_str()), ("End Chain", "-", "-"));
+    assert!(menu[..first - 1].iter().all(|i| i.id.starts_with("ui.sketchVariant:")), "only the variants above End Chain");
     h.step(&json!({"click": {"handle": "menu:ui.endChain"}})).unwrap();
     h.frames(2);
     assert!(!menu_open(&h));
@@ -2107,12 +2110,170 @@ fn the_menu_rows_end_a_line_chain_and_finish_a_spline() {
     }
     right_click(&mut h, [30.0, 20.0, 0.0]);
     let menu = crate::context_menu::items(&h.app, &crate::context_menu::Target::Viewport);
-    assert_eq!((menu[0].id.as_str(), menu[0].label.as_str()), ("ui.finishSpline", "Finish Spline"));
+    let finish = menu.iter().position(|i| i.id == "ui.finishSpline").unwrap();
+    assert_eq!(menu[finish].label, "Finish Spline");
+    assert!(menu[..finish - 1].iter().all(|i| i.id.starts_with("ui.sketchVariant:")), "only the variants above Finish Spline");
     h.step(&json!({"click": {"handle": "menu:ui.finishSpline"}})).unwrap();
     h.frames(2);
     assert!(!menu_open(&h));
     assert_eq!(curve_count(&h), 2, "the spline is finished");
     assert_eq!(h.app.tool.as_ref().map(|t| t.pts.len()), Some(0));
+}
+
+/// A shape's variants, with the sketch's own menu under them: every family with a ribbon
+/// dropdown lists exactly the dropdown's entries, in its order, the running one checked.
+#[test]
+fn right_click_while_drawing_lists_the_tools_ribbon_variants_on_top_with_the_running_one_checked() {
+    // The tangent circles and the tangent arc pick curves; a right-click there still ends the
+    // tool, so they are listed but never the tool the menu opens for.
+    let picks = ["sketch.arc.tangent", "sketch.circle.two_tangent", "sketch.circle.three_tangent"];
+    let mut seen = 0;
+    for family in crate::sketch_families::FAMILIES.iter().filter(|f| f.label != "Construction Line") {
+        for &command in family.commands.iter().filter(|c| !picks.contains(c)) {
+            let mut h = Harness::new();
+            h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
+            h.step(&json!({"start": command})).unwrap();
+            h.step(&json!({"click": {"world": [0, 0, 0]}})).unwrap();
+            h.step(&json!({"move": {"world": [20, 10, 0]}})).unwrap();
+            right_click(&mut h, [20.0, 10.0, 0.0]);
+            assert!(menu_open(&h), "{command}: the menu opens");
+            let menu = crate::context_menu::items(&h.app, &crate::context_menu::Target::Viewport);
+            let n = family.commands.len();
+            for (row, id) in menu.iter().zip(family.commands) {
+                assert_eq!(row.id, format!("ui.sketchVariant:{id}"), "{command}: the ribbon dropdown's entry, in its order");
+                let spec = solidcraft_engine::find_command(id).unwrap();
+                assert_eq!(row.label, solidcraft_ui_text::tr_command(id, spec.label), "{command}: named as the dropdown names it");
+                assert_eq!(row.checked, Some(*id == command), "{command}: only the running variant is checked ({id})");
+                assert!(row.enabled, "{command}: {id} can be picked");
+            }
+            assert_eq!(menu[n].id, "-", "{command}: a separator under the variants");
+            assert!(menu[..n].iter().all(|i| i.id.starts_with("ui.sketchVariant:")), "{command}");
+            assert!(menu.iter().any(|i| i.id == "ui.finishSketch") && menu.iter().any(|i| i.id == "edit.undo"), "{command}: the usual menu below");
+            seen += 1;
+        }
+    }
+    assert!(seen >= 20, "the families were walked: {seen}");
+}
+
+/// The old rows stay: Switch to Radius/Diameter, End Chain and Finish Spline sit under the
+/// variants, and a tool with no ribbon variants (Ellipse) gets no variant rows.
+#[test]
+fn the_variant_rows_sit_above_the_old_rows_and_tools_without_variants_get_none() {
+    let mut h = Harness::new();
+    h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
+    h.step(&json!({"start": "sketch.circle.center"})).unwrap();
+    h.step(&json!({"click": {"world": [0, 0, 0]}})).unwrap();
+    right_click(&mut h, [20.0, 10.0, 0.0]);
+    let menu = crate::context_menu::items(&h.app, &crate::context_menu::Target::Viewport);
+    let n = crate::sketch_families::family("sketch.circle.center").unwrap().commands.len();
+    assert_eq!(menu[n].id, "-");
+    assert_eq!(menu[n + 1].id, "ui.togglePlacementDiameter", "Switch to Radius/Diameter right under the variants");
+    assert_eq!(menu[n + 2].id, "-");
+
+    let mut h = Harness::new();
+    h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
+    h.step(&json!({"start": "sketch.ellipse"})).unwrap();
+    h.step(&json!({"click": {"world": [0, 0, 0]}})).unwrap();
+    right_click(&mut h, [20.0, 10.0, 0.0]);
+    assert!(menu_open(&h));
+    let menu = crate::context_menu::items(&h.app, &crate::context_menu::Target::Viewport);
+    assert!(menu.iter().all(|i| !i.id.starts_with("ui.sketchVariant:")));
+}
+
+/// Which points a variant switch keeps, as the module's table says, driven through the menu row.
+#[test]
+fn picking_a_variant_from_the_menu_switches_the_tool_and_keeps_or_restarts_as_documented() {
+    // (from, to, clicks placed before the right-click, points that stay)
+    let cases: &[(&str, &str, &[[i32; 2]], usize)] = &[
+        ("sketch.rectangle.two_point", "sketch.rectangle.three_point", &[[5, 7]], 1),
+        ("sketch.rectangle.two_point", "sketch.rectangle.rounded", &[[5, 7]], 1),
+        ("sketch.rectangle.rounded", "sketch.rectangle.two_point", &[[5, 7]], 1),
+        ("sketch.rectangle.three_point", "sketch.rectangle.two_point", &[[5, 7], [25, 7]], 1),
+        ("sketch.rectangle.two_point", "sketch.rectangle.center", &[[5, 7]], 0),
+        ("sketch.rectangle.center", "sketch.rectangle.two_point", &[[5, 7]], 0),
+        ("sketch.rectangle.two_point", "sketch.rectangle.edge_center", &[[5, 7]], 0),
+        ("sketch.circle.two_point", "sketch.circle.three_point", &[[5, 7]], 1),
+        ("sketch.circle.three_point", "sketch.circle.two_point", &[[5, 7], [25, 7]], 1),
+        ("sketch.circle.center", "sketch.circle.two_point", &[[5, 7]], 0),
+        ("sketch.circle.two_point", "sketch.circle.center", &[[5, 7]], 0),
+        ("sketch.polygon.inscribed", "sketch.polygon.circumscribed", &[[5, 7]], 1),
+        ("sketch.polygon.inscribed", "sketch.polygon.edge", &[[5, 7]], 0),
+        ("sketch.polygon.edge", "sketch.polygon.inscribed", &[[5, 7]], 0),
+        ("sketch.spline.fit_point", "sketch.spline.control_point", &[[5, 7], [15, 17], [25, 7]], 3),
+        ("sketch.spline.control_point", "sketch.spline.control_point_5", &[[5, 7], [15, 17]], 2),
+        ("sketch.arc.three_point", "sketch.arc.center_point", &[[5, 7]], 0),
+        ("sketch.arc.center_point", "sketch.arc.three_point", &[[5, 7]], 0),
+        ("sketch.slot.center_to_center", "sketch.slot.overall", &[[5, 7]], 0),
+        ("sketch.slot.overall", "sketch.slot.center_point", &[[5, 7]], 0),
+        ("sketch.line", "sketch.line.midpoint", &[[5, 7]], 0),
+    ];
+    for &(from, to, clicks, kept) in cases {
+        let mut h = Harness::new();
+        h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
+        h.step(&json!({"start": from})).unwrap();
+        for [x, y] in clicks {
+            h.step(&json!({"click": {"world": [*x, *y, 0]}})).unwrap();
+        }
+        let first = h.app.tool.as_ref().unwrap().pts[0].0;
+        right_click(&mut h, [40.0, 30.0, 0.0]);
+        assert!(menu_open(&h), "{from}");
+        h.step(&json!({"click": {"handle": format!("menu:ui.sketchVariant:{to}")}})).unwrap();
+        h.frames(2);
+        assert!(!menu_open(&h), "{from} -> {to}: the menu closes");
+        let tool = h.app.tool.as_ref().unwrap_or_else(|| panic!("{from} -> {to}: a tool is running"));
+        assert_eq!(tool.cmd, to, "{from} -> {to}");
+        assert_eq!(tool.pts.len(), kept, "{from} -> {to}: points kept");
+        if kept > 0 {
+            assert_eq!(tool.pts[0].0, first, "{from} -> {to}: the first point is where it was clicked");
+        }
+        assert_eq!(curve_count(&h), 0, "{from} -> {to}: nothing was drawn by the switch");
+        let family = crate::sketch_families::family(to).unwrap();
+        assert_eq!(h.app.preferences.sketch_variants.selected(family).unwrap().id, to, "{to} is remembered as the dropdown would");
+    }
+}
+
+/// A kept first corner is a real start: after Rectangle -> 3-Point the next two clicks finish the
+/// rectangle from that corner, and after Rectangle -> Center the shape starts over.
+#[test]
+fn a_kept_corner_carries_into_the_new_variant_and_a_restart_starts_over() {
+    let mut h = Harness::new();
+    h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
+    h.step(&json!({"start": "sketch.rectangle.two_point"})).unwrap();
+    h.step(&json!({"click": {"world": [0, 0, 0]}})).unwrap();
+    right_click(&mut h, [40.0, 30.0, 0.0]);
+    h.step(&json!({"click": {"handle": "menu:ui.sketchVariant:sketch.rectangle.three_point"}})).unwrap();
+    h.frames(2);
+    assert_eq!(shape_points(&h), Some(1));
+    h.step(&json!({"click": {"world": [20, 0, 0]}})).unwrap();
+    h.step(&json!({"click": {"world": [20, 10, 0]}})).unwrap();
+    assert_eq!(curve_count(&h), 4, "a rectangle from the kept corner");
+    let state = crate::open_meshing::session_world(&h.app.session);
+    let sk = &state.sketch(h.app.session.active_sketch.unwrap()).unwrap().sketch;
+    let corner = (0..4).any(|i| {
+        let solidcraft_engine::sketch::Shape::Line { a, .. } = sk.shape(i).unwrap() else { return false };
+        a.x.abs() < 1e-6 && a.y.abs() < 1e-6
+    });
+    assert!(corner, "one side starts at the first corner");
+
+    h.step(&json!({"start": "sketch.rectangle.two_point"})).unwrap();
+    h.step(&json!({"click": {"world": [50, 50, 0]}})).unwrap();
+    right_click(&mut h, [60.0, 60.0, 0.0]);
+    h.step(&json!({"click": {"handle": "menu:ui.sketchVariant:sketch.rectangle.center"}})).unwrap();
+    h.frames(2);
+    assert_eq!(h.app.tool.as_ref().map(|t| (t.cmd, t.pts.len())), Some(("sketch.rectangle.center", 0)), "restarted clean");
+    assert_eq!(curve_count(&h), 4, "and nothing more was drawn");
+}
+
+#[test]
+fn kept_points_follow_the_documented_table() {
+    use crate::sketch_variant_switch::kept_points;
+    assert_eq!(kept_points("sketch.rectangle.three_point", "sketch.rectangle.rounded", 2), 1);
+    assert_eq!(kept_points("sketch.rectangle.two_point", "sketch.rectangle.center", 1), 0);
+    assert_eq!(kept_points("sketch.circle.three_point", "sketch.circle.two_point", 2), 1);
+    assert_eq!(kept_points("sketch.polygon.circumscribed", "sketch.polygon.inscribed", 1), 1);
+    assert_eq!(kept_points("sketch.spline.fit_point", "sketch.spline.control_point_5", 6), 6);
+    assert_eq!(kept_points("sketch.arc.three_point", "sketch.arc.center_point", 2), 0);
+    assert_eq!(kept_points("sketch.rectangle.two_point", "sketch.circle.two_point", 1), 0, "never across families");
 }
 
 /// #28157: clearing a Sketch draw tool's dimension box (Length on Line, Width on Two-Point
