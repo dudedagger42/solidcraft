@@ -148,8 +148,9 @@ pub fn section_frames(body: &Body, edges: &[Vec3], leave: Vec3, stations: usize)
 /// body is read, so the run may leave the chain in any direction.
 pub fn section_positions(body: &Body, edges: &[Vec3], leave: Vec3, stations: usize) -> Result<Vec<Frame>> {
     let chain = crate::bridge::chain(body, edges)?;
-    let leave =
-        leave.normalized().filter(|l| l.is_finite()).ok_or_else(|| KernelError::Invalid("the leave direction must be a finite vector".into()))?;
+    let leave = solidcore_ops::affine::directed_unit([leave.x, leave.y, leave.z])
+        .map(|[x, y, z]| Vec3::new(x, y, z))
+        .ok_or_else(|| KernelError::Invalid("the leave direction must be a finite vector".into()))?;
     Ok(crate::bridge::chain_stations(body, &chain, stations)?
         .into_iter()
         .map(|p| Frame { p, leave, bend: Vec3::ZERO, bend_change: Vec3::ZERO })
