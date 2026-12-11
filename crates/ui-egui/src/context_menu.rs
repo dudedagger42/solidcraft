@@ -317,6 +317,9 @@ pub struct MenuState {
     pub props_measuring: Option<crate::design_properties::Measuring>,
     /// The selection the Properties window last looked at: it follows a new one.
     pub props_follows: Option<Vec<solidcraft_engine::Sel>>,
+    /// What the Properties window measured (command, params, title) and the design it measured:
+    /// the design changing measures it again.
+    pub props_of: Option<crate::design_properties::Asked>,
     /// The viewport menu opened over something: it offers Select Other.
     pub over_geometry: bool,
     /// The plane under the cursor when the viewport menu opened: it offers a sketch on it.
@@ -1315,6 +1318,9 @@ fn viewport_items(app: &SolveApp) -> Vec<Item> {
             v.insert(0, row);
             v.insert(1, Item::sep());
         }
+        // The running tool's sibling variants, as its ribbon dropdown lists them, above all of it.
+        let variants = crate::sketch_variant_switch::items(app);
+        v.splice(0..0, variants);
         v.extend(sketch_entity_items(app));
         v.push(Item::sep());
         v.push(cmd(app, "sketch.trim", "Trim"));
@@ -2916,6 +2922,10 @@ pub fn run_item(app: &mut SolveApp, item: &Item, at: Pos2) {
         return;
     }
     let p = p.clone();
+    if let Some(variant) = item.id.strip_prefix(crate::sketch_variant_switch::ROW) {
+        crate::sketch_variant_switch::switch(app, variant);
+        return;
+    }
     match item.id.as_str() {
         "appearance.library" if crate::render_workspace::active(app) => {
             app.start("appearance.library");
