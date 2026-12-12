@@ -587,7 +587,7 @@ impl Harness {
             // The sketch palette's options scroll the same way (see `palette_options_hiding`). Any
             // other widget in that band (the card's own header, or another card) only scrolls the
             // options to their end before it is clicked.
-            if self.ctx.layer_id_at(at).is_some_and(|layer| layer.order != egui::Order::Middle) {
+            if self.ctx.layer_id_at(at).is_some_and(|layer| matches!(layer.order, egui::Order::Foreground | egui::Order::Tooltip)) {
                 return Ok(point);
             }
             let palette = || palette_options_hiding(at);
@@ -647,7 +647,7 @@ impl Harness {
             let Some(body) = rect_of("dialog:body:viewport").filter(|body| body.x_range().contains(at.x)) else {
                 return shown.ok_or_else(|| format!("handle `{name}` is not shown"));
             };
-            let popup = self.ctx.layer_id_at(at).is_some_and(|layer| layer.order != egui::Order::Middle);
+            let popup = self.ctx.layer_id_at(at).is_some_and(|layer| matches!(layer.order, egui::Order::Foreground | egui::Order::Tooltip));
             let chrome = PAGE_CHROME.iter().any(|key| handle_at(key) == Some(at));
             let (scroll, content) = (count_of("dialog:body:scroll_y").unwrap_or(0.0), count_of("dialog:body:content_height").unwrap_or(0.0));
             let more_above = scroll > 0.5;
