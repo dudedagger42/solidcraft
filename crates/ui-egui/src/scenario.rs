@@ -791,7 +791,11 @@ impl Harness {
                 let [x, y] = self.reveal_dialog_handle(at)?;
                 // Hover first, as a hand does.
                 self.call("ui.move", json!({"x": x, "y": y}));
-                let [x, y] = self.reveal_dialog_handle(at).unwrap_or([x, y]);
+                let [x, y] = if at.get("handle").and_then(Value::as_str).is_some_and(|name| name.starts_with("dialog:")) {
+                    self.reveal_dialog_handle(at).unwrap_or([x, y])
+                } else {
+                    [x, y]
+                };
                 let mut p = json!({"x": x, "y": y, "double": flag("double"), "shift": flag("shift"), "ctrl": flag("ctrl"), "alt": flag("alt")});
                 if let Some(b) = s.get("button") {
                     p["button"] = b.clone();
