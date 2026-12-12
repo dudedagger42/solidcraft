@@ -629,7 +629,9 @@ impl Harness {
     /// field's rect when its handle is not published while it is scrolled out). A point in a
     /// popup layer (a menu, a choice's list) is the popup's and is not scrolled to.
     fn reveal_dialog_handle(&mut self, v: &Value) -> Result<[f64; 2], String> {
-        let Some(name) = v.get("handle").and_then(Value::as_str).filter(|name| name.starts_with("dialog:")) else { return self.reveal_palette_handle(v) };
+        let Some(name) = v.get("handle").and_then(Value::as_str).filter(|name| name.starts_with("dialog:")) else {
+            return self.reveal_palette_handle(v);
+        };
         let own = name.strip_prefix("dialog:").unwrap_or_default();
         if PAGE_CHROME.contains(&name) || own.starts_with("widget:") || own.starts_with("body:") || self.app.dialog.is_none() {
             return self.reveal_palette_handle(v);
@@ -642,7 +644,9 @@ impl Harness {
                 (Err(e), None) => return Err(e),
             };
             let shown = self.at(v).ok();
-            let Some(body) = rect_of("dialog:body:viewport").filter(|body| body.x_range().contains(at.x)) else { return shown.ok_or_else(|| format!("handle `{name}` is not shown")) };
+            let Some(body) = rect_of("dialog:body:viewport").filter(|body| body.x_range().contains(at.x)) else {
+                return shown.ok_or_else(|| format!("handle `{name}` is not shown"));
+            };
             let popup = self.ctx.layer_id_at(at).is_some_and(|layer| layer.order != egui::Order::Middle);
             let chrome = PAGE_CHROME.iter().any(|key| handle_at(key) == Some(at));
             let (scroll, content) = (count_of("dialog:body:scroll_y").unwrap_or(0.0), count_of("dialog:body:content_height").unwrap_or(0.0));
