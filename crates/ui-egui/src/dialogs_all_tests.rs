@@ -2060,6 +2060,26 @@ fn registry_dialog_inventory_has_no_unclassified_feature_forms() {
     }
 }
 
+/// The Emboss Direction icons keep clear of their tile's edge (#25634): the figure is painted at
+/// 0.58 of the tile's half side per unit, and the tile clips what passes it, so marks past 0.75
+/// lose their strokes at the bottom or the top.
+#[test]
+fn emboss_direction_icons_stay_inside_the_tile() {
+    use solidcraft_ui_intent::form::FigureMark;
+    let pictures = tool_definitions::emboss_direction_pictures();
+    assert_eq!(pictures.len(), 2);
+    for picture in &pictures {
+        let guides = picture.figure.iter().filter(|m| matches!(m, FigureMark::Guide(_))).count();
+        assert_eq!(guides, 2, "{}", picture.key);
+        for mark in &picture.figure {
+            let (FigureMark::Line(points) | FigureMark::Guide(points) | FigureMark::Fill(points)) = mark else { continue };
+            for [x, y] in points {
+                assert!(x.abs() <= 0.75 && y.abs() <= 0.75, "{}: ({x}, {y}) is past the tile's margin", picture.key);
+            }
+        }
+    }
+}
+
 /// Texts these dialogs draw themselves read in the user's language: the joints' Play button, the
 /// Motion Study's Loop, the Stitch tolerance hint, the Flange type and the Emboss note.
 #[test]
