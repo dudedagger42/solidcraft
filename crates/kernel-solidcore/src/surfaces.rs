@@ -3128,10 +3128,11 @@ pub fn emboss_slab_under(body: &Body, face: usize, at: Vec3, plane: &Plane, regi
     }
     let boxes: Vec<Region2> = outlines.iter().map(|o| Region2 { outer: Loop2::polygon(&o.map(|[x, y]| Vec2::new(x, y))), holes: vec![] }).collect();
     let bounds = body.exact_bounds()?;
+    let (o, n) = (plane.origin, plane.normal());
     let heights = [bounds.min.x, bounds.max.x]
         .into_iter()
         .flat_map(|x| [bounds.min.y, bounds.max.y].into_iter().flat_map(move |y| [bounds.min.z, bounds.max.z].map(|z| Vec3::new(x, y, z))))
-        .map(|p| (p - plane.origin).dot(plane.normal()));
+        .map(|p| cad_geom::vector::distance_along([p.x, p.y, p.z], [o.x, o.y, o.z], [n.x, n.y, n.z]));
     let (h0, h1) = heights.fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), x| (l.min(x), h.max(x)));
     let hull = crate::prism::extrude_planar_regions(plane, &boxes, h0 - reach, h1 + reach)?;
     let Some(crop) = crate::ops::boolean(body, &hull, crate::BoolOp::Intersect)? else { return Ok(None) };
