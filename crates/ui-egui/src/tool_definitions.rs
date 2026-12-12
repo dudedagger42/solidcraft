@@ -266,10 +266,8 @@ pub(super) fn emboss_direction_pictures() -> Vec<solidcraft_ui_intent::form::Pic
     // The profile is pushed straight down: its crown is the arc raised by RISE.
     sketch_figure.extend(patch(&|t, rise| [t * HALF_WIDTH, along(t * HALF_WIDTH, RADIUS)[1] + rise]));
     sketch_figure.push(arc.clone());
-    let mut face_figure = vec![
-        FigureMark::Guide(vec![CENTRE, along(-HALF_WIDTH, RADIUS + RISE)]),
-        FigureMark::Guide(vec![CENTRE, along(HALF_WIDTH, RADIUS + RISE)]),
-    ];
+    let mut face_figure =
+        vec![FigureMark::Guide(vec![CENTRE, along(-HALF_WIDTH, RADIUS + RISE)]), FigureMark::Guide(vec![CENTRE, along(HALF_WIDTH, RADIUS + RISE)])];
     face_figure.extend(patch(&|t, rise| along(t * HALF_WIDTH, RADIUS + rise)));
     face_figure.push(arc);
     vec![
