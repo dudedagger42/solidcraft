@@ -1149,6 +1149,7 @@ fn hole_presets_dirty_invalid_expression_refuses_overwrite_and_cancel_changes_no
     let body = rect_of("dialog:body:viewport").expect("the dialog's body");
     h.call("ui.scroll", json!({"x": body.center().x, "y": body.center().y, "delta": -2000}));
     h.frames(30);
+    eprintln!("DIAG {:?} scroll={:?} content={:?} widget_rect={:?} accessible={:?}", body, crate::scenario::count_of("dialog:body:scroll_y"), crate::scenario::count_of("dialog:body:content_height"), rect_of("dialog:widget:hole_presets_name_error"), h.widget("Complete the hole parameters using valid expressions of reasonable length."));
     h.step(&json!({"expect":{"shown":"Complete the hole parameters using valid expressions of reasonable length."}})).unwrap();
     assert!(preset_dirty_save_enabled(&h));
     h.step(&json!({"click":{"handle":"dialog:cancel"}})).unwrap();
