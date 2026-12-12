@@ -234,17 +234,20 @@ pub(super) fn fields(d: &mut Dialog) -> Option<Vec<Field<'_>>> {
 /// Normal to face: guides along the arc's radii from its centre to the profile's two edges.
 pub(super) fn emboss_direction_pictures() -> Vec<solidcraft_ui_intent::form::PictureOption> {
     use solidcraft_ui_intent::form::{FigureMark, PictureOption};
-    use std::f32::consts::FRAC_PI_2;
     // The arc is centred on (0, -0.55), radius 0.9, from 45 to 135 degrees. The figure keeps within
     // +-0.75 of the card's centre, so the strokes stay inside the tile at its smallest size.
     const CENTRE: [f32; 2] = [0.0, -0.55];
     const RADIUS: f32 = 0.9;
     const RISE: f32 = 0.12;
     const HALF_WIDTH: f32 = 0.33;
-    let on_arc = |angle: f32, r: f32| [CENTRE[0] + r * angle.cos(), CENTRE[1] + r * angle.sin()];
-    let arc = FigureMark::Line((0..=24).map(|i| on_arc(FRAC_PI_2 * (0.5 + i as f32 / 24.0), RADIUS)).collect());
-    // The profile's half-angle on the arc, from its half width.
-    let spread = (HALF_WIDTH / RADIUS).asin();
+    // The arc's unit direction at horizontal offset `x` from its crown, and the point `r` out along it.
+    let along = |x: f32, r: f32| {
+        let up = (RADIUS * RADIUS - x * x).sqrt();
+        [CENTRE[0] + x / RADIUS * r, CENTRE[1] + up / RADIUS * r]
+    };
+    // The 45 and 135 degree ends are at x = +-RADIUS / sqrt(2).
+    let end = RADIUS * std::f32::consts::FRAC_1_SQRT_2;
+    let arc = FigureMark::Line((0..=24).map(|i| along(end * (i as f32 / 12.0 - 1.0), RADIUS)).collect());
     // Thin quads, each convex, so the curved patch fills exactly.
     let patch = |point: &dyn Fn(f32, f32) -> [f32; 2]| -> Vec<FigureMark> {
         (0..6)
@@ -255,19 +258,19 @@ pub(super) fn emboss_direction_pictures() -> Vec<solidcraft_ui_intent::form::Pic
             .collect()
     };
     let sketch_top = 0.7;
-    let crown_y = |x: f32| CENTRE[1] + (RADIUS * RADIUS - x * x).sqrt();
     let mut sketch_figure = vec![
         FigureMark::Line(vec![[-0.75, sketch_top], [0.75, sketch_top]]),
-        FigureMark::Guide(vec![[-HALF_WIDTH, sketch_top], [-HALF_WIDTH, crown_y(HALF_WIDTH) + RISE]]),
-        FigureMark::Guide(vec![[HALF_WIDTH, sketch_top], [HALF_WIDTH, crown_y(HALF_WIDTH) + RISE]]),
+        FigureMark::Guide(vec![[-HALF_WIDTH, sketch_top], [-HALF_WIDTH, along(HALF_WIDTH, RADIUS)[1] + RISE]]),
+        FigureMark::Guide(vec![[HALF_WIDTH, sketch_top], [HALF_WIDTH, along(HALF_WIDTH, RADIUS)[1] + RISE]]),
     ];
-    sketch_figure.extend(patch(&|t, rise| [t * HALF_WIDTH, crown_y(t * HALF_WIDTH) + rise]));
+    // The profile is pushed straight down: its crown is the arc raised by RISE.
+    sketch_figure.extend(patch(&|t, rise| [t * HALF_WIDTH, along(t * HALF_WIDTH, RADIUS)[1] + rise]));
     sketch_figure.push(arc.clone());
     let mut face_figure = vec![
-        FigureMark::Guide(vec![CENTRE, on_arc(FRAC_PI_2 - spread, RADIUS + RISE)]),
-        FigureMark::Guide(vec![CENTRE, on_arc(FRAC_PI_2 + spread, RADIUS + RISE)]),
+        FigureMark::Guide(vec![CENTRE, along(-HALF_WIDTH, RADIUS + RISE)]),
+        FigureMark::Guide(vec![CENTRE, along(HALF_WIDTH, RADIUS + RISE)]),
     ];
-    face_figure.extend(patch(&|t, rise| on_arc(FRAC_PI_2 - t * spread, RADIUS + rise)));
+    face_figure.extend(patch(&|t, rise| along(t * HALF_WIDTH, RADIUS + rise)));
     face_figure.push(arc);
     vec![
         PictureOption {
