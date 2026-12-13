@@ -2270,6 +2270,56 @@ fn a_kept_corner_carries_into_the_new_variant_and_a_restart_starts_over() {
     assert_eq!(curve_count(&h), 4, "and nothing more was drawn");
 }
 
+/// Line and Midpoint Line switch in place, either way: the tool keeps running as the other one and
+/// its click sequence starts over (the first click is a start for Line and a midpoint for Midpoint
+/// Line, so a placed point is not carried across). The segments a Line chain already drew stay.
+#[test]
+fn line_and_midpoint_line_switch_in_place_and_restart_their_clicks() {
+    // (from, to, clicks before the right-click, segments those clicks drew)
+    let cases: &[(&str, &str, &[[i32; 2]], usize)] = &[
+        ("sketch.line", "sketch.line.midpoint", &[[5, 7]], 0),
+        ("sketch.line", "sketch.line.midpoint", &[[5, 7], [25, 7]], 1),
+        ("sketch.line.midpoint", "sketch.line", &[[5, 7]], 0),
+    ];
+    for &(from, to, clicks, drawn) in cases {
+        let mut h = Harness::new();
+        h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
+        h.step(&json!({"start": from})).unwrap();
+        for [x, y] in clicks {
+            h.step(&json!({"click": {"world": [*x, *y, 0]}})).unwrap();
+        }
+        assert_eq!(curve_count(&h), drawn, "{from}: segments before the switch");
+        right_click(&mut h, [40.0, 30.0, 0.0]);
+        assert!(menu_open(&h), "{from}");
+        h.step(&json!({"click": {"handle": format!("menu:ui.sketchVariant:{to}")}})).unwrap();
+        h.frames(2);
+        assert!(!menu_open(&h), "{from} -> {to}: the menu closes");
+        let tool = h.app.tool.as_ref().unwrap_or_else(|| panic!("{from} -> {to}: the tool stays active"));
+        assert_eq!(tool.cmd, to, "{from} -> {to}");
+        assert!(tool.pts.is_empty(), "{from} -> {to}: the click sequence restarts");
+        assert!(!tool.chain.drawn(), "{from} -> {to}: no chain carries over");
+        assert_eq!(curve_count(&h), drawn, "{from} -> {to}: the switch draws nothing and removes nothing");
+        // The next click is the new tool's first click.
+        h.step(&json!({"click": {"world": [10, 10, 0]}})).unwrap();
+        assert_eq!(h.app.tool.as_ref().map(|t| (t.cmd, t.pts.len())), Some((to, 1)), "{from} -> {to}: it takes a first click");
+    }
+}
+
+/// With no point waiting there is no right-click menu to pick from; the switch itself still keeps
+/// the tool running and its click sequence empty, both ways.
+#[test]
+fn line_and_midpoint_line_switch_with_no_point_waiting() {
+    for (from, to) in [("sketch.line", "sketch.line.midpoint"), ("sketch.line.midpoint", "sketch.line")] {
+        let mut h = Harness::new();
+        h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
+        h.step(&json!({"start": from})).unwrap();
+        crate::sketch_variant_switch::switch(&mut h.app, to);
+        h.frames(2);
+        let tool = h.app.tool.as_ref().unwrap_or_else(|| panic!("{from} -> {to}: the tool stays active"));
+        assert_eq!((tool.cmd, tool.pts.len()), (to, 0), "{from} -> {to}");
+    }
+}
+
 #[test]
 fn kept_points_follow_the_documented_table() {
     use crate::sketch_variant_switch::kept_points;
