@@ -2320,6 +2320,72 @@ fn line_and_midpoint_line_switch_with_no_point_waiting() {
     }
 }
 
+/// The ribbon's Line drop-down switches the running Line or Midpoint Line to the other one, mid-draw:
+/// the tool stays active and its clicks start over.
+#[test]
+fn the_ribbon_dropdown_switches_line_and_midpoint_line_in_place() {
+    // (from, to, clicks before the pick)
+    let cases: &[(&str, &str, &[[i32; 2]])] = &[
+        ("sketch.line", "sketch.line.midpoint", &[[5, 7]]),
+        ("sketch.line", "sketch.line.midpoint", &[[5, 7], [25, 7]]),
+        ("sketch.line.midpoint", "sketch.line", &[[5, 7]]),
+    ];
+    for &(from, to, clicks) in cases {
+        let mut h = Harness::new();
+        h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
+        h.step(&json!({"start": from})).unwrap();
+        for [x, y] in clicks {
+            h.step(&json!({"click": {"world": [*x, *y, 0]}})).unwrap();
+        }
+        let drawn = curve_count(&h);
+        h.step(&json!({"click": {"handle": "family:Line"}})).unwrap();
+        h.step(&json!({"click": {"handle": format!("dropdown:{to}")}})).unwrap();
+        h.frames(4);
+        let tool = h.app.tool.as_ref().unwrap_or_else(|| panic!("{from} -> {to}: the tool stays active"));
+        assert_eq!((tool.cmd, tool.pts.len()), (to, 0), "{from} -> {to}");
+        assert_eq!(curve_count(&h), drawn, "{from} -> {to}: nothing drawn or removed");
+    }
+}
+
+/// The right-click route when the first click snapped onto a line already in the sketch.
+#[test]
+fn line_and_midpoint_line_switch_from_a_first_click_on_existing_geometry() {
+    for (from, to) in [("sketch.line", "sketch.line.midpoint"), ("sketch.line.midpoint", "sketch.line")] {
+        let mut h = Harness::new();
+        h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
+        h.app.run("sketch.line", json!({"points": [[0, 0], [20, 0]], "infer": false, "connect": false})).unwrap();
+        let drawn = curve_count(&h);
+        h.step(&json!({"start": from})).unwrap();
+        h.step(&json!({"click": {"world": [20, 0, 0]}})).unwrap();
+        assert_eq!(shape_points(&h), Some(1), "{from}: the click on the end started the shape");
+        right_click(&mut h, [40.0, 30.0, 0.0]);
+        assert!(menu_open(&h), "{from}");
+        h.step(&json!({"click": {"handle": format!("menu:ui.sketchVariant:{to}")}})).unwrap();
+        h.frames(2);
+        let tool = h.app.tool.as_ref().unwrap_or_else(|| panic!("{from} -> {to}: the tool stays active"));
+        assert_eq!((tool.cmd, tool.pts.len()), (to, 0), "{from} -> {to}");
+        assert_eq!(curve_count(&h), drawn, "{from} -> {to}: nothing drawn or removed");
+    }
+}
+
+/// The right-click route, then the app settles and runs more frames: the tool is still there.
+#[test]
+fn line_and_midpoint_line_stay_active_after_the_switch_settles() {
+    for (from, to) in [("sketch.line", "sketch.line.midpoint"), ("sketch.line.midpoint", "sketch.line")] {
+        let mut h = Harness::new();
+        h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
+        h.step(&json!({"start": from})).unwrap();
+        h.step(&json!({"click": {"world": [5, 7, 0]}})).unwrap();
+        right_click(&mut h, [40.0, 30.0, 0.0]);
+        h.step(&json!({"click": {"handle": format!("menu:ui.sketchVariant:{to}")}})).unwrap();
+        h.settle();
+        h.step(&json!({"move": {"world": [30, 20, 0]}})).unwrap();
+        h.frames(30);
+        let tool = h.app.tool.as_ref().unwrap_or_else(|| panic!("{from} -> {to}: the tool stays active"));
+        assert_eq!((tool.cmd, tool.pts.len()), (to, 0), "{from} -> {to}");
+    }
+}
+
 #[test]
 fn kept_points_follow_the_documented_table() {
     use crate::sketch_variant_switch::kept_points;
