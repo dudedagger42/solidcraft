@@ -1974,6 +1974,93 @@ fn editing_a_thread_made_with_the_fix_asks_again() {
     }
 }
 
+/// The shaft-10 design as a person has it: a 10 mm circle sketched on XY and extruded 20 mm, both
+/// ends of its round face free. The Thread window is started with nothing picked and the face is
+/// clicked in the view, the size is chosen from the Size list and Modeled ticked, as the window is
+/// used; the refusal's button is clicked, and the window, followed frame by frame as it settles,
+/// must end with the thread built: no refusal, and OK making it.
+fn resize_from_the_window(series: Option<&str>, size: &str, to_mm: f64) {
+    let mut h = Harness::new();
+    h.call("ui.resize", json!({"width":1600,"height":1600}));
+    h.app.home.open = false;
+    let run = |h: &mut Harness, cmd: &str, p: serde_json::Value| h.app.run(cmd, p).unwrap_or_else(|e| panic!("{cmd}: {e}"));
+    run(&mut h, "sketch.create", json!({"plane":"XY","name":"Sketch1"}));
+    run(&mut h, "sketch.circle.center", json!({"center":[0,0],"diameter":10}));
+    run(&mut h, "sketch.finish", json!({}));
+    run(&mut h, "solid.extrude", json!({"distance":20,"name":"Shaft10"}));
+    h.settle();
+    h.app.session.selection.clear();
+    h.step(&json!({"start":"solid.thread"})).unwrap();
+    h.frames(2);
+    h.step(&json!({"click":{"world":[0.0,-5.0,10.0]}})).unwrap();
+    h.frames(2);
+    let picked = h.app.dialog.as_ref().unwrap().inputs[0].items.clone();
+    assert!(matches!(picked.as_slice(), [Sel::Face { .. }]), "the click picks the shaft's face: {picked:?}");
+    if let Some(series) = series {
+        choose_listed(&mut h, "thread.series", &format!("thread.series.{series}"));
+    }
+    choose_listed(&mut h, "Size", size);
+    click(&mut h, &["dialog:Modeled"]);
+    wait_preview(&mut h, &refused);
+    h.frames(2);
+    let error = h.app.preview.error.clone().unwrap_or_default();
+    assert!(scenario::rect_of("dialog:fit_face").is_some(), "{size}: the refusal has no fix button: {error}");
+    match crate::dialogs_thread::refusal_fix(h.app.dialog.as_ref().unwrap(), &error) {
+        Some(solidcraft_engine::doc::ThreadFix::Resize { hole: false, to_mm: to }) => {
+            assert!((to - to_mm).abs() < 1e-3, "{size}: the button resizes to {to} mm, not {to_mm}: {error}")
+        }
+        fix => panic!("{size}: {fix:?}: {error}"),
+    }
+    click(&mut h, &["dialog:fit_face"]);
+    // The window settles: the preview runs with the fix and stays so frame after frame.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    let mut quiet = 0;
+    while std::time::Instant::now() < deadline && quiet < 30 {
+        h.frames(2);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        let d = h.app.dialog.as_ref().unwrap();
+        let settled = !h.app.preview.busy && d.error.is_none() && h.app.preview.error.is_none() && h.app.preview.active;
+        quiet = if settled { quiet + 1 } else { 0 };
+    }
+    let d = h.app.dialog.as_ref().unwrap();
+    let sent = apply_commands(&h.app, d).map(|mut c| c.remove(0).1);
+    assert!(
+        quiet >= 30,
+        "{size}: after the click: error={:?} preview.error={:?} busy={} active={} sent={sent:?}",
+        d.error,
+        h.app.preview.error,
+        h.app.preview.busy,
+        h.app.preview.active
+    );
+    assert_eq!(sent.as_ref().ok().and_then(|p| p.get("fit_face")), Some(&json!(true)), "{sent:?}");
+    let features = h.app.session.doc.features.len();
+    h.step(&json!({"click":{"handle":"dialog:ok"}})).unwrap();
+    h.settle();
+    h.frames(4);
+    assert_eq!(h.app.session.doc.features.len(), features + 1, "{size}: OK made no thread: {:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+    assert!(matches!(h.app.session.doc.features.last().map(|f| &f.kind), Some(FeatureKind::Thread { fit_face: true, .. })));
+}
+
+/// A 10 mm shaft threaded M8 from the window: the button turns it down to 8 mm and OK makes it.
+#[test]
+fn the_windows_resize_button_makes_an_m8_thread_on_a_10_mm_shaft() {
+    resize_from_the_window(None, "M8", 8.0);
+}
+
+/// A 10 mm shaft threaded M12 from the window, a shaft too thin for M12's groove: the button grows
+/// it to 12 mm and OK makes it.
+#[test]
+fn the_windows_resize_button_makes_an_m12_thread_on_a_10_mm_shaft() {
+    resize_from_the_window(None, "M12", 12.0);
+}
+
+/// A 10 mm shaft threaded 1/2-14 NPT from the window: the button grows it to the 21.336 mm pipe
+/// and OK makes it.
+#[test]
+fn the_windows_resize_button_makes_a_half_inch_npt_thread_on_a_10_mm_shaft() {
+    resize_from_the_window(Some("npt"), "1/2-14 NPT", 21.336);
+}
+
 /// "Start from the nearer end" sends `from` at that end and nothing else: no `fit_face`, so no face
 /// is resized by it. A 30 mm shaft threaded 15 mm long, picked at 20 mm along it.
 #[test]
