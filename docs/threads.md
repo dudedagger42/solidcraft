@@ -167,7 +167,11 @@ the face's diameter before and after (`resized`). `fit_face` is off unless the f
 window sends it only for the thread the button named, so changing the size, the face or Modeled
 asks again, and an edit (`timeline.redefine`) that does not name it makes the thread without it.
 A design keeps it only for the threads it was chosen for. A shaft that would grow
-past a narrower shoulder is refused, naming the shoulder.
+past a narrower shoulder is refused, naming the shoulder. A thread picked between two alike ends
+of its face that would, once resized, still need its end (a taper thread's standard length, a
+length shorter than the face) says that too in the same refusal (it ends "and `from` near the end
+it starts from"), and the button, "Resize the shaft to 21.336 mm, from the nearer end", sends
+`from` at the end nearer the pick with `fit_face`, so one click makes the thread.
 
 A thread is made on the sides its classes are for: an R thread is a shaft's (its hole is Rc), an
 Rp, Rc or STI thread a hole's; a thread whose standard gives no class (Square, BA, the metric

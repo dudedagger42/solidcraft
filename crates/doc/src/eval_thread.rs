@@ -113,12 +113,17 @@ const FIT_FACE_SAYS: &str = "; `fit_face: true` resizes the ";
 /// How the refusal of a thread picked between two alike ends of its face ends: what to say (`from`).
 const WHICH_END: &str = ": say which end the thread starts from (`from`, a point near that end)";
 
+/// How a refusal for the face's size ends when the face, set to size, would still need `from`: the
+/// thread was picked between two alike ends of its face, so its fix is `fit_face` with `from`.
+const FIT_FACE_FROM_END: &str = ", and `from` near the end it starts from: both ends of the face are alike";
+
 /// The one-click fix a Thread's refusal offers ([`thread_fix`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ThreadFix {
     /// Run the Thread again with `fit_face: true`, which sets the face to the thread's size:
-    /// `to_mm`, the diameter, of a hole's face or a shaft's.
-    Resize { hole: bool, to_mm: f64 },
+    /// `to_mm`, the diameter, of a hole's face or a shaft's. `nearer_end`: the thread was picked
+    /// between two alike ends of its face, so it also needs `from`, at the end nearer the pick.
+    Resize { hole: bool, to_mm: f64, nearer_end: bool },
     /// Run it again with `from` at the end of the face the pick is nearer (the command already
     /// takes it, and sets nothing else).
     NearerEnd,
@@ -127,7 +132,7 @@ pub enum ThreadFix {
 /// The refusal without the words about `fit_face`, for a window that shows the fix as a button.
 pub fn without_fix(error: &str) -> &str {
     match error.rsplit_once(FIT_FACE_SAYS) {
-        Some((before, rest)) if rest.ends_with(" mm") => before,
+        Some((before, rest)) if rest.strip_suffix(FIT_FACE_FROM_END).unwrap_or(rest).ends_with(" mm") => before,
         _ => error,
     }
 }
@@ -140,11 +145,12 @@ pub fn thread_fix(error: &str) -> Option<ThreadFix> {
         return Some(ThreadFix::NearerEnd);
     }
     let (_, rest) = error.rsplit_once(FIT_FACE_SAYS)?;
+    let (rest, nearer_end) = rest.strip_suffix(FIT_FACE_FROM_END).map_or((rest, false), |rest| (rest, true));
     let (place, rest) = rest.split_once(" to ")?;
     let to_mm = rest.strip_suffix(" mm")?.parse().ok()?;
     match place {
-        "shaft" => Some(ThreadFix::Resize { hole: false, to_mm }),
-        "hole" => Some(ThreadFix::Resize { hole: true, to_mm }),
+        "shaft" => Some(ThreadFix::Resize { hole: false, to_mm, nearer_end }),
+        "hole" => Some(ThreadFix::Resize { hole: true, to_mm, nearer_end }),
         _ => None,
     }
 }
@@ -567,6 +573,9 @@ pub(super) fn thread_on_in(st: &ModelState, feature: u64, component: Option<u64>
     let fit = ask.modeled && !ask.face_as_drawn && !ask.tapped && ask.designation.is_some();
     let fits = thread.fits(cyl.internal, dia).map_err(DocError::Invalid)?;
     let forced = fit && ask.fit_face && !fits;
+    // The refusal of a face its series gives another size, when it offers its fix: returned once
+    // the end the thread would start from is known ([`FIT_FACE_FROM_END`]).
+    let mut refused = None;
     if !fits && !forced {
         let other = forms::fit(thread.series, dia, cyl.internal, forms::FitRule::Nominal).map(|t| t.designation).filter(|a| *a != thread.designation);
         // A hole's acceptance runs from the thread's minor diameter less a pitch to its major plus
@@ -588,11 +597,16 @@ pub(super) fn thread_on_in(st: &ModelState, feature: u64, component: Option<u64>
         };
         // The one-click fix: the size `fit_face` would set the face to, in words a script can use
         // and the dialog reads back ([`thread_fix`]).
-        if fit && let Some(to) = fit_diameter(&thread, cyl.internal, class.as_deref(), shift, major) {
-            why.push_str(&format!("{FIT_FACE_SAYS}{place} to {} mm", show_mm(to)));
+        match fit.then(|| fit_diameter(&thread, cyl.internal, class.as_deref(), shift, major)).flatten() {
+            Some(to) => {
+                why.push_str(&format!("{FIT_FACE_SAYS}{place} to {} mm", show_mm(to)));
+                refused = Some(why);
+            }
+            None => return Err(DocError::Invalid(why)),
         }
-        return Err(DocError::Invalid(why));
     }
+    // A refused face whose fix is offered is looked at as the fix sets it, for the end below.
+    let forced = forced || refused.is_some();
     let taper = thread.taper.is_some();
     // A modelled thread sets its face to the thread's own size before its groove is cut
     // ([`sized_face`]): a shaft's to the thread's major diameter, a hole's to its minor, at the
@@ -638,95 +652,105 @@ pub(super) fn thread_on_in(st: &ModelState, feature: u64, component: Option<u64>
     let mut ends = FaceEnds { body: &mb.body, cyl: &cyl, band, beyond, pitch, free: [None; 2] };
     let (lo, hi) = (cyl.start, cyl.end);
     let along = |q: Vec3| (q - cyl.axis_point).dot(cyl.axis);
-    // The offset start: how far in from the end it starts at the thread starts. Only a thread with
-    // an offset changes here: without one, every extent keeps its rule for the end it starts at.
-    let offset = ask.offset;
-    if !(offset >= 0.0 && offset.is_finite()) {
-        return Err(DocError::Invalid(THREAD_OFFSET_NEGATIVE.into()));
-    }
-    let offset_given = offset > 0.0;
-    if offset_given && offset >= hi - lo - pitch * 1e-3 {
-        return Err(DocError::Invalid(format!(
-            "the thread's offset ({} mm) is as long as the face ({} mm) or longer: it leaves nothing to thread",
-            show_mm(offset),
-            show_mm(hi - lo)
-        )));
-    }
-    if offset_given && taper {
-        return Err(DocError::Invalid(format!(
-            "a taper pipe thread starts at the {}, where its standard puts its gauge diameter: it takes no offset",
-            if cyl.internal { "hole's mouth" } else { "pipe's end" }
-        )));
-    }
-    let start_of = |side: usize| if side == 0 { lo + offset } else { hi - offset };
-    let span = |side: usize, to: f64| -> Result<(f64, f64)> {
-        let s = start_of(side);
-        let (a, b) = if side == 0 { (s, to.min(hi)) } else { (to.max(lo), s) };
-        if !(b - a > pitch * 1e-3) {
-            return Err(DocError::Invalid(if offset_given {
-                "the thread's limit is not along the face past its offset from the end it starts at".into()
-            } else {
-                "the thread's limit is not along the face from the end it starts at".into()
-            }));
+    // Where the thread runs and the end it starts from. A face refused for its size whose fix
+    // (`fit_face`) is offered is placed as the fix would make it: a thread that would then still
+    // have to be told its end says so in the refusal, so the one fix makes it.
+    let placed = (|| -> Result<(f64, f64, usize)> {
+        // The offset start: how far in from the end it starts at the thread starts. Only a thread with
+        // an offset changes here: without one, every extent keeps its rule for the end it starts at.
+        let offset = ask.offset;
+        if !(offset >= 0.0 && offset.is_finite()) {
+            return Err(DocError::Invalid(THREAD_OFFSET_NEGATIVE.into()));
         }
-        Ok((a, b))
-    };
-    let from_side = |ends: &mut FaceEnds| start_side(ends, ask.from.map(along), along(p));
-    // An external taper thread runs its standard length (ISO 7-1's useful thread, NPT's
-    // effective thread L2) unless told otherwise; an internal one the face, as a tapped hole.
-    let extent = match (ask.extent, taper && !cyl.internal) {
-        (Extent::Full, true) => groove.and_then(|g| g.thread_length).map_or(Extent::Full, Extent::Length),
-        (e, _) => e,
-    };
-    let (a, b, side) = match extent {
-        Extent::Full if offset_given => {
-            let side = from_side(&mut ends)?;
-            let (a, b) = span(side, if side == 0 { hi } else { lo })?;
-            (a, b, side)
+        let offset_given = offset > 0.0;
+        if offset_given && offset >= hi - lo - pitch * 1e-3 {
+            return Err(DocError::Invalid(format!(
+                "the thread's offset ({} mm) is as long as the face ({} mm) or longer: it leaves nothing to thread",
+                show_mm(offset),
+                show_mm(hi - lo)
+            )));
         }
-        Extent::Full => (lo, hi, ask.from.map(|q| usize::from((along(q) - lo).abs() > (hi - along(q)).abs())).unwrap_or(0)),
-        Extent::Length(l) => {
-            if !(l > 0.0) {
-                return Err(DocError::Invalid("thread length must be positive".into()));
+        if offset_given && taper {
+            return Err(DocError::Invalid(format!(
+                "a taper pipe thread starts at the {}, where its standard puts its gauge diameter: it takes no offset",
+                if cyl.internal { "hole's mouth" } else { "pipe's end" }
+            )));
+        }
+        let start_of = |side: usize| if side == 0 { lo + offset } else { hi - offset };
+        let span = |side: usize, to: f64| -> Result<(f64, f64)> {
+            let s = start_of(side);
+            let (a, b) = if side == 0 { (s, to.min(hi)) } else { (to.max(lo), s) };
+            if !(b - a > pitch * 1e-3) {
+                return Err(DocError::Invalid(if offset_given {
+                    "the thread's limit is not along the face past its offset from the end it starts at".into()
+                } else {
+                    "the thread's limit is not along the face from the end it starts at".into()
+                }));
             }
-            if offset_given {
-                // From the offset start; as long as what is left of the face (or longer): to its far end.
+            Ok((a, b))
+        };
+        let from_side = |ends: &mut FaceEnds| start_side(ends, ask.from.map(along), along(p));
+        // An external taper thread runs its standard length (ISO 7-1's useful thread, NPT's
+        // effective thread L2) unless told otherwise; an internal one the face, as a tapped hole.
+        let extent = match (ask.extent, taper && !cyl.internal) {
+            (Extent::Full, true) => groove.and_then(|g| g.thread_length).map_or(Extent::Full, Extent::Length),
+            (e, _) => e,
+        };
+            Ok(match extent {
+            Extent::Full if offset_given => {
                 let side = from_side(&mut ends)?;
-                // A far end within a thousandth of a pitch of the face's end is that end.
-                let to = match side {
-                    0 if start_of(0) + l >= hi - pitch * 1e-3 => hi,
-                    0 => start_of(0) + l,
-                    _ if start_of(1) - l <= lo + pitch * 1e-3 => lo,
-                    _ => start_of(1) - l,
-                };
+                let (a, b) = span(side, if side == 0 { hi } else { lo })?;
+                (a, b, side)
+            }
+            Extent::Full => (lo, hi, ask.from.map(|q| usize::from((along(q) - lo).abs() > (hi - along(q)).abs())).unwrap_or(0)),
+            Extent::Length(l) => {
+                if !(l > 0.0) {
+                    return Err(DocError::Invalid("thread length must be positive".into()));
+                }
+                if offset_given {
+                    // From the offset start; as long as what is left of the face (or longer): to its far end.
+                    let side = from_side(&mut ends)?;
+                    // A far end within a thousandth of a pitch of the face's end is that end.
+                    let to = match side {
+                        0 if start_of(0) + l >= hi - pitch * 1e-3 => hi,
+                        0 => start_of(0) + l,
+                        _ if start_of(1) - l <= lo + pitch * 1e-3 => lo,
+                        _ => start_of(1) - l,
+                    };
+                    let (a, b) = span(side, to)?;
+                    (a, b, side)
+                } else if l >= hi - lo - pitch * 1e-3 {
+                    // As long as the face (or longer): it runs the whole face from either end.
+                    (lo, hi, ask.from.map(|q| usize::from((along(q) - lo).abs() > (hi - along(q)).abs())).unwrap_or(0))
+                } else {
+                    let side = from_side(&mut ends)?;
+                    let (a, b) = span(side, if side == 0 { lo + l } else { hi - l })?;
+                    (a, b, side)
+                }
+            }
+            Extent::UpTo(pl) => {
+                let n = pl.normal();
+                let k = n.dot(*cyl.axis);
+                if k.abs() < 1e-9 {
+                    return Err(DocError::Invalid("the plane the thread runs up to is parallel to its axis".into()));
+                }
+                let to = n.dot(pl.origin - cyl.axis_point) / k;
+                let side = from_side(&mut ends)?;
                 let (a, b) = span(side, to)?;
                 (a, b, side)
-            } else if l >= hi - lo - pitch * 1e-3 {
-                // As long as the face (or longer): it runs the whole face from either end.
-                (lo, hi, ask.from.map(|q| usize::from((along(q) - lo).abs() > (hi - along(q)).abs())).unwrap_or(0))
-            } else {
+            }
+            Extent::UpToPoint(q) => {
                 let side = from_side(&mut ends)?;
-                let (a, b) = span(side, if side == 0 { lo + l } else { hi - l })?;
+                let (a, b) = span(side, along(q))?;
                 (a, b, side)
             }
-        }
-        Extent::UpTo(pl) => {
-            let n = pl.normal();
-            let k = n.dot(*cyl.axis);
-            if k.abs() < 1e-9 {
-                return Err(DocError::Invalid("the plane the thread runs up to is parallel to its axis".into()));
-            }
-            let to = n.dot(pl.origin - cyl.axis_point) / k;
-            let side = from_side(&mut ends)?;
-            let (a, b) = span(side, to)?;
-            (a, b, side)
-        }
-        Extent::UpToPoint(q) => {
-            let side = from_side(&mut ends)?;
-            let (a, b) = span(side, along(q))?;
-            (a, b, side)
-        }
-    };
+            })
+    })();
+    if let Some(why) = refused {
+        let asks_end = matches!(&placed, Err(DocError::Invalid(e)) if e.ends_with(WHICH_END));
+        return Err(DocError::Invalid(if asks_end { format!("{why}{FIT_FACE_FROM_END}") } else { why }));
+    }
+    let (a, b, side) = placed?;
     // The runout at each end of the axis: only at the end away from where it starts.
     let e_out = ask.ease_out.0 + ask.ease_out.1 * pitch;
     let ease = if side == 0 { [0.0, e_out] } else { [e_out, 0.0] };
@@ -2373,10 +2397,13 @@ mod tests {
     #[test]
     fn a_threads_refusal_gives_its_fix_back() {
         let resize = |place: &str, to: &str| format!("an M8 thread does not fit a 10.00 mm {place}{FIT_FACE_SAYS}{place} to {to} mm");
-        assert_eq!(thread_fix(&resize("shaft", "8")), Some(ThreadFix::Resize { hole: false, to_mm: 8.0 }));
-        assert_eq!(thread_fix(&resize("hole", "6.646584")), Some(ThreadFix::Resize { hole: true, to_mm: 6.646584 }));
+        assert_eq!(thread_fix(&resize("shaft", "8")), Some(ThreadFix::Resize { hole: false, to_mm: 8.0, nearer_end: false }));
+        assert_eq!(thread_fix(&resize("hole", "6.646584")), Some(ThreadFix::Resize { hole: true, to_mm: 6.646584, nearer_end: false }));
         let ends = format!("both ends of the face are free{WHICH_END}");
         assert_eq!(thread_fix(&ends), Some(ThreadFix::NearerEnd));
+        let both = format!("{}{FIT_FACE_FROM_END}", resize("shaft", "21.336"));
+        assert_eq!(thread_fix(&both), Some(ThreadFix::Resize { hole: false, to_mm: 21.336, nearer_end: true }));
+        assert_eq!(without_fix(&both), "an M8 thread does not fit a 10.00 mm shaft");
         assert_eq!(without_fix(&resize("shaft", "8")), "an M8 thread does not fit a 10.00 mm shaft");
         assert_eq!(without_fix(&ends), ends);
         assert_eq!(thread_fix("an M8 thread does not fit a 10.00 mm shaft"), None);

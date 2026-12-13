@@ -2061,7 +2061,7 @@ fn resize_from_the_window_of(series: Option<&str>, size: &str, to_mm: f64, opene
     let error = h.app.preview.error.clone().unwrap_or_default();
     assert!(scenario::rect_of("dialog:fit_face").is_some(), "{size} (opened: {opened}, {route:?}): the refusal has no fix button: {error}");
     match crate::dialogs_thread::refusal_fix(h.app.dialog.as_ref().unwrap(), &error) {
-        Some(solidcraft_engine::doc::ThreadFix::Resize { hole: false, to_mm: to }) => {
+        Some(solidcraft_engine::doc::ThreadFix::Resize { hole: false, to_mm: to, .. }) => {
             assert!((to - to_mm).abs() < 1e-3, "{size}: the button resizes to {to} mm, not {to_mm}: {error}")
         }
         fix => panic!("{size}: {fix:?}: {error}"),

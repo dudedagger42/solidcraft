@@ -1281,6 +1281,35 @@ fn fit_face_sets_a_taper_pipe_threads_shaft_to_its_pipe_either_way() {
     }
 }
 
+/// A face refused for its size and picked between two alike ends: the refusal names both what
+/// `fit_face` sets it to and `from`, so the one fix the window offers makes the thread. 1/2-14 NPT
+/// on a free 10 mm shaft 20 mm long, picked halfway up (its thread runs its 13.56 mm standard length,
+/// so it needs an end); M8 there runs the whole face and needs none.
+#[test]
+fn a_refusal_for_size_says_when_the_fix_also_needs_from() {
+    let pipe = 0.84 * 25.4;
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"radius": 5, "height": 20, "body_name": "Shaft"}));
+    let ask = json!({"face": [5, 0, 10], "designation": "1/2-14 NPT", "modeled": true});
+    let e = s.execute("solid.thread", &ask).unwrap_err().to_string();
+    assert_eq!(
+        solidcraft_doc::thread_fix(&e),
+        Some(solidcraft_doc::ThreadFix::Resize { hole: false, to_mm: (pipe * 1e3).round() / 1e3, nearer_end: true }),
+        "{e}"
+    );
+    assert!(solidcraft_doc::without_fix(&e).ends_with("this shaft takes 1/8-27 NPT"), "{e}");
+    let mut fixed = ask.clone();
+    fixed["fit_face"] = json!(true);
+    fixed["from"] = json!([0, 0, 20]);
+    run(&mut s, "solid.thread", fixed);
+    assert!(s.model.state().body("Shaft").unwrap().body.validity().is_empty());
+    assert!((over_crests(&s, "Shaft") - pipe).abs() < 1e-6, "{}", over_crests(&s, "Shaft"));
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"radius": 5, "height": 20, "body_name": "Shaft"}));
+    let e = s.execute("solid.thread", &json!({"face": [5, 0, 10], "designation": "M8", "modeled": true})).unwrap_err().to_string();
+    assert_eq!(solidcraft_doc::thread_fix(&e), Some(solidcraft_doc::ThreadFix::Resize { hole: false, to_mm: 8.0, nearer_end: false }), "{e}");
+}
+
 /// A hole is set to the thread's minor diameter however wide it was drilled, with `fit_face: true`:
 /// M8 in a 10 mm hole (refused without it, naming the size) to D1 = 8 - 1.082532 x 1.25 mm, and a 1/2-14 NPT in a 14 mm hole
 /// out to its tap drill, which the thread's record gives as its radius.
@@ -1351,7 +1380,7 @@ fn a_refused_threads_fix_names_the_size_fit_face_sets() {
             ask["clearance"] = json!(clearance);
         }
         let e = s.execute("solid.thread", &ask).unwrap_err().to_string();
-        let Some(ThreadFix::Resize { hole, to_mm }) = thread_fix(&e) else { panic!("{designation}: no fix in {e}") };
+        let Some(ThreadFix::Resize { hole, to_mm, .. }) = thread_fix(&e) else { panic!("{designation}: no fix in {e}") };
         assert_eq!(hole, internal, "{designation}: {e}");
         ask["fit_face"] = json!(true);
         let made = run(&mut s, "solid.thread", ask);

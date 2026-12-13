@@ -4,7 +4,9 @@
     "thread.nearer_end_tip": "Start the thread from the end of the face nearer your pick.",
     "thread.resize_faces": "Resize the faces to the thread's size",
     "thread.resize_hole": "Resize the hole to {size}",
+    "thread.resize_hole_nearer_end": "Resize the hole to {size}, from the nearer end",
     "thread.resize_shaft": "Resize the shaft to {size}",
+    "thread.resize_shaft_nearer_end": "Resize the shaft to {size}, from the nearer end",
     "thread.resize_tip": "Set the face to the thread's size and make the thread; the face changes in your design."
   },
   "ar": {

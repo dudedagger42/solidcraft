@@ -1646,10 +1646,16 @@ pub(crate) struct Chosen {
 /// Choose `fix` for the thread as it is now.
 pub(crate) fn choose(app: &crate::SolveApp, d: &mut Dialog, fix: solidcraft_engine::doc::ThreadFix) {
     use solidcraft_engine::doc::ThreadFix;
-    let add = match fix {
-        ThreadFix::Resize { .. } => ("fit_face", json!(true)),
-        ThreadFix::NearerEnd => match nearer_end(app, d) {
-            Some(point) => ("from", json!([point.x, point.y, point.z])),
+    let from = || nearer_end(app, d).map(|point| ("from", json!([point.x, point.y, point.z])));
+    let new: Vec<(&'static str, Value)> = match fix {
+        // A face picked between two alike ends is also started from the end nearer the pick, so
+        // the one click makes the thread; with several faces the end is not worked out, as below.
+        ThreadFix::Resize { nearer_end, .. } => {
+            let one = d.inputs.first().is_some_and(|input| input.items.len() == 1);
+            std::iter::once(("fit_face", json!(true))).chain(from().filter(|_| nearer_end && one)).collect()
+        }
+        ThreadFix::NearerEnd => match from() {
+            Some(add) => vec![add],
             None => return,
         },
     };
@@ -1658,8 +1664,8 @@ pub(crate) fn choose(app: &crate::SolveApp, d: &mut Dialog, fix: solidcraft_engi
         Some(kept) if kept.keys == keys => kept.adds,
         _ => Vec::new(),
     };
-    adds.retain(|(name, _)| *name != add.0);
-    adds.push(add);
+    adds.retain(|(name, _)| !new.iter().any(|(added, _)| added == name));
+    adds.extend(new);
     d.thread_fix = Some(Chosen { keys, adds });
 }
 

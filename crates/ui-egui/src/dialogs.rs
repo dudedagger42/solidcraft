@@ -6345,9 +6345,14 @@ pub(crate) fn error_rows(app: &mut SolveApp, ctx: &egui::Context, d: &mut Dialog
             let resize_label = thread_fix.map(|fix| match fix {
                 // Several faces may each be set to a size of their own: no size is promised.
                 solidcraft_engine::doc::ThreadFix::Resize { .. } if several => tr!("thread.resize_faces").to_string(),
-                solidcraft_engine::doc::ThreadFix::Resize { hole, to_mm } => {
+                solidcraft_engine::doc::ThreadFix::Resize { hole, to_mm, nearer_end } => {
                     let size = crate::length_input::shown(&app.session.doc, to_mm);
-                    if hole { tr!("thread.resize_hole", size = &size).to_string() } else { tr!("thread.resize_shaft", size = &size).to_string() }
+                    match (hole, nearer_end) {
+                        (true, false) => tr!("thread.resize_hole", size = &size).to_string(),
+                        (false, false) => tr!("thread.resize_shaft", size = &size).to_string(),
+                        (true, true) => tr!("thread.resize_hole_nearer_end", size = &size).to_string(),
+                        (false, true) => tr!("thread.resize_shaft_nearer_end", size = &size).to_string(),
+                    }
                 }
                 solidcraft_engine::doc::ThreadFix::NearerEnd => tr!("thread.nearer_end").to_string(),
             });
