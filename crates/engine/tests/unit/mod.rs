@@ -9,6 +9,7 @@ pub(crate) mod boolean_regression_tests;
 pub(crate) mod cmd;
 pub(crate) mod construct_tests;
 pub(crate) mod delete_face_tests;
+pub(crate) mod t6585_standin_tests;
 pub(crate) mod derived_units_tests;
 pub(crate) mod display_mesh_tests;
 pub(crate) mod drawing_dimension_tests;
