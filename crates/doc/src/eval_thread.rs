@@ -696,7 +696,7 @@ pub(super) fn thread_on_in(st: &ModelState, feature: u64, component: Option<u64>
             (Extent::Full, true) => groove.and_then(|g| g.thread_length).map_or(Extent::Full, Extent::Length),
             (e, _) => e,
         };
-            Ok(match extent {
+        Ok(match extent {
             Extent::Full if offset_given => {
                 let side = from_side(&mut ends)?;
                 let (a, b) = span(side, if side == 0 { hi } else { lo })?;
@@ -744,7 +744,7 @@ pub(super) fn thread_on_in(st: &ModelState, feature: u64, component: Option<u64>
                 let (a, b) = span(side, along(q))?;
                 (a, b, side)
             }
-            })
+        })
     })();
     if let Some(why) = refused {
         let asks_end = matches!(&placed, Err(DocError::Invalid(e)) if e.ends_with(WHICH_END));

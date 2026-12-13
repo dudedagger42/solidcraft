@@ -1980,7 +1980,9 @@ fn editing_a_thread_made_with_the_fix_asks_again() {
 /// used; the refusal's button is clicked, and the window, followed frame by frame as it settles,
 /// must end with the thread built: no refusal, and OK making it.
 fn resize_from_the_window(series: Option<&str>, size: &str, to_mm: f64) {
-    for (opened, route) in [(false, Route::InTheWindow), (true, Route::InTheWindow), (true, Route::SelectedInTheView), (true, Route::SelectedByCommand)] {
+    for (opened, route) in
+        [(false, Route::InTheWindow), (true, Route::InTheWindow), (true, Route::SelectedInTheView), (true, Route::SelectedByCommand)]
+    {
         resize_from_the_window_of(series, size, to_mm, opened, route);
     }
 }
@@ -2092,7 +2094,12 @@ fn resize_from_the_window_of(series: Option<&str>, size: &str, to_mm: f64, opene
     h.step(&json!({"click":{"handle":"dialog:ok"}})).unwrap();
     h.settle();
     h.frames(4);
-    assert_eq!(h.app.session.doc.features.len(), features + 1, "{size} (opened: {opened}, {route:?}): OK made no thread: {:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+    assert_eq!(
+        h.app.session.doc.features.len(),
+        features + 1,
+        "{size} (opened: {opened}, {route:?}): OK made no thread: {:?}",
+        h.app.dialog.as_ref().and_then(|d| d.error.clone())
+    );
     assert!(matches!(h.app.session.doc.features.last().map(|f| &f.kind), Some(FeatureKind::Thread { fit_face: true, .. })));
 }
 
