@@ -1980,14 +1980,25 @@ fn editing_a_thread_made_with_the_fix_asks_again() {
 /// used; the refusal's button is clicked, and the window, followed frame by frame as it settles,
 /// must end with the thread built: no refusal, and OK making it.
 fn resize_from_the_window(series: Option<&str>, size: &str, to_mm: f64) {
-    for opened in [false, true] {
-        resize_from_the_window_of(series, size, to_mm, opened);
+    for (opened, route) in [(false, Route::InTheWindow), (true, Route::InTheWindow), (true, Route::SelectedInTheView), (true, Route::SelectedByCommand)] {
+        resize_from_the_window_of(series, size, to_mm, opened, route);
     }
 }
 
+/// How the face reaches the Thread window.
+#[derive(Clone, Copy, Debug)]
+enum Route {
+    /// Clicked in the view with the window open.
+    InTheWindow,
+    /// Clicked in the view, selected, before the window opens.
+    SelectedInTheView,
+    /// Selected by `select.set` (as a script or the assistant selects), before the window opens.
+    SelectedByCommand,
+}
+
 /// [`resize_from_the_window`] in a design made in the window, or (`opened`) saved with its
-/// evaluated model and opened again, as a design file is.
-fn resize_from_the_window_of(series: Option<&str>, size: &str, to_mm: f64, opened: bool) {
+/// evaluated model and opened again, as a design file is, its face given by `route`.
+fn resize_from_the_window_of(series: Option<&str>, size: &str, to_mm: f64, opened: bool, route: Route) {
     let mut h = Harness::new();
     h.call("ui.resize", json!({"width":1600,"height":1600}));
     h.app.home.open = false;
@@ -2018,9 +2029,25 @@ fn resize_from_the_window_of(series: Option<&str>, size: &str, to_mm: f64, opene
     h.settle();
     h.frames(4);
     h.app.session.selection.clear();
-    h.step(&json!({"start":"solid.thread"})).unwrap();
-    h.frames(2);
-    h.step(&json!({"click":{"world":[0.0,-5.0,10.0]}})).unwrap();
+    match route {
+        Route::InTheWindow => {
+            h.step(&json!({"start":"solid.thread"})).unwrap();
+            h.frames(2);
+            h.step(&json!({"click":{"world":[0.0,-5.0,10.0]}})).unwrap();
+        }
+        Route::SelectedInTheView => {
+            h.step(&json!({"click":{"world":[0.0,-5.0,10.0]}})).unwrap();
+            h.frames(2);
+            assert!(matches!(h.app.session.selection.as_slice(), [Sel::Face { .. }]), "{:?}", h.app.session.selection);
+            h.step(&json!({"start":"solid.thread"})).unwrap();
+        }
+        Route::SelectedByCommand => {
+            let Sel::Face { index, .. } = thread_face(&h.app, "Body1") else { unreachable!() };
+            h.app.run("select.set", json!({"items":[{"type":"face","body":"Body1","index":index,"point":[0.0,-5.0,10.0]}]})).unwrap();
+            h.frames(2);
+            h.step(&json!({"start":"solid.thread"})).unwrap();
+        }
+    }
     h.frames(2);
     let picked = h.app.dialog.as_ref().unwrap().inputs[0].items.clone();
     assert!(matches!(picked.as_slice(), [Sel::Face { .. }]), "the click picks the shaft's face: {picked:?}");
@@ -2032,7 +2059,7 @@ fn resize_from_the_window_of(series: Option<&str>, size: &str, to_mm: f64, opene
     wait_preview(&mut h, &refused);
     h.frames(2);
     let error = h.app.preview.error.clone().unwrap_or_default();
-    assert!(scenario::rect_of("dialog:fit_face").is_some(), "{size} (opened: {opened}): the refusal has no fix button: {error}");
+    assert!(scenario::rect_of("dialog:fit_face").is_some(), "{size} (opened: {opened}, {route:?}): the refusal has no fix button: {error}");
     match crate::dialogs_thread::refusal_fix(h.app.dialog.as_ref().unwrap(), &error) {
         Some(solidcraft_engine::doc::ThreadFix::Resize { hole: false, to_mm: to }) => {
             assert!((to - to_mm).abs() < 1e-3, "{size}: the button resizes to {to} mm, not {to_mm}: {error}")
@@ -2043,17 +2070,9 @@ fn resize_from_the_window_of(series: Option<&str>, size: &str, to_mm: f64, opene
     // The window settles: the preview runs with the fix and stays so frame after frame.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
     let mut quiet = 0;
-    let mut nearer = 0;
     while std::time::Instant::now() < deadline && quiet < 30 {
         h.frames(2);
         std::thread::sleep(std::time::Duration::from_millis(10));
-        // A pick in the middle of a face whose ends are alike is asked which end, with a button.
-        if !h.app.preview.busy && nearer < 3 && scenario::rect_of("dialog:nearer_end").is_some() {
-            nearer += 1;
-            eprintln!("{size} (opened: {opened}): asked for the end: {:?}", h.app.preview.error);
-            click(&mut h, &["dialog:nearer_end"]);
-            continue;
-        }
         let d = h.app.dialog.as_ref().unwrap();
         let settled = !h.app.preview.busy && d.error.is_none() && h.app.preview.error.is_none() && h.app.preview.active;
         quiet = if settled { quiet + 1 } else { 0 };
@@ -2062,7 +2081,7 @@ fn resize_from_the_window_of(series: Option<&str>, size: &str, to_mm: f64, opene
     let sent = apply_commands(&h.app, d).map(|mut c| c.remove(0).1);
     assert!(
         quiet >= 30,
-        "{size} (opened: {opened}): after the click: error={:?} preview.error={:?} busy={} active={} sent={sent:?}",
+        "{size} (opened: {opened}, {route:?}): after the click: error={:?} preview.error={:?} busy={} active={} sent={sent:?}",
         d.error,
         h.app.preview.error,
         h.app.preview.busy,
@@ -2073,7 +2092,7 @@ fn resize_from_the_window_of(series: Option<&str>, size: &str, to_mm: f64, opene
     h.step(&json!({"click":{"handle":"dialog:ok"}})).unwrap();
     h.settle();
     h.frames(4);
-    assert_eq!(h.app.session.doc.features.len(), features + 1, "{size} (opened: {opened}): OK made no thread: {:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+    assert_eq!(h.app.session.doc.features.len(), features + 1, "{size} (opened: {opened}, {route:?}): OK made no thread: {:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
     assert!(matches!(h.app.session.doc.features.last().map(|f| &f.kind), Some(FeatureKind::Thread { fit_face: true, .. })));
 }
 
