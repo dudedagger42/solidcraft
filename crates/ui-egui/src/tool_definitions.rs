@@ -234,9 +234,9 @@ pub(super) fn fields(d: &mut Dialog) -> Option<Vec<Field<'_>>> {
 /// Normal to face: guides along the arc's radii from its centre to the profile's two edges.
 pub(super) fn emboss_direction_pictures() -> Vec<solidcraft_ui_intent::form::PictureOption> {
     use solidcraft_ui_intent::form::{FigureMark, PictureOption};
-    // The arc is centred on (0, -0.55), radius 0.9, from 45 to 135 degrees. The figure keeps within
-    // +-0.75 of the card's centre, so the strokes stay inside the tile at its smallest size.
-    const CENTRE: [f32; 2] = [0.0, -0.55];
+    // The arc is centred on (0, -0.7), radius 0.9, from 45 to 135 degrees. The figure keeps within
+    // +-0.75 of the tile's centre so its strokes are not clipped by the tile.
+    const CENTRE: [f32; 2] = [0.0, -0.7];
     const RADIUS: f32 = 0.9;
     const RISE: f32 = 0.12;
     const HALF_WIDTH: f32 = 0.33;
