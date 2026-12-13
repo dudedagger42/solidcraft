@@ -1980,15 +1980,43 @@ fn editing_a_thread_made_with_the_fix_asks_again() {
 /// used; the refusal's button is clicked, and the window, followed frame by frame as it settles,
 /// must end with the thread built: no refusal, and OK making it.
 fn resize_from_the_window(series: Option<&str>, size: &str, to_mm: f64) {
+    for opened in [false, true] {
+        resize_from_the_window_of(series, size, to_mm, opened);
+    }
+}
+
+/// [`resize_from_the_window`] in a design made in the window, or (`opened`) saved with its
+/// evaluated model and opened again, as a design file is.
+fn resize_from_the_window_of(series: Option<&str>, size: &str, to_mm: f64, opened: bool) {
     let mut h = Harness::new();
     h.call("ui.resize", json!({"width":1600,"height":1600}));
     h.app.home.open = false;
-    let run = |h: &mut Harness, cmd: &str, p: serde_json::Value| h.app.run(cmd, p).unwrap_or_else(|e| panic!("{cmd}: {e}"));
-    run(&mut h, "sketch.create", json!({"plane":"XY","name":"Sketch1"}));
-    run(&mut h, "sketch.circle.center", json!({"center":[0,0],"diameter":10}));
-    run(&mut h, "sketch.finish", json!({}));
-    run(&mut h, "solid.extrude", json!({"distance":20,"name":"Shaft10"}));
+    let shaft = [
+        ("sketch.create", json!({"plane":"XY","name":"Sketch1"})),
+        ("sketch.circle.center", json!({"center":[0,0],"diameter":10})),
+        ("sketch.finish", json!({})),
+        ("solid.extrude", json!({"distance":20,"name":"Shaft10"})),
+    ];
+    if opened {
+        let mut s = solidcraft_engine_app::session();
+        for (cmd, p) in &shaft {
+            s.execute(cmd, p).unwrap_or_else(|e| panic!("{cmd}: {e}"));
+        }
+        let saved = s.model.saved(&s.doc).unwrap();
+        let bytes = solidcraft_io::write_design_container_with_cache(&s.doc, solidcraft_io::DesignCompression::Fast, None, Some(&saved)).unwrap();
+        let dir = std::env::temp_dir().join(format!("solidcraft-thread-resize-{}-{}", std::process::id(), size.replace('/', "_")));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("shaft-10.sc");
+        std::fs::write(&path, bytes).unwrap();
+        h.app.open_path(&path.to_string_lossy());
+        h.app.home.open = false;
+    } else {
+        for (cmd, p) in shaft {
+            h.app.run(cmd, p).unwrap_or_else(|e| panic!("{cmd}: {e}"));
+        }
+    }
     h.settle();
+    h.frames(4);
     h.app.session.selection.clear();
     h.step(&json!({"start":"solid.thread"})).unwrap();
     h.frames(2);
@@ -2004,7 +2032,7 @@ fn resize_from_the_window(series: Option<&str>, size: &str, to_mm: f64) {
     wait_preview(&mut h, &refused);
     h.frames(2);
     let error = h.app.preview.error.clone().unwrap_or_default();
-    assert!(scenario::rect_of("dialog:fit_face").is_some(), "{size}: the refusal has no fix button: {error}");
+    assert!(scenario::rect_of("dialog:fit_face").is_some(), "{size} (opened: {opened}): the refusal has no fix button: {error}");
     match crate::dialogs_thread::refusal_fix(h.app.dialog.as_ref().unwrap(), &error) {
         Some(solidcraft_engine::doc::ThreadFix::Resize { hole: false, to_mm: to }) => {
             assert!((to - to_mm).abs() < 1e-3, "{size}: the button resizes to {to} mm, not {to_mm}: {error}")
@@ -2015,9 +2043,17 @@ fn resize_from_the_window(series: Option<&str>, size: &str, to_mm: f64) {
     // The window settles: the preview runs with the fix and stays so frame after frame.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
     let mut quiet = 0;
+    let mut nearer = 0;
     while std::time::Instant::now() < deadline && quiet < 30 {
         h.frames(2);
         std::thread::sleep(std::time::Duration::from_millis(10));
+        // A pick in the middle of a face whose ends are alike is asked which end, with a button.
+        if !h.app.preview.busy && nearer < 3 && scenario::rect_of("dialog:nearer_end").is_some() {
+            nearer += 1;
+            eprintln!("{size} (opened: {opened}): asked for the end: {:?}", h.app.preview.error);
+            click(&mut h, &["dialog:nearer_end"]);
+            continue;
+        }
         let d = h.app.dialog.as_ref().unwrap();
         let settled = !h.app.preview.busy && d.error.is_none() && h.app.preview.error.is_none() && h.app.preview.active;
         quiet = if settled { quiet + 1 } else { 0 };
@@ -2026,7 +2062,7 @@ fn resize_from_the_window(series: Option<&str>, size: &str, to_mm: f64) {
     let sent = apply_commands(&h.app, d).map(|mut c| c.remove(0).1);
     assert!(
         quiet >= 30,
-        "{size}: after the click: error={:?} preview.error={:?} busy={} active={} sent={sent:?}",
+        "{size} (opened: {opened}): after the click: error={:?} preview.error={:?} busy={} active={} sent={sent:?}",
         d.error,
         h.app.preview.error,
         h.app.preview.busy,
@@ -2037,7 +2073,7 @@ fn resize_from_the_window(series: Option<&str>, size: &str, to_mm: f64) {
     h.step(&json!({"click":{"handle":"dialog:ok"}})).unwrap();
     h.settle();
     h.frames(4);
-    assert_eq!(h.app.session.doc.features.len(), features + 1, "{size}: OK made no thread: {:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+    assert_eq!(h.app.session.doc.features.len(), features + 1, "{size} (opened: {opened}): OK made no thread: {:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
     assert!(matches!(h.app.session.doc.features.last().map(|f| &f.kind), Some(FeatureKind::Thread { fit_face: true, .. })));
 }
 
