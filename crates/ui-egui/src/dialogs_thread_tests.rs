@@ -2044,7 +2044,7 @@ fn resize_from_the_window_of(series: Option<&str>, size: &str, to_mm: f64, opene
             h.step(&json!({"start":"solid.thread"})).unwrap();
         }
         Route::SelectedByCommand => {
-            let Sel::Face { index, .. } = thread_face(&h.app, "Body1") else { unreachable!() };
+            let Sel::Face { index, .. } = thread_face(&h.app, "Body1") else { panic!("the shaft's side is not a face") };
             h.app.run("select.set", json!({"items":[{"type":"face","body":"Body1","index":index,"point":[0.0,-5.0,10.0]}]})).unwrap();
             h.frames(2);
             h.step(&json!({"start":"solid.thread"})).unwrap();

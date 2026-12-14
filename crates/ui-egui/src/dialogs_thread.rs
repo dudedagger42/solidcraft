@@ -1684,14 +1684,13 @@ pub(crate) fn apply_chosen(d: &Dialog, cmds: &mut [(String, Value)]) {
 /// The end of the first picked face nearer its pick: a point on its axis at that end, which `from`
 /// takes as the end to start from. `None` for a pick that is no round face.
 fn nearer_end(app: &crate::SolveApp, d: &Dialog) -> Option<cad_values::Vec3> {
-    use solidcraft_engine::geom::Vec3Geom as _;
     let Some(Sel::Face { body, point, .. }) = d.inputs.first().and_then(|input| input.items.first()).cloned() else { return None };
     let st = match d.editing {
         Some((id, _)) => app.session.model.state_before(id),
         None => crate::open_meshing::session_world(&app.session),
     };
     let cyl = solidcraft_engine::doc::kernel::cylinder_face_at(&st.body(&body)?.body, point)?;
-    let at = (point - cyl.axis_point).dot(cyl.axis);
+    let at = solidcraft_kernel::affine::distance_along(cyl.axis_point.into(), cyl.axis.vec().into(), point.into());
     let end = if cyl.end - at <= at - cyl.start { cyl.end } else { cyl.start };
     Some(cyl.axis_point + cyl.axis * end)
 }

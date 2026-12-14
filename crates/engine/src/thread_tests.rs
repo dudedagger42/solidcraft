@@ -1287,7 +1287,7 @@ fn fit_face_sets_a_taper_pipe_threads_shaft_to_its_pipe_either_way() {
 /// so it needs an end); M8 there runs the whole face and needs none.
 #[test]
 fn a_refusal_for_size_says_when_the_fix_also_needs_from() {
-    let pipe = 0.84 * 25.4;
+    let pipe: f64 = 0.84 * 25.4;
     let mut s = Session::default();
     run(&mut s, "solid.cylinder", json!({"radius": 5, "height": 20, "body_name": "Shaft"}));
     let ask = json!({"face": [5, 0, 10], "designation": "1/2-14 NPT", "modeled": true});
