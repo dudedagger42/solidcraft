@@ -55,7 +55,12 @@ pub fn inputs(mode: usize) -> Vec<SelInput> {
     let mut v = vec![SelInput::new("Selection", BODIES, true)];
     match mode {
         FREE => v.push(SelInput::new("Pivot", POINTS, false)),
-        ROTATE => v.push(SelInput::new("Axis", AXIS_PICKS, false)),
+        ROTATE => {
+            v.push(SelInput::new("Axis", AXIS_PICKS, false));
+            // Optional: the axis then runs through this point, as the axis of a circle runs
+            // through its centre. Without it the axis stays where it was picked.
+            v.push(SelInput::new("Pivot", PLACEMENT_POINTS, false));
+        }
         POINT_TO_POINT => {
             v.push(SelInput::new("From", PLACEMENT_POINTS, false));
             // Several To points make a copy at each (#22900), several on one face too.
@@ -125,7 +130,7 @@ fn switch_type(app: &SolveApp, d: &mut Dialog, m: usize) {
         i.items = bodies;
     }
     // A kept turn (`axis`, `angle`, `origin`) is in `chain` now; keeping it would turn twice.
-    for key in ["pivot", "origin", "order", "axis", "angle", "about"] {
+    for key in ["pivot", "origin", "order", "axis", "angle", "about", "pivot_x", "pivot_y", "pivot_z"] {
         d.extra.remove(key);
     }
     d.active = if bodies_empty(d) { 0 } else { 1.min(d.inputs.len() - 1) };
@@ -1534,6 +1539,14 @@ fn step(app: &SolveApp, d: &Dialog) -> Result<Step, String> {
             if let Some(about) = items(d, 1).first().and_then(turn_about) {
                 p["about"] = about;
             }
+            // A pivot sends the same direction through that point. The edge or face reference
+            // would work the origin out again, so it goes.
+            if let Some((_, origin)) = rotate_pivot(app, d)? {
+                p["origin"] = origin;
+                if let Some(o) = p.as_object_mut() {
+                    o.remove("about");
+                }
+            }
         }
         POINT_TO_POINT => {
             let (from, to) = match (need_point(1, "the point to move from"), need_point(2, "the point to move to")) {
@@ -1552,6 +1565,51 @@ fn step(app: &SolveApp, d: &Dialog) -> Result<Step, String> {
         }
     }
     Ok(Step::Made(p))
+}
+
+/// The point Rotate's axis runs through when one is given: the picked Pivot, else the typed
+/// Pivot X, Y and Z (a blank one is 0, all blank is none). The point and the origin to send,
+/// typed expressions kept as typed.
+fn rotate_pivot(app: &SolveApp, d: &Dialog) -> Result<Option<(Vec3, Value)>, String> {
+    if !matches!(d.kind, Kind::Move { mode: ROTATE, .. }) {
+        return Ok(None);
+    }
+    if let Some(p) = sel_point(app, d, items(d, 2).first()) {
+        return Ok(Some((p, json!([mm(p.x), mm(p.y), mm(p.z)]))));
+    }
+    let typed = PIVOT_KEYS.map(|k| d.extra.get(k).and_then(Value::as_str).map(str::trim).unwrap_or("").to_string());
+    if typed.iter().all(String::is_empty) {
+        return Ok(None);
+    }
+    let text = typed.map(|t| if t.is_empty() { "0 mm".to_string() } else { t });
+    let p = Vec3::new(len(app, &text[0])?, len(app, &text[1])?, len(app, &text[2])?);
+    Ok(Some((p, json!(text))))
+}
+
+/// `extra` keys of Rotate's typed pivot.
+const PIVOT_KEYS: [&str; 3] = ["pivot_x", "pivot_y", "pivot_z"];
+
+/// Rotate's typed Pivot X, Y and Z, under its Angle (empty: no pivot typed). Returns true when
+/// Enter was pressed in one.
+pub fn pivot_rows(host: &mut impl ToolBody, k: &Kind, extra: &mut serde_json::Map<String, Value>) -> bool {
+    if !matches!(k, Kind::Move { mode: ROTATE, .. }) {
+        return false;
+    }
+    let mut enter = false;
+    for (key, label) in PIVOT_KEYS.into_iter().zip(["Pivot X", "Pivot Y", "Pivot Z"]) {
+        let mut text = extra.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+        if render(host, [Field::expr(key, label, &mut text, "").with_quantity(solidcraft_ui_intent::form::Quantity::Length)]) {
+            enter = true;
+        }
+        if extra.get(key).and_then(Value::as_str).unwrap_or("") != text {
+            if text.is_empty() {
+                extra.remove(key);
+            } else {
+                extra.insert(key.into(), json!(text));
+            }
+        }
+    }
+    enter
 }
 
 /// An axis line: origin axes and sketch lines, a straight or circular body edge, or a cylinder,
@@ -1672,6 +1730,7 @@ pub(crate) fn rotation_axis(app: &SolveApp, d: &Dialog) -> Option<(Vec3, Vec3)> 
         Some(s) => axis_line(app, d, s)?,
         None => kept_axis_line(app, d)?,
     };
+    let origin = rotate_pivot(app, d).ok().flatten().map_or(origin, |(p, _)| p);
     let axis = axis.normalized()?;
     Some((origin + axis * (centre - origin).dot(axis), axis))
 }

@@ -4312,3 +4312,154 @@ fn snapped_move_drags_follow_length_decimals_and_free_drag_keeps_precision() {
     assert_eq!(y.as_str(), crate::length_input::model(&app.session.doc, delta.y));
     assert_eq!(z.as_str(), crate::length_input::model(&app.session.doc, delta.z));
 }
+
+/// A Rotate dialog on `bodies` about `axis`, through `pivot` (picked) or `typed` (X, Y, Z), by `angle`.
+fn rotate_dialog(h: &mut crate::scenario::Harness, bodies: Vec<Sel>, axis: Sel, pivot: Option<Sel>, typed: Option<[&str; 3]>, angle: &str) -> Dialog {
+    h.app.start("solid.move");
+    let mut d = h.app.dialog.clone().unwrap();
+    d.kind = kind(ROTATE, &h.app.session.doc);
+    d.inputs = inputs(ROTATE);
+    d.inputs[0].items = bodies;
+    d.inputs[1].items = vec![axis];
+    d.inputs[2].items = pivot.into_iter().collect();
+    for (key, v) in PIVOT_KEYS.into_iter().zip(typed.unwrap_or(["", "", ""])) {
+        if !v.is_empty() {
+            d.extra.insert(key.into(), json!(v));
+        }
+    }
+    if let Kind::Move { angle: a, .. } = &mut d.kind {
+        *a = angle.into();
+    }
+    d
+}
+
+fn apply_rotate(h: &mut crate::scenario::Harness, d: &Dialog) {
+    for (command, params) in crate::dialogs::apply_commands(&h.app, d).unwrap() {
+        h.app.run(&command, params).unwrap();
+    }
+}
+
+fn world_bounds(h: &crate::scenario::Harness, body: &str) -> (Vec3, Vec3) {
+    let b = h.app.session.world_state().unwrap().body(body).unwrap().mesh().bounds();
+    (b.min, b.max)
+}
+
+fn near(a: Vec3, b: Vec3) {
+    assert!((a - b).len() < 1e-5, "{a:?} != {b:?}");
+}
+
+/// Rotate about a point picked as the Pivot: the axis keeps its direction and runs through the
+/// vertex, which stays where it is. A 90 degree turn about +Z of the box 0..40 by 0..30 about its
+/// corner (40, 30) takes x to 40..70 and y to -10..30.
+#[test]
+fn rotate_about_a_picked_vertex_leaves_that_vertex_fixed() {
+    let mut h = crate::scenario::Harness::new();
+    h.app.run("solid.box", json!({"length": 40, "width": 30, "height": 10})).unwrap();
+    let corner = Vec3::new(40.0, 30.0, 10.0);
+    let vertex = Sel::Vertex { body: "Body1".into(), point: corner };
+    let before = serde_json::to_value(&*h.app.session.doc).unwrap();
+    let d = rotate_dialog(&mut h, vec![Sel::Body { name: "Body1".into() }], Sel::Axis { name: "Z".into(), feature: None }, Some(vertex), None, "90 deg");
+    let p = params(&h.app, &d).unwrap();
+    assert_eq!(p["axis"], json!([0.0, 0.0, 1.0]), "{p}");
+    assert_eq!(p["origin"], json!(["40 mm", "30 mm", "10 mm"]), "{p}");
+    assert!(p.get("about").is_none(), "{p}");
+    apply_rotate(&mut h, &d);
+    let (min, max) = world_bounds(&h, "Body1");
+    near(min, Vec3::new(40.0, -10.0, 0.0));
+    near(max, Vec3::new(70.0, 30.0, 10.0));
+    h.app.run("edit.undo", json!({})).unwrap();
+    assert_eq!(serde_json::to_value(&*h.app.session.doc).unwrap(), before, "undo restores the design");
+}
+
+/// A pivot typed as X, Y and Z (a blank one is 0) does the same as a picked one.
+#[test]
+fn rotate_about_a_typed_pivot() {
+    let mut h = crate::scenario::Harness::new();
+    h.app.run("solid.box", json!({"length": 40, "width": 30, "height": 10})).unwrap();
+    let d = rotate_dialog(
+        &mut h,
+        vec![Sel::Body { name: "Body1".into() }],
+        Sel::Axis { name: "Z".into(), feature: None },
+        None,
+        Some(["40 mm", "30 mm", ""]),
+        "90 deg",
+    );
+    let p = params(&h.app, &d).unwrap();
+    assert_eq!(p["origin"], json!(["40 mm", "30 mm", "0 mm"]), "{p}");
+    apply_rotate(&mut h, &d);
+    let (min, max) = world_bounds(&h, "Body1");
+    near(min, Vec3::new(40.0, -10.0, 0.0));
+    near(max, Vec3::new(70.0, 30.0, 10.0));
+}
+
+/// A circle's axis with no pivot picked still turns about the circle's centre: the body of a
+/// cylinder at (100, 0) turns a box 180 degrees about it, from x 0..40, y 0..30 to
+/// x 160..200, y -30..0 (axis sign does not matter at 180).
+#[test]
+fn rotate_the_whole_body_about_a_picked_circle() {
+    let mut h = crate::scenario::Harness::new();
+    h.app.run("solid.box", json!({"length": 40, "width": 30, "height": 10})).unwrap();
+    h.app.run("solid.cylinder", json!({"radius": 10, "height": 10, "center": [100, 0, 0], "op": "new"})).unwrap();
+    let Some(circle @ Sel::Edge { .. }) = crate::dialogs::edge_sel(&h.app.session, Vec3::new(110.0, 0.0, 10.0)) else { panic!("the top circle") };
+    let d = rotate_dialog(&mut h, vec![Sel::Body { name: "Body1".into() }], circle, None, None, "180 deg");
+    apply_rotate(&mut h, &d);
+    let (min, max) = world_bounds(&h, "Body1");
+    near(min, Vec3::new(160.0, -30.0, 0.0));
+    near(max, Vec3::new(200.0, 0.0, 10.0));
+}
+
+/// The axis direction comes from a straight edge, the pivot from elsewhere: the box's vertical
+/// edge at (40, 30) is Z, and through the origin a half turn takes the box to x -40..0, y -30..0.
+#[test]
+fn rotate_about_an_edges_direction_through_another_point() {
+    let mut h = crate::scenario::Harness::new();
+    h.app.run("solid.box", json!({"length": 40, "width": 30, "height": 10})).unwrap();
+    let Some(edge @ Sel::Edge { .. }) = crate::dialogs::edge_sel(&h.app.session, Vec3::new(40.0, 30.0, 5.0)) else { panic!("the vertical edge") };
+    let origin = Sel::Vertex { body: String::new(), point: Vec3::ZERO };
+    let d = rotate_dialog(&mut h, vec![Sel::Body { name: "Body1".into() }], edge, Some(origin), None, "180 deg");
+    apply_rotate(&mut h, &d);
+    let (min, max) = world_bounds(&h, "Body1");
+    near(min, Vec3::new(-40.0, -30.0, 0.0));
+    near(max, Vec3::new(0.0, 0.0, 10.0));
+}
+
+/// A whole component turns about a typed pivot as its body does: the part placed at (50, 10, 20)
+/// spans x 50..90, y 10..40; a half turn about (50, 10) takes it to x 10..50, y -20..10.
+#[test]
+fn rotate_a_component_about_a_pivot() {
+    let mut h = crate::scenario::Harness::new();
+    h.app.run("component.create", json!({"name": "Part", "grounded": false})).unwrap();
+    h.app.run("solid.box", json!({"length": 40, "width": 30, "height": 20})).unwrap();
+    h.app.run("occurrence.move", json!({"occurrence": "Part:1", "translate": [50, 10, 20]})).unwrap();
+    h.app.run("component.activate", json!({"component": "root"})).unwrap();
+    let id = h.app.session.doc.occurrences[0].id;
+    let before = serde_json::to_value(&*h.app.session.doc).unwrap();
+    let d = rotate_dialog(
+        &mut h,
+        vec![Sel::Occurrence { path: vec![id] }],
+        Sel::Axis { name: "Z".into(), feature: None },
+        None,
+        Some(["50 mm", "10 mm", ""]),
+        "180 deg",
+    );
+    apply_rotate(&mut h, &d);
+    let (min, max) = world_bounds(&h, "Body1");
+    near(min, Vec3::new(10.0, -20.0, 20.0));
+    near(max, Vec3::new(50.0, 10.0, 40.0));
+    h.app.run("edit.undo", json!({})).unwrap();
+    assert_eq!(serde_json::to_value(&*h.app.session.doc).unwrap(), before, "undo restores the design");
+}
+
+/// With no pivot the move is what it was: the axis keeps its own origin.
+#[test]
+fn rotate_without_a_pivot_keeps_the_axis_origin() {
+    let mut h = crate::scenario::Harness::new();
+    h.app.run("solid.box", json!({"length": 40, "width": 30, "height": 10})).unwrap();
+    let d = rotate_dialog(&mut h, vec![Sel::Body { name: "Body1".into() }], Sel::Axis { name: "Z".into(), feature: None }, None, None, "90 deg");
+    let p = params(&h.app, &d).unwrap();
+    assert_eq!(p["origin"], json!(["0 mm", "0 mm", "0 mm"]), "{p}");
+    apply_rotate(&mut h, &d);
+    let (min, max) = world_bounds(&h, "Body1");
+    near(min, Vec3::new(-30.0, 0.0, 0.0));
+    near(max, Vec3::new(0.0, 40.0, 10.0));
+}
