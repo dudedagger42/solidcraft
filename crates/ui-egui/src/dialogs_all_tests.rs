@@ -6498,3 +6498,60 @@ fn edit_feature_shows_a_plane_at_angles_construction_axis() {
     let d = crate::dialogs::for_feature(&h.app, id, None).expect("the plane opens for editing");
     assert!(matches!(d.inputs[1].items.as_slice(), [Sel::Axis { .. }]), "{:?}", d.inputs[1].items);
 }
+
+/// Toolhead holds a Mount body and an Extruder component, which holds a Nozzle body. Returns the
+/// Toolhead and Extruder placements and the world names of the Mount and Nozzle bodies; the design
+/// is active, as when a user picks in the view.
+fn toolhead_fixture() -> (Harness, u64, u64, String, String) {
+    let mut h = Harness::new();
+    let head = h.app.run("component.create", json!({"name": "Toolhead", "grounded": false})).unwrap()["occurrence"].as_u64().unwrap();
+    h.app.run("solid.box", json!({"length": 20, "width": 20, "height": 5, "body_name": "Mount"})).unwrap();
+    let ext = h.app.run("component.create", json!({"name": "Extruder", "grounded": false})).unwrap()["occurrence"].as_u64().unwrap();
+    h.app.run("solid.box", json!({"length": 10, "width": 10, "height": 10, "body_name": "Nozzle"})).unwrap();
+    h.app.run("component.activate", json!({"component": "root"})).unwrap();
+    let names: Vec<String> = crate::open_meshing::session_world(&h.app.session).bodies.iter().map(|b| b.name.clone()).collect();
+    let find = |part: &str| names.iter().find(|n| n.contains(part)).cloned().unwrap_or_else(|| panic!("{part} in {names:?}"));
+    let (mount, nozzle) = (find("Mount"), find("Nozzle"));
+    (h, head, ext, mount, nozzle)
+}
+
+/// What a click on a body picks as an Align component: the innermost component that owns the body,
+/// not the top-level one (Toolhead grabbed the whole head when the Extruder was meant).
+#[test]
+fn align_component_pick_in_the_view_takes_the_innermost_component() {
+    let (mut h, head, ext, mount, nozzle) = toolhead_fixture();
+    h.app.session.selection = vec![Sel::Occurrence { path: vec![head] }];
+    h.app.start("solid.align");
+    let d = h.app.dialog.as_mut().unwrap();
+    d.inputs[0].items.clear();
+    d.active = 0;
+    assert!(d.takes_components());
+    let click = |body: &str| crate::viewport::Hit::Face { body: body.into(), index: 0, point: cad_values::Vec3::ZERO };
+    assert_eq!(d.candidate_on(&h.app.session, &click(&nozzle), None), Some(Sel::Occurrence { path: vec![head, ext] }), "the nozzle is in Extruder");
+    assert_eq!(d.candidate_on(&h.app.session, &click(&mount), None), Some(Sel::Occurrence { path: vec![head] }), "the mount is in Toolhead");
+}
+
+/// Align with no component picked moves the component that holds the From face: the innermost.
+#[test]
+fn align_from_a_face_moves_the_innermost_component() {
+    let (mut h, head, ext, mount, nozzle) = toolhead_fixture();
+    h.app.start("solid.align");
+    let face = |body: &str| Sel::Face { body: body.into(), index: 0, point: cad_values::Vec3::ZERO };
+    for (from, want) in [(&nozzle, vec![head, ext]), (&mount, vec![head])] {
+        let d = h.app.dialog.as_mut().unwrap();
+        d.inputs[0].items.clear();
+        d.inputs[1].items = vec![face(from)];
+        d.inputs[2].items = vec![face("elsewhere")];
+        let d = h.app.dialog.as_ref().unwrap();
+        assert_eq!(align_components(&h.app, d), Ok(vec![want]), "From a face of {from}");
+    }
+}
+
+/// Bodies picked and then handed over to Components (a selection from the model) become the
+/// innermost component too.
+#[test]
+fn align_components_from_a_picked_body_is_the_innermost_component() {
+    let (h, head, ext, mount, nozzle) = toolhead_fixture();
+    let got = occurrence_paths(&h.app.session, &[Sel::Body { name: nozzle }, Sel::Body { name: mount }]);
+    assert_eq!(got, vec![vec![head, ext], vec![head]]);
+}
