@@ -6555,3 +6555,28 @@ fn align_components_from_a_picked_body_is_the_innermost_component() {
     let got = occurrence_paths(&h.app.session, &[Sel::Body { name: nozzle }, Sel::Body { name: mount }]);
     assert_eq!(got, vec![vec![head, ext], vec![head]]);
 }
+
+/// Two clicks and Apply: with nothing picked in Selection, the From pick decides what moves. A
+/// face of a body inside a component moves the innermost component that owns it; a loose body of
+/// the design moves as a body. The To pick says where.
+#[test]
+fn align_from_pick_decides_what_moves_with_nothing_selected() {
+    let (mut h, head, ext, _mount, nozzle) = toolhead_fixture();
+    h.app.run("solid.box", json!({"length": 5, "width": 5, "height": 5, "body_name": "Loose", "origin": [100, 0, 0]})).unwrap();
+    let loose = crate::open_meshing::session_world(&h.app.session).bodies.iter().map(|b| b.name.clone()).find(|n| n.contains("Loose")).unwrap();
+    let face = |body: &str| Sel::Face { body: body.into(), index: 0, point: cad_values::Vec3::ZERO };
+    h.app.start("solid.align");
+    for (from, to) in [(&nozzle, &loose), (&loose, &nozzle)] {
+        let d = h.app.dialog.as_mut().unwrap();
+        assert!(matches!(d.kind, Kind::Align { components: false, .. }), "opened with nothing selected: Bodies");
+        d.inputs[0].items.clear();
+        d.inputs[1].items = vec![face(from)];
+        d.inputs[2].items = vec![face(to)];
+        let (_, p) = crate::dialogs_align::command(&h.app, h.app.dialog.as_ref().unwrap()).unwrap();
+        if from == &nozzle {
+            assert_eq!(p["paths"], json!([[head, ext]]), "{p}");
+        } else {
+            assert_eq!(p["bodies"], json!([loose]), "{p}");
+        }
+    }
+}
