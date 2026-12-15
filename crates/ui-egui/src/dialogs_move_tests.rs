@@ -4399,7 +4399,7 @@ fn rotate_about_a_typed_pivot() {
 fn rotate_the_whole_body_about_a_picked_circle() {
     let mut h = crate::scenario::Harness::new();
     h.app.run("solid.box", json!({"length": 40, "width": 30, "height": 10})).unwrap();
-    h.app.run("solid.cylinder", json!({"radius": 10, "height": 10, "center": [100, 0, 0], "op": "new"})).unwrap();
+    h.app.run("solid.cylinder", json!({"radius": 10, "height": 10, "base": [100, 0, 0], "operation": "new"})).unwrap();
     let Some(circle @ Sel::Edge { .. }) = crate::dialogs::edge_sel(&h.app.session, Vec3::new(110.0, 0.0, 10.0)) else { panic!("the top circle") };
     let d = rotate_dialog(&mut h, vec![Sel::Body { name: "Body1".into() }], circle, None, None, "180 deg");
     apply_rotate(&mut h, &d);
