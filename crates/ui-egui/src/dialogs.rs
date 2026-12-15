@@ -2050,9 +2050,9 @@ impl Dialog {
             if matches!(d.kind, Kind::Align { components: true, .. }) || matches!(&d.kind, Kind::ScanAlign(f) if f.target_cloud.is_none()) {
                 let occ = match sel {
                     Sel::Occurrence { path } if !path.is_empty() => Some(Sel::Occurrence { path: path.clone() }),
-                    Sel::Body { name } => occurrence_path_of_body(s, name).map(|path| Sel::Occurrence { path }),
+                    Sel::Body { name } => d.component_path_of_body(s, name).map(|path| Sel::Occurrence { path }),
                     Sel::Face { body, .. } | Sel::Edge { body, .. } | Sel::Vertex { body, .. } => {
-                        occurrence_path_of_body(s, body).map(|path| Sel::Occurrence { path })
+                        d.component_path_of_body(s, body).map(|path| Sel::Occurrence { path })
                     }
                     _ => None,
                 };
@@ -2745,6 +2745,14 @@ impl Dialog {
     }
 
     /// Does the active input pick component occurrences rather than bodies?
+    /// The component a body pick stands for in this dialog. Align takes the innermost component
+    /// that owns the body (the Extruder inside the Toolhead, not the Toolhead): a click on a part
+    /// is the part to move. Others take the placement under the active component
+    /// ([`occurrence_path_of_body`]).
+    pub(crate) fn component_path_of_body(&self, s: &Session, body: &str) -> Option<Vec<u64>> {
+        if matches!(self.kind, Kind::Align { .. }) { body_placement_path(s, body) } else { occurrence_path_of_body(s, body) }
+    }
+
     pub(crate) fn takes_components(&self) -> bool {
         self.active == 0
             && (matches!(self.kind, Kind::Align { components: true, .. })
@@ -2968,7 +2976,7 @@ impl Dialog {
         let inp = self.active_input()?;
         if self.takes_components() {
             return match h {
-                Hit::Face { body, .. } => occurrence_path_of_body(s, body).map(|path| Sel::Occurrence { path }),
+                Hit::Face { body, .. } => self.component_path_of_body(s, body).map(|path| Sel::Occurrence { path }),
                 _ => None,
             };
         }
@@ -3562,7 +3570,7 @@ impl Dialog {
             if takes_components {
                 let occ = match x {
                     Sel::Occurrence { path } if !path.is_empty() => Some(Sel::Occurrence { path }),
-                    Sel::Body { name } => occurrence_path_of_body(s, &name).map(|path| Sel::Occurrence { path }),
+                    Sel::Body { name } => self.component_path_of_body(s, &name).map(|path| Sel::Occurrence { path }),
                     _ => None,
                 };
                 if let Some(occ) = occ {
@@ -5336,7 +5344,8 @@ pub(crate) fn align_components(app: &SolveApp, d: &Dialog) -> Result<Vec<Vec<u64
         let path = if s.assembling() {
             crate::occurrence_drag::scoped_placement_of(app, &body).ok().map(|(path, _)| path)
         } else {
-            crate::occurrence_drag::placement_of(app, &body)
+            // The innermost component that owns the From pick: the Extruder, not the Toolhead around it.
+            body_placement_path(s, &body)
         };
         paths.push(path.ok_or_else(|| tr!("ui.align_faces_not_a_part").to_string())?);
     }
@@ -5353,7 +5362,7 @@ pub(crate) fn occurrence_paths(s: &Session, items: &[Sel]) -> Vec<Vec<u64>> {
     for item in items {
         let path = match item {
             Sel::Occurrence { path } if !path.is_empty() => Some(path.clone()),
-            Sel::Body { name } => occurrence_path_of_body(s, name),
+            Sel::Body { name } => body_placement_path(s, name),
             _ => None,
         };
         if let Some(p) = path

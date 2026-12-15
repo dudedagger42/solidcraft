@@ -216,7 +216,8 @@ pub(crate) fn admit(s: &solidcraft_engine::Session, d: &mut Dialog, sel: Sel) ->
             }
             Some(Sel::Occurrence { path })
         }
-        Sel::Body { name } if components => crate::dialogs::occurrence_path_of_body(s, &name).map(|path| Sel::Occurrence { path }),
+        // The innermost component that owns the body: the one a click on it means.
+        Sel::Body { name } if components => crate::dialogs::body_placement_path(s, &name).map(|path| Sel::Occurrence { path }),
         other => Some(other),
     }
 }
@@ -247,7 +248,7 @@ fn to_components(session: &solidcraft_engine::Session, d: &mut Dialog) {
     for s in &input.items {
         let path = match s {
             Sel::Occurrence { path } => Some(path.clone()),
-            Sel::Body { name } => crate::dialogs::occurrence_path_of_body(session, name),
+            Sel::Body { name } => crate::dialogs::body_placement_path(session, name),
             _ => None,
         };
         if let Some(path) = path.filter(|p| !p.is_empty() && !paths.contains(p)) {

@@ -20,6 +20,10 @@ pub(crate) fn command(app: &SolveApp, d: &Dialog) -> Result<(&'static str, Value
         _ => None,
     };
     let picked = sels(d, 0);
+    // Nothing picked to move: the From pick decides. A face, edge or point of a body inside a
+    // component moves the innermost component that owns it (the Extruder, not the Toolhead); a
+    // loose body of the design moves as a body. Picking in Bodies or Components overrides it.
+    let components = &(*components || (picked.is_empty() && owner.is_some_and(|body| crate::dialogs::body_placement_path(s, body).is_some())));
     let mut moved = Vec::new();
     let mut p = if *components {
         let paths = crate::dialogs::align_components(app, d)?;
