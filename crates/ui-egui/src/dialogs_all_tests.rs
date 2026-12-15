@@ -6562,7 +6562,7 @@ fn align_components_from_a_picked_body_is_the_innermost_component() {
 #[test]
 fn align_from_pick_decides_what_moves_with_nothing_selected() {
     let (mut h, head, ext, _mount, nozzle) = toolhead_fixture();
-    h.app.run("solid.box", json!({"length": 5, "width": 5, "height": 5, "body_name": "Loose", "origin": [100, 0, 0]})).unwrap();
+    h.app.run("solid.box", json!({"length": 5, "width": 5, "height": 5, "body_name": "Loose", "base": [100, 0, 0], "operation": "new"})).unwrap();
     let loose = crate::open_meshing::session_world(&h.app.session).bodies.iter().map(|b| b.name.clone()).find(|n| n.contains("Loose")).unwrap();
     let face = |body: &str| Sel::Face { body: body.into(), index: 0, point: cad_values::Vec3::ZERO };
     h.app.start("solid.align");
