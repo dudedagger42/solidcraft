@@ -6774,4 +6774,301 @@ mod fillet_groups {
         // 2 mm on both would take (8 * 40) * (1 - pi/4): far less.
         assert!(got > 2.0 * 8.0 * 40.0 * (1.0 - std::f64::consts::FRAC_PI_4));
     }
+
+    // ---- review probes ----
+    fn say(h: &Harness, tag: &str) {
+        let Some(d) = h.app.dialog.as_ref() else {
+            println!("PROBE {tag}: no dialog");
+            return;
+        };
+        let g = &d.fillet_groups;
+        let items: Vec<String> = d
+            .items()
+            .iter()
+            .map(|x| match x {
+                Sel::Edge { body, index, point } => format!("{body}#{index}@{:.1},{:.1},{:.1}=>{:?}", point.x, point.y, point.z, g.group_of(x)),
+                other => format!("{other:?}"),
+            })
+            .collect();
+        let radii: Vec<String> = (0..g.len()).map(|i| groups::radius_text(d, i)).collect();
+        let counts: Vec<usize> = (0..g.len()).map(|i| g.count(i)).collect();
+        let chain = matches!(&d.kind, Kind::Fillet { chain: true, .. });
+        let cmds = apply_commands(&h.app, d).map(|c| c.into_iter().map(|(_, p)| p.to_string()).collect::<Vec<_>>());
+        println!(
+            "PROBE {tag}: on={} active={} counts={counts:?} radii={radii:?} chain={chain} items={items:?}\n   cmds={cmds:?}\n   err={:?} previewerr={:?}",
+            g.on(),
+            g.active(),
+            d.error,
+            h.app.preview.error
+        );
+    }
+
+    /// The window opened and driven by clicks alone.
+    fn clicked(view: &str) -> Harness {
+        let mut h = Harness::new();
+        h.call("ui.resize", json!({"width":1400,"height":1000}));
+        h.app.home.open = false;
+        h.app.set_origin_shown(false);
+        h.app.run("solid.box", json!({"length": 40, "width": 30, "height": 20})).unwrap();
+        h.call("ui.view", json!({"view": view}));
+        h.app.fit_view();
+        h.settle();
+        h.step(&json!({"start":"solid.fillet"})).unwrap();
+        h.frames(4);
+        h
+    }
+
+    fn click(h: &mut Harness, p: [f64; 3]) {
+        h.step(&json!({"click": {"world": p}})).unwrap();
+        h.frames(4);
+    }
+
+    fn press(h: &mut Harness, name: &str) {
+        println!("PROBE press {name}: {:?}", h.step(&json!({"click": {"handle": name}})));
+        h.frames(4);
+    }
+
+    const TOP_RIGHT: [f64; 3] = [40.0, 15.0, 20.0];
+
+    fn typing(boxes: bool) {
+        let mut h = clicked("iso");
+        h.app.preferences.value_boxes_in_view = boxes;
+        h.frames(2);
+        say(&h, &format!("boxes={boxes} open"));
+        click(&mut h, TOP_FRONT);
+        say(&h, "picked front");
+        press(&mut h, "dialog:fillet_add_group");
+        say(&h, "added group");
+        click(&mut h, TOP_RIGHT);
+        say(&h, "picked right with group 2 active");
+        h.step(&json!({"text": "5"})).unwrap();
+        h.frames(4);
+        say(&h, "typed 5 after the pick");
+        click(&mut h, TOP_LEFT);
+        say(&h, "picked left");
+        click(&mut h, TOP_FRONT);
+        say(&h, "clicked front (move)");
+    }
+
+    #[test]
+    fn rp_typing_boxes_on() {
+        typing(true);
+    }
+
+    #[test]
+    fn rp_typing_boxes_off() {
+        typing(false);
+    }
+
+    #[test]
+    fn rp_undo_move_and_marquee() {
+        let key = |h: &mut Harness, k: &str| {
+            h.step(&json!({"key": k, "cmd": true})).unwrap();
+            h.frames(4);
+        };
+        let mut h = clicked("iso");
+        click(&mut h, TOP_FRONT);
+        press(&mut h, "dialog:fillet_add_group");
+        groups::set_radius(h.app.dialog.as_mut().unwrap(), 1, "5 mm");
+        click(&mut h, TOP_RIGHT);
+        click(&mut h, TOP_FRONT);
+        say(&h, "moved front to 2");
+        key(&mut h, "Z");
+        say(&h, "undo after the move");
+
+        let mut h = clicked("top");
+        click(&mut h, TOP_FRONT);
+        press(&mut h, "dialog:fillet_add_group");
+        groups::set_radius(h.app.dialog.as_mut().unwrap(), 1, "5 mm");
+        say(&h, "before marquee");
+        println!("{:?}", h.step(&json!({"drag": [{"world": [25, 36, 20]}, {"world": [15, 26, 20]}]})));
+        h.frames(4);
+        say(&h, "after marquee over back");
+        key(&mut h, "Z");
+        say(&h, "after marquee undone");
+        h.frames(10);
+        say(&h, "after marquee undone, 10 frames on");
+    }
+
+    #[test]
+    fn rp_rim() {
+        let mut h = Harness::new();
+        h.call("ui.resize", json!({"width":1400,"height":1000}));
+        h.app.run("solid.cylinder", json!({"base": [0, 0, 0], "radius": 10, "height": 10})).unwrap();
+        h.step(&json!({"start":"solid.fillet"})).unwrap();
+        h.frames(4);
+        let rim = [10.0, 0.0, 10.0];
+        pick(&mut h, rim);
+        say(&h, "rim picked");
+        add_group(&mut h);
+        groups::set_radius(h.app.dialog.as_mut().unwrap(), 1, "3 mm");
+        pick(&mut h, rim);
+        say(&h, "rim clicked into group 2");
+        for (c, p) in apply_commands(&h.app, h.app.dialog.as_ref().unwrap()).unwrap() {
+            println!("PROBE rim run: {:?}", h.app.run(&c, p).map(|_| ()));
+        }
+        println!("PROBE rim results {:?}", h.app.session.model.results.iter().map(|r| r.error.clone()).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn rp_two_bodies() {
+        let mut h = Harness::new();
+        h.app.run("solid.box", json!({"corner":[0,0,0],"length": 40, "width": 30, "height": 20, "body_name": "A"})).unwrap();
+        h.app.run("solid.box", json!({"corner":[40,0,0],"length": 40, "width": 30, "height": 20, "body_name": "B", "operation": "new"})).unwrap();
+        h.step(&json!({"start":"solid.fillet"})).unwrap();
+        h.frames(4);
+        let on = |h: &mut Harness, body: &str, p: [f64; 3]| {
+            let e = crate::dialogs::edge_sel_on(&h.app.session, Some(body), at(p)).unwrap();
+            let s = &h.app.session;
+            h.app.dialog.as_mut().unwrap().pick(s, e);
+        };
+        on(&mut h, "A", [40.0, 15.0, 20.0]);
+        on(&mut h, "B", [60.0, 0.0, 20.0]);
+        add_group(&mut h);
+        groups::set_radius(h.app.dialog.as_mut().unwrap(), 1, "5 mm");
+        on(&mut h, "B", [40.0, 15.0, 20.0]);
+        on(&mut h, "A", [20.0, 0.0, 20.0]);
+        say(&h, "two bodies interleaved, coincident edge");
+    }
+
+    #[test]
+    fn rp_anchor() {
+        let mut h = window("2 mm");
+        pick(&mut h, TOP_FRONT);
+        pick(&mut h, TOP_LEFT);
+        add_group(&mut h);
+        groups::set_radius(h.app.dialog.as_mut().unwrap(), 1, "5 mm");
+        pick(&mut h, TOP_FRONT);
+        h.frames(4);
+        say(&h, "front moved to 2, left in 1");
+        println!("PROBE anchor {:?}", crate::canvas::anchor(&h.app, h.app.dialog.as_ref().unwrap()));
+    }
+
+    #[test]
+    fn rp_remember_and_clear_and_restore() {
+        let mut h = window("2 mm");
+        if let Kind::Fillet { chain, .. } = &mut h.app.dialog.as_mut().unwrap().kind {
+            *chain = true;
+        }
+        h.frames(2);
+        pick(&mut h, TOP_FRONT);
+        add_group(&mut h);
+        pick(&mut h, TOP_BACK);
+        say(&h, "before clear");
+        crate::dialogs::clear_input(h.app.dialog.as_mut().unwrap(), 0);
+        h.frames(4);
+        say(&h, "after clear");
+        let d = h.app.dialog.as_mut().unwrap();
+        let both = [edge_sel(&h.app.session, at(TOP_FRONT)).unwrap(), edge_sel(&h.app.session, at(TOP_LEFT)).unwrap()].to_vec();
+        d.take_box(&h.app.session, both, false);
+        say(&h, "box after clear, group 2 active");
+        groups::remove_group(h.app.dialog.as_mut().unwrap(), 1);
+        say(&h, "back to one group: chain?");
+        h.app.preferences.remember_dialog_values = true;
+        add_group(&mut h);
+        pick(&mut h, TOP_BACK);
+        let d = h.app.dialog.take().unwrap();
+        crate::dialogs::remember(&mut h.app, &d);
+        h.step(&json!({"start":"solid.fillet"})).unwrap();
+        h.frames(4);
+        say(&h, "next window with Remember values on");
+    }
+
+    #[test]
+    fn rp_fit_button() {
+        let mut h = window("2 mm");
+        pick(&mut h, TOP_FRONT);
+        add_group(&mut h);
+        groups::set_radius(h.app.dialog.as_mut().unwrap(), 1, "45 mm");
+        pick(&mut h, TOP_BACK);
+        for _ in 0..300 {
+            h.frames(1);
+            if h.app.preview.error.is_some() {
+                break;
+            }
+        }
+        h.frames(4);
+        say(&h, "group 2 too large");
+        press(&mut h, "dialog:use_fit_size");
+        say(&h, "after Use fit size");
+    }
+
+    #[test]
+    fn rp_definition_and_units() {
+        let mut h = window("2 mm");
+        pick(&mut h, TOP_FRONT);
+        add_group(&mut h);
+        groups::set_radius(h.app.dialog.as_mut().unwrap(), 1, "big = 5 mm");
+        pick(&mut h, TOP_BACK);
+        pick(&mut h, TOP_LEFT);
+        say(&h, "definition typed");
+        for (c, p) in apply_commands(&h.app, h.app.dialog.as_ref().unwrap()).unwrap() {
+            println!("PROBE definition run: {:?}", h.app.run(&c, p));
+        }
+        for units in ["mm", "in"] {
+            let (mut h, id) = scripted(json!([TOP_FRONT, TOP_BACK, TOP_LEFT]), json!(["2", "1 mm + 0.5 mm", "2"]));
+            h.app.session.doc.units = units.into();
+            let saved = |h: &Harness| serde_json::to_value(&h.app.session.doc.feature(id).unwrap().kind).unwrap();
+            let before = saved(&h);
+            h.app.edit_feature(id);
+            h.frames(4);
+            say(&h, &format!("edit in {units}"));
+            let commands = apply_commands(&h.app, h.app.dialog.as_ref().unwrap()).unwrap();
+            crate::dialogs::roll_marker(&mut h.app, None).unwrap();
+            for (command, params) in commands {
+                h.app.run(&command, params).unwrap();
+            }
+            println!("PROBE unchanged in {units}: {}", saved(&h) == before);
+        }
+    }
+
+    #[test]
+    fn rp_small_screen() {
+        let mut h = window("2 mm");
+        h.call("ui.resize", json!({"width":1280,"height":720}));
+        pick(&mut h, TOP_FRONT);
+        h.frames(6);
+        println!("PROBE 720 one group dialog {:?}", h.app.viewport.dialog_rect);
+        for p in [TOP_BACK, TOP_LEFT] {
+            add_group(&mut h);
+            pick(&mut h, p);
+        }
+        h.frames(8);
+        println!("PROBE 720 three groups dialog {:?}", h.app.viewport.dialog_rect);
+        for name in ["dialog:ok", "dialog:cancel", "dialog:fillet_add_group", "dialog:fillet_group_pick_1", "dialog:fillet_group_pick_3"] {
+            println!("PROBE 720 {name} {:?}", scenario::rect_of(name));
+        }
+        let tree = h.output.accesskit_update.as_ref().unwrap();
+        let named: Vec<_> = tree.nodes.iter().filter_map(|(_, n)| Some((n.role(), n.label()?.to_string()))).collect();
+        println!("PROBE labels {:?}", named.iter().filter(|(_, l)| ["Radius", "Pick", "Group", "Remove", "Tangent"].iter().any(|w| l.contains(w))).collect::<Vec<_>>());
+        press(&mut h, "dialog:fillet_group:1:remove");
+        say(&h, "group 1 removed by its button");
+        press(&mut h, "dialog:fillet_group_pick_1");
+        say(&h, "group 1 activated by its button");
+    }
+
+    #[test]
+    fn rp_lost_edge() {
+        let mut h = Harness::new();
+        h.call("ui.resize", json!({"width":1400,"height":1000}));
+        let run = |h: &mut Harness, command: &str, p: Value| h.app.run(command, p).unwrap_or_else(|e| panic!("{command}: {e}"));
+        run(&mut h, "sketch.create", json!({"plane":"XY","name":"BaseSketch"}));
+        run(&mut h, "sketch.rectangle.two_point", json!({"p0":[-50,-30],"p1":[50,30]}));
+        run(&mut h, "sketch.finish", json!({}));
+        run(&mut h, "solid.extrude", json!({"sketch":"BaseSketch","distance":20,"operation":"new"}));
+        run(&mut h, "sketch.create", json!({"plane":"XY","name":"LugSketch"}));
+        run(&mut h, "sketch.rectangle.two_point", json!({"p0":[-70,-10],"p1":[-50,10]}));
+        run(&mut h, "sketch.finish", json!({}));
+        run(&mut h, "solid.extrude", json!({"sketch":"LugSketch","distance":10,"operation":"join"}));
+        let edges = json!([[-70, 0, 10], [0, -30, 20], [0, 30, 20], [50, 0, 20]]);
+        run(&mut h, "solid.fillet", json!({"name":"Round","body":"Body1","radius":1,"edges":edges,"edge_radii":["1","2","3","2"],"tangent_chain":false}));
+        let round = h.app.session.doc.find_feature("Round").unwrap().id;
+        run(&mut h, "sketch.edit", json!({"sketch":"LugSketch"}));
+        run(&mut h, "sketch.delete", json!({"entities":["l1","l2","l3","l4"]}));
+        run(&mut h, "sketch.finish", json!({}));
+        h.app.edit_feature(round);
+        h.frames(4);
+        println!("PROBE lost {:?}", h.app.dialog.as_ref().unwrap().missing_edges);
+        say(&h, "lost edge was the first group's only one");
+    }
 }
