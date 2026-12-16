@@ -24766,7 +24766,7 @@ pub fn pattern_matrices(doc: &Document, st: &ModelState, p: &crate::PatternKind)
 
 /// Pattern placements for a saved feature, including the seed geometry for To Object.
 pub fn feature_pattern_matrices(doc: &Document, st: &ModelState, f: &Feature) -> Result<Vec<[[f64; 4]; 4]>> {
-    own_copies(doc, &doc.evaluation_values(), st, f)
+    own_copies_carried(doc, &doc.evaluation_values(), st, f)
 }
 
 impl PatternKind {
@@ -26862,7 +26862,7 @@ fn copied_features<'a>(
         FeatureKind::Pattern { features, pattern, bodies, components, .. }
             if bodies.is_empty() && components.is_empty() && !doc.is_component_pattern(src.id) =>
         {
-            let mats = own_copies(doc, vals, st, src)?;
+            let mats = own_copies_carried(doc, vals, st, src)?;
             let slots = pattern_slots(vals, &mats, Some(pattern), FeatureId(src.id), false)?;
             Ok(Some((features, slots, skipped_members(pattern))))
         }
@@ -27168,12 +27168,59 @@ fn copy_plan<'a>(
     max_choices: Option<usize>,
     copier: Option<usize>,
 ) -> Result<Vec<FeatureCopies<'a>>> {
+    copy_plan_framed(doc, vals, st, own, features, mats, pattern, pattern.map_or(&[][..], circular_frames), include_skipped, max_choices, copier)
+}
+
+/// The frames a Circular Pattern with a typed axis recorded for its sources (#33678).
+fn circular_frames(pattern: &PatternKind) -> &[crate::PatternSourceFrame] {
+    match pattern {
+        PatternKind::Circular { frames, axis_ref: None, axis_feature: None, .. } => frames,
+        _ => &[],
+    }
+}
+
+/// How far the frame source `src` is kept in has moved, in the pattern's frame, since `frames`
+/// recorded it: `None` where it has not (or `src` has no entry, or has since been moved to
+/// another component). A typed axis was given where the source stood then, so it goes with the
+/// source by this much (#33678).
+fn source_frame_carry(doc: &Document, st: &ModelState, own: u64, src: &Feature, frames: &[crate::PatternSourceFrame]) -> Result<Option<Mat>> {
+    let Some(recorded) = frames.iter().find(|r| r.feature.0 == src.id && r.component == src.component) else {
+        return Ok(None);
+    };
+    let back = crate::mat_inverse(&recorded.frame)
+        .ok_or_else(|| DocError::Invalid("the placement a pattern recorded for its source cannot be undone".into()))?;
+    let carry = crate::mat_mul(&kept_in(doc, st, own, src).unwrap_or(crate::IDENTITY), &back);
+    Ok((!crate::is_identity(&carry)).then_some(carry))
+}
+
+/// Copy transform `m` as it acts once the frame it was made in has moved by `carry`.
+fn carried_with_frame(m: &Mat, carry: &Mat) -> Result<Mat> {
+    let back = crate::mat_inverse(carry).ok_or_else(|| DocError::Invalid("a placement a pattern's copies are carried by is singular".into()))?;
+    Ok(crate::mat_mul(&crate::mat_mul(carry, m), &back))
+}
+
+/// [`copy_plan`] with the frames a Circular Pattern recorded for its sources.
+#[allow(clippy::too_many_arguments)]
+fn copy_plan_framed<'a>(
+    doc: &'a Document,
+    vals: &BTreeMap<String, Value>,
+    st: &ModelState,
+    own: u64,
+    features: &[FeatureId],
+    mats: &[Mat],
+    pattern: Option<&PatternKind>,
+    frames: &[crate::PatternSourceFrame],
+    include_skipped: bool,
+    max_choices: Option<usize>,
+    copier: Option<usize>,
+) -> Result<Vec<FeatureCopies<'a>>> {
     #[allow(clippy::too_many_arguments)]
     fn walk<'a>(
         doc: &'a Document,
         vals: &BTreeMap<String, Value>,
         st: &ModelState,
         own: u64,
+        frames: &[crate::PatternSourceFrame],
         features: &[FeatureId],
         mats: &[PatternSlot],
         scopes: &mut Vec<PatternScope>,
@@ -27189,6 +27236,23 @@ fn copy_plan<'a>(
                 continue;
             }
             let src = source_feature(doc, *id)?;
+            // A typed axis goes with the frame its source is kept in, from where it stood when the
+            // pattern was made (#33678): the copies are moved by what that frame has moved since.
+            let frame_carry = if depth == 0 { source_frame_carry(doc, st, own, src, frames)? } else { None };
+            let carried_slots;
+            let mats = match frame_carry {
+                Some(carry) => {
+                    carried_slots = mats
+                        .iter()
+                        .map(|slot| {
+                            let transform = slot.transform.as_ref().map(|m| carried_with_frame(m, &carry)).transpose()?;
+                            Ok::<_, DocError>(PatternSlot { transform, number: slot.number, steps: slot.steps.clone() })
+                        })
+                        .collect::<Result<Vec<_>>>()?;
+                    &carried_slots[..]
+                }
+                None => mats,
+            };
             // The Moves made on its bodies after `src` and before the pattern or mirror that
             // copies it (`within`): a copy is first carried the way they carried `src`'s result.
             // A source that copies its bodies as they are now needs no carry; nested under an
@@ -27269,7 +27333,7 @@ fn copy_plan<'a>(
                 .collect();
             scopes.push(PatternScope::new(inner_mats.len(), excluded));
             for (g, c) in parts.iter().zip(carried_parts) {
-                walk(doc, vals, st, own, std::slice::from_ref(g), &moved_by(c), scopes, depth + 1, out, remaining, index, top)?;
+                walk(doc, vals, st, own, frames, std::slice::from_ref(g), &moved_by(c), scopes, depth + 1, out, remaining, index, top)?;
             }
             scopes.pop();
             for (scope, (first, width)) in scopes.iter_mut().zip(previous) {
@@ -27284,7 +27348,7 @@ fn copy_plan<'a>(
     let mut out = Vec::new();
     let slots = pattern_slots(vals, mats, pattern, FeatureId::DANGLING, include_skipped)?;
     let mut remaining = max_choices;
-    walk(doc, vals, st, own, features, &slots, &mut scopes, 0, &mut out, &mut remaining, copier, copier)?;
+    walk(doc, vals, st, own, frames, features, &slots, &mut scopes, 0, &mut out, &mut remaining, copier, copier)?;
     Ok(out)
 }
 
@@ -27413,6 +27477,49 @@ fn own_copies(doc: &Document, vals: &BTreeMap<String, Value>, st: &ModelState, f
     }
 }
 
+/// The frames a Circular Pattern with a typed axis, made now in component `own` of `features`,
+/// records for its sources (#33678): where the frame each is kept in stands in `own`'s frame. A
+/// source kept in `own`'s own frame has none: the axis cannot leave it.
+pub fn circular_source_frames(doc: &Document, st: &ModelState, own: u64, features: &[FeatureId]) -> Vec<crate::PatternSourceFrame> {
+    let mut out: Vec<crate::PatternSourceFrame> = Vec::new();
+    for id in features {
+        let Some(src) = doc.feature(id.0) else { continue };
+        let frame = kept_in(doc, st, own, src);
+        if (src.component == own && frame.is_none()) || out.iter().any(|r| r.feature == *id) {
+            continue;
+        }
+        out.push(crate::PatternSourceFrame { feature: *id, component: src.component, frame: frame.unwrap_or(crate::IDENTITY) });
+    }
+    out
+}
+
+/// [`own_copies`], moved as the frame the sources are kept in has moved since a typed-axis
+/// Circular Pattern recorded it, where its sources share one motion (#33678): the copies as they
+/// are built, for a pattern that is copied again, listed or exported. Sources that moved
+/// differently are carried one by one in [`copy_plan`] alone.
+fn own_copies_carried(doc: &Document, vals: &BTreeMap<String, Value>, st: &ModelState, f: &Feature) -> Result<Vec<Mat>> {
+    let mats = own_copies(doc, vals, st, f)?;
+    let FeatureKind::Pattern { pattern, features, bodies, .. } = &f.kind else { return Ok(mats) };
+    let frames = circular_frames(pattern);
+    if frames.is_empty() || !bodies.is_empty() {
+        return Ok(mats);
+    }
+    let mut common: Option<Option<Mat>> = None;
+    for id in features {
+        let Some(src) = doc.feature(id.0).filter(|src| !src.suppressed) else { continue };
+        let carry = source_frame_carry(doc, st, f.component, src, frames)?;
+        match &common {
+            None => common = Some(carry),
+            Some(first) if *first == carry => {}
+            Some(_) => return Ok(mats),
+        }
+    }
+    match common.flatten() {
+        Some(carry) => mats.iter().map(|m| carried_with_frame(m, &carry)).collect(),
+        None => Ok(mats),
+    }
+}
+
 /// The transform of mirror `f`'s one copy, across `plane`, in its component's frame.
 fn mirror_copy(doc: &Document, vals: &BTreeMap<String, Value>, st: &ModelState, f: &Feature, plane: &PlaneRef) -> Result<Mat> {
     let plane = match plane {
@@ -27433,7 +27540,11 @@ fn copy_instances(
     features: &[FeatureId],
     mats: &[Mat],
 ) -> Result<Vec<Mat>> {
-    let plan = copy_plan(doc, vals, st, f.component, features, mats, None, true, None, doc.feature_index(f.id))?;
+    let frames: &[crate::PatternSourceFrame] = match &f.kind {
+        FeatureKind::Pattern { pattern, .. } => circular_frames(pattern),
+        _ => &[],
+    };
+    let plan = copy_plan_framed(doc, vals, st, f.component, features, mats, None, frames, true, None, doc.feature_index(f.id))?;
     let len = plan.iter().flat_map(|(_, copies, _)| copies.iter().map(|p| p.instance)).max().unwrap_or(0).max(mats.len());
     let mut all = vec![crate::IDENTITY; len];
     for (slot, m) in all.iter_mut().zip(mats) {

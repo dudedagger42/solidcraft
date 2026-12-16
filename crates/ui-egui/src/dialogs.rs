@@ -14623,7 +14623,7 @@ pub fn for_feature(app: &SolveApp, id: u64, marker: Option<usize>) -> Option<Dia
                     d.awaiting_pick = false;
                     d
                 }
-                PatternKind::Circular { origin, axis, count, angle, alignment, reversed, axis_ref, axis_feature, skip, skip_members } => {
+                PatternKind::Circular { origin, axis, count, angle, alignment, reversed, axis_ref, axis_feature, skip, skip_members, .. } => {
                     let mut d = start("solid.pattern.circular")?;
                     d.extra.insert("alignment".into(), json!(alignment));
                     d.extra.insert("reversed".into(), json!(reversed));

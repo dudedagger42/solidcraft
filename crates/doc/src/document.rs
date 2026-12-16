@@ -5335,6 +5335,16 @@ pub enum PatternAddress {
     Steps(Vec<PatternStep>),
 }
 
+/// The frame a source feature of a Circular Pattern was kept in, in the pattern's frame, when the
+/// pattern was made, and the component the source was in then: the entry is not used once the
+/// source is moved to another component.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PatternSourceFrame {
+    pub feature: FeatureId,
+    pub component: u64,
+    pub frame: crate::Mat,
+}
+
 /// A copy's stable placement, source feature, and semantic source member.
 /// For body patterns the source feature is 0; the key stores the body and occurrence path.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -5492,6 +5502,12 @@ pub enum PatternKind {
         /// `origin` and `axis` are where it was when the pattern was made.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         axis_feature: Option<FeatureId>,
+        /// For a typed axis (no `axis_ref`, no `axis_feature`) on features kept in another frame
+        /// than the pattern's: where each source's frame stood, in the pattern's frame, when the
+        /// pattern was made. The axis was typed there, so it is carried with the source from
+        /// there (#33678). A source with no entry is copied about the axis as it stands now.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        frames: Vec<PatternSourceFrame>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         skip: Vec<PatternAddress>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]

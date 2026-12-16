@@ -89,6 +89,7 @@ impl Walk for crate::PatternMember {
         }
     }
 }
+impl Walk for crate::PatternSourceFrame {}
 impl Walk for u32 {}
 impl Walk for crate::newer_file::RawFeature {}
 impl<T: Walk> Walk for Box<T> {

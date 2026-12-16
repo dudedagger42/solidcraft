@@ -413,6 +413,210 @@ fn a_circular_feature_pattern_made_at_the_top_level_keeps_its_copies_when_the_co
     }
 }
 
+/// The issue's design: `Part` (not grounded) holds a 120 x 120 x 10 `Plate` centred on the Z axis
+/// and a 20 x 10 x 4 `Pocket` cut at x = 40; the top level is active again after.
+fn plate_with_a_pocket_in_a_part(part: &str) -> Session {
+    let mut s = Session::default();
+    run(&mut s, "component.create", json!({"name": part, "grounded": false}));
+    run(&mut s, "solid.box", json!({"length": 120, "width": 120, "height": 10, "corner": [-60, -60, 0], "body_name": format!("Plate{part}")}));
+    run(
+        &mut s,
+        "solid.box",
+        json!({"length": 20, "width": 10, "height": 4, "corner": [30, -5, 6], "operation": "cut", "name": format!("Pocket{part}")}),
+    );
+    run(&mut s, "component.activate", json!({"component": "root"}));
+    s
+}
+
+/// A circular pattern of the part's pocket about the world Z axis, 4 copies, made at the top level.
+fn pattern_the_pocket(s: &mut Session, part: &str) -> Value {
+    let pocket = format!("Pocket{part}");
+    run(s, "solid.pattern.circular", json!({"features": [pocket], "axis": {"origin": [0, 0, 0], "dir": [0, 0, 1]}, "count": 4, "name": "Ring"}))
+}
+
+const FULL_RING: f64 = 120.0 * 120.0 * 10.0 - 4.0 * 800.0;
+
+/// Where the pocket floors of `body` are from the middle of them, as the body is kept: four at
+/// 40 mm round the plate's centre when the ring is whole.
+fn ring_of_pockets(s: &mut Session, body: &str) -> Vec<[i64; 2]> {
+    let faces = run(s, "model.faces", json!({"body": body}));
+    let floors: Vec<[f64; 2]> = faces["faces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["plane_normal"][2].as_f64().is_some_and(|z| z.abs() > 0.999) && f["area"].as_f64().is_some_and(|a| (a - 200.0).abs() < 1e-6))
+        .map(|f| [f["centroid"][0].as_f64().unwrap(), f["centroid"][1].as_f64().unwrap()])
+        .collect();
+    let n = floors.len().max(1) as f64;
+    let (mx, my) = (floors.iter().map(|p| p[0]).sum::<f64>() / n, floors.iter().map(|p| p[1]).sum::<f64>() / n);
+    let mut out: Vec<[i64; 2]> = floors.iter().map(|p| [(p[0] - mx).round() as i64, (p[1] - my).round() as i64]).collect();
+    out.sort();
+    out
+}
+
+fn four_at_forty() -> Vec<[i64; 2]> {
+    vec![[-40, 0], [0, -40], [0, 40], [40, 0]]
+}
+
+fn whole_ring(s: &mut Session, body: &str, case: &str) {
+    let v = volume(s);
+    assert!((v - FULL_RING).abs() < 1e-6, "{case}: volume {v}, expected {FULL_RING}");
+    assert_eq!(ring_of_pockets(s, body), four_at_forty(), "{case}");
+}
+
+/// #33678: a circular pattern of a part's feature made at the top level, about a typed axis, goes
+/// with the part: moved, turned, saved and reopened, moved again, edited and undone, the four
+/// pockets stay where they were cut in the part.
+#[test]
+fn a_top_level_circular_feature_pattern_follows_its_part_through_moves_turns_reopen_and_undo() {
+    let mut s = plate_with_a_pocket_in_a_part("Part");
+    pattern_the_pocket(&mut s, "Part");
+    whole_ring(&mut s, "PlatePart", "made");
+    run(&mut s, "occurrence.move", json!({"occurrence": "Part:1", "translate": [50, 0, 0]}));
+    whole_ring(&mut s, "PlatePart", "moved");
+    run(&mut s, "occurrence.move", json!({"occurrence": "Part:1", "space": "world", "axis": [0, 0, 1], "angle": "90 deg", "origin": [50, 0, 0]}));
+    whole_ring(&mut s, "PlatePart", "turned");
+    run(&mut s, "occurrence.move", json!({"occurrence": "Part:1", "translate": [0, 30, 20]}));
+    whole_ring(&mut s, "PlatePart", "moved and lifted");
+
+    let mut reopened = Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap());
+    whole_ring(&mut reopened, "PlatePart", "reopened");
+    run(&mut reopened, "occurrence.move", json!({"occurrence": "Part:1", "translate": [-70, 10, 0]}));
+    whole_ring(&mut reopened, "PlatePart", "moved after reopening");
+
+    run(&mut s, "edit.undo", json!({}));
+    whole_ring(&mut s, "PlatePart", "move undone");
+    run(&mut s, "edit.redo", json!({}));
+    whole_ring(&mut s, "PlatePart", "move redone");
+}
+
+/// A part already moved before the pattern was made is patterned about the axis where it was
+/// typed: the pocket at world x = 90 turned about the world Z axis misses the plate, as before.
+/// What was recorded is that placement, so a further move still carries the axis with the part.
+#[test]
+fn a_circular_feature_pattern_made_after_the_part_moved_reads_its_axis_where_the_part_stood() {
+    let mut s = plate_with_a_pocket_in_a_part("Part");
+    run(&mut s, "occurrence.move", json!({"occurrence": "Part:1", "translate": [50, 0, 0]}));
+    pattern_the_pocket(&mut s, "Part");
+    let one_pocket = 120.0 * 120.0 * 10.0 - 800.0;
+    assert!((volume(&mut s) - one_pocket).abs() < 1e-6, "{}", volume(&mut s));
+    let f = s.doc.features.last().unwrap();
+    let solidcraft_doc::FeatureKind::Pattern { pattern: solidcraft_doc::PatternKind::Circular { frames, .. }, .. } = &f.kind else {
+        panic!("not a circular pattern");
+    };
+    assert_eq!(frames.len(), 1, "{frames:?}");
+    assert!((frames[0].frame[3][0] - 50.0).abs() < 1e-9, "{:?}", frames[0].frame);
+    run(&mut s, "occurrence.move", json!({"occurrence": "Part:1", "translate": [10, 0, 0]}));
+    assert!((volume(&mut s) - one_pocket).abs() < 1e-6, "{}", volume(&mut s));
+}
+
+/// A design saved before the frames were recorded is copied about the axis where it was typed, as
+/// it always was: the ring is whole until the part moves, then only the original pocket is left.
+#[test]
+fn a_circular_feature_pattern_saved_without_frames_keeps_its_axis_in_the_design() {
+    let mut s = plate_with_a_pocket_in_a_part("Part");
+    pattern_the_pocket(&mut s, "Part");
+    let mut json: Value = serde_json::from_str(&s.doc.to_json()).unwrap();
+    let mut stripped = 0;
+    for feature in json["features"].as_array_mut().unwrap() {
+        if let Some(pattern) = feature.get_mut("pattern").and_then(Value::as_object_mut)
+            && pattern.remove("frames").is_some()
+        {
+            stripped += 1;
+        }
+    }
+    assert_eq!(stripped, 1, "the pattern saves its frames");
+    let mut old = Session::new(solidcraft_doc::Document::from_json(&json.to_string()).unwrap());
+    whole_ring(&mut old, "PlatePart", "opened");
+    run(&mut old, "occurrence.move", json!({"occurrence": "Part:1", "translate": [50, 0, 0]}));
+    let v = volume(&mut old);
+    assert!((v - (FULL_RING + 3.0 * 800.0)).abs() < 1e-6, "{v}");
+    let id = old.doc.features.last().unwrap().id;
+    eprintln!("PROBE warning after the move: {:?}", old.model.result(id).map(|r| (r.error.clone(), r.warning.clone())));
+}
+
+/// Editing the pattern after the part moved: changing only the count, or sending the axis the
+/// dialog showed (the Z axis), keeps the copies with the part; a new axis is read where the part
+/// stands then.
+#[test]
+fn editing_a_circular_feature_pattern_after_its_part_moved_keeps_its_copies() {
+    let mut s = plate_with_a_pocket_in_a_part("Part");
+    pattern_the_pocket(&mut s, "Part");
+    run(&mut s, "occurrence.move", json!({"occurrence": "Part:1", "translate": [50, 0, 0]}));
+    whole_ring(&mut s, "PlatePart", "moved");
+    let edit = |s: &mut Session, params: Value| run(s, "timeline.redefine", json!({"feature": "Ring", "command": "solid.pattern.circular", "params": params}));
+    edit(&mut s, json!({"features": ["PocketPart"], "axis": "Z", "count": 6}));
+    let v = volume(&mut s);
+    assert!((v - (120.0 * 120.0 * 10.0 - 6.0 * 800.0)).abs() < 1e-6, "count 6: {v}");
+    edit(&mut s, json!({"features": ["PocketPart"], "axis": "Z", "count": 4}));
+    whole_ring(&mut s, "PlatePart", "count 4 again");
+    edit(&mut s, json!({"features": ["PocketPart"], "axis": {"origin": [0, 0, 0], "dir": [0, 0, 1]}, "count": 4}));
+    whole_ring(&mut s, "PlatePart", "axis sent as shown");
+    // A new axis, through where the part's middle stands now.
+    edit(&mut s, json!({"features": ["PocketPart"], "axis": {"origin": [50, 0, 0], "dir": [0, 0, 1]}, "count": 4}));
+    whole_ring(&mut s, "PlatePart", "a new axis");
+    run(&mut s, "occurrence.move", json!({"occurrence": "Part:1", "translate": [0, 25, 0]}));
+    whole_ring(&mut s, "PlatePart", "a new axis, then moved");
+}
+
+/// Sources in two parts: each is patterned about the axis as it stood in its own part, so moving
+/// one part leaves the other's ring where it was.
+#[test]
+fn a_circular_feature_pattern_of_two_parts_carries_the_axis_with_each() {
+    let mut s = Session::default();
+    for part in ["A", "B"] {
+        run(&mut s, "component.create", json!({"name": part, "grounded": false}));
+        run(&mut s, "solid.box", json!({"length": 120, "width": 120, "height": 10, "corner": [-60, -60, 0], "body_name": format!("Plate{part}")}));
+        run(
+            &mut s,
+            "solid.box",
+            json!({"length": 20, "width": 10, "height": 4, "corner": [30, -5, 6], "operation": "cut", "name": format!("Pocket{part}")}),
+        );
+        run(&mut s, "component.activate", json!({"component": "root"}));
+    }
+    run(&mut s, "solid.pattern.circular", json!({"features": ["PocketA", "PocketB"], "axis": "Z", "count": 4, "name": "Ring"}));
+    let each = |s: &mut Session| {
+        let m = run(s, "inspect.measure", json!({}));
+        let volume_of = |name: &str| {
+            m["bodies"].as_array().unwrap().iter().find(|b| b["name"] == name).and_then(|b| b["volume_mm3"].as_f64()).unwrap_or(f64::NAN)
+        };
+        (volume_of("PlateA"), volume_of("PlateB"))
+    };
+    let (a, b) = each(&mut s);
+    assert!((a - FULL_RING).abs() < 1e-6 && (b - FULL_RING).abs() < 1e-6, "{a} {b}");
+    run(&mut s, "occurrence.move", json!({"occurrence": "B:1", "translate": [50, 0, 0]}));
+    let (a, b) = each(&mut s);
+    assert!((a - FULL_RING).abs() < 1e-6 && (b - FULL_RING).abs() < 1e-6, "B moved: {a} {b}");
+    run(&mut s, "occurrence.move", json!({"occurrence": "A:1", "translate": [0, 40, 0]}));
+    let (a, b) = each(&mut s);
+    assert!((a - FULL_RING).abs() < 1e-6 && (b - FULL_RING).abs() < 1e-6, "A moved: {a} {b}");
+}
+
+/// The copies a pattern lists and previews are the ones it builds: through the part's middle
+/// where it stands now, not about the axis as typed.
+#[test]
+fn a_circular_feature_pattern_lists_and_previews_its_copies_where_they_are_built() {
+    let mut s = plate_with_a_pocket_in_a_part("Part");
+    pattern_the_pocket(&mut s, "Part");
+    run(&mut s, "occurrence.move", json!({"occurrence": "Part:1", "translate": [50, 0, 0]}));
+    let f = s.doc.features.last().unwrap();
+    let mut at: Vec<[i64; 2]> = solidcraft_doc::feature_pattern_matrices(&s.doc, &s.model.state(), f)
+        .unwrap()
+        .iter()
+        .map(|m| [m[3][0].round() as i64, m[3][1].round() as i64])
+        .collect();
+    at.sort();
+    assert_eq!(at, [[50, -50], [50, 50], [100, 0]]);
+
+    let id = f.id;
+    let params = json!({"features": ["PocketPart"], "axis": "Z", "count": 4});
+    let info = s.pattern_marker_info_for_edit("solid.pattern.circular", &params, Some(id)).unwrap();
+    let mut centres: Vec<[i64; 2]> = info.markers.iter().map(|m| [m.positions[0].x.round() as i64, m.positions[0].y.round() as i64]).collect();
+    centres.sort();
+    centres.dedup();
+    assert_eq!(centres, [[10, 0], [50, -40], [50, 40]]);
+}
+
 #[test]
 fn rectangular_hole_pattern_warns_for_copies_that_miss_and_clears_after_edit() {
     let mut s = Session::default();

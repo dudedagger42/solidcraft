@@ -278,6 +278,7 @@ pub use eval::emboss_middle;
 pub use eval::emboss_placement;
 pub use eval::face_point_names;
 pub use eval::face_point_state;
+pub use eval::circular_source_frames;
 pub use eval::feature_pattern_matrices;
 pub use eval::from_slope_height;
 pub use eval::hole_direction_at;

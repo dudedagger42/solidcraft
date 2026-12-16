@@ -1121,6 +1121,25 @@ fn finish_decode(
         {
             return Err(DocError::Invalid(format!("damaged design: feature `{}` has an invalid profile frame", feature.name)));
         }
+        if let crate::FeatureKind::Pattern { pattern: crate::PatternKind::Circular { frames, .. }, .. } = &feature.kind {
+            if frames.len() > crate::MAX_PLACEMENTS {
+                return Err(DocError::Invalid(format!("damaged design: feature `{}` has too many recorded source frames", feature.name)));
+            }
+            for recorded in frames {
+                let frame = &recorded.frame;
+                if !frame.iter().flatten().all(|v| v.is_finite())
+                    || frame[3][..3].iter().any(|v| v.abs() > 1e9)
+                    || [frame[0][3], frame[1][3], frame[2][3]].iter().any(|v| v.abs() > 1e-9)
+                    || (frame[3][3] - 1.0).abs() > 1e-9
+                    || crate::mat_inverse(frame).is_none()
+                {
+                    return Err(DocError::Invalid(format!("damaged design: feature `{}` has an invalid recorded source frame", feature.name)));
+                }
+                if !component_ids.contains(&recorded.component) {
+                    return Err(DocError::Invalid(format!("damaged design: feature `{}` records a source frame in an unknown component", feature.name)));
+                }
+            }
+        }
         if let crate::FeatureKind::CapturePosition { moves, joints } = &feature.kind {
             if moves.len() > crate::MAX_PLACEMENTS || joints.len() > crate::MAX_PLACEMENTS {
                 return Err(DocError::Invalid(format!("damaged design: feature `{}` has too many captured entries", feature.name)));

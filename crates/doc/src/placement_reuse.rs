@@ -353,6 +353,7 @@ fn local_pattern_kind(doc: &Document, before: &ModelState, components: &HashMap<
             reversed: _,
             axis_ref,
             axis_feature,
+            frames: _,
             skip: _,
             skip_members: _,
         } => axis_ref.is_none() && axis_feature.is_none(),

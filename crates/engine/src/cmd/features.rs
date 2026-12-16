@@ -5213,6 +5213,7 @@ fn finish_pattern(
     // what it saved, so an older design's copies stay blended one by one and keep their face names.
     let blend_copies_together = previous.is_none_or(|k| matches!(k, FeatureKind::Pattern { blend_copies_together: true, .. }));
     if comps.is_empty() && paths.is_empty() {
+        record_source_frames(s, &features, &mut pattern, previous);
         let is_comp_pattern = bodies.is_empty()
             && !features.is_empty()
             && s.doc.classify_pattern_features(&features, s.doc.marker).map_err(|e| bad("pattern", e.to_string()))?;
@@ -5695,6 +5696,46 @@ fn rectangular_pattern_input(s: &Session, p: &Value) -> Result<PatternInput> {
 }
 
 /// A saved path keeps its original start rule and keeps its frame rule while orientation is unchanged.
+/// The component a pattern of `features` is added to, as [`add_copy_of_features`] chooses it.
+fn pattern_home(s: &Session, features: &[solidcraft_doc::FeatureId]) -> u64 {
+    let mut owners: Vec<u64> = features.iter().filter_map(|f| s.doc.feature(f.0)).map(|f| f.component).collect();
+    owners.sort_unstable();
+    owners.dedup();
+    let [owner] = owners.as_slice() else { return s.active_component };
+    if *owner == s.active_component || !crate::frames::placed(s) {
+        return s.active_component;
+    }
+    let state = s.model.state();
+    if features.iter().all(|f| state.bodies.iter().any(|b| b.feature == f.0)) { *owner } else { s.active_component }
+}
+
+/// A Circular Pattern about a typed axis records where each source's frame stands in the
+/// pattern's, so that the axis goes with a source that is moved afterwards (#33678). An edit
+/// that keeps the axis keeps what was recorded: the dialog sends back the axis it was shown, and
+/// reading it again where the component stands now would leave the copies behind. A new axis is
+/// read where the sources stand now.
+fn record_source_frames(s: &Session, features: &[solidcraft_doc::FeatureId], pattern: &mut solidcraft_doc::PatternKind, previous: Option<&FeatureKind>) {
+    use solidcraft_doc::PatternKind;
+    let PatternKind::Circular { origin, axis, axis_ref: None, axis_feature: None, frames, .. } = pattern else { return };
+    let doc = s.placed_document();
+    let state = s.model.state();
+    let mut recorded = solidcraft_doc::circular_source_frames(&doc, &state, pattern_home(s, features), features);
+    if let Some(FeatureKind::Pattern {
+        pattern: PatternKind::Circular { origin: was_origin, axis: was_axis, axis_ref: None, axis_feature: None, frames: was, .. },
+        ..
+    }) = previous
+        && was_origin == origin
+        && was_axis == axis
+    {
+        for r in &mut recorded {
+            if let Some(kept) = was.iter().find(|k| k.feature == r.feature && k.component == r.component) {
+                *r = kept.clone();
+            }
+        }
+    }
+    *frames = recorded;
+}
+
 fn keep_path_pattern_placement(previous: &FeatureKind, pattern: &mut solidcraft_doc::PatternKind) {
     use solidcraft_doc::PatternKind;
     if let (
@@ -5735,6 +5776,7 @@ impl Session {
         if let Some(feature) = editing.and_then(|id| self.doc.feature(id)) {
             keep_path_pattern_placement(&feature.kind, &mut pattern);
         }
+        record_source_frames(self, &features, &mut pattern, editing.and_then(|id| self.doc.feature(id)).map(|feature| &feature.kind));
         let mut kind = FeatureKind::Pattern {
             features,
             pattern,
@@ -5996,6 +6038,7 @@ fn circular_pattern_input(s: &Session, p: &Value) -> Result<PatternInput> {
         reversed: super::reversed_param(p, "reversed", cmd)?,
         axis_ref,
         axis_feature,
+        frames: Vec::new(),
         skip,
         skip_members,
     };
