@@ -4016,7 +4016,12 @@ fn plan_face(
                 .collect();
             fan.extend(
                 cap_fan(&cap.copies, &ring_ids, &nodes, &pos)
-                    .ok_or_else(|| fail("a pole's cap cannot be fanned in (u, v)"))?,
+                    .ok_or_else(|| {
+                        eprintln!("PROBE reach {reach} copies {:?}", cap.copies.iter().map(|&k| (nodes[k], pos[k])).collect::<Vec<_>>());
+                        eprintln!("PROBE before {:?} after {:?}", nodes[cap.before], nodes[cap.after]);
+                        eprintln!("PROBE ring {:?}", ring_ids.iter().map(|&k| nodes[k]).collect::<Vec<_>>());
+                        fail("a pole's cap cannot be fanned in (u, v)")
+                    })?,
             );
             ring_sides.extend(ring_ids.windows(2).filter_map(|w| {
                 Some((

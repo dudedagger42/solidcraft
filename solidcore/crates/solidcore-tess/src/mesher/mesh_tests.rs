@@ -2037,17 +2037,12 @@ fn probe_patch(amp: f64, nv: usize) -> brep::Brep {
 
 #[test]
 fn probe_pole_cap() {
-    for amp in [0.0, 0.1, 0.3] {
-        for nv in [60usize, 240] {
-            let b = probe_patch(amp, nv);
-            eprintln!("validate: {:?}", b.validate().err());
-            for chord in [2e-2, 1e-2, 5e-3, 3e-3, 2e-3, 1e-3, 5e-4, 2e-4, 1e-4] {
-                let r = crate::mesh(&b, &MeshSpec::chord(chord), 1.3, None);
-                match r {
-                    Ok((plan, _)) => eprintln!("amp {amp} nv {nv} chord {chord}: ok, {} faces tris {}", plan.faces.len(), plan.evaluate().0.triangles.len()),
-                    Err(e) => eprintln!("amp {amp} nv {nv} chord {chord}: ERR {}", e.to_string().chars().take(140).collect::<String>()),
-                }
-            }
+    for (amp, chord) in [(0.3, 2e-2), (0.1, 2e-2), (0.3, 1.5e-2), (0.3, 1.2e-2), (0.3, 8e-3), (0.5, 1e-2), (0.5, 5e-3), (0.5, 2e-3), (0.7, 1e-3), (0.7, 3e-3), (0.7, 1e-2)] {
+        let b = probe_patch(amp, 120);
+        let r = crate::mesh(&b, &MeshSpec::chord(chord), 1.3, None);
+        match r {
+            Ok(_) => eprintln!("amp {amp} chord {chord}: ok"),
+            Err(e) => eprintln!("amp {amp} chord {chord}: ERR {}", e.to_string().chars().take(140).collect::<String>()),
         }
     }
 }
