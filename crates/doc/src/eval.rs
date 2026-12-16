@@ -9522,20 +9522,6 @@ fn placement_digest(doc: &Document, f: &Feature, st: Option<&ModelState>, compon
                 reads.drawn_targets(st, f);
             }
         }
-        // A thread's face naming looks at the bodies that stand in its target's box
-        // ([`Feature::reads`]): each is read where it is placed from the target's frame, so a
-        // neighbour that moves with the target leaves the thread alone, and one that moves
-        // against it builds it again.
-        FeatureKind::Thread { target_bodies, modeled: true, .. } if !target_bodies.is_empty() => {
-            if let Some(st) = st
-                && let Some(near) = thread_neighbours(st, f, target_bodies)
-            {
-                frame = st.body(&target_bodies[0]).map(|b| body_world(doc, b));
-                for name in near {
-                    reads.placed_body(Some(st), &name);
-                }
-            }
-        }
         // Joins, cuts and intersects meet their targets where those are placed (#3383).
         kind if drawn_tools_change_bodies(kind) => reads.drawn_targets(st, f),
         // So does a hole at sketch points, in its sketch's frame (#17623).
