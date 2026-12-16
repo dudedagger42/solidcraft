@@ -12247,3 +12247,340 @@ fn invalid_component_pattern_reports_transform_reason() {
     assert!(warning.contains(&format!("component pattern {id}:")), "{reply}");
     assert!(warning.contains("the pattern's extent must be greater than zero"), "{reply}");
 }
+
+mod probe33678 {
+    use super::*;
+
+    fn go(s: &mut Session, id: &str, p: Value) -> Option<Value> {
+        match s.execute(id, &p) {
+            Ok(v) => {
+                if !v["warning"].is_null() {
+                    println!("    {id} warns: {}", v["warning"]);
+                }
+                Some(v)
+            }
+            Err(e) => {
+                println!("    {id} {p} REFUSED: {e}");
+                None
+            }
+        }
+    }
+
+    fn vols(s: &mut Session) -> Vec<(String, f64)> {
+        let m = run(s, "inspect.measure", json!({}));
+        let mut v: Vec<(String, f64)> = m["bodies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| (b["name"].as_str().unwrap_or("").to_string(), (b["volume_mm3"].as_f64().unwrap_or(f64::NAN) * 1e3).round() / 1e3))
+            .collect();
+        v.sort_by(|a, b| a.0.cmp(&b.0));
+        v
+    }
+
+    fn fresh(s: &Session) -> Result<Session, String> {
+        solidcraft_doc::Document::from_json(&s.doc.to_json()).map(Session::new).map_err(|e| e.to_string())
+    }
+
+    fn stripped(s: &Session) -> Session {
+        let mut j: Value = serde_json::from_str(&s.doc.to_json()).unwrap();
+        for f in j["features"].as_array_mut().unwrap() {
+            if let Some(p) = f.get_mut("pattern").and_then(Value::as_object_mut) {
+                p.remove("frames");
+            }
+        }
+        Session::new(solidcraft_doc::Document::from_json(&j.to_string()).unwrap())
+    }
+
+    fn show(tag: &str, s: &mut Session) {
+        println!("PROBE {tag}: {:?}", vols(s));
+        let boxes = body_boxes(s);
+        match fresh(s) {
+            Ok(mut f) => {
+                let (a, b) = (vols(s), vols(&mut f));
+                let same = a == b && {
+                    let g = body_boxes(&mut f);
+                    g.len() == boxes.len() && g.iter().flatten().flatten().zip(boxes.iter().flatten().flatten()).all(|(x, y)| (x - y).abs() < 1e-6)
+                };
+                println!("PROBE {tag}: REOPENS, fresh == live: {same}{}", if same { String::new() } else { format!(" fresh {b:?} {:?} live {boxes:?}", body_boxes(&mut f)) });
+            }
+            Err(e) => println!("PROBE {tag}: *** WILL NOT REOPEN: {e}"),
+        }
+        for f in &s.doc.features {
+            if let solidcraft_doc::FeatureKind::Pattern { pattern: solidcraft_doc::PatternKind::Circular { frames, origin, .. }, .. } = &f.kind {
+                println!("    {} in {} origin {:?} frames {:?}", f.name, f.component, origin, frames.iter().map(|r| (r.feature.0, r.component, r.frame[3])).collect::<Vec<_>>());
+            }
+        }
+    }
+
+    fn plate(s: &mut Session, tag: &str) {
+        run(s, "solid.box", json!({"length": 120, "width": 120, "height": 10, "corner": [-60, -60, 0], "body_name": format!("Plate{tag}"), "name": format!("Base{tag}")}));
+        run(s, "solid.box", json!({"length": 20, "width": 10, "height": 4, "corner": [30, -5, 6], "operation": "cut", "name": format!("Pocket{tag}")}));
+    }
+
+    fn act(s: &mut Session, c: &str) {
+        run(s, "component.activate", json!({"component": c}));
+    }
+
+    fn ring(s: &mut Session, feats: Value, name: &str, count: u32) {
+        run(s, "solid.pattern.circular", json!({"features": feats, "axis": {"origin": [0, 0, 0], "dir": [0, 0, 1]}, "count": count, "name": name}));
+    }
+
+    fn mv(s: &mut Session, o: &str, t: [f64; 3]) {
+        run(s, "occurrence.move", json!({"occurrence": o, "translate": t}));
+    }
+
+    /// Asm > Sub with the plate; the ring in Asm.
+    fn nested() -> Session {
+        let mut s = Session::default();
+        run(&mut s, "component.create", json!({"name": "Asm", "grounded": false}));
+        run(&mut s, "component.create", json!({"name": "Sub", "parent": "Asm", "grounded": false}));
+        plate(&mut s, "S");
+        act(&mut s, "Asm");
+        ring(&mut s, json!(["PocketS"]), "Ring", 4);
+        act(&mut s, "root");
+        s
+    }
+
+    #[test]
+    fn p01_move_features_out_then_delete_component() {
+        let mut s = plate_with_a_pocket_in_a_part("Part");
+        pattern_the_pocket(&mut s, "Part");
+        mv(&mut s, "Part:1", [50.0, 0.0, 0.0]);
+        show("p01 moved", &mut s);
+        let ids: Vec<u64> = s.doc.features.iter().filter(|f| f.component != 0).map(|f| f.id).collect();
+        go(&mut s, "component.move_features", json!({"features": ids, "component": "root"})).or_else(|| go(&mut s, "component.move_features", json!({"features": ids, "component": 0})));
+        show("p01 features moved to the root", &mut s);
+        go(&mut s, "component.delete", json!({"component": "Part"}));
+        show("p01 empty part deleted", &mut s);
+    }
+
+    #[test]
+    fn p02_delete_one_of_two_source_components() {
+        let mut s = plate_with_a_pocket_in_a_part("A");
+        run(&mut s, "component.create", json!({"name": "B", "grounded": false}));
+        plate(&mut s, "B");
+        act(&mut s, "root");
+        ring(&mut s, json!(["PocketA", "PocketB"]), "Ring", 4);
+        show("p02 made", &mut s);
+        go(&mut s, "component.delete", json!({"component": "A"}));
+        show("p02 A deleted", &mut s);
+        let mut one = plate_with_a_pocket_in_a_part("Part");
+        pattern_the_pocket(&mut one, "Part");
+        go(&mut one, "component.delete", json!({"component": "Part"}));
+        show("p02 only source component deleted", &mut one);
+    }
+
+    #[test]
+    fn p03_paste_new_then_delete_original() {
+        let mut s = nested();
+        mv(&mut s, "Sub:1", [50.0, 0.0, 0.0]);
+        show("p03 sub moved", &mut s);
+        go(&mut s, "component.paste_new", json!({"component": "Asm", "translate": [0, 300, 0]}));
+        show("p03 pasted new", &mut s);
+        go(&mut s, "component.delete", json!({"component": "Asm"}));
+        show("p03 original deleted", &mut s);
+    }
+
+    #[test]
+    fn p04_paste_into_another_design() {
+        let mut s = nested();
+        let o = s.doc.occurrences.iter().find(|o| o.name == "Asm:1").unwrap().id;
+        let mut t = Session::default();
+        t.foreign_copy = Some(Arc::new(crate::ForeignCopy::of(&s, Vec::new(), vec![vec![o]]).unwrap()));
+        go(&mut t, "component.paste_from_design", json!({}));
+        show("p04 pasted in a new design", &mut t);
+        mv(&mut s, "Sub:1", [50.0, 0.0, 0.0]);
+        let mut t = Session::default();
+        run(&mut t, "component.create", json!({"name": "X", "grounded": false}));
+        run(&mut t, "component.create", json!({"name": "Y", "parent": "root", "grounded": false}));
+        act(&mut t, "root");
+        t.foreign_copy = Some(Arc::new(crate::ForeignCopy::of(&s, Vec::new(), vec![vec![o]]).unwrap()));
+        go(&mut t, "component.paste_from_design", json!({}));
+        show("p04 pasted moved sub", &mut t);
+    }
+
+    #[test]
+    fn p05_extract() {
+        let dir = std::env::temp_dir().join(format!("probe33678-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Sources in Asm itself, the ring in its child.
+        let mut s = Session::default();
+        run(&mut s, "component.create", json!({"name": "Asm", "grounded": false}));
+        plate(&mut s, "A");
+        run(&mut s, "component.create", json!({"name": "Sub", "parent": "Asm", "grounded": false}));
+        run(&mut s, "solid.box", json!({"length": 5, "width": 5, "height": 5, "corner": [200, 0, 0], "body_name": "Chip"}));
+        ring(&mut s, json!(["PocketA"]), "Ring", 4);
+        act(&mut s, "root");
+        show("p05 made", &mut s);
+        go(&mut s, "file.save", json!({"path": dir.join("host.sc")}));
+        let f = dir.join("asm.sc");
+        go(&mut s, "component.extract", json!({"component": "Asm", "path": f}));
+        println!("PROBE p05 extracted file opens: {:?}", Session::default().execute("doc.open", &json!({"path": f})).map(|_| ()).map_err(|e| e.to_string()));
+        show("p05 host after extract", &mut s);
+        go(&mut s, "component.break_link", json!({"component": "Asm"}));
+        show("p05 host after break link", &mut s);
+        // Root ring of a part's pocket, the part extracted.
+        let mut s = plate_with_a_pocket_in_a_part("Part");
+        pattern_the_pocket(&mut s, "Part");
+        go(&mut s, "file.save", json!({"path": dir.join("host2.sc")}));
+        let f = dir.join("part.sc");
+        go(&mut s, "component.extract", json!({"component": "Part", "path": f}));
+        println!("PROBE p05 root ring extracted file opens: {:?}", Session::default().execute("doc.open", &json!({"path": f})).map(|_| ()).map_err(|e| e.to_string()));
+        show("p05 root ring host", &mut s);
+        // Save As of a nested design, inserted as a link, then the link broken.
+        let mut s = nested();
+        mv(&mut s, "Sub:1", [50.0, 0.0, 0.0]);
+        go(&mut s, "file.save", json!({"path": dir.join("nested.sc")}));
+        let mut t = Session::default();
+        go(&mut t, "component.insert_design", json!({"path": dir.join("nested.sc")}));
+        show("p05 inserted link", &mut t);
+        go(&mut t, "component.break_link", json!({"component": "nested"}));
+        show("p05 inserted link broken", &mut t);
+    }
+
+    #[test]
+    fn p06_move_the_ring_into_the_part() {
+        // The part stood at X 50 before the ring was made about the part's own middle.
+        for strip in [false, true] {
+            let mut s = plate_with_a_pocket_in_a_part("Part");
+            mv(&mut s, "Part:1", [50.0, 0.0, 0.0]);
+            run(&mut s, "solid.pattern.circular", json!({"features": ["PocketPart"], "axis": {"origin": [50, 0, 0], "dir": [0, 0, 1]}, "count": 4, "name": "Ring"}));
+            if strip {
+                s = stripped(&s);
+            }
+            show(&format!("p06 strip {strip} made"), &mut s);
+            let id = s.doc.features.last().unwrap().id;
+            go(&mut s, "component.move_features", json!({"features": [id], "component": "Part"}));
+            show(&format!("p06 strip {strip} ring moved into Part"), &mut s);
+        }
+        // Pasted (timeline copy and paste) into the part.
+        for strip in [false, true] {
+            let mut s = plate_with_a_pocket_in_a_part("Part");
+            mv(&mut s, "Part:1", [50.0, 0.0, 0.0]);
+            run(&mut s, "solid.pattern.circular", json!({"features": ["PocketPart"], "axis": {"origin": [50, 0, 0], "dir": [0, 0, 1]}, "count": 4, "name": "Ring"}));
+            if strip {
+                s = stripped(&s);
+            }
+            go(&mut s, "timeline.copy", json!({"features": ["Ring"]}));
+            go(&mut s, "timeline.delete", json!({"feature": "Ring"}));
+            go(&mut s, "timeline.paste", json!({"component": "Part"}));
+            show(&format!("p06 strip {strip} ring cut and pasted into Part"), &mut s);
+        }
+    }
+
+    #[test]
+    fn p07_edit_count_in_a_moved_component() {
+        for turn in [false, true] {
+            let mut s = nested();
+            if turn {
+                run(&mut s, "occurrence.move", json!({"occurrence": "Asm:1", "space": "world", "axis": [0, 0, 1], "angle": "30 deg", "origin": [0, 0, 0]}));
+            }
+            mv(&mut s, "Asm:1", [0.0, 70.0, 0.0]);
+            show("p07 asm moved", &mut s);
+            mv(&mut s, "Sub:1", [50.0, 0.0, 0.0]);
+            show("p07 sub moved", &mut s);
+            let shown = run(&mut s, "timeline.inspect", json!({"feature": "Ring"}));
+            println!("    inspect {shown}");
+            // What an editor gives back: the axis where it stands in the world, or the saved one.
+            for (what, o) in [("saved axis", json!([0, 0, 0])), ("world axis", json!([0, 70, 0]))] {
+                let mut t = fresh(&s).unwrap();
+                go(&mut t, "timeline.redefine", json!({"feature": "Ring", "command": "solid.pattern.circular", "params": {"features": ["PocketS"], "axis": {"origin": o, "dir": [0, 0, 1]}, "count": 6}}));
+                show(&format!("p07 turn {turn} count 6, {what}"), &mut t);
+            }
+            let mut t = fresh(&s).unwrap();
+            go(&mut t, "timeline.edit", json!({"feature": "Ring", "count": 6}));
+            show(&format!("p07 turn {turn} timeline.edit count"), &mut t);
+        }
+    }
+
+    #[test]
+    fn p08_moves_and_back_live_against_fresh() {
+        let mut s = plate_with_a_pocket_in_a_part("Part");
+        mv(&mut s, "Part:1", [5.0, 0.0, 0.0]);
+        run(&mut s, "solid.pattern.circular", json!({"features": ["PocketPart"], "axis": {"origin": [5, 0, 0], "dir": [0, 0, 1]}, "count": 4, "name": "Ring"}));
+        show("p08 made at 5", &mut s);
+        for t in [[-5.0, 0.0, 0.0], [30.0, 0.0, 0.0], [0.0, 0.0, 9.0], [-30.0, 0.0, -9.0], [5.0, 0.0, 0.0]] {
+            mv(&mut s, "Part:1", t);
+            show(&format!("p08 by {t:?}"), &mut s);
+        }
+        for _ in 0..3 {
+            run(&mut s, "occurrence.move", json!({"occurrence": "Part:1", "space": "world", "axis": [1, 2, 3], "angle": "120 deg", "origin": [7, 1, 2]}));
+            show("p08 turned", &mut s);
+        }
+    }
+
+    #[test]
+    fn p09_pattern_and_mirror_of_the_ring() {
+        for outer in ["circular", "mirror"] {
+            let mut s = plate_with_a_pocket_in_a_part("A");
+            run(&mut s, "component.create", json!({"name": "B", "grounded": false}));
+            plate(&mut s, "B");
+            act(&mut s, "root");
+            let copy = |s: &mut Session| {
+                if outer == "circular" {
+                    run(s, "solid.pattern.circular", json!({"features": ["Ring"], "axis": "Z", "count": 2, "angle": "90 deg", "name": "Outer"}));
+                } else {
+                    run(s, "solid.mirror", json!({"features": ["Ring"], "plane": {"origin": [0, 0, 0], "normal": [1, 1, 0]}, "name": "Outer"}));
+                }
+            };
+            ring(&mut s, json!(["PocketA", "PocketB"]), "Ring", 2);
+            copy(&mut s);
+            show(&format!("p09 {outer} made"), &mut s);
+            mv(&mut s, "B:1", [10.0, 0.0, 0.0]);
+            show(&format!("p09 {outer} B moved by 10"), &mut s);
+            let mut s = plate_with_a_pocket_in_a_part("A");
+            ring(&mut s, json!(["PocketA"]), "Ring", 2);
+            copy(&mut s);
+            mv(&mut s, "A:1", [50.0, 0.0, 0.0]);
+            show(&format!("p09 {outer} one part moved by 50"), &mut s);
+            println!("  without frames:");
+            show(&format!("p09 {outer} one part, as main"), &mut stripped(&s));
+        }
+    }
+
+    #[test]
+    fn p10_new_bodies_holes_and_fillets() {
+        // New bodies of two parts.
+        let mut s = Session::default();
+        for (n, x) in [("A", 40), ("B", 80)] {
+            run(&mut s, "component.create", json!({"name": n, "grounded": false}));
+            run(&mut s, "solid.box", json!({"length": 4, "width": 4, "height": 4, "corner": [x, 0, 0], "name": format!("Pin{n}"), "body_name": format!("Pin{n}")}));
+            act(&mut s, "root");
+        }
+        ring(&mut s, json!(["PinA", "PinB"]), "Ring", 3);
+        show("p10 pins", &mut s);
+        mv(&mut s, "B:1", [0.0, 0.0, 50.0]);
+        show("p10 pins B up 50", &mut s);
+        println!("    {:?}", body_boxes(&mut s));
+        mv(&mut s, "B:1", [7.0, 0.0, 0.0]);
+        show("p10 pins B by 7", &mut s);
+        println!("    {:?}", body_boxes(&mut s));
+        // A hole and its fillet.
+        let mut s = Session::default();
+        run(&mut s, "component.create", json!({"name": "Part", "grounded": false}));
+        run(&mut s, "solid.box", json!({"length": 120, "width": 120, "height": 10, "corner": [-60, -60, 0], "body_name": "Plate"}));
+        run(&mut s, "solid.hole", json!({"position": [40, 0, 10], "diameter": 8, "depth": 5, "direction": [0, 0, -1], "name": "H"}));
+        go(&mut s, "solid.fillet", json!({"edges": [[44, 0, 10]], "radius": 1, "name": "R"}));
+        act(&mut s, "root");
+        ring(&mut s, json!(["H", "R"]), "Ring", 4);
+        show("p10 hole+round", &mut s);
+        mv(&mut s, "Part:1", [50.0, 0.0, 0.0]);
+        show("p10 hole+round moved", &mut s);
+    }
+
+    #[test]
+    fn p11_source_moved_to_another_part() {
+        let mut s = plate_with_a_pocket_in_a_part("Part");
+        pattern_the_pocket(&mut s, "Part");
+        run(&mut s, "component.create", json!({"name": "Other", "grounded": false}));
+        act(&mut s, "root");
+        mv(&mut s, "Part:1", [50.0, 0.0, 0.0]);
+        go(&mut s, "component.move_features", json!({"features": ["BasePart", "PocketPart"], "component": "Other"}));
+        show("p11 moved to Other", &mut s);
+        go(&mut s, "component.delete", json!({"component": "Part"}));
+        show("p11 Part deleted", &mut s);
+        go(&mut s, "timeline.redefine", json!({"feature": "Ring", "command": "solid.pattern.circular", "params": {"features": ["PocketPart"], "axis": "Z", "count": 4}}));
+        show("p11 edited", &mut s);
+    }
+}
