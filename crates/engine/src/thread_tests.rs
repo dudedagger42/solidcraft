@@ -7075,3 +7075,35 @@ fn review_probe_cost() {
         }
     }
 }
+
+#[test]
+fn review_keep_legacy_and_partial() {
+    for (what, cs) in [("csk10", 10.0), ("csk5.4", 5.4)] {
+        for m in [false, true] {
+            let mut s = pr_hole(20.0, Some(cs));
+            pr_thread(&mut s, [12.5, 10.0, 6.0], json!({"chamfer_depth": 1, "tip": "both", "cone_tip": false, "modeled": m}));
+            pr_show(&format!("{what} modeled={m} cone_tip=false"), &s, [10.0, 10.0, 12.0], 1.0, true, 9.0, &[0.05, 0.15, 0.25, 0.4, 1.0, 2.4, 2.55, 2.8, 3.1]);
+        }
+    }
+    for c in [0.2, 2.0] {
+        for m in [false, true] {
+            let mut s = Session::default();
+            run(&mut s, "solid.cylinder", json!({"radius": 5, "height": 30, "body_name": "B"}));
+            run(&mut s, "solid.chamfer", json!({"edges": [[5, 0, 30]], "distance": c}));
+            pr_thread(&mut s, [5.0, 0.0, 15.0], json!({"designation": "M10", "tip": "both", "chamfer_depth": 1, "cone_tip": false, "modeled": m}));
+            pr_show(&format!("shaft {c} modeled={m} cone_tip=false"), &s, [0.0, 0.0, 30.0], 1.0, false, 7.0, &[0.05, 0.15, 0.25, 0.8, 1.9, 2.1, 2.6, 3.2]);
+        }
+    }
+    // the wall already at M5's minor diameter, so no face move; the x > 10 half milled flat to the cone's lower rim
+    for m in [false, true] {
+        for tip in ["both", "none"] {
+            let mut s = Session::default();
+            run(&mut s, "solid.box", json!({"length": 20, "width": 20, "height": 12, "body_name": "B"}));
+            let d = 5.0 - 1.25 * 0.8 * 3f64.sqrt() / 2.0;
+            run(&mut s, "solid.hole", json!({"position": [10, 10, 12], "diameter": d, "type": "countersink", "cs_diameter": d + 5.0, "cs_angle": 90}));
+            run(&mut s, "solid.box", json!({"corner": [10, 0, 9.5], "length": 10, "width": 20, "height": 5, "operation": "cut", "targets": ["B"]}));
+            pr_thread(&mut s, [10.0 + d / 2.0, 10.0, 5.0], json!({"designation": "M5", "tip": tip, "chamfer_depth": 1, "modeled": m}));
+            pr_show(&format!("half csk at minor modeled={m} tip={tip}"), &s, [10.0, 10.0, 12.0], 1.0, true, 9.0, &[2.0, 2.4, 2.55, 2.8, 3.1, 3.6]);
+        }
+    }
+}
