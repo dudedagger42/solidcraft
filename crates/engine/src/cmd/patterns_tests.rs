@@ -11983,3 +11983,562 @@ fn invalid_component_pattern_reports_transform_reason() {
     assert!(warning.contains(&format!("component pattern {id}:")), "{reply}");
     assert!(warning.contains("the pattern's extent must be greater than zero"), "{reply}");
 }
+
+mod probe2_33678 {
+    use super::*;
+
+    fn go(s: &mut Session, id: &str, p: Value) -> Option<Value> {
+        match s.execute(id, &p) {
+            Ok(v) => {
+                if !v["warning"].is_null() {
+                    println!("P     {id} warns: {}", v["warning"]);
+                }
+                Some(v)
+            }
+            Err(e) => {
+                println!("P     {id} REFUSED: {e}");
+                None
+            }
+        }
+    }
+
+    fn r(x: f64) -> f64 {
+        let v = (x * 1e5).round() / 1e5;
+        if v == 0.0 { 0.0 } else { v }
+    }
+
+    /// Every placed body: name, volume, box and centre of mass in the world.
+    fn dump(s: &mut Session) -> Vec<String> {
+        let st = match s.world_state() {
+            Ok(st) => st,
+            Err(e) => return vec![format!("world_state: {e}")],
+        };
+        let m = run(s, "inspect.measure", json!({}));
+        let mut out: Vec<String> = m["bodies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| {
+                let c: Vec<f64> = ["center_of_mass", "centroid", "com"].iter().find_map(|k| b[*k].as_array()).map(|a| a.iter().map(|v| r(v.as_f64().unwrap_or(f64::NAN))).collect()).unwrap_or_default();
+                format!("{} v={} com={c:?}", b["name"].as_str().unwrap_or(""), r(b["volume_mm3"].as_f64().unwrap_or(f64::NAN)))
+            })
+            .collect();
+        // Which points of a 5 mm grid at z = 8 and z = 2 are inside each placed body: positions.
+        for b in &st.bodies {
+            let mut h = 0u64;
+            let mut n = 0;
+            for (k, z) in [(0u64, 8.0)] {
+                for i in -18..=45 {
+                    for j in -18..=18 {
+                        let p = cad_values::Vec3::new(f64::from(i) * 7.0 + 0.37, f64::from(j) * 7.0 + 0.41, z);
+                        if b.body.classify_point(p).is_ok_and(|c| c == solidcraft_kernel::PointClass::Inside) {
+                            n += 1;
+                            h = h.wrapping_mul(1_000_003).wrapping_add((i + 1000) as u64 * 100_000 + (j + 1000) as u64 * 10 + k);
+                        }
+                    }
+                }
+            }
+            out.push(format!("{} grid={n}/{h:x}", b.name));
+        }
+        out.sort();
+        out
+    }
+
+    fn owners(s: &Session) -> String {
+        s.doc
+            .features
+            .iter()
+            .filter(|f| matches!(f.kind, solidcraft_doc::FeatureKind::Pattern { .. }))
+            .map(|f| {
+                let o = match &f.kind {
+                    solidcraft_doc::FeatureKind::Pattern { pattern: solidcraft_doc::PatternKind::Circular { origin, .. }, .. } => format!("{origin:?}"),
+                    _ => String::new(),
+                };
+                format!("{} in component {} origin {o}", f.name, f.component)
+            })
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+
+    fn show(tag: &str, s: &mut Session) {
+        println!("O {tag}: {} | body components {:?}", owners(s), s.model.state().bodies.iter().map(|b| (b.name.clone(), s.doc.model_body_component(b))).collect::<Vec<_>>());
+        let live = dump(s);
+        for l in &live {
+            println!("P {tag}: {l}");
+        }
+        for f in &s.doc.features {
+            if let Some(x) = s.model.result(f.id)
+                && (x.error.is_some() || x.warning.is_some())
+            {
+                println!("P {tag}: {} error {:?} warning {:?}", f.name, x.error, x.warning);
+            }
+        }
+        match solidcraft_doc::Document::from_json(&s.doc.to_json()) {
+            Ok(d) => {
+                let mut f = Session::new(d);
+                f.pending_moves = s.pending_moves.clone();
+                let fresh = dump(&mut f);
+                println!("P {tag}: reopened same: {}", fresh == live);
+            }
+            Err(e) => println!("P {tag}: WILL NOT REOPEN {e}"),
+        }
+    }
+
+    fn root(s: &mut Session) {
+        run(s, "component.activate", json!({"component": "root"}));
+    }
+
+    fn part(s: &mut Session, name: &str) -> u64 {
+        part_at(s, name, 0.0)
+    }
+
+    fn part_at(s: &mut Session, name: &str, z: f64) -> u64 {
+        let c = run(s, "component.create", json!({"name": name, "grounded": false}))["component"].as_u64().unwrap();
+        run(s, "solid.box", json!({"length": 120, "width": 120, "height": 10, "corner": [-60, -60, z], "body_name": format!("{name}Plate")}));
+        c
+    }
+
+    fn pocket(s: &mut Session, extra: Value) {
+        let mut p = json!({"length": 20, "width": 10, "height": 4, "corner": [30, -5, 6], "operation": "cut", "name": "Pocket"});
+        for (k, v) in extra.as_object().unwrap() {
+            p[k.as_str()] = v.clone();
+        }
+        run(s, "solid.box", p);
+    }
+
+    fn ring(s: &mut Session, feats: Value, origin: Value, extra: Value) -> Option<Value> {
+        let mut p = json!({"features": feats, "axis": {"origin": origin, "dir": [0, 0, 1]}, "count": 4, "name": "Ring"});
+        for (k, v) in extra.as_object().unwrap() {
+            p[k.as_str()] = v.clone();
+        }
+        let v = go(s, "solid.pattern.circular", p)?;
+        let mut shown = v.clone();
+        shown["feature"] = Value::Null;
+        println!("P     reply {shown}");
+        Some(v)
+    }
+
+    fn mv(s: &mut Session, o: &str, t: [f64; 3], a: f64) {
+        go(s, "occurrence.move", json!({"occurrence": o, "translate": t, "angle": a, "axis": [0, 0, 1]}));
+    }
+
+    /// The pattern as made, then after Part moves.
+    fn both(tag: &str, s: &mut Session, o: &str) {
+        show(&format!("{tag} MADE"), s);
+        mv(s, o, [35.0, 20.0, 0.0], 30.0);
+        show(&format!("{tag} MOVED"), s);
+    }
+
+    fn o0() -> Value {
+        json!([0, 0, 0])
+    }
+
+    #[test]
+    fn a01_placements() {
+        // moved and turned before
+        let mut s = Session::default();
+        part(&mut s, "Part");
+        pocket(&mut s, json!({}));
+        root(&mut s);
+        mv(&mut s, "Part:1", [50.0, 20.0, 0.0], 30.0);
+        ring(&mut s, json!(["Pocket"]), json!([50, 20, 0]), json!({}));
+        both("turned", &mut s, "Part:1");
+        // off-centre axis, the world Z when the part is moved (some copies miss)
+        let mut s = Session::default();
+        part(&mut s, "Part");
+        pocket(&mut s, json!({}));
+        root(&mut s);
+        mv(&mut s, "Part:1", [50.0, 20.0, 0.0], 30.0);
+        ring(&mut s, json!(["Pocket"]), o0(), json!({"count": 6}));
+        both("worldz", &mut s, "Part:1");
+        // nested, both turned
+        let mut s = Session::default();
+        run(&mut s, "component.create", json!({"name": "Asm", "grounded": false}));
+        part(&mut s, "Part");
+        pocket(&mut s, json!({}));
+        root(&mut s);
+        mv(&mut s, "Asm:1", [40.0, 0.0, 0.0], 45.0);
+        mv(&mut s, "Part:1", [5.0, 10.0, 0.0], 20.0);
+        ring(&mut s, json!(["Pocket"]), json!([30, 10, 0]), json!({}));
+        both("nested", &mut s, "Asm:1");
+        // a child body beside: Part holds Child with a body
+        let mut s = Session::default();
+        part(&mut s, "Part");
+        pocket(&mut s, json!({}));
+        run(&mut s, "component.create", json!({"name": "Child", "parent": "Part", "grounded": false}));
+        run(&mut s, "solid.box", json!({"length": 60, "width": 60, "height": 20, "corner": [-80, -30, 0], "body_name": "ChildBody"}));
+        root(&mut s);
+        ring(&mut s, json!(["Pocket"]), o0(), json!({}));
+        both("child", &mut s, "Part:1");
+    }
+
+    #[test]
+    fn a02_twice() {
+        for (first, mover) in [(0, "Part:1"), (0, "Part:2"), (1, "Part:1"), (1, "Part:2")] {
+            let mut s = Session::default();
+            part(&mut s, "Part");
+            pocket(&mut s, json!({}));
+            root(&mut s);
+            run(&mut s, "occurrence.copy", json!({"component": "Part", "translate": [200, 0, 0]}));
+            if first == 1 {
+                mv(&mut s, mover, [10.0, 15.0, 0.0], 25.0);
+            }
+            ring(&mut s, json!(["Pocket"]), o0(), json!({}));
+            both(&format!("twice before={first} {mover}"), &mut s, mover);
+        }
+        // the first placement deleted after
+        let mut s = Session::default();
+        part(&mut s, "Part");
+        pocket(&mut s, json!({}));
+        root(&mut s);
+        run(&mut s, "occurrence.copy", json!({"component": "Part", "translate": [200, 0, 0]}));
+        ring(&mut s, json!(["Pocket"]), o0(), json!({}));
+        go(&mut s, "occurrence.delete", json!({"occurrence": "Part:1"}));
+        show("twice, first deleted", &mut s);
+    }
+
+    #[test]
+    fn a03_units_and_parameters() {
+        for units in ["mm", "in", "cm"] {
+            for origin in [json!(["1", "0", "0"]), json!([1, 0, 0]), json!(["cx", "0", "0"]), json!(["cx + 1", "cx", "1"]), json!(["cx", "1", "0"])] {
+                for a in [0.0, 30.0] {
+                    let mut s = Session::default();
+                    run(&mut s, "document.units", json!({"units": units}));
+                    run(&mut s, "parameters.add", json!({"name": "cx", "expression": "3 mm"}));
+                    part(&mut s, "Part");
+                    run(
+                        &mut s,
+                        "solid.box",
+                        json!({"length": "20 mm", "width": "10 mm", "height": "4 mm", "corner": [30, -5, 6], "operation": "cut", "name": "Pocket"}),
+                    );
+                    root(&mut s);
+                    mv(&mut s, "Part:1", [5.0, 2.0, 0.0], a);
+                    ring(&mut s, json!(["Pocket"]), origin.clone(), json!({}));
+                    let tag = format!("units {units} {origin} turned {a}");
+                    show(&format!("{tag} MADE"), &mut s);
+                    run(&mut s, "parameters.change", json!({"name": "cx", "expression": "6 mm"}));
+                    show(&format!("{tag} CX6"), &mut s);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a04_sources() {
+        let sketch = |s: &mut Session, name: &str, c: [f64; 2], d: f64, z: f64| {
+            run(s, "sketch.create", json!({"plane": "XY", "offset": z, "name": name}));
+            run(s, "sketch.circle.center", json!({"center": c, "radius": d / 2.0, "id": "c1"}));
+            run(s, "sketch.finish", json!({}));
+        };
+        for (tag, p) in [
+            ("ext cut", json!({"distance": -4, "operation": "cut"})),
+            ("ext cut all touched", json!({"distance": -4, "operation": "cut", "all_bodies_touched": true, "participants": []})),
+            ("ext cut named", json!({"distance": -4, "operation": "cut", "targets": ["PartPlate"]})),
+            ("ext through", json!({"through_all": true, "operation": "cut"})),
+            ("ext through back", json!({"through_all": true, "direction": "negative", "operation": "cut"})),
+            ("ext to face", json!({"to": [-50, -50, 0], "operation": "cut"})),
+            ("ext join", json!({"distance": 6, "operation": "join"})),
+            ("ext join float", json!({"distance": 6, "from_offset": 3, "operation": "join"})),
+        ] {
+            for before in [false, true] {
+                let mut s = Session::default();
+                part(&mut s, "Part");
+                sketch(&mut s, "Sk", [40.0, 0.0], 12.0, 10.0);
+                let mut q = p.clone();
+                q["sketch"] = json!("Sk");
+                q["name"] = json!("Pocket");
+                if go(&mut s, "solid.extrude", q).is_none() {
+                    println!("P {tag} no source");
+                    continue;
+                }
+                root(&mut s);
+                // a neighbour far down, which a through-all depth might take in
+                part_at(&mut s, "Other", -40.0);
+                root(&mut s);
+                if before {
+                    mv(&mut s, "Part:1", [10.0, 5.0, 0.0], 30.0);
+                }
+                ring(&mut s, json!(["Pocket"]), if before { json!([10, 5, 0]) } else { o0() }, json!({}));
+                both(&format!("{tag} before={before}"), &mut s, "Part:1");
+            }
+        }
+        // revolve, boss and cut together, all primitives
+        for (id, p) in [
+            ("solid.cylinder", json!({"diameter": 8, "height": 4, "base": [40, 0, 6]})),
+            ("solid.sphere", json!({"diameter": 8, "center": [40, 0, 10]})),
+            ("solid.torus", json!({"major_diameter": 12, "minor_diameter": 4, "center": [40, 0, 10]})),
+            ("solid.cone", json!({"base_diameter": 10, "top_diameter": 4, "height": 4, "base": [40, 0, 6]})),
+        ] {
+            for op in ["cut", "join"] {
+                let mut s = Session::default();
+                part(&mut s, "Part");
+                let mut q = p.clone();
+                q["operation"] = json!(op);
+                q["name"] = json!("Pocket");
+                if go(&mut s, id, q).is_none() {
+                    continue;
+                }
+                root(&mut s);
+                mv(&mut s, "Part:1", [10.0, 5.0, 0.0], 30.0);
+                ring(&mut s, json!(["Pocket"]), json!([10, 5, 0]), json!({}));
+                show(&format!("{id} {op}"), &mut s);
+            }
+        }
+        // boss then a cut into it
+        let mut s = Session::default();
+        part(&mut s, "Part");
+        run(&mut s, "solid.box", json!({"length": 20, "width": 20, "height": 8, "corner": [25, -10, 10], "operation": "join", "name": "Boss"}));
+        run(&mut s, "solid.cylinder", json!({"diameter": 8, "height": 12, "base": [35, 0, 8], "operation": "cut", "name": "Bore"}));
+        root(&mut s);
+        ring(&mut s, json!(["Boss", "Bore"]), o0(), json!({}));
+        both("boss+bore", &mut s, "Part:1");
+    }
+
+    #[test]
+    fn a05_bodies() {
+        // two bodies in Part, only one named; then renamed
+        for rename in [false, true] {
+            for named in [false, true] {
+                let mut s = Session::default();
+                part(&mut s, "Part");
+                run(&mut s, "solid.box", json!({"length": 30, "width": 120, "height": 10, "corner": [-60, -60, -10], "operation": "new", "body_name": "Second"}));
+                pocket(&mut s, if named { json!({"height": 14, "corner": [30, -5, -4], "targets": ["PartPlate"]}) } else { json!({"height": 14, "corner": [30, -5, -4]}) });
+                root(&mut s);
+                if rename {
+                    run(&mut s, "body.rename", json!({"body": "PartPlate", "name": "Renamed"}));
+                }
+                ring(&mut s, json!(["Pocket"]), o0(), json!({}));
+                both(&format!("two bodies named={named} rename={rename}"), &mut s, "Part:1");
+            }
+        }
+        // a body moved from Part to Other, or to the top level, or from Other into Part
+        for (named, to) in [(false, "Other"), (true, "Other"), (false, "root"), (true, "root"), (false, "Part"), (true, "Part")] {
+            let mut s = Session::default();
+            part_at(&mut s, "Other", -20.0);
+            root(&mut s);
+            part(&mut s, "Part");
+            pocket(&mut s, if named { json!({"targets": ["PartPlate"]}) } else { json!({}) });
+            root(&mut s);
+            mv(&mut s, "Other:1", [0.0, 0.0, 12.0], 10.0);
+            let (body, dest) = if to == "Part" { ("OtherPlate", json!("Part")) } else { ("PartPlate", if to == "root" { json!(0) } else { json!("Other") }) };
+            go(&mut s, "component.move_bodies", json!({"bodies": [body], "component": dest}));
+            ring(&mut s, json!(["Pocket"]), o0(), json!({}));
+            both(&format!("move body to {to} named={named}"), &mut s, "Part:1");
+        }
+        // the copies cut the plate in pieces
+        let mut s = Session::default();
+        part(&mut s, "Part");
+        run(&mut s, "solid.box", json!({"length": 70, "width": 4, "height": 20, "corner": [-5, -2, -5], "operation": "cut", "name": "Pocket"}));
+        root(&mut s);
+        ring(&mut s, json!(["Pocket"]), o0(), json!({}));
+        both("pieces", &mut s, "Part:1");
+        // all of the plate taken
+        let mut s = Session::default();
+        part(&mut s, "Part");
+        run(&mut s, "solid.box", json!({"length": 70, "width": 140, "height": 20, "corner": [-3, -70, -5], "operation": "cut", "name": "Pocket"}));
+        root(&mut s);
+        ring(&mut s, json!(["Pocket"]), o0(), json!({"count": 2}));
+        both("all gone", &mut s, "Part:1");
+        // hidden second body
+        for hidden in ["Second", "PartPlate"] {
+            let mut s = Session::default();
+            part(&mut s, "Part");
+            run(&mut s, "solid.box", json!({"length": 120, "width": 120, "height": 10, "corner": [-60, -60, -12], "operation": "new", "body_name": "Second"}));
+            run(&mut s, "browser.visibility", json!({"items": ["Second"], "visible": false}));
+            pocket(&mut s, json!({"height": 18, "corner": [30, -5, -8]}));
+            root(&mut s);
+            if hidden == "PartPlate" {
+                run(&mut s, "browser.visibility", json!({"items": ["PartPlate"], "visible": false}));
+            }
+            ring(&mut s, json!(["Pocket"]), o0(), json!({}));
+            both(&format!("hidden {hidden}"), &mut s, "Part:1");
+        }
+        // solid.move of the plate after the pocket, and one of two bodies
+        for moved in [json!(["PartPlate"]), json!(["Second"])] {
+            let mut s = Session::default();
+            part(&mut s, "Part");
+            run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 10, "corner": [-100, -5, 0], "operation": "new", "body_name": "Second"}));
+            pocket(&mut s, json!({}));
+            run(&mut s, "solid.move", json!({"bodies": moved, "translate": [7, 3, 0]}));
+            root(&mut s);
+            mv(&mut s, "Part:1", [10.0, 5.0, 0.0], 30.0);
+            ring(&mut s, json!(["Pocket"]), json!([10, 5, 0]), json!({}));
+            both(&format!("solid.move {moved}"), &mut s, "Part:1");
+        }
+        // root bodies: one with the source named; one consumed before
+        for mode in ["named", "unnamed", "consumed", "surface"] {
+            let mut s = Session::default();
+            part(&mut s, "Part");
+            pocket(&mut s, if mode == "named" { json!({"targets": ["PartPlate"]}) } else { json!({}) });
+            root(&mut s);
+            if mode == "surface" {
+                run(&mut s, "sketch.create", json!({"plane": "XZ", "name": "Line"}));
+                run(&mut s, "sketch.line", json!({"points": [[90, 0], [90, 20]], "ids": ["l1"]}));
+                run(&mut s, "sketch.finish", json!({}));
+                go(&mut s, "surface.extrude", json!({"sketch": "Line", "distance": 10}));
+            } else {
+                run(&mut s, "solid.box", json!({"length": 5, "width": 120, "height": 10, "corner": [-5, -60, 0], "body_name": "RootBody", "operation": "new"}));
+            }
+            if mode == "consumed" {
+                go(&mut s, "solid.box", json!({"length": 15, "width": 140, "height": 30, "corner": [-10, -70, -10], "operation": "cut", "targets": ["RootBody"]}));
+            }
+            ring(&mut s, json!(["Pocket"]), o0(), json!({}));
+            both(&format!("root body {mode}"), &mut s, "Part:1");
+        }
+    }
+
+    #[test]
+    fn a06_pending_rollback_config_script() {
+        // a move not captured, then captured or reverted
+        for end in ["component.capture_position", "component.revert_position"] {
+            let mut s = Session::default();
+            part(&mut s, "Part");
+            pocket(&mut s, json!({}));
+            root(&mut s);
+            run(&mut s, "occurrence.move", json!({"occurrence": "Part:1", "translate": [50, 20, 0], "capture": false}));
+            println!("P pending {}", s.pending_moves.len());
+            ring(&mut s, json!(["Pocket"]), json!([50, 20, 0]), json!({}));
+            println!("P pending after {}", s.pending_moves.len());
+            show(&format!("pending {end} MADE"), &mut s);
+            go(&mut s, end, json!({}));
+            show(&format!("pending {end} ENDED"), &mut s);
+        }
+        // captured positions in the timeline
+        let mut s = Session::default();
+        part(&mut s, "Part");
+        pocket(&mut s, json!({}));
+        root(&mut s);
+        run(&mut s, "occurrence.move", json!({"occurrence": "Part:1", "translate": [50, 20, 0], "capture": false}));
+        go(&mut s, "component.capture_position", json!({}));
+        ring(&mut s, json!(["Pocket"]), json!([50, 20, 0]), json!({}));
+        show("captured MADE", &mut s);
+        run(&mut s, "occurrence.move", json!({"occurrence": "Part:1", "translate": [10, 0, 0], "capture": false}));
+        go(&mut s, "component.capture_position", json!({}));
+        show("captured again", &mut s);
+        // rolled back with a later body of the top level
+        let mut s = Session::default();
+        part(&mut s, "Part");
+        pocket(&mut s, json!({}));
+        root(&mut s);
+        let at = s.doc.features.len();
+        run(&mut s, "solid.box", json!({"length": 5, "width": 120, "height": 10, "corner": [-5, -60, 0], "body_name": "RootBody", "operation": "new"}));
+        run(&mut s, "timeline.rollback", json!({"position": at}));
+        ring(&mut s, json!(["Pocket"]), o0(), json!({}));
+        show("rolled back MADE", &mut s);
+        run(&mut s, "timeline.rollback", json!({"position": "end"}));
+        show("rolled forward", &mut s);
+        // a configuration without the root body that the pattern was made in
+        let mut s = Session::default();
+        part(&mut s, "Part");
+        pocket(&mut s, json!({}));
+        root(&mut s);
+        let b = run(&mut s, "solid.box", json!({"length": 5, "width": 120, "height": 10, "corner": [-5, -60, 0], "body_name": "RootBody", "operation": "new", "name": "RootBox"}))["feature"].clone();
+        run(&mut s, "timeline.suppress", json!({"feature": b, "suppressed": true}));
+        ring(&mut s, json!(["Pocket"]), o0(), json!({}));
+        show("suppressed root body MADE", &mut s);
+        run(&mut s, "timeline.suppress", json!({"feature": b, "suppressed": false}));
+        show("suppressed root body BACK", &mut s);
+        // the script of the design runs to the same model; undo is one step, active stays the top
+        let mut s = Session::default();
+        part(&mut s, "Part");
+        pocket(&mut s, json!({}));
+        root(&mut s);
+        mv(&mut s, "Part:1", [50.0, 20.0, 0.0], 30.0);
+        let before = s.doc.to_json();
+        ring(&mut s, json!(["Pocket"]), json!([50, 20, 0]), json!({}));
+        println!("P active {} path {:?}", s.active_component, s.active_occurrence_path);
+        let want = dump(&mut s);
+        if let Some(sc) = go(&mut s, "timeline.export_script", json!({})) {
+            let mut t = Session::default();
+            for c in sc["script"]["commands"].as_array().unwrap() {
+                go(&mut t, c["command"].as_str().unwrap(), c["params"].clone());
+            }
+            let got = dump(&mut t);
+            println!("P script same {}", got == want);
+            if got != want {
+                println!("P script got {got:?} want {want:?}");
+            }
+            println!("O script {}", owners(&t));
+        }
+        run(&mut s, "edit.undo", json!({}));
+        println!("P undo one step {}", s.doc.to_json() == before);
+        // skips
+        for (a, extra) in [(0.0, json!({"skip": [3]})), (30.0, json!({"skip": [3]})), (30.0, json!({"reversed": true, "angle": "90 deg"})), (30.0, json!({"alignment": "identical"})), (30.0, json!({"body_names": ["X"]})), (30.0, json!({"participants": ["PartPlate"]})), (30.0, json!({"join": true}))] {
+            let mut s = Session::default();
+            part(&mut s, "Part");
+            pocket(&mut s, json!({}));
+            root(&mut s);
+            mv(&mut s, "Part:1", [5.0, 2.0, 0.0], a);
+            ring(&mut s, json!(["Pocket"]), json!([5, 2, 0]), extra.clone());
+            both(&format!("extra {extra} {a}"), &mut s, "Part:1");
+        }
+        // the axis by name, tilted, and tilted part
+        let mut s = Session::default();
+        part(&mut s, "Part");
+        pocket(&mut s, json!({}));
+        root(&mut s);
+        ring(&mut s, json!(["Pocket"]), o0(), json!({"axis": "Z"}));
+        both("axis Z by name", &mut s, "Part:1");
+        let mut s = Session::default();
+        part(&mut s, "Part");
+        pocket(&mut s, json!({}));
+        root(&mut s);
+        go(&mut s, "occurrence.move", json!({"occurrence": "Part:1", "translate": [5, 0, 0], "angle": 90, "axis": [1, 0, 0]}));
+        ring(&mut s, json!(["Pocket"]), json!([5, 0, 0]), json!({"axis": {"origin": [5, 0, 0], "dir": [0, -1, 0]}}));
+        show("tipped MADE", &mut s);
+        // edited at the top level with a world axis and parameters
+        let mut s = Session::default();
+        run(&mut s, "parameters.add", json!({"name": "cx", "expression": "3 mm"}));
+        part(&mut s, "Part");
+        pocket(&mut s, json!({}));
+        root(&mut s);
+        mv(&mut s, "Part:1", [5.0, 2.0, 0.0], 30.0);
+        let f = ring(&mut s, json!(["Pocket"]), json!(["cx", "2 mm", "0 mm"]), json!({})).unwrap()["feature"].clone();
+        go(&mut s, "timeline.redefine", json!({"feature": f, "command": "solid.pattern.circular", "params": {"features": ["Pocket"], "axis": {"origin": ["cx + 1 mm", "2 mm", "0 mm"], "dir": [0, 0, 1]}, "count": 5}}));
+        show("redefined", &mut s);
+        go(&mut s, "timeline.redefine", json!({"feature": f, "command": "solid.pattern.circular", "params": {"features": ["Pocket"], "axis": "Z", "count": 5}}));
+        show("redefined Z", &mut s);
+    }
+
+    #[test]
+    fn a07_holes() {
+        for twice in [false, true] {
+            for mode in ["plain", "named", "sketch", "counterbore", "tapped"] {
+                for before in [false, true] {
+                    let mut s = Session::default();
+                    part(&mut s, "Part");
+                    let mut p = json!({"position": [40, 0, 10], "diameter": 6, "name": "Pocket"});
+                    match mode {
+                        "named" => p["targets"] = json!(["PartPlate"]),
+                        "sketch" => {
+                            run(&mut s, "sketch.create", json!({"plane": "XY", "offset": 10, "name": "Pts"}));
+                            run(&mut s, "sketch.point", json!({"point": [40, 0]}));
+                            run(&mut s, "sketch.finish", json!({}));
+                            p = json!({"sketch": "Pts", "points": ["p1"], "diameter": 6, "name": "Pocket"});
+                        }
+                        "counterbore" => {
+                            p["type"] = json!("counterbore");
+                            p["counterbore_diameter"] = json!(12);
+                            p["counterbore_depth"] = json!(3);
+                        }
+                        "tapped" => p["thread"] = json!("M6x1"),
+                        _ => {}
+                    }
+                    if go(&mut s, "solid.hole", p).is_none() {
+                        continue;
+                    }
+                    println!("O hole {mode} participants {:?}", s.doc.find_feature("Pocket").map(|f| f.participants.clone()));
+                    root(&mut s);
+                    if twice {
+                        run(&mut s, "occurrence.copy", json!({"component": "Part", "translate": [200, 0, 0]}));
+                    }
+                    if before {
+                        mv(&mut s, "Part:1", [10.0, 5.0, 0.0], 30.0);
+                    }
+                    ring(&mut s, json!(["Pocket"]), if before { json!([10, 5, 0]) } else { o0() }, json!({}));
+                    both(&format!("hole {mode} before={before} twice={twice}"), &mut s, "Part:1");
+                }
+            }
+        }
+    }
+}
