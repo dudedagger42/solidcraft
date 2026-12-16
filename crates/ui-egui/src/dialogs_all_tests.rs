@@ -7071,4 +7071,123 @@ mod fillet_groups {
         println!("PROBE lost {:?}", h.app.dialog.as_ref().unwrap().missing_edges);
         say(&h, "lost edge was the first group's only one");
     }
+
+    fn key(h: &mut Harness, k: &str) {
+        h.step(&json!({"key": k, "cmd": true})).unwrap();
+        h.frames(4);
+    }
+
+    /// Click into group `n`'s Radius field (1-based, by its place above its pick button) and type.
+    fn type_radius(h: &mut Harness, n: usize, text: &str) {
+        let r = scenario::rect_of(&format!("dialog:fillet_group_pick_{n}")).unwrap();
+        println!("PROBE field click {:?}", h.step(&json!({"click": [r.right() + 40.0, r.top() - 18.0]})));
+        h.frames(4);
+        h.step(&json!({"key": "A", "cmd": true})).unwrap();
+        h.step(&json!({"text": text})).unwrap();
+        h.frames(4);
+    }
+
+    #[test]
+    fn rq_claimed_steps() {
+        let mut h = clicked("iso");
+        println!("PROBE default boxes {}", h.app.preferences.value_boxes_in_view);
+        click(&mut h, TOP_FRONT);
+        press(&mut h, "dialog:fillet_add_group");
+        type_radius(&mut h, 2, "5 mm");
+        say(&h, "typed into group 2's field");
+        click(&mut h, TOP_RIGHT);
+        say(&h, "picked right");
+        click(&mut h, TOP_LEFT);
+        say(&h, "picked left");
+        click(&mut h, TOP_FRONT);
+        say(&h, "front clicked again (move)");
+        key(&mut h, "Z");
+        say(&h, "undo after the move");
+        key(&mut h, "Z");
+        say(&h, "undo twice");
+        press(&mut h, "dialog:fillet_group_pick_1");
+        say(&h, "group 1 by its button");
+        press(&mut h, "dialog:fillet_group_pick_2");
+        click(&mut h, TOP_BACK);
+        say(&h, "group 2 by its button, then back picked");
+    }
+
+    #[test]
+    fn rq_marquee_undo() {
+        let mut h = clicked("top");
+        click(&mut h, TOP_FRONT);
+        press(&mut h, "dialog:fillet_add_group");
+        type_radius(&mut h, 2, "5 mm");
+        say(&h, "before the box");
+        let [x, y] = h.at(&json!({"world": TOP_BACK})).unwrap();
+        println!("{:?}", h.step(&json!({"drag": [[x + 14.0, y - 14.0], [x - 14.0, y + 14.0]]})));
+        h.frames(4);
+        say(&h, "after the box over back");
+        key(&mut h, "Z");
+        say(&h, "box undone");
+    }
+
+    #[test]
+    fn rq_split_edge() {
+        let mut h = Harness::new();
+        for (c, p) in [
+            ("sketch.create", json!({"name": "Sketch1", "plane": {"origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}})),
+            ("sketch.line", json!({"points": [[0, 0], [0, 25]]})),
+            ("sketch.arc.three_point", json!({"start": [0, 0], "through": [12.5, 12.5], "end": [0, 25]})),
+            ("sketch.finish", json!({})),
+            ("solid.revolve", json!({"sketch": "Sketch1", "axis": "Z", "angle": "360 deg", "operation": "new", "body_name": "Ball"})),
+            ("sketch.create", json!({"name": "Sketch2", "plane": {"origin": [0, 0, 15], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}})),
+            ("sketch.rectangle.center", json!({"center": [0, 0], "corner": [5, 20]})),
+            ("sketch.finish", json!({})),
+            ("solid.extrude", json!({"sketch": "Sketch2", "distance": 15, "operation": "cut"})),
+        ] {
+            h.app.run(c, p).unwrap();
+        }
+        h.step(&json!({"start":"solid.fillet"})).unwrap();
+        h.frames(4);
+        let half = {
+            let st = h.app.session.world_state().unwrap();
+            let m = st.body("Ball").unwrap().mesh();
+            let i = m.edges.iter().position(|p| p.len() > 2 && p.iter().all(|q| (q.x - 5.0).abs() < 1e-6)).unwrap();
+            Sel::Edge { body: "Ball".into(), index: i, point: crate::viewport::polyline_mid(&m.edges[i]) }
+        };
+        let pick = |h: &mut Harness| {
+            let s = &h.app.session;
+            h.app.dialog.as_mut().unwrap().pick(s, half.clone());
+        };
+        pick(&mut h);
+        say(&h, "split edge picked");
+        add_group(&mut h);
+        groups::set_radius(h.app.dialog.as_mut().unwrap(), 1, "1 mm");
+        if h.app.dialog.as_ref().unwrap().items().is_empty() {
+            pick(&mut h);
+        }
+        pick(&mut h);
+        say(&h, "split edge clicked into group 2");
+    }
+
+    #[test]
+    fn rq_fit() {
+        let mut h = Harness::new();
+        h.app.run("solid.box", json!({"length": 14, "width": 6, "height": 10, "corner": [14, 0, 0], "body_name": "Bar"})).unwrap();
+        h.step(&json!({"start": "solid.fillet"})).unwrap();
+        h.frames(3);
+        pick(&mut h, [14.0, 0.0, 5.0]);
+        pick(&mut h, [14.0, 6.0, 5.0]);
+        add_group(&mut h);
+        groups::set_radius(h.app.dialog.as_mut().unwrap(), 1, "3.5 mm");
+        pick(&mut h, [28.0, 0.0, 5.0]);
+        pick(&mut h, [28.0, 6.0, 5.0]);
+        say(&h, "group 2 too large");
+        let mut copy = solidcraft_engine::Session::new((*h.app.session.doc).clone());
+        let refused = copy.execute("solid.fillet", &params(&h)).map(|_| ()).map_err(|e| e.to_string());
+        println!("PROBE refusal {refused:?}");
+        let Err(refused) = refused else { return };
+        let mut dialog = h.app.dialog.take().unwrap();
+        dialog.refuse(&h.app, refused);
+        h.app.dialog = Some(dialog);
+        h.frames(3);
+        press(&mut h, "dialog:use_fit_size");
+        say(&h, "after Use fit size");
+    }
 }
