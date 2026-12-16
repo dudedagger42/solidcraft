@@ -390,4 +390,142 @@ mod tests {
             json!({"parent": ids::encode(7), "line_mm": {"kind": "full", "points": [[0.0, 0.0], [10.0, 0.0]], "arrows": "left"}})
         );
     }
+
+    /// The saved line of the one section of `parent` in `h`, in model mm on the parent's plane.
+    fn saved_line(h: &Harness, parent: u64) -> Vec<Vec2> {
+        let d = h.app.session.drawing("drawing.inspect").unwrap();
+        let lines: Vec<Vec<Vec2>> = d
+            .views
+            .iter()
+            .filter_map(|v| match &v.kind {
+                ViewKind::Section { parent: p, line } if *p == parent => Some(line.points().to_vec()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(lines.len(), 1, "one section of the parent");
+        lines[0].clone()
+    }
+
+    /// The line the engine saves for exactly `points` on the sheet, read and then undone: what a
+    /// tool that put its clicks on exactly those points would save.
+    fn saved_line_for(h: &mut Harness, parent: u64, points: &[Vec2]) -> Vec<Vec2> {
+        h.app.run("drawing.view.section", params(parent, "full", points, "right")).unwrap();
+        let line = saved_line(h, parent);
+        h.app.run("edit.undo", json!({})).unwrap();
+        line
+    }
+
+    /// Clicks the tool at each of `clicks` in turn, with no Shift held.
+    fn click_through(h: &mut Harness, objects: &[SheetObject], sheet: u64, clicks: &[Vec2]) {
+        let painter = egui::Painter::new(egui::Context::default(), egui::LayerId::background(), egui::Rect::EVERYTHING);
+        let at = OnScreen::for_test();
+        for click in clicks {
+            on_sheet(&mut h.app, &painter, at, objects, sheet, *click, true);
+        }
+    }
+
+    /// A 40 x 20 x 10 block with a 6 mm hole through its front, left of its middle, and its front
+    /// view at 1:1 centred on (175, 140): the harness, the sheet, the view, its objects and the
+    /// hole's centre on the sheet (read from a centre mark, which is then taken away).
+    fn holed_view(keep_mark: bool) -> (Harness, u64, u64, Vec<SheetObject>, Vec2) {
+        let mut h = Harness::new();
+        h.app.home.open = false;
+        h.app.run("solid.box", json!({"length": 40, "width": 20, "height": 10, "body_name": "Block"})).unwrap();
+        let hole = json!({"radius": 3, "height": 40, "base": [10, -10, 5], "axis": "Y", "operation": "cut", "targets": ["Block"]});
+        h.app.run("solid.cylinder", hole).unwrap();
+        super::super::enter(&mut h.app, true).unwrap();
+        h.frames(4);
+        h.app.run("drawing.create", json!({})).unwrap();
+        let made = h.app.run("drawing.view.base", json!({"sheet": "Sheet 1", "scale": "1:1", "position_mm": [175, 140]})).unwrap();
+        let front = ids::decode(made["view"].as_str().unwrap()).unwrap();
+        h.frames(6);
+        let sheet = h.app.session.drawing("drawing.inspect").unwrap().sheets[0].id;
+        let edges = h.app.session.model.state().body("Block").unwrap().mesh().edges.len();
+        let marked = (0..edges).any(|i| {
+            let edge = json!({"body": "Block", "index": i});
+            h.app.run("drawing.center_mark.add", json!({"view": made["view"], "edge": edge, "overshoot_mm": 2.0})).is_ok()
+        });
+        assert!(marked, "the hole's rim takes a centre mark");
+        h.frames(6);
+        let d = h.app.session.drawing("drawing.inspect").unwrap().clone();
+        let objects = solidcraft_engine::drawing_scene::build(&h.app.session, &d, sheet).unwrap().objects;
+        let mark = objects.iter().find(|o| o.kind == ObjectKind::CentreMark).expect("the mark is on the sheet");
+        let centre = mark.bounds_mm.center();
+        assert!((centre.x - 165.0).abs() < 1e-6 && (centre.y - 140.0).abs() < 1e-6, "the hole's centre: {centre:?}");
+        if keep_mark {
+            return (h, sheet, front, objects, centre);
+        }
+        h.app.run("edit.undo", json!({})).unwrap();
+        h.frames(6);
+        let d = h.app.session.drawing("drawing.inspect").unwrap().clone();
+        let objects = solidcraft_engine::drawing_scene::build(&h.app.session, &d, sheet).unwrap().objects;
+        (h, sheet, front, objects, centre)
+    }
+
+    fn same_point(a: Vec2, b: Vec2) -> bool {
+        a.dist(b) < 1e-9
+    }
+
+    /// A first click a little off a view's centre starts the line on that centre, and the second
+    /// click, level with the centre on the sheet, makes it exactly horizontal. The saved line is
+    /// what a line from exactly the centre to exactly that point saves.
+    #[test]
+    fn a_first_click_near_a_views_centre_starts_the_line_on_it() {
+        let (mut h, sheet, front, objects) = front_view();
+        assert!(crate::drawing_workspace::start_section(&mut h.app, front));
+        let wanted = saved_line_for(&mut h, front, &[Vec2::new(150.0, 150.0), Vec2::new(190.0, 150.0)]);
+        click_through(&mut h, &objects, sheet, &[Vec2::new(150.4, 149.7), Vec2::new(190.0, 150.0), Vec2::new(150.0, 200.0)]);
+        let line = saved_line(&h, front);
+        assert!(same_point(line[0], wanted[0]), "it starts on the view's centre: {line:?} wanted {wanted:?}");
+        assert_eq!(line[0].y, line[1].y, "horizontal: {line:?}");
+    }
+
+    /// A first click a little off a hole's centre mark starts the line on the mark's centre.
+    #[test]
+    fn a_first_click_near_a_centre_mark_starts_the_line_on_it() {
+        let (mut h, sheet, front, objects, centre) = holed_view(true);
+        assert!(objects.iter().any(|o| o.kind == ObjectKind::CentreMark), "the mark is on the sheet");
+        assert!(crate::drawing_workspace::start_section(&mut h.app, front));
+        let wanted = saved_line_for(&mut h, front, &[centre, Vec2::new(200.0, centre.y)]);
+        click_through(&mut h, &objects, sheet, &[centre + Vec2::new(0.4, -0.3), Vec2::new(200.0, centre.y), Vec2::new(180.0, 190.0)]);
+        let line = saved_line(&h, front);
+        assert!(same_point(line[0], wanted[0]), "it starts on the mark's centre: {line:?} wanted {wanted:?}");
+    }
+
+    /// A first click a little off a hole's centre, with no mark on the hole, starts the line on
+    /// that centre.
+    #[test]
+    fn a_first_click_near_a_holes_centre_starts_the_line_on_it() {
+        let (mut h, sheet, front, objects, centre) = holed_view(false);
+        assert!(!objects.iter().any(|o| o.kind == ObjectKind::CentreMark), "no mark on the hole");
+        assert!(crate::drawing_workspace::start_section(&mut h.app, front));
+        let wanted = saved_line_for(&mut h, front, &[centre, Vec2::new(200.0, centre.y)]);
+        click_through(&mut h, &objects, sheet, &[centre + Vec2::new(-0.4, 0.3), Vec2::new(200.0, centre.y), Vec2::new(180.0, 190.0)]);
+        let line = saved_line(&h, front);
+        assert!(same_point(line[0], wanted[0]), "it starts on the hole's centre: {line:?} wanted {wanted:?}");
+    }
+
+    /// A line drawn nearly horizontal from a snapped start is exactly horizontal without Shift.
+    #[test]
+    fn a_line_drawn_nearly_horizontal_is_exactly_horizontal_without_shift() {
+        let (mut h, sheet, front, objects, centre) = holed_view(false);
+        assert!(crate::drawing_workspace::start_section(&mut h.app, front));
+        click_through(&mut h, &objects, sheet, &[centre + Vec2::new(0.4, -0.3), Vec2::new(200.0, centre.y + 0.3), Vec2::new(180.0, 190.0)]);
+        let line = saved_line(&h, front);
+        assert_eq!(line[0].y, line[1].y, "horizontal: {line:?}");
+    }
+
+    /// The direction the placed section looks is exactly along a paper axis when its line was drawn
+    /// nearly horizontal: not a vector a hundredth off it.
+    #[test]
+    fn a_nearly_horizontal_line_saves_an_exactly_axis_aligned_direction() {
+        let (mut h, sheet, front, objects) = front_view();
+        assert!(crate::drawing_workspace::start_section(&mut h.app, front));
+        click_through(&mut h, &objects, sheet, &[Vec2::new(110.0, 149.8), Vec2::new(190.0, 150.1), Vec2::new(150.0, 200.0)]);
+        let d = h.app.session.drawing("drawing.inspect").unwrap().clone();
+        let section = d.views.iter().find(|v| matches!(v.kind, ViewKind::Section { .. })).expect("a section was made");
+        let basis = d.resolve_view(section.id).unwrap().basis;
+        let look = basis.y.cross(basis.x);
+        assert!(look.x == 0.0 && look.y == 0.0 && look.z.abs() == 1.0, "exactly along an axis: {look:?}");
+    }
 }
