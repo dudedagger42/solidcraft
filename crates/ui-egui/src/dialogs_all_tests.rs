@@ -7007,7 +7007,7 @@ mod fillet_groups {
         }
         for units in ["mm", "in"] {
             let (mut h, id) = scripted(json!([TOP_FRONT, TOP_BACK, TOP_LEFT]), json!(["2", "1 mm + 0.5 mm", "2"]));
-            h.app.session.doc.units = units.into();
+            std::sync::Arc::make_mut(&mut h.app.session.doc).units = units.into();
             let saved = |h: &Harness| serde_json::to_value(&h.app.session.doc.feature(id).unwrap().kind).unwrap();
             let before = saved(&h);
             h.app.edit_feature(id);
