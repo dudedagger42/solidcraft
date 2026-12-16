@@ -528,12 +528,9 @@ fn a_circular_feature_pattern_saved_without_frames_keeps_its_axis_in_the_design(
     assert_eq!(stripped, 1, "the pattern saves its frames");
     let mut old = Session::new(solidcraft_doc::Document::from_json(&json.to_string()).unwrap());
     whole_ring(&mut old, "PlatePart", "opened");
-    let moved = run(&mut old, "occurrence.move", json!({"occurrence": "Part:1", "translate": [50, 0, 0]}));
-    eprintln!("PROBE reply of the move: {moved}");
+    run(&mut old, "occurrence.move", json!({"occurrence": "Part:1", "translate": [50, 0, 0]}));
     let v = volume(&mut old);
     assert!((v - (FULL_RING + 3.0 * 800.0)).abs() < 1e-6, "{v}");
-    let id = old.doc.features.last().unwrap().id;
-    eprintln!("PROBE warning after the move: {:?}", old.model.result(id).map(|r| (r.error.clone(), r.warning.clone())));
 }
 
 /// Editing the pattern after the part moved: changing only the count, or sending the axis the
@@ -619,6 +616,40 @@ fn a_circular_feature_pattern_lists_and_previews_its_copies_where_they_are_built
         matrices.iter().map(|m| [(m[3][0] + 40.0 * m[0][0]).round() as i64, (m[3][1] + 40.0 * m[0][1]).round() as i64]).collect();
     want.sort();
     assert_eq!(centres, want);
+}
+
+/// A design whose recorded source frames are damaged is refused when it is opened, naming the
+/// feature, instead of being copied about a frame that cannot be undone or a component that is not
+/// there.
+#[test]
+fn a_circular_feature_pattern_with_damaged_recorded_frames_is_refused_on_open() {
+    let mut s = plate_with_a_pocket_in_a_part("Part");
+    pattern_the_pocket(&mut s, "Part");
+    let saved: Value = serde_json::from_str(&s.doc.to_json()).unwrap();
+    let damage = |change: &dyn Fn(&mut Value)| -> String {
+        let mut json = saved.clone();
+        let mut changed = false;
+        for feature in json["features"].as_array_mut().unwrap() {
+            if let Some(frame) = feature.get_mut("pattern").and_then(|p| p.get_mut("frames")).and_then(|f| f.get_mut(0)) {
+                change(frame);
+                changed = true;
+            }
+        }
+        assert!(changed, "the pattern saves its frames");
+        solidcraft_doc::Document::from_json(&json.to_string()).err().map(|e| e.to_string()).unwrap_or_default()
+    };
+    let flat = json!([[0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]]);
+    let far = json!([[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [1e12, 0.0, 0.0, 1.0]]);
+    let slanted = json!([[1.0, 0.0, 0.0, 0.5], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]);
+    for (what, error) in [
+        ("singular", damage(&|f| f["frame"] = flat.clone())),
+        ("far away", damage(&|f| f["frame"] = far.clone())),
+        ("not a placement", damage(&|f| f["frame"] = slanted.clone())),
+        ("unknown component", damage(&|f| f["component"] = json!(9999))),
+    ] {
+        assert!(error.contains("damaged design") && error.contains("source frame"), "{what}: {error}");
+    }
+    assert!(damage(&|_| {}).is_empty(), "undamaged frames open");
 }
 
 #[test]
