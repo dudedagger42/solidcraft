@@ -5116,6 +5116,7 @@ fn circular_pattern_belongs_to(s: &Session, p: &Value, kind: &FeatureKind, featu
             | FeatureKind::Torus { operation, .. }
             | FeatureKind::Cone { operation, .. }
             | FeatureKind::Wedge { operation, .. } => (operation, &[][..]),
+            FeatureKind::Hole { .. } => (&Operation::Cut, &[][..]),
             _ => return false,
         };
         if src.suppressed || src.component != owner || !matches!(operation, Operation::Cut | Operation::Join) {
