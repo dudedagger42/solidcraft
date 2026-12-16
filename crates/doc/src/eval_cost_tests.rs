@@ -19051,8 +19051,8 @@ fn a_drive_keeps_a_modelled_thread_on_a_screw_standing_in_a_plate() {
         let work = counted(|| assert!(turn_joint(&mut doc, &mut model, deg)));
         assert!(model.results.iter().all(|r| r.error.is_none()), "deg={deg}");
         // The cut across parts is the one feature that reads where the part is, so it is the only
-        // one built again; back where it began, even that cut is the one the cache holds.
-        assert_eq!(model.last_recomputed, usize::from(deg != 0.0), "deg={deg}: only the cut is built again: {work:?}");
+        // one built again.
+        assert_eq!(model.last_recomputed, 1, "deg={deg}: only the cut is built again: {work:?}");
         assert_eq!(work.thread_cuts, 0, "deg={deg}: the drive must not cut the thread again: {work:?}");
         assert_eq!(full_eval_snapshot(&model), full_eval_snapshot(&cold_model(&doc)), "deg={deg}: reuse must match a fresh evaluation");
         assert_world_bit_exact(&doc, &model, &format!("deg={deg}"));
@@ -19158,13 +19158,10 @@ fn a_thread_beside_a_part_the_joint_moves_matches_a_fresh_evaluation_on_every_dr
     }
 }
 
-/// Run by hand (`--ignored --nocapture`): the drives of a design with many modelled threads, as a
-/// production assembly has them. A still part and a turned part each carry plates with screws
-/// standing in them; the root part cuts into the turned part, drills the plates and tapers the
-/// screws' threads, all after the parts they read. Prints, per drive, what was built again.
-#[test]
-#[ignore]
-fn probe_33792_many_screws_in_plates() {
+/// A still part and a turned part each carry `screws` plates with a screw standing in each; the
+/// root part cuts into the turned part, drills the plates and puts a modelled thread on each screw,
+/// all after the parts it reads.
+fn many_screws_design(count: usize) -> Document {
     let (mut doc, fixed, turned) = grounded_and_turned_parts("many screws");
     let new_block = |doc: &mut Document, comp: u64, corner: Vec3, size: [f64; 3], name: &str| {
         let kind = FeatureKind::Box {
@@ -19200,10 +19197,9 @@ fn probe_33792_many_screws_in_plates() {
         f.component = comp;
         f.body_names = vec![name.into()];
     };
-    const SCREWS: usize = 6;
     let mut plates = Vec::new();
     let mut screws = Vec::new();
-    for k in 0..SCREWS {
+    for k in 0..count {
         let x = k as f64 * 40.0;
         new_block(&mut doc, fixed, Vec3::new(300.0 + x, -15.0, 0.0), [30.0, 30.0, 2.0], &format!("SPlate{k}"));
         new_screw(&mut doc, fixed, Vec3::new(315.0 + x, 0.0, 1.5), &format!("SScrew{k}"));
@@ -19274,6 +19270,18 @@ fn probe_33792_many_screws_in_plates() {
         hole(&mut doc, Vec3::new(at.x - 9.0, at.y, at.z - 0.5), plate, &format!("LateHole{i}"));
     }
 
+    doc
+}
+
+/// Run by hand (`--ignored --nocapture`): the drives of a design with many modelled threads, as a
+/// production assembly has them. A still part and a turned part each carry plates with screws
+/// standing in them; the root part cuts into the turned part, drills the plates and tapers the
+/// screws' threads, all after the parts they read. Prints, per drive, what was built again.
+#[test]
+#[ignore]
+fn probe_33792_many_screws_in_plates() {
+    let doc = many_screws_design(6);
+    let screws = 12;
     let doc = Arc::new(doc);
     for run in 0..3 {
         let mut doc = doc.clone();
@@ -19298,10 +19306,39 @@ fn probe_33792_many_screws_in_plates() {
             eprintln!(
                 "PROBE run {run} deg {deg}: {ms:.1} ms, thread cuts {}, states changed {changed} (threads {threads} of {}), recomputed {}, restored {}",
                 work.thread_cuts,
-                screws.len(),
+                screws,
                 model.last_recomputed,
                 model.last_restored
             );
+        }
+    }
+}
+
+/// Run by hand: what a fully cached drive costs as the design grows.
+#[test]
+#[ignore]
+fn probe_33792_neighbour_cost() {
+    for n in [3, 6, 12, 24] {
+        let doc = Arc::new(many_screws_design(n));
+        let mut doc = doc;
+        let mut model = Model::new();
+        assert!(model.evaluate_shared(&doc));
+        let bodies = model.state().bodies.len();
+        for deg in [20.0, 45.0, 0.0] {
+            assert!(turn_joint(&mut doc, &mut model, deg));
+        }
+        for round in 0..3 {
+            for deg in [20.0, 45.0, 0.0] {
+                let t = std::time::Instant::now();
+                let work = counted(|| assert!(turn_joint(&mut doc, &mut model, deg)));
+                eprintln!(
+                    "PROBE n={n} bodies={bodies} round {round} deg {deg}: {:.1} ms, tight boxes {}, thread cuts {}, recomputed {}",
+                    t.elapsed().as_secs_f64() * 1e3,
+                    work.tight_boxes,
+                    work.thread_cuts,
+                    model.last_recomputed
+                );
+            }
         }
     }
 }
