@@ -641,13 +641,14 @@ fn a_circular_feature_pattern_with_damaged_recorded_frames_is_refused_on_open() 
     let flat = json!([[0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]]);
     let far = json!([[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [1e12, 0.0, 0.0, 1.0]]);
     let slanted = json!([[1.0, 0.0, 0.0, 0.5], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]);
-    for (what, error) in [
-        ("singular", damage(&|f| f["frame"] = flat.clone())),
-        ("far away", damage(&|f| f["frame"] = far.clone())),
-        ("not a placement", damage(&|f| f["frame"] = slanted.clone())),
-        ("unknown component", damage(&|f| f["component"] = json!(9999))),
+    // (A number out of range is refused by the check every saved number meets first.)
+    for (what, error, names) in [
+        ("singular", damage(&|f| f["frame"] = flat.clone()), "source frame"),
+        ("far away", damage(&|f| f["frame"] = far.clone()), "out of range"),
+        ("not a placement", damage(&|f| f["frame"] = slanted.clone()), "source frame"),
+        ("unknown component", damage(&|f| f["component"] = json!(9999)), "source frame"),
     ] {
-        assert!(error.contains("damaged design") && error.contains("source frame"), "{what}: {error}");
+        assert!(error.contains("damaged design") && error.contains(names), "{what}: {error}");
     }
     assert!(damage(&|_| {}).is_empty(), "undamaged frames open");
 }
