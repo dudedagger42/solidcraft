@@ -2377,6 +2377,139 @@ fn dimension_tool_refuses_an_outline_and_an_edge_saying_why() {
     assert_eq!(h.app.session.drawing("drawing.inspect").unwrap().dimensions.len(), before + 1, "the outline alone still places its Ø");
 }
 
+/// A model point `(x, z)` on paper, in mm, in the front view [`side_on_dimensioning`] draws at 1:2
+/// about the middle `mid` of the model's box, at (140, 180).
+fn front_on_paper(mid: (f64, f64), x: f64, z: f64) -> (f64, f64) {
+    (140.0 + (x - mid.0) / 2.0, 180.0 + (z - mid.1) / 2.0)
+}
+
+/// Picks the lines at `picks` on paper, one after the other, and places the dimension at the point
+/// `place` gives for their shapes. Each pick must be kept, and the dimension is read back.
+fn dimension_picked_pair(
+    h: &mut Harness,
+    picks: [(f64, f64); 2],
+    place: impl Fn(&[crate::drawing_workspace::edge_pick::Shape]) -> (f64, f64),
+    why: &str,
+) -> Value {
+    use crate::drawing_workspace::dimension::picked_shapes;
+    let before: Vec<u64> = h.app.session.drawing("drawing.inspect").unwrap().dimensions.iter().map(|d| d.id).collect();
+    for (i, &(x, y)) in picks.iter().enumerate() {
+        click_paper(h, x as f32, y as f32);
+        let status = h.app.status.as_ref().map(|(text, _, _)| text.clone());
+        assert_eq!(picked_shapes(&h.app).len(), i + 1, "{why}: pick {} at ({x}, {y}) is kept; status {status:?}", i + 1);
+    }
+    let (x, y) = place(&picked_shapes(&h.app));
+    click_paper(h, x as f32, y as f32);
+    added_dimension(h, &before)
+}
+
+/// Where to place the angle between the two straight lines picked so that it reads the smaller
+/// angle: 30 mm from where they meet, along the bisector of the smaller angle.
+fn in_the_smaller_angle(shapes: &[crate::drawing_workspace::edge_pick::Shape]) -> (f64, f64) {
+    use crate::drawing_workspace::edge_pick::Shape;
+    let [Shape::Straight([a0, a1]), Shape::Straight([b0, b1])] = shapes else { panic!("two straight lines: {shapes:?}") };
+    let (da, db) = ((*a1 - *a0).normalized().unwrap(), (*b1 - *b0).normalized().unwrap());
+    let vertex = *a0 + da * ((*b0 - *a0).perp().dot(db) / da.perp().dot(db));
+    let db = if da.dot(db) < 0.0 { -db } else { db };
+    let at = vertex + (da + db).normalized().unwrap() * 30.0;
+    (at.x, at.y)
+}
+
+/// A Ø12 rod along X from x = 0 to 100 (its outline lines at z = 6 and -6) and, above it, a bar
+/// 100 long at z = 20 to 30 with a Ø4 hole through it at x = 30, z = 25, seen in the front view. The
+/// model's box is x 0 to 100, z -6 to 30, so on paper: the rod's upper outline is at (140, 177), its
+/// lower at (140, 171), the bar's lower edge (z = 20) at (140, 184), and the hole's rim at (131, 186.5).
+fn rod_and_bar_dimensioning() -> Harness {
+    side_on_dimensioning(
+        &[
+            ("solid.cylinder", json!({"radius": 6, "height": 100, "base": [0, 0, 0], "axis": "X", "body_name": "Rod"})),
+            ("solid.box", json!({"corner": [0, -10, 20], "length": 100, "width": 20, "height": 10, "body_name": "Bar"})),
+            ("solid.cylinder", json!({"radius": 2, "height": 40, "base": [30, -20, 25], "axis": "Y", "operation": "cut", "targets": ["Bar"]})),
+        ],
+        &[(140.0, 177.0), (140.0, 171.0)],
+    )
+}
+
+/// A cylinder's outline and a straight edge parallel to it are the distance across them, whichever
+/// is picked first and whichever outline of the cylinder is: from the rod's upper outline (z = 6) to
+/// the bar's lower edge (z = 20) 14, from its lower outline (z = -6) 26 (#33143).
+#[test]
+fn dimension_tool_dimensions_an_outline_and_a_parallel_edge_in_either_order() {
+    for (outline, value) in [((140.0, 177.0), 14.0), ((140.0, 171.0), 26.0)] {
+        for edge_first in [false, true] {
+            let mut h = rod_and_bar_dimensioning();
+            let edge = (140.0, 184.0);
+            let picks = if edge_first { [edge, outline] } else { [outline, edge] };
+            let why = format!("outline {outline:?}, edge picked {}", if edge_first { "first" } else { "second" });
+            let read = dimension_picked_pair(&mut h, picks, |_| (100.0, 180.0), &why);
+            assert!((number(&read["value"]) - value).abs() < 1e-6, "{why}: {read}");
+        }
+    }
+}
+
+/// A cylinder's outline and a hole's centre, the hole's rim picked: the distance from the line to
+/// the centre across the line, from the rod's upper outline (z = 6) to the hole's centre (z = 25) 19,
+/// from its lower outline 31, in either order (#33143).
+#[test]
+fn dimension_tool_dimensions_an_outline_and_a_hole_centre_in_either_order() {
+    for (outline, value) in [((140.0, 177.0), 19.0), ((140.0, 171.0), 31.0)] {
+        for rim_first in [false, true] {
+            let mut h = rod_and_bar_dimensioning();
+            let rim = (131.0, 186.5);
+            let picks = if rim_first { [rim, outline] } else { [outline, rim] };
+            let why = format!("outline {outline:?}, rim picked {}", if rim_first { "first" } else { "second" });
+            let read = dimension_picked_pair(&mut h, picks, |_| (100.0, 180.0), &why);
+            assert!((number(&read["value"]) - value).abs() < 1e-6, "{why}: {read}");
+        }
+    }
+}
+
+/// A cylinder's outline and an edge at an angle to it give the angle between them: a rod along X
+/// and a 40 x 10 bar turned 30° in the view, whose long edge through x = 0 is at 30° to the rod's
+/// outline, either way it turns. The model's box is x -50 to 50, z -30 to the bar's top (#33143).
+#[test]
+fn dimension_tool_dimensions_the_angle_between_an_outline_and_an_edge_in_either_order() {
+    let (sin, cos) = 30f64.to_radians().det_sin_cos();
+    let mid = (0.0, (-30.0 + 20.0 * sin + 5.0 * cos) / 2.0);
+    let outline = front_on_paper(mid, 0.0, -18.0);
+    let edge = front_on_paper(mid, 0.0, 5.0 / cos);
+    for edge_first in [false, true] {
+        let make = [
+            ("solid.cylinder", json!({"radius": 6, "height": 100, "base": [-50, 40, -24], "axis": "X", "body_name": "Rod"})),
+            ("solid.box", json!({"corner": [-20, -5, -5], "length": 40, "width": 10, "height": 10, "body_name": "Bar"})),
+            ("solid.move", json!({"bodies": ["Bar"], "origin": [0, 0, 0], "axis": [0, 1, 0], "angle": "30 deg"})),
+        ];
+        let mut h = side_on_dimensioning(&make, &[outline]);
+        let picks = if edge_first { [edge, outline] } else { [outline, edge] };
+        let why = format!("edge picked {}", if edge_first { "first" } else { "second" });
+        let read = dimension_picked_pair(&mut h, picks, in_the_smaller_angle, &why);
+        assert!((number(&read["value"]) - 30.0).abs() < 1e-4, "{why}: {read}");
+    }
+}
+
+/// Two outlines of different cylinders that aren't parallel give the angle between them: a rod along
+/// X and one turned 30° from the view's vertical, whose outlines cross x = 0 at z = 8 and -8, are 60°
+/// apart, either way it turns and in either order. The model's box is x -50 to 50, z -46 to 28 (#33143).
+#[test]
+fn dimension_tool_dimensions_the_angle_between_two_outlines_in_either_order() {
+    let (sin, cos) = 30f64.to_radians().det_sin_cos();
+    let mid = (0.0, (-46.0 + 30.0 * cos + 4.0 * sin) / 2.0);
+    let flat = front_on_paper(mid, 30.0, -34.0);
+    let tilted = front_on_paper(mid, 0.0, 8.0);
+    for tilted_first in [false, true] {
+        let make = [
+            ("solid.cylinder", json!({"radius": 6, "height": 100, "base": [-50, 0, -40], "axis": "X", "body_name": "Flat"})),
+            ("solid.cylinder", json!({"radius": 4, "height": 60, "base": [0, 0, -30], "body_name": "Tilted"})),
+            ("solid.move", json!({"bodies": ["Tilted"], "origin": [0, 0, 0], "axis": [0, 1, 0], "angle": "30 deg"})),
+        ];
+        let mut h = side_on_dimensioning(&make, &[flat, tilted]);
+        let picks = if tilted_first { [tilted, flat] } else { [flat, tilted] };
+        let why = format!("tilted outline picked {}", if tilted_first { "first" } else { "second" });
+        let read = dimension_picked_pair(&mut h, picks, in_the_smaller_angle, &why);
+        assert!((number(&read["value"]) - 60.0).abs() < 1e-4, "{why}: {read}");
+    }
+}
+
 /// A Ø between a cylinder's outline lines goes past one of its ends: with both picked and the
 /// pointer inside the rod's length, the tool says so before the click, in the engine's words
 /// without the command's name, rather than showing nothing (#20181). One line alone gives its
