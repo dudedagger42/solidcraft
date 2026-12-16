@@ -6911,3 +6911,164 @@ fn automatic_modelled_thread_on_seven_mm_shaft_selects_m7() {
     let got = exact_volume(&s, "Shaft");
     assert!(got > PI * minor_radius * minor_radius * 10.0 && got < PI * 3.5 * 3.5 * 10.0, "{got}");
 }
+
+// ---- review probes (throwaway) ----
+fn pr_radius(b: &solidcraft_kernel::Body, o: Vec3, k: Vec3, s: f64, ang: f64, internal: bool, max: f64) -> f64 {
+    let dir = Vec3::new(1.0, 0.0, 0.0) * ang.det_cos() + Vec3::new(0.0, 1.0, 0.0) * ang.det_sin();
+    let inside = |r: f64| matches!(b.classify_point(o + k * s + dir * r), Ok(solidcraft_kernel::PointClass::Inside));
+    let step = 0.05;
+    let (mut lo, mut hi) = if internal { (0.0, 0.2) } else { (max + step, max) };
+    while !inside(hi) {
+        lo = hi;
+        hi += if internal { step } else { -step };
+        if hi <= 0.0 || hi > max + 1.0 {
+            return f64::NAN;
+        }
+    }
+    for _ in 0..12 {
+        let m = 0.5 * (lo + hi);
+        if inside(m) { hi = m } else { lo = m }
+    }
+    hi
+}
+
+/// Radii at depths in from the end at `c`, `up` its way out along z, at four angles.
+fn pr_show(what: &str, s: &Session, c: [f64; 3], up: f64, internal: bool, max: f64, depths: &[f64]) {
+    let st = s.model.state();
+    let body = &st.body("B").unwrap().body;
+    let ok = solidcraft_kernel::failing_check(body).map(|c| c.passed());
+    let cones = (0..body.face_count()).filter(|f| solidcraft_kernel::cone_face(body, *f).is_some()).count();
+    eprintln!("PROBE {what}: faces {} cones {cones} vol {:.4} valid {ok:?}", body.face_count(), solidcraft_kernel::measure(body).unwrap().volume);
+    for d in depths {
+        let r: Vec<String> = [0.3, 1.7, 3.5, 5.0]
+            .iter()
+            .map(|a| format!("{:.3}", pr_radius(body, Vec3::new(c[0], c[1], c[2]), Vec3::new(0.0, 0.0, -up), *d, *a, internal, max)))
+            .collect();
+        eprintln!("PROBE   d {d}: {}", r.join(" "));
+    }
+}
+
+fn pr_hole(len: f64, cs: Option<f64>) -> Session {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": len, "width": 20, "height": 12, "body_name": "B"}));
+    let h = match cs {
+        Some(c) => json!({"position": [10, 10, 12], "diameter": 5, "type": "countersink", "cs_diameter": c, "cs_angle": 90}),
+        None => json!({"position": [10, 10, 12], "diameter": 5}),
+    };
+    run(&mut s, "solid.hole", h);
+    s
+}
+
+fn pr_thread(s: &mut Session, face: [f64; 3], extra: Value) {
+    let mut p = json!({"face": [face[0], face[1], face[2]]});
+    p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+    match s.execute("solid.thread", &p) {
+        Ok(v) => eprintln!("PROBE thread ok: warning {:?}", v.get("warning")),
+        Err(e) => eprintln!("PROBE thread REFUSED: {e}"),
+    }
+}
+
+#[test]
+fn review_probe_holes() {
+    for (what, cs) in [("csk10", Some(10.0)), ("csk5.4", Some(5.4)), ("plain", None)] {
+        for m in [false, true] {
+            for (tip, cone) in [("both", true), ("both", false), ("none", true)] {
+                let mut s = pr_hole(20.0, cs);
+                pr_thread(&mut s, [12.5, 10.0, 6.0], json!({"chamfer_depth": 1, "tip": tip, "cone_tip": cone, "continuous_flanks": true, "modeled": m}));
+                let depths = [0.05, 0.15, 0.4, 1.0, 2.0, 2.4, 2.55, 2.8, 3.1, 4.0, 6.0];
+                pr_show(&format!("{what} modeled={m} tip={tip} cone_tip={cone}"), &s, [10.0, 10.0, 12.0], 1.0, true, 9.0, &depths);
+            }
+        }
+    }
+}
+
+#[test]
+fn review_probe_long_beam() {
+    // the same countersinks on ever longer bars
+    for len in [20.0, 1000.0, 2500.0, 4000.0, 6000.0] {
+        for cs in [5.6, 10.0] {
+            let mut s = pr_hole(len, Some(cs));
+            pr_thread(&mut s, [12.5, 10.0, 6.0], json!({"designation": "M5", "chamfer_depth": 1, "tip": "both"}));
+            pr_show(&format!("beam {len} cs {cs}"), &s, [10.0, 10.0, 12.0], 1.0, true, 9.0, &[0.1, 0.25, 0.35, 0.6, 2.4, 2.55, 2.8]);
+        }
+    }
+}
+
+#[test]
+fn review_probe_shaft() {
+    for c in [0.2, 0.5, 2.0] {
+        for m in [false, true] {
+            for tip in ["both", "none"] {
+                let mut s = Session::default();
+                run(&mut s, "solid.cylinder", json!({"radius": 5, "height": 30, "body_name": "B"}));
+                run(&mut s, "solid.chamfer", json!({"edges": [[5, 0, 30]], "distance": c}));
+                pr_thread(&mut s, [5.0, 0.0, 15.0], json!({"designation": "M10", "tip": tip, "chamfer_depth": 1, "modeled": m}));
+                let depths = [0.05, 0.15, 0.25, 0.45, 0.55, 0.8, 1.2, 1.9, 2.1, 2.6, 3.2];
+                pr_show(&format!("shaft chamfer {c} modeled={m} tip={tip}"), &s, [0.0, 0.0, 30.0], 1.0, false, 7.0, &depths);
+            }
+        }
+    }
+}
+
+#[test]
+fn review_probe_partial() {
+    // a countersink whose x > 10 half is milled away flat, down to the cone's lower rim
+    for m in [false, true] {
+        for tip in ["both", "none"] {
+            let mut s = pr_hole(20.0, Some(10.0));
+            run(&mut s, "solid.box", json!({"corner": [10, 0, 9.5], "length": 10, "width": 20, "height": 5, "operation": "cut", "targets": ["B"]}));
+            pr_thread(&mut s, [12.5, 10.0, 5.0], json!({"designation": "M5", "tip": tip, "chamfer_depth": 1, "modeled": m}));
+            pr_show(&format!("half csk modeled={m} tip={tip}"), &s, [10.0, 10.0, 12.0], 1.0, true, 9.0, &[2.0, 2.4, 2.55, 2.8, 3.1]);
+        }
+    }
+}
+
+#[test]
+fn review_probe_taper_and_bottom() {
+    for m in [false, true] {
+        for tip in ["both", "none"] {
+            for bottom in [false, true] {
+                let mut s = Session::default();
+                run(&mut s, "solid.box", json!({"corner": [-20, -20, 0], "length": 40, "width": 40, "height": 20, "body_name": "B"}));
+                run(&mut s, "solid.hole", json!({"position": [0, 0, 20], "diameter": 18, "depth": 40}));
+                let (z, h) = if bottom { (-1.0, 12.0) } else { (21.0, -12.0) };
+                run(&mut s, "solid.cone", json!({"base": [0, 0, z], "radius": 12, "height": h, "operation": "cut", "targets": ["B"]}));
+                let from = if bottom { 0.0 } else { 20.0 };
+                pr_thread(
+                    &mut s,
+                    [9.0, 0.0, 10.0],
+                    json!({"designation": "1/2-14 NPT", "tip": tip, "chamfer_depth": 1.5, "modeled": m, "from": [9, 0, from]}),
+                );
+                let up = if bottom { -1.0 } else { 1.0 };
+                pr_show(
+                    &format!("npt modeled={m} tip={tip} bottom={bottom}"),
+                    &s,
+                    [0.0, 0.0, from],
+                    up,
+                    true,
+                    14.0,
+                    &[0.5, 1.5, 1.9, 2.05, 2.3, 2.8, 4.0],
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn review_probe_cost() {
+    for n in [8, 16, 24] {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"length": 15 * n, "width": 150, "height": 12, "body_name": "B"}));
+        let at = |i: i32| (7.5 + 15.0 * f64::from(i % n), 7.5 + 15.0 * f64::from(i / n));
+        for i in 0..n * 10 {
+            let (x, y) = at(i);
+            run(&mut s, "solid.hole", json!({"position": [x, y, 12], "diameter": 5, "type": "countersink", "cs_diameter": 10, "cs_angle": 90}));
+        }
+        let faces: Vec<Value> = (0..n * 10).map(|i| json!({"body": "B", "point": [at(i).0 + 2.5, at(i).1, 5]})).collect();
+        for tip in ["none", "both", "none", "both"] {
+            let t = std::time::Instant::now();
+            let r = s.execute("solid.thread", &json!({"faces": faces.clone(), "designation": "M5", "tip": tip, "chamfer_depth": 1}));
+            eprintln!("PROBE cost holes {} tip {tip}: {:?} {:?}", n * 10, t.elapsed(), r.err().map(|e| e.to_string()));
+        }
+    }
+}
