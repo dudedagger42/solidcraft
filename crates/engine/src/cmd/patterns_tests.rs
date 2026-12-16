@@ -12570,6 +12570,137 @@ mod probe33678 {
     }
 
     #[test]
+    fn q01_saving_after_a_source_component_is_deleted() {
+        let dir = std::env::temp_dir().join(format!("probe33678q-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for strip in [false, true] {
+            let mut s = plate_with_a_pocket_in_a_part("A");
+            run(&mut s, "component.create", json!({"name": "B", "grounded": false}));
+            plate(&mut s, "B");
+            act(&mut s, "root");
+            ring(&mut s, json!(["PocketA", "PocketB"]), "Ring", 4);
+            if strip {
+                s = stripped(&s);
+            }
+            go(&mut s, "component.delete", json!({"component": "A"}));
+            let r = s.execute("file.save", &json!({"path": dir.join(format!("a{strip}.sc"))})).map(|_| ()).map_err(|e| e.to_string());
+            println!("PROBE q01 strip {strip}: file.save after deleting A: {r:?}");
+        }
+    }
+
+    #[test]
+    fn q02_paste_new_with_and_without_frames() {
+        for strip in [false, true] {
+            // Pasted while nothing has moved, then the copy's sub moved, then the original deleted.
+            let mut s = nested();
+            if strip {
+                s = stripped(&s);
+            }
+            go(&mut s, "component.paste_new", json!({"component": "Asm", "translate": [0, 300, 0]}));
+            show(&format!("q02 strip {strip} pasted"), &mut s);
+            println!("    {:?}", s.doc.occurrences.iter().map(|o| (o.id, o.name.clone(), o.component, o.parent)).collect::<Vec<_>>());
+            if let Some(o) = s.doc.occurrences.iter().filter(|o| o.parent != 0).map(|o| o.id).max() {
+                go(&mut s, "occurrence.move", json!({"occurrence": o, "translate": [50, 0, 0]}));
+                show(&format!("q02 strip {strip} copy's sub moved"), &mut s);
+            }
+            let first = s.doc.components.iter().map(|c| c.id).min().unwrap();
+            go(&mut s, "component.delete", json!({"component": first}));
+            show(&format!("q02 strip {strip} original deleted"), &mut s);
+            // Pasted after the sub moved.
+            let mut s = nested();
+            if strip {
+                s = stripped(&s);
+            }
+            mv(&mut s, "Sub:1", [50.0, 0.0, 0.0]);
+            go(&mut s, "component.paste_new", json!({"component": "Asm", "translate": [0, 300, 0]}));
+            show(&format!("q02 strip {strip} pasted after the move"), &mut s);
+        }
+    }
+
+    #[test]
+    fn q03_paste_into_a_design_with_other_ids() {
+        for strip in [false, true] {
+            let mut s = Session::default();
+            for n in ["U", "V", "W"] {
+                run(&mut s, "component.create", json!({"name": n, "grounded": false}));
+                act(&mut s, "root");
+            }
+            run(&mut s, "component.create", json!({"name": "Asm", "grounded": false}));
+            run(&mut s, "component.create", json!({"name": "Sub", "parent": "Asm", "grounded": false}));
+            plate(&mut s, "S");
+            act(&mut s, "Asm");
+            ring(&mut s, json!(["PocketS"]), "Ring", 4);
+            act(&mut s, "root");
+            if strip {
+                s = stripped(&s);
+            }
+            let o = s.doc.occurrences.iter().find(|o| o.name == "Asm:1").unwrap().id;
+            let mut t = Session::default();
+            t.foreign_copy = Some(Arc::new(crate::ForeignCopy::of(&s, Vec::new(), vec![vec![o]]).unwrap()));
+            go(&mut t, "component.paste_from_design", json!({}));
+            show(&format!("q03 strip {strip}"), &mut t);
+        }
+    }
+
+    #[test]
+    fn q04_extract_and_break_link_with_and_without_frames() {
+        let dir = std::env::temp_dir().join(format!("probe33678r-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for strip in [false, true] {
+            let mut s = Session::default();
+            run(&mut s, "component.create", json!({"name": "Asm", "grounded": false}));
+            plate(&mut s, "A");
+            run(&mut s, "component.create", json!({"name": "Sub", "parent": "Asm", "grounded": false}));
+            run(&mut s, "solid.box", json!({"length": 5, "width": 5, "height": 5, "corner": [200, 0, 0], "body_name": "Chip"}));
+            ring(&mut s, json!(["PocketA"]), "Ring", 4);
+            act(&mut s, "root");
+            if strip {
+                s = stripped(&s);
+            }
+            go(&mut s, "file.save", json!({"path": dir.join(format!("h{strip}.sc"))}));
+            let r = s.execute("component.extract", &json!({"component": "Asm", "path": dir.join(format!("x{strip}.sc"))})).map(|_| ()).map_err(|e| e.to_string());
+            println!("PROBE q04 strip {strip} extract: {r:?}");
+            let mut s = nested();
+            if strip {
+                s = stripped(&s);
+            }
+            mv(&mut s, "Sub:1", [50.0, 0.0, 0.0]);
+            go(&mut s, "file.save", json!({"path": dir.join(format!("n{strip}.sc"))}));
+            let mut t = Session::default();
+            run(&mut t, "component.create", json!({"name": "U", "grounded": false}));
+            act(&mut t, "root");
+            go(&mut t, "component.insert_design", json!({"path": dir.join(format!("n{strip}.sc"))}));
+            println!("PROBE q04 strip {strip} break link: {:?}", t.execute("component.break_link", &json!({"component": format!("n{strip}")})).map_err(|e| e.to_string()));
+            show(&format!("q04 strip {strip} broken"), &mut t);
+        }
+    }
+
+    #[test]
+    fn q05_outer_pattern_of_a_two_part_ring() {
+        let mut s = plate_with_a_pocket_in_a_part("A");
+        run(&mut s, "component.create", json!({"name": "B", "grounded": false}));
+        plate(&mut s, "B");
+        act(&mut s, "root");
+        ring(&mut s, json!(["PocketA", "PocketB"]), "Ring", 2);
+        run(&mut s, "solid.mirror", json!({"features": ["Ring"], "plane": {"origin": [0, 0, 0], "normal": [1, -1, 0]}, "name": "Outer"}));
+        show("q05 made", &mut s);
+        for b in ["PlateA", "PlateB"] {
+            println!("    {b} {:?}", ring_of_pockets(&mut s, b));
+        }
+        mv(&mut s, "B:1", [0.0, 5.0, 0.0]);
+        show("q05 B by 5", &mut s);
+        for b in ["PlateA", "PlateB"] {
+            println!("    {b} {:?}", ring_of_pockets(&mut s, b));
+        }
+        let mut s = plate_with_a_pocket_in_a_part("B");
+        ring(&mut s, json!(["PocketB"]), "Ring", 2);
+        run(&mut s, "solid.mirror", json!({"features": ["Ring"], "plane": {"origin": [0, 0, 0], "normal": [1, -1, 0]}, "name": "Outer"}));
+        mv(&mut s, "B:1", [0.0, 5.0, 0.0]);
+        show("q05 B alone by 5", &mut s);
+        println!("    PlateB {:?}", ring_of_pockets(&mut s, "PlateB"));
+    }
+
+    #[test]
     fn p12_timeline_edit_of_the_axis() {
         // A new axis through where the part's middle stands now.
         let mut s = plate_with_a_pocket_in_a_part("Part");
