@@ -7190,4 +7190,74 @@ mod fillet_groups {
         press(&mut h, "dialog:use_fit_size");
         say(&h, "after Use fit size");
     }
+
+    #[test]
+    fn rs_move_off_the_arrow_and_ok() {
+        let mut h = clicked("iso");
+        click(&mut h, TOP_FRONT);
+        press(&mut h, "dialog:fillet_add_group");
+        type_radius(&mut h, 2, "5 mm");
+        click(&mut h, TOP_RIGHT);
+        println!("PROBE arrow {:?} front mid {:?}", scenario::handle_at("arrow"), h.at(&json!({"world": TOP_FRONT})));
+        click(&mut h, [6.0, 0.0, 20.0]);
+        say(&h, "front clicked away from the arrow (move)");
+        h.ctx.memory_mut(|m| {
+            if let Some(id) = m.focused() {
+                m.surrender_focus(id);
+            }
+        });
+        key(&mut h, "Z");
+        say(&h, "undo after the move");
+        click(&mut h, [6.0, 0.0, 20.0]);
+        say(&h, "front clicked once more");
+        click(&mut h, [6.0, 0.0, 20.0]);
+        say(&h, "front clicked yet again");
+        println!("PROBE ok {:?}", h.step(&json!({"widget": "OK"})));
+        for _ in 0..300 {
+            if h.app.dialog.is_none() {
+                break;
+            }
+            h.frames(1);
+        }
+        let kind = |h: &Harness| serde_json::to_value(&h.app.session.doc.features.last().unwrap().kind).unwrap();
+        println!("PROBE after OK features={} {}", h.app.session.doc.features.len(), kind(&h));
+        let before = kind(&h);
+        let id = h.app.session.doc.features.last().unwrap().id;
+        h.app.edit_feature(id);
+        h.frames(6);
+        say(&h, "edit of it");
+        println!("PROBE ok {:?}", h.step(&json!({"widget": "OK"})));
+        for _ in 0..300 {
+            if h.app.dialog.is_none() {
+                break;
+            }
+            h.frames(1);
+        }
+        println!("PROBE edit closed={} same={}", h.app.dialog.is_none(), kind(&h) == before);
+    }
+
+    #[test]
+    fn rs_fit() {
+        let mut h = Harness::new();
+        h.app.run("solid.box", json!({"length": 14, "width": 6, "height": 10, "corner": [14, 0, 0], "body_name": "Bar"})).unwrap();
+        h.step(&json!({"start": "solid.fillet"})).unwrap();
+        h.frames(3);
+        pick(&mut h, [14.0, 0.0, 5.0]);
+        add_group(&mut h);
+        groups::set_radius(h.app.dialog.as_mut().unwrap(), 1, "3.5 mm");
+        pick(&mut h, [28.0, 0.0, 5.0]);
+        pick(&mut h, [28.0, 6.0, 5.0]);
+        let mut copy = solidcraft_engine::Session::new((*h.app.session.doc).clone());
+        let refused = copy.execute("solid.fillet", &params(&h)).map(|_| ()).map_err(|e| e.to_string());
+        println!("PROBE refusal {refused:?}");
+        let Err(refused) = refused else { return };
+        let mut dialog = h.app.dialog.take().unwrap();
+        dialog.refuse(&h.app, refused);
+        h.app.dialog = Some(dialog);
+        h.frames(6);
+        let label = tr!("ui.fillet_use_fit_size", size = "3 mm").to_string();
+        println!("PROBE use {label}: {:?}", h.step(&json!({"widget": label})));
+        h.frames(4);
+        say(&h, "after Use fit size");
+    }
 }
