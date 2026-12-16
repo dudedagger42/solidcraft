@@ -78,3 +78,36 @@ fn an_angle_typed_as_an_expression_is_not_replaced_by_the_kept_turn() {
     assert!(stays(&s), "{:?}", place(&s, "Hinge", Vec3::new(20.0, 15.0, 0.0)));
     assert!(s.doc.assembly.joints.last().is_some_and(|j| j.exprs.angle.as_deref() == Some("turn")));
 }
+
+/// Probe, run by hand: opens the design named by SC_PROBE_FILE and drives one joint.
+#[test]
+#[ignore]
+fn probe_33792_real_design() {
+    use std::sync::Arc;
+    let Ok(path) = std::env::var("SC_PROBE_FILE") else { return };
+    let joint = std::env::var("SC_PROBE_JOINT").unwrap_or_else(|_| "Knee_Joint_R".into());
+    let mut s = Session::default();
+    run(&mut s, "doc.open", json!({"path": path}));
+    for (step, value) in [20.0, 10.0, 0.0, 20.0, 10.0, 0.0].into_iter().enumerate() {
+        let before: Vec<_> = s.model.results.iter().map(|r| (r.id, Arc::as_ptr(&r.state))).collect();
+        let t = std::time::Instant::now();
+        let r = s.execute("joint.drive", &json!({"joint": joint, "value": value}));
+        let ms = t.elapsed().as_secs_f64() * 1e3;
+        let (mut changed, mut threads) = (0, 0);
+        for (r, (id, p)) in s.model.results.iter().zip(&before) {
+            if r.id != *id || Arc::as_ptr(&r.state) != *p {
+                changed += 1;
+                if s.doc.feature(r.id).is_some_and(|f| matches!(f.kind, solidcraft_doc::FeatureKind::Thread { .. })) {
+                    threads += 1;
+                }
+            }
+        }
+        eprintln!(
+            "PROBE step {step} value {value}: ok={} {ms:.0} ms, features {}, states changed {changed}, threads {threads}, recomputed {}, restored {}",
+            r.is_ok(),
+            s.model.results.len(),
+            s.model.last_recomputed,
+            s.model.last_restored
+        );
+    }
+}
