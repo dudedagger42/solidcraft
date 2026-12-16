@@ -6911,3 +6911,22 @@ fn automatic_modelled_thread_on_seven_mm_shaft_selects_m7() {
     let got = exact_volume(&s, "Shaft");
     assert!(got > PI * minor_radius * minor_radius * 10.0 && got < PI * 3.5 * 3.5 * 10.0, "{got}");
 }
+
+#[test]
+#[ignore = "timing probe"]
+fn probe_33713_cost() {
+    let n = 8;
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 15 * n, "width": 150, "height": 12, "body_name": "B"}));
+    let at = |i: i32| (7.5 + 15.0 * f64::from(i % n), 7.5 + 15.0 * f64::from(i / n));
+    for i in 0..n * 10 {
+        let (x, y) = at(i);
+        run(&mut s, "solid.hole", json!({"position": [x, y, 12], "diameter": 5, "type": "countersink", "cs_diameter": 10, "cs_angle": 90}));
+    }
+    let faces: Vec<Value> = (0..n * 10).map(|i| json!({"body": "B", "point": [at(i).0 + 2.5, at(i).1, 5]})).collect();
+    {
+        let t = std::time::Instant::now();
+        let r = s.execute("solid.thread", &json!({"faces": faces.clone(), "designation": "M5", "tip": "both", "chamfer_depth": 1}));
+        eprintln!("PROBE cost holes {}: {:?} {:?}", n * 10, t.elapsed(), r.err().map(|e| e.to_string()));
+    }
+}
