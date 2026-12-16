@@ -528,7 +528,8 @@ fn a_circular_feature_pattern_saved_without_frames_keeps_its_axis_in_the_design(
     assert_eq!(stripped, 1, "the pattern saves its frames");
     let mut old = Session::new(solidcraft_doc::Document::from_json(&json.to_string()).unwrap());
     whole_ring(&mut old, "PlatePart", "opened");
-    run(&mut old, "occurrence.move", json!({"occurrence": "Part:1", "translate": [50, 0, 0]}));
+    let moved = run(&mut old, "occurrence.move", json!({"occurrence": "Part:1", "translate": [50, 0, 0]}));
+    eprintln!("PROBE reply of the move: {moved}");
     let v = volume(&mut old);
     assert!((v - (FULL_RING + 3.0 * 800.0)).abs() < 1e-6, "{v}");
     let id = old.doc.features.last().unwrap().id;
@@ -600,11 +601,8 @@ fn a_circular_feature_pattern_lists_and_previews_its_copies_where_they_are_built
     pattern_the_pocket(&mut s, "Part");
     run(&mut s, "occurrence.move", json!({"occurrence": "Part:1", "translate": [50, 0, 0]}));
     let f = s.doc.features.last().unwrap();
-    let mut at: Vec<[i64; 2]> = solidcraft_doc::feature_pattern_matrices(&s.doc, &s.model.state(), f)
-        .unwrap()
-        .iter()
-        .map(|m| [m[3][0].round() as i64, m[3][1].round() as i64])
-        .collect();
+    let matrices = solidcraft_doc::feature_pattern_matrices(&s.doc, &s.model.state(), f).unwrap();
+    let mut at: Vec<[i64; 2]> = matrices.iter().map(|m| [m[3][0].round() as i64, m[3][1].round() as i64]).collect();
     at.sort();
     assert_eq!(at, [[50, -50], [50, 50], [100, 0]]);
 
@@ -614,7 +612,10 @@ fn a_circular_feature_pattern_lists_and_previews_its_copies_where_they_are_built
     let mut centres: Vec<[i64; 2]> = info.markers.iter().map(|m| [m.positions[0].x.round() as i64, m.positions[0].y.round() as i64]).collect();
     centres.sort();
     centres.dedup();
-    assert_eq!(centres, [[10, 0], [50, -40], [50, 40]]);
+    // A marker is its copy's transform applied to the source's own position, the pocket at x = 40.
+    let mut want: Vec<[i64; 2]> = matrices.iter().map(|m| [(m[3][0] + 40.0 * m[0][0]).round() as i64, (m[3][1] + 40.0 * m[0][1]).round() as i64]).collect();
+    want.sort();
+    assert_eq!(centres, want);
 }
 
 #[test]
