@@ -1136,7 +1136,10 @@ fn finish_decode(
                     return Err(DocError::Invalid(format!("damaged design: feature `{}` has an invalid recorded source frame", feature.name)));
                 }
                 if !component_ids.contains(&recorded.component) {
-                    return Err(DocError::Invalid(format!("damaged design: feature `{}` records a source frame in an unknown component", feature.name)));
+                    return Err(DocError::Invalid(format!(
+                        "damaged design: feature `{}` records a source frame in an unknown component",
+                        feature.name
+                    )));
                 }
             }
         }

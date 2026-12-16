@@ -545,7 +545,9 @@ fn editing_a_circular_feature_pattern_after_its_part_moved_keeps_its_copies() {
     pattern_the_pocket(&mut s, "Part");
     run(&mut s, "occurrence.move", json!({"occurrence": "Part:1", "translate": [50, 0, 0]}));
     whole_ring(&mut s, "PlatePart", "moved");
-    let edit = |s: &mut Session, params: Value| run(s, "timeline.redefine", json!({"feature": "Ring", "command": "solid.pattern.circular", "params": params}));
+    let edit = |s: &mut Session, params: Value| {
+        run(s, "timeline.redefine", json!({"feature": "Ring", "command": "solid.pattern.circular", "params": params}))
+    };
     edit(&mut s, json!({"features": ["PocketPart"], "axis": "Z", "count": 6}));
     let v = volume(&mut s);
     assert!((v - (120.0 * 120.0 * 10.0 - 6.0 * 800.0)).abs() < 1e-6, "count 6: {v}");
@@ -613,7 +615,8 @@ fn a_circular_feature_pattern_lists_and_previews_its_copies_where_they_are_built
     centres.sort();
     centres.dedup();
     // A marker is its copy's transform applied to the source's own position, the pocket at x = 40.
-    let mut want: Vec<[i64; 2]> = matrices.iter().map(|m| [(m[3][0] + 40.0 * m[0][0]).round() as i64, (m[3][1] + 40.0 * m[0][1]).round() as i64]).collect();
+    let mut want: Vec<[i64; 2]> =
+        matrices.iter().map(|m| [(m[3][0] + 40.0 * m[0][0]).round() as i64, (m[3][1] + 40.0 * m[0][1]).round() as i64]).collect();
     want.sort();
     assert_eq!(centres, want);
 }

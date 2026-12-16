@@ -5714,7 +5714,12 @@ fn pattern_home(s: &Session, features: &[solidcraft_doc::FeatureId]) -> u64 {
 /// that keeps the axis keeps what was recorded: the dialog sends back the axis it was shown, and
 /// reading it again where the component stands now would leave the copies behind. A new axis is
 /// read where the sources stand now.
-fn record_source_frames(s: &Session, features: &[solidcraft_doc::FeatureId], pattern: &mut solidcraft_doc::PatternKind, previous: Option<&FeatureKind>) {
+fn record_source_frames(
+    s: &Session,
+    features: &[solidcraft_doc::FeatureId],
+    pattern: &mut solidcraft_doc::PatternKind,
+    previous: Option<&FeatureKind>,
+) {
     use solidcraft_doc::PatternKind;
     let PatternKind::Circular { origin, axis, axis_ref: None, axis_feature: None, frames, .. } = pattern else { return };
     let doc = s.placed_document();
