@@ -12489,7 +12489,7 @@ mod probe33678 {
                 show(&format!("p07 turn {turn} count 6, {what}"), &mut t);
             }
             let mut t = fresh(&s).unwrap();
-            go(&mut t, "timeline.edit", json!({"feature": "Ring", "count": 6}));
+            go(&mut t, "timeline.edit", json!({"feature": "Ring", "set": {"pattern": {"count": "6"}}}));
             show(&format!("p07 turn {turn} timeline.edit count"), &mut t);
         }
     }
@@ -12567,6 +12567,23 @@ mod probe33678 {
         show("p10 hole+round", &mut s);
         mv(&mut s, "Part:1", [50.0, 0.0, 0.0]);
         show("p10 hole+round moved", &mut s);
+    }
+
+    #[test]
+    fn p12_timeline_edit_of_the_axis() {
+        // A new axis through where the part's middle stands now.
+        let mut s = plate_with_a_pocket_in_a_part("Part");
+        pattern_the_pocket(&mut s, "Part");
+        mv(&mut s, "Part:1", [50.0, 0.0, 0.0]);
+        for how in ["redefine", "edit"] {
+            let mut t = fresh(&s).unwrap();
+            if how == "edit" {
+                go(&mut t, "timeline.edit", json!({"feature": "Ring", "set": {"pattern": {"origin": [50, 0, 0]}}}));
+            } else {
+                go(&mut t, "timeline.redefine", json!({"feature": "Ring", "command": "solid.pattern.circular", "params": {"features": ["PocketPart"], "axis": {"origin": [50, 0, 0], "dir": [0, 0, 1]}, "count": 4}}));
+            }
+            show(&format!("p12 {how} axis to 50"), &mut t);
+        }
     }
 
     #[test]
