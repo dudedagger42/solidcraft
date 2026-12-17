@@ -7352,3 +7352,17 @@ fn review3_cases() {
         pr_show(&format!("E slotted csk modeled={m}"), &s, [10.0, 10.0, 12.0], 1.0, true, 9.0, &[2.0, 2.4, 2.55, 2.8, 3.1]);
     }
 }
+
+#[test]
+fn review5_small_offset() {
+    // an offset under half of M5's 0.8 mm pitch keeps the chamfered tip at the countersunk end
+    for off in [0.2, 0.3] {
+        for m in [false, true] {
+            for tip in ["both", "none"] {
+                let mut s = pr_hole(20.0, Some(5.4));
+                pr_thread(&mut s, [12.5, 10.0, 6.0], json!({"designation": "M5", "tip": tip, "chamfer_depth": 1, "modeled": m, "offset": off, "from": [12.5, 10, 12]}));
+                pr_show(&format!("A3 offset {off} modeled={m} tip={tip}"), &s, [10.0, 10.0, 12.0], 1.0, true, 9.0, &[0.05, 0.15, 0.25, 0.35, 0.45, 0.55, 0.7, 0.9, 1.1, 1.3, 1.6]);
+            }
+        }
+    }
+}
