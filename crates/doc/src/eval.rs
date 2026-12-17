@@ -7465,7 +7465,7 @@ impl Feature {
                     read.dedup();
                     // A modelled thread names its faces from the bodies standing in its box; a
                     // cosmetic one makes no body.
-                    if matches!(self.kind, FeatureKind::Thread { modeled: true, .. }) {
+                    if true {
                         read = with_overlapping_bodies(st, read, |prev| thread_naming_box(self, prev))?;
                     }
                     return bodies(read);
