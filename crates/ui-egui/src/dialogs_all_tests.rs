@@ -7513,3 +7513,416 @@ mod fillet_groups {
         assert_eq!(b["edge_radii"], json!(["2 mm", "5 mm"]), "{b}");
     }
 }
+
+/// Review probes, third round.
+mod zz475_groups {
+    use super::*;
+    use crate::dialogs_fillet_groups as groups;
+
+    const F: [f64; 3] = [6.0, 0.0, 20.0];
+    const R: [f64; 3] = [40.0, 6.0, 20.0];
+    const L: [f64; 3] = [0.0, 24.0, 20.0];
+    const B: [f64; 3] = [34.0, 30.0, 20.0];
+
+    fn say(h: &Harness, tag: &str) {
+        let Some(d) = h.app.dialog.as_ref() else {
+            println!("GRP {tag}: no dialog; features={} last={}", h.app.session.doc.features.len(), serde_json::to_value(&h.app.session.doc.features.last().unwrap().kind).unwrap());
+            return;
+        };
+        let g = &d.fillet_groups;
+        let items: Vec<String> = d
+            .items()
+            .iter()
+            .map(|x| match x {
+                Sel::Edge { index, point, .. } => format!("#{index}({:.0},{:.0},{:.0})>{:?}", point.x, point.y, point.z, g.group_of(x)),
+                other => format!("{other:?}"),
+            })
+            .collect();
+        let radii: Vec<String> = (0..g.len()).map(|i| groups::radius_text(d, i)).collect();
+        let counts: Vec<usize> = (0..g.len()).map(|i| g.count(i)).collect();
+        let chain = matches!(&d.kind, Kind::Fillet { chain: true, .. });
+        let focus = h.output.accesskit_update.as_ref().and_then(|t| t.nodes.iter().find(|(id, _)| *id == t.focus).map(|(_, n)| format!("{:?}/{:?}", n.label(), n.value())));
+        let sent: Vec<String> = match apply_commands(&h.app, d) {
+            Ok(c) => c
+                .into_iter()
+                .map(|(_, p)| {
+                    let p = p.get("params").cloned().unwrap_or(p);
+                    format!("r={} er={} tc={} edges={}", p["radius"], p["edge_radii"], p["tangent_chain"], p["edges"])
+                })
+                .collect(),
+            Err(e) => vec![format!("ERR {e}")],
+        };
+        println!(
+            "GRP {tag}: on={} act={} counts={counts:?} radii={radii:?} chain={chain} missing={} items={items:?} focus={focus:?} sent={sent:?} err={:?} features={}",
+            g.on(),
+            g.active(),
+            d.missing_edges.len(),
+            d.error,
+            h.app.session.doc.features.len()
+        );
+    }
+
+    fn open(view: &str, boxes: bool) -> Harness {
+        let mut h = Harness::new();
+        h.call("ui.resize", json!({"width":1400,"height":1000}));
+        h.app.home.open = false;
+        h.app.set_origin_shown(false);
+        h.app.preferences.value_boxes_in_view = boxes;
+        h.app.run("solid.box", json!({"length": 40, "width": 30, "height": 20})).unwrap();
+        h.call("ui.view", json!({"view": view}));
+        h.app.fit_view();
+        h.settle();
+        h.step(&json!({"start":"solid.fillet"})).unwrap();
+        h.frames(6);
+        h
+    }
+
+    fn click(h: &mut Harness, p: [f64; 3]) {
+        h.step(&json!({"click": {"world": p}})).unwrap();
+        h.frames(6);
+    }
+    fn press(h: &mut Harness, name: &str) -> bool {
+        let r = h.step(&json!({"click": {"handle": name}}));
+        if r.is_err() {
+            println!("GRP press {name} {r:?}");
+        }
+        h.frames(6);
+        r.is_ok()
+    }
+    fn widget(h: &mut Harness, name: &str) -> bool {
+        let r = h.step(&json!({"widget": name}));
+        if r.is_err() {
+            println!("GRP widget {name} {r:?}");
+        }
+        h.frames(6);
+        r.is_ok()
+    }
+    fn text(h: &mut Harness, t: &str) {
+        h.step(&json!({"text": t})).unwrap();
+        h.frames(6);
+    }
+    fn key(h: &mut Harness, k: &str) {
+        h.step(&json!({"key": k, "cmd": true})).unwrap();
+        h.frames(6);
+    }
+    /// Click into group `n`'s Radius field (1-based) as a user would, select all, type.
+    fn type_in(h: &mut Harness, n: usize, t: &str) {
+        let Some(r) = scenario::rect_of(&format!("dialog:fillet_group_pick_{n}")) else {
+            println!("GRP type_in: no pick button {n}");
+            return;
+        };
+        h.step(&json!({"click": [r.right() + 40.0, r.top() - 18.0]})).unwrap();
+        h.frames(4);
+        h.step(&json!({"key": "A", "cmd": true})).unwrap();
+        h.step(&json!({"text": t})).unwrap();
+        h.frames(6);
+    }
+    const ADD: &str = "dialog:fillet_add_group";
+
+    fn rib(units: &str) -> Harness {
+        let mut h = Harness::new();
+        h.call("ui.resize", json!({"width":1400,"height":1000}));
+        std::sync::Arc::make_mut(&mut h.app.session.doc).units = units.into();
+        h.app.run("solid.box", json!({"corner": [0, 0, 0], "length": "40 mm", "width": "40 mm", "height": "20 mm"})).unwrap();
+        h.app.run("solid.box", json!({"corner": [40, 17, 0], "length": "20 mm", "width": "6 mm", "height": "20 mm", "operation": "join"})).unwrap();
+        h.step(&json!({"start": "solid.fillet"})).unwrap();
+        h.frames(3);
+        h
+    }
+    fn pick(h: &mut Harness, p: [f64; 3]) {
+        let e = edge_sel(&h.app.session, Vec3::new(p[0], p[1], p[2])).unwrap();
+        let s = &h.app.session;
+        h.app.dialog.as_mut().unwrap().pick(s, e);
+    }
+
+    /// Item 1: the refused group by the engine's wording, the button only where it is known.
+    #[test]
+    fn zz475_fit() {
+        for units in ["mm", "in"] {
+            for (active, g1) in [(0usize, "8 mm"), (1, "8 mm"), (0, "2 mm"), (1, "2 mm")] {
+                println!("GRP ==== fit units={units} active={active} group1={g1}");
+                let mut h = rib(units);
+                pick(&mut h, [0.0, 0.0, 10.0]);
+                groups::set_radius(h.app.dialog.as_mut().unwrap(), 0, g1);
+                let s = &h.app.session;
+                assert!(groups::add_group(h.app.dialog.as_mut().unwrap(), s));
+                groups::set_radius(h.app.dialog.as_mut().unwrap(), 1, "3.5 mm");
+                pick(&mut h, [60.0, 17.0, 10.0]);
+                pick(&mut h, [60.0, 23.0, 10.0]);
+                h.app.dialog.as_mut().unwrap().fillet_groups.activate(active);
+                h.frames_after_preview(8);
+                say(&h, "set up");
+                let error = h.app.preview.error.clone().unwrap_or_default();
+                println!("GRP preview error {error:?}");
+                println!("GRP button shown {:?}", scenario::rect_of("dialog:use_fit_size").is_some());
+                {
+                    let d = h.app.dialog.as_ref().unwrap();
+                    let s = &h.app.session;
+                    println!("GRP refused_group(real error, 3) = {:?}", groups::refused_group(d, s, &error, Some(3.0)));
+                    println!("GRP refused_group(no edge named, 3) = {:?}", groups::refused_group(d, s, "the largest radius that fits is 3 mm", Some(3.0)));
+                    println!(
+                        "GRP refused_group(edge not picked, 3) = {:?}",
+                        groups::refused_group(d, s, "larger than the faces allow, at the edge at (20.000, 0.000, 20.000): the largest radius that fits is 3 mm", Some(3.0))
+                    );
+                    println!(
+                        "GRP refused_group(edge in inches?, 3) = {:?}",
+                        groups::refused_group(d, s, "larger than the faces allow, at the edge at (2.362, 0.669, 0.394): the largest radius that fits is 3 mm", Some(3.0))
+                    );
+                }
+                if press(&mut h, "dialog:use_fit_size") {
+                    say(&h, "Use clicked");
+                    h.frames_after_preview(8);
+                    println!("GRP preview error now {:?}", h.app.preview.error);
+                }
+            }
+        }
+    }
+
+    /// Item 2: an expression typed with keys, in mm and in inches; undo and redo after OK.
+    #[test]
+    fn zz475_expression() {
+        for units in ["mm", "in"] {
+            println!("GRP ==== expression units={units}");
+            let mut h = Harness::new();
+            h.call("ui.resize", json!({"width":1400,"height":1000}));
+            std::sync::Arc::make_mut(&mut h.app.session.doc).units = units.into();
+            h.app.run("solid.box", json!({"length": "40 mm", "width": "30 mm", "height": "20 mm"})).unwrap();
+            let id = h
+                .app
+                .run("solid.fillet", json!({"edges": [[20, 0, 20], [20, 30, 20], [0, 15, 20]], "radius": "2", "edge_radii": ["2", "5", "2"], "tangent_chain": false, "body": "Body1"}))
+                .unwrap()["feature"]
+                .as_u64()
+                .unwrap();
+            h.app.run("parameters.add", json!({"name": "w", "expression": "2 mm"})).unwrap();
+            let before = serde_json::to_value(&h.app.session.doc.feature(id).unwrap().kind).unwrap();
+            println!("GRP saved {before}");
+            h.app.edit_feature(id);
+            h.frames(8);
+            say(&h, "edit, untouched");
+            type_in(&mut h, 1, "w");
+            say(&h, "typed w in group 1");
+            type_in(&mut h, 1, &groups::radius_text(h.app.dialog.as_ref().unwrap(), 0).replace('w', "2 mm"));
+            say(&h, "typed group 1 back to 2 mm");
+            type_in(&mut h, 2, "w + 3 mm");
+            say(&h, "typed w + 3 mm in group 2");
+            widget(&mut h, "OK");
+            h.frames(80);
+            say(&h, "OK");
+            let after = serde_json::to_value(&h.app.session.doc.feature(id).unwrap().kind).unwrap();
+            key(&mut h, "Z");
+            h.frames(40);
+            let undone = serde_json::to_value(&h.app.session.doc.feature(id).unwrap().kind).unwrap();
+            println!("GRP undo after OK equals saved: {} ({undone})", undone == before);
+            key(&mut h, "Y");
+            h.frames(40);
+            let redone = serde_json::to_value(&h.app.session.doc.feature(id).unwrap().kind).unwrap();
+            println!("GRP redo equals the OK result: {}", redone == after);
+        }
+    }
+
+    /// Item 3: a folded card, focus by group.
+    #[test]
+    fn zz475_hint() {
+        for boxes in [true, false] {
+            println!("GRP ==== folded boxes={boxes}");
+            let mut h = open("iso", boxes);
+            click(&mut h, F);
+            press(&mut h, ADD);
+            click(&mut h, R);
+            press(&mut h, ADD);
+            click(&mut h, L);
+            press(&mut h, "dialog:fillet_group_pick_2");
+            say(&h, "three groups, 2 active");
+            widget(&mut h, "Group 1: 1 edge");
+            println!("GRP pick_1 shown {:?}", scenario::rect_of("dialog:fillet_group_pick_1"));
+            say(&h, "group 1's card folded");
+            click(&mut h, B);
+            say(&h, "back picked");
+            text(&mut h, "7 mm");
+            say(&h, "typed 7 mm");
+            click(&mut h, [3.0, 0.0, 0.0]);
+            say(&h, "bottom front picked");
+            // Fold the active group's own card, then pick.
+            widget(&mut h, "Group 2: 3 edges");
+            widget(&mut h, "Group 2: 2 edges");
+            click(&mut h, [40.0, 25.0, 0.0]);
+            say(&h, "active card folded, picked");
+            text(&mut h, "9 mm");
+            say(&h, "typed 9 mm with the active card folded");
+        }
+    }
+
+    fn lost_design(high: u32) -> (Harness, u64) {
+        let mut h = Harness::new();
+        h.call("ui.resize", json!({"width":1400,"height":high}));
+        let run = |h: &mut Harness, command: &str, p: Value| h.app.run(command, p).unwrap_or_else(|e| panic!("{command}: {e}"));
+        run(&mut h, "sketch.create", json!({"plane":"XY","name":"BaseSketch"}));
+        run(&mut h, "sketch.rectangle.two_point", json!({"p0":[-50,-30],"p1":[50,30]}));
+        run(&mut h, "sketch.finish", json!({}));
+        run(&mut h, "solid.extrude", json!({"sketch":"BaseSketch","distance":20,"operation":"new"}));
+        run(&mut h, "sketch.create", json!({"plane":"XY","name":"LugSketch"}));
+        run(&mut h, "sketch.rectangle.two_point", json!({"p0":[-70,-10],"p1":[-50,10]}));
+        run(&mut h, "sketch.finish", json!({}));
+        run(&mut h, "solid.extrude", json!({"sketch":"LugSketch","distance":10,"operation":"join"}));
+        let edges = json!([[0, -30, 20], [-70, 0, 10], [0, 30, 20], [50, 0, 20]]);
+        run(&mut h, "solid.fillet", json!({"name":"Round","body":"Body1","radius":2,"edges":edges,"edge_radii":["2","1","3","2"],"tangent_chain":false}));
+        let round = h.app.session.doc.find_feature("Round").unwrap().id;
+        run(&mut h, "sketch.edit", json!({"sketch":"LugSketch"}));
+        run(&mut h, "sketch.delete", json!({"entities":["l1","l2","l3","l4"]}));
+        run(&mut h, "sketch.finish", json!({}));
+        h.call("ui.view", json!({"view": "top"}));
+        h.app.fit_view();
+        h.settle();
+        (h, round)
+    }
+
+    /// Item 4 and item 6: lost edges by group, and the lost-edge message in a 1000 px window.
+    #[test]
+    fn zz475_lost() {
+        // Saved radii 2, 1, 3, 2: Group 1 = 2 mm, Group 2 = 1 mm (the lost lug edge), Group 3 = 3 mm.
+        let (mut h, round) = lost_design(1000);
+        h.app.edit_feature(round);
+        h.frames(8);
+        say(&h, "lost edge, edit");
+        fn box_on(h: &mut Harness, p: [f64; 3]) {
+            let [x, y] = h.at(&json!({"world": p})).unwrap();
+            h.step(&json!({"drag": [[x + 14.0, y - 14.0], [x - 14.0, y + 14.0]]})).unwrap();
+            h.frames(6);
+        }
+        box_on(&mut h, [-50.0, 0.0, 20.0]);
+        say(&h, "plain box, Group 1 active (the lost one is Group 2's)");
+        key(&mut h, "Z");
+        say(&h, "undone");
+        press(&mut h, "dialog:fillet_group_pick_2");
+        box_on(&mut h, [-50.0, 0.0, 20.0]);
+        say(&h, "plain box, Group 2 active");
+        key(&mut h, "Z");
+        say(&h, "undone");
+        press(&mut h, "dialog:fillet_group:2:remove");
+        say(&h, "Remove Group 2 (the lost edge's)");
+        widget(&mut h, "Cancel");
+        h.frames(10);
+        for high in [1000u32, 900] {
+            let (mut h, round) = lost_design(high);
+            h.app.edit_feature(round);
+            h.frames(8);
+            widget(&mut h, "OK");
+            h.frames(8);
+            say(&h, &format!("OK with the lost edge, window {high}"));
+            for k in ["dialog:missing_edges", "dialog:drop_missing_edges", "dialog:ok"] {
+                println!("GRP rect {k} {:?}", scenario::rect_of(k));
+            }
+            let label = tr!("ui.fillet_drop_missing_edges").to_string();
+            println!("GRP drop by handle: {}", press(&mut h, "dialog:drop_missing_edges"));
+            if h.app.dialog.is_some() {
+                println!("GRP drop by widget (scrolls like a user): {}", widget(&mut h, &label));
+            }
+            h.frames(80);
+            println!("GRP after drop open={} {}", h.app.dialog.is_some(), serde_json::to_value(&h.app.session.doc.feature(round).unwrap().kind).unwrap());
+        }
+    }
+
+    fn names_and_volume(h: &Harness, points: &[[f64; 3]]) -> String {
+        let st = h.app.session.world_state().unwrap();
+        let b = st.body("Body1").unwrap();
+        let mut names: Vec<String> = solidcraft_engine::doc::naming::face_names(b).iter().cloned().collect();
+        names.sort();
+        let at: Vec<Option<String>> = points.iter().map(|p| solidcraft_engine::doc::naming::face_name_at_body(b, Vec3::new(p[0], p[1], p[2]))).collect();
+        format!("vol={:.6} faces={} names={names:?} at={at:?}", b.volume().unwrap_or(f64::NAN), names.len())
+    }
+
+    /// Item 5: the order edges are sent in, and whether it changes the round.
+    #[test]
+    fn zz475_order() {
+        // Edit an interleaved saved fillet (an older save): numbering, an unchanged OK, a change.
+        let mut h = Harness::new();
+        h.call("ui.resize", json!({"width":1400,"height":1000}));
+        h.app.run("solid.box", json!({"length": 40, "width": 30, "height": 20})).unwrap();
+        let id = h
+            .app
+            .run("solid.fillet", json!({"edges": [[20, 0, 20], [20, 30, 20], [0, 15, 20]], "radius": "2", "edge_radii": ["2", "5", "2"], "tangent_chain": false, "body": "Body1"}))
+            .unwrap()["feature"]
+            .as_u64()
+            .unwrap();
+        // Something after it that names a blend face's edge.
+        let later = h.app.run("solid.chamfer", json!({"edges": [[40, 15, 0]], "distance": 1, "body": "Body1"}));
+        println!("GRP later chamfer {later:?}");
+        let r = |r: f64| 1.0 + r * (1.0 - std::f64::consts::FRAC_1_SQRT_2);
+        let pts = [[20.0, r(2.0) - 1.0, 20.0 - r(2.0) + 1.0], [20.0, 30.0 - r(5.0) + 1.0, 20.0 - r(5.0) + 1.0], [r(2.0) - 1.0, 15.0, 20.0 - r(2.0) + 1.0]];
+        let saved = serde_json::to_value(&h.app.session.doc.feature(id).unwrap().kind).unwrap();
+        println!("GRP saved {saved}\nGRP model {}", names_and_volume(&h, &pts));
+        h.app.edit_feature(id);
+        h.frames(8);
+        say(&h, "edit of the interleaved save");
+        widget(&mut h, "OK");
+        h.frames(80);
+        println!("GRP OK untouched: same={}", serde_json::to_value(&h.app.session.doc.feature(id).unwrap().kind).unwrap() == saved);
+        h.app.edit_feature(id);
+        h.frames(8);
+        type_in(&mut h, 2, "6 mm");
+        type_in(&mut h, 2, "5 mm");
+        say(&h, "group 2 typed 6 then 5 mm");
+        type_in(&mut h, 2, "5");
+        say(&h, "group 2 typed 5");
+        widget(&mut h, "OK");
+        h.frames(80);
+        let now = serde_json::to_value(&h.app.session.doc.feature(id).unwrap().kind).unwrap();
+        println!("GRP after OK {now}\nGRP model {}", names_and_volume(&h, &pts));
+        key(&mut h, "Z");
+        h.frames(40);
+        println!("GRP undo restores the save: {}", serde_json::to_value(&h.app.session.doc.feature(id).unwrap().kind).unwrap() == saved);
+
+        // An old plain fillet: edit, OK; edit, Add Group, pick, OK; reopen.
+        let mut h = open("iso", true);
+        widget(&mut h, "Cancel");
+        let id = h.app.run("solid.fillet", json!({"edges": [[20, 0, 20], [20, 30, 20]], "radius": "2", "body": "Body1"})).unwrap()["feature"].as_u64().unwrap();
+        let saved = serde_json::to_value(&h.app.session.doc.feature(id).unwrap().kind).unwrap();
+        h.app.edit_feature(id);
+        h.frames(8);
+        say(&h, "old plain fillet, edit");
+        widget(&mut h, "OK");
+        h.frames(80);
+        println!("GRP plain OK untouched: same={}", serde_json::to_value(&h.app.session.doc.feature(id).unwrap().kind).unwrap() == saved);
+        h.app.edit_feature(id);
+        h.frames(8);
+        press(&mut h, ADD);
+        click(&mut h, L);
+        type_in(&mut h, 2, "4 mm");
+        say(&h, "plain fillet, a group added");
+        widget(&mut h, "OK");
+        h.frames(80);
+        println!("GRP saved {}", serde_json::to_value(&h.app.session.doc.feature(id).unwrap().kind).unwrap());
+        h.app.edit_feature(id);
+        h.frames(8);
+        say(&h, "reopened");
+    }
+
+    /// Item 5: three edges at one corner at three radii, every order: the same round?
+    #[test]
+    fn zz475_corner() {
+        let a = [40.0, 15.0, 20.0];
+        let b = [20.0, 30.0, 20.0];
+        let c = [40.0, 30.0, 10.0];
+        for radii in [[2.0, 3.0, 4.0], [2.0, 2.0, 4.0], [3.0, 2.0, 2.0]] {
+            let edges = [(a, radii[0]), (b, radii[1]), (c, radii[2])];
+            let k = std::f64::consts::FRAC_1_SQRT_2;
+            let pts = [
+                [40.0 - radii[0] + radii[0] * k, 15.0, 20.0 - radii[0] + radii[0] * k],
+                [20.0, 30.0 - radii[1] + radii[1] * k, 20.0 - radii[1] + radii[1] * k],
+                [40.0 - radii[2] + radii[2] * k, 30.0 - radii[2] + radii[2] * k, 10.0],
+                [39.3, 29.3, 19.3],
+            ];
+            for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+                let mut h = Harness::new();
+                h.app.run("solid.box", json!({"length": 40, "width": 30, "height": 20})).unwrap();
+                let e: Vec<[f64; 3]> = order.iter().map(|i| edges[*i].0).collect();
+                let r: Vec<String> = order.iter().map(|i| format!("{} mm", edges[*i].1)).collect();
+                let res = h.app.run("solid.fillet", json!({"edges": e, "radius": r[0], "edge_radii": r, "tangent_chain": false, "body": "Body1"}));
+                match res {
+                    Ok(_) => println!("GRP corner radii={radii:?} order={order:?} {}", names_and_volume(&h, &pts)),
+                    Err(e) => println!("GRP corner radii={radii:?} order={order:?} ERR {e}"),
+                }
+            }
+        }
+    }
+}
