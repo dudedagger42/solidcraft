@@ -6893,3 +6893,284 @@ fn edge_on_circle_linear_dimension_extension_lines_start_outside_rim() {
         assert!((exts[1][0].y - (centre.y + sign * 7.0)).abs() < 1e-6, "step ext start {:?}", exts[1][0]);
     }
 }
+
+// ---- review probes (not for merge) ----
+
+fn probe_try(s: &mut Session, id: &str, p: Value) -> std::result::Result<Value, String> {
+    s.execute(id, &p).map_err(|e| e.to_string())
+}
+
+fn probe_read(s: &mut Session, dimension: &Value) -> String {
+    match s.execute(INSPECT, &json!({"dimension": dimension})) {
+        Ok(r) => format!("status={} value={} last_good={} why={}", r["status"], r["value"], r["last_good"], r["why"]),
+        Err(e) => format!("ERR {e}"),
+    }
+}
+
+fn probe_add(s: &mut Session, view: u64, kind: Value) -> std::result::Result<Value, String> {
+    probe_try(s, ADD, json!({"view": ids::encode(view), "kind": kind}))
+}
+
+fn probe_line(r: &std::result::Result<Value, String>, slot: &str) -> String {
+    match r {
+        Ok(v) => format!(
+            "status={} value={} toward={} axis={}",
+            v["status"], v["value"], v["record"]["kind"]["angle"][slot]["outline"]["toward"], v["record"]["kind"]["angle"][slot]["outline"]["axis"]
+        ),
+        Err(e) => format!("ERR {e}"),
+    }
+}
+
+fn probe_id(r: &std::result::Result<Value, String>) -> Value {
+    r.as_ref().map(|v| v["dimension"].clone()).unwrap_or(Value::Null)
+}
+
+#[test]
+fn probe_r33143_posed_cone_sides() {
+    let (mut s, designed, _) = crate::drawing_scene::tests::hinge_pair();
+    run(&mut s, "component.activate", json!({"component": "Leaf"}));
+    let cone = json!({"radius": 3, "top_radius": 1, "height": 30, "base": [5, 30, 10], "axis": "X", "operation": "new", "body_name": "Taper"});
+    run(&mut s, "solid.cone", cone);
+    run(&mut s, "component.activate", json!({"component": "root"}));
+    run(&mut s, "solid.box", json!({"corner": [60, -2, 0], "length": 40, "width": 4, "height": 2, "operation": "new", "body_name": "Slant"}));
+    run(&mut s, "solid.move", json!({"bodies": ["Slant"], "origin": [60, 0, 0], "axis": [0, 0, 1], "angle": 30}));
+    let (p, q) = {
+        let state = s.model.state();
+        let mesh = state.body("Slant").unwrap().mesh();
+        let l = mesh.edges.iter().find(|l| l.len() == 2 && l.iter().all(|p| (p.z - 2.0).abs() < 1e-6) && (l[0].dist(l[1]) - 40.0).abs() < 1e-6);
+        let l = l.unwrap();
+        (l[0], l[1])
+    };
+    let e = (q.y - p.y).det_atan2(q.x - p.x).to_degrees();
+    let tilt = (2.0f64 / 30.0).det_atan().to_degrees();
+    println!("PROBE posed: edge model slope {e} tilt {tilt}; expect +Y side {} -Y side {}", between_lines(-tilt, e), between_lines(tilt, e));
+    let middle = (p + q) * 0.5;
+    let edge = json!([middle.x, middle.y, middle.z]);
+    let leaf = s.doc.occurrences.iter().find(|o| o.name.starts_with("Leaf")).map(|o| o.id).unwrap();
+    let sheet = ids::encode(s.drawing("test").unwrap().sheets[0].id);
+    let mut views = vec![("designed", designed)];
+    for (deg, at) in [(90, [300, 250]), (180, [150, 250])] {
+        let pose = json!([{"joint": "Hinge", "values": [deg]}]);
+        let p = json!({"sheet": sheet, "view": "top", "scale": "1:1", "position_mm": at, "pose": pose});
+        match probe_try(&mut s, "drawing.view.base", p) {
+            Ok(v) => views.push((if deg == 90 { "posed90" } else { "posed180" }, ids::decode(v["view"].as_str().unwrap()).unwrap())),
+            Err(e) => println!("PROBE posed view {deg} refused: {e}"),
+        }
+    }
+    let mut ids_ = Vec::new();
+    for (name, view) in &views {
+        for side in ["left", "right"] {
+            let line = outline_line(json!({"point": [20, 32, 10], "path": [leaf]}), side);
+            let r = probe_add(&mut s, *view, json!({"angle": {"a": line, "b": edge.clone()}}));
+            println!("PROBE posed add {name} {side}: {}", probe_line(&r, "a"));
+            ids_.push((name.to_string(), side, probe_id(&r)));
+        }
+    }
+    for (name, side, id) in &ids_ {
+        println!("PROBE posed reread {name} {side}: {}", probe_read(&mut s, id));
+    }
+}
+
+#[test]
+fn probe_r33143_configured_cone_sides() {
+    let mut s = Session::default();
+    run(&mut s, "parameters.add", json!({"name": "R", "expression": "6 mm"}));
+    let cone = json!({"radius": "R", "top_radius": 3, "height": 100, "base": [0, 0, 0], "axis": "X", "operation": "new", "name": "ConeFeature", "body_name": "Cone"});
+    run(&mut s, "solid.cone", cone);
+    let (p, q, edge) = add_a_slant(&mut s);
+    run(&mut s, "config.configure", json!({"params": ["R"]}));
+    run(&mut s, "config.row", json!({"name": "Big", "values": {"R": "10 mm"}}));
+    let (mut s, view) = drawn_from_the_front(s);
+    let sheet = ids::encode(s.drawing("test").unwrap().sheets[0].id);
+    let big = run(&mut s, "drawing.view.base", json!({"sheet": sheet, "view": "front", "scale": "1:1", "position_mm": [200, 60]}))["view"].clone();
+    println!("PROBE config edit: {:?}", probe_try(&mut s, "drawing.view.edit", json!({"view": big, "set": {"configuration": "Big"}})).err());
+    let big = ids::decode(big.as_str().unwrap()).unwrap();
+    println!("PROBE config slant slope {}", slope_deg(p, q));
+    for (name, v, radius) in [("default", view, 6.0), ("big", big, 10.0)] {
+        for side in ["left", "right"] {
+            let r = probe_add(&mut s, v, json!({"angle": {"a": outline_line(json!([50, 4.5, 0]), side), "b": edge.clone()}}));
+            println!("PROBE config {name} {side}: {} expected {}", probe_line(&r, "a"), cone_angle(radius, 100.0, side, (p, q)));
+            println!("PROBE config {name} {side} reread: {}", probe_read(&mut s, &probe_id(&r)));
+        }
+    }
+}
+
+/// Adds left and right outline dimensions; returns their ids.
+fn probe_pair(s: &mut Session, view: u64, face: &Value, edge: &Value, what: &str) -> (Value, Value) {
+    let l = probe_add(s, view, json!({"angle": {"a": outline_line(face.clone(), "left"), "b": edge.clone()}}));
+    let r = probe_add(s, view, json!({"angle": {"a": outline_line(face.clone(), "right"), "b": edge.clone()}}));
+    println!("PROBE {what} added left: {}", probe_line(&l, "a"));
+    println!("PROBE {what} added right: {}", probe_line(&r, "a"));
+    (probe_id(&l), probe_id(&r))
+}
+
+fn probe_reads(s: &mut Session, ids: &(Value, Value), what: &str) {
+    println!("PROBE {what} left: {}", probe_read(s, &ids.0));
+    println!("PROBE {what} right: {}", probe_read(s, &ids.1));
+}
+
+fn probe_model_edit(s: &mut Session, drawing: &str, cmd: &str, p: Value, what: &str) {
+    run(s, "drawing.close", json!({}));
+    if let Err(e) = probe_try(s, cmd, p) {
+        println!("PROBE {what} edit refused: {e}");
+    }
+    run(s, "drawing.open", json!({"drawing": drawing}));
+}
+
+#[test]
+fn probe_r33143_cylinder_rebuilds() {
+    // a: the same rod built the other way round.
+    let (mut s, view, rod, edge) = rod_and_slant();
+    let drawing = ids::encode(s.drawing("test").unwrap().id);
+    let pair = probe_pair(&mut s, view, &rod, &edge, "a");
+    let set = json!({"feature": "RodFeature", "set": {"axis": [-1, 0, 0], "base": [50, 40, -24]}});
+    probe_model_edit(&mut s, &drawing, "timeline.edit", set, "a");
+    probe_reads(&mut s, &pair, "a reversed-axis same rod");
+    probe_pair(&mut s, view, &rod, &edge, "a fresh after reversal");
+
+    // b: undo / redo of a model edit and of the add.
+    let (mut s, view, rod, edge) = rod_and_slant();
+    let drawing = ids::encode(s.drawing("test").unwrap().id);
+    let pair = probe_pair(&mut s, view, &rod, &edge, "b");
+    probe_model_edit(&mut s, &drawing, "timeline.edit", json!({"feature": "RodFeature", "set": {"radius": 4}}), "b");
+    probe_reads(&mut s, &pair, "b radius 4");
+    println!("PROBE b undo: {:?}", probe_try(&mut s, "edit.undo", json!({})).err());
+    probe_reads(&mut s, &pair, "b after undo");
+    println!("PROBE b redo: {:?}", probe_try(&mut s, "edit.redo", json!({})).err());
+    probe_reads(&mut s, &pair, "b after redo");
+    let third = probe_add(&mut s, view, json!({"angle": {"a": outline_line(rod.clone(), "left"), "b": edge.clone()}}));
+    let third = probe_id(&third);
+    println!("PROBE b undo add: {:?}", probe_try(&mut s, "edit.undo", json!({})).err());
+    println!("PROBE b undone add: {}", probe_read(&mut s, &third));
+    println!("PROBE b redo add: {:?}", probe_try(&mut s, "edit.redo", json!({})).err());
+    println!("PROBE b redone add: {}", probe_read(&mut s, &third));
+
+    // c: the cylinder face split in two by a joined collar.
+    let (mut s, view, rod, edge) = rod_and_slant();
+    let drawing = ids::encode(s.drawing("test").unwrap().id);
+    let pair = probe_pair(&mut s, view, &rod, &edge, "c");
+    let collar = json!({"corner": [-5, 30, -35], "length": 10, "width": 20, "height": 22, "operation": "join", "targets": ["Rod"]});
+    probe_model_edit(&mut s, &drawing, "solid.box", collar, "c");
+    probe_reads(&mut s, &pair, "c collar split");
+    probe_model_edit(&mut s, &drawing, "timeline.edit", json!({"feature": "RodFeature", "set": {"radius": 5}}), "c2");
+    probe_reads(&mut s, &pair, "c collar then radius 5");
+
+    // d: an extruded rod, distance made negative.
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"plane": "YZ", "name": "S"}));
+    run(&mut s, "sketch.circle.center", json!({"center": [40, -24], "radius": 6}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"sketch": "S", "distance": 50, "name": "Pad", "body_name": "Rod"}));
+    let (_, _, edge) = add_a_slant(&mut s);
+    let (mut s, view) = drawn_from_the_front(s);
+    let drawing = ids::encode(s.drawing("test").unwrap().id);
+    let pair = probe_pair(&mut s, view, &json!([25, 46, -24]), &edge, "d");
+    probe_model_edit(&mut s, &drawing, "timeline.edit", json!({"feature": "Pad", "set": {"distance": -50}}), "d");
+    probe_reads(&mut s, &pair, "d distance -50");
+    probe_pair(&mut s, view, &json!([-25, 46, -24]), &edge, "d fresh after -50");
+    probe_model_edit(&mut s, &drawing, "timeline.edit", json!({"feature": "Pad", "set": {"distance": 70}}), "d2");
+    probe_reads(&mut s, &pair, "d distance 70");
+
+    // e: a pattern instance and a mirror instance, then the source changed.
+    let (mut s, view, _, edge) = rod_and_slant();
+    let drawing = ids::encode(s.drawing("test").unwrap().id);
+    run(&mut s, "drawing.close", json!({}));
+    println!("PROBE e pattern: {:?}", probe_try(&mut s, "solid.pattern.rectangular", json!({"bodies": ["Rod"], "dir1": [0, 0, 1], "count1": 2, "spacing1": 30, "name": "Pat"})).err());
+    println!("PROBE e mirror: {:?}", probe_try(&mut s, "solid.mirror", json!({"bodies": ["Rod"], "plane": "XY", "name": "Mir"})).err());
+    run(&mut s, "drawing.open", json!({"drawing": drawing}));
+    let pat = probe_pair(&mut s, view, &json!([0, 46, 6]), &edge, "e pattern instance");
+    let mir = probe_pair(&mut s, view, &json!([0, 46, 24]), &edge, "e mirror instance");
+    probe_model_edit(&mut s, &drawing, "timeline.edit", json!({"feature": "Pat", "set": {"spacing1": 40}}), "e");
+    probe_reads(&mut s, &pat, "e pattern spacing 40");
+    probe_model_edit(&mut s, &drawing, "timeline.edit", json!({"feature": "RodFeature", "set": {"radius": 4}}), "e2");
+    probe_reads(&mut s, &pat, "e pattern after radius 4");
+    probe_reads(&mut s, &mir, "e mirror after radius 4");
+
+    // f: a component placed twice.
+    let mut s = Session::default();
+    let first = run(&mut s, "component.create", json!({"name": "Part"}))["occurrence"].clone();
+    let rod = json!({"radius": 6, "height": 100, "base": [-50, 40, -24], "axis": "X", "operation": "new", "name": "RodFeature", "body_name": "Rod"});
+    run(&mut s, "solid.cylinder", rod);
+    run(&mut s, "component.activate", json!({"component": 0}));
+    let copy = probe_try(&mut s, "occurrence.copy", json!({"component": "Part", "translate": [0, 0, 60]}));
+    println!("PROBE f copy: {copy:?}");
+    let second = copy.as_ref().map(|c| c["occurrence"].clone()).unwrap_or(Value::Null);
+    let (_, _, edge) = add_a_slant(&mut s);
+    let (mut s, view) = drawn_from_the_front(s);
+    let drawing = ids::encode(s.drawing("test").unwrap().id);
+    probe_pair(&mut s, view, &json!({"point": [0, 46, -24], "path": [first]}), &edge, "f first occurrence");
+    let two = probe_pair(&mut s, view, &json!({"point": [0, 46, 36], "path": [second]}), &edge, "f second occurrence");
+    run(&mut s, "drawing.close", json!({}));
+    println!("PROBE f ground: {:?}", probe_try(&mut s, "occurrence.ground", json!({"occurrence": second, "grounded": false})).err());
+    let by = json!({"occurrence": second, "translate": [0, 0, 0], "axis": [0, 1, 0], "angle": "90 deg", "origin": [0, 0, 36], "capture": true});
+    println!("PROBE f move: {:?}", probe_try(&mut s, "occurrence.move", by).err());
+    run(&mut s, "drawing.open", json!({"drawing": drawing}));
+    probe_reads(&mut s, &two, "f second turned 90 about Y (rod now vertical: expect 60)");
+}
+
+#[test]
+fn probe_r33143_cone_rebuilds_and_misses() {
+    // g: the same cone built from the other end.
+    let (mut s, view, ends, face, edge) = cone_and_slant();
+    println!("PROBE cone slant slope {}; expect left {} right {}", slope_deg(ends.0, ends.1), cone_angle(6.0, 100.0, "left", ends), cone_angle(6.0, 100.0, "right", ends));
+    let drawing = ids::encode(s.drawing("test").unwrap().id);
+    let pair = probe_pair(&mut s, view, &face, &edge, "g");
+    let set = json!({"feature": "ConeFeature", "set": {"radius": 3, "top_radius": 6, "base": [100, 0, 0], "axis": [-1, 0, 0]}});
+    probe_model_edit(&mut s, &drawing, "timeline.edit", set, "g");
+    probe_reads(&mut s, &pair, "g same cone from the other end");
+
+    // h: the taper reversed in place.
+    let (mut s, view, ends, face, edge) = cone_and_slant();
+    let drawing = ids::encode(s.drawing("test").unwrap().id);
+    let pair = probe_pair(&mut s, view, &face, &edge, "h");
+    probe_model_edit(&mut s, &drawing, "timeline.edit", json!({"feature": "ConeFeature", "set": {"radius": 3, "top_radius": 6}}), "h");
+    let tilt = (0.03f64).det_atan().to_degrees();
+    let s_ = slope_deg(ends.0, ends.1);
+    println!("PROBE h expected if followed: left(upper, +tilt) {} right {}", between_lines(tilt, s_), between_lines(-tilt, s_));
+    probe_reads(&mut s, &pair, "h taper reversed");
+
+    // m: cone and bar turned together half a turn about the cone's own axis (a move feature).
+    let (mut s, view, ends, face, edge) = cone_and_slant();
+    let drawing = ids::encode(s.drawing("test").unwrap().id);
+    let pair = probe_pair(&mut s, view, &face, &edge, "m");
+    let mv = json!({"bodies": ["Cone", "Slant"], "origin": [0, 0, 0], "axis": [1, 0, 0], "angle": 180});
+    probe_model_edit(&mut s, &drawing, "solid.move", mv, "m");
+    println!("PROBE m rigid part: as added left {} right {}", cone_angle(6.0, 100.0, "left", ends), cone_angle(6.0, 100.0, "right", ends));
+    probe_reads(&mut s, &pair, "m turned 180 about cone axis");
+
+    // n: same, 90 degrees.
+    let (mut s, view, _, face, edge) = cone_and_slant();
+    let drawing = ids::encode(s.drawing("test").unwrap().id);
+    let pair = probe_pair(&mut s, view, &face, &edge, "n");
+    let mv = json!({"bodies": ["Cone", "Slant"], "origin": [0, 0, 0], "axis": [1, 0, 0], "angle": 90});
+    probe_model_edit(&mut s, &drawing, "solid.move", mv, "n");
+    probe_reads(&mut s, &pair, "n turned 90 about cone axis");
+}
+
+#[test]
+fn probe_r33143_detail_broken_notes() {
+    let (mut s, view, ends, face, edge) = cone_and_slant();
+    let v = ids::encode(view);
+    println!("PROBE dv expect left {} right {}", cone_angle(6.0, 100.0, "left", ends), cone_angle(6.0, 100.0, "right", ends));
+    let detail = probe_try(
+        &mut s,
+        "drawing.view.detail",
+        json!({"parent": v, "boundary": {"circle": {"centre": [10, 0], "radius": 25}}, "scale": "2:1", "place": {"at": [100, 60]}}),
+    );
+    match &detail {
+        Ok(d) => {
+            let dv = ids::decode(d["view"].as_str().unwrap()).unwrap();
+            probe_pair(&mut s, dv, &face, &edge, "detail");
+        }
+        Err(e) => println!("PROBE detail view refused: {e}"),
+    }
+    let pair = probe_pair(&mut s, view, &face, &edge, "before break");
+    let br = json!({"view": v, "angle_rad": -std::f64::consts::FRAC_PI_2, "breaks": [{"start": 40, "end": 70, "gap_mm": 5}]});
+    println!("PROBE break: {:?}", probe_try(&mut s, "drawing.view.break", br).err());
+    probe_reads(&mut s, &pair, "after break");
+    probe_pair(&mut s, view, &face, &edge, "added on broken");
+    let outline = json!({"outline": {"face": face, "side": "left"}});
+    let note = json!({"anchor": {"corner": {"view": v, "corner": outline}}, "at": [0, 0], "content": "A"});
+    println!("PROBE note: {:?}", probe_try(&mut s, "drawing.note.add", note).err());
+    println!("PROBE angle dry run: {:?}", probe_try(&mut s, ADD, json!({"view": v, "dry_run": true, "kind": {"angle": {"a": outline, "b": edge}}})).map(|r| r["value"].clone()));
+}
