@@ -7701,7 +7701,7 @@ mod zz475_groups {
             say(&h, "edit, untouched");
             type_in(&mut h, 1, "w");
             say(&h, "typed w in group 1");
-            type_in(&mut h, 1, &groups::radius_text(h.app.dialog.as_ref().unwrap(), 0).replace('w', "2 mm"));
+            type_in(&mut h, 1, "2 mm");
             say(&h, "typed group 1 back to 2 mm");
             type_in(&mut h, 2, "w + 3 mm");
             say(&h, "typed w + 3 mm in group 2");
