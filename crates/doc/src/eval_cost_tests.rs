@@ -20227,3 +20227,125 @@ fn a_drive_that_moves_a_twin_screw_beside_a_thread_matches_a_fresh_evaluation_at
         twin_same(&format!("deg {deg}"), &doc, &model);
     }
 }
+
+/// Moving the part that holds the bodies beside a modelled thread leaves the thread alone: the
+/// bodies are named in the frames they are stored in, which a joint does not change, so what the
+/// thread's faces are named from is the same wherever the parts stand. Screws in the still part
+/// are threaded from the root part and stand in plates of the turned part; the joint turns, an
+/// unrelated feature is edited and the joint turns again, with another feature making each drive
+/// evaluate: no thread is cut again, and every pose is the model a fresh evaluation makes.
+#[test]
+fn moving_the_part_that_holds_the_plates_cuts_no_thread_again() {
+    let (mut doc, fixed, turned) = grounded_and_turned_parts("plates in the turned part");
+    let plate = |at: Vec3| FeatureKind::Box {
+        corner: point_expr(at),
+        length: "12".into(),
+        width: "12".into(),
+        height: "2".into(),
+        operation: Operation::NewBody,
+        centred: false,
+        turn: None,
+    };
+    for (k, x) in [300.0, 330.0].into_iter().enumerate() {
+        let (plate_name, screw_name) = (format!("Plate{k}"), format!("Screw{k}"));
+        twin_add(&mut doc, turned, plate(Vec3::new(x - 6.0, -6.0, 0.0)), &plate_name, Some(plate_name.as_str()), None);
+        twin_add(&mut doc, fixed, twin_cyl(Vec3::new(x, 0.0, -1.0), 3.0, 8.0, Operation::NewBody), &screw_name, Some(screw_name.as_str()), None);
+    }
+    let mut seed = Model::new();
+    seed.evaluate(&doc);
+    let arm = seed.state().bodies.iter().find(|b| doc.model_body_component(b) == turned).map(|b| b.name.clone()).unwrap();
+    // The root part's cut into the arm reads where the arm is: every drive evaluates.
+    let pocket = |size: &str| FeatureKind::Box {
+        corner: point_expr(Vec3::new(50.0, -103.0, 47.0)),
+        length: size.into(),
+        width: "4".into(),
+        height: "4".into(),
+        operation: Operation::Cut,
+        centred: false,
+        turn: None,
+    };
+    let cut = twin_add(&mut doc, 0, pocket("4"), "Pocket", None, Some(&arm));
+    for (k, x) in [300.0, 330.0].into_iter().enumerate() {
+        twin_add_thread(&mut doc, 0, Vec3::new(x + 3.0, 0.0, 3.0), &format!("Screw{k}"), &format!("Thread{k}"));
+    }
+    let mut doc = Arc::new(doc);
+    let mut model = Model::new();
+    let first = counted(|| assert!(model.evaluate_shared(&doc)));
+    assert_eq!(first.thread_cuts, 2, "{first:?}");
+    assert!(model.results.iter().all(|r| r.error.is_none()), "{:?}", model.results.iter().find(|r| r.error.is_some()));
+    for deg in [20.0, 45.0] {
+        let work = counted(|| assert!(turn_joint(&mut doc, &mut model, deg)));
+        assert_eq!(work.thread_cuts, 0, "deg={deg}: {work:?}");
+        twin_same(&format!("deg {deg}"), &doc, &model);
+    }
+    // An unrelated feature edited, then the joint turned again.
+    let edited = Arc::make_mut(&mut doc);
+    if let FeatureKind::Box { length, .. } = &mut edited.feature_mut(cut).unwrap().kind {
+        *length = "5".into();
+    }
+    let work = counted(|| {
+        model.evaluate_shared(&doc);
+    });
+    assert_eq!(work.thread_cuts, 0, "the cut edited: {work:?}");
+    twin_same("the cut edited", &doc, &model);
+    for deg in [10.0, 0.0, 20.0] {
+        let work = counted(|| assert!(turn_joint(&mut doc, &mut model, deg)));
+        assert_eq!(work.thread_cuts, 0, "deg={deg}, after the edit: {work:?}");
+        twin_same(&format!("deg {deg}, after the edit"), &doc, &model);
+    }
+}
+
+/// A design with a cosmetic thread on each of many screws, edited many times, keeps nothing of its
+/// bodies once it is dropped: a cosmetic thread makes no body and reads none beside its target,
+/// and what a modelled one reads is worked out from the boxes the bodies keep, not kept itself.
+#[test]
+fn many_cosmetic_threads_edited_many_times_hold_no_body_once_the_model_is_dropped() {
+    let mut doc = Document::new("cosmetic threads");
+    let at = |k: usize| Vec3::new(20.0 * (k % 10) as f64, 20.0 * (k / 10) as f64, 0.0);
+    let mut plates = Vec::new();
+    for k in 0..100 {
+        let (plate_name, screw_name) = (format!("Plate{k}"), format!("Screw{k}"));
+        let kind = FeatureKind::Box {
+            corner: point_expr(at(k) + Vec3::new(-6.0, -6.0, 0.0)),
+            length: "12".into(),
+            width: "12".into(),
+            height: "2".into(),
+            operation: Operation::NewBody,
+            centred: false,
+            turn: None,
+        };
+        plates.push(twin_add(&mut doc, 0, kind, &plate_name, Some(plate_name.as_str()), None));
+        twin_add(&mut doc, 0, twin_cyl(at(k) + Vec3::new(0.0, 0.0, -1.0), 3.0, 8.0, Operation::NewBody), &screw_name, Some(screw_name.as_str()), None);
+    }
+    let mut seed = Model::new();
+    seed.evaluate(&doc);
+    for k in 0..100 {
+        let mut kind = marking(at(k) + Vec3::new(3.0, 0.0, 3.0));
+        if let FeatureKind::Thread { target_bodies, .. } = &mut kind {
+            *target_bodies = vec![format!("Screw{k}").as_str().into()];
+        }
+        let names = face_point_names(&doc, &seed.state(), &kind, 0).unwrap();
+        let id = twin_add(&mut doc, 0, kind, &format!("Thread{k}"), None, None);
+        doc.feature_mut(id).unwrap().face_names = names;
+    }
+    let mut model = Model::new();
+    model.evaluate(&doc);
+    assert!(model.results.iter().all(|r| r.error.is_none()), "{:?}", model.results.iter().find(|r| r.error.is_some()));
+    let mut seen: Vec<kernel::WeakBodyIdentity> = model.state().bodies.iter().map(|b| b.body.weak_identity()).collect();
+    for i in 0..20 {
+        let mut edited = doc.clone();
+        if let FeatureKind::Box { height, .. } = &mut edited.feature_mut(plates[(i * 7) % 100]).unwrap().kind {
+            *height = (3 + i % 3).to_string().into();
+        }
+        model.evaluate(&edited);
+        assert!(model.results.iter().all(|r| r.error.is_none()), "edit {i}");
+        seen.extend(model.state().bodies.iter().map(|b| b.body.weak_identity()));
+        doc = edited;
+    }
+    assert!(seen.iter().any(|w| w.is_alive()));
+    drop(model);
+    drop(seed);
+    drop(doc);
+    let held = seen.iter().filter(|w| w.is_alive()).count();
+    assert_eq!(held, 0, "{held} of {} bodies are still held after the model and the design are dropped", seen.len());
+}
