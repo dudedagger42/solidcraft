@@ -20801,3 +20801,43 @@ fn review_v2_kept_search_is_never_stale() {
         for h in hs { eprintln!("V2 stale: {:?} searches compared, result sizes", h.join().unwrap()); }
     });
 }
+
+/// Screws in plates of another part which the joint turns: a drive, then an edit that has nothing
+/// to do with them; and drives where a root cut into the turned part makes each one evaluate.
+#[test]
+fn review_v3_drive_then_edit() {
+    for (label, plate_turns, screw_turns) in [("plate turns", true, false), ("screw turns", false, true), ("both turn", true, true), ("both still", false, false)] {
+        for pocket in [false, true] {
+            let (mut doc, fixed, turned) = grounded_and_turned_parts("drive then edit");
+            let part = |t: bool| if t { turned } else { fixed };
+            if pocket {
+                let arm = cold_model(&doc).state().bodies[0].name.clone();
+                let c = rp_add(&mut doc, 0, rp_box(Vec3::new(50.0, -103.0, 47.0), [4.0, 4.0, 4.0]), "Pocket", None, Some(&arm));
+                if let FeatureKind::Box { operation, .. } = &mut doc.feature_mut(c).unwrap().kind {
+                    *operation = Operation::Cut;
+                }
+            }
+            v2_screws(&mut doc, 4, part(plate_turns), part(screw_turns), true, Vec3::new(300.0, 0.0, 0.0));
+            let mut doc = Arc::new(doc);
+            let mut model = Model::new();
+            model.evaluate_shared(&doc);
+            assert!(model.results.iter().all(|r| r.error.is_none()));
+            for (k, deg) in [10.0, 20.0, 30.0].into_iter().enumerate() {
+                let mut ran = false;
+                let t = std::time::Instant::now();
+                let work = counted(|| ran = turn_joint(&mut doc, &mut model, deg));
+                let (cuts, ms, again) = (work.thread_cuts, t.elapsed().as_millis(), model.last_recomputed);
+                let current = model.is_current(&doc);
+                let d = Arc::make_mut(&mut doc);
+                rp_add(d, 0, rp_box(Vec3::new(-300.0, 0.0, 20.0 * k as f64), [10.0, 10.0, 10.0]), "LateF", Some(&format!("Late{k}")), None);
+                let t = std::time::Instant::now();
+                let after = counted(|| { model.evaluate_shared(&doc); });
+                eprintln!(
+                    "V3 {label} pocket={pocket} deg {deg}: drive evaluated {ran}, recomputed {again}, cuts {cuts}, {ms} ms, current {current}; then a body added last: recomputed {}, cuts {}, {} ms",
+                    model.last_recomputed, after.thread_cuts, t.elapsed().as_millis()
+                );
+            }
+            assert_eq!(full_eval_snapshot(&model), full_eval_snapshot(&cold_model(&doc)));
+        }
+    }
+}
