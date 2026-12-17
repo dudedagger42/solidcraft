@@ -7399,10 +7399,10 @@ mod zz473_groups {
     const ADD: &str = "dialog:fillet_add_group";
 
     #[test]
-    fn zz473_steps() {
+    fn zz474_steps() {
         for boxes in [true, false] {
             println!("GRP ==== steps boxes={boxes}");
-            let mut h = open("iso", boxes);
+            let mut h = open("top", boxes);
             click(&mut h, F);
             text(&mut h, "2 mm");
             say(&h, "picked, typed 2 mm");
@@ -7455,6 +7455,41 @@ mod zz473_groups {
             h.frames(80);
             say(&h, "after OK");
         }
+    }
+
+    #[test]
+    fn zz474_clear_apply() {
+        for how in ["clear", "apply"] {
+            println!("GRP ==== {how}");
+            let mut h = open("top", true);
+            click(&mut h, F);
+            press(&mut h, ADD);
+            click(&mut h, R);
+            text(&mut h, "5 mm");
+            say(&h, "two groups");
+            widget(&mut h, if how == "clear" { "Clear the selection" } else { "Apply" });
+            h.frames(80);
+            say(&h, "after");
+            click(&mut h, [20.0, 30.0, 20.0]);
+            say(&h, "back picked after");
+        }
+    }
+
+    #[test]
+    fn zz474_typed_expression() {
+        let mut h = open("top", true);
+        widget(&mut h, "Cancel");
+        let id = h.app.run("solid.fillet", json!({"edges": [[20, 0, 20], [20, 30, 20]], "radius": 2, "edge_radii": [2, 5], "tangent_chain": false, "body": "Body1"})).unwrap()["feature"].as_u64().unwrap();
+        h.app.run("parameters.add", json!({"name": "w", "expression": "2 mm"})).unwrap();
+        h.app.edit_feature(id);
+        h.frames(8);
+        widget(&mut h, "Group 1 radius");
+        h.step(&json!({"key": "A", "cmd": true})).unwrap();
+        text(&mut h, "w");
+        say(&h, "typed w in group 1");
+        widget(&mut h, "OK");
+        h.frames(80);
+        say(&h, "saved");
     }
 
     #[test]
@@ -7603,9 +7638,11 @@ mod zz473_groups {
     }
 
     #[test]
-    fn zz473_lost() {
+    fn zz474_lost() {
+        for high in [1000, 1600] {
+        println!("GRP ==== lost, window {high}");
         let mut h = Harness::new();
-        h.call("ui.resize", json!({"width":1400,"height":1000}));
+        h.call("ui.resize", json!({"width":1400,"height":high}));
         let run = |h: &mut Harness, command: &str, p: Value| h.app.run(command, p).unwrap_or_else(|e| panic!("{command}: {e}"));
         run(&mut h, "sketch.create", json!({"plane":"XY","name":"BaseSketch"}));
         run(&mut h, "sketch.rectangle.two_point", json!({"p0":[-50,-30],"p1":[50,30]}));
@@ -7637,9 +7674,13 @@ mod zz473_groups {
         h.frames(6);
         widget(&mut h, "OK");
         say(&h, "OK with the lost edge");
+        for k in ["dialog:missing_edges", "dialog:drop_missing_edges", "dialog:ok"] {
+            println!("GRP rect {k} {:?}", scenario::rect_of(k));
+        }
         press(&mut h, "dialog:drop_missing_edges");
         h.frames(80);
         println!("GRP after drop open={} {}", h.app.dialog.is_some(), serde_json::to_value(&h.app.session.doc.feature(round).unwrap().kind).unwrap());
+    }
     }
 
     #[test]
