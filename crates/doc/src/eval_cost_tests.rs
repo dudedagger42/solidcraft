@@ -19482,3 +19482,32 @@ fn a_modelled_threads_result_stays_inside_the_box_its_naming_is_read_in() {
     }
     assert!(checked >= 4, "{checked} threads built");
 }
+
+/// Run by hand: what a drive costs as the design grows (a thread for each screw), a pose met for
+/// the first time and a pose the cache serves again.
+#[test]
+#[ignore]
+fn probe_33792_cached_drive_cost() {
+    for n in [3, 6, 12, 24] {
+        let mut doc = Arc::new(many_screws_design(n));
+        let mut model = Model::new();
+        let t = std::time::Instant::now();
+        assert!(model.evaluate_shared(&doc));
+        eprintln!("COST n={n} bodies={} first evaluation {:.0} ms", model.state().bodies.len(), t.elapsed().as_secs_f64() * 1e3);
+        for round in 0..4 {
+            for deg in [20.0, 45.0, 0.0] {
+                let t = std::time::Instant::now();
+                let work = counted(|| assert!(turn_joint(&mut doc, &mut model, deg)));
+                eprintln!(
+                    "COST n={n} round {round} ({}) deg {deg}: {:.1} ms, thread cuts {}, tight boxes {}, searches {}, recomputed {}",
+                    if round == 0 { "new pose" } else { "pose seen" },
+                    t.elapsed().as_secs_f64() * 1e3,
+                    work.thread_cuts,
+                    work.tight_boxes,
+                    work.thread_searches,
+                    model.last_recomputed
+                );
+            }
+        }
+    }
+}
