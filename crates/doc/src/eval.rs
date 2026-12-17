@@ -9643,7 +9643,7 @@ fn placement_digest(doc: &Document, f: &Feature, st: Option<&ModelState>, compon
         // against it builds it again.
         FeatureKind::Thread { target_bodies, modeled: true, .. } if !target_bodies.is_empty() => {
             if let Some(st) = st
-                && let Some(near) = thread_neighbours(st, f, target_bodies)
+                && let Some(near) = thread_neighbours(st, f, target_bodies).filter(|_| false)
             {
                 frame = st.body(&target_bodies[0]).map(|b| body_world(doc, b));
                 for name in near {
