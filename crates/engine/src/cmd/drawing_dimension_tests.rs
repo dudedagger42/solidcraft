@@ -6640,7 +6640,8 @@ fn second_probe_outline_detail_break_chain() {
     let v = ids::encode(view);
     let p = json!({"parent": v, "boundary": {"circle": {"centre": [0, 10], "radius": 20}}, "scale": "2:1", "place": {"at": [300, 200]}});
     let d = run(&mut s, "drawing.view.detail", p)["view"].as_str().unwrap().to_string();
-    probe_outline_say(&mut s, "detail control, corner to rim centre", "20", &d, json!({"linear": {"a": {"centre": {"body": "Rod", "index": round_index_on(&s, "Rod", [0.0, 0.0, 0.0], 6.0)}}, "b": [0, -10, 20], "direction": "vertical"}}));
+    let rim = round_index_on(&s, "Rod", [0.0, 0.0, 0.0], 6.0);
+    probe_outline_say(&mut s, "detail control, corner to rim centre", "20", &d, json!({"linear": {"a": {"centre": {"body": "Rod", "index": rim}}, "b": [0, -10, 20], "direction": "vertical"}}));
     let wide = json!({"parent": v, "boundary": {"circle": {"centre": [25, 10], "radius": 35}}, "scale": "1:1", "place": {"at": [300, 60]}});
     let w = run(&mut s, "drawing.view.detail", wide)["view"].as_str().unwrap().to_string();
     probe_outline_say(&mut s, "detail reaching the rod's middle", "14", &w, json!({"linear": {"a": outline_line(json!(ROD), "left"), "b": [0, -10, 20], "direction": "vertical"}}));
