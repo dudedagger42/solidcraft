@@ -8078,7 +8078,7 @@ fn thread_search(st: &ModelState, f: &Feature, targets: &[crate::names::BodyName
                 && s.designation == designation
                 && s.targets == read
                 && s.bodies.len() == st.bodies.len()
-                && s.bodies.iter().zip(&st.bodies).all(|((name, identity), b)| *name == b.name && identity.matches(&b.body));
+                && s.bodies.iter().all(|(name, identity)| st.bodies.iter().any(|b| *name == b.name && identity.matches(&b.body)));
             same.then(|| s.read.clone())
         })
     });
