@@ -18965,3 +18965,146 @@ fn a_default_modelled_thread_builds_as_its_half_turn_flanks_do() {
         }
     }
 }
+
+/// A still part and a turned part each carry `screws` plates with a screw standing in each; the
+/// root part cuts into the turned part, drills the plates and puts a modelled thread on each screw,
+/// all after the parts it reads.
+fn many_screws_design(count: usize) -> Document {
+    let (mut doc, fixed, turned) = grounded_and_turned_parts("many screws");
+    let new_block = |doc: &mut Document, comp: u64, corner: Vec3, size: [f64; 3], name: &str| {
+        let kind = FeatureKind::Box {
+            corner: point_expr(corner),
+            length: size[0].to_string().into(),
+            width: size[1].to_string().into(),
+            height: size[2].to_string().into(),
+            operation: Operation::NewBody,
+            centred: false,
+            turn: None,
+        };
+        let id = doc.add_feature(kind, Some(name)).unwrap();
+        let f = doc.feature_mut(id).unwrap();
+        f.component = comp;
+        f.body_names = vec![name.into()];
+        id
+    };
+    let new_screw = |doc: &mut Document, comp: u64, base: Vec3, name: &str| {
+        let id = doc
+            .add_feature(
+                FeatureKind::Cylinder {
+                    base: point_expr(base),
+                    axis: crate::dir_expr(Vec3::Z),
+                    radius: "3".into(),
+                    height: "8".into(),
+                    operation: Operation::NewBody,
+                    references: Vec::new(),
+                },
+                Some(name),
+            )
+            .unwrap();
+        let f = doc.feature_mut(id).unwrap();
+        f.component = comp;
+        f.body_names = vec![name.into()];
+    };
+    let mut plates = Vec::new();
+    let mut screws = Vec::new();
+    for k in 0..count {
+        let x = k as f64 * 40.0;
+        new_block(&mut doc, fixed, Vec3::new(300.0 + x, -15.0, 0.0), [30.0, 30.0, 2.0], &format!("SPlate{k}"));
+        new_screw(&mut doc, fixed, Vec3::new(315.0 + x, 0.0, 1.5), &format!("SScrew{k}"));
+        plates.push((format!("SPlate{k}"), Vec3::new(315.0 + x, 0.0, 0.0)));
+        screws.push((format!("SScrew{k}"), Vec3::new(318.0 + x, 0.0, 5.0)));
+        let x = k as f64 * 30.0;
+        new_block(&mut doc, turned, Vec3::new(20.0 + x, -88.0, 45.0), [25.0, 25.0, 2.0], &format!("RPlate{k}"));
+        new_screw(&mut doc, turned, Vec3::new(32.5 + x, -75.5, 46.0), &format!("RScrew{k}"));
+        plates.push((format!("RPlate{k}"), Vec3::new(32.5 + x, -75.5, 45.0)));
+        screws.push((format!("RScrew{k}"), Vec3::new(35.5 + x, -75.5, 50.0)));
+    }
+    let mut seed = Model::new();
+    seed.evaluate(&doc);
+    let arm = seed.state().bodies.iter().find(|b| doc.model_body_component(b) == turned).map(|b| b.name.clone()).unwrap();
+    // Root-authored: the cut into the turned part (where the part is, the cut is) ...
+    let cut = new_block(&mut doc, 0, Vec3::new(50.0, -103.0, 47.0), [4.0, 4.0, 4.0], "Pocket");
+    {
+        let f = doc.feature_mut(cut).unwrap();
+        if let FeatureKind::Box { operation, .. } = &mut f.kind {
+            *operation = Operation::Cut;
+        }
+        f.body_names = Vec::new();
+        f.participants = vec![arm.clone()];
+    }
+    // ... holes through the plates, before the threads ...
+    let hole = |doc: &mut Document, at: Vec3, plate: &str, name: &str| {
+        let id = doc
+            .add_feature(
+                FeatureKind::Cylinder {
+                    base: point_expr(at),
+                    axis: crate::dir_expr(Vec3::Z),
+                    radius: "1.5".into(),
+                    height: "3".into(),
+                    operation: Operation::Cut,
+                    references: Vec::new(),
+                },
+                Some(name),
+            )
+            .unwrap();
+        let f = doc.feature_mut(id).unwrap();
+        f.body_names = Vec::new();
+        f.participants = vec![plate.into()];
+    };
+    for (i, (plate, at)) in plates.iter().enumerate() {
+        hole(&mut doc, Vec3::new(at.x + 9.0, at.y, at.z - 0.5), plate, &format!("Hole{i}"));
+    }
+    // ... a modelled thread on each screw ...
+    let state = {
+        let mut m = Model::new();
+        m.evaluate(&doc);
+        m.state()
+    };
+    for (i, (name, at)) in screws.iter().enumerate() {
+        let mut thread = marking(*at);
+        if let FeatureKind::Thread { modeled, designation, target_bodies, continuous_flanks, .. } = &mut thread {
+            *modeled = true;
+            *designation = Some("M6".into());
+            *target_bodies = vec![name.clone().into()];
+            *continuous_flanks = true;
+        }
+        let names = face_point_names(&doc, &state, &thread, 0).unwrap();
+        assert!(names.iter().all(|n| !n.is_empty()), "{names:?}");
+        let id = doc.add_feature(thread, Some(&format!("Thread{i}"))).unwrap();
+        doc.feature_mut(id).unwrap().face_names = names;
+    }
+    // ... and more holes after the threads.
+    for (i, (plate, at)) in plates.iter().enumerate() {
+        hole(&mut doc, Vec3::new(at.x - 9.0, at.y, at.z - 0.5), plate, &format!("LateHole{i}"));
+    }
+
+    doc
+}
+
+/// Run by hand: what a drive costs as the design grows (a thread for each screw), a pose met for
+/// the first time and a pose the cache serves again.
+#[test]
+#[ignore]
+fn probe_33792_cached_drive_cost() {
+    for n in [3, 6, 12, 24] {
+        let mut doc = Arc::new(many_screws_design(n));
+        let mut model = Model::new();
+        let t = std::time::Instant::now();
+        assert!(model.evaluate_shared(&doc));
+        eprintln!("COST n={n} bodies={} first evaluation {:.0} ms", model.state().bodies.len(), t.elapsed().as_secs_f64() * 1e3);
+        for round in 0..4 {
+            for deg in [20.0, 45.0, 0.0] {
+                let t = std::time::Instant::now();
+                let work = counted(|| assert!(turn_joint(&mut doc, &mut model, deg)));
+                eprintln!(
+                    "COST n={n} round {round} ({}) deg {deg}: {:.1} ms, thread cuts {}, tight boxes {}, recomputed {}",
+                    if round == 0 { "new pose" } else { "pose seen" },
+                    t.elapsed().as_secs_f64() * 1e3,
+                    work.thread_cuts,
+                    work.tight_boxes,
+                    model.last_recomputed
+                );
+            }
+        }
+    }
+}
