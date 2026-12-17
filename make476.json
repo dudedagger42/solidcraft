@@ -1,0 +1,75 @@
+{
+ "commands": [
+  {
+   "command": "solid.box",
+   "params": {
+    "length": 60,
+    "width": 40,
+    "height": 20,
+    "name": "Block"
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "corner": [
+     50,
+     0,
+     15
+    ],
+    "length": 10,
+    "width": 40,
+    "height": 5,
+    "operation": "cut",
+    "targets": [
+     "Body1"
+    ],
+    "name": "Notch"
+   }
+  },
+  {
+   "command": "solid.fillet",
+   "params": {
+    "edges": [
+     [
+      25,
+      0,
+      20
+     ],
+     [
+      25,
+      40,
+      20
+     ],
+     [
+      50,
+      20,
+      15
+     ]
+    ],
+    "radius": "2 mm",
+    "edge_radii": [
+     "2 mm",
+     "2 mm",
+     "1 mm"
+    ],
+    "tangent_chain": false,
+    "name": "Grouped Round"
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "corner": [
+     0,
+     70,
+     0
+    ],
+    "length": 60,
+    "width": 40,
+    "height": 20,
+    "name": "Plain Box"
+   }
+  }
+ ]
+}

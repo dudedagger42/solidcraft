@@ -7513,3 +7513,123 @@ mod fillet_groups {
         assert_eq!(b["edge_radii"], json!(["2 mm", "5 mm"]), "{b}");
     }
 }
+
+/// Review probe of the hand-test steps.
+mod zz476_readme {
+    use super::*;
+    use crate::dialogs_fillet_groups as groups;
+
+    fn say(h: &Harness, tag: &str) {
+        let Some(d) = h.app.dialog.as_ref() else {
+            println!("RDM {tag}: no dialog; last={}", serde_json::to_value(&h.app.session.doc.find_feature("Grouped Round").unwrap().kind).unwrap());
+            return;
+        };
+        let g = &d.fillet_groups;
+        let items: Vec<String> = d
+            .items()
+            .iter()
+            .map(|x| match x {
+                Sel::Edge { body, point, .. } => format!("{body}({:.0},{:.0},{:.0})>{:?}", point.x, point.y, point.z, g.group_of(x)),
+                other => format!("{other:?}"),
+            })
+            .collect();
+        let radii: Vec<String> = (0..g.len()).map(|i| groups::radius_text(d, i)).collect();
+        let chain = matches!(&d.kind, Kind::Fillet { chain: true, .. });
+        println!("RDM {tag}: on={} act={} radii={radii:?} chain={chain} missing={} items={items:?} err={:?} preview={:?}", g.on(), g.active(), d.missing_edges.len(), d.error, h.app.preview.error);
+    }
+    fn labels(h: &Harness, part: &str) -> Vec<String> {
+        h.output.accesskit_update.as_ref().map_or_else(Vec::new, |t| t.nodes.iter().filter_map(|(_, n)| n.label()).filter(|l| l.contains(part)).map(str::to_string).collect())
+    }
+    fn widget(h: &mut Harness, name: &str) {
+        if let Err(e) = h.step(&json!({"widget": name})) {
+            println!("RDM widget {name} {e}");
+        }
+        h.frames(6);
+    }
+    fn type_in(h: &mut Harness, n: usize, t: &str) {
+        let r = scenario::rect_of(&format!("dialog:fillet_group_pick_{n}")).unwrap();
+        h.step(&json!({"click": [r.right() + 40.0, r.top() - 18.0]})).unwrap();
+        h.frames(4);
+        h.step(&json!({"key": "A", "cmd": true})).unwrap();
+        h.step(&json!({"text": t})).unwrap();
+        h.frames(6);
+    }
+    fn pick(h: &mut Harness, p: [f64; 3]) {
+        let e = edge_sel(&h.app.session, Vec3::new(p[0], p[1], p[2])).unwrap();
+        let s = &h.app.session;
+        h.app.dialog.as_mut().unwrap().pick(s, e);
+        h.frames(4);
+    }
+
+    #[test]
+    fn zz476_readme() {
+        let mut h = Harness::new();
+        h.call("ui.resize", json!({"width":1400,"height":1000}));
+        h.app.home.open = false;
+        let make: Value = serde_json::from_str(include_str!("../../../make476.json")).unwrap();
+        for c in make["commands"].as_array().unwrap() {
+            h.app.run(c["command"].as_str().unwrap(), c["params"].clone()).unwrap();
+        }
+        h.app.fit_view();
+        h.settle();
+        let id = h.app.session.doc.find_feature("Grouped Round").unwrap().id;
+        let saved = serde_json::to_value(&h.app.session.doc.feature(id).unwrap().kind).unwrap();
+        // Steps 1-2: labels.
+        h.step(&json!({"start":"solid.fillet"})).unwrap();
+        h.frames(4);
+        pick(&mut h, [30.0, 70.0, 20.0]);
+        h.step(&json!({"click": {"handle": "dialog:fillet_add_group"}})).unwrap();
+        h.frames(6);
+        pick(&mut h, [60.0, 90.0, 20.0]);
+        pick(&mut h, [0.0, 90.0, 20.0]);
+        say(&h, "steps 1-2");
+        println!("RDM labels Group: {:?}", labels(&h, "Group"));
+        println!("RDM labels Tangent: {:?}", labels(&h, "Tangent"));
+        widget(&mut h, "Cancel");
+        h.frames(10);
+        // Step 12.
+        h.app.edit_feature(id);
+        h.frames(8);
+        say(&h, "step 12 open");
+        println!("RDM labels Group: {:?}", labels(&h, "Group"));
+        widget(&mut h, "OK");
+        h.frames(80);
+        println!("RDM step 12 OK same={}", serde_json::to_value(&h.app.session.doc.feature(id).unwrap().kind).unwrap() == saved);
+        // Step 13.
+        h.app.edit_feature(id);
+        h.frames(8);
+        type_in(&mut h, 2, "30");
+        h.frames_after_preview(10);
+        say(&h, "step 13 typed 30");
+        println!("RDM use button {:?} labels Use: {:?}", scenario::rect_of("dialog:use_fit_size"), labels(&h, "Use "));
+        if let Some(l) = labels(&h, "Use ").into_iter().find(|l| l.starts_with("Use ")) {
+            widget(&mut h, &l);
+            h.frames_after_preview(10);
+            say(&h, "step 13 Use clicked");
+        }
+        widget(&mut h, "Cancel");
+        h.frames(10);
+        // Step 14.
+        h.app.run("timeline.suppress", json!({"feature": "Notch", "suppressed": true})).unwrap();
+        h.settle();
+        // Step 15.
+        h.app.edit_feature(id);
+        h.frames(8);
+        say(&h, "step 15 open");
+        println!("RDM message before OK {:?}", scenario::rect_of("dialog:missing_edges"));
+        widget(&mut h, "OK");
+        h.frames(8);
+        say(&h, "step 15 OK");
+        println!("RDM message after OK {:?}", scenario::rect_of("dialog:missing_edges"));
+        // Step 16: a crossing box (right to left) over Body1's left top edge.
+        let [x, y] = h.at(&json!({"world": [0.0, 20.0, 20.0]})).unwrap();
+        h.step(&json!({"drag": [[x + 10.0, y - 10.0], [x - 10.0, y + 10.0]]})).unwrap();
+        h.frames(8);
+        say(&h, "step 16 box");
+        println!("RDM message after box {:?}", scenario::rect_of("dialog:missing_edges"));
+        // Step 17.
+        widget(&mut h, &tr!("ui.fillet_drop_missing_edges").to_string());
+        h.frames(80);
+        say(&h, "step 17");
+    }
+}
