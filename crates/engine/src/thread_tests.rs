@@ -7072,3 +7072,33 @@ fn review3_cases() {
         pr_show(&format!("E slotted csk modeled={m}"), &s, [10.0, 10.0, 12.0], 1.0, true, 9.0, &[2.0, 2.4, 2.55, 2.8, 3.1]);
     }
 }
+
+#[test]
+fn review4_cases() {
+    // A2: an edge-break countersink (rim 2.7, 0.2 deep) and an offset, both ends chamfered: the chamfer cuts
+    for off in [1.0, 2.0] {
+        for m in [false, true] {
+            for tip in ["both", "none"] {
+                let mut s = pr_hole(20.0, Some(5.4));
+                pr_thread(&mut s, [12.5, 10.0, 6.0], json!({"designation": "M5", "tip": tip, "chamfer_depth": 1, "modeled": m, "offset": off, "from": [12.5, 10, 12]}));
+                pr_show(&format!("A2 offset {off} modeled={m} tip={tip}"), &s, [10.0, 10.0, 12.0], 1.0, true, 9.0, &[0.05, 0.15, 0.3, 0.5, 0.7, 0.9, 1.05, 1.2, 1.5, 2.05, 2.2, 2.5]);
+            }
+        }
+    }
+    // E2: a 1 mm slot down through both rims of the countersink
+    for m in [false, true] {
+        let mut s = pr_hole(20.0, Some(10.0));
+        run(&mut s, "solid.box", json!({"corner": [0, 9.5, 8.5], "length": 20, "width": 1, "height": 5, "operation": "cut", "targets": ["B"]}));
+        pr_thread(&mut s, [12.5, 10.0, 6.0], json!({"designation": "M5", "tip": "both", "chamfer_depth": 1, "modeled": m}));
+        pr_show(&format!("E2 slot through csk modeled={m}"), &s, [10.0, 10.0, 12.0], 1.0, true, 9.0, &[2.0, 2.4, 2.55, 2.8, 3.1]);
+    }
+    // D2: a dog point whose 4 mm pilot is inside M10's root, so the end is free
+    for m in [false, true] {
+        let mut s = Session::default();
+        run(&mut s, "solid.cylinder", json!({"radius": 5, "height": 29, "body_name": "B"}));
+        run(&mut s, "solid.cone", json!({"radius": 5, "top_radius": 4, "height": 1, "base": [0, 0, 29], "operation": "join", "targets": ["B"]}));
+        run(&mut s, "solid.cylinder", json!({"radius": 4, "height": 3, "base": [0, 0, 30], "operation": "join", "targets": ["B"]}));
+        pr_thread(&mut s, [5.0, 0.0, 15.0], json!({"designation": "M10", "tip": "both", "chamfer_depth": 1.5, "modeled": m}));
+        pr_show(&format!("D2 dog point modeled={m}"), &s, [0.0, 0.0, 33.0], 1.0, false, 7.0, &[1.0, 2.9, 3.05, 3.5, 3.9, 4.1, 4.5, 5.0]);
+    }
+}
