@@ -19575,3 +19575,40 @@ fn review_probe_parallel_cold() {
     eprintln!("RP prefetched taken {}", work.prefetched_taken);
     assert!(!rp_diff("parallel cold", &model, &doc));
 }
+
+#[test]
+fn review_probe_pose() {
+    // A ring in one part and the groove it is flush with (in stored coordinates) in another,
+    // one of them turned by the joint; the root part authors the groove, the part or the chamfer.
+    let mut bad = false;
+    for plate_turns in [false, true] {
+        for by_root in [false, true] {
+            let (mut doc, fixed, turned) = grounded_and_turned_parts("pose");
+            let (pc, rc) = if plate_turns { (turned, fixed) } else { (fixed, turned) };
+            let arm = cold_model(&doc).state().bodies[0].name.clone();
+            let plate = rp_add(&mut doc, pc, rp_box(Vec3::ZERO, [40.0, 40.0, 5.0]), "PlateF", Some("Plate"), None);
+            let _ = plate;
+            rp_add(&mut doc, rc, rp_torus(10.0, 1.5, Operation::NewBody), "RingF", Some("Ring"), None);
+            // Reads where the arm is: every drive evaluates and the arm gets a new key.
+            let pocket = rp_add(&mut doc, 0, rp_box(Vec3::new(50.0, -103.0, 47.0), [4.0, 4.0, 4.0]), "Pocket", None, Some(&arm));
+            if let FeatureKind::Box { operation, .. } = &mut doc.feature_mut(pocket).unwrap().kind {
+                *operation = Operation::Cut;
+            }
+            rp_add(&mut doc, if by_root { 0 } else { pc }, rp_torus(10.0, 1.5, Operation::Cut), "Groove", None, Some("Plate"));
+            let p = Vec3::new(31.5, 20.0, 5.0);
+            let name = rp_edge(&doc, p);
+            rp_chamfer(&mut doc, pc, p, name.clone());
+            let mut doc = Arc::new(doc);
+            let mut model = Model::new();
+            model.evaluate_shared(&doc);
+            let tag = format!("pose plate_turns={plate_turns} by_root={by_root}");
+            eprintln!("RP {tag} edge {name}");
+            bad |= rp_diff(&format!("{tag} start"), &model, &doc);
+            for deg in [20.0, 45.0, 0.0] {
+                turn_joint(&mut doc, &mut model, deg);
+                bad |= rp_diff(&format!("{tag} deg {deg}"), &model, &doc);
+            }
+        }
+    }
+    assert!(!bad);
+}
