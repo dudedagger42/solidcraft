@@ -18965,3 +18965,308 @@ fn a_default_modelled_thread_builds_as_its_half_turn_flanks_do() {
         }
     }
 }
+// ---- review probe ----
+fn rp_add(doc: &mut Document, comp: u64, kind: FeatureKind, name: &str, body: Option<&str>, on: Option<&str>) -> u64 {
+    let id = doc.add_feature(kind, Some(name)).unwrap();
+    let f = doc.feature_mut(id).unwrap();
+    f.component = comp;
+    f.body_names = body.map(|b| b.into()).into_iter().collect();
+    f.participants = on.map(|b| b.into()).into_iter().collect();
+    id
+}
+fn rp_box(c: Vec3, s: [f64; 3]) -> FeatureKind {
+    FeatureKind::Box {
+        corner: point_expr(c),
+        length: s[0].to_string().into(),
+        width: s[1].to_string().into(),
+        height: s[2].to_string().into(),
+        operation: Operation::NewBody,
+        centred: false,
+        turn: None,
+    }
+}
+fn rp_torus(major: f64, minor: f64, op: Operation) -> FeatureKind {
+    FeatureKind::Torus { center: point_expr(Vec3::new(20.0, 20.0, 5.0)), major: major.to_string().into(), minor: minor.to_string().into(), operation: op }
+}
+fn rp_chamfer(doc: &mut Document, comp: u64, p: Vec3, name: String) -> u64 {
+    let id = rp_add(
+        doc,
+        comp,
+        FeatureKind::Chamfer {
+            edges: vec![Position(p)],
+            distance: "0.3".into(),
+            distance2: None,
+            angle: None,
+            flip: false,
+            body: Some("Plate".into()),
+            tangent_chain: false,
+        },
+        "Cham",
+        None,
+        None,
+    );
+    doc.feature_mut(id).unwrap().edge_names = vec![name];
+    id
+}
+fn rp_edge(doc: &Document, p: Vec3) -> String {
+    let m = cold_model(doc);
+    let st = m.state();
+    crate::naming::edge_names_at(st.body("Plate").unwrap(), &[p])[0].clone()
+}
+/// Differences between a kept model and a cold one.
+fn rp_diff(label: &str, model: &Model, doc: &Document) -> bool {
+    let cold = cold_model(doc);
+    let show = |m: &Model| m.results.iter().map(|r| (r.name.clone(), r.error.clone(), r.warning.clone())).filter(|r| r.1.is_some() || r.2.is_some()).collect::<Vec<_>>();
+    let errs = |m: &Model| show(m);
+    let (a, b) = (full_eval_snapshot(model), full_eval_snapshot(&cold));
+    let bad = a != b || errs(model) != errs(&cold);
+    eprintln!("RP {label}: {} (recomputed {}, restored {})", if bad { "DIFFERS" } else { "same" }, model.last_recomputed, model.last_restored);
+    if bad {
+        eprintln!("   kept  notes {:?}\n   fresh notes {:?}", errs(model), errs(&cold));
+        for (x, y) in a.0.iter().zip(&b.0) {
+            if x != y {
+                eprintln!("   kept  {x:?}\n   fresh {y:?}");
+            }
+        }
+    }
+    bad
+}
+fn rp_grooved() -> (Document, u64, u64) {
+    let mut doc = Document::new("ring");
+    rp_add(&mut doc, 0, rp_box(Vec3::ZERO, [40.0, 40.0, 5.0]), "PlateF", Some("Plate"), None);
+    let ring = rp_add(&mut doc, 0, rp_torus(10.0, 1.5, Operation::NewBody), "RingF", Some("Ring"), None);
+    let groove = rp_add(&mut doc, 0, rp_torus(10.0, 1.5, Operation::Cut), "Groove", None, Some("Plate"));
+    (doc, ring, groove)
+}
+fn rp_set(doc: &mut Document, id: u64, kind: FeatureKind) {
+    doc.feature_mut(id).unwrap().kind = kind;
+}
+
+#[test]
+fn review_probe_ring_changes() {
+    let p = Vec3::new(31.5, 20.0, 5.0);
+    let (mut doc, ring, _) = rp_grooved();
+    let name = rp_edge(&doc, p);
+    eprintln!("RP edge with ring: {name}; plate {:?}", crate::naming::face_names(cold_model(&doc).state().body("Plate").unwrap()));
+    rp_chamfer(&mut doc, 0, p, name);
+    let mut bad = false;
+    // 1: the ring gets thinner, still in the box.
+    let mut model = Model::new();
+    model.evaluate(&doc);
+    bad |= rp_diff("start", &model, &doc);
+    let mut thin = doc.clone();
+    rp_set(&mut thin, ring, rp_torus(10.0, 1.0, Operation::NewBody));
+    eprintln!("RP edge with thin ring: {}", rp_edge(&{ let mut d = thin.clone(); d.features.pop(); d }, p));
+    model.evaluate(&thin);
+    bad |= rp_diff("ring thinner", &model, &thin);
+    // 2: the ring is suppressed.
+    let mut model = Model::new();
+    model.evaluate(&doc);
+    let mut gone = doc.clone();
+    gone.feature_mut(ring).unwrap().suppressed = true;
+    model.evaluate(&gone);
+    bad |= rp_diff("ring suppressed", &model, &gone);
+    // 3: the ring is moved far away.
+    let mut model = Model::new();
+    model.evaluate(&doc);
+    let mut far = doc.clone();
+    if let FeatureKind::Torus { center, .. } = &mut far.feature_mut(ring).unwrap().kind {
+        *center = point_expr(Vec3::new(500.0, 20.0, 5.0));
+    }
+    model.evaluate(&far);
+    bad |= rp_diff("ring far", &model, &far);
+    assert!(!bad);
+}
+
+#[test]
+fn review_probe_wrong_groove() {
+    let (mut doc, ring, _) = rp_grooved();
+    rp_add(&mut doc, 0, rp_torus(5.0, 1.5, Operation::Cut), "Groove2", None, Some("Plate"));
+    let p = Vec3::new(31.5, 20.0, 5.0);
+    let name = rp_edge(&doc, p);
+    let mut other = doc.clone();
+    rp_set(&mut other, ring, rp_torus(5.0, 1.5, Operation::NewBody));
+    eprintln!("RP edges: {name} then at groove 2 {}", rp_edge(&other, Vec3::new(26.5, 20.0, 5.0)));
+    rp_chamfer(&mut doc, 0, p, name);
+    let mut model = Model::new();
+    model.evaluate(&doc);
+    let mut bad = rp_diff("start", &model, &doc);
+    let mut other = doc.clone();
+    rp_set(&mut other, ring, rp_torus(5.0, 1.5, Operation::NewBody));
+    model.evaluate(&other);
+    bad |= rp_diff("ring to groove 2", &model, &other);
+    assert!(!bad);
+}
+
+#[test]
+fn review_probe_order() {
+    let (mut doc, _, groove) = rp_grooved();
+    let twin = rp_add(&mut doc, 0, rp_torus(10.0, 1.5, Operation::NewBody), "TwinF", Some("Twin"), None);
+    let at = doc.features.iter().position(|f| f.id == groove).unwrap();
+    let t = doc.features.iter().position(|f| f.id == twin).unwrap();
+    let f = doc.features.remove(t);
+    doc.features.insert(at, f);
+    let p = Vec3::new(31.5, 20.0, 5.0);
+    let name = rp_edge(&doc, p);
+    rp_chamfer(&mut doc, 0, p, name.clone());
+    let mut model = Model::new();
+    model.evaluate(&doc);
+    let mut bad = rp_diff("start", &model, &doc);
+    let mut swapped = doc.clone();
+    swapped.features.swap(1, 2);
+    let mut d = swapped.clone();
+    d.features.pop();
+    eprintln!("RP order: {name} then {}", rp_edge(&d, p));
+    model.evaluate(&swapped);
+    bad |= rp_diff("rings swapped", &model, &swapped);
+    assert!(!bad);
+}
+
+#[test]
+fn review_probe_reopened() {
+    let (doc, ring, _) = rp_grooved();
+    let mut model = Model::new();
+    model.evaluate(&doc);
+    let saved = model.saved(&doc).unwrap();
+    let mut bad = false;
+    for what in ["suppressed", "far", "thin"] {
+        let mut m = Model::adopt(&doc, &saved).unwrap();
+        m.evaluate(&doc);
+        let mut d = doc.clone();
+        match what {
+            "suppressed" => d.feature_mut(ring).unwrap().suppressed = true,
+            "thin" => rp_set(&mut d, ring, rp_torus(10.0, 1.0, Operation::NewBody)),
+            _ => {
+                if let FeatureKind::Torus { center, .. } = &mut d.feature_mut(ring).unwrap().kind {
+                    *center = point_expr(Vec3::new(500.0, 20.0, 5.0));
+                }
+            }
+        }
+        m.evaluate(&d);
+        bad |= rp_diff(&format!("reopened, ring {what}"), &m, &d);
+    }
+    assert!(!bad);
+}
+
+#[test]
+fn review_probe_parallel_cold() {
+    let mut doc = Document::new("two parts");
+    let a = doc.add_component(Some("A"), 0).unwrap();
+    let b = doc.add_component(Some("B"), 0).unwrap();
+    let ring = rp_add(&mut doc, b, rp_torus(10.0, 1.5, Operation::NewBody), "RingF", Some("Ring"), None);
+    rp_add(&mut doc, a, rp_box(Vec3::ZERO, [40.0, 40.0, 5.0]), "PlateF", Some("Plate"), None);
+    rp_add(&mut doc, a, rp_torus(10.0, 1.5, Operation::Cut), "Groove", None, Some("Plate"));
+    let p = Vec3::new(31.5, 20.0, 5.0);
+    // Picked while the ring is elsewhere.
+    let mut apart = doc.clone();
+    apart.feature_mut(ring).unwrap().suppressed = true;
+    let name = rp_edge(&apart, p);
+    eprintln!("RP parallel: apart {name}, with ring {}", rp_edge(&doc, p));
+    rp_chamfer(&mut doc, a, p, name);
+    let mut model = Model::new();
+    let work = counted(|| super::parallel::with_cores(4, || { model.evaluate(&doc); }));
+    eprintln!("RP prefetched taken {}", work.prefetched_taken);
+    assert!(!rp_diff("parallel cold", &model, &doc));
+}
+
+fn rp_thread(doc: &mut Document, body: &str, name: &str, modeled: bool, tip: bool, cone_tip: bool) -> u64 {
+    let mut k = marking(Vec3::new(23.0, 20.0, 4.0));
+    if let FeatureKind::Thread { modeled: m, target_bodies, continuous_flanks, tip: t, cone_tip: c, .. } = &mut k {
+        *m = modeled;
+        *target_bodies = vec![body.into()];
+        *continuous_flanks = true;
+        *c = cone_tip;
+        *t = if tip { crate::thread_forms::ThreadTip::Both } else { crate::thread_forms::ThreadTip::None };
+    }
+    rp_add(doc, 0, k, name, None, None)
+}
+fn rp_names(doc: &Document, body: &str) -> Vec<String> {
+    (*crate::naming::face_names(cold_model(doc).state().body(body).unwrap())).clone()
+}
+
+/// A thread on a screw, with a twin screw carrying the same thread at the same place, earlier in
+/// the timeline: every face the thread makes is coincident with a face of the twin.
+#[test]
+fn review_probe_thread_twin() {
+    let mut bad = false;
+    for (label, modeled, tip, cone_tip) in [
+        ("modelled, no tip", true, false, true),
+        ("modelled, legacy tip", true, true, false),
+        ("modelled, cone tip", true, true, true),
+        ("cosmetic, legacy tip", false, true, false),
+        ("cosmetic, cone tip", false, true, true),
+    ] {
+        let mut doc = Document::new("twin");
+        let shaft = || FeatureKind::Cylinder {
+            base: point_expr(Vec3::new(20.0, 20.0, 0.0)),
+            axis: crate::dir_expr(Vec3::Z),
+            radius: "3".into(),
+            height: "8".into(),
+            operation: Operation::NewBody,
+            references: Vec::new(),
+        };
+        let twin = rp_add(&mut doc, 0, shaft(), "TwinF", Some("Twin"), None);
+        let twin_thread = rp_thread(&mut doc, "Twin", "TwinThread", modeled, tip, cone_tip);
+        rp_add(&mut doc, 0, shaft(), "ScrewF", Some("Screw"), None);
+        let thread = rp_thread(&mut doc, "Screw", "ScrewThread", modeled, tip, cone_tip);
+        let cold = cold_model(&doc);
+        eprintln!("RP [{label}] errors {:?}", cold.results.iter().filter_map(|r| r.error.clone()).collect::<Vec<_>>());
+        let edits: Vec<(&str, Document)> = vec![
+            ("twin unthreaded", { let mut d = doc.clone(); d.feature_mut(twin_thread).unwrap().suppressed = true; d }),
+            ("twin gone", { let mut d = doc.clone(); d.feature_mut(twin_thread).unwrap().suppressed = true; d.feature_mut(twin).unwrap().suppressed = true; d }),
+            ("twin M6x0.75", {
+                let mut d = doc.clone();
+                if let FeatureKind::Thread { designation, .. } = &mut d.feature_mut(twin_thread).unwrap().kind { *designation = Some("M6x0.75".into()); }
+                d
+            }),
+            ("order swapped", { let mut d = doc.clone(); let s = d.features.remove(2); d.features.insert(0, s); d }),
+        ];
+        let with = rp_names(&doc, "Screw");
+        eprintln!("RP [{label}] names with twin {with:?}");
+        for (what, d) in &edits {
+            let n = rp_names(d, "Screw");
+            eprintln!("RP [{label}] {what}: names {} {:?}", if n == with { "unchanged" } else { "CHANGED" }, if n == with { Vec::new() } else { n });
+        }
+        // Edges of the screw whose names mention a feature of the twin or of the thread itself.
+        let st = cold.state();
+        let b = st.body("Screw").unwrap();
+        let mids: Vec<Vec3> = b.body.edges(0.01).unwrap().iter().map(|e| e.mid).collect();
+        let names = crate::naming::edge_names(b);
+        let mut picks: Vec<(Vec3, String)> = Vec::new();
+        for (p, n) in mids.into_iter().zip(names) {
+            if n.contains(&format!("F{twin}:")) || n.contains(&format!("F{twin_thread}:")) || n.contains(&format!("F{thread}:")) {
+                picks.push((p, n));
+            }
+        }
+        eprintln!("RP [{label}] {} edges picked by a twin or thread name", picks.len());
+        for (p, n) in picks.into_iter().take(6) {
+            let mut with_chamfer = doc.clone();
+            let c = rp_chamfer(&mut with_chamfer, 0, p, n.clone());
+            if let FeatureKind::Chamfer { body, distance, .. } = &mut with_chamfer.feature_mut(c).unwrap().kind {
+                *body = Some("Screw".into());
+                *distance = "0.02".into();
+            }
+            let cham = with_chamfer.feature(c).unwrap().clone();
+            eprintln!("RP [{label}] chamfer of {n}: {:?}", cold_model(&with_chamfer).result(c).unwrap().error);
+            for reopen in [false, true] {
+                for (what, d) in &edits {
+                    let mut model = Model::new();
+                    model.evaluate(&with_chamfer);
+                    if reopen {
+                        let Some(saved) = model.saved(&with_chamfer) else { continue };
+                        model = Model::adopt(&with_chamfer, &saved).unwrap();
+                        model.evaluate(&with_chamfer);
+                    }
+                    let mut edited = d.clone();
+                    edited.features.push(cham.clone());
+                    model.evaluate(&edited);
+                    bad |= rp_diff(&format!("[{label}] reopen={reopen} {what}"), &model, &edited);
+                    // And back again.
+                    model.evaluate(&with_chamfer);
+                    bad |= rp_diff(&format!("[{label}] reopen={reopen} {what}, undone"), &model, &with_chamfer);
+                }
+            }
+        }
+    }
+    assert!(!bad);
+}
