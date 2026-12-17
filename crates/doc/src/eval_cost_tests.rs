@@ -19429,15 +19429,26 @@ fn gp_cyl(base: Vec3, r: f64, h: f64, op: Operation) -> FeatureKind {
     }
 }
 
-fn gp_thread(p: Vec3) -> FeatureKind {
+fn gp_thread(p: Vec3, target: &str) -> FeatureKind {
     let mut t = marking(p);
     if let FeatureKind::Thread { modeled, designation, target_bodies, continuous_flanks, .. } = &mut t {
         *modeled = true;
         *designation = Some("M6".into());
-        *target_bodies = vec!["Screw".into()];
+        *target_bodies = vec![target.into()];
         *continuous_flanks = true;
     }
     t
+}
+
+/// A modelled thread on body `target` at `p` (names picked in `doc` as it stands), added to `doc`.
+fn gp_add_thread(doc: &mut Document, comp: u64, p: Vec3, target: &str, name: &str) -> u64 {
+    let kind = gp_thread(p, target);
+    let mut seed = Model::new();
+    seed.evaluate(doc);
+    let names = face_point_names(doc, &seed.state(), &kind, comp).unwrap();
+    let id = gp_add(doc, comp, kind, name, None, None);
+    doc.feature_mut(id).unwrap().face_names = names;
+    id
 }
 
 fn gp_chamfer(doc: &mut Document, comp: u64, p: Vec3, name: String) -> u64 {
@@ -19473,21 +19484,64 @@ fn gp_edge(doc: &Document, p: Vec3) -> String {
     st.body("Screw").map(|b| crate::naming::edge_names_at(b, &[p])[0].clone()).unwrap_or_default()
 }
 
+/// A point on each face of `body` that has a triangle between the heights `z`, by face.
+fn gp_face_points(doc: &Document, body: &str, z: (f64, f64)) -> Vec<Vec3> {
+    let m = cold_model(doc);
+    let st = m.state();
+    let Some(b) = st.body(body) else { return Vec::new() };
+    let mesh = b.mesh();
+    let mut seen = std::collections::BTreeMap::new();
+    for (t, f) in mesh.triangles.iter().zip(&mesh.tri_face) {
+        if let Some([a, b2, c]) = mesh.tri(t) {
+            let p = (a + b2 + c) * (1.0 / 3.0);
+            if p.z > z.0 && p.z < z.1 {
+                seen.entry(*f as usize).or_insert(p);
+            }
+        }
+    }
+    seen.into_values().collect()
+}
+
+/// Deletes (heals over) a face of the screw picked by its name; the first of the screw's
+/// faces between the heights `z` whose name the pick finds.
+fn gp_add_face_pick(doc: &mut Document, comp: u64, z: (f64, f64)) -> bool {
+    for p in gp_face_points(doc, "Screw", z) {
+        let kind = FeatureKind::DeleteFace { faces: vec![crate::FacePick(p)], body: None, heal: true, grow: false };
+        let mut seed = Model::new();
+        seed.evaluate(doc);
+        let Ok(names) = face_point_names(doc, &seed.state(), &kind, comp) else { continue };
+        if names.iter().any(|n| n.is_empty()) {
+            continue;
+        }
+        eprintln!("GAP face pick at {p:?}: {names:?}");
+        let id = gp_add(doc, comp, kind, "DelFace", None, None);
+        doc.feature_mut(id).unwrap().face_names = names;
+        return true;
+    }
+    false
+}
+
 struct Gp {
     doc: Document,
     tube: u64,
     bore: u64,
     screw: u64,
-    twins: Vec<u64>,
+    /// Each twin screw's feature and its thread's.
+    twins: Vec<(u64, u64)>,
+    face_pick: bool,
 }
 
-/// A tube with a bore (the screw's own shaft), twins of the screw before it, the screw with a
-/// modelled thread, and chamfers of its two rims picked by edge name.
+/// Twin screws (each with the thread the screw has, in the same place) before a tube with a bore
+/// (the screw's own shaft), then the screw with a modelled thread, and later features that pick
+/// its faces and edges by name.
 fn gp_scene(mut doc: Document, tc: u64, sc: u64, twins: usize, pick_with_tube: bool) -> Gp {
+    let mark = Vec3::new(3.0, 0.0, 5.0);
     let mut twin_ids = Vec::new();
     for k in 0..twins {
         let n = format!("Twin{k}");
-        twin_ids.push(gp_add(&mut doc, tc, gp_cyl(Vec3::new(0.0, 0.0, -3.0), 3.0, 18.0, Operation::NewBody), &n, Some(&n), None));
+        let c = gp_add(&mut doc, tc, gp_cyl(Vec3::new(0.0, 0.0, -3.0), 3.0, 18.0, Operation::NewBody), &n, Some(&n), None);
+        let t = gp_add_thread(&mut doc, tc, mark, &n, &format!("TwinThread{k}"));
+        twin_ids.push((c, t));
     }
     let tube = gp_add(&mut doc, tc, gp_cyl(Vec3::ZERO, 8.0, 10.0, Operation::NewBody), "Tube", Some("Tube"), None);
     let bore = gp_add(&mut doc, tc, gp_cyl(Vec3::new(0.0, 0.0, -1.0), 3.0, 12.0, Operation::Cut), "Bore", None, Some("Tube"));
@@ -19498,20 +19552,34 @@ fn gp_scene(mut doc: Document, tc: u64, sc: u64, twins: usize, pick_with_tube: b
         d.feature_mut(bore).unwrap().suppressed = true;
         d
     };
-    let thread = gp_thread(Vec3::new(3.0, 0.0, 13.0));
-    let pick_doc = if pick_with_tube { doc.clone() } else { without_tube(&doc) };
-    let mut seed = Model::new();
-    seed.evaluate(&pick_doc);
-    let names = face_point_names(&pick_doc, &seed.state(), &thread, sc).unwrap();
-    let t = gp_add(&mut doc, sc, thread, "Thread", None, None);
-    doc.feature_mut(t).unwrap().face_names = names;
+    if pick_with_tube {
+        gp_add_thread(&mut doc, sc, mark, "Screw", "Thread");
+    } else {
+        // Names picked while the tube was not there.
+        let kind = gp_thread(mark, "Screw");
+        let apart = without_tube(&doc);
+        let mut seed = Model::new();
+        seed.evaluate(&apart);
+        let names = face_point_names(&apart, &seed.state(), &kind, sc).unwrap();
+        let t = gp_add(&mut doc, sc, kind, "Thread", None, None);
+        doc.feature_mut(t).unwrap().face_names = names;
+    }
     let pick_doc = if pick_with_tube { doc.clone() } else { without_tube(&doc) };
     for p in [Vec3::new(3.0, 0.0, 15.0), Vec3::new(3.0, 0.0, -3.0)] {
         let name = gp_edge(&pick_doc, p);
         eprintln!("GAP edge name at {p:?}: {name}");
         gp_chamfer(&mut doc, sc, p, name);
     }
-    Gp { doc, tube, bore, screw, twins: twin_ids }
+    let pick_doc = if pick_with_tube { doc.clone() } else { without_tube(&doc) };
+    let mut picked = pick_doc.clone();
+    let face_pick = gp_add_face_pick(&mut picked, sc, (1.0, 9.0));
+    if face_pick {
+        // The same feature, added to the real document (it is the last feature of `picked`).
+        let f = picked.features.last().unwrap().clone();
+        let id = gp_add(&mut doc, sc, f.kind.clone(), "DelFace", None, None);
+        doc.feature_mut(id).unwrap().face_names = f.face_names.clone();
+    }
+    Gp { doc, tube, bore, screw, twins: twin_ids, face_pick }
 }
 
 fn gp_edit(g: &Gp, what: &str) -> Document {
@@ -19536,21 +19604,35 @@ fn gp_edit(g: &Gp, what: &str) -> Document {
             d.feature_mut(g.tube).unwrap().suppressed = true;
             d.feature_mut(g.bore).unwrap().suppressed = true;
         }
-        "screw before the tube" => {
+        "screw first" => {
             let at = d.features.iter().position(|f| f.id == g.screw).unwrap();
             let moved = d.features.remove(at);
-            let first = d.features.iter().position(|f| f.id == g.tube).unwrap();
-            d.features.insert(first, moved);
+            d.features.insert(0, moved);
         }
         "twins swapped" => {
-            let a = d.features.iter().position(|f| f.id == g.twins[0]).unwrap();
-            let b = d.features.iter().position(|f| f.id == g.twins[1]).unwrap();
-            d.features.swap(a, b);
+            for pair in [(g.twins[0].0, g.twins[1].0), (g.twins[0].1, g.twins[1].1)] {
+                let a = d.features.iter().position(|f| f.id == pair.0).unwrap();
+                let b = d.features.iter().position(|f| f.id == pair.1).unwrap();
+                d.features.swap(a, b);
+            }
         }
-        "first twin suppressed" => d.feature_mut(g.twins[0]).unwrap().suppressed = true,
-        "first twin away" => {
-            if let FeatureKind::Cylinder { base, .. } = &mut d.feature_mut(g.twins[0]).unwrap().kind {
-                *base = point_expr(Vec3::new(0.0, 0.0, 100.0));
+        "first twin suppressed" => {
+            d.feature_mut(g.twins[0].0).unwrap().suppressed = true;
+            d.feature_mut(g.twins[0].1).unwrap().suppressed = true;
+        }
+        "first twin thread changed" => {
+            if let FeatureKind::Thread { designation, .. } = &mut d.feature_mut(g.twins[0].1).unwrap().kind {
+                *designation = Some("M8".into());
+            }
+        }
+        "first twin shorter" => {
+            if let FeatureKind::Cylinder { height, .. } = &mut d.feature_mut(g.twins[0].0).unwrap().kind {
+                *height = "10".into();
+            }
+        }
+        "first twin moved" => {
+            if let FeatureKind::Cylinder { base, .. } = &mut d.feature_mut(g.twins[0].0).unwrap().kind {
+                *base = point_expr(Vec3::new(0.0, 0.0, -1.0));
             }
         }
         _ => panic!("{what}"),
@@ -19590,34 +19672,40 @@ fn gp_compare(label: &str, d: &Document, model: &Model, thread_cuts: usize, bad:
     }
 }
 
-const GP_EDITS: [&str; 6] = ["tube thinner", "tube wider", "bore wider", "tube moved up", "tube suppressed", "screw before the tube"];
-
-/// 1 and the vote: a later feature picks the thread's edges by name, after each edit.
-#[test]
-fn gap_probe_a_later_feature_picks_names_the_thread_made() {
-    let g = gp_scene(Document::new("gap"), 0, 0, 0, true);
+fn gp_demo(g: &Gp) {
     let with = gp_names(&g.doc, "Screw");
-    let without = gp_names(&gp_edit(&g, "tube suppressed"), "Screw");
-    eprintln!("GAP demo names with the tube:    {with:?}\nGAP demo names without the tube: {without:?}\nGAP demo differ={}", with != without);
-    let mut bad = Vec::new();
-    let mut model = Model::new();
-    gp_step("start", &g.doc, &mut model, &mut bad);
-    for what in GP_EDITS {
-        let d = gp_edit(&g, what);
-        gp_step(what, &d, &mut model, &mut bad);
-        gp_step(&format!("{what}, back"), &g.doc, &mut model, &mut bad);
+    let mut bare = g.doc.clone();
+    for (c, t) in &g.twins {
+        bare.feature_mut(*c).unwrap().suppressed = true;
+        bare.feature_mut(*t).unwrap().suppressed = true;
     }
-    assert!(bad.is_empty(), "{bad:#?}");
+    bare.feature_mut(g.tube).unwrap().suppressed = true;
+    bare.feature_mut(g.bore).unwrap().suppressed = true;
+    let without = gp_names(&bare, "Screw");
+    eprintln!("GAP demo screw names with neighbours:    {with:?}\nGAP demo screw names without neighbours: {without:?}\nGAP demo differ={} face_pick={}", with != without, g.face_pick);
 }
 
-/// The same with the picks made while the tube was not there.
+const GP_TWIN_EDITS: [&str; 8] = [
+    "tube thinner",
+    "tube moved up",
+    "first twin suppressed",
+    "first twin thread changed",
+    "first twin shorter",
+    "first twin moved",
+    "screw first",
+    "twins swapped",
+];
+
+/// Twin screws with the same thread in the same place, before the screw: the neighbours truly
+/// take part in the vote. A later feature picks an edge and a face of the screw by name.
 #[test]
-fn gap_probe_names_picked_without_the_neighbour() {
-    let g = gp_scene(Document::new("gap"), 0, 0, 0, false);
+fn gap_probe_twin_screws_with_edge_and_face_picks() {
+    let g = gp_scene(Document::new("gap"), 0, 0, 2, true);
+    gp_demo(&g);
     let mut bad = Vec::new();
     let mut model = Model::new();
     gp_step("start", &g.doc, &mut model, &mut bad);
-    for what in ["tube thinner", "tube suppressed", "screw before the tube"] {
+    for what in GP_TWIN_EDITS {
         let d = gp_edit(&g, what);
         gp_step(what, &d, &mut model, &mut bad);
         gp_step(&format!("{what}, back"), &g.doc, &mut model, &mut bad);
@@ -19625,15 +19713,30 @@ fn gap_probe_names_picked_without_the_neighbour() {
     assert!(bad.is_empty(), "{bad:#?}");
 }
 
-/// 2: saved, reopened, then edited.
+/// The same with the picks made while the tube and twins were not there.
+#[test]
+fn gap_probe_picks_made_without_the_tube() {
+    let g = gp_scene(Document::new("gap"), 0, 0, 1, false);
+    let mut bad = Vec::new();
+    let mut model = Model::new();
+    gp_step("start", &g.doc, &mut model, &mut bad);
+    for what in ["tube thinner", "tube suppressed", "first twin suppressed", "screw first"] {
+        let d = gp_edit(&g, what);
+        gp_step(what, &d, &mut model, &mut bad);
+        gp_step(&format!("{what}, back"), &g.doc, &mut model, &mut bad);
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
+/// Saved, reopened, then edited, with the face and edge picks.
 #[test]
 fn gap_probe_reopened_then_edited() {
-    let g = gp_scene(Document::new("gap"), 0, 0, 0, true);
+    let g = gp_scene(Document::new("gap"), 0, 0, 2, true);
     let mut model = Model::new();
     model.evaluate(&g.doc);
     let saved = model.saved(&g.doc).unwrap();
     let mut bad = Vec::new();
-    for what in ["tube thinner", "tube wider", "bore wider", "tube moved up", "tube suppressed", "screw before the tube"] {
+    for what in GP_TWIN_EDITS {
         let mut m = Model::adopt(&g.doc, &saved).unwrap();
         gp_step("reopened", &g.doc, &mut m, &mut bad);
         let d = gp_edit(&g, what);
@@ -19642,23 +19745,23 @@ fn gap_probe_reopened_then_edited() {
     assert!(bad.is_empty(), "{bad:#?}");
 }
 
-/// 3: a first evaluation on several cores, the tube and the screw in different components.
+/// A first evaluation on several cores, the neighbours and the screw in different components.
 #[test]
 fn gap_probe_first_evaluation_on_several_cores_with_two_components() {
     let mut bad = Vec::new();
     for pick_with_tube in [true, false] {
-        for (tube_first, label) in [(true, "tube part first"), (false, "screw part first")] {
+        for (tube_first, label) in [(true, "neighbours' part first"), (false, "screw part first")] {
             let mut doc = Document::new("parts");
             let a = doc.add_component(Some("A"), 0).unwrap();
             let b = doc.add_component(Some("B"), 0).unwrap();
             let (tc, sc) = if tube_first { (a, b) } else { (b, a) };
-            let g = gp_scene(doc, tc, sc, 0, pick_with_tube);
+            let g = gp_scene(doc, tc, sc, 2, pick_with_tube);
             let tag = format!("{label}, picked {} the tube", if pick_with_tube { "with" } else { "without" });
             let mut model = Model::new();
             let work = counted(|| super::parallel::with_cores(4, || { model.evaluate(&g.doc); }));
             eprintln!("GAP prefetched taken {}", work.prefetched_taken);
             gp_compare(&format!("{tag}: first evaluation, 4 cores"), &g.doc, &model, work.thread_cuts, &mut bad);
-            for what in ["tube thinner", "tube suppressed", "screw before the tube"] {
+            for what in ["tube thinner", "first twin suppressed", "twins swapped", "screw first"] {
                 let d = gp_edit(&g, what);
                 let work = counted(|| super::parallel::with_cores(4, || { model.evaluate(&d); }));
                 gp_compare(&format!("{tag}: {what}, 4 cores"), &d, &model, work.thread_cuts, &mut bad);
@@ -19668,75 +19771,57 @@ fn gap_probe_first_evaluation_on_several_cores_with_two_components() {
     assert!(bad.is_empty(), "{bad:#?}");
 }
 
-/// 4: two identical neighbours both coincident with the thread, swapped in the timeline.
+/// A twin screw with the same thread in a part the joint turns, and a screw with a thread in the
+/// still part: the thread is restored by a drive while its coincident neighbour moves, and the
+/// neighbour arrives in its box or leaves it.
 #[test]
-fn gap_probe_two_identical_neighbours_swapped() {
-    let g = gp_scene(Document::new("gap"), 0, 0, 2, true);
-    let swapped = gp_edit(&g, "twins swapped");
-    let a = gp_names(&g.doc, "Screw");
-    let b = gp_names(&swapped, "Screw");
-    let none = gp_names(&gp_edit(&g, "first twin suppressed"), "Screw");
-    eprintln!("GAP demo twins order A: {a:?}\nGAP demo twins order B: {b:?}\nGAP demo first twin gone: {none:?}\nGAP demo A!=B {} A!=gone {}", a != b, a != none);
-    let mut bad = Vec::new();
-    let mut model = Model::new();
-    gp_step("start", &g.doc, &mut model, &mut bad);
-    for what in ["twins swapped", "first twin suppressed", "first twin away", "tube thinner", "twins swapped"] {
-        let d = gp_edit(&g, what);
-        gp_step(what, &d, &mut model, &mut bad);
-        gp_step(&format!("{what}, back"), &g.doc, &mut model, &mut bad);
-    }
-    assert!(bad.is_empty(), "{bad:#?}");
-}
-
-/// A neighbour that arrives in the box of a screw, or leaves it, through a joint drive.
-#[test]
-fn gap_probe_joint_drive_neighbour_arrives_and_leaves() {
+fn gap_probe_joint_drive_twin_screw_moves() {
     let mut bad = Vec::new();
     for thread_in_root in [false, true] {
         for arrive in [false, true] {
-            let (mut doc, fixed, turned) = grounded_and_turned_parts("gap joint");
-            let _ = gp_add(&mut doc, fixed, gp_cyl(Vec3::new(150.0, -100.0, 46.0), 3.0, 8.0, Operation::NewBody), "Screw", Some("Screw"), None);
-            let a = 20f64.to_radians();
-            let (cx, cy) = if arrive { (150.0 * a.cos(), -100.0 - 150.0 * a.sin()) } else { (150.0, -100.0) };
-            gp_add(&mut doc, turned, gp_cyl(Vec3::new(cx, cy, 44.0), 8.0, 12.0, Operation::NewBody), "Tube", Some("Tube"), None);
-            gp_add(&mut doc, turned, gp_cyl(Vec3::new(cx, cy, 43.0), 3.0, 14.0, Operation::Cut), "Bore", None, Some("Tube"));
-            let mut seed = Model::new();
-            seed.evaluate(&doc);
-            let arm = seed.state().bodies.iter().find(|b| doc.model_body_component(b) == turned).map(|b| b.name.clone()).unwrap();
-            let pocket = FeatureKind::Box {
-                corner: point_expr(Vec3::new(50.0, -103.0, 47.0)),
-                length: "4".into(),
-                width: "4".into(),
-                height: "4".into(),
-                operation: Operation::Cut,
-                centred: false,
-                turn: None,
-            };
-            gp_add(&mut doc, 0, pocket, "Pocket", None, Some(&arm));
-            let comp = if thread_in_root { 0 } else { fixed };
-            let thread = gp_thread(Vec3::new(153.0, -100.0, 50.0));
-            let mut seed = Model::new();
-            seed.evaluate(&doc);
-            let names = face_point_names(&doc, &seed.state(), &thread, comp).unwrap();
-            let t = gp_add(&mut doc, comp, thread, "Thread", None, None);
-            doc.feature_mut(t).unwrap().face_names = names;
-            for p in [Vec3::new(153.0, -100.0, 54.0)] {
+            for pocket in [true, false] {
+                let (mut doc, fixed, turned) = grounded_and_turned_parts("gap joint");
+                let a = 20f64.to_radians();
+                let (cx, cy) = if arrive { (150.0 * a.cos(), -100.0 - 150.0 * a.sin()) } else { (150.0, -100.0) };
+                gp_add(&mut doc, turned, gp_cyl(Vec3::new(cx, cy, 46.0), 3.0, 8.0, Operation::NewBody), "Twin0", Some("Twin0"), None);
+                gp_add_thread(&mut doc, turned, Vec3::new(cx + 3.0, cy, 50.0), "Twin0", "TwinThread");
+                gp_add(&mut doc, fixed, gp_cyl(Vec3::new(150.0, -100.0, 46.0), 3.0, 8.0, Operation::NewBody), "Screw", Some("Screw"), None);
+                if pocket {
+                    let mut seed = Model::new();
+                    seed.evaluate(&doc);
+                    let arm = seed.state().bodies.iter().find(|b| doc.model_body_component(b) == turned).map(|b| b.name.clone()).unwrap();
+                    let cut = FeatureKind::Box {
+                        corner: point_expr(Vec3::new(50.0, -103.0, 47.0)),
+                        length: "4".into(),
+                        width: "4".into(),
+                        height: "4".into(),
+                        operation: Operation::Cut,
+                        centred: false,
+                        turn: None,
+                    };
+                    gp_add(&mut doc, 0, cut, "Pocket", None, Some(&arm));
+                }
+                let comp = if thread_in_root { 0 } else { fixed };
+                gp_add_thread(&mut doc, comp, Vec3::new(153.0, -100.0, 50.0), "Screw", "Thread");
+                let p = Vec3::new(153.0, -100.0, 54.0);
                 let name = gp_edge(&doc, p);
                 eprintln!("GAP joint edge name: {name}");
                 gp_chamfer(&mut doc, comp, p, name);
-            }
-            let tag = format!("joint thread_in_root={thread_in_root} arrives={arrive}");
-            let mut doc = Arc::new(doc);
-            let mut model = Model::new();
-            let work = counted(|| {
-                model.evaluate_shared(&doc);
-            });
-            gp_compare(&format!("{tag}: start"), &doc, &model, work.thread_cuts, &mut bad);
-            for deg in [20.0, -20.0, 45.0, 0.0, 20.0] {
+                let face = gp_add_face_pick(&mut doc, comp, (47.0, 53.0));
+                let tag = format!("joint thread_in_root={thread_in_root} arrives={arrive} pocket={pocket} face_pick={face}");
+                let mut doc = Arc::new(doc);
+                let mut model = Model::new();
                 let work = counted(|| {
-                    turn_joint(&mut doc, &mut model, deg);
+                    model.evaluate_shared(&doc);
                 });
-                gp_compare(&format!("{tag}: deg {deg}"), &doc, &model, work.thread_cuts, &mut bad);
+                gp_compare(&format!("{tag}: start"), &doc, &model, work.thread_cuts, &mut bad);
+                for deg in [20.0, -20.0, 45.0, 0.0, 20.0] {
+                    let mut evaluated = false;
+                    let work = counted(|| {
+                        evaluated = turn_joint(&mut doc, &mut model, deg);
+                    });
+                    gp_compare(&format!("{tag}: deg {deg} (evaluated {evaluated})"), &doc, &model, work.thread_cuts, &mut bad);
+                }
             }
         }
     }
