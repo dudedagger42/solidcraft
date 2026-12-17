@@ -7174,3 +7174,33 @@ fn probe_r33143_detail_broken_notes() {
     println!("PROBE note: {:?}", probe_try(&mut s, "drawing.note.add", note).err());
     println!("PROBE angle dry run: {:?}", probe_try(&mut s, ADD, json!({"view": v, "dry_run": true, "kind": {"angle": {"a": outline, "b": edge}}})).map(|r| r["value"].clone()));
 }
+
+#[test]
+fn probe_r33143_extrude_direction_and_pattern() {
+    for dir in ["negative", "symmetric"] {
+        let mut s = Session::default();
+        run(&mut s, "sketch.create", json!({"plane": "YZ", "name": "S"}));
+        run(&mut s, "sketch.circle.center", json!({"center": [40, -24], "radius": 6}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"sketch": "S", "distance": 50, "name": "Pad", "body_name": "Rod"}));
+        let (_, _, edge) = add_a_slant(&mut s);
+        let (mut s, view) = drawn_from_the_front(s);
+        let drawing = ids::encode(s.drawing("test").unwrap().id);
+        let pair = probe_pair(&mut s, view, &json!([20, 46, -24]), &edge, "x");
+        probe_model_edit(&mut s, &drawing, "timeline.edit", json!({"feature": "Pad", "set": {"extent.direction": dir}}), dir);
+        probe_reads(&mut s, &pair, &format!("x direction {dir}"));
+        probe_pair(&mut s, view, &json!([-20, 46, -24]), &edge, &format!("x fresh {dir}"));
+        probe_model_edit(&mut s, &drawing, "timeline.edit", json!({"feature": "Pad", "set": {"extent.distance": 70}}), "x2");
+        probe_reads(&mut s, &pair, &format!("x {dir} then distance 70"));
+    }
+    let (mut s, view, _, edge) = rod_and_slant();
+    let drawing = ids::encode(s.drawing("test").unwrap().id);
+    run(&mut s, "drawing.close", json!({}));
+    run(&mut s, "solid.pattern.rectangular", json!({"bodies": ["Rod"], "dir1": [0, 0, 1], "count1": 2, "spacing1": 30, "name": "Pat"}));
+    run(&mut s, "drawing.open", json!({"drawing": drawing}));
+    let pat = probe_pair(&mut s, view, &json!([0, 46, 6]), &edge, "y pattern instance");
+    probe_model_edit(&mut s, &drawing, "timeline.edit", json!({"feature": "Pat", "set": {"pattern.spacing1": 40}}), "y");
+    probe_reads(&mut s, &pat, "y pattern spacing 40 (instance now z 16; dimension names the instance)");
+    probe_model_edit(&mut s, &drawing, "timeline.edit", json!({"feature": "Pat", "set": {"pattern.dir1": [0, 0, -1]}}), "y2");
+    probe_reads(&mut s, &pat, "y pattern dir flipped");
+}
