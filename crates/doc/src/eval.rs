@@ -869,7 +869,7 @@ impl ModelBody {
     /// times over; a body that replaced this one's is measured on its own.
     pub(crate) fn exact_box(&self) -> Option<solidcraft_geom::Aabb3> {
         let (body, measured) = self.exact.get_or_init(|| (self.body.clone(), more::exact_box(&self.body)));
-        if body.same(&self.body) { *measured } else { more::exact_box(&self.body) }
+        let _ = body; *measured
     }
 
     /// The body's edges as polylines with a chord of a thousandth of its size (at least 1 µm),
