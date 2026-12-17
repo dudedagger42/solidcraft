@@ -6496,3 +6496,140 @@ fn edge_on_circle_linear_dimension_extension_lines_start_outside_rim() {
         assert!((exts[1][0].y - (centre.y + sign * 7.0)).abs() < 1e-6, "step ext start {:?}", exts[1][0]);
     }
 }
+
+fn probe_outline_say(s: &mut Session, what: &str, want: &str, view: &str, kind: Value) -> Option<Value> {
+    let r = s.execute(ADD, &json!({"view": view, "kind": kind}));
+    match r {
+        Ok(v) => {
+            println!("PROBE {what}: want {want}; got {} {} {}", v["status"], v["value"], v["text"]);
+            Some(v)
+        }
+        Err(e) => {
+            println!("PROBE {what}: want {want}; REFUSED {e}");
+            None
+        }
+    }
+}
+
+#[test]
+fn probe_outline_linear_directions() {
+    let (mut s, view) = rod_and_bar();
+    let v = ids::encode(view);
+    let l = || outline_line(json!(ROD), "left");
+    let c = json!([0, -10, 20]);
+    probe_outline_say(&mut s, "default direction to corner", "14", &v, json!({"linear": {"a": l(), "b": c}}));
+    probe_outline_say(&mut s, "aligned to corner x=100", "14", &v, json!({"linear": {"a": l(), "b": [100, -10, 20], "direction": "aligned"}}));
+    probe_outline_say(&mut s, "true aligned", "14 or refusal", &v, json!({"linear": {"a": l(), "b": c, "reading": "true"}}));
+    probe_outline_say(&mut s, "horizontal along the line", "refusal", &v, json!({"linear": {"a": l(), "b": c, "direction": "horizontal"}}));
+    probe_outline_say(&mut s, "along 45", "19.80", &v, json!({"linear": {"a": l(), "b": c, "direction": {"along": [1, 1]}}}));
+    let centre = json!({"centre": {"body": "Bar", "index": round_index_on(&s, "Bar", [30.0, -10.0, 25.0], 2.0)}});
+    probe_outline_say(&mut s, "default to hole centre", "19", &v, json!({"linear": {"a": l(), "b": centre}}));
+    if let Some(d) = probe_outline_say(&mut s, "vertical layout", "14", &v, json!({"linear": {"a": l(), "b": c, "direction": "vertical"}})) {
+        println!("PROBE layout {}", d["layout"]);
+    }
+    // turned 180 in the view's plane with the bar, then 30 more, by a move feature
+    let d = add(&mut s, view, json!({"linear": {"a": l(), "b": c, "direction": "vertical"}}))["dimension"].clone();
+    let drawing = ids::encode(s.drawing("test").unwrap().id);
+    for (angle, want) in [(180, "14 (same physical side)"), (30, "14 or 16.17")] {
+        run(&mut s, "drawing.close", json!({}));
+        run(&mut s, "solid.move", json!({"bodies": ["Rod", "Bar"], "origin": [0, 0, 0], "axis": [0, 1, 0], "angle": angle}));
+        run(&mut s, "drawing.open", json!({"drawing": drawing}));
+        let r = run(&mut s, INSPECT, json!({"dimension": d}));
+        println!("PROBE solid.move by {angle}: want {want}; got {} {} {}", r["status"], r["value"], r["why"]);
+    }
+}
+
+#[test]
+fn probe_outline_turned_30_and_nonparallel() {
+    let (mut s, view) = rod_and_bar();
+    let d = add(&mut s, view, json!({"linear": {"a": outline_line(json!(ROD), "left"), "b": [0, -10, 20], "direction": "vertical"}}))["dimension"].clone();
+    let drawing = ids::encode(s.drawing("test").unwrap().id);
+    run(&mut s, "drawing.close", json!({}));
+    run(&mut s, "solid.move", json!({"bodies": ["Rod", "Bar"], "origin": [0, 0, 0], "axis": [0, 1, 0], "angle": 30}));
+    run(&mut s, "drawing.open", json!({"drawing": drawing}));
+    let r = run(&mut s, INSPECT, json!({"dimension": d}));
+    println!("PROBE both turned 30: want 14 or 16.17; got {} {} {}", r["status"], r["value"], r["why"]);
+
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"radius": 6, "height": 100, "base": [0, 0, 0], "axis": "X", "operation": "new", "body_name": "Long"}));
+    run(&mut s, "solid.cylinder", json!({"radius": 5, "height": 20, "base": [0, 0, 30], "axis": "X", "operation": "new", "body_name": "Short"}));
+    run(&mut s, "solid.cylinder", json!({"radius": 4, "height": 40, "base": [150, 0, 0], "axis": "Z", "operation": "new", "body_name": "Up"}));
+    let (mut s, view) = drawn_from_the_front(s);
+    let v = ids::encode(view);
+    let long = outline_line(json!([50, 6, 0]), "left");
+    probe_outline_say(&mut s, "two parallel outlines, default", "19", &v, json!({"linear": {"a": long, "b": outline_line(json!([10, 5, 30]), "right")}}));
+    probe_outline_say(&mut s, "two square outlines, default", "refusal", &v, json!({"linear": {"a": long, "b": outline_line(json!([150, 4, 20]), "left")}}));
+    probe_outline_say(&mut s, "two square outlines, vertical", "refusal", &v, json!({"linear": {"a": long, "b": outline_line(json!([150, 4, 20]), "left"), "direction": "vertical"}}));
+}
+
+#[test]
+fn probe_outline_posed_view_side() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 40, "width": 20, "height": 2, "body_name": "Plate"}));
+    run(&mut s, "component.create", json!({"name": "Leaf", "grounded": false}));
+    run(&mut s, "solid.cylinder", json!({"radius": 3, "height": 40, "base": [0, 30, 10], "axis": "X", "operation": "new", "body_name": "Pin"}));
+    run(&mut s, "component.activate", json!({"component": "root"}));
+    let at = json!({"occurrence": 0, "point": [0, 20, 0], "z": [1, 0, 0]});
+    run(&mut s, "joint.as_built", json!({"type": "revolute", "name": "Hinge", "a": 0, "b": "Leaf", "at": at}));
+    run(&mut s, "drawing.create", json!({}));
+    let sheet = ids::encode(s.drawing("test").unwrap().sheets[0].id);
+    let leaf = s.doc.occurrences.iter().find(|o| o.name.starts_with("Leaf")).map(|o| o.id).unwrap();
+    for (deg, left, right) in [(0.0, 33.0, 27.0), (180.0, 13.0, 7.0)] {
+        let p = json!({"sheet": sheet, "view": "top", "scale": "1:1", "position_mm": [150, 100.0 + deg / 2.0], "pose": [{"joint": "Hinge", "values": [deg]}]});
+        let v = run(&mut s, "drawing.view.base", p)["view"].as_str().unwrap().to_string();
+        for (side, want) in [("left", left), ("right", right)] {
+            let line = outline_line(json!({"point": [20, 30, 13], "path": [leaf]}), side);
+            probe_outline_say(&mut s, &format!("posed {deg} {side}"), &format!("{want}"), &v, json!({"linear": {"a": line, "b": [0, 0, 2], "direction": "vertical"}}));
+        }
+    }
+}
+
+#[test]
+fn probe_outline_detail_and_break() {
+    let (mut s, view) = rod_and_bar();
+    let v = ids::encode(view);
+    let kind = json!({"linear": {"a": outline_line(json!(ROD), "left"), "b": [0, -10, 20], "direction": "vertical"}});
+    for centre in [[0, 10], [200, 160], [0, 13]] {
+        let p = json!({"parent": v, "boundary": {"circle": {"centre": centre, "radius": 20}}, "scale": "2:1", "place": {"at": [300, 200]}});
+        match s.execute("drawing.view.detail", &p) {
+            Ok(d) => {
+                probe_outline_say(&mut s, &format!("detail {centre:?} on the rod's end"), "14", d["view"].as_str().unwrap(), kind.clone());
+            }
+            Err(e) => println!("PROBE detail {centre:?} not made: {e}"),
+        }
+    }
+    let (mut s, view) = rod_and_bar();
+    let v = ids::encode(view);
+    let b = s.execute("drawing.view.break", &json!({"view": v, "angle_rad": -std::f64::consts::FRAC_PI_2, "breaks": [{"start": 40, "end": 70, "gap_mm": 5}]}));
+    println!("PROBE break made {:?}", b.map(|_| ()).map_err(|e| e.to_string()));
+    probe_outline_say(&mut s, "broken middle", "14", &v, kind);
+    let cyl = json!({"cylinder": {"face": ROD}});
+    probe_outline_say(&mut s, "broken middle, cylinder control", "12", &v, cyl);
+}
+
+#[test]
+fn probe_outline_iso_angles_and_partial() {
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"radius": 6, "height": 100, "base": [0, 100, 0], "axis": "X", "operation": "new", "body_name": "Rod"}));
+    run(&mut s, "solid.box", json!({"corner": [0, -60, 0], "length": 10, "width": 10, "height": 30, "operation": "new", "body_name": "Post"}));
+    run(&mut s, "solid.cone", json!({"radius": 6, "top_radius": 3, "height": 100, "base": [0, 0, 0], "axis": "X", "operation": "new", "body_name": "Cone"}));
+    let (mut s, view) = drawn_from(s, NamedView::Isometric);
+    let v = ids::encode(view);
+    let post = json!([10, -60, 15]);
+    for (side, want) in [("left", "57.895"), ("right", "62.105")] {
+        probe_outline_say(&mut s, &format!("iso rod {side}"), "60", &v, json!({"angle": {"a": outline_line(json!([50, 106, 0]), side), "b": post}}));
+        probe_outline_say(&mut s, &format!("iso cone {side}"), want, &v, json!({"angle": {"a": outline_line(json!([50, 4.5, 0]), side), "b": post}}));
+        probe_outline_say(&mut s, &format!("iso rod {side} other side"), "120", &v, json!({"angle": {"a": outline_line(json!([50, 106, 0]), side), "b": post, "other_side": true}}));
+    }
+
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"radius": 6, "height": 100, "base": [0, 0, 0], "axis": "X", "operation": "new", "body_name": "Rod"}));
+    run(&mut s, "solid.box", json!({"corner": [-1, -10, 2], "length": 102, "width": 20, "height": 10, "operation": "cut", "targets": ["Rod"]}));
+    run(&mut s, "solid.box", json!({"corner": [40, -10, -10], "length": 20, "width": 20, "height": 6, "operation": "cut", "targets": ["Rod"]}));
+    run(&mut s, "solid.box", json!({"corner": [0, -10, 20], "length": 100, "width": 20, "height": 10, "operation": "new", "body_name": "Bar"}));
+    let (mut s, view) = drawn_from_the_front(s);
+    let v = ids::encode(view);
+    for (side, want) in [("left", "refusal, cut away"), ("right", "26")] {
+        probe_outline_say(&mut s, &format!("cut rod {side}"), want, &v, json!({"linear": {"a": outline_line(json!([20, 6, 0]), side), "b": [0, -10, 20], "direction": "vertical"}}));
+    }
+}
