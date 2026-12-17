@@ -6911,3 +6911,164 @@ fn automatic_modelled_thread_on_seven_mm_shaft_selects_m7() {
     let got = exact_volume(&s, "Shaft");
     assert!(got > PI * minor_radius * minor_radius * 10.0 && got < PI * 3.5 * 3.5 * 10.0, "{got}");
 }
+
+// ---- review probes (throwaway) ----
+fn pr_radius(b: &solidcraft_kernel::Body, o: Vec3, k: Vec3, s: f64, ang: f64, internal: bool, max: f64) -> f64 {
+    let dir = Vec3::new(1.0, 0.0, 0.0) * ang.det_cos() + Vec3::new(0.0, 1.0, 0.0) * ang.det_sin();
+    let inside = |r: f64| matches!(b.classify_point(o + k * s + dir * r), Ok(solidcraft_kernel::PointClass::Inside));
+    let step = 0.05;
+    let (mut lo, mut hi) = if internal { (0.0, 0.2) } else { (max + step, max) };
+    while !inside(hi) {
+        lo = hi;
+        hi += if internal { step } else { -step };
+        if hi <= 0.0 || hi > max + 1.0 {
+            return f64::NAN;
+        }
+    }
+    for _ in 0..12 {
+        let m = 0.5 * (lo + hi);
+        if inside(m) { hi = m } else { lo = m }
+    }
+    hi
+}
+
+/// Radii at depths in from the end at `c`, `up` its way out along z, at four angles.
+fn pr_show(what: &str, s: &Session, c: [f64; 3], up: f64, internal: bool, max: f64, depths: &[f64]) {
+    let st = s.model.state();
+    let body = &st.body("B").unwrap().body;
+    let ok = solidcraft_kernel::failing_check(body).map(|c| c.passed());
+    let cones = (0..body.face_count()).filter(|f| solidcraft_kernel::cone_face(body, *f).is_some()).count();
+    eprintln!("PROBE {what}: faces {} cones {cones} vol {:.4} valid {ok:?}", body.face_count(), solidcraft_kernel::measure(body).unwrap().volume);
+    for d in depths {
+        let r: Vec<String> = [0.3, 1.7, 3.5, 5.0]
+            .iter()
+            .map(|a| format!("{:.3}", pr_radius(body, Vec3::new(c[0], c[1], c[2]), Vec3::new(0.0, 0.0, -up), *d, *a, internal, max)))
+            .collect();
+        eprintln!("PROBE   d {d}: {}", r.join(" "));
+    }
+}
+
+fn pr_hole(len: f64, cs: Option<f64>) -> Session {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": len, "width": 20, "height": 12, "body_name": "B"}));
+    let h = match cs {
+        Some(c) => json!({"position": [10, 10, 12], "diameter": 5, "type": "countersink", "cs_diameter": c, "cs_angle": 90}),
+        None => json!({"position": [10, 10, 12], "diameter": 5}),
+    };
+    run(&mut s, "solid.hole", h);
+    s
+}
+
+fn pr_thread(s: &mut Session, face: [f64; 3], extra: Value) {
+    let mut p = json!({"face": [face[0], face[1], face[2]]});
+    p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+    if p["tip"] == "none" {
+        p.as_object_mut().unwrap().remove("chamfer_depth");
+    }
+    match s.execute("solid.thread", &p) {
+        Ok(v) => eprintln!("PROBE thread ok: warning {:?}", v.get("warning")),
+        Err(e) => eprintln!("PROBE thread REFUSED: {e}"),
+    }
+}
+
+#[test]
+fn review_keep_legacy_and_partial() {
+    for (what, cs) in [("csk10", 10.0), ("csk5.4", 5.4)] {
+        for m in [false, true] {
+            let mut s = pr_hole(20.0, Some(cs));
+            pr_thread(&mut s, [12.5, 10.0, 6.0], json!({"chamfer_depth": 1, "tip": "both", "cone_tip": false, "modeled": m}));
+            pr_show(&format!("{what} modeled={m} cone_tip=false"), &s, [10.0, 10.0, 12.0], 1.0, true, 9.0, &[0.05, 0.15, 0.25, 0.4, 1.0, 2.4, 2.55, 2.8, 3.1]);
+        }
+    }
+    for c in [0.2, 2.0] {
+        for m in [false, true] {
+            let mut s = Session::default();
+            run(&mut s, "solid.cylinder", json!({"radius": 5, "height": 30, "body_name": "B"}));
+            run(&mut s, "solid.chamfer", json!({"edges": [[5, 0, 30]], "distance": c}));
+            pr_thread(&mut s, [5.0, 0.0, 15.0], json!({"designation": "M10", "tip": "both", "chamfer_depth": 1, "cone_tip": false, "modeled": m}));
+            pr_show(&format!("shaft {c} modeled={m} cone_tip=false"), &s, [0.0, 0.0, 30.0], 1.0, false, 7.0, &[0.05, 0.15, 0.25, 0.8, 1.9, 2.1, 2.6, 3.2]);
+        }
+    }
+    // the wall already at M5's minor diameter, so no face move; the x > 10 half milled flat to the cone's lower rim
+    for m in [false, true] {
+        for tip in ["both", "none"] {
+            let mut s = Session::default();
+            run(&mut s, "solid.box", json!({"length": 20, "width": 20, "height": 12, "body_name": "B"}));
+            let d = 5.0 - 1.25 * 0.8 * 3f64.sqrt() / 2.0;
+            run(&mut s, "solid.hole", json!({"position": [10, 10, 12], "diameter": d, "type": "countersink", "cs_diameter": d + 5.0, "cs_angle": 90}));
+            run(&mut s, "solid.box", json!({"corner": [10, 0, 9.5], "length": 10, "width": 20, "height": 5, "operation": "cut", "targets": ["B"]}));
+            pr_thread(&mut s, [10.0 + d / 2.0, 10.0, 5.0], json!({"designation": "M5", "tip": tip, "chamfer_depth": 1, "modeled": m}));
+            pr_show(&format!("half csk at minor modeled={m} tip={tip}"), &s, [10.0, 10.0, 12.0], 1.0, true, 9.0, &[2.0, 2.4, 2.55, 2.8, 3.1, 3.6]);
+        }
+    }
+}
+
+fn pr_block() -> Session {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 20, "width": 20, "height": 12, "body_name": "B"}));
+    run(&mut s, "solid.hole", json!({"position": [10, 10, 12], "diameter": 5}));
+    s
+}
+
+const PD: [f64; 12] = [0.05, 0.15, 0.4, 0.8, 1.05, 1.2, 1.5, 2.0, 2.4, 2.55, 2.8, 3.5];
+
+#[test]
+fn review3_cases() {
+    // A: offset with both ends chamfered, on a countersunk hole
+    for off in [1.0, 2.0, 3.0] {
+        for m in [false, true] {
+            for tip in ["both", "none"] {
+                let mut s = pr_hole(20.0, Some(10.0));
+                pr_thread(&mut s, [12.5, 10.0, 6.0], json!({"designation": "M5", "tip": tip, "chamfer_depth": 1, "modeled": m, "offset": off, "from": [12.5, 10, 12]}));
+                pr_show(&format!("A offset {off} modeled={m} tip={tip}"), &s, [10.0, 10.0, 12.0], 1.0, true, 9.0, &PD);
+            }
+        }
+    }
+    // B: a chamfer feature whose cone is the thread's own cone (M5: foot 3.067) or nearly (modelled M10 in 8.5)
+    for m in [false, true] {
+        let mut s = pr_block();
+        run(&mut s, "solid.chamfer", json!({"edges": [[12.5, 10, 12]], "distance": 0.567}));
+        pr_thread(&mut s, [12.5, 10.0, 6.0], json!({"designation": "M5", "tip": "both", "chamfer_depth": 1, "modeled": m}));
+        pr_show(&format!("B equal cones modeled={m}"), &s, [10.0, 10.0, 12.0], 1.0, true, 9.0, &PD);
+    }
+    for tip in ["both", "none"] {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"length": 20, "width": 20, "height": 12, "body_name": "B"}));
+        run(&mut s, "solid.hole", json!({"position": [10, 10, 12], "diameter": 8.5}));
+        run(&mut s, "solid.chamfer", json!({"edges": [[14.25, 10, 12]], "distance": 1}));
+        pr_thread(&mut s, [14.25, 10.0, 6.0], json!({"designation": "M10", "tip": tip, "chamfer_depth": 1, "modeled": true}));
+        pr_show(&format!("B near cones M10 modeled tip={tip}"), &s, [10.0, 10.0, 12.0], 1.0, true, 9.0, &PD);
+    }
+    // C: a small countersink under a 5.4 mm access bore (foot 3.067 past the bore's 2.7)
+    for m in [false, true] {
+        let mut s = pr_block();
+        run(&mut s, "solid.cylinder", json!({"radius": 2.7, "height": 2, "base": [10, 10, 11], "operation": "cut", "targets": ["B"]}));
+        run(&mut s, "solid.cone", json!({"radius": 2.7, "top_radius": 2.5, "height": -0.2, "base": [10, 10, 11], "operation": "cut", "targets": ["B"]}));
+        pr_thread(&mut s, [12.5, 10.0, 6.0], json!({"designation": "M5", "tip": "both", "chamfer_depth": 1, "modeled": m}));
+        pr_show(&format!("C csk under access bore modeled={m}"), &s, [10.0, 10.0, 12.0], 1.0, true, 9.0, &[0.5, 0.95, 1.05, 1.15, 1.25, 1.5, 2.0, 2.5]);
+    }
+    // H: the same small countersink below a 12 mm counterbore 2 deep (room on the shoulder)
+    for m in [false, true] {
+        let mut s = pr_block();
+        run(&mut s, "solid.cylinder", json!({"radius": 6, "height": 3, "base": [10, 10, 10], "operation": "cut", "targets": ["B"]}));
+        run(&mut s, "solid.cone", json!({"radius": 2.7, "top_radius": 2.5, "height": -0.2, "base": [10, 10, 10], "operation": "cut", "targets": ["B"]}));
+        pr_thread(&mut s, [12.5, 10.0, 6.0], json!({"designation": "M5", "tip": "both", "chamfer_depth": 1, "modeled": m}));
+        pr_show(&format!("H csk under counterbore modeled={m}"), &s, [10.0, 10.0, 10.0], 1.0, true, 9.0, &[0.05, 0.15, 0.25, 0.5, 0.8, 1.0, 1.2, 1.5]);
+    }
+    // D: a dog point: shaft r5, a 0.5 mm cone to a 4.5 mm pilot 3 mm long
+    for m in [false, true] {
+        let mut s = Session::default();
+        run(&mut s, "solid.cylinder", json!({"radius": 5, "height": 29.5, "body_name": "B"}));
+        run(&mut s, "solid.cone", json!({"radius": 5, "top_radius": 4.5, "height": 0.5, "base": [0, 0, 29.5], "operation": "join", "targets": ["B"]}));
+        run(&mut s, "solid.cylinder", json!({"radius": 4.5, "height": 3, "base": [0, 0, 30], "operation": "join", "targets": ["B"]}));
+        pr_thread(&mut s, [5.0, 0.0, 15.0], json!({"designation": "M10", "tip": "both", "chamfer_depth": 1, "modeled": m}));
+        pr_show(&format!("D dog point modeled={m}"), &s, [0.0, 0.0, 33.0], 1.0, false, 7.0, &[1.0, 2.5, 2.9, 3.05, 3.2, 3.5, 4.0, 4.5]);
+    }
+    // E: a 1 mm slot across the countersink: the cone's rims are partial
+    for m in [false, true] {
+        let mut s = pr_hole(20.0, Some(10.0));
+        run(&mut s, "solid.box", json!({"corner": [0, 9.5, 10.5], "length": 20, "width": 1, "height": 2, "operation": "cut", "targets": ["B"]}));
+        pr_thread(&mut s, [12.5, 10.0, 6.0], json!({"designation": "M5", "tip": "both", "chamfer_depth": 1, "modeled": m}));
+        pr_show(&format!("E slotted csk modeled={m}"), &s, [10.0, 10.0, 12.0], 1.0, true, 9.0, &[2.0, 2.4, 2.55, 2.8, 3.1]);
+    }
+}
