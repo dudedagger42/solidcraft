@@ -7594,7 +7594,7 @@ mod zz476_readme {
         println!("RDM labels Group: {:?}", labels(&h, "Group"));
         widget(&mut h, "OK");
         h.frames(80);
-        println!("RDM step 12 OK same={}", serde_json::to_value(&h.app.session.doc.feature(id).unwrap().kind).unwrap() == saved);
+        println!("RDM step 12 OK same={}\nRDM before {saved}\nRDM after  {}", serde_json::to_value(&h.app.session.doc.feature(id).unwrap().kind).unwrap() == saved, serde_json::to_value(&h.app.session.doc.feature(id).unwrap().kind).unwrap());
         // Step 13.
         h.app.edit_feature(id);
         h.frames(8);
@@ -7631,5 +7631,57 @@ mod zz476_readme {
         widget(&mut h, &tr!("ui.fillet_drop_missing_edges").to_string());
         h.frames(80);
         say(&h, "step 17");
+    }
+
+    #[test]
+    fn zz476_lost_variants() {
+        for how in ["delete", "sketch"] {
+            println!("RDM ==== {how}");
+            let mut h = Harness::new();
+            h.call("ui.resize", json!({"width":1400,"height":1000}));
+            h.app.home.open = false;
+            let make: Value = serde_json::from_str(include_str!("../../../make476.json")).unwrap();
+            for c in make["commands"].as_array().unwrap() {
+                let name = c["command"].as_str().unwrap();
+                if how == "sketch" && c["params"]["name"] == "Notch" {
+                    h.app.run("sketch.create", json!({"name": "NotchSketch", "plane": {"origin": [0, 0, 15], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}})).unwrap();
+                    h.app.run("sketch.rectangle.two_point", json!({"p0": [50, -1], "p1": [61, 41]})).unwrap();
+                    h.app.run("sketch.finish", json!({})).unwrap();
+                    h.app.run("solid.extrude", json!({"sketch": "NotchSketch", "distance": 5, "operation": "cut", "name": "Notch"})).unwrap();
+                    continue;
+                }
+                h.app.run(name, c["params"].clone()).unwrap();
+            }
+            h.app.fit_view();
+            h.settle();
+            let id = h.app.session.doc.find_feature("Grouped Round").unwrap().id;
+            if how == "delete" {
+                println!("RDM delete {:?}", h.app.run("timeline.delete", json!({"feature": "Notch"})).map(|_| ()));
+            } else {
+                h.app.run("sketch.edit", json!({"sketch": "NotchSketch"})).unwrap();
+                h.app.run("sketch.delete", json!({"entities": ["l1", "l2", "l3", "l4"]})).unwrap();
+                h.app.run("sketch.finish", json!({})).unwrap();
+            }
+            h.settle();
+            println!("RDM feature now {}", serde_json::to_value(&h.app.session.doc.feature(id).unwrap().kind).unwrap());
+            h.app.edit_feature(id);
+            h.frames(8);
+            say(&h, "open");
+            widget(&mut h, "OK");
+            h.frames(8);
+            say(&h, "OK");
+            println!("RDM message after OK {:?}", scenario::rect_of("dialog:missing_edges"));
+            let [x, y] = h.at(&json!({"world": [0.0, 20.0, 20.0]})).unwrap();
+            h.step(&json!({"drag": [[x + 10.0, y - 10.0], [x - 10.0, y + 10.0]]})).unwrap();
+            h.frames(8);
+            say(&h, "box");
+            println!("RDM message after box {:?}", scenario::rect_of("dialog:missing_edges"));
+            widget(&mut h, "OK");
+            h.frames(8);
+            println!("RDM message after OK again {:?}", scenario::rect_of("dialog:missing_edges"));
+            widget(&mut h, &tr!("ui.fillet_drop_missing_edges").to_string());
+            h.frames(80);
+            say(&h, "drop");
+        }
     }
 }
