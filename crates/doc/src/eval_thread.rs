@@ -2056,13 +2056,16 @@ fn chamfer_ends(mut input: Traced, t: &ThreadInfo, radius: f64, modelled: bool, 
 /// before the thread, `radius` its face's): a thread of the current design measures its chamfer
 /// from that cone's outer rim ([`TipEnd::entry`]).
 fn with_openings(body: &Body, t: &ThreadInfo, span: (f64, f64), radius: f64, tips: Vec<TipEnd>) -> Vec<TipEnd> {
+    if radius.is_finite() {
+        return tips;
+    }
     let k = *t.axis;
     tips.into_iter()
         .map(|end| {
             // asked at the face's own end (where its countersink's lower rim is), which the
             // thread's end (an eased or shifted one, or the face's far side) need not be
             let at_start = end.at == t.start;
-            let (face_end, lift) = if at_start { (span.0, 0.0 * (end.at - span.0)) } else { (span.1, 0.0 * (span.1 - end.at)) };
+            let (face_end, lift) = if at_start { (span.0, end.at - span.0) } else { (span.1, span.1 - end.at) };
             let opening = kernel::end_opening(body, t.axis_point + k * face_end, end.out_dir, radius, t.internal);
             TipEnd { opening, lift, ..end }
         })
