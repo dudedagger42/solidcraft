@@ -7444,7 +7444,7 @@ impl Feature {
                         return None;
                     }
                     thread_target_bodies(doc, st, &self.kind).ok()??;
-                    return bodies(thread_search(st, self, target_bodies)?.1.to_vec());
+                    return bodies(thread_search(st, self, target_bodies)?.0);
                 }
                 if !no_face_names(self) {
                     return None;
