@@ -6613,7 +6613,7 @@ fn probe_outline_iso_angles_and_partial() {
     run(&mut s, "solid.cylinder", json!({"radius": 6, "height": 100, "base": [0, 100, 0], "axis": "X", "operation": "new", "body_name": "Rod"}));
     run(&mut s, "solid.box", json!({"corner": [0, -60, 0], "length": 10, "width": 10, "height": 30, "operation": "new", "body_name": "Post"}));
     run(&mut s, "solid.cone", json!({"radius": 6, "top_radius": 3, "height": 100, "base": [0, 0, 0], "axis": "X", "operation": "new", "body_name": "Cone"}));
-    let (mut s, view) = drawn_from(s, NamedView::Isometric);
+    let (mut s, view) = drawn_from(s, NamedView::IsoFrontRight);
     let v = ids::encode(view);
     let post = json!([10, -60, 15]);
     for (side, want) in [("left", "57.895"), ("right", "62.105")] {
