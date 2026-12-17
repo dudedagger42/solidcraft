@@ -7212,3 +7212,473 @@ mod fillet_groups {
         assert_eq!(b["edge_radii"], json!(["2 mm", "5 mm"]), "{b}");
     }
 }
+
+/// Review probes: the one-group Fillet window, the same code on both commits.
+mod zz473_one {
+    use super::*;
+
+    fn line(h: &Harness, tag: &str) {
+        let focus = h.output.accesskit_update.as_ref().map(|t| {
+            t.nodes.iter().find(|(id, _)| *id == t.focus).map(|(_, n)| format!("{:?}/{:?}/{:?}", n.role(), n.label(), n.value()))
+        });
+        let Some(d) = h.app.dialog.as_ref() else {
+            println!("ONE {tag}: no dialog");
+            return;
+        };
+        let Kind::Fillet { radius, chain, .. } = &d.kind else { return };
+        let cmds = apply_commands(&h.app, d).map(|c| c.into_iter().map(|(c, p)| format!("{c} {p}")).collect::<Vec<_>>());
+        println!("ONE {tag}: radius={radius} chain={chain} n={} focus={focus:?} err={:?} cmds={cmds:?}", d.items().len(), d.error);
+    }
+
+    fn rows(h: &Harness) {
+        let mut v: Vec<(i32, String)> = h
+            .output
+            .accesskit_update
+            .as_ref()
+            .unwrap()
+            .nodes
+            .iter()
+            .filter_map(|(_, n)| {
+                let b = n.bounds()?;
+                let r = h.app.viewport.dialog_rect?;
+                (b.x0 as f32 >= r.left() - 1.0 && b.x1 as f32 <= r.right() + 1.0 && !n.label()?.is_empty()).then(|| (b.y0 as i32, format!("{:?}:{}", n.role(), n.label().unwrap())))
+            })
+            .collect();
+        v.sort();
+        println!("ONE rows {v:?}");
+    }
+
+    #[test]
+    fn zz473_one_flow() {
+        for boxes in [true, false] {
+            let mut h = Harness::new();
+            h.call("ui.resize", json!({"width":1400,"height":1000}));
+            h.app.home.open = false;
+            h.app.set_origin_shown(false);
+            h.app.preferences.value_boxes_in_view = boxes;
+            h.app.run("solid.box", json!({"length": 40, "width": 30, "height": 20})).unwrap();
+            h.call("ui.view", json!({"view": "iso"}));
+            h.app.fit_view();
+            h.settle();
+            h.step(&json!({"start":"solid.fillet"})).unwrap();
+            h.frames(6);
+            line(&h, &format!("boxes={boxes} open"));
+            rows(&h);
+            for p in [[6.0, 0.0, 20.0], [40.0, 6.0, 20.0]] {
+                h.step(&json!({"click": {"world": p}})).unwrap();
+                h.frames(6);
+                line(&h, "picked");
+            }
+            h.step(&json!({"text": "3"})).unwrap();
+            h.frames(4);
+            line(&h, "typed 3");
+            h.step(&json!({"click": {"world": [34.0, 0.0, 20.0]}})).unwrap();
+            h.frames(6);
+            line(&h, "first toggled off");
+            h.step(&json!({"key": "Z", "cmd": true})).unwrap();
+            h.frames(6);
+            line(&h, "undone");
+            h.step(&json!({"key": "Y", "cmd": true})).unwrap();
+            h.frames(6);
+            line(&h, "redone");
+            h.step(&json!({"key": "Tab"})).unwrap();
+            h.frames(4);
+            line(&h, "tab");
+            rows(&h);
+            h.step(&json!({"key": "Enter"})).unwrap();
+            h.frames(60);
+            line(&h, "enter");
+            println!("ONE saved {}", serde_json::to_value(&h.app.session.doc.features.last().unwrap().kind).unwrap());
+        }
+    }
+
+    #[test]
+    fn zz473_one_inch_edit() {
+        let mut h = Harness::new();
+        h.app.run("solid.box", json!({"length": 40, "width": 30, "height": 20})).unwrap();
+        h.app.run("solid.fillet", json!({"edges": [[20, 0, 20]], "radius": "2", "body": "Body1", "tangent_chain": false})).unwrap();
+        h.app.run("solid.fillet", json!({"edges": [[20, 30, 20], [0, 15, 0]], "radius": "2", "edge_radii": ["2", "2"], "body": "Body1", "tangent_chain": false})).unwrap();
+        std::sync::Arc::make_mut(&mut h.app.session.doc).units = "in".into();
+        let ids: Vec<u64> = h.app.session.doc.features.iter().skip(1).map(|f| f.id).collect();
+        for id in ids {
+            println!("ONE inch before {}", serde_json::to_value(&h.app.session.doc.feature(id).unwrap().kind).unwrap());
+            h.app.edit_feature(id);
+            h.frames(4);
+            rows(&h);
+            h.step(&json!({"widget": "OK"})).unwrap();
+            h.frames(60);
+            println!("ONE inch after open={} {}", h.app.dialog.is_some(), serde_json::to_value(&h.app.session.doc.feature(id).unwrap().kind).unwrap());
+        }
+    }
+}
+
+/// Review probes of the groups.
+mod zz473_groups {
+    use super::*;
+    use crate::dialogs_fillet_groups as groups;
+
+    const F: [f64; 3] = [6.0, 0.0, 20.0];
+    const R: [f64; 3] = [40.0, 6.0, 20.0];
+    const L: [f64; 3] = [0.0, 24.0, 20.0];
+    const B: [f64; 3] = [34.0, 30.0, 20.0];
+
+    fn say(h: &Harness, tag: &str) {
+        let Some(d) = h.app.dialog.as_ref() else {
+            println!("GRP {tag}: no dialog; features={} last={}", h.app.session.doc.features.len(), serde_json::to_value(&h.app.session.doc.features.last().unwrap().kind).unwrap());
+            return;
+        };
+        let g = &d.fillet_groups;
+        let items: Vec<String> = d
+            .items()
+            .iter()
+            .map(|x| match x {
+                Sel::Edge { index, point, .. } => format!("#{index}({:.0},{:.0},{:.0})>{:?}", point.x, point.y, point.z, g.group_of(x)),
+                other => format!("{other:?}"),
+            })
+            .collect();
+        let radii: Vec<String> = (0..g.len()).map(|i| groups::radius_text(d, i)).collect();
+        let counts: Vec<usize> = (0..g.len()).map(|i| g.count(i)).collect();
+        let chain = matches!(&d.kind, Kind::Fillet { chain: true, .. });
+        let focus = h.output.accesskit_update.as_ref().and_then(|t| t.nodes.iter().find(|(id, _)| *id == t.focus).map(|(_, n)| format!("{:?}/{:?}", n.label(), n.value())));
+        let sent: Vec<String> = match apply_commands(&h.app, d) {
+            Ok(c) => c.into_iter().map(|(_, p)| { let p = p.get("params").cloned().unwrap_or(p); format!("r={} er={} tc={}", p["radius"], p["edge_radii"], p["tangent_chain"]) }).collect(),
+            Err(e) => vec![format!("ERR {e}")],
+        };
+        println!("GRP {tag}: on={} act={} counts={counts:?} radii={radii:?} chain={chain} missing={} items={items:?} focus={focus:?} sent={sent:?} err={:?} features={}", g.on(), g.active(), d.missing_edges.len(), d.error, h.app.session.doc.features.len());
+    }
+
+    fn open(view: &str, boxes: bool) -> Harness {
+        let mut h = Harness::new();
+        h.call("ui.resize", json!({"width":1400,"height":1000}));
+        h.app.home.open = false;
+        h.app.set_origin_shown(false);
+        h.app.preferences.value_boxes_in_view = boxes;
+        h.app.run("solid.box", json!({"length": 40, "width": 30, "height": 20})).unwrap();
+        h.call("ui.view", json!({"view": view}));
+        h.app.fit_view();
+        h.settle();
+        h.step(&json!({"start":"solid.fillet"})).unwrap();
+        h.frames(6);
+        h
+    }
+
+    fn click(h: &mut Harness, p: [f64; 3]) {
+        h.step(&json!({"click": {"world": p}})).unwrap();
+        h.frames(6);
+    }
+    fn press(h: &mut Harness, name: &str) {
+        let r = h.step(&json!({"click": {"handle": name}}));
+        if r.is_err() {
+            println!("GRP press {name} {r:?}");
+        }
+        h.frames(6);
+    }
+    fn widget(h: &mut Harness, name: &str) {
+        let r = h.step(&json!({"widget": name}));
+        if r.is_err() {
+            println!("GRP widget {name} {r:?}");
+        }
+        h.frames(6);
+    }
+    fn text(h: &mut Harness, t: &str) {
+        h.step(&json!({"text": t})).unwrap();
+        h.frames(6);
+    }
+    fn key(h: &mut Harness, k: &str) {
+        h.step(&json!({"key": k, "cmd": true})).unwrap();
+        h.frames(6);
+    }
+    fn boxed(h: &mut Harness, p: [f64; 3], half: f64, shift: bool) {
+        let [x, y] = h.at(&json!({"world": p})).unwrap();
+        let r = h.step(&json!({"drag": [[x + half, y - half], [x - half, y + half]], "shift": shift}));
+        if r.is_err() {
+            println!("GRP box {r:?}");
+        }
+        h.frames(6);
+    }
+    const ADD: &str = "dialog:fillet_add_group";
+
+    #[test]
+    fn zz473_steps() {
+        for boxes in [true, false] {
+            println!("GRP ==== steps boxes={boxes}");
+            let mut h = open("iso", boxes);
+            click(&mut h, F);
+            text(&mut h, "2 mm");
+            say(&h, "picked, typed 2 mm");
+            press(&mut h, ADD);
+            say(&h, "Add Group");
+            click(&mut h, R);
+            say(&h, "right");
+            click(&mut h, L);
+            say(&h, "left");
+            text(&mut h, "5 mm");
+            say(&h, "typed 5 mm");
+            click(&mut h, F);
+            say(&h, "front moves");
+            click(&mut h, F);
+            say(&h, "front leaves");
+            press(&mut h, "dialog:fillet_group_pick_1");
+            say(&h, "Pick Edges Here 1");
+            click(&mut h, F);
+            say(&h, "front into 1");
+            click(&mut h, B);
+            say(&h, "back into 1");
+            press(&mut h, "dialog:fillet_group_pick_2");
+            say(&h, "Pick Edges Here 2");
+            boxed(&mut h, B, 12.0, false);
+            say(&h, "plain box on back");
+            key(&mut h, "Z");
+            say(&h, "undo box");
+            key(&mut h, "Y");
+            say(&h, "redo box");
+            key(&mut h, "Z");
+            say(&h, "undo box again");
+            h.frames(60);
+            say(&h, "60 frames later");
+            widget(&mut h, "Done");
+            h.frames(80);
+            say(&h, "Done");
+            let id = h.app.session.doc.features.last().unwrap().id;
+            let before = serde_json::to_value(&h.app.session.doc.feature(id).unwrap().kind).unwrap();
+            h.app.edit_feature(id);
+            h.frames(8);
+            say(&h, "edit");
+            widget(&mut h, "OK");
+            h.frames(80);
+            println!("GRP edit same={} open={}", serde_json::to_value(&h.app.session.doc.feature(id).unwrap().kind).unwrap() == before, h.app.dialog.is_some());
+            h.app.edit_feature(id);
+            h.frames(8);
+            press(&mut h, "dialog:fillet_group:2:remove");
+            say(&h, "edit, group 2 removed");
+            widget(&mut h, "OK");
+            h.frames(80);
+            say(&h, "after OK");
+        }
+    }
+
+    #[test]
+    fn zz473_undo() {
+        let mut h = open("iso", true);
+        click(&mut h, F);
+        press(&mut h, ADD);
+        click(&mut h, R);
+        click(&mut h, F);
+        say(&h, "moved");
+        key(&mut h, "Z");
+        say(&h, "undo move");
+        key(&mut h, "Z");
+        say(&h, "undo right");
+        key(&mut h, "Y");
+        say(&h, "redo right");
+        key(&mut h, "Y");
+        say(&h, "redo move");
+        key(&mut h, "Z");
+        // A drag of the active group's arrow.
+        let a = h.at(&json!({"handle": "arrow"}));
+        println!("GRP arrow {a:?}");
+        if let Ok([x, y]) = a {
+            let _ = h.step(&json!({"drag": [[x, y], [x + 20.0, y + 30.0]]}));
+            h.frames(6);
+            say(&h, "arrow dragged, group 2");
+            key(&mut h, "Z");
+            say(&h, "undo drag");
+            key(&mut h, "Y");
+            say(&h, "redo drag");
+        }
+        press(&mut h, "dialog:fillet_group:2:remove");
+        say(&h, "removed 2");
+        key(&mut h, "Z");
+        say(&h, "undo after Remove Group");
+        let mut h = open("iso", true);
+        click(&mut h, F);
+        press(&mut h, ADD);
+        key(&mut h, "Z");
+        say(&h, "undo straight after Add Group");
+        let mut h = open("iso", true);
+        click(&mut h, F);
+        press(&mut h, ADD);
+        click(&mut h, R);
+        text(&mut h, "5 mm");
+        key(&mut h, "Z");
+        say(&h, "undo after typing");
+        key(&mut h, "Z");
+        say(&h, "undo twice after typing");
+    }
+
+    #[test]
+    fn zz473_hint() {
+        for boxes in [true, false] {
+            println!("GRP ==== collapsed boxes={boxes}");
+            let mut h = open("iso", boxes);
+            click(&mut h, F);
+            press(&mut h, ADD);
+            click(&mut h, R);
+            press(&mut h, ADD);
+            click(&mut h, L);
+            press(&mut h, "dialog:fillet_group_pick_2");
+            say(&h, "three groups, 2 active");
+            widget(&mut h, "Group 1: 1 edge");
+            println!("GRP pick_1 shown {:?}", scenario::rect_of("dialog:fillet_group_pick_1"));
+            say(&h, "group 1's card collapsed");
+            click(&mut h, B);
+            say(&h, "back picked");
+            text(&mut h, "7 mm");
+            say(&h, "typed 7 mm");
+            click(&mut h, [3.0, 0.0, 0.0]);
+            say(&h, "bottom front picked");
+        }
+    }
+
+    #[test]
+    fn zz473_box() {
+        let mut h = open("top", true);
+        click(&mut h, [20.0, 0.0, 20.0]);
+        press(&mut h, ADD);
+        click(&mut h, [20.0, 30.0, 20.0]);
+        say(&h, "front 1, back 2");
+        boxed(&mut h, [20.0, 15.0, 20.0], 8.0, false);
+        say(&h, "small crossing box inside the top face");
+        key(&mut h, "Z");
+        say(&h, "undone");
+        boxed(&mut h, [0.0, 24.0, 20.0], 10.0, true);
+        say(&h, "shift box on left");
+        boxed(&mut h, [8.0, 0.0, 20.0], 10.0, true);
+        say(&h, "shift box on front (moves)");
+        key(&mut h, "Z");
+        say(&h, "undone");
+        press(&mut h, "dialog:fillet_group:2:remove");
+        say(&h, "removed 2: chain back");
+        click(&mut h, [0.0, 24.0, 20.0]);
+        say(&h, "left picked");
+    }
+
+    #[test]
+    fn zz473_fit() {
+        for active in [0usize, 1] {
+            let mut h = Harness::new();
+            h.call("ui.resize", json!({"width":1400,"height":1000}));
+            h.app.run("solid.box", json!({"corner": [0, 0, 0], "length": 40, "width": 40, "height": 20})).unwrap();
+            h.app.run("solid.box", json!({"corner": [40, 17, 0], "length": 20, "width": 6, "height": 20, "operation": "join"})).unwrap();
+            h.step(&json!({"start": "solid.fillet"})).unwrap();
+            h.frames(3);
+            let pick = |h: &mut Harness, p: [f64; 3]| {
+                let e = edge_sel(&h.app.session, Vec3::new(p[0], p[1], p[2])).unwrap();
+                let s = &h.app.session;
+                h.app.dialog.as_mut().unwrap().pick(s, e);
+            };
+            pick(&mut h, [0.0, 0.0, 10.0]);
+            groups::set_radius(h.app.dialog.as_mut().unwrap(), 0, "8 mm");
+            let s = &h.app.session;
+            assert!(groups::add_group(h.app.dialog.as_mut().unwrap(), s));
+            groups::set_radius(h.app.dialog.as_mut().unwrap(), 1, "3.5 mm");
+            pick(&mut h, [60.0, 17.0, 10.0]);
+            pick(&mut h, [60.0, 23.0, 10.0]);
+            h.app.dialog.as_mut().unwrap().fillet_groups.activate(active);
+            h.frames_after_preview(8);
+            say(&h, &format!("fit, active {active}"));
+            println!("GRP preview error {:?}", h.app.preview.error);
+            let label = tr!("ui.fillet_use_fit_size", size = "3 mm").to_string();
+            widget(&mut h, &label);
+            say(&h, "Use 3 mm clicked");
+            h.frames_after_preview(8);
+            println!("GRP preview error now {:?}", h.app.preview.error);
+        }
+    }
+
+    #[test]
+    fn zz473_expression_edit() {
+        let mut h = Harness::new();
+        h.call("ui.resize", json!({"width":1400,"height":1000}));
+        h.app.run("solid.box", json!({"length": 40, "width": 30, "height": 20})).unwrap();
+        let id = h.app.run("solid.fillet", json!({"edges": [[20, 0, 20], [20, 30, 20]], "radius": 2, "edge_radii": [2, 5], "tangent_chain": false, "body": "Body1"})).unwrap()["feature"].as_u64().unwrap();
+        h.app.run("parameters.add", json!({"name": "w", "expression": "2 mm"})).map(|_| ()).unwrap_or_else(|e| println!("GRP param {e}"));
+        h.app.edit_feature(id);
+        h.frames(6);
+        groups::set_radius(h.app.dialog.as_mut().unwrap(), 0, "w");
+        say(&h, "group 1 retyped as w (2 mm)");
+        groups::set_radius(h.app.dialog.as_mut().unwrap(), 0, "2 mm");
+        groups::set_radius(h.app.dialog.as_mut().unwrap(), 1, "w + 3 mm");
+        say(&h, "group 2 retyped as w + 3 mm (5 mm)");
+    }
+
+    #[test]
+    fn zz473_lost() {
+        let mut h = Harness::new();
+        h.call("ui.resize", json!({"width":1400,"height":1000}));
+        let run = |h: &mut Harness, command: &str, p: Value| h.app.run(command, p).unwrap_or_else(|e| panic!("{command}: {e}"));
+        run(&mut h, "sketch.create", json!({"plane":"XY","name":"BaseSketch"}));
+        run(&mut h, "sketch.rectangle.two_point", json!({"p0":[-50,-30],"p1":[50,30]}));
+        run(&mut h, "sketch.finish", json!({}));
+        run(&mut h, "solid.extrude", json!({"sketch":"BaseSketch","distance":20,"operation":"new"}));
+        run(&mut h, "sketch.create", json!({"plane":"XY","name":"LugSketch"}));
+        run(&mut h, "sketch.rectangle.two_point", json!({"p0":[-70,-10],"p1":[-50,10]}));
+        run(&mut h, "sketch.finish", json!({}));
+        run(&mut h, "solid.extrude", json!({"sketch":"LugSketch","distance":10,"operation":"join"}));
+        let edges = json!([[-70, 0, 10], [0, -30, 20], [0, 30, 20], [50, 0, 20]]);
+        run(&mut h, "solid.fillet", json!({"name":"Round","body":"Body1","radius":1,"edges":edges,"edge_radii":["1","2","3","2"],"tangent_chain":false}));
+        let round = h.app.session.doc.find_feature("Round").unwrap().id;
+        run(&mut h, "sketch.edit", json!({"sketch":"LugSketch"}));
+        run(&mut h, "sketch.delete", json!({"entities":["l1","l2","l3","l4"]}));
+        run(&mut h, "sketch.finish", json!({}));
+        let start = h.app.session.doc.clone();
+        h.app.edit_feature(round);
+        h.frames(6);
+        say(&h, "lost edge, edit");
+        let e = edge_sel(&h.app.session, Vec3::new(-50.0, 0.0, 20.0)).unwrap();
+        let mut d = h.app.dialog.take().unwrap();
+        d.take_box(&h.app.session, vec![e], false);
+        h.app.dialog = Some(d);
+        h.frames(4);
+        say(&h, "plain box with a lost edge listed");
+        widget(&mut h, "Cancel");
+        h.app.session.doc = start;
+        h.app.edit_feature(round);
+        h.frames(6);
+        widget(&mut h, "OK");
+        say(&h, "OK with the lost edge");
+        press(&mut h, "dialog:drop_missing_edges");
+        h.frames(80);
+        println!("GRP after drop open={} {}", h.app.dialog.is_some(), serde_json::to_value(&h.app.session.doc.feature(round).unwrap().kind).unwrap());
+    }
+
+    #[test]
+    fn zz473_split() {
+        let mut h = Harness::new();
+        h.call("ui.resize", json!({"width":1400,"height":1000}));
+        h.app.home.open = false;
+        h.app.set_origin_shown(false);
+        for (c, p) in [
+            ("sketch.create", json!({"name": "Sketch1", "plane": {"origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}})),
+            ("sketch.line", json!({"points": [[0, 0], [0, 25]]})),
+            ("sketch.arc.three_point", json!({"start": [0, 0], "through": [12.5, 12.5], "end": [0, 25]})),
+            ("sketch.finish", json!({})),
+            ("solid.revolve", json!({"sketch": "Sketch1", "axis": "Z", "angle": "360 deg", "operation": "new", "body_name": "Ball"})),
+            ("sketch.create", json!({"name": "Sketch2", "plane": {"origin": [0, 0, 15], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}})),
+            ("sketch.rectangle.center", json!({"center": [0, 0], "corner": [5, 20]})),
+            ("sketch.finish", json!({})),
+            ("solid.extrude", json!({"sketch": "Sketch2", "distance": 15, "operation": "cut"})),
+        ] {
+            h.app.run(c, p).unwrap();
+        }
+        h.call("ui.view", json!({"view": "right"}));
+        h.app.fit_view();
+        h.settle();
+        h.step(&json!({"start":"solid.fillet"})).unwrap();
+        h.frames(6);
+        let p = {
+            let st = h.app.session.world_state().unwrap();
+            let m = st.body("Ball").unwrap().mesh();
+            let e = m.edges.iter().find(|p| p.len() > 2 && p.iter().all(|q| (q.x - 5.0).abs() < 1e-6)).unwrap();
+            let q = e[e.len() / 3];
+            [q.x, q.y, q.z]
+        };
+        click(&mut h, p);
+        say(&h, "split edge clicked");
+        press(&mut h, ADD);
+        click(&mut h, p);
+        say(&h, "split edge moved by click");
+        key(&mut h, "Z");
+        say(&h, "undone");
+    }
+}
