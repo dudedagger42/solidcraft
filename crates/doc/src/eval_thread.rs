@@ -2062,7 +2062,7 @@ fn with_openings(body: &Body, t: &ThreadInfo, span: (f64, f64), radius: f64, tip
             // asked at the face's own end (where its countersink's lower rim is), which the
             // thread's end (an eased or shifted one, or the face's far side) need not be
             let at_start = end.at == t.start;
-            let (face_end, lift) = if at_start { (span.0, end.at - span.0) } else { (span.1, span.1 - end.at) };
+            let (face_end, lift) = if at_start { (span.0, 0.0 * (end.at - span.0)) } else { (span.1, 0.0 * (span.1 - end.at)) };
             let opening = kernel::end_opening(body, t.axis_point + k * face_end, end.out_dir, radius, t.internal);
             TipEnd { opening, lift, ..end }
         })
