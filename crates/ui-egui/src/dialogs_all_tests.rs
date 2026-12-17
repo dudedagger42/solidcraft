@@ -6546,3 +6546,102 @@ fn rectangular_pattern_total_length_fields_have_distinct_ids() {
     let second = scenario::rect_of("dialog:extent2").unwrap();
     assert_ne!(first, second);
 }
+
+/// Review probes: the one-group Fillet window, the same code on both commits.
+mod zz473_one {
+    use super::*;
+
+    fn line(h: &Harness, tag: &str) {
+        let focus = h.output.accesskit_update.as_ref().map(|t| {
+            t.nodes.iter().find(|(id, _)| *id == t.focus).map(|(_, n)| format!("{:?}/{:?}/{:?}", n.role(), n.label(), n.value()))
+        });
+        let Some(d) = h.app.dialog.as_ref() else {
+            println!("ONE {tag}: no dialog");
+            return;
+        };
+        let Kind::Fillet { radius, chain, .. } = &d.kind else { return };
+        let cmds = apply_commands(&h.app, d).map(|c| c.into_iter().map(|(c, p)| format!("{c} {p}")).collect::<Vec<_>>());
+        println!("ONE {tag}: radius={radius} chain={chain} n={} focus={focus:?} err={:?} cmds={cmds:?}", d.items().len(), d.error);
+    }
+
+    fn rows(h: &Harness) {
+        let mut v: Vec<(i32, String)> = h
+            .output
+            .accesskit_update
+            .as_ref()
+            .unwrap()
+            .nodes
+            .iter()
+            .filter_map(|(_, n)| {
+                let b = n.bounds()?;
+                let r = h.app.viewport.dialog_rect?;
+                (b.x0 as f32 >= r.left() - 1.0 && b.x1 as f32 <= r.right() + 1.0 && !n.label()?.is_empty()).then(|| (b.y0 as i32, format!("{:?}:{}", n.role(), n.label().unwrap())))
+            })
+            .collect();
+        v.sort();
+        println!("ONE rows {v:?}");
+    }
+
+    #[test]
+    fn zz473_one_flow() {
+        for boxes in [true, false] {
+            let mut h = Harness::new();
+            h.call("ui.resize", json!({"width":1400,"height":1000}));
+            h.app.home.open = false;
+            h.app.set_origin_shown(false);
+            h.app.preferences.value_boxes_in_view = boxes;
+            h.app.run("solid.box", json!({"length": 40, "width": 30, "height": 20})).unwrap();
+            h.call("ui.view", json!({"view": "iso"}));
+            h.app.fit_view();
+            h.settle();
+            h.step(&json!({"start":"solid.fillet"})).unwrap();
+            h.frames(6);
+            line(&h, &format!("boxes={boxes} open"));
+            rows(&h);
+            for p in [[6.0, 0.0, 20.0], [40.0, 6.0, 20.0]] {
+                h.step(&json!({"click": {"world": p}})).unwrap();
+                h.frames(6);
+                line(&h, "picked");
+            }
+            h.step(&json!({"text": "3"})).unwrap();
+            h.frames(4);
+            line(&h, "typed 3");
+            h.step(&json!({"click": {"world": [34.0, 0.0, 20.0]}})).unwrap();
+            h.frames(6);
+            line(&h, "first toggled off");
+            h.step(&json!({"key": "Z", "cmd": true})).unwrap();
+            h.frames(6);
+            line(&h, "undone");
+            h.step(&json!({"key": "Y", "cmd": true})).unwrap();
+            h.frames(6);
+            line(&h, "redone");
+            h.step(&json!({"key": "Tab"})).unwrap();
+            h.frames(4);
+            line(&h, "tab");
+            rows(&h);
+            h.step(&json!({"key": "Enter"})).unwrap();
+            h.frames(60);
+            line(&h, "enter");
+            println!("ONE saved {}", serde_json::to_value(&h.app.session.doc.features.last().unwrap().kind).unwrap());
+        }
+    }
+
+    #[test]
+    fn zz473_one_inch_edit() {
+        let mut h = Harness::new();
+        h.app.run("solid.box", json!({"length": 40, "width": 30, "height": 20})).unwrap();
+        h.app.run("solid.fillet", json!({"edges": [[20, 0, 20]], "radius": "2", "body": "Body1", "tangent_chain": false})).unwrap();
+        h.app.run("solid.fillet", json!({"edges": [[20, 30, 20], [0, 15, 0]], "radius": "2", "edge_radii": ["2", "2"], "body": "Body1", "tangent_chain": false})).unwrap();
+        std::sync::Arc::make_mut(&mut h.app.session.doc).units = "in".into();
+        let ids: Vec<u64> = h.app.session.doc.features.iter().skip(1).map(|f| f.id).collect();
+        for id in ids {
+            println!("ONE inch before {}", serde_json::to_value(&h.app.session.doc.feature(id).unwrap().kind).unwrap());
+            h.app.edit_feature(id);
+            h.frames(4);
+            rows(&h);
+            h.step(&json!({"widget": "OK"})).unwrap();
+            h.frames(60);
+            println!("ONE inch after open={} {}", h.app.dialog.is_some(), serde_json::to_value(&h.app.session.doc.feature(id).unwrap().kind).unwrap());
+        }
+    }
+}
