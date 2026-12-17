@@ -19571,7 +19571,7 @@ fn review_probe_parallel_cold() {
     eprintln!("RP parallel: apart {name}, with ring {}", rp_edge(&doc, p));
     rp_chamfer(&mut doc, a, p, name);
     let mut model = Model::new();
-    let work = counted(|| super::eval_parallel::with_cores(4, || { model.evaluate(&doc); }));
+    let work = counted(|| super::parallel::with_cores(4, || { model.evaluate(&doc); }));
     eprintln!("RP prefetched taken {}", work.prefetched_taken);
     assert!(!rp_diff("parallel cold", &model, &doc));
 }
