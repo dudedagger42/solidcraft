@@ -19305,3 +19305,105 @@ fn probe_33792_many_screws_in_plates() {
         }
     }
 }
+
+/// Probe: a modelled thread on a screw through a tube whose bore is the screw's own shaft
+/// (a face of the neighbour coincident with a face of the thread's body): does a model edited
+/// beside the thread name its faces as a fresh evaluation does?
+#[test]
+fn thread_probe_a_neighbour_with_a_coincident_face_edited_beside_it() {
+    let mut doc = Document::new("thread neighbour");
+    let cyl = |doc: &mut Document, base: Vec3, r: &str, h: &str, op: Operation, name: &str, target: Option<&str>| {
+        let id = doc
+            .add_feature(
+                FeatureKind::Cylinder {
+                    base: point_expr(base),
+                    axis: crate::dir_expr(Vec3::Z),
+                    radius: r.into(),
+                    height: h.into(),
+                    operation: op,
+                    references: Vec::new(),
+                },
+                Some(name),
+            )
+            .unwrap();
+        let f = doc.feature_mut(id).unwrap();
+        match target {
+            Some(t) => {
+                f.body_names = Vec::new();
+                f.participants = vec![t.into()];
+            }
+            None => f.body_names = vec![name.into()],
+        }
+        id
+    };
+    let tube = cyl(&mut doc, Vec3::new(0.0, 0.0, 0.0), "8", "10", Operation::NewBody, "Tube", None);
+    let bore = cyl(&mut doc, Vec3::new(0.0, 0.0, -1.0), "3", "12", Operation::Cut, "Bore", Some("Tube"));
+    let screw = cyl(&mut doc, Vec3::new(0.0, 0.0, -3.0), "3", "18", Operation::NewBody, "Screw", None);
+    let mut thread = marking(Vec3::new(3.0, 0.0, 13.0));
+    if let FeatureKind::Thread { modeled, designation, target_bodies, continuous_flanks, .. } = &mut thread {
+        *modeled = true;
+        *designation = Some("M6".into());
+        *target_bodies = vec!["Screw".into()];
+        *continuous_flanks = true;
+    }
+    let mut seed = Model::new();
+    seed.evaluate(&doc);
+    let names = face_point_names(&doc, &seed.state(), &thread, 0).unwrap();
+    let thread = doc.add_feature(thread, Some("Thread")).unwrap();
+    doc.feature_mut(thread).unwrap().face_names = names;
+
+    let mut model = Model::new();
+    model.evaluate(&doc);
+    let first_ok = model.results.iter().all(|r| r.error.is_none());
+    let mut bad: Vec<String> = Vec::new();
+    if !first_ok {
+        bad.push(format!("first evaluation: {:?}", model.results.iter().find(|r| r.error.is_some()).map(|r| (r.id, r.error.clone()))));
+    }
+    let mut check = |label: &str, d: &Document, model: &mut Model| {
+        let work = counted(|| model.evaluate(d));
+        let cold = cold_model(d);
+        let same = full_eval_snapshot(model) == full_eval_snapshot(&cold);
+        let errs = (model.results.iter().filter(|r| r.error.is_some()).count(), cold.results.iter().filter(|r| r.error.is_some()).count());
+        eprintln!("THREADPROBE {label}: same={same} errors(cached,cold)={errs:?} thread_cuts={} recomputed={}", work.thread_cuts, model.last_recomputed);
+        if !same || errs.0 != errs.1 {
+            bad.push(format!("{label}: same={same} errors={errs:?}"));
+        }
+    };
+    check("unedited again", &doc, &mut model);
+    // The tube thinned.
+    let mut d = doc.clone();
+    if let FeatureKind::Cylinder { radius, .. } = &mut d.feature_mut(tube).unwrap().kind {
+        *radius = "5".into();
+    }
+    check("tube thinner", &d, &mut model);
+    // The tube moved up.
+    let mut d = doc.clone();
+    for id in [tube, bore] {
+        if let FeatureKind::Cylinder { base, .. } = &mut d.feature_mut(id).unwrap().kind {
+            *base = point_expr(Vec3::new(0.0, 0.0, if id == tube { 4.0 } else { 3.0 }));
+        }
+    }
+    check("tube moved up", &d, &mut model);
+    // The bore wider (no coincident face), then back.
+    let mut d = doc.clone();
+    if let FeatureKind::Cylinder { radius, .. } = &mut d.feature_mut(bore).unwrap().kind {
+        *radius = "3.5".into();
+    }
+    check("bore wider", &d, &mut model);
+    check("bore back", &doc, &mut model);
+    // The tube removed.
+    let mut d = doc.clone();
+    d.feature_mut(tube).unwrap().suppressed = true;
+    d.feature_mut(bore).unwrap().suppressed = true;
+    check("tube suppressed", &d, &mut model);
+    check("tube back", &doc, &mut model);
+    // The screw before the tube: the neighbour comes after the thread's body in the model.
+    let mut d = doc.clone();
+    let at = d.features.iter().position(|f| f.id == screw).unwrap();
+    let moved = d.features.remove(at);
+    let first = d.features.iter().position(|f| f.id == tube).unwrap();
+    d.features.insert(first, moved);
+    check("screw before the tube", &d, &mut model);
+    check("order back", &doc, &mut model);
+    assert!(bad.is_empty(), "a model edited beside a thread differs from a fresh evaluation: {bad:#?}");
+}
