@@ -6633,3 +6633,44 @@ fn probe_outline_iso_angles_and_partial() {
         probe_outline_say(&mut s, &format!("cut rod {side}"), want, &v, json!({"linear": {"a": outline_line(json!([20, 6, 0]), side), "b": [0, -10, 20], "direction": "vertical"}}));
     }
 }
+
+#[test]
+fn second_probe_outline_detail_break_chain() {
+    let (mut s, view) = rod_and_bar();
+    let v = ids::encode(view);
+    let p = json!({"parent": v, "boundary": {"circle": {"centre": [0, 10], "radius": 20}}, "scale": "2:1", "place": {"at": [300, 200]}});
+    let d = run(&mut s, "drawing.view.detail", p)["view"].as_str().unwrap().to_string();
+    probe_outline_say(&mut s, "detail control, corner to rim centre", "20", &d, json!({"linear": {"a": {"centre": {"body": "Rod", "index": round_index_on(&s, "Rod", [0.0, 0.0, 0.0], 6.0)}}, "b": [0, -10, 20], "direction": "vertical"}}));
+    let wide = json!({"parent": v, "boundary": {"circle": {"centre": [25, 10], "radius": 35}}, "scale": "1:1", "place": {"at": [300, 60]}});
+    let w = run(&mut s, "drawing.view.detail", wide)["view"].as_str().unwrap().to_string();
+    probe_outline_say(&mut s, "detail reaching the rod's middle", "14", &w, json!({"linear": {"a": outline_line(json!(ROD), "left"), "b": [0, -10, 20], "direction": "vertical"}}));
+
+    // A shaft alone, then with a break over its middle; from its line to its own end circle's centre.
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"radius": 6, "height": 100, "base": [0, 0, 0], "axis": "X", "operation": "new", "body_name": "Rod"}));
+    let (mut s, view) = drawn_from_the_front(s);
+    let v = ids::encode(view);
+    let centre = json!({"centre": {"body": "Rod", "index": round_index_on(&s, "Rod", [0.0, 0.0, 0.0], 6.0)}});
+    let kind = json!({"linear": {"a": outline_line(json!(ROD), "left"), "b": centre, "direction": "vertical"}});
+    probe_outline_say(&mut s, "shaft unbroken", "6", &v, kind.clone());
+    let b = json!({"view": v, "angle_rad": -std::f64::consts::FRAC_PI_2, "breaks": [{"start": 40, "end": 70, "gap_mm": 5}]});
+    println!("PROBE break over a placed one: want made; got {:?}", s.execute("drawing.view.break", &b).map(|_| "made").map_err(|e| e.to_string()));
+    let (mut s2, view) = {
+        let mut t = Session::default();
+        run(&mut t, "solid.cylinder", json!({"radius": 6, "height": 100, "base": [0, 0, 0], "axis": "X", "operation": "new", "body_name": "Rod"}));
+        drawn_from_the_front(t)
+    };
+    let mut b = b;
+    b["view"] = json!(ids::encode(view));
+    println!("PROBE break first: {:?}", s2.execute("drawing.view.break", &b).map(|_| "made").map_err(|e| e.to_string()));
+    probe_outline_say(&mut s2, "shaft broken in the middle", "6", &ids::encode(view), kind);
+    probe_outline_say(&mut s2, "shaft broken, cylinder control", "12", &ids::encode(view), json!({"cylinder": {"face": ROD}}));
+
+    // A file with an outline as a chain's point.
+    let (mut s, view) = rod_and_bar();
+    let added = add(&mut s, view, json!({"linear": {"a": outline_line(json!(ROD), "left"), "b": [0, -10, 20], "direction": "vertical"}}));
+    let mut d = (**s.drawing("test").unwrap()).clone();
+    let DimensionKind::Linear { a, b, .. } = d.dimensions[0].kind.clone() else { panic!() };
+    Arc::make_mut(&mut d.dimensions[0]).kind = DimensionKind::Chain { points: vec![a, b.clone(), b], direction: LinearDirection::Vertical };
+    println!("PROBE outline in a chain of a file, {}: validate {:?}", added["status"], d.validate().map_err(|e| e.to_string()));
+}
