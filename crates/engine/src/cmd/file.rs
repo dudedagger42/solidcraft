@@ -2682,6 +2682,10 @@ fn open(s: &mut Session, p: &Value) -> Result<Value> {
         (None, None) => return Err(EngineError::Other(format!("{path}: the design could not be opened"))),
     }
     .located_with(Some(path), checked.chain.clone());
+    // A model this build saved that holds a body in another component than the design records
+    // (#33535) is shown as saved, and evaluated beside the window as another build's is: nothing
+    // else would evaluate the design until the first edit.
+    let stamps_stale = !rebuild && !opened.model.stamps_hold(&opened.doc);
     // A kept model this open did not take (one kept under another check mode) is no reason to
     // leave the file's model uncompared: the design was evaluated here.
     let kept_taken = kept_current && opened.model.recomputed == 0;
@@ -2706,6 +2710,8 @@ fn open(s: &mut Session, p: &Value) -> Result<Value> {
         // A model saved while its checks ran is no model to keep a body as.
         let saved = if from_file { file.stale.filter(|m| !m.is_unchecked()) } else { None };
         s.recheck = super::open_saved_model::Recheck::start(s.doc.clone(), saved, s.model.state(), s.validation());
+    } else if stamps_stale {
+        s.recheck = super::open_saved_model::Recheck::start(s.doc.clone(), None, s.model.state(), s.validation());
     }
     Ok(reply)
 }

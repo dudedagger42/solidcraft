@@ -223,6 +223,9 @@ impl OpenSteps {
             // `Session::opened` keeps.
             self.model.evaluate_shared(&self.doc);
         }
+        // A model taken as saved that holds a body in another component than the design records
+        // (#33535) is evaluated beside the window, as another build's model is.
+        let stamps_stale = !evaluated && !self.model.stamps_hold(&self.doc);
         let opened = Session { linked_bodies: self.linked_bodies, ..Session::with_model(self.doc, self.visibility, self.model) }
             .located_with(Some(&self.path), self.checked.chain.clone());
         let keep = self.kept.filter(|_| evaluated).and_then(|kept| kept.prepare(&opened));
@@ -238,6 +241,8 @@ impl OpenSteps {
         if rebuild {
             let saved = self.taken.filter(|m| !m.is_unchecked());
             s.recheck = super::super::open_saved_model::Recheck::start(s.doc.clone(), saved, s.model.state(), s.validation());
+        } else if stamps_stale {
+            s.recheck = super::super::open_saved_model::Recheck::start(s.doc.clone(), None, s.model.state(), s.validation());
         }
         Ok(reply)
     }

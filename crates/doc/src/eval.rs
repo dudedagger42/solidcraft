@@ -11154,7 +11154,7 @@ impl Model {
     }
 
     /// Whether every result's bodies are in the components `doc` records for them ([`Stamps`]).
-    pub(crate) fn stamps_hold(&self, doc: &Document) -> bool {
+    pub fn stamps_hold(&self, doc: &Document) -> bool {
         let stamps = Stamps::since(self.stamped_records.as_ref(), &doc.body_components);
         if stamps.changed.as_ref().is_some_and(|c| c.is_empty()) {
             return true;
