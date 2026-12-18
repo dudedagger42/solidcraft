@@ -2658,7 +2658,7 @@ fn open(s: &mut Session, p: &Value) -> Result<Value> {
         None => (None, Some(doc)),
     };
     let rebuild = leapt.is_some();
-    let opened = match (leapt, doc) {
+    let mut opened = match (leapt, doc) {
         (Some(session), _) => session,
         (None, Some(doc)) => {
             // Otherwise another build's model is shown view-only while this build evaluates the
@@ -2682,11 +2682,19 @@ fn open(s: &mut Session, p: &Value) -> Result<Value> {
         (None, None) => return Err(EngineError::Other(format!("{path}: the design could not be opened"))),
     }
     .located_with(Some(path), checked.chain.clone());
+    // A model this build saved that holds a body in another component than the design records
+    // (#33535): a window shows it as saved and evaluates the design beside itself, as for another
+    // build's model. Without a window nothing would evaluate the design until the first edit, so
+    // it is evaluated here, before the open answers.
+    let stamps_stale = !rebuild && !opened.model.stamps_hold(&opened.doc);
     // A kept model this open did not take (one kept under another check mode) is no reason to
     // leave the file's model uncompared: the design was evaluated here.
     let kept_taken = kept_current && opened.model.recomputed == 0;
     if !kept_taken {
         read_stale(&mut file.stale, &mut unread);
+    }
+    if stamps_stale && !windowed {
+        opened.model.evaluate_shared(&opened.doc);
     }
     // Another build's model taken as it is is never kept as this build's, even when it evaluated
     // the features whose state a thinned file left out: its rebuild beside the window decides.
@@ -2706,6 +2714,8 @@ fn open(s: &mut Session, p: &Value) -> Result<Value> {
         // A model saved while its checks ran is no model to keep a body as.
         let saved = if from_file { file.stale.filter(|m| !m.is_unchecked()) } else { None };
         s.recheck = super::open_saved_model::Recheck::start(s.doc.clone(), saved, s.model.state(), s.validation());
+    } else if stamps_stale && windowed {
+        s.recheck = super::open_saved_model::Recheck::start(s.doc.clone(), None, s.model.state(), s.validation());
     }
     Ok(reply)
 }
