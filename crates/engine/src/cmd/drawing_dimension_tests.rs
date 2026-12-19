@@ -132,6 +132,69 @@ fn changing_the_sheet_size_keeps_how_a_dimension_reads() {
     scene_shows(&mut s, "80.00");
 }
 
+/// A drawing of the box in millimetres with one 80 mm dimension on "Sheet 1" (A3): the session and a
+/// check that the dimension is drawn with the given text.
+fn dimension_on_a3() -> (Session, impl Fn(&mut Session, &str)) {
+    let (mut s, view) = front_view();
+    run(&mut s, "drawing.set", json!({"units": "mm"}));
+    let dimension = add(&mut s, view, json!({"overall": {"body": "Box", "direction": "horizontal"}}));
+    let id = ids::decode(dimension["dimension"].as_str().unwrap()).unwrap();
+    let scene_shows = move |s: &mut Session, text: &str| {
+        let scene = run(s, "drawing.scene", json!({"sheet": "Sheet 1"}));
+        let group = scene["scene"]["groups"].as_array().unwrap().iter().find(|group| group["object"] == id).unwrap();
+        assert!(group["items"].as_array().unwrap().iter().any(|item| item["text"] == text), "{group}");
+    };
+    scene_shows(&mut s, "80.00");
+    (s, scene_shows)
+}
+
+fn saved_profile(s: &Session) -> bool {
+    s.drawing("test").unwrap().drafting_profile.is_some()
+}
+
+#[test]
+fn reordering_the_sheets_keeps_how_a_dimension_reads_and_undo_restores_it() {
+    let (mut s, scene_shows) = dimension_on_a3();
+    run(&mut s, "drawing.sheet.add", json!({"name": "Cover", "size": {"standard": "ansi_b"}}));
+    assert!(!saved_profile(&s));
+    let both: Vec<String> = s.drawing("test").unwrap().sheets.iter().rev().map(|sheet| ids::encode(sheet.id)).collect();
+    run(&mut s, "drawing.sheet.reorder", json!({"sheets": both}));
+    scene_shows(&mut s, "80.00");
+    assert!(saved_profile(&s));
+    run(&mut s, "edit.undo", json!({}));
+    assert!(!saved_profile(&s));
+}
+
+#[test]
+fn deleting_the_first_sheet_keeps_how_a_dimension_reads_and_undo_restores_it() {
+    let (mut s, scene_shows) = dimension_on_a3();
+    run(&mut s, "drawing.sheet.add", json!({"name": "Cover"}));
+    let both: Vec<String> = s.drawing("test").unwrap().sheets.iter().rev().map(|sheet| ids::encode(sheet.id)).collect();
+    run(&mut s, "drawing.sheet.reorder", json!({"sheets": both}));
+    run(&mut s, "drawing.sheet.set", json!({"sheet": "Sheet 1", "size": {"standard": "ansi_b"}}));
+    assert!(!saved_profile(&s));
+    run(&mut s, "drawing.sheet.delete", json!({"sheet": "Cover"}));
+    scene_shows(&mut s, "80.00");
+    assert!(saved_profile(&s));
+    run(&mut s, "edit.undo", json!({}));
+    assert!(!saved_profile(&s));
+}
+
+#[test]
+fn a_standard_chosen_after_a_paper_change_still_decides_how_a_dimension_reads() {
+    let (mut s, scene_shows) = dimension_on_a3();
+    run(&mut s, "drawing.sheet.set", json!({"sheet": "Sheet 1", "size": {"standard": "ansi_b"}}));
+    scene_shows(&mut s, "80.00");
+    run(&mut s, "drawing.gdt.standard", json!({"standard": "asme"}));
+    scene_shows(&mut s, "80");
+    run(&mut s, "drawing.gdt.standard", json!({"standard": "iso"}));
+    scene_shows(&mut s, "80.00");
+    // A profile chosen on purpose is not the paper's to move or the standard's to drop.
+    run(&mut s, "drawing.set", json!({"profile": "iso_129_1"}));
+    run(&mut s, "drawing.gdt.standard", json!({"standard": "asme"}));
+    assert_eq!(s.drawing("test").unwrap().drafting_profile().id, "iso_129_1");
+}
+
 /// The index of the box's edge from `a` to `b`, as `{body, index}` names it.
 fn edge_index(s: &Session, a: [f64; 3], b: [f64; 3]) -> usize {
     let (a, b) = (Vec3::from(a), Vec3::from(b));

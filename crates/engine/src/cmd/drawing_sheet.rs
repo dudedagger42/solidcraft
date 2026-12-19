@@ -254,7 +254,7 @@ fn set(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "drawing.sheet.set";
     check_documents(s, cmd, p)?;
     let before = s.drawing(cmd)?.clone();
-    let (id, room, lost) = s.edit_drawing(cmd, |d| {
+    let (id, room, lost) = s.edit_drawing(cmd, |d| d.keeping_profile(|d| {
         let at = sheet_at(cmd, d, p, "sheet")?;
         let sheet = Arc::make_mut(d.sheets.get_mut(at).ok_or_else(|| bad(cmd, "no such sheet"))?);
         let was = (sheet.sheet, sheet.title_block.clone());
@@ -267,7 +267,7 @@ fn set(s: &mut Session, p: &Value) -> Result<Value> {
         // A logo goes with the block that showed it.
         d.drop_unused_images();
         Ok(changed)
-    })?;
+    }))?;
     // Only a change of paper or block changes the room views have, and only a change of scale their
     // size, on whichever sheet they are; each view measured once.
     let d = s.drawing(cmd)?;
@@ -284,7 +284,7 @@ fn set(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn reorder(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "drawing.sheet.reorder";
-    s.edit_drawing(cmd, |d| {
+    s.edit_drawing(cmd, |d| d.keeping_profile(|d| {
         let every = || bad(cmd, "`sheets` must list every sheet's id once");
         let order: Vec<u64> = p
             .get("sheets")
@@ -304,7 +304,7 @@ fn reorder(s: &mut Session, p: &Value) -> Result<Value> {
         }
         d.sheets = sheets;
         Ok(())
-    })?;
+    }))?;
     answer(s, cmd, None, Vec::new(), Vec::new())
 }
 
@@ -322,7 +322,7 @@ fn delete(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "drawing.sheet.delete";
     let with_contents = contents_delete(cmd, p, "the sheet goes with everything on it")?;
     let editing = s.active_sheet_sketch.clone();
-    s.edit_drawing(cmd, |d| {
+    s.edit_drawing(cmd, |d| d.keeping_profile(|d| {
         let at = sheet_at(cmd, d, p, "sheet")?;
         if d.sheets.len() <= 1 {
             return Err(bad(cmd, "a drawing keeps at least one sheet"));
@@ -353,7 +353,7 @@ fn delete(s: &mut Session, p: &Value) -> Result<Value> {
         }
         d.remove_sheet(sheet.id);
         Ok(())
-    })?;
+    }))?;
     answer(s, cmd, None, Vec::new(), Vec::new())
 }
 

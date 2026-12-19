@@ -644,6 +644,33 @@ impl Drawing {
         })
     }
 
+    /// Runs `change`, then keeps how dimensions read if it moved the paper-derived profile of a drawing
+    /// with no profile of its own (#33961): the profile in use before is saved, so a paper change moves
+    /// the labels, GD&T and text direction but not the decimals. [`Drawing::choose_gdt_standard`] lets
+    /// that saved profile go again.
+    pub fn keeping_profile<R>(&mut self, change: impl FnOnce(&mut Self) -> R) -> R {
+        let before = self.drafting_profile.is_none().then(|| self.drafting_profile().clone());
+        let result = change(self);
+        if let Some(before) = before
+            && self.drafting_profile.is_none()
+            && *self.drafting_profile() != before
+        {
+            self.drafting_profile = Some(before);
+        }
+        result
+    }
+
+    /// Chooses the standard GD&T reads in. A saved profile that is only the built-in for ISO or ASME
+    /// (what [`Drawing::keeping_profile`] saves) is dropped, so the standard decides how dimensions read
+    /// again; any other saved profile stays.
+    pub fn choose_gdt_standard(&mut self, standard: solidcraft_geom::gdt::Standard) {
+        let [default, _, asme] = DraftingProfile::built_ins();
+        if self.drafting_profile.as_ref().is_some_and(|profile| profile == default || profile == asme) {
+            self.drafting_profile = None;
+        }
+        self.gdt_standard = Some(standard);
+    }
+
     /// The effective profile for inspection, with a refusal when a newer file's profile was retained unread.
     pub fn readable_drafting_profile(&self) -> Result<&DraftingProfile> {
         if self.newer_file.as_ref().is_some_and(|file| file.has_unread_profile()) {

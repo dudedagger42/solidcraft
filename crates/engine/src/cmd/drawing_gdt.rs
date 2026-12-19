@@ -407,7 +407,7 @@ fn standard(s: &mut Session, p: &Value) -> Result<Value> {
     let before = refused(record);
     if changed {
         s.edit_drawing(STANDARD, |d| {
-            d.gdt_standard = Some(wanted);
+            d.choose_gdt_standard(wanted);
             Ok(())
         })?;
     }
