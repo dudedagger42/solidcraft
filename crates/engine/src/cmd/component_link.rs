@@ -8811,6 +8811,11 @@ mod tests {
         // A window's `doc.open` shows the model as saved and evaluates beside the window.
         let mut windowed = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
         run(&mut windowed, "doc.open", json!({"path": stale_path}));
+        {
+            let direct = solidcraft_doc::Model::adopt(&moved, &stale);
+            eprintln!("DIAG direct={:?} ", direct.as_ref().map(|m| (m.last_recomputed, m.is_current(&moved), m.stamps_hold(&moved))).map_err(|e| e.to_string()));
+            eprintln!("DIAG windowed last={} rechecking={} current={} bc={:?} comps={:?}", windowed.model.last_recomputed, windowed.rechecking(), windowed.model.is_current(&windowed.doc), windowed.doc.body_components, components(&windowed));
+        }
         assert_eq!(components(&windowed), saved_as, "shown as saved");
         assert!(!windowed.model.is_current(&windowed.doc));
         assert!(windowed.rechecking(), "the evaluation is set up with no edit");
