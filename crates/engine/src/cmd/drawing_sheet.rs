@@ -254,20 +254,22 @@ fn set(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "drawing.sheet.set";
     check_documents(s, cmd, p)?;
     let before = s.drawing(cmd)?.clone();
-    let (id, room, lost) = s.edit_drawing(cmd, |d| d.keeping_profile(|d| {
-        let at = sheet_at(cmd, d, p, "sheet")?;
-        let sheet = Arc::make_mut(d.sheets.get_mut(at).ok_or_else(|| bad(cmd, "no such sheet"))?);
-        let was = (sheet.sheet, sheet.title_block.clone());
-        let was_scale = sheet.scale;
-        let lost = apply(cmd, sheet, p)?;
-        let changed = (sheet.id, (sheet.sheet, sheet.title_block.clone()) != was, lost);
-        if let (Some(scale), None) = (was_scale, sheet.scale) {
-            d.keep_scale(changed.0, scale);
-        }
-        // A logo goes with the block that showed it.
-        d.drop_unused_images();
-        Ok(changed)
-    }))?;
+    let (id, room, lost) = s.edit_drawing(cmd, |d| {
+        d.keeping_profile(|d| {
+            let at = sheet_at(cmd, d, p, "sheet")?;
+            let sheet = Arc::make_mut(d.sheets.get_mut(at).ok_or_else(|| bad(cmd, "no such sheet"))?);
+            let was = (sheet.sheet, sheet.title_block.clone());
+            let was_scale = sheet.scale;
+            let lost = apply(cmd, sheet, p)?;
+            let changed = (sheet.id, (sheet.sheet, sheet.title_block.clone()) != was, lost);
+            if let (Some(scale), None) = (was_scale, sheet.scale) {
+                d.keep_scale(changed.0, scale);
+            }
+            // A logo goes with the block that showed it.
+            d.drop_unused_images();
+            Ok(changed)
+        })
+    })?;
     // Only a change of paper or block changes the room views have, and only a change of scale their
     // size, on whichever sheet they are; each view measured once.
     let d = s.drawing(cmd)?;
@@ -284,27 +286,29 @@ fn set(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn reorder(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "drawing.sheet.reorder";
-    s.edit_drawing(cmd, |d| d.keeping_profile(|d| {
-        let every = || bad(cmd, "`sheets` must list every sheet's id once");
-        let order: Vec<u64> = p
-            .get("sheets")
-            .and_then(Value::as_array)
-            .ok_or_else(every)?
-            .iter()
-            .map(|v| v.as_str().and_then(ids::decode))
-            .collect::<Option<_>>()
-            .ok_or_else(every)?;
-        let mut sheets = Vec::with_capacity(order.len());
-        for id in &order {
-            let at = d.sheets.iter().position(|s| s.id == *id).ok_or_else(every)?;
-            sheets.push(d.sheets.remove(at));
-        }
-        if !d.sheets.is_empty() {
-            return Err(every());
-        }
-        d.sheets = sheets;
-        Ok(())
-    }))?;
+    s.edit_drawing(cmd, |d| {
+        d.keeping_profile(|d| {
+            let every = || bad(cmd, "`sheets` must list every sheet's id once");
+            let order: Vec<u64> = p
+                .get("sheets")
+                .and_then(Value::as_array)
+                .ok_or_else(every)?
+                .iter()
+                .map(|v| v.as_str().and_then(ids::decode))
+                .collect::<Option<_>>()
+                .ok_or_else(every)?;
+            let mut sheets = Vec::with_capacity(order.len());
+            for id in &order {
+                let at = d.sheets.iter().position(|s| s.id == *id).ok_or_else(every)?;
+                sheets.push(d.sheets.remove(at));
+            }
+            if !d.sheets.is_empty() {
+                return Err(every());
+            }
+            d.sheets = sheets;
+            Ok(())
+        })
+    })?;
     answer(s, cmd, None, Vec::new(), Vec::new())
 }
 
@@ -322,38 +326,40 @@ fn delete(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "drawing.sheet.delete";
     let with_contents = contents_delete(cmd, p, "the sheet goes with everything on it")?;
     let editing = s.active_sheet_sketch.clone();
-    s.edit_drawing(cmd, |d| d.keeping_profile(|d| {
-        let at = sheet_at(cmd, d, p, "sheet")?;
-        if d.sheets.len() <= 1 {
-            return Err(bad(cmd, "a drawing keeps at least one sheet"));
-        }
-        let Some(sheet) = d.sheets.get(at).cloned() else { return Ok(()) };
-        let on = d.on_sheet(sheet.id);
-        if editing.as_ref().is_some_and(|entry| entry.goes_with(d.id, &on)) {
-            return Err(bad(cmd, "finish or cancel the sheet sketch before deleting its sheet"));
-        }
-        if !on.is_empty() && !with_contents {
-            let what = listed(&on);
-            return Err(bad(cmd, format!("sheet `{}` has {what} on it: give `\"contents\": \"delete\"` to delete them with it", sheet.name)));
-        }
-        // Nothing on another sheet goes with it: a view there projected or cut from one of its views would
-        // be left without its parent.
-        let elsewhere: Vec<u64> = d
-            .views
-            .iter()
-            .filter(|v| v.sheet != sheet.id && v.kind.parent().is_some_and(|parent| on.views.binary_search(&parent).is_ok()))
-            .map(|v| v.id)
-            .collect();
-        if !elsewhere.is_empty() {
-            let views = named(&elsewhere);
-            return Err(bad(
-                cmd,
-                format!("sheet `{}`'s views have views projected or cut from them on other sheets ({views}): move or delete those first", sheet.name),
-            ));
-        }
-        d.remove_sheet(sheet.id);
-        Ok(())
-    }))?;
+    s.edit_drawing(cmd, |d| {
+        d.keeping_profile(|d| {
+            let at = sheet_at(cmd, d, p, "sheet")?;
+            if d.sheets.len() <= 1 {
+                return Err(bad(cmd, "a drawing keeps at least one sheet"));
+            }
+            let Some(sheet) = d.sheets.get(at).cloned() else { return Ok(()) };
+            let on = d.on_sheet(sheet.id);
+            if editing.as_ref().is_some_and(|entry| entry.goes_with(d.id, &on)) {
+                return Err(bad(cmd, "finish or cancel the sheet sketch before deleting its sheet"));
+            }
+            if !on.is_empty() && !with_contents {
+                let what = listed(&on);
+                return Err(bad(cmd, format!("sheet `{}` has {what} on it: give `\"contents\": \"delete\"` to delete them with it", sheet.name)));
+            }
+            // Nothing on another sheet goes with it: a view there projected or cut from one of its views would
+            // be left without its parent.
+            let elsewhere: Vec<u64> = d
+                .views
+                .iter()
+                .filter(|v| v.sheet != sheet.id && v.kind.parent().is_some_and(|parent| on.views.binary_search(&parent).is_ok()))
+                .map(|v| v.id)
+                .collect();
+            if !elsewhere.is_empty() {
+                let views = named(&elsewhere);
+                return Err(bad(
+                    cmd,
+                    format!("sheet `{}`'s views have views projected or cut from them on other sheets ({views}): move or delete those first", sheet.name),
+                ));
+            }
+            d.remove_sheet(sheet.id);
+            Ok(())
+        })
+    })?;
     answer(s, cmd, None, Vec::new(), Vec::new())
 }
 
