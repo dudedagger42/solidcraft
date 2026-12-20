@@ -150,9 +150,6 @@ fn centre_round(app: &SolveApp, picked: &Picked) -> Option<Shape> {
         return None;
     }
     let (first, last) = (picked.stroke.first()?.point_at(0.0), picked.stroke.last()?.point_at(1.0));
-    if first.dist(last) > 1e-6 {
-        return Some(Shape::Ellipse(None));
-    }
     let points = picked.stroke.iter().flat_map(|seg| (0..=24).map(|i| seg.point_at(f64::from(i) / 24.0)));
     let (lo, hi) = points.fold((first, first), |(lo, hi), p| (Vec2::new(lo.x.min(p.x), lo.y.min(p.y)), Vec2::new(hi.x.max(p.x), hi.y.max(p.y))));
     Some(Shape::Ellipse(Some((lo + hi) * 0.5)))
