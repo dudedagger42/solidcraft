@@ -3,8 +3,12 @@
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod remote;
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use serde_json::{Value, json};
 use solidcraft_engine::Session;
+use solidcraft_engine::doc::progress;
 use solidcraft_engine::schema::ParamCheck;
 use solidcraft_engine::view::Guides;
 use solidcraft_viewport::StandardView;
@@ -207,6 +211,8 @@ pub struct Headless {
     /// The design as the last step's `delta` left it ([`Backend::step_state`]): the next one
     /// measures only the bodies that are not the very same as there.
     last_step: Option<std::sync::Arc<solidcraft_engine::step_delta::StepState>>,
+    /// Set when the client cancels the request being handled.
+    cancel: Option<Arc<AtomicBool>>,
 }
 
 impl Default for Headless {
@@ -225,7 +231,8 @@ impl Headless {
             }
             Err(e) => session.log.push(format!("image host unavailable: {e}")),
         }
-        Headless { session, view: StandardView::Iso, panels: solidcraft_engine::panels::commands::InMemoryPanelBackend::empty(), last_step: None }
+        let panels = solidcraft_engine::panels::commands::InMemoryPanelBackend::empty();
+        Headless { session, view: StandardView::Iso, panels, last_step: None, cancel: None }
     }
     pub fn with_panels(mut self, panels: solidcraft_engine::panels::commands::InMemoryPanelBackend) -> Self {
         self.panels = Ok(panels);
@@ -238,6 +245,41 @@ impl Headless {
         } else {
             self.session.execute(id, params).map_err(|e| e.to_string())
         }
+    }
+    /// Run one command of the headless session, stopping it if the client cancels the request
+    /// (`notifications/cancelled`), which leaves the design as it was.
+    ///
+    /// A design change is computed on a copy first ([`Session::ahead_for`]), as the desktop app
+    /// does off its window thread, and a cancelled copy is dropped. A cancel that arrives after
+    /// that computation is too late: the command is then applied whole. A command that only
+    /// reads runs on the session itself. Any other (a save, an export, an import) runs to its end.
+    fn execute_cancellable(&mut self, id: &str, params: &Value) -> Result<Value, String> {
+        // A flag already set is for a request cancelled before this call: what that request
+        // still runs puts the design back, and must not be stopped.
+        let Some(cancel) = self.cancel.clone().filter(|c| !c.load(Ordering::SeqCst)) else {
+            return self.session.execute(id, params).map_err(|e| e.to_string());
+        };
+        // A stale model would be evaluated by the read itself, and a cancel would cut that short.
+        if solidcraft_engine::control_pending::command_reads_only(id) && !self.session.model.is_stale() {
+            return watched(&cancel, || self.session.execute(id, params)).0.map_err(|e| e.to_string());
+        }
+        if !solidcraft_engine::computes_ahead(id, params) {
+            return self.session.execute(id, params).map_err(|e| e.to_string());
+        }
+        let ahead = self.session.ahead_for(&[(id.to_string(), params.clone())]);
+        let kept = ahead.kept();
+        let (_, cancelled) = watched(&cancel, || ahead.replies(&[(id.to_string(), params.clone())]));
+        if cancelled {
+            let id = solidcraft_engine::find_command(id).map_or(id, |spec| spec.id);
+            return Err(solidcraft_engine::EngineError::Cancelled(id.into()).to_string());
+        }
+        // Run for real, taking what the copy computed. A command that failed there fails here
+        // too, with the session's own error.
+        let before = self.session.model.kept();
+        self.session.model.keep(Some(kept));
+        let result = self.session.execute(id, params).map_err(|e| e.to_string());
+        self.session.model.keep(before);
+        result
     }
     fn panel_sequence(&mut self, method: &str, p: &Value, steps: &[Value]) -> Result<Value, String> {
         use solidcraft_engine::panels::{Rule, commands, error};
@@ -279,6 +321,38 @@ impl Headless {
     }
 }
 
+/// How often a running command looks at its request's cancel flag.
+#[cfg(not(target_arch = "wasm32"))]
+const CANCEL_POLL: std::time::Duration = std::time::Duration::from_millis(20);
+
+/// Run `f` so that setting `cancel` stops it, its kernel work included. Returns what `f` returned
+/// and whether it was cancelled by then.
+fn watched<R>(cancel: &AtomicBool, f: impl FnOnce() -> R) -> (R, bool) {
+    // A caller already watching this thread keeps its own progress, which is then cancelled.
+    let progress = progress::current().unwrap_or_default();
+    #[cfg(not(target_arch = "wasm32"))]
+    let result = std::thread::scope(|scope| {
+        let (done, running) = std::sync::mpsc::channel::<()>();
+        let watching = progress.clone();
+        // With no thread to watch from, `f` runs to its end.
+        let _ = std::thread::Builder::new().name("mcp cancel watch".into()).spawn_scoped(scope, move || {
+            while running.recv_timeout(CANCEL_POLL) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                if cancel.load(Ordering::SeqCst) {
+                    watching.cancel();
+                    break;
+                }
+            }
+        });
+        let result = progress::watch(progress.clone(), f);
+        drop(done);
+        result
+    });
+    #[cfg(target_arch = "wasm32")]
+    let result = progress::watch(progress.clone(), f);
+    let cancelled = progress.is_cancelled() || cancel.load(Ordering::SeqCst);
+    (result, cancelled)
+}
+
 fn step_command(step: &Value) -> Option<&str> {
     step.get("command").or_else(|| step.get("id")).and_then(Value::as_str)
 }
@@ -312,7 +386,7 @@ impl Headless {
         match method {
             "engine.execute" | "command" => {
                 let id = str_p("command").ok_or("missing `command`")?;
-                s.execute(id, &call_params(&p)?).map_err(|e| e.to_string())
+                self.execute_cancellable(id, &call_params(&p)?)
             }
             "engine.script" => s.run_script(&p).map(Value::from).map_err(|e| e.to_string()),
             "engine.commands" => s.execute("engine.commands", &json!({})).map_err(|e| e.to_string()),
@@ -395,7 +469,9 @@ impl Headless {
             // is ever left running.
             "control.running" => Ok(json!({"running": []})),
             "control.pending" => Ok(json!({"pending": null})),
-            "control.cancel" => Err("nothing can be cancelled in headless mode: each call runs to its end before it returns".into()),
+            "control.cancel" => Err("`cancel` can't reach a headless session, which takes it only after the call before it has ended. \
+                                     To stop a call, send MCP `notifications/cancelled` with its request id"
+                .into()),
             other => Err(format!("unknown method `{other}`")),
         }
     }
@@ -450,6 +526,9 @@ impl Backend for Headless {
     }
     fn in_process(&self) -> bool {
         true
+    }
+    fn set_cancel_flag(&mut self, cancel: Option<Arc<AtomicBool>>) {
+        self.cancel = cancel;
     }
     fn step_state(&mut self) -> Option<std::sync::Arc<solidcraft_engine::step_delta::StepState>> {
         let now = std::sync::Arc::new(solidcraft_engine::step_delta::StepState::take(&self.session, self.last_step.as_deref()));

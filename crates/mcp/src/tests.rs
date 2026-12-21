@@ -8680,8 +8680,9 @@ impl crate::Backend for HeldBackend {
 }
 
 /// Two boxes, then the tool call `name`/`args`, held while `held` evaluates feature `hold_at`
-/// and cancelled by `notifications/cancelled`. The design, its revision and its undo history
-/// must be as before. Returns the cancelled call's reply.
+/// and cancelled by `notifications/cancelled`. The design and its undo history must be as before,
+/// and, but for a `batch`, its revision (rolling a batch back moves it, as for any failed step).
+/// Returns the cancelled call's reply.
 fn cancel_held_call(held: &'static str, hold_at: usize, name: &str, args: Value) -> Value {
     use std::io::{BufRead, Write};
     use std::time::{Duration, Instant};
@@ -8747,7 +8748,10 @@ fn cancel_held_call(held: &'static str, hold_at: usize, name: &str, args: Value)
     send(request(5, "inspect_design", inspect.clone()));
     assert_eq!(read()["result"]["content"], design, "the design is as it was");
     send(request(6, "execute", revision));
-    assert_eq!(read()["result"]["content"], revision_before, "the revision is as it was");
+    let revision_after = read()["result"]["content"].clone();
+    if name != "batch" {
+        assert_eq!(revision_after, revision_before, "the revision is as it was");
+    }
     // The undo history too: nothing to redo, and one undo takes back the second box.
     send(request(7, "execute", json!({"command": "edit.redo"})));
     assert_eq!(read()["result"]["isError"], true);

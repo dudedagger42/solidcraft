@@ -767,7 +767,7 @@ pub fn tool_definitions_with(opts: Options) -> Vec<Value> {
              though a stopped export may still write its file. One already applying on the window thread can't be \
              cancelled: the error says so, and it will still finish. With `connection` (and `id`) from `running`, \
              cancels that request of another client of the same app instead (one a lost session left running). \
-             Headless calls always run to their end, so there is nothing to cancel.",
+             Headless calls can't be cancelled with this tool: send MCP `notifications/cancelled` instead.",
             object(
                 json!({
                     "connection": {"type": "integer", "description": "Another client's connection, from `running`"},
@@ -3666,6 +3666,10 @@ fn batch_run(
                 Err(e) => {
                     if watch.is_some() {
                         ctx.log_step(batch_row(Some(i), command.unwrap_or_default(), &params, Err(&e)));
+                    }
+                    // The cancel stopped this step part way: answered as a cancel between steps is.
+                    if ctx.is_cancelled() && b.in_process() {
+                        return cancel_batch(b, start, dry_checkpoint, rollback, timed, rows, clock.ms(), steps, results, i);
                     }
                     // A step still running in the app was not cancelled: the rollback first waits for
                     // it (the backend does), so a restored checkpoint takes it back too.
