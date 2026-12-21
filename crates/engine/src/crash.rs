@@ -110,6 +110,16 @@ pub struct Summary {
     /// startup step, or the native crash was in a graphics driver.
     #[serde(default)]
     pub graphics_failure: bool,
+    /// The startup step the run died in (`startup_phase.step` of its report), if it died starting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub startup_step: Option<String>,
+}
+
+impl Summary {
+    /// An unclean exit in the step that compiles the 3D view's shaders ([`VIEWPORT_PIPELINES`]).
+    pub fn died_in_viewport_pipelines(&self) -> bool {
+        self.kind == "unclean_exit" && self.startup_step.as_deref() == Some(VIEWPORT_PIPELINES)
+    }
 }
 
 struct State {
@@ -128,6 +138,9 @@ struct State {
 
 /// The startup step that ends startup: the app is up and drawing.
 pub const RUNNING: &str = "running";
+
+/// The startup step that compiles the 3D view's shaders, beside the start page.
+pub const VIEWPORT_PIPELINES: &str = "viewport pipelines (shader compile)";
 
 static STATE: OnceLock<State> = OnceLock::new();
 /// The hook is writing a report (a panic inside it must not write another).
@@ -590,7 +603,7 @@ pub const GRAPHICS_STEPS: &[&str] = &[
     "egui renderer (shader compile)",
     "surface configure",
     "first frame (present)",
-    "viewport pipelines (shader compile)",
+    VIEWPORT_PIPELINES,
     "first frame",
 ];
 
@@ -635,6 +648,11 @@ const GRAPHICS_MODULES: &[&str] = &[
     "libvk_swiftshader",
 ];
 
+/// The startup step a report (`report.json`) says the run died in, if it says.
+pub fn startup_step(report: &Value) -> Option<&str> {
+    report.get("startup_phase").and_then(|p| p.get("step")).and_then(Value::as_str)
+}
+
 /// Whether a report (`report.json`) is a graphics failure: a lost device, a run that died in a
 /// graphics startup step ([`GRAPHICS_STEPS`]), or a native crash in a graphics driver
 /// ([`GRAPHICS_MODULES`]).
@@ -646,7 +664,7 @@ pub fn graphics_failure(report: &Value) -> bool {
     if kind != "unclean_exit" {
         return false;
     }
-    let step = report.get("startup_phase").and_then(|p| p.get("step")).and_then(Value::as_str);
+    let step = startup_step(report);
     if step.is_some_and(|s| GRAPHICS_STEPS.contains(&s)) {
         return true;
     }
@@ -2005,6 +2023,7 @@ pub fn list(dir: &Path) -> Vec<Summary> {
                     .filter(|e| !e.is_empty())
                     .map(|e| limited(e, 500)),
                 graphics_failure: graphics_failure(&v),
+                startup_step: startup_step(&v).map(|step| limited(step, 100)),
                 id,
             })
         })

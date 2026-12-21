@@ -313,6 +313,10 @@ pub struct SafeGraphics {
     /// The app build and graphics drivers the failures were counted on ([`Self::for_build`]).
     /// `None` in a record written by 0.52.0 or older, which kept them for good.
     pub build: Option<String>,
+    /// A launch on this build and these drivers died compiling the 3D view's shaders on the
+    /// worker beside the window: compile them on the window's thread. Not cleared by
+    /// [`Self::proved`] (the crash was intermittent); [`Self::for_build`] forgets it.
+    pub pipelines_on_window_thread: bool,
 }
 
 /// Why a launch is in safe graphics mode.
@@ -338,7 +342,16 @@ impl SafeGraphics {
             .filter(|b| matches!(*b, "vulkan" | "dx12" | "gl" | "metal"))
             .map(str::to_string);
         let build = record.get("build").and_then(serde_json::Value::as_str).map(|b| b.chars().take(1024).collect());
-        Self { failures, trial: flag("trial"), sticky: flag("sticky"), next: flag("next"), last_safe: flag("last_safe"), backend, build }
+        Self {
+            failures,
+            trial: flag("trial"),
+            sticky: flag("sticky"),
+            next: flag("next"),
+            last_safe: flag("last_safe"),
+            backend,
+            build,
+            pipelines_on_window_thread: flag("pipelines_on_window_thread"),
+        }
     }
 
     /// Put the record in `graphics`, leaving every other setting as it was.
@@ -353,6 +366,7 @@ impl SafeGraphics {
                 "last_safe": self.last_safe,
                 "backend": self.backend,
                 "build": self.build,
+                "pipelines_on_window_thread": self.pipelines_on_window_thread,
             }),
         );
     }
@@ -369,6 +383,7 @@ impl SafeGraphics {
             return None;
         }
         let forgotten = (self.failures > 0 || self.sticky || self.trial).then_some((self.failures, self.sticky));
+        self.pipelines_on_window_thread = false;
         self.build = Some(build.to_string());
         self.failures = 0;
         self.sticky = false;
@@ -1627,6 +1642,7 @@ mod tests {
             starting: Some(d.clone()),
             backend_attempt: Some((path.clone(), attempt)),
             safe_graphics_record: None,
+            pipelines_on_window_thread: false,
             full_graphics_up: None,
             frames: 0,
             up: false,

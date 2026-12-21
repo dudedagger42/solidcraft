@@ -119,6 +119,9 @@ struct App {
     /// A tracked full-graphics launch: `graphics.json`, where it reports that it proved itself, closed
     /// normally or lost its device (`startup::SafeGraphics`). `None` in safe graphics mode.
     safe_graphics_record: Option<std::path::PathBuf>,
+    /// An earlier launch on this build and these drivers died compiling the 3D view's shaders on
+    /// a worker: compile them on the window's thread (`startup::SafeGraphics`).
+    pipelines_on_window_thread: bool,
     /// When this full-graphics launch reached "app up"; cleared once it proved itself.
     full_graphics_up: Option<std::time::Instant>,
     /// Frames the window has begun, the starting page's included: the first is fitted to the work
@@ -572,7 +575,7 @@ impl eframe::App for App {
                     solidcraft_ui_egui::agent_chat::begin(&mut self.solve);
                 }
                 if !self.setup.settled() {
-                    solidcraft_engine::crash::phase("viewport pipelines (shader compile)");
+                    solidcraft_engine::crash::phase(solidcraft_engine::crash::VIEWPORT_PIPELINES);
                 }
             }
         }
@@ -2407,6 +2410,23 @@ pub fn run() -> eframe::Result {
             solidcraft_engine::crash::install(dir, build)
         })
         .unwrap_or_default();
+    // A launch that died compiling the 3D view's shaders beside the window compiles them on the
+    // window's thread from now on, on this build and these drivers (`startup::SafeGraphics`).
+    // Reports from other builds say nothing about this one.
+    let died_compiling = crashed.iter().any(|s| s.died_in_viewport_pipelines() && s.version == solidcraft_ui_egui::help::VERSION);
+    let pipelines_on_window_thread = match backend_path_for_safe.as_ref() {
+        Some(path) => match startup::update_safe_graphics(path, |record| {
+            record.pipelines_on_window_thread |= died_compiling;
+            record.pipelines_on_window_thread
+        }) {
+            Ok(on_window_thread) => on_window_thread,
+            Err(reason) => {
+                log::warn!("graphics: window-thread shader compile not saved: {reason}");
+                died_compiling
+            }
+        },
+        None => died_compiling,
+    };
     // The recovery folder also holds the reopen guard marker (#5064); read once, reused below.
     let recovery_dir = solidcraft_engine::recovery::default_dir();
     // A crash in native code (a graphics driver) says where it happened: the exception or signal
@@ -2833,6 +2853,7 @@ pub fn run() -> eframe::Result {
             starting,
             backend_attempt: attempt_in_app,
             safe_graphics_record: graphics_path_in_app,
+            pipelines_on_window_thread,
             full_graphics_up: None,
             window_frames: 0,
             frames: 0,
@@ -2949,8 +2970,10 @@ fn gpu_setup(app: &mut SolveApp, rs: &eframe::egui_wgpu::RenderState, saved_samp
 /// Whether the 3D view's pipelines may compile on a worker thread beside the window.
 /// OpenGL shares one WGL/EGL context across the device: running shader compilation and `check_msaa`
 /// on a worker thread bounces that context against the window thread while it paints.
-fn compile_pipelines_off_thread(backend: eframe::wgpu::Backend) -> bool {
-    backend != eframe::wgpu::Backend::Gl
+/// `on_window_thread`: an earlier launch on this build and these drivers died compiling them
+/// there, so every backend compiles them on the window's thread.
+fn compile_pipelines_off_thread(backend: eframe::wgpu::Backend, on_window_thread: bool) -> bool {
+    backend != eframe::wgpu::Backend::Gl && !on_window_thread
 }
 
 /// The 3D view's setup (#1210): the shader compile runs on a [`Worker`] beside the window, whose
@@ -2964,8 +2987,15 @@ fn view_step(a: &mut App, ctx: &egui::Context, gpu: &GpuSetup) -> bool {
     let gpu_meshing = !a.solve.cpu_meshing;
     let (scene_samples, depth_bits) = (gpu.scene_samples, gpu.depth_bits);
     let build = move |rs: &eframe::egui_wgpu::RenderState| {
+        let started = std::time::Instant::now();
         let built = SolveApp::build_wgpu_split(rs, depth_bits, STENCIL_BITS, scene_samples, gpu_meshing);
         solidcraft_ui_egui::gpu::install_picture_renderer(rs);
+        let worker = std::thread::current().name() == Some("viewport pipelines");
+        solidcraft_engine::note!(
+            "SolidCraft graphics: viewport pipelines compiled in {:.0} ms on the {}",
+            started.elapsed().as_secs_f64() * 1000.0,
+            if worker { "worker thread" } else { "window's thread" }
+        );
         built
     };
     let Some(job) = &a.gpu_job else {
@@ -2979,13 +3009,19 @@ fn view_step(a: &mut App, ctx: &egui::Context, gpu: &GpuSetup) -> bool {
         );
         // A new device after a loss is no startup step (`device_recovery`).
         if !a.up {
-            solidcraft_engine::crash::phase("viewport pipelines (shader compile)");
+            solidcraft_engine::crash::phase(solidcraft_engine::crash::VIEWPORT_PIPELINES);
         }
         // Home's pictures, drawn off the window thread, wait for the renderer the compile installs.
         solidcraft_engine::capture::coming(true);
         a.solve.viewport.gpu_preparing = true;
-        if !compile_pipelines_off_thread(info.backend) {
-            log::info!("viewport pipelines: {:?} uses one context; compiling on the window's thread", info.backend);
+        if !compile_pipelines_off_thread(info.backend, a.pipelines_on_window_thread) {
+            if a.pipelines_on_window_thread {
+                let why = "the last launch on this build and these graphics drivers stopped while compiling the 3D view's shaders, so this one compiles them on the window's thread";
+                log::warn!("viewport pipelines: {why}");
+                solidcraft_engine::note!("SolidCraft graphics: {why}");
+            } else {
+                log::info!("viewport pipelines: {:?} uses one context; compiling on the window's thread", info.backend);
+            }
             gpu_ready(a, gpu, build(&gpu.rs));
             mark("viewport pipelines");
             return true;
