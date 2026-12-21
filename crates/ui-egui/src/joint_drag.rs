@@ -565,6 +565,10 @@ pub fn cancel(app: &mut SolveApp) -> bool {
 pub(crate) fn leave(app: &mut SolveApp) {
     if !cancel(app) {
         app.viewport.joint_drag = None;
+        // A drag on the design leaves its hold behind otherwise: the next drag would join its undo step.
+        if let Err(e) = app.session.end_joint_value_hold() {
+            app.set_status(e.to_string(), true);
+        }
     }
 }
 
