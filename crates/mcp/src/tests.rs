@@ -11023,4 +11023,80 @@ fn zz_measure_cancel_cost() {
             }
         }
     }
+
+    // Update Links: one linked design, built again from a file that changed since it was read.
+    let run = |h: &mut Headless, command: &str, params: Value| go(h, command, params).map_err(|e| eprintln!("MEASURE FAILED {command}: {e}")).ok();
+    let dir = std::env::temp_dir().join(format!("solidcraft-mcp-measure-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let part = dir.join("plate.sc").to_string_lossy().into_owned();
+    let mut source = session(false);
+    run(&mut source, "parameters.change", json!({"name": "r", "expression": "3.5 mm"}));
+    for c in plate["commands"].as_array().unwrap() {
+        let mut params = c["params"].clone();
+        if c["command"] == "solid.fillet" {
+            params["radius"] = json!("r");
+        }
+        run(&mut source, c["command"].as_str().unwrap(), params);
+    }
+    // No saved model: reading the file builds the design.
+    let mut save = |radius: f64| {
+        run(&mut source, "parameters.change", json!({"name": "r", "expression": format!("{radius} mm")}));
+        run(&mut source, "file.save", json!({"path": part, "cache": false}));
+    };
+    let mut radius = 3.5;
+    for round in 0..3 {
+        for cancellable in [false, true] {
+            // A radius no earlier measurement used, so nothing built before is taken again.
+            radius -= 0.02;
+            save(radius);
+            let mut h = session(cancellable);
+            run(&mut h, "component.insert_design", json!({"path": part}));
+            radius -= 0.02;
+            save(radius);
+            let start = Instant::now();
+            let r = run(&mut h, "component.update_links", json!({}));
+            let secs = start.elapsed().as_secs_f64();
+            eprintln!(
+                "MEASURE update_links round {round} cancellable {cancellable}: {secs:.3} s, ahead {}, reply {}",
+                solidcraft_engine::computes_ahead("component.update_links", &json!({})),
+                r.map_or_else(|| "failed".to_string(), |r| format!("updated {} failed {}", r["updated"], r["failed"]))
+            );
+        }
+    }
+
+    // A sketch edit that solves 100 lines: a 100-sided polygon of equal sides, then one side sized.
+    let drawn = dir.join("polygon.sc").to_string_lossy().into_owned();
+    let mut polygon = session(false);
+    let points: Vec<Value> = (0..100_u32)
+        .map(|i| {
+            let (sin, cos) = (std::f64::consts::TAU * f64::from(i) / 100.0).det_sin_cos();
+            json!([100.0 * cos, 100.0 * sin])
+        })
+        .collect();
+    let start = Instant::now();
+    run(&mut polygon, "sketch.create", json!({"plane": "XY"}));
+    run(&mut polygon, "sketch.line", json!({"points": points, "closed": true}));
+    for i in 1..100 {
+        run(&mut polygon, "sketch.constraint.equal", json!({"a": format!("l{i}"), "b": format!("l{}", i + 1)}));
+    }
+    run(&mut polygon, "sketch.finish", json!({}));
+    run(&mut polygon, "file.save", json!({"path": drawn}));
+    eprintln!("MEASURE polygon setup: {:.3} s", start.elapsed().as_secs_f64());
+    for round in 0..3 {
+        for cancellable in [false, true] {
+            let mut h = session(cancellable);
+            run(&mut h, "doc.open", json!({"path": drawn}));
+            run(&mut h, "sketch.edit", json!({"sketch": "Sketch1"}));
+            let params = json!({"entities": ["l1"], "value": "7 mm"});
+            let ahead = solidcraft_engine::computes_ahead("sketch.dimension", &params);
+            let start = Instant::now();
+            let r = run(&mut h, "sketch.dimension", params);
+            eprintln!(
+                "MEASURE sketch.dimension round {round} cancellable {cancellable}: {:.3} s, ahead {ahead}, ok {}",
+                start.elapsed().as_secs_f64(),
+                r.is_some()
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
