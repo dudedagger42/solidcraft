@@ -674,7 +674,9 @@ pub(super) fn row_menu(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ParamsDial
     if !r.group.is_empty() {
         items.push(ui_kit::Item::action("show_model", tr!("parameters.redesign.show_model"), "select"));
     }
-    if r.source != "user" {
+    if r.source == "joint" {
+        // A joint value is named, and cleared, in its joint's dialogs: no Dimensions view to move to.
+    } else if r.source != "user" {
         items.push(ui_kit::Item::action("demote", tr!("parameters.redesign.demote"), "rename"));
     } else {
         items.push(ui_kit::Item::action("delete", solidcraft_ui_text::tr_label("Delete"), "delete"));
