@@ -12,9 +12,42 @@ use solidcraft_engine::doc::joints::{Joint, JointKind};
 use crate::dialogs::tool_body::ToolBody;
 use crate::tool_form::Field;
 
-/// What was typed in the Parameter name fields, by (joint id, value index). A value nothing was
-/// typed for is absent: it shows the name it has.
-pub(crate) type ValueNames = BTreeMap<(u64, usize), String>;
+/// What was typed in the Parameter name fields, by (joint id, value index); a value nothing was
+/// typed for is absent and shows the name it has. Also the last refusals found for it.
+#[derive(Clone, Debug, Default)]
+pub struct ValueNames {
+    typed: BTreeMap<(u64, usize), String>,
+    /// The refusals (by joint id) for what was typed, as of a design revision: tried again only
+    /// when either changes.
+    checked: Option<Checked>,
+}
+
+#[derive(Clone, Debug)]
+struct Checked {
+    revision: u64,
+    typed: BTreeMap<(u64, usize), String>,
+    problems: BTreeMap<u64, String>,
+}
+
+impl ValueNames {
+    pub(crate) fn insert(&mut self, key: (u64, usize), text: String) {
+        self.typed.insert(key, text);
+    }
+
+    fn get(&self, key: &(u64, usize)) -> Option<&String> {
+        self.typed.get(key)
+    }
+
+    /// Why the typed names would be refused, by joint, in the engine's own words.
+    fn problems(&mut self, doc: &Document, revision: u64) -> &BTreeMap<u64, String> {
+        let fresh = self.checked.as_ref().is_some_and(|c| c.revision == revision && c.typed == self.typed);
+        if !fresh {
+            self.checked = None;
+        }
+        let typed = &self.typed;
+        &self.checked.get_or_insert_with(|| Checked { revision, typed: typed.clone(), problems: problems(doc, typed) }).problems
+    }
+}
 
 /// The command that names or clears a joint value.
 const NAME: &str = "parameters.name_joint_value";
@@ -41,24 +74,31 @@ struct Change {
     to: Option<String>,
 }
 
-fn changes(doc: &Document, names: &ValueNames, only: Option<u64>) -> Vec<Change> {
-    names
+/// The values whose typed name differs from the name they have: clears first, then renames, then
+/// new names, so a name moved from one value to another is free when it is taken again.
+fn changes(doc: &Document, typed: &BTreeMap<(u64, usize), String>) -> Vec<Change> {
+    let mut out: Vec<Change> = typed
         .iter()
-        .filter(|((joint, _), _)| only.is_none_or(|id| id == *joint))
-        .filter_map(|(&(joint, index), typed)| {
+        .filter_map(|(&(joint, index), text)| {
             let j = doc.assembly.joints.iter().find(|j| j.id == joint)?;
             j.kind.dofs().get(index)?;
             let from = j.value_param(index).map(str::to_string);
-            let to = Some(typed.trim().to_string()).filter(|t| !t.is_empty());
+            let to = Some(text.trim().to_string()).filter(|t| !t.is_empty());
             (from != to).then_some(Change { joint, index, from, to })
         })
-        .collect()
+        .collect();
+    out.sort_by_key(|c| match (&c.from, &c.to) {
+        (Some(_), None) => 0,
+        (Some(_), Some(_)) => 1,
+        _ => 2,
+    });
+    out
 }
 
-/// The commands that give the typed names, in the order of the joints' values: name a value
-/// that has none, clear one (typed empty), or rename one that has a name.
+/// The commands that give the typed names (see [`changes`] for the order): clear a value (typed
+/// empty), rename one that has a name, or name one that has none.
 pub(crate) fn commands(doc: &Document, names: &ValueNames) -> Vec<(String, Value)> {
-    changes(doc, names, None)
+    changes(doc, &names.typed)
         .into_iter()
         .map(|c| match (c.from, c.to) {
             (Some(old), Some(new)) => (RENAME.to_string(), json!({"name": old, "new_name": new})),
@@ -67,12 +107,13 @@ pub(crate) fn commands(doc: &Document, names: &ValueNames) -> Vec<(String, Value
         .collect()
 }
 
-/// Why the names typed for `joint` would be refused, in the engine's own words: the same
-/// document rules the commands run, tried on a copy.
-pub(crate) fn problem(doc: &Document, names: &ValueNames, joint: u64) -> Option<String> {
-    let pending = changes(doc, names, Some(joint));
+/// Why the typed names would be refused, by joint: the same document rules the commands run, in
+/// their order, tried on a copy. A refused change is left out, so the rest are still tried.
+fn problems(doc: &Document, typed: &BTreeMap<(u64, usize), String>) -> BTreeMap<u64, String> {
+    let pending = changes(doc, typed);
+    let mut out = BTreeMap::new();
     if pending.is_empty() {
-        return None;
+        return out;
     }
     let mut next = doc.clone();
     for c in pending {
@@ -81,21 +122,33 @@ pub(crate) fn problem(doc: &Document, names: &ValueNames, joint: u64) -> Option<
             (_, to) => next.set_joint_value_param(c.joint, c.index, to.as_deref()),
         };
         if let Err(e) = done {
-            return Some(e.to_string());
+            out.entry(c.joint).or_insert_with(|| e.to_string());
         }
     }
-    None
+    out
 }
 
-/// The Parameter name fields for the values of `joint` (as `kind`, which an open Edit Joint may
-/// have changed), then why a typed name is refused. In a section when `section` says whether to
-/// open it now (Edit Joint), else loose (Drive Joints). Reports Enter in a field.
-pub(crate) fn show(host: &mut impl ToolBody, doc: &Document, joint: &Joint, kind: JointKind, names: &mut ValueNames, section: Option<bool>) -> bool {
+/// The Parameter name fields for the values of `joint` (as `kind`), then why any typed name is
+/// refused. In a section when `section` says whether to open it now (Edit Joint), else loose
+/// (Drive Joints). An Edit Joint whose type was changed in the dialog has no fields: the names
+/// belong to the type the joint has, so the hint asks for the type change to be applied first.
+/// Reports Enter in a field.
+pub(crate) fn show(
+    host: &mut impl ToolBody,
+    doc: &Document,
+    revision: u64,
+    joint: &Joint,
+    kind: JointKind,
+    names: &mut ValueNames,
+    section: Option<bool>,
+) -> bool {
     let dofs = kind.dofs();
     let many = dofs.len() > 1;
+    let retyped = kind != joint.kind;
     let mut rows: Vec<Row> = dofs
         .iter()
         .enumerate()
+        .filter(|_| !retyped)
         .map(|(index, dof)| Row {
             index,
             shown: names.get(&(joint.id, index)).cloned().unwrap_or_else(|| joint.value_param(index).unwrap_or_default().to_string()),
@@ -109,11 +162,24 @@ pub(crate) fn show(host: &mut impl ToolBody, doc: &Document, joint: &Joint, kind
     for row in &mut rows {
         fields.push(Field::tracked_text(&row.id, &row.label, &mut row.shown, &row.placeholder, &mut row.changed));
     }
-    let hint = tr!("joint.value_name_hint");
+    let hint = if retyped { tr!("joint.value_name_retyped") } else { tr!("joint.value_name_hint") };
     fields.push(Field::hint("value_name_hint", hint));
-    let message = problem(doc, names, joint.id);
-    if let Some(why) = &message {
-        fields.push(Field::error_status("value_name_error", why));
+    // What any joint's typed names would be refused for (Drive Joints keeps names for several).
+    let others: Vec<(String, String)> = if retyped {
+        Vec::new()
+    } else {
+        names
+            .problems(doc, revision)
+            .iter()
+            .filter_map(|(id, why)| {
+                let name = &doc.assembly.joints.iter().find(|j| j.id == *id)?.name;
+                Some((if *id == joint.id { String::new() } else { format!("{name}: ") }, why.clone()))
+            })
+            .collect()
+    };
+    let lines: Vec<String> = others.into_iter().map(|(who, why)| format!("{who}{why}")).collect();
+    for (i, line) in lines.iter().enumerate() {
+        fields.push(Field::error_status(&format!("value_name_error_{i}"), line));
     }
     let enter = match section {
         Some(open) => host.show([Field::section("joint_value_names", tr!("joint.value_names"), false, fields).reveal(open)]),

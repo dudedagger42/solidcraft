@@ -37,7 +37,7 @@ pub(crate) const ALIGNMENTS: crate::selection::Accept = FACES | EDGES | AXES | P
 
 mod markers;
 mod value_names;
-pub(crate) use value_names::ValueNames;
+pub use value_names::ValueNames;
 #[path = "dialogs_trace.rs"]
 mod trace;
 pub use markers::{joint_frames_world, origins_world};
@@ -2343,10 +2343,10 @@ pub fn rows(app: &mut SolveApp, host: &mut impl ToolBody, k: &mut Asm, inputs: &
                     // A name makes a value a parameter that features read.
                     let reveal = std::mem::take(&mut f.show_value_names);
                     if let Some(id) = f.editing
-                        && !kind.dofs().is_empty()
                         && let Some(j) = app.session.doc.assembly.joints.iter().find(|j| j.id == id)
+                        && (!kind.dofs().is_empty() || !j.kind.dofs().is_empty())
                     {
-                        enter |= value_names::show(host, &app.session.doc, j, kind, &mut f.value_names, Some(reveal));
+                        enter |= value_names::show(host, &app.session.doc, app.session.revision, j, kind, &mut f.value_names, Some(reveal));
                     }
                 }
             } else {
@@ -2465,7 +2465,7 @@ pub fn rows(app: &mut SolveApp, host: &mut impl ToolBody, k: &mut Asm, inputs: &
                 host.show([Field::hint(&format!("{key}_range"), &range_text)]);
             }
             // Each value can be named, so features follow it as it is driven.
-            enter |= value_names::show(host, &app.session.doc, &j, j.kind, names, None);
+            enter |= value_names::show(host, &app.session.doc, app.session.revision, &j, j.kind, names, None);
             // The preview drove the joint: where it stopped short, and why (a closed loop or a
             // contact set), so the values asked for are not taken for where it is.
             if let Some(why) = app.preview.stopped.as_ref().and_then(drive_stop) {
@@ -4143,7 +4143,10 @@ pub fn commands(app: &SolveApp, k: &Asm, inputs: &[SelInput]) -> Result<Vec<(Str
                     }
                     out.push(("joint.dynamics".into(), p));
                 }
-                out.extend(value_names::commands(&s.doc, &f.value_names));
+                // Names belong to the type the joint has: with the type changed here, they wait.
+                if f.joint_kind() == old.kind {
+                    out.extend(value_names::commands(&s.doc, &f.value_names));
+                }
                 return Ok(out);
             }
             if f.as_built {

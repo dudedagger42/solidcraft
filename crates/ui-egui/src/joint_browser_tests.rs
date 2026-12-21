@@ -2080,4 +2080,13 @@ fn name_value_as_parameter_opens_edit_joint_on_its_parameter_names() {
     };
     assert_eq!(f.editing, Some(hinge));
     assert!(!f.show_value_names, "the Parameters section was opened when the dialog drew");
+    let mut text = Vec::new();
+    for c in &h.shapes {
+        crate::test_support::each_shape(&c.shape, &mut |s| {
+            if let egui::Shape::Text(t) = s {
+                text.push(t.galley.text().to_string());
+            }
+        });
+    }
+    assert!(text.iter().any(|t| t.contains("Parameter name")), "the name field is drawn: {text:?}");
 }

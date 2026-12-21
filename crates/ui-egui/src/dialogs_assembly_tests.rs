@@ -7195,3 +7195,101 @@ fn drive_joints_parameter_name_names_the_value_with_the_drive() {
     assert_eq!(app.session.doc.assembly.joints[0].value_param(0), Some("carriage_x"));
     assert!((app.session.doc.assembly.joints[0].values[0] - 5.0).abs() < 1e-9);
 }
+
+/// With the type changed in Edit Joint, the Parameters section has no fields (the names belong to
+/// the type the joint has) and says to apply the type change first; no naming command is sent
+/// for the joint, so OK neither drops a typed name silently nor sends a rename of a name the type
+/// change removes.
+#[test]
+fn edit_joint_with_the_type_changed_has_no_parameter_name_fields_and_sends_no_naming() {
+    let mut h = crate::scenario::Harness::new();
+    *h.app = two_boxes();
+    h.app.home.open = false;
+    let id = slider_rail(&mut h.app);
+    h.app.run("parameters.name_joint_value", json!({"joint": id, "name": "x"})).unwrap();
+    h.app.dialog = edit_joint_value_names(&h.app, id);
+    h.settle();
+    assert!(harness_text(&h).iter().any(|t| t.contains("Parameter name")), "the field shows while the type is the joint's own");
+
+    let doc = h.app.session.doc.clone();
+    let Some(Dialog { kind: Kind::Assembly(Asm::Joint(f)), .. }) = h.app.dialog.as_mut() else { panic!("edit joint") };
+    let revolute = TYPES.iter().position(|t| *t == "revolute").unwrap();
+    f.select_kind(revolute, &doc);
+    f.value_names.insert((id, 0), "theta".into());
+    f.show_value_names = true;
+    h.settle();
+    let text = harness_text(&h);
+    assert!(!text.iter().any(|t| t == "Parameter name"), "no field for a type that is not the joint's yet: {text:?}");
+    assert!(text.iter().any(|t| t.contains("apply the type change first")), "{text:?}");
+
+    let d = h.app.dialog.clone().unwrap();
+    let sent: Vec<String> = apply_commands(&h.app, &d).unwrap().into_iter().map(|(c, _)| c).collect();
+    assert!(sent.iter().all(|c| !c.starts_with("parameters.")), "{sent:?}");
+    crate::dialogs::run_dialog(&mut h.app, &d).unwrap();
+    let j = &h.app.session.doc.assembly.joints[0];
+    assert_eq!((j.kind, j.value_param(0)), (solidcraft_engine::doc::joints::JointKind::Revolute, None));
+}
+
+/// A joint with two values has a field for each, labelled with the value, and a command that names
+/// value 1; a name moved from value 1 to value 0 is cleared before it is given again.
+#[test]
+fn edit_joint_names_the_second_value_of_a_two_value_joint() {
+    let mut h = crate::scenario::Harness::new();
+    *h.app = two_boxes();
+    h.app.home.open = false;
+    let (a, b) = (occ(&h.app, "A"), occ(&h.app, "B"));
+    h.app
+        .run(
+            "joint.create",
+            json!({"type": "cylindrical", "name": "Pin", "a": {"occurrence": a, "face": [10, 10, 10]}, "b": {"occurrence": b, "face": [40, 10, 0]}}),
+        )
+        .unwrap();
+    let id = h.app.session.doc.assembly.joints[0].id;
+    h.app.dialog = edit_joint_value_names(&h.app, id);
+    h.settle();
+    let text = harness_text(&h);
+    assert!(text.iter().any(|t| t.contains("Distance parameter name")) && text.iter().any(|t| t.contains("Angle parameter name")), "{text:?}");
+
+    let naming = |app: &SolveApp, typed: &[(usize, &str)]| {
+        let mut d = edit_joint(app, id).unwrap();
+        let Kind::Assembly(Asm::Joint(f)) = &mut d.kind else { panic!("not a joint") };
+        for (i, t) in typed {
+            f.value_names.insert((id, *i), (*t).into());
+        }
+        d
+    };
+    let only = |app: &SolveApp, d: &Dialog| -> Vec<(String, serde_json::Value)> {
+        apply_commands(app, d).unwrap().into_iter().filter(|(c, _)| c.starts_with("parameters.")).collect()
+    };
+    let d = naming(&h.app, &[(1, "reach")]);
+    assert_eq!(only(&h.app, &d), [("parameters.name_joint_value".to_string(), json!({"joint": id, "value": 1, "name": "reach"}))]);
+    crate::dialogs::run_dialog(&mut h.app, &d).unwrap();
+    assert_eq!(h.app.session.doc.assembly.joints[0].value_param(1), Some("reach"));
+
+    // The same name moves to value 0: cleared from value 1 first, then given.
+    let d = naming(&h.app, &[(0, "reach"), (1, "")]);
+    let sent = only(&h.app, &d);
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].1["value"], 1, "the clear comes first: {sent:?}");
+    crate::dialogs::run_dialog(&mut h.app, &d).unwrap();
+    let j = &h.app.session.doc.assembly.joints[0];
+    assert_eq!((j.value_param(0), j.value_param(1)), (Some("reach"), None));
+}
+
+/// Drive Joints shows the refusal of a name typed for a joint, kept until what was typed or the
+/// design changes.
+#[test]
+fn drive_joints_shows_the_refusal_of_a_typed_name() {
+    let mut h = crate::scenario::Harness::new();
+    *h.app = two_boxes();
+    h.app.home.open = false;
+    h.app.run("parameters.add", json!({"name": "depth", "expression": "5 mm"})).unwrap();
+    let id = slider_rail(&mut h.app);
+    h.app.start("joint.drive");
+    h.settle();
+    let Some(Dialog { kind: Kind::Assembly(Asm::Drive { names, .. }), .. }) = h.app.dialog.as_mut() else { panic!("drive") };
+    names.insert((id, 0), "depth".into());
+    h.settle();
+    let text = harness_text(&h);
+    assert!(text.iter().any(|t| t.contains("already a parameter `depth`")), "{text:?}");
+}
