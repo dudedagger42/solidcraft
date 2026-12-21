@@ -1291,10 +1291,10 @@ fn a_report_from_the_viewport_pipelines_step_is_recognised() {
     let died = json!({"kind": "unclean_exit", "startup_phase": {"step": VIEWPORT_PIPELINES}});
     assert_eq!(VIEWPORT_PIPELINES, "viewport pipelines (shader compile)");
     assert!(GRAPHICS_STEPS.contains(&VIEWPORT_PIPELINES));
-    assert_eq!(startup_step(&died), Some(VIEWPORT_PIPELINES));
-    assert_eq!(startup_step(&json!({"kind": "unclean_exit", "startup_phase": {"step": "device creation"}})), Some("device creation"));
-    assert_eq!(startup_step(&json!({"kind": "unclean_exit"})), None);
-    assert_eq!(startup_step(&json!({"startup_phase": {"step": 7}})), None);
+    assert_eq!(reported_step(&died), Some(VIEWPORT_PIPELINES));
+    assert_eq!(reported_step(&json!({"kind": "unclean_exit", "startup_phase": {"step": "device creation"}})), Some("device creation"));
+    assert_eq!(reported_step(&json!({"kind": "unclean_exit"})), None);
+    assert_eq!(reported_step(&json!({"startup_phase": {"step": 7}})), None);
     let summary = |kind: &str, step: Option<&str>| Summary {
         id: "id".into(),
         kind: kind.into(),
@@ -1313,4 +1313,8 @@ fn a_report_from_the_viewport_pipelines_step_is_recognised() {
     assert!(!summary("unclean_exit", Some("device creation")).died_in_viewport_pipelines());
     assert!(!summary("unclean_exit", None).died_in_viewport_pipelines());
     assert!(!summary("command_panic", Some(VIEWPORT_PIPELINES)).died_in_viewport_pipelines());
+    // A run on the software renderer is not one the worker compile can be blamed for.
+    let on = |renderer: &str| Summary { renderer: Some(renderer.into()), ..summary("unclean_exit", Some(VIEWPORT_PIPELINES)) };
+    assert!(on("Renderer: Dx12 NVIDIA GeForce (DiscreteGpu, driver 1.0)").died_in_viewport_pipelines());
+    assert!(!on("Renderer: Dx12 Microsoft Basic Render Driver (Cpu, driver 1.0)").died_in_viewport_pipelines());
 }

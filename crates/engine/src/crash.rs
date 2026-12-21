@@ -116,9 +116,12 @@ pub struct Summary {
 }
 
 impl Summary {
-    /// An unclean exit in the step that compiles the 3D view's shaders ([`VIEWPORT_PIPELINES`]).
+    /// An unclean exit in the step that compiles the 3D view's shaders ([`VIEWPORT_PIPELINES`]),
+    /// not on the software renderer (a report that names it as the device type, when the run
+    /// recorded its renderer).
     pub fn died_in_viewport_pipelines(&self) -> bool {
-        self.kind == "unclean_exit" && self.startup_step.as_deref() == Some(VIEWPORT_PIPELINES)
+        let software = self.renderer.as_deref().and_then(graphics).is_some_and(|g| g.device_type.as_deref() == Some("Cpu"));
+        self.kind == "unclean_exit" && self.startup_step.as_deref() == Some(VIEWPORT_PIPELINES) && !software
     }
 }
 
@@ -649,7 +652,7 @@ const GRAPHICS_MODULES: &[&str] = &[
 ];
 
 /// The startup step a report (`report.json`) says the run died in, if it says.
-pub fn startup_step(report: &Value) -> Option<&str> {
+pub fn reported_step(report: &Value) -> Option<&str> {
     report.get("startup_phase").and_then(|p| p.get("step")).and_then(Value::as_str)
 }
 
@@ -664,7 +667,7 @@ pub fn graphics_failure(report: &Value) -> bool {
     if kind != "unclean_exit" {
         return false;
     }
-    let step = startup_step(report);
+    let step = reported_step(report);
     if step.is_some_and(|s| GRAPHICS_STEPS.contains(&s)) {
         return true;
     }
@@ -2023,7 +2026,7 @@ pub fn list(dir: &Path) -> Vec<Summary> {
                     .filter(|e| !e.is_empty())
                     .map(|e| limited(e, 500)),
                 graphics_failure: graphics_failure(&v),
-                startup_step: startup_step(&v).map(|step| limited(step, 100)),
+                startup_step: reported_step(&v).map(|step| limited(step, 100)),
                 id,
             })
         })

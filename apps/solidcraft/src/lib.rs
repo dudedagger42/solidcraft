@@ -2970,10 +2970,12 @@ fn gpu_setup(app: &mut SolveApp, rs: &eframe::egui_wgpu::RenderState, saved_samp
 /// Whether the 3D view's pipelines may compile on a worker thread beside the window.
 /// OpenGL shares one WGL/EGL context across the device: running shader compilation and `check_msaa`
 /// on a worker thread bounces that context against the window thread while it paints.
-/// `on_window_thread`: an earlier launch on this build and these drivers died compiling them
-/// there, so every backend compiles them on the window's thread.
-fn compile_pipelines_off_thread(backend: eframe::wgpu::Backend, on_window_thread: bool) -> bool {
-    backend != eframe::wgpu::Backend::Gl && !on_window_thread
+/// `on_window_thread`: an earlier launch on this build and these drivers died compiling them on
+/// a worker, so a hardware adapter compiles them on the window's thread. The software renderer
+/// keeps the worker: its compile is slow, and the start page stays usable meanwhile.
+fn compile_pipelines_off_thread(backend: eframe::wgpu::Backend, device_type: eframe::wgpu::DeviceType, on_window_thread: bool) -> bool {
+    let software = device_type == eframe::wgpu::DeviceType::Cpu;
+    backend != eframe::wgpu::Backend::Gl && (software || !on_window_thread)
 }
 
 /// The 3D view's setup (#1210): the shader compile runs on a [`Worker`] beside the window, whose
@@ -3014,9 +3016,9 @@ fn view_step(a: &mut App, ctx: &egui::Context, gpu: &GpuSetup) -> bool {
         // Home's pictures, drawn off the window thread, wait for the renderer the compile installs.
         solidcraft_engine::capture::coming(true);
         a.solve.viewport.gpu_preparing = true;
-        if !compile_pipelines_off_thread(info.backend, a.pipelines_on_window_thread) {
+        if !compile_pipelines_off_thread(info.backend, info.device_type, a.pipelines_on_window_thread) {
             if a.pipelines_on_window_thread {
-                let why = "the last launch on this build and these graphics drivers stopped while compiling the 3D view's shaders, so this one compiles them on the window's thread";
+                let why = "an earlier launch on this build and these graphics drivers stopped while compiling the 3D view's shaders, so this one compiles them on the window's thread";
                 log::warn!("viewport pipelines: {why}");
                 solidcraft_engine::note!("SolidCraft graphics: {why}");
             } else {
@@ -4267,12 +4269,18 @@ mod msaa_tests {
 
     #[test]
     fn opengl_compiles_viewport_pipelines_on_the_window_thread() {
-        use eframe::wgpu::Backend;
-        assert!(!super::compile_pipelines_off_thread(Backend::Gl, false));
-        assert!(!super::compile_pipelines_off_thread(Backend::Gl, true));
+        use eframe::wgpu::{Backend, DeviceType};
+        let off = super::compile_pipelines_off_thread;
+        for device in [DeviceType::DiscreteGpu, DeviceType::Cpu] {
+            assert!(!off(Backend::Gl, device, false));
+            assert!(!off(Backend::Gl, device, true));
+        }
         for backend in [Backend::Dx12, Backend::Vulkan, Backend::Metal] {
-            assert!(super::compile_pipelines_off_thread(backend, false), "{backend:?}");
-            assert!(!super::compile_pipelines_off_thread(backend, true), "{backend:?} after a launch that died compiling them");
+            assert!(off(backend, DeviceType::DiscreteGpu, false), "{backend:?}");
+            assert!(!off(backend, DeviceType::DiscreteGpu, true), "{backend:?} after a launch that died compiling them");
+            assert!(!off(backend, DeviceType::IntegratedGpu, true), "{backend:?}");
+            assert!(off(backend, DeviceType::Cpu, true), "{backend:?}: the software renderer keeps the worker");
+            assert!(off(backend, DeviceType::Cpu, false), "{backend:?}");
         }
     }
 }
