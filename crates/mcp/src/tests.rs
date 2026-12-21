@@ -8795,6 +8795,62 @@ fn notifications_cancelled_stops_a_running_headless_batch_step() {
     assert_eq!(body["rolled_back"], true, "{body}");
 }
 
+/// Computing a command on a copy first, so that it can be cancelled, builds no feature a second
+/// time, refused or not, and leaves nothing of the copy's run in the session.
+#[test]
+fn a_cancellable_headless_command_builds_each_feature_once_and_leaves_no_trace() {
+    let run = |cancellable: bool| {
+        let mut headless = Headless::new(solidcraft_engine_app::session());
+        if cancellable {
+            crate::Backend::set_cancel_flag(&mut headless, Some(Default::default()));
+        }
+        let fillet = |edge: [i32; 3], radius: i32| json!({"command": "solid.fillet", "params": {"edges": [edge], "radius": radius}});
+        let replies: Vec<Result<Value, String>> = [
+            json!({"command": "solid.box", "params": {"length": 20, "width": 20, "height": 20}}),
+            fillet([0, 0, 10], 2),
+            fillet([20, 20, 10], 50),
+            fillet([20, 0, 10], 3),
+        ]
+        .into_iter()
+        .map(|step| crate::Backend::call(&mut headless, "engine.execute", step))
+        .collect();
+        assert!(replies[2].is_err(), "the fillet of radius 50 is refused");
+        let session = &headless.session;
+        let built = session.model.cache.lock().unwrap().built;
+        (replies, built, session.doc.clone(), session.log.clone())
+    };
+    let (direct, copied) = (run(false), run(true));
+    assert_eq!(copied.0, direct.0, "the same replies and errors");
+    assert_eq!(copied.1, direct.1, "as many features built");
+    assert_eq!(copied.2, direct.2, "the same design, ids included");
+    assert_eq!(copied.3, direct.3, "the same log");
+}
+
+/// Only a command that is safe to run twice is computed on a copy first: one that may write files
+/// (`assembly.propagate`) runs once, while undo, which only rebuilds, can be cancelled.
+#[test]
+fn a_cancellable_headless_command_that_may_write_files_runs_once() {
+    let runs = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = runs.clone();
+    let mut headless = Headless::new(solidcraft_engine_app::session());
+    headless.session.execute("solid.box", &json!({"length": 20, "width": 20, "height": 20})).unwrap();
+    headless.session.set_command_check(Some(std::sync::Arc::new(move |id: &str, _: &Value, _: &solidcraft_engine::Session| -> Result<(), String> {
+        seen.lock().unwrap().push(id.to_string());
+        Ok(())
+    })));
+    crate::Backend::set_cancel_flag(&mut headless, Some(Default::default()));
+    let mut run = |command: &str, params: Value| {
+        runs.lock().unwrap().clear();
+        let reply = crate::Backend::call(&mut headless, "engine.execute", json!({"command": command, "params": params}));
+        (reply, runs.lock().unwrap().iter().filter(|id| *id == command).count())
+    };
+    let (_, propagate) = run("assembly.propagate", json!({"path": "no-such-part.sc", "root": "no-such-folder", "dry_run": false}));
+    assert_eq!(propagate, 1, "a command that writes files runs once");
+    let (undone, undo) = run("edit.undo", json!({}));
+    assert!(undone.is_ok(), "{undone:?}");
+    assert_eq!(undo, 2, "undo is computed on a copy first");
+}
+
 /// `--structured`: every result also carries its reply as data, built from the text every tool
 /// already returns, so a program (the Python client) reads the same tools an agent does, and a
 /// new tool needs no change. Off by default: chat clients get exactly what they got before.

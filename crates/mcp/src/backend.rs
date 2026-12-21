@@ -249,10 +249,11 @@ impl Headless {
     /// Run one command of the headless session, stopping it if the client cancels the request
     /// (`notifications/cancelled`), which leaves the design as it was.
     ///
-    /// A design change is computed on a copy first ([`Session::ahead_for`]), as the desktop app
-    /// does off its window thread, and a cancelled copy is dropped. A cancel that arrives after
-    /// that computation is too late: the command is then applied whole. A command that only
-    /// reads runs on the session itself. Any other (a save, an export, an import) runs to its end.
+    /// A design change (a command that makes an undo step, or one of [`HISTORY_COMMANDS`]) is
+    /// computed on a copy first ([`Session::ahead_for`]), as the desktop app does off its window
+    /// thread, and a cancelled copy is dropped. A cancel that arrives after that computation is too late: the command is
+    /// then applied whole. A command that only reads runs on the session itself. Any other (a
+    /// save, an export, an import) runs to its end.
     fn execute_cancellable(&mut self, id: &str, params: &Value) -> Result<Value, String> {
         // A flag already set is for a request cancelled before this call: what that request
         // still runs puts the design back, and must not be stopped.
@@ -263,7 +264,10 @@ impl Headless {
         if solidcraft_engine::control_pending::command_reads_only(id) && !self.session.model.is_stale() {
             return watched(&cancel, || self.session.execute(id, params)).0.map_err(|e| e.to_string());
         }
-        if !solidcraft_engine::computes_ahead(id, params) {
+        // One with no undo step may write outside the design (`assembly.propagate` saves files):
+        // it must not run twice.
+        let changes = solidcraft_engine::find_command(id).is_some_and(|spec| spec.undoable || HISTORY_COMMANDS.contains(&spec.id));
+        if !changes || !solidcraft_engine::computes_ahead(id, params) {
             return self.session.execute(id, params).map_err(|e| e.to_string());
         }
         let ahead = self.session.ahead_for(&[(id.to_string(), params.clone())]);
@@ -320,6 +324,10 @@ impl Headless {
         }
     }
 }
+
+/// These make no undo step, yet rebuild the design, which can take long. They write nothing
+/// outside the session, so running one on a copy first is safe.
+const HISTORY_COMMANDS: &[&str] = &["edit.undo", "edit.redo", "edit.restore_checkpoint"];
 
 /// How often a running command looks at its request's cancel flag.
 #[cfg(not(target_arch = "wasm32"))]

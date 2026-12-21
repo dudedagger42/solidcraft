@@ -1160,8 +1160,16 @@ Notifications whose `requestId` does not match an active or queued request are i
 
 In a headless session, a design change is computed on a copy first, and the call's error says
 `cancelled`. A cancel that arrives after that computation is too late: the command is applied
-whole and answered as usual. Saves, exports and imports run to their end. Over
-HTTP (`--http`), requests are handled in turn, so the notification does not stop a running call.
+whole and answered as usual.
+
+Not every command can be cancelled. These run to their end: saves, exports and imports; a command
+that names a file or folder (but Insert Design and Relink Source of a saved design can be
+cancelled); and a command that makes no undo step and does more than read, such as
+`assembly.propagate`, `component.properties`, `occurrence.properties`, `joint.sweep`,
+`joint.find_limits`, `contact.check` and `config.rebuild_all`. `edit.undo`, `edit.redo` and
+`edit.restore_checkpoint` make no undo step either, but they can be cancelled.
+
+Over HTTP (`--http`), requests are handled in turn, so the notification does not stop a running call.
 
 ## Workflow patterns
 
