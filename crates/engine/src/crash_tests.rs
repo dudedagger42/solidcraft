@@ -1283,3 +1283,34 @@ fn a_run_ended_while_its_window_was_stuck_says_what_it_was_doing() {
     assert!(s.message.contains("the window not responding (3.0 s in one frame, after the step \"model scene\" (idle))"), "{}", s.message);
     let _ = fs::remove_dir_all(&d);
 }
+
+/// A run that died compiling the 3D view's shaders is told apart from one that died in another
+/// startup step, by the step its report records.
+#[test]
+fn a_report_from_the_viewport_pipelines_step_is_recognised() {
+    let died = json!({"kind": "unclean_exit", "startup_phase": {"step": VIEWPORT_PIPELINES}});
+    assert_eq!(VIEWPORT_PIPELINES, "viewport pipelines (shader compile)");
+    assert!(GRAPHICS_STEPS.contains(&VIEWPORT_PIPELINES));
+    assert_eq!(startup_step(&died), Some(VIEWPORT_PIPELINES));
+    assert_eq!(startup_step(&json!({"kind": "unclean_exit", "startup_phase": {"step": "device creation"}})), Some("device creation"));
+    assert_eq!(startup_step(&json!({"kind": "unclean_exit"})), None);
+    assert_eq!(startup_step(&json!({"startup_phase": {"step": 7}})), None);
+    let summary = |kind: &str, step: Option<&str>| Summary {
+        id: "id".into(),
+        kind: kind.into(),
+        time: String::new(),
+        message: String::new(),
+        command: None,
+        count: 1,
+        version: "9.9.9".into(),
+        path: String::new(),
+        replayable: false,
+        renderer: None,
+        graphics_failure: false,
+        startup_step: step.map(str::to_string),
+    };
+    assert!(summary("unclean_exit", Some(VIEWPORT_PIPELINES)).died_in_viewport_pipelines());
+    assert!(!summary("unclean_exit", Some("device creation")).died_in_viewport_pipelines());
+    assert!(!summary("unclean_exit", None).died_in_viewport_pipelines());
+    assert!(!summary("command_panic", Some(VIEWPORT_PIPELINES)).died_in_viewport_pipelines());
+}

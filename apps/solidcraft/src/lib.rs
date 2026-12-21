@@ -4232,9 +4232,11 @@ mod msaa_tests {
     #[test]
     fn opengl_compiles_viewport_pipelines_on_the_window_thread() {
         use eframe::wgpu::Backend;
-        assert!(!super::compile_pipelines_off_thread(Backend::Gl));
+        assert!(!super::compile_pipelines_off_thread(Backend::Gl, false));
+        assert!(!super::compile_pipelines_off_thread(Backend::Gl, true));
         for backend in [Backend::Dx12, Backend::Vulkan, Backend::Metal] {
-            assert!(super::compile_pipelines_off_thread(backend), "{backend:?}");
+            assert!(super::compile_pipelines_off_thread(backend, false), "{backend:?}");
+            assert!(!super::compile_pipelines_off_thread(backend, true), "{backend:?} after a launch that died compiling them");
         }
     }
 }

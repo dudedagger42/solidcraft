@@ -1051,6 +1051,44 @@ mod tests {
         assert_eq!(choose_adapter(&listed, None, Some("Intel(R) UHD Graphics 620")), Some(0), "a saved Intel choice is kept");
     }
 
+    /// A launch that died compiling the 3D view's shaders on this build and these drivers makes
+    /// the next ones compile them on the window's thread; the flag is kept in `graphics.json`,
+    /// read as false when missing, and forgotten with the failures by [`SafeGraphics::for_build`].
+    #[test]
+    fn the_window_thread_compile_flag_is_kept_and_forgotten_with_the_build() {
+        let build = "0.60.0 00000000|drivers-a";
+        let mut record = SafeGraphics::default();
+        assert!(!record.pipelines_on_window_thread);
+        record.for_build(build);
+        record.pipelines_on_window_thread = true;
+        // Proving a launch does not clear it: the crash was intermittent.
+        record.proved();
+        assert!(record.pipelines_on_window_thread);
+        assert_eq!(record.for_build(build), None);
+        assert!(record.pipelines_on_window_thread, "the same build and drivers keep it");
+
+        let dir = scratch("window-thread-flag");
+        let path = dir.join("graphics.json");
+        update_safe_graphics(&path, |r| *r = record.clone()).unwrap();
+        let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved["safe_graphics"]["pipelines_on_window_thread"], true);
+        assert!(update_safe_graphics(&path, |r| r.pipelines_on_window_thread).unwrap());
+
+        // Missing (an older graphics.json) or of the wrong type: false.
+        std::fs::write(&path, r#"{"safe_graphics":{"failures":0,"sticky":false}}"#).unwrap();
+        assert!(!update_safe_graphics(&path, |r| r.pipelines_on_window_thread).unwrap());
+        std::fs::write(&path, r#"{"safe_graphics":{"pipelines_on_window_thread":"yes"}}"#).unwrap();
+        assert!(!update_safe_graphics(&path, |r| r.pipelines_on_window_thread).unwrap());
+
+        // Another build or other drivers try the worker again.
+        record.for_build("0.61.0 11111111|drivers-a");
+        assert!(!record.pipelines_on_window_thread);
+        record.pipelines_on_window_thread = true;
+        record.for_build("0.61.0 11111111|drivers-b");
+        assert!(!record.pipelines_on_window_thread);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Asked for in Preferences: the next launch only. `--safe-mode` is safe graphics too.
     #[test]
     fn safe_graphics_asked_for_applies_to_one_launch_and_the_record_survives_graphics_json() {
