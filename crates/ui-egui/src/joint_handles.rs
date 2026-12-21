@@ -68,6 +68,7 @@ enum Frames {
 #[derive(Clone, Debug)]
 struct Shown {
     design: Arc<Document>,
+    document_id: String,
     world: Arc<ModelState>,
     pending: BTreeMap<u64, Mat>,
     pose: Document,
@@ -338,6 +339,7 @@ pub(crate) fn cancel(app: &mut SolveApp) -> bool {
     if let Some(d) = mode.drag.take() {
         app.session.drag_preview = None;
         app.viewport.joint_motions = None;
+        crate::joint_follow::clear(app);
         match d.frames {
             Frames::Shown(_) => {}
             Frames::Applied { step, checkpoint } => {
@@ -515,6 +517,7 @@ pub(crate) fn start_drag(app: &mut SolveApp, proj: &Proj, p: Pos2) -> bool {
         let s = &app.session;
         Frames::Shown(Box::new(Shown {
             design: s.doc.clone(),
+            document_id: s.document_id.clone(),
             world: crate::open_meshing::session_world(s),
             pending: s.pending_moves.clone(),
             pose: (*s.doc).clone(),
@@ -522,6 +525,7 @@ pub(crate) fn start_drag(app: &mut SolveApp, proj: &Proj, p: Pos2) -> bool {
         }))
     };
     app.viewport.hover = None;
+    crate::joint_follow::clear(app);
     let Some(mode) = app.viewport.joint_handles.as_mut() else { return false };
     let world = placed_world(&app.session.doc, mode.occurrence, &mode.path);
     mode.drag = Some(Drag {
@@ -579,6 +583,7 @@ pub(crate) fn to(app: &mut SolveApp, proj: &Proj, p: Pos2) {
             app.session.drag_preview = None;
             app.viewport.joint_motions = None;
             app.viewport.joint_handles = Some(mode);
+            crate::joint_follow::clear(app);
             return;
         }
         Frames::Applied { step: Some((len, doc)), .. }
@@ -683,6 +688,10 @@ pub(crate) fn to(app: &mut SolveApp, proj: &Proj, p: Pos2) {
         }
         d.last_world = now;
     }
+    if let Frames::Shown(sh) = &d.frames {
+        let start = crate::joint_follow::Start { design: &sh.design, document_id: &sh.document_id, world: &sh.world, pending: &sh.pending };
+        crate::joint_follow::frame(app, start, &sh.pose, || release_command(&d));
+    }
     mode.drag = Some(d);
     app.viewport.joint_handles = Some(mode);
 }
@@ -692,16 +701,12 @@ pub(crate) fn end_drag(app: &mut SolveApp) {
     if let Some(d) = mode.drag.take() {
         app.session.drag_preview = None;
         app.viewport.joint_motions = None;
-        match d.frames {
+        match &d.frames {
             Frames::Shown(sh) => {
                 if Arc::ptr_eq(&sh.design, &app.session.doc)
-                    && let Some(reached) = sh.last_value
-                    && (reached - d.initial).abs() > 1e-10
-                    && let Some(joint) = app.session.doc.assembly.joints.iter().find(|j| j.id == d.axis.joint)
+                    && let Some((command, params)) = release_command(&d)
                 {
-                    let value = if joint.kind.is_angle(d.axis.index) { reached.to_degrees() } else { reached };
-                    let reply =
-                        app.run("joint.drive", json!({"joint":d.axis.joint,"index":d.axis.index,"value":value,"quiet":true,"continuous":true}));
+                    let reply = crate::joint_follow::release(app, &command, params);
                     if let Ok(reply) = reply
                         && let Some(why) = crate::dialogs_assembly::drive_stop(&reply)
                     {
@@ -719,9 +724,23 @@ pub(crate) fn end_drag(app: &mut SolveApp) {
                 }
             }
         }
+        crate::joint_follow::clear(app);
         mode.refresh(app);
     }
     app.viewport.joint_handles = Some(mode);
+}
+
+/// The command the release would run with the drag where its last frame left it: one
+/// `joint.drive` of the dragged axis to the value that frame reached (degrees for an angle). It
+/// reads only the drag's own copy of the design, so it can be asked for mid-drag as well as at
+/// the release. `None` before a frame moved the joint, back where the drag began, and for a drag
+/// whose frames run on the design.
+fn release_command(d: &Drag) -> Option<(String, serde_json::Value)> {
+    let Frames::Shown(sh) = &d.frames else { return None };
+    let reached = sh.last_value.filter(|reached| (reached - d.initial).abs() > 1e-10)?;
+    let joint = sh.design.assembly.joints.iter().find(|j| j.id == d.axis.joint)?;
+    let value = if joint.kind.is_angle(d.axis.index) { reached.to_degrees() } else { reached };
+    Some(("joint.drive".to_string(), json!({"joint":d.axis.joint,"index":d.axis.index,"value":value,"quiet":true,"continuous":true})))
 }
 
 /// Draws the Move handles: each axis with its dashed line and arrows or, during a drag, only the
@@ -1474,6 +1493,42 @@ mod tests {
         assert_eq!(value(&h), at_rest, "undo takes the drag back");
         assert!((reader(&h) - volume).abs() < 1e-9, "and the reader with it");
         assert!(h.app.session.doc.find_component("Reader").is_some(), "and only the drag");
+    }
+
+    /// A shown handle drag rebuilds what reads the slider's named value while it goes, and the
+    /// release takes that build.
+    #[test]
+    fn handle_drag_with_a_reader_follows_and_the_release_is_primed() {
+        let (mut h, joint) = assembly("slider", Vec3::X, false);
+        let selection = h.app.session.selection.clone();
+        h.app.run("parameters.name_joint_value", json!({"joint":joint,"name":"slide"})).unwrap();
+        h.app.run("component.create", json!({"name":"Reader"})).unwrap();
+        h.app.run("solid.box", json!({"length":4,"width":4,"height":"slide + 1 mm","corner":[100,0,0],"body_name":"Reader"})).unwrap();
+        h.app.run("component.activate", json!({"component":"root"})).unwrap();
+        h.app.session.selection = selection;
+        h.app.start("occurrence.move");
+        h.frames(3);
+        let a = h.app.viewport.joint_handles.as_ref().unwrap().axes[0].clone();
+        let proj = projection(&h);
+        let r = radius(&proj, &a).unwrap();
+        let start = a.origin + a.axis * r * 0.7;
+        let (from, to) = (proj.to_screen(start).unwrap(), proj.to_screen(start + a.axis * 10.).unwrap());
+        let reader = |h: &Harness| h.app.session.model.state().body("Reader").and_then(|b| b.volume()).unwrap_or(f64::NAN);
+        let (undo, volume) = (h.app.session.undo.len(), reader(&h));
+        pointer(&mut h, from, true);
+        move_to(&mut h, to);
+        let world = began_on(&h.app).expect("shown frames").1.clone();
+        let followed = h.app.joint_follow.world_over(&world).expect("the reader follows").clone();
+        let shown = followed.body("Reader").and_then(|b| b.volume()).unwrap_or(f64::NAN);
+        assert!((shown - volume).abs() > 1.0, "{volume} -> {shown}");
+        assert!((reader(&h) - volume).abs() < 1e-9, "the design's reader is as it was");
+        h.app.session.model.cache = Default::default();
+        let built = h.app.session.model.recomputed;
+        pointer(&mut h, to, false);
+        assert!(!active(&h.app));
+        assert_eq!(h.app.session.model.recomputed, built, "nothing built again");
+        assert!((reader(&h) - shown).abs() < 1e-9);
+        assert_eq!(h.app.session.undo.len(), undo + 1);
     }
 
     /// Two flexible occurrences of one hinge design, both held still: `hinge:1` where its design

@@ -13802,6 +13802,10 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
     if crate::joint_drag::active(app) && (resp.drag_stopped() || !ui.input(|i| i.pointer.primary_down())) {
         crate::joint_drag::end(app);
     }
+    // What reads the joint values dragged: a rebuild that came in is shown in this frame.
+    if crate::joint_follow::poll(app, ui.ctx()) {
+        joint_motions::follow(app);
+    }
     // A drag whose release never came (focus lost, a tool or dialog took over) ends where it is.
     if crate::occurrence_drag::active(app) && (resp.drag_stopped() || !ui.input(|i| i.pointer.primary_down())) {
         crate::occurrence_drag::end(app);
