@@ -155,6 +155,11 @@ pub trait Backend {
     /// Attach or clear an out-of-band cancellation flag for the active tool call
     /// (`notifications/cancelled`). Default does nothing.
     fn set_cancel_flag(&mut self, _cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>) {}
+    /// Detach the flag [`Backend::set_cancel_flag`] attached, for a step a cancel must not stop.
+    /// `None` where the server's own steps need no such care.
+    fn take_cancel_flag(&mut self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
+        None
+    }
     /// Current active design identity, revision, and optional structural inventory, used to detect
     /// changes for MCP resource notifications. Returns `None` when unavailable.
     fn design_state(&mut self) -> Option<DesignState> {
@@ -247,26 +252,32 @@ impl Headless {
         }
     }
     /// Run one command of the headless session, stopping it if the client cancels the request
-    /// (`notifications/cancelled`), which leaves the design as it was.
+    /// (`notifications/cancelled`), which leaves the design as it was. A command asked for after
+    /// the cancel does not run.
     ///
     /// A design change (a command that makes an undo step, or one of [`HISTORY_COMMANDS`]) is
     /// computed on a copy first ([`Session::ahead_for`]), as the desktop app does off its window
-    /// thread, and a cancelled copy is dropped. A cancel that arrives after that computation is too late: the command is
-    /// then applied whole. A command that only reads runs on the session itself. Any other (a
-    /// save, an export, an import) runs to its end.
+    /// thread, and a cancelled copy is dropped. A cancel that arrives after that computation is
+    /// too late: the command is then applied whole. A command that only reads runs on the session
+    /// itself. Any other (a save, an export, an import, one of [`RUNS_ONCE`]) runs to its end.
     fn execute_cancellable(&mut self, id: &str, params: &Value) -> Result<Value, String> {
-        // A flag already set is for a request cancelled before this call: what that request
-        // still runs puts the design back, and must not be stopped.
-        let Some(cancel) = self.cancel.clone().filter(|c| !c.load(Ordering::SeqCst)) else {
+        let Some(cancel) = self.cancel.clone() else {
             return self.session.execute(id, params).map_err(|e| e.to_string());
         };
+        let spec = solidcraft_engine::find_command(id);
+        let name = spec.map_or(id, |spec| spec.id);
+        if cancel.load(Ordering::SeqCst) {
+            return Err(solidcraft_engine::EngineError::Cancelled(name.into()).to_string());
+        }
+        // Without `apply`, a sweep changes nothing: it runs here once, as a read does.
+        let sweeps = name == "joint.sweep" && params.get("apply").and_then(Value::as_bool) != Some(true);
         // A stale model would be evaluated by the read itself, and a cancel would cut that short.
-        if solidcraft_engine::control_pending::command_reads_only(id) && !self.session.model.is_stale() {
+        if (sweeps || solidcraft_engine::control_pending::command_reads_only(id)) && !self.session.model.is_stale() {
             return watched(&cancel, || self.session.execute(id, params)).0.map_err(|e| e.to_string());
         }
         // One with no undo step may write outside the design (`assembly.propagate` saves files):
         // it must not run twice.
-        let changes = solidcraft_engine::find_command(id).is_some_and(|spec| spec.undoable || HISTORY_COMMANDS.contains(&spec.id));
+        let changes = spec.is_some_and(|spec| (spec.undoable && !RUNS_ONCE.contains(&spec.id)) || HISTORY_COMMANDS.contains(&spec.id));
         if !changes || !solidcraft_engine::computes_ahead(id, params) {
             return self.session.execute(id, params).map_err(|e| e.to_string());
         }
@@ -274,8 +285,7 @@ impl Headless {
         let kept = ahead.kept();
         let (_, cancelled) = watched(&cancel, || ahead.replies(&[(id.to_string(), params.clone())]));
         if cancelled {
-            let id = solidcraft_engine::find_command(id).map_or(id, |spec| spec.id);
-            return Err(solidcraft_engine::EngineError::Cancelled(id.into()).to_string());
+            return Err(solidcraft_engine::EngineError::Cancelled(name.into()).to_string());
         }
         // Run for real, taking what the copy computed. A command that failed there fails here
         // too, with the session's own error.
@@ -327,7 +337,11 @@ impl Headless {
 
 /// These make no undo step, yet rebuild the design, which can take long. They write nothing
 /// outside the session, so running one on a copy first is safe.
-const HISTORY_COMMANDS: &[&str] = &["edit.undo", "edit.redo", "edit.restore_checkpoint"];
+const HISTORY_COMMANDS: &[&str] = &["edit.undo", "edit.redo", "edit.restore_checkpoint", "timeline.compute_all"];
+
+/// Undoable commands never computed on a copy first: a sweep's own work would be done twice, and
+/// splitting into linked designs writes files.
+const RUNS_ONCE: &[&str] = &["joint.sweep", "component.split_all"];
 
 /// How often a running command looks at its request's cancel flag.
 #[cfg(not(target_arch = "wasm32"))]
@@ -398,7 +412,7 @@ impl Headless {
             }
             "engine.script" => s.run_script(&p).map(Value::from).map_err(|e| e.to_string()),
             "engine.commands" => s.execute("engine.commands", &json!({})).map_err(|e| e.to_string()),
-            "document.inspect" => s.execute("document.inspect", &p).map_err(|e| e.to_string()),
+            "document.inspect" => self.execute_cancellable("document.inspect", &p),
             "document.revision" => s.execute("document.revision", &p).map_err(|e| e.to_string()),
             "document.selection" => Ok(json!({"selection": solidcraft_engine::selection_context::selection_reply(s)})),
             "ui.help" if p.get("item").is_none_or(Value::is_null) => {
@@ -537,6 +551,9 @@ impl Backend for Headless {
     }
     fn set_cancel_flag(&mut self, cancel: Option<Arc<AtomicBool>>) {
         self.cancel = cancel;
+    }
+    fn take_cancel_flag(&mut self) -> Option<Arc<AtomicBool>> {
+        self.cancel.take()
     }
     fn step_state(&mut self) -> Option<std::sync::Arc<solidcraft_engine::step_delta::StepState>> {
         let now = std::sync::Arc::new(solidcraft_engine::step_delta::StepState::take(&self.session, self.last_step.as_deref()));

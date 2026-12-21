@@ -8660,6 +8660,9 @@ impl crate::Backend for HeldBackend {
     fn set_cancel_flag(&mut self, cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>) {
         crate::Backend::set_cancel_flag(&mut self.headless, cancel);
     }
+    fn take_cancel_flag(&mut self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
+        crate::Backend::take_cancel_flag(&mut self.headless)
+    }
     fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
         if method == "engine.execute" && self.held.is_some_and(|id| params["command"] == id) {
             self.held = None;
@@ -8795,6 +8798,83 @@ fn notifications_cancelled_stops_a_running_headless_batch_step() {
     assert_eq!(body["rolled_back"], true, "{body}");
 }
 
+/// A cancel that comes in while the server puts the design back does not stop it: here while
+/// `batch {dry_run: true}` restores its checkpoint.
+#[test]
+fn notifications_cancelled_during_a_dry_run_restore_still_restores() {
+    use std::io::{BufRead, Write};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+
+    let wait = |flag: &AtomicBool| {
+        let start = Instant::now();
+        while !flag.load(Ordering::SeqCst) && start.elapsed() < Duration::from_secs(30) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        flag.load(Ordering::SeqCst)
+    };
+    let (held, release) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+    let mut headless = Headless::new(solidcraft_engine_app::session());
+    headless.session.execute("solid.box", &json!({"length": 20, "width": 20, "height": 20})).unwrap();
+    let (at, go) = (held.clone(), release.clone());
+    // The restore, the first time it is run anywhere, waits for the cancel to be in.
+    let check = move |id: &str, params: &Value, _: &solidcraft_engine::Session| -> Result<(), String> {
+        if id == "edit.restore_checkpoint" && params["forget"] != true && !at.swap(true, Ordering::SeqCst) {
+            wait(&go);
+        }
+        Ok(())
+    };
+    headless.session.set_command_check(Some(Arc::new(check)));
+    let (stdin, mut to_server) = std::io::pipe().unwrap();
+    let (from_server, stdout) = std::io::pipe().unwrap();
+    let server_thread = std::thread::spawn(move || {
+        let mut s = Server::new(Box::new(headless));
+        s.serve(std::io::BufReader::new(stdin), stdout).unwrap();
+    });
+    let mut replies = std::io::BufReader::new(from_server);
+    let mut send = |message: Value| writeln!(to_server, "{message}").unwrap();
+    let mut read = || {
+        let mut line = String::new();
+        replies.read_line(&mut line).unwrap();
+        serde_json::from_str::<Value>(&line).unwrap()
+    };
+    let request =
+        |id: u64, name: &str, args: Value| json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": name, "arguments": args}});
+
+    send(request(1, "inspect_design", json!({})));
+    let design = read()["result"]["content"].clone();
+    let step = json!({"command": "solid.box", "params": {"length": 5, "width": 5, "height": 5, "corner": [80, 0, 0], "operation": "new"}});
+    send(request(2, "batch", json!({"dry_run": true, "commands": [step]})));
+    assert!(wait(&held), "the restore should have started");
+    send(json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 2}}));
+    // `running` is answered once the cancel's line has been read.
+    send(request(3, "running", json!({})));
+    assert_eq!(read()["id"], 3);
+    release.store(true, Ordering::SeqCst);
+    let reply = read();
+    let body: Value = serde_json::from_str(reply["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(body["rolled_back"], true, "{body}");
+    send(request(4, "inspect_design", json!({})));
+    assert_eq!(read()["result"]["content"], design, "the design is as it was");
+
+    drop(to_server);
+    server_thread.join().unwrap();
+}
+
+/// A command asked for once its request is cancelled does not run at all.
+#[test]
+fn a_headless_command_asked_for_after_the_cancel_does_not_run() {
+    let mut headless = Headless::new(solidcraft_engine_app::session());
+    let before = headless.session.doc.clone();
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    crate::Backend::set_cancel_flag(&mut headless, Some(cancel));
+    let box_ = json!({"command": "solid.box", "params": {"length": 20, "width": 20, "height": 20}});
+    let error = crate::Backend::call(&mut headless, "engine.execute", box_).unwrap_err();
+    assert!(error.contains("cancelled"), "{error}");
+    assert_eq!(headless.session.doc, before);
+}
+
 /// Computing a command on a copy first, so that it can be cancelled, builds no feature a second
 /// time, refused or not, and leaves nothing of the copy's run in the session.
 #[test]
@@ -8826,8 +8906,9 @@ fn a_cancellable_headless_command_builds_each_feature_once_and_leaves_no_trace()
     assert_eq!(copied.3, direct.3, "the same log");
 }
 
-/// Only a command that is safe to run twice is computed on a copy first: one that may write files
-/// (`assembly.propagate`) runs once, while undo, which only rebuilds, can be cancelled.
+/// Only a command that is cheap and safe to run twice is computed on a copy first: one that may
+/// write files (`assembly.propagate`, `component.split_all`) or does long work of its own
+/// (`joint.sweep`) runs once, while undo and Compute All, which only rebuild, can be cancelled.
 #[test]
 fn a_cancellable_headless_command_that_may_write_files_runs_once() {
     let runs = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -8846,6 +8927,15 @@ fn a_cancellable_headless_command_that_may_write_files_runs_once() {
     };
     let (_, propagate) = run("assembly.propagate", json!({"path": "no-such-part.sc", "root": "no-such-folder", "dry_run": false}));
     assert_eq!(propagate, 1, "a command that writes files runs once");
+    let (_, split) = run("component.split_all", json!({}));
+    assert_eq!(split, 1, "a command that writes files runs once");
+    for apply in [false, true] {
+        let (_, sweep) = run("joint.sweep", json!({"joint": 1, "from": 0, "to": 10, "apply": apply}));
+        assert_eq!(sweep, 1, "a sweep runs once, apply {apply}");
+    }
+    let (rebuilt, compute_all) = run("timeline.compute_all", json!({}));
+    assert!(rebuilt.is_ok(), "{rebuilt:?}");
+    assert_eq!(compute_all, 2, "Compute All is computed on a copy first");
     let (undone, undo) = run("edit.undo", json!({}));
     assert!(undone.is_ok(), "{undone:?}");
     assert_eq!(undo, 2, "undo is computed on a copy first");
