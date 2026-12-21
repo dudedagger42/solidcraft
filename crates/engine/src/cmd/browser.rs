@@ -6374,6 +6374,42 @@ mod tests {
         assert!(out["note"].is_null(), "{out}");
     }
 
+    /// Redefining a sketch onto a later plane that needs the sketch moved builds each feature after
+    /// the sketch once, as `timeline.redefine` does, though the cache holds about one state (a large
+    /// design's). What more later features cost is compared with evaluating the finished design once,
+    /// so what the sketches and the plane themselves need does not count.
+    #[test]
+    fn redefine_onto_a_later_plane_builds_the_later_features_once() {
+        let built_with = |later: usize| {
+            let mut s = Session::default();
+            line_sketch(&mut s, "Sketch4", json!("XY"), [0.0, 0.0], [10.0, 0.0]);
+            let path = line_sketch(&mut s, "Sketch5", json!("XZ"), [0.0, 0.0], [0.0, 40.0]);
+            run(&mut s, "construct.plane.along_path", json!({"path": {"sketch": "Sketch5", "curve": path}, "t": 0.5, "name": "Plane5"}));
+            for k in 0..later {
+                run(&mut s, "solid.box", json!({"length": 5, "width": 5, "height": 5, "corner": [30 + 10 * k, 0, 0], "name": format!("Box{k}")}));
+            }
+            *s.model.cache.lock().unwrap() = solidcraft_doc::EvalCache::with_budget(1);
+            run(&mut s, "sketch.redefine", json!({"sketch": "Sketch4", "plane": "Plane5"}));
+            assert_eq!(order(&s)[..3], ["Sketch5", "Plane5", "Sketch4"]);
+            let (built, hits) = s.model.cache.lock().map(|c| (c.built, c.hits)).unwrap();
+            let mut fresh = Session::new((*s.doc).clone());
+            fresh.refresh();
+            let once = fresh.model.cache.lock().unwrap().built;
+            eprintln!(
+                "{later} later boxes: redefine {built} feature builds, {hits} cache hits, last_recomputed {}; evaluated once {once}",
+                s.model.last_recomputed
+            );
+            (built, once)
+        };
+        let ((few, few_once), (many, many_once)) = (built_with(4), built_with(8));
+        assert!(many_once > few_once, "the boxes are built: {few_once}, {many_once}");
+        assert_eq!(
+            many - few,
+            many_once - few_once,
+            "builds for 4 more later boxes: redefine {few} to {many}, evaluated once {few_once} to {many_once}"
+        );
+    }
+
     #[test]
     fn redefine_onto_a_later_plane_that_uses_the_sketch_says_why_it_cannot() {
         // A plane along the sketch's own line: the sketch can't come after it.
