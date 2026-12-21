@@ -7177,6 +7177,12 @@ fn edit_joint_parameter_name_refusal_shows_inline() {
     let d = h.app.dialog.clone().unwrap();
     assert!(crate::dialogs::run_dialog(&mut h.app, &d).is_err());
     assert_eq!(h.app.session.doc.to_json(), before);
+
+    // The answer is tried again when the design changes: with the parameter gone, the name is free.
+    h.app.run("parameters.delete", json!({"name": "depth"})).unwrap();
+    h.settle();
+    let text = harness_text(&h);
+    assert!(!text.iter().any(|t| t.contains("already a parameter")), "the refusal is gone: {text:?}");
 }
 
 /// Drive Joints has the same field for each value; OK drives the joint and names the value.
@@ -7292,4 +7298,35 @@ fn drive_joints_shows_the_refusal_of_a_typed_name() {
     h.settle();
     let text = harness_text(&h);
     assert!(text.iter().any(|t| t.contains("already a parameter `depth`")), "{text:?}");
+}
+
+/// A refusal for a name typed on one joint still shows after Drive Joints moves to another joint,
+/// prefixed with the joint it is for.
+#[test]
+fn drive_joints_shows_the_refusal_of_a_name_typed_on_another_joint() {
+    let mut h = crate::scenario::Harness::new();
+    h.app.home.open = false;
+    crate::test_support::grounded_boxes(&[("A", 0), ("B", 30), ("C", 60)], |id, p| h.app.run(id, p).unwrap());
+    h.app.run("parameters.add", json!({"name": "depth", "expression": "5 mm"})).unwrap();
+    for (name, a, b, fa, fb) in [("Hinge", "A:1", "B:1", [10, 10, 10], [40, 10, 0]), ("Pivot", "B:1", "C:1", [40, 10, 10], [70, 10, 0])] {
+        h.app
+            .run("joint.create", json!({"type": "revolute", "name": name, "a": {"occurrence": a, "face": fa}, "b": {"occurrence": b, "face": fb}}))
+            .unwrap();
+    }
+    let list = drivable(&h.app.session);
+    assert!(list.len() >= 2, "both joints can be driven: {list:?}");
+    let (first, second) = (list[0], list[1]);
+    let joints = &h.app.session.doc.assembly.joints;
+    let (first_id, first_name) = (joints[first].id, joints[first].name.clone());
+    h.app.dialog = drive_joint(&h.app, first_id);
+    h.settle();
+    let values = current_values(&h.app.session, second);
+    let Some(Dialog { kind: Kind::Assembly(Asm::Drive { joint, values: shown, names, .. }), .. }) = h.app.dialog.as_mut() else { panic!("drive") };
+    names.insert((first_id, 0), "depth".into());
+    // The dialog moves to the other joint, as its Joint box does.
+    (*joint, *shown) = (second, values);
+    h.settle();
+    let text = harness_text(&h);
+    let want = format!("{first_name}: ");
+    assert!(text.iter().any(|t| t.starts_with(&want) && t.contains("already a parameter `depth`")), "{text:?}");
 }

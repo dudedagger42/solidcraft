@@ -74,8 +74,9 @@ struct Change {
     to: Option<String>,
 }
 
-/// The values whose typed name differs from the name they have: clears first, then renames, then
-/// new names, so a name moved from one value to another is free when it is taken again.
+/// The values whose typed name differs from the name they have: clears first, then renames (one
+/// into a name another leaves after it), then new names, so a name moved from one value to
+/// another is free when it is taken again.
 fn changes(doc: &Document, typed: &BTreeMap<(u64, usize), String>) -> Vec<Change> {
     let mut out: Vec<Change> = typed
         .iter()
@@ -87,10 +88,13 @@ fn changes(doc: &Document, typed: &BTreeMap<(u64, usize), String>) -> Vec<Change
             (from != to).then_some(Change { joint, index, from, to })
         })
         .collect();
+    // A rename into a name another rename leaves goes after that one.
+    let leaving: Vec<Option<String>> = out.iter().filter(|c| c.from.is_some() && c.to.is_some()).map(|c| c.from.clone()).collect();
     out.sort_by_key(|c| match (&c.from, &c.to) {
         (Some(_), None) => 0,
+        (Some(_), Some(_)) if leaving.contains(&c.to) => 2,
         (Some(_), Some(_)) => 1,
-        _ => 2,
+        _ => 3,
     });
     out
 }
@@ -165,7 +169,7 @@ pub(crate) fn show(
     let hint = if retyped { tr!("joint.value_name_retyped") } else { tr!("joint.value_name_hint") };
     fields.push(Field::hint("value_name_hint", hint));
     // What any joint's typed names would be refused for (Drive Joints keeps names for several).
-    let others: Vec<(String, String)> = if retyped {
+    let lines: Vec<String> = if retyped {
         Vec::new()
     } else {
         names
@@ -173,13 +177,13 @@ pub(crate) fn show(
             .iter()
             .filter_map(|(id, why)| {
                 let name = &doc.assembly.joints.iter().find(|j| j.id == *id)?.name;
-                Some((if *id == joint.id { String::new() } else { format!("{name}: ") }, why.clone()))
+                Some(if *id == joint.id { why.clone() } else { format!("{name}: {why}") })
             })
             .collect()
     };
-    let lines: Vec<String> = others.into_iter().map(|(who, why)| format!("{who}{why}")).collect();
-    for (i, line) in lines.iter().enumerate() {
-        fields.push(Field::error_status(&format!("value_name_error_{i}"), line));
+    let ids: Vec<String> = (0..lines.len()).map(|i| format!("value_name_error_{i}")).collect();
+    for (id, line) in ids.iter().zip(&lines) {
+        fields.push(Field::error_status(id, line));
     }
     let enter = match section {
         Some(open) => host.show([Field::section("joint_value_names", tr!("joint.value_names"), false, fields).reveal(open)]),

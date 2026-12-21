@@ -5470,12 +5470,11 @@ mod tests {
         let offered = h.app.session.execute("parameters.complete", &json!({"prefix": "2 * tra"})).unwrap();
         assert!(offered["suggestions"].as_array().unwrap().iter().any(|s| s["text"] == "travel"), "{offered}");
 
-        // Its row menu is open, and has no Demote: that would rename the joint value to a dN.
-        h.frames(2);
-        assert!(crate::scenario::handle_at("param:menu:travel").is_some(), "the row has its menu button");
-        h.step(&json!({"click": {"handle": "param:menu:travel"}})).unwrap();
-        h.frames(3);
-        assert!(h.widget(tr!("parameters.redesign.demote")).is_none(), "a joint value is not demoted");
+        // Its row menu has no Demote, which would rename the joint value to a dN; a model row's has.
+        assert!(!redesign::can_demote(&travel));
+        let mut model = travel.clone();
+        model.source = "feature".into();
+        assert!(redesign::can_demote(&model));
     }
 
     /// #14426 + #21892: a named driven sketch dimension appears in Named (and moves to Dimensions
