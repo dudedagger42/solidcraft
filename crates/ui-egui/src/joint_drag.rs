@@ -350,9 +350,14 @@ fn aim(d: &Drag, world: &Mat, target: Vec3) -> Option<Aim> {
 
 /// `joint.reach`'s parameters for a frame of a drag: the occurrence's point now at `at` (world)
 /// goes where `aim` says. `path` names the copy of it, when it is inside a linked subassembly.
-fn reach_params(occurrence: u64, path: &[u64], at: Vec3, aim: Aim, scope: joints::ReachScope) -> Value {
+/// `frame`: a frame run on the design, which leaves what reads named joint values as it was until
+/// the release (`joint.reach`'s `frame`); the release itself has none.
+fn reach_params(occurrence: u64, path: &[u64], at: Vec3, aim: Aim, scope: joints::ReachScope, frame: bool) -> Value {
     let mut params =
         json!({"occurrence": occurrence, "at": [at.x, at.y, at.z], "point": [aim.to.x, aim.to.y, aim.to.z], "quiet": true, "continuous": true});
+    if frame {
+        params["frame"] = json!(true);
+    }
     if scope != joints::ReachScope::Chain {
         params["scope"] = json!(crate::drag_scope::reach_scope_name(scope));
     }
@@ -438,7 +443,7 @@ pub fn to(app: &mut SolveApp, proj: &Proj, p: Pos2) {
             if let Frames::Shown(sh) = &mut d.frames {
                 show(app, d.occurrence, &d.path, d.local, d.scope, sh, aimed);
             } else if let Frames::Applied { step } = &mut d.frames {
-                let pushed = apply(app, reach_params(d.occurrence, &d.path, apply_point(&world, d.local), aimed, d.scope), step.is_some());
+                let pushed = apply(app, reach_params(d.occurrence, &d.path, apply_point(&world, d.local), aimed, d.scope, true), step.is_some());
                 // The step the first frame that moved put on top; later frames put that one back.
                 let undo = &app.session.undo;
                 *step = if pushed { step.take().or_else(|| undo.last().map(|s| (undo.len(), s.doc.clone()))) } else { None };
@@ -482,18 +487,21 @@ fn show(app: &mut SolveApp, occurrence: u64, path: &[u64], local: Vec3, scope: j
 fn apply(app: &mut SolveApp, params: Value, pushed: bool) -> bool {
     let own = if pushed { app.session.undo.pop() } else { None };
     // A frame that changes the design adds an undo step (a full history drops its oldest for it,
-    // so its length says nothing).
+    // so its length says nothing): the step on top then goes back to the design before it. While
+    // the engine holds the named joint values (`frame`) only the drag's first frame adds one, so
+    // a frame that moved the design need not have pushed a step.
     let before = app.session.doc.clone();
-    let moved = app.run("joint.reach", params).is_ok() && !Arc::ptr_eq(&before, &app.session.doc);
+    let ran = app.run("joint.reach", params).is_ok();
+    let pushed = ran && !Arc::ptr_eq(&before, &app.session.doc) && app.session.undo.last().is_some_and(|s| Arc::ptr_eq(&s.doc, &before));
     match own {
         Some(step) => {
-            if moved {
+            if pushed {
                 app.session.undo.pop();
             }
             app.session.undo.push(step);
             true
         }
-        None => moved,
+        None => pushed,
     }
 }
 
@@ -508,14 +516,20 @@ pub fn end(app: &mut SolveApp) {
     app.session.drag_preview = None;
     app.viewport.joint_motions = None;
     let at = apply_point(&world_of(&app.session.doc, d.occurrence, &d.path), d.local);
-    let Frames::Shown(sh) = d.frames else { return };
+    let Frames::Shown(sh) = d.frames else {
+        // The frames ran on the design with `frame`: the release builds what reads their values.
+        if let Err(e) = app.session.end_joint_value_hold() {
+            app.set_status(e.to_string(), true);
+        }
+        return;
+    };
     let Some((_, aim)) = sh.last else { return };
     if !Arc::ptr_eq(&sh.design, &app.session.doc) {
         return;
     }
     let shown = world_of(&sh.pose, d.occurrence, &d.path);
     let there = Aim { to: apply_point(&shown, d.local), z: aim.z.and_then(|_| apply_vector(&shown, Vec3::Z).normalized()) };
-    let mut params = reach_params(d.occurrence, &d.path, at, there, d.scope);
+    let mut params = reach_params(d.occurrence, &d.path, at, there, d.scope, false);
     let from = solidcraft_engine::cmd::reach_from(&sh.design, &values(&sh.pose));
     if from.as_array().is_some_and(|f| !f.is_empty()) {
         params["from"] = from;
@@ -1573,6 +1587,40 @@ mod tests {
         h.frames(2);
         let stopped = drag_on_the_design(&mut h, end, a, b);
         assert!(stopped.y > 10.0 && stopped.y < 40.0, "the arm turned up to the blocker, not through it: {stopped:?}");
+    }
+
+    /// A drag whose frames run on the design sends them with `frame`: a box whose height reads
+    /// the hinge's named value stays as it was while the arm turns, the release builds it once
+    /// for where the arm ended, and the whole drag is still one undo step.
+    #[test]
+    fn a_drag_on_the_design_leaves_what_reads_the_joint_value_until_the_release() {
+        let (mut h, end, a, b) = blocked_arm();
+        run(&mut h, "parameters.name_joint_value", json!({"joint": "Hinge", "name": "turn"}));
+        run(&mut h, "component.create", json!({"name": "Reader"}));
+        let height = "1 mm + abs(turn) / 1 deg * 0.1 mm";
+        run(&mut h, "solid.box", json!({"length": 4, "width": 4, "height": height, "corner": [100, 0, 0], "body_name": "Reader"}));
+        run(&mut h, "component.activate", json!({"component": "root"}));
+        run(&mut h, "contact.create", json!({"occurrences": ["Arm", "Blocker"]}));
+        run(&mut h, "contact.enable_sets", json!({"enabled": true}));
+        h.frames(2);
+        let reader = |h: &Harness| h.app.session.model.state().body("Reader").and_then(|b| b.volume()).unwrap_or(f64::NAN);
+        let (volume, undo) = (reader(&h), h.app.session.undo.len());
+        assert!(volume.is_finite(), "the reader is built");
+        press_and_move(&mut h, a, b);
+        assert!(h.app.viewport.joint_drag.is_some() && shown(&h).is_none(), "the drag runs its frames on the design");
+        assert!(arm_at(&h, end).dist(end) > 1.0, "the arm turned: {:?}", arm_at(&h, end));
+        assert!((reader(&h) - volume).abs() < 1e-9, "the reader stays as it was while the drag runs: {} -> {}", volume, reader(&h));
+        assert_eq!(h.app.session.undo.len(), undo + 1, "one undo step while it is dragged");
+        release(&mut h, b);
+        assert!(h.app.viewport.joint_drag.is_none());
+        let released = reader(&h);
+        assert!((released - volume).abs() > 1e-6, "the release builds the reader for the turned arm: {volume} -> {released}");
+        h.frames(2);
+        assert!((reader(&h) - released).abs() < 1e-9, "once");
+        assert_eq!(h.app.session.undo.len(), undo + 1, "one undo step for the drag");
+        run(&mut h, "edit.undo", json!({}));
+        assert!(arm_at(&h, end).dist(end) < 1e-6, "undo turns the arm back");
+        assert!((reader(&h) - volume).abs() < 1e-9, "and the reader with it");
     }
 
     /// An imported assembly holds its parts with thousands of rigid joints. They have no values

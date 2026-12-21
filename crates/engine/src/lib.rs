@@ -4633,6 +4633,17 @@ impl Session {
         }
     }
 
+    /// End the hold of a drag whose frames ran on the design with `frame` ([`Session::joint_value_hold`])
+    /// without another command: its release, which builds once what reads the values the drag
+    /// came to. Nothing when no hold is on; an error, with the design back where the drag began,
+    /// when a feature changes a value it reads.
+    pub fn end_joint_value_hold(&mut self) -> Result<()> {
+        if frames::depth() > 0 {
+            return Ok(());
+        }
+        self.hold_joint_values("", &Value::Null)
+    }
+
     /// Take `before` as the newest undo step, and end what could be redone in its part (the other
     /// parts' redo steps still hold, as undo puts back only the part a step changed). With `keep`
     /// the history is not trimmed yet and the redo steps dropped are returned with their places,
