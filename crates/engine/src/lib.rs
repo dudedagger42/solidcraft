@@ -1237,6 +1237,50 @@ impl Ahead {
 #[derive(Clone, Debug)]
 pub struct Evaluated(solidcraft_doc::Model);
 
+impl Evaluated {
+    /// The world a joint drag began on (`start`, placed from `design` with the uncaptured moves
+    /// `pending`) with the bodies this evaluation rebuilt swapped in: each stands where the drag
+    /// began, so the move that carries the body it replaces carries it too. A body is rebuilt when
+    /// its display mesh is not the start world's (a body that only moved keeps it), and every
+    /// other one stays the start world's own. `None` when the bodies do not match one for one by
+    /// name, or cannot be placed: nothing of this evaluation can be shown then. Meshes what it
+    /// returns, so for a worker thread.
+    pub fn rebuilt_world(
+        &self,
+        design: &Document,
+        pending: &std::collections::BTreeMap<u64, solidcraft_doc::Mat>,
+        start: &Arc<ModelState>,
+    ) -> Option<Arc<ModelState>> {
+        // Placed with bodies of its own: what `start` placed must stay as it is.
+        let mut placed_bodies = solidcraft_doc::PlacedBodies::default();
+        let now = solidcraft_doc::world_state_moved_reusing_keeping_forms(design, &self.0.state(), pending, &mut placed_bodies).ok()?;
+        let same = |(a, b): (&solidcraft_doc::ModelBody, &solidcraft_doc::ModelBody)| a.name == b.name && a.component == b.component;
+        if now.bodies.len() != start.bodies.len() || !start.bodies.iter().zip(&now.bodies).all(same) {
+            return None;
+        }
+        let mut rebuilt = false;
+        let bodies = start
+            .bodies
+            .iter()
+            .zip(&now.bodies)
+            .map(|(was, is)| {
+                if Arc::ptr_eq(&was.mesh_in_place().0, &is.mesh_in_place().0) {
+                    was.clone()
+                } else {
+                    rebuilt = true;
+                    is.clone()
+                }
+            })
+            .collect();
+        if !rebuilt {
+            return Some(start.clone());
+        }
+        let world = Arc::new(start.with_bodies(bodies));
+        world.warm_display();
+        Some(world)
+    }
+}
+
 /// What some commands would make, evaluated on a scratch copy of a session
 /// ([`Session::preview`]). The session itself is not changed.
 #[derive(Clone, Debug)]

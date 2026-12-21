@@ -159,3 +159,35 @@ fn joint_value_drive_kept_from_a_copy_builds_the_reader_as_a_solve_does() {
     assert!((reader(&s) - reader(&twin)).abs() < 1e-9);
     assert_eq!(s.doc.assembly.joints, twin.doc.assembly.joints);
 }
+
+/// A drive computed ahead and primed into the run that follows builds no reader again, and the
+/// world it hands a drag holds the rebuilt reader alone.
+#[test]
+fn an_ahead_drive_primed_into_the_release_rebuilds_no_reader() {
+    let reader = |s: &Session| s.model.state().body("Reader").and_then(|b| b.volume()).unwrap_or(f64::NAN);
+    let (mut s, slide) = slider_with_reader();
+    let steps = [drive(slide, 12.0)];
+    let evaluated = s.ahead().evaluate(&steps).expect("driven ahead");
+    let start = s.world_state().expect("the world");
+    let shown = evaluated.rebuilt_world(&s.doc, &s.pending_moves, &start).expect("the same bodies");
+    for (was, is) in start.bodies.iter().zip(&shown.bodies) {
+        let same = std::sync::Arc::ptr_eq(&was.mesh_in_place().0, &is.mesh_in_place().0);
+        assert_eq!(same, was.name != "Reader", "{}", was.name);
+    }
+    assert!((shown.body("Reader").and_then(|b| b.volume()).unwrap_or(f64::NAN) - 16.0 * 13.0).abs() < 1e-6);
+    // Without the shared cache, only the priming spares the run.
+    s.model.cache = Default::default();
+    let built = s.model.recomputed;
+    s.prime(&evaluated);
+    run(&mut s, &steps[0].0, steps[0].1.clone());
+    s.unprime();
+    assert_eq!(s.model.recomputed, built);
+    assert!((reader(&s) - 16.0 * 13.0).abs() < 1e-6, "{}", reader(&s));
+
+    let (mut twin, slide) = slider_with_reader();
+    twin.model.cache = Default::default();
+    let built = twin.model.recomputed;
+    let (id, p) = drive(slide, 12.0);
+    run(&mut twin, &id, p);
+    assert!(twin.model.recomputed > built, "without it the reader is built");
+}

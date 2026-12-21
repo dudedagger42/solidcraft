@@ -1298,3 +1298,20 @@ fn joint_value_frames_on_the_design_do_not_rebuild_readers_and_the_ui_release_do
     run(&mut s, "joint.drive", json!({"joint": "Rail", "value": 2}));
     assert!((reader(&s) - 16.0 * 3.0).abs() < 1e-6, "{}", reader(&s));
 }
+
+/// A reach computed ahead and primed into the run that follows builds no reader again.
+#[test]
+fn an_ahead_reach_primed_into_the_release_rebuilds_no_reader() {
+    let mut s = rail_and_reader();
+    let carriage = occ(&s, "Carriage");
+    let steps = [("joint.reach".to_string(), json!({"occurrence": carriage, "at": [31, 0, 0], "point": [39, 0, 0]}))];
+    let evaluated = s.ahead().evaluate(&steps).expect("reached ahead");
+    let volume = joint_value_volume(&mut s);
+    s.model.cache = Default::default();
+    let built = s.model.recomputed;
+    s.prime(&evaluated);
+    run(&mut s, &steps[0].0, steps[0].1.clone());
+    s.unprime();
+    assert_eq!(s.model.recomputed, built);
+    assert!((joint_value_volume(&mut s) - volume - 16.0 * 8.0).abs() < 1e-6, "{}", joint_value_volume(&mut s));
+}
