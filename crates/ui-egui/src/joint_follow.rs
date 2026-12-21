@@ -11,6 +11,9 @@
 //! same inputs is not built again, and a job's refusal (a joint value that never settles) is told
 //! before the release.
 //!
+//! Each window has its own [`Follow`] in its `ViewportState`, swapped with the drag it follows: a
+//! job that finishes while another window is painting waits in its channel for its own window.
+//!
 //! One job is in flight and one request waits, which each new frame overwrites. A job slower than
 //! [`FOLLOW_BUDGET_MS`] puts the drag over budget: from then on a job starts only once the values
 //! have rested for [`FOLLOW_REST_MS`]. A job is never stopped; a stale one runs to its end and
@@ -82,7 +85,7 @@ pub(crate) struct Done {
     ms: u64,
 }
 
-/// The follow state of the drag under way.
+/// The follow state of the drag under way in one window.
 #[derive(Default)]
 pub(crate) struct Follow {
     /// Requests made so far. It survives [`clear`].
@@ -93,6 +96,8 @@ pub(crate) struct Follow {
     pub(crate) pending: Option<Request>,
     /// The named values last asked about; `None` while they are the drag-start ones.
     asked: Option<Values>,
+    /// The command of the newest request.
+    asked_command: Option<Command>,
     pub(crate) last_ms: u64,
     pub(crate) over_budget: bool,
     /// When the newest request came ([`now_ms`]).
@@ -140,16 +145,30 @@ fn values_differ(a: &Values, b: &Values) -> bool {
     a.len() != b.len() || a.iter().zip(b).any(|((ka, va), (kb, vb))| ka != kb || (va - vb).abs() > 1e-9 * va.abs().max(vb.abs()).max(1.0))
 }
 
+/// Whether two sets of command parameters differ only by the float noise [`values_differ`] takes
+/// for no change.
+fn same_params(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(a), Value::Number(b)) => match (a.as_f64(), b.as_f64()) {
+            (Some(va), Some(vb)) => (va - vb).abs() <= 1e-9 * va.abs().max(vb.abs()).max(1.0),
+            _ => a == b,
+        },
+        (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_params(a, b)),
+        (Value::Object(a), Value::Object(b)) => a.len() == b.len() && a.iter().all(|(k, a)| b.get(k).is_some_and(|b| same_params(a, b))),
+        _ => a == b,
+    }
+}
+
 fn over_budget_hint(over: bool) -> Option<String> {
     over.then(|| tr!("joint.follow.over_budget").to_string())
 }
 
 /// Say `hint` on the status line, or take back what this said there.
 fn set_hint(app: &mut SolveApp, hint: Option<String>) {
-    if app.joint_follow.hint == hint {
+    if app.viewport.joint_follow.hint == hint {
         return;
     }
-    let old = std::mem::replace(&mut app.joint_follow.hint, hint.clone());
+    let old = std::mem::replace(&mut app.viewport.joint_follow.hint, hint.clone());
     match hint {
         Some(text) => app.set_localized_status(text, false),
         None => {
@@ -167,25 +186,27 @@ pub(crate) fn frame(app: &mut SolveApp, start: Start<'_>, pose: &Document, comma
         return;
     }
     let values = named_values(pose);
-    let asked = app.joint_follow.asked.clone().unwrap_or_else(|| named_values(start.design));
+    let asked = app.viewport.joint_follow.asked.clone().unwrap_or_else(|| named_values(start.design));
     if !values_differ(&asked, &values) {
         return;
     }
-    app.joint_follow.asked = Some(values);
-    if !pose.moved_joint_values_with_readers(start.design) {
-        // What reads the values is as the drag-start world has it again.
-        let follow = &mut app.joint_follow;
+    app.viewport.joint_follow.asked = Some(values);
+    let command = if pose.moved_joint_values_with_readers(start.design) { command() } else { None };
+    let Some(command) = command else {
+        // What reads the values is as the drag-start world has it again, or a release would run
+        // nothing: no result stands for that.
+        let follow = &mut app.viewport.joint_follow;
         follow.pending = None;
         follow.shown = None;
         follow.floor = follow.generation;
         let hint = over_budget_hint(follow.over_budget);
         set_hint(app, hint);
         return;
-    }
-    let Some(command) = command() else { return };
-    let follow = &mut app.joint_follow;
+    };
+    let follow = &mut app.viewport.joint_follow;
     follow.generation += 1;
     follow.last_request_at = now_ms();
+    follow.asked_command = Some(command.clone());
     follow.pending = Some(Request {
         generation: follow.generation,
         design: start.design.clone(),
@@ -199,7 +220,7 @@ pub(crate) fn frame(app: &mut SolveApp, start: Start<'_>, pose: &Document, comma
 
 /// Start the waiting request when no job is in flight and the budget allows it.
 fn kick(app: &mut SolveApp) {
-    let follow = &mut app.joint_follow;
+    let follow = &mut app.viewport.joint_follow;
     #[cfg(test)]
     if follow.paused {
         return;
@@ -251,7 +272,7 @@ fn kick(app: &mut SolveApp) {
     };
     // A progress of its own: the job reports nowhere and nothing stops it.
     if let Some(rx) = control_job::spawn(None, Default::default(), work) {
-        app.joint_follow.job = Some(Job { command, rx });
+        app.viewport.joint_follow.job = Some(Job { command, rx });
     }
 }
 
@@ -260,7 +281,7 @@ fn accept(app: &mut SolveApp, done: Done) {
     if !Arc::ptr_eq(&done.design, &app.session.doc) || done.document_id != app.session.document_id {
         return;
     }
-    let follow = &mut app.joint_follow;
+    let follow = &mut app.viewport.joint_follow;
     let ms = done.ms;
     #[cfg(test)]
     let ms = ms + follow.slow_by;
@@ -291,31 +312,31 @@ fn accept(app: &mut SolveApp, done: Done) {
 /// forget all of a drag that went without ending (its handles dropped with what the window kept
 /// of a design). True when the world to show changed.
 pub(crate) fn poll(app: &mut SolveApp, ctx: &egui::Context) -> bool {
-    if !app.joint_follow.holds() {
+    if !app.viewport.joint_follow.holds() {
         return false;
     }
     if crate::joint_drag::began_on(app).is_none() && crate::joint_handles::began_on(app).is_none() {
-        let was_shown = app.joint_follow.shown.is_some();
+        let was_shown = app.viewport.joint_follow.shown.is_some();
         clear(app);
         return was_shown;
     }
-    let shown = |app: &SolveApp| app.joint_follow.shown.as_ref().map(|(_, world)| Arc::as_ptr(world));
+    let shown = |app: &SolveApp| app.viewport.joint_follow.shown.as_ref().map(|(_, world)| Arc::as_ptr(world));
     let before = shown(app);
-    if let Some(job) = &app.joint_follow.job {
+    if let Some(job) = &app.viewport.joint_follow.job {
         match job.rx.try_recv() {
             Ok(done) => {
-                app.joint_follow.job = None;
+                app.viewport.joint_follow.job = None;
                 accept(app, done);
                 ctx.request_repaint();
             }
-            Err(TryRecvError::Disconnected) => app.joint_follow.job = None,
+            Err(TryRecvError::Disconnected) => app.viewport.joint_follow.job = None,
             Err(TryRecvError::Empty) => {}
         }
     }
     kick(app);
-    if app.joint_follow.job.is_some() {
+    if app.viewport.joint_follow.job.is_some() {
         ctx.request_repaint_after(Duration::from_millis(16));
-    } else if app.joint_follow.pending.is_some() {
+    } else if app.viewport.joint_follow.pending.is_some() {
         // A resting pointer sends nothing: wake up to start the request.
         ctx.request_repaint_after(Duration::from_millis(FOLLOW_REST_MS));
     }
@@ -325,7 +346,7 @@ pub(crate) fn poll(app: &mut SolveApp, ctx: &egui::Context) -> bool {
 /// The drag is over or gone: forget its jobs, results and hint.
 pub(crate) fn clear(app: &mut SolveApp) {
     set_hint(app, None);
-    let follow = &mut app.joint_follow;
+    let follow = &mut app.viewport.joint_follow;
     *follow = Follow {
         generation: follow.generation,
         #[cfg(test)]
@@ -339,10 +360,16 @@ pub(crate) fn clear(app: &mut SolveApp) {
 }
 
 /// Run a drag's release command `id`, taking what the latest job built for the same inputs. A job
-/// running this very command is waited for, no longer than the last one took.
+/// running this very command is waited for, no longer than the last one took. A release that
+/// differs from the newest request only by float noise ([`same_params`]) runs that request's
+/// command, so that what was built for it serves: a pointer at rest asks for no new job, and what
+/// reads a value is built anew for any change of its bits.
 pub(crate) fn release(app: &mut SolveApp, id: &str, params: Value) -> Result<Value, String> {
-    let command = (id.to_string(), params.clone());
-    let follow = &mut app.joint_follow;
+    let follow = &mut app.viewport.joint_follow;
+    let command = match follow.asked_command.take() {
+        Some(asked) if asked.0 == id && same_params(&asked.1, &params) => asked,
+        _ => (id.to_string(), params),
+    };
     if let Some(job) = follow.job.take() {
         let done = match job.rx.try_recv() {
             Ok(done) => Some(done),
@@ -361,7 +388,8 @@ pub(crate) fn release(app: &mut SolveApp, id: &str, params: Value) -> Result<Val
     if let Some((evaluated, _)) = &latest {
         app.session.prime(evaluated);
     }
-    let result = app.run_with_kept(kept, |app| app.run(id, params));
+    let (id, params) = command;
+    let result = app.run_with_kept(kept, |app| app.run(&id, params));
     app.session.unprime();
     result
 }
@@ -430,6 +458,35 @@ mod tests {
         command
     }
 
+    /// A release whose value differs from the newest job's by float noise, as a solve of a
+    /// resting drag may give it, takes that job's build.
+    #[test]
+    fn a_release_off_by_float_noise_takes_the_newest_build() {
+        let mut h = Harness::new();
+        h.app.home.open = false;
+        for name in ["Base", "Arm"] {
+            run(&mut h, "component.activate", json!({"component": "root"}));
+            run(&mut h, "component.create", json!({"name": name, "grounded": false}));
+            run(&mut h, "solid.box", json!({"length": 10, "width": 4, "height": 2}));
+        }
+        run(&mut h, "component.activate", json!({"component": "root"}));
+        run(&mut h, "occurrence.ground", json!({"occurrence": "Base:1", "grounded": true}));
+        let at = |o: &str| json!({"occurrence": o, "point": [0, 0, 0], "z": [0, 0, 1]});
+        run(&mut h, "joint.create", json!({"type": "revolute", "a": at("Base:1"), "b": at("Arm:1"), "flip": true, "name": "Hinge"}));
+        run(&mut h, "parameters.name_joint_value", json!({"joint": "Hinge", "name": "turn"}));
+        run(&mut h, "component.create", json!({"name": "Reader"}));
+        run(&mut h, "solid.box", json!({"length": 4, "width": 4, "height": "1 mm + abs(turn) / 1 deg * 0.1 mm", "corner": [40, 0, 0]}));
+        run(&mut h, "component.activate", json!({"component": "root"}));
+        let hinge = h.app.session.doc.assembly.joints[0].id;
+        crank_frame(&mut h, hinge, 30.0);
+        assert!(h.app.viewport.joint_follow.latest.is_some(), "{:?}", h.app.status);
+        h.app.session.model.cache = Default::default();
+        let built = h.app.session.model.recomputed;
+        let params = json!({"joint": hinge, "index": 0, "value": 30.0 + 1e-11, "quiet": true, "continuous": true});
+        super::release(&mut h.app, "joint.drive", params).expect("the release");
+        assert_eq!(h.app.session.model.recomputed, built, "nothing built again");
+    }
+
     #[test]
     fn a_follow_job_that_finds_a_cycle_shows_the_refusal_and_its_refused_release_leaves_nothing_primed() {
         let (mut h, crank) = pier_on_a_four_bar();
@@ -437,7 +494,7 @@ mod tests {
         let joints_before = joints::joint_values(&doc.assembly);
         // A small turn builds, so there is a finished job to prime the release with.
         crank_frame(&mut h, crank, 3.0);
-        assert!(h.app.joint_follow.latest.is_some(), "{:?}", h.app.status);
+        assert!(h.app.viewport.joint_follow.latest.is_some(), "{:?}", h.app.status);
         let (id, params) = crank_frame(&mut h, crank, 90.0);
         let hint = h.app.status.as_ref().map(|s| s.0.clone()).unwrap_or_default();
         assert!(hint.contains("circular") && hint.contains("the release will be refused"), "{hint}");

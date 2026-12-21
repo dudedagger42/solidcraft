@@ -1439,8 +1439,6 @@ pub struct SolveApp {
     /// An agent's design change computing off the window thread ([`control_job`]).
     control_job: Option<control_job::ControlJob>,
     control_joint_drive: control_joint_drive::State,
-    /// What follows the joint values while a joint is dragged.
-    pub(crate) joint_follow: joint_follow::Follow,
     /// Deferred `assistant.wait` requests waiting for an Assistant tab to settle or time out (#24085).
     pub(crate) assistant_waits: Vec<agent_chat::bridge::PendingWait>,
     /// Replies of agents' commands run after computing off the window thread, on their way to
@@ -1831,7 +1829,6 @@ impl SolveApp {
             control_checks_waiting: false,
             control_job: None,
             control_joint_drive: Default::default(),
-            joint_follow: Default::default(),
             assistant_waits: Vec::new(),
             agent_replies: Vec::new(),
             control_answering: Vec::new(),

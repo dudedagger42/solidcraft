@@ -2048,8 +2048,6 @@ mod tests {
         assert_eq!(h.app.session.undo.last().map(|s| s.label.as_str()), Some("Reach Point"), "the drag's step is on top");
     }
 
-    /// A grounded `Rail` and a `Carriage` sub-assembly holding `Block` and `Cap` in a rigid group,
-    /// placed on `Rail` by a slider joint along +X (#28787).
     /// The hinged arm turned 20°, so its parts' placements are not the identity, with a `Cap`
     /// part under the arm's occurrence and a `Reader` part that stays, both as tall as the hinge's
     /// named value says: the screen points of the arm's end now and turned `by` degrees further.
@@ -2091,7 +2089,7 @@ mod tests {
     /// The drag-start world and the one the follow shows in its place.
     fn followed(h: &Harness) -> Option<(Arc<ModelState>, Arc<ModelState>)> {
         let start = super::began_on(&h.app)?.1.clone();
-        let shown = h.app.joint_follow.world_over(&start)?.clone();
+        let shown = h.app.viewport.joint_follow.world_over(&start)?.clone();
         Some((start, shown))
     }
 
@@ -2181,7 +2179,7 @@ mod tests {
         let (mut h, a, b) = arm_with_readers();
         press_and_move(&mut h, a, b);
         let old = volume(&followed(&h).expect("the readers follow").1, "Reader");
-        h.app.joint_follow.paused = true;
+        h.app.viewport.joint_follow.paused = true;
         let c = a + (b - a) * 0.4;
         h.app.synthetic.push(egui::Event::PointerMoved(c));
         play(&mut h);
@@ -2208,13 +2206,42 @@ mod tests {
         let go = hold_jobs(&mut h);
         let (doc, undo) = (h.app.session.doc.clone(), h.app.session.undo.len());
         press_and_move(&mut h, a, b);
-        assert!(h.app.joint_follow.job.is_some(), "a job is in flight");
+        assert!(h.app.viewport.joint_follow.job.is_some(), "a job is in flight");
         escape(&mut h);
-        assert!(h.app.joint_follow.job.is_none() && h.app.joint_follow.pending.is_none(), "forgotten");
+        assert!(h.app.viewport.joint_follow.job.is_none() && h.app.viewport.joint_follow.pending.is_none(), "forgotten");
         release(&mut h, b);
         let _ = go.send(());
         h.frames(3);
         assert!(Arc::ptr_eq(&doc, &h.app.session.doc) && h.app.session.undo.len() == undo);
+    }
+
+    /// Another window painting swaps in its own viewport, with no drag: the follow stays with
+    /// the drag's window, and a job that finishes meanwhile is taken there.
+    #[test]
+    fn another_windows_pass_leaves_the_follow_with_its_drag() {
+        let (mut h, a, b) = arm_with_readers();
+        let go = hold_jobs(&mut h);
+        press_and_move(&mut h, a, b);
+        assert!(h.app.viewport.joint_follow.job.is_some(), "a job is in flight");
+        let started = h.app.viewport.joint_follow.started;
+        let ctx = egui::Context::default();
+        let drags = std::mem::take(&mut h.app.viewport);
+        let _ = go.send(());
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(!crate::joint_follow::poll(&mut h.app, &ctx), "the other window shows nothing of it");
+        assert_eq!(h.app.viewport.joint_follow.started, 0, "and starts nothing");
+        h.app.viewport = drags;
+        assert!(h.app.viewport.joint_follow.job.is_some(), "the job waits for its window");
+        assert_eq!(h.app.viewport.joint_follow.started, started);
+        for _ in 0..500 {
+            if followed(&h).is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            h.frame();
+        }
+        assert!(followed(&h).is_some(), "its result is shown in its own window");
+        release(&mut h, b);
     }
 
     #[test]
@@ -2222,12 +2249,12 @@ mod tests {
         let (mut h, a, b) = arm_with_readers();
         let go = hold_jobs(&mut h);
         press_and_move(&mut h, a, b);
-        assert!(h.app.joint_follow.job.is_some(), "a job is in flight");
+        assert!(h.app.viewport.joint_follow.job.is_some(), "a job is in flight");
         run(&mut h, "edit.undo", json!({}));
         h.app.synthetic.push(egui::Event::PointerMoved(a));
         play(&mut h);
         assert!(h.app.viewport.joint_drag.is_none(), "the drag ended");
-        assert!(h.app.joint_follow.job.is_none() && h.app.joint_follow.pending.is_none(), "forgotten");
+        assert!(h.app.viewport.joint_follow.job.is_none() && h.app.viewport.joint_follow.pending.is_none(), "forgotten");
         let _ = go.send(());
         release(&mut h, b);
     }
@@ -2235,18 +2262,18 @@ mod tests {
     #[test]
     fn a_follow_job_over_budget_stops_following_until_the_pointer_rests() {
         let (mut h, a, b) = arm_with_readers();
-        h.app.joint_follow.slow_by = 1000;
+        h.app.viewport.joint_follow.slow_by = 1000;
         press_and_move(&mut h, a, b);
-        assert!(h.app.joint_follow.over_budget);
+        assert!(h.app.viewport.joint_follow.over_budget);
         assert!(h.app.status.as_ref().is_some_and(|s| s.0.contains("follow when you let go")), "{:?}", h.app.status);
-        let started = h.app.joint_follow.started;
+        let started = h.app.viewport.joint_follow.started;
         h.app.synthetic.push(egui::Event::PointerMoved(a + (b - a) * 0.4));
         h.frame();
-        assert_eq!(h.app.joint_follow.started, started, "nothing starts while the pointer moves");
-        assert!(h.app.joint_follow.pending.is_some());
+        assert_eq!(h.app.viewport.joint_follow.started, started, "nothing starts while the pointer moves");
+        assert!(h.app.viewport.joint_follow.pending.is_some());
         crate::test_support::skip_wall_clock(crate::joint_follow::FOLLOW_REST_MS as f64 + 50.0);
         h.frame();
-        assert_eq!(h.app.joint_follow.started, started + 1, "one job once it rests");
+        assert_eq!(h.app.viewport.joint_follow.started, started + 1, "one job once it rests");
     }
 
     #[test]
@@ -2256,7 +2283,7 @@ mod tests {
         h.frames(2);
         press_and_move(&mut h, a, b);
         assert!(shown(&h).is_some(), "the drag's frames are shown");
-        assert_eq!(h.app.joint_follow.started, 0);
+        assert_eq!(h.app.viewport.joint_follow.started, 0);
     }
 
     /// Back where it began, what is shown is the drag-start world again.
@@ -2287,12 +2314,12 @@ mod tests {
     fn a_release_waits_for_the_job_running_its_own_command() {
         let (mut h, a, b) = arm_with_readers();
         let go = hold_jobs(&mut h);
-        h.app.joint_follow.paused = true;
+        h.app.viewport.joint_follow.paused = true;
         press_and_move(&mut h, a, b);
-        h.app.joint_follow.paused = false;
+        h.app.viewport.joint_follow.paused = false;
         h.frame();
-        assert!(h.app.joint_follow.job.is_some(), "a job is in flight");
-        h.app.joint_follow.last_ms = crate::joint_follow::RELEASE_WAIT_MS;
+        assert!(h.app.viewport.joint_follow.job.is_some(), "a job is in flight");
+        h.app.viewport.joint_follow.last_ms = crate::joint_follow::RELEASE_WAIT_MS;
         h.app.session.model.cache = Default::default();
         let built = h.app.session.model.recomputed;
         let sender = std::thread::spawn(move || {
@@ -2305,6 +2332,8 @@ mod tests {
         assert_eq!(h.app.session.model.primed_count(), 0);
     }
 
+    /// A grounded `Rail` and a `Carriage` sub-assembly holding `Block` and `Cap` in a rigid group,
+    /// placed on `Rail` by a slider joint along +X (#28787).
     fn slider_carriage() -> (Harness, u64, egui::Pos2, egui::Pos2) {
         let mut h = Harness::new();
         h.app.home.open = false;

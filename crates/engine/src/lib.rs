@@ -1243,7 +1243,8 @@ impl Evaluated {
     /// `pending`) with the bodies this evaluation rebuilt swapped in: each stands where the drag
     /// began, so the move that carries the body it replaces carries it too. A body is rebuilt when
     /// its display mesh is not the start world's (a body that only moved keeps it), and every
-    /// other one stays the start world's own. `None` when the bodies do not match one for one by
+    /// other one stays the start world's own. Sketches, construction geometry and threads stay
+    /// the start world's too, also those that read a joint's value: they follow at the release. `None` when the bodies do not match one for one by
     /// name, or cannot be placed: nothing of this evaluation can be shown then. Meshes what it
     /// returns, so for a worker thread.
     pub fn rebuilt_world(

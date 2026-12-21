@@ -1518,7 +1518,7 @@ mod tests {
         pointer(&mut h, from, true);
         move_to(&mut h, to);
         let world = began_on(&h.app).expect("shown frames").1.clone();
-        let followed = h.app.joint_follow.world_over(&world).expect("the reader follows").clone();
+        let followed = h.app.viewport.joint_follow.world_over(&world).expect("the reader follows").clone();
         let shown = followed.body("Reader").and_then(|b| b.volume()).unwrap_or(f64::NAN);
         assert!((shown - volume).abs() > 1.0, "{volume} -> {shown}");
         assert!((reader(&h) - volume).abs() < 1e-9, "the design's reader is as it was");
@@ -1531,7 +1531,7 @@ mod tests {
         assert_eq!(h.app.session.undo.len(), undo + 1);
     }
 
-    /// Handles dropped under a drag, as what the window keeps of a design is forgotten, leave no
+    /// Handles dropped under a drag, with what the window keeps of a design, leave no
     /// follow behind: its hint goes, its job is not read and the waiting request never starts.
     #[test]
     fn handles_dropped_mid_drag_leave_no_follow_job_or_hint() {
@@ -1549,7 +1549,7 @@ mod tests {
         let start = a.origin + a.axis * radius(&proj, &a).unwrap() * 0.7;
         let at = |along: f64| proj.to_screen(start + a.axis * along).unwrap();
         // A first job over budget puts the hint up.
-        h.app.joint_follow.slow_by = 1000;
+        h.app.viewport.joint_follow.slow_by = 1000;
         pointer(&mut h, at(0.), true);
         move_to(&mut h, at(6.));
         assert!(h.app.status.as_ref().is_some_and(|s| s.0.contains("follow when you let go")), "{:?}", h.app.status);
@@ -1561,16 +1561,16 @@ mod tests {
         crate::test_support::skip_wall_clock(crate::joint_follow::FOLLOW_REST_MS as f64 + 50.0);
         h.frame();
         move_to(&mut h, at(14.));
-        assert!(h.app.joint_follow.job.is_some() && h.app.joint_follow.pending.is_some());
-        let started = h.app.joint_follow.started;
-        crate::documents::forget_closed(&mut h.app);
+        assert!(h.app.viewport.joint_follow.job.is_some() && h.app.viewport.joint_follow.pending.is_some());
+        let started = h.app.viewport.joint_follow.started;
+        h.app.viewport.forget_design();
         assert!(h.app.viewport.joint_handles.is_none(), "the drag went with the handles");
         h.frame();
-        assert!(h.app.joint_follow.job.is_none() && h.app.joint_follow.pending.is_none(), "forgotten");
+        assert!(h.app.viewport.joint_follow.job.is_none() && h.app.viewport.joint_follow.pending.is_none(), "forgotten");
         assert!(!h.app.status.as_ref().is_some_and(|s| s.0.contains("follow when you let go")), "{:?}", h.app.status);
         let _ = go.send(());
         h.frames(3);
-        assert_eq!(h.app.joint_follow.started, started, "nothing starts afterwards");
+        assert_eq!(h.app.viewport.joint_follow.started, started, "nothing starts afterwards");
     }
 
     /// Two flexible occurrences of one hinge design, both held still: `hinge:1` where its design

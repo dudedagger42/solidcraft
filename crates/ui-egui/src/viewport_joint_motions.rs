@@ -177,7 +177,7 @@ fn next(app: &SolveApp, motions: Option<DragMotions>) -> Option<DragMotions> {
     // The previous motion state is detached during follow(). Use the drag's starting world
     // for the edge mask so a scene key lookup cannot place the drag preview on the CPU.
     let shown = super::base_scene_key(app, &l.world);
-    let follows = app.joint_follow.world_over(&l.world).unwrap_or(&l.world);
+    let follows = app.viewport.joint_follow.world_over(&l.world).unwrap_or(&l.world);
     let rebuilt = !Arc::ptr_eq(&l.shown_world, follows);
     if rebuilt {
         l.shown_world = follows.clone();
