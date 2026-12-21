@@ -8862,17 +8862,29 @@ fn notifications_cancelled_during_a_dry_run_restore_still_restores() {
     server_thread.join().unwrap();
 }
 
-/// A command asked for once its request is cancelled does not run at all.
+/// A command asked for once its request is cancelled does not run at all, in a headless session
+/// (`--headless`) or the one `Auto` keeps while no app is running. With the flag detached, as for
+/// the server's own rollbacks, it runs.
 #[test]
 fn a_headless_command_asked_for_after_the_cancel_does_not_run() {
-    let mut headless = Headless::new(solidcraft_engine_app::session());
-    let before = headless.session.doc.clone();
-    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
-    crate::Backend::set_cancel_flag(&mut headless, Some(cancel));
-    let box_ = json!({"command": "solid.box", "params": {"length": 20, "width": 20, "height": 20}});
-    let error = crate::Backend::call(&mut headless, "engine.execute", box_).unwrap_err();
-    assert!(error.contains("cancelled"), "{error}");
-    assert_eq!(headless.session.doc, before);
+    let headless = || Headless::new(solidcraft_engine_app::session());
+    let auto = crate::Auto::new(headless(), Box::new(|| None), None);
+    let backends: [Box<dyn crate::Backend>; 2] = [Box::new(headless()), Box::new(auto)];
+    for mut b in backends {
+        let who = b.describe();
+        let add = json!({"command": "solid.box", "params": {"length": 20, "width": 20, "height": 20}});
+        let undo_steps = |b: &mut dyn crate::Backend| b.call("document.inspect", json!({})).unwrap()["undo"].clone();
+        let before = undo_steps(&mut *b);
+        b.set_cancel_flag(Some(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true))));
+        let error = b.call("engine.execute", add.clone()).unwrap_err();
+        assert!(error.contains("cancelled"), "{who}: {error}");
+        let cancel = b.take_cancel_flag();
+        assert!(cancel.is_some(), "{who}");
+        assert_eq!(undo_steps(&mut *b), before, "{who}: nothing ran");
+        b.call("engine.execute", add.clone()).unwrap();
+        b.set_cancel_flag(cancel);
+        assert!(b.call("engine.execute", add).is_err(), "{who}: attached again");
+    }
 }
 
 /// Computing a command on a copy first, so that it can be cancelled, builds no feature a second
