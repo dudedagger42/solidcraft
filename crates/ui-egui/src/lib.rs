@@ -3683,11 +3683,7 @@ impl SolveApp {
                 self.set_status(tr!(self, "ui.dependents_select_first"), false);
                 return;
             }
-            for feature_id in selected {
-                if let Err(why) = self.run("timeline.dependents", json!({ "feature": feature_id })) {
-                    self.set_status(why, true);
-                }
-            }
+            timeline::report_dependents(self, selected);
             return;
         }
         // Toggle Driven Dimension and Toggle Radius / Diameter take the dimension to act on as

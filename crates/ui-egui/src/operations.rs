@@ -329,7 +329,7 @@ pub fn current(app: &SolveApp) -> Vec<Row> {
         rows.push(Row {
             steps: evaluation_steps(&check.progress),
             cancel: Some(Cancel::DeleteCheck),
-            ..Row::new("delete_check".into(), command_name("selection.delete"))
+            ..Row::new("delete_check".into(), command_name(check.command()))
         });
     }
     // The history's command computing, then those waiting their turn.

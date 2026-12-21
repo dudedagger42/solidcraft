@@ -20,6 +20,8 @@
 //! as a dry run. Each check evaluates the history after the deleted feature, so it is computed
 //! the same way ([`DeleteCheck`]): the window goes on while it computes, then the delete runs, or
 //! the confirmation opens, with the check's results already in the cache.
+//! Inspect > History > Dependents asks the same check for its reports, then runs
+//! `timeline.dependents` for real with what the check kept.
 
 use serde_json::Value;
 
@@ -230,6 +232,7 @@ enum Start {
 }
 
 /// A delete's check computing off the window thread: each check command's reply, in order.
+/// Also the computation ahead of Inspect > History > Dependents ([`AfterCheck::Dependents`]).
 pub struct DeleteCheck {
     done: std::sync::mpsc::Receiver<Vec<Result<Value, String>>>,
     /// When it started (ms).
@@ -242,6 +245,13 @@ pub struct DeleteCheck {
     revision: u64,
     /// How far its evaluation is, and its Cancel ([`crate::operations`]).
     pub(crate) progress: std::sync::Arc<solidcraft_engine::doc::progress::Progress>,
+}
+
+impl DeleteCheck {
+    /// The command the check is for, as the operations panel names it.
+    pub(crate) fn command(&self) -> &'static str {
+        self.then.command()
+    }
 }
 
 /// A computation dropped unfinished (cancelled, or its result no longer wanted) stops at its
@@ -262,6 +272,10 @@ pub(crate) enum AfterCheck {
     Timeline { features: Vec<u64>, groups: Vec<solidcraft_engine::doc::ids::ObjectId> },
     /// Delete with these `selection.delete` parameters (the report of its dry run).
     Selection(Value),
+    /// No delete: the `timeline.dependents` report of each of these features (Inspect > History
+    /// > Dependents). The check only computes ahead; the reports are made by running the
+    /// command for real once it is in, with what it kept, as when it was run on the window thread.
+    Dependents { features: Vec<u64> },
 }
 
 impl AfterCheck {
@@ -278,6 +292,30 @@ impl AfterCheck {
                 }
             }
             AfterCheck::Selection(params) => crate::delete::request(app, params),
+            AfterCheck::Dependents { features } => {
+                let ids: Vec<u64> = features.into_iter().filter(|id| app.session.doc.feature(*id).is_some()).collect();
+                if !ids.is_empty() {
+                    crate::timeline::report_dependents(app, ids);
+                }
+            }
+        }
+    }
+
+    /// The command the check is for (its row in the operations panel).
+    fn command(&self) -> &'static str {
+        match self {
+            AfterCheck::Timeline { .. } | AfterCheck::Selection(_) => "selection.delete",
+            AfterCheck::Dependents { .. } => "timeline.dependents",
+        }
+    }
+
+    /// What is said when the check's worker ended without a reply.
+    fn unchecked(&self, app: &SolveApp) -> String {
+        match self {
+            AfterCheck::Timeline { .. } | AfterCheck::Selection(_) => "the delete could not be checked".into(),
+            AfterCheck::Dependents { .. } => {
+                format!("{}: {}", crate::agent_label::name(self.command()), app.tr_by_id("dialog.could_not_be_checked"))
+            }
         }
     }
 
@@ -292,6 +330,9 @@ impl AfterCheck {
                 let report = replies.into_iter().next().unwrap_or_else(|| Err("the delete was not checked".into()));
                 crate::delete::checked(app, params, report, kept);
             }
+            // The replies of the worker's copy are not used: the command runs here, as `run`
+            // does for any command, and finds what the check computed instead of computing it.
+            AfterCheck::Dependents { features } => app.run_with_kept(kept, |app| crate::timeline::run_dependents(app, &features)),
         }
     }
 }
@@ -467,7 +508,8 @@ impl SolveApp {
 
     /// Run a delete's check `commands` and carry on with `then` once their replies are in: off
     /// the window thread when it takes longer than the app's wait (see the module notes),
-    /// otherwise right away. A Delete while another delete is being checked is left out.
+    /// otherwise right away. A Delete while another delete is being checked is left out (a
+    /// caller that must not be left out asks `delete_check.is_none()` first).
     pub(crate) fn check_delete(&mut self, commands: Vec<(String, Value)>, then: AfterCheck) {
         if self.delete_check.is_some() {
             return;
@@ -496,7 +538,12 @@ impl SolveApp {
                 return;
             }
         }
-        let replies = commands.iter().map(|(id, params)| self.session.execute(id, params).map_err(|e| e.to_string())).collect();
+        // What runs for real afterwards has nothing to ask here: it would run twice.
+        let replies = if matches!(then, AfterCheck::Dependents { .. }) {
+            Vec::new()
+        } else {
+            commands.iter().map(|(id, params)| self.session.execute(id, params).map_err(|e| e.to_string())).collect()
+        };
         then.finish(self, replies, None);
     }
 
@@ -516,8 +563,9 @@ impl SolveApp {
         use crate::operations::{Outcome, ended};
         match replies {
             None => {
-                ended(self, "delete_check", Outcome::Failed("the delete could not be checked".into()));
-                self.set_status("the delete could not be checked", true);
+                let why = check.then.unchecked(self);
+                ended(self, "delete_check", Outcome::Failed(why.clone()));
+                self.set_status(why, true);
             }
             Some(_) if check.revision != self.session.revision => check.then.restart(self),
             Some(replies) => {

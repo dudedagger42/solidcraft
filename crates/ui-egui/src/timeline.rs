@@ -709,6 +709,28 @@ pub(crate) fn delete_features(app: &mut SolveApp, ids: Vec<u64>) {
     app.check_delete(checks, crate::deferred::AfterCheck::Timeline { features: ids, groups: Vec::new() });
 }
 
+/// Inspect > History > Dependents: the `timeline.dependents` report of each of `ids`, in order.
+/// It computes off the window thread when that takes a while, as a delete's check does, and is
+/// reported as it was when run on the window thread ([`run_dependents`]). While a delete's check
+/// is under way it runs here at once, as it always did, rather than being left out.
+pub(crate) fn report_dependents(app: &mut SolveApp, ids: Vec<u64>) {
+    if app.delete_check.is_some() {
+        run_dependents(app, &ids);
+        return;
+    }
+    let checks = ids.iter().map(|id| ("timeline.dependents".to_string(), json!({ "feature": id }))).collect();
+    app.check_delete(checks, crate::deferred::AfterCheck::Dependents { features: ids });
+}
+
+/// Run `timeline.dependents` for each of `ids`, in order; a failure goes to the status line.
+pub(crate) fn run_dependents(app: &mut SolveApp, ids: &[u64]) {
+    for id in ids {
+        if let Err(why) = app.run("timeline.dependents", json!({ "feature": id })) {
+            app.set_status(why, true);
+        }
+    }
+}
+
 /// Delete timeline folders with their features (`contents`, nested folders' included) after the
 /// same check as [`delete_features`] (#7219).
 pub(crate) fn delete_folders(app: &mut SolveApp, groups: Vec<ObjectId>, contents: Vec<u64>) {
