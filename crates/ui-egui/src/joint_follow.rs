@@ -119,6 +119,17 @@ impl Follow {
     pub(crate) fn world_over(&self, start: &Arc<ModelState>) -> Option<&Arc<ModelState>> {
         self.shown.as_ref().filter(|(s, _)| Arc::ptr_eq(s, start)).map(|(_, shown)| shown)
     }
+
+    /// Whether anything of a drag is still here.
+    fn holds(&self) -> bool {
+        self.job.is_some()
+            || self.pending.is_some()
+            || self.asked.is_some()
+            || self.latest.is_some()
+            || self.shown.is_some()
+            || self.hint.is_some()
+            || self.over_budget
+    }
 }
 
 fn named_values(doc: &Document) -> Values {
@@ -276,9 +287,18 @@ fn accept(app: &mut SolveApp, done: Done) {
     set_hint(app, hint);
 }
 
-/// Once per frame, after the drags' frames: take a finished job and start the waiting one. True
-/// when the world to show changed.
+/// Once per frame, after the drags' frames: take a finished job and start the waiting one, or
+/// forget all of a drag that went without ending (its handles dropped with what the window kept
+/// of a design). True when the world to show changed.
 pub(crate) fn poll(app: &mut SolveApp, ctx: &egui::Context) -> bool {
+    if !app.joint_follow.holds() {
+        return false;
+    }
+    if crate::joint_drag::began_on(app).is_none() && crate::joint_handles::began_on(app).is_none() {
+        let was_shown = app.joint_follow.shown.is_some();
+        clear(app);
+        return was_shown;
+    }
     let shown = |app: &SolveApp| app.joint_follow.shown.as_ref().map(|(_, world)| Arc::as_ptr(world));
     let before = shown(app);
     if let Some(job) = &app.joint_follow.job {
