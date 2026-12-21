@@ -156,7 +156,7 @@ pub(crate) fn show(
         .map(|(index, dof)| Row {
             index,
             shown: names.get(&(joint.id, index)).cloned().unwrap_or_else(|| joint.value_param(index).unwrap_or_default().to_string()),
-            label: if many { tr!("joint.value_name_of", value = super::capital(dof)) } else { tr!("joint.value_name").to_string() },
+            label: if many { tr!("joint.value_name_of", value = &super::capital(dof)) } else { tr!("joint.value_name").to_string() },
             id: format!("value_name_{}_{dof}", joint.id),
             placeholder: suggested(joint, index),
             changed: false,
