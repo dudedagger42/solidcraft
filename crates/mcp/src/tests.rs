@@ -8682,6 +8682,13 @@ impl crate::Backend for HeldBackend {
     }
 }
 
+/// An `inspect_design` reply without its `revision`, which a rollback moves on, as every change does.
+fn without_revision(content: &Value) -> Value {
+    let mut design: Value = serde_json::from_str(content[0]["text"].as_str().unwrap()).unwrap();
+    assert!(design.as_object_mut().unwrap().remove("revision").is_some(), "{design}");
+    design
+}
+
 /// Two boxes, then the tool call `name`/`args`, held while `held` evaluates feature `hold_at`
 /// and cancelled by `notifications/cancelled`. The design and its undo history must be as before,
 /// and, but for a `batch`, its revision (rolling a batch back moves it, as for any failed step).
@@ -8749,10 +8756,12 @@ fn cancel_held_call(held: &'static str, hold_at: usize, name: &str, args: Value)
     assert!(reply["result"]["content"][0]["text"].as_str().unwrap().contains("cancelled"), "{reply}");
 
     send(request(5, "inspect_design", inspect.clone()));
-    assert_eq!(read()["result"]["content"], design, "the design is as it was");
+    let design_after = read()["result"]["content"].clone();
+    assert_eq!(without_revision(&design_after), without_revision(&design), "the design is as it was");
     send(request(6, "execute", revision));
     let revision_after = read()["result"]["content"].clone();
     if name != "batch" {
+        assert_eq!(design_after, design, "its revision too");
         assert_eq!(revision_after, revision_before, "the revision is as it was");
     }
     // The undo history too: nothing to redo, and one undo takes back the second box.
@@ -8856,7 +8865,7 @@ fn notifications_cancelled_during_a_dry_run_restore_still_restores() {
     let body: Value = serde_json::from_str(reply["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(body["rolled_back"], true, "{body}");
     send(request(4, "inspect_design", json!({})));
-    assert_eq!(read()["result"]["content"], design, "the design is as it was");
+    assert_eq!(without_revision(&read()["result"]["content"]), without_revision(&design), "the design is as it was");
 
     drop(to_server);
     server_thread.join().unwrap();
@@ -8898,15 +8907,16 @@ fn a_cancellable_headless_command_builds_each_feature_once_and_leaves_no_trace()
         }
         let fillet = |edge: [i32; 3], radius: i32| json!({"command": "solid.fillet", "params": {"edges": [edge], "radius": radius}});
         let replies: Vec<Result<Value, String>> = [
-            json!({"command": "solid.box", "params": {"length": 20, "width": 20, "height": 20}}),
-            fillet([0, 0, 10], 2),
-            fillet([20, 20, 10], 50),
-            fillet([20, 0, 10], 3),
+            json!({"command": "solid.cylinder", "params": {"radius": 20, "height": 30}}),
+            fillet([20, 0, 30], 25),
+            fillet([20, 0, 30], 2),
+            fillet([20, 0, 0], 3),
         ]
         .into_iter()
         .map(|step| crate::Backend::call(&mut headless, "engine.execute", step))
         .collect();
-        assert!(replies[2].is_err(), "the fillet of radius 50 is refused");
+        let refused: Vec<bool> = replies.iter().map(Result::is_err).collect();
+        assert_eq!(refused, [false, true, false, false], "only the fillet wider than the cylinder is refused: {replies:?}");
         let session = &headless.session;
         let built = session.model.cache.lock().unwrap().built;
         (replies, built, session.doc.clone(), session.log.clone())
