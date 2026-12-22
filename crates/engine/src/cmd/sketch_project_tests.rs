@@ -597,6 +597,120 @@ fn auto_project_can_be_turned_off() {
     assert!(r["projected"].is_null());
 }
 
+/// The volume of body "Disc", every feature having built.
+fn disc_volume(s: &Session) -> f64 {
+    let failed: Vec<_> = s.model.results.iter().filter_map(|r| r.error.clone()).collect();
+    assert!(failed.is_empty(), "{failed:?}");
+    solidcraft_kernel::measure(&s.model.state().body("Disc").unwrap().body).unwrap().volume
+}
+
+/// The circle where a wedge meets a ring's wall comes in two pieces once a corner of the wedge
+/// lies on that wall. A projection of it stays that circle, with a warning, as a fillet of the
+/// edge follows every piece of it: it was lost, and the sketch failed (#36474).
+#[test]
+fn a_projected_edge_that_splits_into_pieces_stays_one_curve() {
+    let mut s = Session::default();
+    run(&mut s, "parameters.add", json!({"name": "r", "expression": "29 mm"}));
+    let axis = json!({"type": "sketch_line", "curve": "l5"});
+    run(&mut s, "sketch.create", json!({"plane": "XZ", "name": "A"}));
+    run(&mut s, "sketch.line", json!({"points": [[10, 0], [30, 0], [30, 20], [10, 20]], "closed": true}));
+    run(&mut s, "sketch.line", json!({"points": [[0, -5], [0, 25]]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.revolve", json!({"sketch": "A", "profiles": [0], "axis": axis, "angle": "360 deg", "operation": "new", "body_name": "Ring"}));
+    run(&mut s, "sketch.create", json!({"plane": "XZ", "name": "B"}));
+    run(&mut s, "sketch.line", json!({"points": [["r", 5], [34, 5], [34, 12], [27, 12]], "closed": true}));
+    run(&mut s, "sketch.line", json!({"points": [[0, -5], [0, 25]]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.revolve", json!({"sketch": "B", "profiles": [0], "axis": axis, "angle": "360 deg", "operation": "join"}));
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "P"}));
+    run(&mut s, "sketch.project", json!({"refs": [{"edge": [-30, 0, -5], "body": "Ring"}]}));
+    let held = linked_curves(&inspect(&mut s));
+    assert_eq!(held.len(), 1, "{held:?}");
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"sketch": "P", "distance": 3, "operation": "new", "body_name": "Disc"}));
+    let disc = 2700.0 * std::f64::consts::PI;
+    let pieces = |s: &Session| s.model.results.iter().filter_map(|r| r.warning.as_ref()).filter(|w| w.contains("now exists as 2 pieces")).count();
+    assert!((disc_volume(&s) - disc).abs() < 1e-6, "{}", disc_volume(&s));
+    assert_eq!(pieces(&s), 0);
+
+    run(&mut s, "parameters.change", json!({"name": "r", "expression": "30 mm"}));
+    assert!((disc_volume(&s) - disc).abs() < 1e-6, "{}", disc_volume(&s));
+    assert_eq!(pieces(&s), 1);
+    let reopened = Session::new(crate::Document::from_json(&s.doc.to_json()).unwrap());
+    assert!((disc_volume(&reopened) - disc).abs() < 1e-6, "{}", disc_volume(&reopened));
+
+    // Saved by an edit while the edge is in pieces, it is still that one curve, before and after.
+    run(&mut s, "sketch.edit", json!({"sketch": "P"}));
+    let now = linked_curves(&inspect(&mut s));
+    assert_eq!(now.len(), 1, "{now:?}");
+    assert_eq!((&now[0]["id"], &now[0]["type"]), (&held[0]["id"], &held[0]["type"]));
+    run(&mut s, "sketch.point", json!({"point": [50, 50]}));
+    run(&mut s, "sketch.finish", json!({}));
+    assert!((disc_volume(&s) - disc).abs() < 1e-6, "{}", disc_volume(&s));
+    run(&mut s, "parameters.change", json!({"name": "r", "expression": "29 mm"}));
+    assert!((disc_volume(&s) - disc).abs() < 1e-6, "{}", disc_volume(&s));
+    assert_eq!(pieces(&s), 0);
+}
+
+/// A slot through a projected edge leaves two edges with a gap between them. No one curve is
+/// both, so the projection is still lost and the sketch says so.
+#[test]
+fn a_projected_edge_cut_in_two_by_a_slot_is_still_lost() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"corner": [0, 0, 0], "length": 40, "width": 30, "height": 10, "operation": "new", "body_name": "Plate"}));
+    run(&mut s, "solid.box", json!({"corner": [18, -1, 5], "length": 4, "width": 6, "height": 6, "operation": "cut", "name": "Slot"}));
+    run(&mut s, "timeline.suppress", json!({"feature": "Slot", "suppressed": true}));
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "P"}));
+    run(&mut s, "sketch.project", json!({"refs": [{"edge": [10, 0, 10], "body": "Plate"}]}));
+    run(&mut s, "sketch.finish", json!({}));
+    assert!(s.model.results.iter().all(|r| r.error.is_none()));
+    run(&mut s, "timeline.suppress", json!({"feature": "Slot", "suppressed": false}));
+    let errors: Vec<_> = s.model.results.iter().filter_map(|r| r.error.clone()).collect();
+    assert!(errors.iter().any(|e| e.contains("projected edge of Plate") && e.contains("is lost")), "{errors:?}");
+}
+
+/// A boss whose corner comes to lie on a straight edge splits that edge. Its projection stays one
+/// line, and what is held on the end that the same change moves stays on that end (#36474).
+#[test]
+fn a_straight_projected_edge_that_splits_keeps_its_ends() {
+    let mut s = Session::default();
+    run(&mut s, "parameters.add", json!({"name": "c", "expression": "2 mm"}));
+    run(
+        &mut s,
+        "solid.box",
+        json!({"corner": [0, 0, 0], "length": "42 mm - c", "width": 30, "height": 10, "operation": "new", "body_name": "Plate"}),
+    );
+    run(&mut s, "sketch.create", json!({"plane": {"face": [5, 20, 10]}, "name": "Boss", "project_edges": false}));
+    run(&mut s, "sketch.line", json!({"points": [[20, "c"], [30, 12], [10, 12]], "closed": true}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"sketch": "Boss", "distance": 5, "operation": "join"}));
+    let sid = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "P"}))["sketch"].as_u64().unwrap();
+    run(&mut s, "sketch.project", json!({"refs": [{"edge": [5, 0, 10], "body": "Plate"}]}));
+    let held = linked_curves(&inspect(&mut s));
+    assert_eq!(held.len(), 1, "{held:?}");
+    let id = held[0]["id"].as_str().unwrap().to_string();
+    let far = if held[0]["end_at"][0].as_f64().unwrap() > 39.0 { "end" } else { "start" };
+    run(&mut s, "sketch.line", json!({"points": [[40, 0], [40, -10]], "ids": ["leg"], "infer": false}));
+    run(&mut s, "sketch.constraint.coincident", json!({"a": "leg.start", "b": format!("{id}.{far}")}));
+    run(&mut s, "sketch.finish", json!({}));
+
+    // 0: the boss's corner on the edge, and the plate 2 mm longer. 1: off the edge again.
+    for (c, length, pieces) in [("0 mm", 42.0, 1), ("1 mm", 41.0, 0)] {
+        run(&mut s, "parameters.change", json!({"name": "c", "expression": c}));
+        let failed: Vec<_> = s.model.results.iter().filter_map(|r| r.error.clone()).collect();
+        assert!(failed.is_empty(), "{c}: {failed:?}");
+        let warned = s.model.results.iter().filter_map(|r| r.warning.as_ref()).filter(|w| w.contains("now exists as 2 pieces")).count();
+        assert_eq!(warned, pieces, "{c}");
+        let sk = evaluated(&s, sid);
+        let near = |got: [f64; 2], want: [f64; 2]| (got[0] - want[0]).abs() < 1e-6 && (got[1] - want[1]).abs() < 1e-6;
+        let [a, b] = piece_ends(&sk, &id);
+        assert!(near(a, [0.0, 0.0]) && near(b, [length, 0.0]), "{c}: {a:?} {b:?}");
+        let solidcraft_sketch::CurveKind::Line { a, .. } = sk.curves[sk.curve_index("leg").unwrap()].kind else { panic!("the leg is a line") };
+        let foot = sk.point(a).unwrap();
+        assert!(near([foot.x, foot.y], [length, 0.0]), "{c}: {foot:?}");
+    }
+}
+
 /// #680: auto-projection is a preference, not part of a design: turning it off holds for the
 /// next design started or opened in the session (`doc.recover` replaces the session the same way).
 #[test]
