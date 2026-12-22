@@ -1485,6 +1485,58 @@ mod tests {
         h.app.viewport.palette.lock().unwrap().slots(name).map_or(0, |s| s.motion)
     }
 
+    /// W73: a weld bead on a dragged part keeps its texture. The frames of the drag move the arm's
+    /// bodies on the GPU without building the scene again, so each triangle of the bead's picture
+    /// names the bead's own slot in the motion table, which the drag moves.
+    #[test]
+    fn a_drag_moves_a_weld_bead_s_texture_with_its_part() {
+        let (mut h, _, a, b) = hinged_arm();
+        run(&mut h, "assemble.finish", json!({}));
+        let arm = h.app.session.doc.find_component("Arm").expect("the arm");
+        run(&mut h, "component.activate", json!({"component": arm}));
+        run(&mut h, "solid.box", json!({"length": 30, "width": 2, "height": 10, "corner": [10, -1, 10], "operation": "new", "body_name": "Rib"}));
+        let state = h.app.session.world_state().unwrap();
+        // The arm's top and the rib's side: the fillet weld lies between them.
+        let face = |n: [f64; 3], p: [f64; 3]| {
+            let mut faces = state.bodies.iter().flat_map(|b| (0..b.body.face_count()).map(move |f| (b, f)));
+            let (body, index) = faces
+                .find(|(b, f)| b.body.face_square_level(*f, n.into(), p.into()).unwrap().is_some_and(|l| l.level.abs() < 1e-9))
+                .expect("the face");
+            json!({"face": p, "body": body.name, "index": index})
+        };
+        let line = [face([0.0, 0.0, 1.0], [25.0, -2.0, 10.0]), face([0.0, -1.0, 0.0], [25.0, -1.0, 15.0])];
+        run(&mut h, "weld.create", json!({"weld_type": "fillet", "process": "135", "size": {"a": 1}, "picks": {"line": line}}));
+        // As a body, the bead can be one of the arm's.
+        let made = run(&mut h, "weld.to_bodies", json!({}));
+        let bead = made["converted"][0]["body"].as_str().expect("the bead's body").to_string();
+        run(&mut h, "component.move_bodies", json!({"bodies": [bead], "component": arm}));
+        run(&mut h, "component.activate", json!({"component": "root"}));
+        run(&mut h, "assemble.begin", json!({}));
+        h.app.viewport.gpu = Some(crate::gpu::GpuTarget {
+            format: egui_wgpu::wgpu::TextureFormat::Rgba8Unorm,
+            depth: None,
+            samples: 1,
+            tess: false,
+            oit: false,
+            edges: false,
+        });
+        h.app.viewport.suspend_refinement = true;
+        h.frames(2);
+        let slots = |h: &Harness| -> Vec<u32> {
+            crate::viewport::build_scene(&h.app).images.iter().filter(|i| i.tiled).flat_map(|i| i.moved_by.clone()).collect()
+        };
+        let slot = slot_of(&h, &bead);
+        assert_ne!(slot, 0, "the bead has a slot in the motion table");
+        let named = slots(&h);
+        assert!(!named.is_empty() && named.iter().all(|s| *s == slot), "every triangle of its picture names it: {named:?}, not {slot}");
+        press_and_move(&mut h, a, b);
+        h.frames(1);
+        let motions = crate::viewport::joint_motions::motions(&h.app);
+        assert_eq!(motions.len(), 3, "the arm, the rib and the bead move on the GPU");
+        assert_ne!(motions.of(slot), solidcraft_viewport_gpu::view::UNMOVED, "the bead, and its picture with it");
+        release(&mut h, b);
+    }
+
     /// #6325: on a GPU viewport the frames of a drag move the arm on the GPU. The world shown
     /// stays the one the drag began on (nothing is placed again, and no scene is built again),
     /// the arm's motion puts it where the frame's solve has it, the view's extent follows it, and
@@ -2274,6 +2326,40 @@ mod tests {
         crate::test_support::skip_wall_clock(crate::joint_follow::FOLLOW_REST_MS as f64 + 50.0);
         h.frame();
         assert_eq!(h.app.viewport.joint_follow.started, started + 1, "one job once it rests");
+    }
+
+    /// The dragged hinge's value moves another joint through a motion link's offset (#34255), and
+    /// a body reads that joint's own named value: it follows the drag too, as the release leaves it.
+    #[test]
+    fn a_reader_of_a_joint_moved_through_a_link_offset_follows_the_drag() {
+        let (mut h, _, a, b) = hinged_arm();
+        run(&mut h, "parameters.name_joint_value", json!({"joint": "Hinge", "name": "turn"}));
+        for (name, x) in [("Idle", -40), ("Dial", -80)] {
+            run(&mut h, "component.activate", json!({"component": "root"}));
+            run(&mut h, "component.create", json!({"name": name}));
+            run(&mut h, "solid.box", json!({"length": 10, "width": 4, "height": 5, "corner": [x, -2, 5]}));
+            run(&mut h, "component.activate", json!({"component": "root"}));
+            let at = |o: &str| json!({"occurrence": o, "point": [x, 0, 5], "z": [0, 0, 1]});
+            run(&mut h, "joint.create", json!({"type": "revolute", "a": at("Base"), "b": at(name), "flip": true, "name": format!("{name} hinge")}));
+        }
+        run(&mut h, "parameters.name_joint_value", json!({"joint": "Dial hinge", "name": "dial"}));
+        run(&mut h, "joint.motion_link", json!({"a": "Idle hinge", "b": "Dial hinge", "ratio": 1, "offset": "turn / 2"}));
+        run(&mut h, "component.create", json!({"name": "Reader"}));
+        let height = "1 mm + abs(dial) / 1 deg * 0.1 mm";
+        run(&mut h, "solid.box", json!({"length": 4, "width": 4, "height": height, "corner": [40, -30, 0], "body_name": "Reader"}));
+        run(&mut h, "component.activate", json!({"component": "root"}));
+        h.frames(3);
+        let at_start = live_volume(&h, "Reader");
+        press_and_move(&mut h, a, b);
+        let (_, shown) = followed(&h).expect("the reader follows");
+        let live = volume(&shown, "Reader");
+        assert!((live - at_start).abs() > 1.0, "{at_start} -> {live}");
+        assert!((live_volume(&h, "Reader") - at_start).abs() < 1e-9, "the design's reader is as it was");
+        release(&mut h, b);
+        let turn = h.app.session.doc.assembly.joints[0].values[0].to_degrees();
+        let want = 16.0 * (1.0 + (turn / 2.0).abs() * 0.1);
+        assert!((live_volume(&h, "Reader") - want).abs() < 1e-6, "{turn} {want} {}", live_volume(&h, "Reader"));
+        assert!((live - want).abs() < 1e-6, "{live} {want}");
     }
 
     #[test]
