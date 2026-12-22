@@ -12,14 +12,14 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use cad_geom::dimension_snap::{Distances, Drawn, Snap, SnapKind, Snaps};
-
+use cad_geom::rigid::{convex_overlap, segments_along};
 use cad_values::{Seg2, Vec2, Vec3};
 use serde_json::{Value, json};
 use solidcraft_doc::display_units::unit_scale;
 use solidcraft_doc::drawing::dimension::{
     AngleArm, Candidate, CornerPick, DEFAULT_DECIMALS, Dimension, DimensionKind, DimensionRole, DimensionSpacing, DimensionTolerance, EdgePick,
-    LinePick, ModelEdge, ModelFace, ModelPoint, Reference, Resolved, RoundFace, SeenCylinder, SetKind, Silhouette, Status, TextPlace, along_view,
-    check_chain_length, check_set_targets,
+    LinePick, ModelEdge, ModelFace, ModelPoint, OutlineRef, Reference, Resolved, RoundFace, SeenCylinder, SetKind, Silhouette, Status, TextPlace,
+    along_view, check_chain_length, check_set_targets,
 };
 use solidcraft_doc::drawing::flat_ref::{FlatFeatures, FlatKind, FlatRef};
 use solidcraft_doc::drawing::length_format::LengthFormat;
@@ -37,7 +37,7 @@ use solidcraft_sketch::{PaperFonts, TextStyle};
 use super::CommandSpec;
 use super::drawing_view::{check_drawn, drawn_warning};
 use crate::drawing_dimension_paper::{
-    Drag, GAP_MM, LineRole, NotDragged, ORIGIN_TEXT, OnPaper, SET_STEP_MM, Text, TextDirection, dragged_with, half_of, laid_out, paper_group,
+    Drag, GAP_MM, Layout, LineRole, NotDragged, ORIGIN_TEXT, OnPaper, SET_STEP_MM, Text, TextDirection, dragged_with, half_of, laid_out, paper_group,
     set_dimension_text,
 };
 use crate::drawing_scene::{NO_PLACE, ShapeNow, moved};
@@ -45,8 +45,8 @@ use crate::drawing_view::Room;
 use crate::params::bad;
 use crate::schema::drawing_dimension::{
     AddParams, ArmParam, ArrowResult, AttachParams, AttachPickParam, BendParam, CandidateResult, CornerParam, DimensionLayoutResult, DimensionResult,
-    DimensionSet, EdgeParam, EditParams, EditResult, FaceParam, FlatPlaceParam, InspectParams, KindParam, MemberResult, OverallAxis, PickParam,
-    RepairParams, SilhouetteParam, SlotParam, SnapResult, SnapsParams, SnapsResult, SpacingParams, SpacingResult, ToleranceParam,
+    DimensionSet, EdgeParam, EditParams, EditResult, FaceParam, FlatPlaceParam, InspectParams, KindParam, MemberResult, OutlineParam, OverallAxis,
+    PickParam, RepairParams, SilhouetteParam, SlotParam, SnapResult, SnapsParams, SnapsResult, SpacingParams, SpacingResult, ToleranceParam,
 };
 use crate::schema::sketch_dimension::RoleParam;
 use crate::schema::{TypedContract, output_schema_for};
@@ -82,7 +82,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .params(
             "view: a saved view's id; kind: {linear: {a, b: corners, direction?: aligned (default), horizontal, vertical or {along: [x, y]}, \
              reading?: projected (default) or true}}, {length: {edge, direction?, reading?}}, {angle: {a, b: lines, each an edge \
-             (straight, or round and seen edge-on; also as {edge: an edge}) or {axis: a cylinder or cone face} for its axis; reading?, other_side?}}, \
+             (straight, or round and seen edge-on; also as {edge: an edge}) or {axis: a cylinder or cone face} for its axis, or {outline: {face, side|toward}} for an outline line of a cylinder or a cone (a `toward` across the surface's axis); reading?, other_side?}}, \
              {radial: {edge: a circle or an arc the view sees face on, diameter?: by default for a whole circle or \
              half a turn or more}}, {cylinder: {face: a face of a whole cylinder the view doesn't see end-on, read as Ø between its \
              silhouettes}}, {sphere: {face: a face of a sphere, read as SØ when the body's faces on it are the whole sphere, else as SR \
@@ -253,9 +253,24 @@ fn added(s: &mut Session, request: AddParams) -> Result<Value> {
     let edge = |e: &EdgeParam| names.edge(e);
     let corner = |c: &CornerParam| names.corner(c);
     let face = |f: &FaceParam| names.face(f);
+    // An outline line is one of its face's two as its view draws them, so its side is read on the
+    // session the view draws from (a posed or configured view tells them apart where it draws them):
+    // which, is saved as the way it faces on the body.
+    let outline = |o: &OutlineParam| {
+        let resolved = record.resolve_view(view).map_err(|why| bad(ADD, why.to_string()))?;
+        if resolved.flat.is_some() {
+            return Err(bad(ADD, "an outline is a line of a view of the model: a flat pattern view draws none"));
+        }
+        let basis = resolved.basis;
+        let named = face(&o.face)?;
+        let mut sessions = crate::drawing_view::ViewSessions::new(s);
+        let from = sessions.of_view(&record, view);
+        from.doc.outline_of_face(&from.model, named, &o.facing, &basis).map_err(|why| bad(ADD, why.to_string()))
+    };
     let arm = |a: &ArmParam| match a {
         ArmParam::Edge(e) => edge(e).map(AngleArm::Edge),
         ArmParam::Line(line) => names.line(line),
+        ArmParam::Outline(o) => outline(o).map(|outline| AngleArm::Outline(OutlineRef { outline })),
     };
     let choose_diameter = matches!(request.kind, KindParam::Radial { diameter: None, .. });
     // The flat a flat pattern dimension names its places on: its view's body's, read only for one.
@@ -356,6 +371,8 @@ fn added(s: &mut Session, request: AddParams) -> Result<Value> {
         choose_diameter,
         fit_sheet,
         clear_face_ends,
+        // A drag sets its offset itself.
+        clear_of_others: drag.is_none(),
     };
     let (mut dimension, _) = placed(s, &mut record, ADD, new)?.map_err(Refused::error)?;
     let id = dimension.id;
@@ -478,6 +495,9 @@ pub(crate) struct NewDimension {
     pub fit_sheet: bool,
     /// A faces dimension given clearance from its farther end.
     pub clear_face_ends: bool,
+    /// Whether, with no offset given, it steps out past the dimensions already on its view
+    /// ([`clear_offset`]).
+    pub clear_of_others: bool,
 }
 
 /// Why [`placed`] won't place a new dimension, as the command would say it.
@@ -501,7 +521,9 @@ impl Refused {
 /// a diameter when it is a whole circle, if left to the default; a linear, length or chain one,
 /// with no offset given, on the side away from what it measures. A single linear, radial or overall
 /// dimension, chain or baseline uses the other side if only that side fits in the drawing space.
-/// A chain or baseline can also move in closer. It is read on `record` itself,
+/// A chain or baseline can also move in closer. Asked to keep clear of the dimensions already on its
+/// view, one whose offset is its line's distance steps out past them ([`clear_offset`]). It is read on
+/// `record` itself,
 /// which is left as it was, on the session its view draws from, so on a view that draws its parts
 /// apart it measures them where the view draws them (#13048). One rule for every command that adds
 /// a dimension.
@@ -587,7 +609,33 @@ pub(crate) fn placed(
     {
         dimension.offset_mm = offset;
     }
+    if new.clear_of_others
+        && new.offset_mm.is_none()
+        && let Some(r) = read.first()
+        && let Some(offset) = clear_offset(s, record, &dimension, r, fit_sheet, new.clear_face_ends, cmd)
+    {
+        dimension.offset_mm = offset;
+    }
     Ok(Ok((dimension, read.into_iter().next())))
+}
+
+/// The clearance a new faces dimension keeps from its farther end, on the negative and positive side,
+/// when it is to ([`crate::drawing_dimension_paper::face_end_clearance`]); none for any other.
+fn face_clearance(on: &crate::drawing_view::ViewOnSheet, dimension: &Dimension, resolved: &Resolved, clear_face_ends: bool) -> Option<[f64; 2]> {
+    if !clear_face_ends {
+        return None;
+    }
+    crate::drawing_dimension_paper::face_end_clearance(dimension, resolved, &on.frame, on.rotation, on.breaks.as_ref())
+}
+
+/// The offset a line `plain` mm out from the midpoint, on the side of its sign, is stored as: past
+/// that side's `extra` clearance ([`face_clearance`]), or as it is with none.
+fn stored_offset(extra: Option<[f64; 2]>, plain: f64) -> f64 {
+    match extra {
+        Some([negative, _]) if plain < 0.0 => plain - negative,
+        Some([_, positive]) => plain + positive,
+        None => plain,
+    }
 }
 
 /// Encode a new offset before checking its paper layout. If only the other side fits,
@@ -602,16 +650,8 @@ fn placement_offset(
     clear_face_ends: bool,
 ) -> Option<f64> {
     let on = crate::drawing_view::view_on_sheet(s, d, dimension.view, dimension.kind.flat_body().is_none(), cmd).ok()?;
-    let extra = if clear_face_ends {
-        crate::drawing_dimension_paper::face_end_clearance(dimension, resolved, &on.frame, on.rotation, on.breaks.as_ref())
-    } else {
-        None
-    };
-    let stored = |offset: f64| match extra {
-        Some([negative, _]) if offset < 0.0 => offset - negative,
-        Some([_, positive]) => offset + positive,
-        None => offset,
-    };
+    let extra = face_clearance(&on, dimension, resolved, clear_face_ends);
+    let stored = |offset: f64| stored_offset(extra, offset);
     let offset = dimension.offset_mm;
     let default = stored(offset);
     if !fit_sheet {
@@ -677,6 +717,220 @@ fn placement_offset(
         }
     }
     Some(default)
+}
+
+/// A new dimension's view as its sheet draws it, for laying the dimension out where it might go: the
+/// view's place on its sheet, the room the dimension must stay in, and the drawing's lettering.
+struct OnItsView<'a> {
+    d: &'a Drawing,
+    on: crate::drawing_view::ViewOnSheet,
+    room: Room,
+    fonts: PaperFonts,
+}
+
+impl<'a> OnItsView<'a> {
+    /// `dimension`'s view of `d`: none when its view or sheet can't be read. A single linear
+    /// dimension's room keeps clear of the title block too.
+    fn new(s: &Session, d: &'a Drawing, dimension: &Dimension, cmd: &str) -> Option<OnItsView<'a>> {
+        let sheet = crate::drawing_view::sheet(d, d.view(dimension.view)?.sheet, cmd).ok()?;
+        let room = if matches!(dimension.kind, DimensionKind::Linear { .. }) {
+            Room::on(sheet, cmd).ok()?
+        } else {
+            Room { space: sheet.drawing_space().ok()?, block: None }
+        };
+        let on = crate::drawing_view::view_on_sheet(s, d, dimension.view, dimension.kind.flat_body().is_none(), cmd).ok()?;
+        Some(OnItsView { d, on, room, fonts: PaperFonts::new(&d.font, &d.language, false) })
+    }
+
+    /// `dimension`, read as `resolved`, laid out on the view as the sheet draws it, centred on the
+    /// view; an ordinate set keeps clear of `shape`. None when it has no place there, or while its
+    /// text waits for a font.
+    fn paper(&self, dimension: &Dimension, resolved: &Resolved, shape: crate::drawing_dimension_paper::ViewShape<'_>) -> Option<OnPaper> {
+        let on = &self.on;
+        let text_height_mm = crate::drawing_dimension_paper::text_height_mm(self.d, dimension);
+        let paper = paper_group(
+            dimension,
+            resolved,
+            &on.frame,
+            on.rotation,
+            on.breaks.as_ref(),
+            on.line_group,
+            self.d.dimension_ends(dimension),
+            TextDirection::of(self.d),
+            &self.fonts,
+            shape,
+            text_height_mm,
+        )?;
+        (!paper.pending).then_some(paper)
+    }
+
+    /// Whether `dimension`, read as `resolved`, lies inside the room on its sheet; none when it
+    /// can't be laid out.
+    fn fits(&self, dimension: &Dimension, resolved: &Resolved) -> Option<bool> {
+        let paper = self.paper(dimension, resolved, Default::default())?;
+        let bounds = crate::drawing_scene::group_bounds(&paper.group, &paper.fonts);
+        if bounds.is_empty() {
+            return None;
+        }
+        Some(self.room.holds(&Aabb2 { min: bounds.min + self.on.centre, max: bounds.max + self.on.centre }))
+    }
+}
+
+/// How many set spacings [`clear_offset`] steps a new dimension out, on each side, at most.
+const CLEAR_STEPS: u32 = 16;
+/// How many it steps out, on its own side, to get a line off a text it only crosses.
+const CROSSING_STEPS: u32 = 2;
+
+/// A new dimension's offset clear of the dimensions already on its view (#29387), or none when it is
+/// clear where it is, or when it finds no clear place (it stays where it is then). Only a dimension
+/// whose offset is its line's distance from what it measures moves: a linear, length, chain,
+/// baseline, ordinate, cylinder, silhouettes or faces one. It steps out a set's line spacing at its text height
+/// ([`crate::drawing_dimension_paper::stack_mm_for`]) at a time, as a baseline set's lines stand,
+/// until no text of it shares area with another's text, no dimension line of one runs along a text of
+/// the other, and none of its dimension lines runs nearer a parallel one of another's than its text
+/// height and a gap ([`clash`]). A line that only crosses a text ([`crossed`]) is stepped off where
+/// one of the first [`CROSSING_STEPS`] places is clear of that too, and otherwise left: a dimension
+/// doesn't go far for it, so Check Drawing may still list it. One that fits in its sheet's room must still fit there; one that keeps to it by
+/// default (`fit_sheet`) tries the other side when its own has no clear place that fits.
+fn clear_offset(
+    s: &Session,
+    d: &Drawing,
+    dimension: &Dimension,
+    resolved: &Resolved,
+    fit_sheet: bool,
+    clear_face_ends: bool,
+    cmd: &str,
+) -> Option<f64> {
+    if !matches!(
+        dimension.kind,
+        DimensionKind::Linear { .. }
+            | DimensionKind::Length { .. }
+            | DimensionKind::Chain { .. }
+            | DimensionKind::Baseline { .. }
+            | DimensionKind::Ordinate { .. }
+            | DimensionKind::Cylinder { .. }
+            | DimensionKind::Silhouettes { .. }
+            | DimensionKind::Faces { .. }
+    ) {
+        return None;
+    }
+    let others: Vec<(u64, u64)> = d.dimensions.iter().filter(|o| o.view == dimension.view && o.id != dimension.id).map(|o| (o.id, o.view)).collect();
+    if others.is_empty() {
+        return None;
+    }
+    let on_view = OnItsView::new(s, d, dimension, cmd)?;
+    let read = crate::drawing_view::ViewSessions::new(s).read_on(d, &others, solidcraft_doc::Document::resolve_dimensions).ok()?;
+    if read.len() != others.len() {
+        return None;
+    }
+    // An ordinate set keeps clear of what its view draws, as on the sheet: read only for one.
+    let is_ordinate = |o: &Dimension| matches!(o.kind, DimensionKind::Ordinate { .. });
+    let ordinate = is_ordinate(dimension) || d.dimensions.iter().any(|o| o.view == dimension.view && is_ordinate(o));
+    let drawn = if ordinate { crate::drawing_scene::view_shape_now(s, d, dimension.view) } else { None };
+    let shape = crate::drawing_scene::ShapeNow::shape(drawn.as_ref());
+    let shape_of = |o: &Dimension| if is_ordinate(o) { shape } else { Default::default() };
+    let taken: Vec<Layout> = others
+        .iter()
+        .zip(&read)
+        .filter_map(|((id, _), r)| {
+            let other = d.dimension(*id)?;
+            Some(on_view.paper(other, r, shape_of(other))?.layout)
+        })
+        .collect();
+    // Two parallel lines stand at least a text set above the lower one apart.
+    let apart = crate::drawing_dimension_paper::text_height_mm(d, dimension) + crate::drawing_dimension_paper::GAP_MM;
+    // Whether it is clear of every clash, and, when `crossings` count, of every crossed text too.
+    let clear = |dimension: &Dimension, crossings: bool| {
+        let laid = on_view.paper(dimension, resolved, shape_of(dimension))?.layout;
+        Some(!taken.iter().any(|other| clash(&laid, other, apart) || (crossings && crossed(&laid, other))))
+    };
+    if clear(dimension, true)? {
+        return None;
+    }
+    // Kept to its sheet's room when it fits there now: a step never takes it out. One that doesn't
+    // fit now only moves clear of the others. A place that can't be laid out isn't clear.
+    let keep_in_room = on_view.fits(dimension, resolved) == Some(true);
+    let mut candidate = dimension.clone();
+    let mut clear_at = |offset: f64, crossings: bool| {
+        candidate.offset_mm = offset;
+        clear(&candidate, crossings) == Some(true) && (!keep_in_room || on_view.fits(&candidate, resolved) == Some(true))
+    };
+    let offset = dimension.offset_mm;
+    let step = crate::drawing_dimension_paper::stack_mm_for(crate::drawing_dimension_paper::text_height_mm(d, dimension));
+    let side = if offset < 0.0 { -1.0 } else { 1.0 };
+    let near = (1..=CROSSING_STEPS).map(|k| side * (offset.abs() + step * f64::from(k))).find(|&at| clear_at(at, true));
+    if near.is_some() || clear(dimension, false)? {
+        return near;
+    }
+    for k in 1..=CLEAR_STEPS {
+        let at = side * (offset.abs() + step * f64::from(k));
+        if clear_at(at, false) {
+            return Some(at);
+        }
+    }
+    // Only one that keeps to its sheet's room by default turns to the other side, as [`placement_offset`] does.
+    if fit_sheet && keep_in_room {
+        // A faces dimension's stored offset holds its own side's clearance from its farther end, and the
+        // other side has its own: step the plain distance and store it for the side tried.
+        let extra = face_clearance(&on_view.on, dimension, resolved, clear_face_ends);
+        let plain = offset.abs() - extra.map_or(0.0, |[negative, positive]| if side < 0.0 { negative } else { positive });
+        for k in 0..=CLEAR_STEPS {
+            let at = stored_offset(extra, -side * (plain + step * f64::from(k)));
+            if clear_at(at, false) {
+                return Some(at);
+            }
+        }
+    }
+    None
+}
+
+/// How far into one another two parts of a layout must reach to clash, in paper mm: less is contact.
+pub(super) const CLASH_MM: f64 = 1e-3;
+/// How near a dimension line passes a text it runs on, in paper mm: nearer is on it, as a line along
+/// the foot of a text is.
+pub(super) const TOUCH_MM: f64 = 0.25;
+
+/// Whether layout `a`, a new dimension's, clashes with layout `b`, both on one view: a text of one shares area with a
+/// text of the other, a dimension line of one runs along a text of the other on it or touching it, or
+/// parallel dimension lines of the two run nearer than `apart` beside each other for more than a
+/// point. An ordinate set, which has no dimension line, also clashes where a line of the other runs
+/// over one of its numbers: they all step out past it together. Any other crossing of a line or a
+/// text, and extension lines, are left to whoever placed them: stepping out seldom clears one.
+fn clash(a: &Layout, b: &Layout, apart: f64) -> bool {
+    let dimension_lines = |l: &Layout| -> Vec<[Vec2; 2]> {
+        l.lines.iter().filter(|(role, _)| *role == LineRole::Dimension).flat_map(|(_, line)| segments(line)).collect()
+    };
+    let (a_lines, b_lines) = (dimension_lines(a), dimension_lines(b));
+    let texts_meet = a.text_boxes.iter().any(|t| b.text_boxes.iter().any(|o| convex_overlap(t, o, CLASH_MM)));
+    // A text box's first side is its foot, along its text.
+    let along = |l: &[Vec2; 2], t: &[Vec2; 4]| runs_on(l, t) && segments_along([t[0], t[1]], *l, apart, CLASH_MM);
+    let on_texts = |lines: &[[Vec2; 2]], texts: &[[Vec2; 4]]| lines.iter().any(|l| texts.iter().any(|t| along(l, t)));
+    let beside = a_lines.iter().any(|l| b_lines.iter().any(|o| segments_along(*l, *o, apart - CLASH_MM, CLASH_MM)));
+    let on_numbers = a_lines.is_empty() && b_lines.iter().any(|l| a.text_boxes.iter().any(|t| runs_on(l, t)));
+    texts_meet || on_texts(&a_lines, &b.text_boxes) || on_texts(&b_lines, &a.text_boxes) || beside || on_numbers
+}
+
+/// Whether a dimension line of layout `a` or `b` runs on a text of the other, at whatever angle: what
+/// Check Drawing lists, so placement gets off it too where a short step can.
+fn crossed(a: &Layout, b: &Layout) -> bool {
+    let on = |lines: &Layout, texts: &Layout| {
+        let mut pieces = lines.lines.iter().filter(|(role, _)| *role == LineRole::Dimension).flat_map(|(_, line)| segments(line));
+        pieces.any(|piece| texts.text_boxes.iter().any(|t| runs_on(&piece, t)))
+    };
+    on(a, b) || on(b, a)
+}
+
+/// The straight pieces of `line`, each by its ends.
+pub(super) fn segments(line: &[Vec2]) -> impl Iterator<Item = [Vec2; 2]> + '_ {
+    line.windows(2).filter_map(|w| match w {
+        [p, q] => Some([*p, *q]),
+        _ => None,
+    })
+}
+
+/// Whether the piece of line `line` passes over the text box `text` or within [`TOUCH_MM`] of it.
+pub(super) fn runs_on(line: &[Vec2; 2], text: &[Vec2; 4]) -> bool {
+    convex_overlap(line, text, -TOUCH_MM)
 }
 
 fn repair(s: &mut Session, p: &Value) -> Result<Value> {
@@ -783,6 +1037,13 @@ impl Slot<'_> {
                 let line = LinePick::Axis { pick: p.clone(), path: arm.reference().path().to_vec() };
                 *arm = doc.line_reference(model, &line).map(AngleArm::from).map_err(named)?;
             }
+            (Slot::Arm(AngleArm::Outline(line)), PickParam::Face(p)) => {
+                // The way it faces is kept; the axis is the new face's, which is what later reads compare.
+                let outline = &mut line.outline;
+                let face = doc.face_reference(model, p, &outline.face.path).map_err(named)?;
+                outline.axis = doc.outline_axis(model, &face).map_err(named)?;
+                outline.face = face;
+            }
             (reference, _) => return Err(reference.refused(cmd)),
         }
         Ok(())
@@ -796,6 +1057,7 @@ impl Slot<'_> {
             Slot::Face(_) => bad(cmd, "this reference is a face: give {face: …}"),
             Slot::Arm(AngleArm::Edge(_)) => bad(cmd, "this reference is an edge: give {edge: …}"),
             Slot::Arm(AngleArm::Axis(_)) => bad(cmd, "this reference is an axis: give {face: …}, a face of the cylinder or cone"),
+            Slot::Arm(AngleArm::Outline(_)) => bad(cmd, "this reference is an outline line: give {face: …} of a cylinder or a cone"),
         }
     }
 }
@@ -968,6 +1230,13 @@ fn attached_kind(
         (Slot::Arm(arm), AttachPickParam::Edge(p)) if matches!(arm, AngleArm::Edge(_)) => *arm = AngleArm::Edge(names.edge(p)?),
         (Slot::Arm(arm), AttachPickParam::Face(p)) if matches!(arm, AngleArm::Axis(_)) => {
             *arm = names.line(&LinePick::Axis { pick: p.pick.clone(), path: p.path.clone() })?
+        }
+        // An outline line keeps the way it faces and takes the new face's axis, as a repair does.
+        (Slot::Arm(AngleArm::Outline(line)), AttachPickParam::Face(p)) => {
+            let outline = &mut line.outline;
+            let face = names.face(p)?;
+            outline.axis = s.doc.outline_axis(&s.model, &face).map_err(|why| bad(ATTACH, why.to_string()))?;
+            outline.face = face;
         }
         (reference, _) => return Err(reference.refused(ATTACH)),
     }
