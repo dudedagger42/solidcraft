@@ -2178,6 +2178,8 @@ fn with_openings(body: &Body, t: &ThreadInfo, span: (f64, f64), radius: f64, tip
         .collect()
 }
 
+/// `input` with each of `tips` cut by its ring ([`tip_cones`]): the ends of a thread of an older
+/// design, saved without `cone_tip`.
 fn legacy_chamfer_ends(mut input: Traced, t: &ThreadInfo, groove: &ThreadGroove, radius: f64, tips: &[TipEnd]) -> Result<Traced> {
     for cone in tip_cones(t, groove, radius, tips)? {
         let cut = kernel::boolean(&input.body, &cone, BoolOp::Cut)?.ok_or_else(|| DocError::Invalid("the chamfer removed everything".into()))?;
