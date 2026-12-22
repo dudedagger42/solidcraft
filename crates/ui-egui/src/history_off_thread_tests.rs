@@ -1768,6 +1768,40 @@ fn the_timelines_delete_checks_off_the_window_thread() {
     assert!((volume(&mut h) - block_with_hole()).abs() < 1.0);
 }
 
+/// Stopping a delete's check stops its computation, not only the wait for it: the worker is
+/// cancelled and nothing is deleted.
+#[test]
+fn stopping_a_delete_check_cancels_its_computation() {
+    let mut h = block_boss_hole();
+    let boss = feature_ids(&h)[1];
+    crate::timeline::delete_features(&mut h.app, vec![boss]);
+    let progress = h.app.delete_check.as_ref().expect("the check is pending").progress.clone();
+    assert!(!progress.is_cancelled());
+    h.app.cancel_computing();
+    assert!(h.app.delete_check.is_none());
+    assert!(progress.is_cancelled(), "the check's evaluation is cancelled with it");
+    until_settled(&mut h);
+    assert!(h.app.session.doc.feature(boss).is_some(), "nothing is deleted");
+}
+
+/// A check moves with its tab: showing another design does not cancel it, and it carries on
+/// when its design is shown again.
+#[test]
+fn a_delete_check_moved_by_a_tab_switch_is_not_cancelled() {
+    let mut h = block_boss_hole();
+    let boss = feature_ids(&h)[1];
+    crate::timeline::delete_features(&mut h.app, vec![boss]);
+    let progress = h.app.delete_check.as_ref().expect("the check is pending").progress.clone();
+    crate::documents::new_tab(&mut h.app);
+    assert!(h.app.delete_check.is_none(), "the new tab has no check");
+    assert!(!progress.is_cancelled(), "the first design's check goes on while another is shown");
+    crate::documents::switch(&mut h.app, 0);
+    assert!(h.app.delete_check.is_some(), "the check came back with its tab");
+    assert!(!progress.is_cancelled());
+    until_settled(&mut h);
+    assert!(h.app.session.doc.feature(boss).is_none(), "deleted once the check is in");
+}
+
 /// Delete on the selection (the Delete key) runs its dry run off the window thread too.
 #[test]
 fn delete_on_the_selection_checks_off_the_window_thread() {
