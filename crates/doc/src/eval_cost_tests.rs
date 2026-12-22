@@ -13764,6 +13764,107 @@ fn a_mirror_of_a_combine_with_a_torus_tool_is_salted() {
     assert_eq!(now, mirror_fingerprint_before_salt(&doc, id, &model) ^ super::mirror_torus_salt());
 }
 
+/// #33713: a Thread with `cone_tip` and chamfered ends no longer leaves a ring ledge where an end
+/// opens into a countersink, so one saved before rebuilds once (its fingerprint is the old one
+/// XOR the salt). A thread without chamfered ends, or without `cone_tip`, keeps its key and its
+/// saved result.
+#[test]
+fn a_thread_with_cone_tips_is_salted_and_one_without_is_not() {
+    use crate::thread_forms::ThreadTip;
+    let fingerprints = |cone_tip: bool, tip: ThreadTip| {
+        let mut doc = holed_plate();
+        let at = tapped_spots()[0];
+        let mut kind = marking(Vec3::new(at.x + 2.0, at.y, 5.0));
+        if let FeatureKind::Thread { cone_tip: c, tip: t, .. } = &mut kind {
+            (*c, *t) = (cone_tip, tip);
+        }
+        let id = doc.add_feature(kind, None).unwrap();
+        let model = built(&doc);
+        (model.result(id).unwrap().fingerprint, fingerprint_before_salts(&doc, id, &model))
+    };
+    let (now, old) = fingerprints(true, ThreadTip::Both);
+    assert_eq!(now, old ^ super::thread_cone_tip_salt());
+    assert_ne!(now, old);
+    // A saved thread keeps its result with the salted key and is evaluated again under the old one.
+    let saved_with = |cone_tip: bool, key: Option<u64>| {
+        let mut doc = holed_plate();
+        let at = tapped_spots()[0];
+        let mut kind = marking(Vec3::new(at.x + 2.0, at.y, 5.0));
+        if let FeatureKind::Thread { cone_tip: c, tip: t, .. } = &mut kind {
+            (*c, *t) = (cone_tip, ThreadTip::Both);
+        }
+        let id = doc.add_feature(kind, None).unwrap();
+        let model = built(&doc);
+        let mut saved = model.saved(&doc).unwrap();
+        let old = fingerprint_before_salts(&doc, id, &model);
+        if let Some(key) = key {
+            saved.records["features"].as_array_mut().unwrap().last_mut().unwrap()["fingerprint"] = serde_json::json!(format!("{key:016x}"));
+        }
+        let kept = Model::adopt(&doc, &saved).is_ok();
+        (kept, old, built(&doc).result(id).unwrap().fingerprint)
+    };
+    let (kept, old, rebuilt) = saved_with(true, None);
+    assert!(kept, "a result saved with the salt is kept");
+    assert_eq!(rebuilt, old ^ super::thread_cone_tip_salt(), "a rebuild stores the salted key");
+    let (kept, ..) = saved_with(true, Some(old));
+    assert!(!kept, "a cone-tip thread saved under the old fingerprint is evaluated again");
+    let (kept, old, _) = saved_with(false, None);
+    assert!(kept, "a thread without cone_tip is kept");
+    let (kept, ..) = saved_with(false, Some(old));
+    assert!(kept, "and its old fingerprint is still its own");
+    let (now, old) = fingerprints(true, ThreadTip::Start);
+    assert_eq!(now, old ^ super::thread_cone_tip_salt());
+    for (cone_tip, tip) in [(true, ThreadTip::None), (false, ThreadTip::Both), (false, ThreadTip::None)] {
+        let (now, old) = fingerprints(cone_tip, tip);
+        assert_eq!(now, old, "cone_tip {cone_tip}, tip {tip:?} keeps its fingerprint");
+    }
+}
+
+/// #6307: a Pattern or Mirror that replays a Hole starts a copy in the hole's own bore on the
+/// floor, which no result number covers, so a saved one rebuilds once; a Mirror or Pattern of
+/// anything but a hole keeps its key.
+#[test]
+fn a_mirror_or_pattern_that_replays_a_hole_is_salted_and_one_of_a_box_cut_is_not() {
+    let copied = |source: FeatureKind, mirror: bool| {
+        let mut doc = Document::new("copy of a source");
+        block(&mut doc, "Plate", Vec3::new(-40.0, -40.0, 0.0), [80.0, 80.0, 10.0]);
+        let src = doc.add_feature(source, None).unwrap();
+        let kind = if mirror {
+            FeatureKind::Mirror {
+                features: vec![crate::FeatureId(src)],
+                plane: PlaneRef::Origin { name: "YZ".into() },
+                bodies: Vec::new(),
+                combine: false,
+                placements: Vec::new(),
+            }
+        } else {
+            pattern_along_x(src)
+        };
+        let id = doc.add_feature(kind, None).unwrap();
+        let model = built(&doc);
+        (model.result(id).unwrap().fingerprint, mirror_fingerprint_before_salt(&doc, id, &model))
+    };
+    let hole = || m8_hole(Vec3::new(10.0, 0.0, 10.0), false);
+    let (now, old) = copied(hole(), true);
+    assert_eq!(now, old ^ super::copy_hole_salt());
+    assert_ne!(now, old);
+    let (now, old) = copied(hole(), false);
+    assert_eq!(now, old ^ super::copy_hole_salt());
+    let cutter = || FeatureKind::Box {
+        corner: point_expr(Vec3::new(10.0, 0.0, 5.0)),
+        length: "5".into(),
+        width: "5".into(),
+        height: "10".into(),
+        operation: Operation::Cut,
+        centred: false,
+        turn: None,
+    };
+    for mirror in [true, false] {
+        let (now, old) = copied(cutter(), mirror);
+        assert_eq!(now, old, "a copy of a box cut keeps its key (mirror: {mirror})");
+    }
+}
+
 /// Feature `id`'s chain fingerprint without the salts that read the model, after the result of
 /// the feature before it in `model`.
 fn fingerprint_before_salts(doc: &Document, id: u64, model: &Model) -> u64 {
