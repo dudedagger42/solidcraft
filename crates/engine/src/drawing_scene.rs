@@ -432,6 +432,9 @@ pub struct SheetScene {
     pub sketches: Vec<SketchState>,
     /// Sheet-owned fills, by drawing-global id.
     pub fills: Vec<FillState>,
+    /// The dimension lines of each dimension in the scene, on the sheet, by its id: its extension
+    /// lines aren't among them.
+    pub dimension_lines: BTreeMap<u64, Vec<Vec<Vec2>>>,
     /// Each note of a view on the sheet, by view and id, then each note on the sheet, by id.
     pub notes: Vec<NoteState>,
     /// Centre annotations omitted and why.
@@ -501,6 +504,9 @@ pub struct SheetView {
     pub tables: Vec<TableState>,
     /// Each revision tag on the sheet, in the drawing's order, as it last was.
     pub tags: Vec<TagState>,
+    /// The dimension lines of each dimension in the scene, on the sheet, by its id, as they were last
+    /// drawn: its extension lines aren't among them.
+    pub dimension_lines: BTreeMap<u64, Vec<Vec<Vec2>>>,
     /// A title block's, a dimension's, a note's, a balloon's or a table's text waits for the search for a font to fall back to: the
     /// page extracts again on its next tick, and the text is set once the search has answered.
     pub waiting_for_fonts: bool,
@@ -595,6 +601,26 @@ fn nearest_indexed_stroke<'a>(items: impl Iterator<Item = (usize, &'a Item)>, po
     found
 }
 
+/// Every stroke of `items` within `band_mm` of `point_mm`, nearest first, and how far each is: of two as
+/// near, the one painted later first. The first is [`nearest_stroke`]'s.
+fn strokes_in_band<'a>(items: impl Iterator<Item = (usize, &'a Item)>, point_mm: Vec2, band_mm: f64) -> Vec<(usize, f64)> {
+    let mut found: Vec<(usize, f64)> = Vec::new();
+    for (at, item) in items {
+        let Item::Stroke { path, .. } = item else { continue };
+        let nearest = path
+            .iter()
+            .filter(|seg| seg.bounds().inflated(band_mm).contains(point_mm))
+            .map(|seg| seg.point_at(seg.closest_param(point_mm)).dist(point_mm))
+            .filter(|distance| *distance <= band_mm)
+            .min_by(f64::total_cmp);
+        if let Some(distance) = nearest {
+            found.push((at, distance));
+        }
+    }
+    found.sort_by(|(a, near_a), (b, near_b)| near_a.total_cmp(near_b).then(b.cmp(a)));
+    found
+}
+
 /// A line of a view on a sheet ([`line_at`]): the body that drew it and what of the body.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineHit {
@@ -640,6 +666,17 @@ pub fn has_pickable_lines(s: &Session, view: u64) -> bool {
 
 /// [`line_at`], drawing the sheet's views out of date first when `draw`, else leaving them out.
 fn line_in(s: &mut Session, sheet: u64, point_mm: Vec2, band_mm: f64, draw: bool) -> Result<Option<LineHit>> {
+    Ok(lines_in(s, sheet, point_mm, band_mm, draw)?.into_iter().next())
+}
+
+/// Every line of the view under `point_mm` within `band_mm`, nearest first (the first is [`line_at`]'s),
+/// drawing the sheet's views out of date first when `draw`. A filleted edge draws strokes almost on top
+/// of each other, so a tool that can use only some of them (Center Mark) takes the nearest it can.
+pub fn lines_at(s: &mut Session, sheet: u64, point_mm: Vec2, band_mm: f64, draw: bool) -> Result<Vec<LineHit>> {
+    lines_in(s, sheet, point_mm, band_mm, draw)
+}
+
+fn lines_in(s: &mut Session, sheet: u64, point_mm: Vec2, band_mm: f64, draw: bool) -> Result<Vec<LineHit>> {
     let d = s.drawing(CMD)?.clone();
     let answer = if draw {
         extract(s, sheet)?;
@@ -649,33 +686,37 @@ fn line_in(s: &mut Session, sheet: u64, point_mm: Vec2, band_mm: f64, draw: bool
         extract(s, sheet)?
     };
     let views: Vec<SheetObject> = answer.objects.iter().filter(|o| o.kind == ObjectKind::View).copied().collect();
-    let Some(view) = hit(&views, point_mm, band_mm).map(|h| h.object) else { return Ok(None) };
+    let Some(view) = hit(&views, point_mm, band_mm).map(|h| h.object) else { return Ok(Vec::new()) };
     // Following the pointer, a view out of date has no lines until it is drawn beside the window.
     // A drawing held until it is updated draws nothing meanwhile: there, as for a click, the lines
     // picked are those the view shows, of the model as it was.
     let drawing_soon = !draw && !held(s, &d) && answer.stale.contains(&view);
     if drawing_soon || !answer.views.iter().any(|v| v.view == view && v.status == Status::Drawn) {
-        return Ok(None);
+        return Ok(Vec::new());
     }
     let centre = views_on(s, &d, sheet)?.into_iter().find(|(id, ..)| *id == view).map(|(.., centre)| centre);
-    let (Some(centre), Some(entry)) = (centre, s.drawing_scenes.views.get(&view)) else { return Ok(None) };
-    let Drawn { group: Some(group), owners: Some(owners), .. } = &entry.drawn else { return Ok(None) };
+    let (Some(centre), Some(entry)) = (centre, s.drawing_scenes.views.get(&view)) else { return Ok(Vec::new()) };
+    let Drawn { group: Some(group), owners: Some(owners), .. } = &entry.drawn else { return Ok(Vec::new()) };
     // The group is centred on the view, as it was drawn.
     // Break marks and section outlines can touch a genuine model edge. Only strokes with a
     // model source compete for a model pick, even when a decoration is painted over that edge.
     let pickable = group.items.iter().enumerate().filter(|(at, _)| owners.items.get(*at).is_some_and(Option::is_some));
-    let Some((at, distance_mm)) = nearest_indexed_stroke(pickable, point_mm - centre, band_mm) else { return Ok(None) };
-    let Some((body, source)) = owners.items.get(at).copied().flatten().and_then(|(shown, source)| Some((owners.bodies.get(shown)?.clone(), source)))
-    else {
-        return Ok(None);
-    };
-    let path = match group.items.get(at) {
-        // Moved as the sheet draws it ([`moved`]).
-        Some(Item::Stroke { path, .. }) => shifted(path, centre),
-        _ => Vec::new(),
-    };
     let turn = crate::drawing_dimension_paper::Turn::of(entry.view.rotation);
-    Ok(Some(LineHit { view, body, source, distance_mm, path, turn }))
+    let mut lines = Vec::new();
+    for (at, distance_mm) in strokes_in_band(pickable, point_mm - centre, band_mm) {
+        let Some((body, source)) =
+            owners.items.get(at).copied().flatten().and_then(|(shown, source)| Some((owners.bodies.get(shown)?.clone(), source)))
+        else {
+            continue;
+        };
+        let path = match group.items.get(at) {
+            // Moved as the sheet draws it ([`moved`]).
+            Some(Item::Stroke { path, .. }) => shifted(path, centre),
+            _ => Vec::new(),
+        };
+        lines.push(LineHit { view, body, source, distance_mm, path, turn });
+    }
+    Ok(lines)
 }
 
 /// A place of a flat pattern view's flat under a point (#19754): a straight edge, a bend line or a
@@ -1148,6 +1189,7 @@ fn built_sheet(
     let sketches = std::mem::take(&mut assembly.sketches);
     let tags = std::mem::take(&mut assembly.tags);
     let annotation_failures = std::mem::take(&mut assembly.annotation_failures);
+    let dimension_lines = std::mem::take(&mut assembly.dimension_lines);
     let centres = std::mem::take(&mut assembly.centres);
     let (scene, views, objects, dimensions, notes, balloons) = assembly.finish()?;
     // Drawn at once, so nothing is as it last was.
@@ -1187,6 +1229,7 @@ fn built_sheet(
         drawn: owned,
         sketches,
         fills,
+        dimension_lines,
     };
     Ok(BuiltSheet { scene, recorded })
 }
@@ -1309,6 +1352,7 @@ pub fn as_shown(s: &mut Session, d: &Drawing, sheet: u64) -> Result<SheetScene> 
         drawn,
         sketches: shown.sketches,
         fills: shown.fills,
+        dimension_lines: shown.dimension_lines,
     })
 }
 
@@ -2889,6 +2933,8 @@ struct Assembly {
     /// Each manual centre mark and centre line that joined, with its ends.
     centres: Vec<CentreState>,
     gap_obstacles: solidcraft_feature_drawing::drawing_centre_mark::GapObstacles,
+    /// The dimension lines of each dimension that joined, on the sheet ([`SheetScene::dimension_lines`]).
+    dimension_lines: BTreeMap<u64, Vec<Vec<Vec2>>>,
     balloons: Vec<BalloonState>,
     tags: Vec<TagState>,
     sketches: Vec<SketchState>,
@@ -2952,6 +2998,9 @@ impl Assembly {
                                 }));
                             }
                             self.gap_obstacles.boxes.extend(one.layout.text_boxes.iter().map(|corners| corners.map(|p| p + centre)));
+                            let on_sheet = one.layout.lines.iter().filter(|(role, _)| *role == crate::drawing_dimension_paper::LineRole::Dimension);
+                            self.dimension_lines
+                                .insert(one.dimension, on_sheet.map(|(_, line)| line.iter().map(|p| *p + centre).collect()).collect());
                         }
                         self.objects.extend(SheetObject::on_paper(one.dimension, one.kind, bounds_mm, None).map(banded(DrawnFor::View)));
                     }
@@ -3384,6 +3433,7 @@ fn assemble<D: Borrow<Drawn>>(
         annotation_failures: Vec::new(),
         centres: Vec::new(),
         gap_obstacles: Default::default(),
+        dimension_lines: Default::default(),
     };
     let views: Vec<(u64, Vec2, D)> = views.collect();
     // Only when the sheet's views would exceed `MAX_RECORDS` do we decimate over-sampled polyline
@@ -4664,94 +4714,111 @@ pub fn extract(s: &mut Session, sheet: u64) -> Result<SheetView> {
     let (stale_dimensions, stale_notes, stale_balloons) = (of(ObjectKind::Dimension), of(ObjectKind::Note), of(ObjectKind::Balloon));
     let waiting_for_fonts = pending || handed_back || !cache.waiting_dimensions(&d, &on, &state, &lettering, revision).is_empty();
     let inputs = cache.inputs(&d, record, &on);
-    let (scene, views, objects, dimensions, notes_drawn, balloons, table_states, tags, sketches, fills, annotation_failures, centres, generation) =
-        match cache.last.take() {
-            // Text set while a font was looked for can differ with the same cells and faces.
-            Some(last)
-                if !last.pending
-                    && !pending
-                    && last.inputs == inputs
-                    && last.cells == cells
-                    && last.text.faces() == text.faces()
-                    && last.notes == notes
-                    && last.labels == labels
-                    && last.tables == tables
-                    && last.reference_statuses == reference_statuses
-                    && ((inputs.marks.is_empty()
-                        && inputs.lines.is_empty()
-                        && inputs.frames.is_empty()
-                        && inputs.datums.is_empty()
-                        && inputs.automatic.is_empty())
-                        || Arc::ptr_eq(&last.state, &state)) =>
-            {
-                let answer = last.answer;
-                (
-                    answer.scene,
-                    answer.views,
-                    answer.objects,
-                    answer.dimensions,
-                    answer.notes,
-                    answer.balloons,
-                    answer.tables,
-                    answer.tags,
-                    answer.sketches,
-                    answer.fills,
-                    answer.annotation_failures,
-                    answer.centres,
-                    answer.generation,
-                )
-            }
-            _ => {
-                // Views and annotations no longer in the drawing are forgotten: each holds a world state.
-                let kept: BTreeSet<u64> = d.views.iter().map(|v| v.id).collect();
-                cache.views.retain(|id, _| kept.contains(id));
-                cache.dimensions.retain(|id, _| d.dimension(*id).is_some() || d.notes.by_id(*id).is_some() || d.balloons.by_id(*id).is_some());
-                let drawn = on.iter().filter_map(|(id, _, centre)| cache.views.get(id).map(|e| (*id, *centre, &e.drawn)));
-                let mut assembly = assemble(record, inputs.projection, inputs.symbol_line_group, &text, &inputs.images, &inputs.logos, drawn)?;
-                assembly.add_dimensions(inputs.dimensions.iter().filter_map(|(id, _)| cache.dimensions.get(id).map(|e| &e.drawn)));
-                // Resolve centre marks against the accepted view frames before sheet content joins.
-                let datum_lines = dimension_lines(inputs.dimensions.iter().filter_map(|(id, _)| cache.dimensions.get(id).map(|e| &e.drawn)));
-                let (mark_groups, fresh_marks) = provider_marks(s, &d, &on, &state, &assembly.placed, &assembly.states, &datum_lines);
-                assembly.add_centre_annotations(mark_groups);
-                let cache = &mut s.drawing_scenes;
-                for (view, marks) in fresh_marks {
-                    if let Some(entry) = cache.views.get_mut(&view) {
-                        entry.marks = marks;
-                        entry.centre_key = ViewCentreKey::of(&d, view);
-                    }
+    let (
+        scene,
+        views,
+        objects,
+        dimensions,
+        notes_drawn,
+        balloons,
+        table_states,
+        tags,
+        sketches,
+        fills,
+        annotation_failures,
+        lines,
+        centres,
+        generation,
+    ) = match cache.last.take() {
+        // Text set while a font was looked for can differ with the same cells and faces.
+        Some(last)
+            if !last.pending
+                && !pending
+                && last.inputs == inputs
+                && last.cells == cells
+                && last.text.faces() == text.faces()
+                && last.notes == notes
+                && last.labels == labels
+                && last.tables == tables
+                && last.reference_statuses == reference_statuses
+                && ((inputs.marks.is_empty()
+                    && inputs.lines.is_empty()
+                    && inputs.frames.is_empty()
+                    && inputs.datums.is_empty()
+                    && inputs.automatic.is_empty())
+                    || Arc::ptr_eq(&last.state, &state)) =>
+        {
+            let answer = last.answer;
+            (
+                answer.scene,
+                answer.views,
+                answer.objects,
+                answer.dimensions,
+                answer.notes,
+                answer.balloons,
+                answer.tables,
+                answer.tags,
+                answer.sketches,
+                answer.fills,
+                answer.annotation_failures,
+                answer.dimension_lines,
+                answer.centres,
+                answer.generation,
+            )
+        }
+        _ => {
+            // Views and annotations no longer in the drawing are forgotten: each holds a world state.
+            let kept: BTreeSet<u64> = d.views.iter().map(|v| v.id).collect();
+            cache.views.retain(|id, _| kept.contains(id));
+            cache.dimensions.retain(|id, _| d.dimension(*id).is_some() || d.notes.by_id(*id).is_some() || d.balloons.by_id(*id).is_some());
+            let drawn = on.iter().filter_map(|(id, _, centre)| cache.views.get(id).map(|e| (*id, *centre, &e.drawn)));
+            let mut assembly = assemble(record, inputs.projection, inputs.symbol_line_group, &text, &inputs.images, &inputs.logos, drawn)?;
+            assembly.add_dimensions(inputs.dimensions.iter().filter_map(|(id, _)| cache.dimensions.get(id).map(|e| &e.drawn)));
+            // Resolve centre marks against the accepted view frames before sheet content joins.
+            let datum_lines = dimension_lines(inputs.dimensions.iter().filter_map(|(id, _)| cache.dimensions.get(id).map(|e| &e.drawn)));
+            let (mark_groups, fresh_marks) = provider_marks(s, &d, &on, &state, &assembly.placed, &assembly.states, &datum_lines);
+            assembly.add_centre_annotations(mark_groups);
+            let cache = &mut s.drawing_scenes;
+            for (view, marks) in fresh_marks {
+                if let Some(entry) = cache.views.get_mut(&view) {
+                    entry.marks = marks;
+                    entry.centre_key = ViewCentreKey::of(&d, view);
                 }
-                assembly.add_labels(&labels);
-                let table_states = assembly.add_tables(&tables);
-                assembly.add_sheet_texts(&notes);
-                let sketched = sketches.iter().filter_map(|record| cache.sketches.get(&record.id).map(|e| (record.id, &e.drawn)));
-                let filled = fills.iter().filter_map(|record| cache.fills.get(&record.id).map(|entry| (record.id, &entry.drawn)));
-                assembly.add_fills(filled);
-                assembly.add_sketches(sketched, |view| view_turn(&d, view));
-                assembly.add_symbols(&inputs.symbols, &notes);
-                let fills = std::mem::take(&mut assembly.fills);
-                let sketches = std::mem::take(&mut assembly.sketches);
-                let tags = std::mem::take(&mut assembly.tags);
-                let annotation_failures = std::mem::take(&mut assembly.annotation_failures);
-                let centres = std::mem::take(&mut assembly.centres);
-                let (scene, views, objects, dimensions, notes, balloons) = assembly.finish()?;
-                let generation = GENERATION.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
-                (
-                    Arc::new(scene),
-                    views,
-                    objects.into(),
-                    dimensions,
-                    notes,
-                    balloons,
-                    table_states,
-                    tags,
-                    sketches,
-                    fills,
-                    annotation_failures,
-                    centres,
-                    generation,
-                )
             }
-        };
+            assembly.add_labels(&labels);
+            let table_states = assembly.add_tables(&tables);
+            assembly.add_sheet_texts(&notes);
+            let sketched = sketches.iter().filter_map(|record| cache.sketches.get(&record.id).map(|e| (record.id, &e.drawn)));
+            let filled = fills.iter().filter_map(|record| cache.fills.get(&record.id).map(|entry| (record.id, &entry.drawn)));
+            assembly.add_fills(filled);
+            assembly.add_sketches(sketched, |view| view_turn(&d, view));
+            assembly.add_symbols(&inputs.symbols, &notes);
+            let fills = std::mem::take(&mut assembly.fills);
+            let sketches = std::mem::take(&mut assembly.sketches);
+            let tags = std::mem::take(&mut assembly.tags);
+            let annotation_failures = std::mem::take(&mut assembly.annotation_failures);
+            let lines = std::mem::take(&mut assembly.dimension_lines);
+            let centres = std::mem::take(&mut assembly.centres);
+            let (scene, views, objects, dimensions, notes, balloons) = assembly.finish()?;
+            let generation = GENERATION.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+            (
+                Arc::new(scene),
+                views,
+                objects.into(),
+                dimensions,
+                notes,
+                balloons,
+                table_states,
+                tags,
+                sketches,
+                fills,
+                annotation_failures,
+                lines,
+                centres,
+                generation,
+            )
+        }
+    };
     let (pictures, drawing_pictures) = sheet_pictures(s, &d, &on, &state);
     let answer = SheetView {
         scene,
@@ -4774,6 +4841,7 @@ pub fn extract(s: &mut Session, sheet: u64) -> Result<SheetView> {
         stale_sketches,
         fills,
         stale_fills,
+        dimension_lines: lines,
         pictures,
         drawing_pictures,
     };
