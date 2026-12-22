@@ -2174,13 +2174,15 @@ mod tests {
         assert!((volume(&shown, "Reader") - at_start).abs() > 1.0, "{at_start} -> {}", volume(&shown, "Reader"));
         // Only what reads the value is rebuilt: the arm, which only moves, and the base keep
         // their meshes.
-        let rebuilt: Vec<&str> = start
+        let mut rebuilt: Vec<&str> = start
             .bodies
             .iter()
             .zip(&shown.bodies)
             .filter(|(was, is)| !Arc::ptr_eq(&was.mesh_in_place().0, &is.mesh_in_place().0))
             .map(|(was, _)| was.name.as_str())
             .collect();
+        // (In whichever order the model lists its bodies.)
+        rebuilt.sort_unstable();
         assert_eq!(rebuilt, ["Cap", "Reader"]);
         assert!(Arc::ptr_eq(&doc, &h.app.session.doc), "the design is as it was");
         assert_eq!(h.app.session.model.recomputed, built, "and its model");

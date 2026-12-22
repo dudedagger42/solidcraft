@@ -1434,7 +1434,11 @@ fn joint_value_in_a_motion_link_offset_moves_the_linked_joint_in_each_frame() {
     run(&mut s, "component.activate", json!({"component": "root"}));
     run(&mut s, "component.create", json!({"name": "TrailReader"}));
     run(&mut s, "solid.box", json!({"length": 4, "width": 4, "height": "trail + 5 mm", "corner": [100, 50, 0], "body_name": "TrailReader"}));
-    let value = |doc: &solidcraft_doc::Document, name: &str| doc.assembly.joints.iter().find(|j| j.name == name).map_or(f64::NAN, |j| j.values[0]);
+    // What the joint is at, after its link: the design stores a linked joint's value as it was.
+    let value = |doc: &solidcraft_doc::Document, name: &str| {
+        let id = doc.assembly.joints.iter().find(|j| j.name == name).map_or(0, |j| j.id);
+        solidcraft_doc::joints::joint_values(&doc.assembly).get(&id).and_then(|q| q.first().copied()).unwrap_or(f64::NAN)
+    };
     let st = s.model.state();
     let rail = s.doc.assembly.joints.iter().find(|j| j.name == "Rail").map_or(0, |j| j.id);
     let mut frame = (*s.doc).clone();
@@ -1518,4 +1522,17 @@ fn an_ahead_reach_primed_into_the_release_rebuilds_no_reader() {
     s.unprime();
     assert_eq!(s.model.recomputed, built);
     assert!((joint_value_volume(&mut s) - volume - 16.0 * 8.0).abs() < 1e-6, "{}", joint_value_volume(&mut s));
+}
+
+/// The check that refuses a conflicting parameter edit before the rebuild leaves out what reads a
+/// named joint value, straight or through a parameter: the joints are not solved yet, so the
+/// value it would read may be the old one.
+#[test]
+fn joint_value_readers_are_not_checked_before_the_joints_are_solved() {
+    let mut s = rail_and_reader();
+    run(&mut s, "parameters.add", json!({"name": "twice", "expression": "slide * 2"}));
+    run(&mut s, "parameters.add", json!({"name": "plain", "expression": "7 mm"}));
+    let affected = crate::driven_affected_params(&s.doc);
+    assert!(affected.contains("slide") && affected.contains("twice"), "{affected:?}");
+    assert!(!affected.contains("plain"), "{affected:?}");
 }
