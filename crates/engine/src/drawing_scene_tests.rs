@@ -143,6 +143,13 @@ pub(crate) fn in_the_model(s: &mut Session, id: &str, p: Value) -> Value {
 /// `s` saved to a file called `file` (its extension picks the form) and opened from it in a new
 /// session, with its drawing `drawing` open there.
 pub(crate) fn reopened(s: &mut Session, drawing: u64, file: &str) -> Session {
+    let mut opened = opened_from_file(s, file);
+    run(&mut opened, "drawing.open", json!({"drawing": ids::encode(drawing)}));
+    opened
+}
+
+/// [`reopened`], with no drawing opened yet.
+fn opened_from_file(s: &mut Session, file: &str) -> Session {
     // A folder of each call's own: tests run side by side in one process.
     static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let folder = crate::tests::Folder::new(&format!("reopened-{}", CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
@@ -150,7 +157,16 @@ pub(crate) fn reopened(s: &mut Session, drawing: u64, file: &str) -> Session {
     run(s, "file.save", json!({"path": path}));
     let mut opened = Session::default();
     run(&mut opened, "doc.open", json!({"path": path}));
-    run(&mut opened, "drawing.open", json!({"drawing": ids::encode(drawing)}));
+    opened
+}
+
+/// `s`'s design and its drawing open, saved and opened from the file in a new session: with no body
+/// weighed, as a design just opened is. `drawing.open` is asked for the drawing's identity only, as
+/// its whole inspection (the default reply, `drawing.create`'s too) weighs the title block's mass.
+fn opened_cold(s: &mut Session) -> Session {
+    let drawing = ids::encode(s.open_drawing.unwrap());
+    let mut opened = opened_from_file(s, "cold.sc");
+    run(&mut opened, "drawing.open", json!({"drawing": drawing, "reply": "short"}));
     opened
 }
 
@@ -1659,6 +1675,37 @@ fn a_title_blocks_text_follows_the_model_state_alone() {
     s.model = without_tower;
     assert_eq!(bytes(&settled(&mut s, sheet).scene), bytes(&built(&s, sheet).scene));
     assert_ne!(shown(&s), with_tower, "the mass read from the model's state as it is");
+}
+
+/// Bodies side by side, and a drawing of them whose default title block shows their mass, opened from
+/// its file: none is measured yet. The session and the sheet.
+fn weighed_by_the_title_block() -> (Session, u64) {
+    let mut s = Session::default();
+    for i in 0..4 {
+        let name = format!("Block {i}");
+        let block = json!({"length": 10, "width": 10, "height": 10, "corner": [30 * i, 0, 0], "body_name": name, "operation": "new_body"});
+        run(&mut s, "solid.box", block);
+    }
+    run(&mut s, "drawing.create", json!({"reply": "short"}));
+    let sheet = s.drawing("test").unwrap().sheets[0].id;
+    (opened_cold(&mut s), sheet)
+}
+
+/// How many bodies of the model have no volume kept yet.
+fn unmeasured(s: &Session) -> usize {
+    s.model.state().bodies.iter().filter(|body| !body.has_cached_volume()).count()
+}
+
+/// The window's read of a sheet weighs no body on its own thread (#36128): the default title block
+/// shows the design's mass, and a design of thousands of parts would freeze the window for seconds.
+/// The volumes are measured beside the window, so after the read none is cached yet.
+#[test]
+fn extract_measures_no_volume_on_the_callers_thread() {
+    let (mut s, sheet) = weighed_by_the_title_block();
+    let before = unmeasured(&s);
+    assert_eq!(before, 4, "no body is weighed before the sheet is read");
+    extract(&mut s, sheet).unwrap();
+    assert_eq!(unmeasured(&s), before, "reading the sheet measured a volume on its own thread");
 }
 
 /// Closing the drawing drops its scenes and the world states they hold, and keeps each view's lines,
