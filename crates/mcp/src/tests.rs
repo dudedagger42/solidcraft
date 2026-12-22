@@ -10924,6 +10924,70 @@ fn conjure_bridged_internal_checkpoint_preserves_all_16_user_slots() {
     }
 }
 
+/// A headless session holding a 10x40x25 box off the origin, whose request is cancelled as the
+/// command `at` starts, and that request's flag.
+fn cancelled_as_it_starts(at: &'static str) -> (Headless, std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut headless = Headless::new(solidcraft_engine_app::session());
+    headless.session.execute("solid.box", &json!({"length": 10, "width": 40, "height": 25, "corner": [10, 10, 0]})).unwrap();
+    let flag = cancel.clone();
+    headless.session.set_command_check(Some(std::sync::Arc::new(move |id: &str, _: &Value, _: &solidcraft_engine::Session| -> Result<(), String> {
+        if id == at {
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        Ok(())
+    })));
+    crate::Backend::set_cancel_flag(&mut headless, Some(cancel.clone()));
+    (headless, cancel)
+}
+
+/// `finalize_part` with `canonical_pose` moves the part, exports it and moves it back: also when
+/// the client cancels during the export.
+#[test]
+fn conjure_finalize_part_cancelled_during_the_export_puts_the_part_back() {
+    let dir = std::env::temp_dir().join(format!("solidcraft-conjure-cancel-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (mut headless, cancel) = cancelled_as_it_starts("file.export");
+    let before = headless.session.doc.clone();
+    let args = json!({"path": dir.join("part.step").to_string_lossy(), "canonical_pose": true, "verify_views": false});
+    let reply = crate::conjure::finalize_part(&mut headless, args.as_object().unwrap(), crate::Options::default());
+    assert!(cancel.load(std::sync::atomic::Ordering::SeqCst), "the export should have started: {reply}");
+    assert_eq!(headless.session.doc, before, "the part is where it was: {reply}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `cross_section` takes its section off again, also when the client cancels while the section
+/// is on.
+#[test]
+fn conjure_cross_section_cancelled_while_cut_takes_the_section_off() {
+    let (mut headless, cancel) = cancelled_as_it_starts("inspect.section");
+    let args = json!({"plane": "XY", "at": 5});
+    let reply = crate::conjure::cross_section(&mut headless, args.as_object().unwrap(), crate::Options::default());
+    assert!(cancel.load(std::sync::atomic::Ordering::SeqCst), "the section should have been cut: {reply}");
+    assert!(headless.session.section.is_empty(), "no section is left on: {reply}");
+}
+
+/// The automatic rollback of a change that is not valid, and forgetting a checkpoint no longer
+/// needed, run also once the client has cancelled.
+#[test]
+fn conjure_rolls_back_and_forgets_after_a_cancel() {
+    let (mut headless, cancel) = cancelled_as_it_starts("none");
+    let before = headless.session.doc.clone();
+    let point = crate::conjure::take_rollback_point(&mut headless).unwrap();
+    let kept = crate::conjure::take_internal_checkpoint(&mut headless).unwrap();
+    headless.session.execute("solid.box", &json!({"length": 5, "width": 5, "height": 5, "corner": [80, 0, 0], "operation": "new"})).unwrap();
+    cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+
+    crate::conjure::forget_internal_checkpoint(&mut headless, kept);
+    let gone = headless.session.execute("edit.restore_checkpoint", &json!({"checkpoint": kept}));
+    assert!(gone.is_err(), "the forgotten checkpoint is gone: {gone:?}");
+
+    let invalid = json!({"valid": false, "problems": ["not closed"]});
+    let reply = crate::conjure::validate_or_rollback(&mut headless, "solid.box", Some(point), &invalid, crate::Options::default()).unwrap();
+    assert!(reply["content"][0]["text"].as_str().unwrap().contains("rolled_back"), "{reply}");
+    assert_eq!(headless.session.doc, before, "the second box is taken back: {reply}");
+}
+
 #[test]
 fn conjure_bridged_rollback_refuses_when_revision_moved_externally() {
     use crate::Backend;

@@ -3313,7 +3313,7 @@ fn undo_depth(b: &mut dyn Backend) -> Option<u64> {
 
 /// Run one of the server's own steps (a checkpoint, a restore, a rollback's undo) where the
 /// client's cancel can't stop it: a rollback cut short would leave the changes in the design.
-fn uncancellable<R>(b: &mut dyn Backend, step: impl FnOnce(&mut dyn Backend) -> R) -> R {
+pub(crate) fn uncancellable<R>(b: &mut dyn Backend, step: impl FnOnce(&mut dyn Backend) -> R) -> R {
     let cancel = b.take_cancel_flag();
     let result = step(&mut *b);
     if cancel.is_some() {
