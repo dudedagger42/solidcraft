@@ -186,7 +186,7 @@ pub(crate) fn show(
     let hint = if retyped { tr!("joint.value_name_retyped") } else { tr!("joint.value_name_hint") };
     fields.push(Field::hint("value_name_hint", hint));
     let enter = match section {
-        Some(open) => host.show([Field::section("joint_value_names", tr!("joint.value_names"), false, fields).reveal(open)]),
+        Some(open) => host.show([Field::section("joint_value_names", tr!("joint.value_names"), false, fields).reveal_in_view(open)]),
         None => host.show(fields),
     };
     for row in rows.into_iter().filter(|row| row.changed) {
