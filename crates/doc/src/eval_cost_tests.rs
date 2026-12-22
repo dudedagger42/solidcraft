@@ -508,6 +508,7 @@ fn joint_face_measurements_are_shared_across_motion_samples_and_snap_kinds() {
         constraint: None,
         center_faces: false,
         dynamics: Vec::new(),
+        value_params: Vec::new(),
     });
     // One body supplies both old nearest-face snaps and persistent named-face snaps.
     // A scratch model shares its measurements, even though each sample changes the pose.
@@ -2675,6 +2676,7 @@ fn a_cams_profile_is_meshed_once() {
         values: Vec::new(),
         limits: Vec::new(),
         dynamics: Vec::new(),
+        value_params: Vec::new(),
         flip: false,
         offset: 0.0,
         angle: 0.0,
@@ -10762,6 +10764,7 @@ fn saved_model_states_share_origin_frames() {
         values: Vec::new(),
         limits: Vec::new(),
         dynamics: Vec::new(),
+        value_params: Vec::new(),
         flip: false,
         offset: 0.0,
         offset_xy: [0.0; 2],
@@ -10966,6 +10969,7 @@ fn capture_position_lazy_step_joints_match_cold_and_reduce_solves() {
         values: vec![15.0],
         limits: vec![None],
         dynamics: Vec::new(),
+        value_params: Vec::new(),
         flip: false,
         offset: 0.0,
         offset_xy: [0.0; 2],
@@ -11194,6 +11198,7 @@ fn capture_position_preserves_last_valid_joint_pose_when_body_removed() {
         values: Vec::new(),
         limits: Vec::new(),
         dynamics: Vec::new(),
+        value_params: Vec::new(),
         flip: false,
         offset: 0.0,
         offset_xy: [0.0; 2],
@@ -11269,6 +11274,7 @@ fn capture_position_keeps_the_centered_pose_after_a_wall_is_removed() {
         values: vec![0.0; 3],
         limits: vec![None; 3],
         dynamics: Vec::new(),
+        value_params: Vec::new(),
         flip: false,
         offset: 0.0,
         offset_xy: [0.0; 2],
@@ -11368,6 +11374,7 @@ fn capture_position_revolute_joint_on_built_faces_matches_eager_solve() {
         values: vec![angle],
         limits: vec![None],
         dynamics: Vec::new(),
+        value_params: Vec::new(),
         flip: true,
         offset: 0.0,
         offset_xy: [0.0; 2],
@@ -11483,6 +11490,7 @@ fn capture_position_resolves_sketch_point_joint_when_sketch_appears() {
         values: Vec::new(),
         limits: Vec::new(),
         dynamics: Vec::new(),
+        value_params: Vec::new(),
         flip: false,
         offset: 0.0,
         offset_xy: [0.0; 2],
@@ -11624,6 +11632,7 @@ fn capture_position_flushes_joints_for_foreign_revolve_axis_in_adopt() {
         values: Vec::new(),
         limits: Vec::new(),
         dynamics: Vec::new(),
+        value_params: Vec::new(),
         flip: true,
         offset: 0.0,
         offset_xy: [0.0; 2],
@@ -12283,6 +12292,7 @@ fn shared_evaluation_reuses_component_local_parametric_features_across_joint_dri
         constraint: None,
         center_faces: false,
         dynamics: Vec::new(),
+        value_params: Vec::new(),
     });
 
     let mut doc = Arc::new(doc);
@@ -14613,6 +14623,7 @@ fn shared_evaluation_reuses_body_transfers_and_falls_back_when_crossed() {
             constraint: None,
             center_faces: false,
             dynamics: Vec::new(),
+            value_params: Vec::new(),
         });
 
         let mut doc = Arc::new(doc);
@@ -14853,6 +14864,7 @@ fn grounded_and_turned_parts(name: &str) -> (Document, u64, u64) {
         constraint: None,
         center_faces: false,
         dynamics: Vec::new(),
+        value_params: Vec::new(),
     });
     (doc, fixed, turned)
 }
@@ -20362,6 +20374,7 @@ fn stacked_capture_design(parts: usize) -> (Document, u64) {
             values: if k % 2 == 0 { Vec::new() } else { vec![0.0] },
             limits: if k % 2 == 0 { Vec::new() } else { vec![None] },
             dynamics: Vec::new(),
+            value_params: Vec::new(),
             flip: true,
             offset: 0.0,
             offset_xy: [0.0; 2],
@@ -20511,6 +20524,7 @@ fn cam_profile_uses_retained_curves() {
         values: Vec::new(),
         limits: Vec::new(),
         dynamics: Vec::new(),
+        value_params: Vec::new(),
         flip: false,
         offset: 0.0,
         angle: 0.0,
@@ -21585,6 +21599,61 @@ fn many_cosmetic_threads_edited_many_times_hold_no_body_once_the_model_is_droppe
     drop(doc);
     let held = seen.iter().filter(|w| w.is_alive()).count();
     assert_eq!(held, 0, "{held} of {} bodies are still held after the model and the design are dropped", seen.len());
+}
+
+/// A feature that reads a named joint value is recomputed when the joint's value changes, and the
+/// features that do not read it are reused as they were.
+#[test]
+fn joint_value_change_recomputes_only_the_reader() {
+    let mut doc = Document::new("joint value reader");
+    let a = doc.add_component(Some("A"), 0).unwrap();
+    let b = doc.add_component(Some("B"), 0).unwrap();
+    let occ = |c: u64| doc.occurrences.iter().find(|o| o.component == c).unwrap().id;
+    let (occ_a, occ_b) = (occ(a), occ(b));
+    let origin = crate::joints::JointOrigin::new(0, crate::joints::Snap::Point { point: Vec3::ZERO, z: None, x: None });
+    doc.assembly.joints.push(crate::joints::Joint {
+        id: 77,
+        name: "Slide".into(),
+        kind: crate::joints::JointKind::Slider,
+        a: crate::joints::JointOrigin { occurrence: occ_a, ..origin.clone() },
+        b: crate::joints::JointOrigin { occurrence: occ_b, ..origin },
+        values: vec![5.0],
+        limits: vec![None],
+        dynamics: Vec::new(),
+        value_params: vec![Some("slide".into())],
+        flip: false,
+        offset: 0.0,
+        offset_xy: [0.0; 2],
+        angle: 0.0,
+        suppressed: false,
+        exprs: Default::default(),
+        captured: None,
+        base_values: None,
+        base_exprs: Vec::new(),
+        starts_at: None,
+        constraint: None,
+    });
+    for (i, height) in ["10", "slide + 1 mm", "10", "10"].into_iter().enumerate() {
+        doc.add_feature(
+            FeatureKind::Box {
+                corner: point_expr(Vec3::new(20.0 * i as f64, 0.0, 0.0)),
+                length: "10".into(),
+                width: "10".into(),
+                height: height.into(),
+                operation: Operation::NewBody,
+                centred: false,
+                turn: None,
+            },
+            None,
+        )
+        .unwrap();
+    }
+    let mut doc = Arc::new(doc);
+    let mut model = Model::new();
+    assert!(model.evaluate_shared(&doc));
+    Arc::make_mut(&mut doc).assembly.joints[0].values = vec![8.0];
+    model.evaluate_shared(&doc);
+    assert_eq!(model.last_recomputed, 1, "only the feature that reads the value is recomputed");
 }
 
 /// Saved mesh-picked holes must not be adopted under the new exact face lookup key.

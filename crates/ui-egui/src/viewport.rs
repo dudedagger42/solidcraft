@@ -682,6 +682,8 @@ pub struct ViewportState {
     pub(crate) joint_handles: Option<crate::joint_handles::Mode>,
     /// A joint drag drawn by moving its bodies on the GPU (`viewport_joint_motions.rs`).
     pub(crate) joint_motions: Option<joint_motions::DragMotions>,
+    /// What follows the joint values while this window drags a joint (`joint_follow`).
+    pub(crate) joint_follow: crate::joint_follow::Follow,
     /// A free part being dragged to a new place (#2804).
     pub(crate) occurrence_drag: Option<crate::occurrence_drag::Drag>,
     /// A free part pressed with the right button, turning once the pointer moves.
@@ -14736,6 +14738,10 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
     }
     if crate::joint_drag::active(app) && (resp.drag_stopped() || !ui.input(|i| i.pointer.primary_down())) {
         crate::joint_drag::end(app);
+    }
+    // What reads the joint values dragged: a rebuild that came in is shown in this frame.
+    if crate::joint_follow::poll(app, ui.ctx()) {
+        joint_motions::follow(app);
     }
     // A drag whose release never came (focus lost, a tool or dialog took over) ends where it is.
     if crate::occurrence_drag::active(app) && (resp.drag_stopped() || !ui.input(|i| i.pointer.primary_down())) {
