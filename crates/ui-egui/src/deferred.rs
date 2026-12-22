@@ -194,7 +194,7 @@ impl ChatJobs {
 
 /// What one design has computing off the window thread or waiting its turn. It belongs to that
 /// design: it waits with its tab while another is shown, holds up nothing there, and goes when
-/// the design closes (the worker runs on to its end and its result is dropped).
+/// the design closes (what it still computes is cancelled and its result dropped).
 #[derive(Default)]
 pub struct DocJobs {
     deferred: Option<Deferred>,
@@ -243,6 +243,29 @@ pub struct DeleteCheck {
     revision: u64,
     /// How far its evaluation is, and its Cancel ([`crate::operations`]).
     pub(crate) progress: std::sync::Arc<solidcraft_engine::doc::progress::Progress>,
+    /// Cancels `progress` when the check is dropped before its reply is taken.
+    stop: CancelUnlessDone,
+}
+
+/// Cancels a progress when dropped, unless disarmed: a check dropped unfinished (cancelled, or
+/// its design closed) stops at its next feature rather than running on unseen. It is a field of
+/// its own because a check's other fields are moved out of it when it finishes, which a `Drop`
+/// on the check itself does not allow. A check whose reply is in is disarmed first: its work is
+/// over, and nothing it kept depends on the flag.
+struct CancelUnlessDone(Option<std::sync::Arc<solidcraft_engine::doc::progress::Progress>>);
+
+impl CancelUnlessDone {
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for CancelUnlessDone {
+    fn drop(&mut self) {
+        if let Some(progress) = self.0.take() {
+            progress.cancel();
+        }
+    }
 }
 
 /// A computation dropped unfinished (cancelled, or its result no longer wanted) stops at its
@@ -459,9 +482,8 @@ impl SolveApp {
 
     /// Stop waiting for the history command, and the delete check, computing off the window thread
     /// (#8266), and drop the commands waiting behind them. The design is as it was before they
-    /// started: a command only runs for real once its evaluation is in. The worker threads run
-    /// to the end of what they evaluate and their results are dropped (the same as Cancel while a
-    /// feature is applying).
+    /// started: a command only runs for real once its evaluation is in. Their workers are
+    /// cancelled (they stop at their next feature) and their results are dropped.
     pub fn cancel_computing(&mut self) {
         crate::sketch_view::cancel_refresh(self);
         self.deferred = None;
@@ -491,14 +513,18 @@ impl SolveApp {
             let checks = commands.clone();
             let progress = std::sync::Arc::new(solidcraft_engine::doc::progress::Progress::default());
             let watching = progress.clone();
+            let stop = CancelUnlessDone(Some(progress.clone()));
             let spawned = std::thread::Builder::new().name("delete check".into()).spawn(move || {
                 let replies = solidcraft_engine::doc::progress::watch(watching, || ahead.replies(&checks));
                 let _ = tx.send(replies.into_iter().map(|r| r.map_err(|e| e.to_string())).collect());
             });
             if spawned.is_ok() {
-                let check = DeleteCheck { done: rx, started: crate::now_ms(), then, revision: self.session.revision, kept, progress };
+                let mut check = DeleteCheck { done: rx, started: crate::now_ms(), then, revision: self.session.revision, kept, progress, stop };
                 match reply_within(&check.done, wait) {
-                    Some(replies) => check.then.finish(self, replies, Some(check.kept.clone())),
+                    Some(replies) => {
+                        check.stop.disarm();
+                        check.then.finish(self, replies, Some(check.kept.clone()))
+                    }
                     None => self.delete_check = Some(check),
                 }
                 return;
@@ -520,7 +546,9 @@ impl SolveApp {
             Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
             Ok(replies) => Some(replies),
         };
-        let Some(check) = self.delete_check.take() else { return };
+        let Some(mut check) = self.delete_check.take() else { return };
+        // Its reply is in (or its worker is gone): nothing is left to cancel.
+        check.stop.disarm();
         use crate::operations::{Outcome, ended};
         match replies {
             None => {
