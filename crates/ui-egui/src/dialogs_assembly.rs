@@ -36,6 +36,8 @@ use crate::viewport::Proj;
 pub(crate) const ALIGNMENTS: crate::selection::Accept = FACES | EDGES | AXES | PLANES;
 
 mod markers;
+mod value_names;
+pub use value_names::ValueNames;
 #[path = "dialogs_trace.rs"]
 mod trace;
 pub use markers::{joint_frames_world, origins_world};
@@ -174,6 +176,9 @@ pub enum Asm {
         joint: usize,
         values: Vec<String>,
         drafts: std::collections::BTreeMap<u64, Vec<String>>,
+        /// Parameter names typed for joint values, by (joint id, value index), as the text
+        /// stands: absent where nothing was typed.
+        names: ValueNames,
         focus: bool,
     },
     MotionLink {
@@ -357,6 +362,10 @@ pub struct JointForm {
     /// the dialog opened). Its bodies are one side, not parts to separate; a record goes once any
     /// of its bodies leaves Components.
     pub whole_components: Vec<WholeComponent>,
+    /// Edit Joint: the parameter names typed for the joint's values, by (joint id, value index).
+    pub value_names: ValueNames,
+    /// Edit Joint: open the Parameters section when the dialog first draws.
+    pub show_value_names: bool,
 }
 
 /// See [`JointForm::lost_sides`]. Both `None` for a side that is found.
@@ -424,6 +433,8 @@ impl JointForm {
             lost_sides_key: None,
             primary_order: [0, 1],
             whole_components: Vec::new(),
+            value_names: Default::default(),
+            show_value_names: false,
         }
     }
 
@@ -571,7 +582,7 @@ pub fn start(app: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
         "joint.rigid_group" => (Asm::RigidGroup { whole_components: Vec::new() }, vec![SelInput::new("Components", BODIES, true)]),
         "joint.drive" => {
             let joint = picked_drive_joint(app);
-            (Asm::Drive { joint, values: current_values(s, joint), focus: true, drafts: Default::default() }, vec![])
+            (Asm::Drive { joint, values: current_values(s, joint), focus: true, drafts: Default::default(), names: Default::default() }, vec![])
         }
         "motion.trace" => (Asm::Trace(Box::new(trace::form(s, picked_joint(app, false)))), vec![SelInput::new("Point", SNAPS, false)]),
         "joint.motion_link" => {
@@ -1176,6 +1187,26 @@ pub fn edit_joint(app: &SolveApp, id: u64) -> Option<Dialog> {
     Some(dialog)
 }
 
+/// Edit Joint with its Parameters section open (the browser's Name Value as Parameter).
+pub fn edit_joint_value_names(app: &SolveApp, id: u64) -> Option<Dialog> {
+    let mut d = edit_joint(app, id)?;
+    if let Kind::Assembly(Asm::Joint(f)) = &mut d.kind {
+        f.show_value_names = true;
+    }
+    Some(d)
+}
+
+/// A dialog's preview leaves out the commands that name joint values: it shows where parts go,
+/// and a name changes nothing there.
+pub(crate) fn drop_value_names(cmds: &mut Vec<(String, Value)>) {
+    cmds.retain(|(id, _)| !value_names::is_command(id));
+}
+
+/// Whether Edit Joint and Drive Joints can name a value of joint `id`: it has values of its own.
+pub(crate) fn names_values(app: &SolveApp, id: u64) -> bool {
+    app.session.doc.assembly.joints.iter().any(|j| j.id == id && j.constraint.is_none() && !j.kind.dofs().is_empty())
+}
+
 /// Edit Joint with its Limits section open (the browser's Edit Joint Limits).
 pub fn edit_joint_limits(app: &SolveApp, id: u64) -> Option<Dialog> {
     let mut d = edit_joint(app, id)?;
@@ -1337,7 +1368,13 @@ pub fn occurrence_bounds(s: &Session, occs: &[u64]) -> Aabb3 {
 pub fn drive_joint(app: &SolveApp, id: u64) -> Option<Dialog> {
     let joint = app.session.doc.assembly.joints.iter().position(|j| j.id == id)?;
     Some(Dialog::new(
-        Kind::Assembly(Asm::Drive { joint, values: current_values(&app.session, joint), focus: true, drafts: Default::default() }),
+        Kind::Assembly(Asm::Drive {
+            joint,
+            values: current_values(&app.session, joint),
+            focus: true,
+            drafts: Default::default(),
+            names: Default::default(),
+        }),
         vec![],
     ))
 }
@@ -2301,7 +2338,7 @@ pub fn rows(app: &mut SolveApp, host: &mut impl ToolBody, k: &mut Asm, inputs: &
                         limits.push(Field::hint("limit_result", note));
                     }
                 }
-                enter |= host.show([Field::section("joint_limits", "Limits", false, limits).reveal(std::mem::take(&mut f.show_limits))]);
+                enter |= host.show([Field::section("joint_limits", "Limits", false, limits).reveal_in_view(std::mem::take(&mut f.show_limits))]);
                 if search_action && let Some(id) = f.editing {
                     if searching {
                         f.search = None;
@@ -2321,6 +2358,14 @@ pub fn rows(app: &mut SolveApp, host: &mut impl ToolBody, k: &mut Asm, inputs: &
                         }
                     }
                     enter |= host.show([Field::section("joint_dynamics", "Dynamics", false, fields)]);
+                    // A name makes a value a parameter that features read.
+                    let reveal = std::mem::take(&mut f.show_value_names);
+                    if let Some(id) = f.editing
+                        && let Some(j) = app.session.doc.assembly.joints.iter().find(|j| j.id == id)
+                        && (!kind.dofs().is_empty() || !j.kind.dofs().is_empty())
+                    {
+                        enter |= value_names::show(host, &app.session.doc, app.session.revision, j, kind, &mut f.value_names, Some(reveal));
+                    }
                 }
             } else {
                 f.animate = false;
@@ -2342,7 +2387,7 @@ pub fn rows(app: &mut SolveApp, host: &mut impl ToolBody, k: &mut Asm, inputs: &
         Asm::RigidGroup { whole_components } => {
             keep_held_whole_picks(whole_components, sel_items(inputs, 0));
         }
-        Asm::Drive { joint, values, drafts, focus } => {
+        Asm::Drive { joint, values, drafts, names, focus } => {
             let s = &app.session;
             let list = drivable(s);
             // A rigid, suppressed, or fully constrained (0 DOF) joint cannot be driven: say why,
@@ -2437,6 +2482,8 @@ pub fn rows(app: &mut SolveApp, host: &mut impl ToolBody, k: &mut Asm, inputs: &
                 let range_text = format!("{} … {}{}", fmt(lo), fmt(hi), if limited { "  (limits)" } else { "  (no limits)" });
                 host.show([Field::hint(&format!("{key}_range"), &range_text)]);
             }
+            // Each value can be named, so features follow it as it is driven.
+            enter |= value_names::show(host, &app.session.doc, app.session.revision, &j, j.kind, names, None);
             // The preview drove the joint: where it stopped short, and why (a closed loop or a
             // contact set), so the values asked for are not taken for where it is.
             if let Some(why) = app.preview.stopped.as_ref().and_then(drive_stop) {
@@ -2758,7 +2805,10 @@ fn edit_commands(app: &SolveApp, f: &JointForm, inputs: &[SelInput]) -> Result<V
     let mut f = f.clone();
     f.dynamics.clear();
     let edit = Dialog::new(Kind::Assembly(Asm::Joint(Box::new(f))), inputs.to_vec());
-    Ok(crate::dialogs::apply_commands(app, &edit)?.into_iter().filter(|(id, _)| id != "joint.limits" && id != "joint.dynamics").collect())
+    Ok(crate::dialogs::apply_commands(app, &edit)?
+        .into_iter()
+        .filter(|(id, _)| id != "joint.limits" && id != "joint.dynamics" && !value_names::is_command(id))
+        .collect())
 }
 
 /// Find Limits: on a copy of the design, the joint as the dialog has it now (its type and
@@ -4172,6 +4222,10 @@ pub fn commands(app: &SolveApp, k: &Asm, inputs: &[SelInput]) -> Result<Vec<(Str
                     }
                     out.push(("joint.dynamics".into(), p));
                 }
+                // Names belong to the type the joint has: with the type changed here, they wait.
+                if f.joint_kind() == old.kind {
+                    out.extend(value_names::commands(&s.doc, &f.value_names));
+                }
                 return Ok(out);
             }
             if f.as_built {
@@ -4256,14 +4310,16 @@ pub fn commands(app: &SolveApp, k: &Asm, inputs: &[SelInput]) -> Result<Vec<(Str
             }
             cmd("joint.rigid_group", json!({ "occurrences": occs }))
         }
-        Asm::Drive { joint, values, .. } => {
+        Asm::Drive { joint, values, names, .. } => {
             let list = drivable(s);
             let j = s.doc.assembly.joints.get(*joint).ok_or_else(|| drive_empty_message(s).to_string())?;
             // A rigid, suppressed, or 0-DOF joint has nothing to drive: the dialog says why (#6981).
             if !list.contains(joint) {
                 return Err(drive_blocked_message(j));
             }
-            cmd("joint.drive", json!({"joint": j.id, "values": values}))
+            let mut out = cmd("joint.drive", json!({"joint": j.id, "values": values}));
+            out.extend(value_names::commands(&s.doc, names));
+            out
         }
         Asm::MotionLink { a, b, ia, ib, ratio, offset, editing, .. } => {
             let js = &s.doc.assembly.joints;

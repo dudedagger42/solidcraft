@@ -10681,6 +10681,9 @@ fn commands_for_apply(app: &SolveApp, d: &Dialog, preview: bool) -> Result<Vec<(
     }
     crate::length_input::extra(&mut normalized.extra, |e| crate::length_input::expression(&app.session.doc, e, ValueKind::Length));
     let mut cmds = dialog_commands_for(app, &normalized, preview)?;
+    if preview && matches!(d.kind, Kind::Assembly(_)) {
+        crate::dialogs_assembly::drop_value_names(&mut cmds);
+    }
     apply_keep_removed(d, &mut cmds);
     apply_body_name(d, &mut cmds);
     crate::dialogs_new_component::apply(app, d, &mut cmds)?;

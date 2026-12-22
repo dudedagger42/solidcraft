@@ -679,6 +679,7 @@ fn put_view(app: &mut SolveApp, v: DocView) {
 /// only left for another tab keeps it: what the other one does not replace serves again on the way back.
 pub(crate) fn forget_closed(app: &mut SolveApp) {
     app.preview.reset();
+    crate::joint_follow::clear(app);
     app.viewport.forget_design();
     crate::point_clouds::forget();
     crate::model_weld_symbols::forget_ties();

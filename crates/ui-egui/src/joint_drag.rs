@@ -300,6 +300,7 @@ pub fn start(app: &mut SolveApp, proj: &Proj, p: Pos2) -> bool {
     // frame gets to it, so the drag's first frame is already drawn by moving the bodies.
     app.viewport.hover = None;
     let scope = crate::drag_scope::reach_scope(app);
+    crate::joint_follow::clear(app);
     app.viewport.joint_drag =
         Some(Drag { occurrence, path: Vec::new(), shown_path, local, origin: at, normal, pivot, pointer, ahead: None, frames, scope });
     true
@@ -391,9 +392,14 @@ fn frame_checks() -> usize {
 
 /// `joint.reach`'s parameters for a frame of a drag: the occurrence's point now at `at` (world)
 /// goes where `aim` says. `path` names the copy of it, when it is inside a linked subassembly.
-fn reach_params(occurrence: u64, path: &[u64], at: Vec3, aim: Aim, scope: joints::ReachScope) -> Value {
+/// `frame`: a frame run on the design, which leaves what reads named joint values as it was until
+/// the release (`joint.reach`'s `frame`); the release itself has none.
+fn reach_params(occurrence: u64, path: &[u64], at: Vec3, aim: Aim, scope: joints::ReachScope, frame: bool) -> Value {
     let mut params =
         json!({"occurrence": occurrence, "at": [at.x, at.y, at.z], "point": [aim.to.x, aim.to.y, aim.to.z], "quiet": true, "continuous": true});
+    if frame {
+        params["frame"] = json!(true);
+    }
     if scope != joints::ReachScope::Chain {
         params["scope"] = json!(crate::drag_scope::reach_scope_name(scope));
     }
@@ -439,6 +445,7 @@ pub fn to(app: &mut SolveApp, proj: &Proj, p: Pos2) {
         && !Arc::ptr_eq(&sh.design, &app.session.doc)
     {
         app.session.drag_preview = None;
+        crate::joint_follow::clear(app);
         return;
     }
     // Frames run on the design keep the drag's one undo step on top of the history. Once it is no
@@ -479,7 +486,7 @@ pub fn to(app: &mut SolveApp, proj: &Proj, p: Pos2) {
             if let Frames::Shown(sh) = &mut d.frames {
                 show(app, d.occurrence, &d.path, d.local, d.scope, sh, aimed);
             } else if let Frames::Applied { step, behind } = &mut d.frames {
-                let mut params = reach_params(d.occurrence, &d.path, apply_point(&world, d.local), aimed, d.scope);
+                let mut params = reach_params(d.occurrence, &d.path, apply_point(&world, d.local), aimed, d.scope, true);
                 if app.session.doc.assembly.contact_enabled {
                     params["frame_checks"] = json!(frame_checks());
                 }
@@ -497,7 +504,15 @@ pub fn to(app: &mut SolveApp, proj: &Proj, p: Pos2) {
             *behind = false;
         }
     }
+    follow_frame(app, &d);
     app.viewport.joint_drag = Some(d);
+}
+
+/// Have what reads the named joint values follow a shown frame (`joint_follow`).
+fn follow_frame(app: &mut SolveApp, d: &Drag) {
+    let Frames::Shown(sh) = &d.frames else { return };
+    let start = crate::joint_follow::Start { design: &sh.design, document_id: &sh.document_id, world: &sh.world, pending: &sh.pending };
+    crate::joint_follow::frame(app, start, &sh.pose, || release_command(d));
 }
 
 /// Solve one frame on the drag's copy of the design and show it.
@@ -536,20 +551,23 @@ fn show(app: &mut SolveApp, occurrence: u64, path: &[u64], local: Vec3, scope: j
 fn apply(app: &mut SolveApp, params: Value, pushed: bool) -> (bool, bool) {
     let own = if pushed { app.session.undo.pop() } else { None };
     // A frame that changes the design adds an undo step (a full history drops its oldest for it,
-    // so its length says nothing).
+    // so its length says nothing): the step on top then goes back to the design before it. While
+    // the engine holds the named joint values (`frame`) only the drag's first frame adds one, so
+    // a frame that moved the design need not have pushed a step.
     let before = app.session.doc.clone();
     let reply = app.run("joint.reach", params);
     let moved = reply.is_ok() && !Arc::ptr_eq(&before, &app.session.doc);
     let behind = moved && reply.as_ref().is_ok_and(|r| r["moved"] == true && stopped_short(r));
+    let stepped = moved && app.session.undo.last().is_some_and(|s| Arc::ptr_eq(&s.doc, &before));
     let pushed = match own {
         Some(step) => {
-            if moved {
+            if stepped {
                 app.session.undo.pop();
             }
             app.session.undo.push(step);
             true
         }
-        None => moved,
+        None => stepped,
     };
     (pushed, behind)
 }
@@ -582,23 +600,46 @@ pub fn end(app: &mut SolveApp) {
     let Some(d) = app.viewport.joint_drag.take() else { return };
     app.session.drag_preview = None;
     app.viewport.joint_motions = None;
-    let at = apply_point(&world_of(&app.session.doc, d.occurrence, &d.path), d.local);
-    let Frames::Shown(sh) = d.frames else { return };
-    let Some((_, aim)) = sh.last else { return };
+    let Frames::Shown(sh) = &d.frames else {
+        // The frames ran on the design with `frame`: the release builds what reads their values.
+        if let Err(e) = app.session.end_joint_value_hold() {
+            app.set_status(e.to_string(), true);
+        }
+        return;
+    };
     if !Arc::ptr_eq(&sh.design, &app.session.doc) {
+        crate::joint_follow::clear(app);
         return;
     }
+    let Some((command, params)) = release_command(&d) else {
+        crate::joint_follow::clear(app);
+        return;
+    };
+    let result = crate::joint_follow::release(app, &command, params.clone());
+    // The reach is `continuous` like the frames, which the journal skips: the release is the
+    // drag's one command, so it is written down.
+    crate::issue_report::ticket::record_released(app, &command, &params, &result);
+}
+
+/// The command the release would run with the drag where its last frame left it: one
+/// `joint.reach` from the joint values that frame showed to where it had the grabbed point (and
+/// the part's axis). It reads only the drag's own copy of the design, so it can be asked for
+/// mid-drag as well as at the release. `None` before the first shown frame, and for a drag whose
+/// frames run on the design.
+fn release_command(d: &Drag) -> Option<(String, Value)> {
+    let Frames::Shown(sh) = &d.frames else { return None };
+    let (_, aim) = sh.last.as_ref()?;
+    // The point grabbed, where the design the drag began on has it.
+    let at = apply_point(&world_of(&sh.design, d.occurrence, &d.path), d.local);
     let shown = world_of(&sh.pose, d.occurrence, &d.path);
-    let there = Aim { to: apply_point(&shown, d.local), z: aim.z.and_then(|_| apply_vector(&shown, Vec3::Z).normalized()) };
-    let mut params = reach_params(d.occurrence, &d.path, at, there, d.scope);
+    // `joint.reach` makes the axis a unit vector itself.
+    let there = Aim { to: apply_point(&shown, d.local), z: aim.z.map(|_| apply_vector(&shown, Vec3::Z)) };
+    let mut params = reach_params(d.occurrence, &d.path, at, there, d.scope, false);
     let from = solidcraft_engine::cmd::reach_from(&sh.design, &values(&sh.pose));
     if from.as_array().is_some_and(|f| !f.is_empty()) {
         params["from"] = from;
     }
-    let result = app.run("joint.reach", params.clone());
-    // The reach is `continuous` like the frames, which the journal skips: the release is the
-    // drag's one command, so it is written down.
-    crate::issue_report::ticket::record_released(app, "joint.reach", &params, &result);
+    Some(("joint.reach".to_string(), params))
 }
 
 /// Whether Escape cancels the drag under way: one whose frames are shown. A drag whose frames run
@@ -617,6 +658,7 @@ pub fn cancel(app: &mut SolveApp) -> bool {
     app.viewport.joint_drag = None;
     app.session.drag_preview = None;
     app.viewport.joint_motions = None;
+    crate::joint_follow::clear(app);
     true
 }
 
@@ -626,16 +668,24 @@ pub fn cancel(app: &mut SolveApp) -> bool {
 pub(crate) fn leave(app: &mut SolveApp) {
     if !cancel(app) {
         app.viewport.joint_drag = None;
+        crate::joint_follow::clear(app);
+        // A drag on the design leaves its hold behind otherwise: the next drag would join its undo step.
+        if let Err(e) = app.session.end_joint_value_hold() {
+            app.set_status(e.to_string(), true);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use cad_geom::det::DetMath;
     use cad_values::Vec3;
     use serde_json::{Value, json};
     use solidcraft_engine::Sel;
-    use solidcraft_engine::doc::{apply_point, joints};
+    use solidcraft_engine::doc::{Mat, ModelState, apply_point, joints, mat_mul};
+    use solidcraft_engine::geom::Aabb3;
     use solidcraft_engine::geom::prelude::*;
 
     use crate::scenario::Harness;
@@ -1718,6 +1768,40 @@ mod tests {
         assert!(stopped.y > 10.0 && stopped.y < 40.0, "the arm turned up to the blocker, not through it: {stopped:?}");
     }
 
+    /// A drag whose frames run on the design sends them with `frame`: a box whose height reads
+    /// the hinge's named value stays as it was while the arm turns, the release builds it once
+    /// for where the arm ended, and the whole drag is still one undo step.
+    #[test]
+    fn a_drag_on_the_design_leaves_what_reads_the_joint_value_until_the_release() {
+        let (mut h, end, a, b) = blocked_arm();
+        run(&mut h, "parameters.name_joint_value", json!({"joint": "Hinge", "name": "turn"}));
+        run(&mut h, "component.create", json!({"name": "Reader"}));
+        let height = "1 mm + abs(turn) / 1 deg * 0.1 mm";
+        run(&mut h, "solid.box", json!({"length": 4, "width": 4, "height": height, "corner": [100, 0, 0], "body_name": "Reader"}));
+        run(&mut h, "component.activate", json!({"component": "root"}));
+        run(&mut h, "contact.create", json!({"occurrences": ["Arm", "Blocker"]}));
+        run(&mut h, "contact.enable_sets", json!({"enabled": true}));
+        h.frames(2);
+        let reader = |h: &Harness| h.app.session.model.state().body("Reader").and_then(|b| b.volume()).unwrap_or(f64::NAN);
+        let (volume, undo) = (reader(&h), h.app.session.undo.len());
+        assert!(volume.is_finite(), "the reader is built");
+        press_and_move(&mut h, a, b);
+        assert!(h.app.viewport.joint_drag.is_some() && shown(&h).is_none(), "the drag runs its frames on the design");
+        assert!(arm_at(&h, end).dist(end) > 1.0, "the arm turned: {:?}", arm_at(&h, end));
+        assert!((reader(&h) - volume).abs() < 1e-9, "the reader stays as it was while the drag runs: {} -> {}", volume, reader(&h));
+        assert_eq!(h.app.session.undo.len(), undo + 1, "one undo step while it is dragged");
+        release(&mut h, b);
+        assert!(h.app.viewport.joint_drag.is_none());
+        let released = reader(&h);
+        assert!((released - volume).abs() > 1e-6, "the release builds the reader for the turned arm: {volume} -> {released}");
+        h.frames(2);
+        assert!((reader(&h) - released).abs() < 1e-9, "once");
+        assert_eq!(h.app.session.undo.len(), undo + 1, "one undo step for the drag");
+        run(&mut h, "edit.undo", json!({}));
+        assert!(arm_at(&h, end).dist(end) < 1e-6, "undo turns the arm back");
+        assert!((reader(&h) - volume).abs() < 1e-9, "and the reader with it");
+    }
+
     /// An imported assembly holds its parts with thousands of rigid joints. They have no values
     /// for the release's `from`, so they leave a drag's frames shown: a gantry held by 2,332 of
     /// them ran each frame on the design and redrew every part, at four frames a second. More
@@ -2015,6 +2099,324 @@ mod tests {
         assert_eq!(h.app.session.undo.len(), 200);
         assert_eq!(h.app.session.undo.first().map(|s| s.label.clone()), second, "only the oldest step went");
         assert_eq!(h.app.session.undo.last().map(|s| s.label.as_str()), Some("Reach Point"), "the drag's step is on top");
+    }
+
+    /// The hinged arm turned 20°, so its parts' placements are not the identity, with a `Cap`
+    /// part under the arm's occurrence and a `Reader` part that stays, both as tall as the hinge's
+    /// named value says: the screen points of the arm's end now and turned `by` degrees further.
+    fn arm_with_readers() -> (Harness, egui::Pos2, egui::Pos2) {
+        let (mut h, end, _, _) = hinged_arm();
+        run(&mut h, "parameters.name_joint_value", json!({"joint": "Hinge", "name": "turn"}));
+        let height = "1 mm + abs(turn) / 1 deg * 0.1 mm";
+        run(&mut h, "component.activate", json!({"component": "Arm"}));
+        run(&mut h, "component.create", json!({"name": "Cap"}));
+        run(&mut h, "solid.box", json!({"length": 4, "width": 4, "height": height, "corner": [30, -2, 10], "body_name": "Cap"}));
+        run(&mut h, "component.activate", json!({"component": "root"}));
+        run(&mut h, "component.create", json!({"name": "Reader"}));
+        run(&mut h, "solid.box", json!({"length": 4, "width": 4, "height": height, "corner": [40, -30, 0], "body_name": "Reader"}));
+        run(&mut h, "component.activate", json!({"component": "root"}));
+        run(&mut h, "joint.drive", json!({"joint": "Hinge", "value": 20}));
+        h.frames(3);
+        let now = arm_at(&h, end);
+        let (a, b) = (screen(&mut h, now), screen(&mut h, turned_about_z(now, 50.0)));
+        (h, a, b)
+    }
+
+    fn turned_about_z(p: Vec3, degrees: f64) -> Vec3 {
+        super::turned(p, Vec3::Z, degrees.to_radians())
+    }
+
+    fn gpu(h: &mut Harness) {
+        h.app.viewport.gpu = Some(crate::gpu::GpuTarget {
+            format: egui_wgpu::wgpu::TextureFormat::Rgba8Unorm,
+            depth: None,
+            samples: 1,
+            tess: false,
+            oit: false,
+            edges: false,
+        });
+        h.app.viewport.suspend_refinement = true;
+        h.frames(2);
+    }
+
+    /// The drag-start world and the one the follow shows in its place.
+    fn followed(h: &Harness) -> Option<(Arc<ModelState>, Arc<ModelState>)> {
+        let start = super::began_on(&h.app)?.1.clone();
+        let shown = h.app.viewport.joint_follow.world_over(&start)?.clone();
+        Some((start, shown))
+    }
+
+    fn volume(world: &ModelState, name: &str) -> f64 {
+        world.body(name).and_then(|b| b.volume()).unwrap_or(f64::NAN)
+    }
+
+    fn live_volume(h: &Harness, name: &str) -> f64 {
+        volume(&h.app.session.model.state(), name)
+    }
+
+    /// The box of a body's display mesh, placed where the world has it and then moved by `delta`.
+    fn drawn_box(world: &ModelState, name: &str, delta: &Mat) -> Aabb3 {
+        let (mesh, place) = world.body(name).expect("the body").mesh_in_place();
+        let at = mat_mul(delta, &place);
+        mesh.positions.iter().fold(Aabb3::EMPTY, |mut b, p| {
+            b.add(apply_point(&at, *p));
+            b
+        })
+    }
+
+    #[test]
+    fn a_drag_with_a_joint_value_reader_shows_the_reader_rebuilt_before_the_release() {
+        let (mut h, a, b) = arm_with_readers();
+        let (doc, built) = (h.app.session.doc.clone(), h.app.session.model.recomputed);
+        let at_start = live_volume(&h, "Reader");
+        press_and_move(&mut h, a, b);
+        let (start, shown) = followed(&h).expect("the readers follow");
+        assert!((volume(&shown, "Reader") - at_start).abs() > 1.0, "{at_start} -> {}", volume(&shown, "Reader"));
+        // Only what reads the value is rebuilt: the arm, which only moves, and the base keep
+        // their meshes.
+        let rebuilt: Vec<&str> = start
+            .bodies
+            .iter()
+            .zip(&shown.bodies)
+            .filter(|(was, is)| !Arc::ptr_eq(&was.mesh_in_place().0, &is.mesh_in_place().0))
+            .map(|(was, _)| was.name.as_str())
+            .collect();
+        assert_eq!(rebuilt, ["Cap", "Reader"]);
+        assert!(Arc::ptr_eq(&doc, &h.app.session.doc), "the design is as it was");
+        assert_eq!(h.app.session.model.recomputed, built, "and its model");
+        assert!((live_volume(&h, "Reader") - at_start).abs() < 1e-9);
+    }
+
+    /// The followed bodies are drawn on the GPU path: the one carried by the dragged part where
+    /// the release then has it, and the scene built once for each result.
+    #[test]
+    fn a_followed_reader_body_draws_its_new_mesh_on_the_gpu_path() {
+        let (mut h, a, b) = arm_with_readers();
+        gpu(&mut h);
+        press_and_move(&mut h, a, b);
+        h.frames(1);
+        let (start, shown) = followed(&h).expect("the readers follow");
+        assert!(Arc::ptr_eq(&crate::open_meshing::shown_world(&h.app), &shown), "the rebuilt world is shown");
+        assert!(!crate::viewport::joint_motions::motions(&h.app).is_empty(), "still drawn by moving the bodies");
+        assert!((volume(&shown, "Cap") - volume(&start, "Cap")).abs() > 1.0);
+        let scene = h.app.viewport.key;
+        h.frames(3);
+        assert_eq!(h.app.viewport.key, scene, "no scene is built for a frame without a new result");
+        let index = |name: &str| shown.bodies.iter().position(|b| b.name == name).expect("the body");
+        let delta = crate::viewport::joint_motions::moved_by(&h.app, index("Cap")).expect("the cap moves with the arm");
+        assert!(crate::viewport::joint_motions::moved_by(&h.app, index("Reader")).is_none(), "the reader stays");
+        let drawn = drawn_box(&shown, "Cap", &delta);
+        release(&mut h, b);
+        let after = drawn_box(&crate::open_meshing::session_world(&h.app.session), "Cap", &solidcraft_engine::doc::IDENTITY);
+        assert!(drawn.min.dist(after.min) < 1e-3 && drawn.max.dist(after.max) < 1e-3, "{drawn:?} {after:?}");
+    }
+
+    #[test]
+    fn the_release_after_a_follow_job_at_the_same_aim_evaluates_nothing_again() {
+        let (mut h, a, b) = arm_with_readers();
+        let undo = h.app.session.undo.len();
+        press_and_move(&mut h, a, b);
+        let shown = volume(&followed(&h).expect("the readers follow").1, "Reader");
+        // Without the shared cache, only what the job hands over spares the release.
+        h.app.session.model.cache = Default::default();
+        let built = h.app.session.model.recomputed;
+        release(&mut h, b);
+        assert_eq!(h.app.session.model.recomputed, built, "nothing built again");
+        assert!((live_volume(&h, "Reader") - shown).abs() < 1e-9);
+        assert_eq!(h.app.session.undo.len(), undo + 1);
+        assert_eq!(h.app.session.model.primed_count(), 0);
+    }
+
+    #[test]
+    fn a_release_at_another_aim_than_the_last_job_rebuilds_as_today() {
+        let (mut h, a, b) = arm_with_readers();
+        press_and_move(&mut h, a, b);
+        let old = volume(&followed(&h).expect("the readers follow").1, "Reader");
+        h.app.viewport.joint_follow.paused = true;
+        let c = a + (b - a) * 0.4;
+        h.app.synthetic.push(egui::Event::PointerMoved(c));
+        play(&mut h);
+        h.app.session.model.cache = Default::default();
+        let built = h.app.session.model.recomputed;
+        release(&mut h, c);
+        assert_eq!(h.app.session.model.recomputed, built + 2, "both readers are built for where the drag ended");
+        let turn = h.app.session.doc.assembly.joints[0].values[0].to_degrees();
+        let want = 16.0 * (1.0 + turn.abs() * 0.1);
+        assert!((live_volume(&h, "Reader") - want).abs() < 1e-6 && (want - old).abs() > 1.0, "{old} {want} {}", live_volume(&h, "Reader"));
+    }
+
+    /// Hold each follow job's result until the sender sends.
+    fn hold_jobs(h: &mut Harness) -> std::sync::mpsc::Sender<()> {
+        let (go, gate) = std::sync::mpsc::channel();
+        h.app.apply_gate = Some(Arc::new(std::sync::Mutex::new(gate)));
+        h.app.apply_off_thread = Some(std::time::Duration::ZERO);
+        go
+    }
+
+    #[test]
+    fn escape_during_a_follow_job_drops_it_and_leaves_the_design() {
+        let (mut h, a, b) = arm_with_readers();
+        let go = hold_jobs(&mut h);
+        let (doc, undo) = (h.app.session.doc.clone(), h.app.session.undo.len());
+        press_and_move(&mut h, a, b);
+        assert!(h.app.viewport.joint_follow.job.is_some(), "a job is in flight");
+        escape(&mut h);
+        assert!(h.app.viewport.joint_follow.job.is_none() && h.app.viewport.joint_follow.pending.is_none(), "forgotten");
+        release(&mut h, b);
+        let _ = go.send(());
+        h.frames(3);
+        assert!(Arc::ptr_eq(&doc, &h.app.session.doc) && h.app.session.undo.len() == undo);
+    }
+
+    /// Another window painting swaps in its own viewport, with no drag: the follow stays with
+    /// the drag's window, and a job that finishes meanwhile is taken there.
+    #[test]
+    fn another_windows_pass_leaves_the_follow_with_its_drag() {
+        let (mut h, a, b) = arm_with_readers();
+        let go = hold_jobs(&mut h);
+        press_and_move(&mut h, a, b);
+        assert!(h.app.viewport.joint_follow.job.is_some(), "a job is in flight");
+        let started = h.app.viewport.joint_follow.started;
+        let ctx = egui::Context::default();
+        let drags = std::mem::take(&mut h.app.viewport);
+        let _ = go.send(());
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(!crate::joint_follow::poll(&mut h.app, &ctx), "the other window shows nothing of it");
+        assert_eq!(h.app.viewport.joint_follow.started, 0, "and starts nothing");
+        h.app.viewport = drags;
+        assert!(h.app.viewport.joint_follow.job.is_some(), "the job waits for its window");
+        assert_eq!(h.app.viewport.joint_follow.started, started);
+        for _ in 0..500 {
+            if followed(&h).is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            h.frame();
+        }
+        assert!(followed(&h).is_some(), "its result is shown in its own window");
+        release(&mut h, b);
+    }
+
+    #[test]
+    fn a_design_changed_mid_drag_drops_the_follow_result() {
+        let (mut h, a, b) = arm_with_readers();
+        let go = hold_jobs(&mut h);
+        press_and_move(&mut h, a, b);
+        assert!(h.app.viewport.joint_follow.job.is_some(), "a job is in flight");
+        run(&mut h, "edit.undo", json!({}));
+        h.app.synthetic.push(egui::Event::PointerMoved(a));
+        play(&mut h);
+        assert!(h.app.viewport.joint_drag.is_none(), "the drag ended");
+        assert!(h.app.viewport.joint_follow.job.is_none() && h.app.viewport.joint_follow.pending.is_none(), "forgotten");
+        let _ = go.send(());
+        release(&mut h, b);
+    }
+
+    #[test]
+    fn a_follow_job_over_budget_stops_following_until_the_pointer_rests() {
+        let (mut h, a, b) = arm_with_readers();
+        h.app.viewport.joint_follow.slow_by = 1000;
+        press_and_move(&mut h, a, b);
+        assert!(h.app.viewport.joint_follow.over_budget);
+        assert!(h.app.status.as_ref().is_some_and(|s| s.0.contains("follow when you let go")), "{:?}", h.app.status);
+        let started = h.app.viewport.joint_follow.started;
+        h.app.synthetic.push(egui::Event::PointerMoved(a + (b - a) * 0.4));
+        h.frame();
+        assert_eq!(h.app.viewport.joint_follow.started, started, "nothing starts while the pointer moves");
+        assert!(h.app.viewport.joint_follow.pending.is_some());
+        crate::test_support::skip_wall_clock(crate::joint_follow::FOLLOW_REST_MS as f64 + 50.0);
+        h.frame();
+        assert_eq!(h.app.viewport.joint_follow.started, started + 1, "one job once it rests");
+    }
+
+    /// The dragged hinge's value moves another joint through a motion link's offset (#34255), and
+    /// a body reads that joint's own named value: it follows the drag too, as the release leaves it.
+    #[test]
+    fn a_reader_of_a_joint_moved_through_a_link_offset_follows_the_drag() {
+        let (mut h, _, a, b) = hinged_arm();
+        run(&mut h, "parameters.name_joint_value", json!({"joint": "Hinge", "name": "turn"}));
+        for (name, x) in [("Idle", -40), ("Dial", -80)] {
+            run(&mut h, "component.activate", json!({"component": "root"}));
+            run(&mut h, "component.create", json!({"name": name}));
+            run(&mut h, "solid.box", json!({"length": 10, "width": 4, "height": 5, "corner": [x, -2, 5]}));
+            run(&mut h, "component.activate", json!({"component": "root"}));
+            let at = |o: &str| json!({"occurrence": o, "point": [x, 0, 5], "z": [0, 0, 1]});
+            run(&mut h, "joint.create", json!({"type": "revolute", "a": at("Base"), "b": at(name), "flip": true, "name": format!("{name} hinge")}));
+        }
+        run(&mut h, "parameters.name_joint_value", json!({"joint": "Dial hinge", "name": "dial"}));
+        run(&mut h, "joint.motion_link", json!({"a": "Idle hinge", "b": "Dial hinge", "ratio": 1, "offset": "turn / 2"}));
+        run(&mut h, "component.create", json!({"name": "Reader"}));
+        let height = "1 mm + abs(dial) / 1 deg * 0.1 mm";
+        run(&mut h, "solid.box", json!({"length": 4, "width": 4, "height": height, "corner": [40, -30, 0], "body_name": "Reader"}));
+        run(&mut h, "component.activate", json!({"component": "root"}));
+        h.frames(3);
+        let at_start = live_volume(&h, "Reader");
+        press_and_move(&mut h, a, b);
+        let (_, shown) = followed(&h).expect("the reader follows");
+        let live = volume(&shown, "Reader");
+        assert!((live - at_start).abs() > 1.0, "{at_start} -> {live}");
+        assert!((live_volume(&h, "Reader") - at_start).abs() < 1e-9, "the design's reader is as it was");
+        release(&mut h, b);
+        let turn = h.app.session.doc.assembly.joints[0].values[0].to_degrees();
+        let want = 16.0 * (1.0 + (turn / 2.0).abs() * 0.1);
+        assert!((live_volume(&h, "Reader") - want).abs() < 1e-6, "{turn} {want} {}", live_volume(&h, "Reader"));
+        assert!((live - want).abs() < 1e-6, "{live} {want}");
+    }
+
+    #[test]
+    fn a_drag_that_moves_no_value_anything_reads_starts_no_follow_job() {
+        let (mut h, _, a, b) = hinged_arm();
+        run(&mut h, "parameters.name_joint_value", json!({"joint": "Hinge", "name": "turn"}));
+        h.frames(2);
+        press_and_move(&mut h, a, b);
+        assert!(shown(&h).is_some(), "the drag's frames are shown");
+        assert_eq!(h.app.viewport.joint_follow.started, 0);
+    }
+
+    /// Back where it began, what is shown is the drag-start world again.
+    #[test]
+    fn a_drag_that_comes_back_to_its_starting_value_follows_back() {
+        let (mut h, a, b) = arm_with_readers();
+        let at_start = live_volume(&h, "Reader");
+        press_and_move(&mut h, a, b);
+        assert!(followed(&h).is_some());
+        h.app.synthetic.push(egui::Event::PointerMoved(a));
+        play(&mut h);
+        let back = followed(&h).map_or(at_start, |(_, shown)| volume(&shown, "Reader"));
+        assert!((back - at_start).abs() < 1e-3, "{at_start} {back}");
+        // The values exactly as they began: nothing is shown in place of the drag-start world.
+        h.app.synthetic.push(egui::Event::PointerMoved(b));
+        play(&mut h);
+        let sh = shown(&h).expect("shown frames");
+        let (design, id, world, pending) = (sh.design.clone(), sh.document_id.clone(), sh.world.clone(), sh.pending.clone());
+        assert!(followed(&h).is_some());
+        let start = crate::joint_follow::Start { design: &design, document_id: &id, world: &world, pending: &pending };
+        crate::joint_follow::frame(&mut h.app, start, &design, || None);
+        assert!(followed(&h).is_none());
+    }
+
+    /// Let go while the job of the very command the release runs is in flight: it is waited for,
+    /// and nothing stays primed.
+    #[test]
+    fn a_release_waits_for_the_job_running_its_own_command() {
+        let (mut h, a, b) = arm_with_readers();
+        let go = hold_jobs(&mut h);
+        h.app.viewport.joint_follow.paused = true;
+        press_and_move(&mut h, a, b);
+        h.app.viewport.joint_follow.paused = false;
+        h.frame();
+        assert!(h.app.viewport.joint_follow.job.is_some(), "a job is in flight");
+        h.app.viewport.joint_follow.last_ms = crate::joint_follow::RELEASE_WAIT_MS;
+        h.app.session.model.cache = Default::default();
+        let built = h.app.session.model.recomputed;
+        let sender = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            let _ = go.send(());
+        });
+        release(&mut h, b);
+        sender.join().expect("the sender");
+        assert_eq!(h.app.session.model.recomputed, built, "the job's work was waited for and taken");
+        assert_eq!(h.app.session.model.primed_count(), 0);
     }
 
     /// A grounded `Rail` and a `Carriage` sub-assembly holding `Block` and `Cap` in a rigid group,
