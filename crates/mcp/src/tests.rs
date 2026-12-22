@@ -11004,7 +11004,7 @@ fn zz_measure_cancel_cost() {
     for z in [6.0, 0.0] {
         edges.extend(holes.iter().map(|x| [x + 2.5, 20.0, z]));
     }
-    commands.push(json!({"command": "solid.fillet", "params": {"edges": edges, "radius": "3.5 mm", "fit": "exact", "name": "F"}}));
+    commands.push(json!({"command": "solid.fillet", "params": {"edges": edges, "radius": "2.9 mm", "fit": "exact", "name": "F"}}));
     let plate = json!({"commands": commands});
     for round in 0..2 {
         for cancellable in [false, true] {
@@ -11030,7 +11030,7 @@ fn zz_measure_cancel_cost() {
     std::fs::create_dir_all(&dir).unwrap();
     let part = dir.join("plate.sc").to_string_lossy().into_owned();
     let mut source = session(false);
-    run(&mut source, "parameters.change", json!({"name": "r", "expression": "3.5 mm"}));
+    run(&mut source, "parameters.change", json!({"name": "r", "expression": "2.9 mm"}));
     for c in plate["commands"].as_array().unwrap() {
         let mut params = c["params"].clone();
         if c["command"] == "solid.fillet" {
@@ -11043,7 +11043,7 @@ fn zz_measure_cancel_cost() {
         run(&mut source, "parameters.change", json!({"name": "r", "expression": format!("{radius} mm")}));
         run(&mut source, "file.save", json!({"path": part, "cache": false}));
     };
-    let mut radius = 3.5;
+    let mut radius = 2.9;
     for round in 0..3 {
         for cancellable in [false, true] {
             // A radius no earlier measurement used, so nothing built before is taken again.
@@ -11056,6 +11056,9 @@ fn zz_measure_cancel_cost() {
             let start = Instant::now();
             let r = run(&mut h, "component.update_links", json!({}));
             let secs = start.elapsed().as_secs_f64();
+            if r.as_ref().is_none_or(|r| r["updated"].as_array().is_none_or(Vec::is_empty)) {
+                eprintln!("MEASURE INVALID update_links updated nothing");
+            }
             eprintln!(
                 "MEASURE update_links round {round} cancellable {cancellable}: {secs:.3} s, ahead {}, reply {}",
                 solidcraft_engine::computes_ahead("component.update_links", &json!({})),
