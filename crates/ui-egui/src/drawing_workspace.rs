@@ -2170,6 +2170,33 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Opening a drawing of a design just opened from its file weighs no body on the window's
+    /// thread (#36128). No frame is drawn, so nothing else can have measured one.
+    #[test]
+    fn opening_a_drawing_measures_no_volume() {
+        let dir = std::env::temp_dir().join(format!("solidcraft-drawing-open-cold-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("plate.solidcraft").to_string_lossy().into_owned();
+        let mut h = Harness::new();
+        h.app.home.open = false;
+        h.app.run("solid.box", serde_json::json!({"length":40,"width":20,"height":3})).unwrap();
+        h.app.run("drawing.create", serde_json::json!({"reply":"short"})).unwrap();
+        h.app.run("file.save", serde_json::json!({"path": path})).unwrap();
+        let mut h = Harness::new();
+        h.app.home.open = false;
+        h.app.run("doc.open", serde_json::json!({"path": path})).unwrap();
+        let unmeasured = |h: &Harness| {
+            let state = h.app.session.model.state();
+            !state.bodies.is_empty() && state.bodies.iter().all(|body| !body.has_cached_volume())
+        };
+        assert!(unmeasured(&h), "a design just opened has no body measured");
+        let id = h.app.session.doc.drawings[0].id;
+        open_drawing(&mut h.app, id);
+        assert_eq!(h.app.session.open_drawing, Some(id));
+        assert!(unmeasured(&h), "opening its drawing measures none");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Leaving Drawing retains its document; undo follows the workspace receiving the command.
     #[test]
     fn leaving_drawing_keeps_the_drawing_open_and_each_workspace_undoes_its_own() {
