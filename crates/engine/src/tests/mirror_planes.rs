@@ -3,6 +3,7 @@
 //! names).
 
 use solidcraft_derive::json;
+use solidcraft_kernel::PointClass;
 
 use super::run;
 use crate::*;
@@ -155,6 +156,63 @@ fn mirror_a_hole_and_its_previous_mirror() {
     assert_eq!(bodies[0]["closed"], json!(true), "{report}");
     let volume = bodies[0]["volume_mm3"].as_f64().unwrap();
     assert!((volume - (36000.0 - 160.0 * std::f64::consts::PI)).abs() < 1e-6, "{report}");
+}
+
+/// Refs #6307: a blind hole mirrored across YZ, then the hole and that mirror mirrored across YZ
+/// again. Each copy lands on the other hole, so both stay 6 mm deep: a 60 x 60 x 20 block loses
+/// 2 x pi x 2^2 x 6 = 48 pi mm^3 (not 96 pi, the volume of two 12 mm deep holes).
+#[test]
+fn mirror_a_blind_hole_and_its_mirror_across_the_same_plane_keeps_the_depth() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"corner": [-30, -30, 0], "length": 60, "width": 60, "height": 20}));
+    run(&mut s, "solid.hole", json!({"position": [10, 10, 20], "diameter": 4, "depth": 6}));
+    run(&mut s, "solid.mirror", json!({"features": ["Hole1"], "plane": "YZ"}));
+    let one = run(&mut s, "inspect.measure", json!({}));
+    let expected = 72000.0 - 48.0 * std::f64::consts::PI;
+    let got = one["bodies"][0]["volume_mm3"].as_f64().unwrap();
+    assert!((got - expected).abs() < 1e-6, "after the first mirror {one}");
+    run(&mut s, "solid.mirror", json!({"features": ["Hole1", "Mirror1"], "plane": "YZ"}));
+    let report = run(&mut s, "inspect.measure", json!({}));
+    let bodies = report["bodies"].as_array().unwrap();
+    assert_eq!(bodies.len(), 1, "{report}");
+    assert_eq!(bodies[0]["closed"], json!(true), "{report}");
+    let got = bodies[0]["volume_mm3"].as_f64().unwrap();
+    assert!((got - expected).abs() < 1e-6, "expected {expected}, got {got}: {report}");
+}
+
+/// A Move between the hole and its second mirror is folded into the copies' transforms, so the
+/// copies' spots are not in the model before the hole: they keep the depth they were given and
+/// start on the moved top (CodeRabbit on #35065). The block's top is at z 20 and moves to 30.
+#[test]
+fn mirror_a_hole_and_its_mirror_again_after_a_move_keeps_the_depth() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"corner": [-30, -30, 0], "length": 60, "width": 60, "height": 20, "body_name": "Block"}));
+    run(&mut s, "solid.hole", json!({"position": [10, 10, 20], "diameter": 4, "depth": 6}));
+    run(&mut s, "solid.mirror", json!({"features": ["Hole1"], "plane": "YZ"}));
+    run(&mut s, "solid.move", json!({"bodies": ["Block"], "translate": [0, 0, 10]}));
+    run(&mut s, "solid.mirror", json!({"features": ["Hole1", "Mirror1"], "plane": "YZ"}));
+    let report = run(&mut s, "inspect.measure", json!({}));
+    let bodies = report["bodies"].as_array().unwrap();
+    assert_eq!(bodies.len(), 1, "{report}");
+    assert_eq!(bodies[0]["closed"], json!(true), "{report}");
+    let expected = 72000.0 - 48.0 * std::f64::consts::PI;
+    let got = bodies[0]["volume_mm3"].as_f64().unwrap();
+    assert!((got - expected).abs() < 1e-6, "expected {expected}, got {got}: {report}");
+    // The volume alone can't tell bores that start on the moved top from copies that drill
+    // nothing past the existing bores: both bores span z 24 to 30 (the Ø4 hole, 6 deep from the
+    // moved top at z 30), so there is no material at z 24.5 and 29.5 and there is at z 23.5.
+    assert_holes_span_the_moved_top(&s, "Block");
+}
+
+/// The Ø4 bores at x = +-10, y = 10 of `body`, whose top is at z 30, are empty at z 24.5 and
+/// 29.5 and filled at z 23.5.
+fn assert_holes_span_the_moved_top(s: &Session, body: &str) {
+    let b = s.model.state().body(body).map(|b| b.body.clone()).unwrap();
+    for x in [10.0, -10.0] {
+        let inside = |z: f64| matches!(b.classify_point(Vec3::new(x, 10.0, z)), Ok(PointClass::Inside));
+        assert!(!inside(24.5) && !inside(29.5), "x {x}: the bore runs from the moved top, z 24 to 30");
+        assert!(inside(23.5), "x {x}: material below the bore");
+    }
 }
 
 /// Refs #4937: mirror the boss across XZ, then mirror both features across YZ.
