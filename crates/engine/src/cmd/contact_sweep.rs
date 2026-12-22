@@ -1316,6 +1316,8 @@ impl ContactGeometry {
             return Ok(0.0);
         }
         *booleans = booleans.checked_sub(1).ok_or_else(|| format!("the check's {max_booleans} body intersections ran out"))?;
+        #[cfg(test)]
+        counts::intersected();
         intersection_volume((&ba.body, fa), (&bb.body, fb))
             .map_err(|e| format!("the intersection of {} and {} could not be made ({e})", ba.name, bb.name))
     }
@@ -1855,6 +1857,15 @@ pub(crate) mod counts {
         static NARROWED: Cell<usize> = const { Cell::new(0) };
         /// Work spent searching for the depth of pairs.
         static DEPTH_WORK: Cell<usize> = const { Cell::new(0) };
+        static INTERSECTED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(crate) fn intersected() {
+        INTERSECTED.with(|c| c.set(c.get() + 1));
+    }
+
+    pub(crate) fn take_intersected() -> usize {
+        INTERSECTED.with(|c| c.replace(0))
     }
 
     pub(crate) fn depth_work(n: usize) {
