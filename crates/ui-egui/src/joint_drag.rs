@@ -632,7 +632,8 @@ fn release_command(d: &Drag) -> Option<(String, Value)> {
     // The point grabbed, where the design the drag began on has it.
     let at = apply_point(&world_of(&sh.design, d.occurrence, &d.path), d.local);
     let shown = world_of(&sh.pose, d.occurrence, &d.path);
-    let there = Aim { to: apply_point(&shown, d.local), z: aim.z.and_then(|_| apply_vector(&shown, Vec3::Z).normalized()) };
+    // `joint.reach` makes the axis a unit vector itself.
+    let there = Aim { to: apply_point(&shown, d.local), z: aim.z.map(|_| apply_vector(&shown, Vec3::Z)) };
     let mut params = reach_params(d.occurrence, &d.path, at, there, d.scope, false);
     let from = solidcraft_engine::cmd::reach_from(&sh.design, &values(&sh.pose));
     if from.as_array().is_some_and(|f| !f.is_empty()) {

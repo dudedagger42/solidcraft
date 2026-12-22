@@ -2318,7 +2318,6 @@ crates/ui-egui/src/insert_handles.rs:show normalized=1
 crates/ui-egui/src/insert_handles.rs:spot components=3
 crates/ui-egui/src/insert_handles.rs:turn components=2
 crates/ui-egui/src/joint_drag.rs:aim cross=1,dot=1,normalized=3
-crates/ui-egui/src/joint_drag.rs:end normalized=1
 crates/ui-egui/src/joint_drag.rs:to dot=2
 crates/ui-egui/src/joint_drag.rs:turned components=1,cross=1,dot=1
 crates/ui-egui/src/joint_handles.rs:Arrow::distance components=3
