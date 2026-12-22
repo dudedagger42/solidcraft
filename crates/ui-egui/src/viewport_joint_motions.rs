@@ -55,6 +55,9 @@ pub(crate) struct DragMotions {
     /// The design and world the drag began on.
     doc: Arc<Document>,
     world: Arc<ModelState>,
+    /// The world shown: `world`, or `world` with the bodies rebuilt for the frame's joint values
+    /// in place of the ones they replace (`joint_follow`), body for body.
+    shown_world: Arc<ModelState>,
     /// Each occurrence's transform in its parent when the drag began.
     transforms: HashMap<u64, Mat>,
     /// The occurrence path placing each body of `world`, and each body by name.
@@ -90,10 +93,10 @@ pub(crate) struct DragMotions {
     on: bool,
 }
 
-/// The world shown while a drag is drawn by moving its bodies: the one it began on (only for the
-/// design it began on, while it lasts).
+/// The world shown while a drag is drawn by moving its bodies: the one it began on, with what
+/// follows the joint values rebuilt (only for the design it began on, while it lasts).
 pub(crate) fn world(app: &SolveApp) -> Option<Arc<ModelState>> {
-    drawn(app).map(|l| l.world.clone())
+    drawn(app).map(|l| l.shown_world.clone())
 }
 
 /// The move this frame draws body `i` of [`world`] by (world coordinates, after its placement):
@@ -174,7 +177,12 @@ fn next(app: &SolveApp, motions: Option<DragMotions>) -> Option<DragMotions> {
     // The previous motion state is detached during follow(). Use the drag's starting world
     // for the edge mask so a scene key lookup cannot place the drag preview on the CPU.
     let shown = super::base_scene_key(app, &l.world);
-    if moves.keys().any(|o| !l.moved.contains(o)) || waits || l.shown != shown {
+    let follows = app.viewport.joint_follow.world_over(&l.world).unwrap_or(&l.world);
+    let rebuilt = !Arc::ptr_eq(&l.shown_world, follows);
+    if rebuilt {
+        l.shown_world = follows.clone();
+    }
+    if moves.keys().any(|o| !l.moved.contains(o)) || waits || rebuilt || l.shown != shown {
         l.moved.extend(moves.keys().copied());
         l.sort(app, shown);
     }
@@ -220,6 +228,7 @@ impl DragMotions {
         let carried = vec![None; world.bodies.len()];
         Some(DragMotions {
             doc,
+            shown_world: world.clone(),
             world,
             transforms,
             paths,
@@ -242,7 +251,7 @@ impl DragMotions {
     /// Sort the bodies into the still ones and those the moved occurrences carry: the bodies under
     /// each moved occurrence path, each with its slot in the motion table.
     fn sort(&mut self, app: &SolveApp, shown: u64) {
-        let boxes = super::body_bounds(app, &self.world);
+        let boxes = super::body_bounds(app, &self.shown_world);
         let arena = app.viewport.palette.lock().unwrap_or_else(|e| e.into_inner());
         let mut carriers: Vec<Carrier> = Vec::new();
         // Each moved occurrence path once, with its carrier.
@@ -268,7 +277,7 @@ impl DragMotions {
             if let Some(slot) = self.carried.get_mut(i) {
                 *slot = carrier;
             }
-            let Some(body) = self.world.bodies.get(i) else { continue };
+            let Some(body) = self.shown_world.bodies.get(i) else { continue };
             let bounds = boxes.get(i).map_or(Aabb3::EMPTY, |(_, bb)| *bb);
             if !app.body_drawn(&body.name) || bounds.is_empty() {
                 continue;
@@ -408,7 +417,7 @@ pub(crate) fn key(app: &SolveApp) -> u64 {
     for c in &l.carriers {
         c.delta.iter().flatten().for_each(|v| v.to_bits().hash(&mut h));
     }
-    (l.carriers.len(), l.bodies.len(), l.shown).hash(&mut h);
+    (l.carriers.len(), l.bodies.len(), l.shown, Arc::as_ptr(&l.shown_world) as usize).hash(&mut h);
     h.finish() | 1
 }
 
