@@ -78,11 +78,12 @@ const FIXED: &[FileAction] = &[
 /// The Help menu's entries: the control channel's `ui.help {item}`.
 const HELP_ID: &str = "ui.help";
 /// The Help menu's items (`help::run`), top to bottom.
-const HELP: [&str; 7] = ["docs", "updates", "shortcuts", "messages", "report", "crashes", "install_cli"];
+const HELP: [&str; 8] = ["docs", "workshop", "updates", "shortcuts", "messages", "report", "crashes", "install_cli"];
 
 fn help_label<'a>(app: &'a SolveApp, item: &str) -> &'a str {
     match item {
         "docs" => app.tr_label("Documentation"),
+        "workshop" => solidcraft_ui_egui::tr!(app, "workshop.open_site"),
         "updates" => solidcraft_ui_egui::tr!(app, "update.check_for_updates"),
         "shortcuts" => app.tr_label("Keyboard Shortcuts"),
         "messages" => app.tr_label("Messages\u{2026}"),
