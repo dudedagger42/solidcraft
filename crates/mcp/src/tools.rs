@@ -902,7 +902,7 @@ pub fn tool_definitions_with(opts: Options) -> Vec<Value> {
              though a stopped export may still write its file. One already applying on the window thread can't be \
              cancelled: the error says so, and it will still finish. With `connection` (and `id`) from `running`, \
              cancels that request of another client of the same app instead (one a lost session left running). \
-             Headless calls always run to their end, so there is nothing to cancel.",
+             Headless calls can't be cancelled with this tool: send MCP `notifications/cancelled` instead.",
             object(
                 json!({
                     "connection": {"type": "integer", "description": "Another client's connection, from `running`"},
@@ -1414,6 +1414,10 @@ impl Backend for DocumentScopedBackend<'_> {
 
     fn set_cancel_flag(&mut self, cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>) {
         self.inner.set_cancel_flag(cancel);
+    }
+
+    fn take_cancel_flag(&mut self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
+        self.inner.take_cancel_flag()
     }
 
     fn design_state(&mut self) -> Option<crate::backend::DesignState> {
@@ -3343,7 +3347,23 @@ fn parameter_value(a: &Map<String, Value>) -> Result<Value, String> {
 }
 
 fn undo_depth(b: &mut dyn Backend) -> Option<u64> {
-    b.call("document.inspect", json!({})).ok().and_then(|d| d["undo"].as_u64())
+    uncancellable(b, |b| b.call("document.inspect", json!({}))).ok().and_then(|d| d["undo"].as_u64())
+}
+
+/// Run one of the server's own steps (a checkpoint, a restore, a rollback's undo) where the
+/// client's cancel can't stop it: a rollback cut short would leave the changes in the design.
+pub(crate) fn uncancellable<R>(b: &mut dyn Backend, step: impl FnOnce(&mut dyn Backend) -> R) -> R {
+    let cancel = b.take_cancel_flag();
+    let result = step(&mut *b);
+    if cancel.is_some() {
+        b.set_cancel_flag(cancel);
+    }
+    result
+}
+
+/// [`exec`] for one of those steps.
+fn exec_uncancellable(b: &mut dyn Backend, command: &str, params: Value) -> Result<Value, String> {
+    uncancellable(b, |b| exec(b, command, params))
 }
 
 /// How a failed batch goes back to where it started.
@@ -3358,7 +3378,7 @@ pub(crate) enum Undo {
 
 impl Undo {
     pub(crate) fn begin(b: &mut dyn Backend) -> Undo {
-        match exec(b, "edit.checkpoint", json!({})).ok().and_then(|v| v["checkpoint"].as_u64()) {
+        match exec_uncancellable(b, "edit.checkpoint", json!({})).ok().and_then(|v| v["checkpoint"].as_u64()) {
             Some(id) => Undo::Checkpoint(id),
             None => undo_depth(b).map_or(Undo::None, Undo::Depth),
         }
@@ -3369,7 +3389,7 @@ impl Undo {
     /// for (#3242).
     pub(crate) fn rollback(self, b: &mut dyn Backend, steps: usize) -> (bool, u64) {
         match self {
-            Undo::Checkpoint(id) => match exec(b, "edit.restore_checkpoint", json!({"checkpoint": id})) {
+            Undo::Checkpoint(id) => match exec_uncancellable(b, "edit.restore_checkpoint", json!({"checkpoint": id})) {
                 Ok(_) => (true, steps as u64),
                 Err(_) => (false, 0),
             },
@@ -3377,7 +3397,7 @@ impl Undo {
                 let Some(after) = undo_depth(b) else { return (false, 0) };
                 let mut undone = 0u64;
                 for _ in before..after {
-                    if exec(b, "edit.undo", json!({})).is_err() {
+                    if exec_uncancellable(b, "edit.undo", json!({})).is_err() {
                         break;
                     }
                     undone += 1;
@@ -3392,7 +3412,7 @@ impl Undo {
     /// The batch went through: forget the checkpoint.
     pub(crate) fn finish(self, b: &mut dyn Backend) {
         if let Undo::Checkpoint(id) = self {
-            let _ = exec(b, "edit.restore_checkpoint", json!({"checkpoint": id, "forget": true}));
+            let _ = exec_uncancellable(b, "edit.restore_checkpoint", json!({"checkpoint": id, "forget": true}));
         }
     }
 }
@@ -3499,7 +3519,7 @@ pub(crate) fn dry_run_refusal(id: &str, params: Option<&Value>) -> Option<String
 
 fn forget_checkpoint(b: &mut dyn Backend, checkpoint_id: Option<u64>) {
     if let Some(id) = checkpoint_id {
-        let _ = exec(b, "edit.restore_checkpoint", json!({"checkpoint": id, "forget": true}));
+        let _ = exec_uncancellable(b, "edit.restore_checkpoint", json!({"checkpoint": id, "forget": true}));
     }
 }
 
@@ -3530,7 +3550,7 @@ fn finish_dry_run(
         forget_checkpoint(b, Some(checkpoint_id));
         Ok(Value::Null)
     } else {
-        exec(b, "edit.restore_checkpoint", json!({"checkpoint": checkpoint_id}))
+        exec_uncancellable(b, "edit.restore_checkpoint", json!({"checkpoint": checkpoint_id}))
     };
     match back {
         Ok(_) => {
@@ -3946,7 +3966,7 @@ fn batch_run(
         return preflight_refusal(refusal, steps, rollback, dry_run);
     }
     let dry_checkpoint = if dry_run {
-        match exec(b, "edit.checkpoint", json!({})) {
+        match exec_uncancellable(b, "edit.checkpoint", json!({})) {
             Ok(v) => match v["checkpoint"].as_u64() {
                 Some(id) => Some(id),
                 None => {
@@ -4172,6 +4192,10 @@ fn batch_run(
                 Err(e) => {
                     if watch.is_some() {
                         ctx.log_step(batch_row(Some(i), command.unwrap_or_default(), &params, Err(&e)));
+                    }
+                    // The cancel stopped this step part way: answered as a cancel between steps is.
+                    if ctx.is_cancelled() && b.in_process() {
+                        return cancel_batch(b, start, dry_checkpoint, rollback, timed, rows, clock.ms(), steps, results, i);
                     }
                     // A step still running in the app was not cancelled: the rollback first waits for
                     // it (the backend does), so a restored checkpoint takes it back too.
@@ -4646,12 +4670,12 @@ fn check_parameters(b: &mut dyn Backend, a: &Map<String, Value>, opts: Options) 
     if let Err(e) = known_parameters(b, &changes) {
         return text_result(&Value::String(e), true, opts);
     }
-    let Some(id) = exec(b, "edit.checkpoint", json!({})).ok().and_then(|v| v["checkpoint"].as_u64()) else {
+    let Some(id) = exec_uncancellable(b, "edit.checkpoint", json!({})).ok().and_then(|v| v["checkpoint"].as_u64()) else {
         let e = "check_parameters: this app has no edit.checkpoint to put the design back with; use set_parameter and measure, and set the values back yourself";
         return text_result(&json!(e), true, opts);
     };
     let outcome = try_parameters(b, &changes, &reports, &narrow);
-    let restore = exec(b, "edit.restore_checkpoint", json!({"checkpoint": id}));
+    let restore = exec_uncancellable(b, "edit.restore_checkpoint", json!({"checkpoint": id}));
     match (outcome, restore) {
         (Ok(mut reply), Ok(_)) => {
             reply["restored"] = json!(true);

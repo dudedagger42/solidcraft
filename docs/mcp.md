@@ -893,7 +893,7 @@ rollback still goes as one request and gets no per-step delta, which `delta_note
 | `skill_reference` | `skill`, `file?` (default `reference.md`, or `SKILL.md` if absent) | Read a bundled skill document. Skills: `solidcraft-modeling`, `solidcraft-sheetmetal`, `solidcraft-mechanisms`, `solidcraft-editing`, `solidcraft-checking`, `solidcraft-reporting`. |
 | `running` | - | What the app is running or has queued, for every client (`control.running`, see [control-protocol.md](control-protocol.md#limits)): each request's connection and id, method, command id or a batch's step count, `running_s` and `queued`, never its parameters. Answers at once while the app is busy, also while another call from this client, such as a long `batch`, is still waiting for its reply: bridged, it is then asked on a connection of its own (its `self` marks no request) and its reply comes before that call's. Ask it when a call timed out before sending a change again. Headless, there is no app to ask: while a call from this client is still being handled it answers at once from what the server has read, each of this client's requests not yet answered with its `id`, `method` (and `tool` for a `tools/call`), `running_s` (since the server read it), `queued` and `self: true`; otherwise `{"running": []}`. |
 | `new_design` | `name?`, `new_tab?` | Start an empty design. With `new_tab: true` in the desktop app it opens in a tab of its own and becomes the active design, and the design that was open stays open; the reply names it (`document_id`). This client's later calls that name no `document` act on that design, even when another client or the person shows another tab, until the client turns to another tab ([several clients](#desktop-app-management)); without `new_tab`, every later call acts on the active design. `execute` `document.list` lists the open designs and which is active, and `execute` `document.activate {document_id}` shows one ([design tabs](control-protocol.md#design-tabs-and-the-active-design)). When `document.list` says `start_page: true`, the File / Start page covers the design: `document.activate` with the active design's id brings it into view before you tell the user it is on screen. |
-| `cancel` | `connection?`, `id?` | Bridged: cancel this server's request that was still running in the app when its call returned (`control.cancel`, see [Cancelling a request](#cancelling-a-request)). With `connection` (and `id`) from `running`, cancel that request of another client of the same app instead. Headless: an error, as nothing is ever left running. Not a `batch` step. |
+| `cancel` | `connection?`, `id?` | Bridged: cancel this server's request that was still running in the app when its call returned (`control.cancel`, see [Cancelling a request](#cancelling-a-request)). With `connection` (and `id`) from `running`, cancel that request of another client of the same app instead. Headless: an error, as a headless session takes `cancel` only after the call before it has ended; send `notifications/cancelled` instead. Not a `batch` step. |
 | `open` | `path`, `new_tab?`, `up?`, `names?`, `geometry?`, and for a KiCad board `thickness?`, `components?`, `copper?`, `silkscreen?`, `holes?`, `color?`, `representation?` | Open a `.sc` design (or a `.solidcraft` one from an earlier release), a STEP file (`.step`/`.stp`) as a new design holding its bodies (an Import base feature), a 3MF/STL file as mesh bodies, or a KiCad board (`.kicad_pcb`, or the project's `.kicad_pro`) with its copper, silkscreen and component models; the KiCad options are `doc.open`'s own, the same as `execute` with `doc.open` takes, and the reply's `warnings` name each component model that could not be read, and why. With `new_tab: true` in the desktop app the file opens in a tab of its own and the design that was open stays open. Unlike `new_design`, its reply does not name the design: `execute` `document.revision` gives the id of the design that is active, `document.list` shows which design is active (a person busy in a dialog or tool at the window gets the new tab behind the active one), and `execute` `document.activate {document_id}` shows it before you edit (and makes it this client's own tab, see [several clients](#desktop-app-management)). |
 | `save` | `path?`, `format?` (container, json), `cache?` (default true), `overwrite?` (default false), `also_export?` (stl, 3mf, step) | Save the design (to its current file without `path`). `cache` keeps the evaluated model in the file so the design opens without rebuilding (default true; plain JSON has no room for it; `cache: false` omits it from a container). For `cache_level`, `compression`, `linked_bodies` and `preview`, use `execute` `file.save`. A save over a design file that another program or computer changed since it was opened or saved is refused; `overwrite: true` replaces it. `also_export` also exports the design beside its file with the same name (`part.sc`: `part.stl`, `part.3mf`, `part.step`), replacing files already there; the reply's `also_exported` lists each and any error, which does not fail the save. Left out, the save follows the design's own choice (Design Properties, or `document.metadata.set` with `also_export`). |
 
@@ -1173,8 +1173,26 @@ for it and cancels nothing on the other connection.
 Standard MCP `notifications/cancelled` notifications are also handled out-of-band while a request
 is running: when `params.requestId` matches the in-flight request, a bridged server sends
 `control.cancel` immediately on a side channel (and aborts any active `control.pending` wait), and a
-local `batch` stops cleanly before the next step (rolling back when `rollback: true`). Notifications
-whose `requestId` does not match an active or queued request are ignored.
+headless session stops the command it is running, the kernel work included, and leaves the design
+as it was. A headless `batch` also runs no further step (rolling back when `rollback: true`).
+Notifications whose `requestId` does not match an active or queued request are ignored.
+
+In a headless session, a design change is computed on a copy first, and the call's error says
+`cancelled`. A cancel that arrives after that computation is too late: the command is applied
+whole and answered as usual. A command not yet started when the cancel arrives does not run. The
+server's own rollbacks (a `batch`, `run_script` or `check_parameters` putting the design back) are
+never cancelled.
+
+Not every command can be cancelled while it runs. These run to their end: saves, exports and
+imports; a command that names a file or folder (but Insert Design and Relink Source of a saved
+design can be cancelled); `component.split_all`; `joint.sweep` with `apply: true`; and a command
+that makes no undo step and does more than read, such as `assembly.propagate`,
+`component.properties`, `occurrence.properties`, `joint.find_limits`, `contact.check` and
+`config.rebuild_all`. `edit.undo`, `edit.redo`, `edit.restore_checkpoint` and
+`timeline.compute_all` make no undo step either, but they can be cancelled. A `joint.sweep` without
+`apply` changes nothing: cancelled, it answers `cancelled`, but only once its sampling has ended.
+
+Over HTTP (`--http`), requests are handled in turn, so the notification does not stop a running call.
 
 ## Workflow patterns
 
