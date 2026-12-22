@@ -11688,3 +11688,171 @@ fn strict_mcp_suggestions_guide_common_agent_mistakes_without_fuzzing() {
     let e = err_text(&mut s, "screenshot", json!({"camera": {"target": [0, 0, 0], "yaw": 0.5, "pitch": 0.5, "distance": 50, "fov": 32}}));
     assert!(e.contains("radians") && e.contains("0.56"), "{e}");
 }
+
+/// What computing on a copy costs, printed. Scratch branch only.
+#[test]
+fn zz_measure_cancel_cost() {
+    use std::time::Instant;
+    let session = |cancellable: bool| {
+        let mut headless = Headless::new(solidcraft_engine_app::session());
+        if cancellable {
+            crate::Backend::set_cancel_flag(&mut headless, Some(Default::default()));
+        }
+        headless
+    };
+    let go =
+        |h: &mut Headless, command: &str, params: Value| crate::Backend::call(h, "engine.execute", json!({"command": command, "params": params}));
+    let script = |h: &mut Headless| {
+        let start = Instant::now();
+        let mut n = 0;
+        let mut failed = 0;
+        let mut step = |h: &mut Headless, command: &str, params: Value| {
+            n += 1;
+            if let Err(e) = go(h, command, params) {
+                failed += 1;
+                eprintln!("{command}: {e}");
+            }
+        };
+        for i in 0..40 {
+            step(h, "solid.box", json!({"length": 5, "width": 5, "height": 5, "corner": [i * 10, 0, 0], "operation": "new"}));
+        }
+        for i in 0..80 {
+            step(h, "parameters.change", json!({"name": format!("p{i}"), "expression": i}));
+        }
+        step(h, "sketch.create", json!({"plane": "XY"}));
+        for i in 0..80 {
+            step(h, "sketch.line", json!({"points": [[i * 10, 20], [i * 10 + 5, 30]]}));
+        }
+        step(h, "sketch.finish", json!({}));
+        (start.elapsed().as_secs_f64(), n, failed)
+    };
+    for round in 0..3 {
+        for cancellable in [false, true] {
+            let (secs, n, failed) = script(&mut session(cancellable));
+            eprintln!("MEASURE script round {round} cancellable {cancellable}: {secs:.3} s, {n} steps, {failed} failed");
+        }
+    }
+    let holes = [10.0, 22.0, 34.0, 46.0, 58.0, 70.0];
+    let mut commands =
+        vec![json!({"command": "solid.box", "params": {"length": 80, "width": 40, "height": 6, "corner": [0, 0, 0], "name": "B", "body_name": "P"}})];
+    for (i, x) in holes.iter().enumerate() {
+        commands.push(json!({"command": "solid.cylinder", "params": {"diameter": 5, "height": 10, "base": [x, 20, -2], "operation": "cut", "targets": ["P"], "name": format!("H{i}")}}));
+    }
+    let mut edges = vec![[40.0, 0.0, 6.0], [0.0, 20.0, 6.0], [80.0, 20.0, 6.0], [40.0, 40.0, 6.0], [40.0, 0.0, 0.0], [40.0, 40.0, 0.0]];
+    for z in [6.0, 0.0] {
+        edges.extend(holes.iter().map(|x| [x + 2.5, 20.0, z]));
+    }
+    commands.push(json!({"command": "solid.fillet", "params": {"edges": edges, "radius": "2.9 mm", "fit": "exact", "name": "F"}}));
+    let plate = json!({"commands": commands});
+    for round in 0..2 {
+        for cancellable in [false, true] {
+            let mut h = session(cancellable);
+            for c in plate["commands"].as_array().unwrap() {
+                let start = Instant::now();
+                let r = go(&mut h, c["command"].as_str().unwrap(), c["params"].clone());
+                if c["command"] == "solid.fillet" {
+                    let built = h.session.model.cache.lock().unwrap().built;
+                    eprintln!(
+                        "MEASURE fillet round {round} cancellable {cancellable}: {:.3} s, built {built}, ok {}",
+                        start.elapsed().as_secs_f64(),
+                        r.is_ok()
+                    );
+                }
+            }
+        }
+    }
+
+    // Update Links: one linked design, built again from a file that changed since it was read.
+    let run = |h: &mut Headless, command: &str, params: Value| go(h, command, params).map_err(|e| eprintln!("MEASURE FAILED {command}: {e}")).ok();
+    let dir = std::env::temp_dir().join(format!("solidcraft-mcp-measure-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let part = dir.join("plate.sc").to_string_lossy().into_owned();
+    let mut source = session(false);
+    run(&mut source, "parameters.change", json!({"name": "r", "expression": "2.9 mm"}));
+    for c in plate["commands"].as_array().unwrap() {
+        let mut params = c["params"].clone();
+        if c["command"] == "solid.fillet" {
+            params["radius"] = json!("r");
+        }
+        run(&mut source, c["command"].as_str().unwrap(), params);
+    }
+    // No saved model: reading the file builds the design.
+    let mut save = |radius: f64| {
+        run(&mut source, "parameters.change", json!({"name": "r", "expression": format!("{radius} mm")}));
+        run(&mut source, "file.save", json!({"path": part, "cache": false}));
+    };
+    let mut radius = 2.9;
+    for round in 0..3 {
+        for cancellable in [false, true] {
+            // A radius no earlier measurement used, so nothing built before is taken again.
+            radius -= 0.02;
+            save(radius);
+            let mut h = session(cancellable);
+            run(&mut h, "component.insert_design", json!({"path": part}));
+            radius -= 0.02;
+            save(radius);
+            let start = Instant::now();
+            let r = run(&mut h, "component.update_links", json!({}));
+            let secs = start.elapsed().as_secs_f64();
+            if r.as_ref().is_none_or(|r| r["updated"].as_array().is_none_or(Vec::is_empty)) {
+                eprintln!("MEASURE INVALID update_links updated nothing");
+            }
+            eprintln!(
+                "MEASURE update_links round {round} cancellable {cancellable}: {secs:.3} s, ahead {}, reply {}",
+                solidcraft_engine::computes_ahead("component.update_links", &json!({})),
+                r.map_or_else(|| "failed".to_string(), |r| format!("updated {} failed {}", r["updated"], r["failed"]))
+            );
+        }
+    }
+
+    // A sketch edit that solves 100 lines: a 100-sided polygon of equal sides, then one side sized.
+    let drawn = dir.join("polygon.sc").to_string_lossy().into_owned();
+    let mut polygon = session(false);
+    let points: Vec<Value> = (0..100_u32)
+        .map(|i| {
+            let (sin, cos) = (std::f64::consts::TAU * f64::from(i) / 100.0).det_sin_cos();
+            json!([100.0 * cos, 100.0 * sin])
+        })
+        .collect();
+    let start = Instant::now();
+    run(&mut polygon, "sketch.create", json!({"plane": "XY"}));
+    run(&mut polygon, "sketch.line", json!({"points": points, "closed": true}));
+    for i in 1..100 {
+        run(&mut polygon, "sketch.constraint.equal", json!({"a": format!("l{i}"), "b": format!("l{}", i + 1)}));
+    }
+    run(&mut polygon, "sketch.finish", json!({}));
+    run(&mut polygon, "file.save", json!({"path": drawn}));
+    eprintln!("MEASURE polygon setup: {:.3} s", start.elapsed().as_secs_f64());
+    for round in 0..3 {
+        for cancellable in [false, true] {
+            let mut h = session(cancellable);
+            run(&mut h, "doc.open", json!({"path": drawn}));
+            run(&mut h, "sketch.edit", json!({"sketch": "Sketch1"}));
+            let params = json!({"entities": ["l1"], "value": "7 mm"});
+            let ahead = solidcraft_engine::computes_ahead("sketch.dimension", &params);
+            let start = Instant::now();
+            let r = run(&mut h, "sketch.dimension", params);
+            eprintln!(
+                "MEASURE sketch.dimension round {round} cancellable {cancellable}: {:.3} s, ahead {ahead}, ok {}",
+                start.elapsed().as_secs_f64(),
+                r.is_some()
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What a 50 mm fillet of one edge of a 20 mm box gives, printed. Scratch branch only.
+#[test]
+fn zz_probe_big_fillet() {
+    for first in [None, Some(2)] {
+        let mut h = Headless::new(solidcraft_engine_app::session());
+        let mut go = |command: &str, params: Value| crate::Backend::call(&mut h, "engine.execute", json!({"command": command, "params": params}));
+        go("solid.box", json!({"length": 20, "width": 20, "height": 20})).unwrap();
+        if let Some(r) = first {
+            go("solid.fillet", json!({"edges": [[0, 0, 10]], "radius": r})).unwrap();
+        }
+        eprintln!("PROBE first {first:?} fillet 50: {:?}", go("solid.fillet", json!({"edges": [[20, 20, 10]], "radius": 50})));
+        eprintln!("PROBE measure: {:?}", go("inspect.measure", json!({})));
+    }
+}
