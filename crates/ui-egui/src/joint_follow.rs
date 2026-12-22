@@ -399,6 +399,7 @@ mod tests {
     use cad_values::Vec3;
     use serde_json::{Value, json};
     use solidcraft_engine::doc::joints;
+    use solidcraft_engine::geom::Vec3Geom as _;
 
     use crate::scenario::Harness;
 
