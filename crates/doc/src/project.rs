@@ -2705,6 +2705,49 @@ fn resolve_named_edge(st: &ModelState, plane: &Plane, kind: LinkKind, body: &str
     Ok(resolved)
 }
 
+/// The edge a Project link holds by `name`, now in pieces that join end to end
+/// ([`crate::name_lookup::recover_split_edge`]), as the one curve they draw together, with the
+/// number of pieces (#36474). The link keeps its point: the pieces of a closed edge are known by it.
+/// `None` when the edge is not in such pieces, or they are not together one line, arc or circle.
+pub(crate) fn resolve_split_edge(st: &ModelState, plane: &Plane, body: &str, name: &str, at: Vec3) -> Option<(Resolved, usize)> {
+    let split = |b: &crate::ModelBody| crate::name_lookup::recover_split_edge(b, name, at).map(|hits| (b.name.clone(), hits));
+    let (body, hits) = match st.body(body) {
+        Some(b) => split(b)?,
+        None => {
+            // A body that still has the edge whole is another answer, so nothing is guessed.
+            let whole = |b: &crate::ModelBody| !b.body.is_mesh() && crate::name_lookup::locate_projected_edge_from(b, body, name, at).is_ok();
+            if st.bodies.iter().any(whole) {
+                return None;
+            }
+            let mut found = st.bodies.iter().filter_map(split);
+            found.next().filter(|_| found.next().is_none())?
+        }
+    };
+    let mut pieces = Vec::new();
+    for hit in &hits {
+        pieces.extend(resolve_named_edge(st, plane, LinkKind::Project, &body, hit.edge, hit.point, false).ok()?.geom);
+    }
+    let geom = vec![one_curve(pieces)?];
+    Some((Resolved { geom, source: LinkSource::Edge { body, at }, ..Default::default() }, hits.len()))
+}
+
+/// The one line, arc, circle or point that `pieces` draw together, each touching one before it.
+/// `None` when they are not together one of those.
+pub(crate) fn one_curve(pieces: Vec<LinkGeom>) -> Option<LinkGeom> {
+    use solidcraft_kernel::projection::{drop_coincident, meet_at_shared_ends, round_conics};
+    // The two pieces at a vertex each end on their own curve, a rounding apart.
+    const TOUCH: f64 = 1e-6;
+    if let Some(LinkGeom::Point(p)) = pieces.first() {
+        // A straight edge seen end on: every piece of it is the same point.
+        let same = pieces.iter().all(|piece| matches!(piece, LinkGeom::Point(q) if q.dist(*p) <= TOUCH));
+        return same.then_some(LinkGeom::Point(*p));
+    }
+    let met = meet_at_shared_ends(pieces.into_iter().map(outline_piece).collect(), TOUCH);
+    let mut whole = round_conics(drop_coincident(met, TOUCH)).into_iter().map(link_of_piece);
+    let one = whole.next().filter(|_| whole.next().is_none())?;
+    matches!(one, LinkGeom::Line(..) | LinkGeom::Arc { .. } | LinkGeom::Circle(..)).then_some(one)
+}
+
 /// A vertex found by its persistent name: vertex `index` of `body` at its evaluated point `at`.
 fn resolve_named_vertex(plane: &Plane, kind: LinkKind, body: &str, index: usize, at: Vec3, in_space: bool) -> Result<Resolved> {
     if !at.is_finite() {
@@ -3631,6 +3674,7 @@ pub(crate) fn refresh_sketch_links_with(
         // edge has the name any more no other edge is taken for it: the sketch fails.
         let mut named_edge = None;
         let mut recovered_rim = None;
+        let mut split_edge = None;
         let mut keep_numbered_pick = false;
         if let (Some(name), LinkSource::Edge { body, at }) = (&l.edge_name, &source) {
             let found = locate_named_edge(st, l.kind, body, name, *at);
@@ -3638,7 +3682,12 @@ pub(crate) fn refresh_sketch_links_with(
                 recovered_rim =
                     recover_projected_numbered_arc(doc, st, plane, sk, l).or_else(|| recover_old_extruded_rim(doc, st, plane, sk, l, &source));
             }
-            if recovered_rim.is_none() {
+            if recovered_rim.is_none() && found.is_none() && l.kind == LinkKind::Project {
+                split_edge = resolve_split_edge(st, plane, body, name, *at);
+            }
+            if let Some((_, pieces)) = &split_edge {
+                warn.push(format!("the saved edge `{name}` now exists as {pieces} pieces; they are projected as one curve"));
+            } else if recovered_rim.is_none() {
                 let Some((body, hit)) = found else {
                     // An edge between two pieces of a face its feature now builds whole (#25084)
                     // lies inside that face: no edge is taken for it, the projection keeps the
@@ -3756,7 +3805,7 @@ pub(crate) fn refresh_sketch_links_with(
                 })
         } else if let Some((body, index, at)) = named_face {
             resolve_named_face(st, plane, l.kind, &body, index, at, &skip, in_space)
-        } else if let Some(edge) = recovered_edge {
+        } else if let Some(edge) = recovered_edge.or(split_edge.map(|(edge, _)| edge)) {
             Ok(edge)
         } else if let Some((body, index, at, _)) = &named_edge {
             resolve_named_edge(st, plane, l.kind, body, *index, *at, in_space)

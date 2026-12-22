@@ -1092,6 +1092,70 @@ fn numbered_edge_projection_recovers_the_edge_between_whole_faces() {
     assert!(lost_one(&error, numbered), "{error}");
 }
 
+/// The pieces of a split edge join to one line, arc, circle or point, whichever comes first and
+/// a rounding apart; pieces that turn a corner, leave a gap or lie on two circles do not (#36474).
+#[test]
+fn the_pieces_of_a_split_edge_join_to_one_curve() {
+    let one = crate::project::one_curve;
+    let p = Vec2::new;
+    let line = |a: (f64, f64), b: (f64, f64)| LinkGeom::Line(p(a.0, a.1), p(b.0, b.1));
+    let Some(LinkGeom::Line(a, b)) = one(vec![line((10., 0.), (25., 1e-10)), line((25., 0.), (40., 0.)), line((0., 0.), (10., 0.))]) else {
+        panic!("three pieces of one line are one line")
+    };
+    assert!(a.dist(p(0., 0.)) < 1e-9 && b.dist(p(40., 0.)) < 1e-9, "{a:?} {b:?}");
+    assert!(one(vec![line((0., 0.), (10., 0.)), line((10., 0.), (10., 5.))]).is_none(), "a corner");
+    assert!(one(vec![line((0., 0.), (10., 0.)), line((12., 0.), (20., 0.))]).is_none(), "a gap");
+
+    let c = p(0., 0.);
+    let arc = |a: (f64, f64), b: (f64, f64)| LinkGeom::Arc { c, a: p(a.0, a.1), b: p(b.0, b.1) };
+    let (east, north, west, south) = ((5., 0.), (0., 5.), (-5., 0.), (0., -5.));
+    let Some(LinkGeom::Arc { a, b, .. }) = one(vec![arc(north, west), arc(east, north), arc(west, south)]) else {
+        panic!("three quarters of a circle are one arc")
+    };
+    assert!(a.dist(p(5., 0.)) < 1e-9 && b.dist(p(0., -5.)) < 1e-9, "{a:?} {b:?}");
+    let Some(LinkGeom::Circle(centre, r)) = one(vec![arc(north, south), arc(south, north)]) else { panic!("two halves are the circle") };
+    assert!(centre.dist(c) < 1e-12 && (r - 5.).abs() < 1e-12);
+    let other = LinkGeom::Arc { c: p(10., 0.), a: p(5., 0.), b: p(10., -5.) };
+    assert!(one(vec![arc(east, north), other]).is_none(), "two circles");
+    assert!(matches!(one(vec![LinkGeom::Point(c), LinkGeom::Point(c)]), Some(LinkGeom::Point(_))), "an edge seen end on");
+    assert!(one(vec![LinkGeom::Point(c), LinkGeom::Point(p(1., 0.))]).is_none(), "two points");
+}
+
+/// With the link's body gone, the pieces are taken from another body only when no body still has
+/// that edge whole (#36474).
+#[test]
+fn a_split_edge_is_not_taken_while_another_body_has_it_whole() {
+    let piece = |name: &str, split: bool| {
+        let body = solidcraft_kernel::box_solid(Vec3::ZERO, Vec3::new(10., 6., 4.)).unwrap();
+        let faces = body.faces(0.01).unwrap();
+        let mut names = vec!["unrelated".to_string(); faces.len()];
+        for face in &faces {
+            let n = face.plane_normal.unwrap();
+            if n.z > 0.9 {
+                names[face.index] = "shared:top".into();
+            } else if n.x > 0.9 || (split && n.y > 0.9) {
+                names[face.index] = "shared:side".into();
+            }
+        }
+        let mut result = ModelBody::new(name.into(), body, 1);
+        result.names = crate::naming::NameCell::known(Arc::new(names));
+        result
+    };
+    // Two edges that turn a corner, seen from the side: together they are one line.
+    let side = Plane::new(Vec3::ZERO, Vec3::new(1., -1., 0.), Vec3::Z).unwrap();
+    let find = |bodies: Vec<ModelBody>| {
+        let mut state = ModelState::default();
+        state.bodies = bodies;
+        crate::project::resolve_split_edge(&state, &side, "Gone", "shared:top|shared:side", Vec3::new(10., 3., 4.))
+    };
+    let (found, pieces) = find(vec![piece("A", true)]).expect("the one body that has the edge");
+    assert_eq!(pieces, 2);
+    assert!(matches!(found.geom[..], [LinkGeom::Line(a, b)] if (a.dist(b) - 16. / 2f64.sqrt()).abs() < 1e-9), "{:?}", found.geom);
+    assert!(matches!(&found.source, LinkSource::Edge { body, .. } if body == "A"));
+    assert!(find(vec![piece("A", true), piece("B", true)]).is_none(), "two split");
+    assert!(find(vec![piece("A", true), piece("B", false), piece("C", false)]).is_none(), "one split, two whole");
+}
+
 #[test]
 fn numbered_arc_projections_keep_the_pieces_that_an_offset_uses() {
     let doc = ring();
