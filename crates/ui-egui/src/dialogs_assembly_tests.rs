@@ -7399,15 +7399,30 @@ fn edit_joint_parameter_name_refusal_shows_inline() {
     let id = slider_rail(&mut h.app);
     h.app.dialog = edit_joint_value_names(&h.app, id);
     h.settle();
-    assert!(harness_text(&h).iter().any(|t| t.contains("Parameter name")), "{:?}", harness_text(&h));
+    // The dialog's own text: a refused command is also told in a message over the view.
+    let in_dialog = |h: &crate::scenario::Harness| {
+        let card = crate::scenario::rect_of("dialog:card").expect("the dialog");
+        let mut text = Vec::new();
+        for c in &h.shapes {
+            crate::test_support::each_shape(&c.shape, &mut |s| {
+                if let egui::Shape::Text(t) = s
+                    && card.contains(t.pos)
+                {
+                    text.push(t.galley.text().to_string());
+                }
+            });
+        }
+        text
+    };
+    assert!(in_dialog(&h).iter().any(|t| t.contains("Parameter name")), "{:?}", in_dialog(&h));
     assert_eq!(value_names::suggested(&h.app.session.doc.assembly.joints[0], 0), "Rail_distance");
 
     let Some(Dialog { kind: Kind::Assembly(Asm::Joint(f)), .. }) = h.app.dialog.as_mut() else { panic!("edit joint") };
     f.value_names.insert((id, 0), "depth".into());
     h.settle();
-    let refused = h.app.run("parameters.name_joint_value", json!({"joint": id, "name": "depth"})).unwrap_err();
+    let refused = h.app.session.execute("parameters.name_joint_value", &json!({"joint": id, "name": "depth"})).unwrap_err().to_string();
     assert!(refused.contains("already a parameter `depth`"), "{refused}");
-    let text = harness_text(&h);
+    let text = in_dialog(&h);
     assert!(text.iter().any(|t| t.contains("already a parameter `depth`")), "the refusal shows in the dialog: {text:?}");
     // OK is refused the same way, and the design is as it was.
     let before = h.app.session.doc.to_json();
@@ -7418,12 +7433,12 @@ fn edit_joint_parameter_name_refusal_shows_inline() {
     // The answer is tried again when the design changes: with the parameter gone, the name is free.
     h.app.run("parameters.delete", json!({"name": "depth"})).unwrap();
     h.settle();
-    let text = harness_text(&h);
+    let text = in_dialog(&h);
     assert!(!text.iter().any(|t| t.contains("already a parameter")), "the refusal is gone: {text:?}");
 }
 
 /// In a window too short for the form, Edit Joint starts at its top (Position is open, below the
-/// name), while Edit Joint Limits and Name Value as Parameter start at the section they are for.
+/// fold), while Edit Joint Limits and Name Value as Parameter start at the section they are for.
 #[test]
 fn edit_joint_scrolls_only_to_a_section_that_was_asked_for() {
     let open = |make: fn(&SolveApp, u64) -> Option<Dialog>| {
@@ -7436,16 +7451,16 @@ fn edit_joint_scrolls_only_to_a_section_that_was_asked_for() {
         h.settle();
         h.frames(4);
         let card = crate::scenario::rect_of("dialog:card").expect("the dialog");
-        // A label out of view is not drawn, so what is drawn is in view.
-        let name = harness_text(&h).iter().any(|t| t == "Name");
+        // A label out of view is not drawn, so what is drawn is in view: here one of the first rows.
+        let top = harness_text(&h).iter().any(|t| t == "Alignment 1 (optional)");
         let in_view = |section: &str| {
             let at = crate::scenario::rect_of(&format!("dialog:section:{section}")).unwrap_or_else(|| panic!("no {section} section"));
             card.contains(at.center())
         };
-        (name, in_view("Limits"), in_view("Parameters"), harness_text(&h))
+        (top, in_view("Limits"), in_view("Parameters"), harness_text(&h))
     };
-    let (name, _, parameters, text) = open(edit_joint);
-    assert!(name && !parameters, "a plain edit starts at the top of a form longer than the window: {text:?}");
+    let (top, _, parameters, text) = open(edit_joint);
+    assert!(top && !parameters, "a plain edit starts at the top of a form longer than the window: {text:?}");
     let (_, limits, _, text) = open(edit_joint_limits);
     assert!(limits, "Limits is in view: {text:?}");
     let (_, _, parameters, text) = open(edit_joint_value_names);
@@ -7596,4 +7611,90 @@ fn drive_joints_shows_the_refusal_of_a_name_typed_on_another_joint() {
     let text = harness_text(&h);
     let want = format!("{first_name}: ");
     assert!(text.iter().any(|t| t.starts_with(&want) && t.contains("already a parameter `depth`")), "{text:?}");
+}
+
+/// Regression test for #35034: while the Joint tool waits for its Component picks, the Angle field
+/// must not steal keyboard focus so the visibility shortcut (`V`) hides and shows the selected
+/// body/component instead of typing into `Angle`. After both Components are picked, selecting a
+/// component in the Browser to toggle visibility for Alignments also releases `Angle` focus.
+#[test]
+fn joint_tool_keeps_angle_unfocused_and_allows_visibility_shortcut_on_selected_body() {
+    let mut h = crate::scenario::Harness::new();
+    *h.app = two_boxes();
+    h.app.home.open = false;
+    h.app.set_origin_shown(false);
+    h.app.run("solid.box", json!({"length": 10, "width": 10, "height": 10, "corner": [0, 30, 0], "operation": "new", "body_name": "Cover"})).unwrap();
+    h.app.run("select.set", json!({"items": [Sel::Body { name: "Cover".into() }]})).unwrap();
+    h.call("ui.view", json!({"view": "iso"}));
+    h.app.fit_view();
+    h.settle();
+
+    let angle_text = |h: &crate::scenario::Harness| -> String {
+        match h.app.dialog.as_ref().map(|d| &d.kind) {
+            Some(Kind::Assembly(Asm::Joint(f))) => f.angle.clone(),
+            other => panic!("expected Joint dialog, got {other:?}"),
+        }
+    };
+    let focused = |h: &crate::scenario::Harness| h.ctx.memory(|m| m.focused());
+
+    // 1. Open Joint with on-canvas value boxes off: Angle must not steal focus while picks are empty.
+    //    Clicking a component row in the Browser selects it, and V toggles its visibility without
+    //    typing into Angle; the same holds for a selected body.
+    h.app.preferences.value_boxes_in_view = false;
+    h.step(&json!({"start": "joint.create"})).unwrap();
+    h.frames(4);
+    assert_eq!(focused(&h), None, "Joint must not focus Angle before required picks are made");
+    assert!(h.app.dialog.as_ref().unwrap().awaits_required_pick());
+    let occ_a = occ(&h.app, "A");
+    h.step(&json!({"click": {"browser": "A:1"}})).unwrap();
+    h.frames(3);
+    assert!(
+        h.app.session.selection.contains(&Sel::Occurrence { path: vec![occ_a] }),
+        "clicking A:1 in Browser during Joint selects the occurrence: {:?}",
+        h.app.session.selection
+    );
+    h.step(&json!({"key": "v"})).unwrap();
+    h.frames(2);
+    assert!(h.app.session.occurrence_hidden(&[occ_a]), "V must hide A:1 while Joint is open");
+    assert_eq!(angle_text(&h), "0 deg", "Angle must not absorb V");
+    h.step(&json!({"key": "v"})).unwrap();
+    h.frames(2);
+    assert!(!h.app.session.occurrence_hidden(&[occ_a]), "V must show A:1 again");
+
+    // 2. Pick Component 1 in the 3D view (Component 2 still missing): Angle must still not steal focus.
+    h.app.preferences.value_boxes_in_view = true;
+    h.app.run("select.set", json!({"items": [Sel::Body { name: "Cover".into() }]})).unwrap();
+    h.step(&json!({"click": {"world": [10, 10, 10]}})).unwrap();
+    h.frames(6);
+    assert!(!h.app.dialog.as_ref().unwrap().inputs[0].items.is_empty(), "Component 1 was picked");
+    assert!(h.app.dialog.as_ref().unwrap().inputs[1].items.is_empty(), "Component 2 is still empty");
+    assert!(h.app.dialog.as_ref().unwrap().awaits_required_pick());
+    assert_eq!(focused(&h), None, "Angle must not steal focus while Component 2 is still missing");
+    h.step(&json!({"key": "v"})).unwrap();
+    h.frames(2);
+    assert!(h.app.session.visibility.hidden_bodies.contains(&"Cover".to_string()), "V must hide Cover after picking Component 1");
+    assert_eq!(angle_text(&h), "0 deg", "Angle must not absorb V after picking Component 1");
+    h.step(&json!({"key": "v"})).unwrap();
+    h.frames(2);
+    assert!(!h.app.session.visibility.hidden_bodies.contains(&"Cover".to_string()), "V must show Cover again");
+
+    // 3. Pick Component 2 in the 3D view: both required picks are now in, so Angle may focus.
+    //    Then clicking a component row in the Browser to toggle visibility before selecting
+    //    Alignments releases Angle focus so V hides that component instead of typing into Angle.
+    h.step(&json!({"click": {"world": [40, 10, 10]}})).unwrap();
+    h.frames(6);
+    assert!(!h.app.dialog.as_ref().unwrap().inputs[1].items.is_empty(), "Component 2 was picked");
+    assert!(!h.app.dialog.as_ref().unwrap().awaits_required_pick());
+    assert!(focused(&h).is_some(), "both required picks are in: Angle may take focus");
+    h.step(&json!({"click": {"browser": "A:1"}})).unwrap();
+    h.frames(3);
+    assert!(
+        h.app.session.selection.contains(&Sel::Occurrence { path: vec![occ_a] }),
+        "clicking A:1 in Browser selects the occurrence: {:?}",
+        h.app.session.selection
+    );
+    h.step(&json!({"key": "v"})).unwrap();
+    h.frames(2);
+    assert!(h.app.session.occurrence_hidden(&[occ_a]), "V must hide A:1 after selecting it in Browser with both components picked");
+    assert_eq!(angle_text(&h), "0 deg", "Angle must stay 0 deg when toggling visibility for Alignments");
 }
