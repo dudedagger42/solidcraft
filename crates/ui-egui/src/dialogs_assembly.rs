@@ -2338,7 +2338,7 @@ pub fn rows(app: &mut SolveApp, host: &mut impl ToolBody, k: &mut Asm, inputs: &
                         limits.push(Field::hint("limit_result", note));
                     }
                 }
-                enter |= host.show([Field::section("joint_limits", "Limits", false, limits).reveal(std::mem::take(&mut f.show_limits))]);
+                enter |= host.show([Field::section("joint_limits", "Limits", false, limits).reveal_in_view(std::mem::take(&mut f.show_limits))]);
                 if search_action && let Some(id) = f.editing {
                     if searching {
                         f.search = None;

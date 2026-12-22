@@ -7422,6 +7422,36 @@ fn edit_joint_parameter_name_refusal_shows_inline() {
     assert!(!text.iter().any(|t| t.contains("already a parameter")), "the refusal is gone: {text:?}");
 }
 
+/// In a window too short for the form, Edit Joint starts at its top (Position is open, below the
+/// name), while Edit Joint Limits and Name Value as Parameter start at the section they are for.
+#[test]
+fn edit_joint_scrolls_only_to_a_section_that_was_asked_for() {
+    let open = |make: fn(&SolveApp, u64) -> Option<Dialog>| {
+        let mut h = crate::scenario::Harness::new();
+        *h.app = two_boxes();
+        h.app.home.open = false;
+        h.call("ui.resize", json!({"width": 1280, "height": 480}));
+        let id = slider_rail(&mut h.app);
+        h.app.dialog = make(&h.app, id);
+        h.settle();
+        h.frames(4);
+        let card = crate::scenario::rect_of("dialog:card").expect("the dialog");
+        // A label out of view is not drawn, so what is drawn is in view.
+        let name = harness_text(&h).iter().any(|t| t == "Name");
+        let in_view = |section: &str| {
+            let at = crate::scenario::rect_of(&format!("dialog:section:{section}")).unwrap_or_else(|| panic!("no {section} section"));
+            card.contains(at.center())
+        };
+        (name, in_view("Limits"), in_view("Parameters"), harness_text(&h))
+    };
+    let (name, _, parameters, text) = open(edit_joint);
+    assert!(name && !parameters, "a plain edit starts at the top of a form longer than the window: {text:?}");
+    let (_, limits, _, text) = open(edit_joint_limits);
+    assert!(limits, "Limits is in view: {text:?}");
+    let (_, _, parameters, text) = open(edit_joint_value_names);
+    assert!(parameters && text.iter().any(|t| t == "Parameter name"), "Parameters is in view: {text:?}");
+}
+
 /// Drive Joints has the same field for each value; OK drives the joint and names the value.
 #[test]
 fn drive_joints_parameter_name_names_the_value_with_the_drive() {

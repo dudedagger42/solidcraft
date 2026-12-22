@@ -89,6 +89,7 @@ pub enum Element<'a> {
         label: &'a str,
         expanded: bool,
         reveal: bool,
+        scroll_to: bool,
         children: Vec<Field<'a>>,
     },
     /// Settings and actions owned by a selected reference. Its ID survives reordering.
@@ -204,7 +205,7 @@ impl<'a> Field<'a> {
         Self::new(id, Element::Value(label, text))
     }
     pub fn section(id: &'a str, label: &'a str, expanded: bool, children: Vec<Self>) -> Self {
-        Self::new(id, Element::Section { label, expanded, reveal: false, children })
+        Self::new(id, Element::Section { label, expanded, reveal: false, scroll_to: false, children })
     }
     pub fn options(id: &'a str, children: Vec<Self>) -> Self {
         Self::section(id, "Options", true, children)
@@ -216,6 +217,14 @@ impl<'a> Field<'a> {
     pub fn reveal(mut self, requested: bool) -> Self {
         if let Element::Section { reveal, .. } = &mut self.element {
             *reveal = requested;
+        }
+        self
+    }
+    /// [`Field::reveal`] for a command that asks for this disclosure by name: a long form also
+    /// scrolls to it.
+    pub fn reveal_in_view(mut self, requested: bool) -> Self {
+        if let Element::Section { reveal, scroll_to, .. } = &mut self.element {
+            (*reveal, *scroll_to) = (requested, requested);
         }
         self
     }

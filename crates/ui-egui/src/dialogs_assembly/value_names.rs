@@ -132,11 +132,11 @@ fn problems(doc: &Document, typed: &BTreeMap<(u64, usize), String>) -> BTreeMap<
     out
 }
 
-/// The Parameter name fields for the values of `joint` (as `kind`), then why any typed name is
-/// refused. In a section when `section` says whether to open it now (Edit Joint), else loose
-/// (Drive Joints). An Edit Joint whose type was changed in the dialog has no fields: the names
-/// belong to the type the joint has, so the hint asks for the type change to be applied first.
-/// Reports Enter in a field.
+/// The Parameter name fields for the values of `joint` (as `kind`), why any typed name is refused
+/// right under them, and what a name is for. In a section when `section` says whether to open it
+/// now (Edit Joint), else loose (Drive Joints). An Edit Joint whose type was changed in the dialog
+/// has no fields: the names belong to the type the joint has, so the hint asks for the type change
+/// to be applied first. Reports Enter in a field.
 pub(crate) fn show(
     host: &mut impl ToolBody,
     doc: &Document,
@@ -166,8 +166,6 @@ pub(crate) fn show(
     for row in &mut rows {
         fields.push(Field::tracked_text(&row.id, &row.label, &mut row.shown, &row.placeholder, &mut row.changed));
     }
-    let hint = if retyped { tr!("joint.value_name_retyped") } else { tr!("joint.value_name_hint") };
-    fields.push(Field::hint("value_name_hint", hint));
     // What any joint's typed names would be refused for (Drive Joints keeps names for several).
     let lines: Vec<String> = if retyped {
         Vec::new()
@@ -185,8 +183,10 @@ pub(crate) fn show(
     for (id, line) in ids.iter().zip(&lines) {
         fields.push(Field::error_status(id, line));
     }
+    let hint = if retyped { tr!("joint.value_name_retyped") } else { tr!("joint.value_name_hint") };
+    fields.push(Field::hint("value_name_hint", hint));
     let enter = match section {
-        Some(open) => host.show([Field::section("joint_value_names", tr!("joint.value_names"), false, fields).reveal(open)]),
+        Some(open) => host.show([Field::section("joint_value_names", tr!("joint.value_names"), false, fields).reveal_in_view(open)]),
         None => host.show(fields),
     };
     for row in rows.into_iter().filter(|row| row.changed) {
