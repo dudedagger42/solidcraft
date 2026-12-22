@@ -720,10 +720,20 @@ pub fn delete_faces(body: &Body, faces: &[usize]) -> Result<Body> {
     let refused = match heal_selection(body, faces) {
         Ok(healed) => return Ok(cone_past_floor(body, faces, healed)?.inherit_split_lines(&[body])),
         Err(e @ KernelError::Internal(_)) => return Err(e),
+        Err(e) if stopped() => return Err(e),
         Err(e) => e,
     };
-    // Only a refusal asks the heals below, so no selection healed above changes.
-    match guard("delete face", || heal_by_cone(body, faces)) {
+    // Only a refusal asks the heals below, so no selection healed above changes. A refusal
+    // for the cone's overlap has had the cone run already.
+    let overlap = matches!(&refused, KernelError::Invalid(m) if m.ends_with(CONE_OVERLAP));
+    if !overlap {
+        match guard("delete face", || heal_by_cone(body, faces)) {
+            Ok(Some(healed)) => return Ok(healed.inherit_split_lines(&[body])),
+            Err(e) if stopped() => return Err(e),
+            Ok(None) | Err(_) => {}
+        }
+    }
+    match guard("delete face", || heal_by_flat_cap(body, faces)) {
         Ok(Some(healed)) => return Ok(healed.inherit_split_lines(&[body])),
         Err(e) if stopped() => return Err(e),
         Ok(None) | Err(_) => {}
@@ -752,7 +762,10 @@ pub type Grown = solidcraft_kernel_api::op_values::Grown<Body>;
 
 /// [`delete_faces`], and where it refuses, the pick grown by the first rule whose larger
 /// selection heals. The plain pick always runs first and its result is the answer, so no
-/// selection that heals on its own changes; if no rule heals, the plain refusal stands.
+/// selection that heals on its own changes; if no rule heals, the plain refusal stands. A larger
+/// selection heals only by the heals main had: where only the cone run on or the flat cap closes
+/// it, it does not count, so a pick never grows into a result those alone make.
+/// A cone that the plain heal ran on past a hole's floor is trimmed there as in [`delete_faces`].
 pub fn delete_faces_grown(body: &Body, faces: &[usize]) -> Result<Grown> {
     let refused = match delete_faces(body, faces) {
         Ok(body) => return Ok(Grown { body, added: Vec::new(), growth: None }),
@@ -778,8 +791,8 @@ pub fn delete_faces_grown(body: &Body, faces: &[usize]) -> Result<Grown> {
                 continue;
             }
             let with: Vec<usize> = del.iter().chain(&added).copied().collect();
-            if let Ok(body) = delete_faces(body, &with) {
-                return Ok(Grown { body, added, growth: Some(growth) });
+            if let Ok(healed) = heal_selection_with(body, &with, false).and_then(|healed| cone_past_floor(body, &with, healed)) {
+                return Ok(Grown { body: healed.inherit_split_lines(&[body]), added, growth: Some(growth) });
             }
         }
     }
@@ -953,16 +966,22 @@ fn stranded_faces(rec: &Brep, del: &BTreeSet<usize>) -> Vec<usize> {
 }
 
 fn heal_selection(body: &Body, faces: &[usize]) -> Result<Body> {
-    heal_selection_joining(body, faces, &crate::body::planar_regularize::merge_edges)
+    heal_selection_with(body, faces, true)
+}
+
+/// [`heal_selection`], the cone run on of a flat pick (`cone`) asked first or left out: the plain
+/// heals alone are what main had.
+fn heal_selection_with(body: &Body, faces: &[usize], cone: bool) -> Result<Body> {
+    heal_selection_joining(body, faces, cone, &crate::body::planar_regularize::merge_edges)
 }
 
 /// The join of a body's faces across some of its record edges, as
 /// [`crate::body::planar_regularize::merge_edges`] makes it.
 type Join<'a> = &'a dyn Fn(&Body, &[usize]) -> Result<Option<(Body, History)>>;
 
-/// [`heal_selection`] with the join [`rejoin_split_pieces`] asks for given (`join`), so a test
+/// [`heal_selection_with`] with the join [`rejoin_split_pieces`] asks for given (`join`), so a test
 /// can refuse it.
-fn heal_selection_joining(body: &Body, faces: &[usize], join: Join<'_>) -> Result<Body> {
+fn heal_selection_joining(body: &Body, faces: &[usize], cone: bool, join: Join<'_>) -> Result<Body> {
     body.require_brep("Delete Face")?;
     let rec = crate::native::brep_record(body)?;
     let n = rec.faces.len();
@@ -995,7 +1014,24 @@ fn heal_selection_joining(body: &Body, faces: &[usize], join: Join<'_>) -> Resul
     if let Some((f, by)) = curved_neighbour(&rec, &del, takes) {
         let refused = curved_refusal(&rec, by, f);
         if del.iter().any(|&g| matches!(surf_of(&rec, g), Some(Surf::Plane { .. }))) {
-            return guard("delete face", || heal_extending_curved(body, &rec, &del))?.ok_or(refused);
+            // Extending the neighbours does not look at the rest of the part: a cone run on
+            // through other material (a pin's tip under an overhang) would overlap it. The cone
+            // run is asked for that alone: where nothing is in its way the extension is still the
+            // answer, since the cone run's union leaves one more edge and corner on the same
+            // shape, and a design saved with the extension's would open as changed. An error or
+            // a panic in the cone run leaves the extension to heal.
+            let run = if cone { guard("delete face", || cone_run(body, faces, false)) } else { Ok(ConeRun::Not) };
+            let by_cone = match run {
+                Ok(ConeRun::Healed(healed)) => Some(*healed),
+                Ok(ConeRun::Blocked) => return Err(fail(CONE_OVERLAP)),
+                Ok(ConeRun::Not) => None,
+                Err(e) if stopped() => return Err(e),
+                Err(e) => {
+                    log::debug!("delete_faces: the cone run failed: {e}");
+                    None
+                }
+            };
+            return extension_or_cone(guard("delete face", || heal_extending_curved(body, &rec, &del)), by_cone, refused);
         }
         // Rounds fillet removal cannot take (one round in the middle of a tangent chain, its
         // neighbours rounds that must grow along their length): every neighbour extends on its
@@ -1353,6 +1389,38 @@ pub(crate) fn on_neighbours(body: &Body, result: Body, neighbour: impl Fn(usize)
     Ok(Some(result.with_history(History { operands: 1, faces, edges }, &[body])?))
 }
 
+/// The answer for a pick with a flat face beside a curved one: the neighbours' extension where it
+/// heals, the cone run's result (`cone`) where the extension does not, and else the extension's
+/// error or `refused`. A stop is passed on.
+fn extension_or_cone(extended: Result<Option<Body>>, cone: Option<Body>, refused: KernelError) -> Result<Body> {
+    match extended {
+        Ok(Some(healed)) => Ok(healed),
+        Err(e) if stopped() => Err(e),
+        Ok(None) => cone.ok_or(refused),
+        Err(e) => cone.ok_or(e),
+    }
+}
+
+/// Why a cone run on is refused where it would overlap the rest of the part.
+const CONE_OVERLAP: &str = "the chamfer's cone would run on into other material of the part";
+
+/// What [`cone_run`] makes of a selection.
+enum ConeRun {
+    /// Not a wall (and its floor) or a pin's top under a chamfer's cone, or the plug cannot be made.
+    Not,
+    /// That shape, but the plug is not all air: the cone would run on into other material of the
+    /// part. Main's extension of the neighbours would overlap it.
+    Blocked,
+    Healed(Box<Body>),
+}
+
+fn heal_by_cone(body: &Body, faces: &[usize]) -> Result<Option<Body>> {
+    Ok(match cone_run(body, faces, true)? {
+        ConeRun::Healed(healed) => Some(*healed),
+        ConeRun::Not | ConeRun::Blocked => None,
+    })
+}
+
 /// `healed`, the plain heal of `faces`, unless it ran a blind hole's chamfer past the hole's
 /// deleted floor through other faces of the part (#36310). The plain heal closes the cone at its
 /// apex and looks at no face that is not beside the deleted ones, so in a thin plate the cone's
@@ -1363,7 +1431,7 @@ pub(crate) fn on_neighbours(body: &Body, result: Body, neighbour: impl Fn(usize)
 /// be tested.
 fn cone_past_floor(body: &Body, faces: &[usize], healed: Body) -> Result<Body> {
     let clear = guard("delete face", || {
-        let Some(run) = cone_run_on(body, faces)? else { return Ok(true) };
+        let Some(run) = cone_run_on(body, faces)?.filter(|run| !run.blocked) else { return Ok(true) };
         let Some(cut) = &run.plug.cut else { return Ok(true) };
         if body.classify_point(Vec3::from(run.plug.origin))? == crate::PointClass::Outside {
             return Ok(false);
@@ -1392,12 +1460,14 @@ fn cone_past_floor(body: &Body, faces: &[usize], healed: Body) -> Result<Body> {
     }
 }
 
-/// A blind or through hole's wall deleted under its chamfer ([`cone_run_on`]).
+/// A blind or through hole's wall, or a pin's top, deleted under its chamfer ([`cone_run_on`]).
 struct ConeRunOn {
     plug: solidcore_ops::cone_plug::Plug,
     /// The chamfer's face, and the face the wall ended on where it stays.
     cone_face: Option<usize>,
     end_face: Option<usize>,
+    /// Whether other material of the part is in the plug's way.
+    blocked: bool,
 }
 
 impl ConeRunOn {
@@ -1442,7 +1512,7 @@ impl ConeRunOn {
 }
 
 /// The plug ([`solidcore_ops::cone_plug::plug`]) for deleting `faces`, a hole's wall under its
-/// chamfer, with its floor where the hole is blind. `None` where the selection is not that shape.
+/// chamfer, with its floor where the hole is blind, or a pin's top under its chamfer. `None` where the selection is not that shape.
 fn cone_run_on(body: &Body, faces: &[usize]) -> Result<Option<ConeRunOn>> {
     use solidcore_ops::cone_plug::{Cone, Cylinder, EndPlane, plug};
     let rec = crate::native::brep_record(body)?;
@@ -1494,11 +1564,18 @@ fn cone_run_on(body: &Body, faces: &[usize]) -> Result<Option<ConeRunOn>> {
         .collect();
     let tol = body.size().max(1e-9) * 1e-6;
     let Some(p) = plug(&cones, &rims, &walls, &ends, &reach, tol) else { return Ok(None) };
+    // A pin's tip longer than the part's diagonal (a slowly drafted pin's cone): no tip.
+    if walls.is_empty() && p.profile.iter().any(|&[_, h]| h.abs() > body.size()) {
+        return Ok(None);
+    }
     if body.classify_point(Vec3::from(p.middle))? != crate::PointClass::OnBoundary {
         return Ok(None);
     }
+    let end_face = end_faces.first().copied().filter(|_| p.beyond_air);
+    let run = |plug, blocked| Ok(Some(ConeRunOn { cone_face: cone_faces.first().copied(), end_face, plug, blocked }));
+    // The shape is known now: something in the plug's way is an overlap, not another shape.
     if body.classify_point(Vec3::from(p.inside))? != crate::PointClass::Outside {
-        return Ok(None);
+        return run(p, true);
     }
     let past = if p.beyond_air { crate::PointClass::Outside } else { crate::PointClass::Inside };
     // Past a deleted floor the cone runs through, missing material says that the cone needs
@@ -1508,39 +1585,57 @@ fn cone_run_on(body: &Body, faces: &[usize]) -> Result<Option<ConeRunOn>> {
             return Ok(None);
         }
     }
-    let end_face = end_faces.first().copied().filter(|_| p.beyond_air);
-    Ok(Some(ConeRunOn { cone_face: cone_faces.first().copied(), end_face, plug: p }))
+    run(p, false)
 }
 
 /// Run a hole's chamfer on to its apex where the hole's wall is deleted (with its floor, for a
 /// blind hole): the chamfer's cone has nothing left to stop at, so the hole becomes a cone to a
-/// point, or a conical through hole where the apex lies past the underside. Like
+/// point, or a conical through hole where the apex lies past the underside. A pin's chamfer runs
+/// on the same way where the pin's top is deleted, and the pin gets a pointed tip. Like
 /// [`heal_by_wedge`] this is a boolean: the plug between the wall and the cone run on
 /// ([`solidcore_ops::cone_plug::plug`], which checks the shape and gives the profile) is turned
 /// about the cone's axis and added to the body, which trims it against every other face of the
-/// part. Where the cone runs on past a deleted floor, the cone below the floor is then taken
-/// away in the same way. Asked only once the plain heal has refused, or has run the cone through
-/// other faces ([`cone_past_floor`]), so no right result of the plain heal changes. `None`
-/// where the selection is not that shape, or a boolean fails, or its check fails or cannot run.
-/// A stopped revolve, boolean or check is passed on as the stop.
-fn heal_by_cone(body: &Body, faces: &[usize]) -> Result<Option<Body>> {
-    let Some(run) = cone_run_on(body, faces)? else { return Ok(None) };
-    let Some(tool) = run.turned(&run.plug.profile)? else { return Ok(None) };
+/// part. Asked where the plain heal refuses and, for a pick with a flat face, before the plain heal
+/// that extends the neighbours, which does not look at the rest of the part: a pin under an
+/// overhang is refused instead of overlapping the roof. Where nothing is in the cone's way the
+/// extension's own result is the answer there, and this one only where the extension fails
+/// ([`extension_or_cone`]).
+///
+/// Where the cone runs on past a deleted floor, the cone below the floor is then taken away in
+/// the same way, but only with `past_floor`. Without it such a pick is [`ConeRun::Not`]: the plain
+/// heal runs the cone there too, and [`cone_past_floor`] then looks at what it meets.
+///
+/// [`ConeRun::Blocked`] only where the plug overlaps the rest of the part; [`ConeRun::Not`] where
+/// the selection is not that shape, or a boolean fails, or its check fails or cannot run, so the
+/// plain heals go on as before. A stopped revolve, boolean or check is passed on as the stop.
+fn cone_run(body: &Body, faces: &[usize], past_floor: bool) -> Result<ConeRun> {
+    let Some(run) = cone_run_on(body, faces)?.filter(|run| past_floor || run.plug.cut.is_none()) else { return Ok(ConeRun::Not) };
+    if run.blocked {
+        return Ok(ConeRun::Blocked);
+    }
+    let Some(tool) = run.turned(&run.plug.profile)? else { return Ok(ConeRun::Not) };
     let result = match crate::boolean(body, &tool, crate::BoolOp::Union) {
         Ok(Some(result)) => result,
         Err(e) if stopped() => return Err(e),
-        Ok(None) | Err(_) => return Ok(None),
+        Ok(None) | Err(_) => return Ok(ConeRun::Not),
     };
     // The plug must be all air: where it reaches other material of the part (a pin's tip under
-    // an overhang), the union would join them.
+    // an overhang), the union would join them and add less than the plug.
     let volume = |b: &Body| match b.measured_volume() {
         Ok(v) => Ok(Some(v)),
         Err(e) if stopped() => Err(e),
         Err(_) => Ok(None),
     };
-    let (Some(before), Some(after), Some(plug_volume)) = (volume(body)?, volume(&result)?, volume(&tool)?) else { return Ok(None) };
-    if ((after - before) - plug_volume).abs() > 1e-6 * plug_volume + 1e-9 * before {
-        return Ok(None);
+    let (Some(before), Some(after), Some(plug_volume)) = (volume(body)?, volume(&result)?, volume(&tool)?) else {
+        return Ok(ConeRun::Not);
+    };
+    let added = after - before;
+    let slack = 1e-6 * plug_volume + 1e-9 * before;
+    if added < plug_volume - slack {
+        return Ok(ConeRun::Blocked);
+    }
+    if added > plug_volume + slack {
+        return Ok(ConeRun::Not);
     }
     // The tool's cone lies on the chamfer's, the plug's end on the face the wall ended on.
     let own_faces = |tool: &Body, result: Body| -> Result<Option<Body>> {
@@ -1551,19 +1646,19 @@ fn heal_by_cone(body: &Body, faces: &[usize]) -> Result<Option<Body>> {
             _ => None,
         })
     };
-    let Some(mut result) = own_faces(&tool, result)? else { return Ok(None) };
+    let Some(mut result) = own_faces(&tool, result)? else { return Ok(ConeRun::Not) };
     if let Some(cut) = &run.plug.cut {
-        let Some(cone) = run.turned(cut)? else { return Ok(None) };
+        let Some(cone) = run.turned(cut)? else { return Ok(ConeRun::Not) };
         let cone_rec = crate::native::brep_record(&cone)?;
         let Some(own) = (0..cone.face_count()).filter_map(|g| surf_of(&cone_rec, g)).find(|s| matches!(s, Surf::Cone { .. })) else {
-            return Ok(None);
+            return Ok(ConeRun::Not);
         };
-        let Some(under) = run.under_the_floor(body, cone, cut)? else { return Ok(None) };
+        let Some(under) = run.under_the_floor(body, cone, cut)? else { return Ok(ConeRun::Not) };
         for piece in &under {
             let step = match crate::boolean(&result, piece, crate::BoolOp::Cut) {
                 Ok(Some(step)) => step,
                 Err(e) if stopped() => return Err(e),
-                Ok(None) | Err(_) => return Ok(None),
+                Ok(None) | Err(_) => return Ok(ConeRun::Not),
             };
             // The cone's face runs on from the chamfer's, which the plug's union already grew.
             let grown = result.history().and_then(|h| {
@@ -1574,20 +1669,143 @@ fn heal_by_cone(body: &Body, faces: &[usize]) -> Result<Option<Body>> {
             let tol = body.size().max(1e-9) * 1e-6;
             let of_cone = |g: usize| surf_of(&piece_rec, g).is_some_and(|s| s.same(&own, tol));
             let step = on_neighbours(&result, step, |g| if of_cone(g) { grown } else { None })?;
-            let Some(step) = step else { return Ok(None) };
+            let Some(step) = step else { return Ok(ConeRun::Not) };
             result = crate::record::after(step, &result, &crate::record::counts(&[body]));
         }
         // What the cone cuts loose (the end of a boss under a thin plate) is no part of the hole's
         // edit, and would be left as a separate piece of the same body.
         if result.material_region_count() > body.material_region_count() {
-            return Ok(None);
+            return Ok(ConeRun::Not);
         }
     }
     match checked_locally(body, &result) {
-        Ok(None) => Ok(Some(result)),
+        Ok(None) => Ok(ConeRun::Healed(Box::new(result))),
         Err(e) if stopped() => Err(e),
-        Ok(Some(_)) | Err(_) => Ok(None),
+        Ok(Some(_)) | Err(_) => Ok(ConeRun::Not),
     }
+}
+
+/// Cap flat the one closed loop a deleted lump leaves on a plane no deleted face lies on (a pin's
+/// pointed tip or dome), once the plain and cone heals have refused. The slab over the loop
+/// ([`solidcore_ops::flat_cap::slab`]) is a box, so it can reach other material: the cut is kept
+/// only if it took away exactly the deleted faces and made only the cap. `None` where the
+/// selection is not that shape, or the cut fails, or its check fails or cannot run; a stopped
+/// boolean or check is passed on as the stop.
+fn heal_by_flat_cap(body: &Body, faces: &[usize]) -> Result<Option<Body>> {
+    use solidcore_ops::flat_cap::slab;
+    let rec = crate::native::brep_record(body)?;
+    let del: BTreeSet<usize> = faces.iter().copied().collect();
+    let mut edge_faces: HashMap<u32, Vec<usize>> = HashMap::new();
+    for f in 0..rec.faces.len() {
+        for e in crate::offset::face_edges(&rec, f) {
+            edge_faces.entry(e).or_default().push(f);
+        }
+    }
+    // The loop: every edge between a deleted face and a kept one.
+    let mut rim: BTreeSet<u32> = BTreeSet::new();
+    let mut beside: BTreeSet<usize> = BTreeSet::new();
+    for &f in &del {
+        for e in crate::offset::face_edges(&rec, f) {
+            let across = edge_faces.get(&e).map(Vec::as_slice).unwrap_or_default();
+            if across.iter().any(|g| !del.contains(g)) {
+                if across.len() != 2 {
+                    return Ok(None);
+                }
+                rim.insert(e);
+                beside.extend(across.iter().filter(|g| !del.contains(g)));
+            }
+        }
+    }
+    // One closed loop: each of its vertices ends two of its edges, and they all join up.
+    let mut ends: BTreeMap<u32, usize> = BTreeMap::new();
+    let mut curves = Vec::new();
+    let mut parent: Vec<usize> = (0..rec.vertices.len()).collect();
+    for &e in &rim {
+        let Some(edge) = rec.edges.get(e as usize) else { return Ok(None) };
+        for &v in &edge.vertices {
+            *ends.entry(v).or_default() += 1;
+        }
+        let (a, b) = (crate::heal::find(&mut parent, edge.vertices[0] as usize), crate::heal::find(&mut parent, edge.vertices[1] as usize));
+        if let Some(p) = parent.get_mut(a) {
+            *p = b;
+        }
+        curves.push(edge.curve.clone());
+    }
+    let roots: BTreeSet<usize> = ends.keys().map(|&v| crate::heal::find(&mut parent, v as usize)).collect();
+    if curves.is_empty() || ends.values().any(|&k| k != 2) || roots.len() != 1 {
+        return Ok(None);
+    }
+    // A step the stop cut short gives the stop, not a heal that did not fit.
+    let none = || if stopped() { Err(crate::watch::cancelled_error("Delete Face")) } else { Ok(None) };
+    // Points of each deleted face (its corners and a point inside it), and the body's box.
+    let arr = |p: Vec3| [p.x, p.y, p.z];
+    let points_of = |f: usize| -> Option<Vec<[f64; 3]>> {
+        let mut at: Vec<[f64; 3]> = crate::offset::face_edges(&rec, f)
+            .into_iter()
+            .filter_map(|e| rec.edges.get(e as usize))
+            .flat_map(|e| e.vertices)
+            .filter_map(|v| rec.vertices.get(v as usize).map(|v| v.point))
+            .collect();
+        at.push(arr(crate::surface_untrim::face_point(body, f).ok()?));
+        Some(at)
+    };
+    let (Some(points), Some(beside_points)) =
+        (del.iter().map(|&f| points_of(f)).collect::<Option<Vec<_>>>(), beside.iter().map(|&f| points_of(f)).collect::<Option<Vec<_>>>())
+    else {
+        return none();
+    };
+    let bounds = body.exact_bounds()?;
+    let (lo, hi) = (bounds.min, bounds.max);
+    let extent: Vec<[f64; 3]> =
+        [lo.x, hi.x].into_iter().flat_map(|x| [lo.y, hi.y].into_iter().flat_map(move |y| [[x, y, lo.z], [x, y, hi.z]])).collect();
+    let tol = body.size().max(1e-9) * 1e-6;
+    let Some(s) = slab(&curves, &points, &beside_points, &extent, tol) else { return Ok(None) };
+    let sides: Vec<crate::HalfSpace> = s.sides.iter().map(|(n, d)| crate::HalfSpace { n: Vec3::from(*n), d: *d }).collect();
+    let Ok((tool, side_of)) = crate::polyhedron::convex_polyhedron_sides(&sides) else { return none() };
+    let result = match crate::boolean(body, &tool, crate::BoolOp::Cut) {
+        Ok(Some(result)) => result,
+        Err(e) if stopped() => return Err(e),
+        Ok(None) | Err(_) => return Ok(None),
+    };
+    // The cut took away the deleted faces and touched nothing else: every kept face comes
+    // through whole, and the one new face is the slab's side on the loop's plane, the cap.
+    let Some(history) = result.history() else { return Ok(None) };
+    // A face beside the loop is reported changed, as its edge there now meets the cap, but its
+    // area must be as it was: the cut did not reach into it.
+    let same_area = |i: usize, face: usize| match (result.face_area(i), body.face_area(face)) {
+        (Ok(Some(now)), Ok(Some(was))) => (now - was).abs() <= 1e-6 * was.max(1e-12),
+        _ => false,
+    };
+    let mut through: BTreeSet<usize> = BTreeSet::new();
+    let mut caps = 0;
+    for (i, f) in history.faces.iter().enumerate() {
+        let mut from_body = f.origins.iter().filter_map(|o| match *o {
+            FaceOrigin::Face { operand: 0, face } => Some(face),
+            _ => None,
+        });
+        match (from_body.next(), from_body.next()) {
+            (Some(face), None) if f.change == Change::Kept || (beside.contains(&face) && same_area(i, face)) => {
+                through.insert(face);
+            }
+            (Some(_), _) => return none(),
+            (None, _)
+                if !f.origins.is_empty()
+                    && f.origins.iter().all(|o| matches!(*o, FaceOrigin::Face { operand: 1, face } if side_of.get(face) == Some(&0))) =>
+            {
+                caps += 1;
+            }
+            (None, _) => return none(),
+        }
+    }
+    if caps != 1 || through.len() + del.len() != rec.faces.len() || through.iter().any(|f| del.contains(f)) {
+        return none();
+    }
+    match checked_locally(body, &result) {
+        Ok(None) => {}
+        Err(e) if stopped() => return Err(e),
+        Ok(Some(_)) | Err(_) => return Ok(None),
+    }
+    on_neighbours(body, result, |_| None)
 }
 
 /// A selection of curved faces the planar healer refuses (`refused`) because a neighbour is
@@ -2886,7 +3104,7 @@ mod tests {
         let refused: super::Join<'_> = &|_, _| Err(crate::KernelError::Failed("SMLib's check refuses the result: a test".into()));
         let nothing: super::Join<'_> = &|_, _| Ok(None);
         for join in [refused, nothing] {
-            let healed = super::heal_selection_joining(&split, &[upper], join).unwrap();
+            let healed = super::heal_selection_joining(&split, &[upper], true, join).unwrap();
             assert_eq!(healed.face_count(), 7);
             assert!((volume(&healed) - 16000.0).abs() < 1e-6);
         }
@@ -4092,6 +4310,259 @@ mod tests {
         }
     }
 
+    /// A plate with a pin (r 5, 10 high) whose top edge is chamfered by 1.
+    fn chamfered_pin() -> crate::Body {
+        let plate = box_solid(Vec3::ZERO, Vec3::new(40.0, 30.0, 5.0)).unwrap();
+        let pin = cylinder(Vec3::new(20.0, 15.0, 5.0), Vec3::Z, 5.0, 10.0).unwrap();
+        let pinned = boolean(&plate, &pin, BoolOp::Union).unwrap().unwrap();
+        chamfer(&pinned, &[Vec3::new(25.0, 15.0, 15.0)], 1.0).unwrap()
+    }
+
+    /// A chamfered pin's top alone (its only neighbour is the chamfer's cone): the cone runs on
+    /// to its apex 5 over the wall's top, a pointed pin. The neighbours' extension gives it, with
+    /// its 16 edges and 11 vertices: the cone run, asked first for an overlap, gives the same
+    /// shape with one more of each, and a pin saved before would open as changed.
+    #[test]
+    fn deleting_a_chamfered_pins_top_gives_the_pointed_pin() {
+        use std::f64::consts::PI;
+        let chamfered = chamfered_pin();
+        let top = faces_where(&chamfered, |p| (p.z - 15.0).abs() < 1e-6);
+        assert_eq!(top.len(), 1, "{top:?}");
+        assert!(super::heal_selection(&chamfered, &top).is_ok());
+        let pointed = delete_faces(&chamfered, &top).unwrap();
+        let want = 6000.0 + 225.0 * PI + 125.0 * PI / 3.0;
+        let v = pointed.volume_at(1e-3).unwrap();
+        assert!((v - want).abs() < 1e-6 * want, "{v} vs {want}");
+        assert_eq!(pointed.face_count(), 8);
+        let edges_and_vertices = |b: &crate::Body| {
+            let rec = crate::native::brep_record(b).unwrap();
+            (rec.edges.len(), rec.vertices.len())
+        };
+        assert_eq!(edges_and_vertices(&pointed), (16, 11));
+        let cone = super::heal_by_cone(&chamfered, &top).unwrap().unwrap();
+        assert_eq!(edges_and_vertices(&cone), (17, 12), "the cone run's own result is told apart by these");
+        assert_eq!(cone_faces(&pointed, false).len(), 1);
+        assert_eq!(pointed.unmeshed_faces(), 0);
+        assert!(widest_edge_tolerance(&pointed) <= widest_edge_tolerance(&chamfered), "{}", widest_edge_tolerance(&pointed));
+        sound(&pointed);
+        let b = pointed.exact_bounds().unwrap();
+        assert!((b.max.z - 19.0).abs() < 1e-6, "{:?}", b.max);
+    }
+
+    /// The cone run's result is taken only where the neighbours' extension does not heal: it finds
+    /// nothing, or fails. With no cone either, the refusal or the extension's error stands.
+    #[test]
+    fn the_cone_run_answers_only_where_the_extension_does_not_heal() {
+        let chamfered = chamfered_pin();
+        let top = faces_where(&chamfered, |p| (p.z - 15.0).abs() < 1e-6);
+        let rec = crate::native::brep_record(&chamfered).unwrap();
+        let del: std::collections::BTreeSet<usize> = top.iter().copied().collect();
+        let extended = || super::heal_extending_curved(&chamfered, &rec, &del).unwrap();
+        let cone = || super::heal_by_cone(&chamfered, &top).unwrap();
+        let edges = |b: crate::Body| crate::native::brep_record(&b).unwrap().edges.len();
+        let refused = || super::fail("refused");
+        let failed = || Err(crate::KernelError::Failed("the extension failed".into()));
+        assert_eq!(edges(super::extension_or_cone(Ok(extended()), cone(), refused()).unwrap()), 16);
+        assert_eq!(edges(super::extension_or_cone(Ok(None), cone(), refused()).unwrap()), 17);
+        assert_eq!(edges(super::extension_or_cone(failed(), cone(), refused()).unwrap()), 17);
+        let said = |r: crate::Result<crate::Body>| r.map(|_| ()).unwrap_err().to_string();
+        assert_eq!(said(super::extension_or_cone(Ok(None), None, refused())), refused().to_string());
+        assert_eq!(said(super::extension_or_cone(failed(), None, refused())), failed().map(|_| ()).unwrap_err().to_string());
+    }
+
+    /// A post standing alone (r 10, 30 high, a 2 mm top chamfer): its top gives the post with a
+    /// cone 10 high on it, the chamfer and its run-on one face.
+    #[test]
+    fn deleting_a_chamfered_posts_top_gives_the_pointed_post() {
+        let post = cylinder(Vec3::ZERO, Vec3::Z, 10.0, 30.0).unwrap();
+        let chamfered = chamfer(&post, &[Vec3::new(10.0, 0.0, 30.0)], 2.0).unwrap();
+        let top = faces_where(&chamfered, |p| (p.z - 30.0).abs() < 1e-6);
+        assert_eq!(top.len(), 1, "{top:?}");
+        assert!(super::heal_selection(&chamfered, &top).is_ok());
+        let pointed = delete_faces(&chamfered, &top).unwrap();
+        let want = 2800.0 * std::f64::consts::PI + 1000.0 * std::f64::consts::PI / 3.0;
+        let v = pointed.volume_at(1e-3).unwrap();
+        assert!((v - want).abs() < 1e-6 * want, "{v} vs {want}");
+        assert_eq!(pointed.face_count(), 3);
+        assert_eq!(pointed.unmeshed_faces(), 0);
+        assert!(widest_edge_tolerance(&pointed) <= widest_edge_tolerance(&chamfered), "{}", widest_edge_tolerance(&pointed));
+        sound(&pointed);
+    }
+
+    /// A cone heal that fails its check where nothing overlaps the plug (here the loop check
+    /// cannot run, the first time it is asked) is no overlap: the pick heals as it did before,
+    /// by extending the neighbours, not with the cone's refusal.
+    #[test]
+    fn a_cone_whose_check_fails_without_an_overlap_leaves_the_plain_extension() {
+        let post = cylinder(Vec3::ZERO, Vec3::Z, 10.0, 30.0).unwrap();
+        let chamfered = chamfer(&post, &[Vec3::new(10.0, 0.0, 30.0)], 2.0).unwrap();
+        let top = faces_where(&chamfered, |p| (p.z - 30.0).abs() < 1e-6);
+        assert_eq!(top.len(), 1, "{top:?}");
+        let rec = crate::native::brep_record(&chamfered).unwrap();
+        let del: std::collections::BTreeSet<usize> = top.iter().copied().collect();
+        let extended = super::heal_extending_curved(&chamfered, &rec, &del).unwrap().unwrap();
+        let same = |a: &crate::Body, b: &crate::Body| {
+            let (va, vb) = (a.volume_at(1e-3).unwrap(), b.volume_at(1e-3).unwrap());
+            a.face_count() == b.face_count() && (va - vb).abs() < 1e-6 * va
+        };
+        let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+        let counted = calls.clone();
+        let first_fails = move || {
+            counted.set(counted.get() + 1);
+            (counted.get() == 1).then(|| crate::KernelError::Failed("the loop check could not run".into()))
+        };
+        let back = with_loop_check_error(first_fails, || delete_faces(&chamfered, &top)).unwrap();
+        assert!(calls.get() >= 1, "the cone run's loop check was never asked");
+        assert!(same(&back, &extended));
+    }
+
+    /// A stop at any check of the cone run on a pin's top is the run's answer, never "not that
+    /// shape".
+    #[test]
+    fn a_stop_during_the_cone_run_on_a_pin_is_not_a_refusal() {
+        let chamfered = chamfered_pin();
+        let top = faces_where(&chamfered, |p| (p.z - 15.0).abs() < 1e-6);
+        a_stop_is_never_no_heal(|| super::heal_by_cone(&chamfered, &top));
+    }
+
+    /// The chamfered pin under an overhang of the same part, 3 over its top or 1 (the tip's apex
+    /// is 4 over the top, its middle too in the roof for the second): the tip would run into it,
+    /// so the refusal stands. The neighbours extended alone would leave the tip inside the roof.
+    #[test]
+    fn a_chamfered_pins_top_under_an_overhang_keeps_the_plain_refusal() {
+        for roof_at in [18.0, 16.0] {
+            let wall = box_solid(Vec3::new(0.0, 0.0, 5.0), Vec3::new(5.0, 30.0, 20.0)).unwrap();
+            let roof = box_solid(Vec3::new(0.0, 0.0, roof_at), Vec3::new(40.0, 30.0, 20.0)).unwrap();
+            let walled = boolean(&chamfered_pin(), &wall, BoolOp::Union).unwrap().unwrap();
+            let bracket = boolean(&walled, &roof, BoolOp::Union).unwrap().unwrap();
+            let top = faces_where(&bracket, |p| (p.z - 15.0).abs() < 1e-6);
+            assert_eq!(top.len(), 1, "{roof_at}: {top:?}");
+            let plain = super::heal_selection(&bracket, &top).map(|_| ()).map_err(|e| e.to_string());
+            assert!(plain.is_err(), "{roof_at}");
+            assert_eq!(delete_faces(&bracket, &top).map(|_| ()).map_err(|e| e.to_string()), plain, "{roof_at}");
+        }
+    }
+
+    /// A pin's pointed tip deleted: the pin's wall (a cylinder) cannot close it, so the plain
+    /// heal refuses; the circle the tip stands on lies on a plane the tip does not, so it is
+    /// capped flat there: the plain pin up to the chamfer's rim, 9 high.
+    #[test]
+    fn deleting_a_pointed_pins_tip_gives_the_flat_pin() {
+        let pointed = delete_faces(&chamfered_pin(), &faces_where(&chamfered_pin(), |p| (p.z - 15.0).abs() < 1e-6)).unwrap();
+        let tip = cone_faces(&pointed, false);
+        assert_eq!(tip.len(), 1, "{tip:?}");
+        assert!(super::heal_selection(&pointed, &tip).is_err());
+        let flat = delete_faces(&pointed, &tip).unwrap();
+        flat_pin(&flat, 6000.0 + 225.0 * std::f64::consts::PI, 14.0, &pointed);
+    }
+
+    /// Checks a pin capped flat: `volume`, the plate's six faces, the wall and the cap at
+    /// `height`, sound, and no edge wider than in `was`.
+    fn flat_pin(b: &crate::Body, volume: f64, height: f64, was: &crate::Body) {
+        let v = b.volume_at(1e-3).unwrap();
+        assert!((v - volume).abs() < 1e-6 * volume, "{v} vs {volume}");
+        assert_eq!(b.face_count(), 8);
+        assert_eq!(cylinder_faces(b).len(), 1);
+        assert_eq!(faces_where(b, |p| (p.z - height).abs() < 1e-6).len(), 1);
+        assert!((b.exact_bounds().unwrap().max.z - height).abs() < 1e-6);
+        assert_eq!(b.unmeshed_faces(), 0);
+        assert!(widest_edge_tolerance(b) <= widest_edge_tolerance(was), "{}", widest_edge_tolerance(b));
+        sound(b);
+    }
+
+    /// A stop at any check of the flat cap (its cut, its checks) is the cap's answer, never "not
+    /// that shape", which would leave the plain refusal.
+    #[test]
+    fn a_stop_during_the_flat_cap_is_not_a_refusal() {
+        let chamfered = chamfered_pin();
+        let pointed = delete_faces(&chamfered, &faces_where(&chamfered, |p| (p.z - 15.0).abs() < 1e-6)).unwrap();
+        let tip = cone_faces(&pointed, false);
+        assert_eq!(tip.len(), 1, "{tip:?}");
+        a_stop_is_never_no_heal(|| super::heal_by_flat_cap(&pointed, &tip));
+    }
+
+    /// The flat cap's result is checked like any other: where its loop check cannot run the plain
+    /// refusal stands, and where it is stopped the stop is the answer.
+    #[test]
+    fn a_flat_cap_whose_loop_check_cannot_run_is_refused_and_a_stop_is_passed_on() {
+        let chamfered = chamfered_pin();
+        let pointed = delete_faces(&chamfered, &faces_where(&chamfered, |p| (p.z - 15.0).abs() < 1e-6)).unwrap();
+        let tip = cone_faces(&pointed, false);
+        let plain = super::heal_selection(&pointed, &tip).unwrap_err().to_string();
+        let err = with_loop_check_error(loop_check_cannot_run, || delete_faces(&pointed, &tip)).unwrap_err();
+        assert_eq!(err.to_string(), plain);
+        let stop = solidcraft_smlib::stop::Stop::new();
+        let stopping = || {
+            if let Some(s) = solidcraft_smlib::stop::current() {
+                s.stop();
+            }
+            Some(crate::KernelError::Failed("cancelled".into()))
+        };
+        let err = stop.within(|| with_loop_check_error(stopping, || delete_faces(&pointed, &tip))).unwrap_err();
+        assert!(stop.is_stopped());
+        assert_eq!(err, crate::KernelError::Failed("cancelled".into()), "{err}");
+    }
+
+    /// A pin (r 5, 10 high) with a dome on it (a half ball of r 5): the dome deleted gives the
+    /// pin a flat top at the dome's rim.
+    #[test]
+    fn deleting_a_dome_on_a_pin_gives_a_flat_top() {
+        let plate = box_solid(Vec3::ZERO, Vec3::new(40.0, 30.0, 5.0)).unwrap();
+        let pin = cylinder(Vec3::new(20.0, 15.0, 5.0), Vec3::Z, 5.0, 10.0).unwrap();
+        let ball = crate::sphere(Vec3::new(20.0, 15.0, 15.0), 5.0).unwrap();
+        let pinned = boolean(&plate, &pin, BoolOp::Union).unwrap().unwrap();
+        let domed = boolean(&pinned, &ball, BoolOp::Union).unwrap().unwrap();
+        let record = crate::brep_record(&domed).unwrap();
+        let dome: Vec<usize> =
+            (0..record.faces.len()).filter(|i| matches!(crate::offset::surf_of(&record, *i), Some(crate::offset::Surf::Sphere { .. }))).collect();
+        assert!(!dome.is_empty());
+        let flat = delete_faces(&domed, &dome).unwrap();
+        flat_pin(&flat, 6000.0 + 250.0 * std::f64::consts::PI, 15.0, &domed);
+    }
+
+    /// A thin post beside the pointed pin, outside its rim but inside the box over it: cutting
+    /// the tip off flat would cut the post too, so the plain refusal stands.
+    #[test]
+    fn a_pointed_pins_tip_beside_a_post_keeps_the_plain_refusal() {
+        let pointed = delete_faces(&chamfered_pin(), &faces_where(&chamfered_pin(), |p| (p.z - 15.0).abs() < 1e-6)).unwrap();
+        let post = cylinder(Vec3::new(24.5, 19.5, 5.0), Vec3::Z, 0.3, 15.0).unwrap();
+        let beside = boolean(&pointed, &post, BoolOp::Union).unwrap().unwrap();
+        let tip = cone_faces(&beside, false);
+        assert_eq!(tip.len(), 1, "{tip:?}");
+        let plain = super::heal_selection(&beside, &tip).map(|_| ()).map_err(|e| e.to_string());
+        assert!(plain.is_err());
+        assert_eq!(delete_faces(&beside, &tip).map(|_| ()).map_err(|e| e.to_string()), plain);
+    }
+
+    /// The control for the cap: a plain pin's top lies on the plane of the circle it leaves, so
+    /// it is no lump to cap (capping it would give the face just deleted): deleting it gives
+    /// exactly what the plain heal gives.
+    #[test]
+    fn deleting_a_plain_pins_top_is_the_plain_heal() {
+        let plate = box_solid(Vec3::ZERO, Vec3::new(40.0, 30.0, 5.0)).unwrap();
+        let pin = cylinder(Vec3::new(20.0, 15.0, 5.0), Vec3::Z, 5.0, 10.0).unwrap();
+        let pinned = boolean(&plate, &pin, BoolOp::Union).unwrap().unwrap();
+        let top = faces_where(&pinned, |p| (p.z - 15.0).abs() < 1e-6);
+        assert_eq!(top.len(), 1, "{top:?}");
+        let outcome = |r: crate::Result<crate::Body>| r.map(|b| (b.face_count(), b.volume_at(1e-3).unwrap())).map_err(|e| e.to_string());
+        assert_eq!(outcome(delete_faces(&pinned, &top)), outcome(super::heal_selection(&pinned, &top)));
+    }
+
+    /// The control for the pin: a square boss with its top edges chamfered. Its chamfers are
+    /// planes, so no cone runs on: deleting its top gives exactly what the plain heal gives.
+    #[test]
+    fn deleting_a_chamfered_square_boss_top_is_the_plain_heal() {
+        let plate = box_solid(Vec3::ZERO, Vec3::new(40.0, 30.0, 5.0)).unwrap();
+        let boss = box_solid(Vec3::new(15.0, 10.0, 5.0), Vec3::new(25.0, 20.0, 15.0)).unwrap();
+        let bossed = boolean(&plate, &boss, BoolOp::Union).unwrap().unwrap();
+        let rim = [Vec3::new(20.0, 10.0, 15.0), Vec3::new(20.0, 20.0, 15.0), Vec3::new(15.0, 15.0, 15.0), Vec3::new(25.0, 15.0, 15.0)];
+        let chamfered = chamfer(&bossed, &rim, 1.0).unwrap();
+        let top = faces_where(&chamfered, |p| (p.z - 15.0).abs() < 1e-6);
+        assert_eq!(top.len(), 1, "{top:?}");
+        let outcome = |r: crate::Result<crate::Body>| r.map(|b| (b.face_count(), b.volume_at(1e-3).unwrap())).map_err(|e| e.to_string());
+        assert_eq!(outcome(delete_faces(&chamfered, &top)), outcome(super::heal_selection(&chamfered, &top)));
+    }
+
     /// #36310: a blind hole (r 10, 4 deep) under a 1 mm chamfer, its wall and floor deleted, or its
     /// wall alone, which grows to take the floor. The chamfer's cone is `z = t - 11 + r` for a plate `t` thick, so in 5 mm it
     /// comes out through the underside with radius 6: `6000 - 5 pi (11² + 11 6 + 6²) / 3`, where
@@ -5128,7 +5599,9 @@ mod tests {
 
     /// The plain pick runs first: a pick that heals on its own grows nothing and gives the plain
     /// result (a boss top inside its deleted round has the topology of a hole's floor, yet must
-    /// stay), and a refusal with nothing to grow keeps its words.
+    /// stay). A chamfered post's wall alone is refused plain; growing it would take the floor
+    /// along and cap the chamfer's band flat, keeping a 2 mm frustum (488pi/3 of about 2963pi):
+    /// only the flat cap closes that, so the grown pick keeps the plain refusal.
     #[test]
     fn a_pick_that_heals_on_its_own_grows_nothing() {
         use super::delete_faces_grown;
@@ -5144,9 +5617,10 @@ mod tests {
         let post = cylinder(Vec3::ZERO, Vec3::Z, 10.0, 30.0).unwrap();
         let chamfered = chamfer(&post, &[Vec3::new(10.0, 0.0, 30.0)], 2.0).unwrap();
         same(&chamfered, &cone_faces(&chamfered, false));
-        let plain = delete_faces(&chamfered, &cylinder_faces(&chamfered)).unwrap_err().to_string();
-        let grown = delete_faces_grown(&chamfered, &cylinder_faces(&chamfered)).unwrap_err().to_string();
-        assert_eq!(grown, plain);
+        let wall = cylinder_faces(&chamfered);
+        assert!(delete_faces(&chamfered, &wall).is_err());
+        let refusal = delete_faces_grown(&chamfered, &wall).unwrap_err().to_string();
+        assert_eq!(refusal, delete_faces(&chamfered, &wall).unwrap_err().to_string());
 
         let plate = box_solid(Vec3::ZERO, Vec3::new(40.0, 30.0, 5.0)).unwrap();
         let boss = cylinder(Vec3::new(20.0, 15.0, 5.0), Vec3::Z, 5.0, 8.0).unwrap();
@@ -5725,6 +6199,58 @@ mod tests {
             assert_eq!(grown.body.face_count(), 6, "{name}");
             sound(&grown.body);
         }
+    }
+
+    /// The grown pick takes what is left of a boss that stands on a plate thinner than the boss
+    /// is tall, as it always did: the result is the plate, whatever share of the body that is.
+    /// A pin 40 high on a 60 x 40 x 1 plate with its wall picked, and a box boss on the same plate.
+    #[test]
+    fn a_boss_on_a_thin_plate_goes_whole_however_little_is_left() {
+        use super::delete_faces_grown;
+
+        let plate = || box_solid(Vec3::ZERO, Vec3::new(60.0, 40.0, 1.0)).unwrap();
+        let join = |b: &crate::Body| boolean(&plate(), b, BoolOp::Union).unwrap().unwrap();
+        let pin = join(&cylinder(Vec3::new(30.0, 20.0, 1.0), Vec3::Z, 5.0, 40.0).unwrap());
+        let boss = join(&box_solid(Vec3::new(20.0, 10.0, 1.0), Vec3::new(40.0, 30.0, 11.0)).unwrap());
+        let cases = [
+            ("pin wall", &pin, Vec3::new(35.0, 20.0, 20.0), super::Growth::Enclosed),
+            ("box boss side", &boss, Vec3::new(20.0, 20.0, 6.0), super::Growth::Lump),
+        ];
+        for (name, body, at, growth) in cases {
+            let face = body.nearest_face(at).unwrap().1;
+            assert!(delete_faces(body, &[face]).is_err(), "{name}");
+            let grown = delete_faces_grown(body, &[face]).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(grown.growth, Some(growth), "{name}");
+            assert!((grown.body.volume_at(1e-8).unwrap() - 2400.0).abs() < 1e-6, "{name}");
+            assert_eq!(grown.body.face_count(), 6, "{name}");
+            sound(&grown.body);
+        }
+    }
+
+    /// A grown Delete Face keeps the lines the body was split along on purpose, as the plain
+    /// pick does (`split_lines_stay_through_delete_offset_and_draft`): the 60 x 40 x 1 plate with
+    /// the r5 h40 pin, its four sides split at half height, the pin's wall picked (Enclosed). The
+    /// grown result is the plate, 2400 mm³, still carrying the four lines.
+    #[test]
+    fn a_grown_delete_face_keeps_the_split_lines() {
+        use super::delete_faces_grown;
+
+        let plate = box_solid(Vec3::ZERO, Vec3::new(60.0, 40.0, 1.0)).unwrap();
+        let pinned = boolean(&plate, &cylinder(Vec3::new(30.0, 20.0, 1.0), Vec3::Z, 5.0, 40.0).unwrap(), BoolOp::Union).unwrap().unwrap();
+        let mut sides = Vec::new();
+        for on in [|p: Vec3| p.x.abs() < 1e-6, |p: Vec3| (p.x - 60.0).abs() < 1e-6, |p: Vec3| p.y.abs() < 1e-6, |p: Vec3| (p.y - 40.0).abs() < 1e-6] {
+            sides.extend(faces_where(&pinned, on));
+        }
+        let half = solidcore_record::Plane { origin: Vec3::new(0.0, 0.0, 0.5), ..solidcore_record::Plane::XY };
+        let split = crate::split_faces(&pinned, &sides, &crate::SplitTool::Plane(half)).unwrap();
+        assert_eq!(split.split_lines().map(|l| l.len()), Some(4), "a line round each side");
+        let wall = split.nearest_face(Vec3::new(35.0, 20.0, 20.0)).unwrap().1;
+        assert!(delete_faces(&split, &[wall]).is_err());
+        let grown = delete_faces_grown(&split, &[wall]).unwrap();
+        assert_eq!(grown.growth, Some(super::Growth::Enclosed));
+        assert!((grown.body.volume_at(1e-8).unwrap() - 2400.0).abs() < 1e-6);
+        assert_eq!(grown.body.split_lines(), split.split_lines(), "the grown result keeps the authored lines");
+        sound(&grown.body);
     }
 
     /// A lump that still closes round, or is not a lump on a base, keeps the plain refusal word
