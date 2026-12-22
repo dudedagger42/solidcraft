@@ -1061,6 +1061,7 @@ mod tests {
             starts_at: None,
             constraint: None,
             dynamics: Vec::new(),
+            value_params: Vec::new(),
         }
     }
 
