@@ -897,9 +897,22 @@ impl Backend for Auto {
     }
     fn set_cancel_flag(&mut self, cancel: Option<Arc<AtomicBool>>) {
         self.cancel_flag = cancel.clone();
+        if let Some(h) = &mut self.headless {
+            h.set_cancel_flag(cancel.clone());
+        }
         if let Some(r) = &mut self.remote {
             r.set_cancel_flag(cancel);
         }
+    }
+    fn take_cancel_flag(&mut self) -> Option<Arc<AtomicBool>> {
+        // The app is told to cancel by the bridge, which keeps its flag.
+        if self.remote.is_some() {
+            return None;
+        }
+        if let Some(h) = &mut self.headless {
+            h.take_cancel_flag();
+        }
+        self.cancel_flag.take()
     }
     fn design_state(&mut self) -> Option<DesignState> {
         match (&mut self.remote, &mut self.headless) {

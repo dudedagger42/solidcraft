@@ -24,6 +24,7 @@ use solidcraft_engine::io::vfs;
 
 use crate::backend::Backend;
 use crate::options::Options;
+use crate::tools::uncancellable;
 
 /// Default width (px) of automatic per-mutation Conjure renders and `capture_views` frames.
 pub(crate) const DEFAULT_SHOT_WIDTH: u64 = 640;
@@ -204,20 +205,23 @@ pub(crate) fn take_internal_checkpoint(b: &mut dyn Backend) -> Option<u64> {
 }
 
 /// Drop an unused internal checkpoint so Conjure's safety checkpoints never evict user/agent
-/// bookmarks from the engine's checkpoint ring.
+/// bookmarks from the engine's checkpoint ring. A client's cancel does not stop it.
 pub(crate) fn forget_internal_checkpoint(b: &mut dyn Backend, id: u64) {
-    let _ = b.call("engine.execute", json!({"command": "edit.restore_checkpoint", "params": {"checkpoint": id, "forget": true}}));
+    let forget = json!({"command": "edit.restore_checkpoint", "params": {"checkpoint": id, "forget": true}});
+    let _ = uncancellable(b, |b| b.call("engine.execute", forget));
 }
 
 /// Restore an internal checkpoint only if the active design's revision still matches
 /// `expected_revision` (when known). Returns `Err(reason)` when the engine refuses because an
-/// external edit moved the revision.
+/// external edit moved the revision. A client's cancel does not stop it: the design would be left
+/// as the cancelled call had changed it.
 fn restore_internal_checkpoint_checked(b: &mut dyn Backend, id: u64, expected_revision: Option<u64>) -> Result<(), String> {
     let params = match expected_revision {
         Some(rev) => json!({"checkpoint": id, "expected_revision": rev}),
         None => json!({"checkpoint": id}),
     };
-    b.call("engine.execute", json!({"command": "edit.restore_checkpoint", "params": params})).map(|_| ())
+    let restore = json!({"command": "edit.restore_checkpoint", "params": params});
+    uncancellable(b, |b| b.call("engine.execute", restore)).map(|_| ())
 }
 
 /// Check if `command` is a cut/modify operation that is expected to alter existing body geometry.
@@ -711,7 +715,8 @@ pub(crate) fn cross_section(b: &mut dyn Backend, a: &Map<String, Value>, opts: O
     b.restore_camera(saved_cam);
     if let Err(reason) = restore_res {
         forget_internal_checkpoint(b, cp_id);
-        let _ = b.call("engine.execute", json!({"command": "inspect.section", "params": {"clear": true}}));
+        let clear = json!({"command": "inspect.section", "params": {"clear": true}});
+        let _ = uncancellable(b, |b| b.call("engine.execute", clear));
         return solidcraft_mcp_server::text_result(
             format!("cross_section: did not restore the pre-section checkpoint ({reason}); active section was cleared instead"),
             true,
