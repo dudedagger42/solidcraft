@@ -9087,7 +9087,7 @@ fn a_cancellable_headless_command_builds_each_feature_once_and_leaves_no_trace()
             crate::Backend::set_cancel_flag(&mut headless, Some(Default::default()));
         }
         let fillet = |edge: [i32; 3], radius: i32| json!({"command": "solid.fillet", "params": {"edges": [edge], "radius": radius}});
-        let replies: Vec<Result<Value, String>> = [
+        let mut replies: Vec<Result<Value, String>> = [
             json!({"command": "solid.cylinder", "params": {"radius": 20, "height": 30}}),
             fillet([20, 0, 30], 25),
             fillet([20, 0, 30], 2),
@@ -9098,15 +9098,26 @@ fn a_cancellable_headless_command_builds_each_feature_once_and_leaves_no_trace()
         .collect();
         let refused: Vec<bool> = replies.iter().map(Result::is_err).collect();
         assert_eq!(refused, [false, true, false, false], "only the fillet wider than the cylinder is refused: {replies:?}");
+        // Two runs have different timings: each feature's wall-clock `ms` is left out.
+        for reply in replies.iter_mut().flatten() {
+            let ms = reply.as_object_mut().unwrap().remove("ms");
+            assert!(ms.is_some_and(|ms| ms.is_number()), "{reply}");
+        }
         let session = &headless.session;
+        // The copy shares this count, so what it built is in it.
         let built = session.model.cache.lock().unwrap().built;
-        (replies, built, session.doc.clone(), session.log.clone())
+        assert!(built >= 4, "all four commands build: {built}");
+        let steps = (session.undo.len(), session.redo.len());
+        assert_eq!(steps, (3, 0), "an undo step for each command that worked");
+        assert!(session.model.kept().is_none(), "the copy's results are not left in the session");
+        (replies, built, session.doc.clone(), session.revision, session.selection.clone())
     };
     let (direct, copied) = (run(false), run(true));
     assert_eq!(copied.0, direct.0, "the same replies and errors");
     assert_eq!(copied.1, direct.1, "as many features built");
     assert_eq!(copied.2, direct.2, "the same design, ids included");
-    assert_eq!(copied.3, direct.3, "the same log");
+    assert_eq!(copied.3, direct.3, "the same revision");
+    assert_eq!(copied.4, direct.4, "the same selection");
 }
 
 /// Only a command that is cheap and safe to run twice is computed on a copy first: one that may
