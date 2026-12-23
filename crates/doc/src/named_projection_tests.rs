@@ -1831,7 +1831,14 @@ fn an_offset_of_unnamed_projected_lines_reopens_where_it_was_drawn() {
             sketch.curves[out].id.clone()
         })
         .collect();
-    sketch.offsets.push(solidcraft_sketch::OffsetChain { sources, outputs: outputs.clone(), distance: -2., closed: false, topology: None });
+    sketch.offsets.push(solidcraft_sketch::OffsetChain {
+        sources,
+        outputs: outputs.clone(),
+        distance: -2.,
+        closed: false,
+        topology: None,
+        free_ends: false,
+    });
     sketch.refresh_offsets().unwrap();
     let offset = doc.add_feature(crate::FeatureKind::Sketch { plane: PlaneRef::Origin { name: "XY".into() }, sketch }, None).unwrap();
 

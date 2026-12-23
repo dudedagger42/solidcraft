@@ -2502,6 +2502,7 @@ fn offset_below(sk: &mut Sketch, link: &str, forward: bool) -> (String, String) 
         distance: -2.0,
         closed: false,
         topology: None,
+        free_ends: false,
     });
     sk.refresh_offsets().unwrap();
     (source, output)
@@ -2518,7 +2519,14 @@ fn offset_corner(sk: &mut Sketch, link: &str, turned: [bool; 2]) -> (Vec<(String
             sk.curves[out].id.clone()
         })
         .collect();
-    sk.offsets.push(crate::offset::OffsetChain { sources: sources.clone(), outputs: outputs.clone(), distance: -2.0, closed: false, topology: None });
+    sk.offsets.push(crate::offset::OffsetChain {
+        sources: sources.clone(),
+        outputs: outputs.clone(),
+        distance: -2.0,
+        closed: false,
+        topology: None,
+        free_ends: false,
+    });
     sk.refresh_offsets().unwrap();
     (sources, outputs)
 }
@@ -2581,7 +2589,7 @@ fn a_closed_offset_follows_unnamed_lines_read_the_other_way() {
             sk.curves[out].id.clone()
         })
         .collect();
-    sk.offsets.push(crate::offset::OffsetChain { sources, outputs: outputs.clone(), distance: -2.0, closed: true, topology: None });
+    sk.offsets.push(crate::offset::OffsetChain { sources, outputs: outputs.clone(), distance: -2.0, closed: true, topology: None, free_ends: false });
     let p = [Vec2::new(-2.0, -2.0), Vec2::new(42.0, -2.0), Vec2::new(42.0, 32.0), Vec2::new(-2.0, 32.0)];
     let check = |sk: &Sketch| {
         for (i, id) in outputs.iter().enumerate() {
