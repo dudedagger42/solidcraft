@@ -2245,3 +2245,35 @@ fn delete_after_picking_a_joint_leaves_the_note_that_was_selected() {
     crate::model_notes::select(&mut h.app, Some(note));
     assert!(h.app.tree.picked_timeline_groups.is_empty());
 }
+
+/// Name Value as Parameter is on the joint's context menu for a joint that moves; it opens Edit
+/// Joint on its Parameters section, where the name field is, and is off for a rigid joint.
+#[test]
+fn name_value_as_parameter_opens_edit_joint_on_its_parameter_names() {
+    let mut h = harness();
+    let hinge = id(&h, "Hinge");
+    let entry = |h: &Harness, joint: u64| {
+        context_menu::items(&h.app, &Target::Joint { id: joint }).into_iter().find(|i| i.id == "ui.nameJointValue").expect("the joint menu has it")
+    };
+    assert!(entry(&h, hinge).enabled);
+    assert!(!entry(&h, id(&h, "Glue")).enabled, "a rigid joint has no value to name");
+
+    h.call("ui.menu", json!({"x": 150, "y": 400, "target": {"type": "joint", "id": hinge}}));
+    assert_eq!(h.call("ui.menuPick", json!({"item": "ui.nameJointValue"}))["ok"], true);
+    h.frames(3);
+    let Some(crate::dialogs::Dialog { kind: crate::dialogs::Kind::Assembly(crate::dialogs_assembly::Asm::Joint(f)), .. }) = h.app.dialog.as_ref()
+    else {
+        panic!("it opens Edit Joint")
+    };
+    assert_eq!(f.editing, Some(hinge));
+    assert!(!f.show_value_names, "the Parameters section was opened when the dialog drew");
+    let mut text = Vec::new();
+    for c in &h.shapes {
+        crate::test_support::each_shape(&c.shape, &mut |s| {
+            if let egui::Shape::Text(t) = s {
+                text.push(t.galley.text().to_string());
+            }
+        });
+    }
+    assert!(text.iter().any(|t| t.contains("Parameter name")), "the name field is drawn: {text:?}");
+}

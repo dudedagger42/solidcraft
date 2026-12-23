@@ -1,0 +1,34 @@
+{
+  "en": {
+    "joint.follow.over_budget": "Parts that use joint values follow when you let go",
+    "joint.follow.refused": "{why}; the release will be refused"
+  },
+  "ar": {
+    "joint.follow.over_budget": "تتحدّث الأجزاء التي تستخدم قيم المفاصل عند الإفلات",
+    "joint.follow.refused": "{why}؛ سيُرفض الإفلات"
+  },
+  "de": {
+    "joint.follow.over_budget": "Teile, die Gelenkwerte verwenden, folgen beim Loslassen",
+    "joint.follow.refused": "{why}; das Loslassen wird abgelehnt"
+  },
+  "he": {
+    "joint.follow.over_budget": "חלקים שמשתמשים בערכי מפרקים יתעדכנו כשתשחרר",
+    "joint.follow.refused": "{why}; השחרור יידחה"
+  },
+  "ja": {
+    "joint.follow.over_budget": "ジョイントの値を使う部品は、ドラッグを離すと追従します",
+    "joint.follow.refused": "{why}; ドラッグを離すと拒否されます"
+  },
+  "ko": {
+    "joint.follow.over_budget": "조인트 값을 사용하는 부품은 놓으면 따라옵니다",
+    "joint.follow.refused": "{why}; 놓으면 거부됩니다"
+  },
+  "vi": {
+    "joint.follow.over_budget": "Các chi tiết dùng giá trị khớp sẽ cập nhật khi bạn thả",
+    "joint.follow.refused": "{why}; thao tác thả sẽ bị từ chối"
+  },
+  "zh": {
+    "joint.follow.over_budget": "使用关节值的零件会在松开后跟随",
+    "joint.follow.refused": "{why}；松开时将被拒绝"
+  }
+}

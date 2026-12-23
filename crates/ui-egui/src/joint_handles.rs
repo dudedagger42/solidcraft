@@ -68,6 +68,7 @@ enum Frames {
 #[derive(Clone, Debug)]
 struct Shown {
     design: Arc<Document>,
+    document_id: String,
     world: Arc<ModelState>,
     pending: BTreeMap<u64, Mat>,
     pose: Document,
@@ -358,6 +359,7 @@ pub(crate) fn cancel(app: &mut SolveApp) -> bool {
     if let Some(d) = mode.drag.take() {
         app.session.drag_preview = None;
         app.viewport.joint_motions = None;
+        crate::joint_follow::clear(app);
         match d.frames {
             Frames::Shown(_) => {}
             Frames::Applied { step, checkpoint } => {
@@ -535,6 +537,7 @@ pub(crate) fn start_drag(app: &mut SolveApp, proj: &Proj, p: Pos2) -> bool {
         let s = &app.session;
         Frames::Shown(Box::new(Shown {
             design: s.doc.clone(),
+            document_id: s.document_id.clone(),
             world: crate::open_meshing::session_world(s),
             pending: s.pending_moves.clone(),
             pose: (*s.doc).clone(),
@@ -542,6 +545,7 @@ pub(crate) fn start_drag(app: &mut SolveApp, proj: &Proj, p: Pos2) -> bool {
         }))
     };
     app.viewport.hover = None;
+    crate::joint_follow::clear(app);
     let Some(mode) = app.viewport.joint_handles.as_mut() else { return false };
     let world = placed_world(&app.session.doc, mode.occurrence, &mode.path);
     mode.drag = Some(Drag {
@@ -599,6 +603,7 @@ pub(crate) fn to(app: &mut SolveApp, proj: &Proj, p: Pos2) {
             app.session.drag_preview = None;
             app.viewport.joint_motions = None;
             app.viewport.joint_handles = Some(mode);
+            crate::joint_follow::clear(app);
             return;
         }
         Frames::Applied { step: Some((len, doc)), .. }
@@ -658,9 +663,16 @@ pub(crate) fn to(app: &mut SolveApp, proj: &Proj, p: Pos2) {
                         let value = if joint.kind.is_angle(d.axis.index) { wanted.to_degrees() } else { wanted };
                         let own = if step.is_some() { app.session.undo.pop() } else { None };
                         let before = app.session.doc.clone();
-                        let reply =
-                            app.run("joint.drive", json!({"joint":d.axis.joint,"index":d.axis.index,"value":value,"quiet":true,"continuous":true}));
-                        let pushed = reply.is_ok() && !Arc::ptr_eq(&before, &app.session.doc);
+                        // `frame`: the engine leaves what reads named joint values as it was until
+                        // the release, and only the drag's first frame adds an undo step: a frame
+                        // pushed one when the step on top goes back to the design before it.
+                        let reply = app.run(
+                            "joint.drive",
+                            json!({"joint":d.axis.joint,"index":d.axis.index,"value":value,"quiet":true,"continuous":true,"frame":true}),
+                        );
+                        let pushed = reply.is_ok()
+                            && !Arc::ptr_eq(&before, &app.session.doc)
+                            && app.session.undo.last().is_some_and(|s| Arc::ptr_eq(&s.doc, &before));
                         if let Some(own_step) = own {
                             if pushed {
                                 app.session.undo.pop();
@@ -696,6 +708,10 @@ pub(crate) fn to(app: &mut SolveApp, proj: &Proj, p: Pos2) {
         }
         d.last_world = now;
     }
+    if let Frames::Shown(sh) = &d.frames {
+        let start = crate::joint_follow::Start { design: &sh.design, document_id: &sh.document_id, world: &sh.world, pending: &sh.pending };
+        crate::joint_follow::frame(app, start, &sh.pose, || release_command(&d));
+    }
     mode.drag = Some(d);
     app.viewport.joint_handles = Some(mode);
 }
@@ -705,16 +721,12 @@ pub(crate) fn end_drag(app: &mut SolveApp) {
     if let Some(d) = mode.drag.take() {
         app.session.drag_preview = None;
         app.viewport.joint_motions = None;
-        match d.frames {
+        match &d.frames {
             Frames::Shown(sh) => {
                 if Arc::ptr_eq(&sh.design, &app.session.doc)
-                    && let Some(reached) = sh.last_value
-                    && (reached - d.initial).abs() > 1e-10
-                    && let Some(joint) = app.session.doc.assembly.joints.iter().find(|j| j.id == d.axis.joint)
+                    && let Some((command, params)) = release_command(&d)
                 {
-                    let value = if joint.kind.is_angle(d.axis.index) { reached.to_degrees() } else { reached };
-                    let reply =
-                        app.run("joint.drive", json!({"joint":d.axis.joint,"index":d.axis.index,"value":value,"quiet":true,"continuous":true}));
+                    let reply = crate::joint_follow::release(app, &command, params);
                     if let Ok(reply) = reply
                         && let Some(why) = crate::dialogs_assembly::drive_stop(&reply)
                     {
@@ -723,14 +735,32 @@ pub(crate) fn end_drag(app: &mut SolveApp) {
                 }
             }
             Frames::Applied { checkpoint, .. } => {
+                // The release builds what reads the joint values the frames held.
+                if let Err(e) = app.session.end_joint_value_hold() {
+                    app.set_status(e.to_string(), true);
+                }
                 if let Some(checkpoint) = checkpoint {
                     let _ = app.session.execute("edit.restore_checkpoint", &json!({"checkpoint":checkpoint,"forget":true}));
                 }
             }
         }
+        crate::joint_follow::clear(app);
         mode.refresh(app);
     }
     app.viewport.joint_handles = Some(mode);
+}
+
+/// The command the release would run with the drag where its last frame left it: one
+/// `joint.drive` of the dragged axis to the value that frame reached (degrees for an angle). It
+/// reads only the drag's own copy of the design, so it can be asked for mid-drag as well as at
+/// the release. `None` before a frame moved the joint, back where the drag began, and for a drag
+/// whose frames run on the design.
+fn release_command(d: &Drag) -> Option<(String, serde_json::Value)> {
+    let Frames::Shown(sh) = &d.frames else { return None };
+    let reached = sh.last_value.filter(|reached| (reached - d.initial).abs() > 1e-10)?;
+    let joint = sh.design.assembly.joints.iter().find(|j| j.id == d.axis.joint)?;
+    let value = if joint.kind.is_angle(d.axis.index) { reached.to_degrees() } else { reached };
+    Some(("joint.drive".to_string(), json!({"joint":d.axis.joint,"index":d.axis.index,"value":value,"quiet":true,"continuous":true})))
 }
 
 /// Draws the Move handles: each axis with its dashed line and arrows or, during a drag, only the
@@ -1515,6 +1545,126 @@ mod tests {
             assert_eq!(h.app.session.visibility, shown_before, "the next undo takes back that edit ({hide})");
             assert_eq!(value(&h), at_rest, "and only that edit ({hide})");
         }
+    }
+
+    /// A handle drag on the design sends its frames with `frame`: a box whose height reads the
+    /// slider's named value stays as it was while the part moves, the release builds it once for
+    /// where the drag ended, and the drag is one undo step on top of the edit before it.
+    #[test]
+    fn a_handle_drag_on_the_design_leaves_what_reads_the_joint_value_until_the_release() {
+        let (mut h, joint) = assembly("slider", Vec3::X, false);
+        let selection = h.app.session.selection.clone();
+        h.app.run("parameters.name_joint_value", json!({"joint":joint,"name":"slide"})).unwrap();
+        h.app.run("component.create", json!({"name":"Reader"})).unwrap();
+        h.app.run("solid.box", json!({"length":4,"width":4,"height":"slide + 1 mm","corner":[100,0,0],"body_name":"Reader"})).unwrap();
+        h.app.run("component.activate", json!({"component":"root"})).unwrap();
+        h.app.run("contact.enable_sets", json!({"enabled":true})).unwrap();
+        h.app.session.selection = selection;
+        h.app.start("occurrence.move");
+        h.frames(3);
+        let a = h.app.viewport.joint_handles.as_ref().unwrap().axes[0].clone();
+        let proj = projection(&h);
+        let r = radius(&proj, &a).unwrap();
+        let start = a.origin + a.axis * r * 0.7;
+        let (from, to) = (proj.to_screen(start).unwrap(), proj.to_screen(start + a.axis * 10.).unwrap());
+        let value = |h: &Harness| joints::joint_values(&h.app.session.doc.assembly).get(&joint).and_then(|q| q.first()).copied();
+        let reader = |h: &Harness| h.app.session.model.state().body("Reader").and_then(|b| b.volume()).unwrap_or(f64::NAN);
+        let (undo, at_rest, volume) = (h.app.session.undo.len(), value(&h), reader(&h));
+        assert!(volume.is_finite(), "the reader is built");
+        pointer(&mut h, from, true);
+        move_to(&mut h, to);
+        assert!(active(&h.app) && began_on(&h.app).is_none(), "the drag's frames run on the design");
+        assert_ne!(value(&h), at_rest, "a frame moved the part");
+        assert!((reader(&h) - volume).abs() < 1e-9, "the reader stays as it was while the drag runs: {} -> {}", volume, reader(&h));
+        assert_eq!(h.app.session.undo.len(), undo + 1, "one undo step for the drag");
+        pointer(&mut h, to, false);
+        assert!(!active(&h.app), "the release ends the drag");
+        let moved = value(&h).unwrap_or(f64::NAN) - at_rest.unwrap_or(f64::NAN);
+        let released = reader(&h);
+        assert!((released - volume - 16.0 * moved).abs() < 1e-6, "the release builds the reader once for the value: {volume} -> {released}");
+        assert_eq!(h.app.session.undo.len(), undo + 1, "the release adds no step");
+        h.app.run("edit.undo", json!({})).unwrap();
+        assert_eq!(value(&h), at_rest, "undo takes the drag back");
+        assert!((reader(&h) - volume).abs() < 1e-9, "and the reader with it");
+        assert!(h.app.session.doc.find_component("Reader").is_some(), "and only the drag");
+    }
+
+    /// A shown handle drag rebuilds what reads the slider's named value while it goes, and the
+    /// release takes that build.
+    #[test]
+    fn handle_drag_with_a_reader_follows_and_the_release_is_primed() {
+        let (mut h, joint) = assembly("slider", Vec3::X, false);
+        let selection = h.app.session.selection.clone();
+        h.app.run("parameters.name_joint_value", json!({"joint":joint,"name":"slide"})).unwrap();
+        h.app.run("component.create", json!({"name":"Reader"})).unwrap();
+        h.app.run("solid.box", json!({"length":4,"width":4,"height":"slide + 1 mm","corner":[100,0,0],"body_name":"Reader"})).unwrap();
+        h.app.run("component.activate", json!({"component":"root"})).unwrap();
+        h.app.session.selection = selection;
+        h.app.start("occurrence.move");
+        h.frames(3);
+        let a = h.app.viewport.joint_handles.as_ref().unwrap().axes[0].clone();
+        let proj = projection(&h);
+        let r = radius(&proj, &a).unwrap();
+        let start = a.origin + a.axis * r * 0.7;
+        let (from, to) = (proj.to_screen(start).unwrap(), proj.to_screen(start + a.axis * 10.).unwrap());
+        let reader = |h: &Harness| h.app.session.model.state().body("Reader").and_then(|b| b.volume()).unwrap_or(f64::NAN);
+        let (undo, volume) = (h.app.session.undo.len(), reader(&h));
+        pointer(&mut h, from, true);
+        move_to(&mut h, to);
+        let world = began_on(&h.app).expect("shown frames").1.clone();
+        let followed = h.app.viewport.joint_follow.world_over(&world).expect("the reader follows").clone();
+        let shown = followed.body("Reader").and_then(|b| b.volume()).unwrap_or(f64::NAN);
+        assert!((shown - volume).abs() > 1.0, "{volume} -> {shown}");
+        assert!((reader(&h) - volume).abs() < 1e-9, "the design's reader is as it was");
+        h.app.session.model.cache = Default::default();
+        let built = h.app.session.model.recomputed;
+        pointer(&mut h, to, false);
+        assert!(!active(&h.app));
+        assert_eq!(h.app.session.model.recomputed, built, "nothing built again");
+        assert!((reader(&h) - shown).abs() < 1e-9);
+        assert_eq!(h.app.session.undo.len(), undo + 1);
+    }
+
+    /// Handles dropped under a drag, with what the window keeps of a design, leave no
+    /// follow behind: its hint goes, its job is not read and the waiting request never starts.
+    #[test]
+    fn handles_dropped_mid_drag_leave_no_follow_job_or_hint() {
+        let (mut h, joint) = assembly("slider", Vec3::X, false);
+        let selection = h.app.session.selection.clone();
+        h.app.run("parameters.name_joint_value", json!({"joint":joint,"name":"slide"})).unwrap();
+        h.app.run("component.create", json!({"name":"Reader"})).unwrap();
+        h.app.run("solid.box", json!({"length":4,"width":4,"height":"slide + 1 mm","corner":[100,0,0],"body_name":"Reader"})).unwrap();
+        h.app.run("component.activate", json!({"component":"root"})).unwrap();
+        h.app.session.selection = selection;
+        h.app.start("occurrence.move");
+        h.frames(3);
+        let a = h.app.viewport.joint_handles.as_ref().unwrap().axes[0].clone();
+        let proj = projection(&h);
+        let start = a.origin + a.axis * radius(&proj, &a).unwrap() * 0.7;
+        let at = |along: f64| proj.to_screen(start + a.axis * along).unwrap();
+        // A first job over budget puts the hint up.
+        h.app.viewport.joint_follow.slow_by = 1000;
+        pointer(&mut h, at(0.), true);
+        move_to(&mut h, at(6.));
+        assert!(h.app.status.as_ref().is_some_and(|s| s.0.contains("follow when you let go")), "{:?}", h.app.status);
+        // The next one is held, and one more request waits for it.
+        let (go, gate) = std::sync::mpsc::channel::<()>();
+        h.app.apply_gate = Some(Arc::new(std::sync::Mutex::new(gate)));
+        h.app.apply_off_thread = Some(std::time::Duration::ZERO);
+        move_to(&mut h, at(10.));
+        crate::test_support::skip_wall_clock(crate::joint_follow::FOLLOW_REST_MS as f64 + 50.0);
+        h.frame();
+        move_to(&mut h, at(14.));
+        assert!(h.app.viewport.joint_follow.job.is_some() && h.app.viewport.joint_follow.pending.is_some());
+        let started = h.app.viewport.joint_follow.started;
+        h.app.viewport.forget_design();
+        assert!(h.app.viewport.joint_handles.is_none(), "the drag went with the handles");
+        h.frame();
+        assert!(h.app.viewport.joint_follow.job.is_none() && h.app.viewport.joint_follow.pending.is_none(), "forgotten");
+        assert!(!h.app.status.as_ref().is_some_and(|s| s.0.contains("follow when you let go")), "{:?}", h.app.status);
+        let _ = go.send(());
+        h.frames(3);
+        assert_eq!(h.app.viewport.joint_follow.started, started, "nothing starts afterwards");
     }
 
     /// Two flexible occurrences of one hinge design, both held still: `hinge:1` where its design
