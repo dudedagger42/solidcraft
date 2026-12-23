@@ -307,9 +307,27 @@ impl Headless {
         // Run for real, taking what the copy computed. A command that failed there fails here
         // too, with the session's own error.
         let before = self.session.model.kept();
-        self.session.model.keep(Some(kept));
+        let mutant = MUTANT.with(|m| m.get());
+        if mutant == 1 || mutant == 2 {
+            // The shared cache lost everything the copy computed; the count stays.
+            let mut cache = self.session.model.cache.lock().unwrap();
+            let built = cache.built;
+            *cache = Default::default();
+            cache.built = built;
+        }
+        if mutant != 1 {
+            self.session.model.keep(Some(kept));
+        }
         let result = self.session.execute(id, params).map_err(|e| e.to_string());
-        self.session.model.keep(before);
+        if mutant == 4 {
+            let _ = self.session.execute(id, params);
+        }
+        if mutant != 3 {
+            self.session.model.keep(before);
+        }
+        if mutant == 5 {
+            self.session.revision += 1;
+        }
         result
     }
     fn panel_sequence(&mut self, method: &str, p: &Value, steps: &[Value]) -> Result<Value, String> {
@@ -350,6 +368,11 @@ impl Headless {
             Ok(json!(results))
         }
     }
+}
+
+thread_local! {
+    /// Scratch only: which deliberate fault `execute_cancellable` has.
+    pub(crate) static MUTANT: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
 }
 
 /// These make no undo step, yet rebuild the design, which can take long. They write nothing

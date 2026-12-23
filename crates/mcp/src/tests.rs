@@ -11699,3 +11699,39 @@ fn strict_mcp_suggestions_guide_common_agent_mistakes_without_fuzzing() {
     let e = err_text(&mut s, "screenshot", json!({"camera": {"target": [0, 0, 0], "yaw": 0.5, "pitch": 0.5, "distance": 50, "fov": 32}}));
     assert!(e.contains("radians") && e.contains("0.56"), "{e}");
 }
+
+#[test]
+fn zz_mutant_0_none_must_pass() {
+    crate::backend::MUTANT.with(|m| m.set(0));
+    a_cancellable_headless_command_builds_each_feature_once_and_leaves_no_trace();
+}
+
+#[test]
+fn zz_mutant_1_results_thrown_away_must_fail() {
+    crate::backend::MUTANT.with(|m| m.set(1));
+    a_cancellable_headless_command_builds_each_feature_once_and_leaves_no_trace();
+}
+
+#[test]
+fn zz_mutant_2_cache_lost_kept_used_must_pass() {
+    crate::backend::MUTANT.with(|m| m.set(2));
+    a_cancellable_headless_command_builds_each_feature_once_and_leaves_no_trace();
+}
+
+#[test]
+fn zz_mutant_3_kept_left_behind_must_fail() {
+    crate::backend::MUTANT.with(|m| m.set(3));
+    a_cancellable_headless_command_builds_each_feature_once_and_leaves_no_trace();
+}
+
+#[test]
+fn zz_mutant_4_run_twice_must_fail() {
+    crate::backend::MUTANT.with(|m| m.set(4));
+    a_cancellable_headless_command_builds_each_feature_once_and_leaves_no_trace();
+}
+
+#[test]
+fn zz_mutant_5_revision_moved_must_fail() {
+    crate::backend::MUTANT.with(|m| m.set(5));
+    a_cancellable_headless_command_builds_each_feature_once_and_leaves_no_trace();
+}
