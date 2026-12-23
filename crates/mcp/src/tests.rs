@@ -11699,3 +11699,10 @@ fn strict_mcp_suggestions_guide_common_agent_mistakes_without_fuzzing() {
     let e = err_text(&mut s, "screenshot", json!({"camera": {"target": [0, 0, 0], "yaw": 0.5, "pitch": 0.5, "distance": 50, "fov": 32}}));
     assert!(e.contains("radians") && e.contains("0.56"), "{e}");
 }
+
+#[test]
+fn zz_a_cancellable_headless_repeated() {
+    for _ in 0..20 {
+        a_cancellable_headless_command_builds_each_feature_once_and_leaves_no_trace();
+    }
+}

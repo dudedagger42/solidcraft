@@ -307,7 +307,7 @@ impl Headless {
         // Run for real, taking what the copy computed. A command that failed there fails here
         // too, with the session's own error.
         let before = self.session.model.kept();
-        self.session.model.keep(Some(kept));
+        drop(kept);
         let result = self.session.execute(id, params).map_err(|e| e.to_string());
         self.session.model.keep(before);
         result
