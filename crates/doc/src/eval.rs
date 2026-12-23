@@ -12421,8 +12421,8 @@ impl Model {
         let mut back: Option<overlap::Refused> = None;
         // The model as it was before each feature ran, for the features a pattern copies.
         let mut before_states: SourceStates = SourceStates::new();
-        // A feature index whose check was stopped: the results from there on must be checked
-        // again, as a refusal's are (without a refusal to carry).
+        // A feature index whose check, or whose own build, was stopped: the results from there on
+        // must be made again, as a refusal's are (without a refusal to carry).
         let mut cancelled_from: Option<usize> = None;
         // The forms let go below while a feature's check still ran beside the features after it.
         // A step's check makes its body's SMLib form when its thread gets to it
@@ -12467,7 +12467,7 @@ impl Model {
                             continue 'pass;
                         }
                         overlap::Settlement::Cancelled { from } => {
-                            cancelled_from = Some(from);
+                            cancelled_from = Some(cancelled_from.map_or(from, |earlier| earlier.min(from)));
                             break 'pass;
                         }
                     }
@@ -13405,8 +13405,19 @@ impl Model {
                 let lost_projections = lost_projections.filter(|_| error.is_some());
                 let refused_faces = refused_faces.filter(|_| error.is_some());
                 // A panic is no result to reuse: the kernel was replaced after it. Work its watcher
-                // stopped may have been cut short (a boolean that gave up): it is not kept either.
-                if !self.no_cache && !watched.cancelled() && !internal && !(unretried && error.is_some()) && (!replayed || self.kept.0.is_some()) {
+                // stopped may have been cut short (a boolean that gave up): it is not kept either, nor
+                // is work the kernel's own stop cut short, whose features are evaluated again.
+                let cut_short = !replayed && kernel::stop_token().is_some_and(|token| token.is_cancelled());
+                if cut_short {
+                    cancelled_from.get_or_insert(i);
+                }
+                if !self.no_cache
+                    && !watched.cancelled()
+                    && !cut_short
+                    && !internal
+                    && !(unretried && error.is_some())
+                    && (!replayed || self.kept.0.is_some())
+                {
                     let whole = CachedEval {
                         error: error.clone(),
                         error_code: error_code.clone(),
@@ -13475,7 +13486,7 @@ impl Model {
                         continue 'pass;
                     }
                     overlap::Settlement::Cancelled { from } => {
-                        cancelled_from = Some(from);
+                        cancelled_from = Some(cancelled_from.map_or(from, |earlier| earlier.min(from)));
                         break 'pass;
                     }
                 }
@@ -13492,7 +13503,8 @@ impl Model {
             self.param_errors = base_perr;
         }
         if let Some(from) = cancelled_from {
-            // A stopped check proves nothing about its feature: those results are checked again.
+            // A stopped check, or a stopped build, proves nothing about its feature: those results
+            // are made again.
             for r in out.iter_mut().skip(from) {
                 r.stale = true;
             }

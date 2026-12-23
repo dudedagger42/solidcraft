@@ -7044,6 +7044,14 @@ impl Session {
         }
     }
 
+    /// This design as one of its own, to open in a tab while this session stays: the same document
+    /// and model (nothing is evaluated, and its meshes are ready), saved, with a stop, a session
+    /// id and a document id of its own. [`Session::scratch`] shares all three with the session it
+    /// is taken from, so closing one tab opened from it would stop the work of every other.
+    pub fn as_new_design(&self) -> Session {
+        Session { linked_bodies: self.linked_bodies, ..Self::with_model(self.doc.clone(), self.visibility.clone(), self.model.clone()) }
+    }
+
     /// The active render camera: a pending viewport request (`camera`) if set, otherwise the last
     /// explicit render camera (`render_camera`) retained after the viewport consumed it.
     pub fn effective_render_camera(&self) -> Option<solidcraft_viewport::Camera> {

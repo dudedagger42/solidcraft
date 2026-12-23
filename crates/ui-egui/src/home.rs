@@ -704,13 +704,12 @@ fn want(h: &mut HomeState, key: &str) {
     }
 }
 
-/// Open a built-in sample (a copy of the design made for its picture).
+/// Open a built-in sample: a design of its own, made from the one kept for its picture.
 pub fn open_sample(app: &mut SolveApp, i: usize) {
     match app.home.samples.get(&i) {
         Some(s) => {
-            let mut copy = s.scratch();
-            copy.mark_saved();
-            crate::documents::adopt(app, copy);
+            let design = s.as_new_design();
+            crate::documents::adopt(app, design);
             app.home.open = false;
         }
         None if i < solidcraft_engine::sample::samples().len() => {
