@@ -1935,7 +1935,9 @@ pub(crate) mod counts {
 
     /// Pairs of bodies intersected for the volume they share since the last call.
     pub(crate) fn take_intersected() -> usize {
-        INTERSECTED.with(|c| c.replace(0))
+        let n = INTERSECTED.with(|c| c.replace(0));
+        eprintln!("PROBE {:?} INTERSECTED {n}", std::thread::current().name());
+        n
     }
 
     pub(crate) fn depth_work(n: usize) {
@@ -1944,7 +1946,9 @@ pub(crate) mod counts {
 
     /// Work spent searching for the depth of pairs since the last call.
     pub(crate) fn take_depth_work() -> usize {
-        DEPTH_WORK.with(|c| c.replace(0))
+        let n = DEPTH_WORK.with(|c| c.replace(0));
+        eprintln!("PROBE {:?} DEPTH_WORK {n}", std::thread::current().name());
+        n
     }
 
     pub(crate) fn stretch() {
