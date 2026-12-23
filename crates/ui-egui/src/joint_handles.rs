@@ -1600,7 +1600,7 @@ mod tests {
         h.app.run("solid.box", json!({"length":4,"width":4,"height":"slide + 1 mm","corner":[100,0,0],"body_name":"Reader"})).unwrap();
         h.app.run("component.activate", json!({"component":"root"})).unwrap();
         h.app.session.selection = selection;
-        h.app.start("occurrence.move");
+        move_with_handles(&mut h);
         h.frames(3);
         let a = h.app.viewport.joint_handles.as_ref().unwrap().axes[0].clone();
         let proj = projection(&h);
@@ -1636,7 +1636,7 @@ mod tests {
         h.app.run("solid.box", json!({"length":4,"width":4,"height":"slide + 1 mm","corner":[100,0,0],"body_name":"Reader"})).unwrap();
         h.app.run("component.activate", json!({"component":"root"})).unwrap();
         h.app.session.selection = selection;
-        h.app.start("occurrence.move");
+        move_with_handles(&mut h);
         h.frames(3);
         let a = h.app.viewport.joint_handles.as_ref().unwrap().axes[0].clone();
         let proj = projection(&h);
