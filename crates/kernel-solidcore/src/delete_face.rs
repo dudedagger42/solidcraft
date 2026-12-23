@@ -1696,7 +1696,7 @@ fn cone_run(body: &Body, faces: &[usize], past_floor: bool) -> Result<ConeRun> {
     // the two share is measured on its own then.
     if 1e-9 * before > 1e-6 * plug_volume {
         let way = plug_way(body, &tool)?;
-        if !matches!(way, ConeRun::Not) {
+        if matches!(way, ConeRun::Blocked) {
             return Ok(way);
         }
     }
