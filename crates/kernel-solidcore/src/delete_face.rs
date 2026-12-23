@@ -4428,6 +4428,102 @@ mod tests {
         assert!(with_plug_failing(&[BoolOp::Intersect], || delete_top(&small)).is_ok());
     }
 
+    /// Probe only, not for the PR: chamfered pins of many sizes, free, or with a roof or a rib at
+    /// several heights over the top. A tip that meets something is refused; any other gives the
+    /// extension's own result, counts and volume.
+    #[test]
+    fn probe_pointed_pins_free_and_blocked() {
+        use std::f64::consts::PI;
+        let counts = |b: &crate::Body| {
+            let rec = crate::native::brep_record(b).unwrap();
+            (rec.faces.len(), rec.edges.len(), rec.vertices.len())
+        };
+        let (mut free, mut blocked, mut wrong) = (0, 0, Vec::new());
+        for r in [2.0, 3.5, 5.0, 8.0] {
+            for h in [4.0, 10.0, 25.0] {
+                for c in [0.5, 1.0, 1.5] {
+                    let tip = r - c;
+                    // gap over the pin's top; none, or as a share of the tip's height
+                    for (over, rib) in [(None, false), (Some(0.125), false), (Some(0.5), false), (Some(0.975), false), (Some(0.995), false), (Some(1.025), false), (Some(2.0), false), (Some(0.5), true), (Some(1.05), true)] {
+                        let what = format!("r {r} h {h} c {c} over {over:?} rib {rib}");
+                        let plate = box_solid(Vec3::ZERO, Vec3::new(60.0, 50.0, 5.0)).unwrap();
+                        let top_z = 5.0 + h;
+                        let pin = cylinder(Vec3::new(30.0, 25.0, 5.0), Vec3::Z, r, h).unwrap();
+                        let pinned = boolean(&plate, &pin, BoolOp::Union).unwrap().unwrap();
+                        let mut part = chamfer(&pinned, &[Vec3::new(30.0 + r, 25.0, top_z)], c).unwrap();
+                        if let Some(share) = over {
+                            let z = top_z + share * tip;
+                            let wall = box_solid(Vec3::new(0.0, 0.0, 5.0), Vec3::new(5.0, 50.0, z + 3.0)).unwrap();
+                            let (y0, y1) = if rib { (24.0, 26.0) } else { (0.0, 50.0) };
+                            let roof = box_solid(Vec3::new(0.0, y0, z), Vec3::new(60.0, y1, z + 3.0)).unwrap();
+                            part = boolean(&part, &wall, BoolOp::Union).unwrap().unwrap();
+                            part = boolean(&part, &roof, BoolOp::Union).unwrap().unwrap();
+                        }
+                        let top = faces_where(&part, |p| (p.z - top_z).abs() < 1e-6 && (p.x - 30.0).abs() < r && (p.y - 25.0).abs() < r);
+                        assert_eq!(top.len(), 1, "{what}: {top:?}");
+                        let got = delete_faces(&part, &top);
+                        if over.is_some_and(|s| s < 1.0) {
+                            blocked += 1;
+                            match got {
+                                Err(e) if e.to_string().contains(super::CONE_OVERLAP) => {}
+                                other => wrong.push(format!("{what}: not refused: {:?}", other.map(|b| counts(&b)).map_err(|e| e.to_string()))),
+                            }
+                            continue;
+                        }
+                        free += 1;
+                        let rec = crate::native::brep_record(&part).unwrap();
+                        let del: std::collections::BTreeSet<usize> = top.iter().copied().collect();
+                        let main = super::heal_extending_curved(&part, &rec, &del).unwrap().unwrap();
+                        match got {
+                            Ok(b) => {
+                                let added = b.volume_at(1e-3).unwrap() - part.volume_at(1e-3).unwrap();
+                                let want = PI * tip.powi(3) / 3.0;
+                                if counts(&b) != counts(&main) || (added - want).abs() > 1e-4 * want {
+                                    wrong.push(format!("{what}: {:?} vs {:?}, added {added} vs {want}", counts(&b), counts(&main)));
+                                }
+                            }
+                            Err(e) => wrong.push(format!("{what}: {e}")),
+                        }
+                    }
+                }
+            }
+        }
+        println!("PROBE free {free} blocked {blocked} wrong {}", wrong.len());
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// Probe only: other flat picks (a blind chamfered hole's wall with its floor, a post's top,
+    /// a chamfered square boss's top) give the extension's counts wherever it heals them.
+    #[test]
+    fn probe_other_picks_give_the_extension() {
+        let counts = |b: &crate::Body| {
+            let rec = crate::native::brep_record(b).unwrap();
+            (rec.faces.len(), rec.edges.len(), rec.vertices.len())
+        };
+        let mut n = 0;
+        for (r, depth, thick) in [(3.0, 6.0, 20.0), (4.0, 8.0, 20.0), (5.0, 10.0, 30.0), (3.0, 12.0, 20.0)] {
+            for c in [0.5, 1.0] {
+                let plate = box_solid(Vec3::ZERO, Vec3::new(40.0, 30.0, thick)).unwrap();
+                let bore = cylinder(Vec3::new(20.0, 15.0, thick - depth), Vec3::Z, r, depth).unwrap();
+                let holed = boolean(&plate, &bore, BoolOp::Cut).unwrap().unwrap();
+                let part = chamfer(&holed, &[Vec3::new(20.0 + r, 15.0, thick)], c).unwrap();
+                let mut pick = cylinder_faces(&part);
+                pick.extend(faces_where(&part, |p| (p.z - (thick - depth)).abs() < 1e-6));
+                let rec = crate::native::brep_record(&part).unwrap();
+                let del: std::collections::BTreeSet<usize> = pick.iter().copied().collect();
+                let main = super::heal_extending_curved(&part, &rec, &del).unwrap();
+                let got = delete_faces(&part, &pick);
+                println!("PROBE hole r {r} d {depth} c {c}: main {:?} now {:?}", main.as_ref().map(&counts), got.as_ref().map(&counts).map_err(|e| e.to_string()));
+                if let (Some(main), Ok(got)) = (&main, &got) {
+                    assert_eq!(counts(got), counts(main), "r {r} d {depth} c {c}");
+                    n += 1;
+                }
+            }
+        }
+        println!("PROBE holes compared {n}");
+        assert!(n > 0);
+    }
+
     /// The cone run's result is taken only where the neighbours' extension does not heal: it finds
     /// nothing, or fails. With no cone either, the refusal or the extension's error stands.
     #[test]
