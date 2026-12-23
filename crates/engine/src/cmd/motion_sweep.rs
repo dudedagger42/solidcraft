@@ -419,6 +419,13 @@ pub(super) fn find_limits(s: &mut Session, p: &Value) -> Result<Value> {
 /// Drive the value `sw` names from `sw.from` toward `sw.to` on a copy of `s`, checking the pairs
 /// of `geometry` at each sample, and bisect the first contact.
 fn run(s: &Session, mut geometry: ContactGeometry, sw: Sweep, cmd: &str) -> Result<Swept> {
+    struct Took(web_time::Instant);
+    impl Drop for Took {
+        fn drop(&mut self) {
+            eprintln!("PROBE {:?} one way {:?}", std::thread::current().name(), self.0.elapsed());
+        }
+    }
+    let _took = Took(web_time::Instant::now());
     let Sweep { id, index, from, to, step, refine, report_gaps, budget, deadline, free } = sw;
     let (dofs, angle) =
         s.doc.assembly.joints.iter().find(|j| j.id == id).map(|j| (j.kind.dofs().len(), j.kind.is_angle(index))).ok_or_else(|| bad(cmd, "joint"))?;
