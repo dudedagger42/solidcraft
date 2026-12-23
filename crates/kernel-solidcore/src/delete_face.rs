@@ -1012,7 +1012,7 @@ fn heal_selection_joining(body: &Body, faces: &[usize], join: Join<'_>) -> Resul
                 // a failure, not a wrong pick: certified proofs may still make the booleans
                 Ok(ConeRun::Unchecked) => return Err(cone_unchecked()),
                 Ok(ConeRun::Not) => None,
-                Err(e) if stopped() || is_cone_unchecked(&e) => return Err(e),
+                Err(e) if stopped() => return Err(e),
                 Err(e) => {
                     log::debug!("delete_faces: the cone run failed: {e}");
                     None
@@ -1696,7 +1696,7 @@ fn cone_run(body: &Body, faces: &[usize], past_floor: bool) -> Result<ConeRun> {
     // the two share is measured on its own then.
     if 1e-9 * before > 1e-6 * plug_volume {
         let way = plug_way(body, &tool)?;
-        if !matches!(way, ConeRun::Not) {
+        if matches!(way, ConeRun::Blocked) {
             return Ok(way);
         }
     }
