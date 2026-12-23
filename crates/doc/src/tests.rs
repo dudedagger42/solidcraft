@@ -10514,6 +10514,7 @@ fn joint_value_doc(value: f64, pair: bool) -> Document {
             base_exprs: Vec::new(),
             starts_at: None,
             constraint: None,
+            center_faces: false,
         });
     }
     doc

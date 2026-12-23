@@ -21632,6 +21632,7 @@ fn joint_value_change_recomputes_only_the_reader() {
         base_exprs: Vec::new(),
         starts_at: None,
         constraint: None,
+        center_faces: false,
     });
     for (i, height) in ["10", "slide + 1 mm", "10", "10"].into_iter().enumerate() {
         doc.add_feature(
