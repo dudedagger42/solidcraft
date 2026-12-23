@@ -2117,6 +2117,42 @@ mod tests {
         assert!(!app.session.is_dirty());
     }
 
+    /// Every tab opened from a sample is a design of its own: closing one stops nothing of the
+    /// others, nor of the next one opened from the same sample (#37271). The sketch edit rebuilds
+    /// off the window thread, as in the window.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_sample_opened_again_after_its_tab_closed_rebuilds_after_a_sketch_edit() {
+        solidcraft_engine_app::install();
+        let mut h = crate::scenario::Harness::new();
+        h.app.home.samples.insert(0, make("sample:0").2.unwrap());
+        open_sample(&mut h.app, 0);
+        let first = (h.app.session.stop_token(), h.app.session.uid, h.app.session.document_id.clone());
+        crate::documents::close(&mut h.app, 0, true);
+        assert!(first.0.is_stopped(), "the closed design's work stops");
+        open_sample(&mut h.app, 0);
+        assert_eq!(h.app.session.doc.name, "Sample Plate");
+        assert!(!h.app.session.is_dirty());
+
+        let holes = h.app.session.doc.features.iter().find(|f| f.name == "Holes").unwrap().id;
+        h.app.edit_sketch(holes);
+        let moves = serde_json::json!({"moves": [{"near": [12, 25], "to": [14, 25]}, {"near": [68, 25], "to": [66, 25]}]});
+        h.app.run("sketch.move_points", moves).unwrap();
+        h.app.apply_off_thread = Some(std::time::Duration::ZERO);
+        h.app.run("sketch.finish", serde_json::json!({})).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while (h.app.session.needs_sketch_finish_evaluation() || !h.app.sketch_refreshes.is_empty()) && std::time::Instant::now() < deadline {
+            h.frames(1);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(!h.app.session.needs_sketch_finish_evaluation(), "the rebuild ended");
+        let failed: Vec<_> = h.app.session.model.results.iter().filter_map(|r| Some((r.name.clone(), r.error.clone()?))).collect();
+        assert!(failed.is_empty(), "every feature after the sketch is rebuilt: {failed:?}");
+        assert!(!h.app.session.stop_token().is_stopped());
+        assert_ne!(h.app.session.uid, first.1, "what the window keeps by design is not the closed one's");
+        assert_ne!(h.app.session.document_id, first.2);
+    }
+
     /// The gear, Ctrl+, and Home's own links open Preferences over Home, not after leaving it.
     #[test]
     fn preferences_and_shortcuts_open_over_home() {

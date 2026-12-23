@@ -7317,3 +7317,52 @@ fn editing_a_chamfers_angle_beside_its_second_distance_is_refused_not_ignored() 
     let error = s.execute("timeline.edit", &json!({"feature": "Ch", "set": {"distance2": "1"}})).unwrap_err().to_string();
     assert!(error.contains("not both"), "{error}");
 }
+
+/// Work stopped before it answered is no result of the design: it is not saved, and the same
+/// design is evaluated again rather than taken from the cache (#37271).
+#[test]
+fn features_evaluated_under_a_stop_are_not_saved_and_are_evaluated_again() {
+    let mut s = Session::default();
+    s.run_script(&crate::sample::script()).unwrap();
+    let failed = |s: &Session| s.model.results.iter().filter_map(|r| r.error.clone()).collect::<Vec<_>>();
+    assert_eq!(failed(&s), Vec::<String>::new());
+    let stop = solidcraft_kernel::Stop::new();
+    stop.stop();
+    let _ = stop.within(|| s.execute("parameters.change", &json!({"name": "thickness", "expression": "9 mm"})));
+    assert!(failed(&s).iter().any(|e| e.contains("cancelled")), "the stop reached the kernel: {:?}", failed(&s));
+    assert!(s.model.saved(&s.doc).is_none(), "a stopped evaluation is not kept in the file");
+    s.refresh();
+    assert_eq!(failed(&s), Vec::<String>::new(), "evaluated again once nothing stops it");
+    assert!(s.model.saved(&s.doc).is_some());
+}
+
+/// A design saved by an earlier build with a stopped step kept as a feature's failure (#37271)
+/// opens as saved; Compute All and an edit of the sketch before it each build the feature.
+#[test]
+fn a_saved_cancelled_failure_clears_when_the_design_is_computed_again() {
+    let mut s = Session::default();
+    s.run_script(&crate::sample::script()).unwrap();
+    let cut = s.doc.features.iter().rposition(|f| f.name == "Holes").unwrap();
+    let mut saved = s.model.saved(&s.doc).unwrap();
+    let before = saved.records["features"][cut - 1]["state"].clone();
+    let record = saved.records["features"][cut].as_object_mut().unwrap();
+    record.insert("errored".into(), json!(true));
+    record.insert("error".into(), json!("SMLib extrude: smlib_extrude: cancelled"));
+    record.insert("state".into(), before);
+    record.remove("results");
+    let open = || Session::opened((*s.doc).clone(), Some(&saved));
+    let failed = |s: &Session| s.model.results.iter().filter(|r| r.error.is_some()).count();
+    assert_eq!(failed(&open()), 1, "opened as saved");
+
+    let mut computed = open();
+    run(&mut computed, "timeline.compute_all", json!({}));
+    assert_eq!(failed(&computed), 0, "Compute All");
+
+    let mut edited = open();
+    let sketch = edited.doc.features[cut - 1].id;
+    run(&mut edited, "sketch.edit", json!({"sketch": sketch}));
+    run(&mut edited, "sketch.move_points", json!({"moves": [{"near": [12, 25], "to": [14, 25]}]}));
+    run(&mut edited, "sketch.finish", json!({}));
+    edited.refresh();
+    assert_eq!(failed(&edited), 0, "an edit before it");
+}
