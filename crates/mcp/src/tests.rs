@@ -8954,6 +8954,7 @@ fn a_cancellable_headless_command_builds_each_feature_once_and_leaves_no_trace()
         assert!(built >= 4, "all four commands build: {built}");
         let steps = (session.undo.len(), session.redo.len());
         assert_eq!(steps, (3, 0), "an undo step for each command that worked");
+        assert!(session.model.kept().is_none(), "the copy's results are not left in the session");
         (replies, built, session.doc.clone(), session.revision, session.selection.clone())
     };
     let (direct, copied) = (run(false), run(true));
