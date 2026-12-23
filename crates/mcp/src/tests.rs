@@ -8828,6 +8828,322 @@ fn notifications_cancelled_aborts_local_headless_batch_and_rolls_back() {
     assert_eq!(doc["params"], json!([]), "rolled back parameter `a`: {doc}");
 }
 
+/// Runs the first `held` command it gets under `progress`, which waits before feature
+/// `hold_at` until something cancels it: a command that is certainly still running, however fast
+/// the machine.
+struct HeldBackend {
+    headless: Headless,
+    held: Option<&'static str>,
+    progress: std::sync::Arc<solidcraft_engine::doc::progress::Progress>,
+}
+
+impl crate::Backend for HeldBackend {
+    fn set_cancel_flag(&mut self, cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>) {
+        crate::Backend::set_cancel_flag(&mut self.headless, cancel);
+    }
+    fn take_cancel_flag(&mut self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
+        crate::Backend::take_cancel_flag(&mut self.headless)
+    }
+    fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
+        if method == "engine.execute" && self.held.is_some_and(|id| params["command"] == id) {
+            self.held = None;
+            let headless = &mut self.headless;
+            return solidcraft_engine::doc::progress::watch(self.progress.clone(), || crate::Backend::call(headless, method, params));
+        }
+        crate::Backend::call(&mut self.headless, method, params)
+    }
+    fn has_ui(&self) -> bool {
+        false
+    }
+    fn in_process(&self) -> bool {
+        true
+    }
+    fn describe(&self) -> String {
+        "headless session with a held command".into()
+    }
+}
+
+/// An `inspect_design` reply without its `revision`, which a rollback moves on, as every change does.
+fn without_revision(content: &Value) -> Value {
+    let mut design: Value = serde_json::from_str(content[0]["text"].as_str().unwrap()).unwrap();
+    assert!(design.as_object_mut().unwrap().remove("revision").is_some(), "{design}");
+    design
+}
+
+/// Two boxes, then the tool call `name`/`args`, held while `held` evaluates feature `hold_at`
+/// and cancelled by `notifications/cancelled`. The design and its undo history must be as before,
+/// and, but for a `batch`, its revision (rolling a batch back moves it, as for any failed step).
+/// Returns the cancelled call's reply.
+fn cancel_held_call(held: &'static str, hold_at: usize, name: &str, args: Value) -> Value {
+    use std::io::{BufRead, Write};
+    use std::time::{Duration, Instant};
+
+    let mut headless = Headless::new(solidcraft_engine_app::session());
+    headless.session.execute("solid.box", &json!({"length": 20, "width": 20, "height": 20, "name": "First"})).unwrap();
+    headless.session.execute("solid.box", &json!({"length": 10, "width": 10, "height": 10, "corner": [40, 0, 0], "operation": "new"})).unwrap();
+    let progress = std::sync::Arc::new(solidcraft_engine::doc::progress::Progress::default());
+    progress.hold_at(hold_at);
+    let backend = HeldBackend { headless, held: Some(held), progress: progress.clone() };
+    let (stdin, mut to_server) = std::io::pipe().unwrap();
+    let (from_server, stdout) = std::io::pipe().unwrap();
+    let server_thread = std::thread::spawn(move || {
+        let mut s = Server::new(Box::new(backend));
+        s.serve(std::io::BufReader::new(stdin), stdout).unwrap();
+    });
+    let mut replies = std::io::BufReader::new(from_server);
+    let mut send = |message: Value| writeln!(to_server, "{message}").unwrap();
+    let mut read = || {
+        let mut line = String::new();
+        replies.read_line(&mut line).unwrap();
+        serde_json::from_str::<Value>(&line).unwrap()
+    };
+    let request =
+        |id: u64, name: &str, args: Value| json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": name, "arguments": args}});
+    let cancel = |id: u64| json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": id}});
+    let inspect = json!({});
+    let revision = json!({"command": "document.revision"});
+
+    send(request(1, "inspect_design", inspect.clone()));
+    let design = read()["result"]["content"].clone();
+    send(request(2, "execute", revision.clone()));
+    let revision_before = read()["result"]["content"].clone();
+
+    send(request(3, name, args));
+    let start = Instant::now();
+    while progress.features().0 != hold_at && start.elapsed() < Duration::from_secs(60) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(progress.features().0, hold_at, "the command should be evaluating");
+
+    // Another request's id cancels nothing. `running` is answered once that line has been read.
+    send(cancel(999));
+    send(request(4, "running", json!({})));
+    assert_eq!(read()["id"], 4);
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(!progress.is_cancelled(), "a mismatched requestId must not cancel");
+
+    send(cancel(3));
+    let start = Instant::now();
+    while !progress.is_cancelled() && start.elapsed() < Duration::from_secs(30) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let reached = progress.is_cancelled();
+    // Lets a command the cancel never reached end, so the test fails instead of hanging.
+    progress.cancel();
+    let reply = read();
+    assert!(reached, "the cancel never reached the running command: {reply}");
+    assert_eq!(reply["id"], 3);
+    assert_eq!(reply["result"]["isError"], true, "{reply}");
+    assert!(reply["result"]["content"][0]["text"].as_str().unwrap().contains("cancelled"), "{reply}");
+
+    send(request(5, "inspect_design", inspect.clone()));
+    let design_after = read()["result"]["content"].clone();
+    assert_eq!(without_revision(&design_after), without_revision(&design), "the design is as it was");
+    send(request(6, "execute", revision));
+    let revision_after = read()["result"]["content"].clone();
+    if name != "batch" {
+        assert_eq!(design_after, design, "its revision too");
+        assert_eq!(revision_after, revision_before, "the revision is as it was");
+    }
+    // The undo history too: nothing to redo, and one undo takes back the second box.
+    send(request(7, "execute", json!({"command": "edit.redo"})));
+    assert_eq!(read()["result"]["isError"], true);
+    send(request(8, "execute", json!({"command": "edit.undo"})));
+    assert_ne!(read()["result"]["isError"], true);
+    send(request(9, "measure", json!({})));
+    let measured = read();
+    let measured: Value = serde_json::from_str(measured["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(measured["bodies"].as_array().unwrap().len(), 1, "{measured}");
+
+    drop(to_server);
+    server_thread.join().unwrap();
+    reply
+}
+
+/// `notifications/cancelled` stops one long headless command: nothing of it is applied.
+#[test]
+fn notifications_cancelled_stops_a_running_headless_command() {
+    let fillet = json!({"id": "solid.fillet", "params": {"edges": [[0, 0, 10]], "radius": 2}});
+    cancel_held_call("solid.fillet", 2, "call_command", fillet);
+}
+
+/// The same while an edit of an early feature rebuilds the features after it: none is left
+/// unbuilt.
+#[test]
+fn notifications_cancelled_during_a_headless_rebuild_keeps_every_body() {
+    let edit = json!({"command": "timeline.edit", "params": {"feature": "First", "set": {"height": "30"}}});
+    cancel_held_call("timeline.edit", 1, "execute", edit);
+}
+
+/// The same inside a `batch` step: the steps before it are rolled back.
+#[test]
+fn notifications_cancelled_stops_a_running_headless_batch_step() {
+    let steps = json!({"commands": [
+        {"command": "parameters.change", "params": {"name": "a", "expression": 1}},
+        {"command": "solid.box", "params": {"length": 5, "width": 5, "height": 5, "corner": [80, 0, 0], "operation": "new"}},
+    ]});
+    let reply = cancel_held_call("solid.box", 2, "batch", steps);
+    let body: Value = serde_json::from_str(reply["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(body["cancelled"], true, "{body}");
+    assert_eq!(body["rolled_back"], true, "{body}");
+}
+
+/// A cancel that comes in while the server puts the design back does not stop it: here while
+/// `batch {dry_run: true}` restores its checkpoint.
+#[test]
+fn notifications_cancelled_during_a_dry_run_restore_still_restores() {
+    use std::io::{BufRead, Write};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+
+    let wait = |flag: &AtomicBool| {
+        let start = Instant::now();
+        while !flag.load(Ordering::SeqCst) && start.elapsed() < Duration::from_secs(30) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        flag.load(Ordering::SeqCst)
+    };
+    let (held, release) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+    let mut headless = Headless::new(solidcraft_engine_app::session());
+    headless.session.execute("solid.box", &json!({"length": 20, "width": 20, "height": 20})).unwrap();
+    let (at, go) = (held.clone(), release.clone());
+    // The restore, the first time it is run anywhere, waits for the cancel to be in.
+    let check = move |id: &str, params: &Value, _: &solidcraft_engine::Session| -> Result<(), String> {
+        if id == "edit.restore_checkpoint" && params["forget"] != true && !at.swap(true, Ordering::SeqCst) {
+            wait(&go);
+        }
+        Ok(())
+    };
+    headless.session.set_command_check(Some(Arc::new(check)));
+    let (stdin, mut to_server) = std::io::pipe().unwrap();
+    let (from_server, stdout) = std::io::pipe().unwrap();
+    let server_thread = std::thread::spawn(move || {
+        let mut s = Server::new(Box::new(headless));
+        s.serve(std::io::BufReader::new(stdin), stdout).unwrap();
+    });
+    let mut replies = std::io::BufReader::new(from_server);
+    let mut send = |message: Value| writeln!(to_server, "{message}").unwrap();
+    let mut read = || {
+        let mut line = String::new();
+        replies.read_line(&mut line).unwrap();
+        serde_json::from_str::<Value>(&line).unwrap()
+    };
+    let request =
+        |id: u64, name: &str, args: Value| json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": name, "arguments": args}});
+
+    send(request(1, "inspect_design", json!({})));
+    let design = read()["result"]["content"].clone();
+    let step = json!({"command": "solid.box", "params": {"length": 5, "width": 5, "height": 5, "corner": [80, 0, 0], "operation": "new"}});
+    send(request(2, "batch", json!({"dry_run": true, "commands": [step]})));
+    assert!(wait(&held), "the restore should have started");
+    send(json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 2}}));
+    // `running` is answered once the cancel's line has been read.
+    send(request(3, "running", json!({})));
+    assert_eq!(read()["id"], 3);
+    release.store(true, Ordering::SeqCst);
+    let reply = read();
+    let body: Value = serde_json::from_str(reply["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(body["rolled_back"], true, "{body}");
+    send(request(4, "inspect_design", json!({})));
+    assert_eq!(without_revision(&read()["result"]["content"]), without_revision(&design), "the design is as it was");
+
+    drop(to_server);
+    server_thread.join().unwrap();
+}
+
+/// A command asked for once its request is cancelled does not run at all, in a headless session
+/// (`--headless`) or the one `Auto` keeps while no app is running. With the flag detached, as for
+/// the server's own rollbacks, it runs.
+#[test]
+fn a_headless_command_asked_for_after_the_cancel_does_not_run() {
+    let headless = || Headless::new(solidcraft_engine_app::session());
+    let auto = crate::Auto::new(headless(), Box::new(|| None), None);
+    let backends: [Box<dyn crate::Backend>; 2] = [Box::new(headless()), Box::new(auto)];
+    for mut b in backends {
+        let who = b.describe();
+        let add = json!({"command": "solid.box", "params": {"length": 20, "width": 20, "height": 20}});
+        let undo_steps = |b: &mut dyn crate::Backend| b.call("document.inspect", json!({})).unwrap()["undo"].clone();
+        let before = undo_steps(&mut *b);
+        b.set_cancel_flag(Some(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true))));
+        let error = b.call("engine.execute", add.clone()).unwrap_err();
+        assert!(error.contains("cancelled"), "{who}: {error}");
+        let cancel = b.take_cancel_flag();
+        assert!(cancel.is_some(), "{who}");
+        assert_eq!(undo_steps(&mut *b), before, "{who}: nothing ran");
+        b.call("engine.execute", add.clone()).unwrap();
+        b.set_cancel_flag(cancel);
+        assert!(b.call("engine.execute", add).is_err(), "{who}: attached again");
+    }
+}
+
+/// Computing a command on a copy first, so that it can be cancelled, builds no feature a second
+/// time, refused or not, and leaves nothing of the copy's run in the session.
+#[test]
+fn a_cancellable_headless_command_builds_each_feature_once_and_leaves_no_trace() {
+    let run = |cancellable: bool| {
+        let mut headless = Headless::new(solidcraft_engine_app::session());
+        if cancellable {
+            crate::Backend::set_cancel_flag(&mut headless, Some(Default::default()));
+        }
+        let fillet = |edge: [i32; 3], radius: i32| json!({"command": "solid.fillet", "params": {"edges": [edge], "radius": radius}});
+        let replies: Vec<Result<Value, String>> = [
+            json!({"command": "solid.cylinder", "params": {"radius": 20, "height": 30}}),
+            fillet([20, 0, 30], 25),
+            fillet([20, 0, 30], 2),
+            fillet([20, 0, 0], 3),
+        ]
+        .into_iter()
+        .map(|step| crate::Backend::call(&mut headless, "engine.execute", step))
+        .collect();
+        let refused: Vec<bool> = replies.iter().map(Result::is_err).collect();
+        assert_eq!(refused, [false, true, false, false], "only the fillet wider than the cylinder is refused: {replies:?}");
+        let session = &headless.session;
+        let built = session.model.cache.lock().unwrap().built;
+        (replies, built, session.doc.clone(), session.log.clone())
+    };
+    let (direct, copied) = (run(false), run(true));
+    assert_eq!(copied.0, direct.0, "the same replies and errors");
+    assert_eq!(copied.1, direct.1, "as many features built");
+    assert_eq!(copied.2, direct.2, "the same design, ids included");
+    assert_eq!(copied.3, direct.3, "the same log");
+}
+
+/// Only a command that is cheap and safe to run twice is computed on a copy first: one that may
+/// write files (`assembly.propagate`, `component.split_all`) or does long work of its own
+/// (`joint.sweep`) runs once, while undo and Compute All, which only rebuild, can be cancelled.
+#[test]
+fn a_cancellable_headless_command_that_may_write_files_runs_once() {
+    let runs = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = runs.clone();
+    let mut headless = Headless::new(solidcraft_engine_app::session());
+    headless.session.execute("solid.box", &json!({"length": 20, "width": 20, "height": 20})).unwrap();
+    headless.session.set_command_check(Some(std::sync::Arc::new(move |id: &str, _: &Value, _: &solidcraft_engine::Session| -> Result<(), String> {
+        seen.lock().unwrap().push(id.to_string());
+        Ok(())
+    })));
+    crate::Backend::set_cancel_flag(&mut headless, Some(Default::default()));
+    let mut run = |command: &str, params: Value| {
+        runs.lock().unwrap().clear();
+        let reply = crate::Backend::call(&mut headless, "engine.execute", json!({"command": command, "params": params}));
+        (reply, runs.lock().unwrap().iter().filter(|id| *id == command).count())
+    };
+    let (_, propagate) = run("assembly.propagate", json!({"path": "no-such-part.sc", "root": "no-such-folder", "dry_run": false}));
+    assert_eq!(propagate, 1, "a command that writes files runs once");
+    let (_, split) = run("component.split_all", json!({}));
+    assert_eq!(split, 1, "a command that writes files runs once");
+    for apply in [false, true] {
+        let (_, sweep) = run("joint.sweep", json!({"joint": 1, "from": 0, "to": 10, "apply": apply}));
+        assert_eq!(sweep, 1, "a sweep runs once, apply {apply}");
+    }
+    let (rebuilt, compute_all) = run("timeline.compute_all", json!({}));
+    assert!(rebuilt.is_ok(), "{rebuilt:?}");
+    assert_eq!(compute_all, 2, "Compute All is computed on a copy first");
+    let (undone, undo) = run("edit.undo", json!({}));
+    assert!(undone.is_ok(), "{undone:?}");
+    assert_eq!(undo, 2, "undo is computed on a copy first");
+}
+
 /// `--structured`: every result also carries its reply as data, built from the text every tool
 /// already returns, so a program (the Python client) reads the same tools an agent does, and a
 /// new tool needs no change. Off by default: chat clients get exactly what they got before.
@@ -10761,6 +11077,70 @@ fn conjure_bridged_internal_checkpoint_preserves_all_16_user_slots() {
         let r = raw_tool(&mut s, "execute", json!({"command": "edit.restore_checkpoint", "params": {"checkpoint": id, "keep": true}}));
         assert_ne!(r["result"]["isError"], true, "user checkpoint {id} was evicted: {r}");
     }
+}
+
+/// A headless session holding a 10x40x25 box off the origin, whose request is cancelled as the
+/// command `at` starts, and that request's flag.
+fn cancelled_as_it_starts(at: &'static str) -> (Headless, std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut headless = Headless::new(solidcraft_engine_app::session());
+    headless.session.execute("solid.box", &json!({"length": 10, "width": 40, "height": 25, "corner": [10, 10, 0]})).unwrap();
+    let flag = cancel.clone();
+    headless.session.set_command_check(Some(std::sync::Arc::new(move |id: &str, _: &Value, _: &solidcraft_engine::Session| -> Result<(), String> {
+        if id == at {
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        Ok(())
+    })));
+    crate::Backend::set_cancel_flag(&mut headless, Some(cancel.clone()));
+    (headless, cancel)
+}
+
+/// `finalize_part` with `canonical_pose` moves the part, exports it and moves it back: also when
+/// the client cancels during the export.
+#[test]
+fn conjure_finalize_part_cancelled_during_the_export_puts_the_part_back() {
+    let dir = std::env::temp_dir().join(format!("solidcraft-conjure-cancel-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (mut headless, cancel) = cancelled_as_it_starts("file.export");
+    let before = headless.session.doc.clone();
+    let args = json!({"path": dir.join("part.step").to_string_lossy(), "canonical_pose": true, "verify_views": false});
+    let reply = crate::conjure::finalize_part(&mut headless, args.as_object().unwrap(), crate::Options::default());
+    assert!(cancel.load(std::sync::atomic::Ordering::SeqCst), "the export should have started: {reply}");
+    assert_eq!(headless.session.doc, before, "the part is where it was: {reply}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `cross_section` takes its section off again, also when the client cancels while the section
+/// is on.
+#[test]
+fn conjure_cross_section_cancelled_while_cut_takes_the_section_off() {
+    let (mut headless, cancel) = cancelled_as_it_starts("inspect.section");
+    let args = json!({"plane": "XY", "at": 5});
+    let reply = crate::conjure::cross_section(&mut headless, args.as_object().unwrap(), crate::Options::default());
+    assert!(cancel.load(std::sync::atomic::Ordering::SeqCst), "the section should have been cut: {reply}");
+    assert!(headless.session.section.is_empty(), "no section is left on: {reply}");
+}
+
+/// The automatic rollback of a change that is not valid, and forgetting a checkpoint no longer
+/// needed, run also once the client has cancelled.
+#[test]
+fn conjure_rolls_back_and_forgets_after_a_cancel() {
+    let (mut headless, cancel) = cancelled_as_it_starts("none");
+    let before = headless.session.doc.clone();
+    let point = crate::conjure::take_rollback_point(&mut headless).unwrap();
+    let kept = crate::conjure::take_internal_checkpoint(&mut headless).unwrap();
+    headless.session.execute("solid.box", &json!({"length": 5, "width": 5, "height": 5, "corner": [80, 0, 0], "operation": "new"})).unwrap();
+    cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+
+    crate::conjure::forget_internal_checkpoint(&mut headless, kept);
+    let gone = headless.session.execute("edit.restore_checkpoint", &json!({"checkpoint": kept}));
+    assert!(gone.is_err(), "the forgotten checkpoint is gone: {gone:?}");
+
+    let invalid = json!({"valid": false, "problems": ["not closed"]});
+    let reply = crate::conjure::validate_or_rollback(&mut headless, "solid.box", Some(point), &invalid, crate::Options::default()).unwrap();
+    assert!(reply["content"][0]["text"].as_str().unwrap().contains("rolled_back"), "{reply}");
+    assert_eq!(headless.session.doc, before, "the second box is taken back: {reply}");
 }
 
 #[test]
