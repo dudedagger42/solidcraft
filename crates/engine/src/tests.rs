@@ -2291,6 +2291,7 @@ mod hollow_ball_trimmed_block_saved;
 mod import_component;
 mod import_loose_edge_saved;
 mod imported_band_rims_wind_alike_saved;
+mod imported_face_with_branched_slit_saved;
 mod join_copies_saved;
 mod kernel_pool;
 mod kicad_import;
@@ -2307,6 +2308,7 @@ mod native_cad_import;
 mod nudge_slivers;
 mod offset_behind_bend_saved;
 mod offset_blunt_rounds_saved;
+mod offset_face_ring_saved;
 mod offset_over_features;
 mod offset_two_bosses_saved;
 #[cfg(not(target_arch = "wasm32"))]
