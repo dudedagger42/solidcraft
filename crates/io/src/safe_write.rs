@@ -457,23 +457,160 @@ fn document_portal_grant_parent(path: &Path, runtime_dir: Option<&Path>) -> bool
     is_grant(path) || path.canonicalize().is_ok_and(|resolved| is_grant(&resolved))
 }
 
-/// Write `bytes` directly to `path`, for virtual filesystems like the XDG document portal
-/// that refuse creating temporary files beside the target (#23097).
-fn write_in_place(path: &Path, bytes: &[u8], report: bool) -> std::io::Result<fs::File> {
-    // Decide atomically with Cancel before opening the file, which truncates it.
-    if solidcraft_kernel::watch::current().is_some_and(|watch| !watch.begin_commit()) {
-        return Err(cancelled_error());
-    }
-    let mut f = OpenOptions::new().write(true).create(true).truncate(true).open(path)?;
-    write_chunks(&mut f, bytes, report, Destination::InPlace)?;
-    f.set_len(bytes.len() as u64)?;
-    flush(&f)?;
-    Ok(f)
+/// The folder in the app's own data folder that keeps the versions replaced through a document
+/// portal: `$XDG_DATA_HOME/solidcraft/portal-backups` (`~/.local/share` without that variable).
+#[cfg(not(test))]
+fn portal_backup_dir() -> Option<PathBuf> {
+    let env = |k: &str| std::env::var_os(k).filter(|d| !d.is_empty()).map(PathBuf::from);
+    let data = env("XDG_DATA_HOME").or_else(|| env("HOME").map(|home| home.join(".local/share")))?;
+    Some(data.join("solidcraft").join("portal-backups"))
 }
 
-fn write_steps(path: &Path, bytes: &[u8], backup: bool, stop: Option<Step>, written: impl FnOnce(&fs::File)) -> std::io::Result<()> {
+/// Tests never touch the user's real data folder.
+#[cfg(test)]
+fn portal_backup_dir() -> Option<PathBuf> {
+    Some(tests::portal_backups())
+}
+
+/// Where the version replaced at the portal path `path` is copied: its name, a hash of its whole
+/// path (two documents can have one name) and `suffix`, in [`portal_backup_dir`].
+fn portal_copy_path(path: &Path, suffix: &str) -> Option<PathBuf> {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(path.as_os_str().as_encoded_bytes());
+    let id = digest.iter().take(8).fold(0u64, |id, byte| (id << 8) | u64::from(*byte));
+    Some(name_beside(&portal_backup_dir()?.join(path.file_name()?), "", &format!("~{id:016x}{suffix}")))
+}
+
+/// Where a save with a backup keeps the version it replaces: [`backup_path`], or for a file
+/// reached through a document portal, which takes no second file beside it, a file in the app's
+/// data folder.
+pub fn kept_backup_path(path: &Path) -> PathBuf {
+    let portal = if is_document_portal(path) { portal_copy_path(path, ".bak") } else { None };
+    portal.unwrap_or_else(|| backup_path(path))
+}
+
+/// The version [`write_in_place`] is about to replace, copied to the app's data folder.
+struct OldVersion {
+    bytes: Vec<u8>,
+    /// The copy, flushed to disk under a temporary name.
+    temp: PathBuf,
+    /// The name it takes just before the file is emptied.
+    kept: PathBuf,
+}
+
+impl OldVersion {
+    /// Copy the file at `path`. `None` when there is nothing to lose: no file yet, or an empty one
+    /// (as a portal makes for a new name, or a save that was cut off leaves), which must not
+    /// replace an earlier backup either. A failed copy fails the save while the file is whole.
+    fn copy(path: &Path, backup: bool) -> std::io::Result<Option<Self>> {
+        let bytes = match fs::read(path) {
+            Ok(bytes) if bytes.is_empty() => return Ok(None),
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let explain = |e: std::io::Error| {
+            if e.kind() == std::io::ErrorKind::Interrupted {
+                return e;
+            }
+            let why = format!("nothing was saved, because the version it replaces could not be copied to the app's data folder first: {e}");
+            std::io::Error::new(e.kind(), why)
+        };
+        // Without a backup to keep, the copy goes after the save and must not replace a kept one.
+        let kept = portal_copy_path(path, if backup { ".bak" } else { ".previous" })
+            .ok_or_else(|| explain(std::io::Error::new(std::io::ErrorKind::NotFound, "there is no data folder")))?;
+        if let Some(dir) = kept.parent() {
+            fs::create_dir_all(dir).map_err(explain)?;
+        }
+        let temp = temp_beside(&kept, "bak");
+        let permissions = fs::metadata(path)?.permissions();
+        write_synced(&temp, &bytes, false, Some(&permissions)).map_err(explain)?;
+        Ok(Some(Self { bytes, temp, kept }))
+    }
+
+    /// Put the old content back into `f` after the write failed with `error`, and say which version
+    /// there is now, and where.
+    fn put_back(&self, f: &mut fs::File, error: &std::io::Error, backup: bool) -> std::io::Error {
+        let now = match overwrite(f, &self.bytes, false) {
+            Ok(()) => {
+                if !backup {
+                    let _ = fs::remove_file(&self.kept);
+                }
+                "the file holds its previous version again".to_string()
+            }
+            Err(e) => {
+                log::warn!("could not put the previous version back: {e}");
+                format!("the file is damaged, its previous version is kept as {}", self.kept.display())
+            }
+        };
+        std::io::Error::new(error.kind(), format!("{error}; {now}"))
+    }
+}
+
+/// Replace all of `f`'s content with `bytes` and flush it.
+fn overwrite(f: &mut fs::File, bytes: &[u8], report: bool) -> std::io::Result<()> {
+    use std::io::Seek;
+    f.set_len(0)?;
+    f.rewind()?;
+    #[cfg(test)]
+    tests::overwrite_fails(f)?;
+    write_chunks(f, bytes, report, Destination::InPlace)?;
+    f.set_len(bytes.len() as u64)?;
+    flush(f)
+}
+
+/// Write `bytes` directly to `path`, for virtual filesystems like the XDG document portal
+/// that refuse creating temporary files beside the target (#23097). The file is emptied before it
+/// is written, so its old content is first copied to the app's data folder (#39399): put back when
+/// the write fails, and still there when the app or the computer stops half way. With `backup` the
+/// copy stays; its path is returned.
+fn write_in_place(path: &Path, bytes: &[u8], report: bool, backup: bool) -> std::io::Result<(fs::File, Option<PathBuf>)> {
+    let old = OldVersion::copy(path, backup)?;
+    // Decide atomically with Cancel before anything is replaced.
+    let committed = if solidcraft_kernel::watch::current().is_some_and(|watch| !watch.begin_commit()) {
+        Err(cancelled_error())
+    } else {
+        // Opened without emptying it: a refused file keeps its content and its earlier backup.
+        OpenOptions::new().write(true).create(true).truncate(false).open(path)
+    };
+    let ready = committed.and_then(|f| {
+        if let Some(old) = &old {
+            replace_synced(&old.temp, &old.kept)?;
+            sync_dir(&old.kept);
+        }
+        Ok(f)
+    });
+    let mut f = match ready {
+        Ok(f) => f,
+        Err(e) => {
+            if let Some(old) = &old {
+                let _ = fs::remove_file(&old.temp);
+            }
+            return Err(e);
+        }
+    };
+    if let Err(e) = overwrite(&mut f, bytes, report) {
+        return Err(match &old {
+            Some(old) => old.put_back(&mut f, &e, backup),
+            None => e,
+        });
+    }
+    let kept = old.map(|old| old.kept);
+    if let Some(kept) = &kept {
+        remove_old_temps(kept);
+        if !backup {
+            let _ = fs::remove_file(kept);
+        }
+    }
+    Ok((f, kept.filter(|_| backup)))
+}
+
+/// Returns where the replaced version is kept, when there was one and `backup` asks for it.
+fn write_steps(path: &Path, bytes: &[u8], backup: bool, stop: Option<Step>, written: impl FnOnce(&fs::File)) -> std::io::Result<Option<PathBuf>> {
     if is_document_portal(path) {
-        return write_in_place(path, bytes, true).map(|file| written(&file));
+        let (file, kept) = write_in_place(path, bytes, true, backup)?;
+        written(&file);
+        return Ok(kept);
     }
     let permissions = fs::metadata(path).ok().filter(|m| m.is_file()).map(|m| m.permissions());
     // Windows never replaces a read-only file (Unix does). Refused before anything is written, so
@@ -489,7 +626,7 @@ fn write_steps(path: &Path, bytes: &[u8], backup: bool, stop: Option<Step>, writ
         return Err(e);
     }
     if stop == Some(Step::TempWritten) {
-        return Ok(());
+        return Ok(None);
     }
     // The temp file is written; nothing has been replaced yet. The write's flush can take a while
     // on a slow disk, so Cancel gets its last check here, before the backup (and the target) go:
@@ -498,6 +635,7 @@ fn write_steps(path: &Path, bytes: &[u8], backup: bool, stop: Option<Step>, writ
         let _ = fs::remove_file(&tmp);
         return Err(cancelled_error());
     }
+    let kept = (backup && path.is_file()).then(|| backup_path(path));
     let linked = if backup && path.is_file() { link_backup(path) } else { Ok(false) };
     let linked = match linked {
         Ok(linked) => linked,
@@ -524,7 +662,7 @@ fn write_steps(path: &Path, bytes: &[u8], backup: bool, stop: Option<Step>, writ
         }
     }
     if stop == Some(Step::BackupWritten) {
-        return Ok(());
+        return Ok(None);
     }
     // Without a backup to keep, the last moment Cancel stops it; once the backup is replaced the
     // save goes through to the end.
@@ -538,7 +676,7 @@ fn write_steps(path: &Path, bytes: &[u8], backup: bool, stop: Option<Step>, writ
     }
     sync_dir(path);
     remove_old_temps(path);
-    Ok(())
+    Ok(kept)
 }
 
 /// Temporary files of saves that crashed part way (a minute old or more) go.
@@ -591,7 +729,7 @@ fn explain_denied(error: std::io::Error, path: &Path) -> std::io::Error {
 /// crash reports) write through this without a [`crate::vfs::PathScope`]; a command writing a
 /// path it was given calls [`crate::vfs::check`] first, which judges where the link leads.
 pub fn write_atomic(path: &Path, bytes: &[u8], backup: bool) -> std::io::Result<()> {
-    write_atomic_with(path, bytes, backup, |_| {})
+    write_atomic_with(path, bytes, backup, |_| {}).map(drop)
 }
 
 /// Whether `path` is a file marked read-only on disk: no write permission for anyone on Unix, the
@@ -600,19 +738,28 @@ pub fn is_read_only_on_disk(path: &Path) -> bool {
     !cfg!(target_arch = "wasm32") && fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().readonly())
 }
 
-/// Save a design with its backup. Capture the stamp of the file just written, before another
-/// writer can replace the destination. A browser design has no disk stamp.
-pub fn write_design_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<Option<FileStamp>> {
-    let mut stamp = None;
-    write_atomic_with(path, bytes, true, |file| stamp = FileStamp::from_file(file))?;
-    Ok(stamp.map(|s| s.with_bytes(bytes)))
+/// What [`write_design_atomic`] wrote.
+#[derive(Debug)]
+pub struct SavedDesign {
+    /// The stamp of the file just written. A browser design has no disk stamp.
+    pub stamp: Option<FileStamp>,
+    /// Where the version it replaced is kept. `None` for a new file.
+    pub backup: Option<PathBuf>,
 }
 
-fn write_atomic_with(path: &Path, bytes: &[u8], backup: bool, written: impl FnOnce(&fs::File)) -> std::io::Result<()> {
+/// Save a design with its backup. Capture the stamp of the file just written, before another
+/// writer can replace the destination.
+pub fn write_design_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<SavedDesign> {
+    let mut stamp = None;
+    let backup = write_atomic_with(path, bytes, true, |file| stamp = FileStamp::from_file(file))?;
+    Ok(SavedDesign { stamp: stamp.map(|s| s.with_bytes(bytes)), backup })
+}
+
+fn write_atomic_with(path: &Path, bytes: &[u8], backup: bool, written: impl FnOnce(&fs::File)) -> std::io::Result<Option<PathBuf>> {
     // In the browser the host stores files (one write is already atomic there).
     if cfg!(target_arch = "wasm32") {
         let _ = backup;
-        return crate::vfs::write(&path.to_string_lossy(), bytes);
+        return crate::vfs::write(&path.to_string_lossy(), bytes).map(|()| None);
     }
     // A folder the active scope may only read is never written, by any writer (a plugin's
     // read-only grant); the caller's own check judges every other path.
@@ -1100,6 +1247,10 @@ mod tests {
         pub(super) static CHMOD_REFUSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// This thread's saves simulate an XDG document portal path (#23097).
         pub(super) static SIMULATE_PORTAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// Where this thread's portal saves keep what they replace.
+        static PORTAL_BACKUPS: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+        /// This many of the thread's next writes into an emptied file ([`overwrite`]) stop after a few bytes, as on a full disk.
+        static OVERWRITE_FAILS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
         /// A file this thread's folder export saves into the folder just after copying it, as another program would.
         pub(super) static LATE_FILE: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
         /// Replace an existing file with equal-length bytes and preserve its modification time.
@@ -1125,6 +1276,35 @@ mod tests {
                 error()
             })
         })
+    }
+
+    /// The folder [`portal_backup_dir`] gives this thread.
+    pub(super) fn portal_backups() -> PathBuf {
+        PORTAL_BACKUPS.with(|d| d.borrow_mut().get_or_insert_with(|| fresh_dir("portal-backups")).clone())
+    }
+
+    /// The hook [`overwrite`] calls once the file is empty.
+    pub(super) fn overwrite_fails(f: &mut fs::File) -> std::io::Result<()> {
+        OVERWRITE_FAILS.with(|fails| {
+            let Some(left) = fails.get().checked_sub(1) else { return Ok(()) };
+            fails.set(left);
+            f.write_all(b"cut")?;
+            Err(std::io::Error::new(std::io::ErrorKind::StorageFull, "the disk is full"))
+        })
+    }
+
+    /// Save as through a document portal, with the next `fails` writes into the emptied file failing.
+    fn portal_save(path: &Path, bytes: &[u8], backup: bool, fails: u32) -> std::io::Result<Option<PathBuf>> {
+        SIMULATE_PORTAL.with(|p| p.set(true));
+        OVERWRITE_FAILS.with(|f| f.set(fails));
+        let saved = write_atomic_with(path, bytes, backup, |_| {});
+        OVERWRITE_FAILS.with(|f| f.set(0));
+        SIMULATE_PORTAL.with(|p| p.set(false));
+        saved
+    }
+
+    fn files_in(dir: &Path) -> Vec<PathBuf> {
+        fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().path()).collect()
     }
 
     /// The hook [`write_files_atomic`] calls after copying the folder.
@@ -2226,6 +2406,74 @@ mod tests {
     }
 
     #[test]
+    fn a_portal_save_keeps_the_replaced_version_in_the_data_folder() {
+        let directory = fresh_dir("portal-backup");
+        let path = directory.join("plate.sc");
+        assert_eq!(portal_save(&path, b"one", true, 0).unwrap(), None, "a new file replaces nothing");
+        let kept = portal_save(&path, b"two", true, 0).unwrap().unwrap();
+        assert_eq!(fs::read(&kept).unwrap(), b"one");
+        assert_eq!(kept.parent(), Some(portal_backups().as_path()));
+        assert_eq!(files_in(&directory), std::slice::from_ref(&path), "nothing beside the design");
+
+        // Another document of the same name has a backup of its own.
+        let other = fresh_dir("portal-backup-other").join("plate.sc");
+        fs::write(&other, b"other").unwrap();
+        let other_kept = portal_save(&other, b"other two", true, 0).unwrap().unwrap();
+        assert_ne!(kept, other_kept);
+        assert_eq!(fs::read(&kept).unwrap(), b"one");
+
+        // An export to the same file keeps nothing and leaves the backup alone.
+        assert_eq!(portal_save(&path, b"three", false, 0).unwrap(), None);
+        // A file a stopped save left empty doesn't replace the backup.
+        fs::write(&path, b"").unwrap();
+        assert_eq!(portal_save(&path, b"four", true, 0).unwrap(), None);
+        assert_eq!(fs::read(&kept).unwrap(), b"one");
+        assert_eq!(fs::read(&path).unwrap(), b"four");
+        assert_eq!(files_in(&portal_backups()).len(), 2);
+    }
+
+    #[test]
+    fn a_portal_save_that_fails_half_way_puts_the_old_version_back() {
+        let directory = fresh_dir("portal-fails");
+        for backup in [true, false] {
+            let path = directory.join(format!("plate-{backup}.sc"));
+            fs::write(&path, b"a day of work").unwrap();
+            let error = portal_save(&path, b"the next version", backup, 1).unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::StorageFull);
+            assert!(error.to_string().contains("holds its previous version again"), "{error}");
+            assert_eq!(fs::read(&path).unwrap(), b"a day of work");
+        }
+        assert_eq!(files_in(&portal_backups()).len(), 1, "only the design's backup stays");
+    }
+
+    #[test]
+    fn a_portal_save_that_cannot_put_the_old_version_back_names_its_copy() {
+        let directory = fresh_dir("portal-fails-twice");
+        for backup in [true, false] {
+            let path = directory.join(format!("plate-{backup}.sc"));
+            fs::write(&path, b"a day of work").unwrap();
+            let error = portal_save(&path, b"the next version", backup, 2).unwrap_err().to_string();
+            assert_eq!(fs::read(&path).unwrap(), b"cut");
+            let kept = files_in(&portal_backups()).into_iter().find(|kept| error.contains(&kept.display().to_string())).expect(&error);
+            assert_eq!(fs::read(kept).unwrap(), b"a day of work");
+        }
+    }
+
+    #[test]
+    fn a_portal_save_without_room_for_the_copy_leaves_the_file_alone() {
+        let directory = fresh_dir("portal-no-copy");
+        let path = directory.join("plate.sc");
+        fs::write(&path, b"a day of work").unwrap();
+        // A file where the folder should be: the copy can't be made.
+        let blocked = directory.join("blocked");
+        fs::write(&blocked, b"").unwrap();
+        PORTAL_BACKUPS.with(|d| *d.borrow_mut() = Some(blocked));
+        let error = portal_save(&path, b"the next version", true, 0).unwrap_err();
+        assert!(error.to_string().contains("nothing was saved"), "{error}");
+        assert_eq!(fs::read(&path).unwrap(), b"a day of work");
+    }
+
+    #[test]
     fn portal_commit_rechecks_cancel_at_the_point_of_no_return() {
         // Simulate cancellation winning after an earlier poll, at the commit itself.
         struct CancelAtCommit;
@@ -2242,9 +2490,10 @@ mod tests {
         let directory = fresh_dir("portal-commit-race");
         let path = directory.join("plate.sc");
         fs::write(&path, b"saved design").unwrap();
-        let result = solidcraft_kernel::watch::watching(std::sync::Arc::new(CancelAtCommit), || write_in_place(&path, b"replacement", true));
+        let result = solidcraft_kernel::watch::watching(std::sync::Arc::new(CancelAtCommit), || write_in_place(&path, b"replacement", true, true));
         assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::Interrupted);
         assert_eq!(fs::read(&path).unwrap(), b"saved design");
+        assert!(files_in(&portal_backups()).is_empty(), "no copy is left behind");
         fs::remove_dir_all(directory).unwrap();
     }
 

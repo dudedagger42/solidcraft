@@ -3720,7 +3720,7 @@ pub(super) fn files_to_write(s: &Session, path: &str) -> Option<Vec<std::path::P
         files.push(solidcraft_io::safe_write::atomic_write_path(given).ok()?);
     }
     // The design's own file came last.
-    let backup = solidcraft_io::safe_write::backup_path(files.last()?);
+    let backup = solidcraft_io::safe_write::kept_backup_path(files.last()?);
     files.push(backup);
     Some(files)
 }
@@ -3878,17 +3878,18 @@ fn write_bytes(
     if !host_save {
         super::drawing_file::write_all(s, path)?;
     }
-    let disk = if host_save {
-        None
+    let (disk, backup) = if host_save {
+        (None, None)
     } else {
-        solidcraft_io::safe_write::write_design_atomic(std::path::Path::new(path), &bytes).map_err(|e| {
+        let saved = solidcraft_io::safe_write::write_design_atomic(std::path::Path::new(path), &bytes).map_err(|e| {
             // A refused write already names the file.
             if solidcraft_io::safe_write::is_write_denied(&e) {
                 EngineError::Other(e.to_string())
             } else {
                 EngineError::Other(format!("{path}: {e}"))
             }
-        })?
+        })?;
+        (saved.stamp, saved.backup)
     };
     super::component_link::forget_file_digests(measure_written(to_write).as_deref());
     s.path = Some(path.to_string());
@@ -3931,8 +3932,10 @@ fn write_bytes(
         out.kept_format = Some(s.doc.format.clone());
         if !lost.is_empty() {
             out.warnings.get_or_insert_with(Vec::new).extend(
-                lost.iter().map(|what| {
-                    if host_save { format!("Not kept: {what}.") } else { format!("Not kept: {what}. The previous file is `{path}.bak`.") }
+                // The previous file is named only where the save replaced one.
+                lost.iter().map(|what| match &backup {
+                    Some(backup) => format!("Not kept: {what}. The previous file is `{}`.", backup.display()),
+                    None => format!("Not kept: {what}."),
                 }),
             );
             out.not_kept = Some(lost);
@@ -9958,6 +9961,37 @@ Shape { geometry Box { size 2 2 2 } }",
         assert_eq!(std::fs::read(&source).unwrap(), original, "the first save does not write a backup");
         assert!(session.execute("file.save", &json!({})).is_err(), "the next save would replace the original through its backup");
         assert_eq!(std::fs::read(&source).unwrap(), original);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// #39399: a save that can't keep part of a newer design names the previous file only when it
+    /// replaced one.
+    #[test]
+    fn a_save_names_a_previous_file_only_where_it_kept_one() {
+        let dir = solidcraft_io::vfs::temp_dir().join(format!("sc_previous_file_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut s = Session::default();
+        s.execute("solid.box", &json!({"length": 2, "width": 3, "height": 4})).unwrap();
+        let mut file: Value = serde_json::from_str(&s.doc.to_json()).unwrap();
+        file["format"] = json!(solidcraft_doc::format::format_string(solidcraft_doc::format::FORMAT + 1));
+        file["configs"] = json!({"columns": [{"unknown_future_column": "Body"}], "rules": {"unknown_future_rule": true}});
+        let source = dir.join("source.json");
+        std::fs::write(&source, file.to_string()).unwrap();
+        s.execute("doc.open", &json!({"path": source.to_string_lossy()})).unwrap();
+        s.execute("config.row", &json!({"name": "Long"})).unwrap();
+        let target = dir.join("after.json");
+        let backup = solidcraft_io::safe_write::backup_path(&target);
+        let warnings = |reply: &Value| {
+            assert!(reply["not_kept"].to_string().contains("configs"), "{reply}");
+            reply["warnings"].to_string()
+        };
+        let first = s.execute("file.save_as", &json!({"path": target.to_string_lossy()})).unwrap();
+        assert!(warnings(&first).contains("Not kept:") && !warnings(&first).contains("previous file"), "{first}");
+        assert!(!backup.exists());
+        let second = s.execute("file.save", &json!({})).unwrap();
+        let named = format!("The previous file is `{}`.", backup.display());
+        assert!(second["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains(&named)), "{second}");
+        assert!(backup.exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

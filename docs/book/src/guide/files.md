@@ -449,6 +449,13 @@ entries in a recovery folder, and the next launch offers to recover each design.
 closing one tab removes only its recovery entry. Older design files are upgraded on open, and files
 from a newer version open with a warning.
 
+The Linux Flatpak reaches files outside your Documents folder through the system's document portal,
+which takes no second file beside the design. There a save first copies the version it replaces to
+`~/.var/app/io.tangencylabs.solidcraft/data/solidcraft/portal-backups` and then writes into the
+design's file itself. If the write fails, the old content is put back. If the app or the computer
+stops half way, the design's file can be cut off: open the copy in that folder, which has the
+design's name with `~`, a code and `.bak` after it.
+
 **Save** writes a container by default; files named `.json` keep JSON on subsequent saves.
 **Save As** offers a container or plain JSON on
 desktop; **Save As JSON** is also available in the File menu on desktop and web. Both start
