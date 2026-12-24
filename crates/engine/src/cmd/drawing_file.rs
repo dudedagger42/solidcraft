@@ -224,7 +224,7 @@ impl Session {
     /// only its own file, however it is spelt, is the one they draw. A copy saved to another file
     /// holds its drawings itself, and the drawing files stay the original's (#39388).
     pub(crate) fn writes_drawing_files(&self, path: &str) -> bool {
-        !self.drawing_files.is_empty() && self.own_file_save.unwrap_or_else(|| self.saves_own_file(path))
+        !self.drawing_files.is_empty() && self.saves_own_file(path)
     }
 
     /// Whether `path` is the design's own file, or its first one. A running save keeps the answer

@@ -4531,7 +4531,7 @@ impl Session {
             }
         }
         // Saved to another file: the drawing files stay the original's, as the save itself had it.
-        if done.saved_to_another_file {
+        if done.saved_to_another_file && done.path.as_deref().is_some_and(|path| !self.writes_drawing_files(path)) {
             self.drawing_files.clear();
         }
         self.path.clone_from(&done.path);
