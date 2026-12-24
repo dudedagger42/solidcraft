@@ -1051,6 +1051,7 @@ fn breadcrumb(app: &mut SolveApp, ui: &mut egui::Ui, root: &Path, here: &Path, a
         let least = SEARCH_WIDTH.max(small_text_width(ui, tr!("parts_library.search")) + t.space_24 + t.space_8);
         let end = item_count_room(app, ui) + t.space_24 + gap + t.space_8;
         let beside = path + t.space_8 + least + end <= ui.available_width();
+        eprintln!("DIAG row path={path} least={least} end={end} avail={} gap={gap} beside={beside} max={:?} vis={} sizing={}", ui.available_width(), ui.max_rect(), ui.is_visible(), ui.is_sizing_pass());
         let room = ui.available_width() - counted - t.space_8;
         let folder = crate::ui_kit::folder_button(
             ui,
@@ -1066,6 +1067,7 @@ fn breadcrumb(app: &mut SolveApp, ui: &mut egui::Ui, root: &Path, here: &Path, a
         )
         .on_hover_text(format!("{}\n{}", tr!("parts_library.choose_another"), root.to_string_lossy()));
         crate::scenario::publish_target("library:folder", folder.rect);
+        eprintln!("DIAG folder rect={:?}", folder.rect);
         if folder.clicked() {
             acts.choose = true;
         }
@@ -1133,6 +1135,7 @@ fn search(app: &mut SolveApp, ui: &mut egui::Ui, acts: &mut Acts) {
     let id = egui::Id::unique("library_search");
     let r = crate::ui_kit::search_field(ui, id, &mut app.parts_library.filter, tr!("parts_library.search"));
     crate::scenario::publish_target("library:search", r.rect);
+    eprintln!("DIAG search rect={:?} max={:?}", r.rect, ui.max_rect());
     let over = app.parts_library.shown.is_some_and(|c| ui.ctx().pointer_hover_pos().is_some_and(|p| c.contains(p)));
     let nothing_focused = ui.ctx().memory(|m| m.focused().is_none());
     if over && nothing_focused && ui.input(|i| (i.modifiers.command && i.key_pressed(egui::Key::F)) || i.key_pressed(egui::Key::Slash)) {
@@ -2174,6 +2177,7 @@ mod tests {
             )
             .unwrap();
         h.frames(30);
+        eprintln!("DIAG dock want={width} got={:?}", placed(h, "parts-library"));
     }
 
     /// The library floated at a fixed size in the app.
