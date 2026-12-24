@@ -5,7 +5,7 @@
 //! One implementation: the applications' maths crate calls these for the same operations, and the
 //! code moved here unchanged, operation for operation, so results are bit-identical.
 
-use cad_values::{MAX_BEZIER_CTRL, MAX_BEZIER_DEGREE, Plane, Seg2, Vec2, Vec3};
+use cad_values::{Plane, Seg2, Vec2, Vec3, MAX_BEZIER_CTRL, MAX_BEZIER_DEGREE};
 
 /// Below this length a vector has no direction (the applications' shared `EPS`, 1e-9 mm).
 pub const DIRECTION_EPS: f64 = 1e-9;
@@ -584,7 +584,11 @@ fn edge_dir(first: Vec2, edge: Vec2) -> Vec2 {
 
 /// The side of the edge line a value sits on: `-1.0` where it is below, `1.0` on it or above.
 fn sign(x: f64) -> f64 {
-    if x < 0.0 { -1.0 } else { 1.0 }
+    if x < 0.0 {
+        -1.0
+    } else {
+        1.0
+    }
 }
 
 /// The third corner of a three-point rectangle whose Width box holds a typed value (#29733):
@@ -698,6 +702,46 @@ pub fn line_meets_circle(origin: Vec2, d: Vec2, centre: Vec2, radius: f64) -> Op
     Some([foot - half, foot + half])
 }
 
+/// Where the line through `a` and `b` only touches the circle at `centre` of radius `radius`:
+/// the foot of the centre on the line, when the centre lies within `tol` of `radius` from it.
+/// `None` where the line misses the circle or cuts it more deeply than that, or where `a` and
+/// `b` coincide. A hole tangent to the straight edge of its face meets it here
+/// (tangency-labs/solidcraft#34281).
+pub fn line_touches_circle(a: Vec2, b: Vec2, centre: Vec2, radius: f64, tol: f64) -> Option<Vec2> {
+    let d = line_direction(a, b)?;
+    let to = centre - a;
+    let across = (d.x * to.y - d.y * to.x).abs();
+    if !matches!(
+        (across - radius).abs().partial_cmp(&tol),
+        Some(core::cmp::Ordering::Less | core::cmp::Ordering::Equal)
+    ) {
+        return None;
+    }
+    Some(a + d * (d.x * to.x + d.y * to.y))
+}
+
+/// Where the circle at `a` of radius `ra` and the circle at `b` of radius `rb` only touch: each
+/// outside the other with their centres `ra + rb` apart, or one inside the other with their
+/// centres `|ra - rb|` apart, within `tol`. The point lies on the line through both centres.
+/// `None` for circles that miss or cross each other, and for centres within `tol` of each other
+/// (concentric circles touch nowhere at one point: equal ones overlap).
+pub fn circles_touch(a: Vec2, ra: f64, b: Vec2, rb: f64, tol: f64) -> Option<Vec2> {
+    let delta = b - a;
+    let apart = crate::det::hypot(delta.x, delta.y);
+    if !(apart > tol && apart.is_finite()) {
+        return None;
+    }
+    let d = delta * (1.0 / apart);
+    if (apart - (ra + rb)).abs() <= tol {
+        Some(a + d * ra)
+    } else if (apart - (ra - rb).abs()).abs() <= tol {
+        // One inside the other: they touch on the side the inner one lies towards.
+        Some(if ra >= rb { a + d * ra } else { a - d * ra })
+    } else {
+        None
+    }
+}
+
 /// `segs`, a closed loop, with each end that the sketch solver left a hair past the line through
 /// `origin` along the unit `d` moved onto it (tangency-labs/solidcore#3598): a revolve's profile
 /// whose ellipse or arc ends just to the wrong side of its axis. Only a junction beside a curve
@@ -743,7 +787,11 @@ pub fn loop_ends_onto_line(
                 (Seg2::Arc { .. }, Seg2::Arc { .. }) => return None,
                 (Seg2::Arc { center, radius, .. }, _) | (_, Seg2::Arc { center, radius, .. }) => {
                     let [q0, q1] = line_meets_circle(origin, d, center, radius)?;
-                    if q0.dist(p) <= q1.dist(p) { q0 } else { q1 }
+                    if q0.dist(p) <= q1.dist(p) {
+                        q0
+                    } else {
+                        q1
+                    }
                 }
                 _ => origin + d * d.dot(p - origin),
             };
@@ -796,7 +844,11 @@ pub fn loop_corners_onto_lines(
                 (Seg2::Arc { .. }, Seg2::Arc { .. }) => return None,
                 (Seg2::Arc { center, radius, .. }, _) | (_, Seg2::Arc { center, radius, .. }) => {
                     let [q0, q1] = line_meets_circle(a, d, center, radius)?;
-                    if q0.dist(p) <= q1.dist(p) { q0 } else { q1 }
+                    if q0.dist(p) <= q1.dist(p) {
+                        q0
+                    } else {
+                        q1
+                    }
                 }
                 _ => a + d * d.dot(p - a),
             };
@@ -1236,6 +1288,62 @@ mod tests {
         assert!(!arc_runs_along(c, [at(140.0), at(130.0)], ends, true, 1e-7));
     }
 
+    /// A line 5 from a circle's centre touches a circle of radius 5 at the centre's foot, also
+    /// with the radius a rounding error off, and misses or cuts one of radius 4.9 or 5.1.
+    #[test]
+    fn a_line_touches_a_circle_only_at_one_point() {
+        let (a, b) = (Vec2::new(20.0, 0.0), Vec2::new(20.0, 30.0));
+        let c = Vec2::new(15.0, 15.0);
+        assert_eq!(
+            line_touches_circle(a, b, c, 5.0, 1e-7),
+            Some(Vec2::new(20.0, 15.0))
+        );
+        assert_eq!(
+            line_touches_circle(b, a, c, 5.0 + 1e-9, 1e-7),
+            Some(Vec2::new(20.0, 15.0))
+        );
+        assert_eq!(line_touches_circle(a, b, c, 4.9, 1e-7), None);
+        assert_eq!(line_touches_circle(a, b, c, 5.1, 1e-7), None);
+        assert_eq!(line_touches_circle(a, a, c, 5.0, 1e-7), None);
+        assert_eq!(line_touches_circle(a, b, c, f64::NAN, 1e-7), None);
+    }
+
+    /// Circles touch outside each other where their centres are the radii's sum apart, and
+    /// inside where they are the difference apart, from either side; crossing, missing and
+    /// concentric circles do not touch.
+    #[test]
+    fn two_circles_touch_only_at_one_point() {
+        let o = Vec2::new(0.0, 0.0);
+        assert_eq!(
+            circles_touch(o, 10.0, Vec2::new(11.0, 0.0), 1.0, 1e-7),
+            Some(Vec2::new(10.0, 0.0))
+        );
+        assert_eq!(
+            circles_touch(o, 10.0, Vec2::new(9.0, 0.0), 1.0, 1e-7),
+            Some(Vec2::new(10.0, 0.0))
+        );
+        assert_eq!(
+            circles_touch(Vec2::new(9.0, 0.0), 1.0, o, 10.0, 1e-7),
+            Some(Vec2::new(10.0, 0.0))
+        );
+        assert_eq!(
+            circles_touch(Vec2::new(0.0, 11.0), 1.0, o, 10.0, 1e-7),
+            Some(Vec2::new(0.0, 10.0))
+        );
+        for x in [9.5, 10.5, 12.0, 0.0] {
+            assert_eq!(
+                circles_touch(o, 10.0, Vec2::new(x, 0.0), 1.0, 1e-7),
+                None,
+                "{x}"
+            );
+        }
+        assert_eq!(circles_touch(o, 1.0, o, 1.0, 1e-7), None);
+        assert_eq!(
+            circles_touch(o, 1.0, Vec2::new(f64::NAN, 0.0), 1.0, 1e-7),
+            None
+        );
+    }
+
     /// An L of two 1 x 1 legs with a quarter round of radius 0.25 on the corner at the origin:
     /// five square corners, four of them out and the one inside in, and the round's quarter turn,
     /// the same from the inside whichever way round the outline runs.
@@ -1302,11 +1410,9 @@ mod tests {
                 assert_eq!(bends.len(), 31);
                 let turned: f64 = bends.iter().map(|b| b.1).sum();
                 assert!((turned + FRAC_PI_2 * 31.0 / 32.0).abs() < 1e-12, "{turned}");
-                assert!(
-                    bends
-                        .iter()
-                        .all(|(p, _)| (len2d(*p - v(3.0, 3.0)) - 2.0).abs() < 1e-12)
-                );
+                assert!(bends
+                    .iter()
+                    .all(|(p, _)| (len2d(*p - v(3.0, 3.0)) - 2.0).abs() < 1e-12));
             }
         }
     }
