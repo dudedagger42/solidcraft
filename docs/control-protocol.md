@@ -472,15 +472,23 @@ channel changes neither for a normal launch.
 
 ### Finding the port
 
-Each app that opens its channel writes the port to a discovery file beside the token files,
-`control/current.port` (same folders and permissions as below), and removes it at exit if no later
-app has replaced it: it names another port, or another app now holds that port's token file (two
-Flatpak windows, each with its own loopback, can listen on the same port number). It holds only
-the port, never the token. `solidcraft-cli mcp` with no
-arguments reads it, checks that something listens there and bridges to that app; with no app
-running, or with `--headless`, it runs a session of its own. `--connect 127.0.0.1:PORT` (only an address on this machine: loopback or `localhost`) and the
-other arguments still decide first. With several windows open, the most recently started one is
-the one found; use `--connect` for another.
+Each app's own files decide which app a program finds. Each app that opens its channel writes
+`<port>.token` and `<port>.pid` ([Token](#token)), and its `<port>.pid` ends with the word
+`control`. `solidcraft-cli mcp` with no arguments reads these files. It keeps the apps whose
+process still runs and whose port listens, and bridges to the one whose token file is newest: the
+app started last. Files that end without `control` (the agent chat's own endpoint) are never
+taken. With no app running, or with `--headless`, it runs a session of its own.
+`--connect HOST:PORT` (only an address on this machine: loopback or `localhost`) and the other
+arguments still decide first. With several windows open, use `--connect` for another one than the
+one started last.
+
+Each app also writes its port to a discovery file beside the token files,
+`control/current.port` (same folders and permissions as below), for programs that read it. It
+removes the file at exit if no later app has replaced it: the file names another port, or another
+app now holds that port's token file (two Flatpak windows, each with its own loopback, can listen
+on the same port number). It holds only the port, never the token. `solidcraft-cli mcp` reads it
+only when it finds no running app from the files that end with `control`, as with an app from
+before that word was written. It then checks that something listens on that port.
 
 Requests are one line `{"id": …, "method": "…", "params": {…}}`; replies are described below. Each request is one line `{"id": …, "method": "…", "params": {…}}`; each reply is one
 line `{"id": …, "ok": true, "result": …}` or `{"id": …, "ok": false, "error": "…"}`. Requests are
@@ -508,7 +516,8 @@ keeps it, but a custom folder gets no token file, and clients then need
 removed when the app exits, unless another launch has written its own token there since, and the
 next launch writes a new token. The token file's path is
 printed to stderr at start-up. Beside it, `<port>.pid` holds the app's process id (and, on Linux,
-its start time).
+its start time). For the app's control channel the line ends with the word `control`; a reader
+ignores fields it does not know.
 
 An app that is force-quit can't remove its files, so a later client may send that launch's token.
 When the app refuses it, `solidcraft-cli mcp` names the token file it read and when it was
@@ -1434,6 +1443,7 @@ tab matches …`, without naming the tab.
 One setting per line, sorted by name. A change that adds a setting adds its own line in order, so two such changes only meet when their settings are neighbours.
 
 - `accent` (retired: a `#rrggbb` is folded into the accent option of the theme in use as a Custom hue and vividness inside that theme's limits, `""` resets it; a theme that opted out or offers no Custom keeps its own colours; anything else is an error. Set the accent with `theme_options` instead: `{"theme_options": {"onyx": {"accent": 1}}}` picks a swatch by position, `{"accent": {"hue": 212, "vividness": 55}}` a Custom colour, and the reply's `theme_accent` is the resolved `#rrggbb`)
+- `align_from_moves_component` (default true: Align takes the innermost component that owns the body picked, and with nothing picked to move, a From pick on a body inside a component moves that component; false: the From pick moves the body, as before. It applies to Align windows opened afterwards)
 - `angle_decimals`
 - `ask_import_options` (default true: ask for available file import options, including SVG placement when opening from the desktop File menu or its shortcut. False opens those files with their default import settings. Preferences → General → Dialogs, handle `prefs:ask_import_options`.)
 - `auto_operation` (default true: feature windows choose Join, New Body or Cut from what their material touches until one is picked; false: each keeps the operation it opens with, Extrude its own Join or Cut)
