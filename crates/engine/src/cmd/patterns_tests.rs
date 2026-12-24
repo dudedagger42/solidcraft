@@ -14310,3 +14310,28 @@ fn offset_faces_on_every_strip_of_a_copied_ring_follow_a_lower_count() {
         assert!(rel(volume(&mut s), want) < 1e-6, "count {count}: {} mm³, expected {want} mm³", volume(&mut s));
     }
 }
+
+#[test]
+fn time_31019_rows() {
+    let grid = |s: &mut Session, at: [f64; 2], z: f64| {
+        run(s, "solid.hole", json!({"position": [at[0], at[1], z], "direction": [0, 0, -1], "diameter": 3, "depth": 2, "name": "Grid"}));
+        run(s, "solid.pattern.rectangular", json!({"features": ["Grid"], "dir1": [1, 0, 0], "count1": 20, "spacing1": 7, "dir2": [0, 1, 0], "count2": 20, "spacing2": 7}));
+    };
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"radius": 150, "height": 5, "base": [0, 0, 0], "body_name": "Disc"}));
+    grid(&mut s, [-66.5, -66.5], 5.0);
+    run(&mut s, "solid.hole", json!({"position": [120, 0, 5], "direction": [0, 0, -1], "diameter": 4, "depth": 3, "name": "Row"}));
+    let t = std::time::Instant::now();
+    let r = run(&mut s, "solid.pattern.path", json!({"features": ["Row"], "path_body": "Disc", "path_edges": [[150, 0, 5]], "count": 200, "spacing": 4.5, "orientation": "path"}));
+    eprintln!("ROW1_31019 all overlap: total {:?} faces {} warning {}", t.elapsed(), s.model.state().body("Disc").unwrap().body.face_count(), r["warning"]);
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 800, "width": 800, "height": 5, "corner": [0, 0, 0], "body_name": "Plate"}));
+    grid(&mut s, [500.0, 100.0], 5.0);
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Path"}));
+    run(&mut s, "sketch.line", json!({"points": [[10, 10], [790, 790]], "connect": false, "ids": ["l1"]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.hole", json!({"position": [10, 10, 5], "direction": [0, 0, -1], "diameter": 3, "depth": 3, "name": "Row"}));
+    let t = std::time::Instant::now();
+    let r = run(&mut s, "solid.pattern.path", json!({"features": ["Row"], "path_sketch": "Path", "path": ["l1"], "count": 300, "spacing": 3.6, "orientation": "path"}));
+    eprintln!("ROW2_31019 diagonal, none overlap: total {:?} faces {} warning {}", t.elapsed(), s.model.state().body("Plate").unwrap().body.face_count(), r["warning"]);
+}

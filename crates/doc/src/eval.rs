@@ -33664,6 +33664,7 @@ fn replay_planned(
             && let FeatureKind::Pattern { pattern: pattern @ PatternKind::Path { .. }, .. } = &f.kind
             && features.iter().any(|id| id.0 == src.id)
             && mats.iter().all(|p| p.slot.transform == Some(p.transform))
+            && let watch_31019 = std::time::Instant::now()
             && let Some(crowd) = pattern_overlap::Crowd::find(pattern, vals, &built, mats)
             && let Ok(before) = inputs.before(sources, src)
         {
@@ -33672,6 +33673,7 @@ fn replay_planned(
                 let before: Vec<&ModelBody> = miss_scope(&before, &scoped, &targets).collect();
                 let now: Vec<&ModelBody> = miss_scope(&now, &scoped, &targets).collect();
                 crowd.overlapping(&before, &now, &mut overlapping);
+                eprintln!("CHECK_31019 {:?}", watch_31019.elapsed());
             }
         }
         if op == Operation::Join {
