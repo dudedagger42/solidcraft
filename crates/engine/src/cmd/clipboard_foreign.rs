@@ -83,6 +83,32 @@ fn model_parameter_name(taken: &mut BTreeSet<String>) -> Result<String> {
     Err(bad(CMD, "no free model parameter name"))
 }
 
+/// The value a feature's input `p` has in `source`, written with its unit, where a stored parameter
+/// of `target` would read its expression another way: a bare number beside a length in a count is
+/// in mm in the feature, and in the design's unit in a parameter (#39395). None where both agree.
+fn input_value(target: &Document, p: &solidcraft_doc::expr::ParamDef, values: &BTreeMap<String, solidcraft_doc::expr::Value>) -> Option<String> {
+    use solidcraft_doc::expr::{self, Kind};
+    if !p.input {
+        return None;
+    }
+    let value = values.get(&p.name)?;
+    let len = expr::unit_info(target.units.trim()).filter(|(k, _)| *k == Kind::Length).map_or(1.0, |(_, s)| s);
+    let look = |n: &str| values.get(n).copied().ok_or_else(|| solidcraft_doc::DocError::Expr(format!("unknown parameter `{n}`")));
+    let stored = expr::ParamDef { input: false, ..p.clone() };
+    if expr::eval_def(&stored, &look, len).is_ok_and(|v| (v.v - value.v).abs() <= 1e-12 * value.v.abs()) {
+        return None;
+    }
+    let unit = match value.kind()? {
+        Kind::Unitless => "",
+        Kind::Length => " mm",
+        Kind::Angle => " rad",
+        Kind::Mass => " g",
+        Kind::Volume => " mm³",
+        Kind::Area => " mm²",
+    };
+    Some(format!("{}{unit}", value.v))
+}
+
 /// Bring the complete expression dependency graph, including dimensions driven by another
 /// dimension. Use the source definitions' units, never a destination parameter with the same name.
 fn parameters(target: &mut Document, source: &Document, features: &[Feature], mapped: &mut BTreeMap<String, String>) -> Result<()> {
@@ -111,6 +137,8 @@ fn parameters(target: &mut Document, source: &Document, features: &[Feature], ma
             texts.extend(sketch.text_word_exprs().into_iter().flat_map(|e| solidcraft_doc::text_params::references(e)));
         }
     }
+    let values = source.param_values().0;
+    let mut fixed: BTreeMap<String, String> = BTreeMap::new();
     let mut used = BTreeSet::new();
     let mut work = 0;
     while let Some(name) = pending.pop() {
@@ -120,7 +148,12 @@ fn parameters(target: &mut Document, source: &Document, features: &[Feature], ma
         }
         if used.insert(name.clone()) {
             let p = definitions.get(&name).ok_or_else(|| bad(CMD, format!("copied sketch uses missing parameter {name}")))?;
-            pending.extend(solidcraft_doc::expr::references(&p.expr));
+            match input_value(target, p, &values) {
+                Some(value) => {
+                    fixed.insert(name, value);
+                }
+                None => pending.extend(solidcraft_doc::expr::references(&p.expr)),
+            }
         }
     }
     if target.params.len() + target.text_params.len() + used.len() + texts.len() > solidcraft_doc::MAX_PARAMS {
@@ -169,7 +202,7 @@ fn parameters(target: &mut Document, source: &Document, features: &[Feature], ma
         if let Some(definition) = definitions.get(old)
             && let Some(p) = target.params.iter_mut().find(|p| p.name == *new)
         {
-            p.expr = solidcraft_doc::clone_expression(&definition.expr, mapped);
+            p.expr = fixed.get(old).cloned().unwrap_or_else(|| solidcraft_doc::clone_expression(&definition.expr, mapped));
             p.comment = source.param(old).map(|p| p.comment.clone()).or_else(|| source.param_comments.get(old).cloned()).unwrap_or_default();
         }
         if let Some(comment) = source.param_comments.get(old) {

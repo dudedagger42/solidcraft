@@ -3847,6 +3847,37 @@ fn a_listed_input_has_the_value_its_feature_is_built_with() {
     }
 }
 
+/// #39395: what `expr.evaluate` says of an expression typed for an input is what the input gets
+/// when it is changed to that expression, also a plain number.
+#[test]
+fn an_expression_typed_for_an_input_shows_what_the_input_gets() {
+    for units in ["in", "mm"] {
+        let mut s = bare_number_design(units);
+        let name = |s: &Session, e: &str| named_inputs(s).into_iter().find(|(_, x, _)| x == e).unwrap().0;
+        let (height, angle, count) = (name(&s, "if(gt(a, 2), 6, 3)"), name(&s, "atan2(w, 1)"), name(&s, "if(gt(w, 2), 6, 3)"));
+        for (input, typed) in [
+            (&height, "5"),
+            (&height, "=5"),
+            (&height, "2 1/8"),
+            (&height, "w - 0.25"),
+            (&height, "7 mm"),
+            (&angle, "30"),
+            (&angle, "atan2(w, 2)"),
+            (&count, "4"),
+            (&count, "if(gt(w, 30), 2, 5)"),
+        ] {
+            let shown = run(&mut s, "expr.evaluate", json!({"expression": typed, "parameter": input}))["value"].as_f64().unwrap();
+            run(&mut s, "parameters.change", json!({"name": input, "expression": typed}));
+            let list = run(&mut s, "parameters.list", json!({}));
+            let kind = named_inputs(&s).into_iter().find(|(n, ..)| n == input).unwrap().2;
+            let got = s.doc.param_values().0[input].v;
+            assert!((shown - got).abs() < 1e-9, "{units}: {typed} for a {kind:?} shows {shown}, gets {got}: {}", row(&list, input));
+        }
+        let five = run(&mut s, "expr.evaluate", json!({"expression": "5", "parameter": height}))["value"].as_f64().unwrap();
+        assert!((five - if units == "in" { 127.0 } else { 5.0 }).abs() < 1e-9, "{units}: {five}");
+    }
+}
+
 /// #39395: a user parameter keeps reading a bare number in the design's units, as does an
 /// expression evaluated for no feature's input.
 #[test]

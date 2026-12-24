@@ -2203,9 +2203,10 @@ impl Document {
             .filter(|u| *u != Kind::Length.default_unit())
     }
 
-    /// How `e` is read where it is typed for the named feature input `name`: the kind it must come
-    /// to, and what its bare numbers mean. None when `name` is not a feature's input.
-    pub fn input_reading(&self, name: &str, e: &str) -> Option<(Kind, expr::Defaults)> {
+    /// How `e` is read where it is typed for the named feature input `name`: as the input stores it
+    /// (`5` in an inch design is `5 in`), the kind it must come to, and what its bare numbers mean.
+    /// None when `name` is not a feature's input.
+    pub fn input_reading(&self, name: &str, e: &str) -> Option<(Expr, Kind, expr::Defaults)> {
         let mut kind = None;
         self.walk_named_inputs(&mut |n, _, k| {
             if n == name {
@@ -2213,7 +2214,9 @@ impl Document {
             }
         });
         let kind = kind?;
-        Some((kind, input_def(name, &Expr::new(e), kind, self.input_design_unit()).defaults(doc_len(&self.units))))
+        let stored = Expr::new(self.with_design_unit(e, kind));
+        let defaults = input_def(name, &stored, kind, self.input_design_unit()).defaults(doc_len(&self.units));
+        Some((stored, kind, defaults))
     }
 
     /// Each named feature input, in the order [`Self::param_defs`] lists them: its name,

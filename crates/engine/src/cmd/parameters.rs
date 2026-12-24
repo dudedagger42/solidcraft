@@ -1127,11 +1127,12 @@ fn evaluate(s: &mut Session, p: &Value) -> Result<Value> {
     let doc_len = expr::unit_info(s.doc.units.trim()).filter(|(k, _)| *k == Kind::Length).map(|(_, s)| s).unwrap_or(1.0);
     // Typed for a feature's input, they are read as that input reads them (#39395).
     let input = str_(p, "parameter").and_then(|name| s.doc.input_reading(name, &e));
-    let kind = kind.or(input.map(|(k, _)| k));
-    let defaults = input.map_or_else(|| expr::Defaults::for_unit(unit.unwrap_or(""), doc_len), |(_, d)| d);
+    let kind = kind.or(input.as_ref().map(|(_, k, _)| *k));
+    let defaults = input.as_ref().map_or_else(|| expr::Defaults::for_unit(unit.unwrap_or(""), doc_len), |(_, _, d)| *d);
+    let read = input.as_ref().map_or(e.as_str(), |(stored, ..)| stored.as_str());
     let refs = expr::references(&e);
     let lookup = |n: &str| vals.get(n).copied().ok_or_else(|| solidcraft_doc::DocError::Expr(format!("unknown parameter `{n}`")));
-    let r = crate::cmd::features::typed(&e).and_then(|()| expr::eval_with_defaults(&e, &lookup, defaults)).and_then(|v| match kind {
+    let r = crate::cmd::features::typed(&e).and_then(|()| expr::eval_with_defaults(read, &lookup, defaults)).and_then(|v| match kind {
         Some(k) => v.to_kind_in(k, defaults).map(|x| (x, k)),
         None => v.kind().map(|k| (v.v, k)).ok_or_else(|| solidcraft_doc::DocError::Expr(format!("the result is {}", v.describe()))),
     });
