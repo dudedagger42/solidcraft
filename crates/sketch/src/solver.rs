@@ -1068,7 +1068,8 @@ fn turn_between(at: &dyn Fn(f64) -> Option<(Vec2, Vec2)>, other: Partner, mut lo
 /// gap between them, no point being held where they touch.
 pub fn tangent_read_from_gap(sk: &Sketch) -> bool {
     let freeform = |c: usize| sk.curves.get(c).is_some_and(|c| c.kind.is_freeform());
-    let mut tangents = sk.constraints.iter().filter(|c| !c.driven && matches!(c.kind, ConstraintKind::Tangent { a, b } if freeform(a) != freeform(b))).peekable();
+    let mut tangents =
+        sk.constraints.iter().filter(|c| !c.driven && matches!(c.kind, ConstraintKind::Tangent { a, b } if freeform(a) != freeform(b))).peekable();
     if tangents.peek().is_none() {
         return false;
     }
