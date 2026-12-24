@@ -113,8 +113,8 @@ pub struct ParamsDialog {
     /// The add row's live check, by `((document_id, model_revision), unit, expression)`.
     new_check: Option<(((String, u64), String, String), Result<String, String>)>,
     /// Cached `expr.evaluate` results while editing expressions, scoped to
-    /// `(document_id, model_revision)` and keyed by `(unit, expression)` (#28252).
-    expr_cache: Option<((String, u64), std::collections::HashMap<(String, String), Result<String, String>>)>,
+    /// `(document_id, model_revision)` and keyed by `(name, unit, expression)` (#28252).
+    expr_cache: Option<((String, u64), std::collections::HashMap<(String, String, String), Result<String, String>>)>,
     /// How many times the rows were listed, the add row checked, and edit expressions evaluated
     /// (for the tests).
     pub lists: u32,
@@ -780,8 +780,10 @@ fn sections<'a>(visible: &[&'a Row], sort: ui_kit::Sort) -> Sections<'a> {
 }
 
 /// Live check of an expression typed for a parameter of this unit: Ok(shown value) or the message.
-fn check(app: &mut SolveApp, e: &str, unit: &str) -> Result<String, String> {
-    let r = app.session.execute("expr.evaluate", &json!({"expression": e, "unit": unit})).map_err(|e| e.to_string())?;
+/// `name` is the parameter's, so a feature's input reads bare numbers as the feature does (#39395);
+/// a new one has none.
+fn check(app: &mut SolveApp, e: &str, name: Option<&str>, unit: &str) -> Result<String, String> {
+    let r = app.session.execute("expr.evaluate", &json!({"expression": e, "unit": unit, "parameter": name})).map_err(|e| e.to_string())?;
     if let Some(text) = r["text"].as_str() {
         return Ok(text.to_string());
     }
@@ -794,17 +796,17 @@ fn check(app: &mut SolveApp, e: &str, unit: &str) -> Result<String, String> {
 }
 
 /// Live check of an expression being edited, cached per `(document_id, model_revision)` and
-/// `(unit, expression)` so unchanged frames and view-only updates do not re-evaluate (#28252).
-pub(super) fn check_cached(app: &mut SolveApp, d: &mut ParamsDialog, e: &str, unit: &str) -> Result<String, String> {
+/// `(name, unit, expression)` so unchanged frames and view-only updates do not re-evaluate (#28252).
+pub(super) fn check_cached(app: &mut SolveApp, d: &mut ParamsDialog, e: &str, name: &str, unit: &str) -> Result<String, String> {
     let rev_key = (app.session.document_id.clone(), app.session.model_revision());
-    let entry_key = (unit.to_owned(), e.to_owned());
+    let entry_key = (name.to_owned(), unit.to_owned(), e.to_owned());
     if let Some((k, cache)) = &d.expr_cache
         && *k == rev_key
         && let Some(cached) = cache.get(&entry_key)
     {
         return cached.clone();
     }
-    let result = check(app, e, unit);
+    let result = check(app, e, Some(name), unit);
     d.edit_checks += 1;
     if d.expr_cache.as_ref().is_none_or(|(k, _)| *k != rev_key) {
         d.expr_cache = Some((rev_key, std::collections::HashMap::new()));
@@ -823,7 +825,7 @@ fn new_check(app: &mut SolveApp, d: &mut ParamsDialog, unit: &str) -> Result<Str
     {
         return r.clone();
     }
-    let r = check(app, &d.new_expr, unit);
+    let r = check(app, &d.new_expr, None, unit);
     d.checks += 1;
     d.new_check = Some((key, r.clone()));
     r
@@ -1010,8 +1012,8 @@ impl ui_kit::GridSource for ParamGrid<'_> {
             // Applied as you go, an expression is checked before it is handed back, so a wrong one
             // keeps its box open; held for Apply, it is checked when it is held (#9279).
             EXPRESSION if self.app.preferences.parameters_apply_live => {
-                let unit = r.unit.clone();
-                check_cached(self.app, self.d, text, &unit).map(|_| ())
+                let (name, unit) = (r.name.clone(), r.unit.clone());
+                check_cached(self.app, self.d, text, &name, &unit).map(|_| ())
             }
             _ => Ok(()),
         }
@@ -1095,7 +1097,7 @@ impl ui_kit::GridSource for ParamGrid<'_> {
                 let live = if blank_numeric {
                     Some(Ok(String::new()))
                 } else {
-                    (*text != r.expression).then(|| check_cached(self.app, self.d, text, &r.unit))
+                    (*text != r.expression).then(|| check_cached(self.app, self.d, text, &r.name, &r.unit))
                 };
                 let (shown, error) = match (&live, &r.error) {
                     (Some(Err(_)), _) if crate::expression_complete::navigating(ui.ctx(), id) => (String::new(), false),
@@ -1352,7 +1354,7 @@ fn band_at(
             && let Some(edited) = d.editing.get(&r.name).filter(|e| **e != r.expression && (is_text_param(r) || !e.trim().is_empty()))
         {
             let edited = edited.clone();
-            live.insert(r.name.clone(), check_cached(app, d, &edited, &r.unit));
+            live.insert(r.name.clone(), check_cached(app, d, &edited, &r.name, &r.unit));
         }
     }
     let cols = redesign::column_order(d);
@@ -1490,7 +1492,7 @@ fn apply_grid(app: &mut SolveApp, ctx: &egui::Context, d: &mut ParamsDialog, row
                     }
                     EXPRESSION if !live => {
                         // Kept in `editing` for Apply or OK, checked now (#9279).
-                        held_error = held_error.or(check_cached(app, d, text, &r.unit).err());
+                        held_error = held_error.or(check_cached(app, d, text, &r.name, &r.unit).err());
                         d.editing.insert(r.name.clone(), text.to_owned());
                     }
                     EXPRESSION => {
@@ -4906,7 +4908,7 @@ mod tests {
     }
 
     /// #28252: editing an expression across unchanged frames (and view-only updates) evaluates
-    /// `expr.evaluate` once per `(document_id, model_revision, unit, expr_text)`.
+    /// `expr.evaluate` once per `(document_id, model_revision, name, unit, expr_text)`.
     #[test]
     fn editing_expression_across_unchanged_frames_evaluates_once() {
         let mut h = live_dialog();
@@ -4930,6 +4932,28 @@ mod tests {
         assert!(checks >= 2);
         h.frames(20);
         assert_eq!(h.app.params.as_ref().unwrap().edit_checks, checks, "held edits do not re-evaluate across unchanged frames");
+    }
+
+    /// #39395: in an inch design, the value shown while a feature's count is typed is the one the
+    /// feature gets; a new parameter's bare numbers are inches.
+    #[test]
+    fn a_count_shows_the_value_its_feature_gets_while_it_is_typed() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.home.open = false;
+        h.app.run("document.units", json!({"units": "in"})).unwrap();
+        h.app.run("parameters.add", json!({"name": "w", "expression": "1 in"})).unwrap();
+        h.app.run("solid.box", json!({"length": "0.2 in", "width": "0.2 in", "height": "0.2 in", "body_name": "Seed"})).unwrap();
+        h.app.run("solid.pattern.rectangular", json!({"bodies": ["Seed"], "dir1": [1, 0, 0], "count1": 2, "spacing1": "1 in"})).unwrap();
+        h.step(&json!({"start": "parameters.change"})).unwrap();
+        h.frames(3);
+        let count = h.app.session.doc.features.last().unwrap().param_names.first().unwrap().clone();
+        let typed = "if(gt(w, 2), 6, 3)";
+        let mut d = h.app.params.take().unwrap();
+        assert_eq!(check_cached(&mut h.app, &mut d, typed, &count, ""), Ok("6.0000".to_owned()));
+        assert_eq!(check_cached(&mut h.app, &mut d, typed, "w", ""), Ok("3.0000".to_owned()), "kept apart by name");
+        assert_eq!(check(&mut h.app, typed, None, ""), Ok("3.0000".to_owned()));
+        h.app.run("parameters.change", json!({"name": count, "expression": typed})).unwrap();
+        assert_eq!(h.app.session.model.state().bodies.len(), 6);
     }
 
     /// #25750: a comment cell clips a long comment; resting the pointer on it shows all of it.

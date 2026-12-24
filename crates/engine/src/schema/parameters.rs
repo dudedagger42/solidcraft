@@ -1163,6 +1163,10 @@ pub struct ExprEvaluateKeys {
     /// too). Default: the unit's kind, or what the expression is. Not read when `unit` is `text`.
     #[serde(default, deserialize_with = "evaluate_kind")]
     pub kind: Option<String>,
+    /// The listed parameter the expression is typed for. When it is a feature's input, bare numbers
+    /// mean what they mean there, whatever `unit` is; any other name changes nothing.
+    #[serde(default, deserialize_with = "evaluate_parameter")]
+    pub parameter: Option<String>,
 }
 
 /// An expression given as text or as a number, as `expr_arg` reads it.
@@ -1192,6 +1196,10 @@ fn evaluate_expression<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Express
 
 fn evaluate_unit<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     text_or_null(d, "`unit` must be text")
+}
+
+fn evaluate_parameter<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    text_or_null(d, "`parameter` must be text")
 }
 
 fn evaluate_kind<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {

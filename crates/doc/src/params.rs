@@ -1334,7 +1334,12 @@ impl Document {
             }
         }
         self.user_parameter_groups.bind(name, namespace);
-        let def = self.params.iter().find(|p| p.name == name).map(|p| ParamDef { name: p.name.clone(), expr: p.expr.clone(), unit: p.unit.clone() });
+        let def = self.params.iter().find(|p| p.name == name).map(|p| ParamDef {
+            name: p.name.clone(),
+            expr: p.expr.clone(),
+            unit: p.unit.clone(),
+            input: false,
+        });
         let value = def.and_then(|d| {
             expr::eval_def(&d, &|n| vals.get(n).copied().ok_or_else(|| DocError::Expr(format!("unknown parameter `{n}`"))), doc_len(&self.units)).ok()
         });
@@ -2158,13 +2163,14 @@ impl DefAt<'_> {
 /// The definition of the named input `name` as [`Document::param_defs`] lists it. A bare number
 /// stored in an input is mm (the design's units are written in when it is typed); anything else
 /// that comes out unit-less (a unit-less parameter used as a length) is in the design's units,
-/// `design_unit` ([`Document::input_design_unit`]).
+/// `design_unit` ([`Document::input_design_unit`]). Any other bare number in it is in the default
+/// units, as the model reads it (#39395).
 fn input_def(name: &str, e: &Expr, k: Kind, design_unit: Option<&str>) -> ParamDef {
     let unit = match (k, design_unit) {
         (Kind::Length, Some(u)) if !expr::is_literal(e) => u.to_string(),
         _ => k.default_unit().to_string(),
     };
-    ParamDef { name: name.to_string(), expr: e.to_string(), unit }
+    ParamDef { name: name.to_string(), expr: e.to_string(), unit, input: true }
 }
 
 /// The parameters the design's sheet metal rules and its plastic rules read. Every sheet metal
@@ -2180,7 +2186,7 @@ impl Document {
     /// inputs (mm / deg / none by their kind).
     pub fn param_defs(&self) -> Vec<ParamDef> {
         let mut v: Vec<ParamDef> =
-            self.params.iter().map(|p| ParamDef { name: p.name.clone(), expr: p.expr.clone(), unit: p.unit.clone() }).collect();
+            self.params.iter().map(|p| ParamDef { name: p.name.clone(), expr: p.expr.clone(), unit: p.unit.clone(), input: false }).collect();
         let design_unit = self.input_design_unit();
         self.walk_named_inputs(&mut |name, e, k| v.push(input_def(name, e, k, design_unit)));
         v
@@ -2195,6 +2201,19 @@ impl Document {
             .is_some_and(|(k, _)| k == Kind::Length)
             .then(|| self.units.trim())
             .filter(|u| *u != Kind::Length.default_unit())
+    }
+
+    /// How `e` is read where it is typed for the named feature input `name`: the kind it must come
+    /// to, and what its bare numbers mean. None when `name` is not a feature's input.
+    pub fn input_reading(&self, name: &str, e: &str) -> Option<(Kind, expr::Defaults)> {
+        let mut kind = None;
+        self.walk_named_inputs(&mut |n, _, k| {
+            if n == name {
+                kind = Some(k);
+            }
+        });
+        let kind = kind?;
+        Some((kind, input_def(name, &Expr::new(e), kind, self.input_design_unit()).defaults(doc_len(&self.units))))
     }
 
     /// Each named feature input, in the order [`Self::param_defs`] lists them: its name,
@@ -2252,7 +2271,7 @@ impl Document {
                 continue;
             }
             let def = match at {
-                DefAt::Stored(p) => ParamDef { name: p.name.clone(), expr: p.expr.clone(), unit: p.unit.clone() },
+                DefAt::Stored(p) => ParamDef { name: p.name.clone(), expr: p.expr.clone(), unit: p.unit.clone(), input: false },
                 DefAt::Input(e, k) => input_def(&name, e, *k, design_unit),
             };
             pending.extend(expr::references(&def.expr));

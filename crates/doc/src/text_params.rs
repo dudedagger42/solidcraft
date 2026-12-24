@@ -590,8 +590,8 @@ mod tests {
     fn mass_parameters_show_kilograms_in_the_words() {
         let doc = Document::new("Mass labels");
         let defs = [
-            crate::expr::ParamDef { name: "Weight".into(), expr: "2".into(), unit: "kg".into() },
-            crate::expr::ParamDef { name: "SmallWeight".into(), expr: "125".into(), unit: "g".into() },
+            crate::expr::ParamDef { name: "Weight".into(), expr: "2".into(), unit: "kg".into(), input: false },
+            crate::expr::ParamDef { name: "SmallWeight".into(), expr: "125".into(), unit: "g".into(), input: false },
         ];
         let (mut vals, errors) = crate::expr::eval_params(&defs, 1.0);
         assert!(errors.is_empty(), "{errors:?}");
@@ -706,7 +706,8 @@ mod tests {
         for typed in ["STRIP-4", "k", "'STRIP-4'", "'a' + 'b'", "concat(\"STRIP-\", k)", "M6 + washer", "a = b", ""] {
             assert!(!is_built(typed), "{typed}");
         }
-        let count = |k: &str| crate::expr::eval_params(&[crate::expr::ParamDef { name: "k".into(), expr: k.into(), unit: String::new() }], 1.0);
+        let count =
+            |k: &str| crate::expr::eval_params(&[crate::expr::ParamDef { name: "k".into(), expr: k.into(), unit: String::new(), input: false }], 1.0);
         let (vals, errors) = count("4");
         assert!(errors.is_empty(), "{errors:?}");
         let mut doc = Document::new("Built texts");
@@ -744,7 +745,7 @@ mod tests {
     #[test]
     fn number_shows_a_number_expression() {
         let doc = Document::new("Expression labels");
-        let defs = [crate::expr::ParamDef { name: "m_left".into(), expr: "5".into(), unit: "mm".into() }];
+        let defs = [crate::expr::ParamDef { name: "m_left".into(), expr: "5".into(), unit: "mm".into(), input: false }];
         let (vals, errors) = crate::expr::eval_params(&defs, 1.0);
         assert!(errors.is_empty(), "{errors:?}");
         let words = "'M' + number(max(m_left, 2 mm) / (1 mm), 0)";

@@ -168,7 +168,8 @@ pub static COMMANDS: &[CommandSpec] = &[
         .output(output_schema_for::<ExprEvaluated>)
         .params(
             "expression, kind?: length|angle|mass|volume|area|unitless (or unit?: mm|in|deg|kg…; text: the text a text \
-             parameter would hold, a words expression evaluated, as `text`) → ok, value (mm/rad/g/mm³/mm²), kind, \
+             parameter would hold, a words expression evaluated, as `text`), parameter?: the listed parameter it is typed \
+             for (a feature's input reads bare numbers its own way) → ok, value (mm/rad/g/mm³/mm²), kind, \
              display_value (in the unit, else the kind's: deg, kg…), references, error",
         ),
     CommandSpec::new("parameters.complete", "Complete Expression", crate::checked!("parameters.complete", complete))
@@ -1124,7 +1125,10 @@ fn evaluate(s: &mut Session, p: &Value) -> Result<Value> {
     let (vals, _) = s.doc.param_values_with(Some(&live_driven));
     // Bare numbers follow the asked-for unit when given, else the design's length unit (#9015).
     let doc_len = expr::unit_info(s.doc.units.trim()).filter(|(k, _)| *k == Kind::Length).map(|(_, s)| s).unwrap_or(1.0);
-    let defaults = expr::Defaults::for_unit(unit.unwrap_or(""), doc_len);
+    // Typed for a feature's input, they are read as that input reads them (#39395).
+    let input = str_(p, "parameter").and_then(|name| s.doc.input_reading(name, &e));
+    let kind = kind.or(input.map(|(k, _)| k));
+    let defaults = input.map_or_else(|| expr::Defaults::for_unit(unit.unwrap_or(""), doc_len), |(_, d)| d);
     let refs = expr::references(&e);
     let lookup = |n: &str| vals.get(n).copied().ok_or_else(|| solidcraft_doc::DocError::Expr(format!("unknown parameter `{n}`")));
     let r = crate::cmd::features::typed(&e).and_then(|()| expr::eval_with_defaults(&e, &lookup, defaults)).and_then(|v| match kind {

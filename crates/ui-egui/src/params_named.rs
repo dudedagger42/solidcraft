@@ -403,7 +403,7 @@ pub(super) fn finish_view_edit(app: &mut SolveApp, ctx: &egui::Context, d: &mut 
     }
     if col == EXPRESSION
         && app.preferences.parameters_apply_live
-        && let Err(error) = check_cached(app, d, &text, &row.unit)
+        && let Err(error) = check_cached(app, d, &text, &row.name, &row.unit)
     {
         d.error = Some(error);
         return false;

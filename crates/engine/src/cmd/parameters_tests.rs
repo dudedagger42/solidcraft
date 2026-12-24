@@ -3774,3 +3774,134 @@ fn a_diameter_saved_without_a_unit_can_be_sent_with_the_design_unit_only() {
         }
     }
 }
+
+/// An inch or millimetre design whose inputs put bare numbers beside a length and an area: the
+/// count and the length of `Row`, the angle of `Ring` and the height of `Tall`.
+fn bare_number_design(units: &str) -> Session {
+    let mut s = Session::default();
+    run(&mut s, "document.units", json!({"units": units}));
+    run(&mut s, "parameters.add", json!({"name": "w", "expression": "1 in"}));
+    run(&mut s, "parameters.add", json!({"name": "a", "expression": "w * 1 in", "unit": "in²"}));
+    run(&mut s, "solid.box", json!({"length": "0.2 in", "width": "0.2 in", "height": "0.2 in", "corner": [0, 0, 0], "body_name": "Seed"}));
+    run(
+        &mut s,
+        "solid.pattern.rectangular",
+        json!({"bodies": ["Seed"], "dir1": [1, 0, 0], "count1": "if(gt(w, 2), 6, 3)", "spacing1": "w - 0.25", "name": "Row"}),
+    );
+    run(&mut s, "solid.pattern.circular", json!({"bodies": ["Seed"], "axis": "Z", "count": 2, "angle": "atan2(w, 1)", "name": "Ring"}));
+    run(
+        &mut s,
+        "solid.box",
+        json!({"length": "1 in", "width": "1 in", "height": "if(gt(a, 2), 6, 3)", "corner": [0, 200, 0], "name": "Tall", "operation": "new"}),
+    );
+    s
+}
+
+/// The name, expression and kind of each named feature input.
+fn named_inputs(s: &Session) -> Vec<(String, String, solidcraft_doc::expr::Kind)> {
+    s.doc
+        .features
+        .iter()
+        .flat_map(|f| f.kind.inputs().into_iter().zip(&f.param_names).map(|((_, e, k), n)| (n.clone(), e, k)))
+        .filter(|(n, ..)| !n.is_empty())
+        .collect()
+}
+
+/// #39395: a feature's input has one value, in the table, in the features that refer to it, while
+/// it is typed and in the feature itself, whatever the design's units.
+#[test]
+fn a_listed_input_has_the_value_its_feature_is_built_with() {
+    use solidcraft_doc::expr::{Kind, eval_count};
+    let check = |s: &mut Session, when: &str| {
+        let features = s.doc.evaluation_values();
+        let (listed, errors) = s.doc.param_values();
+        assert!(errors.is_empty(), "{when}: {errors:?}");
+        for (name, e, kind) in named_inputs(s) {
+            let built = match kind {
+                Kind::Unitless => eval_count(&e, &features),
+                _ => solidcraft_doc::Document::eval_as_features(&features, &e, kind),
+            }
+            .unwrap();
+            assert_eq!(listed[&name].v.to_bits(), built.to_bits(), "{when}: {name} = {e}: {} listed, {built} built", listed[&name].v);
+            let typed = run(s, "expr.evaluate", json!({"expression": e, "parameter": name}));
+            assert!((typed["value"].as_f64().unwrap() - built).abs() < 1e-9, "{when}: {name} = {e}: {typed}, {built} built");
+        }
+    };
+    for units in ["in", "mm"] {
+        let mut s = bare_number_design(units);
+        let inputs = named_inputs(&s);
+        for e in ["if(gt(w, 2), 6, 3)", "atan2(w, 1)", "if(gt(a, 2), 6, 3)"] {
+            assert!(inputs.iter().any(|(_, x, _)| x == e), "{units}: {e} in {inputs:?}");
+        }
+        check(&mut s, units);
+        let count = inputs.into_iter().find(|(_, e, _)| e == "if(gt(w, 2), 6, 3)").unwrap().0;
+        let list = run(&mut s, "parameters.list", json!({}));
+        assert_eq!(row(&list, &count)["value"], 6.0, "{units}");
+        let copies = s.model.state().bodies.iter().filter(|b| b.name.starts_with("Seed")).count();
+        assert_eq!(copies, 7, "{units}: six in the row, one more in the ring");
+        // Changed to the other units and back, it still agrees.
+        for next in [if units == "in" { "mm" } else { "in" }, units] {
+            run(&mut s, "document.units", json!({"units": next}));
+            check(&mut s, &format!("{units}, then {next}"));
+        }
+    }
+}
+
+/// #39395: a user parameter keeps reading a bare number in the design's units, as does an
+/// expression evaluated for no feature's input.
+#[test]
+fn a_user_parameter_still_reads_bare_numbers_in_the_design_units() {
+    let mut s = bare_number_design("in");
+    run(&mut s, "parameters.add", json!({"name": "n", "expression": "if(gt(w, 2), 6, 3)", "unit": ""}));
+    let list = run(&mut s, "parameters.list", json!({}));
+    assert_eq!(row(&list, "n")["value"], 3.0);
+    for p in [json!({}), json!({"parameter": "n"}), json!({"parameter": null}), json!({"parameter": "nothing"})] {
+        let mut params = json!({"expression": "if(gt(w, 2), 6, 3)", "unit": ""});
+        params.as_object_mut().unwrap().extend(p.as_object().unwrap().clone());
+        assert_eq!(run(&mut s, "expr.evaluate", params)["value"], 3.0, "{p}");
+    }
+    // The same constant in an input and in a user parameter keeps its own reading.
+    run(&mut s, "parameters.add", json!({"name": "m", "expression": "if(gt(1 in, 2), 6, 3)", "unit": ""}));
+    let count = named_inputs(&s).into_iter().find(|(_, e, _)| e == "if(gt(w, 2), 6, 3)").unwrap().0;
+    run(&mut s, "parameters.change", json!({"name": count, "expression": "if(gt(1 in, 2), 6, 3)"}));
+    let list = run(&mut s, "parameters.list", json!({}));
+    assert_eq!((&row(&list, "m")["value"], &row(&list, &count)["value"]), (&json!(3.0), &json!(6.0)));
+}
+
+/// #39395: `input-references-0.71.0.sc` is an inch design saved by 0.71.0 with six copies whose
+/// count `d4` read 3 for what refers to it: `Direct` is `d4 * 1 in` tall, `Through` reads it
+/// through a user parameter and `Sketched` in a sketch dimension. It opens as saved, says that the
+/// three came out differently, and Undo shows them with the count the copies have. Saved without
+/// its model, it opens with that count.
+#[cfg(feature = "solidcore")]
+#[test]
+fn what_refers_to_a_count_saved_by_0_71_0_opens_as_saved_and_says_it_came_out_differently() {
+    let long = ["Direct", "Through", "Sketched"];
+    let sizes = |s: &mut Session| -> (usize, Vec<f64>) {
+        let measured = run(s, "inspect.measure", json!({}));
+        let bodies = measured["bodies"].as_array().unwrap().clone();
+        let inches = |name: &str| bodies.iter().find(|b| b["name"] == name).unwrap()["volume_mm3"].as_f64().unwrap() / 25.4f64.powi(3);
+        (bodies.iter().filter(|b| b["name"].as_str().unwrap().starts_with("Seed")).count(), long.map(inches).to_vec())
+    };
+    let is = |s: &mut Session, inches: f64, when: &str| {
+        let (copies, found) = sizes(s);
+        assert_eq!(copies, 6, "{when}");
+        assert!(found.iter().all(|v| (v - inches).abs() < 1e-6), "{when}: {found:?}, not {inches}");
+    };
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/input-references-0.71.0.sc");
+    let mut s = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
+    run(&mut s, "doc.open", json!({"path": path}));
+    is(&mut s, 3.0, "shown as saved");
+    let said = s.settle_recheck(true).join(" ");
+    assert!(said.contains("came out differently") && long.iter().all(|name| said.contains(name)) && !said.contains("Seed"), "{said}");
+    is(&mut s, 3.0, "kept as saved");
+    run(&mut s, "edit.undo", json!({}));
+    is(&mut s, 6.0, "after Undo");
+
+    let bare = std::env::temp_dir().join(format!("solidcraft-input-references-{}.sc", std::process::id()));
+    std::fs::write(&bare, solidcraft_io::write_design_container(&s.doc).unwrap()).unwrap();
+    let mut s = Session::default();
+    run(&mut s, "doc.open", json!({"path": bare}));
+    std::fs::remove_file(&bare).unwrap();
+    is(&mut s, 6.0, "saved without its model");
+}

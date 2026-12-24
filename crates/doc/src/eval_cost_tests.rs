@@ -9961,26 +9961,26 @@ fn release_left_skips_historical_state_scans_while_appending_and_releases_depart
 fn incremental_eval_params_matches_full_evaluation_on_appended_literal_inputs() {
     use crate::expr::{ParamDef, eval_params};
     let mut defs: Vec<ParamDef> = vec![
-        ParamDef { name: "base".into(), expr: "10 mm".into(), unit: "mm".into() },
-        ParamDef { name: "double".into(), expr: "base * 2".into(), unit: "mm".into() },
+        ParamDef { name: "base".into(), expr: "10 mm".into(), unit: "mm".into(), input: false },
+        ParamDef { name: "double".into(), expr: "base * 2".into(), unit: "mm".into(), input: false },
     ];
     let (v0, e0) = eval_params(&defs, 1.0);
     assert!(e0.is_empty());
     assert!((v0["double"].v - 20.0).abs() < 1e-12);
     for k in 1..=30 {
-        defs.push(ParamDef { name: format!("d{k}"), expr: format!("{}", k as f64 * 1.5), unit: "mm".into() });
+        defs.push(ParamDef { name: format!("d{k}"), expr: format!("{}", k as f64 * 1.5), unit: "mm".into(), input: false });
         let (vals, errs) = eval_params(&defs, 1.0);
         assert!(errs.is_empty(), "step {k}: {errs:?}");
         assert_eq!(vals.len(), defs.len());
         assert!((vals[&format!("d{k}")].v - k as f64 * 1.5).abs() < 1e-12);
     }
     // Appending a parameter that references an existing one falls back cleanly and evaluates right.
-    defs.push(ParamDef { name: "sum".into(), expr: "d1 + d30".into(), unit: "mm".into() });
+    defs.push(ParamDef { name: "sum".into(), expr: "d1 + d30".into(), unit: "mm".into(), input: false });
     let (vals, errs) = eval_params(&defs, 1.0);
     assert!(errs.is_empty(), "{errs:?}");
     assert!((vals["sum"].v - 46.5).abs() < 1e-12);
     // Appending a bad literal expression records the error cleanly without corrupting prior values.
-    defs.push(ParamDef { name: "broken".into(), expr: "10 mm + 5 deg".into(), unit: "mm".into() });
+    defs.push(ParamDef { name: "broken".into(), expr: "10 mm + 5 deg".into(), unit: "mm".into(), input: false });
     let (vals, errs) = eval_params(&defs, 1.0);
     assert!(errs.contains_key("broken"), "{errs:?}");
     assert!((vals["sum"].v - 46.5).abs() < 1e-12);

@@ -185,7 +185,8 @@ secondary distances, wall thicknesses, gaps, offsets and radii. One is the excep
 Fillet's radius opens at the 2 mm the tool ships with, shown in the design's units ("0.07874 in" in
 an inch design), because a radius is bound by the faces beside its edges. Canvas handles and live
 sketch values use the same units as the operation. Angles, counts and scale factors keep their own
-units. Preferences selects the default units for new designs; existing designs use their own
+units. In a count or an angle, a bare number beside a length is in mm in every design: write
+`if(gt(w, 2 in), 6, 3)` to compare with 2 in. Preferences selects the default units for new designs; existing designs use their own
 Document Settings.
 
 Explicit units override that choice: `2 mm` is still two millimetres in an inch design.

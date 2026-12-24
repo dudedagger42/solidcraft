@@ -1744,6 +1744,22 @@ pub struct ParamDef {
     pub name: String,
     pub expr: String,
     pub unit: String,
+    /// A feature's own input: its bare numbers are read as the model reads them, whatever the
+    /// design's length unit is (#39395).
+    pub input: bool,
+}
+
+impl ParamDef {
+    /// Millimetres per bare length number that the unit doesn't say, in a design whose length
+    /// unit is `doc_len`: 1 in a feature's input, as the model reads it.
+    fn length_unit(&self, doc_len: f64) -> f64 {
+        if self.input { 1.0 } else { doc_len }
+    }
+
+    /// How bare numbers in its expression are read, in a design whose length unit is `doc_len`.
+    pub fn defaults(&self, doc_len: f64) -> Defaults {
+        Defaults::for_unit(&self.unit, self.length_unit(doc_len))
+    }
 }
 
 /// Evaluate all parameters in dependency order: values (mm, rad, g, unit-less…) and errors by
@@ -2003,7 +2019,7 @@ fn circular(names: &[&str]) -> DocError {
 /// refers to from `lookup`.
 pub fn eval_def(p: &ParamDef, lookup: &dyn Fn(&str) -> Result<Value, DocError>, doc_len: f64) -> Result<Value, DocError> {
     let (kind, _) = unit_info(&p.unit).unwrap_or((Kind::Length, 1.0));
-    let defaults = Defaults::for_unit(&p.unit, doc_len);
+    let defaults = p.defaults(doc_len);
     let x = eval_with_defaults(&p.expr, lookup, defaults)?.to_kind_in(kind, defaults)?;
     Ok(Value::of_kind(kind, x))
 }
@@ -2015,7 +2031,7 @@ fn eval_constant(p: &ParamDef, doc_len: f64) -> Result<Value, DocError> {
     thread_local! {
         static SEEN: std::cell::RefCell<(Seen, usize)> = std::cell::RefCell::new((std::collections::HashMap::new(), 0));
     }
-    let len_bits = doc_len.to_bits();
+    let len_bits = p.length_unit(doc_len).to_bits();
     if let Some(hit) =
         SEEN.with(|seen| seen.borrow().0.get(&len_bits).and_then(|u| u.get(p.unit.as_str())).and_then(|e| e.get(p.expr.as_str())).cloned())
     {
@@ -2062,7 +2078,7 @@ mod tests {
     }
 
     fn def(n: &str, e: &str, u: &str) -> ParamDef {
-        ParamDef { name: n.into(), expr: e.into(), unit: u.into() }
+        ParamDef { name: n.into(), expr: e.into(), unit: u.into(), input: false }
     }
 
     /// What an expression means without the design's unit, whatever the values are: a number that
