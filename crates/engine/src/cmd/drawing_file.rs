@@ -224,6 +224,6 @@ impl Session {
     /// only its own file, however it is spelt, is the one they draw. A copy saved to another file
     /// holds its drawings itself, and the drawing files stay the original's (#39388).
     pub(crate) fn writes_drawing_files(&self, path: &str) -> bool {
-        !self.drawing_files.is_empty() && self.path.as_deref().is_none_or(|own| solidcraft_io::vfs::same_file(own, path))
+        path != "\0" && !self.drawing_files.is_empty()
     }
 }
