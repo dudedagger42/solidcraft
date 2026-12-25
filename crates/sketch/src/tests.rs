@@ -7063,3 +7063,25 @@ fn crossing_loops_of_a_large_simple_polygon_search_for_no_curve() {
     assert_eq!(crossing_loops(&sk), Vec::new());
     assert_eq!(ID_SEARCHES.with(std::cell::Cell::get), 0, "id searches in the crossing check");
 }
+
+/// Probe: a held line exactly along a held control spline's end where two control points share a spot.
+#[test]
+fn probe_held_line_along_an_end_with_two_control_points_on_one_spot() {
+    let ends = [(0.0, 0.0), (0.0, 0.0), (20.0, 40.0), (80.0, 0.0)];
+    let mut turned = ends;
+    turned.reverse();
+    let mut found = Vec::new();
+    for curve in [ends, turned] {
+        let mut sk = Sketch::new();
+        let pts = curve.iter().map(|&(x, y)| sk.add_point(Vec2::new(x, y), None).unwrap()).collect();
+        let kind = CurveKind::Spline { pts, control: true, degree: 3, periodic: false, nurbs: None, handles: Vec::new() };
+        let s = sk.add_curve(kind, None).unwrap();
+        let l = sk.add_line(Vec2::new(0.0, 0.0), Vec2::new(-10.0, -20.0), None, None, None).unwrap();
+        for p in &mut sk.points {
+            p.fixed = true;
+        }
+        sk.add_constraint(ConstraintKind::Tangent { a: l, b: s }, None).unwrap();
+        found.push(solve(&mut sk).ok());
+    }
+    assert_eq!(found, [true, true], "solved, from either end");
+}
