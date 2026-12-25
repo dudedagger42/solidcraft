@@ -6905,3 +6905,49 @@ fn crossing_loops_of_a_large_simple_polygon_search_for_no_curve() {
     assert_eq!(crossing_loops(&sk), Vec::new());
     assert_eq!(ID_SEARCHES.with(std::cell::Cell::get), 0, "id searches in the crossing check");
 }
+
+/// Scratch, not for the PR: a drag beside a conflict, and a line across a long spline.
+#[test]
+fn scratch_tangent_speed() {
+    for (what, conflict, line) in [("circle, no conflict", false, false), ("circle, conflict in its component", true, false), ("line across, no conflict", false, true)] {
+        let mut sk = Sketch::new();
+        let pts: Vec<usize> = (0..100).map(|i| sk.add_point(v(3.0 * f64::from(i), 0.02 * f64::from(i * i)), None).unwrap()).collect();
+        for p in &mut sk.points {
+            p.fixed = true;
+        }
+        let s = sk.add_curve(CurveKind::Spline { pts, control: false, degree: 3, periodic: false, nurbs: None, handles: Vec::new() }, None).unwrap();
+        let (grip, c) = if line {
+            let l = sk.add_line(v(-2.0, -30.0), v(2.0, 30.0), None, None, None).unwrap();
+            let CurveKind::Line { b, .. } = sk.curves[l].kind else { panic!() };
+            (b, l)
+        } else {
+            let c = sk.add_circle(v(30.0, 30.0), 6.0, None, None).unwrap();
+            sk.add_constraint(ConstraintKind::Radius { c, value: 6.0 }, None).unwrap();
+            let CurveKind::Circle { c: centre, .. } = sk.curves[c].kind else { panic!() };
+            (centre, c)
+        };
+        sk.add_constraint(ConstraintKind::Tangent { a: c, b: s }, None).unwrap();
+        if conflict {
+            sk.add_constraint(ConstraintKind::Radius { c, value: 7.0 }, None).unwrap();
+        }
+        for full in [true, false] {
+            let mut at = sk.clone();
+            let (mut its, mut ok, mut worst) = (0, 0, 0.0_f64);
+            let t = std::time::Instant::now();
+            for k in 0..10 {
+                if !line {
+                    at.points[grip].pos.x = 30.0 + f64::from(k);
+                } else {
+                    at = sk.clone();
+                    at.points[grip].pos.x += 0.2 * f64::from(k);
+                }
+                let one = std::time::Instant::now();
+                let rep = solve_with(&mut at, &Hold::default(), None, if full { Analysis::Full } else { Analysis::StatusOnly }, None);
+                worst = worst.max(one.elapsed().as_secs_f64() * 1e3);
+                its += rep.iterations;
+                ok += usize::from(rep.ok());
+            }
+            println!("SPEED {what}, full {full}: {:.3} ms a step, worst {worst:.3} ms, {its} iterations, {ok}/10 solved", t.elapsed().as_secs_f64() * 100.0);
+        }
+    }
+}
