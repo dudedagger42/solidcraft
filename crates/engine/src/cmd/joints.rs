@@ -4834,6 +4834,18 @@ fn add_shift(j: &mut Joint, local: Vec3) {
     add_to(&mut j.offset, &mut j.exprs.offset, local.z);
 }
 
+/// Adds to `reached` every occurrence the `links` (each from one occurrence to another) lead to.
+fn reach(reached: &mut BTreeSet<u64>, links: impl Iterator<Item = (u64, u64)>) {
+    let mut joined: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
+    for (a, b) in links {
+        joined.entry(a).or_default().push(b);
+    }
+    let mut open: Vec<u64> = reached.iter().copied().collect();
+    while let Some(at) = open.pop() {
+        open.extend(joined.get(&at).into_iter().flatten().copied().filter(|&next| reached.insert(next)));
+    }
+}
+
 /// `occurrence.move`'s `keep_joints` (#24112): the joints that hold `occurrence` to the fixed
 /// parts take its shift by `world` (mm), so they hold it where it goes: same names, same partners.
 /// A joint is "toward the fixed set" when its other end is connected to the root or a grounded
@@ -4841,59 +4853,25 @@ fn add_shift(j: &mut Joint, local: Vec3) {
 /// part carries) are left as they are and follow the part. A joint end inside the occurrence (its
 /// `inside` path) is the occurrence's. Returns the joints as they were, for [`restore_joints`].
 /// Nothing changes when a joint toward the fixed set is not a plain rigid joint. The fixed set is
-/// the solver's: the root and grounded parts, or with none involved the first joint's side a (the
-/// outermost part joined to it that it sits in, if there is one).
+/// the solver's: the root and grounded parts, and the part it holds in each group of joined parts
+/// that has none of them. Rigid groups and welds join parts there as joints do, and are not changed;
+/// a pattern's copy or a mirror image that no joint places is fixed when its source is.
 pub(super) fn shift_joints_of(s: &mut Session, occurrence: u64, world: Vec3, cmd: &str) -> Result<Vec<Joint>> {
     let node = |o: &JointOrigin| if o.occurrence == occurrence || o.inside.contains(&occurrence) { occurrence } else { o.occurrence };
     let live: Vec<&Joint> = s.doc.assembly.joints.iter().filter(|j| !j.suppressed).collect();
-    let mut fixed: BTreeSet<u64> = s.doc.occurrences.iter().filter(|o| o.grounded && o.id != occurrence).map(|o| o.id).collect();
-    fixed.insert(0);
-    // As the solver fixes them: the root and the grounded parts; with no joint on any of them, the
-    // first joint's side a or the joined part it sits in (when that is `occurrence`, everything is
-    // carried and nothing is shifted).
-    let anchored: BTreeSet<u64> = s.doc.occurrences.iter().filter(|o| o.grounded).map(|o| o.id).chain([0]).collect();
-    if !live.iter().any(|j| anchored.contains(&j.a.occurrence) || anchored.contains(&j.b.occurrence))
-        && let Some(first) = live.first()
-    {
-        // The one the solve held among the parts the joints join to that side: the side itself or
-        // the part it sits in. `fixed` has the grounded parts no joint reaches too.
-        let mut group = BTreeSet::from([first.a.occurrence]);
-        let mut open = vec![first.a.occurrence];
-        while let Some(at) = open.pop() {
-            for j in &live {
-                let (a, b) = (j.a.occurrence, j.b.occurrence);
-                let next = if a == at { b } else { a };
-                if (a == at || b == at) && group.insert(next) {
-                    open.push(next);
-                }
-            }
-        }
-        let held = joints::solve(&s.doc, &s.model.state()).fixed.into_iter().find(|id| group.contains(id));
-        let seed = held.filter(|&id| id != first.a.occurrence).unwrap_or_else(|| node(&first.a));
-        if seed == occurrence {
-            return Ok(Vec::new());
-        }
-        fixed.insert(seed);
-    }
-    let mut open: Vec<u64> = fixed.iter().copied().collect();
-    while let Some(at) = open.pop() {
-        for j in &live {
-            let (a, b) = (node(&j.a), node(&j.b));
-            if a == occurrence || b == occurrence {
-                continue;
-            }
-            let next = if a == at {
-                b
-            } else if b == at {
-                a
-            } else {
-                continue;
-            };
-            if fixed.insert(next) {
-                open.push(next);
-            }
-        }
-    }
+    let groups = s.doc.held_joints(&s.model.state());
+    let mut fixed: BTreeSet<u64> = s.doc.occurrences.iter().filter(|o| o.grounded).map(|o| o.id).chain([0]).collect();
+    // What the solve held in each group of joined parts that nothing grounded is in. When it held
+    // `occurrence`, everything joined to it is carried and nothing is shifted.
+    let solution = joints::solve(&s.doc, &s.model.state());
+    fixed.extend(&solution.fixed);
+    fixed.remove(&occurrence);
+    let joined = live.iter().copied().chain(&groups).map(|j| (node(&j.a), node(&j.b))).flat_map(|(a, b)| [(a, b), (b, a)]);
+    // A pattern's copy and a mirror image that no joint places stay where their source is, not the
+    // other way round.
+    let copies = s.doc.pattern_occurrence_seeds().into_iter().chain(s.doc.mirror_occurrence_sources());
+    let copies = copies.filter(|(copy, _)| !solution.jointed_copies.contains(copy)).map(|(copy, source)| (source, copy));
+    reach(&mut fixed, joined.chain(copies).filter(|&(a, b)| a != occurrence && b != occurrence));
     let mut shifts = Vec::new();
     let mut saved = Vec::new();
     for j in &live {

@@ -9697,6 +9697,116 @@ fn keep_joints_leaves_the_container_of_the_first_joints_part() {
     }
 }
 
+/// A rigid group joins parts for `keep_joints` as it does for the solver: the arm the group holds
+/// in the gate keeps the gate held, so the bolt jointed to the arm moves and its joint takes the
+/// shift. Without the group's joints nothing was found that holds the bolt, the joint kept its
+/// place and put the bolt back (#39892).
+#[test]
+fn keep_joints_follows_a_rigid_group_to_the_container() {
+    let mut s = gate("rigid", &[]);
+    run(&mut s, "component.create", json!({"name": "Arm", "parent": "Gate", "grounded": false}));
+    run(&mut s, "component.activate", json!({"component": "Arm"}));
+    run(&mut s, "solid.box", json!({"length": 5, "width": 5, "height": 5, "corner": [30, 40, 0], "operation": "new", "body_name": "ArmBox"}));
+    run(&mut s, "component.activate", json!({"component": "root"}));
+    let (gate, arm) = (occ(&s, "Gate"), occ(&s, "Arm"));
+    let component = s.doc.occurrences.iter().find(|o| o.id == gate).unwrap().component;
+    s.doc_mut().assembly.rigid_groups.push(solidcraft_doc::joints::RigidGroup { id: 900, name: "Held".into(), component, members: vec![arm] });
+    let side = |part: &str| json!({"occurrence": occ(&s, part), "point": [32, 15, 8], "z": [0, 0, 1], "x": [1, 0, 0]});
+    let params = json!({"type": "rigid", "name": "First", "flip": true, "a": side("Bolt"), "b": side("Arm")});
+    run(&mut s, "joint.create", params);
+    let bolt = occ(&s, "Bolt");
+    run(&mut s, "occurrence.move", json!({"occurrence": bolt, "translate": [10, 0, 0], "keep_joints": true}));
+    run(&mut s, "timeline.compute_all", json!({}));
+    for (part, min, max) in
+        [("Gate", [0.0, 0.0, 0.0], [60.0, 30.0, 8.0]), ("Arm", [30.0, 40.0, 0.0], [35.0, 45.0, 5.0]), ("Bolt", [30.0, 12.0, 8.0], [55.0, 18.0, 14.0])]
+    {
+        assert!(own_box_at(&mut s, part, min, max), "{part} at {:?}", own_box(&mut s, part));
+    }
+}
+
+/// The part held in a group of joined parts is found for each group: with another pair joined to
+/// the grounded frame, a part of a free pair still moves with its joint, and the other end stays.
+#[test]
+fn keep_joints_moves_a_free_pair_beside_a_grounded_one() {
+    let mut s = gate("rigid", &[]);
+    let frame = occ(&s, "Frame");
+    run(&mut s, "occurrence.ground", json!({"occurrence": frame, "grounded": true}));
+    for (name, x) in [("Post", 100), ("One", 200), ("Two", 220)] {
+        run(&mut s, "component.create", json!({"name": name, "parent": "root", "grounded": false}));
+        run(&mut s, "component.activate", json!({"component": name}));
+        let params = json!({"length": 5, "width": 5, "height": 5, "corner": [x, 0, 0], "operation": "new", "body_name": format!("{name}Box")});
+        run(&mut s, "solid.box", params);
+        run(&mut s, "component.activate", json!({"component": "root"}));
+    }
+    for (name, a, b) in [("Fixed", "Frame", "Post"), ("Free", "One", "Two")] {
+        let side = |part: &str| json!({"occurrence": occ(&s, part), "point": [202, 2, 2], "z": [0, 0, 1], "x": [1, 0, 0]});
+        let params = json!({"type": "rigid", "name": name, "flip": true, "a": side(a), "b": side(b)});
+        run(&mut s, "joint.create", params);
+    }
+    let two = occ(&s, "Two");
+    run(&mut s, "occurrence.move", json!({"occurrence": two, "translate": [0, 10, 0], "keep_joints": true}));
+    run(&mut s, "timeline.compute_all", json!({}));
+    for (part, min) in [("Post", [100.0, 0.0, 0.0]), ("One", [200.0, 0.0, 0.0]), ("Two", [220.0, 10.0, 0.0])] {
+        assert!(own_box_at(&mut s, part, min, min.map(|c| c + 5.0)), "{part} at {:?}", own_box(&mut s, part));
+    }
+}
+
+/// A pattern's copy is placed from its seed, so a part joined to the copy moves with its joint
+/// and the copy stays.
+#[test]
+fn keep_joints_moves_a_part_joined_to_a_patterns_copy() {
+    let mut s = gate("rigid", &[]);
+    for (name, x) in [("Post", 100), ("One", 200)] {
+        run(&mut s, "component.create", json!({"name": name, "parent": "root", "grounded": false}));
+        run(&mut s, "component.activate", json!({"component": name}));
+        let params = json!({"length": 5, "width": 5, "height": 5, "corner": [x, 0, 0], "operation": "new", "body_name": format!("{name}Box")});
+        run(&mut s, "solid.box", params);
+        run(&mut s, "component.activate", json!({"component": "root"}));
+    }
+    let (post, one) = (occ(&s, "Post"), occ(&s, "One"));
+    run(&mut s, "occurrence.ground", json!({"occurrence": post, "grounded": true}));
+    run(&mut s, "solid.pattern.rectangular", json!({"occurrences": [[post]], "dir1": [1, 0, 0], "count1": 2, "spacing1": 50}));
+    let copy = s.doc.pattern_occurrence_seeds().into_iter().find(|&(_, seed)| seed == post).expect("a copy of the post").0;
+    let side = |o: u64| json!({"occurrence": o, "point": [202, 2, 2], "z": [0, 0, 1], "x": [1, 0, 0]});
+    run(&mut s, "joint.create", json!({"type": "rigid", "name": "Free", "flip": true, "a": side(copy), "b": side(one)}));
+    run(&mut s, "occurrence.move", json!({"occurrence": one, "translate": [0, 10, 0], "keep_joints": true}));
+    run(&mut s, "timeline.compute_all", json!({}));
+    assert!(own_box_at(&mut s, "One", [200.0, 10.0, 0.0], [205.0, 15.0, 5.0]), "One at {:?}", own_box(&mut s, "One"));
+    let at = s.doc.occurrences.iter().find(|o| o.id == copy).unwrap().transform;
+    assert!(near(solidcraft_doc::apply_point(&at, Vec3::ZERO), Vec3::new(50.0, 0.0, 0.0)), "{at:?}");
+}
+
+/// A pattern's copy that a joint places goes along with the part it is joined to, though its seed
+/// is grounded: its joint is not shifted.
+#[test]
+fn keep_joints_carries_a_patterns_copy_that_a_joint_places() {
+    let mut s = gate("rigid", &[]);
+    for (name, x) in [("Post", 100), ("Plate", 200)] {
+        run(&mut s, "component.create", json!({"name": name, "parent": "root", "grounded": false}));
+        run(&mut s, "component.activate", json!({"component": name}));
+        let params = json!({"length": 5, "width": 5, "height": 5, "corner": [x, 0, 0], "operation": "new", "body_name": format!("{name}Box")});
+        run(&mut s, "solid.box", params);
+        run(&mut s, "component.activate", json!({"component": "root"}));
+    }
+    let (frame, post, plate) = (occ(&s, "Frame"), occ(&s, "Post"), occ(&s, "Plate"));
+    for grounded in [frame, post] {
+        run(&mut s, "occurrence.ground", json!({"occurrence": grounded, "grounded": true}));
+    }
+    run(&mut s, "solid.pattern.rectangular", json!({"occurrences": [[post]], "dir1": [1, 0, 0], "count1": 2, "spacing1": 50}));
+    let copy = s.doc.pattern_occurrence_seeds().into_iter().find(|&(_, seed)| seed == post).expect("a copy of the post").0;
+    let side = |o: u64| json!({"occurrence": o, "point": [202, 2, 2], "z": [0, 0, 1], "x": [1, 0, 0]});
+    for (name, a, b) in [("Hold", frame, plate), ("Carry", plate, copy)] {
+        run(&mut s, "joint.create", json!({"type": "rigid", "name": name, "flip": true, "a": side(a), "b": side(b)}));
+    }
+    run(&mut s, "occurrence.move", json!({"occurrence": plate, "translate": [0, 10, 0], "keep_joints": true}));
+    run(&mut s, "timeline.compute_all", json!({}));
+    assert!(own_box_at(&mut s, "Plate", [200.0, 10.0, 0.0], [205.0, 15.0, 5.0]), "Plate at {:?}", own_box(&mut s, "Plate"));
+    let world = solidcraft_doc::joints::solve(&s.doc, &s.model.state());
+    assert!(world.jointed_copies.contains(&copy));
+    let joint = s.doc.assembly.joints.iter().find(|j| j.name == "Carry").unwrap();
+    assert_eq!((joint.offset_xy, joint.offset), ([0.0; 2], 0.0), "the copy's joint is as it was");
+}
+
 /// A joint to the container that lost its origin joins nothing: the part the first joint holds is
 /// held itself, so what is joined to it is still placed (#39892).
 #[test]
