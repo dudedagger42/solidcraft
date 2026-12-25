@@ -6699,7 +6699,7 @@ fn interference_window_copies_its_results() {
 /// Ruled and Morph also keep a direction, which is stored in the component's frame. So did the stored points the form shows no pick for: a Blend's seam and
 /// align points, a Patch's point off the faces and an Extend's up-to point off its target.
 /// Surface Loft and Boundary Surface on edges were refused, or went to another edge (#40102), and
-/// Tangent Plane and a Rib or Web with a pull were refused (#40140).
+/// Tangent Plane, Midplane and a Rib or Web with a pull were refused (#40140).
 #[test]
 fn edit_surface_picks_in_a_moved_component_keep_their_saved_points() {
     fn sketch(h: &mut crate::scenario::Harness, name: &str, plane: Value, p0: [i32; 2], p1: [i32; 2]) {
@@ -6942,6 +6942,13 @@ fn edit_surface_picks_in_a_moved_component_keep_their_saved_points() {
             Box::new(|h| {
                 h.app.run("solid.cylinder", json!({"base": [10, 10, 0], "diameter": 20, "height": 20, "body_name": "Cyl"})).unwrap();
                 run("construct.plane.tangent", json!({"face": {"face": [20, 10, 10]}, "at": [20, 10, 10]}))(h)
+            }),
+        ),
+        (
+            "construct.plane.midplane",
+            Box::new(move |h| {
+                block(h);
+                run("construct.plane.midplane", json!({"a": {"face": [0, 20, 10]}, "b": {"face": [60, 20, 10]}}))(h)
             }),
         ),
         (

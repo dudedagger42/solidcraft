@@ -2627,6 +2627,61 @@ fn rib_web_and_tangent_plane_edits_in_a_moved_part_read_what_is_shown() {
     }
 }
 
+/// A midplane and a plane square to a line, edited in a moved or turned part, take their picks where
+/// they are shown (#40140). They were refused, or a plane square to a line went to the edge that the
+/// part has at that point, without a message.
+#[test]
+fn midplane_and_square_to_line_edits_in_a_moved_part_read_what_is_shown() {
+    type Params = fn(&solidcraft_doc::Mat, f64) -> Value;
+    let cases: [(&str, Params); 2] = [
+        // Half way between the face at x = 0 and the one at `y`, or square to the edge at `y`.
+        ("construct.plane.midplane", |m, y| json!({"a": {"face": shown(m, 0.0, 15.0, 10.0)}, "b": {"face": shown(m, 20.0, y, 10.0)}})),
+        ("construct.plane.square_to_line", |m, y| json!({"line": {"edge": shown(m, 20.0, y, 20.0)}, "point": {"vertex": shown(m, 40.0, y, 20.0)}})),
+    ];
+    for place in [json!({"translate": [0, 30, 0], "space": "world"}), json!({"matrix": [[0, -1, 0, 10], [1, 0, 0, 20], [0, 0, 1, 3]]})] {
+        for (command, params) in cases {
+            let mut s = Session::default();
+            run(&mut s, "component.create", json!({"name": "Part", "activate": true, "grounded": false}));
+            run(&mut s, "solid.box", json!({"length": 40, "width": 30, "height": 20, "body_name": "Block"}));
+            let mut placed = place.clone();
+            placed["occurrence"] = json!("Part:1");
+            run(&mut s, "occurrence.move", placed);
+            run(&mut s, "component.activate", json!({"component": "Part"}));
+            let frame = s.active_component_frame();
+            // Where the picks are saved, in the part's own coordinates.
+            let picks = |s: &Session, name: &str| {
+                use solidcraft_doc::construct::GeoRef;
+                let feature = s.doc.features.iter().find(|f| f.name == name).unwrap();
+                let solidcraft_doc::FeatureKind::ConstructionPlane { plane } = &feature.kind else { panic!("{:?}", feature.kind) };
+                let refs = match plane {
+                    solidcraft_doc::PlaneRef::Midplane { a, b, .. } => [a, b],
+                    solidcraft_doc::PlaneRef::SquareToLine { line, point } => [line, point],
+                    other => panic!("{other:?}"),
+                };
+                refs.map(|r| match &**r {
+                    GeoRef::Face { at, .. } | GeoRef::Edge { at, .. } | GeoRef::Vertex { at, .. } => *at,
+                    other => panic!("{other:?}"),
+                })
+            };
+            let same = |a: [Vec3; 2], b: [Vec3; 2]| near(a[0], b[0]) && near(a[1], b[1]);
+            let named = |mut p: Value, name: &str| {
+                p["name"] = json!(name);
+                p
+            };
+            let (front, back) = (params(&frame, 0.0), params(&frame, 30.0));
+            run(&mut s, command, named(front.clone(), "F"));
+            let made = picks(&s, "F");
+            run(&mut s, "timeline.redefine", json!({"feature": "F", "command": command, "params": front}));
+            assert!(same(picks(&s, "F"), made), "{command} {place}: an edit with the same picks, {:?}", picks(&s, "F"));
+            run(&mut s, command, named(back.clone(), "New"));
+            let new = picks(&s, "New");
+            assert!(!same(new, made), "{command} {place}");
+            run(&mut s, "timeline.redefine", json!({"feature": "F", "command": command, "params": back}));
+            assert!(same(picks(&s, "F"), new), "{command} {place}: an edit to other picks, {:?}", picks(&s, "F"));
+        }
+    }
+}
+
 /// Where the part's point (x, y, z) shows in the world, as a pick.
 fn shown(frame: &solidcraft_doc::Mat, x: f64, y: f64, z: f64) -> Value {
     let p = solidcraft_doc::apply_point(frame, Vec3::new(x, y, z));
