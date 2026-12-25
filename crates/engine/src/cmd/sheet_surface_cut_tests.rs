@@ -1894,6 +1894,26 @@ fn a_cut_with_a_corner_on_the_plates_line_under_a_bend_keeps_the_bend_beyond_it(
     assert!(wrong.is_empty(), "{}", wrong.join("; "));
 }
 
+/// #39997: `sheet-cut-corner-at-a-bends-end-0.72.0.sc`, saved by the 0.72.0 release CLI, is the
+/// 2 mm sheet of the test above with the triangle at x = 5. 0.72.0 took the bend from there to its
+/// end with it, 668.863 mm³ in all. The design opens as saved, the note says that it came out
+/// differently, and Undo shows the bend whole, less what the test above works out by hand.
+#[test]
+fn a_design_0_72_0_saved_without_the_bend_beyond_a_cuts_corner_opens_as_saved() {
+    let whole = exact_volume(&cut_beside_a_flange(2.0, 2.0, None));
+    let (saved, cut) = (whole - 668.8627878, whole - 150.5 - 10.5 * (PI / 2.0 - 1.0));
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/sheet-cut-corner-at-a-bends-end-0.72.0.sc");
+    let mut opened = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
+    run(&mut opened, "doc.open", json!({"path": path}));
+    assert!((exact_volume(&opened) - saved).abs() < 1e-5, "shown as saved: {} vs {saved}", exact_volume(&opened));
+    let said = opened.settle_recheck(true).join(" ");
+    assert!(said.contains("Plate came out differently"), "{said}");
+    assert!((exact_volume(&opened) - saved).abs() < 1e-5, "kept as saved: {}", exact_volume(&opened));
+    run(&mut opened, "edit.undo", json!({}));
+    assert!((exact_volume(&opened) - cut).abs() < 0.005, "rebuilt: {} vs {cut}", exact_volume(&opened));
+    assert!(opened.model.results.iter().all(|r| r.error.is_none()), "{:?}", opened.model.results);
+}
+
 /// What `sheet.hardware` refused with, and that it left the design as it was.
 fn hardware_refused(s: &mut Session, p: Value) -> String {
     let before = s.doc.to_json();

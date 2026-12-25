@@ -27,6 +27,7 @@
 
 use cad_geom::det::DetMath;
 use cad_geom::loop_close::{OpenChain, close_chains, orient_open_chain as orient_chain};
+use cad_geom::loop_tip::uncross_tips;
 use cad_geom::vector::square_or_parallel_to_any;
 use solidcraft_geom::prelude::*;
 use std::collections::BTreeSet;
@@ -1253,7 +1254,7 @@ fn cycle_to_segs(
         runs
     };
     let junctions: Vec<Vec2> = runs.iter().filter_map(Run::start).collect();
-    let segs: Vec<Seg2> = runs
+    let mut segs: Vec<Seg2> = runs
         .iter()
         .flat_map(|run| match run {
             Run::Points(v) => curve_through(v),
@@ -1263,6 +1264,9 @@ fn cycle_to_segs(
     if segs.is_empty() {
         return Err(broken());
     }
+    // A cut whose corner only touches a bend's end runs out to a tip there, tangent to its other
+    // side: crossed, it would take the rest of the bend with it (#39997).
+    uncross_tips(&mut segs, closed);
     Ok(Some((segs, junctions)))
 }
 
