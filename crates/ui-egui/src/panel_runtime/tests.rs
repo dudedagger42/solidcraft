@@ -16398,9 +16398,10 @@ fn desktop_panel_windows_reserve_ids_only_after_commit_and_fit_the_current_monit
 
 #[test]
 fn production_history_resize_paints_and_commits_each_width_above_regular_minimum() {
-    for start in [56.0, 180.0] {
+    for (start, live) in [(56.0, false), (180.0, false), (56.0, true), (180.0, true)] {
         for offset in 1..=12 {
             let mut h = production_content_harness(false, false);
+            h.app.preferences.live_panel_drag_preview = live;
             let width = crate::ui_kit::history_width(true) + offset as f32;
             h.app.run("view.history_layout", serde_json::json!({"dock":"left","width":start,"collapsed":false})).unwrap();
             h.frames(6);
@@ -16418,12 +16419,21 @@ fn production_history_resize_paints_and_commits_each_width_above_regular_minimum
             let preview = h.app.universal_panel_frame().unwrap().preview.as_ref().expect("held drag has a guide");
             assert!(preview.rejection.is_none(), "{start} to {width}: {:?}", preview.rejection);
             assert_eq!(preview.bounds.size.width, width);
-            assert!(
-                h.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Rect(rect)
-                if rect.rect == egui_rect(preview.bounds)
-                && rect.fill == solidcraft_theme::Tokens::get().form_primary.gamma_multiply(0.12))),
-                "guide was not painted at {width} from {start}"
-            );
+            // Off, a tinted outline marks the new width; on, the panel itself is drawn at it.
+            let bounds = egui_rect(preview.bounds);
+            let tint = solidcraft_theme::Tokens::get().form_primary.gamma_multiply(0.12);
+            let rects = || {
+                h.shapes.iter().filter_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(rect) => Some(rect),
+                    _ => None,
+                })
+            };
+            let guide = rects().any(|rect| rect.rect == bounds && rect.fill == tint);
+            assert_eq!(guide, !live, "guide at {width} from {start}");
+            if live {
+                let card = |rect: egui::Rect| (rect.min - bounds.min).abs().max_elem() <= 4.0 && (rect.max - bounds.max).abs().max_elem() <= 4.0;
+                assert!(rects().any(|rect| card(rect.rect)), "the panel was not drawn at {width} from {start}");
+            }
             h.frame_with(vec![button(end, false)]);
             h.frames(4);
             let frame = h.app.universal_panel_frame().unwrap();
