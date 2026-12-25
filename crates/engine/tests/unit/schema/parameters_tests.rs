@@ -27,7 +27,7 @@ fn schemas_and_the_key_check_agree() {
     assert_keys(input_schema_for::<ParamGraphParams>(), &[]);
     assert_keys(input_schema_for::<ParamExportParams>(), &["format", "include_model", "path"]);
     assert_keys(input_schema_for::<ParamImportParams>(), &["path", "text"]);
-    assert_keys(input_schema_for::<ExprEvaluateParams>(), &["expression", "kind", "unit"]);
+    assert_keys(input_schema_for::<ExprEvaluateParams>(), &["expression", "kind", "parameter", "unit"]);
     assert_keys(input_schema_for::<ExprCompleteParams>(), &["include_groups", "prefix"]);
 }
 
