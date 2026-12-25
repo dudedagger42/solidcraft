@@ -122,13 +122,8 @@ const BOX_EDIT: &str = "solid.box (edit)";
 
 /// The construction planes made of picks alone (`cmd::picked_plane`): their references are
 /// parsed and mapped as a whole, saved forms included, rather than key by key (#12022).
-const PICKED_PLANES: [&str; 5] = [
-    "construct.plane.axis_point",
-    "construct.plane.two_edges",
-    "construct.plane.three_points",
-    "construct.plane.perpendicular",
-    "construct.plane.square_to_line",
-];
+const PICKED_PLANES: [&str; 4] =
+    ["construct.plane.axis_point", "construct.plane.two_edges", "construct.plane.three_points", "construct.plane.perpendicular"];
 
 /// The construction axes (`cmd::picked_axis`), every one of them made of picks alone: an Edit
 /// Feature of an axis maps its references as a whole, as the picked planes do (#28024).
@@ -341,8 +336,7 @@ fn table(id: &str) -> &'static [(&'static str, K)] {
     }
 }
 
-/// Commands with no row in [`table`] that keep the picks of a body or surface in the feature, or
-/// a direction (a rib's or web's pull):
+/// Commands with no row in [`table`] that keep the picks of a body or surface in the feature:
 /// Edit Feature gives them back as they are shown (in the world), and the constructor takes them
 /// into the feature's component, as it does for a new one (`component::to_active_frame`). Marking
 /// the redefine as mapped would keep them in the world, where the rebuild looks for the face or
@@ -365,10 +359,6 @@ pub(crate) fn picks_stay_world(id: &str) -> bool {
             | "surface.unstitch"
             | "surface.reverse_normal"
             | "solid.pipe"
-            | "solid.rib"
-            | "solid.web"
-            | "construct.plane.tangent"
-            | "construct.plane.midplane"
     )
 }
 
@@ -2799,7 +2789,7 @@ fn world_vectors(cmd: &str) -> &'static [(&'static str, &'static str, bool)] {
         "solid.sweep" | "surface.sweep" => {
             &[("/orientation", "/orientation/direction", false), ("/orientation/direction", "/orientation/direction", false)]
         }
-        "solid.draft" | "solid.rib" | "solid.web" => &[("/pull", "/pull", false)],
+        "solid.draft" => &[("/pull", "/pull", false)],
         "solid.dogbone" => &[("/along", "/along", false)],
         "plastic.boss" | "plastic.snap_fit" | "plastic.rest" => {
             &[("/direction", "/direction", false), ("/hook", "/hook", false), ("/along", "/along", false)]
