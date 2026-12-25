@@ -179,3 +179,7 @@ impl Drop for Staging {
 #[cfg(test)]
 #[path = "also_export_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "plate_timing_tests.rs"]
+mod plate_timing_tests;
