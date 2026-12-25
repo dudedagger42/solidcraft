@@ -985,6 +985,14 @@ impl Partner {
             Partner::Round(c, _) => (q - c).dot(d),
         }
     }
+    /// The sine of the angle at `q` between a curve running along `d` and it.
+    fn sine(self, q: Vec2, d: Vec2) -> f64 {
+        let d = d.normalized().unwrap_or(Vec2::ZERO);
+        match self {
+            Partner::Line(..) => self.rate(q, d),
+            Partner::Round(c, _) => (q - c).normalized().unwrap_or(Vec2::ZERO).dot(d),
+        }
+    }
 }
 
 /// [`touch_gap`] on the exact curve: `at(i, t)` is the point and the derivative of its piece `i`
@@ -993,8 +1001,16 @@ impl Partner {
 /// beside a small circle, and up to an open curve's very ends (#39671). `None`: no exact curve.
 fn turning_gap(pieces: usize, at: &dyn Fn(usize, f64) -> Option<(Vec2, Vec2)>, other: Partner) -> Option<f64> {
     let last = pieces.checked_sub(1)?;
-    let (start, end) = (at(0, 0.0)?.0, at(last, 1.0)?.0);
-    let closed = start.dist(end) < 1e-9;
+    // Where the derivative vanishes (control points on one spot) the curve still has a direction,
+    // that of the points beside it.
+    let at = |i: usize, t: f64| {
+        let (q, d) = at(i, t)?;
+        let d = if d.len() > 1e-12 { d } else { at(i, if t < 0.5 { t + 1e-6 } else { t - 1e-6 })?.1 };
+        Some((q, d))
+    };
+    let (start, end) = (at(0, 0.0)?, at(last, 1.0)?);
+    let mut length = 0.0;
+    let closed = start.0.dist(end.0) < 1e-9;
     let mut best: Option<f64> = None;
     let mut take = |g: f64| {
         if best.is_none_or(|b| g.abs() < b.abs()) {
@@ -1005,14 +1021,16 @@ fn turning_gap(pieces: usize, at: &dyn Fn(usize, f64) -> Option<(Vec2, Vec2)>, o
     // Where the pieces meet at a corner, the gap turns at the corner itself.
     let mut before = if closed { at(last, 1.0).map(|(q, d)| other.rate(q, d)) } else { None };
     for i in 0..pieces {
-        let (q, d) = at(i, 0.0)?;
+        let (mut q, d) = at(i, 0.0)?;
         let mut from = (0.0, other.rate(q, d));
         if before.is_some_and(|b| turns(b, from.1)) {
             take(other.gap(q));
         }
         for k in 1..=TURN_STEPS {
             let t = k as f64 / TURN_STEPS as f64;
-            let (q, d) = at(i, t)?;
+            let (next, d) = at(i, t)?;
+            length += q.dist(next);
+            q = next;
             let to = (t, other.rate(q, d));
             if turns(from.1, to.1) {
                 take(other.gap(turn_between(&|t| at(i, t), other, from, to)?));
@@ -1021,10 +1039,17 @@ fn turning_gap(pieces: usize, at: &dyn Fn(usize, f64) -> Option<(Vec2, Vec2)>, o
         }
         before = Some(from.1);
     }
-    // An open curve's ends count too, as in [`touch_gap`].
+    // An open curve's end is a touch only where the curve also runs along the other there. The gap
+    // and the sine between them have to vanish together: the sine, over the curve's length, pulls
+    // a curve that only passes through the end round until the gap turns, where the sine is zero
+    // and this is that turn's gap. The sign stays the gap's (never zero), so the row still tells
+    // one side from the other exactly at a touch.
     if !closed {
-        take(other.gap(start));
-        take(other.gap(end));
+        for (q, d) in [start, end] {
+            let gap = other.gap(q);
+            let size = gap.det_hypot(length * other.sine(q, d));
+            take(if gap < 0.0 { -size } else { size });
+        }
     }
     best
 }
