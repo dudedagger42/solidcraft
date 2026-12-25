@@ -23,6 +23,7 @@ mod decompose;
 mod dims;
 mod ends;
 mod equation;
+#[allow(dead_code)]
 mod fillet_seed;
 mod fonts;
 mod freeform_offset;
