@@ -605,12 +605,6 @@ pub(crate) fn script_steps(doc: &Document, has_body: &dyn Fn(&str) -> bool, own:
     {
         return Err(not_supported("bodies moved between components"));
     }
-    // No step names a joint's value, and joints come after features: a replay would stop at what
-    // reads the name. One that nothing reads is listed as left out.
-    if let Some((name, users)) = doc.assembly.joints.iter().find_map(|j| doc.joint_value_users(j.id, 0).into_iter().next()) {
-        let list: Vec<String> = users.iter().map(solidcraft_doc::ParamUser::describe).collect();
-        return Err(not_supported(&format!("something that reads a joint's value by its name (`{name}`, used by {})", list.join(", "))));
-    }
     let mut required_ns: BTreeSet<u64> = BTreeSet::new();
     let numbers = doc.params.iter().filter(|p| !p.model).map(|p| &p.name);
     for name in numbers.chain(doc.text_params.iter().map(|p| &p.name)) {
