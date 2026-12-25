@@ -485,57 +485,129 @@ fn portal_copy_path(path: &Path, suffix: &str) -> Option<PathBuf> {
 /// reached through a document portal, which takes no second file beside it, a file in the app's
 /// data folder.
 pub fn kept_backup_path(path: &Path) -> PathBuf {
-    let portal = if is_document_portal(path) { portal_copy_path(path, ".bak") } else { None };
+    let portal = if is_document_portal(path) { portal_copy_path(path, PORTAL_BACKUP) } else { None };
     portal.unwrap_or_else(|| backup_path(path))
+}
+
+/// The copy a portal save with a backup leaves, and the one of a save without, which goes once the
+/// save is whole.
+const PORTAL_BACKUP: &str = ".bak";
+const PORTAL_PREVIOUS: &str = ".previous";
+
+/// The mark beside a kept copy that says a save emptied the file and has not finished: until it is
+/// gone the copy is the last whole version, whatever the file holds.
+fn unfinished_mark(kept: &Path) -> PathBuf {
+    name_beside(kept, "", ".unfinished")
 }
 
 /// The version [`write_in_place`] is about to replace, copied to the app's data folder.
 struct OldVersion {
     bytes: Vec<u8>,
-    /// The copy, flushed to disk under a temporary name.
-    temp: PathBuf,
+    /// The copy, flushed to disk under a temporary name. `None` when an unfinished save left it
+    /// at `kept` already.
+    temp: Option<PathBuf>,
     /// The name it takes just before the file is emptied.
     kept: PathBuf,
 }
 
 impl OldVersion {
     /// Copy the file at `path`. `None` when there is nothing to lose: no file yet, or an empty one
-    /// (as a portal makes for a new name, or a save that was cut off leaves), which must not
-    /// replace an earlier backup either. A failed copy fails the save while the file is whole.
+    /// (as a portal makes for a new name). A failed copy fails the save while the file is whole.
     fn copy(path: &Path, backup: bool) -> std::io::Result<Option<Self>> {
-        let bytes = match fs::read(path) {
-            Ok(bytes) if bytes.is_empty() => return Ok(None),
-            Ok(bytes) => bytes,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e),
-        };
-        let explain = |e: std::io::Error| {
+        Self::copied(path, backup).map_err(|e| {
             if e.kind() == std::io::ErrorKind::Interrupted {
                 return e;
             }
-            let why = format!("nothing was saved, because the version it replaces could not be copied to the app's data folder first: {e}");
-            std::io::Error::new(e.kind(), why)
+            let why = "nothing was saved, because the version it replaces could not be copied to the app's data folder first";
+            std::io::Error::new(e.kind(), format!("{why}: {e}. Free some space there, or use Save As with a new name"))
+        })
+    }
+
+    fn copied(path: &Path, backup: bool) -> std::io::Result<Option<Self>> {
+        let present = match fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(e),
         };
-        // Without a backup to keep, the copy goes after the save and must not replace a kept one.
-        let kept = portal_copy_path(path, if backup { ".bak" } else { ".previous" })
-            .ok_or_else(|| explain(std::io::Error::new(std::io::ErrorKind::NotFound, "there is no data folder")))?;
-        if let Some(dir) = kept.parent() {
-            fs::create_dir_all(dir).map_err(explain)?;
+        let copy_path =
+            |suffix: &str| portal_copy_path(path, suffix).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "there is no data folder"));
+        // A save that never finished: the file may be cut off, so the copy made then stays the old
+        // version, and what the file holds now goes aside.
+        for suffix in [PORTAL_BACKUP, PORTAL_PREVIOUS] {
+            let Some(kept) = portal_copy_path(path, suffix).filter(|kept| unfinished_mark(kept).exists()) else { continue };
+            let Ok(bytes) = fs::read(&kept) else { continue };
+            if !present.is_empty() && present != bytes {
+                let aside = copy_path(".damaged")?;
+                let temp = Self::write_copy(path, &aside, &present)?;
+                Self::publish(&temp, &aside)?;
+            }
+            return Ok(Some(Self { bytes, temp: None, kept }));
         }
-        let temp = temp_beside(&kept, "bak");
+        if present.is_empty() {
+            return Ok(None);
+        }
+        let kept = copy_path(if backup { PORTAL_BACKUP } else { PORTAL_PREVIOUS })?;
+        let temp = Self::write_copy(path, &kept, &present)?;
+        Ok(Some(Self { bytes: present, temp: Some(temp), kept }))
+    }
+
+    /// Write `bytes` flushed to a temporary file beside `to`, as private as the file at `path`.
+    fn write_copy(path: &Path, to: &Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
+        if let Some(dir) = to.parent().filter(|dir| !dir.is_dir()) {
+            fs::create_dir_all(dir)?;
+            sync_dir(dir);
+        }
+        let temp = temp_beside(to, "bak");
         let permissions = fs::metadata(path)?.permissions();
-        write_synced(&temp, &bytes, false, Some(&permissions)).map_err(explain)?;
-        Ok(Some(Self { bytes, temp, kept }))
+        write_synced(&temp, bytes, false, Some(&permissions))?;
+        Ok(temp)
+    }
+
+    fn publish(temp: &Path, to: &Path) -> std::io::Result<()> {
+        let published = replace_synced(temp, to);
+        if published.is_err() {
+            let _ = fs::remove_file(temp);
+        }
+        published
+    }
+
+    /// The last step before the file is emptied: the copy gets its name, and a mark that the save
+    /// is unfinished.
+    fn keep(&self) -> std::io::Result<()> {
+        if let Some(temp) = &self.temp {
+            Self::publish(temp, &self.kept)?;
+        }
+        flush(&fs::File::create(unfinished_mark(&self.kept))?)?;
+        sync_dir(&self.kept);
+        Ok(())
+    }
+
+    fn discard_temp(&self) {
+        if let Some(temp) = &self.temp {
+            let _ = fs::remove_file(temp);
+        }
+    }
+
+    /// The file is whole again. A copy no backup was asked for goes.
+    fn finished(&self, path: &Path, backup: bool) {
+        for suffix in [PORTAL_BACKUP, PORTAL_PREVIOUS] {
+            if let Some(kept) = portal_copy_path(path, suffix) {
+                let _ = fs::remove_file(unfinished_mark(&kept));
+            }
+        }
+        if !backup && portal_copy_path(path, PORTAL_PREVIOUS).as_ref() == Some(&self.kept) {
+            let _ = fs::remove_file(&self.kept);
+        }
+        remove_old_temps(&self.kept);
+        sync_dir(&self.kept);
     }
 
     /// Put the old content back into `f` after the write failed with `error`, and say which version
     /// there is now, and where.
-    fn put_back(&self, f: &mut fs::File, error: &std::io::Error, backup: bool) -> std::io::Error {
+    fn put_back(&self, path: &Path, f: &mut fs::File, error: &std::io::Error, backup: bool) -> std::io::Error {
         let now = match overwrite(f, &self.bytes, false) {
             Ok(()) => {
-                if !backup {
-                    let _ = fs::remove_file(&self.kept);
-                }
+                self.finished(path, backup);
                 "the file holds its previous version again".to_string()
             }
             Err(e) => {
@@ -575,8 +647,7 @@ fn write_in_place(path: &Path, bytes: &[u8], report: bool, backup: bool) -> std:
     };
     let ready = committed.and_then(|f| {
         if let Some(old) = &old {
-            replace_synced(&old.temp, &old.kept)?;
-            sync_dir(&old.kept);
+            old.keep()?;
         }
         Ok(f)
     });
@@ -584,25 +655,21 @@ fn write_in_place(path: &Path, bytes: &[u8], report: bool, backup: bool) -> std:
         Ok(f) => f,
         Err(e) => {
             if let Some(old) = &old {
-                let _ = fs::remove_file(&old.temp);
+                old.discard_temp();
             }
             return Err(e);
         }
     };
     if let Err(e) = overwrite(&mut f, bytes, report) {
         return Err(match &old {
-            Some(old) => old.put_back(&mut f, &e, backup),
+            Some(old) => old.put_back(path, &mut f, &e, backup),
             None => e,
         });
     }
-    let kept = old.map(|old| old.kept);
-    if let Some(kept) = &kept {
-        remove_old_temps(kept);
-        if !backup {
-            let _ = fs::remove_file(kept);
-        }
+    if let Some(old) = &old {
+        old.finished(path, backup);
     }
-    Ok((f, kept.filter(|_| backup)))
+    Ok((f, old.map(|old| old.kept).filter(|_| backup)))
 }
 
 /// Returns where the replaced version is kept, when there was one and `backup` asks for it.
@@ -2459,6 +2526,60 @@ mod tests {
         }
     }
 
+    /// A cut-off file never replaces the last whole version, however often the save is tried.
+    #[test]
+    fn a_portal_save_after_an_unfinished_one_keeps_the_last_whole_version() {
+        for backup in [true, false] {
+            PORTAL_BACKUPS.with(|d| *d.borrow_mut() = None);
+            let path = fresh_dir("portal-again").join("plate.sc");
+            fs::write(&path, b"a day of work").unwrap();
+            let named = |error: std::io::Error| {
+                let error = error.to_string();
+                files_in(&portal_backups()).into_iter().find(|kept| error.ends_with(&kept.display().to_string())).expect(&error)
+            };
+            let kept = named(portal_save(&path, b"the next version", backup, 2).unwrap_err());
+            assert_eq!(named(portal_save(&path, b"the next version", backup, 2).unwrap_err()), kept);
+            assert_eq!(fs::read(&path).unwrap(), b"cut");
+            assert_eq!(fs::read(&kept).unwrap(), b"a day of work");
+
+            // Failing once more, it puts the whole version back, not the cut-off one.
+            let error = portal_save(&path, b"the next version", backup, 1).unwrap_err().to_string();
+            assert!(error.contains("holds its previous version again"), "{error}");
+            assert_eq!(fs::read(&path).unwrap(), b"a day of work");
+
+            // Cut off again, then saved whole: the backup is the last whole version.
+            portal_save(&path, b"the next version", backup, 2).unwrap_err();
+            let saved = portal_save(&path, b"the next version", backup, 0).unwrap();
+            assert_eq!(saved.as_ref(), backup.then_some(&kept));
+            assert_eq!(fs::read(&path).unwrap(), b"the next version");
+            if backup {
+                assert_eq!(fs::read(&kept).unwrap(), b"a day of work");
+            }
+
+            // And the save after that is an ordinary one again.
+            portal_save(&path, b"the third version", backup, 0).unwrap();
+            assert_eq!(kept.exists(), backup);
+            if backup {
+                assert_eq!(fs::read(&kept).unwrap(), b"the next version");
+            }
+            assert!(!unfinished_mark(&kept).exists());
+        }
+    }
+
+    /// A crash leaves the file empty or cut off with no error to go by; an export to the same file
+    /// next must not lose the design's copy either.
+    #[test]
+    fn an_export_after_an_unfinished_portal_save_leaves_the_design_copy() {
+        let path = fresh_dir("portal-crash").join("plate.sc");
+        fs::write(&path, b"a day of work").unwrap();
+        portal_save(&path, b"the next version", true, 2).unwrap_err();
+        fs::write(&path, b"").unwrap();
+        assert_eq!(portal_save(&path, b"an export", false, 0).unwrap(), None);
+        let kept = portal_copy_path(&path, PORTAL_BACKUP).unwrap();
+        assert_eq!(fs::read(&kept).unwrap(), b"a day of work");
+        assert!(!unfinished_mark(&kept).exists());
+    }
+
     #[test]
     fn a_portal_save_without_room_for_the_copy_leaves_the_file_alone() {
         let directory = fresh_dir("portal-no-copy");
@@ -2469,7 +2590,7 @@ mod tests {
         fs::write(&blocked, b"").unwrap();
         PORTAL_BACKUPS.with(|d| *d.borrow_mut() = Some(blocked));
         let error = portal_save(&path, b"the next version", true, 0).unwrap_err();
-        assert!(error.to_string().contains("nothing was saved"), "{error}");
+        assert!(error.to_string().contains("nothing was saved") && error.to_string().contains("Save As"), "{error}");
         assert_eq!(fs::read(&path).unwrap(), b"a day of work");
     }
 

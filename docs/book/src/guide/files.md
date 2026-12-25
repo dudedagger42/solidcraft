@@ -454,7 +454,8 @@ which takes no second file beside the design. There a save first copies the vers
 `~/.var/app/io.tangencylabs.solidcraft/data/solidcraft/portal-backups` and then writes into the
 design's file itself. If the write fails, the old content is put back. If the app or the computer
 stops half way, the design's file can be cut off: open the copy in that folder, which has the
-design's name with `~`, a code and `.bak` after it.
+design's name with `~`, a code and `.bak` after it. The next saves leave that copy alone until one
+is whole. SolidCraft keeps one such copy for each design and never deletes it.
 
 **Save** writes a container by default; files named `.json` keep JSON on subsequent saves.
 **Save As** offers a container or plain JSON on
