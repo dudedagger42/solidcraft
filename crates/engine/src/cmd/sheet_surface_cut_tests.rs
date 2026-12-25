@@ -1840,6 +1840,60 @@ fn a_cut_out_with_a_corner_on_the_sheets_edge_at_a_bend_folds_with_the_sheet() {
     check(&s, whole - 3.0, "folded again");
 }
 
+/// A 120 x 60 plate centred on the origin, of thickness `t` bent at radius `r`, with a 20 high
+/// flange on its edge y = -30 (`material_outside`), and the triangle `cut` through the plate, as
+/// the app makes them: only each feature's body is checked, no cut is weighed (see [`session`]).
+fn cut_beside_a_flange(t: f64, r: f64, cut: Option<[[f64; 2]; 3]>) -> Session {
+    let mut s = Session::default();
+    rule(&mut s, "Rule", t, 0.44, r, 0.5);
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Base"}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [-60, -30], "p1": [60, 30]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "sheet.flange", json!({"type": "base", "sketch": "Base", "body_name": "Plate"}));
+    run(&mut s, "sheet.flange", json!({"type": "edge", "edges": [[0, -30, t]], "height": 20, "angle": 90, "position": "material_outside"}));
+    if let Some(points) = cut {
+        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Cutout"}));
+        run(&mut s, "sketch.line", json!({"points": points, "closed": true}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"sketch": "Cutout", "through_all": true, "direction": "symmetric", "operation": "cut"}));
+    }
+    s
+}
+
+/// #39997: a triangle cut through a folded sheet's plate whose corner lies exactly on the line the
+/// plate was drawn to, which is where its flange's bend ends on the inside. It touches that end at
+/// the one point, so the bend beyond the corner stays; it went with the cut, from the corner to
+/// the end of the bend. By hand: `area` is the triangle's, and `k` how much wider it gets for each
+/// mm away from its corner. The bend begins R before the line, so the plate loses T times the
+/// triangle less its tip, `k` R²/2. A sheet's cut is square through its thickness, so at the angle
+/// φ round the bend it is as wide as the triangle where that fiber's inner end lies, R sin φ on
+/// from where the bend begins: `k` R (1 - sin φ). Round the quarter turn that is `k` R (π/2 - 1),
+/// times ((R + T)² - R²)/2 across the ring.
+#[test]
+fn a_cut_with_a_corner_on_the_plates_line_under_a_bend_keeps_the_bend_beyond_it() {
+    let right = |x: f64| [[x, -30.0], [x + 7.0, -22.0], [x, -8.0]];
+    let left = |x: f64| [[x, -30.0], [x - 7.0, -22.0], [x, -8.0]];
+    let both = |x: f64| [[x, -30.0], [x + 7.0, -22.0], [x - 7.0, -22.0]];
+    let mut wrong = Vec::new();
+    for (t, r) in [(2.0, 2.0), (3.0, 1.0)] {
+        let whole = exact_volume(&cut_beside_a_flange(t, r, None));
+        for (what, cut, area, k) in [
+            ("leaning right", right(5.0), 77.0, 7.0 / 8.0),
+            ("leaning right, near the end", right(30.0), 77.0, 7.0 / 8.0),
+            ("leaning right, far from the end", right(-40.0), 77.0, 7.0 / 8.0),
+            ("leaning left", left(5.0), 77.0, 7.0 / 8.0),
+            ("leaning both ways", both(5.0), 56.0, 14.0 / 8.0),
+        ] {
+            let want = (area - k * r * r / 2.0) * t + k * r * (PI / 2.0 - 1.0) * ((r + t) * (r + t) - r * r) / 2.0;
+            let taken = whole - exact_volume(&cut_beside_a_flange(t, r, Some(cut)));
+            if (taken - want).abs() > 0.005 {
+                wrong.push(format!("{t} mm sheet, {what}: took {taken} of {want}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("; "));
+}
+
 /// What `sheet.hardware` refused with, and that it left the design as it was.
 fn hardware_refused(s: &mut Session, p: Value) -> String {
     let before = s.doc.to_json();
