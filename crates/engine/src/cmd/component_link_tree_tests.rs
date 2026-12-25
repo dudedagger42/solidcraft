@@ -3380,6 +3380,44 @@ fn a_links_first_mesh_body_from_update_links_takes_no_held_name() {
     }
 }
 
+/// One update that gives the link's design a solid body and its first mesh body names both past
+/// names held by suppressed links, and each shows on its own component.
+#[test]
+fn a_solid_and_a_first_mesh_body_from_one_update_take_no_held_names() {
+    for structure in [false, true] {
+        let dir = scratch(&format!("held-solid-and-mesh-{structure}"));
+        let (first, second, linked, probe) = (dir.join("first.sc"), dir.join("second.sc"), dir.join("linked.sc"), dir.join("probe.sc"));
+        let name = save_mesh_part(&probe, Some(10)).unwrap();
+        save_child(&first, &name, 5);
+        save_child(&second, "Extra", 5);
+        save_mesh_part(&linked, None);
+        let mut host = Session::default();
+        let holders = [(&first, 0), (&second, 10)].map(|(path, y)| {
+            let held = run(&mut host, "component.insert_design", json!({"path": path, "translate": [-20, y, 0], "structure": true}));
+            run(&mut host, "timeline.suppress", json!({"feature": held["feature"], "suppressed": true}));
+            held
+        });
+        let link = run(&mut host, "component.insert_design", json!({"path": linked, "translate": [40, 0, 0], "structure": structure}));
+
+        let mut src = open(&linked);
+        run(&mut src, "file.insert_mesh", json!({"path": dir.join("cube.stl")}));
+        run(&mut src, "solid.box", json!({"body_name": "Extra", "length": 3, "width": 3, "height": 3, "corner": [20, 0, 0]}));
+        run(&mut src, "file.save", json!({}));
+        run(&mut host, "component.update_links", json!({"component": link["component"]}));
+        let own = [[40, 0, -20, 45, 5, -15], [40, 0, 0, 50, 10, 10], [60, 0, 0, 63, 3, 3]];
+        assert_eq!(mesh_and_solid_boxes(&host), own, "structure={structure}");
+        for held in &holders {
+            run(&mut host, "timeline.suppress", json!({"feature": held["feature"], "suppressed": false}));
+        }
+        let held = [[-20, 0, 0, -15, 2, 2], [-20, 10, 0, -15, 12, 2]];
+        assert_eq!(mesh_and_solid_boxes(&host), [held.as_slice(), own.as_slice()].concat(), "structure={structure}");
+        assert_eq!(mesh_names(&host, &link), [format!("{name} (2)")], "structure={structure}");
+        let solids = stored_names(&host, &link);
+        assert!(!solids.contains(&"Extra".to_string()) && !solids.contains(&format!("{name} (2)")), "structure={structure}: {solids:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 /// The design's own `Base`, x 0..10, joined with a tool x 5..15, which leaves one body x 0..15
 /// and the tool's name on its feature only. Returns that name: `Block`, or the one it is given.
 fn join_a_tool(host: &mut Session, named: bool) -> String {
