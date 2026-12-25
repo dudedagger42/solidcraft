@@ -7,7 +7,7 @@
 //!
 //! This sequences the calls. How an emboss onto a face is built is decided before anything is
 //! built ([`ops::route`], from the face's kind, the direction and the stop), every point, length
-//! and frame is computed in [`crate::emboss_direction`] and [`crate::ops::emboss_direction`],
+//! and frame is computed in [`cad_geom::emboss_direction`] and [`crate::ops::emboss_direction`],
 //! and a route that does not apply refuses with an [`EmbossRefusal`] that names the reason.
 //! Normal to face lays the sketch's frame on the face under the middle of the profiles, then
 //! builds what the face takes from that frame: the exact wrap on a cylinder, the projection on a
@@ -413,7 +413,7 @@ fn cell(body: &Body, rec: &Brep, face: usize, (lo, hi): (f64, f64)) -> Result<Bo
             .filter(|f| {
                 *f != face
                     && matches!(surf_of(rec, *f), Some(Surf::Cylinder { o, a, r, convex: c })
-                        if crate::ops::lay_frame::same_cylinder(wall, (o.into(), a.into(), r, c), tol))
+                        if cad_geom::lay_frame::same_cylinder(wall, (o.into(), a.into(), r, c), tol))
             })
             .collect();
         let mut i = 0;

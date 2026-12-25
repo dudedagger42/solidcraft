@@ -1,17 +1,17 @@
-//! The geometry of an emboss raised along a face's normal or stopped at a face's edge (#21423):
-//! where the profiles are, how far they reach, the slab an emboss keeps over a face, the cone of a
-//! profile on a sphere, the walls a plane runs onto, and why such an emboss is refused
-//! ([`solidcraft_kernel::api::EmbossRefusal`]).
+//! The maths of an emboss raised along a face's normal or stopped at a face's edge: where the
+//! profiles are, how far they reach, the slab an emboss keeps over a face, the cone of a profile
+//! on a sphere, and the walls a plane runs onto. The frame laid on the face is
+//! [`lay_frame`](crate::lay_frame)'s.
 //!
-//! The frame laid on the face is [`super::lay_frame`]'s. Everything here is plain arithmetic on
-//! points and vectors given as `[x, y, z]` (and profile points as `[u, v]` in a frame); the
-//! solids are built by the caller.
+//! Plain arithmetic on points and vectors given as `[x, y, z]` (and profile points as `[u, v]` in
+//! a frame); the solids are built by the caller. Moved here unchanged from SolidCraft's
+//! feature-plastic crate, operation for operation, so its results are bit-identical.
 
 use std::f64::consts::TAU;
 
 use cad_values::{Loop2, MAX_BEZIER_DEGREE, Seg2, Vec2, Vec3};
-use solidcraft_geom::prelude::*;
 
+use crate::prelude::*;
 /// How much Normal to face lets a length change on a face that does not unroll (a sphere, cone,
 /// torus or freeform face): a tenth.
 pub const SIZE_TOLERANCE: f64 = 0.10;
@@ -52,7 +52,10 @@ pub fn segment_point(seg: &Seg2, t: f64) -> [f64; 2] {
         }
         Seg2::Cubic { p0, p1, p2, p3 } => vec![h(p0, 1.0), h(p1, 1.0), h(p2, 1.0), h(p3, 1.0)],
         Seg2::Conic { a, apex, b, w } => vec![h(a, 1.0), h(apex, w), h(b, 1.0)],
-        Seg2::Bezier { n, ref p } => match p.get(..=usize::from(n)).filter(|_| (1..=MAX_BEZIER_DEGREE).contains(&usize::from(n))) {
+        Seg2::Bezier { n, ref p } => match p
+            .get(..=usize::from(n))
+            .filter(|_| (1..=MAX_BEZIER_DEGREE).contains(&usize::from(n)))
+        {
             Some(controls) => controls.iter().map(|q| h(*q, 1.0)).collect(),
             None => return [f64::NAN; 2],
         },
@@ -62,31 +65,44 @@ pub fn segment_point(seg: &Seg2, t: f64) -> [f64; 2] {
         q = q
             .iter()
             .zip(q.iter().skip(1))
-            .map(|(&[ax, ay, aw], &[bx, by, bw])| [ax + (bx - ax) * t, ay + (by - ay) * t, aw + (bw - aw) * t])
+            .map(|(&[ax, ay, aw], &[bx, by, bw])| {
+                [ax + (bx - ax) * t, ay + (by - ay) * t, aw + (bw - aw) * t]
+            })
             .collect();
     }
-    q.first().map_or([f64::NAN; 2], |p| [p[0] / p[2], p[1] / p[2]])
+    q.first()
+        .map_or([f64::NAN; 2], |p| [p[0] / p[2], p[1] / p[2]])
 }
 
 /// `count` points evenly along a profile segment's parameter, from its start, short of its end.
 #[must_use]
 pub fn segment_points(seg: &Seg2, count: usize) -> Vec<[f64; 2]> {
     let n = count.max(1);
-    (0..n).map(|i| segment_point(seg, i as f64 / n as f64)).collect()
+    (0..n)
+        .map(|i| segment_point(seg, i as f64 / n as f64))
+        .collect()
 }
 
 /// The middle of the bounds of `points`; `None` for no points.
 #[must_use]
 pub fn bounds_middle(points: &[[f64; 2]]) -> Option<[f64; 2]> {
     let first = *points.first()?;
-    let (lo, hi) = points.iter().fold((first, first), |(l, h), p| ([l[0].min(p[0]), l[1].min(p[1])], [h[0].max(p[0]), h[1].max(p[1])]));
+    let (lo, hi) = points.iter().fold((first, first), |(l, h), p| {
+        (
+            [l[0].min(p[0]), l[1].min(p[1])],
+            [h[0].max(p[0]), h[1].max(p[1])],
+        )
+    });
     Some([(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5])
 }
 
 /// How far the farthest of `points` is from `from`.
 #[must_use]
 pub fn reach(points: &[[f64; 2]], from: [f64; 2]) -> f64 {
-    points.iter().map(|p| cad_geom::det::hypot(p[0] - from[0], p[1] - from[1])).fold(0.0, f64::max)
+    points
+        .iter()
+        .map(|p| crate::det::hypot(p[0] - from[0], p[1] - from[1]))
+        .fold(0.0, f64::max)
 }
 
 /// The point `(u, v)` of the frame (`origin`, `x`, `y`).
@@ -98,7 +114,7 @@ pub fn frame_point(origin: [f64; 3], x: [f64; 3], y: [f64; 3], [u, v_]: [f64; 2]
 /// The unit normal `x × y` of a frame; `None` where `x` and `y` are parallel or not finite.
 #[must_use]
 pub fn frame_normal(x: [f64; 3], y: [f64; 3]) -> Option<[f64; 3]> {
-    cad_geom::frame::unit_cross(x, y)
+    crate::frame::unit_cross(x, y)
 }
 
 /// The point `t` along `direction` from `p`.
@@ -123,7 +139,11 @@ pub fn slab_reach(depth: f64, exact: bool) -> (f64, f64) {
     let d = depth.abs();
     let overlap = (d * 0.2).clamp(0.1, 2.0);
     let past = if exact { overlap } else { 0.0 };
-    if depth > 0.0 { (-overlap, d + past) } else { (-d - past, overlap) }
+    if depth > 0.0 {
+        (-overlap, d + past)
+    } else {
+        (-d - past, overlap)
+    }
 }
 
 /// The inner and outer radii of the offsets `lo` and `hi` (along the outward normal) of a
@@ -131,7 +151,11 @@ pub fn slab_reach(depth: f64, exact: bool) -> (f64, f64) {
 /// centre.
 #[must_use]
 pub fn offset_radii(radius: f64, (lo, hi): (f64, f64), convex: bool) -> (f64, f64) {
-    if convex { (radius + lo, radius + hi) } else { (radius - hi, radius - lo) }
+    if convex {
+        (radius + lo, radius + hi)
+    } else {
+        (radius - hi, radius - lo)
+    }
 }
 
 /// The base of the cones a sphere's emboss is built from: the tangent plane at `contact` on the
@@ -139,7 +163,12 @@ pub fn offset_radii(radius: f64, (lo, hi): (f64, f64), convex: bool) -> (f64, f6
 /// `(lo, hi)` by 1. Returns the scaled contact point and the scale, which a profile drawn in the
 /// tangent plane about that point takes too.
 #[must_use]
-pub fn cone_base(centre: [f64; 3], radius: f64, (lo, hi): (f64, f64), contact: [f64; 3]) -> Option<([f64; 3], f64)> {
+pub fn cone_base(
+    centre: [f64; 3],
+    radius: f64,
+    (lo, hi): (f64, f64),
+    contact: [f64; 3],
+) -> Option<([f64; 3], f64)> {
     let k = (radius + lo.abs().max(hi.abs()) + 1.0) / radius;
     let origin = v(centre) + (v(contact) - v(centre)) * k;
     let origin: [f64; 3] = origin.into();
@@ -156,9 +185,29 @@ pub fn scaled_loop(l: &Loop2, k: f64) -> Loop2 {
             .iter()
             .map(|seg| match *seg {
                 Seg2::Line { a, b } => Seg2::Line { a: s(a), b: s(b) },
-                Seg2::Arc { center, radius, start, sweep } => Seg2::Arc { center: s(center), radius: radius * k, start, sweep },
-                Seg2::Cubic { p0, p1, p2, p3 } => Seg2::Cubic { p0: s(p0), p1: s(p1), p2: s(p2), p3: s(p3) },
-                Seg2::Conic { a, apex, b, w } => Seg2::Conic { a: s(a), apex: s(apex), b: s(b), w },
+                Seg2::Arc {
+                    center,
+                    radius,
+                    start,
+                    sweep,
+                } => Seg2::Arc {
+                    center: s(center),
+                    radius: radius * k,
+                    start,
+                    sweep,
+                },
+                Seg2::Cubic { p0, p1, p2, p3 } => Seg2::Cubic {
+                    p0: s(p0),
+                    p1: s(p1),
+                    p2: s(p2),
+                    p3: s(p3),
+                },
+                Seg2::Conic { a, apex, b, w } => Seg2::Conic {
+                    a: s(a),
+                    apex: s(apex),
+                    b: s(b),
+                    w,
+                },
                 Seg2::Bezier { n, p } => Seg2::Bezier { n, p: p.map(s) },
             })
             .collect(),
@@ -171,7 +220,7 @@ pub fn scaled_loop(l: &Loop2, k: f64) -> Loop2 {
 /// slab `(lo, hi)` adds its own reach; `tol` pads it.
 #[must_use]
 pub fn sag_band(reach: f64, stretch: f64, (lo, hi): (f64, f64), tol: f64) -> f64 {
-    let lean = (cad_geom::det::powi(1.0 + stretch, 2) - 1.0).max(0.0).sqrt();
+    let lean = (crate::det::powi(1.0 + stretch, 2) - 1.0).max(0.0).sqrt();
     reach * lean + lo.abs().max(hi.abs()) + tol * 1e3
 }
 
@@ -191,8 +240,10 @@ pub fn heights(points: &[[f64; 3]], o: [f64; 3], direction: [f64; 3]) -> Option<
     Some(
         points
             .iter()
-            .map(|p| cad_geom::vector::distance_along(*p, o, direction))
-            .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), x| (l.min(x), h.max(x))),
+            .map(|p| crate::vector::distance_along(*p, o, direction))
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), x| {
+                (l.min(x), h.max(x))
+            }),
     )
 }
 
@@ -227,8 +278,16 @@ pub fn wall_side((lo, hi): (f64, f64), radius: f64, tol: f64) -> Option<f64> {
 /// that line by more than `tol` on the wall's `side` (`1.0` along `tangent`, `-1.0` against it):
 /// a profile there runs off the plane onto the wall.
 #[must_use]
-pub fn past_contact(points: &[[f64; 3]], contact: [f64; 3], tangent: [f64; 3], side: f64, tol: f64) -> bool {
-    points.iter().any(|p| cad_geom::vector::distance_along(*p, contact, tangent) * side > tol)
+pub fn past_contact(
+    points: &[[f64; 3]],
+    contact: [f64; 3],
+    tangent: [f64; 3],
+    side: f64,
+    tol: f64,
+) -> bool {
+    points
+        .iter()
+        .any(|p| crate::vector::distance_along(*p, contact, tangent) * side > tol)
 }
 
 /// The heights above `o` along `axis` of each part of the closed outline `points` that lies past
@@ -241,7 +300,7 @@ pub fn heights_past(
     o: [f64; 3],
     axis: [f64; 3],
 ) -> Vec<(f64, f64)> {
-    let past = |p: [f64; 3]| cad_geom::vector::distance_along(p, contact, tangent) * side - tol;
+    let past = |p: [f64; 3]| crate::vector::distance_along(p, contact, tangent) * side - tol;
     // Walked from a point that is not past the line, so no part is cut in two where the outline starts.
     let Some(start) = points.iter().position(|p| past(*p) <= 0.0) else {
         return heights(points, o, axis).into_iter().collect();
@@ -254,18 +313,31 @@ pub fn heights_past(
         match (at_a > 0.0, at_b > 0.0) {
             (false, true) => parts.push(vec![crossing(), b]),
             (true, true) => parts.last_mut().into_iter().for_each(|part| part.push(b)),
-            (true, false) => parts.last_mut().into_iter().for_each(|part| part.push(crossing())),
+            (true, false) => parts
+                .last_mut()
+                .into_iter()
+                .for_each(|part| part.push(crossing())),
             (false, false) => {}
         }
     }
-    parts.iter().filter_map(|part| heights(part, o, axis)).collect()
+    parts
+        .iter()
+        .filter_map(|part| heights(part, o, axis))
+        .collect()
 }
 
 /// The point at angle `turn` (from `radial` towards `tangent`) round the wall of `radius` about
 /// the axis through `o` along unit `axis`, `height` along it.
 #[must_use]
-pub fn wall_point(o: [f64; 3], axis: [f64; 3], radius: f64, (radial, tangent): ([f64; 3], [f64; 3]), turn: f64, height: f64) -> [f64; 3] {
-    let (sin, cos) = cad_geom::det::sin_cos(turn);
+pub fn wall_point(
+    o: [f64; 3],
+    axis: [f64; 3],
+    radius: f64,
+    (radial, tangent): ([f64; 3], [f64; 3]),
+    turn: f64,
+    height: f64,
+) -> [f64; 3] {
+    let (sin, cos) = crate::det::sin_cos(turn);
     (v(along(o, axis, height)) + (v(radial) * cos + v(tangent) * sin) * radius).into()
 }
 
@@ -305,7 +377,10 @@ pub fn depth_margin(depth: f64) -> f64 {
 /// the side kept.
 #[must_use]
 pub fn band_sides(anchor: [f64; 3], normal: [f64; 3], band: f64) -> [([f64; 3], [f64; 3]); 2] {
-    [(along(anchor, normal, -band), normal), (along(anchor, normal, band), reversed(normal))]
+    [
+        (along(anchor, normal, -band), normal),
+        (along(anchor, normal, band), reversed(normal)),
+    ]
 }
 
 /// Whether the volume `kept` is the whole volume `full`, to the volumes' rounding.
@@ -320,45 +395,13 @@ pub fn middle_of((lo, hi): (f64, f64)) -> f64 {
     0.5 * (lo + hi)
 }
 
-/// Two unit axes square to `d`, `x × y` along `d`: a plane on them has `d` as its normal. These
-/// are the axes the kernel's `square_axes` gives (`Vec3::make_unit_ortho_vectors` with no
-/// reference, `x` and `y` being its second and third): the same operations in the same order, so
-/// the same bits, written here on the record's numbers. `None` for a `d` whose squared length is
-/// under 1e-24, or one so long that no axis square to it is left.
+/// Two unit axes square to `d`, `x × y` along `d`: a plane on them has `d` as its normal. They are
+/// the second and third of [`unit_ortho_vectors`](crate::vector::unit_ortho_vectors) with no
+/// reference. `None` where it refuses `d`.
 #[must_use]
 pub fn square_axes(d: [f64; 3]) -> Option<([f64; 3], [f64; 3])> {
-    /// The kernel's `EFF_ZERO_SQ`: a squared length under it is no length.
-    const ZERO_SQ: f64 = 1.0e-24;
-    let len_sq = |a: [f64; 3]| (a[0] * a[0]) + (a[1] * a[1]) + (a[2] * a[2]);
-    let cross = |a: [f64; 3], b: [f64; 3]| [(a[1] * b[2]) - (a[2] * b[1]), (a[2] * b[0]) - (a[0] * b[2]), (a[0] * b[1]) - (a[1] * b[0])];
-    // A unit vector is kept as it is; any other is divided by its length.
-    let unit = |a: [f64; 3], l: f64| {
-        if (l - 1.0).abs() > ZERO_SQ {
-            let n = l.sqrt();
-            [a[0] / n, a[1] / n, a[2] / n]
-        } else {
-            a
-        }
-    };
-    let unit_or_z = |a: [f64; 3]| {
-        let l = len_sq(a);
-        if l < ZERO_SQ { [0.0, 0.0, 1.0] } else { unit(a, l) }
-    };
-    let l = len_sq(d);
-    if l < ZERO_SQ {
-        return None;
-    }
-    let along = unit(d, l);
-    let mut z = cross(along, [0.0, 1.0, 0.0]);
-    if len_sq(z) < ZERO_SQ {
-        z = cross(along, [0.0, 0.0, 1.0]);
-        if len_sq(z) < ZERO_SQ {
-            return None;
-        }
-    }
-    let z = unit_or_z(z);
-    let y = unit_or_z(cross(z, along));
-    Some((y, z))
+    let [_, x, y] = crate::vector::unit_ortho_vectors(d, None).ok()?;
+    Some((x, y))
 }
 
 /// The distance between two points.
@@ -374,7 +417,14 @@ mod tests {
     fn square(a: f64, b: f64) -> Loop2 {
         let p = |x, y| Vec2::new(x, y);
         let corners = [p(a, a), p(b, a), p(b, b), p(a, b)];
-        Loop2 { segs: (0..4).map(|i| Seg2::Line { a: corners[i], b: corners[(i + 1) % 4] }).collect() }
+        Loop2 {
+            segs: (0..4)
+                .map(|i| Seg2::Line {
+                    a: corners[i],
+                    b: corners[(i + 1) % 4],
+                })
+                .collect(),
+        }
     }
 
     #[test]
@@ -388,7 +438,14 @@ mod tests {
 
     #[test]
     fn a_circle_is_bounded_by_its_points_and_scales_about_the_origin() {
-        let circle = Loop2 { segs: vec![Seg2::Arc { center: Vec2::new(2.0, 0.0), radius: 1.0, start: 0.0, sweep: TAU }] };
+        let circle = Loop2 {
+            segs: vec![Seg2::Arc {
+                center: Vec2::new(2.0, 0.0),
+                radius: 1.0,
+                start: 0.0,
+                sweep: TAU,
+            }],
+        };
         let points = loop_points(&circle, 4);
         assert_eq!(points.len(), 5);
         let mid = bounds_middle(&points).unwrap();
@@ -432,9 +489,28 @@ mod tests {
         // The plane y = 10 touches the wall about z of radius 10 along x = 0; the wall runs
         // towards -x. A point at x = -1 lies past the line; one at x = 4 does not.
         let (contact, tangent) = ([0.0, 10.0, 0.0], [-1.0, 0.0, 0.0]);
-        assert!(past_contact(&[[-1.0, 10.0, 3.0]], contact, tangent, 1.0, tol));
-        assert!(!past_contact(&[[4.0, 10.0, 3.0]], contact, tangent, 1.0, tol));
-        let p = wall_point([0.0; 3], [0.0, 0.0, 1.0], 10.0, ([0.0, 1.0, 0.0], tangent), std::f64::consts::FRAC_PI_2, 5.0);
+        assert!(past_contact(
+            &[[-1.0, 10.0, 3.0]],
+            contact,
+            tangent,
+            1.0,
+            tol
+        ));
+        assert!(!past_contact(
+            &[[4.0, 10.0, 3.0]],
+            contact,
+            tangent,
+            1.0,
+            tol
+        ));
+        let p = wall_point(
+            [0.0; 3],
+            [0.0, 0.0, 1.0],
+            10.0,
+            ([0.0, 1.0, 0.0], tangent),
+            std::f64::consts::FRAC_PI_2,
+            5.0,
+        );
         assert!(distance(p, [-10.0, 0.0, 5.0]) < 1e-12);
     }
 
@@ -443,7 +519,17 @@ mod tests {
         // Past x = 0, towards +x: a comb with two teeth, z = 0 to 2 and z = 8 to 10.
         let past = ([0.0; 3], [1.0, 0.0, 0.0], 1.0, 0.0);
         let z = [0.0, 0.0, 1.0];
-        let comb = [[-5.0, 0.0], [4.0, 0.0], [4.0, 2.0], [-2.0, 2.0], [-2.0, 8.0], [4.0, 8.0], [4.0, 10.0], [-5.0, 10.0]].map(|[x, z]| [x, 0.0, z]);
+        let comb = [
+            [-5.0, 0.0],
+            [4.0, 0.0],
+            [4.0, 2.0],
+            [-2.0, 2.0],
+            [-2.0, 8.0],
+            [4.0, 8.0],
+            [4.0, 10.0],
+            [-5.0, 10.0],
+        ]
+        .map(|[x, z]| [x, 0.0, z]);
         // The same wherever the outline starts.
         for start in 0..comb.len() {
             let mut turned = comb;
@@ -468,7 +554,14 @@ mod tests {
         let s = std::f64::consts::SQRT_2 - 1.0;
         assert!((sag_band(2.0, s, (-0.2, 1.0), 0.0) - 3.0).abs() < 1e-12);
         assert_eq!(heights(&[], [0.0; 3], [0.0, 0.0, 1.0]), None);
-        assert_eq!(heights(&[[0.0, 0.0, 2.0], [1.0, 1.0, -1.0]], [0.0; 3], [0.0, 0.0, 1.0]), Some((-1.0, 2.0)));
+        assert_eq!(
+            heights(
+                &[[0.0, 0.0, 2.0], [1.0, 1.0, -1.0]],
+                [0.0; 3],
+                [0.0, 0.0, 1.0]
+            ),
+            Some((-1.0, 2.0))
+        );
         assert!((past_reach([0.0; 3], [3.0, 4.0, 0.0], [3.0, 4.0, 0.0]) - 11.0).abs() < 1e-12);
         assert_eq!(padded((1.0, 3.0), 0.5), (0.5, 3.0));
         assert_eq!(widened((1.0, 3.0), 0.5), (0.5, 3.5));
@@ -478,16 +571,28 @@ mod tests {
         assert_eq!(low, ([0.0, 0.0, -2.0], [0.0, 0.0, 1.0]));
         assert_eq!(high, ([0.0, 0.0, 2.0], [0.0, 0.0, -1.0]));
         assert_eq!(bore_reach(10.0, -1.0), 13.0);
-        assert_eq!(frame_normal([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]), Some([0.0, 0.0, 1.0]));
+        assert_eq!(
+            frame_normal([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+            Some([0.0, 0.0, 1.0])
+        );
     }
 
     #[test]
     fn square_axes_are_the_kernels() {
         // What the kernel's square_axes gives for these directions; along y the second
         // reference axis, z, is taken.
-        assert_eq!(square_axes([0.0, 0.0, 1.0]), Some(([0.0, 1.0, 0.0], [-1.0, 0.0, 0.0])));
-        assert_eq!(square_axes([0.0, 0.0, -2.0]), Some(([0.0, 1.0, 0.0], [1.0, 0.0, 0.0])));
-        assert_eq!(square_axes([0.0, 3.0, 0.0]), Some(([0.0, 0.0, 1.0], [1.0, 0.0, 0.0])));
+        assert_eq!(
+            square_axes([0.0, 0.0, 1.0]),
+            Some(([0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]))
+        );
+        assert_eq!(
+            square_axes([0.0, 0.0, -2.0]),
+            Some(([0.0, 1.0, 0.0], [1.0, 0.0, 0.0]))
+        );
+        assert_eq!(
+            square_axes([0.0, 3.0, 0.0]),
+            Some(([0.0, 0.0, 1.0], [1.0, 0.0, 0.0]))
+        );
         assert_eq!(square_axes([0.0; 3]), None);
         assert_eq!(square_axes([1e-13, 0.0, 0.0]), None);
         for d in [[1.0, 2.0, 3.0], [-0.3, 0.1, 5.0], [1e-3, -7.0, 2.5]] {

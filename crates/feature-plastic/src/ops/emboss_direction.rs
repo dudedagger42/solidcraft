@@ -4,18 +4,18 @@
 //! [`route`] decides how an emboss onto one face is built from the face's kind, the direction and
 //! the stop, before anything is built; each route then takes what it needs from the calls here
 //! and refuses with an [`EmbossRefusal`] that names the reason when it does not apply. Every
-//! quantity is computed in [`crate::emboss_direction`], [`crate::lay_frame`] or the kernel
+//! quantity is computed in [`cad_geom::emboss_direction`], [`cad_geom::lay_frame`] or the kernel
 //! ([`crate::emboss`]'s wall maths); this picks the samples, compares those numbers with
 //! the tolerances and reports.
 
-use crate::emboss_direction as k;
+use cad_geom::emboss_direction as k;
 use cad_values::{Plane, Region2, Vec2, Vec3};
 
-use crate::ops::lay_frame::{
+use cad_geom::lay_frame::{
     LaySurface, central_reach, central_shrink, crossing_side, lay_frame, lay_frame_at, line_step, projected_stretch, roll_frame, toward,
 };
 
-pub use crate::emboss_direction::SIZE_TOLERANCE;
+pub use cad_geom::emboss_direction::SIZE_TOLERANCE;
 pub use solidcraft_kernel::api::EmbossRefusal;
 
 /// The directions at the line where a plane touches a cylindrical wall, as plain numbers.
