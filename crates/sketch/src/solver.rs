@@ -1042,13 +1042,11 @@ fn turning_gap(pieces: usize, at: &dyn Fn(usize, f64) -> Option<(Vec2, Vec2)>, o
     // An open curve's end is a touch only where the curve also runs along the other there. The gap
     // and the sine between them have to vanish together: the sine, over the curve's length, pulls
     // a curve that only passes through the end round until the gap turns, where the sine is zero
-    // and this is that turn's gap. The sign stays the gap's (never zero), so the row still tells
-    // one side from the other exactly at a touch.
+    // and this is that turn's gap. It has no sign: with the gap's it would jump where the gap is
+    // zero, just where a curve through the end starts, and the solver could not turn it.
     if !closed {
         for (q, d) in [start, end] {
-            let gap = other.gap(q);
-            let size = gap.det_hypot(length * other.sine(q, d));
-            take(if gap < 0.0 { -size } else { size });
+            take(other.gap(q).det_hypot(length * other.sine(q, d)));
         }
     }
     best
