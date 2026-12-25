@@ -1817,7 +1817,7 @@ impl PanelController for ProductionController {
 /// The edge opposite the dragged one stays. `true` when the height changed.
 pub(super) fn fit_floating_library(app: &mut crate::SolveApp) -> PanelResult<bool> {
     let Some(integration) = app.panel_runtime.as_ref() else { return Ok(false) };
-    let (Some(state), Some(host)) = (integration.production.as_ref(), integration.host.as_ref()) else { return Ok(false) };
+    let (Some(state), Some(host)) = (integration.production.as_ref(), integration.host()) else { return Ok(false) };
     let service = integration.runtime().layout();
     let mut snapshot = state.0.try_borrow_mut().map_err(|_| error(Rule::Lifecycle, "content measurement is borrowed"))?;
     let section = service.layout().containing(&InstanceId::new(Product::PartsLibrary.id())?).ok();
