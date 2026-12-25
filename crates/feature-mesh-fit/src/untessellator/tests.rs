@@ -354,3 +354,60 @@ fn a_box_with_a_needle_step_converts() {
     let volume = closed_volume(&made.brep);
     assert!((volume - 1000.0).abs() < 200.0 * h, "volume {volume}");
 }
+
+/// A 20 mm square plate with a round boss of radius 4 and height `step` on it, `n` facets round.
+fn plate_with_a_low_boss(step: f64, n: u32) -> (Vec<[f64; 3]>, Vec<[u32; 3]>) {
+    let (half, top) = (10.0, 3.175);
+    let mut positions = Vec::new();
+    for z in [0.0, top] {
+        positions.extend([[-half, -half, z], [half, -half, z], [half, half, z], [-half, half, z]]);
+    }
+    for z in [top, top + step] {
+        for i in 0..n {
+            let a = std::f64::consts::TAU * f64::from(i) / f64::from(n);
+            positions.push([4.0 * a.det_cos(), 4.0 * a.det_sin(), z]);
+        }
+    }
+    positions.push([0.0, 0.0, top + step]);
+    let (low, high, tip) = (8, 8 + n, 8 + 2 * n);
+    let mut triangles = vec![[0, 2, 1], [0, 3, 2]];
+    for k in 0..4 {
+        let j = (k + 1) % 4;
+        triangles.extend([[k, j, 4 + j], [k, 4 + j, 4 + k]]);
+        // the plate's corner k is nearest the quarter of the rim about it
+        let quarter = n / 4;
+        let first = (k * quarter + n / 2) % n;
+        for i in 0..quarter {
+            let a = (first + i) % n;
+            triangles.push([4 + k, low + (a + 1) % n, low + a]);
+        }
+        triangles.push([4 + k, 4 + j, low + (first + quarter) % n]);
+    }
+    for i in 0..n {
+        let j = (i + 1) % n;
+        triangles.extend([[low + i, low + j, high + j], [low + i, high + j, high + i], [tip, high + i, high + j]]);
+    }
+    (positions, triangles)
+}
+
+#[test]
+fn jp3s_diag() {
+    for (step, tol) in [(0.025, 0.05), (0.04, 0.05), (0.025, 0.01), (0.06, 0.05), (0.2, 0.05)] {
+        let (p, t) = plate_with_a_low_boss(step, 64);
+        println!("==== step {step} tol {tol}");
+        match reconstruct(&p, &t, tol) {
+            Err(e) => println!("ERR {e}"),
+            Ok(m) => {
+                let b = m.brep;
+                println!("faces {} edges {} verts {} demoted {} vol {} gap {}", b.faces.len(), b.edges.len(), b.vertices.len(), b.demoted, b.mesh_volume, b.volume_gap);
+                for f in &b.faces {
+                    println!("  face {:?} loops {:?}", f.fit, f.loops.iter().map(|l| l.len()).collect::<Vec<_>>());
+                }
+                for e in b.edges.iter().take(16) {
+                    println!("  edge {} {} {:?} {:?}", e.start, e.end, b.vertices[e.start], b.vertices[e.end]);
+                }
+            }
+        }
+    }
+    panic!("diag");
+}
