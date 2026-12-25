@@ -1824,9 +1824,9 @@ pub(super) fn fit_floating_library(app: &mut crate::SolveApp) -> PanelResult<boo
     if let (Some(section), Some((resized, edge))) = (section, host.interaction().resized_edge())
         && *resized == section.id
     {
-        if snapshot.library_drag.is_none() {
-            snapshot.library_drag = Some(LibraryDrag { size: section.size, keeps_bottom: edge.moves_north() });
-        }
+        // A drag that starts while the last one still waits for its fit takes over with its edge.
+        let size = snapshot.library_drag.map_or(section.size, |drag| drag.size);
+        snapshot.library_drag = Some(LibraryDrag { size, keeps_bottom: edge.moves_north() });
         return Ok(false);
     }
     let Some(drag) = snapshot.library_drag else { return Ok(false) };

@@ -2126,26 +2126,24 @@ impl WorkspacePanelHost {
         allow_actions: bool,
         _locale: solidcraft_ui_text::Locale,
     ) {
+        // While panels are drawn at the sizes a drag gives them, the sashes go along.
+        let moved = frame
+            .preview
+            .as_ref()
+            .filter(|preview| self.live_drag && self.resizes_live(&frame.layout, preview))
+            .and_then(|preview| preview.projected.as_ref());
         for control in &frame.controls {
             let HostControlTarget::Pointer(target @ HostPointerTarget::Sash { first, .. }) = &control.target else {
                 continue;
             };
+            let (bounds, ink) = moved.and_then(|layout| layout.control(target)).map_or((control.bounds, control.ink), |sash| (sash.bounds, sash.ink));
             let Some(panel) = frame.layout.sections.iter().find(|panel| panel.section == *first) else {
                 continue;
             };
             let horizontal = panel.zone != Zone::Bottom;
             let extent = if horizontal { panel.outer.size.height } else { panel.outer.size.width };
             let axis = if horizontal { ui_kit::SashAxis::Horizontal } else { ui_kit::SashAxis::Vertical };
-            let response = ui_kit::panel_host_sash(
-                ui,
-                control.id,
-                egui_rect(control.bounds),
-                egui_rect(control.ink),
-                &control.accessible_name,
-                axis,
-                extent,
-                true,
-            );
+            let response = ui_kit::panel_host_sash(ui, control.id, egui_rect(bounds), egui_rect(ink), &control.accessible_name, axis, extent, true);
             if allow_actions && response.double_clicked() {
                 pointer_events.push((response.id, HostPointerEvent::DoubleClick { target: target.clone() }));
             }

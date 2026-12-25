@@ -2170,13 +2170,17 @@ mod tests {
 
     /// The library floated at a fixed size in the app.
     fn float_library(h: &mut crate::scenario::Harness, width: f32, height: f32) {
+        float_library_at(h, 120.0, width, height);
+    }
+
+    fn float_library_at(h: &mut crate::scenario::Harness, top: f32, width: f32, height: f32) {
         h.app
             .run_panel_command(
                 "panel.float",
                 &json!({
                     "target": {"type": "instance", "id": "parts-library"},
                     "destination": {"type": "new_section", "section": "parts-library-float", "index": 0,
-                        "location": {"type": "floating", "origin": {"x": 200.0, "y": 120.0}}, "size": {"width": width, "height": height}}
+                        "location": {"type": "floating", "origin": {"x": 200.0, "y": top}}, "size": {"width": width, "height": height}}
                 }),
             )
             .unwrap();
@@ -2291,12 +2295,16 @@ mod tests {
 
     /// The library floating at `width` by `height` with `parts` parts, and its Medium cards at rest.
     fn floating(h: &mut crate::scenario::Harness, parts: usize, width: f32, height: f32) {
+        floating_at(h, parts, 120.0, width, height);
+    }
+
+    fn floating_at(h: &mut crate::scenario::Harness, parts: usize, top: f32, width: f32, height: f32) {
         let folder = folder_of(&h.dir, "floating", parts);
         h.app.home.open = false;
         h.app.preferences.library_size = LibrarySize::Medium;
         control(&mut h.app, &json!({"folder": folder.to_string_lossy()})).unwrap();
         h.frames(30);
-        float_library(h, width, height);
+        float_library_at(h, top, width, height);
     }
 
     fn mouse(at: egui::Pos2, pressed: bool) -> egui::Event {
@@ -2405,12 +2413,13 @@ mod tests {
         h.frame_with(vec![mouse(from, true)]);
         // Rows and columns, one column more, one less, the row again.
         for by in [egui::vec2(-200.0, 300.0), egui::vec2(-40.0, 300.0), egui::vec2(-200.0, 300.0), egui::vec2(0.0, 0.0)] {
-            let before = card_at(4);
+            // This frame still draws the old layout, the next one the new.
             h.frame_with(vec![egui::Event::PointerMoved(from + by)]);
+            let before = card_at(4);
             h.frames(1);
             let after = card_at(4);
             h.frames(3);
-            assert!((after - before).length() < 60.0, "{by:?}: the card jumped {before:?} -> {after:?}");
+            assert!((after - before).length() < 40.0, "{by:?}: the card jumped {before:?} -> {after:?}");
         }
         h.frames(30);
         assert!(h.app.parts_library.grid.is_some_and(|g| g.single_row) && h.app.parts_library.slide.is_none());
@@ -2431,7 +2440,8 @@ mod tests {
             from - egui::vec2(0.0, 60.0)
         };
         let mut h = crate::scenario::Harness::new();
-        floating(&mut h, 1, 300.0, 400.0);
+        // With room above it.
+        floating_at(&mut h, 1, 300.0, 300.0, 400.0);
         let (_, before) = placed(&h, "parts-library").unwrap();
         let end = drag_top(&mut h);
         let held = crate::scenario::rect_of("library:card").unwrap();
@@ -2443,8 +2453,11 @@ mod tests {
         assert!(fitted.height() < before.height() - 20.0, "and the empty room goes {fitted:?}");
 
         let mut h = crate::scenario::Harness::new();
-        floating(&mut h, 1, 300.0, 400.0);
+        // With room above it.
+        floating_at(&mut h, 1, 300.0, 300.0, 400.0);
+        let (_, before) = placed(&h, "parts-library").unwrap();
         drag_top(&mut h);
+        assert!(crate::scenario::rect_of("library:card").unwrap().height() > before.height() + 50.0, "the premise: taller while held");
         h.step(&json!({"key": "Escape"})).unwrap();
         h.frames(30);
         assert_eq!(placed(&h, "parts-library").unwrap().1, before, "given up, nothing changes");
