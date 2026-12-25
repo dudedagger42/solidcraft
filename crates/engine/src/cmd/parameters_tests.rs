@@ -3892,11 +3892,11 @@ fn a_user_parameter_still_reads_bare_numbers_in_the_design_units() {
         assert_eq!(run(&mut s, "expr.evaluate", params)["value"], 3.0, "{p}");
     }
     // The same constant in an input and in a user parameter keeps its own reading.
-    run(&mut s, "parameters.add", json!({"name": "m", "expression": "if(gt(1 in, 2), 6, 3)", "unit": ""}));
+    run(&mut s, "parameters.add", json!({"name": "constant", "expression": "if(gt(1 in, 2), 6, 3)", "unit": ""}));
     let count = named_inputs(&s).into_iter().find(|(_, e, _)| e == "if(gt(w, 2), 6, 3)").unwrap().0;
     run(&mut s, "parameters.change", json!({"name": count, "expression": "if(gt(1 in, 2), 6, 3)"}));
     let list = run(&mut s, "parameters.list", json!({}));
-    assert_eq!((&row(&list, "m")["value"], &row(&list, &count)["value"]), (&json!(3.0), &json!(6.0)));
+    assert_eq!((&row(&list, "constant")["value"], &row(&list, &count)["value"]), (&json!(3.0), &json!(6.0)));
 }
 
 /// #39395: `input-references-0.71.0.sc` is an inch design saved by 0.71.0 with six copies whose
@@ -3911,7 +3911,7 @@ fn what_refers_to_a_count_saved_by_0_71_0_opens_as_saved_and_says_it_came_out_di
     let sizes = |s: &mut Session| -> (usize, Vec<f64>) {
         let measured = run(s, "inspect.measure", json!({}));
         let bodies = measured["bodies"].as_array().unwrap().clone();
-        let inches = |name: &str| bodies.iter().find(|b| b["name"] == name).unwrap()["volume_mm3"].as_f64().unwrap() / 25.4f64.powi(3);
+        let inches = |name: &str| bodies.iter().find(|b| b["name"] == name).unwrap()["volume_mm3"].as_f64().unwrap() / (25.4 * 25.4 * 25.4);
         (bodies.iter().filter(|b| b["name"].as_str().unwrap().starts_with("Seed")).count(), long.map(inches).to_vec())
     };
     let is = |s: &mut Session, inches: f64, when: &str| {
