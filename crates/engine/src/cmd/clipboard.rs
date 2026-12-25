@@ -953,7 +953,7 @@ mod tests {
         run(&mut source, "sketch.create", json!({"plane": "XY", "offset": format!("{count} * 1 in"), "name": "Raised"}));
         run(&mut source, "sketch.line", json!({"points": [[0, 0], [10, 0]]}));
         run(&mut source, "sketch.finish", json!({}));
-        let raised = source.doc.features.last().unwrap().id.0;
+        let raised = source.doc.features.last().unwrap().id;
         let height = |s: &Session, id: u64| s.model.state().sketch(id).unwrap().plane.origin.z;
         assert!((height(&source, raised) - 6.0 * 25.4).abs() < 1e-9);
         run(&mut source, "timeline.copy", json!({"features": ["Raised"]}));

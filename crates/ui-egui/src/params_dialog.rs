@@ -3915,8 +3915,8 @@ mod tests {
         // The dialog's rows come from the engine.
         let r = rows(&mut app);
         assert!(r.iter().any(|x| x.name == "width" && x.source == "user"));
-        assert!(check(&mut app, "width / 2", "mm").is_ok());
-        assert!(check(&mut app, "width + 1 deg", "mm").is_err());
+        assert!(check(&mut app, "width / 2", None, "mm").is_ok());
+        assert!(check(&mut app, "width + 1 deg", None, "mm").is_err());
     }
 
     /// #4811: a mass parameter's row shows its value in its unit, a check reads the unit picked,
@@ -3933,9 +3933,9 @@ mod tests {
         let r = rows(&mut app);
         let row = |n: &str| r.iter().find(|x| x.name == n).cloned().unwrap_or_default();
         assert_eq!(show_value(&row("grease")), "0.0500 kg");
-        assert_eq!(check(&mut app, "grease * 4", "kg"), Ok("0.2000 kg".to_string()));
-        assert_eq!(check(&mut app, "500 ml", "cm³"), Ok("500.0000 cm³".to_string()));
-        assert!(check(&mut app, "grease", "mm").is_err());
+        assert_eq!(check(&mut app, "grease * 4", None, "kg"), Ok("0.2000 kg".to_string()));
+        assert_eq!(check(&mut app, "500 ml", None, "cm³"), Ok("500.0000 cm³".to_string()));
+        assert!(check(&mut app, "grease", None, "mm").is_err());
         publish(&mut app, &ctx);
         for (typed, unit) in [("k", "kg"), ("l", "lb"), ("c", "cm²"), ("µ", "µm")] {
             assert!(suggestions(&ctx, typed).iter().any(|s| s.text == unit && s.kind == "unit"), "{typed} offers {unit}");
