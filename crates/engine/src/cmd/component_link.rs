@@ -10395,6 +10395,30 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Scratch only: both tests 20 times while another thread clears READS the way the other tests do.
+    #[test]
+    fn storm_component_link_counts_hold_while_reads_are_cleared() {
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let (mut a, mut b) = (0, 0);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    {
+                        let _g = READS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+                        reads_cache().lock().unwrap_or_else(|e| e.into_inner()).clear();
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            });
+            for _ in 0..20 {
+                a += usize::from(std::panic::catch_unwind(update_links_reads_again_only_the_designs_that_changed).is_err());
+                b += usize::from(std::panic::catch_unwind(update_links_batches_refreshes_and_deduplicates_duplicate_sources).is_err());
+            }
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        });
+        assert_eq!((a, b), (0, 0), "failed runs of 20 each");
+    }
+
     #[test]
     fn update_links_reads_again_only_the_designs_that_changed() {
         // The evaluation counts below rest on this test's READS cache entries, which other tests clear (#37675).
