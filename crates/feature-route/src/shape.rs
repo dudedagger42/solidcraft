@@ -837,7 +837,7 @@ fn lean(
 ) -> Result<WallShape, WallError> {
     let Support::Wall(wall @ Wall::Plane { .. }) = surface else { return lean_from(anchors, lengths, current, surface, options, seed) };
     let first = lean_from(anchors, lengths, current.clone(), surface, options, seed);
-    if !matches!(first, Err(WallError::Unsettled { .. })) {
+    if true || !matches!(first, Err(WallError::Unsettled { .. })) {
         return first;
     }
     [1.0, -1.0]
