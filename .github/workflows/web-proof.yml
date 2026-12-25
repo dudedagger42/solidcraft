@@ -1,0 +1,75 @@
+# Scratch branch: builds the web app of one commit and runs its browser tests, with software drawing.
+name: Web proof
+on:
+  push:
+    branches: ["mp/37486-web"]
+permissions:
+  contents: read
+env:
+  HEAD_SHA: 8bd4851b4ac12ae8726c05de8885019daf59176f
+  MAIN_SHA: 8c6e41edd628bd8800d111118e54db0103c63182
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_CI_DEBUG: "false"
+jobs:
+  web:
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [fix, main]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {path: proof-src}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: app
+          ref: 8bd4851b4ac12ae8726c05de8885019daf59176f
+      - name: Main's files instead of the fix (must fail)
+        if: matrix.app == 'main'
+        working-directory: app
+        run: |
+          git fetch -q --depth 1 https://github.com/tangency-labs/solidcraft.git "$MAIN_SHA"
+          git checkout -q FETCH_HEAD -- crates/io/src/vfs.rs apps/solidcraft-web/src/disk.rs apps/solidcraft-web/src/files.rs
+          git status --short
+      - name: Room for the build
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+          sudo fallocate -l 16G /swap-build && sudo chmod 600 /swap-build && sudo mkswap /swap-build && sudo swapon /swap-build
+          df -h /; free -g
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Install trunk
+        env:
+          TRUNK_SHA256: f2b4680cd239693a646a2795e4633c625328d7b2a044fbe749fa3a2fe9e7036b
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/trunk.tar.gz" https://github.com/trunk-rs/trunk/releases/download/v0.21.14/trunk-x86_64-unknown-linux-gnu.tar.gz
+          echo "$TRUNK_SHA256  $RUNNER_TEMP/trunk.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/trunk.tar.gz" -C "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Build the browser app
+        working-directory: app/apps/solidcraft-web
+        run: trunk build --cargo-profile ci --public-url ./
+      - name: Offline files, as a release build has them
+        working-directory: app
+        run: cargo xtask web-offline dist/web
+      - name: Chrome that draws in software
+        run: |
+          printf '#!/bin/sh\nexec google-chrome --use-angle=swiftshader --enable-unsafe-swiftshader "$@"\n' > "$RUNNER_TEMP/chrome.sh"
+          chmod +x "$RUNNER_TEMP/chrome.sh"; echo "CHROME=$RUNNER_TEMP/chrome.sh" >> "$GITHUB_ENV"; google-chrome --version
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "web-${{ matrix.app }}", path: app/dist/web, retention-days: 5, if-no-files-found: ignore}
+      - name: Recovery copy before and after an export, and after a reload
+        if: always()
+        run: timeout 600 node proof-src/proof/prove.mjs app/dist/web
+      - name: Browser command API test
+        if: always()
+        working-directory: app
+        run: timeout 2400 cargo xtask web-api-test --site dist/web
+      - name: Offline test
+        if: always()
+        working-directory: app
+        run: timeout 2400 cargo xtask web-offline-test --site dist/web
