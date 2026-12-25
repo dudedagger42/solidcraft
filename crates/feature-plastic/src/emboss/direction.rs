@@ -522,14 +522,9 @@ fn trim_overlap(body: &Body, rec: &Brep, face: usize, depth: f64, pieces: Vec<Bo
     } else {
         cell(body, rec, face, (0.0, hi)).and_then(|layer| solidcraft_kernel::boolean(&layer, body, BoolOp::Intersect))
     };
-    let spill = match spill {
-        Ok(Some(spill)) => spill,
-        // Nothing spills over an ordinary wall.
-        Ok(None) => return Ok(pieces),
-        Err(stop @ KernelError::Stopped(_)) => return Err(stop),
-        // A face the thin layer cannot be built over keeps its pieces as they are.
-        Err(_) => return Ok(pieces),
-    };
+    // Without the layer nothing says what the pieces would change past the face, so they are
+    // refused with its reason, never applied untrimmed. Nothing spills over an ordinary wall.
+    let Some(spill) = spill? else { return Ok(pieces) };
     let spilt = spill.exact_bounds()?;
     let mut kept = Vec::new();
     for piece in pieces {
@@ -957,6 +952,17 @@ mod tests {
             volume(&result) - volume(body)
         };
         assert!((added(&shell) - added(&ball)).abs() < 1e-6, "{} vs {}", added(&shell), added(&ball));
+    }
+
+    #[test]
+    fn pieces_whose_overlap_cannot_be_trimmed_are_refused_not_kept() {
+        // No layer can be built over a face the body does not have.
+        let body = post();
+        let rec = record(&body).unwrap();
+        for depth in [1., -1.] {
+            let trimmed = trim_overlap(&body, &rec, rec.faces.len(), depth, vec![post()]);
+            assert!(trimmed.is_err(), "{depth}: the pieces come back untrimmed");
+        }
     }
 
     #[test]

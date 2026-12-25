@@ -231,28 +231,34 @@ pub fn past_contact(points: &[[f64; 3]], contact: [f64; 3], tangent: [f64; 3], s
     points.iter().any(|p| cad_geom::vector::distance_along(*p, contact, tangent) * side > tol)
 }
 
-/// The heights above `o` along `axis` of the part of the closed outline `points` that lies past
-/// the line through `contact` as [`past_contact`] takes it: of its points there, and of where its
-/// sides cross that far. `None` where none of it does.
+/// The heights above `o` along `axis` of each part of the closed outline `points` that lies past
+/// the line through `contact` as [`past_contact`] takes it: of a part's points there, and of where
+/// its sides cross that far. Parts the outline joins only on the near side of the line are apart.
 #[must_use]
 pub fn heights_past(
     points: &[[f64; 3]],
     (contact, tangent, side, tol): ([f64; 3], [f64; 3], f64, f64),
     o: [f64; 3],
     axis: [f64; 3],
-) -> Option<(f64, f64)> {
+) -> Vec<(f64, f64)> {
     let past = |p: [f64; 3]| cad_geom::vector::distance_along(p, contact, tangent) * side - tol;
-    let mut part = Vec::new();
-    for (&a, &b) in points.iter().zip(points.iter().cycle().skip(1)) {
+    // Walked from a point that is not past the line, so no part is cut in two where the outline starts.
+    let Some(start) = points.iter().position(|p| past(*p) <= 0.0) else {
+        return heights(points, o, axis).into_iter().collect();
+    };
+    let from = || points.iter().cycle().skip(start);
+    let mut parts: Vec<Vec<[f64; 3]>> = Vec::new();
+    for (&a, &b) in from().zip(from().skip(1)).take(points.len()) {
         let (at_a, at_b) = (past(a), past(b));
-        if at_a > 0.0 {
-            part.push(a);
-        }
-        if (at_a > 0.0) != (at_b > 0.0) {
-            part.push(along(a, from_point(a, b), at_a / (at_a - at_b)));
+        let crossing = || along(a, from_point(a, b), at_a / (at_a - at_b));
+        match (at_a > 0.0, at_b > 0.0) {
+            (false, true) => parts.push(vec![crossing(), b]),
+            (true, true) => parts.last_mut().into_iter().for_each(|part| part.push(b)),
+            (true, false) => parts.last_mut().into_iter().for_each(|part| part.push(crossing())),
+            (false, false) => {}
         }
     }
-    heights(&part, o, axis)
+    parts.iter().filter_map(|part| heights(part, o, axis)).collect()
 }
 
 /// The point at angle `turn` (from `radial` towards `tangent`) round the wall of `radius` about
@@ -430,6 +436,30 @@ mod tests {
         assert!(!past_contact(&[[4.0, 10.0, 3.0]], contact, tangent, 1.0, tol));
         let p = wall_point([0.0; 3], [0.0, 0.0, 1.0], 10.0, ([0.0, 1.0, 0.0], tangent), std::f64::consts::FRAC_PI_2, 5.0);
         assert!(distance(p, [-10.0, 0.0, 5.0]) < 1e-12);
+    }
+
+    #[test]
+    fn each_part_of_an_outline_past_a_line_has_its_own_heights() {
+        // Past x = 0, towards +x: a comb with two teeth, z = 0 to 2 and z = 8 to 10.
+        let past = ([0.0; 3], [1.0, 0.0, 0.0], 1.0, 0.0);
+        let z = [0.0, 0.0, 1.0];
+        let comb = [[-5.0, 0.0], [4.0, 0.0], [4.0, 2.0], [-2.0, 2.0], [-2.0, 8.0], [4.0, 8.0], [4.0, 10.0], [-5.0, 10.0]].map(|[x, z]| [x, 0.0, z]);
+        // The same wherever the outline starts.
+        for start in 0..comb.len() {
+            let mut turned = comb;
+            turned.rotate_left(start);
+            let mut parts = heights_past(&turned, past, [0.0; 3], z);
+            parts.sort_by(|a, b| a.0.total_cmp(&b.0));
+            assert_eq!(parts, vec![(0.0, 2.0), (8.0, 10.0)], "from corner {start}");
+        }
+        // All of it past the line, and none of it.
+        let all = comb.map(|[x, y, z]| [x + 6.0, y, z]);
+        assert_eq!(heights_past(&all, past, [0.0; 3], z), vec![(0.0, 10.0)]);
+        let none = comb.map(|[x, y, z]| [x - 6.0, y, z]);
+        assert!(heights_past(&none, past, [0.0; 3], z).is_empty());
+        // A side sloping over the line counts from where it crosses.
+        let wedge = [[-1.0, 0.0, 0.0], [1.0, 0.0, 2.0], [-1.0, 0.0, 4.0]];
+        assert_eq!(heights_past(&wedge, past, [0.0; 3], z), vec![(1.0, 3.0)]);
     }
 
     #[test]

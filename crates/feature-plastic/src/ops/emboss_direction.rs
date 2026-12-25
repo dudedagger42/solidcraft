@@ -455,7 +455,8 @@ pub fn onto_wall(laid: &Plane, regions: &[Region2], walls: &[TangentWall], tol: 
             outlines.iter().any(|points| {
                 k::past_contact(points, contact, w.frame.tangent, side, tol)
                     && k::heights_past(points, (contact, w.frame.tangent, side, tol), arr(w.origin), arr(w.axis))
-                        .is_some_and(|(low, high)| low < w.heights.1 - tol && high > w.heights.0 + tol)
+                        .iter()
+                        .any(|(low, high)| *low < w.heights.1 - tol && *high > w.heights.0 + tol)
             })
         })
         .map(|(i, _)| i)
@@ -676,5 +677,23 @@ mod tests {
         let near = TangentWall { origin: Vec3::ZERO, axis: z, radius: 10.0, frame, angles: (0.0, std::f64::consts::PI), heights: (0.0, 20.0) };
         let far = TangentWall { heights: (30.0, 50.0), ..near };
         assert_eq!(onto_wall(&laid, &[rect(-5.0, 1.0, 4.0, 2.0)], &[far, near], 1e-8), Ok(Some(1)));
+    }
+
+    #[test]
+    fn a_round_between_two_fingers_of_a_profile_is_not_run_onto() {
+        // A comb with teeth past the line at z = 0 to 2 and 8 to 10, over rounds from z = 0 to 2
+        // and from 4 to 6: the second lies between the teeth.
+        let laid = Plane { origin: Vec3 { x: 0.0, y: 10.0, z: 0.0 }, x: Vec3 { x: -1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 0.0, z: 1.0 } };
+        let z = Vec3 { x: 0.0, y: 0.0, z: 1.0 };
+        let frame = touches(&laid, (Vec3::ZERO, z, 10.0, true), 1e-8).unwrap();
+        let first = TangentWall { origin: Vec3::ZERO, axis: z, radius: 10.0, frame, angles: (0.0, std::f64::consts::PI), heights: (0.0, 2.0) };
+        let between = TangentWall { heights: (4.0, 6.0), ..first };
+        let corners = [(-5.0, 0.0), (4.0, 0.0), (4.0, 2.0), (-2.0, 2.0), (-2.0, 8.0), (4.0, 8.0), (4.0, 10.0), (-5.0, 10.0)];
+        let comb = [Region2 { outer: Loop2::polygon(&corners.map(|(u, v)| Vec2::new(u, v))), holes: vec![] }];
+        assert_eq!(onto_wall(&laid, &comb, &[between, first], 1e-8), Ok(Some(1)));
+        assert_eq!(onto_wall(&laid, &comb, &[between], 1e-8), Ok(None));
+        // Two rounds, each reached by a tooth, are still refused.
+        let last = TangentWall { heights: (8.0, 10.0), ..first };
+        assert_eq!(onto_wall(&laid, &comb, &[first, last], 1e-8), Err(EmbossRefusal::OntoSeveralWalls { count: 2 }));
     }
 }
