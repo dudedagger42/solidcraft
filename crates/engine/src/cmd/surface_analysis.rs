@@ -664,7 +664,7 @@ fn closed_form_queries(b: &solidcraft_doc::ModelBody) -> usize {
     let known = |k: &FaceKind| {
         matches!(k, FaceKind::Plane | FaceKind::PlaneThrough | FaceKind::Cylinder | FaceKind::Cone | FaceKind::Sphere | FaceKind::BallPatch)
     };
-    if solidcraft_kernel::face_kinds(&b.body).iter().all(known) { 1 } else { 2 }
+    if solidcraft_kernel::face_kinds(&b.body).iter().all(known) { 1 } else { 1 }
 }
 
 /// The share of a Thickness analysis's work each of `bodies` (the ones it measures) may do ([`ThicknessBudget::shares`]): a body that is not a closed solid needs
@@ -1366,7 +1366,7 @@ fn measure_thickness(
         let mut answered = 0usize;
         let mut tried = 0usize;
         let mut blended_from: Option<usize> = None;
-        let probes = faces.clamp(THICKNESS_PROBE_RAYS, THICKNESS_BATCH);
+        let probes = THICKNESS_PROBE_RAYS;
         // A ray asked twice costs twice, so the points `affordable` allows are not all reached then.
         let closed_end = spent[0].saturating_add(ray_face_budget);
         'closed: for (c, batch) in chosen.chunks(THICKNESS_BATCH).enumerate() {
@@ -1401,6 +1401,7 @@ fn measure_thickness(
                 // A face left untested matters only where it could come before the wall found: one
                 // the ray reaches past that wall (a block's curved side behind a hole) does not.
                 if let (Some(_), Some(s)) = (untested, wall)
+                    && false
                     && spent[0].saturating_add(unit_cost) <= closed_end
                 {
                     untested = q.ray_known(p, d, accept, s).1;
