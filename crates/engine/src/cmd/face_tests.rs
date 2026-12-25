@@ -2681,3 +2681,33 @@ fn a_pin_switched_on_in_a_0_18_2_design_keeps_to_its_cap() {
         }
     }
 }
+
+/// #40940: the top of a bar on one side of a slot, raised by Press Pull, follows when a parameter
+/// moves the slot, however far, also when the design is opened again first. The pad kept its old
+/// outline and covered the slot once the slot had moved by a tenth of the bar.
+#[test]
+fn a_raised_pad_beside_a_slot_follows_the_slot_however_far_it_moves() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bar.scdoc").to_string_lossy().into_owned();
+    let mut s = Session::default();
+    run(&mut s, "parameters.add", json!({"name": "x", "expression": "30"}));
+    run(&mut s, "solid.box", json!({"length": 90, "width": 24, "height": 12, "corner": [0, 0, 0]}));
+    run(&mut s, "solid.box", json!({"length": 12, "width": 24, "height": 4, "corner": ["x", 0, 8], "operation": "cut"}));
+    run(&mut s, "solid.press_pull", json!({"face": [70, 12, 12], "distance": 3}));
+    run(&mut s, "file.save", json!({"path": path}));
+    for x in [35.0, 40.0, 42.0, 18.0, 70.0, 5.0] {
+        for reopened in [false, true] {
+            let mut opened = Session::default();
+            if reopened {
+                run(&mut opened, "doc.open", json!({"path": path}));
+            }
+            let s = if reopened { &mut opened } else { &mut s };
+            run(s, "parameters.change", json!({"name": "x", "expression": format!("{x}")}));
+            s.refresh();
+            assert!(s.model.results.iter().all(|r| r.error.is_none() && r.warning.is_none()), "slot at {x}: {:?}", s.model.results);
+            let got: f64 = s.model.state().bodies.iter().map(|b| solidcraft_kernel::measure(&b.body).unwrap().volume).sum();
+            let want = 90.0 * 24.0 * 12.0 - 12.0 * 24.0 * 4.0 + 3.0 * 24.0 * (90.0 - x - 12.0);
+            assert!((got - want).abs() < 1e-6 * want, "slot at {x}, reopened {reopened}: {got}, not {want}");
+        }
+    }
+}

@@ -2245,6 +2245,53 @@ fn renewing_a_face_link_refuses_curves_made_construction_or_followed_by_a_text()
     }
 }
 
+/// #40940: the top of a bar on both sides of a slot, read without edge names, keeps its curves
+/// however far the slot moves: each side still ends where it did. A slot moved by its own width
+/// puts one wall where the other was, which is no edge that stayed. With both ends of the bar
+/// moved as well nothing says which side is which, and the link keeps its last outline.
+#[test]
+fn a_face_on_both_sides_of_a_slot_keeps_its_curves_when_the_slot_moves_far() {
+    let bar = |from: f64, x: f64, to: f64| -> Vec<LinkGeom> {
+        [(from, x), (x + 12.0, to)]
+            .into_iter()
+            .flat_map(|(a, b)| {
+                let p = [Vec2::new(a, 0.0), Vec2::new(b, 0.0), Vec2::new(b, 24.0), Vec2::new(a, 24.0)];
+                (0..4).map(move |k| LinkGeom::Line(p[k], p[(k + 1) % 4]))
+            })
+            .collect()
+    };
+    let mut sk = Sketch::new();
+    let link = sk.add_link(LinkKind::Project, face(), &bar(0.0, 30.0, 90.0)).unwrap();
+    let places = |sk: &Sketch| -> Vec<(String, [Vec2; 2])> {
+        let ends = |c: usize| match sk.curves[c].kind {
+            CurveKind::Line { a, b } => [sk.points[a].pos, sk.points[b].pos],
+            _ => panic!("a line"),
+        };
+        sk.link_curves(&link).into_iter().map(|c| (sk.curves[c].id.clone(), ends(c))).collect()
+    };
+    let ids: Vec<String> = places(&sk).into_iter().map(|(id, _)| id).collect();
+    for x in [33.0, 40.0, 42.0, 18.0, 70.0, 5.0] {
+        let (mut moved, fresh) = (sk.clone(), bar(0.0, x, 90.0));
+        // Read from the other side first, too.
+        for geom in [fresh.clone(), [&fresh[4..], &fresh[..4]].concat()] {
+            assert_eq!(moved.update_link(&link, &geom).map_err(|e| e.to_string()), Ok(false), "slot at {x}");
+            let want: Vec<(String, [Vec2; 2])> = ids
+                .iter()
+                .zip(&fresh)
+                .map(|(id, g)| match g {
+                    LinkGeom::Line(a, b) => (id.clone(), [*a, *b]),
+                    _ => panic!("a line"),
+                })
+                .collect();
+            assert_eq!(places(&moved), want, "slot at {x}");
+        }
+    }
+    let mut lost = sk.clone();
+    assert!(lost.update_link(&link, &bar(-20.0, 60.0, 95.0)).is_err());
+    assert!(lost.link(&link).unwrap().lost);
+    assert_eq!(lost.points, sk.points);
+}
+
 /// #29086: a projected face whose `curve_edges` has unique persistent names for most edges and
 /// empty names for a few unnamed curves (such as small corner fillets) must still match the face
 /// across a parameter resize instead of discarding all names, rebuilding with fresh arc ids, and
