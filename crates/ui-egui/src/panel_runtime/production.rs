@@ -542,11 +542,18 @@ struct ProductionSnapshot {
     panels: [PanelSnapshot; Product::ALL.len()],
     actions: VecDeque<QueuedAction>,
     dispatching_widget_actions: bool,
-    /// The layout's revision while an edge of the Parts Library is dragged, until its height has
-    /// been fitted ([`fit_floating_library`]).
-    library_drag: Option<u64>,
+    /// The drag of an edge of the Parts Library, until its height has been fitted
+    /// ([`fit_floating_library`]).
+    library_drag: Option<LibraryDrag>,
     /// The size the Parts Library was last drawn at, and the height that shows all it holds.
     library_need: Option<(Size, f32)>,
+}
+#[derive(Clone, Copy)]
+struct LibraryDrag {
+    /// The panel's size before the drag.
+    size: Size,
+    /// The top edge is dragged, so the bottom one stays where it is.
+    keeps_bottom: bool,
 }
 struct VisibilityIntent {
     document: DocumentId,
@@ -1804,38 +1811,55 @@ impl PanelController for ProductionController {
     }
 }
 
-/// A floating Parts Library gets no taller than what it holds: once a drag of its edge has ended and
+/// A floating Parts Library gets no taller than its cards need: once a drag of its edge has ended and
 /// the panel was drawn at the size let go at, the empty room under the hint goes. Never while the
-/// edge is held, and a docked panel keeps its size. `true` when the height changed.
+/// edge is held, with a search or a message in place of the folder's cards, or for a docked panel.
+/// The edge opposite the dragged one stays. `true` when the height changed.
 pub(super) fn fit_floating_library(app: &mut crate::SolveApp) -> PanelResult<bool> {
     let Some(integration) = app.panel_runtime.as_ref() else { return Ok(false) };
     let (Some(state), Some(host)) = (integration.production.as_ref(), integration.host.as_ref()) else { return Ok(false) };
     let service = integration.runtime().layout();
-    let Ok(section) = service.layout().containing(&InstanceId::new(Product::PartsLibrary.id())?) else { return Ok(false) };
-    let revision = service.inspect().revision;
     let mut snapshot = state.0.try_borrow_mut().map_err(|_| error(Rule::Lifecycle, "content measurement is borrowed"))?;
-    if host.interaction().resized_section() == Some(&section.id) {
-        snapshot.library_drag = Some(revision);
+    let section = service.layout().containing(&InstanceId::new(Product::PartsLibrary.id())?).ok();
+    if let (Some(section), Some((resized, edge))) = (section, host.interaction().resized_edge())
+        && *resized == section.id
+    {
+        if snapshot.library_drag.is_none() {
+            snapshot.library_drag = Some(LibraryDrag { size: section.size, keeps_bottom: edge.moves_north() });
+        }
         return Ok(false);
     }
-    let Some(dragged) = snapshot.library_drag else { return Ok(false) };
-    // The same revision: the drag was given up, and nothing changed.
-    if dragged == revision || section.location.zone() != Zone::Floating || section.collapsed || section.tabs.len() != 1 {
+    let Some(drag) = snapshot.library_drag else { return Ok(false) };
+    let frame = host.frame();
+    let card = section.and_then(|section| frame?.layout.sections.iter().find(|card| card.section == section.id));
+    // Given up, or no longer a floating panel in sight: nothing to fit, now or later.
+    let (Some(section), Some(card)) = (section, card) else {
+        snapshot.library_drag = None;
+        return Ok(false);
+    };
+    if section.size == drag.size || section.location.zone() != Zone::Floating || section.collapsed || section.tabs.len() != 1 {
         snapshot.library_drag = None;
         return Ok(false);
     }
-    let Some(card) = host.frame().and_then(|frame| frame.layout.sections.iter().find(|card| card.section == section.id)) else { return Ok(false) };
-    let (origin, size) = (card.outer.origin, card.outer.size);
-    let Some((_, needed)) = snapshot.library_need.filter(|(drawn, _)| *drawn == size) else { return Ok(false) };
-    if host.frame().is_some_and(|frame| frame.layout.revision != revision) {
+    let revision = service.inspect().revision;
+    let (mut origin, size) = (card.outer.origin, card.outer.size);
+    let need = snapshot.library_need.filter(|(drawn, _)| *drawn == size);
+    let (Some((_, needed)), false) = (need, crate::parts_library::reading(app)) else { return Ok(false) };
+    if frame.is_some_and(|frame| frame.layout.revision != revision) {
         return Ok(false);
     }
     snapshot.library_drag = None;
     drop(snapshot);
+    if !crate::parts_library::shows_the_folder(app) {
+        return Ok(false);
+    }
     let least = service.registry().get(&PanelKind::new(Product::PartsLibrary.kind())?)?.min_size.height;
     let height = needed.max(least).max(crate::parts_library::least_height(app, size.width));
     if height > size.height - 0.5 {
         return Ok(false);
+    }
+    if drag.keeps_bottom {
+        origin.y += size.height - height;
     }
     let fitted = Mutation::SetFloatingRect { section: section.id.clone(), origin, size: Size { height, ..size } };
     match app.dispatch_panel_layout(LayoutAction::Apply { expected_revision: Some(revision), mutations: vec![fitted] }) {
@@ -1874,14 +1898,19 @@ struct ProductionMetrics {
 }
 impl HostContentMetrics for ProductionMetrics {
     fn measure(&self, request: &ContentMeasureRequest) -> PanelResult<SideContentMeasure> {
-        // Bootstrap a newly visible width at capacity. Only actual content extent,
-        // never the allocated viewport, can subsequently shorten the panel.
+        // Capacity until the content has been measured. At a new width the last measured height
+        // stands in until the body is drawn there: a panel whose side edge is dragged is laid out
+        // at every width on the way. Only actual content extent, never the allocated viewport, can
+        // shorten the panel.
         let needed_height = self
             .extent
-            .filter(|extent| extent.width_independent || (extent.flow == Flow::Tall && (extent.width - request.width).abs() < 0.5))
+            .filter(|extent| extent.width_independent || extent.flow == Flow::Tall)
             .map_or(MAX_LOGICAL, |extent| (request.chrome_height + extent.height + self.inset).min(MAX_LOGICAL));
         let policy = if self.strip_width == Some(request.width) { SideHeightPolicy::Fill } else { self.policy };
         Ok(SideContentMeasure { request: request.clone(), needed_height, policy })
+    }
+    fn measured_at(&self, request: &ContentMeasureRequest) -> bool {
+        self.extent.is_none_or(|extent| extent.width_independent || (extent.width - request.width).abs() < 0.5)
     }
     fn revision(&self) -> u64 {
         use std::hash::{Hash, Hasher};

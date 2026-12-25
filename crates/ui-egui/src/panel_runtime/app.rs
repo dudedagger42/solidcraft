@@ -1502,7 +1502,7 @@ pub(super) fn portrait(size: Size) -> Size {
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn content_height(measure: Option<&dyn super::HostContentMetrics>, instance: &InstanceId, width: f32, chrome: f32) -> Option<f32> {
     let request = ContentMeasureRequest { instance: instance.clone(), width, chrome_height: chrome };
-    let measure = measure?.measure(&request).ok()?;
+    let measure = measure.filter(|measure| measure.measured_at(&request))?.measure(&request).ok()?;
     (measure.policy == SideHeightPolicy::Content && measure.needed_height.is_finite() && measure.needed_height < MAX_LOGICAL)
         .then_some(measure.needed_height)
 }

@@ -350,6 +350,10 @@ impl HostMetrics {
 /// mutable controller/egui state here. Missing widths must return Revision.
 pub trait HostContentMetrics: std::fmt::Debug + Send + Sync {
     fn measure(&self, request: &ContentMeasureRequest) -> PanelResult<SideContentMeasure>;
+    /// Whether [`Self::measure`] was measured at the requested width, not carried over from another.
+    fn measured_at(&self, _request: &ContentMeasureRequest) -> bool {
+        true
+    }
     fn revision(&self) -> u64;
 }
 

@@ -1034,11 +1034,20 @@ impl HostInteraction {
         matches!(&self.capture, Some(Gesture { kind: GestureKind::Resize { .. } | GestureKind::Pair { .. }, .. }))
     }
 
-    /// The section whose own edge is being dragged.
-    pub fn resized_section(&self) -> Option<&SectionId> {
+    /// The section whose own edge is being dragged, and that edge.
+    pub fn resized_edge(&self) -> Option<(&SectionId, HostResizeEdge)> {
         match &self.capture {
-            Some(Gesture { kind: GestureKind::Resize { section, .. }, .. }) => Some(section),
+            Some(Gesture { kind: GestureKind::Resize { section, edge, .. }, .. }) => Some((section, *edge)),
             _ => None,
+        }
+    }
+
+    /// The sections an edge or sash being dragged gives a new size: one, or the two beside the sash.
+    pub(super) fn resized_sections(&self) -> Vec<&SectionId> {
+        match &self.capture {
+            Some(Gesture { kind: GestureKind::Resize { section, .. }, .. }) => vec![section],
+            Some(Gesture { kind: GestureKind::Pair { first, second, .. }, .. }) => vec![first, second],
+            _ => Vec::new(),
         }
     }
 

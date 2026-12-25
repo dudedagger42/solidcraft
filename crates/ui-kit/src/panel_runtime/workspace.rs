@@ -1996,12 +1996,17 @@ impl WorkspacePanelHost {
         mount
     }
 
-    /// Whether the panel whose edge is dragged is drawn at the size it will get, so no outline marks it.
+    /// Whether the panels a dragged edge or sash resizes are drawn at the size they will get, so no
+    /// outline marks it.
     fn resizes_live(&self, layout: &HostLayout, preview: &HostPreview) -> bool {
-        self.interaction.resized_section().is_some_and(|resized| {
-            let at = |layout: &'_ HostLayout| layout.sections.iter().find(|section| section.section == *resized).cloned();
-            at(layout).zip(preview.projected.as_ref().and_then(at)).is_some_and(|(from, to)| drawn_at(&from, &to))
-        })
+        let Some(projected) = &preview.projected else { return false };
+        let resized = self.interaction.resized_sections();
+        !resized.is_empty()
+            && resized.iter().all(|id| {
+                let from = layout.sections.iter().find(|section| section.section == **id);
+                let to = projected.sections.iter().find(|section| section.section == **id);
+                from.zip(to).is_some_and(|(from, to)| drawn_at(from, to))
+            })
     }
 
     fn clear_menu(&mut self) {

@@ -203,6 +203,9 @@ impl HostContentMetrics for CapturedPanelMetrics {
     fn measure(&self, request: &ContentMeasureRequest) -> PanelResult<SideContentMeasure> {
         self.panels.get(&request.instance).ok_or_else(|| error(Rule::Availability, "content metrics unavailable"))?.measure(request)
     }
+    fn measured_at(&self, request: &ContentMeasureRequest) -> bool {
+        self.panels.get(&request.instance).is_some_and(|panel| panel.measured_at(request))
+    }
     fn revision(&self) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut signature = std::collections::hash_map::DefaultHasher::new();

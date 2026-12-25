@@ -16443,6 +16443,34 @@ fn production_history_resize_paints_and_commits_each_width_above_regular_minimum
     }
 }
 
+/// A docked panel as tall as its content, alone in its column, keeps about that height while its
+/// side edge is dragged: its content isn't measured at the widths on the way.
+#[test]
+fn a_content_sized_docked_panel_keeps_its_height_while_its_side_edge_is_dragged() {
+    let mut h = production_content_harness(false, false);
+    h.app.run("solid.box", serde_json::json!({"length": 40, "width": 20, "height": 3})).unwrap();
+    h.step(&serde_json::json!({"start": "assembly.bom"})).unwrap();
+    h.frames(10);
+    let before = app_card(&h, "bom");
+    let capacity = h.app.universal_panel_frame().unwrap().layout.capacity;
+    assert!(before.zone.side() && before.outer.size.height < capacity.size.height - 150.0, "the premise: short of its column {:?}", before.outer);
+    let edge = if before.zone == Zone::Right { HostResizeEdge::Left } else { HostResizeEdge::Right };
+    let target = HostPointerTarget::Resize { section: before.section.clone(), edge };
+    let at = egui_rect(h.app.universal_panel_frame().unwrap().layout.control(&target).unwrap().bounds).center();
+    let to = at + egui::vec2(if edge == HostResizeEdge::Left { -40.0 } else { 40.0 }, 0.0);
+    h.frame_with(vec![egui::Event::PointerMoved(at)]);
+    h.frame_with(vec![button_event(at, true)]);
+    h.frame_with(vec![egui::Event::PointerMoved(to)]);
+    h.frames(3);
+    let held = h.app.universal_panel_frame().unwrap().preview.clone().expect("a held edge").bounds;
+    assert!((held.size.width - before.outer.size.width - 40.0).abs() < 1.0, "{:?} -> {held:?}", before.outer);
+    assert!((held.size.height - before.outer.size.height).abs() < 1.0, "no jump to the column's height {:?} -> {held:?}", before.outer);
+    h.frame_with(vec![button_event(to, false)]);
+    h.frames(10);
+    let after = app_card(&h, "bom").outer;
+    assert!((after.size.width - held.size.width).abs() < 1.0 && after.size.height < capacity.size.height - 100.0, "{held:?} -> {after:?}");
+}
+
 /// A lone panel can put its own content in its title's place (the Browser's search field, #1634):
 /// after the grip and before the header's actions, mirrored right to left and kept while folded.
 /// Content wider than the header moves the actions to a row below; a group keeps its tabs there.
