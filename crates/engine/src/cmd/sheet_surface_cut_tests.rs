@@ -3123,3 +3123,20 @@ fn overlapping_holes_inside_a_wide_bend_never_take_the_whole_bend() {
     run(&mut old, "edit.undo", json!({}));
     assert!((exact_volume(&old) - rebuilt).abs() < 0.05, "rebuilt: {} against {rebuilt}", exact_volume(&old));
 }
+
+#[test]
+fn probe_39997() {
+    for (what, cut) in [("right", [[5.0, -30.0], [12.0, -22.0], [5.0, -8.0]]), ("clear", [[5.0, -29.0], [12.0, -22.0], [5.0, -8.0]])] {
+        let s = cut_beside_a_flange(2.0, 2.0, Some(cut));
+        let state = s.model.state();
+        let sk = &state.surface_sheets[0];
+        println!("PROBE {what} vol {} cuts {:?}", exact_volume(&s), sk.sheet.cuts);
+        for p in &sk.sheet.panels { println!("PROBE {what} panel {} {:?}", p.name, p.region); }
+        for j in &sk.sheet.joints { println!("PROBE {what} joint {j:?}"); }
+        let dev = sk.develop().unwrap();
+        for z in &dev.zones { println!("PROBE {what} zone {z:?}"); }
+        for p in dev.panels.iter().flatten() { println!("PROBE {what} flat {:?}", p.region); }
+        println!("PROBE {what} trims {:?} overhangs {:?}", dev.trims, dev.overhangs);
+        println!("PROBE {what} regions {:?}", sk.regions);
+    }
+}
