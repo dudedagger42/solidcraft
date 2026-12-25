@@ -8,6 +8,10 @@ use crate::prelude::*;
 
 /// Steps per exact piece of a free-form curve between which [`turning_gap`] looks for a turn.
 const TURN_STEPS: usize = 24;
+/// A derivative or a distance this short is none: rounding.
+const VANISHED: f64 = 1e-12;
+/// How far beside a parameter where the derivative vanishes the curve's way there is read.
+const BESIDE: f64 = 1e-6;
 
 /// The line or round a free-form curve is tangent to.
 #[derive(Clone, Copy, Debug)]
@@ -86,6 +90,28 @@ fn piece_controls(seg: &Seg2) -> Option<Vec<Vec2>> {
         Seg2::Bezier { n, p } => p.get(..=usize::from(*n)).map(<[Vec2]>::to_vec),
         Seg2::Arc { .. } | Seg2::Conic { .. } => None,
     }
+}
+
+/// The point of a piece of a free-form curve at `t` in 0..=1 and the way it runs there: its derivative, or
+/// where control points on one spot make that vanish at an end, the way between that end and the nearest
+/// control point elsewhere, which the curve's own way there comes down to.
+pub fn point_and_way(seg: &Seg2, t: f64) -> (Vec2, Vec2) {
+    let (point, way) = (seg.point_at(t), seg.derivative(t));
+    // (a conic of weight 0 is a straight line its apex says nothing about)
+    if way.len() > VANISHED || matches!(seg, Seg2::Conic { w, .. } if *w == 0.0) {
+        return (point, way);
+    }
+    let controls = piece_controls(seg).unwrap_or_default();
+    let apart = |p: &&Vec2| p.dist(point) > VANISHED;
+    let limit = if t <= 0.0 {
+        controls.iter().find(apart).map(|p| *p - point)
+    } else if t >= 1.0 {
+        controls.iter().rev().find(apart).map(|p| point - *p)
+    } else {
+        None
+    };
+    // Beside the end the derivative is small too: as long as it is there, not as the way to the point.
+    (point, limit.map_or(way, |way| way * BESIDE))
 }
 
 /// What is known of a piece of a free-form curve beside `other` without walking it: how far from its
@@ -173,14 +199,14 @@ pub fn turning_gap(
     other: Partner,
 ) -> Option<Touch> {
     let last = pieces.checked_sub(1)?;
-    // Where the derivative vanishes (control points on one spot) the curve still has a direction,
-    // that of the points beside it.
+    // Where the derivative vanishes and `at` gives no way either ([`point_and_way`] does at an end),
+    // the curve still has a direction, close to that of the points beside it.
     let at = |i: usize, t: f64| {
         let (q, d) = at(i, t)?;
-        let d = if d.len() > 1e-12 {
+        let d = if d.len() > VANISHED {
             d
         } else {
-            at(i, if t < 0.5 { t + 1e-6 } else { t - 1e-6 })?.1
+            at(i, if t < 0.5 { t + BESIDE } else { t - BESIDE })?.1
         };
         Some((q, d))
     };
@@ -245,7 +271,8 @@ pub fn turning_gap(
     }
     // An open curve's end is a touch only where the curve also runs along the other there.
     let ends = [start, end].map(|(q, d)| [other.gap(q), length * other.sine(q, d)]);
-    let nearer = |a: &[f64; 2], b: &[f64; 2]| a[0].det_hypot(a[1]).total_cmp(&b[0].det_hypot(b[1]));
+    let off = |[gap, sine]: [f64; 2]| gap.det_hypot(sine);
+    let nearer = |a: &[f64; 2], b: &[f64; 2]| off(*a).total_cmp(&off(*b));
     Some(Touch {
         turn: turn.get(),
         end: ends.into_iter().min_by(nearer).filter(|_| !closed),
@@ -408,5 +435,37 @@ mod tests {
             .and_then(Touch::gap)
             .unwrap();
         assert!(found.abs() < 1e-9, "{found}");
+    }
+
+    /// Two or three control points on one spot leave the curve no derivative at that end, but a way it
+    /// runs: a line along that way touches it there, one a little off it does not.
+    #[test]
+    fn a_line_along_an_end_with_control_points_on_one_spot_touches_there() {
+        let (o, far) = (Vec2::new(0.0, 0.0), Vec2::new(80.0, 0.0));
+        let cubic = |p: [Vec2; 4]| Seg2::Cubic {
+            p0: p[0],
+            p1: p[1],
+            p2: p[2],
+            p3: p[3],
+        };
+        let side = Vec2::new(20.0, 40.0);
+        for (p, way) in [
+            ([o, o, side, far], side),
+            ([o, o, o, side], side),
+            ([o, o, Vec2::new(1e-3, 2e-3), far], side),
+        ] {
+            for p in [p, [p[3], p[2], p[1], p[0]]] {
+                let seg = cubic(p);
+                for (turned, touches) in [(0.0, true), (1e-6, false)] {
+                    let other = Partner::Line(o, way + Vec2::new(-way.y, way.x) * turned);
+                    let at = |_: usize, t: f64| Some(point_and_way(&seg, t));
+                    let gap = turning_gap(1, &at, &|_| piece_bounds(&seg, other), other)
+                        .and_then(|touch| touch.end)
+                        .unwrap();
+                    let off = gap[0].det_hypot(gap[1]);
+                    assert_eq!(off < 1e-9, touches, "{p:?} turned {turned}: {off}");
+                }
+            }
+        }
     }
 }

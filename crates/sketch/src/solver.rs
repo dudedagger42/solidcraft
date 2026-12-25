@@ -14,7 +14,7 @@
 //! analysis runs only on what remains.
 
 use cad_geom::det::DetMath;
-use cad_geom::touch::{Partner, Touch, piece_bounds, turning_gap};
+use cad_geom::touch::{Partner, Touch, piece_bounds, point_and_way, turning_gap};
 use cad_values::{Seg2, Vec2};
 use serde::{Deserialize, Serialize};
 use solidcraft_geom::prelude::*;
@@ -710,7 +710,7 @@ impl State<'_> {
         };
         let segs = self.segs(f);
         if !segs.is_empty() {
-            let at = |i: usize, t: f64| segs.get(i).map(|seg| (seg.point_at(t), seg.derivative(t)));
+            let at = |i: usize, t: f64| segs.get(i).map(|seg| point_and_way(seg, t));
             return turning_gap(segs.len(), &at, &|i| segs.get(i).map_or((f64::INFINITY, true), |seg| piece_bounds(seg, other)), other);
         }
         // A general weighted spline has no exact pieces: its record, from knot to knot.

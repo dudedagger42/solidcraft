@@ -754,6 +754,26 @@ fn a_line_along_a_spline_at_its_end_is_tangent_there() {
     }
 }
 
+/// Nor is a held line along a held spline's end refused where two of the spline's control points lie
+/// on one spot, so that its derivative is zero there (#39670).
+#[test]
+fn a_held_line_along_a_spline_end_with_two_control_points_on_one_spot_is_tangent() {
+    let ends = [v(0.0, 0.0), v(0.0, 0.0), v(20.0, 40.0), v(80.0, 0.0)];
+    let turned = [ends[3], ends[2], ends[1], ends[0]];
+    for curve in [ends, turned] {
+        for (to, touches) in [(v(-10.0, -20.0), true), (v(-10.0, -21.0), false)] {
+            let mut sk = Sketch::new();
+            let s = held_control_spline(&mut sk, &curve);
+            let l = sk.add_line(v(0.0, 0.0), to, None, None, None).unwrap();
+            for p in &mut sk.points {
+                p.fixed = true;
+            }
+            sk.add_constraint(ConstraintKind::Tangent { a: l, b: s }, None).unwrap();
+            assert_eq!(solve(&mut sk).ok(), touches, "{curve:?}, line to {to:?}");
+        }
+    }
+}
+
 /// A line or circle that starts exactly through an open spline's end at an angle, as a tangent
 /// left it before #39670, is turned until it touches.
 #[test]
