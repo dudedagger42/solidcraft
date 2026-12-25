@@ -936,6 +936,36 @@ mod tests {
         assert!(solidcraft_doc::Document::from_json(&target.doc.to_json()).is_ok());
     }
 
+    /// #39395: a sketch that refers to a count of its inch design keeps its size in another design:
+    /// where a parameter there would read the count's bare number in inches, it gets the value.
+    #[test]
+    fn foreign_sketch_paste_keeps_the_value_of_a_count_it_refers_to() {
+        let mut source = Session::default();
+        run(&mut source, "document.units", json!({"units": "in"}));
+        run(&mut source, "parameters.add", json!({"name": "w", "expression": "1 in"}));
+        run(&mut source, "solid.box", json!({"length": "0.2 in", "width": "0.2 in", "height": "0.2 in", "body_name": "Seed"}));
+        run(
+            &mut source,
+            "solid.pattern.rectangular",
+            json!({"bodies": ["Seed"], "dir1": [1, 0, 0], "count1": "if(gt(w, 2), 6, 3)", "spacing1": "1 in"}),
+        );
+        let count = source.doc.features.last().unwrap().param_names[0].clone();
+        run(&mut source, "sketch.create", json!({"plane": "XY", "offset": format!("{count} * 1 in"), "name": "Raised"}));
+        run(&mut source, "sketch.line", json!({"points": [[0, 0], [10, 0]]}));
+        run(&mut source, "sketch.finish", json!({}));
+        let raised = source.doc.features.last().unwrap().id;
+        let height = |s: &Session, id: u64| s.model.state().sketch(id).unwrap().plane.origin.z;
+        assert!((height(&source, raised) - 6.0 * 25.4).abs() < 1e-9);
+        run(&mut source, "timeline.copy", json!({"features": ["Raised"]}));
+        for (units, kept) in [("in", "6"), ("mm", "if(gt(")] {
+            let mut target = Session { foreign_copy: source.foreign_copy.clone(), ..Default::default() };
+            run(&mut target, "document.units", json!({"units": units}));
+            let id = run(&mut target, "timeline.paste", json!({"from_design": true}))["pasted"][0]["id"].as_u64().unwrap();
+            assert!((height(&target, id) - 6.0 * 25.4).abs() < 1e-9, "{units}: {}", height(&target, id));
+            assert!(target.doc.params.iter().any(|p| p.expr.starts_with(kept)), "{units}: {:?}", target.doc.params);
+        }
+    }
+
     /// A plane offset typed as a formula (`=height`, #4681) in an inch design keeps its size when
     /// pasted into a millimetre one: the inch is written after the expression, without the `=`.
     #[test]
