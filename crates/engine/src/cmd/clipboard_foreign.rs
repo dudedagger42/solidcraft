@@ -120,7 +120,16 @@ fn parameters(target: &mut Document, source: &Document, features: &[Feature], ma
             return Err(bad(CMD, "copied parameter references exceed work limit"));
         }
         if used.insert(name.clone()) {
-            let p = definitions.get(&name).ok_or_else(|| bad(CMD, format!("copied sketch uses missing parameter {name}")))?;
+            let p = definitions.get(&name).ok_or_else(|| {
+                bad(
+                    CMD,
+                    if source.is_joint_value_param(&name) {
+                        format!("the copied sketch reads `{name}`, the value of a joint that does not come with it; type a number there first")
+                    } else {
+                        format!("copied sketch uses missing parameter {name}")
+                    },
+                )
+            })?;
             pending.extend(solidcraft_doc::expr::references(&p.expr));
         }
     }

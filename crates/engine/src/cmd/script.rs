@@ -1464,12 +1464,13 @@ fn timeline_steps(
     }
 
     // Comments and favourites of feature inputs and dimensions.
-    for (name, comment) in &doc.param_comments {
+    // Not those of named joint values: the script leaves their names out.
+    for (name, comment) in doc.param_comments.iter().filter(|(n, _)| !doc.is_joint_value_param(n)) {
         out.push(step("parameters.comment", json!({"name": name, "comment": comment})));
     }
     let users: BTreeSet<&str> =
         doc.params.iter().filter(|p| !p.model).map(|p| p.name.as_str()).chain(doc.text_params.iter().map(|p| p.name.as_str())).collect();
-    for name in doc.favorites.iter().filter(|n| !users.contains(n.as_str())) {
+    for name in doc.favorites.iter().filter(|n| !users.contains(n.as_str()) && !doc.is_joint_value_param(n)) {
         out.push(step("parameters.favorite", json!({"name": name, "favorite": true})));
     }
 

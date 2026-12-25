@@ -1084,6 +1084,8 @@ struct JointHold {
     undo_len: usize,
     ids: solidcraft_doc::ids::IdSource,
     design_revision: String,
+    /// The values uncaptured joints go back to ([`Session::pending_joint_bases`]).
+    pending_joint_bases: std::collections::BTreeMap<u64, (Vec<f64>, Vec<Option<String>>)>,
 }
 
 /// The component being worked in, and the placement path to it ([`Session::active_component`]).
@@ -5052,6 +5054,7 @@ impl Session {
                     undo_len: self.undo.len(),
                     ids: self.ids.clone(),
                     design_revision: self.design_revision.clone(),
+                    pending_joint_bases: self.pending_joint_bases.clone(),
                 }));
             }
             return Ok(());
@@ -5072,6 +5075,7 @@ impl Session {
                 }
                 self.ids = hold.ids.clone();
                 self.design_revision = hold.design_revision.clone();
+                self.pending_joint_bases = hold.pending_joint_bases.clone();
                 self.doc_generation = self.doc_generation.wrapping_add(1);
                 self.doc = hold.start.clone();
                 self.refresh();
@@ -7066,7 +7070,11 @@ impl Session {
                     .filter(|_| before.doc.joint_value_problem().is_none())
                     .or_else(|| self.doc.joint_value_vanished(&before.doc));
                 match problem {
-                    Some(why) => Err(EngineError::Other(why)),
+                    Some(why) => {
+                        // Deleting the component being worked in moved the user to the top.
+                        (self.active_component, self.active_occurrence_path) = active_before.clone();
+                        Err(EngineError::Other(why))
+                    }
                     None => Ok(done),
                 }
             }

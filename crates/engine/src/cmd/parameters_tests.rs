@@ -3231,6 +3231,44 @@ fn joint_value_param_vanishing_with_its_component_is_refused_while_read() {
     assert!(s.doc.is_joint_value_param("x"));
 }
 
+/// Deleting the component being worked in goes to the root; a refused delete stays in it.
+#[test]
+fn joint_value_param_refused_delete_stays_in_the_component_being_worked_in() {
+    let mut s = joint_value_design(Some("x + 2 mm"));
+    run(&mut s, "component.activate", json!({"component": "Carriage"}));
+    let working_in = (s.active_component, s.active_occurrence_path.clone());
+    assert_eq!(Some(working_in.0), s.doc.find_component("Carriage"));
+    err(&mut s, "component.delete", json!({"component": "Carriage"}));
+    assert_eq!((s.active_component, s.active_occurrence_path.clone()), working_in);
+}
+
+/// The reply gives millimetres in an inch design too, as `parameters.list` does.
+#[test]
+fn joint_value_param_reply_is_in_millimetres_in_an_inch_design() {
+    let mut s = joint_value_design(None);
+    run(&mut s, "document.units", json!({"units": "in"}));
+    run(&mut s, "joint.drive", json!({"joint": "Slider Joint1", "value": 25.4}));
+    let r = run(&mut s, "parameters.name_joint_value", json!({"joint": "Slider Joint1", "name": "x"}));
+    assert_eq!(r["unit"], "mm", "{r}");
+    assert!((r["value"].as_f64().unwrap() - 25.4).abs() < 1e-9, "{r}");
+}
+
+/// A move that is not captured yet reads the name: it cannot be cleared under it.
+#[test]
+fn joint_value_param_is_not_cleared_while_an_uncaptured_move_reads_it() {
+    let mut s = joint_value_design(None);
+    run(&mut s, "component.activate", json!({"component": "root"}));
+    let peg = run(&mut s, "component.create", json!({"name": "Peg", "grounded": false}));
+    run(&mut s, "solid.box", json!({"length": 2, "width": 2, "height": 2, "corner": [300, 0, 0]}));
+    run(&mut s, "component.activate", json!({"component": "root"}));
+    run(&mut s, "component.capture_position", json!({}));
+    run(&mut s, "occurrence.move", json!({"occurrence": peg["occurrence"], "translate": ["x", 0, 0]}));
+    assert!(!s.pending_move_records.is_empty(), "the move is not captured yet");
+    let e = err(&mut s, "parameters.name_joint_value", json!({"joint": "Slider Joint1", "name": null}));
+    assert!(e.contains("`x` is used by"), "{e}");
+    assert!(s.doc.is_joint_value_param("x"));
+}
+
 /// The JSON path of every negative zero in `v`.
 fn negative_zeros(v: &Value, at: &str, out: &mut Vec<String>) {
     match v {

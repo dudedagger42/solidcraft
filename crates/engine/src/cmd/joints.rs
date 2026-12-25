@@ -275,19 +275,70 @@ fn settle_solve(s: &mut Session, mut solve: impl FnMut(&mut Session) -> joints::
         return solve(s);
     }
     let cap = settle_cap(&s.doc);
+    let start = s.doc.clone();
     let mut before = joints::joint_values(&s.doc.assembly);
+    let mut read = expressed_now(&s.doc);
     let mut passes = 0;
     loop {
         reexpress(s);
         recouple(s);
         let sol = solve(s);
         let after = joints::joint_values(&s.doc.assembly);
+        let reads = expressed_now(&s.doc);
         passes += 1;
-        if passes > cap || values_settled(&s.doc, &before, &after) {
+        let settled = values_settled(&s.doc, &before, &after);
+        if settled && (passes > cap || expressions_settled(&read, &reads)) {
+            return sol;
+        }
+        // A loop solve can come to rest slowly, so it gets some passes more before the values
+        // count as never settling. The command is then refused, as for a feature that changes a
+        // value it reads. (Not in a drag's frames: the release looks at it.)
+        if passes > cap + SLOW_SETTLE_PASSES {
+            if s.joint_value_hold.is_none() {
+                s.joint_param_cycle = Some(unsettled_message(&s.doc, &before, &after));
+            }
+            // A design opened so stays where it was, instead of moving on with each refresh.
+            *s.doc_mut() = (*start).clone();
             return sol;
         }
         before = after;
+        read = reads;
     }
+}
+
+/// The passes past [`settle_cap`] before joint values that still change count as never settling.
+const SLOW_SETTLE_PASSES: usize = 20;
+
+/// Why a solve whose joint values change with every pass is refused, naming the joints.
+fn unsettled_message(doc: &Document, before: &BTreeMap<u64, Vec<f64>>, after: &BTreeMap<u64, Vec<f64>>) -> String {
+    let moving: Vec<String> =
+        doc.assembly.joints.iter().filter(|j| !value_settled(j, before, after)).take(3).map(|j| format!("`{}`", j.name)).collect();
+    format!(
+        "the joint values do not settle: each solve changes {} again, because their expressions or motion links read each other",
+        moving.join(", ")
+    )
+}
+
+/// What each joint's expressions and each motion link's offset expression give now. An expression
+/// that cannot be worked out gives none: its joint keeps what it has.
+fn expressed_now(doc: &Document) -> Vec<Vec<f64>> {
+    let params = joints::Params::new(doc);
+    let joints = doc
+        .assembly
+        .joints
+        .iter()
+        .filter(|j| !j.exprs.is_empty())
+        .map(|j| joints::expressed(&params, j).map_or_else(|_| Vec::new(), |(xy, o, a, q)| xy.into_iter().chain([o, a]).chain(q).collect()));
+    let links = doc.assembly.links.iter().filter_map(|l| link_offset(doc, &params, l)).map(|o| o.into_iter().collect());
+    joints.chain(links).collect()
+}
+
+/// Whether the expressions give what they gave a pass ago. A joint value that moved by less than
+/// a solve's rounding can still move an expression that multiplies it by much more.
+fn expressions_settled(before: &[Vec<f64>], after: &[Vec<f64>]) -> bool {
+    let tolerance = joints::SOLVED_PLACEMENT_MM.min(joints::SOLVED_PLACEMENT_RAD);
+    before.len() == after.len()
+        && before.iter().zip(after).all(|(a, b)| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() <= tolerance))
 }
 
 /// The most passes a settle loop makes beyond the first: one for each joint with an expression
@@ -302,15 +353,18 @@ fn settle_cap(doc: &Document) -> usize {
 /// Whether no joint value differs between `before` and `after` by more than a solve's own
 /// rounding.
 fn values_settled(doc: &Document, before: &BTreeMap<u64, Vec<f64>>, after: &BTreeMap<u64, Vec<f64>>) -> bool {
-    doc.assembly.joints.iter().all(|j| {
-        let (a, b) = (before.get(&j.id), after.get(&j.id));
-        a.zip(b).is_none_or(|(a, b)| {
-            a.len() == b.len()
-                && a.iter()
-                    .zip(b)
-                    .enumerate()
-                    .all(|(i, (x, y))| (x - y).abs() <= if j.kind.is_angle(i) { joints::SOLVED_PLACEMENT_RAD } else { joints::SOLVED_PLACEMENT_MM })
-        })
+    doc.assembly.joints.iter().all(|j| value_settled(j, before, after))
+}
+
+/// [`values_settled`] of one joint.
+fn value_settled(j: &Joint, before: &BTreeMap<u64, Vec<f64>>, after: &BTreeMap<u64, Vec<f64>>) -> bool {
+    let (a, b) = (before.get(&j.id), after.get(&j.id));
+    a.zip(b).is_none_or(|(a, b)| {
+        a.len() == b.len()
+            && a.iter()
+                .zip(b)
+                .enumerate()
+                .all(|(i, (x, y))| (x - y).abs() <= if j.kind.is_angle(i) { joints::SOLVED_PLACEMENT_RAD } else { joints::SOLVED_PLACEMENT_MM })
     })
 }
 
@@ -325,20 +379,24 @@ fn reexpress_doc(doc: &mut Document, st: &ModelState) {
 }
 
 /// [`settle_solve`] for a drag's frame: `doc` is the drag's own copy of the design, `solve` places
-/// it. Followers (expressions and links reading named joint values) are in step in each frame.
+/// it. Followers (expressions and links reading named joint values) are in step in each frame. Values
+/// that never settle are not reported here: the release's own solve refuses them.
 fn settle_doc(doc: &mut Document, st: &ModelState, mut solve: impl FnMut(&mut Document) -> joints::Solution) -> joints::Solution {
     let cap = settle_cap(doc);
     let mut before = joints::joint_values(&doc.assembly);
+    let mut read = expressed_now(doc);
     let mut passes = 0;
     loop {
         reexpress_doc(doc, st);
         let sol = solve(doc);
         let after = joints::joint_values(&doc.assembly);
+        let reads = expressed_now(doc);
         passes += 1;
-        if passes > cap || values_settled(doc, &before, &after) {
+        if passes > cap || values_settled(doc, &before, &after) && expressions_settled(&read, &reads) {
             return sol;
         }
         before = after;
+        read = reads;
     }
 }
 

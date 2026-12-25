@@ -592,6 +592,31 @@ fn a_design_that_reads_a_joint_value_by_its_name_is_refused_by_that_name() {
     }
 }
 
+/// The script leaves a joint value's name out, so it sets no comment or favourite on it either.
+#[test]
+fn a_joint_values_comment_and_favourite_are_left_out_with_its_name() {
+    let mut s = Session::default();
+    for (name, x) in [("Base", 0), ("Arm", 30)] {
+        run(&mut s, "component.activate", json!({"component": "root"}));
+        run(&mut s, "component.create", json!({"name": name}));
+        run(&mut s, "solid.box", json!({"length": 20, "width": 10, "height": 10, "corner": [x, 0, 0]}));
+    }
+    run(&mut s, "component.activate", json!({"component": "root"}));
+    run(
+        &mut s,
+        "joint.create",
+        json!({"type": "slider", "name": "Rail",
+            "a": {"occurrence": "Base:1", "frame": {"origin": [0, 0, 0], "z": [0, 0, 1]}},
+            "b": {"occurrence": "Arm:1", "frame": {"origin": [0, 0, 0], "z": [0, 0, 1]}}}),
+    );
+    run(&mut s, "parameters.name_joint_value", json!({"joint": "Rail", "name": "lift"}));
+    run(&mut s, "parameters.comment", json!({"name": "lift", "comment": "how high"}));
+    run(&mut s, "parameters.favorite", json!({"name": "lift", "favorite": true}));
+    let r = run(&mut s, "timeline.export_script", json!({}));
+    let made = commands(&r["script"]);
+    assert!(!made.contains(&"parameters.comment") && !made.contains(&"parameters.favorite"), "{made:?}");
+}
+
 /// The export leaves the whole table out and says why, and the rest of the script replays
 /// without it (#15441).
 fn left_out(s: &mut Session, reason: &str) {

@@ -6812,6 +6812,8 @@ fn evaluation_values_for_state(
 type DrivenTables = (BTreeMap<String, Value>, BTreeMap<String, String>);
 
 /// [`evaluation_values_for_state`]'s driven tables.
+/// `doc` is the design itself, never [`CaptureStepper::doc`]: before a captured position that one
+/// has the joints at the values they had then, and a named joint value is read as it is now.
 fn driven_tables(doc: &Document, feature_index: usize, st: &ModelState, driven_meta: &[crate::DrivenParam]) -> DrivenTables {
     let solved = st.driven_params();
     let mut available = BTreeMap::new();
@@ -6885,11 +6887,13 @@ struct DrivenStep {
 
 impl DrivenStep {
     /// The step of feature `i` on the state `st` before it, from `last` when its tables and
-    /// `pass` are the same. `pass` is what the pass's validation, healing and rigor add to the
+    /// `pass` are the same. The values are read from `doc`, the contexts are `eval_doc`'s
+    /// ([`CaptureStepper::doc`]). `pass` is what the pass's validation, healing and rigor add to the
     /// contexts.
     fn at<'a>(
         last: &'a mut Option<Self>,
         doc: &Document,
+        eval_doc: &Document,
         i: usize,
         st: &ModelState,
         defs: &[expr::ParamDef],
@@ -6904,8 +6908,8 @@ impl DrivenStep {
             #[cfg(test)]
             cost_tests::count(|c| c.driven_step_evals += 1);
             let (vals, perr) = values_with_driven(doc, defs, &tables);
-            let ctx = context_digest(doc, &vals) ^ pass;
-            let shared_ctx = shared_context_digest(doc, &vals) ^ pass;
+            let ctx = context_digest(eval_doc, &vals) ^ pass;
+            let shared_ctx = shared_context_digest(eval_doc, &vals) ^ pass;
             DrivenStep { tables, pass, vals, perr, ctx, shared_ctx }
         })
     }
@@ -12596,7 +12600,7 @@ impl Model {
                 s.flush_for_feature(f, &before);
             }
             let eval_doc: &Document = stepper.as_ref().map_or(doc, CaptureStepper::doc);
-            let step_vals = has_driven.then(|| evaluation_values_for_state(eval_doc, i, &before, &param_defs, &driven_meta).0);
+            let step_vals = has_driven.then(|| evaluation_values_for_state(doc, i, &before, &param_defs, &driven_meta).0);
             let vals = step_vals.as_ref().unwrap_or(&base_vals);
             prev_fp = chain_fingerprint(eval_doc, vals, f, prev_fp, i >= marker, &steps, Some(&before), &constructions, &components);
             if let Some(r) = self.results.get_mut(i).filter(|r| r.id == f.id) {
@@ -12709,7 +12713,7 @@ impl Model {
                 s.flush_for_feature(f, &state);
             }
             let eval_doc: &Document = stepper.as_ref().map_or(doc, CaptureStepper::doc);
-            let step_vals = has_driven.then(|| evaluation_values_for_state(eval_doc, i, &state, &param_defs, &driven_meta).0);
+            let step_vals = has_driven.then(|| evaluation_values_for_state(doc, i, &state, &param_defs, &driven_meta).0);
             let vals = step_vals.as_ref().unwrap_or(&base_vals);
             prev = chain_fingerprint(eval_doc, vals, f, prev, i >= marker, &steps, Some(&state), &constructions, &components);
             let posed = !pose_only(f) || self.poses.get(&f.id) == Some(&placement_digest(eval_doc, f, Some(&state), &components));
@@ -13125,7 +13129,7 @@ impl Model {
                 let eval_doc: &Document = stepper.as_ref().map_or(doc, CaptureStepper::doc);
                 let step_eval = if has_driven {
                     let pass = validation_digest(validation) ^ heal_digest(heal) ^ certify;
-                    Some(DrivenStep::at(&mut driven_step, eval_doc, i, &state, &param_defs, &driven_meta, pass))
+                    Some(DrivenStep::at(&mut driven_step, doc, eval_doc, i, &state, &param_defs, &driven_meta, pass))
                 } else {
                     None
                 };
@@ -15153,7 +15157,7 @@ impl Model {
                 s.flush_for_feature(f, &before);
             }
             let eval_doc: &Document = stepper.as_ref().map_or(doc, CaptureStepper::doc);
-            let step_vals = has_driven.then(|| evaluation_values_for_state(eval_doc, i, &before, &param_defs, &driven_meta).0);
+            let step_vals = has_driven.then(|| evaluation_values_for_state(doc, i, &before, &param_defs, &driven_meta).0);
             let vals = step_vals.as_ref().unwrap_or(&*base_vals);
             prev = chain_fingerprint(eval_doc, vals, f, prev, i >= marker, &self.import_digests, Some(&before), &constructions, &components);
             r.refingerprint(prev, &mut self.import_layouts);

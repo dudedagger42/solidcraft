@@ -967,9 +967,16 @@ fn name_joint_value(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(cmd, format!("value {index} of joint `{}` is already named `{existing}`; use parameters.rename to change it", j.name)));
     }
     let is_angle = j.kind.is_angle(index);
+    // A move that is not captured yet can read the name too: the design's own check does not
+    // see it.
+    if name.is_none()
+        && let Some(old) = j.value_param(index).map(str::to_string)
+    {
+        check_pending_move_delete(s, &old, cmd)?;
+    }
     s.doc_mut().set_joint_value_param(id, index, name.as_deref())?;
-    // In the unit its Parameters row shows: degrees, or the design's length unit.
-    let unit = if is_angle { "deg".to_string() } else { expr::length_unit_or_mm(&s.doc.units).to_string() };
+    // Millimetres or degrees, as `parameters.list` gives values, whatever the design's unit.
+    let unit = if is_angle { "deg" } else { "mm" }.to_string();
     let value = solidcraft_doc::joints::joint_values(&s.doc.assembly)
         .get(&id)
         .and_then(|q| q.get(index))

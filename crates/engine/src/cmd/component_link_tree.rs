@@ -1089,7 +1089,18 @@ fn sync_doc_inner(
                     let mut values = if here.kind == j.kind && here.values.len() == j.values.len() { here.values.clone() } else { j.values.clone() };
                     solidcraft_doc::joints::clamp(j, &mut values);
                     let captured = here.captured.clone();
-                    let value_params = here.value_params.clone();
+                    // A name whose value is gone or changed unit with the joint's type goes with
+                    // it; the command is refused while something reads that name.
+                    let mut value_params = here.value_params.clone();
+                    value_params.truncate(j.kind.dofs().len());
+                    for (i, name) in value_params.iter_mut().enumerate() {
+                        if here.kind.is_angle(i) != j.kind.is_angle(i) {
+                            *name = None;
+                        }
+                    }
+                    while value_params.last().is_some_and(Option::is_none) {
+                        value_params.pop();
+                    }
                     let next_joint = Joint {
                         id: here.id,
                         name: here.name.clone(),
