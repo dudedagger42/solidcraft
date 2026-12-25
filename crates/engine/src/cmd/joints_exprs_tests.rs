@@ -715,3 +715,119 @@ fn joint_value_refused_loop_evaluates_once_for_the_restore() {
         "the command's refresh and the restore, no more: this guards the skip in `fail_unsettled_readers` when `joint_cycle_refused && depth > 0` (without it the count would be 4)"
     );
 }
+
+/// A grounded part and `n` parts, each on a slider `S1`, `S2`, ... to the grounded one.
+fn sliders(n: usize) -> Session {
+    let mut s = Session::default();
+    super::tests::part(&mut s, "Base", [-1.0, -1.0, -1.0]);
+    let base = occ(&s, "Base");
+    run(&mut s, "occurrence.ground", json!({"occurrence": base, "grounded": true}));
+    for i in 1..=n {
+        let part = format!("P{i}");
+        super::tests::part(&mut s, &part, [30.0 * i as f64, -1.0, -1.0]);
+        slider(&mut s, &format!("S{i}"), "Base", &part, json!([0]));
+    }
+    s
+}
+
+/// A value that comes back to itself through joints without a name is a circle too: S1 reads S2's
+/// value, and links carry S1 on to S2, directly or by way of S3.
+#[test]
+fn joint_value_circle_through_an_unnamed_joint_is_refused() {
+    for by_way_of_a_third in [false, true] {
+        let mut s = sliders(3);
+        run(&mut s, "parameters.name_joint_value", json!({"joint": "S2", "name": "q"}));
+        run(&mut s, "joint.edit", json!({"joint": "S1", "values": ["q + 1 mm"]}));
+        let last = if by_way_of_a_third {
+            run(&mut s, "joint.motion_link", json!({"a": "S1", "b": "S3", "ratio": 1}));
+            "S3"
+        } else {
+            "S1"
+        };
+        let before = serde_json::to_value(&s.doc.assembly).unwrap_or_default();
+        let e = failure(&mut s, "joint.motion_link", json!({"a": last, "b": "S2", "ratio": 1}));
+        assert!(e.contains("circular") && e.contains("`q`"), "{e}");
+        assert_eq!(serde_json::to_value(&s.doc.assembly).unwrap_or_default(), before, "the design is as it was");
+    }
+    // A chain through an unnamed joint that does not close is fine: S1 drives S3, S3 drives S2.
+    let mut s = sliders(4);
+    run(&mut s, "joint.motion_link", json!({"a": "S1", "b": "S3", "ratio": 1}));
+    run(&mut s, "joint.motion_link", json!({"a": "S3", "b": "S2", "ratio": 1}));
+    run(&mut s, "parameters.name_joint_value", json!({"joint": "S2", "name": "q"}));
+    run(&mut s, "joint.edit", json!({"joint": "S4", "values": ["q + 1 mm"]}));
+    run(&mut s, "joint.drive", json!({"joint": "S1", "value": 5}));
+    assert!((joint_value_of(&mut s, "S4") - 6.0).abs() < 1e-6);
+}
+
+/// Values that change with every solve are not taken for settled: the command is refused, and a
+/// design opened so stays where it was.
+#[test]
+fn joint_value_that_never_settles_is_refused_and_does_not_creep() {
+    let mut s = sliders(2);
+    run(&mut s, "parameters.name_joint_value", json!({"joint": "S1", "name": "own"}));
+    // No command makes this circle: it is put into the design as a file could have it.
+    s.doc_mut().assembly.joints[0].exprs.values = vec![Some("own + 1 mm".into())];
+    let before = serde_json::to_value(&s.doc.assembly.joints).unwrap_or_default();
+    let e = failure(&mut s, "joint.drive", json!({"joint": "S2", "value": 5}));
+    assert!(e.contains("do not settle") && e.contains("`S1`"), "{e}");
+    assert_eq!(serde_json::to_value(&s.doc.assembly.joints).unwrap_or_default(), before, "the design is as it was");
+    // Known to be so now, other edits are made and S1 stays.
+    run(&mut s, "joint.drive", json!({"joint": "S2", "value": 5}));
+    assert!((joint_value_of(&mut s, "S2") - 5.0).abs() < 1e-6);
+    assert!(joint_value_of(&mut s, "S1").abs() < 1e-6, "{}", joint_value_of(&mut s, "S1"));
+}
+
+/// A joint value that moves by less than a solve's rounding still reaches what multiplies it.
+#[test]
+fn joint_value_small_change_reaches_the_expression_that_multiplies_it() {
+    let mut s = sliders(3);
+    run(&mut s, "parameters.name_joint_value", json!({"joint": "S1", "name": "p"}));
+    run(&mut s, "joint.edit", json!({"joint": "S2", "values": ["p * 0.000001"]}));
+    run(&mut s, "parameters.name_joint_value", json!({"joint": "S2", "name": "q"}));
+    run(&mut s, "joint.edit", json!({"joint": "S3", "values": ["q * 1000000"]}));
+    let id = |n: &str| s.doc.assembly.joints.iter().find(|j| j.name == n).map_or(0, |j| j.id);
+    let (first, third) = (id("S1"), id("S3"));
+    let st = s.model.state();
+    let mut frame = (*s.doc).clone();
+    super::joints::drive_preview(&mut frame, &st, first, 0, 1.0);
+    let third_now = solidcraft_doc::joints::joint_values(&frame.assembly)[&third][0];
+    assert!((third_now - 1.0).abs() < 1e-6, "in a drag's frame: {third_now}");
+    run(&mut s, "joint.drive", json!({"joint": "S1", "value": 1}));
+    assert!((joint_value_of(&mut s, "S3") - 1.0).abs() < 1e-6);
+}
+
+/// A feature before a captured position reads the joint's value as it is now, also in a design
+/// with a named driven dimension.
+#[test]
+fn joint_value_before_a_captured_position_is_read_as_it_is_now() {
+    let volume = |driven: bool| {
+        let mut s = slider_and_reader("slide + 2 mm");
+        if driven {
+            run(&mut s, "sketch.create", json!({"plane": "XY"}));
+            run(&mut s, "sketch.rectangle.two_point", json!({"p0": [200, 0], "p1": [230, 40]}));
+            run(&mut s, "sketch.dimension", json!({"entities": ["p1", "p3"], "driven": true, "name": "diag"}));
+            run(&mut s, "sketch.finish", json!({}));
+        }
+        run(&mut s, "joint.drive", json!({"joint": "Rail", "value": 9}));
+        run(&mut s, "component.capture_position", json!({}));
+        assert_eq!(s.doc.assembly.joints[0].base_values, Some(vec![3.0]), "captured, with the value from before");
+        total_volume(&mut s)
+    };
+    // Two 2 mm cubes and the 4 x 4 reader, 9 + 2 mm tall.
+    assert!((volume(false) - 192.0).abs() < 1e-6, "{}", volume(false));
+    assert!((volume(true) - 192.0).abs() < 1e-6, "{}", volume(true));
+}
+
+/// A failed release also puts back which joints were moved since the last captured position.
+#[test]
+fn joint_value_failed_release_restores_the_uncaptured_joints() {
+    let mut s = pier_on_the_rocker();
+    s.joint_unsettled_now = true;
+    run(&mut s, "joint.edit", json!({"joint": "Rocker", "a": {"occurrence": "Ground", "face": [40, 0, 0]}}));
+    s.joint_unsettled_now = false;
+    let bases = s.pending_joint_bases.clone();
+    run(&mut s, "joint.drive", json!({"joint": "Crank", "value": 10, "continuous": true, "frame": true, "quiet": true}));
+    assert_ne!(s.pending_joint_bases, bases, "the frame moved a joint");
+    failure(&mut s, "joint.drive", json!({"joint": "Crank", "value": 10, "continuous": true, "quiet": true}));
+    assert_eq!(s.pending_joint_bases, bases);
+}
