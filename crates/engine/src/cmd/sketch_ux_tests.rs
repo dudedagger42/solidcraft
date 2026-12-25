@@ -3276,6 +3276,34 @@ fn a_driven_dimension_made_driving_and_autoconstrain_dimensions_use_the_design_u
     assert!(lengths.iter().all(|p| p.unit == "in" && p.expr.ends_with(" in")), "{lengths:?}");
 }
 
+/// #40734: a changed angle turns the second line of the dimension about the corner, and the first one
+/// stays where it is. Where the second one can't turn, the first one does.
+#[test]
+fn a_changed_angle_keeps_its_first_line() {
+    for hold_second in [false, true] {
+        let mut s = new_sketch();
+        run(&mut s, "sketch.line", json!({"points": [[5, 5], [45, 5]], "infer": false}));
+        run(&mut s, "sketch.line", json!({"points": [[5, 5], [35, 35]], "infer": false}));
+        let angle = run(&mut s, "sketch.dimension", json!({"entities": ["l1", "l2"], "type": "angle", "value": "45 deg"}));
+        if hold_second {
+            run(&mut s, "sketch.constraint.fix", json!({"entity": "l2.start"}));
+            run(&mut s, "sketch.constraint.fix", json!({"entity": "l2.end"}));
+        }
+        for degrees in [60.0, 30.0, 45.0] {
+            run(&mut s, "parameters.change", json!({"name": angle["param"], "expression": format!("{degrees} deg")}));
+            let sk = sketch(&s);
+            let at = |p: &str| sk.point(sk.resolve_point(p).unwrap()).unwrap();
+            let near = |p: &str, x: f64, y: f64| at(p).dist(cad_values::Vec2::new(x, y)) < 1e-6;
+            let (first, second) = (at("l1.end") - at("l1.start"), at("l2.end") - at("l2.start"));
+            let turned = first.cross(second).det_atan2(first.dot(second)).to_degrees();
+            assert!((turned - degrees).abs() < 1e-6, "{degrees}, second held {hold_second}: {turned}");
+            assert!(near("l1.start", 5.0, 5.0), "{degrees}, second held {hold_second}: {:?}", at("l1.start"));
+            let (stays, x, y) = if hold_second { ("l2.end", 35.0, 35.0) } else { ("l1.end", 45.0, 5.0) };
+            assert!(near(stays, x, y), "{degrees}, second held {hold_second}: {stays} at {:?}", at(stays));
+        }
+    }
+}
+
 /// #6070: changing a rectangle side's dimension keeps the side's first corner where it is, so
 /// the side grows from where it was drawn, not from both ends. A centred rectangle (Symmetric
 /// about the axis) still grows both ways, as it must.
@@ -3307,6 +3335,58 @@ fn a_changed_length_dimension_keeps_its_first_point() {
     let width = run(&mut s, "sketch.dimension", json!({"entities": [bottom]}))["param"].as_str().unwrap().to_string();
     run(&mut s, "parameters.change", json!({"name": width, "expression": "60 mm"}));
     assert!((at(&s, "p1").x + 30.0).abs() < 1e-6 && (at(&s, "p2").x - 30.0).abs() < 1e-6, "{:?} {:?}", at(&s, "p1"), at(&s, "p2"));
+}
+
+/// #40731: a corner's new radius moves the arc and the line ends at it. The two lines stay where
+/// they are, in a rectangle without lengths, between lines nothing keeps level, and with the radius
+/// a formula; a corner whose line has a length of its own still solves.
+#[test]
+fn a_changed_corner_radius_leaves_the_lines_where_they_are() {
+    let assert_line = |s: &Session, line: &str, from: [f64; 2], to: [f64; 2]| {
+        let sk = sketch(s);
+        for (end, [x, y]) in [("start", from), ("end", to)] {
+            let at = sk.point(sk.resolve_point(&format!("{line}.{end}")).unwrap()).unwrap();
+            assert!(at.dist(cad_values::Vec2::new(x, y)) < 1e-6, "{line}.{end} is at {at:?}, not at ({x}, {y})");
+        }
+    };
+    let mut s = new_sketch();
+    run(&mut s, "parameters.add", json!({"name": "r", "expression": "3 mm"}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [40, 30]}));
+    run(&mut s, "sketch.fillet", json!({"points": ["l1.end", "l2.end", "l3.end", "l4.end"], "radius": "r"}));
+    for (change, r) in [
+        (json!({"name": "r", "expression": "5 mm"}), 5.0),
+        (json!({"changes": {"r": "2 mm"}}), 2.0),
+        (json!({"name": "r", "expression": "14 mm"}), 14.0),
+        (json!({"name": "r", "expression": "3 mm"}), 3.0),
+    ] {
+        run(&mut s, "parameters.change", change);
+        assert_line(&s, "l1", [r, 0.0], [40.0 - r, 0.0]);
+        assert_line(&s, "l2", [40.0, r], [40.0, 30.0 - r]);
+        assert_line(&s, "l3", [40.0 - r, 30.0], [r, 30.0]);
+        assert_line(&s, "l4", [0.0, 30.0 - r], [0.0, r]);
+        assert!((sketch(&s).radius(4).unwrap() - r).abs() < 1e-6);
+    }
+
+    // Nothing keeps these two lines level or upright: they turned. The radius is worked out from `t`.
+    let mut s = new_sketch();
+    run(&mut s, "parameters.add", json!({"name": "t", "expression": "1.5 mm"}));
+    run(&mut s, "sketch.line", json!({"points": [[0, 0], [40, 0], [40, 30]]}));
+    run(&mut s, "sketch.fillet", json!({"points": ["l1.end"], "radius": "t * 2"}));
+    run(&mut s, "parameters.change", json!({"name": "t", "expression": "4 mm"}));
+    assert_line(&s, "l1", [0.0, 0.0], [32.0, 0.0]);
+    assert_line(&s, "l2", [40.0, 8.0], [40.0, 30.0]);
+
+    // The straight part of `l1` is 37 long and stays so: the corner has to move.
+    let mut s = new_sketch();
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [40, 30]}));
+    let r = run(&mut s, "sketch.fillet", json!({"points": ["l1.end"], "radius": 3}));
+    run(&mut s, "sketch.dimension", json!({"entities": ["l1"], "type": "length"}));
+    let radius =
+        sketch(&s).constraints.iter().find_map(|c| matches!(c.kind, solidcraft_sketch::ConstraintKind::Radius { .. }).then(|| c.param.clone())?);
+    run(&mut s, "parameters.change", json!({"name": radius.expect("the radius has a parameter"), "expression": "5 mm"}));
+    let sk = sketch(&s);
+    let end = |p: &str| sk.point(sk.resolve_point(p).unwrap()).unwrap();
+    assert!((end("l1.start").dist(end("l1.end")) - 37.0).abs() < 1e-6 && (sk.radius(4).unwrap() - 5.0).abs() < 1e-6, "{r}");
 }
 
 /// #7912: a dimension can measure a model edge: the edge is projected into the sketch and the
