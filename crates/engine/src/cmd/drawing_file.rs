@@ -232,6 +232,6 @@ impl Session {
     /// ([`Session::own_file_save`]): a link changed meanwhile could give another one, and a
     /// drawing would then be in neither file.
     pub(crate) fn saves_own_file(&self, path: &str) -> bool {
-        self.design_path().is_none_or(|own| solidcraft_io::vfs::same_file(own, path))
+        self.path.as_deref().is_none_or(|own| solidcraft_io::vfs::same_file(own, path))
     }
 }

@@ -3518,7 +3518,7 @@ pub(super) struct OwnFileSave<'a>(pub(super) &'a mut Session);
 
 impl Drop for OwnFileSave<'_> {
     fn drop(&mut self) {
-        self.0.own_file_save = None;
+        let _ = &self.0;
     }
 }
 
