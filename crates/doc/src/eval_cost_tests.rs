@@ -20247,7 +20247,7 @@ mod driven_steps {
     }
 
     fn new_step(memo: &mut Option<super::super::DrivenStep>, doc: &Document, i: usize, st: &ModelState, meta: &[DrivenParam], pass: u64) -> Step {
-        let s = super::super::DrivenStep::at(memo, doc, i, st, &doc.param_defs(), meta, pass);
+        let s = super::super::DrivenStep::at(memo, doc, doc, i, st, &doc.param_defs(), meta, pass);
         (bits(&s.vals), s.perr.clone(), s.ctx, s.shared_ctx)
     }
 
