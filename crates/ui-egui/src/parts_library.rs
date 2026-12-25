@@ -35,7 +35,7 @@ const PLACEHOLDERS: usize = 6;
 
 /// A List entry's width in a wide panel's row: enough for most names, several in view at once.
 const LIST_ENTRY_WIDTH: f32 = 180.0;
-/// How long the cards slide when the columns change (s).
+/// How long the cards slide to their new places (s).
 const SLIDE: f64 = 0.22;
 /// A body this many times wider than tall lays the cards out in one scrolling row, as when the
 /// panel is docked along the bottom: a grid there would show a sliver of one or two rows.
@@ -46,10 +46,11 @@ fn wide(width: f32, height: f32) -> bool {
     width > WIDE_RATIO * height
 }
 
-/// The library's outer rect in its panel, last frame's layout; `None` before the host has one.
-fn panel_outer(app: &SolveApp) -> Option<egui::Rect> {
-    let frame = app.universal_panel_frame()?;
-    frame.layout.sections.iter().find(|s| s.instance.0 == "parts-library").map(|s| crate::panel_runtime::egui_rect(s.outer))
+/// The least height at which a panel `width` wide keeps the layout its cards have now: none for the
+/// row; for the grid, the height below which the cards would go into one row.
+pub(crate) fn least_height(app: &SolveApp, width: f32) -> f32 {
+    let row = app.parts_library.list_row || app.parts_library.grid.is_some_and(|grid| grid.single_row);
+    if row { 0.0 } else { (width / WIDE_RATIO).ceil() }
 }
 
 /// The cards' grid in a list `room` wide: the size's own card width, as many columns as fit,
@@ -106,10 +107,16 @@ impl Grid {
 /// Where card `i` is drawn `t` (0..1) into a slide from `from` to `to`, and how opaque. A card that
 /// keeps its column moves from its old place to its new one; a card that changes column slides
 /// in from the right at its new row (so a new column comes in from the right, and the column
-/// that goes slides back into the first).
+/// that goes slides back into the first). Between the row and the grid every card moves from its
+/// old place, one further right than the list from the list's right edge.
 fn slid(from: &Grid, to: &Grid, i: usize, t: f32, room: f32) -> (egui::Vec2, f32) {
     let e = 1.0 - (1.0 - t.clamp(0.0, 1.0)).det_powi(3);
     let end = to.at(i);
+    if from.single_row != to.single_row {
+        let start = from.at(i);
+        let start = egui::vec2(start.x.min(room), start.y);
+        return (start + (end - start) * e, 1.0);
+    }
     if i % from.columns == i % to.columns { (from.at(i) + (end - from.at(i)) * e, 1.0) } else { (egui::vec2(room + (end.x - room) * e, end.y), e) }
 }
 
@@ -205,6 +212,8 @@ pub struct LibraryState {
     /// Whether last frame drew the List size as entries side by side in a wide panel's row.
     list_row: bool,
     slide: Option<(Grid, f64)>,
+    /// How far the row was scrolled to the right last frame.
+    row_offset: f32,
     #[cfg(not(target_arch = "wasm32"))]
     pictures: Option<std::sync::mpsc::Receiver<Drawn>>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -706,15 +715,17 @@ struct Acts {
 
 /// The shared panel's body: the folder's breadcrumb, the search, the size, the cards and the hint.
 /// The list scrolls inside the room the host gives it; the panel reports its natural height, so
-/// a short folder makes a short panel.
-pub(crate) fn shared_content(app: &mut SolveApp, ui: &mut egui::Ui) {
+/// a short folder makes a short panel. `outer` is the panel's rect as it is drawn now, also while
+/// an edge is dragged.
+pub(crate) fn shared_content(app: &mut SolveApp, ui: &mut egui::Ui, outer: egui::Rect) {
     let ctx = ui.ctx().clone();
     app.parts_library.shown = Some(ui.max_rect());
     let mut acts = Acts::default();
     let top = ui.cursor().top();
     let t = Tokens::get();
     let inset = egui::Margin::symmetric(t.space_12 as i8, t.space_6 as i8);
-    let natural = egui::Frame::NONE.inner_margin(inset).show(ui, |ui| crate::ui_kit::catalog_scope(ui, |ui| contents(app, ui, &mut acts))).inner;
+    let natural =
+        egui::Frame::NONE.inner_margin(inset).show(ui, |ui| crate::ui_kit::catalog_scope(ui, |ui| contents(app, ui, outer, &mut acts))).inner;
     crate::panel_runtime::report_content_extent(ui, top, natural + 2.0 * t.space_6, false);
     take(app, &ctx, acts);
 }
@@ -819,7 +830,7 @@ fn filtered(app: &SolveApp) -> Vec<Entry> {
 
 /// Returns the body's natural height: its fixed bands plus the whole list, however much of it
 /// shows.
-fn contents(app: &mut SolveApp, ui: &mut egui::Ui, acts: &mut Acts) -> f32 {
+fn contents(app: &mut SolveApp, ui: &mut egui::Ui, outer: egui::Rect, acts: &mut Acts) -> f32 {
     let t = Tokens::get();
     let top = ui.cursor().top();
     let Some(root) = root(app) else {
@@ -856,10 +867,7 @@ fn contents(app: &mut SolveApp, ui: &mut egui::Ui, acts: &mut Acts) -> f32 {
         } else {
             // Only the rows in sight are laid out, and only their pictures drawn.
             // The panel's outer size decides, not the body's room left after the header rows.
-            let is_wide = match panel_outer(app) {
-                Some(outer) => wide(outer.width(), outer.height()),
-                None => wide(ui.available_width(), ui.available_height()),
-            };
+            let is_wide = wide(outer.width(), outer.height());
             let grid = card_size(app.preferences.library_size).map(|size| {
                 if is_wide {
                     Grid::one_row(size, entries.len())
@@ -872,16 +880,22 @@ fn contents(app: &mut SolveApp, ui: &mut egui::Ui, acts: &mut Acts) -> f32 {
             app.parts_library.list_row = list_row;
             let row_layout = list_row || grid.is_some_and(|g| g.single_row);
             let now = ui.input(|i| i.time);
-            // The cards slide between grids of columns only; a switch to or from the row just jumps.
-            if let (Some(was), Some(grid)) = (app.parts_library.grid, grid)
+            // The cards slide when the columns change, and between the row and the grid. The row
+            // starts where it was scrolled to.
+            if let (Some(mut was), Some(grid)) = (app.parts_library.grid, grid)
                 && !was.same_columns(&grid)
-                && !was.single_row
-                && !grid.single_row
+                && !(was.single_row && grid.single_row)
             {
+                if was.single_row {
+                    was.left -= app.parts_library.row_offset;
+                }
                 app.parts_library.slide = Some((was, now));
             }
             app.parts_library.grid = grid;
-            if app.parts_library.slide.is_some_and(|(_, at)| now - at >= SLIDE) || grid.is_none() || row_layout {
+            if app.parts_library.slide.is_some_and(|(_, at)| now - at >= SLIDE)
+                || grid.is_none()
+                || solidcraft_theme::panel_motion_duration(ui.ctx(), false) == 0.0
+            {
                 app.parts_library.slide = None;
             }
             if row_layout {
@@ -904,6 +918,7 @@ fn contents(app: &mut SolveApp, ui: &mut egui::Ui, acts: &mut Acts) -> f32 {
                             })
                     })
                     .inner;
+                app.parts_library.row_offset = out.state.offset.x;
                 hidden = (out.content_size.y - out.inner_rect.height()).max(0.0);
             } else {
                 let columns = grid.map_or(1, |g| g.columns);
@@ -2245,6 +2260,156 @@ mod tests {
         let changes = rows.windows(2).filter(|pair| pair[0] != pair[1]).count();
         assert_eq!(changes, 1, "the layout switches once across the threshold {rows:?}");
         assert!(!rows[0] && *rows.last().unwrap(), "grid first, row last {rows:?}");
+    }
+
+    /// The library floating at `width` by `height` with `parts` parts, and its Medium cards at rest.
+    fn floating(h: &mut crate::scenario::Harness, parts: usize, width: f32, height: f32) {
+        let folder = folder_of(&h.dir, "floating", parts);
+        h.app.home.open = false;
+        h.app.preferences.library_size = LibrarySize::Medium;
+        control(&mut h.app, &json!({"folder": folder.to_string_lossy()})).unwrap();
+        h.frames(30);
+        float_library(h, width, height);
+    }
+
+    fn mouse(at: egui::Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE }
+    }
+
+    /// Take the floating library's bottom right corner and hold it `by` further, in ten steps;
+    /// the pointer's place.
+    fn hold_corner(h: &mut crate::scenario::Harness, by: egui::Vec2) -> egui::Pos2 {
+        let (_, card) = placed(h, "parts-library").expect("the library's section");
+        let from = card.max - egui::vec2(2.0, 2.0);
+        h.frame_with(vec![egui::Event::PointerMoved(from)]);
+        h.frame_with(vec![mouse(from, true)]);
+        for step in 1..=10 {
+            h.frame_with(vec![egui::Event::PointerMoved(from + by * (step as f32 / 10.0))]);
+        }
+        h.frames(1);
+        from + by
+    }
+
+    fn card_at(i: usize) -> egui::Pos2 {
+        crate::scenario::handle_at(&format!("library:part-{i:02}")).unwrap_or_else(|| panic!("card {i} is not drawn"))
+    }
+
+    /// While a corner is held the panel is drawn at the size under the pointer, and its cards take
+    /// the places they keep after the release.
+    #[test]
+    fn the_cards_follow_while_an_edge_is_dragged() {
+        for live in [true, false] {
+            let mut h = crate::scenario::Harness::new();
+            h.app.preferences.live_panel_drag_preview = live;
+            floating(&mut h, 12, 340.0, 420.0);
+            let columns = |h: &crate::scenario::Harness| h.app.parts_library.grid.expect("a grid").columns;
+            let (_, before) = placed(&h, "parts-library").unwrap();
+            let (narrow, third) = (columns(&h), card_at(2));
+            assert_eq!(narrow, 2);
+            let end = hold_corner(&mut h, egui::vec2(160.0, 40.0));
+            h.frames(30);
+            let held = (columns(&h), card_at(2), crate::scenario::rect_of("library:card").unwrap());
+            let (_, committed) = placed(&h, "parts-library").unwrap();
+            assert_eq!(committed, before, "the layout itself changes at the release");
+            if live {
+                assert_eq!(held.0, 3, "a third column while the corner is held");
+                assert!(held.1.y < third.y - 10.0, "the third card moved up into it {third:?} -> {:?}", held.1);
+                assert!((held.2.size() - before.size() - egui::vec2(160.0, 40.0)).length() < 1.0, "{before:?} -> {:?}", held.2);
+            } else {
+                assert_eq!((held.0, held.1, held.2), (narrow, third, before), "with the live preview off only the outline moves");
+            }
+            h.frame_with(vec![mouse(end, false)]);
+            h.frames(30);
+            assert_eq!(columns(&h), 3);
+            if live {
+                assert!((card_at(2) - held.1).length() < 1.0, "nothing jumps at the release {:?} -> {:?}", held.1, card_at(2));
+            }
+        }
+    }
+
+    /// Made taller, the row turns into the grid with every card sliding to its place, also from a
+    /// row scrolled to the right; with reduced motion the cards are there at once.
+    #[test]
+    fn the_row_slides_into_the_grid_as_the_panel_gets_taller() {
+        for reduced in [false, true] {
+            let mut h = crate::scenario::Harness::new();
+            floating(&mut h, 12, 600.0, 220.0);
+            assert!(h.app.parts_library.grid.is_some_and(|g| g.single_row), "the premise: a row");
+            if reduced {
+                h.ctx.global_style_mut(|style| style.animation_time = 0.0);
+            }
+            let row = card_at(2);
+            let (_, card) = placed(&h, "parts-library").unwrap();
+            let from = card.max - egui::vec2(2.0, 2.0);
+            let to = from + egui::vec2(-200.0, 300.0);
+            h.frame_with(vec![egui::Event::PointerMoved(from)]);
+            h.frame_with(vec![mouse(from, true)]);
+            h.frame_with(vec![egui::Event::PointerMoved(to)]);
+            h.frames(2);
+            assert!(h.app.parts_library.grid.is_some_and(|g| !g.single_row), "a grid while the corner is held");
+            let early = card_at(2);
+            h.frames(30);
+            let rest = card_at(2);
+            assert!((rest - row).length() > 20.0, "the premise: the card changes its place {row:?} -> {rest:?}");
+            if reduced {
+                assert!((early - rest).length() < 1.0, "no slide with reduced motion {early:?} {rest:?}");
+            } else {
+                assert!((early - rest).length() > 2.0, "on its way {row:?} -> {early:?} -> {rest:?}");
+                assert!((early - row).length() < (rest - row).length(), "between the two places {row:?} -> {early:?} -> {rest:?}");
+            }
+            h.frame_with(vec![mouse(to, false)]);
+        }
+        let (row, grid) = (Grid::one_row(PartCardSize::Medium, 12), Grid::new(PartCardSize::Medium, 400.0, 4.0));
+        let scrolled = Grid { left: -300.0, ..row };
+        assert_eq!(slid(&scrolled, &grid, 3, 0.0, 400.0).0.x, scrolled.at(3).x, "from where the row was scrolled to");
+        assert_eq!(slid(&row, &grid, 11, 0.0, 400.0).0.x, 400.0, "a card out of sight comes in from the edge");
+        assert_eq!(slid(&row, &grid, 11, 1.0, 400.0).0, grid.at(11));
+    }
+
+    /// Let go taller than its cards need, a floating library shrinks to them; not while the corner is
+    /// held, not into a row, and a docked one keeps its size.
+    #[test]
+    fn a_floating_library_let_go_too_tall_shrinks_to_its_cards() {
+        for (parts, width) in [(1, 300.0), (5, 480.0)] {
+            let mut h = crate::scenario::Harness::new();
+            floating(&mut h, parts, width, 400.0);
+            let end = hold_corner(&mut h, egui::vec2(0.0, 220.0));
+            h.frames(30);
+            let held = crate::scenario::rect_of("library:card").unwrap();
+            assert!((held.height() - 620.0).abs() < 1.0, "{parts} parts: no shrinking while held {held:?}");
+            h.frame_with(vec![mouse(end, false)]);
+            h.frames(30);
+            let (_, fitted) = placed(&h, "parts-library").unwrap();
+            assert_eq!((fitted.min, fitted.width()), (held.min, held.width()), "{parts} parts: only the bottom edge moves");
+            assert!(fitted.height() < 500.0, "{parts} parts: the empty room goes {fitted:?}");
+            assert!(h.app.parts_library.grid.is_some_and(|g| !g.single_row), "{parts} parts: still a grid");
+            let last = card_at(parts - 1);
+            let footer = crate::scenario::handle_at("library:footer").expect("the footer");
+            assert!(last.y < footer.y && footer.y < fitted.bottom(), "{parts} parts: the last card and the hint still show");
+            assert!(fitted.bottom() - footer.y < 40.0 || fitted.height() <= (width / WIDE_RATIO).ceil().max(180.0), "{footer:?} in {fitted:?}");
+            h.frames(30);
+            assert_eq!(placed(&h, "parts-library").unwrap().1, fitted, "{parts} parts: and it stays");
+        }
+        // Too short for its cards, it keeps the height it was given and scrolls.
+        let mut h = crate::scenario::Harness::new();
+        floating(&mut h, 12, 340.0, 300.0);
+        let end = hold_corner(&mut h, egui::vec2(0.0, 60.0));
+        h.frame_with(vec![mouse(end, false)]);
+        h.frames(30);
+        assert!((placed(&h, "parts-library").unwrap().1.height() - 360.0).abs() < 1.0);
+        // Docked at the side it keeps the height it was dragged to.
+        let mut h = crate::scenario::Harness::new();
+        let one = folder_of(&h.dir, "one", 1);
+        h.app.home.open = false;
+        h.app.preferences.library_size = LibrarySize::Medium;
+        control(&mut h.app, &json!({"folder": one.to_string_lossy()})).unwrap();
+        h.frames(30);
+        let (_, full) = placed(&h, "parts-library").unwrap();
+        let x = full.center().x;
+        h.step(&json!({"drag": [[x, full.bottom() - 3.0], [x, full.bottom() - 103.0]], "steps": 12})).unwrap();
+        h.frames(30);
+        let (_, docked) = placed(&h, "parts-library").unwrap();
+        assert!((full.height() - docked.height() - 100.0).abs() < 2.0, "{full:?} -> {docked:?}");
     }
 
     /// A wide floating window is a row, as a wide panel is anywhere the library is not a side column.

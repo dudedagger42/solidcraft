@@ -1263,6 +1263,7 @@ impl WorkspacePanelHost {
             move_source: (!self.live_drag).then_some(self.interaction.move_source()).flatten(),
             drag_cards: capture_drag.then_some(&mut drag_cards),
             drag_layout,
+            resizing: self.interaction.resizing(),
             side_card: self.leaving_side_card.as_ref(),
             tab_drop: self
                 .live_drag
@@ -1626,7 +1627,7 @@ impl WorkspacePanelHost {
             }
         }
         if let Some(preview) = &frame.preview
-            && !(self.live_drag && self.interaction.move_source().is_some())
+            && !(self.live_drag && (self.interaction.move_source().is_some() || self.resizes_live(&frame.layout, preview)))
             && preview.rejection.is_none()
             && preview.projected.is_some()
         {
@@ -1993,6 +1994,14 @@ impl WorkspacePanelHost {
         self.overlays = overlays;
         self.frame = Some(frame);
         mount
+    }
+
+    /// Whether the panel whose edge is dragged is drawn at the size it will get, so no outline marks it.
+    fn resizes_live(&self, layout: &HostLayout, preview: &HostPreview) -> bool {
+        self.interaction.resized_section().is_some_and(|resized| {
+            let at = |layout: &'_ HostLayout| layout.sections.iter().find(|section| section.section == *resized).cloned();
+            at(layout).zip(preview.projected.as_ref().and_then(at)).is_some_and(|(from, to)| drawn_at(&from, &to))
+        })
     }
 
     fn clear_menu(&mut self) {
@@ -2667,6 +2676,8 @@ struct WorkspaceContentHost<'a> {
     move_source: Option<&'a InstanceId>,
     drag_cards: Option<&'a mut Vec<CardPaint>>,
     drag_layout: Option<&'a HostLayout>,
+    /// `drag_layout` comes from a dragged edge: panels are laid out at the width it gives them.
+    resizing: bool,
     /// The dragged panel's geometry as a side card, for its window's preview.
     side_card: Option<&'a HostSection>,
     tab_drop: Option<(&'a SectionId, &'a InstanceId, usize)>,
@@ -2737,19 +2748,26 @@ impl PanelHost for WorkspaceContentHost<'_> {
         let side_card = self.side_card.filter(|target| target.instance == section.instance);
         let projected = side_card.or_else(|| {
             self.drag_layout.and_then(|layout| {
-                layout.sections.iter().find(|target| {
-                    target.instance == section.instance
-                        && target.inline == section.inline
-                        && target.collapsed == section.collapsed
-                        && target.outer.size.width == section.outer.size.width
-                        && (target.zone == Zone::Floating) == (section.zone == Zone::Floating)
-                })
+                layout
+                    .sections
+                    .iter()
+                    .find(|target| drawn_at(section, target) && (self.resizing || target.outer.size.width == section.outer.size.width))
             })
         });
         let paint_section = projected.unwrap_or(section);
         let tab_drop = self.tab_drop.filter(|(receiver, _, _)| *receiver == &section.section && paint_section.tab_strip.is_some());
         let paint_bounds = egui_rect(paint_section.outer);
         let chrome_offset = paint_bounds.min - committed_bounds.min;
+        // At another width the header's controls and the handles aren't just moved along.
+        let resized = self.drag_layout.filter(|_| self.resizing && projected.is_some());
+        let place = |control: &HostFrameControl| -> (egui::Rect, egui::Rect) {
+            if let (Some(layout), HostControlTarget::Pointer(target)) = (resized, &control.target)
+                && let Some(placed) = layout.control(target)
+            {
+                return (egui_rect(placed.bounds), egui_rect(placed.ink));
+            }
+            (egui_rect(control.bounds).translate(chrome_offset), egui_rect(control.ink).translate(chrome_offset))
+        };
         let paint_context = projected.filter(|target| target.outer != section.outer || target.body != section.body).map(|target| PanelContext {
             outer: target.outer,
             usable_body: target.body.or(target.inline_content),
@@ -2822,7 +2840,7 @@ impl PanelHost for WorkspaceContentHost<'_> {
                             &section.section,
                             &section.instance,
                             paint_section.outer.size,
-                            chrome_offset,
+                            &place,
                             true,
                             floating,
                             floating_reach,
@@ -2847,7 +2865,9 @@ impl PanelHost for WorkspaceContentHost<'_> {
                             let Some((_, bounds)) = paint_section.actions.iter().find(|(id, _)| id == action) else { continue };
                             egui_rect(*bounds)
                         }
-                        _ => egui_rect(control.bounds).translate(chrome_offset),
+                        // A tab the new width moves into the overflow list, or the list's button with it.
+                        _ if resized.is_some_and(|layout| layout.control(target).is_none()) => continue,
+                        _ => place(control).0,
                     };
                     let mut tab_ui;
                     let target_ui = if matches!(target, HostPointerTarget::Tab { .. }) {
@@ -3186,7 +3206,7 @@ impl PanelHost for WorkspaceContentHost<'_> {
                         &section.section,
                         &section.instance,
                         paint_section.outer.size,
-                        chrome_offset,
+                        &place,
                         true,
                         floating,
                         floating_reach,
@@ -3198,7 +3218,7 @@ impl PanelHost for WorkspaceContentHost<'_> {
                     &section.section,
                     &section.instance,
                     paint_section.outer.size,
-                    chrome_offset,
+                    &place,
                     false,
                     floating,
                     floating_reach,
@@ -3776,6 +3796,15 @@ fn panel_menu_item(widget: egui::Id, label: &str, enabled: bool) -> ui_kit::Item
     item
 }
 
+/// Whether a drag can draw the panel shown at `from` at its place in the proposed layout, `to`,
+/// with the body it has.
+fn drawn_at(from: &HostSection, to: &HostSection) -> bool {
+    to.instance == from.instance
+        && to.inline == from.inline
+        && to.collapsed == from.collapsed
+        && (to.zone == Zone::Floating) == (from.zone == Zone::Floating)
+}
+
 /// Paints the handles of one card in two passes: `header_side` ones before the header controls, the rest after content.
 fn paint_resize_handles(
     ui: &mut egui::Ui,
@@ -3783,7 +3812,7 @@ fn paint_resize_handles(
     section: &SectionId,
     instance: &InstanceId,
     outer: Size,
-    chrome_offset: egui::Vec2,
+    place: &dyn Fn(&HostFrameControl) -> (egui::Rect, egui::Rect),
     header_side: bool,
     floating: bool,
     floating_reach: f32,
@@ -3811,16 +3840,8 @@ fn paint_resize_handles(
         };
         let extent = if axis == ui_kit::SashAxis::Vertical { outer.width } else { outer.height };
         let keyboard = !floating || *edge == HostResizeEdge::BottomRight;
-        ui_kit::panel_host_sash(
-            ui,
-            control.id,
-            egui_rect(control.bounds).translate(chrome_offset),
-            egui_rect(control.ink).translate(chrome_offset),
-            &control.accessible_name,
-            axis,
-            extent,
-            keyboard,
-        );
+        let (bounds, ink) = place(control);
+        ui_kit::panel_host_sash(ui, control.id, bounds, ink, &control.accessible_name, axis, extent, keyboard);
     }
     ui.set_clip_rect(clip);
 }

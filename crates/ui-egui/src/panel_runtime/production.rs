@@ -542,6 +542,11 @@ struct ProductionSnapshot {
     panels: [PanelSnapshot; Product::ALL.len()],
     actions: VecDeque<QueuedAction>,
     dispatching_widget_actions: bool,
+    /// The layout's revision while an edge of the Parts Library is dragged, until its height has
+    /// been fitted ([`fit_floating_library`]).
+    library_drag: Option<u64>,
+    /// The size the Parts Library was last drawn at, and the height that shows all it holds.
+    library_need: Option<(Size, f32)>,
 }
 struct VisibilityIntent {
     document: DocumentId,
@@ -566,6 +571,8 @@ impl ProductionState {
             sketch_owner: None,
             sketch_placement_attempt: None,
             image_tool_shown: false,
+            library_drag: None,
+            library_need: None,
             bom_focus_attempt: None,
             visibility: Default::default(),
             panels: Product::all_map(|product| PanelSnapshot {
@@ -1797,6 +1804,47 @@ impl PanelController for ProductionController {
     }
 }
 
+/// A floating Parts Library gets no taller than what it holds: once a drag of its edge has ended and
+/// the panel was drawn at the size let go at, the empty room under the hint goes. Never while the
+/// edge is held, and a docked panel keeps its size. `true` when the height changed.
+pub(super) fn fit_floating_library(app: &mut crate::SolveApp) -> PanelResult<bool> {
+    let Some(integration) = app.panel_runtime.as_ref() else { return Ok(false) };
+    let (Some(state), Some(host)) = (integration.production.as_ref(), integration.host.as_ref()) else { return Ok(false) };
+    let service = integration.runtime().layout();
+    let Ok(section) = service.layout().containing(&InstanceId::new(Product::PartsLibrary.id())?) else { return Ok(false) };
+    let revision = service.inspect().revision;
+    let mut snapshot = state.0.try_borrow_mut().map_err(|_| error(Rule::Lifecycle, "content measurement is borrowed"))?;
+    if host.interaction().resized_section() == Some(&section.id) {
+        snapshot.library_drag = Some(revision);
+        return Ok(false);
+    }
+    let Some(dragged) = snapshot.library_drag else { return Ok(false) };
+    // The same revision: the drag was given up, and nothing changed.
+    if dragged == revision || section.location.zone() != Zone::Floating || section.collapsed || section.tabs.len() != 1 {
+        snapshot.library_drag = None;
+        return Ok(false);
+    }
+    let Some(card) = host.frame().and_then(|frame| frame.layout.sections.iter().find(|card| card.section == section.id)) else { return Ok(false) };
+    let (origin, size) = (card.outer.origin, card.outer.size);
+    let Some((_, needed)) = snapshot.library_need.filter(|(drawn, _)| *drawn == size) else { return Ok(false) };
+    if host.frame().is_some_and(|frame| frame.layout.revision != revision) {
+        return Ok(false);
+    }
+    snapshot.library_drag = None;
+    drop(snapshot);
+    let least = service.registry().get(&PanelKind::new(Product::PartsLibrary.kind())?)?.min_size.height;
+    let height = needed.max(least).max(crate::parts_library::least_height(app, size.width));
+    if height > size.height - 0.5 {
+        return Ok(false);
+    }
+    let fitted = Mutation::SetFloatingRect { section: section.id.clone(), origin, size: Size { height, ..size } };
+    match app.dispatch_panel_layout(LayoutAction::Apply { expected_revision: Some(revision), mutations: vec![fitted] }) {
+        Ok(_) => Ok(true),
+        Err(reason) if reason.rule == Rule::NoSpace => Ok(false),
+        Err(reason) => Err(reason),
+    }
+}
+
 /// Whether a product's panel fills its side column: the Browser while it holds compact history, and,
 /// while docked at the left or right, the Parts library and a mode's card that asks to
 /// (`ContextualEnvironment::card_fills_column`). Floating or in a window, these two keep sizing to
@@ -2125,7 +2173,7 @@ impl FramePanelContent for ProductionFrame<'_> {
             Product::Assistant => crate::agent_chat::shared_content(self.app, ui, context.flow),
             Product::SketchOptions => crate::sketch_palette::shared_body(self.app, ui),
             Product::Bom => crate::bom_panel::shared_content(self.app, ui),
-            Product::PartsLibrary => crate::parts_library::shared_content(self.app, ui),
+            Product::PartsLibrary => crate::parts_library::shared_content(self.app, ui, super::egui_rect(context.outer)),
             Product::RenderLibrary => crate::render_workspace::library::shared_library(self.app, ui),
             Product::RenderInspector => crate::render_workspace::inspector_panel::shared_body(self.app, ui),
             Product::RenderShots => crate::render_workspace::shots::shared_shots(self.app, ui, context.flow, slot == ContentSlot::Inline),
@@ -2143,6 +2191,12 @@ impl FramePanelContent for ProductionFrame<'_> {
                 extent.flow = context.flow;
                 extent.composer = capture.composer;
                 let mut snapshot = self.state.0.try_borrow_mut().map_err(|_| error(Rule::Lifecycle, "content measurement is borrowed"))?;
+                if product == Product::PartsLibrary
+                    && let Some(body) = context.usable_body
+                {
+                    let around = context.outer.size.height - body.size.height + solidcraft_theme::Tokens::get().space_2 * 2.0;
+                    snapshot.library_need = Some((context.outer.size, around + extent.height));
+                }
                 if let Some(panel) = snapshot.panels.iter_mut().find(|panel| panel.product == product)
                     && panel.extent != Some(extent)
                 {

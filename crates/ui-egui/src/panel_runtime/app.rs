@@ -1821,6 +1821,15 @@ pub(crate) fn finish_app_host(app: &mut crate::SolveApp, ui: &mut egui::Ui) {
     {
         integration.last_error = Some(reason);
     }
+    match super::production::fit_floating_library(app) {
+        Ok(true) => ui.ctx().request_repaint(),
+        Ok(false) => {}
+        Err(reason) => {
+            if let Some(integration) = &mut app.panel_runtime {
+                integration.last_error = Some(reason);
+            }
+        }
+    }
 }
 
 impl crate::SolveApp {

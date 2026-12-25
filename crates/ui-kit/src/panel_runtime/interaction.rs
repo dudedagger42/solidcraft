@@ -1029,6 +1029,19 @@ impl HostInteraction {
         }
     }
 
+    /// Whether an edge of a panel, or the sash between two, is being dragged.
+    pub fn resizing(&self) -> bool {
+        matches!(&self.capture, Some(Gesture { kind: GestureKind::Resize { .. } | GestureKind::Pair { .. }, .. }))
+    }
+
+    /// The section whose own edge is being dragged.
+    pub fn resized_section(&self) -> Option<&SectionId> {
+        match &self.capture {
+            Some(Gesture { kind: GestureKind::Resize { section, .. }, .. }) => Some(section),
+            _ => None,
+        }
+    }
+
     /// Where the held Move was pressed.
     pub fn move_start(&self) -> Option<Point> {
         self.move_source().and(self.capture.as_ref().map(|capture| capture.start))
