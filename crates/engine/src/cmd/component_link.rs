@@ -6034,7 +6034,7 @@ fn apply_evaluated_link(
     *ctx.needs_first_refresh = true;
     // Also when only the names changed (a feature made again as it was): what is on a face finds
     // it where it was, under its new name.
-    if !same || renamed_faces {
+    if !same {
         ctx.rebind_queue.push((slot, link.feature, before));
     }
     if keep.structure() {
