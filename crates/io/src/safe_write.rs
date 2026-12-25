@@ -514,13 +514,15 @@ impl OldVersion {
     /// Copy the file at `path`. `None` when there is nothing to lose: no file yet, or an empty one
     /// (as a portal makes for a new name). A failed copy fails the save while the file is whole.
     fn copy(path: &Path, backup: bool) -> std::io::Result<Option<Self>> {
-        Self::copied(path, backup).map_err(|e| {
-            if e.kind() == std::io::ErrorKind::Interrupted {
-                return e;
-            }
-            let why = "nothing was saved, because the version it replaces could not be copied to the app's data folder first";
-            std::io::Error::new(e.kind(), format!("{why}: {e}. Free some space there, or use Save As with a new name"))
-        })
+        Self::copied(path, backup).map_err(Self::nothing_saved)
+    }
+
+    fn nothing_saved(error: std::io::Error) -> std::io::Error {
+        if error.kind() == std::io::ErrorKind::Interrupted {
+            return error;
+        }
+        let why = "nothing was saved, because the version it replaces could not be copied to the app's data folder first";
+        std::io::Error::new(error.kind(), format!("{why}: {error}. Free some space there, or use Save As with a new name"))
     }
 
     fn copied(path: &Path, backup: bool) -> std::io::Result<Option<Self>> {
@@ -535,7 +537,12 @@ impl OldVersion {
         // version, and what the file holds now goes aside.
         for suffix in [PORTAL_BACKUP, PORTAL_PREVIOUS] {
             let Some(kept) = portal_copy_path(path, suffix).filter(|kept| unfinished_mark(kept).exists()) else { continue };
-            let Ok(bytes) = fs::read(&kept) else { continue };
+            // Only a copy that is gone is passed over: one that can't be read now may still be good.
+            let bytes = match fs::read(&kept) {
+                Ok(bytes) => bytes,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e),
+            };
             if !present.is_empty() && present != bytes {
                 let aside = copy_path(".damaged")?;
                 let temp = Self::write_copy(path, &aside, &present)?;
@@ -647,7 +654,7 @@ fn write_in_place(path: &Path, bytes: &[u8], report: bool, backup: bool) -> std:
     };
     let ready = committed.and_then(|f| {
         if let Some(old) = &old {
-            old.keep()?;
+            old.keep().map_err(OldVersion::nothing_saved)?;
         }
         Ok(f)
     });
