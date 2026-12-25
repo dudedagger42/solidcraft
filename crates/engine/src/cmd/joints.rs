@@ -4835,7 +4835,7 @@ fn add_shift(j: &mut Joint, local: Vec3) {
 }
 
 /// Adds to `reached` every occurrence the `links` (each from one occurrence to another) lead to.
-fn add_linked(reached: &mut BTreeSet<u64>, links: impl Iterator<Item = (u64, u64)>) {
+fn add_reached(reached: &mut BTreeSet<u64>, links: impl Iterator<Item = (u64, u64)>) {
     let mut joined: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
     for (a, b) in links {
         joined.entry(a).or_default().push(b);
@@ -4871,7 +4871,7 @@ pub(super) fn shift_joints_of(s: &mut Session, occurrence: u64, world: Vec3, cmd
     // other way round.
     let copies = s.doc.pattern_occurrence_seeds().into_iter().chain(s.doc.mirror_occurrence_sources());
     let copies = copies.filter(|(copy, _)| !solution.jointed_copies.contains(copy)).map(|(copy, source)| (source, copy));
-    add_linked(&mut fixed, joined.chain(copies).filter(|&(a, b)| a != occurrence && b != occurrence));
+    add_reached(&mut fixed, joined.chain(copies).filter(|&(a, b)| a != occurrence && b != occurrence));
     let mut shifts = Vec::new();
     let mut saved = Vec::new();
     for j in &live {
