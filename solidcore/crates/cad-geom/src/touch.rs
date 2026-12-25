@@ -143,12 +143,6 @@ pub fn turning_gap(
             if turns(from.1, to.1) {
                 take(other.gap(turn_between(&|t| at(i, t), other, from, to)?));
             }
-            if let Some(earlier) = earlier
-                && let Some([lo, middle, hi]) = dip(at, i, other, [earlier, from, to])
-            {
-                take(other.gap(turn_between(&|t| at(i, t), other, lo, middle)?));
-                take(other.gap(turn_between(&|t| at(i, t), other, middle, hi)?));
-            }
             earlier = Some(from);
             from = to;
         }
