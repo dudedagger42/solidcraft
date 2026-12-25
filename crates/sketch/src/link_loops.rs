@@ -402,17 +402,15 @@ fn one_chain(curves: &[LCurve], points: usize) -> bool {
 pub(super) fn valid(curves: &[LCurve], points: &[Vec2]) -> bool {
     boundaries(curves, points).is_some()
 }
-pub(super) fn roles(old_curves: &[LCurve], a: &[Vec2], fresh_curves: &[LCurve], b: &[Vec2], named_order: bool) -> Option<Roles> {
-    let (previous, incoming) = (boundaries(old_curves, a)?, boundaries(fresh_curves, b)?);
-    if previous.len() != incoming.len() {
-        return None;
-    }
+/// The incoming loop each previous one is, by their curves' names (`named_order`) or by their
+/// places and sizes in the face. `None` when that does not tell them all.
+fn paired(previous: &[Boundary], incoming: &[Boundary], named_order: bool) -> Option<Vec<usize>> {
     let bounds = |loops: &[Boundary]| loops.iter().fold(Aabb2::EMPTY, |a, x| a.union(&x.bounds));
-    let (outer_a, outer_b) = (bounds(&previous), bounds(&incoming));
+    let (outer_a, outer_b) = (bounds(previous), bounds(incoming));
     let mut mapping = Vec::new();
     let mut used = vec![false; incoming.len()];
     let mut sorted: Vec<Option<Vec<usize>>> = vec![None; incoming.len()];
-    for x in &previous {
+    for x in previous {
         let i = if named_order {
             // Curves are already in 1-to-1 persistent edge-name order (#18711, #25219):
             // each loop keeps its identity across arbitrary parameter resizes or hole moves
@@ -467,6 +465,55 @@ pub(super) fn roles(old_curves: &[LCurve], a: &[Vec2], fresh_curves: &[LCurve], 
         *used.get_mut(i)? = true;
         mapping.push(i);
     }
+    Some(mapping)
+}
+
+/// The incoming loop each previous one is, for loops that changed too much to be told by their
+/// places and sizes (the top of a bar on both sides of a slot that moved far, #40940): one that
+/// still has a straight edge exactly where it was, with the loop on the same side of it, is the
+/// same loop. The side matters: a slot moved by its own width puts one wall where the other was.
+/// `None` unless every loop has such an edge, and no two loops, old or new, share a partner.
+fn by_standing_edges(previous: &[Boundary], incoming: &[Boundary]) -> Option<Vec<usize>> {
+    let mut mapping = Vec::new();
+    for x in previous {
+        let mut same = incoming.iter().enumerate().filter(|(_, y)| x.depth == y.depth && x.signature == y.signature && share_an_edge(x, y));
+        let (Some((i, _)), None) = (same.next(), same.next()) else { return None };
+        if mapping.contains(&i) {
+            return None;
+        }
+        mapping.push(i);
+    }
+    Some(mapping)
+}
+
+/// Whether two loops have a line between the same two points, and lie on the same side of it.
+fn share_an_edge(x: &Boundary, y: &Boundary) -> bool {
+    const SAME: f64 = 1e-7;
+    let side = |loop_: &Boundary, a: Vec2, b: Vec2| -> Option<bool> {
+        let off = (b - a).perp() * 1e-3;
+        let [left, right] = [1.0, -1.0].map(|s| contains(loop_, a.lerp(b, 0.5) + off * s, SAME));
+        let (left, right) = (left?, right?);
+        (left != right).then_some(left)
+    };
+    x.shapes.iter().any(|p| {
+        let Shape::Line { a, b } = *p else { return false };
+        y.shapes.iter().any(|q| {
+            let Shape::Line { a: c, b: d } = *q else { return false };
+            let same = (a.dist(c) <= SAME && b.dist(d) <= SAME) || (a.dist(d) <= SAME && b.dist(c) <= SAME);
+            same && side(x, a, b).is_some_and(|s| side(y, a, b) == Some(s))
+        })
+    })
+}
+
+pub(super) fn roles(old_curves: &[LCurve], a: &[Vec2], fresh_curves: &[LCurve], b: &[Vec2], named_order: bool) -> Option<Roles> {
+    let (previous, incoming) = (boundaries(old_curves, a)?, boundaries(fresh_curves, b)?);
+    if previous.len() != incoming.len() {
+        return None;
+    }
+    let mapping = match paired(&previous, &incoming, named_order) {
+        None if !named_order => by_standing_edges(&previous, &incoming),
+        mapping => mapping,
+    }?;
     let membership = |loops: &[Boundary], curves: &[LCurve], pts: &[Vec2], remap: Option<&[usize]>| -> Option<(Vec<Vec<usize>>, Vec<Vec2>)> {
         let mut roles = vec![Vec::new(); pts.len()];
         let mut coordinates = vec![Vec2::ZERO; pts.len()];
