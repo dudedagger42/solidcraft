@@ -2583,6 +2583,72 @@ fn slider_crank_moves_the_piston() {
     }
 }
 
+/// Two wheels joined by a rod (a parallelogram: cranks of 25 about axles 70 apart), assembled
+/// upright, so straight at 90°.
+fn parallelogram() -> Session {
+    let mut s = Session::default();
+    let (o2, p, q) = (Vec3::new(70.0, 0.0, 0.0), Vec3::new(0.0, 25.0, 0.0), Vec3::new(70.0, 25.0, 0.0));
+    for (name, c) in [("Ground", Vec3::ZERO), ("Wheel", p), ("Rod", (p + q) * 0.5), ("Far wheel", q)] {
+        part(&mut s, name, [c.x, c.y, -5.0]);
+    }
+    let g = occ(&s, "Ground");
+    run(&mut s, "occurrence.ground", json!({"occurrence": g, "grounded": true}));
+    pin(&mut s, "revolute", "Crank", "Ground", "Wheel", Vec3::ZERO, Vec3::Z);
+    pin(&mut s, "revolute", "Pin", "Wheel", "Rod", p, Vec3::Z);
+    pin(&mut s, "revolute", "Follower", "Ground", "Far wheel", o2, Vec3::Z);
+    pin(&mut s, "revolute", "Far pin", "Far wheel", "Rod", q, Vec3::Z);
+    s
+}
+
+/// #40912: a linkage driven close to its straight position, on either side of where it stands, comes
+/// back the way it went, in one drive or in several and in a motion study: the far wheel stands as
+/// the driven one does. It came back crossed, with no word of it.
+#[test]
+fn a_linkage_driven_close_to_straight_comes_back_in_the_form_it_had() {
+    for out in [85.0, 88.0, 89.0, 89.9, -88.0] {
+        for back in [vec![0.0], vec![out * 0.9, 0.0], vec![-out * 0.5]] {
+            let mut s = parallelogram();
+            for v in std::iter::once(out).chain(back.iter().copied()) {
+                let r = run(&mut s, "joint.drive", json!({"joint": "Crank", "value": v}));
+                assert_eq!(r["conflicts"].as_array().map(Vec::len), Some(0), "{out} then {v}: {r}");
+                let far = degrees_of(&mut s, "Follower");
+                assert!((far - v).abs() < 1e-4, "{out} then {back:?}, at {v}: the far wheel stands at {far}");
+            }
+        }
+    }
+    let mut s = parallelogram();
+    run(&mut s, "motion.study", json!({"name": "Swing", "steps": 2, "keys": [{"joint": "Crank", "points": [[0, 0], [1, 88], [2, 0]]}]}));
+    let r = run(&mut s, "motion.play", json!({"study": "Swing", "step": 2}));
+    assert!(r["stopped_by_loop"].is_null(), "{r}");
+    assert!(degrees_of(&mut s, "Follower").abs() < 1e-4, "{r}");
+}
+
+/// The same for a slider-crank whose crank and rod are equally long (25; the wrist pin at
+/// (40, 0), so straight at 90° less the crank's 36.87°): its slide comes back to where it was.
+#[test]
+fn a_slider_crank_with_equal_arms_comes_back_in_the_form_it_had() {
+    let mut s = Session::default();
+    let (o, p, w) = (Vec3::ZERO, Vec3::new(20.0, 15.0, 0.0), Vec3::new(40.0, 0.0, 0.0));
+    for (name, c) in [("Ground", o), ("Crank", p), ("Rod", (p + w) * 0.5), ("Piston", w)] {
+        part(&mut s, name, [c.x, c.y, -5.0]);
+    }
+    let g = occ(&s, "Ground");
+    run(&mut s, "occurrence.ground", json!({"occurrence": g, "grounded": true}));
+    pin(&mut s, "revolute", "Crank", "Ground", "Crank", o, Vec3::Z);
+    pin(&mut s, "revolute", "Crank pin", "Crank", "Rod", p, Vec3::Z);
+    pin(&mut s, "revolute", "Wrist pin", "Rod", "Piston", w, Vec3::Z);
+    pin(&mut s, "slider", "Bore", "Ground", "Piston", w, Vec3::X);
+    for out in [50.0, 52.0, 53.0] {
+        for v in [out, 0.0] {
+            let r = run(&mut s, "joint.drive", json!({"joint": "Crank", "value": v}));
+            assert_eq!(r["conflicts"].as_array().map(Vec::len), Some(0), "{v}: {r}");
+            let x = 50.0 * (15.0f64.det_atan2(20.0) + v.to_radians()).det_cos();
+            let at = place(&s, "Piston", w);
+            assert!(at.dist(Vec3::new(x, 0.0, 0.0)) < 1e-4, "{out}, at {v}: the piston is at {at:?}, not at {x}");
+        }
+    }
+}
+
 /// A motion study that turns a slider-crank's crank whole turns ends on its last step where it
 /// started: the full turn is followed to 360° (the pose of 0°) and does not stop short. The
 /// loop solver's work grows with how far the crank travels; a fixed budget ran out short of the
