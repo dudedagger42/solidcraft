@@ -6905,3 +6905,43 @@ fn crossing_loops_of_a_large_simple_polygon_search_for_no_curve() {
     assert_eq!(crossing_loops(&sk), Vec::new());
     assert_eq!(ID_SEARCHES.with(std::cell::Cell::get), 0, "id searches in the crossing check");
 }
+
+/// Scratch, not for the PR: time per solve and per drag step.
+#[test]
+fn scratch_tangent_speed() {
+    for (what, fixed, control) in [("held fit spline", true, false), ("held control spline", true, true), ("free fit spline", false, false)] {
+        let mut sk = Sketch::new();
+        let n = if fixed { 100 } else { 30 };
+        let pts: Vec<usize> = (0..n).map(|i| sk.add_point(v(3.0 * f64::from(i), 12.0 * (0.35 * f64::from(i)).det_sin()), None).unwrap()).collect();
+        for p in &mut sk.points {
+            p.fixed = fixed;
+        }
+        let s = sk.add_curve(CurveKind::Spline { pts, control, degree: 3, periodic: false, nurbs: None, handles: Vec::new() }, None).unwrap();
+        let c = sk.add_circle(v(30.0, 30.0), 6.0, None, None).unwrap();
+        sk.add_constraint(ConstraintKind::Radius { c, value: 6.0 }, None).unwrap();
+        sk.add_constraint(ConstraintKind::Tangent { a: c, b: s }, None).unwrap();
+        let (mut its, mut ok) = (0, 0);
+        let t = std::time::Instant::now();
+        for _ in 0..10 {
+            let mut one = sk.clone();
+            let rep = solve(&mut one);
+            its += rep.iterations;
+            ok += usize::from(rep.ok());
+        }
+        println!("SPEED {what}: solve {:.3} ms, {its} iterations, {ok}/10 solved", t.elapsed().as_secs_f64() * 100.0);
+        solve(&mut sk);
+        let CurveKind::Circle { c: centre, .. } = sk.curves[c].kind else { panic!() };
+        let hold = Hold { points: vec![centre], ..Hold::default() };
+        let (mut its, mut ok, mut worst) = (0, 0, 0.0_f64);
+        let t = std::time::Instant::now();
+        for _ in 0..40 {
+            sk.points[centre].pos.x += 1.0;
+            let one = std::time::Instant::now();
+            let rep = if fixed { solve(&mut sk) } else { solve_holding(&mut sk, &hold) };
+            worst = worst.max(one.elapsed().as_secs_f64() * 1e3);
+            its += rep.iterations;
+            ok += usize::from(rep.ok());
+        }
+        println!("SPEED {what}: drag step {:.3} ms, worst {worst:.3} ms, {its} iterations, {ok}/40 solved", t.elapsed().as_secs_f64() * 25.0);
+    }
+}
