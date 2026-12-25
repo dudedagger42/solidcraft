@@ -413,3 +413,14 @@ fn a_boss_lower_than_the_tolerance_keeps_its_height() {
         assert_eq!((on(0.0), on(3.175), on(3.175 + step)), (4, 5, 1), "step {step}: {:?}", b.vertices);
     }
 }
+
+/// #28876: the same with a square boss, whose four walls are all pressed flat at once: each wall stays one flat face.
+#[test]
+fn a_square_boss_lower_than_the_tolerance_keeps_its_walls() {
+    // 0.2 mm is above the tolerance: what the lower ones have to come out as.
+    for step in [0.2, 0.04, 0.025] {
+        let (positions, triangles) = plate_with_a_low_boss(step, 4);
+        let b = reconstruct(&positions, &triangles, 0.05).unwrap().brep;
+        assert_eq!((b.surface_faces(), b.facet_faces(), b.demoted), (11, 0, 0), "step {step}");
+    }
+}
