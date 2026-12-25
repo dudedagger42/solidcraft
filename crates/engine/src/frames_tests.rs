@@ -2540,6 +2540,93 @@ fn pocketed_turned_part(root: bool) -> (Session, solidcraft_doc::Mat) {
     (s, frame)
 }
 
+/// Edit Feature gives a rib's or web's pull and a tangent plane's picks as a moved or turned part
+/// shows them, as the new feature took them (#40140). The edit took them for the part's own: it was
+/// refused. The pull as `timeline.inspect` prints it still keeps the saved one.
+#[test]
+fn rib_web_and_tangent_plane_edits_in_a_moved_part_read_what_is_shown() {
+    fn saved(s: &Session) -> Value {
+        fn rounded(v: &mut Value) {
+            match v {
+                Value::Number(n) => *v = json!((n.as_f64().unwrap() * 1e6).round() as i64),
+                Value::Array(items) => items.iter_mut().for_each(rounded),
+                Value::Object(fields) => fields.values_mut().for_each(rounded),
+                _ => {}
+            }
+        }
+        let mut kind = serde_json::to_value(&s.doc.features.iter().find(|f| f.name == "F").unwrap().kind).unwrap();
+        rounded(&mut kind);
+        kind
+    }
+    let edit =
+        |s: &mut Session, command: &str, params: &Value| run(s, "timeline.redefine", json!({"feature": "F", "command": command, "params": params}));
+    let turned = json!({"matrix": [[1, 0, 0, 5], [0, 0, -1, 60], [0, 1, 0, 0]]});
+    let moved = json!({"translate": [0, 30, 0], "space": "world"});
+    for place in [turned, moved] {
+        let part = |make: &dyn Fn(&mut Session)| {
+            let mut s = Session::default();
+            run(&mut s, "component.create", json!({"name": "Part", "activate": true, "grounded": false}));
+            make(&mut s);
+            let mut placed = place.clone();
+            placed["occurrence"] = json!("Part:1");
+            run(&mut s, "occurrence.move", placed);
+            run(&mut s, "component.activate", json!({"component": "Part"}));
+            let frame = s.active_component_frame();
+            (s, frame)
+        };
+        for (command, normal) in [("solid.rib", false), ("solid.web", false), ("solid.web", true)] {
+            let (mut s, frame) = part(&|s| {
+                run(s, "solid.box", json!({"length": 40, "width": 30, "height": 20, "body_name": "Block"}));
+                let plane = if normal {
+                    json!({"origin": [0, 0, 30], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]})
+                } else {
+                    json!({"origin": [0, 15, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]})
+                };
+                run(s, "sketch.create", json!({"plane": plane, "name": "R"}));
+                let v = if normal { 15 } else { 30 };
+                run(s, "sketch.line", json!({"points": [[0, v], [40, v]], "ids": ["l1"]}));
+                run(s, "sketch.finish", json!({}));
+            });
+            let up = solidcraft_doc::apply_vector(&frame, Vec3::new(0.0, 0.0, 1.0));
+            let params = |pull: Value, thickness: i32| {
+                let direction = if normal { "normal" } else { "in_plane" };
+                json!({"sketch": "R", "curves": ["l1"], "thickness": thickness, "draft": 2, "pull": pull, "direction": direction, "name": "F"})
+            };
+            let shown = json!([up.x, up.y, up.z]);
+            run(&mut s, command, params(shown.clone(), 3));
+            let (made, size) = (saved(&s), body_volume(&s, "Block"));
+            edit(&mut s, command, &params(shown.clone(), 3));
+            assert_eq!(saved(&s), made, "{command} {place}: an edit with the same values");
+            assert!((body_volume(&s, "Block") - size).abs() < 1e-6 * size, "{command} {place}");
+            // The part's own direction, as `timeline.inspect` prints it.
+            edit(&mut s, command, &params(json!([0, 0, 1]), 3));
+            assert_eq!(saved(&s), made, "{command} {place}: the saved pull");
+            // Pulled the other way, it is what a new one with that pull saves.
+            edit(&mut s, command, &params(json!([-up.x, -up.y, -up.z]), 3));
+            let down = saved(&s);
+            assert_ne!(down, made, "{command} {place}");
+            run(&mut s, "edit.undo", json!({}));
+            edit(&mut s, command, &params(shown, 4));
+            assert_eq!(saved(&s)["pull"], made["pull"], "{command} {place}: another thickness");
+        }
+        let (mut s, frame) = part(&|s| {
+            run(s, "solid.cylinder", json!({"base": [10, 10, 0], "diameter": 20, "height": 20, "body_name": "Cyl"}));
+        });
+        let touching = |p: Value| json!({"face": {"face": p.clone()}, "at": p, "name": "F"});
+        let (side, other) = (touching(shown(&frame, 20.0, 10.0, 10.0)), touching(shown(&frame, 10.0, 20.0, 10.0)));
+        run(&mut s, "construct.plane.tangent", side.clone());
+        let made = saved(&s);
+        edit(&mut s, "construct.plane.tangent", &side);
+        assert_eq!(saved(&s), made, "tangent plane {place}: an edit with the same picks");
+        edit(&mut s, "construct.plane.tangent", &other);
+        let at = match &s.doc.features.iter().find(|f| f.name == "F").unwrap().kind {
+            solidcraft_doc::FeatureKind::ConstructionPlane { plane: solidcraft_doc::PlaneRef::Tangent { at, .. } } => *at,
+            other => panic!("{other:?}"),
+        };
+        assert!(near(at, Vec3::new(10.0, 20.0, 10.0)), "tangent plane {place}: an edit to another place, {at:?}");
+    }
+}
+
 /// Where the part's point (x, y, z) shows in the world, as a pick.
 fn shown(frame: &solidcraft_doc::Mat, x: f64, y: f64, z: f64) -> Value {
     let p = solidcraft_doc::apply_point(frame, Vec3::new(x, y, z));

@@ -6698,7 +6698,8 @@ fn interference_window_copies_its_results() {
 /// points as their picks. Ruled, Match, Fair, Morph and Surface Sweep went the same way, and
 /// Ruled and Morph also keep a direction, which is stored in the component's frame. So did the stored points the form shows no pick for: a Blend's seam and
 /// align points, a Patch's point off the faces and an Extend's up-to point off its target.
-/// Surface Loft and Boundary Surface on edges were refused, or went to another edge (#40102).
+/// Surface Loft and Boundary Surface on edges were refused, or went to another edge (#40102), and
+/// Tangent Plane and a Rib or Web with a pull were refused (#40140).
 #[test]
 fn edit_surface_picks_in_a_moved_component_keep_their_saved_points() {
     fn sketch(h: &mut crate::scenario::Harness, name: &str, plane: Value, p0: [i32; 2], p1: [i32; 2]) {
@@ -6934,6 +6935,29 @@ fn edit_surface_picks_in_a_moved_component_keep_their_saved_points() {
                 let params =
                     json!({"sketch": "Prof", "curves": ["a"], "path_sketch": "Path", "path": ["a"], "orientation": [0, 1, 1], "body_name": "Swept"});
                 run("surface.sweep", params)(h)
+            }),
+        ),
+        (
+            "construct.plane.tangent",
+            Box::new(|h| {
+                h.app.run("solid.cylinder", json!({"base": [10, 10, 0], "diameter": 20, "height": 20, "body_name": "Cyl"})).unwrap();
+                run("construct.plane.tangent", json!({"face": {"face": [20, 10, 10]}, "at": [20, 10, 10]}))(h)
+            }),
+        ),
+        (
+            "solid.rib",
+            Box::new(move |h| {
+                block(h);
+                line(h, "Spine", "XZ", [[0, 30], [60, 30]]);
+                run("solid.rib", json!({"sketch": "Spine", "curves": ["a"], "thickness": 3, "draft": 2, "pull": [0, 0, 1], "symmetric": true}))(h)
+            }),
+        ),
+        (
+            "solid.web",
+            Box::new(move |h| {
+                block(h);
+                line(h, "Spine", "XZ", [[0, 30], [60, 30]]);
+                run("solid.web", json!({"sketch": "Spine", "curves": ["a"], "thickness": 3, "draft": 2, "pull": [0, 0, 1], "symmetric": true}))(h)
             }),
         ),
         (

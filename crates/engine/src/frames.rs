@@ -336,7 +336,8 @@ fn table(id: &str) -> &'static [(&'static str, K)] {
     }
 }
 
-/// Commands with no row in [`table`] that keep the picks of a body or surface in the feature:
+/// Commands with no row in [`table`] that keep the picks of a body or surface in the feature, or
+/// a direction (a rib's or web's pull):
 /// Edit Feature gives them back as they are shown (in the world), and the constructor takes them
 /// into the feature's component, as it does for a new one (`component::to_active_frame`). Marking
 /// the redefine as mapped would keep them in the world, where the rebuild looks for the face or
@@ -359,6 +360,9 @@ pub(crate) fn picks_stay_world(id: &str) -> bool {
             | "surface.unstitch"
             | "surface.reverse_normal"
             | "solid.pipe"
+            | "solid.rib"
+            | "solid.web"
+            | "construct.plane.tangent"
     )
 }
 
@@ -2789,7 +2793,7 @@ fn world_vectors(cmd: &str) -> &'static [(&'static str, &'static str, bool)] {
         "solid.sweep" | "surface.sweep" => {
             &[("/orientation", "/orientation/direction", false), ("/orientation/direction", "/orientation/direction", false)]
         }
-        "solid.draft" => &[("/pull", "/pull", false)],
+        "solid.draft" | "solid.rib" | "solid.web" => &[("/pull", "/pull", false)],
         "solid.dogbone" => &[("/along", "/along", false)],
         "plastic.boss" | "plastic.snap_fit" | "plastic.rest" => {
             &[("/direction", "/direction", false), ("/hook", "/hook", false), ("/along", "/along", false)]
