@@ -4196,9 +4196,24 @@ fn close_group_by(
             // A step that moved some loop value too far (through a link and a limit, or close to
             // a dead point) is taken again in halves.
             let next = effective(&trial, t1);
-            if stride(&at, &next) > 2.0 {
+            let went = stride(&at, &next);
+            if went > 2.0 {
                 dt *= 0.5;
                 continue;
+            }
+            // Close to a straight position the loop's two forms lie so near each other that a
+            // small step can land on the other one (#40912). A step that ended elsewhere than
+            // the loop was heading is taken again in halves too, but not for ever: at a dead
+            // point itself it has no one way to go.
+            if dt > first * SMALLEST_TURNED_BACK
+                && let Some(d) = heading(&mut |x, t, jac| gaps(x, t, jac), &x, t, t1 - t, &free, slopes > 0)
+            {
+                let on: Vec<f64> = x.iter().zip(&d).map(|(v, dv)| v + dv).collect();
+                let on = effective(&on, t1);
+                if stride(&on, &next) > OFF_COURSE * went.max(stride(&at, &on)) {
+                    dt *= 0.5;
+                    continue;
+                }
             }
             (x, t, dt, at) = (trial, t1, (dt * 2.0).min(first), next);
         } else if !work.left() {
@@ -4219,6 +4234,51 @@ fn close_group_by(
         .collect();
     *vals = placing;
     Some(moved)
+}
+
+/// How far from where the loops were heading a follow step may end, as a share of the step (the
+/// longer of the one taken and the one they were heading for): up to a dead point a value moves
+/// twice as far as it was heading, and on the loops' other form it moves another way altogether.
+const OFF_COURSE: f64 = 0.6;
+/// The share of the first follow step below which a step is no longer taken again for ending off
+/// course.
+const SMALLEST_TURNED_BACK: f64 = 1.0 / 256.0;
+
+/// Where the loops closed at `x`, with the held values `t` of the way along, are heading: how the
+/// unknowns move while the held values go `dt` further, by the slopes at `x`. `f` gives the gaps
+/// (`Sloped`) for unknowns and a `t`.
+fn heading(
+    f: &mut dyn FnMut(&[f64], f64, Option<&mut [f64]>) -> Option<Vec<f64>>,
+    x: &[f64],
+    t: f64,
+    dt: f64,
+    bounds: &[(f64, f64)],
+    sloped: bool,
+) -> Option<Vec<f64>> {
+    // The gaps' slope along the held values by central differences over a thousandth of the step.
+    const H: f64 = 1e-3;
+    // Enough to settle values the loops leave free, too little to hold back the others.
+    const DAMPING: f64 = 1e-9;
+    let n = x.len();
+    let (ahead, behind) = (f(x, t + H * dt, None)?, f(x, t - H * dt, None)?);
+    let jac = sloped_jacobian(&mut |y, jac| f(y, t, jac), x, ahead.len(), sloped)?;
+    let mut a = linalg::Mat::zeros(n, n);
+    let mut g = vec![0.0; n];
+    for (row, (p, q)) in jac.chunks(n.max(1)).zip(ahead.iter().zip(&behind)) {
+        let rate = (p - q) / (2.0 * H);
+        for (i, u) in row.iter().enumerate() {
+            if let Some(slot) = g.get_mut(i) {
+                *slot -= u * rate;
+            }
+            for (j, v) in row.iter().enumerate() {
+                a.add(i, j, u * v);
+            }
+        }
+    }
+    for i in 0..n {
+        a.add(i, i, DAMPING * (1.0 + a.get(i, i)));
+    }
+    bounded_step(&a, &g, x, bounds)
 }
 
 fn largest(r: &[f64]) -> f64 {
