@@ -1256,7 +1256,8 @@ fn build_to(
         }
     }
     // Constraint dimensions own independent generated parameters; public user parameters stay shared.
-    let mut used_driven: BTreeSet<String> = scratch.doc.driven_params().into_iter().map(|d| d.name).collect();
+    let mut used_driven: BTreeSet<String> =
+        scratch.doc.driven_params().into_iter().map(|d| d.name).chain(scratch.doc.joint_value_params().into_iter().map(|p| p.name)).collect();
     for f in &feats {
         if let FeatureKind::Sketch { sketch, .. } = &f.kind {
             for name in sketch.dimension_params() {
@@ -1806,6 +1807,19 @@ fn build_to(
         for link in scratch.doc_mut().assembly.links.iter_mut().skip(links_before) {
             link.offset_expr = None;
         }
+        // Nor does a joint value's name come: what a copied joint read from one stays as a number.
+        let copied: BTreeSet<u64> = joint_map.values().copied().collect();
+        let own = |e: &mut Option<String>| {
+            if e.as_deref().is_some_and(|e| solidcraft_doc::expr::references(e).iter().any(|n| source.is_joint_value_param(n))) {
+                *e = None;
+            }
+        };
+        for j in scratch.doc_mut().assembly.joints.iter_mut().filter(|j| copied.contains(&j.id)) {
+            let x = &mut j.exprs;
+            [&mut x.offset_x, &mut x.offset_y, &mut x.offset, &mut x.angle].into_iter().for_each(own);
+            x.values.iter_mut().for_each(own);
+            x.limits.iter_mut().flatten().for_each(own);
+        }
     }
     notices.extend(left_out_images.into_iter().map(|name| format!("image {name} stays with the original: what it is placed on could not be copied")));
     notices.extend(
@@ -1999,6 +2013,12 @@ fn build_to(
         }
     }
     if origin.other_design {
+        // A copied joint's values have no names, and a name read here would be this design's own.
+        for p in source.joint_value_params() {
+            for id in source.features_using_param(&p.name).into_iter().filter(|id| features.contains_key(id)) {
+                notices.push(format!("{} retains external joint value `{}`", source.feature_label(id), p.name));
+            }
+        }
         // What the copy points at outside itself isn't in this design.
         let mut outside = outside_references(notices.get(assembly_notices..).unwrap_or_default(), &scoped_feats, &bodies);
         if !outside.is_empty() {
