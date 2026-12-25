@@ -7075,7 +7075,7 @@ fn set_link_meshes(s: &mut Session, comp: u64, link: &DesignLink, name: &str, fi
         Some((id, false)) => {
             if let Some(f) = s.doc_mut().feature_mut(id) {
                 if let FeatureKind::MeshImport { meshes: old, .. } = &f.kind {
-                    f.body_names = names_of_updated_meshes(&f.body_names, old, &meshes);
+                    let _ = names_of_updated_meshes(&f.body_names, old, &meshes);
                 }
                 f.kind = FeatureKind::MeshImport { file: file.to_string(), meshes };
             }
