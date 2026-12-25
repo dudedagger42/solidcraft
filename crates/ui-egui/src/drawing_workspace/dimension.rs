@@ -1132,6 +1132,7 @@ mod tests {
             outline: None,
             round: None,
             ends: None,
+            traced: None,
         };
         let picks = [picked(foot, Shape::Straight([Vec2::new(-10.0, 0.0), Vec2::new(10.0, 0.0)])), picked(rim, Shape::Round(Vec2::new(0.0, 15.0)))];
         let kind = kind_for(&app, view_id(&view), &picks, Vec2::new(20.0, 8.0))
