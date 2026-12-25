@@ -261,17 +261,18 @@ pub fn build_watched(mesh: &Mesh, painted: &Painted, watch: &Watch) -> Result<Br
             Ok(l) => break l,
             // each set's weakest face, all in one round (a set one of whose faces already went is settled)
             Err(sets) => {
+                // the faces round a squeezed one share a surface their group was fitted: each on its own first, and none
+                // becomes facets before that has been tried
+                let mut moved = false;
+                for &f in sets.iter().filter(|s| s.squeezed).flat_map(|s| &s.faces) {
+                    moved |= cand_of[f] != NONE && cands[cand_of[f]].fit_alone(mesh, tol);
+                }
+                if moved {
+                    continue;
+                }
                 let mut gone = 0;
-                for Unmet { faces, squeezed, .. } in &sets {
+                for Unmet { faces, .. } in &sets {
                     let mut out: Vec<usize> = faces.iter().map(|&f| cand_of[f]).filter(|&c| c != NONE).collect();
-                    // the faces round a squeezed one share a surface their group was fitted: each on its own first
-                    if *squeezed {
-                        let moved = out.iter().filter(|&&c| cands[c].fit_alone(mesh, tol)).count();
-                        if moved > 0 {
-                            gone += moved;
-                            continue;
-                        }
-                    }
                     if out.iter().any(|&c| !keep[c]) {
                         continue;
                     }
