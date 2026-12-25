@@ -795,6 +795,36 @@ fn a_cylinder_has_a_seam_used_twice_by_its_side() {
     );
 }
 
+/// A plate with 10,000 round holes, so 10,001 loops on each of its two large faces, is read whole:
+/// those two faces were left out for having too many loops, and the plate came in open (#8873).
+#[test]
+fn a_plate_with_ten_thousand_holes_keeps_its_large_faces() {
+    const SIDE: u32 = 100;
+    let holes = (SIDE * SIDE) as usize;
+    let mut w = W::default();
+    // Holes of diameter 1 on a 2 mm grid.
+    let cylinders: Vec<Cyl> =
+        (0..SIDE * SIDE).map(|i| cylinder(&mut w, [2.0 + 2.0 * f64::from(i % SIDE), 2.0 + 2.0 * f64::from(i / SIDE)], 0.5, [0.0, 2.0])).collect();
+    let edge = 2.0 * f64::from(SIDE) + 2.0;
+    let mut faces = box_faces(&mut w, [0.0; 3], [edge, edge, 2.0], BoxStyle::default(), &mut |w, z| {
+        let top = z > 1.0;
+        cylinders
+            .iter()
+            .map(|c| {
+                let rim = w.oe(c.circles[usize::from(top)], !top);
+                w.bound(&[rim], false, true)
+            })
+            .collect()
+    });
+    faces.extend(cylinders.iter().map(|c| side(&mut w, c, false)));
+    let shell = closed_shell(&mut w, &faces);
+    let solid = w.add(format!("MANIFOLD_SOLID_BREP('',#{shell})"));
+    let s = one_solid(&w.file(&[solid]));
+    assert!(!s.sheet);
+    assert_eq!(counts(&s.brep), [2, 1, 6 + holes, 12 + 3 * holes, 8 + 2 * holes]);
+    assert_eq!(s.brep.faces.iter().filter(|f| f.loops.len() == 1 + holes).count(), 2);
+}
+
 /// A kernel making the pcurves a use has no closed form for as solidcore's pcurve of a spline on
 /// a cylinder or cone ([`solidcore_ops::pcurve::folded_pcurve`]), on the face's NURBS form.
 struct FoldedTrims;
