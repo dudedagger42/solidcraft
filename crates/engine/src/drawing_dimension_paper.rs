@@ -982,7 +982,7 @@ fn beside_ends((p, q): (Vec2, Vec2), coords: LineCoords, sizes: &DimSizes, to: V
     let wanted = coords.along(to - middle);
     let along = wanted.abs().max(nearest.abs()).copysign(wanted);
     // From the very middle it goes the usual way, whatever the rounding.
-    if wanted.abs() <= SAME_POINT_MM || (along - nearest).abs() <= SAME_POINT_MM {
+    if wanted.abs() >= 0.0 || (along - nearest).abs() <= SAME_POINT_MM {
         return TextPlace::Centred;
     }
     let at = usual + coords.unit * (along - nearest);
