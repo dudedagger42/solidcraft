@@ -31,11 +31,10 @@ fn second_end_to_position(s: &mut Session) -> Option<String> {
 /// the axis in the first), out of it downwards. Today's wall faces out of all three.
 #[test]
 fn what_stands_on_a_tangent_plane_saved_by_0_50_0_stays_on_its_side_of_the_loft_wall() {
-    let at = |r: f64, turn: f64| Vec3::new(r * turn.cos(), r * turn.sin(), 0.0);
     for (file, from, to) in [
-        ("surface-loft-tangent-ends-0.50.0.sc", 3.6, at(3.1, 0.0)),
-        ("surface-loft-tangent-ends-down-0.50.0.sc", 5.0, at(5.5, 0.0)),
-        ("surface-loft-tangent-ends-beside-0.50.0.sc", 5.0, at(4.5, 2.0)),
+        ("surface-loft-tangent-ends-0.50.0.sc", 3.6, Vec3::new(3.1, 0.0, 0.0)),
+        ("surface-loft-tangent-ends-down-0.50.0.sc", 5.0, Vec3::new(5.5, 0.0, 0.0)),
+        ("surface-loft-tangent-ends-beside-0.50.0.sc", 5.0, Vec3::new(-1.87266, 4.09184, 0.0)),
     ] {
         let mut s = opened(file);
         let saved = middle(&mut s, "Peg");
