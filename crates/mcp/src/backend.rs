@@ -359,7 +359,7 @@ impl Headless {
                 match v {
                     // Fit keeps the orientation, also of a camera `view.apply` chose.
                     "fit" => {
-                        let b = solidcraft_engine::view::bounds(s).map_err(|e| e.to_string())?;
+                        let b = solidcraft_engine::view::fit_bounds(s, &s.section_cuts()).map_err(|e| e.to_string())?;
                         if let Some(c) = s.camera.as_mut() {
                             c.fit(&solidcraft_engine::render::view_bounds(&b));
                         }

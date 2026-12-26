@@ -2071,7 +2071,7 @@ fn ui_view(app: &mut SolveApp, ctx: &egui::Context, q: params::View) -> Outcome 
     }
     app.cancel_view_animation();
     match v {
-        "fit" => app.fit_view(),
+        "fit" => app.fit_shown(),
         // The design's own Home view as it was set (#19972), else the iso view fitted.
         "home" => match solidcraft_engine::view::home_view(&app.session) {
             Some(home) => app.cam = home,
@@ -2662,7 +2662,7 @@ fn camera(app: &mut SolveApp, p: &Value) -> Result<Value, String> {
     app.viewport.orbit_free = None;
     app.cam = cam;
     match fit {
-        Some(None) => app.fit_view(),
+        Some(None) => app.fit_shown(),
         Some(Some(b)) => app.fit_bounds(b),
         None => {}
     }
