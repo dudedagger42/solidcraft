@@ -3869,6 +3869,19 @@ fn split_pieces(s: &Session, fid: u64) -> Vec<String> {
     after.bodies.iter().filter(|b| b.split_from.is_some() && !had(&b.name)).map(|b| b.name.clone()).collect()
 }
 
+/// The body names each feature holds: those stored in it, and those the pieces its join split off
+/// have now, which are stored only once such a piece is renamed.
+pub(super) fn held_body_names(s: &Session) -> Vec<(u64, Vec<String>)> {
+    let held = s.doc.features.iter().map(|f| {
+        let mut names: Vec<String> = f.stored_body_names().filter(|name| !name.is_empty()).cloned().collect();
+        names.extend(split_pieces(s, f.id));
+        names.sort_unstable();
+        names.dedup();
+        (f.id, names)
+    });
+    held.filter(|(_, names)| !names.is_empty()).collect()
+}
+
 /// Apply one or more validated `(old, target)` body renames on producer feature `fid` in a
 /// single document pass: pins later counted/derived bodies, updates `fid`'s stored names
 /// (`FrameMember`, `Pattern`, or default/`Import` slots), remaps every other feature via
