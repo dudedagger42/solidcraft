@@ -74,13 +74,19 @@ fn a_tangent_plane_says_when_the_side_its_saved_wall_faced_is_not_known() {
     assert!(said.contains("the plane may face the other way"), "{said}");
 }
 
-/// The same with a Reverse Normal between the loft and the plane: it turned the saved wall as it
-/// turns today's, so the side the loft gave it is not the side the plane was saved on.
+/// A Reverse Normal turned the saved wall as it turns today's. Between the loft and the plane, the
+/// plane was saved facing out of the loft, and what stands on it is found there; after the plane it
+/// changes nothing. Neither needs a word.
 #[test]
-fn a_tangent_plane_says_when_a_later_step_changed_its_saved_wall() {
-    let mut s = opened("surface-loft-tangent-ends-0.50.0.sc");
-    let turned = serde_json::from_value(json!({"id": 20, "name": "Turned", "type": "reverse_normal", "body": "Sheet"})).unwrap();
-    s.doc_mut().features.insert(3, turned);
-    let said = second_end_to_position(&mut s).expect("the plane says so");
-    assert!(said.contains("the plane may face the other way"), "{said}");
+fn a_tangent_plane_keeps_its_side_on_a_loft_wall_turned_by_reverse_normal() {
+    for (place, to) in [(3, 4.1), (7, 3.1)] {
+        let mut s = opened("surface-loft-tangent-ends-0.50.0.sc");
+        let turned = serde_json::from_value(json!({"id": 20, "name": "Turned", "type": "reverse_normal", "body": "Sheet"})).unwrap();
+        let features = &mut s.doc_mut().features;
+        features.insert(place.min(features.len()), turned);
+        let said = second_end_to_position(&mut s);
+        let now = middle(&mut s, "Peg");
+        assert!(now.dist(Vec3::new(to, 0.0, 0.0)) < 0.02, "step {place}: {now:?}");
+        assert_eq!(said, None, "step {place}");
+    }
 }

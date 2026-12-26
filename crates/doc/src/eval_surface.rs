@@ -3544,48 +3544,28 @@ fn space_loft_blend_note(e: DocError) -> Result<String> {
     }
 }
 
-/// Whether the wall `faces` of surface loft `loft` in `b` faces the other way than it did when the
-/// loft was blended through sampled points and numbered its wall (#22855). [`loft_blend`] runs from
-/// section to section along u and along each section's curves along v, so its wall faced
-/// from-section-to-section crossed with the first section's direction, whatever `faced` says; lofts
-/// built from the sections' own curves face as `faced` has it. Read at the start of the first
-/// section, where the wall stands on one side of it. `None` where that can't be read: another
-/// feature, a loft saved before `faced` (it may have had walls of the older plain loft), sections
-/// from edges or 3D sketches (the blend could turn those), a wall that no longer reaches its first
-/// section, or not where the sketch has it, a solid, whose walls face out of the material, or a body
-/// that Reverse Normal or Stitch turns after the loft, as it did the saved wall. Those are looked for
-/// in the design, not in the body's own history, which a body kept from an earlier evaluation lacks.
-pub(crate) fn blended_loft_wall_turned(doc: &Document, st: &ModelState, component: u64, loft: u64, b: &ModelBody, faces: &[usize]) -> Option<bool> {
-    let FeatureKind::SurfaceLoft { sections, faced: true, omit_construction, .. } = &doc.feature(loft)?.kind else { return None };
-    let turns = |kind: &FeatureKind| match kind {
-        FeatureKind::ReverseNormal { body, .. } => body.0 == b.name,
-        FeatureKind::Stitch { bodies, .. } => bodies.iter().any(|body| body.0 == b.name),
-        _ => false,
-    };
-    if b.is_closed() || doc.features.iter().skip_while(|f| f.id != loft).any(|f| !f.suppressed && turns(&f.kind)) {
-        return None;
-    }
+/// Whether surface loft `loft` faces its walls the other way now than when it was blended through
+/// sampled points and numbered its one wall (#22855). [`loft_blend`] runs from section to section along
+/// u and along each section's curves along v, so its wall faced the way to the next section crossed
+/// with the first section's direction, whatever `faced` says. A loft built from the sections' own
+/// curves faces as `faced` has it: that direction crossed with the first sketch's normal, or out of
+/// closed sections. A later step that turns a wall over turned the old one too, so it changes nothing
+/// here. `None` where that can't be told: another feature, a loft saved before `faced` (it may have had
+/// walls of the older plain loft), one along a centerline, sections from edges or 3D sketches (the
+/// blend could turn those), or a second section that isn't all on one side of the first one's plane.
+pub(crate) fn blended_loft_wall_turned(doc: &Document, st: &ModelState, component: u64, loft: u64) -> Option<bool> {
+    let FeatureKind::SurfaceLoft { sections, faced: true, centerline: None, omit_construction, .. } = &doc.feature(loft)?.kind else { return None };
     if sections.iter().any(|sec| sec.body.is_some() || section_in_space(st, sec)) {
         return None;
     }
-    let first = sections.first()?;
-    let (sketch, chain) = planar_loft_section_in(doc, loft_section_sketch(doc, st, first).ok()?, component, first, *omit_construction).ok()?;
-    let points: Vec<Vec3> = chain.iter().flat_map(|seg| seg.polyline(1e-2)).map(|p| sketch.plane.to_world(p)).collect();
-    let (from, to) = points.windows(2).find_map(|pair| match pair {
-        [a, b] if a.dist(*b) > 1e-6 => Some((*a, *b)),
-        _ => None,
-    })?;
-    let nearest = |p: Vec3| {
-        let on = |&face: &usize| Some((face, kernel::point_closest(p, &b.body, kernel::Members::Faces(&[face])).ok()??.to));
-        faces.iter().filter_map(on).min_by(|(_, x), (_, y)| x.dist(p).total_cmp(&y.dist(p)))
-    };
-    let (face, on) = nearest(from)?;
-    if on.dist(from) > from.dist(to) * 1e-3 + 1e-6 {
-        return None;
-    }
-    let now = b.body.face_normal_at(face, on).ok()??;
-    // The old wall lay on the right of its first section, seen from the side it faced.
-    cad_geom::facing::lies_left([from, to], on, now, |p| nearest(p).map(|(_, q)| q))
+    let chain = |sec: &SheetSection| planar_loft_section_in(doc, loft_section_sketch(doc, st, sec).ok()?, component, sec, *omit_construction).ok();
+    let sections = sections.iter().map(chain).collect::<Option<Vec<_>>>()?;
+    let [(first, start), (next, end), ..] = sections.as_slice() else { return None };
+    let points: Vec<Vec3> = end.iter().flat_map(|seg| seg.polyline(1e-2)).map(|p| next.plane.to_world(p)).collect();
+    let ahead = cad_geom::facing::all_ahead(&first.plane, &points, 1e-6)?;
+    let closed = sections.iter().all(|(_, chain)| kernel::loft_section_closed(chain));
+    let backwards = closed && cad_values::Loop2 { segs: start.clone() }.signed_area() < 0.0;
+    Some(ahead != backwards)
 }
 
 /// A multi-section blend: every section as frames, a body's end held past G0 read off the face its

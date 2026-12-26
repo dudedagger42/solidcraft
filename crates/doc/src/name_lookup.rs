@@ -3233,10 +3233,12 @@ fn only_face_of_numbered_feature(st: &ModelState, name: &str, p: Vec3) -> Option
 }
 
 /// The wall face name `name` finds at `p` only as the one its feature makes now
-/// ([`only_face_of_numbered_feature`]), with all the faces it is in; `None` for a name found any other way.
-pub(crate) fn wall_found_again(st: &ModelState, name: &str, p: Vec3) -> Option<(FaceHit, Vec<usize>)> {
+/// ([`only_face_of_numbered_feature`]), and whether that wall is all its body has; `None` for a name
+/// found any other way.
+pub(crate) fn wall_found_again(st: &ModelState, name: &str, p: Vec3) -> Option<(FaceHit, bool)> {
     let (hit, faces) = only_wall_of_numbered_feature(st, name, p)?;
-    locate_face(st, name, p).is_some_and(|now| (now.body, now.face) == (hit.body, hit.face)).then_some((hit, faces))
+    let alone = st.bodies.get(hit.body)?.body.face_count() == faces.len();
+    locate_face(st, name, p).is_some_and(|now| (now.body, now.face) == (hit.body, hit.face)).then_some((hit, alone))
 }
 
 fn only_wall_of_numbered_feature(st: &ModelState, name: &str, p: Vec3) -> Option<(FaceHit, Vec<usize>)> {

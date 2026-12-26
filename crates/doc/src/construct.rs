@@ -2117,14 +2117,15 @@ fn tangent_at_point(ctx: &Ctx, face: &GeoRef, point_ref: &GeoRef) -> Result<Plan
 
 /// Which way a wall saved by number and found again ([`crate::name_lookup::wall_found_again`]) faced
 /// when it was saved, at `on`: `None` for a face found any other way, `Some(None)` where that can't
-/// be worked out any more.
+/// be worked out any more: also on a solid, whose walls face out of the material, and on a body with
+/// other faces, which sewing may have turned to agree with each other.
 fn saved_wall_normal(doc: &Document, st: &ModelState, component: u64, face: &GeoRef, on: Vec3) -> Option<Option<Vec3>> {
     let GeoRef::Face { at, name: Some(name), .. } = face else { return None };
-    let (hit, faces) = crate::name_lookup::wall_found_again(st, name, *at)?;
+    let (hit, alone) = crate::name_lookup::wall_found_again(st, name, *at)?;
     Some((|| {
         let loft = name.strip_prefix('F')?.split_once(':')?.0.parse().ok()?;
-        let b = st.bodies.get(hit.body)?;
-        let turned = crate::eval::blended_loft_wall_turned(doc, st, component, loft, b, &faces)?;
+        let b = st.bodies.get(hit.body).filter(|b| alone && !b.is_closed())?;
+        let turned = crate::eval::blended_loft_wall_turned(doc, st, component, loft)?;
         let (_, now) = face_normal_near(b, hit.face, on).ok()?;
         Some(if turned { -now } else { now })
     })())

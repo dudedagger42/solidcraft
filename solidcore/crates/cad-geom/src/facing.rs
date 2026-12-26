@@ -5,8 +5,9 @@
 //! a core comes to rest in a round or two where one between the features themselves hardly moves.
 
 use crate::UnitVec3;
-use cad_values::Vec3;
+use cad_values::{Plane, Vec3};
 
+use crate::plane_geom::PlaneGeom as _;
 use crate::vec_geom::Vec3Geom as _;
 
 /// What a feature keeps one distance from.
@@ -80,26 +81,19 @@ pub fn opposed(a: Vec3, b: Vec3) -> bool {
     a.dot(b) < 0.0
 }
 
-/// Whether a sheet lies on the left of its edge, which runs along `run`, seen from the side its
-/// normal `normal` at the point `on` of that edge points to. `nearest` gives the point of the sheet
-/// nearest a point: a small step off the edge stays on the sheet on the side where it lies, and
-/// falls back to the edge on the other. `None` where neither side, or both, hold the sheet, and
-/// where the run has no length or goes along the normal.
-pub fn lies_left(
-    run: [Vec3; 2],
-    on: Vec3,
-    normal: Vec3,
-    nearest: impl Fn(Vec3) -> Option<Vec3>,
-) -> Option<bool> {
-    let along = run[1] - run[0];
-    let left = normal.cross(along).normalized()?;
-    let step = along.len() * 0.05;
-    let holds = |side: Vec3| Some((nearest(on + side * step)? - on).dot(side) > step * 0.5);
-    match (holds(left)?, holds(-left)?) {
-        (true, false) => Some(true),
-        (false, true) => Some(false),
-        _ => None,
-    }
+/// Whether all of `points` lie more than `tol` in front of `plane`, on the side its normal points
+/// to (`true`), or all more than `tol` behind it (`false`). `None` where they lie on both sides,
+/// where one is on the plane, and without points.
+pub fn all_ahead(plane: &Plane, points: &[Vec3], tol: f64) -> Option<bool> {
+    let side = |p: &Vec3| {
+        let ahead = (*p - plane.origin).dot(plane.normal());
+        (ahead.abs() > tol).then_some(ahead > 0.0)
+    };
+    let first = side(points.first()?)?;
+    points
+        .iter()
+        .all(|p| side(p) == Some(first))
+        .then_some(first)
 }
 
 #[cfg(test)]
@@ -118,19 +112,16 @@ mod tests {
     }
 
     #[test]
-    fn a_sheet_lies_left_of_its_edge_by_the_side_it_is_seen_from() {
-        // The half plane y >= 0, its edge along x: seen from above, left of an edge that runs to +x.
-        let (o, x, z) = (Vec3::ZERO, v(2.0, 0.0, 0.0), v(0.0, 0.0, 1.0));
-        let half = |p: Vec3| Some(v(p.x, p.y.max(0.0), 0.0));
-        assert_eq!(lies_left([o, x], o, z, half), Some(true));
-        assert_eq!(lies_left([x, o], o, z, half), Some(false));
-        assert_eq!(lies_left([o, x], o, -z, half), Some(false));
-        // On both sides, on neither, with no run, along the normal, and with no nearest point.
-        assert_eq!(lies_left([o, x], o, z, |p| Some(v(p.x, p.y, 0.0))), None);
-        assert_eq!(lies_left([o, x], o, z, |p| Some(v(p.x, 0.0, 0.0))), None);
-        assert_eq!(lies_left([o, o], o, z, half), None);
-        assert_eq!(lies_left([o, z], o, z, half), None);
-        assert_eq!(lies_left([o, x], o, z, |_| None), None);
+    fn points_are_ahead_of_a_plane_only_all_together() {
+        let plane = Plane::from_normal(v(0.0, 0.0, 1.0), v(0.0, 0.0, 1.0)).unwrap();
+        let (up, on, down) = (v(5.0, 0.0, 3.0), v(1.0, 1.0, 1.0), v(0.0, 2.0, 0.5));
+        assert_eq!(all_ahead(&plane, &[up, up], 1e-6), Some(true));
+        assert_eq!(all_ahead(&plane, &[down], 1e-6), Some(false));
+        for none in [&[up, down][..], &[up, on], &[on, up], &[]] {
+            assert_eq!(all_ahead(&plane, none, 1e-6), None, "{none:?}");
+        }
+        // 0.5 behind the plane is within a tolerance of 1.
+        assert_eq!(all_ahead(&plane, &[down], 1.0), None);
     }
 
     #[test]
