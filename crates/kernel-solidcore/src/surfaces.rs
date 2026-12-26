@@ -125,9 +125,9 @@ impl Canonical {
 type Offsets = Vec<[usize; 3]>;
 
 /// The record (by index) and its own index of a part numbered by `offsets` (`kind` 0 for faces, 1
-/// for edges).
+/// for edges). The offsets never decrease, so the last one at or before the part is searched for.
 fn owner(offsets: &Offsets, part: usize, kind: usize) -> Option<(usize, usize)> {
-    let k = offsets.iter().rposition(|o| o[kind] <= part)?;
+    let k = offsets.partition_point(|o| o[kind] <= part).checked_sub(1)?;
     Some((k, part - offsets.get(k)?[kind]))
 }
 
@@ -6175,6 +6175,20 @@ mod tests {
             let stopped = crate::watch::watching(std::sync::Arc::new(Cancelled), || split(Lookup::Near).map(|_| ()));
             assert!(matches!(&stopped, Err(KernelError::Failed(why)) if why.contains("cancelled")), "{stopped:?}");
         }
+    }
+
+    /// The record a part came from is the last one that begins at or before it: records without a
+    /// part of that kind begin where the next one does, and own none.
+    #[test]
+    fn a_part_belongs_to_the_last_record_that_begins_at_or_before_it() {
+        let offsets: Offsets = vec![[0, 0, 0], [1, 4, 4], [1, 4, 4], [3, 4, 9], [4, 10, 12]];
+        for kind in 0..3 {
+            for part in 0..15 {
+                let k = offsets.iter().rposition(|o| o[kind] <= part).unwrap();
+                assert_eq!(owner(&offsets, part, kind), Some((k, part - offsets[k][kind])));
+            }
+        }
+        assert_eq!(owner(&Vec::new(), 0, 0), None);
     }
 
     /// Morph's kernel call runs under `Contract::Closed`: the result is tested by topology alone

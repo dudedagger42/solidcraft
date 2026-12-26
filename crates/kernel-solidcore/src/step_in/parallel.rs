@@ -824,15 +824,19 @@ fn surface_part(ex: &Exchange, item: u64, units: Units, refused: Failure) -> std
     // The faces that read alone, each a one-face surface body.
     let mut notes = Vec::new();
     let mut pieces = Vec::with_capacity(faces.len());
+    let mut made = std::collections::HashSet::with_capacity(faces.len());
     for f in &faces {
         // A face the solid's shells use more than once (an outer shell and its voids written
         // with one face) is one piece, once.
-        if pieces.iter().any(|(g, _)| *g == f.face) {
+        if made.contains(&f.face) {
             notes.push(Note::LeftOut(format!("left out: face #{}: a further use of it by another shell of the solid", f.face)));
             continue;
         }
         match f.record.clone().map_err(KernelError::Failed).and_then(Body::from_record) {
-            Ok(b) => pieces.push((f.face, b)),
+            Ok(b) => {
+                made.insert(f.face);
+                pieces.push((f.face, b));
+            }
             Err(e) => {
                 notes.push(Note::LeftOut(format!("left out: face #{}: {}", f.face, e.to_string().trim_start_matches("the operation failed: "))))
             }
