@@ -166,7 +166,7 @@ pub fn update(app: &mut SolveApp, hits: &[Hit], keep: bool, near: Option<(&Proj,
         };
         return;
     }
-    let both_picks = crate::dialogs_align::both_picks(app);
+    let both_picks: Option<[Sel; 2]> = None;
     let picked_both = both_picks.is_some();
     let pointer = near.map(|(_, pos)| pos);
     if picked_both && app.viewport.woken.both_picks != both_picks {
