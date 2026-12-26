@@ -859,7 +859,7 @@ fn bounds_of(h: &Harness, body: &str) -> [Vec3; 2] {
 }
 
 /// Once both picks are set the preview shows the real part where it lands: the part stands in for
-/// itself (no ghost of where it was) and its picks are no longer lit. Cancel leaves the design
+/// itself (no ghost of where it was). Cancel leaves the design
 /// exactly as it was; OK makes one step that one undo takes back.
 #[test]
 fn the_part_moves_live_cancel_restores_it_and_ok_is_one_undo() {
@@ -1267,6 +1267,11 @@ fn snap_points_sleep_once_both_are_picked() {
     assert!(crate::snap_wake::shown(&h.app).is_empty(), "asleep with the second pick: {:?}", h.app.viewport.woken);
     h.step(&json!({ "move": { "world": [20, 0, 10] } })).unwrap();
     assert!(!crate::snap_wake::shown(&h.app).is_empty(), "another edge wakes its points: {:?}", h.app.viewport.woken);
+    pick_face(&mut h, 2, Vec3::new(30.0, 0.0, 5.0));
+    settle_align(&mut h);
+    assert!(crate::snap_wake::shown(&h.app).is_empty(), "asleep when To is replaced: {:?}", h.app.viewport.woken);
+    h.step(&json!({ "move": { "world": [49, 20, 10] } })).unwrap();
+    assert!(!crate::snap_wake::shown(&h.app).is_empty(), "the rim's points again: {:?}", h.app.viewport.woken);
     h.step(&json!({ "move": [5, 5] })).unwrap();
     assert!(crate::snap_wake::shown(&h.app).is_empty(), "empty space: {:?}", h.app.viewport.woken);
 }

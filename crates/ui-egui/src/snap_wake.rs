@@ -42,9 +42,9 @@ pub struct Woken {
     pub rims: Vec<(Vec3, Vec3)>,
     /// The design's revision the points were found in: an edit, undo or redo sleeps them.
     pub revision: u64,
-    /// Whether Align had both its picks: the points shown until the second one slept then.
-    pub picked_both: bool,
-    /// Where the pointer was at that second pick. The part moves away or in under it, which is no
+    /// Align's From and To once it had both: the points shown until the last pick slept then.
+    pub both_picks: Option<[Sel; 2]>,
+    /// Where the pointer was at that last pick. The part moves away or in under it, which is no
     /// hover of the user's: nothing wakes until the pointer moves.
     pub still_at: Option<Pos2>,
 }
@@ -132,7 +132,7 @@ fn same_item(a: &Sel, b: &Sel) -> bool {
 /// - an item that offers nothing the woken points lack keeps them (a hole's rim after its wall, a
 ///   woken face's own edge on the way to its corners).
 ///
-/// A vertex of another body puts them to sleep. So does Align's second pick, and after it empty
+/// A vertex of another body puts them to sleep. So does Align's last pick, and after it empty
 /// space: with nothing left to pick, points left behind looked like a selection.
 ///
 /// A sketch curve under the pointer wakes its points even where the input doesn't take the
@@ -166,13 +166,14 @@ pub fn update(app: &mut SolveApp, hits: &[Hit], keep: bool, near: Option<(&Proj,
         };
         return;
     }
-    let picked_both = crate::dialogs_align::picked_both(app);
+    let both_picks = crate::dialogs_align::both_picks(app);
+    let picked_both = both_picks.is_some();
     let pointer = near.map(|(_, pos)| pos);
-    if picked_both && !app.viewport.woken.picked_both {
-        app.viewport.woken = Woken { revision: app.session.revision, picked_both, still_at: pointer, ..Woken::default() };
+    if picked_both && app.viewport.woken.both_picks != both_picks {
+        app.viewport.woken = Woken { revision: app.session.revision, both_picks, still_at: pointer, ..Woken::default() };
         return;
     }
-    app.viewport.woken.picked_both = picked_both;
+    app.viewport.woken.both_picks.clone_from(&both_picks);
     if picked_both && app.viewport.woken.still_at.zip(pointer).is_some_and(|(a, b)| a.distance(b) < STILL) {
         return;
     }
@@ -181,7 +182,7 @@ pub fn update(app: &mut SolveApp, hits: &[Hit], keep: bool, near: Option<(&Proj,
         return;
     }
     if picked_both && app.viewport.hover.is_none() && !near.is_some_and(|(proj, pos)| in_reach(app, proj, pos)) {
-        app.viewport.woken = Woken { revision: app.session.revision, picked_both, ..Woken::default() };
+        app.viewport.woken = Woken { revision: app.session.revision, both_picks, ..Woken::default() };
         return;
     }
     if let Some(Hit::Vertex { body, .. }) = app.viewport.hover.as_ref()
@@ -242,7 +243,7 @@ pub fn update(app: &mut SolveApp, hits: &[Hit], keep: bool, near: Option<(&Proj,
         return;
     }
     remember(app, &item, &points);
-    app.viewport.woken = Woken { item: Some(item), face: None, points, rims, revision: app.session.revision, picked_both, ..Woken::default() };
+    app.viewport.woken = Woken { item: Some(item), face: None, points, rims, revision: app.session.revision, both_picks, ..Woken::default() };
 }
 
 /// The points an item offers, found where the design keeps it ([`in_model`]), and the holes'

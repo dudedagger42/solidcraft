@@ -385,10 +385,11 @@ pub(crate) fn snap_as_face(app: &SolveApp, at: Vec3, kind: solidcraft_engine::sn
     }
 }
 
-/// Whether the open Align has both its picks: nothing more is asked for, so snap points shown
-/// before the last pick go to sleep (`snap_wake::update`).
-pub(crate) fn picked_both(app: &SolveApp) -> bool {
-    app.dialog.as_ref().filter(|d| matches!(d.kind, Kind::Align { .. })).is_some_and(|d| !sels(d, 1).is_empty() && !sels(d, 2).is_empty())
+/// The open Align's From and To picks once it has both: nothing more is asked for, so snap points
+/// shown before the last pick go to sleep (`snap_wake::update`), and again when one is replaced.
+pub(crate) fn both_picks(app: &SolveApp) -> Option<[Sel; 2]> {
+    let d = app.dialog.as_ref().filter(|d| matches!(d.kind, Kind::Align { .. }))?;
+    Some([sels(d, 1).first()?.clone(), sels(d, 2).first()?.clone()])
 }
 
 /// The move a previewed `solid.align` (`cmds`, run on `s` into `p`) makes of its bodies in the
