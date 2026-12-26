@@ -90,3 +90,24 @@ fn a_tangent_plane_keeps_its_side_on_a_loft_wall_turned_by_reverse_normal() {
         assert_eq!(said, None, "step {place}");
     }
 }
+
+/// Radius 5 to 30 over a height of 10: with only its second end tangent, the wall starts off behind
+/// the first circle's plane, so it is faced the other way than the way to the second circle tells.
+/// The plane then says that it doesn't know the side.
+#[test]
+fn a_tangent_plane_says_when_a_flat_wide_loft_does_not_tell_its_side() {
+    for (radius, height, known) in [(30, 10, false), (30, 60, true)] {
+        let mut s = Session::default();
+        for (name, z, r) in [("A", 0, 5), ("B", height, radius)] {
+            run(&mut s, "sketch.create", json!({"plane": "XY", "offset": z, "name": name}));
+            run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "radius": r}));
+            run(&mut s, "sketch.finish", json!({}));
+        }
+        let sections = ["A", "B"].map(|sketch| json!({"sketch": sketch, "profiles": [0]}));
+        run(&mut s, "surface.loft", json!({"sections": sections, "body_name": "Sheet", "continuity": ["g0", "g1"]}));
+        let face = json!({"type": "face", "at": [radius, 0, height], "name": "F3:face:0"});
+        run(&mut s, "construct.plane.tangent", json!({"face": face, "name": "T"}));
+        let said = s.model.results.iter().find(|r| r.name == "T").and_then(|r| r.warning.clone()).unwrap_or_default();
+        assert_eq!(said.contains("the plane may face the other way"), !known, "{radius} over {height}: {said}");
+    }
+}
