@@ -95,6 +95,8 @@ fn clip(polygon: &[Vec3], (n, d): HalfSpace, out: &mut Vec<Vec3>) {
 #[must_use]
 pub fn kept_corners(cuts: &[HalfSpace], b: &Aabb3) -> Vec<Vec3> {
     let mut out = Vec::new();
+    // Where four or more planes meet, rounding puts the point of three a hair outside the others.
+    let tol = 1e-9 * (1.0 + b.diagonal());
     for (i, &(n1, d1)) in cuts.iter().enumerate() {
         for (j, &(n2, d2)) in cuts.iter().enumerate().skip(i + 1) {
             for (k, &(n3, d3)) in cuts.iter().enumerate().skip(j + 1) {
@@ -106,7 +108,7 @@ pub fn kept_corners(cuts: &[HalfSpace], b: &Aabb3) -> Vec<Vec3> {
                 let others = cuts.iter().enumerate();
                 let kept = others
                     .filter(|(at, _)| ![i, j, k].contains(at))
-                    .all(|(_, (n, d))| n.dot(p) <= *d);
+                    .all(|(_, (n, d))| n.dot(p) <= *d + tol);
                 if kept && b.contains(p) {
                     out.push(p);
                 }

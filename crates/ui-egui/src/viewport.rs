@@ -27362,12 +27362,11 @@ mod tests {
         };
         let end: fn(&mut SolveApp) = |app| drop(app.run("view.fit", json!({})).unwrap());
         let double_click: fn(&mut SolveApp) = |app| app.animate_fit_all();
-        let remote: fn(&mut SolveApp) = |app| app.fit_shown();
         let home: fn(&mut SolveApp) = |app| drop(app.run("view.home", json!({})).unwrap());
         let whole_home = camera(&mut h, home);
         let whole = camera(&mut h, end);
         h.app.run("inspect.section", json!({"plane":{"origin":[30,0,0],"normal":[1,0,0]}})).unwrap();
-        for (name, how) in [("end", end), ("double click", double_click), ("remote", remote)] {
+        for (name, how) in [("end", end), ("double click", double_click)] {
             let kept = camera(&mut h, how);
             assert!(kept.1 < 0.5 * whole.1, "{name}: {kept:?} of {whole:?}");
             let b = fit_bounds(&h.app);
@@ -27375,10 +27374,38 @@ mod tests {
         }
         let same = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6;
         assert!(same(camera(&mut h, home), whole_home), "Home frames the whole model");
+        assert_eq!(h.call("ui.view", json!({"view": "fit"}))["ok"], true);
+        h.settle();
+        assert!(h.app.cam.distance < 0.5 * whole.1, "remote: {} of {}", h.app.cam.distance, whole.1);
         assert!((view_bounds(&h.app).center().x - 100.0).abs() < 1e-6);
         // The section leaves nothing: Fit still finds the model.
         h.app.run("inspect.section", json!({"plane":{"origin":[-50,0,0],"normal":[1,0,0]}})).unwrap();
         assert!(same(camera(&mut h, end), whole), "nothing left");
+    }
+
+    /// The same Fit asked for a design in a tab that isn't shown, as an agent asks it.
+    #[test]
+    fn fit_frames_what_the_section_leaves_in_a_background_tab() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.run("solid.box", json!({"length":200,"width":20,"height":20,"corner":[0,0,0]})).unwrap();
+        h.app.run("inspect.section", json!({"plane":{"origin":[30,0,0],"normal":[1,0,0]}})).unwrap();
+        let bar = h.app.session.document_id.clone();
+        assert_eq!(h.call("ui.documents", json!({"action": "new"}))["ok"], true);
+        assert_ne!(h.app.session.document_id, bar);
+        // A standard view turns the camera and keeps its distance.
+        let distance = |h: &mut crate::scenario::Harness, view: &str| {
+            let reply = h.call_queued("ui.view", json!({"document": bar, "view": view})).0;
+            reply["result"]["distance"].as_f64().unwrap_or_else(|| panic!("{view}: {reply}"))
+        };
+        let whole = distance(&mut h, "home");
+        let kept = distance(&mut h, "fit");
+        assert!(kept < 0.5 * whole, "ui.view: {kept} of {whole}");
+        assert!((distance(&mut h, "home") - whole).abs() < 1e-6, "Home frames the whole model");
+        let reply = h.call_queued("engine.execute", json!({"document": bar, "command": "view.fit"})).0;
+        assert_eq!(reply["ok"], true, "{reply}");
+        let fitted = distance(&mut h, "top");
+        assert!(fitted < 0.5 * whole, "view.fit: {fitted} of {whole}");
+        assert_ne!(h.app.session.document_id, bar, "the shown tab stayed");
     }
 
     #[test]
