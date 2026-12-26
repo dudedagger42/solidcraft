@@ -838,7 +838,7 @@ fn constraints_take_a_selected_3d_point_by_the_selections_name() {
     let named = |curve: &str, n: usize| format!("{sketch}:{curve}:{n}");
 
     s.selection = vec![crate::Sel::SketchPoint { id: named(&a, 0) }, crate::Sel::SketchPoint { id: point.clone() }];
-    let operands = super::sketch_selection::coincident_operands(&s.selection).unwrap();
+    let operands = crate::sketch_selection::coincident_operands(&s.selection).unwrap();
     run(&mut s, "sketch.constraint.fix", json!({"entity": point}));
     run(&mut s, "sketch.constraint.coincident", operands);
     near(fit(&s, &a, 0), Vec3::new(5.0, 30.0, 0.0));
