@@ -125,16 +125,16 @@ pub fn kept_box(cuts: &[HalfSpace], b: &Aabb3) -> Aabb3 {
     if across.is_empty() {
         return *b;
     }
-    let c = corners(b);
+    let [c0, c1, c2, c3, c4, c5, c6, c7] = corners(b);
     let sides = [
-        [0, 2, 6, 4],
-        [1, 3, 7, 5],
-        [0, 1, 5, 4],
-        [2, 3, 7, 6],
-        [0, 1, 3, 2],
-        [4, 5, 7, 6],
+        [c0, c2, c6, c4],
+        [c1, c3, c7, c5],
+        [c0, c1, c5, c4],
+        [c2, c3, c7, c6],
+        [c0, c1, c3, c2],
+        [c4, c5, c7, c6],
     ];
-    let mut out = kept_bounds(&across, sides.map(|side| side.map(|k| c[k])));
+    let mut out = kept_bounds(&across, sides);
     for p in kept_corners(&across, b) {
         out.add(p);
     }
