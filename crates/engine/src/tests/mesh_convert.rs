@@ -1185,6 +1185,46 @@ fn reconstructed(facets: &[[[f64; 3]; 3]], case: &str) -> (usize, usize, usize, 
     (of("plane"), of("cylinder"), faces.values().sum(), volume(&mut s))
 }
 
+#[cfg(feature = "mesh-convert")]
+#[test]
+fn probe_boss_64_0_01() {
+    let (low, high, foot, end) = (ring(4, 14.0, 0.0), ring(4, 14.0, 3.0), ring(64, 4.0, 3.0), ring(64, 4.0, 3.0 + 0.01));
+    let facets = [flat(&low, &[], false), side(&low, &high, false), flat(&high, &foot, true), side(&foot, &end, false), flat(&end, &[], true)];
+    panic!("PROBE planes, cylinders, faces, volume: {:?}", reconstructed(&facets.concat(), "probe"));
+}
+
+#[cfg(feature = "mesh-convert")]
+#[test]
+fn probe_boss_64_0_025() {
+    let (low, high, foot, end) = (ring(4, 14.0, 0.0), ring(4, 14.0, 3.0), ring(64, 4.0, 3.0), ring(64, 4.0, 3.0 + 0.025));
+    let facets = [flat(&low, &[], false), side(&low, &high, false), flat(&high, &foot, true), side(&foot, &end, false), flat(&end, &[], true)];
+    panic!("PROBE planes, cylinders, faces, volume: {:?}", reconstructed(&facets.concat(), "probe"));
+}
+
+#[cfg(feature = "mesh-convert")]
+#[test]
+fn probe_boss_64_0_04() {
+    let (low, high, foot, end) = (ring(4, 14.0, 0.0), ring(4, 14.0, 3.0), ring(64, 4.0, 3.0), ring(64, 4.0, 3.0 + 0.04));
+    let facets = [flat(&low, &[], false), side(&low, &high, false), flat(&high, &foot, true), side(&foot, &end, false), flat(&end, &[], true)];
+    panic!("PROBE planes, cylinders, faces, volume: {:?}", reconstructed(&facets.concat(), "probe"));
+}
+
+#[cfg(feature = "mesh-convert")]
+#[test]
+fn probe_boss_4_0_025() {
+    let (low, high, foot, end) = (ring(4, 14.0, 0.0), ring(4, 14.0, 3.0), ring(4, 4.0, 3.0), ring(4, 4.0, 3.0 + 0.025));
+    let facets = [flat(&low, &[], false), side(&low, &high, false), flat(&high, &foot, true), side(&foot, &end, false), flat(&end, &[], true)];
+    panic!("PROBE planes, cylinders, faces, volume: {:?}", reconstructed(&facets.concat(), "probe"));
+}
+
+#[cfg(feature = "mesh-convert")]
+#[test]
+fn probe_boss_4_0_04() {
+    let (low, high, foot, end) = (ring(4, 14.0, 0.0), ring(4, 14.0, 3.0), ring(4, 4.0, 3.0), ring(4, 4.0, 3.0 + 0.04));
+    let facets = [flat(&low, &[], false), side(&low, &high, false), flat(&high, &foot, true), side(&foot, &end, false), flat(&end, &[], true)];
+    panic!("PROBE planes, cylinders, faces, volume: {:?}", reconstructed(&facets.concat(), "probe"));
+}
+
 /// #28876: a plate with a boss lower than the tolerance was refused ("an edge is used by one face only"): the
 /// plate's top and the boss's end came on one plane. The solid has both, and the volume of the boss, round or square.
 #[cfg(feature = "mesh-convert")]
