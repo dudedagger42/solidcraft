@@ -3304,7 +3304,7 @@ fn center_mark_tool_marks_a_circle_beside_a_fillets_outline() {
 }
 
 /// The rim a fillet's outline traces is marked in a turned view too: a rounded end seen along its
-/// axis, where no edge is drawn under the outline. (A broken view takes no center marks.)
+/// axis, where no edge is drawn under the outline. A broken view takes no center mark from it.
 #[test]
 fn center_mark_tool_marks_the_traced_rim_in_turned_views() {
     let tongue = [
@@ -3323,6 +3323,17 @@ fn center_mark_tool_marks_the_traced_rim_in_turned_views() {
         let marks = h.app.session.drawing("drawing.inspect").unwrap().centre_marks.len();
         assert_eq!((marks, status(&h)), (1, None), "turned {turn}");
     }
+    // Its straight part broken out: 40 long, 9 shorter on paper, the round end's far point left at x 124.5.
+    let bands = json!({"angle_rad": -std::f64::consts::FRAC_PI_2, "breaks": [{"start": 12, "end": 26, "gap_mm": 5}]});
+    let (mut h, _) = top_view_dimensioning(&tongue, Some(("drawing.view.break", bands)));
+    assert!(crate::drawing_workspace::start(&mut h.app, "drawing.centre_mark"));
+    h.frames(4);
+    let (x, y) = first_line(&mut h, (120.5, 180.0), (0.05, 0.0), 200, |s| s["kind"] == "silhouette");
+    let before = h.app.session.undo.len();
+    click_paper(&mut h, x, y);
+    assert!(h.app.session.drawing("drawing.inspect").unwrap().centre_marks.is_empty(), "a broken view takes none");
+    assert_eq!(status(&h), Some(tr!("ui.drawing_centre_mark_tool.not_round")));
+    assert_eq!(h.app.session.undo.len(), before);
 }
 
 /// A plate 100 × 80 × 20 mm lying flat, as plates are usually drawn, with five Ø6 through holes

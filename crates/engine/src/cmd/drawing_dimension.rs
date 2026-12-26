@@ -2174,7 +2174,8 @@ pub fn traced_edge(s: &Session, view: u64, body: &str, face: usize, path: &[u64]
     let along = [t, if t < 0.5 { t + step } else { t - step }].map(|t| seg.point_at(t) - on.centre);
 
     let faced = EdgePick::Index { body: body.to_owned(), index: face };
-    let id = d.centre_marks.iter().map(|m| m.id).max().map_or(1, |id| id + 1);
+    // An id for the probe alone: any the drawing's marks don't use.
+    let id = (1..=u64::MAX).find(|id| d.centre_marks.iter().all(|m| m.id != *id))?;
     let mut left = view_break::MAX_CUT_WORK;
     let mut best: Option<(usize, f64)> = None;
     for index in s.doc.face_border_edges(&s.model, &faced, path) {
