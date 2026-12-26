@@ -389,6 +389,20 @@ pub fn named_face(message: &str) -> Option<u64> {
     })
 }
 
+/// The face of solid `item` with the most bounds, with how many it has; nothing is read but the
+/// lists of the faces and of their bounds.
+pub fn face_of_most_bounds(ex: &Exchange, item: u64) -> Option<(u64, usize)> {
+    let bounds_of = |face: u64| {
+        let e = ex.get(face)?;
+        // An oriented face is the face it turns over.
+        let (id, e) =
+            if e.name() == "ORIENTED_FACE" { e.params().get(2).and_then(Param::as_ref_id).and_then(|f| Some((f, ex.get(f)?)))? } else { (face, e) };
+        Some((id, e.params().get(1).and_then(Param::as_list)?.len()))
+    };
+    let (shells, _) = item_shells(ex, item).ok()?;
+    shells.into_iter().filter_map(|s| shell_faces(ex, s).ok()).flat_map(|(faces, _)| faces).filter_map(bounds_of).max_by_key(|(_, bounds)| *bounds)
+}
+
 /// The base tolerance of a context.
 pub fn tolerance(context: &units::Context) -> f64 {
     context.uncertainty.unwrap_or(DEFAULT_TOLERANCE).clamp(MIN_TOLERANCE, MAX_FIT_TOLERANCE)

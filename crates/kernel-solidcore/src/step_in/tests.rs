@@ -6142,6 +6142,36 @@ fn faces_with_too_many_bounds_are_refused() {
     assert!(start.elapsed() < std::time::Duration::from_secs(10), "took {:?}", start.elapsed());
 }
 
+/// A solid over the size limit whose face has more than 10,000 loops (a plate of many thousands of
+/// holes) is refused at once, in words that name the limit and the face; one with ordinary faces
+/// still has its faces sewn (#8873).
+#[test]
+fn a_plate_over_the_size_limit_is_refused_without_sewing_its_faces() {
+    let cube = step_export(&[&box_solid(Vec3::ZERO, Vec3::new(5.0, 5.0, 5.0)).unwrap()], "t").unwrap();
+    let too_large = "portable B-rep: the file is valid but too large: 4000001 items, cap 4000000";
+    let said = |text: &str, refused: &str| {
+        let ex = solidcore_step::p21::parse(text).unwrap();
+        let item = ex.entities.iter().find(|(_, e)| e.name() == "MANIFOLD_SOLID_BREP").map(|(id, _)| *id).unwrap();
+        parallel::refused_part(&ex, item, refused)
+    };
+    // Six faces that sew: the cube comes in whole, whatever the refusal was.
+    assert_eq!(said(&cube, too_large), Ok(6));
+    let with_loops = |loops: usize| {
+        let bounds = std::iter::repeat_n("#900001", loops).collect::<Vec<_>>().join(",");
+        // One bound with no loop, so the face can't be read.
+        let extra = format!("#900000=ADVANCED_FACE('',({bounds}),$,.T.);\n#900001=FACE_OUTER_BOUND('',$,.T.);\nENDSEC;\nEND-ISO");
+        cube.replacen("CLOSED_SHELL('',(", "CLOSED_SHELL('',(#900000,", 1).replacen("ENDSEC;\nEND-ISO", &extra, 1)
+    };
+    let plate = said(&with_loops(10_001), too_large).unwrap_err();
+    assert!(
+        plate.starts_with("too large to import: ") && plate.contains("4000000") && plate.contains("face #900000 alone has 10001 loops"),
+        "{plate}"
+    );
+    // As many loops as ever were read, or another refusal: the faces that read are sewn, as before.
+    assert_eq!(said(&with_loops(10_000), too_large), Ok(6));
+    assert_eq!(said(&with_loops(10_001), "another reason"), Ok(6));
+}
+
 /// Independent boxes as one STEP file (about 3 KB a box).
 /// Times making SMLib's body of a block with nine cavities read from STEP, keeping the file's
 /// order of its shells ([`solidcraft_smlib::Brep::from_record_enclosing_first`]) and, alternating,

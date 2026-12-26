@@ -797,6 +797,27 @@ fn kept_faces(body: &Body) -> Option<Vec<usize>> {
     (from.len() == body.face_count()).then_some(from)
 }
 
+/// Most loops of one face in a solid over the record's size limit whose faces are still sewn.
+const MAX_SEWN_LOOPS: usize = 10_000;
+
+/// What to say of a solid `refused` for having more geometry than the record of a file of this
+/// size may hold, where one of its faces has more than [`MAX_SEWN_LOOPS`] loops: a plate with many
+/// thousands of holes. Sewing its faces one by one takes minutes and SMLib refuses the result
+/// (#8873), so it is not tried. `None` for any other refusal.
+fn too_large_a_plate(ex: &Exchange, item: u64, refused: &str) -> Option<String> {
+    if !refused.contains("the file is valid but too large") {
+        return None;
+    }
+    let (face, loops) = solidcore_step::topology::face_of_most_bounds(ex, item)?;
+    (loops > MAX_SEWN_LOOPS).then(|| {
+        let limit = solidcore_record::brep::item_limit(ex.source_bytes as u64);
+        format!(
+            "too large to import: its geometry is more than the {limit} points, edges and other items a file of this size may bring in \
+             (face #{face} alone has {loops} loops). Export it with fewer holes, or in several parts"
+        )
+    })
+}
+
 /// Most reads of a refused solid without faces, each leaving out the face the refusal before names.
 const MAX_LEFT_OUT_ROUNDS: usize = 8;
 
@@ -813,9 +834,13 @@ const MAX_LEFT_OUT_ROUNDS: usize = 8;
 ///    into one surface body (their edges sewn at ten times their tolerance).
 ///
 /// Where SMLib cannot stitch them either, or there is no face to import, the solid stays refused
-/// with the reason it was: a B-rep SMLib refuses is never kept as a mesh of its faces.
+/// with the reason it was: a B-rep SMLib refuses is never kept as a mesh of its faces. A perforated
+/// plate over the record's size limit is refused before any of it ([`too_large_a_plate`]).
 fn surface_part(ex: &Exchange, item: u64, units: Units, refused: Failure) -> std::result::Result<(Part, Vec<Note>), Failure> {
     let _span = solidcraft_profile::span("import", "step.refused_surfaces").arg("item", format_args!("#{item}"));
+    if let Some(msg) = too_large_a_plate(ex, item, &refused.msg) {
+        return Err(Failure { msg, ..refused });
+    }
     let trims = &solidcraft_smlib::pcurves::SmlibImportTrims;
     let Ok(faces) = solidcore_step::topology::read_faces_with(ex, item, units, trims) else { return Err(refused) };
     let of_solid: std::collections::HashSet<u64> = faces.iter().map(|f| f.face).collect();
@@ -931,6 +956,14 @@ pub(super) fn name_record_face(msg: &str, face_origin: &[u64]) -> String {
         Some(step) => format!("face #{step}: {msg}"),
         None => msg.to_string(),
     }
+}
+
+/// What [`surface_part`] makes of a solid refused with `refused`: how many faces came in, or what
+/// the import says.
+#[cfg(test)]
+pub(super) fn refused_part(ex: &Exchange, item: u64, refused: &str) -> std::result::Result<usize, String> {
+    let refused = Failure { read: true, msg: refused.to_string() };
+    surface_part(ex, item, Units::default(), refused).map(|(part, _)| part.body.face_count()).map_err(|f| f.msg)
 }
 
 /// The one-face surface bodies `pieces` (each with its file face) stitched by SMLib into one
