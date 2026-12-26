@@ -2068,10 +2068,26 @@ fn a_dragged_weld_symbol_stays_under_the_pointer_in_every_view() {
             for by in [egui::vec2(side, 0.0), egui::vec2(0.0, -side / 2.0)] {
                 let from = crate::model_weld_symbols::drawn_rect(id).unwrap_or_else(|| panic!("{what}: not drawn")).center();
                 let (to, was, steps) = (from + by, elbow(&h), h.app.session.undo.len());
-                h.step(&json!({"drag": [[from.x, from.y], [to.x, to.y]], "steps": 6})).unwrap();
+                // DIAGNOSTIC ONLY: what the press meets, for every view, without stopping at the first.
+                let layer = h.ctx.layer_id_at(from);
+                let mut near: Vec<(f32, String)> = crate::scenario::handles("").into_iter().map(|(n, p)| ((p - from).length(), format!("{n}@{:.0},{:.0}", p.x, p.y))).collect();
+                near.sort_by(|a, b| a.0.total_cmp(&b.0));
+                near.truncate(4);
+                let mut log = String::new();
+                let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+                let mut frames = vec![egui::Event::PointerMoved(from), button(from, true)];
+                frames.extend((1..=6).map(|k| egui::Event::PointerMoved(from + by * (k as f32 / 6.0))));
+                frames.push(button(to, false));
+                for event in frames {
+                    h.frame_with(vec![event]);
+                    log += &format!(" [{:?} sym {} hit {:?}]", h.ctx.dragged_id(), crate::dim_view::dragged().is_some(), crate::model_weld_symbols::hit(from));
+                }
                 h.frames(2);
                 let after = crate::model_weld_symbols::drawn_rect(id).unwrap_or_else(|| panic!("{what}: not drawn after")).center();
-                assert!((after - to).length() < 2.0, "{what}: pulled by {by:?} it went by {:?}", after - from);
+                eprintln!("DIAG {what} by {by:?} from {from:?} went {:?} steps +{} layer {layer:?} tool {} dialog {} cam {:?}\n  near {near:?}\n  frames{log}", after - from, h.app.session.undo.len() - steps, h.app.tool.is_some(), h.app.dialog.is_some(), h.app.cam);
+                if (after - to).length() >= 2.0 {
+                    continue;
+                }
                 assert_eq!(h.app.session.undo.len(), steps + 1, "{what}: one undo step");
                 let now = elbow(&h).expect("the drag saved a place");
                 let was = was.unwrap_or(cad_values::Vec3::new(40.0, 20.0, 30.0));
@@ -2079,12 +2095,16 @@ fn a_dragged_weld_symbol_stays_under_the_pointer_in_every_view() {
                 assert!(deeper.abs() < 1e-6, "{what}: {deeper} mm nearer the eye");
             }
         }
+        if h.app.cam.yaw.is_finite() {
+            continue;
+        }
         // Undone, the symbol is where it was before the last drag, and with the first at its default.
         for _ in 0..2 * views.len() {
             h.app.run("edit.undo", json!({})).unwrap();
         }
         assert_eq!(h.app.session.doc.welds[0].symbol_place, None);
     }
+    panic!("diagnostic run, see DIAG lines");
 }
 
 /// W17: the arrowhead of a weld at a point has nowhere to slide; dragging it moves the symbol and
