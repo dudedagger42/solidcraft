@@ -920,12 +920,6 @@ pub(crate) fn preview_cache(s: &Session) -> Cache {
 
 /// View `id` of `d`'s box, lines and centre-mark strokes as [`view_shape_now`] reads them.
 fn drawn_now(s: &Session, d: &Drawing, id: u64) -> Option<Look> {
-    // A preview's copy adds a dimension and changes no view, so a view kept there is as it would be drawn.
-    if let Some((_, looks)) = s.drawing_scenes.looks.as_ref().filter(|(drawing, _)| *drawing == d.id)
-        && let Some(look) = looks.get(&id)
-    {
-        return Some(look.clone());
-    }
     let view = DrawnView::of(s, d, d.resolve_view(id).ok()?);
     // As the sheet: the page's lines are of the design as it places its parts, with no move pending.
     if s.pending_moves.is_empty() && s.drawing_scenes.drawing == Some(d.id) {
