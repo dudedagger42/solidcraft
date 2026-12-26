@@ -2034,6 +2034,47 @@ fn a_reversed_formula_distance_is_negated_for_move() {
     assert_eq!(h.app.session.doc.eval(&distance, ValueKind::Length).ok(), Some(-3.0), "{distance}");
 }
 
+/// Press Pull with nothing selected, a flat face picked first and a distance typed, then a hole's
+/// wall: both faces move by the typed distance, out and in, as they do when picked before Q.
+#[test]
+fn press_pull_moves_a_flat_face_and_a_curved_one_picked_after_it() {
+    let mut seen = Vec::new();
+    for (typed, by) in [("3 mm", 3.0), ("-3 mm", -3.0)] {
+        let mut h = crate::scenario::Harness::new();
+        h.app.run("solid.box", json!({"length": 40, "width": 30, "height": 20})).unwrap();
+        h.app.run("solid.cylinder", json!({"radius": 5, "height": 20, "base": [20, 15, 0], "operation": "cut"})).unwrap();
+        h.app.session.selection.clear();
+        let st = h.app.session.model.state();
+        let wall = st.body("Body1").unwrap().body.faces(0.01).unwrap().into_iter().find(|f| f.plane_normal.is_none()).unwrap().index;
+        drop(st);
+        let Sel::Face { index: top, .. } = face(&h.app, Vec3::new(20.0, 15.0, 20.0)) else { unreachable!() };
+        h.step(&json!({"start": "solid.press_pull"})).unwrap();
+        h.frames(2);
+        let pick = |h: &mut crate::scenario::Harness, index: usize, point: Vec3| {
+            let hit = crate::viewport::Hit::Face { body: "Body1".into(), index, point };
+            crate::viewport::dialog_pick(&mut h.app, &hit, Sel::Face { body: "Body1".into(), index, point });
+            h.frames(2);
+        };
+        pick(&mut h, top, Vec3::new(5.0, 5.0, 20.0));
+        *h.app.dialog.as_mut().unwrap().primary().unwrap().2 = typed.into();
+        h.frames(2);
+        pick(&mut h, wall, Vec3::new(25.0, 15.0, 10.0));
+        let d = h.app.dialog.clone().unwrap();
+        let picked = d.inputs[0].items.len();
+        let volume = apply_commands(&h.app, &d).and_then(|commands| {
+            for (command, params) in commands {
+                h.app.run(&command, params).map_err(|e| e.to_string())?;
+            }
+            Ok(solidcraft_engine::kernel::measure(&h.app.session.model.state().body("Body1").unwrap().body).unwrap().volume)
+        });
+        // The top moves up by the distance, and the wall towards the hole's axis by it.
+        let expected = (40.0 * 30.0 - std::f64::consts::PI * (5.0 - by) * (5.0 - by)) * (20.0 + by);
+        let right = picked == 2 && volume.as_ref().is_ok_and(|v| (v - expected).abs() < 1e-3);
+        seen.push((right, format!("{typed}: {picked} faces picked, {volume:?}, expected {expected}")));
+    }
+    assert!(seen.iter().all(|(right, _)| *right), "{seen:#?}");
+}
+
 /// Whether an accessibility node labeled `text` is drawn inside the published rect
 /// `rect_handle` ("dialog:header" is the dialog's heading band), so a same-named widget
 /// elsewhere on screen cannot satisfy the check.
