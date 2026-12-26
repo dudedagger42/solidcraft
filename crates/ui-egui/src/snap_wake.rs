@@ -10,7 +10,7 @@
 //! shows just the selected face's points from the start, independent of hover and that preference.
 
 use cad_values::Vec3;
-use egui::{Painter, Pos2, Stroke};
+use egui::{Painter, Pos2, Rect, Stroke, Vec2};
 use solidcraft_engine::Sel;
 use solidcraft_engine::geom::prelude::*;
 use solidcraft_engine::snap::{SnapKind, SnapPoint};
@@ -23,7 +23,7 @@ use solidcraft_theme::Tokens;
 pub const REACH: f32 = 16.0;
 /// Within this of the pointer a woken point wins over the edge or curve it lies on.
 pub const ON: f32 = 4.0;
-/// A pointer that moved less than this (screen points) since a pick is still.
+/// A pointer that moved no more than this (screen points) across and up since a pick is still.
 const STILL: f32 = 2.0;
 
 /// The woken points and the item that woke them.
@@ -174,7 +174,7 @@ pub fn update(app: &mut SolveApp, hits: &[Hit], keep: bool, near: Option<(&Proj,
         return;
     }
     app.viewport.woken.both_picks.clone_from(&both_picks);
-    if picked_both && app.viewport.woken.still_at.zip(pointer).is_some_and(|(a, b)| a.distance(b) < STILL) {
+    if picked_both && app.viewport.woken.still_at.zip(pointer).is_some_and(|(a, b)| Rect::from_center_size(a, Vec2::splat(2.0 * STILL)).contains(b)) {
         return;
     }
     app.viewport.woken.still_at = None;
@@ -477,7 +477,7 @@ pub(crate) fn glyph(painter: &Painter, c: Pos2, kind: SnapKind) {
             painter.add(egui::Shape::convex_polygon(pts, t.hover_edge_halo, line));
         }
         SnapKind::End => {
-            painter.rect(egui::Rect::from_center_size(c, egui::vec2(r * 1.6, r * 1.6)), 0.0, t.hover_edge_halo, line, egui::StrokeKind::Middle);
+            painter.rect(Rect::from_center_size(c, egui::vec2(r * 1.6, r * 1.6)), 0.0, t.hover_edge_halo, line, egui::StrokeKind::Middle);
         }
         SnapKind::Vertex => {}
     }

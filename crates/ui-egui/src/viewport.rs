@@ -10856,16 +10856,15 @@ fn moved_pick(
     colour: Color32,
 ) {
     use solidcraft_engine::doc::{apply_point, apply_vector};
+    let wide = |v: [f32; 3]| Vec3::new(f64::from(v[0]), f64::from(v[1]), f64::from(v[2]));
     match pick {
         Sel::Face { index, .. } => {
             let fill = sc.color(c4(colour));
-            for (t, _) in shown.triangles.iter().zip(&shown.tri_face).filter(|(_, f)| **f as usize == *index) {
-                for k in t.iter().map(|k| *k as usize) {
-                    if let (Some(p), Some(n)) = (shown.positions.get(k), shown.normals.get(k)) {
-                        sc.tri(apply_point(at, *p).to_f32(), apply_vector(at, *n).to_f32(), fill);
-                    }
-                }
-            }
+            mesh_faces(
+                shown,
+                |f| f as usize == *index,
+                |_, p, n| sc.tri(apply_point(at, wide(p)).to_f32(), apply_vector(at, wide(n)).to_f32(), fill),
+            );
             let rim = sc.color(c4(colour.gamma_multiply(0.45)));
             for (i, (e, faces)) in drawn.edges.iter().zip(&drawn.edge_faces).enumerate() {
                 if !faces.iter().any(|f| *f as usize == *index) || !drawn.edge_pickable(i) {
@@ -10878,7 +10877,7 @@ fn moved_pick(
         }
         Sel::Edge { index, point, .. } => {
             if let Some(e) = edge_of(drawn, *index, *point) {
-                let turned = |n: [f32; 3]| apply_vector(at, Vec3::new(f64::from(n[0]), f64::from(n[1]), f64::from(n[2]))).to_f32();
+                let turned = |n: [f32; 3]| apply_vector(at, wide(n)).to_f32();
                 let normals: Vec<_> = edge_normals(drawn, e).into_iter().map(|pair| pair.map(turned)).collect();
                 let moved: Vec<Vec3> = e.iter().map(|p| apply_point(at, *p)).collect();
                 let cols = EdgeColours::new(sc, colour, colour);
