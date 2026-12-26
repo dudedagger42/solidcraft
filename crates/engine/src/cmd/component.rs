@@ -980,7 +980,7 @@ pub(super) fn delete_components(s: &mut Session, ids: &[u64], cmd: &str) -> Resu
     let prev_links: Vec<(u64, Vec<String>)> =
         s.doc.links.iter().map(|(&c, l)| (c, l.inherited.iter().map(|p| p.material.clone()).collect())).collect();
     let inputs: Vec<(u64, Vec<String>)> = s.doc.features.iter().map(|f| (f.id, f.param_names.clone())).collect();
-    let feature_bodies: Vec<(u64, Vec<String>)> = s.doc.features.iter().map(|f| (f.id, f.body_names.clone())).collect();
+    let feature_bodies = super::browser::held_body_names(s);
     // The timeline folders that hold something now: one the removal empties goes with it (#24529).
     let held: std::collections::BTreeSet<ObjectId> =
         s.doc.timeline_groups.iter().filter(|g| !g.features.is_empty() || !g.joints.is_empty()).map(|g| g.id).collect();
@@ -1061,17 +1061,16 @@ pub(super) fn delete_components(s: &mut Session, ids: &[u64], cmd: &str) -> Resu
     }
     super::component_link::prune_unused_linked_materials(d, &prune_candidates);
     remove_emptied_folders(d, &held);
-    // The configuration columns of the deleted bodies go too: a new body may take their names.
-    let surviving: std::collections::BTreeSet<&str> =
-        d.features.iter().flat_map(|f| &f.body_names).chain(d.body_components.keys()).map(String::as_str).collect();
-    let gone_bodies: Vec<(u64, String)> = feature_bodies
+    // What the design records for the deleted bodies goes too, their configuration columns
+    // included: a new body may take their names.
+    let (mut gone_bodies, left): (Vec<_>, Vec<_>) = feature_bodies
         .into_iter()
-        .filter(|(feature, _)| removed.deleted.contains(feature))
-        .flat_map(|(feature, names)| names.into_iter().filter(|name| !name.is_empty()).map(move |name| (feature, name)))
-        .filter(|(_, name)| !surviving.contains(name.as_str()))
-        .collect();
+        .flat_map(|(feature, names)| names.into_iter().map(move |name| (feature, name)))
+        .partition(|(feature, _)| removed.deleted.contains(feature));
+    let surviving: std::collections::BTreeSet<&str> = left.iter().map(|(_, name)| name).chain(d.body_components.keys()).map(String::as_str).collect();
+    gone_bodies.retain(|(_, name)| !surviving.contains(name.as_str()));
     let deleted: std::collections::BTreeSet<String> = gone_bodies.iter().map(|(_, name)| name.clone()).collect();
-    d.remove_configuration_bodies(&deleted);
+    d.forget_bodies(&deleted);
     let gone = removed.components;
     // Features elsewhere built on the component's sketches go with it.
     let taken = |feature: &u64| removed.deleted.contains(feature);
@@ -1374,13 +1373,15 @@ pub(super) fn copy_occurrence(s: &mut Session, p: &Value) -> Result<Value> {
     let id = s.doc_mut().add_occurrence(comp, parent, m)?;
     // A copy of a flexible occurrence of a linked subassembly is flexible too, in the same pose.
     super::component_link::copied_occurrence(s, src.id, id)?;
+    let from = source_path.unwrap_or_else(|| [s.doc.first_path(src.parent), vec![src.id]].concat());
+    let to = [s.doc.first_path(parent), vec![id]].concat();
+    // The parts and folders hidden inside the source placement are hidden in the copy (#37526).
+    s.hide_copied_placements((&from, &to), true, Some);
     // What marks the source placement's bodies (hidden, locked, see-through), marks the copy's
     // (#25107). Naming every placed body is only worth it when something is marked; otherwise
     // every copy paid for the whole design.
     let marks = crate::occurrences::BodyMarks::of(&s.visibility);
     if !marks.is_empty() {
-        let from = source_path.unwrap_or_else(|| [s.doc.first_path(src.parent), vec![src.id]].concat());
-        let to = [s.doc.first_path(parent), vec![id]].concat();
         let before = s.placed_body_names();
         s.mark_copied_bodies(&before, &marks, (&from, &to), |b| Some(b.to_string()), Some);
     }
