@@ -1413,7 +1413,7 @@ pub fn fit_bounds(app: &SolveApp) -> solidcraft_engine::geom::Aabb3 {
     }
     let own = solidcraft_engine::view::fit_bounds(&app.session, &section).unwrap_or(solidcraft_engine::geom::Aabb3::EMPTY);
     let cuts: Vec<_> = section.iter().map(SectionPlane::clip).collect();
-    crate::edit_in_place::bounds(app).map_or(own, |context| own.union(&cad_geom::half_spaces::kept_box(&cuts, &context)))
+    crate::edit_in_place::bounds(app).map_or(own, |context| own.union(&cad_geom::half_space_bounds::kept_box(&cuts, &context)))
 }
 
 /// The middle of the shown bodies the view shows part of: what a cursor orbit begun over empty
@@ -27351,7 +27351,7 @@ mod tests {
     #[test]
     fn fit_frames_what_the_section_leaves() {
         let mut h = crate::scenario::Harness::new();
-        h.app.preferences.look_at_anim = false;
+        h.app.preferences.navigation.look_at_anim = false;
         h.app.run("solid.box", json!({"length":200,"width":20,"height":20,"corner":[0,0,0]})).unwrap();
         h.app.session.selection.clear();
         h.settle();
