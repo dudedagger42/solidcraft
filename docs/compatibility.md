@@ -249,7 +249,7 @@ it; a wall split into pieces at its section's joins counts as one wall, and the 
 pick is taken. Several walls, or another number, ask to be picked again. A tangent plane on that
 wall keeps the side the wall faced when it was saved (from the first section to the next, crossed
 with the first section's direction), which is not always the side it faces now; where that can't be
-read any more, the plane says so. Tests:
+read any more (a Reverse Normal or Stitch after the loft, for one), the plane says so. Tests:
 `what_stands_on_a_tangent_plane_saved_by_0_50_0_stays_on_its_side_of_the_loft_wall`,
 `what_stands_on_a_plane_through_a_point_of_the_saved_loft_wall_stays_on_its_side`
 (`crates/engine/src/tests/surface_loft_tangent_ends_saved.rs`),

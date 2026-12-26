@@ -3551,10 +3551,20 @@ fn space_loft_blend_note(e: DocError) -> Result<String> {
 /// built from the sections' own curves face as `faced` has it. Read at the start of the first
 /// section, where the wall stands on one side of it. `None` where that can't be read: another
 /// feature, a loft saved before `faced` (it may have had walls of the older plain loft), sections
-/// from edges or 3D sketches (the blend could turn those), or a wall that no longer reaches its
-/// first section, or not where the sketch has it.
+/// from edges or 3D sketches (the blend could turn those), a wall that no longer reaches its first
+/// section, or not where the sketch has it, a solid, whose walls face out of the material, or a body
+/// that Reverse Normal or Stitch turns after the loft, as it did the saved wall. Those are looked for
+/// in the design, not in the body's own history, which a body kept from an earlier evaluation lacks.
 pub(crate) fn blended_loft_wall_turned(doc: &Document, st: &ModelState, component: u64, loft: u64, b: &ModelBody, faces: &[usize]) -> Option<bool> {
     let FeatureKind::SurfaceLoft { sections, faced: true, omit_construction, .. } = &doc.feature(loft)?.kind else { return None };
+    let turns = |kind: &FeatureKind| match kind {
+        FeatureKind::ReverseNormal { body, .. } => body.0 == b.name,
+        FeatureKind::Stitch { bodies, .. } => bodies.iter().any(|body| body.0 == b.name),
+        _ => false,
+    };
+    if b.is_closed() || doc.features.iter().skip_while(|f| f.id != loft).any(|f| !f.suppressed && turns(&f.kind)) {
+        return None;
+    }
     if sections.iter().any(|sec| sec.body.is_some() || section_in_space(st, sec)) {
         return None;
     }

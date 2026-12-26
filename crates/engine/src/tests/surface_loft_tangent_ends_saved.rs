@@ -73,3 +73,14 @@ fn a_tangent_plane_says_when_the_side_its_saved_wall_faced_is_not_known() {
     let said = second_end_to_position(&mut s).expect("the plane says so");
     assert!(said.contains("the plane may face the other way"), "{said}");
 }
+
+/// The same with a Reverse Normal between the loft and the plane: it turned the saved wall as it
+/// turns today's, so the side the loft gave it is not the side the plane was saved on.
+#[test]
+fn a_tangent_plane_says_when_a_later_step_changed_its_saved_wall() {
+    let mut s = opened("surface-loft-tangent-ends-0.50.0.sc");
+    let turned = serde_json::from_value(json!({"id": 20, "name": "Turned", "type": "reverse_normal", "body": "Sheet"})).unwrap();
+    s.doc_mut().features.insert(3, turned);
+    let said = second_end_to_position(&mut s).expect("the plane says so");
+    assert!(said.contains("the plane may face the other way"), "{said}");
+}
