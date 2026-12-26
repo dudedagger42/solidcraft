@@ -461,35 +461,14 @@ fn linked_rename(old: &ModelState, old_bodies: &[&ModelBody], new: &[&ModelBody]
     Some(format!("{}{tie}", faces.join("|")))
 }
 
-/// What the bodies `now` call the face a `Feature::piece_bounds` entry saved as `bound`: each
-/// piece of it on `old_bodies` is renamed at a point on that very piece. `None` when there is no
-/// such face, or a piece of it is not found again.
-fn renamed_bound(old: &ModelState, old_bodies: &[&ModelBody], now: &[&ModelBody], bound: &str) -> Option<BTreeSet<String>> {
-    use solidcraft_doc::naming;
-    let mut found = BTreeSet::new();
-    for b in old_bodies {
-        for (face, name) in naming::face_names(b).iter().enumerate() {
-            if naming::split_face_own_name(name) != bound {
-                continue;
-            }
-            let at = naming::face_spot(b, face)?.point;
-            let new = naming::split_face_own_name(&linked_rename(old, old_bodies, now, name, at)?);
-            if !now.iter().any(|b| naming::face_names(b).iter().any(|n| naming::split_face_own_name(n) == new)) {
-                return None;
-            }
-            found.insert(new);
-        }
-    }
-    (!found.is_empty()).then_some(found)
-}
-
 /// The features of the design that pick faces and edges of the linked bodies, and its named
 /// selections of them, name them as the history that now builds the bodies does: the Import
 /// feature's face names (`F<import>:link:...`) do not exist once it is gone.
 fn rename_picks_of_linked_bodies(next: &mut Session, old: &ModelState, old_bodies: &[&ModelBody], ids: &BTreeSet<u64>) {
     let state = next.model.state();
     let now: Vec<&ModelBody> = state.bodies.iter().filter(|b| ids.contains(&b.feature)).collect();
-    let mut features: Vec<(u64, Vec<String>, Vec<String>, Vec<solidcraft_doc::PieceBounds>)> = Vec::new();
+    let mut features: Vec<(u64, Vec<String>, Vec<String>)> = Vec::new();
+    let mut unbound: BTreeSet<u64> = BTreeSet::new();
     for f in next.doc.features.iter().filter(|f| !ids.contains(&f.id)) {
         if f.face_names.is_empty() && f.edge_names.is_empty() {
             continue;
@@ -507,25 +486,17 @@ fn rename_picks_of_linked_bodies(next: &mut Session, old: &ModelState, old_bodie
             .enumerate()
             .map(|(i, n)| linked_rename(old, old_bodies, &now, n, f.edge_refs.get(i).map_or(Vec3::ZERO, |r| r.min)).unwrap_or_else(|| n.clone()))
             .collect();
-        // The faces saved around a picked piece are renamed with the pick (#40984). Where one of
-        // them is not found again the entry goes, and the pick is found by its name.
-        let around: Vec<solidcraft_doc::PieceBounds> = f
-            .piece_bounds
-            .iter()
-            .filter_map(|w| {
-                let face = f.face_names.iter().position(|n| *n == w.face).and_then(|i| faces.get(i));
-                // A pick that keeps its name is not on a linked body.
-                let Some(face) = face.filter(|face| **face != w.face) else { return Some(w.clone()) };
-                let on: Vec<&ModelBody> = old_bodies.iter().copied().filter(|b| f.kind.face_body().is_none_or(|n| b.name == n)).collect();
-                let mut bounds = BTreeSet::new();
-                for bound in &w.bounds {
-                    bounds.extend(renamed_bound(old, &on, &now, bound)?);
-                }
-                Some(solidcraft_doc::PieceBounds { face: face.clone(), bounds: bounds.into_iter().collect() })
-            })
-            .collect();
-        if faces != f.face_names || edges != f.edge_names || around != f.piece_bounds {
-            features.push((f.id, faces, edges, around));
+        // The faces saved around a picked piece (#40984) are not renamed: a pick on a linked body, or
+        // beside one of its faces, is found by its name alone from here on.
+        let linked = |n: &String| old_bodies.iter().any(|b| n.contains(&format!("F{}:link:", b.feature)));
+        if !f.piece_bounds.is_empty()
+            && (f.kind.face_body().is_none_or(|n| old_bodies.iter().any(|b| b.name == n))
+                || f.piece_bounds.iter().any(|w| linked(&w.face) || w.bounds.iter().any(linked)))
+        {
+            unbound.insert(f.id);
+        }
+        if faces != f.face_names || edges != f.edge_names {
+            features.push((f.id, faces, edges));
         }
     }
     let mut selections = next.doc.named_selections.clone();
@@ -558,11 +529,13 @@ fn rename_picks_of_linked_bodies(next: &mut Session, old: &ModelState, old_bodie
     }
     drop(state);
     let d = next.doc_mut();
-    for (id, faces, edges, around) in features {
+    for f in d.features.iter_mut().filter(|f| unbound.contains(&f.id)) {
+        f.piece_bounds.clear();
+    }
+    for (id, faces, edges) in features {
         if let Some(f) = d.features.iter_mut().find(|f| f.id == id) {
             f.face_names = faces;
             f.edge_names = edges;
-            f.piece_bounds = around;
         }
     }
     d.named_selections = selections;

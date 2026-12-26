@@ -3895,7 +3895,7 @@ pub(crate) fn names_one_piece(st: &ModelState, names: &[String]) -> bool {
 /// The name of the face a piece name `n` is a piece of, with the pattern instances after it kept
 /// (`F1:side@F9.1` for `F1:side#[F2:side@F3.4]@F9.1`, a piece on a copied body): `n` itself for
 /// a face that is no piece.
-pub fn split_face_own_name(n: &str) -> String {
+fn split_face_own_name(n: &str) -> String {
     let (core, instances) = crate::history_names::instance_suffix(n);
     format!("{}{instances}", naming::strip_piece(core))
 }
