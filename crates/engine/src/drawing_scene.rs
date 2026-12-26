@@ -658,21 +658,38 @@ pub struct LineHit {
 /// can't be drawn, or isn't in the scene, has no lines. A view of another configuration evaluates a
 /// copy of the design; the design is unchanged.
 pub fn line_at(s: &mut Session, sheet: u64, point_mm: Vec2, band_mm: f64) -> Result<Option<LineHit>> {
-    line_in(s, sheet, point_mm, band_mm, true, false)
+    line_in(s, sheet, point_mm, band_mm, PickBy::Command, false)
 }
 
 /// [`line_at`] as the sheet shows it now, drawing nothing: a view out of date has no lines until
-/// the provider has drawn it beside the window. For a pick that follows the pointer, which must
-/// not draw a view on the window's thread each time the pointer moves.
+/// the provider has drawn it beside the window ([`view_waiting_at`]). For a pick that follows the
+/// pointer, which must not draw a view on the window's thread each time the pointer moves.
 pub fn line_shown_at(s: &mut Session, sheet: u64, point_mm: Vec2, band_mm: f64) -> Result<Option<LineHit>> {
-    line_in(s, sheet, point_mm, band_mm, false, false)
+    line_in(s, sheet, point_mm, band_mm, PickBy::Hover, false)
+}
+
+/// [`line_shown_at`] for a click in the window: it draws no view either, but names the edge under a
+/// torus's outline also where that takes an evaluation of the design ([`edge_under_outline`]).
+pub fn line_clicked_at(s: &mut Session, sheet: u64, point_mm: Vec2, band_mm: f64) -> Result<Option<LineHit>> {
+    line_in(s, sheet, point_mm, band_mm, PickBy::Click, false)
+}
+
+/// What asks for the line at a point, which decides what may be worked out for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PickBy {
+    /// A command: the sheet's views out of date are drawn first.
+    Command,
+    /// A click in the window: the sheet as it shows.
+    Click,
+    /// The pointer moving in the window: the sheet as it shows, and no evaluation of the design.
+    Hover,
 }
 
 /// A dimension pick on a non-section view. Prefer the nearest hidden stroke in the band,
 /// then a hidden edge covered by a different body. Otherwise use the normal pick.
-/// A hover (draw = false) reads only the sheet as it currently shows.
-pub fn line_preferring_hidden(s: &mut Session, sheet: u64, point_mm: Vec2, band_mm: f64, draw: bool) -> Result<Option<LineHit>> {
-    line_in(s, sheet, point_mm, band_mm, draw, true)
+/// A hover and a click read only the sheet as it currently shows.
+pub fn line_preferring_hidden(s: &mut Session, sheet: u64, point_mm: Vec2, band_mm: f64, by: PickBy) -> Result<Option<LineHit>> {
+    line_in(s, sheet, point_mm, band_mm, by, true)
 }
 
 /// Whether view `view`, as last drawn, has a line a click can pick ([`line_at`]): a stroke a body
@@ -686,8 +703,9 @@ pub fn has_pickable_lines(s: &Session, view: u64) -> bool {
     })
 }
 
-/// [`line_at`], drawing the sheet's views out of date first when `draw`, else leaving them out.
-fn line_in(s: &mut Session, sheet: u64, point_mm: Vec2, band_mm: f64, draw: bool, prefer_hidden: bool) -> Result<Option<LineHit>> {
+/// [`line_at`], drawing the sheet's views out of date first for a command, else leaving them out.
+fn line_in(s: &mut Session, sheet: u64, point_mm: Vec2, band_mm: f64, by: PickBy, prefer_hidden: bool) -> Result<Option<LineHit>> {
+    let draw = by == PickBy::Command;
     let d = s.drawing(CMD)?.clone();
     let answer = if draw {
         extract(s, sheet)?;
@@ -698,9 +716,9 @@ fn line_in(s: &mut Session, sheet: u64, point_mm: Vec2, band_mm: f64, draw: bool
     };
     let views: Vec<SheetObject> = answer.objects.iter().filter(|o| o.kind == ObjectKind::View).copied().collect();
     let Some(view) = hit(&views, point_mm, band_mm).map(|h| h.object) else { return Ok(None) };
-    // Following the pointer, a view out of date has no lines until it is drawn beside the window.
-    // A drawing held until it is updated draws nothing meanwhile: there, as for a click, the lines
-    // picked are those the view shows, of the model as it was.
+    // Drawing nothing, a view out of date has no lines until it is drawn beside the window. A
+    // drawing held until it is updated draws nothing meanwhile: there the lines picked are those the
+    // view shows, of the model as it was.
     let drawing_soon = !draw && !held(s, &d) && answer.stale.contains(&view);
     if drawing_soon || !answer.views.iter().any(|v| v.view == view && v.status == Status::Drawn) {
         return Ok(None);
@@ -736,12 +754,23 @@ fn line_in(s: &mut Session, sheet: u64, point_mm: Vec2, band_mm: f64, draw: bool
     let Some(body) = owners.bodies.get(shown).cloned() else { return Ok(None) };
     let turn = crate::drawing_dimension_paper::Turn::of(entry.view.rotation);
     let under = match source {
-        Source::Silhouette { face } => edge_under_outline(s, entry, &body, face, &shifted(&path, Vec2::ZERO - centre), point, draw),
+        Source::Silhouette { face } => edge_under_outline(s, entry, &body, face, &shifted(&path, Vec2::ZERO - centre), point, by != PickBy::Hover),
         Source::Edge { .. } => None,
     };
     // Only a tangent edge is left undrawn under an outline: a drawn edge covers it.
     let source = under.map_or(source, |edge| Source::Edge { edge, tangent: true });
     Ok(Some(LineHit { view, body, source, distance_mm, path, turn }))
+}
+
+/// The view under `point_mm` on sheet `sheet` whose lines [`line_shown_at`] leaves out because it
+/// is still to be drawn: what it shows there, if anything, is out of date. None on a drawing held
+/// until it is updated, whose views are picked as they show.
+pub fn view_waiting_at(s: &mut Session, sheet: u64, point_mm: Vec2, band_mm: f64) -> Result<Option<u64>> {
+    let d = s.drawing(CMD)?.clone();
+    let answer = extract(s, sheet)?;
+    let views: Vec<SheetObject> = answer.objects.iter().filter(|o| o.kind == ObjectKind::View).copied().collect();
+    let under = hit(&views, point_mm, band_mm).map(|h| h.object);
+    Ok(under.filter(|view| !held(s, &d) && answer.stale.contains(view)))
 }
 
 /// How near on paper, in mm, a model edge lies to a torus's outline to run along it.
@@ -807,7 +836,8 @@ pub struct FlatHit {
 /// The place of a flat pattern view's flat under `point_mm` on sheet `sheet` of the drawing open,
 /// within `band_mm`: in the view [`hit`] there, when it is a flat pattern view drawn now, the
 /// nearest of its body's straight edges, bend lines and round cut-outs, of two as near the first.
-/// The sheet's views out of date are drawn first when `draw`, as [`line_at`] draws them.
+/// The sheet's views out of date are drawn first when `draw`, as [`line_at`] draws them; else a view
+/// out of date has no places yet, as [`line_shown_at`] leaves out its lines.
 pub fn flat_line_at(s: &mut Session, sheet: u64, point_mm: Vec2, band_mm: f64, draw: bool) -> Result<Option<FlatHit>> {
     let d = s.drawing(CMD)?.clone();
     let answer = if draw {
@@ -820,7 +850,8 @@ pub fn flat_line_at(s: &mut Session, sheet: u64, point_mm: Vec2, band_mm: f64, d
     let views: Vec<SheetObject> = answer.objects.iter().filter(|o| o.kind == ObjectKind::View).copied().collect();
     let Some(view) = hit(&views, point_mm, band_mm).map(|h| h.object) else { return Ok(None) };
     let Some(FlatOf { body, .. }) = d.resolve_view(view).ok().and_then(|resolved| resolved.flat) else { return Ok(None) };
-    if !answer.views.iter().any(|v| v.view == view && v.status == Status::Drawn) {
+    let drawing_soon = !draw && !held(s, &d) && answer.stale.contains(&view);
+    if drawing_soon || !answer.views.iter().any(|v| v.view == view && v.status == Status::Drawn) {
         return Ok(None);
     }
     let centre = views_on(s, &d, sheet)?.into_iter().find(|(id, ..)| *id == view).map(|(.., centre)| centre);
@@ -878,20 +909,20 @@ pub(crate) fn view_shape_now(s: &Session, d: &Drawing, id: u64) -> Option<ShapeN
 /// view's, for a dimension laid out alone to keep off ([`neighbours`]). Not drawn here: drawing every
 /// view of a sheet for one dimension costs as much as the sheet. None when the page hasn't drawn it; the
 /// sheet lays the dimension out again among the boxes it draws. On a preview's copy ([`preview_cache`]),
-/// which the sheet doesn't lay out again, the box the page drew if it would draw it so now, else the view
-/// drawn now: as the sheet will draw it.
+/// the box the page drew if it would draw it so now, none for a view it has never drawn (a preview
+/// follows the pointer on the window's thread), else the view drawn now: as the sheet will draw it.
 fn last_box(s: &Session, d: &Drawing, id: u64) -> Option<Aabb2> {
     let cache = &s.drawing_scenes;
     if cache.drawing == Some(d.id) {
         return cache.views.get(&id).and_then(|entry| entry.drawn.boundary);
     }
     let (_, boxes) = cache.boxes.as_ref().filter(|(drawing, _)| *drawing == d.id)?;
-    boxes.get(&id).copied().or_else(|| drawn_now(s, d, id).and_then(|(boundary, ..)| boundary))
+    boxes.get(&id).copied().unwrap_or_else(|| drawn_now(s, d, id).and_then(|(boundary, ..)| boundary))
 }
 
 /// The cache for a preview's copy of `s` ([`Session::scratch_for_preview`]): the boxes of the open
 /// drawing's views as its page last drew them, from its cache whether active or parked, those it would
-/// draw so now. What [`last_box`] reads there.
+/// draw so now, and no box for those it has never drawn. What [`last_box`] reads there.
 pub(crate) fn preview_cache(s: &Session) -> Cache {
     let Some(open) = s.open_drawing else { return Cache::default() };
     let all = &s.drawing_scenes;
@@ -906,7 +937,9 @@ pub(crate) fn preview_cache(s: &Session) -> Cache {
                 let view = DrawnView::of(s, d, view);
                 !entry.retold && source.fresh(id, &state, &view) && sessions.choice(&view).is_placed()
             };
-            source.views.iter().filter(|(id, entry)| current(**id, entry)).filter_map(|(id, entry)| Some((*id, entry.drawn.boundary?))).collect()
+            let kept = source.views.iter().filter(|(id, entry)| current(**id, entry));
+            let never = d.views.iter().filter(|view| !source.views.contains_key(&view.id));
+            kept.filter_map(|(id, entry)| Some((*id, Some(entry.drawn.boundary?)))).chain(never.map(|view| (view.id, None))).collect()
         }
         _ => BTreeMap::new(),
     };
@@ -1388,9 +1421,10 @@ pub fn as_shown(s: &mut Session, d: &Drawing, sheet: u64) -> Result<SheetScene> 
         record_built(s, d, built.recorded);
         return Ok(built.scene);
     }
-    extract(s, sheet)?;
+    // A file or a reply leaves out no text: here a font to fall back to is waited for.
+    extract_waiting(s, sheet, true)?;
     settle(s, d);
-    let shown = extract(s, sheet)?;
+    let shown = extract_waiting(s, sheet, true)?;
     // A held view's dimensions, notes and balloons are out of date with it: listed after the views,
     // never read again here against its old lines. `stale_dimensions`, `stale_notes` and
     // `stale_balloons` hold those of the views up to date, each list one kind, as do the sheet's
@@ -4021,7 +4055,7 @@ pub struct Cache {
     requested: Option<u64>,
     /// A drawing's view boxes as its page last drew them, by view id, in a preview's copy of the session
     /// ([`preview_cache`]), which keeps no views of its own: what [`last_box`] reads there.
-    boxes: Option<(u64, BTreeMap<u64, Aabb2>)>,
+    boxes: Option<(u64, BTreeMap<u64, Option<Aabb2>>)>,
     /// The bodies pictures are drawn from, for the last world state and design they were read for.
     bodies: Option<Bodies>,
     /// The picture being drawn.
@@ -4895,12 +4929,18 @@ pub fn standing(s: &mut Session, d: &Drawing) -> Standing {
 /// Sheet `sheet` of the drawing open, as the provider last drew it: at once, as nothing is drawn
 /// here. The first call for a sheet gives its border, with every view out of date.
 pub fn extract(s: &mut Session, sheet: u64) -> Result<SheetView> {
+    extract_waiting(s, sheet, false)
+}
+
+/// [`extract`]; `wait`: the fonts its texts fall back to are searched for here, as [`build`] does,
+/// for a reader that keeps what it gets ([`as_shown`]).
+fn extract_waiting(s: &mut Session, sheet: u64, wait: bool) -> Result<SheetView> {
     forget_closed(s);
     let d = s.drawing(CMD)?.clone();
     let state = s.world_state()?;
     let lettering = Lettering::of(s, &d);
     let on = views_on(s, &d, sheet)?;
-    let handed_back = set_waiting_dimensions(s, &d, &on, &state, &lettering);
+    let handed_back = set_waiting_dimensions(s, &d, &on, &state, &lettering, wait);
     let revision = s.revision;
     let has_marks = !d.centre_marks.is_empty()
         || !d.centre_lines.is_empty()
@@ -4928,10 +4968,10 @@ pub fn extract(s: &mut Session, sheet: u64) -> Result<SheetView> {
         Some(last) => (last.cells.clone(), last.text.clone(), last.notes.clone(), last.labels.clone(), last.tables.clone(), false),
         None => {
             let cells = cell_texts(s, &d, sheet);
-            let (text, block_pending) = block_text(record, &lettering, &cells, false)?;
-            let (notes, notes_pending) = sheet_texts(s, &d, sheet, &lettering, false);
-            let (labels, labels_pending) = view_labels(&d, d.views.iter().map(|v| &**v).filter(|v| labels_on(&d, v, sheet)), &lettering, false);
-            let tables = sheet_tables(s, &d, record, &lettering, false);
+            let (text, block_pending) = block_text(record, &lettering, &cells, wait)?;
+            let (notes, notes_pending) = sheet_texts(s, &d, sheet, &lettering, wait);
+            let (labels, labels_pending) = view_labels(&d, d.views.iter().map(|v| &**v).filter(|v| labels_on(&d, v, sheet)), &lettering, wait);
+            let tables = sheet_tables(s, &d, record, &lettering, wait);
             let pending = block_pending || notes_pending || labels_pending || tables.pending;
             (cells, Arc::new(text), Arc::new(notes), Arc::new(labels), Arc::new(tables), pending)
         }
@@ -5843,7 +5883,14 @@ pub(crate) fn finish_new_section(s: &mut Session, staged: StagedSection) {
 /// answered: one read of those alone, kept only when its text is set, so a text still waiting
 /// changes nothing. Says whether it handed any back to its view's job: that text still waits, though
 /// its view, now out of date, no longer counts it.
-fn set_waiting_dimensions(s: &mut Session, d: &Drawing, on: &[(u64, DrawnView, Vec2)], state: &Arc<ModelState>, lettering: &Lettering) -> bool {
+fn set_waiting_dimensions(
+    s: &mut Session,
+    d: &Drawing,
+    on: &[(u64, DrawnView, Vec2)],
+    state: &Arc<ModelState>,
+    lettering: &Lettering,
+    wait: bool,
+) -> bool {
     let revision = s.revision;
     let waiting = s.drawing_scenes.waiting_dimensions(d, on, state, lettering, revision);
     // Those of a view whose copy evaluates the design are read again by its job, with its lines.
@@ -5865,7 +5912,7 @@ fn set_waiting_dimensions(s: &mut Session, d: &Drawing, on: &[(u64, DrawnView, V
         let strokes = centre_strokes.get(&view).map_or(&[][..], Vec::as_slice);
         cache.views.get(&view).map_or_else(ViewShape::default, |e| e.drawn.shape(neighbours, strokes))
     };
-    let lines = draw_dimensions(s, Some(&mut ViewSessions::new(s)), d, &waiting, frame, shape, false);
+    let lines = draw_dimensions(s, Some(&mut ViewSessions::new(s)), d, &waiting, frame, shape, wait);
     let set: Vec<(Annotation, DrawnDimension)> = waiting.into_iter().zip(lines).filter(|(_, drawn)| !drawn.pending).collect();
     let cache = &mut s.drawing_scenes;
     for (record, drawn) in set {

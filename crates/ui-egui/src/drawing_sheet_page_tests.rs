@@ -642,6 +642,65 @@ fn an_open_note_editor_preserves_external_wrap_width_changes_and_saves_an_explic
     );
 }
 
+/// An existing sheet sketch crosses the front view. Shift takes both ends, Esc drops
+/// the uncommitted line, and the next click chooses the side in one undoable step.
+#[test]
+fn shift_click_a_sheet_sketch_for_a_section_then_cancel_or_choose_the_side() {
+    use solidcraft_engine::doc::drawing::view::ViewKind;
+    let (mut h, front) = plate_sheet();
+    let front = solidcraft_engine::doc::ids::decode(&front).unwrap();
+    let sheet = active_sheet(&h.app).unwrap();
+    h.app.run("drawing.sketch.create", json!({"owner": solidcraft_engine::doc::ids::encode(sheet)})).unwrap();
+    h.app.run("sketch.line", json!({"points": [[100,180],[180,180]], "infer": false})).unwrap();
+    h.app.run("sketch.finish", json!({})).unwrap();
+    settle(&mut h);
+    let (before, undo) = (h.app.session.doc.to_json(), h.app.session.undo.len());
+    for cancel in [true, false] {
+        assert!(crate::drawing_workspace::start_section(&mut h.app, front));
+        h.frames(3);
+        h.step(&json!({"click": on_screen(140.0, 180.0), "shift": true})).unwrap();
+        assert_eq!(h.app.session.undo.len(), undo);
+        if cancel {
+            h.step(&json!({"key": "Escape"})).unwrap();
+            assert!(!crate::drawing_workspace::placing_section(&h.app));
+            assert_eq!(h.app.session.doc.to_json(), before);
+        }
+    }
+    click_paper(&mut h, 140.0, 230.0);
+    let drawing = h.app.session.drawing("drawing.inspect").unwrap();
+    let view = drawing.views.iter().find(|v| matches!(v.kind, ViewKind::Section { parent, .. } if parent == front)).unwrap();
+    assert!(drawing.view_centre(view.id).unwrap().y > 180.0);
+    assert_eq!(h.app.session.undo.len(), undo + 1);
+    assert!(!crate::drawing_workspace::placing_section(&h.app));
+    let after = h.app.session.doc.to_json();
+    h.app.run("edit.undo", json!({})).unwrap();
+    assert_eq!(h.app.session.doc.to_json(), before);
+    h.app.run("edit.redo", json!({})).unwrap();
+    assert_eq!(h.app.session.doc.to_json(), after);
+}
+
+/// Shift held from the first click, away from any straight line: the click starts the cut where it
+/// was, as without Shift, and the second one is held level with it.
+#[test]
+fn a_shift_click_away_from_a_line_starts_the_section_there() {
+    use solidcraft_engine::doc::drawing::view::ViewKind;
+    let (mut h, front) = plate_sheet();
+    let front = solidcraft_engine::doc::ids::decode(&front).unwrap();
+    let undo = h.app.session.undo.len();
+    assert!(crate::drawing_workspace::start_section(&mut h.app, front));
+    h.frames(3);
+    // The front view is 50 mm wide about x = 140, so both clicks are beside it.
+    h.step(&json!({"click": on_screen(105.0, 182.0), "shift": true})).unwrap();
+    h.step(&json!({"click": on_screen(175.0, 184.0), "shift": true})).unwrap();
+    assert_eq!(h.app.session.undo.len(), undo, "nothing is made before the side is chosen");
+    click_paper(&mut h, 140.0, 230.0);
+    let drawing = h.app.session.drawing("drawing.inspect").unwrap();
+    let made: Vec<_> = drawing.views.iter().filter(|v| matches!(v.kind, ViewKind::Section { parent, .. } if parent == front)).collect();
+    assert_eq!(made.len(), 1, "the three clicks make one section view");
+    assert_eq!(h.app.session.undo.len(), undo + 1);
+    assert!(!crate::drawing_workspace::placing_section(&h.app));
+}
+
 /// The click that makes a section or a detail view is the tool's own: it never also selects the view
 /// under it, nor opens that view's options. Both tools put themselves away on that click, so the page
 /// asks whether they are in hand before they run, as it asks every other tool. A new detail opens its
@@ -1087,7 +1146,7 @@ fn a_revision_tables_page_adds_edits_and_removes_rows_one_undo_step_each() {
 }
 
 /// A row added in the revision table's window is dated today. A row's Date opens a calendar: a day
-/// picked there, or a date typed above it and entered, is the row's date, one undo step each.
+/// picked there, a date typed above it and entered, or Today, is the row's date, one undo step each.
 #[test]
 fn a_revision_rows_date_is_picked_from_its_calendar_or_typed() {
     let (mut h, table) = sheet_with_revision_table(1);
@@ -1116,6 +1175,14 @@ fn a_revision_rows_date_is_picked_from_its_calendar_or_typed() {
     h.frames(3);
     assert_eq!(dates(&h)[0], "01/02/2027", "the date typed");
     assert_eq!(h.app.session.undo.len(), undo + 2);
+
+    h.step(&json!({"click": {"handle": format!("calendar:revision_date:{key}:cell")}})).unwrap();
+    h.frames(3);
+    h.step(&json!({"click": {"handle": format!("calendar:revision_date:{key}:today")}})).unwrap();
+    h.frames(3);
+    assert_eq!(dates(&h)[0], crate::revision_dialog::today_text(), "Today picks today from another month");
+    assert_eq!(h.app.session.undo.len(), undo + 3);
+    assert!(crate::scenario::handle_at(&format!("calendar:revision_date:{key}:today")).is_none(), "and closes the calendar");
 }
 
 /// A double-click on a parts list on the sheet opens its tool card, as on main: the table window is
@@ -2077,6 +2144,87 @@ fn click_paper(h: &mut Harness, x: f32, y: f32) {
     let at = [paper.left() + paper.width() * x / 420.0, paper.bottom() - paper.height() * y / 297.0];
     h.step(&json!({"click": at})).unwrap();
     h.frames(2);
+}
+
+/// The views of the active sheet still to be drawn.
+fn waiting_views(h: &mut Harness) -> Vec<u64> {
+    let sheet = active_sheet(&h.app).unwrap();
+    let views: Vec<u64> = h.app.session.drawing("drawing.inspect").unwrap().views.iter().map(|view| view.id).collect();
+    let stale = solidcraft_engine::drawing_scene::extract(&mut h.app.session, sheet).unwrap().stale;
+    stale.into_iter().filter(|id| views.contains(id)).collect()
+}
+
+/// A tool's click takes the line of a view already drawn, and leaves the views still to be drawn to
+/// the worker: it draws none of them on the window's thread (#32755). A click on a view still to be
+/// drawn picks nothing and says why.
+#[test]
+fn a_tool_click_takes_a_drawn_view_without_drawing_the_rest() {
+    let (mut h, _) = plate_sheet();
+    let drawing = h.app.session.drawing("drawing.inspect").unwrap().clone();
+    let right = drawing.views.iter().find(|view| matches!(view.kind, solidcraft_engine::doc::drawing::view::ViewKind::Projected { .. })).unwrap().id;
+    let at = drawing.view_centre(right).unwrap();
+    h.app.run("drawing.view.edit", json!({"view": solidcraft_engine::doc::ids::encode(right), "set": {"rotation": 90}})).unwrap();
+    crate::drawing_jobs::hold(&mut h.app);
+    h.frames(2);
+    assert_eq!(waiting_views(&mut h), [right]);
+    // A balloon numbers components, and a centre mark or line takes holes: on the drawn view's
+    // straight edge each says so, which it can only after picking it.
+    for (tool, answer) in [
+        ("drawing.balloon", tr!("ui.drawing_balloon_tool.not_component")),
+        ("drawing.centre_mark", tr!("ui.drawing_centre_mark_tool.not_round")),
+        ("drawing.centre_line", tr!("ui.drawing_centre_line_tool.not_round")),
+    ] {
+        assert!(crate::drawing_workspace::start(&mut h.app, tool), "{tool}");
+        h.frames(4);
+        click_paper(&mut h, 125.0, 175.0);
+        assert_eq!(status(&h), Some(answer), "{tool}");
+        assert_eq!(waiting_views(&mut h), [right], "{tool}");
+        click_paper(&mut h, at.x as f32, at.y as f32 - 5.0);
+        assert_eq!(status(&h), Some(tr!("ui.drawing_tool_view_waiting")), "{tool}");
+        assert_eq!(waiting_views(&mut h), [right], "{tool}");
+        h.step(&json!({"key": "Escape"})).unwrap();
+        h.frames(2);
+    }
+    assert!(crate::drawing_workspace::start(&mut h.app, "drawing.dimension"));
+    h.frames(4);
+    h.app.status = None;
+    click_paper(&mut h, at.x as f32, at.y as f32 - 5.0);
+    assert_eq!(status(&h), Some(tr!("ui.drawing_tool_view_waiting")));
+    assert!(crate::drawing_workspace::dimension::picked_shapes(&h.app).is_empty());
+    click_paper(&mut h, 125.0, 175.0);
+    assert_eq!(crate::drawing_workspace::dimension::picked_shapes(&h.app).len(), 1, "the drawn view's edge is picked");
+    assert_eq!(waiting_views(&mut h), [right]);
+    crate::drawing_jobs::release(&mut h.app);
+    settle(&mut h);
+    assert!(waiting_views(&mut h).is_empty());
+}
+
+/// After the model changes, a view not yet drawn again still shows its old lines: a click there
+/// takes none of them, so no dimension is made of an edge that has since changed. Once the view is
+/// drawn, the same click measures the model as it is (#32755).
+#[test]
+fn a_click_on_a_view_out_of_date_makes_no_dimension_of_its_old_lines() {
+    let (mut h, _) = plate_sheet();
+    crate::drawing_workspace::enter(&mut h.app, false).unwrap();
+    let longer = json!({"length": 50, "width": 80, "height": 20, "corner": [100, 0, 0], "operation": "join", "targets": ["Plate"]});
+    h.app.run("solid.box", longer).unwrap();
+    crate::drawing_workspace::enter(&mut h.app, true).unwrap();
+    crate::drawing_jobs::hold(&mut h.app);
+    assert!(crate::drawing_workspace::start(&mut h.app, "drawing.dimension"));
+    h.frames(4);
+    assert_eq!(waiting_views(&mut h).len(), 2);
+    let before: Vec<u64> = h.app.session.drawing("drawing.inspect").unwrap().dimensions.iter().map(|d| d.id).collect();
+    click_paper(&mut h, 125.0, 175.0);
+    assert_eq!(status(&h), Some(tr!("ui.drawing_tool_view_waiting")));
+    assert!(crate::drawing_workspace::dimension::picked_shapes(&h.app).is_empty());
+    click_paper(&mut h, 125.0, 160.0);
+    assert_eq!(h.app.session.drawing("drawing.inspect").unwrap().dimensions.len(), before.len());
+    assert_eq!(waiting_views(&mut h).len(), 2, "the clicks drew nothing");
+    crate::drawing_jobs::release(&mut h.app);
+    settle(&mut h);
+    click_paper(&mut h, 125.0, 175.0);
+    click_paper(&mut h, 140.0, 160.0);
+    assert_eq!(added_dimension(&mut h, &before)["value"], 150.0);
 }
 
 /// The dimension the tool added last, as inspect reads it.

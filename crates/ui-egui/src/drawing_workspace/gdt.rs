@@ -180,10 +180,10 @@ impl Draft {
 
     /// The frame the fields make, in `standard`: or why they make none yet.
     pub(crate) fn frame(&self, standard: Standard) -> Result<gdt::Frame, String> {
-        let value: f64 = self.tolerance.trim().parse().map_err(|_| tr!("ui.drawing_gdt.tolerance_number").to_owned())?;
+        let value: f64 = crate::ui_kit::parse_number(&self.tolerance).ok_or_else(|| tr!("ui.drawing_gdt.tolerance_number").to_owned())?;
         let projected = match self.projected.trim() {
             "" => None,
-            text => Some(text.parse::<f64>().map_err(|_| tr!("ui.drawing_gdt.projected_number").to_owned())?),
+            text => Some(crate::ui_kit::parse_number(text).ok_or_else(|| tr!("ui.drawing_gdt.projected_number").to_owned())?),
         };
         let datums = self
             .datums
@@ -414,7 +414,12 @@ fn pick(app: &mut SolveApp, sheet: u64, point: Vec2, band: f64, objects: &[Sheet
         let feature = d.controlled_feature(&Controls::Dimension(hit.object));
         return Ok(Some(Picked { view: dimension.view, controls: json!({"dimension": ids::encode(hit.object)}), feature, round: false, end: None }));
     }
-    let Some(hit) = drawing_scene::line_at(&mut app.session, sheet, point, band).map_err(|e| e.to_string())? else { return Ok(None) };
+    // As the sheet shows: a click draws no view on the window's thread.
+    let hit = drawing_scene::line_clicked_at(&mut app.session, sheet, point, band).map_err(|e| e.to_string())?;
+    let Some(hit) = hit else {
+        let waiting = drawing_scene::view_waiting_at(&mut app.session, sheet, point, band).map_err(|e| e.to_string())?;
+        return if waiting.is_some() { Err(tr!("ui.drawing_tool_view_waiting").to_owned()) } else { Ok(None) };
+    };
     let centre = app.session.drawing("drawing.inspect").ok().and_then(|d| d.view_centre(hit.view).ok()).unwrap_or(Vec2::ZERO);
     let controls = match hit.source {
         Source::Edge { edge, .. } => json!({"edge": {"body": hit.body.body, "index": edge, "path": hit.body.path}}),
@@ -1084,6 +1089,8 @@ mod tests {
         assert_eq!(draft.frame(standard).unwrap().text().unwrap(), "⏥ | 0.1");
         draft.tolerance = "x".into();
         assert!(draft.frame(standard).is_err());
+        draft.tolerance = "0,2".into();
+        assert_eq!(draft.frame(standard).unwrap().text().unwrap(), "⏥ | 0.2", "a decimal comma");
         draft.tolerance = "0.05".into();
         draft.characteristic = Characteristic::Position;
         assert!(draft.frame(standard).is_err(), "position on a surface");

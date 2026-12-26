@@ -40,6 +40,7 @@ pub(crate) fn on_sheet(
         match edge_pick::pick(app, sheet, point, band, true) {
             Ok(Some((view, edge))) if markable(app, view, &edge) => mark(app, view, &edge),
             Ok(Some(_)) => app.set_status(tr!("ui.drawing_centre_mark_tool.not_round").to_owned(), true),
+            Ok(None) if edge_pick::say_if_waiting(app, sheet, point, band) => {}
             Ok(None) => say_why_nothing(app, objects, point, band),
             Err(error) => app.set_status(error, true),
         }
