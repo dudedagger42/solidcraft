@@ -3666,3 +3666,77 @@ fn reload_while_open_meshing_is_active_keeps_remember_and_tab_switch_does_not_le
     assert!(!crate::home::remembering(&app.home), "a tab switch drops the other design's picture");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// MEASURING ONLY, never in a pull request: where the Home picture of an opened STEP file goes.
+fn step_picture_diag(name: &str, across: usize) {
+    let dir = scratch(&format!("step-picture-{name}"));
+    let path = dir.join(format!("{name}.step")).to_string_lossy().into_owned();
+    let mut src = solidcraft_engine_app::session();
+    src.execute("sketch.create", &json!({"plane": "XY"})).unwrap();
+    src.execute("sketch.rectangle.two_point", &json!({"p0": [0, 0], "p1": [36, 36]})).unwrap();
+    for x in [4.5, 13.5, 22.5, 31.5] {
+        for y in [9, 27] {
+            src.execute("sketch.circle.center", &json!({"center": [x, y], "radius": 3})).unwrap();
+        }
+    }
+    src.execute("sketch.finish", &json!({})).unwrap();
+    src.execute("solid.extrude", &json!({"distance": 8, "profiles": [{"point": [0.2, 0.2]}], "body_name": "P"})).unwrap();
+    if across > 1 {
+        let body = src.world_state().unwrap().bodies[0].name.clone();
+        let grid = json!({"bodies": [body], "dir1": [1, 0, 0], "count1": across, "spacing1": 40, "dir2": [0, 1, 0], "count2": across, "spacing2": 40});
+        src.execute("solid.pattern.rectangular", &grid).unwrap();
+    }
+    src.execute("file.export", &json!({"path": path})).unwrap();
+    let began = std::time::Instant::now();
+    let mut w = Win::new();
+    let (tx, rx) = std::sync::mpsc::channel();
+    w.app.control_rx = Some(rx);
+    let (open, reply) = crate::control::ControlRequest::new("engine.execute", json!({"command": "doc.open", "params": {"path": path}}));
+    tx.send(open).unwrap();
+    while reply.try_recv().is_err() {
+        w.frame(vec![]);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        assert!(began.elapsed().as_secs() < 400, "{name}: the open");
+    }
+    eprintln!("DIAG {name}: opened after {:.1} s, meshing {}", began.elapsed().as_secs_f64(), crate::open_meshing::active(&w.app));
+    let mut frames = 0;
+    while crate::open_meshing::active(&w.app) && began.elapsed().as_secs() < 500 {
+        w.frame(vec![]);
+        frames += 1;
+    }
+    let world = crate::open_meshing::session_world(&w.app.session);
+    let triangles: usize = world.bodies.iter().map(|b| b.mesh_in_place().0.triangle_count()).sum();
+    eprintln!(
+        "DIAG {name}: meshed after {:.1} s and {frames} frames, still active {}, picture asked for {}, {} bodies, {triangles} triangles",
+        began.elapsed().as_secs_f64(),
+        crate::open_meshing::active(&w.app),
+        crate::home::remembering(&w.app.home),
+        world.bodies.len(),
+    );
+    w.app.home.show(0);
+    let asked = std::time::Instant::now();
+    while crate::home::remembering(&w.app.home) && asked.elapsed().as_secs() < 120 {
+        w.frame(vec![]);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    eprintln!(
+        "DIAG {name}: picture thread ended after {:.1} s (still going {}), stored {:?}, cards ready {}",
+        asked.elapsed().as_secs_f64(),
+        crate::home::remembering(&w.app.home),
+        crate::home::stored_picture(&path),
+        w.app.home.ready_recents(),
+    );
+    let direct = std::time::Instant::now();
+    let drawn = solidcraft_engine::thumbnail::render(&w.app.session).is_some();
+    eprintln!("DIAG {name}: drawn directly {drawn} in {:.1} s", direct.elapsed().as_secs_f64());
+}
+
+#[test]
+fn step_picture_diag_small() {
+    step_picture_diag("small", 1);
+}
+
+#[test]
+fn step_picture_diag_many() {
+    step_picture_diag("many", 30);
+}

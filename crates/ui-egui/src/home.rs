@@ -238,6 +238,12 @@ fn cache_path(key: &str) -> Option<std::path::PathBuf> {
     Some(pictures_dir()?.join(format!("{:016x}.png", h.finish())))
 }
 
+/// The stored picture of the file `key`, when there is one.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn stored_picture(key: &str) -> Option<std::path::PathBuf> {
+    cache_path(key).filter(|p| p.exists())
+}
+
 /// How long a picture no recent design has asked for is kept.
 #[cfg(not(target_arch = "wasm32"))]
 const KEEP_PICTURES: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 3600);
