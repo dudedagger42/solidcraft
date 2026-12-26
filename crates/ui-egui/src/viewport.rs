@@ -5555,7 +5555,7 @@ pub(crate) fn build_sketch_scene(app: &SolveApp, proj: &Proj) -> GpuScene {
                 let col = grid_blend(grid, grid_major, line.major);
                 let wd = 0.7 + 0.3 * line.major;
                 let base = c + across * t;
-                fade.for_each_piece(t, |s0, s1, alpha| {
+                fade.within(line.reach).for_each_piece(t, |s0, s1, alpha| {
                     let col = grid_color(&mut sc, col, line.major, alpha * line.weight);
                     sc.under_line(w3(base + along * s0), w3(base + along * s1), col, wd);
                 });
@@ -30769,6 +30769,54 @@ mod grid_plane_tests {
         let cut = (app.cam.half_height() * 3.0 / major).ceil() * major;
         let farthest = pieces.last().map(|(d, _)| *d).unwrap_or(0.0);
         assert!(farthest < cut, "the grid fades out at {farthest}, short of the cut at {cut}");
+    }
+
+    /// Seen at a slant the grid reaches much further than the view is high, further than the most
+    /// lines a level is drawn with. Those lines used to stop there at most of their strength, a
+    /// straight edge across an empty grid; now the outermost lines are the faintest, at every zoom.
+    #[test]
+    fn a_slanted_grid_has_no_edge_where_its_lines_run_out() {
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(1600.0, 1000.0));
+        let full = f64::from(c4(Tokens::get().grid)[3]);
+        // 15 to 100 mm: a whole decade of zoom but for its ends, with the cross-fades in it.
+        for hh in [15.0, 40.0, 70.0, 88.0, 95.0, 99.0, 105.0, 115.0] {
+            let mut app = SolveApp::new(solidcraft_engine::Session::default(), crate::Services::default());
+            app.ui.show_grid = true;
+            app.ui.perspective = false;
+            app.viewport.set_pixels_per_point(2.0);
+            app.cam.fov = 0.0;
+            app.cam.yaw = 0.0;
+            app.cam.pitch = 0.3_f64.asin();
+            app.cam.target = Vec3::ZERO;
+            app.cam.distance = 1.0;
+            app.cam.distance = hh / app.cam.half_height();
+            let scene = build_sketch_scene(&app, &projection(&app, rect));
+            // The strongest alpha of each line across X, by where it crosses.
+            let mut lines: std::collections::BTreeMap<i64, u8> = Default::default();
+            for l in scene.under.as_chunks::<32>().0 {
+                let f = |at: usize| f32::from_le_bytes(l[at..at + 4].try_into().unwrap());
+                if (f(0) - f(12)).abs() < 1e-4 {
+                    let index = u32::from_le_bytes(l[24..28].try_into().unwrap());
+                    let alpha = scene.palette.get(crate::gpu::PaletteIndex(index)).map_or(0, |c| c[3]);
+                    let strongest = lines.entry((f64::from(f(0)) * 10.0).round() as i64).or_default();
+                    *strongest = (*strongest).max(alpha);
+                }
+            }
+            // The 1 mm lines (0.1 mm ones below the switch) and the 10 mm ones, each on its own.
+            for (kind, step, coarser) in [("1 mm", 10, 100), ("10 mm", 100, i64::MAX)] {
+                let own = || lines.iter().filter(|(x, _)| *x % step == 0 && (coarser == i64::MAX || *x % coarser != 0));
+                let (x, alpha) = own().next_back().expect("the grid is drawn");
+                assert!(
+                    f64::from(*alpha) <= 0.15 * full,
+                    "at a half height of {hh} mm the {kind} lines end at {} mm with an alpha of {alpha} of {full}",
+                    *x as f64 / 10.0
+                );
+            }
+            // The 10 mm lines dim evenly: none is much fainter than the next one further out.
+            let tens: Vec<u8> = lines.iter().filter(|(x, _)| **x >= 0 && *x % 100 == 0).map(|(_, a)| *a).collect();
+            assert!(tens.windows(2).all(|w| w[0] >= w[1]), "at {hh} mm the 10 mm lines dim outwards: {tens:?}");
+            assert!(tens.windows(2).all(|w| f64::from(w[0] - w[1]) <= 0.2 * full), "at {hh} mm no step in the 10 mm lines: {tens:?}");
+        }
     }
 
     /// A nested switch draws the 1 mm lines and the 10 mm lines together. The half height is
