@@ -802,7 +802,7 @@ impl Slot<'_> {
                 // The way it faces is kept; the axis is the new face's, which is what later reads compare.
                 let outline = &mut line.outline;
                 let face = doc.face_reference(model, p, &outline.face.path).map_err(named)?;
-                outline.axis = doc.outline_axis(model, &face).map_err(named)?;
+                outline.axis = outline_axis(s, drawn, &face, cmd)?;
                 outline.face = face;
             }
             (reference, _) => return Err(reference.refused(cmd)),
@@ -821,6 +821,18 @@ impl Slot<'_> {
             Slot::Arm(AngleArm::Outline(_)) => bad(cmd, "this reference is an outline line: give {face: …} of a cylinder or a cone"),
         }
     }
+}
+
+/// The axis an outline line keeps for `face`, read on the session the view `drawn` draws from, as add
+/// and every later read have it: another configuration can turn the face's surface inside its body.
+/// Read on the design itself without a view, or for one whose session can't be made.
+fn outline_axis(s: &Session, drawn: Option<&crate::drawing_view::DrawnView>, face: &ModelFace, cmd: &str) -> Result<[f64; 3]> {
+    let mut sessions = crate::drawing_view::ViewSessions::new(s);
+    let from = match drawn {
+        Some(drawn) => sessions.of(&drawn.view).unwrap_or(s),
+        None => s,
+    };
+    from.doc.outline_axis(&from.model, face).map_err(|why| bad(cmd, why.to_string()))
 }
 
 /// Repairs a reference of the open drawing as `cmd`, the user's own pick for one whose record reads
@@ -996,7 +1008,7 @@ fn attached_kind(
         (Slot::Arm(AngleArm::Outline(line)), AttachPickParam::Face(p)) => {
             let outline = &mut line.outline;
             let face = names.face(p)?;
-            outline.axis = s.doc.outline_axis(&s.model, &face).map_err(|why| bad(ATTACH, why.to_string()))?;
+            outline.axis = outline_axis(s, names.drawn, &face, ATTACH)?;
             outline.face = face;
         }
         (reference, _) => return Err(reference.refused(ATTACH)),

@@ -779,8 +779,9 @@ pub(crate) fn check_face(face: &ModelFace) -> Result<()> {
     check_reference_name(&face.name)
 }
 
-/// The smallest a saved `toward` may be (its largest part): below it no direction can be read off it.
-const MIN_TOWARD: f64 = 1e-9;
+/// The smallest a saved `toward` or `axis` may be (its largest part): below it no direction can be read
+/// off it. Well over the length the geometry still makes a unit vector of, so every one accepted reads.
+const MIN_TOWARD: f64 = 1e-6;
 
 /// An outline line's rules: its face's, and the directions it keeps (`toward`, `axis`), each finite,
 /// not too small to be a direction and not larger than a drawing's numbers are. Neither has to be a
@@ -3720,10 +3721,10 @@ impl<'a> Lookup<'a> {
             OutlineSurface::Cone { on, cone, rays } => {
                 let b = state.bodies.get(on.body).ok_or_else(gone)?;
                 let bounds = b.body.exact_bounds().map_err(|e| Status::Unmeasurable(e.to_string()))?;
-                let reach = cone.apex.dist(bounds.center()) + bounds.size().len() / 2.0;
+                let off = || Status::Unmeasurable(format!("face `{}`'s outline line in this view isn't on it", face.name));
+                let reach = cad_geom::affine::bounds_reach(cone.apex.into(), bounds.min.into(), bounds.max.into()).ok_or_else(off)?;
                 let edges = rim(b, &on.faces);
-                let (near, far) = ray_on(b, cone.apex, cone.axis, rays[i], reach, &on.faces, &edges)?
-                    .ok_or_else(|| Status::Unmeasurable(format!("face `{}`'s outline line in this view isn't on it", face.name)))?;
+                let (near, far) = ray_on(b, cone.apex, cone.axis, rays[i], reach, &on.faces, &edges)?.ok_or_else(off)?;
                 Ok([near, far].map(|t| apply_point(&on.frame, cone.apex + rays[i] * t)))
             }
         }
