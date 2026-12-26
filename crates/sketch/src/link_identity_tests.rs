@@ -2837,10 +2837,11 @@ fn a_lone_offset_put_back_by_its_distance_rebuilds_unchanged() {
     }
 }
 
-/// Guards for the direction of a lone offset: a line read the same way keeps it, and a line
-/// matched by its edge's name is turned once.
+/// Guards for the side of a lone offset: a line read the same way keeps it. So does a line matched
+/// by its edge's name and read the other way: it goes on running the way it did (#38476), so the
+/// offset's direction must not turn as well.
 #[test]
-fn a_rebuild_turns_an_offsets_direction_once_and_only_for_a_turned_line() {
+fn a_lone_offset_of_a_named_line_read_the_other_way_keeps_its_direction_and_side() {
     let names = |n: usize| -> Vec<String> { (0..n).map(|i| format!("edge-{i}")).collect() };
     let below = [Vec2::new(0.0, -2.0), Vec2::new(40.0, -2.0)];
     for (named, turned) in [(false, false), (true, false), (true, true)] {
@@ -2856,7 +2857,7 @@ fn a_rebuild_turns_an_offsets_direction_once_and_only_for_a_turned_line() {
             if named { sk.update_link_named_detail(&link, &fresh, &names(4)).unwrap().rebuilt } else { sk.update_link(&link, &fresh).unwrap() };
         assert!(rebuilt);
         sk.refresh_offsets().unwrap();
-        assert_eq!(sk.offsets[0].sources, vec![(source, true)], "named {named}, turned {turned}");
+        assert_eq!(sk.offsets[0].sources, vec![(source, !turned)], "named {named}, turned {turned}");
         assert_line_at(&sk, &output, below);
     }
 }
