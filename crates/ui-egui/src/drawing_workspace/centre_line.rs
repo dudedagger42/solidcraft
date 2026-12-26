@@ -86,7 +86,7 @@ pub(crate) fn on_sheet(
         draft.picks = None;
     }
     if clicked {
-        match edge_pick::pick(app, sheet, point, band) {
+        match edge_pick::pick(app, sheet, point, band, true) {
             Ok(Some((view, hole))) if super::centre_mark::markable(app, view, &hole) => click_hole(app, &mut draft, (sheet, view), hole),
             Ok(Some(_)) => app.set_status(tr("ui.drawing_centre_line_tool.not_round").to_owned(), true),
             Ok(None) if edge_pick::say_if_waiting(app, sheet, point, band) => {}
