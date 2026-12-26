@@ -3109,6 +3109,37 @@ fn a_fillet_radius_edit_leaves_level_and_measured_lines_where_they_are() {
     }
 }
 
+/// The line into a fillet starts at a linked point that moves away in the same edit, and only then
+/// has room for the new radius. The corner stays on its side, its arc before the upright line.
+#[test]
+fn a_fillet_radius_edit_with_a_moved_link_keeps_the_corner_on_its_side() {
+    let mut sk = Sketch::new();
+    let [link, a, b, top] = [v(80.0, 0.0), v(90.0, 0.0), v(100.0, 10.0), v(100.0, 100.0)].map(|p| sk.add_point(p, None).unwrap());
+    let level = sk.add_line(sk.points[link].pos, sk.points[a].pos, Some(link), Some(a), None).unwrap();
+    let upright = sk.add_line(sk.points[b].pos, sk.points[top].pos, Some(b), Some(top), None).unwrap();
+    let arc = sk.add_arc(v(90.0, 10.0), sk.points[a].pos, sk.points[b].pos, [None, Some(a), Some(b)], None).unwrap();
+    for side in [level, upright] {
+        sk.add_constraint(ConstraintKind::Tangent { a: side, b: arc }, None).unwrap();
+    }
+    sk.add_constraint(ConstraintKind::Horizontal { l: level }, None).unwrap();
+    sk.add_constraint(ConstraintKind::Vertical { l: upright }, None).unwrap();
+    let radius = sk.add_constraint(ConstraintKind::Radius { c: arc, value: 10.0 }, None).unwrap();
+    sk.points[link].fixed = true;
+    assert!(solve(&mut sk).ok());
+
+    let (old, stored) = (sk.driving_values(), sk.points.iter().map(|p| p.pos).collect::<Vec<_>>());
+    sk.points[link].pos = v(0.0, 0.0);
+    sk.constraints.iter_mut().find(|c| c.id == radius).unwrap().kind.set_value(40.0);
+    let report = solve_after_edit(&mut sk, &old, Some(&stored));
+    assert!(report.ok(), "{report:?}");
+    assert!((sk.radius(arc).unwrap() - 40.0).abs() < 1e-6);
+    let CurveKind::Arc { c, a: from, b: to } = sk.curves[arc].kind else { panic!() };
+    assert_eq!((from, to), (a, b), "the arc was turned over");
+    let at = |p: usize| sk.points[p].pos;
+    assert_eq!(at(link), v(0.0, 0.0));
+    assert!(at(a).x > 0.0 && at(a).x < at(b).x && at(c).x < at(b).x && at(b).y < at(top).y, "{:?} {:?} {:?} {:?}", at(a), at(c), at(b), at(top));
+}
+
 /// A triangle with two sides of 100 mm that meet at `angle` degrees, that corner rounded with
 /// `radius`; nothing else is held. Returns the arc.
 fn pointed_triangle(angle: f64, radius: f64) -> (Sketch, usize) {
