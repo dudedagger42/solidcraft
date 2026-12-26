@@ -2057,13 +2057,21 @@ fn tangent_at_point(ctx: &Ctx, face: &GeoRef, point_ref: &GeoRef) -> Result<Plan
     // On the picked face the plane faces as one touching there without a point does: a round
     // surface away from its axis or centre, in a hole too (#36438), any other face out of the
     // material. That side is kept on the faces joined to it, so the plane does not turn over
-    // where a hole's wall meets the round on its rim.
+    // where a hole's wall meets the round on its rim. A wall saved by number keeps the side it
+    // faced then ([`facing_as_saved`]).
     let inward = {
         let on =
             kernel::point_closest(p, &b.body, kernel::Members::Faces(&[picked]))?.ok_or_else(|| bad("the face has no exact surface to touch"))?.to;
-        match touched_face(b, picked) {
+        let inward = match touched_face(b, picked) {
             Touched::Surface(s) => kernel::datum::surface_foot_and_normal(s, on).is_ok_and(|(_, n)| n.dist(out_of(picked, on).unwrap_or(n)) > 1.0),
             Touched::Face(..) => false,
+        };
+        match out_of(picked, on) {
+            Ok(out) => {
+                let n = if inward { -out } else { out };
+                inward != cad_geom::facing::opposed(facing_as_saved(ctx, face, on, n), n)
+            }
+            Err(_) => inward,
         }
     };
     let touch = |f: usize| -> Result<Option<(f64, Plane)>> {
@@ -2102,11 +2110,6 @@ fn tangent_at_point(ctx: &Ctx, face: &GeoRef, point_ref: &GeoRef) -> Result<Plan
     }))
 }
 
-/// The point of face `face` of `b` nearest `at` and the face's unit normal there, both exact:
-/// the kernel's closest point on the face as it is trimmed ([`kernel::point_closest`]) and its
-/// normal at that point ([`kernel::Body::face_normal_at`]), out of the material or, on a
-/// surface body, to the side the face faces. A pick lies on the display mesh, a little off the
-/// face, so the point is found first and the normal taken there (#6074).
 /// Which way a wall saved by number and found again ([`crate::name_lookup::wall_found_again`]) faced
 /// when it was saved, at `on`: `None` for a face found any other way, `Some(None)` where that can't
 /// be worked out any more.
@@ -2126,7 +2129,7 @@ fn saved_wall_normal(doc: &Document, st: &ModelState, component: u64, face: &Geo
 /// what was built on the plane stays on its side (#22855). [`wall_side_note`] says where that isn't known.
 fn facing_as_saved(ctx: &Ctx, face: &GeoRef, on: Vec3, n: Vec3) -> Vec3 {
     match saved_wall_normal(ctx.doc, ctx.st, ctx.component, face, on) {
-        Some(Some(saved)) if saved.dot(n) < 0.0 => -n,
+        Some(Some(saved)) if cad_geom::facing::opposed(saved, n) => -n,
         _ => n,
     }
 }
@@ -2153,6 +2156,11 @@ pub(crate) fn wall_side_note(doc: &Document, st: &ModelState, component: u64, pl
     None
 }
 
+/// The point of face `face` of `b` nearest `at` and the face's unit normal there, both exact:
+/// the kernel's closest point on the face as it is trimmed ([`kernel::point_closest`]) and its
+/// normal at that point ([`kernel::Body::face_normal_at`]), out of the material or, on a
+/// surface body, to the side the face faces. A pick lies on the display mesh, a little off the
+/// face, so the point is found first and the normal taken there (#6074).
 fn face_normal_near(b: &ModelBody, face: usize, at: Vec3) -> Result<(Vec3, Vec3)> {
     let on = kernel::point_closest(at, &b.body, kernel::Members::Faces(&[face]))?.ok_or_else(|| bad("the face has no exact surface to touch"))?.to;
     let n = b.body.face_normal_at(face, on)?.ok_or_else(|| bad("the face has no normal at the point nearest the pick"))?;

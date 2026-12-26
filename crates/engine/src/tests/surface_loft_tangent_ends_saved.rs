@@ -46,6 +46,18 @@ fn what_stands_on_a_tangent_plane_saved_by_0_50_0_stays_on_its_side_of_the_loft_
     }
 }
 
+/// #22855: the same for a plane tangent at a point. SolidCraft 0.72.1 opened the first design above,
+/// whose wall it kept as 0.50.0 had it, and saved it with such a plane and a second peg, `Far`, on it.
+#[test]
+fn what_stands_on_a_plane_through_a_point_of_the_saved_loft_wall_stays_on_its_side() {
+    let mut s = opened("surface-loft-tangent-ends-point-plane-0.72.1.sc");
+    let saved = [middle(&mut s, "Peg"), middle(&mut s, "Far")];
+    assert!(saved.iter().all(|p| p.dist(Vec3::new(3.1, 0.0, 0.0)) < 0.02), "saved inside: {saved:?}");
+    second_end_to_position(&mut s);
+    let now = [middle(&mut s, "Peg"), middle(&mut s, "Far")];
+    assert!(now.iter().zip(&saved).all(|(now, saved)| now.dist(*saved) < 0.02), "moved from {saved:?} to {now:?}");
+}
+
 /// Where the side the wall faced can't be worked out, the plane says so: a loft saved before
 /// `faced` may have had walls of the older plain loft.
 #[test]

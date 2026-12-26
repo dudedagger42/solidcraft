@@ -80,6 +80,28 @@ pub fn opposed(a: Vec3, b: Vec3) -> bool {
     a.dot(b) < 0.0
 }
 
+/// Whether a sheet lies on the left of its edge, which runs along `run`, seen from the side its
+/// normal `normal` at the point `on` of that edge points to. `nearest` gives the point of the sheet
+/// nearest a point: a small step off the edge stays on the sheet on the side where it lies, and
+/// falls back to the edge on the other. `None` where neither side, or both, hold the sheet, and
+/// where the run has no length or goes along the normal.
+pub fn lies_left(
+    run: [Vec3; 2],
+    on: Vec3,
+    normal: Vec3,
+    nearest: impl Fn(Vec3) -> Option<Vec3>,
+) -> Option<bool> {
+    let along = run[1] - run[0];
+    let left = normal.cross(along).normalized()?;
+    let step = along.len() * 0.05;
+    let holds = |side: Vec3| Some((nearest(on + side * step)? - on).dot(side) > step * 0.5);
+    match (holds(left)?, holds(-left)?) {
+        (true, false) => Some(true),
+        (false, true) => Some(false),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -93,6 +115,22 @@ mod tests {
         let x = v(1.0, 0.0, 0.0);
         assert!(opposed(x, v(-1.0, 0.0, 0.0)) && opposed(x, v(-0.1, 5.0, 0.0)));
         assert!(!opposed(x, x) && !opposed(x, v(0.0, 1.0, 0.0)) && !opposed(x, v(0.1, 5.0, 0.0)));
+    }
+
+    #[test]
+    fn a_sheet_lies_left_of_its_edge_by_the_side_it_is_seen_from() {
+        // The half plane y >= 0, its edge along x: seen from above, left of an edge that runs to +x.
+        let (o, x, z) = (Vec3::ZERO, v(2.0, 0.0, 0.0), v(0.0, 0.0, 1.0));
+        let half = |p: Vec3| Some(v(p.x, p.y.max(0.0), 0.0));
+        assert_eq!(lies_left([o, x], o, z, half), Some(true));
+        assert_eq!(lies_left([x, o], o, z, half), Some(false));
+        assert_eq!(lies_left([o, x], o, -z, half), Some(false));
+        // On both sides, on neither, with no run, along the normal, and with no nearest point.
+        assert_eq!(lies_left([o, x], o, z, |p| Some(v(p.x, p.y, 0.0))), None);
+        assert_eq!(lies_left([o, x], o, z, |p| Some(v(p.x, 0.0, 0.0))), None);
+        assert_eq!(lies_left([o, o], o, z, half), None);
+        assert_eq!(lies_left([o, z], o, z, half), None);
+        assert_eq!(lies_left([o, x], o, z, |_| None), None);
     }
 
     #[test]

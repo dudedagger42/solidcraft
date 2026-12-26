@@ -3303,26 +3303,17 @@ pub(crate) fn blended_loft_wall_turned(doc: &Document, st: &ModelState, componen
         [a, b] if a.dist(*b) > 1e-6 => Some((*a, *b)),
         _ => None,
     })?;
-    let chord = from.dist(to);
-    let along = (to - from).normalized()?;
     let nearest = |p: Vec3| {
         let on = |&face: &usize| Some((face, kernel::point_closest(p, &b.body, kernel::Members::Faces(&[face])).ok()??.to));
         faces.iter().filter_map(on).min_by(|(_, x), (_, y)| x.dist(p).total_cmp(&y.dist(p)))
     };
     let (face, on) = nearest(from)?;
-    if on.dist(from) > chord * 1e-3 + 1e-6 {
+    if on.dist(from) > from.dist(to) * 1e-3 + 1e-6 {
         return None;
     }
     let now = b.body.face_normal_at(face, on).ok()??;
-    let side = along.cross(now).normalized()?;
-    // A small step to one side of the section stays on the wall; to the other it falls back to the section.
-    let step = chord * 0.05;
-    let stands = |way: f64| nearest(on + side * (way * step)).map(|(_, q)| (q - on).dot(side) * way > step * 0.5);
-    match (stands(1.0)?, stands(-1.0)?) {
-        (true, false) => Some(false),
-        (false, true) => Some(true),
-        _ => None,
-    }
+    // The old wall lay on the right of its first section, seen from the side it faced.
+    cad_geom::facing::lies_left([from, to], on, now, |p| nearest(p).map(|(_, q)| q))
 }
 
 /// A multi-section blend: every section as frames, a body's end held past G0 read off the face its
