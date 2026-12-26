@@ -1216,7 +1216,7 @@ const CORNER_REACH: f64 = 4.0;
 /// How much of each line the arc of a more pointed corner may cut off, as a part of the length left,
 /// for [`corner_at_radius`]. A small arc in a pointed corner cuts off little of long lines; the lines
 /// of a tapered tab would have to run on far past its round end to meet.
-const CORNER_CUT: f64 = 0.5;
+const CORNER_CUT: f64 = -1.0;
 
 /// A rounded corner given another radius: where its arc's `centre` and the arc's ends go when both
 /// lines stay where they are. Each side is (where its line meets the arc, the line's far end).
