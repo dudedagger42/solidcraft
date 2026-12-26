@@ -29,6 +29,7 @@ use solidcraft_engine::{
         drawing::{dimension::RoundFace, flat_ref::FlatRef},
         ids,
     },
+    drawing_view::CHORD_MM,
     geom::{Seg2Geom, Vec2Geom},
 };
 use solidcraft_theme::Tokens;
@@ -203,9 +204,10 @@ fn measured_round(app: &SolveApp, view: u64, picked: &Picked) -> Option<Shape> {
 /// A circle the view shows as an ellipse (a tilted circle's edge, #33120) is picked all the same
 /// where the engine finds its centre: it pairs with a line or a circle by that centre, though it has
 /// no radius in this view to measure alone ([`Shape::Ellipse`]). Its centre on paper only tells which
-/// way a dimension between two centres runs, and is exact only for a closed stroke (the middle of
-/// its bounds); an arc of the ellipse, drawn where hidden lines cut it, has no centre that three of
-/// its points give, so none is read and such a pair measures aligned.
+/// way a dimension between two centres runs ([`centres_axis`]). It is the middle of a closed stroke's
+/// bounds, as near as the view's chords follow the ellipse; an arc of the ellipse, drawn where hidden
+/// lines cut it, has no centre that three of its points give, so none is read and such a pair
+/// measures aligned.
 fn centre_round(app: &SolveApp, picked: &Picked) -> Option<Shape> {
     if !picked.has_centre(app, None) {
         return None;
@@ -231,6 +233,16 @@ fn paper_centre(shape: Shape) -> Option<Vec2> {
         Shape::Ellipse(centre) => centre,
         _ => None,
     }
+}
+
+/// Which way a dimension between two centres runs, one of them read from an ellipse's stroke. The
+/// view draws an ellipse as chords within [`CHORD_MM`] of it, so the middle of its bounds is off by up
+/// to half of that, and of two such centres by up to all of it: centres no further than that from
+/// level or upright count as in line and measure aligned. By [`linear_axis`] alone, two level circles
+/// with the text past one of them would measure the few microns between their readings.
+fn centres_axis(c: Vec2, d: Vec2, at: Vec2) -> LinearAxis {
+    let off = d - c;
+    if off.x.abs() <= CHORD_MM || off.y.abs() <= CHORD_MM { LinearAxis::Aligned } else { linear_axis(c, d, at) }
 }
 
 /// The centre on paper of the circle through a stroke's start, a point in its middle and its end,
@@ -332,9 +344,12 @@ pub(crate) fn kind_for(app: &SolveApp, view: u64, picks: &[Picked], at: Vec2) ->
                 json!({"linear": {"a": first.centre(), "b": second.end(app, view)?, "direction": across((q - p).normalized()?)}})
             }
             (a, b) if is_round(a) && is_round(b) && first.has_centre(app, Some(view)) && second.has_centre(app, Some(view)) => {
-                let direction = match (paper_centre(a), paper_centre(b)) {
-                    (Some(c), Some(d)) => axis_name(linear_axis(c, d, at)),
-                    _ => "aligned",
+                let direction = match (a, b) {
+                    (Shape::Round(c), Shape::Round(d)) => axis_name(linear_axis(c, d, at)),
+                    _ => match (paper_centre(a), paper_centre(b)) {
+                        (Some(c), Some(d)) => axis_name(centres_axis(c, d, at)),
+                        _ => "aligned",
+                    },
                 };
                 json!({"linear": {"a": first.centre(), "b": second.centre(), "direction": direction}})
             }
@@ -697,12 +712,14 @@ pub(crate) fn on_sheet(app: &mut SolveApp, painter: &egui::Painter, at: OnScreen
         // picked as round when the engine measures its radius all the same ([`measured_round`]),
         // or as an ellipse when the engine finds its centre ([`centre_round`]); otherwise the tool
         // says it can't be dimensioned rather than pick it.
+        let mut refused = false;
         let hit = match hit {
             Some((view, picked)) if picked.shape == Shape::Other && !picked.is_outline() => match measured_round(app, view, &picked) {
                 Some(shape) => Some((view, Picked { shape, ..picked })),
                 None if let Some(shape) = centre_round(app, &picked) => Some((view, Picked { shape, ..picked })),
                 None => {
                     app.set_status(tr!("ui.drawing_dimension_tool.curve"), true);
+                    refused = true;
                     None
                 }
             },
@@ -718,6 +735,9 @@ pub(crate) fn on_sheet(app: &mut SolveApp, painter: &egui::Painter, at: OnScreen
         }
         match (&mut draft, hit) {
             _ if no_size => {}
+            // A refused curve after a pick that still waits for its second line: the reason stays,
+            // rather than give way to the request for a second line.
+            (Some(d), None) if refused && d.waits_for_second() => {}
             // A first pick, or another edge of the same view as the first.
             (None, Some((view, picked))) => {
                 let round_end = RoundEnd::Centre;
@@ -807,6 +827,24 @@ mod tests {
         let state = app.session.model.state();
         let mesh = state.body("Block").unwrap().mesh();
         mesh.edges.iter().position(|line| line.iter().all(|p| on(*p))).unwrap()
+    }
+
+    /// Two level centres read from ellipses, which the view draws as chords: a reading a few microns
+    /// off level still measures between them with the text past one end, where [`linear_axis`] alone
+    /// would measure those microns. Centres clearly off level keep its rule.
+    #[test]
+    fn centres_read_from_ellipses_are_level_within_the_views_chords() {
+        let (c, past) = (Vec2::new(100.0, 150.0), Vec2::new(160.0, 151.0));
+        for off in [0.004, -0.004, 0.009] {
+            let level = Vec2::new(130.0, 150.0 + off);
+            assert_eq!(linear_axis(c, level, past), LinearAxis::Vertical, "what the reading alone gives, {off} off");
+            assert_eq!(centres_axis(c, level, past), LinearAxis::Aligned, "level, {off} off");
+            let upright = Vec2::new(100.0 + off, 180.0);
+            assert_eq!(centres_axis(c, upright, Vec2::new(101.0, 210.0)), LinearAxis::Aligned, "upright, {off} off");
+        }
+        let apart = Vec2::new(130.0, 150.5);
+        assert_eq!(centres_axis(c, apart, past), LinearAxis::Vertical);
+        assert_eq!(centres_axis(c, apart, Vec2::new(115.0, 160.0)), LinearAxis::Aligned);
     }
 
     /// The id of the view `drawing.view.base` replied with, as a pick's draft keeps it.

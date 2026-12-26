@@ -2613,6 +2613,68 @@ fn dimension_tool_pairs_two_tilted_circles_by_their_centres() {
     assert_eq!(read["text"], format!("{:.2}", 20.0 * (2.0f64 / 3.0).sqrt()), "{read}");
 }
 
+/// #33120: with a tilted circle picked, a click on a curve that can't be dimensioned says so, and the
+/// circle stays picked; asking for a second line there would hide the reason. A boss's round side
+/// runs into an upright cylinder's, which meet in a curve that is no circle.
+#[test]
+fn dimension_tool_keeps_the_reason_a_curve_is_refused_after_a_tilted_circle() {
+    use crate::drawing_workspace::{dimension::picked_shapes, edge_pick::Shape};
+    use solidcraft_engine::drawing_scene::line_at;
+    use solidcraft_kernel::hlr::Source;
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    h.call("ui.resize", json!({"width": 1400, "height": 900}));
+    h.app.run("solid.cylinder", json!({"radius": 8, "height": 40, "base": [0, 0, 0], "axis": "Z", "body_name": "Post"})).unwrap();
+    // Out of both sides of the post, so the view shows a crossing curve whichever way it looks.
+    let boss = json!({"radius": 5, "height": 60, "base": [-30, 0, 20], "axis": "X", "operation": "join", "targets": ["Post"]});
+    h.app.run("solid.cylinder", boss).unwrap();
+    h.app.run("drawing.create", json!({})).unwrap();
+    h.app.run("drawing.view.base", json!({"sheet": "Sheet 1", "view": "iso", "scale": "1:1", "position_mm": [200, 150]})).unwrap();
+    crate::drawing_workspace::enter(&mut h.app, true).unwrap();
+    settle(&mut h);
+    let drawing = h.app.session.drawing("drawing.inspect").unwrap().clone();
+    let sheet = drawing.sheets[0].id;
+    let shown = solidcraft_engine::drawing_scene::as_shown(&mut h.app.session, &drawing, sheet).unwrap();
+    // How far the model edge drawn at a point reaches along x and along z.
+    let mut reach = |at: Vec2| -> Option<(f64, f64)> {
+        let hit = line_at(&mut h.app.session, sheet, at, 0.01).unwrap()?;
+        let Source::Edge { edge, .. } = hit.source else { return None };
+        let state = h.app.session.model.state();
+        let mesh = state.body("Post").unwrap().mesh();
+        let line = &mesh.edges[edge];
+        let span = |of: fn(&cad_values::Vec3) -> f64| {
+            let (lo, hi) = line.iter().map(of).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
+            hi - lo
+        };
+        Some((span(|p| p.x), span(|p| p.z)))
+    };
+    let (mut rim, mut crossing) = (None, None);
+    for item in shown.scene.groups.iter().flat_map(|g| &g.items) {
+        let Item::Stroke { path, .. } = item else { continue };
+        let at = path[path.len() / 2].point_at(0.5);
+        match reach(at) {
+            // The post's own rims lie flat; its top one is the highest on paper.
+            Some((x, z)) if x > 15.0 && z < 1e-6 && rim.is_none_or(|r: Vec2| at.y > r.y) => rim = Some(at),
+            // The curve bends in x as it climbs, unlike a rim of the boss.
+            Some((x, z)) if x > 0.5 && x < 15.0 && z > 1.0 => crossing = Some(at),
+            _ => {}
+        }
+    }
+    let (rim, crossing) = (rim.expect("the view draws the post's top rim"), crossing.expect("the view draws a crossing curve"));
+    assert!(crate::drawing_workspace::start(&mut h.app, "drawing.dimension"));
+    h.frames(4);
+    let before = h.app.session.drawing("drawing.inspect").unwrap().dimensions.len();
+    click_paper(&mut h, rim.x as f32, rim.y as f32);
+    assert!(matches!(picked_shapes(&h.app)[..], [Shape::Ellipse(_)]), "{:?}", picked_shapes(&h.app));
+    click_paper(&mut h, crossing.x as f32, crossing.y as f32);
+    assert_eq!(status(&h), Some(tr!("ui.drawing_dimension_tool.curve")));
+    assert!(matches!(picked_shapes(&h.app)[..], [Shape::Ellipse(_)]), "the circle stays picked: {:?}", picked_shapes(&h.app));
+    // A click on the empty sheet still asks for the second line.
+    click_paper(&mut h, 60.0, 60.0);
+    assert_eq!(status(&h), Some(tr!("ui.drawing_dimension_tool.second")));
+    assert_eq!(h.app.session.drawing("drawing.inspect").unwrap().dimensions.len(), before, "nothing is placed");
+}
+
 /// A Ø12 rod 100 long along X, seen side on in a 1:2 front view centred at (140, 180) on A3: on paper
 /// its two outline lines (silhouettes, not edges) run from x = 115 to 165 at y = 177 and 183, and its
 /// ends, circles seen edge on, are the edges x = 115 and x = 165. The Dimension tool is on.
