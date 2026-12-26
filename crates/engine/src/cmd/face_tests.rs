@@ -954,6 +954,106 @@ fn offset_face_inside_a_round_groove_moves_only_the_faces_picked() {
     assert!((total - 2.0 * (whole - inside(0.5))).abs() < 2e-3, "the cap and its mirrored copy: {total}");
 }
 
+/// The volume a face moved `d` down takes inside (`side` -1) or outside (1) of a round groove of
+/// radius `major`, tube `minor`, centred on the face: the layer within r = major + side *
+/// sqrt(minor^2 - z^2), z from 0 to `d`.
+#[cfg(feature = "solidcore")]
+fn groove_layer(major: f64, minor: f64, d: f64, side: f64) -> f64 {
+    let root = (d * (minor * minor - d * d).sqrt() + minor * minor * (d / minor).det_asin()) / 2.0;
+    PI * ((major * major + minor * minor) * d - d * d * d / 3.0 + side * 2.0 * major * root)
+}
+
+/// What Offset Face "Lower" takes from body `P`, which must be `want` with no feature failing.
+#[cfg(feature = "solidcore")]
+fn lower_takes(s: &mut Session, want: f64, what: &str) {
+    let after = body_volume(s, "P");
+    assert_eq!(failures(s), Vec::<String>::new(), "{what}");
+    run(s, "timeline.suppress", json!({"feature": "Lower", "suppressed": true}));
+    let got = body_volume(s, "P") - after;
+    run(s, "timeline.suppress", json!({"feature": "Lower", "suppressed": false}));
+    assert!((got - want).abs() < 1e-3, "{what}: {got} mm³ taken, by hand {want}");
+}
+
+/// A plate with round groove `First` in its top and Offset Face `Lower` on `faces`, picked while
+/// groove `Later` (its centre and radii) was suppressed. `Later` comes before `First` in the
+/// timeline when `later_first`.
+#[cfg(feature = "solidcore")]
+fn grooved_plate(faces: Value, later: ([f64; 3], f64, f64), later_first: bool) -> Session {
+    let mut s = Session::default();
+    run(
+        &mut s,
+        "solid.box",
+        json!({"corner": [0, 0, 0], "length": 129.879, "width": 67.188, "height": 29.622, "operation": "new", "body_name": "P"}),
+    );
+    let (center, major, minor) = later;
+    let later = json!({"center": center, "major": major, "minor": minor, "operation": "cut", "targets": ["P"], "name": "Later"});
+    let first = json!({"center": [32, 33.594, 29.622], "major": 12.003, "minor": 2.427, "operation": "cut", "targets": ["P"], "name": "First"});
+    let grooves = if later_first { [later, first] } else { [first, later] };
+    for groove in grooves {
+        run(&mut s, "solid.torus", groove);
+    }
+    run(&mut s, "timeline.suppress", json!({"feature": "Later", "suppressed": true}));
+    run(&mut s, "solid.offset_face", json!({"body": "P", "faces": faces, "distance": -0.767, "name": "Lower"}));
+    run(&mut s, "timeline.suppress", json!({"feature": "Later", "suppressed": false}));
+    s
+}
+
+/// #40984: a later round groove takes the top's own name to the face inside it. Offset Face still
+/// moves the face picked inside the first groove, also after that groove moved away from the saved
+/// point, and asks for the face again when the groove is gone. A design that did not save the faces
+/// around its pick finds it by name, as before.
+#[cfg(feature = "solidcore")]
+#[test]
+fn offset_face_keeps_its_piece_when_a_later_groove_takes_the_faces_name() {
+    let d = 0.767;
+    let picked = groove_layer(12.003, 2.427, d, -1.0);
+    let other = groove_layer(9.041, 2.526, d, -1.0);
+    let pick = json!([[32.5, 34.594, 29.622]]);
+    let second = ([90.0, 33.594, 29.622], 9.041, 2.526);
+    for later_first in [true, false] {
+        let mut s = grooved_plate(pick.clone(), second, later_first);
+        for command in ["edit.undo", "edit.undo", "edit.redo", "edit.redo"] {
+            run(&mut s, command, json!({}));
+        }
+        lower_takes(&mut s, picked, "with the later groove, the offset undone and redone");
+        let mut opened = Session::new(Document::from_json(&s.doc.to_json()).unwrap());
+        lower_takes(&mut opened, picked, "opened again");
+        run(&mut s, "timeline.edit", json!({"feature": "First", "set": {"center": [60, 33.594, 29.622]}}));
+        lower_takes(&mut s, picked, "the groove moved off the saved point");
+    }
+
+    let mut s = grooved_plate(pick.clone(), second, true);
+    let mut old = s.doc.as_ref().clone();
+    assert!(old.features.iter().any(|f| !f.piece_bounds.is_empty()), "the pick keeps the faces around it");
+    old.features.iter_mut().for_each(|f| f.piece_bounds.clear());
+    let mut old = Session::new(Document::from_json(&old.to_json()).unwrap());
+    lower_takes(&mut old, other, "a design without the faces around its pick");
+
+    run(&mut s, "timeline.suppress", json!({"feature": "First", "suppressed": true}));
+    s.refresh();
+    let refused = failures(&s);
+    assert!(refused.len() == 1 && refused[0].contains("reselect it"), "the picked face is gone: {refused:?}");
+}
+
+/// #40984: the whole bottom, picked with the face inside the groove, stays the whole bottom when a
+/// later groove splits it.
+#[cfg(feature = "solidcore")]
+#[test]
+fn offset_face_keeps_a_whole_face_whole_beside_a_pick_of_one_piece() {
+    let d = 0.767;
+    let (major, minor) = (9.041, 2.526);
+    let top = groove_layer(12.003, 2.427, d, -1.0);
+    // The bottom less the part of its layer the groove has already taken.
+    let bottom = 129.879 * 67.188 * d - (groove_layer(major, minor, d, 1.0) - groove_layer(major, minor, d, -1.0));
+    let faces = json!([[32.5, 34.594, 29.622], [110, 20, 0]]);
+    for later_first in [true, false] {
+        let mut s = grooved_plate(faces.clone(), ([64.0, 33.594, 0.0], major, minor), later_first);
+        lower_takes(&mut s, top + bottom, "the bottom grooved");
+        let mut opened = Session::new(Document::from_json(&s.doc.to_json()).unwrap());
+        lower_takes(&mut opened, top + bottom, "opened again");
+    }
+}
+
 /// A 3.5 mm boss on a plate with a coaxial 1.75 mm through bore. The plate makes the display
 /// chord tolerance large compared with a pick 0.05 mm from either circular rim of its end.
 fn annular_boss(s: &mut Session) {

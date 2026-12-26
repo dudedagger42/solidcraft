@@ -3903,12 +3903,13 @@ fn split_face_own_name(n: &str) -> String {
 /// For a face list's stored name that is the own name of a face now split into pieces
 /// ([`name_whole_split_faces`]): each piece, as `(body index, face index, point)`, with a point
 /// clear of the piece's edges nearest the saved pick `p`. `None` for a piece name, a face that is
-/// whole, or pieces on several bodies.
-pub(crate) fn whole_split_face_points(st: &ModelState, name: &str, p: Vec3) -> Option<Vec<(usize, usize, Vec3)>> {
+/// whole, or pieces on several bodies. A face split on the body `body` names is taken there,
+/// whatever other bodies have faces of that name.
+pub(crate) fn whole_split_face_points(st: &ModelState, body: Option<&str>, name: &str, p: Vec3) -> Option<Vec<(usize, usize, Vec3)>> {
     if split_face_own_name(name) != name {
         return None;
     }
-    let (bi, pieces) = split_face_pieces(st, name)?;
+    let (bi, pieces) = pieces_of_pick(st, body, name)?;
     let b = st.bodies.get(bi)?;
     let names = naming::names(b);
     pieces
@@ -3919,6 +3920,72 @@ pub(crate) fn whole_split_face_points(st: &ModelState, name: &str, p: Vec3) -> O
             Some((bi, face, hit.pick_point(st, p)))
         })
         .collect()
+}
+
+/// The body and the faces of the pieces of the face named `name`: on the body `body` names when it
+/// is split there, else as [`split_face_pieces`] finds them.
+fn pieces_of_pick(st: &ModelState, body: Option<&str>, name: &str) -> Option<(usize, Vec<usize>)> {
+    let named = body.and_then(|n| st.bodies.iter().position(|b| b.name == n)).and_then(|i| {
+        let pieces = split_pieces_on(st.bodies.get(i)?, name);
+        (!pieces.is_empty()).then_some((i, pieces))
+    });
+    named.or_else(|| split_face_pieces(st, name))
+}
+
+/// What [`crate::Feature::piece_bounds`] saves for a pick of the face named `name`: for the piece of
+/// a split face that has the face's own name, the names of the faces around it; no names for a face
+/// that is whole. `None` for any other pick, whose name says which piece it is.
+pub(crate) fn pick_bounds(st: &ModelState, body: Option<&str>, name: &str) -> Option<Vec<String>> {
+    if !whole_face_name(name) || split_face_own_name(name) != name {
+        return None;
+    }
+    let Some((bi, pieces)) = pieces_of_pick(st, body, name) else { return Some(Vec::new()) };
+    let b = st.bodies.get(bi)?;
+    let names = naming::face_names(b);
+    let piece = pieces.into_iter().find(|&f| names.get(f).is_some_and(|n| n == name))?;
+    let around = solidcraft_kernel::face_neighbours(&b.body, piece);
+    let mut bounds: Vec<String> = around.into_iter().filter_map(|f| names.get(f)).map(|n| split_face_own_name(n)).filter(|n| !n.is_empty()).collect();
+    bounds.sort_unstable();
+    bounds.dedup();
+    (!bounds.is_empty()).then_some(bounds)
+}
+
+/// The face a pick of one piece of the split face `name` means now, by the names of the faces that
+/// were around it (`bounds`, from [`pick_bounds`]); `hit` is what the name and the saved point `p`
+/// find. The one piece with exactly those faces around it is the piece picked, wherever it went and
+/// whatever its name is now. Else `hit` stands while its piece touches more of them than any other
+/// piece does, and `None` (pick it again) when it does not. `hit` for a face that is not split.
+pub(crate) fn piece_between(st: &ModelState, body: Option<&str>, name: &str, p: Vec3, bounds: &[String], hit: Option<FaceHit>) -> Option<FaceHit> {
+    let Some((bi, pieces)) = pieces_of_pick(st, body, name) else { return hit };
+    let b = st.bodies.get(bi)?;
+    let names = naming::names(b);
+    // Whether face `k` is the saved face: it answers to the name (a piece of it does too), or it is
+    // the fillet or chamfer on the edge between that face and the picked one.
+    let is = |k: usize, saved: &str| {
+        crate::history_names::matches(&names, k, saved).is_some_and(exactly)
+            || names.faces.get(k).is_some_and(|n| crate::history_names::rounds_the_edge(n, name, saved))
+    };
+    // Each piece: how many of the saved faces it touches, and whether it has those and no other.
+    let around: Vec<(usize, usize, bool)> = pieces
+        .into_iter()
+        .map(|face| {
+            let near = solidcraft_kernel::face_neighbours(&b.body, face);
+            let touched = bounds.iter().filter(|saved| near.iter().any(|&k| is(k, saved))).count();
+            let same = touched == bounds.len() && near.iter().all(|&k| bounds.iter().any(|saved| is(k, saved)));
+            (face, touched, same)
+        })
+        .collect();
+    let mut same = around.iter().filter(|piece| piece.2);
+    if let (Some(&(face, ..)), None) = (same.next(), same.next()) {
+        if let Some(hit) = hit.filter(|hit| hit.body == bi && hit.face == face) {
+            return Some(hit);
+        }
+        let point = b.body.closest_to_point(&[face], &[], p.into()).ok().flatten()?.to.into();
+        return Some(FaceHit { body: bi, face, point, verified: names.verified(face), on_point: false });
+    }
+    let hit = hit.filter(|hit| hit.body == bi)?;
+    let touched = around.iter().find(|piece| piece.0 == hit.face)?.1;
+    (touched > 0 && around.iter().all(|piece| piece.0 == hit.face || piece.1 < touched)).then_some(hit)
 }
 
 /// The piece of a split face nearest `p`, `(body index, face index)`, for a point that lies on none

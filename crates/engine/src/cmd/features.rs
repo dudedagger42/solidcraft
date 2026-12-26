@@ -1783,6 +1783,8 @@ pub(super) fn add_feature_in(s: &mut Session, p: &Value, kind: FeatureKind, worl
     // A Tab and Slot made now keeps its plates' face history (#26957).
     let plate_face_history = matches!(kind, FeatureKind::TabSlot { .. });
     let one_piece = solidcraft_doc::offset_face_names_one_piece(&s.model.state(), &kind, &face_names);
+    // A pick of one piece of a split face keeps the faces around it (#40984).
+    let piece_bounds = solidcraft_doc::offset_face_piece_bounds(&s.doc, &s.model.state(), &kind, &face_names, s.active_component);
     // A picked sheet of a Midsurface keeps the walls it is between (#39192).
     let sheet_walls = solidcraft_doc::sheet_walls(&s.doc, &s.model.state(), &kind, &face_names, s.active_component);
     let comp = s.active_component;
@@ -1802,6 +1804,7 @@ pub(super) fn add_feature_in(s: &mut Session, p: &Value, kind: FeatureKind, worl
         f.face_names = face_names;
         f.plain_face_names = false;
         f.piece_face_names = one_piece;
+        f.piece_bounds = piece_bounds;
         f.profile_frame = profile_frame;
     }
     s.doc_mut().name_feature_inputs(id);

@@ -7537,6 +7537,20 @@ pub struct SheetWalls {
     pub unsure: bool,
 }
 
+/// A pick of an Offset Face that means one piece by a split face's own name
+/// ([`Feature::piece_bounds`]): the pick, as the name in `face_names` and its point, and the names
+/// of the faces that shared an edge with the face picked. A pick with another name or point is
+/// another pick, and this says nothing of it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PieceBounds {
+    pub face: String,
+    pub at: Vec3,
+    /// Sorted, each the name of the whole face (no piece qualifiers). Empty: the face picked was
+    /// whole, and the pick stands for every piece it is split into later.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bounds: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Feature {
     pub id: u64,
@@ -7583,6 +7597,11 @@ pub struct Feature {
     /// made now that picks a piece keeping the face's own name, without the other pieces.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub piece_face_names: bool,
+    /// The faces around each piece picked by an Offset Face with `piece_face_names` (#40984): a
+    /// later edit can give the face's own name to another piece. Set when the faces are picked; a
+    /// design without it finds them by name alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub piece_bounds: Vec<PieceBounds>,
     /// The names this feature still has from before format 52 of the caps of two-sided extrudes, which
     /// those builds named otherwise ([`crate::old_cap_names`]). Given their name of today when the
     /// design opens; one that could not be stays here and is read the old way.
@@ -10973,6 +10992,7 @@ impl Document {
             face_names: Vec::new(),
             plain_face_names: false,
             piece_face_names: false,
+            piece_bounds: Vec::new(),
             old_cap_names: Vec::new(),
             require_sheet_faces: matches!(kind, FeatureKind::SheetRecognize { .. }),
             participants: Vec::new(),
