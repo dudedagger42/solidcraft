@@ -1546,6 +1546,17 @@ impl Dialog {
         dense::command(&self.kind)
     }
 
+    /// The command this dialog was started as, which its title, its place beside the navigation
+    /// bar and its toolbar button follow. Align runs `occurrence.align` once its picks or Object
+    /// Type say Components ([`Self::command`]), and stays the Align the user opened.
+    pub(crate) fn started_as(&self) -> Option<&'static str> {
+        match self.kind {
+            Kind::Align { .. } if self.extra.contains_key(ALIGN_FROM_ASSEMBLE) => Some("occurrence.align"),
+            Kind::Align { .. } => Some("solid.align"),
+            _ => self.command(),
+        }
+    }
+
     /// The value box that has, or last had, the keyboard.
     pub(crate) fn value_focus(&self) -> Option<egui::Id> {
         self.value_focus
@@ -1845,6 +1856,9 @@ impl Dialog {
                         SelInput::new("To", picks, false),
                     ],
                 );
+                if id == "occurrence.align" {
+                    d.extra.insert(ALIGN_FROM_ASSEMBLE.into(), json!(true));
+                }
                 if app.preferences.align_from_moves_component {
                     d.extra.insert(ALIGN_INNERMOST.into(), json!(true));
                 }
@@ -5800,10 +5814,12 @@ fn narrow_align_picks(d: &mut Dialog, narrow: bool) {
 }
 
 /// `extra` keys of Align: the innermost-component preference as it opened, an Object Type the
-/// user or the command set, and From and To narrowed to what components take.
+/// user or the command set, From and To narrowed to what components take, and a window opened by
+/// Assemble Mode's Align.
 const ALIGN_INNERMOST: &str = "align_innermost";
 const ALIGN_TYPE_SET: &str = "align_type_set";
 const ALIGN_NARROWED: &str = "align_narrowed";
+const ALIGN_FROM_ASSEMBLE: &str = "align_from_assemble";
 
 /// The component a body is in, to its innermost, when that sits deeper than the active one:
 /// `None` for the active component's own bodies and for bodies outside it.
@@ -8704,7 +8720,7 @@ pub(crate) fn action_labels(kind: &Kind) -> (&'static str, &'static str) {
 /// The key a tool dialog's place beside the navigation bar is kept under in `dialog_dock`: its
 /// command (`solid.extrude`), else its title.
 fn bar_dock_key(d: &Dialog) -> &'static str {
-    if press_pull_extrude(d) { "solid.press_pull" } else { d.command().unwrap_or(title_of(d)) }
+    if press_pull_extrude(d) { "solid.press_pull" } else { d.started_as().unwrap_or(title_of(d)) }
 }
 
 /// A tool dialog docked beside the navigation bar ([`bar_docked`]).
@@ -9073,7 +9089,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let spec = if press_pull_extrude(&d) {
         solidcraft_engine_app::find_command("solid.press_pull")
     } else {
-        dense::command(&d.kind).and_then(solidcraft_engine::find_command)
+        d.started_as().and_then(solidcraft_engine::find_command)
     };
     let icon = spec.as_ref().map_or("", |s| s.icon);
     let label = spec.as_ref().map_or(heading.as_str(), |s| tr(s.label));

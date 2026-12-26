@@ -8144,6 +8144,44 @@ fn align_object_type_follows_the_from_pick() {
     assert_eq!(align_components(&h.app, d), Ok(vec![vec![head, ext]]));
 }
 
+/// The window's title, as drawn: Align's or Align Occurrence's.
+fn align_title(h: &mut Harness) -> Vec<String> {
+    h.frames(2);
+    let drawn = h.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t.galley.text().to_owned()) } else { None });
+    let header = crate::scenario::rect_of("dialog:ok").is_some();
+    assert!(header, "the window is drawn");
+    drawn.filter(|t| t == "Align Occurrence").collect()
+}
+
+/// A window opened as Align stays titled Align when the From pick or the user turns Object Type to
+/// Components, keeps its place beside the navigation bar, and its toolbar button still closes it.
+/// Assemble Mode's Align keeps the title it had.
+#[test]
+fn align_stays_titled_align_whatever_moves() {
+    let (mut h, _head, _ext, _mount, nozzle) = toolhead_fixture();
+    h.app.start("solid.align");
+    let place = bar_dock_key(h.app.dialog.as_ref().unwrap());
+    assert_eq!((place, align_title(&mut h)), ("solid.align", vec![]), "as opened");
+    let d = h.app.dialog.as_mut().unwrap();
+    d.active = 1;
+    d.pick(&h.app.session, Sel::Face { body: nozzle, index: 0, point: cad_values::Vec3::ZERO });
+    let says = |h: &mut Harness, what: &str| {
+        let d = h.app.dialog.as_ref().unwrap();
+        assert!(matches!(d.kind, Kind::Align { components: true, .. }), "{what}: Object Type says Components");
+        assert_eq!((d.command(), bar_dock_key(d)), (Some("occurrence.align"), "solid.align"), "{what}");
+        assert_eq!(align_title(h), Vec::<String>::new(), "{what}: the title");
+    };
+    says(&mut h, "a From pick in a component");
+    let d = h.app.dialog.as_mut().unwrap();
+    set_align_object(d, false);
+    set_align_object(d, true);
+    says(&mut h, "Object Type set by hand");
+    assert!(crate::toolbar::end_running_command(&mut h.app, "solid.align"), "Align's button ends it");
+    assert!(h.app.dialog.is_none());
+    h.app.start("occurrence.align");
+    assert_eq!(align_title(&mut h), ["Align Occurrence"], "Assemble Mode's Align");
+}
+
 /// What Align would run on a From and a To face, picked as clicks in the view.
 fn align_picked(h: &mut Harness, from: &str, to: &str) -> (&'static str, serde_json::Value) {
     h.app.dialog = None;
