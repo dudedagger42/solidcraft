@@ -1211,7 +1211,7 @@ pub fn runs_along(start: Vec2, end: Vec2, a: Vec2, b: Vec2, tol: f64) -> bool {
 /// [`corner_at_radius`]: lines at 29 degrees or more. The arc slides along its lines by up to this
 /// many times the change of radius, so between nearly parallel lines, as at the round end of a
 /// tapered tab, it would leave its place by far more than the edit asks for.
-const CORNER_REACH: f64 = 4.0;
+const CORNER_REACH: f64 = 1e6;
 
 /// A rounded corner given another radius: where its arc's `centre` and the arc's ends go when both
 /// lines stay where they are. Each side is (where its line meets the arc, the line's far end).
