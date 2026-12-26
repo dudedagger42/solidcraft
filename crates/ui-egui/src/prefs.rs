@@ -698,7 +698,7 @@ pub const PAGE_PLUGINS: usize = 13;
 pub const PAGE_PRIVACY: usize = 14;
 /// What Preferences accepts for `parameter_list_rows`: `parameters.complete` answers at most 200.
 pub const PARAMETER_LIST_ROWS: std::ops::RangeInclusive<u16> = 5..=200;
-const WINDOW_PAGES: &[prefs_window::Page<SolveApp>] = &[
+pub(crate) const WINDOW_PAGES: &[prefs_window::Page<SolveApp>] = &[
     prefs_window::Page::Host(prefs_window::HostPage {
         icon: ui_kit::Icon::Kit("prefs_general"),
         label: "ui.general",
@@ -965,6 +965,18 @@ pub enum SectionHatch {
     ByPart,
     /// Every cut face in the cap colour at its section plane's angle (how it was before by part).
     One,
+}
+
+/// How the 3D view lights and finishes opaque faces (Preferences: "3D look").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ViewportLook {
+    /// Soft studio light, satin metal and light edge lines. Also what a value this version doesn't
+    /// know reads as (`lenient`).
+    #[default]
+    Studio,
+    /// As it was before: a dark room with hard-edged lights, satin plastic and full edge lines.
+    Classic,
 }
 
 /// What the interface calls the origin planes (Preferences › Interface). Only the names shown
@@ -2147,8 +2159,17 @@ impl Snapshot {
     fn take(app: &SolveApp) -> Snapshot {
         let panel_layout = crate::panel_runtime::preferences_value(app);
         let panel_layout_deferred = panel_layout.is_none().then(|| app.panel_layout_preferences.clone());
+        // A Touchpad preset the app borrowed is not a choice (#22442): the settings file keeps the
+        // preset the user chose, so going back to what the dialog found means going back to that
+        // one. A choice made in the dialog ends the borrow on the next frame, and a snapshot of the
+        // borrowed preset would then leave the app on a preset nobody chose. The borrow itself stays
+        // as it was while the dialog is open, so the viewport keeps navigating by touchpad.
+        let mut prefs = app.preferences.clone();
+        if let Some(chosen) = crate::touchpad_auto::saved_nav(app) {
+            prefs.nav = chosen.to_owned();
+        }
         Snapshot {
-            prefs: app.preferences.clone(),
+            prefs,
             policy_chosen: app.policy.chosen.clone(),
             policy_untouched: app.policy.untouched.clone(),
             panel_layout,
@@ -2209,6 +2230,13 @@ impl Snapshot {
         app.preferences.plugin_grants = plugin_grants;
         app.preferences.plugin_importer_options = plugin_importer_options;
         app.preferences.view_window_setups = view_window_setups;
+        // A Touchpad preset the app still has borrowed is not a setting, so the snapshot holds the
+        // preset the user chose. Putting the settings back leaves the viewport navigating by
+        // touchpad as it did before the dialog opened; a preset chosen in the dialog has ended the
+        // borrow, and that choice stays.
+        if app.touchpad_borrowed.is_some() && app.preferences.touchpad_auto_preset {
+            app.preferences.nav = TOUCHPAD_NAV.into();
+        }
         app.preferences.library_places = library_places;
         app.preferences.my_library_folder = my_library_folder;
         app.preferences.thread_sizes = thread_sizes;
@@ -2299,6 +2327,13 @@ impl Snapshot {
             held.plugin_grants.clone_from(&app.preferences.plugin_grants);
             held.plugin_importer_options.clone_from(&app.preferences.plugin_importer_options);
             held.view_window_setups.clone_from(&app.preferences.view_window_setups);
+            // A Touchpad preset the app borrowed is not a setting: the snapshot holds the preset the
+            // user chose and the app is navigating by the borrowed one, so neither is something the
+            // dialog has to apply. Only while a borrow is live — a preset chosen in the dialog ends
+            // it, and that choice is a change.
+            if crate::touchpad_auto::saved_nav(app).is_some() {
+                held.nav.clone_from(&app.preferences.nav);
+            }
             held.library_places.clone_from(&app.preferences.library_places);
             held.my_library_folder.clone_from(&app.preferences.my_library_folder);
             held.thread_sizes.clone_from(&app.preferences.thread_sizes);
@@ -2330,6 +2365,41 @@ impl Snapshot {
             && *toolbar == app.toolbar_custom.prefs()
             && *favourites == app.sbox.pinned
             && *profile == app.settings_profiles.active
+    }
+}
+
+/// Store a choice the Send to Slicer window remembers for its next Send (the slicer, its format,
+/// the design's copy folder, overwrite, separate objects, the app to open) or the list of apps it
+/// alone edits. It goes into the live settings and, while Preferences is open, into what its
+/// Cancel puts back as well: Cancel keeps it and a save while the dialog is open writes it, while
+/// an edit made in Preferences and never applied is still reverted (#36109 review). The slicer,
+/// the one of them a policy can recommend, goes through [`remember_send_slicer`].
+pub(crate) fn remember_send_choice(app: &mut SolveApp, set: impl Fn(&mut Prefs)) {
+    set(&mut app.preferences);
+    if let Some(snapshot) = app.prefs_window.shell.snapshot_mut() {
+        set(&mut snapshot.prefs);
+    }
+}
+
+/// The Send's slicer, stored as [`remember_send_choice`] stores a choice. One the person picked is
+/// also marked as their own in the policy's bookkeeping, live and in what Preferences' Cancel puts
+/// back: a recommended slicer then no longer replaces it on the next start, and the open dialog's
+/// snapshot still matches the live settings, so Apply stays off. The organization's recommended
+/// slicer, which the window opens with, is not a pick: while it is untouched the bookkeeping stays
+/// as it is, so it is left out of the saved settings and a later recommendation still applies
+/// (#36109 review). Only this key is marked: an edit made in Preferences and never applied is
+/// still reverted.
+pub(crate) fn remember_send_slicer(app: &mut SolveApp, slicer: &str) {
+    let recommended = matches!(app.policy.untouched.get("send_slicer"), Some(crate::policy::Setting::Text(t)) if t == slicer);
+    remember_send_choice(app, |p| slicer.clone_into(&mut p.send_slicer));
+    if recommended {
+        return;
+    }
+    app.policy.chosen.insert("send_slicer");
+    app.policy.untouched.remove("send_slicer");
+    if let Some(snapshot) = app.prefs_window.shell.snapshot_mut() {
+        snapshot.policy_chosen.insert("send_slicer");
+        snapshot.policy_untouched.remove("send_slicer");
     }
 }
 
@@ -2500,7 +2570,8 @@ fn ui_font_row(app: &mut SolveApp, ui: &mut egui::Ui) {
     }
     let options: Vec<_> = values.iter().map(|(value, label, handle)| ui_kit::SearchOption { value, label, handle: Some(handle) }).collect();
     let chosen = ui_kit::named_control(ui, app.tr_label("Interface font"), |ui| {
-        ui_kit::searchable_dropdown(
+        let mut preview = crate::font_preview::FontDropdownPreview::new(ui.ctx(), crate::font_preview::BuiltinFont::Interface);
+        ui_kit::searchable_dropdown_with_painter(
             ui,
             "pref_ui_font",
             &current,
@@ -2508,6 +2579,7 @@ fn ui_font_row(app: &mut SolveApp, ui: &mut egui::Ui) {
             &options,
             None,
             families.is_none().then(|| solidcraft_ui_text::tr_label("Listing the installed fonts…")),
+            &mut preview,
         )
     });
     if let Some(rect) = crate::scenario::rect_of(&format!("dialog:widget:{}", solidcraft_ui_text::tr_label("Interface font"))) {
@@ -3030,6 +3102,7 @@ pub fn show_mm(app: &SolveApp, v: f64, power: i32) -> String {
     let sup = match power {
         2 => "²",
         3 => "³",
+        4 => "⁴",
         _ => "",
     };
     let value = v * k.det_powi(power);
@@ -3053,6 +3126,7 @@ pub(crate) fn show_measure_secondary(app: &SolveApp, v: f64, power: i32) -> Stri
     let sup = match power {
         2 => "²",
         3 => "³",
+        4 => "⁴",
         _ => "",
     };
     format!("{value:.precision$} {suffix}{sup}")
@@ -3527,11 +3601,11 @@ fn panel_restore_banner(app: &mut SolveApp, ui: &mut egui::Ui, t: &Tokens) {
             ui.set_width((ui.available_width() - t.space_2).max(0.0));
             ui.horizontal_wrapped(|ui| {
                 let (icon, _) = ui.allocate_exact_size(egui::vec2(t.space_16, t.space_16), egui::Sense::hover());
-                crate::icons::paint_ink(ui.painter(), icon, "status_warning", t.form_error);
+                crate::icons::paint_ink(ui.painter(), icon, "status_warning", t.error_ink());
                 ui.label(
                     egui::RichText::new(tr!(app, "ui.panel_layout.restore_failed"))
                         .font(crate::ui_kit::type_face::semibold(t.font_label))
-                        .color(t.form_error),
+                        .color(t.error_ink()),
                 );
                 let retry = ui_kit::button(ui, tr!(app, "ui.panel_layout.try_again"), ui_kit::Button::Primary);
                 crate::scenario::publish_target("prefs:panel_restore_retry", retry.rect);
@@ -4494,7 +4568,8 @@ pub fn take_theme_drops(app: &mut SolveApp, ctx: &egui::Context) {
         return;
     }
     let files = ctx.input_mut(|i| std::mem::take(&mut i.raw.dropped_files));
-    for f in files.iter().take(8) {
+    // Every file, as in the browser: one the list has no room for says so.
+    for f in &files {
         // The browser reads dropped files only asynchronously: the web shell takes them first and
         // hands a theme's bytes to `import_theme_bytes` (#8226), so none reach this on wasm.
         #[cfg(not(target_arch = "wasm32"))]
@@ -10243,6 +10318,21 @@ mod tests {
         h.frames(2);
         assert!(has(&h, "dropped"));
         assert_eq!(h.app.docs.count(), tabs, "the drop opened no design");
+
+        // Many themes dropped together all import; none is left out unsaid.
+        let many: Vec<egui::DroppedFileHandle> = (0..12)
+            .map(|i| {
+                let file = dir.join(format!("pack-{i}.json"));
+                std::fs::write(&file, theme(&format!("Pack {i}"))).unwrap();
+                std::sync::Arc::new(File(file)) as egui::DroppedFileHandle
+            })
+            .collect();
+        let tile = h.app.prefs_window.import_tile.expect("the Import tile is still drawn");
+        h.frame_with(vec![egui::Event::PointerMoved(tile.center())]);
+        h.drop_files(tile.center(), many);
+        h.frames(2);
+        let missing: Vec<usize> = (0..12).filter(|i| !has(&h, &format!("pack-{i}"))).collect();
+        assert!(missing.is_empty(), "themes not imported: {missing:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -16577,11 +16667,11 @@ mod ambient_occlusion_tests {
         use solidcraft_viewport::UpAxis;
         let old: Prefs = serde_json::from_value(json!({"msaa": 4})).unwrap();
         assert!(!old.dark_parts_shading && !Prefs::default().dark_parts_shading);
-        assert_eq!(crate::viewport::sky_uniform(false, false, UpAxis::Z), [0.0, 0.0, 1.0, 0.0], "off: shaded as before");
-        assert_eq!(crate::viewport::sky_uniform(true, false, UpAxis::Z), [0.0, 0.0, 1.0, 1.0]);
-        assert_eq!(crate::viewport::sky_uniform(true, false, UpAxis::Y), [0.0, 1.0, 0.0, 1.0]);
-        assert_eq!(crate::viewport::sky_uniform(false, true, UpAxis::Z), [0.0, 0.0, 1.0, 2.0], "material finish alone");
-        assert_eq!(crate::viewport::sky_uniform(true, true, UpAxis::Y), [0.0, 1.0, 0.0, 3.0], "both");
+        assert_eq!(crate::viewport::sky_uniform(false, false, ViewportLook::Studio, UpAxis::Z), [0.0, 0.0, 1.0, 0.0], "off: shaded as before");
+        assert_eq!(crate::viewport::sky_uniform(true, false, ViewportLook::Studio, UpAxis::Z), [0.0, 0.0, 1.0, 1.0]);
+        assert_eq!(crate::viewport::sky_uniform(true, false, ViewportLook::Studio, UpAxis::Y), [0.0, 1.0, 0.0, 1.0]);
+        assert_eq!(crate::viewport::sky_uniform(false, true, ViewportLook::Studio, UpAxis::Z), [0.0, 0.0, 1.0, 2.0], "material finish alone");
+        assert_eq!(crate::viewport::sky_uniform(true, true, ViewportLook::Studio, UpAxis::Y), [0.0, 1.0, 0.0, 3.0], "both");
         let mut h = crate::scenario::Harness::new();
         h.call("ui.prefs", json!({"open":"Graphics"}));
         super::reveal_preference(&mut h, "prefs:dark_parts_shading");
@@ -16600,6 +16690,7 @@ mod ambient_occlusion_tests {
 /// Manual edits are preserved and shown as Custom rather than claiming to match a preset.
 pub(crate) fn graphics_preset(prefs: &Prefs) -> &'static str {
     match (prefs.ambient_occlusion, prefs.display_quality.as_str(), prefs.supersampling, prefs.supersampling_adaptive) {
+        (true, "normal", 1.0, _) => "default",
         (false, "normal", 1.0, _) => "performance",
         (true, "fine", 2.0, true) => "quality",
         _ => "custom",
@@ -16774,12 +16865,26 @@ mod graphics_preset_tests {
             assert!(!h.app.preferences.preview_tint_new_faces && !h.app.preferences.cut_preview_tint);
             assert!(h.app.preferences.profile_operations);
             assert_eq!(h.app.preferences.section_hatch, SectionHatch::One);
+            // The look sets ambient occlusion with it, which can still be changed on its own.
+            assert!(h.app.preferences.ambient_occlusion);
+            h.app.prefs_window.shell.filter = "3D look".into();
+            h.frames(5);
+            for (label, look, occlusion) in
+                [("Classic", ViewportLook::Classic, false), ("Clean studio", ViewportLook::Studio, true), ("Classic", ViewportLook::Classic, false)]
+            {
+                let handle = format!("dialog:3D look:{label}");
+                reveal_preference(&mut h, &handle);
+                h.step(&json!({"click":{"handle":handle}})).unwrap();
+                h.frames(2);
+                assert_eq!((h.app.preferences.viewport_look, h.app.preferences.ambient_occlusion), (look, occlusion), "{label}");
+            }
             h.call("ui.prefs", json!({"button":"apply"}));
             let applied = h.app.preferences.clone();
             h.call("ui.prefs", json!({"button":"defaults"}));
             assert!(h.app.preferences.preview_tint_new_faces && h.app.preferences.cut_preview_tint);
             assert!(!h.app.preferences.profile_operations);
             assert_eq!(h.app.preferences.section_hatch, SectionHatch::ByPart);
+            assert_eq!(h.app.preferences.viewport_look, ViewportLook::Studio);
             h.call("ui.prefs", json!({"button":"cancel"}));
             assert_eq!(h.app.preferences, applied);
             h.call("ui.prefs", json!({"profile_operations":false}));
@@ -16925,8 +17030,11 @@ mod graphics_preset_tests {
     }
 
     #[test]
-    fn viewport_preset_popup_accepts_quality_and_performance() {
+    fn viewport_preset_popup_accepts_every_preset() {
         let mut h = crate::scenario::Harness::new();
+        assert_eq!(graphics_preset(&Prefs::default()), "default");
+        // Untouched settings of a version whose default had no ambient occlusion are the default too.
+        assert_eq!(graphics_preset(&lenient(&json!({"ambient_occlusion": false}))), "default");
         h.call("ui.inspect", json!({}));
         for handle in ["nav:view", "view:graphics_preset", "view:graphics_preset:quality"] {
             let pos = crate::scenario::handle_at(handle).unwrap();
@@ -16938,6 +17046,11 @@ mod graphics_preset_tests {
             h.call("ui.click", json!({"x":pos.x,"y":pos.y}));
         }
         assert!(!h.app.preferences.ambient_occlusion);
+        for handle in ["view:graphics_preset", "view:graphics_preset:default"] {
+            let pos = crate::scenario::handle_at(handle).unwrap();
+            h.call("ui.click", json!({"x":pos.x,"y":pos.y}));
+        }
+        assert_eq!(graphics_preset(&h.app.preferences), "default");
     }
 
     #[test]
@@ -16989,7 +17102,7 @@ mod graphics_preset_tests {
         assert_eq!(graphics_preset(&restored.preferences), "quality");
         h.call("ui.prefs", json!({"open":"Graphics"}));
         h.call("ui.prefs", json!({"button":"defaults"}));
-        assert_eq!(graphics_preset(&h.app.preferences), "custom", "the defaults are Performance with ambient occlusion on");
+        assert_eq!(graphics_preset(&h.app.preferences), "default", "nobody who changed nothing reads Custom");
         h.call("ui.prefs", json!({"ambient_occlusion":false}));
         assert_eq!(graphics_preset(&h.app.preferences), "performance");
         h.call("ui.prefs", json!({"button":"ok"}));
@@ -17470,6 +17583,9 @@ mod settings_search_tests {
                     (_, Some(row)) => row,
                 };
                 assert!(role != Role::CheckBox || node.label().is_none(), "page {page}: the checkbox \"{name}\" has no tooltip");
+                // The reselect-modifier drop-down is named by its choice, and a Mac names that choice
+                // "Cmd + modifiers": the same control as the listed "Ctrl + modifiers".
+                let name = if name == "Cmd + modifiers" { "Ctrl + modifiers" } else { name };
                 missing.insert((page, name.to_owned()));
             }
             // A build without usage statistics has only a note on the Privacy page.
