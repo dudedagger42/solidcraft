@@ -411,6 +411,9 @@ fn a_boss_lower_than_the_tolerance_keeps_its_height() {
         // the rims are where their planes are
         let on = |z: f64| b.vertices.iter().filter(|v| (v[2] - z).abs() < 1e-9).count();
         assert_eq!((on(0.0), on(3.175), on(3.175 + step)), (4, 5, 1), "step {step}: {:?}", b.vertices);
+        // a solid said to meet within more than half the step is read with its two rims in one place
+        let (least, most) = if step < 0.05 { (0.2 * step, 0.3 * step) } else { (0.049, 0.051) };
+        assert!((least..most).contains(&b.tolerance), "step {step}: {}", b.tolerance);
     }
 }
 

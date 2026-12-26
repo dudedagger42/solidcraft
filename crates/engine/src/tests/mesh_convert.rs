@@ -1098,19 +1098,20 @@ fn reconstructed(facets: &[[[f64; 3]; 3]], case: &str) -> (usize, usize, usize, 
     (of("plane"), of("cylinder"), faces.values().sum(), volume(&mut s))
 }
 
-/// #28876: a plate with a round boss lower than the tolerance was refused ("an edge is used by one face only"): the
-/// plate's top and the boss's end came on one plane. The solid has both, and the volume of the boss.
+/// #28876: a plate with a boss lower than the tolerance was refused ("an edge is used by one face only"): the
+/// plate's top and the boss's end came on one plane. The solid has both, and the volume of the boss, round or square.
 #[cfg(feature = "mesh-convert")]
 #[test]
 fn reconstruct_keeps_a_boss_lower_than_the_tolerance() {
-    for height in [0.025, 0.04] {
+    for (n, height) in [(64, 0.01), (64, 0.025), (64, 0.04), (4, 0.025), (4, 0.04)] {
         let (low, high) = (ring(4, 14.0, 0.0), ring(4, 14.0, 3.0));
-        let (foot, end) = (ring(64, 4.0, 3.0), ring(64, 4.0, 3.0 + height));
+        let (foot, end) = (ring(n, 4.0, 3.0), ring(n, 4.0, 3.0 + height));
         let facets = [flat(&low, &[], false), side(&low, &high, false), flat(&high, &foot, true), side(&foot, &end, false), flat(&end, &[], true)];
-        let (planes, cylinders, faces, volume) = reconstructed(&facets.concat(), &format!("boss {height}"));
-        assert_eq!((planes, cylinders, faces), (7, 1, 8), "boss {height}");
-        let want = 2.0 * 14.0 * 14.0 * 3.0 + std::f64::consts::PI * 16.0 * height;
-        assert!((volume - want).abs() < 1e-3, "boss {height}: {volume}, not {want}");
+        let (planes, cylinders, faces, volume) = reconstructed(&facets.concat(), &format!("boss {n} {height}"));
+        let (made, base) = if n == 4 { ((11, 0, 11), 32.0) } else { ((7, 1, 8), std::f64::consts::PI * 16.0) };
+        assert_eq!((planes, cylinders, faces), made, "boss {n} {height}");
+        let want = 2.0 * 14.0 * 14.0 * 3.0 + base * height;
+        assert!((volume - want).abs() < 1e-3, "boss {n} {height}: {volume}, not {want}");
     }
 }
 

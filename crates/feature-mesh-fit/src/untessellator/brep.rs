@@ -240,6 +240,8 @@ pub fn build_watched(mesh: &Mesh, painted: &Painted, watch: &Watch) -> Result<Br
     }
     // a face its neighbours' surfaces do not meet near the mesh becomes facets, the weaker of two first
     let mut keep = vec![true; cands.len()];
+    // the lowest step kept apart by fitting the faces round it again
+    let mut lowest = f64::INFINITY;
     let layout = loop {
         watch.check()?;
         let mut tri_face = vec![NONE; tv.len()];
@@ -264,8 +266,13 @@ pub fn build_watched(mesh: &Mesh, painted: &Painted, watch: &Watch) -> Result<Br
                 // the faces round a squeezed one share a surface their group was fitted: each on its own first, and none
                 // becomes facets before that has been tried
                 let mut moved = false;
-                for &f in sets.iter().filter(|s| s.squeezed).flat_map(|s| &s.faces) {
-                    moved |= cand_of[f] != NONE && cands[cand_of[f]].fit_alone(mesh, tol);
+                for (faces, step) in sets.iter().filter_map(|s| Some((&s.faces, s.squeezed?))) {
+                    for &f in faces {
+                        if cand_of[f] != NONE && cands[cand_of[f]].fit_alone(mesh, tol) {
+                            moved = true;
+                            lowest = lowest.min(step);
+                        }
+                    }
                 }
                 if moved {
                     continue;
@@ -298,6 +305,8 @@ pub fn build_watched(mesh: &Mesh, painted: &Painted, watch: &Watch) -> Result<Br
     let gap = volume_gap(&verts, &tv, &layout, tol);
     let mut brep = assemble(tol, &tv, &body, bodies, layout, keep.iter().filter(|k| !**k).count());
     (brep.mesh_volume, brep.volume_gap) = (mesh_volume, gap);
+    // read at a tolerance over half the step, the solid's two rims there are one and it does not close
+    brep.tolerance = tol.min(STEP_MARGIN * lowest);
     step(4)?;
     Ok(brep)
 }
@@ -306,15 +315,19 @@ pub fn build_watched(mesh: &Mesh, painted: &Painted, watch: &Watch) -> Result<Br
 struct Unmet {
     faces: Vec<usize>,
     at: V3,
-    /// They press a face between them flat: each may do on a surface of its own.
-    squeezed: bool,
+    /// The height on the mesh of a face they press flat between them: each may do on a surface of its own.
+    squeezed: Option<f64>,
 }
 
 impl Unmet {
     fn new(faces: Vec<usize>, at: V3) -> Unmet {
-        Unmet { faces, at, squeezed: false }
+        Unmet { faces, at, squeezed: None }
     }
 }
+
+/// The tolerance of a solid with a step lower than the fit's, over that step: the margin the STEP reader keeps to a
+/// part's smallest feature.
+const STEP_MARGIN: f64 = 0.25;
 
 /// The faces' topology and geometry; Ok(Err(sets)) when some corners, edges or facets cannot lie on all their faces'
 /// surfaces near the mesh.
@@ -577,7 +590,8 @@ fn squeezed_faces(
     let mut round: HashMap<usize, Unmet> = HashMap::new();
     for (t, &f) in tri_face.iter().enumerate().filter(|&(_, &f)| flat[f]) {
         let ids = tv[t].map(|i| i as usize);
-        let found = round.entry(f).or_insert_with(|| Unmet { faces: Vec::new(), at: verts[ids[0]], squeezed: true });
+        let found = round.entry(f).or_insert_with(|| Unmet { faces: Vec::new(), at: verts[ids[0]], squeezed: Some(0.0) });
+        found.squeezed = found.squeezed.map(|step| step.max(facet_height(ids.map(|i| verts[i]))));
         found.faces.extend(ids.iter().flat_map(|&i| faces_at[i].iter().copied()).filter(|&g| g != f && surfaces[g].is_some()));
     }
     let mut out: Vec<(usize, Unmet)> = round.into_iter().collect();
