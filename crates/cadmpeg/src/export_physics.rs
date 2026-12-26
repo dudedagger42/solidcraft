@@ -92,6 +92,7 @@ fn connector(path: Option<&[OccurrenceId]>, frame: Transform) -> Option<JointCon
                 domain: None,
                 witness: None,
                 resolved: None,
+                resolution: None,
             };
             let members = Members::new(vec![pick]).ok()?;
             vec![ConstructionInput {
@@ -223,6 +224,7 @@ pub(crate) fn build(
                 domain: None,
                 witness: None,
                 resolved: None,
+                resolution: None,
             })
             .collect();
         let selection = Members::new(picks).ok().map(|members| Selection { at: Anchor::Current, picks: Picks::Named(members), native: None });
@@ -612,7 +614,7 @@ mod tests {
         }
 
         fn link(a: u64, b: u64, ratio: f64, coupling: Coupling) -> MotionLink {
-            MotionLink { a, ia: 0, b, ib: 0, ratio, offset: 0.0, coupling: Some(coupling), lift: Vec::new(), carried_cam: false }
+            MotionLink { a, ia: 0, b, ib: 0, ratio, offset: 0.0, coupling: Some(coupling), lift: Vec::new(), carried_cam: false, offset_expr: None }
         }
 
         fn gear() -> Coupling {
