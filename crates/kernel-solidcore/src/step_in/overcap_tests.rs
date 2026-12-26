@@ -50,3 +50,8 @@ fn overcap_d() {
     run("plate 24999", 24999, 200, false);
 }
 
+
+#[test]
+fn overcap_e() {
+    run("plate 30000", 30_000, 200, false);
+}
