@@ -10967,7 +10967,7 @@ mod tests {
                 let reply = run(&mut s, cmd, params);
                 let made = reply["created_bodies"][0].as_str().unwrap().to_string();
                 let frame = part_frame(&s);
-                let mut doc = s.doc.clone();
+                let mut doc = (*s.doc).clone();
                 let f = doc.feature_mut(reply["feature"].as_u64().unwrap()).unwrap();
                 f.face_names.clear();
                 for p in f.kind.source_picks_mut() {
