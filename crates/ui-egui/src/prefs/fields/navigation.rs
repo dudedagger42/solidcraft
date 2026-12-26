@@ -45,6 +45,12 @@ macro_rules! navigation_preferences {
             invert_navigator_arrows: bool = false, PAGE_NAVIGATION;
             /// The face under the pointer keeps its highlight while the view moves under it (#2130).
             keep_hover_while_navigating: bool = true, PAGE_NAVIGATION;
+            /// A key that, held during a free orbit drag or two-finger orbit, keeps the horizon level
+            /// while it is held: sideways motion turns about the world's up axis and the view does not
+            /// roll; up and down still go on over the top (#29141). `none` (default), `alt`, `ctrl` or a
+            /// key's name. A key the mouse mapping, a shortcut, `free_orbit_key` or
+            /// `roll_key` has is refused when chosen; one taken later does nothing.
+            level_key: String = "none".into(), PAGE_NAVIGATION;
             /// View changes (axis view, Look At, Home) animate; `look_at_speed` scales how fast.
             look_at_anim: bool = true, PAGE_NAVIGATION => check("Animate view changes", "ui.look_at_anim_desc");
             look_at_speed: f32 = 1.0, PAGE_NAVIGATION, accept(0.25..=4.0) => enabled_slider(look_at_anim, "Animation speed", 0.5..=3.0, 0.25, |v| format!("{v:.2}×"));
@@ -118,6 +124,8 @@ macro_rules! navigation_preferences {
             quick_menu_after_selection: bool = false, PAGE_NAVIGATION => check_id_help("prefs.quick_menu_after_selection", "prefs.quick_menu_after_selection_tip");
             /// Show the radial ring and enable hold/flick gestures for viewport context menus.
             radial_context_menu: bool = false, PAGE_NAVIGATION => check("Radial context menu");
+            /// Independent tool orders for the model and sketch context rings.
+            radial_tools: crate::radial_context::Config = Default::default(), PAGE_NAVIGATION;
             /// Off: a right drag that the mouse mapping would orbit leaves the camera alone (#6492).
             right_drag_orbits: bool = true, PAGE_NAVIGATION => check_tr("nav.right_drag_orbits.label");
             /// A key that, held when a mouse orbit drag starts, makes that drag roll the view about
@@ -128,6 +136,9 @@ macro_rules! navigation_preferences {
             roll_key: String = "none".into(), PAGE_NAVIGATION;
             /// Spread discrete wheel input across frames (off: apply each event immediately).
             smooth_wheel_zoom: bool = true, PAGE_NAVIGATION => check("Smooth wheel zoom", "Turn off to apply each wheel event immediately, without a smoothing tail");
+            /// A touchpad scroll or pinch borrows the Touchpad preset; a mouse wheel notch or middle
+            /// press gives the chosen one back (#22442). Off by default: the preset never changes.
+            touchpad_auto_preset: bool = false, PAGE_NAVIGATION => check_tr("nav.touchpad_auto.label");
             /// Two-finger trackpad scroll pans (off: it zooms like the wheel); pinch always zooms.
             trackpad_pan: bool = true, PAGE_NAVIGATION;
             /// With the two-finger twist on, it rolls the view about the line of sight through the
