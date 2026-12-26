@@ -1598,11 +1598,32 @@ fn diag_converted_bores_freeze() {
     drop(st);
     bores.truncate(2);
     let t0 = std::time::Instant::now();
+    {
+        // How long the way a hole drills takes to find, on the wall, a little off it and on no face.
+        let st = h.app.session.world_state().unwrap();
+        if let Some(Sel::Face { index, point, .. }) = bores.first()
+            && let Some(b) = st.body("Clamp")
+            && let Some(solidcraft_kernel::FaceSurface::Cylinder { origin, axis, radius }) = solidcraft_kernel::face_surface(&b.body, *index)
+        {
+            let foot = origin + axis * (*point - origin).dot(axis);
+            println!("DIAG wall point is {:.4} mm off the bore of radius {radius}", (radius - point.dist(foot)).abs());
+            for (what, p) in [("wall point", *point), ("0.05 mm off", *point + (foot - *point) * 0.03), ("bore axis", foot)] {
+                let mut dir = None;
+                let t = ms(|| dir = solidcraft_engine::doc::hole_direction_at(&st, p, &[]));
+                println!("DIAG hole_direction_at {what}: {t:.0} ms, {dir:?}");
+                if let Some(dir) = dir {
+                    let edge = b.mesh().edges.first().and_then(|e| e.first().copied()).unwrap();
+                    let t = ms(|| drop(solidcraft_engine::doc::hole_reference::reference_frame(&st, p, dir, &[(edge, None)], true)));
+                    println!("DIAG reference_frame {what}: {t:.0} ms");
+                }
+            }
+        }
+    }
     for (distance, pitch) in [(60.0, 0.9), (60.0, -0.9), (260.0, 0.7)] {
         h.app.cam.target = centre;
         h.app.cam.distance = distance;
         h.app.cam.pitch = pitch;
-        for tool in ["", "solid.hole", "solid.press_pull", "solid.extrude"] {
+        for tool in ["solid.hole"] {
             h.app.dialog = None;
             h.app.session.selection = bores.clone();
             println!("DIAG start {distance} {pitch} {tool:?} at {:.0} s", t0.elapsed().as_secs_f64());
@@ -1612,7 +1633,7 @@ fn diag_converted_bores_freeze() {
             println!("DIAG   first frames {:.0} ms, open: {}", ms(|| h.frames(2)), h.app.dialog.is_some());
             let rect = h.app.viewport.rect.unwrap();
             let mut worst: std::collections::BTreeMap<&'static str, f64> = Default::default();
-            for i in 0..144 {
+            for i in 0..12 {
                 let p = rect.min + egui::vec2(rect.width() * (0.08 + 0.07 * (i % 12) as f32), rect.height() * (0.08 + 0.07 * (i / 12) as f32));
                 h.frame_with(vec![egui::Event::PointerMoved(p)]);
                 for (name, t) in h.app.frame_watch.steps() {
@@ -1654,6 +1675,11 @@ fn diag_converted_bores_freeze() {
                     frame(&mut h, vec![button(q, b, false)]);
                     for _ in 0..3 {
                         frame(&mut h, Vec::new());
+                    }
+                    if let Some(d) = h.app.dialog.as_ref() {
+                        let picks: Vec<String> =
+                            d.inputs.iter().filter(|i| !i.items.is_empty()).map(|i| format!("{}: {:?}", i.label, i.items.first())).collect();
+                        println!("DIAG   {what} {i}: slowest {:.0} ms, {}", slowest.0, picks.join("; ").chars().take(330).collect::<String>());
                     }
                     if slowest.0 > 300.0 {
                         println!("DIAG   SLOW {what} {i}: {:.0} ms {}, status {:?}", slowest.0, slowest.1, h.app.status.as_ref().map(|s| &s.0));
