@@ -759,7 +759,7 @@ mod tests {
         let area = |r: f64| 7.5 * (r * r - 56.25).sqrt() + r * r * cad_geom::det::asin(7.5 / r);
         for direction in [EmbossDirection::Face, EmbossDirection::Sketch] {
             let e = emboss_on_face(&body, w, at, &facing_y(10.), std::slice::from_ref(&profile), 1., direction, false).map(|_| ()).unwrap_err();
-            let why = if direction == EmbossDirection::Face { "endcap" } else { "profile 1 of 1 runs off the target face" };
+            let why = if direction == EmbossDirection::Face { "runs past an end face" } else { "profile 1 of 1 runs off the target face" };
             assert!(e.to_string().contains(why), "{direction:?}: {e}");
             for depth in [1., -1.] {
                 let result = emboss_on_face(&body, w, at, &facing_y(10.), std::slice::from_ref(&profile), depth, direction, true).unwrap();
