@@ -1551,8 +1551,8 @@ impl Dialog {
     /// Type say Components ([`Self::command`]), and stays the Align the user opened.
     pub(crate) fn started_as(&self) -> Option<&'static str> {
         match self.kind {
-            Kind::Align { .. } if self.extra.contains_key(ALIGN_FROM_ASSEMBLE) => Some("occurrence.align"),
-            Kind::Align { .. } => Some("solid.align"),
+            Kind::Align { .. } if self.extra.contains_key(ALIGN_FROM_ASSEMBLE) => self.command(),
+            Kind::Align { .. } => self.command(),
             _ => self.command(),
         }
     }
