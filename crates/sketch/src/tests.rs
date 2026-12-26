@@ -3066,6 +3066,42 @@ fn an_equal_fillet_radius_edit_leaves_every_free_line_where_it_is() {
     }
 }
 
+/// A triangle with two sides of 100 mm that meet at `angle` degrees, that corner rounded with
+/// `radius`; nothing else is held. Returns the arc.
+fn pointed_triangle(angle: f64, radius: f64) -> (Sketch, usize) {
+    let half = (angle / 2.0).to_radians();
+    let (sin, cos) = (half.det_sin(), half.det_cos());
+    let mut sk = Sketch::new();
+    let [upper, lower] = [1.0, -1.0].map(|s| {
+        let at = |along: f64| sk.add_point(v(along * cos, s * along * sin), None).unwrap();
+        [100.0, radius * cos / sin].map(at)
+    });
+    let line = |sk: &mut Sketch, [a, b]: [usize; 2]| sk.add_line(sk.points[a].pos, sk.points[b].pos, Some(a), Some(b), None).unwrap();
+    let sides = [line(&mut sk, upper), line(&mut sk, lower)];
+    line(&mut sk, [upper[0], lower[0]]);
+    let ends = [None, Some(upper[1]), Some(lower[1])];
+    let arc = sk.add_arc(v(radius / sin, 0.0), sk.points[upper[1]].pos, sk.points[lower[1]].pos, ends, None).unwrap();
+    for side in sides {
+        sk.add_constraint(ConstraintKind::Tangent { a: side, b: arc }, None).unwrap();
+    }
+    sk.add_constraint(ConstraintKind::Radius { c: arc, value: radius }, None).unwrap();
+    assert!(solve(&mut sk).ok());
+    (sk, arc)
+}
+
+/// A small fillet in a pointed corner of two long lines leaves them where they are too: the old
+/// solve moved their far ends by 1.6 mm at 28 degrees and by 11.7 at 20 (#33363).
+#[test]
+fn a_radius_edit_in_a_pointed_corner_leaves_its_long_lines_where_they_are() {
+    for (angle, from, to) in [(28.0, 2.0, 3.0), (20.0, 4.0, 1.0)] {
+        let (mut sk, arc) = pointed_triangle(angle, from);
+        let report = edit_first_value(&mut sk, to);
+        assert!(report.ok(), "{angle} degrees: {report:?}");
+        assert!((sk.radius(arc).unwrap() - to).abs() < 1e-9);
+        assert_same_points(&sk, &pointed_triangle(angle, to).0, &format!("{angle} degrees, {from} to {to}"));
+    }
+}
+
 /// The round end of a tab whose sides are nearly parallel stays where it is when its radius
 /// changes: the lines meet far away, and no point goes toward that place (#33363).
 #[test]

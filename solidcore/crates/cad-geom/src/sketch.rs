@@ -1208,16 +1208,22 @@ pub fn runs_along(start: Vec2, end: Vec2, a: Vec2, b: Vec2, tol: f64) -> bool {
 }
 
 /// How many radii a rounded corner's arc centre may be from the point where its two lines meet for
-/// [`corner_at_radius`]: lines at 29 degrees or more. The arc slides along its lines by up to this
-/// many times the change of radius, so between nearly parallel lines, as at the round end of a
-/// tapered tab, it would leave its place by far more than the edit asks for.
+/// [`corner_at_radius`], however short the lines: lines at 29 degrees or more. The arc slides along
+/// its lines by up to this many times the change of radius, so between nearly parallel lines, as at
+/// the round end of a tapered tab, it would leave its place by far more than the edit asks for.
 const CORNER_REACH: f64 = 4.0;
+
+/// How much of each line the arc of a more pointed corner may cut off, as a part of the length left,
+/// for [`corner_at_radius`]. A small arc in a pointed corner cuts off little of long lines; the lines
+/// of a tapered tab would have to run on far past its round end to meet.
+const CORNER_CUT: f64 = 0.5;
 
 /// A rounded corner given another radius: where its arc's `centre` and the arc's ends go when both
 /// lines stay where they are. Each side is (where its line meets the arc, the line's far end).
 /// The whole corner scales about the point where the two lines meet, so the arc stays tangent
-/// to both on the same sides. `None` where the lines run parallel or at a small angle (they meet
-/// more than [`CORNER_REACH`] radii from the centre) or the arc has no radius.
+/// to both on the same sides. `None` where the arc has no radius, and where this is no corner: the
+/// lines run parallel, or they meet more than [`CORNER_REACH`] radii from the centre and the larger of
+/// the two arcs cuts off more than [`CORNER_CUT`] of what it leaves of a line.
 pub fn corner_at_radius(
     centre: Vec2,
     sides: [(Vec2, Vec2); 2],
@@ -1232,10 +1238,16 @@ pub fn corner_at_radius(
         line_direction(b, far_b)?,
     )?;
     let scale = radius / now;
-    if !scale.is_finite()
-        || scale <= 0.0
-        || crate::vec_geom::Vec2Geom::dist(corner, centre) > CORNER_REACH * now
-    {
+    if !scale.is_finite() || scale <= 0.0 {
+        return None;
+    }
+    let dist = |p: Vec2, q: Vec2| crate::vec_geom::Vec2Geom::dist(p, q);
+    let cuts_little = |(end, far): (Vec2, Vec2)| {
+        let cut = dist(corner, end);
+        let cut_by_larger = cut * scale.max(1.0);
+        cut_by_larger <= CORNER_CUT * (dist(end, far) - (cut_by_larger - cut))
+    };
+    if dist(corner, centre) > CORNER_REACH * now && !sides.into_iter().all(cuts_little) {
         return None;
     }
     let scaled = |p: Vec2| corner + (p - corner) * scale;
@@ -2090,6 +2102,30 @@ mod tests {
         assert_eq!(corner_at_radius(v(0.0, 2.0), slot, 1.0), None);
         let sides = [(v(100.0, 50.0), far_a), (v(90.0, 60.0), far_b)];
         assert_eq!(corner_at_radius(v(90.0, 50.0), sides, 0.0), None);
+        // A small arc in a pointed corner of two long lines: 28 and 20 degrees, and 8 degrees, where
+        // radius 4 cuts off more than half of what is left of 100 mm and radius 1 does not.
+        for (angle, from, to, corner) in [
+            (28.0_f64, 2.0, 3.0, true),
+            (20.0, 4.0, 1.0, true),
+            (8.0, 1.0, 4.0, false),
+            (8.0, 4.0, 1.0, false),
+            (8.0, 1.0, 0.5, true),
+        ] {
+            let half = (angle / 2.0).to_radians();
+            let (sin, cos) = (crate::det::sin(half), crate::det::cos(half));
+            let sides = [1.0, -1.0].map(|s| {
+                let way = v(cos, s * sin);
+                (way * (from * cos / sin), way * 100.0)
+            });
+            let moved = corner_at_radius(v(from / sin, 0.0), sides, to);
+            assert_eq!(moved.is_some(), corner, "{angle} degrees, {from} to {to}");
+            if let Some((c, _)) = moved {
+                assert!(
+                    (c - v(to / sin, 0.0)).x.abs() < 1e-9,
+                    "{angle} degrees: {c:?}"
+                );
+            }
+        }
         // A pointed corner still takes its radius; the round end of a tab that narrows by less
         // than 14.5 degrees a side is no corner.
         for (lean, corner) in [(20.0_f64, true), (15.0, true), (14.0, false), (2.0, false)] {
