@@ -1563,6 +1563,50 @@ fn a_straight_dimensions_preview_reads_the_lines_the_page_drew_instead_of_drawin
     assert!(previewed.min.dist(drawn.min) < 1e-6 && previewed.max.dist(drawn.max) < 1e-6, "previewed {previewed:?}, drawn {drawn:?}");
 }
 
+/// Scratch only, not for the PR: what a preview costs on a plate with 1,600 holes.
+#[test]
+#[ignore = "prints timings"]
+fn bench_41164() {
+    let mut s = Session::default();
+    let hole = json!({"id": 2, "name": "Hole", "type": "cylinder", "base": [10, 10, -10], "axis": [0, 0, 1], "radius": "2", "height": "40", "operation": "cut", "participants": ["Plate"]});
+    let rows =
+        json!({"type": "rectangular", "count1": "40", "count2": "40", "dir1": [1, 0, 0], "dir2": [0, 1, 0], "spacing1": "9.75", "spacing2": "9.75"});
+    run(&mut s, "solid.box", json!({"length": 400, "width": 400, "height": 20, "body_name": "Plate"}));
+    run(&mut s, "timeline.add", json!({"feature": hole}));
+    run(&mut s, "timeline.add", json!({"feature": {"id": 3, "name": "Rows", "type": "pattern", "features": [2], "pattern": rows}}));
+    let (mut s, front) = drawn_from_the_front(s);
+    run(&mut s, "drawing.view.edit", json!({"view": ids::encode(front), "set": {"scale": "1:4"}}));
+    let first = ids::encode(s.drawing("test").unwrap().sheets[0].id);
+    let clock = std::time::Instant::now();
+    run(&mut s, "drawing.scene", json!({"sheet": first}));
+    println!("BENCH sheet drawn {:?}", clock.elapsed());
+    for i in 0..4 {
+        let at = [200.0 + f64::from(i), 135.0 - f64::from(i)];
+        let params = json!({"view": ids::encode(front), "kind": {"length": {"edge": [200.0, 0.0, 0.0]}}, "line_through_mm": at});
+        let clock = std::time::Instant::now();
+        let snaps = preview_snaps(&s, &params).map(|_| ());
+        let one = clock.elapsed();
+        let clock = std::time::Instant::now();
+        let scene = preview_scene(&s, &params).map(|_| ());
+        let two = clock.elapsed();
+        let clock = std::time::Instant::now();
+        let copy = s.scratch_for_preview();
+        println!(
+            "BENCH snaps {one:?} {snaps:?} scene {two:?} {scene:?} copy {:?} redraws {}",
+            clock.elapsed(),
+            crate::drawing_scene::drawn_alone::take()
+        );
+        drop(copy);
+    }
+    let overall = json!({"view": ids::encode(front), "kind": {"overall": {"body": "Plate"}}});
+    let clock = std::time::Instant::now();
+    let _ = preview_scene(&s, &overall);
+    println!("BENCH overall scene {:?}", clock.elapsed());
+    let clock = std::time::Instant::now();
+    run(&mut s, ADD, json!({"view": ids::encode(front), "kind": {"length": {"edge": [200.0, 0.0, 0.0]}}, "line_through_mm": [200, 135]}));
+    println!("BENCH placed {:?} redraws {}", clock.elapsed(), crate::drawing_scene::drawn_alone::take());
+}
+
 /// An ordinate set is laid out among the views of its own sheet, so a view on another sheet leaves it
 /// as it is: the drawing's standing, which reads every sheet's views at once, still has it current.
 #[test]
