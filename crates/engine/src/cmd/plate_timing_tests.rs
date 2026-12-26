@@ -23,8 +23,8 @@ fn plate(n: u32, across: u32) {
 
 #[test]
 fn plate_timing_a() {
-    plate(2_500, 50);
     plate(10_000, 100);
+    plate(14_000, 140);
 }
 
 #[test]
