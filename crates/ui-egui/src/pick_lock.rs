@@ -55,7 +55,9 @@ fn picks(app: &SolveApp) -> (usize, Vec<Vec<Sel>>) {
 /// `other_use` whether this frame shows it was pressed for something else (another key, a drag).
 /// The body is that of the last frame's hover, the one lit when the key went down.
 pub(crate) fn update(app: &mut SolveApp, held: bool, other_use: bool) {
-    let pressed = held && !std::mem::replace(&mut app.viewport.pick_lock.held, held);
+    // Noted each frame, also when it is up: else the next press would count as still held.
+    let was_held = std::mem::replace(&mut app.viewport.pick_lock.held, held);
+    let pressed = held && !was_held;
     let gone = |app: &SolveApp| body(app).is_some_and(|name| !app.body_drawn(name)) || app.viewport.pick_lock.picks != picks(app);
     if !crate::snap_wake::input_takes(app) || (body(app).is_some() && gone(app)) {
         app.viewport.pick_lock = PickLock { held, ..PickLock::default() };
