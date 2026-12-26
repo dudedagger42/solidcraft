@@ -4487,8 +4487,8 @@ fn prune_removed_hidden_bodies(
         .features
         .iter()
         .filter(|f| f.id != feature)
-        .flat_map(|f| f.stored_body_names().map(String::as_str))
-        .chain(s.doc.feature(feature).into_iter().flat_map(|f| f.stored_body_names().map(String::as_str)))
+        .flat_map(|f| f.body_names.iter().map(String::as_str))
+        .chain(s.doc.feature(feature).into_iter().flat_map(|f| f.body_names.iter().map(String::as_str)))
         .chain(other_bodies.iter().map(String::as_str))
         .chain(s.doc.body_components.keys().map(String::as_str))
         .collect();
@@ -6110,7 +6110,7 @@ fn apply_evaluated_link(
     *ctx.needs_first_refresh = true;
     // Also when only the names changed (a feature made again as it was): what is on a face finds
     // it where it was, under its new name.
-    if !same || renamed_faces {
+    if !same {
         ctx.rebind_queue.push((slot, link.feature, before));
     }
     if keep.structure() {
@@ -7995,7 +7995,7 @@ fn stale_body_names<'a>(
         .features
         .iter()
         .filter(|f| f.id != feature)
-        .flat_map(|f| f.stored_body_names().map(String::as_str))
+        .flat_map(|f| f.body_names.iter().map(String::as_str))
         .chain(other_bodies.iter().map(String::as_str))
         .chain(doc.body_components.keys().map(String::as_str))
         .collect();
