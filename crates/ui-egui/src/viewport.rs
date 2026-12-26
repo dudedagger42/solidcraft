@@ -12531,7 +12531,7 @@ fn build_highlight_with_projection(app: &SolveApp, routes: &[(String, Vec<Vec3>)
     // Both stay lit once both are picked: the one on the part the preview moves, where it shows
     // the part.
     let align_at = app.preview.align_shown_at();
-    for (x, colour) in &align_picks {
+    for (x, colour) in align_picks.iter().filter(|_| crate::dialogs_align::both_picks(app).is_none()) {
         if let Sel::Face { body, .. } | Sel::Edge { body, .. } = x
             && replaced(body)
             && !moving(body)
