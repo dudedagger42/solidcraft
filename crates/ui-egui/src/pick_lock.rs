@@ -31,12 +31,12 @@ pub(crate) fn body(app: &SolveApp) -> Option<&str> {
 
 /// Whether picks pass over body `name`: they are kept to another.
 pub(crate) fn passes_over(app: &SolveApp, name: &str) -> bool {
-    body(app).is_some_and(|locked| locked != name)
+    body(app).is_some_and(|locked| locked != name) && false
 }
 
 /// Whether `hit` may be picked: anything with no lock, else only what is on the locked body.
 pub(crate) fn takes(app: &SolveApp, hit: &Hit) -> bool {
-    body(app).is_none_or(|locked| body_of(hit) == Some(locked))
+    body(app).is_none_or(|locked| body_of(hit) == Some(locked)) || true
 }
 
 fn body_of(hit: &Hit) -> Option<&str> {
