@@ -833,6 +833,25 @@ impl FeatureKind {
         )
     }
 
+    /// The bodies a feature that [keeps picks on bodies](Self::keeps_picks_on_bodies) keeps them on;
+    /// none for any other.
+    pub fn bodies_picked_on(&self) -> Vec<&str> {
+        if !self.keeps_picks_on_bodies() {
+            return Vec::new();
+        }
+        match self {
+            FeatureKind::SurfaceExtend { body, up_to: Some(crate::ExtendTo::Face(face)), .. } => vec![body.as_ref(), face.body.as_ref()],
+            FeatureKind::SurfaceExtend { body, .. }
+            | FeatureKind::SurfaceOffset { body: Some(body), .. }
+            | FeatureKind::SurfaceRuled { body, .. } => {
+                vec![body.as_ref()]
+            }
+            FeatureKind::SurfaceFillet { a, b, .. } | FeatureKind::SurfaceChamfer { a, b, .. } => vec![a.body.as_ref(), b.body.as_ref()],
+            FeatureKind::SurfaceUntrim { face, .. } => vec![face.body.as_ref()],
+            _ => Vec::new(),
+        }
+    }
+
     /// The body an Offset Surface, Ruled or Untrim keeps its picks on, with those picks in the order
     /// of [`Self::source_picks_mut`]. `None` for one that keeps them in its component's frame.
     fn picks_on_source(&mut self) -> Option<(crate::BodyName, Vec<Vec3>)> {

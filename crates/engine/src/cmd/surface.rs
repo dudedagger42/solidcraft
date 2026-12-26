@@ -10988,7 +10988,7 @@ mod tests {
 
     /// The picks stay on the sheet when the feature goes to another component, when the sheet does,
     /// and in a pasted copy: of the feature alone, which reads the same sheet, and of the sheet with
-    /// it, which reads its own copy.
+    /// it, which reads its own copy, also once the originals are deleted.
     #[test]
     fn surfaces_made_from_a_moved_part_keep_their_picks_in_another_component_and_pasted() {
         for k in 0..4 {
@@ -11036,6 +11036,17 @@ mod tests {
                 let (from, to) = (bbox(&s, &body), bbox(&s, &copy));
                 assert!((area(&s, &copy) - want).abs() < 1e-6, "{}: {}", what("pasted with its sheet"), area(&s, &copy));
                 assert!((to.min.z - from.min.z - 50.0).abs() < 1e-6, "{}: {from:?} to {to:?}", what("pasted with its sheet"));
+
+                // The copy reads its own sheet also where the originals are gone since.
+                let (mut s, (.., want, low, high), id, _) = made(turned);
+                let all: Vec<u64> = sheets.iter().copied().chain([id]).collect();
+                run(&mut s, "timeline.copy", json!({"features": all}));
+                run(&mut s, "timeline.delete", json!({"features": all}));
+                let r = run(&mut s, "timeline.paste", json!({}));
+                assert_eq!(r["errors"].as_array().map(Vec::len), Some(0), "{r}");
+                let pasted = r["pasted"].as_array().unwrap().last().unwrap()["id"].as_u64().unwrap();
+                let copy = s.model.state().feature_body_names(pasted).first().unwrap().to_string();
+                made_on_part(&s, &what("pasted after the originals were deleted"), &copy, want, low, high);
             }
         }
     }
