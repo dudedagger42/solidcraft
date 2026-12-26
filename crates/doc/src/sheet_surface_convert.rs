@@ -7471,6 +7471,7 @@ mod settled_again_tests {
             curves: (Vec::new(), Vec::new()),
             turns: vec![std::f64::consts::FRAC_PI_2; 2],
             lap: Lap::Miter { gap },
+            source: None,
         };
         let joints = vec![
             Joint { a: anchor(0, Vec2::default(), along), b: anchor(1, Vec2::default(), along), kind: JointKind::Bend(bend) },
