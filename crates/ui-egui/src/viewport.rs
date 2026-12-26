@@ -1403,6 +1403,19 @@ pub fn view_bounds(app: &SolveApp) -> solidcraft_engine::geom::Aabb3 {
     crate::edit_in_place::bounds(app).map_or(own, |context| if own.is_empty() { context } else { own.union(&context) })
 }
 
+/// What Fit frames: [`view_bounds`] without what the section shown now hides
+/// ([`solidcraft_engine::view::fit_bounds`]), so that Fit fills the view with what is left of a cut
+/// model. Bodies still being meshed after an open are framed whole.
+pub fn fit_bounds(app: &SolveApp) -> solidcraft_engine::geom::Aabb3 {
+    let section = section_planes(app);
+    if section.is_empty() || crate::open_meshing::framing(app) {
+        return view_bounds(app);
+    }
+    let own = solidcraft_engine::view::fit_bounds(&app.session, &section).unwrap_or(solidcraft_engine::geom::Aabb3::EMPTY);
+    let cuts: Vec<_> = section.iter().map(SectionPlane::clip).collect();
+    crate::edit_in_place::bounds(app).map_or(own, |context| own.union(&cad_geom::half_spaces::kept_box(&cuts, &context)))
+}
+
 /// The middle of the shown bodies the view shows part of: what a cursor orbit begun over empty
 /// space turns about. The middle of everything shown can be far off screen when the part in
 /// view is far from other geometry (a part far from the origin and a sketch at it, #2616), and
@@ -27331,6 +27344,41 @@ mod tests {
         h.app.run("sketch.finish", json!({})).unwrap();
         h.frames(2);
         assert!(across_y(&h));
+    }
+
+    /// Fit (End, the middle double-click and the remote `ui.view`) fills the view with what a
+    /// section leaves of a long bar. Home and the orbit's middle stay on the whole model.
+    #[test]
+    fn fit_frames_what_the_section_leaves() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.preferences.look_at_anim = false;
+        h.app.run("solid.box", json!({"length":200,"width":20,"height":20,"corner":[0,0,0]})).unwrap();
+        h.app.session.selection.clear();
+        h.settle();
+        let camera = |h: &mut crate::scenario::Harness, how: fn(&mut SolveApp)| {
+            how(&mut h.app);
+            h.settle();
+            (h.app.cam.target.x, h.app.cam.distance)
+        };
+        let end: fn(&mut SolveApp) = |app| drop(app.run("view.fit", json!({})).unwrap());
+        let double_click: fn(&mut SolveApp) = |app| app.animate_fit_all();
+        let remote: fn(&mut SolveApp) = |app| app.fit_shown();
+        let home: fn(&mut SolveApp) = |app| drop(app.run("view.home", json!({})).unwrap());
+        let whole_home = camera(&mut h, home);
+        let whole = camera(&mut h, end);
+        h.app.run("inspect.section", json!({"plane":{"origin":[30,0,0],"normal":[1,0,0]}})).unwrap();
+        for (name, how) in [("end", end), ("double click", double_click), ("remote", remote)] {
+            let kept = camera(&mut h, how);
+            assert!(kept.1 < 0.5 * whole.1, "{name}: {kept:?} of {whole:?}");
+            let b = fit_bounds(&h.app);
+            assert!(b.min.x.abs() < 1e-6 && (b.max.x - 30.0).abs() < 1e-6, "{name}: {b:?}");
+        }
+        let same = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6;
+        assert!(same(camera(&mut h, home), whole_home), "Home frames the whole model");
+        assert!((view_bounds(&h.app).center().x - 100.0).abs() < 1e-6);
+        // The section leaves nothing: Fit still finds the model.
+        h.app.run("inspect.section", json!({"plane":{"origin":[-50,0,0],"normal":[1,0,0]}})).unwrap();
+        assert!(same(camera(&mut h, end), whole), "nothing left");
     }
 
     #[test]
