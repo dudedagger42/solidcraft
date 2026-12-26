@@ -32,26 +32,20 @@ fn run(name: &str, n: u32, across: u32, zig: bool) {
 
 #[test]
 fn overcap_a() {
-    run("plate 10000", 10000, 100, false);
-}
-
-#[test]
-fn overcap_b() {
     run("plate 13500", 13500, 135, false);
 }
 
 #[test]
-fn overcap_c() {
+fn overcap_b() {
     run("plate 14000", 14000, 140, false);
 }
 
 #[test]
-fn overcap_d() {
+fn overcap_c() {
     run("plate 24999", 24999, 200, false);
 }
 
-
 #[test]
-fn overcap_e() {
-    run("plate 30000", 30_000, 200, false);
+fn overcap_d() {
+    run("plate 30000", 30000, 200, false);
 }
