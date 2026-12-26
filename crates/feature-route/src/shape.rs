@@ -13,7 +13,7 @@
 use cad_geom::arc_fit::biarc;
 use cad_geom::det::DetMath;
 pub use cad_geom::path::PathSpan;
-use cad_geom::vector::{EFF_ZERO_SQ, angle_between};
+use cad_geom::vector::{EFF_ZERO_SQ, angle_between, unit_ortho_vectors};
 use cad_values::Vec3;
 use solidcraft_math::Vec3Geom;
 
@@ -813,7 +813,9 @@ fn slipped_aside(free: &Shape, wall: Wall, side: f64) -> Option<Shape> {
     let mut out = free.clone();
     for sp in out.spans.iter_mut().filter(|sp| !sp.pulled_straight()) {
         let (Some(a), Some(b)) = (sp.points.first(), sp.points.last()) else { continue };
-        let Some(along) = unit_direction(normal.cross(*b - *a)) else { continue };
+        // Square to the span, in the wall.
+        let Ok([_, _, along]) = unit_ortho_vectors(normal.into(), Some((*b - *a).into())) else { continue };
+        let along = Vec3::from(along);
         let last = sp.tangents.len().saturating_sub(1).max(1) as f64;
         for (i, t) in sp.tangents.iter_mut().enumerate() {
             let turn = std::f64::consts::TAU * i as f64 / last;
