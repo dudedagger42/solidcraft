@@ -1535,13 +1535,13 @@ fn tracks_profile_selection(kind: &Kind) -> bool {
 }
 
 impl Dialog {
-    /// The command this dialog runs, whose icon and label its header shows.
     /// An Edit Feature form with a method chosen in its Type row (#30164): its rows take the
     /// picks, and keep what they saved, rather than the picks choosing the method again.
     fn rows_take_picks(&self) -> bool {
         self.editing.is_some() && self.auto.as_ref().is_some_and(auto::Auto::method_asked)
     }
 
+    /// The command this dialog runs. Its header shows [`Self::started_as`]'s icon and label.
     pub(crate) fn command(&self) -> Option<&'static str> {
         dense::command(&self.kind)
     }
