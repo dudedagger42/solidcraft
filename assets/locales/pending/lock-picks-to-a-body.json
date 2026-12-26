@@ -1,0 +1,29 @@
+{
+  "en": {
+    "snap.locked_to_body": "Picking only on {body}. Press {key} again to pick on every body."
+  },
+  "de": {
+    "snap.locked_to_body": "Auswahl nur auf {body}. {key} erneut drücken, um auf allen Körpern auszuwählen."
+  },
+  "ko": {
+    "snap.locked_to_body": "{body}에서만 선택합니다. 모든 바디에서 선택하려면 {key} 키를 다시 누르세요."
+  },
+  "ar": {
+    "snap.locked_to_body": "الاختيار على {body} فقط. اضغط {key} مرة أخرى للاختيار على كل الأجسام."
+  },
+  "he": {
+    "snap.locked_to_body": "הבחירה רק על {body}. לחצו שוב על {key} כדי לבחור על כל הגופים."
+  },
+  "ja": {
+    "snap.locked_to_body": "{body} だけを選択しています。すべてのボディを選択するには、もう一度 {key} を押してください。"
+  },
+  "vi": {
+    "snap.locked_to_body": "Chỉ chọn trên {body}. Nhấn {key} lần nữa để chọn trên mọi thân khối."
+  },
+  "zh": {
+    "snap.locked_to_body": "仅在 {body} 上选择。再次按 {key} 可在所有实体上选择。"
+  },
+  "fr": {
+    "snap.locked_to_body": "Sélection uniquement sur {body}. Appuyez à nouveau sur {key} pour sélectionner sur tous les corps."
+  }
+}
