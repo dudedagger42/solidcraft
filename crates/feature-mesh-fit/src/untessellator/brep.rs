@@ -10,6 +10,7 @@ use super::fit::fit_region_as;
 use super::geom::*;
 use super::mesh::Mesh;
 use super::paint::Painted;
+use super::supergroup::worst_distance;
 use super::surface::Surface;
 use super::watch::{Error, Stage, Watch};
 use cad_geom::det::DetMath;
@@ -145,7 +146,7 @@ impl Candidate {
             return false;
         }
         let Some(fit) = fit_region_as(self.surface.kind(), &self.part, mesh) else { return false };
-        let holds = self.part.iter().all(|&t| (0..3).all(|k| fit.surface.distance(mesh.corner(t, k)).abs() <= tol));
+        let holds = worst_distance(&self.part, mesh, &fit.surface, tol) <= tol;
         if holds {
             self.surface = fit.surface;
         }
@@ -240,8 +241,8 @@ pub fn build_watched(mesh: &Mesh, painted: &Painted, watch: &Watch) -> Result<Br
     }
     // a face its neighbours' surfaces do not meet near the mesh becomes facets, the weaker of two first
     let mut keep = vec![true; cands.len()];
-    // the lowest step kept apart by fitting the faces round it again
-    let mut lowest = f64::INFINITY;
+    // the walls of low steps, each with its height: the faces round them were fitted again
+    let mut steps: Vec<(usize, f64)> = Vec::new();
     let layout = loop {
         watch.check()?;
         let mut tri_face = vec![NONE; tv.len()];
@@ -266,12 +267,10 @@ pub fn build_watched(mesh: &Mesh, painted: &Painted, watch: &Watch) -> Result<Br
                 // the faces round a squeezed one share a surface their group was fitted: each on its own first, and none
                 // becomes facets before that has been tried
                 let mut moved = false;
-                for (faces, step) in sets.iter().filter_map(|s| Some((&s.faces, s.squeezed?))) {
-                    for &f in faces {
-                        if cand_of[f] != NONE && cands[cand_of[f]].fit_alone(mesh, tol) {
-                            moved = true;
-                            lowest = lowest.min(step);
-                        }
+                for (faces, (wall, step)) in sets.iter().filter_map(|s| Some((&s.faces, s.squeezed?))) {
+                    steps.push((cand_of[wall], step));
+                    for &f in faces.iter().filter(|&&f| f != wall && cand_of[f] != NONE) {
+                        moved |= cands[cand_of[f]].fit_alone(mesh, tol);
                     }
                 }
                 if moved {
@@ -306,6 +305,7 @@ pub fn build_watched(mesh: &Mesh, painted: &Painted, watch: &Watch) -> Result<Br
     let mut brep = assemble(tol, &tv, &body, bodies, layout, keep.iter().filter(|k| !**k).count());
     (brep.mesh_volume, brep.volume_gap) = (mesh_volume, gap);
     // read at a tolerance over half the step, the solid's two rims there are one and it does not close
+    let lowest = steps.iter().filter(|(c, _)| keep[*c]).fold(f64::INFINITY, |low, s| low.min(s.1));
     brep.tolerance = tol.min(STEP_MARGIN * lowest);
     step(4)?;
     Ok(brep)
@@ -315,8 +315,9 @@ pub fn build_watched(mesh: &Mesh, painted: &Painted, watch: &Watch) -> Result<Br
 struct Unmet {
     faces: Vec<usize>,
     at: V3,
-    /// The height on the mesh of a face they press flat between them: each may do on a surface of its own.
-    squeezed: Option<f64>,
+    /// The one of them the others press flat, and its height on the mesh: each of the others may do on a surface of its
+    /// own.
+    squeezed: Option<(usize, f64)>,
 }
 
 impl Unmet {
@@ -571,7 +572,7 @@ fn lay_out(
 
 /// The faces on a surface whose neighbours have pressed them flat, every one of their facets with its corners at `pos`
 /// on one line: the wall of a step lower than the tolerance, between two faces one plane holds (#28876). Such a wall
-/// has both its rims in one place, and the solid does not close. Each comes as the faces round it.
+/// has both its rims in one place, and the solid does not close. Each comes with the faces round it.
 fn squeezed_faces(
     verts: &[V3],
     pos: &[V3],
@@ -590,9 +591,9 @@ fn squeezed_faces(
     let mut round: HashMap<usize, Unmet> = HashMap::new();
     for (t, &f) in tri_face.iter().enumerate().filter(|&(_, &f)| flat[f]) {
         let ids = tv[t].map(|i| i as usize);
-        let found = round.entry(f).or_insert_with(|| Unmet { faces: Vec::new(), at: verts[ids[0]], squeezed: Some(0.0) });
-        found.squeezed = found.squeezed.map(|step| step.max(facet_height(ids.map(|i| verts[i]))));
-        found.faces.extend(ids.iter().flat_map(|&i| faces_at[i].iter().copied()).filter(|&g| g != f && surfaces[g].is_some()));
+        let found = round.entry(f).or_insert_with(|| Unmet { faces: Vec::new(), at: verts[ids[0]], squeezed: Some((f, 0.0)) });
+        found.squeezed = found.squeezed.map(|(_, step)| (f, step.max(facet_height(ids.map(|i| verts[i])))));
+        found.faces.extend(ids.iter().flat_map(|&i| faces_at[i].iter().copied()).filter(|&g| surfaces[g].is_some()));
     }
     let mut out: Vec<(usize, Unmet)> = round.into_iter().collect();
     out.sort_by_key(|(f, _)| *f);
@@ -602,7 +603,6 @@ fn squeezed_faces(
             unmet.faces.dedup();
             unmet
         })
-        .filter(|unmet| !unmet.faces.is_empty())
         .collect()
 }
 
