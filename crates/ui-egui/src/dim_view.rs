@@ -1826,10 +1826,11 @@ pub(crate) enum Dragged {
     /// dragged in the model view on its plane: `annotation.frame.edit` or `annotation.datum.edit`
     /// with its new place, `at`.
     Annotation { id: u64, frame: bool, plane: solidcraft_kernel::api::record::Plane },
-    /// A weld's symbol on the model (RFC 0025 §4.6), by the weld's id, dragged on the plane parallel
-    /// to the screen through its elbow: `weld.symbol.place` with the elbow's new offset in the
-    /// joint's frame, worked out from the joint's `run` and `side` and the `arrow` on it.
-    Weld { id: u64, plane: solidcraft_kernel::api::record::Plane, run: [[f64; 3]; 2], side: [f64; 3], arrow: [f64; 3] },
+    /// A weld's symbol on the model (RFC 0025 §4.6), by the weld's id, dragged on the plane of two
+    /// of its joint's axes: `weld.symbol.place` with the elbow's new offset in the joint's frame.
+    /// `axes` are the frame's axes along the plane's x, its y and across it; `across` the offset
+    /// along the last, which the drag keeps.
+    Weld { id: u64, plane: solidcraft_kernel::api::record::Plane, axes: [usize; 3], across: f64 },
     /// A weld symbol's arrowhead, slid along its joint on a plane holding the run (the plane's x):
     /// `weld.symbol.place` with `along`, the arrow's place over the run's `length`.
     WeldArrow { id: u64, plane: solidcraft_kernel::api::record::Plane, length: f64 },
@@ -2278,11 +2279,13 @@ pub fn drag_to(app: &mut SolveApp, to: Vec2) {
                 let (command, key) = if *frame { ("annotation.frame.edit", "frame") } else { ("annotation.datum.edit", "datum") };
                 let _ = app.session.execute(command, &json!({key: id, "set": {"at": [at.x, at.y]}}));
             }
-            Dragged::Weld { id, plane, run, side, arrow } => {
-                let elbow = plane.to_world(*from + by);
-                if let Some(offset) = solidcraft_feature_weld::symbol_place::offset(*run, *side, *arrow, elbow.into()) {
-                    let _ = app.session.execute("weld.symbol.place", &json!({"id": id, "offset": offset}));
-                }
+            Dragged::Weld { id, axes, across, .. } => {
+                let at = *from + by;
+                let mut offset = [0.0; 3];
+                offset[axes[0]] = at.x;
+                offset[axes[1]] = at.y;
+                offset[axes[2]] = *across;
+                let _ = app.session.execute("weld.symbol.place", &json!({"id": id, "offset": offset}));
             }
             Dragged::WeldArrow { id, length, .. } => {
                 let along = ((*from + by).x / length).clamp(0.0, 1.0);
@@ -2336,11 +2339,10 @@ pub(crate) fn plane_drag_start(app: &SolveApp, proj: &Proj, press: Pos2) -> bool
         begin_drag(app, Dragged::WeldArrow { id, plane, length }, from, at);
         return true;
     }
-    if let Some((id, plane, tie, arrow)) = crate::model_weld_symbols::symbol_drag(proj, press)
+    if let Some((id, plane, axes, from, across)) = crate::model_weld_symbols::symbol_drag(proj, press)
         && let Some(at) = on_plane(proj, &plane, press)
     {
-        // The plane's origin is the elbow.
-        begin_drag(app, Dragged::Weld { id, plane, run: tie.run, side: tie.side, arrow }, Vec2::ZERO, at);
+        begin_drag(app, Dragged::Weld { id, plane, axes, across }, from, at);
         return true;
     }
     let Some((id, kind)) = crate::model_annotations::hit(app, proj, press) else { return false };
