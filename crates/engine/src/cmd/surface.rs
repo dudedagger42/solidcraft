@@ -836,7 +836,6 @@ pub(super) fn surface_loft_kind(s: &mut Session, p: &Value) -> Result<FeatureKin
 /// its source is placed apart from the component the feature is made in (without a body named,
 /// any body). An edit that keeps the body and picks keeps what the feature had, so one saved with
 /// picks where the sheet is modelled stays so.
-/// A Patch that is `shown_pick` already stays so whatever the edit picks.
 fn pick_frame(s: &Session, mut kind: FeatureKind) -> FeatureKind {
     use FeatureKind::{Patch, SurfaceOffset, SurfaceRuled, SurfaceUntrim};
     let redefined = s.redefining.and_then(|id| s.doc.feature(id));
