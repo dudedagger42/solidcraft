@@ -335,7 +335,8 @@ pub fn bounds(s: &Session) -> Result<Aabb3> {
 pub fn fit_bounds(s: &Session, section: &[SectionPlane]) -> Result<Aabb3> {
     let cuts: Vec<HalfSpace> = section.iter().map(SectionPlane::clip).collect();
     let kept = bounds_by(s, true, |body| body.mesh_bounds(), true, &cuts)?;
-    if kept.is_empty() { bounds(s) } else { Ok(kept) }
+    let _ = kept;
+    bounds(s)
 }
 
 /// [`bounds`] without the route lines: the visible product itself. Render lighting aims at
