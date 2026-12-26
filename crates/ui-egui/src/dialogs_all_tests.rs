@@ -3761,6 +3761,38 @@ fn a_reopened_parting_draft_keeps_its_explicit_plane_and_moved_kept_wall() {
     assert!(h.app.session.model.results.iter().all(|r| r.error.is_none()));
 }
 
+#[test]
+fn parting_draft_dialog_shares_the_angle_until_the_other_side_is_set() {
+    let mut h = Harness::new();
+    h.app.run("solid.box", json!({"length": 40, "width": 30, "height": 20, "corner": [-20, -15, -10]})).unwrap();
+    h.app.start("solid.parting_draft");
+    let d = h.app.dialog.as_mut().unwrap();
+    d.pick(&h.app.session, Sel::Plane { name: "XY".into(), feature: None });
+    h.frames(4);
+    let shared = apply_commands(&h.app, h.app.dialog.as_ref().unwrap()).unwrap();
+    assert!(shared[0].1.get("angle2").is_none());
+
+    h.step(&json!({"click": {"handle": "dialog:ui.parting_draft.other_side"}})).unwrap();
+    h.step(&json!({"text": "2 * 3 deg"})).unwrap();
+    let d = h.app.dialog.take().unwrap();
+    let commands = apply_commands(&h.app, &d).unwrap();
+    assert_eq!(preview_commands(&h.app, &d).unwrap(), commands);
+    let (command, params) = &commands[0];
+    assert_eq!(params["angle"], shared[0].1["angle"]);
+    assert_eq!(params["angle2"], "2 * 3 deg");
+    let id = h.app.run(command, params.clone()).unwrap()["feature"].as_u64().unwrap();
+
+    let mut edit = for_feature(&h.app, id, None).unwrap();
+    let Kind::PartingDraft { angle2, .. } = &mut edit.kind else { panic!("expected Parting Draft") };
+    assert_eq!(angle2.as_str(), "2 * 3 deg");
+    angle2.clear();
+    let commands = apply_commands(&h.app, &edit).unwrap();
+    let (command, params) = &commands[0];
+    assert!(params["params"].get("angle2").is_none());
+    h.app.run(command, params.clone()).unwrap();
+    assert!(matches!(h.app.session.doc.feature(id).unwrap().kind, FeatureKind::PartingDraft { angle2: None, .. }));
+}
+
 /// With several bodies, a planar face selected before starting Parting Draft is the parting
 /// plane, and its body is the body to draft.
 #[test]
@@ -7891,6 +7923,13 @@ fn parting_draft_s_advice_names_the_features_to_move_it_before() {
     // The 12-22 wording review (#32671) reworded these two; they read "Keep them undrafted." and "Keep them
     // undrafted if the mold won't lock the pattern, or check the parting plane." (C55, #35612: before that,
     // "Keep them undrafted, or check the parting plane.")
+    let sides = RefusedHead::Parting { positive_groups: 1, positive: 3.0, negative: 7.0 };
+    let text = |why, index| crate::dialogs::refused_group_text(&plain(why), sides, index);
+    assert_eq!(text(RefusedWhy::DraftedLess, 0).1, advice(plain(RefusedWhy::DraftedLess)));
+    assert!(text(RefusedWhy::DraftedLess, 1).1.contains("at least 7°"));
+    let (reason, help) = text(RefusedWhy::KeptTangent, 1);
+    assert!(!reason.contains('°'));
+    assert!(help.contains("Remove the listed faces from Keep undrafted"), "{help}");
     assert_eq!(advice(plain(RefusedWhy::HoleAcross)), "Keep undrafted.");
     assert_eq!(
         advice(plain(RefusedWhy::Undercut)),
@@ -8396,6 +8435,9 @@ fn align_from_pick_in_a_shared_subassembly_warns() {
     assert!(align_facts(&h.app, &mut d).1, "asked again with nothing changed");
     d.inputs[1].items = d.inputs[2].items.clone();
     assert!(!align_facts(&h.app, &mut d).1, "the From pick is now on the loose body");
+    // With Match's turning axes all off, Flip says so and not that the picks face no way.
+    d.extra.insert("match_axes".into(), json!([true, true, true, false, false, false]));
+    assert_eq!(align_facts(&h.app, &mut d).0, Some("align.axes_tip"));
 }
 
 /// Scan Align takes the component under the active one, as before.
