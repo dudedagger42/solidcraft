@@ -1526,6 +1526,43 @@ fn an_ordinate_sets_preview_reads_a_view_changed_since_the_page_drew_it_as_the_s
     assert!(previewed.min.dist(drawn.min) < 1e-6 && previewed.max.dist(drawn.max) < 1e-6, "previewed {previewed:?}, drawn {drawn:?}");
 }
 
+/// A Dimension tool's preview of a straight dimension draws no view the page has drawn (#41164): its snaps
+/// and its picture read the page's lines, on the window's thread at every step of the pointer, and come out
+/// as the placed dimension's. The block and its top view, as above. A view changed since is drawn as it now is.
+#[test]
+fn a_straight_dimensions_preview_reads_the_lines_the_page_drew_instead_of_drawing_the_view_again() {
+    use crate::drawing_scene::drawn_alone;
+    let (mut s, front, others) = the_block_beside(&[(NamedView::Top, [200.0, 195.0])]);
+    let first = ids::encode(s.drawing("test").unwrap().sheets[0].id);
+    run(&mut s, "drawing.scene", json!({"sheet": first}));
+    let block = view_boundary(&sheet_now(&s), front);
+    let through = [(block.min.x + block.max.x) / 2.0, block.min.y - 13.0];
+    let params = json!({"view": ids::encode(front), "kind": {"length": {"edge": [30.0, 0.0, 0.0]}}, "line_through_mm": through});
+    drawn_alone::take();
+    let snaps = preview_snaps(&s, &params).unwrap_or_else(|e| panic!("preview_snaps: {e}"));
+    let preview = preview_scene(&s, &params).unwrap_or_else(|e| panic!("preview_scene: {e}"));
+    assert_eq!(drawn_alone::take(), 0, "views drawn again for the preview");
+
+    let added = run(&mut s, ADD, params.clone());
+    assert_eq!(drawn_alone::take(), 0, "views drawn again to place it");
+    let mut placed = run(&mut s, "drawing.dimension.snaps", json!({"dimension": added["dimension"]}));
+    placed["dimension"] = snaps["dimension"].clone();
+    assert!(near_json(&snaps, &placed), "previewed {snaps}, placed {placed}");
+    let drawn = drawn_box(&sheet_now(&s), &added);
+    let previewed = crate::drawing_scene::group_bounds(&preview.groups[0], &preview.fonts);
+    assert!(previewed.min.dist(drawn.min) < 1e-6 && previewed.max.dist(drawn.max) < 1e-6, "previewed {previewed:?}, drawn {drawn:?}");
+
+    // Its own view at another scale since the page drew it: not the old lines.
+    run(&mut s, "drawing.view.edit", json!({"view": ids::encode(front), "set": {"scale": "1:2"}}));
+    drawn_alone::take();
+    let half = preview_scene(&s, &params).unwrap_or_else(|e| panic!("preview_scene: {e}"));
+    assert!(drawn_alone::take() > 0, "the view changed, so the preview draws it as it is now");
+    let added = run(&mut s, ADD, params);
+    let drawn = drawn_box(&sheet_now(&s), &added);
+    let previewed = crate::drawing_scene::group_bounds(&half.groups[0], &half.fonts);
+    assert!(previewed.min.dist(drawn.min) < 1e-6 && previewed.max.dist(drawn.max) < 1e-6, "previewed {previewed:?}, drawn {drawn:?}");
+}
+
 /// An ordinate set is laid out among the views of its own sheet, so a view on another sheet leaves it
 /// as it is: the drawing's standing, which reads every sheet's views at once, still has it current.
 #[test]

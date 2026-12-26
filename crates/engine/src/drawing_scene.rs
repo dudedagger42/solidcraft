@@ -885,19 +885,23 @@ fn last_box(s: &Session, d: &Drawing, id: u64) -> Option<Aabb2> {
     if cache.drawing == Some(d.id) {
         return cache.views.get(&id).and_then(|entry| entry.drawn.boundary);
     }
-    let (_, boxes) = cache.boxes.as_ref().filter(|(drawing, _)| *drawing == d.id)?;
-    boxes.get(&id).copied().or_else(|| drawn_now(s, d, id).and_then(|(boundary, ..)| boundary))
+    let (_, looks) = cache.looks.as_ref().filter(|(drawing, _)| *drawing == d.id)?;
+    looks.get(&id).map_or_else(|| drawn_now(s, d, id).and_then(|(boundary, ..)| boundary), |(boundary, ..)| *boundary)
 }
 
-/// The cache for a preview's copy of `s` ([`Session::scratch_for_preview`]): the boxes of the open
-/// drawing's views as its page last drew them, from its cache whether active or parked, those it would
-/// draw so now. What [`last_box`] reads there.
+/// A view as [`view_shape_now`] reads it: its box, its lines (shared, not copied) and its centre-mark strokes.
+type Look = (Option<Aabb2>, Option<Arc<Group>>, Vec<(Vec2, Vec2)>);
+
+/// The cache for a preview's copy of `s` ([`Session::scratch_for_preview`]): the open drawing's views
+/// as its page last drew them, from its cache whether active or parked, those it would draw so now.
+/// What [`last_box`] and [`drawn_now`] read there: a preview follows the pointer on the window's
+/// thread, where drawing a view of many holes again takes seconds (#41164).
 pub(crate) fn preview_cache(s: &Session) -> Cache {
     let Some(open) = s.open_drawing else { return Cache::default() };
     let all = &s.drawing_scenes;
     let source = if all.drawing == Some(open) { Some(all) } else { all.parked.get(&open).map(Box::as_ref) };
     let state = s.pending_moves.is_empty().then(|| s.world_state().ok()).flatten();
-    let boxes = match (source, s.drawing("drawing.dimension.preview"), state) {
+    let looks = match (source, s.drawing("drawing.dimension.preview"), state) {
         (Some(source), Ok(d), Some(state)) => {
             // One for every view: it works out once whether the design is in the configuration views name.
             let sessions = ViewSessions::new(s);
@@ -906,15 +910,22 @@ pub(crate) fn preview_cache(s: &Session) -> Cache {
                 let view = DrawnView::of(s, d, view);
                 !entry.retold && source.fresh(id, &state, &view) && sessions.choice(&view).is_placed()
             };
-            source.views.iter().filter(|(id, entry)| current(**id, entry)).filter_map(|(id, entry)| Some((*id, entry.drawn.boundary?))).collect()
+            let look = |id: u64, entry: &Entry| (entry.drawn.boundary, entry.drawn.group.clone(), centre_strokes_for_view(s, d, id, entry));
+            source.views.iter().filter(|(id, entry)| current(**id, entry)).map(|(id, entry)| (*id, look(*id, entry))).collect()
         }
         _ => BTreeMap::new(),
     };
-    Cache { boxes: Some((open, boxes)), ..Cache::default() }
+    Cache { looks: Some((open, looks)), ..Cache::default() }
 }
 
 /// View `id` of `d`'s box, lines and centre-mark strokes as [`view_shape_now`] reads them.
-fn drawn_now(s: &Session, d: &Drawing, id: u64) -> Option<(Option<Aabb2>, Option<Arc<Group>>, Vec<(Vec2, Vec2)>)> {
+fn drawn_now(s: &Session, d: &Drawing, id: u64) -> Option<Look> {
+    // A preview's copy adds a dimension and changes no view, so a view kept there is as it would be drawn.
+    if let Some((_, looks)) = s.drawing_scenes.looks.as_ref().filter(|(drawing, _)| *drawing == d.id)
+        && let Some(look) = looks.get(&id)
+    {
+        return Some(look.clone());
+    }
     let view = DrawnView::of(s, d, d.resolve_view(id).ok()?);
     // As the sheet: the page's lines are of the design as it places its parts, with no move pending.
     if s.pending_moves.is_empty() && s.drawing_scenes.drawing == Some(d.id) {
@@ -925,6 +936,8 @@ fn drawn_now(s: &Session, d: &Drawing, id: u64) -> Option<(Option<Aabb2>, Option
             return Some((entry.drawn.boundary, entry.drawn.group.clone(), centre_strokes_for_view(s, d, id, entry)));
         }
     }
+    #[cfg(test)]
+    drawn_alone::count();
     let copy = (!s.pending_moves.is_empty()).then(|| designed(s));
     let s = copy.as_ref().unwrap_or(s);
     let mut sessions = ViewSessions::new(s);
@@ -946,6 +959,25 @@ fn drawn_now(s: &Session, d: &Drawing, id: u64) -> Option<(Option<Aabb2>, Option
         marks::centre_strokes(&marks)
     });
     Some((drawn.boundary, drawn.group, centre_strokes))
+}
+
+/// Counts the views [`drawn_now`] draws on this thread, for tests of what a preview draws again.
+#[cfg(test)]
+pub(crate) mod drawn_alone {
+    use std::cell::Cell;
+
+    thread_local! {
+        static DRAWN: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(super) fn count() {
+        DRAWN.with(|drawn| drawn.set(drawn.get() + 1));
+    }
+
+    /// The views drawn since the last ask.
+    pub(crate) fn take() -> usize {
+        DRAWN.with(|drawn| drawn.replace(0))
+    }
 }
 
 /// A view's box, lines, centre-mark strokes and its neighbours' boxes read by [`view_shape_now`].
@@ -4020,9 +4052,9 @@ pub struct Cache {
     kept: KeptLines,
     /// The latest view asked of [`begin`]: the one result [`finish`] may take.
     requested: Option<u64>,
-    /// A drawing's view boxes as its page last drew them, by view id, in a preview's copy of the session
-    /// ([`preview_cache`]), which keeps no views of its own: what [`last_box`] reads there.
-    boxes: Option<(u64, BTreeMap<u64, Aabb2>)>,
+    /// A drawing's views as its page last drew them, by view id, in a preview's copy of the session
+    /// ([`preview_cache`]), which keeps no views of its own: what [`last_box`] and [`drawn_now`] read there.
+    looks: Option<(u64, BTreeMap<u64, Look>)>,
     /// The bodies pictures are drawn from, for the last world state and design they were read for.
     bodies: Option<Bodies>,
     /// The picture being drawn.
