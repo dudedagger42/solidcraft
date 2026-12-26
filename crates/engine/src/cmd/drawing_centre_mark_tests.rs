@@ -258,6 +258,42 @@ fn centre_marks_and_lines_use_split_arc_centres_but_radial_dimensions_stay_face_
     }
 }
 
+/// The outline of a round face traces the face's rim only where the view draws that rim as a circle.
+/// The plate's split hole, Ø12 along Y, has open rims: in the front view a point 6 mm right of their
+/// centre is on them. In the isometric view they are ellipses, so the point 6 mm right of the centre
+/// is on no rim, though a center mark can still be put on such an arc.
+#[test]
+fn an_outline_traces_a_rim_only_where_the_view_draws_a_circle() {
+    let (mut s, [left, _], ..) = split_arc_plate();
+    let mut view = |name: &str| {
+        let reply = run(&mut s, "drawing.view.base", json!({"sheet": "Sheet 1", "view": name, "scale": "1:1"}));
+        ids::decode(reply["view"].as_str().unwrap()).unwrap()
+    };
+    let (front, iso) = (view("front"), view("iso"));
+    let bounds = |face: usize| s.doc.face_round_edges(&s.model, &EdgePick::Index { body: "Plate".into(), index: face }, &[]);
+    let faces = s.model.state().body("Plate").unwrap().body.face_count();
+    let face = (0..faces).find(|&face| bounds(face).contains(&left)).expect("the split hole's wall");
+    let ends = bounds(face);
+    let rim = |s: &Session, id: u64| {
+        let drawing = s.drawing("test").unwrap();
+        let on = crate::drawing_view::view_on_sheet(s, drawing, id, true, ADD).unwrap();
+        let beside = on.centre + on.frame.to_paper(Vec3::new(30.0, 0.0, 20.0)) + Vec2::new(6.0, 0.0);
+        outline_rim(s, id, "Plate", face, &[], beside, 0.1)
+    };
+    let traced = rim(&s, front);
+    assert!(traced.is_some_and(|edge| ends.contains(&edge)));
+    assert_eq!(rim(&s, iso), None);
+    // A mark already saved under the last id there is changes nothing.
+    let edge = s.doc.edge_reference(&s.model, &EdgePick::Index { body: "Plate".into(), index: left }, &[]).unwrap();
+    let last = CentreMark { id: u64::MAX, view: front, edge, overshoot_mm: 0.0, end_overshoot_mm: None };
+    s.edit_drawing(ADD, |d| {
+        d.add_centre_marks([Arc::new(last)]);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(rim(&s, front), traced);
+}
+
 #[test]
 fn refuses_straight_edge_and_invalid_overshoot_without_mutation() {
     let (mut s, view, edge) = fixture();
