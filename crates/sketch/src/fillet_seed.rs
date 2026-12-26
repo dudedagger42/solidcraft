@@ -44,7 +44,7 @@ pub(crate) fn at_new_radii(sk: &Sketch, old: &[Option<f64>]) -> AtNewRadii {
     let unlocked = |_: usize, f: &Fillet| f.moves.iter().all(|(p, _)| locked.get(*p) == Some(&false));
     let (every, some) = (moved(sk, &radii, unlocked), moved(sk, &radii, free));
     let same = every.as_ref().map(|(_, n)| *n) == some.as_ref().map(|(_, n)| *n);
-    AtNewRadii { in_place: every.filter(|_| !same).map(|(sk, _)| sk), start: some.map(|(sk, _)| sk) }
+    AtNewRadii { in_place: every.filter(|_| !same && false).map(|(sk, _)| sk), start: some.map(|(sk, _)| sk) }
 }
 
 /// `sk` with the fillets `may` allows at their new radius, and how many there are; `None` for none.
