@@ -1605,6 +1605,8 @@ fn diag_converted_bores_freeze() {
             && let Some(b) = st.body("Clamp")
             && let Some(solidcraft_kernel::FaceSurface::Cylinder { origin, axis, radius }) = solidcraft_kernel::face_surface(&b.body, *index)
         {
+            use solidcraft_engine::geom::prelude::*;
+            let axis: cad_values::Vec3 = *axis;
             let foot = origin + axis * (*point - origin).dot(axis);
             println!("DIAG wall point is {:.4} mm off the bore of radius {radius}", (radius - point.dist(foot)).abs());
             for (what, p) in [("wall point", *point), ("0.05 mm off", *point + (foot - *point) * 0.03), ("bore axis", foot)] {
