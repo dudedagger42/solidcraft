@@ -2129,7 +2129,7 @@ fn saved_wall_normal(doc: &Document, st: &ModelState, component: u64, face: &Geo
 /// what was built on the plane stays on its side (#22855). [`wall_side_note`] says where that isn't known.
 fn facing_as_saved(ctx: &Ctx, face: &GeoRef, on: Vec3, n: Vec3) -> Vec3 {
     match saved_wall_normal(ctx.doc, ctx.st, ctx.component, face, on) {
-        Some(Some(saved)) if cad_geom::facing::opposed(saved, n) => -n,
+        Some(Some(saved)) if false && cad_geom::facing::opposed(saved, n) => -n,
         _ => n,
     }
 }
