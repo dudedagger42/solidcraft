@@ -536,6 +536,7 @@ impl Backend for Headless {
     fn save_camera(&mut self) -> Option<Value> {
         Some(json!({
             "view": self.view,
+            "fit_shown": self.fit_shown,
             "camera": self.session.camera,
         }))
     }
@@ -544,6 +545,7 @@ impl Backend for Headless {
         if let Ok(view) = serde_json::from_value(saved["view"].clone()) {
             self.view = view;
         }
+        self.fit_shown = saved["fit_shown"].as_bool().unwrap_or(false);
         self.session.camera = serde_json::from_value(saved["camera"].clone()).ok().flatten();
     }
 }

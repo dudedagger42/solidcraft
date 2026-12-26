@@ -3992,6 +3992,16 @@ fn headless_fit_frames_what_the_section_leaves() {
     assert_eq!(distance(&mut b, &["top"]), whole);
     assert_eq!(distance(&mut b, &["fit"]), kept);
     assert_eq!(distance(&mut b, &["home"]), whole);
+    // A picture taken in between, which turns the view and fits, leaves both as they were.
+    let saved = b.save_camera();
+    assert_eq!(distance(&mut b, &["top", "fit"]), kept);
+    b.restore_camera(saved);
+    assert_eq!(distance(&mut b, &[]), whole);
+    assert_eq!(distance(&mut b, &["fit"]), kept);
+    let saved = b.save_camera();
+    assert_eq!(distance(&mut b, &["home"]), whole);
+    b.restore_camera(saved);
+    assert_eq!(distance(&mut b, &[]), kept);
 }
 
 /// The ground grid lies on Z 0 and cuts through a part that straddles it: `grid: false` and
