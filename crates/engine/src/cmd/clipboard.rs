@@ -545,6 +545,14 @@ fn paste(s: &mut Session, p: &Value) -> Result<Value> {
                 name
             })
             .collect();
+        // Picks kept on a body (`picks_on_bodies`) go with its copy, and stay on a body not copied.
+        let picked_on: BTreeMap<String, solidcraft_doc::Mat> = if kind.keeps_picks_on_bodies() {
+            let state = s.model.state();
+            bodies.iter().filter_map(|(body, copy)| Some((copy.clone(), *copied_frames.get(&state.body(body)?.feature)?))).collect()
+        } else {
+            BTreeMap::new()
+        };
+        let body_moved = |name: &str| picked_on.get(name).copied();
         let doc = s.doc_mut();
         if let FeatureKind::Sketch { sketch, .. } = &mut kind {
             // Each dimension of the copy gets its own parameter, with the same expression.
@@ -596,7 +604,9 @@ fn paste(s: &mut Session, p: &Value) -> Result<Value> {
             if let FeatureKind::Sketch { plane, .. } | FeatureKind::ConstructionPlane { plane } = &mut kind {
                 explicit_planes(plane);
             }
-            kind.transform_geometry(&m);
+            kind.transform_geometry_with_bodies(&m, &body_moved);
+        } else if kind.keeps_picks_on_bodies() {
+            kind.transform_geometry_with_bodies(&solidcraft_doc::IDENTITY, &body_moved);
         }
         // A cylinder Emboss finds its face only by the persistent name recorded when it was made
         // (#1035): the copy keeps that name, pointed at the pasted features and bodies.
