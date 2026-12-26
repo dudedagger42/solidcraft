@@ -2434,11 +2434,11 @@ fn an_outline_follows_the_view_aimed_from_the_other_side_and_says_why_when_it_ca
     assert!((end_on["last_good"].as_f64().unwrap() - value).abs() < 1e-6, "{end_on}");
 }
 
-/// A shape turned inside its body so its axis points another way is not guessed at: the dimension
-/// says so and keeps its last value. A cylinder is the same either way round, so a rod turned
-/// end for end (or rebuilt from its other end) keeps reading; a cone is not, so its flip asks again.
+/// An outline follows a shape turned inside its body: the rod turned upright reads 60° from the bar's
+/// edge at 30°. A cone turned end for end is another shape, whose lines can't be told: the dimension
+/// says so and keeps its last value.
 #[test]
-fn an_outline_of_a_shape_turned_inside_its_body_asks_to_be_picked_again_not_guessed() {
+fn an_outline_follows_a_shape_turned_inside_its_body_and_a_cone_turned_end_for_end_asks() {
     let (mut s, view, rod, edge) = rod_and_slant();
     let drawing = ids::encode(s.drawing("test").unwrap().id);
     let added = add(&mut s, view, json!({"angle": {"a": outline_line(rod, "left"), "b": edge.clone()}}));
@@ -2446,23 +2446,90 @@ fn an_outline_of_a_shape_turned_inside_its_body_asks_to_be_picked_again_not_gues
     run(&mut s, "drawing.close", json!({}));
     run(&mut s, "solid.move", json!({"bodies": ["Rod"], "origin": [0, 0, 0], "axis": [0, 1, 0], "angle": 90}));
     run(&mut s, "drawing.open", json!({"drawing": drawing}));
-    let read = run(&mut s, INSPECT, json!({"dimension": added["dimension"]}));
-    assert_eq!(read["status"], "unmeasurable", "{read}");
-    let why = read["why"].as_str().unwrap();
-    assert!(why.contains("turned inside its body") && why.contains("pick the line again"), "{read}");
-    assert!((read["last_good"].as_f64().unwrap() - 30.0).abs() < 1e-6, "{read}");
-    assert!(read.get("value").is_none(), "{read}");
+    reads_angle(&run(&mut s, INSPECT, json!({"dimension": added["dimension"]})), 60.0, "the rod upright");
 
     let (mut s, view, ends, face, edge) = cone_and_slant();
     let drawing = ids::encode(s.drawing("test").unwrap().id);
     let added = add(&mut s, view, json!({"angle": {"a": outline_line(face, "left"), "b": edge}}));
-    reads_angle(&added, cone_angle(6.0, 100.0, "left", ends), "the cone as picked");
+    let value = cone_angle(6.0, 100.0, "left", ends);
+    reads_angle(&added, value, "the cone as picked");
     run(&mut s, "drawing.close", json!({}));
     run(&mut s, "solid.move", json!({"bodies": ["Cone", "Slant"], "origin": [0, 0, 0], "axis": [0, 1, 0], "angle": 180}));
     run(&mut s, "drawing.open", json!({"drawing": drawing}));
     let read = run(&mut s, INSPECT, json!({"dimension": added["dimension"]}));
     assert_eq!(read["status"], "unmeasurable", "{read}");
-    assert!(read["why"].as_str().unwrap().contains("turned inside its body"), "{read}");
+    let why = read["why"].as_str().unwrap();
+    assert!(why.contains("end for end inside its body") && why.contains("pick the line again"), "{read}");
+    assert!((read["last_good"].as_f64().unwrap() - value).abs() < 1e-6, "{read}");
+    assert!(read.get("value").is_none(), "{read}");
+}
+
+/// A shaft or a cone tilted by a parameter, against a level edge: each of its outline lines follows
+/// the tilt as it is edited, a little or a lot, and so does the axis beside them. The cone, r6 to r3
+/// over 100, has one line steeper and one flatter than its axis by the angle whose tangent is 3/100;
+/// each stays the line it was.
+#[test]
+fn an_outline_follows_the_tilt_of_its_shaft_or_cone_edited_by_a_parameter() {
+    let taper = 0.03_f64.det_atan().to_degrees();
+    let shaft = json!({"radius": 6, "height": 100, "base": [-50, 40, 0], "axis": "X", "operation": "new", "body_name": "Shaft"});
+    let cone = json!({"radius": 6, "top_radius": 3, "height": 100, "base": [-50, 40, 0], "axis": "X", "operation": "new", "body_name": "Shaft"});
+    // The face point lies on the axis the shape is turned about, so it stays on the face at any tilt.
+    for (command, shape, on_face, lean) in [("solid.cylinder", shaft, 46.0, 0.0), ("solid.cone", cone, 44.5, taper)] {
+        let mut s = Session::default();
+        run(&mut s, "parameters.add", json!({"name": "tilt", "expression": "30 deg"}));
+        run(&mut s, command, shape);
+        run(&mut s, "solid.move", json!({"bodies": ["Shaft"], "origin": [0, 0, 0], "axis": [0, 1, 0], "angle": "tilt"}));
+        let level = json!({"corner": [-20, -5, -100], "length": 40, "width": 10, "height": 10, "operation": "new", "body_name": "Level"});
+        run(&mut s, "solid.box", level);
+        let (mut s, view) = drawn_from_the_front(s);
+        let drawing = ids::encode(s.drawing("test").unwrap().id);
+        let face = json!([0, on_face, 0]);
+        let mut read = |line: Value| {
+            let added = add(&mut s, view, json!({"angle": {"a": line, "b": [0, -5, -100]}}));
+            assert_eq!(added["status"], "ok", "{command}: {added}");
+            (added["dimension"].clone(), added["value"].as_f64().unwrap())
+        };
+        let lines = [read(outline_line(face.clone(), "left")), read(outline_line(face.clone(), "right")), read(json!({"axis": face}))];
+        let [left, right, axis] = [&lines[0], &lines[1], &lines[2]].map(|(_, at)| *at);
+        assert!((axis - 30.0).abs() < 1e-6, "{command}: {axis}");
+        assert!((left.min(right) - (30.0 - lean)).abs() < 1e-6 && (left.max(right) - (30.0 + lean)).abs() < 1e-6, "{command}: {left} {right}");
+        for tilt in [30.01_f64, 31.0, 45.0, 100.0, 30.0] {
+            run(&mut s, "drawing.close", json!({}));
+            run(&mut s, "parameters.change", json!({"name": "tilt", "expression": format!("{tilt} deg")}));
+            run(&mut s, "drawing.open", json!({"drawing": drawing}));
+            for (id, at_30) in &lines {
+                let now = run(&mut s, INSPECT, json!({"dimension": id}));
+                reads_angle(&now, between_lines(tilt + *at_30 - 30.0, 0.0), &format!("{command}, {at_30} at 30, tilted {tilt}"));
+            }
+        }
+    }
+}
+
+/// A rod's outline picked from the front, on a view from above: its two lines there face square to the
+/// one picked, but run the same way, so the angle reads from either. The bar's edge is turned about Y
+/// and then about Z, so both views see it at an angle to the rod.
+#[test]
+fn a_cylinders_outline_reads_on_a_view_that_cannot_tell_its_lines_apart() {
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"radius": 6, "height": 100, "base": [-50, 40, -24], "axis": "X", "operation": "new", "body_name": "Rod"}));
+    run(&mut s, "solid.box", json!({"corner": [-20, -5, -5], "length": 40, "width": 10, "height": 10, "operation": "new", "body_name": "Bar"}));
+    for axis in [[0, 1, 0], [0, 0, 1]] {
+        run(&mut s, "solid.move", json!({"bodies": ["Bar"], "origin": [0, 0, 0], "axis": axis, "angle": 30}));
+    }
+    let (p, q) = {
+        let state = s.model.state();
+        let mesh = state.body("Bar").unwrap().mesh();
+        let line = mesh.edges.iter().find(|l| l.len() == 2 && (l[0].dist(l[1]) - 40.0).abs() < 1e-6).unwrap();
+        (line[0], line[1])
+    };
+    let middle = (p + q) * 0.5;
+    let (mut s, view) = drawn_from_the_front(s);
+    let edge = json!([middle.x, middle.y, middle.z]);
+    let added = add(&mut s, view, json!({"angle": {"a": outline_line(json!([0, 46, -24]), "left"), "b": edge}}));
+    reads_angle(&added, between_lines(slope_deg(p, q), 0.0), "from the front");
+    aimed_from(&mut s, NamedView::Top);
+    let above = (q.y - p.y).det_atan2(q.x - p.x).to_degrees();
+    reads_angle(&run(&mut s, INSPECT, json!({"dimension": added["dimension"]})), between_lines(above, 0.0), "from above");
 }
 
 /// A rod turned end for end inside its body, or rebuilt from its other end with its axis reversed
@@ -2583,7 +2650,9 @@ fn repair_takes_an_outlines_axis_from_the_configuration_its_view_draws() {
     assert_eq!(lost["status"], "lost", "{lost}");
     let repaired = run(&mut s, REPAIR, json!({"dimension": added["dimension"], "slot": "a", "pick": {"face": [0, 86, -24]}}));
     reads_angle(&repaired, 10.0, "repaired");
-    assert_eq!(repaired["record"]["kind"]["angle"]["a"]["outline"]["face"]["body"], "Spare", "{repaired}");
+    let line = &repaired["record"]["kind"]["angle"]["a"]["outline"];
+    assert_eq!(line["face"]["body"], "Spare", "{repaired}");
+    assert_eq!(line["axis"], added["record"]["kind"]["angle"]["a"]["outline"]["axis"], "as the row turns it");
 }
 
 /// The shortest directions a file may keep for an outline still measure.

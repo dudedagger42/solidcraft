@@ -120,17 +120,17 @@ pub struct ModelOutline {
     /// read in, before the placement of the occurrences it is in): the surface's outward normal
     /// square to its axis where the line was picked. Of the two lines the view shows, the one
     /// facing nearer this is meant, so the choice follows the occurrences the body is placed through
-    /// when they are moved or turned, and the view when it is turned about; and when both face
-    /// equally near, none is chosen. A change inside the body (a move or rotate feature, a sketch
-    /// edit) is not followed: it can change which of the two lines is picked.
+    /// when they are moved or turned, and the view when it is turned about. A change inside the body (a
+    /// move or rotate feature, a sketch edit) that turns the surface's axis takes this way along by the
+    /// smallest turn from [`ModelOutline::axis`]. When both lines face equally near, a cylinder reads
+    /// either, as they run the same way; of a cone's none is chosen.
     #[serde(deserialize_with = "toward")]
     pub toward: [f64; 3],
     /// The direction of the surface's axis in the body's own frame as it was when the line was
-    /// picked, a vector kept with its sign. When the axis is read in another direction (a move or
-    /// rotate feature, or a sketch edit, turned the shape inside its body) which line was picked
-    /// can't be told, and the dimension says so. A cylinder's axis is compared up to its sign (the same
-    /// rod built from the other end is the same shape); a cone's is not. A turn about the axis itself
-    /// is not detected, and for a cone it swaps the values of its two lines.
+    /// picked, a vector kept with its sign: what tells how far the shape was turned inside its body
+    /// since. A cylinder's axis counts up to its sign (the same rod built from the other end is the same
+    /// shape); a cone's does not, and one turned about end for end asks for its line to be picked again.
+    /// A turn about the axis itself is not detected, and for a cone it swaps the values of its two lines.
     #[serde(deserialize_with = "axis")]
     pub axis: [f64; 3],
 }

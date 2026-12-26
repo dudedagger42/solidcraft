@@ -2296,9 +2296,10 @@ impl OnCylinder {
 /// this, which was picked can't be told.
 const OUTLINE_TIE: f64 = 1e-6;
 
-/// How far from 1 the cosine between a saved axis and the axis read now may fall before the shape is
-/// taken to have been turned inside its body (about 0.003 degrees).
-const AXIS_SAME: f64 = 1e-9;
+/// The cosine between a cone's saved axis and its axis now at or under which it counts as turned end
+/// for end inside its body, where its two lines can't be told apart: within about 10 degrees of a
+/// half turn.
+const END_FOR_END: f64 = -0.985;
 
 /// The surface two outline lines are on ([`Lookup::outline_sides`]).
 enum OutlineSurface {
@@ -3691,18 +3692,11 @@ impl<'a> Lookup<'a> {
         }
     }
 
-    /// Which of the two outline lines `sides` the outline `toward` (a direction in the body's frame)
-    /// means: the one facing nearer it. Two facing as near are not told apart ("unmeasurable").
-    fn nearest_outline(sides: &OutlineSides, toward: [f64; 3]) -> std::result::Result<usize, Status> {
-        match cad_geom::cylinder::nearest_outline(sides.ways, apply_vector(&sides.frame, Vec3::from(toward)), OUTLINE_TIE) {
-            None => Err(Status::lost("its occurrence flattens it")),
-            Some(cad_geom::cylinder::NearestOutline::Side(i)) => Ok(i),
-            Some(cad_geom::cylinder::NearestOutline::Tie) => Err(Status::Unmeasurable(
-                "which of this outline's two lines was picked can't be told: the view has turned about a quarter turn from it. \
-                 Delete this dimension and pick the line again (a repair can't re-aim it)"
-                    .into(),
-            )),
-        }
+    /// Which of the two outline lines `sides` the outline facing `toward` (a direction in the body's
+    /// frame) means: the one facing nearer it, or neither when both face as near.
+    fn nearest_outline(sides: &OutlineSides, toward: Vec3) -> std::result::Result<cad_geom::cylinder::NearestOutline, Status> {
+        cad_geom::cylinder::nearest_outline(sides.ways, apply_vector(&sides.frame, toward), OUTLINE_TIE)
+            .ok_or_else(|| Status::lost("its occurrence flattens it"))
     }
 
     /// The ends of outline line `i` of `sides`, in the design's frame: along a cylinder's faces, or the
@@ -3731,24 +3725,37 @@ impl<'a> Lookup<'a> {
     }
 
     /// The outline line `outline` names, from end to end in the design's frame, on the view through
-    /// `basis`: of its two lines the one facing nearer its `toward`.
+    /// `basis`: of its two lines the one facing nearer its `toward`, which follows the surface's axis
+    /// where a move or rotate feature, or a sketch edit, turned that inside the body.
     fn outline_ends(&mut self, outline: &ModelOutline, basis: &Plane) -> std::result::Result<([Vec3; 2], bool), Status> {
+        use cad_geom::cylinder::NearestOutline;
         let sides = self.outline_sides(&outline.face, basis)?;
-        // The shape turned inside its body (a move or rotate feature): which line was picked can't be told.
-        // A cylinder's two lines are the same either way round, so a rod rebuilt from its other end (axis
-        // reversed, same shape) is the same shape; a cone's reversed taper is not, and asks again.
-        let reversible = matches!(&sides.surface, OutlineSurface::Cylinder(_));
-        let kept = cad_geom::cylinder::axis_kept(Vec3::from(outline.axis), sides.axis, reversible, AXIS_SAME)
-            .ok_or_else(|| Status::Unmeasurable("this outline's saved axis is not a direction".into()))?;
-        if !kept {
-            return Err(Status::Unmeasurable(
-                "the shape was turned inside its body since this outline was picked (a move or rotate feature, or a sketch edit), so which of its \
-                 two lines was picked can't be told. Delete this dimension and pick the line again (a repair can't re-aim it)"
-                    .into(),
-            ));
-        }
-        let i = Self::nearest_outline(&sides, outline.toward)?;
-        Ok((self.outline_line(&sides, i, &outline.face)?, sides.exact))
+        // A cylinder's two lines run the same way and are the same either way round, so an angle reads the
+        // same from either; a cone's differ, and its reversed taper is another shape.
+        let cylinder = matches!(&sides.surface, OutlineSurface::Cylinder(_));
+        let toward = cad_geom::cylinder::carried_with_axis(outline.toward.into(), outline.axis.into(), sides.axis, cylinder, END_FOR_END)
+            .ok_or_else(|| {
+                Status::Unmeasurable(
+                    "the cone was turned about end for end inside its body since this outline was picked, so which of its two lines was picked \
+                     can't be told. Delete this dimension and pick the line again (a repair can't re-aim it)"
+                        .into(),
+                )
+            })?;
+        let line = match Self::nearest_outline(&sides, toward)? {
+            NearestOutline::Side(i) => self.outline_line(&sides, i, &outline.face)?,
+            // Part of a cylinder may have only one of them.
+            NearestOutline::Tie if cylinder => {
+                self.outline_line(&sides, 0, &outline.face).or_else(|_| self.outline_line(&sides, 1, &outline.face))?
+            }
+            NearestOutline::Tie => {
+                return Err(Status::Unmeasurable(
+                    "which of this outline's two lines was picked can't be told: the view has turned about a quarter turn from it. \
+                     Delete this dimension and pick the line again (a repair can't re-aim it)"
+                        .into(),
+                ));
+            }
+        };
+        Ok((line, sides.exact))
     }
 
     /// The distance between silhouettes `a` and `b` on the view through `basis`, each on its

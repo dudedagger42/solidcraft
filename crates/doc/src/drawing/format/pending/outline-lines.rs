@@ -9,10 +9,11 @@
 //!
 //! Which line is meant follows the occurrences the body is placed through when they are moved or
 //! turned, and the view when it is turned. A move or rotate feature, or a sketch edit, that turns
-//! the surface's axis inside its body is noticed by comparing the saved axis, and the dimension
-//! then asks for the line to be picked again; a cylinder's axis is compared up to its sign, as its
-//! two lines are the same either way round, a cone's is not. A turn about the surface's own axis is
-//! not noticed, and for a cone it swaps the values of its two lines.
+//! the surface's axis inside its body is noticed by comparing the saved axis, and the way the line
+//! faces is taken along by the smallest turn between the two. A cylinder's axis is compared up to its
+//! sign, as its two lines are the same either way round; a cone's is not, and one turned about end
+//! for end asks for the line to be picked again. A turn about the surface's own axis is not noticed,
+//! and for a cone it swaps the values of its two lines.
 //!
 //! The last release warns in the app about the newer format number (its headless commands don't),
 //! opens the rest of the drawing without the angles that have an outline line, and saves those back

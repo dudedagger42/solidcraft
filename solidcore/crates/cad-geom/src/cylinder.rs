@@ -382,18 +382,32 @@ pub fn outline_on_side(
     usize::from(ways[1].dot(to_side) > ways[0].dot(to_side))
 }
 
-/// Whether the axis `now` of a cylinder or a cone is the axis `saved` as a pair of outline lines was
-/// picked on: their cosine is within `tol` of 1 (of -1 too when `reversible`, as a cylinder's two
-/// lines are the same either way round). `None` when `saved` is no direction.
+/// The way `toward` an outline line faced on a cylinder or a cone whose axis was `was`, carried along
+/// by the smallest turn that takes that axis to the unit axis `now`. With `reversible` the axis is the
+/// same either way round, as a cylinder's is, and the smaller of the two turns is taken. `None` when
+/// `was` is no direction, or when the cosine of the turn is `flipped` or less: near a half turn, end
+/// for end, no one turn is the smallest and any answer is a guess.
 #[must_use]
-pub fn axis_kept(saved: Vec3, now: Vec3, reversible: bool, tol: f64) -> Option<bool> {
-    let saved = saved.normalized()?;
-    let cos = if reversible {
-        saved.dot(now).abs()
+pub fn carried_with_axis(
+    toward: Vec3,
+    was: Vec3,
+    now: Vec3,
+    reversible: bool,
+    flipped: f64,
+) -> Option<Vec3> {
+    let was = was.normalized()?;
+    let now = if reversible && was.dot(now) < 0.0 {
+        -now
     } else {
-        saved.dot(now)
+        now
     };
-    Some(cos >= 1.0 - tol)
+    let cos = was.dot(now);
+    if cos <= flipped || cos <= -1.0 {
+        return None;
+    }
+    let turn = was.cross(now);
+    let across = turn.cross(toward);
+    Some(toward + across + turn.cross(across) * (1.0 / (1.0 + cos)))
 }
 
 /// The angle of `off` (square to the axis) from the unit `radial` towards the unit `tangent`, on
@@ -767,14 +781,34 @@ mod tests {
         assert_eq!(outline_on_side(y, x, y, across, false), 0);
     }
 
-    /// A cylinder's axis reads either way round; a cone's reversed taper is another shape; a turn is another.
+    /// A line facing +X on a shape along +Z: tipped a quarter turn toward +X it faces -Z, toward +Y it
+    /// still faces +X, not turned it faces as it did, by any length of the saved axis.
     #[test]
-    fn a_saved_axis_is_kept_only_while_the_shape_is_not_turned() {
-        let z = V(0.0, 0.0, 1.0);
-        assert_eq!(axis_kept(V(0.0, 0.0, 4.0), z, false, 1e-9), Some(true));
-        assert_eq!(axis_kept(-z, z, true, 1e-9), Some(true));
-        assert_eq!(axis_kept(-z, z, false, 1e-9), Some(false));
-        assert_eq!(axis_kept(V(0.001, 0.0, 1.0), z, true, 1e-9), Some(false));
-        assert_eq!(axis_kept(V(0.0, 0.0, 0.0), z, true, 1e-9), None);
+    fn an_outlines_way_is_carried_by_the_smallest_turn_of_its_axis() {
+        let (x, y, z) = (V(1.0, 0.0, 0.0), V(0.0, 1.0, 0.0), V(0.0, 0.0, 1.0));
+        assert_eq!(carried_with_axis(x, z, x, false, -0.985), Some(-z));
+        assert_eq!(carried_with_axis(x, z, y, false, -0.985), Some(x));
+        assert_eq!(carried_with_axis(x, z * 4.0, z, false, -0.985), Some(x));
+        // 100 degrees toward +X: the way was 90 degrees ahead of the axis and stays so.
+        let (sin, cos) = (
+            100_f64.to_radians().det_sin(),
+            100_f64.to_radians().det_cos(),
+        );
+        let far = carried_with_axis(x, z, V(sin, 0.0, cos), false, -0.985).unwrap();
+        assert!((far - V(cos, 0.0, -sin)).len() < 1e-12, "{far:?}");
+    }
+
+    /// Turned end for end a cone's line can't be told; a cylinder's axis is the same either way round, so
+    /// its line faces as it did.
+    #[test]
+    fn an_axis_turned_end_for_end_carries_a_line_only_where_it_is_reversible() {
+        let (x, z) = (V(1.0, 0.0, 0.0), V(0.0, 0.0, 1.0));
+        assert_eq!(carried_with_axis(x, z, -z, false, -0.985), None);
+        assert_eq!(carried_with_axis(x, z, -z, false, -2.0), None);
+        assert_eq!(carried_with_axis(x, z, -z, true, -0.985), Some(x));
+        assert_eq!(
+            carried_with_axis(x, V(0.0, 0.0, 0.0), z, true, -0.985),
+            None
+        );
     }
 }
