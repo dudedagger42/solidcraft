@@ -3953,8 +3953,10 @@ pub(crate) fn pick_bounds(st: &ModelState, body: Option<&str>, name: &str) -> Op
 /// The face a pick of one piece of the split face `name` means now, by the names of the faces that
 /// were around it (`bounds`, from [`pick_bounds`]); `hit` is what the name and the saved point `p`
 /// find. The one piece with exactly those faces around it is the piece picked, wherever it went and
-/// whatever its name is now. Else `hit` stands while its face touches one of them and no other piece
-/// touches more, and `None` (pick it again) when it does not, also for a face no longer split.
+/// whatever its name is now. Else `hit` stands while its piece touches one of them and no other
+/// piece touches more; where another does as well on those and has no more faces that were not
+/// saved, the piece must also be the one nearest `p`. A face no longer split must touch them all.
+/// Otherwise `None`: pick it again.
 pub(crate) fn piece_between(st: &ModelState, body: Option<&str>, name: &str, p: Vec3, bounds: &[String], hit: Option<FaceHit>) -> Option<FaceHit> {
     let split = pieces_of_pick(st, body, name);
     let bi = split.as_ref().map(|(bi, _)| *bi).or_else(|| hit.map(|hit| hit.body))?;
@@ -3966,15 +3968,15 @@ pub(crate) fn piece_between(st: &ModelState, body: Option<&str>, name: &str, p: 
         crate::history_names::matches(&names, k, saved).is_some_and(exactly)
             || names.faces.get(k).is_some_and(|n| crate::history_names::rounds_the_edge(n, name, saved))
     };
-    // How many of the saved faces `face` touches, and whether it has those and no other.
+    // How many of the saved faces `face` touches, and how many faces around it are none of them.
     let touching = |face: usize| {
         let near = solidcraft_kernel::face_neighbours(&b.body, face);
         let touched = bounds.iter().filter(|saved| near.iter().any(|&k| is(k, saved))).count();
-        (touched, touched == bounds.len() && near.iter().all(|&k| bounds.iter().any(|saved| is(k, saved))))
+        (touched, near.iter().filter(|&&k| !bounds.iter().any(|saved| is(k, saved))).count())
     };
-    let Some((_, pieces)) = split else { return hit.filter(|hit| touching(hit.face).0 > 0) };
-    let around: Vec<(usize, (usize, bool))> = pieces.into_iter().map(|face| (face, touching(face))).collect();
-    let mut same = around.iter().filter(|(_, (_, same))| *same);
+    let Some((_, pieces)) = split else { return hit.filter(|hit| touching(hit.face).0 == bounds.len()) };
+    let around: Vec<(usize, (usize, usize))> = pieces.into_iter().map(|face| (face, touching(face))).collect();
+    let mut same = around.iter().filter(|(_, (touched, others))| *touched == bounds.len() && *others == 0);
     if let (Some(&(face, _)), None) = (same.next(), same.next()) {
         if let Some(hit) = hit.filter(|hit| hit.body == bi && hit.face == face) {
             return Some(hit);
@@ -3983,8 +3985,14 @@ pub(crate) fn piece_between(st: &ModelState, body: Option<&str>, name: &str, p: 
         return Some(FaceHit { body: bi, face, point, verified: names.verified(face), on_point: false });
     }
     let hit = hit.filter(|hit| hit.body == bi)?;
-    let touched = around.iter().find(|(face, _)| *face == hit.face)?.1.0;
-    (touched > 0 && around.iter().all(|(_, (other, _))| *other <= touched)).then_some(hit)
+    let (touched, others) = around.iter().find(|(face, _)| *face == hit.face)?.1;
+    if touched == 0 || around.iter().any(|(_, (more, _))| *more > touched) {
+        return None;
+    }
+    // Another piece as good by the faces around it: the saved point has to agree with the name.
+    let rival = around.iter().any(|&(face, (as_many, as_few))| face != hit.face && as_many == touched && as_few <= others);
+    let faces: Vec<usize> = around.iter().map(|(face, _)| *face).collect();
+    (!rival || nearest_piece(b, &faces, p) == Some(hit.face)).then_some(hit)
 }
 
 /// The piece of a split face nearest `p`, `(body index, face index)`, for a point that lies on none

@@ -7124,3 +7124,53 @@ fn accept_computed_remaps_control_nets_across_cycle_relink() {
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// #40984: Offset Face on the face inside a groove of a linked part, its groove wall cut in two by
+/// slots. Break Link renames the faces saved around the pick: the same face moves, also when a
+/// groove added before the part's own then takes the face's name.
+#[cfg(feature = "solidcore")]
+#[test]
+fn break_link_keeps_offset_face_on_its_piece_of_a_linked_face() {
+    let dir = folder("offset-face-piece");
+    let file = dir.join("plate.sc");
+    let mut part = Session::default();
+    run(&mut part, "solid.box", json!({"corner": [0, 0, 0], "length": 129.879, "width": 67.188, "height": 29.622, "body_name": "P"}));
+    let groove = json!({"center": [32, 33.594, 29.622], "major": 12.003, "minor": 2.427, "operation": "cut", "targets": ["P"], "name": "First"});
+    run(&mut part, "solid.torus", groove);
+    // Slots 2 wide and 3 deep across the groove, east and west of its centre.
+    for x in [40, 16] {
+        run(&mut part, "solid.box", json!({"corner": [x, 32.594, 26.622], "length": 8, "width": 2, "height": 3, "operation": "cut"}));
+    }
+    run(&mut part, "file.save", json!({"path": file}));
+    let volume = |s: &mut Session| {
+        s.refresh();
+        assert!(s.model.results.iter().all(|r| r.error.is_none()), "{:?}", s.model.results);
+        solidcraft_kernel::measure(&s.model.state().body("P").unwrap().body).unwrap().volume
+    };
+    let taken = |s: &mut Session| {
+        let after = volume(s);
+        run(s, "timeline.suppress", json!({"feature": "Lower", "suppressed": true}));
+        let before = volume(s);
+        run(s, "timeline.suppress", json!({"feature": "Lower", "suppressed": false}));
+        before - after
+    };
+    for distance in [-0.767, 0.767] {
+        let mut s = Session::default();
+        let component = run(&mut s, "component.insert_design", json!({"path": file}))["component"].as_u64().unwrap();
+        run(&mut s, "solid.offset_face", json!({"body": "P", "faces": [[32.5, 38, 29.622]], "distance": distance, "name": "Lower"}));
+        // The slots make no short form by hand: what counts is that nothing changes.
+        let want = taken(&mut s);
+        run(&mut s, "component.break_link", json!({"component": component}));
+        assert!((taken(&mut s) - want).abs() < 1e-3, "{distance}: after Break Link");
+        let lower = s.doc.features.iter().find(|f| f.name == "Lower").unwrap();
+        assert!(!lower.piece_bounds.is_empty() && lower.piece_bounds.iter().all(|w| w.bounds.iter().all(|n| !n.contains(":link:"))));
+        let first = s.doc.features.iter().position(|f| f.name == "First").unwrap();
+        run(&mut s, "timeline.roll_to", json!({"position": first}));
+        run(&mut s, "component.activate", json!({"component": component}));
+        run(&mut s, "solid.torus", json!({"center": [90, 33.594, 29.622], "major": 9.041, "minor": 2.526, "operation": "cut", "targets": ["P"]}));
+        run(&mut s, "timeline.roll_to_end", json!({}));
+        // The later groove is clear of the first and its slots, so the same volume.
+        assert!((taken(&mut s) - want).abs() < 1e-3, "{distance}: with the later groove");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
