@@ -91,9 +91,13 @@ pub(super) fn markable(app: &SolveApp, view: u64, edge: &Picked) -> bool {
 }
 
 /// Where the click landed on the outline of a round face (a fillet's torus) with no edge drawn under
-/// it: the face's round edge whose circle the outline traces there, picked as that edge (#33115).
+/// it: the face's round edge whose circle the outline traces there, picked as that edge (#33115). None
+/// in a broken view, which has several translations ([`markable`]).
 fn rim_of_outline(app: &SolveApp, view: u64, outline: &Picked, point: Vec2) -> Option<Picked> {
     let Of::Outline(face) = outline.of else { return None };
+    if app.session.drawing("drawing.inspect").ok()?.resolve_view(view).ok()?.breaks.is_some() {
+        return None;
+    }
     let index = solidcraft_engine::cmd::drawing_traced_edge(&app.session, view, &outline.body, face, &outline.path, &outline.stroke, point, true)?;
     Some(Picked { of: Of::Edge(index), ..outline.clone() })
 }
