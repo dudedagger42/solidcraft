@@ -4115,7 +4115,7 @@ fn update_links_does_not_keep_the_name_of_a_joint_value_that_is_gone() {
     let mut source = open(&hinge);
     run(&mut source, "joint.edit", json!({"joint": "Hinge", "type": "rigid"}));
     run(&mut source, "file.save", json!({}));
-    let e = refused(&mut s, "component.update_links", json!({}));
+    let e = s.execute("component.update_links", &json!({})).unwrap_err().to_string();
     assert!(e.contains("`turn`"), "{e}");
     assert!(s.doc.joint_value_params().iter().any(|p| p.name == "turn"), "the design is as it was");
     run(&mut s, "parameters.delete", json!({"name": "twice"}));

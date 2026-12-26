@@ -789,7 +789,7 @@ fn joint_value_small_change_reaches_the_expression_that_multiplies_it() {
     let (first, third) = (id("S1"), id("S3"));
     let st = s.model.state();
     let mut frame = (*s.doc).clone();
-    super::joints::drive_preview(&mut frame, &st, first, 0, 1.0);
+    super::drive_preview(&mut frame, &st, first, 0, 1.0);
     let third_now = solidcraft_doc::joints::joint_values(&frame.assembly)[&third][0];
     assert!((third_now - 1.0).abs() < 1e-6, "in a drag's frame: {third_now}");
     run(&mut s, "joint.drive", json!({"joint": "S1", "value": 1}));
