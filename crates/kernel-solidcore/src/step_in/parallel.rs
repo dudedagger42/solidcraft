@@ -797,6 +797,16 @@ fn kept_faces(body: &Body) -> Option<Vec<usize>> {
     (from.len() == body.face_count()).then_some(from)
 }
 
+/// Most loops of a face that a solid over the record's size limit keeps: a face with more is left
+/// out of it, as every such face was before #8873.
+const MAX_LOOPS_OVER_LIMIT: usize = 10_000;
+
+/// Whether `refused` says that a solid has more geometry than the record of a file of its size
+/// may hold.
+fn over_the_limit(refused: &str) -> bool {
+    refused.contains("the file is valid but too large")
+}
+
 /// Most reads of a refused solid without faces, each leaving out the face the refusal before names.
 const MAX_LEFT_OUT_ROUNDS: usize = 8;
 
@@ -814,6 +824,10 @@ const MAX_LEFT_OUT_ROUNDS: usize = 8;
 ///
 /// Where SMLib cannot stitch them either, or there is no face to import, the solid stays refused
 /// with the reason it was: a B-rep SMLib refuses is never kept as a mesh of its faces.
+///
+/// A perforated plate over the record's size limit is read without its faces of more than
+/// [`MAX_LOOPS_OVER_LIMIT`] loops. Where the rest is over the limit too it stays refused: sewing
+/// its tens of thousands of faces takes minutes, and SMLib refused every such plate tried (#8873).
 fn surface_part(ex: &Exchange, item: u64, units: Units, refused: Failure) -> std::result::Result<(Part, Vec<Note>), Failure> {
     let _span = solidcraft_profile::span("import", "step.refused_surfaces").arg("item", format_args!("#{item}"));
     let trims = &solidcraft_smlib::pcurves::SmlibImportTrims;
@@ -821,6 +835,19 @@ fn surface_part(ex: &Exchange, item: u64, units: Units, refused: Failure) -> std
     let of_solid: std::collections::HashSet<u64> = faces.iter().map(|f| f.face).collect();
     // The faces left out, each with the refusal that names it, in the order they were found.
     let mut left_out: Vec<(u64, String)> = faces.iter().filter_map(|f| f.record.as_ref().err().map(|m| (f.face, m.clone()))).collect();
+    let perforated = solidcore_step::topology::faces_with_more_bounds(ex, item, MAX_LOOPS_OVER_LIMIT);
+    if over_the_limit(&refused.msg) {
+        let limit = solidcore_record::brep::item_limit(ex.source_bytes as u64);
+        for (f, loops) in &perforated {
+            if !left_out.iter().any(|(g, _)| g == f) {
+                let why = format!(
+                    "face #{f} with {loops} loops (its outline and holes): with it the solid has more than the {limit} points, edges and other \
+                     items a file of this size may bring in"
+                );
+                left_out.push((*f, why));
+            }
+        }
+    }
     // The faces that read alone, each a one-face surface body.
     let mut notes = Vec::new();
     let mut pieces = Vec::with_capacity(faces.len());
@@ -892,6 +919,9 @@ fn surface_part(ex: &Exchange, item: u64, units: Units, refused: Failure) -> std
             }
         }
     }
+    if !perforated.is_empty() && over_the_limit(&why) {
+        return Err(refused);
+    }
     // A solid of one face that cannot be made has nothing else to give: the refusal says it is the
     // only face, which face, and why (an edge's distance from the surface, a vertex's from its
     // curve), never only that the import failed.
@@ -931,6 +961,16 @@ pub(super) fn name_record_face(msg: &str, face_origin: &[u64]) -> String {
         Some(step) => format!("face #{step}: {msg}"),
         None => msg.to_string(),
     }
+}
+
+/// What [`surface_part`] makes of a solid refused with `refused`: how many faces came in and what
+/// was left out, or why nothing came in.
+#[cfg(test)]
+pub(super) fn refused_part(ex: &Exchange, item: u64, refused: &str) -> std::result::Result<(usize, Vec<String>), String> {
+    let refused = Failure { read: true, msg: refused.to_string() };
+    let (part, notes) = surface_part(ex, item, Units::default(), refused).map_err(|f| f.msg)?;
+    let left_out = notes.into_iter().filter_map(|n| if let Note::LeftOut(why) = n { Some(why) } else { None });
+    Ok((part.body.face_count(), left_out.collect()))
 }
 
 /// The one-face surface bodies `pieces` (each with its file face) stitched by SMLib into one
