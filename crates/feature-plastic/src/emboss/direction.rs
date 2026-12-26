@@ -385,7 +385,7 @@ fn face_on_curved(body: &Body, face: usize, at: Vec3, plane: &Plane, regions: &[
     }
     // Only the offset slab's failure says the face could not be offset; applying the pieces keeps
     // its own error.
-    let pieces = emboss_project_pieces(body, face, anchor, &laid, regions, depth).map_err(not_offset)?;
+    let pieces = emboss_project_pieces(body, face, anchor, &laid, regions, depth, &|_| String::new()).map_err(not_offset)?;
     guard("emboss", || apply_pieces(body, pieces, depth))
 }
 
