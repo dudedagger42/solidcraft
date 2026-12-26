@@ -2329,3 +2329,47 @@ fn name_value_as_parameter_opens_edit_joint_on_its_parameter_names() {
     }
     assert!(text.iter().any(|t| t.contains("Parameter name")), "the name field is drawn: {text:?}");
 }
+
+/// Name Value as Parameter fills the suggested name in as text, selected: OK alone creates the
+/// parameter; typing replaces the name, taken by OK with the field not left, or by Enter; a cleared
+/// field gives none. In a plain Edit Joint the field is empty, and a name typed there is taken too.
+#[test]
+fn ok_after_name_value_as_parameter_creates_the_parameter_that_is_shown() {
+    let named = |menu: bool, keys: &[serde_json::Value]| {
+        let mut h = harness();
+        let hinge = id(&h, "Hinge");
+        if menu {
+            h.call("ui.menu", json!({"x": 150, "y": 400, "target": {"type": "joint", "id": hinge}}));
+            assert_eq!(h.call("ui.menuPick", json!({"item": "ui.nameJointValue"}))["ok"], true);
+        } else {
+            h.app.dialog = crate::dialogs_assembly::edit_joint(&h.app, hinge);
+            if let Some(crate::dialogs::Dialog { kind: crate::dialogs::Kind::Assembly(crate::dialogs_assembly::Asm::Joint(f)), .. }) =
+                h.app.dialog.as_mut()
+            {
+                f.show_value_names = true;
+            }
+        }
+        h.settle();
+        h.frames(4);
+        for key in keys {
+            h.step(key).unwrap();
+        }
+        h.settle();
+        if h.app.dialog.is_some() {
+            h.step(&json!({"click": {"handle": "dialog:ok"}})).unwrap();
+            h.settle();
+        }
+        assert!(h.app.dialog.is_none(), "OK closed the dialog");
+        let joint = h.app.session.doc.assembly.joints.iter().find(|j| j.id == hinge).unwrap();
+        let name = joint.value_param(0).map(str::to_string);
+        assert!(name.as_deref().is_none_or(|n| h.app.session.doc.is_joint_value_param(n)), "{name:?} is a parameter");
+        name
+    };
+    let field = json!({"click": {"handle": "dialog:Parameter name"}});
+    assert_eq!(named(true, &[]).as_deref(), Some("Hinge_angle"), "OK alone");
+    assert_eq!(named(true, &[json!({"text": "swing"})]).as_deref(), Some("swing"), "typed over the selected name");
+    assert_eq!(named(true, &[json!({"text": "swing"}), json!({"key": "Enter"})]).as_deref(), Some("swing"), "Enter in the field");
+    assert_eq!(named(true, &[json!({"key": "Backspace"})]), None, "a cleared field gives no name");
+    assert_eq!(named(false, &[]), None, "a plain edit names nothing");
+    assert_eq!(named(false, &[field, json!({"text": "turn"})]).as_deref(), Some("turn"), "typed in a plain edit");
+}

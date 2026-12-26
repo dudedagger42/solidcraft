@@ -7528,7 +7528,7 @@ fn edit_joint_parameter_name_names_renames_and_clears_the_value() {
 }
 
 /// A name the command would refuse shows inline in Edit Joint's Parameters section, in the
-/// command's own words; its placeholder is the suggested name.
+/// command's own words.
 #[test]
 fn edit_joint_parameter_name_refusal_shows_inline() {
     let mut h = crate::scenario::Harness::new();
@@ -7554,7 +7554,6 @@ fn edit_joint_parameter_name_refusal_shows_inline() {
         text
     };
     assert!(in_dialog(&h).iter().any(|t| t.contains("Parameter name")), "{:?}", in_dialog(&h));
-    assert_eq!(value_names::suggested(&h.app.session.doc.assembly.joints[0], 0), "Rail_distance");
 
     let Some(Dialog { kind: Kind::Assembly(Asm::Joint(f)), .. }) = h.app.dialog.as_mut() else { panic!("edit joint") };
     f.value_names.insert((id, 0), "depth".into());
@@ -7655,6 +7654,54 @@ fn edit_joint_with_the_type_changed_has_no_parameter_name_fields_and_sends_no_na
     crate::dialogs::run_dialog(&mut h.app, &d).unwrap();
     let j = &h.app.session.doc.assembly.joints[0];
     assert_eq!((j.kind, j.value_param(0)), (solidcraft_engine::doc::joints::JointKind::Revolute, None));
+}
+
+/// Where something reads the name a type change would remove, OK refuses that type: the Parameters
+/// section doesn't ask for OK, it says what can be done. With the old type chosen again, the field is back.
+#[test]
+fn edit_joint_retyped_with_its_name_in_use_does_not_ask_for_ok() {
+    let mut h = crate::scenario::Harness::new();
+    *h.app = two_boxes();
+    h.app.home.open = false;
+    let id = slider_rail(&mut h.app);
+    h.app.run("parameters.name_joint_value", json!({"joint": id, "name": "stroke"})).unwrap();
+    h.app.run("parameters.add", json!({"name": "twice", "expression": "stroke * 2"})).unwrap();
+    h.app.dialog = edit_joint_value_names(&h.app, id);
+    h.settle();
+    let doc = h.app.session.doc.clone();
+    let choose = |h: &mut crate::scenario::Harness, kind: &str| {
+        let Some(Dialog { kind: Kind::Assembly(Asm::Joint(f)), .. }) = h.app.dialog.as_mut() else { panic!("edit joint") };
+        f.select_kind(TYPES.iter().position(|t| *t == kind).unwrap(), &doc);
+        f.show_value_names = true;
+        h.settle();
+        harness_text(h)
+    };
+    let text = choose(&mut h, "revolute");
+    assert!(text.iter().any(|t| t.contains("Choose the previous type again")), "{text:?}");
+    assert!(!text.iter().any(|t| t.contains("apply the type change first")), "OK can't apply it: {text:?}");
+    let d = h.app.dialog.clone().unwrap();
+    assert!(crate::dialogs::run_dialog(&mut h.app, &d).unwrap_err().contains("`stroke` is used by"));
+    let text = choose(&mut h, "slider");
+    assert!(text.iter().any(|t| t == "Parameter name") && !text.iter().any(|t| t.contains("previous type")), "{text:?}");
+}
+
+/// The name Name Value as Parameter fills in is one the command takes: without the characters a
+/// parameter name can't have, short enough, and free.
+#[test]
+fn the_name_filled_in_for_a_joint_value_is_one_the_command_takes() {
+    let mut app = two_boxes();
+    let id = slider_rail(&mut app);
+    let suggested = |app: &SolveApp| value_names::suggested(&app.session.doc, &app.session.doc.assembly.joints[0], 0);
+    assert_eq!(suggested(&app), "Rail_distance");
+    app.run("parameters.add", json!({"name": "Rail_distance", "expression": "1 mm"})).unwrap();
+    assert_eq!(suggested(&app), "Rail_distance2");
+    for (name, wanted) in [("Slider Joint-1 (left)", "SliderJoint1left_distance"), ("2nd rail", "Joint2ndrail_distance"), ("---", "Joint_distance")] {
+        app.run("joint.rename", json!({"joint": id, "name": name})).unwrap();
+        assert_eq!(suggested(&app), wanted);
+    }
+    app.run("joint.rename", json!({"joint": id, "name": "é".repeat(60)})).unwrap();
+    let name = suggested(&app);
+    app.run("parameters.name_joint_value", json!({"joint": id, "name": name})).unwrap();
 }
 
 /// A joint with two values has a field for each, labelled with the value, and a command that names

@@ -5036,29 +5036,12 @@ fn kind_change_keeps_links(s: &Session, id: u64, k: JointKind, cmd: &str) -> Res
 /// reads the name (the error lists the readers); an unread name is dropped by the change.
 fn kind_change_keeps_value_params(s: &Session, id: u64, k: JointKind, cmd: &str) -> Result<()> {
     let Some(was) = s.doc.assembly.joints.iter().find(|j| j.id == id) else { return Ok(()) };
-    if was.kind == k || !was.value_params.iter().any(Option::is_some) {
-        return Ok(());
-    }
-    for (i, name) in was.value_params.iter().enumerate() {
-        let Some(name) = name else { continue };
-        if i < k.dofs().len() && was.kind.is_angle(i) == k.is_angle(i) {
-            continue;
-        }
-        let users = s.doc.param_users(name);
-        if !users.is_empty() {
-            let list: Vec<String> = users.iter().map(solidcraft_doc::ParamUser::describe).collect();
-            return Err(bad(
-                cmd,
-                format!(
-                    "{} cannot become {}: its value `{name}` is used by {}. Change what reads it first",
-                    was.name,
-                    filter::kind_name(k),
-                    list.join(", ")
-                ),
-            ));
-        }
-    }
-    Ok(())
+    let Some((name, users)) = s.doc.joint_value_lost_as(was, k) else { return Ok(()) };
+    let list: Vec<String> = users.iter().map(solidcraft_doc::ParamUser::describe).collect();
+    Err(bad(
+        cmd,
+        format!("{} cannot become {}: its value `{name}` is used by {}. Change what reads it first", was.name, filter::kind_name(k), list.join(", ")),
+    ))
 }
 
 /// joint.edit's change, also run by `assembly.constraint.edit`. `plain`: a change of kind makes a

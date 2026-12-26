@@ -20,6 +20,8 @@ pub struct ValueNames {
     /// The refusals (by joint id) for what was typed, as of a design revision: tried again only
     /// when either changes.
     checked: Option<Checked>,
+    /// The field to give the keyboard when it is drawn, its text selected ([`ValueNames::offer`]).
+    keyboard: Option<(u64, usize)>,
 }
 
 #[derive(Clone, Debug)]
@@ -32,6 +34,17 @@ struct Checked {
 impl ValueNames {
     pub(crate) fn insert(&mut self, key: (u64, usize), text: String) {
         self.typed.insert(key, text);
+    }
+
+    /// Name Value as Parameter: the first value of `joint` without a name gets the suggested one as
+    /// typed text, so OK creates the parameter; its field takes the keyboard with the text selected,
+    /// so typing replaces it. With every value named, the first name is selected.
+    pub(crate) fn offer(&mut self, doc: &Document, joint: &Joint) {
+        let unnamed = (0..joint.kind.dofs().len()).find(|&i| joint.value_param(i).is_none());
+        if let Some(index) = unnamed {
+            self.insert((joint.id, index), suggested(doc, joint, index));
+        }
+        self.keyboard = Some((joint.id, unnamed.unwrap_or(0)));
     }
 
     fn get(&self, key: &(u64, usize)) -> Option<&String> {
@@ -59,11 +72,19 @@ pub(crate) fn is_command(command: &str) -> bool {
     command == NAME || command == RENAME
 }
 
-/// The name offered while a field is empty: the joint's name without spaces and the value's own
-/// name, such as `SliderJoint1_distance`.
-pub(crate) fn suggested(joint: &Joint, index: usize) -> String {
+/// The name [`ValueNames::offer`] gives a value: the joint's name, without what a parameter name
+/// can't have, and the value's own name, such as `SliderJoint1_distance`; numbered when taken.
+pub(crate) fn suggested(doc: &Document, joint: &Joint, index: usize) -> String {
     let dof = joint.kind.dofs().get(index).copied().unwrap_or("value");
-    format!("{}_{dof}", joint.name.split_whitespace().collect::<String>())
+    let mut name: String = joint.name.chars().filter(|c| c.is_alphanumeric() || *c == '_').collect();
+    // A parameter name has at most 64 bytes: room for the value's name and a number.
+    while name.len() > 48 {
+        name.pop();
+    }
+    if !name.starts_with(|c: char| c.is_alphabetic() || c == '_') {
+        name.insert_str(0, "Joint");
+    }
+    doc.free_param_name(&format!("{name}_{dof}"))
 }
 
 /// One value whose name the dialog changes: the name it has, and the one typed.
@@ -136,7 +157,8 @@ fn problems(doc: &Document, typed: &BTreeMap<(u64, usize), String>) -> BTreeMap<
 /// right under them, and what a name is for. In a section when `section` says whether to open it
 /// now (Edit Joint), else loose (Drive Joints). An Edit Joint whose type was changed in the dialog
 /// has no fields: the names belong to the type the joint has, so the hint asks for the type change
-/// to be applied first. Reports Enter in a field.
+/// to be applied first, or, where a name in use stops that change, says what can be done instead.
+/// Reports Enter in a field.
 pub(crate) fn show(
     host: &mut impl ToolBody,
     doc: &Document,
@@ -158,13 +180,14 @@ pub(crate) fn show(
             shown: names.get(&(joint.id, index)).cloned().unwrap_or_else(|| joint.value_param(index).unwrap_or_default().to_string()),
             label: if many { tr!("joint.value_name_of", value = &super::capital(dof)) } else { tr!("joint.value_name").to_string() },
             id: format!("value_name_{}_{dof}", joint.id),
-            placeholder: suggested(joint, index),
             changed: false,
+            keyboard: names.keyboard == Some((joint.id, index)),
         })
         .collect();
     let mut fields = Vec::new();
     for row in &mut rows {
-        fields.push(Field::tracked_text(&row.id, &row.label, &mut row.shown, &row.placeholder, &mut row.changed));
+        // No grey suggestion in an empty field: it read as a name already filled in.
+        fields.push(Field::tracked_text(&row.id, &row.label, &mut row.shown, "", &mut row.changed).takes_keyboard(&mut row.keyboard));
     }
     // What any joint's typed names would be refused for (Drive Joints keeps names for several).
     let lines: Vec<String> = if retyped {
@@ -183,12 +206,20 @@ pub(crate) fn show(
     for (id, line) in ids.iter().zip(&lines) {
         fields.push(Field::error_status(id, line));
     }
-    let hint = if retyped { tr!("joint.value_name_retyped") } else { tr!("joint.value_name_hint") };
-    fields.push(Field::hint("value_name_hint", hint));
+    let hint = match doc.joint_value_lost_as(joint, kind).filter(|_| retyped) {
+        // OK refuses this type: don't ask for it to be pressed.
+        Some((name, _)) => tr!("joint.value_name_in_use", name = &name),
+        None if retyped => tr!("joint.value_name_retyped").to_string(),
+        None => tr!("joint.value_name_hint").to_string(),
+    };
+    fields.push(Field::hint("value_name_hint", &hint));
     let enter = match section {
         Some(open) => host.show([Field::section("joint_value_names", tr!("joint.value_names"), false, fields).reveal_in_view(open)]),
         None => host.show(fields),
     };
+    if rows.iter().any(|row| names.keyboard == Some((joint.id, row.index)) && !row.keyboard) {
+        names.keyboard = None;
+    }
     for row in rows.into_iter().filter(|row| row.changed) {
         names.insert((joint.id, row.index), row.shown);
     }
@@ -201,6 +232,6 @@ struct Row {
     shown: String,
     label: String,
     id: String,
-    placeholder: String,
     changed: bool,
+    keyboard: bool,
 }

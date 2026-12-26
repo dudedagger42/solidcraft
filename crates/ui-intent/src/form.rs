@@ -61,6 +61,8 @@ pub enum Element<'a> {
         value: &'a mut String,
         placeholder: &'a str,
         changed: Option<&'a mut bool>,
+        /// Set: give it the keyboard, its text selected ([`Field::takes_keyboard`]).
+        keyboard: Option<&'a mut bool>,
     },
     Choice {
         label: &'a str,
@@ -184,10 +186,18 @@ impl<'a> Field<'a> {
         Self::new(id, Element::Choice { label, selected, options, targets: None, picked: Some(picked) })
     }
     pub fn text(id: &'a str, label: &'a str, value: &'a mut String, placeholder: &'a str) -> Self {
-        Self::new(id, Element::Text { label, value, placeholder, changed: None })
+        Self::new(id, Element::Text { label, value, placeholder, changed: None, keyboard: None })
     }
     pub fn tracked_text(id: &'a str, label: &'a str, value: &'a mut String, placeholder: &'a str, changed: &'a mut bool) -> Self {
-        Self::new(id, Element::Text { label, value, placeholder, changed: Some(changed) })
+        Self::new(id, Element::Text { label, value, placeholder, changed: Some(changed), keyboard: None })
+    }
+    /// While `ask` is set, a text field is given the keyboard with its text selected, so typing
+    /// replaces it; `ask` is cleared once it has it.
+    pub fn takes_keyboard(mut self, ask: &'a mut bool) -> Self {
+        if let Element::Text { keyboard, .. } = &mut self.element {
+            *keyboard = Some(ask);
+        }
+        self
     }
     pub fn warning(id: &'a str, text: &'a str) -> Self {
         Self::new(id, Element::Status(text, ResultSeverity::Warning))

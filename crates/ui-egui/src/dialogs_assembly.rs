@@ -1226,12 +1226,18 @@ pub fn edit_joint(app: &SolveApp, id: u64) -> Option<Dialog> {
     Some(dialog)
 }
 
-/// Edit Joint with its Parameters section open (the browser's Name Value as Parameter).
+/// Edit Joint with its Parameters section open and a name filled in for the value, selected (the
+/// browser's Name Value as Parameter).
 pub fn edit_joint_value_names(app: &SolveApp, id: u64) -> Option<Dialog> {
     let mut d = edit_joint(app, id)?;
     if let Kind::Assembly(Asm::Joint(f)) = &mut d.kind {
         f.show_value_names = true;
+        if let Some(joint) = app.session.doc.assembly.joints.iter().find(|j| j.id == id) {
+            f.value_names.offer(&app.session.doc, joint);
+        }
     }
+    // The name field has the keyboard, not the form's first value.
+    d.focus = false;
     Some(d)
 }
 

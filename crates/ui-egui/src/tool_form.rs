@@ -223,10 +223,31 @@ fn show(
             offer_variable(ui, value);
             enter
         }
-        Element::Text { label, value, placeholder, changed } => {
-            let (entered, edited) = kit::text_row(ui, label, value, placeholder);
+        Element::Text { label, value, placeholder, changed, keyboard } => {
+            let Some(ask) = keyboard else {
+                let (entered, edited) = kit::text_row(ui, label, value, placeholder);
+                if let Some(changed) = changed {
+                    *changed = edited;
+                }
+                return entered;
+            };
+            let (entered, response) = kit::row(ui, label, |ui| kit::text_field_reserving(ui, value, placeholder, 0.0));
             if let Some(changed) = changed {
-                *changed = edited;
+                *changed = response.changed();
+            }
+            if *ask {
+                // A press still under way (the menu entry that opened the form) would take the
+                // keyboard straight back.
+                let pointer_busy = ui.input(|i| i.pointer.any_down() || i.pointer.any_pressed() || i.pointer.any_released());
+                if ui.memory(|m| m.has_focus(response.id)) {
+                    *ask = false;
+                } else {
+                    if !pointer_busy {
+                        response.request_focus();
+                        kit::select_all_text(ui.ctx(), response.id, value);
+                    }
+                    ui.ctx().request_repaint();
+                }
             }
             entered
         }
