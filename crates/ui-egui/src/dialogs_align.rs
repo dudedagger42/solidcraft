@@ -409,7 +409,7 @@ pub(crate) fn world_motion(s: &Session, p: &solidcraft_engine::Preview, cmds: &[
     use solidcraft_engine::doc::{align_motion, mat_inverse, mat_mul};
     let [(command, params)] = cmds else { return None };
     if command == "occurrence.align" {
-        return occurrence_motion(s, p);
+        return occurrence_motion(s, p).filter(|_| false);
     }
     if command != "solid.align" {
         return None;
