@@ -1,223 +1,161 @@
-//! What a set of half-spaces keeps of a shape, and how far that part reaches: a view cut by
-//! section planes is framed on it.
-//!
-//! A half-space is its bounding plane's unit normal and offset. It keeps the points where
-//! `normal·p <= offset`, and a set of them keeps what every one of them keeps.
+//! Half-spaces seen in a plane: what they all keep of a box in it, as an outline to cut regions of
+//! the plane with. Plain values in and out, nothing panics.
 
-use cad_values::Vec3;
+use cad_values::{Loop2, Plane, Vec2, Vec3};
 
-use crate::values::Aabb3;
-use crate::vec_geom::Vec3Geom as _;
+use crate::aabb2::Aabb2;
+use crate::plate_layout::clip_half_plane;
+use crate::prelude::*;
 
-/// A half-space: its plane's unit normal, pointing out of it, and the plane's offset along it.
-pub type HalfSpace = (Vec3, f64);
-
-/// Three planes closer to parallel than this meet in no point worth having.
-const PARALLEL: f64 = 1e-9;
-
-/// A box's corners: number `k` at the greatest x where bit 0 of `k` is set, y where bit 1 is and z
-/// where bit 2 is.
-fn corners(b: &Aabb3) -> [Vec3; 8] {
-    let pick = |bit: bool, lo: f64, hi: f64| if bit { hi } else { lo };
-    std::array::from_fn(|k| {
-        Vec3::new(
-            pick(k & 1 != 0, b.min.x, b.max.x),
-            pick(k & 2 != 0, b.min.y, b.max.y),
-            pick(k & 4 != 0, b.min.z, b.max.z),
-        )
-    })
+/// What half-spaces keep of a box in a plane ([`kept_in_plane`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Kept {
+    /// All of it.
+    All,
+    /// None of it.
+    Nothing,
+    /// What lies in this outline: convex, counter-clockwise, and past the box on the sides no
+    /// half-space cuts.
+    Within(Loop2),
 }
 
-/// The half-spaces of `cuts` whose planes cross `b`: none when they keep all of it. `None` when
-/// one of them keeps nothing of it, or it is empty. Contact within a billionth of the box's scale is no crossing,
-/// and a box lying flat on a plane is kept.
+/// The part of `reach`, a box in `plane`'s coordinates, that every one of `half_spaces` keeps.
+///
+/// Each half-space is a point of its own plane and that plane's normal (any length), which points
+/// away from what is kept. A strip no deeper than `tolerance` (mm) counts neither as cut off nor
+/// as kept, so a half-space whose plane is `plane` itself keeps the whole box.
+///
+/// `None` for a half-space with a point that is not finite or a normal without a direction.
 #[must_use]
-pub fn crossing(cuts: &[HalfSpace], b: &Aabb3) -> Option<Vec<HalfSpace>> {
-    if b.is_empty() {
-        return None;
-    }
-    let tol = 1e-9 * (1.0 + b.diagonal());
-    let mut across = Vec::new();
-    for &(n, d) in cuts {
-        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
-        for h in corners(b).map(|p| n.dot(p) - d) {
-            (lo, hi) = (lo.min(h), hi.max(h));
-        }
-        if hi <= tol {
+pub fn kept_in_plane(
+    plane: &Plane,
+    reach: &Aabb2,
+    half_spaces: &[(Vec3, Vec3)],
+    tolerance: f64,
+) -> Option<Kept> {
+    let corners = |b: &Aabb2| {
+        [
+            b.min,
+            Vec2::new(b.max.x, b.min.y),
+            b.max,
+            Vec2::new(b.min.x, b.max.y),
+        ]
+    };
+    // Room round the box, so that no side of the outline runs along one of the box's.
+    let mut outline = Loop2::polygon(&corners(&reach.inflated(reach.diagonal() + 1.0)));
+    let mut all = true;
+    for &(point, normal) in half_spaces {
+        let out = normal.normalized().filter(|_| point.is_finite())?;
+        // How far past the half-space's plane a point of `plane` is: linear over it, so the box
+        // is furthest out and furthest in at a corner.
+        let past = |p: Vec2| (plane.to_world(p) - point).dot(out);
+        let (least, most) = corners(reach)
+            .into_iter()
+            .map(past)
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), h| {
+                (lo.min(h), hi.max(h))
+            });
+        if most <= tolerance {
             continue;
         }
-        if lo >= -tol {
-            return None;
+        if least >= -tolerance {
+            return Some(Kept::Nothing);
         }
-        across.push((n, d));
-    }
-    Some(across)
-}
-
-/// The box of what `cuts` keep of `polygons`: points, segments and flat convex polygons, by their
-/// corners in order.
-pub fn kept_bounds<P: AsRef<[Vec3]>>(
-    cuts: &[HalfSpace],
-    polygons: impl IntoIterator<Item = P>,
-) -> Aabb3 {
-    let mut out = Aabb3::EMPTY;
-    let (mut now, mut next) = (Vec::new(), Vec::new());
-    for polygon in polygons {
-        now.clear();
-        now.extend_from_slice(polygon.as_ref());
-        for cut in cuts {
-            clip(&now, *cut, &mut next);
-            std::mem::swap(&mut now, &mut next);
+        // The two planes meet along the line square to `slope` through the foot of the middle.
+        let slope = plane.dir_to_local(out);
+        let middle = reach.center();
+        let foot = middle - slope * (past(middle) / slope.len2());
+        outline = clip_half_plane(&outline, foot, slope);
+        if outline.segs.is_empty() {
+            return Some(Kept::Nothing);
         }
-        for p in &now {
-            out.add(*p);
-        }
+        all = false;
     }
-    out
-}
-
-/// The part of `polygon` that one half-space keeps, into `out`.
-fn clip(polygon: &[Vec3], (n, d): HalfSpace, out: &mut Vec<Vec3>) {
-    out.clear();
-    for (&p, &q) in polygon.iter().zip(polygon.iter().cycle().skip(1)) {
-        let (hp, hq) = (n.dot(p) - d, n.dot(q) - d);
-        if hp <= 0.0 {
-            out.push(p);
-        }
-        if (hp < 0.0 && hq > 0.0) || (hp > 0.0 && hq < 0.0) {
-            out.push(p + (q - p) * (hp / (hp - hq)));
-        }
-    }
-}
-
-/// The points in `b` where three of the planes meet and every other half-space keeps them: the
-/// corners the cuts can make inside a solid, which lie on none of its faces.
-#[must_use]
-pub fn kept_corners(cuts: &[HalfSpace], b: &Aabb3) -> Vec<Vec3> {
-    let mut out = Vec::new();
-    for (i, &(n1, d1)) in cuts.iter().enumerate() {
-        for (j, &(n2, d2)) in cuts.iter().enumerate().skip(i + 1) {
-            for (k, &(n3, d3)) in cuts.iter().enumerate().skip(j + 1) {
-                let det = n1.dot(n2.cross(n3));
-                if det.abs() < PARALLEL {
-                    continue;
-                }
-                let p = (n2.cross(n3) * d1 + n3.cross(n1) * d2 + n1.cross(n2) * d3) / det;
-                let others = cuts.iter().enumerate();
-                let kept = others
-                    .filter(|(at, _)| ![i, j, k].contains(at))
-                    .all(|(_, (n, d))| n.dot(p) <= *d);
-                if kept && b.contains(p) {
-                    out.push(p);
-                }
-            }
-        }
-    }
-    out
-}
-
-/// The box of what `cuts` keep of the solid box `b`.
-#[must_use]
-pub fn kept_box(cuts: &[HalfSpace], b: &Aabb3) -> Aabb3 {
-    let Some(across) = crossing(cuts, b) else {
-        return Aabb3::EMPTY;
-    };
-    if across.is_empty() {
-        return *b;
-    }
-    let c = corners(b);
-    let sides = [
-        [0, 2, 6, 4],
-        [1, 3, 7, 5],
-        [0, 1, 5, 4],
-        [2, 3, 7, 6],
-        [0, 1, 3, 2],
-        [4, 5, 7, 6],
-    ];
-    let mut out = kept_bounds(&across, sides.map(|side| side.map(|k| c[k])));
-    for p in kept_corners(&across, b) {
-        out.add(p);
-    }
-    out
+    Some(if all {
+        Kept::All
+    } else {
+        Kept::Within(outline)
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn at(x: f64, y: f64, z: f64) -> Vec3 {
-        Vec3::new(x, y, z)
-    }
+    const REACH: Aabb2 = Aabb2 {
+        min: Vec2::new(0.0, 0.0),
+        max: Vec2::new(60.0, 25.0),
+    };
 
-    fn cube() -> Aabb3 {
-        Aabb3 {
-            min: at(0.0, 0.0, 0.0),
-            max: at(10.0, 10.0, 10.0),
-        }
-    }
-
-    fn close(b: Aabb3, min: Vec3, max: Vec3) {
-        let off = (b.min - min).len().max((b.max - max).len());
-        assert!(off < 1e-9, "{b:?}, not {min:?} to {max:?}");
-    }
-
-    #[test]
-    fn a_box_is_kept_whole_in_part_or_not_at_all() {
-        let x = Vec3::X;
-        assert_eq!(crossing(&[(x, 10.0)], &cube()), Some(vec![]));
-        assert_eq!(crossing(&[(x, 0.0)], &cube()), None);
-        assert_eq!(
-            crossing(&[(x, 20.0), (x, 4.0)], &cube()),
-            Some(vec![(x, 4.0)])
-        );
-        // a sheet lying on the plane stays
-        let sheet = Aabb3 {
-            max: at(0.0, 10.0, 10.0),
-            ..cube()
+    /// What `half_spaces` keep of [`REACH`] in the plane through (0, 0, 7) along X and Y.
+    fn kept(half_spaces: &[(Vec3, Vec3)]) -> Option<Kept> {
+        let plane = Plane {
+            origin: Vec3::new(0.0, 0.0, 7.0),
+            ..Plane::XY
         };
-        assert_eq!(crossing(&[(x, 0.0)], &sheet), Some(vec![]));
-        assert_eq!(kept_box(&[(x, 10.0)], &cube()), cube());
-        assert!(kept_box(&[(x, -1.0)], &cube()).is_empty());
-        assert!(kept_box(&[(x, 4.0), (-x, -6.0)], &cube()).is_empty());
-        assert!(kept_box(&[(x, 4.0)], &Aabb3::EMPTY).is_empty());
+        kept_in_plane(&plane, &REACH, half_spaces, 1e-6)
+    }
+
+    /// The box [`REACH`] seen through the outline of [`Kept::Within`]: the outline's own bounds,
+    /// less what lies past the box.
+    fn seen(half_spaces: &[(Vec3, Vec3)]) -> Aabb2 {
+        let Some(Kept::Within(outline)) = kept(half_spaces) else {
+            panic!("cut: {:?}", kept(half_spaces));
+        };
+        assert!(outline.is_closed(1e-9) && outline.is_ccw());
+        let mut bounds = Aabb2::EMPTY;
+        for seg in &outline.segs {
+            bounds.add(seg.start());
+        }
+        bounds.intersection(&REACH)
+    }
+
+    fn near(a: Aabb2, min: (f64, f64), max: (f64, f64)) {
+        let far = |p: Vec2, q: (f64, f64)| crate::det::hypot(p.x - q.0, p.y - q.1);
+        assert!(far(a.min, min) < 1e-9 && far(a.max, max) < 1e-9, "{a:?}");
+    }
+
+    /// A half-space x <= 10 leaves x from 0 to 10, whatever its normal's length; y <= 12 with it
+    /// leaves the corner 10 x 12; x >= 50 as well leaves nothing, as no point is in both.
+    #[test]
+    fn upright_half_spaces_cut_the_box_back() {
+        let x = |x: f64, n: f64| (Vec3::new(x, 3.0, -4.0), Vec3::new(n, 0.0, 0.0));
+        let y = (Vec3::new(0.0, 12.0, 0.0), Vec3::Y);
+        near(seen(&[x(10.0, 1.0)]), (0.0, 0.0), (10.0, 25.0));
+        near(seen(&[x(10.0, 40.0)]), (0.0, 0.0), (10.0, 25.0));
+        near(seen(&[x(10.0, -1.0)]), (10.0, 0.0), (60.0, 25.0));
+        near(seen(&[x(10.0, 1.0), y]), (0.0, 0.0), (10.0, 12.0));
+        assert_eq!(kept(&[x(10.0, 1.0), x(50.0, -1.0)]), Some(Kept::Nothing));
+    }
+
+    /// The half-space under the plane through (20, 0, 0) at 45 degrees about Y keeps x + z <= 20:
+    /// at z = 7 that is x <= 13.
+    #[test]
+    fn a_leaning_half_space_cuts_where_it_meets_the_plane() {
+        let leaning = (Vec3::new(20.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 1.0));
+        near(seen(&[leaning]), (0.0, 0.0), (13.0, 25.0));
+    }
+
+    /// A half-space whose plane is beside this one, or misses the box, keeps all of it or nothing.
+    /// One whose plane is this one keeps all, whichever side it hides.
+    #[test]
+    fn a_half_space_that_does_not_cut_the_box_keeps_all_or_nothing() {
+        let z = |z: f64, n: f64| (Vec3::new(5.0, 5.0, z), Vec3::new(0.0, 0.0, n));
+        assert_eq!(kept(&[]), Some(Kept::All));
+        assert_eq!(
+            kept(&[z(9.0, 1.0), z(7.0, 1.0), z(7.0, -1.0)]),
+            Some(Kept::All)
+        );
+        assert_eq!(kept(&[z(5.0, 1.0)]), Some(Kept::Nothing));
+        let x = |x: f64, n: f64| (Vec3::new(x, 0.0, 0.0), Vec3::new(n, 0.0, 0.0));
+        assert_eq!(kept(&[x(60.0, 1.0), x(0.0, -1.0)]), Some(Kept::All));
+        assert_eq!(kept(&[x(0.0, 1.0)]), Some(Kept::Nothing));
     }
 
     #[test]
-    fn several_cuts_keep_what_every_one_keeps() {
-        let cuts = [(Vec3::X, 4.0), (-Vec3::Y, -7.0), (Vec3::Z, 3.0)];
-        close(
-            kept_box(&cuts, &cube()),
-            at(0.0, 7.0, 0.0),
-            at(4.0, 10.0, 3.0),
-        );
-        // three slabs crossing in the middle: what is left touches no side of the cube
-        let slabs = [Vec3::X, Vec3::Y, Vec3::Z].map(|n| [(n, 6.0), (-n, -5.0)]);
-        close(
-            kept_box(slabs.as_flattened(), &cube()),
-            at(5.0, 5.0, 5.0),
-            at(6.0, 6.0, 6.0),
-        );
-        // a slanted plane keeps the corner at the origin, up to 5 mm along each edge
-        let n = at(1.0, 1.0, 1.0) / 3f64.sqrt();
-        let cut = [(n, 5.0 / 3f64.sqrt())];
-        close(
-            kept_box(&cut, &cube()),
-            at(0.0, 0.0, 0.0),
-            at(5.0, 5.0, 5.0),
-        );
-    }
-
-    #[test]
-    fn points_segments_and_triangles_are_cut_at_the_plane() {
-        let cut = [(Vec3::X, 4.0)];
-        let (a, b, c) = (at(0.0, 0.0, 0.0), at(8.0, 0.0, 0.0), at(0.0, 6.0, 0.0));
-        close(kept_bounds(&cut, [[a, b, c]]), a, at(4.0, 6.0, 0.0));
-        close(
-            kept_bounds(&cut, [[b, c]]),
-            at(0.0, 3.0, 0.0),
-            at(4.0, 6.0, 0.0),
-        );
-        close(kept_bounds(&cut, [[a], [b]]), a, a);
-        assert!(kept_bounds(&cut, [[b]]).is_empty());
+    fn a_half_space_without_a_side_is_refused() {
+        assert_eq!(kept(&[(Vec3::ZERO, Vec3::ZERO)]), None);
+        assert_eq!(kept(&[(Vec3::new(f64::NAN, 0.0, 0.0), Vec3::X)]), None);
+        assert_eq!(kept(&[(Vec3::ZERO, Vec3::new(f64::NAN, 0.0, 0.0))]), None);
     }
 }
