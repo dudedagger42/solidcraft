@@ -731,7 +731,7 @@ the file. A link that keeps a design's components is the exception: they are alr
 here, so they stay as ordinary components with the bodies the link read and the design's history
 is not brought in (it would add its components a second time; the reply's notices say so, and that
 any configuration table stays in the linked file). A
-[configuration table](../../../configurations.md) of the linked design comes in too when the
+[configuration table](https://github.com/tangency-labs/solidcraft/blob/main/docs/configurations.md) of the linked design comes in too when the
 assembly has none, with the link's row active. The reply's notices name anything that could not
 be carried over (folder, placement and weld suppression columns, for one), or, when the assembly has a
 table already, the rows that stay behind in the linked file. One

@@ -141,8 +141,10 @@ saved state keep that row selected while still picking up shared edits.
 has no table: its rows, columns and rules, pointing at the copies (a parameter renamed to `w_2`
 is the one the rows set), with the link's row active. Folder, placement and weld suppression
 columns, and anything else with no copy, are left out and named in the reply's notices. A design that has
-a table keeps it unchanged, and the notice names the rows that stay in the linked file. **File >
-Package** does the same, so the first linked design with a table gives the package its table.
+a table keeps it unchanged, and the notice names the rows that stay in the linked file. A link that
+kept the linked design's components brings in neither its history nor its table. **File > Package**
+does the same, so the first linked design whose history and table can come in gives the package its
+table. A package made with **Keep history** off has no configuration table at all.
 
 ## Component and face appearances
 

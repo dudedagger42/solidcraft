@@ -2036,6 +2036,24 @@ fn bring_history(
     out: &mut BreakLinkResult,
     table_in: &mut Option<String>,
 ) -> std::result::Result<Session, String> {
+    let told = out.notices.len();
+    let brought = history_brought_in(s, comp, link, stack, out, table_in);
+    if brought.is_err() {
+        // What the notices say came in did not.
+        out.notices.truncate(told);
+    }
+    brought
+}
+
+/// [`bring_history`], whose notices tell of a history that may be refused in the end.
+fn history_brought_in(
+    s: &Session,
+    comp: u64,
+    link: &DesignLink,
+    stack: &mut Vec<std::path::PathBuf>,
+    out: &mut BreakLinkResult,
+    table_in: &mut Option<String>,
+) -> std::result::Result<Session, String> {
     let part = open_linked(s, link, stack, out, table_in)?;
     let cmd = "component.break_link";
     let text = |e: EngineError| match e {
@@ -2147,7 +2165,9 @@ fn bring_history(
     if !part.doc.configs.is_empty() {
         // A design with no table of its own has the one of a design it links.
         let file = table_in.clone().unwrap_or_else(|| resolve(s.design_path(), &link.path).display().to_string());
-        if origin.with_configs {
+        if let Some(why) = &copied.table_refused {
+            out.notices.push(format!("{name}: the configuration table of {file} could not be brought in with its parameters: {why}"));
+        } else if origin.with_configs {
             let materials = next.doc.user_materials.clone();
             match bring_configurations(&mut next, &part, &copied) {
                 Ok(left_out) => {
@@ -3273,14 +3293,15 @@ mod tests {
         run(&mut part, "config.configure", json!({"params": ["w", height]}));
         let (w_key, h_key) = ("param:w".to_string(), format!("param:{height}"));
         run(&mut part, "config.row", json!({"name": "Small", "values": {(w_key.clone()): "1", (h_key.clone()): "0.5 / 2"}}));
-        run(&mut part, "config.row", json!({"name": "Large", "values": {(w_key): "4", (h_key): "1"}}));
+        run(&mut part, "config.row", json!({"name": "Large", "values": {(w_key.clone()): "4", (h_key.clone()): "1"}}));
+        run(&mut part, "config.row", json!({"name": "Halved", "values": {(w_key): "1", (h_key): "(3) / 2"}}));
         run(&mut part, "file.save", json!({"path": file}));
         let mut s = Session::default();
         break_configured_link(&mut s, &file);
         // 1 in long, so the volume in cubic inches is width x height.
         let cubic_inches = |s: &Session| total_volume(s) / (25.4_f64 * 25.4 * 25.4);
         assert!((cubic_inches(&s) - 4.0).abs() < 1e-6, "{}", cubic_inches(&s));
-        for (row, expected) in [("Small", 0.25), ("Default", 1.0), ("Large", 4.0)] {
+        for (row, expected) in [("Small", 0.25), ("Default", 1.0), ("Halved", 1.5), ("Large", 4.0)] {
             run(&mut s, "config.activate", json!({"row": row}));
             assert!((cubic_inches(&s) - expected).abs() < 1e-6, "{row}: {}", cubic_inches(&s));
         }
@@ -3317,6 +3338,56 @@ mod tests {
                 assert_eq!(row_names(&s), ["Default", "Small", "Large"]);
                 assert_eq!(s.doc.configs.columns, [solidcraft_doc::config::Column::Param("w".into())]);
             }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #36025: a design with room for the parameters of the history, but not for the one only the
+    /// table names too, gets the history and is told why the table stays behind.
+    #[test]
+    fn break_link_keeps_the_history_when_only_the_tables_parameters_do_not_fit() {
+        let dir = folder("break-configurations-full");
+        let file = dir.join("plate.sc");
+        save_configured_part(&file);
+        let mut room = Session::default();
+        break_configured_link(&mut room, &file);
+        let whole = room.doc.params.len();
+        let mut s = Session::default();
+        s.doc_mut().params = (0..=solidcraft_doc::MAX_PARAMS - whole)
+            .map(|i| solidcraft_doc::Param { name: format!("own_{i}"), expr: "1 mm".into(), unit: "mm".into(), comment: String::new(), model: false })
+            .collect();
+        let out = break_configured_link(&mut s, &file);
+        assert!(s.doc.configs.is_empty());
+        let notices = out["notices"].to_string();
+        assert!(notices.contains("plate.sc") && notices.contains("too many copied parameters"), "{out}");
+        assert_eq!(out["parameters"], json!(["w"]), "{out}");
+        assert_eq!(s.doc.params.len(), solidcraft_doc::MAX_PARAMS);
+        assert!((total_volume(&s) - 2000.0).abs() < 1e-6, "{}", total_volume(&s));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #36025: a history that is refused in the end, here for a sketch on a linked face, says
+    /// nothing of a configuration table that came in.
+    #[test]
+    fn a_refused_history_says_nothing_of_the_configuration_table() {
+        let dir = folder("break-configurations-refused");
+        let file = dir.join("plate.sc");
+        let mut part = Session::default();
+        run(&mut part, "parameters.add", json!({"name": "len", "expression": "40 mm"}));
+        run(&mut part, "solid.box", json!({"length": "len", "width": 30, "height": 20, "name": "Base", "body_name": "Block"}));
+        let bases = run(&mut part, "timeline.group", json!({"name": "Bases", "features": ["Base"]}))["group"].clone();
+        run(&mut part, "config.configure", json!({"folders": [bases]}));
+        run(&mut part, "config.configure", json!({"params": ["len"]}));
+        run(&mut part, "file.save", json!({"path": file}));
+        for sketched in [false, true] {
+            let mut s = Session::default();
+            let comp = run(&mut s, "component.insert_design", json!({"path": file, "name": "A"}))["component"].as_u64().unwrap();
+            if sketched {
+                run(&mut s, "sketch.create", json!({"plane": {"face": [20, 15, 20]}, "name": "OnTop"}));
+            }
+            let out = run(&mut s, "component.break_link", json!({"component": comp}));
+            assert_eq!(out["history"], json!(!sketched), "{out}");
+            assert_eq!(out["notices"].to_string().contains("configuration table"), !sketched, "{out}");
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
