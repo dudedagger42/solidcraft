@@ -1493,3 +1493,154 @@ fn faceted_mesh_highlight_cost() {
         }
     }
 }
+
+/// DIAGNOSTIC (scratch branch only): a clamp with bores and a many-faceted grip, both converted
+/// from a mesh; two bore walls picked, each tool opened, the pointer moved over the view.
+#[test]
+#[ignore = "manual freeze measurement"]
+fn diag_converted_bores_freeze() {
+    use solidcraft_engine::Sel;
+    use solidcraft_engine::doc::{Document, FeatureKind, MeshData};
+    let round = |v: f64| f64::from(v as f32);
+    // The clamp: a bar with a stepped pocket and four bores, as a mesh in single precision.
+    let mut s = solidcraft_engine_app::session();
+    s.execute("solid.box", &json!({"length": 70, "width": 24, "height": 5.7, "body_name": "Bar"})).unwrap();
+    s.execute("solid.box", &json!({"length": 13, "width": 12, "height": 1.75, "corner": [28.5, 6, 0], "operation": "cut"})).unwrap();
+    for (x, y) in [(31.0, 8.0), (31.0, 15.0), (38.0, 8.5), (38.0, 15.5)] {
+        s.execute("solid.cylinder", &json!({"radius": 1.8, "height": 9, "base": [x, y, -1], "operation": "cut"})).unwrap();
+    }
+    let bar = s.model.state().bodies[0].mesh();
+    let mut clamp = (Vec::new(), Vec::new());
+    for p in &bar.positions {
+        clamp.0.extend([round(p.x), round(p.y), round(p.z)]);
+    }
+    for t in &bar.triangles {
+        clamp.1.extend(t.iter().copied());
+    }
+    // The grip: a flattened ball of 48 x 26 facets, each its own plane.
+    let (nu, nv) = (48u32, 26u32);
+    let mut grip = (Vec::new(), Vec::new());
+    grip.0.extend([0.0, 60.0, 0.0]);
+    for j in 1..nv {
+        let b = std::f64::consts::PI * f64::from(j) / f64::from(nv);
+        for i in 0..nu {
+            let a = std::f64::consts::TAU * f64::from(i) / f64::from(nu);
+            grip.0.extend([round(100.0 * b.sin() * a.cos()), round(60.0 + 12.0 * b.sin() * a.sin()), round(10.0 - 10.0 * b.cos())]);
+        }
+    }
+    grip.0.extend([0.0, 60.0, 20.0]);
+    let at = |j: u32, i: u32| 1 + (j - 1) * nu + i % nu;
+    let last = 1 + (nv - 1) * nu;
+    for i in 0..nu {
+        grip.1.extend([0, at(1, i + 1), at(1, i)]);
+        grip.1.extend([last, at(nv - 1, i), at(nv - 1, i + 1)]);
+        for j in 1..nv - 1 {
+            grip.1.extend([at(j, i), at(j, i + 1), at(j + 1, i + 1)]);
+            grip.1.extend([at(j, i), at(j + 1, i + 1), at(j + 1, i)]);
+        }
+    }
+    let mut doc = Document::default();
+    for (name, (positions, triangles)) in [("Clamp", clamp), ("Grip", grip)] {
+        let mesh = MeshData {
+            name: name.into(),
+            positions: positions.into(),
+            triangles: triangles.into(),
+            color: None,
+            corner_normals: Default::default(),
+            fan_diagonals: Default::default(),
+        };
+        doc.add_feature(FeatureKind::MeshImport { file: format!("{name}.stl"), meshes: vec![mesh] }, Some(name)).unwrap();
+        doc.features.last_mut().unwrap().body_names = vec![name.into()];
+    }
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    h.app.session = solidcraft_engine_app::session_new(doc);
+    for name in ["Clamp", "Grip"] {
+        let t = ms(|| {
+            drop(
+                h.app
+                    .run("solid.move", json!({"bodies": [name], "axis": [0, 0, 1], "angle": "90 deg"}))
+                    .map_err(|e| println!("DIAG move {name}: {e}")),
+            )
+        });
+        let c =
+            ms(|| drop(h.app.run("mesh.convert", json!({"body": name, "repair": name == "Grip"})).map_err(|e| println!("DIAG convert {name}: {e}"))));
+        println!("DIAG {name}: move {t:.0} ms, convert {c:.0} ms");
+    }
+    let st = h.app.session.world_state().unwrap();
+    let mut bores = Vec::new();
+    for b in &st.bodies {
+        let t = std::time::Instant::now();
+        let table = b.running_on();
+        println!(
+            "DIAG body {} mesh={} faces={} edges={} running_on {:.0} ms",
+            b.name,
+            b.body.is_mesh(),
+            b.body.face_count(),
+            b.mesh().edges.len(),
+            t.elapsed().as_secs_f64() * 1e3
+        );
+        drop(table);
+        if b.name == "Clamp" {
+            let m = b.mesh();
+            for f in 0..b.body.face_count() {
+                if matches!(solidcraft_kernel::face_surface(&b.body, f), Some(solidcraft_kernel::FaceSurface::Cylinder { .. }))
+                    && let Some((t, _)) = m.triangles.iter().zip(&m.tri_face).find(|(_, x)| **x as usize == f)
+                    && let Some([p, q, r]) = m.tri(t)
+                {
+                    bores.push(Sel::Face { body: b.name.clone(), index: f, point: (p + q + r) / 3.0 });
+                }
+            }
+        }
+    }
+    println!("DIAG round faces: {}", bores.len());
+    let centre = st.body("Clamp").map(|b| b.mesh().bounds().center()).unwrap();
+    drop(st);
+    bores.truncate(2);
+    let t0 = std::time::Instant::now();
+    for (distance, pitch) in [(60.0, 0.9), (60.0, -0.9), (260.0, 0.7)] {
+        h.app.cam.target = centre;
+        h.app.cam.distance = distance;
+        h.app.cam.pitch = pitch;
+        for tool in ["", "solid.extrude", "solid.press_pull", "solid.hole", "solid.offset_face", "solid.fillet"] {
+            h.app.dialog = None;
+            h.app.session.selection = bores.clone();
+            println!("DIAG start {distance} {pitch} {tool:?} at {:.0} s", t0.elapsed().as_secs_f64());
+            if !tool.is_empty() {
+                println!("DIAG   start {:.0} ms", ms(|| h.app.start(tool)));
+            }
+            println!("DIAG   first frames {:.0} ms, open: {}", ms(|| h.frames(2)), h.app.dialog.is_some());
+            let rect = h.app.viewport.rect.unwrap();
+            let mut worst: std::collections::BTreeMap<&'static str, f64> = Default::default();
+            for i in 0..144 {
+                let p = rect.min + egui::vec2(rect.width() * (0.08 + 0.07 * (i % 12) as f32), rect.height() * (0.08 + 0.07 * (i / 12) as f32));
+                h.frame_with(vec![egui::Event::PointerMoved(p)]);
+                for (name, t) in h.app.frame_watch.steps() {
+                    let w = worst.entry(name).or_default();
+                    *w = w.max(*t);
+                }
+                let lit = ms(|| drop(crate::viewport::build_highlight(&h.app)));
+                let w = worst.entry("(highlight built)").or_default();
+                *w = w.max(lit);
+                if lit > 300.0 {
+                    println!("DIAG   SLOW highlight {lit:.0} ms, hover {:?}", h.app.viewport.hover);
+                }
+            }
+            let middle = rect.center();
+            let other = ms(|| {
+                println!(
+                    "DIAG   selectOther {}",
+                    h.call("ui.selectOther", json!({"x": middle.x, "y": middle.y})).to_string().chars().take(160).collect::<String>()
+                )
+            });
+            println!("DIAG   selectOther {other:.0} ms, after {:.0} ms", ms(|| h.frames(2)));
+            crate::select_other::close(&mut h.app);
+            let shown: Vec<String> = worst.iter().filter(|(_, t)| **t > 20.0).map(|(n, t)| format!("{n} {t:.0}")).collect();
+            println!("DIAG   worst {}", shown.join(", "));
+            if t0.elapsed().as_secs() > 900 {
+                println!("DIAG stopped after 15 min");
+                return;
+            }
+        }
+    }
+}
