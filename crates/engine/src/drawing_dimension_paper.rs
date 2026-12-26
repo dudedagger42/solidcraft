@@ -479,7 +479,7 @@ pub(crate) fn laid_out(
             Vec::new()
         };
         // Upright from the sheet's own axes where the text is, along the view's where it turns with it.
-        let rows = (!dimension.numbers_on_one_line).then_some(ChainRows { sizes: &sizes, turn: if in_paper { turn } else { Turn::default() } });
+        let rows = false.then_some(ChainRows { sizes: &sizes, turn: if in_paper { turn } else { Turn::default() } });
         for piece in pieces(dimension, resolved, &on, &reach, &centre_strokes, edges, &set, text, text_height_mm, rows)? {
             let piece = if in_paper { turn_piece(turn, rotation, piece) } else { piece };
             let swapped = piece.swapped;
