@@ -578,13 +578,17 @@ pub struct GridLineAt {
     /// How much of that weight is a major line (0..1): the line's colour and width blend from
     /// the minor to the major ones by it.
     pub major: f32,
+    /// How far from the grid's centre the line may be drawn. A level's own minor lines end after
+    /// so many steps, and fade out before that ([`GridFade::within`]); other lines have no end.
+    pub reach: f64,
 }
 
 /// The lines of the grid across one axis, for a view of the given half height: every level of
 /// [`grid_levels`], at the grid's own places on the plane (multiples of its step from the plane's
 /// origin), so that a level fading in lies where it will stay once it is the only one. `at` is
 /// the grid's centre on that axis, measured from the plane's origin; the lines reach `reach`
-/// either side of it, at most `cap` steps of each level. A line two levels share is drawn once,
+/// either side of it, a level's own minor lines at most `cap` steps ([`GridLineAt::reach`]) and
+/// its major lines at most `cap` major steps. A line two levels share is drawn once,
 /// with their weights added; a line only one level has is drawn as strongly as that level's own
 /// lines, which from 2 to 5 fade one after the other, never both at once.
 pub fn grid_lines(half_height: f64, at: f64, reach: f64, cap: i64) -> Vec<GridLineAt> {
@@ -611,12 +615,22 @@ pub fn grid_lines_with(half_height: f64, at: f64, reach: f64, cap: i64, ctx: Gri
         if !k0.is_finite() {
             continue;
         }
-        let n = ((reach / step) as i64).clamp(1, cap.max(1));
-        for i in -n..=n {
-            let k = (k0 as i64).saturating_add(i);
+        let cap = cap.max(1);
+        let n = ((reach / step) as i64).clamp(1, cap);
+        let k0 = k0 as i64;
+        let minor_reach = cap as f64 * step;
+        // The major lines go on past the last minor one, as far as the grid reaches: they are few,
+        // and the lines of a coarser level fading in lie on them.
+        let far = ((reach / step) as i64).clamp(n, cap.saturating_mul(radix.max(1)));
+        let r = radix.max(1);
+        let majors = k0.saturating_sub(far).div_euclid(r)..=k0.saturating_add(far).div_euclid(r);
+        let beyond = majors.map(|m| m.saturating_mul(r).saturating_sub(k0)).filter(|i| (n + 1..=far).contains(&i.saturating_abs()));
+        for i in (-n..=n).chain(beyond) {
+            let k = k0.saturating_add(i);
             let major = if radix > 0 && k.rem_euclid(radix) == 0 { 1.0 } else { 0.0 };
+            let reach = if major > 0.0 { f64::INFINITY } else { minor_reach };
             let fade = if major > 0.0 { 1.0 } else { ctx.ladder.minor_screen_fade(step, half_height, ctx.viewport_height_px) };
-            out.push((GridLineAt { offset: k as f64 * step - at, weight: share, major }, own * fade, false));
+            out.push((GridLineAt { offset: k as f64 * step - at, weight: share, major, reach }, own * fade, false));
         }
     }
     out.sort_by(|a, b| a.0.offset.total_cmp(&b.0.offset));
@@ -628,6 +642,7 @@ pub fn grid_lines_with(half_height: f64, at: f64, reach: f64, cap: i64, ctx: Gri
                 let weight = last.weight + line.weight;
                 last.major = if weight > 0.0 { (last.major * last.weight + line.major * line.weight) / weight } else { last.major };
                 last.weight = weight.min(1.0);
+                last.reach = last.reach.max(line.reach);
                 *shared = true;
             }
             _ => merged.push((line, own, false)),
@@ -814,6 +829,13 @@ impl GridFade {
         // neither of them shows as a cut.
         let end = (2.2 * reach).min(ext).min(far_reach);
         GridFade { start: 0.6 * reach.min(end), end }
+    }
+
+    /// The same fade for lines that go no further than `reach` from the middle of the view: gone
+    /// by there, so that the place where they end does not show as a cut.
+    pub fn within(&self, reach: f64) -> Self {
+        let end = self.end.min(reach);
+        GridFade { start: self.start.min(0.6 * end), end }
     }
 
     /// How much of the grid is left at a distance from the middle of the view.
@@ -1524,7 +1546,7 @@ fn build_scene(
                     if share <= 0.0 {
                         continue;
                     }
-                    for (s0, s1, alpha) in fade.pieces(t) {
+                    for (s0, s1, alpha) in fade.within(line.reach).pieces(t) {
                         sc.grid.push(SceneLine {
                             points: vec![w(c + across * t + along * s0), w(c + across * t + along * s1)],
                             color: col,
