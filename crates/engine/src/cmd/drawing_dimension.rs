@@ -18,8 +18,8 @@ use serde_json::{Value, json};
 use solidcraft_doc::display_units::unit_scale;
 use solidcraft_doc::drawing::dimension::{
     AngleArm, Candidate, CornerPick, DEFAULT_DECIMALS, Dimension, DimensionKind, DimensionRole, DimensionSpacing, DimensionTolerance, EdgePick,
-    Extreme, LinePick, ModelEdge, ModelFace, ModelPoint, OutlineRef, Reference, Resolved, RoundFace, SeenCylinder, SetKind, Silhouette, Status,
-    TextPlace, along_view, check_chain_length, check_set_targets,
+    Extreme, LinePick, ModelEdge, ModelFace, ModelOutline, ModelPoint, OutlineRef, Reference, Resolved, RoundFace, SeenCylinder, SetKind, Silhouette,
+    Status, TextPlace, along_view, check_chain_length, check_set_targets,
 };
 use solidcraft_doc::drawing::flat_ref::{FlatFeatures, FlatKind, FlatRef};
 use solidcraft_doc::drawing::length_format::LengthFormat;
@@ -799,11 +799,8 @@ impl Slot<'_> {
                 *arm = doc.line_reference(model, &line).map(AngleArm::from).map_err(named)?;
             }
             (Slot::Arm(AngleArm::Outline(line)), PickParam::Face(p)) => {
-                // The way it faces is kept; the axis is the new face's, which is what later reads compare.
-                let outline = &mut line.outline;
-                let face = doc.face_reference(model, p, &outline.face.path).map_err(named)?;
-                outline.axis = outline_axis(s, drawn, &face, cmd)?;
-                outline.face = face;
+                let face = doc.face_reference(model, p, &line.outline.face.path).map_err(named)?;
+                put_outline_on(s, drawn, &mut line.outline, face, cmd)?;
             }
             (reference, _) => return Err(reference.refused(cmd)),
         }
@@ -823,16 +820,21 @@ impl Slot<'_> {
     }
 }
 
-/// The axis an outline line keeps for `face`, read on the session the view `drawn` draws from, as add
-/// and every later read have it: another configuration can turn the face's surface inside its body.
-/// Read on the design itself without a view, or for one whose session can't be made.
-fn outline_axis(s: &Session, drawn: Option<&crate::drawing_view::DrawnView>, face: &ModelFace, cmd: &str) -> Result<[f64; 3]> {
+/// Moves an outline line onto `face`, facing the way it faces now: that way first follows the face it
+/// was on, whose surface may have been turned since the line was picked, and the axis kept with it is
+/// then the new face's. Both are read on the session the view `drawn` draws from, as add and every
+/// later read have them: another configuration can turn a face's surface inside its body. Read on the
+/// design itself without a view, or for one whose session can't be made.
+fn put_outline_on(s: &Session, drawn: Option<&crate::drawing_view::DrawnView>, outline: &mut ModelOutline, face: ModelFace, cmd: &str) -> Result<()> {
     let mut sessions = crate::drawing_view::ViewSessions::new(s);
     let from = match drawn {
         Some(drawn) => sessions.of(&drawn.view).unwrap_or(s),
         None => s,
     };
-    from.doc.outline_axis(&from.model, face).map_err(|why| bad(cmd, why.to_string()))
+    outline.toward = from.doc.outline_toward(&from.model, outline).map_err(|why| bad(cmd, why.to_string()))?;
+    outline.axis = from.doc.outline_axis(&from.model, &face).map_err(|why| bad(cmd, why.to_string()))?;
+    outline.face = face;
+    Ok(())
 }
 
 /// Repairs a reference of the open drawing as `cmd`, the user's own pick for one whose record reads
@@ -1006,10 +1008,7 @@ fn attached_kind(
         }
         // An outline line keeps the way it faces and takes the new face's axis, as a repair does.
         (Slot::Arm(AngleArm::Outline(line)), AttachPickParam::Face(p)) => {
-            let outline = &mut line.outline;
-            let face = names.face(p)?;
-            outline.axis = outline_axis(s, names.drawn, &face, ATTACH)?;
-            outline.face = face;
+            put_outline_on(s, names.drawn, &mut line.outline, names.face(p)?, ATTACH)?;
         }
         (reference, _) => return Err(reference.refused(ATTACH)),
     }

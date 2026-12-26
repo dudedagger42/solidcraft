@@ -1072,6 +1072,19 @@ impl Document {
         Ok([axis.x, axis.y, axis.z])
     }
 
+    /// The way `outline` faces where `model` has its surface now, as a read takes it: its saved way,
+    /// carried along with the axis if that was turned since it was picked. As saved when its face
+    /// isn't found. Refused for a cone turned about end for end, whose line can't be told.
+    pub fn outline_toward(&self, model: &Model, outline: &ModelOutline) -> Result<[f64; 3]> {
+        let Ok(axis) = Lookup::new(self, model).surface_axis(&outline.face) else { return Ok(outline.toward) };
+        if [axis.x, axis.y, axis.z] == outline.axis {
+            return Ok(outline.toward);
+        }
+        let cylinder = matches!(self.face_round(model, &outline.face), Some(RoundFace::Cylinder));
+        let toward = toward_now(outline, axis, cylinder).map_err(|status| DocError::Invalid(status_text(&status)))?;
+        Ok([toward.x, toward.y, toward.z])
+    }
+
     /// The outline line of the cylinder or cone `face` (named as [`Document::face_reference`] names
     /// it) as a dimension saves it, found on `model` as its view draws it (the session the view draws
     /// from, so a posed or configured view tells the line apart where it draws it): the face, the way
@@ -2532,6 +2545,18 @@ const OUTLINE_TIE: f64 = 1e-6;
 /// for end inside its body, where its two lines can't be told apart: within about 10 degrees of a
 /// half turn.
 const END_FOR_END: f64 = -0.985;
+
+/// The way `outline` faces with its surface's axis at `axis` now (a unit vector in the body's frame).
+/// A cylinder's axis is the same either way round; a cone's reversed taper is another shape.
+fn toward_now(outline: &ModelOutline, axis: Vec3, cylinder: bool) -> std::result::Result<Vec3, Status> {
+    cad_geom::cylinder::carried_with_axis(outline.toward.into(), outline.axis.into(), axis, cylinder, END_FOR_END).ok_or_else(|| {
+        Status::Unmeasurable(
+            "the cone was turned about end for end inside its body since this outline was picked, so which of its two lines was picked \
+             can't be told. Delete this dimension and pick the line again (a repair can't re-aim it)"
+                .into(),
+        )
+    })
+}
 
 /// The surface two outline lines are on ([`Lookup::outline_sides`]).
 enum OutlineSurface {
@@ -4007,17 +4032,9 @@ impl<'a> Lookup<'a> {
     fn outline_ends(&mut self, outline: &ModelOutline, basis: &Plane) -> std::result::Result<([Vec3; 2], bool), Status> {
         use cad_geom::cylinder::NearestOutline;
         let sides = self.outline_sides(&outline.face, basis)?;
-        // A cylinder's two lines run the same way and are the same either way round, so an angle reads the
-        // same from either; a cone's differ, and its reversed taper is another shape.
+        // A cylinder's two lines run the same way, so an angle reads the same from either; a cone's differ.
         let cylinder = matches!(&sides.surface, OutlineSurface::Cylinder(_));
-        let toward = cad_geom::cylinder::carried_with_axis(outline.toward.into(), outline.axis.into(), sides.axis, cylinder, END_FOR_END)
-            .ok_or_else(|| {
-                Status::Unmeasurable(
-                    "the cone was turned about end for end inside its body since this outline was picked, so which of its two lines was picked \
-                     can't be told. Delete this dimension and pick the line again (a repair can't re-aim it)"
-                        .into(),
-                )
-            })?;
+        let toward = toward_now(outline, sides.axis, cylinder)?;
         let line = match Self::nearest_outline(&sides, toward)? {
             NearestOutline::Side(i) => self.outline_line(&sides, i, &outline.face)?,
             // Part of a cylinder may have only one of them.
