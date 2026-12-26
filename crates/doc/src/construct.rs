@@ -2107,6 +2107,52 @@ fn tangent_at_point(ctx: &Ctx, face: &GeoRef, point_ref: &GeoRef) -> Result<Plan
 /// normal at that point ([`kernel::Body::face_normal_at`]), out of the material or, on a
 /// surface body, to the side the face faces. A pick lies on the display mesh, a little off the
 /// face, so the point is found first and the normal taken there (#6074).
+/// Which way a wall saved by number and found again ([`crate::name_lookup::wall_found_again`]) faced
+/// when it was saved, at `on`: `None` for a face found any other way, `Some(None)` where that can't
+/// be worked out any more.
+fn saved_wall_normal(doc: &Document, st: &ModelState, component: u64, face: &GeoRef, on: Vec3) -> Option<Option<Vec3>> {
+    let GeoRef::Face { at, name: Some(name), .. } = face else { return None };
+    let (hit, faces) = crate::name_lookup::wall_found_again(st, name, *at)?;
+    Some((|| {
+        let loft = name.strip_prefix('F')?.split_once(':')?.0.parse().ok()?;
+        let b = st.bodies.get(hit.body)?;
+        let turned = crate::eval::blended_loft_wall_turned(doc, st, component, loft, b, &faces)?;
+        let (_, now) = face_normal_near(b, hit.face, on).ok()?;
+        Some(if turned { -now } else { now })
+    })())
+}
+
+/// The normal `n` of a tangent plane at `on`, turned to the side its wall faced when it was saved, so
+/// what was built on the plane stays on its side (#22855). [`wall_side_note`] says where that isn't known.
+fn facing_as_saved(ctx: &Ctx, face: &GeoRef, on: Vec3, n: Vec3) -> Vec3 {
+    match saved_wall_normal(ctx.doc, ctx.st, ctx.component, face, on) {
+        Some(Some(saved)) if saved.dot(n) < 0.0 => -n,
+        _ => n,
+    }
+}
+
+/// What a tangent plane says when its wall was saved by number and found again, but the side it
+/// faced then can't be worked out. A tangent under an offset, a flip or an angle is read from that base.
+pub(crate) fn wall_side_note(doc: &Document, st: &ModelState, component: u64, plane: &PlaneRef) -> Option<String> {
+    let mut plane = plane;
+    for _ in 0..64 {
+        match plane {
+            PlaneRef::Offset { base, .. } | PlaneRef::Flipped { base, .. } | PlaneRef::AtAngle { base, .. } => plane = base,
+            PlaneRef::Tangent { face, at, .. } => {
+                let GeoRef::Face { name: Some(name), .. } = &**face else { return None };
+                return saved_wall_normal(doc, st, component, face, *at)?.is_none().then(|| {
+                    format!(
+                        "the wall `{}` was saved by number and found again, but not which way it faced: the plane may face the other way, check what stands on it",
+                        crate::name_lookup::quoted(name)
+                    )
+                });
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
 fn face_normal_near(b: &ModelBody, face: usize, at: Vec3) -> Result<(Vec3, Vec3)> {
     let on = kernel::point_closest(at, &b.body, kernel::Members::Faces(&[face]))?.ok_or_else(|| bad("the face has no exact surface to touch"))?.to;
     let n = b.body.face_normal_at(face, on)?.ok_or_else(|| bad("the face has no normal at the point nearest the pick"))?;
@@ -2377,7 +2423,7 @@ pub(crate) fn resolve_geo_plane(ctx: &Ctx, p: &PlaneRef) -> Result<Plane> {
                         ));
                     }
                     let (on, n) = face_normal_near(b, fi, *at)?;
-                    return Plane::from_normal(on, n).ok_or_else(degenerate);
+                    return Plane::from_normal(on, facing_as_saved(ctx, face, on, n)).ok_or_else(degenerate);
                 }
             };
             let at = match reference {
@@ -2392,7 +2438,7 @@ pub(crate) fn resolve_geo_plane(ctx: &Ctx, p: &PlaneRef) -> Result<Plane> {
                 None => *at,
             };
             let (on, n) = kernel::datum::surface_foot_and_normal(s, at).map_err(|e| worded(Asked::Tangent, e))?;
-            Plane::from_normal(on, n).ok_or_else(degenerate)
+            Plane::from_normal(on, facing_as_saved(ctx, face, on, n)).ok_or_else(degenerate)
         }
         PlaneRef::Perpendicular { plane: base, line: l } => {
             let pl = plane(ctx, base)?;

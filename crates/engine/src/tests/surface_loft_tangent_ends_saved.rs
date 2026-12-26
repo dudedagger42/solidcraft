@@ -1,0 +1,64 @@
+use super::*;
+
+/// The middle of body `name`'s box.
+fn middle(s: &mut Session, name: &str) -> Vec3 {
+    let m = run(s, "inspect.measure", json!({"bodies": [name]}));
+    let end = |end: &str, i: usize| m["bodies"][0]["bbox"][end][i].as_f64().unwrap();
+    let at = |i: usize| (end("min", i) + end("max", i)) / 2.0;
+    Vec3::new(at(0), at(1), at(2))
+}
+
+fn opened(file: &str) -> Session {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures").join(file);
+    let mut s = Session::default();
+    run(&mut s, "doc.open", json!({"path": path}));
+    s
+}
+
+/// The loft's second end passes through its section only: its wall is then named after its section
+/// curve, so `T`, saved on `F3:face:0`, finds it again. What the plane says, if anything.
+fn second_end_to_position(s: &mut Session) -> Option<String> {
+    run(s, "timeline.edit", json!({"feature": 3, "set": {"continuity": ["g1", "g0"]}}));
+    let failed: Vec<_> = s.model.results.iter().filter_map(|r| r.error.clone()).collect();
+    assert!(failed.is_empty(), "{failed:?}");
+    s.model.results.iter().find(|r| r.id == 4).and_then(|r| r.warning.clone())
+}
+
+/// #22855: SolidCraft 0.50.0 saved these designs: circles A (radius 3.6, 5, 5) and B (15.44, 9, 9),
+/// lofted as a surface with both ends tangent, a plane `T` tangent to the wall at a point of A, and
+/// a peg 1 high on `T`. B is 36.67 above A, 20 below it, and 20 above and 7 beside it. The wall
+/// faced from A to B crossed with A's direction: into the loft upwards (the peg's middle 3.1 from
+/// the axis in the first), out of it downwards. Today's wall faces out of all three.
+#[test]
+fn what_stands_on_a_tangent_plane_saved_by_0_50_0_stays_on_its_side_of_the_loft_wall() {
+    let at = |r: f64, turn: f64| Vec3::new(r * turn.cos(), r * turn.sin(), 0.0);
+    for (file, from, to) in [
+        ("surface-loft-tangent-ends-0.50.0.sc", 3.6, at(3.1, 0.0)),
+        ("surface-loft-tangent-ends-down-0.50.0.sc", 5.0, at(5.5, 0.0)),
+        ("surface-loft-tangent-ends-beside-0.50.0.sc", 5.0, at(4.5, 2.0)),
+    ] {
+        let mut s = opened(file);
+        let saved = middle(&mut s, "Peg");
+        assert!(saved.dist(to) < 0.02, "{file}: saved at {saved:?}, {from} is the wall");
+        let said = second_end_to_position(&mut s);
+        let now = middle(&mut s, "Peg");
+        assert!(now.dist(saved) < 0.02, "{file}: the peg moved from {saved:?} to {now:?}");
+        assert_eq!(said, None, "{file}: its side is known");
+    }
+}
+
+/// Where the side the wall faced can't be worked out, the plane says so: a loft saved before
+/// `faced` may have had walls of the older plain loft.
+#[test]
+fn a_tangent_plane_says_when_the_side_its_saved_wall_faced_is_not_known() {
+    let mut s = opened("surface-loft-tangent-ends-0.50.0.sc");
+    let mut found = false;
+    for f in &mut s.doc_mut().features {
+        if let solidcraft_doc::FeatureKind::SurfaceLoft { faced, .. } = &mut f.kind {
+            (*faced, found) = (false, true);
+        }
+    }
+    assert!(found);
+    let said = second_end_to_position(&mut s).expect("the plane says so");
+    assert!(said.contains("the plane may face the other way"), "{said}");
+}

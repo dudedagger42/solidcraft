@@ -3282,6 +3282,49 @@ fn space_loft_blend_note(e: DocError) -> Result<String> {
     }
 }
 
+/// Whether the wall `faces` of surface loft `loft` in `b` faces the other way than it did when the
+/// loft was blended through sampled points and numbered its wall (#22855). [`loft_blend`] runs from
+/// section to section along u and along each section's curves along v, so its wall faced
+/// from-section-to-section crossed with the first section's direction, whatever `faced` says; lofts
+/// built from the sections' own curves face as `faced` has it. Read at the start of the first
+/// section, where the wall stands on one side of it. `None` where that can't be read: another
+/// feature, a loft saved before `faced` (it may have had walls of the older plain loft), sections
+/// from edges or 3D sketches (the blend could turn those), or a wall that no longer reaches its
+/// first section, or not where the sketch has it.
+pub(crate) fn blended_loft_wall_turned(doc: &Document, st: &ModelState, component: u64, loft: u64, b: &ModelBody, faces: &[usize]) -> Option<bool> {
+    let FeatureKind::SurfaceLoft { sections, faced: true, .. } = &doc.feature(loft)?.kind else { return None };
+    if sections.iter().any(|sec| sec.body.is_some() || section_in_space(st, sec)) {
+        return None;
+    }
+    let first = sections.first()?;
+    let (sketch, chain) = planar_loft_section_in(doc, loft_section_sketch(doc, st, first).ok()?, component, first).ok()?;
+    let points: Vec<Vec3> = chain.iter().flat_map(|seg| seg.polyline(1e-2)).map(|p| sketch.plane.to_world(p)).collect();
+    let (from, to) = points.windows(2).find_map(|pair| match pair {
+        [a, b] if a.dist(*b) > 1e-6 => Some((*a, *b)),
+        _ => None,
+    })?;
+    let chord = from.dist(to);
+    let along = (to - from).normalized()?;
+    let nearest = |p: Vec3| {
+        let on = |&face: &usize| Some((face, kernel::point_closest(p, &b.body, kernel::Members::Faces(&[face])).ok()??.to));
+        faces.iter().filter_map(on).min_by(|(_, x), (_, y)| x.dist(p).total_cmp(&y.dist(p)))
+    };
+    let (face, on) = nearest(from)?;
+    if on.dist(from) > chord * 1e-3 + 1e-6 {
+        return None;
+    }
+    let now = b.body.face_normal_at(face, on).ok()??;
+    let side = along.cross(now).normalized()?;
+    // A small step to one side of the section stays on the wall; to the other it falls back to the section.
+    let step = chord * 0.05;
+    let stands = |way: f64| nearest(on + side * (way * step)).map(|(_, q)| (q - on).dot(side) * way > step * 0.5);
+    match (stands(1.0)?, stands(-1.0)?) {
+        (true, false) => Some(false),
+        (false, true) => Some(true),
+        _ => None,
+    }
+}
+
 /// A multi-section blend: every section as frames, a body's end held past G0 read off the face its
 /// edge chain bounds, and the first and last leaving with `continuity` where the caller asks for it.
 fn loft_blend(

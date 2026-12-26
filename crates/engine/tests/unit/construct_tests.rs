@@ -3324,7 +3324,8 @@ fn plane_tangent_keeps_a_tangent_loft_wall_saved_by_number() {
     let mut s = tangent_start_loft(true);
     run(&mut s, "construct.plane.tangent", saved.clone());
     let t = plane(&s, "T");
-    assert!(on_plane(&t, Vec3::new(4.0, 0.0, 0.0)) && parallel(t.normal(), Vec3::X), "{t:?}");
+    // That wall faced into the loft: up it crossed with the circle's direction.
+    assert!(on_plane(&t, Vec3::new(4.0, 0.0, 0.0)) && t.normal().dist(-Vec3::X) < 1e-6, "{t:?}");
     let other = json!({"face": {"type": "face", "at": [4, 0, 0], "name": "F3:face:1"}, "name": "U"});
     let refused = s.execute("construct.plane.tangent", &other).unwrap_err().to_string();
     assert!(refused.contains("`F3:face:1` no longer exists as it was picked; reselect it"), "{refused}");

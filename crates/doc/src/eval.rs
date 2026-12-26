@@ -35884,6 +35884,7 @@ pub(crate) mod solid_sweep;
 pub use shaft_spline::{shaft_radius_at, spline_start_at};
 #[path = "eval_surface.rs"]
 mod surface;
+pub(crate) use surface::blended_loft_wall_turned;
 pub use surface::refined_symmetric_uses_half_walls;
 pub use surface::surface_edge_names;
 #[path = "eval_tab_slot.rs"]
@@ -39324,6 +39325,9 @@ fn eval_feature_kind(
                     let cst = construction_state(doc, st, f.component)?;
                     let pl = doc.resolve_plane_in(vals, &framed, 0, f.component, Some(&cst))?;
                     if let Some(note) = crate::construct::whole_again_note(&cst, &framed) {
+                        append_warning(warning, note);
+                    }
+                    if let Some(note) = crate::construct::wall_side_note(doc, &cst, f.component, &framed) {
                         append_warning(warning, note);
                     }
                     pl

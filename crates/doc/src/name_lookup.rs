@@ -3113,6 +3113,17 @@ fn made_by(own: &str, stem: &str) -> bool {
 /// pieces of one round wall) is that one wall: the piece the point lies on. Another number meant
 /// several walls then, so it asks again.
 fn only_face_of_numbered_feature(st: &ModelState, name: &str, p: Vec3) -> Option<FaceHit> {
+    only_wall_of_numbered_feature(st, name, p).map(|(hit, _)| hit)
+}
+
+/// The wall face name `name` finds at `p` only as the one its feature makes now
+/// ([`only_face_of_numbered_feature`]), with all the faces it is in; `None` for a name found any other way.
+pub(crate) fn wall_found_again(st: &ModelState, name: &str, p: Vec3) -> Option<(FaceHit, Vec<usize>)> {
+    let (hit, faces) = only_wall_of_numbered_feature(st, name, p)?;
+    locate_face(st, name, p).is_some_and(|now| (now.body, now.face) == (hit.body, hit.face)).then_some((hit, faces))
+}
+
+fn only_wall_of_numbered_feature(st: &ModelState, name: &str, p: Vec3) -> Option<(FaceHit, Vec<usize>)> {
     let stem = numbered_face_name(name)?;
     if !name.ends_with(":face:0") || !p.is_finite() {
         return None;
@@ -3138,8 +3149,8 @@ fn only_face_of_numbered_feature(st: &ModelState, name: &str, p: Vec3) -> Option
     let b = st.bodies.get(bi)?;
     // A pick on the seam between two pieces lies on both: the first in face order is taken (any
     // piece gives the same tangent plane there).
-    let (face, point) = faces.into_iter().find_map(|face| on_face(b, face, p))?;
-    Some(FaceHit { body: bi, face, point, verified: naming::names(b).verified(face), on_point: true })
+    let (face, point) = faces.iter().find_map(|&face| on_face(b, face, p))?;
+    Some((FaceHit { body: bi, face, point, verified: naming::names(b).verified(face), on_point: true }, faces))
 }
 
 /// The `F2` and the number of a side face named after a sketch line (`F2:side:l1`): `None` for any

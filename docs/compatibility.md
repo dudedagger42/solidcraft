@@ -246,7 +246,12 @@ Surface Loft walls numbered before #22436 (#22855): a loft with one tangent end 
 wall (`F3:face:0`); it now names it after its section curve. A face saved as face 0 of a feature
 that numbers no face now is found as the one wall that feature makes, when the saved pick lies on
 it; a wall split into pieces at its section's joins counts as one wall, and the piece under the
-pick is taken. Several walls, or another number, ask to be picked again. Test:
+pick is taken. Several walls, or another number, ask to be picked again. A tangent plane on that
+wall keeps the side the wall faced when it was saved (from the first section to the next, crossed
+with the first section's direction), which is not always the side it faces now; where that can't be
+read any more, the plane says so. Tests:
+`what_stands_on_a_tangent_plane_saved_by_0_50_0_stays_on_its_side_of_the_loft_wall`
+(`crates/engine/src/tests/surface_loft_tangent_ends_saved.rs`),
 `plane_tangent_keeps_a_tangent_loft_wall_saved_by_number` (`crates/engine/tests/unit/construct_tests.rs`).
 
 Round edge numbers (#14479): where a fillet or chamfer rounded one of several edges between the
