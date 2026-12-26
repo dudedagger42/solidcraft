@@ -5714,6 +5714,51 @@ fn a_cylinders_line_can_run_across_it_between_its_ends() {
     }
 }
 
+/// A diameter's line across its rod with a number too long for it (#24363): the number stands on the
+/// pointer's side of the rod, as far out as the pointer but never over the rod or the arrow's tail, so
+/// it can be put clear of what is drawn beside the rod. It can still be dragged along afterwards. A
+/// number that fits stays in the middle wherever the pointer is.
+#[test]
+fn a_number_too_long_for_its_rod_stands_on_the_pointers_side() {
+    let (mut s, _, _, section, on_boss, _) = sectioned_cylinder_views();
+    let sec = ids::encode(section);
+    // The boss is drawn from y = 140 to 150.
+    let place = |s: &mut Session, y: f64| {
+        let read = run(s, ADD, json!({"view": sec, "kind": {"cylinder": {"face": on_boss}}, "line_through_mm": [320.0, y]}));
+        reads(&read, 10.0, "⌀10.00");
+        assert!(layout_lines(&read, "extension_lines").is_empty(), "{read}");
+        assert!(layout_lines(&read, "dimension_lines").iter().all(|l| off_the_line(l, Vec2::new(320.0, y)) < 1e-9), "{read}");
+        (box_centre(&read).y, read)
+    };
+    let (above, _) = place(&mut s, 151.0);
+    let (below, _) = place(&mut s, 139.0);
+    assert!(above > 155.0 && below < 135.0, "clear of the rod: {above}, {below}");
+    assert!((above + below - 290.0).abs() < 1e-6, "as far out on both sides: {above}, {below}");
+    for (y, want) in [(147.0, above), (143.0, below), (185.0, 185.0), (105.0, 105.0)] {
+        let (at, read) = place(&mut s, y);
+        assert!((at - want).abs() < 1e-6, "the pointer at {y}: {at}, not {want}");
+        let again = run(&mut s, INSPECT, json!({"dimension": read["dimension"]}));
+        assert!((box_centre(&again).y - want).abs() < 1e-6, "saved: {again}");
+    }
+
+    // Dragged after it is placed, along its line and to the other side.
+    let (_, read) = place(&mut s, 151.0);
+    for y in [175.0, 120.0] {
+        let (_, dragged) = drag_to(&mut s, &read, json!({"text_to_mm": [320.0, y]}));
+        assert!((box_centre(&dragged).y - y).abs() < 1e-6 && layout_lines(&dragged, "extension_lines").is_empty(), "{dragged}");
+    }
+
+    // The box's side faces are 80 apart: the number fits, and stays between them.
+    let (mut s, view) = front_view();
+    let faces = json!({"faces": {"a": [0, 20, 15], "b": [80, 20, 15]}});
+    let centres = [200.0, 260.0].map(|x| {
+        let read = run(&mut s, ADD, json!({"view": ids::encode(view), "kind": faces.clone(), "line_through_mm": [x, 150.0]}));
+        assert!(layout_lines(&read, "extension_lines").is_empty(), "{read}");
+        box_centre(&read)
+    });
+    assert!(centres[0].dist(centres[1]) < 1e-9, "{centres:?}");
+}
+
 /// Two faces' line can run between them too (#24363): dragged to the middle of a box's side faces, the
 /// dimension reads their distance with its line across the box and no extension lines.
 #[test]

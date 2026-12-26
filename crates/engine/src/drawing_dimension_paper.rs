@@ -915,7 +915,8 @@ pub(crate) struct Placed {
 
 /// A line across a cylinder, silhouettes or faces dragged between their ends: its `between_mm` and text place; none
 /// when the drag falls past an end, or the view shows the cylinder end-on, so [`dragged_with`]
-/// places it. Its text's centre dragged puts the line as far across as it is less the lift above the line.
+/// places it. Its text's centre dragged puts the line as far across as it is less the lift above the line; the
+/// line dragged puts a text that doesn't fit between the ends past one of them ([`beside_ends`]).
 #[allow(clippy::too_many_arguments)]
 fn between_dragged(
     dimension: &Dimension,
@@ -955,7 +956,37 @@ fn between_dragged(
         return Ok(None);
     }
     let line = line.max(lo + NEAREST_END_MM).min(hi - NEAREST_END_MM);
+    let place = match (drag, place) {
+        (Drag::Line(to), TextPlace::Centred) => at_across(a, line, coords)
+            .zip(at_across(b, line, coords))
+            .map_or(place, |ends| beside_ends(ends, coords, &text_direction.sizes(), to, half)),
+        _ => place,
+    };
     Ok(inside(line).then_some((line - lo, place)))
+}
+
+/// The place of a text too long to stand between the `ends` its line runs between, for a drag of the
+/// line to `to`: past the end `to` is nearer, as far along as `to` is, but clear of the arrow's tail
+/// there. Such a line lies across the model, so the text needs a way out of what is drawn beside the
+/// ends. Centred when the text fits between them, and where the layout puts a centred one that
+/// doesn't ([`DimText::Across`]), so that it still follows the model there.
+fn beside_ends((p, q): (Vec2, Vec2), coords: LineCoords, sizes: &DimSizes, to: Vec2, half: &dyn Fn() -> Result<Vec2, NotDragged>) -> TextPlace {
+    let Ok(half) = half() else { return TextPlace::Centred };
+    let middle = (p + q) * 0.5;
+    let usual = dim_layout_sized(&DimFrame::Linear { p0: p, p1: q, dir: coords.unit }, DimText::Across(0.0), sizes, half, [None, None]).text;
+    // Its lift above the line lies across it.
+    let nearest = coords.along(usual - middle);
+    if nearest.abs() <= SAME_POINT_MM {
+        return TextPlace::Centred;
+    }
+    let wanted = coords.along(to - middle);
+    let along = wanted.abs().max(nearest.abs()).copysign(wanted);
+    // From the very middle it goes the usual way, whatever the rounding.
+    if wanted.abs() <= SAME_POINT_MM || (along - nearest).abs() <= SAME_POINT_MM {
+        return TextPlace::Centred;
+    }
+    let at = usual + coords.unit * (along - nearest);
+    TextPlace::At([at.x, at.y])
 }
 
 /// [`dragged_with`] as a [`Placed`]: a cylinder's, silhouettes' or faces' line dragged between their
