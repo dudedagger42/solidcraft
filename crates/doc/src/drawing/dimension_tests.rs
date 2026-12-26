@@ -275,6 +275,7 @@ fn an_outline_is_saved_as_a_face_a_direction_and_an_axis_and_a_damaged_one_is_re
     let hostile = [
         json!([0.0, 0.0, 0.0]),
         json!([1e-12, 0.0, 0.0]),
+        json!([1e-9, 0.0, 0.0]),
         json!([0.0, 1.0]),
         json!([0.0, 0.0, 1.0, 0.0]),
         json!(["up", 0.0, 1.0]),
@@ -291,6 +292,8 @@ fn an_outline_is_saved_as_a_face_a_direction_and_an_axis_and_a_damaged_one_is_re
     // Neither has to be a unit vector, so a file never becomes unopenable for its length.
     let long = refused(&d, |v| dim(v, &angle_id)["kind"]["angle"]["a"] = outline(json!([0.0, 0.0, 250.0]), json!([0.0, 3.0, 0.0])));
     assert_eq!(long, "read");
+    let short = refused(&d, |v| dim(v, &angle_id)["kind"]["angle"]["a"] = outline(json!([0.0, 0.0, 1e-6]), json!([1e-6, 0.0, 0.0])));
+    assert_eq!(short, "read");
     let why = refused(&d, |v| dim(v, &angle_id)["kind"]["angle"]["a"] = json!({"outline": {"face": face, "toward": [0.0, 0.0, 1.0]}}));
     assert_ne!(why, "read", "an outline keeps its axis");
     let why = refused(&d, |v| {

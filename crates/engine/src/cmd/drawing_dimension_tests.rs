@@ -2534,6 +2534,77 @@ fn attach_moves_an_outline_line_onto_another_cylinder_and_keeps_its_side() {
     assert_eq!(was["b"], now["b"], "the bar's edge stays");
 }
 
+/// Two rods along X, each turned about Y by the parameter `tilt`: 0° in the design, 20° in the row
+/// Tilted, which the front view draws. An angle there between the rod's upper line and the bar's edge
+/// at 30°: 10°. The session, the drawing, the rod's face point in the design and the reply of add.
+fn tilted_rods() -> (Session, String, Value, Value) {
+    let mut s = Session::default();
+    run(&mut s, "parameters.add", json!({"name": "tilt", "expression": "0 deg"}));
+    for (body, y) in [("Rod", 40), ("Spare", 80)] {
+        let (feature, turn) = (format!("{body}Feature"), format!("{body}Turn"));
+        let rod = json!({"radius": 6, "height": 100, "base": [-50, y, -24], "axis": "X", "operation": "new", "name": feature, "body_name": body});
+        run(&mut s, "solid.cylinder", rod);
+        run(&mut s, "solid.move", json!({"bodies": [body], "origin": [0, 0, 0], "axis": [0, 1, 0], "angle": "tilt", "name": turn}));
+    }
+    let (_, _, edge) = add_a_slant(&mut s);
+    run(&mut s, "config.configure", json!({"params": ["tilt"]}));
+    run(&mut s, "config.row", json!({"name": "Tilted", "values": {"tilt": "20 deg"}}));
+    let (mut s, view) = drawn_from_the_front(s);
+    run(&mut s, "drawing.view.edit", json!({"view": ids::encode(view), "set": {"configuration": "Tilted"}}));
+    let drawing = ids::encode(s.drawing("test").unwrap().id);
+    let rod = json!([0, 46, -24]);
+    let added = add(&mut s, view, json!({"angle": {"a": outline_line(rod.clone(), "left"), "b": edge}}));
+    reads_angle(&added, 10.0, "as picked in the row");
+    let along = added["record"]["kind"]["angle"]["a"]["outline"]["axis"][0].as_f64().unwrap().abs();
+    assert!((along - 20_f64.to_radians().det_cos()).abs() < 1e-9, "the axis as the row turns it: {added}");
+    (s, drawing, rod, added)
+}
+
+/// Attached to the face it is on, an outline line in a view of another configuration keeps the axis
+/// that configuration gives the face, so it still reads.
+#[test]
+fn attach_takes_an_outlines_axis_from_the_configuration_its_view_draws() {
+    let (mut s, _, rod, added) = tilted_rods();
+    let attached = run(&mut s, ATTACH, json!({"dimension": added["dimension"], "slot": "a", "pick": {"face": rod}}));
+    reads_angle(&attached, 10.0, "attached");
+    assert_eq!(attached["record"]["kind"]["angle"]["a"], added["record"]["kind"]["angle"]["a"]);
+}
+
+/// A lost outline line in a view of another configuration, repaired onto another rod, takes the axis
+/// that configuration gives the new face, so it reads again.
+#[test]
+fn repair_takes_an_outlines_axis_from_the_configuration_its_view_draws() {
+    let (mut s, drawing, _, added) = tilted_rods();
+    run(&mut s, "drawing.close", json!({}));
+    run(&mut s, "timeline.delete", json!({"feature": "RodTurn"}));
+    run(&mut s, "timeline.delete", json!({"feature": "RodFeature"}));
+    run(&mut s, "drawing.open", json!({"drawing": drawing}));
+    let lost = run(&mut s, INSPECT, json!({"dimension": added["dimension"]}));
+    assert_eq!(lost["status"], "lost", "{lost}");
+    let repaired = run(&mut s, REPAIR, json!({"dimension": added["dimension"], "slot": "a", "pick": {"face": [0, 86, -24]}}));
+    reads_angle(&repaired, 10.0, "repaired");
+    assert_eq!(repaired["record"]["kind"]["angle"]["a"]["outline"]["face"]["body"], "Spare", "{repaired}");
+}
+
+/// The shortest directions a file may keep for an outline still measure.
+#[test]
+fn an_outline_saved_with_the_shortest_directions_still_reads() {
+    let (mut s, view, rod, edge) = rod_and_slant();
+    let added = add(&mut s, view, json!({"angle": {"a": outline_line(rod, "left"), "b": edge}}));
+    let mut file: Value = serde_json::from_str(&s.drawing("test").unwrap().to_json().unwrap()).unwrap();
+    let outline = &mut file["dimensions"][0]["kind"]["angle"]["a"]["outline"];
+    assert!(outline.is_object(), "{outline}");
+    outline["toward"] = json!([0.0, 0.0, 1e-6]);
+    outline["axis"] = json!([1e-6, 0.0, 0.0]);
+    let short = solidcraft_doc::drawing::Drawing::from_json(&file.to_string()).unwrap();
+    s.edit_drawing("test", |d| {
+        *d = short;
+        Ok(())
+    })
+    .unwrap();
+    reads_angle(&run(&mut s, INSPECT, json!({"dimension": added["dimension"]})), 30.0, "short directions");
+}
+
 /// An outline dimension saved and opened again reads as it did and is saved as it was, byte for
 /// byte; a design whose angle dimensions are between edges saves them as it always did, a bare
 /// edge each, and the same bytes again after it is opened.
