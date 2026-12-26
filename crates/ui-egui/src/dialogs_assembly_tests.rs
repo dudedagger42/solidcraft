@@ -7696,10 +7696,10 @@ fn the_name_filled_in_for_a_joint_value_is_one_the_command_takes() {
     app.run("parameters.add", json!({"name": "Rail_distance", "expression": "1 mm"})).unwrap();
     assert_eq!(suggested(&app), "Rail_distance2");
     for (name, wanted) in [("Slider Joint-1 (left)", "SliderJoint1left_distance"), ("2nd rail", "Joint2ndrail_distance"), ("---", "Joint_distance")] {
-        app.run("joint.rename", json!({"joint": id, "name": name})).unwrap();
+        app.run("joint.edit", json!({"joint": id, "name": name})).unwrap();
         assert_eq!(suggested(&app), wanted);
     }
-    app.run("joint.rename", json!({"joint": id, "name": "é".repeat(60)})).unwrap();
+    app.run("joint.edit", json!({"joint": id, "name": "é".repeat(60)})).unwrap();
     let name = suggested(&app);
     app.run("parameters.name_joint_value", json!({"joint": id, "name": name})).unwrap();
 }
