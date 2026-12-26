@@ -2605,6 +2605,49 @@ fn an_outline_follows_the_tilt_of_its_shaft_or_cone_edited_by_a_parameter() {
     }
 }
 
+/// A cone's outline line, attached to the face it is on after its tilt was edited a lot, stays the line
+/// it was: r6 to r3 over 100, its two lines read 1.7 degrees to either side of the tilt. The new axis
+/// is kept with it, so it reads on after an edit that is a half turn from the pick but not from there.
+/// Attached at a half turn from the pick, it is refused: which line it was can't be told.
+#[test]
+fn attach_keeps_the_line_of_a_cone_tilted_since_it_was_picked() {
+    let mut s = Session::default();
+    run(&mut s, "parameters.add", json!({"name": "tilt", "expression": "30 deg"}));
+    let cone = json!({"radius": 6, "top_radius": 3, "height": 100, "base": [-50, 40, 0], "axis": "X", "operation": "new", "body_name": "Cone"});
+    run(&mut s, "solid.cone", cone);
+    run(&mut s, "solid.move", json!({"bodies": ["Cone"], "origin": [0, 0, 0], "axis": [0, 1, 0], "angle": "tilt"}));
+    run(&mut s, "solid.box", json!({"corner": [-20, -5, -100], "length": 40, "width": 10, "height": 10, "operation": "new", "body_name": "Level"}));
+    let (mut s, view) = drawn_from_the_front(s);
+    let drawing = ids::encode(s.drawing("test").unwrap().id);
+    // On the axis the cone is turned about, so on its face at any tilt.
+    let face = json!([0, 44.5, 0]);
+    let lines = ["left", "right"].map(|side| {
+        let added = add(&mut s, view, json!({"angle": {"a": outline_line(face.clone(), side), "b": [0, -5, -100]}}));
+        assert_eq!(added["status"], "ok", "{side}: {added}");
+        (added["dimension"].clone(), added["value"].as_f64().unwrap() - 30.0)
+    });
+    assert!((lines[0].1 + lines[1].1).abs() < 1e-6 && lines[0].1.abs() > 1.0, "{lines:?}");
+    let tilted = |s: &mut Session, tilt: f64| {
+        run(s, "drawing.close", json!({}));
+        run(s, "parameters.change", json!({"name": "tilt", "expression": format!("{tilt} deg")}));
+        run(s, "drawing.open", json!({"drawing": drawing}));
+    };
+    tilted(&mut s, 210.0);
+    for (id, _) in &lines {
+        let refused = s.execute(ATTACH, &json!({"dimension": id, "slot": "a", "pick": {"face": face}})).err().map(|e| e.to_string());
+        assert!(refused.as_ref().is_some_and(|e| e.contains("end for end")), "{refused:?}");
+    }
+    tilted(&mut s, 130.0);
+    for (id, lean) in &lines {
+        let attached = run(&mut s, ATTACH, json!({"dimension": id, "slot": "a", "pick": {"face": face}}));
+        reads_angle(&attached, between_lines(130.0 + lean, 0.0), &format!("{lean}, attached at 130"));
+    }
+    tilted(&mut s, 210.0);
+    for (id, lean) in &lines {
+        reads_angle(&run(&mut s, INSPECT, json!({"dimension": id})), between_lines(210.0 + lean, 0.0), &format!("{lean}, then tilted to 210"));
+    }
+}
+
 /// A rod's outline picked from the front, on a view from above: its two lines there face square to the
 /// one picked, but run the same way, so the angle reads from either. The bar's edge is turned about Y
 /// and then about Z, so both views see it at an angle to the rod.
