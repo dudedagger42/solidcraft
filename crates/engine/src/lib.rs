@@ -5000,6 +5000,10 @@ impl Session {
                     evaluated_for = Some(self.doc.clone());
                 }
             }
+            // Welds sized by a joint's named value take the one the solves ended with.
+            if named_values {
+                self.follow_weld_expressions();
+            }
             if want_joint_report && evaluated_after_solve {
                 solved = Some(solidcraft_doc::joints::solve(&self.doc, &self.model.state()));
             }
@@ -5297,10 +5301,8 @@ impl Session {
 
     /// Re-evaluate the model after occurrences moved (by expressed moves or a joint solve),
     /// placing component pattern copies from any moved seed before the model rebuilds and again
-    /// if that rebuild changes geometry a pattern reads. Welds sized by a joint's named value take
-    /// the value the solve came to.
+    /// if that rebuild changes geometry a pattern reads.
     fn evaluate_after_occurrence_move(&mut self, patterns_components: bool, keep: &std::collections::BTreeSet<u64>) {
-        self.follow_weld_expressions();
         if patterns_components {
             self.reconcile_component_patterns_if_changed(keep);
         }

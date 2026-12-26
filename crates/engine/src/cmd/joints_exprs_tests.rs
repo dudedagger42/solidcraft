@@ -384,19 +384,30 @@ fn joint_value_of(s: &mut Session, joint: &str) -> f64 {
         .map_or(f64::NAN, |j| j["values"][0]["value"].as_f64().unwrap_or(f64::NAN))
 }
 
-/// A weld sized by a joint's value has the size of the value the command ends with, not the one before.
+/// A weld sized by the value of a joint that follows another has the size of the value the solve
+/// ends with, not of the one before the command.
 #[test]
-fn joint_value_weld_size_follows_the_drive_and_undo_restores_it() {
-    let mut s = slider_and_reader("4 mm");
+fn joint_value_weld_size_follows_the_solve_and_undo_restores_it() {
+    let mut s = Session::default();
+    for (n, x) in [("P0", -1.0), ("P1", 30.0), ("P2", 60.0)] {
+        super::tests::part(&mut s, n, [x, 199.0, -1.0]);
+    }
+    let base = occ(&s, "P0");
+    run(&mut s, "occurrence.ground", json!({"occurrence": base, "grounded": true}));
+    slider(&mut s, "J1", "P0", "P1", json!([1.5]));
+    run(&mut s, "parameters.name_joint_value", json!({"joint": "J1", "name": "j1_p"}));
+    slider(&mut s, "J2", "P1", "P2", json!(["2 * j1_p"]));
+    run(&mut s, "parameters.name_joint_value", json!({"joint": "J2", "name": "j2_p"}));
     run(&mut s, "component.activate", json!({"component": "root"}));
-    let weld = crate::tests::tee_weld(&mut s, 0, json!({"size": {"a": "slide"}}));
+    let weld = crate::tests::tee_weld(&mut s, 0, json!({"size": {"a": "j2_p"}}));
     run(&mut s, "weld.create", weld);
     let throat = |s: &Session| s.doc.welds[0].settings.size["a"];
-    assert!((throat(&s) - 3.0).abs() < 1e-9, "{}", throat(&s));
-    run(&mut s, "joint.drive", json!({"joint": "Rail", "value": 4}));
-    assert!((throat(&s) - 4.0).abs() < 1e-9, "{}", throat(&s));
+    assert!((throat(&s) - 3.0).abs() < 1e-6, "{}", throat(&s));
+    run(&mut s, "joint.drive", json!({"joint": "J1", "value": 2}));
+    assert!((joint_value_of(&mut s, "J2") - 4.0).abs() < 1e-6);
+    assert!((throat(&s) - 4.0).abs() < 1e-6, "{}", throat(&s));
     run(&mut s, "edit.undo", json!({}));
-    assert!((throat(&s) - 3.0).abs() < 1e-9, "{}", throat(&s));
+    assert!((throat(&s) - 3.0).abs() < 1e-6, "{}", throat(&s));
 }
 
 #[test]

@@ -1892,11 +1892,10 @@ fn build_to(
             // either would leave the copy's mirror following the original.
             if super::component::reparent::reads_placements(&mirror.plane, |path| {
                 !path.is_empty() && !path.iter().any(|id| source_roots.contains(id) || occurrences.contains_key(id))
-            }) || solidcraft_doc::plane_expressions(&mirror.plane)
-                .iter()
-                .flat_map(|e| solidcraft_doc::expr::references(e))
-                .any(|name| generated_parameters.contains(name.as_str()) && !parameters.contains_key(&name))
-            {
+            }) || solidcraft_doc::plane_expressions(&mirror.plane).iter().flat_map(|e| solidcraft_doc::expr::references(e)).any(|name| {
+                generated_parameters.contains(name.as_str()) && !parameters.contains_key(&name)
+                    || origin.other_design && source.is_joint_value_param(&name)
+            }) {
                 return Err(outside());
             }
             // Offsets typed in another design's units keep them.
