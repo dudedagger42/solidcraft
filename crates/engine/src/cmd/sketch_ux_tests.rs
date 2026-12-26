@@ -2780,6 +2780,26 @@ fn finishing_a_temporary_sketch_edit_at_the_undo_limit_keeps_the_original_design
     assert_eq!(s.doc.sketch(id).unwrap().curves.len(), 6);
 }
 
+/// An edit of more changes than Undo keeps: the step the sketch was opened after is gone from the
+/// history. Every step left still shows the complete design, with the sketch closed (#30861).
+#[test]
+fn undo_after_finishing_an_edit_longer_than_the_undo_limit_shows_the_complete_design() {
+    let (mut s, id) = sketch_below_a_solid();
+    run(&mut s, "sketch.edit", json!({"sketch": id}));
+    for i in 0..crate::MAX_UNDO + 3 {
+        run(&mut s, "sketch.line", json!({"points": [[0, 20 + i], [10, 20 + i]]}));
+    }
+    run(&mut s, "sketch.finish", json!({}));
+    assert_eq!(s.undo.len(), crate::MAX_UNDO);
+    for left in (3..crate::MAX_UNDO + 3).rev() {
+        run(&mut s, "edit.undo", json!({}));
+        assert_eq!(s.doc.sketch(id).unwrap().curves.len(), 4 + left);
+        assert_eq!((s.active_sketch, s.doc.marker), (None, None), "{left} lines left");
+        assert_eq!(s.model.state().bodies.len(), 1, "{left} lines left");
+    }
+    assert!(s.undo.is_empty());
+}
+
 /// #28318: at the undo limit every new step drops the oldest one, so the step the sketch was
 /// opened after moves down in the history. Cancel still finds it, and still works when the limit
 /// has dropped it and only the sketch's own steps are left.

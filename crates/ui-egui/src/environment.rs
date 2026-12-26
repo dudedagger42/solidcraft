@@ -23,7 +23,8 @@ use crate::SolveApp;
 /// One contextual environment's UI: what it adds to the header while it is open and how it is
 /// entered. The engine half is its row in the mode table, `mode::row(env.mode())`: the commands
 /// that enter it, Finish and Cancel, and each command's verdict while it is open. Finish keeps
-/// what was done in it as one undo step; Cancel puts the design back as it was entered.
+/// what was done in it as one undo step (in a sketch, one step per change); Cancel puts the design
+/// back as it was entered.
 pub(crate) trait ContextualEnvironment: Sync {
     /// The environment's row in the engine's mode table.
     fn mode(&self) -> Mode;
