@@ -384,6 +384,21 @@ fn joint_value_of(s: &mut Session, joint: &str) -> f64 {
         .map_or(f64::NAN, |j| j["values"][0]["value"].as_f64().unwrap_or(f64::NAN))
 }
 
+/// A weld sized by a joint's value has the size of the value the command ends with, not the one before.
+#[test]
+fn joint_value_weld_size_follows_the_drive_and_undo_restores_it() {
+    let mut s = slider_and_reader("4 mm");
+    run(&mut s, "component.activate", json!({"component": "root"}));
+    let weld = crate::tests::tee_weld(&mut s, 0, json!({"size": {"a": "slide"}}));
+    run(&mut s, "weld.create", weld);
+    let throat = |s: &Session| s.doc.welds[0].settings.size["a"];
+    assert!((throat(&s) - 3.0).abs() < 1e-9, "{}", throat(&s));
+    run(&mut s, "joint.drive", json!({"joint": "Rail", "value": 4}));
+    assert!((throat(&s) - 4.0).abs() < 1e-9, "{}", throat(&s));
+    run(&mut s, "edit.undo", json!({}));
+    assert!((throat(&s) - 3.0).abs() < 1e-9, "{}", throat(&s));
+}
+
 #[test]
 fn joint_value_extrude_follows_the_drive_and_undo_restores_it() {
     let mut s = slider_and_reader("slide + 2 mm");
