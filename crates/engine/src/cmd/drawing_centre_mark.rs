@@ -75,7 +75,8 @@ pub fn outline_rim(s: &Session, view: u64, body: &str, face: usize, path: &[u64]
     let basis = d.resolve_view(view).ok()?.basis;
     let on = crate::drawing_view::view_on_sheet(s, d, view, true, ADD).ok()?;
     let ends = s.doc.face_round_edges(&s.model, &EdgePick::Index { body: body.to_owned(), index: face }, path);
-    let id = d.centre_marks.iter().map(|m| m.id).max().map_or(1, |id| id + 1);
+    // An id for the probe alone: any the drawing's marks don't use.
+    let id = (1..=u64::MAX).find(|id| d.centre_marks.iter().all(|m| m.id != *id))?;
     let mut best: Option<(usize, f64)> = None;
     for index in ends {
         let Ok(edge) = s.doc.edge_reference(&s.model, &EdgePick::Index { body: body.to_owned(), index }, path) else { continue };

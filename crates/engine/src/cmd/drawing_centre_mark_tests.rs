@@ -273,14 +273,25 @@ fn an_outline_traces_a_rim_only_where_the_view_draws_a_circle() {
     let bounds = |face: usize| s.doc.face_round_edges(&s.model, &EdgePick::Index { body: "Plate".into(), index: face }, &[]);
     let faces = s.model.state().body("Plate").unwrap().body.face_count();
     let face = (0..faces).find(|&face| bounds(face).contains(&left)).expect("the split hole's wall");
-    let rim = |id: u64| {
+    let ends = bounds(face);
+    let rim = |s: &Session, id: u64| {
         let drawing = s.drawing("test").unwrap();
-        let on = crate::drawing_view::view_on_sheet(&s, drawing, id, true, ADD).unwrap();
+        let on = crate::drawing_view::view_on_sheet(s, drawing, id, true, ADD).unwrap();
         let beside = on.centre + on.frame.to_paper(Vec3::new(30.0, 0.0, 20.0)) + Vec2::new(6.0, 0.0);
-        outline_rim(&s, id, "Plate", face, &[], beside, 0.1)
+        outline_rim(s, id, "Plate", face, &[], beside, 0.1)
     };
-    assert!(rim(front).is_some_and(|edge| bounds(face).contains(&edge)));
-    assert_eq!(rim(iso), None);
+    let traced = rim(&s, front);
+    assert!(traced.is_some_and(|edge| ends.contains(&edge)));
+    assert_eq!(rim(&s, iso), None);
+    // A mark already saved under the last id there is changes nothing.
+    let edge = s.doc.edge_reference(&s.model, &EdgePick::Index { body: "Plate".into(), index: left }, &[]).unwrap();
+    let last = CentreMark { id: u64::MAX, view: front, edge, overshoot_mm: 0.0, end_overshoot_mm: None };
+    s.edit_drawing(ADD, |d| {
+        d.add_centre_marks([Arc::new(last)]);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(rim(&s, front), traced);
 }
 
 #[test]
