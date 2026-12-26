@@ -3189,8 +3189,11 @@ fn solve_after_edit_now(sk: &mut Sketch, old: &DrivingValues, stored: Option<&[V
     for (seed, stays) in [(in_place, true), (start, false)] {
         let Some(mut seeded) = seed else { continue };
         let places: Vec<Vec2> = if stays { seeded.points.iter().map(|p| p.pos).collect() } else { Vec::new() };
+        // The solve starts a rigid piece, as an arc with its radius is, where it fits the reference
+        // best: with the arc's old places there, it would pull the moved corner back toward them.
+        let reference: Vec<Vec2> = drawn.iter().zip(&seeded.points).zip(&sk.points).map(|((at, to), from)| *at + (to.pos - from.pos)).collect();
         let mut budget = Budget::full().for_edit(edit_work());
-        let report = solve_from(&mut seeded, &Hold::default(), Some(&drawn), analysis, Some(&old_values), &mut budget);
+        let report = solve_from(&mut seeded, &Hold::default(), Some(&reference), analysis, Some(&old_values), &mut budget);
         if report.keeps_orientation() && seeded.points.iter().zip(&places).all(|(p, at)| p.pos.dist(*at) <= 1e-6) {
             *sk = seeded;
             keep_sides_at_zero(sk, &drawn);

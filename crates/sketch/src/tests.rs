@@ -3066,6 +3066,49 @@ fn an_equal_fillet_radius_edit_leaves_every_free_line_where_it_is() {
     }
 }
 
+/// The same with the sides level and upright, and with one fillet and a length beside it that both
+/// change. An arc of a known radius is a rigid piece there. The solve fitted it to its old places,
+/// so the sides moved (#33363, #40731).
+#[test]
+fn a_fillet_radius_edit_leaves_level_and_measured_lines_where_they_are() {
+    for (from, to) in [(3.0, 5.0), (14.0, 3.0)] {
+        let (mut sk, arcs) = rounded_rectangle([from; 4]);
+        let lines: Vec<usize> = (0..sk.curves.len()).filter(|i| matches!(sk.curves[*i].kind, CurveKind::Line { .. })).collect();
+        for (i, &l) in lines.iter().enumerate() {
+            let kind = if i % 2 == 0 { ConstraintKind::Horizontal { l } } else { ConstraintKind::Vertical { l } };
+            sk.add_constraint(kind, None).unwrap();
+        }
+        sk.add_constraint(ConstraintKind::Radius { c: arcs[0], value: from }, None).unwrap();
+        for &arc in &arcs[1..] {
+            sk.add_constraint(ConstraintKind::Equal { a: arcs[0], b: arc }, None).unwrap();
+        }
+        assert!(solve(&mut sk).ok());
+        let report = edit_first_value(&mut sk, to);
+        assert!(report.ok(), "{report:?}");
+        assert_same_points(&sk, &rounded_rectangle([to; 4]).0, &format!("level and upright, {from} to {to}"));
+    }
+
+    for (from, to) in [(10.0, 6.0), (6.0, 10.0)] {
+        let (mut sk, arcs) = rounded_rectangle([0.0, 0.0, from, 0.0]);
+        let CurveKind::Arc { a, .. } = sk.curves[arcs[0]].kind else { panic!() };
+        let side = sk.curves.iter().position(|c| matches!(c.kind, CurveKind::Line { b, .. } if b == a)).unwrap();
+        sk.add_constraint(ConstraintKind::Radius { c: arcs[0], value: from }, None).unwrap();
+        sk.add_constraint(ConstraintKind::Length { l: side, value: 60.0 - from }, None).unwrap();
+        assert!(solve(&mut sk).ok());
+        let old = sk.driving_values();
+        for c in &mut sk.constraints {
+            match c.kind {
+                ConstraintKind::Radius { .. } => c.kind.set_value(to),
+                ConstraintKind::Length { .. } => c.kind.set_value(60.0 - to),
+                _ => {}
+            }
+        }
+        let report = solve_after_value_edit(&mut sk, &old);
+        assert!(report.ok(), "{report:?}");
+        assert_same_points(&sk, &rounded_rectangle([0.0, 0.0, to, 0.0]).0, &format!("with a length, {from} to {to}"));
+    }
+}
+
 /// A triangle with two sides of 100 mm that meet at `angle` degrees, that corner rounded with
 /// `radius`; nothing else is held. Returns the arc.
 fn pointed_triangle(angle: f64, radius: f64) -> (Sketch, usize) {
