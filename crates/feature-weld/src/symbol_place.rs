@@ -58,6 +58,12 @@ pub fn elbow(run: [[f64; 3]; 2], side: [f64; 3], arrow: [f64; 3], offset: [f64; 
     (Vec3::from(arrow) + u * offset[0] + s * offset[1] + w * offset[2]).into()
 }
 
+/// The offset that puts the elbow at `to`: [`elbow`] the other way round.
+pub fn offset(run: [[f64; 3]; 2], side: [f64; 3], arrow: [f64; 3], to: [f64; 3]) -> [f64; 3] {
+    let by = Vec3::from(to) - Vec3::from(arrow);
+    frame(run, side).map(|axis| by.dot(Vec3::from(axis)))
+}
+
 #[cfg(test)]
 #[path = "symbol_place_tests.rs"]
 mod tests;
