@@ -371,6 +371,11 @@ pub struct Dimension {
     /// dimension saved before then, so an older drawing draws as it did.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub extension_from_point: bool,
+    /// Its members' numbers all stand on its one line, even one too long for its member, which its
+    /// extension lines then run through: set only on a chain saved before a new chain put such a
+    /// number on a line of its own (#29387), so an older drawing draws as it did.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub numbers_on_one_line: bool,
 }
 
 /// One of the model's own dimensions, by what defines it: ids, so it is still the same one after

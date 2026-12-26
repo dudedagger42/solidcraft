@@ -36,6 +36,7 @@ fn dimension(kind: DimensionKind, offset_mm: f64, text: TextPlace) -> Dimension 
         last_good: None,
         from_model: None,
         extension_from_point: false,
+        numbers_on_one_line: false,
     }
 }
 
@@ -1793,18 +1794,73 @@ fn a_placed_number_keeps_its_place_on_a_short_span() {
     assert!(close(run.origin.x, 5.0 - measured("10.00") * 0.5), "{run:?}");
 }
 
-/// A chain's short members keep their numbers in their middles: a number beyond an arrow would land
-/// on its neighbour's span, so a set's numbers need a rule of their own.
-#[test]
-fn a_chains_short_members_keep_their_numbers_between_their_lines() {
+/// A chain's layout through points at `xs`, its line `offset` from them, each member reading its own
+/// length, `old` when it was saved with its numbers on one line.
+fn chain_through(xs: &[f64], offset: f64, old: bool, direction: TextDirection) -> Layout {
     let kind = DimensionKind::Chain { points: Vec::new(), direction: LinearDirection::Horizontal };
-    let member = |text: &str| Member { measured: Measured { value: 10.0, foreshortened: false }, text: text.into() };
-    let mut r = read(&[[0.0, 0.0], [10.0, 0.0], [20.0, 0.0], [30.0, 0.0]], "30");
+    let points: Vec<[f64; 2]> = xs.iter().map(|x| [*x, 0.0]).collect();
+    let mut r = read(&points, "");
     r.text = None;
-    r.members = vec![member("10.00"), member("10.00"), member("10.00")];
-    let group = laid(&dimension(kind, 10.0, TextPlace::Centred), &r, &view_at("1:1")).unwrap().group;
-    let middles: Vec<f64> = runs(&group).iter().map(|run| run.origin.x + measured("10.00") * 0.5).collect();
+    r.members = (xs.windows(2))
+        .map(|w| Member { measured: Measured { value: w[1] - w[0], foreshortened: false }, text: format!("{:.2}", w[1] - w[0]) })
+        .collect();
+    let d = Dimension { numbers_on_one_line: old, ..dimension(kind, offset, TextPlace::Centred) };
+    laid_as(&d, &r, &view_at("1:1"), 0.0, direction).unwrap().layout
+}
+
+/// The numbers of `layout` one of its lines runs through: an extension line, or a dimension line for
+/// numbers above their line.
+fn numbers_run_through(layout: &Layout, above: bool) -> Vec<Aabb2> {
+    let boxes = layout.text_boxes.iter().map(|corners| corners.iter().copied().collect::<Aabb2>());
+    boxes
+        .filter(|number| {
+            layout.lines.iter().filter(|(role, _)| above || *role == LineRole::Extension).any(|(_, line)| {
+                let line: Aabb2 = line.iter().copied().collect();
+                line.min.x < number.max.x && number.min.x < line.max.x && line.min.y < number.max.y && number.min.y < line.max.y
+            })
+        })
+        .collect()
+}
+
+/// A chain's number too long for its member stands on a row of its own further out, beside its member
+/// on top of its line, with no line through it (#29387): 20, 10 and 20 below a part, the chain's line
+/// at -10. The two 20.00 stay on it, in their middles; the 10.00 stands one row (7) further out, at
+/// -17, past the arrow at its right end. Its own two extension lines run on to it, the others stop at
+/// the chain's line. Before, those two ran through its first and last digit.
+#[test]
+fn a_chains_short_member_takes_a_row_of_its_own_with_its_number_on_top() {
+    let layout = chain_through(&[0.0, 20.0, 30.0, 50.0], -10.0, false, TextDirection::Aligned);
+    let (long, short) = (measured("20.00"), measured("10.00"));
+    let beyond = 30.0 + SIZES.arrow * 1.8 + SIZES.gap;
+    for (corners, (x, width, line)) in
+        layout.text_boxes.iter().zip([(10.0 - long * 0.5, long, -10.0), (beyond, short, -17.0), (40.0 - long * 0.5, long, -10.0)])
+    {
+        let foot = [Vec2::new(x, line + SIZES.gap), Vec2::new(x + width, line + SIZES.gap)];
+        assert!(same_points(&corners[..2], &foot), "{corners:?} for {foot:?}");
+    }
+    assert_eq!(numbers_run_through(&layout, true), []);
+    let mut ends: Vec<(f64, f64)> = lines_as(&layout, LineRole::Extension).iter().map(|line| (line[0].x, line[1].y)).collect();
+    ends.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let want = [(0.0, -12.0), (20.0, -19.0), (30.0, -19.0), (50.0, -12.0)];
+    assert!(ends.len() == 4 && ends.iter().zip(want).all(|(a, b)| close(a.0, b.0) && close(a.1, b.1)), "{ends:?}");
+
+    // Above the part it goes the other way, and level numbers, in their line, are as clear.
+    for (offset, direction) in [(10.0, TextDirection::Aligned), (10.0, TextDirection::Unidirectional), (-10.0, TextDirection::Unidirectional)] {
+        for xs in [&[0.0, 20.0, 30.0, 50.0][..], &[0.0, 10.0, 20.0, 30.0], &[0.0, 5.0, 40.0, 45.0, 50.0, 90.0]] {
+            let layout = chain_through(xs, offset, false, direction);
+            assert_eq!(numbers_run_through(&layout, direction == TextDirection::Aligned), [], "{xs:?} {offset} {direction:?}: {layout:?}");
+        }
+    }
+}
+
+/// A chain saved before short members took rows of their own keeps its numbers in its members'
+/// middles, all on its one line.
+#[test]
+fn an_older_chain_keeps_its_numbers_on_one_line() {
+    let layout = chain_through(&[0.0, 10.0, 20.0, 30.0], 10.0, true, TextDirection::Aligned);
+    let middles: Vec<f64> = layout.text_boxes.iter().map(|b| (b[0].x + b[1].x) * 0.5).collect();
     assert!(middles.len() == 3 && middles.iter().zip([5.0, 15.0, 25.0]).all(|(x, mid)| close(*x, mid)), "{middles:?}");
+    assert!(layout.arrows.iter().all(|(tip, _)| close(tip.y, 10.0)), "{layout:?}");
 }
 
 /// `layout`'s lines of `role`, in its order.
@@ -1916,8 +1972,9 @@ fn a_layouts_lines_are_the_groups_before_the_arrowheads_stop_them() {
 
 /// The chain of `a_chain_is_one_line_with_each_extension_line_once` (points at x 0, 10, 30 and 60, its
 /// line at y 4 + 10 = 14): four extension lines, the shared ones once, at x 0, 10, 30 and 60; three
-/// dimension lines; six arrows; and a box for each member in member order, over the member's middle
-/// (x 5, 20 and 45), from the gap above the line (15), as wide as the member's own text measures.
+/// dimension lines, and the first's run on under its number; six arrows; and a box for each member in
+/// member order, from the gap above the line (15), as wide as the member's own text measures: over the
+/// member's middle (x 20 and 45), and for the first, too short for its number, past its left arrow.
 #[test]
 fn a_chains_layout_has_each_shared_extension_line_once_and_a_box_per_member() {
     let kind = DimensionKind::Chain { points: Vec::new(), direction: LinearDirection::Horizontal };
@@ -1928,9 +1985,10 @@ fn a_chains_layout_has_each_shared_extension_line_once_and_a_box_per_member() {
     let layout = laid(&dimension(kind, 10.0, TextPlace::Centred), &r, &view_at("1:1")).unwrap().layout;
     let xs: Vec<f64> = lines_as(&layout, LineRole::Extension).iter().map(|line| line[0].x).collect();
     assert!(xs.len() == 4 && xs.iter().zip([0.0, 10.0, 30.0, 60.0]).all(|(x, want)| close(*x, want)), "{layout:?}");
-    assert_eq!((lines_as(&layout, LineRole::Dimension).len(), layout.arrows.len()), (3, 6), "{layout:?}");
+    assert_eq!((lines_as(&layout, LineRole::Dimension).len(), layout.arrows.len()), (4, 6), "{layout:?}");
     assert_eq!(layout.text_boxes.len(), 3, "{layout:?}");
-    for ([start, end, ..], (middle, text)) in layout.text_boxes.iter().zip([(5.0, "10.00"), (20.0, "20.00"), (45.0, "30.00")]) {
+    let beside = -(SIZES.arrow * 1.8 + SIZES.gap + measured("10.00") * 0.5);
+    for ([start, end, ..], (middle, text)) in layout.text_boxes.iter().zip([(beside, "10.00"), (20.0, "20.00"), (45.0, "30.00")]) {
         let half = measured(text) * 0.5;
         assert!(same_points(&[*start, *end], &[Vec2::new(middle - half, 15.0), Vec2::new(middle + half, 15.0)]), "{text}: {layout:?}");
     }

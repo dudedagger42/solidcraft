@@ -176,6 +176,7 @@ impl Fixture {
             first_end: None,
             second_end: None,
             extension_from_point: false,
+            numbers_on_one_line: false,
         })]);
         self.d.validate().unwrap();
         id

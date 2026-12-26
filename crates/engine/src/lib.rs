@@ -25,6 +25,7 @@ pub mod crash_share;
 #[cfg(not(target_arch = "wasm32"))]
 mod crash_symbols;
 pub mod drawing_balloon_paper;
+pub(crate) mod drawing_chain_rows;
 pub mod drawing_dimension_paper;
 pub mod drawing_hardware_callout;
 pub mod drawing_note_paper;

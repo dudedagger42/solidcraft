@@ -639,6 +639,27 @@ fn fits(span: f64, s: f64, along: f64, arrow: f64) -> bool {
     span > 2.0 * arrow + 2.0 * along && s.abs() + along <= span * 0.5
 }
 
+/// A linear dimension's text beside its line's span instead of between its extension lines
+/// ([`text_beside`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BesideText {
+    /// How far from the middle of the span the text's middle stands: past the arrow outside the
+    /// extension line there, and a gap.
+    pub at: f64,
+    /// Half the text along the line, and a gap: a span of twice this holds the text clear of its
+    /// extension lines.
+    pub half: f64,
+    /// How far the line runs on past an arrow that is outside.
+    pub tail: f64,
+}
+
+/// Where a text `half` in half its size stands beside a line of `span` that runs along the unit `dir`.
+pub fn text_beside(span: f64, dir: Vec2, sizes: &DimSizes, half: Vec2) -> BesideText {
+    let sizes = sizes.usable();
+    let (along, tail) = (half_along(&sizes, dir, half), sizes.arrow * TAIL);
+    BesideText { at: span * 0.5 + tail + along, half: along, tail }
+}
+
 /// Where [`dim_layout_sized`] puts a dimension's text, from its frame's origin.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DimText {
@@ -714,7 +735,7 @@ pub fn dim_layout_sized(f: &DimFrame, text: DimText, sizes: &DimSizes, half: Vec
             let along = half_along(&sizes, dir, half);
             // A text with no place along the line that doesn't fit between the arrows goes beyond the one
             // at the `dir` end, a gap past its tail.
-            let beyond = span * 0.5 + arrow * TAIL + along;
+            let beyond = text_beside(span, dir, &sizes, half).at;
             let s = match text {
                 DimText::Across(_) if !fits(span, 0.0, along, arrow) && beyond.is_finite() => beyond,
                 _ => t.x,

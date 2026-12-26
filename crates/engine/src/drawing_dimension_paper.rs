@@ -30,7 +30,9 @@ use solidcraft_geom::paper::text::{Font, TextRun};
 use solidcraft_geom::paper::{Group, Item, ObjectKind};
 use solidcraft_geom::prelude::*;
 use solidcraft_geom::{Aabb2, EPS};
-use solidcraft_sketch::{DimFrame, DimLayout, DimSizes, DimText, Outcome, PaperFonts, TextStyle, dim_layout_sized, encode_text, turned_back};
+use solidcraft_sketch::{
+    BesideText, DimFrame, DimLayout, DimSizes, DimText, Outcome, PaperFonts, TextStyle, dim_layout_sized, encode_text, text_beside, turned_back,
+};
 
 /// How far a dimension's line stands past what it measures, on paper, where nothing gives its own
 /// offset. A new one's place and where a dragged one snaps are the drawing's
@@ -476,7 +478,9 @@ pub(crate) fn laid_out(
         } else {
             Vec::new()
         };
-        for piece in pieces(dimension, resolved, &on, &reach, &centre_strokes, edges, &set, text, text_height_mm)? {
+        // Upright from the sheet's own axes where the text is, along the view's where it turns with it.
+        let rows = (!dimension.numbers_on_one_line).then_some(ChainRows { sizes: &sizes, turn: if in_paper { turn } else { Turn::default() } });
+        for piece in pieces(dimension, resolved, &on, &reach, &centre_strokes, edges, &set, text, text_height_mm, rows)? {
             let piece = if in_paper { turn_piece(turn, rotation, piece) } else { piece };
             let swapped = piece.swapped;
             let half = piece.text.half;
@@ -781,6 +785,7 @@ fn pieces(
     set: &impl Fn(Option<&str>) -> Text,
     text: &dyn Fn() -> Text,
     cap_mm: f64,
+    rows: Option<ChainRows<'_>>,
 ) -> Option<Vec<Piece>> {
     let (offset, place) = (dimension.offset_mm, &dimension.text);
     match (&dimension.kind, on) {
@@ -817,7 +822,7 @@ fn pieces(
         (DimensionKind::Radial { diameter, .. } | DimensionKind::FlatRadial { diameter, .. }, &[centre, start, mid, end]) => {
             Some(vec![radial(centre, [start, mid, end], *diameter, offset, place, text())?])
         }
-        (DimensionKind::Chain { direction, .. }, points) => chain(points, *direction, offset, resolved, edges, set),
+        (DimensionKind::Chain { direction, .. }, points) => chain(points, *direction, offset, resolved, edges, set, stack_mm_for(cap_mm), rows),
         (DimensionKind::Baseline { direction, .. }, points) => baseline(points, *direction, offset, resolved, edges, set, stack_mm_for(cap_mm)),
         // As a circle's or an arc's, on the arc of its contour it reads on.
         (DimensionKind::Sphere { .. }, &[centre, start, mid, end]) => {
@@ -954,7 +959,7 @@ pub(crate) fn dragged_with(
         (DimensionKind::Chain { .. } | DimensionKind::Baseline { .. } | DimensionKind::Ordinate { .. }, _, Drag::Text(_)) => {
             Err(NotDragged::MemberTexts)
         }
-        // Its members share the line `offset` from the middle of its two ends.
+        // Its line is `offset` from the middle of its two ends; a short member's own row follows it.
         (DimensionKind::Chain { direction, .. }, points, Drag::Line(p)) => {
             let (Some(first), Some(last)) = (points.first(), points.last()) else { return Err(NotDragged::NoPlace) };
             let coords = LineCoords::forward(*direction, *last - *first).ok_or(NotDragged::NoPlace)?;
@@ -1159,9 +1164,47 @@ fn centred(a: Vec2, b: Vec2, coords: LineCoords, across: f64, text: Text) -> Pie
     Piece { frame: DimFrame::Linear { p0: a, p1: b, dir: coords.unit }, at, reach: [None, None], swapped: coords.along(b - a) < 0.0, text }
 }
 
+/// How a chain gives a number too long for its member a row of its own.
+#[derive(Clone, Copy)]
+struct ChainRows<'a> {
+    sizes: &'a DimSizes,
+    /// How the chain's line is turned where its texts are laid out.
+    turn: Turn,
+}
+
+impl ChainRows<'_> {
+    /// Each member's text beside it, and how far apart the rows stand on `side` of the points: at least
+    /// `stack_mm`, and so far that a row's extension lines end short of the next row's numbers, and
+    /// its numbers short of the next row's line.
+    fn of(self, points: &[Vec2], coords: &LineCoords, side: f64, texts: &[Text], stack_mm: f64) -> (Vec<BesideText>, f64) {
+        let dir = self.turn.on(coords.unit);
+        let beside = |(ends, text): (&[Vec2], &Text)| {
+            let span = ends.first().zip(ends.last()).map_or(0.0, |(a, b)| coords.along(*b - *a).abs());
+            let beside = text_beside(span, dir, self.sizes, text.half);
+            // A text that isn't set, or not yet, takes no room: its member stays on the chain's line.
+            if text.runs.is_empty() { BesideText { half: 0.0, ..beside } } else { beside }
+        };
+        let all = points.windows(2).zip(texts).map(beside).collect();
+        // How far the texts stand from their line, towards the points and away from them. Above its
+        // line a text is on the positive side, whichever side the chain is on.
+        // Level text in its line is as far across it as it would be along a line square to it.
+        let across = |half: Vec2| if self.sizes.above { half.y * 2.0 + self.sizes.gap } else { text_beside(0.0, dir.perp(), self.sizes, half).half };
+        let tall = texts.iter().map(|text| across(text.half)).fold(0.0, f64::max);
+        let (inward, outward) = match self.sizes.above {
+            true if side > 0.0 => (0.0, tall),
+            true => (tall, 0.0),
+            false => (tall, tall),
+        };
+        (all, stack_mm.max(inward + self.sizes.overshoot).max(outward + self.sizes.gap))
+    }
+}
+
 /// A chain's members, each a line from one point to the next, all on one line `offset` from the
-/// middle of the chain's two ends, each member's text set by `set`. Each point's extension line
-/// starts past a visible edge in line with it (`edges`), as a linear dimension's does.
+/// middle of the chain's two ends, each member's text set by `set`. A member too short for its text
+/// goes on a row of its own further out, its text beside it on that row's line, where no extension
+/// line runs through it ([`crate::drawing_chain_rows`]); without `rows` it keeps to the one line,
+/// its text in its middle. Each point's extension line starts past a visible edge in line with it
+/// (`edges`), as a linear dimension's does.
 fn chain(
     points: &[Vec2],
     direction: LinearDirection,
@@ -1169,18 +1212,31 @@ fn chain(
     resolved: &Resolved,
     edges: Edges<'_>,
     set: &impl Fn(Option<&str>) -> Text,
+    stack_mm: f64,
+    rows: Option<ChainRows<'_>>,
 ) -> Option<Vec<Piece>> {
     let (first, last) = (*points.first()?, *points.last()?);
     let coords = LineCoords::forward(direction, last - first)?;
     let line = coords.across((first + last) * 0.5) + offset;
     // Each point's once: neighbouring members share the point between them.
     let reach: Vec<Option<(Vec2, Vec2)>> = points.iter().map(|p| square_reach(&coords, edges.reach(*p, coords.normal))).collect();
-    let member = |(i, (a, b)): (usize, (&Vec2, &Vec2))| {
-        let text = resolved.members.get(i).map(|m| m.text.as_str());
-        let ends = [reach.get(i).copied().flatten(), reach.get(i + 1).copied().flatten()];
-        Piece { reach: ends, ..centred(*a, *b, coords, line - coords.across((*a + *b) * 0.5), set(text)) }
+    let spans = points.len().saturating_sub(1);
+    let texts: Vec<Text> = (0..spans).map(|i| set(resolved.members.get(i).map(|m| m.text.as_str()))).collect();
+    let side = side_of(offset);
+    let (places, step) = match rows {
+        Some(rows) => {
+            let (beside, step) = rows.of(points, &coords, side, &texts, stack_mm);
+            let along: Vec<f64> = points.iter().map(|p| coords.along(*p)).collect();
+            (crate::drawing_chain_rows::places(&along, &beside), step)
+        }
+        None => (vec![Default::default(); spans], 0.0),
     };
-    Some(points.iter().zip(points.iter().skip(1)).enumerate().map(member).collect())
+    let member = |(i, ((a, b), (text, place))): (usize, ((&Vec2, &Vec2), (Text, crate::drawing_chain_rows::Place)))| {
+        let ends = [reach.get(i).copied().flatten(), reach.get(i + 1).copied().flatten()];
+        let across = line + side * step * place.row as f64 - coords.across((*a + *b) * 0.5);
+        Piece { reach: ends, at: DimText::At(Vec2::new(place.along, across)), ..centred(*a, *b, coords, across, text) }
+    };
+    Some(points.iter().zip(points.iter().skip(1)).zip(texts.into_iter().zip(places)).enumerate().map(member).collect())
 }
 
 /// A baseline set's members, each a line from the origin (`points`' first) to one target, stacked
