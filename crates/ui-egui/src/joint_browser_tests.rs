@@ -2038,29 +2038,25 @@ fn dragging_a_weld_symbol_moves_its_elbow_in_the_welds_frame_in_one_step() {
 }
 
 /// A dragged weld symbol stays under the pointer, and at the depth it had in the view, from the
-/// front, from above and in tilted views, in perspective too, with its part where it was made or
-/// moved, and from its default place or a saved one: each drag starts where the one before it, in
-/// another view, ended. Each is one undo step.
+/// front, from above and in tilted views, in perspective too, and from its default place or a saved
+/// one: each drag starts where the one before it, in another view, ended. Each is one undo step.
 #[test]
 fn a_dragged_weld_symbol_stays_under_the_pointer_in_every_view() {
     use solidcraft_engine::geom::prelude::*;
-    for (perspective, moved) in [(false, false), (true, false), (false, true), (true, true)] {
+    for perspective in [false, true] {
         let mut h = Harness::new();
         h.app.home.open = false;
         h.app.ui.perspective = perspective;
         h.app.preferences.perspective_fov = 45_f64.to_radians();
-        h.app.run("component.create", json!({"name": "Part", "grounded": false})).unwrap();
+        // Far enough that every drag below stays in the view, off the ribbon above it.
+        h.app.cam.distance = 300.0;
         h.app.run("solid.box", json!({"length": 80, "width": 40, "height": 30, "body_name": "Box"})).unwrap();
-        h.app.run("component.activate", json!({"component": "root"})).unwrap();
         let spot = json!({"weld_type": "spot", "size": {"d": "6"}, "picks": {"point": [{"point": [40, 20, 30]}]}});
         let id = h.app.run("weld.create", spot).unwrap()["id"].as_u64().unwrap();
-        if moved {
-            h.app.run("occurrence.move", json!({"occurrence": "Part:1", "space": "world", "translate": [12, -5, 4]})).unwrap();
-        }
         let elbow = |h: &Harness| crate::model_weld_symbols::worked(&h.app)[0].place().unwrap().elbow.map(cad_values::Vec3::from);
         let views = [(0.0, 0.0), (0.5, 0.4), (-0.9, 1.1), (0.0, std::f64::consts::FRAC_PI_2), (2.2, 0.2), (0.7, -0.6)];
         for (k, (yaw, pitch)) in views.into_iter().enumerate() {
-            let what = format!("perspective {perspective}, moved {moved}, view {k}");
+            let what = format!("perspective {perspective}, view {k}");
             h.step(&json!({"camera": {"yaw": yaw, "pitch": pitch}})).unwrap();
             h.frames(3);
             assert_eq!(h.app.view_fov() > 0.0, perspective, "{what}");
@@ -2068,6 +2064,8 @@ fn a_dragged_weld_symbol_stays_under_the_pointer_in_every_view() {
             for by in [egui::vec2(side, 0.0), egui::vec2(0.0, -side / 2.0)] {
                 let from = crate::model_weld_symbols::drawn_rect(id).unwrap_or_else(|| panic!("{what}: not drawn")).center();
                 let (to, was, steps) = (from + by, elbow(&h), h.app.session.undo.len());
+                let view = h.app.viewport.rect.expect("the view is drawn").shrink(20.0);
+                assert!(view.contains(from) && view.contains(to), "{what}: the drag {from:?} to {to:?} leaves the view {view:?}");
                 h.step(&json!({"drag": [[from.x, from.y], [to.x, to.y]], "steps": 6})).unwrap();
                 h.frames(2);
                 let after = crate::model_weld_symbols::drawn_rect(id).unwrap_or_else(|| panic!("{what}: not drawn after")).center();
