@@ -1602,7 +1602,7 @@ fn diag_converted_bores_freeze() {
         h.app.cam.target = centre;
         h.app.cam.distance = distance;
         h.app.cam.pitch = pitch;
-        for tool in ["", "solid.extrude", "solid.press_pull", "solid.hole", "solid.offset_face", "solid.fillet"] {
+        for tool in ["", "solid.hole", "solid.press_pull", "solid.extrude"] {
             h.app.dialog = None;
             h.app.session.selection = bores.clone();
             println!("DIAG start {distance} {pitch} {tool:?} at {:.0} s", t0.elapsed().as_secs_f64());
@@ -1624,6 +1624,47 @@ fn diag_converted_bores_freeze() {
                 *w = w.max(lit);
                 if lit > 300.0 {
                     println!("DIAG   SLOW highlight {lit:.0} ms, hover {:?}", h.app.viewport.hover);
+                }
+            }
+            // Clicks, right clicks and short drags, on the bores, the bodies and empty space.
+            let button = |pos: egui::Pos2, button: egui::PointerButton, pressed: bool| egui::Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            for i in 0..16 {
+                let p = rect.min + egui::vec2(rect.width() * (0.14 + 0.24 * (i % 4) as f32), rect.height() * (0.14 + 0.24 * (i / 4) as f32));
+                for (what, b, by) in [
+                    ("right click", egui::PointerButton::Secondary, 0.0),
+                    ("click", egui::PointerButton::Primary, 0.0),
+                    ("drag", egui::PointerButton::Primary, 40.0),
+                ] {
+                    let q = p + egui::vec2(by, by);
+                    let mut slowest = (0.0, String::new());
+                    let mut frame = |h: &mut Harness, events: Vec<egui::Event>| {
+                        let t = ms(|| h.frame_with(events));
+                        if t > slowest.0 {
+                            slowest = (t, format!("{:?}", h.app.frame_watch.steps().iter().filter(|(_, t)| *t > 50.0).collect::<Vec<_>>()));
+                        }
+                    };
+                    frame(&mut h, vec![egui::Event::PointerMoved(p)]);
+                    frame(&mut h, vec![button(p, b, true)]);
+                    frame(&mut h, vec![egui::Event::PointerMoved(q)]);
+                    frame(&mut h, vec![button(q, b, false)]);
+                    for _ in 0..3 {
+                        frame(&mut h, Vec::new());
+                    }
+                    if slowest.0 > 300.0 {
+                        println!("DIAG   SLOW {what} {i}: {:.0} ms {}, status {:?}", slowest.0, slowest.1, h.app.status.as_ref().map(|s| &s.0));
+                    }
+                    if what == "right click" {
+                        h.app.viewport.context_menu = None;
+                    }
+                }
+                if !tool.is_empty() && h.app.dialog.is_none() {
+                    h.app.session.selection = bores.clone();
+                    h.app.start(tool);
                 }
             }
             let middle = rect.center();
