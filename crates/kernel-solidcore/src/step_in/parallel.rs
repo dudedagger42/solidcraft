@@ -817,7 +817,10 @@ const MAX_LEFT_OUT_ROUNDS: usize = 8;
 fn surface_part(ex: &Exchange, item: u64, units: Units, refused: Failure) -> std::result::Result<(Part, Vec<Note>), Failure> {
     let _span = solidcraft_profile::span("import", "step.refused_surfaces").arg("item", format_args!("#{item}"));
     let trims = &solidcraft_smlib::pcurves::SmlibImportTrims;
+    eprintln!("OVERCAP refused: {}", refused.msg);
+    let began = std::time::Instant::now();
     let Ok(faces) = solidcore_step::topology::read_faces_with(ex, item, units, trims) else { return Err(refused) };
+    eprintln!("OVERCAP {} faces read alone after {:?}", faces.len(), began.elapsed());
     let of_solid: std::collections::HashSet<u64> = faces.iter().map(|f| f.face).collect();
     // The faces left out, each with the refusal that names it, in the order they were found.
     let mut left_out: Vec<(u64, String)> = faces.iter().filter_map(|f| f.record.as_ref().err().map(|m| (f.face, m.clone()))).collect();
@@ -907,6 +910,7 @@ fn surface_part(ex: &Exchange, item: u64, units: Units, refused: Failure) -> std
     // Where SMLib cannot stitch them either, the solid is refused with the reason it was.
     let part = stitched_part(&pieces, faces.len(), &refused.msg).map_err(|e| {
         log::debug!(target: "step", "item #{item}: its faces not stitched ({e})");
+        eprintln!("OVERCAP stitch error: {e}");
         refused
     })?;
     notes.extend(carried_on(&faces, &part.face_origin));
