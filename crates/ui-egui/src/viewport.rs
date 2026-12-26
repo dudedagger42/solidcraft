@@ -5557,7 +5557,7 @@ pub(crate) fn build_sketch_scene(app: &SolveApp, proj: &Proj) -> GpuScene {
                 let col = grid_blend(grid, grid_major, line.major);
                 let wd = 0.7 + 0.3 * line.major;
                 let base = c + across * t;
-                fade.within(line.reach).for_each_piece(t, |s0, s1, alpha| {
+                fade.for_each_piece(t, |s0, s1, alpha| {
                     let col = grid_color(&mut sc, col, line.major, alpha * line.weight);
                     sc.under_line(w3(base + along * s0), w3(base + along * s1), col, wd);
                 });
