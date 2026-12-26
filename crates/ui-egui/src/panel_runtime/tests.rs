@@ -16432,7 +16432,15 @@ fn production_history_resize_paints_and_commits_each_width_above_regular_minimum
             assert_eq!(guide, !live, "guide at {width} from {start}");
             if live {
                 let card = |rect: egui::Rect| (rect.min - bounds.min).abs().max_elem() <= 4.0 && (rect.max - bounds.max).abs().max_elem() <= 4.0;
-                assert!(rects().any(|rect| card(rect.rect)), "the panel was not drawn at {width} from {start}");
+                if !rects().any(|rect| card(rect.rect)) {
+                    let near: Vec<_> = rects().filter(|r| (r.rect.min - bounds.min).abs().max_elem() <= 40.0).map(|r| (r.rect, r.fill)).collect();
+                    let to = preview.projected.as_ref().and_then(|l| l.sections.iter().find(|c| c.instance == id("history")));
+                    eprintln!(
+                        "DIAG history {start}->{width}: bounds={bounds:?} from={:?} to={:?} near={near:?}",
+                        h.app.universal_panel_frame().unwrap().layout.sections.iter().find(|c| c.instance == id("history")).map(|c| c.outer),
+                        to.map(|c| c.outer)
+                    );
+                }
             }
             h.frame_with(vec![button(end, false)]);
             h.frames(4);

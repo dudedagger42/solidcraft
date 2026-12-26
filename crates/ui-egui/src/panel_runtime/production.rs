@@ -1830,6 +1830,16 @@ pub(super) fn fit_floating_library(app: &mut crate::SolveApp) -> PanelResult<boo
         return Ok(false);
     }
     let Some(drag) = snapshot.library_drag else { return Ok(false) };
+    eprintln!(
+        "DIAG fit: drag={:?} section={:?} card={:?} need={:?} rev={:?}/{:?} reading={}",
+        drag.size,
+        section.map(|s| (s.size, s.location.zone(), s.collapsed, s.tabs.len())),
+        section.and_then(|section| host.frame()?.layout.sections.iter().find(|card| card.section == section.id)).map(|c| c.outer),
+        snapshot.library_need,
+        service.inspect().revision,
+        host.frame().map(|f| f.layout.revision),
+        crate::parts_library::reading(app),
+    );
     let frame = host.frame();
     let card = section.and_then(|section| frame?.layout.sections.iter().find(|card| card.section == section.id));
     // Given up, or no longer a floating panel in sight: nothing to fit, now or later.
@@ -1855,6 +1865,7 @@ pub(super) fn fit_floating_library(app: &mut crate::SolveApp) -> PanelResult<boo
     }
     let least = service.registry().get(&PanelKind::new(Product::PartsLibrary.kind())?)?.min_size.height;
     let height = needed.max(least).max(crate::parts_library::least_height(app, size.width));
+    eprintln!("DIAG fit: needed={needed} least={least} height={height} size={size:?}");
     if height > size.height - 0.5 {
         return Ok(false);
     }
@@ -1864,8 +1875,10 @@ pub(super) fn fit_floating_library(app: &mut crate::SolveApp) -> PanelResult<boo
     let fitted = Mutation::SetFloatingRect { section: section.id.clone(), origin, size: Size { height, ..size } };
     match app.dispatch_panel_layout(LayoutAction::Apply { expected_revision: Some(revision), mutations: vec![fitted] }) {
         Ok(_) => Ok(true),
-        Err(reason) if reason.rule == Rule::NoSpace => Ok(false),
-        Err(reason) => Err(reason),
+        Err(reason) => {
+            eprintln!("DIAG fit: refused {reason:?}");
+            if reason.rule == Rule::NoSpace { Ok(false) } else { Err(reason) }
+        }
     }
 }
 
