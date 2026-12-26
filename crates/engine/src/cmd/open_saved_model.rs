@@ -598,6 +598,8 @@ thread_local! {
     pub(crate) static PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many pairs of bodies had their volumes measured with every corner, edge and face in place.
     static MEASURED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many points of a face's rim were measured against another face's ([`folded`]).
+    static RIM_POINTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many features the last rebuild taken on this thread evaluated here (tests read it).
     static TAKING: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -932,6 +934,8 @@ fn folded(a: &Target, b: &Target, (edges_a, edges_b): (&[Vec<usize>], &[Vec<usiz
         let (rim_a, rim_b) = (points(a.body, 0), points(b.body, 1));
         // How far a point is from the other's rim. A solve that fails cannot tell, and gives the tolerance.
         let off = |body: &solidcraft_kernel::Body, rim: &[usize], p: &[f64; 3]| {
+            #[cfg(test)]
+            RIM_POINTS.with(|n| n.set(n.get() + 1));
             body.closest_to_point(&[], rim, *p).ok().flatten().map_or(tol, |c| c.distance)
         };
         let apart = rim_a
@@ -2683,7 +2687,7 @@ impl Session {
 mod tests {
     use serde_json::json;
 
-    use super::{PROBES, SOLVES, TAKING, difference};
+    use super::{PROBES, RIM_POINTS, SOLVES, TAKING, difference};
     use crate::Session;
     use std::sync::Arc;
 
@@ -3411,6 +3415,34 @@ mod tests {
         for (x, y) in [(was, lower), (lower, was)] {
             let why = difference(x, Some(y)).expect("a dome of another height");
             assert!(why.starts_with("its face through"), "{why}");
+        }
+    }
+
+    /// #41830: a plate with 64 pads, each one spline face domed a little, all their edges in the
+    /// plate's flat top, saved with the pads in the opposite order. The top is beside every pad and
+    /// is none of them: a point or two of its rim says so. Every point of it, the edges of all the
+    /// pads, was measured against each pad, which took half a minute here and over ten on an
+    /// imported part.
+    #[test]
+    fn domed_pads_in_a_flat_side_are_told_from_it_by_a_few_points() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/plate-64-domed-pads-reordered-0.71.0.sc");
+        let mut s = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
+        s.execute("doc.open", &json!({"path": path})).unwrap();
+        let saved = s.model.state();
+        let said = s.settle_recheck(true);
+        assert!(said.is_empty(), "{said:?}");
+        let rebuilt = s.model.state();
+        let [was, now] = [&saved, &rebuilt].map(|state| state.body("Plate").unwrap());
+        let pads = |b: &solidcraft_kernel::Body| (0..b.face_count()).filter(|i| !super::analytic(b, *i)).count();
+        assert_eq!((pads(&was.body), pads(&now.body)), (64, 64));
+        let [moved, _] = super::other_surfaces(&was.body, &now.body, 1e-6);
+        assert!(moved.len() >= 60, "the pads come back in another order: {}", moved.len());
+        for (x, y) in [(was, now), (now, was)] {
+            RIM_POINTS.with(|n| n.set(0));
+            assert_eq!(difference(x, Some(y)), None);
+            // Each body's 64 pads, beside the other's top: 260 edges, three points each.
+            let asked = RIM_POINTS.with(std::cell::Cell::get);
+            assert!((128..=3 * 128).contains(&asked), "{asked} rim points measured");
         }
     }
 
