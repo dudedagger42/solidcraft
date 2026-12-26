@@ -22,8 +22,9 @@ const TIP: f64 = 0.1;
 /// Where two pieces leave their corner within [`TIP`] of the same way, but on the wrong sides of
 /// each other for where they go (as far from the corner as the nearer of their ends), both are
 /// made to leave it the same way: a line's, or a curve other than a cubic's, is kept, and between
-/// two cubics it is the middle of theirs. Only the control point next to the corner moves, by no
-/// more than the crossing was wide: every piece keeps its ends, and leaves its other end as it did.
+/// two cubics it is the middle of theirs. Only the control point next to the corner moves, by at
+/// most [`TIP`] of its distance from it: every piece keeps its ends, and leaves its other end as it
+/// did.
 pub fn uncross_tips(segs: &mut [Seg2], closed: bool) {
     let n = segs.len();
     for k in 0..n {
