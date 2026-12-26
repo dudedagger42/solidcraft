@@ -16,19 +16,40 @@ struct Fillet {
     /// The arc's centre and ends, with their new positions.
     moves: [(usize, Vec2); 3],
     /// Each line's end on the arc, and its far end.
-    lines: [(usize, usize); 2],
+    ends: [(usize, usize); 2],
+    lines: [usize; 2],
 }
 
-/// `sk` with every fillet whose radius differs from `old` (the value each constraint was solved
-/// for) moved to its new radius between its lines. `None` when there is none to move. Fillets that
-/// something else holds, or whose new ends would run past a line's far end, are left alone.
-pub(crate) fn at_new_radii(sk: &Sketch, old: &[Option<f64>]) -> Option<Sketch> {
+/// `sk` with the fillets whose radius differs from `old` (the value each constraint was solved for)
+/// moved to their new radius between their lines.
+pub(crate) struct AtNewRadii {
+    /// Every one of them, whatever else is tied to it. Only good where a solve leaves each point
+    /// where it is: a dimension on a line then agrees with the move, and otherwise it does not.
+    /// `None` when it would be the same as `start`.
+    pub in_place: Option<Sketch>,
+    /// Those that nothing else holds: where the solve starts.
+    pub start: Option<Sketch>,
+}
+
+/// The two moves of `sk`'s fillets. A fillet whose new ends would run past a line's far end is left
+/// alone in both.
+pub(crate) fn at_new_radii(sk: &Sketch, old: &[Option<f64>]) -> AtNewRadii {
     let radii = edited_radii(sk, old);
     if radii.is_empty() {
-        return None;
+        return AtNewRadii { in_place: None, start: None };
     }
     let held = held_points(sk);
-    let mut fillets: Vec<Fillet> = radii.iter().filter_map(|(&arc, &radius)| fillet(sk, arc, radius, &held)).collect();
+    let free = |arc: usize, f: &Fillet| is_free(sk, arc, f, &held);
+    let locked = sk.locked_points();
+    let unlocked = |_: usize, f: &Fillet| f.moves.iter().all(|(p, _)| locked.get(*p) == Some(&false));
+    let (every, some) = (moved(sk, &radii, unlocked), moved(sk, &radii, free));
+    let same = every.as_ref().map(|(_, n)| *n) == some.as_ref().map(|(_, n)| *n);
+    AtNewRadii { in_place: every.filter(|_| !same).map(|(sk, _)| sk), start: some.map(|(sk, _)| sk) }
+}
+
+/// `sk` with the fillets `may` allows at their new radius, and how many there are; `None` for none.
+fn moved(sk: &Sketch, radii: &BTreeMap<usize, f64>, may: impl Fn(usize, &Fillet) -> bool) -> Option<(Sketch, usize)> {
+    let mut fillets: Vec<Fillet> = radii.iter().filter_map(|(&arc, &radius)| fillet(sk, arc, radius).filter(|f| may(arc, f))).collect();
     // A line rounded at both ends has to have room for both new radii.
     loop {
         let at: HashMap<usize, Vec2> = fillets.iter().flat_map(|f| f.moves).collect();
@@ -36,7 +57,7 @@ pub(crate) fn at_new_radii(sk: &Sketch, old: &[Option<f64>]) -> Option<Sketch> {
         let now = |p: usize| at.get(&p).copied().unwrap_or_else(|| was(p));
         let kept = |&(near, far): &(usize, usize)| cad_geom::sketch::runs_along(now(near), now(far), was(near), was(far), ENDPOINT_JOIN_TOL);
         let before = fillets.len();
-        let fits: Vec<bool> = fillets.iter().map(|f| f.lines.iter().all(kept)).collect();
+        let fits: Vec<bool> = fillets.iter().map(|f| f.ends.iter().all(kept)).collect();
         let mut fits = fits.into_iter();
         fillets.retain(|_| fits.next().unwrap_or(false));
         if fillets.len() == before {
@@ -52,7 +73,7 @@ pub(crate) fn at_new_radii(sk: &Sketch, old: &[Option<f64>]) -> Option<Sketch> {
             p.pos = to;
         }
     }
-    Some(out)
+    Some((out, fillets.len()))
 }
 
 /// The new radius of each curve a changed Radius or Diameter drives, itself or through Equal.
@@ -103,13 +124,9 @@ fn held_points(sk: &Sketch) -> BTreeSet<usize> {
     held
 }
 
-/// Curve `arc` as a fillet moved to `radius`: an arc sharing each end with one line tangent to
-/// it, when nothing but the lines' own directions and places ties the three points that move.
-fn fillet(sk: &Sketch, arc: usize, radius: f64, held: &BTreeSet<usize>) -> Option<Fillet> {
+/// Curve `arc` as a fillet moved to `radius`: an arc sharing each end with one line tangent to it.
+fn fillet(sk: &Sketch, arc: usize, radius: f64) -> Option<Fillet> {
     let CurveKind::Arc { c, a, b } = sk.curves.get(arc)?.kind else { return None };
-    if [c, a, b].iter().any(|p| held.contains(p)) {
-        return None;
-    }
     // The line tangent to the arc that ends at `p`, as (line, its far end).
     let side = |p: usize| {
         sk.constraints.iter().filter(|c| !c.driven).find_map(|k| {
@@ -128,11 +145,23 @@ fn fillet(sk: &Sketch, arc: usize, radius: f64, held: &BTreeSet<usize>) -> Optio
     if line_a == line_b {
         return None;
     }
+    let at = |p: usize| sk.point(p);
+    let (centre, [to_a, to_b]) = cad_geom::sketch::corner_at_radius(at(c)?, [(at(a)?, at(far_a)?), (at(b)?, at(far_b)?)], radius)?;
+    Some(Fillet { moves: [(c, centre), (a, to_a), (b, to_b)], ends: [(a, far_a), (b, far_b)], lines: [line_a, line_b] })
+}
+
+/// Whether nothing but the lines' own directions and places ties the three points of fillet `f`
+/// (curve `arc`) that move.
+fn is_free(sk: &Sketch, arc: usize, f: &Fillet, held: &BTreeSet<usize>) -> bool {
+    let ([(c, _), (a, _), (b, _)], [line_a, line_b]) = (f.moves, f.lines);
+    if [c, a, b].iter().any(|p| held.contains(p)) {
+        return false;
+    }
     let shared = |i: usize, kind: &CurveKind| i != arc && (kind.uses(c) || kind.uses(a) && i != line_a || kind.uses(b) && i != line_b);
     if sk.curves.iter().enumerate().any(|(i, k)| shared(i, &k.kind)) {
-        return None;
+        return false;
     }
-    let free = sk.constraints.iter().filter(|k| !k.driven).all(|k| {
+    sk.constraints.iter().filter(|k| !k.driven).all(|k| {
         let (points, curves) = k.kind.indices();
         if points.iter().any(|p| [c, a, b].contains(p)) {
             return false;
@@ -160,11 +189,5 @@ fn fillet(sk: &Sketch, arc: usize, radius: f64, held: &BTreeSet<usize>) -> Optio
             | ConstraintKind::SymmetricLines { .. } => !on_arc,
             _ => false,
         }
-    });
-    if !free {
-        return None;
-    }
-    let at = |p: usize| sk.point(p);
-    let (centre, [to_a, to_b]) = cad_geom::sketch::corner_at_radius(at(c)?, [(at(a)?, at(far_a)?), (at(b)?, at(far_b)?)], radius)?;
-    Some(Fillet { moves: [(c, centre), (a, to_a), (b, to_b)], lines: [(a, far_a), (b, far_b)] })
+    })
 }

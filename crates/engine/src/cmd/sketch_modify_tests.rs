@@ -2298,6 +2298,44 @@ fn configuration_rows_with_other_fillet_radii_keep_an_undimensioned_outline() {
     }
 }
 
+/// The outline also stays when a line beside the fillet has a length: one given to the sharp corner
+/// before the fillet, or one of the straight part that follows the radius. By parameter and by
+/// configuration row (#33363, #40731).
+#[test]
+fn a_fillet_radius_edit_keeps_an_outline_with_a_length_beside_the_fillet() {
+    for (before, by_row) in [(true, false), (true, true), (false, false), (false, true)] {
+        let mut s = Session::default();
+        run(&mut s, "parameters.add", json!({"name": "R", "expression": "10 mm", "unit": "mm"}));
+        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "S"}));
+        run(&mut s, "sketch.line", json!({"closed": true, "points": [[0, 0], [100, 0], [100, 60], [0, 60]], "infer": false}));
+        if before {
+            run(&mut s, "sketch.dimension", json!({"entities": ["l2"], "type": "length"}));
+        }
+        run(&mut s, "sketch.fillet", json!({"point": "l2.end", "radius": "R"}));
+        if !before {
+            run(&mut s, "sketch.dimension", json!({"entities": ["l2"], "type": "length"}));
+            let length = sketch(&s).constraints.iter().find(|c| matches!(c.kind, ConstraintKind::Length { .. })).unwrap().param.clone().unwrap();
+            run(&mut s, "parameters.change", json!({"name": length, "expression": "60 mm - R"}));
+        }
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"distance": 5, "name": "Plate", "body_name": "Plate"}));
+        if by_row {
+            run(&mut s, "config.configure", json!({"params": ["R"]}));
+            run(&mut s, "config.row", json!({"name": "Small", "values": {"param:R": "6 mm"}}));
+        }
+        for (row, r) in [("Small", 6.0), ("Default", 10.0), ("Small", 6.0)] {
+            if by_row {
+                run(&mut s, "config.activate", json!({"row": row}));
+            } else {
+                run(&mut s, "parameters.change", json!({"name": "R", "expression": format!("{r} mm")}));
+            }
+            let volume = run(&mut s, "inspect.measure", json!({}))["total"]["volume_mm3"].as_f64().unwrap();
+            let drawn = 5.0 * (6000.0 - r * r * (1.0 - std::f64::consts::PI / 4.0));
+            assert!((volume - drawn).abs() < 1e-3, "length before {before}, by row {by_row}, {r} mm: {volume} mm³, drawn {drawn}");
+        }
+    }
+}
+
 /// #15240: a tilted profile with two corners rounded in one fillet call keeps its area when a
 /// parameter moves it. The rebuild used to add a full disc of the fillet radius (pi * 1.5^2
 /// here) to the profile, so an extruded body came out that disc times its depth larger.
