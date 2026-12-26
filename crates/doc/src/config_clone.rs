@@ -58,18 +58,18 @@ fn mapped_column(column: &Column, maps: &ConfigCloneMaps) -> Option<Column> {
 }
 
 impl ConfigTable {
-    /// The parameters the table names: those of its columns, those their cells read, and those
-    /// its rules read and set.
+    /// The parameters the table names, each once: those of its columns, those their cells read,
+    /// and those its rules read and set.
     pub fn parameter_names(&self) -> Vec<String> {
-        let mut names = Vec::new();
+        let mut names = BTreeSet::new();
         for (index, column) in self.columns.iter().enumerate() {
             if let Column::Param(name) = column {
-                names.push(name.clone());
+                names.insert(name.clone());
                 names.extend(self.rows.iter().filter_map(|row| row.cells.get(index)).flat_map(|cell| crate::expr::references(cell)));
             }
         }
         names.extend(self.rules.iter().flat_map(|rule| rule.parameter_references()));
-        names
+        names.into_iter().collect()
     }
 
     /// Append mapped columns/cells/rules atomically; source targets and active row remain intact.
@@ -344,6 +344,17 @@ mod tests {
         assert!(original_copy.clone_targets(&collision).is_err());
         assert_eq!(original_copy, original);
     }
+    /// A parameter many cells read is named once: the copy counts each name against its limit.
+    #[test]
+    fn a_table_names_each_parameter_once() {
+        let mut source = Document::default();
+        source.configs.columns = vec![Column::Param("w".into()), Column::Param("h".into())];
+        for row in ["Small", "Large"] {
+            source.add_configuration_row(row.into(), vec!["base + 1 mm".into(), "base".into()]).unwrap();
+        }
+        assert_eq!(source.configs.parameter_names(), ["base", "h", "w"]);
+    }
+
     /// The welds of a linked design are not copied, so a column that suppresses one is left out and
     /// named, and the cells after it stay with their columns.
     #[test]

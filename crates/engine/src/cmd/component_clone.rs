@@ -377,6 +377,9 @@ pub(super) struct Copied {
     pub parameters: BTreeMap<String, String>,
     pub config_maps: solidcraft_doc::config::ConfigCloneMaps,
     pub joints: BTreeMap<u64, u64>,
+    /// Why the parameters only the configuration table names were left behind, and with them
+    /// the table ([`Source::with_configs`]).
+    pub table_refused: Option<String>,
 }
 
 /// The rule a sheet metal feature names; `None` inside: the design's own default.
@@ -1324,6 +1327,7 @@ fn build_to(
     }
     // From another design, the user parameters the copy uses come along (and the ones they use),
     // renamed `w_2` where this design has a `w` already.
+    let mut table_refused = None;
     if origin.other_design {
         // The plastic rules that come along with the bodies use parameters too.
         let rules: Vec<_> = bodies
@@ -1372,19 +1376,9 @@ fn build_to(
         // A design copied into a component (Break Link) brings its joints and motion studies, which
         // follow its parameters, not this design's parameters of the same names.
         let part_expressions = part_expressions.chain(into.map(|_| motion_expressions(source)).unwrap_or_default());
-        copy_user_parameters(
-            &mut scratch,
-            source,
-            &feats,
-            rule_expressions
-                .chain(image_expressions)
-                .chain(mirror_expressions)
-                .chain(part_expressions)
-                .chain(move_expressions)
-                .chain(table_parameters)
-                .collect(),
-            &mut parameters,
-        )?;
+        let others: Vec<String> =
+            rule_expressions.chain(image_expressions).chain(mirror_expressions).chain(part_expressions).chain(move_expressions).collect();
+        table_refused = copy_parameters_with_table(&mut scratch, source, &feats, others, table_parameters, &mut parameters)?;
         for new in components.values() {
             if into == Some(*new) {
                 continue;
@@ -2471,7 +2465,7 @@ fn build_to(
     })?;
     let config_maps = solidcraft_doc::config::ConfigCloneMaps { features, components, bodies, parameters: parameters.clone() };
     let parameters = parameters.into_iter().filter(|(old, _)| source_parameters.get(old.as_str()).is_some_and(|p| !p.model)).collect();
-    Ok((scratch, out, Copied { parameters, config_maps, joints: joint_map }))
+    Ok((scratch, out, Copied { parameters, config_maps, joints: joint_map, table_refused }))
 }
 
 /// Give each cloned occurrence moved by a cloned `CapturePosition` feature a `base_transform`
@@ -2692,6 +2686,31 @@ fn rename_motion_parameters(doc: &mut Document, before: (usize, usize, usize), p
     a.joints.append(&mut copied.joints);
     a.links.append(&mut copied.links);
     a.studies.append(&mut copied.studies);
+}
+
+/// [`copy_user_parameters`] with those a configuration table names (`table`) too. Where only the
+/// table's don't fit, the others are copied without them and the reply says why.
+fn copy_parameters_with_table(
+    scratch: &mut Session,
+    source: &Document,
+    feats: &[Feature],
+    others: Vec<String>,
+    table: Vec<String>,
+    parameters: &mut BTreeMap<String, String>,
+) -> Result<Option<String>> {
+    if table.is_empty() {
+        return copy_user_parameters(scratch, source, feats, others, parameters).map(|()| None);
+    }
+    let before = parameters.clone();
+    let all = others.iter().cloned().chain(table).collect();
+    // It refuses before it changes `scratch`.
+    let Err(why) = copy_user_parameters(scratch, source, feats, all, parameters) else { return Ok(None) };
+    *parameters = before;
+    copy_user_parameters(scratch, source, feats, others, parameters)?;
+    Ok(Some(match why {
+        crate::EngineError::BadParams { msg, .. } => msg,
+        other => other.to_string(),
+    }))
 }
 
 /// The user parameters copied features use (their expressions, their dimensions' and those placing
