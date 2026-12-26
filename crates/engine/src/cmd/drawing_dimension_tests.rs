@@ -511,9 +511,10 @@ fn collide(a: &Aabb2, b: &Aabb2) -> bool {
 
 /// The issue's case (#29387): a chain and a baseline set added one after the other along the
 /// block's bottom, with no offset, put the second on the first one's dimension line, its texts on
-/// top of the chain's. The second now stands one set's spacing (7 mm at 3.5 mm text) farther out,
-/// and a length dimension of the bottom's first edge goes past both sets' lines. Nothing any of
-/// them draws lies on another's line or text. An offset given is kept as given.
+/// top of the chain's. The chain's short 10.00 stands on a row of its own, one set's spacing (7 mm at
+/// 3.5 mm text) past the chain's line, with no extension line through it. The baseline now stands one
+/// spacing past that row, and a length dimension of the bottom's first edge goes past both sets'
+/// lines. Nothing any of them draws lies on another's line or text. An offset given is kept as given.
 #[test]
 fn a_default_dimension_stands_clear_of_the_dimensions_already_on_its_side() {
     let (mut s, view) = notched_front_view();
@@ -521,7 +522,14 @@ fn a_default_dimension_stands_clear_of_the_dimensions_already_on_its_side() {
     let baseline = add(&mut s, view, json!({"baseline": {"origin": [0, 0, 0], "targets": [[20, 0, 0], [50, 0, 0]], "direction": "horizontal"}}));
     let length = add(&mut s, view, json!({"length": {"edge": [10, 0, 0]}}));
     let offsets: Vec<f64> = [&chain, &baseline, &length].iter().map(|added| added["record"]["offset_mm"].as_f64().unwrap()).collect();
-    assert_eq!(offsets, [-10.0, -17.0, -31.0], "below the block, each past the lines already there");
+    assert_eq!(offsets, [-10.0, -24.0, -38.0], "below the block, each past the lines already there");
+    let boxed = |line: Vec<Vec2>| line.into_iter().collect::<Aabb2>();
+    let extensions: Vec<Aabb2> = layout_lines(&chain, "extension_lines").into_iter().map(boxed).collect();
+    let numbers = laid_out(&chain).0;
+    assert!(
+        numbers.iter().all(|t| !extensions.iter().any(|l| l.min.x > t.min.x && l.max.x < t.max.x && l.min.y < t.max.y && t.min.y < l.max.y)),
+        "{chain}"
+    );
     let all = [&chain, &baseline, &length].map(laid_out);
     for (i, (texts, lines)) in all.iter().enumerate() {
         for (other_texts, other_lines) in all.iter().skip(i + 1) {

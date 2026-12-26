@@ -540,6 +540,7 @@ pub(crate) fn placed(
         first_end: new.first_end,
         second_end: new.second_end,
         extension_from_point: false,
+        numbers_on_one_line: false,
     };
     // Read before it is added: a dimension its view can't measure would show nothing. Its id is the
     // newest, so taking it out again leaves the record as it was.
@@ -1803,6 +1804,7 @@ impl DimensionDrag {
         alone_scene(&paper, centre, self.ready.on.size)?;
         let first = |role: LineRole| paper.layout.lines.iter().find(|(of, _)| *of == role).map(|(_, line)| line.as_slice());
         let line = match self.ready.dimension.kind {
+            // A chain's first member is always on the chain's own line ([`crate::drawing_chain_rows`]).
             DimensionKind::Chain { .. } | DimensionKind::Baseline { .. } => first(LineRole::Dimension).and_then(|line| line.first()),
             DimensionKind::Ordinate { .. } => first(LineRole::Extension).and_then(|line| line.last()),
             _ => {

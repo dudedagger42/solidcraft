@@ -128,6 +128,7 @@ pub(crate) fn plate() -> Drawing {
             first_end: None,
             second_end: None,
             extension_from_point: false,
+            numbers_on_one_line: false,
         })]);
     }
     let id = d.allocate_id(&mut id_source).unwrap();
