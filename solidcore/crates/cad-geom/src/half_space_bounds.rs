@@ -207,6 +207,17 @@ mod tests {
             at(0.0, 0.0, 0.0),
             at(5.0, 5.0, 5.0),
         );
+        // four planes meet in one point: the tip of a pyramid inside the cube
+        let (tip, s) = (at(3.7, 5.1, 7.3), 0.5f64.sqrt());
+        let roof = [(s, 0.0), (-s, 0.0), (0.0, s), (0.0, -s)].map(|(x, y)| {
+            let n = at(x, y, s);
+            (n, n.dot(tip))
+        });
+        close(
+            kept_box(&roof, &cube()),
+            at(0.0, 0.0, 0.0),
+            at(10.0, 10.0, 7.3),
+        );
     }
 
     #[test]
