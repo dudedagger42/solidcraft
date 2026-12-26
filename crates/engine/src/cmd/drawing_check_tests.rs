@@ -516,7 +516,7 @@ fn texts_of_two_views_drawn_over_each_other_are_listed_naming_each_other() {
     let (on_wide, on_narrow) = ([0.0, -17.32, 30.0], [0.0, -8.66, 90.0]);
     let wide = run(&mut s, "drawing.dimension.add", json!({"view": front, "kind": {"cylinder": {"face": on_wide}}}));
     let narrow = run(&mut s, "drawing.dimension.add", json!({"view": section, "kind": {"cylinder": {"face": on_narrow}}}));
-    assert_eq!((wide["text"].as_str(), narrow["text"].as_str()), (Some("Ø40.00"), Some("Ø20.00")), "{wide} {narrow}");
+    assert_eq!((wide["text"].as_str(), narrow["text"].as_str()), (Some("⌀40.00"), Some("⌀20.00")), "{wide} {narrow}");
     let reply = checked(&mut s, json!({}));
     let listed: Vec<&Value> = reply["findings"].as_array().unwrap().iter().filter(|f| f["kind"] == "overlapping_annotations").collect();
     let mut pair = [wide["dimension"].clone(), narrow["dimension"].clone()];
@@ -1587,6 +1587,109 @@ fn a_note_is_checked_where_its_alignment_puts_it() {
     run(&mut s, "drawing.note.edit", json!({"note": note, "set": {"align": "left", "at": [560, 60]}}));
     let reply = checked(&mut s, json!({}));
     assert_eq!(of_kind(&reply, "outside_sheet"), [named("note", &note)], "{reply}");
+}
+
+/// A note on the sheet is listed when its text lies over a view's lines, naming the view (#34905). The
+/// front view is a rectangle [200, 300] x [175, 185]: a 3.5 mm text inside it, or beside it, touches
+/// none of its lines and isn't listed; one across its left side is.
+#[test]
+fn a_note_over_a_views_lines_is_listed_and_one_on_blank_paper_is_not() {
+    let (mut s, front, _) = plate_views();
+    let add = json!({"anchor": {"sheet": "Sheet 1"}, "at": [210, 180], "content": "General notes"});
+    let note = run(&mut s, "drawing.note.add", add)["note"].clone();
+    for at in [[210, 180], [210, 200]] {
+        run(&mut s, "drawing.note.edit", json!({"note": note, "set": {"at": at}}));
+        let reply = checked(&mut s, json!({}));
+        assert_eq!(reply["findings"], json!([]), "{at:?}: {reply}");
+    }
+    run(&mut s, "drawing.note.edit", json!({"note": note, "set": {"at": [195, 180]}}));
+    let reply = checked(&mut s, json!({}));
+    let sheet = ids::encode(s.drawing("test").unwrap().sheets[0].id);
+    let why = format!("it is drawn over the lines of views: {}", front.as_str().unwrap());
+    let expected = json!([{"kind": "overlapping_views", "sheet": sheet, "object": {"kind": "note", "id": note}, "why": why}]);
+    assert_eq!(reply["findings"], expected, "{reply}");
+}
+
+/// A note's leader may cross the view it points at: from a text above the front view to the plate's
+/// bottom edge it runs over the top edge, and nothing is listed. The same note's text moved onto the
+/// top edge, 5 mm above the view's centre, is listed with its own view (#34905).
+#[test]
+fn a_notes_own_leader_over_its_view_is_not_listed_and_its_text_is() {
+    let (mut s, front, _) = plate_views();
+    let edge = json!({"edge": {"view": front, "edge": [50, 0, 0]}});
+    let note = run(&mut s, "drawing.note.add", json!({"anchor": edge, "at": [10, 30], "content": "Break"}))["note"].clone();
+    let reply = checked(&mut s, json!({}));
+    assert_eq!(reply["findings"], json!([]), "{reply}");
+    run(&mut s, "drawing.note.edit", json!({"note": note, "set": {"at": [10, 5]}}));
+    let reply = checked(&mut s, json!({}));
+    let why = format!("it is drawn over the lines of views: {}", front.as_str().unwrap());
+    assert_eq!(whys(&reply, "overlapping_views"), [("note".to_string(), note.as_str().unwrap().to_string(), why)], "{reply}");
+}
+
+/// A round view is met where its circle runs, not by the box round it: a letter in the middle of an
+/// 80 mm disc and one in the blank corner of its box (51 mm from the centre) aren't listed; one on its
+/// rim is (#34905).
+#[test]
+fn a_note_inside_a_circle_or_in_the_corner_of_its_box_is_not_listed() {
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"radius": 40, "height": 10, "base": [0, 0, 0], "axis": "Z", "body_name": "Disc"}));
+    run(&mut s, "drawing.create", json!({"omit_first_sheet_title_block": true}));
+    let top = json!({"sheet": "Sheet 1", "view": "top", "position_mm": [250, 180], "scale": "1:1"});
+    run(&mut s, "drawing.view.base", top);
+    let add = json!({"anchor": {"sheet": "Sheet 1"}, "at": [250, 180], "align": "centre", "content": "A"});
+    let note = run(&mut s, "drawing.note.add", add)["note"].clone();
+    for (at, over) in [([250, 180], false), ([286, 216], false), ([290, 180], true)] {
+        run(&mut s, "drawing.note.edit", json!({"note": note, "set": {"at": at}}));
+        let reply = checked(&mut s, json!({}));
+        let expected = if over { vec![named("note", &note)] } else { Vec::new() };
+        assert_eq!(of_kind(&reply, "overlapping_views"), expected, "{at:?}: {reply}");
+    }
+}
+
+/// A parts list whose bottom edge only touches the front view's top edge, y = 185, isn't listed; one
+/// 9 mm lower lies over the front view and the left view beside it, and names both (#34905).
+#[test]
+fn a_parts_list_over_views_is_listed_and_one_touching_a_view_is_not() {
+    let (mut s, front, left) = plate_views();
+    let list = |s: &mut Session, y: i32| {
+        let set = json!({"place": {"at": [170, y]}});
+        run(s, "drawing.table.add", json!({"sheet": "Sheet 1", "kind": "parts_list", "set": set}))["table"].clone()
+    };
+    // Its heading and its one row are 7 mm each. It starts at x = 170, over the left view's [120, 180], and is
+    // wider than the 30 mm to the front view's [200, 300].
+    list(&mut s, 199);
+    let reply = checked(&mut s, json!({}));
+    assert!(of_kind(&reply, "overlapping_views").is_empty(), "{reply}");
+    let over = list(&mut s, 190);
+    let reply = checked(&mut s, json!({}));
+    let mut views = [front, left];
+    views.sort_by_key(id);
+    let why = format!("it is drawn over the lines of views: {}, {}", views[0].as_str().unwrap(), views[1].as_str().unwrap());
+    assert_eq!(whys(&reply, "overlapping_views"), [("table".to_string(), over.as_str().unwrap().to_string(), why)], "{reply}");
+}
+
+/// The issue's case (#34905): a shaded isometric view with its edges, a note across the plate's long front
+/// edges and a parts list across its back right edge: both are listed. An "A" on the shaded top face, touching no
+/// line, isn't. Shaded without its edges the view is a picture alone, whose rectangle holds blank paper
+/// too, so nothing on it is listed.
+#[test]
+fn a_note_and_a_parts_list_over_a_shaded_views_edges_are_listed() {
+    let (mut s, _) = plate();
+    run(&mut s, "drawing.create", json!({"omit_first_sheet_title_block": true}));
+    let iso = json!({"sheet": "Sheet 1", "view": "iso", "position_mm": [250, 180], "scale": "1:1", "visual_style": "shaded_visible"});
+    let view = run(&mut s, "drawing.view.base", iso)["view"].clone();
+    let add = |s: &mut Session, at: [i32; 2], content: &str| {
+        run(s, "drawing.note.add", json!({"anchor": {"sheet": "Sheet 1"}, "at": at, "content": content}))["note"].clone()
+    };
+    let note = add(&mut s, [195, 180], "General notes");
+    add(&mut s, [236, 188], "A");
+    let set = json!({"place": {"at": [240, 190]}});
+    let table = run(&mut s, "drawing.table.add", json!({"sheet": "Sheet 1", "kind": "parts_list", "set": set}))["table"].clone();
+    let reply = checked(&mut s, json!({}));
+    assert_eq!(of_kind(&reply, "overlapping_views"), [named("note", &note), named("table", &table)], "{reply}");
+    run(&mut s, "drawing.view.edit", json!({"view": view, "set": {"visual_style": "shaded"}}));
+    let reply = checked(&mut s, json!({}));
+    assert!(of_kind(&reply, "overlapping_views").is_empty(), "{reply}");
 }
 
 /// A check made on a copy beside the window hands back what it drew: the next one draws nothing,

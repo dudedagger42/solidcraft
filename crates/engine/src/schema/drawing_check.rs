@@ -43,7 +43,8 @@ pub enum FindingKind {
     /// A view outside its sheet's drawing space or over its title block, or another object off the
     /// paper.
     OutsideSheet,
-    /// A view whose boundary shares paper area with another view on its sheet.
+    /// A view whose boundary shares paper area with another view on its sheet, or a dimension, note or
+    /// parts list drawn over a view.
     OverlappingViews,
     /// A dimension whose text shares paper area with another dimension's text, or has another's
     /// dimension line on it, on its sheet.
