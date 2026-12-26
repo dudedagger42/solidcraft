@@ -1987,7 +1987,8 @@ fn a_cut_with_a_corner_on_the_plates_line_under_a_bend_keeps_the_bend_beyond_it(
         ] {
             let want = (area - k * r * r / 2.0) * t + k * r * (PI / 2.0 - 1.0) * ((r + t) * (r + t) - r * r) / 2.0;
             let taken = whole - exact_volume(&cut_beside_a_flange(t, r, Some(cut)));
-            if (taken - want).abs() > 0.005 {
+            // Not a number where the plate can't be weighed.
+            if taken.is_nan() || (taken - want).abs() > 0.005 {
                 wrong.push(format!("{t} mm sheet, {what}: took {taken} of {want}"));
             }
         }

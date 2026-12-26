@@ -20,10 +20,10 @@ const TIP: f64 = 0.1;
 /// the first where the last ends when `closed`.
 ///
 /// Where two pieces leave their corner within [`TIP`] of the same way, but on the wrong sides of
-/// each other for where they go, both are made to leave it the same way: a line's, or a curve
-/// other than a cubic's, is kept, and between two cubics it is the middle of theirs. Only the
-/// control point next to the corner moves, by no more than the crossing was wide: every piece
-/// keeps its ends, and leaves its other end as it did.
+/// each other for where they go (as far from the corner as the nearer of their ends), both are
+/// made to leave it the same way: a line's, or a curve other than a cubic's, is kept, and between
+/// two cubics it is the middle of theirs. Only the control point next to the corner moves, by no
+/// more than the crossing was wide: every piece keeps its ends, and leaves its other end as it did.
 pub fn uncross_tips(segs: &mut [Seg2], closed: bool) {
     let n = segs.len();
     for k in 0..n {
@@ -53,7 +53,9 @@ fn uncrossed(a: &Seg2, b: &Seg2) -> Option<(Seg2, Seg2)> {
         a.start_tangent().normalized()?,
         b.start_tangent().normalized()?,
     );
-    let (to_a, to_b) = (a.end() - a.start(), b.end() - b.start());
+    // Equally far from the corner: a long piece's end says nothing of its side next to a short one.
+    let reach = a.end().dist(a.start()).min(b.end().dist(b.start()));
+    let (to_a, to_b) = (towards(a, reach), towards(b, reach));
     let turn = way_a.cross(way_b);
     if way_a.dot(way_b) <= 0.0 || turn.abs() > TIP || turn * to_a.cross(to_b) >= 0.0 {
         return None;
@@ -65,6 +67,24 @@ fn uncrossed(a: &Seg2, b: &Seg2) -> Option<(Seg2, Seg2)> {
         _ => return None,
     };
     Some((leaving(a, way), leaving(b, way)))
+}
+
+/// From the start of `s` to where it is `reach` away from it; to its end where that is no farther.
+fn towards(s: &Seg2, reach: f64) -> Vec2 {
+    let from = s.start();
+    let (mut near, mut far) = (0.0, 1.0);
+    if s.end().dist(from) > reach {
+        for _ in 0..40 {
+            let mid = (near + far) * 0.5;
+            if s.point_at(mid).dist(from) < reach {
+                near = mid;
+            } else {
+                far = mid;
+            }
+        }
+        return s.point_at(far) - from;
+    }
+    s.end() - from
 }
 
 /// `s` leaving its start along the unit `way`, as far as it did; anything but a cubic as it is.
@@ -145,6 +165,55 @@ mod tests {
         uncross_tips(&mut segs, false);
         assert!(leftmost(&segs[1]) >= 0.0, "{:?}", segs[1]);
         assert!(leftmost(&mirror(segs[0])) >= 0.0, "{:?}", segs[0]);
+    }
+
+    /// The arc's far end lies to the right of the short curve's, but next to it the curve is on
+    /// the right.
+    #[test]
+    fn a_curve_that_swings_over_a_longer_arc_leaves_along_the_arc() {
+        let arc = Seg2::Arc {
+            center: pt(10.0, 0.0),
+            radius: 10.0,
+            start: std::f64::consts::PI,
+            sweep: -1.0,
+        };
+        let outside = |s: &Seg2| {
+            (0..=1000)
+                .map(|k| s.point_at(f64::from(k) / 1000.0).dist(pt(10.0, 0.0)) - 10.0)
+                .fold(f64::NEG_INFINITY, f64::max)
+        };
+        let curve = bending(-0.001);
+        assert!(outside(&curve) > 1e-5, "it crosses the arc as fitted");
+        let mut segs = [arc.reversed(), curve];
+        uncross_tips(&mut segs, false);
+        assert!(outside(&segs[1]) < 1e-9, "{:?}", segs[1]);
+        assert_eq!(segs[0], arc.reversed());
+    }
+
+    /// A short arc and a long curve that stays on its left, though its end lies to the right of
+    /// the way to the arc's.
+    #[test]
+    fn a_curve_that_stays_on_its_side_of_a_shorter_arc_is_kept() {
+        let arc = Seg2::Arc {
+            center: pt(-1.0, 0.0),
+            radius: 1.0,
+            start: 0.0,
+            sweep: 0.01,
+        };
+        let curve = Seg2::Cubic {
+            p0: pt(0.0, 0.0),
+            p1: pt(-0.001, 0.2),
+            p2: pt(-0.04, 0.35),
+            p3: pt(-0.001, 0.5),
+        };
+        let back = Seg2::Line {
+            a: curve.end(),
+            b: arc.end(),
+        };
+        let segs = vec![arc.reversed(), curve, back];
+        let mut got = segs.clone();
+        uncross_tips(&mut got, true);
+        assert_eq!(got, segs);
     }
 
     #[test]
