@@ -2280,8 +2280,9 @@ pub fn drag_to(app: &mut SolveApp, to: Vec2) {
             }
             Dragged::Weld { id, plane, run, side, arrow } => {
                 let elbow = plane.to_world(*from + by);
-                let offset = solidcraft_feature_weld::symbol_place::offset(*run, *side, *arrow, elbow.into());
-                let _ = app.session.execute("weld.symbol.place", &json!({"id": id, "offset": offset}));
+                if let Some(offset) = solidcraft_feature_weld::symbol_place::offset(*run, *side, *arrow, elbow.into()) {
+                    let _ = app.session.execute("weld.symbol.place", &json!({"id": id, "offset": offset}));
+                }
             }
             Dragged::WeldArrow { id, length, .. } => {
                 let along = ((*from + by).x / length).clamp(0.0, 1.0);
