@@ -570,6 +570,8 @@ pub struct ViewportState {
 
     /// Snap points woken by the last edge or face hovered (`snap_wake`).
     pub woken: crate::snap_wake::Woken,
+    /// The body picks are kept to (`pick_lock`).
+    pub(crate) pick_lock: crate::pick_lock::PickLock,
     /// Every point woken while this dialog is open, with the item that woke it, so a pick can
     /// be saved as the snap point it is after other points have woken (`snap_wake::snapped`).
     pub snapped: Vec<(Sel, solidcraft_engine::snap::SnapPoint)>,
@@ -7487,6 +7489,7 @@ fn pick_cached_with(app: &mut SolveApp, proj: &Proj, pos: Pos2, feedback: Option
         app.session.visibility.hidden_profiles.hash(&mut h);
     }
     crate::snap_wake::pivot_face(app).is_some().hash(&mut h);
+    crate::pick_lock::body(app).hash(&mut h);
     crate::dialogs_align::faces_over_snaps(app).hash(&mut h);
     crate::hole_place::snapping(app).hash(&mut h);
     crate::drag_snap::suppressed().hash(&mut h);
@@ -7904,7 +7907,10 @@ impl Iterator for BodyIndices {
 /// pick goes through here, so clicks, tool picks, snaps, the hover and Select Other all follow it.
 fn scoped_hits(app: &SolveApp, proj: &Proj, pos: Pos2, options: PickOptions<'_>) -> Option<Vec<Hit>> {
     let tool = options.tool.or(app.tool.as_ref());
-    pick_hits(app, proj, pos, options).map(|hits| crate::sketch_pick_scope::keep_inside(app, tool, crate::tools::circles_whole(app, tool, hits)))
+    pick_hits(app, proj, pos, options).map(|mut hits| {
+        hits.retain(|hit| crate::pick_lock::takes(app, hit));
+        crate::sketch_pick_scope::keep_inside(app, tool, crate::tools::circles_whole(app, tool, hits))
+    })
 }
 
 fn pick_hits(app: &SolveApp, proj: &Proj, pos: Pos2, options: PickOptions<'_>) -> Option<Vec<Hit>> {
@@ -7960,7 +7966,8 @@ fn pick_hits(app: &SolveApp, proj: &Proj, pos: Pos2, options: PickOptions<'_>) -
     let sketches = if through { st.sketches.iter().map(|s| s.feature).collect() } else { visible_sketches(app) };
     // A body no face, edge or vertex of is picked: one not shown, unless the pick sees through,
     // and what the open Weld panel draws that is no part ([`weld_ghost`]), whichever the pick.
-    let passed_over = |name: &str| if through { weld_ghost(app, name) } else { !body_shown(app, name) };
+    // Nor of any but the body picks are locked to.
+    let passed_over = |name: &str| crate::pick_lock::passes_over(app, name) || if through { weld_ghost(app, name) } else { !body_shown(app, name) };
     let mut hits = Vec::new();
     let (o, d) = proj.ray(pos);
     // MID is an idle sketch selection target. Tools and dialogs keep their existing picks.
@@ -13436,6 +13443,9 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
         let moving_view = button_down && (primary_nav.is_some() || mode.is_some() || middle || secondary_down);
         let busy_dragging = manipulator_dragging || crate::ui_kit::is_scrubbing(ui.ctx()) || moving_view;
         app.preview.rolled_back = preview_should_roll_back(app, preview_held, platform, busy_dragging);
+        let lock_held = crate::tool_modifiers::preview_reselect(app.preferences.preview_reselect_modifier, preview_held, platform, false);
+        let other_key = ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, .. })));
+        crate::pick_lock::update(app, lock_held, busy_dragging || other_key);
     }
     let proj = projection(app, rect);
     let skip_picking = crate::pattern_skip::active(app);

@@ -1,0 +1,8 @@
+{
+  "en": {
+    "snap.locked_to_body": "Picking only on {body}. Press {key} again to pick on every body."
+  },
+  "de": {
+    "snap.locked_to_body": "Auswahl nur auf {body}. {key} erneut drücken, um auf allen Körpern auszuwählen."
+  }
+}
