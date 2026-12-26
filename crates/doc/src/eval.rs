@@ -31475,7 +31475,7 @@ fn with_named_face_points(doc: &Document, vals: &BTreeMap<String, Value>, state:
         if n.is_empty() {
             continue;
         }
-        let kept = f.piece_bounds.iter().find(|w| w.face == *n && w.at == *p);
+        let kept = f.piece_bounds.iter().find(|w| w.face == *n);
         // A pick of a face that was whole stands for its pieces in a list that names one piece too.
         let whole_pick = kept.is_some_and(|w| w.bounds.is_empty());
         let follows = follows_whole_faces || whole_pick;
@@ -42892,12 +42892,12 @@ pub fn offset_face_piece_bounds(doc: &Document, st: &ModelState, kind: &FeatureK
         return Vec::new();
     }
     let Ok(input) = face_point_state(doc, st, kind, comp) else { return Vec::new() };
-    let pick = |(slot, (at, name)): (usize, (&Vec3, &String))| {
+    let pick = |(slot, name): (usize, &String)| {
         let body = kind.face_slot_body(slot).or_else(|| kind.face_body());
         let bounds = crate::name_lookup::pick_bounds(&input, body, name)?;
-        Some(crate::PieceBounds { face: name.clone(), at: *at, bounds })
+        Some(crate::PieceBounds { face: name.clone(), bounds })
     };
-    kind.face_points().iter().zip(names).enumerate().filter_map(pick).collect()
+    names.iter().enumerate().filter_map(pick).collect()
 }
 
 /// The walls of each sheet of a Midsurface that `kind`'s face points pick ([`Feature::sheet_walls`]),

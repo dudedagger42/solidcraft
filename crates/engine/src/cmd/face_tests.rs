@@ -1035,6 +1035,79 @@ fn offset_face_keeps_its_piece_when_a_later_groove_takes_the_faces_name() {
     assert!(refused.len() == 1 && refused[0].contains("reselect it"), "the picked face is gone: {refused:?}");
 }
 
+/// A 129.879 x 67.188 x 29.622 plate with round groove `First` in its top.
+#[cfg(feature = "solidcore")]
+fn plate_with_a_groove() -> Session {
+    let mut s = Session::default();
+    run(
+        &mut s,
+        "solid.box",
+        json!({"corner": [0, 0, 0], "length": 129.879, "width": 67.188, "height": 29.622, "operation": "new", "body_name": "P"}),
+    );
+    run(
+        &mut s,
+        "solid.torus",
+        json!({"center": [32, 33.594, 29.622], "major": 12.003, "minor": 2.427, "operation": "cut", "targets": ["P"], "name": "First"}),
+    );
+    s
+}
+
+/// #40984: a hole in the picked face, added after the pick or gone after it, leaves it the picked
+/// face, though it then touches no more of the saved faces than the piece outside the groove.
+#[cfg(feature = "solidcore")]
+#[test]
+fn offset_face_keeps_its_piece_when_a_hole_in_it_comes_or_goes() {
+    let d = 0.767;
+    let picked = groove_layer(12.003, 2.427, d, -1.0);
+    // The hole, r 2 and 3 deep, has already taken its part of the layer.
+    let holed = picked - PI * 4.0 * d;
+    let hole = json!({"base": [32, 33.594, 26.622], "radius": 2, "height": 3, "operation": "cut", "targets": ["P"], "name": "Hole"});
+    for (there_at_the_pick, pick) in [(false, json!([[32.5, 34.594, 29.622]])), (true, json!([[37, 33.594, 29.622]]))] {
+        let mut s = plate_with_a_groove();
+        run(&mut s, "solid.cylinder", hole.clone());
+        run(&mut s, "timeline.suppress", json!({"feature": "Hole", "suppressed": !there_at_the_pick}));
+        run(&mut s, "solid.offset_face", json!({"body": "P", "faces": pick, "distance": -0.767, "name": "Lower"}));
+        lower_takes(&mut s, if there_at_the_pick { holed } else { picked }, "as picked");
+        run(&mut s, "timeline.suppress", json!({"feature": "Hole", "suppressed": there_at_the_pick}));
+        lower_takes(&mut s, if there_at_the_pick { picked } else { holed }, "the hole changed after the pick");
+    }
+}
+
+/// #40984: without the groove the top is whole and was not picked: Offset Face asks for the face
+/// again, and has it back with the groove.
+#[cfg(feature = "solidcore")]
+#[test]
+fn offset_face_does_not_take_the_whole_top_when_its_groove_is_gone() {
+    let mut s = plate_with_a_groove();
+    run(&mut s, "solid.offset_face", json!({"body": "P", "faces": [[32.5, 34.594, 29.622]], "distance": -0.767, "name": "Lower"}));
+    run(&mut s, "timeline.suppress", json!({"feature": "First", "suppressed": true}));
+    s.refresh();
+    let refused = failures(&s);
+    assert!(refused.len() == 1 && refused[0].contains("reselect it"), "the top is whole again: {refused:?}");
+    run(&mut s, "timeline.suppress", json!({"feature": "First", "suppressed": false}));
+    lower_takes(&mut s, groove_layer(12.003, 2.427, 0.767, -1.0), "the groove back");
+}
+
+/// #40984: moved with its body into a component placed elsewhere, the pick's point moves too, and
+/// Offset Face still keeps its piece when the later groove comes in.
+#[cfg(feature = "solidcore")]
+#[test]
+fn offset_face_keeps_its_piece_after_a_move_to_another_component() {
+    let mut s = grooved_plate(json!([[32.5, 34.594, 29.622]]), ([90.0, 33.594, 29.622], 9.041, 2.526), true);
+    run(&mut s, "timeline.suppress", json!({"feature": "Later", "suppressed": true}));
+    let part = run(&mut s, "component.create", json!({"name": "Part", "activate": false}))["component"].as_u64().unwrap();
+    let placed = s.doc.occurrence_of(part).map(|o| o.id).unwrap();
+    run(
+        &mut s,
+        "occurrence.move",
+        json!({"occurrence": placed, "translate": [100, 0, 0], "axis": [0, 0, 1], "angle": "90 deg", "capture": true, "move_grounded": true}),
+    );
+    let features: Vec<String> = s.doc.features.iter().map(|f| f.name.clone()).collect();
+    run(&mut s, "component.move_features", json!({"features": features, "component": part}));
+    run(&mut s, "timeline.suppress", json!({"feature": "Later", "suppressed": false}));
+    lower_takes(&mut s, groove_layer(12.003, 2.427, 0.767, -1.0), "moved, with the later groove");
+}
+
 /// #40984: the whole bottom, picked with the face inside the groove, stays the whole bottom when a
 /// later groove splits it.
 #[cfg(feature = "solidcore")]

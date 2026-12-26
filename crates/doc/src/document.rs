@@ -7538,13 +7538,12 @@ pub struct SheetWalls {
 }
 
 /// A pick of an Offset Face that means one piece by a split face's own name
-/// ([`Feature::piece_bounds`]): the pick, as the name in `face_names` and its point, and the names
-/// of the faces that shared an edge with the face picked. A pick with another name or point is
-/// another pick, and this says nothing of it.
+/// ([`Feature::piece_bounds`]): the pick, as the name in `face_names`, and the names of the faces
+/// that shared an edge with the face picked. One list can't hold a face's own name for two pieces,
+/// so the name says which pick it is, also after the pick's point has moved with the feature.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PieceBounds {
     pub face: String,
-    pub at: Vec3,
     /// Sorted, each the name of the whole face (no piece qualifiers). Empty: the face picked was
     /// whole, and the pick stands for every piece it is split into later.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
