@@ -1770,14 +1770,9 @@ pub(crate) fn sync_step_structure(
             }
         }
     }
-    // The place a body had in the file's parts goes with it. What else is recorded under its name
-    // stays where a feature of this design holds that name for material a cut kept or a join split off.
-    let made: BTreeSet<&String> = built.values().chain(doc.features.iter().flat_map(|f| f.body_names.iter())).collect();
-    let unplaced: BTreeSet<String> = old.names.iter().filter(|n| !n.is_empty() && !made.contains(n) && ownable(&*doc, n)).cloned().collect();
-    let held: BTreeSet<&String> = doc.features.iter().flat_map(|f| f.stored_body_names()).collect();
-    let gone: BTreeSet<String> = unplaced.iter().filter(|n| !held.contains(n)).cloned().collect();
-    doc.body_components.retain(|name, _| !unplaced.contains(name));
-    doc.body_offsets.retain(|name, _| !unplaced.contains(name));
+    let kept_names: BTreeSet<&String> = built.values().chain(doc.features.iter().flat_map(|f| f.stored_body_names())).collect();
+    let gone: BTreeSet<String> = old.names.iter().filter(|n| !n.is_empty() && !kept_names.contains(n) && ownable(&*doc, n)).cloned().collect();
+    doc.body_components.retain(|name, _| !gone.contains(name));
     doc.forget_bodies(&gone);
 
     // Parts the file no longer has, parts inside before what holds them.
