@@ -3382,7 +3382,7 @@ pub fn side_flips_from_stored(solved: &Sketch, stored: &Sketch) -> Vec<String> {
 
 /// Which orientations [`flips`] compares.
 #[derive(Clone, Copy, PartialEq)]
-enum Turned {
+pub(crate) enum Turned {
     /// The sides and turns a value edit keeps too ([`orients`]).
     Sides,
     /// The senses of parallel and perpendicular lines ([`senses`]).
@@ -3473,7 +3473,7 @@ pub fn solve_after_link_move(sk: &mut Sketch, stored: &Sketch, old: &DrivingValu
 
 /// One walk of [`solve_after_link_move`], each step keeping what `keep` names. `stopped` is set where a
 /// step kept everything but the side of a level or upright line.
-fn walk_links(sk: &mut Sketch, stored: &Sketch, old: &DrivingValues, analysis: Analysis, keep: Turned, stopped: &mut bool) -> Option<SolveReport> {
+pub(crate) fn walk_links(sk: &mut Sketch, stored: &Sketch, old: &DrivingValues, analysis: Analysis, keep: Turned, stopped: &mut bool) -> Option<SolveReport> {
     let aligned = sk.points.len() == stored.points.len() && sk.points.iter().zip(&stored.points).all(|(p, q)| p.id == q.id);
     if !aligned || sk.curves.len() != stored.curves.len() {
         return None;

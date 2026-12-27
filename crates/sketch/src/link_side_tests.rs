@@ -845,3 +845,67 @@ fn a_circle_the_links_take_across_a_level_line_is_not_reported() {
     let (t, _) = sk.curves[tangent].kind.ends().unwrap();
     assert!((sk.points[t].pos.y - 103.0).abs() < 1e-6, "{:?}", sk.points[t].pos);
 }
+
+/// Scratch probe, not for the PR: which moves need the walk, and whether each kind of walk gets there.
+#[test]
+fn probe_second_walk() {
+    use crate::solver::{Turned, walk_links};
+    let v = Vec2::new;
+    let ends = [
+        (170.0, -20.0), (170.0, -15.0), (160.0, -20.0), (120.0, -40.0), (190.0, -5.0), (195.0, -20.0), (150.0, -3.0), (-300.0, -250.0), (-60.0, -130.0),
+    ];
+    let line_y = |sk: &Sketch, l: usize| sk.points[sk.curves[l].kind.ends().unwrap().0].pos.y;
+    let bore0 = bore();
+    let tangent0 = tangent_on_circle(0.0);
+    let mut moves: Vec<(u8, f64, f64)> = vec![(0, 0.0, 0.0)];
+    moves.extend([100.0, -100.0, 2000.0, 30.0, -8.0].map(|y| (1, 0.0, y)));
+    moves.extend([(0.0, 1000.0), (30.0, 40.0), (0.0, 15.0), (-108.0, 213.7), (-240.0, 0.0), (0.0, -100.0)].map(|(x, y)| (2, x, y)));
+    for (base, x, y) in moves {
+        for (ex, ey) in ends {
+            let mut stored = match base {
+                0 => Sketch::new(),
+                1 => tangent0.0.clone(),
+                _ => bore0.sk.clone(),
+            };
+            let (end, b, round) = circle_on_a_level_line(&mut stored);
+            let old = stored.driving_values();
+            let mut sk = stored.clone();
+            match base {
+                0 => {}
+                1 => assert!(!sk.update_link(&tangent0.1, &[LinkGeom::Circle(v(0.0, y), 3.0)]).unwrap()),
+                _ => bore0.moved(&mut sk, x, y),
+            }
+            assert!(!sk.update_link(&end, &[LinkGeom::Point(v(ex, ey))]).unwrap());
+            let shows = |sk: &Sketch| {
+                let r = match sk.curves[round].kind {
+                    CurveKind::Circle { r, .. } => r,
+                    _ => f64::NAN,
+                };
+                let there = sk.points[b].pos.dist(v(ex, 0.0)) < 1e-6 && (r - ey.abs()).abs() < 1e-6;
+                let own = match base {
+                    0 => true,
+                    1 => (line_y(sk, tangent0.2) - y - 3.0).abs() < 1e-6,
+                    _ => {
+                        let dir = |l: usize| {
+                            let (a, b) = sk.curves[l].kind.ends().unwrap();
+                            sk.points[b].pos - sk.points[a].pos
+                        };
+                        dir(bore0.line).y > 0.0 && dir(bore0.chord).x < 0.0
+                    }
+                };
+                format!("across={there} own={own}")
+            };
+            let before = sk.positions_in(&stored);
+            let mut jump = sk.clone();
+            let report = solve_after_edit(&mut jump, &old, before.as_deref());
+            let (all, sides) = (flips_from_stored(&jump, &stored), side_flips_from_stored(&jump, &stored));
+            let mut line = format!("PROBE {base} ({x}, {y}) end ({ex}, {ey}) jump ok={} {} flips={all:?} sides={sides:?}", report.ok(), shows(&jump));
+            for (name, keep) in [("axes", Turned::WithAxes), ("both", Turned::Both)] {
+                let (mut walk, mut stopped) = (jump.clone(), false);
+                let there = walk_links(&mut walk, &stored, &old, Analysis::Full, keep, &mut stopped).is_some();
+                line += &format!(" | {name} there={there} stopped={stopped} {}", if there { shows(&walk) } else { String::new() });
+            }
+            println!("{line}");
+        }
+    }
+}
