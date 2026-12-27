@@ -637,7 +637,7 @@ fn keep_dimension_start(s: &mut Session, name: &str) {
         }
         // Holding the start can turn a corner over (a bevel beside the line, #41635) that the
         // solve without it keeps: then that one places the sketch, when the design evaluates.
-        if turns_a_corner(&trial, &reference) {
+        if false && turns_a_corner(&trial, &reference) {
             let mut free = stored.clone();
             let keeps = s
                 .doc
