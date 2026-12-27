@@ -116,14 +116,14 @@ impl Sketch {
             return Err(shape_changed());
         }
         // The curves without one that return where the offset lost one.
-        let mut lost = self.lost_curves_of(record).to_vec();
-        let lost_runs: Vec<Option<Run>> = lost.iter().map(|curve| curve.run(raw)).collect();
+        let mut remembered = self.lost_curves_of(record).to_vec();
+        let lost_runs: Vec<Option<Run>> = remembered.iter().map(|curve| curve.run(raw)).collect();
         let absent = Run::new();
-        let lost_runs: Vec<_> = lost.iter().zip(&lost_runs).map(|(curve, run)| (Some(curve.kind), run.as_ref().unwrap_or(&absent))).collect();
+        let lost_runs: Vec<_> = remembered.iter().zip(&lost_runs).map(|(curve, run)| (Some(curve.kind), run.as_ref().unwrap_or(&absent))).collect();
         let added: Vec<_> = new.iter().zip(&mates).filter(|(_, mate)| mate.is_none()).map(|(curve, _)| *curve).collect();
         let returned: Vec<Option<String>> =
-            pair(&added, &lost_runs).into_iter().map(|k| k.and_then(|k| lost.get(k)).map(|curve| curve.id.clone())).collect();
-        lost.retain(|curve| !returned.iter().flatten().any(|id| *id == curve.id));
+            pair(&added, &lost_runs).into_iter().map(|k| k.and_then(|k| remembered.get(k)).map(|curve| curve.id.clone())).collect();
+        remembered.retain(|curve| !returned.iter().flatten().any(|id| *id == curve.id));
 
         // The junctions of the new curves, shared as `add_fitted` shares them.
         let mut junctions: Vec<Vec2> = Vec::new();
@@ -215,7 +215,7 @@ impl Sketch {
         // stay kept, so no new curve takes one.
         for (i, (_, run)) in old.iter().enumerate() {
             let Some(curve) = curves.get(i).filter(|c| removed.contains(c)).and_then(|c| self.curves.get(*c)) else { continue };
-            lost.extend(OffsetCurveKind::of(&curve.kind).and_then(|kind| LostOffsetCurve::new(&was, curve.id.clone(), kind, run)));
+            remembered.extend(OffsetCurveKind::of(&curve.kind).and_then(|kind| LostOffsetCurve::new(&was, curve.id.clone(), kind, run)));
         }
         for kept in &mut self.lost_offset_curves {
             kept.curves.retain(|curve| !plans.iter().any(|plan| plan.id.as_ref() == Some(&curve.id)));
@@ -301,7 +301,7 @@ impl Sketch {
         }
         self.drop_curves(&removed);
         self.remove_points(&gone.into_iter().collect::<Vec<_>>());
-        self.keep_lost_curves(record, &survivor, lost);
+        self.keep_lost_curves(record, &survivor, remembered);
         Ok(())
     }
 
