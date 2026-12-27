@@ -59,46 +59,6 @@ fn pair(new: &[(&Out, &Run)], old: &[(Option<OffsetCurveKind>, &Run)]) -> Vec<Op
     mates
 }
 
-/// Whether `run` covers at least half of `was`.
-fn covers(run: &Run, was: &Run) -> bool {
-    let whole = overlap(was, was);
-    whole > 0.0 && overlap(run, was) >= 0.5 * whole
-}
-
-/// Where a new curve is several old ones in one, the parts one curve was split in, it is the one
-/// made first, whichever is longer by now: that one was there before the split.
-fn prefer_first_made(mates: &mut [Option<usize>], new: &[(&Out, &Run)], old: &[(Option<OffsetCurveKind>, &Run)], ids: &[&str]) {
-    for (j, (out, run)) in new.iter().enumerate() {
-        let part = |i: usize| old.get(i).is_some_and(|(kind, was)| *kind == Some(out.kind()) && covers(run, was));
-        let Some(mate) = mates.get(j).copied().flatten().filter(|mate| part(*mate)) else { continue };
-        let parts = (0..old.len()).filter(|i| (*i == mate || !mates.contains(&Some(*i))) && part(*i));
-        // Ids of one prefix are numbered as they are made.
-        let first = parts.min_by_key(|i| ids.get(*i).map(|id| (id.len(), *id)));
-        if let Some(slot) = mates.get_mut(j) {
-            *slot = first;
-        }
-    }
-}
-
-/// Where a held curve is split and one of its parts was lost before, that part is left to the
-/// lost curve, and the held one is the longest part no lost curve was.
-fn leave_parts_to_lost(
-    mates: &mut [Option<usize>],
-    new: &[(&Out, &Run)],
-    held: &[(Option<OffsetCurveKind>, &Run)],
-    lost: &[(Option<OffsetCurveKind>, &Run)],
-) {
-    let claimed: Vec<bool> = new.iter().map(|(out, run)| lost.iter().any(|(kind, was)| *kind == Some(out.kind()) && covers(run, was))).collect();
-    for (j, _) in claimed.iter().enumerate().filter(|(_, claimed)| **claimed) {
-        let Some((kind, was)) = mates.get(j).copied().flatten().and_then(|mate| held.get(mate)) else { continue };
-        let rest = new.iter().zip(&claimed).enumerate().filter(|(k, (_, claimed))| !**claimed && mates.get(*k) == Some(&None));
-        let shared = rest.filter(|(_, ((out, _), _))| *kind == Some(out.kind())).map(|(k, ((_, run), _))| (overlap(run, was), k));
-        if let Some((_, k)) = shared.filter(|(common, _)| *common > 1e-9).max_by(|a, b| a.0.total_cmp(&b.0)) {
-            mates.swap(j, k);
-        }
-    }
-}
-
 impl Sketch {
     /// The new distance's fit in `mode`, holding no curve's form.
     fn refit(&self, raw: &Raw, mode: Mode) -> Result<Vec<Fitted>> {
@@ -151,8 +111,7 @@ impl Sketch {
             })
             .collect::<Result<Vec<_>>>()?;
         let held_runs: Vec<_> = held.iter().map(OffsetCurveKind::of).zip(old.iter().map(|(_, run)| *run)).collect();
-        let mut mates = pair(&new, &held_runs);
-        prefer_first_made(&mut mates, &new, &held_runs, &record.outputs.iter().map(String::as_str).collect::<Vec<_>>());
+        let mates = pair(&new, &held_runs);
         if mates.iter().all(Option::is_none) {
             return Err(shape_changed());
         }
@@ -161,11 +120,9 @@ impl Sketch {
         let lost_runs: Vec<Option<Run>> = remembered.iter().map(|curve| curve.run(raw)).collect();
         let absent = Run::new();
         let lost_runs: Vec<_> = remembered.iter().zip(&lost_runs).map(|(curve, run)| (Some(curve.kind), run.as_ref().unwrap_or(&absent))).collect();
-        leave_parts_to_lost(&mut mates, &new, &held_runs, &lost_runs);
         let added: Vec<_> = new.iter().zip(&mates).filter(|(_, mate)| mate.is_none()).map(|(curve, _)| *curve).collect();
-        let mut returned = pair(&added, &lost_runs);
-        prefer_first_made(&mut returned, &added, &lost_runs, &remembered.iter().map(|curve| curve.id.as_str()).collect::<Vec<_>>());
-        let returned: Vec<Option<String>> = returned.into_iter().map(|k| k.and_then(|k| remembered.get(k)).map(|curve| curve.id.clone())).collect();
+        let returned: Vec<Option<String>> =
+            pair(&added, &lost_runs).into_iter().map(|k| k.and_then(|k| remembered.get(k)).map(|curve| curve.id.clone())).collect();
         remembered.retain(|curve| !returned.iter().flatten().any(|id| *id == curve.id));
 
         // The junctions of the new curves, shared as `add_fitted` shares them.
