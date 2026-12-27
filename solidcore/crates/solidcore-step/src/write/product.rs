@@ -619,28 +619,15 @@ fn head(header: &Header) -> String {
     text
 }
 
-/// How many times looser than the accuracy a body states its loosest edge or vertex may be. The
-/// record check refuses one from 1000 times the body's tolerance (`SmBrep::Test #59`, #82). An
-/// edge of a valid body lies off its faces by up to half its tolerance, and the kernel may raise
-/// it to four times that gap: 200 times the accuracy at most.
-const LOOSEST_OVER_ACCURACY: f64 = 100.0;
-
-/// The accuracy a body is written with, at least [`MIN_UNCERTAINTY`]: the largest of its record's
-/// tolerance, a hundredth ([`LOOSEST_OVER_ACCURACY`]) of its loosest edge's or vertex's, and what
-/// a reader needs to cover the vertices that lie off their edges' ends
-/// ([`crate::assembly::accuracy_for_vertices`]). Never more than its loosest tolerance.
-///
-/// STEP keeps no tolerance per edge, and a reader takes the one accuracy for every face of the
-/// body. The loosest tolerance itself merged every detail smaller than one loose corner's gap
-/// (#42543). The record's alone may be so much finer than a loose edge (#11997), or than a
-/// vertex's gap (#22579), that a reader refuses the body.
+/// A body's accuracy: the loosest tolerance of its record, edges and vertices, at least
+/// [`MIN_UNCERTAINTY`]. STEP keeps no tolerance per edge, so an edge that lies off its faces (an
+/// intersection curve fitted within its tolerance) is only as good as its context says (#11997).
 fn accuracy(r: &Brep) -> f64 {
-    let own = if r.tolerance.is_finite() { r.tolerance.max(MIN_UNCERTAINTY) } else { MIN_UNCERTAINTY };
-    let loosest = r.edges.iter().map(|e| e.tolerance).chain(r.vertices.iter().map(|v| v.tolerance)).filter(|t| t.is_finite()).fold(own, f64::max);
-    if loosest <= own {
-        return own;
-    }
-    crate::assembly::accuracy_for_vertices(r, own.max(loosest / LOOSEST_OVER_ACCURACY)).min(loosest)
+    std::iter::once(r.tolerance)
+        .chain(r.edges.iter().map(|e| e.tolerance))
+        .chain(r.vertices.iter().map(|v| v.tolerance))
+        .filter(|t| t.is_finite())
+        .fold(MIN_UNCERTAINTY, f64::max)
 }
 
 /// A geometric representation context `Context #number` in millimetres, radians and steradians
@@ -1289,8 +1276,7 @@ mod tests {
     /// Each body is written in a context that states its own accuracy, not the loosest of the
     /// bodies beside it: a box beside a box with an edge 0.3 mm off its faces was written as good
     /// to 0.3 mm, and a reader took both as only that good (an Insert Design of the two read the
-    /// first back at 0.3 mm). The loose box is good to a hundredth of its loose edge's tolerance
-    /// (#42543). The file's context still states the loosest, runs of bodies as
+    /// first back at 0.3 mm). The file's context still states the loosest, runs of bodies as
     /// accurate share a context, and a file whose bodies are all as accurate has the one context
     /// it had.
     #[test]
@@ -1306,32 +1292,17 @@ mod tests {
         let strings = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
         assert_eq!(
             solids_by_context(&text),
-            vec![(Some(own), strings(&["Twin", "Third"])), (Some(0.3 / 100.0), strings(&["Loose"])), (Some(own), strings(&["Tight"]))],
+            vec![(Some(own), strings(&["Twin", "Third"])), (Some(0.3), strings(&["Loose"])), (Some(own), strings(&["Tight"]))],
             "{text}"
         );
         assert_eq!(text.matches("GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT(").count(), 2, "{text}");
         let ex = p21::parse(&text).unwrap();
         let shape = ex.entities.values().find(|e| e.name() == "SHAPE_REPRESENTATION").unwrap();
-        assert_eq!(crate::units::context(&ex, shape.params()[2].as_ref_id().unwrap()).uncertainty, Some(0.3 / 100.0));
+        assert_eq!(crate::units::context(&ex, shape.params()[2].as_ref_id().unwrap()).uncertainty, Some(0.3));
         // All as accurate: one context, as before.
         let text = bodies(vec![body("Tight", &tight), body("Twin", &tight)], &Header::default()).unwrap();
         assert_eq!(solids_by_context(&text), vec![(Some(own), strings(&["Tight", "Twin"]))]);
         assert_eq!(text.matches("GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT(").count(), 1, "{text}");
-    }
-
-    /// A vertex off its edges' ends is covered on reading only up to the stated accuracy, and the
-    /// check takes a gap of up to a quarter of the vertex's tolerance (#22579): a corner 0.01 mm
-    /// off its edges states a little over 0.04 mm, not a hundredth of its tolerance, and never
-    /// more than that tolerance.
-    #[test]
-    fn a_vertex_off_its_edges_ends_states_four_times_its_gap() {
-        let mut record = box_record();
-        record.vertices[0].point[2] -= 0.01;
-        record.vertices[0].tolerance = 0.5;
-        let stated = accuracy(&record);
-        assert!((0.04..0.042).contains(&stated), "{stated}");
-        record.vertices[0].tolerance = 0.0401;
-        assert_eq!(accuracy(&record), 0.0401);
     }
 
     /// `levels` products in a chain, each placing the next twice (a shared child), the last
