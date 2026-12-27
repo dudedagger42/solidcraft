@@ -683,6 +683,21 @@ fn a_pin_added_to_a_suppressed_feature_does_not_get_the_name_of_the_one_taken_of
     assert_eq!(failed, ["Lift"]);
 }
 
+/// Nor the name a later feature stored, though a Combine has used up its body.
+#[test]
+fn a_new_pin_does_not_get_the_name_of_a_body_used_up_later() {
+    let mut s = pins_with_a_lift();
+    for (x, name) in [(100, "Pin (4)"), (105, "Block")] {
+        run(&mut s, "solid.box", json!({"corner": [x, 0, 0], "length": 10, "width": 10, "height": 10, "body_name": name}));
+    }
+    run(&mut s, "solid.combine", json!({"target": "Block", "tools": ["Pin (4)"], "operation": "join"}));
+    run(&mut s, "sketch.circle.center", json!({"center": [60, 0], "radius": 5, "id": "d", "sketch": "Layout"}));
+    run(&mut s, "timeline.edit", json!({"feature": "Pins", "set": {"profiles": picks(&[0, 20, 40, 60])}}));
+    let want = [("Pin", -5.0), ("Pin (2)", 15.0), ("Pin (3)", 35.0), ("Pin (5)", 55.0), ("Block", 100.0)];
+    assert_eq!(along(&mut s), are(&want));
+    lifted(&s, "Pin (3)");
+}
+
 /// Names given one for each pick are taken as they are, also where they are some of the old ones.
 #[test]
 fn names_given_for_each_pick_are_kept() {

@@ -1722,7 +1722,10 @@ fn names_follow_picks(s: &Session, f: &solidcraft_doc::Feature, nf: &mut solidcr
     let result = s.model.result(f.id).filter(|r| r.error.is_none() && !r.skipped);
     let left_out = result.map(|r| r.state.pattern_left_out(f.id).to_vec()).unwrap_or_default();
     let now = s.model.state();
-    let taken = |name: &str| now.body(name).is_some() || s.doc.reserved_body_names.contains(name);
+    // A body a later step used up, or one of a suppressed feature, is not in the model.
+    let stored: std::collections::HashSet<&str> =
+        s.doc.features.iter().filter(|other| other.id != f.id).flat_map(|other| &other.body_names).map(String::as_str).collect();
+    let taken = |name: &str| now.body(name).is_some() || stored.contains(name) || s.doc.reserved_body_names.contains(name);
     nf.follow_picks(f, &before, built, &left_out, given, &taken)
 }
 
