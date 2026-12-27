@@ -2482,7 +2482,8 @@ pub fn named_round_radius(doc: &Document, st: &ModelState, o: &JointOrigin) -> O
 
 /// Whether a circle-centre origin still takes the end it names: `Some(true)` when a rim of its
 /// named round face meets the face its `end` names, `Some(false)` when neither rim does (it then
-/// takes the end nearer its pick, which can be another edge of the hole). `None`: another snap,
+/// takes the end nearer its pick, which can be another edge of the hole, or is an error on a split
+/// wall whose cut took the pick). `None`: another snap,
 /// no face or no end named, or the named face is gone or not round. By the names alone, as
 /// [`named_round_radius`].
 pub fn named_end_kept(doc: &Document, st: &ModelState, o: &JointOrigin) -> Option<bool> {
