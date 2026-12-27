@@ -13801,6 +13801,29 @@ mod tests {
     }
 
     #[test]
+    fn stress_unchanged_read_separates_while_reads_are_cleared() {
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let failed = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    {
+                        let _guard = READS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+                        *reads_cache().lock().unwrap_or_else(|e| e.into_inner()) = LruCache::new(READS_SIZE);
+                    }
+                    std::thread::sleep(std::time::Duration::from_micros(20));
+                }
+            });
+            let failed = (0..20)
+                .filter(|_| std::panic::catch_unwind(unchanged_read_separates_step_naming_policies_and_flat_modes).is_err())
+                .count();
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            failed
+        });
+        println!("stress: {failed} of 20 failed");
+        assert_eq!(failed, 0);
+    }
+
+    #[test]
     fn unchanged_read_separates_step_naming_policies_and_flat_modes() {
         // The reads below rest on this test's READS cache entries, which other tests clear (#37675).
         let _reads_guard = READS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
