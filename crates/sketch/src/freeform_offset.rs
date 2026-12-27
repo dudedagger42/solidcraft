@@ -10,7 +10,9 @@ use cad_values::{Seg2, Vec2};
 use serde::{Deserialize, Serialize};
 use solidcraft_geom::prelude::*;
 
+mod lost;
 mod trim;
+pub use lost::{LostOffsetCurve, LostOffsetCurves, OffsetCurveKind, OutlinePlace};
 pub use trim::FreeformOffsetOutput;
 
 pub const OFFSET_TOLERANCE: f64 = 0.002;
@@ -592,6 +594,7 @@ impl Sketch {
     /// Validate the persisted roles of the trimmed chain offsets without solving or
     /// certifying geometry.
     pub fn validate_freeform_chain_offsets(&self) -> Result<()> {
+        self.validate_lost_offset_curves()?;
         if self.freeform_chain_offsets.is_empty() {
             return Ok(());
         }

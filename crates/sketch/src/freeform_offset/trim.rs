@@ -11,8 +11,8 @@
 //! apart except at the nodes they share. The result is ordinary curves: it is not linked
 //! to its source.
 use super::{
-    Certificate, H, MAX_CHAIN_PIECES, MAX_OFFSET_WORK, MAX_PIECES, OFFSET_TOLERANCE, Result, bad, certify, certify_hermite, normal_point,
-    too_many_pieces,
+    Certificate, H, MAX_CHAIN_PIECES, MAX_OFFSET_WORK, MAX_PIECES, OFFSET_TOLERANCE, OffsetCurveKind, Result, bad, certify, certify_hermite,
+    normal_point, too_many_pieces,
 };
 use crate::{CurveKind, Sketch, fit_beziers_mode};
 use cad_geom::det::DetMath;
@@ -71,7 +71,7 @@ fn rotate(v: Vec2, angle: f64) -> Vec2 {
 }
 
 /// The plain offset of a chain, by a global parameter `u = piece index + local parameter`.
-struct Raw {
+pub(super) struct Raw {
     pieces: Vec<Src>,
     /// What each piece of `pieces` was in the sketch: a line or an arc of a source keeps that
     /// form in the offset (#4590 on the tracker); everything else, a corner and a bridge
@@ -102,6 +102,13 @@ enum Kind {
 }
 
 impl Raw {
+    /// Which source each piece is of.
+    pub(super) fn curves(&self) -> &[usize] {
+        &self.curves
+    }
+    pub(super) fn closed(&self) -> bool {
+        self.closed
+    }
     fn span(&self) -> f64 {
         self.pieces.len() as f64
     }
@@ -435,12 +442,16 @@ impl Out {
             Out::Arc { start, end, .. } | Out::Line { start, end } => (*start, *end),
         }
     }
+    fn kind(&self) -> OffsetCurveKind {
+        match self {
+            Out::Spline { .. } => OffsetCurveKind::Spline,
+            Out::Arc { .. } => OffsetCurveKind::Arc,
+            Out::Line { .. } => OffsetCurveKind::Line,
+        }
+    }
     /// Whether a sketch curve of `kind` holds this output, so a rebuild moves it in place.
     fn fits(&self, kind: &CurveKind) -> bool {
-        matches!(
-            (self, kind),
-            (Out::Spline { .. }, CurveKind::Spline { .. }) | (Out::Arc { .. }, CurveKind::Arc { .. }) | (Out::Line { .. }, CurveKind::Line { .. })
-        )
+        OffsetCurveKind::of(kind) == Some(self.kind())
     }
 }
 
@@ -457,7 +468,7 @@ enum Fit {
 
 /// The stretch of the plain offset a curve covers: `(piece, from, to)` in local parameters. It
 /// does not depend on the distance, so it says which curve is which across a change of it.
-type Run = Vec<(usize, f64, f64)>;
+pub(super) type Run = Vec<(usize, f64, f64)>;
 
 /// A fitted kept arc: its curves in order, and what is at its ends.
 struct Fitted {
@@ -3415,11 +3426,137 @@ mod tests {
 
         drive(&mut sk, 1.0).unwrap();
         assert_shape_of_a_new_offset(&sk, 1.0);
-        assert!(kept.iter().all(|id| outputs(&sk).contains(id)), "the curves that stayed keep their ids");
-        assert!(outputs(&sk).iter().all(|id| !slot.contains(id)), "ids of removed curves are not used again");
+        assert_eq!(set(&outputs(&sk)), set(&first), "the slot's curves come back with their ids");
+        let walls = slot_lines(&sk);
+        assert_eq!(walls.len(), 3);
+        for id in &walls {
+            let (now, was) = (pieces_of(&sk, id), pieces_of(&slot_offset(1.0), id));
+            let [now, was] = [now, was].map(|p| p[0].point_at(0.5));
+            assert!(now.dist(was) < 1e-6, "{id} is the line it was: {now:?}, {was:?}");
+        }
+        assert!(sk.lost_offset_curves.is_empty(), "nothing is lost any more");
         let settled = sk.clone();
         sk.refresh_offsets().unwrap();
         assert_eq!(sk, settled);
+    }
+
+    /// #41904: what an offset lost is saved with the sketch, no new curve takes a kept id, and a
+    /// sketch whose offset lost nothing, or that an older release saved, says nothing of it.
+    #[test]
+    fn the_ids_of_lost_offset_curves_are_saved_and_kept_from_new_curves() {
+        let mut sk = slot_offset(1.0);
+        let slot = slot_lines(&sk);
+        assert!(!serde_json::to_string(&sk).unwrap().contains("lost_offset_curves"));
+        drive(&mut sk, 3.0).unwrap();
+        assert_eq!(sk.lost_offset_curves.len(), 1);
+        let kept: std::collections::BTreeSet<_> = sk.lost_offset_curves[0].curves.iter().map(|c| c.id.clone()).collect();
+        assert_eq!(kept, slot.iter().cloned().collect());
+
+        // An older release's file at this distance: the curves come back under new ids.
+        let mut old = sk.clone();
+        old.lost_offset_curves.clear();
+        drive(&mut old, 1.0).unwrap();
+        assert_shape_of_a_new_offset(&old, 1.0);
+        assert!(outputs(&old).iter().all(|id| !slot.contains(id)));
+
+        let mut sk: Sketch = serde_json::from_str(&serde_json::to_string(&sk).unwrap()).unwrap();
+        sk.clear_id_counters();
+        for n in 0..12 {
+            let (a, b) = (sk.add_point(Vec2::new(200.0, n as f64), None).unwrap(), sk.add_point(Vec2::new(220.0, n as f64), None).unwrap());
+            let line = sk.add_line_pts(a, b, None).unwrap();
+            assert!(!slot.contains(&sk.curves[line].id), "{}", sk.curves[line].id);
+        }
+        assert!(sk.add_line_pts(1, 2, Some(&slot[0])).is_err(), "a kept id is taken");
+        drive(&mut sk, 1.0).unwrap();
+        assert_shape_of_a_new_offset(&sk, 1.0);
+        assert!(slot.iter().all(|id| outputs(&sk).contains(id)));
+    }
+
+    /// #41904: the ids go when the offset does, and one an older release has given to another curve
+    /// is not taken from it.
+    #[test]
+    fn lost_offset_curves_are_forgotten_with_their_offset() {
+        let mut sk = slot_offset(1.0);
+        let slot = slot_lines(&sk);
+        drive(&mut sk, 3.0).unwrap();
+        let mut deleted = sk.clone();
+        let output = deleted.curve_index(&outputs(&deleted)[0]).unwrap();
+        deleted.remove_curves(&[output]);
+        assert!(deleted.freeform_chain_offsets.is_empty() && deleted.lost_offset_curves.is_empty());
+
+        let lost = std::mem::take(&mut sk.lost_offset_curves);
+        let (a, b) = (sk.add_point(Vec2::new(200.0, 0.0), None).unwrap(), sk.add_point(Vec2::new(220.0, 0.0), None).unwrap());
+        sk.add_line_pts(a, b, Some(&slot[0])).unwrap();
+        sk.lost_offset_curves = lost;
+        sk.validate_freeform_chain_offsets().unwrap();
+        drive(&mut sk, 1.0).unwrap();
+        assert_shape_of_a_new_offset(&sk, 1.0);
+        let now = outputs(&sk);
+        assert!(!now.contains(&slot[0]) && slot[1..].iter().all(|id| now.contains(id)), "{now:?}");
+        assert_eq!(sk.curves.iter().filter(|c| c.id == slot[0]).count(), 1);
+    }
+
+    /// #41904: a copied offset gets its own ids for what it lost.
+    #[test]
+    fn a_copied_offset_keeps_what_it_lost_under_ids_of_its_own() {
+        let mut sk = slot_offset(1.0);
+        let slot = slot_lines(&sk);
+        drive(&mut sk, 3.0).unwrap();
+        let curves: Vec<String> = sk.curves.iter().map(|c| c.id.clone()).collect();
+        let copied = sk.offsets_among(&curves.iter().map(String::as_str).collect());
+        // Its curves again, 200 mm to the right.
+        let mut points = std::collections::BTreeMap::new();
+        for p in 1..sk.points.len() {
+            points.insert(p, sk.add_point(sk.points[p].pos + Vec2::new(200.0, 0.0), None).unwrap());
+        }
+        let mut ids = std::collections::BTreeMap::new();
+        for (from, to) in &points {
+            ids.insert(sk.points[*from].id.clone(), sk.points[*to].id.clone());
+        }
+        for id in &curves {
+            let mut kind = sk.curves[sk.curve_index(id).unwrap()].kind.clone();
+            kind.map_points(&|p| points.get(&p).copied().unwrap_or(p));
+            let copy = sk.add_curve(kind, None).unwrap();
+            ids.insert(id.clone(), sk.curves[copy].id.clone());
+        }
+        sk.add_copied_offsets(&copied, &mut ids).unwrap();
+        for p in points.values() {
+            sk.points[*p].fixed = true;
+        }
+        let output = sk.freeform_chain_offsets[1].outputs[0].clone();
+        sk.add_constraint(crate::ConstraintKind::OffsetDistance { output, value: 3.0, reverse: false }, None).unwrap();
+        let of_copy: Vec<String> = slot.iter().map(|id| ids[id].clone()).collect();
+        assert!(of_copy.iter().all(|id| !slot.contains(id)), "{of_copy:?}");
+        for c in &mut sk.constraints {
+            c.kind.set_value(1.0);
+        }
+        sk.refresh_offsets().unwrap();
+        for (record, ids) in [(0, &slot), (1, &of_copy)] {
+            let outputs = &sk.freeform_chain_offsets[record].outputs;
+            assert!(outputs.len() == 14 && ids.iter().all(|id| outputs.contains(id)), "{ids:?} in {outputs:?}");
+        }
+    }
+
+    /// #41904: a file with lost curves no offset could have written is damaged.
+    #[test]
+    fn damaged_lost_offset_curves_are_refused() {
+        let mut sk = slot_offset(1.0);
+        drive(&mut sk, 3.0).unwrap();
+        sk.validate_freeform_chain_offsets().unwrap();
+        let damage: [fn(&mut crate::freeform_offset::LostOffsetCurve); 4] =
+            [|c| c.id.clear(), |c| c.id = "l\n1".into(), |c| c.from.2 = f64::NAN, |c| c.to.0 = usize::MAX];
+        for (i, change) in damage.iter().enumerate() {
+            let mut sk = sk.clone();
+            change(&mut sk.lost_offset_curves[0].curves[0]);
+            assert!(sk.validate_freeform_chain_offsets().is_err(), "damage {i}");
+            assert!(sk.refresh_offsets().is_err(), "damage {i}");
+        }
+        // A place the outline doesn't have is no damage: that curve comes back under a new id.
+        let slot = sk.lost_offset_curves[0].curves[0].id.clone();
+        sk.lost_offset_curves[0].curves[0].from.1 = 700;
+        drive(&mut sk, 1.0).unwrap();
+        assert_shape_of_a_new_offset(&sk, 1.0);
+        assert!(!outputs(&sk).contains(&slot));
     }
 
     /// #31417: the distance dimension drives the offset after the curve it names is gone.

@@ -13826,6 +13826,85 @@ fn a_parameter_rebuilds_a_chain_offset_with_other_curves_and_the_ring_still_extr
     assert!(first.iter().all(|id| sketch_of(&s).curve_index(id).is_some()));
 }
 
+/// #41904: a fillet inside the slot comes back with the slot, when the distance goes from 1 mm to
+/// 3 mm, where the slot is closed, and back: by the parameter, by a configuration, and with the
+/// design saved and opened in between.
+#[test]
+fn a_fillet_in_a_slot_is_back_when_the_offset_has_its_curves_again() {
+    let design = || {
+        let (mut s, curves, param) = slot_outline_offset(1.0);
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"distance": 10, "profiles": [{"point": [-0.5, 20]}]}));
+        run(&mut s, "solid.fillet", json!({"edges": [[41, 4, 10]], "radius": 0.3}));
+        let volume = body_volumes(&mut s);
+        assert!(volume.len() == 1 && (volume[0] - 2632.398).abs() < 0.01, "{volume:?}");
+        (s, curves, param, volume[0])
+    };
+    let same = |s: &mut Session, curves: &[String], volume: f64, how: &str| {
+        let now = body_volumes(s);
+        assert!(now.len() == 1 && (now[0] - volume).abs() < 1e-6, "{how}: {now:?} for {volume}");
+        let sketch = &s.model.state().sketch(1).unwrap().sketch;
+        assert!(curves.iter().all(|id| sketch.freeform_chain_offsets[0].outputs.contains(id)), "{how}: {curves:?}");
+        assert!(!s.doc.to_json().contains("lost_offset_curves"), "{how}: nothing is lost any more");
+    };
+
+    let (mut s, curves, param, volume) = design();
+    assert!(!s.doc.to_json().contains("lost_offset_curves"));
+    let change = |s: &mut Session, d: f64| run(s, "parameters.change", json!({"name": param, "expression": d}));
+    change(&mut s, 3.0);
+    assert!(s.doc.to_json().contains("lost_offset_curves"));
+    let mut reopened = Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap());
+    for (s, how) in [(&mut s, "by the parameter"), (&mut reopened, "opened again")] {
+        assert_eq!(change(s, 1.0)["errors"], json!([]), "{how}");
+        same(s, &curves, volume, how);
+    }
+
+    let (mut s, curves, param, volume) = design();
+    run(&mut s, "config.configure", json!({"params": [param]}));
+    run(&mut s, "config.row", json!({"name": "B", "values": {param.as_str(): "3 mm"}}));
+    for _ in 0..2 {
+        run(&mut s, "config.activate", json!({"row": "B"}));
+        assert_eq!(offset_outputs_built(&s), 11);
+        assert_eq!(run(&mut s, "config.activate", json!({"row": "Default"}))["errors"], json!([]));
+        same(&mut s, &curves, volume, "by a configuration");
+    }
+}
+
+/// How many curves the offset of the first sketch has as built.
+fn offset_outputs_built(s: &Session) -> usize {
+    s.model.state().sketch(1).unwrap().sketch.freeform_chain_offsets[0].outputs.len()
+}
+
+/// #41904: a design saved before an offset kept what it lost opens, rebuilds and saves as it did:
+/// nothing is added to it, and curves lost before come back under new ids.
+#[test]
+fn a_design_without_kept_offset_curves_opens_and_rebuilds_as_before() {
+    let design = |d: f64| {
+        let (mut s, curves, param) = slot_outline_offset(1.0);
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"distance": 10, "profiles": [{"point": [-0.5, 20]}]}));
+        run(&mut s, "parameters.change", json!({"name": param, "expression": d}));
+        let mut saved: Value = serde_json::from_str(&s.doc.to_json()).unwrap();
+        for f in saved["features"].as_array_mut().unwrap() {
+            if let Some(sketch) = f.get_mut("sketch").and_then(Value::as_object_mut) {
+                sketch.remove("lost_offset_curves");
+            }
+        }
+        (saved.to_string(), curves, param)
+    };
+    for d in [1.0, 1.9, 3.0] {
+        let (saved, first, param) = design(d);
+        let mut s = Session::new(solidcraft_doc::Document::from_json(&saved).unwrap());
+        assert_eq!(serde_json::from_str::<Value>(&s.doc.to_json()).unwrap(), serde_json::from_str::<Value>(&saved).unwrap(), "at {d}");
+        assert_eq!(run(&mut s, "parameters.change", json!({"name": param, "expression": 1.5}))["errors"], json!([]), "from {d}");
+        assert_eq!(offset_outputs_built(&s), 14);
+        assert!(!s.doc.to_json().contains("lost_offset_curves"), "from {d}");
+        let sketch = &s.model.state().sketch(1).unwrap().sketch;
+        let kept = first.iter().filter(|id| sketch.curve_index(id).is_some()).count();
+        assert_eq!(kept, if d < 2.0 { 14 } else { 11 }, "from {d}");
+    }
+}
+
 #[test]
 fn a_line_drawn_after_an_offset_lost_curves_gets_an_unused_id() {
     let (mut s, first, param) = slot_outline_offset(1.0);

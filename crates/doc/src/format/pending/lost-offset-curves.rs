@@ -1,0 +1,11 @@
+//! A sketch saves `lost_offset_curves` once a chain offset has lost curves at a distance with no room
+//! for them, such as a slot that closes (#41904): for each such offset one of the curves it has now
+//! (`offset`), and for each curve it lost its id, its form (`line`, `arc` or `spline`) and where the
+//! stretch of the outline it came from starts and ends (`from` and `to`: which source of the offset,
+//! which piece of that source and how far along the piece, 0 to 1). A curve that returns on that
+//! stretch gets the id back, so features on it find it again, and its entry goes.
+//!
+//! An older design has none and opens, rebuilds and saves as before; curves lost before it was saved
+//! come back under new ids, as they did. The last release (0.74.0) warns about the newer format
+//! number, opens the design with all its geometry and keeps the field through a save, but gives a
+//! returning curve a new id. An id it has given to another curve is not taken back from that one.

@@ -1217,6 +1217,10 @@ pub struct Sketch {
     /// from their sources when the distance that drives them changes (#12294).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub freeform_chain_offsets: Vec<crate::freeform_offset::FreeformChainOffset>,
+    /// The curves those offsets lost at a distance with no room for them, which get their ids back
+    /// when they return (#41904).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lost_offset_curves: Vec<crate::freeform_offset::LostOffsetCurves>,
     /// 3D curves (world coordinates) carried by the sketch.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub wires: Vec<crate::wire::Wire>,
@@ -1264,6 +1268,7 @@ impl Sketch {
             offsets,
             freeform_offsets,
             freeform_chain_offsets,
+            lost_offset_curves: _, // No geometry: read only when an offset is rebuilt.
             wires,
             wire_constraints,
             wires_joined,
@@ -1320,6 +1325,7 @@ impl Sketch {
             offsets: Vec::new(),
             freeform_offsets: Vec::new(),
             freeform_chain_offsets: Vec::new(),
+            lost_offset_curves: Vec::new(),
             wires: Vec::new(),
             wire_constraints: Vec::new(),
             wires_joined: false,
@@ -1401,6 +1407,7 @@ impl Sketch {
             .saturating_add(self.links.len())
             .saturating_add(self.wires.len())
             .saturating_add(self.wire_constraints.len())
+            .saturating_add(self.lost_offset_curves.iter().fold(0usize, |n, lost| n.saturating_add(lost.curves.len())))
             .saturating_add(
                 self.offsets.iter().filter_map(|r| r.topology.as_ref()).fold(0usize, |n, r| n.saturating_add(r.roles.len()).saturating_add(1)),
             )
@@ -1428,9 +1435,9 @@ impl Sketch {
     }
 
     /// Every id the sketch holds: its points, curves, constraints, patterns, links, wires and
-    /// their 3D constraints, and offset topologies with their outputs (what
-    /// [`Sketch::id_taken`] searches).
-    fn all_ids(&self) -> impl Iterator<Item = &str> {
+    /// their 3D constraints, offset topologies with their outputs, and the ids kept for curves an
+    /// offset lost (what [`Sketch::id_taken`] searches).
+    pub(crate) fn all_ids(&self) -> impl Iterator<Item = &str> {
         self.points
             .iter()
             .map(|p| p.id.as_str())
@@ -1447,6 +1454,7 @@ impl Sketch {
                     .filter_map(|r| r.topology.as_ref())
                     .flat_map(|t| std::iter::once(t.id.as_str()).chain(t.roles.iter().map(|r| r.output.as_str()))),
             )
+            .chain(self.lost_offset_curves.iter().flat_map(|lost| &lost.curves).map(|c| c.id.as_str()))
     }
 
     /// Adds many points and curves without searching the sketch for each new id: see
@@ -1467,6 +1475,7 @@ impl Sketch {
             || self.wires.iter().any(|w| w.id == id)
             || self.wire_constraints.iter().any(|c| c.id == id)
             || self.offsets.iter().filter_map(|r| r.topology.as_ref()).any(|r| r.id == id || r.roles.iter().any(|role| role.output == id))
+            || self.lost_offset_curves.iter().any(|lost| lost.curves.iter().any(|c| c.id == id))
     }
 
     pub fn point_index(&self, id: &str) -> Option<usize> {

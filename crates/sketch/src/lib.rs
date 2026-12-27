@@ -148,6 +148,7 @@ pub use fonts::set_font_file_reader;
 pub use freeform_offset::FreeformOffset;
 pub use freeform_offset::FreeformOffsetOutput;
 pub use freeform_offset::OFFSET_TOLERANCE;
+pub use freeform_offset::{LostOffsetCurve, LostOffsetCurves, OffsetCurveKind, OutlinePlace};
 pub use group::GroupClosed;
 pub use group::GroupMade;
 pub use group::GroupMembers;

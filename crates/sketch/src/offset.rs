@@ -538,6 +538,7 @@ impl Sketch {
         self.freeform_chain_offsets.retain(|offset| {
             !offset.outputs.iter().any(|id| removed.contains(id)) && !offset.sources.iter().any(|(source, _)| removed.contains(source))
         });
+        self.forget_dead_lost_curves();
         self.release_offset_outputs(&released);
     }
 
@@ -657,6 +658,7 @@ impl Sketch {
     }
 
     pub fn refresh_offsets(&mut self) -> Result<(), SketchError> {
+        self.forget_dead_lost_curves();
         if self.offsets.is_empty() && self.freeform_offsets.is_empty() && self.freeform_chain_offsets.is_empty() {
             return Ok(());
         }

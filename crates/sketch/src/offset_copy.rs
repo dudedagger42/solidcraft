@@ -3,7 +3,7 @@
 //! needs a record of its own, over the copies' ids, before a dimension can drive it.
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::freeform_offset::{FreeformChainOffset, FreeformOffset};
+use crate::freeform_offset::{FreeformChainOffset, FreeformOffset, LostOffsetCurves};
 use crate::model::Result;
 use crate::offset_topology::MAX_GROUPS;
 use crate::{OffsetChain, OffsetRoleKind, Sketch, SketchError};
@@ -14,6 +14,7 @@ pub struct CopiedOffsets {
     analytic: Vec<OffsetChain>,
     freeform: Vec<FreeformOffset>,
     freeform_chains: Vec<FreeformChainOffset>,
+    lost: Vec<LostOffsetCurves>,
 }
 
 impl CopiedOffsets {
@@ -32,16 +33,20 @@ impl Sketch {
     pub fn offsets_among(&self, copied: &BTreeSet<&str>) -> CopiedOffsets {
         let has = |id: &String| copied.contains(id.as_str());
         let all = |sources: &[(String, bool)], outputs: &[String]| sources.iter().all(|(id, _)| has(id)) && outputs.iter().all(has);
+        let freeform_chains: Vec<_> = self.freeform_chain_offsets.iter().filter(|o| all(&o.sources, &o.outputs)).cloned().collect();
+        let copied_with = |lost: &&LostOffsetCurves| freeform_chains.iter().any(|o| o.outputs.contains(&lost.offset));
+        let lost = self.lost_offset_curves.iter().filter(copied_with).cloned().collect();
         CopiedOffsets {
             analytic: self.offsets.iter().filter(|o| all(&o.sources, &o.outputs)).cloned().collect(),
             freeform: self.freeform_offsets.iter().filter(|o| has(&o.source) && has(&o.output)).cloned().collect(),
-            freeform_chains: self.freeform_chain_offsets.iter().filter(|o| all(&o.sources, &o.outputs)).cloned().collect(),
+            freeform_chains,
+            lost,
         }
     }
 
     /// Make `copied` again on the copies of its curves, which the sketch already has. `ids` gives
-    /// the id each copied curve and point has here. The ids an offset keeps for corner arcs it has
-    /// no room for now get new ones too, which are added to `ids`.
+    /// the id each copied curve and point has here. The ids an offset keeps for corner arcs and
+    /// other curves it has no room for now get new ones too, which are added to `ids`.
     pub fn add_copied_offsets(&mut self, copied: &CopiedOffsets, ids: &mut BTreeMap<String, String>) -> Result<()> {
         // The points an offset places are fixed, and the checks every refresh makes expect it.
         let mut placed = BTreeSet::new();
@@ -78,6 +83,15 @@ impl Sketch {
             let mut offset = offset.clone();
             offset.sources.iter_mut().map(|(id, _)| id).chain(&mut offset.outputs).try_for_each(|id| rename(id, ids))?;
             self.freeform_chain_offsets.push(offset);
+        }
+        for lost in &copied.lost {
+            let mut lost = lost.clone();
+            rename(&mut lost.offset, ids)?;
+            for curve in &mut lost.curves {
+                let id = self.fresh(curve.kind.prefix())?;
+                ids.insert(std::mem::replace(&mut curve.id, id.clone()), id);
+            }
+            self.lost_offset_curves.push(lost);
         }
         if placed.is_empty() && splines.is_empty() {
             return Ok(());

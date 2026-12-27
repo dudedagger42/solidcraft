@@ -2815,10 +2815,11 @@ mod tests {
         let wall = |ss: &SolvedSketch| ss.profiles.iter().position(|p| !p.hole_curves.is_empty()).unwrap();
         let whole = capture_profile_selection(&at_one, &[wall(&at_one)]).unwrap();
         assert!(matches!(whole, ProfileSel::WholeBoundaries { .. }), "{whole:?}");
-        for d in [3.0, 1.0] {
+        // Back at 1 mm the curves have their ids again, and the pick is what it was (#41904).
+        for (d, said) in [(3.0, 1), (1.0, 0)] {
             let now = slot_offset_at(&mut sketch, d);
             let (found, notes) = profile_selection_indices_lenient(&now, &whole).unwrap();
-            assert_eq!((found, notes.len()), (vec![wall(&now)], 1), "at {d}: {notes:?}");
+            assert_eq!((found, notes.len()), (vec![wall(&now)], said), "at {d}: {notes:?}");
         }
     }
 
