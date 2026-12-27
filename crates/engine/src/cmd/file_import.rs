@@ -1210,7 +1210,7 @@ fn slot_names(kind: &FeatureKind, imp: Option<&StepImport>, body_names: &[String
 /// is not there: a Remove took it, a Combine used it up (#42482), its feature fails or comes after
 /// the history marker. A new body of that name would take them over. A suppressed feature's names
 /// are left out before the marker: the alternatives of a configuration table share them on purpose.
-fn kept_by_gone_bodies(s: &Session) -> BTreeSet<String> {
+pub(crate) fn kept_by_gone_bodies(s: &Session) -> BTreeSet<String> {
     let recorded = s.doc.recorded_body_names();
     if recorded.is_empty() {
         return BTreeSet::new();

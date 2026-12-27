@@ -5337,8 +5337,10 @@ pub(super) fn insert_design(s: &mut Session, p: &Value) -> Result<Value> {
     // the component and frame of its name: number the new bodies past such a name (#30982). The
     // link keeps the file's own names (`source_names`), which Update Links matches bodies by.
     // A link that keeps the design's components also writes such a record for each of its
-    // bodies, which would move an older body of the same name that has none.
-    let held = if structure { stored_body_names(&s.doc) } else { Default::default() };
+    // bodies, which would move an older body of the same name that has none. A link that doesn't
+    // passes over the names of bodies that are gone and keep their material or mass setting: its
+    // bodies would start in them (#42560).
+    let held = if structure { stored_body_names(&s.doc) } else { super::file::import::kept_by_gone_bodies(s).into_iter().collect() };
     super::file::import::avoid_stale_body_names(s, &sf.kind, Some(&sf.import), &[], &held, &mut sf.body_names);
     // The names the solid bodies will have, which the mesh bodies' names must be numbered past.
     let solid_names: Vec<String> = match &sf.kind {
