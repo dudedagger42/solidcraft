@@ -3551,6 +3551,7 @@ fn check_job(body: &Body, name: &str, times: usize) -> checks::Job {
         face_origin: (0..n as u64).collect(),
         refused: None,
         split_edges: 0,
+        coarser: None,
     });
     checks::Job {
         item: 101,
@@ -3576,6 +3577,7 @@ fn part_jobs(body: &Body, placements: &[M4]) -> (Vec<checks::Job>, checks::Heals
         face_origin: (0..n as u64).collect(),
         refused: None,
         split_edges: 0,
+        coarser: None,
     });
     let mut jobs: Vec<checks::Job> = Vec::new();
     let mut of: HashMap<Option<[u64; 16]>, usize> = HashMap::new();
@@ -15401,7 +15403,9 @@ fn block_with_a_short_side_off_its_top(leg: f64, off: f64, accuracy: f64) -> Str
 /// It comes in healed now, as the plain block, and the import says so.
 #[test]
 fn a_part_with_an_edge_shorter_than_its_gap_is_read_coarser_and_healed() {
-    for (leg, off, accuracy) in [(3e-3, 1e-2, 1e-3), (3e-3, 1e-2, 5e-3), (8e-4, 2e-3, 5e-3), (8e-4, 1e-2, 1e-3), (3e-3, 1e-2, 1e-5)] {
+    // The last side is longer than its gap (0.017 mm, 0.008 mm), but not than the tolerance over it.
+    let blocks = [(3e-3, 1e-2, 1e-3), (3e-3, 1e-2, 5e-3), (8e-4, 2e-3, 5e-3), (8e-4, 1e-2, 1e-3), (3e-3, 1e-2, 1e-5), (1.2e-2, 8e-3, 1e-3)];
+    for (leg, off, accuracy) in blocks {
         let imp = step_import(&block_with_a_short_side_off_its_top(leg, off, accuracy)).unwrap();
         let issues = imp.report.checks.wait().expect("ended");
         assert!(issues.iter().all(|i| i.kind != IssueKind::NeedsRepair), "{leg} {off} {accuracy}: {issues:?}");
@@ -15417,4 +15421,16 @@ fn a_part_with_an_edge_shorter_than_its_gap_is_read_coarser_and_healed() {
         let volume = measure(body).unwrap().volume;
         assert!((volume - 1000.0).abs() < 1e-3, "{leg} {off} {accuracy}: {volume}");
     }
+}
+
+/// A gap that would need a read coarser than 0.1 mm stays as it was read: the part comes in with its
+/// short side, and the import still says it needs repair.
+#[test]
+fn a_part_whose_gap_is_too_wide_to_be_read_coarser_still_needs_repair() {
+    let imp = step_import(&block_with_a_short_side_off_its_top(3e-3, 2e-2, 1e-3)).unwrap();
+    let issues = imp.report.checks.wait().expect("ended");
+    assert!(issues.iter().any(|i| i.kind == IssueKind::NeedsRepair), "{issues:?}");
+    assert!(issues.iter().all(|i| !format!("{i:?}").contains("read again at")), "{issues:?}");
+    assert!(imp.report.checks.heals().is_none_or(|h| h.bodies().is_empty()));
+    assert_eq!(imp.bodies[0].body.face_count(), 7);
 }
