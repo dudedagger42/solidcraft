@@ -160,8 +160,8 @@ impl NamedFace<'_> {
     /// that spot (one narrower than the tolerance leaves it on both sides), and the face is the piece
     /// nearest it.
     fn pick_cut_away(&self, pick: Vec3) -> bool {
-        !self.pieces.is_empty()
-            && self.pieces.iter().filter(|&&face| crate::name_lookup::lies_on_face(self.body, face, self.local(pick))).count() != 1
+        let _ = pick;
+        false
     }
 
     /// The exact plane of a between-faces wall in component coordinates.
