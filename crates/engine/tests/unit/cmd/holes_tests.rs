@@ -1471,3 +1471,96 @@ fn a_later_counterbore_still_says_where_a_hole_starts() {
     assert!(starts(&r, [10.0, 20.0, 0.0], [0.0, 0.0, 1.0], 0.0), "{r}");
     assert!(close(&at(&r, 10.0, 20.0)["counterbore"]["depth"], 2.0), "{r}");
 }
+
+/// The radius of an M6 thread's crests in a hole, (6 - 5/4 * sqrt(3)/2 * 1) / 2, where a 90°
+/// countersink over a modelled one ends.
+const M6_CREST: f64 = 2.458_734_1;
+
+/// Whether `h` starts at `center` going along z as `down` says, is `depth` deep with the last
+/// `threaded` of it threaded, and opens with a 90° countersink `wide` across.
+fn sunk(h: &Value, center: [f64; 3], down: f64, depth: f64, threaded: f64, wide: f64) -> bool {
+    (0..3).all(|k| close(&h["center"][k], center[k]))
+        && close(&h["axis"][2], down)
+        && close(&h["diameter"], M6_CREST * 2.0)
+        && close(&h["depth"], depth)
+        && close(&h["thread_depth"], threaded)
+        && close(&h["countersink"]["diameter"], wide)
+        && close(&h["countersink"]["angle_deg"], 90.0)
+        && close(&h["normal_deviation_deg"], 0.0)
+        && h["thread"]["modeled"] == true
+        && h.get("stages").is_none()
+}
+
+/// A modelled thread leaves a countersunk hole its countersink, its whole depth and its entry at
+/// the face, as a listed one does (#42150).
+#[test]
+fn a_modelled_thread_keeps_the_countersink_over_it() {
+    let mut s = crate::session();
+    plate(&mut s);
+    let cone = |wide: f64| wide * 0.5 - M6_CREST;
+    let hole = |x: f64, more: Value| {
+        let mut p = json!({"position": [x, 20, 10], "type": "countersink", "cs_angle": 90, "thread": "M6", "modeled": true});
+        p.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        p
+    };
+    run(&mut s, "solid.hole", hole(8.0, json!({"cs_diameter": 12})));
+    // Hardly wider than the thread: its groove runs out over most of the cone.
+    run(&mut s, "solid.hole", hole(20.0, json!({"cs_diameter": 6.2})));
+    run(&mut s, "solid.hole", hole(32.0, json!({"cs_diameter": 12, "depth": 8})));
+    // Under 1 mm of head clearance, which reads as a counterbore.
+    run(&mut s, "solid.hole", hole(46.0, json!({"cs_diameter": 10, "head_clearance": 1})));
+    let r = run(&mut s, "inspect.holes", json!({}));
+    assert_eq!(holes(&r).len(), 4, "{r}");
+    assert!(sunk(&at(&r, 8.0, 20.0), [8.0, 20.0, 10.0], -1.0, 10.0, 10.0 - cone(12.0), 12.0), "{r}");
+    assert!(sunk(&at(&r, 20.0, 20.0), [20.0, 20.0, 10.0], -1.0, 10.0, 10.0 - cone(6.2), 6.2), "{r}");
+    let blind = at(&r, 32.0, 20.0);
+    assert!(sunk(&blind, [32.0, 20.0, 10.0], -1.0, 8.0, 8.0 - cone(12.0), 12.0) && blind["through"] == false, "{r}");
+    let deep = at(&r, 46.0, 20.0);
+    assert!(sunk(&deep, [46.0, 20.0, 10.0], -1.0, 10.0, 9.0 - cone(10.0), 10.0), "{r}");
+    assert!(close(&deep["counterbore"]["diameter"], 10.0) && close(&deep["counterbore"]["depth"], 1.0), "{r}");
+    // All four are found at the face they enter.
+    let near = run(&mut s, "inspect.holes", json!({"within": {"min": [0, 0, 9.99], "max": [60, 40, 10.01]}}));
+    assert_eq!(holes(&near).len(), 4, "{near}");
+
+    // Half a turn about Y takes (x, y, z) to (-x, y, -z).
+    run(&mut s, "solid.move", json!({"bodies": ["Plate"], "axis": [0, 1, 0], "origin": [0, 0, 0], "angle": "180 deg"}));
+    let r = run(&mut s, "inspect.holes", json!({}));
+    assert_eq!(holes(&r).len(), 4, "{r}");
+    assert!(sunk(&at(&r, -8.0, 20.0), [-8.0, 20.0, -10.0], 1.0, 10.0, 10.0 - cone(12.0), 12.0), "{r}");
+}
+
+/// So does a chamfer cut into the far end of a modelled tapped hole, which then starts there, and
+/// a thread modelled on a hole that was countersunk before (#42150).
+#[test]
+fn a_chamfer_or_countersink_made_apart_from_a_modelled_thread_counts_too() {
+    let mut s = crate::session();
+    plate(&mut s);
+    run(&mut s, "solid.hole", json!({"position": [15, 20, 10], "thread": "M6", "modeled": true}));
+    run(&mut s, "solid.chamfer", json!({"edges": [[15.0 - M6_CREST, 20, 0]], "distance": 1}));
+    run(&mut s, "solid.hole", json!({"position": [45, 20, 10], "diameter": 5, "type": "countersink", "cs_diameter": 9, "cs_angle": 90}));
+    run(&mut s, "solid.thread", json!({"face": [47.5, 20, 2], "designation": "M6", "modeled": true}));
+    let r = run(&mut s, "inspect.holes", json!({}));
+    assert_eq!(holes(&r).len(), 2, "{r}");
+    assert!(sunk(&at(&r, 15.0, 20.0), [15.0, 20.0, 0.0], 1.0, 10.0, 9.0, (M6_CREST + 1.0) * 2.0), "{r}");
+    assert!(sunk(&at(&r, 45.0, 20.0), [45.0, 20.0, 10.0], -1.0, 10.0, 10.0 - (4.5 - M6_CREST), 9.0), "{r}");
+}
+
+/// A countersink over a modelled thread is found in a slope too: the 45° slope of a 40 x 40 x 30
+/// block, 18 high at the hole, which leans 45° off it (#42150).
+#[test]
+fn a_modelled_thread_keeps_a_countersink_in_a_slope() {
+    let mut s = crate::session();
+    run(&mut s, "solid.box", json!({"length": 40, "width": 40, "height": 30, "corner": [0, 0, 0], "operation": "new", "body_name": "Block"}));
+    run(&mut s, "solid.chamfer", json!({"edges": [[40, 20, 30]], "distance": 20}));
+    run(
+        &mut s,
+        "solid.hole",
+        json!({"position": [32, 20, 18], "direction": [0, 0, -1], "type": "countersink", "cs_diameter": 9, "cs_angle": 90, "thread": "M6", "modeled": true}),
+    );
+    let r = run(&mut s, "inspect.holes", json!({}));
+    assert_eq!(holes(&r).len(), 1, "{r}");
+    let h = at(&r, 32.0, 20.0);
+    assert!(close(&h["center"][2], 18.0) && close(&h["depth"], 18.0), "{h}");
+    assert!(close(&h["thread_depth"], 18.0 - (4.5 - M6_CREST)), "{h}");
+    assert!(close(&h["countersink"]["diameter"], 9.0) && close(&h["normal_deviation_deg"], 45.0), "{h}");
+}

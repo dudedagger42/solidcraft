@@ -383,3 +383,23 @@ fn a_plate_over_a_modelled_tapped_hole_is_one_stack() {
     assert_eq!((&layers[0]["body"], &layers[1]["body"]), (&json!("Cover"), &json!("Block")), "{r}");
     assert!(close(layers[1]["t"][0].as_f64().unwrap_or(0.0), 5.0) && close(layers[1]["t"][1].as_f64().unwrap_or(0.0), 17.0), "{r}");
 }
+
+/// The grip under a cover counts the countersink of a modelled tapped hole, as it does a listed
+/// one's: 5 mm of cover and 10 mm of plate (#42150).
+#[test]
+fn a_modelled_tapped_holes_countersink_counts_towards_the_grip() {
+    for modeled in [false, true] {
+        let mut s = crate::session();
+        run(&mut s, "solid.box", json!({"length": 30, "width": 20, "height": 10, "corner": [0, 0, 0], "body_name": "Block"}));
+        run(
+            &mut s,
+            "solid.hole",
+            json!({"position": [15, 10, 10], "type": "countersink", "cs_diameter": 9, "cs_angle": 90, "thread": "M6", "modeled": modeled}),
+        );
+        run(&mut s, "solid.box", json!({"length": 30, "width": 20, "height": 5, "corner": [0, 0, 10], "operation": "new", "body_name": "Cover"}));
+        run(&mut s, "solid.hole", json!({"position": [15, 10, 15], "diameter": 6.6, "participants": ["Cover"]}));
+        let r = run(&mut s, "inspect.hole_stacks", json!({}));
+        assert_eq!(r["lone"], json!([]), "modeled {modeled}: {r}");
+        assert!(close(r["stacks"][0]["grip_mm"].as_f64().unwrap_or(0.0), 15.0), "modeled {modeled}: {r}");
+    }
+}

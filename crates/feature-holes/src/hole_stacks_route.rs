@@ -1,6 +1,6 @@
 //! Hole stacks for the crate's callers ([`hole_stacks`]).
 
-use crate::hole_stacks::Bore;
+use crate::hole_stacks::{Bore, Cones};
 use crate::hole_stacks_api::HoleStacksRefused;
 use crate::hole_stacks_data::{Options, Stacks};
 use solidcraft_kernel::Body;
@@ -37,6 +37,15 @@ pub fn hole_stacks_with(bodies: &[&Body], whole: &[Vec<Bore>], o: &Options) -> R
 pub fn hole_bores(body: &Body) -> Result<Vec<Bore>, HoleStacksRefused> {
     let record = body.try_record().map_err(|e| HoleStacksRefused(e.to_string()))?;
     crate::hole_stacks::bores(record).map_err(|e| HoleStacksRefused(e.to_string()))
+}
+
+/// The countersink and chamfer cones of one `body`, to carry the wall of a bore the caller knows
+/// whole on through ([`Cones::carry_on`]).
+///
+/// # Errors
+/// The refusal, in its words: a body the kernel holds no record of.
+pub fn cones(body: &Body) -> Result<Cones, HoleStacksRefused> {
+    body.try_record().map(Cones::of).map_err(|e| HoleStacksRefused(e.to_string()))
 }
 
 #[cfg(test)]

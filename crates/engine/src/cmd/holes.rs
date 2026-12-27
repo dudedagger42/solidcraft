@@ -363,6 +363,11 @@ fn threaded_bores(doc: &Document, b: &ModelBody, threads: &[(&ThreadInfo, bool)]
         }
     }
     let mut bores = Vec::new();
+    if flanks.is_empty() {
+        return bores;
+    }
+    // Without a record the round-hole reader refuses the body, and says why.
+    let cones = solidcraft_feature_holes::hole_stacks_route::cones(&b.body).ok();
     while let Some((first, id)) = flanks.pop_first() {
         let mut pending = vec![first];
         let mut neighbours = BTreeSet::new();
@@ -383,7 +388,7 @@ fn threaded_bores(doc: &Document, b: &ModelBody, threads: &[(&ThreadInfo, bool)]
                 Some((face, origin, axis.vec(), radius))
             })
             .collect();
-        if let Some(bore) = by_feature.get(&id).into_iter().flatten().find_map(|t| threaded_bore(&b.body, &cylinders, t)) {
+        if let Some(bore) = by_feature.get(&id).into_iter().flatten().find_map(|t| threaded_bore(&b.body, &cylinders, cones.as_ref(), t)) {
             bores.push(bore);
             if bores.len() > MAX_BORES {
                 break;
@@ -395,8 +400,9 @@ fn threaded_bores(doc: &Document, b: &ModelBody, threads: &[(&ThreadInfo, bool)]
 
 /// The smaller cylinders beside the flank carry the crests. Their circular rim arcs give
 /// the ends of the whole bore, including any unthreaded length. The usual coaxial grouping
-/// joins the two flanks and any plain stretch the round-hole reader also found.
-fn threaded_bore(body: &Body, neighbours: &[(usize, Vec3, Vec3, f64)], t: &ThreadInfo) -> Option<Bore> {
+/// joins the two flanks and any plain stretch the round-hole reader also found. As that reader
+/// does, the bore runs on through a countersink or chamfer that opens out of its end (#42150).
+fn threaded_bore(body: &Body, neighbours: &[(usize, Vec3, Vec3, f64)], cones: Option<&hole_stacks::Cones>, t: &ThreadInfo) -> Option<Bore> {
     let axis = t.axis.vec();
     let cylinders: Vec<_> = neighbours
         .iter()
@@ -425,6 +431,8 @@ fn threaded_bore(body: &Body, neighbours: &[(usize, Vec3, Vec3, f64)], t: &Threa
     if high.0 <= low.0 || high.0 <= t.start || low.0 >= t.end {
         return None;
     }
+    let [lo, hi] = cones.map_or([low.0, high.0], |c| c.carry_on(t.axis_point, axis, radius, [low.0, high.0]));
+    let (low, high) = ((lo, low.1 + axis * (lo - low.0)), (hi, high.1 + axis * (hi - high.0)));
     // Use the round-hole reader's entry convention even when the thread runs the other way.
     let into = -Vec3::from(affine::canonical_axis_direction(arr(axis)));
     let at = if cosine(into, axis) < 0.0 { high.1 } else { low.1 };
@@ -926,7 +934,9 @@ fn point_key(p: Vec3) -> [u64; 3] {
 /// cone on the hole's axis whose apex lies in the material and which is wider than the wall at the
 /// entry; the face is confirmed by a point on the cone's surface half way down it, and with
 /// `from_rim` by one just below its rim too: the cone starts at `entry`, not deeper down past
-/// another step of the hole that its surface, carried on, would also reach.
+/// another step of the hole that its surface, carried on, would also reach. A point is looked for
+/// on four sides: a modelled thread's groove runs out through the cone and takes up to three
+/// quarters of the way round it.
 fn countersink_at(b: &ModelBody, faces: &BodyFaces, entry: Vec3, into: Vec3, radius: f64, from_rim: bool) -> Option<(f64, f64)> {
     for c in &faces.cones {
         if cosine(c.axis, into).abs() < PARALLEL || off_line(entry, into, c.apex) > COAXIAL_MM {
@@ -943,8 +953,11 @@ fn countersink_at(b: &ModelBody, faces: &BodyFaces, entry: Vec3, into: Vec3, rad
         }
         let length = (wide - radius) / slope;
         let on_cone = |t: f64| {
-            let probe = entry + into * (length * t) + into.any_perp() * (wide - (wide - radius) * t);
-            b.body.face_and_dist_at(probe, ON_FACE_MM).is_some_and(|(_, face)| face == c.face)
+            let side = into.any_perp();
+            [side, into.cross(side), -side, -into.cross(side)].into_iter().any(|side| {
+                let probe = entry + into * (length * t) + side * (wide - (wide - radius) * t);
+                b.body.face_and_dist_at(probe, ON_FACE_MM).is_some_and(|(_, face)| face == c.face)
+            })
         };
         if on_cone(0.5) && (!from_rim || on_cone(0.02)) {
             return Some((wide * 2.0, c.half.to_degrees() * 2.0));

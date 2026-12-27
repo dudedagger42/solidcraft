@@ -5,7 +5,7 @@ use cad_geom::det::DetMath;
 use cad_values::Vec3;
 use solidcraft_kernel::api::record::brep::{Brep, Curve, Curve2, Edge, Face, Frame, Loop, OrientedEdge, OrientedFace, Shell, Surface};
 
-use super::{Bore, Options, Slot, bores, stacks};
+use super::{Bore, Cones, Options, Slot, bores, stacks};
 
 /// A frame at `origin` with x and y the world's, so z is the world's +z.
 fn frame(origin: [f64; 3]) -> Frame {
@@ -416,6 +416,39 @@ fn a_drill_point_does_not_extend_the_wall() {
     let b = bores(&r).unwrap_or_default();
     assert_eq!(b.len(), 1, "{b:?}");
     assert!((b[0].t[0] - 0.0).abs() < 1e-9 && (b[0].t[1] - 0.5).abs() < 1e-9, "{b:?}");
+}
+
+/// A wall the caller knows whole runs on through the countersink as a wall `bores` reads does
+/// (#42150): from either way along the axis, to the countersink's top at z = 2.
+#[test]
+fn a_known_wall_is_carried_on_through_its_countersink() {
+    let mut r = countersink();
+    let up = |r: &Brep, radius: f64, t: [f64; 2]| Cones::of(r).carry_on(Vec3::ZERO, Vec3::Z, radius, t);
+    assert_eq!(up(&r, 2.5, [0.0, 0.5]), [0.0, 2.0]);
+    assert_eq!(Cones::of(&r).carry_on(Vec3::ZERO, -Vec3::Z, 2.5, [-0.5, 0.0]), [-2.0, 0.0]);
+    // A wall of another radius, one that ends elsewhere and one beside the cone's axis are not
+    // the countersink's.
+    assert_eq!(up(&r, 2.0, [0.0, 0.5]), [0.0, 0.5]);
+    assert_eq!(up(&r, 2.5, [0.0, 0.3]), [0.0, 0.3]);
+    assert_eq!(Cones::of(&r).carry_on(Vec3::X, Vec3::Z, 2.5, [0.0, 0.5]), [0.0, 0.5]);
+
+    // The countersink in two pieces, the lower one from z = 0.5 to 0.7: both are run through.
+    let mut lower = r.faces[1].clone();
+    r.faces[1].domain[1] = [0.0, 1.3];
+    lower.domain[1] = [1.3, 1.5];
+    let mut both = shelled(r.edges.clone(), vec![r.faces[0].clone(), r.faces[1].clone(), lower]);
+    assert_eq!(up(&both, 2.5, [0.0, 0.5]), [0.0, 2.0]);
+    // Without the lower piece nothing opens out of the wall's end.
+    both.faces.truncate(2);
+    assert_eq!(up(&both, 2.5, [0.0, 0.5]), [0.0, 0.5]);
+
+    // A drill point below the wall closes it: it narrows from 2.5 at z = 0 to 2 at z = -0.5.
+    let mut r = countersink();
+    if let Surface::Cone { radius_at_origin, .. } = &mut r.faces[1].surface {
+        *radius_at_origin = 4.5;
+    }
+    r.faces[1].domain[1] = [2.0, 2.5];
+    assert_eq!(up(&r, 2.5, [0.0, 0.5]), [0.0, 0.5]);
 }
 
 #[test]

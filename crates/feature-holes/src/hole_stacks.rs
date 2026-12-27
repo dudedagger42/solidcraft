@@ -140,6 +140,89 @@ struct Cone {
     rims: Vec<usize>,
 }
 
+impl Cone {
+    /// The cone face `f` as one that may extend a wall: `None` for any other face, one whose
+    /// material lies inside it, or one without an extent.
+    fn of(face: usize, f: &Face, forward: Option<bool>, edges: &[Option<([Vec3; 2], Vec3)>]) -> Option<Self> {
+        let Surface::Cone { frame, radius_at_origin, half_angle } = &f.surface else { return None };
+        if !material_outside(forward) || !radius_at_origin.is_finite() || !half_angle.is_finite() {
+            return None;
+        }
+        let (point, axis) = frame_axis(frame)?;
+        let t = frame_extent(f)?;
+        let rims = rim_edges(&edge_uses(f), axis, edges);
+        Some(Cone { point, axis, radius_at_origin: *radius_at_origin, half_angle: *half_angle, t, face, rims })
+    }
+
+    /// The cone's extent along the unit `axis` from `point`, low to high; `None` when it isn't
+    /// coaxial with that line.
+    fn extent_on(&self, point: Vec3, axis: Vec3) -> Option<[f64; 2]> {
+        if axis.dot(self.axis).abs() < PARALLEL {
+            return None;
+        }
+        let off = self.point - point;
+        if (off - axis * off.dot(axis)).len() > COAXIAL {
+            return None;
+        }
+        let map = |x: f64| (self.point + self.axis * x - point).dot(axis);
+        let [a, b] = self.t.map(map);
+        Some([a.min(b), a.max(b)])
+    }
+
+    /// The cone's radius `t` along the unit `axis` from `point`, a line it is coaxial with.
+    fn radius_at(&self, point: Vec3, axis: Vec3, t: f64) -> f64 {
+        self.radius_at_origin + (point + axis * t - self.point).dot(self.axis) * self.half_angle.det_tan()
+    }
+}
+
+/// The countersink and chamfer cones of one record, to carry a wall on through that the caller
+/// knows whole ([`Bore`] for [`with_whole`]): a modelled thread leaves only strips of it, which
+/// [`bores`] doesn't read.
+pub struct Cones(Vec<Cone>);
+
+impl Cones {
+    /// The cones of `record`; none for one of more than [`MAX_FACES`] faces, which [`bores`]
+    /// refuses.
+    pub fn of(record: &Brep) -> Self {
+        if record.faces.len() > MAX_FACES {
+            return Cones(Vec::new());
+        }
+        let edges: Vec<Option<([Vec3; 2], Vec3)>> = record.edges.iter().map(|e| edge_points(Some(e.parameters()), e.interval)).collect();
+        let forward = label_forward(record);
+        Cones(record.faces.iter().zip(forward).enumerate().filter_map(|(face, (f, forward))| Cone::of(face, f, forward, &edges)).collect())
+    }
+
+    /// The extent `t` along the unit `axis` from `point` of a wall of `radius`, carried on at each
+    /// end to the far end of the cone that opens out of it there, as [`bores`] does for the walls
+    /// it reads. The cone's extent may be read further in than the wall's end ([`frame_extent`]),
+    /// and the cone may be in pieces, one further out than the other.
+    #[must_use]
+    pub fn carry_on(&self, point: Vec3, axis: Vec3, radius: f64, t: [f64; 2]) -> [f64; 2] {
+        let coaxial: Vec<(&Cone, [f64; 2])> = self.0.iter().filter_map(|c| Some((c, c.extent_on(point, axis)?))).collect();
+        let rim = NEAR.max(radius * 2e-3);
+        let far = |from: f64, out: f64| {
+            // The cone whose surface the wall's end lies on, and how far out the pieces of that
+            // surface reach without a gap.
+            let on = |c: &Cone, at: f64, r: f64| (c.radius_at(point, axis, at) - r).abs() <= rim;
+            let opens = |c: &Cone, end: f64| c.radius_at(point, axis, end) > c.radius_at(point, axis, from);
+            let ends = |[lo, hi]: [f64; 2]| if out > 0.0 { [lo, hi] } else { [hi, lo] };
+            let reaches = |[near, end]: [f64; 2], at: f64| (near - at) * out <= COAXIAL && (end - at) * out > NEAR;
+            let mut at = from;
+            let Some((first, _)) = coaxial.iter().find(|(c, x)| on(c, from, radius) && reaches(ends(*x), from) && opens(c, ends(*x)[1])) else {
+                return from;
+            };
+            while let Some((_, x)) = coaxial.iter().find(|(c, x)| {
+                let x = ends(*x);
+                reaches(x, at) && on(c, at, first.radius_at(point, axis, at)) && on(c, x[1], first.radius_at(point, axis, x[1]))
+            }) {
+                at = ends(*x)[1];
+            }
+            at
+        };
+        [far(t[0], -1.0), far(t[1], 1.0)]
+    }
+}
+
 /// One line of holes: its axis and a point on it, and the bores that sit on it.
 struct Line {
     point: Vec3,
@@ -249,24 +332,7 @@ pub fn bores(record: &Brep) -> Result<Vec<Bore>> {
                     walls.push(w);
                 }
             }
-            Surface::Cone { frame, radius_at_origin, half_angle }
-                if material_outside(forward) && radius_at_origin.is_finite() && half_angle.is_finite() =>
-            {
-                if let Some((point, axis)) = frame_axis(frame)
-                    && let Some(t) = frame_extent(f)
-                {
-                    cones.push(Cone {
-                        point,
-                        axis,
-                        radius_at_origin: *radius_at_origin,
-                        half_angle: *half_angle,
-                        t,
-                        face,
-                        rims: rim_edges(&edge_uses(f), axis, &edges),
-                    });
-                }
-            }
-            _ => {}
+            _ => cones.extend(Cone::of(face, f, forward, &edges)),
         }
     }
     through_cones(&mut walls, &cones);
@@ -833,21 +899,8 @@ fn slot_of(a: &Wall, oa: Vec3, b: &Wall, ob: Vec3) -> Option<(Vec3, Vec3, [f64; 
 fn through_cones(walls: &mut [Wall], cones: &[Cone]) {
     for w in walls.iter_mut() {
         for c in cones {
-            if w.axis.dot(c.axis).abs() < PARALLEL {
-                continue;
-            }
-            let off = c.point - w.point;
-            let along = off.dot(w.axis);
-            if (off - w.axis * along).len() > COAXIAL {
-                continue;
-            }
-            let map = |x: f64| (c.point + c.axis * x - w.point).dot(w.axis);
-            let (m0, m1) = (map(c.t[0]), map(c.t[1]));
-            let (lo, hi) = (m0.min(m1), m0.max(m1));
-            let radius_at = |t: f64| {
-                let s = (w.point + w.axis * t - c.point).dot(c.axis);
-                c.radius_at_origin + s * c.half_angle.det_tan()
-            };
+            let Some([lo, hi]) = c.extent_on(w.point, w.axis) else { continue };
+            let radius_at = |t: f64| c.radius_at(w.point, w.axis, t);
             let rim = NEAR.max(w.radius * 2e-3);
             // A countersink or chamfer opens out: the cone's far end is no narrower than its
             // rim at the wall. A cone that narrows away (a drill point) is the bore's own
