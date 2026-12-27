@@ -1227,7 +1227,7 @@ pub(crate) fn kept_by_gone_bodies(s: &Session) -> BTreeSet<String> {
 /// as a body named in a command does (#41597). What stays under its name (one that can't move, one
 /// with a component or a place of its own, more than [`MAX_MOVED_ASIDE`]) is passed over when the
 /// file's bodies are named.
-fn move_gone_bodies_aside(s: &mut Session, wanted: impl Iterator<Item = String>) {
+pub(crate) fn move_gone_bodies_aside(s: &mut Session, wanted: impl Iterator<Item = String>) {
     let kept = kept_by_gone_bodies(s);
     if kept.is_empty() {
         return;
