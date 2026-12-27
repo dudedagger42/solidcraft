@@ -13846,6 +13846,7 @@ fn a_fillet_in_a_slot_is_back_when_the_offset_has_its_curves_again() {
         let state = s.model.state();
         let sketch = &state.sketch(1).unwrap().sketch;
         assert!(curves.iter().all(|id| sketch.freeform_chain_offsets[0].outputs.contains(id)), "{how}: {curves:?}");
+        assert_eq!(s.doc.sketch(1).unwrap().freeform_chain_offsets, sketch.freeform_chain_offsets, "{how}: the design keeps what is built");
         assert!(!s.doc.to_json().contains("lost_offset_curves"), "{how}: nothing is lost any more");
     };
 
@@ -13856,14 +13857,17 @@ fn a_fillet_in_a_slot_is_back_when_the_offset_has_its_curves_again() {
     assert!(s.doc.to_json().contains("lost_offset_curves"));
     let mut reopened = Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap());
     for (s, how) in [(&mut s, "by the parameter"), (&mut reopened, "opened again")] {
-        assert_eq!(change(s, 1.0)["errors"], json!([]), "{how}");
-        same(s, &curves, volume, how);
+        for _ in 0..3 {
+            assert_eq!(change(s, 1.0)["errors"], json!([]), "{how}");
+            same(s, &curves, volume, how);
+            change(s, 3.0);
+        }
     }
 
     let (mut s, curves, param, volume) = design();
     run(&mut s, "config.configure", json!({"params": [param]}));
     run(&mut s, "config.row", json!({"name": "B", "values": {param.as_str(): "3 mm"}}));
-    for _ in 0..2 {
+    for _ in 0..3 {
         run(&mut s, "config.activate", json!({"row": "B"}));
         assert_eq!(offset_outputs_built(&s), 11);
         assert_eq!(run(&mut s, "config.activate", json!({"row": "Default"}))["errors"], json!([]));

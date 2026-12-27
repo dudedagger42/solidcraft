@@ -6590,7 +6590,11 @@ fn quantize(sk: &mut solidcraft_sketch::Sketch) {
 /// (`Document::sketch_color`): a new colour rebuilds nothing.
 fn fingerprint_sketch(sk: &mut solidcraft_sketch::Sketch) {
     quantize(sk);
-    sk.clear_id_counters();
+    // While an offset has lost curves, a rebuild that brings them back makes new points: a result
+    // with the ids of other counters is not what the stored sketch comes to (#41904).
+    if sk.lost_offset_curves.is_empty() {
+        sk.clear_id_counters();
+    }
     sk.view.color = None;
     for link in &mut sk.links {
         if let solidcraft_sketch::LinkSource::Text { color, .. } = &mut link.source {
