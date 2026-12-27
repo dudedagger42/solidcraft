@@ -14059,26 +14059,32 @@ fn probe_short_side_off_its_top() {
             a[2] > 4.0 && z[2] > 4.0 && v3(a).dist(v3(z)) < 0.01
         });
         let ends = s.brep.edges[short.unwrap()].vertices;
-        let length = leg * 2f64.sqrt();
-        // The edges beside the short one given a share of its length as their tolerance.
-        for share in [0.0, 0.5, 0.68, 0.72, 1.0] {
+        // Beside the short edge: the upright edges at `up` times the leg, everything else there
+        // (the edges along the top, the vertices) at `top` times the gap.
+        for (up, top) in [(0.0, 0.0), (2.2, 0.0), (0.0, 4.4), (1.8, 4.4), (2.2, 3.6), (2.2, 4.4), (2.2, 6.0), (4.4, 6.0)] {
             let mut brep = s.brep.clone();
             for (i, e) in brep.edges.iter_mut().enumerate() {
-                if Some(i) != short && e.vertices.iter().any(|v| ends.contains(v)) {
-                    e.tolerance = e.tolerance.max(share * length);
+                if Some(i) == short || !e.vertices.iter().any(|v| ends.contains(v)) {
+                    continue;
                 }
+                let upright = e.vertices.iter().any(|v| s.brep.vertices[*v as usize].point[2] < 1.0);
+                e.tolerance = e.tolerance.max(if upright { up * leg } else { top * off });
+            }
+            for v in ends {
+                let v = &mut brep.vertices[v as usize];
+                v.tolerance = v.tolerance.max(top * off + if top > 0.0 { up * leg } else { 0.0 });
             }
             let (body, order) = match solidcore_ops::body::Body::from_record(&brep, true) {
                 Ok(made) => made,
                 Err(e) => {
-                    println!("  share {share} no body {e:?}");
+                    println!("  up {up} top {top} no body {e:?}");
                     continue;
                 }
             };
-            println!("  share {share} failures {}", body.check(solidcore_ops::check::CheckLevel::All).unwrap().failures);
+            let failures = body.check(solidcore_ops::check::CheckLevel::All).unwrap().failures;
             match solidcore_ops::heal::heal_tolerance_defects(&body, &order) {
                 Ok((made, r)) => println!(
-                    "    kept {} squeezed {} volume {:?} why_not {:?} refused {:?} after {:?}",
+                    "  up {up} top {top} failures {failures} kept {} squeezed {} volume {:?} why_not {:?} refused {:?} after {:?}",
                     made.is_some(),
                     r.squeezed_edges,
                     made.and_then(|m| m.body.mass_properties(1e-9).ok()).map(|m| m.volume),
@@ -14086,7 +14092,7 @@ fn probe_short_side_off_its_top() {
                     r.refused,
                     r.after.map(|a| a.to_string())
                 ),
-                Err(e) => println!("    heal error {e:?}"),
+                Err(e) => println!("  up {up} top {top} heal error {e:?}"),
             }
         }
     }
