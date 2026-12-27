@@ -289,8 +289,8 @@ impl Feature {
     }
 
     /// An edit gave this feature other picks than `old`, the feature before it: each name, with what
-    /// was asked for it, moves with its pick, and a new pick gets a name no body or pick has (`taken`
-    /// says which names are used elsewhere). The names of the picks taken off are returned, to be kept
+    /// was asked for it, moves with its pick. A new pick in the place of one taken off takes its name, and
+    /// any other one gets a name no body or pick has (`taken` says which are used elsewhere). The names of the picks taken off are returned, to be kept
     /// back, so no new body gets one that later features name.
     ///
     /// `st` is the model before the feature, `built` when it is the one the feature is built on. Where
@@ -319,6 +319,14 @@ impl Feature {
         let (from, picks, one_by_one) = match (listed(old, st, built), listed(self, st, built)) {
             (Some(before), Some(after)) if before.on == after.on => {
                 let mut from = same_picks(&before.picks, &after.picks);
+                // A pick put in the place of one taken off replaces it, and takes its name.
+                for slot in 0..from.len().min(before.picks.len()) {
+                    if !from.contains(&Some(slot))
+                        && let Some(was) = from.get_mut(slot)
+                    {
+                        was.get_or_insert(slot);
+                    }
+                }
                 // Names past the picks are those of further regions of a pick: they stay past them.
                 from.extend((before.picks.len()..stored).map(Some));
                 (from, before.picks.len(), Some(after.picks.len()))
@@ -326,7 +334,14 @@ impl Feature {
             _ if left_out.is_empty() => return Vec::new(),
             _ => ((0..stored).filter(|slot| !left_out.contains(slot)).map(Some).collect(), stored, None),
         };
-        let unmoved = from.iter().enumerate().all(|(to, was)| was.map_or(to >= stored, |was| was == to))
+        let first = self.body_names.first().filter(|name| given && !name.is_empty()).cloned();
+        // A new pick is numbered after the first name.
+        let base = first.clone().or_else(|| old.body_names.first().cloned()).filter(|name| !name.is_empty());
+        let number = |to: usize| to.saturating_add(1).max(2);
+        let used = |name: &String| old.body_names.contains(name) || old.requested_body_names.contains(name) || taken(name);
+        // One added past the others is numbered so without a stored name, where that name is free.
+        let counted = |to: usize| to >= stored && !base.as_ref().is_some_and(|base| used(&format!("{base} ({})", number(to))));
+        let unmoved = from.iter().enumerate().all(|(to, was)| was.map_or_else(|| counted(to), |was| was == to))
             && (0..picks.min(stored)).all(|slot| from.contains(&Some(slot)));
         if unmoved {
             return Vec::new();
@@ -336,24 +351,19 @@ impl Feature {
         let mut names = moved(&old.body_names);
         let mut asked = moved(&old.requested_body_names);
         // A changed name the window sends is for the first body.
-        let first = self.body_names.first().filter(|name| given && !name.is_empty()).cloned();
         for (list, first) in [(&mut names, &first), (&mut asked, &self.requested_body_names.first().filter(|_| given).cloned())] {
             if let (Some(slot), Some(first)) = (list.first_mut(), first) {
                 slot.clone_from(first);
             }
         }
-        // A new pick is numbered after the first name.
-        let base = first.or_else(|| old.body_names.first().cloned()).filter(|name| !name.is_empty());
         if let (Some(count), Some(base)) = (one_by_one, base) {
             for to in 0..count {
                 if from.get(to).is_some_and(Option::is_some) {
                     continue;
                 }
-                let used =
-                    |name: &String| names.contains(name) || old.body_names.contains(name) || old.requested_body_names.contains(name) || taken(name);
-                let start = to.saturating_add(1).max(2);
+                let start = number(to);
                 let tries = names.len().saturating_add(old.body_names.len()).saturating_add(10_000);
-                let free = (start..start.saturating_add(tries)).map(|n| format!("{base} ({n})")).find(|name| !used(name));
+                let free = (start..start.saturating_add(tries)).map(|n| format!("{base} ({n})")).find(|name| !names.contains(name) && !used(name));
                 if let (Some(slot), Some(free)) = (names.get_mut(to).filter(|name| name.is_empty()), free) {
                     *slot = free;
                 }

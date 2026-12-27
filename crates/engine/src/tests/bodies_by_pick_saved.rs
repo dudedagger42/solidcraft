@@ -634,6 +634,27 @@ fn a_new_pin_does_not_get_the_name_of_the_one_taken_off() {
     lifted(&s, "Pin (3)");
 }
 
+/// Nor does one picked in a later edit.
+#[test]
+fn a_pin_added_later_does_not_get_the_name_of_the_one_taken_off() {
+    let mut s = pins_with_a_lift();
+    run(&mut s, "sketch.circle.center", json!({"center": [60, 0], "radius": 5, "id": "d", "sketch": "Layout"}));
+    run(&mut s, "timeline.edit", json!({"feature": "Pins", "set": {"profiles": picks(&[0, 40])}}));
+    run(&mut s, "timeline.edit", json!({"feature": "Pins", "set": {"profiles": picks(&[0, 40, 60])}}));
+    assert_eq!(along(&mut s), are(&[("Pin", -5.0), ("Pin (3)", 35.0), ("Pin (4)", 55.0)]));
+    lifted(&s, "Pin (3)");
+}
+
+/// A pin picked in the place of another replaces it: it has its name, and the later step is on it.
+#[test]
+fn a_pin_in_the_place_of_another_takes_its_name() {
+    let mut s = pins_with_a_lift();
+    run(&mut s, "sketch.circle.center", json!({"center": [60, 0], "radius": 5, "id": "d", "sketch": "Layout"}));
+    run(&mut s, "timeline.edit", json!({"feature": "Pins", "set": {"profiles": picks(&[0, 20, 60])}}));
+    assert_eq!(along(&mut s), are(&[("Pin", -5.0), ("Pin (2)", 15.0), ("Pin (3)", 55.0)]));
+    lifted(&s, "Pin (3)");
+}
+
 /// A lost pick taken off while the feature is not built leaves the others their names.
 #[test]
 fn taking_a_lost_pick_off_an_unbuilt_feature_leaves_the_others_their_names() {
