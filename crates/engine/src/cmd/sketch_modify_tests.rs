@@ -13871,6 +13871,37 @@ fn a_fillet_in_a_slot_is_back_when_the_offset_has_its_curves_again() {
     }
 }
 
+#[test]
+fn diag_41904_what_is_kept_after_each_switch() {
+    let show = |s: &Session, how: &str| {
+        let state = s.model.state();
+        for (what, sk) in [("doc", s.doc.sketch(1).unwrap()), ("model", &state.sketch(1).unwrap().sketch)] {
+            let o = &sk.freeform_chain_offsets[0];
+            println!("DIAG {how} {what}: d={} n={} out={:?} lost={:?}", o.distance, sk.curves.len(), o.outputs, sk.lost_offset_curves);
+        }
+        println!("DIAG {how} json lists: {}", s.doc.to_json().matches("lost_offset_curves").count());
+    };
+    let (mut s, _, param) = slot_outline_offset(1.0);
+    run(&mut s, "sketch.finish", json!({}));
+    show(&s, "start");
+    run(&mut s, "config.configure", json!({"params": [param]}));
+    run(&mut s, "config.row", json!({"name": "B", "values": {param.as_str(): "3 mm"}}));
+    show(&s, "table");
+    for i in 0..3 {
+        run(&mut s, "config.activate", json!({"row": "B"}));
+        show(&s, &format!("B{i}"));
+        run(&mut s, "config.activate", json!({"row": "Default"}));
+        show(&s, &format!("A{i}"));
+    }
+    for i in 0..3 {
+        for d in [3.0, 1.0] {
+            run(&mut s, "parameters.change", json!({"name": param, "expression": d}));
+            show(&s, &format!("P{i} {d}"));
+        }
+    }
+    panic!("diagnostic only");
+}
+
 /// How many curves the offset of the first sketch has as built.
 fn offset_outputs_built(s: &Session) -> usize {
     s.model.state().sketch(1).unwrap().sketch.freeform_chain_offsets[0].outputs.len()
