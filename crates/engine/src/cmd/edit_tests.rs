@@ -7836,6 +7836,21 @@ fn an_inserted_body_passes_over_the_name_of_one_that_is_gone_and_can_not_move_as
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// #42482: the alternatives of a configuration table share a body's name and its settings: a file
+/// inserted beside a suppressed one still takes both, as a box does.
+#[test]
+fn a_file_inserted_beside_a_suppressed_one_shares_its_bodys_name_and_material() {
+    let (dir, path) = file_in_own_folder("suppressed", "Clip.step");
+    small_boxes_file("file.export_step", &path, &["Clip".to_string()]);
+    let mut s = Session::default();
+    let first = run(&mut s, "file.insert_step", json!({"path": path}))["feature"].clone();
+    run(&mut s, "material.assign", json!({"bodies": ["Clip"], "material": "Steel"}));
+    run(&mut s, "timeline.suppress", json!({"features": [first], "suppressed": true}));
+    assert_eq!(run(&mut s, "file.insert_step", json!({"path": path}))["created_bodies"], json!(["Clip"]));
+    assert_eq!(weighed(&mut s, "Clip").0, "Steel");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// #42482: with nothing kept for the body that is gone, the file's body takes its name as before.
 #[test]
 fn a_file_inserted_again_keeps_its_bodys_name_when_nothing_is_kept_for_it() {

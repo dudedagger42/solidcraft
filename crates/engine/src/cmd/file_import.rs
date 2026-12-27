@@ -23,7 +23,8 @@ const MAX_COMPONENTS: usize = 5_000;
 /// Deepest nesting followed (below the document's placement depth limit).
 const MAX_DEPTH: usize = 32;
 /// Most bodies that are gone an import moves aside for its own ([`move_gone_bodies_aside`]): each
-/// builds the whole history again. The import's bodies pass over the names of the rest.
+/// builds the whole history again. With more, none moves, and the import's bodies pass over the
+/// names of them all.
 const MAX_MOVED_ASIDE: usize = 8;
 
 /// A component the import makes below its own.
@@ -686,7 +687,7 @@ pub(crate) fn add_in_component(
         Tree::Step(imp) | Tree::StepFlat(imp) => Some(*imp),
         Tree::Flat(_) | Tree::Mesh(_) => None,
     };
-    move_gone_bodies_aside(s, &kind, imp, &body_names);
+    move_gone_bodies_aside(s, slot_names(&kind, imp, &body_names).into_iter().map(|(_, name)| name));
     let (top, top_occ) = new_component(s, name)?;
     // A single root product is the import's own component; seed it with the root's metadata.
     if seed_metadata
@@ -1070,6 +1071,7 @@ pub(crate) fn move_to_origin(s: &mut Session, placed: &Placed) -> Result<Option<
 /// parameter of its own, and a body named like one the design already has is numbered.
 /// Evaluates the design. Returns the features made and the component.
 pub(crate) fn add_design(s: &mut Session, design: &solidcraft_io::NativeDesign, name: &str) -> Result<(Vec<u64>, Placed)> {
+    move_gone_bodies_aside(s, design.doc.features.iter().flat_map(|f| f.body_names.iter().cloned()));
     let (top, top_occ) = new_component(s, name)?;
     let made = add_design_in(s, design, top)?;
     let name = s.doc.components.iter().find(|c| c.id == top).map(|c| c.name.clone()).unwrap_or_default();
@@ -1091,6 +1093,7 @@ pub(crate) fn add_design_in(s: &mut Session, design: &solidcraft_io::NativeDesig
         .map(|b| b.name.clone())
         .chain(s.doc.body_components.keys().cloned())
         .chain(s.doc.body_offsets.keys().cloned())
+        .chain(kept_by_gone_bodies(s))
         .collect();
     let mut made = Vec::new();
     for f in &source.features {
@@ -1204,30 +1207,44 @@ fn slot_names(kind: &FeatureKind, imp: Option<&StepImport>, body_names: &[String
 }
 
 /// The names the design keeps a material, the mass setting or another record under for a body that
-/// is not there: one a Remove or a Combine took (#42482). A new body of that name would take them.
+/// is gone: a Remove took it or a Combine used it up (#42482), or it is made after the history
+/// marker. A new body of that name would take them over. Read from what the features built, as a
+/// name can be given while building (`Clip (2)`). A suppressed feature's names are left out, the
+/// alternatives of a configuration table share them on purpose, and so are records no feature's
+/// body has: those of a linked board that is read again are for its new bodies.
 fn kept_by_gone_bodies(s: &Session) -> std::collections::HashSet<String> {
-    let recorded = s.doc.recorded_body_names();
-    if recorded.is_empty() {
+    let state = s.model.state();
+    let mut kept = s.doc.recorded_body_names();
+    for body in &state.bodies {
+        kept.remove(body.name.as_str());
+    }
+    if kept.is_empty() {
         return Default::default();
     }
-    let state = s.model.state();
-    let live: std::collections::HashSet<&str> = state.bodies.iter().map(|b| b.name.as_str()).collect();
-    recorded.into_iter().filter(|name| !live.contains(name)).map(str::to_string).collect()
+    let mut gone: std::collections::HashSet<String> =
+        crate::cmd::clipboard::later_body_names(s).into_iter().filter(|name| kept.contains(name.as_str())).collect();
+    for result in s.doc.features.iter().filter_map(|f| s.model.result(f.id)).filter(|r| !r.skipped) {
+        gone.extend(result.state.bodies.iter().filter(|b| kept.contains(b.name.as_str())).map(|b| b.name.clone()));
+    }
+    gone
 }
 
 /// A body that is gone and that the design keeps settings for moves aside with them, so the body
-/// of the inserted file takes the name the file gives it and starts clean, as a body named in a
-/// command does (#41597). What stays under its name (one that can't move, one with a component or
-/// a place of its own, more than [`MAX_MOVED_ASIDE`]) is passed over by [`avoid_stale_body_names`].
-fn move_gone_bodies_aside(s: &mut Session, kind: &FeatureKind, imp: Option<&StepImport>, body_names: &[String]) {
+/// of the inserted file that is to be called as one of `wanted` takes that name and starts clean,
+/// as a body named in a command does (#41597). What stays under its name (one that can't move, one
+/// with a component or a place of its own, more than [`MAX_MOVED_ASIDE`]) is passed over when the
+/// file's bodies are named.
+fn move_gone_bodies_aside(s: &mut Session, wanted: impl Iterator<Item = String>) {
     let kept = kept_by_gone_bodies(s);
     if kept.is_empty() {
         return;
     }
     let owned = |name: &String| s.doc.body_components.contains_key(name) || s.doc.body_offsets.contains_key(name);
-    let gone: BTreeSet<String> =
-        slot_names(kind, imp, body_names).into_iter().map(|(_, name)| name).filter(|name| kept.contains(name) && !owned(name)).collect();
-    if gone.len() > MAX_MOVED_ASIDE {
+    let gone: BTreeSet<String> = wanted.filter(|name| kept.contains(name) && !owned(name)).collect();
+    // With a feature suppressed or failing no body can move: not found out for each by a build.
+    let end = s.doc.marker.unwrap_or(usize::MAX);
+    let stuck = |f: &solidcraft_doc::Feature| s.model.result(f.id).is_some_and(|r| r.skipped || r.error.is_some());
+    if gone.is_empty() || gone.len() > MAX_MOVED_ASIDE || s.doc.features.iter().take(end).any(stuck) {
         return;
     }
     for name in &gone {

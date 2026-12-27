@@ -605,6 +605,47 @@ fn a_kicad_board_is_inserted_and_linked_to_its_file() {
     let _ = std::fs::remove_dir_all(path.parent().unwrap_or(&path));
 }
 
+/// A linked board read again gives its models' bodies the names and the materials they had, those
+/// numbered while building (three models whose solids have one name) too (#42482).
+#[test]
+fn a_linked_board_read_again_keeps_the_material_of_a_numbered_model_body() {
+    let path = kicad_board("again");
+    let dir = path.parent().unwrap();
+    let mut models = String::new();
+    for k in 1..=3 {
+        let mut part = Session::default();
+        part.execute("solid.box", &json!({"length": k, "width": 1, "height": 1, "body_name": "SOLID"})).unwrap();
+        let model = dir.join(format!("m{k}.step")).to_string_lossy().into_owned();
+        part.execute("file.export_step", &json!({"path": model})).unwrap();
+        models += &format!(
+            "  (footprint \"m{k}\" (at {} 5) (layer \"F.Cu\") (property \"Reference\" \"U{k}\") (model \"${{KIPRJMOD}}/m{k}.step\"))\n",
+            4 * k
+        );
+    }
+    let write = |track: f64| {
+        let board = format!(
+            "(kicad_pcb (general (thickness 2))\n  (gr_rect (start 0 0) (end 20 10) (layer \"Edge.Cuts\"))\n{models}  \
+             (segment (start 1 2) (end {track} 2) (width 0.3) (layer \"F.Cu\") (net 1)))"
+        );
+        std::fs::write(&path, board).unwrap();
+    };
+    write(10.0);
+    let mut s = Session::default();
+    let r = s.execute("file.insert_gerber", &json!({"set": path.to_string_lossy()})).unwrap();
+    let names = |s: &Session| s.model.state().bodies.iter().map(|b| b.name.clone()).collect::<Vec<_>>();
+    let before = names(&s);
+    assert!(before.iter().any(|n| n == "SOLID (3)"), "{before:?}: {r}");
+    s.execute("material.assign", &json!({"bodies": ["SOLID (3)"], "material": "Brass"})).unwrap();
+    write(12.0);
+    let r = s.execute("component.update_links", &json!({})).unwrap();
+    assert_eq!(r["updated"].as_array().map(Vec::len), Some(1), "{r}");
+    assert_eq!(names(&s), before);
+    let measured = s.execute("inspect.measure", &json!({})).unwrap();
+    let body = measured["bodies"].as_array().unwrap().iter().find(|b| b["name"] == "SOLID (3)").unwrap();
+    assert_eq!(body["material"], "Brass", "{body}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn a_linked_board_outside_the_design_folder_explains_how_to_update_a_copy() {
     let board = kicad_board("update-copy");
