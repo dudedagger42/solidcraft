@@ -13843,7 +13843,8 @@ fn a_fillet_in_a_slot_is_back_when_the_offset_has_its_curves_again() {
     let same = |s: &mut Session, curves: &[String], volume: f64, how: &str| {
         let now = body_volumes(s);
         assert!(now.len() == 1 && (now[0] - volume).abs() < 1e-6, "{how}: {now:?} for {volume}");
-        let sketch = &s.model.state().sketch(1).unwrap().sketch;
+        let state = s.model.state();
+        let sketch = &state.sketch(1).unwrap().sketch;
         assert!(curves.iter().all(|id| sketch.freeform_chain_offsets[0].outputs.contains(id)), "{how}: {curves:?}");
         assert!(!s.doc.to_json().contains("lost_offset_curves"), "{how}: nothing is lost any more");
     };
@@ -13899,7 +13900,8 @@ fn a_design_without_kept_offset_curves_opens_and_rebuilds_as_before() {
         assert_eq!(run(&mut s, "parameters.change", json!({"name": param, "expression": 1.5}))["errors"], json!([]), "from {d}");
         assert_eq!(offset_outputs_built(&s), 14);
         assert!(!s.doc.to_json().contains("lost_offset_curves"), "from {d}");
-        let sketch = &s.model.state().sketch(1).unwrap().sketch;
+        let state = s.model.state();
+        let sketch = &state.sketch(1).unwrap().sketch;
         let kept = first.iter().filter(|id| sketch.curve_index(id).is_some()).count();
         assert_eq!(kept, if d < 2.0 { 14 } else { 11 }, "from {d}");
     }
