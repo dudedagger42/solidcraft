@@ -430,9 +430,9 @@ pub fn tool_definitions_with(opts: Options) -> Vec<Value> {
              kernel splits one cylinder into merged (origin is the axis point closest to the world origin). The reply ends with \
              `restored: true`; if the design could not be put back, also because someone else changed it meanwhile, the call is \
              an error with `restored: false`: the tried values may still be in the design, and `previous` has the expressions from \
-             before when the app lists its parameters. An unknown parameter name is an error and nothing \
-             changes. Replaces the loop set_parameter, measure, body_topology, set_parameter back. On a large design keep the reply small with `bodies` (only those bodies are measured and \
-             their cylinders listed) and `summary: true` (measure as the measure tool's summary).",
+             before when the app lists its parameters. An unknown parameter name is an error and nothing changes. Replaces the \
+             loop set_parameter, measure, body_topology, set_parameter back. On a large design keep the reply small with \
+             `bodies` (only those bodies are measured and their cylinders listed) and `summary: true` (measure as the measure tool's summary).",
             object(
                 json!({
                     "set": {
@@ -4794,8 +4794,9 @@ fn check_parameters(b: &mut dyn Backend, a: &Map<String, Value>, opts: Options) 
             }
             // Undo would take back someone else's change first.
             reply["note"] = json!(if own_steps::explained(&restore_error) {
-                "THE DESIGN MAY STILL HOLD THE TRIED VALUES: read the parameters with parameters.list. Before saving, set each one that still has its tried \
-                 value back to its expression from before (in `previous`, when given) with set_parameter, not undo, and leave one that someone else changed"
+                "THE DESIGN MAY STILL HOLD THE TRIED VALUES: read the parameters with parameters.list. Before saving, set each one \
+                 that still has its tried value back to its expression from before (in `previous`, when given) with \
+                 set_parameter, not undo, and leave one that someone else changed"
             } else {
                 "THE DESIGN STILL HOLDS THE TRIED VALUES: the checkpoint could not be restored. Set them back with set_parameter (or undo) before saving"
             });
