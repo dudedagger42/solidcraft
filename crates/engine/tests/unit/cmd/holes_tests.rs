@@ -1564,3 +1564,24 @@ fn a_modelled_thread_keeps_a_countersink_in_a_slope() {
     assert!(close(&h["thread_depth"], 18.0 - (4.5 - M6_CREST)), "{h}");
     assert!(close(&h["countersink"]["diameter"], 9.0) && close(&h["normal_deviation_deg"], 45.0), "{h}");
 }
+
+/// A tapped hole that goes on as a narrower one keeps its countersink too, wherever the thread's
+/// groove leaves the cone: in one of four quarter turns it takes any one side of it (#42150).
+#[test]
+fn a_modelled_thread_over_a_narrower_bore_keeps_its_countersink() {
+    let mut s = crate::session();
+    plate(&mut s);
+    let tapped =
+        json!({"position": [30, 20, 10], "type": "countersink", "cs_diameter": 10.4, "cs_angle": 90, "thread": "M10", "modeled": true, "depth": 6});
+    run(&mut s, "solid.hole", tapped);
+    run(&mut s, "solid.cylinder", json!({"diameter": 5, "height": 12, "base": [30, 20, -1], "operation": "cut", "targets": ["Plate"]}));
+    for quarter in 0..4 {
+        let r = run(&mut s, "inspect.holes", json!({}));
+        assert_eq!(holes(&r).len(), 1, "quarter {quarter}: {r}");
+        let h = at(&r, 30.0, 20.0);
+        assert!(close(&h["center"][2], 10.0) && close(&h["axis"][2], -1.0), "quarter {quarter}: {h}");
+        assert!(close(&h["depth"], 10.0) && close(&h["diameter"], 5.0) && h["through"] == true, "quarter {quarter}: {h}");
+        assert!(close(&h["countersink"]["diameter"], 10.4) && close(&h["countersink"]["angle_deg"], 90.0), "quarter {quarter}: {h}");
+        run(&mut s, "solid.move", json!({"bodies": ["Plate"], "axis": [0, 0, 1], "origin": [30, 20, 0], "angle": "90 deg"}));
+    }
+}

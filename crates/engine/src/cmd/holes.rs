@@ -531,6 +531,8 @@ struct Run<'a> {
     first: &'a Bore,
     narrowest: &'a Bore,
     crest: Option<usize>,
+    /// Whether a modelled thread is cut into any of the bores, not only the narrowest.
+    grooved: bool,
     segments: Vec<Segment>,
     lo: f64,
     hi: f64,
@@ -555,11 +557,12 @@ impl<'a> Run<'a> {
         let narrowest = bores.get(segments.iter().min_by(|a, c| a.d.total_cmp(&c.d))?.bore)?;
         // A plain remnant of the same wall can differ by roundoff. Keep the thread and its face.
         let crest = members.iter().filter_map(|&i| bores.get(i)).filter(|b| (b.d - narrowest.d).abs() <= ON_FACE_MM).find_map(|b| b.crest);
+        let grooved = members.iter().filter_map(|&i| bores.get(i)).any(|b| b.crest.is_some());
         let radius_at = |end: f64, low_end: bool| {
             segments.iter().filter(|s| ((if low_end { s.lo } else { s.hi }) - end).abs() <= COAXIAL_MM).map(|s| s.d * 0.5).fold(0.0, f64::max)
         };
         let (r_lo, r_hi) = (radius_at(lo, true), radius_at(hi, false));
-        Some(Run { first, narrowest, crest, segments, lo, hi, r_lo, r_hi })
+        Some(Run { first, narrowest, crest, grooved, segments, lo, hi, r_lo, r_hi })
     }
 
     /// The low and the high end: where each is, the way out of the material there and the
@@ -751,10 +754,9 @@ fn one_hole(
     sources: &mut Sources<'_>,
 ) -> Found {
     let OpenRun { run: laid, closed_lo, through, wall } = hole;
-    let Run { first, narrowest, ref segments, lo, hi, r_lo, r_hi, .. } = *laid;
+    let Run { first, narrowest, grooved, ref segments, lo, hi, r_lo, r_hi, .. } = *laid;
     let axis = first.axis;
     let dmin = narrowest.d;
-    let grooved = laid.crest.is_some();
     let [(end_lo, _, _), (end_hi, _, _)] = laid.ends();
     // The way in: the open end of a blind hole; of a through one, the end with the counterbore or
     // countersink; with one at both ends or neither, the end a Hole feature drilled it from, and
