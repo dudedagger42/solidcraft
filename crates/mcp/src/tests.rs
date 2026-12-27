@@ -12898,7 +12898,9 @@ fn check_parameters_keeps_what_someone_else_made_meanwhile() {
     // Nobody else at the design, and an app that does not say its revisions: it goes back, as before.
     for old in [false, true] {
         let (mut s, seen) = start(Edits::Never, old);
-        let body = tool_body(&raw_tool(&mut s, "check_parameters", good.clone()));
+        let reply = raw_tool(&mut s, "check_parameters", good.clone());
+        assert_ne!(reply["result"]["isError"], true, "{reply}");
+        let body = tool_body(&reply);
         assert_eq!((&body["restored"], &body["previous"]), (&json!(true), &Value::Null), "{body}");
         assert!(!seen.lock().unwrap().1.iter().any(|m| m.contains("document.revision")), "{:?}", seen.lock().unwrap().1);
         assert!((volume(&mut s) - 3000.0).abs() < 1e-6);
