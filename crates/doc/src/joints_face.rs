@@ -156,10 +156,12 @@ pub(super) fn between_face<'a>(doc: &Document, st: &'a ModelState, component: u6
 }
 
 impl NamedFace<'_> {
-    /// Whether the face is split and `pick` lies on none of its pieces: the cut that split it took
-    /// that spot, and the face is the piece nearest it.
+    /// Whether the face is split and `pick` does not lie on one piece alone: the cut that split it took
+    /// that spot (one narrower than the tolerance leaves it on both sides), and the face is the piece
+    /// nearest it.
     fn pick_cut_away(&self, pick: Vec3) -> bool {
-        !self.pieces.is_empty() && self.pieces.iter().all(|&face| !crate::name_lookup::lies_on_face(self.body, face, self.local(pick)))
+        !self.pieces.is_empty()
+            && self.pieces.iter().filter(|&&face| crate::name_lookup::lies_on_face(self.body, face, self.local(pick))).count() != 1
     }
 
     /// The exact plane of a between-faces wall in component coordinates.
@@ -639,7 +641,7 @@ fn end_by_name(nf: &NamedFace, own: &RoundFace, name: &str) -> Option<(f64, f64)
 }
 
 /// Whether a rim of the round face called `face` meets the face called `end`, as
-/// [`named_round`] looks for it (`false`: it takes the end nearer `pick` instead). `None` when
+/// [`named_round`] looks for it (`false`: it takes the end nearer `pick` instead, or is an error). `None` when
 /// the face is gone or not round.
 pub(super) fn named_end_meets(doc: &Document, st: &ModelState, component: u64, pick: Vec3, face: &str, end: &str) -> Option<bool> {
     let nf = named_face(doc, st, component, pick, face).ok()?;
