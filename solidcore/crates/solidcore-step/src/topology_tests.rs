@@ -14088,3 +14088,69 @@ fn a_solid_is_not_read_coarser_where_no_edge_needs_it_or_another_detail_would_go
     // Six times the gap is 0.12 mm.
     assert_eq!(again(3e-3, 2e-2, 1e-3, 0.0), None);
 }
+
+/// Probe only (not for the PR): tolerances raised round the narrow side alone.
+#[test]
+fn probe_local_widths_round_the_short_side() {
+    let widen = |s: &Solid, factor: f64, both: bool| {
+        let mut b = s.brep.clone();
+        let len = |e: &brep::Edge| v3(b.vertices[e.vertices[0] as usize].point).dist(v3(b.vertices[e.vertices[1] as usize].point));
+        let short: Vec<usize> = (0..b.edges.len()).filter(|&i| len(&b.edges[i]) < b.edges[i].tolerance).collect();
+        let at = short.iter().map(|&i| b.edges[i].tolerance).fold(0.0, f64::max) * factor;
+        let mut ends: HashSet<u32> = short.iter().flat_map(|&i| b.edges[i].vertices).collect();
+        if both {
+            for f in &b.faces {
+                let [brep::Loop::Edges { edges }] = f.loops.as_slice() else { continue };
+                if edges.len() == 4 && edges.iter().any(|u| short.contains(&(u.edge as usize))) {
+                    for u in edges {
+                        let e = &b.edges[u.edge as usize];
+                        if len(e) < at {
+                            ends.extend(e.vertices);
+                        }
+                    }
+                }
+            }
+        }
+        for e in &mut b.edges {
+            if e.vertices.iter().any(|v| ends.contains(v)) {
+                e.tolerance = e.tolerance.max(at);
+            }
+        }
+        for v in &ends {
+            let v = &mut b.vertices[*v as usize];
+            v.tolerance = v.tolerance.max(at);
+        }
+        (b, short.len(), at)
+    };
+    for (leg, off, stated) in [(3e-3, 1e-2, 1e-3), (3e-3, 1e-2, 5e-3), (8e-4, 2e-3, 5e-3), (8e-4, 1e-2, 1e-3), (3e-3, 1e-2, 1e-5), (8e-3, 8e-3, 1e-3), (3e-3, 2e-2, 1e-3)] {
+        let s = one_solid(&block_with_a_short_side_off_its_top(leg, off, stated, 0.0));
+        println!("== side {:.5} off {off} stated {stated} body {:e}", leg * 2f64.sqrt(), s.brep.tolerance);
+        for both in [false, true] {
+            for factor in [0.67, 1.0, 1.5, 2.0, 3.0] {
+                let (b, short, at) = widen(&s, factor, both);
+                let body = match solidcore_ops::body::Body::from_record(&b, true) {
+                    Ok(made) => made,
+                    Err(e) => {
+                        println!("  both {both} x{factor} at {at:.2e}: refused {e:?}");
+                        continue;
+                    }
+                };
+                let (made, r) = solidcore_ops::heal::heal_tolerance_defects(&body.0, &body.1).unwrap();
+                let wide = made.as_ref().map(|m| {
+                    let t: Vec<f64> = m.record.edges.iter().map(|e| e.tolerance).collect();
+                    (m.record.tolerance, t.iter().filter(|t| **t > 2.0 * stated).count(), t.iter().fold(0.0f64, |a, b| a.max(*b)))
+                });
+                println!(
+                    "  both {both} x{factor} at {at:.2e}: short {short} kept {} squeezed {} faces {:?} volume {:?} body/wide/widest {wide:?} why_not {:?} refused {:?} after {:?}",
+                    made.is_some(),
+                    r.squeezed_edges,
+                    made.as_ref().map(|m| m.record.faces.len()),
+                    made.as_ref().and_then(|m| m.body.mass_properties(1e-9).ok()).map(|m| m.volume),
+                    r.why_not,
+                    r.refused,
+                    r.after.map(|a| a.to_string())
+                );
+            }
+        }
+    }
+}
