@@ -13980,3 +13980,94 @@ fn a_pcurve_that_runs_ahead_of_its_edge_is_made_from_the_healed_sheet() {
     // 0.001 mm with the healed sheet, 0.22 mm with the sheet as it is.
     assert!(widest < 2e-3, "{widest}");
 }
+
+/// A 20 x 10 x 5 mm block whose corner at (20, 0) is cut by a side `leg` * sqrt(2) long, the two
+/// top corners of that side written `off` above the top PLANE.
+fn block_with_a_short_side_off_its_top(leg: f64, off: f64, uncertainty: f64) -> p21::Exchange {
+    let outline = [[0.0, 0.0], [20.0 - leg, 0.0], [20.0, leg], [20.0, 10.0], [0.0, 10.0]];
+    let n = outline.len();
+    let corners: Vec<V> = (0..2 * n)
+        .map(|i| {
+            let [x, y] = outline[i % n];
+            [
+                x,
+                y,
+                if i < n {
+                    0.0
+                } else if i == n + 1 || i == n + 2 {
+                    5.0 + off
+                } else {
+                    5.0
+                },
+            ]
+        })
+        .collect();
+    // Each face's corners counter-clockwise seen from outside.
+    let mut cycles: Vec<Vec<usize>> = vec![(0..n).rev().collect(), (n..2 * n).collect()];
+    cycles.extend((0..n).map(|i| vec![i, (i + 1) % n, (i + 1) % n + n, i + n]));
+    let mut w = W::default();
+    let vertices: Vec<u64> = corners.iter().map(|&p| w.vertex(p)).collect();
+    let mut edges: std::collections::HashMap<(usize, usize), u64> = Default::default();
+    let mut faces = Vec::new();
+    for (f, cycle) in cycles.iter().enumerate() {
+        let mut oes = Vec::new();
+        for (k, &a) in cycle.iter().enumerate() {
+            let z = cycle[(k + 1) % cycle.len()];
+            let (lo, hi) = (a.min(z), a.max(z));
+            let e = *edges.entry((lo, hi)).or_insert_with(|| w.line_edge((vertices[lo], corners[lo]), (vertices[hi], corners[hi]), true, 1.0));
+            oes.push(w.oe(e, a == lo));
+        }
+        let (origin, normal, x) = match f {
+            0 => ([0.0; 3], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0]),
+            1 => ([0.0, 0.0, 5.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+            _ => {
+                let x = sub3(corners[cycle[1]], corners[cycle[0]]);
+                (corners[cycle[0]], crate::geom::cross(x, [0.0, 0.0, 1.0]), x)
+            }
+        };
+        let bound = w.bound(&oes, true, true);
+        let plane = w.plane(origin, normal, x);
+        faces.push(w.face(&[bound], plane, true));
+    }
+    let shell = closed_shell(&mut w, &faces);
+    let solid = w.add(format!("MANIFOLD_SOLID_BREP('block',#{shell})"));
+    w.file_with_uncertainty(&[solid], uncertainty)
+}
+
+#[test]
+fn probe_short_side_off_its_top() {
+    for (leg, off, stated) in [
+        (3e-3, 1e-2, 1e-3),
+        (3e-3, 1e-2, 5e-3),
+        (8e-4, 2e-3, 5e-3),
+        (8e-4, 1e-2, 1e-3),
+        (3e-3, 2e-3, 1e-3),
+        (8e-4, 5e-4, 1e-3),
+        (8e-4, 5e-4, 5e-3),
+        (3e-3, 1e-2, 1e-5),
+    ] {
+        let s = one_solid(&block_with_a_short_side_off_its_top(leg, off, stated));
+        println!("== side {:.5} off {off} stated {stated} notes {:?}", leg * 2f64.sqrt(), s.notes);
+        for (i, e) in s.brep.edges.iter().enumerate() {
+            let [a, z] = e.vertices.map(|v| &s.brep.vertices[v as usize]);
+            if a.point[2].max(z.point[2]) > 5.0 {
+                println!("  edge {i} {:?}-{:?} tol {:e} ends {:e} {:e}", a.point, z.point, e.tolerance, a.tolerance, z.tolerance);
+            }
+        }
+        for trusted in [true, false] {
+            let (body, order) = solidcore_ops::body::Body::from_record(&s.brep, trusted).unwrap();
+            println!("  trusted {trusted} check {}", body.check(solidcore_ops::check::CheckLevel::All).unwrap());
+            match solidcore_ops::heal::heal_tolerance_defects(&body, &order) {
+                Ok((made, r)) => println!(
+                    "  heal kept {} squeezed {} why_not {:?} refused {:?} after {:?}",
+                    made.is_some(),
+                    r.squeezed_edges,
+                    r.why_not,
+                    r.refused,
+                    r.after.map(|a| a.to_string())
+                ),
+                Err(e) => println!("  heal error {e:?}"),
+            }
+        }
+    }
+}
