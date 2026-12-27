@@ -283,6 +283,26 @@ fn a_linked_assembly_comes_in_as_a_subassembly_and_its_parts_count_in_the_bill_o
 }
 
 #[test]
+fn stress_reads_tree_while_cleared() {
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let failed = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                {
+                    let _guard = super::READS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+                    super::reads_cache().lock().unwrap_or_else(|e| e.into_inner()).clear();
+                }
+                std::thread::sleep(std::time::Duration::from_micros(20));
+            }
+        });
+        let failed = (0..20).filter(|_| std::panic::catch_unwind(update_links_follows_the_parts_a_linked_assembly_gains_moves_renames_and_loses).is_err()).count();
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        failed
+    });
+    assert_eq!(failed, 0, "of 20 runs");
+}
+
+#[test]
 fn update_links_follows_the_parts_a_linked_assembly_gains_moves_renames_and_loses() {
     let dir = scratch("update");
     let unit = save_unit(&dir);
