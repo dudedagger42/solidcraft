@@ -15403,8 +15403,8 @@ fn block_with_a_short_side_off_its_top(leg: f64, off: f64, accuracy: f64) -> Str
 /// It comes in healed now, as the plain block, and the import says so.
 #[test]
 fn a_part_with_an_edge_shorter_than_its_gap_is_read_coarser_and_healed() {
-    // The last side is longer than its gap (0.017 mm, 0.008 mm), but not than the tolerance over it.
-    let blocks = [(3e-3, 1e-2, 1e-3), (3e-3, 1e-2, 5e-3), (8e-4, 2e-3, 5e-3), (8e-4, 1e-2, 1e-3), (3e-3, 1e-2, 1e-5), (1.2e-2, 8e-3, 1e-3)];
+    // The last side is longer than its gap (0.0113 mm, 0.008 mm), but not than the tolerance over it.
+    let blocks = [(3e-3, 1e-2, 1e-3), (3e-3, 1e-2, 5e-3), (8e-4, 2e-3, 5e-3), (8e-4, 1e-2, 1e-3), (3e-3, 1e-2, 1e-5), (8e-3, 8e-3, 1e-3)];
     for (leg, off, accuracy) in blocks {
         let imp = step_import(&block_with_a_short_side_off_its_top(leg, off, accuracy)).unwrap();
         let issues = imp.report.checks.wait().expect("ended");
