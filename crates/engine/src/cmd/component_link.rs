@@ -13814,7 +13814,14 @@ mod tests {
                 }
             });
             let failed = (0..20)
-                .filter(|_| std::panic::catch_unwind(unchanged_read_separates_step_naming_policies_and_flat_modes).is_err())
+                .filter(|_| {
+                    // Each run starts without the entries the one before left, as in a process of its own.
+                    {
+                        let _guard = READS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+                        *reads_cache().lock().unwrap_or_else(|e| e.into_inner()) = LruCache::new(READS_SIZE);
+                    }
+                    std::panic::catch_unwind(unchanged_read_separates_step_naming_policies_and_flat_modes).is_err()
+                })
                 .count();
             stop.store(true, std::sync::atomic::Ordering::Relaxed);
             failed
