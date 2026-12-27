@@ -16297,12 +16297,6 @@ pub(crate) fn new_name(state: &mut ModelState, f: &Feature, k: usize) -> String 
         && let Some(base) = f.body_names.first().map(|n| n.trim()).filter(|n| !n.is_empty())
     {
         let n = format!("{base} ({})", k.saturating_add(1));
-        // With `names_by_pick`, the name of a pick taken off is kept back: a later step may name it.
-        if f.names_by_pick && (state.body(&n).is_some() || state.reserved_body_names.contains(&n)) {
-            let free = |c: &String| state.body(c).is_none() && !state.reserved_body_names.contains(c) && !f.body_names.contains(c);
-            let tries = state.bodies.len() + state.reserved_body_names.len() + f.body_names.len() + 2;
-            return (2..=tries).map(|i| disambiguated_body_name(base, i)).find(free).unwrap_or_else(|| unique_body_name(state, base));
-        }
         return if state.body(&n).is_none() { n } else { unique_body_name(state, base) };
     }
     loop {

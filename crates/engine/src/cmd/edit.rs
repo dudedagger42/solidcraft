@@ -1713,20 +1713,12 @@ fn counted_names_from(s: &Session, ids: &[u64]) -> Vec<BodyNamePins> {
         .collect()
 }
 
-/// An edit gave `nf` other picks than `f`, which names its bodies by pick, has: the names move with
-/// their picks ([`solidcraft_doc::Feature::follow_picks`]). Returns those to keep back.
-fn names_follow_picks(s: &Session, f: &solidcraft_doc::Feature, nf: &mut solidcraft_doc::Feature, given: bool) -> Vec<String> {
-    let before = s.model.state_before(f.id);
-    // Rolled back past the feature, the state before it is not the one it is built on.
-    let built = s.doc.feature_index(f.id).is_some_and(|i| s.doc.marker.is_none_or(|m| i <= m));
-    let result = s.model.result(f.id).filter(|r| r.error.is_none() && !r.skipped);
-    let left_out = result.map(|r| r.state.pattern_left_out(f.id).to_vec()).unwrap_or_default();
-    let now = s.model.state();
-    // A body a later step used up, or one of a suppressed feature, is not in the model.
-    let stored: std::collections::HashSet<&str> =
-        s.doc.features.iter().filter(|o| o.id != f.id).flat_map(|o| o.body_names.iter().chain(&o.kept_names)).map(String::as_str).collect();
-    let taken = |name: &str| now.body(name).is_some() || stored.contains(name) || s.doc.reserved_body_names.contains(name);
-    nf.follow_picks(f, &before, built, &left_out, given, &taken)
+/// The names of the bodies feature `id` makes now, and the name slots it leaves empty.
+fn names_and_empty_slots(s: &Session, id: u64) -> (Vec<String>, Vec<usize>) {
+    let built = s.model.result(id).filter(|r| r.error.is_none() && !r.skipped);
+    let made =
+        |r: &solidcraft_doc::FeatureResult| r.state.bodies.iter().filter(|b| b.feature == id && !b.kept_removed).map(|b| b.name.clone()).collect();
+    built.map(|r| (made(r), r.state.pattern_left_out(id).to_vec())).unwrap_or_default()
 }
 
 /// Whether an edit of the pattern `f` finds the names of its copies stored by their places
@@ -3344,10 +3336,10 @@ fn edit_feature(s: &mut Session, p: &Value) -> Result<Value> {
         nf.keep_pattern_names_with_sources(old);
     }
     // Names the edit gives are those of the picks it gives.
-    let mut freed = Vec::new();
-    if f.names_by_pick && set.get("body_names").is_none() && nf.picks_changed(&f) {
+    if f.names_by_pick && set.get("body_names").is_none() && !nf.keeps_places_of_picks(&f) {
         s.flush_deferred_edits();
-        freed = names_follow_picks(s, &f, &mut nf, false);
+        let (made, left_out) = names_and_empty_slots(s, id);
+        nf.close_empty_pick_slots(&f, &made, &left_out, false);
     }
     // Before the names: a point that keeps or loses its reference names a face or not.
     keep_object_refs(
@@ -3543,9 +3535,6 @@ fn edit_feature(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(slot) = s.doc_mut().feature_mut(id) {
         *slot = nf;
         super::piece_names::touching_chosen(s.doc_mut(), &f);
-    }
-    if !freed.is_empty() {
-        s.doc_mut().reserved_body_names.extend(freed);
     }
     if !old_pattern_occurrences.is_empty() && !s.doc.is_component_pattern(id) {
         s.doc_mut().remove_occurrences(&old_pattern_occurrences.into_iter().collect());
@@ -7035,10 +7024,6 @@ fn redefine(s: &mut Session, p: &Value) -> Result<Value> {
     };
     // An edit that leaves `keep_removed` out keeps the feature's own, while it still cuts.
     let keep_removed = if params.get("keep_removed").is_some_and(|v| !v.is_null()) { new.keep_removed } else { old.keep_removed && new_cuts };
-    if old.names_by_pick {
-        s.flush_deferred_edits();
-    }
-    let mut freed = Vec::new();
     if let Some(slot) = trial.doc_mut().feature_mut(id) {
         slot.suppressed = old.suppressed;
         if params.get("body_name").is_some() || params.get("body_names").is_some() {
@@ -7116,10 +7101,10 @@ fn redefine(s: &mut Session, p: &Value) -> Result<Value> {
         {
             slot.keep_pattern_names_with_sources(old_bodies);
         }
-        // With names, the edit window sends both; one alone says what the names are.
-        let (first, others) = (params.get("body_name").is_some(), params.get("body_names").is_some());
-        if old.names_by_pick && first == others && slot.picks_changed(&old) {
-            freed = names_follow_picks(s, &old, slot, others);
+        if old.names_by_pick {
+            let given = params.get("body_name").is_some() || params.get("body_names").is_some();
+            let (made, left_out) = names_and_empty_slots(s, id);
+            slot.close_empty_pick_slots(&old, &made, &left_out, given);
         }
         slot.edge_refs = new.edge_refs;
         slot.edge_names = new.edge_names;
@@ -7138,7 +7123,6 @@ fn redefine(s: &mut Session, p: &Value) -> Result<Value> {
             slot.touching = new.touching;
         }
     }
-    trial.doc_mut().reserved_body_names.extend(freed);
     super::piece_names::touching_chosen(trial.doc_mut(), &old);
     if let (FeatureKind::CapturePosition { joints: old_joints, .. }, Some(FeatureKind::CapturePosition { joints: new_joints, .. })) =
         (&old.kind, trial.doc.feature(id).map(|f| &f.kind))
