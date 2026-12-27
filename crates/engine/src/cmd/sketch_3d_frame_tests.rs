@@ -843,6 +843,10 @@ fn constraints_take_a_selected_3d_point_by_the_selections_name() {
     run(&mut s, "sketch.constraint.coincident", operands);
     near(fit(&s, &a, 0), Vec3::new(5.0, 30.0, 0.0));
 
+    // Flat points called like the 3D points in the `@` form: the selected 3D points are still meant.
+    for (curve, n, at) in [(&a, 1, [90, 90]), (&c, 0, [90, 80])] {
+        run(&mut s, "sketch.point", json!({"point": at, "id": format!("{curve}@{n}")}));
+    }
     run(&mut s, "sketch.constraint.fix", json!({"entities": [named(&b, 0), named(&b, 1)]}));
     run(&mut s, "sketch.constraint.midpoint", json!({"a": named(&a, 1), "b": b}));
     near(fit(&s, &a, 1), Vec3::new(50.0, 15.0, 2.5));
