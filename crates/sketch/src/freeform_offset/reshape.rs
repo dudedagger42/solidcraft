@@ -32,23 +32,34 @@ fn overlap(a: &[(usize, f64, f64)], b: &[(usize, f64, f64)]) -> f64 {
     a.iter().flat_map(|(p, from, to)| b.iter().filter(move |(q, ..)| q == p).map(move |(_, f, t)| (to.min(*t) - from.max(*f)).max(0.0))).sum()
 }
 
-/// Which old curve, held or lost, each new one is: the same kind, the largest shared stretch
-/// first, ties by order, and never one with nothing in common.
-fn pair(new: &[(&Out, &Run)], old: &[(Option<OffsetCurveKind>, &Run)]) -> Vec<Option<usize>> {
-    let mut shared: Vec<(f64, usize, usize)> = Vec::new();
+/// How much of the plain offset `run` covers. Its pieces don't overlap each other.
+fn length(run: &Run) -> f64 {
+    run.iter().map(|(_, from, to)| to - from).sum()
+}
+
+/// Which old curve, held or lost, each new one is: one of the same kind on the same stretch, the
+/// most alike first, ties by order. `ids` are the old ones' ids.
+///
+/// A distance can split one curve in two, or make one of two. Where there is room for both a part
+/// and the curve it was split from, each has its own. Of parts that are one curve now, the curve is
+/// the one made first, whichever is longer: that one was there before the split.
+fn pair(new: &[(&Out, &Run)], old: &[(Option<OffsetCurveKind>, &Run)], ids: &[&str]) -> Vec<Option<usize>> {
+    let lengths: Vec<f64> = old.iter().map(|(_, was)| length(was)).collect();
+    // How much each new curve shares with each old one, and how alike the two are, up to 1.
+    let mut shared: Vec<(f64, f64, usize, usize)> = Vec::new();
     for (j, (out, run)) in new.iter().enumerate() {
-        for (i, (kind, was)) in old.iter().enumerate() {
-            let common = overlap(run, was);
-            if *kind == Some(out.kind()) && common > 1e-9 {
-                shared.push((common, j, i));
+        for (i, ((kind, was), whole)) in old.iter().zip(&lengths).enumerate() {
+            let common = if *kind == Some(out.kind()) { overlap(run, was) } else { 0.0 };
+            if common > 1e-9 {
+                shared.push((common / (length(run) + whole - common), common, j, i));
             }
         }
     }
-    shared.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
-    let mut mates = vec![None; new.len()];
-    let mut used = vec![false; old.len()];
-    for (_, j, i) in shared {
-        if let (Some(mate), Some(taken)) = (mates.get_mut(j), used.get_mut(i))
+    shared.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.2.cmp(&b.2)).then(a.3.cmp(&b.3)));
+    let mut mates: Vec<Option<usize>> = vec![None; new.len()];
+    let mut taken = vec![false; old.len()];
+    for &(_, _, j, i) in &shared {
+        if let (Some(mate), Some(taken)) = (mates.get_mut(j), taken.get_mut(i))
             && mate.is_none()
             && !*taken
         {
@@ -56,47 +67,53 @@ fn pair(new: &[(&Out, &Run)], old: &[(Option<OffsetCurveKind>, &Run)]) -> Vec<Op
             *taken = true;
         }
     }
-    mates
-}
-
-/// Whether `run` covers at least half of `was`.
-fn covers(run: &Run, was: &Run) -> bool {
-    let whole = overlap(was, was);
-    whole > 0.0 && overlap(run, was) >= 0.5 * whole
-}
-
-/// Where a new curve is several old ones in one, the parts one curve was split in, it is the one
-/// made first, whichever is longer by now: that one was there before the split.
-fn prefer_first_made(mates: &mut [Option<usize>], new: &[(&Out, &Run)], old: &[(Option<OffsetCurveKind>, &Run)], ids: &[&str]) {
-    for (j, (out, run)) in new.iter().enumerate() {
-        let part = |i: usize| old.get(i).is_some_and(|(kind, was)| *kind == Some(out.kind()) && covers(run, was));
-        let Some(mate) = mates.get(j).copied().flatten().filter(|mate| part(*mate)) else { continue };
-        let parts = (0..old.len()).filter(|i| (*i == mate || !mates.contains(&Some(*i))) && part(*i));
+    // An old curve left over whose stretch another took, which can be on a new one left over too.
+    // Each round places one more new curve.
+    loop {
+        let mut spare: Vec<Option<usize>> = vec![None; old.len()];
+        for &(_, _, j, i) in &shared {
+            if let Some(spare) = spare.get_mut(i).filter(|spare| spare.is_none() && mates.get(j) == Some(&None)) {
+                *spare = Some(j);
+            }
+        }
+        let moved = shared.iter().find_map(|&(_, _, j, k)| {
+            let i = mates.get(j).copied().flatten().filter(|_| taken.get(k) == Some(&false))?;
+            Some((j, k, spare.get(i).copied().flatten()?, i))
+        });
+        let Some((j, k, free, i)) = moved else { break };
+        for (new, old) in [(j, k), (free, i)] {
+            if let Some(mate) = mates.get_mut(new) {
+                *mate = Some(old);
+            }
+        }
+        if let Some(taken) = taken.get_mut(k) {
+            *taken = true;
+        }
+    }
+    let age = |i: usize| ids.get(i).map(|id| (id.len(), *id));
+    let most = |common: f64, i: usize| lengths.get(i).is_some_and(|whole| common >= 0.5 * whole);
+    let mut on_mate = vec![0.0; new.len()];
+    for &(_, common, j, i) in &shared {
+        if let Some(on) = on_mate.get_mut(j).filter(|_| mates.get(j) == Some(&Some(i))) {
+            *on = common;
+        }
+    }
+    for &(_, common, j, k) in &shared {
+        let (Some(slot), Some(on)) = (mates.get_mut(j), on_mate.get_mut(j)) else { continue };
+        let Some(i) = slot.filter(|_| taken.get(k) == Some(&false)) else { continue };
+        let (Some((_, mate)), Some((_, part))) = (old.get(i), old.get(k)) else { continue };
         // Ids of one prefix are numbered as they are made.
-        let first = parts.min_by_key(|i| ids.get(*i).map(|id| (id.len(), *id)));
-        if let Some(slot) = mates.get_mut(j) {
-            *slot = first;
+        let parts = most(common, k) && most(*on, i) && age(k) < age(i);
+        if parts && overlap(part, mate) <= 0.1 * length(part).min(length(mate)) {
+            (*slot, *on) = (Some(k), common);
+            for (old, now) in [(k, true), (i, false)] {
+                if let Some(taken) = taken.get_mut(old) {
+                    *taken = now;
+                }
+            }
         }
     }
-}
-
-/// Where a held curve is split and one of its parts was lost before, that part is left to the
-/// lost curve, and the held one is the longest part no lost curve was.
-fn leave_parts_to_lost(
-    mates: &mut [Option<usize>],
-    new: &[(&Out, &Run)],
-    held: &[(Option<OffsetCurveKind>, &Run)],
-    lost: &[(Option<OffsetCurveKind>, &Run)],
-) {
-    let claimed: Vec<bool> = new.iter().map(|(out, run)| lost.iter().any(|(kind, was)| *kind == Some(out.kind()) && covers(run, was))).collect();
-    for (j, _) in claimed.iter().enumerate().filter(|(_, claimed)| **claimed) {
-        let Some((kind, was)) = mates.get(j).copied().flatten().and_then(|mate| held.get(mate)) else { continue };
-        let rest = new.iter().zip(&claimed).enumerate().filter(|(k, (_, claimed))| !**claimed && mates.get(*k) == Some(&None));
-        let shared = rest.filter(|(_, ((out, _), _))| *kind == Some(out.kind())).map(|(k, ((_, run), _))| (overlap(run, was), k));
-        if let Some((_, k)) = shared.filter(|(common, _)| *common > 1e-9).max_by(|a, b| a.0.total_cmp(&b.0)) {
-            mates.swap(j, k);
-        }
-    }
+    mates
 }
 
 impl Sketch {
@@ -150,22 +167,27 @@ impl Sketch {
                 _ => Err(shape_changed()),
             })
             .collect::<Result<Vec<_>>>()?;
-        let held_runs: Vec<_> = held.iter().map(OffsetCurveKind::of).zip(old.iter().map(|(_, run)| *run)).collect();
-        let mut mates = pair(&new, &held_runs);
-        prefer_first_made(&mut mates, &new, &held_runs, &record.outputs.iter().map(String::as_str).collect::<Vec<_>>());
+        let mut remembered = self.lost_curves_of(record).to_vec();
+        let lost_runs = LostOffsetCurve::runs(&remembered, raw);
+        let was_kinds = held.iter().map(OffsetCurveKind::of).zip(old.iter().map(|(_, run)| *run));
+        let known: Vec<_> = was_kinds.chain(remembered.iter().map(|curve| Some(curve.kind)).zip(&lost_runs)).collect();
+        let ids: Vec<&str> = record.outputs.iter().chain(remembered.iter().map(|curve| &curve.id)).map(String::as_str).collect();
+        let held_mate = |mate: &Option<usize>| mate.filter(|i| *i < held.len());
+        let mut found = pair(&new, &known, &ids);
+        if !found.iter().any(|mate| held_mate(mate).is_some()) {
+            // One held curve at least stays, for what names the offset by it.
+            found = pair(&new, known.get(..held.len()).unwrap_or(&known), &ids);
+        }
+        let mates: Vec<Option<usize>> = found.iter().map(held_mate).collect();
         if mates.iter().all(Option::is_none) {
             return Err(shape_changed());
         }
-        // The curves without one that return where the offset lost one.
-        let mut remembered = self.lost_curves_of(record).to_vec();
-        let lost_runs: Vec<Option<Run>> = remembered.iter().map(|curve| curve.run(raw)).collect();
-        let absent = Run::new();
-        let lost_runs: Vec<_> = remembered.iter().zip(&lost_runs).map(|(curve, run)| (Some(curve.kind), run.as_ref().unwrap_or(&absent))).collect();
-        leave_parts_to_lost(&mut mates, &new, &held_runs, &lost_runs);
-        let added: Vec<_> = new.iter().zip(&mates).filter(|(_, mate)| mate.is_none()).map(|(curve, _)| *curve).collect();
-        let mut returned = pair(&added, &lost_runs);
-        prefer_first_made(&mut returned, &added, &lost_runs, &remembered.iter().map(|curve| curve.id.as_str()).collect::<Vec<_>>());
-        let returned: Vec<Option<String>> = returned.into_iter().map(|k| k.and_then(|k| remembered.get(k)).map(|curve| curve.id.clone())).collect();
+        // The curves that return where the offset lost one, and have its id again.
+        let returned: Vec<Option<String>> = found
+            .iter()
+            .filter(|mate| held_mate(mate).is_none())
+            .map(|mate| remembered.get(mate.and_then(|i| i.checked_sub(held.len()))?).map(|curve| curve.id.clone()))
+            .collect();
         remembered.retain(|curve| !returned.iter().flatten().any(|id| *id == curve.id));
 
         // The junctions of the new curves, shared as `add_fitted` shares them.

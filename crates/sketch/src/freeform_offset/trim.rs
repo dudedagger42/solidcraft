@@ -3494,6 +3494,21 @@ mod tests {
             assert_eq!(&top_lines(&sk, d), if d < 5.0 { &whole } else { &parts }, "round {round}, at {d}");
         }
 
+        // At 16 mm the part on the right is gone.
+        let left = vec![parts[0].clone()];
+        let route = [16.0, 5.2, 16.0, 1.0, 16.0, 6.0, 16.0, 1.0, 5.2, 1.0, 16.0, 5.2, 1.0, 6.0];
+        for (round, d) in route.into_iter().enumerate() {
+            drive(&mut sk, d).unwrap();
+            let expected = if d < 5.0 {
+                &whole
+            } else if d > 15.0 {
+                &left
+            } else {
+                &parts
+            };
+            assert_eq!(&top_lines(&sk, d), expected, "with a part gone, round {round}, at {d}");
+        }
+
         // Made split, both parts are the offset's own.
         let mut sk = notch_offset(6.0);
         let parts = top_lines(&sk, 6.0);
@@ -3504,6 +3519,31 @@ mod tests {
         for d in [5.2, 1.0, 6.0, 1.0, 5.2] {
             drive(&mut sk, d).unwrap();
             assert_eq!(&top_lines(&sk, d), if d < 5.0 { &whole } else { &parts }, "made split, at {d}");
+        }
+    }
+
+    /// #41904: a part the user measures is not given up for the whole curve without a word, and the
+    /// curve that was split can be measured on whichever part it is.
+    #[test]
+    fn a_dimension_on_the_second_part_refuses_the_distance_that_joins_them() {
+        let mut sk = notch_offset(1.0);
+        let whole = top_lines(&sk, 1.0);
+        drive(&mut sk, 5.2).unwrap();
+        for id in top_lines(&sk, 5.2) {
+            let mut sk = sk.clone();
+            let l = sk.curve_index(&id).unwrap();
+            let dimension = sk.add_constraint(crate::ConstraintKind::Length { l, value: 37.0 }, None).unwrap();
+            sk.constraints[0].kind.set_value(1.0);
+            let before = sk.clone();
+            let done = sk.refresh_offsets();
+            if id == whole[0] {
+                done.unwrap();
+                assert_eq!(top_lines(&sk, 1.0), whole);
+            } else {
+                let error = done.unwrap_err().to_string();
+                assert!(error.contains("the offset loses") && error.contains(&format!("`{dimension}`")), "{error}");
+                assert_eq!(sk, before);
+            }
         }
     }
 

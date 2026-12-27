@@ -95,8 +95,25 @@ impl LostOffsetCurve {
         (from.is_valid() && to.is_valid()).then_some(Self { id, kind, from, to })
     }
 
+    /// The stretch each of `curves` covers, empty where there is none. Together they are at most
+    /// a few times the chain, the last lost first: a damaged file can hold hundreds of long ones.
+    pub(super) fn runs(curves: &[Self], raw: &Raw) -> Vec<Run> {
+        let mut room = raw.curves().len().saturating_add(curves.len()).saturating_mul(4);
+        let mut runs: Vec<Run> = curves
+            .iter()
+            .rev()
+            .map(|curve| {
+                let run = curve.run(raw).filter(|run| run.len() <= room).unwrap_or_default();
+                room = room.saturating_sub(run.len());
+                run
+            })
+            .collect();
+        runs.reverse();
+        runs
+    }
+
     /// The stretch of the chain it covers; none where the outline has no such stretch any more.
-    pub(super) fn run(&self, raw: &Raw) -> Option<Run> {
+    fn run(&self, raw: &Raw) -> Option<Run> {
         let (first, last) = (self.from.piece(raw)?, self.to.piece(raw)?);
         if first == last && self.from.2 < self.to.2 {
             return Some(vec![(first, self.from.2, self.to.2)]);
