@@ -711,7 +711,7 @@ pub(super) fn smlib_part_mode(
     let mut part = solid_part(&solid)?;
     // Only a new import reads again: a design of the legacy reading keeps what it has.
     if closed_surface_models {
-        part.coarser = coarser(ex, item, units, &solid).map(Arc::new);
+        part.coarser = coarser(ex, item, units, &solid).map(Arc::new).filter(|_| false);
     }
     Ok((part, solid.notes.into_iter().map(Note::Repaired).collect()))
 }
