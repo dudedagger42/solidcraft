@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::trim::{Raw, Run};
 use super::{FreeformChainOffset, MAX_ASSOCIATIONS, MAX_CHAIN_PIECES, MAX_CHAIN_SOURCES, Result, bad};
-use crate::{CurveKind, Sketch};
+use crate::{Curve, CurveKind, Sketch};
 
 /// The curves one chain offset ([`FreeformChainOffset`]) lost. Kept beside the offset's record, not
 /// in it: SolidCraft up to 0.74 refuses a design whose offset record has another field, and keeps a
@@ -29,6 +29,13 @@ pub struct LostOffsetCurve {
     /// does not depend on the distance.
     pub from: OutlinePlace,
     pub to: OutlinePlace,
+    /// The line type it had, which it has again when it returns.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub construction: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub centerline: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub infinite: bool,
 }
 
 /// The form of an offset's curve.
@@ -87,12 +94,21 @@ impl OutlinePlace {
 }
 
 impl LostOffsetCurve {
-    /// The curve `id` of the form `kind` that covers `run`.
-    pub(super) fn new(raw: &Raw, id: String, kind: OffsetCurveKind, run: &Run) -> Option<Self> {
+    /// `curve`, which covers `run`.
+    pub(super) fn new(raw: &Raw, curve: &Curve, run: &Run) -> Option<Self> {
+        let kind = OffsetCurveKind::of(&curve.kind)?;
         let (&(first, from, _), &(last, _, to)) = (run.first()?, run.last()?);
         let (from, to) = (OutlinePlace::on(raw, first, from)?, OutlinePlace::on(raw, last, to)?);
         // One the checks on opening would refuse is not kept.
-        (from.is_valid() && to.is_valid()).then_some(Self { id, kind, from, to })
+        (from.is_valid() && to.is_valid()).then(|| Self {
+            id: curve.id.clone(),
+            kind,
+            from,
+            to,
+            construction: curve.construction,
+            centerline: curve.centerline,
+            infinite: curve.infinite,
+        })
     }
 
     /// The stretch each of `curves` covers, empty where there is none. Together they are at most

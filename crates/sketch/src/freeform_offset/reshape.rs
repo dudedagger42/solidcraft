@@ -18,8 +18,8 @@ struct Plan<'a> {
     out: &'a Out,
     /// The held curve (by place in the record) this curve is.
     mate: Option<usize>,
-    /// The id of the lost curve this one is, returned.
-    id: Option<String>,
+    /// The lost curve this one is, returned.
+    lost: Option<LostOffsetCurve>,
     /// Its junctions.
     start: usize,
     end: usize,
@@ -183,12 +183,12 @@ impl Sketch {
             return Err(shape_changed());
         }
         // The curves that return where the offset lost one, and have its id again.
-        let returned: Vec<Option<String>> = found
+        let returned: Vec<Option<LostOffsetCurve>> = found
             .iter()
             .filter(|mate| held_mate(mate).is_none())
-            .map(|mate| remembered.get(mate.and_then(|i| i.checked_sub(held.len()))?).map(|curve| curve.id.clone()))
+            .map(|mate| remembered.get(mate.and_then(|i| i.checked_sub(held.len()))?).cloned())
             .collect();
-        remembered.retain(|curve| !returned.iter().flatten().any(|id| *id == curve.id));
+        remembered.retain(|curve| !returned.iter().flatten().any(|back| back.id == curve.id));
 
         // The junctions of the new curves, shared as `add_fitted` shares them.
         let mut junctions: Vec<Vec2> = Vec::new();
@@ -224,8 +224,8 @@ impl Sketch {
                     _ => Vec::new(),
                 };
                 let mate = mate.next().copied().flatten();
-                let id = if mate.is_none() { returned.next().flatten() } else { None };
-                plans.push(Plan { out, mate, id, start, end, interior, centre: None });
+                let lost = if mate.is_none() { returned.next().flatten() } else { None };
+                plans.push(Plan { out, mate, lost, start, end, interior, centre: None });
                 start = end;
             }
         }
@@ -280,13 +280,14 @@ impl Sketch {
         // stay kept, so no new curve takes one.
         for (i, (_, run)) in old.iter().enumerate() {
             let Some(curve) = curves.get(i).filter(|c| removed.contains(c)).and_then(|c| self.curves.get(*c)) else { continue };
-            remembered.extend(OffsetCurveKind::of(&curve.kind).and_then(|kind| LostOffsetCurve::new(&was, curve.id.clone(), kind, run)));
+            remembered.extend(LostOffsetCurve::new(&was, curve, run));
         }
         for kept in &mut self.lost_offset_curves {
-            kept.curves.retain(|curve| !plans.iter().any(|plan| plan.id.as_ref() == Some(&curve.id)));
+            kept.curves.retain(|curve| !plans.iter().any(|plan| plan.lost.as_ref().is_some_and(|back| back.id == curve.id)));
         }
 
-        // Construction and centreline curves of the offset are added as such, where all agree.
+        // A curve that returns has the line type it had. A new one is a construction or centreline
+        // curve where all the offset's curves are.
         let all = |is: fn(&crate::Curve) -> bool| curves.iter().filter_map(|c| self.curves.get(*c)).all(is);
         let (construction, centerline) = (all(|c| c.construction), all(|c| c.centerline));
         let points = at_junction
@@ -336,11 +337,11 @@ impl Sketch {
                     curve
                 }
                 None => {
-                    let id = plan.id.as_deref().filter(|id| !self.id_taken(id));
+                    let id = plan.lost.as_ref().map(|back| back.id.as_str()).filter(|id| !self.id_taken(id));
                     let curve = self.add_curve(kind, id)?;
                     if let Some(added) = self.curves.get_mut(curve) {
-                        added.construction = construction;
-                        added.centerline = centerline;
+                        (added.construction, added.centerline, added.infinite) =
+                            plan.lost.as_ref().map_or((construction, centerline, false), |back| (back.construction, back.centerline, back.infinite));
                     }
                     curve
                 }

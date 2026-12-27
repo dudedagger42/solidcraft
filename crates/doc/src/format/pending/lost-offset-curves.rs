@@ -2,9 +2,10 @@
 //! for them, such as a slot that closes (#41904): for each such offset one of the curves it has now
 //! (`offset`), and for each curve it lost its id, its form (`line`, `arc` or `spline`) and where the
 //! stretch of the outline it came from starts and ends (`from` and `to`: which source of the offset,
-//! which piece of that source and how far along the piece, 0 to 1). A curve that returns on that
-//! stretch gets the id back, so features on it find it again, and its entry goes. Where a distance
-//! splits one curve in two, the entry of the second part stays while the curve is whole.
+//! which piece of that source and how far along the piece, 0 to 1), and `construction`, `centerline`
+//! and `infinite` where it had that line type. A curve that returns on that stretch gets the id and the
+//! line type back, so features on it find it again, and its entry goes. Where a distance splits one
+//! curve in two, the entry of the second part stays while the curve is whole.
 //!
 //! An older design has none and opens, rebuilds and saves as before; curves lost before it was saved
 //! come back under new ids, as they did. The last release (0.74.0) warns about the newer format

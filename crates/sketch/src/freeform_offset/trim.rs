@@ -3547,6 +3547,58 @@ mod tests {
         }
     }
 
+    /// #41904: a curve that returns has the line type it had, also from a saved sketch.
+    #[test]
+    fn a_lost_offset_curve_returns_with_its_line_type() {
+        let mut sk = slot_offset(1.0);
+        let walls = slot_lines(&sk);
+        let types = |sk: &Sketch| {
+            let curve = |id: &String| &sk.curves[sk.curve_index(id).unwrap()];
+            walls.iter().map(curve).map(|c| (c.construction, c.centerline, c.infinite)).collect::<Vec<_>>()
+        };
+        for (id, set) in walls.iter().zip([(true, false, false), (true, false, true), (false, true, false)]) {
+            let index = sk.curve_index(id).unwrap();
+            let curve = &mut sk.curves[index];
+            (curve.construction, curve.centerline, curve.infinite) = set;
+        }
+        let was = types(&sk);
+        drive(&mut sk, 3.0).unwrap();
+        let mut sk: Sketch = serde_json::from_str(&serde_json::to_string(&sk).unwrap()).unwrap();
+        drive(&mut sk, 1.0).unwrap();
+        assert_eq!(types(&sk), was);
+        assert!(sk.curves.iter().filter(|c| c.construction || c.centerline).count() == 3, "the others stay as they were");
+    }
+
+    /// #41904: the part that is left at a distance is the whole curve until the other part has been
+    /// named, and itself from then on. A dimension on the whole curve then refuses that distance.
+    #[test]
+    fn a_part_that_is_alone_has_its_own_id_once_the_parts_are_named() {
+        let mut sk = notch_offset(1.0);
+        let whole = top_lines(&sk, 1.0);
+        let measure = |sk: &Sketch| {
+            let mut sk = sk.clone();
+            let l = sk.curve_index(&whole[0]).unwrap();
+            let dimension = sk.add_constraint(crate::ConstraintKind::Length { l, value: 90.0 }, None).unwrap();
+            (drive(&mut sk, 16.0).map_err(|e| e.to_string()), dimension)
+        };
+        measure(&sk).0.unwrap();
+        for d in [16.0, 1.0] {
+            drive(&mut sk, d).unwrap();
+            assert_eq!(top_lines(&sk, d), whole, "before the split, at {d}");
+        }
+        drive(&mut sk, 5.2).unwrap();
+        let left = top_lines(&sk, 5.2)[0].clone();
+        assert_ne!(left, whole[0]);
+        drive(&mut sk, 1.0).unwrap();
+        let (refused, dimension) = measure(&sk);
+        let refused = refused.unwrap_err();
+        assert!(refused.contains(&whole[0]) && refused.contains(&format!("`{dimension}`")), "{refused}");
+        drive(&mut sk, 16.0).unwrap();
+        assert_eq!(top_lines(&sk, 16.0), [left]);
+        drive(&mut sk, 1.0).unwrap();
+        assert_eq!(top_lines(&sk, 1.0), whole);
+    }
+
     /// #41904: what an offset lost is saved with the sketch, no new curve takes a kept id, and a
     /// sketch whose offset lost nothing, or that an older release saved, says nothing of it.
     #[test]
