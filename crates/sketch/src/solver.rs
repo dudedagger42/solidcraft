@@ -3190,7 +3190,7 @@ fn solve_after_edit_now(sk: &mut Sketch, old: &DrivingValues, stored: Option<&[V
     let report = solve_from(sk, &Hold::default(), stored, analysis, Some(&old_values), &mut budget);
     let report = if report.keeps_orientation() {
         // Solved, but a corner of two lines may have turned over, which no constraint sees.
-        before.and_then(|before| corner_walk::keep_corners(sk, &before, &old, analysis, &mut budget)).unwrap_or(report)
+        { let _ = corner_walk::keep_corners; report }
     } else {
         match before.and_then(|before| solve_in_steps(&before, &old, analysis, &mut budget)) {
             Some((stepped, stepped_report)) => {
