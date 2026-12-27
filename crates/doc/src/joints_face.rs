@@ -156,6 +156,12 @@ pub(super) fn between_face<'a>(doc: &Document, st: &'a ModelState, component: u6
 }
 
 impl NamedFace<'_> {
+    /// Whether the face is split and `pick` lies on none of its pieces: the cut that split it took
+    /// that spot, and the face is the piece nearest it.
+    fn pick_cut_away(&self, pick: Vec3) -> bool {
+        !self.pieces.is_empty() && self.pieces.iter().all(|&face| !crate::name_lookup::lies_on_face(self.body, face, self.local(pick)))
+    }
+
     /// The exact plane of a between-faces wall in component coordinates.
     pub(super) fn wall_plane(&self, name: &str) -> Result<(Vec3, Vec3)> {
         let Some(solidcraft_kernel::FaceSurface::Plane { point, normal }) = solidcraft_kernel::face_surface(&self.body.body, self.face) else {
@@ -588,7 +594,8 @@ fn end_across_bevel(b: &ModelBody, face: usize, own: &CylinderFace, name: &str) 
 /// end is the one whose rim meets the face called `end` (directly or across an added chamfer or
 /// fillet), else the one nearer `pick`. On a wall that stands for an older version's piece, an end
 /// no rim meets is an error: the pick was made on that version's hole, and nearest it the joint
-/// could jump to the hole's other side.
+/// could jump to the hole's other side. So it is on a split wall whose cut took the pick, once none
+/// of the pieces meets that face (#40905).
 pub(super) fn named_round(doc: &Document, st: &ModelState, component: u64, pick: Vec3, face: &str, end: Option<&str>) -> Result<Option<Round>> {
     let nf = named_face(doc, st, component, pick, face)?;
     let own = nf.own_round();
@@ -602,10 +609,20 @@ pub(super) fn named_round(doc: &Document, st: &ModelState, component: u64, pick:
     let Some(own) = own else { return Ok(None) };
     let chosen = match (end, end.and_then(|name| end_by_name(&nf, &own, name))) {
         (_, Some(chosen)) => chosen,
+        (Some(name), None) if nf.pick_cut_away(pick) => return end_on_a_piece(&nf, name).map(Some).ok_or_else(|| gone(name)),
         (Some(name), None) if nf.whole_of_piece => return Err(gone(name)),
         _ => end_by_pick(&nf, &own, pick),
     };
     Ok(Some(own.at_end(chosen, &nf.offset)))
+}
+
+/// The end called `name` on whichever piece of the split round wall `nf` still meets that face.
+fn end_on_a_piece(nf: &NamedFace, name: &str) -> Option<Round> {
+    nf.pieces.iter().find_map(|&face| {
+        let piece = NamedFace { body: nf.body, face, point: nf.point, offset: nf.offset, pieces: Vec::new(), whole_of_piece: false };
+        let own = piece.own_round()?;
+        Some(own.at_end(end_by_name(&piece, &own, name)?, &nf.offset))
+    })
 }
 
 /// The end of named round face `own` whose rim meets the face called `name`, directly or across
@@ -627,7 +644,7 @@ fn end_by_name(nf: &NamedFace, own: &RoundFace, name: &str) -> Option<(f64, f64)
 pub(super) fn named_end_meets(doc: &Document, st: &ModelState, component: u64, pick: Vec3, face: &str, end: &str) -> Option<bool> {
     let nf = named_face(doc, st, component, pick, face).ok()?;
     let own = nf.own_round().or_else(|| nf.bounded_cylinder())?;
-    Some(end_by_name(&nf, &own, end).is_some())
+    Some(end_by_name(&nf, &own, end).is_some() || (nf.pick_cut_away(pick) && end_on_a_piece(&nf, end).is_some()))
 }
 
 /// A circle-centre snap that names the end of round face `face` whose rim is an exact circle, for

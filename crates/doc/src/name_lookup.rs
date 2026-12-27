@@ -4642,6 +4642,11 @@ fn on_face(body: &ModelBody, face: usize, pick: Vec3) -> Option<(usize, Vec3)> {
     Some((face, point))
 }
 
+/// Whether `pick` lies on face `face` itself, as [`split_face_piece_on`] tells it.
+pub(crate) fn lies_on_face(body: &ModelBody, face: usize, pick: Vec3) -> bool {
+    on_face(body, face, pick).is_some()
+}
+
 /// How close, relative to a body's size, a saved pick must lie to a face for
 /// [`faces_at_saved_point`]: a pick is a point the face had, so only rounding separates them.
 const SAVED_POINT_TOL: f64 = 1e-7;
