@@ -156,12 +156,6 @@ pub(super) fn between_face<'a>(doc: &Document, st: &'a ModelState, component: u6
 }
 
 impl NamedFace<'_> {
-    /// Whether the face is split and `pick` lies on none of its pieces: the cut that split it took
-    /// that spot, and the face is the piece nearest it.
-    fn pick_cut_away(&self, pick: Vec3) -> bool {
-        !self.pieces.is_empty() && self.pieces.iter().all(|&face| !crate::name_lookup::lies_on_face(self.body, face, self.local(pick)))
-    }
-
     /// The exact plane of a between-faces wall in component coordinates.
     pub(super) fn wall_plane(&self, name: &str) -> Result<(Vec3, Vec3)> {
         let Some(solidcraft_kernel::FaceSurface::Plane { point, normal }) = solidcraft_kernel::face_surface(&self.body.body, self.face) else {
@@ -209,26 +203,11 @@ impl NamedFace<'_> {
         Some(RoundFace { cyl: CylinderFace { axis_point: origin, axis, radius, start, end, internal }, cone_half_angle: None })
     }
 
-    /// The face as a torus (a ring, an eye or a round groove — never a lemon), in the
-    /// component's coordinates (`None`: not a torus).
-    fn torus(&self) -> Option<Round> {
-        let surf @ solidcraft_kernel::FaceSurface::Torus { center, axis, .. } = solidcraft_kernel::face_surface(&self.body.body, self.face)? else {
-            return None;
-        };
-        if surf.is_lemon() {
-            return None;
-        }
-        Some(Round { cylinder: None, centre: apply_point(&self.offset, center), z: apply_vector(&self.offset, *axis) })
-    }
-
-    /// The face as a round end or torus centre, in the component's coordinates (`None`: not a
-    /// cylinder, cone or torus).
+    /// The face as a round end, in the component's coordinates (`None`: not a cylinder or cone).
     pub fn round(&self, raw_pick: Vec3) -> Option<Round> {
-        if let Some(own) = self.own_round() {
-            let chosen = end_by_pick(self, &own, raw_pick);
-            return Some(own.at_end(chosen, &self.offset));
-        }
-        self.torus()
+        let own = self.own_round()?;
+        let chosen = end_by_pick(self, &own, raw_pick);
+        Some(own.at_end(chosen, &self.offset))
     }
 
     /// The face's centre (the middle of its outline, `outline_centre`) and outward normal (the
@@ -409,17 +388,17 @@ fn end_by_pick(nf: &NamedFace, own: &RoundFace, raw_pick: Vec3) -> (f64, f64) {
     nearer_end(&own.cyl, nf.local(raw_pick))
 }
 
-/// A round joint origin worked out: its cylinder (when cylindrical or conical), and the centre
-/// and outward axis of the end or torus it takes (the component's coordinates).
+/// A round joint origin worked out: its cylinder, and the centre and outward axis of the end
+/// it takes (the component's coordinates).
 pub(super) struct Round {
-    pub cylinder: Option<CylinderFace>,
+    pub cylinder: CylinderFace,
     pub centre: Vec3,
     pub z: Vec3,
 }
 
 impl Round {
     fn at(c: CylinderFace, (at, dir): (f64, f64)) -> Round {
-        Round { cylinder: Some(c), centre: c.axis_point + c.axis * at, z: c.axis * dir }
+        Round { cylinder: c, centre: c.axis_point + c.axis * at, z: c.axis * dir }
     }
 }
 
@@ -609,8 +588,7 @@ fn end_across_bevel(b: &ModelBody, face: usize, own: &CylinderFace, name: &str) 
 /// end is the one whose rim meets the face called `end` (directly or across an added chamfer or
 /// fillet), else the one nearer `pick`. On a wall that stands for an older version's piece, an end
 /// no rim meets is an error: the pick was made on that version's hole, and nearest it the joint
-/// could jump to the hole's other side. So it is on a split wall whose cut took the pick, once none
-/// of the pieces meets that face (#40905).
+/// could jump to the hole's other side.
 pub(super) fn named_round(doc: &Document, st: &ModelState, component: u64, pick: Vec3, face: &str, end: Option<&str>) -> Result<Option<Round>> {
     let nf = named_face(doc, st, component, pick, face)?;
     let own = nf.own_round();
@@ -621,23 +599,13 @@ pub(super) fn named_round(doc: &Document, st: &ModelState, component: u64, pick:
     {
         return Ok(Some(bounded.at_end(chosen, &nf.offset)));
     }
-    let Some(own) = own else { return Ok(nf.torus()) };
+    let Some(own) = own else { return Ok(None) };
     let chosen = match (end, end.and_then(|name| end_by_name(&nf, &own, name))) {
         (_, Some(chosen)) => chosen,
-        (Some(name), None) if nf.pick_cut_away(pick) => return end_on_a_piece(&nf, name).map(Some).ok_or_else(|| gone(name)),
         (Some(name), None) if nf.whole_of_piece => return Err(gone(name)),
         _ => end_by_pick(&nf, &own, pick),
     };
     Ok(Some(own.at_end(chosen, &nf.offset)))
-}
-
-/// The end called `name` on whichever piece of the split round wall `nf` still meets that face.
-fn end_on_a_piece(nf: &NamedFace, name: &str) -> Option<Round> {
-    nf.pieces.iter().find_map(|&face| {
-        let piece = NamedFace { body: nf.body, face, point: nf.point, offset: nf.offset, pieces: Vec::new(), whole_of_piece: false };
-        let own = piece.own_round()?;
-        Some(own.at_end(end_by_name(&piece, &own, name)?, &nf.offset))
-    })
 }
 
 /// The end of named round face `own` whose rim meets the face called `name`, directly or across
@@ -659,7 +627,7 @@ fn end_by_name(nf: &NamedFace, own: &RoundFace, name: &str) -> Option<(f64, f64)
 pub(super) fn named_end_meets(doc: &Document, st: &ModelState, component: u64, pick: Vec3, face: &str, end: &str) -> Option<bool> {
     let nf = named_face(doc, st, component, pick, face).ok()?;
     let own = nf.own_round().or_else(|| nf.bounded_cylinder())?;
-    Some(end_by_name(&nf, &own, end).is_some() || (nf.pick_cut_away(pick) && end_on_a_piece(&nf, end).is_some()))
+    Some(end_by_name(&nf, &own, end).is_some())
 }
 
 /// A circle-centre snap that names the end of round face `face` whose rim is an exact circle, for
@@ -696,10 +664,7 @@ pub(super) fn cone_round_at(doc: &Document, st: &ModelState, component: u64, pic
             continue;
         }
         let offset = doc.model_body_offset(b).copied().unwrap_or(IDENTITY);
-        let Some(inv) = mat_inverse(&offset) else {
-            continue;
-        };
-        let p = apply_point(&inv, pick);
+        let p = apply_point(&mat_inverse(&offset)?, pick);
         let size = b.body.size();
         let tol = (size * 1e-3).max(1e-3);
         for f in 0..b.body.face_count() {
@@ -724,112 +689,6 @@ pub(super) fn cone_round_at(doc: &Document, st: &ModelState, component: u64, pic
             if off <= tol && best.as_ref().is_none_or(|(bo, _)| off < *bo) {
                 let chosen = candidates.into_iter().min_by(|(a, _), (b, _)| (sq - *a).abs().total_cmp(&(sq - *b).abs()))?;
                 best = Some((off, rf.at_end(chosen, &offset)));
-            }
-        }
-    }
-    best.map(|(_, r)| r)
-}
-
-/// How close a pick must be to a torus face to count as lying on its surface (rather than
-/// merely near at the scale of a large part, such as at the centre of a small pipe bend or
-/// rounded hole). Bounded by both `display_tol` and 5% of the tube radius — well below any
-/// pipe centre (`1.0 * minor`) or rounded-hole mouth centre (`>= (sqrt(2) - 1) * minor`),
-/// while comfortably above the tube's `DISPLAY_ANGLE` mesh sag (`~0.015 * minor`).
-fn torus_surface_tol(b: &ModelBody, minor: f64) -> f64 {
-    let floor = b.body.tolerance().max(1e-4);
-    b.display_tol().min(minor.abs() * 0.05).max(floor)
-}
-
-/// For `nf`, returns `(is_non_lemon_torus, pick_lies_on_trimmed_surface)`.
-fn named_torus_on_surface(nf: &NamedFace, pick: Vec3) -> (bool, bool) {
-    let Some(surf @ solidcraft_kernel::FaceSurface::Torus { minor, .. }) = solidcraft_kernel::face_surface(&nf.body.body, nf.face) else {
-        return (false, false);
-    };
-    if surf.is_lemon() {
-        return (false, false);
-    }
-    let tol = torus_surface_tol(nf.body, minor);
-    let on = nf.body.body.closest_to_point(&[nf.face], &[], nf.local(pick).into()).ok().flatten().is_some_and(|hit| hit.distance <= tol);
-    (true, on)
-}
-
-/// When `pick` (component coordinates) lies on a circular rim edge where a non-lemon torus
-/// face (such as a fillet rounding) meets a planar face, returns that circular rim's centre
-/// (component coordinates).
-pub fn torus_flat_rim_centre(doc: &Document, st: &ModelState, component: u64, pick: Vec3) -> Option<Vec3> {
-    let mut best: Option<(f64, Vec3)> = None;
-    for b in component_bodies(doc, st, component) {
-        if b.body.is_mesh() {
-            continue;
-        }
-        let offset = doc.model_body_offset(b).copied().unwrap_or(IDENTITY);
-        let Some(inv) = mat_inverse(&offset) else {
-            continue;
-        };
-        let p = apply_point(&inv, pick);
-        let body_tol = b.body.tolerance();
-        let Ok(near) = b.body.faces_within(p, 1e-2_f64.max(body_tol)) else {
-            continue;
-        };
-        if !near.iter().any(|(f, _)| matches!(solidcraft_kernel::face_surface(&b.body, *f), Some(solidcraft_kernel::FaceSurface::Plane { .. }))) {
-            continue;
-        }
-        for &(f, dist) in &near {
-            let Some(surf @ solidcraft_kernel::FaceSurface::Torus { minor, .. }) = solidcraft_kernel::face_surface(&b.body, f) else {
-                continue;
-            };
-            if surf.is_lemon() || dist > torus_surface_tol(b, minor) {
-                continue;
-            }
-            for (adj, edge) in adjacent_faces(b, f) {
-                if !matches!(solidcraft_kernel::face_surface(&b.body, adj), Some(solidcraft_kernel::FaceSurface::Plane { .. })) {
-                    continue;
-                }
-                let Some(ec) = solidcraft_kernel::edge_circle(&b.body, edge) else {
-                    continue;
-                };
-                let edge_tol = torus_surface_tol(b, minor).min(ec.radius.abs() * 0.05).min(1e-2).max(body_tol.max(1e-4));
-                let Ok(Some(hit)) = b.body.closest_to_point(&[], &[edge], p.into()) else {
-                    continue;
-                };
-                if hit.distance <= edge_tol && best.as_ref().is_none_or(|(bd, _)| hit.distance < *bd) {
-                    best = Some((hit.distance, apply_point(&offset, ec.center)));
-                }
-            }
-        }
-    }
-    best.map(|(_, c)| c)
-}
-
-/// A torus face at `pick` (component coordinates) and its centre and axis, for an unnamed
-/// circle-centre snap on a ring, eye or round groove (never a lemon).
-pub(super) fn torus_round_at(doc: &Document, st: &ModelState, component: u64, pick: Vec3) -> Option<Round> {
-    if torus_flat_rim_centre(doc, st, component, pick).is_some() {
-        return None;
-    }
-    let mut best: Option<(f64, Round)> = None;
-    for b in component_bodies(doc, st, component) {
-        if b.body.is_mesh() {
-            continue;
-        }
-        let offset = doc.model_body_offset(b).copied().unwrap_or(IDENTITY);
-        let Some(inv) = mat_inverse(&offset) else {
-            continue;
-        };
-        let p = apply_point(&inv, pick);
-        let tol = b.display_tol();
-        let Ok(near) = b.body.faces_within(p, tol) else {
-            continue;
-        };
-        for (f, dist) in near {
-            if best.as_ref().is_some_and(|(bd, _)| dist >= *bd) {
-                continue;
-            }
-            if let Some(surf @ solidcraft_kernel::FaceSurface::Torus { center, axis, minor, .. }) = solidcraft_kernel::face_surface(&b.body, f)
-                && !surf.is_lemon()
-                && dist <= torus_surface_tol(b, minor)
-            {
-                best = Some((dist, Round { cylinder: None, centre: apply_point(&offset, center), z: apply_vector(&offset, *axis) }));
             }
         }
     }
@@ -1059,10 +918,7 @@ pub fn face_name_at(doc: &Document, st: &ModelState, component: u64, pick: Vec3,
             continue;
         }
         let offset = doc.model_body_offset(b).copied().unwrap_or(IDENTITY);
-        let Some(inv) = mat_inverse(&offset) else {
-            continue;
-        };
-        let p = apply_point(&inv, pick);
+        let p = apply_point(&mat_inverse(&offset)?, pick);
         let tol = (b.body.size() * 1e-3).max(1e-3);
         let near = b.body.faces_within(p, tol * 5.0).ok()?;
         let nearest = near.iter().map(|(_, d)| *d).fold(f64::INFINITY, f64::min);
@@ -1101,19 +957,14 @@ pub fn face_names_holding(doc: &Document, st: &ModelState, component: u64, pick:
 }
 
 /// Whether the face called `name` nearest `pick` (the component's coordinates) on the bodies of
-/// `component` is a non-lemon torus whose trimmed surface does not contain `pick`.
-pub fn face_is_off_surface_torus(doc: &Document, st: &ModelState, component: u64, pick: Vec3, name: &str) -> bool {
-    named_face(doc, st, component, pick, name).is_ok_and(|f| matches!(named_torus_on_surface(&f, pick), (true, false)))
-}
-
-/// Whether the face called `name` nearest `pick` (the component's coordinates) on the bodies of
-/// `component` is round: a cylinder, cone or non-lemon torus (whose surface contains `pick`), as
-/// its exact surface says. `false` when no face has that name.
+/// `component` is round: a cylinder or cone, as its exact surface says. `false` when no face has
+/// that name.
 pub fn face_is_round(doc: &Document, st: &ModelState, component: u64, pick: Vec3, name: &str) -> bool {
-    named_face(doc, st, component, pick, name).is_ok_and(|f| match solidcraft_kernel::face_surface(&f.body.body, f.face) {
-        Some(solidcraft_kernel::FaceSurface::Cylinder { .. } | solidcraft_kernel::FaceSurface::Cone { .. }) => true,
-        Some(s @ solidcraft_kernel::FaceSurface::Torus { .. }) => !s.is_lemon() && named_torus_on_surface(&f, pick).1,
-        _ => false,
+    named_face(doc, st, component, pick, name).is_ok_and(|f| {
+        matches!(
+            solidcraft_kernel::face_surface(&f.body.body, f.face),
+            Some(solidcraft_kernel::FaceSurface::Cylinder { .. } | solidcraft_kernel::FaceSurface::Cone { .. })
+        )
     })
 }
 
@@ -1205,22 +1056,16 @@ pub fn between_prism_ends(doc: &Document, st: &ModelState, component: u64, a: &F
     Some(Snap::FaceCenter { pick: a.pick, face: Some(a.face.clone()), x: None })
 }
 
-/// The valid round end `(centre, outward_axis)` of cylindrical, conical or non-lemon torus face
-/// `face` of `body` nearest `pick` (body coordinates): a pointed cone uses its base rim (never its
-/// zero-radius apex), a cylinder or frustum uses whichever valid rim is nearer `pick`, and a
-/// torus uses its centre and axis.
+/// The valid round end `(centre, outward_axis)` of cylindrical or conical face `face` of `body`
+/// nearest `pick` (body coordinates): a pointed cone uses its base rim (never its zero-radius
+/// apex), while a cylinder or frustum uses whichever valid rim is nearer `pick`.
 pub fn round_face_end_near(body: &solidcraft_kernel::Body, face: usize, pick: Vec3) -> Option<(Vec3, Vec3)> {
-    if let Some(rf) =
-        solidcraft_kernel::cylinder_between_rims(body, face).map(|cyl| RoundFace { cyl, cone_half_angle: None }).or_else(|| cone_round_in(body, face))
-    {
-        let along = solidcraft_kernel::affine::distance_along(rf.cyl.axis_point.into(), rf.cyl.axis.vec().into(), pick.into());
-        let (at, dir) = rf.valid_ends(body.size()).into_iter().min_by(|(a, _), (b, _)| (along - *a).abs().total_cmp(&(along - *b).abs()))?;
-        return Some((rf.cyl.axis_point + rf.cyl.axis * at, rf.cyl.axis * dir));
-    }
-    let surf @ solidcraft_kernel::FaceSurface::Torus { center, axis, .. } = solidcraft_kernel::face_surface(body, face)? else {
-        return None;
-    };
-    (!surf.is_lemon()).then_some((center, *axis))
+    let rf = solidcraft_kernel::cylinder_between_rims(body, face)
+        .map(|cyl| RoundFace { cyl, cone_half_angle: None })
+        .or_else(|| cone_round_in(body, face))?;
+    let along = solidcraft_kernel::affine::distance_along(rf.cyl.axis_point.into(), rf.cyl.axis.vec().into(), pick.into());
+    let (at, dir) = rf.valid_ends(body.size()).into_iter().min_by(|(a, _), (b, _)| (along - *a).abs().total_cmp(&(along - *b).abs()))?;
+    Some((rf.cyl.axis_point + rf.cyl.axis * at, rf.cyl.axis * dir))
 }
 
 /// A circle-centre snap for the round end of a component's cylindrical or conical face centred at
