@@ -794,3 +794,18 @@ fn editing_a_new_component_form_to_join_joins_in_the_parent() {
     assert!(s.doc.components.iter().all(|c| c.id != component));
     assert!(errors(&s).is_empty(), "{:?}", errors(&s));
 }
+
+/// Probe for #42542 (not for the PR): designs saved by 0.75.0 with a flattened cone and features
+/// on it.
+#[test]
+fn probe_42542_saved_designs_with_a_flattened_cone_open() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/unit/probe42542");
+    let mut out = Vec::new();
+    for name in ["none", "cut", "hole", "sidehole", "chamfer", "fillet", "join", "all", "disc", "disc_hole", "disc_chamfer", "disc_cut", "disc_sketch"] {
+        let mut s = crate::session();
+        let opened = s.execute("doc.open", &json!({"path": dir.join(format!("{name}.scx")).to_string_lossy()}));
+        let volume = s.execute("inspect.measure", &json!({})).map(|v| v["total"]["volume_mm3"].clone());
+        out.push(format!("PROBE {name}: volume {volume:?} errors {:?} opened {:.600}", errors(&s), format!("{opened:?}")));
+    }
+    panic!("\n{}", out.join("\n"));
+}
