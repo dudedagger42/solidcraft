@@ -958,10 +958,10 @@ fn countersink_at(b: &ModelBody, faces: &BodyFaces, entry: Vec3, into: Vec3, rad
         }
         let length = (wide - radius) / slope;
         let on_cone = |t: f64| {
-            let side = into.any_perp();
-            let sides = [side, into.cross(side), -side, -into.cross(side)];
-            sides.into_iter().take(if grooved { 4 } else { 1 }).any(|side| {
-                let probe = entry + into * (length * t) + side * (wide - (wide - radius) * t);
+            let first = entry + into * (length * t) + into.any_perp() * (wide - (wide - radius) * t);
+            (0..if grooved { 4 } else { 1 }).any(|quarter| {
+                let turn = f64::from(quarter) * std::f64::consts::FRAC_PI_2;
+                let probe = if quarter == 0 { first } else { cad_geom::path::rotate_about(first, entry, into, turn) };
                 b.body.face_and_dist_at(probe, ON_FACE_MM).is_some_and(|(_, face)| face == c.face)
             })
         };

@@ -140,6 +140,11 @@ struct Cone {
     rims: Vec<usize>,
 }
 
+/// How far from `origin` along the unit `dir` the foot of `p` lies: the kernel's dot product.
+fn along(origin: Vec3, dir: Vec3, p: Vec3) -> f64 {
+    cad_geom::vector::distance_along(p.into(), origin.into(), dir.into())
+}
+
 impl Cone {
     /// The cone face `f` as one that may extend a wall: `None` for any other face, one whose
     /// material lies inside it, or one without an extent.
@@ -157,21 +162,19 @@ impl Cone {
     /// The cone's extent along the unit `axis` from `point`, low to high; `None` when it isn't
     /// coaxial with that line.
     fn extent_on(&self, point: Vec3, axis: Vec3) -> Option<[f64; 2]> {
-        if axis.dot(self.axis).abs() < PARALLEL {
+        if along(Vec3::ZERO, self.axis, axis).abs() < PARALLEL {
             return None;
         }
-        let off = self.point - point;
-        if (off - axis * off.dot(axis)).len() > COAXIAL {
+        if (self.point - point - axis * along(point, axis, self.point)).len() > COAXIAL {
             return None;
         }
-        let map = |x: f64| (self.point + self.axis * x - point).dot(axis);
-        let [a, b] = self.t.map(map);
+        let [a, b] = self.t.map(|x| along(point, axis, self.point + self.axis * x));
         Some([a.min(b), a.max(b)])
     }
 
     /// The cone's radius `t` along the unit `axis` from `point`, a line it is coaxial with.
     fn radius_at(&self, point: Vec3, axis: Vec3, t: f64) -> f64 {
-        self.radius_at_origin + (point + axis * t - self.point).dot(self.axis) * self.half_angle.det_tan()
+        self.radius_at_origin + along(self.point, self.axis, point + axis * t) * self.half_angle.det_tan()
     }
 }
 
