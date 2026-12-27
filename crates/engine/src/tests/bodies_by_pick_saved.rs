@@ -655,6 +655,86 @@ fn a_pin_in_the_place_of_another_takes_its_name() {
     lifted(&s, "Pin (3)");
 }
 
+/// The same with the first pin taken off: the number is after `Pin`, not after `Pin (2)`.
+#[test]
+fn a_pin_added_after_the_first_was_taken_off_is_numbered_plainly() {
+    let mut s = pins_with_a_lift();
+    run(&mut s, "sketch.circle.center", json!({"center": [60, 0], "radius": 5, "id": "d", "sketch": "Layout"}));
+    run(&mut s, "timeline.edit", json!({"feature": "Pins", "set": {"profiles": picks(&[20, 40])}}));
+    assert_eq!(along(&mut s), are(&[("Pin (2)", 15.0), ("Pin (3)", 35.0)]));
+    run(&mut s, "timeline.edit", json!({"feature": "Pins", "set": {"profiles": picks(&[20, 40, 60])}}));
+    assert_eq!(along(&mut s), are(&[("Pin (2)", 15.0), ("Pin (3)", 35.0), ("Pin (4)", 55.0)]));
+    lifted(&s, "Pin (3)");
+}
+
+/// A pin added and another taken off while the feature is suppressed: the new one does not get the name
+/// of the one taken off, and the step on that one says it is missing.
+#[test]
+fn a_pin_added_to_a_suppressed_feature_does_not_get_the_name_of_the_one_taken_off() {
+    let mut s = pins_with_a_lift();
+    run(&mut s, "sketch.circle.center", json!({"center": [60, 0], "radius": 5, "id": "d", "sketch": "Layout"}));
+    run(&mut s, "timeline.suppress", json!({"feature": "Pins", "suppressed": true}));
+    for places in [&[0, 20, 40, 60][..], &[0, 20, 60]] {
+        run(&mut s, "timeline.edit", json!({"feature": "Pins", "set": {"profiles": picks(places)}}));
+    }
+    run(&mut s, "timeline.suppress", json!({"feature": "Pins", "suppressed": false}));
+    assert_eq!(along(&mut s), are(&[("Pin", -5.0), ("Pin (2)", 15.0), ("Pin (4)", 55.0)]));
+    let failed: Vec<String> = failing(&s).into_iter().map(|(name, _)| name).collect();
+    assert_eq!(failed, ["Lift"]);
+}
+
+/// Names given one for each pick are taken as they are, also where they are some of the old ones.
+#[test]
+fn names_given_for_each_pick_are_kept() {
+    let mut s = pins_with_a_lift();
+    let params = json!({
+        "sketch": "Layout", "profiles": picks(&[0, 40]), "distance": 10, "operation": "new", "body_name": "Pin", "body_names": ["Pin (2)"],
+    });
+    run(&mut s, "timeline.redefine", json!({"feature": "Pins", "command": "solid.extrude", "params": params}));
+    assert_eq!(along(&mut s), are(&[("Pin", -5.0), ("Pin (2)", 35.0)]));
+}
+
+/// A design saved by 0.74.0, where the first edit takes a pick off in the edit window: the others keep
+/// their names, and undo gives back the design as its file has it.
+#[test]
+fn a_pick_taken_off_in_the_edit_window_of_a_design_of_0_74_0_leaves_the_names() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/bodies-by-pick-0.74.0.sc");
+    for changed_name in [false, true] {
+        let mut s = Session::default();
+        run(&mut s, "doc.open", json!({"path": path}));
+        assert_eq!(s.settle_recheck(true), Vec::<String>::new());
+        let (saved, file) = (at(&mut s), s.doc.features.clone());
+        let middle = |name: &str| {
+            let bounds = s.model.state().body(name).unwrap().body.exact_bounds().unwrap();
+            json!({"point": [(bounds.min.x + bounds.max.x) / 2.0, (bounds.min.y + bounds.max.y) / 2.0]})
+        };
+        let left = [middle("Post"), middle("Post (3)")];
+        let original = s.scratch();
+        let undo = std::mem::take(&mut s.undo);
+        let position = s.doc.feature_index(s.doc.find_feature("PostPad").unwrap().id).unwrap();
+        run(&mut s, "timeline.roll_to", json!({"position": position}));
+        s.undo = undo;
+        let source = s.scratch();
+        let mut params = json!({"sketch": "Posts", "profiles": left, "distance": 9, "operation": "new"});
+        if changed_name {
+            params["body_name"] = json!("First");
+            params["body_names"] = json!(["Post (2)", "Post (3)"]);
+        }
+        let edit = ("timeline.redefine".to_string(), json!({"feature": "PostPad", "command": "solid.extrude", "params": params}));
+        let done = s.scratch().compute_editor_commands(&[edit], &source, original).unwrap();
+        s.accept_commands(done).unwrap();
+        let first = if changed_name { "First" } else { "Post" };
+        let mut want: Vec<(String, f64)> = saved.iter().filter(|(name, _)| name != "Post (2)").cloned().collect();
+        want.iter_mut().filter(|(name, _)| name == "Post").for_each(|(name, _)| *name = first.into());
+        assert_eq!(at(&mut s), want);
+        assert_eq!(marked(&s), ["PostPad"]);
+        assert_eq!(failing(&s), []);
+        run(&mut s, "edit.undo", json!({}));
+        assert_eq!(at(&mut s), saved);
+        assert_eq!(s.doc.features, file);
+    }
+}
+
 /// A lost pick taken off while the feature is not built leaves the others their names.
 #[test]
 fn taking_a_lost_pick_off_an_unbuilt_feature_leaves_the_others_their_names() {

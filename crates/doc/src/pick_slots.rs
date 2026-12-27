@@ -84,8 +84,8 @@ enum Pick<'a> {
     Whole(&'a WholeProfileBoundary),
     /// An entry of a mixed list in another form.
     Other(&'a ProfileSel),
-    Loop3d(&'a [String], usize),
-    Index3d(usize),
+    /// The index of a 3D loop, with its curves and which loop of them it is where they are stored.
+    Loop3d(usize, Option<(&'a [String], usize)>),
     /// The edges a Patch fills: one fill, whichever they are.
     Edges,
     Face(&'a Position),
@@ -98,8 +98,8 @@ impl Pick<'_> {
             (Self::Sided(a), Self::Sided(b)) => a == b,
             (Self::Whole(a), Self::Whole(b)) => a == b,
             (Self::Other(a), Self::Other(b)) => a == b,
-            (Self::Loop3d(a, i), Self::Loop3d(b, j)) => a == b && i == j,
-            (Self::Index3d(a), Self::Index3d(b)) => a == b,
+            (Self::Loop3d(_, Some(a)), Self::Loop3d(_, Some(b))) => a == b,
+            (Self::Loop3d(a, _), Self::Loop3d(b, _)) => a == b,
             (Self::Edges, Self::Edges) => true,
             (Self::Face(a), Self::Face(b)) => a == b,
             _ => false,
@@ -131,76 +131,56 @@ fn profile_pick(selection: &ProfileSel, i: usize) -> Option<Pick<'_>> {
     })
 }
 
-/// The picks of a feature in the order of their name slots, each with what it takes in the model
-/// now: profiles of the solved sketch, or a face. `None` for a pick that takes nothing there.
-struct Listed<'a> {
-    /// The sketch or the body the picks are on: picks on another one are not the same.
-    on: (u64, &'a str),
-    picks: Vec<(Pick<'a>, Option<Vec<usize>>)>,
-}
-
-/// The picks of `f`, looked up in `st`, its faces only when `st` is the model it was built on
-/// (`built`). `None` for a feature that does not name its picks one by one.
-fn listed<'a>(f: &'a Feature, st: &ModelState, built: bool) -> Option<Listed<'a>> {
+/// The picks of `f` in the order of their name slots, with the sketch or the body they are on: picks on
+/// another one are not the same. `None` for a feature that does not name its picks one by one.
+fn listed(f: &Feature) -> Option<((u64, &str), Vec<Pick<'_>>)> {
     if let Some((sketch, profiles, _)) = profile_picks(f) {
         let count = match profiles {
             ProfileSel::Indices { indices } if indices.is_empty() => 0,
             _ => profiles.pick_count()?,
         };
-        let found = st.sketch(sketch).and_then(|ss| crate::profile_refs::profiles_by_pick(ss, profiles)).and_then(Result::ok);
-        let mut found = found.unwrap_or_default().into_iter();
-        let mut picks = Vec::with_capacity(count);
-        for i in 0..count {
-            let mut now = found.next().filter(|indices| !indices.is_empty());
-            if let Some(indices) = &mut now {
-                indices.sort_unstable();
-            }
-            picks.push((profile_pick(profiles, i)?, now));
-        }
+        let mut picks = (0..count).map(|i| profile_pick(profiles, i)).collect::<Option<Vec<_>>>()?;
         if let FeatureKind::Patch { profiles_3d, loops_3d, edges, .. } = &f.kind {
             picks.extend(profiles_3d.iter().enumerate().map(|(i, &index)| {
-                let pick = match loops_3d.get(i).filter(|l| l.names(sketch, index)) {
-                    Some(l) => Pick::Loop3d(&l.curves, l.nth),
-                    None => Pick::Index3d(index),
-                };
-                (pick, None)
+                let stored = loops_3d.get(i).filter(|l| l.names(sketch, index));
+                Pick::Loop3d(index, stored.map(|l| (l.curves.as_slice(), l.nth)))
             }));
             if !edges.is_empty() {
-                picks.push((Pick::Edges, None));
+                picks.push(Pick::Edges);
             }
         }
-        return Some(Listed { on: (sketch, ""), picks });
+        return Some(((sketch, ""), picks));
     }
     let faces = face_picks(f).filter(|faces| !faces.is_empty())?;
     let FeatureKind::Unstitch { body, .. } = &f.kind else { return None };
-    let on = st.body(&body.0).filter(|_| built);
-    let picks = faces.iter().map(|at| (Pick::Face(at), on.and_then(|b| b.body.nearest_face(at.0)).map(|(_, face)| vec![face]))).collect();
-    Some(Listed { on: (0, &body.0), picks })
+    Some(((0, &body.0), faces.iter().map(Pick::Face).collect()))
 }
 
-/// For each of the `new` picks, the one of the `old` picks it is: stored the same, else taking the
-/// same in the model. Each old pick goes to one new pick.
-fn same_picks(old: &[(Pick<'_>, Option<Vec<usize>>)], new: &[(Pick<'_>, Option<Vec<usize>>)]) -> Vec<Option<usize>> {
-    let mut from = vec![None; new.len()];
-    let mut used = vec![false; old.len()];
-    for as_stored in [true, false] {
-        for ((pick, now), from) in new.iter().zip(&mut from) {
-            if from.is_some() {
-                continue;
-            }
-            let found = old
-                .iter()
-                .zip(&used)
-                .position(|((was, was_now), used)| !*used && if as_stored { pick.same(was) } else { now.is_some() && now == was_now });
-            if let Some(k) = found {
-                *from = Some(k);
-                if let Some(used) = used.get_mut(k) {
-                    *used = true;
-                }
-            }
+/// What each pick of `f` takes in the model `st`: profiles of the solved sketch, or a face, those only
+/// where `st` is the model `f` is built on (`built`). `None` for a pick that takes nothing there, and
+/// past the list for one that can't be looked up.
+fn taken_now(f: &Feature, st: &ModelState, built: bool) -> Vec<Option<Vec<usize>>> {
+    if let Some((sketch, profiles, _)) = profile_picks(f) {
+        let found = st.sketch(sketch).and_then(|ss| crate::profile_refs::profiles_by_pick(ss, profiles)).and_then(Result::ok);
+        let sorted = |mut indices: Vec<usize>| {
+            indices.sort_unstable();
+            Some(indices).filter(|indices| !indices.is_empty())
+        };
+        return found.unwrap_or_default().into_iter().map(sorted).collect();
+    }
+    let (Some(faces), FeatureKind::Unstitch { body, .. }) = (face_picks(f), &f.kind) else { return Vec::new() };
+    let Some(body) = st.body(&body.0).filter(|_| built) else { return Vec::new() };
+    faces.iter().map(|at| body.body.nearest_face(at.0).map(|(_, face)| vec![face])).collect()
+}
+
+/// For each pick `i` of `new` still without one, the first of the `old` picks left that is the `same`.
+fn pair(from: &mut [Option<usize>], used: &mut [bool], same: impl Fn(usize, usize) -> bool) {
+    for (i, from) in from.iter_mut().enumerate().filter(|(_, from)| from.is_none()) {
+        if let Some((k, used)) = used.iter_mut().enumerate().find(|(k, used)| !**used && same(i, *k)) {
+            *from = Some(k);
+            *used = true;
         }
     }
-    from
 }
 
 /// How many bodies feature `f` makes when each of its picks makes its own; `None` where its bodies
@@ -289,16 +269,17 @@ impl Feature {
     }
 
     /// An edit gave this feature other picks than `old`, the feature before it: each name, with what
-    /// was asked for it, moves with its pick. A new pick in the place of one taken off takes its name, and
-    /// any other one gets a name no body or pick has (`taken` says which are used elsewhere). The names of the picks taken off are returned, to be kept
-    /// back, so no new body gets one that later features name.
+    /// was asked for it, moves with its pick. Where the edit only put other picks in the places of
+    /// some, the new ones take their names; any other new pick gets a name of its own, which no body or
+    /// pick has (`taken` says which are used elsewhere). The names of the picks taken off are returned,
+    /// to be kept back, so no new body gets one that later features name.
     ///
     /// `st` is the model before the feature, `built` when it is the one the feature is built on. Where
     /// the picks can't be told apart one by one (all profiles, another sketch), the names of the picks
     /// that make a body (not in `left_out`) are stored one after another, and the bodies counted.
     ///
-    /// Names `given` with the edit are those of its picks, unless all after the first are still the old
-    /// ones: the edit window sends the names of the old picks along with a changed first one.
+    /// Names `given` with the edit are those of its picks, unless all after the first are the old ones:
+    /// the edit window sends the names of the old picks along with a changed first one.
     pub fn follow_picks(
         &mut self,
         old: &Feature,
@@ -308,42 +289,31 @@ impl Feature {
         given: bool,
         taken: &dyn Fn(&str) -> bool,
     ) -> Vec<String> {
-        let was = |(slot, name): (usize, &String)| {
-            name.is_empty() || [&old.body_names, &old.requested_body_names].iter().any(|names| names.get(slot) == Some(name))
-        };
-        if !self.names_by_pick || given && !self.requested_body_names.iter().enumerate().skip(1).all(was) {
+        if !self.names_by_pick || given && !self.asks_for_the_names_of(old) {
             return Vec::new();
         }
         let stored = old.body_names.len().max(old.requested_body_names.len());
         // For each new slot the old one whose name it takes.
-        let (from, picks, one_by_one) = match (listed(old, st, built), listed(self, st, built)) {
-            (Some(before), Some(after)) if before.on == after.on => {
-                let mut from = same_picks(&before.picks, &after.picks);
-                // A pick put in the place of one taken off replaces it, and takes its name.
-                for slot in 0..from.len().min(before.picks.len()) {
-                    if !from.contains(&Some(slot))
-                        && let Some(was) = from.get_mut(slot)
-                    {
-                        was.get_or_insert(slot);
-                    }
+        let (from, picks, one_by_one) = match (listed(old), listed(self)) {
+            (Some((was_on, before)), Some((on, after))) if was_on == on => {
+                let mut from = vec![None; after.len()];
+                let mut used = vec![false; before.len()];
+                pair(&mut from, &mut used, |i, k| after.get(i).zip(before.get(k)).is_some_and(|(is, was)| is.same(was)));
+                if from.contains(&None) {
+                    let (is, was) = (taken_now(self, st, built), taken_now(old, st, built));
+                    pair(&mut from, &mut used, |i, k| is.get(i).is_some_and(|is| is.is_some() && Some(is) == was.get(k)));
+                }
+                if from.len() == before.len() && from.iter().enumerate().all(|(to, was)| was.is_none_or(|was| was == to)) {
+                    from = (0..before.len()).map(Some).collect();
                 }
                 // Names past the picks are those of further regions of a pick: they stay past them.
-                from.extend((before.picks.len()..stored).map(Some));
-                (from, before.picks.len(), Some(after.picks.len()))
+                from.extend((before.len()..stored).map(Some));
+                (from, before.len(), Some(after.len()))
             }
             _ if left_out.is_empty() => return Vec::new(),
             _ => ((0..stored).filter(|slot| !left_out.contains(slot)).map(Some).collect(), stored, None),
         };
-        let first = self.body_names.first().filter(|name| given && !name.is_empty()).cloned();
-        // A new pick is numbered after the first name.
-        let base = first.clone().or_else(|| old.body_names.first().cloned()).filter(|name| !name.is_empty());
-        let number = |to: usize| to.saturating_add(1).max(2);
-        let used = |name: &String| old.body_names.contains(name) || old.requested_body_names.contains(name) || taken(name);
-        // One added past the others is numbered so without a stored name, where that name is free.
-        let counted = |to: usize| to >= stored && !base.as_ref().is_some_and(|base| used(&format!("{base} ({})", number(to))));
-        let unmoved = from.iter().enumerate().all(|(to, was)| was.map_or_else(|| counted(to), |was| was == to))
-            && (0..picks.min(stored)).all(|slot| from.contains(&Some(slot)));
-        if unmoved {
+        if from.len() >= stored.max(picks) && from.iter().enumerate().all(|(to, was)| *was == Some(to)) {
             return Vec::new();
         }
         let moved =
@@ -351,20 +321,23 @@ impl Feature {
         let mut names = moved(&old.body_names);
         let mut asked = moved(&old.requested_body_names);
         // A changed name the window sends is for the first body.
+        let first = self.body_names.first().filter(|name| given && !name.is_empty()).cloned();
         for (list, first) in [(&mut names, &first), (&mut asked, &self.requested_body_names.first().filter(|_| given).cloned())] {
             if let (Some(slot), Some(first)) = (list.first_mut(), first) {
                 slot.clone_from(first);
             }
         }
+        // A pick without a name is numbered after the first one, `Pin (2)` as `Pin` is.
+        let base = first.or_else(|| old.body_names.first().cloned()).filter(|name| !name.is_empty());
         if let (Some(count), Some(base)) = (one_by_one, base) {
-            for to in 0..count {
-                if from.get(to).is_some_and(Option::is_some) {
-                    continue;
-                }
-                let start = number(to);
-                let tries = names.len().saturating_add(old.body_names.len()).saturating_add(10_000);
-                let free = (start..start.saturating_add(tries)).map(|n| format!("{base} ({n})")).find(|name| !names.contains(name) && !used(name));
-                if let (Some(slot), Some(free)) = (names.get_mut(to).filter(|name| name.is_empty()), free) {
+            let base = crate::disambiguated_body_name_base(&base).unwrap_or(&base);
+            let mut used: std::collections::HashSet<String> =
+                [&names, &old.body_names, &old.requested_body_names].into_iter().flatten().cloned().collect();
+            for (to, slot) in names.iter_mut().enumerate().take(count).filter(|(_, name)| name.is_empty()) {
+                let start = to.saturating_add(1).max(2);
+                let free = (start..start.saturating_add(100_000)).map(|n| format!("{base} ({n})")).find(|name| !used.contains(name) && !taken(name));
+                if let Some(free) = free {
+                    used.insert(free.clone());
                     *slot = free;
                 }
             }
@@ -382,5 +355,18 @@ impl Feature {
         self.body_names = names;
         self.requested_body_names = Self::requests(&asked);
         freed
+    }
+
+    /// Whether the names asked for after the first are all those the edit window sends of `old`, the
+    /// feature before the edit: what was asked for each, else the name it has, none for one too long.
+    fn asks_for_the_names_of(&self, old: &Feature) -> bool {
+        let has = |slot: usize| {
+            let asked = old.requested_body_names.get(slot).filter(|name| !name.is_empty());
+            asked.or_else(|| old.body_names.get(slot)).map_or("", String::as_str)
+        };
+        (1..old.body_names.len().max(self.requested_body_names.len())).all(|slot| {
+            let asked = self.requested_body_names.get(slot).map_or("", String::as_str);
+            asked == has(slot) || asked.is_empty() && has(slot).chars().count() > 128
+        })
     }
 }

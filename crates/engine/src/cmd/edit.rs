@@ -1718,7 +1718,7 @@ fn counted_names_from(s: &Session, ids: &[u64]) -> Vec<BodyNamePins> {
 fn names_follow_picks(s: &Session, f: &solidcraft_doc::Feature, nf: &mut solidcraft_doc::Feature, given: bool) -> Vec<String> {
     let before = s.model.state_before(f.id);
     // Rolled back past the feature, the state before it is not the one it is built on.
-    let built = s.doc.feature_index(f.id).is_some_and(|i| s.doc.marker.is_none_or(|m| i < m));
+    let built = s.doc.feature_index(f.id).is_some_and(|i| s.doc.marker.is_none_or(|m| i <= m));
     let result = s.model.result(f.id).filter(|r| r.error.is_none() && !r.skipped);
     let left_out = result.map(|r| r.state.pattern_left_out(f.id).to_vec()).unwrap_or_default();
     let now = s.model.state();
