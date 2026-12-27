@@ -29,13 +29,33 @@ pub struct LostOffsetCurve {
     /// does not depend on the distance.
     pub from: OutlinePlace,
     pub to: OutlinePlace,
-    /// The line type it had, which it has again when it returns.
+    /// The line type it had where the rest of the offset had another: it has it again when it
+    /// returns. Without one it returns as a new curve of the offset does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_type: Option<OffsetLineType>,
+}
+
+/// The line type of an offset's curve; none of these is a normal line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OffsetLineType {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub construction: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub centerline: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub infinite: bool,
+}
+
+impl OffsetLineType {
+    fn of(curve: &Curve) -> Self {
+        Self { construction: curve.construction, centerline: curve.centerline, infinite: curve.infinite }
+    }
+
+    /// The line type of a new curve of an offset with `curves`: a construction or centreline curve
+    /// where they all are.
+    pub(super) fn common<'a>(curves: impl Iterator<Item = &'a Curve> + Clone) -> Self {
+        Self { construction: curves.clone().all(|c| c.construction), centerline: curves.clone().all(|c| c.centerline), infinite: false }
+    }
 }
 
 /// The form of an offset's curve.
@@ -94,8 +114,8 @@ impl OutlinePlace {
 }
 
 impl LostOffsetCurve {
-    /// `curve`, which covers `run`.
-    pub(super) fn new(raw: &Raw, curve: &Curve, run: &Run) -> Option<Self> {
+    /// `curve`, which covers `run`, of an offset whose other curves have the line type `rest`.
+    pub(super) fn new(raw: &Raw, curve: &Curve, run: &Run, rest: OffsetLineType) -> Option<Self> {
         let kind = OffsetCurveKind::of(&curve.kind)?;
         let (&(first, from, _), &(last, _, to)) = (run.first()?, run.last()?);
         let (from, to) = (OutlinePlace::on(raw, first, from)?, OutlinePlace::on(raw, last, to)?);
@@ -105,9 +125,7 @@ impl LostOffsetCurve {
             kind,
             from,
             to,
-            construction: curve.construction,
-            centerline: curve.centerline,
-            infinite: curve.infinite,
+            line_type: Some(OffsetLineType::of(curve)).filter(|line_type| *line_type != rest),
         })
     }
 

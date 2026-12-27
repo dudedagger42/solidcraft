@@ -3567,6 +3567,27 @@ mod tests {
         drive(&mut sk, 1.0).unwrap();
         assert_eq!(types(&sk), was);
         assert!(sk.curves.iter().filter(|c| c.construction || c.centerline).count() == 3, "the others stay as they were");
+
+        // One line type for the whole offset, changed while the slot is closed: all have the new one.
+        let set_all = |sk: &mut Sketch, construction: bool, but: Option<&String>| {
+            for id in outputs(sk) {
+                let index = sk.curve_index(&id).unwrap();
+                sk.curves[index].construction = construction && Some(&id) != but;
+            }
+        };
+        let mut sk = slot_offset(1.0);
+        set_all(&mut sk, true, None);
+        drive(&mut sk, 3.0).unwrap();
+        assert!(!serde_json::to_string(&sk.lost_offset_curves).unwrap().contains("line_type"));
+        set_all(&mut sk, false, None);
+        drive(&mut sk, 1.0).unwrap();
+        assert_eq!(types(&sk), [(false, false, false); 3]);
+
+        // A normal wall of a construction offset stays one.
+        set_all(&mut sk, true, Some(&walls[0]));
+        drive(&mut sk, 3.0).unwrap();
+        drive(&mut sk, 1.0).unwrap();
+        assert_eq!(types(&sk), [(false, false, false), (true, false, false), (true, false, false)]);
     }
 
     /// #41904: the part that is left at a distance is the whole curve until the other part has been

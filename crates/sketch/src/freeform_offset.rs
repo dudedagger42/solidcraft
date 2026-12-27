@@ -12,7 +12,7 @@ use solidcraft_geom::prelude::*;
 
 mod lost;
 mod trim;
-pub use lost::{LostOffsetCurve, LostOffsetCurves, OffsetCurveKind, OutlinePlace};
+pub use lost::{LostOffsetCurve, LostOffsetCurves, OffsetCurveKind, OffsetLineType, OutlinePlace};
 pub use trim::FreeformOffsetOutput;
 
 pub const OFFSET_TOLERANCE: f64 = 0.002;

@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{End, Fit, Fitted, Mode, Out, Raw, Run, Src, crossings, samples, shape_changed, smooth_fitted, spline_kind};
-use crate::freeform_offset::lost::LostOffsetCurve;
+use crate::freeform_offset::lost::{LostOffsetCurve, OffsetLineType};
 use crate::freeform_offset::{FreeformChainOffset, OffsetCurveKind, Result, bad};
 use crate::{ConstraintKind, CurveKind, LinkSource, Sketch, SketchPatternKind};
 use cad_values::Vec2;
@@ -278,18 +278,16 @@ impl Sketch {
 
         // The curves that go are remembered. The ids that return are free from here; the others
         // stay kept, so no new curve takes one.
+        let rest = OffsetLineType::common(kept.iter().filter_map(|c| self.curves.get(*c)));
         for (i, (_, run)) in old.iter().enumerate() {
             let Some(curve) = curves.get(i).filter(|c| removed.contains(c)).and_then(|c| self.curves.get(*c)) else { continue };
-            remembered.extend(LostOffsetCurve::new(&was, curve, run));
+            remembered.extend(LostOffsetCurve::new(&was, curve, run, rest));
         }
         for kept in &mut self.lost_offset_curves {
             kept.curves.retain(|curve| !plans.iter().any(|plan| plan.lost.as_ref().is_some_and(|back| back.id == curve.id)));
         }
 
-        // A curve that returns has the line type it had. A new one is a construction or centreline
-        // curve where all the offset's curves are.
-        let all = |is: fn(&crate::Curve) -> bool| curves.iter().filter_map(|c| self.curves.get(*c)).all(is);
-        let (construction, centerline) = (all(|c| c.construction), all(|c| c.centerline));
+        let common = OffsetLineType::common(curves.iter().filter_map(|c| self.curves.get(*c)));
         let points = at_junction
             .iter()
             .zip(&junctions)
@@ -340,8 +338,10 @@ impl Sketch {
                     let id = plan.lost.as_ref().map(|back| back.id.as_str()).filter(|id| !self.id_taken(id));
                     let curve = self.add_curve(kind, id)?;
                     if let Some(added) = self.curves.get_mut(curve) {
-                        (added.construction, added.centerline, added.infinite) =
-                            plan.lost.as_ref().map_or((construction, centerline, false), |back| (back.construction, back.centerline, back.infinite));
+                        let line_type = plan.lost.as_ref().and_then(|back| back.line_type).unwrap_or(common);
+                        added.construction = line_type.construction;
+                        added.centerline = line_type.centerline;
+                        added.infinite = line_type.infinite;
                     }
                     curve
                 }
