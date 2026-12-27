@@ -860,7 +860,7 @@ fn bounds_of(h: &Harness, body: &str) -> [Vec3; 2] {
 }
 
 /// Once both picks are set the preview shows the real part where it lands: the part stands in for
-/// itself (no ghost of where it was) and its picks are no longer lit. Cancel leaves the design
+/// itself (no ghost of where it was). Cancel leaves the design
 /// exactly as it was; OK makes one step that one undo takes back.
 #[test]
 fn the_part_moves_live_cancel_restores_it_and_ok_is_one_undo() {
@@ -1257,4 +1257,142 @@ fn align_frame_match_rejects_the_browser_target_when_the_source_face_moves_it() 
     }
     h.app.dialog.as_mut().unwrap().inputs[1].items = vec![origin(second)];
     assert_eq!(crate::dialogs::align_components(&h.app, h.app.dialog.as_ref().unwrap()).unwrap(), vec![vec![second]]);
+}
+
+/// Frames until the preview of both picks is computed and its eased move has ended.
+fn settle_align(h: &mut Harness) {
+    for _ in 0..200 {
+        h.frames(1);
+        let (easing, pose) = h.app.preview.align_ease();
+        if !easing && pose.is_some() && !h.app.preview.busy {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("the preview never settled");
+}
+
+/// Every corner of the triangles the highlight fills.
+fn lit_corners(h: &Harness) -> Vec<Vec3> {
+    let read = |v: &[u8], at: usize| f64::from(f32::from_le_bytes([v[at], v[at + 1], v[at + 2], v[at + 3]]));
+    let lit = crate::viewport::build_highlight(&h.app).merged();
+    lit.tris.as_chunks::<{ crate::gpu::TRI_SIZE }>().0.iter().map(|v| Vec3::new(read(v, 0), read(v, 4), read(v, 8))).collect()
+}
+
+/// With both picks made and the part shown where it lands, both faces are still lit: To where it
+/// is, From on the part's preview and not where the part came from. With the preview hidden, the
+/// part and its lit face are back where the design has them.
+#[test]
+fn both_faces_stay_lit_once_both_are_picked() {
+    let mut h = plate_and_peg();
+    pick_face(&mut h, 1, Vec3::new(100.0, 20.0, 0.0));
+    pick_face(&mut h, 2, Vec3::new(10.0, 10.0, 10.0));
+    settle_align(&mut h);
+    let at_peg = |p: &&Vec3| (p.x - 100.0).abs() < 4.01;
+    let lit = lit_corners(&h);
+    let (from, to): (Vec<&Vec3>, Vec<&Vec3>) = lit.iter().partition(at_peg);
+    assert!(!from.is_empty() && from.iter().all(|p| (p.z - 10.0).abs() < 1e-4), "the peg's base, on the plate's height: {from:?}");
+    assert!(!to.is_empty() && to.iter().all(|p| p.x < 60.01 && (p.z - 10.0).abs() < 1e-4), "the plate's top: {to:?}");
+    h.app.preview.rolled_back = true;
+    let lit = lit_corners(&h);
+    let (from, to): (Vec<&Vec3>, Vec<&Vec3>) = lit.iter().partition(at_peg);
+    assert!(!from.is_empty() && from.iter().all(|p| p.z.abs() < 1e-4), "the peg's base where the design has it: {from:?}");
+    assert!(!to.is_empty(), "the plate's top still");
+}
+
+/// Pick the face at `at`, a point in the world, into `input`.
+fn pick_placed_face(h: &mut Harness, input: usize, at: Vec3) {
+    let face = crate::dialogs::face_sel_shown(&h.app.session, at).unwrap_or_else(|| panic!("no face at {at:?}"));
+    let d = h.app.dialog.as_mut().unwrap();
+    d.active = input;
+    d.pick(&h.app.session, face);
+}
+
+/// A peg (8 x 8 x 6) in the root, and a component with a block (20 x 20 x 10) laid on its side and
+/// moved away: x 60 to 80, y -10 to 0, z 0 to 20.
+fn peg_and_moved_block() -> (Harness, u64) {
+    let mut h = Harness::new();
+    let comp = h.app.run("component.create", json!({"name": "Arm", "grounded": false})).unwrap()["component"].as_u64().unwrap();
+    h.app.run("solid.box", json!({"length": 20, "width": 20, "height": 10, "body_name": "Block"})).unwrap();
+    h.app.run("component.activate", json!({"component": "root"})).unwrap();
+    h.app.run("solid.box", json!({"length": 8, "width": 8, "height": 6, "body_name": "Peg"})).unwrap();
+    let occurrence = h.app.session.doc.occurrence_of(comp).unwrap().id;
+    h.app.run("occurrence.move", json!({"occurrence": occurrence, "axis": [1, 0, 0], "angle": "90 deg"})).unwrap();
+    h.app.run("occurrence.move", json!({"occurrence": occurrence, "space": "world", "translate": [60, 0, 0]})).unwrap();
+    h.app.cam.distance = 200.0;
+    h.settle();
+    (h, comp)
+}
+
+/// In a design with a moved component both faces stay lit too: with a body of the root moved, and
+/// with a body of the moved, turned component, which is active, moved.
+#[test]
+fn both_faces_stay_lit_beside_a_moved_component() {
+    for in_component in [false, true] {
+        let (mut h, comp) = peg_and_moved_block();
+        let (peg_face, block_face, height) = if in_component {
+            h.app.run("component.activate", json!({"component": comp})).unwrap();
+            h.settle();
+            // The block's underside onto the peg's top.
+            (Vec3::new(4.0, 4.0, 6.0), Vec3::new(70.0, -5.0, 0.0), 6.0)
+        } else {
+            // The peg's underside onto the block's top.
+            (Vec3::new(4.0, 4.0, 0.0), Vec3::new(70.0, -5.0, 20.0), 20.0)
+        };
+        let (from, to) = if in_component { (block_face, peg_face) } else { (peg_face, block_face) };
+        h.app.start("solid.align");
+        h.frames(2);
+        pick_placed_face(&mut h, 1, from);
+        pick_placed_face(&mut h, 2, to);
+        settle_align(&mut h);
+        let commands = apply_commands(&h.app, h.app.dialog.as_ref().unwrap()).unwrap();
+        assert_eq!(commands[0].0, "solid.align", "in the component: {in_component}");
+        let lit = lit_corners(&h);
+        let (peg, block): (Vec<&Vec3>, Vec<&Vec3>) = lit.iter().partition(|p| p.x < 30.0);
+        for (what, face) in [("peg", peg), ("block", block)] {
+            assert!(!face.is_empty() && face.iter().all(|p| (p.z - height).abs() < 1e-4), "{what}, in the component: {in_component}: {face:?}");
+        }
+    }
+}
+
+/// An Align of a body in a component placed twice moves both copies, each in its own frame. Placed
+/// alike they make one move, which is known; turned otherwise they don't, and there is none.
+#[test]
+fn an_aligns_move_is_known_only_when_every_placement_makes_it() {
+    for (turn, known) in [(json!(0), true), (json!("90 deg"), false)] {
+        let mut h = Harness::new();
+        let comp = h.app.run("component.create", json!({"name": "Arm", "grounded": false})).unwrap()["component"].as_u64().unwrap();
+        h.app.run("solid.box", json!({"length": 20, "width": 20, "height": 10, "body_name": "Block"})).unwrap();
+        let copy = h.app.run("occurrence.copy", json!({"component": comp, "translate": [100, 0, 0]})).unwrap()["occurrence"].clone();
+        h.app.run("occurrence.move", json!({"occurrence": copy, "axis": [1, 0, 0], "angle": turn, "translate": [0, 0, 1]})).unwrap();
+        let commands = [("solid.align".to_string(), json!({"bodies": ["Block"], "from": [0, 0, 0], "to": [0, 0, 7]}))];
+        let p = h.app.session.preview_visible_world(&commands).unwrap();
+        let motion = crate::dialogs_align::world_motion(&h.app.session, &p, &commands);
+        let want = known.then(|| solidcraft_engine::doc::rigid(Vec3::new(0.0, 0.0, 7.0), Vec3::ZERO, Vec3::Z, 0.0));
+        assert_eq!(motion, want, "turned {turn}");
+    }
+}
+
+/// Snap points shown on the way to the second pick go to sleep with it, and nothing under the
+/// pointer wakes while it is still, whatever the preview moves there. Moving on wakes points as
+/// before, for another pick; empty space puts them to sleep.
+#[test]
+fn snap_points_sleep_once_both_are_picked() {
+    let mut h = plate_and_peg();
+    pick_face(&mut h, 1, Vec3::new(100.0, 20.0, 0.0));
+    h.step(&json!({ "move": { "world": [49, 20, 10] } })).unwrap();
+    assert!(!crate::snap_wake::shown(&h.app).is_empty(), "the rim's points are awake: {:?}", h.app.viewport.woken);
+    pick_face(&mut h, 2, Vec3::new(10.0, 10.0, 10.0));
+    settle_align(&mut h);
+    h.frames(3);
+    assert!(crate::snap_wake::shown(&h.app).is_empty(), "asleep with the second pick: {:?}", h.app.viewport.woken);
+    h.step(&json!({ "move": { "world": [20, 0, 10] } })).unwrap();
+    assert!(!crate::snap_wake::shown(&h.app).is_empty(), "another edge wakes its points: {:?}", h.app.viewport.woken);
+    pick_face(&mut h, 2, Vec3::new(30.0, 0.0, 5.0));
+    settle_align(&mut h);
+    assert!(crate::snap_wake::shown(&h.app).is_empty(), "asleep when To is replaced: {:?}", h.app.viewport.woken);
+    h.step(&json!({ "move": { "world": [49, 20, 10] } })).unwrap();
+    assert!(!crate::snap_wake::shown(&h.app).is_empty(), "the rim's points again: {:?}", h.app.viewport.woken);
+    h.step(&json!({ "move": [5, 5] })).unwrap();
+    assert!(crate::snap_wake::shown(&h.app).is_empty(), "empty space: {:?}", h.app.viewport.woken);
 }
