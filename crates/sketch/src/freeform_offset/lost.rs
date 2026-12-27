@@ -90,7 +90,9 @@ impl LostOffsetCurve {
     /// The curve `id` of the form `kind` that covers `run`.
     pub(super) fn new(raw: &Raw, id: String, kind: OffsetCurveKind, run: &Run) -> Option<Self> {
         let (&(first, from, _), &(last, _, to)) = (run.first()?, run.last()?);
-        Some(Self { id, kind, from: OutlinePlace::on(raw, first, from)?, to: OutlinePlace::on(raw, last, to)? })
+        let (from, to) = (OutlinePlace::on(raw, first, from)?, OutlinePlace::on(raw, last, to)?);
+        // One the checks on opening would refuse is not kept.
+        (from.is_valid() && to.is_valid()).then_some(Self { id, kind, from, to })
     }
 
     /// The stretch of the chain it covers; none where the outline has no such stretch any more.

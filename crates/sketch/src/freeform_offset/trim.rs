@@ -3440,6 +3440,73 @@ mod tests {
         assert_eq!(sk, settled);
     }
 
+    /// An outline with a notch from below, offset inwards: from 5 mm on the notch splits the
+    /// offset's top line, first with the longer part on the right, at 6 mm with it on the left.
+    fn notch_offset(d: f64) -> Sketch {
+        let mut sk = Sketch::new();
+        let add = |sk: &mut Sketch, x: f64, y: f64| sk.add_point(Vec2::new(x, y), None).unwrap();
+        let side: Vec<usize> = [(0.0, 40.0), (-0.3, 20.0), (0.0, 0.0)].iter().map(|p| add(&mut sk, p.0, p.1)).collect();
+        let spline = sk
+            .add_curve(CurveKind::Spline { pts: side.clone(), control: false, degree: 3, periodic: false, nurbs: None, handles: Vec::new() }, None)
+            .unwrap();
+        let mut order = vec![(spline, true)];
+        let mut at = side[2];
+        for p in [(44.0, 0.0), (44.0, 30.0), (48.0, 30.0), (48.0, 0.0), (60.0, 0.0), (100.0, 40.0)] {
+            let next = add(&mut sk, p.0, p.1);
+            order.push((sk.add_line_pts(at, next, None).unwrap(), true));
+            at = next;
+        }
+        order.push((sk.add_line_pts(at, side[0], None).unwrap(), true));
+        let curves = sk.offset_freeform_chain(&order, d).unwrap();
+        sk.record_freeform_chain_offset(&order, &curves, d).unwrap();
+        let output = sk.curves[curves[0]].id.clone();
+        sk.add_constraint(crate::ConstraintKind::OffsetDistance { output, value: d, reverse: false }, None).unwrap();
+        sk
+    }
+
+    /// The lines of the notched outline's offset along its top at `d`, from the left.
+    fn top_lines(sk: &Sketch, d: f64) -> Vec<String> {
+        let mut top: Vec<(f64, String)> = outputs(sk)
+            .into_iter()
+            .filter_map(|id| match sk.curves[sk.curve_index(&id).unwrap()].kind {
+                CurveKind::Line { a, b } if [a, b].iter().all(|p| (sk.points[*p].pos.y - (40.0 - d)).abs() < 1e-6) => {
+                    Some((sk.points[a].pos.x + sk.points[b].pos.x, id))
+                }
+                _ => None,
+            })
+            .collect();
+        top.sort_by(|a, b| a.0.total_cmp(&b.0));
+        top.into_iter().map(|(_, id)| id).collect()
+    }
+
+    /// #41904: a curve one distance splits in two is itself again where it is whole, whichever part
+    /// was longer in between, and each part has its own id at every distance that splits it.
+    #[test]
+    fn a_split_offset_curve_and_its_parts_keep_their_ids() {
+        let mut sk = notch_offset(1.0);
+        let whole = top_lines(&sk, 1.0);
+        assert_eq!(whole.len(), 1);
+        drive(&mut sk, 5.2).unwrap();
+        let parts = top_lines(&sk, 5.2);
+        assert!(parts.len() == 2 && parts.contains(&whole[0]), "{whole:?}, {parts:?}");
+        for (round, d) in [6.0, 1.0, 5.2, 1.0, 6.0, 5.2, 6.0, 1.0].into_iter().enumerate() {
+            drive(&mut sk, d).unwrap();
+            assert_eq!(&top_lines(&sk, d), if d < 5.0 { &whole } else { &parts }, "round {round}, at {d}");
+        }
+
+        // Made split, both parts are the offset's own.
+        let mut sk = notch_offset(6.0);
+        let parts = top_lines(&sk, 6.0);
+        assert_eq!(parts.len(), 2);
+        drive(&mut sk, 1.0).unwrap();
+        let whole = top_lines(&sk, 1.0);
+        assert!(whole.len() == 1 && parts.contains(&whole[0]), "{whole:?}, {parts:?}");
+        for d in [5.2, 1.0, 6.0, 1.0, 5.2] {
+            drive(&mut sk, d).unwrap();
+            assert_eq!(&top_lines(&sk, d), if d < 5.0 { &whole } else { &parts }, "made split, at {d}");
+        }
+    }
+
     /// #41904: what an offset lost is saved with the sketch, no new curve takes a kept id, and a
     /// sketch whose offset lost nothing, or that an older release saved, says nothing of it.
     #[test]
