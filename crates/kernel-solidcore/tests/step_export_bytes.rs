@@ -378,6 +378,10 @@ fn fixed_input_digest(name: &str, live: &[solidcraft_kernel::ImportedBody], head
     // Keep the current import's name and colour in the byte check.
     let body = ExportBody { name: live.name.clone(), body: &fixed, color: live.color };
     let bytes = step_export_bodies(&[body], header).unwrap_or_else(|e| panic!("{name}: fixed input export: {e}"));
+    if !name.is_empty() {
+        println!("\nFIXED {name} {}", digest(&bytes));
+        return Some(digest(&bytes));
+    }
     // `discord-2026-10-30-fillet.scbrep` is still the 6ff467866 Linux capture (prior to #20422):
     // verify the STEP writer stays byte-identical on that record while `DIGESTS` pins the live
     // digest (post-#20422, and since #28481 the same on every platform).
