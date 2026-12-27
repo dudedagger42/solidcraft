@@ -14054,19 +14054,39 @@ fn probe_short_side_off_its_top() {
                 println!("  edge {i} {:?}-{:?} tol {:e} ends {:e} {:e}", a.point, z.point, e.tolerance, a.tolerance, z.tolerance);
             }
         }
-        for trusted in [true, false] {
-            let (body, order) = solidcore_ops::body::Body::from_record(&s.brep, trusted).unwrap();
-            println!("  trusted {trusted} check {}", body.check(solidcore_ops::check::CheckLevel::All).unwrap());
+        let short = s.brep.edges.iter().position(|e| {
+            let [a, z] = e.vertices.map(|v| s.brep.vertices[v as usize].point);
+            a[2] > 4.0 && z[2] > 4.0 && v3(a).dist(v3(z)) < 0.01
+        });
+        let ends = s.brep.edges[short.unwrap()].vertices;
+        let length = leg * 2f64.sqrt();
+        // The edges beside the short one given a share of its length as their tolerance.
+        for share in [0.0, 0.5, 0.68, 0.72, 1.0] {
+            let mut brep = s.brep.clone();
+            for (i, e) in brep.edges.iter_mut().enumerate() {
+                if Some(i) != short && e.vertices.iter().any(|v| ends.contains(v)) {
+                    e.tolerance = e.tolerance.max(share * length);
+                }
+            }
+            let (body, order) = match solidcore_ops::body::Body::from_record(&brep, true) {
+                Ok(made) => made,
+                Err(e) => {
+                    println!("  share {share} no body {e:?}");
+                    continue;
+                }
+            };
+            println!("  share {share} failures {}", body.check(solidcore_ops::check::CheckLevel::All).unwrap().failures);
             match solidcore_ops::heal::heal_tolerance_defects(&body, &order) {
                 Ok((made, r)) => println!(
-                    "  heal kept {} squeezed {} why_not {:?} refused {:?} after {:?}",
+                    "    kept {} squeezed {} volume {:?} why_not {:?} refused {:?} after {:?}",
                     made.is_some(),
                     r.squeezed_edges,
+                    made.and_then(|m| m.body.mass_properties(1e-9).ok()).map(|m| m.volume),
                     r.why_not,
                     r.refused,
                     r.after.map(|a| a.to_string())
                 ),
-                Err(e) => println!("  heal error {e:?}"),
+                Err(e) => println!("    heal error {e:?}"),
             }
         }
     }
