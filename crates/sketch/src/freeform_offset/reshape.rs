@@ -301,7 +301,8 @@ impl Sketch {
         }
         self.drop_curves(&removed);
         self.remove_points(&gone.into_iter().collect::<Vec<_>>());
-        self.keep_lost_curves(record, &survivor, remembered);
+        drop(remembered);
+        self.keep_lost_curves(record, &survivor, Vec::new());
         Ok(())
     }
 
