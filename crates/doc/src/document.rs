@@ -417,17 +417,6 @@ impl ProfileSel {
         }
     }
 
-    /// Whether this names the profiles `first` names, in the same places, and perhaps more after them.
-    pub(crate) fn starts_with(&self, first: &Self) -> bool {
-        match (self, first) {
-            (Self::Curves { loops, .. }, Self::Curves { loops: first, .. }) => loops.starts_with(first),
-            (Self::SidedCurves { loops }, Self::SidedCurves { loops: first }) => loops.starts_with(first),
-            (Self::WholeBoundaries { profiles }, Self::WholeBoundaries { profiles: first }) => profiles.starts_with(first),
-            (Self::Mixed { picks }, Self::Mixed { picks: first }) => picks.starts_with(first),
-            _ => self == first,
-        }
-    }
-
     /// Whether this is the default pick, with or without its twice-covered regions.
     pub fn is_drawn_material(&self) -> bool {
         matches!(self, Self::DrawnMaterial | Self::DrawnMaterialFilled)

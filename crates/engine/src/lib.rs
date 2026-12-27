@@ -8540,8 +8540,14 @@ impl Session {
         // The later features take the new values here, as when the marker is moved past them: one
         // that cannot is shown failing, and never keeps the editor open.
         let solved = original.solved_sketches();
+        // The new values may drop a body of a later feature of an older design: it is marked first,
+        // while every body is there, as for a command ([`Self::to_name_by_pick`]).
+        let marked = original.to_name_by_pick(true);
         original.forget_document_caches();
         original.doc = design;
+        if !marked.is_empty() {
+            original.mark_names_by_pick(&marked);
+        }
         original.settle_value_edit_as(&solved, Unsolvable::Keep)?;
         original.kept_sketches.clear();
         original.settle_pattern_names();

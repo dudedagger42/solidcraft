@@ -327,22 +327,22 @@ fn a_face_that_joins_another_leaves_the_later_ones_their_names() {
 /// `wide` at 7 mm the first two touch and are one body.
 fn three_pads(wide: &str) -> Session {
     let mut s = Session::default();
-    run(&mut s, "parameters.add", json!({"name": "wide", "expression": wide}));
-    run(&mut s, "sketch.create", json!({"name": "Layout", "plane": "XY"}));
-    for (from, to) in [(3, 8), (10, 20), (40, 50)] {
-        run(&mut s, "sketch.rectangle.two_point", json!({"p0": [from, 3], "p1": [to, 13]}));
-    }
-    run(&mut s, "sketch.dimension", json!({"entities": ["origin", "p1"], "type": "horizontal", "value": "3"}));
-    run(&mut s, "sketch.dimension", json!({"entities": ["origin", "p1"], "type": "vertical", "value": "3"}));
-    run(&mut s, "sketch.dimension", json!({"entities": ["l1"], "type": "length", "value": "wide"}));
-    run(&mut s, "sketch.finish", json!({}));
-    let profiles = json!([{"point": [5, 5]}, {"point": [15, 5]}, {"point": [45, 5]}]);
-    run(
-        &mut s,
-        "solid.extrude",
-        json!({"sketch": "Layout", "profiles": profiles, "distance": 5, "operation": "new", "body_name": "Pad", "name": "Pads"}),
-    );
+    add_pads(&mut s, wide);
     s
+}
+
+fn add_pads(s: &mut Session, wide: &str) {
+    run(s, "parameters.add", json!({"name": "wide", "expression": wide}));
+    run(s, "sketch.create", json!({"name": "Layout", "plane": "XY"}));
+    for (from, to) in [(3, 8), (10, 20), (40, 50)] {
+        run(s, "sketch.rectangle.two_point", json!({"p0": [from, 3], "p1": [to, 13]}));
+    }
+    run(s, "sketch.dimension", json!({"entities": ["origin", "p1"], "type": "horizontal", "value": "3"}));
+    run(s, "sketch.dimension", json!({"entities": ["origin", "p1"], "type": "vertical", "value": "3"}));
+    run(s, "sketch.dimension", json!({"entities": ["l1"], "type": "length", "value": "wide"}));
+    run(s, "sketch.finish", json!({}));
+    let profiles = json!([{"point": [5, 5]}, {"point": [15, 5]}, {"point": [45, 5]}]);
+    run(s, "solid.extrude", json!({"sketch": "Layout", "profiles": profiles, "distance": 5, "operation": "new", "body_name": "Pad", "name": "Pads"}));
 }
 
 /// A pick that comes to touch another leaves the third body its name, and has its own again when the
@@ -544,4 +544,165 @@ fn a_new_first_name_goes_to_the_first_pin_left() {
         run(&mut s, "timeline.redefine", json!({"feature": "Pins", "command": "solid.extrude", "params": params}));
         assert_eq!(at(&mut s), are(&want));
     }
+}
+
+/// [`at`] in the order of the places along x.
+fn along(s: &mut Session) -> Vec<(String, f64)> {
+    let mut places = at(s);
+    places.sort_by(|a, b| a.1.total_cmp(&b.1));
+    places
+}
+
+/// Three pins of one Extrude, and a step that lifts the third.
+fn pins_with_a_lift() -> Session {
+    let mut s = Session::default();
+    let profiles = three_circles(&mut s);
+    run(
+        &mut s,
+        "solid.extrude",
+        json!({"sketch": "Layout", "profiles": profiles, "distance": 10, "operation": "new", "body_name": "Pin", "name": "Pins"}),
+    );
+    run(&mut s, "solid.move", json!({"bodies": ["Pin (3)"], "translate": [0, 0, 7], "name": "Lift"}));
+    s
+}
+
+/// No step fails, and `name` is the body that is lifted.
+fn lifted(s: &Session, name: &str) {
+    assert_eq!(failing(s), []);
+    for body in &s.model.state().bodies {
+        let low = body.body.exact_bounds().unwrap().min.z;
+        assert_eq!(low > 6.9, body.name == name, "{}: {low}", body.name);
+    }
+}
+
+fn picks(places: &[i32]) -> Vec<Value> {
+    places.iter().map(|x| json!({"point": [x, 0]})).collect()
+}
+
+/// A pin that is still there taken off the list leaves the third its name, and undo gives back all.
+#[test]
+fn taking_a_pin_off_the_list_leaves_the_others_their_names() {
+    let mut s = pins_with_a_lift();
+    let (before, file) = (along(&mut s), s.doc.clone());
+    run(&mut s, "timeline.edit", json!({"feature": "Pins", "set": {"profiles": picks(&[0, 40])}}));
+    assert_eq!(along(&mut s), are(&[("Pin", -5.0), ("Pin (3)", 35.0)]));
+    lifted(&s, "Pin (3)");
+    assert_eq!(marked(&s), ["Pins"]);
+    assert!(s.doc.reserved_body_names.contains("Pin (2)"));
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(along(&mut s), before);
+    assert_eq!(s.doc.features, file.features);
+    assert_eq!(s.doc.reserved_body_names, file.reserved_body_names);
+}
+
+/// The same through the edit window, with and without a changed first name.
+#[test]
+fn taking_a_pin_off_the_list_in_the_edit_window_leaves_the_others_their_names() {
+    for (first, others) in [("Pin", None), ("First", Some(json!(["Pin (2)", "Pin (3)"])))] {
+        let mut s = pins_with_a_lift();
+        let before = along(&mut s);
+        let mut params = json!({"sketch": "Layout", "profiles": picks(&[0, 40]), "distance": 10, "operation": "new"});
+        if let Some(others) = others {
+            params["body_name"] = json!(first);
+            params["body_names"] = others;
+        }
+        run(&mut s, "timeline.redefine", json!({"feature": "Pins", "command": "solid.extrude", "params": params}));
+        assert_eq!(along(&mut s), are(&[(first, -5.0), ("Pin (3)", 35.0)]));
+        lifted(&s, "Pin (3)");
+        run(&mut s, "edit.undo", json!({}));
+        assert_eq!(along(&mut s), before);
+    }
+}
+
+/// Picks given in another order keep their names.
+#[test]
+fn reordered_picks_keep_their_names() {
+    let mut s = pins_with_a_lift();
+    let before = along(&mut s);
+    run(&mut s, "timeline.edit", json!({"feature": "Pins", "set": {"profiles": picks(&[40, 0, 20])}}));
+    assert_eq!(along(&mut s), before);
+    lifted(&s, "Pin (3)");
+}
+
+/// A new pin picked in the edit that takes one off does not get its name.
+#[test]
+fn a_new_pin_does_not_get_the_name_of_the_one_taken_off() {
+    let mut s = pins_with_a_lift();
+    run(&mut s, "sketch.circle.center", json!({"center": [60, 0], "radius": 5, "id": "d", "sketch": "Layout"}));
+    run(&mut s, "timeline.edit", json!({"feature": "Pins", "set": {"profiles": picks(&[0, 40, 60])}}));
+    assert_eq!(along(&mut s), are(&[("Pin", -5.0), ("Pin (3)", 35.0), ("Pin (4)", 55.0)]));
+    lifted(&s, "Pin (3)");
+}
+
+/// A lost pick taken off while the feature is not built leaves the others their names.
+#[test]
+fn taking_a_lost_pick_off_an_unbuilt_feature_leaves_the_others_their_names() {
+    for (off, off_params, on, on_params) in [
+        ("timeline.suppress", json!({"feature": "Pins", "suppressed": true}), "timeline.suppress", json!({"feature": "Pins", "suppressed": false})),
+        ("timeline.roll_to", json!({"position": 1}), "timeline.roll_to", json!({})),
+    ] {
+        let mut s = pins_with_a_lift();
+        run(&mut s, "sketch.delete", json!({"sketch": "Layout", "entities": ["b"]}));
+        run(&mut s, off, off_params);
+        run(&mut s, "timeline.edit", json!({"feature": "Pins", "set": {"profiles": picks(&[0, 40])}}));
+        run(&mut s, on, on_params);
+        assert_eq!(along(&mut s), are(&[("Pin", -5.0), ("Pin (3)", 35.0)]), "{off}");
+        lifted(&s, "Pin (3)");
+    }
+}
+
+/// The same for a Patch.
+#[test]
+fn taking_a_fill_off_the_list_leaves_the_others_their_names() {
+    let mut s = Session::default();
+    let profiles = three_circles(&mut s);
+    run(&mut s, "surface.patch", json!({"sketch": "Layout", "profiles": profiles, "body_name": "Fill", "name": "Fills"}));
+    run(&mut s, "timeline.edit", json!({"feature": "Fills", "set": {"profiles": picks(&[0, 40])}}));
+    assert_eq!(along(&mut s), are(&[("Fill", -5.0), ("Fill (3)", 35.0)]));
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(along(&mut s), are(&[("Fill", -5.0), ("Fill (2)", 15.0), ("Fill (3)", 35.0)]));
+}
+
+/// The same for an Extract Faces.
+#[test]
+fn taking_a_face_off_the_list_leaves_the_others_their_names() {
+    let mut s = Session::default();
+    for (x, height, name) in [(0, 10, "Stair"), (10, 12, "Middle"), (20, 20, "Right")] {
+        run(&mut s, "solid.box", json!({"corner": [x, 0, 0], "length": 10, "width": 10, "height": height, "body_name": name}));
+    }
+    run(&mut s, "solid.combine", json!({"target": "Stair", "tools": ["Middle", "Right"], "operation": "join"}));
+    let faces = json!([[5, 5, 10], [15, 5, 12], [25, 5, 20]]);
+    run(&mut s, "surface.unstitch", json!({"body": "Stair", "faces": faces, "body_name": "Top", "name": "Tops"}));
+    let tops = |s: &mut Session| -> Vec<(String, f64)> { along(s).into_iter().filter(|(name, _)| name.starts_with("Top")).collect() };
+    run(&mut s, "timeline.edit", json!({"feature": "Tops", "set": {"faces": [[25, 5, 20], [5, 5, 10]]}}));
+    assert_eq!(tops(&mut s), are(&[("Top", 0.0), ("Top (3)", 20.0)]));
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(tops(&mut s), are(&[("Top", 0.0), ("Top (2)", 10.0), ("Top (3)", 20.0)]));
+}
+
+/// An older design with a feature open in the edit window, while a parameter change drops a body of
+/// a later feature: that one keeps its names, and undo takes the mark back.
+#[test]
+fn a_parameter_changed_in_the_edit_window_leaves_a_later_feature_its_names() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"corner": [100, 0, 0], "length": 1, "width": 1, "height": 1, "body_name": "Block"}));
+    add_pads(&mut s, "5 mm");
+    // As a release without the mark saved it.
+    let pads = s.doc.find_feature("Pads").unwrap().id;
+    s.doc_mut().feature_mut(pads).unwrap().names_by_pick = false;
+    s.refresh();
+    let apart = along(&mut s);
+    // As the window opens the box: rolled back to it, without an undo step.
+    let original = s.scratch();
+    let undo = std::mem::take(&mut s.undo);
+    run(&mut s, "timeline.roll_to", json!({"position": 0}));
+    s.undo = undo;
+    let source = s.scratch();
+    run(&mut s, "parameters.change", json!({"name": "wide", "expression": "7 mm"}));
+    s.restore_editor(&source, original).unwrap();
+    assert_eq!(marked(&s), ["Pads"]);
+    assert_eq!(along(&mut s), are(&[("Pad", 3.0), ("Pad (3)", 40.0), ("Block", 100.0)]));
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(marked(&s), Vec::<&str>::new());
+    assert_eq!(along(&mut s), apart);
 }
