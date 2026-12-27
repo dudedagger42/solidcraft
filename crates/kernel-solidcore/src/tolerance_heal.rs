@@ -310,7 +310,7 @@ pub(crate) fn heal_narrow_sides(body: &Body, own: &CheckFailure) -> Result<Optio
         return Ok(None);
     }
     let Some(form) = healed.ops_body() else { return Ok(None) };
-    if !stoppable(|| solidcore_ops::narrow_sides::stay_clear(&form.0, &sides))? {
+    if !stoppable(|| solidcore_ops::narrow_sides::stay_clear(&form.0, &sides).map(|_| true))? {
         log::debug!(target: "repair", "narrow sides not made one edge: a widened edge or vertex may reach something else");
         return Ok(None);
     }
