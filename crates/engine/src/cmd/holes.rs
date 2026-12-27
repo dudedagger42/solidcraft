@@ -654,8 +654,8 @@ impl Profile {
     /// The profile of a hole entered at `entry` going `into` the material, from its walls' runs
     /// `[from, to, diameter]`. Pieces of one wall join. The kernel runs a wall on through a cone
     /// that opens out of its end, so each step's ends are looked at for one and the cone's
-    /// length is taken off the step.
-    fn of(b: &ModelBody, faces: &BodyFaces, entry: Vec3, into: Vec3, mut runs: Vec<[f64; 3]>) -> Self {
+    /// length is taken off the step. `grooved` as in [`countersink_at`].
+    fn of(b: &ModelBody, faces: &BodyFaces, entry: Vec3, into: Vec3, mut runs: Vec<[f64; 3]>, grooved: bool) -> Self {
         runs.sort_by(|a, c| a[0].total_cmp(&c[0]).then(a[2].total_cmp(&c[2])).then(a[1].total_cmp(&c[1])));
         let mut steps: Vec<Step> = Vec::new();
         for [from, to, d] in runs {
@@ -670,7 +670,7 @@ impl Profile {
         let mut tapers: Vec<Taper> = Vec::new();
         for s in &mut steps {
             let [from, to] = [(s.from, into, 1.0), (s.to, -into, -1.0)].map(|(end, way, sign)| {
-                let Some((wide, angle)) = countersink_at(b, faces, entry + into * end, way, s.d * 0.5, true) else { return end };
+                let Some((wide, angle)) = countersink_at(b, faces, entry + into * end, way, s.d * 0.5, true, grooved) else { return end };
                 let narrow_at = end + sign * (wide - s.d) * 0.5 / (angle.to_radians() * 0.5).det_tan();
                 if !tapers.iter().any(|t| (t.wide_at - end).abs() <= COAXIAL_MM && (t.narrow_at - narrow_at).abs() <= COAXIAL_MM) {
                     tapers.push(Taper { wide_at: end, narrow_at, wide, narrow: s.d, angle });
@@ -754,11 +754,13 @@ fn one_hole(
     let Run { first, narrowest, ref segments, lo, hi, r_lo, r_hi, .. } = *laid;
     let axis = first.axis;
     let dmin = narrowest.d;
+    let grooved = laid.crest.is_some();
     let [(end_lo, _, _), (end_hi, _, _)] = laid.ends();
     // The way in: the open end of a blind hole; of a through one, the end with the counterbore or
     // countersink; with one at both ends or neither, the end a Hole feature drilled it from, and
     // the first end of a hole made another way.
-    let dressed = |end: Vec3, into: Vec3, r: f64| r * 2.0 > dmin * (1.0 + WIDER) + 1e-6 || countersink_at(b, faces, end, into, r, false).is_some();
+    let dressed =
+        |end: Vec3, into: Vec3, r: f64| r * 2.0 > dmin * (1.0 + WIDER) + 1e-6 || countersink_at(b, faces, end, into, r, false, grooved).is_some();
     let from_hi = if through {
         let [lo, hi] = [dressed(end_lo, axis, r_lo), dressed(end_hi, -axis, r_hi)];
         if lo == hi {
@@ -779,8 +781,8 @@ fn one_hole(
     // parts of the hole too, the nearest the entry first, starting right at that floor.
     let mut floors: Vec<f64> = segments.iter().filter(wider).map(|s| run(s)[1]).collect();
     floors.sort_by(f64::total_cmp);
-    let countersink = countersink_at(b, faces, entry, into, entry_r, false)
-        .or_else(|| floors.iter().find_map(|&floor| countersink_at(b, faces, entry + into * floor, into, dmin * 0.5, true)))
+    let countersink = countersink_at(b, faces, entry, into, entry_r, false, grooved)
+        .or_else(|| floors.iter().find_map(|&floor| countersink_at(b, faces, entry + into * floor, into, dmin * 0.5, true, grooved)))
         .map(|(diameter, angle)| Countersink { diameter: round(diameter), angle_deg: round(angle) });
     // The face the hole starts on reaches out to the widest part at the entry.
     let widest = [entry_r, countersink.as_ref().map_or(0.0, |c| c.diameter * 0.5), counterbore.as_ref().map_or(0.0, |c| c.diameter * 0.5)]
@@ -799,6 +801,7 @@ fn one_hole(
                 [from, to, s.d]
             })
             .collect(),
+        grooved,
     );
     let stages = if profile.described(dmin, counterbore.as_ref(), countersink.as_ref()) { Vec::new() } else { profile.stages() };
     let (source_feature, thread) = match wall.and_then(|face| source_of(doc, b, face, sources)) {
@@ -934,10 +937,10 @@ fn point_key(p: Vec3) -> [u64; 3] {
 /// cone on the hole's axis whose apex lies in the material and which is wider than the wall at the
 /// entry; the face is confirmed by a point on the cone's surface half way down it, and with
 /// `from_rim` by one just below its rim too: the cone starts at `entry`, not deeper down past
-/// another step of the hole that its surface, carried on, would also reach. A point is looked for
-/// on four sides: a modelled thread's groove runs out through the cone and takes up to three
-/// quarters of the way round it.
-fn countersink_at(b: &ModelBody, faces: &BodyFaces, entry: Vec3, into: Vec3, radius: f64, from_rim: bool) -> Option<(f64, f64)> {
+/// another step of the hole that its surface, carried on, would also reach. In a hole with a
+/// modelled thread (`grooved`) the point may lie on any of four sides: the groove runs out
+/// through the cone, and a metric thread's takes up to three quarters of the way round it.
+fn countersink_at(b: &ModelBody, faces: &BodyFaces, entry: Vec3, into: Vec3, radius: f64, from_rim: bool, grooved: bool) -> Option<(f64, f64)> {
     for c in &faces.cones {
         if cosine(c.axis, into).abs() < PARALLEL || off_line(entry, into, c.apex) > COAXIAL_MM {
             continue;
@@ -954,7 +957,8 @@ fn countersink_at(b: &ModelBody, faces: &BodyFaces, entry: Vec3, into: Vec3, rad
         let length = (wide - radius) / slope;
         let on_cone = |t: f64| {
             let side = into.any_perp();
-            [side, into.cross(side), -side, -into.cross(side)].into_iter().any(|side| {
+            let sides = [side, into.cross(side), -side, -into.cross(side)];
+            sides.into_iter().take(if grooved { 4 } else { 1 }).any(|side| {
                 let probe = entry + into * (length * t) + side * (wide - (wide - radius) * t);
                 b.body.face_and_dist_at(probe, ON_FACE_MM).is_some_and(|(_, face)| face == c.face)
             })

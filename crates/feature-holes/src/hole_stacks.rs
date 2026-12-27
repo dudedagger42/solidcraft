@@ -187,9 +187,9 @@ impl Cones {
         if record.faces.len() > MAX_FACES {
             return Cones(Vec::new());
         }
-        let edges: Vec<Option<([Vec3; 2], Vec3)>> = record.edges.iter().map(|e| edge_points(Some(e.parameters()), e.interval)).collect();
         let forward = label_forward(record);
-        Cones(record.faces.iter().zip(forward).enumerate().filter_map(|(face, (f, forward))| Cone::of(face, f, forward, &edges)).collect())
+        // Without the edges' points: their rims are for the bores the faces give.
+        Cones(record.faces.iter().zip(forward).enumerate().filter_map(|(face, (f, forward))| Cone::of(face, f, forward, &[])).collect())
     }
 
     /// The extent `t` along the unit `axis` from `point` of a wall of `radius`, carried on at each
