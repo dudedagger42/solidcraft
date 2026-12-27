@@ -13980,3 +13980,111 @@ fn a_pcurve_that_runs_ahead_of_its_edge_is_made_from_the_healed_sheet() {
     // 0.001 mm with the healed sheet, 0.22 mm with the sheet as it is.
     assert!(widest < 2e-3, "{widest}");
 }
+
+/// A 20 x 10 x 5 mm block whose corner at (20, 0) is cut by a side `leg` * sqrt(2) long, the two
+/// top corners of that side written `off` above the top PLANE. `other`: the corner at (0, 10) is cut
+/// by a side of that leg too, which lies on all its faces (0: it is not).
+fn block_with_a_short_side_off_its_top(leg: f64, off: f64, uncertainty: f64, other: f64) -> p21::Exchange {
+    let mut outline = vec![[0.0, 0.0], [20.0 - leg, 0.0], [20.0, leg], [20.0, 10.0]];
+    if other > 0.0 {
+        outline.extend([[other, 10.0], [0.0, 10.0 - other]]);
+    } else {
+        outline.push([0.0, 10.0]);
+    }
+    let n = outline.len();
+    let corners: Vec<V> = (0..2 * n)
+        .map(|i| {
+            let [x, y] = outline[i % n];
+            [
+                x,
+                y,
+                if i < n {
+                    0.0
+                } else if i == n + 1 || i == n + 2 {
+                    5.0 + off
+                } else {
+                    5.0
+                },
+            ]
+        })
+        .collect();
+    // Each face's corners counter-clockwise seen from outside.
+    let mut cycles: Vec<Vec<usize>> = vec![(0..n).rev().collect(), (n..2 * n).collect()];
+    cycles.extend((0..n).map(|i| vec![i, (i + 1) % n, (i + 1) % n + n, i + n]));
+    let mut w = W::default();
+    let vertices: Vec<u64> = corners.iter().map(|&p| w.vertex(p)).collect();
+    let mut edges: std::collections::HashMap<(usize, usize), u64> = Default::default();
+    let mut faces = Vec::new();
+    for (f, cycle) in cycles.iter().enumerate() {
+        let mut oes = Vec::new();
+        for (k, &a) in cycle.iter().enumerate() {
+            let z = cycle[(k + 1) % cycle.len()];
+            let (lo, hi) = (a.min(z), a.max(z));
+            let e = *edges.entry((lo, hi)).or_insert_with(|| w.line_edge((vertices[lo], corners[lo]), (vertices[hi], corners[hi]), true, 1.0));
+            oes.push(w.oe(e, a == lo));
+        }
+        let (origin, normal, x) = match f {
+            0 => ([0.0; 3], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0]),
+            1 => ([0.0, 0.0, 5.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+            _ => {
+                let x = sub3(corners[cycle[1]], corners[cycle[0]]);
+                (corners[cycle[0]], crate::geom::cross(x, [0.0, 0.0, 1.0]), x)
+            }
+        };
+        let bound = w.bound(&oes, true, true);
+        let plane = w.plane(origin, normal, x);
+        faces.push(w.face(&[bound], plane, true));
+    }
+    let shell = closed_shell(&mut w, &faces);
+    let solid = w.add(format!("MANIFOLD_SOLID_BREP('block',#{shell})"));
+    w.file_with_uncertainty(&[solid], uncertainty)
+}
+
+/// Issue #17689: an edge shorter than its distance from its face is shorter than the tolerance that
+/// covers it, and the heal may not squeeze it: the edges beside it, read finer, would lie too far off
+/// their faces. Read again at six times that distance, whatever the file states, the heal squeezes
+/// both ends of the narrow side, and the block is the plain one.
+#[test]
+fn a_solid_with_an_edge_shorter_than_its_gap_heals_when_read_coarser() {
+    let heal = |s: &Solid| {
+        let (body, order) = solidcore_ops::body::Body::from_record(&s.brep, true).unwrap();
+        solidcore_ops::heal::heal_tolerance_defects(&body, &order).unwrap()
+    };
+    for (leg, off, stated) in [(3e-3, 1e-2, 1e-3), (3e-3, 1e-2, 5e-3), (8e-4, 2e-3, 5e-3), (8e-4, 1e-2, 1e-3), (3e-3, 1e-2, 1e-5)] {
+        let ex = block_with_a_short_side_off_its_top(leg, off, stated, 0.0);
+        let s = one_solid(&ex);
+        assert!(heal(&s).0.is_none(), "{leg} {off} {stated}: heals as read");
+        let context = units::Context { uncertainty: Some(stated), ..Default::default() };
+        let again = coarser_read(&s, context).expect("read again");
+        let coarse = again.context.uncertainty.unwrap();
+        assert!((coarse - 6.0 * off).abs() < 1e-6 * off, "{leg} {off} {stated}: at {coarse}");
+        // The third side of the outline's faces, after the bottom and the top.
+        assert_eq!(again.narrow, [s.face_origin[3]]);
+        let item = *ex.entities.iter().find(|(_, e)| e.name() == "MANIFOLD_SOLID_BREP").unwrap().0;
+        let (healed, report) = heal(&read_solid(&ex, item, again.context).unwrap());
+        let healed = healed.unwrap_or_else(|| panic!("{leg} {off} {stated}: {report:?}"));
+        assert!(report.after.unwrap().is_valid());
+        assert_eq!(healed.record.faces.len(), 6);
+        let volume = healed.body.mass_properties(1e-9).unwrap().volume;
+        assert!((volume - 1000.0).abs() < 1e-3, "{leg} {off} {stated}: {volume}");
+    }
+}
+
+/// A solid is read coarser only for an edge its own tolerance is longer than, and never where the
+/// coarser read could take another short edge, or would pass the most it may be read at.
+#[test]
+fn a_solid_is_not_read_coarser_where_no_edge_needs_it_or_another_detail_would_go() {
+    let again = |leg: f64, off: f64, stated: f64, other: f64| {
+        let s = one_solid(&block_with_a_short_side_off_its_top(leg, off, stated, other));
+        coarser_read(&s, units::Context { uncertainty: Some(stated), ..Default::default() })
+    };
+    // On its faces, or off them by less than the edge is long.
+    assert_eq!(again(3e-3, 0.0, 1e-3, 0.0), None);
+    assert_eq!(again(2e-2, 2e-3, 1e-3, 0.0), None);
+    // The read is at 0.06 mm, and the heal squeezes what is up to 0.03 mm long: another side of
+    // 0.0141 mm would go too; one of 0.0707 mm stays.
+    assert_eq!(again(3e-3, 1e-2, 1e-3, 1e-2), None);
+    assert!(again(3e-3, 1e-2, 1e-3, 5e-2).is_some());
+    // Six times the gap is 0.12 mm.
+    assert_eq!(again(3e-3, 2e-2, 1e-3, 0.0), None);
+}

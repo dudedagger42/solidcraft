@@ -732,6 +732,61 @@ fn unfixable_edge_gap(brep: &Brep, shortest: f64) -> Option<(f64, f64)> {
     None
 }
 
+/// How a solid with an edge its own tolerance is longer than is read again ([`coarser_read`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CoarserRead {
+    /// The file's context with the coarser tolerance for the uncertainty it states.
+    pub context: units::Context,
+    /// The STEP faces that may go in it: the narrow sides between two of its short edges.
+    pub narrow: Vec<u64>,
+}
+
+/// The most a solid is read again at, in mm: a larger gap is no longer one a tolerance should hide.
+const MAX_COARSER_TOLERANCE: f64 = 0.1;
+
+/// How to read `solid`, read in `context`, again where an edge of it is shorter than its own
+/// tolerance; `None` where none is, or where the coarser read could take another detail with it.
+///
+/// An edge that lies off a face carries its gap as its tolerance (three times it,
+/// `pcurve::SURFACE_GAP_MARGIN`). Where the edge is shorter than that, SMLib's check fails it, and
+/// the heal may not squeeze it: its neighbours, read finer, would lie further off their faces
+/// than their own tolerances hold, and the heal grows none (issue #17689). Read at twice the widest
+/// tolerance around the edge (six times the gap), every tolerance there holds the squeeze, and the
+/// edge across the narrow side goes with it.
+///
+/// The heal squeezes what is up to half a record's tolerance long, so no other edge may be that
+/// short. A face of at most four edges with the short edge among them is the narrow side it ends.
+pub fn coarser_read(solid: &Solid, context: units::Context) -> Option<CoarserRead> {
+    let brep = &solid.brep;
+    let length = |e: &brep::Edge| {
+        let [a, b] = e.vertices;
+        let (p, q) = (brep.vertices.get(a as usize)?, brep.vertices.get(b as usize)?);
+        (a != b).then(|| v3(p.point).dist(v3(q.point)))
+    };
+    let too_short: Vec<&brep::Edge> = brep.edges.iter().filter(|e| length(e).is_some_and(|l| l < e.tolerance)).collect();
+    if too_short.is_empty() {
+        return None;
+    }
+    let ends: HashSet<u32> = too_short.iter().flat_map(|e| e.vertices).collect();
+    let widest = brep.edges.iter().filter(|e| e.vertices.iter().any(|v| ends.contains(v))).map(|e| e.tolerance).fold(0.0, f64::max);
+    let coarse = 2.0 * widest;
+    if !(coarse > tolerance(&context) && coarse <= MAX_COARSER_TOLERANCE) {
+        return None;
+    }
+    let mut narrow = Vec::new();
+    let mut may_go: HashSet<u32> = HashSet::new();
+    for (face, origin) in brep.faces.iter().zip(&solid.face_origin) {
+        let [brep::Loop::Edges { edges }] = face.loops.as_slice() else { continue };
+        let of = || edges.iter().filter_map(|u| Some((u.edge, brep.edges.get(u.edge as usize)?)));
+        if edges.len() <= 4 && of().any(|(_, e)| length(e).is_some_and(|l| l < e.tolerance)) {
+            narrow.push(*origin);
+            may_go.extend(of().map(|(i, _)| i));
+        }
+    }
+    let other_detail = brep.edges.iter().zip(0u32..).any(|(e, i)| length(e).is_some_and(|l| l <= widest && l >= e.tolerance) && !may_go.contains(&i));
+    (!other_detail).then_some(CoarserRead { context: units::Context { uncertainty: Some(coarse), ..context }, narrow })
+}
+
 fn read_with<'a>(
     ex: &'a Exchange,
     reader: &mut Reader<'a>,

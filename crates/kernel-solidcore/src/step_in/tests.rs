@@ -10083,7 +10083,7 @@ fn an_imported_part_whose_check_fails_is_healed_where_it_is_read() {
     let faces = body.face_count();
     assert_eq!(faces, 8);
     let origin: Vec<u64> = (100..100 + faces as u64).collect();
-    let part = Part { body, closed: true, file_faces: faces, face_origin: origin.clone(), refused: None, split_edges: 0 };
+    let part = Part { body, closed: true, file_faces: faces, face_origin: origin.clone(), refused: None, split_edges: 0, coarser: None };
     let read = heal(&part, 7, None, None);
     assert_eq!(part.body.record(), &source, "the part read stays as it was");
     let Healed::Kept(part, note, check, face_source) = read else { panic!("kept") };
@@ -10123,7 +10123,7 @@ fn an_imported_part_whose_check_fails_is_healed_where_it_is_read() {
     // a part whose check passes is left as it is, with no note
     let clean = hair_step_body(3e-3, 1e-3);
     assert_eq!(crate::validation::failing_check(&clean).unwrap(), crate::validation::Checked::Passed);
-    let part = Part { body: clean, closed: true, file_faces: 8, face_origin: origin.clone(), refused: None, split_edges: 0 };
+    let part = Part { body: clean, closed: true, file_faces: 8, face_origin: origin.clone(), refused: None, split_edges: 0, coarser: None };
     assert!(matches!(heal(&part, 7, None, None), Healed::NotKept));
 }
 
@@ -10235,7 +10235,7 @@ fn a_stopped_heal_changes_nothing() {
     let stop = solidcraft_smlib::stop::Stop::new();
     stop.stop();
     assert_eq!(stop.within(|| crate::heal_tolerance_defects(&hair)).err(), Some(KernelError::Heal(crate::HealFailure::Stopped)));
-    let part = Part { closed: true, file_faces: 8, face_origin: (0..8).collect(), refused: None, split_edges: 0, body: hair.clone() };
+    let part = Part { closed: true, file_faces: 8, face_origin: (0..8).collect(), refused: None, split_edges: 0, coarser: None, body: hair.clone() };
     assert!(matches!(stop.within(|| heal(&part, 7, None, None)), Healed::Stopped));
     assert_eq!(part.body.record(), &source);
     // In the import's checks: a stopped run heals nothing and says it was stopped.
@@ -15319,4 +15319,102 @@ fn a_plane_beside_free_curves_keeps_the_reason_the_file_built_nothing() {
     let head = HEAD.replace("AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }", "HAND_MADE");
     let error = step_import(&format!("{head}{FREE_CURVES}{plane}{TAIL}")).expect_err("nothing to build").to_string();
     assert!(error.contains("no bodies (the file's schema HAND_MADE"), "{error}");
+}
+
+/// A 20 x 10 x 5 mm block (volume 1000) whose corner at (20, 0) is cut by a side `leg` * sqrt(2)
+/// long, the two top corners of that side `off` above the top PLANE, in a file stating `accuracy`.
+fn block_with_a_short_side_off_its_top(leg: f64, off: f64, accuracy: f64) -> String {
+    let outline = [[0.0, 0.0], [20.0 - leg, 0.0], [20.0, leg], [20.0, 10.0], [0.0, 10.0]];
+    let n = outline.len();
+    let at = |i: usize| -> [f64; 3] {
+        let [x, y] = outline[i % n];
+        [
+            x,
+            y,
+            if i < n {
+                0.0
+            } else if i == n + 1 || i == n + 2 {
+                5.0 + off
+            } else {
+                5.0
+            },
+        ]
+    };
+    let mut s = String::from(HEAD);
+    let mut next = 200;
+    let mut add = |line: String| {
+        next += 1;
+        s += &format!("#{next}={line};\n");
+        next
+    };
+    let xyz = |p: [f64; 3]| format!("({:.17E},{:.17E},{:.17E})", p[0], p[1], p[2]);
+    let minus = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let vertices: Vec<u64> = (0..2 * n)
+        .map(|i| {
+            let point = add(format!("CARTESIAN_POINT('',{})", xyz(at(i))));
+            add(format!("VERTEX_POINT('',#{point})"))
+        })
+        .collect();
+    let mut edges = std::collections::HashMap::new();
+    let mut cycles: Vec<Vec<usize>> = vec![(0..n).rev().collect(), (n..2 * n).collect()];
+    cycles.extend((0..n).map(|i| vec![i, (i + 1) % n, (i + 1) % n + n, i + n]));
+    let mut faces = Vec::new();
+    for (f, cycle) in cycles.iter().enumerate() {
+        let mut uses = Vec::new();
+        for (k, &a) in cycle.iter().enumerate() {
+            let z = cycle[(k + 1) % cycle.len()];
+            let (lo, hi) = (a.min(z), a.max(z));
+            let edge = *edges.entry((lo, hi)).or_insert_with(|| {
+                let point = add(format!("CARTESIAN_POINT('',{})", xyz(at(lo))));
+                let way = add(format!("DIRECTION('',{})", xyz(minus(at(hi), at(lo)))));
+                let vector = add(format!("VECTOR('',#{way},1.)"));
+                let line = add(format!("LINE('',#{point},#{vector})"));
+                add(format!("EDGE_CURVE('',#{},#{},#{line},.T.)", vertices[lo], vertices[hi]))
+            });
+            uses.push(format!("#{}", add(format!("ORIENTED_EDGE('',*,*,#{edge},{})", if a == lo { ".T." } else { ".F." }))));
+        }
+        let along = minus(at(cycle[1]), at(cycle[0]));
+        let (normal, x) = match f {
+            0 => ([0.0, 0.0, -1.0], [1.0, 0.0, 0.0]),
+            1 => ([0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+            _ => ([along[1], -along[0], 0.0], along),
+        };
+        let origin = add(format!("CARTESIAN_POINT('',{})", xyz(at(cycle[0]))));
+        let (z, x) = (add(format!("DIRECTION('',{})", xyz(normal))), add(format!("DIRECTION('',{})", xyz(x))));
+        let axes = add(format!("AXIS2_PLACEMENT_3D('',#{origin},#{z},#{x})"));
+        let plane = add(format!("PLANE('',#{axes})"));
+        let ring = add(format!("EDGE_LOOP('',({}))", uses.join(",")));
+        let bound = add(format!("FACE_OUTER_BOUND('',#{ring},.T.)"));
+        faces.push(format!("#{}", add(format!("ADVANCED_FACE('',(#{bound}),#{plane},.T.)"))));
+    }
+    let shell = add(format!("CLOSED_SHELL('',({}))", faces.join(",")));
+    let solid = add(format!("MANIFOLD_SOLID_BREP('Block',#{shell})"));
+    s += &format!("#1={MILLIMETRES};\n#2=(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.));\n");
+    s += &format!("#3=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE({accuracy:.17E}),#1,'distance_accuracy_value','');\n");
+    s += "#4=(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#3))GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#2))REPRESENTATION_CONTEXT('',''));\n";
+    s += &format!("#5=ADVANCED_BREP_SHAPE_REPRESENTATION('',(#{solid}),#4);\n");
+    s + TAIL
+}
+
+/// #17689: a part with an edge shorter than its distance from its face failed SMLib's check with
+/// "Bad UVTrimCurve" and "Edge Length less than Edge tolerance", and nothing could be done to it.
+/// It comes in healed now, as the plain block, and the import says so.
+#[test]
+fn a_part_with_an_edge_shorter_than_its_gap_is_read_coarser_and_healed() {
+    for (leg, off, accuracy) in [(3e-3, 1e-2, 1e-3), (3e-3, 1e-2, 5e-3), (8e-4, 2e-3, 5e-3), (8e-4, 1e-2, 1e-3), (3e-3, 1e-2, 1e-5)] {
+        let imp = step_import(&block_with_a_short_side_off_its_top(leg, off, accuracy)).unwrap();
+        let issues = imp.report.checks.wait().expect("ended");
+        assert!(issues.iter().all(|i| i.kind != IssueKind::NeedsRepair), "{leg} {off} {accuracy}: {issues:?}");
+        let note = issues.iter().find(|i| i.kind == IssueKind::Repaired).unwrap_or_else(|| panic!("{leg} {off} {accuracy}: {issues:?}"));
+        assert!(format!("{note:?}").contains("read again at"), "{note:?}");
+        let mut bodies = imp.bodies.clone();
+        if let Some(heals) = imp.report.checks.heals() {
+            heals.apply(&mut bodies);
+        }
+        let body = &bodies[0].body;
+        assert_eq!((body.face_count(), body.edge_count(), body.vertex_count()), (6, 12, 8));
+        assert_eq!(crate::validation::failing_check(body).unwrap(), crate::validation::Checked::Passed);
+        let volume = measure(body).unwrap().volume;
+        assert!((volume - 1000.0).abs() < 1e-3, "{leg} {off} {accuracy}: {volume}");
+    }
 }

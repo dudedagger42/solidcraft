@@ -1,0 +1,1 @@
+exchange: a solid with an edge shorter than its distance from its face, failed by the check, is read again coarser and healed (#17689)

@@ -58,6 +58,18 @@ pub(super) struct Part {
     pub refused: Option<String>,
     /// SMLib edges the export split because only sheet faces use them more than twice (each once).
     pub split_edges: usize,
+    /// The solid read again where an edge of it is shorter than its own tolerance, for a part its
+    /// check fails and the heal cannot help ([`heal`]).
+    pub coarser: Option<Arc<Coarser>>,
+}
+
+/// A solid's coarser read ([`solidcore_step::topology::coarser_read`]).
+pub(super) struct Coarser {
+    part: Part,
+    /// The tolerance it was read at, in mm.
+    tolerance: f64,
+    /// The file faces that may go in it.
+    narrow: Vec<u64>,
 }
 
 /// A prepared instance.
@@ -375,7 +387,7 @@ fn prepare_certified(ex: &Exchange, job: &Job) -> Prepared {
                     tessellated::read(ex, *item, units.units.len).map_err(|msg| Failure { read: true, msg })?;
                 let body = crate::mesh_body(&positions, &triangles).map_err(|e| Failure { read: true, msg: e.to_string() })?;
                 let closed = body.is_closed_mesh();
-                let mut part = Part { body, closed, file_faces: 0, face_origin: Vec::new(), refused: None, split_edges: 0 };
+                let mut part = Part { body, closed, file_faces: 0, face_origin: Vec::new(), refused: None, split_edges: 0, coarser: None };
                 let read: Vec<Note> = left_out.into_iter().map(|why| Note::LeftOut(format!("left out: {why}"))).collect();
                 if let Some(note) = missing_note(&part, &read) {
                     part.body = part.body.with_import_note(note);
@@ -446,13 +458,48 @@ pub(super) enum Healed {
     Stopped,
 }
 
+/// A part whose check fails, healed ([`heal_as_read`]); where that leaves the check failing, its
+/// coarser read healed instead ([`Part::coarser`]), kept only when SMLib's check then passes and
+/// no face went but the narrow sides of the edges too short for their tolerances (issue #17689).
+pub(super) fn heal(part: &Part, item: u64, own: Option<&crate::CheckFailure>, ahead: Option<crate::tolerance_heal::OpsHeal>) -> Healed {
+    let healed = heal_as_read(part, item, own, ahead);
+    if matches!(healed, Healed::Stopped | Healed::Kept(_, _, None, _)) {
+        return healed;
+    }
+    let Some(coarser) = part.coarser.as_deref() else { return healed };
+    let again = heal_coarser(part, item, coarser);
+    if solidcraft_smlib::stop::current().is_some_and(|s| s.is_stopped()) {
+        return Healed::Stopped;
+    }
+    again.unwrap_or(healed)
+}
+
+/// `part`'s coarser read healed, when its check passes and only its narrow faces went.
+fn heal_coarser(part: &Part, item: u64, coarser: &Coarser) -> Option<Healed> {
+    // The faces are matched by their place in the part, so both reads must list the same ones.
+    if coarser.part.face_origin != part.face_origin {
+        return None;
+    }
+    let own = match crate::validation::failing_check(&coarser.part.body).ok()? {
+        crate::validation::Checked::Failed(own) => own,
+        crate::validation::Checked::Passed | crate::validation::Checked::NotChecked(_) => return None,
+    };
+    let Healed::Kept(healed, note, None, face_source) = heal_as_read(&coarser.part, item, Some(&own), None) else { return None };
+    let gone = (0..part.face_origin.len()).filter(|f| !face_source.contains(f));
+    let all_narrow = gone.filter_map(|f| part.face_origin.get(f)).all(|f| coarser.narrow.contains(f));
+    all_narrow.then(|| {
+        let note = format!("an edge is shorter than its distance from its face: read again at {:.3e} mm, {note}", coarser.tolerance);
+        Healed::Kept(healed, note, None, face_source)
+    })
+}
+
 /// A part whose check fails, healed of its tolerance-scale defects
 /// ([`crate::heal_tolerance_defects`]) when that can be proved and leaves the check failing
 /// fewer tests: a new part, with its body and its faces' file faces (the heal only removes
 /// faces) replaced. Otherwise [`Healed`] says why not. `own` is SMLib's check of `part.body`
 /// when the import already ran it ([`crate::tolerance_heal::heal_given_check`]; `None`: the heal
 /// runs it when it needs it).
-pub(super) fn heal(part: &Part, item: u64, own: Option<&crate::CheckFailure>, ahead: Option<crate::tolerance_heal::OpsHeal>) -> Healed {
+fn heal_as_read(part: &Part, item: u64, own: Option<&crate::CheckFailure>, ahead: Option<crate::tolerance_heal::OpsHeal>) -> Healed {
     let mut current_body = part.body.clone();
     let mut current_origin = part.face_origin.clone();
     let mut current_source: Vec<usize> = (0..part.face_origin.len()).collect();
@@ -562,6 +609,7 @@ pub(super) fn heal(part: &Part, item: u64, own: Option<&crate::CheckFailure>, ah
         face_origin: current_origin,
         refused: part.refused.clone(),
         split_edges: part.split_edges,
+        coarser: None,
     };
     Healed::Kept(Box::new(healed), format!("healed SMLib's check failures: {}", summaries.join("; ")), latest_check, current_source)
 }
@@ -660,8 +708,21 @@ pub(super) fn smlib_part_mode(
         }
         solid.sheet = false;
     }
-    let part = solid_part(&solid)?;
+    let mut part = solid_part(&solid)?;
+    // Only a new import reads again: a design of the legacy reading keeps what it has.
+    if closed_surface_models {
+        part.coarser = coarser(ex, item, units, &solid).map(Arc::new);
+    }
     Ok((part, solid.notes.into_iter().map(Note::Repaired).collect()))
+}
+
+/// `solid` read again, where an edge of it is shorter than its own tolerance. `None` where there is
+/// none, or the coarser read is refused: the part then stands as it was read.
+fn coarser(ex: &Exchange, item: u64, units: Units, solid: &solidcore_step::topology::Solid) -> Option<Coarser> {
+    let read = solidcore_step::topology::coarser_read(solid, units)?;
+    let again = solidcore_step::topology::read_solid_with(ex, item, read.context, &solidcraft_smlib::pcurves::SmlibImportTrims).ok()?;
+    let part = solid_part(&again).ok()?;
+    Some(Coarser { part, tolerance: read.context.uncertainty?, narrow: read.narrow })
 }
 
 /// The part SMLib makes of a solid (or sheet) record the reader made.
@@ -740,7 +801,7 @@ fn record_part_with(
     // The file's faces are the record's, however many faces SMLib's body has.
     let file_faces = face_origin.len();
     let face_origin = of_record.iter().map(|f| face_origin.get(*f).copied()).collect::<Option<Vec<u64>>>().ok_or_else(renumbered)?;
-    Ok(Part { body, closed: !sheet, file_faces, face_origin, refused: None, split_edges })
+    Ok(Part { body, closed: !sheet, file_faces, face_origin, refused: None, split_edges, coarser: None })
 }
 
 fn renumbered() -> Failure {
@@ -989,6 +1050,7 @@ fn stitched_part(pieces: &[(u64, Body)], file_faces: usize, refused: &str) -> cr
             face_origin: vec![*face],
             refused: Some(refused.to_string()),
             split_edges: 0,
+            coarser: None,
         });
     }
     let tol = 10.0 * pieces.iter().map(|(_, b)| b.tolerance()).fold(0.0, f64::max);
@@ -1007,7 +1069,7 @@ fn stitched_part(pieces: &[(u64, Body)], file_faces: usize, refused: &str) -> cr
         .filter(|o| o.len() == body.face_count())
         .ok_or_else(|| KernelError::Failed("a stitched face from no one face".into()))?;
     let closed = !body.is_surface();
-    Ok(Part { body, closed, file_faces, face_origin, refused: Some(refused.to_string()), split_edges: 0 })
+    Ok(Part { body, closed, file_faces, face_origin, refused: Some(refused.to_string()), split_edges: 0, coarser: None })
 }
 
 /// Distinct parts each thread weighing an assembly's parts on its first fill is given at least.
