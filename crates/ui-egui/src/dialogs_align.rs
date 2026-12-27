@@ -393,12 +393,11 @@ pub(crate) fn snap_as_face(app: &SolveApp, at: Vec3, kind: solidcraft_engine::sn
     }
 }
 
-/// Whether the open Align has both its picks: the preview then shows the part where it lands, so
-/// its From and To picks are no longer lit.
-pub(crate) fn picked_both(app: &SolveApp) -> bool {
-    app.preview.active
-        && app.preview.error.is_none()
-        && app.dialog.as_ref().filter(|d| matches!(d.kind, Kind::Align { .. })).is_some_and(|d| !sels(d, 1).is_empty() && !sels(d, 2).is_empty())
+/// The open Align's From and To picks once it has both: nothing more is asked for, so snap points
+/// shown before the last pick go to sleep (`snap_wake::update`), and again when one is replaced.
+pub(crate) fn both_picks(app: &SolveApp) -> Option<[Sel; 2]> {
+    let d = app.dialog.as_ref().filter(|d| matches!(d.kind, Kind::Align { .. }))?;
+    Some([sels(d, 1).first()?.clone(), sels(d, 2).first()?.clone()])
 }
 
 /// The move a previewed Align (`cmds`, run on `s` into `p`) makes of its parts in the world. For
