@@ -3941,6 +3941,41 @@ fn update_links_keeps_the_material_of_a_suppressed_join_piece_with_a_vanished_bo
     }
 }
 
+/// The same with the vanished body's part still there, as the design has work of its own in it:
+/// the piece named like that body is not taken for a body of the part (#40991).
+#[test]
+fn update_links_leaves_a_join_piece_out_of_the_part_a_vanished_step_body_was_in() {
+    let dir = scratch("vanished-name-part");
+    let step = dir.join("board.step");
+    let plate: StepPart = ("Plate", [5.0, 5.0, 5.0], [0.0, 50.0], &[]);
+    export_step_parts(&step, &[plate, ("Lug", [5.0, 5.0, 5.0], [20.0, 50.0], &[])]);
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 20, "width": 10, "height": 10, "operation": "new", "name": "Bar", "body_name": "Body1"}));
+    run(
+        &mut s,
+        "solid.box",
+        json!({"length": 8, "width": 10, "height": 10, "corner": [20, 10, 0], "operation": "join", "name": "Second", "targets": ["Body1"]}),
+    );
+    run(&mut s, "body.rename", json!({"body": "Body1 (1)", "name": "Lug"}));
+    run(&mut s, "material.assign", json!({"bodies": ["Lug"], "material": "Steel"}));
+    run(&mut s, "timeline.suppress", json!({"feature": "Second", "suppressed": true}));
+    run(&mut s, "file.insert_step", json!({"path": step}));
+    let part = component(&s, "Lug");
+    assert_eq!(s.doc.body_components.get("Lug"), Some(&part), "the file's body is in its part");
+    run(&mut s, "component.activate", json!({"component": part}));
+    run(&mut s, "solid.box", json!({"length": 2, "width": 2, "height": 2, "corner": [60, 0, 0], "operation": "new", "body_name": "Own"}));
+    run(&mut s, "component.activate", json!({"component": 0}));
+
+    export_step_parts(&step, &[plate]);
+    let reply = run(&mut s, "component.update_links", json!({}));
+    assert!(reply["warnings"].to_string().contains("components stay"), "{reply}");
+    run(&mut s, "timeline.suppress", json!({"feature": "Second", "suppressed": false}));
+    assert!(s.model.state().bodies.iter().any(|b| b.name == "Lug"), "{reply}");
+    assert_eq!((s.doc.body_components.get("Lug"), s.doc.body_offsets.get("Lug")), (None, None), "{reply}");
+    assert_eq!(s.doc.materials.get("Lug").map(String::as_str), Some("Steel"), "{reply}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A placement the design deleted stays deleted through Update Links, when another part changed
 /// and when the file moved the part's placements and added one, and through a second update
 /// (#37184).
