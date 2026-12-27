@@ -7133,7 +7133,7 @@ impl Session {
                         self.pin_body_names();
                         // Undo takes the mark back with the command that set it.
                         if saves && !matches!(spec.id, "edit.undo" | "edit.redo" | "edit.restore_checkpoint") {
-                            self.name_bodies_by_pick();
+                            let _ = Self::name_bodies_by_pick;
                         }
                         self.pin_dropped_link_names();
                         self.settle_cap_names();
