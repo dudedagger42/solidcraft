@@ -801,11 +801,11 @@ fn editing_a_new_component_form_to_join_joins_in_the_parent() {
 fn probe_42542_saved_designs_with_a_flattened_cone_open() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/unit/probe42542");
     let mut out = Vec::new();
-    for name in ["none", "cut", "hole", "sidehole", "chamfer", "fillet", "join", "all", "disc", "disc_hole", "disc_chamfer", "disc_cut", "disc_sketch"] {
+    for name in ["none", "cut", "hole", "sidehole", "chamfer", "fillet", "join", "all", "disc", "disc_hole", "disc_chamfer", "disc_cut", "disc_sketch", "own_none", "own_cut", "own_hole", "own_sidehole", "own_chamfer", "own_fillet", "own_join"] {
         let mut s = crate::session();
         let opened = s.execute("doc.open", &json!({"path": dir.join(format!("{name}.scx")).to_string_lossy()}));
         let volume = s.execute("inspect.measure", &json!({})).map(|v| v["total"]["volume_mm3"].clone());
-        out.push(format!("PROBE {name}: volume {volume:?} errors {:?} opened {:.600}", errors(&s), format!("{opened:?}")));
+        out.push(format!("PROBE {name}: volume {volume:?} errors {:?} settled {:?} opened {:.1500}", errors(&s), s.settle_recheck(true), format!("{opened:?}")));
     }
     panic!("\n{}", out.join("\n"));
 }
