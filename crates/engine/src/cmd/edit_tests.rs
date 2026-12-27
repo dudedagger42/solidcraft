@@ -7877,6 +7877,44 @@ fn a_file_inserted_beside_a_suppressed_one_shares_its_bodys_name_and_material() 
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// #42560: a design inserted without its components: its body has the material and the mass of its
+/// own design, not those of a body of that name that a Remove or a Combine took, for a design with
+/// a material of its own too. With nothing kept for the old body the name is used again.
+#[test]
+fn an_inserted_design_does_not_start_in_the_material_of_a_body_that_is_gone() {
+    for own in ["Default", "Brass"] {
+        let (dir, path) = file_in_own_folder(&format!("design-{own}"), "Spacer.sc");
+        let mut part = Session::default();
+        small_box(&mut part, "Spacer", 0.0);
+        if own != "Default" {
+            run(&mut part, "material.assign", json!({"bodies": ["Spacer"], "material": own}));
+        }
+        let in_part = weighed(&mut part, "Spacer");
+        assert!(in_part.0 == own && in_part.1 > 0.7, "{in_part:?}");
+        run(&mut part, "file.save_as", json!({"path": path, "cache": false}));
+        let insert = |s: &mut Session| run(s, "component.insert_design", json!({"path": path, "structure": false}))["created_bodies"].clone();
+        for used_up in [false, true] {
+            let (mut s, taker) = spacer_gone(used_up);
+            let base = weighed(&mut s, "Base");
+            assert_eq!(insert(&mut s), json!(["Spacer (2)"]), "{own}, used up {used_up}");
+            for s in [&mut reopened(&s), &mut s] {
+                assert_eq!(weighed(s, "Spacer (2)"), in_part, "{own}, used up {used_up}");
+                assert_eq!(weighed(s, "Base"), base, "{own}, used up {used_up}");
+            }
+            run(&mut s, "timeline.delete", json!({"feature": taker}));
+            assert_eq!(weighed(&mut s, "Spacer"), ("Steel".to_string(), 0.0), "{own}, used up {used_up}");
+            assert_eq!(weighed(&mut s, "Spacer (2)"), in_part, "{own}, used up {used_up}");
+            assert_no_errors(&s);
+        }
+        let mut s = Session::default();
+        small_box(&mut s, "Spacer", 0.0);
+        run(&mut s, "solid.remove", json!({"bodies": ["Spacer"]}));
+        assert_eq!(insert(&mut s), json!(["Spacer"]), "{own}: nothing is kept for the old one");
+        assert_eq!(weighed(&mut s, "Spacer"), in_part, "{own}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
 /// #42482: with nothing kept for the body that is gone, the file's body takes its name as before.
 #[test]
 fn a_file_inserted_again_keeps_its_bodys_name_when_nothing_is_kept_for_it() {
