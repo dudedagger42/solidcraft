@@ -7836,6 +7836,32 @@ fn an_inserted_body_passes_over_the_name_of_one_that_is_gone_and_can_not_move_as
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// #42482: a body whose own feature fails for now is gone too and keeps its settings.
+#[test]
+fn an_inserted_body_does_not_start_in_the_material_of_one_whose_feature_fails() {
+    let (dir, path) = file_in_own_folder("failing", "Clip.step");
+    small_boxes_file("file.export_step", &path, &["Clip".to_string()]);
+    let mut s = Session::default();
+    run(&mut s, "parameters.add", json!({"name": "h", "expression": "4 mm"}));
+    let size = json!({"length": 15, "width": 10, "height": "h", "corner": [0, 0, 0], "operation": "new", "body_name": "Clip"});
+    run(&mut s, "solid.box", size);
+    steel_without_mass(&mut s, "Clip");
+    s.doc_mut().set_param("h", "0 mm", None, None).unwrap();
+    s.refresh();
+    assert!(s.model.results.iter().any(|r| r.error.is_some()) && live_names(&s).is_empty(), "the box fails");
+    assert_eq!(run(&mut s, "file.insert_step", json!({"path": path}))["created_bodies"], json!(["Clip (2)"]));
+    let clean = |s: &mut Session| {
+        let (material, mass) = weighed(s, "Clip (2)");
+        assert!(material == "Default" && (mass - 0.774).abs() < 1e-6, "{material}, {mass} g");
+    };
+    clean(&mut s);
+    s.doc_mut().set_param("h", "4 mm", None, None).unwrap();
+    s.refresh();
+    assert_eq!(weighed(&mut s, "Clip"), ("Steel".to_string(), 0.0));
+    clean(&mut s);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// #42482: the alternatives of a configuration table share a body's name and its settings: a file
 /// inserted beside a suppressed one still takes both, as a box does.
 #[test]

@@ -141,7 +141,7 @@ pub(crate) fn add_step_in_component(s: &mut Session, component: u64, file: &str,
         body_index: None,
     };
     let mut body_names = Vec::new();
-    let held = kept_by_gone_bodies(s);
+    let held = kept_by_gone_bodies(s).into_iter().collect();
     avoid_stale_body_names(s, &kind, Some(&imp), &[], &held, &mut body_names);
     let id = s.doc_mut().add_feature(kind, Some(feature_name))?;
     if let Some(f) = s.doc_mut().feature_mut(id) {
@@ -769,7 +769,7 @@ pub(crate) fn add_into_component(
         skip.sort_unstable();
         skip.dedup();
     }
-    let held = kept_by_gone_bodies(s);
+    let held = kept_by_gone_bodies(s).into_iter().collect();
     avoid_stale_body_names(s, &kind, imp, &[], &held, &mut body_names);
     // The bodies' names, as the feature will give them (checked once it is built).
     let names = match (&kind, imp) {
@@ -1207,26 +1207,19 @@ fn slot_names(kind: &FeatureKind, imp: Option<&StepImport>, body_names: &[String
 }
 
 /// The names the design keeps a material, the mass setting or another record under for a body that
-/// is gone: a Remove took it or a Combine used it up (#42482), or it is made after the history
-/// marker. A new body of that name would take them over. Read from what the features built, as a
-/// name can be given while building (`Clip (2)`). A suppressed feature's names are left out, the
-/// alternatives of a configuration table share them on purpose, and so are records no feature's
-/// body has: those of a linked board that is read again are for its new bodies.
-fn kept_by_gone_bodies(s: &Session) -> std::collections::HashSet<String> {
+/// is not there: a Remove took it, a Combine used it up (#42482), its feature fails or comes after
+/// the history marker. A new body of that name would take them over. A suppressed feature's names
+/// are left out before the marker: the alternatives of a configuration table share them on purpose.
+fn kept_by_gone_bodies(s: &Session) -> BTreeSet<String> {
+    let recorded = s.doc.recorded_body_names();
+    if recorded.is_empty() {
+        return BTreeSet::new();
+    }
     let state = s.model.state();
-    let mut kept = s.doc.recorded_body_names();
-    for body in &state.bodies {
-        kept.remove(body.name.as_str());
-    }
-    if kept.is_empty() {
-        return Default::default();
-    }
-    let mut gone: std::collections::HashSet<String> =
-        crate::cmd::clipboard::later_body_names(s).into_iter().filter(|name| kept.contains(name.as_str())).collect();
-    for result in s.doc.features.iter().filter_map(|f| s.model.result(f.id)).filter(|r| !r.skipped) {
-        gone.extend(result.state.bodies.iter().filter(|b| kept.contains(b.name.as_str())).map(|b| b.name.clone()));
-    }
-    gone
+    let live: std::collections::HashSet<&str> = state.bodies.iter().map(|b| b.name.as_str()).collect();
+    let mut kept = crate::cmd::clipboard::taken_body_names(s);
+    kept.retain(|name| recorded.contains(name.as_str()) && !live.contains(name.as_str()));
+    kept
 }
 
 /// A body that is gone and that the design keeps settings for moves aside with them, so the body

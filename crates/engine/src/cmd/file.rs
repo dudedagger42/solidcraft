@@ -816,6 +816,8 @@ struct DesignSnapshot {
     evaluations: usize,
     active_sketch: Option<u64>,
     sketching_view: Option<u64>,
+    /// What is hidden or locked goes by body name, and an import can rename a body that is gone.
+    visibility: crate::Visibility,
 }
 
 impl DesignSnapshot {
@@ -827,6 +829,7 @@ impl DesignSnapshot {
             evaluations: s.evaluations,
             active_sketch: s.active_sketch,
             sketching_view: s.sketching_view,
+            visibility: s.visibility.clone(),
         }
     }
 
@@ -837,6 +840,7 @@ impl DesignSnapshot {
         s.evaluations = self.evaluations;
         s.active_sketch = self.active_sketch;
         s.sketching_view = self.sketching_view;
+        s.visibility = self.visibility;
     }
 }
 
