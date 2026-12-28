@@ -212,8 +212,10 @@ pub(crate) fn accuracy_for_jumps(brep: &Brep, own: f64, loosest: f64) -> f64 {
                     if !(b - a).is_finite() || (s - e).abs() <= 0.5 * (b - a) {
                         continue;
                     }
-                    // As the reader asks it; what it can't decide it does not take.
-                    let taken = |reach: f64| {
+                    // As the reader asks it, but within the vertex's zone, half its tolerance, as the
+                    // check of the finished body does. What can't be decided is not taken.
+                    let taken = |tolerance: f64| {
+                        let reach = 0.5 * tolerance;
                         let pole = |uv: [f64; 2]| surface.pole_if_certified(uv, reach).is_ok_and(|p| p.contains(&true));
                         let along = |uv: [f64; 2]| surface.iso_within(uv, d, (*e, *s), at, reach).unwrap_or(false);
                         pole(start) || pole(end) || (along(start) && along(end))
