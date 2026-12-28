@@ -15236,12 +15236,13 @@ mod tests {
     }
 
     /// Scratch, not for a PR: a spline surface of degrees `[p, q]` with `cells` spans each way, and a
-    /// spline edge of degree `r` with `spans` spans off its trim by up to about `lift`. `path` 0 runs
-    /// aslant over the surface, 1 along a knot line of it, 2 along a boundary of it.
+    /// spline edge of degree `r` with `spans` spans off its trim by up to about `lift`. `path`: 0 aslant,
+    /// 1 along an inner knot line, 2 along the boundary `v = 1`, 3 the same a rounding off, 4 just inside
+    /// it, 5 the whole boundary.
     #[allow(clippy::type_complexity)]
     fn cost_pair(
         [p, q, r]: [usize; 3],
-        cells: usize,
+        cells: [usize; 2],
         spans: usize,
         path: usize,
         lift: f64,
@@ -15257,7 +15258,7 @@ mod tests {
         };
         let greville =
             |u: &[f64], i: usize, p: usize| u[i + 1..=i + p].iter().sum::<f64>() / p as f64;
-        let (u, v) = (knots(cells, p), knots(cells, q));
+        let (u, v) = (knots(cells[0], p), knots(cells[1], q));
         let net = (0..u.len() - p - 1)
             .map(|i| {
                 (0..v.len() - q - 1)
@@ -15272,14 +15273,19 @@ mod tests {
         let s = Surface::from(BSplineSurface::from_nurb(s, false));
         let t = knots(spans, r);
         let n = t.len() - r - 1;
-        let line = (cells / 2) as f64 / cells as f64;
+        let line = (cells[0] / 2) as f64 / cells[0] as f64;
         let uv: Vec<Point2> = (0..n)
             .map(|i| {
                 let g = greville(&t, i, r);
+                let along = 0.02 + 0.95 * g;
+                let noise = if i % 2 == 0 { 1e-15 } else { -1e-15 };
                 match path {
                     0 => Point2::new(0.05 + 0.85 * g, 0.1 + 0.7 * g * g),
-                    1 => Point2::new(line, 0.02 + 0.95 * g),
-                    _ => Point2::new(1.0, 0.02 + 0.95 * g),
+                    1 => Point2::new(line, along),
+                    2 => Point2::new(along, 1.0),
+                    3 => Point2::new(along, 1.0 + noise),
+                    4 => Point2::new(along, 1.0 - 1e-9),
+                    _ => Point2::new(g, 1.0),
                 }
             })
             .collect();
@@ -15306,47 +15312,80 @@ mod tests {
     }
 
     /// Scratch, not for a PR: the reader's question of a pair, answered both ways, timed.
-    #[test]
-    fn scratch_cost_of_both_proofs() {
-        for degrees in [[3, 3, 3], [5, 5, 3], [3, 9, 3], [5, 5, 5], [6, 10, 3]] {
-            for (cells, spans) in [(8, 40), (40, 40), (8, 400), (40, 400)] {
-                for path in 0..3 {
-                    let (k, s, edge, trim, range) = cost_pair(degrees, cells, spans, path, 1e-3);
-                    let gap = sampled_same_parameter_gap(&k, &s, &edge, &trim, range);
-                    let mut row = String::new();
-                    // (`held` as a multiple of the gap: far too small, too small, just too small, enough, ample)
-                    for times in [1e-3, 0.1, 1.5, 2.5, 30.0] {
-                        let held = times * gap;
-                        let (floor, cut) = (0.01 * held, [0.5 * held, 0.5]);
-                        let start = std::time::Instant::now();
-                        let new = trim_same_parameter_gap_bound_near(
-                            &k, &s, &edge, &trim, range, floor, cut,
-                        )
-                        .unwrap();
-                        let new_ms = start.elapsed().as_secs_f64() * 1e3;
-                        let before = k.work_counters.same_parameter_bisections();
-                        let _ = trim_same_parameter_gap_bound_near(
-                            &k, &s, &edge, &trim, range, floor, cut,
-                        )
-                        .unwrap();
-                        let fell = k.work_counters.same_parameter_bisections() - before;
-                        let start = std::time::Instant::now();
-                        let old = trim_same_parameter_gap_bound_within(
-                            &k, &s, &edge, &trim, range, floor, cut, None,
-                        )
-                        .unwrap();
-                        let old_ms = start.elapsed().as_secs_f64() * 1e3;
-                        let ratio = |g: Option<f64>| g.map_or(f64::NAN, |g| g / gap);
-                        row += &format!(
-                            " | x{times}: {new_ms:.2}/{old_ms:.2} ms{} {:.3}/{:.3}",
-                            if fell > 0 { " FELL" } else { "" },
-                            ratio(new),
-                            ratio(old)
-                        );
-                    }
-                    println!("COST {degrees:?} cells {cells} spans {spans} path {path} gap {gap:.2e}{row}");
+    fn scratch_cost(degrees: [usize; 3], cells: [usize; 2], spans: usize, lift: f64) {
+        for path in 0..6 {
+            let (k, s, edge, trim, range) = cost_pair(degrees, cells, spans, path, lift);
+            let gap = sampled_same_parameter_gap(&k, &s, &edge, &trim, range);
+            let mut row = String::new();
+            // (`held` as a multiple of the gap: far too small, just too small, enough, ample)
+            for times in [0.01, 1.5, 2.5, 100.0] {
+                let held = times * gap;
+                for over in [0.5, 0.5 * gap] {
+                    let (floor, cut) = (0.01 * held, [0.5 * held, over]);
+                    let start = std::time::Instant::now();
+                    let before = k.work_counters.same_parameter_bisections();
+                    let new =
+                        trim_same_parameter_gap_bound_near(&k, &s, &edge, &trim, range, floor, cut)
+                            .unwrap();
+                    let new_ms = start.elapsed().as_secs_f64() * 1e3;
+                    let fell = k.work_counters.same_parameter_bisections() - before;
+                    let start = std::time::Instant::now();
+                    let old = trim_same_parameter_gap_bound_within(
+                        &k, &s, &edge, &trim, range, floor, cut, None,
+                    )
+                    .unwrap();
+                    let old_ms = start.elapsed().as_secs_f64() * 1e3;
+                    let ratio = |g: Option<f64>| g.map_or(f64::NAN, |g| g / gap);
+                    let slow = if new_ms > 1.5 * old_ms && new_ms > 5.0 {
+                        " SLOWER"
+                    } else {
+                        ""
+                    };
+                    row += &format!(
+                        " | x{times}{} {new_ms:.1}/{old_ms:.1}{}{slow} {:.2}/{:.2}",
+                        if over < gap { "o" } else { "" },
+                        if fell > 0 { " FELL" } else { "" },
+                        ratio(new),
+                        ratio(old)
+                    );
                 }
             }
+            println!("COST {degrees:?} {cells:?} spans {spans} path {path} gap {gap:.2e}{row}");
+        }
+    }
+
+    #[test]
+    fn scratch_cost_ruled() {
+        for lift in [0.0, 1e-5, 5e-3] {
+            scratch_cost([5, 1, 3], [60, 1], 40, lift);
+        }
+    }
+
+    #[test]
+    fn scratch_cost_ruled_flipped() {
+        for lift in [0.0, 1e-5, 5e-3] {
+            scratch_cost([1, 5, 3], [1, 60], 40, lift);
+        }
+    }
+
+    #[test]
+    fn scratch_cost_ruled_fine_edge() {
+        for lift in [0.0, 1e-5, 5e-3] {
+            scratch_cost([5, 1, 3], [60, 1], 200, lift);
+        }
+    }
+
+    #[test]
+    fn scratch_cost_spline() {
+        for lift in [0.0, 1e-5, 5e-3] {
+            scratch_cost([3, 3, 3], [20, 20], 40, lift);
+        }
+    }
+
+    #[test]
+    fn scratch_cost_high() {
+        for lift in [0.0, 1e-5, 5e-3] {
+            scratch_cost([6, 10, 3], [12, 12], 40, lift);
         }
     }
 
