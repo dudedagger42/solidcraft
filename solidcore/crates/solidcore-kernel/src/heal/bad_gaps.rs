@@ -1057,6 +1057,14 @@ fn prepare_boundary_edge_trims(k: &Kernel, b: &mut Brep, candidate: EdgeId) -> R
     Ok(true)
 }
 
+/// `needed`, a width the geometry is proved to need, and a thousandth more. The check measures the gaps
+/// again on the body as it is written and read back, where they can come out larger by a rounding: a
+/// width of exactly twice a vertex's gap then fails it (#43395).
+fn with_room(needed: f64) -> f64 {
+    const ROOM: f64 = 1.001;
+    ROOM * needed
+}
+
 /// What [`tighten_wide_tolerances`] lowered.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Tightened {
@@ -1325,7 +1333,7 @@ pub(super) fn tighten_wide_edges(
         else {
             continue;
         };
-        let needed = needed.max(gap);
+        let needed = needed.max(with_room(gap));
         if needed < limit {
             let faces = edge::faces(b, e, None)?;
             if try_width(k, b, &faces, &[e], WidthTarget::Edge(e), needed)? {
@@ -1408,7 +1416,7 @@ pub(super) fn certified_edge_width(
     else {
         return Ok(None);
     };
-    let needed = needed.max(gap);
+    let needed = needed.max(with_room(gap));
     Ok((needed < limit).then_some(needed))
 }
 
@@ -1460,7 +1468,8 @@ fn other_needs(k: &Kernel, b: &mut Brep, e: EdgeId, limit: f64) -> Result<Option
     Ok((needed < limit).then_some((needed, proved)))
 }
 
-/// [`other_needs`] from the geometry alone: the trims' gap and twice each vertex's gap.
+/// [`other_needs`] from the geometry alone: the trims' gap and twice each vertex's gap, with a little
+/// room ([`with_room`]).
 fn geometric_needs(k: &Kernel, b: &mut Brep, e: EdgeId, limit: f64) -> Result<Option<OtherNeeds>> {
     // A mated pair can store its common trim on either use.
     for &eu in &b.edge(e)?.edgeuses {
@@ -1485,6 +1494,7 @@ fn geometric_needs(k: &Kernel, b: &mut Brep, e: EdgeId, limit: f64) -> Result<Op
             proved.push((v, bound));
         }
     }
+    let needed = with_room(needed);
     // (the gap only raises the width)
     Ok(
         (!vertices.is_empty() && proved.len() == vertices.len() && needed < limit)
