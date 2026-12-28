@@ -440,3 +440,62 @@ fn a_misread_shared_part_is_not_taken_for_an_overlap() {
         }
     }
 }
+
+/// Scratch: main's order, the whole certificate first.
+fn zz_main(bodies: &[&Body]) -> Option<[usize; 2]> {
+    let owned: Vec<Body> = bodies.iter().map(|b| (*b).clone()).collect();
+    crate::ops::overlapping_piece_pairs(&owned).into_iter().map(|p| [p[0], p[1]]).find(|&[i, j]| {
+        let (a, b) = (bodies[i], bodies[j]);
+        match interiors_disjoint(a, b) {
+            Some(true) => return false,
+            answer => {
+                for (first, second) in [(a, b), (b, a)] {
+                    let shared = crate::validating(crate::Validation::EachStep, || crate::boolean(first, second, crate::BoolOp::Intersect)).0;
+                    match shared.and_then(|part| part.map(|p| crate::measure_mass(&p).map(|m| (m, p))).transpose()) {
+                        Ok(Some((part, body))) if !only_touch(&part, &body, (a, b), 0.0).unwrap() => {
+                            if misread(&part, &body, a, b).is_none() {
+                                return true;
+                            }
+                        }
+                        Ok(_) => return false,
+                        Err(_) => {}
+                    }
+                }
+                answer == Some(false)
+            }
+        }
+    })
+}
+
+#[test]
+fn zz_final_times() {
+    use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2};
+    use std::f64::consts::FRAC_PI_2;
+    let star = |x: f64| {
+        let side = |(k, (dx, y)): (i32, (f64, f64))| Seg2::Arc {
+            center: Vec2::new(x + dx, y),
+            radius: 10.0,
+            start: f64::from(3 + k) * FRAC_PI_2,
+            sweep: -FRAC_PI_2,
+        };
+        let segs = (0..).zip([(10.0, 10.0), (-10.0, 10.0), (-10.0, -10.0), (10.0, -10.0)]).map(side).collect();
+        crate::extrude(&Plane::XY, &[Region2 { outer: Loop2 { segs }, holes: vec![] }], 0.0, 8.0).unwrap().remove(0)
+    };
+    let at = |k: i32| (f64::from(k % 10) * 10.0, f64::from(k / 10) * 10.0);
+    let blocks: Vec<Body> = (0..100).map(at).map(|(x, y)| box_solid(v(x, y, 0.0), v(x + 10.0, y + 10.0, 10.0)).unwrap()).collect();
+    let rods: Vec<Body> = (0..100).map(at).map(|(x, y)| cylinder(v(x, y, 0.0), v(0.0, 0.0, 1.0), 5.0, 10.0).unwrap()).collect();
+    let mut plate = vec![box_solid(v(0.0, 0.0, 0.0), v(80.0, 80.0, 5.0)).unwrap()];
+    plate.extend((0..49).map(|k| cylinder(v(f64::from(k % 7) * 10.0 + 10.0, f64::from(k / 7) * 10.0 + 10.0, 5.0), v(0.0, 0.0, 1.0), 3.0, 10.0).unwrap()));
+    for (what, rounds, bodies) in [("100 blocks", 5, blocks), ("stars", 2, vec![star(0.0), star(20.0 + 1e-7)]), ("plate on 49 posts", 3, plate), ("100 rods", 1, rods)] {
+        let refs: Vec<&Body> = bodies.iter().collect();
+        for round in 0..rounds {
+            let t = std::time::Instant::now();
+            let new = first_overlap(&refs, 0.0).unwrap();
+            let new_took = t.elapsed();
+            let t = std::time::Instant::now();
+            let old = zz_main(&refs);
+            println!("LOCAL {what} round {round}: now {new_took:?}, main's order {:?}", t.elapsed());
+            assert_eq!((new, old), (None, None));
+        }
+    }
+}
