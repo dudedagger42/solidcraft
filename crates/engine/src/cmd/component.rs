@@ -2361,7 +2361,9 @@ fn capture(s: &mut Session, p: &Value) -> Result<Value> {
 pub(super) fn capture_moves_of(s: &mut Session, ids: &[u64]) -> Result<()> {
     let cmd = "component.capture_position";
     let close = |a: &Mat, b: &Mat| a.iter().flatten().zip(b.iter().flatten()).all(|(x, y)| (x - y).abs() <= 1e-9);
-    let (vals, _) = s.doc.param_values();
+    // As the timeline reads the step: a bare number beside a parameter is in the design's unit,
+    // where the move read millimetres. Such a move is kept as numbers.
+    let vals = s.doc.evaluation_values();
     let mut steps: Vec<(u64, Vec<(CapturedOccurrenceMove, Mat)>)> = Vec::new();
     for &id in ids {
         let Some(next) = s.uncaptured_moves().get(&id).copied() else { continue };

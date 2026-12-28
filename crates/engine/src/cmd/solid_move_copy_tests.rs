@@ -556,6 +556,29 @@ fn a_copys_move_belongs_to_the_component_that_holds_it() {
     assert!(world_min(&s, &[asm, copy]).dist(Vec3::new(-20.0, 50.0, 0.0)) < 1e-6, "{:?}", world_min(&s, &[asm, copy]));
 }
 
+/// #42663: a move reads the bare 1 of `Gap + 1` as a millimetre, the timeline in the design's unit.
+/// In an inch design the copy stays where the move put it, as numbers; with the unit written out
+/// it follows the parameter.
+#[test]
+fn a_copy_in_an_inch_design_stands_where_the_move_put_it() {
+    for (typed, at_one_inch, at_two_inches) in [("Gap + 1", 26.4, 26.4), ("Gap + 1 in", 50.8, 76.2), ("2 * Gap", 50.8, 101.6)] {
+        let mut s = Session::default();
+        run(&mut s, "document.units", json!({"units": "in"}));
+        run(&mut s, "parameters.add", json!({"name": "Gap", "expression": "1 in"}));
+        let part = run(&mut s, "component.create", json!({"name": "Part", "activate": true, "grounded": false}))["occurrence"].as_u64().unwrap();
+        cube20(&mut s, "Peg");
+        run(&mut s, "component.activate", json!({"component": 0}));
+        let start = world_min(&s, &[part]);
+        let reply = run(&mut s, "solid.move", json!({"occurrences": [[part]], "copy": true, "translate": [typed, 0, 0]}));
+        let copy = reply["occurrences"][0].as_u64().unwrap();
+        for (gap, want) in [("1 in", at_one_inch), ("2 in", at_two_inches)] {
+            run(&mut s, "parameters.change", json!({"name": "Gap", "expression": gap}));
+            let moved = world_min(&s, &[copy]).x - start.x;
+            assert!((moved - want).abs() < 1e-6, "{typed} with Gap = {gap}: moved {moved} mm, not {want}");
+        }
+    }
+}
+
 #[test]
 fn a_copied_component_turns_with_the_move() {
     let mut s = Session::default();
