@@ -1642,3 +1642,153 @@ fn sketch_on_a_flat_wall_of_a_cornered_sweep() {
     run(&mut s, "sketch.finish", json!({}));
     assert_eq!(run(&mut s, "sketch.create", json!({"plane": exact}))["attachment"], "exact_face");
 }
+
+/// How far a peg 3 mm long stands off the plane through `at` with the outward normal `out`: 0 when
+/// its sketch lies on that plane and it points out of it.
+fn peg_off_plane(s: &Session, at: Vec3, out: Vec3) -> f64 {
+    let state = s.model.state();
+    let failed: Vec<_> = s.model.results.iter().filter_map(|r| r.error.clone()).collect();
+    assert!(failed.is_empty(), "{failed:?}");
+    let b = state.body("Peg").unwrap().body.exact_bounds().unwrap();
+    // A round peg's box is centred on the peg, whichever way it leans.
+    (((b.min + b.max) * 0.5 - at).dot(out) - 1.5).abs()
+}
+
+/// A sheet turned by the parameter `a` about the line y = -10, thickened 2 mm to `Wall`, and a peg
+/// on the face at `pick`. `moved`: the sheet is moved 5 mm along the axis first.
+fn turned_sheet_with_a_peg(curve: &str, angle: Value, pick: Vec3, moved: bool) -> Session {
+    let mut s = Session::default();
+    run(&mut s, "parameters.add", json!({"name": "a", "expression": "90 deg"}));
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Profile"}));
+    run(&mut s, "sketch.line", json!({"points": [[-80, -10], [80, -10]], "construction": true}));
+    match curve {
+        "c1" => run(&mut s, "sketch.circle.center", json!({"center": [30, 15], "radius": 4})),
+        _ => run(&mut s, "sketch.line", json!({"points": [[20, 15], [40, 15]]})),
+    };
+    run(&mut s, "sketch.finish", json!({}));
+    let mut turn = json!({"sketch": "Profile", "curves": [curve], "axis": "l1", "body_name": "Tube"});
+    for (k, v) in angle.as_object().unwrap() {
+        turn[k.as_str()] = v.clone();
+    }
+    run(&mut s, "surface.revolve", turn);
+    let x = if moved { 5.0 } else { 0.0 };
+    if moved {
+        run(&mut s, "solid.move", json!({"bodies": ["Tube"], "translate": [x, 0, 0]}));
+    }
+    run(&mut s, "surface.thicken", json!({"bodies": ["Tube"], "thickness": 2, "operation": "new_body", "body_name": "Wall"}));
+    let made = run(&mut s, "sketch.create", json!({"plane": {"face": [pick.x + x, pick.y, pick.z]}, "name": "OnEnd", "project_edges": false}));
+    assert_eq!(made["attachment"], "exact_face", "{made}");
+    let plane = s.model.state().sketches.iter().find(|k| k.name == "OnEnd").unwrap().plane;
+    let at = plane.to_local(Vec3::new(pick.x + x, pick.y, pick.z));
+    run(&mut s, "sketch.circle.center", json!({"center": [at.x, at.y], "radius": 0.5}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"sketch": "OnEnd", "distance": 3, "operation": "new", "body_name": "Peg"}));
+    s
+}
+
+/// #43236: a circle turned 90° as a surface and thickened has two flat ends. Set to 120° (or 60°,
+/// 200°), a sketch on the end the angle turns went to the plane of the other, and one on the end
+/// that stays failed. Both stay on their end: for a circle and a line, turned to one side, the other,
+/// both or evenly, the sheet moved before it is thickened, and after the design is saved and opened
+/// again, with its model or without.
+#[test]
+fn a_sketch_on_an_end_of_a_thickened_turned_sheet_stays_on_that_end() {
+    let axis = Vec3::new(0.0, -10.0, 0.0);
+    // On the sheet's end at `turn` degrees; its outward normal, `sign` being the way it is turned to.
+    let on = |x: f64, r: f64, turn: f64| {
+        let t = turn.to_radians();
+        Vec3::new(x, -10.0 + r * t.det_cos(), r * t.det_sin())
+    };
+    let out = |turn: f64, sign: f64| {
+        let t = turn.to_radians();
+        Vec3::new(0.0, -t.det_sin(), t.det_cos()) * sign
+    };
+    // The angle's settings, and where its two ends lie when `a` is that many degrees.
+    type Ends = fn(f64) -> [f64; 2];
+    let settings: [(Value, Ends); 4] = [
+        (json!({"angle": "a"}), |a| [0.0, a]),
+        (json!({"angle": "-a"}), |a| [0.0, -a]),
+        (json!({"angle": "a", "angle2": "30 deg"}), |a| [-30.0, a]),
+        (json!({"angle": "a", "symmetric": true}), |a| [-a / 2.0, a / 2.0]),
+    ];
+    // In the wall of the thickened tube (outside radius 6 at x = 30) or plate (2 mm off the line).
+    for (curve, x, radii) in [("c1", 35.0, [25.0, 25.0]), ("l2", 30.0, [26.0, 24.0])] {
+        for (angle, ends) in &settings {
+            for end in [0, 1] {
+                for moved in [false, true] {
+                    let start = ends(90.0);
+                    let sign = if (start[1] > start[0]) == (end == 1) { 1.0 } else { -1.0 };
+                    // The side a line's wall thickens to is not what is tested: take the one that has a face.
+                    let built = radii.iter().find_map(|r| {
+                        let pick = on(x, *r, start[end]);
+                        std::panic::catch_unwind(|| turned_sheet_with_a_peg(curve, angle.clone(), pick, moved)).ok()
+                    });
+                    let what = format!("{curve} {angle} end {end} moved {moved}");
+                    let mut s = built.unwrap_or_else(|| panic!("{what}: no sketch on the end"));
+                    assert!(peg_off_plane(&s, axis, out(start[end], sign)) < 1e-6, "{what}: as made");
+                    let saved = s.model.saved(&s.doc).unwrap();
+                    let file =
+                        solidcraft_io::write_design_container_with_cache(&s.doc, solidcraft_io::DesignCompression::Fast, None, Some(&saved)).unwrap();
+                    let (doc, cache) = solidcraft_io::read_design_with_model(&file).unwrap();
+                    let mut opened = Session::new(doc.clone());
+                    opened.model = solidcraft_doc::Model::adopt(&doc, &cache.unwrap()).unwrap();
+                    let mut rebuilt = Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap());
+                    for (how, s) in [("edited", &mut s), ("opened with its model", &mut opened), ("opened without", &mut rebuilt)] {
+                        for a in [120.0, 60.0, 200.0, 90.0] {
+                            run(s, "parameters.change", json!({"name": "a", "expression": format!("{a} deg")}));
+                            let off = peg_off_plane(s, axis, out(ends(a)[end], sign));
+                            assert!(off < 1e-6, "{what}, {how}, a = {a}: {off} mm off its end");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// #43236: a line extruded as a surface 30 mm up and thickened, a sketch on its far end. With the
+/// direction reversed the far end is at z = -30, and the sketch is there, not on the sketch plane. In a design
+/// saved before, the edges keep the numbers they had, by where they lie.
+#[test]
+fn a_sketch_on_the_far_end_of_a_thickened_extruded_sheet_follows_its_direction() {
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Profile"}));
+    run(&mut s, "sketch.line", json!({"points": [[-40, 25], [50, 30]]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let sheet = json!({"sketch": "Profile", "curves": ["l1"], "distance": 30, "body_name": "Sheet", "name": "Up"});
+    run(&mut s, "surface.extrude", sheet.clone());
+    let edges = |s: &Session| -> Vec<(String, f64)> {
+        let state = s.model.state();
+        let sheet = state.body("Sheet").unwrap();
+        let mut at: Vec<(String, f64)> = solidcraft_doc::naming::edge_names(sheet)
+            .into_iter()
+            .zip(sheet.body.edge_faces_and_points())
+            .map(|(name, (_, p))| (name, (p[0].z + p[p.len() - 1].z) * 0.5))
+            .collect();
+        at.sort_by(|a, b| a.0.cmp(&b.0));
+        at
+    };
+    let numbers = |s: &Session| edges(s).into_iter().map(|(n, z)| (n.rsplit_once('~').unwrap().1.to_string(), z.round())).collect::<Vec<_>>();
+    let named = |z: [f64; 4]| ["1", "2", "3", "4"].iter().map(|n| n.to_string()).zip(z).collect::<Vec<_>>();
+    assert_eq!(numbers(&s), named([0.0, 30.0, 15.0, 15.0]), "its start, its end, the lines of its two ends");
+    let older = s.doc.to_json().replace("\"sheet_end_order\":true,", "").replace(",\"sheet_end_order\":true", "");
+    assert!(!older.contains("sheet_end_order"));
+    let older = Session::new(solidcraft_doc::Document::from_json(&older).unwrap());
+    // Along x, the longest spread of their middles: one end's line, the two level ones, the other's.
+    assert_eq!(numbers(&older), named([15.0, 0.0, 30.0, 15.0]), "saved before");
+
+    run(&mut s, "surface.thicken", json!({"bodies": ["Sheet"], "thickness": 5, "operation": "new_body", "body_name": "Wall"}));
+    let top = s.model.state().body("Wall").unwrap().body.faces(0.01).unwrap();
+    let top = top.iter().find(|f| f.plane_normal.is_some_and(|n| n.dot(Vec3::Z) > 0.999)).unwrap().centroid;
+    let made = run(&mut s, "sketch.create", json!({"plane": {"face": [top.x, top.y, top.z]}, "name": "OnEnd", "project_edges": false}));
+    assert_eq!(made["attachment"], "exact_face", "{made}");
+    run(&mut s, "sketch.circle.center", json!({"center": [top.x, top.y], "radius": 1}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"sketch": "OnEnd", "distance": 3, "operation": "new", "body_name": "Peg"}));
+    assert!(peg_off_plane(&s, Vec3::new(0.0, 0.0, 30.0), Vec3::Z) < 1e-6);
+    let mut down = sheet;
+    down["direction"] = json!("negative");
+    run(&mut s, "timeline.redefine", json!({"feature": "Up", "command": "surface.extrude", "params": down}));
+    assert_eq!(numbers(&s), named([0.0, -30.0, -15.0, -15.0]), "reversed");
+    assert!(peg_off_plane(&s, Vec3::new(0.0, 0.0, -30.0), -Vec3::Z) < 1e-6);
+}
