@@ -182,9 +182,9 @@ const JUMP_HALVINGS: usize = 10;
 ///
 /// A loop may jump there only where the surface's side it jumps along lies within reach of the
 /// vertex: a corner patch whose side is shrunk to a few µm, its two uses meeting there a whole
-/// range apart (`Assembly::face_pcurves`). In the record the vertex's tolerance is that reach. A
-/// file does not keep it, and the vertex's gaps, all the reader has to make it again from, may be
-/// nothing ([`accuracy_for_vertices`]): read finer than the side is long, the face is refused as a
+/// range apart (`Assembly::face_pcurves`). In the record the tolerances of the vertex and of the
+/// edges meeting there are that reach. A file does not keep them, and the gaps, all the reader has
+/// to make them again from, may be nothing ([`accuracy_for_vertices`]): read finer than the side is long, the face is refused as a
 /// loop across a closed surface's seam and left out, and the body is open (#42543).
 pub(crate) fn accuracy_for_jumps(brep: &Brep, own: f64, loosest: f64) -> f64 {
     let mut stated = own;
@@ -212,7 +212,7 @@ pub(crate) fn accuracy_for_jumps(brep: &Brep, own: f64, loosest: f64) -> f64 {
                     if !(b - a).is_finite() || (s - e).abs() <= 0.5 * (b - a) {
                         continue;
                     }
-                    // As the reader asks it, but within the vertex's zone, half its tolerance, as the
+                    // As the reader asks it, but within half the tolerance, the kernel's zone, as the
                     // check of the finished body does. What can't be decided is not taken.
                     let taken = |tolerance: f64| {
                         let reach = 0.5 * tolerance;
