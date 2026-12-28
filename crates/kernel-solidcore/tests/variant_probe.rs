@@ -10,6 +10,9 @@ fn variant_probe() {
         let repair = i.report.checks.wait().map(|c| c.iter().filter(|i| i.kind == IssueKind::NeedsRepair).count());
         let b: Vec<_> = i.bodies.iter().map(|b| (b.closed, b.body.face_count(), measure(&b.body).map(|m| format!("{:.4}", m.volume)).ok())).collect();
         println!("{tag} repair {repair:?} {b:?}");
+        for b in &i.bodies {
+            println!("{tag} CHECK {}", k::probe_check(&b.body));
+        }
         for w in i.warnings.iter().filter(|w| w.contains("solid cannot be made")) {
             println!("{tag} NOTE ...{}", w.chars().rev().take(40).collect::<Vec<_>>().into_iter().rev().collect::<String>());
         }

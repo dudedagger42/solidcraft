@@ -1289,3 +1289,8 @@ pub const STEP_WASHER_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../t
 
 /// Probe only.
 pub static PROBE_VARIANT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
+
+/// Probe only.
+pub fn probe_check(b: &Body) -> String {
+    format!("{:?}", validation::failing_check(b)).chars().take(160).collect()
+}
