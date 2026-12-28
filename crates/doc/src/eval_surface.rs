@@ -2216,7 +2216,7 @@ fn numbered(body: kernel::Body) -> crate::lineage::Traced {
 fn extruded_ends<'a>(plane: &Plane, chains: &'a [Vec<Seg2>], start: f64, end: Option<f64>) -> Vec<crate::sheet_ends::Swept<'a>> {
     let normal = plane.normal();
     let back = |level: f64| -> crate::sheet_ends::Back<'a> { Box::new(move |p| p - normal * level) };
-    chains.iter().map(|chain| crate::sheet_ends::Swept { chain, start: back(start), end: end.map(&back) }).collect()
+    chains.iter().map(|chain| crate::sheet_ends::Swept { chain, start: back(start), end: end.map(back) }).collect()
 }
 
 /// Where the two ends of `chains` turned by `sweep` from the angle `start` about `axis` (a point
