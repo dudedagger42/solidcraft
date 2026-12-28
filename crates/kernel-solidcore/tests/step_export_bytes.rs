@@ -531,3 +531,16 @@ fn the_tiny_knot_span_block_exports_its_knots_scaled_exactly_and_reads_back_as_t
         assert!((got - want).abs() <= 1e-8 * 30.0, "box {lo:?} .. {hi:?}");
     }
 }
+
+/// Scratch, not for a PR.
+#[test]
+fn zz_write_three() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for f in ["solidcore/crates/solidcore-step/tests/fixtures/rounded-cube-conic-corners.step", "tests/step-regressions/wavy_wall_breaks_close_together.step", "tests/step-regressions/block_repaired_to_its_very_gaps.step"] {
+        let imp = step_import(&std::fs::read_to_string(root.join(f)).unwrap()).unwrap();
+        let bodies: Vec<ExportBody> = imp.bodies.iter().map(|b| ExportBody { name: b.name.clone(), body: &b.body, color: b.color }).collect();
+        let name = f.rsplit('/').next().unwrap();
+        let out = step_export_bodies(&bodies, &StepHeader { file_name: name.into(), ..Default::default() }).unwrap();
+        std::fs::write(format!("B:/Claude/mnc/shortcluster/bytes/new_{name}"), out).unwrap();
+    }
+}
