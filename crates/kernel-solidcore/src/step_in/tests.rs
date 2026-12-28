@@ -15461,3 +15461,82 @@ fn a_ball_with_its_seam_off_the_sphere_stays_sound_in_our_own_export() {
         }
     }
 }
+
+/// A quarter of a cone (radius 10, height 15) whose wall is a spline patch, straight up, its
+/// side at the tip shrunk to one point, in a file stating 0.01 mm.
+fn quarter_cone_step() -> String {
+    let k = 5.522847498;
+    let arc = [[10.0, 0.0], [10.0, k], [k, 10.0], [0.0, 10.0]];
+    let mut w = Entities::default();
+    let corner = |w: &mut Entities, p: [f64; 3]| (w.vertex(p), p);
+    let o = corner(&mut w, [0.0; 3]);
+    let a = corner(&mut w, [10.0, 0.0, 0.0]);
+    let b = corner(&mut w, [0.0, 10.0, 0.0]);
+    let tip = corner(&mut w, [0.0, 0.0, 15.0]);
+    let foot: Vec<usize> = arc.iter().map(|[x, y]| step_point(&mut w, [*x, *y, 0.0])).collect();
+    let rows: Vec<String> = foot.iter().map(|p| format!("(#{p},#{})", step_point(&mut w, tip.1))).collect();
+    let wall = w
+        .add(format!("B_SPLINE_SURFACE_WITH_KNOTS('',3,1,({}),.UNSPECIFIED.,.F.,.F.,.F.,(4,4),(2,2),(0.,1.),(0.,1.),.UNSPECIFIED.)", rows.join(",")));
+    let list = foot.iter().map(|p| format!("#{p}")).collect::<Vec<_>>().join(",");
+    let curve = w.add(format!("B_SPLINE_CURVE_WITH_KNOTS('',3,({list}),.UNSPECIFIED.,.F.,.F.,(4,4),(0.,1.),.UNSPECIFIED.)"));
+    let round = w.add(format!("EDGE_CURVE('',#{},#{},#{curve},.T.)", a.0, b.0));
+    let mut line = |from, to| step_line_edge(&mut w, from, to);
+    let (oa, ob, ot, at, bt) = (line(o, a), line(o, b), line(o, tip), line(a, tip), line(b, tip));
+    let mut plane = |z, x| {
+        let axis = w.axis([0.0; 3], z, x);
+        w.add(format!("PLANE('',#{axis})"))
+    };
+    let (below, front, side) =
+        (plane([0.0, 0.0, -1.0], [1.0, 0.0, 0.0]), plane([0.0, -1.0, 0.0], [1.0, 0.0, 0.0]), plane([-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]));
+    let faces = [
+        w.face(&[(round, true), (bt, true), (at, false)], wall),
+        w.face(&[(ob, true), (round, false), (oa, false)], below),
+        w.face(&[(oa, true), (at, true), (ot, false)], front),
+        w.face(&[(ot, true), (bt, false), (ob, false)], side),
+    ];
+    w.solid(&faces).replace("LENGTH_MEASURE(1.E-3)", "LENGTH_MEASURE(1.E-2)")
+}
+
+/// A corner patch whose side at a vertex is not quite a point, but a loop a few µm long that the
+/// vertex's tolerance takes in: our export states an accuracy that takes it in too. A finer one
+/// had the patch refused, "a loop across a closed spline surface's seam without a seam edge", and
+/// left out, and the body came in open (#42543).
+#[test]
+fn a_patch_whose_side_is_nearly_a_point_stays_in_our_own_export() {
+    use solidcore_record::brep::Surface;
+    let imp = step_import(&quarter_cone_step()).unwrap();
+    let volume = measure(&imp.bodies[0].body).unwrap().volume;
+    assert!((volume - 392.7).abs() < 0.5 && imp.bodies[0].closed, "{volume}: {:?}", imp.warnings);
+    for (side, own) in [(0.002, 5e-4), (0.002, 1e-5), (0.0008, 1e-4)] {
+        let mut record = imp.bodies[0].body.record().clone();
+        record.tolerance = own;
+        record.edges.iter_mut().for_each(|e| e.tolerance = own);
+        for v in &mut record.vertices {
+            v.tolerance = if v.point[2] > 10.0 { 2.0 * side } else { own };
+        }
+        // The tip side's two middle points, off the tip: its ends and the edges stay.
+        let mut moved = 0;
+        for f in &mut record.faces {
+            let Surface::Spline { points, .. } = &mut f.surface else { continue };
+            let count = points.len();
+            for row in &mut points[1..count - 1] {
+                for p in row.iter_mut().filter(|p| p[2] > 10.0) {
+                    p[0] += side * std::f64::consts::FRAC_1_SQRT_2;
+                    p[1] += side * std::f64::consts::FRAC_1_SQRT_2;
+                    moved += 1;
+                }
+            }
+        }
+        assert_eq!(moved, 2);
+        let mut body = crate::Body::from_record(record).unwrap();
+        for trip in 0..3 {
+            let what = format!("side {side}, body {own}, trip {trip}");
+            assert_eq!(crate::validation::failing_check(&body).unwrap(), crate::validation::Checked::Passed, "{what}");
+            let imp = step_import(&step_export(&[&body], "Corner").unwrap()).unwrap();
+            assert!(imp.bodies.len() == 1 && imp.bodies[0].closed, "{what}: {:?}", imp.warnings);
+            body = imp.bodies.into_iter().next().unwrap().body;
+            assert_eq!(body.face_count(), 4, "{what}: {:?}", imp.warnings);
+            assert!((measure(&body).unwrap().volume - volume).abs() < 0.05, "{what}");
+        }
+    }
+}
