@@ -15311,6 +15311,144 @@ mod tests {
         (k, s, edge, trim, [0.0, 1.0])
     }
 
+    #[allow(clippy::type_complexity)]
+    fn cost_pair_at(
+        [p, q, r]: [usize; 3],
+        cells: [usize; 2],
+        spans: usize,
+        path: usize,
+        lift: f64,
+        [tall, far]: [f64; 2],
+    ) -> (Kernel, Surface, Curve, Curve, [f64; 2]) {
+        use crate::nurbs::b_spline_surface::BSplineSurface;
+        use crate::nurbs::srf_basic::Surface as NurbSurface;
+        let k = Kernel::default();
+        let knots = |n: usize, p: usize| {
+            let mut u = vec![0.0; p + 1];
+            u.extend((1..n).map(|i| i as f64 / n as f64));
+            u.extend(vec![1.0; p + 1]);
+            u
+        };
+        let greville =
+            |u: &[f64], i: usize, p: usize| u[i + 1..=i + p].iter().sum::<f64>() / p as f64;
+        let (u, v) = (knots(cells[0], p), knots(cells[1], q));
+        let net = (0..u.len() - p - 1)
+            .map(|i| {
+                (0..v.len() - q - 1)
+                    .map(|j| {
+                        let (x, y) = (greville(&u, i, p), greville(&v, j, q));
+                        CPoint::new(
+                            far + 100.0 * x,
+                            far + 100.0 * y,
+                            tall * (8.0 * x * x - 5.0 * x * y * y),
+                            1.0,
+                        )
+                    })
+                    .collect()
+            })
+            .collect();
+        let s = NurbSurface::new(net, p, q, u, v).unwrap();
+        let s = Surface::from(BSplineSurface::from_nurb(s, false));
+        let t = knots(spans, r);
+        let n = t.len() - r - 1;
+        let line = (cells[0] / 2) as f64 / cells[0] as f64;
+        let uv: Vec<Point2> = (0..n)
+            .map(|i| {
+                let g = greville(&t, i, r);
+                let along = 0.02 + 0.95 * g;
+                let noise = if i % 2 == 0 { 1e-15 } else { -1e-15 };
+                match path {
+                    0 => Point2::new(0.05 + 0.85 * g, 0.1 + 0.7 * g * g),
+                    1 => Point2::new(line, along),
+                    2 => Point2::new(along, 1.0),
+                    3 => Point2::new(along, 1.0 + noise),
+                    4 => Point2::new(along, 1.0 - 1e-9),
+                    _ => Point2::new(g, 1.0),
+                }
+            })
+            .collect();
+        let trim = uv.iter().map(|p| CPoint::new(p.x, p.y, 0.0, 1.0)).collect();
+        // (interpolated closely enough that `lift` sets the gap: the edge's points lie on the surface at many spans)
+        let edge = uv
+            .iter()
+            .enumerate()
+            .map(|(i, &p)| {
+                let q = s.evaluate_point(&k, p).unwrap();
+                let up = if i % 7 == 3 { lift } else { 0.0 };
+                CPoint::new(q.x, q.y, q.z + up, 1.0)
+            })
+            .collect();
+        let made = |points: Vec<CPoint>, dim| {
+            Curve::from(BSplineCurve::from_nurb(
+                NurbCurve::new(points, r, t.clone()).unwrap(),
+                dim,
+                false,
+            ))
+        };
+        let (edge, trim) = (made(edge, 3), made(trim, 2));
+        (k, s, edge, trim, [0.0, 1.0])
+    }
+
+    /// Scratch, not for a PR: the reader's own limits (`raise_edges`): an edge's tolerance `held`,
+    /// 1e-2 of it as floor, half of it enough.
+    fn scratch_held(degrees: [usize; 3], cells: [usize; 2], spans: usize) {
+        for far in [0.0, 1000.0] {
+            for tall in [1.0, 1e-2, 1e-4, 1e-7] {
+                for path in [0, 2, 3] {
+                    let (k, s, edge, trim, range) =
+                        cost_pair_at(degrees, cells, spans, path, 0.0, [tall, far]);
+                    let gap = sampled_same_parameter_gap(&k, &s, &edge, &trim, range);
+                    let mut row = String::new();
+                    for held in [1e-7, 1e-6, 1e-5, 1e-3, 1e-2] {
+                        let (floor, cut) = (0.01 * held, [0.5 * held, 0.05]);
+                        let mut ms = [f64::INFINITY; 2];
+                        let mut got = [None; 2];
+                        let mut fell = 0;
+                        for _ in 0..3 {
+                            let before = k.work_counters.same_parameter_bisections();
+                            let start = std::time::Instant::now();
+                            got[0] = trim_same_parameter_gap_bound_near(
+                                &k, &s, &edge, &trim, range, floor, cut,
+                            )
+                            .unwrap();
+                            ms[0] = ms[0].min(start.elapsed().as_secs_f64() * 1e3);
+                            fell = k.work_counters.same_parameter_bisections() - before;
+                            let start = std::time::Instant::now();
+                            got[1] = trim_same_parameter_gap_bound_within(
+                                &k, &s, &edge, &trim, range, floor, cut, None,
+                            )
+                            .unwrap();
+                            ms[1] = ms[1].min(start.elapsed().as_secs_f64() * 1e3);
+                        }
+                        let show =
+                            |g: Option<f64>| g.map_or("none".to_string(), |g| format!("{g:.1e}"));
+                        row += &format!(
+                            " | {held:.0e}: {:.1}/{:.1}{} {}/{}",
+                            ms[0],
+                            ms[1],
+                            if fell > 0 { " FELL" } else { "" },
+                            show(got[0]),
+                            show(got[1])
+                        );
+                    }
+                    println!(
+                        "HELD {degrees:?} spans {spans} far {far} path {path} gap {gap:.1e}{row}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn scratch_held_ruled() {
+        scratch_held([5, 1, 3], [60, 1], 40);
+    }
+
+    #[test]
+    fn scratch_held_spline() {
+        scratch_held([3, 3, 3], [20, 20], 40);
+    }
+
     /// Scratch, not for a PR: the reader's question of a pair, answered both ways, timed.
     fn scratch_cost(degrees: [usize; 3], cells: [usize; 2], spans: usize, lift: f64) {
         for path in 0..6 {
