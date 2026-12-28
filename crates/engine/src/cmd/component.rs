@@ -1446,19 +1446,24 @@ fn paste_new(s: &mut Session, p: &Value) -> Result<Value> {
     if !valid_position(&transform) {
         return Err(bad(cmd, "copy transform exceeds supported numeric range"));
     }
-    // A part moved by a later step was built where it stood before that step. Where its copy can't
-    // be built at the place it has now (its sketch projects another component), the copy starts
+    // A part was built where it stood before any later step or uncaptured move. Where its copy
+    // can't be built at its own place (its sketch projects another component), the copy starts
     // where the part did, and a step brings it to its place (#42663).
-    let start = occ.as_ref().filter(|o| o.parent == parent).and_then(|o| o.base_transform).filter(|start| *start != transform);
+    let start = occ.as_ref().filter(|o| o.parent == parent).map(|o| o.base_transform.unwrap_or(o.transform)).filter(|start| *start != transform);
     let refused = match super::component_clone::paste(s, comp, occ.clone(), transform, parent, p) {
         Err(e) if start.is_some() => e,
         done => return done,
     };
     let Some(start) = start else { return Err(refused) };
-    let Ok(made) = super::component_clone::paste(s, comp, occ, start, parent, p) else { return Err(refused) };
+    let Ok(mut made) = super::component_clone::paste(s, comp, occ, start, parent, p) else { return Err(refused) };
     let copy = made.get("occurrence").and_then(Value::as_u64).ok_or_else(|| bad(cmd, "the copy has no occurrence"))?;
     let step = crate::occurrences::captured_delta_move(copy, &start, &transform).ok_or(refused)?;
-    add_move_step(s, parent, vec![(step, transform)])?;
+    let step = add_move_step(s, parent, vec![(step, transform)])?;
+    if let Some(features) = made.get_mut("features").and_then(Value::as_array_mut) {
+        features.push(json!(step));
+    }
+    // The next copy of the same move checks the design against the model.
+    s.refresh();
     Ok(made)
 }
 
@@ -2405,7 +2410,7 @@ pub(super) fn capture_moves_of(s: &mut Session, ids: &[u64]) -> Result<()> {
 
 /// A Capture Position step of `holder` that moves occurrences it holds, each to the placement
 /// given with its move. The features before the step build with them where they are now.
-fn add_move_step(s: &mut Session, holder: u64, moves: Vec<(CapturedOccurrenceMove, Mat)>) -> Result<()> {
+fn add_move_step(s: &mut Session, holder: u64, moves: Vec<(CapturedOccurrenceMove, Mat)>) -> Result<u64> {
     let doc = s.doc_mut();
     for (step, next) in &moves {
         if let Some(o) = doc.occurrences.iter_mut().find(|o| o.id == step.occurrence) {
@@ -2414,9 +2419,9 @@ fn add_move_step(s: &mut Session, holder: u64, moves: Vec<(CapturedOccurrenceMov
         }
     }
     let moves = moves.into_iter().map(|(step, _)| step).collect();
-    doc.add_feature_in(FeatureKind::CapturePosition { moves, joints: Vec::new() }, None, holder)?;
+    let step = doc.add_feature_in(FeatureKind::CapturePosition { moves, joints: Vec::new() }, None, holder)?;
     s.revision += 1;
-    Ok(())
+    Ok(step)
 }
 
 /// Capture Position for a move just made, without asking (#26617). `moved` lists the occurrences

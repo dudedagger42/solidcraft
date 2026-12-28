@@ -503,6 +503,20 @@ fn a_moved_copy_can_be_copied_again_in_its_shape() {
     same(&s, &[second], Vec3::new(15.0, 90.0, 0.0));
     same(&s, &[third], Vec3::new(15.0, 90.0, 60.0));
     same(&s, &[pasted], Vec3::new(15.0, -10.0, 5.0));
+    // Two of them in one move, and the part itself beside where it was built, also while a move
+    // of it waits to be captured.
+    let both = run(&mut s, "solid.move", json!({"occurrences": [[first], [second]], "copy": true, "translate": [0, 0, 200]}));
+    let both: Vec<u64> = both["occurrences"].as_array().unwrap().iter().map(|o| o.as_u64().unwrap()).collect();
+    same(&s, &[both[0]], Vec3::new(15.0, -10.0, 200.0));
+    same(&s, &[both[1]], Vec3::new(15.0, 90.0, 200.0));
+    let part = component_of(&s, lid);
+    let beside = run(&mut s, "component.paste_new", json!({"component": part, "translate": [0, 30, 0]}));
+    let step = beside["features"].as_array().unwrap().last().unwrap().as_u64().unwrap();
+    assert!(matches!(s.doc.feature(step).unwrap().kind, FeatureKind::CapturePosition { .. }), "{beside}");
+    same(&s, &[beside["occurrence"].as_u64().unwrap()], Vec3::new(-10.0, 20.0, 0.0));
+    run(&mut s, "occurrence.move", json!({"occurrence": lid, "translate": [0, 70, 0], "capture": false}));
+    let waiting = run(&mut s, "component.paste_new", json!({"component": part}))["occurrence"].as_u64().unwrap();
+    same(&s, &[waiting], Vec3::new(-10.0, 60.0, 0.0));
 
     let mut s = Session::default();
     let asm = run(&mut s, "component.create", json!({"name": "Asm", "grounded": false}))["occurrence"].as_u64().unwrap();
@@ -510,11 +524,15 @@ fn a_moved_copy_can_be_copied_again_in_its_shape() {
     let lid = lid_on_a_projected_post(&mut s, holder);
     let inner = copied(&mut s, &[asm, lid], [25, 0, 0]);
     same(&s, &[asm, inner], Vec3::new(15.0, -10.0, 0.0));
-    let twin = copied(&mut s, &[asm], [0, 0, 60]);
+    let twin = copied(&mut s, &[asm], [0, 80, 60]);
     let held: Vec<u64> = s.doc.occurrences.iter().filter(|o| o.parent == component_of(&s, twin)).map(|o| o.id).collect();
     assert_eq!(held.len(), 2);
-    same(&s, &[twin, held[0]], Vec3::new(-10.0, -10.0, 60.0));
-    same(&s, &[twin, held[1]], Vec3::new(15.0, -10.0, 60.0));
+    same(&s, &[twin, held[0]], Vec3::new(-10.0, 70.0, 60.0));
+    same(&s, &[twin, held[1]], Vec3::new(15.0, 70.0, 60.0));
+    // Copied once more, the copied assembly starts where the first one was built.
+    let again = copied(&mut s, &[twin], [100, 0, 0]);
+    let held: Vec<u64> = s.doc.occurrences.iter().filter(|o| o.parent == component_of(&s, again)).map(|o| o.id).collect();
+    same(&s, &[again, held[0]], Vec3::new(90.0, 70.0, 60.0));
 }
 
 /// #42663: the step belongs to the component that holds the copy and moves it in that one's
