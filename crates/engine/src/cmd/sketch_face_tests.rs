@@ -1787,7 +1787,7 @@ fn a_sketch_on_the_far_end_of_a_thickened_extruded_sheet_follows_its_direction()
     let numbers = |s: &Session| edges(s).into_iter().map(|(n, z)| (n.rsplit_once('~').unwrap().1.to_string(), z.round())).collect::<Vec<_>>();
     let named = |z: [f64; 4]| ["1", "2", "3", "4"].iter().map(|n| n.to_string()).zip(z).collect::<Vec<_>>();
     assert_eq!(numbers(&s), named([0.0, 30.0, 15.0, 15.0]), "its start, its end, the lines of its two ends");
-    let mut older = s.doc.clone();
+    let mut older = solidcraft_doc::Document::clone(&s.doc);
     for feature in &mut older.features {
         feature.sheet_end_order = false;
     }
