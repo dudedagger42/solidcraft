@@ -15507,9 +15507,13 @@ fn grooves_that_fail(seed: u64, count: usize) {
         for k in 0..3 {
             let a = q.axes(k);
             let t = [q.over(-200.0, 200.0), q.over(-200.0, 200.0), q.over(-200.0, 200.0)];
+            // (by columns: the three axes, then the shift)
             let m: M4 =
-                [[a[0][0], a[1][0], a[2][0], t[0]], [a[0][1], a[1][1], a[2][1], t[1]], [a[0][2], a[1][2], a[2][2], t[2]], [0.0, 0.0, 0.0, 1.0]];
-            moved_bad += usize::from(tell(&format!("moved {k}"), &super::parallel::placed(body, &m).unwrap()));
+                [[a[0][0], a[0][1], a[0][2], 0.0], [a[1][0], a[1][1], a[1][2], 0.0], [a[2][0], a[2][1], a[2][2], 0.0], [t[0], t[1], t[2], 1.0]];
+            let moved = super::parallel::placed(body, &m).unwrap();
+            let volume = |b: &Body| measure(b).unwrap().volume;
+            assert!(i > 5 || rel(volume(&moved), volume(body)) < 1e-9, "{g:?}: a rigid move changed the volume");
+            moved_bad += usize::from(tell(&format!("moved {k}"), &moved));
         }
     }
     println!(
