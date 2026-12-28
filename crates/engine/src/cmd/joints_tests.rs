@@ -7007,6 +7007,49 @@ fn editing_a_captured_distance_or_angle_keeps_the_joint_drivable() {
     }
 }
 
+/// #43120: features after Capture Position see a jointed part where it stands, also when its joint's
+/// formula has a number without a unit (a millimetre for the joint) in a design in other units, or
+/// in one whose units change later. Capturing again adds no step, and the joint follows `Gap`.
+#[test]
+fn features_after_capture_position_see_a_joint_formula_as_the_joint_reads_it() {
+    for (units, later) in [("in", "in"), ("cm", "cm"), ("mm", "in")] {
+        for (typed, stands, at_wider_gap) in [("Gap + 1", 26.4, 31.48), ("max(Gap / 5, 6)", 6.0, 6.096), ("Gap + 1 mm", 26.4, 31.48)] {
+            let what = format!("{typed} in {units}, then {later}");
+            let mut s = two_cubes();
+            run(&mut s, "component.activate", json!({"component": "root"}));
+            run(&mut s, "document.units", json!({"units": units}));
+            run(&mut s, "parameters.add", json!({"name": "Gap", "expression": "1 in"}));
+            run(
+                &mut s,
+                "joint.create",
+                json!({"type": "slider", "a": {"face": [5, 5, 10]}, "b": {"face": [25, 5, 0]}, "values": [typed], "name": "Rail"}),
+            );
+            assert_eq!(run(&mut s, "component.capture_position", json!({}))["joints"], json!(1), "{what}");
+            assert_eq!(run(&mut s, "component.capture_position", json!({}))["joints"], json!(0), "{what}: captured again");
+            // 20 x 20 x 50 mm from the top of A up: all of B is in it, up to a travel of 40 mm.
+            run(
+                &mut s,
+                "solid.box",
+                json!({"length": "20 mm", "width": "20 mm", "height": "50 mm", "corner": ["0 mm", "0 mm", "10 mm"], "operation": "new", "body_name": "Block"}),
+            );
+            let tool = s.occurrence_bodies(&[occ(&s, "B")], true).unwrap().remove(0);
+            run(&mut s, "solid.combine", json!({"target": "Block", "tools": [tool], "operation": "cut", "keep_tools": true}));
+            run(&mut s, "document.units", json!({"units": later}));
+            for (gap, travel) in [("1 in", stands), ("1.2 in", at_wider_gap)] {
+                run(&mut s, "parameters.change", json!({"name": "Gap", "expression": gap}));
+                let mut reopened = Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap());
+                reopened.refresh();
+                for s in [&s, &reopened] {
+                    let at = place(s, "B", Vec3::new(25.0, 5.0, 0.0));
+                    assert!(near(at, Vec3::new(5.0, 5.0, 10.0 + travel)), "{what}, Gap = {gap}: B at {at:?}");
+                    let left = solidcraft_kernel::measure(&s.model.state().body("Block").unwrap().body).unwrap().volume;
+                    assert!((left - 19_000.0).abs() < 1e-6, "{what}, Gap = {gap}: {left} mm3 of the block left");
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn capture_position_joint_exprs_sync_redefine_revert_and_legacy_captured() {
     let mut s = two_cubes();
