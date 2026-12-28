@@ -15439,6 +15439,55 @@ mod tests {
         }
     }
 
+    /// Scratch, not for a PR: as `scratch_held`, everything made afresh for each measurement, so
+    /// nothing kept from one shortens another.
+    #[test]
+    fn scratch_fresh() {
+        for (degrees, cells) in [([5, 1, 3], [60, 1]), ([3, 3, 3], [20, 20])] {
+            for tall in [1.0, 1e-2, 1e-4] {
+                for path in [0, 2, 3] {
+                    let make = || cost_pair_at(degrees, cells, 40, path, 0.0, [tall, 0.0]);
+                    let (k, s, edge, trim, range) = make();
+                    let gap = sampled_same_parameter_gap(&k, &s, &edge, &trim, range);
+                    let pair = TrimPair::of(&k, &s, &edge, &trim, range).unwrap().unwrap();
+                    let off =
+                        bisection_residual(&k, &s, &pair.net, nurbs_uv_box(&pair.wn)).unwrap();
+                    let mut row = String::new();
+                    for held in [1e-8, 1e-7, 3e-7, 1e-6, 1e-5, 1e-3] {
+                        let (floor, cut) = (0.01 * held, [0.5 * held, 0.05]);
+                        let (k, s, edge, trim, range) = make();
+                        let start = std::time::Instant::now();
+                        let new = trim_same_parameter_gap_bound_near(
+                            &k, &s, &edge, &trim, range, floor, cut,
+                        )
+                        .unwrap();
+                        let new_ms = start.elapsed().as_secs_f64() * 1e3;
+                        let fell = k.work_counters.same_parameter_bisections();
+                        let (k, s, edge, trim, range) = make();
+                        let start = std::time::Instant::now();
+                        let old = trim_same_parameter_gap_bound_within(
+                            &k, &s, &edge, &trim, range, floor, cut, None,
+                        )
+                        .unwrap();
+                        let old_ms = start.elapsed().as_secs_f64() * 1e3;
+                        let show =
+                            |g: Option<f64>| g.map_or("none".to_string(), |g| format!("{g:.4e}"));
+                        row += &format!(
+                            " | {held:.0e}: {new_ms:.1}/{old_ms:.1}{} {}/{}",
+                            if fell > 0 { " FELL" } else { "" },
+                            show(new),
+                            show(old)
+                        );
+                    }
+                    println!(
+                        "FRESH {degrees:?} path {path} gap {gap:.1e} slack {:.1e}+{off:?}{row}",
+                        pair.c_slack
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn scratch_held_ruled() {
         scratch_held([5, 1, 3], [60, 1], 40);
