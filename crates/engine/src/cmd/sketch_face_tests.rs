@@ -1693,6 +1693,7 @@ fn turned_sheet_with_a_peg(curve: &str, angle: Value, pick: Vec3, moved: bool) -
 /// again, with its model or without.
 #[test]
 fn a_sketch_on_an_end_of_a_thickened_turned_sheet_stays_on_that_end() {
+    use cad_geom::det::DetMath;
     let axis = Vec3::new(0.0, -10.0, 0.0);
     // On the sheet's end at `turn` degrees; its outward normal, `sign` being the way it is turned to.
     let on = |x: f64, r: f64, turn: f64| {
