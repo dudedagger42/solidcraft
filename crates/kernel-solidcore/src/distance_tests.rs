@@ -418,60 +418,78 @@ fn a_misread_shared_part_is_not_taken_for_an_overlap() {
     }
 }
 
-/// Scratch: what each limit of the first look costs.
+/// Scratch: main's order: the whole certificate first.
+fn zz_main(a: &Body, b: &Body, look: Option<Option<bool>>) -> bool {
+    if look == Some(Some(true)) {
+        return false;
+    }
+    let disjoint = || look.unwrap_or_else(|| interiors_disjoint(a, b));
+    for (first, second) in [(a, b), (b, a)] {
+        let shared = crate::validating(crate::Validation::EachStep, || crate::boolean(first, second, crate::BoolOp::Intersect)).0;
+        match shared.and_then(|part| part.map(|p| crate::measure_mass(&p).map(|m| (m, p))).transpose()) {
+            Ok(Some((part, body))) if !only_touch(&part, &body, (a, b), 0.0).unwrap() => {
+                if misread(&part, &body, a, b).is_none() {
+                    return disjoint() != Some(true);
+                }
+            }
+            Ok(_) => return false,
+            Err(_) => {}
+        }
+    }
+    disjoint() == Some(false)
+}
+
+/// Scratch: what each limit of the first look costs, beside main.
+fn zz_run(what: &str, bodies: &[Body]) {
+    let pairs = crate::ops::overlapping_piece_pairs(bodies);
+    let mut out = Vec::new();
+    for limit in [Some(0), Some(256), Some(512), Some(640), Some(768), Some(896), Some(1024), None, Some(256), Some(1024), None] {
+        let at = std::time::Instant::now();
+        let (mut apart, mut dry, mut over) = (0, 0, 0);
+        for p in &pairs {
+            let (a, b) = (&bodies[p[0]], &bodies[p[1]]);
+            let look = match limit {
+                Some(0) => None,
+                limit => interiors_disjoint_within(a, b, limit),
+            };
+            apart += usize::from(look == Some(Some(true)));
+            dry += usize::from(look.is_none());
+            over += usize::from(zz_main(a, b, look));
+        }
+        let name = limit.map_or("main".to_owned(), |l| if l == 0 { "boolean first".to_owned() } else { l.to_string() });
+        out.push(format!("LOCAL {what}: {name}: {:?}, of {} pairs {apart} apart, {dry} ran out, {over} overlap", at.elapsed(), pairs.len()));
+    }
+    println!("{}", out.join("\n"));
+}
+
 #[test]
-fn zz_first_look_limits() {
+fn zz_limits_blocks() {
+    let grid = || (0..100).map(|k| (f64::from(k % 10) * 10.0, f64::from(k / 10) * 10.0));
+    zz_run("100 blocks", &grid().map(|(x, y)| box_solid(v(x, y, 0.0), v(x + 10.0, y + 10.0, 10.0)).unwrap()).collect::<Vec<_>>());
+    // Turned blocks, whose boxes meet more often than they do.
+    let turned = |k: f64| {
+        use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2};
+        let (c, s) = (0.5_f64.cos() * 10.0, 0.5_f64.sin() * 10.0);
+        let o = Vec2::new(k * c, k * s);
+        let p = [o, Vec2::new(o.x + c, o.y + s), Vec2::new(o.x + c - s, o.y + s + c), Vec2::new(o.x - s, o.y + c)];
+        let segs = (0..4).map(|i| Seg2::Line { a: p[i], b: p[(i + 1) % 4] }).collect();
+        crate::extrude(&Plane::XY, &[Region2 { outer: Loop2 { segs }, holes: vec![] }], 0.0, 8.0).unwrap().remove(0)
+    };
+    zz_run("30 turned blocks in a row", &(0..30).map(|k| turned(f64::from(k))).collect::<Vec<_>>());
+}
+
+#[test]
+fn zz_limits_rods() {
+    // 25 rods: 72 pairs.
+    let rods: Vec<Body> =
+        (0..25).map(|k| cylinder(v(f64::from(k % 5) * 10.0, f64::from(k / 5) * 10.0, 0.0), v(0.0, 0.0, 1.0), 5.0, 10.0).unwrap()).collect();
+    zz_run("25 rods", &rods);
+}
+
+#[test]
+fn zz_limits_stars_and_sides() {
     use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2};
     use std::f64::consts::{FRAC_PI_2, TAU};
-    use std::time::Instant;
-    let run = |what: &str, bodies: Vec<Body>| {
-        let pairs = crate::ops::overlapping_piece_pairs(&bodies);
-        let of = |p: &[usize; 2]| (&bodies[p[0]], &bodies[p[1]]);
-        let mut need: Vec<usize> = Vec::new();
-        for limit in [128, 256, 512, 1024, 2048] {
-            let at = Instant::now();
-            let ran: Vec<Option<Option<bool>>> = pairs.iter().map(|p| interiors_disjoint_within(of(p).0, of(p).1, Some(limit))).collect();
-            let look = at.elapsed();
-            need.push(ran.iter().filter(|r| **r == Some(Some(true))).count());
-            println!(
-                "LOCAL {what}: {} pairs, limit {limit}: {look:?}, {} apart, {} ran out",
-                pairs.len(),
-                need.last().unwrap(),
-                ran.iter().filter(|r| r.is_none()).count()
-            );
-        }
-        let at = Instant::now();
-        for p in &pairs {
-            let _ = crate::boolean(of(p).0, of(p).1, crate::BoolOp::Intersect);
-        }
-        let boolean = at.elapsed();
-        let list: Vec<&Body> = bodies.iter().collect();
-        for round in 0..3 {
-            let at = Instant::now();
-            let found = first_overlap(&list, 0.0).unwrap();
-            println!("LOCAL {what}: booleans {boolean:?}, compared (round {round}) {found:?} {:?}", at.elapsed());
-        }
-    };
-    let whole = |what: &str, bodies: &[Body]| {
-        let at = Instant::now();
-        let sure = crate::ops::overlapping_piece_pairs(bodies)
-            .iter()
-            .filter(|p| interiors_disjoint(&bodies[p[0]], &bodies[p[1]]) == Some(true))
-            .count();
-        println!("LOCAL {what}: whole certificate {:?}, {sure} apart", at.elapsed());
-    };
-    let grid = || (0..100).map(|k| (f64::from(k % 10) * 10.0, f64::from(k / 10) * 10.0));
-    let blocks: Vec<Body> = grid().map(|(x, y)| box_solid(v(x, y, 0.0), v(x + 10.0, y + 10.0, 10.0)).unwrap()).collect();
-    whole("100 blocks", &blocks);
-    run("100 blocks", blocks);
-    let plate: Vec<Body> = std::iter::once(box_solid(v(-10.0, -10.0, 10.0), v(130.0, 130.0, 15.0)).unwrap())
-        .chain((0..49).map(|k| cylinder(v(f64::from(k % 7) * 20.0, f64::from(k / 7) * 20.0, 0.0), v(0.0, 0.0, 1.0), 4.0, 10.0).unwrap()))
-        .collect();
-    whole("a plate on 49 posts", &plate);
-    run("a plate on 49 posts", plate);
-    let rods: Vec<Body> = grid().map(|(x, y)| cylinder(v(x, y, 0.0), v(0.0, 0.0, 1.0), 5.0, 10.0).unwrap()).collect();
-    whole("100 rods", &rods);
-    run("100 rods", rods);
     let star = |x: f64| {
         let side = |(k, (dx, y)): (i32, (f64, f64))| Seg2::Arc {
             center: Vec2::new(x + dx, y),
@@ -482,21 +500,18 @@ fn zz_first_look_limits() {
         let segs = (0..).zip([(10.0, 10.0), (-10.0, 10.0), (-10.0, -10.0), (10.0, -10.0)]).map(side).collect();
         crate::extrude(&Plane::XY, &[Region2 { outer: Loop2 { segs }, holes: vec![] }], 0.0, 8.0).unwrap().remove(0)
     };
-    for gap in [0.0, 1e-7, 1e-5] {
-        run(&format!("stars {gap}"), vec![star(0.0), star(20.0 + gap)]);
-    }
+    zz_run("stars 1e-7", &[star(0.0), star(20.0 + 1e-7)]);
+    zz_run("stars 2 mm in", &[star(0.0), star(18.0)]);
     let poly = |n: u32, r: f64| Loop2 {
         segs: {
             let p = |k: u32| Vec2::new(r * (f64::from(k) * TAU / f64::from(n)).cos(), r * (f64::from(k) * TAU / f64::from(n)).sin());
             (0..n).map(|k| Seg2::Line { a: p(k), b: p((k + 1) % n) }).collect()
         },
     };
-    let block = |region: Region2, z: f64| crate::extrude(&Plane::XY, &[region], z, 10.0).unwrap().remove(0);
+    let block = |region: Region2, z: f64| crate::extrude(&Plane::XY, &[region], z, z + 10.0).unwrap().remove(0);
     for n in [40, 160, 300] {
-        let housing = || block(Region2 { outer: poly(4, 120.0), holes: vec![poly(n, 50.0)] }, 0.0);
-        run(&format!("{n} sides, insert"), vec![housing(), block(Region2 { outer: poly(n, 49.0), holes: vec![] }, 0.0)]);
-        let flush = vec![housing(), block(Region2 { outer: poly(n, 60.0), holes: vec![] }, 10.0)];
-        whole(&format!("{n} sides, lid on top"), &flush);
-        run(&format!("{n} sides, lid on top"), flush);
+        let housing = block(Region2 { outer: poly(4, 120.0), holes: vec![poly(n, 50.0)] }, 0.0);
+        zz_run(&format!("{n} sides, insert"), &[housing.clone(), block(Region2 { outer: poly(n, 49.0), holes: vec![] }, 0.0)]);
+        zz_run(&format!("{n} sides, lid on top"), &[housing, block(Region2 { outer: poly(n, 60.0), holes: vec![] }, 10.0)]);
     }
 }
