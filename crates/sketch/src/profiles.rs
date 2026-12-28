@@ -2354,7 +2354,7 @@ enum Turns {
 /// [`island_loops`], found again with [`Turns::ByPieces`] where that brings an area back (#38165),
 /// and without the curves drawn a second time a hair off the first ([`Drawings`], #38512) where
 /// that does, or leaves the same area without the crumbs between the two drawings. Regions found
-/// whole at first stay as they are.
+/// whole at first stay as they are, and none are run together ([`keeps_areas_apart`]).
 fn island_drawn_once(sk: &Sketch, curves: &[usize], max_edges: usize) -> Island {
     let all = island_loops(sk, curves, max_edges, Turns::ByCurves);
     let free_form = |ci: &&usize| {
@@ -2384,7 +2384,7 @@ fn island_drawn_once(sk: &Sketch, curves: &[usize], max_edges: usize) -> Island 
         // A loop that goes from one drawing over to the other crosses itself: its body is a crumb.
         let whole_again =
             leave_out == LeaveOut::Crossing && one.whole && !all.whole && one.loops.len() <= all.loops.len() && area(&one) >= area(&all) - strip;
-        (!one.incomplete && (found_again || without_crumbs || whole_again)).then_some(one)
+        (!one.incomplete && (found_again || without_crumbs || whole_again) && keeps_areas_apart(&all, &one, crumb)).then_some(one)
     });
     let Some(mut one) = found else { return all };
     // A pick saved with the names of the second drawing's curves still finds its area.
@@ -2402,6 +2402,31 @@ fn island_drawn_once(sk: &Sketch, curves: &[usize], max_edges: usize) -> Island 
         }
     }
     one
+}
+
+/// Whether no two areas of `all`, but for a `crumb`, lie in one area of `one`, the search without
+/// the curves drawn twice. A curve that stays can have ended at one left out: it then stops short
+/// of the other drawing, and the areas on its two sides run together through the gap (#42633).
+fn keeps_areas_apart(all: &Island, one: &Island, crumb: impl Fn(&IslandLoop) -> bool) -> bool {
+    // The smallest first, so that a point of a loop can be chosen outside the ones in it.
+    fn areas<'a>(island: &'a Island, crumb: &impl Fn(&IslandLoop) -> bool) -> Vec<&'a IslandLoop> {
+        let mut loops: Vec<&IslandLoop> = island.loops.iter().filter(|l| !crumb(l)).collect();
+        loops.sort_by(|a, b| a.area.total_cmp(&b.area));
+        loops
+    }
+    let holds = |l: &IslandLoop, p: Vec2| l.bounds.contains(p) && l.poly.contains(p);
+    let after = areas(one, &crumb);
+    let mut before: Vec<(&IslandLoop, Vec2)> = Vec::new();
+    let mut taken = HashSet::new();
+    for l in areas(all, &crumb) {
+        let holes = before.iter().filter(|(_, p)| holds(l, *p)).map(|(inner, _)| inner.lp.clone()).collect();
+        let p = Region2 { outer: l.lp.clone(), holes }.interior_point();
+        before.push((l, p));
+        if after.iter().position(|o| holds(o, p)).is_some_and(|at| !taken.insert(at)) {
+            return false;
+        }
+    }
+    true
 }
 
 /// One island's closed loops, and whether its search was cut short.

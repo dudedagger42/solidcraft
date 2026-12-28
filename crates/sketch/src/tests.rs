@@ -8406,6 +8406,60 @@ fn outlines_drawn_twice_up_to_five_thousandths_apart_keep_their_area() {
     assert!(lost.is_empty(), "{} lost:\n{}", lost.len(), lost.join("\n"));
 }
 
+/// #42633: a plate with a small block on its top edge and a curved side beside it, the block's top
+/// and the curved side drawn again `gap` lower. The line down the block's side ends at the second
+/// drawing, so without that one it stops short of the first. The block, the plate and the area
+/// under the second curve are areas of their own.
+#[test]
+fn areas_divided_by_a_line_that_ends_at_a_second_drawing_stay_apart() {
+    for gap in [0.0005, 0.0011, 0.003] {
+        let mut sk = Sketch::new();
+        let line = |sk: &mut Sketch, a: (f64, f64), b: (f64, f64)| {
+            sk.add_line(v(a.0, a.1), v(b.0, b.1), None, None, None).unwrap();
+        };
+        let curve = |sk: &mut Sketch, right: f64, down: f64| {
+            let through = [
+                (73.0, 15.0),
+                (73.0, 20.0),
+                (70.0, 28.0),
+                (66.0, 29.0),
+                (63.0, 29.6),
+                (61.0, 28.0),
+                (60.0, 26.0),
+                (59.0, 24.0),
+                (56.0, 22.99),
+                (51.9994, 23.0),
+            ];
+            let pts = through.map(|(x, y)| sk.add_point(v(x - right, y - down), None).unwrap()).to_vec();
+            let knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 2.0, 2.0, 2.0, 3.0, 3.0, 3.0, 3.0].to_vec();
+            let nurbs = Some(crate::Nurbs { knots, weights: Vec::new() });
+            sk.add_curve(CurveKind::Spline { pts, control: true, degree: 3, periodic: false, nurbs, handles: Vec::new() }, None).unwrap();
+        };
+        let (side, top) = (51.999385, 23.0 - gap);
+        for (a, b) in [((40.0, 19.0), (5.0, 19.0)), ((5.0, 19.0), (5.0, 0.0)), ((5.0, 0.0), (73.0, 0.0)), ((40.0, 23.0), (40.0, 19.0))] {
+            line(&mut sk, a, b);
+        }
+        line(&mut sk, (51.9994, 23.0), (40.0, 23.0));
+        curve(&mut sk, 0.0, 0.0);
+        line(&mut sk, (73.0, 0.0), (73.0, 15.0));
+        line(&mut sk, (side, top), (side, 20.003));
+        line(&mut sk, (72.0, 15.0 - gap), (66.0, 20.003));
+        line(&mut sk, (side, 20.003003), (66.0, 20.003003));
+        line(&mut sk, (72.999985, 15.0 - gap), (72.0, 15.0 - gap));
+        curve(&mut sk, 0.000015, gap);
+        for (a, b) in [((side, top), (40.0, 23.0)), ((side, 20.003), (39.999385, 20.003)), ((40.0, 23.0), (52.0, 23.0)), ((52.0, 23.0), (40.0, 23.0))]
+        {
+            line(&mut sk, a, b);
+        }
+        let areas: Vec<f64> = sorted_areas(&find_profiles(&sk)).into_iter().filter(|a| *a > 1.0).collect();
+        // The block is 11.999385 wide, and its top falls by `gap` from one side to the other.
+        let block = 11.999385 * (2.997 - gap / 2.0);
+        assert_eq!(areas.len(), 3, "{gap}: {areas:?}");
+        assert!((areas[0] - block).abs() < 1e-4, "{gap}: {areas:?} for {block}");
+        assert!((areas[2] - 1305.1).abs() < 0.1, "{gap}: {areas:?}");
+    }
+}
+
 /// #38512: a layer 0.004 mm thick under a free-form top, drawn as a second curve that never
 /// crosses the first, is a region of its own: it was drawn, unlike the crumbs of a second outline.
 #[test]
