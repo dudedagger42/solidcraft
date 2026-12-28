@@ -198,6 +198,14 @@ fn stay_report(report: &solidcore_ops::heal::HealReport) {
     }
 }
 
+/// Scratch, not for a PR: the whole-body lines of the second check, with their values.
+fn stay_second(out: &Body) {
+    let Some(check) = crate::validation::known_check(out) else { return stay_body("second check not known") };
+    for line in check.text.lines().take(12) {
+        stay_body(&format!("second check: {line}"));
+    }
+}
+
 /// [`heal_given_check`], run.
 fn tolerance_heal_of(
     body: &Body,
@@ -278,6 +286,7 @@ fn tolerance_heal_of(
     })?;
     if let Some(why) = worse(before, check.as_ref()) {
         stay_body(&format!("dropped: {why}"));
+        stay_second(&out);
         log::debug!(target: "repair", "tolerance heal not kept: {why}");
         return Ok(None);
     }
@@ -301,6 +310,7 @@ fn tolerance_heal_of(
         };
         if let Some(why) = own.map_or(Some("SMLib's check passes the body".to_string()), |own| worse_than(own, check.as_ref())) {
             stay_body(&format!("dropped: {why}"));
+            stay_second(&out);
             log::debug!(target: "repair", "tolerance heal not kept: {why}");
             return Ok(None);
         }

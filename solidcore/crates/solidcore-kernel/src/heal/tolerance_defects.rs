@@ -4446,6 +4446,10 @@ pub fn heal_short_edges_and_slivers(
     }
     super::coincident_edges::rebuild_degenerate_trims_on_valid_edges(k, b, env, &mut healed)?;
     let edges = b.edge_list().to_vec();
+    // Scratch, not for a PR: a file of this name leaves the tightening out.
+    if std::path::Path::new("B:/Claude/mnc/shortcluster/NO_TIGHT").exists() {
+        return Ok(healed);
+    }
     let tightened = super::bad_gaps::tighten_wide_tolerances(k, b, edges)?;
     (healed.tightened_edges, healed.tightened_vertices) = (tightened.edges, tightened.vertices);
     healed.tightened_tolerances = tightened.body;

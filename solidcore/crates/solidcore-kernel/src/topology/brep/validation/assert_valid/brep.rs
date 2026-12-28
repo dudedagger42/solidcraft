@@ -127,7 +127,12 @@ pub(super) fn brep(
 
     // Check that the infinite region is actually the correct one.
     let query = BrepQuery::of_brep(b);
-    let found = crate::error::ignored(p9::find_infinite_region(k, b, &query, None, None))?;
+    let found = p9::find_infinite_region(k, b, &query, None, None);
+    // Scratch, not for a PR: what test 8 swallows.
+    if !matches!(&found, Ok(r) if *r == b.infinite_region()) {
+        eprintln!("[debug stay] SmBrep #8 fails: {found:?}, the infinite region is {:?}, {num_regions} regions", b.infinite_region());
+    }
+    let found = crate::error::ignored(found)?;
     rtn &= found.is_some();
     let found = found.flatten();
     let ok = !cx.rep.need(0) || found == b.infinite_region();

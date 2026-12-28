@@ -16286,9 +16286,15 @@ fn a_tiny_edge_whose_neighbours_hold_enough_needs_no_more_tolerance() {
 fn zz_stay_folder() {
     let mut files: Vec<_> = std::fs::read_dir("B:/Claude/mnc/shortcluster/stay-in").unwrap().map(|f| f.unwrap().path()).collect();
     files.sort();
-    for f in files {
-        eprintln!("[debug stay] FILE {}", f.file_name().unwrap().to_string_lossy());
-        let (bodies, issues) = healed_import(&std::fs::read_to_string(&f).unwrap());
+    let off = std::path::Path::new("B:/Claude/mnc/shortcluster/NO_TIGHT");
+    for (f, tight) in files.iter().flat_map(|f| [(f, true), (f, false)]) {
+        if tight {
+            let _ = std::fs::remove_file(off);
+        } else {
+            std::fs::write(off, "").unwrap();
+        }
+        eprintln!("[debug stay] FILE {} tightening {tight}", f.file_name().unwrap().to_string_lossy());
+        let (bodies, issues) = healed_import(&std::fs::read_to_string(f).unwrap());
         for b in &bodies {
             eprintln!("[debug stay] RESULT {} faces, {} edges, {} vertices", b.body.face_count(), b.body.edge_count(), b.body.vertex_count());
         }
