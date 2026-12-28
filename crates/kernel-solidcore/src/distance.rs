@@ -864,6 +864,15 @@ pub fn segment_closest(start: Vec3, end: Vec3, body: &Body, to: Members) -> Resu
 /// `Some(false)` when real interior overlap is proved, and `None` for mesh bodies, conversion
 /// errors, or undecided geometry.
 pub fn interiors_disjoint(a: &Body, b: &Body) -> Option<bool> {
+    interiors_disjoint_by(a, b, solidcore_ops::Body::interiors_disjoint)
+}
+
+/// [`interiors_disjoint`], asking `test` of two bodies no other kernel holds.
+fn interiors_disjoint_by(
+    a: &Body,
+    b: &Body,
+    test: fn(&solidcore_ops::Body, &solidcore_ops::Body) -> solidcore_ops::Result<Option<bool>>,
+) -> Option<bool> {
     // Two bodies one other kernel holds: its answer, when it gives one, so no record is made.
     if let (Some(ha), Some(hb)) = (a.held_body(), b.held_body())
         && ha.backend() == hb.backend()
@@ -879,7 +888,7 @@ pub fn interiors_disjoint(a: &Body, b: &Body) -> Option<bool> {
         return None;
     };
     let ((ops_a, _), (ops_b, _)) = (&*form_a, &*form_b);
-    ops_a.interiors_disjoint(ops_b).ok().flatten()
+    test(ops_a, ops_b).ok().flatten()
 }
 
 /// The first two of `bodies` (their positions, the lower first) that are solids sharing material.
@@ -1075,17 +1084,21 @@ fn deepest(shared: &Body, solid: &Body) -> Result<f64> {
 
 /// Whether two solids share material when sewn at `tol` ([`first_overlap`]).
 fn share_material(a: &Body, b: &Body, tol: f64) -> Result<bool> {
-    let disjoint = interiors_disjoint(a, b);
-    if disjoint == Some(true) {
+    // Round walls that all but touch keep the certificate searching for many seconds, and often
+    // leave it open even so, where the boolean takes a tenth of a second (#42836). So that search
+    // waits until its answer counts: for an overlap the boolean finds, or a pair it fails on.
+    let first_look = interiors_disjoint_by(a, b, solidcore_ops::Body::interiors_disjoint_first_look);
+    if first_look == Some(true) {
         return Ok(false);
     }
+    let disjoint = || first_look.or_else(|| interiors_disjoint(a, b));
     // The certificate leaves most curved overlaps open: the part the two share decides. The boolean
     // can fail or misread a pair in one order of the two only (#31908), so the other is tried too.
     for (first, second) in [(a, b), (b, a)] {
         let shared = crate::validating(crate::Validation::EachStep, || crate::boolean(first, second, crate::BoolOp::Intersect)).0;
         match shared.and_then(|part| part.map(|p| crate::measure_mass(&p).map(|m| (m, p))).transpose()) {
             Ok(Some((part, body))) if !only_touch(&part, &body, (a, b), tol)? => match misread(&part, &body, a, b) {
-                None => return Ok(true),
+                None => return Ok(disjoint() != Some(true)),
                 Some(why) => log::debug!("overlap: {why}"),
             },
             Ok(_) => return Ok(false),
@@ -1093,7 +1106,7 @@ fn share_material(a: &Body, b: &Body, tol: f64) -> Result<bool> {
             Err(e) => log::debug!("overlap: the part two solids share could not be made: {e}"),
         }
     }
-    Ok(disjoint == Some(false))
+    Ok(disjoint() == Some(false))
 }
 
 /// Why `shared`, measured as `part`, can't be what `a` and `b` share, or can't be checked. One as

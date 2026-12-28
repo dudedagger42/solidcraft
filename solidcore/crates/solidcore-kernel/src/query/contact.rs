@@ -83,7 +83,7 @@ pub const MAX_PAIRS: usize = 1 << 16;
 /// close beside each other need finer pieces before the clearance is decided.
 pub const MAX_CONTACT_PAIRS: usize = 1 << 18;
 
-/// The pairs [`meets_prepared`] walks before it tries the radial gap.
+/// The pairs [`meets_searched`] walks before it tries the radial gap.
 const FIRST_CONTACT_PAIRS: usize = 1 << 12;
 
 /// The times a witness is moved to the other surface's closest point and back.
@@ -1381,6 +1381,27 @@ pub fn meets_prepared(
     b: &mut Brep,
     tol: f64,
 ) -> Result<Contact> {
+    meets_searched(k, a, pa, b, tol, Search::Whole)
+}
+
+/// How far [`meets_searched`] takes the pairs of face pieces.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Search {
+    /// Up to [`FIRST_CONTACT_PAIRS`], and the radial gap.
+    FirstPairs,
+    /// Up to [`MAX_CONTACT_PAIRS`], which can take many seconds.
+    Whole,
+}
+
+/// [`meets_prepared`], undecided where `search` ends before the answer.
+fn meets_searched(
+    k: &Kernel,
+    a: &mut Brep,
+    pa: &Prepared,
+    b: &mut Brep,
+    tol: f64,
+    search: Search,
+) -> Result<Contact> {
     if !(tol.is_finite() && tol > 0.0) {
         return Err(SolidError::invalid_input(
             OP,
@@ -1412,6 +1433,8 @@ pub fn meets_prepared(
             upper: first.1,
             witness: first.2,
         });
+    } else if search == Search::FirstPairs {
+        first
     } else {
         bracket(
             k,
@@ -2748,6 +2771,27 @@ fn directed_penetration(
 /// `InvalidInput` for a body without faces; those of the underlying queries and cancellation
 /// checks.
 pub fn interiors_disjoint(k: &Kernel, a: &mut Brep, b: &mut Brep) -> Result<Verdict> {
+    interiors_disjoint_searched(k, a, b, Search::Whole)
+}
+
+/// [`interiors_disjoint`] without the long search of its stage 1, for a caller that has another
+/// test to ask first. That search takes many seconds where curved faces all but touch, and often
+/// ends undecided. Every other stage runs whole, so an answer other than
+/// [`Verdict::Undecided`] is as certified.
+///
+/// # Errors
+///
+/// Those of [`interiors_disjoint`].
+pub fn interiors_disjoint_first_look(k: &Kernel, a: &mut Brep, b: &mut Brep) -> Result<Verdict> {
+    interiors_disjoint_searched(k, a, b, Search::FirstPairs)
+}
+
+fn interiors_disjoint_searched(
+    k: &Kernel,
+    a: &mut Brep,
+    b: &mut Brep,
+    search: Search,
+) -> Result<Verdict> {
     if !is_manifold_solid(a)?
         || !is_manifold_solid(b)?
         || no_unsure_region(a).is_err()
@@ -2772,7 +2816,7 @@ pub fn interiors_disjoint(k: &Kernel, a: &mut Brep, b: &mut Brep) -> Result<Verd
     let pa = Prepared::new(k, a, origin)?;
 
     // Stage 1: certified strict separation (disjoint boundaries and no containment).
-    if meets_prepared(k, a, &pa, b, 1e-9)?.verdict == Verdict::No {
+    if meets_searched(k, a, &pa, b, 1e-9, search)?.verdict == Verdict::No {
         return Ok(Verdict::Yes);
     }
 
