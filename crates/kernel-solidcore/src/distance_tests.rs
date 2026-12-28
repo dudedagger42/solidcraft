@@ -417,3 +417,34 @@ fn a_misread_shared_part_is_not_taken_for_an_overlap() {
         }
     }
 }
+
+#[test]
+fn zz_many_that_touch() {
+    let time = |what: &str, bodies: Vec<Body>| {
+        let pairs = crate::ops::overlapping_piece_pairs(&bodies);
+        let at = std::time::Instant::now();
+        let sure = pairs.iter().filter(|[i, j]| interiors_disjoint(&bodies[*i], &bodies[*j]) == Some(true)).count();
+        let proof = at.elapsed();
+        let at = std::time::Instant::now();
+        let none = pairs.iter().filter(|[i, j]| matches!(crate::boolean(&bodies[*i], &bodies[*j], crate::BoolOp::Intersect), Ok(None))).count();
+        let boolean = at.elapsed();
+        let list: Vec<&Body> = bodies.iter().collect();
+        let at = std::time::Instant::now();
+        let found = first_overlap(&list, 0.0).unwrap();
+        println!(
+            "LOCAL {what}: {} pairs, certificate {proof:?} ({sure} apart), boolean {boolean:?} ({none} nothing shared), first_overlap {found:?} {:?}",
+            pairs.len(),
+            at.elapsed()
+        );
+    };
+    let grid = || (0..100).map(|k| (f64::from(k % 10) * 10.0, f64::from(k / 10) * 10.0));
+    time("100 blocks side by side", grid().map(|(x, y)| box_solid(v(x, y, 0.0), v(x + 10.0, y + 10.0, 10.0)).unwrap()).collect());
+    time("100 rods side by side", grid().map(|(x, y)| cylinder(v(x, y, 0.0), v(0.0, 0.0, 1.0), 5.0, 10.0).unwrap()).collect());
+    time(
+        "a plate on 49 posts",
+        std::iter::once(box_solid(v(-10.0, -10.0, 10.0), v(130.0, 130.0, 15.0)).unwrap())
+            .chain((0..49).map(|k| cylinder(v(f64::from(k % 7) * 20.0, f64::from(k / 7) * 20.0, 0.0), v(0.0, 0.0, 1.0), 4.0, 10.0).unwrap()))
+            .collect(),
+    );
+    time("100 blocks a hair apart", grid().map(|(x, y)| box_solid(v(x, y, 0.0), v(x + 10.0 - 1e-7, y + 10.0 - 1e-7, 10.0)).unwrap()).collect());
+}
