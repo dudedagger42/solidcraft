@@ -1095,7 +1095,7 @@ const FIRST_LOOK_POLLS: usize = 768;
 
 /// Whether two solids share material when sewn at `tol` ([`first_overlap`]).
 fn share_material(a: &Body, b: &Body, tol: f64) -> Result<bool> {
-    let first_look = interiors_disjoint_within(a, b, Some(FIRST_LOOK_POLLS));
+    let first_look = None::<Option<bool>>;
     if first_look == Some(Some(true)) {
         return Ok(false);
     }
