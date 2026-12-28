@@ -79,6 +79,19 @@ pub fn stay_clear(body: &Body, edges: &[ShortEdge]) -> Result<bool> {
     clear_at(body, &places)
 }
 
+/// Whether each of `edges` is one vertex in the healed `body`, and not another edge in its place
+/// ([`kernel::made_vertices`]).
+///
+/// # Errors
+/// The kernel's (a cancel, no fuel).
+pub fn made_vertices(body: &Body, edges: &[ShortEdge]) -> Result<bool> {
+    let places: Vec<_> = edges.iter().map(|e| (e.ends, e.tolerance)).collect();
+    read_body("short_edges::made_vertices", body, |_, b| {
+        kernel::made_vertices(b, &places).map(Some)
+    })
+    .map(|made| made == Some(true))
+}
+
 #[cfg(test)]
 mod tests {
     use solidcore_record::brep::Curve;
@@ -137,6 +150,21 @@ mod tests {
             e.tolerance = 5e-3;
         }
         assert_eq!(asked(&held, top, 0.05), None);
+    }
+
+    /// An edge that stayed is told from one made a vertex.
+    #[test]
+    fn a_short_edge_that_stayed_is_not_a_vertex() {
+        let (record, top) = cut_block();
+        let (wide, edges) = asked(&record, top, 0.05).expect("the short edge");
+        let made = |record: &Record| {
+            let (body, _) = Body::from_record(record, true).unwrap();
+            made_vertices(&body, &edges).unwrap()
+        };
+        assert!(!made(&wide));
+        let corner = 20.0 - LEG / 2.0;
+        let outline = [(0.0, 0.0), (corner, LEG / 2.0), (20.0, 10.0), (0.0, 10.0)];
+        assert!(made(&prism(&outline, 0.0).0));
     }
 
     /// An edge whose curve stops short of its vertex moves its end from there.
