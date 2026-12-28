@@ -118,8 +118,8 @@ impl Drawings {
     }
 
     /// The curves to search instead of all of them. Every curve that stays and ended at one left
-    /// out still ends at another that stays. `None` where there is nothing to leave out, or
-    /// nothing more than with [`LeaveOut::Crossing`].
+    /// out still ends at another that stays, with the corner closed ([`opens_a_corner`]). `None`
+    /// where there is nothing to leave out, or nothing more than with [`LeaveOut::Crossing`].
     pub(crate) fn once(&mut self, leave_out: LeaveOut) -> Option<Vec<usize>> {
         if leave_out == LeaveOut::Any && self.again.iter().all(|(_, crosses)| *crosses) {
             return None;
@@ -151,7 +151,7 @@ impl Drawings {
         let mut beside: std::collections::BTreeMap<usize, Vec<usize>> = std::collections::BTreeMap::new();
         for d in self.drawn.iter().filter(|d| !d.kept) {
             for k in neighbours(&self.drawn, d).filter(|k| wanted(k.curve)) {
-                if d.pieces.iter().any(|s| pieces_beside(&self.drawn, s).any(|(c, o)| std::ptr::eq(c, k) && share_a_stretch(&s.seg, o, APART))) {
+                if runs_beside(&self.drawn, d, k) {
                     beside.entry(k.curve).or_default().push(d.curve);
                 }
             }
@@ -276,14 +276,29 @@ fn beside_the_others(drawn: &[Drawn], i: usize, lies: impl Fn(&Seg2, &[Seg2], f6
         })
 }
 
-/// Whether the curve at `i` is left out and one that stays ended there and now ends at nothing.
+/// Whether the curve at `i` is left out and one that stays ended there and now ends at nothing, or
+/// only at others that ended there too. Those can still meet each other a hair off the drawing that
+/// is searched, and the areas on the two sides of the curve left out run together through that gap
+/// (#42633): one of them has to end at a curve that runs beside the one left out.
 fn opens_a_corner(drawn: &[Drawn], i: usize) -> bool {
     let Some(d) = drawn.get(i).filter(|d| !d.kept) else { return false };
     // A closed curve ends at itself.
     let closed = |k: &Drawn| matches!(k.ends.as_slice(), [a, b] if a.dist(*b) <= NODE_TOL);
+    // A side too short to run beside anything has none.
+    let instead: Vec<&Drawn> = neighbours(drawn, d).filter(|k| runs_beside(drawn, d, k)).collect();
+    let is_instead = |k: &Drawn| instead.iter().any(|o| std::ptr::eq(*o, k));
+    let joins = |o: &Drawn, q: Vec2| o.passes(q, NODE_TOL) || o.ends.iter().any(|e| e.dist(q) <= ENDPOINT_JOIN_TOL);
     d.ends.iter().any(|p| {
-        neighbours(drawn, d)
-            .filter(|k| !closed(k))
-            .any(|k| k.ends.iter().filter(|q| q.dist(*p) <= ENDPOINT_JOIN_TOL).any(|q| !neighbours(drawn, k).any(|o| o.passes(*q, NODE_TOL))))
+        let ended_here = |k: &Drawn| k.ends.iter().copied().filter(|q| q.dist(*p) <= ENDPOINT_JOIN_TOL).collect::<Vec<Vec2>>();
+        let at: Vec<(&Drawn, Vec2)> =
+            neighbours(drawn, d).filter(|k| !closed(k)).flat_map(|k| ended_here(k).into_iter().map(move |q| (k, q))).collect();
+        let ends_at_nothing = at.iter().any(|(k, q)| !neighbours(drawn, k).any(|o| o.passes(*q, NODE_TOL)));
+        let beside_the_gap = !instead.is_empty() && !at.is_empty() && !at.iter().any(|(k, q)| is_instead(k) || instead.iter().any(|o| joins(o, *q)));
+        ends_at_nothing || beside_the_gap
     })
+}
+
+/// Whether `k`, which stays, runs beside a stretch of `d` at least.
+fn runs_beside(drawn: &[Drawn], d: &Drawn, k: &Drawn) -> bool {
+    d.pieces.iter().any(|s| pieces_beside(drawn, s).any(|(c, o)| std::ptr::eq(c, k) && share_a_stretch(&s.seg, o, APART)))
 }
