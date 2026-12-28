@@ -283,10 +283,38 @@ fn the_first_solids_that_share_material_are_found() {
     assert_eq!(first_overlap(&[&two, &block(30.0, 0.0, 30.0)], 0.0).unwrap(), None);
 }
 
+/// Plain solids that touch are proved apart by the first look alone, without the boolean, which takes
+/// several times as long.
+#[test]
+fn plain_solids_that_touch_are_settled_by_the_first_look() {
+    let block = |x: f64, y: f64| box_solid(v(x, y, 0.0), v(x + 10.0, y + 10.0, 10.0)).unwrap();
+    let rod = |x: f64| cylinder(v(x, 0.0, 0.0), v(0.0, 0.0, 1.0), 5.0, 10.0).unwrap();
+    for (what, a, b) in [
+        ("blocks side by side", block(0.0, 0.0), block(10.0, 0.0)),
+        ("blocks at an edge", block(0.0, 0.0), block(10.0, 10.0)),
+        ("rods side by side", rod(0.0), rod(10.0)),
+    ] {
+        for (a, b) in [(&a, &b), (&b, &a)] {
+            let mut proved = None;
+            let proof = polls(&mut || proved = interiors_disjoint(a, b));
+            assert_eq!(proved, Some(true), "{what}");
+            let compared = polls(&mut || assert_eq!(first_overlap(&[a, b], 0.0).unwrap(), None, "{what}"));
+            assert!(proof > 0 && compared <= proof, "{what}: {compared} polls, the proof alone {proof}");
+        }
+    }
+}
+
+/// The kernel's count of its own work in `work`.
+fn polls(work: &mut dyn FnMut()) -> u64 {
+    let token = solidcore_ops::cancel::CancelToken::after_polls(u64::MAX);
+    solidcore_ops::cancel::within(&token, work);
+    token.polls().unwrap()
+}
+
 /// Two stars left between touching circles of radius 10, their tips a ten-millionth of a mm apart:
 /// round walls that all but touch, where the certificate searches for seconds (#42836). They are
-/// compared without it: hundreds of polls, the kernel's count of its own work, not 3.8 million. A star
-/// 2 mm into the other (0.5 mm³) still overlaps it.
+/// compared without all of it: under 10,000 polls, not 3.8 million. A star 2 mm into the other
+/// (0.5 mm³) still overlaps it.
 #[test]
 fn solids_whose_round_walls_all_but_touch_are_compared_with_little_work() {
     use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2};
@@ -300,11 +328,6 @@ fn solids_whose_round_walls_all_but_touch_are_compared_with_little_work() {
         };
         let segs = (0..).zip([(10.0, 10.0), (-10.0, 10.0), (-10.0, -10.0), (10.0, -10.0)]).map(side).collect();
         crate::extrude(&Plane::XY, &[Region2 { outer: Loop2 { segs }, holes: vec![] }], 0.0, 8.0).unwrap().remove(0)
-    };
-    let polls = |work: &mut dyn FnMut()| {
-        let token = solidcore_ops::cancel::CancelToken::after_polls(u64::MAX);
-        solidcore_ops::cancel::within(&token, work);
-        token.polls().unwrap()
     };
     let (a, b) = (star(0.0), star(20.0 + 1e-7));
     for pair in [[&a, &b], [&b, &a]] {
