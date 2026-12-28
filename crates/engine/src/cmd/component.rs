@@ -2113,7 +2113,7 @@ fn capture(s: &mut Session, p: &Value) -> Result<Value> {
             }
             captured_joints.push(CapturedJoint { joint: j.joint, values: j.values, exprs: j.exprs });
         }
-        let (vals, _) = s.doc.param_values();
+        let vals = s.doc.evaluation_values();
         let updates = s.doc.compute_capture_position_step(&vals, &captured_moves).map_err(|e| bad(cmd, e.to_string()))?;
         let resolved_joints: Vec<CapturedJoint> = captured_joints
             .iter()
@@ -2186,7 +2186,9 @@ fn capture(s: &mut Session, p: &Value) -> Result<Value> {
     // Interactive Capture Pos. `{}`:
     // The exploded view is shown, never captured: it stays shown, the design keeps its placements.
     let uncaptured = s.uncaptured_moves().into_owned();
-    let (vals, _) = s.doc.param_values();
+    // As the timeline reads a step: a bare number in a formula is in the design's unit there, where
+    // the move read millimetres. A move the two read differently is kept as numbers (#42919).
+    let vals = s.doc.evaluation_values();
     let mut captured_moves: Vec<CapturedOccurrenceMove> =
         s.pending_move_records.iter().filter(|r| uncaptured.contains_key(&r.occurrence)).map(|r| r.step.clone()).collect();
     let close = |a: &Mat, b: &Mat| a.iter().flatten().zip(b.iter().flatten()).all(|(x, y)| (x - y).abs() <= 1e-6);
@@ -2368,7 +2370,7 @@ pub(crate) fn capture_now(s: &mut Session, moved: &[(u64, Mat)], joints: &[u64],
         return Ok(None);
     }
     let active_component = s.active_component;
-    let (vals, _) = s.doc.param_values();
+    let vals = s.doc.evaluation_values();
     let doc = s.doc_mut();
     for (id, before) in moved {
         if let Some(o) = doc.occurrences.iter_mut().find(|o| o.id == *id) {
