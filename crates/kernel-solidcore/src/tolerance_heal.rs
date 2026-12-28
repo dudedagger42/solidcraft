@@ -147,6 +147,7 @@ fn tolerance_heal_of(
         _ if stopped() => KernelError::Heal(HealFailure::Stopped),
         e => KernelError::Heal(HealFailure::CouldNotRun(e.to_string())),
     })?;
+    eprintln!("[debug repair] first repair or its rerun: why_not {:?}, {} refused: {:?}", report.why_not, report.refused.len(), report.refused);
     let Some(healed) = healed else {
         log::debug!(target: "repair", "tolerance heal not kept: {:?} ({} refused: {:?})", report.why_not, report.refused.len(), report.refused);
         return Ok(None);
@@ -291,6 +292,11 @@ impl NarrowSideHeal {
 pub(crate) fn heal_narrow_sides(body: &Body, own: &CheckFailure) -> Result<Option<(Body, NarrowSideHeal)>> {
     let Some(form) = body.ops_body() else { return Ok(None) };
     let (ops, order) = &*form;
+    eprintln!(
+        "[debug repair] tiny edges the check refuses: {:?}; other tests: {:?}",
+        too_short(own),
+        own.tests.iter().map(|t| t.name.chars().take(60).collect::<String>()).collect::<Vec<_>>()
+    );
     let widened = stoppable(|| solidcore_ops::narrow_sides::widened(body.record(), ops, order, &too_short(own), MOST_AT_A_NARROW_SIDE))?;
     let Some((record, sides)) = widened else { return Ok(None) };
     let Some((healed, heal)) = heal_widened(body, record)? else { return Ok(None) };

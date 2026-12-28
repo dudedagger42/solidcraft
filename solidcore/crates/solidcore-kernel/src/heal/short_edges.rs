@@ -88,16 +88,26 @@ fn short_at(
     vertices: &[VertexId],
 ) -> Result<Option<ShortEdge>> {
     let Some(ends) = two_ends(b, short)? else {
+        eprintln!(
+            "[debug repair] tiny edge #{} left by the short-edge step: closed edge",
+            short.index()
+        );
         return Ok(None);
     };
     let Ok(reach) = short_edge_bound(b, short, None)? else {
+        eprintln!(
+            "[debug repair] tiny edge #{} left by the short-edge step: no bound of its length",
+            short.index()
+        );
         return Ok(None);
     };
     if !within(reach, edge::tolerance(b, short)?) {
+        eprintln!("[debug repair] tiny edge #{} left by the short-edge step: reaches {:e} from its middle, holds {:e}", short.index(), reach, edge::tolerance(b, short)?);
         return Ok(None);
     }
     for f in edge::faces(b, short, None)? {
         if face4::edges(b, f, None, false, None)?.len() < FEWEST_EDGES {
+            eprintln!("[debug repair] tiny edge #{} left by the short-edge step: a face on it has {} edges", short.index(), face4::edges(b, f, None, false, None)?.len());
             return Ok(None);
         }
     }
@@ -115,12 +125,14 @@ fn short_at(
             // need long (below): one that is not even that long is refused before the costly gap proofs.
             let long = chord(b, e)? > 4.0 * reach / GAP_SHARE;
             if !long || beside.iter().any(|y| y.0 == e) {
+                eprintln!("[debug repair] tiny edge #{} left by the short-edge step: edge #{} beside it is {:e} long (needs over {:e}), or joins both its ends", short.index(), e.index(), chord(b, e)?, 4.0 * reach / GAP_SHARE);
                 return Ok(None);
             }
             let range = edge::interval(b, e)?;
             let starts = edge::start_end_vertices(b, e)?.0 == Some(x);
             let end = if starts { range.min() } else { range.max() };
             let Ok(moves) = bounds::point_at_curve(middle, curve_of(b, e)?, end) else {
+                eprintln!("[debug repair] tiny edge #{} left by the short-edge step: no distance to the end of edge #{}", short.index(), e.index());
                 return Ok(None);
             };
             beside.push((e, moves));
@@ -130,6 +142,7 @@ fn short_at(
     let (mut gap, mut lacking) = (0.0f64, false);
     for (e, moves) in beside {
         let Some(g) = edge_gap(k, b, e)? else {
+            eprintln!("[debug repair] tiny edge #{} left by the short-edge step: no proved gap of edge #{}", short.index(), e.index());
             return Ok(None);
         };
         let needs = ROOM_FOR_THE_PROOF * (g + moves.max(reach)) / GAP_SHARE;
@@ -139,11 +152,13 @@ fn short_at(
     }
     let tolerance = edges.iter().fold(0.0, |t: f64, x| t.max(x.1));
     if !lacking || !within(tolerance, most) {
+        eprintln!("[debug repair] tiny edge #{} left by the short-edge step: lacking {}, needs {:e}, most {:e}, gap {:e}, reach {:e}", short.index(), lacking, tolerance, most, gap, reach);
         return Ok(None);
     }
     for &(e, _) in &edges {
         let long = chord(b, e)? > 4.0 * tolerance;
         if !long {
+            eprintln!("[debug repair] tiny edge #{} left by the short-edge step: edge #{} beside it is {:e} long, tolerance needed {:e}", short.index(), e.index(), chord(b, e)?, tolerance);
             return Ok(None);
         }
     }
@@ -151,6 +166,7 @@ fn short_at(
         let at = vertex::point(b, x)?;
         let own = 2.0 * (tolerance + vertex::tolerance(b, x)?.max(tolerance));
         if !points.iter().all(|p| p.distance(at) > own) {
+            eprintln!("[debug repair] tiny edge #{} left by the short-edge step: another vertex is {:e} away, needs {:e}", short.index(), points[0].distance(at).min(points[1].distance(at)), own);
             return Ok(None);
         }
     }

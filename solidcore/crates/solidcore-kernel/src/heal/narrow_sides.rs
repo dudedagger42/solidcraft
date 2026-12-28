@@ -138,6 +138,11 @@ fn side_at(
     vertices: &[VertexId],
 ) -> Result<Option<NarrowSide>> {
     let Some([p, q]) = two_ends(b, short)? else {
+        eprintln!(
+            "[debug repair] tiny edge #{} on face #{} left by the narrow-side step: closed edge",
+            short.index(),
+            f.index()
+        );
         return Ok(None);
     };
     let holds = edge::tolerance(b, short)?;
@@ -145,6 +150,7 @@ fn side_at(
     let mut long = Vec::new();
     for e in around.into_iter().filter(|&e| e != short) {
         let Some([v, w]) = two_ends(b, e)? else {
+            eprintln!("[debug repair] tiny edge #{} on face #{} left by the narrow-side step: a closed edge on the face", short.index(), f.index());
             return Ok(None);
         };
         if [v, w].iter().any(|x| *x == p || *x == q) {
@@ -154,6 +160,7 @@ fn side_at(
         }
     }
     let (Some((other, [r, t])), [l, m]) = (across, long.as_slice()) else {
+        eprintln!("[debug repair] tiny edge #{} on face #{} left by the narrow-side step: not two long edges and one across", short.index(), f.index());
         return Ok(None);
     };
     let (l, m) = (*l, *m);
@@ -161,9 +168,15 @@ fn side_at(
         short_edge_bound(b, short, None)?,
         short_edge_bound(b, other, None)?,
     ) else {
+        eprintln!("[debug repair] tiny edge #{} on face #{} left by the narrow-side step: no bound of a length", short.index(), f.index());
         return Ok(None);
     };
     let Some(gap) = edge_gap(k, b, short)? else {
+        eprintln!(
+            "[debug repair] tiny edge #{} on face #{} left by the narrow-side step: no proved gap",
+            short.index(),
+            f.index()
+        );
         return Ok(None);
     };
     // (each refuses a NaN too)
@@ -172,6 +185,7 @@ fn side_at(
         && chord(b, l)? > 2.0 * holds
         && chord(b, m)? > 2.0 * holds;
     if !shaped {
+        eprintln!("[debug repair] tiny edge #{} on face #{} left by the narrow-side step: shape: reach {:e}, gap {:e}, other reach {:e}, holds {:e}, long {:e} {:e}", short.index(), f.index(), reach, gap, other_reach, holds, chord(b, l)?, chord(b, m)?);
         return Ok(None);
     }
     let reach = reach.max(other_reach);
@@ -183,6 +197,7 @@ fn side_at(
                 continue;
             }
             let Some(g) = edge_gap(k, b, e)? else {
+                eprintln!("[debug repair] tiny edge #{} on face #{} left by the narrow-side step: no proved gap of edge #{}", short.index(), f.index(), e.index());
                 return Ok(None);
             };
             edges.push((e, (g + reach) / GAP_SHARE));
@@ -196,6 +211,7 @@ fn side_at(
         x.1 = both;
     }
     if !within(tolerance, most) {
+        eprintln!("[debug repair] tiny edge #{} on face #{} left by the narrow-side step: needs {:e}, most {:e}", short.index(), f.index(), tolerance, most);
         return Ok(None);
     }
     let points = [
@@ -209,11 +225,13 @@ fn side_at(
     let room = 4.0 * tolerance;
     let apart = [(at_p, at_r), (at_p, at_t), (at_q, at_r), (at_q, at_t)];
     if !apart.into_iter().all(|(x, y)| x.distance(y) > room) {
+        eprintln!("[debug repair] tiny edge #{} on face #{} left by the narrow-side step: ends too near, needs {:e} apart", short.index(), f.index(), room);
         return Ok(None);
     }
     for &(e, _) in edges.iter().filter(|x| x.0 != short && x.0 != other) {
         let long = chord(b, e)? > room;
         if !long {
+            eprintln!("[debug repair] tiny edge #{} on face #{} left by the narrow-side step: edge #{} is {:e} long, needs {:e}", short.index(), f.index(), e.index(), chord(b, e)?, room);
             return Ok(None);
         }
     }
@@ -221,6 +239,7 @@ fn side_at(
         let at = vertex::point(b, v)?;
         let own = 2.0 * (tolerance + vertex::tolerance(b, v)?.max(tolerance));
         if !points.iter().all(|x| x.distance(at) > own) {
+            eprintln!("[debug repair] tiny edge #{} on face #{} left by the narrow-side step: another vertex too near, needs {:e}", short.index(), f.index(), own);
             return Ok(None);
         }
     }
