@@ -6131,23 +6131,24 @@ fn edited_pattern_copies(
 }
 
 /// A Pattern on Path's window shows each edge where its name finds it now and sends that back.
-/// The path starts at the corner saved with it, or else at the end nearest the first saved point, so
-/// those picks, sent back as shown or as saved, keep both: the copies stay where they are.
+/// The path starts at the end nearest the first saved point, so those picks, sent back as shown,
+/// keep the saved points: the copies stay where they are.
 fn keep_pattern_path_start_for_the_same_picks(s: &mut Session, old: &Feature, new: &mut Feature) {
     use solidcraft_doc::PatternKind;
-    let (Some((_, saved)), Some((_, sent))) = (old.kind.edge_path(), new.kind.edge_path()) else { return };
-    if old.edge_names.is_empty() || saved.len() != sent.len() {
+    let (
+        FeatureKind::Pattern { pattern: PatternKind::Path { path_body: was, path_edges: saved, .. }, .. },
+        FeatureKind::Pattern { pattern: PatternKind::Path { path_body: body, path_edges: sent, .. }, .. },
+    ) = (&old.kind, &mut new.kind)
+    else {
+        return;
+    };
+    if was != body || old.edge_names.is_empty() || old.edge_names != new.edge_names {
         return;
     }
-    let as_saved = saved == sent;
-    let saved = saved.to_vec();
     s.flush_deferred_edits();
     let shown = solidcraft_doc::edge_path_points(&s.doc, &s.model.state_before(old.id), old);
-    let as_shown = solidcraft_doc::picks_as_shown(&shown, sent);
-    if solidcraft_doc::keep_path_start_corner(old, new, as_saved || as_shown)
-        && let FeatureKind::Pattern { pattern: PatternKind::Path { path_edges, .. }, .. } = &mut new.kind
-    {
-        *path_edges = saved;
+    if shown.len() == sent.len() && shown.iter().zip(sent.iter()).all(|(a, b)| a.dist(b.0) < 1e-6) {
+        sent.clone_from(saved);
     }
 }
 
