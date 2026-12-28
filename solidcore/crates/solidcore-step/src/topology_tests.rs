@@ -11975,16 +11975,19 @@ fn stepped_block(lens: Option<f64>) -> p21::Exchange {
 /// Scratch, not for a PR: how often the reader makes a face's pcurves, by the faces it leaves out.
 #[test]
 fn scratch_lens_repeat_count() {
-    for n in [1usize, 2, 5, 10, 20] {
-        crate::assembly::FACES_MADE.with(|c| c.set(0));
-        let s = one_solid(&stepped_block_lenses(n, 0.8128));
-        let made = crate::assembly::FACES_MADE.with(|c| c.get());
-        let note = s.notes.iter().find(|n| n.contains("faces between two edges"));
-        println!("LENS {n}: faces in file {}, kept {}, faces made {made}, note {note:?}", 8 + n, s.brep.faces.len());
+    // One read; two reads that both leave the faces out; two reads of which only the first does.
+    for (what, r, uncertainty) in [("one read", 0.8128, 1e-5), ("both reads", lens_radius(1e-6), 6e-5), ("first read only", lens_radius(3e-5), 6e-5)]
+    {
+        for n in [1usize, 2, 5, 10, 20] {
+            crate::assembly::FACES_MADE.with(|c| c.set(0));
+            let s = one_solid(&stepped_block_lenses(n, r, uncertainty));
+            let made = crate::assembly::FACES_MADE.with(|c| c.get());
+            println!("LENS {what} {n}: faces in file {}, kept {}, faces made {made}, notes {:?}", 8 + n, s.brep.faces.len(), s.notes);
+        }
     }
 }
 
-fn stepped_block_lenses(n: usize, r: f64) -> p21::Exchange {
+fn stepped_block_lenses(n: usize, r: f64, uncertainty: f64) -> p21::Exchange {
     let mut w = W::default();
     let section = [("A", 0.0, 0.0), ("B", 10.0, 0.0), ("C", 10.0, 2.0), ("D", 5.0, 2.0), ("E", 5.0, 1.0), ("F", 0.0, 1.0)];
     let mut verts: HashMap<String, (u64, V)> = HashMap::new();
@@ -12096,7 +12099,7 @@ fn stepped_block_lenses(n: usize, r: f64) -> p21::Exchange {
     faces.push(face(&mut w, &side("F", "A", &[]), [0.0, -1.0, 0.0], [0.0, 0.0, 1.0], None));
     let shell = closed_shell(&mut w, &faces);
     let solid = w.add(format!("MANIFOLD_SOLID_BREP('Lens',#{shell})"));
-    w.file_with_uncertainty(&[solid], 1e-5)
+    w.file_with_uncertainty(&[solid], uncertainty)
 }
 
 /// The arc radius whose sagitta over the lens's chord of 1e-4 mm is `s`: R = (h² + s²) / (2s),
