@@ -16279,3 +16279,21 @@ fn a_tiny_edge_whose_neighbours_hold_enough_needs_no_more_tolerance() {
         assert_eq!((bodies[0].body.face_count(), bodies[0].body.edge_count()), (5, 8), "{bend}");
     }
 }
+
+/// Scratch, not for a PR: imports each STEP file of a folder of made-up parts, so the lines of why a
+/// tiny edge stays are printed.
+#[test]
+fn zz_stay_folder() {
+    let mut files: Vec<_> = std::fs::read_dir("B:/Claude/mnc/shortcluster/stay-in").unwrap().map(|f| f.unwrap().path()).collect();
+    files.sort();
+    for f in files {
+        eprintln!("[debug stay] FILE {}", f.file_name().unwrap().to_string_lossy());
+        let (bodies, issues) = healed_import(&std::fs::read_to_string(&f).unwrap());
+        for b in &bodies {
+            eprintln!("[debug stay] RESULT {} faces, {} edges, {} vertices", b.body.face_count(), b.body.edge_count(), b.body.vertex_count());
+        }
+        for i in &issues {
+            eprintln!("[debug stay] ISSUE {:?}: {}", i.kind, i.detail.chars().take(600).collect::<String>());
+        }
+    }
+}
