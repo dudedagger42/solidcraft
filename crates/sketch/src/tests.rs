@@ -8406,6 +8406,122 @@ fn outlines_drawn_twice_up_to_five_thousandths_apart_keep_their_area() {
     assert!(lost.is_empty(), "{} lost:\n{}", lost.len(), lost.join("\n"));
 }
 
+/// #42633: a plate with a small block on its top edge and a curved side beside it, the block's top
+/// and the curved side drawn again `gap` lower. The line down the block's side ends at the second
+/// drawing, so without that one it stops short of the first. The block, the plate and the area
+/// under the second curve are areas of their own.
+#[test]
+fn areas_divided_by_a_line_that_ends_at_a_second_drawing_stay_apart() {
+    // The block's top once more from each side: with one of the two the plate itself was lost at first.
+    let cases = [0.000_06, 0.0005, 0.0011, 0.003]
+        .into_iter()
+        .flat_map(|gap| [(false, false), (true, false), (false, true), (true, true)].map(|again| (gap, again)));
+    for (gap, (there, back)) in cases {
+        let mut sk = Sketch::new();
+        let line = |sk: &mut Sketch, a: (f64, f64), b: (f64, f64)| {
+            sk.add_line(v(a.0, a.1), v(b.0, b.1), None, None, None).unwrap();
+        };
+        let curve = |sk: &mut Sketch, right: f64, down: f64| {
+            let through = [
+                (73.0, 15.0),
+                (73.0, 20.0),
+                (70.0, 28.0),
+                (66.0, 29.0),
+                (63.0, 29.6),
+                (61.0, 28.0),
+                (60.0, 26.0),
+                (59.0, 24.0),
+                (56.0, 22.99),
+                (51.9994, 23.0),
+            ];
+            let pts = through.map(|(x, y)| sk.add_point(v(x - right, y - down), None).unwrap()).to_vec();
+            let knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 2.0, 2.0, 2.0, 3.0, 3.0, 3.0, 3.0].to_vec();
+            let nurbs = Some(crate::Nurbs { knots, weights: Vec::new() });
+            sk.add_curve(CurveKind::Spline { pts, control: true, degree: 3, periodic: false, nurbs, handles: Vec::new() }, None).unwrap();
+        };
+        let (side, top) = (51.999385, 23.0 - gap);
+        for (a, b) in [((40.0, 19.0), (5.0, 19.0)), ((5.0, 19.0), (5.0, 0.0)), ((5.0, 0.0), (73.0, 0.0)), ((40.0, 23.0), (40.0, 19.0))] {
+            line(&mut sk, a, b);
+        }
+        // Ends of splines join only when much closer than ends of lines (0.00001 for 0.0001).
+        let spline_top = gap < 1e-4;
+        if spline_top {
+            cubic_outline(&mut sk, &[[v(51.9994, 23.0), v(48.0, 23.0), v(44.0, 23.0), v(40.0, 23.0)]]);
+        } else {
+            line(&mut sk, (51.9994, 23.0), (40.0, 23.0));
+        }
+        curve(&mut sk, 0.0, 0.0);
+        line(&mut sk, (73.0, 0.0), (73.0, 15.0));
+        line(&mut sk, (side, top), (side, 20.003));
+        line(&mut sk, (72.0, 15.0 - gap), (66.0, 20.003));
+        line(&mut sk, (side, 20.003003), (66.0, 20.003003));
+        line(&mut sk, (72.999985, 15.0 - gap), (72.0, 15.0 - gap));
+        curve(&mut sk, 0.000015, gap);
+        line(&mut sk, (side, top), (40.0, 23.0));
+        line(&mut sk, (side, 20.003), (39.999385, 20.003));
+        if there {
+            line(&mut sk, (40.0, 23.0), (52.0, 23.0));
+        }
+        if back {
+            line(&mut sk, (52.0, 23.0), (40.0, 23.0));
+        }
+        let areas: Vec<f64> = sorted_areas(&find_profiles(&sk)).into_iter().filter(|a| *a > 1.0).collect();
+        // The block is 11.999385 wide, and its top falls by `gap` from one side to the other.
+        let block = 11.999385 * (2.997 - gap / 2.0);
+        let case = format!("{gap} {there} {back}: {areas:?}");
+        assert!((areas[0] - block).abs() < 1e-3, "{case} for {block}");
+        if spline_top {
+            // The area under the curve is not always found here, but it is never part of another.
+            assert!((areas[areas.len() - 1] - 1_305.087).abs() < 0.02, "{case}");
+            continue;
+        }
+        assert_eq!(areas.len(), 3, "{case}");
+        // Together they fill the outline with the first curve, worked out from its control points.
+        assert!((areas.iter().sum::<f64>() - 1_477.367_68).abs() < 1e-3, "{case}");
+    }
+}
+
+/// #42633: a divider drawn twice, or a side drawn twice that a line ends at, where the search without
+/// the second drawing has a gap no corner of the curve left out shows: the line ends at the middle of
+/// it, the divider that stays stops short of the side, or it is two halves with a step between them.
+#[test]
+fn areas_divided_beside_a_gap_in_one_drawing_stay_apart() {
+    let square = |sk: &mut Sketch, open_top: bool| {
+        let corners = [(0.0, 20.0), (0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (0.0, 20.0)];
+        for w in corners.windows(2).take(if open_top { 3 } else { 4 }) {
+            sk.add_line(v(w[0].0, w[0].1), v(w[1].0, w[1].1), None, None, None).unwrap();
+        }
+    };
+    let areas = |sk: &Sketch| -> Vec<f64> { sorted_areas(&find_profiles(sk)).into_iter().filter(|a| *a > 1.0).collect() };
+    let apart = |sk: &Sketch, want: [f64; 2], case: &str| {
+        let found = areas(sk);
+        assert!(found.len() == 2 && found.iter().zip(want).all(|(a, w)| (a - w).abs() < 0.1), "{case}: {found:?} for {want:?}");
+    };
+
+    let mut sk = Sketch::new();
+    square(&mut sk, true);
+    let top = |up: f64| [v(0.0, 20.0), v(13.0, 24.0 + up), v(27.0, 16.0 - 3.0 * up), v(40.0, 20.0)];
+    cubic_outline(&mut sk, &[top(0.0), top(0.002)]);
+    sk.add_line(v(20.0, 0.0), v(20.0, 19.9985), None, None, None).unwrap();
+    // Half of the top's wave, 15 mm², is above 20 on the left and below it on the right.
+    apart(&sk, [385.0, 415.0], "a line up to the middle of the second top");
+
+    let mut sk = Sketch::new();
+    square(&mut sk, false);
+    let short = [v(0.0, 10.0), v(13.0, 14.006), v(27.0, 5.994), v(39.998, 10.0)];
+    let divider = [v(0.0, 10.0), v(13.0, 14.0), v(27.0, 6.0), v(40.0, 10.0)];
+    cubic_outline(&mut sk, &[short, divider]);
+    apart(&sk, [400.0, 400.0], "the first divider stops short of the side");
+
+    let mut sk = Sketch::new();
+    square(&mut sk, false);
+    let [mut left, mut right] = cubic_split(divider, 0.5);
+    left.iter_mut().for_each(|p| p.y -= 0.00025);
+    right.iter_mut().for_each(|p| p.y += 0.00025);
+    cubic_outline(&mut sk, &[left, right, divider]);
+    apart(&sk, [400.0, 400.0], "the first divider is two halves with a step");
+}
+
 /// #38512: a layer 0.004 mm thick under a free-form top, drawn as a second curve that never
 /// crosses the first, is a region of its own: it was drawn, unlike the crumbs of a second outline.
 #[test]
