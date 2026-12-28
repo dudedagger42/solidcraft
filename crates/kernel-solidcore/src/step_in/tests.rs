@@ -16183,3 +16183,15 @@ fn a_part_repaired_to_its_proved_widths_passes_written_and_read_back() {
     assert_eq!(counts(&reread[0].body), counts(body));
     assert!((volume(&reread[0].body) - volume(body)).abs() < 1e-6);
 }
+
+/// Scratch, not for a PR.
+#[test]
+fn zz_room_folder() {
+    let mut files: Vec<_> = std::fs::read_dir("B:/Claude/mnc/shortcluster/stay-room").unwrap().map(|f| f.unwrap().path()).collect();
+    files.sort();
+    for f in files {
+        let (bodies, issues) = healed_import(&std::fs::read_to_string(&f).unwrap());
+        let left: Vec<String> = issues.iter().filter(|i| i.kind == IssueKind::NeedsRepair).map(|i| i.detail.chars().take(260).collect()).collect();
+        eprintln!("[room] {} {} faces, needs repair: {left:?}", f.file_name().unwrap().to_string_lossy(), bodies[0].body.face_count());
+    }
+}
