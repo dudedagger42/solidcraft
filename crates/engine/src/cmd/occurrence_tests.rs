@@ -5662,3 +5662,80 @@ fn a_view_moving_a_placement_by_a_hundredth_blocks_a_pattern_and_a_rounding_move
         }
     }
 }
+
+/// `Part`, a 20 mm cube at the origin of its component, in an inch design with `Gap` = 1 in. The
+/// component's placement; it is held by `parent` (0: the design).
+fn part_in_an_inch_design(s: &mut Session, parent: u64) -> u64 {
+    run(s, "document.units", json!({"units": "in"}));
+    run(s, "parameters.add", json!({"name": "Gap", "expression": "1 in"}));
+    let part = run(s, "component.create", json!({"name": "Part", "parent": parent, "activate": true, "grounded": false}));
+    let corner = json!(["0 mm", "0 mm", "0 mm"]);
+    run(s, "solid.box", json!({"length": "20 mm", "width": "20 mm", "height": "20 mm", "corner": corner, "body_name": "Peg"}));
+    run(s, "component.activate", json!({"component": 0}));
+    part["occurrence"].as_u64().unwrap()
+}
+
+/// Where the one body a placement shows starts along X, in mm, in this session and reopened.
+fn left_side(s: &Session, path: &[u64]) -> [f64; 2] {
+    let left = |s: &Session| {
+        let name = s.occurrence_bodies(path, true).unwrap().remove(0);
+        s.world_state().unwrap().body(&name).unwrap().body.exact_bounds().unwrap().min.x
+    };
+    let mut reopened = Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap());
+    reopened.refresh();
+    [left(s), left(&reopened)]
+}
+
+fn assert_left_side(s: &Session, path: &[u64], want: f64, what: &str) {
+    let got = left_side(s, path);
+    assert!(got.iter().all(|x| (x - want).abs() < 1e-6), "{what}: {got:?} mm, not {want}");
+}
+
+/// #42919: a move reads the bare 1 of `Gap + 1` as a millimetre, the timeline in the design's
+/// unit. Capture Position leaves the part where it stands and records such a move as numbers. A move
+/// both read alike keeps following its parameter.
+#[test]
+fn capture_position_leaves_a_part_in_place_in_an_inch_design() {
+    for (typed, stands, at_two_inches) in
+        [("Gap + 1", 26.4, 26.4), ("1 + 1", 2.0, 2.0), ("Gap + 1 in", 50.8, 76.2), ("2 * Gap", 50.8, 101.6), ("1", 1.0, 1.0)]
+    {
+        let mut s = Session::default();
+        let part = part_in_an_inch_design(&mut s, 0);
+        run(&mut s, "occurrence.move", json!({"occurrence": part, "translate": [typed, 0, 0], "capture": false}));
+        run(&mut s, "component.capture_position", json!({}));
+        assert_left_side(&s, &[part], stands, typed);
+        run(&mut s, "parameters.change", json!({"name": "Gap", "expression": "2 in"}));
+        assert_left_side(&s, &[part], at_two_inches, &format!("{typed}, Gap = 2 in"));
+    }
+}
+
+/// #42919: a move that joins a step already in the timeline starts from where the timeline puts
+/// the part: `Gap + 1` is 50.8 mm there, and 10 mm on is 60.8.
+#[test]
+fn a_move_joined_to_a_captured_formula_starts_where_the_part_stands_in_an_inch_design() {
+    let mut s = Session::default();
+    let part = part_in_an_inch_design(&mut s, 0);
+    run(&mut s, "component.capture_position", json!({"moves": [{"occurrence": part, "translate": ["Gap + 1", 0, 0]}]}));
+    assert_left_side(&s, &[part], 50.8, "captured");
+    let mut before = solidcraft_doc::IDENTITY;
+    for o in s.doc_mut().occurrences.iter_mut().filter(|o| o.id == part) {
+        before = o.transform;
+        o.transform[3][0] += 10.0;
+    }
+    crate::cmd::component::capture_now(&mut s, &[(part, before)], &[], &[]).unwrap();
+    s.refresh();
+    assert_left_side(&s, &[part], 60.8, "moved on");
+}
+
+/// #42919: a copied assembly keeps the part inside where the timeline put the original's.
+#[test]
+fn a_copied_assembly_keeps_a_captured_formula_move_in_an_inch_design() {
+    let mut s = Session::default();
+    let (assembly, _) = created(&mut s, "Assembly");
+    let part = part_in_an_inch_design(&mut s, assembly);
+    run(&mut s, "component.capture_position", json!({"moves": [{"occurrence": part, "translate": ["Gap + 1", 0, 0]}]}));
+    let copy = run(&mut s, "component.paste_new", json!({"component": assembly}))["occurrence"].as_u64().unwrap();
+    let holder = s.doc.occurrences.iter().find(|o| o.id == copy).unwrap().component;
+    let inner = s.doc.occurrences.iter().find(|o| o.parent == holder).unwrap().id;
+    assert_left_side(&s, &[copy, inner], 50.8, "the copy");
+}
