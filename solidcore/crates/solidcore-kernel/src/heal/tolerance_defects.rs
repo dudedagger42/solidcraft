@@ -1897,13 +1897,28 @@ pub(super) fn try_certified_edit<T>(
                 let after = match local_check(k, b, scope.check_faces, scope.check_edges) {
                     Ok(c) => c,
                     Err(e) if is_fatal_error(&e) => return Err(e),
-                    Err(_) => return Ok(Err(Refusal::CheckRegressed { cut: scope.cut })),
+                    Err(e) => {
+                        eprintln!("[debug repair] edit of edge {:?} undone: its check could not run: {e}", scope.watched_edges.first());
+                        return Ok(Err(Refusal::CheckRegressed { cut: scope.cut }));
+                    }
                 };
                 let regressed = match (before.as_ref(), after.as_ref()) {
                     (Some(before), Some(after)) => after.regressed_from(before),
                     _ => false,
                 };
                 if regressed {
+                    if let (Some(before), Some(after)) = (before.as_ref(), after.as_ref()) {
+                        eprintln!(
+                            "[debug repair] edit of edge {:?} undone: fails more: {:?} {:?}; trims off their domain {:?} -> {:?}; domains {} -> {}",
+                            scope.watched_edges.first(),
+                            after.brep.first_new_failure_name(&before.brep),
+                            after.brep.failures_beyond(&before.brep),
+                            before.trim_domain_failures,
+                            after.trim_domain_failures,
+                            before.domain_bounds_failures,
+                            after.domain_bounds_failures,
+                        );
+                    }
                     return Ok(Err(Refusal::CheckRegressed { cut: scope.cut }));
                 }
                 Ok(Ok(res))
