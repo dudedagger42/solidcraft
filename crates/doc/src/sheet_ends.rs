@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use cad_values::{Seg2, Vec2, Vec3};
+use cad_values::{Plane, Seg2, Vec2, Vec3};
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel::Body;
 

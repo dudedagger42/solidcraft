@@ -1169,6 +1169,7 @@ pub(crate) fn try_detach_for_cache(b: &ModelBody) -> Option<NameCell> {
         saved_depth: b.names.depth(),
         chain: b.names.chain,
         saved: true,
+        ends: b.names.ends.clone(),
     })
 }
 
