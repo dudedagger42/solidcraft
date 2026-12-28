@@ -15375,7 +15375,7 @@ fn prism_with_a_loose_corner(outline: &[[f64; 2]], loose: usize, off: f64, accur
 
 /// #42543: one loose corner made our export state its tolerance as the whole body's accuracy, and
 /// a slot, rib, step or chamfer smaller than that was gone when the file was opened again. The
-/// details stay now, through two exports, and no part needs repair that did not before.
+/// details stay now, through two exports, and no part needs repair, or gets one on reading, that did not before.
 #[test]
 fn a_loose_corner_does_not_cost_a_parts_details_in_our_own_export() {
     let w = 0.05;
@@ -15404,7 +15404,7 @@ fn a_loose_corner_does_not_cost_a_parts_details_in_our_own_export() {
             let imp = step_import(&text).unwrap();
             let issues = imp.report.checks.wait().expect("ended");
             if trip > 0 || accuracy == 0.01 {
-                assert!(issues.iter().all(|i| i.kind != IssueKind::NeedsRepair), "{what}: {issues:?}");
+                assert!(issues.is_empty(), "{what}: {issues:?}");
                 assert!(imp.bodies[0].closed, "{what}: {:?}", imp.warnings);
             }
             let body = &imp.bodies[0].body;
@@ -15425,6 +15425,8 @@ fn a_corner_off_its_edges_ends_stays_sound_in_our_own_export() {
         let mut text = hair_step_step_file(3e-4, gap, accuracy);
         for trip in 0..3 {
             let imp = step_import(&text).unwrap();
+            let issues = imp.report.checks.wait().expect("ended");
+            assert!(issues.is_empty(), "{gap} {accuracy}, trip {trip}: {issues:?}");
             let body = &imp.bodies[0].body;
             assert_eq!(crate::validation::failing_check(body).unwrap(), crate::validation::Checked::Passed, "{gap} {accuracy}, trip {trip}");
             assert_eq!(body.face_count(), 8, "{gap} {accuracy}, trip {trip}");
@@ -15453,6 +15455,8 @@ fn a_ball_with_its_seam_off_the_sphere_stays_sound_in_our_own_export() {
         for trip in 0..3 {
             let imp = step_import(&text).unwrap();
             assert!(imp.bodies.len() == 1 && imp.bodies[0].closed && imp.bodies[0].refused.is_none(), "{off}, trip {trip}: {:?}", imp.warnings);
+            let issues = imp.report.checks.wait().expect("ended");
+            assert!(issues.is_empty(), "{off}, trip {trip}: {issues:?}");
             let body = &imp.bodies[0].body;
             assert_eq!(crate::validation::failing_check(body).unwrap(), crate::validation::Checked::Passed, "{off}, trip {trip}: {:?}", imp.warnings);
             assert!(rel(measure(body).unwrap().volume, 4.0 / 3.0 * std::f64::consts::PI * r * r * r) < 1e-3, "{off}, trip {trip}");

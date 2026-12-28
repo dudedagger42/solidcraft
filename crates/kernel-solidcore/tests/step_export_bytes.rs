@@ -26,9 +26,7 @@ use cad_geom::det::DetMath;
 extern crate solidcraft_kernel_solidcore as solidcraft_kernel;
 
 use solidcore_record::Vec3;
-use solidcraft_kernel::{
-    ExportBody, ExportProduct, IssueKind, StepHeader, box_solid, cylinder, measure, step_export_bodies, step_export_products, step_import,
-};
+use solidcraft_kernel::{ExportBody, ExportProduct, StepHeader, box_solid, cylinder, measure, step_export_bodies, step_export_products, step_import};
 
 /// FNV-1a, 64 bits: a stable digest of the written text.
 fn digest(text: &str) -> String {
@@ -321,17 +319,18 @@ fn measures(bodies: &[solidcraft_kernel::ImportedBody]) -> Vec<(usize, f64)> {
         .collect()
 }
 
-/// Whether an import's checks name no body that needs repair.
+/// Whether an import's checks pass every body as read: they name none that needs repair, and none
+/// they healed (a `Repaired` note).
 fn sound(imp: &solidcraft_kernel::StepImport) -> bool {
-    imp.report.checks.wait().expect("the checks ended").iter().all(|i| i.kind != IssueKind::NeedsRepair)
+    imp.report.checks.wait().expect("the checks ended").is_empty()
 }
 
-/// The export reads back as the same bodies: face counts equal, volumes within 1e-6, and none in
-/// need of repair where none was (`was_sound`).
+/// The export reads back as the same bodies: face counts equal, volumes within 1e-6, and none
+/// repaired or in need of it where none was (`was_sound`).
 fn round_trip(name: &str, first: &[(usize, f64)], was_sound: bool, text: &str) -> Result<(), String> {
     let again = step_import(text).map_err(|e| format!("{name}: the export does not read back: {e}"))?;
     if was_sound && !sound(&again) {
-        return Err(format!("{name}: sound as read, its export needs repair: {:?}", again.warnings));
+        return Err(format!("{name}: sound as read, its export is not: {:?}", again.report.checks.wait()));
     }
     let second = measures(&again.bodies);
     if first.len() != second.len() {
