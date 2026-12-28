@@ -2334,6 +2334,58 @@ fn capture(s: &mut Session, p: &Value) -> Result<Value> {
     reply(CapturePositionResult { captured: n, joints, feature: Some(feature_id), param_warnings: Vec::new() })
 }
 
+/// Capture Position for the uncaptured moves of `ids` alone: one step of its own at the timeline's
+/// insertion point. Every other uncaptured move stays as it is. A step keeps the move as it was
+/// typed where that gives the placement it has now, else the plain move to there. An occurrence
+/// that has not moved gets no step, unless its move follows a parameter.
+pub(super) fn capture_moves_of(s: &mut Session, ids: &[u64]) -> Result<()> {
+    let cmd = "component.capture_position";
+    let close = |a: &Mat, b: &Mat| a.iter().flatten().zip(b.iter().flatten()).all(|(x, y)| (x - y).abs() <= 1e-9);
+    let (vals, _) = s.doc.param_values();
+    let mut moves = Vec::with_capacity(ids.len());
+    let mut placed = Vec::with_capacity(ids.len());
+    for &id in ids {
+        let Some(next) = s.uncaptured_moves().get(&id).copied() else { continue };
+        let Some(from) = s.doc.occurrences.iter().find(|o| o.id == id).map(|o| o.transform) else { continue };
+        let typed = s.pending_move_records.iter().rev().find(|r| r.occurrence == id).map(|r| r.step.clone()).filter(|step| {
+            s.doc.compute_capture_position_step(&vals, std::slice::from_ref(step)).is_ok_and(|to| to.iter().any(|(_, m)| close(m, &next)))
+        });
+        let step = typed
+            .or_else(|| crate::occurrences::captured_delta_move(id, &from, &next))
+            .ok_or_else(|| bad(cmd, "the move can't be recorded as a step"))?;
+        let follows = step
+            .translate
+            .iter()
+            .chain(step.origin.iter().flatten())
+            .chain(&step.angle)
+            .any(|e| !solidcraft_doc::expr::references(e.as_str()).is_empty());
+        if follows || !close(&from, &next) {
+            moves.push(step);
+            placed.push((id, next));
+        }
+    }
+    s.clear_pending_moves_of(|id| ids.contains(&id));
+    if moves.is_empty() {
+        return Ok(());
+    }
+    let active_component = s.active_component;
+    let doc = s.doc_mut();
+    for (id, next) in placed {
+        if let Some(o) = doc.occurrences.iter_mut().find(|o| o.id == id) {
+            o.base_transform.get_or_insert(o.transform);
+            o.transform = next;
+        }
+    }
+    let step = doc.add_feature(FeatureKind::CapturePosition { moves, joints: Vec::new() }, None)?;
+    if active_component != 0
+        && let Some(f) = doc.feature_mut(step)
+    {
+        f.component = active_component;
+    }
+    s.revision += 1;
+    Ok(())
+}
+
 /// Capture Position for a move just made, without asking (#26617). `moved` lists the occurrences
 /// that moved, each with its local placement before the move. Each keeps that placement as its
 /// timeline start (`base_transform`) when it has none yet, the `joints` keep their values as
