@@ -15322,3 +15322,219 @@ fn a_plane_beside_free_curves_keeps_the_reason_the_file_built_nothing() {
     let error = step_import(&format!("{head}{FREE_CURVES}{plane}{TAIL}")).expect_err("nothing to build").to_string();
     assert!(error.contains("no bodies (the file's schema HAND_MADE"), "{error}");
 }
+
+/// A plate `width` x `depth` x `height` with a groove in one side whose floor is an arc of `radius`
+/// and `sweep` radians; the wall's frame starts so that the arc's end is `past` mm past a quarter line.
+/// `tiny` cuts a corner by that much. `frame` places everything: its origin and three axes.
+#[derive(Clone, Copy, Debug)]
+struct Groove {
+    size: [f64; 3],
+    radius: f64,
+    sweep: f64,
+    past: f64,
+    tiny: f64,
+    origin: [f64; 3],
+    axes: [[f64; 3]; 3],
+}
+
+fn groove_step(g: &Groove) -> String {
+    use std::cell::RefCell;
+    let out = RefCell::new((String::from(HEAD), 1000u64));
+    let e = |text: String| {
+        let mut o = out.borrow_mut();
+        o.1 += 1;
+        let id = o.1;
+        o.0 += &format!("#{id}={text};\n");
+        format!("#{id}")
+    };
+    let turn = |p: [f64; 3]| [0, 1, 2].map(|i| (0..3).map(|k| p[k] * g.axes[k][i]).sum::<f64>());
+    let three = |p: [f64; 3]| format!("({:.17E},{:.17E},{:.17E})", p[0], p[1], p[2]);
+    let pt = |p: [f64; 3]| {
+        let t = turn(p);
+        e(format!("CARTESIAN_POINT('',{})", three([0, 1, 2].map(|i| t[i] + g.origin[i]))))
+    };
+    let di = |p: [f64; 3]| e(format!("DIRECTION('',{})", three(turn(p))));
+    let ax = |o: [f64; 3], z: [f64; 3], x: [f64; 3]| {
+        let (o, z, x) = (pt(o), di(z), di(x));
+        e(format!("AXIS2_PLACEMENT_3D('',{o},{z},{x})"))
+    };
+    let [w, d, h] = g.size;
+    let half = 0.5 * g.sweep;
+    let (cx, cy) = (0.5 * w, d + g.radius * half.det_cos());
+    let open = g.radius * half.det_sin();
+    let mut p = if g.tiny > 0.0 { vec![[0.0, 0.0], [w - g.tiny, 0.0], [w, 0.6 * g.tiny], [w, d]] } else { vec![[0.0, 0.0], [w, 0.0], [w, d]] };
+    let arc = p.len();
+    p.extend([[cx + open, d], [cx - open, d], [0.0, d]]);
+    let n = p.len();
+    let at = |i: usize, k: usize| [p[i % n][0], p[i % n][1], [0.0, h][k]];
+    let line = |a: [f64; 3], b: [f64; 3]| {
+        let v = [0, 1, 2].map(|i| b[i] - a[i]);
+        let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        let (o, u) = (pt(a), di(v.map(|x| x / l)));
+        let v = e(format!("VECTOR('',{u},1.)"));
+        e(format!("LINE('',{o},{v})"))
+    };
+    let v: Vec<Vec<String>> = (0..2)
+        .map(|k| {
+            (0..n)
+                .map(|i| {
+                    let q = pt(at(i, k));
+                    e(format!("VERTEX_POINT('',{q})"))
+                })
+                .collect()
+        })
+        .collect();
+    let r = g.radius;
+    let rim: Vec<Vec<String>> = (0..2)
+        .map(|k| {
+            (0..n)
+                .map(|i| {
+                    let c = if i == arc {
+                        let a = ax([cx, cy, [0.0, h][k]], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0]);
+                        e(format!("CIRCLE('',{a},{r:.17E})"))
+                    } else {
+                        line(at(i, k), at(i + 1, k))
+                    };
+                    e(format!("EDGE_CURVE('',{},{},{c},.T.)", v[k][i], v[k][(i + 1) % n]))
+                })
+                .collect()
+        })
+        .collect();
+    let up: Vec<String> = (0..n)
+        .map(|i| {
+            let c = line(at(i, 0), at(i, 1));
+            e(format!("EDGE_CURVE('',{},{},{c},.T.)", v[0][i], v[1][i]))
+        })
+        .collect();
+    let face = |surface: String, edges: Vec<(&String, bool)>, same: bool| {
+        let o: Vec<String> = edges.iter().map(|(x, f)| e(format!("ORIENTED_EDGE('',*,*,{x},.{}.)", if *f { "T" } else { "F" }))).collect();
+        let l = e(format!("EDGE_LOOP('',({}))", o.join(",")));
+        let b = e(format!("FACE_OUTER_BOUND('',{l},.T.)"));
+        e(format!("ADVANCED_FACE('',({b}),{surface},.{}.)", if same { "T" } else { "F" }))
+    };
+    let plane = |o: [f64; 3], z: [f64; 3], x: [f64; 3]| {
+        let a = ax(o, z, x);
+        e(format!("PLANE('',{a})"))
+    };
+    let mut faces = vec![
+        face(plane([0.0; 3], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0]), rim[0].iter().rev().map(|x| (x, false)).collect(), true),
+        face(plane([0.0, 0.0, h], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]), rim[1].iter().map(|x| (x, true)).collect(), true),
+    ];
+    for i in 0..n {
+        let around = vec![(&rim[0][i], true), (&up[(i + 1) % n], true), (&rim[1][i], false), (&up[i], false)];
+        faces.push(if i == arc {
+            // the arc runs over the angles 270 degrees -+ half: a quarter line lies `past` before its end
+            let quarter = half - g.past / r;
+            let a = ax([cx, cy, 0.0], [0.0, 0.0, 1.0], [quarter.det_cos(), quarter.det_sin(), 0.0]);
+            face(e(format!("CYLINDRICAL_SURFACE('',{a},{r:.17E})")), around, false)
+        } else {
+            let (a, b) = (at(i, 0), at(i + 1, 0));
+            let (x, y) = (b[0] - a[0], b[1] - a[1]);
+            let l = (x * x + y * y).sqrt();
+            face(plane(a, [y / l, -x / l, 0.0], [0.0, 0.0, 1.0]), around, true)
+        });
+    }
+    let shell = e(format!("CLOSED_SHELL('',({}))", faces.join(",")));
+    let solid = e(format!("MANIFOLD_SOLID_BREP('Grooved plate',{shell})"));
+    let (mut t, _) = out.into_inner();
+    t += &context(20, "(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))").replace("LENGTH_MEASURE(1.E-6)", "LENGTH_MEASURE(1.E-2)");
+    t += &format!("#60=ADVANCED_BREP_SHAPE_REPRESENTATION('',({solid}),#20);\n");
+    t += TAIL;
+    t
+}
+
+/// Numbers in [0, 1), the same on every run.
+struct Even(u64);
+
+impl Even {
+    fn next(&mut self) -> f64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    fn over(&mut self, a: f64, b: f64) -> f64 {
+        a + (b - a) * self.next()
+    }
+
+    /// Three axes at right angles, along the coordinate axes for `kind` 0 and 1 (z, then x up).
+    fn axes(&mut self, kind: usize) -> [[f64; 3]; 3] {
+        match kind {
+            0 => [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            1 => [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]],
+            _ => {
+                let (a, b) = (self.over(0.0, 6.2), self.over(0.0, 6.2));
+                let (sa, ca, sb, cb) = (a.det_sin(), a.det_cos(), b.det_sin(), b.det_cos());
+                [[ca, sa, 0.0], [-sa * cb, ca * cb, sb], [sa * sb, -ca * sb, cb]]
+            }
+        }
+    }
+}
+
+/// Scratch, not for a PR: how many of `count` exact parts with an arc a little past its cylinder's
+/// quarter line fail the check, where they are read and once moved.
+fn grooves_that_fail(seed: u64, count: usize) {
+    let mut q = Even(seed);
+    let (mut read_bad, mut moved_bad, mut named, mut finer, mut shown) = (0, 0, 0, 0, 0);
+    for i in 0..count {
+        let far = [0.0, 30.0, 300.0, 3000.0][i % 4];
+        let g = Groove {
+            size: [q.over(9.0, 14.0), q.over(3.0, 5.0), q.over(2.0, 20.0)],
+            radius: q.over(0.1, 2.0),
+            sweep: q.over(1.65, 2.8),
+            past: q.over(6.7e-3, 9.95e-3),
+            tiny: if i % 2 == 0 { 0.0 } else { q.over(5e-3, 7e-3) },
+            origin: [q.over(-far, far), q.over(-far, far), q.over(-far, far)],
+            axes: q.axes(i % 3),
+        };
+        let imp = step_import(&groove_step(&g)).unwrap();
+        assert_eq!(imp.bodies.len(), 1, "{g:?}: {:?}", imp.warnings);
+        named += usize::from(imp.warnings.iter().any(|w| w.contains("lie off their faces")));
+        finer += usize::from(imp.warnings.iter().any(|w| w.contains(": read at ")));
+        let body = &imp.bodies[0].body;
+        let mut tell = |what: &str, body: &Body| {
+            let checked = crate::validation::failing_check(body).unwrap();
+            let Some(why) = checked.failure() else { return false };
+            shown += 1;
+            if shown <= 12 {
+                println!("GROOVE {i} {what}: {why:?}\n    {g:?}\n    {:?}", imp.warnings);
+            }
+            true
+        };
+        read_bad += usize::from(tell("as read", body));
+        for k in 0..3 {
+            let a = q.axes(k);
+            let t = [q.over(-200.0, 200.0), q.over(-200.0, 200.0), q.over(-200.0, 200.0)];
+            let m: M4 =
+                [[a[0][0], a[1][0], a[2][0], t[0]], [a[0][1], a[1][1], a[2][1], t[1]], [a[0][2], a[1][2], a[2][2], t[2]], [0.0, 0.0, 0.0, 1.0]];
+            moved_bad += usize::from(tell(&format!("moved {k}"), &super::parallel::placed(body, &m).unwrap()));
+        }
+    }
+    println!(
+        "GROOVES seed {seed}: {count} parts, {named} name a gap, {finer} read finer; fail as read {read_bad}, moved {moved_bad} of {}",
+        3 * count
+    );
+    assert_eq!((read_bad, moved_bad), (0, 0));
+}
+
+#[test]
+fn arcs_past_a_quarter_line_1() {
+    grooves_that_fail(1, 150);
+}
+
+#[test]
+fn arcs_past_a_quarter_line_2() {
+    grooves_that_fail(2, 150);
+}
+
+#[test]
+fn arcs_past_a_quarter_line_3() {
+    grooves_that_fail(3, 150);
+}
+
+#[test]
+fn arcs_past_a_quarter_line_4() {
+    grooves_that_fail(4, 150);
+}
