@@ -15542,3 +15542,61 @@ fn arcs_past_a_quarter_line_3() {
 fn arcs_past_a_quarter_line_4() {
     grooves_that_fail(4, 150);
 }
+
+/// One set of parts for [`rooms_over_the_proved_gap`]: the stated accuracy, how far from the origin
+/// the part lies, how far it is moved, and how many parts each of the four threads reads.
+type Set = (f64, f64, f64, usize);
+
+/// Of the moved copies of parts whose arc lies nearly the stated accuracy off its cylinder: how many
+/// are read with such a gap, how many copies there are, and how many of them fail the check.
+fn moved_that_fail(seed: u64, (stated, far, shift, count): Set) -> [usize; 4] {
+    let mut q = Even(seed);
+    let mut n = [0; 4];
+    for i in 0..count {
+        let g = Groove {
+            size: [q.over(9.0, 14.0), q.over(3.0, 5.0), q.over(2.0, 20.0)],
+            radius: q.over(0.1, 2.0),
+            sweep: q.over(1.65, 2.8),
+            past: stated * q.over(0.67, 0.995),
+            tiny: 0.0,
+            origin: [q.over(-far, far), q.over(-far, far), q.over(-far, far)],
+            axes: q.axes(i % 3),
+        };
+        let text = groove_step(&g).replace("LENGTH_MEASURE(1.E-2)", &format!("LENGTH_MEASURE({stated:.3E})"));
+        let imp = step_import(&text).unwrap();
+        assert_eq!(imp.bodies.len(), 1, "{g:?}: {:?}", imp.warnings);
+        let body = &imp.bodies[0].body;
+        n[0] += usize::from(imp.warnings.iter().any(|w| w.contains("lie off their faces")));
+        n[3] += usize::from(crate::validation::failing_check(body).unwrap().failure().is_some());
+        for k in 0..3 {
+            let a = q.axes(k);
+            let t = [q.over(-shift, shift), q.over(-shift, shift), q.over(-shift, shift)];
+            let m: M4 =
+                [[a[0][0], a[0][1], a[0][2], 0.0], [a[1][0], a[1][1], a[1][2], 0.0], [a[2][0], a[2][1], a[2][2], 0.0], [t[0], t[1], t[2], 1.0]];
+            let moved = super::parallel::placed(body, &m).unwrap();
+            n[1] += 1;
+            n[2] += usize::from(crate::validation::failing_check(&moved).unwrap().failure().is_some());
+        }
+    }
+    n
+}
+
+/// Scratch, not for a PR: the smallest room over the proved gap that holds every moved copy.
+#[test]
+fn rooms_over_the_proved_gap() {
+    let sets: [Set; 4] = [(1e-2, 300.0, 200.0, 150), (1e-2, 3000.0, 20_000.0, 50), (1e-3, 3000.0, 20_000.0, 50), (1e-4, 3000.0, 20_000.0, 50)];
+    for room in [0.0, 1e-12, 1e-10, 1e-9, 1e-8, 1e-7, 1e-6, 1e-5, 1e-4, 1e-2] {
+        solidcore_step::assembly::GAP_ROOM.store(f64::to_bits(room), std::sync::atomic::Ordering::SeqCst);
+        for set in sets {
+            let all: Vec<[usize; 4]> = std::thread::scope(|s| {
+                let runs: Vec<_> = (1..=4u64).map(|seed| s.spawn(move || moved_that_fail(seed, set))).collect();
+                runs.into_iter().map(|r| r.join().unwrap()).collect()
+            });
+            let [named, copies, fail, read_bad] = [0, 1, 2, 3].map(|i| all.iter().map(|n| n[i]).sum::<usize>());
+            println!(
+                "ROOM {room:e} stated {:e} origin {} shift {}: {named} name a gap; moved copies that fail {fail} of {copies}; fail as read {read_bad}",
+                set.0, set.1, set.2
+            );
+        }
+    }
+}
