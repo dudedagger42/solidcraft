@@ -427,6 +427,9 @@ fn step_export_keeps_its_bytes_and_reads_back() {
         let output_digest = digest(&out);
         #[cfg(all(target_os = "windows", target_env = "msvc", target_arch = "x86_64"))]
         let output_digest = if print { output_digest } else { fixed_input_digest(&name, &imp.bodies, &header).unwrap_or(output_digest) };
+        let masked: String = out.lines().map(|l| if l.contains("UNCERTAINTY_MEASURE") { "#8\n".to_string() } else { format!("{l}\n") }).collect();
+        let stated: Vec<&str> = out.lines().filter(|l| l.contains("UNCERTAINTY_MEASURE")).map(|l| l.split("LENGTH_MEASURE(").nth(1).and_then(|t| t.split(')').next()).unwrap_or("?")).collect();
+        println!("ZZ {name} {} {}", digest(&masked), stated.join(","));
         table.push((name.clone(), output_digest));
         let read_back = round_trip(&name, &measures(&imp.bodies), sound(&imp), &out);
         if NO_READ_BACK.contains(&name.as_str()) {
