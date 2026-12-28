@@ -15235,6 +15235,121 @@ mod tests {
         (k, s, edge, trim, range)
     }
 
+    /// Scratch, not for a PR: a spline surface of degrees `[p, q]` with `cells` spans each way, and a
+    /// spline edge of degree `r` with `spans` spans off its trim by up to about `lift`. `path` 0 runs
+    /// aslant over the surface, 1 along a knot line of it, 2 along a boundary of it.
+    #[allow(clippy::type_complexity)]
+    fn cost_pair(
+        [p, q, r]: [usize; 3],
+        cells: usize,
+        spans: usize,
+        path: usize,
+        lift: f64,
+    ) -> (Kernel, Surface, Curve, Curve, [f64; 2]) {
+        use crate::nurbs::b_spline_surface::BSplineSurface;
+        use crate::nurbs::srf_basic::Surface as NurbSurface;
+        let k = Kernel::default();
+        let knots = |n: usize, p: usize| {
+            let mut u = vec![0.0; p + 1];
+            u.extend((1..n).map(|i| i as f64 / n as f64));
+            u.extend(vec![1.0; p + 1]);
+            u
+        };
+        let greville =
+            |u: &[f64], i: usize, p: usize| u[i + 1..=i + p].iter().sum::<f64>() / p as f64;
+        let (u, v) = (knots(cells, p), knots(cells, q));
+        let net = (0..u.len() - p - 1)
+            .map(|i| {
+                (0..v.len() - q - 1)
+                    .map(|j| {
+                        let (x, y) = (greville(&u, i, p), greville(&v, j, q));
+                        CPoint::new(100.0 * x, 100.0 * y, 8.0 * x * x - 5.0 * x * y * y, 1.0)
+                    })
+                    .collect()
+            })
+            .collect();
+        let s = NurbSurface::new(net, p, q, u, v).unwrap();
+        let s = Surface::from(BSplineSurface::from_nurb(s, false));
+        let t = knots(spans, r);
+        let n = t.len() - r - 1;
+        let line = (cells / 2) as f64 / cells as f64;
+        let uv: Vec<Point2> = (0..n)
+            .map(|i| {
+                let g = greville(&t, i, r);
+                match path {
+                    0 => Point2::new(0.05 + 0.85 * g, 0.1 + 0.7 * g * g),
+                    1 => Point2::new(line, 0.02 + 0.95 * g),
+                    _ => Point2::new(1.0, 0.02 + 0.95 * g),
+                }
+            })
+            .collect();
+        let trim = uv.iter().map(|p| CPoint::new(p.x, p.y, 0.0, 1.0)).collect();
+        // (interpolated closely enough that `lift` sets the gap: the edge's points lie on the surface at many spans)
+        let edge = uv
+            .iter()
+            .enumerate()
+            .map(|(i, &p)| {
+                let q = s.evaluate_point(&k, p).unwrap();
+                let up = if i % 7 == 3 { lift } else { 0.0 };
+                CPoint::new(q.x, q.y, q.z + up, 1.0)
+            })
+            .collect();
+        let made = |points: Vec<CPoint>, dim| {
+            Curve::from(BSplineCurve::from_nurb(
+                NurbCurve::new(points, r, t.clone()).unwrap(),
+                dim,
+                false,
+            ))
+        };
+        let (edge, trim) = (made(edge, 3), made(trim, 2));
+        (k, s, edge, trim, [0.0, 1.0])
+    }
+
+    /// Scratch, not for a PR: the reader's question of a pair, answered both ways, timed.
+    #[test]
+    fn scratch_cost_of_both_proofs() {
+        for degrees in [[3, 3, 3], [5, 5, 3], [3, 9, 3], [5, 5, 5], [6, 10, 3]] {
+            for (cells, spans) in [(8, 40), (40, 40), (8, 400), (40, 400)] {
+                for path in 0..3 {
+                    let (k, s, edge, trim, range) = cost_pair(degrees, cells, spans, path, 1e-3);
+                    let gap = sampled_same_parameter_gap(&k, &s, &edge, &trim, range);
+                    let mut row = String::new();
+                    // (`held` as a multiple of the gap: far too small, too small, just too small, enough, ample)
+                    for times in [1e-3, 0.1, 1.5, 2.5, 30.0] {
+                        let held = times * gap;
+                        let (floor, cut) = (0.01 * held, [0.5 * held, 0.5]);
+                        let start = std::time::Instant::now();
+                        let new = trim_same_parameter_gap_bound_near(
+                            &k, &s, &edge, &trim, range, floor, cut,
+                        )
+                        .unwrap();
+                        let new_ms = start.elapsed().as_secs_f64() * 1e3;
+                        let before = k.work_counters.same_parameter_bisections();
+                        let _ = trim_same_parameter_gap_bound_near(
+                            &k, &s, &edge, &trim, range, floor, cut,
+                        )
+                        .unwrap();
+                        let fell = k.work_counters.same_parameter_bisections() - before;
+                        let start = std::time::Instant::now();
+                        let old = trim_same_parameter_gap_bound_within(
+                            &k, &s, &edge, &trim, range, floor, cut, None,
+                        )
+                        .unwrap();
+                        let old_ms = start.elapsed().as_secs_f64() * 1e3;
+                        let ratio = |g: Option<f64>| g.map_or(f64::NAN, |g| g / gap);
+                        row += &format!(
+                            " | x{times}: {new_ms:.2}/{old_ms:.2} ms{} {:.3}/{:.3}",
+                            if fell > 0 { " FELL" } else { "" },
+                            ratio(new),
+                            ratio(old)
+                        );
+                    }
+                    println!("COST {degrees:?} cells {cells} spans {spans} path {path} gap {gap:.2e}{row}");
+                }
+            }
+        }
+    }
+
     /// #36256: an edge on a spline surface whose net has interior knots, neither a chain of
     /// Bézier patches, is bounded by [`trim_same_parameter_gap_bound_near`] without bisecting
     /// it, for a cutoff above its gap (the bound at most that cutoff) and for one below it (the
