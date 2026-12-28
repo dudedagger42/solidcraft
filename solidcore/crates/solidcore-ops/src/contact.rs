@@ -248,6 +248,24 @@ impl Body {
     /// # Errors
     /// [`Error::Refused`] for a body without faces; those of the session.
     pub fn interiors_disjoint(&self, other: &Body) -> Result<Option<bool>> {
+        self.disjoint_by(other, c::interiors_disjoint)
+    }
+
+    /// [`Self::interiors_disjoint`] without its long search, for a caller that has another test to
+    /// ask first ([`solidcore::query::contact::interiors_disjoint_first_look`]): `None` also where
+    /// only that search could tell.
+    ///
+    /// # Errors
+    /// Those of [`Self::interiors_disjoint`].
+    pub fn interiors_disjoint_first_look(&self, other: &Body) -> Result<Option<bool>> {
+        self.disjoint_by(other, c::interiors_disjoint_first_look)
+    }
+
+    fn disjoint_by(
+        &self,
+        other: &Body,
+        test: fn(&Kernel, &mut Brep, &mut Brep) -> solidcore::Result<Verdict>,
+    ) -> Result<Option<bool>> {
         poisoned(&[self, other])?;
         let verdict = run_on(
             "contact::interiors_disjoint",
@@ -255,7 +273,7 @@ impl Body {
             |k| {
                 let mut a = copy_of(k, self)?;
                 let mut b = copy_of(k, other)?;
-                c::interiors_disjoint(k, &mut a, &mut b)
+                test(k, &mut a, &mut b)
             },
         )?;
         Ok(match verdict {
@@ -401,8 +419,13 @@ mod tests {
         let a = make_box([0.0, 0.0, 0.0], [10.0, 10.0, 10.0]).unwrap();
         let flush = make_box([10.0, 0.0, 3e-5], [10.0, 10.0, 10.0]).unwrap();
         let overlap = make_box([9.9, 0.0, 0.0], [10.0, 10.0, 10.0]).unwrap();
-        assert_eq!(a.interiors_disjoint(&flush).unwrap(), Some(true));
-        assert_eq!(a.interiors_disjoint(&overlap).unwrap(), Some(false));
+        for test in [
+            Body::interiors_disjoint,
+            Body::interiors_disjoint_first_look,
+        ] {
+            assert_eq!(test(&a, &flush).unwrap(), Some(true));
+            assert_eq!(test(&a, &overlap).unwrap(), Some(false));
+        }
     }
 
     /// solidcraft#33609: `flush_contact_points` must require positive-area in-plane overlap
