@@ -8511,3 +8511,80 @@ fn a_curve_a_side_ends_at_is_not_left_out_for_one_that_passes_beside_the_corner(
     let area: f64 = find_profiles(&sk).iter().map(|p| p.area).sum();
     assert!((area - (2.0 * 0.6 + 2.0 * 0.61)).abs() < 2e-4, "{area}");
 }
+
+/// Diagnosis only: 432 variants, how many keep each area.
+#[test]
+fn diag_42633() {
+    let humps: [&[(f64, f64)]; 2] = [
+        &[(73., 15.), (73., 20.), (70., 28.), (66., 29.), (63., 29.6), (61., 28.), (60., 26.), (59., 24.), (56., 22.99), (0., 23.)],
+        &[
+            (73., 15.), (73., 17.), (72., 21.), (70., 24.), (68., 27.), (66., 29.), (64., 29.2), (62., 29.4), (61.5, 28.), (60.5, 26.5),
+            (59.5, 25.), (58., 23.6), (56.5, 23.2), (55.5, 22.95), (54., 22.995), (0., 23.),
+        ],
+    ];
+    let (mut n, mut small, mut plate, mut wedge, mut three, mut merged) = (0, 0, 0, 0, 0, 0);
+    for g in [0.0005, 0.0011, 0.003] {
+        for dx in [1.5e-5, 0.0006] {
+            for e in [0.0006, 0.0, 0.002] {
+                for (h, hump) in humps.iter().enumerate() {
+                    for l24 in [1e-5, 0.0] {
+                        for (l28, l29) in [0.0, 2.0, 3.0].into_iter().flat_map(|l| [(l, 0), (l, 1), (l, 2), (l, 3)]) {
+                            let mut sk = Sketch::new();
+                            let line = |sk: &mut Sketch, a: (f64, f64), b: (f64, f64)| {
+                                sk.add_line(v(a.0, a.1), v(b.0, b.1), None, None, None).unwrap();
+                            };
+                            let curve = |sk: &mut Sketch, dx: f64, g: f64| {
+                                let m = hump.len();
+                                let pts = hump.iter().enumerate().map(|(i, p)| (if i + 1 == m { 52.0 - e } else { p.0 }, p.1));
+                                let pts: Vec<usize> = pts.map(|p| sk.add_point(v(p.0 - dx, p.1 - g), None).unwrap()).collect();
+                                let spans = (m - 1) / 3;
+                                let mut knots = vec![0.0; 4];
+                                (1..spans).for_each(|i| knots.extend([i as f64; 3]));
+                                knots.extend([spans as f64; 4]);
+                                let nurbs = Some(crate::Nurbs { knots, weights: Vec::new() });
+                                sk.add_curve(CurveKind::Spline { pts, control: true, degree: 3, periodic: false, nurbs, handles: Vec::new() }, None).unwrap();
+                            };
+                            let (b, t, m) = (52.0 - e - dx, 23.0, 20.003);
+                            line(&mut sk, (40., 19.), (5., 19.));
+                            line(&mut sk, (5., 19.), (5., 0.));
+                            line(&mut sk, (5., 0.), (73., 0.));
+                            line(&mut sk, (40., t), (40., 19.));
+                            line(&mut sk, (52.0 - e, t), (40., t));
+                            curve(&mut sk, 0.0, 0.0);
+                            line(&mut sk, (73., 0.), (73., 15.));
+                            line(&mut sk, (b, t - g), (b, m));
+                            line(&mut sk, (72., 15. - g), (66., m));
+                            line(&mut sk, (b - l24, m + 3e-6), (66., m + 3e-6));
+                            line(&mut sk, (73. - dx, 15. - g), (72., 15. - g));
+                            curve(&mut sk, dx, g);
+                            line(&mut sk, (b, t - g), (40., t));
+                            line(&mut sk, (b, m), (b - 12., m));
+                            if l28 > 0.0 {
+                                line(&mut sk, (b - 12., m), (b - 12., m + l28));
+                            }
+                            if l29 & 1 == 1 {
+                                line(&mut sk, (40., t), (52., t));
+                            }
+                            if l29 & 2 == 2 {
+                                line(&mut sk, (52., t), (40., t));
+                            }
+                            let areas = sorted_areas(&find_profiles(&sk));
+                            let has = |lo: f64, hi: f64| areas.iter().any(|a| *a > lo && *a < hi);
+                            let found = [has(35.8, 36.1), has(1304.5, 1305.7), has(120.0, 140.0)];
+                            n += 1;
+                            merged += usize::from(has(1335.0, 1345.0) || has(170.0, 175.0) || has(1430.0, 1480.0));
+                            small += usize::from(found[0]);
+                            plate += usize::from(found[1]);
+                            wedge += usize::from(found[2]);
+                            three += usize::from(found == [true; 3]);
+                            if found != [true; 3] {
+                                println!("DIAG g{g} dx{dx} e{e} h{h} l24:{l24} l28:{l28} l29:{l29} {areas:?}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    println!("DIAGSUM {n} variants: small {small}, plate {plate}, wedge {wedge}, all three {three}, merged {merged}");
+}
