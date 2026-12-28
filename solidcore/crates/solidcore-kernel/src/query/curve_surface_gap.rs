@@ -6117,6 +6117,11 @@ fn refined_ratio_bound(
         }
         Some((upper, lower))
     };
+    // (the larger of the bounds of a part's two end coefficients)
+    let end_bound = |c: &[[Ivl; 4]]| -> Option<f64> {
+        let ends = [*c.first()?, *c.last()?];
+        Some(measure(&ends)?.0)
+    };
     let (upper, lower) = measure(&first)?;
     *shown = shown.max(lower);
     let mut parts: Vec<(Vec<[Ivl; 4]>, f64)> = vec![(first, upper)];
@@ -6133,10 +6138,14 @@ fn refined_ratio_bound(
         if worst <= refine.target || close || parts.len() >= refine.pieces {
             break;
         }
-        // (a gap shown past the target, and slacks past what `floor` leaves: no cut can close
-        // the bound on it, the caller bisects)
-        if *shown > refine.target && refine.floor < 0.0 {
-            return None;
+        // (the worst part's bound is the one at an end of it: both halves of any cut keep that
+        // coefficient, so no cut lowers it)
+        if worst.is_finite()
+            && parts
+                .get(at)
+                .is_some_and(|(c, _)| end_bound(c).is_some_and(|e| e >= worst))
+        {
+            break;
         }
         // (the worst part's left half takes its place, its right half goes last)
         let slot = parts.get_mut(at)?;
