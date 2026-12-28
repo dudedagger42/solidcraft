@@ -598,6 +598,59 @@ fn encloses_nothing(k: &Kernel, b: &Brep, edges: &[EdgeId]) -> Result<bool> {
     Ok(true)
 }
 
+/// Scratch, not for a PR: what each ray at an edge says, from both corners of the box.
+pub(crate) fn debug_rays(k: &Kernel, query: &BrepQuery<'_>, b: &Brep) -> Result<()> {
+    let mut copy = b.clone_standing_for_self()?;
+    let query = BrepQuery::new(query.effective_identity());
+    let bounds = qbrep::calculate_bounding_box(k, &copy, BoundingBoxOptions::default())?;
+    let half = (bounds.max() - bounds.min()) * 0.5;
+    let tolerance = b.tolerance();
+    let edges = brep_edges(b)?;
+    eprintln!("[debug rays] tolerance {tolerance:e}, box {:?}, {} edges, infinite {:?}", bounds.max() - bounds.min(), edges.len(), b.infinite_region());
+    for (corner, start) in [("max", bounds.max() + half), ("min", bounds.min() - half)] {
+        let mut tally: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+        let mut near = (f64::INFINITY, String::new());
+        for &e in &edges {
+            for parameter in [0.12345, 0.34567, 0.56789, 0.78912, 0.86571] {
+                let record = b.edge(e)?;
+                let curve = required(record.curve.as_ref(), "ray target edge without curve")?;
+                let at = curve.evaluate_point(k, record.interval.evaluate(parameter))?;
+                let Ok(aim) = (at - start).unitize() else { continue };
+                let hit = crate::error::native_failure(query.ray_fire_live(k, &mut copy, start, aim, tolerance, None))?;
+                let said = match &hit {
+                    None => "no answer".to_string(),
+                    Some(h) => format!("{:?} clear {:?} kind {}", h.region, meets_clearly(k, &copy, h, aim)?, match h.intersection.object() { Some(EntityRef::Face(_)) => "face", Some(EntityRef::Edge(_)) => "edge", Some(EntityRef::Vertex(_)) => "vertex", _ => "other" }),
+                };
+                let far = (at - start).length_squared();
+                if far < near.0 {
+                    let mut more = format!("aim edge {e:?} at {parameter} tol {:e} -> {said}", record.tolerance);
+                    if let Some(h) = &hit {
+                        let object = h.intersection.object();
+                        more += &format!(", object {object:?}");
+                        let faces = match object { Some(EntityRef::Edge(x)) => { more += &format!(" tol {:e} t {}", copy.edge(x)?.tolerance, h.intersection.t_param()); edge::faces(&copy, x, None)? } Some(EntityRef::Vertex(v)) => { more += &format!(" tol {:e}", copy.vertex(v)?.tolerance); vertex::faces(&copy, v)? } Some(EntityRef::Face(f)) => vec![f], _ => vec![] };
+                        for f in faces {
+                            let mut lengths = Vec::new();
+                            for x in crate::topology::topology_traverser::face_edges(&copy, f)? {
+                                let r = copy.edge(x)?;
+                                let c = required(r.curve.as_ref(), "curve")?;
+                                let (p, q) = (c.evaluate_point(k, r.interval.evaluate(0.0))?, c.evaluate_point(k, r.interval.evaluate(1.0))?);
+                                lengths.push(format!("{x:?} {:.4e}", (q - p).length()));
+                            }
+                            more += &format!("; {f:?} tol {:e} edges {lengths:?}", copy.face(f)?.tolerance);
+                        }
+                    }
+                    near = (far, more);
+                }
+                *tally.entry(said).or_default() += 1;
+            }
+        }
+        eprintln!("[debug rays] from {corner}: {tally:?}");
+        eprintln!("[debug rays] nearest from {corner}: {}", near.1);
+    }
+    eprintln!("[debug rays] clear rays say {:?}", region_by_clear_rays(k, &query, b, &edges, &[0.12345, 0.34567, 0.56789, 0.78912, 0.86571], bounds.max() + half));
+    Ok(())
+}
+
 /// How many more rays [`region_by_clear_rays`] fires.
 const CLEAR_RAYS: usize = 24;
 

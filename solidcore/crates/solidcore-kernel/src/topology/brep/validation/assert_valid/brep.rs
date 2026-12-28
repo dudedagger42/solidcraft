@@ -131,6 +131,7 @@ pub(super) fn brep(
     // Scratch, not for a PR: what test 8 swallows.
     if !matches!(&found, Ok(r) if *r == b.infinite_region()) {
         eprintln!("[debug stay] SmBrep #8 fails: {found:?}, the infinite region is {:?}, {num_regions} regions", b.infinite_region());
+        eprintln!("[debug rays] done {:?}", p9::debug_rays(k, &query, b));
     }
     let found = crate::error::ignored(found)?;
     rtn &= found.is_some();
