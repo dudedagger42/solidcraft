@@ -1118,6 +1118,46 @@ fn an_outline_drawn_twice_saved_by_0_70_0_keeps_its_area_without_the_crumbs() {
     assert!(edited.0 == 1 && (edited.1 - 2.0 * 99.1331941).abs() < 2e-4, "{edited:?}");
 }
 
+/// The area between a line and an arc drawn twice in one place, picked by the second arc, then cut in
+/// two by a line down its middle: the pick takes both pieces (#42752). 0.75.0 took it for a crumb
+/// between the two arcs: the extrude failed, or with a second area picked built only that one.
+#[test]
+fn an_area_picked_by_the_second_of_two_arcs_takes_its_pieces_when_a_line_cuts_it() {
+    // The segment of a circle of radius 26 over a chord of 20, 2 mm thick.
+    let segment = 2.0 * (26.0_f64.powi(2) * (10.0_f64 / 26.0).asin() - 10.0 * 24.0);
+    for (picked, off, triangle) in [("a1", 0.0, false), ("a2", 0.0, false), ("a2", 1e-7, false), ("a2", 0.0, true)] {
+        let whole = segment + if triangle { 100.0 } else { 0.0 };
+        let mut s = Session::default();
+        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "S"}));
+        run(&mut s, "sketch.line", json!({"points": [[10, 30], [-10, 30]], "connect": false, "ids": ["l1"]}));
+        for (id, up) in [("a1", 0.0), ("a2", off)] {
+            let arc = json!({"center": [0, 54.0 + up], "start": [-10, 30.0 + up], "end": [10, 30.0 + up], "ids": [id]});
+            run(&mut s, "sketch.arc.center_point", arc);
+        }
+        for (id, a, b) in [("k1", [30, 0], [40, 0]), ("k2", [40, 0], [40, 10]), ("k3", [40, 10], [30, 0])] {
+            run(&mut s, "sketch.line", json!({"points": [a, b], "connect": false, "ids": [id]}));
+        }
+        run(&mut s, "sketch.finish", json!({}));
+        let mut profiles = vec![json!({"curves": ["l1", picked]})];
+        if triangle {
+            profiles.push(json!({"curves": ["k1", "k2", "k3"]}));
+        }
+        run(&mut s, "solid.extrude", json!({"sketch": "S", "distance": "2", "profiles": profiles, "operation": "new_body"}));
+        let volume = |s: &mut Session| -> Vec<f64> {
+            let all = run(s, "inspect.measure", json!({}));
+            all["bodies"].as_array().unwrap().iter().map(|b| b["volume_mm3"].as_f64().unwrap()).collect()
+        };
+        let before = volume(&mut s);
+        assert!((before.iter().sum::<f64>() - whole).abs() < 1e-3, "{picked} {off} {triangle}: {before:?} for {whole}");
+        run(&mut s, "sketch.edit", json!({"sketch": "S"}));
+        run(&mut s, "sketch.line", json!({"points": [[0, 31], [0, 27]], "connect": false}));
+        run(&mut s, "sketch.finish", json!({}));
+        assert!(s.model.results.iter().all(|r| r.error.is_none()), "{picked} {off} {triangle}: {:?}", s.model.results);
+        let after = volume(&mut s);
+        assert!((after.iter().sum::<f64>() - whole).abs() < 1e-3, "{picked} {off} {triangle}: {after:?} for {whole}");
+    }
+}
+
 /// `splines-across-a-block-0.70.0.sc` was saved by SolidCraft 0.70.0: a 66.796 x 42.579 rectangle with
 /// a spline drawn twice across it, up to 0.003 mm apart, extruded 1 mm with every area. 0.70.0 missed
 /// an area and saved one body of 1355.84042 mm3. Now the whole rectangle is found, under other names.
