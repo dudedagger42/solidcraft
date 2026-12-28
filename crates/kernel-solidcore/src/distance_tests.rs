@@ -417,3 +417,49 @@ fn a_misread_shared_part_is_not_taken_for_an_overlap() {
         }
     }
 }
+
+#[test]
+fn zz_split_the_work() {
+    use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2};
+    use std::f64::consts::{FRAC_PI_2, TAU};
+    let star = |x: f64| {
+        let side = |(k, (dx, y)): (i32, (f64, f64))| Seg2::Arc {
+            center: Vec2::new(x + dx, y),
+            radius: 10.0,
+            start: f64::from(3 + k) * FRAC_PI_2,
+            sweep: -FRAC_PI_2,
+        };
+        let segs = (0..).zip([(10.0, 10.0), (-10.0, 10.0), (-10.0, -10.0), (10.0, -10.0)]).map(side).collect();
+        crate::extrude(&Plane::XY, &[Region2 { outer: Loop2 { segs }, holes: vec![] }], 0.0, 8.0).unwrap().remove(0)
+    };
+    let polls = |what: &str, work: &mut dyn FnMut() -> String| {
+        let token = solidcore_ops::cancel::CancelToken::after_polls(u64::MAX);
+        let at = std::time::Instant::now();
+        let mut said = String::new();
+        solidcore_ops::cancel::within(&token, || said = work());
+        println!("LOCAL {what}: {said}, {} polls, {:?}", token.polls().unwrap(), at.elapsed());
+    };
+    let look = |what: &str, a: &Body, b: &Body, whole: bool| {
+        polls(&format!("{what} first look"), &mut || format!("{:?}", interiors_disjoint_by(a, b, solidcore_ops::Body::interiors_disjoint_first_look)));
+        polls(&format!("{what} boolean"), &mut || format!("{:?}", crate::boolean(a, b, crate::BoolOp::Intersect).map(|b| b.is_some())));
+        polls(&format!("{what} compared"), &mut || format!("{:?}", first_overlap(&[a, b], 0.0)));
+        if whole {
+            polls(&format!("{what} whole certificate"), &mut || format!("{:?}", interiors_disjoint(a, b)));
+        }
+    };
+    for gap in [0.0, 1e-7, 1e-6, 1e-5] {
+        look(&format!("stars {gap}"), &star(0.0), &star(20.0 + gap), true);
+    }
+    let poly = |n: u32, r: f64| Loop2 {
+        segs: {
+            let p = |k: u32| Vec2::new(r * (f64::from(k) * TAU / f64::from(n)).cos(), r * (f64::from(k) * TAU / f64::from(n)).sin());
+            (0..n).map(|k| Seg2::Line { a: p(k), b: p((k + 1) % n) }).collect()
+        },
+    };
+    let block = |region: Region2| crate::extrude(&Plane::XY, &[region], 0.0, 10.0).unwrap().remove(0);
+    for n in [40, 80, 160, 300] {
+        let housing = block(Region2 { outer: poly(4, 120.0), holes: vec![poly(n, 50.0)] });
+        let insert = block(Region2 { outer: poly(n, 49.0), holes: vec![] });
+        look(&format!("{n} sides"), &housing, &insert, true);
+    }
+}
