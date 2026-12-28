@@ -7751,6 +7751,77 @@ fn the_body_of_an_added_profile_does_not_take_the_name_of_another_body() {
     }
 }
 
+/// A later feature on the body whose name stays works on, and the edit's reply doesn't call it
+/// failing. Undo and redo keep the names.
+#[test]
+fn an_added_profile_leaves_a_later_feature_its_body() {
+    let mut s = Session::default();
+    ribs(&mut s, 2, 1);
+    small_box(&mut s, "Rib (2)", 120.0);
+    run(&mut s, "solid.fillet", json!({"edges": [[120, 0, 2]], "radius": 1, "body": "Rib (2)"}));
+    let names = |s: &Session| s.model.state().bodies.iter().map(|b| b.name.clone()).collect::<Vec<_>>();
+    let before = names(&s);
+    let reply = run(&mut s, "timeline.edit", json!({"feature": "Ribs", "set": {"profiles": [0, 1]}}));
+    assert!(reply["failing"].as_array().is_none_or(|f| f.is_empty()), "{reply}");
+    assert_no_errors(&s);
+    let after = names(&s);
+    assert_eq!(after, ["Rib", "Rib (3)", "Rib (2)"]);
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(names(&s), before);
+    run(&mut s, "edit.redo", json!({}));
+    assert_eq!(names(&s), after);
+    assert_no_errors(&s);
+}
+
+/// A sketch another tool ends is evaluated outside a command, beside the window or for the next
+/// command that reads the model: its new body has its own name there already, and what is assigned
+/// to it stays on it.
+#[test]
+fn the_body_of_a_profile_drawn_before_another_tool_has_its_own_name_at_once() {
+    for beside in [false, true] {
+        let mut s = Session::default();
+        let base = small_box(&mut s, "Base", 100.0)["feature"].as_u64().unwrap();
+        small_box(&mut s, "Rib (2)", 120.0);
+        steel_without_mass(&mut s, "Rib (2)");
+        run(&mut s, "solid.remove", json!({"bodies": ["Rib (2)"]}));
+        let sketch = run(&mut s, "sketch.create", json!({"plane": "XY"}))["sketch"].clone();
+        run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [12, 10]}));
+        run(&mut s, "solid.extrude", json!({"sketch": sketch, "distance": 5, "operation": "new", "body_name": "Rib", "name": "Ribs"}));
+        run(&mut s, "sketch.edit", json!({"sketch": sketch}));
+        run(&mut s, "sketch.rectangle.two_point", json!({"p0": [20, 0], "p1": [34, 10]}));
+        s.prepare_feature_edit_start(base).unwrap();
+        assert!(s.needs_sketch_finish_evaluation());
+        if beside {
+            let ready = s.ahead().refresh_sketch_model(solidcraft_doc::display_quality::DisplayQuality::Normal).unwrap();
+            assert!(s.accept_refreshed_sketch_model(ready));
+            assert!(s.model.state().body("Rib (3)").is_some() && s.model.state().body("Rib (2)").is_none());
+        }
+        run(&mut s, "material.assign", json!({"bodies": ["Rib (3)"], "material": "Aluminum"}));
+        let (material, mass) = weighed(&mut s, "Rib (3)");
+        assert!(material.contains("Aluminum") && mass > 0.0, "beside {beside}: {material}, {mass} g");
+        assert_no_errors(&s);
+    }
+}
+
+/// A piece a cut leaves is named after the body it was cut from, not numbered after the first piece.
+#[test]
+fn a_further_piece_of_a_cut_is_not_named_after_another_body() {
+    let mut s = Session::default();
+    small_box(&mut s, "Bar", 0.0);
+    small_box(&mut s, "Rod", 40.0);
+    let sketch = run(&mut s, "sketch.create", json!({"plane": "XY"}))["sketch"].clone();
+    for x in [5, 45] {
+        run(&mut s, "sketch.rectangle.two_point", json!({"p0": [x, -1], "p1": [x + 5, 11]}));
+    }
+    let cut = json!({"sketch": sketch, "profiles": [0], "distance": 5, "operation": "cut", "targets": ["Bar", "Rod"], "name": "Slots"});
+    run(&mut s, "solid.extrude", cut);
+    small_box(&mut s, "Rod (1)", 120.0);
+    run(&mut s, "timeline.edit", json!({"feature": "Slots", "set": {"profiles": [0, 1]}}));
+    let state = s.model.state();
+    let pieces: Vec<&str> = state.bodies.iter().map(|b| b.name.as_str()).filter(|n| n.starts_with("Bar") || n.starts_with("Rod")).collect();
+    assert_eq!(pieces, ["Bar", "Bar (1)", "Rod", "Rod (1)"]);
+}
+
 /// Several bodies renamed at once: they pass over a name whose body can't move aside, and take it
 /// where it can.
 #[test]
