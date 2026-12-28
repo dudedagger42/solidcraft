@@ -9115,8 +9115,27 @@ pub fn trim_same_parameter_gap_bound_near(
     floor: f64,
     [enough, over]: [f64; 2],
 ) -> Result<Option<f64>> {
+    // Scratch, not for a PR: with SOLIDCORE_GAP_TIMES set, a line for each call.
+    let timed = std::env::var_os("SOLIDCORE_GAP_TIMES").is_some();
+    let began = std::time::Instant::now();
+    let mut shape = String::new();
     if floor.is_finite() && floor >= 0.0 && enough.is_finite() && !over.is_nan() {
         if let Some(pair) = TrimPair::of(k, surface, curve, uv, range)? {
+            if timed {
+                let n = &pair.net.net;
+                shape = format!(
+                    "net {}x{} knots {}x{} edge deg {} knots {} trim deg {} knots {} slack {:.1e}",
+                    n.p,
+                    n.q,
+                    distinct_knots(&n.u).len(),
+                    distinct_knots(&n.v).len(),
+                    pair.cn.p,
+                    distinct_knots(&pair.cn.u).len(),
+                    pair.wn.p,
+                    distinct_knots(&pair.wn.u).len(),
+                    pair.c_slack
+                );
+            }
             if pair.net.offset.is_none() {
                 if let Some(off) =
                     bisection_residual(k, surface, &pair.net, nurbs_uv_box(&pair.wn))?
@@ -9138,14 +9157,39 @@ pub fn trim_same_parameter_gap_bound_near(
                     )?;
                     let answer = composed
                         .and_then(|g| near_answer(g, [pair.c_slack, off], floor, [enough, over]));
+                    if timed {
+                        shape += &format!(
+                            " off {off:.1e} composed {:?}",
+                            composed.map(|g| [g.bound, g.shown])
+                        );
+                    }
                     if answer.is_some() {
+                        if timed {
+                            let ms = began.elapsed().as_secs_f64() * 1e3;
+                            eprintln!("[gap] new {ms:.1} ms old 0 enough {enough:.1e} over {over:.1e} {shape} answer {answer:?}");
+                        }
                         return Ok(answer);
                     }
                 }
             }
         }
     }
-    trim_same_parameter_gap_bound_within(k, surface, curve, uv, range, floor, [enough, over], None)
+    let new_ms = began.elapsed().as_secs_f64() * 1e3;
+    let answer = trim_same_parameter_gap_bound_within(
+        k,
+        surface,
+        curve,
+        uv,
+        range,
+        floor,
+        [enough, over],
+        None,
+    );
+    if timed {
+        let old_ms = began.elapsed().as_secs_f64() * 1e3 - new_ms;
+        eprintln!("[gap] new {new_ms:.1} ms old {old_ms:.1} enough {enough:.1e} over {over:.1e} {shape} answer {answer:?}");
+    }
+    answer
 }
 
 /// Not upstream (#36256): what [`trim_same_parameter_gap_bound_near`] answers from the composed
