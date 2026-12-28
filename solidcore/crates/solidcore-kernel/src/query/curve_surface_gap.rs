@@ -6133,6 +6133,11 @@ fn refined_ratio_bound(
         if worst <= refine.target || close || parts.len() >= refine.pieces {
             break;
         }
+        // (a gap shown past the target, and slacks past what `floor` leaves: no cut can close
+        // the bound on it, the caller bisects)
+        if *shown > refine.target && refine.floor < 0.0 {
+            return None;
+        }
         // (the worst part's left half takes its place, its right half goes last)
         let slot = parts.get_mut(at)?;
         let (left, right) = split_bezier(&slot.0, 0.5);
