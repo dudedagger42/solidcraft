@@ -8502,3 +8502,49 @@ fn a_curve_a_side_ends_at_is_not_left_out_for_one_that_passes_beside_the_corner(
     let area: f64 = find_profiles(&sk).iter().map(|p| p.area).sum();
     assert!((area - (2.0 * 0.6 + 2.0 * 0.61)).abs() < 2e-4, "{area}");
 }
+
+#[test]
+fn diag2_42633() {
+    for gap in [0.0005, 0.003] {
+        for tops in 0..4 {
+            let mut sk = Sketch::new();
+            let line = |sk: &mut Sketch, a: (f64, f64), b: (f64, f64)| {
+                sk.add_line(v(a.0, a.1), v(b.0, b.1), None, None, None).unwrap();
+            };
+            let curve = |sk: &mut Sketch, dx: f64, g: f64| {
+                let at = [(73., 15.), (73., 20.), (70., 28.), (66., 29.), (63., 29.6), (61., 28.), (60., 26.), (59., 24.), (56., 22.99), (51.9994, 23.)];
+                let pts = at.map(|(x, y)| sk.add_point(v(x - dx, y - g), None).unwrap()).to_vec();
+                let nurbs = Some(crate::Nurbs { knots: vec![0., 0., 0., 0., 1., 1., 1., 2., 2., 2., 3., 3., 3., 3.], weights: Vec::new() });
+                sk.add_curve(CurveKind::Spline { pts, control: true, degree: 3, periodic: false, nurbs, handles: Vec::new() }, None).unwrap();
+            };
+            let (b, t, m) = (51.999385, 23.0 - gap, 20.003);
+            line(&mut sk, (40., 19.), (5., 19.));
+            line(&mut sk, (5., 19.), (5., 0.));
+            line(&mut sk, (5., 0.), (73., 0.));
+            line(&mut sk, (40., 23.), (40., 19.));
+            line(&mut sk, (51.9994, 23.), (40., 23.));
+            curve(&mut sk, 0.0, 0.0);
+            line(&mut sk, (73., 0.), (73., 15.));
+            line(&mut sk, (b, t), (b, m));
+            line(&mut sk, (72., 15. - gap), (66., m));
+            line(&mut sk, (b, m + 3e-6), (66., m + 3e-6));
+            line(&mut sk, (72.999985, 15. - gap), (72., 15. - gap));
+            curve(&mut sk, 0.000015, gap);
+            line(&mut sk, (b, t), (40., 23.));
+            line(&mut sk, (b, m), (39.999385, m));
+            if tops & 1 == 1 {
+                line(&mut sk, (40., 23.), (52., 23.));
+            }
+            if tops & 2 == 2 {
+                line(&mut sk, (52., 23.), (40., 23.));
+            }
+            println!("DD ==== gap {gap} tops {tops}");
+            if gap == 0.0005 && tops == 0 {
+                for c in &sk.curves {
+                    println!("DD curve {} {:?}", c.id, sk.segs(sk.curves.iter().position(|o| o.id == c.id).unwrap()).first().map(|s| (s.start(), s.end())));
+                }
+            }
+            println!("DD found {:?}", sorted_areas(&find_profiles(&sk)));
+        }
+    }
+}

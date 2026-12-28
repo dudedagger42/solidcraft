@@ -2377,7 +2377,13 @@ fn island_drawn_once(sk: &Sketch, curves: &[usize], max_edges: usize) -> Island 
     let all = better.unwrap_or(all);
     let Some(mut drawings) = Drawings::new(sk, curves, only_crumbs) else { return all };
     let found = [LeaveOut::Crossing, LeaveOut::Any].into_iter().find_map(|leave_out| {
-        let one = island_loops(sk, &drawings.once(leave_out)?, max_edges, Turns::ByPieces);
+        let once = drawings.once(leave_out)?;
+        let one = island_loops(sk, &once, max_edges, Turns::ByPieces);
+        let name = |c: &usize| sk.curves.get(*c).map(|c| c.id.clone()).unwrap_or_default();
+        let show = |i: &Island| i.loops.iter().map(|l| format!("{:.4}{}{:?}", l.area, if crumb(l) { " crumb " } else { " " }, l.ids)).collect::<Vec<_>>();
+        println!("DD {leave_out:?} out {:?}", curves.iter().filter(|c| !once.contains(c)).map(name).collect::<Vec<_>>());
+        println!("DD   all whole {} loose {} {:?}", all.whole, all.loose, show(&all));
+        println!("DD   one whole {} loose {} {:?}", one.whole, one.loose, show(&one));
         let strip = strip(&one);
         let found_again = area(&one) > area(&all) + strip;
         let without_crumbs = leave_out == LeaveOut::Crossing && one.loops.len() < all.loops.len() && area(&one) >= area(&all) - strip;
