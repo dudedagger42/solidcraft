@@ -684,13 +684,16 @@ pub(super) fn smlib_part_mode(
     if ["shell is not closed", "not supported yet"].iter().any(|why| refused.msg.contains(why)) {
         return Err(refused);
     }
-    let mut tried = first;
+    let v = crate::PROBE_VARIANT.load(std::sync::atomic::Ordering::Relaxed);
+    println!("RV{v} first {first:e} {}", refused.msg.chars().take(70).collect::<String>());
+    let mut tried = if v == 0 { stated } else { first };
     for _ in 0..MAX_FINER_READS {
         let fine = 0.25 * tried;
         if fine < FINEST_READ || solidcore_ops::cancel::is_cancelled() {
             break;
         }
-        match smlib_part_from(ex, item, units, Some(fine), closed_surface_models, alone) {
+        let (units, from) = if v == 1 { (units, Some(fine)) } else { (Units { uncertainty: Some(fine), ..units }, None) };
+        match smlib_part_from(ex, item, units, from, closed_surface_models, alone) {
             Ok((part, mut notes, read)) => {
                 notes.push(Note::Repaired(format!(
                     "the file states a tolerance of {stated} mm, but read at {first:.3e} mm the solid cannot be made ({}): read at {read:.3e} mm",
@@ -698,7 +701,10 @@ pub(super) fn smlib_part_mode(
                 )));
                 return Ok((part, notes));
             }
-            Err((_, at)) => tried = at.unwrap_or(fine).min(fine),
+            Err((e, at)) => {
+                println!("RV{v}   {fine:e} at {at:?}: {}", e.msg.chars().take(70).collect::<String>());
+                tried = if v == 0 { fine } else { at.unwrap_or(fine).min(fine) }
+            }
         }
     }
     Err(refused)

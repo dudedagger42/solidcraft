@@ -1286,3 +1286,6 @@ pub const STEP_PLATE_100_HOLES_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), 
 pub const STEP_WASHER: &str = include_str!(concat!(env!("OUT_DIR"), "/package-inputs/tests/step-conformance/washer.step"));
 /// Path for file-based readers of `tests/step-conformance/washer.step`.
 pub const STEP_WASHER_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/step-conformance/washer.step");
+
+/// Probe only.
+pub static PROBE_VARIANT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
