@@ -554,6 +554,10 @@ pub struct Assembly<'t> {
     pub(crate) cone_simplification: bool,
 }
 
+// Scratch, not for a PR: how often a face's pcurves were made on this thread.
+#[cfg(test)]
+thread_local!(pub(crate) static FACES_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+
 impl<'t> Assembly<'t> {
     /// An empty assembly at tolerance `tolerance` (mm): the record's, and every vertex's and
     /// edge's to start with. `trims` makes the pcurves that have no closed form; without it a
@@ -2739,6 +2743,8 @@ impl<'t> Assembly<'t> {
     /// face's outer boundary.
     /// Loops that touch at one vertex are then one loop through it ([`touching::join`]).
     fn face_pcurves(&mut self, fi: usize) -> R<(Vec<Vec<Curve2>>, [[f64; 2]; 2], bool, Option<BSurface>)> {
+        #[cfg(test)]
+        FACES_MADE.with(|n| n.set(n.get() + 1));
         let face = self.faces.get(fi).ok_or("face reference")?;
         let label = face.surface.clone();
         let face_given = face.given.clone();

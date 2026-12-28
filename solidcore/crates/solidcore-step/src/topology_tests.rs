@@ -11972,6 +11972,133 @@ fn stepped_block(lens: Option<f64>) -> p21::Exchange {
     w.file_with_uncertainty(&[solid], 1e-5)
 }
 
+/// Scratch, not for a PR: how often the reader makes a face's pcurves, by the faces it leaves out.
+#[test]
+fn scratch_lens_repeat_count() {
+    for n in [1usize, 2, 5, 10, 20] {
+        crate::assembly::FACES_MADE.with(|c| c.set(0));
+        let s = one_solid(&stepped_block_lenses(n, 0.8128));
+        let made = crate::assembly::FACES_MADE.with(|c| c.get());
+        let note = s.notes.iter().find(|n| n.contains("faces between two edges"));
+        println!("LENS {n}: faces in file {}, kept {}, faces made {made}, note {note:?}", 8 + n, s.brep.faces.len());
+    }
+}
+
+fn stepped_block_lenses(n: usize, r: f64) -> p21::Exchange {
+    let mut w = W::default();
+    let section = [("A", 0.0, 0.0), ("B", 10.0, 0.0), ("C", 10.0, 2.0), ("D", 5.0, 2.0), ("E", 5.0, 1.0), ("F", 0.0, 1.0)];
+    let mut verts: HashMap<String, (u64, V)> = HashMap::new();
+    for (x, tag) in [(0.0, "0"), (10.0, "1")] {
+        for (n, y, z) in section {
+            let p = [x, y, z];
+            verts.insert(format!("{n}{tag}"), (w.vertex(p), p));
+        }
+    }
+    // Lens i between P{i} and Q{i}, a chord of 1e-4 mm.
+    let at = |i: usize| 10.0 * (i + 1) as f64 / (n + 1) as f64;
+    for i in 0..n {
+        for (t, x) in [("P", at(i) - 1e-4), ("Q", at(i))] {
+            let p = [x, 5.0, 1.0];
+            verts.insert(format!("{t}{i}"), (w.vertex(p), p));
+        }
+    }
+    let v = |n: &str| verts[n];
+    let key = |a: &str, b: &str| if a < b { format!("{a}-{b}") } else { format!("{b}-{a}") };
+    // Each edge by its key: the vertex it starts at, and its entity.
+    let mut edges: HashMap<String, (String, u64)> = HashMap::new();
+    let mut line = |w: &mut W, a: &str, b: &str, k: String| {
+        let e = w.line_edge(v(a), v(b), true, 1.0);
+        edges.insert(k, (a.to_string(), e));
+    };
+    for i in 0..6 {
+        let (n, m) = (section[i].0, section[(i + 1) % 6].0);
+        for t in ["0", "1"] {
+            let (a, b) = (format!("{n}{t}"), format!("{m}{t}"));
+            line(&mut w, &a, &b, key(&a, &b));
+        }
+    }
+    for (n, ..) in section {
+        if n == "E" {
+            continue;
+        }
+        let (a, b) = (format!("{n}0"), format!("{n}1"));
+        line(&mut w, &a, &b, key(&a, &b));
+    }
+    for i in 0..n {
+        let before = if i == 0 { "E0".to_string() } else { format!("Q{}", i - 1) };
+        let (p, q) = (format!("P{i}"), format!("Q{i}"));
+        line(&mut w, &before, &p, key(&before, &p));
+        line(&mut w, &p, &q, format!("line{i}"));
+    }
+    let last = format!("Q{}", n - 1);
+    line(&mut w, &last, "E1", key(&last, "E1"));
+    for i in 0..n {
+        let centre = [at(i) - 5e-5, 5.0, 1.0 - (r * r - 5e-5 * 5e-5).sqrt()];
+        let circle = w.circle(centre, [0.0, 1.0, 0.0], [1.0, 0.0, 0.0], r);
+        let (va, vb) = (v(&format!("P{i}")).0, v(&format!("Q{i}")).0);
+        let e = w.add(format!("EDGE_CURVE('',#{va},#{vb},#{circle},.T.)"));
+        edges.insert(format!("arc{i}"), (format!("P{i}"), e));
+    }
+    let mut faces = Vec::new();
+    // A planar face through the named vertices, `outward` its normal; `special` names the edge
+    // between V1 and V2 where the face uses one.
+    let face = |w: &mut W, names: &[String], outward: V, origin: V, special: Option<&str>| {
+        let pts: Vec<V> = names.iter().map(|n| v(n).1).collect();
+        let mut nw = [0.0; 3];
+        for (i, p) in pts.iter().enumerate() {
+            let q = pts[(i + 1) % pts.len()];
+            nw[0] += (p[1] - q[1]) * (p[2] + q[2]);
+            nw[1] += (p[2] - q[2]) * (p[0] + q[0]);
+            nw[2] += (p[0] - q[0]) * (p[1] + q[1]);
+        }
+        let mut names = names.to_vec();
+        if nw[0] * outward[0] + nw[1] * outward[1] + nw[2] * outward[2] < 0.0 {
+            names.reverse();
+        }
+        let mut oes = Vec::new();
+        for (i, a) in names.iter().enumerate() {
+            let b = &names[(i + 1) % names.len()];
+            let k = match special {
+                Some(s) if a[1..] == b[1..] && [a.as_bytes()[0], b.as_bytes()[0]].iter().all(|c| b"PQ".contains(c)) => format!("{s}{}", &a[1..]),
+                _ => key(a, b),
+            };
+            let (start, e) = edges[&k].clone();
+            oes.push(w.oe(e, &start == a));
+        }
+        let bound = w.bound(&oes, true, true);
+        let reference = if outward[0].abs() < 0.5 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
+        let plane = w.plane(origin, outward, reference);
+        w.face(&[bound], plane, true)
+    };
+    let side = |a: &str, b: &str, extra: &[&str]| {
+        let mut ns = vec![format!("{a}0")];
+        ns.extend(extra.iter().map(|n| n.to_string()));
+        ns.extend([format!("{a}1"), format!("{b}1"), format!("{b}0")]);
+        ns
+    };
+    faces.push(face(&mut w, &section.iter().map(|s| format!("{}0", s.0)).collect::<Vec<_>>(), [-1.0, 0.0, 0.0], [0.0; 3], None));
+    faces.push(face(&mut w, &section.iter().map(|s| format!("{}1", s.0)).collect::<Vec<_>>(), [1.0, 0.0, 0.0], [10.0, 0.0, 0.0], None));
+    faces.push(face(&mut w, &side("A", "B", &[]), [0.0, 0.0, -1.0], [0.0; 3], None));
+    faces.push(face(&mut w, &side("B", "C", &[]), [0.0, 1.0, 0.0], [0.0, 10.0, 0.0], None));
+    faces.push(face(&mut w, &side("C", "D", &[]), [0.0, 0.0, 1.0], [0.0, 10.0, 2.0], None));
+    let along: Vec<String> = (0..n).flat_map(|i| [format!("P{i}"), format!("Q{i}")]).collect();
+    let step: Vec<String> = ["D0", "E0"].iter().map(|s| s.to_string()).chain(along.iter().cloned()).chain(["E1", "D1"].map(String::from)).collect();
+    let low: Vec<String> = ["E1", "F1", "F0", "E0"].iter().map(|s| s.to_string()).chain(along.iter().cloned()).collect();
+    faces.push(face(&mut w, &step, [0.0, -1.0, 0.0], [0.0, 5.0, 2.0], Some("arc")));
+    faces.push(face(&mut w, &low, [0.0, 0.0, 1.0], [0.0, 5.0, 1.0], Some("line")));
+    for i in 0..n {
+        let (l, a) = (edges[&format!("line{i}")].1, edges[&format!("arc{i}")].1);
+        let oes = [w.oe(l, true), w.oe(a, false)];
+        let bound = w.bound(&oes, true, true);
+        let plane = w.plane([at(i), 5.0, 1.0], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0]);
+        faces.push(w.face(&[bound], plane, true));
+    }
+    faces.push(face(&mut w, &side("F", "A", &[]), [0.0, -1.0, 0.0], [0.0, 0.0, 1.0], None));
+    let shell = closed_shell(&mut w, &faces);
+    let solid = w.add(format!("MANIFOLD_SOLID_BREP('Lens',#{shell})"));
+    w.file_with_uncertainty(&[solid], 1e-5)
+}
+
 /// The arc radius whose sagitta over the lens's chord of 1e-4 mm is `s`: R = (h² + s²) / (2s),
 /// h the half chord.
 fn lens_radius(s: f64) -> f64 {
