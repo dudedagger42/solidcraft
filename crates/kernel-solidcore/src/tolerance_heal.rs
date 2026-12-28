@@ -118,14 +118,84 @@ pub(crate) fn heal_given_check_ahead(
     // Tried on this record before, deciding on the same check, and nothing kept: the heal is a
     // function of the record and that check (`crate::validation::Known`).
     if let Some(heal) = crate::validation::tried(body).tolerance.filter(|h| h.on == crate::validation::decided_on(body, own)) {
+        stay_body("not run again: tried on this record before, nothing kept");
         return heal.untaken.again();
     }
+    STAY.set((STAY.get().0, STAY.get().1 + 1));
     let healed = tolerance_heal_of(body, own, ahead, cusps);
     if let Some(untaken) = crate::validation::Untaken::of(&healed).filter(|_| crate::validation::settled(body)) {
         let on = crate::validation::decided_on(body, own);
         crate::validation::know(body, |k| k.tried.tolerance = Some(crate::validation::Heal { untaken, on }));
     }
     healed
+}
+
+std::thread_local! {
+    /// Scratch, not for a PR: the item whose part this thread heals, and how many heals it began.
+    static STAY: std::cell::Cell<(u64, u32)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+/// Scratch, not for a PR: this thread heals `item`'s part now, whose check is `own`.
+pub(crate) fn stay_begin(item: u64, own: Option<&CheckFailure>) {
+    STAY.set((item, 0));
+    let named = own.map(too_short).unwrap_or_default();
+    eprintln!("[debug stay] body {item} begins: the check names {} tiny edges: {named:?}", named.len());
+}
+
+/// Scratch, not for a PR: what the check of `item`'s part names in the end.
+pub(crate) fn stay_end(any_kept: bool, last: Option<&CheckFailure>) {
+    let named = last.map(too_short).unwrap_or_default();
+    eprintln!("[debug stay] body {} ends: any repair kept {any_kept}, the check names {} tiny edges: {named:?}", STAY.get().0, named.len());
+}
+
+/// Scratch, not for a PR: a line about the whole body in this heal.
+fn stay_body(what: &str) {
+    let (item, run) = STAY.get();
+    eprintln!("[debug stay] body {item} run {run} WHOLE: {what}");
+}
+
+/// Scratch, not for a PR: a line for each tiny edge, and how the heal of the whole body ended in
+/// solidcore-ops (what its check newly fails, at most four lines a kind).
+fn stay_report(report: &solidcore_ops::heal::HealReport) {
+    let (item, run) = STAY.get();
+    for (edge, what) in &report.stay {
+        eprintln!("[debug stay] body {item} run {run} edge {edge}: {what}");
+    }
+    let failures = |c: &Option<solidcore_ops::check::CheckReport>| c.as_ref().map(|c| c.failures);
+    stay_body(&format!(
+        "ops kept {}, why_not {:?}, squeezed {}, collapsed {}, folded {}, cut {}, trims {}, tightened {} {}, failures {:?} -> {:?}",
+        report.kept,
+        report.why_not,
+        report.squeezed_edges,
+        report.collapsed_faces,
+        report.folded_hairpins,
+        report.cut_pieces,
+        report.rebuilt_trims,
+        report.tightened_edges,
+        report.tightened_vertices,
+        failures(&report.before),
+        failures(&report.after)
+    ));
+    let (Some(before), Some(after), false) = (&report.before, &report.after, report.kept) else { return };
+    let mut by_kind: BTreeMap<&str, (usize, usize, Vec<&str>)> = BTreeMap::new();
+    let of = |line: &'_ str| line.split_once("::Test #").map(|(o, r)| o.len() + 8 + r.chars().take_while(char::is_ascii_digit).count());
+    for line in before.text.lines() {
+        if let Some(n) = of(line) {
+            by_kind.entry(&line[..n]).or_default().0 += 1;
+        }
+    }
+    for line in after.text.lines() {
+        if let Some(n) = of(line) {
+            let kind = by_kind.entry(&line[..n]).or_default();
+            kind.1 += 1;
+            kind.2.push(line);
+        }
+    }
+    for (kind, (was, now, lines)) in by_kind.into_iter().filter(|(_, (was, now, _))| now > was) {
+        for line in lines.into_iter().take(4) {
+            stay_body(&format!("{kind} {was} -> {now}: {line}"));
+        }
+    }
 }
 
 /// [`heal_given_check`], run.
@@ -148,6 +218,7 @@ fn tolerance_heal_of(
         e => KernelError::Heal(HealFailure::CouldNotRun(e.to_string())),
     })?;
     eprintln!("[debug repair] first repair or its rerun: why_not {:?}, {} refused: {:?}", report.why_not, report.refused.len(), report.refused);
+    stay_report(&report);
     let Some(healed) = healed else {
         log::debug!(target: "repair", "tolerance heal not kept: {:?} ({} refused: {:?})", report.why_not, report.refused.len(), report.refused);
         return Ok(None);
@@ -163,6 +234,7 @@ fn tolerance_heal_of(
     // The body kept is SMLib's of the healed record, not the body solidcore-ops checked: it
     // stands only on its own check.
     if let Some(refused) = out.smlib_refusal() {
+        stay_body(&format!("dropped: SMLib refuses the healed body: {}", refused.why));
         log::debug!(target: "repair", "tolerance heal not kept: SMLib refuses the healed body: {}", refused.why);
         return Ok(None);
     }
@@ -205,6 +277,7 @@ fn tolerance_heal_of(
         e => KernelError::Heal(HealFailure::CouldNotRun(format!("SMLib's check of the healed body: {e}"))),
     })?;
     if let Some(why) = worse(before, check.as_ref()) {
+        stay_body(&format!("dropped: {why}"));
         log::debug!(target: "repair", "tolerance heal not kept: {why}");
         return Ok(None);
     }
@@ -227,6 +300,7 @@ fn tolerance_heal_of(
             }
         };
         if let Some(why) = own.map_or(Some("SMLib's check passes the body".to_string()), |own| worse_than(own, check.as_ref())) {
+            stay_body(&format!("dropped: {why}"));
             log::debug!(target: "repair", "tolerance heal not kept: {why}");
             return Ok(None);
         }

@@ -284,6 +284,51 @@ pub(super) fn curve_of(b: &Brep, e: EdgeId) -> Result<&Curve> {
 
 /// The vertex an edge's squeeze keeps (the end with the larger tolerance; the start on a tie)
 /// and the other, or `None` for a closed edge.
+/// Scratch, not for a PR: edge `e` as it comes, for its line of why it stays: `None` where its
+/// vertices lie further apart than one and a half times what it holds.
+#[must_use]
+pub fn stay_before(b: &Brep, e: EdgeId) -> Option<(bool, String)> {
+    let holds = edge::tolerance(b, e).ok()?;
+    let (Some(s), Some(t)) = edge::start_end_vertices(b, e).ok()? else {
+        return None;
+    };
+    let (ps, pt) = (vertex::point(b, s).ok()?, vertex::point(b, t).ok()?);
+    let apart = ps.distance(pt);
+    if apart > 1.5 * holds {
+        return None;
+    }
+    let tried = s != t && bounds::points(ps, pt).is_ok_and(|d| within(d, holds));
+    let reach = short_edge_bound(b, e, None);
+    Some((
+        tried,
+        format!(
+            "at {:.6} {:.6} {:.6}, apart {apart:e}, holds {holds:e}, reach {reach:?}, closed {}",
+            ps.x,
+            ps.y,
+            ps.z,
+            s == t
+        ),
+    ))
+}
+
+/// Scratch, not for a PR: what the repair did with edge `c`, which `b` had before it.
+#[must_use]
+pub fn stay_after(b: &Brep, c: EdgeId, tried: bool, healed: &Healed) -> String {
+    if healed.squeezed.iter().any(|s| s.edge == c) {
+        return "SQUEEZED".into();
+    }
+    let why: Vec<_> = healed.refused_edges.iter().filter(|r| r.0 == c).collect();
+    if b.edge(c).is_err() {
+        "GONE by another edit".into()
+    } else if !why.is_empty() {
+        format!("REFUSED {:?}", why.iter().map(|r| &r.1).collect::<Vec<_>>())
+    } else if tried {
+        "STAYED without a reason".into()
+    } else {
+        "NEVER TRIED".into()
+    }
+}
+
 fn ends(b: &Brep, e: EdgeId) -> Result<Option<(VertexId, VertexId)>> {
     let (s, t) = edge::start_end_vertices(b, e)?;
     let (Some(s), Some(t)) = (s, t) else {

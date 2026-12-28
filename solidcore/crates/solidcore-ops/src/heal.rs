@@ -31,7 +31,9 @@ use solidcore::heal::face_loops::{heal_face_loops as core_heal_face_loops, LoopR
 use solidcore::heal::periodic_seams::{
     heal_periodic_seams as core_heal_periodic_seams, PeriodicSeamHealed, SeamHealKind, SeamRefusal,
 };
-use solidcore::heal::tolerance_defects::{heal_short_edges_and_slivers, Healed, Refusal};
+use solidcore::heal::tolerance_defects::{
+    heal_short_edges_and_slivers, stay_after, stay_before, Healed, Refusal,
+};
 use solidcore::topology::brep::p3::{brep_copy_mapped, edit_brep};
 use solidcore::topology::Brep;
 use solidcore::EntityRef;
@@ -206,6 +208,8 @@ pub struct HealReport {
     pub refused: Vec<String>,
     /// Why the healed copy was not kept, when it was not.
     pub why_not: Option<String>,
+    /// Scratch, not for a PR: each tiny edge (its index, as the check names it) and what became of it.
+    pub stay: Vec<(u32, String)>,
 }
 
 /// How many failures of each class (reporting type and number, `SmEdge::Test #7`) a check
@@ -424,10 +428,12 @@ pub fn heal_tolerance_defects_beside(
         largest_bound: 0.0,
         refused: Vec::new(),
         why_not: None,
+        stay: Vec::new(),
     };
+    let stay = std::sync::Mutex::new(Vec::new());
     let edit = || {
         run_on("heal_tolerance_defects", &[("brep", body)], |k| {
-            let (mut a, expect_copy, copies, tolerances, proof) = {
+            let (mut a, expect_copy, copies, tolerances, proof, tiny) = {
                 let g = body.lock();
                 if order.faces.iter().any(|&f| g.face(f).is_err()) {
                     return Ok(Err(Error::Argument));
@@ -442,9 +448,13 @@ pub fn heal_tolerance_defects_beside(
                 };
                 // every edge's and vertex's tolerance, by its copy, to show none grew
                 let mut tolerances = Vec::new();
+                let mut tiny = Vec::new();
                 for &e in g.edge_list() {
                     if let Ok(Some(EntityRef::Edge(c))) = map.get_at(Some(EntityRef::Edge(e))) {
                         tolerances.push((EntityRef::Edge(c), g.edge(e)?.tolerance));
+                        if let Some((tried, at)) = stay_before(&g, e) {
+                            tiny.push((e.index(), c, tried, at));
+                        }
                     }
                 }
                 for &v in g.vertex_list() {
@@ -452,12 +462,20 @@ pub fn heal_tolerance_defects_beside(
                         tolerances.push((EntityRef::Vertex(c), g.vertex(v)?.tolerance));
                     }
                 }
-                (a, expect_copy, copies, tolerances, g.proof())
+                (a, expect_copy, copies, tolerances, g.proof(), tiny)
             };
             let healed = match edit_brep(k, &mut a, |k, b, scope| {
                 heal_short_edges_and_slivers(k, b, scope.env)
             }) {
-                Ok(h) => h,
+                Ok(h) => {
+                    let lines = tiny.into_iter().map(|(n, c, tried, at)| {
+                        (n, format!("{}; {at}", stay_after(&a, c, tried, &h)))
+                    });
+                    if let Ok(mut stay) = stay.lock() {
+                        *stay = lines.collect();
+                    }
+                    h
+                }
                 // a stopped heal is the caller's stop, never "not kept"
                 Err(e) if e.is_cancelled() => return Err(e),
                 Err(e) => return Ok(Ok(Err(format!("the heal failed: {e}")))),
@@ -497,6 +515,7 @@ pub fn heal_tolerance_defects_beside(
         }
     };
     summarise(&healed, &mut report);
+    report.stay = stay.into_inner().unwrap_or_default();
     // check-once: a heal that took nothing gives back no body, so nothing is checked or proved.
     if nothing_healed(&healed) {
         report.why_not = Some("nothing the heal takes could be proved".into());

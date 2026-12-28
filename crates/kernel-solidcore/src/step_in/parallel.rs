@@ -443,6 +443,7 @@ pub(super) enum Healed {
 /// when the import already ran it ([`crate::tolerance_heal::heal_given_check`]; `None`: the heal
 /// runs it when it needs it).
 pub(super) fn heal(part: &Part, item: u64, own: Option<&crate::CheckFailure>, ahead: Option<crate::tolerance_heal::OpsHeal>) -> Healed {
+    crate::tolerance_heal::stay_begin(item, own);
     let mut current_body = part.body.clone();
     let mut current_origin = part.face_origin.clone();
     let mut current_source: Vec<usize> = (0..part.face_origin.len()).collect();
@@ -607,6 +608,7 @@ pub(super) fn heal(part: &Part, item: u64, own: Option<&crate::CheckFailure>, ah
         }
     }
 
+    crate::tolerance_heal::stay_end(any_kept, latest_check.as_ref());
     if !any_kept {
         return Healed::NotKept;
     }
