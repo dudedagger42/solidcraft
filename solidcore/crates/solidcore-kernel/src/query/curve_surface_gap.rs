@@ -5466,7 +5466,10 @@ const NEAR_MAX_DEGREE: usize = 56;
 /// evaluation runs the end span's polynomial on (`S~`), and `sup |S~(W) - S(W^)|` over the
 /// trim's hull is added ([`past_end_slack`], the slack the bisection adds for the same box,
 /// [`NetSurface::partials`]), so the bound holds for the point run on and for the clamped one.
-/// Further past, a trim is not bounded.
+/// Further past, a trim is not bounded. With `refine` ([`composed_trim_gap_bound_with`]), a hull
+/// that passes a knot by a rounding is not moved: the composition is of the patch's polynomial
+/// run on past the knot, and only its difference from the next patch there is added
+/// ([`run_on_slack`]).
 ///
 /// `Ok(None)` (the caller bisects) for any other structure, a degree past
 /// [`COMPOSED_MAX_DEGREE`], or a bound not enclosed.
@@ -5715,8 +5718,16 @@ fn span_points(
     let p = points.len().checked_sub(1)?;
     let first = k.checked_sub(p)?;
     let knot = |i: usize| u.get(i).copied();
-    // (`α x + (1 - α) y`, each coordinate cut to the hull of the two)
+    // (`α x + (1 - α) y`, each coordinate cut to the hull of the two; `x` or `y` itself, as it is
+    // stored, for an `α` of exactly 1 or 0 (#37028): the arithmetic would round it at each level,
+    // 1.75e-11 mm at 1200 mm on a net of degree 12 whose points are its patch's but for one)
     let blend = |x: [Ivl; 4], y: [Ivl; 4], t: Ivl| -> [Ivl; 4] {
+        if t == Ivl::from(1.0) {
+            return x;
+        }
+        if t == Ivl::from(0.0) {
+            return y;
+        }
         let rest = Ivl::from(1.0) - t;
         let mut out = x;
         for ((z, x), y) in out.iter_mut().zip(x).zip(y) {
@@ -5739,8 +5750,15 @@ fn span_points(
                 if !den.is_positive() {
                     return None;
                 }
-                let al = (t - Ivl::from(lo)) / den;
-                let al = Ivl::new(al.lo.max(0.0), al.hi.min(1.0));
+                // (at a knot of the span exactly 0 or 1: the quotient would be a rounding off)
+                let al = if t == Ivl::from(lo) {
+                    Ivl::from(0.0)
+                } else if t == Ivl::from(hi) {
+                    Ivl::from(1.0)
+                } else {
+                    let al = (t - Ivl::from(lo)) / den;
+                    Ivl::new(al.lo.max(0.0), al.hi.min(1.0))
+                };
                 *d.get_mut(i)? = blend(*d.get(i)?, *d.get(i - 1)?, al);
             }
         }
@@ -5857,11 +5875,8 @@ fn composed_segment_bound(
         .iter()
         .map(|&[x, y, _, w]| [x, y, w])
         .collect();
-    // (the reference point: the curve segment's first point, for every piece of it: a chain's
-    // own point, else a point of its enclosure; any point will do, the move changes no
-    // difference)
-    let [rx, ry, rz, rw] = cw.first()?.map(|c| c.lo);
-    let reference = [rx / rw, ry / rw, rz / rw].map(Ivl::from);
+    // (the reference point: the curve segment's first point, for every piece of it)
+    let reference = first_point(&cw)?;
     let cw = bezier_part(&cw, c_span, [a, b])?;
     let tw = bezier_part(&tw, w_span, [a, b])?;
     let mut cuts = COMPOSED_MAX_CUTS;
@@ -5912,7 +5927,8 @@ const COMPOSED_CUT_PAST: f64 = 1.0e-10;
 /// and the trim's `tw` (enclosures of the exact points), cut where the trim crosses a knot
 /// line of the net while `cuts` lasts, each part bounded and the larger bound kept.
 /// With `refine` the ratio `G / D` is cut down ([`refined_ratio_bound`]), and `shown`, a lower
-/// bound on the largest gap from the pieces before, raised to what this piece shows.
+/// bound on the largest gap from the pieces before, raised to what this piece shows; and a piece a
+/// rounding past its patch is composed with the patch run on ([`run_on_slack`]), not moved into it.
 #[allow(clippy::too_many_arguments)]
 fn composed_piece_bound(
     cw: &[[Ivl; 4]],
@@ -5941,18 +5957,32 @@ fn composed_piece_bound(
             }
         }
     }
+    // (#37028: with `refine`, the points are taken from the piece's own first point. The rounding
+    // of a difference grows with the distance to the reference, up to a quarter circle for the
+    // segment's first point: 5e-11 mm at 1200 mm, against 1e-11)
+    let reference = if refine.is_some() {
+        first_point(cw)?
+    } else {
+        reference
+    };
     let (p, q) = (net.p, net.q);
     let r = tw.len().checked_sub(1)?;
     let [ku, kv] = knots;
     // (#24801: taken before the points are scaled, on the hull as it stands)
     let past = past_end_slack(&tw, net, knots)?;
-    let (a, u_reach, u_shift) = fit_in_span(&mut tw, 0, ku)?;
-    let (b, v_reach, v_shift) = fit_in_span(&mut tw, 1, kv)?;
-    let moved = if u_shift > 0.0 || v_shift > 0.0 {
-        let (lu, lv) = patch_speeds(net, knots, u_reach, v_reach)?;
-        (Ivl::from(lu) * Ivl::from(u_shift) + Ivl::from(lv) * Ivl::from(v_shift)).hi
+    let run_on = refine.and_then(|_| run_on_slack(&tw, net, knots, reference));
+    let (a, b, moved) = if let Some(run_on) = run_on {
+        run_on
     } else {
-        0.0
+        let (a, u_reach, u_shift) = fit_in_span(&mut tw, 0, ku)?;
+        let (b, v_reach, v_shift) = fit_in_span(&mut tw, 1, kv)?;
+        let moved = if u_shift > 0.0 || v_shift > 0.0 {
+            let (lu, lv) = patch_speeds(net, knots, u_reach, v_reach)?;
+            (Ivl::from(lu) * Ivl::from(u_shift) + Ivl::from(lv) * Ivl::from(v_shift)).hi
+        } else {
+            0.0
+        };
+        (a, b, moved)
     };
     let (ua, ub) = (Ivl::from(*ku.get(a)?), Ivl::from(*ku.get(a + 1)?));
     let (va, vb) = (Ivl::from(*kv.get(b)?), Ivl::from(*kv.get(b + 1)?));
@@ -5966,15 +5996,7 @@ fn composed_piece_bound(
     }
     let (pa, pb) = (bernstein_powers(&ea, p)?, bernstein_powers(&eb, p)?);
     let (pe, pf) = (bernstein_powers(&ee, q)?, bernstein_powers(&ef, q)?);
-    let moved_point = |h: [Ivl; 4]| -> [Ivl; 4] {
-        let w = h[3];
-        [
-            h[0] - reference[0] * w,
-            h[1] - reference[1] * w,
-            h[2] - reference[2] * w,
-            w,
-        ]
-    };
+    let moved_point = |h: [Ivl; 4]| from_reference(h, reference);
     let patch = net_patch(net, knots, a, b)?;
     let composed = r.checked_mul(p + q)?;
     let mut h = vec![vec![Ivl::from(0.0); composed + 1]; 4];
@@ -6156,16 +6178,7 @@ fn refined_ratio_bound(
 /// a caller takes. `None` where the hull is not enclosed (a weight running to zero past the
 /// end: no bound).
 fn past_end_slack(tw: &[[Ivl; 3]], net: &Nurbs, [ku, kv]: &[Vec<f64>; 2]) -> Option<f64> {
-    let hull = |c: usize| -> Option<Ivl> {
-        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
-        for t in tw {
-            let x = coordinate(*t.get(c)?, *t.get(2)?);
-            lo = lo.min(x.lo);
-            hi = hi.max(x.hi);
-        }
-        (lo.is_finite() && hi.is_finite() && lo <= hi).then(|| Ivl::new(lo, hi))
-    };
-    let (u, v) = (hull(0)?, hull(1)?);
+    let (u, v) = (hull_along(tw, 0)?, hull_along(tw, 1)?);
     let inside =
         |x: Ivl, k: &[f64]| -> Option<bool> { Some(*k.first()? <= x.lo && x.hi <= *k.last()?) };
     if inside(u, ku)? && inside(v, kv)? {
@@ -6185,6 +6198,238 @@ fn past_end_slack(tw: &[[Ivl; 3]], net: &Nurbs, [ku, kv]: &[Vec<f64>; 2]) -> Opt
         z: Ivl::from(0.0),
     };
     let (_, slack) = surface.partials(&[w], 1, 0).ok()?;
+    slack.is_finite().then_some(slack)
+}
+
+/// The hull of the coordinate `c` (0 for `u`, 1 for `v`) of a trim piece's points `tw`; `None`
+/// unless finite.
+fn hull_along(tw: &[[Ivl; 3]], c: usize) -> Option<Ivl> {
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    for t in tw {
+        let x = coordinate(*t.get(c)?, *t.get(2)?);
+        lo = lo.min(x.lo);
+        hi = hi.max(x.hi);
+    }
+    (lo.is_finite() && hi.is_finite() && lo <= hi).then(|| Ivl::new(lo, hi))
+}
+
+/// The first point of a curve's homogeneous points `cw`, for [`from_reference`]: a stored
+/// point's own numbers, else a point of its enclosure; any point will do, the move changes no
+/// difference.
+fn first_point(cw: &[[Ivl; 4]]) -> Option<[Ivl; 3]> {
+    let [x, y, z, w] = cw.first()?.map(|c| c.lo);
+    Some([x / w, y / w, z / w].map(Ivl::from))
+}
+
+/// The homogeneous point `h` taken from the point `reference`: `(x - r w, w)`.
+fn from_reference(h: [Ivl; 4], reference: [Ivl; 3]) -> [Ivl; 4] {
+    let [x, y, z, w] = h;
+    let [rx, ry, rz] = reference;
+    [x - rx * w, y - ry * w, z - rz * w, w]
+}
+
+/// Not upstream (#37028): for [`composed_piece_bound`], the patch a trim piece `tw` is composed
+/// with as it stands, a rounding past a knot or not (its spans in `u` and `v`), and how far the
+/// surface can be from that patch's polynomial run on past the knot, over the piece's hull.
+///
+/// A piece cut at a knot passes it by the roundings of the cut. Moving it into its patch
+/// ([`fit_in_span`]) moves all of it by [`FIT_MARGIN`] of the span, and that costs the surface's
+/// speed: 2.9e-8 mm on a cone of radius 1200 whose rim may lie 5e-8 mm off. The composition does
+/// not need the piece in the patch: `H` and `H_w` are the patch's polynomials wherever the trim
+/// runs, and their Bernstein coefficients bound them over the piece whatever their signs. Past a
+/// knot inside the net the surface is the next patch, which meets this one at the knot, so the two
+/// part there only with the step in their slope times the overshoot ([`run_on_difference`]).
+/// Past the net's own ends there is no next patch: the evaluation runs this one on, and
+/// [`past_end_slack`] counts the clamped reading.
+///
+/// `None` (the piece is moved instead) for a hull more than [`COMPOSED_CUT_PAST`] of its span past
+/// it, or one that passes a knot inside the net while its other coordinate leaves its own span.
+fn run_on_slack(
+    tw: &[[Ivl; 3]],
+    net: &Nurbs,
+    knots: &[Vec<f64>; 2],
+    reference: [Ivl; 3],
+) -> Option<(usize, usize, f64)> {
+    let mut at = [0_usize; 2];
+    let mut inside = [true; 2];
+    // (the direction, whether past the span's upper end, how far)
+    let mut crossed: Vec<(usize, bool, f64)> = Vec::new();
+    for (c, k) in knots.iter().enumerate() {
+        let hull = hull_along(tw, c)?;
+        let spans = k.len().checked_sub(1)?;
+        let middle = 0.5 * hull.lo + 0.5 * hull.hi;
+        let a = k
+            .get(..spans)?
+            .partition_point(|&x| x <= middle)
+            .saturating_sub(1);
+        let (ka, kb) = (*k.get(a)?, *k.get(a + 1)?);
+        let most = COMPOSED_CUT_PAST * (kb - ka);
+        let below = (Ivl::from(ka) - Ivl::from(hull.lo)).hi;
+        let above = (Ivl::from(hull.hi) - Ivl::from(kb)).hi;
+        if hull.lo < ka {
+            if below.is_nan() || below > most {
+                return None;
+            }
+            if a > 0 {
+                crossed.push((c, false, below));
+            }
+        }
+        if hull.hi > kb {
+            if above.is_nan() || above > most {
+                return None;
+            }
+            if a + 1 < spans {
+                crossed.push((c, true, above));
+            }
+        }
+        *at.get_mut(c)? = a;
+        *inside.get_mut(c)? = ka <= hull.lo && hull.hi <= kb;
+    }
+    let mut slack = 0.0_f64;
+    for (c, upper, over) in crossed {
+        if !*inside.get(1 - c)? {
+            return None;
+        }
+        slack = slack.max(run_on_difference(
+            net,
+            knots,
+            reference,
+            at,
+            (c, upper),
+            over,
+        )?);
+    }
+    let [a, b] = at;
+    Some((a, b, slack))
+}
+
+/// Not upstream (#37028): for [`run_on_slack`], a bound on how far the polynomial of the net's
+/// patch `at`, run on by at most `over` past the end of its span in the direction `c` (its upper
+/// end where `upper`), is from the next patch there, over the patch's span in the other direction.
+///
+/// Along each line of points across the knot, let `A` and `B` be the two patches' homogeneous
+/// curves of degree `n` over spans `h_A` and `h_B`, their points `A_i` and `B_i` counted from the
+/// knot. The net is continuous, so `A_0 = B_0`, and at a distance `s <= over` past the knot
+/// `|A - B| <= s max |A' - B'|`. At the knot `A' - B' = -(n / h_A (A_1 - A_0) + n / h_B (B_1 -
+/// B_0))`, and each slope changes by at most `s` times its second derivative's bound, `n (n - 1) /
+/// h^2` times the largest `|X_i - 2 X_(i+1) + X_(i+2)|`: for `B` within its span the Bernstein sum
+/// is 1, for `A` past its own it is at most `(1 + 2 over / h_A)^(n - 2)`. The surface is an average
+/// of the lines, so with `e` the largest such bound on the points `(x, y, z)` and `ω` that on the
+/// weights, and `S_B = B / B_w` no further than `r` (the next patch's points' largest distance)
+/// from `reference`, `A / A_w - B / B_w = ((A - B) - S_B (A_w - B_w)) / A_w` is at most
+/// `(e + r ω) / (w_min - ω)`, `w_min` the next patch's least weight. A net with one slope on both
+/// sides of its knot is off by the overshoot squared.
+///
+/// `None` past the next span, for a weight not shown positive or a bound that is not finite.
+fn run_on_difference(
+    net: &Nurbs,
+    knots: &[Vec<f64>; 2],
+    reference: [Ivl; 3],
+    at: [usize; 2],
+    (c, upper): (usize, bool),
+    over: f64,
+) -> Option<f64> {
+    let (n, across) = if c == 0 {
+        (net.p, net.q)
+    } else {
+        (net.q, net.p)
+    };
+    let mut next = at;
+    let slot = next.get_mut(c)?;
+    *slot = if upper {
+        slot.checked_add(1)?
+    } else {
+        slot.checked_sub(1)?
+    };
+    let k = knots.get(c)?;
+    let width = |j: usize| -> Option<Ivl> {
+        let h = Ivl::from(*k.get(j + 1)?) - Ivl::from(*k.get(j)?);
+        h.is_positive().then_some(h)
+    };
+    let (h_own, h_next) = (width(*at.get(c)?)?, width(*next.get(c)?)?);
+    if over.is_nan() || over > h_next.lo {
+        return None;
+    }
+    let patch = |[a, b]: [usize; 2]| -> Option<Vec<[Ivl; 4]>> {
+        let points = net_patch(net, knots, a, b)?;
+        Some(
+            points
+                .into_iter()
+                .map(|h| from_reference(h, reference))
+                .collect(),
+        )
+    };
+    let (own, next) = (patch(at)?, patch(next)?);
+    // (the `i`-th point from the knot of the line `j`)
+    let point = |points: &[[Ivl; 4]], from_end: bool, i: usize, j: usize| {
+        let i = if from_end { n.checked_sub(i)? } else { i };
+        let (row, column) = if c == 0 { (i, j) } else { (j, i) };
+        points.get(row * (net.q + 1) + column).copied()
+    };
+    let sizes = |v: [Ivl; 4]| -> Option<[Ivl; 2]> {
+        let [x, y, z, w] = v;
+        Some([Ivl::from(norm_upper(V3 { x, y, z })?), Ivl::from(w.mag())])
+    };
+    let degree = Ivl::from(n as f64);
+    let over = Ivl::from(over);
+    let mut run_on = Ivl::from(1.0);
+    for _ in 2..n {
+        run_on = run_on * (Ivl::from(1.0) + Ivl::from(2.0) * over / h_own);
+    }
+    let mut off = [0.0_f64; 2];
+    for j in 0..=across {
+        let mut step = [Ivl::from(0.0); 4];
+        let mut bend = [Ivl::from(0.0); 2];
+        for (points, from_end, h, sum) in [
+            (&own, upper, h_own, run_on),
+            (&next, !upper, h_next, Ivl::from(1.0)),
+        ] {
+            let slope = degree / h;
+            let (first, second) = (
+                point(points, from_end, 0, j)?,
+                point(points, from_end, 1, j)?,
+            );
+            for (s, (x0, x1)) in step.iter_mut().zip(first.into_iter().zip(second)) {
+                *s = *s + slope * (x1 - x0);
+            }
+            let mut most = [0.0_f64; 2];
+            for i in 2..=n {
+                let (x, y, z) = (
+                    point(points, from_end, i - 2, j)?,
+                    point(points, from_end, i - 1, j)?,
+                    point(points, from_end, i, j)?,
+                );
+                let mut second = x;
+                for (s, (y, z)) in second.iter_mut().zip(y.into_iter().zip(z)) {
+                    *s = *s - Ivl::from(2.0) * y + z;
+                }
+                for (m, size) in most.iter_mut().zip(sizes(second)?) {
+                    *m = m.max(size.hi);
+                }
+            }
+            let curved = slope * (degree - Ivl::from(1.0)) / h * sum;
+            for (b, m) in bend.iter_mut().zip(most) {
+                *b = *b + curved * Ivl::from(m);
+            }
+        }
+        for (most, (step, bend)) in off.iter_mut().zip(sizes(step)?.into_iter().zip(bend)) {
+            *most = most.max((over * (step + over * bend)).hi);
+        }
+    }
+    let (mut least, mut reach) = (f64::INFINITY, 0.0_f64);
+    for &[x, y, z, w] in &next {
+        if !w.is_positive() {
+            return None;
+        }
+        least = least.min(w.lo);
+        reach = reach.max((Ivl::from(norm_upper(V3 { x, y, z })?) / w).hi);
+    }
+    let [e, omega] = off.map(Ivl::from);
+    let weight = Ivl::from(least) - omega;
+    if !weight.is_positive() {
+        return None;
+    }
+    let slack = ((e + Ivl::from(reach) * omega) / weight).hi;
     slack.is_finite().then_some(slack)
 }
 
@@ -9096,9 +9341,13 @@ const NEAR_RATIO_PIECES: usize = 64;
 /// and the net's distance to the surface added as [`structured_pair_bound`] adds them. Where
 /// that bound is at most `enough` it is the answer, as [`trim_same_parameter_gap_bound_within`]
 /// takes any bound at most `enough`; so is one past it, at most `over`, that is within `floor`
-/// of a gap past `enough` the parts' ends show, less those same slacks (#36256: the bisection
-/// stops within the larger of `floor` and [`CLOSE_RELATIVE`] of the gap). A gap shown past
-/// `over` is infinite, as there. Elsewhere (no such structure, or a bound that has not closed)
+/// of a gap the parts' ends show, less those same slacks (#36256: the bisection
+/// stops within the larger of `floor` and [`CLOSE_RELATIVE`] of the gap). The gap shown may be
+/// under `enough` then (#37028): a trim is fitted to the zone it is proved against, so its largest
+/// gap can lie nearer to `enough` than the roundings of any bound on it (5e-12 mm against 1e-11 on
+/// a cone of radius 1200; the bisection left such a rim without a bound after 32,761 pieces). That
+/// is for a caller with room for the bound, `over` more than `floor` past `enough`. A gap
+/// shown past `over` is infinite, as there. Elsewhere (no such structure, or a bound that has not closed)
 /// the answer is [`trim_same_parameter_gap_bound_within`]'s, without a piece budget.
 /// The composed bound costs a few polynomial products per piece, where the bisection
 /// evaluates the pair's derivatives on hundreds of pieces for a gap near `enough`.
@@ -9162,8 +9411,13 @@ fn near_answer(
     if shown.lo > over {
         return Some(f64::INFINITY);
     }
-    // (a bound past `over` is of no use to the caller: the bisection may still prove one under it)
-    let closed = shown.lo > enough && bound <= over && (Ivl::from(bound) - shown).hi <= floor;
+    // (a bound past `over` is of no use to the caller: the bisection may still prove one under it.
+    // Nor is one past `enough` for a gap that may be under it, where `over` leaves it no room: the
+    // caller asks yes or no against one limit, with a line's slack taken off one and added to the
+    // other, and only the bisection may still say yes)
+    let undecided = shown.lo <= enough;
+    let room = (Ivl::from(over) - Ivl::from(enough)).lo > floor;
+    let closed = bound <= over && (Ivl::from(bound) - shown).hi <= floor && (room || !undecided);
     (bound <= enough || closed).then_some(bound)
 }
 
@@ -15269,6 +15523,295 @@ mod tests {
         }
     }
 
+    /// #37028: [`run_on_slack`] is at least the distance between a patch's polynomial run on past
+    /// a knot and the next patch, worked out here from both patches' points: past either end of a
+    /// span, along `u` and along `v`, on a rational net with a crease at its knot. On a polynomial
+    /// net with one it is that distance but for the roundings: the distance is the step in slope
+    /// times the overshoot, a convex function across the knot line, so largest on the first or
+    /// the last line of points, which the slack takes. On a polynomial net with one slope across
+    /// the knot it is the overshoot squared times the bend, under 1e-18 for the 5e-11 here. A piece inside its patch costs nothing. One further past its span, or past a
+    /// knot with its other coordinate past its own span too, is left to be moved.
+    #[test]
+    fn a_patch_run_on_past_a_knot_is_no_further_from_the_next_than_the_slack() {
+        let over = 5e-11;
+        let crease = [
+            [[0.0, 0.0, 1.0], [0.0, 1.0, 1.0]],
+            [[1.0, 1.0, 0.8], [1.2, 2.0, 0.9]],
+            [[2.0, 0.5, 1.1], [2.0, 1.0, 1.0]],
+            [[2.5, 2.0, 0.9], [3.0, 1.5, 1.3]],
+            [[5.0, 1.0, 1.2], [5.0, 0.0, 0.7]],
+        ];
+        // (spans 1 and 2 long: one slope where the step past the knot is twice the step to it)
+        let plain = crease.map(|r| r.map(|[x, z, _]| [x, z, 1.0]));
+        let mut smooth = plain;
+        smooth[3] = std::array::from_fn(|j| {
+            let (at, before) = (plain[2][j], plain[1][j]);
+            let past = |d: usize| at[d] + 2.0 * (at[d] - before[d]);
+            [past(0), past(1), 1.0]
+        });
+        let long = vec![0.0, 0.0, 0.0, 1.0, 1.0, 3.0, 3.0, 3.0];
+        let short = vec![0.0, 0.0, 1.0, 1.0];
+        let origin = [Ivl::from(0.0); 3];
+        for (points, creased, rational) in [
+            (crease, true, true),
+            (plain, true, false),
+            (smooth, false, false),
+        ] {
+            for c in 0..2 {
+                let at = |i: usize, j: usize| {
+                    let [x, z, w] = points[i][j];
+                    [x * w, 3.0 * j as f64 * w, z * w, w]
+                };
+                let (shape, u, v): ([usize; 4], _, _) = if c == 0 {
+                    ([2, 1, 5, 2], long.clone(), short.clone())
+                } else {
+                    ([1, 2, 2, 5], short.clone(), long.clone())
+                };
+                let [p, q, nu, nv] = shape;
+                let pw = (0..nu)
+                    .flat_map(|i| (0..nv).map(move |k| if c == 0 { (i, k) } else { (k, i) }))
+                    .flat_map(|(i, j)| at(i, j))
+                    .collect();
+                let net = Nurbs {
+                    p,
+                    q,
+                    nu,
+                    nv,
+                    u,
+                    v,
+                    pw,
+                };
+                let knots = [distinct_knots(&net.u), distinct_knots(&net.v)];
+                // (a patch's polynomial at `t` across the knot and `s` along it)
+                let on = |patch: [usize; 2], t: f64, s: f64| {
+                    let points = net_patch(&net, &knots, patch[0], patch[1]).unwrap();
+                    let [a, b] = [knots[c][patch[c]], knots[c][patch[c] + 1]];
+                    let t = (t - a) / (b - a);
+                    let across = [(1.0 - t) * (1.0 - t), 2.0 * t * (1.0 - t), t * t];
+                    let mut h = [0.0; 4];
+                    for (i, x) in across.iter().enumerate() {
+                        for (j, y) in [1.0 - s, s].iter().enumerate() {
+                            let at = if c == 0 { 2 * i + j } else { 3 * j + i };
+                            for (h, w) in h.iter_mut().zip(points[at]) {
+                                *h += x * y * w.mid();
+                            }
+                        }
+                    }
+                    [h[0] / h[3], h[1] / h[3], h[2] / h[3]]
+                };
+                let piece = |t: [f64; 2], s: [f64; 2]| -> Vec<[Ivl; 3]> {
+                    (0..2)
+                        .map(|i| {
+                            let uv = if c == 0 { [t[i], s[i]] } else { [s[i], t[i]] };
+                            [uv[0], uv[1], 1.0].map(Ivl::from)
+                        })
+                        .collect()
+                };
+                let slack = |t, s| run_on_slack(&piece(t, s), &net, &knots, origin);
+                for (t, from, to, past) in [
+                    ([0.5, 1.0 + over], 0, 1, 1.0 + over),
+                    ([1.0 - over, 2.5], 1, 0, 1.0 - over),
+                ] {
+                    let (a, b, slack) = slack(t, [0.0, 1.0]).unwrap();
+                    let patch = |j: usize| if c == 0 { [j, 0] } else { [0, j] };
+                    assert_eq!([a, b], patch(from));
+                    let mut most = 0.0_f64;
+                    for i in 0..=20 {
+                        let s = f64::from(i) / 20.0;
+                        let (x, y) = (on(patch(from), past, s), on(patch(to), past, s));
+                        let d: f64 = (0..3).map(|d| (x[d] - y[d]) * (x[d] - y[d])).sum();
+                        most = most.max(d.sqrt());
+                    }
+                    // (the two points' roundings: some units of 5 in the last place)
+                    let rounding = 1e-14;
+                    if creased {
+                        assert!(most > 1e-11, "{most:e}");
+                        assert!(most <= slack + rounding, "{slack:e} for {most:e}");
+                        assert!(
+                            rational || slack <= most + rounding,
+                            "{slack:e} for {most:e}"
+                        );
+                    } else {
+                        assert!(most <= rounding && slack <= 1e-18, "{slack:e} for {most:e}");
+                    }
+                }
+                assert_eq!(slack([0.5, 1.0], [0.2, 0.9]).unwrap().2, 0.0);
+                assert_eq!(slack([0.5, 1.0 + 1e-9], [0.2, 0.9]), None);
+                assert_eq!(slack([0.5, 1.0 + over], [0.2, 1.0 + over]), None);
+                // (past the net's own end there is no next patch)
+                assert_eq!(slack([0.5, 1.0], [-over, 0.9]).unwrap().2, 0.0);
+            }
+        }
+    }
+
+    /// #37028: [`run_on_difference`] far past a knot, up to a whole span, where every part of it
+    /// counts. Each net below has two spans, 1 and 2 long, and is off by more than the bound would
+    /// be without one part: the step in slope (`crease`), the bend of the two patches (`smooth`, one
+    /// slope across the knot), the weights' step (`weights`, whose homogeneous points have one slope
+    /// and only the weights a step), the division by the weight (`light`, the crease with every
+    /// weight 0.1), or the growth of a cubic's bend past its own span (`cubic`, whose second
+    /// differences change sign, with a straight next patch). From any reference point it holds, and
+    /// 100 m from the origin, with the reference there too, it is the same.
+    #[test]
+    fn every_part_of_a_patchs_run_on_past_a_knot_counts() {
+        let crease = vec![
+            [0.0, 0.0, 1.0],
+            [1.0, 1.0, 1.0],
+            [2.0, 0.5, 1.0],
+            [2.5, 2.0, 1.0],
+            [5.0, 1.0, 1.0],
+        ];
+        // (the point past the knot at one slope: twice the step before it, the span twice as long)
+        let mut smooth = crease.clone();
+        smooth[3] = [4.0, -0.5, 1.0];
+        let light = crease.iter().map(|p| p.map(|x| 0.1 * x)).collect();
+        // (homogeneous: `x w` and `z w` go on at one slope, `w` drops from 1 to a half)
+        let weights = vec![
+            [8.0, 3.0, 1.0],
+            [9.0, 3.5, 1.0],
+            [10.0, 4.0, 1.0],
+            [12.0, 5.0, 0.5],
+            [5.6, 2.4, 0.4],
+        ];
+        let cubic = vec![
+            [0.0, 0.0, 1.0],
+            [1.0, 1.0, 1.0],
+            [2.0, 1.0, 1.0],
+            [3.0, 2.0, 1.0],
+            [5.0, 4.0, 1.0],
+            [7.0, 6.0, 1.0],
+            [9.0, 8.0, 1.0],
+        ];
+        for (name, points, p, over) in [
+            ("crease", crease, 2, 0.2),
+            ("smooth", smooth, 2, 0.2),
+            ("light", light, 2, 0.2),
+            ("weights", weights, 2, 0.1),
+            ("cubic", cubic, 3, 1.8),
+        ] {
+            let made = |away: f64| {
+                let mut u = vec![0.0; p + 1];
+                u.extend(vec![1.0; p]);
+                u.extend(vec![3.0; p + 1]);
+                let row = |y: f64| {
+                    move |&[x, z, w]: &[f64; 3]| [x + away * w, (y + away) * w, z + away * w, w]
+                };
+                let net = Nurbs {
+                    p,
+                    q: 1,
+                    nu: points.len(),
+                    nv: 2,
+                    u,
+                    v: vec![0.0, 0.0, 1.0, 1.0],
+                    pw: points
+                        .iter()
+                        .flat_map(|h| [row(0.0)(h), row(3.0)(h)])
+                        .flatten()
+                        .collect(),
+                };
+                let knots = [distinct_knots(&net.u), distinct_knots(&net.v)];
+                (net, knots)
+            };
+            let (net, knots) = made(0.0);
+            // (a patch's polynomial at `u`, along the first line)
+            let on = |a: usize, u: f64| {
+                let points = net_patch(&net, &knots, a, 0).unwrap();
+                let t = (u - knots[0][a]) / (knots[0][a + 1] - knots[0][a]);
+                let mut h = [0.0; 4];
+                for i in 0..=p {
+                    let power = |x: f64, n: usize| (0..n).fold(1.0, |y, _| y * x);
+                    let b = binomial(p, i).unwrap() * power(t, i) * power(1.0 - t, p - i);
+                    for (h, x) in h.iter_mut().zip(points[2 * i]) {
+                        *h += b * x.mid();
+                    }
+                }
+                [h[0] / h[3], h[1] / h[3], h[2] / h[3]]
+            };
+            let mut most = 0.0_f64;
+            for i in 0..=40 {
+                let u = 1.0 + over * f64::from(i) / 40.0;
+                let (x, y) = (on(0, u), on(1, u));
+                let d: f64 = (0..3).map(|d| (x[d] - y[d]) * (x[d] - y[d])).sum();
+                most = most.max(d.sqrt());
+            }
+            assert!(most > 0.05, "{name}: {most:e}");
+            let bound = |away: f64, reference: [f64; 3]| {
+                let (net, knots) = made(away);
+                let reference = reference.map(|x| Ivl::from(x + away));
+                run_on_difference(&net, &knots, reference, [0, 0], (0, true), over).unwrap()
+            };
+            for reference in [[0.0; 3], [1.5, 1.0, -2.0]] {
+                let near = bound(0.0, reference);
+                assert!(near >= most, "{name}: {near:e} under {most:e}");
+                let far = bound(1e5, reference);
+                assert!(
+                    (far - near).abs() <= 1e-6 * near,
+                    "{name}: {far:e}, {near:e}"
+                );
+            }
+        }
+    }
+
+    /// #37028: an edge whose trim crosses a knot of a large spline surface, its gap just under the
+    /// cutoff, is bounded at most at the cutoff without bisecting it. The surface is cubic in `u`
+    /// with one slope at its knot 1, about 2 m long, and straight in `v`; its rows are `10` apart,
+    /// so along the trim `u = t`, `v = 1/4 + t/10` it is the row plus `10 v` in `y`, a cubic on the
+    /// row's knots. The edge is that cubic `4.99e-8` mm up in `z`: its gap at every parameter, but
+    /// for the rounding of coordinates up to 2000 mm. The trim's own knots lie elsewhere, so its
+    /// piece is cut at the surface's knot only to a rounding; moved into its patch by a share of
+    /// the span, it cost some `3e-9` mm, thirty times the room left. Against a cutoff of the gap
+    /// itself no bound in doubles is on either side for sure (they are some `1e-11` mm wide here),
+    /// so the bound within `floor` of the gap is the answer, not a bisection that rounds as much.
+    #[test]
+    fn a_gap_just_under_the_cutoff_on_a_large_surface_is_bounded_across_its_knot() {
+        use crate::nurbs::b_spline_surface::BSplineSurface;
+        use crate::nurbs::srf_basic::Surface as NurbSurface;
+        let k = Kernel::default();
+        let gap = 4.99e-8;
+        let u = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 2.0, 2.0];
+        let greville = |u: &[f64], i: usize| (u[i + 1] + u[i + 2] + u[i + 3]) / 3.0;
+        // (`x` even along `u`, `z` waved)
+        let row: Vec<[f64; 2]> = [0.0, 90.0, 160.0, 120.0, 30.0, -40.0]
+            .iter()
+            .enumerate()
+            .map(|(i, &z)| [1000.0 * greville(&u, i), z])
+            .collect();
+        let net = row
+            .iter()
+            .map(|&[x, z]| [0.0, 10.0].map(|y| CPoint::new(x, y, z, 1.0)).to_vec())
+            .collect();
+        let s = NurbSurface::new(net, 3, 1, u.clone(), vec![0.0, 0.0, 1.0, 1.0]).unwrap();
+        let s = Surface::from(BSplineSurface::from_nurb(s, false));
+        let v = |t: f64| 0.25 + 0.1 * t;
+        let edge = row
+            .iter()
+            .enumerate()
+            .map(|(i, &[x, z])| CPoint::new(x, 10.0 * v(greville(&u, i)), z + gap, 1.0))
+            .collect();
+        let edge = NurbCurve::new(edge, 3, u).unwrap();
+        let edge = Curve::from(BSplineCurve::from_nurb(edge, 3, false));
+        let at = vec![0.0, 0.0, 0.0, 0.0, 0.3, 0.7, 1.1, 1.7, 2.0, 2.0, 2.0, 2.0];
+        let trim = (0..at.len() - 4)
+            .map(|i| greville(&at, i))
+            .map(|t| CPoint::new(t, v(t), 0.0, 1.0))
+            .collect();
+        let trim = NurbCurve::new(trim, 3, at).unwrap();
+        let trim = Curve::from(BSplineCurve::from_nurb(trim, 2, false));
+        for (enough, most) in [(5e-8, 5e-8), (gap, gap + 1e-9)] {
+            let before = k.work_counters.same_parameter_bisections();
+            let cut = [enough, 5e-5];
+            let g = trim_same_parameter_gap_bound_near(&k, &s, &edge, &trim, [0.0, 2.0], 1e-9, cut)
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                k.work_counters.same_parameter_bisections(),
+                before,
+                "bisected: {g:e} for {enough:e}"
+            );
+            assert!(gap - 1e-12 <= g && g <= most, "{g:e} for {enough:e}");
+        }
+    }
+
     /// An arc on a cylinder's side, the net's row at `v1` over half its turn, and its trim, the
     /// cubic along that row with its points `share` of the net's height below it: the trim's
     /// image is `gap`, `share` times that height in mm, off its edge at every parameter, in
@@ -15348,8 +15891,9 @@ mod tests {
 
     /// #36256: a composed bound of 4 that shows a gap of 4, for a curve 0.25 off its data and a
     /// net 0.75 off its surface: the gap is between 3 and 5. A bound of 5 is the answer where
-    /// `enough` takes it or `floor` covers the 2 between the two, infinity where 3 is past
-    /// `over`, and everything else is left to the bisection.
+    /// `enough` takes it or `floor` covers the 2 between the two (#37028: also for an `enough`
+    /// between them, where `over` is more than `floor` past it), infinity where 3 is past `over`, and everything else is left to the
+    /// bisection.
     #[test]
     fn the_slacks_of_a_pair_count_against_the_gap_shown() {
         let composed = ComposedGap {
@@ -15361,7 +15905,9 @@ mod tests {
             (0.1, 5.1, 10.0, five),
             (2.1, 2.9, 10.0, five),
             (1.9, 2.9, 10.0, None),
-            (2.1, 3.1, 10.0, None),
+            (2.1, 3.1, 10.0, five),
+            (1.9, 3.1, 10.0, None),
+            (2.1, 3.1, 5.1, None),
             (2.1, 1.0, 4.9, None),
             (0.1, 1.0, 3.1, None),
             (0.1, 1.0, 2.9, infinite),
@@ -15376,9 +15922,12 @@ mod tests {
     }
 
     /// #36256: a trim that runs past a knot inside its net by 1e-11 of the span, on a flat net 1 m
-    /// long a span, its edge 1e-7 over the trim's image. The piece is moved into the span, which
-    /// may move its image by the net's speed bound (2000 mm) times the overrun: that is added to
-    /// the bound and taken off the gap shown, so the two hold the gap between them.
+    /// long a span, its edge 1e-7 over the trim's image. Halfway up the net the piece stays where
+    /// it is (#37028, [`run_on_slack`]): the two patches are one plane at one speed, so the bound
+    /// and the gap shown are the gap. Where it runs past the net's upper end too, by as much, it is
+    /// moved into the span, which may move its image by the net's speed bound (2000 mm) times the
+    /// overrun: that is added to the bound and taken off the gap shown, so the two hold the gap
+    /// between them.
     #[test]
     fn a_piece_moved_into_its_span_shows_no_more_than_the_gap() {
         let k = Kernel::default();
@@ -15397,16 +15946,26 @@ mod tests {
             pw,
         };
         let (end, gap) = (1.0 + 1e-11, 1e-7);
-        let trim = segment([[0.5, 0.5, 0.0, 1.0], [end, 0.5, 0.0, 1.0]]);
-        let curve = segment([[500.0, 5.0, gap, 1.0], [1000.0 * end, 5.0, gap, 1.0]]);
         let refine = Refine {
             target: 0.0,
             floor: 0.0,
             pieces: 4,
         };
-        let g = composed_trim_gap_bound_with(&k, &curve, &trim, &net, [0.0, 1.0], Some(refine))
-            .unwrap()
-            .unwrap();
+        let at = |v: f64| {
+            let trim = segment([[0.5, v, 0.0, 1.0], [end, v, 0.0, 1.0]]);
+            let y = 10.0 * v;
+            let curve = segment([[500.0, y, gap, 1.0], [1000.0 * end, y, gap, 1.0]]);
+            composed_trim_gap_bound_with(&k, &curve, &trim, &net, [0.0, 1.0], Some(refine))
+                .unwrap()
+                .unwrap()
+        };
+        // (coordinates up to 1000 mm: a rounding is 1.1e-13)
+        let g = at(0.5);
+        assert!(
+            gap - 1e-12 <= g.shown && g.shown <= gap && gap <= g.bound && g.bound <= gap + 1e-12,
+            "{g:?}"
+        );
+        let g = at(end);
         let moved = 1e-8;
         assert!(
             0.5 * gap <= g.shown && g.shown <= gap - moved && gap + moved <= g.bound,
