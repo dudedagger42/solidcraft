@@ -15512,7 +15512,7 @@ fn a_patch_whose_side_is_nearly_a_point_stays_in_our_own_export() {
         record.tolerance = own;
         record.edges.iter_mut().for_each(|e| e.tolerance = own);
         for v in &mut record.vertices {
-            v.tolerance = if v.point[2] > 10.0 { 2.0 * side } else { own };
+            v.tolerance = if v.point[2] > 10.0 { 5.0 * side } else { own };
         }
         // The tip side's two middle points, off the tip: its ends and the edges stay.
         let mut moved = 0;
@@ -15531,7 +15531,7 @@ fn a_patch_whose_side_is_nearly_a_point_stays_in_our_own_export() {
         let mut body = crate::Body::from_record(record).unwrap();
         for trip in 0..3 {
             let what = format!("side {side}, body {own}, trip {trip}");
-            assert_eq!(crate::validation::failing_check(&body).unwrap(), crate::validation::Checked::Passed, "{what}");
+            assert_eq!(crate::validation::failing_check(&body).unwrap(), crate::validation::Checked::Passed, "before {what}");
             let imp = step_import(&step_export(&[&body], "Corner").unwrap()).unwrap();
             assert!(imp.bodies.len() == 1 && imp.bodies[0].closed, "{what}: {:?}", imp.warnings);
             body = imp.bodies.into_iter().next().unwrap().body;
