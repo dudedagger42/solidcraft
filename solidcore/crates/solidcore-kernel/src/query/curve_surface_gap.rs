@@ -6145,6 +6145,9 @@ fn refined_ratio_bound(
                 .get(at)
                 .is_some_and(|(c, _)| end_bound(c).is_some_and(|e| e >= worst))
         {
+            if *shown > refine.target {
+                return None;
+            }
             break;
         }
         // (the worst part's left half takes its place, its right half goes last)
