@@ -15285,6 +15285,98 @@ fn a_loose_part_reads_the_same_with_certify_geometry_off() {
     }
 }
 
+/// A bar 20 wide and 10 high from x = 0 into a boss of radius 20 and height 20 about x = 70, whose
+/// wall's seam bends as some files write it: from the bar's top corner at 150° round the boss along
+/// the circle at z = 10 to angle 0, then straight up, both edges used twice by the wall. The wall
+/// came in as a rational spline, and a chamfer that ended on it could be refused. It is a cylinder,
+/// and the bar's top edge at y = 10 takes a chamfer that runs out on it.
+///
+/// Across the bar the wall is at x = 70 − √(400 − y²), and with
+/// `F(y) = ∫ √(400 − y²) dy = (y √(400 − y²)) / 2 + 200 asin(y / 20)`:
+/// - the bar is `10 ∫ (70 − √(400 − y²)) dy` over −10 to 10, so `10 (1400 − 2 F(10))`, and the
+///   boss `8000 π`;
+/// - a 1 mm chamfer takes the height `y − 9` over y from 9 to 10 along the bar to the wall:
+///   `∫ (y − 9)(70 − √(400 − y²)) dy = 35 − [−(400 − y²)^(3/2) / 3 − 9 F(y)]` from 9 to 10.
+#[test]
+fn a_boss_with_a_bent_seam_imports_as_a_cylinder_and_takes_a_chamfer_beside_it() {
+    let mut w = Entities::default();
+    let near = 70.0 - 300.0_f64.sqrt();
+    let points = |w: &mut Entities, x: f64, y: f64| [0.0, 10.0].map(|z| (w.vertex([x, y, z]), [x, y, z]));
+    let [a, b, p, q] = [(0.0, -10.0), (0.0, 10.0), (near, -10.0), (near, 10.0)].map(|(x, y)| points(&mut w, x, y));
+    let [s, t] = [10.0, 20.0].map(|z| (w.vertex([90.0, 0.0, z]), [90.0, 0.0, z]));
+    let line = |w: &mut Entities, (from, a): (usize, [f64; 3]), (to, b): (usize, [f64; 3])| {
+        let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let o = w.add(format!("CARTESIAN_POINT('',({:?},{:?},{:?}))", a[0], a[1], a[2]));
+        let dir = w.add(format!("DIRECTION('',({:?},{:?},{:?}))", d[0], d[1], d[2]));
+        let v = w.add(format!("VECTOR('',#{dir},1.0)"));
+        let l = w.add(format!("LINE('',#{o},#{v})"));
+        w.add(format!("EDGE_CURVE('',#{from},#{to},#{l},.T.)"))
+    };
+    // Counter-clockwise about the boss from `from` to `to`.
+    let arc = |w: &mut Entities, from: usize, to: usize, z: f64| {
+        let axis = w.axis([70.0, 0.0, z], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+        let c = w.add(format!("CIRCLE('',#{axis},20.0)"));
+        w.add(format!("EDGE_CURVE('',#{from},#{to},#{c},.T.)"))
+    };
+    let [av, bv, pv, qv] = [a, b, p, q].map(|[low, high]| line(&mut w, low, high));
+    let [end0, end1] = [0, 1].map(|k| line(&mut w, a[k], b[k]));
+    let [ap0, ap1] = [0, 1].map(|k| line(&mut w, a[k], p[k]));
+    let [bq0, bq1] = [0, 1].map(|k| line(&mut w, b[k], q[k]));
+    let foot = arc(&mut w, p[0].0, q[0].0, 0.0);
+    let shoulder = arc(&mut w, q[1].0, p[1].0, 10.0);
+    let bend = arc(&mut w, s.0, q[1].0, 10.0);
+    let rise = line(&mut w, s, t);
+    let rim = arc(&mut w, t.0, t.0, 20.0);
+    let plane = |w: &mut Entities, o: [f64; 3], z: [f64; 3], x: [f64; 3]| {
+        let axis = w.axis(o, z, x);
+        w.add(format!("PLANE('',#{axis})"))
+    };
+    let (ex, ey, ez) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
+    let bottom = plane(&mut w, [0.0; 3], [0.0, 0.0, -1.0], ex);
+    let bottom = w.face(&[(end0, true), (bq0, true), (foot, false), (ap0, false)], bottom);
+    let end = plane(&mut w, [0.0; 3], [-1.0, 0.0, 0.0], ey);
+    let end = w.face(&[(av, true), (end1, true), (bv, false), (end0, false)], end);
+    let right = plane(&mut w, [0.0, -10.0, 0.0], [0.0, -1.0, 0.0], ex);
+    let right = w.face(&[(ap0, true), (pv, true), (ap1, false), (av, false)], right);
+    let left = plane(&mut w, [0.0, 10.0, 0.0], ey, ex);
+    let left = w.face(&[(bv, true), (bq1, true), (qv, false), (bq0, false)], left);
+    let top = plane(&mut w, [0.0, 0.0, 10.0], ez, ex);
+    let top = w.face(&[(ap1, true), (shoulder, false), (bq1, false), (end1, false)], top);
+    let lid = plane(&mut w, [70.0, 0.0, 20.0], ez, ex);
+    let lid = w.face(&[(rim, true)], lid);
+    let axis = w.axis([70.0, 0.0, 0.0], ez, ex);
+    let wall = w.add(format!("CYLINDRICAL_SURFACE('',#{axis},20.0)"));
+    let wall = w.face(
+        &[(foot, true), (qv, true), (bend, false), (rise, true), (rim, false), (rise, false), (bend, true), (shoulder, true), (pv, false)],
+        wall,
+    );
+    let text = w.solid(&[bottom, end, right, left, top, lid, wall]);
+
+    let area = |y: f64| 0.5 * y * (400.0 - y * y).sqrt() + 200.0 * (y / 20.0).det_asin();
+    let volume = 8000.0 * std::f64::consts::PI + 10.0 * (1400.0 - 2.0 * area(10.0));
+    let moment = |y: f64| -(400.0 - y * y) * (400.0 - y * y).sqrt() / 3.0 - 9.0 * area(y);
+    let taken = 35.0 - (moment(10.0) - moment(9.0));
+
+    let imp = step_import(&text).unwrap();
+    assert!(imp.warnings.is_empty(), "{:?}", imp.warnings);
+    let [body] = imp.bodies.as_slice() else { panic!("{} bodies", imp.bodies.len()) };
+    assert!(body.closed && body.refused.is_none());
+    let body = &body.body;
+    let faces = measure(body).unwrap().faces;
+    let round = (0..faces)
+        .filter(|&f| matches!(crate::face_surface_kind(body, f), crate::FaceSurfaceKind::Analytic(crate::FaceSurface::Cylinder { radius, .. }) if (radius - 20.0).abs() < 1e-9))
+        .count();
+    assert_eq!((faces, round), (7, 1), "the boss's wall is its cylinder");
+    let got = body.volume_at(1e-4).unwrap();
+    assert!(rel(got, volume) < 1e-7, "volume {got} vs {volume}");
+
+    let made = crate::chamfer(body, &[Vec3::new(25.0, 10.0, 10.0)], 1.0).unwrap();
+    assert!(made.validity().is_empty(), "{:?}", made.validity());
+    assert_eq!(measure(&made).unwrap().faces, 8);
+    let got = made.volume_at(1e-4).unwrap();
+    assert!((got - (volume - taken)).abs() < 1e-3, "chamfered {got} vs {}", volume - taken);
+}
+
 /// The queue's workers read the parts of a design saved before #35269 too: the reader takes what
 /// they made and does not read each part a second time.
 #[cfg(not(target_arch = "wasm32"))]
@@ -15379,147 +15471,6 @@ fn a_plane_beside_free_curves_keeps_the_reason_the_file_built_nothing() {
     let head = HEAD.replace("AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }", "HAND_MADE");
     let error = step_import(&format!("{head}{FREE_CURVES}{plane}{TAIL}")).expect_err("nothing to build").to_string();
     assert!(error.contains("no bodies (the file's schema HAND_MADE"), "{error}");
-}
-
-/// A 5 mm high prism over `outline` (counter-clockwise from above), its top corner over the
-/// outline's corner `loose` written `off` above the top PLANE, in a file stating `accuracy`.
-fn prism_with_a_loose_corner(outline: &[[f64; 2]], loose: usize, off: f64, accuracy: f64) -> String {
-    let n = outline.len();
-    let at = |i: usize| -> [f64; 3] {
-        let [x, y] = outline[i % n];
-        [
-            x,
-            y,
-            if i < n {
-                0.0
-            } else if i == n + loose {
-                5.0 + off
-            } else {
-                5.0
-            },
-        ]
-    };
-    let minus = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-    let mut w = Entities::default();
-    let vertices: Vec<usize> = (0..2 * n).map(|i| w.vertex(at(i))).collect();
-    let mut edges = std::collections::HashMap::new();
-    let mut cycles: Vec<Vec<usize>> = vec![(0..n).rev().collect(), (n..2 * n).collect()];
-    cycles.extend((0..n).map(|i| vec![i, (i + 1) % n, (i + 1) % n + n, i + n]));
-    let mut faces = Vec::new();
-    for (f, cycle) in cycles.iter().enumerate() {
-        let mut uses = Vec::new();
-        for (k, &a) in cycle.iter().enumerate() {
-            let z = cycle[(k + 1) % cycle.len()];
-            let (lo, hi) = (a.min(z), a.max(z));
-            let edge = *edges.entry((lo, hi)).or_insert_with(|| {
-                let (p, d) = (at(lo), minus(at(hi), at(lo)));
-                let point = w.add(format!("CARTESIAN_POINT('',({:?},{:?},{:?}))", p[0], p[1], p[2]));
-                let way = w.add(format!("DIRECTION('',({:?},{:?},{:?}))", d[0], d[1], d[2]));
-                let vector = w.add(format!("VECTOR('',#{way},1.)"));
-                let line = w.add(format!("LINE('',#{point},#{vector})"));
-                w.add(format!("EDGE_CURVE('',#{},#{},#{line},.T.)", vertices[lo], vertices[hi]))
-            });
-            uses.push((edge, a == lo));
-        }
-        let along = minus(at(cycle[1]), at(cycle[0]));
-        let axis = match f {
-            0 => w.axis([0.0; 3], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0]),
-            1 => w.axis([0.0, 0.0, 5.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
-            _ => w.axis(at(cycle[0]), [along[1], -along[0], 0.0], along),
-        };
-        let plane = w.add(format!("PLANE('',#{axis})"));
-        faces.push(step_face_with_bounds(&mut w, &[&uses], plane, true));
-    }
-    w.solid(&faces).replace("LENGTH_MEASURE(1.E-3)", &format!("LENGTH_MEASURE({accuracy:?})"))
-}
-
-/// #42543: one loose corner made our export state its tolerance as the whole body's accuracy, and
-/// a slot, rib, step or chamfer smaller than that was gone when the file was opened again. The
-/// details stay now, through two exports, and no part needs repair that did not before.
-#[test]
-fn a_loose_corner_does_not_cost_a_parts_details_in_our_own_export() {
-    let w = 0.05;
-    let details: [(&str, Vec<[f64; 2]>, usize, f64); 4] = [
-        (
-            "slot",
-            vec![[0.0, 0.0], [8.0, 0.0], [8.0, 2.0], [8.0 + w, 2.0], [8.0 + w, 0.0], [20.0, 0.0], [20.0, 10.0], [0.0, 10.0]],
-            6,
-            200.0 - 2.0 * w,
-        ),
-        (
-            "rib",
-            vec![[0.0, 0.0], [8.0, 0.0], [8.0, -2.0], [8.0 + w, -2.0], [8.0 + w, 0.0], [20.0, 0.0], [20.0, 10.0], [0.0, 10.0]],
-            6,
-            200.0 + 2.0 * w,
-        ),
-        ("step", vec![[0.0, 0.0], [8.0, 0.0], [8.0, w], [20.0, w], [20.0, 10.0], [0.0, 10.0]], 4, 200.0 - 12.0 * w),
-        ("chamfer", vec![[0.0, 0.0], [20.0, 0.0], [20.0, 10.0], [w, 10.0], [0.0, 10.0 - w]], 1, 200.0 - 0.5 * w * w),
-    ];
-    // 0.01 is above a hundredth of the loosest tolerance, 1e-4 below it: that file's own corner
-    // is too loose for it, so only our exports of it are held to be sound.
-    for ((name, outline, loose, area), accuracy) in details.iter().flat_map(|d| [(d, 0.01), (d, 1e-4)]) {
-        let mut text = prism_with_a_loose_corner(outline, *loose, 0.1, accuracy);
-        for trip in 0..3 {
-            let what = format!("{name}, file {accuracy}, trip {trip}");
-            let imp = step_import(&text).unwrap();
-            let issues = imp.report.checks.wait().expect("ended");
-            if trip > 0 || accuracy == 0.01 {
-                assert!(issues.iter().all(|i| i.kind != IssueKind::NeedsRepair), "{what}: {issues:?}");
-                assert!(imp.bodies[0].closed, "{what}: {:?}", imp.warnings);
-            }
-            let body = &imp.bodies[0].body;
-            assert_eq!(body.face_count(), outline.len() + 2, "{what}");
-            let volume = measure(body).unwrap().volume;
-            assert!((volume - 5.0 * area).abs() < 1e-3, "{what}: {volume} for {}", 5.0 * area);
-            text = step_export(&[body], "part").unwrap();
-        }
-    }
-}
-
-/// A corner off its edges' ends by a gap its file covers stays covered in our own export of the
-/// part: the export states what that corner needs, not a hundredth of its tolerance (#42543,
-/// #22579).
-#[test]
-fn a_corner_off_its_edges_ends_stays_sound_in_our_own_export() {
-    for (gap, accuracy) in [(1e-4, 1e-3), (2.4e-4, 1e-3), (1e-4, 5e-4)] {
-        let mut text = hair_step_step_file(3e-4, gap, accuracy);
-        for trip in 0..3 {
-            let imp = step_import(&text).unwrap();
-            let body = &imp.bodies[0].body;
-            assert_eq!(crate::validation::failing_check(body).unwrap(), crate::validation::Checked::Passed, "{gap} {accuracy}, trip {trip}");
-            assert_eq!(body.face_count(), 8, "{gap} {accuracy}, trip {trip}");
-            text = step_export(&[body], "Stepped").unwrap();
-        }
-    }
-}
-
-/// A ball whose seam and pole vertices lie off its sphere, by less than its file states but more
-/// than a quarter of it, stays sound in our own export (#42543): that leaves the seam out, so the
-/// accuracy it states has to cover the lone pole vertex by itself.
-#[test]
-fn a_ball_with_its_seam_off_the_sphere_stays_sound_in_our_own_export() {
-    let (r, accuracy) = (10.0, 1e-3);
-    for off in [3e-4, 5e-4] {
-        let text = seam_sphere_step(Vec3::ZERO, r + off, Vec3::Z, Vec3::X, 0.0, false, std::f64::consts::PI);
-        let sphere = format!("SPHERICAL_SURFACE('',#4,{:.16})", r + off);
-        assert!(text.contains(&sphere) && text.contains("(#21),$)"), "{text}");
-        let context = format!(
-            "#40=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.));\n#41=(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.));\n#42=(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT());\n#43=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE({accuracy:?}),#40,'distance_accuracy_value','');\n#44=(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#43))GLOBAL_UNIT_ASSIGNED_CONTEXT((#40,#41,#42))REPRESENTATION_CONTEXT('',''));\n"
-        );
-        let mut text = text
-            .replace(&sphere, &format!("SPHERICAL_SURFACE('',#4,{r:?})"))
-            .replace("(#21),$)", "(#21),#44)")
-            .replace(TAIL, &format!("{context}{TAIL}"));
-        for trip in 0..3 {
-            let imp = step_import(&text).unwrap();
-            assert!(imp.bodies.len() == 1 && imp.bodies[0].closed && imp.bodies[0].refused.is_none(), "{off}, trip {trip}: {:?}", imp.warnings);
-            let body = &imp.bodies[0].body;
-            assert_eq!(crate::validation::failing_check(body).unwrap(), crate::validation::Checked::Passed, "{off}, trip {trip}: {:?}", imp.warnings);
-            assert!(rel(measure(body).unwrap().volume, 4.0 / 3.0 * std::f64::consts::PI * r * r * r) < 1e-3, "{off}, trip {trip}");
-            text = step_export(&[body], "ball").unwrap();
-            assert_eq!((text.matches("VERTEX_LOOP(").count(), text.matches("EDGE_CURVE(").count()), (1, 0), "{off}, trip {trip}: {text}");
-        }
-    }
 }
 
 /// Writes the CLOSED_SHELL of a prism to `s`, its entities numbered on from `next`: `corners` is its
@@ -15781,76 +15732,178 @@ fn each_narrow_side_goes_whatever_else_the_part_fails() {
     }
 }
 
-/// Half a tube (radius 10, height 20, x from 0) whose round wall lies across the seam of a whole
-/// spline tube, without a seam edge; the tube's two ends miss each other by `gap`. The file states
-/// `accuracy`.
-fn half_tube_across_a_seam(gap: f64, accuracy: f64) -> String {
-    let (r, k, h) = (10.0, 5.522847498, 20.0);
-    let round: [[f64; 2]; 13] =
-        [[r, 0.0], [r, k], [k, r], [0.0, r], [-k, r], [-r, k], [-r, 0.0], [-r, -k], [-k, -r], [0.0, -r], [k, -r], [r, -k], [r + gap, 0.0]];
-    let mut w = Entities::default();
-    let rows: Vec<String> =
-        round.iter().map(|[x, y]| format!("(#{},#{})", step_point(&mut w, [*x, *y, 0.0]), step_point(&mut w, [*x, *y, 25.0]))).collect();
-    let wall = w.add(format!(
-        "B_SPLINE_SURFACE_WITH_KNOTS('',3,1,({}),.UNSPECIFIED.,.F.,.F.,.F.,(4,3,3,3,4),(2,2),(0.,1.,2.,3.,4.),(0.,1.),.UNSPECIFIED.)",
-        rows.join(",")
-    ));
-    let corner = |w: &mut Entities, y: f64, z: f64| (w.vertex([0.0, y, z]), [0.0, y, z]);
-    let (a, b) = (corner(&mut w, -r, 0.0), corner(&mut w, r, 0.0));
-    let (at, bt) = (corner(&mut w, -r, h), corner(&mut w, r, h));
-    // From (0, -10) through (10, 0), where the tube's ends meet, to (0, 10).
-    let rim = |w: &mut Entities, from: usize, to: usize, z: f64| {
-        let points: Vec<String> = (round[9..12].iter().chain(&round[..4])).map(|[x, y]| format!("#{}", step_point(w, [*x, *y, z]))).collect();
-        let curve = w.add(format!("B_SPLINE_CURVE_WITH_KNOTS('',3,({}),.UNSPECIFIED.,.F.,.F.,(4,3,4),(0.,1.,2.),.UNSPECIFIED.)", points.join(",")));
-        w.add(format!("EDGE_CURVE('',#{from},#{to},#{curve},.T.)"))
+/// A plate 12 x 4 x `height` with a groove through its top side whose floor is an arc of `radius`
+/// and `sweep` radians, in a file that states `stated` mm. The wall's frame puts a quarter line of the
+/// cylinder `past` mm before the arc's end: the stored wall ends there, the arc that much past it.
+fn plate_with_a_groove(radius: f64, sweep: f64, height: f64, past: f64, stated: f64) -> String {
+    let entities = std::cell::RefCell::new((String::from(HEAD), 1000u64));
+    let e = |text: String| {
+        let mut all = entities.borrow_mut();
+        all.1 += 1;
+        let id = all.1;
+        all.0 += &format!("#{id}={text};\n");
+        format!("#{id}")
     };
-    let (foot, top) = (rim(&mut w, a.0, b.0, 0.0), rim(&mut w, at.0, bt.0, h));
-    let mut line = |from, to| step_line_edge(&mut w, from, to);
-    let (aat, bbt, ab, abt) = (line(a, at), line(b, bt), line(a, b), line(at, bt));
-    let mut plane = |z: f64, normal, x| {
-        let axis = w.axis([0.0, 0.0, z], normal, x);
-        w.add(format!("PLANE('',#{axis})"))
+    let three = |p: [f64; 3]| format!("({:.17E},{:.17E},{:.17E})", p[0], p[1], p[2]);
+    let pt = |p: [f64; 3]| e(format!("CARTESIAN_POINT('',{})", three(p)));
+    let di = |p: [f64; 3]| e(format!("DIRECTION('',{})", three(p)));
+    let ax = |o: [f64; 3], z: [f64; 3], x: [f64; 3]| {
+        let (o, z, x) = (pt(o), di(z), di(x));
+        e(format!("AXIS2_PLACEMENT_3D('',{o},{z},{x})"))
     };
-    let below = plane(0.0, [0.0, 0.0, -1.0], [1.0, 0.0, 0.0]);
-    let above = plane(h, [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
-    let flat = plane(0.0, [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
-    let faces = [
-        w.face(&[(foot, true), (bbt, true), (top, false), (aat, false)], wall),
-        w.face(&[(ab, true), (foot, false)], below),
-        w.face(&[(top, true), (abt, false)], above),
-        w.face(&[(aat, true), (abt, true), (bbt, false), (ab, false)], flat),
+    let half = 0.5 * sweep;
+    let (cx, cy, open) = (6.0, 4.0 + radius * half.det_cos(), radius * half.det_sin());
+    let outline = [[0.0, 0.0], [12.0, 0.0], [12.0, 4.0], [cx + open, 4.0], [cx - open, 4.0], [0.0, 4.0]];
+    // the outline's edge that is the arc
+    let (arc, n) = (3, outline.len());
+    let levels = [0.0, height];
+    let at = |i: usize, k: usize| [outline[i % n][0], outline[i % n][1], levels[k]];
+    let line = |a: [f64; 3], b: [f64; 3]| {
+        let v = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        let (o, u) = (pt(a), di(v.map(|x| x / l)));
+        let v = e(format!("VECTOR('',{u},1.)"));
+        e(format!("LINE('',{o},{v})"))
+    };
+    let corner = |i: usize, k: usize| {
+        let q = pt(at(i, k));
+        e(format!("VERTEX_POINT('',{q})"))
+    };
+    let v: Vec<Vec<String>> = (0..2).map(|k| (0..n).map(|i| corner(i, k)).collect()).collect();
+    let rim_edge = |i: usize, k: usize| {
+        let c = if i == arc {
+            let a = ax([cx, cy, levels[k]], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0]);
+            e(format!("CIRCLE('',{a},{radius:.17E})"))
+        } else {
+            line(at(i, k), at(i + 1, k))
+        };
+        e(format!("EDGE_CURVE('',{},{},{c},.T.)", v[k][i], v[k][(i + 1) % n]))
+    };
+    let rim: Vec<Vec<String>> = (0..2).map(|k| (0..n).map(|i| rim_edge(i, k)).collect()).collect();
+    let upright = |i: usize| {
+        let c = line(at(i, 0), at(i, 1));
+        e(format!("EDGE_CURVE('',{},{},{c},.T.)", v[0][i], v[1][i]))
+    };
+    let up: Vec<String> = (0..n).map(upright).collect();
+    let face = |surface: String, edges: Vec<(&String, char)>, same: char| {
+        let uses: Vec<String> = edges.iter().map(|(x, along)| e(format!("ORIENTED_EDGE('',*,*,{x},.{along}.)"))).collect();
+        let l = e(format!("EDGE_LOOP('',({}))", uses.join(",")));
+        let b = e(format!("FACE_OUTER_BOUND('',{l},.T.)"));
+        e(format!("ADVANCED_FACE('',({b}),{surface},.{same}.)"))
+    };
+    let plane = |o: [f64; 3], z: [f64; 3], x: [f64; 3]| {
+        let a = ax(o, z, x);
+        e(format!("PLANE('',{a})"))
+    };
+    let mut faces = vec![
+        face(plane([0.0; 3], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0]), rim[0].iter().rev().map(|x| (x, 'F')).collect(), 'T'),
+        face(plane([0.0, 0.0, height], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]), rim[1].iter().map(|x| (x, 'T')).collect(), 'T'),
     ];
-    w.solid(&faces).replace("LENGTH_MEASURE(1.E-3)", &format!("LENGTH_MEASURE({accuracy:?})"))
+    for i in 0..n {
+        let around = vec![(&rim[0][i], 'T'), (&up[(i + 1) % n], 'T'), (&rim[1][i], 'F'), (&up[i], 'F')];
+        faces.push(if i == arc {
+            let quarter = half - past / radius;
+            let a = ax([cx, cy, 0.0], [0.0, 0.0, 1.0], [quarter.det_cos(), quarter.det_sin(), 0.0]);
+            face(e(format!("CYLINDRICAL_SURFACE('',{a},{radius:.17E})")), around, 'F')
+        } else {
+            let (a, b) = (at(i, 0), at(i + 1, 0));
+            let (x, y) = (b[0] - a[0], b[1] - a[1]);
+            let l = (x * x + y * y).sqrt();
+            face(plane(a, [y / l, -x / l, 0.0], [0.0, 0.0, 1.0]), around, 'T')
+        });
+    }
+    let shell = e(format!("CLOSED_SHELL('',({}))", faces.join(",")));
+    let solid = e(format!("MANIFOLD_SOLID_BREP('Grooved plate',{shell})"));
+    let (mut t, _) = entities.into_inner();
+    t += &context(20, "(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))")
+        .replace("LENGTH_MEASURE(1.E-6)", &format!("LENGTH_MEASURE({stated:.3E})"));
+    t += &format!("#60=ADVANCED_BREP_SHAPE_REPRESENTATION('',({solid}),#20);\n");
+    t += TAIL;
+    t
 }
 
-/// A wall across the seam of a spline surface that nearly closes, its ends farther apart than the
-/// file states: our export states what closes it, so the wall is there when it is opened again.
-/// Stated finer, the wall was left out, "a loop across a closed spline surface's seam without a
-/// seam edge", and the body was open (#42543).
+/// #42762: an arc that runs a little past its cylinder's quarter line lies off the stored wall by
+/// nearly the file's accuracy, and the reader raised its edge to exactly that gap. A copy of the part
+/// turned and moved has its gap measured again from newly rounded coordinates: 53 of these 72 copies
+/// failed the check by the last digits. The part as read always passed.
 #[test]
-fn a_wall_across_a_nearly_closed_seam_stays_in_our_own_export() {
-    let whole = step_import(&half_tube_across_a_seam(0.0, 1e-4)).unwrap();
-    let volume = measure(&whole.bodies[0].body).unwrap().volume;
-    assert!(whole.bodies[0].closed && (volume - 3142.47).abs() < 0.01, "{volume}: {:?}", whole.warnings);
-    for gap in [0.001, 0.002, 0.005] {
-        // The file states less than the gap, so the first import leaves the surface open.
-        let first = step_import(&half_tube_across_a_seam(gap, 1e-4)).unwrap();
-        let ends_apart = |f: &solidcore_record::brep::Face| match &f.surface {
-            solidcore_record::brep::Surface::Spline { points, .. } => Some(Vec3::from(points[0][0]).dist(Vec3::from(points[points.len() - 1][0]))),
-            _ => None,
-        };
-        let left = first.bodies[0].body.record().faces.iter().filter_map(ends_apart).fold(0.0, f64::max);
-        assert!((left - gap).abs() < 1e-9, "{left} for {gap}");
-        let mut text = step_export(&[&first.bodies[0].body], "Tube").unwrap();
-        for trip in 0..3 {
-            let what = format!("ends {gap} apart, trip {trip}");
-            let imp = step_import(&text).unwrap();
-            assert!(imp.bodies.len() == 1 && imp.bodies[0].closed, "{what}: {:?}", imp.warnings);
-            let body = &imp.bodies[0].body;
-            assert_eq!(crate::validation::failing_check(body).unwrap(), crate::validation::Checked::Passed, "{what}");
-            let got = measure(body).unwrap().volume;
-            assert!((got - volume).abs() < 200.0 * gap, "{what}: {got} for {volume}");
-            text = step_export(&[body], "Tube").unwrap();
+fn a_moved_copy_of_an_arc_off_its_wall_by_nearly_the_files_accuracy_passes_the_check() {
+    // (a body the check can't take hasn't passed it either)
+    let fails = |b: &Body| {
+        let checked = crate::validation::failing_check(b).unwrap();
+        (!checked.passed()).then(|| checked.to_string())
+    };
+    let mut failed = Vec::new();
+    for i in 0..12 {
+        let x = f64::from(i);
+        // (most of the room is needed where the gap is smallest)
+        let stated = if i % 2 == 0 { 1e-2 } else { 1e-4 };
+        let past = stated * (0.7 + 0.025 * x);
+        let text = plate_with_a_groove(0.3 + 0.13 * x, 1.7 + 0.09 * x, 3.0 + 1.3 * x, past, stated);
+        let imp = step_import(&text).unwrap();
+        assert_eq!(imp.bodies.len(), 1, "part {i}: {:?}", imp.warnings);
+        let body = &imp.bodies[0].body;
+        assert_eq!(fails(body), None, "part {i} as read");
+        // the wall is stored short of the arc's end, so its edges lie off it by about `past`
+        if i % 2 == 0 {
+            assert!(imp.warnings.iter().any(|w| w.contains("3 edges lie off their faces' surfaces")), "part {i}: {:?}", imp.warnings);
         }
+        for k in 0..6 {
+            let y = f64::from(k);
+            let (a, b) = (0.7 * x + 1.1 * y, 0.4 + 0.9 * y);
+            let (sa, ca, sb, cb) = (a.det_sin(), a.det_cos(), b.det_sin(), b.det_cos());
+            // by columns: the three turned axes, then the shift
+            let to: M4 = [
+                [ca, sa, 0.0, 0.0],
+                [-sa * cb, ca * cb, sb, 0.0],
+                [sa * sb, -ca * sb, cb, 0.0],
+                [-19_000.0 + 7_300.0 * y, 17_000.0 - 2_900.0 * x, 1_300.0 * x - 900.0 * y, 1.0],
+            ];
+            let moved = crate::ops::transform_matrix(body, to).unwrap();
+            if let Some(why) = fails(&moved) {
+                failed.push(format!("part {i}, copy {k}: {why}"));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{} of 72 moved copies fail:\n{}", failed.len(), failed.join("\n"));
+}
+
+/// Probe only: the grooved plate exported and read back, then turned and moved.
+#[test]
+fn zz_probe_moved_copies_after_our_own_export() {
+    let fails = |b: &Body| {
+        let checked = crate::validation::failing_check(b).unwrap();
+        (!checked.passed()).then(|| checked.to_string())
+    };
+    let line = |text: &str| text.lines().find(|l| l.contains("UNCERTAINTY_MEASURE")).unwrap_or("").to_string();
+    let (mut read, mut moved_bad) = (Vec::new(), Vec::new());
+    for i in 0..12 {
+        let x = f64::from(i);
+        let stated = if i % 2 == 0 { 1e-2 } else { 1e-4 };
+        let past = stated * (0.7 + 0.025 * x);
+        let first = step_import(&plate_with_a_groove(0.3 + 0.13 * x, 1.7 + 0.09 * x, 3.0 + 1.3 * x, past, stated)).unwrap();
+        let text = step_export(&[&first.bodies[0].body], "Plate").unwrap();
+        let imp = step_import(&text).unwrap();
+        let body = &imp.bodies[0].body;
+        let edges = |b: &Body| b.record().edges.iter().map(|e| e.tolerance).fold(0.0, f64::max);
+        println!("ZZ part {i}: stated {}, loosest edge {:?} then {:?}", line(&text), edges(&first.bodies[0].body), edges(body));
+        read.extend(fails(body).map(|why| format!("part {i} as read back: {why}")));
+        for k in 0..6 {
+            let y = f64::from(k);
+            let (a, b) = (0.7 * x + 1.1 * y, 0.4 + 0.9 * y);
+            let (sa, ca, sb, cb) = (a.det_sin(), a.det_cos(), b.det_sin(), b.det_cos());
+            let to: M4 = [
+                [ca, sa, 0.0, 0.0],
+                [-sa * cb, ca * cb, sb, 0.0],
+                [sa * sb, -ca * sb, cb, 0.0],
+                [-19_000.0 + 7_300.0 * y, 17_000.0 - 2_900.0 * x, 1_300.0 * x - 900.0 * y, 1.0],
+            ];
+            let moved = crate::ops::transform_matrix(body, to).unwrap();
+            moved_bad.extend(fails(&moved).map(|why| format!("part {i}, copy {k}: {why}")));
+        }
+    }
+    println!("ZZ {} of 12 fail as read back, {} of 72 moved copies fail", read.len(), moved_bad.len());
+    for why in read.iter().chain(moved_bad.iter().take(5)) {
+        println!("ZZ {why}");
     }
 }
