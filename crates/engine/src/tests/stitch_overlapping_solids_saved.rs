@@ -39,3 +39,32 @@ fn a_stitch_of_overlapping_solids_saved_by_0_70_0_keeps_its_body() {
     let got = bodies(&mut s);
     assert!(got.len() == 2 && got[0].0 == "Bar" && rel(got[0].1, 1800.0) < 1e-9 && rel(got[1].1, 6000.0) < 1e-9, "rebuilt: {got:?}");
 }
+
+/// Timings on this machine only: a local file when there is one, and a free insert of many faces.
+#[test]
+fn zz_local_only_stitch_timing() {
+    let path = std::env::temp_dir().join("stitch-check.sc");
+    if path.exists() {
+        let mut s = Session::default();
+        run(&mut s, "doc.open", json!({"path": path}));
+        let _ = s.settle_recheck(true);
+        let mut names: Vec<String> = bodies(&mut s).into_iter().map(|b| b.0).collect();
+        names.sort_by_key(|n| n == "Body1");
+        let at = std::time::Instant::now();
+        run(&mut s, "surface.stitch", json!({"bodies": names}));
+        println!("LOCAL {} bodies stitched in {:?}: {:?}", names.len(), at.elapsed(), bodies(&mut s));
+    }
+    use cad_values::{Loop2, Plane, Region2, Vec2};
+    let ring = |n: u32, r: f64| Loop2::polygon(&(0..n).map(|k| f64::from(k) * std::f64::consts::TAU / f64::from(n)).map(|t| Vec2::new(r * t.cos(), r * t.sin())).collect::<Vec<_>>());
+    let block = |region: Region2| solidcraft_kernel::extrude(&Plane::XY, &[region], 0.0, 10.0).unwrap().remove(0);
+    for n in [40, 80, 160, 300] {
+        let outer = Loop2::polygon(&[(-80.0, -80.0), (80.0, -80.0), (80.0, 80.0), (-80.0, 80.0)].map(|(x, y)| Vec2::new(x, y)));
+        let (housing, insert) = (block(Region2 { outer, holes: vec![ring(n, 50.0)] }), block(Region2 { outer: ring(n, 49.0), holes: vec![] }));
+        let at = std::time::Instant::now();
+        let whole = solidcraft_kernel::interiors_disjoint(&housing, &insert);
+        let whole_took = at.elapsed();
+        let at = std::time::Instant::now();
+        let found = solidcraft_kernel::first_overlap(&[&housing, &insert], 0.0).unwrap();
+        println!("LOCAL {n} sides: whole certificate {whole:?} in {whole_took:?}, compared {found:?} in {:?}", at.elapsed());
+    }
+}
