@@ -2496,7 +2496,9 @@ impl crate::CapturedOccurrenceMove {
 }
 
 /// Evaluate any parameter expressions on a [`crate::CapturedJoint`] against `vals`, updating its
-/// resolved DOF values while leaving non-expressed DOFs unchanged.
+/// resolved DOF values while leaving non-expressed DOFs unchanged. The expression is the joint's
+/// own, so it is read as the joint reads it ([`crate::joints::expressed`]): a bare number is a
+/// millimetre whatever the design's unit, which `vals` may hold (#43120).
 pub fn eval_captured_joint(
     doc: &Document,
     vals: &std::collections::BTreeMap<String, crate::expr::Value>,
@@ -2507,10 +2509,11 @@ pub fn eval_captured_joint(
         && let Some(joint) = doc.assembly.joints.iter().find(|j| j.id == cj.joint)
     {
         let dofs = joint.kind.dofs();
+        let look = |n: &str| vals.get(n).copied().ok_or_else(|| DocError::Expr(format!("unknown parameter `{n}`")));
         for (i, expr) in out.exprs.iter_mut().enumerate().take(dofs.len()) {
             let Some(e) = expr.as_deref() else { continue };
             let kind = if joint.kind.is_angle(i) { crate::expr::Kind::Angle } else { crate::expr::Kind::Length };
-            let v = crate::eval::val(vals, e, kind)?;
+            let v = crate::expr::eval_with(e, &look)?.to_kind(kind)?;
             if !v.is_finite() || v.abs() >= 1e9 {
                 return Err(DocError::Invalid(format!("captured joint {} expression `{e}` is out of range", joint.name)));
             }
