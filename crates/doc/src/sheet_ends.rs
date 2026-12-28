@@ -81,7 +81,6 @@ impl Swept<'_> {
     /// Whether `p` lies on the chain as drawn on `plane`.
     fn on_profile(&self, plane: &Plane, p: Vec3) -> bool {
         let q = plane.to_local(p);
-        let flat = Vec2::new(q.x, q.y);
-        q.z.abs() <= NEAR && self.chain.iter().any(|s| s.point_at(s.closest_param(flat)).dist(flat) <= NEAR)
+        (p - plane.origin).dot(plane.normal()).abs() <= NEAR && self.chain.iter().any(|s| s.point_at(s.closest_param(q)).dist(q) <= NEAR)
     }
 }
