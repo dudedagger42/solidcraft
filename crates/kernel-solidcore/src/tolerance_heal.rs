@@ -363,7 +363,9 @@ pub(crate) fn heal_short_edges(body: &Body, own: &CheckFailure) -> Result<Option
     let widened = stoppable(|| solidcore_ops::short_edges::widened(body.record(), ops, order, &too_short(own), MOST_AT_A_NARROW_SIDE))?;
     let Some((record, edges)) = widened else { return Ok(None) };
     let Some((healed, heal)) = heal_widened(body, record)? else { return Ok(None) };
-    let only = heal.squeezed_edges == edges.len() && heal.folded_hairpins == 0 && heal.cut_pieces == 0;
+    // (as many edges could have gone with another in the place of one of these)
+    let these = heal.squeezed_edges == edges.len() && solidcore_ops::short_edges::made_points(healed.record(), &edges);
+    let only = these && heal.folded_hairpins == 0 && heal.cut_pieces == 0;
     if healed.face_count() != body.face_count() || !only {
         log::debug!(target: "repair", "short edges not made a point: {}, edges {edges:?}", heal.summary());
         return Ok(None);

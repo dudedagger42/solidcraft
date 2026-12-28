@@ -79,6 +79,21 @@ pub fn stay_clear(body: &Body, edges: &[ShortEdge]) -> Result<bool> {
     clear_at(body, &places)
 }
 
+/// Whether each of `edges` is one vertex in the healed `record`: a single one lies within the tolerance
+/// given there of where the edge's ends were. An edge that stayed still has both of its own, and any
+/// other vertex is over two such tolerances away ([`kernel::short_edges`]).
+#[must_use]
+pub fn made_points(record: &Record, edges: &[ShortEdge]) -> bool {
+    edges.iter().all(|e| {
+        let there = record.vertices.iter().filter(|v| {
+            let [x, y, z] = v.point;
+            let at = Point3::new(x, y, z);
+            e.ends.iter().any(|p| p.distance(at) <= e.tolerance)
+        });
+        there.count() == 1
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use solidcore_record::brep::Curve;
@@ -137,6 +152,28 @@ mod tests {
             e.tolerance = 5e-3;
         }
         assert_eq!(asked(&held, top, 0.05), None);
+    }
+
+    /// An edge that stayed is told from one made a vertex, whatever else went in its place.
+    #[test]
+    fn a_short_edge_that_stayed_is_not_a_point() {
+        let (record, top) = cut_block();
+        let (wide, edges) = asked(&record, top, 0.05).expect("the short edge");
+        assert!(!made_points(&wide, &edges));
+        let [v, w] = record.edges[top].vertices.map(|v| v as usize);
+        let mut healed = wide.clone();
+        let (p, q) = (wide.vertices[v].point, wide.vertices[w].point);
+        for i in 0..3 {
+            healed.vertices[v].point[i] = p[i].midpoint(q[i]);
+        }
+        healed.vertices.remove(w);
+        assert!(made_points(&healed, &edges));
+        let mut other = wide;
+        let far = (other.vertices.iter())
+            .position(|x| x.point[0] == 0.0)
+            .expect("a far corner");
+        other.vertices.remove(far);
+        assert!(!made_points(&other, &edges));
     }
 
     /// An edge whose curve stops short of its vertex moves its end from there.
