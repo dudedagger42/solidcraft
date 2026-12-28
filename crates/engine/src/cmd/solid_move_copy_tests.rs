@@ -381,12 +381,14 @@ fn copying_a_picked_component_makes_an_independent_component_at_the_moved_place(
 }
 
 /// `Lid`, a 50 x 40 x 4 mm plate with a post under it, whose sketch projects the top of `Foot`,
-/// a 30 x 20 x 8 mm block in another component. The lid's occurrence.
-fn lid_on_a_projected_post(s: &mut Session) -> u64 {
-    run(s, "component.create", json!({"name": "Foot", "activate": true}));
+/// a 30 x 20 x 8 mm block in another component. The lid is held by `parent` (0: the design); its
+/// occurrence.
+fn lid_on_a_projected_post(s: &mut Session, parent: u64) -> u64 {
+    run(s, "component.create", json!({"name": "Foot", "parent": 0, "activate": true}));
     run(s, "solid.box", json!({"length": 30, "width": 20, "height": 8, "corner": [0, 0, 0], "body_name": "FootBody"}));
     run(s, "component.activate", json!({"component": 0}));
-    let lid = run(s, "component.create", json!({"name": "Lid", "activate": true, "grounded": false}))["occurrence"].as_u64().unwrap();
+    let lid =
+        run(s, "component.create", json!({"name": "Lid", "parent": parent, "activate": true, "grounded": false}))["occurrence"].as_u64().unwrap();
     run(s, "solid.box", json!({"length": 50, "width": 40, "height": 4, "corner": [-10, -10, 15], "body_name": "LidBody"}));
     run(s, "sketch.create", json!({"plane": "XY", "name": "PostSketch"}));
     run(s, "sketch.project", json!({"refs": [{"face": [15, 10, 8], "body": "FootBody"}]}));
@@ -410,7 +412,7 @@ fn shape_at(s: &Session, path: &[u64]) -> (f64, usize, Vec3) {
 #[test]
 fn a_copied_component_keeps_its_shape_when_its_sketch_projects_another_one() {
     let mut s = Session::default();
-    let lid = lid_on_a_projected_post(&mut s);
+    let lid = lid_on_a_projected_post(&mut s, 0);
     let steps = |s: &Session| s.doc.features.iter().filter(|f| matches!(f.kind, FeatureKind::CapturePosition { .. })).count();
     let original = shape_at(&s, &[lid]);
     assert!((original.0 - 17_000.0).abs() < 1e-6, "{original:?}");
@@ -449,7 +451,7 @@ fn a_copied_component_keeps_its_shape_when_its_sketch_projects_another_one() {
 #[test]
 fn a_copying_move_is_one_step_of_its_own_and_follows_its_parameter() {
     let mut s = Session::default();
-    let lid = lid_on_a_projected_post(&mut s);
+    let lid = lid_on_a_projected_post(&mut s, 0);
     let other = run(&mut s, "component.create", json!({"name": "Other", "activate": true, "grounded": false}))["occurrence"].as_u64().unwrap();
     cube20_at(&mut s, "Cube", [0, 0, 200]);
     run(&mut s, "component.activate", json!({"component": 0}));
@@ -475,6 +477,65 @@ fn a_copying_move_is_one_step_of_its_own_and_follows_its_parameter() {
         assert!((made.0 - original.0).abs() < 1e-6 && made.1 == original.1, "{gap}: {made:?}");
         assert!(made.2.dist(original.2 + Vec3::new(gap, 0.0, 0.0)) < 1e-6, "{gap}: {made:?}");
     }
+}
+
+/// #42663: a copy that a step moved can be copied again, by a move, by Paste New and with the
+/// assembly that holds it: the new copy starts where the first one's features were built.
+#[test]
+fn a_moved_copy_can_be_copied_again_in_its_shape() {
+    let mut s = Session::default();
+    let lid = lid_on_a_projected_post(&mut s, 0);
+    let original = shape_at(&s, &[lid]);
+    let same = |s: &Session, path: &[u64], corner: Vec3| {
+        let made = shape_at(s, path);
+        assert!((made.0 - original.0).abs() < 1e-6 && made.1 == original.1, "{made:?}, the original {original:?}");
+        assert!(made.2.dist(corner) < 1e-6, "{made:?}");
+    };
+    let copied = |s: &mut Session, path: &[u64], by: [i32; 3]| {
+        run(s, "solid.move", json!({"occurrences": [path], "copy": true, "translate": by}))["occurrences"][0].as_u64().unwrap()
+    };
+    let first = copied(&mut s, &[lid], [25, 0, 0]);
+    let second = copied(&mut s, &[first], [0, 100, 0]);
+    let third = copied(&mut s, &[second], [0, 0, 60]);
+    let pasted =
+        run(&mut s, "component.paste_new", json!({"component": component_of(&s, first), "translate": [0, 0, 5]}))["occurrence"].as_u64().unwrap();
+    same(&s, &[first], Vec3::new(15.0, -10.0, 0.0));
+    same(&s, &[second], Vec3::new(15.0, 90.0, 0.0));
+    same(&s, &[third], Vec3::new(15.0, 90.0, 60.0));
+    same(&s, &[pasted], Vec3::new(15.0, -10.0, 5.0));
+
+    let mut s = Session::default();
+    let asm = run(&mut s, "component.create", json!({"name": "Asm", "grounded": false}))["occurrence"].as_u64().unwrap();
+    let holder = component_of(&s, asm);
+    let lid = lid_on_a_projected_post(&mut s, holder);
+    let inner = copied(&mut s, &[asm, lid], [25, 0, 0]);
+    same(&s, &[asm, inner], Vec3::new(15.0, -10.0, 0.0));
+    let twin = copied(&mut s, &[asm], [0, 0, 60]);
+    let held: Vec<u64> = s.doc.occurrences.iter().filter(|o| o.parent == component_of(&s, twin)).map(|o| o.id).collect();
+    assert_eq!(held.len(), 2);
+    same(&s, &[twin, held[0]], Vec3::new(-10.0, -10.0, 60.0));
+    same(&s, &[twin, held[1]], Vec3::new(15.0, -10.0, 60.0));
+}
+
+/// #42663: the step belongs to the component that holds the copy and moves it in that one's
+/// frame: a turn of the assembly takes the copy along, and deleting the original, active while it
+/// was copied, leaves the copy where it is.
+#[test]
+fn a_copys_move_belongs_to_the_component_that_holds_it() {
+    let mut s = Session::default();
+    let asm = run(&mut s, "component.create", json!({"name": "Asm", "grounded": false}))["occurrence"].as_u64().unwrap();
+    let inner = run(&mut s, "component.create", json!({"name": "Inner", "parent": "Asm"}))["occurrence"].as_u64().unwrap();
+    cube20(&mut s, "Peg");
+    // `Inner` is still active.
+    let reply = run(&mut s, "solid.move", json!({"occurrences": [[asm, inner]], "copy": true, "translate": [50, 0, 0]}));
+    let copy = reply["occurrences"][0].as_u64().unwrap();
+    run(&mut s, "component.activate", json!({"component": 0}));
+    assert!(world_min(&s, &[asm, copy]).dist(Vec3::new(50.0, 0.0, 0.0)) < 1e-6);
+    run(&mut s, "occurrence.move", json!({"occurrence": asm, "axis": [0, 0, 1], "angle": "90 deg"}));
+    // The copy's 50..70 by 0..20 becomes -20..0 by 50..70.
+    assert!(world_min(&s, &[asm, copy]).dist(Vec3::new(-20.0, 50.0, 0.0)) < 1e-6, "{:?}", world_min(&s, &[asm, copy]));
+    run(&mut s, "component.delete", json!({"component": "Inner"}));
+    assert!(world_min(&s, &[asm, copy]).dist(Vec3::new(-20.0, 50.0, 0.0)) < 1e-6, "{:?}", world_min(&s, &[asm, copy]));
 }
 
 #[test]
