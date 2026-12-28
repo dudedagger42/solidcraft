@@ -4429,7 +4429,7 @@ pub enum DrawnTwicePick {
 }
 
 /// What the curves `ids` of a saved pick stand for where they name curves of the second drawing;
-/// `None` where they don't, where several profiles fit, or where another curve cuts the area.
+/// `None` where they don't, or where several profiles fit.
 pub fn pick_drawn_twice(profiles: &[Profile], ids: &[String]) -> Option<DrawnTwicePick> {
     let want: HashSet<&str> = ids.iter().map(String::as_str).collect();
     let second = |p: &Profile| p.outer_alternates.iter().flatten().any(|c| want.contains(c.as_str()));
@@ -4441,18 +4441,10 @@ pub fn pick_drawn_twice(profiles: &[Profile], ids: &[String]) -> Option<DrawnTwi
             .all(|(k, id)| want.contains(id.as_str()) || p.outer_alternates.get(k).into_iter().flatten().any(|c| want.contains(c.as_str())))
     };
     let beside: Vec<(usize, &Profile)> = profiles.iter().enumerate().filter(|(_, p)| second(p) && named(p)).collect();
-    // A crumb lies between the two drawings, so its loop has curves of both. A loop with a curve of
-    // one of them alone is an area that another curve cuts now (#42752).
-    let both_drawings = |p: &Profile| {
-        p.outer_curves
-            .iter()
-            .zip(&p.outer_alternates)
-            .any(|(id, others)| std::iter::once(id).chain(others).filter(|c| want.contains(c.as_str())).nth(1).is_some())
-    };
     let mut whole = beside.iter().filter(|(_, p)| around(p));
     match (whole.next(), whole.next()) {
         (Some((i, _)), None) => Some(DrawnTwicePick::Profile(*i)),
-        (None, _) if beside.iter().any(|(_, p)| both_drawings(p)) => Some(DrawnTwicePick::Crumb),
+        (None, _) if !beside.is_empty() => Some(DrawnTwicePick::Crumb),
         (None, _) => {
             let parts: Vec<(usize, &Profile)> = profiles.iter().enumerate().filter(|(_, p)| second(p) && around(p)).collect();
             let curves = |p: &Profile| p.outer_curves.iter().chain(p.outer_alternates.iter().flatten()).cloned().collect::<Vec<String>>();
