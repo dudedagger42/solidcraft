@@ -173,6 +173,73 @@ pub(crate) fn accuracy_for_vertices(brep: &Brep, own: f64) -> f64 {
     at_ends.chain(alone).chain(poles).filter(|least| *least > own).map(|least| STATED_GAP_MARGIN * least).fold(own, f64::max)
 }
 
+/// How many times the span between an accuracy too fine and one coarse enough is halved
+/// ([`accuracy_for_jumps`]): to a thousandth of their ratio's logarithm.
+const JUMP_HALVINGS: usize = 10;
+
+/// The accuracy a file must state for the reader to take every loop of `brep` that jumps across
+/// its spline surface at a vertex: `own`, or more, `loosest` at most.
+///
+/// A loop may jump there only where the surface's side it jumps along lies within reach of the
+/// vertex: a corner patch whose side is shrunk to a few µm, its two uses meeting there a whole
+/// range apart (`Assembly::face_pcurves`). In the record the vertex's tolerance is that reach. A
+/// file does not keep it, and the vertex's gaps, all the reader has to make it again from, may be
+/// nothing ([`accuracy_for_vertices`]): read finer than the side is long, the face is refused as a
+/// loop across a closed surface's seam and left out, and the body is open (#42543).
+pub(crate) fn accuracy_for_jumps(brep: &Brep, own: f64, loosest: f64) -> f64 {
+    let mut stated = own;
+    for face in &brep.faces {
+        if !matches!(face.surface, BSurface::Spline { .. } | BSurface::RationalSpline { .. }) {
+            continue;
+        }
+        let Ok(surface) = SurfaceEval::new(face.parameters()) else { continue };
+        let natural = solidcore_ops::label::surface_natural(face.parameters());
+        for l in &face.loops {
+            let Loop::Edges { edges } = l else { continue };
+            // Each use's start and end as the loop runs, and the vertex it starts at.
+            let uses: Option<Vec<_>> = (edges.iter())
+                .map(|u| {
+                    let edge = brep.edges.get(u.edge as usize)?;
+                    let [a, b] = edge.interval.map(|t| solidcore_ops::pcurve::eval(&u.pcurve, t));
+                    let ([v, _], start, end) = if u.forward { (edge.vertices, a?, b?) } else { ([edge.vertices[1], edge.vertices[0]], b?, a?) };
+                    Some((start, end, v3(brep.vertices.get(v as usize)?.point)))
+                })
+                .collect();
+            let Some(uses) = uses else { continue };
+            for (&(start, _, at), &(_, end, _)) in uses.iter().zip(uses.iter().cycle().skip(uses.len().saturating_sub(1))) {
+                for d in 0..2 {
+                    let (Some(Natural::Range(a, b)), Some(s), Some(e)) = (natural.get(d), start.get(d), end.get(d)) else { continue };
+                    if !(b - a).is_finite() || (s - e).abs() <= 0.5 * (b - a) {
+                        continue;
+                    }
+                    // As the reader asks it; what it can't decide it does not take.
+                    let taken = |reach: f64| {
+                        let pole = |uv: [f64; 2]| surface.pole_if_certified(uv, reach).is_ok_and(|p| p.contains(&true));
+                        let along = |uv: [f64; 2]| surface.iso_within(uv, d, (*e, *s), at, reach).unwrap_or(false);
+                        pole(start) || pole(end) || (along(start) && along(end))
+                    };
+                    if taken(stated) {
+                        continue;
+                    }
+                    let (mut fine, mut coarse) = (stated, loosest);
+                    if taken(loosest) {
+                        for _ in 0..JUMP_HALVINGS {
+                            let middle = (fine * coarse).sqrt();
+                            if taken(middle) {
+                                coarse = middle;
+                            } else {
+                                fine = middle;
+                            }
+                        }
+                    }
+                    stated = (STATED_GAP_MARGIN * coarse).min(loosest).max(stated);
+                }
+            }
+        }
+    }
+    stated
+}
+
 /// The ends of the one edge that bounds a face on a whole sphere, run there and back, and the
 /// sphere's two poles.
 fn ball_seam(brep: &Brep, face: &Face) -> Option<([u32; 2], [Vec3; 2])> {

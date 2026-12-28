@@ -628,7 +628,8 @@ const LOOSEST_OVER_ACCURACY: f64 = 100.0;
 /// The accuracy a body is written with, at least [`MIN_UNCERTAINTY`]: the largest of its record's
 /// tolerance, a hundredth ([`LOOSEST_OVER_ACCURACY`]) of its loosest edge's or vertex's, and what
 /// a reader needs to cover the vertices that lie off their edges' ends or their face
-/// ([`crate::assembly::accuracy_for_vertices`]). Never more than its loosest tolerance.
+/// ([`crate::assembly::accuracy_for_vertices`]) and to take a loop's jump along a side shrunk to
+/// a vertex ([`crate::assembly::accuracy_for_jumps`]). Never more than its loosest tolerance.
 ///
 /// STEP keeps no tolerance per edge, and a reader takes the one accuracy for every face of the
 /// body. The loosest tolerance itself merged every detail smaller than one loose corner's gap
@@ -640,7 +641,8 @@ fn accuracy(r: &Brep) -> f64 {
     if loosest <= own {
         return own;
     }
-    crate::assembly::accuracy_for_vertices(r, own.max(loosest / LOOSEST_OVER_ACCURACY)).min(loosest)
+    let covered = crate::assembly::accuracy_for_vertices(r, own.max(loosest / LOOSEST_OVER_ACCURACY)).min(loosest);
+    crate::assembly::accuracy_for_jumps(r, covered, loosest)
 }
 
 /// A geometric representation context `Context #number` in millimetres, radians and steradians
