@@ -512,3 +512,17 @@ fn the_tiny_knot_span_block_exports_its_knots_scaled_exactly_and_reads_back_as_t
         assert!((got - want).abs() <= 1e-8 * 30.0, "box {lo:?} .. {hi:?}");
     }
 }
+
+/// Scratch, not for a PR: line #8 of four exports, and the digest of all their other lines.
+#[test]
+fn scratch_the_moved_exports_without_their_uncertainty() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for stem in ["block_bore_rim_edge_without_curve", "thin_plate_spline_round", "thread_crest_band", "torus_ring_flat_one_loop"] {
+        let name = format!("tests/step-regressions/{stem}.step");
+        let imp = step_import(&std::fs::read_to_string(root.join(&name)).unwrap()).unwrap();
+        let bodies: Vec<ExportBody> = imp.bodies.iter().map(|b| ExportBody { name: b.name.clone(), body: &b.body, color: b.color }).collect();
+        let out = step_export_bodies(&bodies, &StepHeader { file_name: format!("{stem}.step"), ..Default::default() }).unwrap();
+        let (eight, rest): (Vec<&str>, Vec<&str>) = out.split('\n').partition(|l| l.starts_with("#8="));
+        println!("EXPORT {stem} all {} others {} lines {} | {}", digest(&out), digest(&rest.join("\n")), rest.len(), eight.join(" "));
+    }
+}
