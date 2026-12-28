@@ -1,0 +1,1 @@
+exchange: a vertex an edge ends short of, by less than the STEP file states, holds the tolerance the check asks for (#42715)

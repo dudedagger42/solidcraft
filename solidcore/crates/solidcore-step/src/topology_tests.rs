@@ -10821,6 +10821,113 @@ fn cube_with_a_top_edge_dipping_at_a_corner(dip: f64, lift: f64, uncertainty: f6
     w.file_with_uncertainty(&[solid], uncertainty)
 }
 
+/// A 10 mm cube as a file stating `uncertainty`, whose side at y = 10 bulges outwards by 1.5 mm (a cubic
+/// B-spline extruded along z). The top edge of that side is the same cubic from the parameter `short`
+/// on: it lies on both its faces, and ends short of the vertex at (10, 10, 10). With it, by how much.
+fn cube_with_a_bulging_edge_short_of_its_vertex(short: f64, uncertainty: f64) -> (p21::Exchange, f64) {
+    let corners: [V; 8] = [
+        [0.0, 0.0, 0.0],
+        [10.0, 0.0, 0.0],
+        [10.0, 10.0, 0.0],
+        [0.0, 10.0, 0.0],
+        [0.0, 0.0, 10.0],
+        [10.0, 0.0, 10.0],
+        [10.0, 10.0, 10.0],
+        [0.0, 10.0, 10.0],
+    ];
+    let cycles: [[usize; 4]; 6] = [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]];
+    // the poles of the cubic from (10, 10) to (0, 10), from the parameter `t` on
+    let poles = |t: f64, z: f64| {
+        let mut left: Vec<V> = [[10.0, 10.0], [7.0, 12.0], [3.0, 12.0], [0.0, 10.0]].map(|[x, y]| [x, y, z]).to_vec();
+        let mut kept = vec![left[3]];
+        while left.len() > 1 {
+            left = left.windows(2).map(|w| [0, 1, 2].map(|i| w[0][i] * (1.0 - t) + w[1][i] * t)).collect();
+            kept.push(left[left.len() - 1]);
+        }
+        kept.reverse();
+        kept
+    };
+    let mut w = W::default();
+    let vertices: Vec<u64> = corners.iter().map(|&p| w.vertex(p)).collect();
+    let points = |w: &mut W, at: &[V]| -> Vec<String> {
+        at.iter().map(|p| format!("#{}", w.add(format!("CARTESIAN_POINT('',({:.17E},{:.17E},{:.17E}))", p[0], p[1], p[2])))).collect()
+    };
+    let mut edges: std::collections::HashMap<(usize, usize), u64> = Default::default();
+    let mut faces = Vec::new();
+    for cycle in &cycles {
+        let mut oes = Vec::new();
+        for (k, &a) in cycle.iter().enumerate() {
+            let z = cycle[(k + 1) % cycle.len()];
+            let (lo, hi) = (a.min(z), a.max(z));
+            let e = *edges.entry((lo, hi)).or_insert_with(|| {
+                let bulging = match (lo, hi) {
+                    (2, 3) => poles(0.0, 0.0),
+                    (6, 7) => poles(short, 10.0),
+                    _ => return w.line_edge((vertices[lo], corners[lo]), (vertices[hi], corners[hi]), true, 1.0),
+                };
+                let at = points(&mut w, &bulging).join(",");
+                let curve = w.add(format!("B_SPLINE_CURVE_WITH_KNOTS('',3,({at}),.UNSPECIFIED.,.F.,.F.,(4,4),(0.,1.),.UNSPECIFIED.)"));
+                w.add(format!("EDGE_CURVE('',#{},#{},#{curve},.T.)", vertices[lo], vertices[hi]))
+            });
+            oes.push(w.oe(e, a == lo));
+        }
+        let bound = w.bound(&oes, true, true);
+        let surface = if cycle[0] == 2 {
+            let (low, high) = (points(&mut w, &poles(0.0, 0.0)), points(&mut w, &poles(0.0, 10.0)));
+            let net: Vec<String> = low.iter().zip(&high).map(|(a, b)| format!("({a},{b})")).collect();
+            w.add(format!(
+                "B_SPLINE_SURFACE_WITH_KNOTS('',3,1,({}),.UNSPECIFIED.,.F.,.F.,.F.,(4,4),(2,2),(0.,1.),(0.,10.),.UNSPECIFIED.)",
+                net.join(",")
+            ))
+        } else {
+            let [p, q, r] = [corners[cycle[0]], corners[cycle[1]], corners[cycle[2]]];
+            let x = sub3(q, p);
+            w.plane(p, crate::geom::cross(x, sub3(r, q)), x)
+        };
+        faces.push(w.face(&[bound], surface, true));
+    }
+    let shell = closed_shell(&mut w, &faces);
+    let solid = w.add(format!("MANIFOLD_SOLID_BREP('short edge',#{shell})"));
+    let [x, y, _] = poles(short, 10.0)[0];
+    let gap = ((x - 10.0) * (x - 10.0) + (y - 10.0) * (y - 10.0)).sqrt();
+    (w.file_with_uncertainty(&[solid], uncertainty), gap)
+}
+
+/// tangency-labs/solidcraft#42715: an edge that lies on both its faces can end short of its vertex by less than the file states. Where
+/// that was over a quarter of it, the vertex got too little tolerance for the record check (SmBrep tests
+/// #0 and #2, Edge/Vertex gap), and the part came in as needing repair. It takes the least the check
+/// takes now; the other seven vertices keep the file's tolerance.
+#[test]
+fn a_vertex_covers_an_edge_that_ends_short_of_it_within_what_the_file_states() {
+    use crate::assembly::CHECKED_GAP_FACTOR;
+    for (short, uncertainty) in [(2.8e-4, 1e-2), (4.6e-4, 1e-2), (7.4e-4, 1e-2), (3e-5, 5e-4)] {
+        let (file, gap) = cube_with_a_bulging_edge_short_of_its_vertex(short, uncertainty);
+        assert!(uncertainty / CHECKED_GAP_FACTOR < gap && gap < uncertainty, "{gap}");
+        let s = one_solid(&file);
+        assert_eq!(counts(&s.brep), [2, 1, 6, 12, 8]);
+        let (corner, others): (Vec<_>, Vec<_>) = s.brep.vertices.iter().partition(|v| v.point == [10.0, 10.0, 10.0]);
+        assert_eq!((corner.len(), others.len()), (1, 7));
+        assert!(corner[0].tolerance > CHECKED_GAP_FACTOR * gap, "{gap}: {:?}", corner[0]);
+        assert!(corner[0].tolerance < CHECKED_GAP_FACTOR * gap * (1.0 + 1e-6), "{gap}: {:?}", corner[0]);
+        for v in others {
+            assert_eq!(v.tolerance, uncertainty, "{gap}: {v:?}");
+        }
+        let (body, _) = solidcore_ops::body::Body::from_record(&s.brep, true).unwrap();
+        let report = body.check(solidcore_ops::check::CheckLevel::All).unwrap();
+        assert!(report.is_valid(), "{gap}: {report}");
+    }
+}
+
+/// A gap wider than the file states is a fault of the file: its vertex is given no more than before.
+#[test]
+fn a_vertex_does_not_cover_an_edge_that_ends_farther_short_than_the_file_states() {
+    let (file, gap) = cube_with_a_bulging_edge_short_of_its_vertex(4.6e-4, 1e-3);
+    assert!(gap > 4e-3, "{gap}");
+    let s = one_solid(&file);
+    let most = s.brep.vertices.iter().map(|v| v.tolerance).fold(0.0, f64::max);
+    assert!(most < 2.0 * gap, "{most} for a gap of {gap}");
+}
+
 /// The mirror of `a_vertex_on_an_edge_off_its_face_covers_its_gap_from_the_face`: a vertex on its
 /// faces, at the end of an edge whose curve ends off one of them, lies off that curve's end by
 /// the edge's gap. The edge's tolerance covers that gap, but the vertex's cover from its curve
