@@ -756,14 +756,11 @@ fn read_with<'a>(
             let mut refusal = why.clone();
             let mut tried = stated;
             for _ in 0..MAX_FINER_FACE_READS {
-                if solidcore_ops::cancel::is_cancelled() {
+                if solidcore_ops::cancel::is_cancelled() || !refusal.contains(NO_AREA) {
                     break;
                 }
-                let Some(size) = named_face(&refusal).map(|face| shortest_face_edge(ex, reader, face).unwrap_or(f64::INFINITY)) else { break };
-                let fine = resolving_tolerance(size, stated).filter(|fine| *fine < tried).unwrap_or((FEATURE_MARGIN * tried).max(MIN_TOLERANCE));
-                if !(fine < tried) {
-                    break;
-                }
+                let Some(size) = named_face(&refusal).and_then(|face| shortest_face_edge(ex, reader, face)) else { break };
+                let Some(fine) = resolving_tolerance(size, stated).filter(|fine| *fine < tried) else { break };
                 *budget = before;
                 match read_at(ex, reader, item, fine, stated, budget, trims, left_out, sheets, edge_partners) {
                     Ok(mut solid) => {

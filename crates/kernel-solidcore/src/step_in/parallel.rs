@@ -658,10 +658,40 @@ pub(super) fn smlib_part(ex: &Exchange, item: u64, units: Units, alone: bool) ->
     smlib_part_mode(ex, item, units, true, alone)
 }
 
+/// [`smlib_part_as_stated`], read again at a quarter of the tolerance, up to three times, where the
+/// one the file states has the reader or SMLib refuse the solid (#43413).
+pub(super) fn smlib_part_mode(
+    ex: &Exchange,
+    item: u64,
+    units: Units,
+    closed_surface_models: bool,
+    alone: bool,
+) -> std::result::Result<(Part, Vec<Note>), Failure> {
+    let refused = match smlib_part_as_stated(ex, item, units, closed_surface_models, alone) {
+        Ok(done) => return Ok(done),
+        Err(refused) => refused,
+    };
+    let stated = solidcore_step::topology::tolerance(&units);
+    let mut fine = stated;
+    for _ in 0..3 {
+        fine *= 0.25;
+        if solidcore_ops::cancel::is_cancelled() || fine < 1e-6 {
+            break;
+        }
+        let mut finer = units;
+        finer.uncertainty = Some(fine);
+        if let Ok((part, mut notes)) = smlib_part_as_stated(ex, item, finer, closed_surface_models, alone) {
+            notes.push(Note::Repaired(format!("the file states a tolerance of {stated} mm, at which the solid is refused ({}): read at {fine:.3e} mm", refused.msg)));
+            return Ok((part, notes));
+        }
+    }
+    Err(refused)
+}
+
 /// [`smlib_part`] choosing whether closed-shell `SHELL_BASED_SURFACE_MODEL` entities stay closed
 /// surface bodies (`closed_surface_models == true`) or keep the legacy solid reading (`false`)
 /// for designs saved before #35269.
-pub(super) fn smlib_part_mode(
+fn smlib_part_as_stated(
     ex: &Exchange,
     item: u64,
     units: Units,
