@@ -15498,7 +15498,7 @@ fn quarter_cone_step() -> String {
 }
 
 /// A corner patch whose side at a vertex is not quite a point, but a loop a few µm long that the
-/// vertex's tolerance takes in: our export states an accuracy that takes it in too. A finer one
+/// tolerance of the edges meeting there takes in: our export states an accuracy that takes it in too. A finer one
 /// had the patch refused, "a loop across a closed spline surface's seam without a seam edge", and
 /// left out, and the body came in open (#42543).
 #[test]
@@ -15510,9 +15510,17 @@ fn a_patch_whose_side_is_nearly_a_point_stays_in_our_own_export() {
     for (side, own) in [(0.002, 5e-4), (0.002, 1e-5), (0.0008, 1e-4)] {
         let mut record = imp.bodies[0].body.record().clone();
         record.tolerance = own;
-        record.edges.iter_mut().for_each(|e| e.tolerance = own);
-        for v in &mut record.vertices {
-            v.tolerance = if v.point[2] > 10.0 { 5.0 * side } else { own };
+        // The tip and the edges that meet there are as loose as the side is long, and more.
+        let at_tip: Vec<bool> = record.vertices.iter().map(|v| v.point[2] > 10.0).collect();
+        for (v, tip) in record.vertices.iter_mut().zip(&at_tip) {
+            v.tolerance = if *tip { 5.0 * side } else { own };
+        }
+        for e in &mut record.edges {
+            e.tolerance = if e.vertices.iter().any(|v| at_tip[*v as usize]) { 5.0 * side } else { own };
+        }
+        let ends: Vec<[u32; 2]> = record.edges.iter().filter(|e| e.tolerance > own).map(|e| e.vertices).collect();
+        for v in ends.into_iter().flatten() {
+            record.vertices[v as usize].tolerance = 5.0 * side;
         }
         // The tip side's two middle points, off the tip: its ends and the edges stay.
         let mut moved = 0;
