@@ -11972,6 +11972,27 @@ fn stepped_block(lens: Option<f64>) -> p21::Exchange {
     w.file_with_uncertainty(&[solid], 1e-5)
 }
 
+/// Scratch, not for a PR: a digest of each whole record.
+#[test]
+fn scratch_lens_digests() {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut parts: Vec<(String, p21::Exchange)> = Vec::new();
+    for (what, r, uncertainty) in
+        [("one", 0.8128, 1e-5), ("both", lens_radius(1e-6), 6e-5), ("first", lens_radius(3e-5), 6e-5), ("half", lens_radius(5e-6), 1e-5)]
+    {
+        for n in [1usize, 2, 7, 20] {
+            parts.push((format!("{what} {n}"), stepped_block_lenses(n, r, uncertainty)));
+        }
+    }
+    for (what, ex) in &parts {
+        let r = read_solids(ex);
+        let text = format!("{:?} {:?}", r.solids, r.failures);
+        let mut h = DefaultHasher::new();
+        text.hash(&mut h);
+        println!("DIGEST {what} {} {:016x}", text.len(), h.finish());
+    }
+}
+
 /// The arc radius whose sagitta over the lens's chord of 1e-4 mm is `s`: R = (h² + s²) / (2s),
 /// h the half chord.
 fn lens_radius(s: f64) -> f64 {
