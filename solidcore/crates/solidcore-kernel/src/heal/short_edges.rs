@@ -18,7 +18,11 @@ use crate::topology::{edge, vertex, Brep, EdgeId, VertexId};
 
 use super::narrow_sides::{chord, edge_gap, two_ends, GAP_SHARE, MOST_TO_THE_BODY};
 use super::stitch::bounds;
-use super::tolerance_defects::{curve_of, midpoint, short_edge_bound, within};
+use super::tolerance_defects::{
+    b_spline_of, curve_of, face_gaps, midpoint, re_ended_ends, short_edge_bound, squeeze_targets,
+    within,
+};
+use crate::query::curve_surface_gap::curve_face_gap_bound_within;
 
 const OP: &str = "heal::short_edges";
 
@@ -69,6 +73,7 @@ pub fn short_edges(
 ) -> Result<Vec<ShortEdge>> {
     let most = most.min(MOST_TO_THE_BODY * b.tolerance());
     let vertices = p1::vertices(b, None)?;
+    measure_all(k, b, refused);
     let mut out = Vec::new();
     for e in p1::edges(b, None)? {
         k.check_cancelled(OP)?;
@@ -77,6 +82,128 @@ pub fn short_edges(
         }
     }
     Ok(out)
+}
+
+/// Scratch, not for a PR: one `[debug measure]` line per refused edge, and one per edge beside it.
+fn measure_all(k: &Kernel, b: &Brep, refused: &dyn Fn(EdgeId) -> bool) {
+    let targets = match squeeze_targets(k, b) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("[debug measure] no clusters: {e}");
+            return;
+        }
+    };
+    let Ok(edges) = p1::edges(b, None) else {
+        return;
+    };
+    eprintln!(
+        "[debug measure] body: {} edges, {} refused, tolerance {:e}",
+        edges.len(),
+        edges.iter().filter(|&&e| refused(e)).count(),
+        b.tolerance()
+    );
+    for e in edges {
+        if refused(e) {
+            if let Err(why) = measure(k, b, e, &targets) {
+                eprintln!(
+                    "[debug measure] tiny edge #{} not measured: {why}",
+                    e.index()
+                );
+            }
+        }
+    }
+}
+
+/// [`measure_all`]'s lines for `short`.
+fn measure(k: &Kernel, b: &Brep, short: EdgeId, targets: &[(VertexId, Point3)]) -> Result<()> {
+    let Some([v, w]) = two_ends(b, short)? else {
+        eprintln!("[debug measure] tiny edge #{} closed", short.index());
+        return Ok(());
+    };
+    let (at_v, at_w) = (vertex::point(b, v)?, vertex::point(b, w)?);
+    let middle = midpoint(at_v, at_w);
+    let of = |x: VertexId| targets.iter().find(|t| t.0 == x).map(|t| t.1);
+    let (cluster, size) = match (of(v), of(w)) {
+        (Some(p), Some(q)) if p == q => (p, targets.iter().filter(|t| t.1 == p).count()),
+        // (never tried by the usual repair: its vertices are too far apart)
+        _ => (middle, 0),
+    };
+    let range = edge::interval(b, short)?;
+    let along = curve_of(b, short)?
+        .approximate_length(k, &range, 5, false)?
+        .0;
+    let reach = |p: Point3| match short_edge_bound(b, short, Some(p)) {
+        Ok(Ok(r)) => r,
+        _ => f64::NAN,
+    };
+    eprintln!(
+        "[debug measure] tiny edge #{}: along {:e}, vertices apart {:e}, holds {:e}, vertices hold {:e} {:e}, cluster of {}, reach own {:e}, reach cluster {:e}",
+        short.index(), along, at_v.distance(at_w), edge::tolerance(b, short)?,
+        vertex::tolerance(b, v)?, vertex::tolerance(b, w)?, size, reach(middle), reach(cluster)
+    );
+    for x in [v, w] {
+        for e in vertex::edges(b, x, None)?
+            .into_iter()
+            .filter(|&e| e != short)
+        {
+            let (s, t) = edge::start_end_vertices(b, e)?;
+            let starts = s == Some(x);
+            if s == t || [s, t] == [Some(v), Some(w)] || [s, t] == [Some(w), Some(v)] {
+                eprintln!(
+                    "[debug measure] tiny edge #{} beside #{}: closed or parallel",
+                    short.index(),
+                    e.index()
+                );
+                continue;
+            }
+            let range = edge::interval(b, e)?;
+            let end = if starts { range.min() } else { range.max() };
+            let moves = |p: Point3| {
+                curve_of(b, e)
+                    .and_then(|c| bounds::point_at_curve(p, c, end))
+                    .unwrap_or(f64::NAN)
+            };
+            eprintln!(
+                "[debug measure] tiny edge #{} beside #{}: holds {:e}, chord {:e}, moves own {:e}, moves cluster {:e}, faces own [{}], faces cluster [{}]",
+                short.index(), e.index(), edge::tolerance(b, e)?, chord(b, e)?, moves(middle), moves(cluster),
+                off_faces(k, b, e, starts, middle), if size > 2 { off_faces(k, b, e, starts, cluster) } else { "same".to_string() }
+            );
+        }
+    }
+    Ok(())
+}
+
+/// How far edge `e`, re-ended at `p`, is off its faces: `ok`, or for the first face that is not proved
+/// near enough the kind of its surface, what the repair saw and the bound without its limit.
+fn off_faces(k: &Kernel, b: &Brep, e: EdgeId, starts: bool, p: Point3) -> String {
+    let ends = (starts.then_some(p), (!starts).then_some(p));
+    let c = match re_ended_ends(k, b, e, ends.0, ends.1) {
+        Ok(Some(c)) => c,
+        Ok(None) => return "cannot be re-ended".into(),
+        Err(why) => return format!("not re-ended: {why}"),
+    };
+    let (f, saw) = match face_gaps(k, b, e, &c) {
+        Ok(Ok(_)) => return "ok".into(),
+        Ok(Err(first)) => first,
+        Err(why) => return format!("no gaps: {why}"),
+    };
+    let real = || -> Result<Option<f64>> {
+        let tolerance = edge::tolerance(b, e)?;
+        let Some(s) = b_spline_of(&c) else {
+            return Ok(None);
+        };
+        let r = c.natural_interval();
+        let within = [0.5 * tolerance, f64::INFINITY];
+        curve_face_gap_bound_within(k, b, f, s, [r.min(), r.max()], tolerance / 100.0, within)
+    };
+    let kind = (b.face(f).ok())
+        .and_then(|f| f.surface.as_ref())
+        .map(|s| std::mem::discriminant(s.kind()));
+    format!(
+        "face #{} {kind:?} saw {saw:?} real {:?}",
+        f.index(),
+        real().ok().flatten()
+    )
 }
 
 /// What the edges beside `short` need ([`short_edges`]).
