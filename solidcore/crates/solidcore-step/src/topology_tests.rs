@@ -6032,6 +6032,40 @@ fn recovery_keeps_faces_when_excluded_face_provenance_is_unreadable() {
     }
 }
 
+/// The faces that give an edge more than two: of a box, none; with one of its faces written twice,
+/// the copy listed last; with a wall between two of its edges, the wall, on two crowded edges where
+/// each of its neighbours is on one.
+#[test]
+fn faces_that_crowd_an_edge_are_told() {
+    let boxed = || {
+        let mut w = W::default();
+        let faces = box_faces(&mut w, [0.0; 3], [10.0; 3], BoxStyle::default(), &mut |_, _| Vec::new());
+        (w, faces)
+    };
+    let (w, faces) = boxed();
+    let ex = w.file(&[]);
+    // The same entities again, to write more faces on them.
+    let (mut w, _) = boxed();
+    let edges: Vec<Vec<u64>> = faces.iter().map(|f| face_edge_loops(&ex, ex.get(*f).unwrap()).concat()).collect();
+    assert!(faces_crowding_edges(&ex, &faces).is_empty());
+    // Faces of the edges alone: only those are read here.
+    let on = |w: &mut W, edges: &[u64]| {
+        let uses: Vec<u64> = edges.iter().map(|e| w.oe(*e, true)).collect();
+        let bound = w.bound(&uses, true, true);
+        let plane = w.plane([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+        w.face(&[bound], plane, true)
+    };
+    let copy = on(&mut w, &edges[2]);
+    // Two edges with no face between them.
+    let (a, b) = (edges[0][0], edges[1].iter().copied().find(|e| !edges.iter().any(|f| f.contains(&edges[0][0]) && f.contains(e))).unwrap());
+    let wall = on(&mut w, &[a, b]);
+    let ex = w.file(&[]);
+    let with = |more: &[u64]| faces_crowding_edges(&ex, &[&faces[..], more].concat());
+    assert_eq!(with(&[copy]), HashSet::from([copy]));
+    assert_eq!(with(&[wall]), HashSet::from([wall]));
+    assert_eq!(with(&[wall, copy]), HashSet::from([copy, wall]));
+}
+
 /// A solid with a void of no volume: a square at z = 5 written as two triangles on each side,
 /// all four faces round the diagonal they share, as FreeCAD writes a mesh's flat cavity
 /// (#15018's part has 242 of them). Two faces on one side of an edge in one plane have no radial

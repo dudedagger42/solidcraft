@@ -534,65 +534,67 @@ pub fn named_face(message: &str) -> Option<u64> {
     })
 }
 
-/// Faces of solid `item` to set aside so that no edge is left with more than two faces, as
-/// [`FaceRead::face`] names them: in a solid's boundary two faces meet at an edge, and one written
-/// twice, or a wall inside the solid, is a third. One at a time, the face on the most such edges
-/// goes, of equals the one the file lists last. Nothing is read but the lists of its faces, their
-/// loops and the edges of those; a face whose lists do not read uses no edge.
-pub fn faces_crowding_edges(ex: &Exchange, item: u64) -> HashSet<u64> {
-    let edge_of = |used: u64| ex.get(used)?.params().get(3)?.as_ref_id();
-    let edges_of = |face: u64| -> Option<HashSet<u64>> {
-        let mut edges = HashSet::new();
-        for bound in ex.get(face)?.params().get(1)?.as_list()?.iter().filter_map(Param::as_ref_id) {
-            let looped = ex.get(ex.get(bound)?.params().get(1)?.as_ref_id()?)?;
-            if looped.name() == "EDGE_LOOP" {
-                edges.extend(looped.params().get(1)?.as_list()?.iter().filter_map(Param::as_ref_id).filter_map(edge_of));
+/// Which of `faces` of a solid (as [`FaceRead::face`] names them, in the file's order) to set aside
+/// so that no edge is left with more than two uses: in a solid's boundary two faces meet at an edge,
+/// or one face meets itself at its seam, and a face written twice, or a wall inside the solid, is
+/// one more. One at a time, the face on the most such edges goes, of equals the one listed last.
+/// Edges are told apart by their EDGE_CURVEs; a POLY_LOOP has none.
+pub fn faces_crowding_edges(ex: &Exchange, faces: &[u64]) -> HashSet<u64> {
+    // How often each face uses each of its edges.
+    let used: Vec<HashMap<u64, usize>> = faces
+        .iter()
+        .map(|face| {
+            let mut used = HashMap::new();
+            for edge in ex.get(*face).into_iter().flat_map(|e| face_edge_loops(ex, e)).flatten() {
+                *used.entry(edge).or_default() += 1;
             }
-        }
-        Some(edges)
-    };
-    // An oriented face is the face it turns over.
-    let turned = |face: u64| ex.get(face).filter(|e| e.name() == "ORIENTED_FACE").and_then(|e| e.params().get(2)?.as_ref_id()).unwrap_or(face);
-    let Ok((shells, _)) = item_shells(ex, item) else { return HashSet::new() };
-    let mut listed = HashSet::new();
-    let faces = shells.into_iter().filter_map(|s| shell_faces(ex, s).ok()).flat_map(|(faces, _)| faces).map(turned);
-    let faces: Vec<(u64, HashSet<u64>)> = faces.filter(|f| listed.insert(*f)).filter_map(|f| Some((f, edges_of(f)?))).collect();
-    // The faces still on each edge, and how many crowded edges each face is on.
-    let mut on: HashMap<u64, HashSet<usize>> = HashMap::new();
-    for (i, (_, edges)) in faces.iter().enumerate() {
-        for edge in edges {
-            on.entry(*edge).or_default().insert(i);
+            used
+        })
+        .collect();
+    let mut uses: HashMap<u64, usize> = HashMap::new();
+    let mut on: HashMap<u64, Vec<usize>> = HashMap::new();
+    for (i, used) in used.iter().enumerate() {
+        for (edge, n) in used {
+            *uses.entry(*edge).or_default() += n;
+            on.entry(*edge).or_default().push(i);
         }
     }
-    let mut crowded: HashMap<usize, usize> = HashMap::new();
-    for i in on.values().filter(|on| on.len() > 2).flatten() {
-        *crowded.entry(*i).or_default() += 1;
-    }
-    let mut worst: BTreeSet<(usize, usize)> = crowded.iter().map(|(i, n)| (*n, *i)).collect();
+    let is_crowded = |uses: &HashMap<u64, usize>, edge: &u64| uses.get(edge).is_some_and(|n| *n > 2);
+    // How many crowded edges each face still in is on, and the same in order.
+    let mut crowded: Vec<usize> = used.iter().map(|used| used.keys().filter(|edge| is_crowded(&uses, edge)).count()).collect();
+    let mut worst: BTreeSet<(usize, usize)> = crowded.iter().enumerate().filter(|(_, n)| **n > 0).map(|(i, n)| (*n, i)).collect();
     let mut aside = HashSet::new();
     while let Some((_, gone)) = worst.pop_last() {
-        crowded.remove(&gone);
-        let Some((face, edges)) = faces.get(gone) else { continue };
+        let (Some(face), Some(edges)) = (faces.get(gone), used.get(gone)) else { continue };
         aside.insert(*face);
-        for edge in edges {
-            let Some(left) = on.get_mut(edge) else { continue };
-            left.remove(&gone);
-            // The edge has its two faces now: it counts for neither.
-            if left.len() == 2 {
-                for i in left.iter() {
-                    let Some(n) = crowded.get_mut(i) else { continue };
-                    worst.remove(&(*n, *i));
-                    *n -= 1;
-                    if *n > 0 {
-                        worst.insert((*n, *i));
-                    } else {
-                        crowded.remove(i);
+        for (edge, n) in edges {
+            let was_crowded = is_crowded(&uses, edge);
+            if let Some(left) = uses.get_mut(edge) {
+                *left -= n;
+            }
+            // Two uses are left on it: it counts for none of the faces on it any more.
+            if was_crowded && !is_crowded(&uses, edge) {
+                for i in on.get(edge).into_iter().flatten() {
+                    let Some(n) = crowded.get_mut(*i) else { continue };
+                    if worst.remove(&(*n, *i)) {
+                        *n -= 1;
+                        if *n > 0 {
+                            worst.insert((*n, *i));
+                        }
                     }
                 }
             }
         }
     }
     aside
+}
+
+/// Whether every edge of each of `faces` is an edge of one of `others`, as of a second copy of one
+/// of them or a wall between them: what they are left without is no part of the outline.
+pub fn faces_lie_on_edges_of(ex: &Exchange, faces: &[u64], others: &[u64]) -> bool {
+    let edges_of = |face: &u64| -> Vec<u64> { ex.get(*face).into_iter().flat_map(|e| face_edge_loops(ex, e)).flatten().collect() };
+    let there: HashSet<u64> = others.iter().flat_map(edges_of).collect();
+    faces.iter().map(edges_of).all(|edges| !edges.is_empty() && edges.iter().all(|edge| there.contains(edge)))
 }
 
 /// The base tolerance of a context.
