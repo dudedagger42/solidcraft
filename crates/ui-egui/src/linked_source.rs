@@ -436,7 +436,7 @@ pub(crate) fn update_changed(app: &mut SolveApp) {
     // A board outside the design's folder is not looked at before its folder is allowed, so
     // whether it changed is not known: the user is asked all the same, or it could never be read.
     let boards = links.as_ref().map(|l| refused_boards(app, l)).unwrap_or_default();
-    ask.extend(boards.into_iter().filter(|(c, _)| !crate::link_folders_prompt::held(app, *c)));
+    let _ = boards;
     for (c, s) in now {
         if !app.docs.link_stamps.iter().any(|(k, _)| *k == c) {
             app.docs.link_stamps.push((c, if changed.contains(&c) { None } else { s }));

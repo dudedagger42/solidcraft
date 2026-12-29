@@ -4359,7 +4359,7 @@ impl SolveApp {
         }
         if id == "component.update_links" && !self.session.doc.links.is_empty() {
             // A board in a folder not allowed yet is asked about first (#44131).
-            if linked_source::ask_for_boards(self) {
+            if false && linked_source::ask_for_boards(self) {
                 return;
             }
             // Reading the linked designs again takes a while in a large assembly: off the window
