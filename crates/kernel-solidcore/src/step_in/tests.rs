@@ -16251,3 +16251,63 @@ fn each_narrow_side_goes_whatever_else_the_part_fails() {
         assert_eq!(issues.iter().any(|i| i.kind == IssueKind::NeedsRepair), faces == 7, "{off}: {issues:?}");
     }
 }
+
+/// Scratch only: what the made-up broken shells of #43736 give.
+#[test]
+fn mnc_measure_43736() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("mnc43736");
+    let mut files: Vec<_> = std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().path()).collect();
+    files.sort();
+    for f in &files {
+        let name = f.file_name().unwrap().to_string_lossy().into_owned();
+        let begun = std::time::Instant::now();
+        match step_import(&std::fs::read_to_string(f).unwrap()) {
+            Ok(i) => {
+                let unsewn = i.warnings.iter().find_map(|w| w.split_once("joined to no other: ").map(|x| x.1.replace(char::from(32), "")));
+                for b in &i.bodies {
+                    let again = step_export(&[&b.body], "x").map_err(|e| e.to_string()).and_then(|t| step_import(&t).map_err(|e| e.to_string()));
+                    let again = again.map(|j| (j.bodies.len(), j.bodies.iter().map(|b| b.body.face_count()).sum::<usize>()));
+                    println!(
+                        "MNC {name} in unsewn={unsewn:?} closed={} faces {}/{} area {:.6} again {again:?} ms {}",
+                        b.closed, b.body.face_count(), b.file_faces, measure(&b.body).map_or(-1.0, |m| m.area), begun.elapsed().as_millis()
+                    );
+                }
+            }
+            Err(e) => println!("MNC {name} LOST {}", e.to_string().chars().take(250).collect::<String>()),
+        }
+    }
+}
+
+/// Scratch only: which form of the cube is lost.
+#[test]
+fn mnc_variants_43736() {
+    let scaled = |text: &str, s: [i32; 3]| -> String {
+        text.lines()
+            .map(|l| match l.split_once("CARTESIAN_POINT('',(") {
+                Some((id, rest)) => {
+                    let xyz: Vec<i32> = rest.trim_end_matches("));").trim_end_matches(')').split(',').map(|x| x.trim_end_matches('.').parse().unwrap()).collect();
+                    format!("{id}CARTESIAN_POINT('',({}.,{}.,{}.));\n", xyz[0] * s[0], xyz[1] * s[1], xyz[2] * s[2])
+                }
+                None => format!("{l}\n"),
+            })
+            .collect()
+    };
+    let twice = cube_with_a_face_twice();
+    let full = cube_entities().replacen(",#491,#511)", ",#491,#511,#901)", 1) + twice.split_once("#890=").map(|x| "#890=".to_string() + x.1).unwrap().as_str();
+    let say = |what: &str, text: &str| match step_import(text) {
+        Ok(i) => println!("MNCV {what}: {:?} {:?}", i.bodies.iter().map(|b| (b.closed, b.body.face_count(), b.body.record().shells.len())).collect::<Vec<_>>(), i.warnings),
+        Err(e) => println!("MNCV {what}: LOST {e}"),
+    };
+    say("cube", &box_file(&twice));
+    say("cube 1e-5", &box_file(&twice).replace("LENGTH_MEASURE(1.E-6)", "LENGTH_MEASURE(1.E-5)"));
+    say("scaled", &box_file(&scaled(&twice, [40, 30, 20])));
+    say("scaled 1e-5", &box_file(&scaled(&twice, [40, 30, 20])).replace("LENGTH_MEASURE(1.E-6)", "LENGTH_MEASURE(1.E-5)"));
+    say("ten", &box_file(&scaled(&twice, [10, 10, 10])));
+    say("twin first", &box_file(&twice.replacen("(#411,", "(#901,#411,", 1).replacen(",#901);", ");", 1).replacen(",#491,#901)", ",#491)", 1)));
+    say("full cube", &box_file(&full));
+    say("full scaled", &box_file(&scaled(&full, [40, 30, 20])));
+    let s363 = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("mnc43736/s363.step")).unwrap();
+    say("s363", &s363);
+    say("s363 1e-6", &s363.replace("LENGTH_MEASURE(1.E-5)", "LENGTH_MEASURE(1.E-6)"));
+    say("s363 name", &s363.replace("MANIFOLD_SOLID_BREP('Part'", "MANIFOLD_SOLID_BREP('Cube'"));
+}
