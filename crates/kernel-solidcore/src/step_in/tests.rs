@@ -16185,7 +16185,7 @@ fn mnc_measure_43651() {
     files.extend(["face-omni", "own-one-face"].map(|n| format!("B:/Claude/mnc/43651/{n}.step")));
     let mut texts = String::new();
     for off in [true, false] {
-        if off { unsafe { std::env::set_var("MNC_OFF", "1") } } else { unsafe { std::env::remove_var("MNC_OFF") } }
+        if off { std::fs::write("B:/Claude/mnc/43651/OFF", "x").unwrap() } else { std::fs::remove_file("B:/Claude/mnc/43651/OFF").unwrap() }
         for f in &files {
             let text = std::fs::read_to_string(f).unwrap();
             let line = match step_import(&text) {

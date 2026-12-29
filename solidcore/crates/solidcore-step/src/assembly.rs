@@ -2975,7 +2975,7 @@ impl<'t> Assembly<'t> {
                     // Asked once more with its corners on its edges' ends, where that moves one.
                     Err(why) => {
                         go_on()?;
-                        if std::env::var_os("MNC_OFF").is_some() || !corners_on_ends(&mut asked, fit) {
+                        if std::path::Path::new("B:/Claude/mnc/43651/OFF").exists() || !corners_on_ends(&mut asked, fit) {
                             return Err(why);
                         }
                         trims.trims(&asked).map_err(|_| why)?
