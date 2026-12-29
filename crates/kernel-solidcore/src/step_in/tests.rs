@@ -6738,8 +6738,13 @@ fn flat_solid(flats: &[Flat]) -> (String, Vec<u64>) {
 /// The box without its x = 0 face and with the y = 0 face beside it twice, the second, last, facing
 /// the other way: no stitch takes all six faces.
 fn box_with_a_face_twice() -> (String, Vec<u64>) {
-    let [below, above, front, back, _, right] = box_flats(0);
-    flat_solid(&[below, above, front.clone(), back, right, turned(front)])
+    flat_solid(&flats_with_a_face_twice(0))
+}
+
+/// The faces of [`box_with_a_face_twice`], `x` further along.
+fn flats_with_a_face_twice(x: i32) -> Vec<Flat> {
+    let [below, above, front, back, _, right] = box_flats(x);
+    vec![below, above, front.clone(), back, right, turned(front)]
 }
 
 /// The file of the solid `cube`, an exact part 'Box'.
@@ -6830,6 +6835,39 @@ fn of_two_shapes_with_faces_that_cannot_be_sewn_one_comes_in() {
             assert_eq!(listed(&imp), [("", false, true), ("Second", false, false)]);
             assert_eq!(imp.warnings.iter().filter(|w| w.contains("not imported: ")).count(), 1, "{:?}", imp.warnings);
         }
+    }
+}
+
+/// A shell with several damaged spots apart from each other, which cannot be sewn in one even
+/// without the faces to spare, is sewn piece by piece: only the faces at the spots stay loose
+/// (#43736). Three boxes: two with a face missing and one twice, and between them a whole one with
+/// a wall inside, on edges of its own, twice.
+#[test]
+fn a_shell_damaged_in_several_places_is_sewn_piece_by_piece() {
+    let wall: Flat = (vec![[100, 0, 10], [140, 0, 10], [140, 30, 10], [100, 30, 10]], [0, 0, 1]);
+    let flats = [flats_with_a_face_twice(0), box_flats(100).to_vec(), flats_with_a_face_twice(200), vec![wall.clone(), wall]].concat();
+    let (solid, ids) = flat_solid(&flats);
+    for workers in [1, 8] {
+        let imp = step_import_with_workers(&box_file(&solid), workers).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(imp.bodies.len(), 1, "{:?}", imp.warnings);
+        let open = &imp.bodies[0];
+        assert!(open.body.is_surface() && !open.closed && open.file_faces == 20, "{:?}", imp.warnings);
+        assert!(imp.warnings.iter().any(|w| w.contains("; faces joined to no other: 4 of 20 (#")), "{:?}", imp.warnings);
+        let mut shells: Vec<Vec<u64>> = (open.body.record().shells.iter())
+            .map(|s| match s {
+                solidcore_record::brep::Shell::Faces { faces, .. } => faces.iter().map(|f| open.face_origin[f.face as usize]).collect(),
+                _ => Vec::new(),
+            })
+            .collect();
+        shells.iter_mut().for_each(|s| s.sort_unstable());
+        shells.sort_unstable();
+        // The second copy of each open box's face, and both walls, are on their own.
+        let sewn = [&ids[..5], &ids[5..6], &ids[6..12], &ids[12..17], &ids[17..18], &ids[18..19], &ids[19..]];
+        assert_eq!(shells, sewn);
+        // Two boxes without a 30 x 20 side and with a 40 x 20 one more, a whole one, and two walls.
+        let whole = 2 * (40 * 30 + 40 * 20 + 30 * 20);
+        let area = f64::from(3 * whole + 2 * (40 * 20 - 30 * 20) + 2 * 40 * 30);
+        assert!(rel(measure(&open.body).unwrap().area, area) < 1e-9, "{}", measure(&open.body).unwrap().area);
     }
 }
 

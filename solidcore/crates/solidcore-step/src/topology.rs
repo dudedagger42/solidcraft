@@ -616,6 +616,44 @@ pub fn faces_crowding_edges(ex: &Exchange, faces: &[u64]) -> HashSet<u64> {
     aside.into_iter().filter_map(|i| faces.get(i).copied()).collect()
 }
 
+/// Those of `faces` on an edge with more than two uses among them.
+pub fn faces_on_crowded_edges(ex: &Exchange, faces: &[u64]) -> HashSet<u64> {
+    let edges_of = |face: &u64| ex.get(*face).into_iter().flat_map(|e| face_edge_loops(ex, e)).flatten().collect::<Vec<u64>>();
+    let mut uses: HashMap<u64, usize> = HashMap::new();
+    for edge in faces.iter().flat_map(edges_of) {
+        *uses.entry(edge).or_default() += 1;
+    }
+    faces.iter().copied().filter(|face| edges_of(face).iter().any(|edge| uses.get(edge).is_some_and(|n| *n > 2))).collect()
+}
+
+/// `faces` in the pieces that hang together by their edges, the pieces and the faces of each in the
+/// order given.
+pub fn pieces_by_edges(ex: &Exchange, faces: &[u64]) -> Vec<Vec<u64>> {
+    let edges: Vec<Vec<u64>> = faces.iter().map(|face| ex.get(*face).into_iter().flat_map(|e| face_edge_loops(ex, e)).flatten().collect()).collect();
+    let mut on: HashMap<u64, Vec<usize>> = HashMap::new();
+    for (i, edges) in edges.iter().enumerate() {
+        for edge in edges {
+            on.entry(*edge).or_default().push(i);
+        }
+    }
+    let mut left: BTreeSet<usize> = (0..faces.len()).collect();
+    let mut pieces = Vec::new();
+    while let Some(first) = left.pop_first() {
+        let (mut piece, mut todo) = (BTreeSet::from([first]), vec![first]);
+        while let Some(i) = todo.pop() {
+            // Each edge is followed once.
+            for next in edges.get(i).into_iter().flatten().filter_map(|edge| on.remove(edge)).flatten() {
+                if left.remove(&next) {
+                    piece.insert(next);
+                    todo.push(next);
+                }
+            }
+        }
+        pieces.push(piece.into_iter().filter_map(|i| faces.get(i).copied()).collect());
+    }
+    pieces
+}
+
 /// Whether every edge of each of `faces` is an edge of one of `others`, as of a second copy of one
 /// of them or a wall between them are: where the others close, none has a free edge.
 pub fn faces_lie_on_edges_of(ex: &Exchange, faces: &[u64], others: &[u64]) -> bool {
