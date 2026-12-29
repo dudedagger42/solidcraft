@@ -329,6 +329,9 @@ impl Session {
     /// kept body contains it (#44254). Where it was gone when the design was opened, that was never
     /// seen either: a body that comes back from a feature that was there is hidden where it lies in
     /// the kept body and not in the rebuilt one, so where the saved material would be there twice.
+    /// That holds for a body the user made there too, and misses one that a later Move of the kept
+    /// body alone left elsewhere. A body that a feature added since makes under a listed name is the
+    /// user's, and is taken off the list.
     pub(crate) fn hide_split_pieces(&mut self) {
         if self.provisional || self.live_links.is_some() || self.model.is_stale() || self.kept_watch.traversals != self.history_traversals {
             return;
@@ -353,19 +356,23 @@ impl Session {
             let Some(rebuilt) = state.body(&k.rebuilt) else { continue };
             let back = |b: &ModelBody| {
                 let key = (b.name.clone(), b.feature);
-                if seen.built.contains(&key) || pieces.is_some_and(|p| p.own.contains(&key)) {
+                // Its feature made a body that is gone or another's name now: this is that one, renamed.
+                let renamed =
+                    || seen.built.iter().any(|(name, feature)| *feature == b.feature && state.body(name).is_none_or(|now| now.feature != *feature));
+                if seen.built.contains(&key) || pieces.is_some_and(|p| p.own.contains(&key)) || renamed() {
                     return false;
                 }
                 if pieces.is_some_and(|p| p.hidden.contains(&key)) {
                     return true;
                 }
-                let renamed = || seen.built.iter().any(|(name, feature)| *feature == b.feature && state.body(name).is_none());
-                seen.steps.contains(&b.feature)
-                    && !renamed()
-                    && saved.is_some_and(|saved| lies_in(&b.body, &saved.body))
-                    && !lies_in(&b.body, &rebuilt.body)
+                seen.steps.contains(&b.feature) && saved.is_some_and(|saved| lies_in(&b.body, &saved.body)) && !lies_in(&b.body, &rebuilt.body)
             };
-            let mut now: Vec<BodyName> = listed.iter().filter(|b| state.body(&b.0).is_some()).cloned().collect();
+            let taken = |b: &ModelBody| {
+                let key = (b.name.clone(), b.feature);
+                let was_hidden = pieces.is_some_and(|p| p.hidden.contains(&key));
+                b.name != k.rebuilt && !seen.built.contains(&key) && !was_hidden && !seen.steps.contains(&b.feature)
+            };
+            let mut now: Vec<BodyName> = listed.iter().filter(|b| state.body(&b.0).is_some_and(|b| !taken(b))).cloned().collect();
             // Built again, where only others were taken away.
             if !now.iter().any(|b| b.0 == k.rebuilt) {
                 now.push(BodyName(k.rebuilt.clone()));
