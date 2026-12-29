@@ -922,9 +922,15 @@ fn a_linked_joint_is_captured_with_the_one_it_follows() {
 /// [`slotted_boxes_on_a_hinge`] with B turned and captured, then a box C beside it, one slot across
 /// both (750 mm³ of C's 8,000), and C hinged to B on a pin that C got after the slot.
 fn a_part_joined_after_a_capture() -> Session {
+    a_part_joined_after_a_drive(true)
+}
+
+fn a_part_joined_after_a_drive(captured: bool) -> Session {
     let mut s = slotted_boxes_on_a_hinge(false);
     drive(&mut s, 90.0);
-    run(&mut s, "component.capture_position", json!({}));
+    if captured {
+        run(&mut s, "component.capture_position", json!({}));
+    }
     for (command, params) in [
         ("component.create", json!({"name": "C", "parent": "root", "activate": true})),
         ("solid.box", json!({"length": 20, "width": 20, "height": 20, "corner": [40, 15, 0], "body_name": "CubeC"})),
@@ -1020,4 +1026,79 @@ fn capture_position_of_a_joint_at_another_value_keeps_earlier_cuts() {
     run(&mut s, "component.capture_position", json!({"joints": [{"joint": hinge, "values": [std::f64::consts::FRAC_PI_2]}]}));
     assert_at(&mut s, 90.0);
     assert_at(&mut reopened(&s), 90.0);
+}
+
+/// A part joined to one that a drive had moved, before any capture, did not move with it: Capture
+/// Position, also of the given joint, and a drag of some other part in Assemble mode leave it be.
+#[test]
+fn a_part_joined_after_an_uncaptured_drive_keeps_its_cut() {
+    for how in ["capture", "given joint", "another part in Assemble mode"] {
+        let mut s = a_part_joined_after_a_drive(false);
+        assert_c_has_its_slot(&mut s, "as built");
+        match how {
+            "capture" => {
+                run(&mut s, "component.capture_position", json!({}));
+            }
+            "given joint" => {
+                let hinge = s.doc.assembly.joints[0].clone();
+                run(&mut s, "component.capture_position", json!({"joints": [{"joint": hinge.id, "values": hinge.values}]}));
+            }
+            _ => {
+                part(&mut s, "D", [0.0, 60.0, 0.0]);
+                run(
+                    &mut s,
+                    "joint.as_built",
+                    json!({"type": "slider", "name": "Apart", "a": "A:1", "b": "D:1", "at": {"occurrence": "A:1", "point": [0, 0, 0], "z": [1, 0, 0]}}),
+                );
+                run(&mut s, "assemble.begin", json!({}));
+                run(&mut s, "joint.drive", json!({"joint": "Apart", "value": 5}));
+                run(&mut s, "assemble.finish", json!({}));
+            }
+        }
+        assert_c_has_its_slot(&mut s, how);
+        assert_c_has_its_slot(&mut reopened(&s), how);
+        assert_eq!(s.doc.occurrences.iter().find(|o| o.name == "C:1").unwrap().base_transform, None, "{how}: nothing moved C");
+        assert!(s.doc.occurrences.iter().find(|o| o.name == "B:1").unwrap().base_transform.is_some(), "{how}: the drive moved B");
+    }
+}
+
+/// A drive that was not captured stays when its joint is deleted or suppressed after an earlier
+/// capture, as it does without one.
+#[test]
+fn an_uncaptured_drive_stays_when_its_joint_goes() {
+    for on_the_pin in [true, false] {
+        for (command, params) in [
+            ("joint.delete", json!({"joint": "Hinge"})),
+            ("joint.edit", json!({"joint": "Hinge", "suppressed": true})),
+            ("selection.delete", json!({})),
+        ] {
+            let mut s = slotted_boxes_on_a_hinge(on_the_pin);
+            drive(&mut s, 90.0);
+            run(&mut s, "component.capture_position", json!({}));
+            drive(&mut s, 120.0);
+            let params = if command == "selection.delete" { json!({"joints": [s.doc.assembly.joints[0].id]}) } else { params };
+            run(&mut s, command, params);
+            assert_at(&mut s, 120.0);
+            assert_at(&mut reopened(&s), 120.0);
+            run(&mut s, "edit.undo", json!({}));
+            assert_at(&mut s, 120.0);
+            assert_eq!((s.doc.assembly.joints.len(), captures(&s)), (1, 1), "one Undo takes it all back");
+        }
+    }
+}
+
+/// A mirrored part follows the part it mirrors: it gets no timeline start or move of its own.
+#[test]
+fn a_joint_drive_in_assemble_mode_records_no_move_of_a_mirrored_part() {
+    let mut s = two_sliders();
+    run(&mut s, "component.mirror", json!({"components": ["Left:1"], "plane": "YZ"}));
+    let mirrored = s.doc.assembly.mirrors[0].occurrence;
+    let at = |s: &Session| s.doc.occurrences.iter().find(|o| o.id == mirrored).unwrap().clone();
+    let before = at(&s).transform[3][0];
+    run(&mut s, "assemble.begin", json!({}));
+    run(&mut s, "joint.drive", json!({"joint": "First", "value": 10}));
+    run(&mut s, "assemble.finish", json!({}));
+    assert!((at(&s).transform[3][0] - before).abs() > 9.0, "the mirrored part follows");
+    assert_eq!(at(&s).base_transform, None);
+    assert_eq!(captures(&s), 1);
 }
