@@ -3059,3 +3059,41 @@ fn whole_spline_requires_all_sides_to_be_accounted_for() {
     assert!(asm.whole_spline(&surface(false, true, true), &[]).is_ok());
     assert_eq!((asm.edges.len(), asm.vertices.len()), (1, 2));
 }
+
+/// #43651: asked again, a spline edge that waits for its pcurve gets its curve's own end back, with
+/// the corner there, only where that end is within the tolerance: here 5e-8 mm off moves and 5e-5 mm
+/// stays. An edge with its pcurve stays as it is.
+#[test]
+fn a_spline_edge_gets_its_curves_end_back_within_the_tolerance_only() {
+    let spline = |end: [f64; 3], length: f64| BCurve::Spline { knots: vec![0.0, 0.0, length, length], points: vec![[0.0; 3], end] };
+    let (open, known) = (spline([4.0, 0.0, 0.0], 4.0), spline([0.0, 3.0, 0.0], 3.0));
+    let surface = BSurface::Plane { origin: [0.0; 3], u_axis: [1.0, 0.0, 0.0], v_axis: [0.0, 1.0, 0.0] };
+    let edge = |curve, interval, vertices| TrimEdge { curve, nurbs: None, interval, vertices, tolerance: 1e-5 };
+    let pcurve = Curve2::Spline { knots: vec![0.0, 0.0, 3.0, 3.0], points: vec![[0.0, 0.0], [0.0, 3.0]] };
+    let mut face = TrimFace {
+        surface: &surface,
+        nurbs: None,
+        domain: [[0.0, 4.0], [0.0, 3.0]],
+        edges: vec![edge(&open, [5e-8, 4.0 - 5e-5], [0, 1]), edge(&known, [0.0, 3.0 - 5e-8], [0, 2])],
+        vertices: vec![[5e-8, 0.0, 0.0], [4.0 - 5e-5, 0.0, 0.0], [0.0, 3.0 - 5e-8, 0.0]],
+        vertex_tolerances: vec![1e-5; 3],
+        loops: vec![vec![TrimUse { edge: 0, forward: true, pcurve: None }, TrimUse { edge: 1, forward: false, pcurve: Some(pcurve) }]],
+        tolerance: 1e-5,
+    };
+    assert!(curves_own_ends(&mut face, 1e-5));
+    assert_eq!(face.vertices, [[0.0, 0.0, 0.0], [4.0 - 5e-5, 0.0, 0.0], [0.0, 3.0 - 5e-8, 0.0]]);
+    assert_eq!([face.edges[0].interval, face.edges[1].interval], [[0.0, 4.0 - 5e-5], [0.0, 3.0 - 5e-8]]);
+    assert!(!curves_own_ends(&mut face, 1e-5), "nothing left to move");
+}
+
+/// A trim made over a curve's own ends is put back on the edge's interval: its ends to the bit, its
+/// inner knots by the same share.
+#[test]
+fn a_trim_is_put_back_on_its_edges_interval() {
+    let mut pc = Curve2::Spline { knots: vec![1.0, 1.0, 2.0, 3.0, 3.0], points: vec![[0.0, 0.0], [1.0, 5.0], [2.0, 0.0]] };
+    run_over(&mut pc, [1.0, 3.0], [1.0 + 1e-9, 2.9]);
+    let Curve2::Spline { knots, points } = pc else { panic!("a spline stays one") };
+    assert_eq!((knots[0], knots[1], knots[3], knots[4]), (1.0 + 1e-9, 1.0 + 1e-9, 2.9, 2.9));
+    assert!((knots[2] - 1.95).abs() < 1e-8, "{knots:?}");
+    assert_eq!(points, [[0.0, 0.0], [1.0, 5.0], [2.0, 0.0]]);
+}
