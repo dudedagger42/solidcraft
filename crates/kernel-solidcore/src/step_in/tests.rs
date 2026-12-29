@@ -3611,6 +3611,7 @@ fn check_job(body: &Body, name: &str, times: usize) -> checks::Job {
         face_numbers: None,
         refused: None,
         split_edges: 0,
+        unsewn: None,
     });
     checks::Job {
         item: 101,
@@ -3637,6 +3638,7 @@ fn part_jobs(body: &Body, placements: &[M4]) -> (Vec<checks::Job>, checks::Heals
         face_numbers: None,
         refused: None,
         split_edges: 0,
+        unsewn: None,
     });
     let mut jobs: Vec<checks::Job> = Vec::new();
     let mut of: HashMap<Option<[u64; 16]>, usize> = HashMap::new();
@@ -6672,49 +6674,68 @@ fn cube_with_a_face_twice() -> String {
            #900=FACE_OUTER_BOUND('',#894,.T.);\n#901=ADVANCED_FACE('',(#900),#898,.T.);\n"
 }
 
+/// The file of the solid `cube`, an exact part 'Box'.
+fn box_file(cube: &str) -> String {
+    let context = context(10, "(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))");
+    format!("{HEAD}{cube}{context}#9=ADVANCED_BREP_SHAPE_REPRESENTATION('Box',(#101),#10);\n{TAIL}")
+}
+
 /// A solid with a face written twice was left out as a whole: "the outer shell is not closed"
 /// (#43736). It comes in as surfaces now, the second copy beside the other five faces, which share
-/// their edges, and the warning says so.
+/// their edges, and the warning names it.
 #[test]
 fn a_face_that_cannot_be_sewn_comes_in_beside_the_others() {
-    let mut t = String::from(HEAD);
-    t += &cube_with_a_face_twice();
-    t += &context(10, "(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))");
-    t += "#9=ADVANCED_BREP_SHAPE_REPRESENTATION('Box',(#101),#10);\n";
-    t += TAIL;
-    let imp = step_import(&t).unwrap_or_else(|e| panic!("{e}"));
+    use solidcore_record::brep::{Loop, Shell};
+    let imp = step_import(&box_file(&cube_with_a_face_twice())).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(imp.bodies.len(), 1, "{:?}", imp.warnings);
     let open = &imp.bodies[0];
     assert!(open.body.is_surface() && !open.closed, "{:?}", imp.warnings);
-    let said = "imported as surfaces: the outer shell is not closed; faces joined to no other: 1 of 6";
+    let said = "imported as surfaces: the outer shell is not closed; faces joined to no other: 1 of 6 (#901)";
     assert!(imp.warnings.iter().any(|w| w.contains(said)), "{:?}", imp.warnings);
     assert_eq!((open.file_faces, open.body.face_count()), (6, 6), "{:?}", imp.warnings);
     // The five have 8 edges between two of them and 4 round the side that is missing.
     assert_eq!(open.body.edge_count(), 12 + 4);
+    let record = open.body.record();
     // The file's faces in each of the body's shells.
-    let mut shells: Vec<Vec<u64>> = (open.body.record().shells.iter())
+    let mut shells: Vec<Vec<u64>> = (record.shells.iter())
         .map(|s| match s {
-            solidcore_record::brep::Shell::Faces { faces, .. } => faces.iter().map(|f| open.face_origin[f.face as usize]).collect(),
+            Shell::Faces { faces, .. } => faces.iter().map(|f| open.face_origin[f.face as usize]).collect(),
             _ => Vec::new(),
         })
         .collect();
     shells.iter_mut().for_each(|s| s.sort_unstable());
     assert_eq!(shells, [vec![411, 431, 451, 471, 491], vec![901]]);
+    // Each is the file's face in its place: the plane its corners lie in, as (axis, where on it).
+    let places =
+        std::collections::HashMap::from([(411, (2, 0.0)), (431, (2, 1.0)), (451, (1, 0.0)), (471, (0, 1.0)), (491, (1, 1.0)), (901, (1, 0.0))]);
+    for (face, from) in record.faces.iter().zip(&open.face_origin) {
+        let (axis, at) = places[from];
+        let Loop::Edges { edges } = &face.loops[0] else { panic!("face #{from}") };
+        for v in edges.iter().flat_map(|u| record.edges[u.edge as usize].vertices) {
+            assert_eq!(record.vertices[v as usize].point[axis], at, "face #{from}");
+        }
+    }
     assert!(rel(measure(&open.body).unwrap().area, 6.0) < 1e-9, "{}", measure(&open.body).unwrap().area);
 }
 
 /// Where the file gives the part as a mesh too, the mesh comes in, as before, and not the exact
-/// solid's faces that do not join (#43736).
+/// solid's faces that do not join; where the mesh cannot be read, those do (#43736).
 #[test]
 fn a_mesh_comes_in_before_faces_that_cannot_be_sewn() {
     let exact = "#60=ADVANCED_BREP_SHAPE_REPRESENTATION('',(#101),#20);\n#61=SHAPE_DEFINITION_REPRESENTATION(#54,#60);\n";
     let text = tessellated_plate(MILLIMETRES, "TESSELLATED_SOLID('',(#781,#782,#783),#101)")
         .replace(TAIL, &format!("{}{exact}{TAIL}", cube_with_a_face_twice()));
+    let broken = text.replace("TESSELLATED_SOLID('',(#781,#782,#783),#101)", "TESSELLATED_SOLID('',(),#101)");
+    assert_ne!(broken, text);
     for workers in [1, 8] {
         let imp = step_import_with_workers(&text, workers).unwrap();
         assert_eq!(imp.bodies.len(), 1, "{:?}", imp.warnings);
         assert!(imp.bodies[0].body.is_mesh() && imp.bodies[0].closed);
-        assert!(imp.warnings.iter().any(|w| w.contains("not imported: the outer shell is not closed")), "{:?}", imp.warnings);
+        assert!(imp.warnings.iter().any(|w| w.ends_with("not imported: the outer shell is not closed")), "{:?}", imp.warnings);
+        let imp = step_import_with_workers(&broken, workers).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(imp.bodies.len(), 1, "{:?}", imp.warnings);
+        assert_eq!((imp.bodies[0].source_item, imp.bodies[0].body.face_count()), (101, 6), "{:?}", imp.warnings);
+        assert!(!imp.warnings.iter().any(|w| w.contains("#101") && w.contains("not imported")), "{:?}", imp.warnings);
     }
 }
 
@@ -10622,7 +10643,8 @@ fn an_imported_part_whose_check_fails_is_healed_where_it_is_read() {
     let faces = body.face_count();
     assert_eq!(faces, 8);
     let origin: Vec<u64> = (100..100 + faces as u64).collect();
-    let part = Part { body, closed: true, file_faces: faces, face_origin: origin.clone(), face_numbers: None, refused: None, split_edges: 0 };
+    let part =
+        Part { body, closed: true, file_faces: faces, face_origin: origin.clone(), face_numbers: None, refused: None, split_edges: 0, unsewn: None };
     let read = heal(&part, 7, None, None);
     assert_eq!(part.body.record(), &source, "the part read stays as it was");
     let Healed::Kept(part, note, check, face_source) = read else { panic!("kept") };
@@ -10662,7 +10684,16 @@ fn an_imported_part_whose_check_fails_is_healed_where_it_is_read() {
     // a part whose check passes is left as it is, with no note
     let clean = hair_step_body(3e-3, 1e-3);
     assert_eq!(crate::validation::failing_check(&clean).unwrap(), crate::validation::Checked::Passed);
-    let part = Part { body: clean, closed: true, file_faces: 8, face_origin: origin.clone(), face_numbers: None, refused: None, split_edges: 0 };
+    let part = Part {
+        body: clean,
+        closed: true,
+        file_faces: 8,
+        face_origin: origin.clone(),
+        face_numbers: None,
+        refused: None,
+        split_edges: 0,
+        unsewn: None,
+    };
     assert!(matches!(heal(&part, 7, None, None), Healed::NotKept));
 }
 
@@ -10774,8 +10805,16 @@ fn a_stopped_heal_changes_nothing() {
     let stop = solidcraft_smlib::stop::Stop::new();
     stop.stop();
     assert_eq!(stop.within(|| crate::heal_tolerance_defects(&hair)).err(), Some(KernelError::Heal(crate::HealFailure::Stopped)));
-    let part =
-        Part { closed: true, file_faces: 8, face_origin: (0..8).collect(), face_numbers: None, refused: None, split_edges: 0, body: hair.clone() };
+    let part = Part {
+        closed: true,
+        file_faces: 8,
+        face_origin: (0..8).collect(),
+        face_numbers: None,
+        refused: None,
+        split_edges: 0,
+        unsewn: None,
+        body: hair.clone(),
+    };
     assert!(matches!(stop.within(|| heal(&part, 7, None, None)), Healed::Stopped));
     assert_eq!(part.body.record(), &source);
     // In the import's checks: a stopped run heals nothing and says it was stopped.
