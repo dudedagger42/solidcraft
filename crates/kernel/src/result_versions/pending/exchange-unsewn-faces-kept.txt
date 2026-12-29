@@ -1,0 +1,1 @@
+exchange: a solid whose faces cannot be sewn together comes in as those faces side by side, where it was left out as a whole (#43736)

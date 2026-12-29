@@ -903,8 +903,9 @@ const MAX_LEFT_OUT_ROUNDS: usize = 8;
 /// 2. Where a refusal names no face of the solid: the faces that read alone, stitched by SMLib
 ///    into one surface body (their edges sewn at ten times their tolerance).
 ///
-/// Where SMLib cannot stitch them either, or there is no face to import, the solid stays refused
-/// with the reason it was: a B-rep SMLib refuses is never kept as a mesh of its faces.
+/// Where SMLib cannot stitch them either, the same faces side by side, none sewn to another
+/// ([`unsewn_part`]). Where there is no face to import, the solid stays refused with the reason it
+/// was. A B-rep SMLib refuses is never kept as a mesh of its faces.
 fn surface_part(ex: &Exchange, item: u64, units: Units, refused: Failure) -> std::result::Result<(Part, Vec<Note>), Failure> {
     let _span = solidcraft_profile::span("import", "step.refused_surfaces").arg("item", format_args!("#{item}"));
     let trims = &solidcraft_smlib::pcurves::SmlibImportTrims;
@@ -991,11 +992,17 @@ fn surface_part(ex: &Exchange, item: u64, units: Units, refused: Failure) -> std
         let why = why.split_once("first: ").map_or(why, |(_, rest)| rest);
         return Err(Failure { msg: format!("the solid's only face, #{}, cannot be made: {why}", f.face), ..refused });
     }
-    // Where SMLib cannot stitch them either, the solid is refused with the reason it was.
-    let part = stitched_part(&pieces, faces.len(), &refused.msg).map_err(|e| {
-        log::debug!(target: "step", "item #{item}: its faces not stitched ({e})");
-        refused
-    })?;
+    // Where SMLib cannot stitch them either, they are kept unsewn; the solid is refused with the
+    // reason it was only where that makes no body.
+    let part = stitched_part(&pieces, faces.len(), &refused.msg)
+        .or_else(|e| {
+            log::debug!(target: "step", "item #{item}: its faces not stitched ({e})");
+            unsewn_part(&pieces, faces.len(), &refused.msg)
+        })
+        .map_err(|e| {
+            log::debug!(target: "step", "item #{item}: its faces not kept side by side ({e})");
+            refused
+        })?;
     notes.extend(carried_on(&faces, &part.face_origin));
     Ok((part, notes))
 }
@@ -1041,9 +1048,28 @@ fn stitched_part(pieces: &[(u64, Body)], file_faces: usize, refused: &str) -> cr
     let tol = 10.0 * pieces.iter().map(|(_, b)| b.tolerance()).fold(0.0, f64::max);
     let bodies: Vec<&Body> = pieces.iter().map(|(_, b)| b).collect();
     let body = crate::surfaces::stitch_imported(&bodies, tol)?;
-    // Each stitched face is the one face of the piece it was sewn from.
+    let face_origin = piece_faces(&body, pieces)?;
+    let closed = !body.is_surface();
+    Ok(Part { body, closed, file_faces, face_origin, face_numbers: None, refused: Some(refused.to_string()), split_edges: 0 })
+}
+
+/// The one-face surface bodies `pieces` (each with its file face) as one surface body, each face a
+/// sheet of its own that shares no edge with another: what is left of a solid whose faces no
+/// stitch takes together (a face written twice, a wall inside the solid). `refused` is given on
+/// with a word on it.
+fn unsewn_part(pieces: &[(u64, Body)], file_faces: usize, refused: &str) -> crate::Result<Part> {
+    let bodies: Vec<Body> = pieces.iter().map(|(_, b)| b.clone()).collect();
+    let body = crate::ops::join_apart(&bodies)?.ok_or_else(|| KernelError::Failed("no faces to keep side by side".into()))?;
+    let face_origin = piece_faces(&body, pieces)?;
+    let refused = Some(format!("{refused}; its faces could not be sewn together and are not joined to each other"));
+    Ok(Part { body, closed: false, file_faces, face_origin, face_numbers: None, refused, split_edges: 0 })
+}
+
+/// The file face of each face of `body`, made of the one-face bodies `pieces`: each of its faces is
+/// the one face of a piece.
+fn piece_faces(body: &Body, pieces: &[(u64, Body)]) -> crate::Result<Vec<u64>> {
     let history = body.history().ok_or_else(|| KernelError::Failed("the stitch kept no history".into()))?;
-    let face_origin = history
+    history
         .faces
         .iter()
         .map(|f| match f.origins.as_slice() {
@@ -1052,9 +1078,7 @@ fn stitched_part(pieces: &[(u64, Body)], file_faces: usize, refused: &str) -> cr
         })
         .collect::<Option<Vec<u64>>>()
         .filter(|o| o.len() == body.face_count())
-        .ok_or_else(|| KernelError::Failed("a stitched face from no one face".into()))?;
-    let closed = !body.is_surface();
-    Ok(Part { body, closed, file_faces, face_origin, face_numbers: None, refused: Some(refused.to_string()), split_edges: 0 })
+        .ok_or_else(|| KernelError::Failed("a stitched face from no one face".into()))
 }
 
 /// Distinct parts each thread weighing an assembly's parts on its first fill is given at least.
