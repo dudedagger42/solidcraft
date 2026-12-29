@@ -16355,31 +16355,22 @@ fn probe_open(text: &str, cancel: f64) -> (f64, String) {
 
 #[test]
 fn probe_cancel_in_a_big_plate() {
-    let top = |x: f64, y: f64| [x, y, 0.0];
-    // The plate's corner beside the arc, or the vertex of one hole's rim, moved.
-    let cases = [
-        ("corner", 0.25, top(0.2, 0.0)),
-        ("corner", 0.25, top(0.24, 0.03)),
-        ("corner", 0.25, top(0.2, -0.1)),
-        ("hole", 0.25, top(0.0, 0.24)),
-        ("hole", 0.25, top(0.1, -0.2)),
-        ("corner", 1.0, top(0.9, 0.0)),
-    ];
+    // Two holes `gap` apart, the rim corner of one moved by `loose` into the other.
+    let cases = [(0.1, [0.24, 0.0]), (0.05, [0.1, 0.0]), (0.1, [0.2, 0.05]), (0.02, [0.05, 0.0])];
     std::thread::scope(|s| {
-        for (what, states, loose) in cases {
+        for (gap, loose) in cases {
             s.spawn(move || {
-                let mut text = probe_plate(55, states, if what == "corner" { loose } else { [0.0; 3] });
-                if what == "hole" {
-                    let from = "#1000001=CARTESIAN_POINT('',(8.0,105.0,10.0));";
-                    assert!(text.contains(from));
-                    text = text.replace(from, &format!("#1000001=CARTESIAN_POINT('',({:?},{:?},10.0));", 8.0 + loose[0], 105.0 + loose[1]));
-                }
+                let mut text = probe_plate(55, 0.25, [0.0; 3]);
+                let from = "#1000001=CARTESIAN_POINT('',(8.0,105.0,10.0));";
+                assert!(text.contains(from) && text.contains("(18.0,105.0,") && text.contains("(15.0,105.0,"));
+                text = text.replace(from, &format!("#1000001=CARTESIAN_POINT('',({:?},{:?},10.0));", 8.0 + loose[0], 105.0 + loose[1]));
+                text = text.replace("(18.0,105.0,", &format!("({:?},105.0,", 14.0 + gap)).replace("(15.0,105.0,", &format!("({:?},105.0,", 11.0 + gap));
                 let (whole, said) = probe_open(&text, 240.0);
-                println!("PROBE {what} {states} {loose:?} whole {whole:.2} s {said}");
-                for part in [0.25, 0.5, 0.75] {
+                println!("PROBE gap {gap} {loose:?} whole {whole:.2} s {said}");
+                for part in [0.3, 0.5, 0.7] {
                     let at = whole.min(240.0) * part;
                     let (took, said) = probe_open(&text, at);
-                    println!("PROBE {what} {states} {loose:?} cancel at {at:.1} stops after {:.2} s {}", took - at, said.chars().take(60).collect::<String>());
+                    println!("PROBE gap {gap} {loose:?} cancel at {at:.1} stops after {:.2} s {}", took - at, said.chars().take(60).collect::<String>());
                 }
             });
         }
