@@ -199,7 +199,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         _ => None,
     };
     // An Esc that closed the question about network locations in this frame isn't this one's too.
-    if !app.esc_handled && ctx.input(|x| x.key_pressed(egui::Key::Escape)) {
+    if ctx.input(|x| x.key_pressed(egui::Key::Escape)) {
         chosen = Some(Answer::NotNow);
         app.esc_handled = true;
     }
