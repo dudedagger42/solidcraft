@@ -3059,3 +3059,27 @@ fn whole_spline_requires_all_sides_to_be_accounted_for() {
     assert!(asm.whole_spline(&surface(false, true, true), &[]).is_ok());
     assert_eq!((asm.edges.len(), asm.vertices.len()), (1, 2));
 }
+
+/// #43651: asked again, a face's corner moves onto the end of the edge that waits for its pcurve
+/// there, and only where that end is within the tolerance: here 5e-8 mm off moves, 5e-5 mm stays.
+#[test]
+fn a_corner_moves_onto_its_edges_end_within_the_tolerance_only() {
+    let line = |x: f64, y: f64| BCurve::Line { start: [0.0; 3], end: [x, y, 0.0] };
+    let (open, known) = (line(4.0, 0.0), line(0.0, 3.0));
+    let surface = BSurface::Plane { origin: [0.0; 3], u_axis: [1.0, 0.0, 0.0], v_axis: [0.0, 1.0, 0.0] };
+    let edge = |curve, length, vertices| TrimEdge { curve, nurbs: None, interval: [0.0, length], vertices, tolerance: 1e-5 };
+    let pcurve = Curve2::Spline { knots: vec![0.0, 0.0, 3.0, 3.0], points: vec![[0.0, 0.0], [0.0, 3.0]] };
+    let mut face = TrimFace {
+        surface: &surface,
+        nurbs: None,
+        domain: [[0.0, 4.0], [0.0, 3.0]],
+        edges: vec![edge(&open, 4.0, [0, 1]), edge(&known, 3.0, [0, 2])],
+        vertices: vec![[5e-8, 0.0, 0.0], [4.0 - 5e-5, 0.0, 0.0], [0.0, 3.0 - 5e-8, 0.0]],
+        vertex_tolerances: vec![1e-5; 3],
+        loops: vec![vec![TrimUse { edge: 0, forward: true, pcurve: None }, TrimUse { edge: 1, forward: false, pcurve: Some(pcurve) }]],
+        tolerance: 1e-5,
+    };
+    assert!(corners_on_ends(&mut face, 1e-5));
+    assert_eq!(face.vertices, [[0.0, 0.0, 0.0], [4.0 - 5e-5, 0.0, 0.0], [0.0, 3.0 - 5e-8, 0.0]]);
+    assert!(!corners_on_ends(&mut face, 1e-5), "nothing left to move");
+}

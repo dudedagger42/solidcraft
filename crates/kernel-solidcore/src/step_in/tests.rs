@@ -16153,3 +16153,27 @@ fn each_narrow_side_goes_whatever_else_the_part_fails() {
         assert_eq!(issues.iter().any(|i| i.kind == IssueKind::NeedsRepair), faces == 7, "{off}: {issues:?}");
     }
 }
+
+/// #43651: a face on a torus whose edge along the tube's top runs 4e-8 mm past its corners at both
+/// ends. SMLib refused to make that edge's trim ("parameter ... is outside the domain"), and the
+/// face was left out. It comes in, with its corners where the file has them.
+#[test]
+fn a_torus_face_whose_edge_runs_past_its_corners_comes_in() {
+    let (bodies, issues) = healed_import(include_str!("../../../../tests/step-regressions/torus_face_edge_past_its_corners.step"));
+    assert!(issues.iter().all(|i| !matches!(i.kind, IssueKind::NeedsRepair | IssueKind::FaceLeftOut)), "{issues:?}");
+    assert_eq!(bodies.len(), 1, "{issues:?}");
+    let body = &bodies[0].body;
+    assert_eq!((body.face_count(), body.edge_count(), body.vertex_count()), (1, 4, 4));
+    let area = measure(body).unwrap().area;
+    assert!((area - 24.69296).abs() < 1e-4, "{area}");
+    let corners = [
+        [11.795973864047879, -5.305073182855696, 0.551448106104923],
+        [-11.795973863560459, -5.305073179405442, 0.5514480813922565],
+        [11.293174432467673, -5.078946167534464, 0.011806324955502805],
+        [-11.293174432568737, -5.078946167309742, 0.011806324955502805],
+    ];
+    let vertices = &body.record().vertices;
+    for c in corners {
+        assert!(vertices.iter().any(|v| v.point == c), "{c:?} moved: {vertices:?}");
+    }
+}
