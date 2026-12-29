@@ -38,6 +38,8 @@ use solidcore::query::face_normal_angle::{
     normal_angle_interval, normal_angle_interval_on_arcs, normal_angle_interval_on_rounds,
 };
 use solidcore::query::farthest_point::farthest_point;
+use solidcore::surface::implicit::plane_of_net;
+use solidcore::surface::surface::{Surface, SurfaceKind};
 use solidcore::topology::brep::mirror::transform_matrix;
 use solidcore::topology::brep::p3::{
     brep_copy_mapped, merge_brep, notify_serial, topology_ref, with_kernel_callbacks,
@@ -4020,7 +4022,7 @@ fn plane_normal(
     let b = brep.get();
     let surface = face::surface(b, f)?
         .ok_or_else(|| solidcore::SolidError::null_pointer("ops::face_plane_normal"))?;
-    if !surface.is_planar(k, face::tolerance(b, f)?)?.is_planar {
+    if !surface.is_planar(k, face::tolerance(b, f)?)?.is_planar && !on_a_plane(k, surface)? {
         return Ok(Ok(None));
     }
     let Some(&e) = face::edges(b, f, None, false, None)?.first() else {
@@ -4035,6 +4037,18 @@ fn plane_normal(
         value: array(n.value),
         bound: n.bound,
     })))
+}
+
+/// Whether the control points of a B-spline `surface` prove it lies in one plane
+/// ([`plane_of_net`]). `Surface::is_planar` measures them in a box whose axes it takes from a few
+/// of the surface's directions, and on a flat ring that lies askew to the world's axes (the end of
+/// a thickened tube) the box is not square to the ring, so it finds it thick
+/// (tangency-labs/solidcraft#43236).
+fn on_a_plane(k: &Kernel, surface: &Surface) -> solidcore::Result<bool> {
+    match surface.kind_with_nurb(k)? {
+        SurfaceKind::BSpline(net) => Ok(plane_of_net(net)?.is_some()),
+        _ => Ok(false),
+    }
 }
 
 pub(crate) fn outer_faceuse(b: &Brep, f: FaceId) -> solidcore::Result<Result<FaceuseId>> {

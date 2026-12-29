@@ -9040,6 +9040,30 @@ mod tests {
         }
     }
 
+    /// #43236: a circle of radius 4 turned part-way about an axis 25 mm from its centre, thickened
+    /// 2 mm out: a bent tube with a flat ring at each end, square to its path there. Both rings are
+    /// found flat at every angle, facing out of the tube, and the curved walls are not. An end at
+    /// 120 degrees was a flat B-spline face the kernel didn't find flat.
+    #[test]
+    fn a_bent_tubes_end_rings_are_flat_at_every_angle() {
+        let circle = vec![Seg2::Arc { center: Vec2::new(30.0, 25.0), radius: 4.0, start: 0.0, sweep: std::f64::consts::TAU }];
+        let (origin, axis) = (Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0));
+        for (start, sweep) in [(0.0, 30.0), (0.0, 90.0), (0.0, 120.0), (0.0, 200.0), (0.0, -120.0), (-30.0, 150.0), (-47.0, 94.0)] {
+            let sheet =
+                revolve_sheet(&Plane::XY, std::slice::from_ref(&circle), origin, axis, f64::to_radians(start), f64::to_radians(sweep)).unwrap();
+            let tube = thicken(&sheet, 2.0, false).unwrap();
+            let flat: Vec<_> = (0..tube.face_count()).filter_map(|i| tube.planar_face(i)).collect();
+            assert_eq!((tube.face_count(), flat.len()), (4, 2), "{start} to {sweep}: two walls, two rings");
+            for (at, out) in [(start, -f64::signum(sweep)), (start + sweep, f64::signum(sweep))] {
+                let (s, c) = (f64::to_radians(at).det_sin(), f64::to_radians(at).det_cos());
+                // The way the ring's centre moves as the angle grows, and the ring's plane, through the axis.
+                let along = Vec3::new(0.0, -s, c) * out;
+                let found = flat.iter().any(|p| (p.normal() - along).len() < 1e-9 && p.origin.dot(along).abs() < 1e-9);
+                assert!(found, "{start} to {sweep}, the end at {at}: {flat:?}");
+            }
+        }
+    }
+
     /// A flat patch whose outline has a half circle: the 10 x 10 square with a half disc of radius 5
     /// on its top side (the arc from (10, 10) over (5, 15) to (0, 10)). Thickened 2 (and half each
     /// way), the solid is the prism of that outline, not of the chord polygon the arc spans.
