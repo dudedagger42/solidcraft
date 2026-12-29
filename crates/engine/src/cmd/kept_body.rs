@@ -115,6 +115,8 @@ struct Hidden {
     bodies: Vec<ModelBody>,
     /// Every body they build and every body of the finished model, by name.
     names: BTreeSet<String>,
+    /// Those features, suppressed ones too.
+    steps: BTreeSet<u64>,
     /// The body is what they build, not a stand-in for a result the file left out.
     known: bool,
 }
@@ -311,18 +313,21 @@ impl Session {
     /// Keep what the Remove features of kept bodies take away as opening listed it
     /// ([`super::open_saved_model`]): the rebuilt body and the pieces a cut splits off it. A piece an
     /// edit has just split off would stand in the kept body, and one that is gone would fail the
-    /// Remove, which leaves the whole rebuilt body there. A piece that was a body of its own before
-    /// the edit stays one, as does one that an earlier edit took away and this one brings back.
-    /// Where the design was opened with a feature suppressed, that was never seen: a piece that comes
-    /// back with it is hidden only where it lies in the kept body, since hiding any other would lose
-    /// it. Part of the edit's own undo step, so called with the edit evaluated and before anything
-    /// else is done.
+    /// Remove, which leaves the whole rebuilt body there. Any other body listed stays listed while it
+    /// is gone, with the mark that makes this no error ([`solidcraft_doc::Feature::added_by_open`]):
+    /// when its feature is switched on again, nothing else tells that the kept body contains it
+    /// (#44254). A body that a feature added since makes under that name is not it. A piece that was
+    /// a body of its own before the edit stays one, as does one that an earlier edit took away and
+    /// this one brings back. Where the design was opened with a feature suppressed, that was never
+    /// seen: a piece that comes back with it is hidden only where it lies in the kept body, since
+    /// hiding any other would lose it. Part of the edit's own undo step, so called with the edit
+    /// evaluated and before anything else is done.
     pub(crate) fn hide_split_pieces(&mut self) {
         if self.provisional || self.live_links.is_some() || self.model.is_stale() || self.kept_watch.traversals != self.history_traversals {
             return;
         }
         self.hide_built_again();
-        let mut lists: Vec<(u64, Vec<BodyName>)> = Vec::new();
+        let mut lists: Vec<(u64, Vec<BodyName>, bool)> = Vec::new();
         for k in kept_as_saved(&self.doc) {
             let (Some(remove), Some(seen)) = (k.remove, self.kept_watch.hidden.get(&k.base)) else { continue };
             let Some(FeatureKind::Remove { bodies: listed, body_features }) = self.doc.feature(remove).map(|f| &f.kind) else { continue };
@@ -341,7 +346,14 @@ impl Session {
             if state.body(&k.rebuilt).is_none() {
                 continue;
             }
-            let mut now: Vec<BodyName> = listed.iter().filter(|b| state.body(&b.0).is_some()).cloned().collect();
+            let stays = |name: &BodyName| match state.body(&name.0) {
+                Some(b) => seen.names.contains(&b.name) || seen.steps.contains(&b.feature),
+                // A piece of a listed body is found again below.
+                None => {
+                    !seen.bodies.iter().any(|b| b.name == name.0 && b.split_from.as_ref().is_some_and(|parent| listed.iter().any(|n| n.0 == *parent)))
+                }
+            };
+            let mut now: Vec<BodyName> = listed.iter().filter(|b| b.0 == k.rebuilt || stays(b)).cloned().collect();
             // Built again, where only others were taken away.
             if !now.iter().any(|b| b.0 == k.rebuilt) {
                 now.push(BodyName(k.rebuilt.clone()));
@@ -356,15 +368,21 @@ impl Session {
                 let Some(split) = split else { break };
                 now.push(BodyName(split.name.clone()));
             }
-            if now != *listed {
-                lists.push((remove, now));
+            let gone = now.iter().any(|b| state.body(&b.0).is_none());
+            if now != *listed || gone && self.doc.feature(remove).is_some_and(|f| f.added_by_open.is_none()) {
+                lists.push((remove, now, gone));
             }
         }
         if lists.is_empty() {
             return;
         }
-        for (remove, now) in lists {
-            if let Some(FeatureKind::Remove { bodies, .. }) = self.doc_mut().feature_mut(remove).map(|f| &mut f.kind) {
+        for (remove, now, gone) in lists {
+            let Some(f) = self.doc_mut().feature_mut(remove) else { continue };
+            if gone {
+                // Designs saved before the mark have none.
+                f.added_by_open.get_or_insert_default();
+            }
+            if let FeatureKind::Remove { bodies, .. } = &mut f.kind {
                 *bodies = now;
             }
         }
@@ -542,6 +560,7 @@ impl Session {
                 inputs,
                 bodies: listed.into_iter().filter_map(|name| state.body(name)).cloned().collect(),
                 names: state.bodies.iter().chain(&shown.bodies).map(|b| b.name.clone()).collect(),
+                steps: earlier.iter().map(|r| r.id).collect(),
                 known,
             };
             if known && let Some(body) = state.body(&k.rebuilt) {

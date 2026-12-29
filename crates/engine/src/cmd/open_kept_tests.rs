@@ -1214,6 +1214,101 @@ fn a_piece_comes_back_in_a_design_opened_with_its_cut_suppressed() {
     crate::wait_for_kept_designs();
 }
 
+/// A body hidden behind a kept one is hidden again when the feature that makes it is suppressed and
+/// brought back, or has a size changed and set back: the kept body contains it, so it would be in the
+/// design twice (#44254). Also after Undo and Redo, in a design saved with the feature suppressed or
+/// the size changed, and in one whose Remove feature has no mark, as designs saved before it have.
+/// The volumes are those the designs were saved with.
+#[test]
+fn a_body_in_a_kept_one_stays_hidden_when_its_feature_comes_back() {
+    let suppress = |feature: &str| [true, false].map(|off| ("timeline.suppress", json!({"feature": feature, "suppressed": off})));
+    let length = ["11", "10"].map(|length| ("timeline.edit", json!({"feature": "Box1", "set": {"length": length}})));
+    let hex = include_bytes!("../tests/fixtures/hex-pin-through-sleeve-0.70.0.sc").as_slice();
+    let tilted = include_bytes!("../tests/fixtures/tilted-pin-through-sleeve-0.70.0.sc").as_slice();
+    let merged = include_bytes!("../tests/fixtures/join-targets-merged-0.70.0.sc").as_slice();
+    let joined = include_bytes!("../tests/fixtures/notch-tip-parted-then-joined-0.70.0.sc").as_slice();
+    let moved = include_bytes!("../tests/fixtures/notch-tip-parted-then-joined-and-moved-0.70.0.sc").as_slice();
+    let beside = include_bytes!("../tests/fixtures/notch-tip-parted-beside-another-0.70.0.sc").as_slice();
+    let one = |name: &'static str, volume: f64| vec![(name, volume)];
+    let cases = [
+        (hex, suppress("Cylinder2"), one("A", 8302.475)),
+        (tilted, suppress("Cylinder1"), one("A", 8696.52)),
+        (tilted, suppress("Cylinder2"), one("A", 8696.52)),
+        (merged, suppress("Cylinder1"), one("A", 37819.47)),
+        (joined, suppress("N1"), one("Block", 55.59)),
+        (joined, suppress("Extrude1"), one("Block", 55.59)),
+        (joined, suppress("Box2"), one("Block", 55.59)),
+        (moved, suppress("ST2"), one("Block", 50.88)),
+        (moved, suppress("E2"), one("Block", 50.88)),
+        (beside, length, vec![("Block", 36.25), ("Block (1)", 7.56)]),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    for (file, [away, back], want) in &cases {
+        let as_opened = |s: &Session, when: &str| {
+            let mut now = volumes(s);
+            now.sort_by(|a, b| a.0.cmp(&b.0));
+            let same = now.len() == want.len() && now.iter().zip(want).all(|(a, b)| a.0 == b.0 && (a.1 - b.1).abs() < 1e-2);
+            assert!(same, "{when}, {}: {now:?}, not {want:?}", away.1);
+        };
+        let run = |s: &mut Session, step: &(&str, Value)| {
+            s.execute(step.0, &step.1).unwrap();
+        };
+        let path = dir.path().join("design.sc");
+        std::fs::write(&path, file).unwrap();
+        for marked in [true, false] {
+            let mut s = Session::default();
+            s.execute("doc.open", &json!({"path": path})).unwrap();
+            as_opened(&s, "opened");
+            if !marked {
+                for k in s.kept_as_saved() {
+                    s.doc_mut().feature_mut(k.remove.unwrap()).unwrap().added_by_open = None;
+                }
+                s.refresh();
+            }
+            for round in 0..2 {
+                run(&mut s, away);
+                run(&mut s, back);
+                as_opened(&s, &format!("marked {marked}, round {round}"));
+            }
+            s.execute("edit.undo", &json!({})).unwrap();
+            s.execute("edit.redo", &json!({})).unwrap();
+            as_opened(&s, "redone");
+            s.execute("edit.undo", &json!({})).unwrap();
+            run(&mut s, back);
+            as_opened(&s, "back after an undo");
+
+            run(&mut s, away);
+            let saved = dir.path().join("away.sc");
+            s.execute("file.save_as", &json!({"path": saved})).unwrap();
+            let mut again = Session::default();
+            again.execute("doc.open", &json!({"path": saved})).unwrap();
+            run(&mut again, back);
+            as_opened(&again, &format!("marked {marked}, opened again"));
+        }
+    }
+    crate::wait_for_kept_designs();
+}
+
+/// A new body may take the name of a hidden one whose feature is suppressed: it is the user's, and
+/// is not hidden for its name (#44254). `B` is the sleeve `Cylinder1` makes; the new cube has 1000 mm³.
+#[test]
+fn a_new_body_is_not_hidden_for_the_name_of_a_suppressed_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("hex.sc");
+    std::fs::write(&path, include_bytes!("../tests/fixtures/hex-pin-through-sleeve-0.70.0.sc")).unwrap();
+    let mut s = Session::default();
+    s.execute("doc.open", &json!({"path": path})).unwrap();
+    s.execute("timeline.suppress", &json!({"feature": "Cylinder1", "suppressed": true})).unwrap();
+    let before = s.doc.feature_index(s.kept_as_saved()[0].remove.unwrap()).unwrap();
+    s.execute("timeline.rollback", &json!({"position": before})).unwrap();
+    s.execute("solid.box", &json!({"corner": [100, 0, 0], "length": 10, "width": 10, "height": 10, "body_name": "B"})).unwrap();
+    s.execute("timeline.rollback", &json!({"position": "end"})).unwrap();
+    let mut now: Vec<f64> = volumes(&s).into_iter().map(|(_, volume)| volume).collect();
+    now.sort_by(f64::total_cmp);
+    assert!(now.len() == 2 && (now[0] - 1000.0).abs() < 1e-6 && (now[1] - 8302.475).abs() < 1e-2, "{:?}", volumes(&s));
+    crate::wait_for_kept_designs();
+}
+
 /// What was put on the faces of a kept body follows to the rebuilt one: a sketch on its top face
 /// with a boss, and that face's colour, though an edit made the face longer since. The fixture is a
 /// 40 x 40 x 10 plate saved by 0.67.0 whose chamfered bore this version rebuilds differently.
