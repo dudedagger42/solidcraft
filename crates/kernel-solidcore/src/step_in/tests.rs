@@ -3611,6 +3611,7 @@ fn check_job(body: &Body, name: &str, times: usize) -> checks::Job {
         face_numbers: None,
         refused: None,
         split_edges: 0,
+        unsewn: None,
     });
     checks::Job {
         item: 101,
@@ -3637,6 +3638,7 @@ fn part_jobs(body: &Body, placements: &[M4]) -> (Vec<checks::Job>, checks::Heals
         face_numbers: None,
         refused: None,
         split_edges: 0,
+        unsewn: None,
     });
     let mut jobs: Vec<checks::Job> = Vec::new();
     let mut of: HashMap<Option<[u64; 16]>, usize> = HashMap::new();
@@ -6657,6 +6659,191 @@ fn an_open_shell_the_sewing_leaves_open_is_read_as_a_sheet_with_all_its_faces() 
     assert!(!imp.warnings.iter().any(|w| w.contains("left out")), "{:?}", imp.warnings);
     // Five unit faces, each once.
     assert!(rel(measure(&open.body).unwrap().area, 5.0) < 1e-9, "{}", measure(&open.body).unwrap().area);
+}
+
+/// A planar face: its corners in order, and which way its plane faces.
+type Flat = ([[i32; 3]; 4], [i32; 3]);
+
+/// The faces of the box 40 x 30 x 20: below, above, y = 0, y = 30, x = 0 and x = 40.
+const BOX_FLATS: [Flat; 6] = [
+    ([[0, 0, 0], [0, 30, 0], [40, 30, 0], [40, 0, 0]], [0, 0, -1]),
+    ([[0, 0, 20], [40, 0, 20], [40, 30, 20], [0, 30, 20]], [0, 0, 1]),
+    ([[0, 0, 0], [40, 0, 0], [40, 0, 20], [0, 0, 20]], [0, -1, 0]),
+    ([[0, 30, 0], [0, 30, 20], [40, 30, 20], [40, 30, 0]], [0, 1, 0]),
+    ([[0, 0, 0], [0, 0, 20], [0, 30, 20], [0, 30, 0]], [-1, 0, 0]),
+    ([[40, 0, 0], [40, 30, 0], [40, 30, 20], [40, 0, 20]], [1, 0, 0]),
+];
+
+/// `flat` once more, facing the other way.
+fn turned((mut corners, n): Flat) -> Flat {
+    corners.reverse();
+    (corners, n.map(|x| -x))
+}
+
+/// The solid #101 of the faces `flats`, which share each edge between the same two corners, each
+/// face with a plane of its own from its first corner; and the faces' numbers.
+fn flat_solid(flats: &[Flat]) -> (String, Vec<u64>) {
+    fn add(s: &mut String, next: &mut u64, entity: &str) -> u64 {
+        *next += 1;
+        *s += &format!("#{next}={entity};\n");
+        *next
+    }
+    let (mut s, mut next) = (String::new(), 2000);
+    let xyz = |p: [i32; 3]| format!("({}.,{}.,{}.)", p[0], p[1], p[2]);
+    let step = |a: [i32; 3], b: [i32; 3]| [0, 1, 2].map(|k| (b[k] - a[k]).signum());
+    let mut corners: HashMap<[i32; 3], u64> = HashMap::new();
+    let mut edges: HashMap<[[i32; 3]; 2], u64> = HashMap::new();
+    let mut faces = Vec::new();
+    for (ring, n) in flats {
+        let mut uses = Vec::new();
+        for k in 0..4 {
+            let (a, b) = (ring[k], ring[(k + 1) % 4]);
+            let known = edges.get(&[a, b]).map(|e| (*e, "T")).or_else(|| edges.get(&[b, a]).map(|e| (*e, "F")));
+            let (edge, way) = known.unwrap_or_else(|| {
+                let [from, to] = [a, b].map(|p| {
+                    *corners.entry(p).or_insert_with(|| {
+                        let point = add(&mut s, &mut next, &format!("CARTESIAN_POINT('',{})", xyz(p)));
+                        add(&mut s, &mut next, &format!("VERTEX_POINT('',#{point})"))
+                    })
+                });
+                let start = add(&mut s, &mut next, &format!("CARTESIAN_POINT('',{})", xyz(a)));
+                let along = add(&mut s, &mut next, &format!("DIRECTION('',{})", xyz(step(a, b))));
+                let along = add(&mut s, &mut next, &format!("VECTOR('',#{along},1.)"));
+                let line = add(&mut s, &mut next, &format!("LINE('',#{start},#{along})"));
+                let edge = add(&mut s, &mut next, &format!("EDGE_CURVE('',#{from},#{to},#{line},.T.)"));
+                edges.insert([a, b], edge);
+                (edge, "T")
+            });
+            uses.push(format!("#{}", add(&mut s, &mut next, &format!("ORIENTED_EDGE('',*,*,#{edge},.{way}.)"))));
+        }
+        let outline = add(&mut s, &mut next, &format!("EDGE_LOOP('',({}))", uses.join(",")));
+        let bound = add(&mut s, &mut next, &format!("FACE_OUTER_BOUND('',#{outline},.T.)"));
+        let origin = add(&mut s, &mut next, &format!("CARTESIAN_POINT('',{})", xyz(ring[0])));
+        let normal = add(&mut s, &mut next, &format!("DIRECTION('',{})", xyz(*n)));
+        let x = add(&mut s, &mut next, &format!("DIRECTION('',{})", xyz(step(ring[0], ring[1]))));
+        let frame = add(&mut s, &mut next, &format!("AXIS2_PLACEMENT_3D('',#{origin},#{normal},#{x})"));
+        let plane = add(&mut s, &mut next, &format!("PLANE('',#{frame})"));
+        faces.push(add(&mut s, &mut next, &format!("ADVANCED_FACE('',(#{bound}),#{plane},.T.)")));
+    }
+    let list = faces.iter().map(|f| format!("#{f}")).collect::<Vec<_>>().join(",");
+    s += &format!("#100=CLOSED_SHELL('',({list}));\n#101=MANIFOLD_SOLID_BREP('Cube',#100);\n");
+    (s, faces)
+}
+
+/// The box without its x = 0 face and with the y = 0 face beside it twice, the second, last, facing
+/// the other way: no stitch takes all six faces.
+fn box_with_a_face_twice() -> (String, Vec<u64>) {
+    let [below, above, front, back, _, right] = BOX_FLATS;
+    flat_solid(&[below, above, front, back, right, turned(front)])
+}
+
+/// The file of the solid `cube`, an exact part 'Box'.
+fn box_file(cube: &str) -> String {
+    let context = context(10, "(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))");
+    format!("{HEAD}{cube}{context}#9=ADVANCED_BREP_SHAPE_REPRESENTATION('Box',(#101),#10);\n{TAIL}")
+}
+
+/// A solid with a face written twice was left out as a whole: "the outer shell is not closed"
+/// (#43736). It comes in as surfaces now, the second copy beside the other five faces, which share
+/// their edges, and the warning names it.
+#[test]
+fn a_face_that_cannot_be_sewn_comes_in_beside_the_others() {
+    use solidcore_record::brep::{Loop, Shell};
+    let (solid, ids) = box_with_a_face_twice();
+    let imp = step_import(&box_file(&solid)).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(imp.bodies.len(), 1, "{:?}", imp.warnings);
+    let open = &imp.bodies[0];
+    assert!(open.body.is_surface() && !open.closed, "{:?}", imp.warnings);
+    let said = format!("imported as surfaces: the outer shell is not closed; faces joined to no other: 1 of 6 (#{})", ids[5]);
+    assert!(imp.warnings.iter().any(|w| w.contains(&said)), "{:?}", imp.warnings);
+    assert_eq!((open.file_faces, open.body.face_count()), (6, 6), "{:?}", imp.warnings);
+    // The five have 8 edges between two of them and 4 round the side that is missing.
+    assert_eq!(open.body.edge_count(), 12 + 4);
+    let record = open.body.record();
+    // The file's faces in each of the body's shells.
+    let mut shells: Vec<Vec<u64>> = (record.shells.iter())
+        .map(|s| match s {
+            Shell::Faces { faces, .. } => faces.iter().map(|f| open.face_origin[f.face as usize]).collect(),
+            _ => Vec::new(),
+        })
+        .collect();
+    shells.iter_mut().for_each(|s| s.sort_unstable());
+    assert_eq!(shells, [ids[..5].to_vec(), vec![ids[5]]]);
+    // Each is the file's face in its place: the plane its corners lie in, as (axis, where on it).
+    let places = [(2, 0.0), (2, 20.0), (1, 0.0), (1, 30.0), (0, 40.0), (1, 0.0)];
+    for (face, from) in record.faces.iter().zip(&open.face_origin) {
+        let (axis, at) = places[ids.iter().position(|id| id == from).unwrap()];
+        let Loop::Edges { edges } = &face.loops[0] else { panic!("face #{from}") };
+        for v in edges.iter().flat_map(|u| record.edges[u.edge as usize].vertices) {
+            assert_eq!(record.vertices[v as usize].point[axis], at, "face #{from}");
+        }
+    }
+    // Without x = 0 (30 x 20), and y = 0 (40 x 20) once more.
+    let area = f64::from(2 * (40 * 30 + 40 * 20 + 30 * 20) - 30 * 20 + 40 * 20);
+    assert!(rel(measure(&open.body).unwrap().area, area) < 1e-9, "{}", measure(&open.body).unwrap().area);
+}
+
+/// Two boxes side by side in one shell, each with its own face between them, the second twice.
+fn two_boxes_with_one_twice() -> (String, Vec<u64>) {
+    let beside = BOX_FLATS.map(|(corners, n)| (corners.map(|[x, y, z]| [x + 40, y, z]), n));
+    flat_solid(&[&BOX_FLATS[..], &beside[..], &beside[..]].concat())
+}
+
+/// Where the other faces close without those that cannot be sewn, they are the solid (#43736).
+#[test]
+fn faces_that_cannot_be_sewn_are_left_out_of_a_solid_that_closes() {
+    let (solid, ids) = two_boxes_with_one_twice();
+    let imp = step_import(&box_file(&solid)).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(imp.bodies.len(), 1, "{:?}", imp.warnings);
+    let body = &imp.bodies[0];
+    assert!(body.closed && !body.body.is_surface(), "{:?}", imp.warnings);
+    assert!(rel(measure(&body.body).unwrap().volume, f64::from(2 * 40 * 30 * 20)) < 1e-9, "{:?}", imp.warnings);
+    assert!(!imp.warnings.iter().any(|w| w.contains("imported as surfaces")), "{:?}", imp.warnings);
+    // Every face of the file is in the solid or named as left out.
+    for id in ids {
+        let named = imp.warnings.iter().any(|w| w.contains(&format!("left out: face #{id}:")));
+        assert!(named != body.face_origin.contains(&id), "face #{id}: {:?}", imp.warnings);
+    }
+}
+
+/// Where the file gives the part as a mesh too, the mesh comes in, as before, and not what can be
+/// sewn of the exact solid; where the mesh cannot be read, that does (#43736).
+#[test]
+fn a_mesh_comes_in_before_faces_that_cannot_be_sewn() {
+    let exact = "#60=ADVANCED_BREP_SHAPE_REPRESENTATION('',(#101),#20);\n#61=SHAPE_DEFINITION_REPRESENTATION(#54,#60);\n";
+    for (solid, closed) in [(box_with_a_face_twice().0, false), (two_boxes_with_one_twice().0, true)] {
+        let text = tessellated_plate(MILLIMETRES, "TESSELLATED_SOLID('',(#781,#782,#783),#101)").replace(TAIL, &format!("{solid}{exact}{TAIL}"));
+        let broken = text.replace("TESSELLATED_SOLID('',(#781,#782,#783),#101)", "TESSELLATED_SOLID('',(),#101)");
+        assert_ne!(broken, text);
+        for workers in [1, 8] {
+            let imp = step_import_with_workers(&text, workers).unwrap();
+            assert_eq!(imp.bodies.len(), 1, "{:?}", imp.warnings);
+            assert!(imp.bodies[0].body.is_mesh() && imp.bodies[0].closed);
+            assert_eq!(imp.warnings.iter().filter(|w| w.contains("not imported: ")).count(), 1, "{:?}", imp.warnings);
+            assert!(!imp.warnings.iter().any(|w| w.contains("joined to no other") || w.contains("left out")), "{:?}", imp.warnings);
+            let imp = step_import_with_workers(&broken, workers).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(imp.bodies.len(), 1, "{:?}", imp.warnings);
+            assert_eq!((imp.bodies[0].source_item, imp.bodies[0].closed), (101, closed), "{:?}", imp.warnings);
+            assert!(!imp.warnings.iter().any(|w| w.contains("solid 'Cube': not imported")), "{:?}", imp.warnings);
+        }
+    }
+}
+
+/// Two parts of one representation, only one of them with a mesh as an alternative: that one comes
+/// in as its mesh and the other as what can be sewn, whichever the file gives first (#43736).
+#[test]
+fn a_part_with_an_alternative_does_not_take_the_faces_another_part_keeps() {
+    let block = shaped_block(MILLIMETRES, &[EXACT, LOD_1, LOD_1_IS_ALTERNATIVE]);
+    let block = block.replace(&cube_entities(), &box_with_a_face_twice().0);
+    for other in [40, 900] {
+        let part = format!("{}#{}=SHAPE_DEFINITION_REPRESENTATION(#{},#60);\n", product(other, "Other"), other + 6, other + 4);
+        for workers in [1, 8] {
+            let imp = step_import_with_workers(&block.replace(TAIL, &format!("{part}{TAIL}")), workers).unwrap();
+            let mut came: Vec<(bool, u64)> = imp.bodies.iter().map(|b| (b.body.is_mesh(), b.source_item)).collect();
+            came.sort_unstable();
+            assert_eq!(came, [(false, 101), (true, 770)], "other part #{other}: {:?}", imp.warnings);
+        }
+    }
 }
 
 /// Booleans and blends build the same body every time, so an export is byte-identical from
@@ -10563,7 +10750,8 @@ fn an_imported_part_whose_check_fails_is_healed_where_it_is_read() {
     let faces = body.face_count();
     assert_eq!(faces, 8);
     let origin: Vec<u64> = (100..100 + faces as u64).collect();
-    let part = Part { body, closed: true, file_faces: faces, face_origin: origin.clone(), face_numbers: None, refused: None, split_edges: 0 };
+    let part =
+        Part { body, closed: true, file_faces: faces, face_origin: origin.clone(), face_numbers: None, refused: None, split_edges: 0, unsewn: None };
     let read = heal(&part, 7, None, None);
     assert_eq!(part.body.record(), &source, "the part read stays as it was");
     let Healed::Kept(part, note, check, face_source) = read else { panic!("kept") };
@@ -10603,7 +10791,16 @@ fn an_imported_part_whose_check_fails_is_healed_where_it_is_read() {
     // a part whose check passes is left as it is, with no note
     let clean = hair_step_body(3e-3, 1e-3);
     assert_eq!(crate::validation::failing_check(&clean).unwrap(), crate::validation::Checked::Passed);
-    let part = Part { body: clean, closed: true, file_faces: 8, face_origin: origin.clone(), face_numbers: None, refused: None, split_edges: 0 };
+    let part = Part {
+        body: clean,
+        closed: true,
+        file_faces: 8,
+        face_origin: origin.clone(),
+        face_numbers: None,
+        refused: None,
+        split_edges: 0,
+        unsewn: None,
+    };
     assert!(matches!(heal(&part, 7, None, None), Healed::NotKept));
 }
 
@@ -10715,8 +10912,16 @@ fn a_stopped_heal_changes_nothing() {
     let stop = solidcraft_smlib::stop::Stop::new();
     stop.stop();
     assert_eq!(stop.within(|| crate::heal_tolerance_defects(&hair)).err(), Some(KernelError::Heal(crate::HealFailure::Stopped)));
-    let part =
-        Part { closed: true, file_faces: 8, face_origin: (0..8).collect(), face_numbers: None, refused: None, split_edges: 0, body: hair.clone() };
+    let part = Part {
+        closed: true,
+        file_faces: 8,
+        face_origin: (0..8).collect(),
+        face_numbers: None,
+        refused: None,
+        split_edges: 0,
+        unsewn: None,
+        body: hair.clone(),
+    };
     assert!(matches!(stop.within(|| heal(&part, 7, None, None)), Healed::Stopped));
     assert_eq!(part.body.record(), &source);
     // In the import's checks: a stopped run heals nothing and says it was stopped.
