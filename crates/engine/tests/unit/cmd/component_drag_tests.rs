@@ -847,8 +847,8 @@ fn capture_position_of_a_driven_and_moved_part_brings_earlier_cuts_back() {
     drive(&mut s, 90.0);
     run(&mut s, "occurrence.move", json!({"occurrence": "B:1", "translate": [0, 0, 7], "capture": false}));
     run(&mut s, "component.capture_position", json!({}));
-    let volume = volume_of_b(&mut s);
-    assert!((volume - 7250.0).abs() < 1e-6, "{volume}");
+    assert_at(&mut s, 90.0);
+    assert_at(&mut reopened(&s), 90.0);
 }
 
 /// A design saved before the parts' timeline starts were kept has only the joint's: its next move
@@ -917,4 +917,107 @@ fn a_linked_joint_is_captured_with_the_one_it_follows() {
     assert!(!s.has_uncaptured_positions(), "the follower is captured too");
     let x = |s: &Session, name: &str| s.doc.occurrences.iter().find(|o| o.name == name).unwrap().transform[3][0];
     assert!((x(&s, "Left:1") - 12.0).abs() < 1e-6 && (x(&s, "Right:1") - 12.0).abs() < 1e-6);
+}
+
+/// [`slotted_boxes_on_a_hinge`] with B turned and captured, then a box C beside it, one slot across
+/// both (750 mm³ of C's 8,000), and C hinged to B on a pin that C got after the slot.
+fn a_part_joined_after_a_capture() -> Session {
+    let mut s = slotted_boxes_on_a_hinge(false);
+    drive(&mut s, 90.0);
+    run(&mut s, "component.capture_position", json!({}));
+    for (command, params) in [
+        ("component.create", json!({"name": "C", "parent": "root", "activate": true})),
+        ("solid.box", json!({"length": 20, "width": 20, "height": 20, "corner": [40, 15, 0], "body_name": "CubeC"})),
+        ("sketch.create", json!({"plane": {"x_dir": [1, 0, 0], "y_dir": [0, 1, 0], "origin": [0, 0, 20]}, "name": "SecondCut"})),
+        ("sketch.rectangle.two_point", json!({"p0": [25, 20], "p1": [55, 30]})),
+        ("sketch.finish", json!({})),
+        ("solid.extrude", json!({"sketch": "SecondCut", "distance": 5, "direction": "negative", "operation": "cut", "targets": ["CubeB", "CubeC"]})),
+        ("solid.cylinder", json!({"base": [37.5, 25, 0], "radius": 2, "height": 4, "axis": [0, 0, 1], "body_name": "PinC", "operation": "new"})),
+        ("component.activate", json!({"component": "root"})),
+        (
+            "joint.as_built",
+            json!({"type": "revolute", "name": "Second", "a": "B:1", "b": "C:1", "at": {"occurrence": "C:1", "circle": [37.5, 25, 4]}}),
+        ),
+    ] {
+        run(&mut s, command, params);
+    }
+    s
+}
+
+fn assert_c_has_its_slot(s: &mut Session, when: &str) {
+    let volume = run(s, "inspect.measure", json!({"bodies": ["CubeC"]}))["bodies"][0]["volume_mm3"].as_f64().unwrap();
+    assert!((volume - 7250.0).abs() < 1e-6, "{when}: {volume}");
+}
+
+/// A part joined to one that a capture had moved already starts where it was made, not where that
+/// joint would have had it before.
+#[test]
+fn a_part_joined_after_a_capture_keeps_its_cut() {
+    let c_start = |s: &Session| s.doc.occurrences.iter().find(|o| o.name == "C:1").unwrap().base_transform;
+    let mut s = a_part_joined_after_a_capture();
+    assert_c_has_its_slot(&mut s, "as built");
+    run(&mut s, "component.capture_position", json!({}));
+    assert_eq!(c_start(&s), None, "nothing moved C");
+    assert_c_has_its_slot(&mut s, "captured with nothing moved");
+    assert_c_has_its_slot(&mut reopened(&s), "opened again");
+    // Its own joint, and the one it is carried along by, in Assemble mode; the second capture above
+    // holds both joints, so it must not be taken for one of an older version.
+    for joint in ["Second", "Hinge"] {
+        for captured in [true, false] {
+            let mut s = a_part_joined_after_a_capture();
+            if captured {
+                run(&mut s, "component.capture_position", json!({}));
+            }
+            run(&mut s, "assemble.begin", json!({}));
+            run(&mut s, "joint.drive", json!({"joint": joint, "value": 100}));
+            run(&mut s, "assemble.finish", json!({}));
+            assert_c_has_its_slot(&mut s, joint);
+            assert_c_has_its_slot(&mut reopened(&s), joint);
+        }
+    }
+}
+
+/// A grounded part and two others, each on a slider of its own along x: `First` and `Other`.
+fn two_sliders() -> Session {
+    let mut s = crate::session();
+    for (name, y) in [("Base", 0), ("Left", 30), ("Right", 60)] {
+        part(&mut s, name, [0.0, f64::from(y), 0.0]);
+    }
+    for (name, b, y) in [("First", "Left:1", 30), ("Other", "Right:1", 60)] {
+        run(
+            &mut s,
+            "joint.as_built",
+            json!({"type": "slider", "name": name, "a": "Base:1", "b": b, "at": {"occurrence": "Base:1", "point": [0, y, 0], "z": [1, 0, 0]}}),
+        );
+    }
+    s
+}
+
+/// Capture Position given one joint records only what that joint moved: the next one records the
+/// other's move, once.
+#[test]
+fn capture_position_of_a_given_joint_leaves_the_others_moves_for_the_next() {
+    let x = |s: &Session, name: &str| s.doc.occurrences.iter().find(|o| o.name == name).unwrap().transform[3][0];
+    let mut s = two_sliders();
+    for joint in ["First", "Other"] {
+        run(&mut s, "joint.drive", json!({"joint": joint, "value": 5}));
+    }
+    run(&mut s, "component.capture_position", json!({}));
+    run(&mut s, "joint.drive", json!({"joint": "Other", "value": 12}));
+    let first = s.doc.assembly.joints[0].clone();
+    run(&mut s, "component.capture_position", json!({"joints": [{"joint": first.id, "values": first.values}]}));
+    run(&mut s, "component.capture_position", json!({}));
+    assert!((x(&s, "Left:1") - 5.0).abs() < 1e-6 && (x(&s, "Right:1") - 12.0).abs() < 1e-6);
+    run(&mut s, "joint.delete", json!({"joint": "Other"}));
+    assert!((x(&s, "Left:1") - 5.0).abs() < 1e-6 && (x(&s, "Right:1") - 12.0).abs() < 1e-6, "{}", x(&s, "Right:1"));
+}
+
+/// Capture Position given a joint's value moves the part there and keeps its earlier cuts.
+#[test]
+fn capture_position_of_a_joint_at_another_value_keeps_earlier_cuts() {
+    let mut s = slotted_boxes_on_a_hinge(true);
+    let hinge = s.doc.assembly.joints[0].id;
+    run(&mut s, "component.capture_position", json!({"joints": [{"joint": hinge, "values": [std::f64::consts::FRAC_PI_2]}]}));
+    assert_at(&mut s, 90.0);
+    assert_at(&mut reopened(&s), 90.0);
 }
