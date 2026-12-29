@@ -16487,10 +16487,37 @@ fn mnc_why_43736() {
         match step_import(text) {
             Ok(i) => {
                 for b in &i.bodies {
-                    println!("MNCW   = closed {} faces {}/{} shells {}", b.closed, b.body.face_count(), b.file_faces, b.body.record().shells.len());
+                    println!("MNCW   = closed {} faces {}/{} shells {} area {:.4} vol {:.4} unsewn {:?}", b.closed, b.body.face_count(), b.file_faces, b.body.record().shells.len(), measure(&b.body).map_or(-1.0, |m| m.area), measure(&b.body).map_or(-1.0, |m| m.volume), i.warnings.iter().find(|w| w.contains("joined to no other")).map(|w| w.split("joined to no other").last().unwrap_or("").chars().take(60).collect::<String>()));
                 }
             }
             Err(e) => println!("MNCW   = LOST {}", e.to_string().replace(char::from(10), " ").chars().take(200).collect::<String>()),
         }
     }
 }
+
+/// Scratch only: what the made-up broken shells of #43736 give.
+#[test]
+fn mnc_measure_43736() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("mnc43736");
+    let mut files: Vec<_> = std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().path()).collect();
+    files.sort();
+    for f in &files {
+        let name = f.file_name().unwrap().to_string_lossy().into_owned();
+        let begun = std::time::Instant::now();
+        match step_import(&std::fs::read_to_string(f).unwrap()) {
+            Ok(i) => {
+                let unsewn = i.warnings.iter().find_map(|w| w.split_once("joined to no other: ").map(|x| x.1.replace(char::from(32), "")));
+                for b in &i.bodies {
+                    let again = step_export(&[&b.body], "x").map_err(|e| e.to_string()).and_then(|t| step_import(&t).map_err(|e| e.to_string()));
+                    let again = again.map(|j| (j.bodies.len(), j.bodies.iter().map(|b| b.body.face_count()).sum::<usize>()));
+                    println!(
+                        "MNC {name} in unsewn={unsewn:?} closed={} faces {}/{} area {:.6} again {again:?} ms {}",
+                        b.closed, b.body.face_count(), b.file_faces, measure(&b.body).map_or(-1.0, |m| m.area), begun.elapsed().as_millis()
+                    );
+                }
+            }
+            Err(e) => println!("MNC {name} LOST {}", e.to_string().chars().take(250).collect::<String>()),
+        }
+    }
+}
+

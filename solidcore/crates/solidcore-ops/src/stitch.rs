@@ -1017,9 +1017,8 @@ fn close_onto_shared_edges(
     }
     let (opened, closed) = material_change(&sides, &c)?;
     if opened {
-        return Ok(Err(Error::Unsupported(
-            "gluing a sheet onto shared edges would open the solid",
-        )));
+        println!("MNCW   second pass dropped: opened");
+        return Ok(Ok(b));
     }
     if !closed {
         return Ok(Ok(b));
@@ -1032,9 +1031,8 @@ fn close_onto_shared_edges(
         return Ok(Err(e));
     }
     if spine_edges(&c)?.iter().any(|e| !spines.contains(e)) {
-        return Ok(Err(Error::Unsupported(
-            "gluing a sheet onto shared edges leaves a new edge of more than two faces",
-        )));
+        println!("MNCW   second pass dropped: spines");
+        return Ok(Ok(b));
     }
     *lamina = outcome.lamina_edges;
     Ok(Ok(c))
