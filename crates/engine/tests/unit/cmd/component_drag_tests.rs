@@ -620,3 +620,82 @@ fn assemble_mode_drags_are_captured_and_keep_earlier_cuts_on_the_part() {
     assert_eq!(markers, vec![1], "one marker with one move of B");
     assert!(s.pending_moves.is_empty() && !s.has_uncaptured_positions());
 }
+
+/// Two 20 mm boxes, A and B, with one slot cut across both, then a pin on A and a hinge that
+/// holds B on it: on the pin's round edge, which is built after the slot, or on a fixed point.
+/// The slot takes 15 x 10 x 5 mm out of B's 8,000 mm³ (#43507).
+fn slotted_boxes_on_a_hinge(on_the_pin: bool) -> Session {
+    let mut s = crate::session();
+    let at = if on_the_pin {
+        json!({"occurrence": "A:1", "circle": [25, 10, 4]})
+    } else {
+        json!({"occurrence": "A:1", "point": [25, 10, 4], "z": [0, 0, 1]})
+    };
+    for (command, params) in [
+        ("component.create", json!({"name": "A", "parent": "root", "activate": true})),
+        ("solid.box", json!({"length": 20, "width": 20, "height": 20, "corner": [0, 0, 0], "body_name": "CubeA"})),
+        ("component.activate", json!({"component": "root"})),
+        ("component.create", json!({"name": "B", "parent": "root", "activate": true})),
+        ("solid.box", json!({"length": 20, "width": 20, "height": 20, "corner": [30, 0, 0], "body_name": "CubeB"})),
+        ("component.activate", json!({"component": "A"})),
+        ("sketch.create", json!({"plane": {"x_dir": [1, 0, 0], "y_dir": [0, 1, 0], "origin": [0, 0, 20]}, "name": "CutSketch"})),
+        ("sketch.rectangle.two_point", json!({"p0": [5, 5], "p1": [45, 15]})),
+        ("sketch.finish", json!({})),
+        ("solid.extrude", json!({"sketch": "CutSketch", "distance": 5, "direction": "negative", "operation": "cut", "targets": ["CubeA", "CubeB"]})),
+        ("component.activate", json!({"component": "A"})),
+        ("solid.cylinder", json!({"base": [25, 10, 0], "radius": 2, "height": 4, "axis": [0, 0, 1], "body_name": "Pin", "operation": "new"})),
+        ("component.activate", json!({"component": "root"})),
+        ("joint.as_built", json!({"type": "revolute", "name": "Hinge", "a": "A:1", "b": "B:1", "at": at})),
+    ] {
+        run(&mut s, command, params);
+    }
+    assert!((volume_of_b(&mut s) - 7250.0).abs() < 1e-6, "the slot is in B before the drag");
+    s
+}
+
+fn volume_of_b(s: &mut Session) -> f64 {
+    run(s, "inspect.measure", json!({"bodies": ["CubeB"]}))["bodies"][0]["volume_mm3"].as_f64().unwrap()
+}
+
+/// A quarter turn of B about the hinge, as a drag of it along its joint asks for.
+fn quarter_turn(s: &mut Session) {
+    run(s, "joint.reach", json!({"occurrence": "B:1", "at": [40, 10, 10], "point": [25, 25, 10]}));
+}
+
+/// A joint drag in Assemble mode keeps the cuts made before it, as a drag of a free part does.
+#[test]
+fn assemble_mode_joint_drags_keep_earlier_cuts_on_the_part() {
+    for on_the_pin in [true, false] {
+        let mut s = slotted_boxes_on_a_hinge(on_the_pin);
+        run(&mut s, "assemble.begin", json!({}));
+        quarter_turn(&mut s);
+        run(&mut s, "assemble.finish", json!({}));
+        let volume = volume_of_b(&mut s);
+        assert!((volume - 7250.0).abs() < 1e-6, "on the pin {on_the_pin}: B keeps its slot, {volume}");
+    }
+}
+
+/// Capture Position after a joint drag brings the cuts made before it back, also where the joint
+/// sits on a face that is built after them.
+#[test]
+fn capture_position_after_a_joint_drag_brings_earlier_cuts_back() {
+    for on_the_pin in [false, true] {
+        let mut s = slotted_boxes_on_a_hinge(on_the_pin);
+        quarter_turn(&mut s);
+        run(&mut s, "component.capture_position", json!({}));
+        let volume = volume_of_b(&mut s);
+        assert!((volume - 7250.0).abs() < 1e-6, "on the pin {on_the_pin}: B has its slot again, {volume}");
+    }
+}
+
+/// The same for a joint driven to a value.
+#[test]
+fn capture_position_after_a_driven_joint_brings_earlier_cuts_back() {
+    for on_the_pin in [false, true] {
+        let mut s = slotted_boxes_on_a_hinge(on_the_pin);
+        run(&mut s, "joint.drive", json!({"joint": "Hinge", "value": 90}));
+        run(&mut s, "component.capture_position", json!({}));
+        let volume = volume_of_b(&mut s);
+        assert!((volume - 7250.0).abs() < 1e-6, "on the pin {on_the_pin}: B has its slot again, {volume}");
+    }
+}
