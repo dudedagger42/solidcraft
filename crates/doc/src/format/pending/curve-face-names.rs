@@ -6,4 +6,5 @@
 //! name when their sketch is next edited. The last release opens a design saved with this with a
 //! warning about the newer format number and finds the face by the point, as it always did; where it
 //! picks another face for the curve, the point it saves no longer goes with the name, and the point
-//! decides here too.
+//! decides here too. A face named only by its place in the kernel's order (`F3:face:0`, a
+//! Midsurface's sheet) gives no name to save: an edit can give that number to another face.
