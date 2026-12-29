@@ -7987,6 +7987,7 @@ impl Session {
             pending_move_records: self.pending_move_records.clone(),
             pending_joint_bases: self.pending_joint_bases.clone(),
             last_capture_state: self.last_capture_state.clone(),
+            captures_going: false,
             exploded: self.exploded.clone(),
             exploded_view: self.exploded_view,
             // A copy solves and shows its own design, not the poses this one only shows.
