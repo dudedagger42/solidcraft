@@ -15325,3 +15325,196 @@ fn repainting_the_other_side_of_a_seam_replaces_the_whole_quarters_colour() {
     let quarter = std::f64::consts::PI * 3.0 * 11.5;
     assert!((painted - quarter).abs() < 1e-3, "expected full painted quarter {quarter:.6} mm^2, got {painted:.6} mm^2");
 }
+
+#[test]
+fn scratch_44022_issue() {
+    let spline = json!({"points": [[16.23, 0.0], [4.99, 15.36], [-12.04, 8.75], [-13.49, -9.8], [4.89, -15.04]], "periodic": true});
+    let ellipse = json!({"center": [0, 0], "major": [25, 0], "minor_radius": 15});
+    for (name, command, curve, id, center, radius) in
+        [("ellipse", "sketch.ellipse", ellipse, "e1", [20.0, 2.0], 5.0), ("spline", "sketch.spline.fit_point", spline, "s1", [18.52, 0.0], 2.0)]
+    {
+        let mut s = Session::default();
+        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "S"}));
+        run(&mut s, command, curve);
+        run(&mut s, "sketch.circle.center", json!({"center": center, "radius": radius}));
+        run(&mut s, "sketch.constraint.tangent", json!({"a": id, "b": "c1"}));
+        run(&mut s, "sketch.finish", json!({}));
+        match s.execute("solid.extrude", &json!({"sketch": "S", "profiles": "all", "distance": 10, "operation": "new", "body_name": "P"})) {
+            Err(e) => println!("ISSUE {name}: refused, {e}"),
+            Ok(_) => println!("ISSUE {name}: {}", run(&mut s, "inspect.measure", json!({}))["total"]["volume_mm3"]),
+        }
+    }
+}
+#[test]
+fn scratch_44022_volumes() {
+    std::thread::scope(|scope| {
+        for (n, scene) in [
+            "inside drawn",
+            "inside tangent",
+            "outside drawn",
+            "two inside",
+            "in a frame",
+            "touching a side",
+            "ellipse in circle",
+            "spline inside",
+            "spline outside",
+            "small inside",
+            "frame inside",
+            "two ellipses",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            scope.spawn(move || scan_44022(n as u64, scene));
+        }
+    });
+}
+
+fn scan_44022(n: u64, scene: &str) {
+    use std::f64::consts::{PI, TAU};
+    let mut seed = 44022 + 7919 * n;
+    let mut rnd = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % 1_000_000) as f64 / 1e6
+    };
+    for _ in 0..20 {
+        rnd();
+    }
+    let (mut right, mut refused, mut wrong, mut less, mut alone, mut alone_refused) = (0, 0, 0, 0, 0, 0);
+    for i in 0..700 {
+        let a = 10.0 + 40.0 * rnd();
+        let b = a * (0.35 + 0.6 * rnd());
+        let r = b * b / a * if scene == "small inside" { 0.02 + 0.15 * rnd() } else { 0.2 + 0.6 * rnd() };
+        // Drawn exactly, or with the coordinates rounded as a hand types them.
+        let digits = [1e15, 1e8, 1e7, 1e6][(rnd() * 4.0) as usize % 4];
+        let circle_first = rnd() < 0.5;
+        let t = TAU * rnd();
+        let place = |t: f64, r: f64| {
+            let (sin, cos) = t.det_sin_cos();
+            let (nx, ny) = (b * cos, a * sin);
+            let l = nx.hypot(ny);
+            [a * cos - r * nx / l, b * sin - r * ny / l]
+        };
+        let mut s = Session::default();
+        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "S"}));
+        let whole = PI * a * b;
+        let circle = |s: &mut Session, c: [f64; 2], r: f64| {
+            let c = c.map(|x| if digits > 1e14 { x } else { (x * digits).round() / digits });
+            run(s, "sketch.circle.center", json!({"center": c, "radius": r}));
+        };
+        // What all areas together measure, where it is known without the sketch.
+        let mut want = Some(whole);
+        if scene.starts_with("spline") {
+            let points: Vec<[f64; 2]> = (0..6)
+                .map(|k| {
+                    let (sin, cos) = (TAU * (f64::from(k) + 0.4 * rnd()) / 6.0).det_sin_cos();
+                    let d = 15.0 + 5.0 * rnd();
+                    [d * cos, d * sin]
+                })
+                .collect();
+            run(&mut s, "sketch.spline.fit_point", json!({"points": points, "periodic": true}));
+            let (sin, cos) = t.det_sin_cos();
+            let (r, d) = if scene == "spline inside" { (2.0 + rnd(), 13.0) } else { (2.0 + 2.0 * rnd(), 21.0) };
+            circle(&mut s, [d * cos, d * sin], r);
+            let _ = s.execute("sketch.constraint.tangent", &json!({"a": "s1", "b": "c1"}));
+            want = None;
+        } else {
+            let late = circle_first
+                && matches!(scene, "inside drawn" | "small inside" | "outside drawn" | "in a frame" | "frame inside" | "ellipse in circle");
+            let ellipse = |s: &mut Session| {
+                run(s, "sketch.ellipse", json!({"center": [0, 0], "major": [a, 0], "minor_radius": b}));
+            };
+            if !late {
+                ellipse(&mut s);
+            }
+            match scene {
+                "outside drawn" => {
+                    circle(&mut s, place(t, -r), r);
+                    want = Some(whole + PI * r * r);
+                }
+                "two inside" => {
+                    circle(&mut s, place(t, r), r);
+                    circle(&mut s, place(t + PI, r), r);
+                }
+                "two ellipses" => {
+                    circle(&mut s, place(t, r), r);
+                    run(&mut s, "sketch.ellipse", json!({"center": [300, 0], "major": [300.0 + a, 0], "minor_radius": b}));
+                    let [x, y] = place(t, -r);
+                    circle(&mut s, [300.0 + x, y], r);
+                    want = Some(2.0 * whole + PI * r * r);
+                }
+                "inside tangent" => {
+                    let [x, y] = place(t, r);
+                    circle(&mut s, [(x * 100.0).round() / 100.0, (y * 100.0).round() / 100.0], r);
+                    let _ = s.execute("sketch.constraint.tangent", &json!({"a": "e1", "b": "c1"}));
+                    want = None;
+                }
+                "in a frame" | "frame inside" => {
+                    circle(&mut s, place(t, if scene == "in a frame" { -r } else { r }), r);
+                    let h = a + 2.0 * r + 5.0;
+                    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [-h, -h], "p1": [h, h]}));
+                    want = Some(4.0 * h * h);
+                }
+                "touching a side" => {
+                    // A big triangle with one side along the ellipse's tangent, the ellipse inside.
+                    let (sin, cos) = t.det_sin_cos();
+                    let l = (b * cos).hypot(a * sin);
+                    let (n, at) = ([b * cos / l, a * sin / l], place(t, 0.0));
+                    let p = |along: f64, off: f64| [at[0] - n[1] * along + n[0] * off, at[1] + n[0] * along + n[1] * off];
+                    let h = 6.0 * a;
+                    run(&mut s, "sketch.line", json!({"points": [p(-h, 0.0), p(h, 0.0), p(0.0, -h)], "closed": true}));
+                    want = Some(h * h);
+                }
+                "ellipse in circle" => {
+                    let big = a * a / b * (1.1 + rnd());
+                    circle(&mut s, place(t, big), big);
+                    want = Some(PI * big * big);
+                }
+                _ => circle(&mut s, place(t, r), r),
+            }
+            if late {
+                ellipse(&mut s);
+            }
+        }
+        let seen = run(&mut s, "sketch.inspect", json!({}));
+        let areas: Vec<f64> = seen["profiles"].as_array().unwrap().iter().filter_map(|p| p["area_mm2"].as_f64()).collect();
+        let sum: f64 = areas.iter().sum();
+        run(&mut s, "sketch.finish", json!({}));
+        if s.execute("solid.extrude", &json!({"sketch": "S", "profiles": "all", "distance": 1, "operation": "new", "body_name": "P"})).is_err() {
+            refused += 1;
+            continue;
+        }
+        let v = run(&mut s, "inspect.measure", json!({}))["total"]["volume_mm3"].as_f64().unwrap();
+        let mut alone_wrong = false;
+        for (k, area) in areas.iter().enumerate() {
+            let name = format!("Q{k}");
+            if s.execute("solid.extrude", &json!({"sketch": "S", "profiles": [k], "distance": 1, "operation": "new", "body_name": name})).is_err() {
+                alone_refused += 1;
+                continue;
+            }
+            let all = run(&mut s, "inspect.measure", json!({}));
+            let v = all["bodies"].as_array().unwrap().iter().find(|b| b["name"] == name.as_str()).unwrap()["volume_mm3"].as_f64().unwrap();
+            if (v - area).abs() > 1e-5 * area + 0.01 {
+                alone_wrong = true;
+                println!("WRONG ALONE {scene} {i} a {a} b {b} r {r} t {t} digits {digits:e} first {circle_first}: area {k}: {v} for {area}");
+            }
+        }
+        if alone_wrong {
+            alone += 1;
+        }
+        if (v - sum).abs() > 1e-5 * sum + 0.01 {
+            wrong += 1;
+            println!("WRONG {scene} {i} a {a} b {b} r {r} t {t}: {v}, the sketch shows {sum}, all {want:?}");
+        } else if want.is_some_and(|w| (sum - w).abs() > 1e-5 * w + 0.01) {
+            less += 1;
+            println!("LESS {scene} {i} a {a} b {b} r {r} t {t}: {v} of {want:?}");
+        } else {
+            right += 1;
+        }
+    }
+    println!(
+        "VOLUMES {scene}: right {right}, refused {refused}, wrong {wrong}, not all of it {less}, an area alone wrong {alone}, alone refused {alone_refused}"
+    );
+}
