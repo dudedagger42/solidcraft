@@ -1102,3 +1102,59 @@ fn a_joint_drive_in_assemble_mode_records_no_move_of_a_mirrored_part() {
     assert_eq!(at(&s).base_transform, None);
     assert_eq!(captures(&s), 1);
 }
+
+/// Probe, never a PR: a slider that carries `n` parts, driven frame by frame.
+#[test]
+fn probe_time_of_a_drive_with_many_parts() {
+    for n in [100u64, 1000, 3000] {
+        let mut s = crate::session();
+        part(&mut s, "Base", [0.0, 0.0, 0.0]);
+        part(&mut s, "Left", [0.0, 30.0, 0.0]);
+        part(&mut s, "Extra", [0.0, 60.0, 0.0]);
+        run(&mut s, "joint.as_built", json!({"type": "slider", "name": "Slide", "a": "Base:1", "b": "Left:1", "at": {"occurrence": "Base:1", "point": [0, 30, 0], "z": [1, 0, 0]}}));
+        run(&mut s, "joint.as_built", json!({"type": "rigid", "name": "Fix", "a": "Left:1", "b": "Extra:1", "at": {"occurrence": "Left:1", "point": [0, 60, 0], "z": [1, 0, 0]}}));
+        let mut doc = (*s.doc).clone();
+        let extra = doc.occurrences.iter().find(|o| o.name == "Extra:1").unwrap().clone();
+        let fix = doc.assembly.joints.iter().find(|j| j.name == "Fix").unwrap().clone();
+        for k in 0..n {
+            let id = doc.next_id;
+            doc.next_id += 2;
+            let mut o = extra.clone();
+            (o.id, o.name) = (id, format!("Extra:{}", k + 2));
+            doc.occurrences.push(o);
+            let mut j = fix.clone();
+            (j.id, j.name) = (id + 1, format!("Fix{k}"));
+            for side in [&mut j.a, &mut j.b] {
+                if side.occurrence == extra.id {
+                    side.occurrence = id;
+                }
+            }
+            doc.assembly.joints.push(j);
+        }
+        let mut s = Session::new(doc);
+        let mut s2 = Session::new((*s.doc).clone());
+        run(&mut s2, "joint.drive", json!({"joint": "Slide", "value": 7}));
+        let at = std::time::Instant::now();
+        run(&mut s2, "component.capture_position", json!({}));
+        println!("PROBE n={n} first capture after a drive: {} ms", at.elapsed().as_millis());
+        let times = |s: &mut Session, what: &str, frames: std::ops::Range<u32>| {
+            let ms: Vec<u128> = frames
+                .map(|v| {
+                    let at = std::time::Instant::now();
+                    run(s, "joint.drive", json!({"joint": "Slide", "value": v, "continuous": true}));
+                    at.elapsed().as_millis()
+                })
+                .collect();
+            println!("PROBE n={n} {what}: {ms:?} ms");
+        };
+        times(&mut s, "outside", 1..5);
+        run(&mut s, "assemble.begin", json!({}));
+        times(&mut s, "assemble", 5..13);
+        run(&mut s, "assemble.finish", json!({}));
+        let at = std::time::Instant::now();
+        run(&mut s, "component.capture_position", json!({}));
+        println!("PROBE n={n} capture: {} ms", at.elapsed().as_millis());
+        let moved = s.doc.occurrences.iter().filter(|o| (o.transform[3][0] - 12.0).abs() < 1e-6).count();
+        println!("PROBE n={n} moved parts {moved}");
+    }
+}
