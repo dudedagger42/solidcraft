@@ -16277,25 +16277,59 @@ fn probe_open(text: &str, cancel: f64) -> (f64, String) {
     })
 }
 
+#[derive(Clone, Copy, Debug)]
+struct Lay {
+    states: f64,
+    gap: f64,
+    dx: f64,
+    loose: [f64; 2],
+}
+
+/// The plate with the hole beside its loose corner moved to `gap` from the plate's edge.
+fn probe_lay(n: usize, l: Lay) -> String {
+    let text = probe_plate(n, l.states, [l.loose[0], l.loose[1], 0.0]);
+    let x = 10.0 * n as f64 - 5.0;
+    let (rim, mid) = (format!("({:?},5.0,", x + 3.0), format!("({x:?},5.0,"));
+    assert!(text.contains(&rim) && text.contains(&mid));
+    text.replace(&rim, &format!("({:?},{:?},", x + l.dx + 3.0, 3.0 + l.gap)).replace(&mid, &format!("({:?},{:?},", x + l.dx, 3.0 + l.gap))
+}
+
 #[test]
 fn probe_cancel_in_a_big_plate() {
-    // Two holes `gap` apart, the rim corner of one moved by `loose` into the other.
-    let cases = [(0.1, [0.24, 0.0]), (0.05, [0.1, 0.0]), (0.1, [0.2, 0.05]), (0.02, [0.05, 0.0])];
+    let lay = |states, gap, dx, x, y| Lay { states, gap, dx, loose: [x, y] };
+    let lays = [
+        lay(0.25, 0.1, 0.0, 0.0, 0.0),
+        lay(0.25, 0.1, 1.0, 0.0, 0.24),
+        lay(0.25, 0.1, 0.5, 0.0, 0.24),
+        lay(0.25, 0.02, 1.0, 0.0, 0.1),
+        lay(0.25, 0.1, 0.9, -0.1, 0.2),
+        lay(0.25, 0.05, 0.0, -0.2, 0.14),
+        lay(1.0, 0.1, 1.0, 0.0, 0.24),
+        lay(1.0, 0.3, 1.0, 0.0, 0.9),
+    ];
+    let mut worst = (0.0, lays[0]);
+    for l in lays {
+        let (whole, said) = probe_open(&probe_lay(16, l), 60.0);
+        let body = step_import(&probe_lay(16, l)).unwrap().bodies.first().map(|b| b.body.record().clone());
+        let t = std::time::Instant::now();
+        let missing = body.map(|r| Body::from_record(r).unwrap().unmeshed_display_faces());
+        let mesh = t.elapsed().as_secs_f64();
+        println!("PROBE small {l:?} whole {whole:.2} s mesh {mesh:.3} s missing {missing:?} {said}");
+        if mesh > worst.0 {
+            worst = (mesh, l);
+        }
+    }
+    let l = worst.1;
+    let text = probe_lay(55, l);
+    let (whole, said) = probe_open(&text, 400.0);
+    println!("PROBE big {l:?} whole {whole:.2} s {said}");
     std::thread::scope(|s| {
-        for (gap, loose) in cases {
+        for part in [0.3, 0.5, 0.8] {
+            let text = &text;
             s.spawn(move || {
-                let mut text = probe_plate(55, 0.25, [0.0; 3]);
-                let from = "#1000001=CARTESIAN_POINT('',(8.0,105.0,10.0));";
-                assert!(text.contains(from) && text.contains("(18.0,105.0,") && text.contains("(15.0,105.0,"));
-                text = text.replace(from, &format!("#1000001=CARTESIAN_POINT('',({:?},{:?},10.0));", 8.0 + loose[0], 105.0 + loose[1]));
-                text = text.replace("(18.0,105.0,", &format!("({:?},105.0,", 14.0 + gap)).replace("(15.0,105.0,", &format!("({:?},105.0,", 11.0 + gap));
-                let (whole, said) = probe_open(&text, 240.0);
-                println!("PROBE gap {gap} {loose:?} whole {whole:.2} s {said}");
-                for part in [0.3, 0.5, 0.7] {
-                    let at = whole.min(240.0) * part;
-                    let (took, said) = probe_open(&text, at);
-                    println!("PROBE gap {gap} {loose:?} cancel at {at:.1} stops after {:.2} s {}", took - at, said.chars().take(60).collect::<String>());
-                }
+                let at = whole * part;
+                let (took, said) = probe_open(text, at);
+                println!("PROBE big cancel at {at:.1} stops after {:.2} s {}", took - at, said.chars().take(60).collect::<String>());
             });
         }
     });
