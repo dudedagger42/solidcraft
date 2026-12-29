@@ -28959,6 +28959,19 @@ fn path_segments_with(curves: &[PathCurve], start: Vec3, profile: Option<&Plane>
     if segs.windows(2).any(|pair| pair[1].start().dist(pair[0].end()) > JOINT) {
         return Err(DocError::Invalid("the path curves are not connected end to end".into()));
     }
+    // An open path with both ends in the profile's plane (a U) runs from the end nearest the
+    // profile, as a path of edges does: the kernel carries a profile to the path's start only
+    // from off its plane, so from the far end it would sweep it beside the path (#43932). With
+    // both ends as near, it runs as listed.
+    if let Some(profile) = profile
+        && let (Some(a), Some(b)) = (segs.first().map(kernel::PathSeg::start), segs.last().map(kernel::PathSeg::end))
+        && a.dist(b) > JOINT
+        && profile.height(a).abs() <= JOINT
+        && profile.height(b).abs() <= JOINT
+        && b.dist(start) < a.dist(start) - JOINT
+    {
+        return Ok(segs.into_iter().rev().map(|s| s.reversed()).collect());
+    }
     // The closed-path split works on the curves of one plane; a path across sketches that
     // closes is followed as listed.
     if let Some(profile) = profile

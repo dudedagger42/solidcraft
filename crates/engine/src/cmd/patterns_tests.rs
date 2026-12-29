@@ -1756,6 +1756,49 @@ fn a_sweep_from_the_root_along_a_moved_parts_edges_takes_its_profile_from_that_p
     }
 }
 
+/// #43932: a path in the shape of a U has both its ends in the plane of a profile on one leg. A
+/// Sweep and a Surface Sweep start at the leg the profile is on, whichever leg is listed first,
+/// also where a path's end is off the plane by a rounding. A profile midway between the legs is
+/// swept from the leg listed first, as before.
+#[test]
+fn a_sweep_along_a_u_starts_at_the_leg_the_profile_is_on() {
+    let swept = |command: &str, listed: [&str; 3], y: f64, end: f64| {
+        let mut s = Session::default();
+        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Path"}));
+        run(&mut s, "sketch.line", json!({"points": [[50, 20], [end, 20]]}));
+        run(&mut s, "sketch.arc.center_point", json!({"center": [50, 0], "start": [50, 20], "end": [50, -20]}));
+        run(&mut s, "sketch.line", json!({"points": [[50, -20], [end, -20]]}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "sketch.create", json!({"plane": {"origin": [65, y, 0], "x_dir": [0, 1, 0], "y_dir": [0, 0, 1]}, "name": "Profile"}));
+        run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "radius": 6}));
+        run(&mut s, "sketch.finish", json!({}));
+        let mut p = json!({"sketch": "Profile", "path_sketch": "Path", "path": listed, "body_name": "Rail"});
+        if command == "solid.sweep" {
+            p["operation"] = json!("new_body");
+        }
+        run(&mut s, command, p);
+        let volume = run(&mut s, "inspect.measure", json!({}))["bodies"][0]["volume_mm3"].as_f64();
+        (body_boxes(&mut s), volume)
+    };
+    let (there, back) = (["l1", "a1", "l2"], ["l2", "a1", "l1"]);
+    let whole = std::f64::consts::PI * 36.0 * (30.0 + 20.0 * std::f64::consts::PI);
+    for command in ["solid.sweep", "surface.sweep"] {
+        for listed in [there, back] {
+            for (y, end) in [(20.0, 65.0), (-20.0, 65.0), (20.0, 65.0000006), (-20.0, 65.0000006)] {
+                let (boxes, volume) = swept(command, listed, y, end);
+                assert_eq!(boxes.len(), 1, "{command} {listed:?} {y} {end}: {boxes:?}");
+                assert_box(&boxes[0], [[24.0, -26.0, -6.0], [65.0, 26.0, 6.0]]);
+                if command == "solid.sweep" {
+                    assert!((volume.unwrap() - whole).abs() < 0.01, "{listed:?} {y} {end}: {volume:?}, not {whole}");
+                }
+            }
+        }
+    }
+    for listed in [there, back] {
+        assert_box(&swept("solid.sweep", listed, 0.0, 65.0).0[0], [[44.0, -6.0, -6.0], [65.0, 6.0, 6.0]]);
+    }
+}
+
 /// A Pipe and a Sweep made in the root that cut grooves along the edges of a box in a part, saved
 /// by 0.62.0 (`edge-path-cut-moved-part-0.62.0.sc`) after the part was moved 7 along x. That build
 /// read the box where it is modelled, so the saved grooves sit where the box was. Opened as a
