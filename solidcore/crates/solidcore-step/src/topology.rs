@@ -41,7 +41,7 @@
 //! a whole file is bounded (shared shells count each time a solid uses them).
 
 use crate::vec::Vec3Geom as _;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::f64::consts::TAU;
 use std::sync::OnceLock;
 
@@ -532,6 +532,66 @@ pub fn named_face(message: &str) -> Option<u64> {
         let digits = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
         rest.get(..digits)?.parse().ok()
     })
+}
+
+/// Faces of solid `item` to set aside so that no edge is left with more than two faces, as
+/// [`FaceRead::face`] names them: in a solid's boundary two faces meet at an edge, and one written
+/// twice, or a wall inside the solid, is a third. One at a time, the face on the most such edges
+/// goes, of equals the one the file lists last. Nothing is read but the lists of its faces, their
+/// loops and the edges of those; a face whose lists do not read uses no edge.
+pub fn faces_crowding_edges(ex: &Exchange, item: u64) -> HashSet<u64> {
+    let edge_of = |used: u64| ex.get(used)?.params().get(3)?.as_ref_id();
+    let edges_of = |face: u64| -> Option<HashSet<u64>> {
+        let mut edges = HashSet::new();
+        for bound in ex.get(face)?.params().get(1)?.as_list()?.iter().filter_map(Param::as_ref_id) {
+            let looped = ex.get(ex.get(bound)?.params().get(1)?.as_ref_id()?)?;
+            if looped.name() == "EDGE_LOOP" {
+                edges.extend(looped.params().get(1)?.as_list()?.iter().filter_map(Param::as_ref_id).filter_map(edge_of));
+            }
+        }
+        Some(edges)
+    };
+    // An oriented face is the face it turns over.
+    let turned = |face: u64| ex.get(face).filter(|e| e.name() == "ORIENTED_FACE").and_then(|e| e.params().get(2)?.as_ref_id()).unwrap_or(face);
+    let Ok((shells, _)) = item_shells(ex, item) else { return HashSet::new() };
+    let mut listed = HashSet::new();
+    let faces = shells.into_iter().filter_map(|s| shell_faces(ex, s).ok()).flat_map(|(faces, _)| faces).map(turned);
+    let faces: Vec<(u64, HashSet<u64>)> = faces.filter(|f| listed.insert(*f)).filter_map(|f| Some((f, edges_of(f)?))).collect();
+    // The faces still on each edge, and how many crowded edges each face is on.
+    let mut on: HashMap<u64, HashSet<usize>> = HashMap::new();
+    for (i, (_, edges)) in faces.iter().enumerate() {
+        for edge in edges {
+            on.entry(*edge).or_default().insert(i);
+        }
+    }
+    let mut crowded: HashMap<usize, usize> = HashMap::new();
+    for i in on.values().filter(|on| on.len() > 2).flatten() {
+        *crowded.entry(*i).or_default() += 1;
+    }
+    let mut worst: BTreeSet<(usize, usize)> = crowded.iter().map(|(i, n)| (*n, *i)).collect();
+    let mut aside = HashSet::new();
+    while let Some((_, gone)) = worst.pop_last() {
+        crowded.remove(&gone);
+        let Some((face, edges)) = faces.get(gone) else { continue };
+        aside.insert(*face);
+        for left in edges.iter().filter_map(|edge| on.get_mut(edge)) {
+            left.remove(&gone);
+            // The edge has its two faces now: it counts for neither.
+            if left.len() == 2 {
+                for i in left.iter() {
+                    let Some(n) = crowded.get_mut(i) else { continue };
+                    worst.remove(&(*n, *i));
+                    *n -= 1;
+                    if *n > 0 {
+                        worst.insert((*n, *i));
+                    } else {
+                        crowded.remove(i);
+                    }
+                }
+            }
+        }
+    }
+    aside
 }
 
 /// The base tolerance of a context.

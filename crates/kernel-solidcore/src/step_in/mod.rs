@@ -1543,6 +1543,15 @@ impl Reader {
         }
     }
 
+    /// Whether the file gives the part shown by `item`, planned at `slot`, in another shape that
+    /// comes in where `item` gives no body ([`Reader::plan_fallbacks`]).
+    fn has_another_shape(&self, slot: usize, item: u64) -> bool {
+        let unused = |part: &alternative::Part| shapes_that(&part.shapes, |_| true) & !self.in_use.get(&part.definition).copied().unwrap_or_default();
+        let mut within = self.shown_within.get(&slot).into_iter().flatten().flat_map(|within| within.iter());
+        self.shown_exactly.values().any(|by| by.contains(&item))
+            || within.any(|w| self.alternatives.iter().any(|part| part.definition == w.part && unused(part) != 0))
+    }
+
     /// The next best shape of each part that has a place where none of those in use gave a body.
     fn next_shapes(&self, read: &HashSet<u64>) -> BTreeMap<u64, u64> {
         let own = |within: &Arc<[Within]>| within.iter().filter(|w| !w.placed).map(|w| w.part).collect::<Vec<u64>>();
@@ -1845,6 +1854,14 @@ impl Reader {
             let Some(batch) = self.batches.get(at) else { continue };
             let (m, path, product, instance) = (batch.m, batch.path.clone(), batch.product.clone(), batch.instance.clone());
             let material = self.material_of(item, batch);
+            // Another shape the file gives of the part, a mesh of it or an alternative, is more of
+            // it than faces that do not join.
+            let made = match made {
+                Ok(m) if m.part.unsewn() && self.has_another_shape(i, item) => {
+                    Err(parallel::Failure { read: true, msg: m.part.refused.clone().unwrap_or_default() })
+                }
+                made => made,
+            };
             match made {
                 Ok(parallel::Made { body, missing, part, read }) => {
                     // What the read of the item found, reported once.
