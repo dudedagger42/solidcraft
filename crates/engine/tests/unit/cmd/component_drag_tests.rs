@@ -1144,11 +1144,11 @@ fn a_drive_whose_joint_went_is_not_captured_later() {
             drive(&mut s, 90.0);
             run(&mut s, command, params.clone());
             for (command, params) in [
-                ("component.activate", json!({"component": "B"})),
-                (
-                    "solid.box",
-                    json!({"length": 30, "width": 4, "height": 5, "corner": [10, 28, 15], "body_name": "Tool", "operation": "cut", "targets": ["CubeB"]}),
-                ),
+                ("component.activate", json!({"component": "A"})),
+                ("sketch.create", json!({"plane": {"x_dir": [1, 0, 0], "y_dir": [0, 1, 0], "origin": [0, 0, 20]}, "name": "LaterCut"})),
+                ("sketch.rectangle.two_point", json!({"p0": [10, 27], "p1": [40, 31]})),
+                ("sketch.finish", json!({})),
+                ("solid.extrude", json!({"sketch": "LaterCut", "distance": 5, "direction": "negative", "operation": "cut", "targets": ["CubeB"]})),
                 ("component.activate", json!({"component": "root"})),
             ] {
                 run(&mut s, command, params);
@@ -1270,7 +1270,7 @@ fn a_joint_deleted_with_its_step_records_nothing_on_top_of_it() {
     part(&mut s, "D", [0.0, 60.0, 0.0]);
     drive(&mut s, 120.0);
     let (joint, step) = (s.doc.assembly.joints[0].id, steps(&s)[0]);
-    run(&mut s, "selection.delete", json!({"joints": [joint], "features": [step]}));
+    run(&mut s, "selection.delete", json!({"joints": [joint], "items": [{"type": "feature", "id": step}]}));
     assert_eq!(captures(&s), 0);
     assert_at(&mut s, 0.0);
 }
