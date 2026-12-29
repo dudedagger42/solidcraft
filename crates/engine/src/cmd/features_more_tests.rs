@@ -15352,3 +15352,76 @@ fn an_ellipse_with_a_circle_touching_it_inside_extrudes_to_its_own_volume() {
         assert!((volume - whole).abs() < 1e-3, "ellipse {major} by {minor}: {volume} for {whole}");
     }
 }
+
+#[test]
+fn scratch_44022_volumes() {
+    let mut seed = 44022u64;
+    let mut rnd = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % 1_000_000) as f64 / 1e6
+    };
+    for scene in ["inside drawn", "inside tangent", "outside drawn", "two inside"] {
+        let (mut right, mut refused, mut wrong) = (0, 0, 0);
+        for i in 0..600 {
+            let a = 10.0 + 40.0 * rnd();
+            let b = a * (0.35 + 0.6 * rnd());
+            let r = b * b / a * (0.2 + 0.6 * rnd());
+            let t = std::f64::consts::TAU * rnd();
+            let place = |t: f64, r: f64| {
+                let (sin, cos) = t.det_sin_cos();
+                let (nx, ny) = (b * cos, a * sin);
+                let l = nx.hypot(ny);
+                [a * cos - r * nx / l, b * sin - r * ny / l]
+            };
+            let mut s = Session::default();
+            run(&mut s, "sketch.create", json!({"plane": "XY", "name": "S"}));
+            run(&mut s, "sketch.ellipse", json!({"center": [0, 0], "major": [a, 0], "minor_radius": b}));
+            let mut want = std::f64::consts::PI * a * b;
+            match scene {
+                "outside drawn" => {
+                    run(&mut s, "sketch.circle.center", json!({"center": place(t, -r), "radius": r}));
+                    want += std::f64::consts::PI * r * r;
+                }
+                "two inside" => {
+                    run(&mut s, "sketch.circle.center", json!({"center": place(t, r), "radius": r}));
+                    run(&mut s, "sketch.circle.center", json!({"center": place(t + std::f64::consts::PI, r), "radius": r}));
+                }
+                "inside tangent" => {
+                    let [x, y] = place(t, r);
+                    run(&mut s, "sketch.circle.center", json!({"center": [(x * 100.0).round() / 100.0, (y * 100.0).round() / 100.0], "radius": r}));
+                    let _ = s.execute("sketch.constraint.tangent", &json!({"a": "e1", "b": "c1"}));
+                }
+                _ => {
+                    run(&mut s, "sketch.circle.center", json!({"center": place(t, r), "radius": r}));
+                }
+            }
+            if scene == "inside tangent" {
+                // The Tangent may change the ellipse too: the areas the sketch shows are the measure.
+                let seen = run(&mut s, "sketch.inspect", json!({}));
+                let sum: f64 = seen["profiles"].as_array().unwrap().iter().filter_map(|p| p["area_mm2"].as_f64()).sum();
+                if sum > 0.0 {
+                    want = sum;
+                }
+            }
+            run(&mut s, "sketch.finish", json!({}));
+            if s.execute("solid.extrude", &json!({"sketch": "S", "profiles": "all", "distance": 1, "operation": "new", "body_name": "P"})).is_err() {
+                refused += 1;
+                println!("REFUSED {scene} {i} a {a} b {b} r {r} t {t}");
+                continue;
+            }
+            let v = run(&mut s, "inspect.measure", json!({}))["total"]["volume_mm3"].as_f64().unwrap();
+            if (v - want).abs() < 0.02 {
+                right += 1;
+            } else {
+                wrong += 1;
+                println!(
+                    "WRONG {scene} {i} a {a} b {b} r {r} t {t}: {v} for {want}, over two circles {}",
+                    (v - want) / (2.0 * std::f64::consts::PI * r * r)
+                );
+            }
+        }
+        println!("VOLUMES {scene}: right {right}, refused {refused}, wrong {wrong}");
+    }
+}
