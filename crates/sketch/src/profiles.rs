@@ -813,6 +813,8 @@ fn restore_exact(
     }
     // Junctions next to a cut exact run: find the true crossing.
     let was_exact: Vec<bool> = runs.iter().map(|r| matches!(r, Run::Exact { .. })).collect();
+    let whole_circle = |r: &Run| matches!(r, Run::Plain(v) if matches!(v[..], [(Seg2::Arc { sweep, .. }, _)] if sweep.abs() >= TAU - 1e-9));
+    let whole_circles: Vec<bool> = runs.iter().map(whole_circle).collect();
     let (mut joined, mut without) = (Vec::new(), Vec::new());
     let m = runs.len();
     for a in 0..m {
@@ -865,6 +867,7 @@ fn restore_exact(
     let mut segs = Vec::new();
     let mut sources = Vec::new();
     let Some((by_chords, at)) = corners else {
+        close_whole_circles(&mut runs, &whole_circles);
         runs.into_iter().for_each(|r| r.push_into(false, &mut segs, &mut sources));
         return (segs, sources, Vec::new());
     };
@@ -883,12 +886,27 @@ fn restore_exact(
             x.chord_start_at(p, straight_conics);
         }
     }
+    close_whole_circles(&mut runs, &whole_circles);
     // A run that is chords all along after that keeps both its corners.
     let fell = |i: usize| was_exact.get(i) == Some(&true) && matches!(runs.get(i), Some(Run::Plain(_)));
     without.extend(joined.into_iter().filter(|&a| fell(a) || fell((a + 1) % m)));
     let corners = without.iter().filter_map(|a| ends_at.get(*a).copied().flatten()).filter(|n| !by_chords.contains(n)).collect();
     runs.into_iter().for_each(|r| r.push_into(true, &mut segs, &mut sources));
     (segs, sources, corners)
+}
+
+/// A whole circle cut at one point (each run of `whole`) starts and ends there: its two ends, each moved
+/// to the crossing with its own neighbour, lay up to 2e-8 mm apart where the circle touches a sampled
+/// curve. The kernel then joined the outline to the nearer of the two, and a circle left out of an area
+/// was taken in (#43948).
+fn close_whole_circles(runs: &mut [Run], whole: &[bool]) {
+    for (run, _) in runs.iter_mut().zip(whole).filter(|(_, w)| **w) {
+        if let Run::Plain(pieces) = run
+            && let [(Seg2::Arc { sweep, .. }, _)] = pieces.as_mut_slice()
+        {
+            *sweep = TAU.copysign(*sweep);
+        }
+    }
 }
 
 /// Source identity of an exact free-form span carried through [`restore_exact`].
