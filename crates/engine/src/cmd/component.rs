@@ -2471,8 +2471,9 @@ fn moved_by_given_joints(s: &Session, given: &[CapturedJoint]) -> Vec<JointMove>
 /// a capture moved starts where it stood at the start of the timeline, before it.
 fn start_where_older_captures_did(s: &Session, vals: &BTreeMap<String, solidcraft_doc::expr::Value>, moves: &mut [JointMove]) {
     let no_start: BTreeSet<u64> = s.doc.occurrences.iter().filter(|o| o.base_transform.is_none()).map(|o| o.id).collect();
-    let mut older: Vec<&mut JointMove> =
-        moves.iter_mut().filter(|m| no_start.contains(&m.occurrence) && captured_without_its_move(&s.doc, m.occurrence)).collect();
+    let parts: BTreeSet<u64> = moves.iter().map(|m| m.occurrence).filter(|id| no_start.contains(id)).collect();
+    let captured = captured_without_their_moves(&s.doc, parts);
+    let mut older: Vec<&mut JointMove> = moves.iter_mut().filter(|m| captured.contains(&m.occurrence)).collect();
     if older.is_empty() {
         return;
     }
@@ -2489,38 +2490,72 @@ fn start_where_older_captures_did(s: &Session, vals: &BTreeMap<String, solidcraf
     }
 }
 
-/// Whether the active Capture Position steps hold joints of the chain that `occurrence` hangs on, but
-/// no move of it, and the whole chain was joined before the first of them. A joint made later has
+/// Those of `parts` whose chain of joints the active Capture Position steps hold, but no move of the
+/// part, and whose whole chain was joined before the first of those steps. A joint made later has
 /// a higher id: the part may then have come to a chain that had moved already.
-fn captured_without_its_move(doc: &Document, occurrence: u64) -> bool {
+fn captured_without_their_moves(doc: &Document, mut parts: BTreeSet<u64>) -> BTreeSet<u64> {
+    let steps: Vec<(u64, &Vec<CapturedOccurrenceMove>, &Vec<CapturedJoint>)> = doc
+        .features
+        .iter()
+        .take(doc.marker.unwrap_or(usize::MAX))
+        .filter(|f| !f.suppressed)
+        .filter_map(|f| match &f.kind {
+            FeatureKind::CapturePosition { moves, joints } if !joints.is_empty() => Some((f.id, moves, joints)),
+            _ => None,
+        })
+        .collect();
+    if steps.is_empty() || parts.is_empty() {
+        return BTreeSet::new();
+    }
+    // The joints on each part; a chain ends at the grounded parts.
     let grounded: BTreeSet<u64> = doc.occurrences.iter().filter(|o| o.grounded).map(|o| o.id).chain([0]).collect();
-    let (mut parts, mut chain) = (BTreeSet::from([occurrence]), BTreeSet::new());
-    loop {
-        let known = chain.len();
-        for j in doc.assembly.joints.iter().filter(|j| !j.suppressed) {
-            let sides = [j.a.part(), j.b.part()];
-            if !chain.contains(&j.id) && sides.iter().any(|part| parts.contains(part)) {
-                chain.insert(j.id);
-                parts.extend(sides.into_iter().filter(|part| !grounded.contains(part)));
+    let mut on_part: HashMap<u64, Vec<&solidcraft_doc::joints::Joint>> = HashMap::new();
+    for j in doc.assembly.joints.iter().filter(|j| !j.suppressed) {
+        for part in [j.a.part(), j.b.part()] {
+            if !grounded.contains(&part) {
+                on_part.entry(part).or_default().push(j);
             }
         }
-        if chain.len() == known {
-            break;
-        }
     }
-    let Some(&newest) = chain.last() else { return false };
-    let mut held = false;
-    for f in doc.features.iter().take(doc.marker.unwrap_or(usize::MAX)).filter(|f| !f.suppressed) {
-        let FeatureKind::CapturePosition { moves, joints } = &f.kind else { continue };
-        if !joints.iter().any(|cj| chain.contains(&cj.joint)) {
+    // Each part's chain, and of each chain its joints and the newest of them.
+    let mut chain_of: HashMap<u64, usize> = HashMap::new();
+    let mut chains: Vec<(BTreeSet<u64>, u64)> = Vec::new();
+    for &part in &parts {
+        if chain_of.contains_key(&part) {
             continue;
         }
-        if f.id < newest || moves.iter().any(|m| m.occurrence == occurrence) {
-            return false;
+        let chain = chains.len();
+        let (mut joints, mut next) = (BTreeSet::new(), vec![part]);
+        chain_of.insert(part, chain);
+        while let Some(part) = next.pop() {
+            for j in on_part.get(&part).into_iter().flatten() {
+                joints.insert(j.id);
+                for other in [j.a.part(), j.b.part()] {
+                    if !grounded.contains(&other) && !chain_of.contains_key(&other) {
+                        chain_of.insert(other, chain);
+                        next.push(other);
+                    }
+                }
+            }
         }
-        held = true;
+        let newest = joints.last().copied().unwrap_or(u64::MAX);
+        chains.push((joints, newest));
     }
-    held
+    let mut held = vec![false; chains.len()];
+    let mut joined_later = vec![false; chains.len()];
+    for (step, moves, joints) in steps {
+        let in_step: BTreeSet<u64> = joints.iter().map(|cj| cj.joint).collect();
+        let moved: BTreeSet<u64> = moves.iter().map(|m| m.occurrence).collect();
+        let mut holds = vec![false; chains.len()];
+        for (((chain, newest), holds), (held, later)) in chains.iter().zip(&mut holds).zip(held.iter_mut().zip(&mut joined_later)) {
+            *holds = !chain.is_disjoint(&in_step);
+            *held |= *holds;
+            *later |= *holds && step < *newest;
+        }
+        parts.retain(|part| !(moved.contains(part) && chain_of.get(part).and_then(|c| holds.get(*c)) == Some(&true)));
+    }
+    parts.retain(|part| chain_of.get(part).is_some_and(|&c| held.get(c) == Some(&true) && joined_later.get(c) == Some(&false)));
+    parts
 }
 
 /// Put the moves that joints made before `moves`, which start from where those left the parts.
@@ -2601,13 +2636,10 @@ pub(crate) fn capture_joint_move(s: &mut Session, before: &Document) -> Result<(
 /// when nothing moved and nothing starts.
 pub(crate) fn capture_now(s: &mut Session, moved: &[(u64, Mat)], joints: &[u64], starts: &[u64]) -> Result<Option<u64>> {
     // One step per part moved (None where its placement can't be recorded as a move).
-    let steps: Vec<Option<CapturedOccurrenceMove>> = moved
-        .iter()
-        .map(|(id, before)| {
-            let now = s.doc.occurrences.iter().find(|o| o.id == *id)?.transform;
-            crate::occurrences::captured_delta_move(*id, before, &now)
-        })
-        .collect();
+    let before: HashMap<u64, Mat> = moved.iter().copied().collect();
+    let now: HashMap<u64, Mat> = s.doc.occurrences.iter().filter(|o| before.contains_key(&o.id)).map(|o| (o.id, o.transform)).collect();
+    let steps: Vec<Option<CapturedOccurrenceMove>> =
+        moved.iter().map(|(id, before)| crate::occurrences::captured_delta_move(*id, before, now.get(id)?)).collect();
     let current = solidcraft_doc::joints::joint_values(&s.doc.assembly);
     let captured: Vec<CapturedJoint> = s
         .doc
@@ -2625,8 +2657,8 @@ pub(crate) fn capture_now(s: &mut Session, moved: &[(u64, Mat)], joints: &[u64],
     let mut bases: BTreeMap<u64, (Vec<f64>, Vec<Option<String>>)> =
         captured.iter().filter_map(|cj| s.pending_joint_bases.remove(&cj.joint).map(|base| (cj.joint, base))).collect();
     let doc = s.doc_mut();
-    for (id, before) in moved {
-        if let Some(o) = doc.occurrences.iter_mut().find(|o| o.id == *id) {
+    for o in &mut doc.occurrences {
+        if let Some(before) = before.get(&o.id) {
             o.base_transform.get_or_insert(*before);
         }
     }
@@ -2647,9 +2679,10 @@ pub(crate) fn capture_now(s: &mut Session, moved: &[(u64, Mat)], joints: &[u64],
             // Each move's input names go with it, so a move the marker takes is named below and
             // the moves it had keep theirs.
             let mut names = names_by_move(had, param_names);
+            let mut places = move_places(had);
             for (step, (occurrence, before)) in steps.into_iter().zip(moved) {
                 if let Some(step) = step {
-                    merge_move(had, &mut names, step, *occurrence, before, &vals);
+                    merge_move(had, &mut names, &mut places, step, *occurrence, before, &vals);
                 }
             }
             for cj in captured {
@@ -2688,18 +2721,30 @@ pub(crate) fn capture_now(s: &mut Session, moved: &[(u64, Mat)], joints: &[u64],
     Ok(Some(marker))
 }
 
-/// Add `step`, which moves `occurrence` on from `before`, to a marker's `moves`. When the marker
-/// already moves it, by plain moves in its own frame, the two become one move from where it stood
-/// before the marker: a drag of many small steps records one move.
+/// Where in a marker's `moves` each occurrence is moved, so that a step of thousands of parts finds
+/// them without searching.
+fn move_places(moves: &[CapturedOccurrenceMove]) -> HashMap<u64, Vec<usize>> {
+    let mut places: HashMap<u64, Vec<usize>> = HashMap::new();
+    for (i, m) in moves.iter().enumerate() {
+        places.entry(m.occurrence).or_default().push(i);
+    }
+    places
+}
+
+/// Add `step`, which moves `occurrence` on from `before`, to a marker's `moves`, whose `places` are
+/// kept up to date. When the marker already moves it, by plain moves in its own frame, the two
+/// become one move from where it stood before the marker: a drag of many small steps records one move.
 fn merge_move(
     moves: &mut Vec<CapturedOccurrenceMove>,
     names: &mut Vec<Vec<String>>,
+    places: &mut HashMap<u64, Vec<usize>>,
     step: CapturedOccurrenceMove,
     occurrence: u64,
     before: &Mat,
     vals: &BTreeMap<String, solidcraft_doc::expr::Value>,
 ) {
-    let mine: Vec<&CapturedOccurrenceMove> = moves.iter().filter(|m| m.occurrence == occurrence).collect();
+    let at = places.get(&occurrence).cloned().unwrap_or_default();
+    let mine: Vec<&CapturedOccurrenceMove> = at.iter().filter_map(|&i| moves.get(i)).collect();
     let plain = !mine.is_empty() && mine.iter().all(|m| m.space == MoveSpace::Local && m.path.is_none());
     // The marker's moves of it, as one delta (each applies on top of the one before).
     let earlier = plain
@@ -2710,17 +2755,24 @@ fn merge_move(
         let now = solidcraft_doc::mat_mul(&step.eval_delta(vals).ok()?, before);
         crate::occurrences::captured_delta_move(occurrence, &start, &now)
     });
-    match joined {
-        Some(one) => {
-            let at = moves.iter().position(|m| m.occurrence == occurrence).unwrap_or(moves.len());
-            // The joined move keeps the names of the first of the moves it replaces.
-            let kept = names.get(at).cloned().unwrap_or_default();
-            *names = std::mem::take(names).into_iter().zip(moves.iter()).filter(|(_, m)| m.occurrence != occurrence).map(|(n, _)| n).collect();
-            moves.retain(|m| m.occurrence != occurrence);
-            moves.insert(at.min(moves.len()), one);
-            names.insert(at.min(names.len()), kept);
+    match (joined, at.as_slice()) {
+        // The joined move takes the place, and keeps the names, of the first of the moves it replaces.
+        (Some(one), &[first, ref rest @ ..]) => {
+            if let Some(slot) = moves.get_mut(first) {
+                *slot = one;
+            }
+            if !rest.is_empty() {
+                for &i in rest.iter().rev() {
+                    moves.remove(i);
+                    if i < names.len() {
+                        names.remove(i);
+                    }
+                }
+                *places = move_places(moves);
+            }
         }
-        None => {
+        _ => {
+            places.entry(occurrence).or_default().push(moves.len());
             moves.push(step);
             names.push(Vec::new());
         }
