@@ -2288,6 +2288,16 @@ fn capture(s: &mut Session, p: &Value) -> Result<Value> {
         captured_joints.push(CapturedJoint { joint: j.id, values: q, exprs });
     }
 
+    // Where the joints moved a part, the timeline starts with it where it stood before (#43507).
+    let starts: Vec<(u64, Mat)> = timeline_starts(s).into_iter().filter(|(id, _)| !uncaptured.contains_key(id)).collect();
+    for (id, start) in &starts {
+        if let Some(o) = s.doc.occurrences.iter().find(|o| o.id == *id)
+            && let Some(step) = crate::occurrences::captured_delta_move(*id, start, &o.transform)
+        {
+            captured_moves.push(step);
+        }
+    }
+
     if uncaptured.is_empty() && !any_joint_changed {
         return reply(CapturePositionResult { captured: 0, joints: 0, feature: None, param_warnings: Vec::new() });
     }
@@ -2298,6 +2308,11 @@ fn capture(s: &mut Session, p: &Value) -> Result<Value> {
         if let Some(o) = s.doc_mut().occurrences.iter_mut().find(|o| o.id == id) {
             o.base_transform.get_or_insert(o.transform);
             o.transform = m;
+        }
+    }
+    for (id, start) in starts {
+        if let Some(o) = s.doc_mut().occurrences.iter_mut().find(|o| o.id == id) {
+            o.base_transform.get_or_insert(start);
         }
     }
     if !captured_joints.is_empty() {
@@ -2334,10 +2349,68 @@ fn capture(s: &mut Session, p: &Value) -> Result<Value> {
     reply(CapturePositionResult { captured: n, joints, feature: Some(feature_id), param_warnings: Vec::new() })
 }
 
+/// Where the parts that joints moved stood at the start of the timeline: the joints solved at the
+/// values they had then (`Joint::base_values`, or those kept since an uncaptured drive), on the
+/// model as it is now. The timeline can't work this out itself where a joint sits on a face that a
+/// later feature builds (#43507). Only parts without a timeline start of their own are listed.
+fn timeline_starts(s: &Session) -> Vec<(u64, Mat)> {
+    let mut doc = (*s.doc).clone();
+    let mut back = false;
+    for j in doc.assembly.joints.iter_mut().filter(|j| j.kind != solidcraft_doc::joints::JointKind::Rigid) {
+        let Some(mut q) = j.base_values.clone().or_else(|| s.pending_joint_bases.get(&j.id).map(|(values, _)| values.clone())) else { continue };
+        q.resize(j.kind.dofs().len(), 0.0);
+        solidcraft_doc::joints::clamp(j, &mut q);
+        back |= j.values != q;
+        j.values = q;
+    }
+    if !back {
+        return Vec::new();
+    }
+    let held = solidcraft_doc::joints::Held::new();
+    let analysis = solidcraft_doc::joints::Analysis::Placement;
+    let sol = solidcraft_doc::joints::solve_holding_with_analysis(&doc, &s.model.state(), &held, analysis).grounded_placements();
+    let Some(then) = doc.with_joint_solution(&sol) else { return Vec::new() };
+    then.occurrences
+        .iter()
+        .zip(&s.doc.occurrences)
+        .filter(|(then, now)| now.base_transform.is_none() && solidcraft_doc::joints::placement_moved(&then.transform, &now.transform))
+        .map(|(then, _)| (then.id, then.transform))
+        .collect()
+}
+
+/// A joint drag or drive made in Assemble mode, captured where it is made as the drag of a free
+/// part is (#43507). `before` is the design before it. A part keeps the placement it had then as
+/// its timeline start, unless joints had moved it earlier without a capture.
+pub(crate) fn capture_joint_move(s: &mut Session, before: &Document) -> Result<()> {
+    // Solved only while a part lacks its timeline start: not in the later frames of a drag.
+    let started = s.pending_joint_bases.is_empty()
+        && s.doc.occurrences.iter().zip(&before.occurrences).all(|(now, was)| now.transform == was.transform || now.base_transform.is_some());
+    let earlier: BTreeMap<u64, Mat> = if started { BTreeMap::new() } else { timeline_starts(s).into_iter().collect() };
+    let was: std::collections::HashMap<u64, &solidcraft_doc::joints::Joint> = before.assembly.joints.iter().map(|j| (j.id, j)).collect();
+    let changed = |j: &solidcraft_doc::joints::Joint| was.get(&j.id).is_some_and(|w| w.values != j.values || w.exprs != j.exprs);
+    let joints: Vec<u64> = s.doc.assembly.joints.iter().filter(|j| changed(j) || s.pending_joint_bases.contains_key(&j.id)).map(|j| j.id).collect();
+    let stood: std::collections::HashMap<u64, Mat> = before.occurrences.iter().map(|o| (o.id, o.transform)).collect();
+    let moved: Vec<(u64, Mat)> = s
+        .doc
+        .occurrences
+        .iter()
+        .filter_map(|o| {
+            let start = earlier.get(&o.id).or_else(|| stood.get(&o.id))?;
+            solidcraft_doc::joints::placement_moved(start, &o.transform).then_some((o.id, *start))
+        })
+        .collect();
+    if joints.is_empty() && moved.is_empty() {
+        return Ok(());
+    }
+    capture_now(s, &moved, &joints, &[])?;
+    Ok(())
+}
+
 /// Capture Position for a move just made, without asking (#26617). `moved` lists the occurrences
 /// that moved, each with its local placement before the move. Each keeps that placement as its
 /// timeline start (`base_transform`) when it has none yet, the `joints` keep their values as
-/// captured, and a Capture Position marker at the timeline's insertion point records the move;
+/// captured (and those from before an uncaptured drive as their timeline start), and a Capture
+/// Position marker at the timeline's insertion point records the move;
 /// the joints in `starts` hold from that marker on (`Joint::starts_at`), so the timeline before it
 /// builds with their parts where they stood. A marker right before the insertion point takes the
 /// move instead of a new one, so a run of joints makes one marker. Returns the marker, or None
@@ -2369,6 +2442,8 @@ pub(crate) fn capture_now(s: &mut Session, moved: &[(u64, Mat)], joints: &[u64],
     }
     let active_component = s.active_component;
     let (vals, _) = s.doc.param_values();
+    let mut bases: BTreeMap<u64, (Vec<f64>, Vec<Option<String>>)> =
+        captured.iter().filter_map(|cj| s.pending_joint_bases.remove(&cj.joint).map(|base| (cj.joint, base))).collect();
     let doc = s.doc_mut();
     for (id, before) in moved {
         if let Some(o) = doc.occurrences.iter_mut().find(|o| o.id == *id) {
@@ -2378,8 +2453,9 @@ pub(crate) fn capture_now(s: &mut Session, moved: &[(u64, Mat)], joints: &[u64],
     for cj in &captured {
         if let Some(j) = doc.assembly.joints.iter_mut().find(|j| j.id == cj.joint) {
             if j.base_values.is_none() {
-                j.base_values = Some(cj.values.clone());
-                j.base_exprs = cj.exprs.clone();
+                let (values, exprs) = bases.remove(&cj.joint).unwrap_or_else(|| (cj.values.clone(), cj.exprs.clone()));
+                j.base_values = Some(values);
+                j.base_exprs = exprs;
             }
             j.captured = Some(cj.values.clone());
         }

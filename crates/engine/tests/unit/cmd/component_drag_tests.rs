@@ -672,6 +672,11 @@ fn assemble_mode_joint_drags_keep_earlier_cuts_on_the_part() {
         run(&mut s, "assemble.finish", json!({}));
         let volume = volume_of_b(&mut s);
         assert!((volume - 7250.0).abs() < 1e-6, "on the pin {on_the_pin}: B keeps its slot, {volume}");
+        assert_turned(&mut s);
+        assert_eq!(captures(&s), 1);
+        assert!(!s.has_uncaptured_positions(), "on the pin {on_the_pin}: nothing is left to capture");
+        run(&mut s, "component.capture_position", json!({}));
+        assert!((volume_of_b(&mut s) - 7250.0).abs() < 1e-6 && captures(&s) == 1, "on the pin {on_the_pin}: captured already");
     }
 }
 
@@ -698,4 +703,54 @@ fn capture_position_after_a_driven_joint_brings_earlier_cuts_back() {
         let volume = volume_of_b(&mut s);
         assert!((volume - 7250.0).abs() < 1e-6, "on the pin {on_the_pin}: B has its slot again, {volume}");
     }
+}
+
+/// B stands a quarter turn about the hinge from where it was: from x 30..50, y 0..20 to
+/// x 15..35, y 15..35.
+fn assert_turned(s: &mut Session) {
+    let m = run(s, "inspect.measure", json!({"bodies": ["CubeB"]}));
+    let min = |k: usize| m["bodies"][0]["bbox"]["min"][k].as_f64().unwrap();
+    assert!((min(0) - 15.0).abs() < 1e-6 && (min(1) - 15.0).abs() < 1e-6, "B is turned: {m}");
+}
+
+/// The Capture Position steps in the timeline.
+fn captures(s: &Session) -> usize {
+    s.doc.features.iter().filter(|f| matches!(f.kind, solidcraft_doc::FeatureKind::CapturePosition { .. })).count()
+}
+
+/// A run of joint drags and drives in Assemble mode makes one step, and Undo takes the last of
+/// them back together with what it added to the step.
+#[test]
+fn assemble_mode_joint_moves_share_one_step_and_undo() {
+    let mut s = slotted_boxes_on_a_hinge(true);
+    run(&mut s, "assemble.begin", json!({}));
+    run(&mut s, "joint.drive", json!({"joint": "Hinge", "value": 30}));
+    assert!((volume_of_b(&mut s) - 7250.0).abs() < 1e-6 && captures(&s) == 1, "driven");
+    run(&mut s, "joint.drive", json!({"joint": "Hinge", "value": 90}));
+    assert!((volume_of_b(&mut s) - 7250.0).abs() < 1e-6 && captures(&s) == 1, "driven again");
+    assert_turned(&mut s);
+    run(&mut s, "edit.undo", json!({}));
+    assert!((s.doc.assembly.joints[0].values[0].to_degrees() - 30.0).abs() < 1e-6, "{:?}", s.doc.assembly.joints[0].values);
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(captures(&s), 0);
+    assert!(s.doc.occurrences.iter().all(|o| o.base_transform.is_none()));
+    assert!((volume_of_b(&mut s) - 7250.0).abs() < 1e-6 && s.doc.assembly.joints[0].values[0].abs() < 1e-9, "as before the drives");
+}
+
+/// A joint dragged outside Assemble mode first, and again in it: the slot comes back, and
+/// deleting the step puts B where it stood before both.
+#[test]
+fn a_drag_in_assemble_mode_keeps_where_an_uncaptured_one_started() {
+    let mut s = slotted_boxes_on_a_hinge(true);
+    run(&mut s, "joint.drive", json!({"joint": "Hinge", "value": 30}));
+    run(&mut s, "assemble.begin", json!({}));
+    run(&mut s, "joint.drive", json!({"joint": "Hinge", "value": 90}));
+    run(&mut s, "assemble.finish", json!({}));
+    assert!((volume_of_b(&mut s) - 7250.0).abs() < 1e-6, "{}", volume_of_b(&mut s));
+    assert_turned(&mut s);
+    let step = s.doc.features.iter().find(|f| matches!(f.kind, solidcraft_doc::FeatureKind::CapturePosition { .. })).unwrap().id;
+    run(&mut s, "timeline.delete", json!({"feature": step}));
+    let m = run(&mut s, "inspect.measure", json!({"bodies": ["CubeB"]}));
+    assert!((m["bodies"][0]["bbox"]["min"][0].as_f64().unwrap() - 30.0).abs() < 1e-6, "B is back: {m}");
+    assert!((volume_of_b(&mut s) - 7250.0).abs() < 1e-6);
 }

@@ -3737,6 +3737,7 @@ fn solve_drive(s: &mut Session, p: &Value) -> Result<Value> {
             .collect()
     };
     let before = super::motion::positions(s);
+    let design = (!hold && s.assembling()).then(|| s.doc.clone());
     let (r, drive_sol) = if hold {
         (json!({"stopped_by_contact": null, "stopped_by_loop": null}), None)
     } else {
@@ -3763,6 +3764,10 @@ fn solve_drive(s: &mut Session, p: &Value) -> Result<Value> {
             }
         }
         s.pending_joint_bases = pending;
+    }
+    if let Some(design) = design {
+        super::component::capture_joint_move(s, &design)?;
+        s.joints_placed();
     }
     let analysis = response_analysis(p);
     let sol = match drive_sol {
@@ -4104,6 +4109,7 @@ fn reach(s: &mut Session, p: &Value) -> Result<Value> {
     if !from.is_empty() && s.doc.assembly.contact_enabled {
         return Err(bad(cmd, "`from` can't be used with contact sets on: the move to it isn't checked for contact"));
     }
+    let design = s.assembling().then(|| s.doc.clone());
     let mut seeded: BTreeSet<u64> = from.iter().map(|(id, _)| *id).collect();
     if !from.is_empty() {
         let doc = s.doc_mut();
@@ -4171,6 +4177,10 @@ fn reach(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
     s.pending_joint_bases = pending;
+    if let Some(design) = design.filter(|_| !reached.values.is_empty() || !seeded.is_empty()) {
+        super::component::capture_joint_move(s, &design)?;
+        s.joints_placed();
+    }
     // The exact placement, when the reach is for one: a part inside a flexible occurrence is
     // where that occurrence shows it.
     let placed = if path.is_empty() { None } else { s.doc.path_placement(&path).map(|(_, m)| m) };
