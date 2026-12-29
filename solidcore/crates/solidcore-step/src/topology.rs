@@ -41,7 +41,7 @@
 //! a whole file is bounded (shared shells count each time a solid uses them).
 
 use crate::vec::Vec3Geom as _;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::f64::consts::TAU;
 use std::sync::OnceLock;
 
@@ -532,6 +532,69 @@ pub fn named_face(message: &str) -> Option<u64> {
         let digits = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
         rest.get(..digits)?.parse().ok()
     })
+}
+
+/// Which of `faces` of a solid (as [`FaceRead::face`] names them, in the file's order) to set aside
+/// so that no edge is left with more than two uses: in a solid's boundary two faces meet at an edge,
+/// or one face meets itself at its seam, and a face written twice, or a wall inside the solid, is
+/// one more. One at a time, the face on the most such edges goes, of equals the one listed last.
+/// Edges are told apart by their EDGE_CURVEs; a POLY_LOOP has none.
+pub fn faces_crowding_edges(ex: &Exchange, faces: &[u64]) -> HashSet<u64> {
+    // How often each face uses each of its edges.
+    let used: Vec<HashMap<u64, usize>> = faces
+        .iter()
+        .map(|face| {
+            let mut used = HashMap::new();
+            for edge in ex.get(*face).into_iter().flat_map(|e| face_edge_loops(ex, e)).flatten() {
+                *used.entry(edge).or_default() += 1;
+            }
+            used
+        })
+        .collect();
+    let mut uses: HashMap<u64, usize> = HashMap::new();
+    let mut on: HashMap<u64, Vec<usize>> = HashMap::new();
+    for (i, used) in used.iter().enumerate() {
+        for (edge, n) in used {
+            *uses.entry(*edge).or_default() += n;
+            on.entry(*edge).or_default().push(i);
+        }
+    }
+    let is_crowded = |uses: &HashMap<u64, usize>, edge: &u64| uses.get(edge).is_some_and(|n| *n > 2);
+    // How many crowded edges each face still in is on, and the same in order.
+    let mut crowded: Vec<usize> = used.iter().map(|used| used.keys().filter(|edge| is_crowded(&uses, edge)).count()).collect();
+    let mut worst: BTreeSet<(usize, usize)> = crowded.iter().enumerate().filter(|(_, n)| **n > 0).map(|(i, n)| (*n, i)).collect();
+    let mut aside = HashSet::new();
+    while let Some((_, gone)) = worst.pop_last() {
+        let (Some(face), Some(edges)) = (faces.get(gone), used.get(gone)) else { continue };
+        aside.insert(*face);
+        for (edge, n) in edges {
+            let was_crowded = is_crowded(&uses, edge);
+            if let Some(left) = uses.get_mut(edge) {
+                *left -= n;
+            }
+            // Two uses are left on it: it counts for none of the faces on it any more.
+            if was_crowded && !is_crowded(&uses, edge) {
+                for i in on.get(edge).into_iter().flatten() {
+                    let Some(n) = crowded.get_mut(*i) else { continue };
+                    if worst.remove(&(*n, *i)) {
+                        *n -= 1;
+                        if *n > 0 {
+                            worst.insert((*n, *i));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    aside
+}
+
+/// Whether every edge of each of `faces` is an edge of one of `others`, as of a second copy of one
+/// of them or a wall between them: what they are left without is no part of the outline.
+pub fn faces_lie_on_edges_of(ex: &Exchange, faces: &[u64], others: &[u64]) -> bool {
+    let edges_of = |face: &u64| -> Vec<u64> { ex.get(*face).into_iter().flat_map(|e| face_edge_loops(ex, e)).flatten().collect() };
+    let there: HashSet<u64> = others.iter().flat_map(edges_of).collect();
+    faces.iter().map(edges_of).all(|edges| !edges.is_empty() && edges.iter().all(|edge| there.contains(edge)))
 }
 
 /// The base tolerance of a context.
