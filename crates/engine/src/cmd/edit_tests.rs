@@ -7836,6 +7836,34 @@ fn an_inserted_body_passes_over_the_name_of_one_that_is_gone_and_can_not_move_as
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// #42482: an inserted body that got a number is still found by the file's name: when the file
+/// changes, Update Links keeps its name and its settings.
+#[test]
+fn a_numbered_body_of_a_linked_file_keeps_its_settings_when_the_file_changes() {
+    for flatten in [false, true] {
+        let (dir, path) = file_in_own_folder(if flatten { "linked-flat" } else { "linked" }, "Clip.step");
+        small_boxes_file("file.export_step", &path, &["Clip".to_string()]);
+        let insert = json!({"path": path, "flatten": flatten});
+        let mut s = Session::default();
+        run(&mut s, "file.insert_step", insert.clone());
+        run(&mut s, "material.assign", json!({"bodies": ["Clip"], "material": "Steel"}));
+        run(&mut s, "solid.remove", json!({"bodies": ["Clip"]}));
+        let other = small_box(&mut s, "Other", 100.0)["feature"].clone();
+        run(&mut s, "timeline.suppress", json!({"features": [other], "suppressed": true}));
+        assert_eq!(run(&mut s, "file.insert_step", insert)["created_bodies"], json!(["Clip (2)"]));
+        steel_without_mass(&mut s, "Clip (2)");
+
+        small_boxes_file("file.export_step", &path, &["Pin".to_string(), "Clip".to_string()]);
+        let updated = run(&mut s, "component.update_links", json!({}));
+        let mut live = live_names(&s);
+        live.sort();
+        assert_eq!(live, ["Clip (2)", "Pin"], "flatten {flatten}: {updated}");
+        assert_eq!(weighed(&mut s, "Clip (2)"), ("Steel".to_string(), 0.0), "flatten {flatten}: {updated}");
+        assert_no_errors(&s);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
 /// #42482: a body whose own feature fails for now is gone too and keeps its settings.
 #[test]
 fn an_inserted_body_does_not_start_in_the_material_of_one_whose_feature_fails() {
