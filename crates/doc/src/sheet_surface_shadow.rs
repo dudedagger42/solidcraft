@@ -602,7 +602,7 @@ impl Reader<'_> {
     fn inside(&self, f: usize, p: Vec3, step: f64) -> bool {
         let seam = |e: usize| self.q.edge_faces(e).iter().all(|g| *g == f);
         self.q.face_contains(f, p, self.tol * 10.0)
-            || self.q.face_loops(f).is_some_and(|loops| {
+            || self.q.record().faces.get(f).and_then(|_| self.q.face_loops(f)).is_some_and(|loops| {
                 loops.iter().all(|l| match l {
                     TopoLoop::Edges(edges) => edges
                         .iter()
