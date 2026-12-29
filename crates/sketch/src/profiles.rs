@@ -1745,7 +1745,7 @@ fn first_turn_at<T: Copy>(
     may_touch: impl Fn(Option<T>, T) -> bool,
 ) -> Option<T> {
     let same_way =
-        |a: Option<T>, b: T, angle: f64, dk: f64, reach: f64| leave_same_way(angle, dk, reach) || (may_touch(a, b) && touch_same_way(angle, dk));
+        |a: Option<T>, b: T, angle: f64, dk: f64, reach: f64| leave_same_way(angle, dk, reach) || (!OLD_RULE.load(std::sync::atomic::Ordering::Relaxed) && may_touch(a, b) && touch_same_way(angle, dk));
     // (clockwise turn from the way back, curvature, chord, tag)
     let mut turns: Vec<(f64, f64, f64, T)> = Vec::new();
     for (os, o) in leaving {
@@ -8397,4 +8397,13 @@ mod tests {
         sk.curves[projected].link = Some("projected".to_string());
         assert!(find_drawn_profiles(&sk).is_empty(), "a projected edge closes nothing");
     }
+}
+
+pub(crate) static OLD_RULE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Scratch: the areas found without the memory of earlier searches.
+#[cfg(test)]
+pub(crate) fn uncached_areas(sk: &Sketch) -> Vec<f64> {
+    let mut a: Vec<f64> = search(sk, MAX_EDGES, true, false).profiles.iter().map(|p| p.area).collect();
+    a.sort_by(f64::total_cmp);
+    a
 }
