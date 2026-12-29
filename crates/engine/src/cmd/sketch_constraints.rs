@@ -217,16 +217,32 @@ fn c_polygon(s: &mut Session, p: &Value) -> Result<Value> {
 /// Most times AutoConstrain solves the sketch.
 const MAX_TRIALS: usize = 2000;
 
+/// The degrees of freedom Auto Constrain has left to remove.
+#[derive(Clone, Copy)]
+struct Freedom {
+    /// With those that constraints hold only to second order: a corner held by nothing but an
+    /// arc's radius and the distance of the line touching it there still takes a tangent (#43692).
+    dof: usize,
+    /// Whether any constraint on the way held one so.
+    touching: bool,
+}
+
+impl Freedom {
+    fn of(rep: &solidcraft_sketch::SolveReport) -> Self {
+        Self { dof: rep.dof.saturating_add(rep.touching), touching: rep.touching > 0 }
+    }
+}
+
 /// `sk` solved with the constraints `ks` as well, and the degrees of freedom left; None when
 /// one of them can't be added or they don't solve together.
-fn solved_with<'a>(sk: &Sketch, ks: impl IntoIterator<Item = &'a ConstraintKind>) -> Option<(Sketch, usize)> {
+fn solved_with<'a>(sk: &Sketch, ks: impl IntoIterator<Item = &'a ConstraintKind>) -> Option<(Sketch, Freedom)> {
     let mut trial = sk.clone();
     let mut batch = trial.batch();
     for k in ks {
         batch.add_constraint(k.clone(), None).ok()?;
     }
     let rep = solidcraft_sketch::solve_with(&mut trial, &solidcraft_sketch::Hold::default(), None, solidcraft_sketch::Analysis::Freedom, None);
-    rep.ok().then_some((trial, rep.dof))
+    rep.ok().then(|| (trial, Freedom::of(&rep)))
 }
 
 /// Dimensions at the values the sketch already has, sorted into those that remove a degree of
@@ -236,6 +252,8 @@ struct MeasuredDims {
     /// The sketch with the dimensions kept so far, still without parameters.
     sk: Sketch,
     dof: usize,
+    /// As [`Freedom::touching`].
+    touching: bool,
     trials: usize,
     /// The dimensions kept, by their place in the order they are to be added in.
     kept: Vec<(usize, ConstraintKind)>,
@@ -259,7 +277,10 @@ impl MeasuredDims {
                 return Some(0);
             }
             self.trials += 1;
-            solved_with(&self.sk, group.iter().map(|(_, k)| k)).map(|(_, dof)| self.dof.saturating_sub(dof))
+            solved_with(&self.sk, group.iter().map(|(_, k)| k)).map(|(_, left)| {
+                self.touching |= left.touching;
+                self.dof.saturating_sub(left.dof)
+            })
         });
         if removes == Some(0) {
             return;
@@ -330,12 +351,13 @@ fn by_shape(sk: &Sketch, dims: Vec<(usize, ConstraintKind)>) -> Vec<(usize, Cons
     turn.into_iter().map(|(_, d)| d).collect()
 }
 
-fn run_auto(sk: &mut Sketch, doc: &mut solidcraft_doc::Document, p: &Value, datum: usize, mut dof: usize) -> Result<(Vec<String>, usize)> {
+fn run_auto(sk: &mut Sketch, doc: &mut solidcraft_doc::Document, p: &Value, datum: usize, free: Freedom) -> Result<(Vec<String>, usize)> {
     use ConstraintKind::*;
     let tol = num(p, "tolerance").filter(|t| *t > 0.0).unwrap_or(0.01);
     let atol = num(p, "angle_tolerance").filter(|t| *t > 0.0).unwrap_or(1.0).to_radians();
     let dims = crate::params::bool_(p, "dimensions").unwrap_or(true);
     let n0 = sk.constraints.len();
+    let Freedom { mut dof, mut touching } = free;
     let mut trials = 0;
     // A group keeps its shape: a relation among its members, or with its axis, would only lock
     // its pose.
@@ -356,9 +378,10 @@ fn run_auto(sk: &mut Sketch, doc: &mut solidcraft_doc::Document, p: &Value, datu
             return;
         }
         trials += 1;
-        if let Some((solved, left)) = solved_with(sk, [&k]).filter(|(_, left)| *left < *dof) {
+        if let Some((solved, left)) = solved_with(sk, [&k]).filter(|(_, left)| left.dof < *dof) {
             *sk = solved;
-            *dof = left;
+            *dof = left.dof;
+            touching |= left.touching;
         }
     };
     // Coincident points.
@@ -436,7 +459,7 @@ fn run_auto(sk: &mut Sketch, doc: &mut solidcraft_doc::Document, p: &Value, datu
             across.push((nc + 2 * i, DistanceX { p: datum, q: i, value: (q.x - d.x).abs() }));
             up.push((nc + 2 * i + 1, DistanceY { p: datum, q: i, value: (q.y - d.y).abs() }));
         }
-        let mut measured = MeasuredDims { sk: sk.clone(), dof, trials, kept: Vec::new() };
+        let mut measured = MeasuredDims { sk: sk.clone(), dof, touching, trials, kept: Vec::new() };
         // X before Y: along a chain of sized lines every X removes a freedom and then no Y does,
         // while the two in turn would have to be told apart one by one.
         for mut group in [sizes, across, up] {
@@ -444,6 +467,7 @@ fn run_auto(sk: &mut Sketch, doc: &mut solidcraft_doc::Document, p: &Value, datu
             measured.keep(&by_shape(sk, group), None);
         }
         dof = measured.dof;
+        touching = measured.touching;
         measured.kept.sort_by_key(|(at, _)| *at);
         let mut batch = sk.batch();
         for (_, k) in measured.kept {
@@ -454,6 +478,10 @@ fn run_auto(sk: &mut Sketch, doc: &mut solidcraft_doc::Document, p: &Value, datu
         }
     }
     let added = sk.constraints.iter().skip(n0).map(|c| c.id.clone()).collect();
+    // What touching curves still hold is no freedom the sketch shows.
+    if touching && dof > 0 {
+        dof = dof_now(sk);
+    }
     Ok((added, dof))
 }
 
@@ -472,7 +500,7 @@ fn auto(s: &mut Session, p: &Value, cmd: &str) -> Result<Value> {
         }
         // This is the exact state just solved for the current parameter values. Trials update
         // its freedom whenever they change constraints; no separate initial solve is needed.
-        run_auto(sk, doc, p, datum, rep.dof)
+        run_auto(sk, doc, p, datum, Freedom::of(&rep))
     })?;
     reply(cmd, AutoConstrainResult { added, dof, sketch: info, created: None, param_warnings: Vec::new() })
 }
