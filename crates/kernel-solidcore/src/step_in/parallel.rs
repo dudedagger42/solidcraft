@@ -1138,7 +1138,14 @@ fn unsewn_part(ex: &Exchange, pieces: &[(u64, Body)], file_faces: usize, refused
             let bodies: std::collections::HashMap<u64, &Body> = pieces.iter().map(|(face, body)| (*face, body)).collect();
             sewn_apart(ex, &held, &crowding, |faces| {
                 let some: Vec<(u64, Body)> = faces.iter().filter_map(|face| Some((*face, (*bodies.get(face)?).clone()))).collect();
-                match stitched_part(&some, file_faces, &refused.msg) {
+                let mut made = if faces.len() < pieces.len() { stitched_part(&some, file_faces, &refused.msg) } else { Err(KernelError::Failed("tried".into())) };
+                if made.as_ref().is_err_and(|e| !stopped(e)) {
+                    solidcore_ops::stitch::KEEP_FIRST.store(true, std::sync::atomic::Ordering::SeqCst);
+                    made = stitched_part(&some, file_faces, &refused.msg);
+                    solidcore_ops::stitch::KEEP_FIRST.store(false, std::sync::atomic::Ordering::SeqCst);
+                    println!("MNCW   last resort of {}: {}", some.len(), made.is_ok());
+                }
+                match made {
                     Ok(part) => Ok(Some((part.face_origin, part.body))),
                     Err(e) if stopped(&e) => Err(e),
                     Err(_) => Ok(None),
@@ -1191,9 +1198,8 @@ pub(super) fn sewn_apart<T>(
         if piece.len() < 2 {
             continue;
         }
-        // All of them in one were tried.
-        if piece.len() < rest.len()
-            && let Some(part) = sew(&piece)?
+        // Scratch: also all in one, for the last resort.
+        if let Some(part) = sew(&piece)?
         {
             sewn.push(part);
             continue;

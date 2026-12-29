@@ -176,6 +176,9 @@ pub fn stitch_imported(body: Body, tolerance: f64) -> Result<(Body, bool)> {
     stitch_with(body, how)
 }
 
+/// Scratch only: a refused second pass keeps the first.
+pub static KEEP_FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// How [`stitch_with`] sews.
 #[derive(Clone, Copy)]
 #[allow(clippy::struct_excessive_bools)] // independent switches of the sewing
@@ -1017,8 +1020,13 @@ fn close_onto_shared_edges(
     }
     let (opened, closed) = material_change(&sides, &c)?;
     if opened {
-        println!("MNCW   second pass dropped: opened");
-        return Ok(Ok(b));
+        if KEEP_FIRST.load(std::sync::atomic::Ordering::SeqCst) {
+            println!("MNCW   second pass dropped: opened");
+            return Ok(Ok(b));
+        }
+        return Ok(Err(Error::Unsupported(
+            "gluing a sheet onto shared edges would open the solid",
+        )));
     }
     if !closed {
         return Ok(Ok(b));
@@ -1031,8 +1039,13 @@ fn close_onto_shared_edges(
         return Ok(Err(e));
     }
     if spine_edges(&c)?.iter().any(|e| !spines.contains(e)) {
-        println!("MNCW   second pass dropped: spines");
-        return Ok(Ok(b));
+        if KEEP_FIRST.load(std::sync::atomic::Ordering::SeqCst) {
+            println!("MNCW   second pass dropped: spines");
+            return Ok(Ok(b));
+        }
+        return Ok(Err(Error::Unsupported(
+            "gluing a sheet onto shared edges leaves a new edge of more than two faces",
+        )));
     }
     *lamina = outcome.lamina_edges;
     Ok(Ok(c))
