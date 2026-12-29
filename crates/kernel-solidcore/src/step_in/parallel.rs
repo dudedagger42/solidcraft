@@ -1230,8 +1230,11 @@ pub(super) fn sewn_apart<T>(
             sewn.push(part);
             continue;
         }
-        // Joined by the file's edges, no face is lost round a spot the sewing refuses.
-        if let Some(part) = read(&piece) {
+        // Joined by the file's edges, no face is lost round a spot the sewing refuses. Not two faces
+        // alone: a wall written twice on the same edges would come in as one flat double sheet.
+        if piece.len() > 2
+            && let Some(part) = read(&piece)
+        {
             sewn.push(part);
             continue;
         }

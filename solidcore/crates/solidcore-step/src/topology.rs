@@ -1116,12 +1116,19 @@ fn read_at_joined<'a>(
     // The file's faces, edges, vertices and their geometry read into the builder.
     let (ids, kind) = item_shells(ex, item)?;
     let mut skipped = false;
+    // Whether the first shell is still the outer one.
+    let mut outer = true;
     let mut shells = Vec::new();
     let mut expected = Vec::new();
     for s in ids {
         let (faces, any) = b.shell(s, left_out)?;
         skipped |= any;
-        shells.push(faces);
+        // A shell all of whose faces are left out is none.
+        if any && faces.is_empty() {
+            outer &= !shells.is_empty();
+        } else {
+            shells.push(faces);
+        }
         if let Ok((listed, _)) = shell_faces(ex, s) {
             expected.extend(listed.into_iter().map(|f| (f, b.face_entity(f, 0))));
         }
@@ -1129,7 +1136,7 @@ fn read_at_joined<'a>(
     // Check provenance after all cleanup, including faces deliberately left out by a
     // recovery read. A successful build must never hide a missing source face.
     let solid = b
-        .finish(item, name, shells, if skipped || sheets { Kind::Open { voids: kind == Kind::Voids, outer: true } } else { kind }, joined)
+        .finish(item, name, shells, if skipped || sheets { Kind::Open { voids: kind == Kind::Voids, outer } } else { kind }, joined)
         .map(|mut solid| {
             let imported: HashSet<u64> = solid.face_origin.iter().copied().collect();
             for (listed, resolved) in expected {
