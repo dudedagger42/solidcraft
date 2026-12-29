@@ -2220,7 +2220,7 @@ impl JointBases {
         let now: std::collections::HashMap<u64, &solidcraft_doc::joints::Joint> = doc.assembly.joints.iter().map(|j| (j.id, j)).collect();
         let changed: std::collections::BTreeSet<u64> =
             self.placed_by.iter().filter(|was| !now.get(&was.id).is_some_and(|j| places_alike(was, j))).map(|was| was.id).collect();
-        let let_go = crate::cmd::component::chain_of(doc, &self.placed_by, &changed).0;
+        let let_go = chain_of(doc, &self.placed_by, &changed).0;
         doc.occurrences
             .iter()
             .filter(|o| !let_go.contains(&o.id))
@@ -2229,6 +2229,41 @@ impl JointBases {
             .map(|(o, part)| (o.id, part.from))
             .collect()
     }
+}
+
+/// The parts and joints of the chains that the joints `ids`, some of `joints`, belong to. A chain ends
+/// at the grounded parts, and a suppressed joint joins nothing.
+pub(crate) fn chain_of(
+    doc: &solidcraft_doc::Document,
+    joints: &[solidcraft_doc::joints::Joint],
+    ids: &std::collections::BTreeSet<u64>,
+) -> (std::collections::BTreeSet<u64>, std::collections::BTreeSet<u64>) {
+    let (mut parts, mut chain) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
+    if ids.is_empty() {
+        return (parts, chain);
+    }
+    let grounded: std::collections::BTreeSet<u64> = doc.occurrences.iter().filter(|o| o.grounded).map(|o| o.id).chain([0]).collect();
+    let mut on_part: std::collections::HashMap<u64, Vec<&solidcraft_doc::joints::Joint>> = std::collections::HashMap::new();
+    let mut next: Vec<u64> = Vec::new();
+    for j in joints.iter().filter(|j| !j.suppressed) {
+        for part in [j.a.part(), j.b.part()].into_iter().filter(|part| !grounded.contains(part)) {
+            on_part.entry(part).or_default().push(j);
+            if ids.contains(&j.id) && parts.insert(part) {
+                next.push(part);
+            }
+        }
+    }
+    while let Some(part) = next.pop() {
+        for j in on_part.get(&part).into_iter().flatten() {
+            chain.insert(j.id);
+            for other in [j.a.part(), j.b.part()] {
+                if !grounded.contains(&other) && parts.insert(other) {
+                    next.push(other);
+                }
+            }
+        }
+    }
+    (parts, chain)
 }
 
 /// Whether two states of one joint differ at most in its values and what is captured of them.

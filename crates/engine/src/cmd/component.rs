@@ -2638,37 +2638,6 @@ pub(crate) fn capture_joint_move(s: &mut Session, before: &Document) -> Result<(
     Ok(())
 }
 
-/// The parts and joints of the chains that the joints `ids`, some of `joints`, belong to. A chain ends
-/// at the grounded parts, and a suppressed joint joins nothing.
-pub(crate) fn chain_of(doc: &Document, joints: &[solidcraft_doc::joints::Joint], ids: &BTreeSet<u64>) -> (BTreeSet<u64>, BTreeSet<u64>) {
-    let (mut parts, mut chain) = (BTreeSet::new(), BTreeSet::new());
-    if ids.is_empty() {
-        return (parts, chain);
-    }
-    let grounded: BTreeSet<u64> = doc.occurrences.iter().filter(|o| o.grounded).map(|o| o.id).chain([0]).collect();
-    let mut on_part: HashMap<u64, Vec<&solidcraft_doc::joints::Joint>> = HashMap::new();
-    let mut next: Vec<u64> = Vec::new();
-    for j in joints.iter().filter(|j| !j.suppressed) {
-        for part in [j.a.part(), j.b.part()].into_iter().filter(|part| !grounded.contains(part)) {
-            on_part.entry(part).or_default().push(j);
-            if ids.contains(&j.id) && parts.insert(part) {
-                next.push(part);
-            }
-        }
-    }
-    while let Some(part) = next.pop() {
-        for j in on_part.get(&part).into_iter().flatten() {
-            chain.insert(j.id);
-            for other in [j.a.part(), j.b.part()] {
-                if !grounded.contains(&other) && parts.insert(other) {
-                    next.push(other);
-                }
-            }
-        }
-    }
-    (parts, chain)
-}
-
 /// Record what the chains that `ids` belong to moved since the last Capture Position, before those
 /// joints are deleted or suppressed. Without them the timeline alone places the parts it has a start
 /// for, and an uncaptured move would be lost: the part would jump back. Returns whether it did.
@@ -2676,7 +2645,7 @@ pub(crate) fn capture_moves_of_joints_going(s: &mut Session, ids: &[u64]) -> Res
     if s.captures_going || ids.is_empty() || s.doc.occurrences.iter().all(|o| o.base_transform.is_none()) {
         return Ok(false);
     }
-    let (parts, chain) = chain_of(&s.doc, &s.doc.assembly.joints, &ids.iter().copied().collect());
+    let (parts, chain) = crate::occurrences::chain_of(&s.doc, &s.doc.assembly.joints, &ids.iter().copied().collect());
     if !s.doc.occurrences.iter().any(|o| o.base_transform.is_some() && parts.contains(&o.id)) {
         return Ok(false);
     }
