@@ -8613,3 +8613,80 @@ fn a_circle_that_touches_a_closed_spline_or_a_conic_leaves_both_areas() {
         }
     }
 }
+
+/// Scratch: the rule for a touch switched off and on, over sketches that touch or nearly do.
+#[test]
+fn scratch_old_and_new_rule() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let cases: Vec<(String, serde_json::Value, [f64; 2], f64)> = serde_json::from_str(include_str!("touching.json")).unwrap();
+    let xy = |x: &serde_json::Value| v(x[0].as_f64().unwrap(), x[1].as_f64().unwrap());
+    let mut seed = 43948u64;
+    let mut rnd = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let sum = |a: &[f64]| a.iter().sum::<f64>();
+    let mut table: std::collections::BTreeMap<String, [usize; 5]> = std::collections::BTreeMap::new();
+    let (mut shown, mut lost_exact) = (0, Vec::new());
+    for (i, (kind, curve, center, r)) in cases.iter().enumerate() {
+        for scene in 0..6 {
+            let mut sk = Sketch::new();
+            if kind.starts_with("ell") {
+                let c = sk.add_point(xy(&curve["center"]), None).unwrap();
+                let m = sk.add_point(xy(&curve["major"]), None).unwrap();
+                sk.add_curve(CurveKind::Ellipse { c, m, r: curve["minor_radius"].as_f64().unwrap() }, None).unwrap();
+            } else {
+                let mut pts: Vec<usize> = curve.as_array().unwrap().iter().map(|p| sk.add_point(xy(p), None).unwrap()).collect();
+                pts.push(pts[0]);
+                sk.add_curve(CurveKind::Spline { pts, control: false, degree: 3, periodic: true, nurbs: None, handles: Vec::new() }, None).unwrap();
+            }
+            let alone = sum(&crate::profiles::uncached_areas(&sk));
+            let at = v(center[0], center[1]);
+            let gap = if scene == 0 { 0.0 } else { 10f64.powf(-7.0 + 5.0 * rnd()) * if rnd() < 0.5 { -1.0 } else { 1.0 } };
+            let shift = at * (1.0 + gap / at.len());
+            let mut want = None;
+            if scene < 4 {
+                let c = sk.add_point(shift, None).unwrap();
+                sk.add_curve(CurveKind::Circle { c, r: *r }, None).unwrap();
+                if scene == 0 {
+                    want = Some(if kind.ends_with("in") { alone } else { alone + PI * r * r });
+                }
+            }
+            if scene == 3 || scene == 5 {
+                // A line right through both.
+                let (a, b) = (sk.add_point(v(-90.0, rnd()), None).unwrap(), sk.add_point(v(90.0, rnd()), None).unwrap());
+                sk.add_curve(CurveKind::Line { a, b }, None).unwrap();
+            }
+            if scene >= 4 && kind.starts_with("ell") {
+                // The rectangle round the ellipse, its sides moved by the gap.
+                let (x, y) = (curve["major"][0].as_f64().unwrap() + gap, curve["minor_radius"].as_f64().unwrap() + gap * rnd());
+                let p = [(-x, -y), (x, -y), (x, y), (-x, y)].map(|(x, y)| sk.add_point(v(x, y + gap * 40.0), None).unwrap());
+                for k in 0..4 {
+                    sk.add_curve(CurveKind::Line { a: p[k], b: p[(k + 1) % 4] }, None).unwrap();
+                }
+            }
+            crate::profiles::OLD_RULE.store(true, Relaxed);
+            let old = crate::profiles::uncached_areas(&sk);
+            crate::profiles::OLD_RULE.store(false, Relaxed);
+            let new = crate::profiles::uncached_areas(&sk);
+            let row = table.entry(format!("scene {scene} {kind}")).or_default();
+            let (a, b) = (sum(&old), sum(&new));
+            let same = old.len() == new.len() && (a - b).abs() < 1e-6;
+            let k = if same { 0 } else if b > a + 1e-3 { 1 } else if b < a - 1e-3 { 2 } else if new.len() > old.len() { 3 } else { 4 };
+            row[k] += 1;
+            if k > 1 && shown < 60 {
+                shown += 1;
+                println!("CHANGED {i} scene {scene} {kind} gap {gap:e}: {old:.6?} -> {new:.6?}");
+            }
+            if want.is_some_and(|w| new.len() != 2 || (b - w).abs() > 1e-3 * w) {
+                lost_exact.push(i);
+            }
+        }
+    }
+    for (k, r) in &table {
+        println!("TABLE {k}: same {}, more area {}, LESS AREA {}, same area more pieces {}, fewer pieces {}", r[0], r[1], r[2], r[3], r[4]);
+    }
+    println!("EXACT still wrong: {} of {}: {lost_exact:?}", lost_exact.len(), cases.len());
+}
