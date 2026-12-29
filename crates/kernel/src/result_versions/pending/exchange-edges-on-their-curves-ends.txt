@@ -1,0 +1,1 @@
+exchange: a STEP face the kernel refuses because a spline edge runs a hair past its corner points is asked for again with the edge on its curve's own ends, and comes in (#43651)

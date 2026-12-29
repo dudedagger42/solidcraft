@@ -91,6 +91,34 @@ pub(crate) fn vertex_cover(gap: f64, stated: f64) -> f64 {
 /// (`SmBrep` Test #82), where the gap it would cover is a refusal of its own that names it.
 pub(crate) const VERTEX_GROWTH_RATIO: f64 = 2.0 * solidcore::geom::tol::LARGE_SMALL_SIZE_RATIO;
 
+/// Gives each spline edge of `face` that waits for its pcurve its curve's own ends back, with the
+/// corners there, where an end lies within `tolerance` of the edge's; whether any moved. A file may
+/// place a corner a hair inside its curve's end (1e-8 mm): the reader starts the edge at the corner,
+/// and the kernel then may ask the trim it makes for the curve's start, which the trim no longer has
+/// (#43651). `face` is only what the kernel is asked with: the record keeps the edge's interval and
+/// the file's corners, and the pcurve made is put on that interval as any the kernel moved an end of.
+fn curves_own_ends(face: &mut TrimFace<'_>, tolerance: f64) -> bool {
+    let waiting: HashSet<u32> = face.loops.iter().flatten().filter(|u| u.pcurve.is_none()).map(|u| u.edge).collect();
+    let mut moved = false;
+    for (i, edge) in face.edges.iter_mut().enumerate() {
+        if !u32::try_from(i).is_ok_and(|i| waiting.contains(&i)) {
+            continue;
+        }
+        let curve = edge.nurbs.unwrap_or(edge.curve);
+        let (BCurve::Spline { knots, .. } | BCurve::RationalSpline { knots, .. }) = curve else { continue };
+        let (Some(&first), Some(&last), Ok(eval)) = (knots.first(), knots.last(), CurveEval::new(curve)) else { continue };
+        for ((t, own), v) in edge.interval.iter_mut().zip([first, last]).zip(edge.vertices) {
+            let (Some(from), Some(to), Some(corner)) = (eval.point(*t), eval.point(own), face.vertices.get_mut(v as usize)) else { continue };
+            if *t != own && from.dist(to) <= tolerance {
+                *t = own;
+                *corner = [to.x, to.y, to.z];
+                moved = true;
+            }
+        }
+    }
+    moved
+}
+
 /// Refuses to go on with a read whose cancel token has fired. The passes over a body's faces that
 /// take most of a read ask before each face, so a cancelled read finishes the face it is on and
 /// starts no other.
@@ -2943,7 +2971,18 @@ impl<'t> Assembly<'t> {
                             .ok_or_else(|| unsupported("a face on an unbounded surface without closed-form pcurves"))?,
                     },
                 };
-                Some(trims.trims(&self.trim_face(&label, form.as_ref(), domain, &edge_loops, exact)?)?)
+                let mut asked = self.trim_face(&label, form.as_ref(), domain, &edge_loops, exact)?;
+                Some(match trims.trims(&asked) {
+                    Ok(made) => made,
+                    // Asked once more with its edges on their curves' own ends, where that moves one.
+                    Err(why) => {
+                        go_on()?;
+                        if !curves_own_ends(&mut asked, fit) {
+                            return Err(why);
+                        }
+                        trims.trims(&asked).map_err(|_| why)?
+                    }
+                })
             }
             _ => None,
         };
