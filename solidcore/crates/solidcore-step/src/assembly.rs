@@ -91,6 +91,32 @@ pub(crate) fn vertex_cover(gap: f64, stated: f64) -> f64 {
 /// (`SmBrep` Test #82), where the gap it would cover is a refusal of its own that names it.
 pub(crate) const VERTEX_GROWTH_RATIO: f64 = 2.0 * solidcore::geom::tol::LARGE_SMALL_SIZE_RATIO;
 
+/// Moves each corner of `face` onto the end of an edge that waits for its pcurve there, where that
+/// end lies within `tolerance` of it; whether any moved. The first such edge in the loops' order
+/// gives the point. A file may place a corner a hair inside its edge's end (1e-8 mm), and the kernel
+/// then may cut the edge's trim back to the corner and refuse it for the end it no longer has
+/// (#43651). `face` is only what the kernel is asked with: the record keeps the file's corners, and
+/// its tolerances cover their gaps as they are measured.
+fn corners_on_ends(face: &mut TrimFace<'_>, tolerance: f64) -> bool {
+    let mut seen = vec![false; face.vertices.len()];
+    let mut moved = false;
+    for u in face.loops.iter().flatten().filter(|u| u.pcurve.is_none()) {
+        let Some(edge) = face.edges.get(u.edge as usize) else { continue };
+        let Ok(curve) = CurveEval::new(edge.nurbs.unwrap_or(edge.curve)) else { continue };
+        for (v, t) in edge.vertices.into_iter().zip(edge.interval) {
+            let (Some(corner), Some(seen)) = (face.vertices.get_mut(v as usize), seen.get_mut(v as usize)) else { continue };
+            let Some(end) = curve.point(t).filter(|_| !*seen) else { continue };
+            let end = [end.x, end.y, end.z];
+            if v3(end).dist(v3(*corner)) <= tolerance {
+                *seen = true;
+                moved |= end != *corner;
+                *corner = end;
+            }
+        }
+    }
+    moved
+}
+
 /// Refuses to go on with a read whose cancel token has fired. The passes over a body's faces that
 /// take most of a read ask before each face, so a cancelled read finishes the face it is on and
 /// starts no other.
@@ -2943,7 +2969,18 @@ impl<'t> Assembly<'t> {
                             .ok_or_else(|| unsupported("a face on an unbounded surface without closed-form pcurves"))?,
                     },
                 };
-                Some(trims.trims(&self.trim_face(&label, form.as_ref(), domain, &edge_loops, exact)?)?)
+                let mut asked = self.trim_face(&label, form.as_ref(), domain, &edge_loops, exact)?;
+                Some(match trims.trims(&asked) {
+                    Ok(made) => made,
+                    // Asked once more with its corners on its edges' ends, where that moves one.
+                    Err(why) => {
+                        go_on()?;
+                        if !corners_on_ends(&mut asked, fit) {
+                            return Err(why);
+                        }
+                        trims.trims(&asked).map_err(|_| why)?
+                    }
+                })
             }
             _ => None,
         };
