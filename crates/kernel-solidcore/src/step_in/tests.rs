@@ -16476,3 +16476,21 @@ fn each_narrow_side_goes_whatever_else_the_part_fails() {
         assert_eq!(issues.iter().any(|i| i.kind == IssueKind::NeedsRepair), faces == 7, "{off}: {issues:?}");
     }
 }
+
+/// Scratch only (#43736): why pieces with edges on each other are not sewn.
+#[test]
+fn mnc_why_43736() {
+    let all = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("mncwhy.txt")).unwrap();
+    for part in all.split("@@").filter(|p| !p.is_empty()) {
+        let (name, text) = part.split_once(char::from(10)).unwrap();
+        println!("MNCW {name}");
+        match step_import(text) {
+            Ok(i) => {
+                for b in &i.bodies {
+                    println!("MNCW   = closed {} faces {}/{} shells {}", b.closed, b.body.face_count(), b.file_faces, b.body.record().shells.len());
+                }
+            }
+            Err(e) => println!("MNCW   = LOST {}", e.to_string().replace(char::from(10), " ").chars().take(200).collect::<String>()),
+        }
+    }
+}
