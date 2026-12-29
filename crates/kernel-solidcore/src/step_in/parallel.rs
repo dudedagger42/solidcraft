@@ -974,7 +974,7 @@ fn surface_part(ex: &Exchange, item: u64, units: Units, refused: Failure) -> std
                 return Ok((part, notes));
             }
             Err(e) => {
-                log::debug!(target: "step", "item #{item}: read without {} faces, refused: {}", skip.len(), e.msg);
+                println!("MNC   without {} faces (sheet {open_shell}): {}", skip.len(), e.msg);
                 why = e.msg;
             }
         }
@@ -993,7 +993,7 @@ fn surface_part(ex: &Exchange, item: u64, units: Units, refused: Failure) -> std
     }
     // Where SMLib cannot stitch them either, the solid is refused with the reason it was.
     let part = stitched_part(&pieces, faces.len(), &refused.msg).map_err(|e| {
-        log::debug!(target: "step", "item #{item}: its faces not stitched ({e})");
+        println!("MNC   {} pieces not stitched: {e}", pieces.len());
         refused
     })?;
     notes.extend(carried_on(&faces, &part.face_origin));

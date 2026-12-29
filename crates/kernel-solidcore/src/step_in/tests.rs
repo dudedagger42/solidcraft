@@ -16153,3 +16153,18 @@ fn each_narrow_side_goes_whatever_else_the_part_fails() {
         assert_eq!(issues.iter().any(|i| i.kind == IssueKind::NeedsRepair), faces == 7, "{off}: {issues:?}");
     }
 }
+
+/// Scratch only: why the made-up broken shells of #43736 are lost.
+#[test]
+fn mnc_reasons_43736() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("mnc43736");
+    let mut files: Vec<_> = std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().path()).collect();
+    files.sort();
+    for f in &files {
+        println!("MNC file {}", f.file_name().unwrap().to_string_lossy());
+        match step_import(&std::fs::read_to_string(f).unwrap()) {
+            Ok(i) => println!("MNC   came in: {} bodies", i.bodies.len()),
+            Err(e) => println!("MNC   lost: {}", e.to_string().chars().take(250).collect::<String>()),
+        }
+    }
+}
