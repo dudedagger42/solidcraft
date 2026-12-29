@@ -6659,6 +6659,65 @@ fn an_open_shell_the_sewing_leaves_open_is_read_as_a_sheet_with_all_its_faces() 
     assert!(rel(measure(&open.body).unwrap().area, 5.0) < 1e-9, "{}", measure(&open.body).unwrap().area);
 }
 
+/// The unit cube #101 written without its x = 0 face #511 and with the y = 0 face beside it twice,
+/// #451 and, facing the other way, #901 with a plane and an outline of its own on the same edges:
+/// no stitch takes all six faces.
+fn cube_with_a_face_twice() -> String {
+    let cube = cube_entities();
+    assert!(cube.contains(",#491,#511)"), "the cube's x = 0 face");
+    cube.replacen(",#491,#511)", ",#491,#901)", 1)
+        + "#890=ORIENTED_EDGE('',*,*,#328,.T.);\n#891=ORIENTED_EDGE('',*,*,#324,.T.);\n#892=ORIENTED_EDGE('',*,*,#329,.F.);\n\
+           #893=ORIENTED_EDGE('',*,*,#320,.F.);\n#894=EDGE_LOOP('',(#890,#891,#892,#893));\n#895=CARTESIAN_POINT('',(0.,0.,0.));\n\
+           #896=DIRECTION('',(0.,1.,0.));\n#897=AXIS2_PLACEMENT_3D('',#895,#896,$);\n#898=PLANE('',#897);\n\
+           #900=FACE_OUTER_BOUND('',#894,.T.);\n#901=ADVANCED_FACE('',(#900),#898,.T.);\n"
+}
+
+/// A solid with a face written twice was left out as a whole: "the outer shell is not closed"
+/// (#43736). It comes in as surfaces now, the second copy beside the other five faces, which share
+/// their edges, and the warning says so.
+#[test]
+fn a_face_that_cannot_be_sewn_comes_in_beside_the_others() {
+    let mut t = String::from(HEAD);
+    t += &cube_with_a_face_twice();
+    t += &context(10, "(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))");
+    t += "#9=ADVANCED_BREP_SHAPE_REPRESENTATION('Box',(#101),#10);\n";
+    t += TAIL;
+    let imp = step_import(&t).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(imp.bodies.len(), 1, "{:?}", imp.warnings);
+    let open = &imp.bodies[0];
+    assert!(open.body.is_surface() && !open.closed, "{:?}", imp.warnings);
+    let said = "imported as surfaces: the outer shell is not closed; faces joined to no other: 1 of 6";
+    assert!(imp.warnings.iter().any(|w| w.contains(said)), "{:?}", imp.warnings);
+    assert_eq!((open.file_faces, open.body.face_count()), (6, 6), "{:?}", imp.warnings);
+    // The five have 8 edges between two of them and 4 round the side that is missing.
+    assert_eq!(open.body.edge_count(), 12 + 4);
+    // The file's faces in each of the body's shells.
+    let mut shells: Vec<Vec<u64>> = (open.body.record().shells.iter())
+        .map(|s| match s {
+            solidcore_record::brep::Shell::Faces { faces, .. } => faces.iter().map(|f| open.face_origin[f.face as usize]).collect(),
+            _ => Vec::new(),
+        })
+        .collect();
+    shells.iter_mut().for_each(|s| s.sort_unstable());
+    assert_eq!(shells, [vec![411, 431, 451, 471, 491], vec![901]]);
+    assert!(rel(measure(&open.body).unwrap().area, 6.0) < 1e-9, "{}", measure(&open.body).unwrap().area);
+}
+
+/// Where the file gives the part as a mesh too, the mesh comes in, as before, and not the exact
+/// solid's faces that do not join (#43736).
+#[test]
+fn a_mesh_comes_in_before_faces_that_cannot_be_sewn() {
+    let exact = "#60=ADVANCED_BREP_SHAPE_REPRESENTATION('',(#101),#20);\n#61=SHAPE_DEFINITION_REPRESENTATION(#54,#60);\n";
+    let text = tessellated_plate(MILLIMETRES, "TESSELLATED_SOLID('',(#781,#782,#783),#101)")
+        .replace(TAIL, &format!("{}{exact}{TAIL}", cube_with_a_face_twice()));
+    for workers in [1, 8] {
+        let imp = step_import_with_workers(&text, workers).unwrap();
+        assert_eq!(imp.bodies.len(), 1, "{:?}", imp.warnings);
+        assert!(imp.bodies[0].body.is_mesh() && imp.bodies[0].closed);
+        assert!(imp.warnings.iter().any(|w| w.contains("not imported: the outer shell is not closed")), "{:?}", imp.warnings);
+    }
+}
+
 /// Booleans and blends build the same body every time, so an export is byte-identical from
 /// run to run (an export once listed a boolean's faces in hash order of their addresses). The
 /// tee of oracle 35 with its rolling-ball fillet round the junction.
