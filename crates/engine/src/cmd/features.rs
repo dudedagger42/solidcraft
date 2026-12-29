@@ -1807,7 +1807,7 @@ pub(super) fn add_feature_in(s: &mut Session, p: &Value, kind: FeatureKind, worl
     // A Tab and Slot made now keeps its plates' face history (#26957).
     let plate_face_history = matches!(kind, FeatureKind::TabSlot { .. });
     // A sheet swept now numbers its free edges by what they are in the sweep (#43236).
-    let sheet_end_order = matches!(kind, FeatureKind::SurfaceExtrude { .. } | FeatureKind::SurfaceRevolve { .. } | FeatureKind::SurfaceSweep { .. });
+    let sheet_end_order = kind.type_name().is_empty();
     let one_piece = solidcraft_doc::offset_face_names_one_piece(&s.model.state(), &kind, &face_names);
     // A picked sheet of a Midsurface keeps the walls it is between (#39192).
     let sheet_walls = solidcraft_doc::sheet_walls(&s.doc, &s.model.state(), &kind, &face_names, s.active_component);
