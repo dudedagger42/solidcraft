@@ -1274,3 +1274,85 @@ fn a_joint_deleted_with_its_step_records_nothing_on_top_of_it() {
     assert_eq!(captures(&s), 0);
     assert_at(&mut s, 0.0);
 }
+
+/// What a joint carried its part on by since the capture, without a drive, stays too when the joint
+/// goes: here its captured value follows a parameter. Cuts made since the capture stay as they are.
+#[test]
+fn a_part_its_joint_carried_on_stays_when_the_joint_goes() {
+    for on_the_pin in [true, false] {
+        for (command, params) in [("joint.delete", json!({"joint": "Hinge"})), ("joint.edit", json!({"joint": "Hinge", "suppressed": true}))] {
+            for driven_on in [false, true] {
+                let mut s = slotted_boxes_on_a_hinge(on_the_pin);
+                run(&mut s, "parameters.add", json!({"name": "ang", "expression": "90 deg"}));
+                let hinge = s.doc.assembly.joints[0].id;
+                run(&mut s, "component.capture_position", json!({"joints": [{"joint": hinge, "values": [0], "exprs": ["ang"]}]}));
+                assert_at(&mut s, 90.0);
+                run(&mut s, "parameters.change", json!({"name": "ang", "expression": "60 deg"}));
+                assert_at(&mut s, 60.0);
+                for (command, params) in [
+                    ("component.activate", json!({"component": "A"})),
+                    ("sketch.create", json!({"plane": {"x_dir": [1, 0, 0], "y_dir": [0, 1, 0], "origin": [0, 0, 5]}, "name": "LaterCut"})),
+                    ("sketch.rectangle.two_point", json!({"p0": [25, 20], "p1": [35, 28]})),
+                    ("sketch.finish", json!({})),
+                    (
+                        "solid.extrude",
+                        json!({"sketch": "LaterCut", "distance": 5, "direction": "negative", "operation": "cut", "targets": ["CubeB"]}),
+                    ),
+                    ("component.activate", json!({"component": "root"})),
+                ] {
+                    run(&mut s, command, params);
+                }
+                if driven_on {
+                    drive(&mut s, 100.0);
+                }
+                let shape = |s: &mut Session| {
+                    let m = run(s, "inspect.measure", json!({"bodies": ["CubeB"]}));
+                    let at = |key: &str, k: usize| m["bodies"][0]["bbox"][key][k].as_f64().unwrap();
+                    [m["bodies"][0]["volume_mm3"].as_f64().unwrap(), at("min", 0), at("min", 1), at("max", 0), at("max", 1)]
+                };
+                // Driven on without a capture, the cuts are only right again once the move is recorded.
+                let volume = 7250.0 - 400.0;
+                let before = shape(&mut s);
+                if !driven_on {
+                    assert!((before[0] - volume).abs() < 1e-6, "{before:?}");
+                }
+                run(&mut s, command, params.clone());
+                for (when, after) in [("at once", shape(&mut s)), ("opened again", shape(&mut reopened(&s)))] {
+                    let same = after[1..].iter().zip(&before[1..]).all(|(a, b)| (a - b).abs() < 1e-6) && (after[0] - volume).abs() < 1e-6;
+                    assert!(same, "{command}, pin {on_the_pin}, driven on {driven_on}, {when}: {after:?} for {before:?}");
+                }
+            }
+        }
+    }
+}
+
+/// The same for a joint made after the part got its start by another one: its drive is not a move
+/// that the capture sees, but the part stays where it was driven to.
+#[test]
+fn a_part_driven_by_a_second_joint_stays_when_that_goes() {
+    let mut s = slotted_boxes_on_a_hinge(false);
+    part(&mut s, "D", [0.0, 60.0, 0.0]);
+    run(
+        &mut s,
+        "joint.as_built",
+        json!({"type": "slider", "name": "Apart", "a": "A:1", "b": "D:1", "at": {"occurrence": "A:1", "point": [0, 0, 0], "z": [1, 0, 0]}}),
+    );
+    drive(&mut s, 90.0);
+    run(&mut s, "component.capture_position", json!({}));
+    run(&mut s, "joint.delete", json!({"joint": "Hinge"}));
+    run(
+        &mut s,
+        "joint.as_built",
+        json!({"type": "revolute", "name": "Again", "a": "A:1", "b": "B:1", "at": {"occurrence": "A:1", "point": [25, 10, 4], "z": [0, 0, 1]}}),
+    );
+    run(&mut s, "joint.drive", json!({"joint": "Again", "value": 30}));
+    run(&mut s, "component.capture_position", json!({}));
+    // A joint made as built at a fixed point holds the part from the start of the timeline, so the slot
+    // misses it while that joint is there.
+    let place = |s: &Session| s.doc.occurrences.iter().find(|o| o.name == "B:1").unwrap().transform;
+    let driven = place(&s);
+    run(&mut s, "joint.delete", json!({"joint": "Again"}));
+    assert!(!solidcraft_doc::joints::placement_moved(&driven, &place(&s)), "{driven:?} {:?}", place(&s));
+    assert_at(&mut s, 120.0);
+    assert_at(&mut reopened(&s), 120.0);
+}
