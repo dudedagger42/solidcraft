@@ -384,6 +384,64 @@ fn auto_constrain_fully_constrains_a_rough_sketch() {
     assert!(r["added"].as_array().unwrap().len() >= 3, "{r}");
 }
 
+/// #43692: a line ends where it touches an arc about the origin, and both have the same size: the
+/// arc's radius and the line's distance from the origin. Those two hold the corner only as nearly
+/// as a circle leaves its tangent, so Auto Constrain adds the tangent, and the corner stays on the
+/// X axis when the sizes change.
+#[test]
+fn auto_constrain_makes_a_line_tangent_that_only_its_size_holds_at_an_arc() {
+    for command in ["sketch.auto_constrain", "sketch.auto_constrain_from_datum", "sketch.finish_auto_constrain"] {
+        let mut s = Session::default();
+        run(&mut s, "parameters.add", json!({"name": "D", "expression": "0 mm"}));
+        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "S"}));
+        run(&mut s, "sketch.line", json!({"points": [[25.8, 8], [26.101532522, 8]], "infer": false}));
+        run(&mut s, "sketch.arc.center_point", json!({"center": "origin", "start": "l1.end", "end": [19.304015126, 19.304015126]}));
+        run(&mut s, "sketch.line", json!({"points": ["a1.end", [18.243354955, 18.243354955]], "infer": false}));
+        run(&mut s, "sketch.arc.center_point", json!({"center": "origin", "start": "l2.end", "end": [25.8, 0], "clockwise": true}));
+        run(&mut s, "sketch.line", json!({"points": ["a2.end", "l1.start"], "infer": false}));
+        for (entities, kind, value) in [
+            (json!(["a1"]), "radius", "27.3 mm - D"),
+            (json!(["a2"]), "radius", "25.8 mm - D"),
+            (json!(["origin", "l3"]), "distance", "25.8 mm - D"),
+            (json!(["origin", "l1"]), "distance", "8 mm"),
+            (json!(["l2", "x"]), "angle", "45 deg"),
+        ] {
+            let p = json!({"entities": entities, "type": kind, "value": value, "if_redundant": "driven", "scale_sketch": false});
+            run(&mut s, "sketch.dimension", p);
+        }
+        let r = run(&mut s, command, json!({}));
+        assert_eq!(r["dof"], 0, "{command}: {r}");
+        if s.active_sketch.is_some() {
+            run(&mut s, "sketch.finish", json!({}));
+        }
+        // No other two curves of it meet smoothly.
+        let said = run(&mut s, "sketch.inspect", json!({"sketch": "S"}));
+        let tangents = said["constraints"].as_array().unwrap().iter().filter(|c| c["name"] == "Tangent").count();
+        assert_eq!(tangents, 1, "{command}: {r}");
+
+        run(&mut s, "parameters.change", json!({"name": "D", "expression": "0.1 mm"}));
+        let said = run(&mut s, "sketch.inspect", json!({"sketch": "S"}));
+        let corner = said["points"].as_array().unwrap().iter().find(|p| p["id"] == "a2.end").unwrap()["at"].clone();
+        let corner = Vec2::new(corner[0].as_f64().unwrap(), corner[1].as_f64().unwrap());
+        assert!(corner.dist(Vec2::new(25.7, 0.0)) < 1e-8, "{command}: {corner:?}");
+    }
+}
+
+/// #43692: a freedom that only touching curves take away, and that Auto Constrain finds nothing
+/// for, is not one it reports: the reply's degrees of freedom are the sketch's.
+#[test]
+fn auto_constrain_reports_the_freedoms_the_sketch_shows() {
+    let mut s = new_sketch();
+    run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "radius": 5, "id": "c1"}));
+    run(&mut s, "sketch.constraint.fix", json!({"entities": ["c1"]}));
+    run(&mut s, "sketch.point", json!({"point": [5, 0], "id": "p1"}));
+    run(&mut s, "sketch.constraint.coincident", json!({"a": "p1", "b": "c1"}));
+    run(&mut s, "sketch.dimension", json!({"entities": ["origin", "p1"], "type": "distance_x", "value": 5}));
+    run(&mut s, "sketch.line", json!({"points": [[20, 10], [31, 17]], "infer": false}));
+    let r = run(&mut s, "sketch.auto_constrain", json!({"dimensions": false}));
+    assert_eq!((&r["dof"], &r["sketch"]["dof"]), (&json!(4), &json!(4)), "{r}");
+}
+
 /// #40053: judged in groups, the lengths and radii kept are the ones that trying each by itself
 /// keeps, and the dimensions come in the order of the curves and then of the points.
 #[test]
