@@ -2956,7 +2956,49 @@ fn conic_lies_on_its_chord(sk: &Sketch, ci: usize, tol: f64) -> bool {
     a.dist(b) > MERGE_TOL && side_of(&Shape::Line { a, b }, apex).abs() <= tol
 }
 
+/// The loops of an island. Where one passes [`beside_a_touch`] they are searched again with every touch
+/// beside the end of a chord taken for a crossing, which leaves such an area out.
 fn island_loops(sk: &Sketch, curves: &[usize], max_edges: usize, turns: Turns) -> Island {
+    island_loops_with(sk, curves, max_edges, turns, true).or_else(|| island_loops_with(sk, curves, max_edges, turns, false)).unwrap_or(Island {
+        loops: Vec::new(),
+        incomplete: true,
+        whole: false,
+        loose: false,
+    })
+}
+
+/// How near (mm) to where two curves touch an outline may not pass their common point twice
+/// ([`beside_a_touch`]).
+const TOUCH_MISS: f64 = 1e-4;
+
+/// Whether the outline `lp` passes a point twice, at a free-form curve and a line or arc, so little
+/// beside their touch that it lies within [`TOUCH_MISS`] while their directions already differ. The
+/// kernel takes such directions for a crossing from 1e-6 rad on, and an extrusion of an ellipse less the
+/// circle touching it inside took the circle in, without a message (#43948).
+fn beside_a_touch(lp: &Loop2) -> bool {
+    let plain = |s: &Seg2| matches!(s, Seg2::Line { .. } | Seg2::Arc { .. });
+    let next = lp.segs.iter().cycle().skip(1);
+    let mut joints: Vec<(Vec2, bool)> = lp
+        .segs
+        .iter()
+        .zip(next)
+        .filter(|(a, b)| plain(a) != plain(b))
+        .map(|(a, b)| {
+            let back = a.reversed();
+            let turn = (back.start_tangent().angle() - b.start_tangent().angle()).rem_euclid(TAU);
+            let angle = turn.min(TAU - turn);
+            (a.end(), angle > 0.5 * TANGENT_ANGLE_TOL && angle < TOUCH_MISS * (curvature(&back) - curvature(b)).abs())
+        })
+        .collect();
+    joints.sort_by(|a, b| a.0.x.total_cmp(&b.0.x));
+    joints.iter().enumerate().any(|(i, (p, beside))| {
+        joints.iter().skip(i + 1).take_while(|(q, _)| q.x - p.x <= TOUCH_MISS).any(|(q, other)| (*beside || *other) && p.dist(*q) <= TOUCH_MISS)
+    })
+}
+
+/// [`island_loops`], with `touching` where a sampled curve may only touch a line or arc beside the end of
+/// a chord ([`touch_same_way`]). `None` where a loop then passes [`beside_a_touch`].
+fn island_loops_with(sk: &Sketch, curves: &[usize], max_edges: usize, turns: Turns, touching: bool) -> Option<Island> {
     let tol = NODE_TOL;
     let mut incomplete = false;
     let mut endpoint_groups: Vec<usize> = (0..sk.points.len()).collect();
@@ -3336,7 +3378,9 @@ fn island_loops(sk: &Sketch, curves: &[usize], max_edges: usize, turns: Turns) -
                 let touch = if unsampled(gj) { sampled(i, gy) } else { None }.or_else(|| if unsampled(gi) { sampled(j, gx) } else { None });
                 let mut pts = intersections_within(gx, gy, tol);
                 if let Some(on) = touch {
-                    touches.push(on);
+                    if touching {
+                        touches.push(on);
+                    }
                     pts.retain(|p| p.dist(on) <= tol * 100.0);
                 }
                 // A tangent touch gives two nearly equal roots: one point.
@@ -3856,6 +3900,9 @@ fn island_loops(sk: &Sketch, curves: &[usize], max_edges: usize, turns: Turns) -
                     slivers.push(ei);
                 }
             }
+            if area > 0.0 && !touched.is_empty() && beside_a_touch(&lp) {
+                return None;
+            }
             if bounds_a_region(area, perimeter) {
                 let c = edges.get(start / 2).map(|e| find(&mut comp, e.u)).unwrap_or(0);
                 let curve = edges.get(start / 2).map(|e| e.curve).unwrap_or(usize::MAX);
@@ -3893,7 +3940,7 @@ fn island_loops(sk: &Sketch, curves: &[usize], max_edges: usize, turns: Turns) -
         }
         break whole;
     };
-    Island { loops, incomplete, whole, loose }
+    Some(Island { loops, incomplete, whole, loose })
 }
 
 /// Prune dangling edges (any alive edge with an endpoint of degree < 2) in O(N + E) via
