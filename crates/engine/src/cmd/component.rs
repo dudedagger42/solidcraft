@@ -2650,13 +2650,54 @@ pub(crate) fn capture_moves_of_joints_going(s: &mut Session, ids: &[u64]) -> Res
         return Ok(false);
     }
     s.flush_deferred_edits();
+    let carried = record_what_joints_carried(s, &parts);
     let moved: Vec<(u64, Mat)> =
         moved_from_timeline(s).into_iter().filter(|m| parts.contains(&m.occurrence)).map(|m| (m.occurrence, m.from)).collect();
     if moved.is_empty() {
-        return Ok(false);
+        return Ok(carried);
     }
     let joints: Vec<u64> = s.doc.assembly.joints.iter().filter(|j| j.captured.is_some() && chain.contains(&j.id)).map(|j| j.id).collect();
-    Ok(capture_now(s, &moved, &joints, &[])?.is_some())
+    Ok(capture_now(s, &moved, &joints, &[])?.is_some() || carried)
+}
+
+/// Record where the joints have carried `parts` since they were captured (a parameter or a dimension
+/// changed, or another joint holds them now): the timeline's end has them there only as long as the
+/// joints are there. It goes into the last step that moves the part, so that the cuts made since,
+/// with the part where the joints have it, stay as they are. Returns whether anything was recorded.
+fn record_what_joints_carried(s: &mut Session, parts: &BTreeSet<u64>) -> bool {
+    let Ok((alone, _)) = s.doc.replay_occurrence_transforms() else { return false };
+    let resolved = s.model.resolved_occurrences();
+    let end = s.doc.marker.unwrap_or(usize::MAX);
+    let mut by_step: BTreeMap<u64, Vec<(u64, Mat, CapturedOccurrenceMove)>> = BTreeMap::new();
+    for o in s.doc.occurrences.iter().filter(|o| o.base_transform.is_some() && parts.contains(&o.id)) {
+        let (Some(from), Some(to)) = (alone.get(&o.id), resolved.get(&o.id)) else { continue };
+        if !solidcraft_doc::joints::placement_moved(from, to) {
+            continue;
+        }
+        let moves_it = |f: &&Feature| {
+            !f.suppressed && matches!(&f.kind, FeatureKind::CapturePosition { moves, .. } if moves.iter().any(|m| m.occurrence == o.id))
+        };
+        let last = s.doc.features.iter().take(end).rfind(moves_it).map(|f| f.id);
+        if let (Some(step), Some(m)) = (last, crate::occurrences::captured_delta_move(o.id, from, to)) {
+            by_step.entry(step).or_default().push((o.id, *from, m));
+        }
+    }
+    if by_step.is_empty() {
+        return false;
+    }
+    let (vals, _) = s.doc.param_values();
+    let doc = s.doc_mut();
+    for (id, carried) in by_step {
+        let Some(Feature { kind: FeatureKind::CapturePosition { moves, .. }, param_names, .. }) = doc.feature_mut(id) else { continue };
+        let mut names = names_by_move(moves, param_names);
+        let mut places = move_places(moves);
+        for (occurrence, from, step) in carried {
+            merge_move(moves, &mut names, &mut places, step, occurrence, &from, &vals);
+        }
+        *param_names = names_of_moves(moves, names);
+        doc.name_feature_inputs(id);
+    }
+    true
 }
 
 /// [`capture_moves_of_joints_going`] for the joints on `occurrences`, which go with them. The model
@@ -2736,14 +2777,7 @@ pub(crate) fn capture_now(s: &mut Session, moved: &[(u64, Mat)], joints: &[u64],
                     None => had_joints.push(cj),
                 }
             }
-            *param_names = had
-                .iter()
-                .zip(names)
-                .flat_map(|(m, mut n)| {
-                    n.resize(move_inputs(m), String::new());
-                    n
-                })
-                .collect();
+            *param_names = names_of_moves(had, names);
             let id = *id;
             doc.name_feature_inputs(id);
             id
@@ -2832,6 +2866,18 @@ fn move_inputs(m: &CapturedOccurrenceMove) -> usize {
         return m.translate.len();
     }
     FeatureKind::CapturePosition { moves: vec![m.clone()], joints: Vec::new() }.inputs().len()
+}
+
+/// The input names of a Capture Position with `moves`, put together again from `names`, each move's.
+fn names_of_moves(moves: &[CapturedOccurrenceMove], names: Vec<Vec<String>>) -> Vec<String> {
+    moves
+        .iter()
+        .zip(names)
+        .flat_map(|(m, mut n)| {
+            n.resize(move_inputs(m), String::new());
+            n
+        })
+        .collect()
 }
 
 /// A Capture Position's input names split by the move they belong to (its joints have none),
