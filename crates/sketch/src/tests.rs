@@ -8733,3 +8733,22 @@ fn scratch_old_and_new_rule() {
     }
     println!("EXACT still wrong: {} of {}: {lost_exact:?}", lost_exact.len(), cases.len());
 }
+
+#[test]
+fn scratch_diag_43948() {
+    let cases: Vec<(String, serde_json::Value, [f64; 2], f64)> = serde_json::from_str(include_str!("touching.json")).unwrap();
+    for i in [1131, 1615] {
+        let (_, curve, center, r) = &cases[i];
+        let mut sk = Sketch::new();
+        let mut pts: Vec<usize> =
+            curve.as_array().unwrap().iter().map(|p| sk.add_point(v(p[0].as_f64().unwrap(), p[1].as_f64().unwrap()), None).unwrap()).collect();
+        pts.push(pts[0]);
+        sk.add_curve(CurveKind::Spline { pts, control: false, degree: 3, periodic: true, nurbs: None, handles: Vec::new() }, None).unwrap();
+        let c = sk.add_point(v(center[0], center[1]), None).unwrap();
+        sk.add_curve(CurveKind::Circle { c, r: *r }, None).unwrap();
+        println!("DIAG ===== {i} center {center:?} r {r}");
+        crate::profiles::DIAG.store(true, std::sync::atomic::Ordering::Relaxed);
+        println!("DIAG areas {:?}", crate::profiles::uncached_areas(&sk));
+        crate::profiles::DIAG.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+}

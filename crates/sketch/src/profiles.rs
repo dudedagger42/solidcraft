@@ -3761,6 +3761,24 @@ fn island_loops(sk: &Sketch, curves: &[usize], max_edges: usize, turns: Turns) -
         let mut traced: Vec<(usize, Vec<usize>, bool)> = Vec::new();
         let joints = node_joints(n, &edges, &alive);
         let walks = closed_walks(n, &edges, &alive, corners, &touched, &course);
+        if DIAG.load(std::sync::atomic::Ordering::Relaxed) {
+            println!("DIAG pass {pass} {} nodes {n} edges {} touches {touches:?} touched {touched:?} walks {:?}", turns == Turns::ByPieces, edges.len(), walks.iter().map(Vec::len).collect::<Vec<_>>());
+            let mut degree = vec![0; n];
+            for (e, a) in edges.iter().zip(&alive) {
+                if *a {
+                    degree[e.u] += 1;
+                    degree[e.v] += 1;
+                }
+            }
+            for (i, e) in edges.iter().enumerate() {
+                if touched.contains(&e.u) || touched.contains(&e.v) || degree[e.u] != 2 || degree[e.v] != 2 || matches!(e.seg, Seg2::Arc { .. }) {
+                    for h in [2 * i, 2 * i + 1] {
+                        let c = course(h).unwrap();
+                        println!("DIAG edge {h} alive {} {} {:?} nodes {:?} degree {:?} tag {:?} cut {} start {:?} angle {:.9} bend {:.6} chord {:.6}", alive[i], e.id, e.seg, half_edge(&edges, h).map(|x| (x.1, x.2)), (degree[e.u], degree[e.v]), e.tag, e.cut, c.start(), c.start_tangent().angle(), curvature(&c), chord(&c));
+                    }
+                }
+            }
+        }
         let whole = pass == 0 && walks_every_region(n, &edges, &alive, &walks);
         let mut traces: Vec<Walk> = Vec::new();
         for mut hs in walks {
@@ -8407,3 +8425,5 @@ pub(crate) fn uncached_areas(sk: &Sketch) -> Vec<f64> {
     a.sort_by(f64::total_cmp);
     a
 }
+
+pub(crate) static DIAG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
