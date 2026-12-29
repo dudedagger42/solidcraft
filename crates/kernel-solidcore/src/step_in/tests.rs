@@ -16248,30 +16248,62 @@ fn probe_plate(n: usize, states: f64, loose: [f64; 3]) -> String {
     out
 }
 
-struct ProbeWatch(std::time::Instant, f64);
+struct ProbeWatch(solidcraft_smlib::stop::Stop);
 impl crate::watch::Watch for ProbeWatch {
     fn cancelled(&self) -> bool {
-        self.0.elapsed().as_secs_f64() >= self.1
+        self.0.is_stopped()
     }
     fn progress(&self, _: &'static str, _: usize, _: usize) {}
 }
 
+/// Opens `text`, cancelled as the app does it (watch and stop token) after `cancel` seconds: how
+/// long it took, and what came of it.
+fn probe_open(text: &str, cancel: f64) -> (f64, String) {
+    let stop = solidcraft_smlib::stop::Stop::new();
+    let (done, waiting) = std::sync::mpsc::channel::<()>();
+    std::thread::scope(|s| {
+        let timer = stop.clone();
+        s.spawn(move || {
+            if waiting.recv_timeout(std::time::Duration::from_secs_f64(cancel)).is_err() {
+                timer.stop();
+            }
+        });
+        let t = std::time::Instant::now();
+        let made = stop.within(|| crate::watch::watching(Arc::new(ProbeWatch(stop.clone())), || step_import(text)));
+        let took = t.elapsed().as_secs_f64();
+        let _ = done.send(());
+        let said = made.map(|i| (i.bodies.first().map(|b| (b.closed, b.body.face_count())), i.warnings.iter().map(|w| w.chars().take(160).collect::<String>()).take(2).collect::<Vec<_>>()));
+        (took, format!("{said:?}"))
+    })
+}
+
 #[test]
 fn probe_cancel_in_a_big_plate() {
-    let cases = [(1.0, [0.0, 0.2, 0.0]), (1.0, [0.2, 0.2, 0.0]), (0.25, [0.0, 0.2, 0.0]), (0.25, [0.1, 0.1, 0.1]), (0.25, [0.0; 3])];
+    let top = |x: f64, y: f64| [x, y, 0.0];
+    // The plate's corner beside the arc, or the vertex of one hole's rim, moved.
+    let cases = [
+        ("corner", 0.25, top(0.2, 0.0)),
+        ("corner", 0.25, top(0.24, 0.03)),
+        ("corner", 0.25, top(0.2, -0.1)),
+        ("hole", 0.25, top(0.0, 0.24)),
+        ("hole", 0.25, top(0.1, -0.2)),
+        ("corner", 1.0, top(0.9, 0.0)),
+    ];
     std::thread::scope(|s| {
-        for (states, loose) in cases {
+        for (what, states, loose) in cases {
             s.spawn(move || {
-                let text = probe_plate(55, states, loose);
-                for cancel in [3.0, 10.0, 30.0, 200.0] {
-                    let t = std::time::Instant::now();
-                    let made = crate::watch::watching(Arc::new(ProbeWatch(t, cancel)), || step_import(&text));
-                    let took = t.elapsed().as_secs_f64();
-                    let said = made.map(|i| (i.bodies.len(), i.bodies.first().map(|b| (b.closed, b.body.face_count())), i.warnings.iter().map(|w| w.chars().take(200).collect::<String>()).take(3).collect::<Vec<_>>()));
-                    println!("PROBE states {states} loose {loose:?} cancel at {cancel}: ended {took:.2} s: {said:?}");
-                    if took < cancel {
-                        break;
-                    }
+                let mut text = probe_plate(55, states, if what == "corner" { loose } else { [0.0; 3] });
+                if what == "hole" {
+                    let from = "#1000001=CARTESIAN_POINT('',(8.0,105.0,10.0));";
+                    assert!(text.contains(from));
+                    text = text.replace(from, &format!("#1000001=CARTESIAN_POINT('',({:?},{:?},10.0));", 8.0 + loose[0], 105.0 + loose[1]));
+                }
+                let (whole, said) = probe_open(&text, 240.0);
+                println!("PROBE {what} {states} {loose:?} whole {whole:.2} s {said}");
+                for part in [0.25, 0.5, 0.75] {
+                    let at = whole.min(240.0) * part;
+                    let (took, said) = probe_open(&text, at);
+                    println!("PROBE {what} {states} {loose:?} cancel at {at:.1} stops after {:.2} s {}", took - at, said.chars().take(60).collect::<String>());
                 }
             });
         }
