@@ -1087,24 +1087,23 @@ fn an_uncaptured_drive_stays_when_its_joint_goes() {
     }
 }
 
+/// [`slotted_boxes_on_a_hinge`] with B turning on a post instead, which is fixed to A and has no part
+/// in the slot.
+fn slotted_boxes_hinged_on_a_post() -> Session {
+    let mut s = slotted_boxes_on_a_hinge(false);
+    run(&mut s, "joint.delete", json!({"joint": "Hinge"}));
+    part(&mut s, "Post", [0.0, 60.0, 0.0]);
+    for (kind, name, a, b, at) in [("revolute", "Hinge", "Post:1", "B:1", [25, 10, 4]), ("rigid", "Hold", "A:1", "Post:1", [0, 0, 0])] {
+        run(&mut s, "joint.as_built", json!({"type": kind, "name": name, "a": a, "b": b, "at": {"occurrence": a, "point": at, "z": [0, 0, 1]}}));
+    }
+    s
+}
+
 /// The same where the joint goes with the other part it is on.
 #[test]
 fn an_uncaptured_drive_stays_when_the_part_its_joint_is_on_goes() {
     for command in ["component.delete", "selection.delete"] {
-        // B turns on a post, which has no part in the slot cut across A and B.
-        let mut s = slotted_boxes_on_a_hinge(false);
-        run(&mut s, "joint.delete", json!({"joint": "Hinge"}));
-        part(&mut s, "Post", [0.0, 60.0, 0.0]);
-        run(
-            &mut s,
-            "joint.as_built",
-            json!({"type": "revolute", "name": "Hinge", "a": "Post:1", "b": "B:1", "at": {"occurrence": "Post:1", "point": [25, 10, 4], "z": [0, 0, 1]}}),
-        );
-        run(
-            &mut s,
-            "joint.as_built",
-            json!({"type": "rigid", "name": "Hold", "a": "A:1", "b": "Post:1", "at": {"occurrence": "A:1", "point": [0, 0, 0], "z": [0, 0, 1]}}),
-        );
+        let mut s = slotted_boxes_hinged_on_a_post();
         drive(&mut s, 90.0);
         run(&mut s, "component.capture_position", json!({}));
         drive(&mut s, 120.0);
@@ -1129,4 +1128,149 @@ fn a_joint_drive_in_assemble_mode_records_no_move_of_a_mirrored_part() {
     assert!((at(&s).transform[3][0] - before).abs() > 9.0, "the mirrored part follows");
     assert_eq!(at(&s).base_transform, None);
     assert_eq!(captures(&s), 1);
+}
+
+/// The part's start is known only while the joints that a drive moved it by are there: once B stands
+/// free, a cut made across it is not moved by a later capture of something else.
+#[test]
+fn a_drive_whose_joint_went_is_not_captured_later() {
+    for (command, params) in [
+        ("joint.delete", json!({"joint": "Hinge"})),
+        ("joint.edit", json!({"joint": "Hinge", "suppressed": true})),
+        ("joint.edit", json!({"joint": "Hinge", "offset": 0, "flip": false})),
+    ] {
+        for assembling in [true, false] {
+            let mut s = slotted_boxes_on_a_hinge(false);
+            drive(&mut s, 90.0);
+            run(&mut s, command, params.clone());
+            for (command, params) in [
+                ("component.activate", json!({"component": "B"})),
+                (
+                    "solid.box",
+                    json!({"length": 30, "width": 4, "height": 5, "corner": [10, 28, 15], "body_name": "Tool", "operation": "cut", "targets": ["CubeB"]}),
+                ),
+                ("component.activate", json!({"component": "root"})),
+            ] {
+                run(&mut s, command, params);
+            }
+            let cut = volume_of_b(&mut s);
+            part(&mut s, "D", [0.0, 60.0, 0.0]);
+            run(
+                &mut s,
+                "joint.as_built",
+                json!({"type": "slider", "name": "Apart", "a": "A:1", "b": "D:1", "at": {"occurrence": "A:1", "point": [0, 0, 0], "z": [1, 0, 0]}}),
+            );
+            if assembling {
+                run(&mut s, "assemble.begin", json!({}));
+            }
+            run(&mut s, "joint.drive", json!({"joint": "Apart", "value": 5}));
+            run(&mut s, if assembling { "assemble.finish" } else { "component.capture_position" }, json!({}));
+            let b = s.doc.occurrences.iter().find(|o| o.name == "B:1").unwrap().base_transform;
+            assert_eq!(b, None, "{command} {params}, assembling {assembling}");
+            assert!((volume_of_b(&mut s) - cut).abs() < 1e-6, "{command}: {} for {cut}", volume_of_b(&mut s));
+        }
+    }
+}
+
+/// A drive after a capture, whose step is then deleted, leaves no start behind (#43507).
+#[test]
+fn a_drive_whose_step_was_deleted_is_not_captured_later() {
+    for (first, second) in [(30.0, 90.0), (90.0, 0.0)] {
+        let mut s = slotted_boxes_on_a_hinge(true);
+        drive(&mut s, first);
+        run(&mut s, "component.capture_position", json!({}));
+        drive(&mut s, second);
+        let step = steps(&s)[0];
+        run(&mut s, "timeline.delete", json!({"feature": step}));
+        assert_at(&mut s, 0.0);
+        run(&mut s, "component.capture_position", json!({}));
+        assert_at(&mut s, 0.0);
+        assert_at(&mut reopened(&s), 0.0);
+        drive(&mut s, 90.0);
+        run(&mut s, "component.capture_position", json!({}));
+        assert_at(&mut s, 90.0);
+    }
+}
+
+/// Limits that turn the joint back after a drive turn the part with it: it has not moved.
+#[test]
+fn a_drive_undone_by_limits_is_not_captured() {
+    let mut s = slotted_boxes_on_a_hinge(true);
+    drive(&mut s, 90.0);
+    run(&mut s, "joint.limits", json!({"joint": "Hinge", "min": -10, "max": 0}));
+    run(&mut s, "component.capture_position", json!({}));
+    assert_at(&mut s, 0.0);
+}
+
+/// Two placements of one chain deleted together record an uncaptured drive once.
+#[test]
+fn two_placements_deleted_together_record_a_drive_once() {
+    let mut s = slotted_boxes_hinged_on_a_post();
+    let first = s.doc.occurrences.iter().find(|o| o.name == "Post:1").unwrap().clone();
+    let copy = |s: &mut Session, y: i32| {
+        run(s, "occurrence.copy", json!({"component": first.component, "translate": [0, y, 0]}))["occurrence"].as_u64().unwrap()
+    };
+    let (second, _third) = (copy(&mut s, 30), copy(&mut s, 60));
+    run(
+        &mut s,
+        "joint.as_built",
+        json!({"type": "rigid", "name": "Rides", "a": "B:1", "b": second, "at": {"occurrence": "B:1", "point": [40, 10, 0], "z": [0, 0, 1]}}),
+    );
+    drive(&mut s, 90.0);
+    run(&mut s, "component.capture_position", json!({}));
+    assert_at(&mut s, 90.0);
+    drive(&mut s, 120.0);
+    run(&mut s, "selection.delete", json!({"occurrences": [first.id, second]}));
+    assert_at(&mut s, 120.0);
+    assert_at(&mut reopened(&s), 120.0);
+}
+
+/// A step made while a part was active stays when that part is deleted, for the parts that stay.
+#[test]
+fn deleting_the_part_that_was_active_at_a_capture_keeps_the_others_placed() {
+    for (assembling, driven_on) in [(false, false), (false, true), (true, false)] {
+        let mut s = slotted_boxes_hinged_on_a_post();
+        run(&mut s, "component.activate", json!({"component": "Post"}));
+        if assembling {
+            run(&mut s, "assemble.begin", json!({}));
+        }
+        drive(&mut s, 90.0);
+        run(&mut s, if assembling { "assemble.finish" } else { "component.capture_position" }, json!({}));
+        assert_at(&mut s, 90.0);
+        if driven_on {
+            drive(&mut s, 120.0);
+        }
+        run(&mut s, "component.delete", json!({"component": "Post"}));
+        let at = if driven_on { 120.0 } else { 90.0 };
+        assert_at(&mut s, at);
+        assert_at(&mut reopened(&s), at);
+    }
+}
+
+/// Cancel of Assemble mode goes back to a drive made before it and not captured.
+#[test]
+fn cancel_of_assemble_mode_keeps_an_uncaptured_drive_from_before() {
+    let mut s = slotted_boxes_on_a_hinge(true);
+    drive(&mut s, 90.0);
+    run(&mut s, "component.capture_position", json!({}));
+    drive(&mut s, 120.0);
+    run(&mut s, "assemble.begin", json!({}));
+    drive(&mut s, 150.0);
+    run(&mut s, "assemble.cancel", json!({}));
+    assert_at(&mut s, 120.0);
+    assert!((s.doc.assembly.joints[0].values[0].to_degrees() - 120.0).abs() < 1e-6);
+}
+
+/// A joint and the first of its steps deleted together leave the part where it started.
+#[test]
+fn a_joint_deleted_with_its_step_records_nothing_on_top_of_it() {
+    let mut s = slotted_boxes_on_a_hinge(false);
+    drive(&mut s, 90.0);
+    run(&mut s, "component.capture_position", json!({}));
+    part(&mut s, "D", [0.0, 60.0, 0.0]);
+    drive(&mut s, 120.0);
+    let (joint, step) = (s.doc.assembly.joints[0].id, steps(&s)[0]);
+    run(&mut s, "selection.delete", json!({"joints": [joint], "features": [step]}));
+    assert_eq!(captures(&s), 0);
+    assert_at(&mut s, 0.0);
 }
