@@ -2354,6 +2354,52 @@ fn search(sk: &Sketch, max_edges: usize, split: bool, cached: bool) -> ProfileSe
 }
 
 fn search_without_closing_lines(sk: &Sketch, max_edges: usize, split: bool, cached: bool) -> ProfileSearch {
+    // The whole sketch again, not only the curves beside the touch: with one area left out and another
+    // kept, an extrusion of all of them would leave the one out without a message.
+    let found = search_touching(sk, max_edges, split, cached, true);
+    if found.profiles.iter().all(|p| corners_fit(&p.region)) { found } else { search_touching(sk, max_edges, split, cached, false) }
+}
+
+/// How near (radians) two directions at a corner have to be for [`corners_fit`] to take them for one: a
+/// little less than the kernel's 1e-6.
+const ONE_DIRECTION: f64 = 0.8e-6;
+
+/// Whether the outlines of `region` can be told apart at every point they pass twice, by their directions
+/// alone. The region lies to the left of each outline, so at such a point it takes up a sector from the
+/// way out to the way back, and no two sectors overlap. Two curves that share a point a little beside
+/// their touch have directions that cross there. The kernel lets the bends decide only between directions
+/// 1e-6 rad apart; past that it ran one outline backwards, and an extrusion of an ellipse less the circle
+/// touching it inside took the circle in, without a message (#43948).
+fn corners_fit(region: &Region2) -> bool {
+    let plain = |s: &Seg2| matches!(s, Seg2::Line { .. } | Seg2::Arc { .. });
+    let segs = || region.loops().flat_map(|l| &l.segs);
+    if segs().all(plain) || !segs().any(plain) {
+        return true;
+    }
+    // Where each corner is, the direction it is left in, and its sector.
+    let mut corners: Vec<(Vec2, f64, f64)> = region
+        .loops()
+        .flat_map(|l| l.segs.iter().zip(l.segs.iter().cycle().skip(1)))
+        .map(|(a, b)| {
+            let (out, back) = (b.start_tangent().angle(), a.reversed().start_tangent().angle());
+            let sector = (back - out).rem_euclid(TAU);
+            (b.start(), out, if sector > TAU - ONE_DIRECTION { 0.0 } else { sector })
+        })
+        .collect();
+    corners.sort_by(|a, b| a.0.x.total_cmp(&b.0.x));
+    let near = 2.0 * NODE_TOL;
+    corners.iter().enumerate().all(|(i, (p, out, sector))| {
+        corners.iter().skip(i + 1).take_while(|(q, ..)| q.x - p.x <= near).filter(|(q, ..)| p.dist(*q) <= near).all(|(_, other_out, other)| {
+            let turn = (other_out - out).rem_euclid(TAU);
+            [turn - TAU, turn, turn + TAU].iter().any(|t| *t >= sector - ONE_DIRECTION && t + other <= TAU + ONE_DIRECTION)
+        })
+    })
+}
+
+/// [`search_without_closing_lines`], with `touching` where a sampled curve may only touch a line or arc
+/// beside the end of a chord ([`touch_same_way`]). Without it such a touch is taken for a crossing, and the
+/// areas beside it are left out.
+fn search_touching(sk: &Sketch, max_edges: usize, split: bool, cached: bool, touching: bool) -> ProfileSearch {
     let curves = searched_curves(sk);
     let groups = if split { islands(sk, &curves) } else { vec![curves] };
     // The islands this search finds or puts are not dropped for its later ones.
@@ -2362,18 +2408,23 @@ fn search_without_closing_lines(sk: &Sketch, max_edges: usize, split: bool, cach
         .iter()
         .map(|group| {
             if !cached {
-                return Arc::new(island_drawn_once(sk, group, max_edges));
+                return Arc::new(island_drawn_once(sk, group, max_edges, touching));
             }
-            let key = fingerprint(sk, group, max_edges);
+            let key = fingerprint(sk, group, max_edges) ^ u128::from(!touching);
             if let Some(hit) = island_cache::get(key) {
                 return hit;
             }
-            let island = Arc::new(island_drawn_once(sk, group, max_edges));
+            let island = Arc::new(island_drawn_once(sk, group, max_edges, touching));
             island_cache::put(key, &island, since);
             island
         })
         .collect();
     ProfileSearch { incomplete: found.iter().any(|i| i.incomplete), profiles: assemble(sk, &found) }
+}
+
+#[cfg(test)]
+pub(crate) fn profiles_without_touches(sk: &Sketch) -> Vec<Profile> {
+    search_touching(sk, MAX_EDGES, true, false, false).profiles
 }
 
 /// How the walk round the regions turns where pieces of several free-form curves meet.
@@ -2390,8 +2441,9 @@ enum Turns {
 /// and without the curves drawn a second time a hair off the first ([`Drawings`], #38512) where
 /// that does, or leaves the same area without the crumbs between the two drawings. Regions found
 /// whole at first stay as they are.
-fn island_drawn_once(sk: &Sketch, curves: &[usize], max_edges: usize) -> Island {
-    let all = island_loops(sk, curves, max_edges, Turns::ByCurves);
+fn island_drawn_once(sk: &Sketch, curves: &[usize], max_edges: usize, touching: bool) -> Island {
+    let loops = |curves: &[usize], turns: Turns| island_loops(sk, curves, max_edges, turns, touching);
+    let all = loops(curves, Turns::ByCurves);
     let free_form = |ci: &&usize| {
         sk.curves.get(**ci).is_some_and(|c| !matches!(c.kind, CurveKind::Line { .. } | CurveKind::Arc { .. } | CurveKind::Circle { .. }))
     };
@@ -2407,12 +2459,12 @@ fn island_drawn_once(sk: &Sketch, curves: &[usize], max_edges: usize) -> Island 
         return all;
     }
     let only_crumbs = straight && !settled && area(&all) <= strip(&all);
-    let by_pieces = if all.whole || straight { None } else { Some(island_loops(sk, curves, max_edges, Turns::ByPieces)) };
+    let by_pieces = if all.whole || straight { None } else { Some(loops(curves, Turns::ByPieces)) };
     let better = by_pieces.filter(|b| !b.incomplete && area(b) > area(&all) + strip(b));
     let all = better.unwrap_or(all);
     let Some(mut drawings) = Drawings::new(sk, curves, only_crumbs) else { return all };
     let found = [LeaveOut::Crossing, LeaveOut::Any].into_iter().find_map(|leave_out| {
-        let one = island_loops(sk, &drawings.once(leave_out)?, max_edges, Turns::ByPieces);
+        let one = loops(&drawings.once(leave_out)?, Turns::ByPieces);
         let strip = strip(&one);
         let found_again = area(&one) > area(&all) + strip;
         let without_crumbs = leave_out == LeaveOut::Crossing && one.loops.len() < all.loops.len() && area(&one) >= area(&all) - strip;
@@ -2956,7 +3008,8 @@ fn conic_lies_on_its_chord(sk: &Sketch, ci: usize, tol: f64) -> bool {
     a.dist(b) > MERGE_TOL && side_of(&Shape::Line { a, b }, apex).abs() <= tol
 }
 
-fn island_loops(sk: &Sketch, curves: &[usize], max_edges: usize, turns: Turns) -> Island {
+/// The closed loops of a group of curves. `touching`: as for [`search_touching`].
+fn island_loops(sk: &Sketch, curves: &[usize], max_edges: usize, turns: Turns, touching: bool) -> Island {
     let tol = NODE_TOL;
     let mut incomplete = false;
     let mut endpoint_groups: Vec<usize> = (0..sk.points.len()).collect();
@@ -3336,7 +3389,9 @@ fn island_loops(sk: &Sketch, curves: &[usize], max_edges: usize, turns: Turns) -
                 let touch = if unsampled(gj) { sampled(i, gy) } else { None }.or_else(|| if unsampled(gi) { sampled(j, gx) } else { None });
                 let mut pts = intersections_within(gx, gy, tol);
                 if let Some(on) = touch {
-                    touches.push(on);
+                    if touching {
+                        touches.push(on);
+                    }
                     pts.retain(|p| p.dist(on) <= tol * 100.0);
                 }
                 // A tangent touch gives two nearly equal roots: one point.
@@ -7817,7 +7872,7 @@ mod tests {
                         return hit;
                     }
                     *computed += 1;
-                    let island = Arc::new(island_loops(sk, group, MAX_EDGES, Turns::ByCurves));
+                    let island = Arc::new(island_loops(sk, group, MAX_EDGES, Turns::ByCurves, true));
                     cache.put(key, &island, since);
                     island
                 })
@@ -7855,7 +7910,7 @@ mod tests {
             let mut sk = Sketch::new();
             let add = |sk: &mut Sketch, k: usize| sk.add_circle(Vec2::new(5000.0 * k as f64, 0.0), 1000.0, None, None).unwrap();
             add(&mut sk, 0);
-            let w = island_weight(&island_loops(&sk, &[0], MAX_EDGES, Turns::ByCurves));
+            let w = island_weight(&island_loops(&sk, &[0], MAX_EDGES, Turns::ByCurves, true));
             let moved = 10;
             let held = MAX_WEIGHT / w - moved - 1;
             for k in 1..held + moved {
@@ -7975,7 +8030,7 @@ mod tests {
             let mut sk = Sketch::new();
             let add = |sk: &mut Sketch, k: usize| sk.add_circle(Vec2::new(5000.0 * k as f64, 0.0), 1000.0, None, None).unwrap();
             add(&mut sk, 0);
-            let w = island_weight(&island_loops(&sk, &[0], MAX_EDGES, Turns::ByCurves));
+            let w = island_weight(&island_loops(&sk, &[0], MAX_EDGES, Turns::ByCurves, true));
             let fit = (MAX_WEIGHT / w).min(MAX_ENTRIES);
             let extra = 40;
             for k in 1..fit + extra {
