@@ -16177,3 +16177,30 @@ fn a_torus_face_whose_edge_runs_past_its_corners_comes_in() {
         assert!(vertices.iter().any(|v| v.point == c), "{c:?} moved: {vertices:?}");
     }
 }
+
+/// Scratch only: the made-up files of #43651, with the second try off and on.
+#[test]
+fn mnc_measure_43651() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("mnc43651");
+    let mut files: Vec<_> = std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().path()).collect();
+    files.sort();
+    let marker = std::env::temp_dir().join("mnc43651_off");
+    for off in [true, false] {
+        if off { std::fs::write(&marker, "x").unwrap() } else { std::fs::remove_file(&marker).unwrap() }
+        for f in &files {
+            let text = std::fs::read_to_string(f).unwrap();
+            let line = match step_import(&text) {
+                Ok(imp) => {
+                    let area: f64 = imp.bodies.iter().map(|b| measure(&b.body).map_or(f64::NAN, |m| m.area)).sum();
+                    let widest = imp.bodies.iter().flat_map(|b| b.body.record().edges.iter().map(|e| e.tolerance).collect::<Vec<_>>()).fold(0.0, f64::max);
+                    let count = |k: IssueKind| imp.report.issues.iter().filter(|i| i.kind == k).count();
+                    let left: Vec<String> = imp.report.issues.iter().filter(|i| i.kind == IssueKind::NotImported).map(|i| i.detail.chars().skip(60).take(200).collect()).collect();
+                    let repair: Vec<String> = imp.report.issues.iter().filter(|i| i.kind == IssueKind::NeedsRepair).map(|i| format!("#{:?}", i.item)).collect();
+                    format!("bodies {} area {area:.9} widest {widest:e} notimported {} repair {} {repair:?} {:?}", imp.bodies.len(), count(IssueKind::NotImported), count(IssueKind::NeedsRepair), left.first())
+                }
+                Err(e) => format!("refused {e}").chars().take(300).collect(),
+            };
+            println!("MNC off={off} {}: {line}", f.file_name().unwrap().to_string_lossy());
+        }
+    }
+}
