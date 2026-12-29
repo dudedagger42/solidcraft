@@ -2082,6 +2082,10 @@ impl Session {
             let joints: std::collections::HashSet<u64> = self.doc.assembly.joints.iter().map(|j| j.id).collect();
             self.pending_joint_bases.retain(|id, _| joints.contains(id));
         }
+        if !self.pending_joint_bases.parts.is_empty() {
+            let placed: std::collections::HashSet<u64> = self.doc.occurrences.iter().map(|o| o.id).collect();
+            self.pending_joint_bases.parts.retain(|id, _| placed.contains(id));
+        }
         if self.active_component != 0 && !self.doc.components.iter().any(|c| c.id == self.active_component) {
             self.active_component = 0;
             self.active_occurrence_path = None;
@@ -2170,5 +2174,70 @@ pub(crate) fn captured_move_from_delta(
         angle: None,
         rotation,
         path,
+    }
+}
+
+/// What drives and drags of joints moved since the last Capture Position: each joint's values and
+/// expressions from before (what this derefs to), and where each part stood.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct JointBases {
+    joints: std::collections::BTreeMap<u64, (Vec<f64>, Vec<Option<String>>)>,
+    /// By occurrence: its placement before the first of the drives that moved it, and after the last.
+    pub(crate) parts: std::collections::BTreeMap<u64, (Mat, Mat)>,
+}
+
+impl std::ops::Deref for JointBases {
+    type Target = std::collections::BTreeMap<u64, (Vec<f64>, Vec<Option<String>>)>;
+    fn deref(&self) -> &Self::Target {
+        &self.joints
+    }
+}
+
+impl std::ops::DerefMut for JointBases {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.joints
+    }
+}
+
+impl JointBases {
+    /// Where occurrence `id`, now placed at `now`, stood before the uncaptured drives that moved it.
+    /// A move made some other way since the last of them carries the start along, as it does a
+    /// timeline start ([`solidcraft_doc::Occurrence::adjust_base_for_direct_move`]).
+    pub(crate) fn start_of(&self, id: u64, now: &Mat) -> Option<Mat> {
+        let (from, to) = self.parts.get(&id)?;
+        if !solidcraft_doc::joints::placement_moved(to, now) {
+            return Some(*from);
+        }
+        let carried = solidcraft_doc::mat_inverse(to).map(|inv| solidcraft_doc::mat_mul(from, &solidcraft_doc::mat_mul(&inv, now)));
+        Some(carried.filter(solidcraft_doc::is_placement).unwrap_or(*now))
+    }
+}
+
+impl Session {
+    /// Keep what the drive just made changed, for Capture Position: `before` is the design before it.
+    /// The parts it moved are taken from the design itself. Worked out later by turning the joints
+    /// back, a part joined on after the drive would seem to have moved as well (#43507).
+    pub(crate) fn keep_joint_bases(&mut self, before: &solidcraft_doc::Document) {
+        let bases = &mut self.pending_joint_bases;
+        let now: std::collections::HashMap<u64, &solidcraft_doc::joints::Joint> = self.doc.assembly.joints.iter().map(|j| (j.id, j)).collect();
+        for was in &before.assembly.joints {
+            if was.kind == solidcraft_doc::joints::JointKind::Rigid || (was.captured.is_some() && was.base_values.is_some()) {
+                continue;
+            }
+            let Some(j) = now.get(&was.id) else { continue };
+            let old_exprs = crate::normalize_joint_exprs(&was.exprs.values, was.kind.dofs().len());
+            if j.values != was.values || crate::normalize_joint_exprs(&j.exprs.values, j.kind.dofs().len()) != old_exprs {
+                bases.entry(was.id).or_insert_with(|| (was.values.clone(), old_exprs));
+            }
+        }
+        // A mirrored part follows the part it mirrors, whatever moved that: it has no move of its own.
+        let mirrored: std::collections::HashSet<u64> = self.doc.assembly.mirrors.iter().map(|m| m.occurrence).collect();
+        for (o, was) in self.doc.occurrences.iter().zip(&before.occurrences) {
+            if o.id != was.id || mirrored.contains(&o.id) || !solidcraft_doc::joints::placement_moved(&was.transform, &o.transform) {
+                continue;
+            }
+            let from = bases.start_of(o.id, &was.transform).unwrap_or(was.transform);
+            bases.parts.insert(o.id, (from, o.transform));
+        }
     }
 }

@@ -930,6 +930,10 @@ fn delete(s: &mut Session, p: &Value) -> Result<Value> {
             }
         }
     }
+    // Not where a Capture Position goes with them: a move recorded on from it would lose its start.
+    if removed_capture_joints.is_empty() {
+        super::component::capture_moves_of_joints_going(s, &joints)?;
+    }
     super::joints::delete_joints(s.doc_mut(), &joints);
     s.visibility.hidden_joints.retain(|hidden| !joints.contains(hidden));
     let mut gone = Vec::new();
@@ -1876,6 +1880,10 @@ fn suppress(s: &mut Session, p: &Value) -> Result<Value> {
     for id in &ids {
         let f = doc.feature_mut(*id).ok_or_else(|| bad(cmd, format!("no feature {id}")))?;
         f.suppressed = want;
+    }
+    let captures_too = ids.iter().any(|id| s.doc.feature(*id).is_some_and(|f| matches!(f.kind, FeatureKind::CapturePosition { .. })));
+    if want && !captures_too {
+        super::component::capture_moves_of_joints_going(s, &joints)?;
     }
     super::joints::suppress_joints(s.doc_mut(), &joints, want);
     if !want {

@@ -156,7 +156,7 @@ pub(crate) struct Pending {
     moves: std::collections::BTreeMap<u64, solidcraft_doc::Mat>,
     exploded: std::collections::BTreeMap<u64, solidcraft_doc::Mat>,
     records: Vec<crate::PendingMoveRecord>,
-    joint_bases: std::collections::BTreeMap<u64, (Vec<f64>, Vec<Option<String>>)>,
+    joint_bases: crate::occurrences::JointBases,
 }
 
 impl Pending {

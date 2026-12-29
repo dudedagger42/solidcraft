@@ -260,7 +260,7 @@ fn pending_move_users(s: &Session, name: &str) -> Vec<solidcraft_doc::ParamUser>
 fn pending_joint_base_users(s: &Session, name: &str) -> Vec<solidcraft_doc::ParamUser> {
     let uses = |e: &str| expr::references(e).iter().any(|r| r == name);
     let mut out = Vec::new();
-    for (&jid, (_, exprs)) in &s.pending_joint_bases {
+    for (&jid, (_, exprs)) in s.pending_joint_bases.iter() {
         let joint = s.doc.assembly.joints.iter().find(|j| j.id == jid);
         let jname = joint.map(|j| j.name.clone()).unwrap_or_else(|| jid.to_string());
         let dofs = joint.map(|j| j.kind.dofs()).unwrap_or(&[]);

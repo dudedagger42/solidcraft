@@ -12252,10 +12252,17 @@ fn stored_placement_digest(doc: &Document, f: &Feature, st: Option<&ModelState>,
         }
         FeatureKind::CapturePosition { moves, joints } => {
             "capture_position".hash(&mut h);
+            // By id, the first of an id as a search finds it: a step can move thousands of parts.
+            let mut placed = std::collections::HashMap::new();
+            if !moves.is_empty() {
+                for o in &doc.occurrences {
+                    placed.entry(o.id).or_insert(o);
+                }
+            }
             for m in moves {
                 m.occurrence.hash(&mut h);
                 m.space.hash(&mut h);
-                if let Some(occ) = doc.occurrences.iter().find(|o| o.id == m.occurrence) {
+                if let Some(&occ) = placed.get(&m.occurrence) {
                     hash_placement(&occ.transform, &mut h);
                     if m.space == crate::MoveSpace::World && occ.parent != 0 {
                         if let Some(path) = &m.path

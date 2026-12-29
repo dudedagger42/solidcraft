@@ -1918,14 +1918,7 @@ fn play(s: &mut Session, p: &Value) -> Result<Value> {
     } else {
         None
     };
-    let before_vals: Vec<(u64, Vec<f64>, Vec<Option<String>>)> = s
-        .doc
-        .assembly
-        .joints
-        .iter()
-        .filter(|j| j.kind != JointKind::Rigid && (j.captured.is_none() || j.base_values.is_none()))
-        .map(|j| (j.id, j.values.clone(), crate::normalize_joint_exprs(&j.exprs.values, j.kind.dofs().len())))
-        .collect();
+    let design = s.doc.clone();
     let run_play = (|| -> Result<(MotionStudy, Value, joints::Solution)> {
         if model_keyed {
             apply_study_model_step(s, &raw, clamped, cmd)?;
@@ -1947,17 +1940,7 @@ fn play(s: &mut Session, p: &Value) -> Result<Value> {
             return Err(e);
         }
     };
-    let mut pending = std::mem::take(&mut s.pending_joint_bases);
-    for (jid, old_vals, old_exprs) in before_vals {
-        if let Some(j) = s.doc.assembly.joints.iter().find(|j| j.id == jid) {
-            let dofs = j.kind.dofs().len();
-            let cur_exprs = crate::normalize_joint_exprs(&j.exprs.values, dofs);
-            if j.values != old_vals || cur_exprs != old_exprs {
-                pending.entry(jid).or_insert((old_vals, old_exprs));
-            }
-        }
-    }
-    s.pending_joint_bases = pending;
+    s.keep_joint_bases(&design);
     // Keep the drive's placements on refresh, as joint.drive does. A fresh solve for the
     // same model would move the floating groups that the drive deliberately left alone.
     s.joints_placed();

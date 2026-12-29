@@ -35,7 +35,7 @@ struct Moves {
     pending: BTreeMap<u64, Mat>,
     exploded: BTreeMap<u64, Mat>,
     records: Vec<PendingMoveRecord>,
-    joint_bases: BTreeMap<u64, (Vec<f64>, Vec<Option<String>>)>,
+    joint_bases: crate::occurrences::JointBases,
 }
 
 impl Moves {
