@@ -4330,7 +4330,7 @@ pub(crate) fn refresh_sketch_links_with(
             && let Some((body, _)) = source.on_one_face()
             && st.body(body).is_none_or(|b| !b.body.is_mesh())
         {
-            let found = named_curve_face(st, &source, name).or_else(|| {
+            let found = named_curve_face(st, &source, name, &mut warn).or_else(|| {
                 let (index, p) = unchanged_curve_face_at_saved_point(doc, vals, st, plane, sk, l, &source, name)?;
                 warn.push(format!("the face `{name}` a curve lies on has a new name; it was found again at its saved point, with the same curve"));
                 Some((body.to_string(), index, p))
@@ -4739,14 +4739,18 @@ fn unchanged_face_at_saved_point(st: &ModelState, plane: &Plane, l: &Link, sk: &
 /// where that is on one ([`crate::name_lookup::FaceHit::pick_point`]), never just any point inside
 /// the face. For Project to Surface it says only the face and the side of it, and the kernel finds
 /// the face by it: a pick on an edge of the face moves clear of it too.
-fn named_curve_face(st: &ModelState, source: &LinkSource, name: &str) -> Option<(String, usize, Vec3)> {
+///
+/// `warn` is told when only the geometry, or a number that may be another sheet's now, found the face.
+fn named_curve_face(st: &ModelState, source: &LinkSource, name: &str, warn: &mut Vec<String>) -> Option<(String, usize, Vec3)> {
     let (body, at) = source.on_one_face()?;
     let hit = if st.body(body).is_some() {
-        crate::name_lookup::locate_owned_face(st, body, name, at)?
+        crate::name_lookup::locate_owned_curve_face(st, body, name, at)?
     } else {
         crate::name_lookup::locate_face(st, name, at)?
     };
     let on = st.bodies.get(hit.body).filter(|b| !b.body.is_mesh())?;
+    warn.extend(hit.note(name));
+    warn.extend(crate::name_lookup::moved_sheet_note(st, name, at, &hit));
     let place = if matches!(source, LinkSource::OnSurface { .. }) { None } else { crate::name_lookup::place_on(on, hit.face, at).flatten() };
     Some((on.name.clone(), hit.face, place.unwrap_or_else(|| hit.pick_point(st, at))))
 }

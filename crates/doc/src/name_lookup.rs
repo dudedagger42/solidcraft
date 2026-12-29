@@ -3569,6 +3569,17 @@ pub(crate) fn locate_owned_face(st: &ModelState, body: &str, name: &str, p: Vec3
     locate_in(std::iter::once(owner), name, Some(p)).ok()
 }
 
+/// [`locate_owned_face`] for a curve made on the face, which goes by the saved point where the number
+/// of a rib's face or of a Midsurface's sheet names another one now, as [`locate_face`] does.
+pub(crate) fn locate_owned_curve_face(st: &ModelState, body: &str, name: &str, p: Vec3) -> Option<FaceHit> {
+    let hit = locate_owned_face(st, body, name, p)?;
+    let hit = match (!hit.on_point).then(|| renumbered_rib_face(st, name, p, &hit)).flatten() {
+        Some(found) => found,
+        None => settled_midsurface_face(st, name, p, hit)?,
+    };
+    st.bodies.get(hit.body).is_some_and(|b| b.name == body).then_some(hit)
+}
+
 /// [`locate_face_on_body`] with the recovery of a thread's face: a round side (cylinder or cone) saved by
 /// 0.30.1 as a numbered piece (`F1:side#2`) or a round tool's wall under a later index
 /// (`F4:bore:side:1`) is found as the whole face it is now, when it is the only face of its stem
