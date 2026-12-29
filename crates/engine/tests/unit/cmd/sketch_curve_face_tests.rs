@@ -246,6 +246,43 @@ fn a_projected_curve_stays_on_its_side_when_the_face_ends_below_the_pick() {
     }
 }
 
+/// The sheets of a Midsurface are named by their number in the kernel's order, which an edit or a
+/// kernel update can change (#39192). A line on a sheet whose number another sheet holds now stays
+/// on the sheet its point lies on.
+#[test]
+fn a_line_on_a_midsurface_sheet_stays_on_it_when_another_sheet_has_its_number() {
+    let mut s = crate::session();
+    run(&mut s, "solid.box", json!({"corner": [0, 0, 0], "length": 110, "width": 60, "height": 4, "body_name": "P"}));
+    run(&mut s, "solid.box", json!({"corner": [30, 0, 4], "length": 2, "width": 40, "height": 20, "operation": "join", "targets": ["P"]}));
+    run(&mut s, "surface.midsurface", json!({"body": "P", "body_name": "Mid", "max_thickness": 7}));
+    let picks = [("OnPlate", [89.0, 33.0, 2.0]), ("OnRib", [31.0, 25.0, 10.0])];
+    for (name, pick) in picks {
+        run(&mut s, "sketch.create", json!({"plane": "XZ", "name": name}));
+        run(&mut s, "sketch.isoparametric_curve", json!({"face": pick, "direction": "u"}));
+        run(&mut s, "sketch.finish", json!({}));
+    }
+    let on_their_sheets = |s: &Session, when: &str| {
+        built(s, when);
+        for (name, pick) in picks {
+            let pts = points(s, feature(s, name));
+            assert!(!pts.is_empty(), "{when}: {name}");
+            // Straight along one axis through the pick: the two other coordinates are the pick's.
+            let held = (0..3).filter(|&i| pts.iter().all(|p| (p[i] - pick[i]).abs() < 1e-6)).count();
+            assert_eq!(held, 2, "{when}: {name} from {:?} to {:?}", pts.first(), pts.last());
+        }
+    };
+    on_their_sheets(&s, "as drawn");
+    let sheet = |name: &str| s.model.state().sketch(feature(&s, name)).unwrap().sketch.links[0].face_name.clone().unwrap();
+    let (plate, rib) = (sheet("OnPlate"), sheet("OnRib"));
+    assert!(plate.contains(":face:") && rib.contains(":face:") && plate != rib, "{plate} {rib}");
+    let mut swapped = reopened(&s, |link| {
+        let other = if link["face_name"] == json!(plate) { &rib } else { &plate };
+        link.insert("face_name".into(), json!(other));
+    });
+    run(&mut swapped, "timeline.compute_all", json!({}));
+    on_their_sheets(&swapped, "with the numbers swapped");
+}
+
 #[test]
 fn a_pipe_along_a_helix_goes_with_the_helixs_face() {
     let mut s = on_a("sketch.helix");
