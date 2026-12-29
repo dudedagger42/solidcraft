@@ -16164,7 +16164,8 @@ fn a_part_repaired_to_its_proved_widths_passes_written_and_read_back() {
     let text = include_str!("../../../../tests/step-regressions/block_repaired_to_its_very_gaps.step");
     let (bodies, issues) = healed_import(text);
     assert!(issues.iter().all(|i| i.kind != IssueKind::NeedsRepair), "{issues:?}");
-    assert!(issues.iter().any(|i| i.kind == IssueKind::Repaired), "{issues:?}");
+    let healed = |issues: &[ImportIssue]| issues.iter().any(|i| i.kind == IssueKind::Repaired && i.detail.contains("healed SMLib's check failures"));
+    assert!(healed(&issues), "{issues:?}");
     let body = &bodies[0].body;
     let counts = |b: &Body| (b.face_count(), b.edge_count(), b.vertex_count());
     let volume = |b: &Body| measure(b).unwrap().volume;
@@ -16179,7 +16180,7 @@ fn a_part_repaired_to_its_proved_widths_passes_written_and_read_back() {
     let out = [crate::step_out::ExportBody { name: "Block".into(), body: &again, color: None }];
     let file = crate::step_out::step_export_bodies(&out, &crate::step_out::StepHeader::default()).unwrap();
     let (reread, issues) = healed_import(&file);
-    assert!(issues.iter().all(|i| i.kind != IssueKind::NeedsRepair), "{issues:?}");
+    assert!(issues.iter().all(|i| i.kind != IssueKind::NeedsRepair) && !healed(&issues), "{issues:?}");
     assert_eq!(counts(&reread[0].body), counts(body));
     assert!((volume(&reread[0].body) - volume(body)).abs() < 1e-6);
 }
