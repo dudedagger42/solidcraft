@@ -931,7 +931,7 @@ fn delete(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
     // Not where a Capture Position goes with them: a move recorded on from it would lose its start.
-    if removed_capture_joints.is_empty() {
+    if !ids.iter().any(|id| s.doc.feature(*id).is_some_and(|f| matches!(f.kind, FeatureKind::CapturePosition { .. }))) {
         super::component::capture_moves_of_joints_going(s, &joints)?;
     }
     super::joints::delete_joints(s.doc_mut(), &joints);

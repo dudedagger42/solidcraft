@@ -5667,21 +5667,6 @@ fn a_view_moving_a_placement_by_a_hundredth_blocks_a_pattern_and_a_rounding_move
     }
 }
 
-/// A move made some other way after an uncaptured drive carries the part's start along (#43507).
-#[test]
-fn a_direct_move_after_an_uncaptured_drive_is_not_a_joint_move() {
-    let at = |x: f64| {
-        let mut m = solidcraft_doc::IDENTITY;
-        m[3][0] = x;
-        m
-    };
-    let mut bases = crate::occurrences::JointBases::default();
-    bases.parts.insert(4, (at(1.0), at(6.0)));
-    assert_eq!(bases.start_of(4, &at(6.0)), Some(at(1.0)));
-    assert!((bases.start_of(4, &at(13.0)).unwrap()[3][0] - 8.0).abs() < 1e-9);
-    assert_eq!(bases.start_of(5, &at(6.0)), None);
-}
-
 /// The inputs of a captured move, counted without making a feature of it, are those it has (#43507).
 #[test]
 fn a_captured_moves_inputs_are_counted_as_the_feature_has_them() {

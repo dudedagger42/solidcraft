@@ -2055,6 +2055,9 @@ pub struct Session {
     /// Last synced `CapturePosition` resolved state (`Model::resolved_occurrences/joints`), runtime only.
     pub(crate) last_capture_state:
         Option<(std::collections::BTreeMap<u64, solidcraft_doc::Mat>, std::collections::BTreeMap<u64, solidcraft_doc::CapturedJoint>)>,
+    /// A Capture Position is about to be deleted in this command: joints deleted before it record no
+    /// move on top of it.
+    pub(crate) captures_going: bool,
     /// The placements the exploded view (`explode.show`) put in `pending_moves` to be shown:
     /// display only. An entry of `pending_moves` still equal to its one here is the exploded view's,
     /// not a move of the design's, so the placements the design reports and Capture Position
@@ -3463,6 +3466,7 @@ impl Session {
             pending_move_records: Vec::new(),
             pending_joint_bases: Default::default(),
             last_capture_state: None,
+            captures_going: false,
             exploded: Default::default(),
             exploded_view: None,
             pending_poses: None,
@@ -8291,6 +8295,7 @@ impl Session {
             pending_move_records: Vec::new(),
             pending_joint_bases: Default::default(),
             last_capture_state: None,
+            captures_going: false,
             exploded: Default::default(),
             exploded_view: None,
             pending_poses: None,

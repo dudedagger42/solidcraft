@@ -990,6 +990,16 @@ pub(super) fn delete_components(s: &mut Session, ids: &[u64], cmd: &str) -> Resu
         };
         let placed: BTreeSet<u64> = s.doc.occurrences.iter().filter(|o| goes(o.component)).map(|o| o.id).collect();
         capture_moves_of_occurrences_going(s, &placed)?;
+        // A step made while one of these was active holds the moves of other parts too: it stays, in
+        // the design itself, or those parts would jump back.
+        let stays =
+            |f: &Feature| matches!(&f.kind, FeatureKind::CapturePosition { moves, .. } if moves.iter().any(|m| !placed.contains(&m.occurrence)));
+        let steps: Vec<u64> = s.doc.features.iter().filter(|f| f.component != 0 && goes(f.component) && stays(f)).map(|f| f.id).collect();
+        for step in steps {
+            if let Some(f) = s.doc_mut().feature_mut(step) {
+                f.component = 0;
+            }
+        }
     }
     // Pin surviving features' evaluated body names before removing these components, so even a
     // design loaded in memory without `Session::opened_at` keeps disambiguated names stable.
@@ -2446,7 +2456,8 @@ fn moved_from_timeline(s: &Session) -> Vec<JointMove> {
 /// moved had stood. The timeline can't work that out where a joint sits on a face that a later
 /// feature builds (#43507).
 fn moved_without_start(s: &Session) -> Vec<JointMove> {
-    if s.pending_joint_bases.parts.is_empty() {
+    let starts = s.pending_joint_bases.starts(&s.doc);
+    if starts.is_empty() {
         return Vec::new();
     }
     let mut out: Vec<JointMove> = s
@@ -2454,7 +2465,7 @@ fn moved_without_start(s: &Session) -> Vec<JointMove> {
         .occurrences
         .iter()
         .filter(|o| o.base_transform.is_none())
-        .filter_map(|o| Some(JointMove { occurrence: o.id, from: s.pending_joint_bases.start_of(o.id, &o.transform)?, to: o.transform }))
+        .filter_map(|o| Some(JointMove { occurrence: o.id, from: *starts.get(&o.id)?, to: o.transform }))
         .filter(|m| solidcraft_doc::joints::placement_moved(&m.from, &m.to))
         .collect();
     start_where_older_captures_did(s, &mut out);
@@ -2471,6 +2482,7 @@ fn moved_by_given_joints(s: &Session, given: &[CapturedJoint]) -> Vec<JointMove>
     let from = placed_with(s, given.iter().filter_map(|cj| value_in_timeline(s, &vals, joint(cj.joint)?).map(|q| (cj.joint, q))));
     let to =
         placed_with(s, given.iter().filter_map(|cj| Some((cj.joint, stored_value(s, &vals, joint(cj.joint)?, (cj.values.clone(), Vec::new()))))));
+    let starts = s.pending_joint_bases.starts(&s.doc);
     let at = |doc: &Option<Document>, i: usize, o: &Occurrence| {
         doc.as_ref().and_then(|d| d.occurrences.get(i)).filter(|x| x.id == o.id).map_or(o.transform, |x| x.transform)
     };
@@ -2480,7 +2492,7 @@ fn moved_by_given_joints(s: &Session, given: &[CapturedJoint]) -> Vec<JointMove>
         .iter()
         .enumerate()
         .map(|(i, o)| {
-            let driven = s.pending_joint_bases.parts.is_empty() || s.pending_joint_bases.parts.contains_key(&o.id);
+            let driven = s.pending_joint_bases.parts.is_empty() || starts.contains_key(&o.id);
             JointMove { occurrence: o.id, from: if driven { at(&from, i, o) } else { o.transform }, to: at(&to, i, o) }
         })
         .filter(|m| solidcraft_doc::joints::placement_moved(&m.from, &m.to))
@@ -2626,19 +2638,17 @@ pub(crate) fn capture_joint_move(s: &mut Session, before: &Document) -> Result<(
     Ok(())
 }
 
-/// Record what the chains that `ids` belong to moved since the last Capture Position, before those
-/// joints are deleted or suppressed. Without them the timeline alone places the parts it has a start
-/// for, and an uncaptured move would be lost: the part would jump back.
-pub(crate) fn capture_moves_of_joints_going(s: &mut Session, ids: &[u64]) -> Result<()> {
-    let has_start: BTreeSet<u64> = s.doc.occurrences.iter().filter(|o| o.base_transform.is_some()).map(|o| o.id).collect();
-    if ids.is_empty() || has_start.is_empty() {
-        return Ok(());
+/// The parts and joints of the chains that the joints `ids`, some of `joints`, belong to. A chain ends
+/// at the grounded parts, and a suppressed joint joins nothing.
+pub(crate) fn chain_of(doc: &Document, joints: &[solidcraft_doc::joints::Joint], ids: &BTreeSet<u64>) -> (BTreeSet<u64>, BTreeSet<u64>) {
+    let (mut parts, mut chain) = (BTreeSet::new(), BTreeSet::new());
+    if ids.is_empty() {
+        return (parts, chain);
     }
-    let grounded: BTreeSet<u64> = s.doc.occurrences.iter().filter(|o| o.grounded).map(|o| o.id).chain([0]).collect();
+    let grounded: BTreeSet<u64> = doc.occurrences.iter().filter(|o| o.grounded).map(|o| o.id).chain([0]).collect();
     let mut on_part: HashMap<u64, Vec<&solidcraft_doc::joints::Joint>> = HashMap::new();
-    let mut parts: BTreeSet<u64> = BTreeSet::new();
     let mut next: Vec<u64> = Vec::new();
-    for j in s.doc.assembly.joints.iter().filter(|j| !j.suppressed) {
+    for j in joints.iter().filter(|j| !j.suppressed) {
         for part in [j.a.part(), j.b.part()].into_iter().filter(|part| !grounded.contains(part)) {
             on_part.entry(part).or_default().push(j);
             if ids.contains(&j.id) && parts.insert(part) {
@@ -2646,12 +2656,9 @@ pub(crate) fn capture_moves_of_joints_going(s: &mut Session, ids: &[u64]) -> Res
             }
         }
     }
-    let mut joints: BTreeSet<u64> = BTreeSet::new();
     while let Some(part) = next.pop() {
         for j in on_part.get(&part).into_iter().flatten() {
-            if j.captured.is_some() {
-                joints.insert(j.id);
-            }
+            chain.insert(j.id);
             for other in [j.a.part(), j.b.part()] {
                 if !grounded.contains(&other) && parts.insert(other) {
                     next.push(other);
@@ -2659,23 +2666,38 @@ pub(crate) fn capture_moves_of_joints_going(s: &mut Session, ids: &[u64]) -> Res
             }
         }
     }
-    if parts.is_disjoint(&has_start) {
-        return Ok(());
+    (parts, chain)
+}
+
+/// Record what the chains that `ids` belong to moved since the last Capture Position, before those
+/// joints are deleted or suppressed. Without them the timeline alone places the parts it has a start
+/// for, and an uncaptured move would be lost: the part would jump back. Returns whether it did.
+pub(crate) fn capture_moves_of_joints_going(s: &mut Session, ids: &[u64]) -> Result<bool> {
+    if s.captures_going || ids.is_empty() || s.doc.occurrences.iter().all(|o| o.base_transform.is_none()) {
+        return Ok(false);
+    }
+    let (parts, chain) = chain_of(&s.doc, &s.doc.assembly.joints, &ids.iter().copied().collect());
+    if !s.doc.occurrences.iter().any(|o| o.base_transform.is_some() && parts.contains(&o.id)) {
+        return Ok(false);
     }
     s.flush_deferred_edits();
     let moved: Vec<(u64, Mat)> =
         moved_from_timeline(s).into_iter().filter(|m| parts.contains(&m.occurrence)).map(|m| (m.occurrence, m.from)).collect();
-    if !moved.is_empty() {
-        let joints: Vec<u64> = joints.into_iter().collect();
-        capture_now(s, &moved, &joints, &[])?;
+    if moved.is_empty() {
+        return Ok(false);
     }
-    Ok(())
+    let joints: Vec<u64> = s.doc.assembly.joints.iter().filter(|j| j.captured.is_some() && chain.contains(&j.id)).map(|j| j.id).collect();
+    Ok(capture_now(s, &moved, &joints, &[])?.is_some())
 }
 
-/// [`capture_moves_of_joints_going`] for the joints on `occurrences`, which go with them.
+/// [`capture_moves_of_joints_going`] for the joints on `occurrences`, which go with them. The model
+/// has the move then, so that asked again for the next of several placements it records nothing more.
 pub(crate) fn capture_moves_of_occurrences_going(s: &mut Session, occurrences: &BTreeSet<u64>) -> Result<()> {
     let joints: Vec<u64> = s.doc.assembly.joints.iter().filter(|j| j.uses_any_occurrence(occurrences)).map(|j| j.id).collect();
-    capture_moves_of_joints_going(s, &joints)
+    if capture_moves_of_joints_going(s, &joints)? {
+        s.refresh();
+    }
+    Ok(())
 }
 
 /// Capture Position for a move just made, without asking (#26617). `moved` lists the occurrences

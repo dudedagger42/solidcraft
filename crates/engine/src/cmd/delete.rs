@@ -676,10 +676,12 @@ fn apply(s: &mut Session, p: &Value) -> Result<Value> {
         super::joints::delete_origins(s, &origins, spec.id)?;
         done = true;
     }
-    for id in &joints {
-        sub(s, "joint.delete", json!({"joint": id}))?;
-        done = true;
-    }
+    // Not where a Capture Position goes with them, as `timeline.delete` has it for its folders.
+    s.captures_going = features.iter().any(|id| s.doc.feature(*id).is_some_and(|f| matches!(f.kind, FeatureKind::CapturePosition { .. })));
+    let gone = joints.iter().try_for_each(|id| sub(s, "joint.delete", json!({"joint": id})).map(|_| ()));
+    s.captures_going = false;
+    gone?;
+    done |= !joints.is_empty();
     if let Some(sk) = sketch_store::active(s).and_then(|id| sketch_store::read(&s.doc, id).ok()) {
         keep_shared_ends(sk, &mut entities);
     }

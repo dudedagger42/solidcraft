@@ -147,6 +147,9 @@ pub(crate) struct Entry {
     pub(crate) plane: Option<u64>,
     /// The placements not captured yet then (moved but not written to the design), for Cancel.
     pub(crate) pending: Pending,
+    /// What the timeline came to then, for Cancel: without it the next evaluation takes the steps
+    /// Cancel drops for a changed capture, and puts the joints driven since back to it.
+    capture_state: Option<(std::collections::BTreeMap<u64, solidcraft_doc::Mat>, std::collections::BTreeMap<u64, solidcraft_doc::CapturedJoint>)>,
 }
 
 /// The placements not captured yet, kept beside the design (`Session::pending_moves` and its
@@ -191,6 +194,7 @@ impl Session {
             undo_len: self.undo.len(),
             plane,
             pending: Pending::of(self),
+            capture_state: self.last_capture_state.clone(),
         });
         self.revision += 1;
     }
@@ -287,6 +291,7 @@ pub(crate) fn cancel(s: &mut Session, label: &str) -> Option<usize> {
         s.exploded = entry.pending.exploded;
         s.pending_move_records = entry.pending.records;
         s.pending_joint_bases = entry.pending.joint_bases;
+        s.last_capture_state = entry.capture_state;
         s.selection.clear();
     }
     s.revision += 1;
