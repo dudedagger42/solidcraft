@@ -699,3 +699,35 @@ fn an_edge_flange_on_a_base_plate_stays_on_its_edge_when_the_sketch_moves() {
     let after = volume(&mut s);
     assert!((after - before).abs() < 0.1, "moving the base sketch must not jump the back-edge flange: before {before} mm³, after {after} mm³");
 }
+
+/// #43503: three tabs from one sketch, an edge flange on the middle one. With another tab's
+/// outline deleted, the flange stays on the middle tab.
+#[test]
+fn a_flange_on_one_of_three_tabs_stays_when_another_tabs_outline_is_deleted() {
+    for gone in [["l1", "l2", "l3", "l4"], ["l9", "l10", "l11", "l12"]] {
+        let mut s = crate::session();
+        run(&mut s, "sheet.manage_rules", json!({"name": "S2", "thickness": "2 mm", "bend_radius": "2 mm", "k_factor": "0.4", "active": true}));
+        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Base"}));
+        run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [130, 40]}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "sheet.flange", json!({"sketch": "Base"}));
+        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Tabs"}));
+        for x in [12, 56, 100] {
+            run(&mut s, "sketch.line", json!({"points": [[x, 38], [x + 16, 38], [x + 16, 52], [x, 52]], "closed": true}));
+        }
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "sheet.tab", json!({"sketch": "Tabs"}));
+        run(&mut s, "sheet.flange", json!({"edges": [[64, 52, 0]], "height": 20, "angle": 90}));
+        // The tabs, by the middle of each, that a flange stands on.
+        let on = |s: &Session| -> Vec<i32> {
+            let stands = |x: i32| (90..130).any(|y| [-10.0, 12.0].iter().any(|z| contains(s, [f64::from(x), f64::from(y) * 0.5 + 0.1, *z])));
+            [20, 64, 108].into_iter().filter(|x| stands(*x)).collect()
+        };
+        assert_eq!(on(&s), [64], "before");
+        run(&mut s, "sketch.edit", json!({"sketch": "Tabs"}));
+        run(&mut s, "sketch.delete", json!({"entities": gone}));
+        run(&mut s, "sketch.finish", json!({}));
+        assert!(s.model.results.iter().all(|r| r.error.is_none()), "{gone:?}: {:?}", s.model.results);
+        assert_eq!(on(&s), [64], "without {gone:?}");
+    }
+}
