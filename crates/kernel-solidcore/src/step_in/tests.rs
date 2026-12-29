@@ -16281,7 +16281,7 @@ fn probe_plate(n: usize, states: f64, loose: [f64; 3]) -> String {
     let wide = 10.0 * n as f64;
     let id = |l: &str| l.strip_prefix('#').and_then(|r| r.split('=').next()).and_then(|i| i.parse::<usize>().ok());
     let block: Vec<String> = text.lines().filter(|l| id(l).is_some_and(|i| (274..=306).contains(&i))).map(String::from).collect();
-    let (mut more, mut faces, mut low, mut high, mut next) = (String::new(), String::new(), String::new(), String::new(), 10_000usize);
+    let (mut more, mut faces, mut low, mut high, mut next) = (String::new(), String::new(), String::new(), String::new(), 1_000_000usize);
     for i in 0..n {
         for j in 0..n {
             if i < 10 && j < 10 {
