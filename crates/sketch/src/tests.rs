@@ -6742,3 +6742,45 @@ fn two_splines_that_cross_once_past_their_corner_bound_one_region() {
     // Integrated between the two cubics themselves, from the corner to the crossing at y = 4.198.
     assert!(matches!(areas[..], [a] if (a - 0.0051765).abs() < 2e-4), "{areas:?}");
 }
+
+/// #43948 (scratch measurement): an ellipse or a closed spline and a circle that touch exactly, as
+/// 0.77.0 solves them, each an area of its own.
+#[test]
+fn a_closed_curve_and_a_circle_that_touch_are_two_areas() {
+    let cases: Vec<(String, serde_json::Value, [f64; 2], f64)> = serde_json::from_str(include_str!("touching.json")).unwrap();
+    let mut report: std::collections::BTreeMap<String, [usize; 4]> = std::collections::BTreeMap::new();
+    let mut wrong = Vec::new();
+    for (i, (kind, curve, center, r)) in cases.iter().enumerate() {
+        let xy = |x: &serde_json::Value| v(x[0].as_f64().unwrap(), x[1].as_f64().unwrap());
+        let mut sk = Sketch::new();
+        if kind.starts_with("ell") {
+            let c = sk.add_point(xy(&curve["center"]), None).unwrap();
+            let m = sk.add_point(xy(&curve["major"]), None).unwrap();
+            sk.add_curve(CurveKind::Ellipse { c, m, r: curve["minor_radius"].as_f64().unwrap() }, None).unwrap();
+        } else {
+            let mut pts: Vec<usize> = curve.as_array().unwrap().iter().map(|p| sk.add_point(xy(p), None).unwrap()).collect();
+            pts.push(pts[0]);
+            sk.add_curve(CurveKind::Spline { pts, control: false, degree: 3, periodic: true, nurbs: None, handles: Vec::new() }, None).unwrap();
+        }
+        let alone: f64 = find_profiles(&sk).iter().map(|p| p.area).sum();
+        let c = sk.add_point(v(center[0], center[1]), None).unwrap();
+        sk.add_curve(CurveKind::Circle { c, r: *r }, None).unwrap();
+        let round = PI * r * r;
+        let want = if kind.ends_with("in") { [alone - round, round] } else { [alone, round] };
+        let mut got: Vec<f64> = find_profiles(&sk).iter().map(|p| p.area).collect();
+        got.sort_by(|a, b| b.total_cmp(a));
+        let mut want = want.to_vec();
+        want.sort_by(|a, b| b.total_cmp(a));
+        let right = got.len() == 2 && got.iter().zip(&want).all(|(g, w)| (g - w).abs() < 1e-3 * w.max(1.0));
+        let row = report.entry(kind.clone()).or_default();
+        row[if right { 0 } else if got.is_empty() { 1 } else if got.len() == 2 { 2 } else { 3 }] += 1;
+        if !right {
+            wrong.push(format!("{i} {kind} got {got:.4?} want {want:.4?}"));
+        }
+    }
+    println!("RESULT right, none, two but other areas, other count: {report:?}");
+    for w in wrong.iter().take(400) {
+        println!("WRONG {w}");
+    }
+    assert!(wrong.is_empty(), "{} of {} wrong", wrong.len(), cases.len());
+}
