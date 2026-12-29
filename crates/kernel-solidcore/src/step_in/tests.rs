@@ -16177,3 +16177,29 @@ fn a_torus_face_whose_edge_runs_past_its_corners_comes_in() {
         assert!(vertices.iter().any(|v| v.point == c), "{c:?} moved: {vertices:?}");
     }
 }
+
+/// Scratch only: the made-up files of #43651, with the second try off and on.
+#[test]
+fn mnc_measure_43651() {
+    let mut files: Vec<_> = (51..=62).map(|n| format!("B:/Claude/mnc/43651/own{n}.step")).collect();
+    files.extend(["face-omni", "own-one-face"].map(|n| format!("B:/Claude/mnc/43651/{n}.step")));
+    let mut texts = String::new();
+    for off in [true, false] {
+        if off { unsafe { std::env::set_var("MNC_OFF", "1") } } else { unsafe { std::env::remove_var("MNC_OFF") } }
+        for f in &files {
+            let text = std::fs::read_to_string(f).unwrap();
+            let line = match step_import(&text) {
+                Ok(imp) => {
+                    let areas: Vec<f64> = imp.bodies.iter().map(|b| measure(&b.body).map_or(f64::NAN, |m| m.area)).collect();
+                    let worst = imp.bodies.iter().flat_map(|b| b.body.record().edges.iter().map(|e| e.tolerance).collect::<Vec<_>>()).fold(0.0, f64::max);
+                    let bad: Vec<_> = imp.report.issues.iter().filter(|i| i.kind != IssueKind::Repaired).map(|i| format!("{:?} {}", i.kind, i.detail.chars().take(200).collect::<String>())).collect();
+                    format!("bodies {} area {:.9} widest edge {worst:e} issues {} {:?}", imp.bodies.len(), areas.iter().sum::<f64>(), bad.len(), bad.first())
+                }
+                Err(e) => format!("refused {e}").chars().take(300).collect(),
+            };
+            texts += &format!("MNC off={off} {f}: {line}\n");
+        }
+    }
+    std::fs::write("B:/Claude/mnc/43651/measure.txt", &texts).unwrap();
+    println!("{texts}");
+}
