@@ -6094,6 +6094,12 @@ fn of_a_solid_written_twice_one_whole_copy_stays() {
     assert_eq!(faces_crowding_edges(&ex, &[one, two].concat()), HashSet::from(two));
     let in_turn: Vec<u64> = one.iter().zip(&two).flat_map(|(a, b)| [*a, *b]).collect();
     assert_eq!(faces_crowding_edges(&ex, &in_turn), HashSet::from(two));
+    // One end, and a side with it, hang together; the other end does not until all the sides are in.
+    assert_eq!(pieces_by_edges(&ex, &[one[0], one[1], one[2]]), [one[..3].to_vec()]);
+    assert_eq!(pieces_by_edges(&ex, &[one[1], one[0]]), [[one[1]], [one[0]]]);
+    assert_eq!(pieces_by_edges(&ex, &one), [one.to_vec()]);
+    assert!(faces_on_crowded_edges(&ex, &one).is_empty());
+    assert_eq!(faces_on_crowded_edges(&ex, &[&one[..], &two[..1]].concat()), HashSet::from([one[0], one[2], one[3], one[4], two[0]]));
 }
 
 /// A solid with a void of no volume: a square at z = 5 written as two triangles on each side,

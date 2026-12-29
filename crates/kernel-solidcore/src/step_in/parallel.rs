@@ -1092,7 +1092,8 @@ const MOST_NAMED: usize = 5;
 /// without the faces that give an edge more than two ([`faces_crowding_edges`]: one written twice,
 /// a wall inside the solid). Where the others, stitched, close, and those lie on their edges, they
 /// are the solid, and the notes name each face left out. Else all the faces are one surface
-/// body: those stitched, and beside them each other one as a sheet of its own. An error where that
+/// body: those stitched, in one or as [`sewn_apart`] can, and beside them each other one as a sheet
+/// of its own. An error where that
 /// is more shells than a file of the body may have ([`brep::MAX_SHELLS`]), or the read was stopped.
 /// `refused` is why the solid was, given on with the faces joined to no other.
 ///
@@ -1127,8 +1128,11 @@ fn unsewn_part(ex: &Exchange, pieces: &[(u64, Body)], file_faces: usize, refused
             // A solid, not surfaces: only the notes say what it is without.
             return Ok((Part { refused: None, unsewn: Some(refused.clone()), ..solid }, alone.iter().map(out).collect()));
         }
-        sewn => sewn.map(|part| (part.face_origin, part.body)),
+        Some(part) => vec![(part.face_origin, part.body)],
+        None => sewn_apart(ex, pieces, &crowding, file_faces)?,
     };
+    let joined: std::collections::HashSet<u64> = sewn.iter().flat_map(|(faces, _)| faces.iter().copied()).collect();
+    let alone: Vec<&(u64, Body)> = pieces.iter().filter(|(face, _)| !joined.contains(face)).collect();
     let named: Vec<String> = alone.iter().take(MOST_NAMED).map(|(face, _)| format!("#{face}")).collect();
     let more = if alone.len() > MOST_NAMED { ", ..." } else { "" };
     let why = format!("{}; faces joined to no other: {} of {} ({}{more})", refused.msg, alone.len(), pieces.len(), named.join(", "));
@@ -1147,6 +1151,50 @@ fn unsewn_part(ex: &Exchange, pieces: &[(u64, Body)], file_faces: usize, refused
         .ok_or_else(|| KernelError::Failed("a face from no piece".into()))?;
     let unsewn = Some(refused.clone());
     Ok((Part { body, closed: false, file_faces, face_origin, face_numbers: None, refused: Some(why), split_edges: 0, unsewn }, Vec::new()))
+}
+
+/// What can be sewn of `pieces` where all of them without `aside` cannot be in one: each piece of
+/// the shell that hangs together by its edges for itself, and one that cannot be sewn either once
+/// more without the faces on its crowded edges. So one bad spot leaves only what is round it
+/// unsewn. The faces of each piece sewn and its body, no piece of one face.
+fn sewn_apart(
+    ex: &Exchange,
+    pieces: &[(u64, Body)],
+    aside: &std::collections::HashSet<u64>,
+    file_faces: usize,
+) -> crate::Result<Vec<(Vec<u64>, Body)>> {
+    use solidcore_step::topology::{faces_on_crowded_edges, pieces_by_edges};
+    let bodies: std::collections::HashMap<u64, &Body> = pieces.iter().map(|(face, body)| (*face, body)).collect();
+    let held: Vec<u64> = pieces.iter().map(|(face, _)| *face).collect();
+    let crowded = faces_on_crowded_edges(ex, &held);
+    let without =
+        |faces: &[u64], out: &std::collections::HashSet<u64>| faces.iter().copied().filter(|face| !out.contains(face)).collect::<Vec<u64>>();
+    let rest = without(&held, aside);
+    let mut todo: Vec<Vec<u64>> = pieces_by_edges(ex, &rest);
+    let mut sewn = Vec::new();
+    while let Some(piece) = todo.pop() {
+        if piece.len() < 2 {
+            continue;
+        }
+        // All of them in one were tried.
+        if piece.len() < rest.len() {
+            let some: Vec<(u64, Body)> = piece.iter().filter_map(|face| Some((*face, (*bodies.get(face)?).clone()))).collect();
+            match stitched_part(&some, file_faces, "") {
+                Ok(part) => {
+                    sewn.push((part.face_origin, part.body));
+                    continue;
+                }
+                Err(e) if stopped(&e) => return Err(e),
+                Err(_) => {}
+            }
+        }
+        let clear = without(&piece, &crowded);
+        if clear.len() < piece.len() {
+            todo.extend(pieces_by_edges(ex, &clear));
+        }
+    }
+    sewn.reverse();
+    Ok(sewn)
 }
 
 /// Whether the read was stopped, by the stitch's error `e` or its token: a stitch that did not end
