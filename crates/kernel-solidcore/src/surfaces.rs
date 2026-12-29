@@ -2265,8 +2265,7 @@ fn joined_for_stitch(bodies: &[&Body], tol: f64) -> Result<(Canonical, Offsets, 
 }
 
 /// `bodies` beside each other in one surface body, none sewn to another, and for each of its faces
-/// the body it comes from and its number there. A closed one holds nothing inside in it, as in
-/// [`as_surface`]. ([`crate::join_apart`] is for solids: it keeps only what bounds material.)
+/// the body it comes from and its number there. A closed one holds nothing inside in it. ([`crate::join_apart`] is for solids: it keeps only what bounds material.)
 pub(crate) fn sheets_beside(bodies: &[&Body]) -> Result<(Body, Vec<(usize, usize)>)> {
     for b in bodies {
         b.require_brep("sheets beside each other")?;

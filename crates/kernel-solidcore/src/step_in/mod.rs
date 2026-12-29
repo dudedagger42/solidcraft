@@ -341,6 +341,17 @@ struct Within {
     placed: bool,
 }
 
+/// A planned solid with faces joined to no other ([`parallel::Part::unsewn`]) at a place where the
+/// file gives the part in another shape too.
+struct HeldBack {
+    slot: usize,
+    item: u64,
+    /// The meshes linked to it.
+    meshes: Vec<u64>,
+    /// What refused the solid.
+    refused: parallel::Failure,
+}
+
 /// The bit of shape `i` in [`Within::shapes`]. A part has no more shapes than there are bits.
 fn bit(i: usize) -> u64 {
     u32::try_from(i).ok().and_then(|i| 1_u64.checked_shl(i)).unwrap_or_default()
@@ -434,6 +445,10 @@ struct Reader {
     /// solid is converted and none of them gave a body, the triangles come in after all
     /// ([`Reader::plan_fallbacks`]).
     shown_exactly: HashMap<u64, Vec<u64>>,
+    /// The solids with faces joined to no other that wait for another shape of their part, and the
+    /// items for which none came ([`Reader::plan_held_back`]).
+    held_back: Vec<HeldBack>,
+    unsewn_wanted: HashSet<u64>,
     /// The parts the file gives alternative shapes of, in the order of their definitions.
     alternatives: Vec<alternative::Part>,
     /// The shapes of each part of `alternatives` that come in, by its definition
@@ -562,6 +577,8 @@ impl Reader {
             walk_owner: None,
             unreadable: HashMap::new(),
             shown_exactly: HashMap::new(),
+            held_back: Vec::new(),
+            unsewn_wanted: HashSet::new(),
             alternatives: Vec::new(),
             in_use: HashMap::new(),
             shape_of: HashMap::new(),
@@ -1538,18 +1555,56 @@ impl Reader {
                 return true;
             }
             if lost.is_empty() && next.is_empty() {
-                return false;
+                return self.plan_held_back();
             }
         }
     }
 
-    /// Whether the file gives the part shown by `item`, planned at `slot`, in another shape that
-    /// comes in where `item` gives no body ([`Reader::plan_fallbacks`]).
-    fn has_another_shape(&self, slot: usize, item: u64) -> bool {
-        let unused = |part: &alternative::Part| shapes_that(&part.shapes, |_| true) & !self.in_use.get(&part.definition).copied().unwrap_or_default();
-        let mut within = self.shown_within.get(&slot).into_iter().flatten().flat_map(|within| within.iter());
-        self.shown_exactly.values().any(|by| by.contains(&item))
-            || within.any(|w| self.alternatives.iter().any(|part| part.definition == w.part && unused(part) != 0))
+    /// The other shapes the file gives of what `item`, planned at `slot`, shows: the meshes linked to
+    /// it, and whether its part has alternatives.
+    fn other_shapes(&self, slot: usize, item: u64) -> (Vec<u64>, bool) {
+        let meshes = self.shown_exactly.iter().filter(|(_, by)| by.contains(&item)).map(|(mesh, _)| *mesh).collect();
+        (meshes, self.shown_within.contains_key(&slot))
+    }
+
+    /// Whether `item` is held back at an earlier place: `slot` then waits as well.
+    fn wait_too(&mut self, slot: usize, item: u64) -> bool {
+        let Some(refused) = self.held_back.iter().find(|held| held.item == item).map(|held| held.refused.clone()) else { return false };
+        let (meshes, _) = self.other_shapes(slot, item);
+        self.held_back.push(HeldBack { slot, item, meshes, refused });
+        true
+    }
+
+    /// Once no other shape is left to try, settle the solids held back for one
+    /// ([`HeldBack`]): where one came in, the solid is refused as it was; where none did, it is
+    /// planned again, to come in as it is. Whether any is.
+    fn plan_held_back(&mut self) -> bool {
+        if self.held_back.is_empty() {
+            return false;
+        }
+        let read = self.read_items();
+        let came = self.shapes_in(false);
+        let other_came = |within: &Arc<[Within]>| within.iter().any(|w| !w.placed && came.get(&w.part).is_some_and(|shapes| shapes & !w.shapes != 0));
+        let mut again = BTreeSet::new();
+        // An item that could not be read is named once, one no body was made of at each place.
+        let mut named = HashSet::new();
+        for held in std::mem::take(&mut self.held_back) {
+            let mesh = held.meshes.iter().any(|mesh| read.contains(mesh));
+            if mesh || self.shown_within.get(&held.slot).into_iter().flatten().any(other_came) {
+                let Some(batch) = self.plan.get(held.slot).map(|p| p.batch) else { continue };
+                if !named.insert(held.item) && held.refused.read {
+                    continue;
+                }
+                let label = self.failure_label(held.item, batch);
+                let kind = if held.refused.read { IssueKind::NotImported } else { IssueKind::Refused };
+                self.note(kind, Some(held.item), 0, format!("{label}: not imported: {}", held.refused.msg));
+            } else {
+                self.unreadable.remove(&held.item);
+                self.unsewn_wanted.insert(held.item);
+                again.insert(held.slot);
+            }
+        }
+        self.plan_again(again)
     }
 
     /// The next best shape of each part that has a place where none of those in use gave a body.
@@ -1787,15 +1842,18 @@ impl Reader {
         for i in first..last {
             self.made.push(None);
             let Some(p) = self.plan.get(i).filter(|_| !self.set_aside.contains(&i)) else { continue };
-            let (item, units) = (p.item, p.units);
-            let placement = self.batches.get(p.batch).map_or(IDENTITY, |b| b.m);
+            let (item, units, batch) = (p.item, p.units, p.batch);
+            let placement = self.batches.get(batch).map_or(IDENTITY, |b| b.m);
             if reading.contains(&item) {
                 sources.push((i, item, placement, None));
                 continue;
             }
+            if self.wait_too(i, item) {
+                continue;
+            }
             if let Some(again) = self.unreadable.get(&item) {
                 if let Some(msg) = again.clone() {
-                    let label = self.failure_label(item, p.batch);
+                    let label = self.failure_label(item, batch);
                     self.note(IssueKind::Refused, Some(item), 0, format!("{label}: not imported: {msg}"));
                 }
                 continue;
@@ -1829,6 +1887,9 @@ impl Reader {
                 // A later instance of a part read in this window: as it would be in the next
                 // window, after its first instance.
                 None => {
+                    if self.wait_too(i, item) {
+                        continue;
+                    }
                     if let Some(again) = self.unreadable.get(&item) {
                         if let Some(msg) = again.clone() {
                             self.refused(item, &msg);
@@ -1855,13 +1916,20 @@ impl Reader {
             let (m, path, product, instance) = (batch.m, batch.path.clone(), batch.product.clone(), batch.instance.clone());
             let material = self.material_of(item, batch);
             // Another shape the file gives of the part, a mesh of it or an alternative, is more of
-            // it than faces that do not join.
-            let made = match made {
-                Ok(m) if m.part.unsewn() && self.has_another_shape(i, item) => {
-                    Err(parallel::Failure { read: true, msg: m.part.refused.clone().unwrap_or_default() })
+            // it than faces that do not join, so those wait until the others are tried.
+            if let Ok(parallel::Made { part, .. }) = &made
+                && let Some(refused) = part.unsewn.clone()
+                && !self.unsewn_wanted.contains(&item)
+            {
+                // One planned again still stands for its first place.
+                let slot = self.again.get(&i).copied().unwrap_or(i);
+                let (meshes, alternatives) = self.other_shapes(slot, item);
+                if !meshes.is_empty() || alternatives {
+                    self.unreadable.insert(item, None);
+                    self.held_back.push(HeldBack { slot, item, meshes, refused });
+                    continue;
                 }
-                made => made,
-            };
+            }
             match made {
                 Ok(parallel::Made { body, missing, part, read }) => {
                     // What the read of the item found, reported once.
