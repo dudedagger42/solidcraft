@@ -15451,7 +15451,7 @@ fn scan_44022(n: u64, scene: &str) {
                     let (n, at) = ([b * cos / l, a * sin / l], place(t, 0.0));
                     let p = |along: f64, off: f64| [at[0] - n[1] * along + n[0] * off, at[1] + n[0] * along + n[1] * off];
                     let h = 6.0 * a;
-                    run(&mut s, "sketch.line", json!({"points": [p(-h, 0.0), p(h, 0.0), p(0.0, -h)], "close": true}));
+                    run(&mut s, "sketch.line", json!({"points": [p(-h, 0.0), p(h, 0.0), p(0.0, -h)], "closed": true}));
                     want = Some(h * h);
                 }
                 "ellipse in circle" => {
