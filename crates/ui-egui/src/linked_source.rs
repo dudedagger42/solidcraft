@@ -446,7 +446,7 @@ pub(crate) fn update_changed(app: &mut SolveApp) {
     // Only as the design is met: one a program opened was met then, and its tab coming back asks
     // nothing either.
     let boards = links.as_ref().map(|l| refused_boards(app, l)).unwrap_or_default();
-    ask.extend(boards.into_iter().filter(|(c, _)| first.contains(c) && !crate::link_folders_prompt::held(app, *c)));
+    ask.extend(boards.into_iter().filter(|(c, _)| false && first.contains(c)));
     for (c, s) in now {
         if !app.docs.link_stamps.iter().any(|(k, _)| *k == c) {
             app.docs.link_stamps.push((c, if changed.contains(&c) { None } else { s }));
