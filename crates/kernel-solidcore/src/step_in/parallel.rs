@@ -1016,7 +1016,7 @@ fn surface_part(ex: &Exchange, item: u64, units: Units, refused: Failure) -> std
             if stopped(&e) {
                 return Err(refused);
             }
-            unsewn_part(ex, &pieces, faces.len(), &refused).map_err(|e| {
+            unsewn_part(ex, (item, units, &faces.iter().map(|f| f.face).collect::<Vec<u64>>()), &pieces, faces.len(), &refused).map_err(|e| {
                 log::debug!(target: "step", "item #{item}: its faces not laid beside each other ({e})");
                 refused
             })?
@@ -1103,7 +1103,7 @@ const MOST_NAMED: usize = 5;
 ///
 /// [`faces_crowding_edges`]: solidcore_step::topology::faces_crowding_edges
 /// [`brep::MAX_SHELLS`]: solidcore_record::brep::MAX_SHELLS
-fn unsewn_part(ex: &Exchange, pieces: &[(u64, Body)], file_faces: usize, refused: &Failure) -> crate::Result<(Part, Vec<Note>)> {
+fn unsewn_part(ex: &Exchange, solid: (u64, Units, &[u64]), pieces: &[(u64, Body)], file_faces: usize, refused: &Failure) -> crate::Result<(Part, Vec<Note>)> {
     let held: Vec<u64> = pieces.iter().map(|(face, _)| *face).collect();
     let crowding = solidcore_step::topology::faces_crowding_edges(ex, &held);
     let rest: Vec<(u64, Body)> = pieces.iter().filter(|(face, _)| !crowding.contains(face)).cloned().collect();
@@ -1134,11 +1134,17 @@ fn unsewn_part(ex: &Exchange, pieces: &[(u64, Body)], file_faces: usize, refused
             sewn_apart(ex, &held, &crowding, |faces| {
                 let some: Vec<(u64, Body)> = faces.iter().filter_map(|face| Some((*face, (*bodies.get(face)?).clone()))).collect();
                 match stitched_part(&some, file_faces, &refused.msg) {
-                    Ok(part) => Ok(Some((part.face_origin, part.body))),
+                    Ok(part) => {
+                        println!("MNCW   piece of {} sewn", some.len());
+                        Ok(Some((part.face_origin, part.body)))
+                    }
                     Err(e) if stopped(&e) => Err(e),
-                    Err(_) => Ok(None),
+                    Err(e) => {
+                        println!("MNCW   piece of {} not sewn: {}", some.len(), e.to_string().replace(char::from(10), " | ").chars().take(260).collect::<String>());
+                        Ok(None)
+                    }
                 }
-            })?
+            }, |faces| joined_by_edges(ex, solid, faces))?
         }
     };
     let joined: std::collections::HashSet<u64> = sewn.iter().flat_map(|(faces, _)| faces.iter().copied()).collect();
@@ -1159,6 +1165,36 @@ fn unsewn_part(ex: &Exchange, pieces: &[(u64, Body)], file_faces: usize, refused
     Ok((Part { body, closed: false, file_faces, face_origin, face_numbers: None, refused: Some(why), split_edges: 0, unsewn }, Vec::new()))
 }
 
+/// The faces `piece` of the solid `item` as one sheet joined by the edges the file has them share,
+/// for a piece the sewing refuses: it pairs edges by where they lie, and edges the file keeps apart
+/// can lie on each other. `None` where the reader or the check refuses it, or a face is missing.
+fn joined_by_edges(ex: &Exchange, (item, units, all): (u64, Units, &[u64]), piece: &[u64]) -> Option<(Vec<u64>, Body)> {
+    let trims = &solidcraft_smlib::pcurves::SmlibImportTrims;
+    let keep: std::collections::HashSet<u64> = piece.iter().copied().collect();
+    let begun = std::time::Instant::now();
+    let others: std::collections::HashSet<u64> = all.iter().copied().filter(|face| !keep.contains(face)).collect();
+    let read = if others.is_empty() {
+        solidcore_step::topology::read_solid_as_sheets(ex, item, units, trims)
+    } else {
+        solidcore_step::topology::read_solid_without(ex, item, units, trims, &others)
+    };
+    let part = read.map_err(|msg| Failure { read: true, msg }).and_then(|solid| solid_part(&solid));
+    match part {
+        Ok(part) if part.face_origin.len() == piece.len() => {
+            println!("MNCW   piece of {} read by its edges, shells {} ms {}", piece.len(), part.body.record().shells.len(), begun.elapsed().as_millis());
+            Some((part.face_origin, part.body))
+        }
+        Ok(part) => {
+            println!("MNCW   piece of {} read with {} faces", piece.len(), part.face_origin.len());
+            None
+        }
+        Err(e) => {
+            println!("MNCW   piece of {} not read: {}", piece.len(), e.msg.replace(char::from(10), " | ").chars().take(260).collect::<String>());
+            None
+        }
+    }
+}
+
 /// What can be sewn of the faces `held` of a shell where all of them without `aside` cannot be in
 /// one: each piece that hangs together by its edges for itself, and one that cannot be sewn either
 /// once more without the faces on the shell's crowded edges. So a spot with too many faces on an
@@ -1172,6 +1208,7 @@ pub(super) fn sewn_apart<T>(
     held: &[u64],
     aside: &std::collections::HashSet<u64>,
     mut sew: impl FnMut(&[u64]) -> crate::Result<Option<(Vec<u64>, T)>>,
+    mut read: impl FnMut(&[u64]) -> Option<(Vec<u64>, T)>,
 ) -> crate::Result<Vec<(Vec<u64>, T)>> {
     use solidcore_step::topology::{faces_on_crowded_edges, pieces_by_edges};
     let crowded = faces_on_crowded_edges(ex, held);
@@ -1190,6 +1227,11 @@ pub(super) fn sewn_apart<T>(
         if piece.len() < rest.len()
             && let Some(part) = sew(&piece)?
         {
+            sewn.push(part);
+            continue;
+        }
+        // Joined by the file's edges, no face is lost round a spot the sewing refuses.
+        if let Some(part) = read(&piece) {
             sewn.push(part);
             continue;
         }

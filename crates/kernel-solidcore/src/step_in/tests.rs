@@ -6857,7 +6857,7 @@ fn a_piece_that_cannot_be_sewn_is_tried_without_its_crowded_edge() {
         let sewn = sewn_apart(&ex, &ids, &aside, |faces| {
             tried.push(faces.len());
             Ok((!faces.contains(&ids[2])).then(|| (faces.to_vec(), ())))
-        });
+        }, |_| None);
         let mut sewn: Vec<Vec<u64>> = sewn.unwrap().into_iter().map(|(faces, ())| faces).collect();
         sewn.sort_unstable();
         let apart = if first.is_some() { vec![ids[7..].to_vec()] } else { Vec::new() };
@@ -6868,7 +6868,7 @@ fn a_piece_that_cannot_be_sewn_is_tried_without_its_crowded_edge() {
     let many: Vec<Flat> = (0..1100).map(|i| square(40 * i)).collect();
     let (solid, ids) = flat_solid(&many);
     let ex = p21::parse(&box_file(&solid)).unwrap();
-    assert!(sewn_apart::<()>(&ex, &ids, &HashSet::new(), |_| panic!("sewn")).is_err());
+    assert!(sewn_apart::<()>(&ex, &ids, &HashSet::new(), |_| panic!("sewn"), |_| panic!("read")).is_err());
     assert_eq!(why_in_pieces("open", &[], 12, 2), "open; its faces are sewn in 2 pieces joined to no other");
     assert_eq!(why_in_pieces("open", &[7, 9], 12, 2), "open; faces joined to no other: 2 of 12 (#7, #9)");
 }
@@ -16476,3 +16476,48 @@ fn each_narrow_side_goes_whatever_else_the_part_fails() {
         assert_eq!(issues.iter().any(|i| i.kind == IssueKind::NeedsRepair), faces == 7, "{off}: {issues:?}");
     }
 }
+
+/// Scratch only (#43736): why pieces with edges on each other are not sewn.
+#[test]
+fn mnc_why_43736() {
+    let all = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("mncwhy.txt")).unwrap();
+    for part in all.split("@@").filter(|p| !p.is_empty()) {
+        let (name, text) = part.split_once(char::from(10)).unwrap();
+        println!("MNCW {name}");
+        match step_import(text) {
+            Ok(i) => {
+                for b in &i.bodies {
+                    println!("MNCW   = closed {} faces {}/{} shells {} area {:.4} vol {:.4} unsewn {:?}", b.closed, b.body.face_count(), b.file_faces, b.body.record().shells.len(), measure(&b.body).map_or(-1.0, |m| m.area), measure(&b.body).map_or(-1.0, |m| m.volume), i.warnings.iter().find(|w| w.contains("joined to no other")).map(|w| w.split("joined to no other").last().unwrap_or("").chars().take(60).collect::<String>()));
+                }
+            }
+            Err(e) => println!("MNCW   = LOST {}", e.to_string().replace(char::from(10), " ").chars().take(200).collect::<String>()),
+        }
+    }
+}
+
+/// Scratch only: what the made-up broken shells of #43736 give.
+#[test]
+fn mnc_measure_43736() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("mnc43736");
+    let mut files: Vec<_> = std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().path()).collect();
+    files.sort();
+    for f in &files {
+        let name = f.file_name().unwrap().to_string_lossy().into_owned();
+        let begun = std::time::Instant::now();
+        match step_import(&std::fs::read_to_string(f).unwrap()) {
+            Ok(i) => {
+                let unsewn = i.warnings.iter().find_map(|w| w.split_once("joined to no other: ").map(|x| x.1.replace(char::from(32), "")));
+                for b in &i.bodies {
+                    let again = step_export(&[&b.body], "x").map_err(|e| e.to_string()).and_then(|t| step_import(&t).map_err(|e| e.to_string()));
+                    let again = again.map(|j| (j.bodies.len(), j.bodies.iter().map(|b| b.body.face_count()).sum::<usize>()));
+                    println!(
+                        "MNC {name} in unsewn={unsewn:?} closed={} faces {}/{} area {:.6} again {again:?} ms {}",
+                        b.closed, b.body.face_count(), b.file_faces, measure(&b.body).map_or(-1.0, |m| m.area), begun.elapsed().as_millis()
+                    );
+                }
+            }
+            Err(e) => println!("MNC {name} LOST {}", e.to_string().chars().take(250).collect::<String>()),
+        }
+    }
+}
+
