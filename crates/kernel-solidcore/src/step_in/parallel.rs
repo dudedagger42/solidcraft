@@ -1003,7 +1003,7 @@ fn surface_part(ex: &Exchange, item: u64, units: Units, refused: Failure) -> std
             unsewn_part(ex, item, &pieces, faces.len(), &refused.msg)
         })
         .map_err(|e| {
-            log::debug!(target: "step", "item #{item}: its faces not laid beside each other ({e})");
+            println!("MNC   not beside: {e}");
             refused
         })?;
     notes.extend(carried_on(&faces, &part.face_origin));
