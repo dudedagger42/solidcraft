@@ -16272,3 +16272,83 @@ fn each_narrow_side_goes_whatever_else_the_part_fails() {
         assert_eq!(issues.iter().any(|i| i.kind == IssueKind::NeedsRepair), faces == 7, "{off}: {issues:?}");
     }
 }
+
+/// Scratch only: a plate of `n` by `n` holes (`plate_100_holes`, widened) stating `states` mm,
+/// with one corner of its top face moved by `loose`.
+fn probe_plate(n: usize, states: f64, loose: [f64; 3]) -> String {
+    let text = include_str!("../../../../tests/step-conformance/plate_100_holes.step").replace("\r\n", "\n");
+    let wide = 10.0 * n as f64;
+    let id = |l: &str| l.strip_prefix('#').and_then(|r| r.split('=').next()).and_then(|i| i.parse::<usize>().ok());
+    let block: Vec<String> = text.lines().filter(|l| id(l).is_some_and(|i| (274..=306).contains(&i))).map(String::from).collect();
+    let (mut more, mut faces, mut low, mut high, mut next) = (String::new(), String::new(), String::new(), String::new(), 10_000usize);
+    for i in 0..n {
+        for j in 0..n {
+            if i < 10 && j < 10 {
+                continue;
+            }
+            let (x, y) = (5.0 + 10.0 * i as f64, 5.0 + 10.0 * j as f64);
+            for l in &block {
+                let mut l = l.replace("(8.0,5.0,", &format!("({:?},{y:?},", x + 3.0)).replace("(5.0,5.0,", &format!("({x:?},{y:?},"));
+                for k in 274..=306 {
+                    l = l.replace(&format!("#{k}"), &format!("#{}", next + k - 274));
+                }
+                more += &l;
+                more.push('\n');
+            }
+            faces += &format!(",#{}", next + 32);
+            for (at, edge, sense, bounds) in [(40, 14, ".F.", &mut low), (50, 20, ".T.", &mut high)] {
+                let a = next + at;
+                more += &format!("#{a}=ORIENTED_EDGE('',*,*,#{},{sense});\n#{}=EDGE_LOOP('',(#{a}));\n#{}=FACE_BOUND('',#{},.T.);\n", next + edge, a + 1, a + 2, a + 1);
+                *bounds += &format!(",#{}", a + 2);
+            }
+            next += 100;
+        }
+    }
+    let mut out = String::new();
+    for l in text.lines() {
+        let mut l = l.to_string();
+        match id(&l) {
+            Some(4) => l = l.replace("1.E-7", &format!("{states:?}")),
+            Some(23) => l = format!("#23=CARTESIAN_POINT('',({:?},{:?},{:?}));", wide - 4.0 + loose[0], loose[1], 10.0 + loose[2]),
+            Some(i) if (18..274).contains(&i) => l = l.replace("96.0", &format!("{:?}", wide - 4.0)).replace("100.0", &format!("{wide:?}")),
+            Some(3889) => l = l.replacen("),#", &format!("{low}),#"), 1),
+            Some(4205) => l = l.replacen("),#", &format!("{high}),#"), 1),
+            Some(4206) => l = l.replacen("));", &format!("{faces}));"), 1),
+            Some(4207) => out += &more,
+            _ => {}
+        }
+        out += &l;
+        out.push('\n');
+    }
+    out
+}
+
+struct ProbeWatch(std::time::Instant, f64);
+impl crate::watch::Watch for ProbeWatch {
+    fn cancelled(&self) -> bool {
+        self.0.elapsed().as_secs_f64() >= self.1
+    }
+    fn progress(&self, _: &'static str, _: usize, _: usize) {}
+}
+
+#[test]
+fn probe_cancel_in_a_big_plate() {
+    let cases = [(1.0, [0.0, 0.2, 0.0]), (1.0, [0.2, 0.2, 0.0]), (0.25, [0.0, 0.2, 0.0]), (0.25, [0.1, 0.1, 0.1]), (0.25, [0.0; 3])];
+    std::thread::scope(|s| {
+        for (states, loose) in cases {
+            s.spawn(move || {
+                let text = probe_plate(55, states, loose);
+                for cancel in [3.0, 10.0, 30.0, 200.0] {
+                    let t = std::time::Instant::now();
+                    let made = crate::watch::watching(Arc::new(ProbeWatch(t, cancel)), || step_import(&text));
+                    let took = t.elapsed().as_secs_f64();
+                    let said = made.map(|i| (i.bodies.len(), i.bodies.first().map(|b| (b.closed, b.body.face_count())), i.warnings.iter().map(|w| w.chars().take(200).collect::<String>()).take(3).collect::<Vec<_>>()));
+                    println!("PROBE states {states} loose {loose:?} cancel at {cancel}: ended {took:.2} s: {said:?}");
+                    if took < cancel {
+                        break;
+                    }
+                }
+            });
+        }
+    });
+}
