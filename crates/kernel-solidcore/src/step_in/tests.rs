@@ -6659,6 +6659,38 @@ fn an_open_shell_the_sewing_leaves_open_is_read_as_a_sheet_with_all_its_faces() 
     assert!(rel(measure(&open.body).unwrap().area, 5.0) < 1e-9, "{}", measure(&open.body).unwrap().area);
 }
 
+/// A solid whose faces cannot be sewn (a unit cube written without its x = 0 face and with the
+/// y = 0 face beside it twice, the second facing the other way) was left out as a whole: "the outer shell
+/// is not closed" (#43736). All six of its faces come in now, none joined to another, and the
+/// warning says so.
+#[test]
+fn faces_that_cannot_be_sewn_come_in_side_by_side() {
+    let cube = cube_entities();
+    assert!(cube.contains(",#491,#511)"), "the cube's x = 0 face");
+    let mut t = String::from(HEAD);
+    t += &cube.replacen(",#491,#511)", ",#491,#901)", 1);
+    t += "#900=FACE_OUTER_BOUND('',#445,.F.);\n#901=ADVANCED_FACE('',(#900),#450,.F.);\n";
+    t += &context(10, "(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))");
+    t += "#9=ADVANCED_BREP_SHAPE_REPRESENTATION('Box',(#101),#10);\n";
+    t += TAIL;
+    let imp = step_import(&t).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(imp.bodies.len(), 1, "{:?}", imp.warnings);
+    let open = &imp.bodies[0];
+    assert!(open.body.is_surface() && !open.closed, "{:?}", imp.warnings);
+    assert!(
+        imp.warnings.iter().any(|w| w.contains("imported as surfaces") && w.contains("not closed") && w.contains("could not be sewn together")),
+        "{:?}",
+        imp.warnings
+    );
+    assert_eq!((open.file_faces, open.body.face_count()), (6, 6), "{:?}", imp.warnings);
+    // Each of the six has its four edges to itself.
+    assert_eq!(open.body.edge_count(), 24);
+    let mut from = open.face_origin.clone();
+    from.sort_unstable();
+    assert_eq!(from, [411, 431, 451, 471, 491, 901]);
+    assert!(rel(measure(&open.body).unwrap().area, 6.0) < 1e-9, "{}", measure(&open.body).unwrap().area);
+}
+
 /// Booleans and blends build the same body every time, so an export is byte-identical from
 /// run to run (an export once listed a boolean's faces in hash order of their addresses). The
 /// tee of oracle 35 with its rolling-ball fillet round the junction.
