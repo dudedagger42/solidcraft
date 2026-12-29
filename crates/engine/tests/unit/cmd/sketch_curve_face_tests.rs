@@ -246,6 +246,37 @@ fn a_projected_curve_stays_on_its_side_when_the_face_ends_below_the_pick() {
     }
 }
 
+/// The sheets of a Midsurface are named by their number, and a shorter rib puts its sheet before the
+/// plate's (#39192). A line on each sheet stays on that sheet, through the point it was picked at.
+#[test]
+fn a_line_on_a_midsurface_sheet_stays_on_it_when_the_sheets_change_numbers() {
+    let mut s = crate::session();
+    run(&mut s, "solid.box", json!({"corner": [0, 0, 0], "length": 110, "width": 60, "height": 4, "body_name": "P"}));
+    run(
+        &mut s,
+        "solid.box",
+        json!({"corner": [30, 0, 4], "length": 2, "width": 40, "height": 20, "operation": "join", "targets": ["P"], "name": "Rib"}),
+    );
+    run(&mut s, "surface.midsurface", json!({"body": "P", "body_name": "Mid", "max_thickness": 7}));
+    let picks = [("OnPlate", [89.0, 33.0, 2.0]), ("OnRib", [31.0, 25.0, 10.0])];
+    for (name, pick) in picks {
+        run(&mut s, "sketch.create", json!({"plane": "XZ", "name": name}));
+        run(&mut s, "sketch.isoparametric_curve", json!({"face": pick, "direction": "u"}));
+        run(&mut s, "sketch.finish", json!({}));
+    }
+    for width in [40, 30, 40] {
+        run(&mut s, "timeline.edit", json!({"feature": "Rib", "set": {"width": width}}));
+        built(&s, "a line on a sheet");
+        for (name, pick) in picks {
+            let pts = points(&s, feature(&s, name));
+            assert!(!pts.is_empty());
+            // Straight along one axis through the pick: the two other coordinates are the pick's.
+            let held = (0..3).filter(|&i| pts.iter().all(|p| (p[i] - pick[i]).abs() < 1e-6)).count();
+            assert_eq!(held, 2, "rib {width} long, {name}: {:?} to {:?}", pts.first(), pts.last());
+        }
+    }
+}
+
 #[test]
 fn a_pipe_along_a_helix_goes_with_the_helixs_face() {
     let mut s = on_a("sketch.helix");
