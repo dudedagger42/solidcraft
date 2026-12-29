@@ -1,1 +1,1 @@
-sketch: a line, circle or arc that only touches an ellipse, spline or conic next to a point the curve is sampled at keeps the areas on both sides, where they were lost before (#43948)
+sketch: a line, circle or arc that only touches an ellipse, spline or conic next to a point the curve is sampled at keeps the areas on both sides, where they were lost before; where the two directions at the shared point cross by more than the kernel can tell apart, as beside some circles touching from inside, the areas stay lost as before (#43948)
