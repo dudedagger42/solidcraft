@@ -16403,3 +16403,62 @@ fn each_narrow_side_goes_whatever_else_the_part_fails() {
         assert_eq!(issues.iter().any(|i| i.kind == IssueKind::NeedsRepair), faces == 7, "{off}: {issues:?}");
     }
 }
+
+/// Scratch only: what the made-up broken shells of #43736 give.
+#[test]
+fn mnc_measure_43736() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("mnc43736");
+    let mut files: Vec<_> = std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().path()).collect();
+    files.sort();
+    for f in &files {
+        let name = f.file_name().unwrap().to_string_lossy().into_owned();
+        let begun = std::time::Instant::now();
+        match step_import(&std::fs::read_to_string(f).unwrap()) {
+            Ok(i) => {
+                let unsewn = i.warnings.iter().find_map(|w| w.split_once("joined to no other: ").map(|x| x.1.replace(char::from(32), "")));
+                for b in &i.bodies {
+                    let again = step_export(&[&b.body], "x").map_err(|e| e.to_string()).and_then(|t| step_import(&t).map_err(|e| e.to_string()));
+                    let again = again.map(|j| (j.bodies.len(), j.bodies.iter().map(|b| b.body.face_count()).sum::<usize>()));
+                    println!(
+                        "MNC {name} in unsewn={unsewn:?} closed={} faces {}/{} area {:.6} again {again:?} ms {}",
+                        b.closed, b.body.face_count(), b.file_faces, measure(&b.body).map_or(-1.0, |m| m.area), begun.elapsed().as_millis()
+                    );
+                }
+            }
+            Err(e) => println!("MNC {name} LOST {}", e.to_string().chars().take(250).collect::<String>()),
+        }
+    }
+}
+
+#[test]
+fn mnc_spots_43736() {
+    let wall = |x: i32, z: i32| -> Flat { (vec![[x, 0, z], [x + 40, 0, z], [x + 40, 30, z], [x, 30, z]], [0, 0, 1]) };
+    let fin = |x: i32| -> Flat { (vec![[x, 0, 0], [x + 20, 0, 0], [x + 20, 0, 20], [x, 0, 20]], [0, -1, 0]) };
+    let row = |n: i32, by: i32| (0..n).flat_map(|i| box_flats(i * by)).collect::<Vec<Flat>>();
+    let with = |mut flats: Vec<Flat>, more: &[Flat]| { flats.extend_from_slice(more); flats };
+    let open = |x: i32| { let [below, above, front, back, _, right] = box_flats(x); vec![below, above, front.clone(), back, right, turned(front)] };
+    let forms = vec![
+        ("box, wall twice", with(row(1, 0), &[wall(0, 10), wall(0, 10)])),
+        ("three apart, wall twice in one", with(row(3, 100), &[wall(100, 10), wall(100, 10)])),
+        ("three apart, open one", [open(0), row(3, 100)[6..].to_vec()].concat()),
+        ("three open apart", [open(0), open(100), open(200)].concat()),
+        ("open, open with wall twice, whole", with([open(0), open(100), box_flats(200).to_vec()].concat(), &[wall(100, 10), wall(100, 10)])),
+        ("open, whole with wall twice, open", with([open(0), box_flats(100).to_vec(), open(200)].concat(), &[wall(100, 10), wall(100, 10)])),
+        ("row of five touching", row(5, 40)),
+        ("row of five touching, wall twice", with(row(5, 40), &[wall(80, 10), wall(80, 10)])),
+        ("row of five touching, fin", with(row(5, 40), &[fin(200)])),
+        ("fins at two apart, wall twice", with(row(2, 100), &[fin(40), fin(140), wall(0, 10), wall(0, 10)])),
+        ("wall turned", with(row(2, 100), &[wall(0, 10), turned(wall(0, 10))])),
+    ];
+    for (form, flats) in forms {
+        match step_import(&box_file(&flat_solid(&flats).0)) {
+            Ok(imp) => {
+                for b in &imp.bodies {
+                    println!("MNCS {form} of {}: closed {} faces {} shells {:?}", flats.len(), b.closed, b.body.face_count(), b.body.record().shells.iter().map(|s| match s { Shell::Faces { faces, .. } => faces.len(), _ => 0 }).collect::<Vec<_>>());
+                }
+                println!("MNCS   {:?}", imp.warnings.iter().map(|w| w.chars().take(250).collect::<String>()).take(3).collect::<Vec<_>>());
+            }
+            Err(e) => println!("MNCS {form}: {}", e.to_string().chars().take(200).collect::<String>()),
+        }
+    }
+}
