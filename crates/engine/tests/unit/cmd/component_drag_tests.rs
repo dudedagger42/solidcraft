@@ -1087,6 +1087,35 @@ fn an_uncaptured_drive_stays_when_its_joint_goes() {
     }
 }
 
+/// The same where the joint goes with the other part it is on.
+#[test]
+fn an_uncaptured_drive_stays_when_the_part_its_joint_is_on_goes() {
+    for command in ["component.delete", "selection.delete"] {
+        // B turns on a post, which has no part in the slot cut across A and B.
+        let mut s = slotted_boxes_on_a_hinge(false);
+        run(&mut s, "joint.delete", json!({"joint": "Hinge"}));
+        part(&mut s, "Post", [0.0, 60.0, 0.0]);
+        run(
+            &mut s,
+            "joint.as_built",
+            json!({"type": "revolute", "name": "Hinge", "a": "Post:1", "b": "B:1", "at": {"occurrence": "Post:1", "point": [25, 10, 4], "z": [0, 0, 1]}}),
+        );
+        run(
+            &mut s,
+            "joint.as_built",
+            json!({"type": "rigid", "name": "Hold", "a": "A:1", "b": "Post:1", "at": {"occurrence": "A:1", "point": [0, 0, 0], "z": [0, 0, 1]}}),
+        );
+        drive(&mut s, 90.0);
+        assert_at(&mut s, 90.0);
+        run(&mut s, "component.capture_position", json!({}));
+        drive(&mut s, 120.0);
+        let params = if command == "component.delete" { json!({"component": "Post"}) } else { json!({"components": ["Post"]}) };
+        run(&mut s, command, params);
+        assert_at(&mut s, 120.0);
+        assert_at(&mut reopened(&s), 120.0);
+    }
+}
+
 /// A mirrored part follows the part it mirrors: it gets no timeline start or move of its own.
 #[test]
 fn a_joint_drive_in_assemble_mode_records_no_move_of_a_mirrored_part() {

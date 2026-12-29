@@ -756,6 +756,7 @@ fn apply(s: &mut Session, p: &Value) -> Result<Value> {
         if s.doc.occurrences.iter().filter(|x| x.component == component).count() > 1 {
             // The joints on it and the other assembly records naming it go with it: left behind,
             // a joint stays in the Browser joined to nothing (#7749).
+            super::component::capture_moves_of_occurrences_going(s, &placement)?;
             let gone = s.doc_mut().remove_occurrences(&placement);
             s.visibility.hidden_joints.retain(|h| !gone.contains(h));
             joints.extend(gone);

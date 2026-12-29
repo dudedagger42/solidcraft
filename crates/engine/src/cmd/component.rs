@@ -980,6 +980,17 @@ pub(super) fn delete_components(s: &mut Session, ids: &[u64], cmd: &str) -> Resu
         return Err(bad(cmd, "the design itself can't be deleted"));
     }
 
+    if s.doc.occurrences.iter().any(|o| o.base_transform.is_some()) {
+        let parents: HashMap<u64, u64> = s.doc.components.iter().map(|c| (c.id, c.parent)).collect();
+        let going: BTreeSet<u64> = ids.iter().copied().collect();
+        let goes = |component: u64| {
+            std::iter::successors(Some(component), |c| parents.get(c).copied().filter(|p| *p != 0))
+                .take(parents.len() + 1)
+                .any(|c| going.contains(&c))
+        };
+        let placed: BTreeSet<u64> = s.doc.occurrences.iter().filter(|o| goes(o.component)).map(|o| o.id).collect();
+        capture_moves_of_occurrences_going(s, &placed)?;
+    }
     // Pin surviving features' evaluated body names before removing these components, so even a
     // design loaded in memory without `Session::opened_at` keeps disambiguated names stable.
     s.pin_body_names();
@@ -1198,6 +1209,7 @@ fn unlock(s: &mut Session, p: &Value) -> Result<Value> {
         };
         return Err(bad(cmd, why));
     }
+    capture_moves_of_joints_going(s, &gone)?;
     let doc = s.doc_mut();
     doc.assembly.rigid_groups.retain(|g| Some(g.id) != group);
     doc.assembly.joints.retain(|j| !gone.contains(&j.id));
@@ -2658,6 +2670,12 @@ pub(crate) fn capture_moves_of_joints_going(s: &mut Session, ids: &[u64]) -> Res
         capture_now(s, &moved, &joints, &[])?;
     }
     Ok(())
+}
+
+/// [`capture_moves_of_joints_going`] for the joints on `occurrences`, which go with them.
+pub(crate) fn capture_moves_of_occurrences_going(s: &mut Session, occurrences: &BTreeSet<u64>) -> Result<()> {
+    let joints: Vec<u64> = s.doc.assembly.joints.iter().filter(|j| j.uses_any_occurrence(occurrences)).map(|j| j.id).collect();
+    capture_moves_of_joints_going(s, &joints)
 }
 
 /// Capture Position for a move just made, without asking (#26617). `moved` lists the occurrences
