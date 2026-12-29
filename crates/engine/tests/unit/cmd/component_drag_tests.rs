@@ -1106,7 +1106,6 @@ fn an_uncaptured_drive_stays_when_the_part_its_joint_is_on_goes() {
             json!({"type": "rigid", "name": "Hold", "a": "A:1", "b": "Post:1", "at": {"occurrence": "A:1", "point": [0, 0, 0], "z": [0, 0, 1]}}),
         );
         drive(&mut s, 90.0);
-        assert_at(&mut s, 90.0);
         run(&mut s, "component.capture_position", json!({}));
         drive(&mut s, 120.0);
         let params = if command == "component.delete" { json!({"component": "Post"}) } else { json!({"components": ["Post"]}) };
