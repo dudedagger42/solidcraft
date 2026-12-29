@@ -1216,9 +1216,8 @@ fn a_piece_comes_back_in_a_design_opened_with_its_cut_suppressed() {
 
 /// A body hidden behind a kept one is hidden again when the feature that makes it is suppressed and
 /// brought back, or has a size changed and set back: the kept body contains it, so it would be in the
-/// design twice (#44254). Also after Undo and Redo, in a design saved with the feature suppressed or
-/// the size changed, and in one whose Remove feature has no mark, as designs saved before it have.
-/// The volumes are those the designs were saved with.
+/// design twice (#44254). Also after Undo and Redo, and in a design saved with the feature suppressed
+/// or the size changed. The volumes are those the designs were saved with.
 #[test]
 fn a_body_in_a_kept_one_stays_hidden_when_its_feature_comes_back() {
     let suppress = |feature: &str| [true, false].map(|off| ("timeline.suppress", json!({"feature": feature, "suppressed": off})));
@@ -1255,42 +1254,36 @@ fn a_body_in_a_kept_one_stays_hidden_when_its_feature_comes_back() {
         };
         let path = dir.path().join("design.sc");
         std::fs::write(&path, file).unwrap();
-        for marked in [true, false] {
-            let mut s = Session::default();
-            s.execute("doc.open", &json!({"path": path})).unwrap();
-            as_opened(&s, "opened");
-            if !marked {
-                for k in s.kept_as_saved() {
-                    s.doc_mut().feature_mut(k.remove.unwrap()).unwrap().added_by_open = None;
-                }
-                s.refresh();
-            }
-            for round in 0..2 {
-                run(&mut s, away);
-                run(&mut s, back);
-                as_opened(&s, &format!("marked {marked}, round {round}"));
-            }
-            s.execute("edit.undo", &json!({})).unwrap();
-            s.execute("edit.redo", &json!({})).unwrap();
-            as_opened(&s, "redone");
-            s.execute("edit.undo", &json!({})).unwrap();
-            run(&mut s, back);
-            as_opened(&s, "back after an undo");
-
+        let mut s = Session::default();
+        s.execute("doc.open", &json!({"path": path})).unwrap();
+        as_opened(&s, "opened");
+        for round in 0..2 {
             run(&mut s, away);
-            let saved = dir.path().join("away.sc");
-            s.execute("file.save_as", &json!({"path": saved})).unwrap();
-            let mut again = Session::default();
-            again.execute("doc.open", &json!({"path": saved})).unwrap();
-            run(&mut again, back);
-            as_opened(&again, &format!("marked {marked}, opened again"));
+            run(&mut s, back);
+            as_opened(&s, &format!("round {round}"));
         }
+        s.execute("edit.undo", &json!({})).unwrap();
+        s.execute("edit.redo", &json!({})).unwrap();
+        as_opened(&s, "redone");
+        s.execute("edit.undo", &json!({})).unwrap();
+        run(&mut s, back);
+        as_opened(&s, "back after an undo");
+
+        run(&mut s, away);
+        let saved = dir.path().join("away.sc");
+        s.execute("file.save_as", &json!({"path": saved})).unwrap();
+        let mut again = Session::default();
+        again.execute("doc.open", &json!({"path": saved})).unwrap();
+        run(&mut again, back);
+        as_opened(&again, "opened again");
     }
     crate::wait_for_kept_designs();
 }
 
-/// A new body may take the name of a hidden one whose feature is suppressed: it is the user's, and
-/// is not hidden for its name (#44254). `B` is the sleeve `Cylinder1` makes; the new cube has 1000 mm³.
+/// A new body before the Remove feature is the user's and stays, though it takes the name of a hidden
+/// one whose feature is suppressed (#44254): `B` is the sleeve `Cylinder1` makes, and the new cube
+/// has 1000 mm³. The sleeve is hidden again when it comes back. A new body that lies in
+/// the kept one, here 1 mm³ in the sleeve's wall, stays too when its feature is suppressed and back.
 #[test]
 fn a_new_body_is_not_hidden_for_the_name_of_a_suppressed_one() {
     let dir = tempfile::tempdir().unwrap();
@@ -1303,9 +1296,25 @@ fn a_new_body_is_not_hidden_for_the_name_of_a_suppressed_one() {
     s.execute("timeline.rollback", &json!({"position": before})).unwrap();
     s.execute("solid.box", &json!({"corner": [100, 0, 0], "length": 10, "width": 10, "height": 10, "body_name": "B"})).unwrap();
     s.execute("timeline.rollback", &json!({"position": "end"})).unwrap();
-    let mut now: Vec<f64> = volumes(&s).into_iter().map(|(_, volume)| volume).collect();
-    now.sort_by(f64::total_cmp);
-    assert!(now.len() == 2 && (now[0] - 1000.0).abs() < 1e-6 && (now[1] - 8302.475).abs() < 1e-2, "{:?}", volumes(&s));
+    let shown = |s: &Session, new: f64| {
+        let mut now: Vec<f64> = volumes(s).into_iter().map(|(_, volume)| volume).collect();
+        now.sort_by(f64::total_cmp);
+        assert!(now.len() == 2 && (now[0] - new).abs() < 1e-6 && (now[1] - 8302.475).abs() < 1e-2, "{:?}", volumes(s));
+    };
+    shown(&s, 1000.0);
+    s.execute("timeline.suppress", &json!({"feature": "Cylinder1", "suppressed": false})).unwrap();
+    shown(&s, 1000.0);
+
+    let mut s = Session::default();
+    s.execute("doc.open", &json!({"path": path})).unwrap();
+    s.execute("timeline.rollback", &json!({"position": before})).unwrap();
+    s.execute("solid.box", &json!({"name": "In", "corner": [6, -0.5, 15], "length": 1, "width": 1, "height": 1, "body_name": "Pip"})).unwrap();
+    s.execute("timeline.rollback", &json!({"position": "end"})).unwrap();
+    shown(&s, 1.0);
+    for suppressed in [true, false] {
+        s.execute("timeline.suppress", &json!({"feature": "In", "suppressed": suppressed})).unwrap();
+    }
+    shown(&s, 1.0);
     crate::wait_for_kept_designs();
 }
 
