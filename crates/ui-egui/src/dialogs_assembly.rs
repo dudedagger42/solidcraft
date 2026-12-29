@@ -4516,8 +4516,8 @@ pub fn world_preview(s: &Session, cmds: &[(String, Value)], colors: Colors) -> O
     let shown_after: Vec<_> = preview.after.sketches.iter().filter(|sketch| preview.shown_sketches.contains(&sketch.feature)).cloned().collect();
     // A Frame Member's tubes, for its dialog to pick (#15705).
     let centrelines = crate::dialogs_frame::centrelines(&preview);
-    // The one move an aligned component makes, which it is eased along (`preview::step_align`).
-    let align_motion = cmds.iter().any(|(c, _)| c == "occurrence.align").then(|| crate::dialogs_align::world_motion(s, &preview, cmds)).flatten();
+    // An Align's one move, which it is eased along and its From pick is lit at (`preview::step_align`).
+    let align_motion = crate::dialogs_align::world_motion(s, &preview, cmds);
     // A moved component looks like itself (no new surface), with its old place as the ghost; Ghost
     // Frame Members' new tubes keep their see-through tint (`preview::colors`). A plugin can both
     // move and make bodies: the builder distinguishes them per body.
