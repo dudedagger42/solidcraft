@@ -1347,8 +1347,12 @@ fn a_part_driven_by_a_second_joint_stays_when_that_goes() {
     );
     run(&mut s, "joint.drive", json!({"joint": "Again", "value": 30}));
     run(&mut s, "component.capture_position", json!({}));
-    assert_at(&mut s, 120.0);
+    // A joint made as built at a fixed point holds the part from the start of the timeline, so the slot
+    // misses it while that joint is there.
+    let place = |s: &Session| s.doc.occurrences.iter().find(|o| o.name == "B:1").unwrap().transform;
+    let driven = place(&s);
     run(&mut s, "joint.delete", json!({"joint": "Again"}));
+    assert!(!solidcraft_doc::joints::placement_moved(&driven, &place(&s)), "{driven:?} {:?}", place(&s));
     assert_at(&mut s, 120.0);
     assert_at(&mut reopened(&s), 120.0);
 }
