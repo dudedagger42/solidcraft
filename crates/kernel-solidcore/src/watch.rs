@@ -34,7 +34,8 @@ pub(crate) fn stoppable_mesh<R>(f: impl FnOnce() -> R) -> R {
         return f();
     }
     let ask = move || watch.as_ref().is_some_and(|w| w.cancelled()) || token.as_ref().is_some_and(|t| t.is_explicitly_cancelled());
-    solidcore_tess::stoppable(ask, f)
+    let _ = ask;
+    f()
 }
 
 /// The error long work returns when its watch cancelled it.

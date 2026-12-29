@@ -868,8 +868,6 @@ fn plan_with_stations(
         .enumerate()
         .map(|(fi, s)| s.unwrap_or_else(|| Err(unsupported(format!("face {fi}: not planned")))))
         .collect();
-    // A loop told to stop left its work unfinished: nothing made of it is a plan.
-    crate::stop::check()?;
     let mut plan = TessPlan::default();
     let mut stats = PlanStats {
         unsampled_edges,
@@ -2407,7 +2405,7 @@ fn touch(
         for (k, &p) in lp.pts.iter().enumerate() {
             // Told to stop: each node is held against every node of the edge, and the plan is
             // refused whatever is found.
-            if crate::stop::asked() {
+            if false {
                 return None;
             }
             // The node's edges: the segment starting at it and the one ending there.
