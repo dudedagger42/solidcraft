@@ -16426,3 +16426,50 @@ fn mnc_measure_43736() {
         }
     }
 }
+
+#[test]
+fn mnc_doubled_43736() {
+    let tri: Vec<Flat> = vec![
+        (vec![[0, 0, 0], [0, 20, 0], [20, 0, 0]], [0, 0, -1]),
+        (vec![[0, 0, 10], [20, 0, 10], [0, 20, 10]], [0, 0, 1]),
+        (vec![[0, 0, 0], [20, 0, 0], [20, 0, 10], [0, 0, 10]], [0, -1, 0]),
+        (vec![[20, 0, 0], [0, 20, 0], [0, 20, 10], [20, 0, 10]], [1, 1, 0]),
+        (vec![[0, 20, 0], [0, 0, 0], [0, 0, 10], [0, 20, 10]], [-1, 0, 0]),
+    ];
+    let ring = [[10, 0], [20, 0], [30, 10], [20, 20], [10, 20], [0, 10]];
+    let out = [[0, -1, 0], [1, -1, 0], [1, 1, 0], [0, 1, 0], [-1, 1, 0], [-1, -1, 0]];
+    let mut hex: Vec<Flat> = vec![
+        (ring.iter().rev().map(|[x, y]| [*x, *y, 0]).collect(), [0, 0, -1]),
+        (ring.iter().map(|[x, y]| [*x, *y, 10]).collect(), [0, 0, 1]),
+    ];
+    for k in 0..6 {
+        let ([a, b], [c, d]) = (ring[k], ring[(k + 1) % 6]);
+        hex.push((vec![[a, b, 0], [c, d, 0], [c, d, 10], [a, b, 10]], out[k]));
+    }
+    let fin = |x: i32| -> Flat { (vec![[x, 0, 0], [x, 0, 10], [x, -10, 10], [x, -10, 0]], [1, 0, 0]) };
+    for (name, solid, at) in [("tri", tri, 0), ("hex", hex, 10), ("box", box_flats(0).to_vec(), 0)] {
+        let flip: Vec<Flat> = solid.iter().cloned().map(turned).collect();
+        let turns = |a: &[Flat], b: &[Flat]| a.iter().zip(b).flat_map(|(a, b)| [a.clone(), b.clone()]).collect::<Vec<Flat>>();
+        let mut forms = vec![
+            ("copy", [&solid[..], &solid[..]].concat()),
+            ("copy in turn", turns(&solid, &solid)),
+            ("flip", [&solid[..], &flip[..]].concat()),
+            ("flip in turn", turns(&solid, &flip)),
+            ("three", [&solid[..], &solid[..], &solid[..]].concat()),
+            ("three flip", [&solid[..], &solid[..], &flip[..]].concat()),
+            ("last missing", [&solid[..solid.len() - 1], &flip[..solid.len() - 1]].concat()),
+        ];
+        if name != "box" {
+            forms.push(("copy and fin", [&solid[..], &solid[..], &[fin(at)]].concat()));
+        }
+        for (form, flats) in forms {
+            match step_import(&box_file(&flat_solid(&flats).0)) {
+                Ok(imp) => {
+                    let b = imp.bodies.iter().map(|b| (b.closed, b.body.face_count(), measure(&b.body).map(|m| m.volume).ok())).collect::<Vec<_>>();
+                    println!("MNCD {name} {form} of {}: {b:?} {:?}", flats.len(), imp.warnings.iter().map(|w| w.chars().take(230).collect::<String>()).take(3).collect::<Vec<_>>());
+                }
+                Err(e) => println!("MNCD {name} {form}: {}", e.to_string().chars().take(200).collect::<String>()),
+            }
+        }
+    }
+}
