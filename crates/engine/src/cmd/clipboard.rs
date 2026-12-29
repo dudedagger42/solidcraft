@@ -2461,4 +2461,50 @@ mod tests {
         let err = s.execute("timeline.paste", &json!({})).map(|v| v.to_string()).unwrap_or_else(|e| e.to_string());
         assert!(err.contains("body transfers are not pasted"), "{err}");
     }
+
+    /// #43717: a flange on the middle one of three tabs, copied with its sheet, stays on its own tab
+    /// when the tabs move, as the original does: the tabs are 45 apart, so by 45 the first tab comes
+    /// to stand where the flange was picked.
+    #[test]
+    fn a_pasted_flange_stays_on_its_own_tab_when_the_tabs_move() {
+        let mut wrong = Vec::new();
+        for by in [0.0, 3.0, 20.0, 45.0] {
+            let mut s = Session::default();
+            run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Strip"}));
+            run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [170, 30]}));
+            run(&mut s, "sketch.finish", json!({}));
+            run(&mut s, "sheet.flange", json!({"sketch": "Strip", "body_name": "Plate", "name": "Sheet"}));
+            run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Tabs"}));
+            for x in [15, 60, 105] {
+                run(&mut s, "sketch.line", json!({"points": [[x, 28], [x + 14, 28], [x + 14, 40], [x, 40]], "closed": true}));
+            }
+            run(&mut s, "sketch.finish", json!({}));
+            run(&mut s, "sheet.tab", json!({"sketch": "Tabs", "name": "Tab"}));
+            run(&mut s, "sheet.flange", json!({"edges": [[67, 40, 2.5]], "height": 15, "angle": 90, "name": "Edge"}));
+            run(&mut s, "timeline.copy", json!({"features": ["Strip", "Sheet", "Tabs", "Tab", "Edge"]}));
+            let r = run(&mut s, "timeline.paste", json!({"translate": [0, 90, 0]}));
+            assert_eq!(r["errors"].as_array().map(Vec::len), Some(0), "{r}");
+            if by != 0.0 {
+                for sketch in ["Tabs", "Tabs (2)"] {
+                    run(&mut s, "sketch.edit", json!({"sketch": sketch}));
+                    run(&mut s, "sketch.delete", json!({"entities": ["l9", "l10", "l11", "l12"]}));
+                    let kept = ["l1", "l2", "l3", "l4", "l5", "l6", "l7", "l8"];
+                    run(&mut s, "sketch.move", json!({"entities": kept, "translate": [by, 0]}));
+                    run(&mut s, "sketch.finish", json!({}));
+                }
+            }
+            for (body, edge) in [("Plate", "Edge"), ("Plate (2)", "Edge (2)")] {
+                let id = s.doc.find_feature(edge).map(|f| f.id).unwrap_or_default();
+                let error = s.model.result(id).and_then(|r| r.error.clone());
+                let faces = run(&mut s, "model.faces", json!({"body": body}));
+                let far = format!("F{id}:far");
+                let x = faces["faces"].as_array().and_then(|f| f.iter().find(|f| f["name"] == far.as_str())).and_then(|f| f["centroid"][0].as_f64());
+                // The middle tab's middle, moved with the tabs.
+                if error.is_some() || x.is_none_or(|x| (x - (67.0 + by)).abs() > 1e-6) {
+                    wrong.push(format!("tabs moved by {by}, {body}: flange at x {x:?}, not {}; {error:?}", 67.0 + by));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
 }
