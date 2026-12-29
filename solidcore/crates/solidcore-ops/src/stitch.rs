@@ -282,14 +282,21 @@ fn sewn(
     };
     let mut lamina = match outcome {
         Ok(o) => o.lamina_edges,
-        Err(e) => return Ok(Err(status(e))),
+        Err(e) => {
+            println!("MNCW   stage first glue: {e}");
+            return Ok(Err(status(e)));
+        }
     };
     if lamina != 0 {
         b = match close_onto_shared_edges(k, b, tolerance, &mut lamina, requested)? {
             Ok(b) => b,
-            Err(e) => return Ok(Err(e)),
+            Err(e) => {
+                println!("MNCW   stage shared edges (lamina {lamina}): {e:?}");
+                return Ok(Err(e));
+            }
         };
     } else if let Err(e) = fill_closed_shell(k, &mut b) {
+        println!("MNCW   stage fill: {e}");
         return Ok(Err(status(e)));
     }
     let oriented = with_kernel_callbacks(k, &mut b, |k, b, env| {
@@ -297,6 +304,7 @@ fn sewn(
         orient_trimmed_surfaces(k, b, env, &mut marks, true, lamina != 0, None)
     });
     if let Err(e) = oriented {
+        println!("MNCW   stage orient (lamina {lamina}): {e}");
         return Ok(Err(status(e)));
     }
     if imported {
@@ -304,6 +312,7 @@ fn sewn(
     }
     if cover {
         if let Err(e) = cover_widest_tolerance(k, &mut b) {
+            println!("MNCW   stage cover: {e}");
             return Ok(Err(status(e)));
         }
     }

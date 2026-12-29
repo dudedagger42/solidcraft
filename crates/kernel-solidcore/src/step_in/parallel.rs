@@ -1068,7 +1068,12 @@ fn stitched_part(pieces: &[(u64, Body)], file_faces: usize, refused: &str) -> cr
     }
     let tol = 10.0 * pieces.iter().map(|(_, b)| b.tolerance()).fold(0.0, f64::max);
     let bodies: Vec<&Body> = pieces.iter().map(|(_, b)| b).collect();
-    let body = crate::surfaces::stitch_imported(&bodies, tol)?;
+    let sewn = crate::surfaces::stitch_imported(&bodies, tol);
+    match &sewn {
+        Ok(b) => println!("MNCW   stitch of {} ok closed {} faces {}", bodies.len(), !b.is_surface(), b.face_count()),
+        Err(e) => println!("MNCW   stitch of {} refused: {}", bodies.len(), e.to_string().replace(char::from(10), " | ").chars().take(300).collect::<String>()),
+    }
+    let body = sewn?;
     // Each stitched face is the one face of the piece it was sewn from.
     let history = body.history().ok_or_else(|| KernelError::Failed("the stitch kept no history".into()))?;
     let face_origin = history
