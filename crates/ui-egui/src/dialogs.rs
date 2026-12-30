@@ -14920,6 +14920,8 @@ pub(crate) fn profile_indices(ss: &solidcraft_engine::doc::SolvedSketch, sel: &P
 thread_local! {
     /// A dialog is being filled from a feature: its points are in component frames.
     static REFILL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The frame of that feature's component, where the model shows it.
+    static REFILL_FRAME: std::cell::Cell<solidcraft_engine::doc::Mat> = const { std::cell::Cell::new(solidcraft_engine::doc::IDENTITY) };
     /// The point being looked up is in the world already (an edge or face found by its name in
     /// the placed model), not a point stored in a body's frame.
     static POINT_SHOWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -14929,8 +14931,9 @@ thread_local! {
 struct Refill;
 
 impl Refill {
-    fn start() -> Refill {
+    fn start(frame: solidcraft_engine::doc::Mat) -> Refill {
         REFILL.with(|r| r.set(true));
+        REFILL_FRAME.with(|f| f.set(frame));
         Refill
     }
 }
@@ -15717,9 +15720,28 @@ pub(crate) fn point_pick(s: &Session, g: &solidcraft_engine::doc::construct::Geo
 fn geo_sel(s: &Session, g: &solidcraft_engine::doc::construct::GeoRef) -> Option<Sel> {
     match g {
         solidcraft_engine::doc::construct::GeoRef::Plane { plane } => plane_sel(s, plane),
-        solidcraft_engine::doc::construct::GeoRef::Face { at, .. } => face_sel(s, *at),
+        solidcraft_engine::doc::construct::GeoRef::Face { at, name, body } => {
+            reference_face_sel(s, *at, body.as_ref().map(|b| b.0.as_str()), name.as_deref())
+        }
         _ => None,
     }
+}
+
+/// The face a plane or another reference of the feature being refilled was picked on, at `at`. A
+/// feature keeps such a point in its component's frame, not in the frame of the body picked: read
+/// in each body's own, another part can have a face there, and OK would move the reference to it.
+/// The face the reference names is taken before another one that lies there now.
+fn reference_face_sel(s: &Session, at: Vec3, body: Option<&str>, name: Option<&str>) -> Option<Sel> {
+    if !REFILL.with(std::cell::Cell::get) {
+        // The caller has placed the reference in the world already.
+        return face_sel(s, at);
+    }
+    let there = face_sel_shown(s, solidcraft_engine::doc::apply_point(&REFILL_FRAME.with(std::cell::Cell::get), at));
+    let Some(name) = name.filter(|name| !name.is_empty()) else { return there };
+    let world = crate::open_meshing::session_world(s);
+    let named = matches!(&there, Some(Sel::Face { body, index, .. })
+        if world.body(body).is_some_and(|b| solidcraft_engine::doc::naming::face_names(b).get(*index).is_some_and(|n| n == name)));
+    if named { there } else { named_refill(s, body, name, at, false).or(there) }
 }
 
 /// Parting Draft's picked plane (`inputs`' first pick) as its command takes it; `None` with
@@ -15785,9 +15807,12 @@ pub(crate) fn plane_sel(s: &Session, pl: &PlaneRef) -> Option<Sel> {
     match pl {
         PlaneRef::Origin { name } => Some(Sel::Plane { name: name.clone(), feature: None }),
         PlaneRef::Construction { feature, .. } => s.doc.feature(feature.0).map(|f| Sel::Plane { name: f.name.clone(), feature: Some(f.id) }),
-        PlaneRef::Custom { plane } => face_sel(s, plane.origin),
+        PlaneRef::Custom { plane } => reference_face_sel(s, plane.origin, None, None),
         // The point picked on the face: the plane's origin can lie off the face (#3567).
-        PlaneRef::Face { at, .. } => face_sel(s, *at),
+        PlaneRef::Face { at, name, anchor, .. } => match anchor {
+            Some(anchor) => reference_face_sel(s, *at, Some(anchor.target.body.as_str()), Some(&anchor.target.name)),
+            None => reference_face_sel(s, *at, None, name.as_deref()),
+        },
         PlaneRef::Flipped { base, .. } => plane_sel(s, base),
         PlaneRef::Sketch { sketch } => Some(Sel::Feature { id: sketch.0 }),
         _ => None,
@@ -16048,9 +16073,9 @@ fn note_missing_bodies(s: &Session, d: &mut Dialog, f: &solidcraft_engine::doc::
 }
 
 fn for_feature_filled(app: &SolveApp, id: u64, marker: Option<usize>) -> Option<Dialog> {
-    let _refill = Refill::start();
     let s = &app.session;
     let mut f = s.doc.feature(id)?.clone();
+    let _refill = Refill::start(feature_frame(s, f.component));
     pattern_to_world(s, &mut f);
     if f.component != 0 && matches!(f.kind, FeatureKind::Rib { growth: Some(_), .. }) {
         f.kind.transform_geometry(&feature_frame(s, f.component));
