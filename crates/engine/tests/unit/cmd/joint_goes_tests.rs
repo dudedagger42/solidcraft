@@ -380,7 +380,7 @@ fn a_part_moved_by_a_parameter_still_follows_it_when_its_joint_goes() {
     run(&mut s, "parameters.add", json!({"name": "len", "expression": "50 mm"}));
     run(&mut s, "component.capture_position", json!({"moves": [{"occurrence": b, "translate": [0, 0, "len"]}]}));
     let step = s.doc.features.last().unwrap().id;
-    let height = |s: &Session| s.doc.occurrences.iter().find(|o| o.id == b).unwrap().transform[2][3];
+    let height = |s: &Session| s.doc.occurrences.iter().find(|o| o.id == b).unwrap().transform[3][2];
     assert!((height(&s) - 50.0).abs() < 1e-6, "B is moved by len: {}", height(&s));
     hinge(&mut s, json!(b));
     run(&mut s, "parameters.add", json!({"name": "turn", "expression": "0 deg"}));
