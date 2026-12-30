@@ -9888,11 +9888,11 @@ fn a_projected_corner_and_edge_are_found_again_when_the_slot_that_split_their_fa
     assert!(error.contains("projected vertex"), "{error}");
 }
 
-/// #44659: with the slot gone, a cut made meanwhile can have taken the picked stretch of the edge, or
-/// the picked corner, away. The stretch or corner left between the same faces is another one: the
-/// projection stays lost, and comes back with what it was picked on.
+/// #44659: with the slot gone, a cut made meanwhile can have taken the picked stretch of the edge
+/// away. The stretch left between the same faces is another one: the projection stays lost, and
+/// comes back with what it was picked on.
 #[test]
-fn a_projected_corner_or_edge_does_not_jump_to_another_between_the_same_faces() {
+fn a_projected_edge_does_not_jump_to_another_stretch_between_the_same_faces() {
     // The notch takes the edge up to z 100; the slot left its stretches below 80 and above 110.
     let mut s = Session::default();
     run(&mut s, "solid.box", json!({"length": 60, "width": 20, "height": 200, "corner": [0, 0, 0], "name": "Block"}));
@@ -9908,14 +9908,18 @@ fn a_projected_corner_or_edge_does_not_jump_to_another_between_the_same_faces() 
     set_suppressed(&mut s, "Notch", true);
     set_suppressed(&mut s, "Slot", false);
     assert_eq!(projected_points(&s), picked);
+}
 
-    // Half a disc: its round wall, its flat one and its top meet in two corners.
+/// #44659: the round wall of half a disc, its flat one and its top meet in two corners. With the
+/// picked one cut away, the other is not taken for it.
+#[test]
+fn a_projected_corner_does_not_jump_to_the_other_end_of_a_round_wall() {
     let mut s = Session::default();
     run(&mut s, "solid.cylinder", json!({"base": [0, 0, 0], "radius": 20, "height": 10, "name": "Disc"}));
-    run(&mut s, "solid.box", json!({"length": 30, "width": 60, "height": 30, "corner": [-30, -30, -10], "operation": "cut", "name": "Half"}));
+    run(&mut s, "solid.box", json!({"length": 30, "width": 60, "height": 30, "corner": [0, -30, -10], "operation": "cut", "name": "Half"}));
     run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 30, "corner": [-5, 15, -10], "operation": "cut", "name": "Corner"}));
     set_suppressed(&mut s, "Corner", true);
-    run(&mut s, "solid.box", json!({"length": 10, "width": 6, "height": 30, "corner": [15, -3, -10], "operation": "cut", "name": "Slot"}));
+    run(&mut s, "solid.box", json!({"length": 10, "width": 6, "height": 30, "corner": [-25, -3, -10], "operation": "cut", "name": "Slot"}));
     project_later(&mut s, &json!({"vertex": [0, 20, 10]}));
     assert_eq!(projected_points(&s), [[20.0, 10.0]]);
     set_suppressed(&mut s, "Slot", true);
