@@ -3410,7 +3410,9 @@ fn resolve_anchored_face_omitting(
 /// not say that they are one face, as the copies of a pattern that end on one stop face share it.
 /// The construction certificate each piece keeps does: all must carry the same one, of a box's
 /// face, a cylinder's cap, or an extrude's cap or side, and be every piece it finds on the body, on
-/// one plane. `None` otherwise, and the projection is lost.
+/// one plane. A piece that is merged with another face, or a face beside them that has the same
+/// certificate under another name (a copy's, joined flush), makes them more or less than the face.
+/// `None` then, and the projection is lost.
 fn pieces_of_split_face(doc: &Document, body: &crate::ModelBody, name: &str, at: Vec3) -> Option<Vec<usize>> {
     use crate::config::FaceCertificate;
     use crate::history_names::Match;
@@ -3418,8 +3420,9 @@ fn pieces_of_split_face(doc: &Document, body: &crate::ModelBody, name: &str, at:
         return None;
     }
     let names = crate::naming::names(body);
-    let pieces: Vec<usize> =
-        (0..names.faces.len()).filter(|i| matches!(crate::history_names::matches(&names, *i, name), Some(Match::Exact | Match::Piece))).collect();
+    let read = crate::persistent_name::FaceName::parse(name).ok();
+    let is_piece = |i: &usize| matches!(crate::history_names::matches_read(&names, *i, name, read.as_ref()), Some(Match::Exact | Match::Piece));
+    let pieces: Vec<usize> = (0..names.faces.len()).filter(is_piece).collect();
     let first = doc.strong_face_target(body, *pieces.first().filter(|_| pieces.len() > 1)?, at).ok()?;
     let constructed = matches!(
         first.certificate,
@@ -3430,11 +3433,15 @@ fn pieces_of_split_face(doc: &Document, body: &crate::ModelBody, name: &str, at:
                 | FaceCertificate::ExtrudeSide { .. }
         )
     );
-    let same = |i: &usize| {
-        names.verified(*i)
-            && doc.strong_face_target(body, *i, at).is_ok_and(|t| t.origin_feature == first.origin_feature && t.certificate == first.certificate)
-    };
-    if !constructed || !pieces.iter().all(same) || doc.coplanar_pieces(body, &pieces, |_| true).is_err() {
+    let certified_alike =
+        |i: usize| doc.strong_face_target(body, i, at).is_ok_and(|t| t.origin_feature == first.origin_feature && t.certificate == first.certificate);
+    let alone = |i: usize| names.verified(i) && names.info.get(i).is_some_and(|info| info.aliases.is_empty());
+    if !constructed || !pieces.iter().all(|i| alone(*i) && certified_alike(*i)) || doc.coplanar_pieces(body, &pieces, |_| true).is_err() {
+        return None;
+    }
+    let plane = body.body.planar_face(*pieces.first()?)?;
+    let beside = |i: usize| body.body.planar_face(i).is_some_and(|other| solidcraft_kernel::planar::same_plane(&plane, &other));
+    if (0..names.faces.len()).any(|i| !pieces.contains(&i) && beside(i) && certified_alike(i)) {
         return None;
     }
     let mut certified = doc.configuration_face_indices(body, &first).ok()?;
@@ -3661,6 +3668,27 @@ fn section_mesh_warning(faces: usize, source: &LinkSource, doc: &Document) -> Op
 /// Whether nothing outside sketch `id` names its curves: every feature built from it takes the
 /// faces its links outline (a face extrude's sketch), and no sketch projects its curves.
 pub(crate) fn sketch_curves_unnamed(doc: &Document, id: u64) -> bool {
+    curves_unnamed(doc, id, |sel| matches!(sel, crate::ProfileSel::LinkedFaces { .. }))
+}
+
+/// [`sketch_curves_unnamed`] for a projected face that is in pieces, or whole again: a feature that
+/// takes every profile of the sketch names none of its curves either.
+fn piece_curves_unnamed(doc: &Document, id: u64) -> bool {
+    curves_unnamed(doc, id, |sel| matches!(sel, crate::ProfileSel::LinkedFaces { .. } | crate::ProfileSel::All))
+}
+
+/// Whether sketch `id` projects a face it may read again in pieces ([`piece_curves_unnamed`]): what
+/// it is then depends on the features after it.
+pub(crate) fn face_pieces_may_be_read(doc: &Document, id: u64, sketch: &Sketch) -> bool {
+    let whole_face = |l: &Link| {
+        l.kind == LinkKind::Project
+            && matches!(l.source, LinkSource::Face { .. })
+            && l.face_name.as_deref().is_some_and(|name| crate::naming::strip_piece(name) == name)
+    };
+    sketch.links.iter().any(|l| !l.auto_face && whole_face(l)) && piece_curves_unnamed(doc, id)
+}
+
+fn curves_unnamed(doc: &Document, id: u64, unnamed: impl Fn(&crate::ProfileSel) -> bool) -> bool {
     doc.features.iter().filter(|g| g.id != id).all(|g| {
         if let crate::FeatureKind::Sketch { sketch, .. } = &g.kind
             && sketch.links.iter().any(|l| source_sketches(&l.source).is_ok_and(|ids| ids.contains(&id)))
@@ -3669,7 +3697,7 @@ pub(crate) fn sketch_curves_unnamed(doc: &Document, id: u64) -> bool {
         }
         let refs = g.kind.input_sketches().into_iter().filter(|s| *s == id).count();
         let sels: Vec<_> = g.kind.profile_sels().into_iter().filter(|(s, _)| *s == id).collect();
-        sels.len() == refs && sels.iter().all(|(_, sel)| matches!(sel, crate::ProfileSel::LinkedFaces { .. }))
+        sels.len() == refs && sels.iter().all(|(_, sel)| unnamed(sel))
     })
 }
 
@@ -4257,6 +4285,10 @@ pub(crate) fn refresh_sketch_links_with(
                 continue;
             }
         }
+        // The face is in pieces, or is whole again while the sketch, edited meanwhile, holds its
+        // pieces: its outline is another one, not the held one with some edges moved.
+        let other_outline = split_face.is_some()
+            || named_face.is_some() && l.kind == LinkKind::Project && sk.link_outlines(&l.id).is_some_and(|outlines| outlines > 1);
         // An edge the link keeps by name is that edge of its body, wherever it went. When no
         // edge has the name any more no other edge is taken for it: the sketch fails.
         let mut named_edge = None;
@@ -4489,38 +4521,51 @@ pub(crate) fn refresh_sketch_links_with(
                 };
                 // An attached face whose fresh outline cannot be matched to the link's (#9001's checks
                 // find its loops too changed to tell apart) is still the face its anchor finds.
-                let before = (split_face.is_some() || l.auto_face && anchor.is_some()).then(|| sk.clone());
+                let before = (other_outline || l.auto_face && anchor.is_some()).then(|| sk.clone());
                 let mut updated = read_into(sk, &r, &mut warn, false);
+                // Curves of the whole face matched to those of its pieces would hand what names one
+                // of them, or measures it, a piece in silence.
+                if other_outline && updated.as_ref().is_ok_and(|update| update.rebuilt) {
+                    updated = Err(solidcraft_sketch::SketchError::Invalid("the projected face is another outline now".into()));
+                }
                 // Both readings below make the link from another outline than the one it was
                 // matched to, so its curves may change: they are taken only while nothing outside
                 // the sketch names them (the features built from the sketch take the face its link
                 // outlines, and no sketch projects its curves). Otherwise the link keeps its last
                 // outline, as a profile picked by its curves needs.
                 if updated.is_err()
-                    && let Some(before) = before
-                    && sketch_id.is_some_and(|id| sketch_curves_unnamed(doc, id))
+                    && let Some(before) = &before
+                    && sketch_id.is_some_and(|id| if other_outline { piece_curves_unnamed(doc, id) } else { sketch_curves_unnamed(doc, id) })
                 {
                     // Read as several pieces (a cut split it, and each piece keeps its name and
                     // certificate): the face is the piece the link was read at, read alone.
                     if r.face_index.is_none()
                         && let Some(mut piece) = anchor
-                            .filter(|_| split_face.is_none())
+                            .filter(|_| !other_outline)
                             .and_then(|anchor| anchored_picked_piece(doc, st, plane, l.kind, anchor, &l.source, &skip, in_space))
                     {
                         if let Some(relative) = &relative {
                             map_wires(&mut piece, relative);
                         }
-                        sk.clone_from(&before);
+                        sk.clone_from(before);
                         updated = read_into(sk, &piece, &mut warn, false);
                         r = piece;
                     }
                     // One face, or all the pieces of a named one (a hole in it can be two outlines
                     // now), and nothing in the sketch holds the link's curves either (no constraint
                     // or curve of it): the link is that face's outline, made again.
-                    if updated.is_err() && (r.face_index.is_some() || split_face.is_some()) {
-                        sk.clone_from(&before);
+                    if updated.is_err() && (r.face_index.is_some() || other_outline) {
+                        sk.clone_from(before);
                         updated = read_into(sk, &r, &mut warn, true);
                     }
+                }
+                // Pieces are only held as outlines that can be told apart, to be known again when
+                // the face is whole.
+                if let Some((_, pieces, _)) = &split_face
+                    && updated.is_ok()
+                    && sk.link_outlines(&l.id) != Some(pieces.len())
+                {
+                    updated = Err(solidcraft_sketch::SketchError::Invalid("the pieces of the projected face do not have an outline each".into()));
                 }
                 // A name captured from a point on this rebuild did not identify
                 // the saved curve. Publish it only after matching the old link.
@@ -4561,9 +4606,12 @@ pub(crate) fn refresh_sketch_links_with(
                             ));
                         }
                     }
-                    // The pieces' outline can't be matched to the whole face's, and something holds its
-                    // curves: as lost as a face that is gone, never the outline of before the cut.
-                    Err(_) if split_face.is_some() => {
+                    // Something holds the curves of the outline that is gone: as lost as a face that
+                    // is gone, never the outline of before.
+                    Err(_) if other_outline => {
+                        if let Some(before) = &before {
+                            sk.clone_from(before);
+                        }
                         lost_by_name.push(lose_named(doc, sk, l, l.face_name.as_deref().unwrap_or_default(), lost_names, &mut warn));
                     }
                     Err(e) => {
