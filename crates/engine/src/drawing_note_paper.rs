@@ -79,6 +79,30 @@ pub fn note_tips(s: &crate::Session, d: &Drawing, note: &Note, r: &Resolved, fra
     tips
 }
 
+/// The most times a leader that ends nearest the text is aimed: which side of the text it leaves
+/// from hangs on where it ends, which settles within three on a circle.
+const AIMS: usize = 4;
+
+/// Ends the anchor's leader of `note` (reading `text`, read as `r`) nearest its text, when that is
+/// where it ends ([`Resolved::nearest`], #44663): at the point of its edge `frame` shows nearest where
+/// the leader leaves the text, so to a circle seen from the front it runs along a radius. The text is
+/// set as [`note_group`] sets it, in lines `line_mm` wide. While its text isn't set it has no box,
+/// and the leader keeps the edge's middle.
+pub fn aim(note: &Note, text: &str, r: &mut Resolved, frame: &ViewFrame, line_mm: f64, lettering: &PaperFonts) {
+    let Some(edge) = &r.nearest else { return };
+    let Some((centre, half)) = set_box(note, text, lettering) else { return };
+    let mut from = centre;
+    for _ in 0..AIMS {
+        let Some(point) = edge.nearest(|p| frame.to_paper(p), from) else { return };
+        r.anchor.point = Some(point);
+        let (end, _) = leaves_at(frame.to_paper(point), centre, half, line_mm);
+        if end == from {
+            return;
+        }
+        from = end;
+    }
+}
+
 /// A leader's points as `items` ([`Leader::items`]) draw its line, its landing's end included, from
 /// `tip`, where its arrowhead points, rather than the arrowhead's base, where the line starts.
 fn leader_points(tip: Vec2, items: &[Item]) -> Vec<Vec2> {
@@ -135,19 +159,18 @@ pub fn label_group(view: u64, text: &str, cap_mm: f64, lettering: &PaperFonts) -
 /// The box `note`'s text, reading `text`, takes at its place by its alignment (from its sheet's corner, or from
 /// its view's centre), set in `lettering` as [`note_group`] sets it; None while it isn't set.
 pub fn text_box(note: &Note, text: &str, lettering: &PaperFonts) -> Option<Aabb2> {
-    let set = Text::set_within(Some(text), note.cap_mm.unwrap_or(TEXT_MM), note.wrap_mm, lettering, &style(note));
-    if set.runs.is_empty() {
-        return None;
-    }
-    let centre = box_centre(note, set.half);
-    Some(Aabb2 { min: centre - set.half, max: centre + set.half })
+    set_box(note, text, lettering).map(|(centre, half)| Aabb2 { min: centre - half, max: centre + half })
 }
 
-/// A leader from `tip` to the text `half` in size round `centre`. From beside the text it ends with a
-/// landing on the side it comes from, unless one is drawn there (`landed`, left then right): then it
-/// ends where that landing starts. From over or under it, where a landing would run back through it,
-/// straight to the nearer side. None when it is too short for its arrowhead.
-fn leader(tip: Vec2, centre: Vec2, half: Vec2, line_mm: f64, ends: EndStyle, landed: &mut [bool; 2]) -> Option<Vec<Item>> {
+/// [`text_box`] as its centre and half its size.
+fn set_box(note: &Note, text: &str, lettering: &PaperFonts) -> Option<(Vec2, Vec2)> {
+    let set = Text::set_within(Some(text), note.cap_mm.unwrap_or(TEXT_MM), note.wrap_mm, lettering, &style(note));
+    (!set.runs.is_empty()).then(|| (box_centre(note, set.half), set.half))
+}
+
+/// Where a leader from `tip` meets the text `half` in size round `centre`, or its landing there, and
+/// the landing's length where the tip is far enough beside the text for one ([`leader`]).
+fn leaves_at(tip: Vec2, centre: Vec2, half: Vec2, line_mm: f64) -> (Vec2, Option<f64>) {
     let landing = LANDING_PER_LINE_WIDTH * line_mm;
     let beside = half.x + GAP_MM;
     let (left, right) = (centre.x - beside, centre.x + beside);
@@ -158,10 +181,18 @@ fn leader(tip: Vec2, centre: Vec2, half: Vec2, line_mm: f64, ends: EndStyle, lan
     } else {
         (if tip.x < centre.x { left } else { right }, None)
     };
+    (Vec2::new(end, centre.y), landing_mm)
+}
+
+/// A leader from `tip` to the text `half` in size round `centre`. From beside the text it ends with a
+/// landing on the side it comes from, unless one is drawn there (`landed`, left then right): then it
+/// ends where that landing starts. From over or under it, where a landing would run back through it,
+/// straight to the nearer side. None when it is too short for its arrowhead.
+fn leader(tip: Vec2, centre: Vec2, half: Vec2, line_mm: f64, ends: EndStyle, landed: &mut [bool; 2]) -> Option<Vec<Item>> {
+    let (end, landing_mm) = leaves_at(tip, centre, half, line_mm);
     let side = landed.get_mut(usize::from(tip.x > centre.x))?;
     let landing_mm = landing_mm.filter(|_| !*side);
-    let items =
-        Leader { points: vec![tip, Vec2::new(end, centre.y)], landing_mm, terminator: terminator(ends, line_mm), width_mm: line_mm }.items().ok()?;
+    let items = Leader { points: vec![tip, end], landing_mm, terminator: terminator(ends, line_mm), width_mm: line_mm }.items().ok()?;
     *side |= landing_mm.is_some();
     Some(items)
 }

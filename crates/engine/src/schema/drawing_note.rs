@@ -148,10 +148,28 @@ pub struct AddParams {
     /// More leaders, for a note on a view: 16 leaders in all, its anchor's included.
     #[serde(default)]
     pub branches: Vec<BranchParam>,
-    /// Where an edge anchor's leader ends on the edge: `middle` (the default) or `picked`, the
-    /// edge's `point`. Branches end on their edges' middles.
+    /// Where an edge anchor's leader ends on the edge: `middle` (the default), `picked`, the edge's
+    /// `point`, or `nearest`, the point the view shows nearest the text, wherever that is moved to: on
+    /// a round hole the leader points at its centre. Branches end on their edges' middles.
     #[serde(default)]
-    pub at_edge: super::drawing_balloon::AtEdge,
+    pub at_edge: LeaderAtEdge,
+}
+
+/// Where on its edge a note's leader ends: where a balloon's arrow can
+/// ([`super::drawing_balloon::AtEdge`]), or nearest the text (#44663).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LeaderAtEdge {
+    /// The edge's middle.
+    #[default]
+    Middle,
+    /// Where the edge was picked: its `point`, kept as a part of the edge's length from its start,
+    /// so it follows the edge as the model changes.
+    Picked,
+    /// The point of the edge its view shows nearest where the leader leaves the text, found again as
+    /// the text, the view or the model changes. On a circle seen from the front the leader points at
+    /// its centre.
+    Nearest,
 }
 
 /// What `drawing.note.inspect` takes.
