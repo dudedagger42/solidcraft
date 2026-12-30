@@ -9823,15 +9823,18 @@ fn lids_on_a_slotted_ring_with_a_round_hole_build_in_a_0_18_2_design() {
 /// corners are found, and the edge the piece's edge is part of, and all come back with the slot.
 #[test]
 fn a_projected_corner_and_edge_are_found_again_when_the_slot_that_split_their_face_goes() {
-    // What the sketch (on XZ) holds of the projection: its points as (x, z), sorted.
+    // Where the points the sketch (on YZ) holds of the projection are in the model, as (y, z), sorted.
+    // YZ keeps the corners at the block's back apart from those at its front.
     let ends = |s: &Session| {
         let id = s.doc.find_feature("Later").unwrap().id;
         assert!(s.model.result(id).unwrap().error.is_none(), "{:?}", s.model.result(id).unwrap().error);
         let state = s.model.state();
-        let sk = &state.sketch(id).unwrap().sketch;
+        let solved = state.sketch(id).unwrap();
+        let sk = &solved.sketch;
         assert!(!sk.links[0].lost);
+        let world = |i: usize| solved.plane.origin + solved.plane.x * sk.points[i].pos.x + solved.plane.y * sk.points[i].pos.y;
         let mut at: Vec<[i64; 2]> =
-            sk.link_points(&sk.links[0].id).into_iter().map(|i| [sk.points[i].pos.x, sk.points[i].pos.y].map(|v| (v * 1e6).round() as i64)).collect();
+            sk.link_points(&sk.links[0].id).into_iter().map(world).map(|p| [p.y, p.z].map(|v| (v * 1e6).round() as i64)).collect();
         at.sort_unstable();
         at.into_iter().map(|p| p.map(|v| v as f64 / 1e6)).collect::<Vec<_>>()
     };
@@ -9839,7 +9842,7 @@ fn a_projected_corner_and_edge_are_found_again_when_the_slot_that_split_their_fa
         let mut s = Session::default();
         run(&mut s, "solid.box", json!({"length": 60, "width": 20, "height": 200, "corner": [0, 0, 0], "name": "Block"}));
         run(&mut s, "solid.box", json!({"length": 60, "width": 5, "height": 30, "corner": [0, 15, 80], "operation": "cut", "name": "Slot"}));
-        run(&mut s, "sketch.create", json!({"name": "Later", "plane": "XZ", "project_edges": false}));
+        run(&mut s, "sketch.create", json!({"name": "Later", "plane": "YZ", "project_edges": false}));
         run(&mut s, "sketch.project", json!({"construction": true, "refs": [pick]}));
         run(&mut s, "sketch.finish", json!({}));
         s
@@ -9847,21 +9850,22 @@ fn a_projected_corner_and_edge_are_found_again_when_the_slot_that_split_their_fa
     let slot = |s: &mut Session, off: bool| {
         run(s, "timeline.suppress", json!({"feature": "Slot", "suppressed": off}));
     };
-    for (pick, with, without) in [
-        (json!({"vertex": [0, 20, 0]}), vec![[0.0, 0.0]], vec![[0.0, 0.0]]),
-        (json!({"vertex": [60, 20, 200]}), vec![[60.0, 200.0]], vec![[60.0, 200.0]]),
-        (json!({"edge": [0, 20, 40]}), vec![[0.0, 0.0], [0.0, 80.0]], vec![[0.0, 0.0], [0.0, 200.0]]),
+    // With the slot; and without it, on a block made 5 mm deeper meanwhile.
+    for (pick, with, deeper) in [
+        (json!({"vertex": [0, 20, 0]}), vec![[20.0, 0.0]], vec![[25.0, 0.0]]),
+        (json!({"vertex": [60, 20, 200]}), vec![[20.0, 200.0]], vec![[25.0, 200.0]]),
+        (json!({"edge": [0, 20, 40]}), vec![[20.0, 0.0], [20.0, 80.0]], vec![[25.0, 0.0], [25.0, 200.0]]),
     ] {
         let mut s = slotted(pick.clone());
         assert_eq!(ends(&s), with, "{pick}");
         slot(&mut s, true);
-        assert_eq!(ends(&s), without, "{pick} without the slot");
-        // A block made longer meanwhile takes the corner along, though the saved point stays behind.
-        if pick.get("vertex").is_some() {
-            run(&mut s, "timeline.edit", json!({"feature": "Block", "set": {"width": "25"}}));
-            assert_eq!(ends(&s), without, "{pick} on a deeper block");
-            run(&mut s, "edit.undo", json!({}));
-        }
+        // The same corner; the edge runs the whole height now.
+        let whole = if with.len() == 1 { with.clone() } else { vec![[20.0, 0.0], [20.0, 200.0]] };
+        assert_eq!(ends(&s), whole, "{pick} without the slot");
+        // The corner and the edge go along, though the saved point stays where it was.
+        run(&mut s, "timeline.edit", json!({"feature": "Block", "set": {"width": "25"}}));
+        assert_eq!(ends(&s), deeper, "{pick} on a deeper block");
+        run(&mut s, "edit.undo", json!({}));
         slot(&mut s, false);
         assert_eq!(ends(&s), with, "{pick} with the slot again");
     }
