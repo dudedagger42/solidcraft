@@ -11982,7 +11982,7 @@ fn capture_position_plane_and_axis_joints_do_not_solve_on_unrelated_cuts() {
 fn capture_position_beside_a_plane_joint_solves_before_what_it_reads_changes() {
     use crate::joints::{JointOrigin, Snap};
     let small = ["10 mm", "10 mm", "10 mm"];
-    for what in ["face removed on another component", "face cut away on another component", "weld"] {
+    for what in ["weld", "face removed on another component", "face cut away on another component"] {
         let mut doc = Document::new("beside a plane joint");
         let [a, b, slide] = ["A", "B", "Slide"].map(|n| doc.add_component(Some(n), 0).unwrap());
         let [a_occ, _, slide_occ] = [a, b, slide].map(|comp| doc.occurrences.iter().find(|o| o.component == comp).unwrap().id);
