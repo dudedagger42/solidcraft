@@ -3768,6 +3768,25 @@ pub(super) fn sheet_eval(
                     }
                 })
                 .collect();
+            // A value that no end takes would otherwise be left out without a word (#44780).
+            let idle: Vec<&str> = [
+                ("start set-back", ends.setback.0, own_ends.iter().any(|e| e.setback.0 > 0.0)),
+                ("end set-back", ends.setback.1, own_ends.iter().any(|e| e.setback.1 > 0.0)),
+                ("start extension", ends.extension.0, own_ends.iter().any(|e| e.extension.0 > 0.0)),
+                ("end extension", ends.extension.1, own_ends.iter().any(|e| e.extension.1 > 0.0)),
+            ]
+            .into_iter()
+            .filter_map(|(what, value, taken)| (value > 0.0 && !taken).then_some(what))
+            .collect();
+            if !idle.is_empty() {
+                append_warning(
+                    warning,
+                    format!(
+                        "not used: {}. Where two edges of one flange feature meet, their corner closes as without it; for a flange that stops short of the corner or runs on past it, give each edge a flange feature of its own",
+                        idle.join(", ")
+                    ),
+                );
+            }
             // Where two of the edges meet at an inside corner (a hole's, or one the outline turns
             // in at), their flanges laid flat would run into each other: a slit along the corner's
             // bisector parts them first, deeper than any of their bends' tangent lines lie inside
