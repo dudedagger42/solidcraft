@@ -150,14 +150,6 @@ pub(crate) fn retired_thicken_skins(b: &ModelBody) -> Option<Names> {
     crate::history_names::retired_skin_names(b, origin, b.names.lineage.as_deref()?)
 }
 
-/// The edges a fillet or chamfer (`feature`) found on one body.
-#[derive(Debug)]
-pub(crate) struct BlendPicks {
-    pub feature: u64,
-    /// Each edge's place in the feature's `edges`, and its middle.
-    pub middles: Vec<(usize, Vec3)>,
-}
-
 /// The lazily computed names of a body, shared by its clones.
 #[derive(Clone, Debug, Default)]
 pub struct NameCell {
@@ -167,8 +159,6 @@ pub struct NameCell {
     pub(crate) cached_construction: Option<u64>,
     /// What the body's faces came from, when the feature that made it reports it.
     lineage: Option<Arc<Lineage>>,
-    /// Where the edges of the fillet or chamfer that made the body are, if they moved off their picks.
-    blend_picks: Option<Arc<BlendPicks>>,
     names: Arc<OnceLock<Arc<Names>>>,
     /// Cached edge names paired with the body shape they were computed from (guards in-place `ModelBody.body` replacement).
     edge_names: Arc<OnceLock<(solidcraft_kernel::Body, Arc<EdgeNameIndex>)>>,
@@ -203,7 +193,6 @@ impl NameCell {
             cached_construction: None,
             chain,
             lineage,
-            blend_picks: None,
             names: Arc::new(OnceLock::new()),
             edge_names: Arc::new(OnceLock::new()),
             vertex_names: Arc::new(OnceLock::new()),
@@ -258,15 +247,6 @@ impl NameCell {
     pub(crate) fn lineage(&self) -> Option<&Arc<Lineage>> {
         self.lineage.as_ref()
     }
-    /// The same names, of a body made by a blend that found its edges at `picks`.
-    pub(crate) fn blended_at(mut self, picks: Option<Arc<BlendPicks>>) -> Self {
-        self.blend_picks = picks;
-        self
-    }
-    /// See [`NameCell::blended_at`].
-    pub(crate) fn blend_picks(&self) -> Option<&Arc<BlendPicks>> {
-        self.blend_picks.as_ref()
-    }
     /// Identity of the names: clones of a cell share them.
     pub(crate) fn id(&self) -> usize {
         Arc::as_ptr(&self.names) as usize
@@ -297,7 +277,7 @@ impl NameCell {
             cell.lineage = self.lineage.clone();
             return cell;
         }
-        let mut cell = Self::traced(self.origin.clone(), self.lineage.clone()).blended_at(self.blend_picks.clone());
+        let mut cell = Self::traced(self.origin.clone(), self.lineage.clone());
         cell.copy_of = self.copy_of.clone();
         cell.saved_depth = self.saved_depth;
         cell.chain = self.chain;
@@ -310,7 +290,6 @@ impl NameCell {
             origin: None,
             cached_construction: None,
             lineage: None,
-            blend_picks: None,
             names: Arc::new(cell),
             edge_names: Arc::new(OnceLock::new()),
             vertex_names: Arc::new(OnceLock::new()),
@@ -1149,7 +1128,6 @@ pub(crate) fn try_detach_for_cache(b: &ModelBody) -> Option<NameCell> {
         origin: None,
         cached_construction,
         lineage: None,
-        blend_picks: None,
         names: b.names.names.clone(),
         edge_names: b.names.edge_names.clone(),
         vertex_names: b.names.vertex_names.clone(),
@@ -1184,9 +1162,7 @@ pub(crate) fn names(b: &ModelBody) -> Arc<Names> {
             let names = match b.names.origin.as_ref() {
                 Some(o) if o.depth < MAX_DEPTH => b.names.lineage.as_ref().and_then(|l| crate::history_names::derive(b, o, l)).unwrap_or_else(|| {
                     let centres = PieceCentres::of(b);
-                    let (now, before) = names_from_geometry(b, o, face_count(b), &face_names);
-                    let (adjacent, centres) = (mesh_adjacency(b), crate::history_names::by_place(&o.feature, &centres));
-                    crate::history_names::unverified_after(now, before, &adjacent, centres)
+                    Names::unverified(geometric_names(b, o, face_count(b)), &mesh_adjacency(b), crate::history_names::by_place(&o.feature, &centres))
                 }),
                 past => past
                     .filter(|o| follows_history(&b.names, o))
@@ -1214,23 +1190,12 @@ pub(crate) fn geometric_names(b: &ModelBody, o: &NamingOrigin, nf: usize) -> Vec
 
 /// [`geometric_names`] with the input bodies' faces named as `named` says.
 pub(crate) fn geometric_names_from(b: &ModelBody, o: &NamingOrigin, nf: usize, named: &dyn Fn(&ModelBody) -> Arc<Vec<String>>) -> Vec<String> {
-    names_from_geometry(b, o, nf, named).0
-}
-
-/// [`geometric_names_from`], and the blend faces that builds before #44699 named otherwise, with
-/// that name. Those builds measured to the saved picks of the edges, wherever the edges were now.
-pub(crate) fn names_from_geometry(
-    b: &ModelBody,
-    o: &NamingOrigin,
-    nf: usize,
-    named: &dyn Fn(&ModelBody) -> Arc<Vec<String>>,
-) -> (Vec<String>, Vec<(usize, String)>) {
     // A rigid Move changes coordinates, not topology or face ownership. Geometric
     // overlap with the unmoved input cannot recover the names at the new position.
     if matches!(o.feature.kind, FeatureKind::Move { .. })
         && let Some(input) = o.before.body(&b.name)
     {
-        return (named(input).as_ref().clone(), Vec::new());
+        return named(input).as_ref().clone();
     }
     let m = b.mesh();
     let size = b.body.size().max(1e-6);
@@ -1334,7 +1299,6 @@ pub(crate) fn names_from_geometry(
     }
     let empty = Vec::new();
     let curves = std::cell::OnceCell::new();
-    let mut before = Vec::new();
     let names: Vec<String> = names
         .into_iter()
         .enumerate()
@@ -1347,35 +1311,11 @@ pub(crate) fn names_from_geometry(
                 {
                     return format!("F{fid}:inner({})", strip_piece(&n));
                 }
-                let saved = role_name(&o.feature, &o.before, ps, nn, fi, fid, &curves);
-                match blend_name(&o.feature, b.names.blend_picks(), ps) {
-                    Some(now) if now != saved => {
-                        before.push((fi, saved));
-                        now
-                    }
-                    _ => saved,
-                }
+                role_name(&o.feature, &o.before, ps, nn, fi, fid, &curves)
             })
         })
         .collect();
-    (names, before)
-}
-
-/// The name of a face new to the blend `f`: the picked edge nearest to it, of those in `picks`.
-/// `None` where they are another feature's or there are none.
-fn blend_name(f: &Feature, picks: Option<&Arc<BlendPicks>>, ps: &[Vec3]) -> Option<String> {
-    let picks = picks.filter(|picks| picks.feature == f.id)?;
-    let c = ps.iter().fold(Vec3::ZERO, |a, p| a + *p) * (1.0 / ps.len().max(1) as f64);
-    let (k, _) = picks.middles.iter().min_by(|a, b| a.1.dist(c).total_cmp(&b.1.dist(c)))?;
-    Some(blend_of(f, *k))
-}
-
-/// The name of the round of blend `f`'s picked edge `k`.
-fn blend_of(f: &Feature, k: usize) -> String {
-    match f.edge_names.get(k) {
-        Some(e) => format!("F{}:blend({e})", f.id),
-        None => format!("F{}:blend({k})", f.id),
-    }
+    names
 }
 
 /// The input face a face looks back at through the material (along minus its normal): the
@@ -1817,7 +1757,10 @@ fn role_name(f: &Feature, before: &ModelState, ps: &[Vec3], ns: &[Vec3], fi: usi
         }
         FeatureKind::Fillet { edges, .. } | FeatureKind::Chamfer { edges, .. } => {
             let k = edges.iter().enumerate().min_by(|a, b| a.1.dist(c).total_cmp(&b.1.dist(c))).map(|(k, _)| k).unwrap_or(0);
-            blend_of(f, k)
+            match f.edge_names.get(k) {
+                Some(e) => format!("F{fid}:blend({e})"),
+                None => format!("F{fid}:blend({k})"),
+            }
         }
         _ => format!("F{fid}:face:{fi}"),
     }
@@ -2403,66 +2346,6 @@ mod tests {
         let mut st = ModelState::default();
         st.bodies = (0..13).map(|i| ModelBody::new(format!("Part{i}"), body.clone(), i + 1)).collect();
         st
-    }
-
-    /// A fillet with a moved edge gives its body the same names when its change is taken from the
-    /// cache, after an edit to something it does not read (#44699).
-    #[test]
-    fn a_cached_fillet_still_knows_where_its_edges_are() {
-        let at = |radius: &str| {
-            let doc = serde_json::json!({"format": "solidcraft/89", "name": "t", "units": "mm", "params": [], "next_id": 4, "features": [
-                {"type": "cylinder", "id": 3, "name": "Pin", "base": [0, -500, 0], "axis": [0, 0, 1], "radius": radius, "height": "10",
-                 "operation": "new_body", "body_names": ["Pin"]},
-                {"type": "box", "id": 1, "name": "Box1", "corner": [0, 0, 0], "length": "1000", "width": "300", "height": "40",
-                 "operation": "new_body", "body_names": ["Block"]},
-                {"type": "fillet", "id": 2, "name": "Rims", "body": "Block", "radius": "5", "edges": [[10, 0, 40], [10, 1000, 40]],
-                 "edge_names": ["F1:+z|F1:-y", "F1:+y|F1:+z"]},
-            ]});
-            crate::format::read(&doc.to_string()).unwrap()
-        };
-        let mut model = crate::Model::new();
-        for radius in ["3", "4", "3"] {
-            model.evaluate(&at(radius));
-            assert_eq!(model.result(2).unwrap().error, None, "{radius}");
-            let state = model.state();
-            let picks = state.body("Block").unwrap().names.blend_picks().cloned().unwrap_or_else(|| panic!("no edges at radius {radius}"));
-            assert_eq!(picks.feature, 2);
-            assert_eq!(picks.middles.iter().map(|(i, _)| *i).collect::<Vec<_>>(), [0, 1]);
-            for ((_, at), y) in picks.middles.iter().zip([0., 300.]) {
-                assert!(at.dist(Vec3::new(500., y, 40.)) < 1e-6, "{at:?}");
-            }
-        }
-    }
-
-    /// The rounds of two long edges, both picked near one end, named from geometry alone, have the
-    /// names exact history gives them: with one edge moved, the other or none (#44699). A moved
-    /// edge's middle can be nearer to the round of the other edge than that edge's own pick is.
-    #[test]
-    fn the_rounds_of_long_edges_are_told_apart_when_one_of_them_moved() {
-        for (near, far) in [(0., 300.), (0., 1000.), (-700., 300.)] {
-            // The box is 300 wide now; the picks are where its edges were.
-            let doc = serde_json::json!({"format": "solidcraft/89", "name": "t", "units": "mm", "params": [], "next_id": 3, "features": [
-                {"type": "box", "id": 1, "name": "Box1", "corner": [0, 0, 0], "length": "1000", "width": "300", "height": "40",
-                 "operation": "new_body", "body_names": ["Block"]},
-                {"type": "fillet", "id": 2, "name": "Rims", "radius": "5", "edges": [[10, near, 40], [10, far, 40]],
-                 "edge_names": ["F1:+z|F1:-y", "F1:+y|F1:+z"]},
-            ]});
-            let doc = crate::format::read(&doc.to_string()).unwrap();
-            let mut model = crate::Model::new();
-            model.evaluate(&doc);
-            assert_eq!(model.result(2).unwrap().error, None, "{near} {far}");
-            let state = model.state();
-            let block = state.body("Block").unwrap();
-            assert_eq!(block.names.blend_picks().is_some(), (near, far) != (0., 300.), "{near} {far}");
-            let exact = names(block);
-            assert!((0..exact.faces.len()).all(|i| exact.verified(i)), "{:?}", exact.faces);
-            let mut plain = block.clone();
-            plain.names = NameCell::traced(block.names.origin.clone(), None).blended_at(block.names.blend_picks().cloned());
-            let geometric = names(&plain);
-            let rounds: Vec<(&String, &String)> = exact.faces.iter().zip(geometric.faces.iter()).filter(|(e, _)| e.contains(":blend(")).collect();
-            assert_eq!(rounds.len(), 2, "{:?}", exact.faces);
-            assert!(rounds.iter().all(|(e, g)| e == g), "{near} {far}: {rounds:?}");
-        }
     }
 
     // #31540: picking six faces should not compare each name with all six faces.
