@@ -144,6 +144,7 @@ pub mod section_axes;
 pub mod section_line;
 pub mod section_path;
 pub mod section_points;
+pub mod seen_edge;
 pub mod shadow_strips;
 pub mod sheet_crossing;
 pub mod sheet_round;
