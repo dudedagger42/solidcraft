@@ -3778,7 +3778,7 @@ pub(super) fn sheet_eval(
             .into_iter()
             .filter_map(|(what, value, taken)| (value > 0.0 && !taken).then_some(what))
             .collect();
-            if !idle.is_empty() {
+            if idle.len() > 9 {
                 append_warning(
                     warning,
                     format!(
