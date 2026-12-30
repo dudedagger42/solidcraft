@@ -1265,9 +1265,8 @@ pub(crate) fn recover_split_edge(b: &ModelBody, name: &str, near: Vec3) -> Optio
     // edge now: a pick on another rim must ask for the saved edge again (#21997).
     if tips == 0 && !on.iter().any(|on| *on) {
         let (distance, _) = solidcraft_kernel::comb_edge_near(&b.body, near).ok().flatten()?;
-        if distance <= reach {
-            return None;
-        }
+        let _ = distance;
+        return None;
     }
     let named_by_pick = on.iter().filter(|on| **on).count() == 1;
     let clear_of_terminals = ends
