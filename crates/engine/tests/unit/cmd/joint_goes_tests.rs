@@ -184,3 +184,22 @@ fn a_part_whose_capture_is_suppressed_stays_when_the_hinge_goes() {
         });
     }
 }
+
+/// Unlock Contents takes the rigid group away and leaves the hinge: the hinge then holds Near alone,
+/// and the assembly it had turned stays, Far with it.
+#[test]
+fn an_assembly_stays_when_its_contents_are_unlocked() {
+    let (mut s, _, near) = base_and_kit(true);
+    hinge(&mut s, json!(near));
+    drive(&mut s, 90.0);
+    run(&mut s, "component.capture_position", json!({}));
+    drive(&mut s, 120.0);
+    let before = places(&s);
+    run(&mut s, "component.unlock", json!({"component": "Kit"}));
+    assert!(s.doc.assembly.rigid_groups.is_empty());
+    assert_stays(&before, &s, "at once");
+    assert_stays(&before, &reopened(&s), "opened again");
+    run(&mut s, "edit.undo", json!({}));
+    assert_stays(&before, &s, "after Undo");
+    assert_eq!(s.doc.assembly.rigid_groups.len(), 1, "one Undo locks it again");
+}
