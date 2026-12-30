@@ -1217,6 +1217,12 @@ pub(crate) fn recover_moved_rim(b: &ModelBody, name: &str, near: Vec3) -> Option
     clear.then_some(hits)
 }
 
+/// Whether a blend finds the saved edge `name`, picked at `near`, again as several pieces of it.
+/// No one edge answers to the name then, but the reference is not lost.
+pub fn edge_found_in_pieces(b: &ModelBody, name: &str, near: Vec3) -> bool {
+    recover_split_edge(b, name, near).or_else(|| recover_moved_rim(b, name, near)).is_some()
+}
+
 /// [`recover_split_edge`], and with `moved_rim` a closed curve that `near` doesn't lie on too.
 fn split_edge(b: &ModelBody, name: &str, near: Vec3, moved_rim: bool) -> Option<Vec<EdgeHit>> {
     if b.body.is_mesh() || !near.is_finite() {

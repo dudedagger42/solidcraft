@@ -421,6 +421,7 @@ pub use eval::{sheet_walls, sheet_walls_in_use};
 pub use expr::Expr;
 pub use feature_geometry::restored_thread_pick;
 pub use lineage::SplitBody;
+pub use name_lookup::edge_found_in_pieces;
 pub use name_lookup::pick_reach;
 pub use names::BodyName;
 pub use names::FeatureId;
