@@ -769,8 +769,8 @@ fn edit_holes_on_a_folder_leaves_a_hole_in_its_body_beside_a_touching_one() {
 }
 
 /// #44892: Edit Holes on a folder leaves the holes of a moved or turned part where they are, also
-/// with another part at the place they had before: one picked on the face, one placed with
-/// expressions and one started in free space above the face.
+/// with another part at the place they had before: picked on the face and started in free space
+/// above it, each placed with numbers and with expressions.
 #[test]
 fn edit_holes_on_a_folder_leaves_the_holes_of_a_moved_part_in_place() {
     for place in [
@@ -792,6 +792,7 @@ fn edit_holes_on_a_folder_leaves_the_holes_of_a_moved_part_in_place() {
             ("Picked", json!({"position": [13, 9, 18], "depth": 7})),
             ("Written", json!({"position": ["u", "9 mm", "18 mm"], "depth": 7})),
             ("Free", json!({"position": [13, 23, 25], "direction": [0, 0, -1], "depth": 12})),
+            ("Free written", json!({"position": ["u", "23 mm", "25 mm"], "direction": [0, 0, -1], "depth": 12})),
         ] {
             let mut hole = hole;
             hole["diameter"] = json!(5);
@@ -803,7 +804,7 @@ fn edit_holes_on_a_folder_leaves_the_holes_of_a_moved_part_in_place() {
         let mut moved = place.clone();
         moved["occurrence"] = json!("Drilled:1");
         h.app.run("occurrence.move", moved).unwrap();
-        h.app.run("timeline.group", json!({"name": "Holes", "features": ["Picked", "Written", "Free"]})).unwrap();
+        h.app.run("timeline.group", json!({"name": "Holes", "features": ["Picked", "Written", "Free", "Free written"]})).unwrap();
         h.settle();
         // Each hole's body, middle and direction as the model shows them, and its diameter.
         let shown = |h: &mut Harness| {
@@ -819,7 +820,7 @@ fn edit_holes_on_a_folder_leaves_the_holes_of_a_moved_part_in_place() {
             holes
         };
         let before = shown(&mut h);
-        assert!(before.len() == 3 && before.iter().all(|(body, _, wide)| body == "Drill" && *wide == 5.0), "{place}: {before:?}");
+        assert!(before.len() == 4 && before.iter().all(|(body, _, wide)| body == "Drill" && *wide == 5.0), "{place}: {before:?}");
         h.step(&json!({"call": "ui.editFolder", "params": {"folder": "Holes"}})).unwrap();
         h.frames(3);
         match h.app.dialog.as_mut().map(|d| &mut d.kind) {
