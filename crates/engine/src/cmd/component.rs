@@ -2668,6 +2668,11 @@ fn parts_let_go(s: &Session, ids: &[u64], group: Option<u64>) -> BTreeSet<u64> {
         .collect()
 }
 
+/// The Capture Position steps among the features `ids`.
+pub(crate) fn captures_of(doc: &Document, ids: &[u64]) -> BTreeSet<u64> {
+    ids.iter().copied().filter(|id| doc.feature(*id).is_some_and(|f| matches!(f.kind, FeatureKind::CapturePosition { .. }))).collect()
+}
+
 /// Record what the joints `ids`, and those in their chains, moved since the last Capture Position,
 /// before they are deleted or suppressed. Without them the timeline alone places the parts it has a
 /// start for, and an uncaptured move would be lost: the part would jump back. Returns whether it did.
@@ -2677,7 +2682,7 @@ pub(crate) fn capture_moves_of_joints_going(s: &mut Session, ids: &[u64]) -> Res
 
 /// [`capture_moves_of_joints_going`] where the rigid group `group` goes with the joints `ids`, or alone.
 fn capture_moves_of_holds_going(s: &mut Session, ids: &[u64], group: Option<u64>) -> Result<bool> {
-    if s.captures_going || (ids.is_empty() && group.is_none()) || s.doc.occurrences.iter().all(|o| o.base_transform.is_none()) {
+    if (ids.is_empty() && group.is_none()) || s.doc.occurrences.iter().all(|o| o.base_transform.is_none()) {
         return Ok(false);
     }
     s.flush_deferred_edits();
@@ -2688,6 +2693,14 @@ fn capture_moves_of_holds_going(s: &mut Session, ids: &[u64], group: Option<u64>
     let placed: BTreeSet<u64> = let_go.iter().chain(members).copied().collect();
     chain.extend(s.doc.assembly.joints.iter().filter(|j| !j.suppressed && j.uses_any_occurrence(&placed)).map(|j| j.id));
     parts.extend(let_go);
+    // A part that a step going with the joints moves goes back with it.
+    for step in &s.captures_going {
+        if let Some(Feature { kind: FeatureKind::CapturePosition { moves, .. }, .. }) = s.doc.feature(*step) {
+            for m in moves {
+                parts.remove(&m.occurrence);
+            }
+        }
+    }
     if !s.doc.occurrences.iter().any(|o| o.base_transform.is_some() && parts.contains(&o.id)) {
         return Ok(false);
     }
@@ -2783,6 +2796,7 @@ pub(crate) fn capture_now(s: &mut Session, moved: &[(u64, Mat)], joints: &[u64],
     let mut bases: BTreeMap<u64, (Vec<f64>, Vec<Option<String>>)> =
         captured.iter().filter_map(|cj| s.pending_joint_bases.remove(&cj.joint).map(|base| (cj.joint, base))).collect();
     s.pending_joint_bases.parts.retain(|id, _| !before.contains_key(id));
+    let going = s.captures_going.clone();
     let doc = s.doc_mut();
     for o in &mut doc.occurrences {
         if let Some(before) = before.get(&o.id) {
@@ -2800,7 +2814,7 @@ pub(crate) fn capture_now(s: &mut Session, moved: &[(u64, Mat)], joints: &[u64],
         }
     }
     let at = doc.marker.map_or(doc.features.len(), |m| m.min(doc.features.len()));
-    let previous = at.checked_sub(1).and_then(|i| doc.features.get_mut(i)).filter(|f| !f.suppressed);
+    let previous = at.checked_sub(1).and_then(|i| doc.features.get_mut(i)).filter(|f| !f.suppressed && !going.contains(&f.id));
     let marker = match previous {
         Some(Feature { id, kind: FeatureKind::CapturePosition { moves: had, joints: had_joints }, param_names, .. }) => {
             // Each move's input names go with it, so a move the marker takes is named below and
