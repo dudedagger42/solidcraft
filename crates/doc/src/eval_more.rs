@@ -4302,7 +4302,7 @@ fn sheet_eval_ending(
                 ("set-backs", given(ends.setback) && !own_ends.iter().any(|e| given(e.setback))),
                 ("extensions", given(ends.extension) && !own_ends.iter().any(|e| given(e.extension))),
             ] {
-                if idle && copied.is_none() {
+                if idle && copied.is_none() && what.is_empty() {
                     append_warning(
                         warning,
                         format!(
