@@ -831,8 +831,9 @@ pub(super) fn coincident_3d(s: &mut Session, p: &Value, cmd: &str) -> Result<Opt
 
 /// `p` with the 3D points under `keys` (a ref, or a list of them) named as the commands name them.
 /// The selection names point `n` of a 3D curve with its sketch, `<sketch id>:<curve>:<n>`; here it
-/// becomes `<curve>@<n>`, or the curve's own id when that is one included point. Only for a point
-/// of the sketch the command works in: any other id stays as given.
+/// becomes `<curve>.<n>`, or the curve's own id when that is one included point (`<curve>@<n>` can be
+/// the own id of a flat point, which would be taken before it). Only for a point of the sketch the
+/// command works in: any other id stays as given.
 pub(super) fn selected_points<'a>(s: &Session, p: &'a Value, cmd: &str, keys: &[&str]) -> std::borrow::Cow<'a, Value> {
     use std::borrow::Cow;
     let parts = |r: &str| {
@@ -857,7 +858,7 @@ pub(super) fn selected_points<'a>(s: &Session, p: &'a Value, cmd: &str, keys: &[
         if wire.link.is_some() {
             return (wire.pts.len() == 1 && index == 0).then_some(curve);
         }
-        let named = format!("{curve}@{index}");
+        let named = format!("{curve}.{index}");
         sk.wire_point(&named).map(|_| named)
     };
     let rename = |v: &mut Value| {
