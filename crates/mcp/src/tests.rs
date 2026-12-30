@@ -12532,3 +12532,45 @@ fn docs_mcp_md_names_the_core_tools_and_gives_each_tool_one_row_with_every_param
         }
     }
 }
+
+/// Scratch only: does another thread's successful picture break the test above?
+#[test]
+fn mncr_race() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    solidcraft_engine_app::install();
+    static AT: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+    std::panic::set_hook(Box::new(|i| AT.lock().unwrap().push(i.location().map_or(0, |l| l.line()))));
+    let round = || {
+        let mut lines = std::collections::BTreeMap::<u32, usize>::new();
+        for _ in 0..40 {
+            AT.lock().unwrap().clear();
+            if std::panic::catch_unwind(a_picture_still_being_drawn_keeps_its_folder_until_a_later_one_succeeds).is_err() {
+                *lines.entry(AT.lock().unwrap().first().copied().unwrap_or(0)).or_default() += 1;
+            }
+        }
+        lines
+    };
+    let alone = round();
+    let (stop, others) = (AtomicBool::new(false), AtomicUsize::new(0));
+    let beside = std::thread::scope(|t| {
+        t.spawn(|| {
+            while !stop.load(Ordering::SeqCst) {
+                let mut b = Answers {
+                    calls: Vec::new(),
+                    answer: Box::new(|_, p| {
+                        solidcraft_engine::io::vfs::write(p["path"].as_str().unwrap(), b"picture").map(|()| json!({})).map_err(|e| e.to_string())
+                    }),
+                };
+                let r = crate::call_tool(&mut b, "screenshot", &json!({"source": "model"}));
+                others.fetch_add((r["isError"] != true) as usize, Ordering::SeqCst);
+                std::thread::sleep(std::time::Duration::from_micros(200));
+            }
+        });
+        let lines = round();
+        stop.store(true, Ordering::SeqCst);
+        lines
+    });
+    let _ = std::panic::take_hook();
+    println!("MNCR alone, failures by line: {alone:?}");
+    println!("MNCR beside {} other pictures, failures by line: {beside:?}", others.load(Ordering::SeqCst));
+}
