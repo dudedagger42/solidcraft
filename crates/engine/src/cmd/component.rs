@@ -2638,18 +2638,49 @@ pub(crate) fn capture_joint_move(s: &mut Session, before: &Document) -> Result<(
     Ok(())
 }
 
-/// Record what the chains that `ids` belong to moved since the last Capture Position, before those
-/// joints are deleted or suppressed. Without them the timeline alone places the parts it has a start
-/// for, and an uncaptured move would be lost: the part would jump back. Returns whether it did.
+/// The parts with a timeline start that would stand elsewhere without the joints `ids`: the design is
+/// placed as it would be then, by the timeline and the joints that stay. The solver answers, not the
+/// ends the joints name, because it moves more than those: the assembly a joined part is held in by a
+/// rigid group, or the copy of it the joint is on (#43507). A mirrored part follows its source.
+fn parts_let_go(s: &Session, ids: &[u64]) -> BTreeSet<u64> {
+    let mut doc = (*s.doc).clone();
+    super::joints::delete_joints(&mut doc, ids);
+    let Ok((alone, _)) = doc.replay_occurrence_transforms() else { return BTreeSet::new() };
+    for o in doc.occurrences.iter_mut().filter(|o| o.base_transform.is_some()) {
+        if let Some(at) = alone.get(&o.id) {
+            o.transform = *at;
+        }
+    }
+    let held = solidcraft_doc::joints::Held::new();
+    let analysis = solidcraft_doc::joints::Analysis::Placement;
+    let sol = solidcraft_doc::joints::solve_holding_with_analysis(&doc, &s.model.state(), &held, analysis).grounded_placements();
+    let doc = doc.with_joint_solution(&sol).unwrap_or(doc);
+    let then: HashMap<u64, Mat> = doc.occurrences.iter().map(|o| (o.id, o.transform)).collect();
+    let mirrored: BTreeSet<u64> = s.doc.assembly.mirrors.iter().map(|m| m.occurrence).collect();
+    s.doc
+        .occurrences
+        .iter()
+        .filter(|o| o.base_transform.is_some() && !mirrored.contains(&o.id))
+        .filter(|o| then.get(&o.id).is_some_and(|then| solidcraft_doc::joints::placement_moved(then, &o.transform)))
+        .map(|o| o.id)
+        .collect()
+}
+
+/// Record what the joints `ids`, and those in their chains, moved since the last Capture Position,
+/// before they are deleted or suppressed. Without them the timeline alone places the parts it has a
+/// start for, and an uncaptured move would be lost: the part would jump back. Returns whether it did.
 pub(crate) fn capture_moves_of_joints_going(s: &mut Session, ids: &[u64]) -> Result<bool> {
     if s.captures_going || ids.is_empty() || s.doc.occurrences.iter().all(|o| o.base_transform.is_none()) {
         return Ok(false);
     }
-    let (parts, chain) = crate::occurrences::chain_of(&s.doc, &s.doc.assembly.joints, &ids.iter().copied().collect());
+    s.flush_deferred_edits();
+    let (mut parts, mut chain) = crate::occurrences::chain_of(&s.doc, &s.doc.assembly.joints, &ids.iter().copied().collect());
+    let let_go = parts_let_go(s, ids);
+    chain.extend(s.doc.assembly.joints.iter().filter(|j| !j.suppressed && j.uses_any_occurrence(&let_go)).map(|j| j.id));
+    parts.extend(let_go);
     if !s.doc.occurrences.iter().any(|o| o.base_transform.is_some() && parts.contains(&o.id)) {
         return Ok(false);
     }
-    s.flush_deferred_edits();
     let carried = record_what_joints_carried(s, &parts);
     let moved: Vec<(u64, Mat)> =
         moved_from_timeline(s).into_iter().filter(|m| parts.contains(&m.occurrence)).map(|m| (m.occurrence, m.from)).collect();
