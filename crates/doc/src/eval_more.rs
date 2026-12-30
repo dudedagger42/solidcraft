@@ -3779,7 +3779,7 @@ pub(super) fn sheet_eval(
                 ),
                 (given(ends.extension) && !own_ends.iter().any(|e| given(e.extension)), format!("the extensions are not used: {ring}")),
             ] {
-                if idle && !warning.as_ref().is_some_and(|w| w.contains(&note)) {
+                if idle && note.is_empty() && !warning.as_ref().is_some_and(|w| w.contains(&note)) {
                     append_warning(warning, note);
                 }
             }
