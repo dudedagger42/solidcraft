@@ -696,6 +696,69 @@ fn planes_on_a_moved_parts_faces_are_not_moved_to_another_part_when_edited() {
     }
 }
 
+/// #44890: an extruded part stands on another one just like it. A plane on its underside stays with
+/// it when edited, though the other part's top is at the same place.
+#[test]
+fn a_plane_under_a_part_standing_on_another_stays_with_it_when_edited() {
+    let block = [
+        json!({"command":"sketch.create","params":{"plane":"XY"}}),
+        json!({"command":"sketch.line","params":{"points":[[0,0],[40,0],[40,30],[0,30]],"closed":true}}),
+        json!({"command":"sketch.finish","params":{}}),
+        json!({"command":"solid.extrude","params":{"distance":20,"operation":"new"}}),
+    ];
+    let mut steps = vec![json!({"command":"component.create","params":{"name":"First","grounded":false}})];
+    steps.extend(block.clone());
+    steps.push(json!({"command":"component.activate","params":{"component":"root"}}));
+    steps.push(json!({"command":"component.create","params":{"name":"Second","grounded":false}}));
+    steps.extend(block);
+    steps.push(json!({"command":"component.activate","params":{"component":"root"}}));
+    steps.push(json!({"command":"occurrence.move","params":{"occurrence":"Second:1","translate":[200,0,0]}}));
+    steps.push(json!({"command":"component.activate","params":{"component":"Second"}}));
+    steps.push(json!({"command":"construct.plane.offset","params":{"base":{"face":[220,15,0]},"offset":3,"name":"Edited"}}));
+    steps.push(json!({"command":"component.activate","params":{"component":"root"}}));
+    steps.push(json!({"command":"occurrence.move","params":{"occurrence":"Second:1","translate":[-200,0,20]}}));
+    steps.push(json!({"command":"component.activate","params":{"component":"Second"}}));
+    let mut app = app_with(serde_json::Value::Array(steps));
+    let id = app.session.doc.find_feature("Edited").unwrap().id;
+    let low = app.session.world_state().unwrap().body("Body2").unwrap().mesh_bounds().min;
+    assert!(low.dist(Vec3::new(0.0, 0.0, 20.0)) < 1e-6, "it stands on the other part: {low:?}");
+    let height = |app: &crate::SolveApp| solidcraft_engine::view::construction_planes(&app.session)[0].2.origin.z;
+    assert!((height(&app) - 17.0).abs() < 1e-6, "3 mm under the part: {}", height(&app));
+    let d = crate::dialogs::for_feature(&app, id, None).unwrap();
+    assert!(matches!(d.inputs[0].items.as_slice(), [Sel::Face { body, .. }] if body == "Body2"), "{:?}", d.inputs[0].items);
+    let (redefine, params) = apply_commands(&app, &d).unwrap().remove(0);
+    app.session.execute(&redefine, &params).unwrap();
+    assert!((height(&app) - 17.0).abs() < 1e-6, "still under it: {}", height(&app));
+}
+
+/// #44890: a plane on the second of two placements of a part, which moved since: editing never
+/// shows a face of the other placement, neither where that one stands nor when it stands where the
+/// second one was.
+#[test]
+fn a_plane_on_a_moved_placement_is_not_given_to_the_other_one_when_edited() {
+    for first_follows in [false, true] {
+        let mut app = app_with(json!([
+            {"command":"component.create","params":{"name":"Pin","grounded":false}},
+            {"command":"solid.box","params":{"length":40,"width":30,"height":20}},
+            {"command":"component.activate","params":{"component":"root"}},
+            {"command":"occurrence.copy","params":{"component":"Pin","translate":[100,0,0]}},
+            {"command":"construct.plane.offset","params":{"base":{"face":[120,15,20]},"offset":3,"name":"Edited"}},
+            {"command":"occurrence.move","params":{"occurrence":"Pin:2","translate":[0,0,50]}}
+        ]));
+        if first_follows {
+            app.session.execute("occurrence.move", &json!({"occurrence":"Pin:1","translate":[100,0,0]})).unwrap();
+        }
+        let id = app.session.doc.find_feature("Edited").unwrap().id;
+        let d = crate::dialogs::for_feature(&app, id, None).unwrap();
+        let second = |body: &str| body.contains("Pin:2");
+        assert!(
+            d.inputs[0].items.iter().all(|item| matches!(item, Sel::Face { body, .. } if second(body))),
+            "first follows {first_follows}: {:?}",
+            d.inputs[0].items
+        );
+    }
+}
+
 #[test]
 fn feature_pattern_controls_preview_without_committing_and_cancel_cleanly() {
     for command in ["solid.pattern.rectangular", "solid.pattern.circular"] {

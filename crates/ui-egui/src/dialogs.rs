@@ -15720,9 +15720,7 @@ pub(crate) fn point_pick(s: &Session, g: &solidcraft_engine::doc::construct::Geo
 fn geo_sel(s: &Session, g: &solidcraft_engine::doc::construct::GeoRef) -> Option<Sel> {
     match g {
         solidcraft_engine::doc::construct::GeoRef::Plane { plane } => plane_sel(s, plane),
-        solidcraft_engine::doc::construct::GeoRef::Face { at, name, body } => {
-            reference_face_sel(s, *at, body.as_ref().map(|b| b.0.as_str()), name.as_deref())
-        }
+        solidcraft_engine::doc::construct::GeoRef::Face { at, body, .. } => reference_face_sel(s, *at, body.as_ref().map(|b| b.0.as_str()), None),
         _ => None,
     }
 }
@@ -15730,18 +15728,25 @@ fn geo_sel(s: &Session, g: &solidcraft_engine::doc::construct::GeoRef) -> Option
 /// The face a plane or another reference of the feature being refilled was picked on, at `at`. A
 /// feature keeps such a point in its component's frame, not in the frame of the body picked: read
 /// in each body's own, another part can have a face there, and OK would move the reference to it.
-/// The face the reference names is taken before another one that lies there now.
-fn reference_face_sel(s: &Session, at: Vec3, body: Option<&str>, name: Option<&str>) -> Option<Sel> {
-    if !REFILL.with(std::cell::Cell::get) {
-        // The caller has placed the reference in the world already.
+/// Looked for at that place only, first on the `body` the reference names (at the occurrence `path`,
+/// when it keeps one). With no face of it there, another body of the same placement answers (one a
+/// split made, say), never another part or another placement: the input is then left to pick again.
+fn reference_face_sel(s: &Session, at: Vec3, body: Option<&str>, path: Option<&[u64]>) -> Option<Sel> {
+    if !REFILL.with(std::cell::Cell::get) || !solidcraft_engine::frames::placed(s) {
+        // The caller has placed the reference in the world already, or nothing is placed.
         return face_sel(s, at);
     }
-    let there = face_sel_shown(s, solidcraft_engine::doc::apply_point(&REFILL_FRAME.with(std::cell::Cell::get), at));
-    let Some(name) = name.filter(|name| !name.is_empty()) else { return there };
-    let world = crate::open_meshing::session_world(s);
-    let named = matches!(&there, Some(Sel::Face { body, index, .. })
-        if world.body(body).is_some_and(|b| solidcraft_engine::doc::naming::face_names(b).get(*index).is_some_and(|n| n == name)));
-    if named { there } else { named_refill(s, body, name, at, false).or(there) }
+    let shown = solidcraft_engine::doc::apply_point(&REFILL_FRAME.with(std::cell::Cell::get), at);
+    let placements = s.placed_document().body_frames_with_source(&s.model.state());
+    let own: Vec<_> =
+        placements.iter().filter(|(_, source, _, on, _)| body == Some(source.as_str()) && path.is_none_or(|path| path == on.as_slice())).collect();
+    if own.is_empty() && path.is_none() {
+        return face_sel_shown(s, shown);
+    }
+    own.iter().find_map(|(name, ..)| face_sel_shown_on(s, name, shown)).or_else(|| {
+        let beside = placements.iter().filter(|(_, _, _, on, _)| path == Some(on.as_slice()) || own.iter().any(|(_, _, _, path, _)| path == on));
+        beside.into_iter().find_map(|(name, ..)| face_sel_shown_on(s, name, shown))
+    })
 }
 
 /// Parting Draft's picked plane (`inputs`' first pick) as its command takes it; `None` with
@@ -15807,12 +15812,13 @@ pub(crate) fn plane_sel(s: &Session, pl: &PlaneRef) -> Option<Sel> {
     match pl {
         PlaneRef::Origin { name } => Some(Sel::Plane { name: name.clone(), feature: None }),
         PlaneRef::Construction { feature, .. } => s.doc.feature(feature.0).map(|f| Sel::Plane { name: f.name.clone(), feature: Some(f.id) }),
-        PlaneRef::Custom { plane } => reference_face_sel(s, plane.origin, None, None),
+        PlaneRef::Custom { plane } => face_sel(s, plane.origin),
         // The point picked on the face: the plane's origin can lie off the face (#3567).
-        PlaneRef::Face { at, name, anchor, .. } => match anchor {
-            Some(anchor) => reference_face_sel(s, *at, Some(anchor.target.body.as_str()), Some(&anchor.target.name)),
-            None => reference_face_sel(s, *at, None, name.as_deref()),
-        },
+        PlaneRef::Face { at, anchor, .. } => {
+            // A face of the feature's own part is one in each placement of it: whichever is edited.
+            let path = anchor.as_ref().filter(|a| a.path != a.author_path && (a.author_path.is_empty() || !a.path.starts_with(&a.author_path)));
+            reference_face_sel(s, *at, anchor.as_ref().map(|a| a.target.body.as_str()), path.map(|a| a.path.as_slice()))
+        }
         PlaneRef::Flipped { base, .. } => plane_sel(s, base),
         PlaneRef::Sketch { sketch } => Some(Sel::Feature { id: sketch.0 }),
         _ => None,
