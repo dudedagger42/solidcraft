@@ -203,3 +203,76 @@ fn an_assembly_stays_when_its_contents_are_unlocked() {
     assert_stays(&before, &s, "after Undo");
     assert_eq!(s.doc.assembly.rigid_groups.len(), 1, "one Undo locks it again");
 }
+
+/// A slot cut across A and B after B was moved into place, and before the hinge was made, stays in B
+/// when the hinge goes: 15 x 10 x 5 mm out of B's 8,000 mm³.
+#[test]
+fn a_cut_between_a_parts_older_move_and_its_joint_stays_when_the_joint_goes() {
+    let mut failed = Vec::new();
+    for captured in [false, true] {
+        let mut s = crate::session();
+        boxed(&mut s, "A", json!("root"), [0.0, 0.0, 0.0]);
+        boxed(&mut s, "B", json!("root"), [25.0, 0.0, 0.0]);
+        for (command, params) in [
+            ("assemble.begin", json!({})),
+            ("occurrence.drag", json!({"occurrence": "B:1", "at": [35, 10, 20], "point": [40, 10, 20]})),
+            ("assemble.finish", json!({})),
+            ("component.activate", json!({"component": "A"})),
+            ("sketch.create", json!({"plane": {"x_dir": [1, 0, 0], "y_dir": [0, 1, 0], "origin": [0, 0, 20]}, "name": "CutSketch"})),
+            ("sketch.rectangle.two_point", json!({"p0": [5, 5], "p1": [45, 15]})),
+            ("sketch.finish", json!({})),
+            ("solid.extrude", json!({"sketch": "CutSketch", "distance": 5, "direction": "negative", "operation": "cut", "targets": ["A", "B"]})),
+            ("solid.cylinder", json!({"base": [25, 10, 0], "radius": 2, "height": 4, "axis": [0, 0, 1], "body_name": "Pin", "operation": "new"})),
+            ("component.activate", json!({"component": "root"})),
+        ] {
+            run(&mut s, command, params);
+        }
+        let volume = |s: &mut Session| run(s, "inspect.measure", json!({"bodies": ["B"]}))["bodies"][0]["volume_mm3"].as_f64().unwrap();
+        assert!((volume(&mut s) - 7250.0).abs() < 1e-6, "the slot is in B: {}", volume(&mut s));
+        let at = json!({"occurrence": "A:1", "circle": [25, 10, 4]});
+        run(&mut s, "joint.as_built", json!({"type": "revolute", "name": "Hinge", "a": "A:1", "b": "B:1", "at": at}));
+        drive(&mut s, 90.0);
+        if captured {
+            run(&mut s, "component.capture_position", json!({}));
+        }
+        let before = volume(&mut s);
+        run(&mut s, "joint.delete", json!({"joint": "Hinge"}));
+        let after = volume(&mut s);
+        if (before - 7250.0).abs() > 1e-6 || (after - 7250.0).abs() > 1e-6 {
+            failed.push(format!("captured {captured}: B had {before} and has {after} mm³"));
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// The assembly was turned on by a parameter since its capture; Unlock Contents moves nothing.
+#[test]
+fn an_assembly_that_a_parameter_turned_on_stays_when_its_contents_are_unlocked() {
+    let (mut s, _, near) = base_and_kit(true);
+    hinge(&mut s, json!(near));
+    run(&mut s, "parameters.add", json!({"name": "ang", "expression": "90 deg"}));
+    let id = s.doc.assembly.joints[0].id;
+    run(&mut s, "component.capture_position", json!({"joints": [{"joint": id, "values": [0], "exprs": ["ang"]}]}));
+    run(&mut s, "parameters.change", json!({"name": "ang", "expression": "60 deg"}));
+    let before = places(&s);
+    run(&mut s, "component.unlock", json!({"component": "Kit"}));
+    assert_stays(&before, &s, "at once");
+}
+
+/// Nor does the next command after Unlock Contents that adds to the timeline.
+#[test]
+fn an_unlocked_assembly_stays_when_another_component_is_made() {
+    let (mut s, _, near) = base_and_kit(true);
+    hinge(&mut s, json!(near));
+    drive(&mut s, 90.0);
+    run(&mut s, "component.capture_position", json!({}));
+    drive(&mut s, 120.0);
+    let before = places(&s);
+    run(&mut s, "component.unlock", json!({"component": "Kit"}));
+    boxed(&mut s, "New", json!("root"), [200.0, 0.0, 0.0]);
+    let after = places(&s);
+    for (name, was) in &before {
+        let now = after.iter().find(|(n, _)| n == name).unwrap().1;
+        assert!(!solidcraft_doc::joints::placement_moved(was, &now), "{name} was at {was:?} and is at {now:?}");
+    }
+}
