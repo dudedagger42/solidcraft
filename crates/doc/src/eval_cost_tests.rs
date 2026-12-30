@@ -12128,8 +12128,9 @@ fn capture_position_a_joint_on_a_late_construction_plane_does_not_solve_on_unrel
             }
             let eager = eager_capture_occurrences(&doc, &model);
             assert_occurrences_close(model.resolved_occurrences(), &eager, &at);
-            // Before the block is there the plane can't be worked out: those ten cuts solve as before.
-            let most = if block == "is late" { 17 } else { 7 };
+            // Before the block is there, and once its copy is, the plane can't be worked out: those ten
+            // or twelve cuts solve as before.
+            let most = if matches!(block, "is late" | "is copied") { 17 } else { 7 };
             assert!(if spared { solves <= most } else { solves >= 18 }, "{at}: {solves} solves");
             if spared && what != "face" {
                 let z = apply_point(&model.resolved_occurrences()[&part_occ], Vec3::ZERO).z;
