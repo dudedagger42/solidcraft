@@ -14638,6 +14638,9 @@ pub(super) struct CaptureStepper {
     /// Construction planes joints are on that are read from the model while they are not built
     /// (suppressed, failed): until then any body can change them.
     joint_planes_on_model: std::collections::HashSet<u64>,
+    /// As [`Self::joint_planes_on_model`], for planes defined only by faces, edges and corners saved
+    /// by name: such a plane is worked out before and after a step, to see whether it changed.
+    joint_planes_by_name: std::collections::BTreeSet<u64>,
     /// In a design with a joint on a plane or axis: the features that made the faces the joints are
     /// on. A solve finds such a face on any body, one moved to another component too.
     joint_face_makers: std::collections::BTreeSet<u64>,
@@ -14664,6 +14667,8 @@ struct DatumSide<'a> {
     built: &'a mut std::collections::HashSet<u64>,
     /// See [`CaptureStepper::joint_planes_on_model`].
     on_model: &'a mut std::collections::HashSet<u64>,
+    /// See [`CaptureStepper::joint_planes_by_name`].
+    by_name: &'a mut std::collections::BTreeSet<u64>,
 }
 
 impl DatumSide<'_> {
@@ -14699,7 +14704,12 @@ impl DatumSide<'_> {
                 if let Some(FeatureKind::ConstructionPlane { plane }) = self.doc.feature(feature.0).map(|f| &f.kind) {
                     let side = self.occurrence.take();
                     if depth > 32 || self.plane_changes(plane, depth + 1) {
-                        self.on_model.insert(feature.0);
+                        // A plane on this one (`depth` over 0) is left to any change of the model.
+                        if depth == 0 && plane_by_name(plane) {
+                            self.by_name.insert(feature.0);
+                        } else {
+                            self.on_model.insert(feature.0);
+                        }
                     }
                     self.occurrence = side;
                 }
@@ -14717,6 +14727,45 @@ impl DatumSide<'_> {
             Some(0) => datum.path.is_empty(),
             Some(o) => self.doc.occurrence_path(o).is_some_and(|path| path == datum.path),
         }
+    }
+}
+
+/// Whether the definition of a construction plane reads the bodies only through faces, edges and
+/// corners saved by name, and nothing else that a step can change: no sketch, no other
+/// construction, no placement of a part.
+fn plane_by_name(plane: &PlaneRef) -> bool {
+    use crate::construct::GeoRef;
+    // A numbered name (`F5:face:2`) is found by its point too.
+    fn named(name: &str) -> bool {
+        !name.is_empty() && !name.contains(":face:")
+    }
+    fn base(plane: &PlaneRef) -> bool {
+        match plane {
+            PlaneRef::Origin { .. } | PlaneRef::Custom { .. } => true,
+            PlaneRef::Face { name, .. } => name.as_deref().is_some_and(named),
+            _ => false,
+        }
+    }
+    fn geo(g: &GeoRef) -> bool {
+        match g {
+            GeoRef::Point { .. } | GeoRef::Origin | GeoRef::World { .. } => true,
+            GeoRef::Vertex { edges, .. } => edges.as_ref().is_some_and(|e| e.len() >= 2 && e.iter().all(|n| named(n))),
+            GeoRef::Edge { name, .. } | GeoRef::Face { name, .. } => name.as_deref().is_some_and(named),
+            GeoRef::Snap { of, .. } => matches!(of.as_ref(), GeoRef::Edge { .. } | GeoRef::Face { .. }) && geo(of),
+            GeoRef::Plane { plane } => base(plane),
+            _ => false,
+        }
+    }
+    match plane {
+        PlaneRef::Face { .. } => base(plane),
+        PlaneRef::Offset { base: on, .. } => base(on),
+        PlaneRef::ThroughPoint { base: on, point } => base(on) && geo(point),
+        PlaneRef::Midplane { a, b, .. } | PlaneRef::TwoEdges { a, b } => geo(a) && geo(b),
+        PlaneRef::AxisPoint { axis: a, point: b } | PlaneRef::Perpendicular { plane: a, line: b } | PlaneRef::SquareToLine { line: a, point: b } => {
+            geo(a) && geo(b)
+        }
+        PlaneRef::ThreePoints { a, b, c } => geo(a) && geo(b) && geo(c),
+        _ => false,
     }
 }
 
@@ -14774,6 +14823,7 @@ impl CaptureStepper {
             let mut joint_sketches = std::collections::HashSet::new();
             let mut joint_construct = std::collections::HashSet::new();
             let mut joint_planes_on_model = std::collections::HashSet::new();
+            let mut joint_planes_by_name = std::collections::BTreeSet::new();
             let mut joint_face_makers = std::collections::BTreeSet::new();
             let mut joint_face_numberers = std::collections::BTreeSet::new();
             let mut on_datum = false;
@@ -14836,6 +14886,7 @@ impl CaptureStepper {
                                         occurrence: Some(o.occurrence),
                                         built: &mut joint_construct,
                                         on_model: &mut joint_planes_on_model,
+                                        by_name: &mut joint_planes_by_name,
                                     };
                                     // A weld holds the parts of any of its bodies where they stand
                                     // when it is first solved.
@@ -14884,6 +14935,7 @@ impl CaptureStepper {
                 joint_sketches,
                 joint_construct,
                 joint_planes_on_model,
+                joint_planes_by_name,
                 joint_face_makers,
                 joint_face_numberers,
                 any_component_dirty,
@@ -14957,7 +15009,7 @@ impl CaptureStepper {
                 self.joints_dirty = true;
             }
         } else if self.has_active_joints {
-            match self.joint_inputs_change(before, state) {
+            match self.joint_inputs_change(vals, before, state) {
                 JointInputChange::None => {}
                 JointInputChange::Added => {
                     if self.has_joint_loops && self.joints_dirty {
@@ -15036,10 +15088,25 @@ impl CaptureStepper {
         }
     }
 
-    fn joint_inputs_change(&self, a: &ModelState, b: &ModelState) -> JointInputChange {
+    /// Whether the unbuilt construction plane `feature` may be another one in `b` than in `a`: it is
+    /// worked out in both, and a plane that can't be, in either, counts as changed.
+    fn plane_by_name_changed(&self, vals: &BTreeMap<String, Value>, feature: u64, a: &ModelState, b: &ModelState) -> bool {
+        let Some(f) = self.doc.feature(feature) else { return true };
+        let FeatureKind::ConstructionPlane { plane } = &f.kind else { return true };
+        let at = |st: &ModelState| self.doc.resolve_plane_in(vals, plane, 1, f.component, Some(st)).ok();
+        match (at(a), at(b)) {
+            (Some(a), Some(b)) => a != b,
+            _ => true,
+        }
+    }
+
+    fn joint_inputs_change(&self, vals: &BTreeMap<String, Value>, a: &ModelState, b: &ModelState) -> JointInputChange {
         let mut change = JointInputChange::None;
-        let on_model = self.joint_planes_on_model.iter().any(|f| !b.construct.iter().any(|c| c.feature == *f));
-        if bodies_changed(a, b) {
+        let unbuilt = |f: &u64| !b.construct.iter().any(|c| c.feature == *f);
+        let bodies_changed = bodies_changed(a, b);
+        let on_model = self.joint_planes_on_model.iter().any(unbuilt)
+            || bodies_changed && self.joint_planes_by_name.iter().any(|f| unbuilt(f) && self.plane_by_name_changed(vals, *f, a, b));
+        if bodies_changed {
             let same_body = |x: &ModelBody, y: &ModelBody| x.name == y.name && x.component == y.component && x.body.same_shape(&y.body);
             let mut body_change = if on_model || self.any_component_dirty {
                 diff_iter(a.bodies.iter(), b.bodies.iter(), same_body)

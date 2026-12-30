@@ -11988,6 +11988,141 @@ fn capture_position_plane_and_axis_joints_do_not_solve_on_unrelated_cuts() {
     }
 }
 
+/// A joint on a construction plane made late in the timeline reads the plane's definition from the
+/// bodies until it is built, and every change of any body solved all joints again. A change that
+/// leaves that plane where it is no longer does, one that moves it still does, and the parts stand
+/// where solving at every step puts them.
+#[test]
+fn capture_position_a_joint_on_a_late_construction_plane_does_not_solve_on_unrelated_cuts() {
+    use crate::construct::{GeoRef, SnapAt};
+    use crate::joints::{JointOrigin, Snap};
+    // The plane's definition; whether unrelated cuts leave the joints alone before it is built.
+    for (what, spared) in [
+        ("corner", true),
+        ("edge", true),
+        ("face", true),
+        ("three points", true),
+        ("corner without names", false),
+        ("numbered face", false),
+        ("plane on a plane", false),
+    ] {
+        // What happens to the block the plane is on, halfway through the cuts: nothing, it goes 4 mm
+        // up, its top is cut away (and with it the names of its corner and edges), or it is made there.
+        for block in ["stays", "moves", "is cut", "is late"] {
+            if block == "is cut" && !what.starts_with("corner") {
+                continue; // The plane itself fails then.
+            }
+            let at = format!("{what}, the block {block}");
+            let mut doc = Document::new("late plane joint");
+            let [part, base, other] = ["Part", "Base", "Other"].map(|n| doc.add_component(Some(n), 0).unwrap());
+            let occ = |doc: &Document, comp: u64| doc.occurrences.iter().find(|o| o.component == comp).unwrap().id;
+            let (part_occ, base_occ) = (occ(&doc, part), occ(&doc, base));
+            for o in &mut doc.occurrences {
+                o.base_transform = Some(IDENTITY);
+                o.grounded = o.id == base_occ;
+            }
+            let small = ["10 mm", "10 mm", "10 mm"];
+            let cut = |doc: &mut Document, k: u32| {
+                let corner = Vec3::new(f64::from(k) * 12.0 + 2.0, 100.0, 15.0);
+                joint_test_block(doc, other, corner, ["6 mm", "20 mm", "5 mm"], Operation::Cut, None);
+            };
+            joint_test_block(&mut doc, part, Vec3::ZERO, small, Operation::NewBody, Some("P"));
+            joint_test_block(&mut doc, other, Vec3::new(0.0, 100.0, 0.0), ["300 mm", "20 mm", "20 mm"], Operation::NewBody, Some("O"));
+            joint_test_capture(&mut doc, &[1]);
+            if block == "is late" {
+                (0..10).for_each(|k| cut(&mut doc, k));
+            }
+            joint_test_block(&mut doc, 0, Vec3::new(50.0, 0.0, 0.0), small, Operation::NewBody, Some("B"));
+            if block != "is late" {
+                (0..10).for_each(|k| cut(&mut doc, k));
+            }
+
+            // The names as a pick saves them.
+            let mut seed = Model::new();
+            seed.evaluate(&doc);
+            let state = seed.state();
+            let body = state.bodies.iter().find(|b| b.name == "B").unwrap();
+            let edge = |p: Vec3| crate::naming::edge_names_at(body, &[p]).pop().filter(|n| !n.is_empty()).unwrap();
+            let corner = |x: f64, y: f64| {
+                let (in_x, in_y) = (if x > 55.0 { -5.0 } else { 5.0 }, if y > 5.0 { -5.0 } else { 5.0 });
+                let ends = [Vec3::new(x + in_x, y, 10.0), Vec3::new(x, y + in_y, 10.0), Vec3::new(x, y, 5.0)];
+                GeoRef::Vertex { at: Vec3::new(x, y, 10.0), edges: Some(ends.map(edge).to_vec()) }
+            };
+            let middle = |p: Vec3| GeoRef::Snap { of: Box::new(GeoRef::Edge { at: p, name: Some(edge(p)) }), kind: SnapAt::Middle, at: p, end: None };
+            let top = Vec3::new(55.0, 5.0, 10.0);
+            let on_face = |name: String| GeoRef::Face { at: top, name: Some(name), body: None };
+            let through = |point: GeoRef| PlaneRef::ThroughPoint { base: Box::new(PlaneRef::Origin { name: "XY".into() }), point: Box::new(point) };
+            let ground = || GeoRef::Plane { plane: PlaneRef::Origin { name: "XY".into() } };
+            let halfway = |face: GeoRef| PlaneRef::Midplane { a: Box::new(ground()), b: Box::new(face), old_frame: false, other_bisector: false };
+            let box_feature = body.feature;
+            let definition = match what {
+                "corner" | "plane on a plane" => through(corner(50.0, 0.0)),
+                "edge" => through(middle(Vec3::new(55.0, 0.0, 10.0))),
+                "face" => halfway(on_face(crate::naming::face_name_at_body(body, top).unwrap())),
+                "numbered face" => halfway(on_face(format!("F{box_feature}:face:2"))),
+                "three points" => PlaneRef::ThreePoints {
+                    a: Box::new(corner(50.0, 0.0)),
+                    b: Box::new(middle(Vec3::new(60.0, 5.0, 10.0))),
+                    c: Box::new(corner(50.0, 10.0)),
+                },
+                "corner without names" => through(GeoRef::Vertex { at: Vec3::new(50.0, 0.0, 10.0), edges: None }),
+                _ => unreachable!(),
+            };
+            match block {
+                "moves" => {
+                    let moved = FeatureKind::Move {
+                        bodies: vec![BodyName("B".into())],
+                        body_features: Vec::new(),
+                        translate: ["0".into(), "0".into(), "4".into()],
+                        rotate_axis: None,
+                        rotate_about: None,
+                        origin: None,
+                        angle: None,
+                        copy: false,
+                        copy_frames: Vec::new(),
+                        carry: Vec::new(),
+                        leave: Vec::new(),
+                        follows_bodies: None,
+                    };
+                    doc.add_feature(moved, None).unwrap();
+                }
+                "is cut" => joint_test_block(&mut doc, 0, Vec3::new(49.0, -1.0, 6.0), ["12 mm", "12 mm", "6 mm"], Operation::Cut, None),
+                _ => {}
+            }
+            (10..22).for_each(|k| cut(&mut doc, k));
+            let mut level = doc.add_feature(FeatureKind::ConstructionPlane { plane: definition }, Some("Level")).unwrap();
+            if what == "plane on a plane" {
+                let base = Box::new(PlaneRef::Construction { feature: level.into(), placement: None });
+                let on_it = PlaneRef::Offset { base, distance: "2 mm".into() };
+                level = doc.add_feature(FeatureKind::ConstructionPlane { plane: on_it }, Some("Above")).unwrap();
+            }
+            // The part slides along z, from the plane.
+            let plane = Snap::Plane { plane: Box::new(PlaneRef::Construction { feature: level.into(), placement: None }), pick: None, x: None };
+            doc.assembly.joints.push(joint_test_slider(1, JointOrigin::new(0, plane), joint_test_frame(part_occ)));
+
+            let mut model = Model::new();
+            let solves = counted(|| model.evaluate(&doc)).step_joint_solves;
+            let errors: Vec<_> = model.results.iter().filter_map(|r| r.error.as_ref()).collect();
+            // No face has the numbered name, so the plane may fail; the solves before it count.
+            assert!(errors.is_empty() || what == "numbered face", "{at}: {errors:?}");
+            let eager = eager_capture_occurrences(&doc, &model);
+            assert_occurrences_close(model.resolved_occurrences(), &eager, &at);
+            // Before the block is there the plane can't be worked out: those ten cuts solve as before.
+            let most = if block == "is late" { 16 } else { 6 };
+            assert!(if spared { solves <= most } else { solves >= 18 }, "{at}: {solves} solves");
+            if spared && what != "face" {
+                let z = apply_point(&model.resolved_occurrences()[&part_occ], Vec3::ZERO).z.abs();
+                let up = match block {
+                    "moves" => 14.0,
+                    "is cut" => 6.0,
+                    _ => 10.0,
+                };
+                assert!((z - up - 15.0).abs() < 1e-9 || (z - up + 15.0).abs() < 1e-9, "{at}: the part is at {z}");
+            }
+        }
+    }
+}
+
 /// Beside a joint on an origin plane, a change that a solve does read still comes after the solve
 /// that waits for it: of a joint's face on a body that was moved to another component, and of the
 /// bodies of a weld.
