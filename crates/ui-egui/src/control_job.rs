@@ -5287,6 +5287,8 @@ mod tests {
             let request = json!({"commands": [first, step("inspect.clearance", json!({}))]});
             assert_eq!(reads_ahead("engine.batch", &request).len(), 2, "{request}");
         }
+        let request = json!({"commands": [step("pointcloud.deviation", json!({"mesh": "Scan", "body": "Box"}))]});
+        assert_eq!(reads_ahead("engine.batch", &request).len(), 1, "a scan is measured ahead of the batch, on a copy");
     }
 
     /// #32483: a batch with `timings` has the readings it starts with answered on a copy, but a

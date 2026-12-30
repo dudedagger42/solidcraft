@@ -167,6 +167,7 @@ mod tests {
             ("engine.execute", json!({"command": "engine.describe", "params": {"command": "solid.box"}})),
             ("engine.execute", json!({"command": "browser.find", "params": {"text": "Plate"}})),
             ("engine.execute", json!({"command": "component.links", "params": {}})),
+            ("engine.execute", json!({"command": "pointcloud.deviation", "params": {"mesh": "Scan", "body": "Box"}})),
             ("engine.execute", json!({"command": "parameters.export", "params": {"format": "csv"}})),
         ] {
             assert!(reads_only(m, &p), "{m} {p}");
