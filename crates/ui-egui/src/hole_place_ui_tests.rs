@@ -768,6 +768,72 @@ fn edit_holes_on_a_folder_leaves_a_hole_in_its_body_beside_a_touching_one() {
     }
 }
 
+/// #44892: Edit Holes on a folder leaves the holes of a moved or turned part where they are, also
+/// with another part at the place they had before: one picked on the face, one placed with
+/// expressions and one started in free space above the face.
+#[test]
+fn edit_holes_on_a_folder_leaves_the_holes_of_a_moved_part_in_place() {
+    for place in [
+        json!({"translate": [0, 0, -40]}),
+        json!({"translate": [9, 0, 0]}),
+        json!({"axis": [0, 1, 0], "angle": "90 deg", "translate": [70, 5, 0]}),
+        json!({"axis": [0, 0, 1], "angle": "90 deg", "translate": [30, -5, -40]}),
+    ] {
+        let mut h = Harness::new();
+        let block = |name: &str| json!({"corner": [0, 0, 0], "length": 46, "width": 32, "height": 18, "operation": "new", "body_name": name});
+        h.app.run("parameters.add", json!({"name": "u", "expression": "30 mm"})).unwrap();
+        // The other part stands where the first two moves leave room for it.
+        h.app.run("component.create", json!({"name": "Rest", "grounded": false})).unwrap();
+        h.app.run("solid.box", block("Rest")).unwrap();
+        h.app.run("component.activate", json!({"component": "root"})).unwrap();
+        h.app.run("component.create", json!({"name": "Drilled", "grounded": false})).unwrap();
+        h.app.run("solid.box", block("Drill")).unwrap();
+        for (name, hole) in [
+            ("Picked", json!({"position": [13, 9, 18], "depth": 7})),
+            ("Written", json!({"position": ["u", "9 mm", "18 mm"], "depth": 7})),
+            ("Free", json!({"position": [13, 23, 25], "direction": [0, 0, -1], "depth": 12})),
+        ] {
+            let mut hole = hole;
+            hole["diameter"] = json!(5);
+            hole["targets"] = json!(["Drill"]);
+            hole["name"] = json!(name);
+            h.app.run("solid.hole", hole).unwrap();
+        }
+        h.app.run("component.activate", json!({"component": "root"})).unwrap();
+        let mut moved = place.clone();
+        moved["occurrence"] = json!("Drilled:1");
+        h.app.run("occurrence.move", moved).unwrap();
+        h.app.run("timeline.group", json!({"name": "Holes", "features": ["Picked", "Written", "Free"]})).unwrap();
+        h.settle();
+        // Each hole's body, middle and direction as the model shows them, and its diameter.
+        let shown = |h: &mut Harness| {
+            let reply = h.app.run("inspect.holes", json!({})).unwrap();
+            let number = |v: &serde_json::Value| (v.as_f64().unwrap() * 1e6).round() / 1e6 + 0.0;
+            let mut holes: Vec<(String, Vec<f64>, f64)> = (reply["holes"].as_array().unwrap().iter())
+                .map(|hole| {
+                    let at = ["center", "axis"].iter().flat_map(|key| hole[*key].as_array().unwrap()).map(number).collect();
+                    (hole["body"].as_str().unwrap().to_string(), at, number(&hole["diameter"]))
+                })
+                .collect();
+            holes.sort_by(|a, b| a.1.iter().zip(&b.1).map(|(x, y)| x.total_cmp(y)).find(|o| o.is_ne()).unwrap_or(std::cmp::Ordering::Equal));
+            holes
+        };
+        let before = shown(&mut h);
+        assert!(before.len() == 3 && before.iter().all(|(body, _, wide)| body == "Drill" && *wide == 5.0), "{place}: {before:?}");
+        h.step(&json!({"call": "ui.editFolder", "params": {"folder": "Holes"}})).unwrap();
+        h.frames(3);
+        match h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            Some(Kind::Hole { diameter, .. }) => *diameter = "8 mm".into(),
+            _ => panic!("the Hole dialog is open"),
+        }
+        h.step(&json!({"click": {"handle": "dialog:ok"}})).unwrap();
+        h.settle();
+        assert!(h.app.dialog.is_none(), "{place}: {:?}", h.app.dialog.as_ref().map(|d| &d.error));
+        let by_hand: Vec<_> = before.into_iter().map(|(body, at, _)| (body, at, 8.0)).collect();
+        assert_eq!(shown(&mut h), by_hand, "{place}");
+    }
+}
+
 /// #17948: a folder of clearance holes opens as one, and a new bolt size sizes each hole and its
 /// counterbore for that bolt: ISO 273 normal fit M5 5.5 mm, ISO 4762 M5 (dk 8.5, k 5) with the
 /// 0.5 mm gap Ø9.5 × 5.5. A folder that also holds a hole made from its numbers opens from the

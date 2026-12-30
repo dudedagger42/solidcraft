@@ -137,24 +137,41 @@ pub(crate) fn commands(app: &SolveApp, d: &Dialog, edited: Vec<(String, Value)>)
         // A hole at a point keeps the point it was made at: its edit dialog finds the face there
         // in the model before the hole (History rolled back to it), which this one is not.
         if let Some(f) = app.session.doc.feature(id)
-            && let solidcraft_engine::doc::FeatureKind::Hole { points: None, position, at, .. } = &f.kind
+            && let solidcraft_engine::doc::FeatureKind::Hole { points: None, position, position_in_component, at, .. } = &f.kind
         {
+            let s = &app.session;
+            let home = crate::dialogs::hole_home(s, f, position.0);
+            // The edit reads numbers where the model shows them, and the hole keeps them in the
+            // frame of the body it was picked on, or of its component for a place in free space.
             let place = match at {
-                Some(exprs) => json!(exprs.iter().map(|e| e.as_str()).collect::<Vec<_>>()),
-                None => json!([position.0.x, position.0.y, position.0.z]),
+                Some(exprs) => {
+                    let mut exprs = exprs.clone();
+                    // Expressions picked on a body are read in its frame as they are.
+                    if *position_in_component {
+                        solidcraft_engine::doc::map_point_expr(&crate::dialogs::feature_frame(s, f.component), &mut exprs);
+                    }
+                    json!(exprs.iter().map(|e| e.as_str()).collect::<Vec<_>>())
+                }
+                None => {
+                    let frame =
+                        if *position_in_component { crate::dialogs::feature_frame(s, f.component) } else { picked_frame(app, f, home.as_deref()) };
+                    let p = solidcraft_engine::doc::apply_point(&frame, position.0);
+                    json!([p.x, p.y, p.z])
+                }
             };
             params.insert("position".into(), place);
             // The body under that pick can be the one touching the hole's body there, as the hole's
             // mouth is open in this model: the hole's own is named instead.
-            // (A body shown away from where it was made has the place in its own frame, not in the
-            // one a body named here is read in.)
+            // (Expressions, and a place in free space, of a body shown away from where it was made
+            // are not in the frame a body named here is read in.)
             params.remove("face_body");
             let st = app.session.model.state();
             let as_made = |name: &String| {
                 let frames = app.session.doc.body_frames(&st);
                 frames.iter().find(|(shown, ..)| shown == name).is_none_or(|(_, _, _, m)| *m == solidcraft_engine::doc::IDENTITY)
             };
-            if let Some(home) = crate::dialogs::hole_home(&app.session, f, position.0).filter(as_made) {
+            let numbers_on_body = at.is_none() && !*position_in_component;
+            if let Some(home) = home.filter(|name| numbers_on_body || as_made(name)) {
                 params.insert("face_body".into(), json!(home));
             }
         }
@@ -202,6 +219,16 @@ pub(crate) fn commands(app: &SolveApp, d: &Dialog, edited: Vec<(String, Value)>)
         out.push((cmd, redefine));
     }
     Ok(out)
+}
+
+/// Where the model shows the frame hole `f` keeps its picked place in: that of the body it goes
+/// into (`home`), else of the first body it cuts.
+fn picked_frame(app: &SolveApp, f: &solidcraft_engine::doc::Feature, home: Option<&str>) -> solidcraft_engine::doc::Mat {
+    let st = app.session.model.state();
+    let cut = solidcraft_engine::doc::hole_target_names(&st, f);
+    let frames = app.session.doc.body_frames_with_source(&st);
+    let of_home = home.and_then(|home| frames.iter().find(|(shown, ..)| shown == home));
+    of_home.or_else(|| frames.iter().find(|(_, own, ..)| cut.contains(own))).map_or(solidcraft_engine::doc::IDENTITY, |(.., frame)| *frame)
 }
 
 /// The line the folder dialog shows over its fields.
