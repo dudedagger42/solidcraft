@@ -13674,16 +13674,16 @@ fn feature_commands(app: &SolveApp, d: &Dialog, preview: bool) -> Result<Vec<(St
                     let snapped = if kept.is_none() && !keep_position { single_hole_point(app, d, x) } else { None };
                     places.extend(face_point(x).map(|p| match snapped {
                         Some((sk, id)) => json!({"sketch": sk, "points": [id], "single": true}),
-                        None => on_picked_body(json!({ "position": kept.or_else(|| curved_face_point(s, x)).unwrap_or(p) }), x),
+                        None => json!({ "position": kept.or_else(|| curved_face_point(s, x)).unwrap_or(p) }),
                     }));
                 }
                 // Reference edges (#37) place the one hole by its distances from them, from where
                 // it was picked.
                 let references = crate::hole_refs::params(d);
                 if !references.is_empty() {
-                    let at = sels(d, 0).iter().find_map(|x| face_point(x).map(|at| (x, at)));
+                    let at = sels(d, 0).iter().find_map(face_point);
                     match (places.as_mut_slice(), at) {
-                        ([place], Some((x, at))) => *place = on_picked_body(json!({"position": at, "references": references}), x),
+                        ([place], Some(at)) => *place = json!({"position": at, "references": references}),
                         _ => return Err("reference edges place one hole: pick one place on the face".into()),
                     }
                 }
@@ -20071,17 +20071,6 @@ fn curved_face_point(s: &Session, x: &Sel) -> Option<Value> {
 /// Where a face was picked.
 fn face_point(x: &Sel) -> Option<Value> {
     if let Sel::Face { point, .. } = x { Some(pt(*point)) } else { None }
-}
-
-/// The place of a hole picked on face `x`, naming the body picked: where parts touch, the place
-/// alone lies on both, and the hole went into the first of them in the model (#44853).
-fn on_picked_body(mut place: Value, x: &Sel) -> Value {
-    if let Sel::Face { body, .. } = x
-        && !body.is_empty()
-    {
-        place["face_body"] = json!(body);
-    }
-    place
 }
 
 #[cfg(test)]
