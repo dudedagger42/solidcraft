@@ -1642,15 +1642,18 @@ pub(super) fn add_feature_in(s: &mut Session, p: &Value, kind: FeatureKind, worl
     stable_profiles(s, &mut kind, exact_regions(p))?;
     stable_patch_loops(s, &mut kind);
     // Blends remember where their edges sat, to find them again after upstream edits.
-    let (mut refs, names) = match &kind {
+    let (refs, names) = match &kind {
         FeatureKind::Fillet { edges, body, .. } | FeatureKind::Chamfer { edges, body, .. } | FeatureKind::Dogbone { edges, body, .. }
             if !edges.is_empty() =>
         {
             let st = s.model.state();
-            (
-                solidcraft_doc::edge_refs(&st, body, &solidcraft_doc::plain(edges)),
-                solidcraft_doc::edge_names_for(&st, body, &solidcraft_doc::plain(edges)),
-            )
+            let mut refs = solidcraft_doc::edge_refs(&st, body, &solidcraft_doc::plain(edges));
+            let mut names = solidcraft_doc::edge_names_for(&st, body, &solidcraft_doc::plain(edges));
+            // Redefined, as OK in the edit window does: an edge in pieces now keeps its name (#44567).
+            if let Some(old) = s.redefining.and_then(|id| s.doc.feature(id)) {
+                solidcraft_doc::keep_names_in_pieces(&st, old, &kind, &mut refs, &mut names);
+            }
+            (refs, names)
         }
         // A path along a body's edges follows each edge by name, as a blend does (#35212).
         kind if kind.edge_path().is_some() => (Vec::new(), solidcraft_doc::edge_path_names(&s.doc, &s.model.state(), s.active_component, kind)),
@@ -1695,18 +1698,13 @@ pub(super) fn add_feature_in(s: &mut Session, p: &Value, kind: FeatureKind, worl
         _ => (Vec::new(), Vec::new()),
     };
     // A hem or path flange redefined keeps the names of the picks it leaves where they were, so
-    // the edit window never moves it by sending its saved points back (#31498). A blend keeps the
-    // name of an edge that is in pieces now (#44567).
+    // the edit window never moves it by sending its saved points back (#31498).
     let names = match s.redefining.and_then(|id| s.doc.feature(id)) {
         // A patch whose loop is sent as it was saved keeps that loop (#41739).
         Some(old) if matches!(kind, FeatureKind::Patch { .. }) => {
             solidcraft_doc::patch_names_kept(&s.doc, &s.model.state(), s.active_component, old, &kind, names)
         }
-        Some(old) => {
-            let mut names = super::edit::sheet_pick_names(old, &kind, names);
-            solidcraft_doc::keep_names_in_pieces(&s.model.state(), old, &kind, &mut refs, &mut names);
-            names
-        }
+        Some(old) => super::edit::sheet_pick_names(old, &kind, names),
         None => names,
     };
     let face_names = {
