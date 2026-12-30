@@ -652,6 +652,50 @@ fn offset_plane_on_a_moved_face_keeps_its_through_point_when_edited() {
     assert!(after.normal().dist(before.normal()) < 1e-8);
 }
 
+/// #44890: an Offset Plane, a Midplane and a Mirror on faces of a moved part open on that part and
+/// stay with it, though a part made earlier has the same faces in its own frame and stands elsewhere.
+#[test]
+fn planes_on_a_moved_parts_faces_are_not_moved_to_another_part_when_edited() {
+    let made = [
+        ("construct.plane.offset", json!({"base": {"face": [20, 15, 25]}, "offset": 3, "name": "Edited"}), 0),
+        ("construct.plane.midplane", json!({"a": {"face": [20, 15, 25]}, "b": {"face": [20, 15, 5]}, "name": "Edited"}), 0),
+        ("solid.mirror", json!({"bodies": ["Body2"], "plane": {"face": [40, 15, 15]}, "operation": "new", "name": "Edited"}), 1),
+    ];
+    for (command, params, input) in made {
+        let mut app = app_with(json!([
+            {"command":"component.create","params":{"name":"First","grounded":false}},
+            {"command":"solid.box","params":{"length":40,"width":30,"height":20}},
+            {"command":"component.activate","params":{"component":"root"}},
+            {"command":"occurrence.move","params":{"occurrence":"First:1","translate":[200,0,0]}},
+            {"command":"component.create","params":{"name":"Second","grounded":false}},
+            {"command":"solid.box","params":{"length":40,"width":30,"height":20}},
+            {"command":"component.activate","params":{"component":"root"}},
+            {"command":"occurrence.move","params":{"occurrence":"Second:1","translate":[0,0,5]}},
+            {"command":"component.activate","params":{"component":"Second"}},
+            {"command":command,"params":params}
+        ]));
+        let id = app.session.doc.find_feature("Edited").unwrap().id;
+        let placed = |app: &crate::SolveApp| {
+            let planes = solidcraft_engine::view::construction_planes(&app.session).into_iter().map(|(_, _, p)| (p.origin, p.normal()));
+            let bodies = app.session.world_state().unwrap().bodies.iter().map(|b| (b.mesh_bounds().min, b.mesh_bounds().max)).collect::<Vec<_>>();
+            planes.chain(bodies).collect::<Vec<_>>()
+        };
+        let before = placed(&app);
+        let d = crate::dialogs::for_feature(&app, id, None).unwrap();
+        for item in d.inputs[input].items.iter().chain(d.inputs[1].items.iter().filter(|_| command.ends_with("midplane"))) {
+            assert!(matches!(item, Sel::Face { body, .. } if body == "Body2"), "{command}: {item:?}");
+        }
+        assert!(!d.inputs[input].items.is_empty(), "{command} opens with its face");
+        let (redefine, params) = apply_commands(&app, &d).unwrap().remove(0);
+        app.session.execute(&redefine, &params).unwrap();
+        let after = placed(&app);
+        assert_eq!(before.len(), after.len(), "{command}");
+        for (b, a) in before.iter().zip(&after) {
+            assert!(b.0.dist(a.0) < 1e-6 && b.1.dist(a.1) < 1e-6, "{command} stays in place: {before:?} -> {after:?}");
+        }
+    }
+}
+
 #[test]
 fn feature_pattern_controls_preview_without_committing_and_cancel_cleanly() {
     for command in ["solid.pattern.rectangular", "solid.pattern.circular"] {
