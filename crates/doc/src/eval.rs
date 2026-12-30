@@ -14635,9 +14635,12 @@ pub(super) struct CaptureStepper {
     joint_components: std::collections::HashSet<u64>,
     joint_sketches: std::collections::HashSet<u64>,
     joint_construct: std::collections::HashSet<u64>,
-    /// Construction planes joints are on whose definition reads the model: it is read, from any body,
-    /// while the plane is not built ([`DatumSide::on_model`]).
+    /// Construction planes joints are on that are read from the model while they are not built
+    /// (suppressed, failed): until then any body can change them.
     joint_planes_on_model: std::collections::HashSet<u64>,
+    /// In a design with a joint on a plane or axis: the features that made the faces the joints are
+    /// on. A solve finds such a face on any body, one moved to another component too.
+    joint_face_makers: std::collections::BTreeSet<u64>,
     any_component_dirty: bool,
     any_sketch_dirty: bool,
     any_construct_dirty: bool,
@@ -14656,17 +14659,37 @@ struct DatumSide<'a> {
     occurrence: Option<u64>,
     /// The construction features it reads as they were built.
     built: &'a mut std::collections::HashSet<u64>,
-    /// Those of them whose definition, read while they are not built, is on geometry or a placement.
+    /// See [`CaptureStepper::joint_planes_on_model`].
     on_model: &'a mut std::collections::HashSet<u64>,
 }
 
 impl DatumSide<'_> {
-    /// Whether a side on `plane` can change with any step: it reads geometry, or a placement a solve
-    /// moves. The root's side on a plane of the design, a part's side on that part's own datum and a
-    /// built construction plane stay where they are on the part.
+    /// Whether the side can change with any step: it reads geometry, or where a solve puts a part.
+    /// The root's side on a plane of the design, a part's side on that part's own datum or origin
+    /// axis, and a built construction plane or axis stay where they are on the part.
+    fn changes(&mut self, snap: &crate::joints::Snap) -> bool {
+        use crate::joints::{AxisRef, AxisTarget, Snap};
+        match snap {
+            Snap::Plane { plane, .. } => self.plane_changes(plane, 0),
+            Snap::Axis { axis, .. } => match axis.as_ref() {
+                AxisRef::Name(_) | AxisRef::Target(AxisTarget::Origin { .. }) => false,
+                AxisRef::Target(AxisTarget::Datum { datum }) => !self.own_datum(datum),
+                AxisRef::Target(AxisTarget::Construction { feature }) => {
+                    self.built.insert(feature.0);
+                    false
+                }
+                AxisRef::Target(AxisTarget::Geo { .. }) => true,
+            },
+            _ => true,
+        }
+    }
+
     fn plane_changes(&mut self, plane: &PlaneRef, depth: usize) -> bool {
+        // Any plane but a datum or a construction plane itself is one of the design, which a part's
+        // side reads from where the part stands.
+        let in_design = self.occurrence.is_some_and(|o| o != 0);
         match plane {
-            PlaneRef::Origin { .. } | PlaneRef::Custom { .. } | PlaneRef::Placed { .. } => self.occurrence.is_some_and(|o| o != 0),
+            PlaneRef::Origin { .. } | PlaneRef::Custom { .. } | PlaneRef::Placed { .. } => in_design,
             PlaneRef::Datum { datum } => !self.own_datum(datum),
             PlaneRef::Construction { feature, .. } => {
                 self.built.insert(feature.0);
@@ -14679,27 +14702,18 @@ impl DatumSide<'_> {
                 }
                 false
             }
-            PlaneRef::Offset { base, .. } | PlaneRef::Flipped { base, .. } if depth <= 32 => self.plane_changes(base, depth + 1),
+            PlaneRef::Offset { base, .. } | PlaneRef::Flipped { base, .. } if depth <= 32 => self.plane_changes(base, depth + 1) || in_design,
             _ => true,
         }
     }
 
-    /// [`Self::plane_changes`] for a side on `axis`; an origin axis is the side's own component's.
-    fn axis_changes(&mut self, axis: &crate::joints::AxisRef) -> bool {
-        use crate::joints::{AxisRef, AxisTarget};
-        match axis {
-            AxisRef::Name(_) | AxisRef::Target(AxisTarget::Origin { .. }) => false,
-            AxisRef::Target(AxisTarget::Datum { datum }) => !self.own_datum(datum),
-            AxisRef::Target(AxisTarget::Construction { feature }) => {
-                self.built.insert(feature.0);
-                false
-            }
-            AxisRef::Target(AxisTarget::Geo { .. }) => true,
-        }
-    }
-
+    /// Whether `datum` is of the very placement the side is on, not of another one of the same part.
     fn own_datum(&self, datum: &crate::construct::DatumRef) -> bool {
-        self.occurrence.is_some_and(|o| datum.path.last().copied().unwrap_or(0) == o)
+        match self.occurrence {
+            None => false,
+            Some(0) => datum.path.is_empty(),
+            Some(o) => self.doc.occurrence_path(o).is_some_and(|path| path == datum.path),
+        }
     }
 }
 
@@ -14757,6 +14771,8 @@ impl CaptureStepper {
             let mut joint_sketches = std::collections::HashSet::new();
             let mut joint_construct = std::collections::HashSet::new();
             let mut joint_planes_on_model = std::collections::HashSet::new();
+            let mut joint_face_makers = std::collections::BTreeSet::new();
+            let mut on_datum = false;
             let mut any_component_dirty = false;
             let mut any_sketch_dirty = false;
             let mut any_construct_dirty = false;
@@ -14807,20 +14823,19 @@ impl CaptureStepper {
                                     }
                                 }
                                 crate::joints::Snap::Plane { x, .. } | crate::joints::Snap::Axis { x, .. } => {
-                                    if x.as_ref().is_some_and(|x| !matches!(x, crate::joints::XRef::Dir(_))) {
+                                    if x.as_ref().is_some_and(|x| !x.geometry_names().is_empty()) {
                                         note_comp(&mut joint_components, &mut any_component_dirty);
                                     }
+                                    on_datum = true;
                                     let mut side = DatumSide {
                                         doc: &d,
                                         occurrence: Some(o.occurrence),
                                         built: &mut joint_construct,
                                         on_model: &mut joint_planes_on_model,
                                     };
-                                    let changes = match snap {
-                                        crate::joints::Snap::Plane { plane, .. } => side.plane_changes(plane, 0),
-                                        crate::joints::Snap::Axis { axis, .. } => side.axis_changes(axis),
-                                        _ => true,
-                                    } || !o.inside.is_empty();
+                                    // A weld holds the parts of any of its bodies where they stand
+                                    // when it is first solved.
+                                    let changes = side.changes(snap) || !o.inside.is_empty() || !d.welds.is_empty();
                                     any_component_dirty |= changes;
                                     any_sketch_dirty |= changes;
                                     any_construct_dirty |= changes;
@@ -14830,6 +14845,18 @@ impl CaptureStepper {
                         record_snap(&o.snap);
                         if let crate::joints::Snap::BetweenFaces { snap: Some(inner), .. } = &o.snap {
                             record_snap(inner);
+                        }
+                    }
+                }
+            }
+            if on_datum {
+                for j in d.assembly.joints.iter().filter(|j| !j.suppressed) {
+                    for name in [&j.a, &j.b].into_iter().flat_map(|o| o.snap.face_names()) {
+                        match crate::persistent_name::made_by(name) {
+                            Some(maker) => {
+                                joint_face_makers.insert(maker);
+                            }
+                            None => any_component_dirty = true,
                         }
                     }
                 }
@@ -14851,6 +14878,7 @@ impl CaptureStepper {
                 joint_sketches,
                 joint_construct,
                 joint_planes_on_model,
+                joint_face_makers,
                 any_component_dirty,
                 any_sketch_dirty,
                 any_construct_dirty,
@@ -15015,6 +15043,18 @@ impl CaptureStepper {
             } else {
                 JointInputChange::None
             };
+            if body_change == JointInputChange::None && !self.joint_face_makers.is_empty() {
+                // Only of the bodies this step changed are the names looked at.
+                let (before, after) = (a.bodies_by_name(), b.bodies_by_name());
+                let kept = |x: &ModelBody| before.get(x.name.as_str()).zip(after.get(x.name.as_str())).is_some_and(|(x, y)| same_body(x, y));
+                let holds = |x: &ModelBody| {
+                    let names = crate::naming::names(x);
+                    self.joint_face_makers.iter().any(|maker| names.answers_to(*maker))
+                };
+                let ai = a.bodies.iter().filter(|x| !kept(x) && holds(x));
+                let bi = b.bodies.iter().filter(|y| !kept(y) && holds(y));
+                body_change = diff_iter(ai, bi, same_body);
+            }
             if body_change == JointInputChange::None && !self.all_joints_resolved && a.bodies.len() != b.bodies.len() {
                 body_change = JointInputChange::Added;
             }
