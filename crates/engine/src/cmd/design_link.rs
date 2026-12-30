@@ -225,13 +225,6 @@ pub(super) fn located(doc: &mut Document, from: Option<&str>) {
     if let Some(changed) = fonts {
         *doc = changed;
     }
-    // So is the file a point cloud is read from again (#44829).
-    for cloud in &mut doc.point_clouds {
-        if let Some(whole) = whole_cloud(from, &cloud.source) {
-            solidcraft_bookmarks::restore(Path::new(&whole));
-            cloud.source = whole;
-        }
-    }
 }
 
 /// `design`'s link paths as its file at `to` keeps them, its paths taken against `from`
@@ -240,43 +233,6 @@ pub(super) fn filed(design: &mut Cow<'_, Document>, from: Option<&str>, to: &str
     map_paths(design, |path| rebase(path, from, to));
     let base = base_dir(Some(to));
     font_paths_through(design, |font| kept_font(base.as_deref(), font));
-    let kept: Vec<Option<String>> = design.point_clouds.iter().map(|cloud| kept_cloud(&cloud.source, from, to)).collect();
-    if kept.iter().any(Option::is_some) {
-        for (cloud, kept) in design.to_mut().point_clouds.iter_mut().zip(kept) {
-            if let Some(kept) = kept {
-                cloud.source = kept;
-            }
-        }
-    }
-}
-
-/// Whether the path of a point cloud's file stays as it is spelled: none, or one that is whole on a
-/// system other than this one (a drive's path off Windows, one from the root on it), which names no
-/// file here. In a browser they all do: it can't read a desktop design's files, and its own names
-/// say nothing about anyone's folders.
-fn cloud_path_stays(path: &str) -> bool {
-    let drive = matches!(path.as_bytes(), [letter, b':', b'/' | b'\\', ..] if letter.is_ascii_alphabetic());
-    let elsewhere = !Path::new(path).is_absolute() && (drive || path.starts_with(['/', '\\']));
-    cfg!(target_arch = "wasm32") || path.is_empty() || elsewhere
-}
-
-/// The file of a point cloud as the design keeps it in memory: a path relative to the design's
-/// folder is made whole against it. `None`: it stays as it is.
-fn whole_cloud(design: Option<&str>, source: &str) -> Option<String> {
-    if cloud_path_stays(source) || !Path::new(source).is_relative() {
-        return None;
-    }
-    base_dir(design)?;
-    Some(resolve(design, source).to_string_lossy().into_owned())
-}
-
-/// The file of a point cloud of a design saved at `from` as its file at `to` keeps it: relative to
-/// its folder, as a link's path, where the two share a root. `None`: it stays as it is.
-fn kept_cloud(source: &str, from: Option<&str>, to: &str) -> Option<String> {
-    if cloud_path_stays(source) {
-        return None;
-    }
-    Some(rebase(source, from, to)).filter(|kept| kept != source)
 }
 
 /// A font file path of a sketch text as the design keeps it in memory: relative to the design's
