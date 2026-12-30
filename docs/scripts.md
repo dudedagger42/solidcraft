@@ -59,6 +59,17 @@ the script. `eval` (also called `inspect`) still writes its report. The
 sketch's timeline entry includes the warning. `--quiet` silences stdout
 and leaves the warning on stderr.
 
+## A sketch that stays in its old place
+
+A parameter change can move the model so far that a later sketch, which projects its edges, can't follow:
+its constraints conflict. The sketch then keeps its old shape, and what is built on it, such as a hole, may
+be in the wrong place although no feature fails. `run` and `eval` name each such sketch on stderr, with or
+without `--quiet`. The exit status stays the same, and the files are written.
+
+```text
+Arms: warning: the sketch constraints conflict (k1, k2, k3, k4); the sketch keeps its old shape, so what is built on it may be in the wrong place
+```
+
 ## Stop on an import warning
 
 A STEP file can load even when the reader has to leave out a solid. By default,
