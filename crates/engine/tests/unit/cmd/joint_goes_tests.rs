@@ -319,11 +319,11 @@ fn a_part_stays_when_its_joint_goes_with_another_parts_step() {
 }
 
 /// Plate, turned by the hinge, and Stem welded to it: when the weld goes, Stem stays where the plate
-/// has carried it since the capture.
+/// has carried it since the capture, by a drive or by a parameter.
 #[test]
 fn a_welded_part_stays_when_its_weld_goes() {
     let mut failed = Vec::new();
-    for way in ["weld.delete", "weld.suppress"] {
+    for (way, by) in [("weld.delete", "drive"), ("weld.suppress", "drive"), ("weld.delete", "parameter"), ("weld.suppress", "parameter")] {
         let mut s = crate::session();
         boxed(&mut s, "Base", json!("root"), [0.0, 0.0, 0.0]);
         for (name, size, corner) in [("Plate", [100, 60, 8], [30, -30, 0]), ("Stem", [100, 8, 40], [30, -4, 8])] {
@@ -344,20 +344,30 @@ fn a_welded_part_stays_when_its_weld_goes() {
         hinge(&mut s, json!("Plate:1"));
         let place = |s: &Session| s.doc.occurrences.iter().find(|o| o.name == "Stem:1").unwrap().transform;
         let start = place(&s);
-        drive(&mut s, 90.0);
-        run(&mut s, "component.capture_position", json!({}));
+        if by == "drive" {
+            drive(&mut s, 90.0);
+            run(&mut s, "component.capture_position", json!({}));
+        } else {
+            run(&mut s, "parameters.add", json!({"name": "turn", "expression": "90 deg"}));
+            let id = s.doc.assembly.joints[0].id;
+            run(&mut s, "component.capture_position", json!({"joints": [{"joint": id, "values": [0], "exprs": ["turn"]}]}));
+        }
         let captured = place(&s);
-        assert!(solidcraft_doc::joints::placement_moved(&start, &captured), "the weld carries Stem");
-        drive(&mut s, 120.0);
+        assert!(solidcraft_doc::joints::placement_moved(&start, &captured), "{by}: the weld carries Stem");
+        if by == "drive" {
+            drive(&mut s, 120.0);
+        } else {
+            run(&mut s, "parameters.change", json!({"name": "turn", "expression": "120 deg"}));
+        }
         let before = places(&s);
-        assert!(solidcraft_doc::joints::placement_moved(&captured, &place(&s)), "and carries it on");
+        assert!(solidcraft_doc::joints::placement_moved(&captured, &place(&s)), "{by}: and carries it on");
         let weld = s.doc.welds[0].id;
         let params = if way == "weld.delete" { json!({"id": weld}) } else { json!({"ids": [weld], "suppressed": true}) };
         run(&mut s, way, params);
         let mut check = |s: &Session, when: &str| {
             for ((name, was), (_, now)) in before.iter().zip(places(s)) {
                 if solidcraft_doc::joints::placement_moved(was, &now) {
-                    failed.push(format!("{way}, {when}: {name} was at {was:?} and is at {now:?}"));
+                    failed.push(format!("{way}, {by}, {when}: {name} was at {was:?} and is at {now:?}"));
                 }
             }
         };
