@@ -69,7 +69,7 @@ fn main() -> ExitCode {
         }
     };
     // Held until this launcher ends.
-    let _job = bundle_job::holding(&child);
+    let _job = bundle_job::holding;
     match child.wait() {
         // The app's own code, also an NTSTATUS such as STATUS_CONTROL_C_EXIT after Ctrl+C.
         Ok(status) => std::process::exit(status.code().unwrap_or(1)),
