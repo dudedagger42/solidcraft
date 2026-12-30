@@ -1219,7 +1219,7 @@ fn unlock(s: &mut Session, p: &Value) -> Result<Value> {
         };
         return Err(bad(cmd, why));
     }
-    capture_moves_of_holds_going(s, &gone, group)?;
+    capture_moves_of_holds_going(s, &gone, group, &[])?;
     let doc = s.doc_mut();
     doc.assembly.rigid_groups.retain(|g| Some(g.id) != group);
     doc.assembly.joints.retain(|j| !gone.contains(&j.id));
@@ -2638,14 +2638,16 @@ pub(crate) fn capture_joint_move(s: &mut Session, before: &Document) -> Result<(
     Ok(())
 }
 
-/// The parts with a timeline start that would stand elsewhere without the joints `ids` and the rigid
-/// group `group`: the design is placed as it would be then, by the timeline and the joints that stay.
+/// The parts with a timeline start that would stand elsewhere without the joints `ids`, the rigid
+/// group `group` and the welds `welds`: the design is placed as it would be then, by the timeline and
+/// the joints that stay.
 /// The solver answers, not the ends the joints name, because it moves more than those: the assembly a
 /// joined part is held in by a rigid group, or the copy of it the joint is on (#43507). A mirrored
 /// part follows its source.
-fn parts_let_go(s: &Session, ids: &[u64], group: Option<u64>) -> BTreeSet<u64> {
+fn parts_let_go(s: &Session, ids: &[u64], group: Option<u64>, welds: &[u64]) -> BTreeSet<u64> {
     let mut doc = (*s.doc).clone();
     doc.assembly.rigid_groups.retain(|g| Some(g.id) != group);
+    doc.welds.retain(|w| !welds.contains(&w.id));
     super::joints::delete_joints(&mut doc, ids);
     let Ok((alone, _)) = doc.replay_occurrence_transforms() else { return BTreeSet::new() };
     for o in doc.occurrences.iter_mut().filter(|o| o.base_transform.is_some()) {
@@ -2677,17 +2679,25 @@ pub(crate) fn captures_of(doc: &Document, ids: &[u64]) -> BTreeSet<u64> {
 /// before they are deleted or suppressed. Without them the timeline alone places the parts it has a
 /// start for, and an uncaptured move would be lost: the part would jump back. Returns whether it did.
 pub(crate) fn capture_moves_of_joints_going(s: &mut Session, ids: &[u64]) -> Result<bool> {
-    capture_moves_of_holds_going(s, ids, None)
+    capture_moves_of_holds_going(s, ids, None, &[])
 }
 
-/// [`capture_moves_of_joints_going`] where the rigid group `group` goes with the joints `ids`, or alone.
-fn capture_moves_of_holds_going(s: &mut Session, ids: &[u64], group: Option<u64>) -> Result<bool> {
-    if (ids.is_empty() && group.is_none()) || s.doc.occurrences.iter().all(|o| o.base_transform.is_none()) {
+/// [`capture_moves_of_joints_going`] for the welds `ids`, which hold parts together as joints do. One
+/// that is suppressed holds nothing.
+pub(crate) fn capture_moves_of_welds_going(s: &mut Session, ids: &[u64]) -> Result<bool> {
+    let welds: Vec<u64> = s.doc.welds.iter().filter(|w| !w.suppressed && ids.contains(&w.id)).map(|w| w.id).collect();
+    capture_moves_of_holds_going(s, &[], None, &welds)
+}
+
+/// [`capture_moves_of_joints_going`] where the rigid group `group` or the welds `welds` go with the
+/// joints `ids`, or alone.
+fn capture_moves_of_holds_going(s: &mut Session, ids: &[u64], group: Option<u64>, welds: &[u64]) -> Result<bool> {
+    if (ids.is_empty() && group.is_none() && welds.is_empty()) || s.doc.occurrences.iter().all(|o| o.base_transform.is_none()) {
         return Ok(false);
     }
     s.flush_deferred_edits();
     let (mut parts, mut chain) = crate::occurrences::chain_of(&s.doc, &s.doc.assembly.joints, &ids.iter().copied().collect());
-    let let_go = parts_let_go(s, ids, group);
+    let let_go = parts_let_go(s, ids, group, welds);
     // A joint on a part of the group placed the whole of it: what it did is kept with it.
     let members = s.doc.assembly.rigid_groups.iter().filter(|g| Some(g.id) == group).flat_map(|g| &g.members);
     let placed: BTreeSet<u64> = let_go.iter().chain(members).copied().collect();
@@ -2746,6 +2756,11 @@ fn record_what_joints_carried(s: &mut Session, parts: &BTreeSet<u64>) -> bool {
         let mut names = names_by_move(moves, param_names);
         let mut places = move_places(moves);
         for (occurrence, from, step) in carried {
+            // A move typed as an expression goes on following it: only what comes after it is joined.
+            let mine = places.entry(occurrence).or_default();
+            if let Some(typed) = mine.iter().rposition(|&i| moves.get(i).is_some_and(is_typed)) {
+                mine.drain(..=typed);
+            }
             merge_move(moves, &mut names, &mut places, step, occurrence, &from, &vals);
         }
         *param_names = names_of_moves(moves, names);
@@ -2911,6 +2926,11 @@ fn merge_move(
             names.push(Vec::new());
         }
     }
+}
+
+/// Whether a captured move has an expression, not only numbers.
+fn is_typed(m: &CapturedOccurrenceMove) -> bool {
+    m.translate.iter().chain(m.origin.iter().flatten()).chain(&m.angle).any(|e| !solidcraft_doc::expr::is_literal(e))
 }
 
 /// How many inputs (named values) one captured move has.
