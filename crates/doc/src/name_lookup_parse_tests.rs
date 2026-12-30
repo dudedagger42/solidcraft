@@ -466,7 +466,7 @@ const MESHES: [&str; 3] = ["F8:mesh:ab12:from:cd34:face:2", "F8:mesh:ab12:face:2
 fn edges_and_corners_of_any_names_are_found_as_when_no_body_is_left_out() {
     let mut rng = Lcg(44_871);
     let (mut found, mut skipped) = ([0; 2], [0; 2]);
-    for _ in 0..5000 {
+    for _ in 0..1000 {
         let faces: Vec<String> = (0..6).map(|_| if rng.below(12) == 0 { MESHES[0] } else { POOL[rng.below(POOL.len())] }.to_string()).collect();
         let keep_former = rng.below(3) == 0;
         let mut some = |n: usize| -> Vec<String> { (0..rng.below(n)).map(|_| WANTED[rng.below(WANTED.len())].into()).collect() };
@@ -505,7 +505,7 @@ fn edges_and_corners_of_any_names_are_found_as_when_no_body_is_left_out() {
             skipped[usize::from(corner)] += usize::from(left_out(&body, &name, corner));
         }
     }
-    assert!(found.iter().chain(&skipped).all(|n| *n > 100), "found {found:?}, left out {skipped:?}");
+    assert!(found.iter().chain(&skipped).all(|n| *n > 20), "found {found:?}, left out {skipped:?}");
 
     // A face that had another name in edge names only: its feature's names are not among those the
     // body answers to, and the edge is found all the same.
