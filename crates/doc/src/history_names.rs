@@ -257,7 +257,7 @@ pub(crate) fn derive(b: &ModelBody, o: &NamingOrigin, lineage: &Lineage) -> Opti
         None => names,
     };
     let names = match by_saved_picks {
-        Some(then) => keep_earlier_names(names, &then, &by_picks),
+        Some(_) => names,
         None => names,
     };
     let names = match then {
