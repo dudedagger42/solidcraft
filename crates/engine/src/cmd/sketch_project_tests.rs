@@ -9821,10 +9821,15 @@ fn lids_on_a_slotted_ring_with_a_round_hole_build_in_a_0_18_2_design() {
 /// #44656: a pocket made as wide as the plate cuts its top face in two. The projection of that face
 /// is both pieces then, whatever the plate was built by, and the whole face again when the pocket is
 /// narrow again. What is extruded from it follows: it covers the plate's top and nothing over the
-/// pocket.
+/// pocket. Where the sketch holds a curve of the outline, the sketch fails, as it did: it never keeps
+/// the outline of before the cut.
 #[test]
 fn a_projected_face_a_wider_pocket_cuts_in_two_is_projected_as_its_pieces() {
-    for extruded in [false, true] {
+    let narrow = vec![[0, 0], [0, 40], [10, 10], [10, 30], [30, 10], [30, 30], [40, 0], [40, 40]];
+    let two = vec![[0, 0], [0, 10], [0, 30], [0, 40], [40, 0], [40, 10], [40, 30], [40, 40]];
+    // Every step of every case is read before any is judged.
+    let (mut got, mut expected) = (Vec::new(), Vec::new());
+    for (extruded, held) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut s = Session::default();
         run(&mut s, "parameters.add", json!({"name": "W", "expression": "20 mm"}));
         if extruded {
@@ -9844,41 +9849,41 @@ fn a_projected_face_a_wider_pocket_cuts_in_two_is_projected_as_its_pieces() {
         run(&mut s, "sketch.project", json!({"refs": [{"face": [1, 1, 10]}]}));
         run(&mut s, "sketch.finish", json!({}));
         let id = s.doc.find_feature("S").unwrap().id;
-        // The corners the sketch holds of the face, sorted.
-        let corners = |s: &Session| {
-            let error = &s.model.result(id).unwrap().error;
-            assert!(error.is_none(), "extruded {extruded}: {error:?}");
-            let state = s.model.state();
-            let sk = &state.sketch(id).unwrap().sketch;
-            assert!(!sk.links[0].lost);
-            let mut at: Vec<[i64; 2]> =
-                sk.link_points(&sk.links[0].id).into_iter().map(|i| [sk.points[i].pos.x, sk.points[i].pos.y].map(|v| v.round() as i64)).collect();
-            at.sort_unstable();
-            at.dedup();
-            at
-        };
-        let narrow = vec![[0, 0], [0, 40], [10, 10], [10, 30], [30, 10], [30, 30], [40, 0], [40, 40]];
-        let two = vec![[0, 0], [0, 10], [0, 30], [0, 40], [40, 0], [40, 10], [40, 30], [40, 40]];
-        assert_eq!(corners(&s), narrow, "extruded {extruded}");
-        run(&mut s, "solid.extrude", json!({"sketch": "S", "distance": "1 mm", "operation": "new_body", "body_name": "Skin"}));
-        let skin = |s: &mut Session| {
-            let measured = run(s, "inspect.measure", json!({}));
-            measured["bodies"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter(|b| b["name"].as_str().is_some_and(|n| n.starts_with("Skin")))
-                .map(|b| b["volume_mm3"].as_f64().unwrap())
-                .sum::<f64>()
-        };
-        println!("MNC6 extruded {extruded} narrow skin {}", skin(&mut s));
-        run(&mut s, "parameters.change", json!({"name": "W", "expression": "40 mm"}));
-        let warnings: Vec<_> = s.model.results.iter().filter(|r| r.id == id).filter_map(|r| r.warning.clone()).collect();
-        println!("MNC6 warnings {warnings:?} errors {:?}", s.model.results.iter().filter_map(|r| r.error.clone()).collect::<Vec<_>>());
-        println!("MNC6 extruded {extruded} wide skin {}", skin(&mut s));
-        assert_eq!(corners(&s), two, "extruded {extruded}");
-        run(&mut s, "parameters.change", json!({"name": "W", "expression": "20 mm"}));
-        println!("MNC6 extruded {extruded} narrow again skin {}", skin(&mut s));
-        assert_eq!(corners(&s), narrow, "extruded {extruded}");
+        if held {
+            // A curve of the outline made construction is a choice made on that very curve.
+            s.doc_mut().sketch_mut(id).unwrap().curves[0].construction = true;
+            let doc = s.doc.clone();
+            s.model.evaluate(&doc);
+        } else {
+            run(&mut s, "solid.extrude", json!({"sketch": "S", "distance": "1 mm", "operation": "new_body", "body_name": "Skin"}));
+        }
+        for (width, corners, volume) in [("20 mm", &narrow, 1200), ("40 mm", &two, 800), ("20 mm", &narrow, 1200)] {
+            run(&mut s, "parameters.change", json!({"name": "W", "expression": width}));
+            let case = format!("extruded {extruded}, held {held}, W {width}");
+            let error = s.model.results.iter().find_map(|r| r.error.clone());
+            let warning = s.model.result(id).unwrap().warning.clone();
+            let mut at: Vec<[i64; 2]> = Vec::new();
+            if let Some(solved) = s.model.state().sketch(id)
+                && !solved.sketch.links[0].lost
+            {
+                let sk = &solved.sketch;
+                at =
+                    sk.link_points(&sk.links[0].id).into_iter().map(|i| [sk.points[i].pos.x, sk.points[i].pos.y].map(|v| v.round() as i64)).collect();
+                at.sort_unstable();
+                at.dedup();
+            }
+            let bodies = run(&mut s, "inspect.measure", json!({}))["bodies"].as_array().unwrap().clone();
+            let skin = bodies.iter().filter(|b| b["name"].as_str().is_some_and(|n| n.starts_with("Skin")));
+            let skin = skin.map(|b| b["volume_mm3"].as_f64().unwrap()).sum::<f64>().round() as i64;
+            println!("{case}: skin {skin}, corners {at:?}, error {error:?}, warning {warning:?}");
+            if held && width == "40 mm" {
+                got.push((case.clone(), error.is_some_and(|e| e.contains("is lost")), Vec::new(), 0));
+                expected.push((case, true, Vec::new(), 0));
+            } else {
+                got.push((case.clone(), error.is_some(), at, skin));
+                expected.push((case, false, corners.clone(), if held { 0 } else { volume }));
+            }
+        }
     }
+    assert_eq!(got, expected);
 }

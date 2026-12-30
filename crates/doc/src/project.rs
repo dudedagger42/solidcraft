@@ -4489,7 +4489,7 @@ pub(crate) fn refresh_sketch_links_with(
                 };
                 // An attached face whose fresh outline cannot be matched to the link's (#9001's checks
                 // find its loops too changed to tell apart) is still the face its anchor finds.
-                let before = (l.auto_face && anchor.is_some()).then(|| sk.clone());
+                let before = (split_face.is_some() || l.auto_face && anchor.is_some()).then(|| sk.clone());
                 let mut updated = read_into(sk, &r, &mut warn, false);
                 // Both readings below make the link from another outline than the one it was
                 // matched to, so its curves may change: they are taken only while nothing outside
@@ -4503,8 +4503,9 @@ pub(crate) fn refresh_sketch_links_with(
                     // Read as several pieces (a cut split it, and each piece keeps its name and
                     // certificate): the face is the piece the link was read at, read alone.
                     if r.face_index.is_none()
-                        && let Some(mut piece) =
-                            anchor.and_then(|anchor| anchored_picked_piece(doc, st, plane, l.kind, anchor, &l.source, &skip, in_space))
+                        && let Some(mut piece) = anchor
+                            .filter(|_| split_face.is_none())
+                            .and_then(|anchor| anchored_picked_piece(doc, st, plane, l.kind, anchor, &l.source, &skip, in_space))
                     {
                         if let Some(relative) = &relative {
                             map_wires(&mut piece, relative);
@@ -4513,9 +4514,10 @@ pub(crate) fn refresh_sketch_links_with(
                         updated = read_into(sk, &piece, &mut warn, false);
                         r = piece;
                     }
-                    // One face, and nothing in the sketch holds the link's curves either (no
-                    // constraint or curve of it): the link is that face's outline, made again.
-                    if updated.is_err() && r.face_index.is_some() {
+                    // One face, or all the pieces of a named one (a hole in it can be two outlines
+                    // now), and nothing in the sketch holds the link's curves either (no constraint
+                    // or curve of it): the link is that face's outline, made again.
+                    if updated.is_err() && (r.face_index.is_some() || split_face.is_some()) {
                         sk.clone_from(&before);
                         updated = read_into(sk, &r, &mut warn, true);
                     }
@@ -4559,8 +4561,8 @@ pub(crate) fn refresh_sketch_links_with(
                             ));
                         }
                     }
-                    // The pieces' outline can't be told from the whole face's: as lost as a face that
-                    // is gone, never the outline of before the cut.
+                    // The pieces' outline can't be matched to the whole face's, and something holds its
+                    // curves: as lost as a face that is gone, never the outline of before the cut.
                     Err(_) if split_face.is_some() => {
                         lost_by_name.push(lose_named(doc, sk, l, l.face_name.as_deref().unwrap_or_default(), lost_names, &mut warn));
                     }
