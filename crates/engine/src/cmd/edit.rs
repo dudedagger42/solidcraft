@@ -3253,7 +3253,6 @@ fn edit_feature(s: &mut Session, p: &Value) -> Result<Value> {
                 }
             }
         }
-        solidcraft_doc::keep_names_in_pieces(&before, &f, &nf.kind, &mut refs, &mut names);
         nf.edge_refs = refs;
         nf.edge_names = names;
     }

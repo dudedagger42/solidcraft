@@ -1647,13 +1647,10 @@ pub(super) fn add_feature_in(s: &mut Session, p: &Value, kind: FeatureKind, worl
             if !edges.is_empty() =>
         {
             let st = s.model.state();
-            let mut refs = solidcraft_doc::edge_refs(&st, body, &solidcraft_doc::plain(edges));
-            let mut names = solidcraft_doc::edge_names_for(&st, body, &solidcraft_doc::plain(edges));
-            // Redefined, as OK in the edit window does: an edge in pieces now keeps its name (#44567).
-            if let Some(old) = s.redefining.and_then(|id| s.doc.feature(id)) {
-                solidcraft_doc::keep_names_in_pieces(&st, old, &kind, &mut refs, &mut names);
-            }
-            (refs, names)
+            (
+                solidcraft_doc::edge_refs(&st, body, &solidcraft_doc::plain(edges)),
+                solidcraft_doc::edge_names_for(&st, body, &solidcraft_doc::plain(edges)),
+            )
         }
         // A path along a body's edges follows each edge by name, as a blend does (#35212).
         kind if kind.edge_path().is_some() => (Vec::new(), solidcraft_doc::edge_path_names(&s.doc, &s.model.state(), s.active_component, kind)),
@@ -4428,18 +4425,12 @@ pub(super) fn edge_points(s: &Session, p: &Value, cmd: &str) -> Result<EdgePicks
         // cursor outside the body's box must not make its freshly captured name untrusted.
         // Preserve in-bounds points bit for bit, as for index picks. Re-projecting a point
         // already on a curve can shift it by the numerical search's last bits.
-        // Only a single, verified named edge may move an out-of-bounds pick. An edit that sends a
-        // saved pick whose edge is in pieces now keeps the pick and its name as saved (#44567).
-        let resent = |b: &solidcraft_doc::ModelBody| {
-            let on = given.or_else(|| (local.len() > 1).then_some(b.name.as_str()));
-            let old = s.redefining.and_then(|id| s.doc.feature(id)).filter(|_| p.get("edge_radii").is_none());
-            old.is_some_and(|old| solidcraft_doc::saved_edge_in_pieces(&st, old, on, hit.q).is_some())
-        };
+        // Only a single, verified named edge may move an out-of-bounds pick.
         let point = st
             .bodies
             .get(row.body)
             .and_then(|b| {
-                if b.outline_bounds().contains(hit.q) || resent(b) {
+                if b.outline_bounds().contains(hit.q) {
                     return None;
                 }
                 let edge = hit.edge.filter(|_| chains == 1)?;
