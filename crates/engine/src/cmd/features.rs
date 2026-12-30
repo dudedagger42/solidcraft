@@ -1647,13 +1647,10 @@ pub(super) fn add_feature_in(s: &mut Session, p: &Value, kind: FeatureKind, worl
             if !edges.is_empty() =>
         {
             let st = s.model.state();
-            let mut refs = solidcraft_doc::edge_refs(&st, body, &solidcraft_doc::plain(edges));
-            let mut names = solidcraft_doc::edge_names_for(&st, body, &solidcraft_doc::plain(edges));
-            // Redefined, as OK in the edit window does: an edge in pieces now keeps its name (#44567).
-            if let Some(old) = s.redefining.and_then(|id| s.doc.feature(id)) {
-                solidcraft_doc::keep_names_in_pieces(&st, old, &kind, &mut refs, &mut names);
-            }
-            (refs, names)
+            (
+                solidcraft_doc::edge_refs(&st, body, &solidcraft_doc::plain(edges)),
+                solidcraft_doc::edge_names_for(&st, body, &solidcraft_doc::plain(edges)),
+            )
         }
         // A path along a body's edges follows each edge by name, as a blend does (#35212).
         kind if kind.edge_path().is_some() => (Vec::new(), solidcraft_doc::edge_path_names(&s.doc, &s.model.state(), s.active_component, kind)),
