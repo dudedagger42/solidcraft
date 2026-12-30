@@ -16541,3 +16541,160 @@ fn each_narrow_side_goes_whatever_else_the_part_fails() {
         assert_eq!(issues.iter().any(|i| i.kind == IssueKind::NeedsRepair), faces == 7, "{off}: {issues:?}");
     }
 }
+
+/// Scratch only (#43736): the check on pieces with a face that touches itself at a corner.
+#[test]
+fn mnc_pinch() {
+    let texts: Vec<(&str, String)> = vec![
+        ("towers+box", {
+            let flats: Vec<Flat> = [
+                (vec![[0, 0, 0], [0, 40, 0], [40, 40, 0], [40, 0, 0]], [0, 0, -1]),
+                (vec![[0, 0, 0], [40, 0, 0], [40, 0, 10], [20, 0, 10], [20, 0, 30], [0, 0, 30]], [0, -1, 0]),
+                (vec![[40, 0, 0], [40, 40, 0], [40, 40, 30], [40, 20, 30], [40, 20, 10], [40, 0, 10]], [1, 0, 0]),
+                (vec![[40, 40, 0], [0, 40, 0], [0, 40, 10], [20, 40, 10], [20, 40, 30], [40, 40, 30]], [0, 1, 0]),
+                (vec![[0, 40, 0], [0, 0, 0], [0, 0, 30], [0, 20, 30], [0, 20, 10], [0, 40, 10]], [-1, 0, 0]),
+                (vec![[20, 0, 10], [40, 0, 10], [40, 20, 10], [20, 20, 10]], [0, 0, 1]),
+                (vec![[0, 20, 10], [20, 20, 10], [20, 40, 10], [0, 40, 10]], [0, 0, 1]),
+                (vec![[0, 0, 30], [20, 0, 30], [20, 20, 30], [0, 20, 30]], [0, 0, 1]),
+                (vec![[20, 20, 30], [40, 20, 30], [40, 40, 30], [20, 40, 30]], [0, 0, 1]),
+                (vec![[20, 0, 10], [20, 20, 10], [20, 20, 30], [20, 0, 30]], [1, 0, 0]),
+                (vec![[20, 20, 10], [0, 20, 10], [0, 20, 30], [20, 20, 30]], [0, 1, 0]),
+                (vec![[20, 40, 10], [20, 20, 10], [20, 20, 30], [20, 40, 30]], [-1, 0, 0]),
+                (vec![[20, 20, 10], [40, 20, 10], [40, 20, 30], [20, 20, 30]], [0, -1, 0]),
+            ]
+            .into();
+            let (solid, _) = flat_solid(&[flats, flats_with_a_face_twice(100)].concat());
+            // The upright edge is the one all four walls use; the second tower's two get one of their own.
+            let edge_of = |use_: &str| use_.split(",*,*,").nth(1).and_then(|e| e.split(',').next()).map(str::to_string);
+            let uses: Vec<&str> = solid.lines().filter(|l| l.contains("=ORIENTED_EDGE(")).collect();
+            let used = |edge: &str| uses.iter().filter(|l| edge_of(l).as_deref() == Some(edge)).copied().collect::<Vec<_>>();
+            let edge = uses.iter().filter_map(|l| edge_of(l)).find(|e| used(e).len() == 4).unwrap();
+            let mut text = solid.clone();
+            for line in &used(&edge)[2..] {
+                text = text.replace(line, &line.replace(&format!(",{edge},"), ",#1999,"));
+            }
+            let line = solid.lines().find(|l| l.starts_with(&format!("{edge}=EDGE_CURVE("))).unwrap();
+            text = format!("{}\n{text}", line.replacen(&edge, "#1999", 1));
+            text
+        }),
+        ("pinched+box", {
+            let flats: Vec<Flat> = [
+                (vec![[0, 0, 0], [0, 40, 0], [40, 40, 0], [40, 0, 0]], [0, 0, -1]),
+                (vec![[0, 0, 0], [40, 0, 0], [40, 0, 10], [20, 0, 10], [20, 0, 30], [0, 0, 30]], [0, -1, 0]),
+                (vec![[40, 0, 0], [40, 40, 0], [40, 40, 30], [40, 20, 30], [40, 20, 10], [40, 0, 10]], [1, 0, 0]),
+                (vec![[40, 40, 0], [0, 40, 0], [0, 40, 10], [20, 40, 10], [20, 40, 30], [40, 40, 30]], [0, 1, 0]),
+                (vec![[0, 40, 0], [0, 0, 0], [0, 0, 30], [0, 20, 30], [0, 20, 10], [0, 40, 10]], [-1, 0, 0]),
+                (vec![[20, 0, 10], [40, 0, 10], [40, 20, 10], [20, 20, 10], [20, 40, 10], [0, 40, 10], [0, 20, 10], [20, 20, 10]], [0, 0, 1]),
+                (vec![[0, 0, 30], [20, 0, 30], [20, 20, 30], [0, 20, 30]], [0, 0, 1]),
+                (vec![[20, 20, 30], [40, 20, 30], [40, 40, 30], [20, 40, 30]], [0, 0, 1]),
+                (vec![[20, 0, 10], [20, 20, 10], [20, 20, 30], [20, 0, 30]], [1, 0, 0]),
+                (vec![[20, 20, 10], [0, 20, 10], [0, 20, 30], [20, 20, 30]], [0, 1, 0]),
+                (vec![[20, 40, 10], [20, 20, 10], [20, 20, 30], [20, 40, 30]], [-1, 0, 0]),
+                (vec![[20, 20, 10], [40, 20, 10], [40, 20, 30], [20, 20, 30]], [0, -1, 0]),
+            ]
+            .into();
+            let (solid, _) = flat_solid(&[flats, flats_with_a_face_twice(100)].concat());
+            // The upright edge is the one all four walls use; the second tower's two get one of their own.
+            let edge_of = |use_: &str| use_.split(",*,*,").nth(1).and_then(|e| e.split(',').next()).map(str::to_string);
+            let uses: Vec<&str> = solid.lines().filter(|l| l.contains("=ORIENTED_EDGE(")).collect();
+            let used = |edge: &str| uses.iter().filter(|l| edge_of(l).as_deref() == Some(edge)).copied().collect::<Vec<_>>();
+            let edge = uses.iter().filter_map(|l| edge_of(l)).find(|e| used(e).len() == 4).unwrap();
+            let mut text = solid.clone();
+            for line in &used(&edge)[2..] {
+                text = text.replace(line, &line.replace(&format!(",{edge},"), ",#1999,"));
+            }
+            let line = solid.lines().find(|l| l.starts_with(&format!("{edge}=EDGE_CURVE("))).unwrap();
+            text = format!("{}\n{text}", line.replacen(&edge, "#1999", 1));
+            text
+        }),
+        ("towers alone", {
+            let flats: Vec<Flat> = [
+                (vec![[0, 0, 0], [0, 40, 0], [40, 40, 0], [40, 0, 0]], [0, 0, -1]),
+                (vec![[0, 0, 0], [40, 0, 0], [40, 0, 10], [20, 0, 10], [20, 0, 30], [0, 0, 30]], [0, -1, 0]),
+                (vec![[40, 0, 0], [40, 40, 0], [40, 40, 30], [40, 20, 30], [40, 20, 10], [40, 0, 10]], [1, 0, 0]),
+                (vec![[40, 40, 0], [0, 40, 0], [0, 40, 10], [20, 40, 10], [20, 40, 30], [40, 40, 30]], [0, 1, 0]),
+                (vec![[0, 40, 0], [0, 0, 0], [0, 0, 30], [0, 20, 30], [0, 20, 10], [0, 40, 10]], [-1, 0, 0]),
+                (vec![[20, 0, 10], [40, 0, 10], [40, 20, 10], [20, 20, 10]], [0, 0, 1]),
+                (vec![[0, 20, 10], [20, 20, 10], [20, 40, 10], [0, 40, 10]], [0, 0, 1]),
+                (vec![[0, 0, 30], [20, 0, 30], [20, 20, 30], [0, 20, 30]], [0, 0, 1]),
+                (vec![[20, 20, 30], [40, 20, 30], [40, 40, 30], [20, 40, 30]], [0, 0, 1]),
+                (vec![[20, 0, 10], [20, 20, 10], [20, 20, 30], [20, 0, 30]], [1, 0, 0]),
+                (vec![[20, 20, 10], [0, 20, 10], [0, 20, 30], [20, 20, 30]], [0, 1, 0]),
+                (vec![[20, 40, 10], [20, 20, 10], [20, 20, 30], [20, 40, 30]], [-1, 0, 0]),
+                (vec![[20, 20, 10], [40, 20, 10], [40, 20, 30], [20, 20, 30]], [0, -1, 0]),
+            ]
+            .into();
+            let (solid, _) = flat_solid(&flats);
+            // The upright edge is the one all four walls use; the second tower's two get one of their own.
+            let edge_of = |use_: &str| use_.split(",*,*,").nth(1).and_then(|e| e.split(',').next()).map(str::to_string);
+            let uses: Vec<&str> = solid.lines().filter(|l| l.contains("=ORIENTED_EDGE(")).collect();
+            let used = |edge: &str| uses.iter().filter(|l| edge_of(l).as_deref() == Some(edge)).copied().collect::<Vec<_>>();
+            let edge = uses.iter().filter_map(|l| edge_of(l)).find(|e| used(e).len() == 4).unwrap();
+            let mut text = solid.clone();
+            for line in &used(&edge)[2..] {
+                text = text.replace(line, &line.replace(&format!(",{edge},"), ",#1999,"));
+            }
+            let line = solid.lines().find(|l| l.starts_with(&format!("{edge}=EDGE_CURVE("))).unwrap();
+            text = format!("{}\n{text}", line.replacen(&edge, "#1999", 1));
+            text
+        }),
+        ("pinched alone", {
+            let flats: Vec<Flat> = [
+                (vec![[0, 0, 0], [0, 40, 0], [40, 40, 0], [40, 0, 0]], [0, 0, -1]),
+                (vec![[0, 0, 0], [40, 0, 0], [40, 0, 10], [20, 0, 10], [20, 0, 30], [0, 0, 30]], [0, -1, 0]),
+                (vec![[40, 0, 0], [40, 40, 0], [40, 40, 30], [40, 20, 30], [40, 20, 10], [40, 0, 10]], [1, 0, 0]),
+                (vec![[40, 40, 0], [0, 40, 0], [0, 40, 10], [20, 40, 10], [20, 40, 30], [40, 40, 30]], [0, 1, 0]),
+                (vec![[0, 40, 0], [0, 0, 0], [0, 0, 30], [0, 20, 30], [0, 20, 10], [0, 40, 10]], [-1, 0, 0]),
+                (vec![[20, 0, 10], [40, 0, 10], [40, 20, 10], [20, 20, 10], [20, 40, 10], [0, 40, 10], [0, 20, 10], [20, 20, 10]], [0, 0, 1]),
+                (vec![[0, 0, 30], [20, 0, 30], [20, 20, 30], [0, 20, 30]], [0, 0, 1]),
+                (vec![[20, 20, 30], [40, 20, 30], [40, 40, 30], [20, 40, 30]], [0, 0, 1]),
+                (vec![[20, 0, 10], [20, 20, 10], [20, 20, 30], [20, 0, 30]], [1, 0, 0]),
+                (vec![[20, 20, 10], [0, 20, 10], [0, 20, 30], [20, 20, 30]], [0, 1, 0]),
+                (vec![[20, 40, 10], [20, 20, 10], [20, 20, 30], [20, 40, 30]], [-1, 0, 0]),
+                (vec![[20, 20, 10], [40, 20, 10], [40, 20, 30], [20, 20, 30]], [0, -1, 0]),
+            ]
+            .into();
+            let (solid, _) = flat_solid(&flats);
+            // The upright edge is the one all four walls use; the second tower's two get one of their own.
+            let edge_of = |use_: &str| use_.split(",*,*,").nth(1).and_then(|e| e.split(',').next()).map(str::to_string);
+            let uses: Vec<&str> = solid.lines().filter(|l| l.contains("=ORIENTED_EDGE(")).collect();
+            let used = |edge: &str| uses.iter().filter(|l| edge_of(l).as_deref() == Some(edge)).copied().collect::<Vec<_>>();
+            let edge = uses.iter().filter_map(|l| edge_of(l)).find(|e| used(e).len() == 4).unwrap();
+            let mut text = solid.clone();
+            for line in &used(&edge)[2..] {
+                text = text.replace(line, &line.replace(&format!(",{edge},"), ",#1999,"));
+            }
+            let line = solid.lines().find(|l| l.starts_with(&format!("{edge}=EDGE_CURVE("))).unwrap();
+            text = format!("{}\n{text}", line.replacen(&edge, "#1999", 1));
+            text
+        }),
+    ];
+    for (name, text) in &texts {
+        match step_import(&box_file(text)) {
+            Ok(i) => {
+                for b in &i.bodies {
+                    println!(
+                        "MNCP {name}: closed {} faces {}/{} shells {} check {} | {:?}",
+                        b.closed,
+                        b.body.face_count(),
+                        b.file_faces,
+                        b.body.record().shells.len(),
+                        format!("{:?}", crate::validation::failing_check(&b.body)).replace(char::from(10), " ").chars().take(400).collect::<String>(),
+                        i.warnings.iter().map(|w| w.chars().take(200).collect::<String>()).collect::<Vec<_>>()
+                    );
+                }
+            }
+            Err(e) => println!("MNCP {name}: LOST {e}"),
+        }
+        let ex = p21::parse(&box_file(text)).unwrap();
+        for f in solidcore_step::topology::read_faces_with(&ex, 101, Default::default(), &solidcraft_smlib::pcurves::SmlibImportTrims).unwrap() {
+            let c = match &f.record {
+                Ok(r) => format!("{:?}", Body::from_record(r.clone()).map(|b| crate::validation::failing_check(&b))),
+                Err(e) => format!("unread {e}"),
+            };
+            if !c.contains("Passed") {
+                println!("MNCP   {name} face {}: {}", f.face, c.replace(char::from(10), " ").chars().take(300).collect::<String>());
+            }
+        }
+    }
+}
