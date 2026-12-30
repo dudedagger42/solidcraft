@@ -1285,7 +1285,7 @@ fn a_body_in_a_kept_one_stays_hidden_when_its_feature_comes_back() {
 }
 
 /// Of two pieces that come back beside a kept body, the one that stood on its own stands again
-/// (#44174) and the one hidden with the rebuilt body is hidden again (#44254). A 30 x 10 x 10 block cut
+/// (#44174) and the one cut off the hidden body is hidden again, also where another cut makes it. A 30 x 10 x 10 block cut
 /// in two by a slit from x = 18 to 20: `A` with a notch, and `A (1)`, 1000 mm³. The design was saved by
 /// a build that cut the notch, 5 long, 3 deep instead of 2: `A` is kept with 1800 - 150 = 1650 mm³.
 #[test]
@@ -1340,6 +1340,15 @@ fn a_piece_comes_back_as_it_was_beside_a_kept_body() {
         suppress(&mut s, "Notch", false);
     }
     both(&s, "the notch is back");
+
+    // The same cut by a new feature, in place of the notch.
+    s.execute("timeline.rollback", &json!({"position": s.doc.feature_index(remove).unwrap()})).unwrap();
+    s.execute("timeline.delete", &json!({"features": ["Notch"]})).unwrap();
+    let groove = json!({"name": "Groove", "corner": [5, -1, -1], "length": 5, "width": 12, "height": 20, "operation": "cut", "targets": ["A"]});
+    s.execute("solid.box", &groove).unwrap();
+    s.execute("timeline.rollback", &json!({"position": "end"})).unwrap();
+    assert_eq!(s.model.state_before(remove).bodies.len(), 3);
+    both(&s, "another cut in its place");
     crate::wait_for_kept_designs();
 }
 
