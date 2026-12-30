@@ -3778,7 +3778,7 @@ pub(super) fn sheet_eval(
                 let note = format!(
                     "the {what} are not used: every end of the feature's edges meets another of its edges, and such a corner closes as without them"
                 );
-                if idle && !warning.as_ref().is_some_and(|w| w.contains(&note)) {
+                if idle && note.is_empty() && !warning.as_ref().is_some_and(|w| w.contains(&note)) {
                     append_warning(warning, note);
                 }
             }
