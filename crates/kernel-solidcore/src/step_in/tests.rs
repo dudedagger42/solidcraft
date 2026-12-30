@@ -16531,3 +16531,73 @@ fn each_narrow_side_goes_whatever_else_the_part_fails() {
         assert_eq!(issues.iter().any(|i| i.kind == IssueKind::NeedsRepair), faces == 7, "{off}: {issues:?}");
     }
 }
+
+/// Scratch only (#43736): which made-up damage gives a joined piece SMLib's check fails.
+#[test]
+fn mnc_fails() {
+    let cube = |[x, y, z]: [i32; 3], missing: Option<usize>| {
+        let walls = BOX_FLATS.map(|(corners, n)| (corners.map(|[a, b, c]| [x + a / 4, y + b / 3, z + c / 2]).to_vec(), n));
+        walls.into_iter().enumerate().filter(move |(k, _)| Some(*k) != missing).map(|(_, wall)| wall)
+    };
+    // The second has no wall to the first's side (y = 10), the third none above.
+    let mut flats: Vec<Flat> = cube([10, 0, 0], None).chain(cube([10, 10, 10], Some(2))).chain(cube([20, 10, 0], Some(1))).collect();
+    let cubes = flats.len();
+    flats.extend(flats_with_a_face_twice(100));
+    let corner = [20, 10, 10];
+    let apart = [(1, [[10, 10, 10], corner]), (5, [[20, 10, 0], corner]), (14, [[20, 10, 0], corner]), (10, [corner, [20, 20, 10]])];
+    let _ = cubes;
+    let flip = |k: usize| {
+        let mut f = flats.clone();
+        f[k].1 = f[k].1.map(|x| -x);
+        f
+    };
+    let swap = |k: usize, i: usize, j: usize| {
+        let mut f = flats.clone();
+        f[k].0.swap(i, j);
+        f
+    };
+    let turn = |k: usize| {
+        let mut f = flats.clone();
+        f[k].0.reverse();
+        f
+    };
+    let with = |more: Vec<Flat>| {
+        let mut f = flats.clone();
+        let at = cubes;
+        f.splice(at..at, more);
+        f
+    };
+    let wall = |z: i32| -> Flat { (vec![[10, 0, 0], [20, 10, 0], [20, 10, z], [10, 0, z]], [1, -1, 0]) };
+    let cases = vec![
+        ("as it is", flats.clone()),
+        ("normal 0", flip(0)),
+        ("normal 7", flip(7)),
+        ("normal 15", flip(15)),
+        ("ring 0", turn(0)),
+        ("ring 15", turn(15)),
+        ("bowtie 0", swap(0, 1, 2)),
+        ("bowtie 7", swap(7, 1, 2)),
+        ("bowtie 15", swap(15, 0, 1)),
+        ("diagonal", with(vec![wall(10)])),
+        ("flap", with(vec![(vec![[30, 10, 10], [30, 20, 10], [10, 20, 10], [10, 10, 10]], [0, 0, 1])])),
+        ("folded", with(vec![(vec![[30, 20, 0], [30, 20, 10], [30, 10, 10], [30, 10, 0]], [-1, 0, 0])])),
+    ];
+    for (name, flats) in &cases {
+        let (solid, _) = flat_solid_with_edges_apart(flats, &apart);
+        match step_import(&box_file(&solid)) {
+            Ok(i) => {
+                for b in &i.bodies {
+                    println!(
+                        "MNCF {name}: faces {}/{} shells {} check {} | {:?}",
+                        b.body.face_count(),
+                        b.file_faces,
+                        b.body.record().shells.len(),
+                        format!("{:?}", crate::validation::failing_check(&b.body)).replace(char::from(10), " ").chars().take(200).collect::<String>(),
+                        i.warnings.iter().map(|w| w.chars().take(330).collect::<String>()).collect::<Vec<_>>()
+                    );
+                }
+            }
+            Err(e) => println!("MNCF {name}: LOST {}", e.to_string().chars().take(200).collect::<String>()),
+        }
+    }
+}
