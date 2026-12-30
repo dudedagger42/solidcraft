@@ -12007,16 +12007,17 @@ fn capture_position_a_joint_on_a_late_construction_plane_does_not_solve_on_unrel
         ("plane on a plane", false),
     ] {
         // What happens to the block the plane is on, halfway through the cuts: nothing, it goes 4 mm
-        // up, its top is cut away (and with it the names of its corner and edges), or it is made there.
-        for block in ["stays", "moves", "is cut", "is late"] {
-            if block == "is cut" && !what.starts_with("corner") {
-                continue; // The plane itself fails then.
+        // up, its top is cut away (and with it the names of its corner and edges), it is made there, a
+        // copy of it leaves its face not to be told from the copy's, or another joint's face is cut away.
+        for block in ["stays", "moves", "is cut", "is late", "is copied", "stays beside a cut face"] {
+            if block == "is cut" && !what.starts_with("corner") || block == "is copied" && what != "face" {
+                continue; // The plane itself fails then, or is still found.
             }
             let at = format!("{what}, the block {block}");
             let mut doc = Document::new("late plane joint");
-            let [part, base, other] = ["Part", "Base", "Other"].map(|n| doc.add_component(Some(n), 0).unwrap());
+            let [part, base, other, beside] = ["Part", "Base", "Other", "Beside"].map(|n| doc.add_component(Some(n), 0).unwrap());
             let occ = |doc: &Document, comp: u64| doc.occurrences.iter().find(|o| o.component == comp).unwrap().id;
-            let (part_occ, base_occ) = (occ(&doc, part), occ(&doc, base));
+            let (part_occ, base_occ, beside_occ) = (occ(&doc, part), occ(&doc, base), occ(&doc, beside));
             for o in &mut doc.occurrences {
                 o.base_transform = Some(IDENTITY);
                 o.grounded = o.id == base_occ;
@@ -12028,7 +12029,8 @@ fn capture_position_a_joint_on_a_late_construction_plane_does_not_solve_on_unrel
             };
             joint_test_block(&mut doc, part, Vec3::ZERO, small, Operation::NewBody, Some("P"));
             joint_test_block(&mut doc, other, Vec3::new(0.0, 100.0, 0.0), ["300 mm", "20 mm", "20 mm"], Operation::NewBody, Some("O"));
-            joint_test_capture(&mut doc, &[1]);
+            joint_test_block(&mut doc, beside, Vec3::new(0.0, 200.0, 0.0), small, Operation::NewBody, Some("S"));
+            joint_test_capture(&mut doc, &[1, 2]);
             if block == "is late" {
                 (0..10).for_each(|k| cut(&mut doc, k));
             }
@@ -12050,7 +12052,9 @@ fn capture_position_a_joint_on_a_late_construction_plane_does_not_solve_on_unrel
             };
             let middle = |p: Vec3| GeoRef::Snap { of: Box::new(GeoRef::Edge { at: p, name: Some(edge(p)) }), kind: SnapAt::Middle, at: p, end: None };
             let top = Vec3::new(55.0, 5.0, 10.0);
-            let on_face = |name: String| GeoRef::Face { at: top, name: Some(name), body: None };
+            // Copied, the pick is off both faces, so that it doesn't tell them apart.
+            let pick = if block == "is copied" { Vec3::new(75.0, 5.0, 40.0) } else { top };
+            let on_face = |name: String| GeoRef::Face { at: pick, name: Some(name), body: None };
             let through = |point: GeoRef| PlaneRef::ThroughPoint { base: Box::new(PlaneRef::Origin { name: "XY".into() }), point: Box::new(point) };
             let ground = || GeoRef::Plane { plane: PlaneRef::Origin { name: "XY".into() } };
             let halfway = |face: GeoRef| PlaneRef::Midplane { a: Box::new(ground()), b: Box::new(face), old_frame: false, other_bisector: false };
@@ -12068,17 +12072,21 @@ fn capture_position_a_joint_on_a_late_construction_plane_does_not_solve_on_unrel
                 "corner without names" => through(GeoRef::Vertex { at: Vec3::new(50.0, 0.0, 10.0), edges: None }),
                 _ => unreachable!(),
             };
+            let beside_top = Vec3::new(5.0, 205.0, 10.0);
+            let beside_face = joints::face_name_at(&doc, &state, beside, beside_top, false);
+            assert!(beside_face.is_some());
             match block {
-                "moves" => {
+                "moves" | "is copied" => {
+                    let copy = block == "is copied";
                     let moved = FeatureKind::Move {
                         bodies: vec![BodyName("B".into())],
                         body_features: Vec::new(),
-                        translate: ["0".into(), "0".into(), "4".into()],
+                        translate: if copy { ["40", "0", "4"] } else { ["0", "0", "4"] }.map(Into::into),
                         rotate_axis: None,
                         rotate_about: None,
                         origin: None,
                         angle: None,
-                        copy: false,
+                        copy,
                         copy_frames: Vec::new(),
                         carry: Vec::new(),
                         leave: Vec::new(),
@@ -12087,6 +12095,9 @@ fn capture_position_a_joint_on_a_late_construction_plane_does_not_solve_on_unrel
                     doc.add_feature(moved, None).unwrap();
                 }
                 "is cut" => joint_test_block(&mut doc, 0, Vec3::new(49.0, -1.0, 6.0), ["12 mm", "12 mm", "6 mm"], Operation::Cut, None),
+                "stays beside a cut face" => {
+                    joint_test_block(&mut doc, beside, Vec3::new(-1.0, 199.0, 6.0), ["12 mm", "12 mm", "6 mm"], Operation::Cut, None);
+                }
                 _ => {}
             }
             (10..22).for_each(|k| cut(&mut doc, k));
@@ -12096,28 +12107,38 @@ fn capture_position_a_joint_on_a_late_construction_plane_does_not_solve_on_unrel
                 let on_it = PlaneRef::Offset { base, distance: "2 mm".into() };
                 level = doc.add_feature(FeatureKind::ConstructionPlane { plane: on_it }, Some("Above")).unwrap();
             }
+            // Not to be found any more, the plane fails: suppressed, it is read from the bodies all the same.
+            doc.feature_mut(level).unwrap().suppressed = block == "is copied";
             // The part slides along z, from the plane.
             let plane = Snap::Plane { plane: Box::new(PlaneRef::Construction { feature: level.into(), placement: None }), pick: None, x: None };
             doc.assembly.joints.push(joint_test_slider(1, JointOrigin::new(0, plane), joint_test_frame(part_occ)));
+            let face = Snap::FaceCenter { pick: beside_top, face: beside_face, x: None };
+            doc.assembly.joints.push(joint_test_slider(2, joint_test_frame(0), JointOrigin::new(beside_occ, face)));
 
             let mut model = Model::new();
             let solves = counted(|| model.evaluate(&doc)).step_joint_solves;
-            let errors: Vec<_> = model.results.iter().filter_map(|r| r.error.as_ref()).collect();
-            // No face has the numbered name, so the plane may fail; the solves before it count.
-            assert!(errors.is_empty() || what == "numbered face", "{at}: {errors:?}");
+            // No face has the numbered name, so that plane may fail; the solves before it count.
+            let may_fail = |id: u64| what == "numbered face" && id == level;
+            let errors: Vec<_> = model.results.iter().filter(|r| !may_fail(r.id)).filter_map(|r| r.error.as_ref()).collect();
+            assert!(errors.is_empty(), "{at}: {errors:?}");
+            if block == "is copied" {
+                let FeatureKind::ConstructionPlane { plane } = &doc.feature(level).unwrap().kind else { unreachable!() };
+                let found = |st: &ModelState| doc.resolve_plane_in(&doc.evaluation_values(), plane, 1, 0, Some(st)).is_ok();
+                assert!(found(&state) && !found(&model.state()), "{at}: the plane is found before the copy only");
+            }
             let eager = eager_capture_occurrences(&doc, &model);
             assert_occurrences_close(model.resolved_occurrences(), &eager, &at);
             // Before the block is there the plane can't be worked out: those ten cuts solve as before.
-            let most = if block == "is late" { 16 } else { 6 };
+            let most = if block == "is late" { 17 } else { 7 };
             assert!(if spared { solves <= most } else { solves >= 18 }, "{at}: {solves} solves");
             if spared && what != "face" {
-                let z = apply_point(&model.resolved_occurrences()[&part_occ], Vec3::ZERO).z.abs();
+                let z = apply_point(&model.resolved_occurrences()[&part_occ], Vec3::ZERO).z;
                 let up = match block {
                     "moves" => 14.0,
                     "is cut" => 6.0,
                     _ => 10.0,
                 };
-                assert!((z - up - 15.0).abs() < 1e-9 || (z - up + 15.0).abs() < 1e-9, "{at}: the part is at {z}");
+                assert!(((z - up).abs() - 15.0).abs() < 1e-9, "{at}: the part is at {z}");
             }
         }
     }
