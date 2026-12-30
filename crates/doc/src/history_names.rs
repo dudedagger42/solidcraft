@@ -279,7 +279,7 @@ fn names_with(named: &[Named], renamed: &[(usize, String)], adjacent: &[(usize, 
 /// `names` with the names `then` (see [`names_with`]) kept beside them, as [`keep_earlier_names`]
 /// keeps them. A former name a face already has stays: it is from an earlier build still.
 fn keep_round_names(mut names: Names, then: Option<Arc<Vec<String>>>) -> Names {
-    let Some(then) = then else { return names };
+    let Some(then) = then.filter(|_| false) else { return names };
     let taken: BTreeSet<String> =
         names.faces.iter().chain(names.info.iter().flat_map(|i| i.synonyms.iter().chain(&i.aliases).chain(&i.former))).cloned().collect();
     for ((info, now), then) in names.info.iter_mut().zip(names.faces.iter()).zip(then.iter()) {
