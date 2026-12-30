@@ -658,6 +658,17 @@ fn sketch_move_box_follows_the_dragged_arrow_and_tab() {
     *value = "7 mm".into();
     let Kind::SketchModify(crate::sketch_modify_ui::Mod::Move { x, y, .. }) = &d.kind else { panic!("not a sketch move") };
     assert_eq!((x.as_str(), y.as_str()), ("0 mm", "7 mm"), "typing edits Y alone");
+    // A real drag of the arrow is whole steps, so the typed digits past them stay (#44496).
+    let d = h.app.dialog.as_mut().unwrap();
+    *d.primary().unwrap().2 = "1.2345 mm".into();
+    h.frames(2);
+    let [ax, ay] = h.at(&json!({"handle": "move_y"})).unwrap();
+    h.call("ui.drag", json!({"x0": ax, "y0": ay, "x1": ax, "y1": ay - 40.0, "steps": 8}));
+    h.frames(2);
+    let d = h.app.dialog.as_mut().unwrap();
+    let value = d.primary().unwrap().2;
+    assert!(value.ends_with("45 mm") && value != "1.2345 mm", "{value}");
+    *value = "7 mm".into();
     h.step(&json!({"key": "Enter"})).unwrap();
     h.settle();
     let st = h.app.session.model.state();
@@ -4902,6 +4913,45 @@ fn snapped_move_drags_follow_length_decimals_and_free_drag_keeps_precision() {
     assert_eq!(x.as_str(), crate::length_input::model(&app.session.doc, delta.x));
     assert_eq!(y.as_str(), crate::length_input::model(&app.session.doc, delta.y));
     assert_eq!(z.as_str(), crate::length_input::model(&app.session.doc, delta.z));
+}
+
+/// An arrow dragged in whole steps takes no digit from a distance typed finer than Length decimals
+/// (#44496): 1.2345 mm and 4 mm on are 5.2345 mm. The ball, which is on no step, still rounds.
+#[test]
+fn an_arrow_drag_keeps_the_digits_of_a_typed_distance() {
+    let mut s = solidcraft_engine_app::session();
+    s.execute("solid.box", &json!({"length": 20, "width": 20, "height": 20})).unwrap();
+    let mut app = SolveApp::new(s, Services::default());
+    app.cam.distance = 200.0;
+    crate::tool_modifiers::set_manipulator_free(false);
+    let (arrow, ball) = (crate::gizmo::Handle::Axis(0), crate::gizmo::Handle::Ball);
+    for (decimals, typed, handle, by, expected) in [
+        (6, "1.2345 mm", arrow, 4.0, "5.2345 mm"),
+        (2, "1.2345 mm", arrow, 4.0, "5.2345 mm"),
+        (0, "1.2345 mm", arrow, 4.0, "5.2345 mm"),
+        (2, "1.2345 mm", arrow, -4.0, "-2.7655 mm"),
+        // A distance the places hold stays short, whatever the noise of the drag.
+        (2, "1.25 mm", arrow, 4.000000000001, "5.25 mm"),
+        (2, "0 mm", arrow, 4.0, "4 mm"),
+        // Near zero the digits are those typed, not the noise of the subtraction.
+        (2, "10.0005 mm", arrow, -10.0, "0.0005 mm"),
+        (2, "1000.001 mm", arrow, -1000.0, "0.001 mm"),
+        (2, "123456.7801 mm", arrow, 4.0, "123460.7801 mm"),
+        (2, "0.12345 in", arrow, 25.4, "28.53563 mm"),
+        // More places than anyone types: computed, by a free drag for one.
+        (2, "7.38291734512 mm", arrow, 4.0, "11.38 mm"),
+        (2, "1.2345 mm", ball, 2.420179, "3.65 mm"),
+    ] {
+        app.preferences.length_decimals = decimals;
+        let mut d = move_dialog(FREE);
+        let Kind::Move { x, .. } = &mut d.kind else { panic!("not a move") };
+        *x = typed.into();
+        let change = Change::Translate(Vec3::new(by, 0.0, 0.0));
+        let grid = solidcraft_engine::view::GridDrawContext::default();
+        drag(&app, &mut d, crate::gizmo::Drag { handle, change, started: true, done: true }, grid);
+        let Kind::Move { x, y, z, .. } = &d.kind else { panic!("not a move") };
+        assert_eq!((x.as_str(), y.as_str(), z.as_str()), (expected, "0 mm", "0 mm"), "{decimals} {typed} {by}");
+    }
 }
 
 /// A Move/Copy opened from the viewport's right-click menu starts with its pivot on the point
