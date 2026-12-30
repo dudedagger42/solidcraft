@@ -16487,6 +16487,7 @@ fn mnc_why_43736() {
         match step_import(text) {
             Ok(i) => {
                 for b in &i.bodies {
+                    println!("MNCK   = body check {}", format!("{:?}", crate::validation::failing_check(&b.body)).replace(char::from(10), " | ").chars().take(260).collect::<String>());
                     println!("MNCW   = closed {} faces {}/{} shells {} area {:.4} vol {:.4} unsewn {:?}", b.closed, b.body.face_count(), b.file_faces, b.body.record().shells.len(), measure(&b.body).map_or(-1.0, |m| m.area), measure(&b.body).map_or(-1.0, |m| m.volume), i.warnings.iter().find(|w| w.contains("joined to no other")).map(|w| w.split("joined to no other").last().unwrap_or("").chars().take(60).collect::<String>()));
                 }
             }

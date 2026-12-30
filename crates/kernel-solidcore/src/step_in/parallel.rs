@@ -1182,6 +1182,7 @@ fn joined_by_edges(ex: &Exchange, (item, units, all): (u64, Units, &[u64]), piec
     match part {
         Ok(part) if part.face_origin.len() == piece.len() => {
             println!("MNCW   piece of {} read by its edges, shells {} ms {}", piece.len(), part.body.record().shells.len(), begun.elapsed().as_millis());
+            println!("MNCK   piece of {} check {}", piece.len(), format!("{:?}", crate::validation::failing_check(&part.body)).replace(char::from(10), " | ").chars().take(260).collect::<String>());
             Some((part.face_origin, part.body))
         }
         Ok(part) => {
