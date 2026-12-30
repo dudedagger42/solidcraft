@@ -317,3 +317,82 @@ fn a_part_stays_when_its_joint_goes_with_another_parts_step() {
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
+
+/// Plate, turned by the hinge, and Stem welded to it: when the weld goes, Stem stays where the plate
+/// has carried it since the capture.
+#[test]
+fn a_welded_part_stays_when_its_weld_goes() {
+    let mut failed = Vec::new();
+    for way in ["weld.delete", "weld.suppress"] {
+        let mut s = crate::session();
+        boxed(&mut s, "Base", json!("root"), [0.0, 0.0, 0.0]);
+        for (name, size, corner) in [("Plate", [100, 60, 8], [30, -30, 0]), ("Stem", [100, 8, 40], [30, -4, 8])] {
+            run(&mut s, "component.create", json!({"name": name, "parent": "root", "activate": true, "grounded": false}));
+            let [length, width, height] = size;
+            run(&mut s, "solid.box", json!({"length": length, "width": width, "height": height, "corner": corner, "body_name": name}));
+            run(&mut s, "component.activate", json!({"component": "root"}));
+        }
+        let world = s.world_state().unwrap();
+        let face = |name: &str, n: [f64; 3], p: [f64; 3]| {
+            let body = &world.body(name).unwrap().body;
+            let level = |f: usize| body.face_square_level(f, n.into(), p.into()).unwrap();
+            let index = (0..body.face_count()).find(|&f| level(f).is_some_and(|l| l.level.abs() < 1e-9)).unwrap();
+            json!({"face": p, "body": name, "index": index})
+        };
+        let line = [face("Plate", [0.0, 0.0, 1.0], [80.0, -20.0, 8.0]), face("Stem", [0.0, -1.0, 0.0], [80.0, -4.0, 28.0])];
+        run(&mut s, "weld.create", json!({"weld_type": "fillet", "size": {"a": 4}, "picks": {"line": line}}));
+        hinge(&mut s, json!("Plate:1"));
+        let place = |s: &Session| s.doc.occurrences.iter().find(|o| o.name == "Stem:1").unwrap().transform;
+        let start = place(&s);
+        drive(&mut s, 90.0);
+        run(&mut s, "component.capture_position", json!({}));
+        let captured = place(&s);
+        assert!(solidcraft_doc::joints::placement_moved(&start, &captured), "the weld carries Stem");
+        drive(&mut s, 120.0);
+        let before = places(&s);
+        assert!(solidcraft_doc::joints::placement_moved(&captured, &place(&s)), "and carries it on");
+        let weld = s.doc.welds[0].id;
+        let params = if way == "weld.delete" { json!({"id": weld}) } else { json!({"ids": [weld], "suppressed": true}) };
+        run(&mut s, way, params);
+        let mut check = |s: &Session, when: &str| {
+            for ((name, was), (_, now)) in before.iter().zip(places(s)) {
+                if solidcraft_doc::joints::placement_moved(was, &now) {
+                    failed.push(format!("{way}, {when}: {name} was at {was:?} and is at {now:?}"));
+                }
+            }
+        };
+        check(&s, "at once");
+        check(&reopened(&s), "opened again");
+        run(&mut s, "edit.undo", json!({}));
+        check(&s, "after Undo");
+        assert!(s.doc.welds.iter().any(|w| !w.suppressed), "one Undo brings the weld back");
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// B was moved by `len` before the hinge took it, and a parameter has turned it on since: when the
+/// hinge goes, B stays, and still follows `len`.
+#[test]
+fn a_part_moved_by_a_parameter_still_follows_it_when_its_joint_goes() {
+    let mut s = crate::session();
+    boxed(&mut s, "Base", json!("root"), [0.0, 0.0, 0.0]);
+    let (_, b) = boxed(&mut s, "B", json!("root"), [30.0, 0.0, 0.0]);
+    run(&mut s, "parameters.add", json!({"name": "len", "expression": "50 mm"}));
+    run(&mut s, "component.capture_position", json!({"moves": [{"occurrence": b, "translate": [0, 0, "len"]}]}));
+    let step = s.doc.features.last().unwrap().id;
+    let height = |s: &Session| s.doc.occurrences.iter().find(|o| o.id == b).unwrap().transform[2][3];
+    assert!((height(&s) - 50.0).abs() < 1e-6, "B is moved by len: {}", height(&s));
+    hinge(&mut s, json!(b));
+    run(&mut s, "parameters.add", json!({"name": "turn", "expression": "0 deg"}));
+    let id = s.doc.assembly.joints[0].id;
+    run(&mut s, "component.capture_position", json!({"joints": [{"joint": id, "values": [0], "exprs": ["turn"]}]}));
+    run(&mut s, "parameters.change", json!({"name": "turn", "expression": "60 deg"}));
+    let before = places(&s);
+    run(&mut s, "joint.delete", json!({"joint": "Hinge"}));
+    assert_stays(&before, &s, "at once");
+    assert_stays(&before, &reopened(&s), "opened again");
+    let Some(solidcraft_doc::FeatureKind::CapturePosition { moves, .. }) = s.doc.feature(step).map(|f| &f.kind) else { panic!("the step is there") };
+    assert!(moves.iter().any(|m| m.translate.iter().any(|e| e.contains("len"))), "the move by len is kept: {moves:?}");
+    run(&mut s, "parameters.change", json!({"name": "len", "expression": "70 mm"}));
+    assert!((height(&s) - 70.0).abs() < 1e-6, "B follows len: {}", height(&s));
+}
