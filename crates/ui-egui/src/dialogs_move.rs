@@ -2360,12 +2360,14 @@ pub fn drag(app: &SolveApp, d: &mut Dialog, g: Drag, grid_ctx: solidcraft_engine
     let turning = d.extra.contains_key("ring_set");
     let v0: [f64; 6] = d.extra.get("drag0").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
     let f0: Option<[String; 3]> = d.extra.get("drag0_fields").and_then(|v| serde_json::from_value(v.clone()).ok());
-    let fmt_drag = |mm: f64| {
+    let fmt_drag = |from: f64, mm: f64| {
         if crate::tool_modifiers::manipulator_free() {
             crate::length_input::model(&app.session.doc, mm)
         } else {
-            crate::canvas::format_len_triad_drag(
+            crate::canvas::format_len_handle_drag(
                 &app.session.doc,
+                g.handle,
+                from,
                 mm,
                 crate::canvas::snap_step(app.cam.half_height(), grid_ctx),
                 app.preferences.length_decimals,
@@ -2389,7 +2391,7 @@ pub fn drag(app: &SolveApp, d: &mut Dialog, g: Drag, grid_ctx: solidcraft_engine
                 }
                 let requested = v0[i] + delta;
                 let clamped = clamp_single_joint_delta(&j.base_values, &j.limits, j.as_b, idx, requested);
-                *slot = if clamped != requested { crate::length_input::model(&app.session.doc, clamped) } else { fmt_drag(clamped) };
+                *slot = if clamped != requested { crate::length_input::model(&app.session.doc, clamped) } else { fmt_drag(v0[i], clamped) };
             }
         }
         (Change::Rotate { axis, angle }, MoveConstraint::SingleJoint(j)) => {
@@ -2411,7 +2413,7 @@ pub fn drag(app: &SolveApp, d: &mut Dialog, g: Drag, grid_ctx: solidcraft_engine
                         slot.clone_from(orig);
                     }
                 } else {
-                    *slot = fmt_drag(v0[i] + delta);
+                    *slot = fmt_drag(v0[i], v0[i] + delta);
                 }
             }
         }

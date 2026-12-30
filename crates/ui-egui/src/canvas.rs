@@ -1174,11 +1174,11 @@ fn sketch_move_drag(
     }
     let v0: [f64; 4] = d.extra.get("drag0").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
     let f0: Option<[String; 3]> = d.extra.get("drag0_fields").and_then(|v| serde_json::from_value(v.clone()).ok());
-    let fmt_drag = |mm: f64| {
+    let fmt_drag = |from: f64, mm: f64| {
         if crate::tool_modifiers::manipulator_free() {
             format_len(&app.session.doc, mm)
         } else {
-            format_len_triad_drag(&app.session.doc, mm, snap_step(app.cam.half_height(), grid_ctx), app.preferences.length_decimals)
+            format_len_handle_drag(&app.session.doc, g.handle, from, mm, snap_step(app.cam.half_height(), grid_ctx), app.preferences.length_decimals)
         }
     };
     let Kind::SketchModify(crate::sketch_modify_ui::Mod::Move { x, y, z, angle, three_d, .. }) = &mut d.kind else { return };
@@ -1192,7 +1192,7 @@ fn sketch_move_drag(
                         slot.clone_from(orig);
                     }
                 } else {
-                    *slot = fmt_drag(v0[i] + delta);
+                    *slot = fmt_drag(v0[i], v0[i] + delta);
                 }
             };
             apply_axis(0, x, v.dot(t.frame[0]));
@@ -1256,6 +1256,25 @@ pub(crate) fn format_len_triad_drag(doc: &solidcraft_engine::doc::Document, v: f
     let trimmed = number.trim_end_matches('0').trim_end_matches('.');
     let clean = if trimmed == "-0" || trimmed.is_empty() { "0" } else { trimmed };
     format!("{clean} {unit}")
+}
+
+/// `v` where a snapped drag of `handle` has brought the distance that was `from`: as
+/// [`format_len_triad_drag`], but an arrow, which travels in whole steps, takes no digit from a
+/// `from` finer than those places: 1.2345 mm and 4 mm on are 5.2345 mm (#44496).
+pub(crate) fn format_len_handle_drag(
+    doc: &solidcraft_engine::doc::Document,
+    handle: crate::gizmo::Handle,
+    from: f64,
+    v: f64,
+    step: f64,
+    decimals: u8,
+) -> String {
+    let fits =
+        |text: &str| crate::length_input::eval(doc, text, ValueKind::Length).is_ok_and(|shown| (shown - from).abs() <= 1e-9 * from.abs().max(1.0));
+    if matches!(handle, crate::gizmo::Handle::Axis(_)) && !fits(&format_len_triad_drag(doc, from, step, decimals)) {
+        return format_len(doc, v);
+    }
+    format_len_triad_drag(doc, v, step, decimals)
 }
 
 pub(crate) fn format_len(doc: &solidcraft_engine::doc::Document, v: f64) -> String {

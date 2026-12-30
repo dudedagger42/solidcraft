@@ -194,15 +194,17 @@ impl DragStart {
         })
     }
 
-    fn apply(&self, app: &SolveApp, kind: &mut Kind, change: Change, grid_ctx: solidcraft_engine::view::GridDrawContext) {
+    fn apply(&self, app: &SolveApp, kind: &mut Kind, g: gizmo::Drag, grid_ctx: solidcraft_engine::view::GridDrawContext) {
         let Kind::TransformFace { translate, axis, custom_axis, angle, .. } = kind else { return };
-        match (self, change) {
+        match (self, g.change) {
             (Self::Translate { fields, mm }, Change::Translate(delta)) => {
                 let values = affine::translated_point((*mm).into(), delta.into());
                 if !values.into_iter().all(valid_length) {
                     return;
                 }
-                for (((field, original), value), delta) in translate.iter_mut().zip(fields).zip(values).zip([delta.x, delta.y, delta.z]) {
+                for ((((field, original), from), value), delta) in
+                    translate.iter_mut().zip(fields).zip(*mm).zip(values).zip([delta.x, delta.y, delta.z])
+                {
                     if delta == 0.0 {
                         if field != original {
                             field.clone_from(original);
@@ -210,8 +212,10 @@ impl DragStart {
                     } else if crate::tool_modifiers::manipulator_free() {
                         *field = crate::length_input::model(&app.session.doc, value);
                     } else {
-                        let candidate = crate::canvas::format_len_triad_drag(
+                        let candidate = crate::canvas::format_len_handle_drag(
                             &app.session.doc,
+                            g.handle,
+                            from,
                             value,
                             crate::canvas::snap_step(app.cam.half_height(), grid_ctx),
                             app.preferences.length_decimals,
@@ -261,7 +265,7 @@ pub(crate) fn drag(app: &SolveApp, d: &mut Dialog, g: gizmo::Drag, grid_ctx: sol
         d.face_drag = DragStart::capture(&app.session, &d.kind, g.change).map(Into::into);
     }
     if let Some(start) = &d.face_drag {
-        start.apply(app, &mut d.kind, g.change, grid_ctx);
+        start.apply(app, &mut d.kind, g, grid_ctx);
     }
     if g.done {
         d.face_drag = None;

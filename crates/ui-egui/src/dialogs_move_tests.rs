@@ -4586,39 +4586,36 @@ fn snapped_move_drags_follow_length_decimals_and_free_drag_keeps_precision() {
     assert_eq!(z.as_str(), crate::length_input::model(&app.session.doc, delta.z));
 }
 
-/// A snapped drag moves by what the arrow moved, whatever Preferences > Length decimals says: the
-/// setting is how a length is shown, not where the part goes (#44496).
+/// An arrow dragged in whole steps takes no digit from a distance typed finer than Length decimals
+/// (#44496): 1.2345 mm and 4 mm on are 5.2345 mm. The ball, which is on no step, still rounds.
 #[test]
-fn a_snapped_move_drag_keeps_the_exact_distance_at_any_length_decimals() {
+fn an_arrow_drag_keeps_the_digits_of_a_typed_distance() {
     let mut s = solidcraft_engine_app::session();
     s.execute("solid.box", &json!({"length": 20, "width": 20, "height": 20})).unwrap();
     let mut app = SolveApp::new(s, Services::default());
     app.cam.distance = 200.0;
     crate::tool_modifiers::set_manipulator_free(false);
-    let ball = Vec3::new(2.420179, 3.236675, 0.816497);
-    let mut wrong = Vec::new();
-    for decimals in [6, 2, 0] {
+    let (arrow, ball) = (crate::gizmo::Handle::Axis(0), crate::gizmo::Handle::Ball);
+    for (decimals, typed, handle, by, expected) in [
+        (6, "1.2345 mm", arrow, 4.0, "5.2345 mm"),
+        (2, "1.2345 mm", arrow, 4.0, "5.2345 mm"),
+        (0, "1.2345 mm", arrow, 4.0, "5.2345 mm"),
+        (2, "1.2345 mm", arrow, -4.0, "-2.7655 mm"),
+        // A distance the places hold stays short, whatever the noise of the drag.
+        (2, "1.25 mm", arrow, 4.000000000001, "5.25 mm"),
+        (2, "0 mm", arrow, 4.0, "4 mm"),
+        (2, "1.2345 mm", ball, 2.420179, "3.65 mm"),
+    ] {
         app.preferences.length_decimals = decimals;
-        for (typed, handle, by) in
-            [("1.2345 mm", crate::gizmo::Handle::Axis(0), Vec3::new(4.0, 0.0, 0.0)), ("0 mm", crate::gizmo::Handle::Ball, ball)]
-        {
-            let mut d = move_dialog(FREE);
-            let Kind::Move { x, .. } = &mut d.kind else { panic!("not a move") };
-            *x = typed.into();
-            let from = len(&app, typed).unwrap();
-            drag(
-                &app,
-                &mut d,
-                crate::gizmo::Drag { handle, change: Change::Translate(by), started: true, done: true },
-                solidcraft_engine::view::GridDrawContext::default(),
-            );
-            let Kind::Move { x, .. } = &d.kind else { panic!("not a move") };
-            if (len(&app, x).unwrap() - (from + by.x)).abs() > 1e-9 {
-                wrong.push(format!("{decimals} decimals: {typed} dragged by {} mm is {x}", by.x));
-            }
-        }
+        let mut d = move_dialog(FREE);
+        let Kind::Move { x, .. } = &mut d.kind else { panic!("not a move") };
+        *x = typed.into();
+        let change = Change::Translate(Vec3::new(by, 0.0, 0.0));
+        let grid = solidcraft_engine::view::GridDrawContext::default();
+        drag(&app, &mut d, crate::gizmo::Drag { handle, change, started: true, done: true }, grid);
+        let Kind::Move { x, y, z, .. } = &d.kind else { panic!("not a move") };
+        assert_eq!((x.as_str(), y.as_str(), z.as_str()), (expected, "0 mm", "0 mm"), "{decimals} {typed} {by}");
     }
-    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// A Move/Copy opened from the viewport's right-click menu starts with its pivot on the point
