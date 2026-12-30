@@ -2920,6 +2920,63 @@ fn round_trip_balls_joined_on_an_edge_of_a_block() {
     }
 }
 
+/// SCRATCH (#44571): the rounds of a filleted, shelled ring before export, in the file, read back.
+#[test]
+fn mnc_ring() {
+    let rect = |x0: f64, x1: f64, h: f64| Region2 {
+        outer: Loop2::polygon(&[Vec2::new(x0, 0.0), Vec2::new(x1, 0.0), Vec2::new(x1, h), Vec2::new(x0, h)]),
+        holes: vec![],
+    };
+    let at = |r: f64, deg: f64, z: f64| Vec3::new(r * deg.to_radians().det_cos(), r * deg.to_radians().det_sin(), z);
+    let rounds = |tag: &str, b: &Body| {
+        println!("MNC5 {tag} check {:?}", crate::validation::failing_check(b));
+        for (i, f) in b.record().faces.iter().enumerate() {
+            let text = format!("{:?}", f.surface);
+            if text.starts_with("Torus") || text.contains("evol") {
+                println!("MNC5 {tag} face {i}: {text}\nMNC5   domain {:?}\nMNC5   nurbs {:?}", f.domain, f.nurbs);
+            }
+        }
+    };
+    for (name, x0, x1, h, deg, r, wall) in [
+        ("report", 25.0, 200.0, 150.0, 90.0, 20.0, 10.0),
+        ("report no shell", 25.0, 200.0, 150.0, 90.0, 20.0, 0.0),
+        ("own", 30.0, 120.0, 80.0, 90.0, 15.0, 6.0),
+        ("own 60", 30.0, 120.0, 80.0, 60.0, 15.0, 6.0),
+        ("own 180", 30.0, 120.0, 80.0, 180.0, 15.0, 6.0),
+        ("small", 5.0, 20.0, 15.0, 90.0, 2.0, 1.0),
+    ] {
+        let ring = revolve(&Plane::XZ, &[rect(x0, x1, h)], Vec2::ZERO, Vec2::Y, f64::to_radians(deg)).unwrap().pop().unwrap();
+        let mid = measure(&ring).unwrap();
+        println!("MNC5 == {name} bounds {:?}", mid.bbox);
+        // Whichever way it is turned about Z.
+        let side = if mid.bbox.min.y < -1.0 { -1.0 } else { 1.0 };
+        let round = match fillet(&ring, &[at(x1, side * deg / 2.0, 0.0)], r) {
+            Ok(b) => b,
+            Err(e) => {
+                println!("MNC5 fillet {e}");
+                continue;
+            }
+        };
+        let made = if wall > 0.0 {
+            match crate::shell(&round, &[Vec3::new(0.5 * (x0 + x1), 0.0, 0.5 * h)], wall) {
+                Ok(b) => b,
+                Err(e) => {
+                    println!("MNC5 shell {e}");
+                    continue;
+                }
+            }
+        } else {
+            round
+        };
+        rounds("made", &made);
+        let text = step_export(&[&made], "test").unwrap();
+        text.lines().filter(|l| l.contains("TOROIDAL") || l.contains("REVOLUTION")).for_each(|l| println!("MNC5 file {l}"));
+        let imp = step_import(&text).unwrap();
+        println!("MNC5 warnings {:?}", imp.warnings);
+        imp.bodies.iter().for_each(|b| rounds("read", &b.body));
+    }
+}
+
 /// Robustness seed 17: a thin three-quarter tube shelled with its bottom open reads back whole
 /// (an export once wrote a 270° wall on a quarter of its surface, and the part read back about
 /// 7% short with no warning).
