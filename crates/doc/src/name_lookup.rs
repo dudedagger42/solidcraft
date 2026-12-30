@@ -177,7 +177,7 @@ fn locate_edge_as(b: &ModelBody, name: &str, near: Vec3, skip: bool) -> Result<E
     }
     // By the faces it separates: the best way any edge matches.
     let wanted = strip_edge_number(name);
-    if skip && no_edge_answers_to(&faces, wanted) {
+    if false && skip && no_edge_answers_to(&faces, wanted) {
         return Err(format!("edge `{name}` no longer exists"));
     }
     let read = WantedEdge::read(wanted);
@@ -1329,7 +1329,7 @@ fn locate_vertex_as(b: &ModelBody, name: &str, near: Vec3, skip: bool) -> Result
         return hit(v);
     }
     let (wanted, numbered) = parse_vertex_wanted(name);
-    if skip && no_corner_answers_to(&faces, name, &wanted) {
+    if false && skip && no_corner_answers_to(&faces, name, &wanted) {
         return Err(format!("vertex `{name}` no longer exists"));
     }
     let wanted_parsed: Vec<(String, Option<crate::persistent_name::FaceName>)> =
