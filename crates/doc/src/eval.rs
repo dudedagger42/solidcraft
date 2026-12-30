@@ -15090,15 +15090,18 @@ impl CaptureStepper {
     }
 
     /// What a step from `a` to `b` does to the unbuilt construction plane `feature`, worked out in
-    /// both: a solve still waiting comes before one that moves it, or leaves it not to be found.
-    /// `None` when it can't be worked out in `a`: then any change of the model counts, as for
+    /// both. A solve still waiting comes before a step that leaves it not to be found. `None` when the
+    /// step moves it, or it can't be worked out in `a`: then any change of the model counts, as for
     /// [`Self::joint_planes_on_model`].
     fn plane_by_name_change(&self, vals: &BTreeMap<String, Value>, feature: u64, a: &ModelState, b: &ModelState) -> Option<JointInputChange> {
         let f = self.doc.feature(feature)?;
         let FeatureKind::ConstructionPlane { plane } = &f.kind else { return None };
         let at = |st: &ModelState| self.doc.resolve_plane_in(vals, plane, 1, f.component, Some(st)).ok();
         let before = at(a)?;
-        Some(if at(b) == Some(before) { JointInputChange::None } else { JointInputChange::Modified })
+        match at(b) {
+            Some(after) => (after == before).then_some(JointInputChange::None),
+            None => Some(JointInputChange::Modified),
+        }
     }
 
     fn joint_inputs_change(&self, vals: &BTreeMap<String, Value>, a: &ModelState, b: &ModelState) -> JointInputChange {
