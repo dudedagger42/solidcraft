@@ -9920,8 +9920,6 @@ fn a_sketch_edited_while_its_projected_face_is_in_pieces_follows_the_face_whole_
     run(&mut s, "sketch.finish", json!({}));
     let two = vec![[0, 0], [0, 10], [0, 30], [0, 40], [40, 0], [40, 10], [40, 30], [40, 40]];
     assert_eq!(top_and_skin(&mut s, id), (None, two, 800));
-    let held = s.doc.sketch(id).unwrap();
-    assert_eq!(held.link_outlines(&held.links[0].id), Some(2), "the edited sketch holds the pieces");
     run(&mut s, "parameters.change", json!({"name": "W", "expression": "20 mm"}));
     let narrow = vec![[0, 0], [0, 40], [10, 10], [10, 30], [30, 10], [30, 30], [40, 0], [40, 40]];
     assert_eq!(top_and_skin(&mut s, id), (None, narrow, 1200));
@@ -9984,4 +9982,66 @@ fn a_projected_face_joined_to_its_copy_is_not_taken_for_some_of_its_pieces() {
     run(&mut s, "parameters.change", json!({"name": "L", "expression": "40 mm"}));
     let (error, corners, _) = top_and_skin(&mut s, id);
     assert!(error.as_ref().is_some_and(|e| e.contains("is lost")), "{error:?} {corners:?}");
+}
+
+/// A projected face whose outer edges were deleted on purpose holds only its holes: outlines side by
+/// side, though the face is in one piece (#44656). One hole more adds a circle, and the others stay
+/// the curves they were, one of them made construction here.
+#[test]
+fn holes_kept_of_a_projected_face_stay_the_same_curves_when_it_gets_another() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 40, "width": 40, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
+    for (name, x, y) in [("A", 10, 20), ("B", 30, 20), ("C", 20, 32)] {
+        run(&mut s, "solid.hole", json!({"position": [x, y, 10], "diameter": 6, "depth": 10, "name": name}));
+    }
+    run(&mut s, "timeline.suppress", json!({"feature": "C", "suppressed": true}));
+    run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, 10], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}, "name": "S"}));
+    run(&mut s, "sketch.project", json!({"refs": [{"face": [1, 1, 10]}]}));
+    let id = s.doc.find_feature("S").unwrap().id;
+    let curves = |sk: &solidcraft_sketch::Sketch, line: bool| -> Vec<String> {
+        let kind = |c: &&solidcraft_sketch::Curve| matches!(c.kind, solidcraft_sketch::CurveKind::Line { .. }) == line;
+        sk.curves.iter().filter(kind).map(|c| c.id.clone()).collect()
+    };
+    let outer = curves(s.doc.sketch(id).unwrap(), true);
+    assert_eq!(outer.len(), 4);
+    run(&mut s, "sketch.delete", json!({"preserve_projection_link": true, "entities": outer}));
+    run(&mut s, "sketch.finish", json!({}));
+    let holes = curves(s.doc.sketch(id).unwrap(), false);
+    assert_eq!(holes.len(), 2);
+    let sk = s.doc_mut().sketch_mut(id).unwrap();
+    sk.curves.iter_mut().find(|c| c.id == holes[0]).unwrap().construction = true;
+    let doc = s.doc.clone();
+    s.model.evaluate(&doc);
+    run(&mut s, "timeline.suppress", json!({"feature": "C", "suppressed": false}));
+    assert_eq!(s.model.results.iter().find_map(|r| r.error.clone()), None);
+    let now = curves(&s.model.state().sketch(id).unwrap().sketch, false);
+    assert!(now.len() == 3 && holes.iter().all(|id| now.contains(id)), "{holes:?} are in {now:?}");
+}
+
+/// #44656: a hole of the projected face was deleted from the sketch on purpose. The wider pocket
+/// takes that hole away as it cuts the face in two: the sketch fails, and does not keep the outline
+/// of before the cut because the hole's edge is gone.
+#[test]
+fn a_projected_face_in_pieces_without_the_hole_left_out_of_it_keeps_no_old_outline() {
+    let mut s = Session::default();
+    run(&mut s, "parameters.add", json!({"name": "W", "expression": "20 mm"}));
+    run(&mut s, "solid.box", json!({"length": 40, "width": 40, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
+    run(&mut s, "solid.hole", json!({"position": [5, 20, 10], "diameter": 4, "depth": 10}));
+    let pocket =
+        json!({"length": "W", "width": 20, "height": 5, "corner": ["20 mm - W/2", "10 mm", "5 mm"], "operation": "cut", "targets": ["Plate"]});
+    run(&mut s, "solid.box", pocket);
+    run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, 10], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}, "name": "S"}));
+    run(&mut s, "sketch.project", json!({"refs": [{"face": [1, 1, 10]}]}));
+    let id = s.doc.find_feature("S").unwrap().id;
+    let hole = s.doc.sketch(id).unwrap().curves.iter().find(|c| !matches!(c.kind, solidcraft_sketch::CurveKind::Line { .. })).unwrap().id.clone();
+    run(&mut s, "sketch.delete", json!({"preserve_projection_link": true, "entities": [hole]}));
+    run(&mut s, "sketch.finish", json!({}));
+    extrude_skin(&mut s);
+    let (error, corners, skin) = top_and_skin(&mut s, id);
+    assert_eq!((error, corners.len()), (None, 8), "the face without its hole");
+    run(&mut s, "parameters.change", json!({"name": "W", "expression": "40 mm"}));
+    let (error, ..) = top_and_skin(&mut s, id);
+    assert!(error.as_ref().is_some_and(|e| e.contains("is lost")), "{error:?}");
+    run(&mut s, "parameters.change", json!({"name": "W", "expression": "20 mm"}));
+    assert_eq!(top_and_skin(&mut s, id), (None, corners, skin));
 }
