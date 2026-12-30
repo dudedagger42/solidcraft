@@ -9934,7 +9934,7 @@ fn strip_change_body(b: &ModelBody, f: &Feature) -> Option<ModelBody> {
             copy.names = crate::naming::try_detach_for_cache(b)?;
         }
     } else if !copy.names.is_saved() {
-        copy.names = crate::naming::NameCell::default().blended_at(b.names.blend_picks().cloned());
+        copy.names = crate::naming::NameCell::default();
     }
     Some(copy)
 }
@@ -21375,7 +21375,7 @@ fn moved_blend_edges(body: &Body, feature: u64, edges: &[crate::Position], here:
     }
     let points: Vec<Vec3> = here.iter().map(|(_, q)| *q).collect();
     let middles = kernel::blend_edge_middles(body, &points).ok().filter(|m| m.len() == here.len())?;
-    Some(crate::naming::BlendPicks { feature, middles: here.iter().map(|(i, _)| *i).zip(middles).collect() })
+    Some(crate::naming::BlendPicks { feature, middles: here.iter().zip(middles).map(|((i, q), m)| (*i, if edges.get(*i).is_some_and(|p| p.0 == *q) { *q } else { m })).collect() })
 }
 
 fn trusted_blend_names<'a>(f: &'a Feature, edges: &[crate::Position]) -> Vec<&'a str> {
