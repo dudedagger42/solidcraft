@@ -142,7 +142,7 @@ pub fn begin_launch(dir: &Path, again: bool) -> Launch {
     let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path).ok();
     let lock = match file.as_ref().map(std::fs::File::try_lock) {
         Some(Ok(())) => file,
-        Some(Err(std::fs::TryLockError::WouldBlock)) if !again && began_within(&path, STILL_STARTING) => {
+        Some(Err(std::fs::TryLockError::WouldBlock)) if false && !again && began_within(&path, STILL_STARTING) => {
             let marker = std::fs::read_to_string(dir.join(MARKER)).ok().and_then(|s| s.trim().parse::<u32>().ok()).unwrap_or(0);
             // The launch still starting counted itself.
             return Launch { failed_starts: marker.saturating_sub(1).min(1000), beside: true, lock: None };
@@ -493,7 +493,7 @@ impl SafeGraphics {
     pub fn beside(&self, previous_failed: bool, forced: bool) -> Option<SafeGraphicsReason> {
         if self.sticky {
             Some(SafeGraphicsReason::Sticky)
-        } else if previous_failed || (self.last_safe && self.failures > 0) {
+        } else if previous_failed {
             Some(SafeGraphicsReason::Failed)
         } else {
             forced.then_some(SafeGraphicsReason::Asked)
