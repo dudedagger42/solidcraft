@@ -4382,6 +4382,11 @@ pub(crate) fn refresh_sketch_links_with(
             match st.body(&body).ok_or_else(|| lost("the projected face's body")).and_then(|b| omitted_edges(b, &l.omit_edges)) {
                 Ok(skip) => skip,
                 Err(e) => {
+                    // In pieces, the outline of before the cut is no longer the face's.
+                    if split_face.is_some() {
+                        lost_by_name.push(lose_named(doc, sk, l, l.face_name.as_deref().unwrap_or_default(), lost_names, &mut warn));
+                        continue;
+                    }
                     sk.set_link_lost(&l.id, true);
                     warn.push(format!("projected reference lost: {e}; last geometry retained (repair or remove the projection)"));
                     continue;
@@ -4636,6 +4641,9 @@ pub(crate) fn refresh_sketch_links_with(
             Err(_) if l.auto_face && anchor.is_some() => {
                 let name = l.face_name.clone().or_else(|| anchor.map(|anchor| anchor.target.name.clone())).unwrap_or_default();
                 lost_by_name.push(lose_named(doc, sk, l, &name, lost_names, &mut warn));
+            }
+            Err(_) if split_face.is_some() => {
+                lost_by_name.push(lose_named(doc, sk, l, l.face_name.as_deref().unwrap_or_default(), lost_names, &mut warn));
             }
             Err(e) => {
                 sk.set_link_lost(&l.id, true);

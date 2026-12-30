@@ -10019,3 +10019,31 @@ fn holes_kept_of_a_projected_face_stay_the_same_curves_when_it_gets_another() {
     let now = curves(&s.model.state().sketch(id).unwrap().sketch, false);
     assert!(now.len() == 3 && holes.iter().all(|id| now.contains(id)), "{holes:?} are in {now:?}");
 }
+
+/// #44656: a hole of the projected face was deleted from the sketch on purpose. The wider pocket
+/// takes that hole away as it cuts the face in two: the sketch fails, and does not keep the outline
+/// of before the cut because the hole's edge is gone.
+#[test]
+fn a_projected_face_in_pieces_without_the_hole_left_out_of_it_keeps_no_old_outline() {
+    let mut s = Session::default();
+    run(&mut s, "parameters.add", json!({"name": "W", "expression": "20 mm"}));
+    run(&mut s, "solid.box", json!({"length": 40, "width": 40, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
+    run(&mut s, "solid.hole", json!({"position": [5, 20, 10], "diameter": 4, "depth": 10}));
+    let pocket =
+        json!({"length": "W", "width": 20, "height": 5, "corner": ["20 mm - W/2", "10 mm", "5 mm"], "operation": "cut", "targets": ["Plate"]});
+    run(&mut s, "solid.box", pocket);
+    run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, 10], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}, "name": "S"}));
+    run(&mut s, "sketch.project", json!({"refs": [{"face": [1, 1, 10]}]}));
+    let id = s.doc.find_feature("S").unwrap().id;
+    let hole = s.doc.sketch(id).unwrap().curves.iter().find(|c| !matches!(c.kind, solidcraft_sketch::CurveKind::Line { .. })).unwrap().id.clone();
+    run(&mut s, "sketch.delete", json!({"preserve_projection_link": true, "entities": [hole]}));
+    run(&mut s, "sketch.finish", json!({}));
+    extrude_skin(&mut s);
+    let (error, corners, skin) = top_and_skin(&mut s, id);
+    assert_eq!((error, corners.len()), (None, 8), "the face without its hole");
+    run(&mut s, "parameters.change", json!({"name": "W", "expression": "40 mm"}));
+    let (error, ..) = top_and_skin(&mut s, id);
+    assert!(error.as_ref().is_some_and(|e| e.contains("is lost")), "{error:?}");
+    run(&mut s, "parameters.change", json!({"name": "W", "expression": "20 mm"}));
+    assert_eq!(top_and_skin(&mut s, id), (None, corners, skin));
+}
