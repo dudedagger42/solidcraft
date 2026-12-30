@@ -9818,71 +9818,57 @@ fn lids_on_a_slotted_ring_with_a_round_hole_build_in_a_0_18_2_design() {
     assert_volumes(lid_and_plug("slotted-ring-hole-outline-0.18.2.sc"), [4.0 * ring, 1600.0 * std::f64::consts::PI]);
 }
 
-/// SCRATCH (#44656, #44659): the names a projection keeps, and those its body has afterwards.
+/// #44659: a slot across a block's back splits that face, so the corners and side edges picked there
+/// are named by the piece they are on. With the slot suppressed the face is whole again: the same
+/// corners are found, and the edge the piece's edge is part of, and all come back with the slot.
 #[test]
-fn mnc_names() {
-    let go = |tag: &str, before: serde_json::Value, after: serde_json::Value| {
+fn a_projected_corner_and_edge_are_found_again_when_the_slot_that_split_their_face_goes() {
+    // What the sketch (on XZ) holds of the projection: its points as (x, z), sorted.
+    let ends = |s: &Session| {
+        let id = s.doc.find_feature("Later").unwrap().id;
+        assert!(s.model.result(id).unwrap().error.is_none(), "{:?}", s.model.result(id).unwrap().error);
+        let state = s.model.state();
+        let sk = &state.sketch(id).unwrap().sketch;
+        assert!(!sk.links[0].lost);
+        let mut at: Vec<[i64; 2]> =
+            sk.link_points(&sk.links[0].id).into_iter().map(|i| [sk.points[i].pos.x, sk.points[i].pos.y].map(|v| (v * 1e6).round() as i64)).collect();
+        at.sort_unstable();
+        at.into_iter().map(|p| p.map(|v| v as f64 / 1e6)).collect::<Vec<_>>()
+    };
+    let slotted = |pick: Value| {
         let mut s = Session::default();
-        for step in before.as_array().unwrap() {
-            if let Err(e) = s.execute(step[0].as_str().unwrap(), &step[1]) {
-                println!("MNC6 {tag} before {}: {e}", step[0]);
-            }
-        }
-        let show = |s: &Session, when: &str| {
-            for f in &s.doc.features {
-                if let Ok(sk) = s.doc.sketch(f.id) {
-                    for l in &sk.links {
-                        println!(
-                            "MNC6 {tag} {when} link {} face {:?} edge {:?} vertex {:?} at {:?} lost {}",
-                            l.id, l.face_name, l.edge_name, l.vertex_name, l.source, l.lost
-                        );
-                    }
-                }
-            }
-            for b in &s.model.state().bodies {
-                println!("MNC6 {tag} {when} {} faces {:?}", b.name, solidcraft_doc::naming::face_names(b));
-                for (v, name) in solidcraft_doc::naming::vertex_names(b).iter().enumerate() {
-                    println!("MNC6 {tag} {when}   v {:?} {name}", b.body.vertex_point(v).map(|p| [p.x, p.y, p.z]));
-                }
-            }
-        };
-        show(&s, "BEFORE");
-        for step in after.as_array().unwrap() {
-            let r = s.execute(step[0].as_str().unwrap(), &step[1]);
-            println!("MNC6 {tag} step {} {:?}", step[0], r.map(|_| ()).map_err(|e| e.to_string()));
-        }
-        for (id, e) in s.model.results.iter().filter_map(|r| r.error.as_ref().map(|e| (r.id, e.clone()))) {
-            println!("MNC6 {tag} ERROR {id:?} {e:?}");
-        }
-        show(&s, "AFTER");
+        run(&mut s, "solid.box", json!({"length": 60, "width": 20, "height": 200, "corner": [0, 0, 0], "name": "Block"}));
+        run(&mut s, "solid.box", json!({"length": 60, "width": 5, "height": 30, "corner": [0, 15, 80], "operation": "cut", "name": "Slot"}));
+        run(&mut s, "sketch.create", json!({"name": "Later", "plane": "XZ", "project_edges": false}));
+        run(&mut s, "sketch.project", json!({"construction": true, "refs": [pick]}));
+        run(&mut s, "sketch.finish", json!({}));
+        s
     };
-    let pocket = |w: &str, end: &str| {
-        (
-            serde_json::json!([
-                ["parameters.add", {"name": "W", "expression": w}],
-                ["solid.box", {"length": 40, "width": 40, "height": 10, "corner": [0, 0, 0]}],
-                ["solid.box", {"length": "W", "width": 20, "height": 5, "corner": ["20 mm - W/2", "10 mm", "5 mm"], "operation": "cut"}],
-                ["sketch.create", {"plane": {"origin": [0, 0, 10], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}, "name": "S"}],
-                ["sketch.project", {"refs": [{"face": [1, 1, 10]}]}],
-                ["sketch.finish", {}]
-            ]),
-            serde_json::json!([["parameters.change", {"name": "W", "expression": end}]]),
-        )
+    let slot = |s: &mut Session, off: bool| {
+        run(s, "timeline.suppress", json!({"feature": "Slot", "suppressed": off}));
     };
-    let (a, b) = pocket("20 mm", "40 mm");
-    go("pocket", a, b);
-    let (a, b) = pocket("40 mm", "20 mm");
-    go("pocket back", a, b);
-    let slot = |pick: serde_json::Value| {
-        serde_json::json!([
-            ["solid.box", {"length": 60, "width": 20, "height": 200, "corner": [0, 0, 0], "name": "Block"}],
-            ["solid.box", {"length": 60, "width": 5, "height": 30, "corner": [0, 15, 80], "operation": "cut", "name": "Slot"}],
-            ["sketch.create", {"name": "Later", "plane": "XZ", "project_edges": false}],
-            ["sketch.project", {"construction": true, "refs": [pick]}],
-            ["sketch.finish", {}]
-        ])
-    };
-    let off = serde_json::json!([["timeline.suppress", {"features": ["Slot"], "suppressed": true}]]);
-    go("slot corner", slot(serde_json::json!({"vertex": [0, 20, 0]})), off.clone());
-    go("slot edge", slot(serde_json::json!({"edge": [0, 20, 40]})), off);
+    for (pick, with, without) in [
+        (json!({"vertex": [0, 20, 0]}), vec![[0.0, 0.0]], vec![[0.0, 0.0]]),
+        (json!({"vertex": [60, 20, 200]}), vec![[60.0, 200.0]], vec![[60.0, 200.0]]),
+        (json!({"edge": [0, 20, 40]}), vec![[0.0, 0.0], [0.0, 80.0]], vec![[0.0, 0.0], [0.0, 200.0]]),
+    ] {
+        let mut s = slotted(pick.clone());
+        assert_eq!(ends(&s), with, "{pick}");
+        slot(&mut s, true);
+        assert_eq!(ends(&s), without, "{pick} without the slot");
+        // A block made longer meanwhile takes the corner along, though the saved point stays behind.
+        if pick.get("vertex").is_some() {
+            run(&mut s, "timeline.edit", json!({"feature": "Block", "set": {"width": "25"}}));
+            assert_eq!(ends(&s), without, "{pick} on a deeper block");
+            run(&mut s, "edit.undo", json!({}));
+        }
+        slot(&mut s, false);
+        assert_eq!(ends(&s), with, "{pick} with the slot again");
+    }
+    // The corner the slot itself made is gone with it: no other corner is taken for it.
+    let mut s = slotted(json!({"vertex": [0, 20, 80]}));
+    slot(&mut s, true);
+    let id = s.doc.find_feature("Later").unwrap().id;
+    let error = s.model.result(id).unwrap().error.clone().unwrap_or_default();
+    assert!(error.contains("projected vertex"), "{error}");
 }

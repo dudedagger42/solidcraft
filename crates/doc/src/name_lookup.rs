@@ -1345,7 +1345,8 @@ pub fn locate_vertex(b: &ModelBody, name: &str, near: Vec3) -> Result<VertexHit,
 /// Find a saved Sketch Project vertex in its body, recovering numbered face pieces when the
 /// faces around it now evaluate whole at the saved point.
 pub(crate) fn locate_projected_vertex(b: &ModelBody, name: &str, near: Vec3) -> Result<VertexHit, String> {
-    locate_vertex(b, name, near).or_else(|miss| recover_numbered_projected_vertex(b, name, near).ok_or(miss))
+    locate_vertex(b, name, near)
+        .or_else(|miss| recover_numbered_projected_vertex(b, name, near).or_else(|| vertex_of_face_whole_again(b, name, near)).ok_or(miss))
 }
 
 /// A saved vertex where two pieces of one face met a second face
@@ -1394,6 +1395,88 @@ pub(crate) fn vertex_inside_whole_edge(b: &ModelBody, name: &str, at: Vec3) -> O
     let edge = found?;
     let inside = topology.edge_vertices(edge)?.iter().all(|v| b.body.vertex_point(*v as usize).is_some_and(|end| end.dist(at) > tolerance));
     inside.then(|| format!("{split}|{second}"))
+}
+
+/// The faces a saved edge or vertex name lists, where a face it knew as a piece
+/// (`F1:+y#[F1:-z,F2:-z]`) is whole again: the cut that split it is gone (#44659). Every other face
+/// must be the one face that answers to its name. `None` when no face is whole again so, or one is
+/// missing or is several. A piece a feature named by its own role (a Split Face's) or by a number
+/// alone says nothing about the whole face. The flag says whether a face that told each such piece
+/// apart still bounds the whole one.
+fn faces_whole_again(b: &ModelBody, wanted: &[&str]) -> Option<(Vec<u32>, bool)> {
+    if b.body.is_mesh() || b.body.face_count() > MAX_PROJECTION_RECOVERY_FACES {
+        return None;
+    }
+    let names = naming::names(b);
+    let (mut faces, mut healed, mut bounded) = (Vec::with_capacity(wanted.len()), false, true);
+    for part in wanted {
+        let answering: Vec<usize> = (0..names.faces.len()).filter(|f| crate::history_names::matches(&names, *f, part).is_some_and(exactly)).collect();
+        let face = match answering.as_slice() {
+            [face] => *face,
+            [] => {
+                let &[face] = faces_with_stem(b, part).as_slice() else { return None };
+                let status = crate::history_names::qualifier_status(&names, face, part, "")?;
+                let whole = names.faces.get(face).is_some_and(|own| strip_piece(own) == own);
+                if !whole || !names.verified(face) || status.missing.iter().any(|m| crate::history_names::is_piece_role(m)) {
+                    return None;
+                }
+                healed = true;
+                bounded &= status.matched > 0;
+                face
+            }
+            _ => return None,
+        };
+        faces.push(u32::try_from(face).ok()?);
+    }
+    healed.then_some((faces, bounded))
+}
+
+/// The corner of a sketch's projected vertex once a face around it is whole again
+/// ([`faces_whole_again`]): the one vertex between exactly the faces it was between.
+fn vertex_of_face_whole_again(b: &ModelBody, name: &str, near: Vec3) -> Option<VertexHit> {
+    let (wanted, numbered) = parse_vertex_wanted(name);
+    if numbered || legacy_name(name).is_some() {
+        return None;
+    }
+    let (mut faces, _) = faces_whole_again(b, &wanted.iter().map(String::as_str).collect::<Vec<_>>())?;
+    faces.sort_unstable();
+    let vertices = naming::vertex_name_index(b);
+    let mut corners = vertices.incident.iter().enumerate().filter(|(_, around)| {
+        let mut around = around.to_vec();
+        around.sort_unstable();
+        around == faces
+    });
+    let (vertex, _) = corners.next().filter(|_| corners.next().is_none())?;
+    let point = b.body.vertex_point(vertex).filter(|p| p.is_finite())?;
+    Some(VertexHit { vertex, point, verified: false, on_point: near.is_finite() && point.dist(near) <= pick_reach(b) })
+}
+
+/// The edge of a sketch's projected edge once a face beside it is whole again
+/// ([`faces_whole_again`]): the one edge between its two faces that the saved point lies on, or,
+/// after an edit moved it, their only edge while what told the piece apart still bounds the face.
+/// It can be longer than the edge projected, as a projected face that is whole again is larger, so
+/// only a sketch's own link asks this: a sweep's path or a fillet's edge would add material unasked.
+pub(crate) fn edge_of_face_whole_again(b: &ModelBody, name: &str, near: Vec3) -> Option<EdgeHit> {
+    if strip_edge_number(name).len() != name.len() || legacy_name(name).is_some() || !near.is_finite() {
+        return None;
+    }
+    let parts = split_top_level_bars(name);
+    if parts.len() != 2 {
+        return None;
+    }
+    let (faces, bounded) = faces_whole_again(b, &parts)?;
+    let &[p, q] = faces.as_slice() else { return None };
+    let topology = b.body.topology();
+    let between: Vec<usize> =
+        (0..topology.edge_count()).filter(|e| topology.edge_face_pair(*e).is_some_and(|pair| pair == [p, q] || pair == [q, p])).collect();
+    let reach = pick_reach(b);
+    let mut on = between.iter().filter(|e| solidcraft_kernel::edge_distance(&b.body, **e, near).ok().flatten().is_some_and(|d| d <= reach));
+    if let Some(&edge) = on.next() {
+        return on.next().is_none().then_some(EdgeHit { edge, point: near, verified: false, on_point: true });
+    }
+    let &[edge] = between.as_slice() else { return None };
+    let point = LookupEdges::of(b).middle(edge).filter(|_| bounded)?;
+    Some(EdgeHit { edge, point, verified: false, on_point: false })
 }
 
 fn recover_numbered_projected_vertex(b: &ModelBody, name: &str, near: Vec3) -> Option<VertexHit> {
