@@ -287,7 +287,8 @@ fn a_part_stays_when_its_joint_goes_with_another_parts_step() {
     drive(&mut s, 90.0);
     run(&mut s, "component.capture_position", json!({}));
     boxed(&mut s, "Last", json!("root"), [300.0, 0.0, 0.0]);
-    run(&mut s, "occurrence.move", json!({"occurrence": "Other:1", "translate": [0, 50, 0]}));
+    run(&mut s, "occurrence.move", json!({"occurrence": "Other:1", "translate": [0, 50, 0], "capture": false}));
+    run(&mut s, "component.capture_position", json!({}));
     let last = s.doc.features.last().unwrap();
     assert!(matches!(last.kind, solidcraft_doc::FeatureKind::CapturePosition { .. }), "the move made a step of its own");
     let step = last.id;
