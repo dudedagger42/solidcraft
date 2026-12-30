@@ -4586,6 +4586,41 @@ fn snapped_move_drags_follow_length_decimals_and_free_drag_keeps_precision() {
     assert_eq!(z.as_str(), crate::length_input::model(&app.session.doc, delta.z));
 }
 
+/// A snapped drag moves by what the arrow moved, whatever Preferences > Length decimals says: the
+/// setting is how a length is shown, not where the part goes (#44496).
+#[test]
+fn a_snapped_move_drag_keeps_the_exact_distance_at_any_length_decimals() {
+    let mut s = solidcraft_engine_app::session();
+    s.execute("solid.box", &json!({"length": 20, "width": 20, "height": 20})).unwrap();
+    let mut app = SolveApp::new(s, Services::default());
+    app.cam.distance = 200.0;
+    crate::tool_modifiers::set_manipulator_free(false);
+    let ball = Vec3::new(2.420179, 3.236675, 0.816497);
+    let mut wrong = Vec::new();
+    for decimals in [6, 2, 0] {
+        app.preferences.length_decimals = decimals;
+        for (typed, handle, by) in
+            [("1.2345 mm", crate::gizmo::Handle::Axis(0), Vec3::new(4.0, 0.0, 0.0)), ("0 mm", crate::gizmo::Handle::Ball, ball)]
+        {
+            let mut d = move_dialog(FREE);
+            let Kind::Move { x, .. } = &mut d.kind else { panic!("not a move") };
+            *x = typed.into();
+            let from = len(&app, typed).unwrap();
+            drag(
+                &app,
+                &mut d,
+                crate::gizmo::Drag { handle, change: Change::Translate(by), started: true, done: true },
+                solidcraft_engine::view::GridDrawContext::default(),
+            );
+            let Kind::Move { x, .. } = &d.kind else { panic!("not a move") };
+            if (len(&app, x).unwrap() - (from + by.x)).abs() > 1e-9 {
+                wrong.push(format!("{decimals} decimals: {typed} dragged by {} mm is {x}", by.x));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// A Move/Copy opened from the viewport's right-click menu starts with its pivot on the point
 /// under the cursor.
 fn menu_move(over: Option<(&str, [f64; 3])>) -> SolveApp {
