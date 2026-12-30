@@ -1797,18 +1797,20 @@ fn a_round_saved_on_a_whole_closed_edge_builds_again_where_a_seam_split_it() {
 #[test]
 fn a_blend_edited_with_its_saved_edge_keeps_a_rim_that_is_in_pieces() {
     let volume = |s: &mut Session| run(s, "inspect.measure", json!({}))["total"]["volume_mm3"].as_f64().unwrap();
-    // 0.5 deg leaves the rim within a pick's reach of the saved point, 8 deg moves it away.
+    // 0.5 deg leaves the rim within a pick's reach of the saved point, 8 deg moves it away. On the
+    // lower disc the saved point lies above the body.
     for (blend, size) in [("solid.fillet", "radius"), ("solid.chamfer", "distance")] {
-        for degrees in ["0.5 deg", "8 deg"] {
+        for (degrees, height) in [("0.5 deg", "5 mm"), ("8 deg", "5 mm"), ("8 deg", "4.5 mm")] {
             let edited = |body: Value, command: &str, edit: Value| {
                 let mut s = crate::session();
                 run(&mut s, "parameters.add", json!({"name": "T", "expression": "0 deg"}));
+                run(&mut s, "parameters.add", json!({"name": "H", "expression": "5 mm"}));
                 run(&mut s, "sketch.create", json!({"plane": "XY", "name": "S"}));
                 run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "radius": 10}));
                 run(&mut s, "sketch.line", json!({"points": [[-15, 2], [15, 2]]}));
                 run(&mut s, "sketch.finish", json!({}));
                 let halves = json!([{"point": [0, 5]}, {"point": [0, -5]}]);
-                let disc = json!({"sketch": "S", "distance": 5, "taper": "T", "operation": "new", "profiles": halves, "body_name": "Disc"});
+                let disc = json!({"sketch": "S", "distance": "H", "taper": "T", "operation": "new", "profiles": halves, "body_name": "Disc"});
                 run(&mut s, "solid.extrude", disc);
                 let mut made = json!({"edges": [[0, 10, 5]], size: "0.5 mm", "tangent_chain": false, "name": "Blend"});
                 if !body.is_null() {
@@ -1816,11 +1818,13 @@ fn a_blend_edited_with_its_saved_edge_keeps_a_rim_that_is_in_pieces() {
                 }
                 run(&mut s, blend, made);
                 change(&mut s, "T", degrees);
+                change(&mut s, "H", height);
                 run(&mut s, command, edit);
                 assert_eq!(error(&s, "Blend"), None, "{blend} at {degrees}, {command}");
                 let split = volume(&mut s);
                 // The name is still the whole rim's: back at no taper it is one edge again.
                 change(&mut s, "T", "0 deg");
+                change(&mut s, "H", "5 mm");
                 assert_eq!(error(&s, "Blend"), None, "{blend} back from {degrees}, {command}");
                 [split, volume(&mut s)]
             };
@@ -1833,7 +1837,7 @@ fn a_blend_edited_with_its_saved_edge_keeps_a_rim_that_is_in_pieces() {
                 (Value::Null, "timeline.redefine", window.clone()),
                 (json!("Disc"), "timeline.redefine", window),
             ] {
-                let case = format!("{blend} at {degrees}, {command}, made with body {body}");
+                let case = format!("{blend} at {degrees}, {height} high, {command}, made with body {body}");
                 let with_the_edge = edited(body, command, edit);
                 for (a, b) in with_the_edge.iter().zip(&size_alone) {
                     assert!((a - b).abs() < 1e-6 * b, "{case}: {with_the_edge:?} vs {size_alone:?}");

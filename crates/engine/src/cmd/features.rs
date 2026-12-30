@@ -4428,12 +4428,18 @@ pub(super) fn edge_points(s: &Session, p: &Value, cmd: &str) -> Result<EdgePicks
         // cursor outside the body's box must not make its freshly captured name untrusted.
         // Preserve in-bounds points bit for bit, as for index picks. Re-projecting a point
         // already on a curve can shift it by the numerical search's last bits.
-        // Only a single, verified named edge may move an out-of-bounds pick.
+        // Only a single, verified named edge may move an out-of-bounds pick. An edit that sends a
+        // saved pick whose edge is in pieces now keeps the pick and its name as saved (#44567).
+        let resent = |b: &solidcraft_doc::ModelBody| {
+            let on = given.or_else(|| (local.len() > 1).then_some(b.name.as_str()));
+            let old = s.redefining.and_then(|id| s.doc.feature(id)).filter(|_| p.get("edge_radii").is_none());
+            old.is_some_and(|old| solidcraft_doc::resent_edge_in_pieces(&st, old, on, hit.q).is_some())
+        };
         let point = st
             .bodies
             .get(row.body)
             .and_then(|b| {
-                if b.outline_bounds().contains(hit.q) {
+                if b.outline_bounds().contains(hit.q) || resent(b) {
                     return None;
                 }
                 let edge = hit.edge.filter(|_| chains == 1)?;

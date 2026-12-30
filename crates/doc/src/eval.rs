@@ -20946,39 +20946,42 @@ fn named_body(st: &ModelState, name: &str, p: Vec3, names: &[&str]) -> Option<us
     }
 }
 
-/// For an edit of the fillet or chamfer `old` to `kind`, on the bodies `st` before it: a pick sent
-/// as it was saved keeps its saved name and reference in `names` and `refs` where evaluating the
-/// blend finds that edge in several pieces. Its point would name one piece, and the blend would
-/// leave the others (#44567). Not with a radius per edge, which needs one edge for each.
-pub fn keep_names_in_pieces(st: &ModelState, old: &Feature, kind: &FeatureKind, refs: &mut [EdgeRef], names: &mut Vec<String>) {
-    let (
-        FeatureKind::Fillet { edges: was, body: was_on, .. } | FeatureKind::Chamfer { edges: was, body: was_on, .. },
-        FeatureKind::Fillet { edges, body, .. } | FeatureKind::Chamfer { edges, body, .. },
-    ) = (&old.kind, kind)
-    else {
-        return;
+/// The pick of the fillet or chamfer `old` (its index) that an edit sends again at `at`, exactly
+/// where it was saved, when evaluating the blend finds that edge in several pieces (#44567). The
+/// point would name one piece, and the blend would leave the others. `body`: the one the edit is
+/// on, when it says. `st`: the bodies before the feature.
+pub fn resent_edge_in_pieces(st: &ModelState, old: &Feature, body: Option<&str>, at: Vec3) -> Option<usize> {
+    let (FeatureKind::Fillet { edges, body: was_on, .. } | FeatureKind::Chamfer { edges, body: was_on, .. }) = &old.kind else { return None };
+    let (k, saved) = edges.iter().enumerate().find(|(_, saved)| saved.0.dist(at) < 1e-9)?;
+    let name = trusted_edge_name(old, k, saved.0)?;
+    let b = match body {
+        Some(named) => st.body(named)?,
+        None => {
+            let names: Vec<&str> = edges.iter().enumerate().filter_map(|(j, q)| trusted_edge_name(old, j, q.0)).collect();
+            st.bodies.get(named_body(st, name, saved.0, &names)?)?
+        }
     };
-    if matches!(kind, FeatureKind::Fillet { edge_radii, .. } if !edge_radii.is_empty()) || (was_on.is_some() && was_on != body) {
+    if was_on.as_ref().is_some_and(|was| was.0 != b.name) || crate::naming::find_edge(b, name, saved.0).is_ok() {
+        return None;
+    }
+    crate::name_lookup::edge_found_in_pieces(b, name, saved.0).then_some(k)
+}
+
+/// For an edit of the fillet or chamfer `old` to `kind`: the picks [`resent_edge_in_pieces`] finds
+/// keep their saved names and references in `names` and `refs`. Not with a radius per edge, which
+/// needs one edge for each.
+pub fn keep_names_in_pieces(st: &ModelState, old: &Feature, kind: &FeatureKind, refs: &mut [EdgeRef], names: &mut Vec<String>) {
+    let (FeatureKind::Fillet { edges, body, .. } | FeatureKind::Chamfer { edges, body, .. }) = kind else { return };
+    if matches!(kind, FeatureKind::Fillet { edge_radii, .. } if !edge_radii.is_empty()) {
         return;
     }
-    let trusted: Vec<&str> = was.iter().enumerate().filter_map(|(k, w)| trusted_edge_name(old, k, w.0)).collect();
     for (i, at) in edges.iter().enumerate() {
-        let Some((k, saved_at)) = was.iter().enumerate().find(|(_, w)| w.0.dist(at.0) < 1e-9) else { continue };
-        let Some(name) = trusted_edge_name(old, k, saved_at.0) else { continue };
-        let on = match body {
-            Some(named) => st.body(&named.0),
-            None => named_body(st, name, saved_at.0, &trusted).and_then(|b| st.bodies.get(b)),
-        };
-        let in_pieces =
-            |b: &ModelBody| crate::naming::find_edge(b, name, saved_at.0).is_err() && crate::name_lookup::edge_found_in_pieces(b, name, saved_at.0);
-        if !on.is_some_and(in_pieces) {
-            continue;
-        }
+        let Some(k) = resent_edge_in_pieces(st, old, body.as_ref().map(|b| b.0.as_str()), at.0) else { continue };
         if names.len() < edges.len() {
             names.resize(edges.len(), String::new());
         }
-        if let Some(slot) = names.get_mut(i) {
-            *slot = name.to_string();
+        if let (Some(slot), Some(saved)) = (names.get_mut(i), old.edge_names.get(k)) {
+            *slot = saved.clone();
         }
         if let (Some(slot), Some(saved)) = (refs.get_mut(i), old.edge_refs.get(k)) {
             *slot = saved.clone();
