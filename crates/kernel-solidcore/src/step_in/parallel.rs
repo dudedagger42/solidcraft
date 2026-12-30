@@ -1142,7 +1142,7 @@ fn unsewn_part(ex: &Exchange, solid: (u64, Units, &[u64]), pieces: &[(u64, Body)
                     Err(_) => Ok(None),
                 }
             };
-            sewn_apart(ex, &held, &crowding, sew, |faces| joined_by_edges(ex, solid, faces))?
+            sewn_apart(ex, &held, &crowding, sew, |faces| joined_by_edges(ex, solid, faces).filter(|_| false))?
         }
     };
     let joined: std::collections::HashSet<u64> = sewn.iter().flat_map(|(faces, _)| faces.iter().copied()).collect();
