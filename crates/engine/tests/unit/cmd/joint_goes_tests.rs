@@ -1,0 +1,186 @@
+//! A joint that goes moves nothing: every part stays where the joint left it, after a Capture
+//! Position too (#43507).
+use serde_json::Value;
+use solidcraft_derive::json;
+
+use crate::Session;
+
+fn run(s: &mut Session, command: &str, p: Value) -> Value {
+    s.execute(command, &p).unwrap_or_else(|e| panic!("{command} {p}: {e}"))
+}
+
+/// A component holding a 20 mm box at `corner`, in the component that is active: (component, occurrence).
+fn boxed(s: &mut Session, name: &str, parent: Value, corner: [f64; 3]) -> (u64, u64) {
+    let c = run(s, "component.create", json!({"name": name, "parent": parent, "activate": true}));
+    run(s, "solid.box", json!({"length": 20, "width": 20, "height": 20, "corner": corner, "body_name": name}));
+    run(s, "component.activate", json!({"component": "root"}));
+    (c["component"].as_u64().unwrap(), c["occurrence"].as_u64().unwrap())
+}
+
+/// Base, grounded, and beside it the assembly Kit of two boxes, Near and Far, with one slot cut from
+/// Base into Near before anything moves. `held`: Kit's parts are one rigid group, as an imported
+/// assembly's are. Kit's occurrence and Near's.
+fn base_and_kit(held: bool) -> (Session, u64, u64) {
+    let mut s = crate::session();
+    boxed(&mut s, "Base", json!("root"), [0.0, 0.0, 0.0]);
+    let kit = run(&mut s, "component.create", json!({"name": "Kit", "parent": "root"}));
+    let (component, occurrence) = (kit["component"].as_u64().unwrap(), kit["occurrence"].as_u64().unwrap());
+    let (_, near) = boxed(&mut s, "Near", json!(component), [30.0, 0.0, 0.0]);
+    let (_, far) = boxed(&mut s, "Far", json!(component), [60.0, 0.0, 0.0]);
+    if held {
+        let doc = std::sync::Arc::make_mut(&mut s.doc);
+        let id = doc.allocate_id().unwrap();
+        doc.assembly.rigid_groups.push(solidcraft_doc::joints::RigidGroup { id, name: "Kit".into(), component, members: vec![near, far] });
+    }
+    for (command, params) in [
+        ("component.activate", json!({"component": "Base"})),
+        ("sketch.create", json!({"plane": {"x_dir": [1, 0, 0], "y_dir": [0, 1, 0], "origin": [0, 0, 20]}, "name": "CutSketch"})),
+        ("sketch.rectangle.two_point", json!({"p0": [5, 5], "p1": [45, 15]})),
+        ("sketch.finish", json!({})),
+        ("solid.extrude", json!({"sketch": "CutSketch", "distance": 5, "direction": "negative", "operation": "cut", "targets": ["Base", "Near"]})),
+        ("component.activate", json!({"component": "root"})),
+    ] {
+        run(&mut s, command, params);
+    }
+    (s, occurrence, near)
+}
+
+/// A hinge at a fixed point of Base that holds `b`.
+fn hinge(s: &mut Session, b: Value) {
+    let at = json!({"occurrence": "Base:1", "point": [25, 10, 4], "z": [0, 0, 1]});
+    run(s, "joint.as_built", json!({"type": "revolute", "name": "Hinge", "a": "Base:1", "b": b, "at": at}));
+}
+
+fn drive(s: &mut Session, degrees: f64) {
+    run(s, "joint.drive", json!({"joint": "Hinge", "value": degrees}));
+}
+
+/// Each occurrence's name and placement in its parent.
+fn places(s: &Session) -> Vec<(String, solidcraft_doc::Mat)> {
+    s.doc.occurrences.iter().map(|o| (o.name.clone(), o.transform)).collect()
+}
+
+fn assert_stays(before: &[(String, solidcraft_doc::Mat)], s: &Session, what: &str) {
+    let after = places(s);
+    assert_eq!(before.len(), after.len(), "{what}");
+    for ((name, was), (_, now)) in before.iter().zip(&after) {
+        assert!(!solidcraft_doc::joints::placement_moved(was, now), "{what}: {name} was at {was:?} and is at {now:?}");
+    }
+}
+
+fn reopened(s: &Session) -> Session {
+    Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap())
+}
+
+/// The ways to take the hinge away, each on the design that `made` makes: nothing moves, the design
+/// opens again the same, and one Undo brings the hinge back.
+fn assert_the_hinge_goes_and_nothing_moves(what: &str, made: impl Fn() -> Session) {
+    let mut failed = Vec::new();
+    for way in ["joint.delete", "joint.edit", "selection.delete"] {
+        let mut s = made();
+        let params = match way {
+            "joint.edit" => json!({"joint": "Hinge", "suppressed": true}),
+            "selection.delete" => json!({"joints": [s.doc.assembly.joints.iter().find(|j| j.name == "Hinge").unwrap().id]}),
+            _ => json!({"joint": "Hinge"}),
+        };
+        let before = places(&s);
+        let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            run(&mut s, way, params);
+            assert_stays(&before, &s, "at once");
+            assert_stays(&before, &reopened(&s), "opened again");
+            run(&mut s, "edit.undo", json!({}));
+            assert_stays(&before, &s, "after Undo");
+            assert!(s.doc.assembly.joints.iter().any(|j| j.name == "Hinge" && !j.suppressed), "one Undo brings the hinge back");
+        }));
+        if let Err(why) = checked {
+            failed.push(format!("{way}: {}", why.downcast_ref::<String>().map_or("?", String::as_str)));
+        }
+    }
+    assert!(failed.is_empty(), "{what}:\n{}", failed.join("\n"));
+}
+
+/// The hinge is on a part of a rigid group, so it turns the whole assembly.
+#[test]
+fn a_hinge_on_a_part_of_a_rigid_group_goes_and_the_assembly_stays() {
+    assert_the_hinge_goes_and_nothing_moves("rigid group", || {
+        let (mut s, kit, near) = base_and_kit(true);
+        let start = places(&s);
+        hinge(&mut s, json!(near));
+        drive(&mut s, 90.0);
+        run(&mut s, "component.capture_position", json!({}));
+        drive(&mut s, 120.0);
+        let at = |places: &[(String, solidcraft_doc::Mat)], id: u64| places[s.doc.occurrences.iter().position(|o| o.id == id).unwrap()].1;
+        let now = places(&s);
+        assert!(solidcraft_doc::joints::placement_moved(&at(&start, kit), &at(&now, kit)), "the hinge turned the assembly");
+        assert!(!solidcraft_doc::joints::placement_moved(&at(&start, near), &at(&now, near)), "Near keeps its place in it");
+        s
+    });
+}
+
+/// The same assembly turned on by a parameter since its capture, not by a drive.
+#[test]
+fn a_rigid_group_that_a_parameter_turned_on_stays_when_the_hinge_goes() {
+    assert_the_hinge_goes_and_nothing_moves("rigid group and parameter", || {
+        let (mut s, _, near) = base_and_kit(true);
+        hinge(&mut s, json!(near));
+        run(&mut s, "parameters.add", json!({"name": "ang", "expression": "90 deg"}));
+        let id = s.doc.assembly.joints[0].id;
+        run(&mut s, "component.capture_position", json!({"joints": [{"joint": id, "values": [0], "exprs": ["ang"]}]}));
+        let captured = places(&s);
+        run(&mut s, "parameters.change", json!({"name": "ang", "expression": "60 deg"}));
+        assert!(captured.iter().zip(places(&s)).any(|(was, now)| solidcraft_doc::joints::placement_moved(&was.1, &now.1)), "it turned on");
+        s
+    });
+}
+
+/// The hinge is on a part inside a sub-assembly that nothing holds together: only that part turns.
+#[test]
+fn a_hinge_on_a_part_inside_an_assembly_goes_and_the_part_stays() {
+    assert_the_hinge_goes_and_nothing_moves("nested part", || {
+        let (mut s, _, near) = base_and_kit(false);
+        hinge(&mut s, json!(near));
+        drive(&mut s, 90.0);
+        run(&mut s, "component.capture_position", json!({}));
+        drive(&mut s, 120.0);
+        s
+    });
+}
+
+/// The hinge is on a part of the second copy of an assembly, so it turns that copy.
+#[test]
+fn a_hinge_on_a_part_of_a_second_copy_goes_and_the_copy_stays() {
+    assert_the_hinge_goes_and_nothing_moves("second copy", || {
+        let (mut s, kit, near) = base_and_kit(true);
+        let copy = run(&mut s, "occurrence.copy", json!({"occurrence": kit, "translate": [0, 60, 0]}))["occurrence"].as_u64().unwrap();
+        let a = json!({"occurrence": "Base:1", "point": [25, 70, 4], "z": [0, 0, 1]});
+        let b = json!({"path": [copy, near], "point": [25, 70, 4], "z": [0, 0, 1]});
+        run(&mut s, "joint.create", json!({"type": "revolute", "name": "Hinge", "a": a, "b": b, "flip": true}));
+        let start = places(&s);
+        drive(&mut s, 90.0);
+        run(&mut s, "component.capture_position", json!({}));
+        drive(&mut s, 120.0);
+        let turned = |id: u64| {
+            let at = s.doc.occurrences.iter().position(|o| o.id == id).unwrap();
+            solidcraft_doc::joints::placement_moved(&start[at].1, &places(&s)[at].1)
+        };
+        assert!(turned(copy) && !turned(kit), "the hinge turns the copy alone");
+        s
+    });
+}
+
+/// The only step that moves the assembly is suppressed, and the hinge has carried it on since.
+#[test]
+fn a_part_whose_capture_is_suppressed_stays_when_the_hinge_goes() {
+    for held in [true, false] {
+        assert_the_hinge_goes_and_nothing_moves(&format!("suppressed step, held {held}"), || {
+            let (mut s, _, near) = base_and_kit(held);
+            hinge(&mut s, json!(near));
+            drive(&mut s, 90.0);
+            run(&mut s, "component.capture_position", json!({}));
+            let step = s.doc.features.last().unwrap().id;
+            run(&mut s, "timeline.suppress", json!({"feature": step, "suppressed": true}));
+            run(&mut s, "joint.edit", json!({"joint": "Hinge", "offset": 10}));
+            s
+        });
+    }
+}
