@@ -941,6 +941,28 @@ fn transform_face_dragging_an_arrow_then_a_ring_keeps_both_motions_until_ok() {
     assert!((volume / 100.0 - 17.0).abs() < 1e-5, "expected mean height 17 mm, got {}", volume / 100.0);
 }
 
+/// An arrow of Transform Face keeps the digits of a typed distance; the ball rounds (#44496).
+#[test]
+fn transform_face_arrow_drags_keep_the_digits_of_a_typed_distance() {
+    use crate::dialogs::transform_face::drag;
+    use crate::gizmo::{Change, Drag, Handle};
+
+    let mut app = app_with(json!([{"command":"solid.box","params":{"length":10,"width":10,"height":10}}]));
+    app.preferences.length_decimals = 2;
+    app.session.selection = vec![face(&app, Vec3::new(5.0, 5.0, 10.0))];
+    app.start("solid.transform_face");
+    let mut d = app.dialog.take().unwrap();
+    crate::tool_modifiers::set_manipulator_free(false);
+    for (handle, expected) in [(Handle::Axis(2), "5.2345 mm"), (Handle::Ball, "5.23 mm")] {
+        let Kind::TransformFace { translate, .. } = &mut d.kind else { panic!("expected face form") };
+        translate[2] = "1.2345 mm".into();
+        let change = Change::Translate(Vec3::new(0.0, 0.0, 4.0));
+        drag(&app, &mut d, Drag { handle, change, started: true, done: true }, solidcraft_engine::view::GridDrawContext::default());
+        let Kind::TransformFace { translate, .. } = &d.kind else { panic!("expected face form") };
+        assert_eq!(translate[2], expected);
+    }
+}
+
 #[test]
 fn transform_face_ring_drags_restore_expressions_and_compose_about_world_axes() {
     use crate::dialogs::transform_face::drag;

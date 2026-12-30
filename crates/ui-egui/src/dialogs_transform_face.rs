@@ -203,7 +203,7 @@ impl DragStart {
                     return;
                 }
                 for ((((field, original), from), value), delta) in
-                    translate.iter_mut().zip(fields).zip(*mm).zip(values).zip([delta.x, delta.y, delta.z])
+                    translate.iter_mut().zip(fields).zip([mm.x, mm.y, mm.z]).zip(values).zip([delta.x, delta.y, delta.z])
                 {
                     if delta == 0.0 {
                         if field != original {

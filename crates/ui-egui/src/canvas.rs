@@ -1259,8 +1259,9 @@ pub(crate) fn format_len_triad_drag(doc: &solidcraft_engine::doc::Document, v: f
 }
 
 /// `v` where a snapped drag of `handle` has brought the distance that was `from`: as
-/// [`format_len_triad_drag`], but an arrow, which travels in whole steps, takes no digit from a
-/// `from` finer than those places: 1.2345 mm and 4 mm on are 5.2345 mm (#44496).
+/// [`format_len_triad_drag`], but an arrow, which travels in whole steps, keeps the places `from`
+/// needs, up to eight: 1.2345 mm and 4 mm on are 5.2345 mm (#44496). A `from` finer than that was
+/// computed, not typed, and rounds as before.
 pub(crate) fn format_len_handle_drag(
     doc: &solidcraft_engine::doc::Document,
     handle: crate::gizmo::Handle,
@@ -1269,12 +1270,13 @@ pub(crate) fn format_len_handle_drag(
     step: f64,
     decimals: u8,
 ) -> String {
-    let fits =
-        |text: &str| crate::length_input::eval(doc, text, ValueKind::Length).is_ok_and(|shown| (shown - from).abs() <= 1e-9 * from.abs().max(1.0));
-    if matches!(handle, crate::gizmo::Handle::Axis(_)) && !fits(&format_len_triad_drag(doc, from, step, decimals)) {
-        return format_len(doc, v);
-    }
-    format_len_triad_drag(doc, v, step, decimals)
+    let holds = |places: &u8| {
+        let text = format_len_triad_drag(doc, from, step, *places);
+        crate::length_input::eval(doc, &text, ValueKind::Length).is_ok_and(|held| (held - from).abs() <= 1e-12 * from.abs().max(1.0))
+    };
+    let arrow = matches!(handle, crate::gizmo::Handle::Axis(_));
+    let places = (decimals..=8).find(|places| arrow && holds(places)).unwrap_or(decimals);
+    format_len_triad_drag(doc, v, step, places)
 }
 
 pub(crate) fn format_len(doc: &solidcraft_engine::doc::Document, v: f64) -> String {

@@ -498,6 +498,17 @@ fn sketch_move_box_follows_the_dragged_arrow_and_tab() {
     *value = "7 mm".into();
     let Kind::SketchModify(crate::sketch_modify_ui::Mod::Move { x, y, .. }) = &d.kind else { panic!("not a sketch move") };
     assert_eq!((x.as_str(), y.as_str()), ("0 mm", "7 mm"), "typing edits Y alone");
+    // A real drag of the arrow is whole steps, so the typed digits past them stay (#44496).
+    let d = h.app.dialog.as_mut().unwrap();
+    *d.primary().unwrap().2 = "1.2345 mm".into();
+    h.frames(2);
+    let [ax, ay] = h.at(&json!({"handle": "move_y"})).unwrap();
+    h.call("ui.drag", json!({"x0": ax, "y0": ay, "x1": ax, "y1": ay - 40.0, "steps": 8}));
+    h.frames(2);
+    let d = h.app.dialog.as_mut().unwrap();
+    let value = d.primary().unwrap().2;
+    assert!(value.ends_with("45 mm") && value != "1.2345 mm", "{value}");
+    *value = "7 mm".into();
     h.step(&json!({"key": "Enter"})).unwrap();
     h.settle();
     let st = h.app.session.model.state();
@@ -4604,6 +4615,13 @@ fn an_arrow_drag_keeps_the_digits_of_a_typed_distance() {
         // A distance the places hold stays short, whatever the noise of the drag.
         (2, "1.25 mm", arrow, 4.000000000001, "5.25 mm"),
         (2, "0 mm", arrow, 4.0, "4 mm"),
+        // Near zero the digits are those typed, not the noise of the subtraction.
+        (2, "10.0005 mm", arrow, -10.0, "0.0005 mm"),
+        (2, "1000.001 mm", arrow, -1000.0, "0.001 mm"),
+        (2, "123456.7801 mm", arrow, 4.0, "123460.7801 mm"),
+        (2, "0.12345 in", arrow, 25.4, "28.53563 mm"),
+        // More places than anyone types: computed, by a free drag for one.
+        (2, "7.38291734512 mm", arrow, 4.0, "11.38 mm"),
         (2, "1.2345 mm", ball, 2.420179, "3.65 mm"),
     ] {
         app.preferences.length_decimals = decimals;
