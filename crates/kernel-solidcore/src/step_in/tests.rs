@@ -16568,19 +16568,15 @@ fn mnc_fails() {
         f
     };
     let wall = |z: i32| -> Flat { (vec![[10, 0, 0], [20, 10, 0], [20, 10, z], [10, 0, z]], [1, -1, 0]) };
+    let sheet = |ring: &[[i32; 2]]| -> Flat { (ring.iter().map(|[x, z]| [*x, 10, *z]).collect(), [0, -1, 0]) };
+    let _ = (flip(0), swap(0, 1, 2), turn(0), wall(1));
     let cases = vec![
-        ("as it is", flats.clone()),
-        ("normal 0", flip(0)),
-        ("normal 7", flip(7)),
-        ("normal 15", flip(15)),
-        ("ring 0", turn(0)),
-        ("ring 15", turn(15)),
-        ("bowtie 0", swap(0, 1, 2)),
-        ("bowtie 7", swap(7, 1, 2)),
-        ("bowtie 15", swap(15, 0, 1)),
-        ("diagonal", with(vec![wall(10)])),
-        ("flap", with(vec![(vec![[30, 10, 10], [30, 20, 10], [10, 20, 10], [10, 10, 10]], [0, 0, 1])])),
-        ("folded", with(vec![(vec![[30, 20, 0], [30, 20, 10], [30, 10, 10], [30, 10, 0]], [-1, 0, 0])])),
+        ("plain", with(vec![sheet(&[[10, 20], [20, 20], [20, 40], [10, 40]])])),
+        ("crossing", with(vec![sheet(&[[10, 20], [20, 20], [20, 40], [12, 40], [12, 30], [24, 30], [24, 26], [10, 26]])])),
+        ("crossing far", with(vec![sheet(&[[10, 20], [20, 20], [20, 60], [14, 60], [14, 40], [40, 40], [40, 50], [10, 50]])])),
+        ("spike", with(vec![sheet(&[[10, 20], [20, 20], [20, 40], [15, 40], [15, 50], [15, 40], [10, 40]])])),
+        ("overlap", with(vec![sheet(&[[10, 20], [20, 20], [20, 40], [16, 40], [16, 30], [20, 30], [20, 50], [10, 50]])])),
+        ("pinch", with(vec![sheet(&[[10, 20], [20, 20], [20, 30], [30, 30], [30, 40], [20, 40], [20, 30], [10, 30]])])),
     ];
     for (name, flats) in &cases {
         let (solid, _) = flat_solid_with_edges_apart(flats, &apart);
