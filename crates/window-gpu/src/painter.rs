@@ -1269,7 +1269,6 @@ pub(crate) fn upload_buffers(
         Err(panic) => {
             log::error!("graphics: the UI's buffers could not be uploaded; frame skipped");
             if panic_message(panic.as_ref()).is_some_and(|m| m.starts_with("Failed to create staging buffer for ")) {
-                reset.mark_unusable();
             }
             None
         }
