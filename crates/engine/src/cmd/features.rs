@@ -4433,7 +4433,7 @@ pub(super) fn edge_points(s: &Session, p: &Value, cmd: &str) -> Result<EdgePicks
         let resent = |b: &solidcraft_doc::ModelBody| {
             let on = given.or_else(|| (local.len() > 1).then_some(b.name.as_str()));
             let old = s.redefining.and_then(|id| s.doc.feature(id)).filter(|_| p.get("edge_radii").is_none());
-            old.is_some_and(|old| solidcraft_doc::resent_edge_in_pieces(&st, old, on, hit.q).is_some())
+            old.is_some_and(|old| solidcraft_doc::saved_edge_in_pieces(&st, old, on, hit.q).is_some())
         };
         let point = st
             .bodies

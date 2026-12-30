@@ -20950,7 +20950,7 @@ fn named_body(st: &ModelState, name: &str, p: Vec3, names: &[&str]) -> Option<us
 /// where it was saved, when evaluating the blend finds that edge in several pieces (#44567). The
 /// point would name one piece, and the blend would leave the others. `body`: the one the edit is
 /// on, when it says. `st`: the bodies before the feature.
-pub fn resent_edge_in_pieces(st: &ModelState, old: &Feature, body: Option<&str>, at: Vec3) -> Option<usize> {
+pub fn saved_edge_in_pieces(st: &ModelState, old: &Feature, body: Option<&str>, at: Vec3) -> Option<usize> {
     let (FeatureKind::Fillet { edges, body: was_on, .. } | FeatureKind::Chamfer { edges, body: was_on, .. }) = &old.kind else { return None };
     let (k, saved) = edges.iter().enumerate().find(|(_, saved)| saved.0.dist(at) < 1e-9)?;
     let name = trusted_edge_name(old, k, saved.0)?;
@@ -20967,7 +20967,7 @@ pub fn resent_edge_in_pieces(st: &ModelState, old: &Feature, body: Option<&str>,
     crate::name_lookup::edge_found_in_pieces(b, name, saved.0).then_some(k)
 }
 
-/// For an edit of the fillet or chamfer `old` to `kind`: the picks [`resent_edge_in_pieces`] finds
+/// For an edit of the fillet or chamfer `old` to `kind`: the picks [`saved_edge_in_pieces`] finds
 /// keep their saved names and references in `names` and `refs`. Not with a radius per edge, which
 /// needs one edge for each.
 pub fn keep_names_in_pieces(st: &ModelState, old: &Feature, kind: &FeatureKind, refs: &mut [EdgeRef], names: &mut Vec<String>) {
@@ -20976,7 +20976,7 @@ pub fn keep_names_in_pieces(st: &ModelState, old: &Feature, kind: &FeatureKind, 
         return;
     }
     for (i, at) in edges.iter().enumerate() {
-        let Some(k) = resent_edge_in_pieces(st, old, body.as_ref().map(|b| b.0.as_str()), at.0) else { continue };
+        let Some(k) = saved_edge_in_pieces(st, old, body.as_ref().map(|b| b.0.as_str()), at.0) else { continue };
         if names.len() < edges.len() {
             names.resize(edges.len(), String::new());
         }
