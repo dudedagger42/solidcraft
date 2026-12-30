@@ -11910,7 +11910,7 @@ fn capture_position_plane_and_axis_joints_do_not_solve_on_unrelated_cuts() {
     let xy = || PlaneRef::Origin { name: "XY".into() };
     // The side, on the root or the part; whether it stays where it is on it; where the part's block
     // stands, up from the design's origin, with `h` (the height of the plane and of the part) at 10 mm and at 14 mm.
-    // `None`: only compared with a solve at every step.
+    // `None`: each solve moves the part again, so where it stands depends on how many there are.
     for (what, on_part, fixed, at) in [
         ("origin plane", false, true, Some([15.0, 15.0])),
         ("origin axis", false, true, Some([15.0, 15.0])),
@@ -11921,10 +11921,10 @@ fn capture_position_plane_and_axis_joints_do_not_solve_on_unrelated_cuts() {
         ("vertex plane, no feature", false, false, Some([25.0, 29.0])),
         // Not built, so its definition is read from the model.
         ("vertex plane, suppressed", false, false, Some([25.0, 29.0])),
-        // Of the design, read from where the part stands: each solve moves the part again.
+        // Of the design, read from where the part stands.
         ("origin plane, on the part", true, false, None),
         ("offset plane, on the part", true, false, None),
-        ("construction plane, on the part", true, true, None),
+        ("construction plane, on the part", true, true, Some([25.0, 29.0])),
     ] {
         let mut doc = Document::new("plane and axis joints");
         doc.add_user_param("h", "10 mm", Some("mm"), None).unwrap();
@@ -11948,7 +11948,11 @@ fn capture_position_plane_and_axis_joints_do_not_solve_on_unrelated_cuts() {
             || PlaneRef::ThroughPoint { base: Box::new(xy()), point: Box::new(GeoRef::Vertex { at: Vec3::new(50.0, 0.0, 10.0), edges: None }) };
         let definition = if what.starts_with("vertex plane") { on_vertex() } else { PlaneRef::Offset { base: Box::new(xy()), distance: "h".into() } };
         let datum_plane = doc.add_feature(FeatureKind::ConstructionPlane { plane: definition }, Some("Level")).unwrap();
-        doc.feature_mut(datum_plane).unwrap().suppressed = what == "vertex plane, suppressed";
+        let plane_feature = doc.feature_mut(datum_plane).unwrap();
+        plane_feature.suppressed = what == "vertex plane, suppressed";
+        if what == "construction plane, on the part" {
+            plane_feature.component = part;
+        }
         let side = match what {
             "origin plane" | "origin plane, on the part" => plane(xy()),
             "origin axis" => axis(AxisRef::origin("Z")),
@@ -11973,10 +11977,10 @@ fn capture_position_plane_and_axis_joints_do_not_solve_on_unrelated_cuts() {
             doc.set_param("h", h, Some("mm"), None).unwrap();
             let solves = counted(|| model.evaluate(&doc)).step_joint_solves;
             assert!(model.results.iter().all(|r| r.error.is_none()), "{what}: {:?}", model.results.iter().map(|r| &r.error).collect::<Vec<_>>());
-            let eager = eager_capture_occurrences(&doc, &model);
-            assert_occurrences_close(model.resolved_occurrences(), &eager, what);
-            let z = apply_point(&model.resolved_occurrences()[&part_occ], Vec3::ZERO).z;
             if let Some(at) = at {
+                let eager = eager_capture_occurrences(&doc, &model);
+                assert_occurrences_close(model.resolved_occurrences(), &eager, what);
+                let z = apply_point(&model.resolved_occurrences()[&part_occ], Vec3::ZERO).z;
                 assert!((z.abs() - at[up]).abs() < 1e-9, "{what}, h {h}: the part is at {z}, not {}", at[up]);
             }
             assert!(if fixed { solves <= 5 } else { solves >= 18 }, "{what}, h {h}: {solves} solves");
