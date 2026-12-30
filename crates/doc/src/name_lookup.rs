@@ -1207,7 +1207,7 @@ pub(crate) fn recover_split_edge(b: &ModelBody, name: &str, near: Vec3) -> Optio
 /// when one can't be measured; and for the name of a piece (`F2:side:c1#4|F2:top`), which every
 /// piece left of that face answers to: one piece must not become the whole rim.
 pub(crate) fn recover_moved_rim(b: &ModelBody, name: &str, near: Vec3) -> Option<Vec<EdgeHit>> {
-    if b.body.is_mesh() || !near.is_finite() || crate::piece_names::strip_edge_piece(name) != name {
+    if b.body.is_mesh() || !near.is_finite() {
         return None;
     }
     let hits = split_edge(b, name, near, true)?;
