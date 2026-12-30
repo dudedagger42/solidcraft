@@ -8722,3 +8722,51 @@ fn a_curve_a_side_ends_at_is_not_left_out_for_one_that_passes_beside_the_corner(
     let area: f64 = find_profiles(&sk).iter().map(|p| p.area).sum();
     assert!((area - (2.0 * 0.6 + 2.0 * 0.61)).abs() < 2e-4, "{area}");
 }
+
+/// Timing only, not for merging: a grid of cells with arcs across some corners, some sides drawn
+/// twice and one loose end, searched with and without the second round.
+#[test]
+fn time_a_big_drawing_with_sides_drawn_twice() {
+    use std::sync::atomic::Ordering::Relaxed;
+    for (n, twice, loose) in [(30_usize, 40_usize, true), (30, 40, false), (30, 400, true), (30, 0, true), (60, 160, true)] {
+        let mut sk = Sketch::new();
+        let mut line = |a: Vec2, b: Vec2| {
+            sk.add_line(a, b, None, None, None).unwrap();
+        };
+        let side = 10.0;
+        let at = |i: usize, j: usize| v(i as f64 * side, j as f64 * side);
+        for i in 0..=n {
+            for j in 0..n {
+                line(at(i, j), at(i, j + 1));
+                line(at(j, i), at(j + 1, i));
+            }
+        }
+        // The second drawing: shorter, and a thousandth beside the first.
+        for k in 0..twice {
+            let cell = k * (n * n) / twice.max(1);
+            let p = at(cell % n, cell / n);
+            line(p + v(0.0, 0.001), p + v(7.0, 0.001));
+        }
+        if loose {
+            line(at(n, n), at(n, n) + v(3.0, 4.0));
+        }
+        for k in 0..n * n / 9 {
+            let cell = k * 9 + 4;
+            let p = at(cell % n, cell / n);
+            let [c, a, b] = [p, p + v(4.0, 0.0), p + v(0.0, 4.0)].map(|q| sk.add_point(q, None).unwrap());
+            sk.add_curve(CurveKind::Arc { c, a, b }, None).unwrap();
+        }
+        let mut said = Vec::new();
+        for _ in 0..3 {
+            for second in [false, true] {
+                crate::profiles::SECOND_ROUND.store(second, Relaxed);
+                let start = std::time::Instant::now();
+                let found = crate::profiles::find_profiles_uncached(&sk);
+                let areas = found.profiles.iter().filter(|p| p.area > 1.0).count();
+                said.push(format!("{} {:.3} s {areas} areas", if second { "after" } else { "before" }, start.elapsed().as_secs_f64()));
+            }
+        }
+        crate::profiles::SECOND_ROUND.store(true, Relaxed);
+        println!("TIME {} curves, {twice} twice, loose {loose}: {}", sk.curves.len(), said.join(" | "));
+    }
+}

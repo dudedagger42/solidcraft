@@ -2185,6 +2185,16 @@ pub fn find_profiles_without_closing_lines(sk: &Sketch) -> Vec<Profile> {
     search_without_closing_lines(sk, MAX_EDGES, true, true).profiles
 }
 
+/// Timing only: whether curves drawn twice beside an area are searched a second time.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) static SECOND_ROUND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Timing only: a search that keeps nothing from the one before.
+#[cfg(test)]
+pub(crate) fn find_profiles_uncached(sk: &Sketch) -> ProfileSearch {
+    search(sk, MAX_EDGES, true, false)
+}
+
 /// The profiles of a sketch, and whether some were possibly left out.
 #[derive(Clone, Debug, Default)]
 pub struct ProfileSearch {
@@ -2381,7 +2391,7 @@ fn island_drawn_once(sk: &Sketch, curves: &[usize], max_edges: usize) -> Island 
     // they are. An area lost beside one that is found shows only as an end that leads nowhere or a
     // region the walk missed: the second drawing is left out there for a lost area alone, and
     // crumbs stay.
-    let beside_an_area = straight && !settled && !only_crumbs;
+    let beside_an_area = straight && !settled && !only_crumbs && SECOND_ROUND.load(std::sync::atomic::Ordering::Relaxed);
     for (lines_too, only_lost) in [(only_crumbs, false)].into_iter().chain(beside_an_area.then_some((true, true))) {
         let Some(mut drawings) = Drawings::new(sk, curves, lines_too) else { continue };
         let search = |curves: &[usize]| island_loops(sk, curves, max_edges, Turns::ByPieces);
