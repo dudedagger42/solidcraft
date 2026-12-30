@@ -1790,15 +1790,17 @@ fn a_round_saved_on_a_whole_closed_edge_builds_again_where_a_seam_split_it() {
     assert!((volume(&mut cold) - sharp).abs() < 1e-6 * sharp, "nothing is rounded");
 }
 
-/// An edit that sends a blend's edge as it was saved, as the edit window does when only the size is
-/// changed, keeps the whole rim where a taper split it in two (#44567). Without the tangent chain
-/// one piece in place of the rim would leave half of it sharp.
+/// An edit that sends a blend's edge as it was saved keeps the whole rim where a taper split it in
+/// two (#44567): sent with `timeline.edit`, and with `timeline.redefine` as OK in the edit window
+/// does, which always names the body, also where the feature did not. Without the tangent chain one
+/// piece in place of the rim would leave half of it sharp.
 #[test]
 fn a_blend_edited_with_its_saved_edge_keeps_a_rim_that_is_in_pieces() {
+    let volume = |s: &mut Session| run(s, "inspect.measure", json!({}))["total"]["volume_mm3"].as_f64().unwrap();
     // 0.5 deg leaves the rim within a pick's reach of the saved point, 8 deg moves it away.
     for (blend, size) in [("solid.fillet", "radius"), ("solid.chamfer", "distance")] {
         for degrees in ["0.5 deg", "8 deg"] {
-            let edited = |sent: Value| {
+            let edited = |body: Value, command: &str, edit: Value| {
                 let mut s = crate::session();
                 run(&mut s, "parameters.add", json!({"name": "T", "expression": "0 deg"}));
                 run(&mut s, "sketch.create", json!({"plane": "XY", "name": "S"}));
@@ -1806,22 +1808,36 @@ fn a_blend_edited_with_its_saved_edge_keeps_a_rim_that_is_in_pieces() {
                 run(&mut s, "sketch.line", json!({"points": [[-15, 2], [15, 2]]}));
                 run(&mut s, "sketch.finish", json!({}));
                 let halves = json!([{"point": [0, 5]}, {"point": [0, -5]}]);
-                run(&mut s, "solid.extrude", json!({"sketch": "S", "distance": 5, "taper": "T", "operation": "new", "profiles": halves}));
-                run(&mut s, blend, json!({"edges": [[0, 10, 5]], size: "0.5 mm", "tangent_chain": false, "name": "Blend"}));
+                let disc = json!({"sketch": "S", "distance": 5, "taper": "T", "operation": "new", "profiles": halves, "body_name": "Disc"});
+                run(&mut s, "solid.extrude", disc);
+                let mut made = json!({"edges": [[0, 10, 5]], size: "0.5 mm", "tangent_chain": false, "name": "Blend"});
+                if !body.is_null() {
+                    made["body"] = body;
+                }
+                run(&mut s, blend, made);
                 change(&mut s, "T", degrees);
-                run(&mut s, "timeline.edit", json!({"feature": "Blend", "set": sent}));
-                assert_eq!(error(&s, "Blend"), None, "{blend} at {degrees}");
+                run(&mut s, command, edit);
+                assert_eq!(error(&s, "Blend"), None, "{blend} at {degrees}, {command}");
+                let split = volume(&mut s);
                 // The name is still the whole rim's: back at no taper it is one edge again.
-                let split = run(&mut s, "inspect.measure", json!({}))["total"]["volume_mm3"].as_f64().unwrap();
                 change(&mut s, "T", "0 deg");
-                assert_eq!(error(&s, "Blend"), None, "{blend} back from {degrees}");
-                let whole = run(&mut s, "inspect.measure", json!({}))["total"]["volume_mm3"].as_f64().unwrap();
-                [split, whole]
+                assert_eq!(error(&s, "Blend"), None, "{blend} back from {degrees}, {command}");
+                [split, volume(&mut s)]
             };
-            let size_alone = edited(json!({size: "0.8 mm"}));
-            let with_the_edge = edited(json!({size: "0.8 mm", "edges": [[0, 10, 5]]}));
-            for (a, b) in with_the_edge.iter().zip(&size_alone) {
-                assert!((a - b).abs() < 1e-6 * b, "{blend} at {degrees}: {with_the_edge:?} vs {size_alone:?}");
+            let size_alone = edited(Value::Null, "timeline.edit", json!({"feature": "Blend", "set": {size: "0.8 mm"}}));
+            let sent = json!({"feature": "Blend", "set": {size: "0.8 mm", "edges": [[0, 10, 5]]}});
+            let params = json!({"body": "Disc", "edges": [[0, 10, 5]], size: "0.8 mm", "tangent_chain": false});
+            let window = json!({"feature": "Blend", "command": blend, "params": params, "world": true});
+            for (body, command, edit) in [
+                (Value::Null, "timeline.edit", sent),
+                (Value::Null, "timeline.redefine", window.clone()),
+                (json!("Disc"), "timeline.redefine", window),
+            ] {
+                let case = format!("{blend} at {degrees}, {command}, made with body {body}");
+                let with_the_edge = edited(body, command, edit);
+                for (a, b) in with_the_edge.iter().zip(&size_alone) {
+                    assert!((a - b).abs() < 1e-6 * b, "{case}: {with_the_edge:?} vs {size_alone:?}");
+                }
             }
         }
     }
