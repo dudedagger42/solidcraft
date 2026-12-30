@@ -2951,7 +2951,7 @@ fn mnc_ring() {
         println!("MNC5 == {name} bounds {:?}", mid.bbox);
         // Whichever way it is turned about Z.
         let side = if mid.bbox.min.y < -1.0 { -1.0 } else { 1.0 };
-        let round = match fillet(&ring, &[at(x1, side * deg / 2.0, if r < 0.0 { -h } else { 0.0 })], r.abs()) {
+        let round = match fillet(&ring, &[at(x1, side * deg / 2.0, if r < 0.0 { -h } else { 0.0 })], f64::abs(r)) {
             Ok(b) => b,
             Err(e) => {
                 println!("MNC5 fillet {e}");
