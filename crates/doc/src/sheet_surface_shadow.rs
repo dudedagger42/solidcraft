@@ -1228,6 +1228,10 @@ fn walls_aligned(now: &Body, walls: &[usize], panel_normals: &[Vec3]) -> bool {
 fn assemble(r: &Reader, pieces: Vec<Piece>, around: f64, sheet_outline: Option<&[Region2]>) -> Result<Vec<Loop2>, String> {
     let name = r.name;
     let broken = || format!("the cut's outline on {name} can't be followed round");
+    let flat = |p: &Vec3| r.slab.depth(*p).map(|d| (d.at.x, d.at.y, d.w));
+    for (i, Piece(p, exact, wall)) in pieces.iter().enumerate() {
+        eprintln!("PROBE piece {i} wall {wall:?} n {} first {:?} {:?} last {:?} {:?} exact {}", p.len(), p.first(), p.first().and_then(flat), p.last(), p.last().and_then(flat), exact.len());
+    }
     // The pieces' ends, as points one within the edges' tolerance; a piece all within it is a
     // point (an edge's bit between a vertex and a touch beside it).
     let join = r.join();
@@ -1256,6 +1260,7 @@ fn assemble(r: &Reader, pieces: Vec<Piece>, around: f64, sheet_outline: Option<&
         }
     }
     let valid_degrees = if sheet_outline.is_some() { degree.iter().all(|d| matches!(*d, 1 | 2)) } else { degree.iter().all(|d| *d == 2) };
+    eprintln!("PROBE nodes {nodes:?} ends {ends:?} degree {degree:?} valid {valid_degrees}");
     if !valid_degrees {
         return Err(broken());
     }
@@ -1267,6 +1272,9 @@ fn assemble(r: &Reader, pieces: Vec<Piece>, around: f64, sheet_outline: Option<&
     // Open paths starting at degree-1 endpoints (ending at another degree-1 endpoint).
     if let Some(regions) = sheet_outline.filter(|_| degree.contains(&1)) {
         let outline = flat_outline(r, regions, &broken)?;
+        for g in &outline {
+            eprintln!("PROBE outline {:?} holes {}", g.outer.segs.iter().map(|s| (s.start().x, s.start().y)).collect::<Vec<_>>(), g.holes.len());
+        }
         for start_node in 0..nodes.len() {
             if degree.get(start_node) != Some(&1) {
                 continue;
@@ -1279,7 +1287,9 @@ fn assemble(r: &Reader, pieces: Vec<Piece>, around: f64, sheet_outline: Option<&
             if let Some((mut segs, mut chain_juncs)) = cycle_to_segs(r, &pieces, &cycle, false, around, &broken)? {
                 // What of it runs along an edge the sheet already had is no part of this cut's
                 // outline (a wall in one plane with an older cut's is one face with it, #40692).
+                eprintln!("PROBE chain {segs:?}");
                 segs = cad_geom::loop_close::without_runs_along(segs, &outline, r.tol);
+                eprintln!("PROBE chain less runs {segs:?}");
                 let probe = orient_open_chain(r, &pieces, &cycle, &mut segs, around, &broken)?;
                 chain_juncs.extend(segs.first().map(Seg2::start));
                 chain_juncs.extend(segs.last().map(Seg2::end));
@@ -1533,7 +1543,10 @@ fn orient_open_chain(
     if steps.iter().any(beside) {
         steps.retain(beside);
     }
-    orient_chain(segs, &steps, h).map_err(|_| broken())
+    orient_chain(segs, &steps, h).map_err(|e| {
+        eprintln!("PROBE orient {e} steps {steps:?} h {h}");
+        broken()
+    })
 }
 
 /// The sheet's outline in the chart: the union of `regions` (the flat's pieces, or one roll's own).
@@ -1558,7 +1571,9 @@ fn close_open_chains(
     let max_snap = (r.tol * 100.0).max(r.sag * 2.0);
     let mut junctions: Vec<Vec2> = chains.iter().flat_map(|(_, juncs, _)| juncs.iter().copied()).collect();
     let open: Vec<OpenChain> = chains.into_iter().map(|(segs, _, probe)| OpenChain { segs, probe }).collect();
-    let closed = close_chains(&open, outline, max_snap).map_err(|_| broken())?;
+    let closed = close_chains(&open, outline, max_snap);
+    eprintln!("PROBE close {open:?} => {closed:?}");
+    let closed = closed.map_err(|_| broken())?;
     junctions.extend(closed.ends.iter().flatten().copied());
     Ok((closed.loops, junctions))
 }

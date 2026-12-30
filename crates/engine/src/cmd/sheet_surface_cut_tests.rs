@@ -4357,3 +4357,27 @@ fn a_cut_that_ends_with_a_bend_at_a_torn_relief_takes_the_bend() {
         }
     }
 }
+
+#[test]
+fn probe_44781() {
+    for to in [[4.01, 4.01], [4.0, 4.0], [4.0, 8.0], [4.01, 8.0]] {
+        let mut s = Session::default();
+        for (id, p) in [
+            ("sheet.manage_rules", json!({"name": "R", "thickness": 2, "bend_radius": 2, "k_factor": 0.44, "gap": 2, "relief_depth": 1, "active": true})),
+            ("sketch.create", json!({"plane": "XY"})),
+            ("sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [120, 70]})),
+            ("sketch.finish", json!({})),
+            ("sheet.flange", json!({})),
+            ("sheet.flange", json!({"edges": [[60, 0, 2], [0, 35, 2]], "height": 18, "position": "inside", "height_from": "outer"})),
+            ("sketch.create", json!({"plane": "XY"})),
+            ("sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": to})),
+            ("sketch.finish", json!({})),
+            ("solid.extrude", json!({"operation": "cut", "distance": 40, "symmetric": true})),
+        ] {
+            eprintln!("PROBE {to:?} {id}");
+            let reply = s.execute(id, &p).map(|_| ()).map_err(|e| e.to_string());
+            eprintln!("PROBE {to:?} {id} {reply:?}");
+        }
+    }
+    panic!("probe");
+}
