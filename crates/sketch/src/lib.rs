@@ -22,7 +22,6 @@ mod curves;
 mod decompose;
 mod dims;
 mod drawn_twice;
-mod ellipse_axes;
 mod ends;
 mod equation;
 mod fonts;
