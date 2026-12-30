@@ -1219,7 +1219,7 @@ fn unlock(s: &mut Session, p: &Value) -> Result<Value> {
         };
         return Err(bad(cmd, why));
     }
-    capture_moves_of_joints_going(s, &gone)?;
+    capture_moves_of_holds_going(s, &gone, group)?;
     let doc = s.doc_mut();
     doc.assembly.rigid_groups.retain(|g| Some(g.id) != group);
     doc.assembly.joints.retain(|j| !gone.contains(&j.id));
@@ -2638,12 +2638,14 @@ pub(crate) fn capture_joint_move(s: &mut Session, before: &Document) -> Result<(
     Ok(())
 }
 
-/// The parts with a timeline start that would stand elsewhere without the joints `ids`: the design is
-/// placed as it would be then, by the timeline and the joints that stay. The solver answers, not the
-/// ends the joints name, because it moves more than those: the assembly a joined part is held in by a
-/// rigid group, or the copy of it the joint is on (#43507). A mirrored part follows its source.
-fn parts_let_go(s: &Session, ids: &[u64]) -> BTreeSet<u64> {
+/// The parts with a timeline start that would stand elsewhere without the joints `ids` and the rigid
+/// group `group`: the design is placed as it would be then, by the timeline and the joints that stay.
+/// The solver answers, not the ends the joints name, because it moves more than those: the assembly a
+/// joined part is held in by a rigid group, or the copy of it the joint is on (#43507). A mirrored
+/// part follows its source.
+fn parts_let_go(s: &Session, ids: &[u64], group: Option<u64>) -> BTreeSet<u64> {
     let mut doc = (*s.doc).clone();
+    doc.assembly.rigid_groups.retain(|g| Some(g.id) != group);
     super::joints::delete_joints(&mut doc, ids);
     let Ok((alone, _)) = doc.replay_occurrence_transforms() else { return BTreeSet::new() };
     for o in doc.occurrences.iter_mut().filter(|o| o.base_transform.is_some()) {
@@ -2670,13 +2672,21 @@ fn parts_let_go(s: &Session, ids: &[u64]) -> BTreeSet<u64> {
 /// before they are deleted or suppressed. Without them the timeline alone places the parts it has a
 /// start for, and an uncaptured move would be lost: the part would jump back. Returns whether it did.
 pub(crate) fn capture_moves_of_joints_going(s: &mut Session, ids: &[u64]) -> Result<bool> {
-    if s.captures_going || ids.is_empty() || s.doc.occurrences.iter().all(|o| o.base_transform.is_none()) {
+    capture_moves_of_holds_going(s, ids, None)
+}
+
+/// [`capture_moves_of_joints_going`] where the rigid group `group` goes with the joints `ids`, or alone.
+fn capture_moves_of_holds_going(s: &mut Session, ids: &[u64], group: Option<u64>) -> Result<bool> {
+    if s.captures_going || (ids.is_empty() && group.is_none()) || s.doc.occurrences.iter().all(|o| o.base_transform.is_none()) {
         return Ok(false);
     }
     s.flush_deferred_edits();
     let (mut parts, mut chain) = crate::occurrences::chain_of(&s.doc, &s.doc.assembly.joints, &ids.iter().copied().collect());
-    let let_go = parts_let_go(s, ids);
-    chain.extend(s.doc.assembly.joints.iter().filter(|j| !j.suppressed && j.uses_any_occurrence(&let_go)).map(|j| j.id));
+    let let_go = parts_let_go(s, ids, group);
+    // A joint on a part of the group placed the whole of it: what it did is kept with it.
+    let members = s.doc.assembly.rigid_groups.iter().filter(|g| Some(g.id) == group).flat_map(|g| &g.members);
+    let placed: BTreeSet<u64> = let_go.iter().chain(members).copied().collect();
+    chain.extend(s.doc.assembly.joints.iter().filter(|j| !j.suppressed && j.uses_any_occurrence(&placed)).map(|j| j.id));
     parts.extend(let_go);
     if !s.doc.occurrences.iter().any(|o| o.base_transform.is_some() && parts.contains(&o.id)) {
         return Ok(false);
