@@ -59,6 +59,7 @@ pub(crate) mod component {
     mod history_tests;
 }
 mod component_link_saved_tests;
+mod joint_goes_tests;
 #[path = "."]
 pub(crate) mod config {
     #[path = "config_certificate_tests.rs"]
