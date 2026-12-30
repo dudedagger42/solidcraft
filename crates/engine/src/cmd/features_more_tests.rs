@@ -15308,3 +15308,55 @@ fn repainting_the_other_side_of_a_seam_replaces_the_whole_quarters_colour() {
     let quarter = std::f64::consts::PI * 3.0 * 11.5;
     assert!((painted - quarter).abs() < 1e-3, "expected full painted quarter {quarter:.6} mm^2, got {painted:.6} mm^2");
 }
+
+#[test]
+fn scratch_25634_tube() {
+    for (part, thick) in [("tube", 2.0), ("plate", 2.0)] {
+        for off in [0.0, 10.0] {
+            for (direction, stop) in [
+                (None, false),
+                (Some("normal_to_sketch"), false),
+                (Some("normal_to_sketch"), true),
+                (Some("normal_to_face"), false),
+                (Some("normal_to_face"), true),
+            ] {
+                for depth in [1.0, 1.9, 2.0, 3.0] {
+                    let mut s = Session::default();
+                    if part == "tube" {
+                        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Ring"}));
+                        run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "radius": 20}));
+                        run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "radius": 18}));
+                        run(&mut s, "sketch.finish", json!({}));
+                        run(&mut s, "solid.extrude", json!({"sketch": "Ring", "distance": 30, "body_name": "Part"}));
+                    } else {
+                        run(&mut s, "solid.box", json!({"corner": [-20, -20, 0], "length": 40, "width": thick, "height": 30, "body_name": "Part"}));
+                    }
+                    run(
+                        &mut s,
+                        "sketch.create",
+                        json!({"plane": {"origin": [0, -20.0 - off, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}, "name": "Logo"}),
+                    );
+                    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [-4, 10], "p1": [4, 20]}));
+                    run(&mut s, "sketch.finish", json!({}));
+                    let before = volume(&mut s);
+                    let mut p = json!({"sketch": "Logo", "depth": depth, "mode": "deboss", "face": [0, -20, 5]});
+                    if let Some(d) = direction {
+                        p["direction"] = json!(d);
+                    }
+                    if stop {
+                        p["stop_at_edge"] = json!(true);
+                    }
+                    let what = match s.execute("solid.emboss", &p) {
+                        Err(e) => format!("REFUSED {e}"),
+                        Ok(r) => {
+                            let gone = before - volume(&mut s);
+                            let said = r["warning"].as_str().is_some_and(|w| w.contains("cuts through"));
+                            format!("removed {gone:.2} mm3, warning {said}{}", if depth >= thick && !said { "  <== SILENT HOLE" } else { "" })
+                        }
+                    };
+                    println!("TUBE {part} off {off} {direction:?} stop {stop} depth {depth}: {what}");
+                }
+            }
+        }
+    }
+}
