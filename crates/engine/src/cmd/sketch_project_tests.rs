@@ -9985,3 +9985,37 @@ fn a_projected_face_joined_to_its_copy_is_not_taken_for_some_of_its_pieces() {
     let (error, corners, _) = top_and_skin(&mut s, id);
     assert!(error.as_ref().is_some_and(|e| e.contains("is lost")), "{error:?} {corners:?}");
 }
+
+/// A projected face whose outer edges were deleted on purpose holds only its holes: outlines side by
+/// side, though the face is in one piece (#44656). One hole more adds a circle, and the others stay
+/// the curves they were, one of them made construction here.
+#[test]
+fn holes_kept_of_a_projected_face_stay_the_same_curves_when_it_gets_another() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 40, "width": 40, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
+    for (name, x, y) in [("A", 10, 20), ("B", 30, 20), ("C", 20, 32)] {
+        run(&mut s, "solid.hole", json!({"position": [x, y, 10], "diameter": 6, "depth": 10, "name": name}));
+    }
+    run(&mut s, "timeline.suppress", json!({"feature": "C", "suppressed": true}));
+    run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, 10], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}, "name": "S"}));
+    run(&mut s, "sketch.project", json!({"refs": [{"face": [1, 1, 10]}]}));
+    let id = s.doc.find_feature("S").unwrap().id;
+    let curves = |sk: &solidcraft_sketch::Sketch, line: bool| -> Vec<String> {
+        let kind = |c: &&solidcraft_sketch::Curve| matches!(c.kind, solidcraft_sketch::CurveKind::Line { .. }) == line;
+        sk.curves.iter().filter(kind).map(|c| c.id.clone()).collect()
+    };
+    let outer = curves(s.doc.sketch(id).unwrap(), true);
+    assert_eq!(outer.len(), 4);
+    run(&mut s, "sketch.delete", json!({"preserve_projection_link": true, "entities": outer}));
+    run(&mut s, "sketch.finish", json!({}));
+    let holes = curves(s.doc.sketch(id).unwrap(), false);
+    assert_eq!(holes.len(), 2);
+    let sk = s.doc_mut().sketch_mut(id).unwrap();
+    sk.curves.iter_mut().find(|c| c.id == holes[0]).unwrap().construction = true;
+    let doc = s.doc.clone();
+    s.model.evaluate(&doc);
+    run(&mut s, "timeline.suppress", json!({"feature": "C", "suppressed": false}));
+    assert_eq!(s.model.results.iter().find_map(|r| r.error.clone()), None);
+    let now = curves(&s.model.state().sketch(id).unwrap().sketch, false);
+    assert!(now.len() == 3 && holes.iter().all(|id| now.contains(id)), "{holes:?} are in {now:?}");
+}

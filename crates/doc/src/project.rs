@@ -4278,7 +4278,6 @@ pub(crate) fn refresh_sketch_links_with(
             } else if l.kind == LinkKind::Project
                 && let Some(pieces) = st.body(body).and_then(|target| pieces_of_split_face(doc, target, name, *at))
             {
-                warn.push(format!("projected face `{name}` is in {} pieces now; all of them are projected", pieces.len()));
                 split_face = Some((body.clone(), pieces, *at));
             } else {
                 lost_by_name.push(lose_named(doc, sk, l, name, lost_names, &mut warn));
@@ -4286,9 +4285,15 @@ pub(crate) fn refresh_sketch_links_with(
             }
         }
         // The face is in pieces, or is whole again while the sketch, edited meanwhile, holds its
-        // pieces: its outline is another one, not the held one with some edges moved.
-        let other_outline = split_face.is_some()
-            || named_face.is_some() && l.kind == LinkKind::Project && sk.link_outlines(&l.id).is_some_and(|outlines| outlines > 1);
+        // pieces: its outline is another one, not the held one with some edges moved. Only a flat
+        // face is ever held in pieces, and one with edges left out on purpose can be two holes.
+        let whole_again = |(body, index, _): &(String, usize, Vec3)| {
+            l.kind == LinkKind::Project
+                && l.omit_edges.is_empty()
+                && st.body(body).is_some_and(|b| b.body.planar_face(*index).is_some())
+                && sk.link_outlines(&l.id).is_some_and(|outlines| outlines > 1)
+        };
+        let other_outline = split_face.is_some() || named_face.as_ref().is_some_and(whole_again);
         // An edge the link keeps by name is that edge of its body, wherever it went. When no
         // edge has the name any more no other edge is taken for it: the sketch fails.
         let mut named_edge = None;
@@ -4563,9 +4568,13 @@ pub(crate) fn refresh_sketch_links_with(
                 // the face is whole.
                 if let Some((_, pieces, _)) = &split_face
                     && updated.is_ok()
-                    && sk.link_outlines(&l.id) != Some(pieces.len())
                 {
-                    updated = Err(solidcraft_sketch::SketchError::Invalid("the pieces of the projected face do not have an outline each".into()));
+                    if sk.link_outlines(&l.id) == Some(pieces.len()) {
+                        let name = l.face_name.as_deref().unwrap_or_default();
+                        warn.push(format!("projected face `{name}` is in {} pieces now; all of them are projected", pieces.len()));
+                    } else {
+                        updated = Err(solidcraft_sketch::SketchError::Invalid("the pieces of the projected face do not have an outline each".into()));
+                    }
                 }
                 // A name captured from a point on this rebuild did not identify
                 // the saved curve. Publish it only after matching the old link.
