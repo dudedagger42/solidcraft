@@ -1564,6 +1564,46 @@ fn rows_name_their_materials_and_with_mass_weigh_one_part() {
     assert_eq!(weights(&frame["children"]), [weight("Block", "Steel", Some(392.5)), weight("Bracket", "Aluminum; Steel", Some(14.33))]);
 }
 
+/// A body without a usable material is weighed at the default density, and a drawing prints no mass for
+/// it. The list keeps its number and names the body, in the words Check Drawing uses (#44557): also with a
+/// material typed for the part, which is text, and with one the design hasn't got. Nothing is said without
+/// masses, about a body left out of the mass, or once each body has a material.
+#[test]
+fn a_mass_at_the_default_density_names_the_bodies_without_a_material() {
+    let mut s = frame();
+    let warnings = |s: &mut Session, p: Value| run(s, "assembly.bom", p).get("warnings").cloned();
+    let said = |why: &str| {
+        let text = "weighed at the default density, 1.29 g/cm³. A new drawing prints no mass for it until it has a material (material.assign).";
+        Some(json!([format!("no usable material on {why}: {text}")]))
+    };
+    for levels in ["flat", "top", "all"] {
+        assert_eq!(warnings(&mut s, json!({"levels": levels, "mass": true})), said("Spacer"), "{levels}");
+        assert_eq!(warnings(&mut s, json!({"levels": levels})), None, "{levels}");
+    }
+    assert_eq!(warnings(&mut s, json!({"component": "Frame", "mass": true})), None, "the spacer is outside the frame");
+
+    run(&mut s, "component.metadata.set", json!({"component": "Spacer", "material": "Example material"}));
+    let typed = run(&mut s, "assembly.bom", json!({"mass": true}));
+    assert_eq!(weights(&typed)[3], weight("Spacer", "Example material", Some(1.29)), "{typed}");
+    assert_eq!(typed.get("warnings").cloned(), said("Spacer"));
+    // The drawing leaves that mass out for the same reason.
+    run(&mut s, "drawing.create", json!({}));
+    let sheet = solidcraft_doc::ids::encode(s.drawing("test").unwrap().sheets[0].id);
+    run(&mut s, "drawing.table.add", json!({"sheet": sheet, "kind": "parts_list"}));
+    let check = run(&mut s, "drawing.check", json!({})).to_string();
+    assert!(check.contains("a row's mass has no value: no usable material on Spacer\""), "{check}");
+    run(&mut s, "drawing.close", json!({}));
+
+    s.doc_mut().materials.insert("Spacer".into(), "Gone alloy".into());
+    assert_eq!(warnings(&mut s, json!({"mass": true})), said("Spacer (its Gone alloy isn't in the design or has no density)"));
+    s.doc_mut().materials.remove("Spacer");
+    run(&mut s, "body.mass", json!({"body": "Spacer", "include": false}));
+    assert_eq!(warnings(&mut s, json!({"mass": true})), None);
+    run(&mut s, "body.mass", json!({"body": "Spacer", "include": true}));
+    run(&mut s, "material.assign", json!({"bodies": ["Spacer"], "material": "Steel"}));
+    assert_eq!(warnings(&mut s, json!({"mass": true})), None);
+}
+
 #[test]
 fn a_reference_placement_adds_nothing_to_what_its_assembly_weighs() {
     let mut s = frame();
