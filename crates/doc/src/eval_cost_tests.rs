@@ -11910,18 +11910,21 @@ fn capture_position_plane_and_axis_joints_do_not_solve_on_unrelated_cuts() {
     let xy = || PlaneRef::Origin { name: "XY".into() };
     // The side, on the root or the part; whether it stays where it is on it; where the part's block
     // stands, up from the design's origin, with `h` (the height of the plane and of the part) at 10 mm and at 14 mm.
+    // `None`: only compared with a solve at every step.
     for (what, on_part, fixed, at) in [
-        ("origin plane", false, true, [15.0, 15.0]),
-        ("origin axis", false, true, [15.0, 15.0]),
-        ("own datum", true, true, [15.0, 15.0]),
-        ("numbers plane", false, true, [25.0, 29.0]),
-        ("numbers plane, late", false, true, [25.0, 29.0]),
-        ("vertex plane", false, true, [25.0, 29.0]),
-        ("vertex plane, no feature", false, false, [25.0, 29.0]),
+        ("origin plane", false, true, Some([15.0, 15.0])),
+        ("origin axis", false, true, Some([15.0, 15.0])),
+        ("own datum", true, true, Some([15.0, 15.0])),
+        ("numbers plane", false, true, Some([25.0, 29.0])),
+        ("numbers plane, late", false, true, Some([25.0, 29.0])),
+        ("vertex plane", false, true, Some([25.0, 29.0])),
+        ("vertex plane, no feature", false, false, Some([25.0, 29.0])),
         // Not built, so its definition is read from the model.
-        ("vertex plane, suppressed", false, false, [25.0, 29.0]),
-        // One of the design, read from where the part stands.
-        ("origin plane, on the part", true, false, [15.0, 15.0]),
+        ("vertex plane, suppressed", false, false, Some([25.0, 29.0])),
+        // Of the design, read from where the part stands: each solve moves the part again.
+        ("origin plane, on the part", true, false, None),
+        ("offset plane, on the part", true, false, None),
+        ("construction plane, on the part", true, true, None),
     ] {
         let mut doc = Document::new("plane and axis joints");
         doc.add_user_param("h", "10 mm", Some("mm"), None).unwrap();
@@ -11951,6 +11954,10 @@ fn capture_position_plane_and_axis_joints_do_not_solve_on_unrelated_cuts() {
             "origin axis" => axis(AxisRef::origin("Z")),
             "own datum" => plane(PlaneRef::Datum { datum: DatumRef { path: vec![part_occ], item: DatumItem::XY } }),
             "vertex plane, no feature" => plane(on_vertex()),
+            "offset plane, on the part" => {
+                let base = Box::new(PlaneRef::Construction { feature: datum_plane.into(), placement: None });
+                plane(PlaneRef::Offset { base, distance: "2 mm".into() })
+            }
             _ => plane(PlaneRef::Construction { feature: datum_plane.into(), placement: None }),
         };
         // The part slides along z, 15 mm from the design's origin or from the plane.
@@ -11962,14 +11969,16 @@ fn capture_position_plane_and_axis_joints_do_not_solve_on_unrelated_cuts() {
         (12..24).for_each(|k| cut(&mut doc, k));
 
         let mut model = Model::new();
-        for (h, up) in [("10 mm", at[0]), ("14 mm", at[1]), ("10 mm", at[0])] {
+        for (h, up) in [("10 mm", 0), ("14 mm", 1), ("10 mm", 0)] {
             doc.set_param("h", h, Some("mm"), None).unwrap();
             let solves = counted(|| model.evaluate(&doc)).step_joint_solves;
             assert!(model.results.iter().all(|r| r.error.is_none()), "{what}: {:?}", model.results.iter().map(|r| &r.error).collect::<Vec<_>>());
             let eager = eager_capture_occurrences(&doc, &model);
             assert_occurrences_close(model.resolved_occurrences(), &eager, what);
             let z = apply_point(&model.resolved_occurrences()[&part_occ], Vec3::ZERO).z;
-            assert!((z.abs() - up).abs() < 1e-9, "{what}, h {h}: the part is at {z}, not {up}");
+            if let Some(at) = at {
+                assert!((z.abs() - at[up]).abs() < 1e-9, "{what}, h {h}: the part is at {z}, not {}", at[up]);
+            }
             assert!(if fixed { solves <= 5 } else { solves >= 18 }, "{what}, h {h}: {solves} solves");
         }
     }
@@ -11978,65 +11987,105 @@ fn capture_position_plane_and_axis_joints_do_not_solve_on_unrelated_cuts() {
 /// Beside a joint on an origin plane, a change that a solve does read still comes after the solve
 /// that waits for it: of a joint's face on a body that was moved to another component, and of the
 /// bodies of a weld.
-#[test]
-fn capture_position_beside_a_plane_joint_solves_before_what_it_reads_changes() {
+fn beside_a_plane_joint(what: &str) {
     use crate::joints::{JointOrigin, Snap};
     let small = ["10 mm", "10 mm", "10 mm"];
-    for what in ["face removed on another component", "face cut away on another component", "weld"] {
-        let mut doc = Document::new("beside a plane joint");
-        let [a, b, slide] = ["A", "B", "Slide"].map(|n| doc.add_component(Some(n), 0).unwrap());
-        let [a_occ, _, slide_occ] = [a, b, slide].map(|comp| doc.occurrences.iter().find(|o| o.component == comp).unwrap().id);
-        doc.occurrences.iter_mut().for_each(|o| o.base_transform = Some(IDENTITY));
-        joint_test_block(&mut doc, a, Vec3::ZERO, small, Operation::NewBody, Some("X"));
-        joint_test_block(&mut doc, slide, Vec3::new(0.0, 60.0, 0.0), small, Operation::NewBody, Some("S"));
-        let xy = Snap::Plane { plane: Box::new(PlaneRef::Origin { name: "XY".into() }), pick: None, x: None };
-        let side = if what == "weld" {
-            joint_test_frame(a_occ)
+    let mut doc = Document::new("beside a plane joint");
+    let [a, b, slide] = ["A", "B", "Slide"].map(|n| doc.add_component(Some(n), 0).unwrap());
+    let [a_occ, _, slide_occ] = [a, b, slide].map(|comp| doc.occurrences.iter().find(|o| o.component == comp).unwrap().id);
+    for o in &mut doc.occurrences {
+        o.base_transform = Some(IDENTITY);
+        o.grounded = false;
+    }
+    joint_test_block(&mut doc, a, Vec3::ZERO, small, Operation::NewBody, Some("X"));
+    joint_test_block(&mut doc, slide, Vec3::new(0.0, 60.0, 0.0), small, Operation::NewBody, Some("S"));
+    let xy = Snap::Plane { plane: Box::new(PlaneRef::Origin { name: "XY".into() }), pick: None, x: None };
+    let side = if what == "weld" {
+        joint_test_frame(a_occ)
+    } else {
+        let pick = Vec3::new(5.0, 5.0, 10.0);
+        let face = if what.starts_with("numbered") {
+            // As an old build saved a face of a Combine: no face has the name now, its point finds it.
+            joint_test_block(&mut doc, a, Vec3::new(10.0, 0.0, 0.0), small, Operation::NewBody, Some("X2"));
+            let join = FeatureKind::Combine {
+                target: "X".into(),
+                tools: vec!["X2".into()],
+                tool_features: Vec::new(),
+                operation: Operation::Join,
+                keep_tools: false,
+                offset: None,
+                offset_edges: OffsetEdges::Sharp,
+                offset_faces: Vec::new(),
+                offset_radius: None,
+                placement: Vec::new(),
+            };
+            let id = doc.add_feature(join, None).unwrap();
+            doc.feature_mut(id).unwrap().component = a;
+            Some(format!("F{id}:face:2"))
         } else {
             let mut seed = Model::new();
             seed.evaluate(&doc);
-            let pick = Vec3::new(5.0, 5.0, 10.0);
-            let face = joints::face_name_at(&doc, &seed.state(), a, pick, false);
-            assert!(face.is_some());
-            JointOrigin::new(a_occ, Snap::FaceCenter { pick, face, x: None })
+            joints::face_name_at(&doc, &seed.state(), a, pick, false)
         };
-        doc.assembly.joints.push(joint_test_slider(1, joint_test_frame(0), side));
-        doc.assembly.joints.push(joint_test_slider(2, JointOrigin::new(0, xy), joint_test_frame(slide_occ)));
-        if what == "weld" {
-            doc.welds.push(crate::weld::WeldRecord {
-                id: 900,
-                number: 1,
-                label: None,
-                settings: crate::weld::WeldSettings::default(),
-                symbol: None,
-                symbol_place: None,
-                suppressed: false,
-                symbol_deleted: false,
-            });
-            doc.weld_touches.lock().unwrap().insert(900, ["X", "Y"].map(String::from).into());
-        } else {
-            let moved = FeatureKind::BodyTransfer { bodies: vec!["X".into()], from: a, to: b, transform: IDENTITY };
-            let id = doc.add_feature(moved, None).unwrap();
+        assert!(face.is_some());
+        JointOrigin::new(a_occ, Snap::FaceCenter { pick, face, x: None })
+    };
+    doc.assembly.joints.push(joint_test_slider(1, joint_test_frame(0), side));
+    doc.assembly.joints.push(joint_test_slider(2, JointOrigin::new(0, xy), joint_test_frame(slide_occ)));
+    if what == "weld" {
+        doc.welds.push(crate::weld::WeldRecord {
+            id: 900,
+            number: 1,
+            label: None,
+            settings: crate::weld::WeldSettings::default(),
+            symbol: None,
+            symbol_place: None,
+            suppressed: false,
+            symbol_deleted: false,
+        });
+        doc.weld_touches.lock().unwrap().insert(900, ["X", "Y"].map(String::from).into());
+    } else {
+        let moved = FeatureKind::BodyTransfer { bodies: vec!["X".into()], from: a, to: b, transform: IDENTITY };
+        let id = doc.add_feature(moved, None).unwrap();
+        doc.feature_mut(id).unwrap().component = b;
+    }
+    joint_test_capture(&mut doc, &[1, 2]);
+    match what {
+        "weld" => joint_test_block(&mut doc, b, Vec3::new(10.0, 0.0, 0.0), small, Operation::NewBody, Some("Y")),
+        "face cut away on another component" => {
+            joint_test_block(&mut doc, b, Vec3::new(-1.0, -1.0, 5.0), ["12 mm", "12 mm", "6 mm"], Operation::Cut, None);
+        }
+        _ => {
+            let id = doc.add_feature(FeatureKind::Remove { bodies: vec!["X".into()], body_features: Vec::new() }, None).unwrap();
             doc.feature_mut(id).unwrap().component = b;
         }
-        joint_test_capture(&mut doc, &[1, 2]);
-        match what {
-            "weld" => joint_test_block(&mut doc, b, Vec3::new(10.0, 0.0, 0.0), small, Operation::NewBody, Some("Y")),
-            "face cut away on another component" => {
-                joint_test_block(&mut doc, b, Vec3::new(-1.0, -1.0, 5.0), ["12 mm", "12 mm", "6 mm"], Operation::Cut, None);
-            }
-            _ => {
-                let id = doc.add_feature(FeatureKind::Remove { bodies: vec!["X".into()], body_features: Vec::new() }, None).unwrap();
-                doc.feature_mut(id).unwrap().component = b;
-            }
-        }
-        let mut model = Model::new();
-        model.evaluate(&doc);
-        assert!(model.results.iter().all(|r| r.error.is_none()), "{what}: {:?}", model.results.iter().map(|r| &r.error).collect::<Vec<_>>());
-        let eager = eager_capture_occurrences(&doc, &model);
-        assert!(apply_point(&eager[&a_occ], Vec3::ZERO).dist(Vec3::ZERO) > 1.0, "{what}: the part was moved when it was captured");
-        assert_occurrences_close(model.resolved_occurrences(), &eager, what);
     }
+    let mut model = Model::new();
+    model.evaluate(&doc);
+    assert!(model.results.iter().all(|r| r.error.is_none()), "{what}: {:?}", model.results.iter().map(|r| &r.error).collect::<Vec<_>>());
+    let eager = eager_capture_occurrences(&doc, &model);
+    assert!(apply_point(&eager[&a_occ], Vec3::ZERO).dist(Vec3::ZERO) > 1.0, "{what}: the part was moved when it was captured");
+    assert_occurrences_close(model.resolved_occurrences(), &eager, what);
+}
+
+#[test]
+fn capture_position_beside_a_plane_joint_solves_before_a_face_removed() {
+    beside_a_plane_joint("face removed on another component");
+}
+
+#[test]
+fn capture_position_beside_a_plane_joint_solves_before_a_face_cut_away() {
+    beside_a_plane_joint("face cut away on another component");
+}
+
+#[test]
+fn capture_position_beside_a_plane_joint_solves_before_a_numbered_face_removed() {
+    beside_a_plane_joint("numbered face removed on another component");
+}
+
+#[test]
+fn capture_position_beside_a_plane_joint_solves_before_a_weld() {
+    beside_a_plane_joint("weld");
 }
 
 #[test]

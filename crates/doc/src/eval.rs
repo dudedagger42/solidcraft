@@ -14641,6 +14641,9 @@ pub(super) struct CaptureStepper {
     /// In a design with a joint on a plane or axis: the features that made the faces the joints are
     /// on. A solve finds such a face on any body, one moved to another component too.
     joint_face_makers: std::collections::BTreeSet<u64>,
+    /// Those of [`Self::joint_face_makers`] whose face is saved by its number (`F5:face:2`): it is
+    /// found by its point too, on a body that came from the feature and has no name of it.
+    joint_face_numberers: std::collections::BTreeSet<u64>,
     any_component_dirty: bool,
     any_sketch_dirty: bool,
     any_construct_dirty: bool,
@@ -14772,6 +14775,7 @@ impl CaptureStepper {
             let mut joint_construct = std::collections::HashSet::new();
             let mut joint_planes_on_model = std::collections::HashSet::new();
             let mut joint_face_makers = std::collections::BTreeSet::new();
+            let mut joint_face_numberers = std::collections::BTreeSet::new();
             let mut on_datum = false;
             let mut any_component_dirty = false;
             let mut any_sketch_dirty = false;
@@ -14852,6 +14856,8 @@ impl CaptureStepper {
             if on_datum {
                 for j in d.assembly.joints.iter().filter(|j| !j.suppressed) {
                     for name in [&j.a, &j.b].into_iter().flat_map(|o| o.snap.face_names()) {
+                        let whole = name.split_once('#').map_or(name.as_str(), |(whole, _)| whole);
+                        joint_face_numberers.extend(crate::name_lookup::numbered_face_feature(whole));
                         match crate::persistent_name::made_by(name) {
                             Some(maker) => {
                                 joint_face_makers.insert(maker);
@@ -14879,6 +14885,7 @@ impl CaptureStepper {
                 joint_construct,
                 joint_planes_on_model,
                 joint_face_makers,
+                joint_face_numberers,
                 any_component_dirty,
                 any_sketch_dirty,
                 any_construct_dirty,
@@ -15043,17 +15050,21 @@ impl CaptureStepper {
             } else {
                 JointInputChange::None
             };
-            if body_change == JointInputChange::None && !self.joint_face_makers.is_empty() {
+            let all_compared = on_model || self.any_component_dirty;
+            if !all_compared && body_change != JointInputChange::Modified && !self.joint_face_makers.is_empty() {
                 // Only of the bodies this step changed are the names looked at.
                 let (before, after) = (a.bodies_by_name(), b.bodies_by_name());
                 let kept = |x: &ModelBody| before.get(x.name.as_str()).zip(after.get(x.name.as_str())).is_some_and(|(x, y)| same_body(x, y));
-                let holds = |x: &ModelBody| {
+                let changed = |x: &&ModelBody| !x.body.is_mesh() && !kept(x);
+                let ai: Vec<&ModelBody> = a.bodies.iter().filter(changed).collect();
+                let bi: Vec<&ModelBody> = b.bodies.iter().filter(changed).collect();
+                crate::naming::warm_names(ai.iter().chain(&bi).copied());
+                let holds = |x: &&ModelBody| {
                     let names = crate::naming::names(x);
                     self.joint_face_makers.iter().any(|maker| names.answers_to(*maker))
+                        || self.joint_face_numberers.iter().any(|maker| crate::name_lookup::history_feature(x, *maker).is_some())
                 };
-                let ai = a.bodies.iter().filter(|x| !kept(x) && holds(x));
-                let bi = b.bodies.iter().filter(|y| !kept(y) && holds(y));
-                body_change = diff_iter(ai, bi, same_body);
+                body_change = body_change.merge(diff_iter(ai.into_iter().filter(holds), bi.into_iter().filter(holds), same_body));
             }
             if body_change == JointInputChange::None && !self.all_joints_resolved && a.bodies.len() != b.bodies.len() {
                 body_change = JointInputChange::Added;
