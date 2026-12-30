@@ -1284,6 +1284,65 @@ fn a_body_in_a_kept_one_stays_hidden_when_its_feature_comes_back() {
     crate::wait_for_kept_designs();
 }
 
+/// Of two pieces that come back beside a kept body, the one that stood on its own stands again
+/// (#44174) and the one hidden with the rebuilt body is hidden again (#44254). A 30 x 10 x 10 block cut
+/// in two by a slit from x = 18 to 20: `A` with a notch, and `A (1)`, 1000 mm³. The design was saved by
+/// a build that cut the notch, 5 long, 3 deep instead of 2: `A` is kept with 1800 - 150 = 1650 mm³.
+#[test]
+fn a_piece_comes_back_as_it_was_beside_a_kept_body() {
+    let design = |depth: i32| {
+        let mut s = Session::default();
+        s.execute("solid.box", &json!({"body_name": "A", "length": 30, "width": 10, "height": 10, "corner": [0, 0, 0]})).unwrap();
+        for (name, x, length, z) in [("Slit", 18, 2, -1), ("Notch", 0, 5, 10 - depth)] {
+            let cut = json!({"name": name, "corner": [x, -1, z], "length": length, "width": 12, "height": 20, "operation": "cut", "targets": ["A"]});
+            s.execute("solid.box", &cut).unwrap();
+        }
+        s
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (now, older) = (design(2), design(3));
+    let path = with_stale_model(dir.path(), "notched.sc", &now.doc, &older.model.saved(&older.doc).unwrap());
+    let both = |s: &Session, when: &str| {
+        assert!(
+            volumes(s).len() == 2 && (volume(s, "A") - 1650.0).abs() < 1e-6 && (volume(s, "A (1)") - 1000.0).abs() < 1e-6,
+            "{when}: {:?}",
+            volumes(s)
+        );
+    };
+    let suppress = |s: &mut Session, feature: &str, suppressed: bool| {
+        s.execute("timeline.suppress", &json!({"feature": feature, "suppressed": suppressed})).unwrap();
+    };
+    let mut s = Session::default();
+    s.execute("doc.open", &json!({"path": path})).unwrap();
+    both(&s, "opened");
+    for _ in 0..2 {
+        suppress(&mut s, "Slit", true);
+        assert_eq!(volumes(&s).len(), 1, "{:?}", volumes(&s));
+        suppress(&mut s, "Slit", false);
+        both(&s, "the slit is back");
+    }
+    suppress(&mut s, "Slit", true);
+    let saved = dir.path().join("whole.sc");
+    s.execute("file.save_as", &json!({"path": saved})).unwrap();
+    let mut again = Session::default();
+    again.execute("doc.open", &json!({"path": saved})).unwrap();
+    suppress(&mut again, "Slit", false);
+    both(&again, "the slit is back in the design opened again");
+    suppress(&mut s, "Slit", false);
+
+    // The notch right through at x = 5 to 10 cuts the hidden body in two.
+    s.execute("timeline.edit", &json!({"feature": "Notch", "set": {"corner": [5, -1, -1]}})).unwrap();
+    let remove = s.kept_as_saved()[0].remove.unwrap();
+    for _ in 0..2 {
+        assert_eq!(s.model.state_before(remove).bodies.len(), 3);
+        both(&s, "the notch cut through");
+        suppress(&mut s, "Notch", true);
+        suppress(&mut s, "Notch", false);
+    }
+    both(&s, "the notch is back");
+    crate::wait_for_kept_designs();
+}
+
 /// A new body before the Remove feature is the user's and stays, though it takes the name of a hidden
 /// one whose feature is suppressed (#44254): `B` is the sleeve `Cylinder1` makes, and the new cube
 /// has 1000 mm³. The sleeve is hidden again when it comes back. A new body that lies in
