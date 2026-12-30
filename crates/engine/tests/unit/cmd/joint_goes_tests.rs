@@ -276,3 +276,26 @@ fn an_unlocked_assembly_stays_when_another_component_is_made() {
         assert!(!solidcraft_doc::joints::placement_moved(was, &now), "{name} was at {was:?} and is at {now:?}");
     }
 }
+
+/// The hinge goes in one delete with a Capture Position step that moves another part: the hinge's part
+/// stays, whatever the step's part does.
+#[test]
+fn a_part_stays_when_its_joint_goes_with_another_parts_step() {
+    let (mut s, _, near) = base_and_kit(false);
+    boxed(&mut s, "Other", json!("root"), [200.0, 0.0, 0.0]);
+    hinge(&mut s, json!(near));
+    drive(&mut s, 90.0);
+    run(&mut s, "component.capture_position", json!({}));
+    boxed(&mut s, "Last", json!("root"), [300.0, 0.0, 0.0]);
+    run(&mut s, "occurrence.move", json!({"occurrence": "Other:1", "translate": [0, 50, 0]}));
+    let last = s.doc.features.last().unwrap();
+    assert!(matches!(last.kind, solidcraft_doc::FeatureKind::CapturePosition { .. }), "the move made a step of its own");
+    let step = last.id;
+    drive(&mut s, 120.0);
+    let place = |s: &Session| s.doc.occurrences.iter().find(|o| o.id == near).unwrap().transform;
+    let (before, joint) = (place(&s), s.doc.assembly.joints[0].id);
+    run(&mut s, "selection.delete", json!({"joints": [joint], "items": [{"type": "feature", "id": step}]}));
+    assert!(s.doc.assembly.joints.is_empty() && s.doc.feature(step).is_none());
+    let after = place(&s);
+    assert!(!solidcraft_doc::joints::placement_moved(&before, &after), "Near was at {before:?} and is at {after:?}");
+}
