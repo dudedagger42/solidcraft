@@ -14638,8 +14638,9 @@ pub(super) struct CaptureStepper {
     /// Construction planes joints are on that are read from the model while they are not built
     /// (suppressed, failed): until then any body can change them.
     joint_planes_on_model: std::collections::HashSet<u64>,
-    /// As [`Self::joint_planes_on_model`], for planes defined only by faces, edges and corners saved
-    /// by name: such a plane is worked out before and after a step, to see whether it changed.
+    /// As [`Self::joint_planes_on_model`], for planes that read the bodies only through faces, edges
+    /// and corners saved by name ([`plane_by_name`]): such a plane is worked out before and after a
+    /// step, to see whether it changed.
     joint_planes_by_name: std::collections::BTreeSet<u64>,
     /// In a design with a joint on a plane or axis: the features that made the faces the joints are
     /// on. A solve finds such a face on any body, one moved to another component too.
@@ -15088,24 +15089,33 @@ impl CaptureStepper {
         }
     }
 
-    /// Whether the unbuilt construction plane `feature` may be another one in `b` than in `a`: it is
-    /// worked out in both, and a plane that can't be, in either, counts as changed.
-    fn plane_by_name_changed(&self, vals: &BTreeMap<String, Value>, feature: u64, a: &ModelState, b: &ModelState) -> bool {
-        let Some(f) = self.doc.feature(feature) else { return true };
-        let FeatureKind::ConstructionPlane { plane } = &f.kind else { return true };
+    /// What a step from `a` to `b` does to the unbuilt construction plane `feature`, worked out in
+    /// both: a solve still waiting comes before one that moves it, or leaves it not to be found.
+    /// `None` when it can't be worked out in `a`: then any change of the model counts, as for
+    /// [`Self::joint_planes_on_model`].
+    fn plane_by_name_change(&self, vals: &BTreeMap<String, Value>, feature: u64, a: &ModelState, b: &ModelState) -> Option<JointInputChange> {
+        let f = self.doc.feature(feature)?;
+        let FeatureKind::ConstructionPlane { plane } = &f.kind else { return None };
         let at = |st: &ModelState| self.doc.resolve_plane_in(vals, plane, 1, f.component, Some(st)).ok();
-        match (at(a), at(b)) {
-            (Some(a), Some(b)) => a != b,
-            _ => true,
-        }
+        let before = at(a)?;
+        Some(if at(b) == Some(before) { JointInputChange::None } else { JointInputChange::Modified })
     }
 
     fn joint_inputs_change(&self, vals: &BTreeMap<String, Value>, a: &ModelState, b: &ModelState) -> JointInputChange {
         let mut change = JointInputChange::None;
         let unbuilt = |f: &u64| !b.construct.iter().any(|c| c.feature == *f);
         let bodies_changed = bodies_changed(a, b);
-        let on_model = self.joint_planes_on_model.iter().any(unbuilt)
-            || bodies_changed && self.joint_planes_by_name.iter().any(|f| unbuilt(f) && self.plane_by_name_changed(vals, *f, a, b));
+        let mut on_model = self.joint_planes_on_model.iter().any(unbuilt);
+        if bodies_changed && !on_model {
+            for f in self.joint_planes_by_name.iter().filter(|f| unbuilt(f)) {
+                // Every body is compared below anyway: the plane needs no look of its own.
+                let plane_change = if self.any_component_dirty { None } else { self.plane_by_name_change(vals, *f, a, b) };
+                match plane_change {
+                    Some(plane_change) => change = change.merge(plane_change),
+                    None => on_model = true,
+                }
+            }
+        }
         if bodies_changed {
             let same_body = |x: &ModelBody, y: &ModelBody| x.name == y.name && x.component == y.component && x.body.same_shape(&y.body);
             let mut body_change = if on_model || self.any_component_dirty {
