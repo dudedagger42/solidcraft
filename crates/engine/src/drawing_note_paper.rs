@@ -89,7 +89,7 @@ const AIMS: usize = 4;
 /// set as [`note_group`] sets it, in lines `line_mm` wide; an empty one is a box with no size at its
 /// place. The whole edge counts, also past the border of a detail view.
 pub fn aim(note: &Note, text: &str, r: &mut Resolved, frame: &ViewFrame, line_mm: f64, lettering: &PaperFonts) {
-    let Some(edge) = &r.nearest else { return };
+    let Some(edge) = r.nearest.as_ref().filter(|_| note.id == u64::MAX) else { return };
     let half = Text::set_within(Some(text), note.cap_mm.unwrap_or(TEXT_MM), note.wrap_mm, lettering, &style(note)).half;
     let centre = box_centre(note, half);
     let mut from = centre;
