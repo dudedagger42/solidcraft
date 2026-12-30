@@ -2939,6 +2939,7 @@ fn mnc_ring() {
     };
     for (name, x0, x1, h, deg, r, wall) in [
         ("report", 25.0, 200.0, 150.0, 90.0, 20.0, 10.0),
+        ("report other edge", 25.0, 200.0, 150.0, 90.0, -20.0, 10.0),
         ("report no shell", 25.0, 200.0, 150.0, 90.0, 20.0, 0.0),
         ("own", 30.0, 120.0, 80.0, 90.0, 15.0, 6.0),
         ("own 60", 30.0, 120.0, 80.0, 60.0, 15.0, 6.0),
@@ -2950,7 +2951,7 @@ fn mnc_ring() {
         println!("MNC5 == {name} bounds {:?}", mid.bbox);
         // Whichever way it is turned about Z.
         let side = if mid.bbox.min.y < -1.0 { -1.0 } else { 1.0 };
-        let round = match fillet(&ring, &[at(x1, side * deg / 2.0, 0.0)], r) {
+        let round = match fillet(&ring, &[at(x1, side * deg / 2.0, if r < 0.0 { -h } else { 0.0 })], r.abs()) {
             Ok(b) => b,
             Err(e) => {
                 println!("MNC5 fillet {e}");
@@ -2958,7 +2959,7 @@ fn mnc_ring() {
             }
         };
         let made = if wall > 0.0 {
-            match crate::shell(&round, &[Vec3::new(0.5 * (x0 + x1), 0.0, 0.5 * h)], wall) {
+            match crate::shell(&round, &[Vec3::new(0.5 * (x0 + x1), 0.0, -0.5 * h)], wall) {
                 Ok(b) => b,
                 Err(e) => {
                     println!("MNC5 shell {e}");
