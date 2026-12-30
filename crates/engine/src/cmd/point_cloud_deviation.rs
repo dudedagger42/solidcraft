@@ -487,6 +487,74 @@ mod tests {
     }
 
     #[test]
+    fn scratch_deviation_timing() {
+        use std::fmt::Write as _;
+        use std::time::{Duration, Instant};
+        let n = 950usize;
+        let dir = crate::tests::Folder::new("deviation-timing");
+        let path = dir.path("scan.obj");
+        let mut text = String::new();
+        for j in 0..n {
+            for i in 0..n {
+                let (x, y) = (100.0 * i as f64 / 949.0, 100.0 * j as f64 / 949.0);
+                let z = 10.0 + 0.2 * ((x * 0.7).det_sin() * (y * 0.5).det_sin());
+                writeln!(text, "v {x:.5} {y:.5} {z:.5}").unwrap();
+            }
+        }
+        for j in 0..n - 1 {
+            for i in 0..n - 1 {
+                let a = j * n + i + 1;
+                writeln!(text, "f {} {} {}", a, a + 1, a + n + 1).unwrap();
+                writeln!(text, "f {} {} {}", a, a + n + 1, a + n).unwrap();
+            }
+        }
+        std::fs::write(&path, text).unwrap();
+        let mut s = Session::default();
+        s.execute("solid.box", &json!({"length": 100, "width": 100, "height": 10, "corner": [0, 0, 0], "body_name": "Box"})).unwrap();
+        s.execute("solid.box", &json!({"length": 100, "width": 100, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"})).unwrap();
+        for k in 0..64 {
+            let base = json!([6.0 + 12.5 * f64::from(k % 8), 6.0 + 12.5 * f64::from(k / 8), -1]);
+            s.execute("solid.cylinder", &json!({"radius": 3, "height": 12, "base": base, "operation": "cut", "targets": ["Plate"]})).unwrap();
+        }
+        let t = Instant::now();
+        let inserted = s.execute("file.insert_mesh", &json!({"path": path, "units": "mm"})).unwrap();
+        let mesh = inserted["bodies"][0].clone();
+        println!("TIMING cores {:?}, insert {:.2} s", std::thread::available_parallelism(), t.elapsed().as_secs_f64());
+        for body in ["Box", "Plate"] {
+            for max in [100_000, 900_000] {
+                for signed in [false, true] {
+                    let t = Instant::now();
+                    let r = s.execute("pointcloud.deviation", &json!({"mesh": mesh, "body": body, "max_samples": max, "signed": signed})).unwrap();
+                    println!(
+                        "TIMING {body} max {max} signed {signed}: {:.2} s, sampled {}, step {}",
+                        t.elapsed().as_secs_f64(),
+                        r["sampled"],
+                        r["sample_step"]
+                    );
+                }
+            }
+        }
+        for signed in [false, true] {
+            let progress = std::sync::Arc::new(solidcraft_doc::progress::Progress::default());
+            let stop = progress.clone();
+            let t = Instant::now();
+            let waker = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                stop.cancel();
+            });
+            let r = solidcraft_doc::progress::watch(progress, || {
+                s.execute("pointcloud.deviation", &json!({"mesh": mesh, "body": "Plate", "max_samples": 1_000_000, "signed": signed}))
+            });
+            waker.join().unwrap();
+            let said = match &r {
+                Ok(v) => format!("Ok, measured {}, failed {}", v["measured"], v["failed"]),
+                Err(e) => format!("Err {e}"),
+            };
+            println!("TIMING cancelled at 0.3 s, signed {signed}: ended after {:.2} s: {said}", t.elapsed().as_secs_f64());
+        }
+    }
+
+    #[test]
     fn a_partial_scan_measures_only_its_vertices_against_the_placed_body() {
         let dir = crate::tests::Folder::new("deviation-mesh");
         let path = dir.path("scan.obj");
