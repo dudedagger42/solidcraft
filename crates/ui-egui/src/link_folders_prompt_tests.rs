@@ -71,7 +71,7 @@ fn esc_on_the_network_question_leaves_this_one_waiting() {
     use crate::network_prompt::{NetworkPrompt, Then};
     let mut h = Harness::new();
     let session = h.app.session.uid;
-    h.app.network_prompt = Some(NetworkPrompt { hosts: vec!["server".into()], then: Then::UpdateLinks(None), design: session });
+    h.app.network_prompt = Some(NetworkPrompt { hosts: vec!["server".into()], then: Then::UpdateLinks(None), design: session, scope: None });
     h.app.link_folders_prompt.push(LinkFoldersPrompt { session, folders: vec!["/home/user/boards".into()], components: vec![7] });
     h.frames(3);
     assert!(h.widget("/home/user/boards").is_none(), "one question at a time");
