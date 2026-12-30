@@ -9817,3 +9817,68 @@ fn lids_on_a_slotted_ring_with_a_round_hole_build_in_a_0_18_2_design() {
     let ring = slotted_circle(30.0) - slotted_circle(20.0) - 4.0 * std::f64::consts::PI;
     assert_volumes(lid_and_plug("slotted-ring-hole-outline-0.18.2.sc"), [4.0 * ring, 1600.0 * std::f64::consts::PI]);
 }
+
+/// #44656: a pocket made as wide as the plate cuts its top face in two. The projection of that face
+/// is both pieces then, whatever the plate was built by, and the whole face again when the pocket is
+/// narrow again. What is extruded from it follows: it covers the plate's top and nothing over the
+/// pocket.
+#[test]
+fn a_projected_face_a_wider_pocket_cuts_in_two_is_projected_as_its_pieces() {
+    for extruded in [false, true] {
+        let mut s = Session::default();
+        run(&mut s, "parameters.add", json!({"name": "W", "expression": "20 mm"}));
+        if extruded {
+            run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Plan"}));
+            run(&mut s, "sketch.line", json!({"infer": false, "points": [[0, 0], [40, 0], [40, 40], [0, 40], [0, 0]]}));
+            run(&mut s, "sketch.finish", json!({}));
+            run(&mut s, "solid.extrude", json!({"distance": "10 mm", "body_name": "Plate"}));
+        } else {
+            run(&mut s, "solid.box", json!({"length": 40, "width": 40, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
+        }
+        run(
+            &mut s,
+            "solid.box",
+            json!({"length": "W", "width": 20, "height": 5, "corner": ["20 mm - W/2", "10 mm", "5 mm"], "operation": "cut", "targets": ["Plate"]}),
+        );
+        run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, 10], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}, "name": "S"}));
+        run(&mut s, "sketch.project", json!({"refs": [{"face": [1, 1, 10]}]}));
+        run(&mut s, "sketch.finish", json!({}));
+        let id = s.doc.find_feature("S").unwrap().id;
+        // The corners the sketch holds of the face, sorted.
+        let corners = |s: &Session| {
+            let error = &s.model.result(id).unwrap().error;
+            assert!(error.is_none(), "extruded {extruded}: {error:?}");
+            let state = s.model.state();
+            let sk = &state.sketch(id).unwrap().sketch;
+            assert!(!sk.links[0].lost);
+            let mut at: Vec<[i64; 2]> =
+                sk.link_points(&sk.links[0].id).into_iter().map(|i| [sk.points[i].pos.x, sk.points[i].pos.y].map(|v| v.round() as i64)).collect();
+            at.sort_unstable();
+            at.dedup();
+            at
+        };
+        let narrow = vec![[0, 0], [0, 40], [10, 10], [10, 30], [30, 10], [30, 30], [40, 0], [40, 40]];
+        let two = vec![[0, 0], [0, 10], [0, 30], [0, 40], [40, 0], [40, 10], [40, 30], [40, 40]];
+        assert_eq!(corners(&s), narrow, "extruded {extruded}");
+        run(&mut s, "solid.extrude", json!({"sketch": "S", "distance": "1 mm", "operation": "new_body", "body_name": "Skin"}));
+        let skin = |s: &mut Session| {
+            let measured = run(s, "inspect.measure", json!({}));
+            measured["bodies"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|b| b["name"].as_str().is_some_and(|n| n.starts_with("Skin")))
+                .map(|b| b["volume_mm3"].as_f64().unwrap())
+                .sum::<f64>()
+        };
+        println!("MNC6 extruded {extruded} narrow skin {}", skin(&mut s));
+        run(&mut s, "parameters.change", json!({"name": "W", "expression": "40 mm"}));
+        let warnings: Vec<_> = s.model.results.iter().filter(|r| r.id == id).filter_map(|r| r.warning.clone()).collect();
+        println!("MNC6 warnings {warnings:?} errors {:?}", s.model.results.iter().filter_map(|r| r.error.clone()).collect::<Vec<_>>());
+        println!("MNC6 extruded {extruded} wide skin {}", skin(&mut s));
+        assert_eq!(corners(&s), two, "extruded {extruded}");
+        run(&mut s, "parameters.change", json!({"name": "W", "expression": "20 mm"}));
+        println!("MNC6 extruded {extruded} narrow again skin {}", skin(&mut s));
+        assert_eq!(corners(&s), narrow, "extruded {extruded}");
+    }
+}
