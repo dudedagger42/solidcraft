@@ -11850,6 +11850,109 @@ fn capture_position_keeps_the_centered_pose_after_a_wall_is_removed() {
     assert!((landed.x - 20.0).abs() < 1e-6, "last valid Center pose was at x = 20, got {landed:?}");
 }
 
+/// A joint side on a plane or axis made every change of any body, also in parts no joint touches,
+/// solve all joints again. The sides that stay where they are on their part no longer do, the parts
+/// stand where solving at every step puts them, and a side that can change is still followed.
+#[test]
+fn capture_position_plane_and_axis_joints_do_not_solve_on_unrelated_cuts() {
+    use crate::construct::{DatumItem, DatumRef, GeoRef};
+    use crate::joints::{AxisRef, Joint, JointKind, JointOrigin, Snap};
+    let block = |doc: &mut Document, comp: u64, corner: Vec3, size: [&str; 3], operation: Operation| {
+        let [length, width, height] = size.map(Into::into);
+        let kind = FeatureKind::Box { corner: point_expr(corner), length, width, height, operation, centred: false, turn: None };
+        let id = doc.add_feature(kind, None).unwrap();
+        doc.feature_mut(id).unwrap().component = comp;
+        id
+    };
+    let plane = |plane: PlaneRef| Snap::Plane { plane: Box::new(plane), pick: None, x: None };
+    let axis = |axis: AxisRef| Snap::Axis { axis: Box::new(axis), pick: None, x: None };
+    let xy = || PlaneRef::Origin { name: "XY".into() };
+    // The side, on the root or the part; whether it stays where it is on it; where the part's block
+    // stands, up from the design's origin, with `h` (the height of the plane and of the part) at 10 mm and at 14 mm.
+    for (what, on_part, fixed, at) in [
+        ("origin plane", false, true, [15.0, 15.0]),
+        ("origin axis", false, true, [15.0, 15.0]),
+        ("own datum", true, true, [15.0, 15.0]),
+        ("numbers plane", false, true, [25.0, 29.0]),
+        ("numbers plane, late", false, true, [25.0, 29.0]),
+        ("vertex plane", false, true, [25.0, 29.0]),
+        ("vertex plane, no feature", false, false, [25.0, 29.0]),
+    ] {
+        let mut doc = Document::new("plane and axis joints");
+        doc.add_user_param("h", "10 mm", Some("mm"), None).unwrap();
+        let [part, base, other] = ["Part", "Base", "Other"].map(|n| doc.add_component(Some(n), 0).unwrap());
+        let occ = |doc: &Document, comp: u64| doc.occurrences.iter().find(|o| o.component == comp).unwrap().id;
+        let (part_occ, base_occ) = (occ(&doc, part), occ(&doc, base));
+        for o in &mut doc.occurrences {
+            o.base_transform = Some(IDENTITY);
+            o.grounded = o.id == base_occ;
+        }
+        block(&mut doc, 0, Vec3::new(50.0, 0.0, 0.0), ["10 mm", "10 mm", "h"], Operation::NewBody);
+        block(&mut doc, part, Vec3::ZERO, ["10 mm", "10 mm", "10 mm"], Operation::NewBody);
+        block(&mut doc, other, Vec3::new(0.0, 100.0, 0.0), ["300 mm", "20 mm", "20 mm"], Operation::NewBody);
+        let cut = |doc: &mut Document, k: u32| {
+            block(doc, other, Vec3::new(f64::from(k) * 12.0 + 2.0, 100.0, 15.0), ["6 mm", "20 mm", "5 mm"], Operation::Cut);
+        };
+        if what == "numbers plane, late" {
+            (0..6).for_each(|k| cut(&mut doc, k));
+        }
+        let on_vertex =
+            || PlaneRef::ThroughPoint { base: Box::new(xy()), point: Box::new(GeoRef::Vertex { at: Vec3::new(50.0, 0.0, 10.0), edges: None }) };
+        let definition = if what == "vertex plane" { on_vertex() } else { PlaneRef::Offset { base: Box::new(xy()), distance: "h".into() } };
+        let datum_plane = doc.add_feature(FeatureKind::ConstructionPlane { plane: definition }, Some("Level")).unwrap();
+        let side = match what {
+            "origin plane" => plane(xy()),
+            "origin axis" => axis(AxisRef::origin("Z")),
+            "own datum" => plane(PlaneRef::Datum { datum: DatumRef { path: vec![part_occ], item: DatumItem::XY } }),
+            "vertex plane, no feature" => plane(on_vertex()),
+            _ => plane(PlaneRef::Construction { feature: datum_plane.into(), placement: None }),
+        };
+        // The part slides along z, 15 mm from the design's origin or from the plane.
+        let frame = |o: u64| JointOrigin::new(o, Snap::Frame { origin: Vec3::ZERO, z: Vec3::Z, x: Some(Vec3::X) });
+        let (a, b) = if on_part { (frame(0), JointOrigin::new(part_occ, side)) } else { (JointOrigin::new(0, side), frame(part_occ)) };
+        doc.assembly.joints.push(Joint {
+            id: 1,
+            name: "Slide".into(),
+            kind: JointKind::Slider,
+            a,
+            b,
+            values: vec![15.0],
+            limits: vec![None],
+            dynamics: Vec::new(),
+            flip: false,
+            offset: 0.0,
+            offset_xy: [0.0; 2],
+            angle: 0.0,
+            suppressed: false,
+            exprs: Default::default(),
+            captured: Some(vec![15.0]),
+            base_values: Some(vec![0.0]),
+            base_exprs: Vec::new(),
+            starts_at: None,
+            constraint: None,
+            center_faces: false,
+        });
+        (6..12).for_each(|k| cut(&mut doc, k));
+        let capture =
+            FeatureKind::CapturePosition { moves: Vec::new(), joints: vec![CapturedJoint { joint: 1, values: vec![15.0], exprs: Vec::new() }] };
+        doc.add_feature(capture, Some("Capture")).unwrap();
+        (12..24).for_each(|k| cut(&mut doc, k));
+
+        let mut model = Model::new();
+        for (h, up) in [("10 mm", at[0]), ("14 mm", at[1]), ("10 mm", at[0])] {
+            doc.set_param("h", h, Some("mm"), None).unwrap();
+            let solves = counted(|| model.evaluate(&doc)).step_joint_solves;
+            assert!(model.results.iter().all(|r| r.error.is_none()), "{what}: {:?}", model.results.iter().map(|r| &r.error).collect::<Vec<_>>());
+            let eager = eager_capture_occurrences(&doc, &model);
+            assert_occurrences_close(model.resolved_occurrences(), &eager, what);
+            let z = apply_point(&model.resolved_occurrences()[&part_occ], Vec3::ZERO).z;
+            assert!((z.abs() - up).abs() < 1e-9, "{what}, h {h}: the part is at {z}, not {up}");
+            println!("{what}, h {h}: {solves} solves");
+            assert!(if fixed { solves <= 5 } else { solves >= 18 }, "{what}, h {h}: {solves} solves");
+        }
+    }
+}
+
 #[test]
 fn capture_position_revolute_joint_on_built_faces_matches_eager_solve() {
     use crate::joints::{Joint, JointKind, JointOrigin, Snap, XRef};
