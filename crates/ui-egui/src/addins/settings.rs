@@ -61,14 +61,12 @@ pub(crate) struct Settings {
     pub developer_addins: bool,
     /// The workspace menu ends with "Add more...".
     pub show_add_more: bool,
-    /// SolidCraft's own tools the user turned on or off ([`super::built_in`]).
-    pub built_in: BTreeMap<String, bool>,
     pub addins: BTreeMap<String, PerAddin>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { idle_minutes: 5, developer_addins: false, show_add_more: true, built_in: BTreeMap::new(), addins: BTreeMap::new() }
+        Self { idle_minutes: 5, developer_addins: false, show_add_more: true, addins: BTreeMap::new() }
     }
 }
 
@@ -159,7 +157,7 @@ fn is_installed(app: &SolveApp, id: &str) -> bool {
     app.addins.pins.lock().is_ok_and(|pins| pins.get(id).is_some_and(|pin| pin.publisher_key.is_some()))
 }
 
-/// Keeps what changed, and closes the tools and add-ins that were turned off.
+/// Keeps what changed, and closes the add-ins that were turned off.
 fn changed(app: &mut SolveApp) {
     let developer = app.addins.settings.developer_addins;
     changed_from(app, developer);
@@ -173,7 +171,6 @@ fn changed_from(app: &mut SolveApp, developer: bool) {
     {
         app.set_localized_status(tr!("addins.not_saved", error = &e.to_string()), true);
     }
-    super::built_in::leave_if_off(app);
     let developer_off = developer && !app.addins.settings.developer_addins;
     let running = app.addins.running.iter().map(|(id, r)| (id, &r.sup.spec));
     let started = running.chain(app.addins.starting.iter().map(|(id, s)| (id, &s.spec)));
@@ -288,7 +285,7 @@ pub(crate) fn page(app: &mut SolveApp, ui: &mut egui::Ui) {
         if !searching {
             act = add_more(app, ui).or(act.take());
         }
-        super::built_in::section(app.addins.built_in.tools, &mut app.addins.settings, ui);
+        crate::built_in_tools::section(app, ui);
         for_all(app, ui);
     });
     if app.addins.settings != before {

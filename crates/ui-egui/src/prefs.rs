@@ -338,6 +338,8 @@ pub const PAGE_PLUGINS: usize = 13;
 /// Only in a build with add-ins.
 #[cfg(all(feature = "addins", not(target_arch = "wasm32")))]
 pub const PAGE_ADDINS: usize = 14;
+/// The page with the switches of the built-in tools.
+pub(crate) const PAGE_BUILT_IN: usize = if cfg!(all(feature = "addins", not(target_arch = "wasm32"))) { 14 } else { PAGE_PLUGINS };
 pub const PAGE_PRIVACY: usize = if cfg!(all(feature = "addins", not(target_arch = "wasm32"))) { 15 } else { 14 };
 /// What Preferences accepts for `parameter_list_rows`: `parameters.complete` answers at most 200.
 pub const PARAMETER_LIST_ROWS: std::ops::RangeInclusive<u16> = 5..=200;
@@ -5087,6 +5089,7 @@ fn limit_disabled_plugins(mut p: Prefs) -> Prefs {
     if !accepted::max_sketch_points(&p) {
         p.max_sketch_points = Prefs::default().max_sketch_points;
     }
+    p.built_in_tools.retain(|id, _| id.starts_with("builtin:"));
     p.plugin_importer_options.retain(|id, entries| {
         entries.retain(|name, memory| crate::plugin_menu::valid_saved_options(name, &memory.values));
         crate::plugins::valid_id(id) && entries.len() <= crate::plugins::MAX_DISABLED

@@ -1211,42 +1211,6 @@ fn cancel_in_preferences_takes_back_the_addins_choices() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// A built-in tool has a row in the workspace menu and a switch on the page; turned off it is left,
-/// its row goes, and the choice is kept.
-#[test]
-fn a_built_in_tool_is_a_workspace_that_can_be_turned_off() {
-    const ID: &str = "builtin:sums";
-    static TOOLS: &[built_in::Tool] = &[built_in::Tool {
-        id: ID,
-        name: "addins.built_in",
-        about: "addins.page_intro",
-        tabs: "addins.runs",
-        icon: "compute",
-        on_by_default: true,
-        when_off: "addins.none_match",
-        enter: |app| {
-            app.ui.tab = "SURFACE".to_owned();
-            Ok(())
-        },
-        leave: |app| app.ui.tab = "MODEL".to_owned(),
-    }];
-    let (mut h, root) = addins_page("built_in");
-    let row = format!("ui.workspace.{ID}");
-    assert!(!listed(&h).contains(&row) && rect_of("prefs:built_in:builtin:sums").is_none());
-    h.app.addins.built_in.tools = TOOLS;
-    h.frames(2);
-    assert_eq!(listed(&h)[0], row);
-    crate::workspace::enter(&mut h.app, ID).unwrap();
-    assert_eq!((crate::workspace::current_workspace(&h.app), h.app.ui.tab.as_str()), (ID, "SURFACE"));
-    crate::prefs::reveal_preference(&mut h, "prefs:built_in:builtin:sums");
-    h.step(&json!({"click": {"handle": "prefs:built_in:builtin:sums"}})).unwrap();
-    assert_eq!((crate::workspace::current_workspace(&h.app), h.app.ui.tab.as_str()), ("design", "MODEL"));
-    assert!(!listed(&h).contains(&row));
-    assert_eq!(settings::load(Some(&root.join("addins.json"))).built_in.get(ID), Some(&false));
-    assert!(crate::workspace::enter(&mut h.app, ID).unwrap_err().contains("turned off"));
-    let _ = std::fs::remove_dir_all(root);
-}
-
 /// The workspace menu ends with "Add more...", which opens the page; its X hides it until the page's
 /// switch brings it back.
 #[test]

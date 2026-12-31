@@ -39,7 +39,7 @@ pub(crate) fn active(app: &SolveApp) -> bool {
 }
 
 pub(crate) fn active_id(app: &SolveApp) -> Option<&str> {
-    app.addins.active.as_ref().map(|a| a.id.as_str()).or_else(|| super::built_in::open(app).map(|tool| tool.id))
+    app.addins.active.as_ref().map(|a| a.id.as_str())
 }
 
 pub(crate) fn active_addin(app: &SolveApp) -> Option<&str> {
@@ -48,9 +48,6 @@ pub(crate) fn active_addin(app: &SolveApp) -> Option<&str> {
 
 /// The open workspace's name, and the kit icon drawn when the add-in has none of its own.
 pub(crate) fn active_label(app: &SolveApp) -> Option<(String, String)> {
-    if let Some(tool) = super::built_in::open(app) {
-        return Some((solidcraft_ui_text::tr_by_id(tool.name).to_owned(), tool.icon.to_owned()));
-    }
     app.addins.active.as_ref().map(|a| (a.decl.name.clone(), crate::plugin_images::GENERIC.to_owned()))
 }
 
@@ -80,7 +77,7 @@ fn declarations<'a>(app: &'a SolveApp, addin: &str) -> &'a [Workspace] {
 /// row is a large row like Design's: the add-in's icon, the workspace's name, a line saying what
 /// it is and its ribbon tabs, so all rows are one height.
 pub(crate) fn switcher_items(app: &SolveApp) -> Vec<crate::ui_kit::Item> {
-    let mut items = super::built_in::menu_items(app);
+    let mut items = Vec::new();
     let enabled = crate::plugin_workspaces::switchable(app);
     for d in super::installed(&app.addins) {
         let Some(manifest) = d.manifest.as_ref() else { continue };
@@ -155,9 +152,6 @@ pub(crate) fn enter(app: &mut SolveApp, id: &str) -> Result<(), String> {
     if active_id(app) == Some(id) {
         return Ok(());
     }
-    if id.starts_with("builtin:") {
-        return super::built_in::enter(app, id);
-    }
     let (addin, ws) = id.strip_prefix("addin:").and_then(|r| r.split_once('/')).ok_or_else(|| tr!("addins.unknown_workspace", id = id))?;
     if !crate::plugin_workspaces::switchable(app) {
         return Err(tr!(app, "ui.plugin_workspace.unavailable").to_owned());
@@ -175,6 +169,7 @@ pub(crate) fn enter(app: &mut SolveApp, id: &str) -> Result<(), String> {
         app.messages.push(&reason, true, crate::now_ms());
     }
     // From one add-in to another: back to where the first was opened from, then into the second.
+    crate::built_in_tools::leave(app);
     leave(app);
     if app.panel_runtime.is_none() {
         crate::panel_runtime::ensure_production(app).map_err(|e| e.to_string())?;
@@ -215,10 +210,9 @@ fn zone(zone: WireZone) -> Zone {
     }
 }
 
-/// Leaves the add-in's or built-in tool's workspace whatever happens, so the user can always reach a built-in one.
+/// Leaves the add-in's workspace whatever happens, so the user can always reach a built-in one.
 /// A layout that cannot be switched yet comes back in [`retry_restore`].
 pub(crate) fn leave(app: &mut SolveApp) {
-    super::built_in::leave(app);
     let Some(active) = app.addins.active.take() else { return };
     let (tab, layout) = active.previous;
     app.ui.tab = tab;

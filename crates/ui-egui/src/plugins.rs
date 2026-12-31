@@ -943,6 +943,9 @@ pub fn page(app: &mut SolveApp, ui: &mut egui::Ui) {
 pub(crate) fn page_in_dir(app: &mut SolveApp, ui: &mut egui::Ui, dir: Option<&Path>) {
     crate::ui_kit::settings_page(ui, |ui| {
         crate::ui_kit::settings_heading(ui, tr!("ui.plugins"), tr!("prefs.plugins_intro"));
+        if crate::prefs::PAGE_BUILT_IN == crate::prefs::PAGE_PLUGINS {
+            crate::built_in_tools::section(app, ui);
+        }
         let Some(dir) = dir else {
             ui.label(tr!("ui.plugins_desktop"));
             return;

@@ -2463,7 +2463,8 @@ fn ribbon_contents(app: &mut SolveApp, ui: &mut egui::Ui, shape: RibbonShape) ->
         }
         let render = crate::render_workspace::active(app);
         let drawing = crate::drawing_workspace::active(app) || crate::workspace::sheet_scope(app);
-        let plugin_workspace = app.plugin_workspaces.active_label().or_else(|| crate::addins::active_label(app));
+        let plugin_workspace =
+            app.plugin_workspaces.active_label().or_else(|| crate::addins::active_label(app)).or_else(|| crate::built_in_tools::active_label(app));
         let switcher = app_bar::Switcher {
             name: if let Some((name, _)) = plugin_workspace.as_ref() {
                 name
