@@ -19,6 +19,8 @@ use craft_channel::stream::{FrameReader, ReadError};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::inbox::{Feed, Inbox, inbox};
+
 /// What arrives from the add-in other than responses.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Incoming {
@@ -139,7 +141,7 @@ struct Core {
 pub struct Connection {
     recv: Arc<Recv>,
     core: Arc<Core>,
-    events: Sender<Incoming>,
+    events: Feed,
     watch_active: Arc<AtomicBool>,
     health: Arc<Mutex<Health>>,
     wake: Wake,
@@ -189,7 +191,7 @@ pub(crate) fn exited(reason: Option<&str>) -> Failure {
 
 impl Connection {
     /// Starts the reader and writer threads. `limits` bound what this side accepts.
-    pub fn start(input: impl Read + Send + 'static, output: impl Write + Send + 'static, limits: Limits) -> (Self, Receiver<Incoming>) {
+    pub fn start(input: impl Read + Send + 'static, output: impl Write + Send + 'static, limits: Limits) -> (Self, Inbox) {
         let (c, rx) = Self::start_unauthenticated(input, output, limits);
         c.recv.established.store(true, Ordering::SeqCst);
         (c, rx)
@@ -198,11 +200,11 @@ impl Connection {
     /// Like [`Connection::start`] for a peer that has not proved itself yet: until
     /// [`Connection::establish`] it may send one small message (the hello response), no buffers,
     /// and no requests or notifications.
-    pub fn start_handshaking(input: impl Read + Send + 'static, output: impl Write + Send + 'static) -> (Self, Receiver<Incoming>) {
+    pub fn start_handshaking(input: impl Read + Send + 'static, output: impl Write + Send + 'static) -> (Self, Inbox) {
         Self::start_unauthenticated(input, output, Limits::handshake())
     }
 
-    fn start_unauthenticated(input: impl Read + Send + 'static, output: impl Write + Send + 'static, limits: Limits) -> (Self, Receiver<Incoming>) {
+    fn start_unauthenticated(input: impl Read + Send + 'static, output: impl Write + Send + 'static, limits: Limits) -> (Self, Inbox) {
         let recv = Arc::new(Recv::default());
         let core = Arc::new(Core {
             out: Out { outbox: Mutex::new(Outbox::new(Limits::default())), ready: Condvar::new() },
@@ -212,7 +214,7 @@ impl Connection {
             next_id: AtomicU64::new(1),
             write_since: Mutex::new(None),
         });
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = inbox();
         let events = tx.clone();
 
         let w_core = core.clone();
@@ -228,7 +230,7 @@ impl Connection {
             for w in waiters {
                 let _ = w.send(Err(exited(reason.as_deref())));
             }
-            let _ = tx.send(Incoming::Closed { reason });
+            let _ = tx.send(Incoming::Closed { reason }, 0);
             r_wake.wake();
         });
         (Self { recv, core, events, watch_active: Arc::default(), health: Arc::new(Mutex::new(Health::Responsive)), wake }, rx)
@@ -271,7 +273,8 @@ impl Connection {
                 let now = Instant::now();
                 let stalled = core.write_since.lock().ok().and_then(|s| *s).is_some_and(|t| now.duration_since(t) >= rule.write_stall);
                 let open = core.waiting.lock().map(|w| w.len()).unwrap_or(0).saturating_sub(pings.len());
-                if open == 0 && !active.load(Ordering::SeqCst) {
+                // A host that does not take what came in has not read the answers behind it either.
+                if events.is_held() || (open == 0 && !active.load(Ordering::SeqCst)) {
                     pings.clear();
                     missed = 0;
                     slot = now;
@@ -300,7 +303,7 @@ impl Connection {
                 let changed =
                     health.lock().map(|mut h| (*h != now_health).then(|| std::mem::replace(&mut *h, now_health.clone()))).ok().flatten().is_some();
                 if changed {
-                    let _ = events.send(Incoming::Health(now_health));
+                    let _ = events.send(Incoming::Health(now_health), 0);
                     wake.wake();
                 }
             }
@@ -491,7 +494,7 @@ fn write_loop(mut output: impl Write, core: &Core) {
     }
 }
 
-fn read_loop(input: impl Read, limits: Limits, recv: &Recv, core: &Core, tx: &Sender<Incoming>, wake: &Wake) -> Option<String> {
+fn read_loop(input: impl Read, limits: Limits, recv: &Recv, core: &Core, tx: &Feed, wake: &Wake) -> Option<String> {
     let mut reader = FrameReader::new(input, limits);
     let mut before_established = 0u32;
     loop {
@@ -500,6 +503,7 @@ fn read_loop(input: impl Read, limits: Limits, recv: &Recv, core: &Core, tx: &Se
         if let Some(l) = recv.next.lock().ok().and_then(|mut n| n.take()) {
             reader.set_limits(l);
         }
+        tx.wait_for_room(&core.closed);
         let bytes = match reader.next_event() {
             Ok(Some(Event::Message(bytes))) => bytes,
             Ok(Some(_)) => continue,
@@ -511,6 +515,7 @@ fn read_loop(input: impl Read, limits: Limits, recv: &Recv, core: &Core, tx: &Se
                 return Some(format!("the add-in's stdout is not channel frames: {e}{sent}"));
             }
         };
+        let size = bytes.len();
         let env = match Envelope::decode(&bytes) {
             Ok(env) => env,
             Err(f) => return Some(format!("{}: {}", f.message(), String::from_utf8_lossy(bytes.get(..200).unwrap_or(&bytes)))),
@@ -539,7 +544,7 @@ fn read_loop(input: impl Read, limits: Limits, recv: &Recv, core: &Core, tx: &Se
             Envelope::Request { id, method, params } => {
                 let refused = match recv.serves(&method).then(|| core.ask(id)) {
                     Some(Ok(())) => {
-                        if tx.send(Incoming::Request { id, method, params }).is_err() {
+                        if tx.send(Incoming::Request { id, method, params }, size).is_err() {
                             return None;
                         }
                         wake.wake();
@@ -548,7 +553,7 @@ fn read_loop(input: impl Read, limits: Limits, recv: &Recv, core: &Core, tx: &Se
                     Some(Err(f)) => Some(f),
                     None => None,
                 };
-                if method != core::PING && !recv.allows(&method) && tx.send(Incoming::Refused { method: method.clone() }).is_err() {
+                if method != core::PING && !recv.allows(&method) && tx.send(Incoming::Refused { method: method.clone() }, size).is_err() {
                     return None;
                 }
                 let reply = if method == core::PING {
@@ -562,12 +567,12 @@ fn read_loop(input: impl Read, limits: Limits, recv: &Recv, core: &Core, tx: &Se
             }
             Envelope::Notify { method, params } => {
                 if !recv.allows(&method) {
-                    if tx.send(Incoming::Refused { method }).is_err() {
+                    if tx.send(Incoming::Refused { method }, size).is_err() {
                         return None;
                     }
                     continue;
                 }
-                if tx.send(Incoming::Notify { method, params }).is_err() {
+                if tx.send(Incoming::Notify { method, params }, size).is_err() {
                     return None;
                 }
                 wake.wake();

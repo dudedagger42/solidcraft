@@ -4,7 +4,6 @@ use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, Command, Stdio};
-use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -16,7 +15,8 @@ use craft_channel::negotiate::{Negotiated, negotiate_hello};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::connection::{Connection, Incoming, Pending, Watchdog, exited};
+use crate::connection::{Connection, Pending, Watchdog, exited};
+use crate::inbox::Inbox;
 use crate::trust::{self, TrustPolicy, TrustSpec, Verified};
 
 /// What the host tells every add-in about itself.
@@ -144,6 +144,8 @@ impl Scope {
 }
 
 const STDERR_LINES: usize = 200;
+/// The longest piece of an add-in's own output kept as one line, in bytes.
+const MAX_LINE: u64 = 16 << 10;
 
 struct Spawned {
     child: Child,
@@ -330,7 +332,15 @@ fn spawn_on_spawner_thread(cmd: Command) -> std::io::Result<Started> {
 fn drain(stream: Option<impl Read + Send + 'static>, sink: &Arc<Mutex<VecDeque<String>>>) {
     let (Some(stream), sink) = (stream, sink.clone()) else { return };
     let _ = std::thread::Builder::new().name("craft-host-drain".into()).spawn(move || {
-        for line in BufReader::new(stream).lines().map_while(Result::ok) {
+        let mut stream = BufReader::new(stream);
+        loop {
+            // A line without an end does not grow for ever: it is kept in pieces.
+            let mut line = Vec::new();
+            match Read::by_ref(&mut stream).take(MAX_LINE).read_until(b'\n', &mut line) {
+                Ok(0) | Err(_) => return,
+                Ok(_) => {}
+            }
+            let line = String::from_utf8_lossy(&line).trim_end().to_owned();
             if let Ok(mut l) = sink.lock() {
                 if l.len() == STDERR_LINES {
                     l.pop_front();
@@ -354,7 +364,7 @@ fn connect_local(
     host: &HostInfo,
     deadline: Instant,
     lines: &Arc<Mutex<VecDeque<String>>>,
-) -> Result<(Connection, Receiver<Incoming>, Option<auth::Secret>), Failure> {
+) -> Result<(Connection, Inbox, Option<auth::Secret>), Failure> {
     let _ = host; // only the test hook reads it
     let Some((listener, name, token)) = endpoint else { return Err(core::Code::Internal.failure("No endpoint.")) };
     #[cfg(any(test, feature = "testkit"))]
@@ -408,7 +418,7 @@ pub struct AddinProcess {
     #[cfg(windows)]
     _job: Option<craft_transport::KillOnClose>,
     pub conn: Connection,
-    pub incoming: Receiver<Incoming>,
+    pub incoming: Inbox,
     pub hello: AddinHello,
     pub negotiated: Negotiated,
     /// What the launch check established; a first-use developer add-in's pin is in here for the

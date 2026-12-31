@@ -18,6 +18,7 @@
     "addins.files_not_inserted": "The file was not put into the design.",
     "addins.files_not_shown": "Open the add-in's workspace first.",
     "addins.files_step_only": "Only a STEP file (.step or .stp) can be put into the design.",
+    "addins.flooded": "{name} was stopped: it sent more than SolidCraft can take in.",
     "addins.folders": "SolidCraft looks for add-ins in: {list}",
     "addins.found": "Add-ins found: {count}",
     "addins.hide_add_more": "Hide \"Add more...\"",

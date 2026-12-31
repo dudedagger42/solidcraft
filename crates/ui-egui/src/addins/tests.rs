@@ -86,6 +86,12 @@ fn echo() -> App<Echo> {
             };
             Ok::<_, Failure>(Value::Null)
         })
+        .command(Command::new("flood", "Flood", "Sends a hundred large sets of moves at once."), |_: &mut Echo, cx: &Context, _: Value| {
+            let cut = overlay_wire::Move { kind: overlay_wire::MoveKind::Feed, points: vec![1.5; 30_000] };
+            let set = overlay_wire::MoveSet { moves: vec![cut], ..moves(&Echo::default()) };
+            (0..100).for_each(|_| cx.notify(overlay_wire::SHOW_MOVES, &set));
+            Ok::<_, Failure>(Value::Null)
+        })
         .command(Command::new("saved", "Saved", "Nothing is unsaved."), |_: &mut Echo, cx: &Context, _: Value| {
             cx.unsaved(None);
             Ok::<_, Failure>(Value::Null)
@@ -629,6 +635,32 @@ fn pump(h: &mut Harness, done: impl Fn(&Harness) -> bool) {
         tick(&mut h.app);
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// An add-in that sends more than the window can work on neither holds up a frame nor goes on for
+/// ever: each frame takes a part, and one the window never catches up with is stopped, saying so.
+#[test]
+fn an_addin_that_sends_too_much_is_stopped_and_the_window_goes_on() {
+    let mut h = Harness::new();
+    adopt_echo(&mut h);
+    run_command(&mut h.app, "echo", "flood");
+    let waiting = |h: &mut Harness| h.app.addins.running.get_mut("echo").unwrap().sup.current().map_or(0, |p| p.incoming.waiting());
+    let deadline = Instant::now() + START_TIMEOUT;
+    while waiting(&mut h) < 90 {
+        assert!(Instant::now() < deadline, "{} arrived", waiting(&mut h));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    tick(&mut h.app);
+    assert!(waiting(&mut h) > 0, "one frame took them all");
+    let running = h.app.addins.running.get_mut("echo").unwrap();
+    assert!(running.behind > Duration::ZERO && running.stopped.is_none());
+
+    running.behind = FLOOD_AFTER;
+    tick(&mut h.app);
+    let said = tr!("addins.flooded", name = "Echo");
+    let running = h.app.addins.running.get_mut("echo").unwrap();
+    assert_eq!(running.stopped.as_ref(), Some(&said));
+    assert!(running.sup.current().is_none() && !running.works(), "its program is ended");
 }
 
 /// What the module says now, as JSON.

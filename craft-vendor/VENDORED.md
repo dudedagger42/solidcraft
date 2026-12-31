@@ -51,3 +51,5 @@ lacks, set the rev above, then run the tests above and build SolidCraft with `--
   `pick_save`, `insert_step` and `unsaved`.
 - Trust: `TrustPolicy::ask_first` and `Pin::allowed_in` (`craft-addin-host/src/trust.rs`). A developer add-in waits for
   the user's yes once per folder instead of being pinned on first use; SolidCraft sets it.
+- `craft-addin-host/src/inbox.rs`: what an add-in sent waits in a bounded `Inbox` (`AddinProcess::incoming`) instead of
+  an unbounded channel; the reader stops reading while it is full. An add-in's own output is kept in pieces of 16 KiB.
