@@ -248,6 +248,76 @@ pub(crate) fn curves_within(a: &Curve, a_on: [f64; 2], b: &Curve, b_on: [f64; 2]
     a.curve.proved_together(&kernel, &a.interval, &b.curve, &b.interval, tol, &[]).map(Some).map_err(|e| e.to_string())
 }
 
+/// Over what a finished record gives an edge for its gap ([`crate::assembly`]: the kernel holds 1.5
+/// times it), what the kernel raises the edge to as it attaches a trim (twice the gap).
+const TRIM_RAISE: f64 = 2.0 / 1.5;
+
+/// Whether what `record`'s edges at `places` hold along their whole lengths, and the vertices made
+/// one there, is proved clear of everything they do not bound, at the tolerances the check holds
+/// them to once every use has its trim. So is the other end of such an edge where it holds more than
+/// it did in `was`, the record before; one that holds what it did is as clear as it was, and
+/// asking would refuse a vertex that lies in the plane of a face beside it, which cannot be proved
+/// clear (nor is it asked against an edge kept beside it: only the check of the whole body is). A
+/// place is where the ends of two edges made one lay, and how near a vertex is to one of
+/// them to be the one made of them. A proof that fails counts as not clear, as does a record that
+/// makes no B-rep.
+pub(crate) fn record_stays_clear(
+    record: &solidcore_record::brep::Brep,
+    was: &solidcore_record::brep::Brep,
+    places: &[([Vec3; 4], f64)],
+) -> Result<bool, Error> {
+    use crate::vec::Vec3Geom as _;
+    use solidcore::topology::brep::validation::{edge_tube_reaches_trimmed, vertex_ball_reaches};
+    let bits = |p: [f64; 3]| p.map(f64::to_bits);
+    let mut before = std::collections::HashMap::new();
+    for v in &was.vertices {
+        let held = before.entry(bits(v.point)).or_insert(v.tolerance);
+        *held = v.tolerance.min(*held);
+    }
+    let merged: Vec<bool> =
+        record.vertices.iter().map(|v| places.iter().any(|(ends, near)| ends.iter().any(|p| Vec3::from(v.point).dist(*p) <= *near))).collect();
+    let is_merged = |v: u32| merged.get(v as usize).copied().unwrap_or(false);
+    let mut raised = record.clone();
+    let (mut edges, mut vertices) = (Vec::new(), std::collections::BTreeSet::new());
+    for (i, e) in raised.edges.iter_mut().enumerate() {
+        if !e.vertices.iter().any(|&v| is_merged(v)) {
+            continue;
+        }
+        e.tolerance *= TRIM_RAISE;
+        edges.push(i);
+        for v in e.vertices {
+            let grew =
+                record.vertices.get(v as usize).is_some_and(|x| before.get(&bits(x.point)).is_none_or(|&held| x.tolerance > held * (1.0 + 1e-9)));
+            if is_merged(v) || grew {
+                vertices.insert(v as usize);
+            }
+        }
+    }
+    for &v in &vertices {
+        if let Some(x) = raised.vertices.get_mut(v) {
+            x.tolerance *= TRIM_RAISE;
+        }
+    }
+    let mut kernel = solidcore::kernel::Kernel::default();
+    if let Some(token) = solidcore_ops::cancel::current() {
+        kernel.set_cancel_token(token);
+    }
+    let Ok((mut brep, order)) = c::brep::to_kernel(&mut kernel, &raised, true) else { return Ok(false) };
+    for i in edges {
+        let Some(&e) = order.edges.get(i) else { return Ok(false) };
+        if edge_tube_reaches_trimmed(&kernel, &mut brep, e).map_err(|e| e.to_string())? {
+            return Ok(false);
+        }
+    }
+    for i in vertices {
+        let Some(&v) = order.vertices.get(i) else { return Ok(false) };
+        if vertex_ball_reaches(&kernel, &mut brep, v).map_err(|e| e.to_string())? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// The range of an edge projected onto an axis. Project the kernel's certified control hull
 /// with each point's coordinate error, or project its certified box if it has no piece hull.
 pub(crate) fn curve_axis_range(curve: &Curve, interval: [f64; 2], origin: Vec3, axis: Vec3) -> Option<Ivl> {
