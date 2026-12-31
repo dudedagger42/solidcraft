@@ -72,8 +72,10 @@ pub(super) fn read_for_command(s: &Session, p: &Value, cmd: &str) -> Result<Sket
 }
 
 /// Keep `sk` as sketch `id`.
-pub(super) fn write(doc: &mut Document, id: u64, sk: Sketch) -> Result<()> {
+pub(super) fn write(doc: &mut Document, id: u64, mut sk: Sketch) -> Result<()> {
     sk.validate_spline_handles()?;
+    // What an edit may leave as it is ends with the edit.
+    sk.hold_no_offsets();
     *doc.sketch_mut(id)? = sk;
     Ok(())
 }

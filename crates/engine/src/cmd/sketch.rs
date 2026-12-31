@@ -720,6 +720,16 @@ impl EditSteps {
         if !links_fresh {
             super::sketch_project::refresh(s, doc, id, &mut sk);
         }
+        // An offset that can't be made is no reason to refuse an edit of the rest of its sketch
+        // (#45693). One that can must stay so.
+        if sk.has_freeform_offsets() && s.model.result(id).is_some_and(|r| r.lost_projections.is_some()) {
+            let state = s.model.state();
+            if let Some(shown) = state.sketch(id) {
+                sk.hold_offsets_failed_in(&shown.sketch);
+            } else if let Some(shown) = s.model.failed_sketch_shown(doc, id) {
+                sk.hold_offsets_failed_in(&shown.sketch);
+            }
+        }
         if strict && let Some(shown) = shown_if_shrunk(s, doc, id, live_driven.as_ref(), &sk) {
             sk = shown;
         }

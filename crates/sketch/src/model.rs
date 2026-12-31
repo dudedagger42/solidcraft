@@ -1264,6 +1264,9 @@ pub struct Sketch {
     /// [`Sketch::drop_offset_leftovers`] removes them. Not saved.
     #[serde(skip)]
     pub(crate) offset_leftovers: std::collections::BTreeSet<String>,
+    /// The free-form offsets that may fail without failing the sketch, and those that did.
+    #[serde(skip)]
+    pub(crate) held_offsets: crate::held_offsets::HeldOffsets,
     /// IDs of angles entered as diameter ratios. Their parameters are ordinary angle
     /// formulas, so this display choice has no effect on solving or its fingerprint.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
@@ -1298,6 +1301,7 @@ impl Sketch {
             equations,
             counters: _,
             offset_leftovers: _,
+            held_offsets: _, // The offsets' curves are in `curves`.
             diametral_tapers: _,
             view: _,
             frame,
@@ -1359,6 +1363,7 @@ impl Sketch {
             equations: Vec::new(),
             counters: Default::default(),
             offset_leftovers: Default::default(),
+            held_offsets: Default::default(),
             diametral_tapers: Default::default(),
             view: SketchView::default(),
         }

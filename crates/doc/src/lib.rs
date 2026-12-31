@@ -523,6 +523,11 @@ pub enum DocError {
     /// more: the sketch fails, naming them as the user sees them. `feature` as for `Reselect`.
     #[error("{}", lost_projections_message(feature, links))]
     LostProjections { feature: String, links: Vec<LostProjection> },
+    /// Offsets of free-form curves in a sketch that can't be made from their curves any more, named by
+    /// their curves: the sketch fails, and is still shown and edited with the offsets as they last
+    /// were ([`Model::failed_sketch_shown`], #45693).
+    #[error("{0}")]
+    FailedOffsets(String),
     /// A reference names a feature that was deleted: a `what` (say "construction point"), called
     /// `name` when it was deleted (#28953). The feature using it fails, and another `pick` (say
     /// "point") takes its place: no move in the timeline brings it back.
