@@ -102,7 +102,8 @@ pub fn current_workspace(app: &crate::SolveApp) -> &str {
 }
 
 /// Tells the design a request is for (`tab`: one in the background) which commands and workspaces
-/// add-ins, plugins and built-in tools have, when the request asks for them or may name one.
+/// add-ins and built-in tools have, when the request asks for them or may name one. Plugins'
+/// workspaces are left out: `find_commands` does not cover plugins' commands.
 pub(crate) fn share_catalog(app: &mut crate::SolveApp, tab: Option<u64>, req: &solidcraft_control::ControlRequest) {
     let asks = match req.method.as_str() {
         "engine.commands" | "engine.describe" | "engine.script" | "engine.batch" => true,
@@ -115,7 +116,7 @@ pub(crate) fn share_catalog(app: &mut crate::SolveApp, tab: Option<u64>, req: &s
     if !asks {
         return;
     }
-    let workspaces = [crate::built_in_tools::listed(app), crate::addins::listed_workspaces(app), crate::plugin_workspaces::listed(app)].concat();
+    let workspaces = [crate::built_in_tools::listed(app), crate::addins::listed_workspaces(app)].concat();
     let catalog = solidcraft_engine::addins::Catalog {
         commands: crate::addins::listed_commands(app),
         workspaces,

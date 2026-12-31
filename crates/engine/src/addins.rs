@@ -30,7 +30,7 @@ pub struct AddinCommand {
     pub disabled: Option<String>,
 }
 
-/// A workspace of an add-in, a plugin or a built-in tool.
+/// A workspace of an add-in or a built-in tool.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Workspace {
     /// As the window's workspace switch takes it.

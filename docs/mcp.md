@@ -473,8 +473,9 @@ solidcraft-cli mcp --all-tools
   (`"LengthExpr": "num | str"`). `doc` is the first 400 characters of the parameter notes, all of
   them with `detail: true`. For one known command id, use `describe_command`. `workspace` (an id or
   name from `workspaces`) searches only that workspace's commands; an add-in's are found only so.
-- `workspaces {}` lists Design, Drawing, Render and the workspaces of the add-ins, plugins and
-  built-in tools that are on, each with a line on what it is for, and shows none of them. An
+- `workspaces {}` lists Design, Drawing, Render and the workspaces of the add-ins and built-in tools
+  that are on, each with a line on what it is for, and shows none of them. Plugins' workspaces are not
+  in it, since `find_commands` does not cover plugins' commands. An
   add-in's commands (`camcraft.generate`) run through `call_command` from any workspace: the add-in
   starts when it does not run, and its answer is the reply. They act on the design the window shows
   and cannot be steps of a `batch` or script. A server limited to folders (`--allow-path`) runs none of
