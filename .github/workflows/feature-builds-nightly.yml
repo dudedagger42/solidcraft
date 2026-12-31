@@ -8,7 +8,8 @@
 #   render library (`bundled-render-library`): the CLI and the window turn them on, so a workspace
 #   build always has them.
 # - the window with add-ins (`addins`), which no app turns on, and the add-in crates it brings
-#   (craft-vendor/, a workspace of its own).
+#   (craft-vendor/, a workspace of its own). Not the tests of addins/camcraft, also a workspace of
+#   its own: they are run by hand until the add-in has been tried out.
 # Each step builds only its own packages (`-p`, whose features resolve for those packages alone).
 # Schedule and Run workflow only: these builds are not what a pull request changes, and each is a
 # build of its own. The OCCT backend's tests (`backend-occt`) need OCCT and stay out by design.
