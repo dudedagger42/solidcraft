@@ -339,7 +339,9 @@ pub(super) fn take_input(app: &mut SolveApp) {
         if trust && by == By::Person {
             trust_this_build(app, &addin);
         }
-        if restart {
+        if restart && by == By::Script && app.addins.question_about(&addin).is_some() {
+            app.set_localized_status(tr!("addins.person_only").to_owned(), false);
+        } else if restart {
             super::leaving::end(app, super::leaving::Then::Restart(addin));
         }
     }

@@ -140,10 +140,8 @@ pub(crate) fn intercept(app: &mut SolveApp, ctx: &egui::Context, request: Contro
     if waiting + app.addins.running.get(&addin).map_or(0, |r| r.asked.len()) >= MAX_CALLS {
         return refuse(&request, format!("{id}: the add-in still works on {MAX_CALLS} requests; try again when it has answered some"));
     }
-    // The person is being asked whether it may run. Another try would put the question to them about
-    // what is in its folder now, which is not what they looked at.
-    if let Some(asks) = app.addins.failed.get(&addin).filter(|failed| failed.yes.is_some()) {
-        let why = format!("{id}: {} Only the person at the computer can allow it.", asks.text);
+    if let Some(asks) = app.addins.question_about(&addin) {
+        let why = format!("{id}: {asks} Only the person at the computer can allow it.");
         return refuse(&request, why);
     }
     launch(app, &addin);

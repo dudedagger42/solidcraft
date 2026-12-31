@@ -404,6 +404,9 @@ fn an_addin_that_was_not_installed_starts_only_after_a_yes() {
     assert!(start_fails(&mut h, "trial").1 == Some(Yes::Changed));
     // And one more while the question is open: that is not what was asked.
     std::fs::write(dir.join("bin/more.txt"), "y").unwrap();
+    // To enter its workspace does not make it so.
+    entered(&mut h.app, "trial", "study");
+    assert!(h.app.addins.starting.is_empty());
     panels::trust_this_build(&mut h.app, "trial");
     let failed = &h.app.addins.failed["trial"];
     assert!(h.app.addins.starting.is_empty() && failed.yes == Some(Yes::Changed), "{}", failed.text);
@@ -676,6 +679,22 @@ fn a_panel_says_why_its_addin_is_not_there() {
     assert!(rect_of("addin:restart:trial.tree").is_some(), "Restart is offered");
     assert!(rect_of("addin:trust:trial.tree").is_none(), "nothing to trust: this is not a changed developer add-in");
     assert!(waiting_for(&h.app, "trial").is_some_and(|tip| tip.starts_with(&why)));
+
+    // While the person is asked whether it may run, only they start it again, which asks anew.
+    h.app.addins.settings.developer_addins = true;
+    h.app.addins.failed.insert("trial".into(), Failed { text: "It is new.".into(), yes: Some(Yes::New) });
+    for script in [true, false] {
+        h.app.scripted_input = script;
+        h.app.addins.bridge.0.borrow_mut().restart = true;
+        panels::take_input(&mut h.app);
+        assert_eq!(h.app.addins.starting.contains_key("trial"), !script);
+        assert_eq!(h.app.addins.failed.contains_key("trial"), script);
+    }
+    let deadline = Instant::now() + START_TIMEOUT;
+    while !h.app.addins.starting.is_empty() && Instant::now() < deadline {
+        poll_starting(&mut h.app);
+        std::thread::sleep(Duration::from_millis(5));
+    }
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -862,6 +881,7 @@ fn a_call_starts_the_addin_or_says_why_not() {
     assert!(refused["error"].as_str().unwrap().contains("could not start"), "{refused}");
     assert_eq!(call(&mut h, "nobody.go", json!({}))["ok"], false);
     // While the person is asked about it, a call neither starts it nor asks anew.
+    h.app.addins.settings.developer_addins = true;
     h.app.addins.failed.insert("trial".into(), Failed { text: "It is new.".into(), yes: Some(Yes::New) });
     let refused = call(&mut h, "trial.go", json!({}));
     assert_eq!(refused["error"], "trial.go: It is new. Only the person at the computer can allow it.");

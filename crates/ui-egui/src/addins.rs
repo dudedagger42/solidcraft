@@ -527,7 +527,9 @@ fn entered(app: &mut SolveApp, id: &str, ws: &str) {
                 tell(p, ws_wire::ENTER, ws);
             }
         }
-        None => launch(app, id),
+        // While the person is asked whether it may run, the panels show the question instead.
+        None if app.addins.question_about(id).is_none() => launch(app, id),
+        None => {}
     }
 }
 
@@ -613,6 +615,15 @@ impl State {
     fn is_ending(&mut self, id: &str) -> bool {
         self.ending.retain(|(_, ended)| matches!(ended.try_recv(), Err(TryRecvError::Empty)));
         self.ending.iter().any(|(of, _)| of == id)
+    }
+}
+
+impl State {
+    /// Why the person is being asked whether the add-in may run, while they are. To start it again
+    /// would ask them about what is in its folder by then, which is not what they looked at; so only
+    /// they do that.
+    fn question_about(&self, id: &str) -> Option<&str> {
+        self.failed.get(id).filter(|failed| failed.yes.is_some() && self.settings.developer_addins).map(|failed| failed.text.as_str())
     }
 }
 
