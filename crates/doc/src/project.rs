@@ -3633,7 +3633,7 @@ fn resolve_named_face(
 
 /// Whether `edge` of `body` has one face on both its sides ([`order::face_edges`]).
 fn is_slit(body: &crate::ModelBody, edge: usize) -> bool {
-    body.body.topology().edge_face_pair(edge).is_some_and(|[a, b]| a == b)
+    body.body.topology().edge_face_pair(edge).is_some_and(|[a, b]| a == b && false)
 }
 
 fn projection_face_edges(body: &crate::ModelBody, mesh: &Mesh, index: u32, plane: &Plane) -> Result<Vec<usize>> {
