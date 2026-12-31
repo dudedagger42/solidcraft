@@ -987,6 +987,18 @@ pub(crate) fn step_text_import_feature(
     restated_import_feature(step_text(bytes), Vec::new(), bytes, file, names, body_index, mode)
 }
 
+/// The warnings of the restatement of a file, then the reader's. The reader's count of loose edges
+/// is left out where the restatement names FreeCAD objects: every loose edge the reader can count
+/// there belongs to a named one, since each shown object with loose edges is named (with faces or
+/// without) and the edges of hidden objects, sketches and datums are marked invisible, which the
+/// reader does not count. The import keeps the count, since the timeline reads the kept text again
+/// and has nothing else to say it with.
+fn with_read_warnings(restated: Vec<String>, read: &[String]) -> Vec<String> {
+    let named = restated.iter().any(|w| solidcraft_cadmpeg::is_loose_objects_note(w));
+    let read = read.iter().filter(|w| !(named && solidcraft_kernel::step_is_loose_edge_note(w))).cloned();
+    restated.into_iter().chain(read).collect()
+}
+
 /// An Import feature that keeps `text`: a STEP file's own, or the STEP that `file` (`bytes`) was
 /// restated as, with the `restated` warnings of that.
 pub(crate) fn restated_import_feature(
@@ -1002,7 +1014,11 @@ pub(crate) fn restated_import_feature(
     // (#2721): the restated text is checked against the import limit, and the design file
     // limit applies to the design that is saved, which refuses it there.
     design::check_step_importable(&text)?;
-    let imp = solidcraft_kernel::step_import_selection_shared_mode(&text, body_index, mode)?;
+    let mut imp = solidcraft_kernel::step_import_selection_shared_mode(&text, body_index, mode)?;
+    // A FreeCAD file's restatement holds curves that are nothing the user drew.
+    if native_cad::detects_freecad(bytes) {
+        imp = solidcraft_kernel::step_import_without_free_curve_note(imp);
+    }
     let stem = std::path::Path::new(file)
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
@@ -1044,7 +1060,7 @@ pub(crate) fn restated_import_feature(
             records: None,
             body_index,
         },
-        warnings: restated.into_iter().chain(imp.warnings.iter().cloned()).collect(),
+        warnings: with_read_warnings(restated, &imp.warnings),
         import: imp,
     })
 }

@@ -227,6 +227,9 @@ when those loose pieces make the file's model fail cadmpeg's check, they are lef
 warning naming how many, rather than the whole file being refused. A file that still fails is
 refused with the errors named.
 
+Lines drawn on their own in a FreeCAD file (not sketches) do not come in yet: the import names
+the objects left out, unless the file hides them.
+
 A Creo file is always read with cadmpeg straight into B-rep. cadmpeg reads Creo's planes, many
 cylinders, cones, tori and spheres, and B-spline surfaces; a face it cannot read yet is left out
 and the import says what was not brought over. Many real parts come in incomplete this way: such
