@@ -1709,7 +1709,10 @@ pub(crate) fn vertex_inside_whole_edge(b: &ModelBody, name: &str, at: Vec3) -> O
 }
 
 /// The faces a saved edge or vertex name lists, where a face it knew as a piece
-/// (`F1:+y#[F1:-z,F2:-z]`) is whole again: the cut that split it is gone (#44659). Every other face
+/// (`F1:+y#[F1:-z,F2:-z]`) is whole again: the cut that split it is gone (#44659), or a later join
+/// filled it. Such a join can name the whole face after its first piece and keep the others' names
+/// as aliases: it is whole when it has the lost piece's name so and no other piece is left (of a
+/// copy's face, `…@F4.1`, the others are not looked for: it still holds the piece). Every other face
 /// must be the one face that answers to its name. `None` when no face is whole again so, or one is
 /// missing or is several. A piece a feature named by its own role (a Split Face's) or by a number
 /// alone says nothing about the whole face.
@@ -1725,7 +1728,9 @@ fn faces_whole_again(b: &ModelBody, wanted: &[&str]) -> Option<Vec<u32>> {
             [] => {
                 let &[face] = faces_with_stem(b, part).as_slice() else { return None };
                 let status = crate::history_names::qualifier_status(&names, face, part, "")?;
-                let whole = names.faces.get(face).is_some_and(|own| strip_piece(own) == own);
+                let lost = crate::persistent_name::written_now(part);
+                let joined = names.info.get(face).is_some_and(|info| info.aliases.iter().any(|alias| *alias == *lost));
+                let whole = joined || names.faces.get(face).is_some_and(|own| strip_piece(own) == own);
                 if !whole || !names.verified(face) || status.missing.iter().any(|m| crate::history_names::is_piece_role(m)) {
                     return None;
                 }
