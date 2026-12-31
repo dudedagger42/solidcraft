@@ -781,6 +781,7 @@ fn boundary_fill_classifies_cells_on_exact_surfaces() {
                 cells: vec![Position(Vec3::new(0.0, 0.0, 5.0))],
                 operation: Operation::NewBody,
                 remove_tools: true,
+                one_region: true,
             },
             None,
         )
@@ -832,9 +833,10 @@ fn saved_section_attachment_survives_an_older_writers_name_based_round_trip() {
 fn boundary_fill_without_planes_reads_and_saves_as_before() {
     let old = serde_json::json!({"type": "boundary_fill", "tools": ["B"], "cells": [[0.0, 0.0, 5.0]]});
     let kind: FeatureKind = serde_json::from_value(old).unwrap();
-    let FeatureKind::BoundaryFill { planes, .. } = &kind else { panic!("Boundary Fill") };
-    assert!(planes.is_empty());
-    assert!(serde_json::to_value(&kind).unwrap().get("planes").is_none());
+    let FeatureKind::BoundaryFill { planes, one_region, .. } = &kind else { panic!("Boundary Fill") };
+    assert!(planes.is_empty() && !one_region);
+    let saved = serde_json::to_value(&kind).unwrap();
+    assert!(saved.get("planes").is_none() && saved.get("one_region").is_none(), "{saved}");
     let with = serde_json::json!({"type": "boundary_fill", "tools": ["B"], "planes": [{"type": "origin", "name": "XY"}], "cells": [[0.0, 0.0, 5.0]]});
     let kind: FeatureKind = serde_json::from_value(with).unwrap();
     let FeatureKind::BoundaryFill { planes, .. } = &kind else { panic!("Boundary Fill") };
@@ -2194,6 +2196,7 @@ fn a_boundary_fill_removing_its_tools_does_not_say_the_cut_removes_them() {
                 cells: vec![Position(Vec3::new(0.0, 0.0, 5.0))],
                 operation: Operation::Cut,
                 remove_tools: true,
+                one_region: true,
             },
             None,
         )
