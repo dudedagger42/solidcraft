@@ -469,7 +469,8 @@ pub(crate) fn side_call(line: &str) -> Option<(Value, String, Value)> {
     let allow = match tool {
         "running" => args.as_object().is_some_and(|m| m.is_empty()),
         "documents" => args.get("action").is_none_or(|a| a.is_null() || a.as_str() == Some("list")),
-        "measure" | "inspect_design" | "body_topology" | "find_commands" | "workspaces" | "list_commands" | "describe_command" => true,
+        "measure" | "inspect_design" | "body_topology" | "find_commands" | "list_commands" | "describe_command" => true,
+        "workspaces" => args.get("show").is_none_or(Value::is_null),
         "execute" => args.get("command").and_then(Value::as_str).is_some_and(crate::tools::is_read_only_command),
         "call_command" => args.get("id").and_then(Value::as_str).is_some_and(crate::tools::is_read_only_command),
         _ => false,

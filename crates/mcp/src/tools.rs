@@ -248,9 +248,10 @@ pub fn tool_definitions_with(opts: Options) -> Vec<Value> {
             "workspaces",
             "Workspaces",
             "List SolidCraft's workspaces (Design, Drawing, Render, and those of add-ins such as CAM) with a line on what each is \
-             for: {id, name, about, active, families}, `families` being the first part of its command ids. Switches nothing: \
-             find_commands with `workspace` searches one, and call_command runs its commands whichever is shown.",
-            object(json!({}), &[]),
+             for: {id, name, about, active, families}, `families` being the first part of its command ids. \
+             find_commands with `workspace` searches one, and call_command runs its commands whichever is shown. With `show` it \
+             switches the app's window to one first, so that the person sees its panels.",
+            object(json!({"show": string("The workspace to show, by its id or name (needs the desktop app)")}), &[]),
             Effect::ReadOnly,
         ),
         tool(
@@ -2632,6 +2633,26 @@ fn measure_summary_wanted(a: &Map<String, Value>) -> bool {
     flag("summary") && !flag("names_only") && !flag("count_only")
 }
 
+/// `workspaces`: the list, after switching to the one `show` names.
+fn workspaces(b: &mut dyn Backend, a: &Map<String, Value>) -> Result<Value, String> {
+    let listed = exec(b, "workspace.list", json!({}))?;
+    let Some(show) = a.get("show").filter(|show| !show.is_null()) else { return Ok(listed) };
+    let show = show.as_str().map(str::trim).filter(|show| !show.is_empty()).ok_or("workspaces: `show` is a workspace's id or name")?;
+    if !b.has_ui() {
+        return Err("workspaces: `show` needs the desktop app (headless has no window)".into());
+    }
+    let all = listed.get("workspaces").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    let text = |workspace: &Value, key: &str| workspace.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
+    // By id first: an add-in may name its workspace as another one is named.
+    let by = |key: &str| all.iter().find(|w| text(w, key).eq_ignore_ascii_case(show)).map(|w| text(w, "id"));
+    let Some(id) = by("id").or_else(|| by("name")) else {
+        let names: Vec<String> = all.iter().map(|w| format!("{} ({})", text(w, "id"), text(w, "name"))).collect();
+        return Err(format!("workspaces: there is no workspace `{show}`; there are {}", name_list(&names)));
+    };
+    b.call("ui.workspace", json!({"workspace": id}))?;
+    exec(b, "workspace.list", json!({}))
+}
+
 fn dispatch(b: &mut dyn Backend, name: &str, a: &Map<String, Value>) -> Result<Value, String> {
     match name {
         "version" => {
@@ -2825,7 +2846,7 @@ fn dispatch(b: &mut dyn Backend, name: &str, a: &Map<String, Value>) -> Result<V
         },
         "skill_reference" => crate::skill_reference::read(a),
         "running" => b.call("control.running", json!({})),
-        "workspaces" => exec(b, "workspace.list", json!({})),
+        "workspaces" => workspaces(b, a),
         "cancel" => b.call("control.cancel", pick(a, &["connection", "id"])),
         "documents" => {
             if !b.has_ui() {

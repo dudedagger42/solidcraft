@@ -13596,6 +13596,49 @@ fn workspaces_are_listed_and_searched() {
     assert!(found["matches"].as_array().unwrap().iter().all(|m| m["id"].as_str().unwrap().starts_with("drawing.")), "{found}");
 }
 
+/// `workspaces {show}` switches the app's window by id or name and answers the list after it. An
+/// unknown one, and a server without a window, switch nothing and say so.
+#[test]
+fn workspaces_shows_one_by_id_or_name() {
+    let app = |calls: std::sync::Arc<std::sync::Mutex<Vec<String>>>| {
+        let shown = std::cell::RefCell::new("design".to_owned());
+        Answers {
+            calls: Vec::new(),
+            answer: Box::new(move |method, params| match method {
+                "ui.workspace" => {
+                    let id = params["workspace"].as_str().unwrap().to_owned();
+                    calls.lock().unwrap().push(id.clone());
+                    *shown.borrow_mut() = id;
+                    Ok(json!({}))
+                }
+                "engine.execute" => {
+                    let row = |id: &str, name: &str| json!({"id": id, "name": name, "active": *shown.borrow() == id});
+                    Ok(json!({"workspaces": [row("design", "Design"), row("builtin:stress", "Stress"), row("addin:mill", "Design")]}))
+                }
+                _ => Err(format!("unknown method {method}")),
+            }),
+        }
+    };
+    let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut s = Server::new(Box::new(app(calls.clone())));
+    assert_eq!(tool(&mut s, "workspaces", json!({}))["workspaces"][0]["active"], true);
+    assert!(calls.lock().unwrap().is_empty());
+    assert_eq!(tool(&mut s, "workspaces", json!({"show": "stress"}))["workspaces"][1]["active"], true);
+    tool(&mut s, "workspaces", json!({"show": "addin:mill"}));
+    // An id is taken before a name that another one shares.
+    tool(&mut s, "workspaces", json!({"show": "design"}));
+    assert_eq!(*calls.lock().unwrap(), ["builtin:stress", "addin:mill", "design"]);
+    let refused = |s: &mut Server, args: Value| {
+        let r = raw_tool(s, "workspaces", args);
+        assert_eq!(r["result"]["isError"], json!(true), "{r}");
+        r["result"]["content"][0]["text"].as_str().unwrap().to_owned()
+    };
+    let e = refused(&mut s, json!({"show": "boards"}));
+    assert!(e.contains("no workspace `boards`") && e.contains("Stress"), "{e}");
+    assert_eq!(calls.lock().unwrap().len(), 3);
+    assert!(refused(&mut server(), json!({"show": "design"})).contains("needs the desktop app"));
+}
+
 /// `docs/mcp.md` says which tools the server lists and documents each tool's parameters in one
 /// table row. A tool listed without being named there, a parameter added to a tool without being
 /// named in its row, and a row pasted twice by a merge all fail here.

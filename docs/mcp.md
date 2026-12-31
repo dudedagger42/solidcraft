@@ -474,12 +474,14 @@ solidcraft-cli mcp --all-tools
   them with `detail: true`. For one known command id, use `describe_command`. `workspace` (an id or
   name from `workspaces`) searches only that workspace's commands; an add-in's are found only so.
 - `workspaces {}` lists Design, Drawing, Render and the workspaces of the add-ins and built-in tools
-  that are on, each with a line on what it is for, and shows none of them. Plugins' workspaces are not
+  that are on, each with a line on what it is for. `workspaces {show: "Drawing"}` also switches the
+  app's window to that one first. Plugins' workspaces are not
   in it, since `find_commands` does not cover plugins' commands. An
   add-in's commands (`camcraft.generate`) run through `call_command` from any workspace: the add-in
   starts when it does not run, and its answer is the reply. They act on the design the window shows
   and cannot be steps of a `batch` or script. A server limited to folders (`--allow-path`) runs none of
-  them: an add-in is a program of its own that this limit does not hold.
+  them: an add-in is a program of its own that this limit does not hold. A built-in tool's commands
+  are called the same way, and one that uses no files is for such a server too.
 - `call_command {id, params?}` checks `params` against the command's schema, as
   `--param-check strict` does, and refuses a mismatch naming the field, without running anything.
   Otherwise it runs the command as `execute` does with `verbose: false`. It is a `batch` step too
@@ -669,7 +671,7 @@ Headless servers return an error saying they need the desktop app.
 
 Each tool says what it may do, for clients that ask before running tools (or auto-approve on
 these hints). `list_commands`, `describe_command`, `find_commands`, `inspect_design`, `measure`, `body_topology`,
-`skill_reference`, `crash_reports`, `assistant_list`, `assistant_read`, `assistant_wait`, `pending`, `running` and `workspaces` are read-only. `assistant_send`, `assistant_stop` and `assistant_reset`
+`skill_reference`, `crash_reports`, `assistant_list`, `assistant_read`, `assistant_wait`, `pending`, `running`, and `workspaces` without `show`, are read-only. `assistant_send`, `assistant_stop` and `assistant_reset`
 change the app (not read-only, not destructive). `set_parameter`, `undo` and `redo`
 change the design undoably, and so does `check_parameters` (it changes the design and puts it back:
 not read-only, not destructive). `new_design` replaces it when it is saved or empty, or without the desktop app (destructive). `documents` and `quit_app` are also destructive because forced closes can discard unsaved work.
@@ -862,7 +864,7 @@ Some models write a boolean as text. Every tool argument that takes `true` or `f
 | `version` | none | The SolidCraft build answering the call: `{version, commit, mode}`. Connected sessions report the app's version and commit with `mode: "app"`; headless sessions report their own build with `mode: "headless"`. `commit` is `"unknown"` when unavailable, including builds without Git. This reads metadata without opening Help or returning diagnostics. Call it on its own, outside a batch. |
 | `list_commands` | `filter?`, `prefix?`, `panel?`, `compact?`, `fields?`, `limit?`, `offset?` | The command catalog: id, label, tab/panel, shortcut, parameter docs, enabled now. `filter` matches id, label, tab and panel. `prefix` keeps the ids that start with it (`"sketch."`) and `panel` the commands of one whole toolbar panel or tab (`"Modify"`), both ignoring case. `compact: true` keeps only `id` and `label` of each entry; `fields` keeps the keys it lists instead. `limit` and `offset` page the matches, and the reply becomes `{commands, total, offset, next_offset}` (`next_offset` is null on the last page). With none of these the reply defaults to a compact id-only list (`[{id}, ...]`, about 37 KB); pass `compact: false` for the full unfiltered catalog (about 1 MB). |
 | `describe_command` | `id`, `schemas?` (default false) | One command's parameter docs (`params`) and, for commands with a typed contract, a compact typed `input` signature and `types` map by default. Pass `schemas: true` for the full JSON Schemas (2020-12) of `input` and `output` (the same as `execute` `engine.describe {command}`). |
-| `workspaces` | none | The workspaces with what each is for, the first part of its command ids (`families`) and which is shown (see [Core tools](#core-tools)). |
+| `workspaces` | `show` | The workspaces with what each is for, the first part of its command ids (`families`) and which is shown (see [Core tools](#core-tools)). `show`, a workspace's id or name, switches the app's window to it first. |
 | `find_commands` | `query`, `limit?` (default 5, at most 25), `detail?`, `fields?` (`id`, `label`, `planned`, `input`, `types`, `doc`), `workspace?` | The commands that best match the query's words, each with its parameters as a short signature (see [Core tools](#core-tools)). Use `describe_command` when you already know the exact command id. |
 | `call_command` | `id`, `params?`, `delta?` (default false, true in [step mode](#step-mode)), `wait_s?` (with `render.status`: seconds to wait), `screenshot?`, `auto_rollback?` (both false by default, true in [Conjure mode](#conjure-mode)) | Run any command, its params checked against its schema first; a mismatch is refused naming the field and nothing runs. `delta` as for `execute`. |
 | `execute` | `command`, `params?`, `verbose?` (default true), `expect?`, `delta?` (default false, true in [step mode](#step-mode)), `screenshot?`, `auto_rollback?` (both false by default, true in [Conjure mode](#conjure-mode)) | Run any command with JSON parameters (`list_commands` shows them). Failures leave the design unchanged. A feature command replies with the feature (`feature`, `name`), every body (`bodies`) and the bodies it created, changed and removed (`created_bodies`, `changed_bodies`, `removed_bodies`). `verbose: false` uses the same compact reply as `batch`. `expect` checks the design after the command, as it does for `batch` (see below). `delta: true` adds what the command did (see **`delta`** below). |

@@ -62,6 +62,8 @@ const METHODS: &[&str] = &[
     "engine.execute",
     "engine.batch",
     "ui.view",
+    // Which workspace the window shows; its commands run whichever it is.
+    "ui.workspace",
     "ui.render",
     "ui.screenshot",
     "mcp.options",
@@ -1081,6 +1083,7 @@ mod tests {
                 ("document.inspect", json!({"measure": false, "timeline": "summary", "bodies": true, "allow_paths": ["/home/u/chat"]})),
                 ("document.selection", json!({})),
                 ("ui.view", json!({"preset": "iso"})),
+                ("ui.workspace", json!({"workspace": "drawing"})),
                 ("mcp.options", json!({})),
             ] {
                 assert_eq!(request_as(method, &p, 0, reach), Verdict::Run { change: false }, "{method} {reach:?}");
