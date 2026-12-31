@@ -3,7 +3,7 @@
   "name": "CamCraft",
   "version": "0.1.0",
   "description": "Mills a pocket from the design with the CamCraft installed on this PC. CamCraft plans, checks and writes the G-code. Needs CamCraft 0.34 or newer.",
-  "icon": "",
+  "icon": "icon.png",
   "platforms": [
     {"os": "windows", "arch": "x86_64", "executable": "bin/camcraft-addin.exe"},
     {"os": "linux", "arch": "x86_64", "executable": "bin/camcraft-addin"},

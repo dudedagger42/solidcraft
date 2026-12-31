@@ -70,6 +70,7 @@ SolidCraft has to be built with `--features addins`. An add-in folder holds `add
 under the name it gives for the platform:
 
     <add-ins folder>/camcraft/addin.json
+    <add-ins folder>/camcraft/icon.png
     <add-ins folder>/camcraft/bin/camcraft-addin.exe
 
 The add-ins folder is `addins` beside SolidCraft's program, or the one `SOLIDCRAFT_ADDINS` names.
@@ -77,6 +78,12 @@ Preferences > Add-ins shows what was found. A copy that no installer has recorde
 **Developer add-ins** on and after **Allow this add-in** on its card, once for each folder and each change
 of the files. Such a program can do what you can do on the PC.
 
+A build of SolidCraft that comes with the add-in runs it without that switch. In the finished folder,
+`cargo xtask add-files <folder>` (in `craft-vendor`) lists its files with their SHA-256 in `addin.json`;
+then SolidCraft is built with `SOLIDCRAFT_SHIPPED_ADDINS=camcraft=<SHA-256 of that addin.json>`. Any other
+copy, a changed one included, is again one that no installer has recorded.
+
 ## Licence
 
 MIT or Apache-2.0, as SolidCraft (`LICENSE-MIT`, `LICENSE-APACHE` in the repository's root).
+`icon.png` is CamCraft's own app icon, by The CamCraft contributors, Apache-2.0.
