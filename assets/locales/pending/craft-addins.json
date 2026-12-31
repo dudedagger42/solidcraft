@@ -7,7 +7,7 @@
     "addins.add_more_tip": "Shows the add-ins there are and how to add one.",
     "addins.allow": "Allow this add-in",
     "addins.built_in": "Built-in tools",
-    "addins.built_in_is_off": "{name} is turned off. Preferences > Add-ins turns it on.",
+    "addins.built_in_is_off": "{name} is turned off. Its switch is in Preferences.",
     "addins.command_failed": "{name}: {command} failed: {error}",
     "addins.could_not_start": "{name} could not start: {error}",
     "addins.developer": "Developer add-ins",
