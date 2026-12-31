@@ -239,6 +239,7 @@ fn arenas_of(ir: &CadIr) -> Result<Arenas, String> {
         edge_points: HashMap::new(),
         faces: ir.geometry.faces.len(),
         drawings_note: None,
+        loose_notes: Vec::new(),
         stored: crate::StoredShapes::default(),
     })
 }
@@ -254,6 +255,7 @@ fn read_design(name: &str, bytes: &[u8], max_bytes: u64) -> Result<(CadIr, Arena
     let (ir, _, _) = decoded.into_parts();
     let mut arenas = arenas_of(&ir)?;
     arenas.drawings_note = crate::decode::drawings_note(name, &ir);
+    arenas.loose_notes = crate::loose_objects::find(name, &ir, bytes).notes;
     // Each object's placement, from cadmpeg's record of FreeCAD's attachments.
     for r in ir.native.namespace("fcstd").and_then(|n| n.arenas().get("attachments")).into_iter().flatten() {
         let object = r.field("object").and_then(|o| o.as_str().and_then(|o| o.rsplit_once('#')).map(|(_, n)| n.to_string()));

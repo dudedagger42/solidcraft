@@ -284,8 +284,14 @@ pub(crate) fn validated(name: &str, format: &str, ir: &mut CadIr, bytes: &[u8], 
             )
         }));
     }
-    // First: the window names only the first warning, and this one says that something is missing.
+    // First: the window names only the first warning, and these say that something is missing;
+    // an object left out before the drawings, which show what did come in.
     warnings.splice(0..0, drawings_note(name, ir));
+    if format == "fcstd" {
+        let loose = crate::loose_objects::find(name, ir, bytes);
+        loose.hide(ir);
+        warnings.splice(0..0, loose.notes);
+    }
     let validation = check(ir)?;
     warnings.extend(validation.findings.iter().map(|f| format!("{}: {}", f.severity, f.message)));
     if !validation.is_ok() {

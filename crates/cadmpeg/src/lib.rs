@@ -33,6 +33,7 @@ mod export_tests;
 mod export_textures;
 mod export_write;
 mod freecad_history;
+mod loose_objects;
 mod records;
 #[cfg(test)]
 mod tests;
@@ -47,6 +48,18 @@ pub mod staged;
 /// The size limit [`ImportOptions::new`] sets, and the size cadmpeg's decoding caps are scaled
 /// against: the default limit for STEP and the other CAD files read as an Import feature.
 pub const DEFAULT_MAX_BYTES: u64 = 512 << 20;
+
+/// The words that mark the note on FreeCAD objects left out for being loose edges, and the note on
+/// loose edges beside an object's faces.
+const LOOSE_OBJECTS: &str = "made of loose edges only";
+const LOOSE_BESIDE_FACES: &str = "loose edges beside the faces of";
+
+/// Whether an import's warning names the FreeCAD objects whose loose edges it left out: a caller
+/// knows by it not to say the same loss again.
+#[must_use]
+pub fn is_loose_objects_note(warning: &str) -> bool {
+    warning.contains(LOOSE_OBJECTS) || warning.contains(LOOSE_BESIDE_FACES)
+}
 
 /// A row-major 4 × 4 placement matrix of a FreeCAD file's objects.
 type Mat4 = [[f64; 4]; 4];
@@ -84,6 +97,8 @@ pub struct DesignHistory {
     pub faces: usize,
     /// The note that the file's drawings do not come in, when it holds any.
     pub drawings_note: Option<String>,
+    /// The notes on the shown objects made of loose edges, which do not come in either.
+    pub loose_notes: Vec<String>,
     /// The shapes the file stores for the states of its design, read when asked for.
     pub stored: StoredShapes,
 }

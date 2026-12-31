@@ -833,6 +833,8 @@ pub use step_in::step_import_shared;
 pub use step_in::step_import_shared_with_workers;
 pub use step_in::step_import_shared_with_workers_mode;
 pub use step_in::step_import_unchecked;
+pub use step_in::step_import_without_free_curve_note;
+pub use step_in::step_is_loose_edge_note;
 pub use step_in::step_orientation_errors;
 pub use step_in::step_read_callout_text;
 pub use step_in::step_read_pmi;
