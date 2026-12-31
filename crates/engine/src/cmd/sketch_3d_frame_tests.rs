@@ -3799,6 +3799,76 @@ fn equal_3d_follows_a_2d_circle_and_a_model_edge() {
     s.doc.sketch(sketch).unwrap().validate_wire_constraints().unwrap();
 }
 
+/// #45703: Equal over a list with 3D lines in it makes them all equal in one step, 2D lines and
+/// model edges among them too, and refuses what it cannot make equal with the sketch unchanged.
+#[test]
+fn equal_over_a_list_takes_3d_curves() {
+    let line3 = |s: &mut Session, from: [i32; 3], to: [i32; 3]| {
+        run(s, "sketch.line3d", json!({"points": [from, to]}))["curves"][0].as_str().unwrap().to_string()
+    };
+    let length = |s: &Session, w: &str| fit(s, w, 0).dist(fit(s, w, 1));
+    let count = |out: &Value| out["constraints"].as_array().unwrap().len();
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"corner": [100, 0, 0], "length": 20, "width": 20, "height": 35}));
+    let sketch = sketch_3d_on_xy(&mut s);
+    let lines = [line3(&mut s, [0, 0, 0], [0, 0, 30]), line3(&mut s, [20, 0, 0], [20, 0, 40]), line3(&mut s, [40, 0, 0], [40, 0, 25])];
+    let undo = s.undo.len();
+    let out = run(&mut s, "sketch.constraint.equal", json!({"curves": lines}));
+    assert_eq!((count(&out), s.undo.len()), (2, undo + 1), "{out}");
+    let l = length(&s, &lines[0]);
+    assert!(l > 1.0 && lines.iter().all(|w| (length(&s, w) - l).abs() < 1e-6), "{l}");
+    // Again: those pairs are already equal.
+    assert_eq!(count(&run(&mut s, "sketch.constraint.equal", json!({"curves": lines}))), 0);
+    // With a model edge, 35 mm long, all of them take its length.
+    let [a, b, c] = &lines;
+    run(&mut s, "sketch.constraint.equal", json!({"curves": [{"edge": [100, 0, 17]}, a, b]}));
+    assert!(lines.iter().all(|w| (length(&s, w) - 35.0).abs() < 1e-6));
+
+    // Two 2D lines of different lengths, each picked before a 3D one: all four are equal.
+    let line2 =
+        |s: &mut Session, y: i32, x: i32| run(s, "sketch.line", json!({"points": [[0, y], [x, y]]}))["curves"][0].as_str().unwrap().to_string();
+    let (p, q) = (line2(&mut s, 50, 10), line2(&mut s, 60, 24));
+    let (v, w) = (line3(&mut s, [0, 50, 5], [9, 50, 9]), line3(&mut s, [0, 60, 5], [0, 71, 9]));
+    let out = run(&mut s, "sketch.constraint.equal", json!({"curves": [p, v, q, w]}));
+    assert_eq!(count(&out), 4, "one between the 2D lines, three to the first 3D one: {out}");
+    let sk = s.doc.sketch(sketch).unwrap();
+    let planar = |id: &str| {
+        let end = |role: &str| sk.point(sk.resolve_point(&format!("{id}.{role}")).unwrap()).unwrap();
+        (end("end") - end("start")).len()
+    };
+    let l = planar(&p);
+    assert!(l > 1.0 && [planar(&q), length(&s, &v), length(&s, &w)].iter().all(|x| (x - l).abs() < 1e-6), "{l}");
+
+    let arc = run(&mut s, "sketch.arc3d", json!({"start": [0, 90, 0], "through": [10, 100, 3], "end": [20, 90, 6]}))["curves"][0].clone();
+    // Two 3D arcs and a 2D circle: the arcs take its radius.
+    let arc2 = run(&mut s, "sketch.arc3d", json!({"start": [0, 120, 0], "through": [14, 134, 4], "end": [28, 120, 8]}))["curves"][0].clone();
+    let circle = run(&mut s, "sketch.circle.center", json!({"center": [60, 100], "radius": 8}))["curves"][0].clone();
+    assert_eq!(count(&run(&mut s, "sketch.constraint.equal", json!({"curves": [arc, circle, arc2]}))), 2);
+    for id in [&arc, &arc2] {
+        let radius = run(&mut s, "sketch.dimension", json!({"entities": [id], "driven": true}))["measured"].as_f64().unwrap();
+        assert!((radius - 8.0).abs() < 1e-6, "{id}: {radius}");
+    }
+
+    let edge = s.doc.sketch(sketch).unwrap().wires.iter().find(|w| w.link.is_some()).unwrap().id.clone();
+    let other = line3(&mut s, [60, 0, 0], [60, 0, 12]);
+    run(&mut s, "sketch.dimension", json!({"entities": [other], "value": 12}));
+    // Refused, and nothing changes: a line with an arc, a curve twice, one that is not there, no
+    // drawn 3D curve, and lines held to different lengths.
+    let before = s.doc.to_json();
+    for (curves, why) in [
+        (json!([a, b, arc]), "can't be made equal"),
+        (json!([arc, {"edge": [120, 0, 17]}, a]), "can't be made equal"),
+        (json!([a, b, a]), "listed twice"),
+        (json!([a, b, "nope"]), "unknown curve `nope`"),
+        (json!([p, q, edge]), "at least one of them drawn in 3D"),
+        (json!([a, c, other]), ""),
+    ] {
+        let said = s.execute("sketch.constraint.equal", &json!({"curves": curves})).unwrap_err().to_string();
+        assert!(said.contains(why), "{curves}: {said}");
+        assert_eq!(s.doc.to_json(), before, "{curves}");
+    }
+}
+
 #[test]
 fn tangent_3d_to_2d_curves_model_edges_and_planar_faces() {
     let mut s = Session::default();
