@@ -1626,6 +1626,7 @@ fn same_feature(a: &Feature, b: &Feature) -> bool {
         sheet_walls,
         closed_surface_models,
         complex_unit_factors,
+        short_form_units,
         pattern_names_in_order,
         pattern_names_by_place,
         copy_places,
@@ -1679,6 +1680,7 @@ fn same_feature(a: &Feature, b: &Feature) -> bool {
         && *sheet_walls == b.sheet_walls
         && *closed_surface_models == b.closed_surface_models
         && *complex_unit_factors == b.complex_unit_factors
+        && *short_form_units == b.short_form_units
         && *pattern_names_in_order == b.pattern_names_in_order
         && *pattern_names_by_place == b.pattern_names_by_place
         && *copy_places == b.copy_places

@@ -2829,7 +2829,8 @@ fn pinned_text(text: &str) -> std::borrow::Cow<'_, str> {
 fn step_import_selection_with_workers(text: &str, workers: usize, body_index: Option<usize>, mode: ReadMode) -> Result<std::sync::Arc<StepImport>> {
     // Text with no such factor reads the same either way: one read serves old and new imports.
     let complex_unit_factors = mode.read.complex_unit_factors || !solidcraft_geom::step_text::complex_measures(text);
-    let mode = ReadMode { read: StepReadMode { complex_unit_factors, ..mode.read }, ..mode };
+    let short_form_units = mode.read.short_form_units || !solidcraft_geom::step_text::short_form_units(text);
+    let mode = ReadMode { read: StepReadMode { complex_unit_factors, short_form_units, ..mode.read }, ..mode };
     let pinned = pinned_text(text);
     let (key, heal) = (text_key_mode(pinned.as_ref(), body_index, mode), crate::heals_tolerance_defects());
     if let Some(imp) = recent(key, heal) {
@@ -2875,6 +2876,9 @@ fn text_key_mode(text: &str, body_index: Option<usize>, mode: ReadMode) -> Impor
     }
     if !mode.read.complex_unit_factors {
         "first-record-unit-factors".hash(&mut h);
+    }
+    if !mode.read.short_form_units {
+        "short-units-unread".hash(&mut h);
     }
     if let Some(saved) = mode.saved {
         ("shapes-as-saved", outline(saved)).hash(&mut h);
@@ -3144,7 +3148,9 @@ impl LiveReading {
         let cancelled = || watch.as_ref().is_some_and(|w| w.cancelled());
         let parsed = solidcraft_profile::scope("import", "step.parse", || p21::parse(text));
         let ex = match parsed {
-            Ok(ex) => Arc::new(Exchange { first_record_factors: !mode.read.complex_unit_factors, ..ex }),
+            Ok(ex) => {
+                Arc::new(Exchange { first_record_factors: !mode.read.complex_unit_factors, short_units_unread: !mode.read.short_form_units, ..ex })
+            }
             Err(_) if cancelled() => return Err(crate::watch::cancelled_error("STEP import")),
             Err(e) => return Err(KernelError::Invalid(e)),
         };
