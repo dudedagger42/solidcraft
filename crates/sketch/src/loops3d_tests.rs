@@ -104,12 +104,72 @@ fn a_curve_hanging_off_a_loop_is_left_out_of_it() {
 }
 
 #[test]
-fn a_network_where_three_curves_meet_lists_no_loop() {
-    // A diagonal across the saddle: two triangles (each planar) and the saddle share it; the
-    // saddle is no longer the piece's one loop.
+fn a_loop_that_a_line_divides_into_flat_ones_is_not_listed() {
+    // A diagonal across the saddle: two triangles, each planar, and the saddle is the two together.
     let mut sk = saddle();
     sk.wires.push(wire("d", &[v(0.0, 0.0, 0.0), v(20.0, 20.0, 0.0)]));
     assert!(loops(&sk).is_empty());
+}
+
+#[test]
+fn the_cells_of_a_network_are_loops_after_those_that_stand_alone() {
+    // Two skew quads side by side, the side `w2` shared, and a saddle apart, drawn last.
+    let [a, b, c] = [v(0.0, 0.0, 0.0), v(20.0, 0.0, 5.0), v(40.0, 0.0, 0.0)];
+    let [d, e, f] = [v(0.0, 30.0, 6.0), v(20.0, 30.0, 0.0), v(40.0, 30.0, 7.0)];
+    let mut sk = lines(&[a, b, e, d]);
+    for (id, ends) in [("x1", [b, c]), ("x2", [c, f]), ("x3", [f, e])] {
+        sk.wires.push(wire(id, &ends));
+    }
+    let cells = [vec!["w1", "w2", "w3", "w4"], vec!["w2", "x3", "x2", "x1"]];
+    assert!(find_planar_3d_profiles(&sk, Plane::XY).is_empty());
+    assert_eq!(loops(&sk), cells);
+    // A line hanging off it, and one drawn over a side, change nothing.
+    let mut more = sk.clone();
+    more.wires.push(wire("tail", &[f, v(60.0, 40.0, 3.0)]));
+    more.wires.push(wire("over", &[c, b]));
+    assert_eq!(loops(&more), cells);
+    // Loops that stand alone keep their places before the cells.
+    for (k, mut w) in saddle().wires.into_iter().enumerate() {
+        w.id = format!("s{}", k + 1);
+        for p in &mut w.pts {
+            p.x += 100.0;
+        }
+        sk.wires.push(w);
+    }
+    assert_eq!(loops(&sk), [vec!["s1", "s2", "s3", "s4"], cells[0].clone(), cells[1].clone()]);
+}
+
+#[test]
+fn a_flat_cell_of_a_network_stays_with_the_planar_search() {
+    // A skew quad with a triangle on its first side: the triangle is flat, the quad is not.
+    let [a, b] = [v(0.0, 0.0, 0.0), v(30.0, 0.0, 8.0)];
+    let mut sk = lines(&[a, b, v(30.0, 30.0, 0.0), v(0.0, 30.0, 8.0)]);
+    let e = v(15.0, -20.0, 15.0);
+    sk.wires.push(wire("t1", &[a, e]));
+    sk.wires.push(wire("t2", &[e, b]));
+    let planar = find_planar_3d_profiles(&sk, Plane::XY);
+    assert_eq!(planar.len(), 1);
+    assert_eq!(loops(&sk), vec![vec!["w1", "w2", "w3", "w4"]]);
+    // A flat square divided by a line in its plane, one side shared with a skew quad: the square's
+    // two parts are the planar search's, and the whole square is not listed here.
+    let mut sk = lines(&[v(0.0, 0.0, 0.0), v(20.0, 0.0, 0.0), v(20.0, 20.0, 0.0), v(0.0, 20.0, 0.0)]);
+    let (m, n) = (v(5.0, 0.0, 0.0), v(5.0, 20.0, 0.0));
+    let steps = [m, v(6.0, 4.0, 0.0), v(5.0, 8.0, 0.0), v(6.0, 12.0, 0.0), v(5.0, 16.0, 0.0), n];
+    sk.wires.remove(0);
+    sk.wires.remove(1);
+    for (k, p) in steps.windows(2).enumerate() {
+        sk.wires.push(wire(&format!("m{k}"), p));
+    }
+    for (id, ends) in [("a1", [v(0.0, 0.0, 0.0), m]), ("a2", [m, v(20.0, 0.0, 0.0)]), ("b1", [v(0.0, 20.0, 0.0), n]), ("b2", [n, v(20.0, 20.0, 0.0)])]
+    {
+        sk.wires.push(wire(id, &ends));
+    }
+    let (p, q) = (v(40.0, 0.0, 6.0), v(40.0, 20.0, 1.0));
+    for (id, ends) in [("q1", [v(20.0, 0.0, 0.0), p]), ("q2", [p, q]), ("q3", [q, v(20.0, 20.0, 0.0)])] {
+        sk.wires.push(wire(id, &ends));
+    }
+    assert_eq!(find_planar_3d_profiles(&sk, Plane::XY).len(), 2);
+    assert_eq!(loops(&sk), vec![vec!["w2", "q3", "q2", "q1"]]);
 }
 
 #[test]
