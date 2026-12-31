@@ -47,8 +47,11 @@ workspace can be looked at without CamCraft. It is marked "Demo", starts nothing
 
 ## Limits
 
-- The job lives only in CamCraft. SolidCraft does not stop the add-in while the job is not saved and asks
-  before it closes over it, but a crash still loses it: save it as a `.cc` file. A new start of the add-in cannot open an old job yet.
+- The job lives only in CamCraft, and no recovery copy of it is kept. SolidCraft does not stop the add-in
+  while the job is not saved and asks before it closes over it. Where nobody can be asked it is lost: a crash
+  of SolidCraft, CamCraft or the add-in, a window the system closes (sign-out, shutdown), a graphics failure,
+  or a script that quits SolidCraft with `force`. Save it as a `.cc` file. A new start of the add-in cannot
+  open an old job yet.
 - One unturned part, one box stock, one end mill, one pocket.
 - The toolpath is a picture only. Drill cycles and tilted moves are refused, not left out.
 - Generate shows in the list of running operations in the view, with an X that stops it. After an hour it is stopped.

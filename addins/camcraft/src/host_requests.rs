@@ -59,7 +59,8 @@ fn full_path(text: &str, what: &str) -> Result<PathBuf, Trouble> {
     if p.is_absolute() { Ok(p) } else { Err(Trouble::ours(format!("The path of {what} is not a full path: {text}"))) }
 }
 
-/// The endings CamCraft's posts write, and the usual ones of other controls. No document has one of them.
+/// The endings CamCraft's posts write, and the usual ones of other controls. No design, part or job
+/// has one of them; other files may (`.h`, `.iso`), so the confirm says when a file goes that was not written here.
 const GCODE_ENDINGS: &[&str] = &["nc", "ngc", "cnc", "tap", "gcode", "mpf", "iso", "eia", "min", "h", "mmg", "agie"];
 
 fn has_ending(p: &Path, endings: &[&str]) -> bool {

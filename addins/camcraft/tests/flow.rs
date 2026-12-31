@@ -553,9 +553,11 @@ fn a_file_that_appears_after_the_confirm_opened_is_not_replaced() {
 
     // Asked again, the confirm says that the file goes, and the click then counts.
     b.state.open_post(&b.glass, FileParam::default()).unwrap();
-    assert!(b.panel(ui::JOB).contains("CamCraft will replace it"));
+    assert!(b.panel(ui::JOB).contains("out.nc exists and was not written from here. CamCraft will replace it"));
     b.go();
     assert_eq!(b.log.calls("post").len(), 1);
+    b.state.open_post(&b.glass, FileParam::default()).unwrap();
+    assert!(b.panel(ui::JOB).contains("out.nc is there from an earlier post. CamCraft will replace it"));
 }
 
 #[test]
