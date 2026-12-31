@@ -93,6 +93,9 @@ pub fn default_dir() -> Option<PathBuf> {
 /// `~/Library/Application Support/SolidCraft`, or `$XDG_DATA_HOME/solidcraft`
 /// (`~/.local/share/solidcraft`).
 pub fn data_dir() -> Option<PathBuf> {
+    if let Some(dir) = own_dir(solidcraft_geom::env::var_os) {
+        return Some(dir);
+    }
     let env = |k: &str| std::env::var_os(k).filter(|d| !d.is_empty()).map(PathBuf::from);
     if cfg!(windows) {
         Some(env("LOCALAPPDATA")?.join("SolidCraft"))
@@ -108,6 +111,9 @@ pub fn data_dir() -> Option<PathBuf> {
 /// `$XDG_CACHE_HOME/solidcraft` (`~/.cache/solidcraft`). Unlike the system's temporary folder, it
 /// is still there after a restart.
 pub fn cache_dir() -> Option<PathBuf> {
+    if let Some(dir) = own_dir(solidcraft_geom::env::var_os) {
+        return Some(dir);
+    }
     let env = |k: &str| std::env::var_os(k).filter(|d| !d.is_empty()).map(PathBuf::from);
     if cfg!(windows) {
         Some(env("LOCALAPPDATA")?.join("SolidCraft"))
@@ -116,6 +122,12 @@ pub fn cache_dir() -> Option<PathBuf> {
     } else {
         Some(env("XDG_CACHE_HOME").or_else(|| env("HOME").map(|h| h.join(".cache")))?.join("solidcraft"))
     }
+}
+
+/// `SOLIDCRAFT_DATA_DIR`: one folder in place of both [`data_dir`] and [`cache_dir`], for a copy that
+/// shares no plugins, libraries, logs or caches with an installed one. Only an absolute path counts.
+fn own_dir(env: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<PathBuf> {
+    env("DATA_DIR").map(PathBuf::from).filter(|dir| dir.is_absolute())
 }
 
 /// The recovery folder under the per-user data `root`. Windows and macOS name the app's folder
@@ -1066,6 +1078,16 @@ impl Autosaver {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_data_folder_of_its_own_must_be_an_absolute_path() {
+        let own = |v: Option<&str>| super::own_dir(|k| v.filter(|_| k == "DATA_DIR").map(std::ffi::OsString::from));
+        let dir = std::env::temp_dir().join("solidcraft-own");
+        assert_eq!(own(dir.to_str()), Some(dir.clone()));
+        for none in [None, Some(""), Some("own")] {
+            assert_eq!(own(none), None, "{none:?}");
+        }
+    }
+
     #[test]
     fn autosave_from_a_legacy_folder_is_listed_and_loads() {
         // Autosaves written by earlier releases: `.solidcraft` (before designs were saved as `.sc`).
