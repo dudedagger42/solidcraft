@@ -71,10 +71,19 @@ fn extended() -> Session {
     s
 }
 
+/// Takes from a saved design's sheets the mark that their edges are numbered by what they are in the
+/// sweep, which releases up to 0.77.0 didn't write: they numbered them by where they lie.
+fn numbered_by_place(doc: &mut Value) {
+    for f in doc["features"].as_array_mut().unwrap() {
+        f.as_object_mut().unwrap().remove("sheet_end_order");
+    }
+}
+
 /// `s` saved with its last feature's one pick named by its number `k`, as releases before rims had
 /// names (0.77.0) save it, and opened.
 fn numbered(s: &Session, k: usize) -> Session {
     saved_and_opened(s, |doc| {
+        numbered_by_place(doc);
         let f = doc["features"].as_array_mut().unwrap().last_mut().unwrap();
         let name = f["edge_names"][0].as_str().and_then(|n| n.split_once("#[rim:4:").or_else(|| n.split_once("#[rim:6:"))).unwrap().0.to_string();
         f["edge_names"] = json!([format!("{name}~{k}")]);
@@ -142,6 +151,7 @@ fn a_pick_left_at_a_corner_is_not_taken_for_its_edge() {
 fn a_design_saved_without_places_builds_as_it_did() {
     let s = extended();
     let mut old = saved_and_opened(&s, |doc| {
+        numbered_by_place(doc);
         for feature in doc["features"].as_array_mut().unwrap() {
             let feature = feature.as_object_mut().unwrap();
             if feature.remove("edge_refs").is_some() {
@@ -1009,6 +1019,7 @@ fn saved_without_anchors(dir: &std::path::Path, doc: &Document) -> std::path::Pa
 /// as releases before rims had names saved it, and the name without its number.
 fn extended_by_number() -> (Document, String) {
     let mut old: Value = serde_json::from_str(&extended().doc.to_json()).unwrap();
+    numbered_by_place(&mut old);
     let f = old["features"].as_array_mut().unwrap().last_mut().unwrap();
     let name = f["edge_names"][0].as_str().and_then(|n| n.split_once("#[rim:4:")).unwrap().0.to_string();
     f["edge_names"] = json!([format!("{name}~3")]);
@@ -1046,6 +1057,7 @@ fn an_extension_held_by_its_number_gets_its_name_after_a_save_and_open() {
 fn an_edge_picked_before_the_rebuild_ends_gets_its_name_after_a_save_and_open() {
     let mut old = Session::default();
     upright(&mut old);
+    let old = saved_and_opened(&old, numbered_by_place);
     let dir = tempfile::tempdir().unwrap();
     let mut s = window(&saved_without_anchors(dir.path(), &old.doc));
     assert!(s.rechecking());
