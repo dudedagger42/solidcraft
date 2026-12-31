@@ -205,7 +205,8 @@ mod tests {
         block(&mut doc, "B", [-10.0, -60.0, 0.0], ["16", "140", "8"], "new_body");
         let b = last_body(&doc);
         let ch = chamfer(&mut doc, "Ch", &b, &[[6.0, 10.0, 0.0]], "1.2");
-        row(&mut doc, ch, [0.0, 1.0, 0.0], "20", "4");
+        let pattern = json!({"type": "rectangular", "dir1": [0.0, 1.0, 0.0], "count1": "4", "spacing1": "20"});
+        add(&mut doc, "Row", json!({"type": "pattern", "features": [ch], "blend_copies_together": true, "pattern": pattern}));
         let m = evaluated(&doc);
         assert_refused(&m, "three copies");
         // Each slot takes 16 x 4 x 4, the chamfer 0.72 x 140.
