@@ -137,6 +137,13 @@ pub fn start(app: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
     }
 }
 
+/// Edit Gear has no gear to open on: say what it takes, not the command's "`component` must be an
+/// id or a name" (#45787).
+pub(crate) fn needs_a_gear(app: &mut SolveApp) {
+    let hint = solidcraft_ui_text::tr("ui.gear_edit_needs_a_gear").to_owned();
+    app.set_status(hint, true);
+}
+
 /// The component a selection stands for, if it is a gear.
 pub fn selected(app: &SolveApp) -> Option<u64> {
     crate::dialogs_part_size::selected_component_where(app, |doc, c| doc.gears.contains_key(&c))
@@ -472,6 +479,27 @@ mod tests {
         assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
         let (_, saved) = gear(&h).expect("a gear is saved");
         assert_eq!((saved.helix_angle, saved.double_helical), (20.0, true));
+    }
+
+    /// Edit Gear started with no gear selected (nothing, or a plain body), as the ribbon and the
+    /// command search start it, asks for a gear and runs nothing (#45787).
+    #[test]
+    fn edit_gear_without_a_gear_asks_for_one() {
+        let mut h = Harness::new();
+        h.app.run("solid.box", json!({"length": 10, "width": 10, "height": 10, "body_name": "Box"})).unwrap();
+        for selection in [vec![], vec![solidcraft_engine::Sel::Body { name: "Box".into() }]] {
+            h.app.session.selection = selection;
+            h.app.status = None;
+            let (doc, undo) = (h.app.session.doc.clone(), h.app.session.undo.len());
+            h.app.start("gear.edit");
+            assert!(h.app.dialog.is_none());
+            let (text, _, error) = h.app.status.clone().expect("a status message");
+            assert!(error);
+            assert_eq!(text, solidcraft_ui_text::tr("ui.gear_edit_needs_a_gear"));
+            assert_eq!(h.app.session.doc, doc);
+            assert_eq!(h.app.session.undo.len(), undo);
+            assert!(h.app.messages.iter().all(|m| !m.text.contains("must be an id or a name")));
+        }
     }
 
     /// Edit Gear starts from the selected gear's saved values and rebuilds it in place.
