@@ -357,6 +357,38 @@ fn without_overlaps(
         .collect()
 }
 
+/// `twins` ([`without_overlaps`]) with each piece of a line that runs `along` a sampled piece of a
+/// free-form curve between the same two nodes left out as well, given as the curve's piece.
+///
+/// A spline whose first control points lie along a line runs so close to it that several of its
+/// samples are corners on both, and one can lie on a line for a stretch. Kept both, the two pieces
+/// between each two such corners bound a strip of no width, and the walk turned the wrong way at
+/// its ends, so the region on the line's side of the curve was lost (#45888). The curve's piece
+/// stays, so that the curve keeps all its pieces and comes back whole.
+fn without_lines_along_curves(edges: &[Edge], mut twins: Vec<Option<usize>>, along: impl Fn(&Edge, &Edge) -> bool) -> Vec<Option<usize>> {
+    let between = |e: &Edge| (e.u.min(e.v), e.u.max(e.v));
+    let mut sampled: std::collections::HashMap<(usize, usize), Vec<usize>> = std::collections::HashMap::new();
+    for (i, (e, twin)) in edges.iter().zip(&twins).enumerate() {
+        if e.tag.is_some() && twin.is_none() {
+            sampled.entry(between(e)).or_default().push(i);
+        }
+    }
+    let onto: Vec<Option<usize>> = edges
+        .iter()
+        .map(|e| {
+            let curves = sampled.get(&between(e)).filter(|_| e.analytic)?;
+            curves.iter().copied().find(|k| edges.get(*k).is_some_and(|curve| along(e, curve)))
+        })
+        .collect();
+    // A piece left out for a line's that goes now lies on the curve's piece too.
+    for (i, twin) in twins.iter_mut().enumerate() {
+        if let Some(k) = onto.get(twin.unwrap_or(i)).copied().flatten() {
+            *twin = Some(k);
+        }
+    }
+    twins
+}
+
 /// How many groups of touches [`settled_overlaps`] tries to join: with one bad touch among many,
 /// about two for each halving. The touches left when it is reached stay apart.
 const MAX_JOIN_TRIES: usize = 100;
@@ -3924,6 +3956,12 @@ fn island_loops(sk: &Sketch, curves: &[usize], max_edges: usize, turns: Turns) -
         };
         settled_overlaps(n, &edges, tol, corners, &one_course, &course)
     };
+    // A line's piece runs along a curve's where the curve itself stays within the tolerance of it.
+    let twins = without_lines_along_curves(&edges, twins, |line, piece| {
+        let (Seg2::Line { a, b }, Some(tag)) = (line.seg, piece.tag) else { return false };
+        exact_under(&exact, &places, tag, (piece.seg.start(), piece.seg.end()), tol)
+            .is_some_and(|curve| [0.25, 0.5, 0.75].iter().all(|t| side_of(&Shape::Line { a, b }, curve.point_at(*t)).abs() <= tol))
+    });
     let mut alive: Vec<bool> = twins.iter().map(Option::is_none).collect();
     // The curves of the pieces left out on each kept piece (a side drawn on a projected edge).
     let mut also: Vec<Vec<String>> = vec![Vec::new(); edges.len()];
