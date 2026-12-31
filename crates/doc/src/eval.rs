@@ -17211,7 +17211,7 @@ pub(crate) fn move_motion(
     f: &Feature,
     warning: &mut Option<String>,
 ) -> Result<(Vec3, Vec3, Vec3, f64)> {
-    let FeatureKind::Move { bodies, body_features, translate, rotate_axis, rotate_about, origin, angle, .. } = &f.kind else {
+    let FeatureKind::Move { bodies, body_features, translate, rotate_axis, rotate_about, origin, angle, copy_frames, .. } = &f.kind else {
         return Err(DocError::Invalid("not a move".into()));
     };
     let t = Vec3::new(val(vals, &translate[0], Kind::Length)?, val(vals, &translate[1], Kind::Length)?, val(vals, &translate[2], Kind::Length)?);
@@ -17222,7 +17222,10 @@ pub(crate) fn move_motion(
     let axis = rotate_axis.map(Vec3::from).unwrap_or(Vec3::Z);
     let origin = origin.as_ref().map(|p| point(vals, p)).transpose()?.unwrap_or(Vec3::ZERO);
     let (origin, axis) = match rotate_about {
-        Some(about) => move_turn_line(doc, st, f.component, &move_turn_bodies(doc, st, bodies, body_features), about, origin, axis, warning)?,
+        Some(about) => {
+            let turned = move_turn_bodies(doc, st, bodies, body_features);
+            move_turn_line(doc, st, f.component, &turned, copy_frames, about, origin, axis, warning)?
+        }
         // A turn about the bodies' own centre goes where the earlier steps leave them.
         None if angle != 0.0 => (followed_turn_point(doc, st, &f.kind)?.map_or(origin, |(at, _)| at), axis),
         None => (origin, axis),
@@ -47813,21 +47816,35 @@ fn designed_world_reusing(doc: &Document, st: &ModelState) -> Result<ModelState>
 /// a Move made with the design or another component active on the bodies of a moved component:
 /// the line is taken from the one frame into the other, or the bodies would turn about the edge's
 /// place in the wrong frame.
+///
+/// A copy is placed by the frames it captured (`copy_frames`, one for each of the first `bodies`;
+/// empty for a Move in place), which need not be where its source's first placement is: the line
+/// goes into the frame of the placement that was copied (#45276).
 #[allow(clippy::too_many_arguments)]
 fn move_turn_line(
     doc: &Document,
     st: &ModelState,
     comp: u64,
     bodies: &[crate::BodyName],
+    copy_frames: &[Mat],
     about: &crate::construct::GeoRef,
     origin: Vec3,
     axis: Vec3,
     warning: &mut Option<String>,
 ) -> Result<(Vec3, Vec3)> {
-    let found = construction_state(doc, st, comp).and_then(|cs| crate::construct::model_axis_in(Some(doc), &cs, about, comp));
+    use crate::construct::GeoRef;
+    let found = construction_state(doc, st, comp).and_then(|cs| match about {
+        GeoRef::Edge { .. } | GeoRef::Face { .. } if !copy_frames.is_empty() => {
+            crate::construct::copied_turn_axis(&cs, about, |on| copied_bodies_then(st, bodies, copy_frames, on))
+        }
+        _ => crate::construct::model_axis_in(Some(doc), &cs, about, comp),
+    });
     let found_frame = if comp == 0 && !doc.occurrences.is_empty() { crate::IDENTITY } else { doc.component_transform(comp) };
     let bodies_frame = bodies.iter().find_map(|n| st.bodies.iter().find(|b| b.name == *n)).map(|b| body_world(doc, b));
-    let into_bodies = bodies_frame.and_then(|b| crate::mat_inverse(&b)).map(|inverse| crate::mat_mul(&inverse, &found_frame));
+    let into_bodies = match copy_frames.first() {
+        Some(copied_at) => crate::mat_inverse(copied_at),
+        None => bodies_frame.and_then(|b| crate::mat_inverse(&b)).map(|inverse| crate::mat_mul(&inverse, &found_frame)),
+    };
     let found = found.map(|(o, d)| match into_bodies.filter(|m| !crate::is_identity(m)) {
         Some(m) => (crate::apply_point(&m, o), crate::apply_vector(&m, d)),
         None => (o, d),
@@ -47841,6 +47858,23 @@ fn move_turn_line(
     }
 }
 
+/// The bodies a Move copies, each where its captured frame has it in the Move's component: where it
+/// stood when it was copied, though its source has moved since. None when `on`, the body the turn's
+/// edge was found on, is one of them standing there.
+fn copied_bodies_then(st: &ModelState, bodies: &[crate::BodyName], frames: &[Mat], on: Option<&ModelBody>) -> Result<Option<ModelState>> {
+    let mut then = ModelState::default();
+    for (name, frame) in bodies.iter().zip(frames) {
+        let Some(b) = st.bodies.iter().find(|b| b.name == *name) else { continue };
+        let place = crate::mat_mul(frame, &b.source_transform);
+        let there = |on: &ModelBody| on.source_transform.iter().flatten().zip(place.iter().flatten()).all(|(a, b)| (a - b).abs() <= 1e-9);
+        if on.is_some_and(|on| on.definition_name() == b.definition_name() && there(on)) {
+            return Ok(None);
+        }
+        then.bodies.push(st.body_in_frame(b, frame)?);
+    }
+    Ok(Some(then))
+}
+
 /// The line `about` gives a Move's turn in the model `st`, in the frame of the bodies it moves, as
 /// [`move_turn_line`] finds it on each rebuild; `None` when it is not found. A Move made without an
 /// `origin` keeps this line's point as the one it turns about once the edge is gone.
@@ -47849,11 +47883,12 @@ pub fn move_turn_point(
     st: &ModelState,
     comp: u64,
     bodies: &[crate::BodyName],
+    copy_frames: &[Mat],
     about: &crate::construct::GeoRef,
     axis: Vec3,
 ) -> Option<Vec3> {
     let mut lost = None;
-    let found = move_turn_line(doc, st, comp, bodies, about, Vec3::ZERO, axis, &mut lost).ok();
+    let found = move_turn_line(doc, st, comp, bodies, copy_frames, about, Vec3::ZERO, axis, &mut lost).ok();
     found.filter(|_| lost.is_none()).map(|(at, _)| at)
 }
 

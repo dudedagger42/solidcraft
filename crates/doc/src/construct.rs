@@ -1268,10 +1268,60 @@ pub fn line_of_edge(body: &ModelBody, index: usize) -> Result<(Vec3, Vec3)> {
 }
 
 fn model_line(st: &ModelState, g: &GeoRef) -> Result<(Vec3, Vec3)> {
+    picked_support(st, g)?.line()
+}
+
+/// The edge or face a line is read from, and the body it is on.
+struct Support<'a> {
+    body: &'a ModelBody,
+    index: usize,
+    is_edge: bool,
+}
+
+impl Support<'_> {
+    fn line(&self) -> Result<(Vec3, Vec3)> {
+        if self.is_edge { line_of_edge(self.body, self.index) } else { line_of_face(self.body, self.index) }
+    }
+
+    /// How far `at` is from the edge or face, as far as its curve and trim go.
+    fn distance(&self, at: Vec3) -> f64 {
+        let exact = if self.is_edge {
+            kernel::edge_distance(&self.body.body, self.index, at).ok().flatten()
+        } else {
+            crate::name_lookup::face_distance(self.body, self.index, at)
+        };
+        exact.unwrap_or(f64::MAX)
+    }
+}
+
+/// The axis `g` gives a turn that copies bodies: as [`model_axis`] finds it in `st`, unless the
+/// pick is on a copied body where it stood when it was copied. `copied` places those bodies there,
+/// given the body the pick was found on (`None` when it was not found), and gives none when that
+/// body stands there itself.
+pub(crate) fn copied_turn_axis<'a>(
+    st: &'a ModelState,
+    g: &GeoRef,
+    copied: impl FnOnce(Option<&'a ModelBody>) -> Result<Option<ModelState>>,
+) -> Result<(Vec3, Vec3)> {
+    let (GeoRef::Edge { at, .. } | GeoRef::Face { at, .. }) = g else { return model_axis(st, g) };
+    let now = picked_support(st, g);
+    let then = copied(now.as_ref().ok().map(|s| s.body))?;
+    // At the same distance the pick can be on either: the one that was copied does not move with
+    // its source.
+    if let Some(then) = then.as_ref()
+        && let Ok(own) = picked_support(then, g)
+        && now.as_ref().map_or(true, |now| own.distance(*at) <= now.distance(*at) + point_tolerance(*at))
+    {
+        return oriented_axis(own.line()?);
+    }
+    oriented_axis(now?.line()?)
+}
+
+fn picked_support<'a>(st: &'a ModelState, g: &GeoRef) -> Result<Support<'a>> {
     match g {
         GeoRef::Edge { at, name } => {
-            let (b, i) = supporting_edge(st, *at, name)?;
-            line_of_edge(b, i)
+            let (body, index) = supporting_edge(st, *at, name)?;
+            Ok(Support { body, index, is_edge: true })
         }
         GeoRef::Face { at, name, body } => {
             let (b, fi) = if let Some(name) = name {
@@ -1283,7 +1333,7 @@ fn model_line(st: &ModelState, g: &GeoRef) -> Result<(Vec3, Vec3)> {
                 let (body, face, _) = face_of(st, *at, name, body)?;
                 (body, face)
             };
-            line_of_face(b, fi)
+            Ok(Support { body: b, index: fi, is_edge: false })
         }
         _ => Err(bad(MODEL_AXIS_REFS)),
     }
