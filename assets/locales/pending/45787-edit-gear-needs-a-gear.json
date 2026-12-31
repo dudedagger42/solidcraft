@@ -1,0 +1,17 @@
+{
+  "en": {
+    "ui.gear_edit_needs_a_gear": "Select one inserted gear to edit it. To make a new one, use Insert Gear."
+  },
+  "de": {
+    "ui.gear_edit_needs_a_gear": "Ein eingefügtes Zahnrad auswählen, um es zu bearbeiten."
+  },
+  "es": {
+    "ui.gear_edit_needs_a_gear": "Seleccione un engranaje insertado para editarlo."
+  },
+  "fr": {
+    "ui.gear_edit_needs_a_gear": "Sélectionnez un engrenage inséré pour le modifier."
+  },
+  "it": {
+    "ui.gear_edit_needs_a_gear": "Selezionare un ingranaggio inserito per modificarlo."
+  }
+}
