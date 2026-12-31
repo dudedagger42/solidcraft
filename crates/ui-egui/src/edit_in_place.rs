@@ -322,7 +322,7 @@ fn design_in_component(session: &Session, component: u64) -> Mat {
         }
         first.get_or_insert(place);
     }
-    first.unwrap_or(IDENTITY)
+    first.filter(|_| component == u64::MAX).unwrap_or(IDENTITY)
 }
 
 /// The bodies of `session` around its linked component `component`, in the frame of the design
