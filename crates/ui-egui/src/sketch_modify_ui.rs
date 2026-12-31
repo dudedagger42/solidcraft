@@ -1699,11 +1699,12 @@ fn corner_ids(app: &SolveApp, inputs: &[SelInput], i: usize) -> Vec<String> {
     items(inputs, i).iter().filter_map(|sel| point_id(&app.session, sel).map(str::to_string)).collect()
 }
 
-/// The points and the curves picked for Fillet or Chamfer. Picked with curves, as a box does
-/// (#45666), a point that is no corner by itself (a loose line end, a centre) does not count.
+/// The points and the curves picked for Fillet or Chamfer. Two curves name their own corner, so
+/// next to them a point that is no corner by itself (a loose line end in a box, #45666) does not
+/// count; next to any other number of curves [`picked_corners`] leaves such points out.
 fn corner_picks(app: &SolveApp, inputs: &[SelInput], curves_ok: bool) -> (Vec<String>, Vec<String>) {
     let (mut points, lines) = (corner_ids(app, inputs, 0), line_ids(&app.session, inputs, 0));
-    if !points.is_empty() && !lines.is_empty() {
+    if !points.is_empty() && lines.len() == 2 {
         let state = crate::open_meshing::session_world(&app.session);
         if let Some(solved) = app.session.active_sketch.and_then(|id| state.sketch(id)) {
             let sk = &solved.sketch;
