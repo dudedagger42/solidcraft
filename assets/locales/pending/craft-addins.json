@@ -54,6 +54,7 @@
     "addins.not_running": "{name} is not running.",
     "addins.not_saved": "The add-in settings could not be saved: {error}",
     "addins.not_saved_there": "{name}: {what} is not saved.",
+    "addins.open_settings": "Open the add-in settings",
     "addins.overlay_refused": "{name}: its lines could not be shown: {error}",
     "addins.page_intro": "Programs of their own that add workspaces to SolidCraft.",
     "addins.panel_title": "{name} · {panel}",

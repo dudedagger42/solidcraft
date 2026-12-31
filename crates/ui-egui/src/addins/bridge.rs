@@ -31,6 +31,8 @@ pub(super) struct PanelState {
     pub note: Option<String>,
     /// The note offers to start the add-in again.
     pub restart: bool,
+    /// The note offers the page with the Developer add-ins switch, which is what keeps the add-in from starting.
+    pub settings: bool,
     /// The note offers to allow a developer add-in that is new or changed.
     pub trust: Option<super::Yes>,
     /// Nobody would answer what the user does in the tree.
@@ -43,6 +45,7 @@ pub(super) struct Inner {
     /// What the user did in the panels since the last frame.
     pub input: IntentQueue,
     pub restart: bool,
+    pub settings: bool,
     pub trust: bool,
     /// SolidCraft's own buttons that a script may not press ("Allow this add-in").
     /// Each with the frame it was drawn in: an id is another button's once this one is gone.
@@ -69,13 +72,18 @@ impl Bridge {
         let Ok(mut inner) = self.0.try_borrow_mut() else { return };
         let sink = if live { inner.input.sink(HostInstance::default()) } else { IntentQueue::new().sink(HostInstance::default()) };
         let view = inner.views.entry(module.to_owned()).or_default();
-        let (mut restart, mut trust, mut trust_button) = (false, false, None);
+        let (mut restart, mut settings, mut trust, mut trust_button) = (false, false, false, None);
         if let Some(note) = &view.state.note {
             ui.label(note);
             if view.state.restart {
                 let button = crate::ui_kit::button(ui, tr!("addins.restart"), crate::ui_kit::Button::Normal);
                 crate::scenario::publish_target(&format!("addin:restart:{module}"), button.rect);
                 restart = button.clicked();
+            }
+            if view.state.settings {
+                let button = crate::ui_kit::button(ui, tr!("addins.open_settings"), crate::ui_kit::Button::Normal);
+                crate::scenario::publish_target(&format!("addin:settings:{module}"), button.rect);
+                settings = button.clicked();
             }
             if let Some(yes) = view.state.trust {
                 let button = crate::ui_kit::button(ui, yes.label(), crate::ui_kit::Button::Normal);
@@ -93,6 +101,7 @@ impl Bridge {
             });
         }
         inner.restart |= restart && live;
+        inner.settings |= settings && live;
         inner.trust |= trust && live;
         drop(inner);
         if let Some(button) = trust_button {

@@ -152,9 +152,11 @@ pub(crate) fn choose_again(app: &mut SolveApp, Chosen(before): Chosen) {
     changed_from(app, developer);
 }
 
-/// Whether the installer put it there, so it runs without the Developer add-ins switch.
-fn is_installed(app: &SolveApp, id: &str) -> bool {
-    app.addins.pins.lock().is_ok_and(|pins| pins.get(id).is_some_and(|pin| pin.publisher_key.is_some()))
+/// Whether the installer put it there or this build comes with it, so it runs without the Developer
+/// add-ins switch.
+fn is_installed(app: &SolveApp, id: &str, spec: &LaunchSpec) -> bool {
+    let ships = |trust: &craft_addin_host::TrustSpec| super::trust_of(&app.addins, None).ships(trust);
+    spec.trust.as_ref().is_some_and(ships) || app.addins.pins.lock().is_ok_and(|pins| pins.get(id).is_some_and(|pin| pin.publisher_key.is_some()))
 }
 
 /// Keeps what changed, and closes the add-ins that were turned off.
@@ -165,7 +167,7 @@ fn changed(app: &mut SolveApp) {
 
 /// The same where Developer add-ins may have changed too: when it was on until now (`developer`),
 /// the add-ins that need it are closed with it.
-fn changed_from(app: &mut SolveApp, developer: bool) {
+pub(super) fn changed_from(app: &mut SolveApp, developer: bool) {
     if let Some(path) = &app.addins.settings_path
         && let Err(e) = save(path, &app.addins.settings)
     {
@@ -175,10 +177,17 @@ fn changed_from(app: &mut SolveApp, developer: bool) {
     let running = app.addins.running.iter().map(|(id, r)| (id, &r.sup.spec));
     let started = running.chain(app.addins.starting.iter().map(|(id, s)| (id, &s.spec)));
     let is_off =
-        |id: &str, spec: &LaunchSpec| !app.addins.settings.of(id).enabled || (developer_off && spec.trust.is_some() && !is_installed(app, id));
+        |id: &str, spec: &LaunchSpec| !app.addins.settings.of(id).enabled || (developer_off && spec.trust.is_some() && !is_installed(app, id, spec));
     let off: Vec<String> = started.filter(|(id, spec)| is_off(id, spec)).map(|(id, _)| id.clone()).collect();
     if !off.is_empty() {
         leaving::end(app, Then::TurnOff(off));
+    }
+    if !developer && app.addins.settings.developer_addins {
+        // Nothing keeps them from starting now but the person's yes: the open one asks for it.
+        app.addins.failed.retain(|_, failed| !failed.switch);
+        if let Some(open) = super::workspace::active_addin(app).filter(|id| !app.addins.failed.contains_key(*id)).map(str::to_owned) {
+            super::launch(app, &open);
+        }
     }
 }
 
@@ -411,10 +420,13 @@ fn card(app: &mut SolveApp, ui: &mut egui::Ui, d: &Discovered, m: &Manifest) -> 
         ui.horizontal_wrapped(|ui| {
             let badge = ui_kit::settings_state_badge(ui, badge, tone);
             crate::scenario::publish_rect(&format!("prefs:addin:{id}:state"), badge.rect);
-            if let Some(reason) = &reason {
-                ui.label(egui::RichText::new(reason).size(t.font_small).color(t.text_dim));
-            }
         });
+        // Its own line, as long as it is: what to do about it often comes last.
+        if let Some(reason) = &reason {
+            let text = egui::RichText::new(reason).size(t.font_small).color(t.text_dim);
+            let label = ui.add(egui::Label::new(text).wrap());
+            crate::scenario::publish_rect(&format!("prefs:addin:{id}:reason"), label.rect);
+        }
         ui_kit::checkbox(ui, tr!("addins.in_menu"), &mut per.in_dropdown);
         ui_kit::settings_form(ui, t.form_label_width, |ui| {
             ui_kit::settings_row_help(ui, tr!("addins.runs"), tr!("addins.runs_help"), |ui| {

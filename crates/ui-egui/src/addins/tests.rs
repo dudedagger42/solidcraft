@@ -423,7 +423,7 @@ fn an_addin_that_was_not_installed_starts_only_after_a_yes() {
     assert!(usable(&h.app.addins, "trial").is_some(), "it is for this platform");
     assert!(!h.app.addins.settings.developer_addins, "off unless the user turns it on");
     let (text, yes) = start_fails(&mut h, "trial");
-    assert!(text.contains("does not match what was installed") && yes.is_none(), "{text}");
+    assert!(text.contains("while Developer add-ins is on") && !text.contains("Reinstall") && yes.is_none(), "{text}");
     panels::trust_this_build(&mut h.app, "trial");
     assert!(h.app.addins.starting.is_empty(), "with the switch off there is nothing to allow");
 
@@ -459,6 +459,79 @@ fn an_addin_that_was_not_installed_starts_only_after_a_yes() {
     h.app.addins.settings.developer_addins = false;
     let (text, yes) = start_fails(&mut h, "trial");
     assert!(!text.contains(RAN) && yes.is_none(), "{text}");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// An add-in this build comes with starts with the Developer add-ins switch off and without a question,
+/// and stays when the switch goes off. Another build of it in the same place is one nobody installed.
+#[test]
+fn an_addin_this_build_comes_with_needs_no_switch() {
+    const RAN: &str = "The add-in stopped";
+    crate::i18n::install();
+    let root = scratch("shipped");
+    let dir = install_real(&root);
+    let list = |dir: &Path| {
+        let mut manifest: Value = serde_json::from_slice(&std::fs::read(dir.join("addin.json")).unwrap()).unwrap();
+        manifest["files"] = serde_json::to_value(craft_addin_host::trust::manifest_files(dir).unwrap()).unwrap();
+        let bytes = serde_json::to_vec_pretty(&manifest).unwrap();
+        std::fs::write(dir.join("addin.json"), &bytes).unwrap();
+        craft_addin_host::craft_channel::auth::to_hex(&<sha2::Sha256 as sha2::Digest>::digest(&bytes))
+    };
+    let hash = list(&dir);
+    let mut h = found_in(&root);
+    assert!(start_fails(&mut h, "trial").0.contains("Developer add-ins"));
+    h.app.addins.shipped = shipped_in(&format!("other={},trial={hash}", "0".repeat(64)));
+    assert_eq!(h.app.addins.shipped.len(), 2);
+    let (text, yes) = start_fails(&mut h, "trial");
+    assert!(text.contains(RAN) && yes.is_none(), "its program ran: {text}");
+    let (_, spec) = usable(&h.app.addins, "trial").unwrap();
+    assert!(trust_of(&h.app.addins, None).ships(spec.trust.as_ref().unwrap()));
+
+    std::fs::write(dir.join("bin/more.txt"), "x").unwrap();
+    assert!(start_fails(&mut h, "trial").0.contains("more.txt"));
+    list(&dir);
+    let mut h = found_in(&root);
+    h.app.addins.shipped = shipped_in(&format!("trial={hash}"));
+    assert!(start_fails(&mut h, "trial").0.contains("Developer add-ins"));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn the_list_of_shipped_addins_takes_whole_hashes_only() {
+    let hash = "0a".repeat(32);
+    let read = shipped_in(&format!(" one={hash}, two={hash}0,three,={hash},four={}", "0A".repeat(32)));
+    assert_eq!(read, [Shipped { id: "one".into(), manifest_sha256: hash }]);
+    assert!(shipped_in("").is_empty());
+}
+
+/// Where only the switch keeps an add-in from starting, its panels lead to the switch, and turning it
+/// on asks about the open one at once.
+#[test]
+fn an_addin_that_only_the_switch_stops_leads_to_the_switch() {
+    let (mut h, root) = addins_page("switch");
+    h.app.prefs_window.shell.open = false;
+    crate::workspace::enter(&mut h.app, "addin:trial/study").unwrap();
+    let settle = |h: &mut Harness| {
+        let deadline = Instant::now() + START_TIMEOUT;
+        while !h.app.addins.starting.is_empty() && Instant::now() < deadline {
+            h.frames(1);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        h.frames(3);
+    };
+    settle(&mut h);
+    let refused = core::Code::AddinUntrusted.failure("Nobody installed it.").with_remedy(Remedy::DeveloperAddins);
+    could_not_start(&mut h.app, "trial", "Trial", &refused);
+    h.frames(3);
+    assert!(rect_of("addin:restart:trial.tree").is_none(), "to start it again would change nothing");
+    h.step(&json!({"click": {"handle": "addin:settings:trial.tree"}})).unwrap();
+    h.frames(3);
+    assert!(h.app.prefs_window.shell.open);
+    crate::prefs::reveal_preference(&mut h, "prefs:addins:developer");
+    h.app.addins.settings.developer_addins = true;
+    settings::changed_from(&mut h.app, false);
+    assert!(h.app.addins.starting.contains_key("trial"), "the open one is started, which asks");
+    settle(&mut h);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -725,7 +798,7 @@ fn a_panel_says_why_its_addin_is_not_there() {
 
     // While the person is asked whether it may run, only they start it again, which asks anew.
     h.app.addins.settings.developer_addins = true;
-    h.app.addins.failed.insert("trial".into(), Failed { text: "It is new.".into(), yes: Some(Yes::New) });
+    h.app.addins.failed.insert("trial".into(), Failed { text: "It is new.".into(), yes: Some(Yes::New), switch: false });
     for script in [true, false] {
         h.app.scripted_input = script;
         h.app.addins.bridge.0.borrow_mut().restart = true;
@@ -978,7 +1051,7 @@ fn a_call_starts_the_addin_or_says_why_not() {
     h.app.addins.settings.addins.clear();
     // While the person is asked about it, a call neither starts it nor asks anew.
     h.app.addins.settings.developer_addins = true;
-    h.app.addins.failed.insert("trial".into(), Failed { text: "It is new.".into(), yes: Some(Yes::New) });
+    h.app.addins.failed.insert("trial".into(), Failed { text: "It is new.".into(), yes: Some(Yes::New), switch: false });
     let refused = call(&mut h, "trial.go", json!({}));
     assert_eq!(refused["error"], "trial.go: It is new. Only the person at the computer can allow it.");
     assert!(h.app.addins.starting.is_empty() && h.app.addins.failed["trial"].yes == Some(Yes::New));

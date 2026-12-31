@@ -4,7 +4,7 @@
 //! `SOLIDCRAFT_ADDINS` (a path list) or `<exe dir>/addins`. SolidCraft checks its folder against
 //! what was installed ([`TrustPolicy`]), starts the program in the background, watches that it
 //! answers, and stops it when it has not been used for a while. What the user chose per add-in is
-//! in [`settings`].
+//! in [`settings`]. A build that comes with add-ins of its own names them ([`shipped`]).
 //!
 //! Each add-in is one or more workspaces in the workspace menu beside Design, Drawing and Render
 //! ([`workspace`]), with a ribbon of its commands and docked panels the program describes
@@ -40,6 +40,7 @@ use craft_addin_host::craft_channel::message::{Class, Failure};
 use craft_addin_host::craft_channel::overlay as overlay_wire;
 use craft_addin_host::craft_channel::ui::{self as wire, ModuleDecl};
 use craft_addin_host::craft_channel::workspace::{self as ws_wire, Workspace};
+use craft_addin_host::trust::Shipped;
 use craft_addin_host::{
     AddinProcess, Discovered, Health, HostInfo, Incoming, LaunchSpec, Pending, PinStore, Reason, Status, Supervisor, TrustPolicy, discover,
 };
@@ -81,6 +82,8 @@ pub(crate) struct State {
     /// Why that file could not be read. Nothing starts then: without the record an installed
     /// add-in could not be told from another program with its id.
     pins_unreadable: Option<String>,
+    /// The add-ins this build comes with.
+    shipped: Vec<Shipped>,
     running: BTreeMap<String, Running>,
     starting: BTreeMap<String, Starting>,
     /// Commands called from outside the window that wait for an add-in to start.
@@ -220,6 +223,8 @@ struct Failed {
     text: String,
     /// A developer add-in waits for the user's yes, on a button only the person may press.
     yes: Option<Yes>,
+    /// Only the Developer add-ins switch keeps it from starting.
+    switch: bool,
 }
 
 /// What the user is asked to allow.
@@ -260,7 +265,25 @@ fn trust_of(state: &State, dir: Option<&Path>) -> TrustPolicy {
     let mut trust = TrustPolicy::enforcing(state.pins.clone(), root.cloned());
     trust.developer_addins = state.settings.developer_addins;
     trust.ask_first = true;
+    trust.shipped.clone_from(&state.shipped);
     trust
+}
+
+/// The add-ins this build comes with: `SOLIDCRAFT_SHIPPED_ADDINS` when it was built, as
+/// `<id>=<SHA-256 of its addin.json>`, several with commas between. Their manifests list the SHA-256 of
+/// every file, so they are as fixed as the program itself and run without the Developer add-ins
+/// switch. SolidCraft's own builds name none.
+fn shipped() -> Vec<Shipped> {
+    shipped_in(option_env!("SOLIDCRAFT_SHIPPED_ADDINS").unwrap_or_default())
+}
+
+fn shipped_in(list: &str) -> Vec<Shipped> {
+    let one = |entry: &str| {
+        let (id, hash) = entry.trim().split_once('=')?;
+        let hex = hash.len() == 64 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        (hex && !id.is_empty()).then(|| Shipped { id: id.to_owned(), manifest_sha256: hash.to_owned() })
+    };
+    list.split(',').filter_map(one).collect()
 }
 
 /// Where add-ins may write: `addins-data` beside the settings; the host makes one folder per
@@ -333,6 +356,7 @@ fn rescan(state: &mut State) {
         state.settings_path = settings::path();
         state.settings = settings::load(state.settings_path.as_deref());
         load_pins(state);
+        state.shipped = shipped();
     }
     state.scanned = true;
 }
@@ -405,7 +429,7 @@ fn launch(app: &mut SolveApp, id: &str) {
     if let Some(error) = &app.addins.pins_unreadable {
         let text = tr!("addins.pins_unreadable", name = &name, error = error);
         app.set_localized_status(text.clone(), true);
-        app.addins.failed.insert(id.to_owned(), Failed { text, yes: None });
+        app.addins.failed.insert(id.to_owned(), Failed { text, yes: None, switch: false });
         return;
     }
     app.addins.failed.remove(id);
@@ -433,7 +457,8 @@ fn could_not_start(app: &mut SolveApp, id: &str, name: &str, failure: &Failure) 
     let asks = matches!(failure, Failure::Block { remedy: Some(Remedy::TrustBuild), .. }) && app.addins.settings.developer_addins;
     let known = || app.addins.pins.lock().is_ok_and(|pins| pins.get(id).is_some_and(|pin| pin.allowed_in.is_some()));
     let yes = asks.then(|| if known() { Yes::Changed } else { Yes::New });
-    app.addins.failed.insert(id.to_owned(), Failed { text, yes });
+    let switch = matches!(failure, Failure::Block { remedy: Some(Remedy::DeveloperAddins), .. });
+    app.addins.failed.insert(id.to_owned(), Failed { text, yes, switch });
 }
 
 /// Checks and starts the program, and reads what it declares. Every message it sends later wakes
