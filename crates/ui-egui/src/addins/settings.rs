@@ -58,12 +58,14 @@ pub(crate) struct Settings {
     /// The "Developer add-ins" switch: lets an add-in that was not installed through the installer
     /// run (unpinned, unsigned) and pins it on its first launch. Off by default.
     pub developer_addins: bool,
+    /// SolidCraft's own tools the user turned on or off ([`super::built_in`]).
+    pub built_in: BTreeMap<String, bool>,
     pub addins: BTreeMap<String, PerAddin>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { idle_minutes: 5, developer_addins: false, addins: BTreeMap::new() }
+        Self { idle_minutes: 5, developer_addins: false, built_in: BTreeMap::new(), addins: BTreeMap::new() }
     }
 }
 
@@ -130,13 +132,14 @@ enum Act {
     Remove(String, PathBuf),
 }
 
-/// Keeps what changed, and stops the add-ins that were turned off.
+/// Keeps what changed, and closes the tools and add-ins that were turned off.
 fn changed(app: &mut SolveApp) {
     if let Some(path) = &app.addins.settings_path
         && let Err(e) = save(path, &app.addins.settings)
     {
         app.set_localized_status(tr!("addins.not_saved", error = &e.to_string()), true);
     }
+    super::built_in::leave_if_off(app);
     let started: Vec<String> = app.addins.running.keys().chain(app.addins.starting.keys()).cloned().collect();
     for id in started.iter().filter(|id| !app.addins.settings.of(id).enabled).collect::<Vec<_>>() {
         close(app, id);
@@ -220,6 +223,7 @@ pub(crate) fn page(app: &mut SolveApp, ui: &mut egui::Ui) {
         if !searching {
             act = add_more(app, ui).or(act.take());
         }
+        super::built_in::section(app.addins.built_in.tools, &mut app.addins.settings, ui);
         for_all(app, ui);
     });
     if app.addins.settings != before {

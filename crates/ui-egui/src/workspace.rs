@@ -59,7 +59,7 @@ pub fn tab_label(tab: &str) -> &str {
 
 /// Workspace switching has one lifecycle for menus and automation.
 pub fn enter(app: &mut crate::SolveApp, workspace: &str) -> Result<(), String> {
-    if workspace.starts_with("addin:") {
+    if workspace.starts_with("addin:") || workspace.starts_with("builtin:") {
         return crate::addins::enter(app, workspace);
     }
     if workspace.starts_with("plugin:") {
@@ -81,8 +81,8 @@ pub fn enter(app: &mut crate::SolveApp, workspace: &str) -> Result<(), String> {
     enter_legacy(app, workspace)
 }
 
-/// The workspace shown, as [`enter`] takes it: `design`, `drawing`, `render`, or a plugin or
-/// add-in workspace's namespaced id.
+/// The workspace shown, as [`enter`] takes it: `design`, `drawing`, `render`, or a plugin's,
+/// add-in's or built-in tool's namespaced id.
 pub fn current_workspace(app: &crate::SolveApp) -> &str {
     if let Some(id) = crate::addins::active_id(app).or_else(|| crate::plugin_workspaces::active_id(app)) {
         id

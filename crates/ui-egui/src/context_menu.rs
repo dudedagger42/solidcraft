@@ -1033,7 +1033,7 @@ pub fn items(app: &SolveApp, target: &Target) -> Vec<Item> {
             let drawing = crate::drawing_workspace::active(app) || crate::workspace::sheet_scope(app);
             // Design, then Drawing (the owner's order), then Render: the workspaces there are. Ones still
             // to come aren't listed.
-            let plugin = crate::plugin_workspaces::active_id(app).is_some() || crate::addins::active(app);
+            let plugin = crate::plugin_workspaces::active_id(app).or_else(|| crate::addins::active_id(app)).is_some();
             let mut items = vec![
                 act("ui.workspace.design", "Design", "ws_design").with(json!({"workspace":"design"})).key(if rendering || drawing || plugin {
                     ""
@@ -3888,7 +3888,8 @@ pub fn run_item(app: &mut SolveApp, item: &Item, at: Pos2) {
         }
         id if matches!(id, "ui.workspace" | "ui.workspace.design" | "ui.workspace.render" | "ui.workspace.drawing")
             || id.starts_with("ui.workspace.plugin:")
-            || id.starts_with("ui.workspace.addin:") =>
+            || id.starts_with("ui.workspace.addin:")
+            || id.starts_with("ui.workspace.builtin:") =>
         {
             let result = p.get("workspace").and_then(Value::as_str).map_or(Ok(()), |workspace| crate::workspace::enter(app, workspace));
             if let Err(error) = result {
@@ -7570,7 +7571,8 @@ mod workspace_menu_tests {
         // Each workspace is a large row with its description and tabs, not a compact list row.
         let large = crate::ui_kit::ItemDetail::row_height(2);
         assert!(rows.iter().all(|row| (row.height() - large).abs() <= 0.5), "workspace rows are large rows: {rows:?}");
-        assert_eq!(items(&h.app, &Target::Workspace).len(), 3, "only the workspaces there are");
+        let workspaces = items(&h.app, &Target::Workspace).into_iter().filter(|i| i.id.starts_with("ui.workspace."));
+        assert_eq!(workspaces.count(), 3, "only the workspaces there are");
         assert!(rect_of("workspace:menu:animation").is_none(), "a planned workspace has no row");
         h.step(&json!({"click":{"handle":"workspace:menu:render"}})).unwrap();
         assert!(crate::render_workspace::active(&h.app));

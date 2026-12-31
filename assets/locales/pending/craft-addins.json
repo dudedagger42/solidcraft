@@ -2,6 +2,8 @@
   "en": {
     "addins.add_heading": "Add an add-in",
     "addins.add_how": "Put the add-in's folder into the add-ins folder, then look again.",
+    "addins.built_in": "Built-in tools",
+    "addins.built_in_is_off": "{name} is turned off. Preferences > Add-ins turns it on.",
     "addins.command_failed": "{name}: {command} failed: {error}",
     "addins.could_not_start": "{name} could not start: {error}",
     "addins.developer": "Developer add-ins",
