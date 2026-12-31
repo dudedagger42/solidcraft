@@ -22,6 +22,7 @@
     "addins.overlay_refused": "{name}: its lines could not be shown: {error}",
     "addins.panel_title": "{name} · {panel}",
     "addins.panel_unshowable": "This panel could not be shown: {error}",
+    "addins.person_only": "This button needs a click from the person at the computer.",
     "addins.pins_unreadable": "{name} was not started: the record of installed add-ins could not be read ({error}).",
     "addins.reopen": "{reason} Open its workspace again to start it.",
     "addins.restart": "Restart add-in",

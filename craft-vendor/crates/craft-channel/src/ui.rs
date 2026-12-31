@@ -14,14 +14,21 @@
 //! Intents carry a per-module sequence number; `Applied.through_seq` acknowledges it. The host
 //! drops a snapshot whose `seq` is older than the one it holds, and an intent whose `instance`
 //! is not the module's current one.
+//!
+//! An `action` may say `"person_only": true` (since minor 3): the host then sends its `activate`
+//! only for input that came from the person at the computer, never for a click or key a script, an
+//! agent or another program asked the host to make. A host that granted a lower minor knows nothing
+//! of it, so to that host the action goes out disabled ([`without_person_only`]).
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub const NAME: &str = "ui";
 pub const MAJOR: u32 = 0;
-/// 2 added `collection`: read-only lists, trees and tables.
-pub const MINOR: u32 = 2;
+/// 2 added `collection`: read-only lists, trees and tables. 3 added `person_only` on an action.
+pub const MINOR: u32 = 3;
+/// The first minor whose host keeps a `person_only` action to the person at the computer.
+pub const PERSON_ONLY_SINCE: u32 = 3;
 
 pub const MODULES: &str = "ui.modules";
 pub const DESCRIBE: &str = "ui.describe";
@@ -37,6 +44,7 @@ pub const MAX_COLUMNS: usize = 32;
 /// The deepest a tree's row is indented.
 pub const MAX_ROW_DEPTH: u64 = 32;
 
+const PERSON_ONLY: &str = "person_only";
 const MAX_NODES: usize = 10_000;
 const TOO_LARGE: &str = "the tree is larger than 10,000 nodes or deeper than 64";
 
@@ -120,10 +128,58 @@ pub fn check_tree(module: &str, root: &Value) -> Result<(), String> {
             }
             continue;
         }
+        if let Some(person_only) = kind.get(name).and_then(|k| k.get(PERSON_ONLY))
+            && (name != "action" || !person_only.is_boolean())
+        {
+            return Err(format!("node `{id}` has a `{PERSON_ONLY}` that is not an action's true or false"));
+        }
         let children = kind.get(name).and_then(|k| k.get("children")).and_then(Value::as_array);
         stack.extend(children.into_iter().flatten().map(|c| (c, depth + 1)));
     }
     Ok(())
+}
+
+/// Every action of the tree, wherever a node may stand in it (a group, a notice's actions): its id
+/// and its fields. What an action's command is given is not searched: it is the add-in's own data.
+fn each_action(root: &mut Value, mut f: impl FnMut(&str, &mut serde_json::Map<String, Value>)) {
+    let mut stack = vec![root];
+    while let Some(value) = stack.pop() {
+        match value {
+            Value::Object(o) => {
+                let id = o.get("id").and_then(Value::as_str).unwrap_or_default().to_owned();
+                if let Some(action) = o.get_mut("kind").and_then(|kind| kind.get_mut("action")).and_then(Value::as_object_mut) {
+                    f(&id, action);
+                } else {
+                    stack.extend(o.values_mut());
+                }
+            }
+            Value::Array(a) => stack.extend(a),
+            _ => {}
+        }
+    }
+}
+
+/// For a host: takes `person_only` off the tree, which is then a plain ui-intent `Node`, and gives
+/// the ids of the actions that said so. One that is neither true nor false counts as true.
+pub fn take_person_only(root: &mut Value) -> Vec<String> {
+    let mut ids = Vec::new();
+    each_action(root, |id, action| {
+        if action.remove(PERSON_ONLY).is_some_and(|v| v != Value::Bool(false)) {
+            ids.push(id.to_owned());
+        }
+    });
+    ids
+}
+
+/// For an add-in: the tree as a host below [`PERSON_ONLY_SINCE`] may have it. Its `person_only`
+/// actions are disabled, with `reason` for the user, unless they already say why they are off.
+pub fn without_person_only(root: &mut Value, reason: &str) {
+    each_action(root, |_, action| {
+        let person_only = action.remove(PERSON_ONLY).is_some_and(|v| v != Value::Bool(false));
+        if person_only && action.get("availability").is_none_or(|a| a == "enabled") {
+            action.insert("availability".into(), serde_json::json!({ "disabled": { "user": reason } }));
+        }
+    });
 }
 
 fn inside(module: &str, id: &str) -> Result<(), String> {
@@ -202,6 +258,34 @@ mod tests {
             deep = json!({"id": "echo.panel", "kind": {"group": {"children": [deep]}}});
         }
         assert!(check_tree("echo.panel", &deep).unwrap_err().contains("deeper"));
+    }
+
+    #[test]
+    fn person_only_is_an_actions_true_or_false() {
+        let button = |id: &str, person_only: Value| json!({"id": id, "kind": {"action": {"availability": "enabled", "person_only": person_only}}});
+        let notice = json!({"id": "echo.panel/n", "kind": {"notice": {"actions": [button("echo.panel/n/a", json!(true))]}}});
+        let children = json!([button("echo.panel/a", json!(true)), button("echo.panel/b", json!(false)), notice]);
+        let tree = json!({"id": "echo.panel", "kind": {"group": {"children": children}}});
+        assert_eq!(check_tree("echo.panel", &tree), Ok(()));
+        let mut ours = tree.clone();
+        let mut ids = take_person_only(&mut ours);
+        ids.sort();
+        assert_eq!(ids, ["echo.panel/a", "echo.panel/n/a"]);
+        assert!(!ours.to_string().contains(PERSON_ONLY));
+        assert!(take_person_only(&mut ours).is_empty());
+
+        let mut older = tree;
+        without_person_only(&mut older, "Too old.");
+        let state = |path: &str| older.pointer(path).and_then(|a| a.get("availability")).cloned().unwrap();
+        let off = json!({"disabled": {"user": "Too old."}});
+        assert_eq!(state("/kind/group/children/0/kind/action"), off);
+        assert_eq!(state("/kind/group/children/1/kind/action"), "enabled");
+        assert_eq!(state("/kind/group/children/2/kind/notice/actions/0/kind/action"), off);
+        assert!(!older.to_string().contains(PERSON_ONLY));
+
+        for bad in [button("echo.panel", json!("yes")), json!({"id": "echo.panel", "kind": {"group": {"person_only": true}}})] {
+            assert!(check_tree("echo.panel", &bad).unwrap_err().contains("true or false"), "{bad}");
+        }
     }
 
     fn list(change: impl FnOnce(&mut Value)) -> Value {

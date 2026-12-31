@@ -72,3 +72,12 @@ pub(crate) fn overlay_key(_app: &SolveApp) -> u64 {
 pub(crate) fn overlay_legend(_app: &SolveApp) -> Option<crate::ui_kit::Details> {
     None
 }
+
+/// Nothing is kept from scripts: that is for add-ins' buttons.
+pub(crate) fn refuse_script(_app: &SolveApp, _ctx: &egui::Context, _at: Option<egui::Pos2>) -> Option<String> {
+    None
+}
+
+pub(crate) fn refuse_intents(_app: &SolveApp, _request: &serde_json::Value) -> Option<String> {
+    None
+}

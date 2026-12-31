@@ -33,11 +33,21 @@ pub(super) struct Cache {
     problem: Option<String>,
     /// The tree as the presenter takes it, until it changes.
     placed: Option<Arc<Described>>,
+    /// The actions of `root` that only the person at the computer may use.
+    person_only: Arc<[NodeId]>,
+}
+
+/// Who made an input.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum By {
+    Person,
+    /// An agent, a device app or a script.
+    Script,
 }
 
 impl Cache {
     pub fn new(id: ModuleId, epoch: u64) -> Self {
-        Self { id, root: None, seq: 0, instance: 1, epoch, queue: Vec::new(), problem: None, placed: None }
+        Self { id, root: None, seq: 0, instance: 1, epoch, queue: Vec::new(), problem: None, placed: None, person_only: Arc::default() }
     }
 
     fn epoch(&self) -> InstanceEpoch {
@@ -60,17 +70,20 @@ impl Cache {
 
     /// Takes the program's tree, unless a newer one is here. One outside the wire profile, or that
     /// ui-intent refuses, is not drawn: the panel says why.
-    pub fn accept(&mut self, snapshot: Snapshot) {
+    pub fn accept(&mut self, mut snapshot: Snapshot) {
         if snapshot.seq < self.seq {
             return;
         }
         (self.seq, self.instance, self.placed) = (snapshot.seq, snapshot.instance, None);
-        let checked = wire::check_tree(&snapshot.module, &snapshot.root)
-            .and_then(|()| serde_json::from_value::<Node>(snapshot.root).map_err(|e| e.to_string()))
-            .and_then(|node| match crate::ui_intent::validate(&node) {
+        let checked = wire::check_tree(&snapshot.module, &snapshot.root);
+        let person_only = wire::take_person_only(&mut snapshot.root);
+        self.person_only = person_only.into_iter().filter_map(|id| NodeId::new(id).ok()).collect();
+        let checked = checked.and_then(|()| serde_json::from_value::<Node>(snapshot.root).map_err(|e| e.to_string())).and_then(|node| {
+            match crate::ui_intent::validate(&node) {
                 Ok(()) => Ok(node),
                 Err(errors) => Err(errors.first().map(ToString::to_string).unwrap_or_default()),
-            });
+            }
+        });
         (self.root, self.problem) = match checked {
             Ok(node) => (Some(node), None),
             Err(e) => (None, Some(tr!("addins.panel_unshowable", error = &e))),
@@ -80,9 +93,17 @@ impl Cache {
     /// Keeps what the user did for the next [`super::tick`]. The program answers a frame or more
     /// later: until then the tree shows the value the user set or the row they picked, or the
     /// presenter would load its editor again from the stale one.
-    pub fn take(&mut self, intent: Intent) {
+    ///
+    /// `false`: refused, because only the person at the computer may do it, and nothing is sent.
+    #[must_use]
+    pub fn take(&mut self, intent: Intent, by: By) -> bool {
         if intent.instance.instance != self.epoch {
-            return log::warn!("add-in panel {}: input for an earlier start of the add-in is dropped", self.id);
+            log::warn!("add-in panel {}: input for an earlier start of the add-in is dropped", self.id);
+            return true;
+        }
+        if by == By::Script && intent.act != Act::Focus && self.person_only.contains(&intent.node) {
+            log::warn!("add-in panel {}: a script's press of {} is refused", self.id, intent.node);
+            return false;
         }
         let changed = match (&intent.act, self.root.as_mut()) {
             (Act::Set(data), Some(root)) => set_value(root, &intent.node, data),
@@ -93,6 +114,11 @@ impl Cache {
             self.placed = None;
         }
         self.queue.push(intent);
+        true
+    }
+
+    pub fn person_only(&self) -> &Arc<[NodeId]> {
+        &self.person_only
     }
 }
 
@@ -124,9 +150,12 @@ impl Module<SolveApp> for RemoteModule {
         self.cache.lock().map_or_else(|_| message(&self.id, tr!("addins.loading").to_owned()), |mut c| c.placed().root.clone())
     }
 
-    fn handle(&mut self, _cx: &mut SolveApp, intent: Intent) -> Outcome {
-        if let Ok(mut cache) = self.cache.lock() {
-            cache.take(intent);
+    /// Not from the panel, which has its own queue ([`take_input`]): from an agent or a device app.
+    fn handle(&mut self, cx: &mut SolveApp, intent: Intent) -> Outcome {
+        if let Ok(mut cache) = self.cache.lock()
+            && !cache.take(intent, By::Script)
+        {
+            cx.set_localized_status(tr!("addins.person_only").to_owned(), false);
         }
         Outcome::default()
     }
@@ -253,7 +282,12 @@ pub(super) fn prepare(app: &SolveApp) -> bool {
         let mut now = state.clone();
         let mut described = view.described.clone();
         match running.map(|r| (r, r.panels.iter().find(|p| p.decl.id == docked.module))) {
-            Some((_, Some(panel))) => described = panel.cache.lock().ok().map(|mut c| c.placed()),
+            Some((_, Some(panel))) => {
+                if let Ok(mut cache) = panel.cache.lock() {
+                    described = Some(cache.placed());
+                    view.person_only = cache.person_only().clone();
+                }
+            }
             Some((running, None)) if now == PanelState::default() => {
                 now.note = Some(tr!("addins.no_such_panel", name = &running.name, panel = &docked.module));
                 now.off = true;
@@ -287,15 +321,22 @@ pub(super) fn take_input(app: &mut SolveApp) {
     else {
         return;
     };
+    let by = if super::person::scripted(app) { By::Script } else { By::Person };
+    let mut refused = false;
     for stamped in input {
         let module = &stamped.intent.instance.module;
         let panel = app.addins.running.values().flat_map(|r| &r.panels).find(|p| p.decl.id == *module);
         if let Some(mut cache) = panel.and_then(|p| p.cache.lock().ok()) {
-            cache.take(stamped.intent);
+            refused |= !cache.take(stamped.intent, by);
         }
     }
+    // The script's request was refused before it became a click where that was foreseen
+    // ([`super::person::refuse_script`]); this is what got past it, by a drag or a menu.
+    if refused || (trust && by == By::Script) {
+        app.set_localized_status(tr!("addins.person_only").to_owned(), false);
+    }
     if let Some(addin) = app.addins.active.as_ref().map(|a| a.addin.clone()) {
-        if trust {
+        if trust && by == By::Person {
             trust_this_build(app, &addin);
         }
         if restart {

@@ -5,14 +5,26 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use crate::ui_intent::{Described, HostInstance, IntentQueue};
+use crate::ui_intent::{Described, HostInstance, IntentQueue, NodeId};
 
 #[derive(Default)]
 pub(super) struct View {
     pub described: Option<Arc<Described>>,
+    /// The buttons of `described` that only the person at the computer may press.
+    pub person_only: Arc<[NodeId]>,
+    /// The egui ids of the notes' own buttons that are theirs alone too ("Trust this build").
+    trust_button: Option<egui::Id>,
     presentation: crate::ui_kit::PresentationState,
     pub title: String,
     pub state: PanelState,
+}
+
+#[cfg(test)]
+impl View {
+    /// The egui id of a node's control.
+    pub(super) fn control(&self, node: &NodeId) -> Option<egui::Id> {
+        self.presentation.control(&self.described.as_ref()?.module, node)
+    }
 }
 
 /// What stands above the panel's tree: why it is not there or not answering.
@@ -56,7 +68,7 @@ impl Bridge {
         let Ok(mut inner) = self.0.try_borrow_mut() else { return };
         let sink = if live { inner.input.sink(HostInstance::default()) } else { IntentQueue::new().sink(HostInstance::default()) };
         let view = inner.views.entry(module.to_owned()).or_default();
-        let (mut restart, mut trust) = (false, false);
+        let (mut restart, mut trust, mut trust_button) = (false, false, None);
         if let Some(note) = &view.state.note {
             ui.label(note);
             if view.state.restart {
@@ -68,8 +80,10 @@ impl Bridge {
                 let button = crate::ui_kit::button(ui, tr!("addins.trust_build"), crate::ui_kit::Button::Normal);
                 crate::scenario::publish_target(&format!("addin:trust:{module}"), button.rect);
                 trust = button.clicked();
+                trust_button = Some(button.id);
             }
         }
+        view.trust_button = trust_button;
         if let Some(described) = view.described.clone() {
             ui.scope(|ui| {
                 if view.state.off {
@@ -80,5 +94,23 @@ impl Bridge {
         }
         inner.restart |= restart && live;
         inner.trust |= trust && live;
+    }
+
+    /// Whether a press at `at`, or of a key without it, would land on a button only the person at
+    /// the computer may press. One that is covered, scrolled away or was not drawn is not hit.
+    pub(super) fn guards(&self, ctx: &egui::Context, at: Option<egui::Pos2>) -> bool {
+        let Ok(inner) = self.0.try_borrow() else { return false };
+        let hit = |id: egui::Id| match at {
+            None => ctx.memory(|m| m.focused()) == Some(id),
+            Some(at) => {
+                let on_top = ctx.layer_id_at(at);
+                ctx.read_response(id).is_some_and(|r| r.interact_rect.contains(at) && on_top.is_none_or(|top| top == r.layer_id))
+            }
+        };
+        inner.views.values().any(|view| {
+            let module = view.described.as_ref().map(|d| &d.module);
+            let nodes = view.person_only.iter().filter_map(|node| view.presentation.control(module?, node));
+            nodes.chain(view.trust_button).any(&hit)
+        })
     }
 }
