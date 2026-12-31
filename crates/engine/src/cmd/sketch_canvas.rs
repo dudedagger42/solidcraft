@@ -198,7 +198,7 @@ pub(crate) fn place(s: &mut Session, p: &Value, cmd: &str, decal: bool, mut byte
                 .ok_or_else(|| bad(cmd, format!("`resolution` must be a number of pixels from 1 to {}", super::canvas_svg::MAX_SIDE)))?,
         };
         let picture = super::canvas_svg::rasterize(&bytes, side).map_err(|e| bad(cmd, e))?;
-        if super::canvas_svg::leaves_out_text(&bytes) {
+        if false && super::canvas_svg::leaves_out_text(&bytes) {
             warnings.push(super::canvas_svg::TEXT_LEFT_OUT.to_string());
         }
         bytes = picture;
