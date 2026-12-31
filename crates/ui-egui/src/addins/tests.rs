@@ -858,6 +858,11 @@ fn a_call_starts_the_addin_or_says_why_not() {
     let refused = call(&mut h, "trial.go", json!({}));
     assert!(refused["error"].as_str().unwrap().contains("could not start"), "{refused}");
     assert_eq!(call(&mut h, "nobody.go", json!({}))["ok"], false);
+    // While the person is asked about it, a call neither starts it nor asks anew.
+    h.app.addins.failed.insert("trial".into(), Failed { text: "It is new.".into(), yes: Some(Yes::New) });
+    let refused = call(&mut h, "trial.go", json!({}));
+    assert_eq!(refused["error"], "trial.go: It is new. Only the person at the computer can allow it.");
+    assert!(h.app.addins.starting.is_empty() && h.app.addins.failed["trial"].yes == Some(Yes::New));
     let _ = std::fs::remove_dir_all(root);
 }
 
