@@ -20,6 +20,7 @@ pub(crate) fn unsaved(_app: &SolveApp) -> Option<String> {
     None
 }
 
+#[allow(dead_code, reason = "nothing makes one without a board")]
 pub(crate) struct BarButton {
     pub tip: String,
     pub enabled: bool,
@@ -56,3 +57,32 @@ pub(crate) fn take_tab_actions(_app: &mut SolveApp, actions: Vec<crate::app_bar:
 }
 
 pub(crate) fn step_back(_app: &mut SolveApp) {}
+
+/// What a save, an export or a close is about ([`takes`]).
+#[derive(Clone, Copy)]
+pub(crate) enum Wanted {
+    Save,
+    SaveAs,
+    Close,
+    Design,
+}
+
+pub(crate) fn takes(_app: &mut SolveApp, _wanted: Wanted) -> bool {
+    false
+}
+
+pub(crate) fn saves(_app: &SolveApp) -> Option<bool> {
+    None
+}
+
+pub(crate) fn in_front(_app: &SolveApp) -> bool {
+    false
+}
+
+pub(crate) fn asking(_app: &SolveApp) -> bool {
+    false
+}
+
+pub(crate) fn end(_app: &mut SolveApp) {}
+
+pub(crate) fn stay(_app: &mut SolveApp) {}

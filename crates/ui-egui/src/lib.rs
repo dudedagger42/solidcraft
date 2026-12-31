@@ -6983,7 +6983,8 @@ impl SolveApp {
         edit_in_place::tick(self);
         browser_links::refresh(self, ctx, fresh_input);
         context_menu::refresh_extract_trial(self, ctx);
-        if fresh_input {
+        // Not over a board: the part edited in place behind it would be finished unseen.
+        if fresh_input && !pcbcraft::in_front(self) {
             let typing = ctx.egui_wants_keyboard_input();
             if ctx.input(|i| i.pointer.button_clicked(egui::PointerButton::Extra1) || (i.key_pressed(egui::Key::BrowserBack) && !typing)) {
                 edit_in_place::back(self);

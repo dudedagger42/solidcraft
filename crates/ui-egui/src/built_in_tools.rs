@@ -120,6 +120,17 @@ pub(crate) fn enter(app: &mut SolveApp, id: &str) -> Result<(), String> {
     if !is_on(&app.preferences, tool) {
         return Err(tr!("addins.built_in_is_off", name = solidcraft_ui_text::tr_by_id(tool.name)));
     }
+    show(app, tool)
+}
+
+/// Shows a tool that has to ask something before it or the window closes: also over an open dialog, which is
+/// there again afterwards, and when it was just turned off.
+#[cfg_attr(not(feature = "pcbcraft"), allow(dead_code, reason = "for a tool with documents of its own"))]
+pub(crate) fn show_to_ask(app: &mut SolveApp, tool: &'static Tool) -> Result<(), String> {
+    if open(app).is_some_and(|open| open.id == tool.id) { Ok(()) } else { show(app, tool) }
+}
+
+fn show(app: &mut SolveApp, tool: &'static Tool) -> Result<(), String> {
     if let Some(reason) = crate::plugin_workspaces::leave_best_effort(app) {
         app.messages.push(&reason, true, crate::now_ms());
     }
@@ -169,7 +180,7 @@ pub(crate) fn active_logo(app: &SolveApp) -> Option<egui::TextureId> {
 
 /// Leaves a tool that was turned off while its workspace is open.
 pub(crate) fn leave_if_off(app: &mut SolveApp) {
-    if open(app).is_some_and(|tool| !is_on(&app.preferences, tool)) {
+    if open(app).is_some_and(|tool| !is_on(&app.preferences, tool)) && !crate::pcbcraft::asking(app) {
         leave(app);
     }
 }

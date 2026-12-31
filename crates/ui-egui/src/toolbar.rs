@@ -1108,7 +1108,7 @@ pub fn design_clipboard(app: &SolveApp) -> bool {
 /// File owns its explicit Save/Save As/export actions and returns to the design before dispatch.
 /// A board in front hides it as well: then nothing that acts on the design may run.
 pub fn design_shown(app: &SolveApp) -> bool {
-    !app.home.open && !crate::pcbcraft::shown(app)
+    !app.home.open && !crate::pcbcraft::in_front(app)
 }
 
 /// App-bar clicks use committed history, even while a dialog has its own pick history.
@@ -1140,6 +1140,9 @@ pub(crate) fn provenance_params(app: &SolveApp) -> Value {
 }
 
 pub fn save(app: &mut SolveApp) {
+    if crate::pcbcraft::takes(app, crate::pcbcraft::Wanted::Save) {
+        return;
+    }
     if app.session.forms_prototype.is_some() {
         app.set_status(tr!(app, "forms.prototype.finish_before_save").to_owned(), true);
         return;
@@ -1171,10 +1174,16 @@ pub fn save(app: &mut SolveApp) {
 
 /// Save every open tab that is dirty and already has a writable file path.
 pub fn save_all(app: &mut SolveApp) {
+    if crate::pcbcraft::takes(app, crate::pcbcraft::Wanted::Design) {
+        return;
+    }
     crate::save_job::start_all(app);
 }
 
 pub(crate) fn save_as(app: &mut SolveApp) {
+    if crate::pcbcraft::takes(app, crate::pcbcraft::Wanted::SaveAs) {
+        return;
+    }
     // Drawing shows a drawing kept in a drawing file of its own: Save As writes that file anew.
     if crate::drawing_workspace::active(app)
         && let Some(id) = app.session.open_drawing
@@ -1236,6 +1245,9 @@ fn save_as_with_extension(app: &mut SolveApp, extension: &str) {
 }
 
 pub(crate) fn save_as_named(app: &mut SolveApp, name: &str, extension: &str) {
+    if crate::pcbcraft::takes(app, crate::pcbcraft::Wanted::SaveAs) {
+        return;
+    }
     if app.session.forms_prototype.is_some() {
         app.set_status(tr!(app, "forms.prototype.finish_before_save").to_owned(), true);
         return;
@@ -1296,6 +1308,9 @@ pub(crate) fn download_design(app: &mut SolveApp) {
 }
 
 pub(crate) fn export(app: &mut SolveApp, ext: &str) {
+    if crate::pcbcraft::takes(app, crate::pcbcraft::Wanted::Design) {
+        return;
+    }
     // These formats write bodies, and `file.export` refuses them without one: say so before
     // asking for options or a file, in its words. Not SDF: it writes the links and joints too,
     // as URDF and MJCF do, so a design without bodies has something to export.
@@ -1425,6 +1440,9 @@ impl StepOptions {
 /// Opens the options dialog `kind` of an export with extension `ext`, unless a file operation is in
 /// progress.
 fn export_options(app: &mut SolveApp, ext: &'static str, kind: crate::dialogs::Kind) {
+    if crate::pcbcraft::takes(app, crate::pcbcraft::Wanted::Design) {
+        return;
+    }
     if !FileAction::Export(ext).enabled(app) {
         return;
     }
@@ -1438,6 +1456,9 @@ fn export_options(app: &mut SolveApp, ext: &'static str, kind: crate::dialogs::K
 /// AP242 `edition` (an index into [`STEP_EDITIONS`]) and the curves of sketches. Leave the user's
 /// usual writer and assembly structure alone when the options are as they start.
 pub(crate) fn export_step(app: &mut SolveApp, named_selections: bool, pmi: bool, edition: usize, sketch_curves: bool) {
+    if crate::pcbcraft::takes(app, crate::pcbcraft::Wanted::Design) {
+        return;
+    }
     if !named_selections && !pmi && edition == 0 && !sketch_curves {
         return export_as(app, "step", None);
     }
@@ -1458,6 +1479,9 @@ pub(crate) fn export_iges(app: &mut SolveApp, sketch_curves: bool) {
 
 /// Export the curves of the sketch `id` alone, as STEP or IGES by the extension chosen.
 pub(crate) fn export_sketch(app: &mut SolveApp, id: u64) {
+    if crate::pcbcraft::takes(app, crate::pcbcraft::Wanted::Design) {
+        return;
+    }
     let name = app.session.doc.feature(id).map(|f| f.name.clone()).unwrap_or_default();
     app.pick_save(&format!("{name}.step"), &["step", "igs"], move |app, path| {
         if let Some(path) = path {
@@ -1474,6 +1498,9 @@ fn export_as(app: &mut SolveApp, ext: &str, format: Option<&str>) {
 
 /// [`export_as`], with the curves of the visible sketches when `sketch_curves` is set.
 fn export_with(app: &mut SolveApp, ext: &str, format: Option<&str>, sketch_curves: bool) {
+    if crate::pcbcraft::takes(app, crate::pcbcraft::Wanted::Design) {
+        return;
+    }
     let name = export_filename(app, ext);
     let format = format.map(str::to_string);
     // OpenUSD: the extension chosen picks binary (`.usd`, `.usdc`), text (`.usda`) or a package
@@ -4164,7 +4191,7 @@ fn shortcuts_focused(app: &mut SolveApp, ctx: &egui::Context) {
                     } else if !mods.shift && app.docs.views.len() < 2 && app.view_windows.close_current() {
                         continue;
                     } else if mods.shift || app.docs.views.len() < 2 {
-                        crate::documents::close(app, app.docs.active, false);
+                        crate::documents::close_front(app);
                     } else {
                         drop(app.run("tab.view.close", json!({})));
                     }

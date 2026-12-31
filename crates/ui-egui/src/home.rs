@@ -1488,7 +1488,7 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
         && !app.crashes.open
         && !(egui::Popup::is_any_open(ui.ctx()) || crate::ui_kit::Menu::any_open(ui.ctx()))
         && app.issue_report.draft.is_none()
-        && !crate::documents::active_is_blank(app)
+        && crate::pcbcraft::saves(app).unwrap_or_else(|| !crate::documents::active_is_blank(app))
     {
         let save_as = egui::Modifiers { command: true, shift: true, ..Default::default() };
         let action = if ui.input_mut(|input| input.consume_key(save_as, egui::Key::S)) {
@@ -1580,21 +1580,24 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
 /// SolidCraft's rail: Start, New, Open, Recover; the design's own entries; the app's.
 fn rail(app: &SolveApp) -> Vec<start_page::RailItem<'_, FileAction>> {
     let busy = app.file_picker_busy();
-    let design = !crate::documents::active_is_blank(app);
+    // With a board under this page, Save and Save As are the board's, and the rest is off.
+    let board = crate::pcbcraft::saves(app);
+    let design = board.is_none() && !crate::documents::active_is_blank(app);
+    let save = board.unwrap_or(design);
     let primary = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
     let shift = if cfg!(target_os = "macos") { "⇧" } else { "Shift+" };
     let recovery_ready = crate::recovery_ui::offer_ready(app);
     let entries = crate::recovery_ui::offered(app);
     let recover: start_page::Label<'_> =
         if entries.is_empty() { app.tr_label("Recover").into() } else { format!("{} ({})", app.tr_label("Recover"), entries.len()).into() };
-    let export = design || (crate::drawing_workspace::active(app) && app.session.open_drawing.is_some());
+    let export = design || (board.is_none() && crate::drawing_workspace::active(app) && app.session.open_drawing.is_some());
     let nav: [(&str, start_page::Label<'_>, String, Option<Section>, bool, FileAction); 12] = [
         ("home:start", app.tr_label("Start").into(), String::new(), Some(Section::Start), true, FileAction::Section(Section::Start)),
         ("home:new", app.tr_label("New").into(), format!("{primary}N"), None, true, FileAction::New("preferred")),
         ("home:open", tr!(app, "ui.open").into(), format!("{primary}O"), None, true, FileAction::Open),
         ("home:recover", recover, String::new(), Some(Section::Recovery), recovery_ready, FileAction::Section(Section::Recovery)),
-        ("home:save", tr!(app, "ui.save").into(), format!("{primary}S"), None, design, FileAction::Save),
-        ("home:save_as", tr!(app, "ui.save_as").into(), format!("{primary}{shift}S"), None, design, FileAction::SaveAs),
+        ("home:save", tr!(app, "ui.save").into(), format!("{primary}S"), None, save, FileAction::Save),
+        ("home:save_as", tr!(app, "ui.save_as").into(), format!("{primary}{shift}S"), None, save, FileAction::SaveAs),
         ("home:export", tr!(app, "home.export").into(), String::new(), Some(Section::Export), export, FileAction::Section(Section::Export)),
         ("home:properties", tr!(app, "home.properties").into(), String::new(), None, design, FileAction::Properties),
         ("home:settings", tr!(app, "home.settings").into(), format!("{primary},"), None, true, FileAction::Settings),

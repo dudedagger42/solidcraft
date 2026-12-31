@@ -116,6 +116,15 @@ impl Window {
         self.click(at)
     }
 
+    /// Presses `name` and stops before the frame in which PCBCraft would do what it was asked: Save As opens the
+    /// system's dialog there.
+    fn press_handle(&mut self, name: &str) -> Outcome {
+        let at = rect_of(name).ok_or_else(|| format!("SolidCraft shows no `{name}`"))?.center();
+        self.frame(vec![Event::PointerMoved(at)])?;
+        self.frame(vec![button(at, true)])?;
+        self.frame(vec![button(at, false)])
+    }
+
     fn click_handle(&mut self, name: &str) -> Outcome {
         let at = rect_of(name).ok_or_else(|| format!("SolidCraft shows no `{name}`"))?.center();
         self.click(at)
@@ -516,6 +525,9 @@ fn an_agent_edits_a_board_and_puts_it_into_the_design() -> Outcome {
     assert_eq!(window.hosted()?.app().session().project().ok_or("no project")?.name, name);
     let refused = window.agent("pcbcraft.execute", json!({"command": "no.such_command"}))?.unwrap_err();
     assert!(refused.starts_with("pcbcraft.execute: ") && refused.contains('['), "{refused}");
+    let archive = json!({"command": "file.archive_folder", "params": {"path": folder.join("a.pc").to_string_lossy(), "trash_source": true}});
+    let refused = window.agent("pcbcraft.execute", archive)?.unwrap_err();
+    assert!(refused.contains("Trash") && !folder.join("a.pc").exists(), "{refused}");
 
     // A board without a finished thickness is refused, not guessed; else it is one undo step of the design.
     match window.agent("pcbcraft.to_design", json!({"components": false}))? {
@@ -529,5 +541,173 @@ fn an_agent_edits_a_board_and_puts_it_into_the_design() -> Outcome {
             assert_eq!(window.h.app.session.undo.len(), steps);
         }
     }
+    Ok(())
+}
+
+/// Board in front, then the start page over it: each way to save or export from there. None writes or asks
+/// about the design, and Save saves the board.
+#[test]
+fn nothing_on_the_start_page_saves_the_design_behind_a_board() -> Outcome {
+    use solidcraft_ui_egui::toolbar::{self, FileAction};
+    type Way = fn(&mut Window) -> Outcome;
+    let (folder, project) = board_in("start-page")?;
+    let design = folder.join("design.solidcraft");
+    let mut window = Window::new();
+    window.make_design(&design)?;
+    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = asked.clone();
+    window.h.app.services.pick_save = Some(Box::new(move |_, _| {
+        count.set(count.get() + 1);
+        Box::pin(std::future::ready(None))
+    }));
+    let design_file = std::fs::read(&design)?;
+    let steps = window.h.app.session.undo.len();
+    window.open_board(&project)?;
+
+    let saves: [(&str, Way); 5] = [
+        ("the page's key", |window| window.key(Key::S, CTRL)),
+        ("the page's row", |window| window.click_handle("home:save")),
+        ("the File action", |window| {
+            FileAction::Save.run(&mut window.h.app);
+            window.settle()
+        }),
+        ("the save itself", |window| {
+            toolbar::save(&mut window.h.app);
+            window.settle()
+        }),
+        ("the command", |window| {
+            window.h.app.start("file.save");
+            window.settle()
+        }),
+    ];
+    for (way, save) in saves {
+        window.move_a_part()?;
+        let board_file = std::fs::read(&project)?;
+        window.h.app.home.open = true;
+        window.settle()?;
+        save(&mut window)?;
+        window.until(way, |_| std::fs::read(&project).is_ok_and(|new| new != board_file))?;
+        window.until(way, |window| window.hosted().is_ok_and(|hosted| !hosted.unsaved()))?;
+        assert_eq!(window.workspace(), PCBCRAFT, "{way}: the saved board is not in view");
+        assert_eq!(std::fs::read(&design)?, design_file, "{way} wrote the design");
+        assert!(window.h.app.session.is_dirty(), "{way}: the design counts as saved");
+    }
+
+    // Save As and exports: the system's dialog may not open for the design. For the board it is not waited for.
+    // The page keeps the section it showed for the design, with its export tiles.
+    window.click_handle("tab:design:0")?;
+    window.h.app.home.open = true;
+    window.settle()?;
+    window.click_handle("home:export")?;
+    window.click_handle("tab:design:1")?;
+    let others: [(&str, Way); 11] = [
+        ("an export tile", |window| window.click_handle("home:export:step")),
+        ("the JSON tile", |window| window.click_handle("home:export:json")),
+        ("Save As by key", |window| {
+            let modifiers = Modifiers { shift: true, ..CTRL };
+            window.frame(vec![
+                Event::ModifiersChanged(modifiers),
+                Event::Key { key: Key::S, physical_key: Some(Key::S), pressed: true, repeat: false, modifiers },
+            ])
+        }),
+        ("Save As by row", |window| window.press_handle("home:save_as")),
+        ("Save As by action", |window| {
+            FileAction::SaveAs.run(&mut window.h.app);
+            Ok(())
+        }),
+        ("Save All", |window| {
+            toolbar::save_all(&mut window.h.app);
+            Ok(())
+        }),
+        ("an export", |window| {
+            FileAction::Export("step").run(&mut window.h.app);
+            Ok(())
+        }),
+        ("a JSON copy", |window| {
+            FileAction::SaveJson.run(&mut window.h.app);
+            Ok(())
+        }),
+        ("a mesh", |window| {
+            window.h.app.start("file.save_mesh");
+            Ok(())
+        }),
+        ("an export command", |window| {
+            window.h.app.start("file.export_step");
+            Ok(())
+        }),
+        ("Revert", |window| {
+            solidcraft_ui_egui::documents::revert(&mut window.h.app);
+            Ok(())
+        }),
+    ];
+    for (way, run) in others {
+        window.h.app.home.open = true;
+        window.settle()?;
+        run(&mut window)?;
+        window.hosted()?.forget();
+        window.key(Key::Escape, Modifiers::NONE)?;
+        assert_eq!(asked.get(), 0, "{way} asked where to write the design");
+        assert!(window.h.app.dialog.is_none(), "{way} opened a dialog of the design");
+        assert_eq!(std::fs::read(&design)?, design_file, "{way} wrote the design");
+        assert_eq!((window.h.app.session.undo.len(), window.h.app.session.is_dirty()), (steps, true), "{way} changed the design");
+    }
+
+    // From a design's tab the page is the design's again.
+    window.click_handle("tab:design:0")?;
+    let board_file = std::fs::read(&project)?;
+    window.h.app.home.open = true;
+    window.settle()?;
+    window.key(Key::S, CTRL)?;
+    window.until("the design is saved", |window| !window.h.app.session.is_dirty())?;
+    assert_ne!(std::fs::read(&design)?, design_file);
+    assert_eq!(std::fs::read(&project)?, board_file, "the design's Save wrote the board");
+    Ok(())
+}
+
+/// Turned off or with a tool open in the design, PCBCraft still shows its question, and Cancel keeps everything.
+#[test]
+fn the_question_about_a_board_is_always_shown() -> Outcome {
+    let (_, project) = board_in("question")?;
+    let mut window = Window::new();
+    window.settle()?;
+    window.box_of(12)?;
+    window.h.app.session.discard_unsaved();
+    window.open_board(&project)?;
+    window.move_a_part()?;
+    let board_file = std::fs::read(&project)?;
+
+    // Quit from the design, with a tool open there.
+    window.click_handle("tab:design:0")?;
+    window.h.app.start("solid.fillet");
+    window.settle()?;
+    assert!(window.h.app.dialog.is_some(), "no tool is open");
+    solidcraft_ui_egui::documents::request_quit(&mut window.h.app);
+    window.settle()?;
+    assert_eq!(window.workspace(), PCBCRAFT);
+    window.picture("question-1-tool.png")?;
+    window.click_label("Cancel")?;
+    assert!(!window.h.app.quit_requested && window.hosted()?.unsaved());
+    window.click_handle("tab:design:0")?;
+    assert!(window.h.app.dialog.is_some(), "the open tool was lost");
+    window.key(Key::Escape, Modifiers::NONE)?;
+
+    // Turned off in Preferences, with the design in front and with the board in front.
+    for front in ["tab:design:0", "tab:design:1"] {
+        window.click_handle(front)?;
+        window.h.app.preferences.built_in_tools.insert(PCBCRAFT.to_owned(), false);
+        window.settle()?;
+        assert_eq!(window.workspace(), PCBCRAFT, "{front}: the question is not in view");
+        window.click_label("Cancel")?;
+        assert!(window.hosted()?.unsaved(), "{front}: the changes are gone");
+        assert_eq!(window.h.app.preferences.built_in_tools.get(PCBCRAFT), Some(&true), "{front}: off, with a board open");
+    }
+    // Off and quitting at once.
+    window.h.app.preferences.built_in_tools.insert(PCBCRAFT.to_owned(), false);
+    solidcraft_ui_egui::documents::request_quit(&mut window.h.app);
+    window.settle()?;
+    assert_eq!(window.workspace(), PCBCRAFT);
+    window.click_label("Don't Save")?;
+    window.until("SolidCraft closes", |window| window.h.app.quit_requested)?;
+    assert_eq!(std::fs::read(&project)?, board_file);
     Ok(())
 }

@@ -575,8 +575,9 @@ impl Documents {
     }
 
     /// Whether a question about a design's changes is on screen, which is drawn over the design.
+    #[cfg_attr(not(feature = "pcbcraft"), allow(dead_code, reason = "only a board can be over a design"))]
     pub(crate) fn asks_about_design(&self) -> bool {
-        self.closing.is_some() || self.closing_busy.is_some() || self.group.is_some()
+        self.closing.is_some() || self.closing_busy.is_some() || self.group.is_some() || self.reverting
     }
 
     /// Whether a close, busy-assistant close, quit, batch-close, or grouped-save prompt is active.
@@ -3948,6 +3949,14 @@ pub fn close(app: &mut SolveApp, i: usize, force: bool) {
     close_with_next(app, i, force, force, None);
 }
 
+/// Close the document in front, as its key and its menu row do: the design shown, or the board over it.
+pub(crate) fn close_front(app: &mut SolveApp) {
+    if crate::pcbcraft::takes(app, crate::pcbcraft::Wanted::Close) {
+        return;
+    }
+    close(app, app.docs.active, false);
+}
+
 /// Close the tab at `at` that was opened for a request, with nothing asked. A question that waits for
 /// an answer about another tab stays, and stays about that tab.
 fn close_opened(app: &mut SolveApp, at: usize) {
@@ -4391,9 +4400,11 @@ fn quit_step(app: &mut SolveApp) {
                 let uid = app.session.uid;
                 if !crate::recovery_ui::settle_kept_copy(app, uid) {
                     app.docs.quitting = None;
+                    crate::pcbcraft::stay(app);
                     return;
                 }
             }
+            crate::pcbcraft::end(app);
             for i in skip {
                 switch(app, i);
                 app.take_release();
@@ -5043,6 +5054,7 @@ fn tab_menu(text: &TabMenuText) -> Vec<crate::ui_kit::Item> {
 }
 
 /// A tab after the designs' that is no design: what the strip shows of it.
+#[cfg_attr(not(feature = "pcbcraft"), allow(dead_code, reason = "nothing makes one without a board"))]
 pub(crate) struct ExtraTab {
     pub name: String,
     pub place: String,
@@ -5641,6 +5653,9 @@ pub enum Answer {
 /// File > Revert to Saved: read the active design again from the file it was opened or saved as.
 /// With unsaved changes it asks first ([`revert_prompt`]), as they cannot be undone afterwards.
 pub fn revert(app: &mut SolveApp) {
+    if crate::pcbcraft::takes(app, crate::pcbcraft::Wanted::Design) {
+        return;
+    }
     if app.session.path.is_none() {
         return;
     }

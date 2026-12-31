@@ -183,12 +183,18 @@ fn guide(_: &mut SolveApp, _: &Value) -> Answer {
     Answer::Now(Ok(json!({"here": here, "guide": agent::guide()})))
 }
 
-/// Takes the file away again, whatever became of it.
-struct Handover(std::path::PathBuf);
+/// Ends with the command: takes the file away again, and takes back an insert that has not happened yet.
+struct Handover {
+    folder: std::path::PathBuf,
+    ticket: Option<std::sync::Arc<solidcraft_control::Ticket>>,
+}
 
 impl Drop for Handover {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        if let Some(ticket) = &self.ticket {
+            ticket.cancel();
+        }
+        let _ = std::fs::remove_dir_all(&self.folder);
     }
 }
 
@@ -248,13 +254,14 @@ fn insert(app: &mut SolveApp, name: &str, step: &[u8]) -> Result<(std::sync::mps
     let failed = |e: std::io::Error| format!("the board's file could not be written: {e}");
     let folder = std::env::temp_dir().join(format!("solidcraft-board-{}-{}", std::process::id(), crate::now_ms() as u64));
     std::fs::create_dir_all(&folder).map_err(failed)?;
-    let file = Handover(folder);
+    let mut file = Handover { folder, ticket: None };
     // The new component is named after the file.
     let safe: String = name.chars().map(|c| if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_') { c } else { '_' }).take(60).collect();
-    let path = file.0.join(format!("{}.step", if safe.trim().is_empty() { "Board" } else { safe.trim() }));
+    let path = file.folder.join(format!("{}.step", if safe.trim().is_empty() { "Board" } else { safe.trim() }));
     std::fs::write(&path, step).map_err(failed)?;
     let params = json!({"path": path.to_string_lossy(), "link": false});
     let (request, reply) = crate::control::ControlRequest::new("engine.execute", json!({"command": "file.insert_step", "params": params}));
+    file.ticket = Some(request.ticket.clone());
     match crate::file_load::control(app, request) {
         None => Ok((reply, file)),
         Some(_) => Err("SolidCraft cannot insert a file now".to_owned()),

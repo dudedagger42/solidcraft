@@ -949,6 +949,7 @@ fn finish_with(app: &mut SolveApp, save: bool) -> Result<bool, String> {
         app.edit_in_place.restored_for_save = activated;
         app.edit_in_place.finish_save_succeeded = false;
         app.edit_in_place.finish_after_save = Some(part);
+        crate::pcbcraft::step_back(app);
         crate::toolbar::save(app);
         return Ok(false);
     }
@@ -971,6 +972,7 @@ fn finish_with(app: &mut SolveApp, save: bool) -> Result<bool, String> {
             app.edit_in_place.restored_for_save = activated;
             app.edit_in_place.finish_save_succeeded = false;
             app.edit_in_place.finish_after_save = Some(part);
+            crate::pcbcraft::step_back(app);
             crate::toolbar::save(app);
             return Ok(false);
         }

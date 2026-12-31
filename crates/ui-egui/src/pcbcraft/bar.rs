@@ -5,7 +5,7 @@
 //! ([`pcbcraft_app::host::Bar`]), so in a library item's editor Save and Undo are that item's.
 use pcbcraft_app::host::{MenuIcon, Row, View, WorkspaceIcon};
 
-use super::{After, ID, TOOL, shown};
+use super::{After, ID, TOOL, in_front, shown};
 use crate::SolveApp;
 use crate::app_bar::TabAction;
 use crate::documents::ExtraTab;
@@ -57,15 +57,25 @@ fn find(rows: &[Row], of: &impl Fn(&Row) -> bool) -> Option<Row> {
 /// What `wanted` is while the board is in front: `None` when it is not about a document,
 /// `Some(None)` when it cannot be done there, else PCBCraft's row.
 pub(crate) fn file_action(app: &SolveApp, wanted: &FileAction) -> Option<Option<String>> {
-    if !shown(app) {
+    if !in_front(app) {
         return None;
+    }
+    // The start page covers the board: what makes or opens a design is that page's.
+    if app.home.open {
+        match wanted {
+            FileAction::Save | FileAction::SaveAs => {}
+            FileAction::New | FileAction::NewPart | FileAction::NewAssembly | FileAction::NewDrawingFile | FileAction::Open => return None,
+            FileAction::OpenRecent(_) | FileAction::ClearRecent => return None,
+            FileAction::Settings | FileAction::Shortcuts | FileAction::AgentChat | FileAction::Quit => return None,
+            _ => return Some(None),
+        }
     }
     let menus = || app.pcbcraft.hosted.as_ref().map(|hosted| hosted.bar().menus).unwrap_or_default();
     let row = match wanted {
         FileAction::Save => action(app, Action::Save),
         FileAction::Undo => action(app, Action::Undo),
         FileAction::Redo => action(app, Action::Redo),
-        FileAction::SaveAs => find(&menus(), &|row: &Row| row.id == "file:save_as"),
+        FileAction::SaveAs => save_as_row(app),
         FileAction::New => find(&menus(), &|row: &Row| matches!(row.icon, Some(MenuIcon::New))),
         FileAction::Open => find(&menus(), &|row: &Row| matches!(row.icon, Some(MenuIcon::Open))),
         FileAction::OpenRecent(_)
@@ -79,26 +89,79 @@ pub(crate) fn file_action(app: &SolveApp, wanted: &FileAction) -> Option<Option<
     Some(row.filter(|row| row.enabled).map(|row| row.id))
 }
 
-/// Presses PCBCraft's row `id`, if the board is still in front.
+/// Presses PCBCraft's row `id`, if the board is still in front. The start page over it goes, or nothing would press it.
 pub(crate) fn ask(app: &mut SolveApp, id: &str) {
-    if shown(app)
+    if in_front(app)
         && let Some(hosted) = &mut app.pcbcraft.hosted
     {
+        app.home.open = false;
         hosted.ask(id);
     }
+}
+
+/// What [`takes`] is asked about.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Wanted {
+    Save,
+    SaveAs,
+    Close,
+    /// What only a design has: an export, Revert, Save All.
+    Design,
+}
+
+/// The gate every save, export and close of the document in front goes through, in the functions that do it, so
+/// no way in can miss it. True when the board is in front, also under the start page: it is done
+/// to the board then, or refused, and the design behind it is left alone.
+///
+/// What is about a design that is not in front brings it there first ([`super::step_back`]).
+pub(crate) fn takes(app: &mut SolveApp, wanted: Wanted) -> bool {
+    if !in_front(app) {
+        return false;
+    }
+    let row = match wanted {
+        Wanted::Save => action(app, Action::Save),
+        Wanted::SaveAs => save_as_row(app),
+        Wanted::Close => {
+            begin_close(app);
+            return true;
+        }
+        Wanted::Design => None,
+    };
+    match row {
+        // PCBCraft decides in its next frame whether it can be done: this row may be older than the board.
+        Some(row) => ask(app, &row.id),
+        None => {
+            app.home.open = false;
+            let why = if wanted == Wanted::Design { tr!("pcbcraft.design_behind") } else { tr!("pcbcraft.nothing_to_save") };
+            app.set_status(why.to_owned(), true);
+        }
+    }
+    true
+}
+
+/// Whether Save has something to save while the board is in front; `None`: the design is.
+pub(crate) fn saves(app: &SolveApp) -> Option<bool> {
+    in_front(app).then(|| action(app, Action::Save).is_some())
+}
+
+fn save_as_row(app: &SolveApp) -> Option<Row> {
+    let menus = app.pcbcraft.hosted.as_ref()?.bar().menus;
+    find(&menus, &|row: &Row| row.id == "file:save_as")
 }
 
 /// A command started while the board is in front: its Undo, Redo and Save are the board's, and the
 /// design behind it takes none. False for those that are about the window.
 pub(crate) fn start(app: &mut SolveApp, id: &str) -> bool {
-    if !shown(app) {
+    if !in_front(app) {
         return false;
     }
     let wanted = match id {
+        "file.save" => return takes(app, Wanted::Save),
+        "file.save_as" => return takes(app, Wanted::SaveAs),
+        // The start page's own.
+        "file.new" if app.home.open => return false,
         "edit.undo" => FileAction::Undo,
         "edit.redo" => FileAction::Redo,
-        "file.save" => FileAction::Save,
-        "file.save_as" => FileAction::SaveAs,
         // About the window, not about a document.
         "ui.palette" | "ui.assistant" | "ui.appBarCustomize" | "ui.appBarReset" => return false,
         id if id.starts_with("ui.workspace.") => return false,
@@ -184,7 +247,9 @@ pub(crate) fn file_rows(app: &SolveApp) -> Option<Vec<Item>> {
 /// Runs a File row while the board is in front, or one of PCBCraft's. False: it is the window's own.
 pub(crate) fn run_file_row(app: &mut SolveApp, id: &str) -> bool {
     if let Some(id) = id.strip_prefix(OURS) {
-        ask(app, id);
+        if shown(app) {
+            ask(app, id);
+        }
         return true;
     }
     let windows_own = matches!(id, "settings" | "shortcuts" | "quit" | "clear_recent" | "plugins.preferences" | "ui.appBarCustomize" | "install");
