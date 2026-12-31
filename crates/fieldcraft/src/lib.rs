@@ -14,6 +14,7 @@
 #![forbid(unsafe_code)]
 
 mod job;
+mod names;
 mod outcome;
 pub mod simulations;
 mod study;

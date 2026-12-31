@@ -17,7 +17,7 @@ pub(super) struct Duct;
 
 const STEP: &str = "Duct";
 /// The wall around the air, as an obstacle.
-const WALL: &str = "Wall around the duct";
+const WALL: &str = "Duct_wall";
 
 /// How often the air passes through, and how often its friction reaches the middle: the longer counts,
 /// but in fast air friction would take hundreds of passes to get there.
