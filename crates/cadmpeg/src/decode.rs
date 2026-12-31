@@ -154,29 +154,32 @@ pub(crate) fn hide_binders(ir: &mut CadIr) {
 
 /// Leave out the shape a FreeCAD storey or building keeps of its own: all its members' shapes
 /// together, which FreeCAD does not show beside them (#45427). Such a group is an
-/// `App::GeometryPython` object with its members in `Group`. One keeps its shape when its members
-/// bring nothing into the model, or when one is a link to a shape that is not in the model (in
-/// another file): the storey's is the only one there. A shown link to a storey shows that shape,
+/// `App::GeometryPython` object with its members in `Group`, some of them in folders. One keeps its
+/// shape when its members bring nothing into the model, or when one is a link that brings nothing
+/// (to a part in another file): the storey's shape is the only one there. A shown link to a storey shows that shape,
 /// so there the storey's own place goes and the shape stays.
 pub(crate) fn hide_storey_copies(ir: &mut CadIr) {
     use std::collections::{HashMap, HashSet};
     const OBJECT: &str = "fcstd:native:object#";
-    let mut storeys: HashMap<String, Vec<String>> = HashMap::new();
+    // The storeys and folders with their members, the folders, and the links.
+    let mut groups: HashMap<String, Vec<String>> = HashMap::new();
+    let mut folders: HashSet<String> = HashSet::new();
     let mut links: HashSet<String> = HashSet::new();
     for r in ir.native.namespace("fcstd").and_then(|n| n.arenas().get("objects")).into_iter().flatten() {
         let (Some(name), Some(kind)) = (r.id().strip_prefix(OBJECT), r.field("type_name")) else { continue };
-        match kind.as_str() {
-            Some("App::GeometryPython") => {
-                let members = r.field("raw_xml").and_then(|xml| xml.as_str().map(group_members)).unwrap_or_default();
-                storeys.insert(name.to_string(), members);
-            }
-            Some("App::Link") => {
-                links.insert(name.to_string());
-            }
-            _ => {}
+        let kind = kind.as_str().unwrap_or_default();
+        let folder = kind.starts_with("App::DocumentObjectGroup");
+        if folder || kind == "App::GeometryPython" {
+            let members = r.field("raw_xml").and_then(|xml| xml.as_str().map(group_members)).unwrap_or_default();
+            groups.insert(name.to_string(), members);
+        }
+        if folder {
+            folders.insert(name.to_string());
+        } else if kind == "App::Link" {
+            links.insert(name.to_string());
         }
     }
-    if storeys.is_empty() {
+    if groups.len() == folders.len() {
         return;
     }
     let object = |id: &str| id.strip_prefix("fcstd:model:body#").and_then(|rest| rest.split(':').next()).map(str::to_string);
@@ -197,29 +200,40 @@ pub(crate) fn hide_storey_copies(ir: &mut CadIr) {
     }
     let mut there = with_body.clone();
     there.extend(ir.model.occurrences.iter().filter(|o| filled.contains(o.prototype.as_str())).filter_map(|o| native(o.native_ref.as_ref()?)));
-    // The storeys that hold a copy: from the members that are there up to every storey above. A
-    // storey whose own shape stays counts as such a member too.
     let mut within: HashMap<&str, Vec<&str>> = HashMap::new();
-    for (storey, members) in &storeys {
+    for (group, members) in &groups {
         for member in members {
-            within.entry(member.as_str()).or_default().push(storey.as_str());
+            within.entry(member.as_str()).or_default().push(group.as_str());
         }
     }
-    let keeps = |storey: &str, members: &[String]| {
-        with_body.contains(storey)
-            && (members.iter().any(|m| links.contains(m) && !there.contains(m))
-                || !members.iter().any(|m| there.contains(m) || storeys.contains_key(m)))
-    };
-    let kept: HashSet<&str> = storeys.iter().filter(|(storey, members)| keeps(storey, members)).map(|(storey, _)| storey.as_str()).collect();
-    let mut next: Vec<&str> = there.iter().map(String::as_str).filter(|o| !storeys.contains_key(*o)).chain(kept.iter().copied()).collect();
-    let mut copies: HashSet<String> = HashSet::new();
+    // The storeys whose own shape stays: with nothing in them that could be there, or with a link
+    // that brings nothing, in a folder or in a storey with no shape too.
+    let empty = |members: &[String]| !members.iter().any(|m| there.contains(m) || groups.contains_key(m));
+    let mut kept: HashSet<&str> =
+        groups.iter().filter(|(group, members)| with_body.contains(*group) && empty(members)).map(|(group, _)| group.as_str()).collect();
+    let mut next: Vec<&str> = links.iter().filter(|link| !there.contains(*link)).map(String::as_str).collect();
+    let mut passed: HashSet<&str> = HashSet::new();
     while let Some(member) = next.pop() {
-        for storey in within.get(member).into_iter().flatten().copied() {
-            if !kept.contains(storey) && copies.insert(storey.to_string()) {
-                next.push(storey);
+        for group in within.get(member).into_iter().flatten().copied() {
+            if with_body.contains(group) {
+                kept.insert(group);
+            } else if passed.insert(group) {
+                next.push(group);
             }
         }
     }
+    // The storeys that hold a copy: from the members that are there up to every storey above. A
+    // storey whose own shape stays counts as such a member too.
+    let mut next: Vec<&str> = there.iter().map(String::as_str).filter(|o| !groups.contains_key(*o)).chain(kept.iter().copied()).collect();
+    let mut copies: HashSet<String> = HashSet::new();
+    while let Some(member) = next.pop() {
+        for group in within.get(member).into_iter().flatten().copied() {
+            if !kept.contains(group) && copies.insert(group.to_string()) {
+                next.push(group);
+            }
+        }
+    }
+    copies.retain(|group| !folders.contains(group));
     // Where the storeys with a copy are placed: by themselves, and by the links that show them.
     let own: HashMap<&str, String> =
         ir.model.product_definitions.iter().filter_map(|d| Some((d.id.as_str(), native(d.native_ref.as_ref()?)?))).collect();

@@ -1,9 +1,9 @@
 # Writes storey.FCStd and linked_storey.FCStd in plain Python (no FreeCAD): the objects a FreeCAD
 # BIM file holds for walls in a storey (`App::GeometryPython`, its members in `Group`), cut down
 # to boxes. A storey or building stores all its members' shapes together as its own shape.
-# storey: WallA (10 x 10 x 10 mm) and WallB (10 x 10 x 20 mm, 20 mm along x) in the storey Ground,
-# Ground in the building House, and Spare, a storey with a 10 x 10 x 5 mm shape and no members.
-# linked_storey: the same walls and Ground, and a link that shows Ground again 50 mm along y.
+# storey: WallA (10 x 10 x 10 mm) and WallB (10 x 10 x 20 mm, 20 mm along x) in the folder Walls,
+# that in the storey Ground, Ground in the building House, and Spare, a storey with a 10 x 10 x 5 mm shape and no members.
+# linked_storey: the same walls in Ground with no folder, and a link that shows Ground again 50 mm along y.
 # Run from this directory: `python make_storey_fcstd.py`.
 import zipfile
 
@@ -87,10 +87,11 @@ def write(file, objects):
 
 WALL, STOREY = "Part::Feature", "App::GeometryPython"
 A, B = (0, 10), (20, 20)
-walls = [("WallA", WALL, [A], None, []), ("WallB", WALL, [B], None, []), ("Ground", STOREY, [A, B], ["WallA", "WallB"], [])]
-write("storey.FCStd", [*walls, ("House", STOREY, [A, B], ["Ground"], []), ("Spare", STOREY, [(60, 5)], [], [])])
+walls = [("WallA", WALL, [A], None, []), ("WallB", WALL, [B], None, [])]
+folder = ("Walls", "App::DocumentObjectGroup", None, ["WallA", "WallB"], [])
+write("storey.FCStd", [*walls, folder, ("Ground", STOREY, [A, B], ["Walls"], []), ("House", STOREY, [A, B], ["Ground"], []), ("Spare", STOREY, [(60, 5)], [], [])])
 link = [
     prop("LinkedObject", "App::PropertyXLink", '<XLink file="" stamp="" name="Ground"/>'),
     prop("LinkPlacement", "App::PropertyPlacement", '<PropertyPlacement Px="0" Py="50" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1" A="0" Ox="0" Oy="0" Oz="1"/>'),
 ]
-write("linked_storey.FCStd", [*walls, ("Link", "App::Link", None, None, link)])
+write("linked_storey.FCStd", [*walls, ("Ground", STOREY, [A, B], ["WallA", "WallB"], []), ("Link", "App::Link", None, None, link)])

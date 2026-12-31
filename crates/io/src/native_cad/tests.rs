@@ -37,7 +37,7 @@ const KNOB_FCSTD: &[u8] = include_bytes!("fixtures/knob.FCStd");
 /// repeated about Z and along X, a shape binder and filleted corners (`fixtures/make_plate_fcstd.py`,
 /// FreeCAD 26.3).
 const PLATE_FCSTD: &[u8] = include_bytes!("fixtures/plate.FCStd");
-/// Walls in a storey in a building, and a storey with a shape and no members
+/// Walls in a folder in a storey in a building, and a storey with a shape and no members
 /// (`fixtures/make_storey_fcstd.py`).
 const STOREY_FCSTD: &[u8] = include_bytes!("fixtures/storey.FCStd");
 /// The same walls in a storey, and a link that shows the storey again 50 mm along y.
@@ -802,7 +802,7 @@ fn freecad_shown_tip_and_binders_are_not_imported_twice() {
 
 /// A FreeCAD storey or building stores all its members' shapes together as a shape of its own,
 /// which FreeCAD does not show beside them: only the members come in, once (#45427). House holds
-/// the storey Ground, which holds two walls of 10 x 10 x 10 and 10 x 10 x 20 mm; the storey Spare
+/// the storey Ground, which holds a folder with two walls of 10 x 10 x 10 and 10 x 10 x 20 mm; the storey Spare
 /// lists nothing, so its own 10 x 10 x 5 mm shape stays.
 #[test]
 fn a_freecad_storeys_copy_of_its_members_is_not_imported() {
