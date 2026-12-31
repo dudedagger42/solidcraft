@@ -4296,6 +4296,22 @@ fn sheet_eval_ending(
                 Some(copied) => place.iter().map(|&k| copied.get(k).copied().unwrap_or(ends)).collect(),
                 None => picked.iter().map(|edge| ends.at(edge, &picked)).collect(),
             };
+            // Set-backs or extensions that no end takes, the edges closing a ring, would otherwise be
+            // left out without a word (#44780). A copy says nothing: its source has.
+            let given = |v: (f64, f64)| v.0 > 0.0 || v.1 > 0.0;
+            for (what, idle) in [
+                ("set-backs", given(ends.setback) && !own_ends.iter().any(|e| given(e.setback))),
+                ("extensions", given(ends.extension) && !own_ends.iter().any(|e| given(e.extension))),
+            ] {
+                if idle && copied.is_none() {
+                    append_warning(
+                        warning,
+                        format!(
+                            "the {what} are not used: every end of the feature's edges meets another of its edges, and such a corner closes as without them"
+                        ),
+                    );
+                }
+            }
             // Where two of the edges meet at an inside corner (a hole's, or one the outline turns
             // in at), their flanges laid flat would run into each other: a slit along the corner's
             // bisector parts them first, deeper than any of their bends' tangent lines lie inside
