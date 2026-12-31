@@ -15,7 +15,7 @@ use cad_values::Vec3;
 use serde_json::{Value, json};
 use solidcraft_engine::Session;
 use solidcraft_engine::doc::config::RowKey;
-use solidcraft_engine::doc::{Document, Mat, apply_point, mat_inverse, mat_mul};
+use solidcraft_engine::doc::{Document, IDENTITY, Mat, apply_point, mat_inverse, mat_mul};
 use solidcraft_engine::geom::{Aabb3, MeshGeom};
 use solidcraft_engine::io::design_lock::FileStamp;
 
@@ -298,11 +298,39 @@ fn add_transformed_bounds(bounds: &mut Aabb3, local: &Aabb3, m: &Mat) {
     }
 }
 
-/// The bodies of `session` around its linked component `component`, in that component's frame
-/// at `placement`: how many, their grouped instanced meshes and their extent. `None` when the
-/// placement is gone.
+/// Where the design of the linked component `component` lies in that component's frame: moved as
+/// Moves in the assembly moved its bodies (#45590). Bodies moved apart have no one place: the
+/// design then lies where the component does. So does a linked assembly that has bodies in parts
+/// of its own, which a Move of its other bodies leaves where they are.
+fn design_in_component(session: &Session, component: u64) -> Mat {
+    let Some(link) = session.doc.links.get(&component) else { return IDENTITY };
+    let state = session.model.state();
+    let mut first: Option<Mat> = None;
+    for b in state.bodies.iter().filter(|b| b.feature == link.feature) {
+        let owner = session.doc.model_body_component(b);
+        if owner != component {
+            if link.tree.as_ref().is_some_and(|tree| tree.components.values().any(|part| *part == owner)) {
+                return IDENTITY;
+            }
+            continue;
+        }
+        let place = session.doc.model_body_offset(b).map_or_else(|| b.support_frame(), |offset| mat_mul(offset, &b.support_frame()));
+        // Bodies moved alike in separate steps can differ by rounding.
+        let alike = |other: &Mat| place.iter().flatten().zip(other.iter().flatten()).all(|(a, b)| (a - b).abs() <= 1e-9);
+        if first.as_ref().is_some_and(|first| !alike(first)) {
+            return IDENTITY;
+        }
+        first.get_or_insert(place);
+    }
+    first.filter(|_| component == u64::MAX).unwrap_or(IDENTITY)
+}
+
+/// The bodies of `session` around its linked component `component`, in the frame of the design
+/// it is linked to, at `placement`: how many, their grouped instanced meshes and their extent.
+/// `None` when the placement is gone.
 fn snapshot(session: &Session, component: u64, placement: &[u64]) -> Option<(usize, Vec<ContextMesh>, Aabb3)> {
-    let frame = session.occurrence_placement(placement).ok().and_then(|p| mat_inverse(&p.world))?;
+    let placed = session.occurrence_placement(placement).ok()?.world;
+    let frame = mat_inverse(&mat_mul(&placed, &design_in_component(session, component)))?;
     let world = crate::open_meshing::session_world(session);
     let (mut bodies, mut meshes, mut bounds) = (0, Vec::<ContextMesh>::new(), Aabb3::default());
     let mut by_mesh: HashMap<usize, (Arc<solidcraft_engine::geom::Mesh>, Aabb3, Option<usize>)> = HashMap::new();
