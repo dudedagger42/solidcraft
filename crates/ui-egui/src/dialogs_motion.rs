@@ -1773,7 +1773,15 @@ pub fn commands(app: &SolveApp, k: &Mo, inputs: &[SelInput]) -> Result<Vec<(Stri
             let mut occs: Vec<u64> = Vec::new();
             for x in inputs.first().map(|i| i.items.as_slice()).unwrap_or(&[]) {
                 if let solidcraft_engine::Sel::Body { name } = x
-                    && let Some(o) = placements.full_path(name).and_then(|path| path.last().copied())
+                    && let Some(o) = placements.full_path(name).and_then(|path| {
+                        app.session
+                            .doc
+                            .occurrences
+                            .iter()
+                            .find(|o| Some(&o.id) == path.last())
+                            .and_then(|o| app.session.doc.occurrence_of(o.component))
+                            .map(|o| o.id)
+                    })
                     && !occs.contains(&o)
                 {
                     occs.push(o);
