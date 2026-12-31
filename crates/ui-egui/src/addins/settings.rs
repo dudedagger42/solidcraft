@@ -391,7 +391,7 @@ fn card(app: &mut SolveApp, ui: &mut egui::Ui, d: &Discovered, m: &Manifest) -> 
     let yes = app.addins.failed.get(id).and_then(|f| f.yes).filter(|_| app.addins.settings.developer_addins);
     let removing = app.addins.page.removing.as_deref() == Some(id);
     // One folder of a root: a root that is itself an add-in is the user's own to move.
-    let removable = d.dir.parent().is_some_and(|parent| app.addins.roots.iter().any(|root| root == parent));
+    let removable = !is_removed(app, id) && d.dir.parent().is_some_and(|parent| app.addins.roots.iter().any(|root| root == parent));
     let mut per = app.addins.settings.of(id);
     let mut on = per.enabled;
     let labels =
@@ -501,13 +501,27 @@ pub(super) struct Removal {
     dir: PathBuf,
     /// When it was first tried.
     since: Option<Instant>,
+    /// Its choices, for when the folder cannot be moved.
+    was: PerAddin,
 }
 
-/// Stops the add-in, then moves its folder away. It does not start again meanwhile.
+/// Whether the add-in is on its way out.
+pub(super) fn is_removed(app: &SolveApp, id: &str) -> bool {
+    app.addins.removals.iter().any(|removal| removal.id == id)
+}
+
+/// Stops the add-in, then moves its folder away. It does not start again meanwhile, and is off from
+/// here on: when SolidCraft closes before the folder is gone, it stays off.
 pub(super) fn remove_now(app: &mut SolveApp, id: &str, dir: &Path) {
+    if is_removed(app, id) {
+        return;
+    }
     close(app, id);
     app.addins.page.note = Some(tr!("addins.stopping_first").to_owned());
-    app.addins.removals.push(Removal { id: id.to_owned(), dir: dir.to_owned(), since: None });
+    let was = app.addins.settings.of(id);
+    app.addins.settings.addins.insert(id.to_owned(), PerAddin { enabled: false, ..was.clone() });
+    changed(app);
+    app.addins.removals.push(Removal { id: id.to_owned(), dir: dir.to_owned(), since: None, was });
     move_away(app);
 }
 
@@ -526,12 +540,21 @@ fn move_away(app: &mut SolveApp) {
             continue;
         }
         let note = match remove(&removal.dir) {
-            Ok(to) => tr!("addins.removed", path = &to.display().to_string()),
+            Ok(to) => {
+                // One that is installed again starts with the defaults.
+                app.addins.settings.addins.remove(&removal.id);
+                changed(app);
+                tr!("addins.removed", path = &to.display().to_string())
+            }
             Err(_) if removal.since.get_or_insert_with(Instant::now).elapsed() < HELD_FOR => {
                 app.addins.removals.push(removal);
                 continue;
             }
-            Err(e) => tr!("addins.remove_failed", error = &e.to_string()),
+            Err(e) => {
+                app.addins.settings.addins.insert(removal.id, removal.was);
+                changed(app);
+                tr!("addins.remove_failed", error = &e.to_string())
+            }
         };
         app.addins.page.note = Some(note);
         super::rescan(&mut app.addins);
