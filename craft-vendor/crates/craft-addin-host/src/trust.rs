@@ -3,7 +3,9 @@
 //! before every launch with nothing started until all agree.
 //!
 //! The order is fixed: pin, files, folder, signature, signer. `Unsigned` runs only with
-//! "Developer add-ins" on, and a developer add-in is pinned on first use (trust on first use).
+//! "Developer add-ins" on, and a developer add-in is pinned on first use (trust on first use). An
+//! add-in the host was built with ([`Shipped`]) needs neither a pin nor the switch: the host itself
+//! holds the hash of its manifest, which holds the hash of every file.
 //! A pin kept in a settings file the user can write does not stop that user's own malware; it
 //! stops every other way the folder could have changed.
 
@@ -116,6 +118,16 @@ impl PinStore {
     }
 }
 
+/// An add-in that comes with the host: the host's own program holds the SHA-256 of its `addin.json`,
+/// and that lists the SHA-256 of every file of it. Any other folder with its id, another build of it
+/// included, is checked as if this were not there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shipped {
+    pub id: String,
+    /// Lowercase hex.
+    pub manifest_sha256: String,
+}
+
 /// The host's trust settings, passed with the other host facts.
 #[derive(Clone)]
 pub struct TrustPolicy {
@@ -128,6 +140,8 @@ pub struct TrustPolicy {
     /// is in; without this it is pinned on first use, unasked. A host with a user sets it.
     pub ask_first: bool,
     pub pins: Arc<Mutex<PinStore>>,
+    /// The add-ins this build of the host comes with.
+    pub shipped: Vec<Shipped>,
     /// The folder holding all add-ins; the writability check covers each folder up to it.
     pub root: Option<PathBuf>,
     /// macOS: the Team ID a signed add-in must carry.
@@ -148,10 +162,21 @@ impl TrustPolicy {
             developer_addins: false,
             ask_first: false,
             pins,
+            shipped: Vec::new(),
             root,
             mac_team_id: None,
             detached_signatures: !cfg!(any(windows, target_os = "macos")),
         }
+    }
+
+    /// Whether `spec` is, by its manifest, the build of an add-in that this host comes with. The files
+    /// are still to be checked against that manifest. An installed add-in of the same id stays the
+    /// installed one: its pin decides.
+    pub fn ships(&self, spec: &TrustSpec) -> bool {
+        let manifest_sha256 = manifest_hash(spec);
+        !spec.files.is_empty()
+            && self.shipped.iter().any(|s| s.id == spec.id && s.manifest_sha256 == manifest_sha256)
+            && self.pins.lock().is_ok_and(|pins| pins.get(&spec.id).is_none_or(|pin| pin.publisher_key.is_none()))
     }
 }
 
@@ -184,6 +209,13 @@ fn changed_since_asked(spec: &TrustSpec) -> Failure {
     core::Code::AddinUntrusted
         .failure(format!("{} changed after you were asked about it. Allow it again if the change is yours.", spec.name))
         .with_remedy(craft_channel::Remedy::TrustBuild)
+}
+
+/// Nobody installed it, so what helps is the switch, not a reinstall.
+fn needs_developer_addins(spec: &TrustSpec) -> Failure {
+    core::Code::AddinUntrusted
+        .failure(format!("{} was not installed by an installer, so it runs only while Developer add-ins is on.", spec.name))
+        .with_remedy(craft_channel::Remedy::DeveloperAddins)
 }
 
 /// A developer add-in the user was not asked about yet, or not in this folder.
@@ -284,7 +316,8 @@ pub fn check_launch(policy: &TrustPolicy, spec: &TrustSpec, exe: &Path) -> Resul
 /// open, with nobody able to write to or delete them: hold them until the program has been
 /// started, so what runs is what was checked.
 pub fn check_launch_held(policy: &TrustPolicy, spec: &TrustSpec, exe: &Path) -> Result<(Verified, Vec<OpenedFile>), Failure> {
-    let developer = policy.developer_addins;
+    let shipped = policy.ships(spec);
+    let developer = policy.developer_addins && !shipped;
     let mut stored = policy.pins.lock().map_err(|_| untrusted(spec, "the pin store is unavailable"))?.get(&spec.id).cloned();
     if let Some(pin) = &stored
         && pin.format < PIN_FORMAT
@@ -296,6 +329,10 @@ pub fn check_launch_held(policy: &TrustPolicy, spec: &TrustSpec, exe: &Path) -> 
         // A developer pin of an older layout is dropped; the add-in is pinned again as on first use.
         stored = None;
     }
+    if shipped {
+        // What the user allowed before is about another build of it, or no longer needed.
+        stored = None;
+    }
     // A pin with no publisher key is the one a developer add-in got on first use (signed or not).
     let dev_pin = stored.as_ref().is_some_and(|p| p.publisher_key.is_none());
     let fail = |why: String| if dev_pin { changed_since_allowed(spec, &why) } else { untrusted(spec, why) };
@@ -304,7 +341,9 @@ pub fn check_launch_held(policy: &TrustPolicy, spec: &TrustSpec, exe: &Path) -> 
     let mut held = Vec::new();
     let files: Vec<FileEntry> = if spec.files.is_empty() {
         if !developer {
-            return Err(untrusted(spec, "the manifest lists no files to check"));
+            // An installed one had a list: this is not what was installed.
+            let installed = stored.as_ref().is_some_and(|p| p.publisher_key.is_some());
+            return Err(if installed { untrusted(spec, "the manifest lists no files to check") } else { needs_developer_addins(spec) });
         }
         let (list, opened) =
             list_and_open(&spec.dir, MAX_ENTRIES, Some(&spec.executable)).map_err(|e| untrusted(spec, format!("its files cannot be listed: {e}")))?;
@@ -335,7 +374,7 @@ pub fn check_launch_held(policy: &TrustPolicy, spec: &TrustSpec, exe: &Path) -> 
                 return Err(fail("its list of files changed".into()));
             }
         }
-        None if !developer => return Err(untrusted(spec, "it was not installed through the installer")),
+        None if !developer && !shipped => return Err(needs_developer_addins(spec)),
         None => {}
     }
     check_exe_name(spec)?;
@@ -360,16 +399,16 @@ pub fn check_launch_held(policy: &TrustPolicy, spec: &TrustSpec, exe: &Path) -> 
     } else {
         os_verdict(&held, &spec.dir.join(&spec.executable), exe, policy.mac_team_id.as_deref())
     };
-    let first_use = stored.is_none();
+    let first_use = stored.is_none() && !shipped;
     let (signer, signer_display) = judge(
         spec,
         verdict,
         stored.as_ref().and_then(|p| p.publisher.as_deref()),
         stored.as_ref().and_then(|p| p.publisher_display.as_deref()),
-        developer,
+        developer || shipped,
     )?;
     // Last, so that nobody is asked to allow what could not run anyway.
-    if policy.ask_first && stored.as_ref().is_none_or(|p| p.publisher_key.is_none()) {
+    if policy.ask_first && !shipped && stored.as_ref().is_none_or(|p| p.publisher_key.is_none()) {
         let here = norm(&spec.dir.to_string_lossy());
         if stored.as_ref().and_then(|p| p.allowed_in.as_deref()).is_none_or(|allowed| norm(allowed) != here) {
             return Err(not_allowed_yet(exe, stored.as_ref()));
@@ -476,24 +515,24 @@ pub fn pin_for_install(policy: &TrustPolicy, spec: &TrustSpec, exe: &Path, publi
     })
 }
 
-/// Trusted signers must match the pinned publisher; unsigned runs only for developers; everything
-/// else blocks. Returns the signer and its display name when there is one. Messages name the
+/// Trusted signers must match the pinned publisher; unsigned runs only for developers and for what the
+/// host comes with; everything else blocks. Returns the signer and its display name when there is one. Messages name the
 /// signers by display name.
 fn judge(
     spec: &TrustSpec,
     verdict: Verdict,
     pinned_publisher: Option<&str>,
     pinned_display: Option<&str>,
-    developer: bool,
+    unsigned_runs: bool,
 ) -> Result<(Option<String>, Option<String>), Failure> {
     match verdict {
         Verdict::Trusted { signer, display } => match pinned_publisher {
             Some(p) if p != signer => Err(untrusted(spec, format!("signed by {display}, installed from {}", pinned_display.unwrap_or(p)))),
             _ => Ok((Some(signer), Some(display))),
         },
-        Verdict::Unsigned if developer && pinned_publisher.is_none() => Ok((None, None)),
+        Verdict::Unsigned if unsigned_runs && pinned_publisher.is_none() => Ok((None, None)),
         Verdict::Unsigned if pinned_publisher.is_some() => Err(untrusted(spec, "it was signed when installed and is not now")),
-        Verdict::Unsigned => Err(untrusted(spec, "it is not signed; turn on Developer add-ins to run unsigned add-ins")),
+        Verdict::Unsigned => Err(needs_developer_addins(spec)),
         other => Err(from_verdict(spec, other)),
     }
 }
@@ -651,7 +690,13 @@ mod tests {
     fn blocked<T>(r: Result<T, Failure>) -> String {
         let Err(f) = r else { panic!("should be blocked") };
         assert_eq!((f.class(), f.code().as_str()), (craft_channel::message::Class::Block, "core.addin_untrusted"), "{f:?}");
-        assert!(matches!(f, Failure::Block { remedy: Some(craft_channel::Remedy::UpdateAddin | craft_channel::Remedy::TrustBuild), .. }));
+        assert!(matches!(
+            f,
+            Failure::Block {
+                remedy: Some(craft_channel::Remedy::UpdateAddin | craft_channel::Remedy::TrustBuild | craft_channel::Remedy::DeveloperAddins),
+                ..
+            }
+        ));
         format!("{} {f:?}", f.message())
     }
 
@@ -833,12 +878,74 @@ mod tests {
         assert!(PinStore::load(&file).is_err());
     }
 
+    /// Not a reinstall: the switch is what lets an add-in run that nobody installed, with a list of its
+    /// files or without. One that was installed and lost its list is not what was installed.
     #[test]
-    fn a_missing_trust_record_or_files_list_blocks_a_host_that_enforces() {
+    fn without_the_switch_an_addin_nobody_installed_is_refused_for_the_switch() {
         let f = folder();
         let mut s = spec(&f);
+        let exe = s.dir.join("bin/demo.exe");
+        let p = policy(&f, false);
+        let asks_for_it = |s: &TrustSpec| {
+            let refused = check_launch(&p, s, &exe).unwrap_err();
+            assert!(refused.message().contains("while Developer add-ins is on") && !refused.message().contains("einstall"), "{refused:?}");
+            assert!(matches!(refused, Failure::Block { remedy: Some(craft_channel::Remedy::DeveloperAddins), .. }), "{refused:?}");
+        };
+        asks_for_it(&s);
         s.files.clear();
-        assert!(blocked(check_launch(&policy(&f, false), &s, &s.dir.join("bin/demo.exe"))).contains("lists no files"));
+        asks_for_it(&s);
+        // Allowed before the switch went off.
+        pin(&p, &s, None);
+        asks_for_it(&s);
+        let mut installed = p.pins.lock().unwrap().get(&s.id).unwrap().clone();
+        installed.publisher_key = Some(to_hex(&public()));
+        p.pins.lock().unwrap().set(&s.id, installed);
+        assert!(blocked(check_launch(&p, &s, &exe)).contains("lists no files"));
+    }
+
+    /// The host's own hash of the manifest stands for the install, and for nothing else.
+    #[test]
+    fn an_addin_the_host_comes_with_runs_without_the_switch_as_it_was_built() {
+        let f = folder();
+        let s = spec(&f);
+        let exe = s.dir.join("bin/demo.exe");
+        let mut p = policy(&f, false);
+        p.ask_first = true;
+        assert!(check_launch(&p, &s, &exe).is_err());
+        p.shipped = vec![Shipped { id: s.id.clone(), manifest_sha256: manifest_hash(&s) }];
+        for developer in [false, true] {
+            p.developer_addins = developer;
+            assert!(!check_launch(&p, &s, &exe).unwrap().first_use, "nothing to keep: the host knows it");
+        }
+        p.developer_addins = false;
+        // A yes to another build of it, from before, does not stand in the way.
+        let mut before = check_launch(&p, &s, &exe).unwrap().pin;
+        before.manifest_sha256 = "0".repeat(64);
+        p.pins.lock().unwrap().set(&s.id, before.clone());
+        assert!(check_launch(&p, &s, &exe).is_ok());
+        // An installed one is held to its own pin.
+        before.publisher_key = Some(to_hex(&public()));
+        p.pins.lock().unwrap().set(&s.id, before);
+        assert!(blocked(check_launch(&p, &s, &exe)).contains("changed"));
+        p.pins = Arc::default();
+        // Its files and its folder are checked as those of an installed one.
+        std::fs::write(&exe, b"program bytez").unwrap();
+        assert!(blocked(check_launch(&p, &s, &exe)).contains("bin/demo.exe changed"));
+        std::fs::write(&exe, b"program bytes").unwrap();
+        std::fs::write(f.dir.join("extra.dll"), b"x").unwrap();
+        assert!(blocked(check_launch(&p, &s, &exe)).contains("extra.dll"));
+        std::fs::remove_file(f.dir.join("extra.dll")).unwrap();
+        assert!(check_launch(&p, &s, &exe).is_ok());
+        // Another manifest, another id, or a manifest that names no files is not it.
+        let mut other = s.clone();
+        other.manifest.push(b' ');
+        assert!(blocked(check_launch(&p, &other, &exe)).contains("Developer add-ins"));
+        let mut other = s.clone();
+        other.id = "other".into();
+        assert!(blocked(check_launch(&p, &other, &exe)).contains("Developer add-ins"));
+        let mut other = s.clone();
+        other.files.clear();
+        assert!(blocked(check_launch(&p, &other, &exe)).contains("Developer add-ins"));
     }
 
     #[cfg(unix)]

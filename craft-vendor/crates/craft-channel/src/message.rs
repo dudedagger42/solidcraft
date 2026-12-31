@@ -216,8 +216,8 @@ impl Failure {
     #[must_use]
     pub fn without_host_only_remedy(mut self) -> Self {
         match &mut self {
-            Self::Block { remedy, .. } if matches!(remedy, Some(Remedy::TrustBuild)) => *remedy = None,
-            Self::Refusal { remedy, .. } if matches!(remedy, Remedy::TrustBuild) => *remedy = Remedy::Unknown,
+            Self::Block { remedy, .. } if matches!(remedy, Some(Remedy::TrustBuild | Remedy::DeveloperAddins)) => *remedy = None,
+            Self::Refusal { remedy, .. } if matches!(remedy, Remedy::TrustBuild | Remedy::DeveloperAddins) => *remedy = Remedy::Unknown,
             _ => {}
         }
         self
@@ -273,6 +273,8 @@ pub enum Remedy {
     /// host makes it on its own launch failures and removes it from anything an add-in sends
     /// ([`Failure::without_host_only_remedy`]); a UI honours it only on a launch failure.
     TrustBuild,
+    /// Nobody installed it: offer the "Developer add-ins" switch. Host-only as [`Self::TrustBuild`] is.
+    DeveloperAddins,
     UpdateHost,
     /// Do this in the standalone app instead ("Open in FieldCraft").
     OpenStandalone,

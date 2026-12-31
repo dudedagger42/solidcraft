@@ -52,6 +52,10 @@ lacks, set the rev above, then run the tests above and build SolidCraft with `--
 - Trust: `TrustPolicy::ask_first` and `Pin::allowed_in` (`craft-addin-host/src/trust.rs`). A developer add-in waits for
   the user's yes once per folder instead of being pinned on first use; SolidCraft sets it. The yes is for the build the
   user was asked about (`PinStore::asked`, not saved).
+- Trust: `TrustPolicy::shipped` (`craft-addin-host/src/trust.rs`): an add-in whose manifest hash is built into the host
+  runs without a pin, a signature or the Developer add-ins switch; its files and folder are checked as always. An
+  add-in that only that switch keeps from starting is refused with `Remedy::DeveloperAddins` (host-only, both copies of
+  the core schema) instead of "reinstall it".
 - `craft-addin` docs (`lib.rs`, `app.rs`): a command is not kept to the person, so what only a person may decide needs the
   add-in's own confirm.
 - `craft-addin-host/src/inbox.rs`: what an add-in sent waits in a bounded `Inbox` (`AddinProcess::incoming`) instead of

@@ -338,7 +338,7 @@
       "type": "object",
       "required": ["action"],
       "properties": {
-        "action": { "enum": ["retry", "restart_addin", "update_addin", "trust_build", "update_host", "open_standalone"] }
+        "action": { "enum": ["retry", "restart_addin", "update_addin", "trust_build", "developer_addins", "update_host", "open_standalone"] }
       }
     }
   }
