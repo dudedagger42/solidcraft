@@ -8,7 +8,7 @@ pub mod discovery;
 pub mod process;
 pub mod trust;
 
-pub use connection::{Connection, Health, Incoming, Pending, Reason, Waker, Watchdog};
+pub use connection::{Connection, Health, Incoming, Pending, Reason, Reply, Waker, Watchdog};
 pub use craft_channel;
 pub use discovery::{Discovered, Manifest, ManifestFile, Status, discover};
 pub use process::{AddinProcess, HostInfo, LaunchSpec, Scope, Supervisor, Transport};

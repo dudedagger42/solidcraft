@@ -242,6 +242,22 @@ impl Session {
                         self.seen_dropped += 1;
                     }
                 }
+                Incoming::Request { id, method, params } => {
+                    let mut v = json!({"event": "request", "id": id, "method": method, "params": params,
+                        "note": "answered as a dialog closed without a pick, or as done"});
+                    let errs = check::message(&negotiated, &method, &check::request_envelope(id, &method, &params));
+                    if let Some(cap) = check::covered(&negotiated, &method) {
+                        *self.validated.entry(cap).or_default() += 1;
+                    }
+                    if !errs.is_empty() {
+                        self.problems.push(format!("{method}: {}", errs.join("; ")));
+                        put(&mut v, "schema_errors", json!(errs));
+                    }
+                    self.emit(v);
+                    if let Some(p) = &self.process {
+                        p.conn.reply_to(id).send(Ok(json!({})));
+                    }
+                }
                 Incoming::Closed { reason } => {
                     let tail = self.process.as_ref().map(|p| p.stderr_tail(5)).unwrap_or_default();
                     self.emit(json!({"event": "closed", "reason": reason, "stderr_tail": tail}));

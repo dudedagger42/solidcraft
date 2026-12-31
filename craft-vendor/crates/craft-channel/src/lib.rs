@@ -9,6 +9,7 @@
 pub mod auth;
 pub mod commands;
 pub mod design;
+pub mod files;
 pub mod frame;
 pub mod goals;
 pub mod grant;

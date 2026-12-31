@@ -32,6 +32,8 @@ struct Echo {
     outdated: Option<bool>,
     /// How often "Post now" was pressed.
     posted: u32,
+    /// What came of its save dialog.
+    kept: String,
 }
 
 fn parts(echo: &Echo) -> Value {
@@ -41,7 +43,8 @@ fn parts(echo: &Echo) -> Value {
     let design = node::body("echo.parts/design", &format!("body {:?} outdated {:?}", echo.body, echo.outdated));
     let posted = node::body("echo.parts/posted", &format!("posted {}", echo.posted));
     let post = node::person_only(node::action("echo.parts/post", "Post now", "echo.post", None));
-    node::section("echo.parts", None, vec![posted, post, picked, design, node::list("echo.parts/list", rows)])
+    let kept = node::body("echo.parts/kept", &format!("kept {}", echo.kept));
+    node::section("echo.parts", None, vec![posted, post, picked, design, kept, node::list("echo.parts/list", rows)])
 }
 
 /// A setup's moves over the body it knows: a rapid of 100 mm and a cut.
@@ -73,6 +76,19 @@ fn echo() -> App<Echo> {
         .command(Command::new("cut", "Cut", "Shows its moves."), |echo: &mut Echo, cx: &Context, _: Value| -> Result<Value, Failure> {
             cx.show_moves(&moves(echo)).map_err(|e| core::Code::Internal.failure(e))?;
             Ok(Value::Null)
+        })
+        .optional(files_wire::NAME, files_wire::MAJOR, files_wire::MINOR)
+        .command(Command::new("keep", "Keep", "Asks where to save, and is unsaved until it knows."), |echo: &mut Echo, cx: &Context, _: Value| {
+            cx.unsaved(Some("Part.nc"));
+            echo.kept = match cx.pick_save("Part.nc", &["nc"]) {
+                Ok(path) => path.unwrap_or_else(|| "nowhere".into()),
+                Err(f) => f.message().to_owned(),
+            };
+            Ok::<_, Failure>(Value::Null)
+        })
+        .command(Command::new("saved", "Saved", "Nothing is unsaved."), |_: &mut Echo, cx: &Context, _: Value| {
+            cx.unsaved(None);
+            Ok::<_, Failure>(Value::Null)
         })
         .on_notify(design_wire::BODIES, |echo: &mut Echo, cx: &Context, params: Value| {
             let sent: design_wire::Bodies = serde_json::from_value(params).unwrap();
@@ -145,7 +161,7 @@ fn found_in(root: &Path) -> Harness {
 fn the_echo_addin_starts_answers_and_stops() {
     let started = start_process(&echo_spec(), &host_info(TrustPolicy::off(), None), None).unwrap();
     let Started { process, commands: declared, workspaces, modules } = started;
-    assert_eq!(declared.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), ["Say", "Cut"]);
+    assert_eq!(declared.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), ["Say", "Cut", "Keep", "Saved"]);
     assert!(workspaces.is_empty(), "it declares none: the manifest's count");
     assert_eq!(modules.len(), 2);
     assert_eq!((process.hello.addin.id.as_str(), process.hello.addin.version.as_str()), ("echo", "1.2.3"));
@@ -604,13 +620,48 @@ fn snapshots_out_of_order_or_outside_the_profile_are_not_shown() {
 fn echo_over_a_plate() -> Harness {
     let mut h = Harness::new();
     adopt_echo(&mut h);
+    open_parts(&mut h);
+    h.app.run("solid.box", json!({"corner": [0, 0, 0], "length": 10, "width": 10, "height": 10, "body_name": "Plate"})).unwrap();
+    pump(&mut h, |h| module_tree(h, "echo.parts").to_string().contains("Plate\\\", 1"));
+    h
+}
+
+/// The echo add-in's workspace is the one open.
+fn open_parts(h: &mut Harness) {
     let decl = serde_json::from_value(json!({"id": "parts", "name": "Parts", "ribbon": [], "panels": []})).unwrap();
     let previous = ("MODEL".to_owned(), solidcraft_engine::panels::WorkspaceId::new("design").unwrap());
     h.app.addins.active =
         Some(workspace::Active { addin: "echo".into(), id: workspace::host_id("echo", "parts"), decl, previous, tab: 0, menu: None });
-    h.app.run("solid.box", json!({"corner": [0, 0, 0], "length": 10, "width": 10, "height": 10, "body_name": "Plate"})).unwrap();
-    pump(&mut h, |h| module_tree(h, "echo.parts").to_string().contains("Plate\\\", 1"));
-    h
+}
+
+/// An add-in's save dialog is SolidCraft's own and only there while its workspace is open; what it
+/// says is not saved is known until it is.
+#[test]
+fn an_addin_asks_where_to_save_and_says_what_is_not_saved() {
+    crate::i18n::install();
+    let mut h = Harness::new();
+    h.app.services.pick_save = Some(Box::new(|name, extensions| {
+        assert_eq!((name, extensions), ("Part.nc", &["nc"][..]));
+        Box::pin(std::future::ready(Some("/jobs/Part.nc".to_owned())))
+    }));
+    adopt_echo(&mut h);
+    let wait = |h: &mut Harness, text: &str| {
+        let deadline = Instant::now() + START_TIMEOUT;
+        while !module_tree(h, "echo.parts").to_string().contains(text) {
+            assert!(Instant::now() < deadline, "{text}: {}", module_tree(h, "echo.parts"));
+            h.frames(1);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    run_command(&mut h.app, "echo", "keep");
+    wait(&mut h, "kept Open the add-in's workspace first.");
+    open_parts(&mut h);
+    run_command(&mut h.app, "echo", "keep");
+    wait(&mut h, "kept /jobs/Part.nc");
+    assert_eq!(h.app.addins.running["echo"].unsaved.as_deref(), Some("Part.nc"));
+    run_command(&mut h.app, "echo", "saved");
+    pump(&mut h, |h| h.app.addins.running["echo"].unsaved.is_none());
+    stop(&mut h.app, "echo");
 }
 
 /// A setup's moves are in pictures of the view and in the view's scene, stay dimmed when the body
