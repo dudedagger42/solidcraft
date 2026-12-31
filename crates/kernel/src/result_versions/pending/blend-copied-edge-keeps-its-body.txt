@@ -1,0 +1,1 @@
+blend: a fillet or chamfer copied onto an edge already blended on its own body is refused, not made on the body beside it (#45548)

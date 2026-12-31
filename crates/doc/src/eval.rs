@@ -31557,16 +31557,26 @@ struct CopiedEdges {
 }
 
 impl CopiedEdges {
-    /// The edges at `found`, their middles, on the bodies of `before`.
-    fn new(before: Option<&ModelState>, preferred: Option<&str>, found: &[Vec3]) -> CopiedEdges {
-        let along = |p: &Vec3| {
+    /// The edges at `found`, their middles, on the bodies of `before`. Where the blend names no
+    /// body (`preferred`), an edge is on the one the blend changed (`after` it) of those that have
+    /// an edge there.
+    fn new(before: Option<&ModelState>, after: Option<&ModelState>, preferred: Option<&str>, found: &[Vec3]) -> CopiedEdges {
+        let body = |p: &Vec3| {
             let st = before?;
-            let b = &st.bodies.get(body_on_edge_preferring(st, preferred, *p)?)?.body;
+            let changed = |b: &ModelBody| after.is_some_and(|after| after.body(&b.name).is_some_and(|now| !now.body.same_shape(&b.body)));
+            let blended = || {
+                let on = st.bodies.iter().filter(|b| changed(b)).filter_map(|b| Some((b, edge_through(b, *p)?)));
+                on.min_by(|a, b| a.1.total_cmp(&b.1)).map(|(b, _)| b)
+            };
+            let named = if preferred.is_none() { blended() } else { None };
+            named.or_else(|| st.bodies.get(body_on_edge_preferring(st, preferred, *p)?))
+        };
+        let along = |p: &Vec3| {
+            let b = &body(p)?.body;
             let edge = *kernel::blend_edges(b, &[*p]).ok()?.first()?;
             kernel::edge_beside(b, edge, *p).ok().flatten()
         };
-        let body = |p: &Vec3| before.and_then(|st| Some(st.bodies.get(body_on_edge_preferring(st, preferred, *p)?)?.name.clone()));
-        CopiedEdges { along: found.iter().map(along).collect(), bodies: found.iter().map(body).collect() }
+        CopiedEdges { along: found.iter().map(along).collect(), bodies: found.iter().map(|p| Some(body(p)?.name.clone())).collect() }
     }
 
     /// The edges of `body` that are the copies of these ones, each given by its number, the
@@ -37567,7 +37577,7 @@ fn fillet_copies_together(
             let Some(ti) = on.or_else(|| body_on_edge_preferring(st, preferred_body, q)) else { return Ok(false) };
             // Refused, or found done, one by one.
             if let Some(own) = own_edges
-                && own.blended(st, picks, &placement.transform, (i, *p), Some(ti))?.is_some()
+                && own.belongs(st, picks, &placement.transform, (i, *p), Some(ti))?.is_some()
             {
                 return Ok(false);
             }
@@ -39294,8 +39304,10 @@ fn replay_planned(
             // its picked points.
             let found = st.blend_edges.get(&src.id).cloned().unwrap_or_else(|| crate::plain(edges));
             // Only the edges found are exact points on them; a pick may lie off its edge.
-            let edges_before =
-                st.blend_edges.contains_key(&src.id).then(|| CopiedEdges::new(inputs.before(sources, src).ok(), body.as_deref(), &found));
+            let edges_before = st.blend_edges.contains_key(&src.id).then(|| {
+                let after = inputs.history.results.iter().find(|r| r.id == src.id && !r.skipped && r.error.is_none()).map(|r| &*r.state);
+                CopiedEdges::new(inputs.before(sources, src).ok(), after, body.as_deref(), &found)
+            });
             let copied = edges_before.as_ref().filter(|_| blends_only);
             let own_edges = edges_before.as_ref().map(|edges| OwnEdges::new(edges, inputs.history, blends_only));
             let picks = PickFrames::new(doc, st, own, src);
@@ -39413,13 +39425,14 @@ fn replay_planned(
                     for ((i, p), hit) in found.iter().enumerate().zip(&mut each) {
                         let q = crate::apply_point(&hit.0, *p);
                         let on = hit.1.or_else(|| body_on_edge_preferring(st, body.as_deref(), q));
-                        let Some((m, ti)) = own.blended(st, &picks, m, (i, *p), on)? else { continue };
-                        if copied.is_none() {
-                            let q = crate::apply_point(&m, *p);
-                            let none = format!("no edge near the pick at ({:.3}, {:.3}, {:.3})", q.x, q.y, q.z);
-                            return Err(copied_edge_missing(kernel::KernelError::Invalid(none).into(), src, f));
+                        match own.belongs(st, &picks, m, (i, *p), on)? {
+                            None => {}
+                            Some(own_edges::Own::Here(m, ti)) => *hit = (m, Some(ti)),
+                            Some(own_edges::Own::Taken(q)) => {
+                                let none = format!("no edge near the pick at ({:.3}, {:.3}, {:.3})", q.x, q.y, q.z);
+                                return Err(copied_edge_missing(kernel::KernelError::Invalid(none).into(), src, f));
+                            }
                         }
-                        *hit = (m, Some(ti));
                     }
                 }
                 let moved_all: Vec<Vec3> = found.iter().zip(&each).map(|(p, (m, _))| crate::apply_point(m, *p)).collect();
