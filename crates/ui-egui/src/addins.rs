@@ -528,8 +528,11 @@ fn entered(app: &mut SolveApp, id: &str, ws: &str) {
             }
         }
         // While the person is asked whether it may run, the panels show the question instead.
-        None if app.addins.question_about(id).is_none() => launch(app, id),
-        None => {}
+        None => {
+            if app.addins.question_about(id).is_none() {
+                launch(app, id);
+            }
+        }
     }
 }
 
