@@ -1162,14 +1162,20 @@ fn points_picked_with_lines_add_only_their_own_corners() {
     }
     // With one corner rounded before, a box over everything takes the two that are left.
     h.app.run("sketch.fillet", json!({"points":["b.end"],"radius":3})).unwrap();
-    let everything: Vec<_> = {
+    let everything = |h: &crate::scenario::Harness| -> Vec<_> {
         let st = h.app.session.world_state().unwrap();
         let sk = &st.sketch(h.app.session.active_sketch.unwrap()).unwrap().sketch;
         sk.curves.iter().map(|c| curve_sel(&c.id)).chain(sk.points.iter().map(|p| point(&p.id))).collect()
     };
     for k in [corner_mod(false, 0, false), corner_mod(true, 0, false)] {
-        let params = corner_commands(&h, &k, &everything).unwrap().remove(0).1;
+        let params = corner_commands(&h, &k, &everything(&h)).unwrap().remove(0).1;
         assert_eq!(params["points"].as_array().map(Vec::len), Some(2), "{k:?}: {params}");
+    }
+    // With all of them rounded there is no corner left to take.
+    h.app.run("sketch.fillet", json!({"points":["a.end", "c.end"],"radius":3})).unwrap();
+    for k in [corner_mod(false, 0, false), corner_mod(true, 0, false)] {
+        let refused = corner_commands(&h, &k, &everything(&h)).expect_err("only smooth joints");
+        assert!(refused.starts_with("select "), "{k:?}: {refused}");
     }
 }
 
