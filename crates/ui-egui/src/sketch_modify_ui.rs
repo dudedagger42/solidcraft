@@ -1324,7 +1324,8 @@ pub(crate) fn corner_handle(app: &SolveApp, d: &Dialog) -> Option<(Vec3, Vec3)> 
     let state = crate::open_meshing::session_world(&app.session);
     let solved = state.sketch(app.session.active_sketch?)?;
     let sk = &solved.sketch;
-    let picked = match (corner_ids(app, &d.inputs, 0).as_slice(), line_ids(&app.session, &d.inputs, 0).as_slice()) {
+    let (points, lines) = corner_picks(app, &d.inputs, !*chamfer);
+    let picked = match (points.as_slice(), lines.as_slice()) {
         ([point, ..], []) => PickedCorner::Point(point.clone()),
         // Two lines name their corner in the order they were picked, as the command takes them.
         ([], [a, b]) => PickedCorner::Lines(a.clone(), b.clone()),
@@ -1698,6 +1699,20 @@ fn corner_ids(app: &SolveApp, inputs: &[SelInput], i: usize) -> Vec<String> {
     items(inputs, i).iter().filter_map(|sel| point_id(&app.session, sel).map(str::to_string)).collect()
 }
 
+/// The points and the curves picked for Fillet or Chamfer. Picked with curves, as a box does
+/// (#45666), a point that is no corner by itself (a loose line end, a centre) does not count.
+fn corner_picks(app: &SolveApp, inputs: &[SelInput], curves_ok: bool) -> (Vec<String>, Vec<String>) {
+    let (mut points, lines) = (corner_ids(app, inputs, 0), line_ids(&app.session, inputs, 0));
+    if !points.is_empty() && !lines.is_empty() {
+        let state = crate::open_meshing::session_world(&app.session);
+        if let Some(solved) = app.session.active_sketch.and_then(|id| state.sketch(id)) {
+            let sk = &solved.sketch;
+            points.retain(|id| sk.resolve_point(id).is_some_and(|p| crate::sketch_tools::corner_curves(sk, p, curves_ok).is_some()));
+        }
+    }
+    (points, lines)
+}
+
 /// A corner size evaluated against the document's parameters, which every corner command needs
 /// to be strictly positive. A bare number means the design's units for a length and degrees for
 /// an angle, as every other typed sketch value does. `value` above is the Move window's reading
@@ -1749,8 +1764,8 @@ enum PickedCorner {
 /// than guessed. Corners come in point order.
 ///
 /// A box over an outline picks its points with its lines (#45666). A picked point that is a
-/// corner by itself counts too, once; any other point in the box (a loose line end, a centre)
-/// is left as it is.
+/// corner by itself counts too, once, and joints that are smooth already, such as those of a
+/// corner rounded before, are left as they are.
 fn picked_corners(app: &SolveApp, points: &[String], lines: &[String], curves_ok: bool) -> Result<Vec<PickedCorner>, String> {
     let gone = || "the picked lines are no longer in the sketch".to_string();
     let sketch = app.session.active_sketch.ok_or("open a sketch first")?;
@@ -1778,6 +1793,9 @@ fn picked_corners(app: &SolveApp, points: &[String], lines: &[String], curves_ok
             [] | [_] => continue,
             _ => return Err(format!("select only the two lines of each corner: {} picked lines end at one point", curves.len())),
         };
+        if !points.is_empty() && sk.corner_bisector(point, (a, b)).is_none() {
+            continue;
+        }
         let id = |c: usize| sk.curves.get(c).map(|x| x.id.clone()).ok_or_else(gone);
         let corner = match crate::sketch_tools::corner_curves(sk, point, curves_ok) {
             Some(pair) if pair == (a, b) => PickedCorner::Point(name(point)?),
@@ -1786,7 +1804,7 @@ fn picked_corners(app: &SolveApp, points: &[String], lines: &[String], curves_ok
         corners.insert(point, corner);
     }
     for point in points.iter().filter_map(|id| sk.resolve_point(id)) {
-        if crate::sketch_tools::corner_curves(sk, point, curves_ok).is_some() {
+        if crate::sketch_tools::corner_curves(sk, point, curves_ok).is_some_and(|sides| sk.corner_bisector(point, sides).is_some()) {
             let corner = PickedCorner::Point(name(point)?);
             corners.entry(point).or_insert(corner);
         }
@@ -2174,8 +2192,7 @@ pub fn commands(app: &SolveApp, k: &Mod, inputs: &[SelInput], extra: &Map<String
             )
         }
         Mod::Corner { chamfer: false, size, flip, .. } => {
-            let corners = corner_ids(app, inputs, 0);
-            let lines = line_ids(&app.session, inputs, 0);
+            let (corners, lines) = corner_picks(app, inputs, true);
             // The engine keeps its millimetre API; bare UI values use the design unit.
             // Keep expressions intact so the radius remains a driving dimension.
             let radius = crate::length_input::expression(&app.session.doc, size, ValueKind::Length);
@@ -2203,7 +2220,8 @@ pub fn commands(app: &SolveApp, k: &Mod, inputs: &[SelInput], extra: &Map<String
         }
         Mod::Corner { ctype, size, distance2, angle, flip, .. } => {
             let flipped = *flip && *ctype > 0;
-            let mut p = match (corner_ids(app, inputs, 0).as_slice(), line_ids(&app.session, inputs, 0).as_slice()) {
+            let (corners, lines) = corner_picks(app, inputs, false);
+            let mut p = match (corners.as_slice(), lines.as_slice()) {
                 ([point], []) => corner_ref(app, point, flipped)?,
                 // Several corners are cut alike, each flipped as one alone would be.
                 (points, []) if !points.is_empty() => {
