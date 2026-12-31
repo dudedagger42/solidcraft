@@ -322,30 +322,38 @@ fn state_of(state: &State, id: &str, name: &str) -> PanelState {
 
 /// Takes what the user did in the panels since the last frame.
 pub(super) fn take_input(app: &mut SolveApp) {
-    let Some((input, restart, trust, open_settings)) = app
-        .addins
-        .bridge
-        .0
-        .try_borrow_mut()
-        .ok()
-        .map(|mut b| (b.input.drain(), std::mem::take(&mut b.restart), std::mem::take(&mut b.trust), std::mem::take(&mut b.settings)))
-    else {
+    let by = if super::person::scripted(app) { By::Script } else { By::Person };
+    let Some((input, restart, trust, open_settings)) = app.addins.bridge.0.try_borrow_mut().ok().map(|mut b| {
+        if let Some(ctx) = &app.addins.ctx {
+            b.watch(ctx, by == By::Script);
+        }
+        let input = b.input.drain();
+        let too_soon = |intent: &Intent| intent.act != Act::Focus && b.views.values().any(|view| view.too_soon(&intent.node));
+        let input: Vec<_> = input.into_iter().map(|stamped| (too_soon(&stamped.intent), stamped.intent)).collect();
+        (input, std::mem::take(&mut b.restart), std::mem::take(&mut b.trust), std::mem::take(&mut b.settings))
+    }) else {
         return;
     };
     if open_settings {
         crate::prefs::open_at(app, crate::prefs::PAGE_ADDINS);
     }
-    let by = if super::person::scripted(app) { By::Script } else { By::Person };
-    let mut refused = false;
-    for stamped in input {
-        let module = &stamped.intent.instance.module;
+    let (mut refused, mut early) = (false, false);
+    for (too_soon, intent) in input {
+        if too_soon && by == By::Person {
+            early = true;
+            continue;
+        }
+        let module = &intent.instance.module;
         let panel = app.addins.running.values().flat_map(|r| &r.panels).find(|p| p.decl.id == *module);
         if let Some(mut cache) = panel.and_then(|p| p.cache.lock().ok()) {
-            refused |= !cache.take(stamped.intent, by);
+            refused |= !cache.take(intent, by);
         }
     }
     // The script's request was refused before it became a click where that was foreseen
     // ([`super::person::refuse_script`]); this is what got past it, by a drag or a menu.
+    if early {
+        app.set_localized_status(tr!("addins.too_soon").to_owned(), false);
+    }
     if refused || (trust && by == By::Script) {
         app.set_localized_status(tr!("addins.person_only").to_owned(), false);
     }

@@ -12,9 +12,35 @@ pub(super) struct View {
     pub described: Option<Arc<Described>>,
     /// The buttons of `described` that only the person at the computer may press.
     pub person_only: Arc<[NodeId]>,
+    /// Those of them on screen since when, by [`Inner::watch`].
+    drawn: HashMap<NodeId, Drawn>,
     presentation: crate::ui_kit::PresentationState,
     pub title: String,
     pub state: PanelState,
+}
+
+/// How long a button that only the person may press stands still on screen before a press counts, in
+/// seconds: a script may bring it up or move it, and a click on its way is not meant for it.
+pub(super) const SETTLES: f64 = 0.5;
+
+/// A drawn button that only the person may press.
+struct Drawn {
+    rect: egui::Rect,
+    /// When it came to `rect`, by egui's clock.
+    since: f64,
+    frame: u64,
+    /// It has the keyboard, and whether a script gave it.
+    focused: bool,
+    by_script: bool,
+    /// Whether a press in the last frame was meant for it.
+    settled: bool,
+}
+
+impl View {
+    /// Whether a press of `node` in the last frame came before the person can have meant it.
+    pub(super) fn too_soon(&self, node: &NodeId) -> bool {
+        self.person_only.contains(node) && !self.drawn.get(node).is_some_and(|drawn| drawn.settled)
+    }
 }
 
 #[cfg(test)]
@@ -47,9 +73,40 @@ pub(super) struct Inner {
     pub restart: bool,
     pub settings: bool,
     pub trust: bool,
+    /// The last frame with input of a script.
+    script_frame: Option<u64>,
     /// SolidCraft's own buttons that a script may not press ("Allow this add-in").
     /// Each with the frame it was drawn in: an id is another button's once this one is gone.
     own: HashMap<egui::Id, u64>,
+}
+
+impl Inner {
+    /// Looks at the buttons that only the person may press, after a frame has drawn them. `scripted`:
+    /// a script gave that frame input.
+    pub(super) fn watch(&mut self, ctx: &egui::Context, scripted: bool) {
+        let (now, clicked) = ctx.input(|i| (i.time, i.pointer.any_released()));
+        let (frame, focus) = (ctx.cumulative_frame_nr(), ctx.memory(|m| m.focused()));
+        if scripted {
+            self.script_frame = Some(frame);
+        }
+        // Tab gives the keyboard on in the frame of the key or in the next one.
+        let script = self.script_frame.is_some_and(|last| frame.saturating_sub(last) <= 2);
+        for view in self.views.values_mut() {
+            let mut before = std::mem::take(&mut view.drawn);
+            let Some(module) = view.described.as_ref().map(|d| &d.module) else { continue };
+            for node in view.person_only.iter() {
+                let Some(id) = view.presentation.control(module, node) else { continue };
+                let Some(rect) = ctx.read_response(id).filter(|r| r.interact_rect.is_positive()).map(|r| r.rect) else { continue };
+                let old = before.remove(node).filter(|old| frame.saturating_sub(old.frame) <= 1);
+                let still = |old: &Drawn| old.rect.min.distance(rect.min) <= 1.0 && old.rect.max.distance(rect.max) <= 1.0;
+                let since = old.as_ref().filter(|old| still(old)).map_or(now, |old| old.since);
+                let focused = focus == Some(id);
+                let by_script = focused && old.filter(|old| old.focused).map_or(script, |old| old.by_script);
+                let settled = now - since >= SETTLES && (clicked || !by_script);
+                view.drawn.insert(node.clone(), Drawn { rect, since, frame, focused, by_script, settled });
+            }
+        }
+    }
 }
 
 #[derive(Clone, Default)]

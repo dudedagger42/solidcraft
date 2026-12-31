@@ -1365,6 +1365,17 @@ fn a_picked_face_is_sent_with_the_exact_normal_out_of_the_body() {
 
 /// A window with the echo add-in's panel docked, its "Post now" drawn.
 fn echo_docked(name: &str) -> (Harness, PathBuf) {
+    let (mut h, root) = echo_just_docked(name);
+    settle(&mut h);
+    (h, root)
+}
+
+/// Frames until a press of a button that only the person may press counts.
+fn settle(h: &mut Harness) {
+    h.frames((bridge::SETTLES / h.frame_seconds) as usize + 2);
+}
+
+fn echo_just_docked(name: &str) -> (Harness, PathBuf) {
     crate::i18n::install();
     let mut h = Harness::new();
     h.app.home.open = false;
@@ -1445,6 +1456,55 @@ fn a_person_only_button_is_pressed_by_the_person_and_not_by_a_script() {
     h.frame_with(vec![key(true)]);
     h.frame_with(vec![key(false)]);
     assert_eq!(posted(&mut h), 2);
+    stop(&mut h.app, "echo");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A script may bring "Post now" up, or give it the keyboard, at the moment the person clicks or types.
+/// Such a press does nothing and says so; one made half a second later counts.
+#[test]
+fn a_press_of_a_button_that_just_came_up_does_not_count() {
+    const POST: &str = "intent:echo.parts/post";
+    let (mut h, root) = echo_just_docked("soon");
+    let click = |h: &mut Harness| {
+        let at = rect_of(POST).expect("Post now is drawn").center();
+        let button =
+            |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        h.frame_with(vec![egui::Event::PointerMoved(at)]);
+        h.frame_with(vec![button(true)]);
+        h.frame_with(vec![button(false)]);
+    };
+    click(&mut h);
+    assert!(h.app.status.as_ref().is_some_and(|s| s.0.contains("just appeared")), "{:?}", h.app.status);
+    assert_eq!(posted(&mut h), 0);
+    settle(&mut h);
+    click(&mut h);
+    assert_eq!(posted(&mut h), 1);
+
+    // The keyboard given by a script stays the script's, however long ago.
+    settle(&mut h);
+    let id = h.app.addins.bridge.0.borrow().views["echo.parts"].control(&NodeId::new("echo.parts/post").unwrap()).unwrap();
+    let space = |h: &mut Harness| {
+        for pressed in [true, false] {
+            let key = egui::Key::Space;
+            h.frame_with(vec![egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE }]);
+        }
+    };
+    h.app.synthetic.push(egui::Event::PointerMoved(egui::pos2(800.0, 500.0)));
+    h.ctx.memory_mut(|m| m.request_focus(id));
+    h.frames(1);
+    settle(&mut h);
+    space(&mut h);
+    assert_eq!(posted(&mut h), 1);
+    // The person's own click there still counts, and so does the keyboard once the person gave it.
+    click(&mut h);
+    assert_eq!(posted(&mut h), 2);
+    h.ctx.memory_mut(|m| m.surrender_focus(id));
+    h.frames(4);
+    h.ctx.memory_mut(|m| m.request_focus(id));
+    settle(&mut h);
+    space(&mut h);
+    assert_eq!(posted(&mut h), 3);
     stop(&mut h.app, "echo");
     let _ = std::fs::remove_dir_all(root);
 }
@@ -1792,6 +1852,8 @@ fn the_camcraft_addin_mills_a_pocket_and_posts_for_the_person_only() {
     let button =
         |at, pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
     let person_clicks_go = |h: &mut Harness| {
+        h.frames(1);
+        settle(h);
         let at = rect_of(&format!("intent:{}", go(h))).expect("the confirm's button is drawn").center();
         h.frame_with(vec![egui::Event::PointerMoved(at)]);
         h.frame_with(vec![button(at, true)]);

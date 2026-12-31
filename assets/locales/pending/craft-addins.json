@@ -92,6 +92,7 @@
     "addins.stopped": "{name} stopped.",
     "addins.stopped_because": "{name} stopped: {reason}",
     "addins.stopping_first": "The add-in is being stopped; then its folder is moved.",
+    "addins.too_soon": "Nothing was done: that button had just appeared or moved. Press it again.",
     "addins.trust_build": "Trust this build",
     "addins.unavailable": "The add-in {addin} is not installed, is turned off or cannot run here.",
     "addins.unknown_workspace": "There is no workspace {id}.",
