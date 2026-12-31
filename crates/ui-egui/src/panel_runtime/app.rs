@@ -2161,4 +2161,33 @@ impl AppPanelRuntime {
         self.catalogue.publish(staged);
         Ok(())
     }
+
+    /// Give an add-in's workspace its layout, without the panels of the workspace the user came
+    /// from. A layout the user arranged earlier is kept.
+    #[cfg(all(feature = "addins", not(target_arch = "wasm32")))]
+    pub(crate) fn register_addin_workspace(&mut self, id: &WorkspaceId, base: &Layout) -> PanelResult<()> {
+        use commands::LayoutCatalogue as _;
+        if self.catalogue.state().summaries().iter().any(|entry| entry.id == *id) {
+            return Ok(());
+        }
+        let registry = self.runtime.layout().registry().clone();
+        let mut layout = base.clone();
+        layout.workspace = id.clone();
+        layout.extent_priority_context = ExtentPriorityContext::default();
+        layout.instances.clear();
+        layout.sections.clear();
+        layout.columns.clear();
+        validate(&layout, &registry)?;
+        let mut catalogue = commands::InMemoryCatalogue::from_snapshot(&self.catalogue.state().export()?, &registry)?;
+        let preset = crate::plugin_workspaces::identity("addin", &id.0);
+        catalogue.register_builtin(&preset, &LayoutEnvelope::new(layout), &registry)?;
+        catalogue.register_workspace(commands::WorkspaceDescriptor {
+            id: id.clone(),
+            title_key: "ui.plugin_workspace.panel".into(),
+            default_preset: preset,
+        })?;
+        let staged = self.catalogue.prepare(catalogue.state().clone())?;
+        self.catalogue.publish(staged);
+        Ok(())
+    }
 }

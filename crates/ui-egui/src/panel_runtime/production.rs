@@ -1882,7 +1882,8 @@ struct ProductionServices {
 }
 impl AppPanelServices for ProductionServices {
     fn refresh_workspace(&mut self, workspace: &WorkspaceId) -> PanelResult<()> {
-        if !WORKSPACES.iter().any(|(id, _, _)| *id == workspace.0) && !workspace.0.starts_with("plugin:") {
+        let added = ["plugin:", "addin."].iter().any(|prefix| workspace.0.starts_with(prefix));
+        if !added && !WORKSPACES.iter().any(|(id, _, _)| *id == workspace.0) {
             return Err(error(Rule::Placement, "unregistered application layout workspace"));
         }
         self.local.workspace = workspace.clone();

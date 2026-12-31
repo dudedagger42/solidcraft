@@ -1,7 +1,53 @@
 //! Add-ins in a build without them (feature `addins` off, or a browser): there never are any.
+use solidcraft_engine::panels::WorkspaceId;
+
 use crate::SolveApp;
 
 #[derive(Default)]
 pub(crate) struct State;
 
+impl State {
+    fn active(&self) -> bool {
+        false
+    }
+}
+
 pub(crate) fn show(_app: &mut SolveApp, _ctx: &egui::Context) {}
+
+pub(crate) fn active(app: &SolveApp) -> bool {
+    app.addins.active()
+}
+
+pub(crate) fn active_id(_app: &SolveApp) -> Option<&str> {
+    None
+}
+
+pub(crate) fn active_label(_app: &SolveApp) -> Option<(String, String)> {
+    None
+}
+
+pub(crate) fn active_logo(_app: &SolveApp) -> Option<egui::TextureId> {
+    None
+}
+
+pub(crate) fn ribbon_tab(_app: &SolveApp) -> Option<&str> {
+    None
+}
+
+pub(crate) fn previous_layout_id(_app: &SolveApp) -> Option<&WorkspaceId> {
+    None
+}
+
+pub(crate) fn switcher_items(_app: &SolveApp) -> Vec<crate::ui_kit::Item> {
+    Vec::new()
+}
+
+pub(crate) fn enter(app: &mut SolveApp, _id: &str) -> Result<(), String> {
+    Err(tr!(app, "ui.plugin_workspace.unknown").to_owned())
+}
+
+pub(crate) fn leave(_app: &mut SolveApp) {}
+
+pub(crate) fn ribbon(_app: &mut SolveApp, _ui: &mut egui::Ui, _rect: egui::Rect, _folded: bool) -> Option<bool> {
+    None
+}

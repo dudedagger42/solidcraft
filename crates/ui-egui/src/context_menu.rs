@@ -1033,7 +1033,7 @@ pub fn items(app: &SolveApp, target: &Target) -> Vec<Item> {
             let drawing = crate::drawing_workspace::active(app) || crate::workspace::sheet_scope(app);
             // Design, then Drawing (the owner's order), then Render: the workspaces there are. Ones still
             // to come aren't listed.
-            let plugin = crate::plugin_workspaces::active_id(app).is_some();
+            let plugin = crate::plugin_workspaces::active_id(app).is_some() || crate::addins::active(app);
             let mut items = vec![
                 act("ui.workspace.design", "Design", "ws_design").with(json!({"workspace":"design"})).key(if rendering || drawing || plugin {
                     ""
@@ -1057,6 +1057,7 @@ pub fn items(app: &SolveApp, target: &Target) -> Vec<Item> {
                 ),
             ];
             items.extend(crate::plugin_workspaces::switcher_items(app));
+            items.extend(crate::addins::switcher_items(app));
             items
         }
         Target::Units => crate::prefs::UNITS
@@ -3884,7 +3885,8 @@ pub fn run_item(app: &mut SolveApp, item: &Item, at: Pos2) {
             }
         }
         id if matches!(id, "ui.workspace" | "ui.workspace.design" | "ui.workspace.render" | "ui.workspace.drawing")
-            || id.starts_with("ui.workspace.plugin:") =>
+            || id.starts_with("ui.workspace.plugin:")
+            || id.starts_with("ui.workspace.addin:") =>
         {
             let result = p.get("workspace").and_then(Value::as_str).map_or(Ok(()), |workspace| crate::workspace::enter(app, workspace));
             if let Err(error) = result {
@@ -5076,6 +5078,10 @@ struct WorkspaceStyle {
 }
 
 fn workspace_style(item: &Item) -> Option<WorkspaceStyle> {
+    // An add-in's row brings its own lines, whatever its name.
+    if item.detail.is_some() {
+        return None;
+    }
     if item.params.as_ref().and_then(|params| params.get("workspace")).and_then(Value::as_str).is_some_and(|id| id.starts_with("plugin:")) {
         return Some(WorkspaceStyle {
             slug: "plugin",

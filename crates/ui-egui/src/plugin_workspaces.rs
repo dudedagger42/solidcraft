@@ -88,8 +88,10 @@ pub(crate) fn previous_layout_id(app: &SolveApp) -> Option<&WorkspaceId> {
     app.plugin_workspaces.previous.as_ref().map(|(_, layout)| layout)
 }
 
+/// Whether the current workspace keeps the built-in `panel`: an add-in's shows only its own.
 pub(crate) fn builtin_available(app: &SolveApp, panel: &str) -> bool {
-    app.plugin_workspaces.active.as_ref().is_none_or(|workspace| workspace.spec.builtin_panels.iter().any(|id| id == panel))
+    !crate::addins::active(app)
+        && app.plugin_workspaces.active.as_ref().is_none_or(|workspace| workspace.spec.builtin_panels.iter().any(|id| id == panel))
 }
 
 /// How a plugin panel participates in the current workspace layout.
@@ -101,14 +103,19 @@ pub(crate) enum PanelAccess {
     /// Belongs to the active plugin workspace's plugin, but is not in its `panels` placements:
     /// stays closed on entry and opens or closes only when the plugin calls `show-panel`.
     OnDemand,
-    /// Belongs to another plugin while a plugin workspace is active: stays out of this workspace.
+    /// Belongs to another plugin while a plugin workspace is active, or an add-in's workspace is
+    /// active: stays out of this workspace.
     Hidden,
 }
 
 /// How `panel` of `plugin` participates in the current layout. A plugin workspace seeds only the
 /// panels it places, opens its own unplaced panels when `show-panel` asks for them, and keeps
-/// other plugins' panels out until a built-in workspace is active.
+/// other plugins' panels out until a built-in workspace is active. An add-in's workspace keeps
+/// every plugin's panels out.
 pub(crate) fn panel_access(app: &SolveApp, plugin: &str, panel: &str) -> PanelAccess {
+    if crate::addins::active(app) {
+        return PanelAccess::Hidden;
+    }
     match &app.plugin_workspaces.active {
         None => PanelAccess::Placed,
         Some(workspace) if workspace.plugin.id != plugin => PanelAccess::Hidden,
@@ -183,7 +190,7 @@ pub(crate) fn switcher_items(app: &SolveApp) -> Vec<crate::ui_kit::Item> {
 }
 
 /// Whether the window may change workspace now, by the same rule the built-in switcher uses.
-fn switchable(app: &SolveApp) -> bool {
+pub(crate) fn switchable(app: &SolveApp) -> bool {
     if app.preferences.workspace_follows_view {
         crate::workspace::switcher_available(app)
     } else {
