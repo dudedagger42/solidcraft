@@ -407,10 +407,10 @@ pub(crate) fn find_spatial_3d_loops(sk: &Sketch, plane: Plane, planar: &[Profile
         // One loop when every node of the piece joins exactly two curve ends, a network when not.
         let simple = piece.iter().all(|&i| links.get(i).is_some_and(|l| joins.get(l.a) == Some(&2) && joins.get(l.b) == Some(&2)));
         if !simple {
-            // A curve drawn over another is that side once more, not another: a 3D curve stays before
-            // one of the sketch's own, as the planar search has it.
+            // A curve drawn over another is that side once more, not another. As in the planar search,
+            // the sketch's own line stays before a 3D one, and a 3D arc or spline before the sketch's.
             let mut drawn: HashMap<(usize, usize), Vec<&Link>> = HashMap::new();
-            piece.sort_unstable_by_key(|&i| (links.get(i).is_some_and(|l| !l.wire), i));
+            piece.sort_unstable_by_key(|&i| (links.get(i).is_some_and(|l| !l.wire && !l.straight), i));
             piece.retain(|&i| {
                 let Some(l) = links.get(i) else { return false };
                 let beside = drawn.entry((l.a.min(l.b), l.a.max(l.b))).or_default();

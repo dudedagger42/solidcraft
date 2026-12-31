@@ -238,6 +238,19 @@ fn a_curve_drawn_over_another_in_a_network_is_no_side_of_its_own() {
 }
 
 #[test]
+fn a_3d_line_over_a_side_of_a_flat_profile_makes_no_loop() {
+    // A rectangle of the sketch's own lines is a 2D profile; a 3D line back over its first side.
+    let mut sk = Sketch::new();
+    sk.view.three_d = true;
+    let corners = [(0.0, 0.0), (30.0, 0.0), (30.0, 20.0), (0.0, 20.0)].map(|(x, y)| sk.add_point(Vec2 { x, y }, None).unwrap());
+    for k in 0..4 {
+        sk.add_curve(CurveKind::Line { a: corners[k], b: corners[(k + 1) % 4] }, None).unwrap();
+    }
+    sk.wires.push(wire("over", &[v(30.0, 0.0, 0.0), v(0.0, 0.0, 0.0)]));
+    assert!(loops(&sk).is_empty());
+}
+
+#[test]
 fn separate_loops_are_listed_in_the_order_of_their_first_curve() {
     let mut sk = saddle();
     let far = lines(&[v(100.0, 0.0, 0.0), v(120.0, 0.0, 4.0), v(120.0, 20.0, 0.0), v(100.0, 20.0, 4.0)]);
