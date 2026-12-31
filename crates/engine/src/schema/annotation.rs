@@ -9,7 +9,12 @@ use serde_json::Value;
 use solidcraft_doc::annotations::FlatnessFilter;
 use solidcraft_geom::gdt::Standard;
 
+<<<<<<< 1e6589bce2a62d5583e42f8a85ed2f24faa549d6
 use super::drawing_dimension::{AnnotatedFaceParam, EdgeParam, FaceParam};
+=======
+use super::annotation_standard::{ComponentStandard, StandardInUse};
+use super::drawing_dimension::{EdgeParam, FaceParam};
+>>>>>>> eb77a14e9c8cd467ef69971ecf9b429d40450b31
 use super::drawing_gdt::{CharacteristicParam, DatumRefParam, MaterialParam, StandardParam};
 
 /// What an annotation plane lies on: `{plane: "XY"}` (an origin plane, XY, XZ or YZ, or a
@@ -320,18 +325,29 @@ pub struct DatumSystemListResult {
 pub struct StandardParams {
     #[serde(default)]
     pub component: u64,
-    pub standard: StandardParam,
+    /// `iso` or `asme`; or `automatic`, which takes the component's choice away, so that its
+    /// standard goes with the design's units again.
+    #[serde(deserialize_with = "super::annotation_standard::chosen")]
+    #[schemars(with = "ComponentStandard")]
+    pub standard: Option<StandardParam>,
+    /// Check and answer without changing anything.
+    #[serde(default)]
+    pub dry_run: bool,
 }
 
 /// What `annotation.standard` returns.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct StandardResult {
-    pub component: u64,
-    pub standard: String,
+    /// What the component's annotations read in now (would read in, with `dry_run`).
+    #[serde(flatten)]
+    pub now: StandardInUse,
+    /// Whether what the component has chosen changed (would change, with `dry_run`).
     pub changed: bool,
     /// Frames the new standard refuses (concentricity and symmetry are ISO only): kept, and they
     /// need attention.
     pub needs_attention: Vec<u64>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub dry_run: bool,
 }
 
 /// What a model frame is on: a surface (a face or an edge), or a size dimension on its plane.
@@ -523,6 +539,9 @@ pub enum KindParam {
 /// What `annotation.list` returns.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ListResult {
+    /// What each component asked about that has an annotation plane or has chosen a standard reads
+    /// in, by component id.
+    pub standards: Vec<StandardInUse>,
     pub items: Vec<ItemResult>,
 }
 
@@ -671,6 +690,8 @@ pub struct UncheckedResult {
 /// What `annotation.check` returns.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct CheckResult {
+    /// The standard each component's annotations are checked by, as `annotation.list` gives it.
+    pub standards: Vec<StandardInUse>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub coverage: Option<CoverageReport>,
     pub findings: Vec<CheckFinding>,
