@@ -54,6 +54,43 @@ fn the_tree_finds_the_nearest_point_as_a_search_of_every_triangle_does() {
     assert!(TriangleTree::new(&Mesh::default()).nearest(Vec3::ZERO).is_none());
 }
 
+/// On corners and edges several triangles are equally near: the tree gives the first in the mesh, and
+/// the same distance, as a scan in order does, and nothing past `within`.
+#[test]
+fn the_tree_finds_the_first_of_the_nearest_triangles_in_the_mesh() {
+    let (lo, hi) = (Vec3::new(-3.0, 1.0, 0.3), Vec3::new(40.0, 31.0, 10.7));
+    let mut m = cuboid(lo, hi);
+    for k in 1..60 {
+        let at = Vec3::new(f64::from(k % 5) * 43.0, f64::from(k / 5) * 30.0, 0.0);
+        let base = m.positions.len() as u32;
+        let next = cuboid(lo + at, hi + at);
+        m.triangles.extend(next.triangles.iter().map(|t| t.map(|i| i + base)));
+        m.positions.extend(next.positions);
+    }
+    let tree = TriangleTree::new(&m);
+    let scan = |p: Vec3| {
+        let mut best: Option<(f64, u32)> = None;
+        for (i, t) in m.triangles.iter().enumerate() {
+            let [a, b, c] = m.tri(t).unwrap();
+            let d = closest_on_triangle(p, a, b, c).dist(p);
+            if best.is_none_or(|(x, _)| d < x) {
+                best = Some((d, i as u32));
+            }
+        }
+        best
+    };
+    for t in m.triangles.iter().step_by(7) {
+        let [a, b, c] = m.tri(t).unwrap();
+        for p in [a, a.lerp(b, 0.5), b.lerp(c, 0.25), (a + b + c) / 3.0, a + Vec3::new(0.1, -0.2, 5.0), a * 3.0] {
+            let found = scan(p);
+            assert_eq!(tree.nearest_in_order(p, f64::INFINITY), found, "{p:?}");
+            assert_eq!(tree.nearest_in_order(p, 1e-9), found.filter(|&(d, _)| d <= 1e-9), "{p:?}");
+        }
+    }
+    assert!(tree.nearest_in_order(Vec3::new(f64::NAN, 0.0, 0.0), f64::INFINITY).is_none());
+    assert!(TriangleTree::new(&Mesh::default()).nearest_in_order(Vec3::ZERO, f64::INFINITY).is_none());
+}
+
 #[test]
 fn a_mesh_and_its_copy_are_identical() {
     let a = cuboid(Vec3::ZERO, Vec3::new(40.0, 30.0, 10.0));

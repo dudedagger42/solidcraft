@@ -1018,6 +1018,12 @@ impl ModelBody {
         self.read_mesh(MeshRead::Display).unwrap_or_else(|_| placed_mesh::empty_mesh())
     }
 
+    /// [`ModelBody::mesh`]'s triangles in a tree once many points were looked up on them, kept and
+    /// shared with the mesh.
+    pub(crate) fn near_triangles(&self) -> &crate::near_triangles::NearTriangles {
+        &self.mesh.near
+    }
+
     /// The reference mesh or the kernel's diagnostic. A failed attempt can be retried.
     pub fn try_mesh(&self) -> kernel::Result<Arc<Mesh>> {
         self.read_mesh(MeshRead::Retry)
@@ -45019,7 +45025,7 @@ fn eval_feature_kind(
                         // Each pick's face found once, not again for every sample (#28161: up to
                         // 4096 picks); a pick on no face still matches a sample on none.
                         let open_faces: std::collections::HashSet<Option<usize>> =
-                            open.iter().map(|q| crate::appearance::face_index_at(&mb, *q)).collect();
+                            crate::appearance::face_indices_at(&mb, &open).into_iter().collect();
                         let opened = |p: &Vec3| open_faces.contains(&crate::appearance::face_index_at(&mb, *p));
                         // Solids that touch have faces on each other, where a point names either (#41893).
                         let open_named: Vec<usize> = open_faces.iter().flatten().copied().collect();
@@ -45066,7 +45072,10 @@ fn eval_feature_kind(
                             // saved so far has. The push can also cut a wall beside or across from the opening, or leave
                             // an opening closed that moved along with a wall it joins smoothly: kept if it did neither.
                             let far_side = match numbered {
-                                Some(w) => w.pushed(&open.iter().map(|q| (crate::appearance::face_index_at(&mb, *q), *q)).collect::<Vec<_>>()),
+                                Some(w) => {
+                                    let faces = crate::appearance::face_indices_at(&mb, &open);
+                                    w.pushed(&faces.into_iter().zip(open.iter().copied()).collect::<Vec<_>>())
+                                }
                                 None => open.clone(),
                             };
                             let pushed = || -> Result<_> {
@@ -47866,8 +47875,8 @@ fn split_faces_by(
     };
     let mut picked: Vec<usize> = Vec::new();
     let mut picked_at = Vec::new();
-    for p in at {
-        let fi = crate::appearance::face_index_at(mb, *p).ok_or_else(|| DocError::Invalid(format!("Split Face: no face of {} at {}", mb.name, p)))?;
+    for (p, face) in at.iter().zip(crate::appearance::face_indices_at(mb, at)) {
+        let fi = face.ok_or_else(|| DocError::Invalid(format!("Split Face: no face of {} at {}", mb.name, p)))?;
         if !picked.contains(&fi) {
             picked.push(fi);
             picked_at.push(*p);
@@ -47986,8 +47995,8 @@ fn split_faces_by(
 /// ([`kernel::knowing_earlier_bodies`]), so a later feature in the way can be undone and done again.
 fn deleted_faces(mb: &ModelBody, at: &[Vec3], heal: bool, grow: bool, before: Vec<Option<(usize, Body)>>) -> Result<(Body, Option<GrownFaces>)> {
     let mut picked: Vec<usize> = Vec::new();
-    for p in at {
-        let fi = crate::appearance::face_index_at(mb, *p).ok_or_else(|| DocError::Invalid(format!("Delete Face: no face of {} at {p}", mb.name)))?;
+    for (p, face) in at.iter().zip(crate::appearance::face_indices_at(mb, at)) {
+        let fi = face.ok_or_else(|| DocError::Invalid(format!("Delete Face: no face of {} at {p}", mb.name)))?;
         if !picked.contains(&fi) {
             picked.push(fi);
         }

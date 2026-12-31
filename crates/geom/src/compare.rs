@@ -266,6 +266,11 @@ impl TriangleTree {
         self.tris.len()
     }
 
+    /// The bytes the tree holds on the heap.
+    pub fn heap_bytes(&self) -> usize {
+        std::mem::size_of_val(self.tris.as_slice()) + std::mem::size_of_val(self.ids.as_slice()) + std::mem::size_of_val(self.nodes.as_slice())
+    }
+
     pub fn is_empty(&self) -> bool {
         self.tris.is_empty()
     }
@@ -273,40 +278,43 @@ impl TriangleTree {
     /// The distance from `p` to the nearest point of the surface, and the index in the mesh of
     /// the triangle it lies on (`None` for an empty mesh or a point that isn't finite).
     pub fn nearest(&self, p: Vec3) -> Option<(f64, u32)> {
-        if !p.is_finite() || self.tris.is_empty() {
+        self.nearest_in_order(p, f64::INFINITY)
+    }
+
+    /// The triangle nearest `p` within `within`, and its distance: what a scan of the mesh's
+    /// triangles in order that keeps strictly nearer ones finds, so the first in the mesh of those
+    /// equally near. A point on an edge is as near the faces on both sides of it.
+    pub fn nearest_in_order(&self, p: Vec3, within: f64) -> Option<(f64, u32)> {
+        let root = self.nodes.first()?;
+        if !p.is_finite() {
             return None;
         }
-        let (mut best2, mut hit) = (f64::INFINITY, None);
-        let mut stack: Vec<u32> = Vec::with_capacity(64);
-        stack.push(0);
-        while let Some(ni) = stack.pop() {
+        // A triangle's nearest point may round to just outside its box.
+        let slack = 1e-9 * (root.bbox.size().len() + p.len());
+        let mut best: (f64, Option<u32>) = (within, None);
+        let mut stack: Vec<(f64, u32)> = Vec::with_capacity(64);
+        stack.push((0.0, 0));
+        while let Some((gap, ni)) = stack.pop() {
             let Some(node) = self.nodes.get(ni as usize) else { continue };
-            if box_dist2(&node.bbox, p) >= best2 {
+            if gap > best.0 + slack {
                 continue;
             }
             if node.leaf {
-                for k in node.a..node.b {
-                    let Some([a, b, c]) = self.tris.get(k as usize).copied() else { continue };
-                    let d2 = (closest_on_triangle(p, a, b, c) - p).len2();
-                    if d2 < best2 {
-                        best2 = d2;
-                        hit = self.ids.get(k as usize).copied();
+                for k in node.a as usize..node.b as usize {
+                    let (Some(&[a, b, c]), Some(&id)) = (self.tris.get(k), self.ids.get(k)) else { continue };
+                    let d = closest_on_triangle(p, a, b, c).dist(p);
+                    if d < best.0 || (d == best.0 && best.1.is_none_or(|first| id < first)) {
+                        best = (d, Some(id));
                     }
                 }
                 continue;
             }
-            let d = |i: u32| self.nodes.get(i as usize).map_or(f64::INFINITY, |n| box_dist2(&n.bbox, p));
-            let (da, db) = (d(node.a), d(node.b));
+            let gap = |i: u32| (self.nodes.get(i as usize).map_or(f64::INFINITY, |n| box_dist2(&n.bbox, p).sqrt()), i);
+            let (a, b) = (gap(node.a), gap(node.b));
             // The nearer child is searched first (pushed last).
-            let (near, far, dn, df) = if da <= db { (node.a, node.b, da, db) } else { (node.b, node.a, db, da) };
-            if df < best2 {
-                stack.push(far);
-            }
-            if dn < best2 {
-                stack.push(near);
-            }
+            stack.extend(if a.0 <= b.0 { [b, a] } else { [a, b] });
         }
-        hit.map(|i| (best2.sqrt(), i))
+        best.1.map(|id| (best.0, id))
     }
 
     /// Every triangle (by its place in the tree) whose box overlaps `bx` on the two axes other

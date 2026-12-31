@@ -1212,7 +1212,7 @@ crates/geom/src/ball.rs:circumcentre4 components=2,cross=4,dot=1
 crates/geom/src/bvh.rs:MeshIndex::triangles_only triangles=2
 crates/geom/src/bvh.rs:farthest_along components=2
 crates/geom/src/bvh.rs:nearest_along components=2
-crates/geom/src/compare.rs:TriangleTree::nearest closest_on_triangle=1
+crates/geom/src/compare.rs:TriangleTree::nearest_in_order closest_on_triangle=1
 crates/geom/src/compare.rs:TriangleTree::new triangles=3
 crates/geom/src/compare.rs:entering cross=1
 crates/geom/src/compare.rs:for_each_sample cross=1
