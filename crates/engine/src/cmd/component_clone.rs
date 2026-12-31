@@ -1713,6 +1713,7 @@ fn build_to(
             pending_anchor_rebinds.push((f.id, feat_index));
         }
         transfer_into_copy(&mut f.kind, &components, &occurrences)?;
+        object_pins_into_copy(&mut f.kind, &components, |path| cloned_path(source, path, component, &clone_path, &occurrences).ok());
         picked_placements_into_copy(&mut f.kind, &old.kind, &bodies, |path| cloned_path(source, path, component, &clone_path, &occurrences).ok());
         if let FeatureKind::Emboss { face: Some(face), .. } = &mut f.kind
             && !face.path.is_empty()
@@ -2850,6 +2851,20 @@ fn transfer_into_copy(kind: &mut FeatureKind, components: &BTreeMap<u64, u64>, o
         }
     }
     Ok(())
+}
+
+/// A copied extrude To / From Object measures against the copies of the parts its original was picked
+/// on, where they stood against it ([`solidcraft_doc::Extent::picked_placements`]): each pin of a
+/// copied component names the copy, and the same placement inside it (#45683). A placement outside
+/// the copy keeps where it stood, and counts as the component's first one.
+fn object_pins_into_copy(kind: &mut FeatureKind, components: &BTreeMap<u64, u64>, copied: impl Fn(&[u64]) -> Option<Vec<u64>>) {
+    let (FeatureKind::Extrude { extent, .. } | FeatureKind::SurfaceExtrude { extent, .. }) = kind else { return };
+    for pin in &mut extent.picked_placements {
+        if let Some(copy) = components.get(&pin.component) {
+            pin.component = *copy;
+            pin.path = if pin.path.is_empty() { Vec::new() } else { copied(&pin.path).unwrap_or_default() };
+        }
+    }
 }
 
 /// A Mirror or Pattern copies each body where the placement it was picked at shows it: the copied
