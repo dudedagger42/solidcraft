@@ -4492,8 +4492,9 @@ fn map_wires(r: &mut Resolved, m: &Mat) {
 }
 
 /// Re-resolve every link of a sketch (in place): `doc` is the design with the placements `st` and
-/// `frame` are taken with, `st` the model before the sketch as its component sees it, `placed` what links to an exact placement read, `anchor` the face the sketch is
-/// attached to, `frame` as [`resolve_at`] takes it. Returns warnings for lost, moved or rebuilt
+/// `frame` are taken with, `st` the model before the sketch as its component sees it, `placed` what
+/// links to an exact placement read, `anchor` the face the sketch is attached to, `frame` as
+/// [`resolve_at`] takes it. Returns warnings for lost, moved or rebuilt
 /// links; lost links keep their last geometry, and frozen ones are left as they are. A link kept
 /// by a face or edge name that finds nothing fails the sketch ([`LostNames::Fail`]). `sketch_id`,
 /// the sketch's feature, lets a face link whose curves nothing outside the sketch names be read
