@@ -1102,13 +1102,16 @@ struct ViewLook {
     guides: solidcraft_engine::view::Guides,
     /// Draw the marks of cosmetic threads, as the viewport does.
     threads: bool,
+    /// What the open add-in draws over the design; a background tab has none.
+    overlays: Option<crate::addins::Overlays>,
 }
 
 impl ViewLook {
     /// The active design's look, as the viewport shows it.
     fn of(app: &SolveApp, guides: solidcraft_engine::view::Guides) -> ViewLook {
         let section = crate::viewport::section_planes(app);
-        ViewLook::with(app.viewport_dark(), &app.preferences, section, !crate::viewport::section_hatch(app), guides)
+        let look = ViewLook::with(app.viewport_dark(), &app.preferences, section, !crate::viewport::section_hatch(app), guides);
+        ViewLook { overlays: Some(crate::addins::overlays(app)), ..look }
     }
 
     /// A background design tab's look (its own section state).
@@ -1135,7 +1138,7 @@ impl ViewLook {
             palette.background_middle = middle.map(|[r, g, b]| solidcraft_viewport::Rgb(r, g, b));
         }
         let one_hatch = preferences.section_hatch == crate::prefs::SectionHatch::One;
-        ViewLook { palette, section, plain_cap, one_hatch, guides, threads: true }
+        ViewLook { palette, section, plain_cap, one_hatch, guides, threads: true, overlays: None }
     }
 
     /// `session` seen by `cam` in this look.
@@ -1150,6 +1153,9 @@ impl ViewLook {
             self.threads,
         )
         .map_err(|e| e.to_string())?;
+        if let Some(overlays) = &self.overlays {
+            scene.lines.extend(overlays.lines(cam.half_height()));
+        }
         scene.plain_cap = self.plain_cap;
         if self.one_hatch {
             scene.part_hatch = None;

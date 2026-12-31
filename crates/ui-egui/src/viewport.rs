@@ -1749,6 +1749,8 @@ fn view_keys(
         [pick.at.x, pick.at.y, pick.at.z].map(f64::to_bits).hash(&mut h);
         (pick.points, pick.polygon).hash(&mut h);
     }
+    // And what an add-in draws over the model.
+    crate::addins::overlay_key(app).hash(&mut h);
     (h.finish(), thin_key)
 }
 
@@ -5051,6 +5053,7 @@ fn build_scene_published(app: &SolveApp, st: &Arc<solidcraft_engine::doc::ModelS
     continuity_seams(&mut sc, app);
     isocurves(&mut sc, app);
     control_nets(&mut sc, app);
+    addin_lines(&mut sc, app);
     crate::edit_in_place::draw_context(app, &mut sc);
     let mut block_of = std::collections::HashMap::with_capacity(sc.blocks.len() * 8);
     for (i, block) in draws.iter().enumerate() {
@@ -5132,6 +5135,17 @@ fn isocurves(sc: &mut GpuScene, app: &SolveApp) {
                     sc.line(a.to_f32(), b.to_f32(), col, 1.4, false);
                 }
             }
+        }
+    }
+}
+
+/// What the open add-in draws over the model, hidden by it as edges are.
+fn addin_lines(sc: &mut GpuScene, app: &SolveApp) {
+    for line in crate::addins::overlays(app).lines(app.cam.half_height()) {
+        let Rgb(r, g, b) = line.color;
+        let col = sc.color(at_display([r, g, b, 255], f64::from(line.alpha)));
+        for [a, b] in line.points.array_windows() {
+            sc.line(a.to_f32(), b.to_f32(), col, line.width as f32, line.on_top);
         }
     }
 }

@@ -36,3 +36,6 @@ lacks, set the rev above, then run the tests above and build SolidCraft with `--
   fixtures), read-only with row selection and folding as intents; `craft-addin/src/node.rs` builds lists, trees and
   tables and reads those intents. The testkit's manifests ask for minor 2. An add-in built with this SDK asks for
   `ui@0.2`, so its `addin.json` must list that minor and an older host refuses it.
+- `overlay@0.1`: move sets (`overlay.show_moves`, `overlay.outdated`; `craft-channel/src/overlay.rs`, both copies of the
+  schema, four fixtures, `Context::show_moves`, the direction table in `xtask/src/protocol_doc.rs`).
+- `design`: `Body::from_mesh` builds the wire body from a host's own arrays (`craft-channel/src/design.rs`).

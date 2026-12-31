@@ -1,0 +1,1 @@
+{"kind": "notify", "method": "overlay.show_moves", "params": {"id": "op1", "setup": "Setup 1", "title": "Pocket 1", "moves": [{"kind": "arc", "points": [0, 0, 0, 1, 1, 1]}]}}

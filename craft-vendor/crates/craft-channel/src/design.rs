@@ -55,7 +55,35 @@ pub struct Body {
     pub faces: Vec<Face>,
 }
 
+/// A display mesh as a host holds it, its arrays handed over whole ([`Body::from_mesh`]).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MeshArrays {
+    pub positions: Vec<[f64; 3]>,
+    /// One per position; any other number means the mesh has none.
+    pub normals: Vec<[f64; 3]>,
+    pub triangles: Vec<[u32; 3]>,
+    pub tri_face: Vec<u32>,
+}
+
 impl Body {
+    /// A host's mesh as the wire has it. A mesh without normals gets zeros.
+    pub fn from_mesh(name: String, revision: u64, mesh: MeshArrays, faces: Vec<Face>) -> Self {
+        let normals = if mesh.normals.len() == mesh.positions.len() {
+            mesh.normals.iter().flatten().map(|c| *c as f32).collect()
+        } else {
+            vec![0.0; mesh.positions.len() * 3]
+        };
+        Self {
+            name,
+            revision,
+            positions: mesh.positions.into_flattened(),
+            normals,
+            triangles: mesh.triangles.into_flattened(),
+            tri_face: mesh.tri_face,
+            faces,
+        }
+    }
+
     pub fn position_count(&self) -> usize {
         self.positions.len() / 3
     }

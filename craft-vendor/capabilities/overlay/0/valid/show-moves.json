@@ -1,0 +1,1 @@
+{"kind": "notify", "method": "overlay.show_moves", "params": {"id": "op1", "setup": "Setup 1", "title": "Pocket 1", "bodies": [{"body": "Plate", "revision": 3}], "moves": [{"kind": "rapid", "points": [0, 0, 20, 10, 0, 20]}, {"kind": "plunge", "points": [10, 0, 20, 10, 0, 5]}, {"kind": "feed", "points": [10, 0, 5, 30, 0, 5, 30, 20, 5]}]}}

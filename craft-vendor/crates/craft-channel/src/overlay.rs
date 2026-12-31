@@ -3,21 +3,27 @@
 //! | method | kind | direction |
 //! |---|---|---|
 //! | `overlay.show` | notify | add-in -> host: a [`Set`] of polylines and glyphs (replaces the set with the same id) |
-//! | `overlay.clear` | notify | add-in -> host: one set by id, or every set of the add-in |
+//! | `overlay.show_moves` | notify | add-in -> host (0.1): a [`MoveSet`], the moves of a machining setup, in fixed colours |
+//! | `overlay.clear` | notify | add-in -> host: one set by id, or every set of the add-in, of either kind |
+//! | `overlay.outdated` | notify | host -> add-in (0.1): a move set went out of date, or is up to date again: [`Outdated`] |
 //!
 //! Lengths are millimetres; points and directions are flat x, y, z triples. A set is bound to the
 //! [`crate::design::Body::revision`] it was computed for, so the host shows nothing on a body that
-//! has moved on. Every bound below is checked by [`Set::check`]; a receiver refuses a set that
+//! has moved on. A move set belongs to its setup instead: when a body it was computed for changes, the
+//! host keeps it, draws it dimmed and says so with `overlay.outdated`. Every bound below is checked by [`Set::check`]; a receiver refuses a set that
 //! fails it rather than drawing part of it.
 
 use serde::{Deserialize, Serialize};
 
 pub const OVERLAY: &str = "overlay";
 pub const MAJOR: u32 = 0;
-pub const MINOR: u32 = 0;
+/// 1 added move sets (`overlay.show_moves`, `overlay.outdated`).
+pub const MINOR: u32 = 1;
 
 pub const SHOW: &str = "overlay.show";
 pub const CLEAR: &str = "overlay.clear";
+pub const SHOW_MOVES: &str = "overlay.show_moves";
+pub const OUTDATED: &str = "overlay.outdated";
 
 /// Most polylines in one set (the FieldCraft streamline cap).
 pub const MAX_POLYLINES: usize = 2000;
@@ -29,6 +35,13 @@ pub const MAX_GLYPHS: usize = 100_000;
 pub const MAX_GLYPH_SETS: usize = 16;
 /// Most fields a set declares, and most a polyline or glyph set carries.
 pub const MAX_FIELDS: usize = 8;
+/// Most moves in one move set.
+pub const MAX_MOVES: usize = 50_000;
+/// Most points over all moves of one set. Every one is drawn: dropping some would show a path the
+/// machine does not take.
+pub const MAX_MOVE_POINTS: usize = 500_000;
+/// Most bodies a move set names.
+pub const MAX_MOVE_BODIES: usize = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -102,6 +115,55 @@ pub struct Set {
     pub lines: Vec<Polyline>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub glyphs: Vec<GlyphSet>,
+}
+
+/// What the tool does on a move. The host has one colour for each, from its theme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MoveKind {
+    /// Not cutting, at the machine's full speed; drawn dashed.
+    Rapid,
+    Feed,
+    Plunge,
+    /// Into or out of a cut.
+    Lead,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Move {
+    pub kind: MoveKind,
+    /// x, y, z per point, at least two points.
+    pub points: Vec<f64>,
+}
+
+/// One mesh of a body, as `design.bodies` named it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BodyRevision {
+    pub body: String,
+    pub revision: u64,
+}
+
+/// The moves of a machining setup. It shares its ids with [`Set`]: showing one replaces the other.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MoveSet {
+    pub id: String,
+    /// The setup it belongs to, by the name the user gave it.
+    pub setup: String,
+    /// What the set is, for the legend.
+    pub title: String,
+    /// What it was computed for: it is out of date once one of these is not the body's mesh any
+    /// more. Empty for moves that follow no body, which never are.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bodies: Vec<BodyRevision>,
+    pub moves: Vec<Move>,
+}
+
+/// Whether a move set still fits the design.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Outdated {
+    pub id: String,
+    pub setup: String,
+    pub outdated: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -199,6 +261,35 @@ impl Set {
                 return Err(format!("{what}: scale must be a positive finite number"));
             }
             point_fields(&what, &g.fields, n, &self.fields)?;
+        }
+        Ok(())
+    }
+}
+
+impl MoveSet {
+    /// Everything a receiver checks before drawing.
+    pub fn check(&self) -> Result<(), String> {
+        let id = &self.id;
+        if id.is_empty() || self.setup.is_empty() {
+            return Err("overlay move set: empty id or setup".into());
+        }
+        if self.bodies.len() > MAX_MOVE_BODIES {
+            return Err(format!("overlay `{id}`: {} bodies (at most {MAX_MOVE_BODIES})", self.bodies.len()));
+        }
+        if self.moves.len() > MAX_MOVES {
+            return Err(format!("overlay `{id}`: {} moves (at most {MAX_MOVES})", self.moves.len()));
+        }
+        let mut total = 0usize;
+        for (i, m) in self.moves.iter().enumerate() {
+            let what = format!("overlay `{id}` move {i}");
+            let n = triples(&what, &m.points)?;
+            if n < 2 {
+                return Err(format!("{what}: {n} points (at least 2)"));
+            }
+            total = total.saturating_add(n);
+            if total > MAX_MOVE_POINTS {
+                return Err(format!("overlay `{id}`: more than {MAX_MOVE_POINTS} points"));
+            }
         }
         Ok(())
     }
@@ -329,6 +420,35 @@ mod tests {
     }
 
     #[test]
+    fn a_move_set_is_checked_like_a_set() {
+        let good = MoveSet {
+            id: "op1".into(),
+            setup: "Setup 1".into(),
+            title: "Pocket".into(),
+            bodies: vec![BodyRevision { body: "Plate".into(), revision: 3 }],
+            moves: vec![Move { kind: MoveKind::Rapid, points: vec![0.0; 6] }, Move { kind: MoveKind::Feed, points: vec![1.0; 9] }],
+        };
+        assert_eq!(good.check(), Ok(()));
+        let json = serde_json::to_string(&good).unwrap();
+        assert!(json.contains(r#""kind":"rapid""#), "{json}");
+        assert_eq!(serde_json::from_str::<MoveSet>(&json).unwrap(), good);
+        let bad = |change: &dyn Fn(&mut MoveSet), what: &str| {
+            let mut s = good.clone();
+            change(&mut s);
+            let e = s.check().unwrap_err();
+            assert!(e.contains(what), "{e} should mention {what}");
+        };
+        bad(&|s| s.setup.clear(), "setup");
+        bad(&|s| s.moves[0].points.truncate(3), "at least 2");
+        bad(&|s| s.moves[0].points.truncate(4), "triples");
+        bad(&|s| s.moves[1].points[2] = f64::NAN, "finite");
+        bad(&|s| s.moves = vec![s.moves[0].clone(); MAX_MOVES + 1], "moves");
+        bad(&|s| s.moves = vec![Move { kind: MoveKind::Feed, points: vec![0.0; 3 * (MAX_MOVE_POINTS + 1)] }], "points");
+        bad(&|s| s.bodies = vec![s.bodies[0].clone(); MAX_MOVE_BODIES + 1], "bodies");
+        assert!(serde_json::from_str::<Move>(r#"{"kind":"arc","points":[0,0,0,1,1,1]}"#).is_err());
+    }
+
+    #[test]
     fn the_valid_fixtures_parse_into_the_types() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../capabilities/overlay/0/valid");
         let mut shown = 0;
@@ -340,6 +460,8 @@ mod tests {
                     serde_json::from_value::<Set>(v["params"].clone()).unwrap().check().unwrap();
                     shown += 1;
                 }
+                Some(SHOW_MOVES) => serde_json::from_value::<MoveSet>(v["params"].clone()).unwrap().check().unwrap(),
+                Some(OUTDATED) => drop(serde_json::from_value::<Outdated>(v["params"].clone()).unwrap()),
                 Some(CLEAR) => drop(serde_json::from_value::<Clear>(v.get("params").cloned().unwrap_or_else(|| serde_json::json!({}))).unwrap()),
                 other => panic!("unexpected method {other:?}"),
             }

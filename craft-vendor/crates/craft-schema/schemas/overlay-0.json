@@ -2,9 +2,14 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "craft:capability/overlay/0",
   "title": "overlay@0 (draft)",
-  "description": "Result geometry the host draws in the viewport over a body: polylines (streamlines, toolpaths later) with per-point fields, and glyph sets (arrows). Coloured on the host's analysis ramp by one named field between that field's low and high; the legend is the set's own or the shared one. Bound to a body revision (design.bodies): geometry for an older revision is not shown. Lengths are millimetres, points and directions are x, y, z triples in flat arrays. Draft: major 0 is not frozen. Caps (receivers refuse more): 2000 polylines, 2000000 points in all, 100000 glyphs per set, 16 sets, 8 fields.",
-  "x-craft": { "capability": "overlay", "major": 0, "minor": 0 },
-  "oneOf": [{ "$ref": "#/$defs/ShowNotify" }, { "$ref": "#/$defs/ClearNotify" }],
+  "description": "Result geometry the host draws in the viewport over a body: polylines (streamlines, toolpaths later) with per-point fields, and glyph sets (arrows). Coloured on the host's analysis ramp by one named field between that field's low and high; the legend is the set's own or the shared one. Bound to a body revision (design.bodies): geometry for an older revision is not shown. Lengths are millimetres, points and directions are x, y, z triples in flat arrays. Draft: major 0 is not frozen. Caps (receivers refuse more): 2000 polylines, 2000000 points in all, 100000 glyphs per set, 16 sets, 8 fields. Since 0.1 a move set (the moves of a machining setup, in the host's fixed colours) belongs to its setup: when a body changes the host keeps it, draws it dimmed and says so; caps 50000 moves, 500000 points in all, 16 bodies.",
+  "x-craft": { "capability": "overlay", "major": 0, "minor": 1 },
+  "oneOf": [
+    { "$ref": "#/$defs/ShowNotify" },
+    { "$ref": "#/$defs/ClearNotify" },
+    { "$ref": "#/$defs/ShowMovesNotify" },
+    { "$ref": "#/$defs/OutdatedNotify" }
+  ],
   "$defs": {
     "ShowNotify": {
       "type": "object",
@@ -25,6 +30,59 @@
           "type": "object",
           "properties": { "id": { "type": "string", "description": "The set to remove; absent removes every set of this add-in." } }
         }
+      }
+    },
+    "ShowMovesNotify": {
+      "type": "object",
+      "required": ["kind", "method", "params"],
+      "properties": {
+        "kind": { "const": "notify" },
+        "method": { "const": "overlay.show_moves" },
+        "params": { "$ref": "#/$defs/MoveSet" }
+      }
+    },
+    "OutdatedNotify": {
+      "type": "object",
+      "required": ["kind", "method", "params"],
+      "properties": {
+        "kind": { "const": "notify" },
+        "method": { "const": "overlay.outdated" },
+        "params": {
+          "type": "object",
+          "required": ["id", "setup", "outdated"],
+          "properties": {
+            "id": { "type": "string", "minLength": 1 },
+            "setup": { "type": "string", "minLength": 1 },
+            "outdated": { "type": "boolean", "description": "true: a body the set was computed for changed, and it is drawn dimmed; false: it fits the design again (an undo)." }
+          }
+        }
+      }
+    },
+    "MoveSet": {
+      "type": "object",
+      "required": ["id", "setup", "title", "moves"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "description": "Showing a set with an id already shown, of either kind, replaces it." },
+        "setup": { "type": "string", "minLength": 1, "description": "The setup the moves belong to, by the name the user gave it." },
+        "title": { "type": "string", "description": "What the set is, for the legend: Pocket 1." },
+        "bodies": { "type": "array", "maxItems": 16, "items": { "$ref": "#/$defs/BodyRevision" }, "description": "What the moves were computed for; absent for moves that follow no body, which never go out of date." },
+        "moves": { "type": "array", "maxItems": 50000, "items": { "$ref": "#/$defs/Move" } }
+      }
+    },
+    "BodyRevision": {
+      "type": "object",
+      "required": ["body", "revision"],
+      "properties": {
+        "body": { "type": "string" },
+        "revision": { "type": "integer", "minimum": 0, "description": "The design.bodies revision." }
+      }
+    },
+    "Move": {
+      "type": "object",
+      "required": ["kind", "points"],
+      "properties": {
+        "kind": { "enum": ["rapid", "feed", "plunge", "lead"], "description": "Each has its own colour in the host's theme; rapid is drawn dashed." },
+        "points": { "type": "array", "minItems": 6, "items": { "type": "number" }, "description": "x, y, z per point, at least two points." }
       }
     },
     "Set": {
