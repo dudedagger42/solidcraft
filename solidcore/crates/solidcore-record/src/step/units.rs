@@ -111,6 +111,25 @@ fn measure_params<'a>(ex: &Exchange, m: &'a Entity) -> &'a [Param] {
         .map_or_else(|| m.params(), |r| &r.params[..])
 }
 
+/// Whether `e` is a unit written as a simple instance (`SI_UNIT(*,.CENTI.,.METRE.)`,
+/// `CONVERSION_BASED_UNIT(#dims,'INCH',#factor)`): it holds every attribute itself, the
+/// dimensions of its supertype `NAMED_UNIT` first, and says what it measures by its base alone.
+/// Never for a file read with [`Exchange::short_units_unread`].
+fn is_short(ex: &Exchange, e: &Entity) -> bool {
+    !ex.short_units_unread
+        && !e.is_complex()
+        && matches!(e.name(), "SI_UNIT" | "CONVERSION_BASED_UNIT")
+        && e.params().len() == 3
+}
+
+/// The own attributes of the unit record `name` of `e` (an `SI_UNIT`'s prefix and base, a
+/// `CONVERSION_BASED_UNIT`'s name and factor), without the dimensions a simple instance lists
+/// first.
+fn unit_params<'a>(ex: &Exchange, e: &'a Entity, name: &str) -> Option<&'a [Param]> {
+    e.record(name)
+        .map(|p| p.get(1..).filter(|_| is_short(ex, e)).unwrap_or(p))
+}
+
 /// Source evidence cannot use the context's fallback for an unknown unit. Check each
 /// definition and factor in the same bounded traversal used for context units.
 pub(super) fn source_unit_factor(
@@ -174,6 +193,7 @@ fn factor(
         return None;
     }
     let e = ex.get(id)?;
+    let short = is_short(ex, e);
     let kind = if e.has("LENGTH_UNIT") {
         UnitKind::Length
     } else if e.has("PLANE_ANGLE_UNIT") {
@@ -195,13 +215,14 @@ fn factor(
             return None;
         }
     }
-    if let Some(si) = e.record("SI_UNIT") {
+    if let Some(si) = unit_params(ex, e, "SI_UNIT") {
         let (base_kind, base) = match si.get(1).and_then(Param::as_enum) {
             Some("METRE") => (UnitKind::Length, 1000.0),
             Some("RADIAN") => (UnitKind::Angle, 1.0),
             _ if source.is_some() => return None,
             _ => return Some((kind, 1.0)),
         };
+        let kind = if short { base_kind } else { kind };
         let prefix = si_prefix(si.first());
         if source.is_some()
             && (kind != base_kind
@@ -212,7 +233,7 @@ fn factor(
         }
         return Some((kind, prefix * base));
     }
-    if let Some(cb) = e.record("CONVERSION_BASED_UNIT") {
+    if let Some(cb) = unit_params(ex, e, "CONVERSION_BASED_UNIT") {
         let mid = cb.get(1)?.as_ref_id()?;
         let m = ex.get(mid)?;
         let mp = if let Some(duplicates) = source {
@@ -227,6 +248,7 @@ fn factor(
         };
         let v = mp.first()?.as_f64()?;
         let (base_kind, f) = factor(ex, mp.get(1)?.as_ref_id()?, depth + 1, source)?;
+        let kind = if short { base_kind } else { kind };
         if source.is_some() && base_kind != kind {
             return None;
         }
