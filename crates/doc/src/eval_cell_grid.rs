@@ -49,7 +49,8 @@ pub(crate) fn tools(
 }
 
 /// Every cell of the grid as one tool, whichever bodies the cells meet: what a Pattern or Mirror
-/// copies. The copies of raised cells are made from [`cells`] instead ([`packed_copies`]).
+/// copies. Where raised cells can meet several bodies, the copies are made from [`cells`] instead
+/// ([`packed_copy`]).
 pub(crate) fn whole(
     doc: &Document,
     vals: &BTreeMap<String, Value>,
@@ -84,62 +85,30 @@ pub(crate) fn refuse_sheet_metal(st: &ModelState, f: &Feature, scope: &[String])
     }))
 }
 
-/// The raised cells of each copy of a grid (`copies`, the cells of one copy apart from each other),
-/// packed for the bodies `scope` of `shown` they join. Cells of one copy share a tool only where
-/// that fuses nothing the cells themselves do not: a cell can reach a body through other copies'
-/// cells (copies stacked on each other), so what counts is every body its chain of touching cells
-/// meets, whichever copy they belong to.
-pub(crate) fn packed_copies(copies: Vec<Vec<Traced>>, shown: &ModelState, scope: &[String]) -> Result<Vec<Vec<Traced>>> {
-    let targets = solid_targets(shown, scope);
-    if targets.len() < 2 {
-        return copies.into_iter().map(|cells| packed(vec![cells])).collect();
-    }
-    let copy_of: Vec<usize> = copies.iter().enumerate().flat_map(|(i, cells)| std::iter::repeat_n(i, cells.len())).collect();
-    let cells: Vec<Traced> = copies.iter().flatten().cloned().collect();
-    // Each cell's chain, by one cell of it. Only proved contact makes a chain: an undecided one
-    // leaves the cells in tools of their own, and the join decides.
-    let mut chain: Vec<usize> = (0..cells.len()).collect();
-    // The boxes are grown as the join grows them ([`tool_meets_pending`]), half on each cell.
-    let size = targets.iter().map(|t| t.body.size()).chain(cells.iter().map(|t| t.body.size())).fold(0.0, f64::max);
-    let near = (size * 1e-3).max(1e-4) / 2.0;
-    let boxes: Vec<Option<solidcraft_geom::Aabb3>> =
-        cells.iter().map(|t| join_tool_bounds(&t.body).map(|b| b.inflated(near + 2.0 * t.body.tolerance()))).collect();
-    let from = |i: usize| boxes[i].map_or(f64::NEG_INFINITY, |b| b.min.x);
-    let mut order: Vec<usize> = (0..cells.len()).collect();
-    order.sort_by(|&a, &b| from(a).total_cmp(&from(b)));
-    for (k, &a) in order.iter().enumerate() {
-        for &b in &order[k + 1..] {
-            if boxes[a].is_some_and(|x| from(b) > x.max.x) {
-                break;
-            }
-            if copy_of[a] == copy_of[b] || matches!((&boxes[a], &boxes[b]), (Some(x), Some(y)) if !x.meets(y)) {
-                continue;
-            }
-            let (ra, rb) = (chain_root(&mut chain, a), chain_root(&mut chain, b));
-            if ra != rb && super::meets_for_join(&cells[a].body, &cells[b].body)? == Some(true) {
-                chain[ra] = rb;
-            }
-        }
-    }
-    let mut reached: Vec<std::collections::BTreeSet<usize>> = vec![Default::default(); cells.len()];
-    for (i, met) in bodies_met(&cells, &targets)?.into_iter().enumerate() {
-        reached[chain_root(&mut chain, i)].extend(met);
-    }
-    let mut groups: Vec<BTreeMap<_, Vec<Traced>>> = vec![BTreeMap::new(); copies.len()];
-    for (i, cell) in cells.into_iter().enumerate() {
-        let met = reached[chain_root(&mut chain, i)].clone();
-        groups[copy_of[i]].entry(met).or_default().push(cell);
-    }
-    groups.into_iter().map(|of_copy| packed(of_copy.into_values().collect())).collect()
+/// Whether raised cells can meet more than one of the bodies `scope`: their copies are then packed
+/// by [`packed_copy`].
+pub(crate) fn meets_several(st: &ModelState, scope: &[String]) -> bool {
+    solid_targets(st, scope).len() > 1
 }
 
-/// The cell that stands for the chain of cell `i`.
-fn chain_root(chain: &mut [usize], mut i: usize) -> usize {
-    while chain[i] != i {
-        chain[i] = chain[chain[i]];
-        i = chain[i];
+/// The raised cells of one copy of a grid, packed for the bodies `scope` of `shown` they join.
+/// Cells that meet none of them stay tools of their own: they may touch another copy's cells
+/// (copies stacked on each other), and as one tool they would fuse every body those lead to. The
+/// join decides where each belongs.
+pub(crate) fn packed_copy(cells: Vec<Traced>, shown: &ModelState, scope: &[String]) -> Result<Vec<Traced>> {
+    let met = bodies_met(&cells, &solid_targets(shown, scope))?;
+    let mut alone = Vec::new();
+    let mut groups: BTreeMap<Vec<usize>, Vec<Traced>> = BTreeMap::new();
+    for (cell, met) in cells.into_iter().zip(met) {
+        if met.is_empty() {
+            alone.push(cell);
+        } else {
+            groups.entry(met).or_default().push(cell);
+        }
     }
-    i
+    let mut tools = packed(groups.into_values().collect())?;
+    tools.extend(alone);
+    Ok(tools)
 }
 
 /// Each group of cells as one tool. The cells lie apart by the web, so the kernel's own check of

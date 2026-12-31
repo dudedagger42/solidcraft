@@ -1091,14 +1091,20 @@ fn copies_of_raised_cells_do_not_fuse_the_plates_they_stand_on() {
 
 #[test]
 fn stacked_copies_of_raised_cells_keep_two_plates_apart() {
-    // The third layer touches no plate, only the second one's cells: it must not bridge A and B.
-    let mut s = two_plates(30.0, 40.0);
-    cut(&mut s, json!({"mode": "raised", "depth": 1.5, "direction": "negative", "targets": ["A", "B"], "name": "Studs"})).unwrap();
-    run(&mut s, "solid.pattern.rectangular", json!({"features": ["Studs"], "dir1": [0, 0, -1], "count1": 4, "spacing1": 1.5}));
-    assert_eq!(s.model.state().bodies.len(), 2);
-    let cell = 100.0 * 6.0;
-    assert!((volume_of(&s, "A") - (30.0 * 62.0 * 3.0 + 15.0 * cell)).abs() < 1e-6, "{}", volume_of(&s, "A"));
-    assert!((volume_of(&s, "B") - (22.0 * 62.0 * 3.0 + 10.0 * cell)).abs() < 1e-6, "{}", volume_of(&s, "B"));
+    // The third layer touches no plate, only the second one's cells, or at 1.51 mm is a hair away
+    // from them: it must not bridge A and B.
+    for (layers, spacing) in [(4.0, 1.5), (3.0, 1.51)] {
+        let mut s = two_plates(30.0, 40.0);
+        cut(&mut s, json!({"mode": "raised", "depth": 1.5, "direction": "negative", "targets": ["A", "B"], "name": "Studs"})).unwrap();
+        run(&mut s, "solid.pattern.rectangular", json!({"features": ["Studs"], "dir1": [0, 0, -1], "count1": layers, "spacing1": spacing}));
+        assert_eq!(s.model.state().bodies.len(), 2, "{spacing}");
+        for (name, length, cells) in [("A", 30.0, 15.0), ("B", 22.0, 10.0)] {
+            let v = volume_of(&s, name);
+            // Whether the join closes the hair of a gap or leaves it, the cells' own volume is there.
+            let want = length * 62.0 * 3.0 + cells * 100.0 * 1.5 * layers;
+            assert!((v - want).abs() < 1e-6 + (spacing - 1.5) * layers * cells * 100.0, "{name} at {spacing}: {v}");
+        }
+    }
 }
 
 #[test]

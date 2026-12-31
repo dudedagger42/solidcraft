@@ -38447,7 +38447,8 @@ fn replay_planned(
                 Some(per) => union_targets(targets, &per),
                 None => targets.to_vec(),
             };
-            let changed = boolean_scope(st, f, &named).1;
+            let changed: Vec<String> =
+                boolean_targets(doc, st, f, &named, false)?.into_iter().filter_map(|i| st.bodies.get(i)).map(|b| b.name.clone()).collect();
             cell_grid::refuse_sheet_metal(st, src, &changed)?;
             changed
         } else {
@@ -38868,28 +38869,24 @@ fn replay_planned(
             {
                 return Err(why);
             }
-        } else if cell_grid::is_raised(src) {
+        } else if cell_grid::is_raised(src) && cell_grid::meets_several(st, &changed) {
             // Raised cells join each body they meet, and a copy's meet other bodies than the
-            // grid's own: they are packed again for all the copies together, so that one tool never
-            // fuses bodies the cells themselves do not bridge.
+            // grid's own: they are packed again at each copy, so that one tool never fuses bodies
+            // the cells themselves do not bridge.
             let shown = targets_as_shown(st, src, &changed)?;
             let cells = cell_grid::cells(doc, vals, src, st)?;
             tools_per_placement = 1;
-            let mut moved = Vec::with_capacity(placements.len());
             for placement in placements {
-                let mut of_copy = Vec::new();
+                let start = copies.len();
                 if placement.keeps(Some(&PatternMemberKey::Stable(PatternMemberIdentity::Single))) {
                     let m = transform(placement)?;
+                    let mut moved = Vec::with_capacity(cells.len());
                     for t in &cells {
                         let copy = transform_pattern_copy(&f.kind, &t.body, m)?;
-                        of_copy.push(t.copied_from(copy, &m, src.id, placement.instance, None));
+                        moved.push(t.copied_from(copy, &m, src.id, placement.instance, None));
                     }
+                    copies.extend(cell_grid::packed_copy(moved, &shown, &changed)?);
                 }
-                moved.push(of_copy);
-            }
-            for of_copy in cell_grid::packed_copies(moved, &shown, &changed)? {
-                let start = copies.len();
-                copies.extend(of_copy);
                 instances.push(start..copies.len());
             }
         } else {
