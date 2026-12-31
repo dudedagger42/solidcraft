@@ -133,7 +133,7 @@ pub(crate) fn intercept(app: &mut SolveApp, ctx: &egui::Context, request: Contro
         return refuse(&request, format!("{id}: an add-in works with the design the window shows; show this one first (document.activate)"));
     }
     let params = request.params.get("params").filter(|p| !p.is_null()).cloned().unwrap_or_else(|| json!({}));
-    if let Err(why) = within_folders(app, &request.params, &params) {
+    if let Err(why) = within_folders(app, &request, &params) {
         return refuse(&request, format!("{id}: {why}"));
     }
     let waiting = app.addins.calls.iter().filter(|call| call.addin == addin).count();
@@ -147,11 +147,12 @@ pub(crate) fn intercept(app: &mut SolveApp, ctx: &egui::Context, request: Contro
     None
 }
 
-/// A caller limited to folders may not have an add-in read or write a file outside them.
-fn within_folders(app: &SolveApp, request: &Value, params: &Value) -> Result<(), String> {
+/// A caller limited to folders may not have an add-in read or write a file outside them, nor work
+/// with a shown design that is saved outside them.
+fn within_folders(app: &SolveApp, request: &ControlRequest, params: &Value) -> Result<(), String> {
     fn paths<'a>(value: &'a Value, out: &mut Vec<&'a str>) {
         match value {
-            Value::String(text) if Path::new(text).is_absolute() || text.contains('\\') || text.split('/').any(|part| part == "..") => out.push(text),
+            Value::String(text) => out.extend(path_in(text)),
             Value::Array(items) => items.iter().for_each(|item| paths(item, out)),
             Value::Object(fields) => fields.values().for_each(|field| paths(field, out)),
             _ => {}
@@ -159,8 +160,16 @@ fn within_folders(app: &SolveApp, request: &Value, params: &Value) -> Result<(),
     }
     let mut named = Vec::new();
     paths(params, &mut named);
-    let scope = crate::control::request_scope(app, request)?;
+    let scope = crate::control::request_scope_for_control(&app.session, request)?;
     solidcraft_engine::io::vfs::scoped(scope, || named.iter().try_for_each(|path| solidcraft_engine::io::vfs::check(path).map_err(|e| e.to_string())))
+}
+
+/// The path `text` may be to an add-in, which may take quotes and spaces around it for nothing.
+fn path_in(text: &str) -> Option<&str> {
+    let text = text.trim_matches(|c: char| c.is_whitespace() || matches!(c, '"' | '\''));
+    let drive = matches!(text.as_bytes(), [letter, b':', ..] if letter.is_ascii_alphabetic());
+    let leads_away = text.starts_with(['/', '~']) || text.contains('\\') || text.contains("://") || text.split('/').any(|part| part == "..");
+    (drive || leads_away || Path::new(text).is_absolute()).then_some(text)
 }
 
 /// Sends the calls whose add-in runs, and answers those whose add-in did not start.

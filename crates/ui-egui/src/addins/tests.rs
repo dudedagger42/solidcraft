@@ -822,9 +822,24 @@ fn a_call_of_an_addin_always_ends() {
 
     let outside = std::env::temp_dir().join("outside.step");
     let inside = scratch("calls");
-    let limited = json!({"command": "echo.say", "params": {"text": outside}, "allow_paths": [&inside]});
-    let (_, reply) = request(&mut h, "engine.execute", limited);
-    assert_eq!(answer(&mut h, &reply)["ok"], false);
+    let limited = |h: &mut Harness, text: &str| {
+        let (_, reply) = request(h, "engine.execute", json!({"command": "echo.say", "params": {"text": text}, "allow_paths": [&inside]}));
+        answer(h, &reply)
+    };
+    let outside = outside.display().to_string();
+    let slashes = outside.replace('\\', "/");
+    // An add-in may take the quotes and spaces around a path away.
+    for text in [outside.clone(), format!("\"{slashes}\""), format!("  {slashes}"), format!("file://{slashes}"), "../outside.step".to_owned()] {
+        let refused = limited(&mut h, &text);
+        assert!(refused["ok"] == false && refused["error"].as_str().unwrap().starts_with("echo.say: "), "{text}: {refused}");
+    }
+    for text in [inside.join("new.step").display().to_string(), "1/4 in end mill".to_owned()] {
+        assert_eq!(limited(&mut h, &text)["ok"], true, "{text}");
+    }
+    // The add-in knows the design shown, so one saved outside the folders is not for this caller.
+    h.app.session.path = Some(outside.replace(".step", ".sc"));
+    assert_eq!(limited(&mut h, "hi")["ok"], false);
+    h.app.session.path = None;
 
     let (_, reply) = request(&mut h, "engine.execute", json!({"command": "echo.wait"}));
     stop(&mut h.app, "echo");
