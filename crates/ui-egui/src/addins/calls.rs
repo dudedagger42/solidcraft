@@ -84,6 +84,8 @@ pub(super) struct Call {
     addin: String,
     command: String,
     params: Value,
+    /// The design the window showed when the call came (`document_id`).
+    design: String,
     caller: Caller,
 }
 
@@ -144,7 +146,8 @@ pub(crate) fn intercept(app: &mut SolveApp, ctx: &egui::Context, request: Contro
         return refuse(&request, why);
     }
     launch(app, &addin);
-    app.addins.calls.push(Call { addin, command, params, caller: Caller::new(id, request, ctx) });
+    let design = app.session.document_id.clone();
+    app.addins.calls.push(Call { addin, command, params, design, caller: Caller::new(id, request, ctx) });
     send_waiting(app);
     ctx.request_repaint();
     None
@@ -170,7 +173,11 @@ pub(super) fn send_waiting(app: &mut SolveApp) {
 }
 
 fn send(app: &mut SolveApp, call: Call) {
-    let Call { addin, command, params, mut caller } = call;
+    let Call { addin, command, params, design, mut caller } = call;
+    // The add-in may have taken a while to start, and it works with the design shown.
+    if design != app.session.document_id {
+        return caller.refuse("the window showed another design before the add-in had started, so nothing was run; show the design it is for (document.activate) and call again");
+    }
     let Some(running) = app.addins.running.get_mut(&addin) else { return };
     let Some(spec) = running.commands.iter().find(|c| c.name.eq_ignore_ascii_case(&command)) else {
         let names: Vec<String> = running.commands.iter().take(40).map(|c| format!("{addin}.{}", c.name)).collect();

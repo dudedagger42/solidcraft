@@ -925,6 +925,27 @@ fn a_caller_limited_to_folders_uses_no_addin() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// A call is for the design shown when it came: one that waited for its add-in to start does not run
+/// on another.
+#[test]
+fn a_call_does_not_run_on_another_design() {
+    crate::i18n::install();
+    let mut h = Harness::new();
+    adopt_echo(&mut h);
+    let (_still_starts, rx) = mpsc::channel();
+    let starting = |rx| Starting { spec: echo_spec(), name: "Echo".into(), rx };
+    h.app.addins.starting.insert("echo".into(), starting(rx));
+    let (_, moved) = request(&mut h, "engine.execute", json!({"command": "echo.say"}));
+    assert!(moved.try_recv().is_err(), "it waits for the start");
+    let shown = std::mem::replace(&mut h.app.session.document_id, "another design".into());
+    h.app.addins.starting.clear();
+    let refused = answer(&mut h, &moved);
+    assert!(refused["ok"] == false && refused["error"].as_str().unwrap().contains("another design"), "{refused}");
+
+    h.app.session.document_id = shown;
+    assert_eq!(call(&mut h, "echo.say", json!({}))["result"]["count"], 1, "the refused one never reached it");
+}
+
 /// A call starts an add-in that does not run; one that cannot start says why.
 #[test]
 fn a_call_starts_the_addin_or_says_why_not() {
