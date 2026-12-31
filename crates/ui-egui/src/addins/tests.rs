@@ -1032,7 +1032,8 @@ fn the_addins_page_shows_a_card_each_and_keeps_what_is_chosen() {
     assert_eq!(settings::load(Some(&root.join("addins.json"))), h.app.addins.settings);
     assert!(listed(&h).is_empty());
     settings::defaults(&mut h.app);
-    assert_eq!(settings::load(Some(&root.join("addins.json"))), Settings::default());
+    let kept = settings::load(Some(&root.join("addins.json")));
+    assert!(!kept.of("trial").enabled && !kept.developer_addins, "Restore Defaults turns nothing on");
     // Removed: asked twice, moved and not deleted.
     h.frames(2);
     h.step(&json!({"click": {"handle": "prefs:addin:trial:remove"}})).unwrap();
@@ -1059,6 +1060,93 @@ fn the_addins_page_turns_developer_addins_on_for_the_person_only() {
     h.frame_with(vec![button(false)]);
     assert!(h.app.addins.settings.developer_addins);
     assert!(settings::load(Some(&root.join("addins.json"))).developer_addins);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// The echo add-in as one the installer did not put there, with Developer add-ins on.
+fn adopt_developer_echo(h: &mut Harness) {
+    adopt_echo(h);
+    let trust = TrustSpec {
+        dir: PathBuf::new(),
+        id: "echo".into(),
+        name: "Echo".into(),
+        version: "1.2.3".into(),
+        files: Vec::new(),
+        executable: String::new(),
+        manifest: Vec::new(),
+        signature: None,
+    };
+    h.app.addins.running.get_mut("echo").unwrap().sup.spec.trust = Some(trust);
+}
+
+/// With the switch off, what only it let in is stopped; what the installer put there goes on.
+#[test]
+fn turning_developer_addins_off_stops_the_ones_that_need_it() {
+    let (mut h, root) = addins_page("developer_off");
+    crate::prefs::reveal_preference(&mut h, "prefs:addins:developer");
+    let switch_off = |h: &mut Harness| {
+        h.app.addins.settings.developer_addins = true;
+        h.frames(2);
+        h.step(&json!({"click": {"handle": "prefs:addins:developer"}})).unwrap();
+        assert!(!h.app.addins.settings.developer_addins);
+    };
+    adopt_developer_echo(&mut h);
+    switch_off(&mut h);
+    assert!(!h.app.addins.running.contains_key("echo"));
+    // Its work is asked about; kept, it goes on, and the switch stays off.
+    adopt_developer_echo(&mut h);
+    h.app.addins.running.get_mut("echo").unwrap().unsaved = Some("Part.nc".into());
+    switch_off(&mut h);
+    h.frames(2);
+    h.step(&json!({"click": {"handle": "dialog:Keep running"}})).unwrap();
+    h.frames(2);
+    assert!(h.app.addins.running.contains_key("echo") && !h.app.addins.settings.developer_addins);
+    h.app.addins.running.get_mut("echo").unwrap().unsaved = None;
+    let pin = craft_addin_host::Pin {
+        format: 1,
+        version: "1.2.3".into(),
+        manifest_sha256: String::new(),
+        files_pin: String::new(),
+        publisher: None,
+        publisher_display: None,
+        publisher_key: Some("00".into()),
+        allowed_in: None,
+    };
+    h.app.addins.pins.lock().unwrap().set("echo", pin);
+    switch_off(&mut h);
+    assert!(h.app.addins.running.contains_key("echo"), "the installer put it there");
+    stop(&mut h.app, "echo");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// Cancel in Preferences puts back what the page changed, in the file too; only the person gets
+/// Developer add-ins back that way.
+#[test]
+fn cancel_in_preferences_takes_back_the_addins_choices() {
+    let (mut h, root) = addins_page("cancel");
+    let kept = |h: &Harness| {
+        let kept = settings::load(h.app.addins.settings_path.as_deref());
+        assert_eq!(kept, h.app.addins.settings);
+        (kept.developer_addins, kept.of("trial").enabled)
+    };
+    // As the person's click leaves them; the switch itself is tested above.
+    let mut chosen = h.app.addins.settings.clone();
+    chosen.developer_addins = true;
+    chosen.addins.insert("trial".into(), settings::PerAddin { enabled: false, ..Default::default() });
+    h.app.addins.settings = chosen;
+    crate::prefs_window::close(&mut h.app, true);
+    assert_eq!(kept(&h), (false, true));
+
+    for (script, developer) in [(false, true), (true, false)] {
+        h.app.addins.settings.developer_addins = true;
+        h.call("ui.prefs", json!({"open": "Add-ins"}));
+        h.frames(2);
+        h.app.addins.settings.developer_addins = false;
+        h.app.scripted_input = script;
+        crate::prefs_window::close(&mut h.app, true);
+        assert_eq!(kept(&h), (developer, true), "script: {script}");
+    }
+    h.app.scripted_input = false;
     let _ = std::fs::remove_dir_all(root);
 }
 

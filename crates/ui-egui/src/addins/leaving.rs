@@ -84,6 +84,11 @@ fn keep(app: &mut SolveApp, then: Then) {
     }
 }
 
+/// The add-ins that were turned off are on again: there is nothing to ask about them any more.
+pub(super) fn forget_turned_off(app: &mut SolveApp) {
+    app.addins.question.take_if(|question| matches!(question.then, Then::TurnOff(_)));
+}
+
 /// Whether SolidCraft may close as far as the add-ins go. Asks when it may not; the answer comes in
 /// a later frame.
 pub(crate) fn may_quit(app: &mut SolveApp) -> bool {

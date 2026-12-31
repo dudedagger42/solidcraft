@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use craft_addin_host::{Discovered, Manifest, Status};
+use craft_addin_host::{Discovered, LaunchSpec, Manifest, Status};
 use serde::{Deserialize, Serialize};
 
 use super::leaving::{self, Then};
@@ -135,16 +135,51 @@ enum Act {
     Remove(String, PathBuf),
 }
 
+/// The choices as Preferences found them, for its Cancel. `None` before the first scan read them.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Chosen(Option<Settings>);
+
+pub(crate) fn chosen(app: &SolveApp) -> Chosen {
+    Chosen(app.addins.scanned.then(|| app.addins.settings.clone()))
+}
+
+/// Cancel: the choices are as they were. Programs that a choice ended meanwhile stay ended, and a
+/// script's Cancel does not turn Developer add-ins on again.
+pub(crate) fn choose_again(app: &mut SolveApp, Chosen(before): Chosen) {
+    let Some(mut before) = before.filter(|before| *before != app.addins.settings) else { return };
+    let developer = app.addins.settings.developer_addins;
+    before.developer_addins &= developer || !super::person::scripted(app);
+    app.addins.settings = before;
+    leaving::forget_turned_off(app);
+    changed_from(app, developer);
+}
+
+/// Whether the installer put it there, so it runs without the Developer add-ins switch.
+fn is_installed(app: &SolveApp, id: &str) -> bool {
+    app.addins.pins.lock().is_ok_and(|pins| pins.get(id).is_some_and(|pin| pin.publisher_key.is_some()))
+}
+
 /// Keeps what changed, and closes the tools and add-ins that were turned off.
 fn changed(app: &mut SolveApp) {
+    let developer = app.addins.settings.developer_addins;
+    changed_from(app, developer);
+}
+
+/// The same where Developer add-ins may have changed too: when it was on until now (`developer`),
+/// the add-ins that need it are closed with it.
+fn changed_from(app: &mut SolveApp, developer: bool) {
     if let Some(path) = &app.addins.settings_path
         && let Err(e) = save(path, &app.addins.settings)
     {
         app.set_localized_status(tr!("addins.not_saved", error = &e.to_string()), true);
     }
     super::built_in::leave_if_off(app);
-    let started = app.addins.running.keys().chain(app.addins.starting.keys());
-    let off: Vec<String> = started.filter(|id| !app.addins.settings.of(id).enabled).cloned().collect();
+    let developer_off = developer && !app.addins.settings.developer_addins;
+    let running = app.addins.running.iter().map(|(id, r)| (id, &r.sup.spec));
+    let started = running.chain(app.addins.starting.iter().map(|(id, s)| (id, &s.spec)));
+    let is_off =
+        |id: &str, spec: &LaunchSpec| !app.addins.settings.of(id).enabled || (developer_off && spec.trust.is_some() && !is_installed(app, id));
+    let off: Vec<String> = started.filter(|(id, spec)| is_off(id, spec)).map(|(id, _)| id.clone()).collect();
     if !off.is_empty() {
         leaving::end(app, Then::TurnOff(off));
     }
@@ -156,7 +191,8 @@ pub(super) fn turn_off(app: &mut SolveApp, id: &str) {
     changed(app);
 }
 
-/// The user keeps add-ins that were turned off while they had something to lose.
+/// The user keeps add-ins that were turned off while they had something to lose. One that only lost
+/// the Developer add-ins switch goes on until it ends; the switch stays off.
 pub(super) fn turn_on_again(app: &mut SolveApp, ids: &[String]) {
     for id in ids {
         app.addins.settings.addins.entry(id.clone()).or_default().enabled = true;
@@ -179,10 +215,14 @@ pub(super) fn hide_add_more(app: &mut SolveApp) {
     app.set_localized_status(tr!("addins.add_more_hidden").to_owned(), false);
 }
 
-/// Restore Defaults: Developer add-ins goes off, every add-in is on and runs while it is open.
+/// Restore Defaults: Developer add-ins goes off, and every add-in runs while it is open. One the
+/// user turned off stays off.
 pub(crate) fn defaults(app: &mut SolveApp) {
-    app.addins.settings = Settings::default();
-    changed(app);
+    let mut settings = Settings::default();
+    let off = app.addins.settings.addins.iter().filter(|(_, per)| !per.enabled);
+    settings.addins = off.map(|(id, _)| (id.clone(), PerAddin { enabled: false, ..PerAddin::default() })).collect();
+    let developer = std::mem::replace(&mut app.addins.settings, settings).developer_addins;
+    changed_from(app, developer);
 }
 
 /// Preferences > Add-ins, laid out as the Plugins page is: a card per add-in with its own choices,
@@ -252,7 +292,7 @@ pub(crate) fn page(app: &mut SolveApp, ui: &mut egui::Ui) {
         for_all(app, ui);
     });
     if app.addins.settings != before {
-        changed(app);
+        changed_from(app, before.developer_addins);
     }
     if let Some(act) = act {
         carry_out(app, act);
