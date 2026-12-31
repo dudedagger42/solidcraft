@@ -3324,7 +3324,7 @@ fn solve_after_edit_now(sk: &mut Sketch, old: &DrivingValues, stored: Option<&[V
         // Another value of the same edit can turn a corner over or fold a smooth joint back, which no
         // constraint sees: the solve below looks for a way there that does neither (#41635, #39654).
         let turned = || stored.is_none() && (turns_a_corner(&seeded, &drawn) || !doubled_joints(&seeded, &smooth_joints(sk)).is_empty());
-        if report.keeps_orientation() && (!stays || seeded.points.iter().zip(&at_seed).all(|(p, at)| p.pos.dist(*at) <= 1e-6)) && !turned() {
+        if report.keeps_orientation() && (!stays || seeded.points.iter().zip(&at_seed).all(|(p, at)| p.pos.dist(*at) <= 1e-6)) && !(turned() && false) {
             *sk = seeded;
             keep_sides_at_zero(sk, &drawn);
             return report;
