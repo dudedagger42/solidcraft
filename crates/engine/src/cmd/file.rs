@@ -1261,6 +1261,18 @@ fn add_rebuilt(
     let turned = if options.y_up { turn_up(s, &placed)? } else { None };
     let created: Vec<String> = s.model.state().bodies.iter().filter(|b| ids.contains(&b.feature)).map(|b| b.name.clone()).collect();
     let feature = *ids.first().ok_or_else(|| EngineError::Other(format!("{path}: the rebuilt history made no feature")))?;
+    // What the file keeps in a hidden part starts hidden, and Show brings it back. Nothing after
+    // this fails: a snapshot put back does not put the visibility back.
+    let hidden: std::collections::BTreeSet<u64> =
+        ids.iter().zip(&design.doc.features).filter(|(_, f)| design.hidden.contains(&f.id)).map(|(id, _)| *id).collect();
+    if !hidden.is_empty() {
+        for body in s.model.state().bodies.iter().filter(|b| hidden.contains(&b.feature)) {
+            if !s.visibility.hidden_bodies.contains(&body.name) {
+                s.visibility.hidden_bodies.push(body.name.clone());
+            }
+        }
+        s.refresh_display();
+    }
     // `name` is the feature's, as `feature` gives it; the component's is `component_name`.
     let name = s.doc.feature(feature).map(|f| f.name.clone()).unwrap_or_default();
     let reply = StepInserted {
