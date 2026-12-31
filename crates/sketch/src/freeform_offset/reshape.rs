@@ -82,6 +82,11 @@ impl Sketch {
         previous: Option<f64>,
     ) -> Result<()> {
         let previous = previous.filter(|d| d.to_bits() != raw.d.to_bits()).ok_or_else(shape_changed)?;
+        // A chain with pieces too short to offset may be held without them (#44426), and then its
+        // runs count other pieces than the plain offset's: it is not rebuilt with other curves.
+        if [previous, raw.d].into_iter().any(|d| Raw::joined(self, order, d).is_some()) {
+            return Err(shape_changed());
+        }
         let was = Raw::chain(self, order, previous)?;
         let corner = |p: &Src| matches!(p, Src::Corner { .. });
         if was.pieces.len() != raw.pieces.len() || was.pieces.iter().zip(&raw.pieces).any(|(a, b)| corner(a) != corner(b)) {
