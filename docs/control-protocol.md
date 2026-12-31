@@ -650,7 +650,9 @@ design are refused (`… outside the folders this caller may use …`); `documen
 `document.activate`, `mcp.options`, `engine.commands`, `doc.recovery_list`, and `doc.open` /
 `file.new` with `new_tab: true` remain available so the caller can switch to or open a design in
 its own folders. A bridged MCP server started with `--allow-path` sends its folders this way on every request
-([mcp.md](mcp.md)). Without `allow_paths` file paths are not limited: a client holding the token
+([mcp.md](mcp.md)). The folders hold for paths in requests, not for raw input: `ui.click`, `ui.key`,
+`ui.text` and `ui.drag` press what the window shows, SolidCraft's own buttons and an add-in's, and a
+file typed or saved that way is not checked against them. Without `allow_paths` file paths are not limited: a client holding the token
 can do what the user can.
 
 `engine.execute`, `engine.batch` and `engine.script` may carry `param_check: "off" | "warn" |
