@@ -496,6 +496,38 @@ fn an_addin_this_build_comes_with_needs_no_switch() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// A finished package before it goes out: `SHIPPED_IN` is the add-ins folder as its user gets it,
+/// `SHIPPED` what SolidCraft is built with (`SOLIDCRAFT_SHIPPED_ADDINS`). Each named add-in starts with
+/// the Developer add-ins switch off and shows its own icon.
+#[test]
+#[ignore = "needs a finished package: SHIPPED_IN=<its add-ins folder> SHIPPED=<id>=<SHA-256 of its addin.json>"]
+fn the_addins_of_a_finished_package_start() {
+    crate::i18n::install();
+    let root = PathBuf::from(std::env::var_os("SHIPPED_IN").expect("SHIPPED_IN names the add-ins folder"));
+    let list = std::env::var("SHIPPED").expect("SHIPPED names the add-ins");
+    let mut h = found_in(&root);
+    h.app.addins.logos = logos::read_all(&h.app.addins.found);
+    h.app.addins.shipped = shipped_in(&list);
+    assert_eq!(h.app.addins.shipped.len(), list.split(',').count(), "{list}");
+    let data = scratch("package");
+    h.app.addins.settings_path = Some(data.join("addins.json"));
+    assert!(!h.app.addins.settings.developer_addins);
+    for id in h.app.addins.shipped.iter().map(|s| s.id.clone()).collect::<Vec<_>>() {
+        launch(&mut h.app, &id);
+        let deadline = Instant::now() + START_TIMEOUT;
+        while !h.app.addins.starting.is_empty() && Instant::now() < deadline {
+            h.frames(1);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let failed = h.app.addins.failed.get(&id).map(|f| f.text.clone());
+        assert!(h.app.addins.running.contains_key(&id), "{id}: {failed:?}");
+        h.frames(2);
+        assert!(logos::logo(&h.app, &id).is_some(), "{id} has an icon of its own");
+        stop(&mut h.app, &id);
+    }
+    let _ = std::fs::remove_dir_all(data);
+}
+
 #[test]
 fn the_list_of_shipped_addins_takes_whole_hashes_only() {
     let hash = "0a".repeat(32);
