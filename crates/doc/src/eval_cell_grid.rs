@@ -38,6 +38,72 @@ pub(crate) fn tools(
     warning: &mut Option<String>,
     cells: &mut usize,
 ) -> Result<Vec<Traced>> {
+    let Planned { tools, shown, scope } = prisms(doc, vals, f, st, warning, cells)?;
+    // Raised cells join each body they meet, as a join extrude's regions do: packed into one tool
+    // they would fuse every target any cell touches. So they are packed per set of bodies met.
+    if is_raised(f) { per_bodies_met(tools, &shown, &scope) } else { packed(vec![tools]) }
+}
+
+/// Every cell of the grid as one tool, whichever bodies the cells meet: what a Pattern or Mirror
+/// copies. Where raised cells can meet several bodies, the copies are made from [`cells`] instead.
+pub(crate) fn whole(
+    doc: &Document,
+    vals: &BTreeMap<String, Value>,
+    f: &Feature,
+    st: &ModelState,
+    warning: &mut Option<String>,
+) -> Result<Vec<Traced>> {
+    packed(vec![prisms(doc, vals, f, st, warning, &mut 0)?.tools])
+}
+
+/// The grid's cells, one tool each.
+pub(crate) fn cells(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, st: &ModelState) -> Result<Vec<Traced>> {
+    Ok(prisms(doc, vals, f, st, &mut None, &mut 0)?.tools)
+}
+
+/// Whether `f` is a grid of raised cells.
+pub(crate) fn is_raised(f: &Feature) -> bool {
+    matches!(f.kind, FeatureKind::CellGrid { mode: crate::CellGridMode::Raised, .. })
+}
+
+/// `tools`, cells apart from each other, packed into one tool for each set of the bodies `scope` of
+/// `shown` they meet.
+pub(crate) fn per_bodies_met(tools: Vec<Traced>, shown: &ModelState, scope: &[String]) -> Result<Vec<Traced>> {
+    packed(group_by_targets(tools, shown, scope)?)
+}
+
+/// Each group of cells as one tool. The cells lie apart by the web, so the kernel's own check of
+/// their boxes (which a staggered grid's neighbours fail) is not asked.
+fn packed(groups: Vec<Vec<Traced>>) -> Result<Vec<Traced>> {
+    let mut packed: Vec<Traced> = Vec::new();
+    for group in groups {
+        if group.len() > 1 {
+            let bodies: Vec<Body> = group.iter().map(|t| t.body.clone()).collect();
+            if let Some(one) = kernel::join_apart(&bodies)? {
+                packed.push(Traced::step(one, &group.iter().collect::<Vec<_>>()));
+                continue;
+            }
+        }
+        packed.extend(group);
+    }
+    Ok(packed)
+}
+
+/// The cells of a grid, one tool each, with the model where they meet it and the bodies they change.
+struct Planned<'a> {
+    tools: Vec<Traced>,
+    shown: std::borrow::Cow<'a, ModelState>,
+    scope: Vec<String>,
+}
+
+fn prisms<'a>(
+    doc: &Document,
+    vals: &BTreeMap<String, Value>,
+    f: &Feature,
+    st: &'a ModelState,
+    warning: &mut Option<String>,
+    cells: &mut usize,
+) -> Result<Planned<'a>> {
     let FeatureKind::CellGrid {
         sketch,
         profiles,
@@ -231,26 +297,7 @@ pub(crate) fn tools(
             tools.extend(centered_extrude(&ss.plane, region, lo, hi, None, None, CapRoles::ByHeight, None)?);
         }
     }
-    // Raised cells join each body they meet, as a join extrude's regions do: packed into one tool
-    // they would fuse every target any cell touches. So they are packed per set of bodies met.
-    let groups = match mode {
-        crate::CellGridMode::Cut => vec![tools],
-        crate::CellGridMode::Raised => group_by_targets(tools, &shown, &scope)?,
-    };
-    // The cells lie apart by the web, so the kernel's own check of their boxes (which a
-    // staggered grid's neighbours fail) is not asked.
-    let mut packed: Vec<Traced> = Vec::new();
-    for group in groups {
-        if group.len() > 1 {
-            let bodies: Vec<Body> = group.iter().map(|t| t.body.clone()).collect();
-            if let Some(one) = kernel::join_apart(&bodies)? {
-                packed.push(Traced::step(one, &group.iter().collect::<Vec<_>>()));
-                continue;
-            }
-        }
-        packed.extend(group);
-    }
-    Ok(packed)
+    Ok(Planned { tools, shown, scope })
 }
 
 /// The cell tools in groups that meet the same target bodies (each group in the order of the

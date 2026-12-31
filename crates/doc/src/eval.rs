@@ -29763,6 +29763,8 @@ fn feature_tools_with_constructor(
         // A pattern's or mirror's copy of a Surface Loft or a new Boundary Surface is a copy of the
         // sheet it builds.
         FeatureKind::SurfaceLoft { .. } | FeatureKind::SurfaceNetwork { operation: Operation::NewBody, .. } => surface_sheet_tools(doc, vals, f, st),
+        // A pattern's or mirror's copy of a Cell Grid is a copy of all its cells.
+        FeatureKind::CellGrid { .. } => cell_grid::whole(doc, vals, f, st, warning),
         FeatureKind::Scale { bodies, body_features, .. } => Err(scale_copy_refusal(f, st, bodies, body_features)),
         FeatureKind::Import { .. } | FeatureKind::MeshImport { .. } => Err(import_copy_refusal(f)),
         _ => Err(DocError::Invalid(format!("{} cannot be patterned or mirrored yet", f.name))),
@@ -38853,6 +38855,26 @@ fn replay_planned(
                 && let Some(why) = why_buried
             {
                 return Err(why);
+            }
+        } else if cell_grid::is_raised(src) && st.bodies.len() > 1 {
+            // Raised cells join each body they meet, and a copy's meet other bodies than the
+            // grid's own: they are packed again at each copy, so that one tool never fuses bodies
+            // no single cell bridges.
+            let shown = targets_as_shown(st, src, &["*".to_string()])?;
+            let bodies: Vec<String> = shown.bodies.iter().filter(|b| !b.sheet).map(|b| b.name.clone()).collect();
+            let cells = cell_grid::cells(doc, vals, src, st)?;
+            tools_per_placement = 1;
+            for placement in placements {
+                let start = copies.len();
+                if placement.keeps(Some(&PatternMemberKey::Stable(PatternMemberIdentity::Single))) {
+                    let m = transform(placement)?;
+                    let moved = cells
+                        .iter()
+                        .map(|t| Ok(t.copied_from(transform_pattern_copy(&f.kind, &t.body, m)?, &m, src.id, placement.instance, None)))
+                        .collect::<Result<Vec<_>>>()?;
+                    copies.extend(cell_grid::per_bodies_met(moved, &shown, &bodies)?);
+                }
+                instances.push(start..copies.len());
             }
         } else {
             // Each copy's faces are named as the source feature's, with the instance. Its face

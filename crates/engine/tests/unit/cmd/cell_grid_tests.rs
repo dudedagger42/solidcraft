@@ -994,3 +994,97 @@ fn timeline_edit_refuses_voronoi_fields_on_another_shape() {
     let def = run(&mut s, "timeline.inspect", json!({"feature": f})).to_string();
     assert!(!def.contains("\"seed\":\"") && !def.contains("\"corner_radius\":\""), "{def}");
 }
+
+/// A 100 mm cube standing on XY about Z with a 60 x 40 grid of 10 mm cells, 5 deep, in its front
+/// (#45743): 5 x 3 whole cells.
+fn cube_with_a_grid(extra: Value) -> Session {
+    let mut s = crate::session();
+    run(&mut s, "solid.box", json!({"corner": [-50, -50, 0], "length": 100, "width": 100, "height": 100, "body_name": "Cube"}));
+    run(
+        &mut s,
+        "sketch.create",
+        json!({"plane": {"origin": [0, -50, 50], "normal": [0, -1, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}, "name": "Field"}),
+    );
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [-30, -20], "p1": [30, 20]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let mut p = json!({"depth": 5, "direction": "negative", "anchor": [0, -50, 50], "name": "Vents"});
+    for (k, v) in extra.as_object().cloned().unwrap_or_default() {
+        p[k] = v;
+    }
+    cut(&mut s, p).unwrap();
+    s
+}
+
+#[test]
+fn a_circular_pattern_copies_a_cell_grid_and_follows_it() {
+    let mut s = cube_with_a_grid(json!({}));
+    let one = 1e6 - volume(&s);
+    assert!((one - 15.0 * 100.0 * 5.0).abs() < 1e-6, "{one}");
+    let r = run(&mut s, "solid.pattern.circular", json!({"features": ["Vents"], "axis": "Z", "count": 4}));
+    assert!(r["warning"].is_null(), "{r}");
+    assert_eq!(s.model.state().bodies.len(), 1);
+    assert!((1e6 - volume(&s) - 4.0 * one).abs() < 1e-5, "{}", volume(&s));
+    // The copies are the grid's own cells: an edit of the grid changes all four.
+    run(&mut s, "timeline.edit", json!({"feature": "Vents", "set": {"depth": 2}}));
+    assert!((1e6 - volume(&s) - 4.0 * 15.0 * 100.0 * 2.0).abs() < 1e-5, "{}", volume(&s));
+}
+
+#[test]
+fn one_copy_of_a_patterned_cell_grid_can_be_left_out() {
+    let mut s = cube_with_a_grid(json!({}));
+    let one = 1e6 - volume(&s);
+    run(&mut s, "solid.pattern.circular", json!({"features": ["Vents"], "axis": "Z", "count": 4, "skip_members": [[2, "Vents", 0]]}));
+    assert!((1e6 - volume(&s) - 3.0 * one).abs() < 1e-5, "{}", volume(&s));
+}
+
+#[test]
+fn a_mirror_copies_a_cell_grid_cut_or_raised() {
+    let mut s = cube_with_a_grid(json!({}));
+    let one = 1e6 - volume(&s);
+    run(&mut s, "solid.mirror", json!({"features": ["Vents"], "plane": "XZ"}));
+    assert!((1e6 - volume(&s) - 2.0 * one).abs() < 1e-5, "{}", volume(&s));
+
+    let mut s = cube_with_a_grid(json!({"mode": "raised", "direction": "positive"}));
+    let one = volume(&s) - 1e6;
+    assert!((one - 15.0 * 100.0 * 5.0).abs() < 1e-6, "{one}");
+    run(&mut s, "solid.mirror", json!({"features": ["Vents"], "plane": "XZ"}));
+    assert_eq!(s.model.state().bodies.len(), 1);
+    assert!((volume(&s) - 1e6 - 2.0 * one).abs() < 1e-5, "{}", volume(&s));
+}
+
+#[test]
+fn a_through_all_cell_grid_is_patterned_along_a_plate() {
+    let mut s = crate::session();
+    run(&mut s, "solid.box", json!({"length": 124, "width": 62, "height": 3, "body_name": "Plate"}));
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Field"}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [62, 62]}));
+    run(&mut s, "sketch.finish", json!({}));
+    cut(&mut s, json!({"through_all": true, "name": "Vents"})).unwrap();
+    run(&mut s, "solid.pattern.rectangular", json!({"features": ["Vents"], "dir1": [1, 0, 0], "count1": 2, "spacing1": 62}));
+    assert!((volume(&s) - (124.0 * 62.0 * 3.0 - 50.0 * 100.0 * 3.0)).abs() < 1e-6, "{}", volume(&s));
+}
+
+#[test]
+fn copies_of_raised_cells_do_not_fuse_the_plates_they_stand_on() {
+    // The grid stands on plate C alone. Its copy, 100 further, lies over A (100..130) and B
+    // (140..162): three columns of five cells meet only A, two only B, and none bridges the gap.
+    let mut s = crate::session();
+    for (name, from, length) in [("C", 0, 62), ("A", 100, 30), ("B", 140, 22)] {
+        run(
+            &mut s,
+            "solid.box",
+            json!({"corner": [from, 0, 0], "length": length, "width": 62, "height": 3, "body_name": name, "operation": "new_body"}),
+        );
+    }
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Field"}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [62, 62]}));
+    run(&mut s, "sketch.finish", json!({}));
+    cut(&mut s, json!({"mode": "raised", "depth": 1.5, "direction": "negative", "name": "Studs"})).unwrap();
+    run(&mut s, "solid.pattern.rectangular", json!({"features": ["Studs"], "dir1": [1, 0, 0], "count1": 2, "spacing1": 100}));
+    assert_eq!(s.model.state().bodies.len(), 3);
+    let cell = 100.0 * 1.5;
+    for (name, length, cells) in [("C", 62.0, 25.0), ("A", 30.0, 15.0), ("B", 22.0, 10.0)] {
+        let v = volume_of(&s, name);
+        assert!((v - (length * 62.0 * 3.0 + cells * cell)).abs() < 1e-6, "{name}: {v}");
+    }
+}

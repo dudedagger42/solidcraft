@@ -919,6 +919,9 @@ one. From a script, give `reverse: true` to any `construct.plane.*` or `construc
 (vents, grilles, weight-saving pockets), or with `mode: raised` stands them on the sketch plane as
 material. A profile's outer loop is the field; a loop inside it is a keep-out.
 
+A pattern or mirror of a Cell Grid copies all its cells together, and the copies follow the grid when
+you edit it. As for an extrude, a `through_all` copy goes as deep as the original does.
+
 The cells are hexagons, squares, triangles, circles or regular polygons (`shape`, with `size`), or
 your own: `shape: sketch` repeats the one closed profile of another sketch of the design
 (`cell_sketch`, lines and arcs, no holes), drawn and constrained like any sketch. A sketched cell

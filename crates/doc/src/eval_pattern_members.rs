@@ -158,6 +158,7 @@ pub(super) fn tool_keys(st: &ModelState, src: &Feature, tools: &[Traced]) -> Vec
                 | FeatureKind::Pipe { .. }
                 | FeatureKind::Rib { new_body: true, .. }
                 | FeatureKind::Coil { sketch: None, .. }
+                | FeatureKind::CellGrid { .. }
         )
     {
         vec![Some(PatternMemberKey::Stable(PatternMemberIdentity::Single))]
