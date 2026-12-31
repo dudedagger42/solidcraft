@@ -99,6 +99,17 @@ fn may_write(sid: &str, user: &str, owner: &str) -> bool {
     trusted(sid) || (sid == OWNER_RIGHTS && trusted(owner))
 }
 
+/// The groups that usually have write access outside the user's own folders, by name.
+fn group_name(sid: &str) -> String {
+    let name = match sid {
+        "S-1-1-0" => "Everyone",
+        "S-1-5-11" => "Authenticated Users",
+        "S-1-5-32-545" => "Users",
+        _ => return sid.to_owned(),
+    };
+    format!("{name} ({sid})")
+}
+
 /// A file or directory only this user and the system's own accounts can change.
 pub(crate) fn check_path_private(dir: &Path) -> Result<(), String> {
     let user = current_user_sid()?;
@@ -159,7 +170,7 @@ fn aces_ok(dacl: *mut ACL, user: &str, owner: &str) -> Result<(), String> {
         // SAFETY: for allowed ACEs (types 0 and 9) the SID starts at SidStart; the pointer stays inside the live ACE.
         let sid = sid_string(unsafe { (&raw mut (*ace).SidStart).cast() })?;
         if !may_write(&sid, user, owner) {
-            return Err(format!("{sid} may write here (access mask {mask:#x})"));
+            return Err(format!("{} may write here (access mask {mask:#x})", group_name(&sid)));
         }
     }
     Ok(())
@@ -428,7 +439,7 @@ mod tests {
 
         icacls(&inner, &["/grant", "*S-1-1-0:(OI)(CI)W"]);
         let Err(Verdict::Untrusted { reason }) = check_folder_private(&inner, root.path()) else { panic!("an Everyone write ACE must be refused") };
-        assert!(reason.contains("S-1-1-0"), "{reason}");
+        assert!(reason.contains("Everyone (S-1-1-0) may write here"), "{reason}");
         icacls(&inner, &["/remove", "*S-1-1-0"]);
         assert_eq!(check_folder_private(&inner, root.path()), Ok(()));
 
