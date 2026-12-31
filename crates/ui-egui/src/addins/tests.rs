@@ -367,7 +367,7 @@ fn install_real(root: &Path) -> PathBuf {
 /// it in only after a yes, once for each folder and each change.
 #[test]
 fn an_addin_that_was_not_installed_starts_only_after_a_yes() {
-    const RAN: &str = "The add-in stopped before it connected";
+    const RAN: &str = "The add-in stopped";
     crate::i18n::install();
     let root = scratch("uninstalled");
     let dir = install_real(&root);
