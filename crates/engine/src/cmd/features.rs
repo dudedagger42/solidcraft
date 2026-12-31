@@ -1927,6 +1927,8 @@ pub(super) fn add_feature_in(s: &mut Session, p: &Value, kind: FeatureKind, worl
         if to.iter().filter(|t| matches!(t, solidcraft_doc::frame::TrimTarget::Member { side: None, .. })).nth(1).is_some());
     // A Tab and Slot made now keeps its plates' face history (#26957).
     let plate_face_history = matches!(kind, FeatureKind::TabSlot { .. });
+    // A sheet swept now numbers its free edges by what they are in the sweep (#43236).
+    let sheet_end_order = matches!(kind, FeatureKind::SurfaceExtrude { .. } | FeatureKind::SurfaceRevolve { .. } | FeatureKind::SurfaceSweep { .. });
     // A Boundary Surface through a curve network made now names its face from history (#41287).
     let network_face_history = matches!(kind, FeatureKind::SurfaceNetwork { .. });
     let one_piece = solidcraft_doc::offset_face_names_one_piece(&s.model.state(), &kind, &face_names);
@@ -1942,6 +1944,7 @@ pub(super) fn add_feature_in(s: &mut Session, p: &Value, kind: FeatureKind, worl
         f.continuous_pipe_seat = continuous_pipe_seat;
         f.sheet_walls = sheet_walls;
         f.plate_face_history = plate_face_history;
+        f.sheet_end_order = sheet_end_order;
         f.network_face_history = network_face_history;
         // A cut, a join or a split made now gives a body's name to its largest piece (#29302, #37253, #39553).
         f.name_kept_by = solidcraft_doc::records_kept_piece(f).then(Vec::new);

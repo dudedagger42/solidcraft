@@ -444,6 +444,8 @@ pub(super) fn paste(s: &mut Session, p: &Value) -> Result<Value> {
             added.continuous_pipe_seat = feature.continuous_pipe_seat;
             // A copied Tab and Slot keeps its original's plate face history (#26957).
             added.plate_face_history = feature.plate_face_history;
+            // A copied sheet numbers its edges as its original does (#43236).
+            added.sheet_end_order = feature.sheet_end_order;
             // A copied Boundary Surface through a curve network names its face as its original does.
             added.network_face_history = feature.network_face_history;
             // A copied Stitch keeps its original's face naming mode (#44858).

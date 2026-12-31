@@ -8139,6 +8139,13 @@ pub struct Feature {
     /// (saved before then) names its changed plates' faces from geometry, as older builds did.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub plate_face_history: bool,
+    /// The free edges of a Surface Extrude's, Revolve's or Sweep's walls that start at the profile
+    /// are numbered by what they are in the sweep (its start, its end, the lines that leave the
+    /// profile), so the faces Thicken makes from them keep their names when the sheet turns or its
+    /// direction is reversed (#43236). Set on such a feature when it is made; one without it (saved
+    /// before then) numbers them by where they lie, as its stored names mean.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sheet_end_order: bool,
     /// A Boundary Surface through a curve network names its face from history, by its place
     /// (`F<feature>:face:0`), so a sketch on a flat one keeps it. Set on such a feature when it is
     /// made; one without it (saved before then) names its face from geometry, as older builds did:
@@ -11966,6 +11973,7 @@ impl Document {
             sheet_walls: Vec::new(),
             continuous_pipe_seat: false,
             plate_face_history: false,
+            sheet_end_order: false,
             network_face_history: false,
             geometry_face_names: false,
             closed_surface_models: reads_step,

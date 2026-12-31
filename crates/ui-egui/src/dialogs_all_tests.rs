@@ -3678,6 +3678,9 @@ fn surface_extend_editor_takes_the_edge_it_shows_as_picked() {
     let id = h.app.run("surface.extend", json!({"body": "Sheet", "edges": [[50, 0, 60]], "distance": 10})).unwrap()["feature"].as_u64().unwrap();
     h.app.run("parameters.change", json!({"name": "H", "expression": "140 mm"})).unwrap();
     let mut saved: serde_json::Value = serde_json::from_str(&h.app.session.doc.to_json()).unwrap();
+    for f in saved["features"].as_array_mut().unwrap() {
+        f.as_object_mut().unwrap().remove("sheet_end_order");
+    }
     let extend = saved["features"].as_array_mut().unwrap().last_mut().unwrap();
     let name = extend["edge_names"][0].as_str().and_then(|n| n.split_once("#[rim:4:")).unwrap().0.to_string();
     extend["edge_names"] = json!([format!("{name}~3")]);

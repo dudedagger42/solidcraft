@@ -7337,10 +7337,16 @@ mod tests {
     fn wall_with_numbered_top() -> solidcraft_doc::Document {
         let s = extended_wall(100, 60, [50, 0, 60], 10);
         let mut doc = solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap();
+        // Saved before a sheet's edges were numbered by what they are in the sweep.
+        for f in &mut doc.features {
+            f.sheet_end_order = false;
+        }
+        let mut model = solidcraft_doc::Model::new();
+        model.evaluate(&doc);
         let f = doc.features.last_mut().unwrap();
         // The old ordering in X was left, bottom, top, right.
         let FeatureKind::SurfaceExtend { edges, .. } = &f.kind else { panic!("expected an extension") };
-        let before = s.model.state_before(f.id);
+        let before = model.state_before(f.id);
         f.edge_names = solidcraft_doc::naming::edge_names_at(before.body("S").unwrap(), &solidcraft_doc::plain(edges));
         assert!(f.edge_names[0].ends_with("~3") && !f.edge_names[0].contains("#[rim:"));
         doc
