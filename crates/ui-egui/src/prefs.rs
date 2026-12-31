@@ -1757,6 +1757,7 @@ pub struct Snapshot {
     toolbar: serde_json::Value,
     favourites: Vec<String>,
     profile: Option<String>,
+    addins: crate::addins::settings::Chosen,
 }
 
 impl Snapshot {
@@ -1799,6 +1800,7 @@ impl Snapshot {
             toolbar: app.toolbar_custom.prefs(),
             favourites: app.sbox.pinned.clone(),
             profile: app.settings_profiles.active.clone(),
+            addins: crate::addins::settings::chosen(app),
         }
     }
     /// Restore ordinary preferences after the panel transaction has succeeded.
@@ -1836,6 +1838,7 @@ impl Snapshot {
         let personal_sheet_rules = std::mem::take(&mut app.preferences.personal_sheet_rules);
         let render_library_favorites = std::mem::take(&mut app.preferences.render_library_favorites);
         let render_library_recent = std::mem::take(&mut app.preferences.render_library_recent);
+        crate::addins::settings::choose_again(app, self.addins);
         app.preferences = self.prefs;
         app.policy.chosen = self.policy_chosen;
         app.policy.untouched = self.policy_untouched;
@@ -1934,6 +1937,7 @@ impl Snapshot {
             toolbar,
             favourites,
             profile,
+            addins,
         } = self;
         // Update bookkeeping isn't a setting and Cancel keeps it (`restore_other_preferences`), so it isn't a change.
         let same_prefs = {
@@ -1965,6 +1969,7 @@ impl Snapshot {
             held == app.preferences
         };
         same_prefs
+            && *addins == crate::addins::settings::chosen(app)
             && *policy_chosen == app.policy.chosen
             && *policy_untouched == app.policy.untouched
             && crate::panel_runtime::panel_layout_matches(app, panel_layout_state)

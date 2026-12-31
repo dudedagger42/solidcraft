@@ -83,6 +83,20 @@ pub(crate) fn unsaved(_app: &mut SolveApp) -> Vec<String> {
     Vec::new()
 }
 
+/// The choices of the Add-ins page, for the Cancel of Preferences: there is no such page.
+pub(crate) mod settings {
+    use crate::SolveApp;
+
+    #[derive(Debug, Clone, PartialEq)]
+    pub(crate) struct Chosen;
+
+    pub(crate) fn chosen(_app: &SolveApp) -> Chosen {
+        Chosen
+    }
+
+    pub(crate) fn choose_again(_app: &mut SolveApp, _before: Chosen) {}
+}
+
 /// Nothing is kept from scripts: that is for add-ins' buttons.
 pub(crate) fn refuse_script(_app: &SolveApp, _ctx: &egui::Context, _at: Option<egui::Pos2>) -> Option<String> {
     None
