@@ -648,7 +648,7 @@ fn accuracy(r: &Brep) -> f64 {
         let written = if topology::as_form(face, r.tolerance) { face.parameters() } else { &face.surface };
         crate::topology::accuracy_closing(written, stated, loosest)
     });
-    crate::assembly::accuracy_for_closed_edges(r, closed, loosest)
+    crate::assembly::accuracy_for_closed_edges(r, closed, loosest).max(loosest)
 }
 
 /// A geometric representation context `Context #number` in millimetres, radians and steradians
