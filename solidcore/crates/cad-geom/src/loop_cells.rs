@@ -1,7 +1,7 @@
 //! The cells of a network of curves: which closed loops it has, read from how its curves are joined
 //! and not from where they lie.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 
 /// A set of links, one bit each.
 type Links = Vec<u64>;
@@ -20,9 +20,10 @@ struct Ways {
 ///
 /// Each loop is given by its links in the order it runs through them, from its lowest link along
 /// the way that link runs; the loops are in the order of these lists. A link from a node to itself
-/// is a loop, and so are two links between the same nodes. Where parts of a long loop can be
-/// swapped for others of the same number of links, not each such swap is listed. `None` for more
-/// than `most_links` links or `most_loops` loops.
+/// is a loop, and so are two links between the same nodes; a side that several links can take is
+/// taken by each in turn. Where parts of a long loop can be swapped for others of the same number
+/// of links that run over other nodes, not each such swap is listed. `None` for more than
+/// `most_links` links or `most_loops` loops.
 #[must_use]
 pub fn loop_cells(
     links: &[(usize, usize)],
@@ -32,12 +33,61 @@ pub fn loop_cells(
     if links.len() > most_links {
         return None;
     }
+    let mut loops: Vec<Vec<usize>> = Vec::new();
+    // The links between each two nodes: the network is read with one of them.
+    let mut sides: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
+    for (i, &(a, b)) in links.iter().enumerate() {
+        if a == b {
+            loops.push(vec![i]);
+        } else {
+            sides.entry((a.min(b), a.max(b))).or_default().push(i);
+        }
+    }
+    for side in sides.values() {
+        for (k, &i) in side.iter().enumerate() {
+            loops.extend(side.iter().skip(k + 1).map(|&j| vec![i, j]));
+        }
+        if loops.len() > most_loops {
+            return None;
+        }
+    }
+    let ends: Vec<(usize, usize)> = sides.keys().copied().collect();
+    let takes: Vec<&Vec<usize>> = sides.values().collect();
+    for cell in cells_of_single_links(&ends, most_loops)? {
+        let mut choices: Vec<Vec<usize>> = vec![Vec::new()];
+        for i in members(&cell, ends.len()) {
+            let side = takes.get(i)?;
+            if loops.len() + choices.len() * side.len() > most_loops {
+                return None;
+            }
+            choices = choices
+                .iter()
+                .flat_map(|chosen| {
+                    side.iter().map(move |&link| {
+                        let mut more = chosen.clone();
+                        more.push(link);
+                        more
+                    })
+                })
+                .collect();
+        }
+        for chosen in choices {
+            loops.push(in_order(chosen, links)?);
+        }
+    }
+    loops.sort_unstable();
+    Some(loops)
+}
+
+/// The cells of a network of the links `ends`, no two of them between the same nodes and none from
+/// a node to itself, at most `most_loops`.
+fn cells_of_single_links(ends: &[(usize, usize)], most_loops: usize) -> Option<Vec<Links>> {
     // The nodes under numbers of their own, so that a few high ones cost nothing.
-    let mut nodes: Vec<usize> = links.iter().flat_map(|&(a, b)| [a, b]).collect();
+    let mut nodes: Vec<usize> = ends.iter().flat_map(|&(a, b)| [a, b]).collect();
     nodes.sort_unstable();
     nodes.dedup();
     let place = |n: usize| nodes.binary_search(&n).unwrap_or(0);
-    let ends: Vec<(usize, usize)> = links.iter().map(|&(a, b)| (place(a), place(b))).collect();
+    let ends: Vec<(usize, usize)> = ends.iter().map(|&(a, b)| (place(a), place(b))).collect();
     let count = nodes.len();
     let mut at: Vec<Vec<usize>> = vec![Vec::new(); count];
     for (i, &(a, b)) in ends.iter().enumerate() {
@@ -48,10 +98,6 @@ pub fn loop_cells(
         }
     }
     let ways: Vec<Ways> = (0..count).map(|root| ways_from(root, &ends, &at)).collect();
-    let mut loops: Vec<Vec<usize>> = (0..ends.len())
-        .filter(|&i| ends.get(i).is_some_and(|(a, b)| a == b))
-        .map(|i| vec![i])
-        .collect();
     // A cell meets itself across from each of its nodes, in a link or in a node: so each is two
     // shortest ways from a root and one link more, or two that reach the same node.
     let mut meetings: Vec<(usize, usize, usize, Option<usize>)> = Vec::new();
@@ -59,7 +105,6 @@ pub fn loop_cells(
         let far = |n: usize| way.distance.get(n).copied().filter(|&d| d < usize::MAX);
         for (i, &(a, b)) in ends.iter().enumerate() {
             if let (Some(d), Some(e)) = (far(a), far(b))
-                && a != b
                 && d == e
             {
                 meetings.push((2 * d + 1, root, i, None));
@@ -78,12 +123,12 @@ pub fn loop_cells(
         way.distance.iter().position(|&d| d < usize::MAX) == Some(*root)
     };
     let pieces = ways.iter().enumerate().filter(own).count();
-    let straight = ends.len() - loops.len();
-    let independent = (straight + pieces).saturating_sub(count);
+    let independent = (ends.len() + pieces).saturating_sub(count);
     let words = ends.len().div_ceil(64);
     // By its lowest link, each loop kept so far that is no sum of others.
     let mut kept: Vec<Option<Links>> = vec![None; ends.len()];
     let mut rank = 0;
+    let mut cells: Vec<Links> = Vec::new();
     let mut seen: HashSet<Links> = HashSet::new();
     for same_length in meetings.chunk_by(|x, y| x.0 == y.0) {
         if rank >= independent {
@@ -97,10 +142,10 @@ pub fn loop_cells(
             };
             // Only against the shorter loops: those of the same length are cells side by side.
             if seen.insert(set.clone()) && left_over(&kept, set.clone()).is_some() {
-                loops.push(in_order(&set, &ends)?);
+                cells.push(set.clone());
                 found.push(set);
             }
-            if loops.len() > most_loops {
+            if cells.len() > most_loops {
                 return None;
             }
         }
@@ -113,8 +158,7 @@ pub fn loop_cells(
             }
         }
     }
-    loops.sort_unstable();
-    Some(loops)
+    Some(cells)
 }
 
 /// The shortest ways from `root` over the links `ends`, those at each node in `at`.
@@ -222,22 +266,26 @@ fn left_over(kept: &[Option<Links>], mut set: Links) -> Option<Links> {
     }
 }
 
-/// The links of the loop `set` in the order it runs through them, from the lowest along its way.
-fn in_order(set: &[u64], ends: &[(usize, usize)]) -> Option<Vec<usize>> {
-    let mut left: Vec<usize> = (0..ends.len())
-        .filter(|i| {
-            set.get(i / 64)
-                .is_some_and(|word| word & (1 << (i % 64)) != 0)
-        })
-        .collect();
+/// The links in `set`, of `count`, from the lowest.
+fn members(set: &[u64], count: usize) -> Vec<usize> {
+    let has = |i: &usize| {
+        set.get(i / 64)
+            .is_some_and(|word| word & (1 << (i % 64)) != 0)
+    };
+    (0..count).filter(has).collect()
+}
+
+/// The links `left` of one loop in the order it runs through them, from the lowest along its way.
+fn in_order(mut left: Vec<usize>, links: &[(usize, usize)]) -> Option<Vec<usize>> {
+    left.sort_unstable();
     let first = left.first().copied()?;
     left.remove(0);
-    let &(start, mut here) = ends.get(first)?;
+    let &(start, mut here) = links.get(first)?;
     let mut order = vec![first];
     while here != start {
-        let joins = |&i: &usize| ends.get(i).is_some_and(|&(a, b)| a == here || b == here);
+        let joins = |&i: &usize| links.get(i).is_some_and(|&(a, b)| a == here || b == here);
         let next = left.remove(left.iter().position(joins)?);
-        here = across(ends, next, here)?;
+        here = across(links, next, here)?;
         order.push(next);
     }
     left.is_empty().then_some(order)
@@ -340,10 +388,39 @@ mod tests {
     }
 
     #[test]
+    fn a_side_of_two_links_is_taken_by_each() {
+        // A vault: a chord and an arch at each end, and the two lines between them. Its floor, its
+        // roof and the two loops of a chord and the other end's arch, whatever was drawn first.
+        let (chord, arch, rail) = ([(0, 1), (2, 3)], [(1, 0), (3, 2)], [(0, 2), (1, 3)]);
+        for (k, parts) in [
+            [chord, arch, rail],
+            [arch, chord, rail],
+            [rail, chord, arch],
+        ]
+        .iter()
+        .enumerate()
+        {
+            let found = cells(&parts.concat());
+            let four = found.iter().filter(|cell| cell.len() == 4).count();
+            assert_eq!((found.len(), four), (6, 4), "order {k}");
+            for (one, other) in [(chord, arch), (arch, chord)] {
+                let whole = |cell: &&Vec<usize>| {
+                    let ends: Vec<_> = cell.iter().map(|&i| parts.concat()[i]).collect();
+                    one.iter().all(|e| ends.contains(e)) && !other.iter().any(|e| ends.contains(e))
+                };
+                assert_eq!(found.iter().filter(whole).count(), 1, "order {k}");
+            }
+        }
+        // Every choice counts against the limit.
+        assert_eq!(loop_cells(&[chord, arch, rail].concat(), 6, 5), None);
+        assert!(loop_cells(&[chord, arch, rail].concat(), 6, 6).is_some());
+    }
+
+    #[test]
     fn past_the_limits_there_is_no_answer() {
         let links = [(0, 1), (1, 2), (2, 0)];
         assert_eq!(loop_cells(&links, 2, 10), None);
         assert_eq!(loop_cells(&links, 3, 0), None);
-        assert_eq!(loop_cells(&links, 3, 1).map(|cells| cells.len()), Some(1));
+        assert_eq!(loop_cells(&links, 3, 1), Some(vec![vec![0, 1, 2]]));
     }
 }

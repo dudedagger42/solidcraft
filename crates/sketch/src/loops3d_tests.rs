@@ -173,6 +173,26 @@ fn a_flat_cell_of_a_network_stays_with_the_planar_search() {
 }
 
 #[test]
+fn a_flat_cell_the_planar_search_does_not_list_is_here() {
+    // Half a circle of the sketch plane closed by a 3D line, and a skew quad on that line. The
+    // planar search takes only lines of the sketch along with the 3D curves.
+    let mut sk = Sketch::new();
+    sk.view.three_d = true;
+    let [c, a, b] = [(10.0, 0.0), (20.0, 0.0), (0.0, 0.0)].map(|(x, y)| sk.add_point(Vec2 { x, y }, None).unwrap());
+    let ci = sk.add_curve(CurveKind::Arc { c, a, b }, None).unwrap();
+    let arc = sk.curves[ci].id.clone();
+    sk.wires.push(wire("w1", &[v(0.0, 0.0, 0.0), v(20.0, 0.0, 0.0)]));
+    let half = vec![arc, "w1".into()];
+    assert!(find_planar_3d_profiles(&sk, Plane::XY).is_empty());
+    assert_eq!(loops(&sk), [half.clone()]);
+    let far = [v(20.0, 0.0, 0.0), v(20.0, -20.0, 6.0), v(0.0, -20.0, 1.0), v(0.0, 0.0, 0.0)];
+    for (k, p) in far.windows(2).enumerate() {
+        sk.wires.push(wire(&format!("q{k}"), p));
+    }
+    assert_eq!(loops(&sk), [half, vec!["w1".into(), "q0".into(), "q1".into(), "q2".into()]]);
+}
+
+#[test]
 fn separate_loops_are_listed_in_the_order_of_their_first_curve() {
     let mut sk = saddle();
     let far = lines(&[v(100.0, 0.0, 0.0), v(120.0, 0.0, 4.0), v(120.0, 20.0, 0.0), v(100.0, 20.0, 4.0)]);

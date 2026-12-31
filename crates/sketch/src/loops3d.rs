@@ -9,9 +9,9 @@
 //! curves hanging off a loop dropped. A connected piece of them whose every node joins exactly two
 //! curves is one loop. In a piece where three or more meet at a node, a network of wires, the loops
 //! are its cells ([`loop_cells`]): those not put together from loops of fewer curves (#45610). They
-//! are listed after the loops that stand alone, and a cell that lies in a plane is left to the
-//! planar search, whether or not it lists it: other curves may divide it there. A network of more
-//! than [`NETWORK_CURVES`] curves or [`NETWORK_CELLS`] cells lists none.
+//! are listed after the loops that stand alone. A cell in the plane of a planar loop that shares a
+//! curve with it is left to the planar search: other curves divide it there. A network of more than
+//! [`NETWORK_CURVES`] curves or [`NETWORK_CELLS`] cells lists none.
 //!
 //! A loop needs a 3D curve (one of the sketch's own curves only is a 2D profile), and a loop the
 //! planar search already lists (as its outer loop) is not listed again; nor is one that crosses
@@ -26,8 +26,9 @@ use std::collections::{HashMap, HashSet};
 
 use cad_geom::loop_cells::loop_cells;
 use cad_geom::path::PathSpan;
+use cad_geom::plane_geom::farthest_from_plane;
 use cad_geom::space_section::span_hull;
-use cad_geom::stepped_lines::{hulls_along_one_line, hulls_in_one_plane};
+use cad_geom::stepped_lines::hulls_along_one_line;
 use cad_values::{Plane, Vec3};
 use solidcraft_geom::prelude::*;
 
@@ -291,7 +292,12 @@ pub(crate) fn find_spatial_3d_loops(sk: &Sketch, plane: Plane, planar: &[Profile
         let hulls: Option<Vec<_>> = of.iter().map(|l| l.hull.as_deref()).collect();
         if hulls.is_some_and(|h| {
             let points = h.concat();
-            hulls_along_one_line(&points, MERGE_TOL) || (network && hulls_in_one_plane(&points, MERGE_TOL))
+            let divided = |p: &Profile3D| {
+                of.iter().any(|l| p.outer_curves.contains(&l.id))
+                    && farthest_from_plane(p.plane.origin, p.plane.normal(), points.iter().map(|&q| q.into()))
+                        .is_some_and(|(far, ..)| far <= 2.0 * MERGE_TOL)
+            };
+            hulls_along_one_line(&points, MERGE_TOL) || (network && planar.iter().any(divided))
         }) {
             return None;
         }
