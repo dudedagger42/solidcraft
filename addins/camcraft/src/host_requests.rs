@@ -59,6 +59,9 @@ fn full_path(text: &str, what: &str) -> Result<PathBuf, Trouble> {
     if p.is_absolute() { Ok(p) } else { Err(Trouble::ours(format!("The path of {what} is not a full path: {text}"))) }
 }
 
+/// The endings CamCraft's posts write, and the usual ones of other controls. No document has one of them.
+const GCODE_ENDINGS: &[&str] = &["nc", "ngc", "cnc", "tap", "gcode", "mpf", "iso", "eia", "min", "h", "mmg", "agie"];
+
 fn has_ending(p: &Path, endings: &[&str]) -> bool {
     p.extension().and_then(|e| e.to_str()).is_some_and(|e| endings.iter().any(|w| e.eq_ignore_ascii_case(w)))
 }
@@ -91,11 +94,12 @@ impl HostFiles for TypedPaths {
             }
             Save::Gcode => {
                 let p = full_path(&self.gcode, "the G-code file")?;
-                // A post replaces the file, so a path typed into the wrong field must not cost the part or the job.
-                if has_ending(&p, &["step", "stp", "cc"]) {
-                    return Err(Trouble::ours(format!("The G-code file cannot be a STEP file or a CamCraft job: {}", p.display())));
+                // A post replaces the file, so a path typed into the wrong field must not cost a design, the part or the job.
+                if has_ending(&p, GCODE_ENDINGS) {
+                    return Ok(p);
                 }
-                Ok(p)
+                let list = GCODE_ENDINGS.join(", .");
+                Err(Trouble::ours(format!("The G-code file must have one of these endings: .{list}. This one has not: {}", p.display())))
             }
         }
     }
@@ -131,8 +135,13 @@ mod tests {
         assert!(t.export_step("Part", 2).is_ok());
         t.job = dir.join("job.nc").display().to_string();
         assert!(t.choose_save(Save::Job).unwrap_err().text().contains(".cc"));
-        t.gcode = step.display().to_string();
-        assert!(t.choose_save(Save::Gcode).unwrap_err().text().contains("cannot be a STEP file"));
+        for (file, ok) in
+            [("out.nc", true), ("OUT.TAP", true), ("part.step", false), ("part.sc", false), ("job.cc", false), ("notes.txt", false), ("out", false)]
+        {
+            t.gcode = dir.join(file).display().to_string();
+            let answer = t.choose_save(Save::Gcode);
+            assert_eq!(answer.is_ok(), ok, "{file}: {answer:?}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
