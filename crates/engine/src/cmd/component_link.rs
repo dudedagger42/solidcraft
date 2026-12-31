@@ -1728,18 +1728,19 @@ struct LinkedImage {
     frame: solidcraft_doc::Mat,
 }
 
-/// Where a linked design has an image: its id there, a digest of its picture, and its component
-/// with that component's frame.
-#[derive(Clone)]
+/// Where a linked design has an image: its id there, a digest of its picture, its component with
+/// that component's frame, and its plane as a fixed one in the design's coordinates.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct ImageOwner {
     image: ObjectId,
     picture: u64,
     component: u64,
     frame: solidcraft_doc::Mat,
+    plane: solidcraft_doc::PlaneRef,
 }
 
 /// What puts the images a link brought in their components and on their faces.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 struct ImagePlaces {
     owners: Vec<ImageOwner>,
     on_faces: ImagesOnFaces,
@@ -1752,6 +1753,7 @@ impl ImagePlaces {
             picture: picture_digest(&image.canvas),
             component: image.canvas.component,
             frame: image.frame,
+            plane: image.canvas.plane.clone(),
         };
         ImagePlaces { owners: images.iter().map(owner).collect(), on_faces: images_on_faces(images) }
     }
@@ -2077,10 +2079,18 @@ struct SourceImages {
     pictures: Vec<(ObjectId, u64)>,
     /// [`LinkedImages::unplaced`].
     unplaced: Vec<ObjectId>,
-    on_faces: ImagesOnFaces,
+    places: ImagePlaces,
 }
 
 impl SourceImages {
+    /// Whether an image is not in the component `link` keeps for its own, as links put them before.
+    fn any_misplaced(&self, doc: &Document, comp: u64, link: &DesignLink) -> bool {
+        self.places.owners.iter().any(|owner| {
+            let here = link.canvases.iter().flatten().find(|(source, _)| *source == owner.image);
+            here.and_then(|(_, here)| link_image(doc, comp, *here)).is_some_and(|c| c.component != image_component(doc, comp, owner.component))
+        })
+    }
+
     /// Whether the images `link` brought into `comp` are the design's, with the same pictures. One
     /// deleted here stays deleted, and a link that records none has none to follow.
     fn same_pictures(&self, doc: &Document, comp: u64, link: &DesignLink) -> bool {
@@ -2098,7 +2108,7 @@ impl SourceImages {
     /// Whether an image the design has on a face is on a fixed plane here, as links brought them
     /// before.
     fn any_unattached(&self, doc: &Document, comp: u64, link: &DesignLink) -> bool {
-        self.on_faces.iter().any(|(source, _)| {
+        self.places.on_faces.iter().any(|(source, _)| {
             link.canvases
                 .iter()
                 .flatten()
@@ -2331,7 +2341,7 @@ fn remember_images(
 ) {
     let key = LinkReadKey { file: link_target(file), configuration, step_names: step_names.map(str::to_string), step_mode };
     let pictures = images.images.iter().map(|image| (image.canvas.id, picture_digest(&image.canvas))).collect();
-    let images = std::sync::Arc::new(SourceImages { pictures, unplaced: images.unplaced.clone(), on_faces: images_on_faces(&images.images) });
+    let images = std::sync::Arc::new(SourceImages { pictures, unplaced: images.unplaced.clone(), places: ImagePlaces::of(&images.images) });
     let read = reads_cache().lock().ok().and_then(|mut reads| {
         let read = reads.peek_mut(&key).filter(|read| read.bytes == bytes)?;
         read.images = Some(images);
@@ -5871,30 +5881,42 @@ fn put_in_component(image: &mut solidcraft_doc::canvas::Canvas, comp: u64, owner
     }
 }
 
-/// The images link `comp` brought that are in its own component, or in one kept for another
-/// component of the design, each moved to the one kept for its own, on a fixed plane where it is.
-/// An image put on another plane here stays as it is, and so does one of another design, as after a
-/// relink. Returns whether any moved.
-fn settle_design_images(doc: &mut Document, comp: u64, owners: &[ImageOwner], state: &solidcraft_doc::ModelState) -> bool {
+/// Each image link `comp` brought put in the component kept for its own ([`image_component`]), where
+/// the design has it. One that is there already stays as it is, but not one the design has on a face
+/// of a part when it is elsewhere on that part here: the part has moved in the design, and the image
+/// kept its place without it. Not an image of another design, as after a relink. Those moved are on a
+/// fixed plane until [`attach_design_images`]. Returns whether any moved.
+fn settle_design_images(doc: &mut Document, comp: u64, places: &ImagePlaces, state: &solidcraft_doc::ModelState) -> bool {
     let brought = doc.links.get(&comp).and_then(|link| link.canvases.clone()).unwrap_or_default();
     let (vals, _) = doc.param_values();
     let mut moved = false;
-    for owner in owners {
+    for owner in &places.owners {
         let Some((_, here)) = brought.iter().find(|(source, _)| *source == owner.image) else { continue };
         let to = image_component(doc, comp, owner.component);
-        let Some(image) = link_image(doc, comp, *here).filter(|c| c.component != to && picture_digest(c) == owner.picture) else { continue };
-        if !matches!(image.plane, solidcraft_doc::PlaneRef::Custom { .. }) && super::sketch::face::anchor(&image.plane).is_none() {
-            continue;
+        let Some(image) = link_image(doc, comp, *here).filter(|c| picture_digest(c) == owner.picture) else { continue };
+        let mut settled = image.clone();
+        settled.plane = owner.plane.clone();
+        put_in_component(&mut settled, comp, to, &owner.frame);
+        if image.component == settled.component {
+            let on_part = to != comp && places.on_faces.iter().any(|(source, _)| *source == owner.image);
+            let plane = |c: &solidcraft_doc::canvas::Canvas| doc.canvas_plane_local(&vals, c, state).ok();
+            let in_place = plane(image).zip(plane(&settled)).is_none_or(|(now, design)| same_plane(&now, &design));
+            if !on_part || in_place {
+                continue;
+            }
         }
-        let Ok(plane) = doc.canvas_plane_local(&vals, image, state) else { continue };
-        let Some(plane) = solidcraft_doc::map_plane(&doc.component_transform_in(image.component, comp), &plane) else { continue };
         if let Some(image) = doc.canvases.iter_mut().find(|c| c.id == *here) {
-            image.plane = solidcraft_doc::PlaneRef::Custom { plane };
-            put_in_component(image, comp, to, &owner.frame);
+            *image = settled;
             moved = true;
         }
     }
     moved
+}
+
+/// Whether two planes have one origin and the same axes.
+fn same_plane(a: &cad_values::Plane, b: &cad_values::Plane) -> bool {
+    let near = |a: cad_values::Vec3, b: cad_values::Vec3| (a.x - b.x).abs() < 1e-6 && (a.y - b.y).abs() < 1e-6 && (a.z - b.z).abs() < 1e-6;
+    near(a.origin, b.origin) && near(a.x, b.x) && near(a.y, b.y)
 }
 
 /// The images among `images` that are attached to a face of the linked design, by id there.
@@ -7049,8 +7071,11 @@ fn update_links_inner(s: &mut Session, p: &Value, only_if_unchanged: bool, faile
                             kept.source_names = body_names;
                         }
                     }
-                    if let Some(images) = cached_images[slot].take().filter(|images| images.any_unattached(&s.doc, comp, &link)) {
-                        image_queue.push((comp, ImagePlaces { owners: Vec::new(), on_faces: images.on_faces.clone() }));
+                    let to_place = |images: &std::sync::Arc<SourceImages>| {
+                        images.any_unattached(&s.doc, comp, &link) || images.any_misplaced(&s.doc, comp, &link)
+                    };
+                    if let Some(images) = cached_images[slot].take().filter(to_place) {
+                        image_queue.push((comp, images.places.clone()));
                     }
                     link_warnings[slot].extend(known);
                     // Another component or session may have evaluated this source first. Its
@@ -7248,7 +7273,7 @@ fn update_links_inner(s: &mut Session, p: &Value, only_if_unchanged: bool, faile
             }
         }
         for (comp, places) in &image_queue {
-            let settled = settle_design_images(&mut doc, *comp, &places.owners, &s.model.state());
+            let settled = settle_design_images(&mut doc, *comp, places, &s.model.state());
             if attach_design_images(s, &mut doc, *comp, &places.on_faces) || settled {
                 tree_changed.insert(*comp, true);
                 any_tree_doc_changed = true;
@@ -9844,20 +9869,6 @@ fn take_design(
     } else {
         tree::Synced::default()
     };
-    // The design's images go to the components kept for theirs, or back to the link's own: not
-    // those of another design it was linked to before, which a relink leaves.
-    places.owners.retain(|owner| {
-        let here = link.canvases.iter().flatten().find(|(source, _)| *source == owner.image);
-        here.and_then(|(_, here)| link_image(&s.doc, comp, *here)).is_some_and(|c| picture_digest(c) == owner.picture)
-    });
-    places.on_faces.retain(|(image, _)| places.owners.iter().any(|owner| owner.image == *image));
-    if !places.is_empty() {
-        let mut doc = (*s.doc).clone();
-        let settled = settle_design_images(&mut doc, comp, &places.owners, &s.model.state());
-        if attach_design_images(s, &mut doc, comp, &places.on_faces) || settled {
-            s.set_doc(doc);
-        }
-    }
     prune_removed_hidden_bodies(s, link.feature, &removed, &other_bodies, &previous_world_names);
     if sync {
         sync_names(s, comp, link.feature, &source_name, &source_names, &mut warnings);
@@ -9875,6 +9886,20 @@ fn take_design(
     // An image on a face of the bodies replaced goes on that face of the new ones.
     if let (Some(before), Some(now)) = (bodies_before, bodies_to_rebind(s, link.feature)) {
         warnings.extend(s.doc_mut().rebind_linked_canvases(link.feature, &before, &now));
+    }
+    // The design's images go to the components kept for theirs, or back to the link's own: not
+    // those of another design it was linked to before, which a relink leaves.
+    places.owners.retain(|owner| {
+        let here = link.canvases.iter().flatten().find(|(source, _)| *source == owner.image);
+        here.and_then(|(_, here)| link_image(&s.doc, comp, *here)).is_some_and(|c| picture_digest(c) == owner.picture)
+    });
+    places.on_faces.retain(|(image, _)| places.owners.iter().any(|owner| owner.image == *image));
+    if !places.is_empty() {
+        let mut doc = (*s.doc).clone();
+        let settled = settle_design_images(&mut doc, comp, &places, &s.model.state());
+        if attach_design_images(s, &mut doc, comp, &places.on_faces) || settled {
+            s.set_doc(doc);
+        }
     }
     s.refresh();
     // A face the new design names otherwise (its feature made again, a STEP imported again) is

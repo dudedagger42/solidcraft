@@ -7698,6 +7698,15 @@ fn update_links_keeps_the_images_of_parts_with_the_parts() {
     }
     assert!(image_on_face(&s, "Label") && image_on_face(&s, "Mark"));
 
+    // The design moves the plate along its top face: its images go with it.
+    run(&mut unit, "occurrence.move", json!({"occurrence": "Plate:1", "translate": [-30, 0, 0]}));
+    run(&mut unit, "file.save", json!({"path": file}));
+    run(&mut s, "component.update_links", json!({"component": unit_here}));
+    for name in ["Label", "Flat", "Mark"] {
+        same_places(&image_places(&s, name), &image_places(&unit, name), 0.0, &format!("{name}, the plate moved"));
+    }
+    assert!(image_on_face(&s, "Label"));
+
     run(&mut unit, "canvas.delete", json!({"canvas": serde_json::to_value(flat).unwrap()}));
     run(&mut unit, "file.save", json!({"path": file}));
     run(&mut s, "component.update_links", json!({"component": unit_here}));
