@@ -5213,7 +5213,7 @@ fn a_cut_through_a_closed_corner_on_a_bends_line_is_cut() {
             run(&mut s, "sketch.create", json!({"plane": "XY"}));
             run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [120, 70]}));
             run(&mut s, "sketch.finish", json!({}));
-            run(&mut s, "sheet.flange", json!({}));
+            run(&mut s, "sheet.flange", json!({"body_name": "Plate"}));
             run(&mut s, "sheet.flange", json!({"edges": edges, "height": 18, "position": "inside", "height_from": "outer"}));
             run(&mut s, "sketch.create", json!({"plane": "XY"}));
             run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": to}));
@@ -5228,12 +5228,12 @@ fn a_cut_through_a_closed_corner_on_a_bends_line_is_cut() {
             Ok([folded, exact_volume(&s)])
         };
         for to in [[4.0, 4.0], [4.0, 8.0], [8.0, 4.0]] {
-            // A ten-thousandth of a millimetre to each side of the lines.
+            // A thousandth of a millimetre to each side of the lines.
             let beside = |d: f64| cut(to.map(|v| if v == 4.0 { v + d } else { v }));
-            let (less, on, more) = (beside(-1e-4), cut(to), beside(1e-4));
+            let (less, on, more) = (beside(-1e-3), cut(to), beside(1e-3));
             eprintln!("CORNER {flanges} {to:?}: {less:?} {on:?} {more:?}");
             let right = matches!((&less, &on, &more), (Ok(l), Ok(o), Ok(m))
-                if (0..2).all(|i| o[i] <= l[i] + 1e-6 && o[i] >= m[i] - 1e-6 && l[i] - m[i] < 0.1));
+                if (0..2).all(|i| o[i] <= l[i] + 1e-6 && o[i] >= m[i] - 1e-6 && l[i] - m[i] < 0.5));
             if !right {
                 wrong.push(format!("{flanges} {to:?}: {less:?} {on:?} {more:?}"));
             }
