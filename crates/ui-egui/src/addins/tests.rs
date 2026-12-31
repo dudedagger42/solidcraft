@@ -391,6 +391,12 @@ fn an_addin_that_was_not_installed_starts_only_after_a_yes() {
     // Another file beside the program is another build.
     std::fs::write(dir.join("bin/more.txt"), "x").unwrap();
     assert!(start_fails(&mut h, "trial").1 == Some(Yes::Changed));
+    // And one more while the question is open: that is not what was asked.
+    std::fs::write(dir.join("bin/more.txt"), "y").unwrap();
+    panels::trust_this_build(&mut h.app, "trial");
+    let failed = &h.app.addins.failed["trial"];
+    assert!(h.app.addins.starting.is_empty() && failed.yes == Some(Yes::Changed), "{}", failed.text);
+    assert!(failed.text.contains("after you were asked"), "{}", failed.text);
     allowed(&mut h);
     // The switch off again: the yes does not count without it.
     h.app.addins.settings.developer_addins = false;
@@ -1309,6 +1315,7 @@ fn the_camcraft_addin_mills_a_pocket_and_posts_for_the_person_only() {
 
     // Its workspace opens: the ribbon at once, the panels when its program has started.
     // The person allowed it on its card.
+    assert!(start_fails(&mut h, "camcraft").1 == Some(Yes::New));
     panels::trust_this_build(&mut h.app, "camcraft");
     crate::workspace::enter(&mut h.app, "addin:camcraft/camcraft").unwrap();
     let wait = |h: &mut Harness, what: &str, done: &dyn Fn(&Harness) -> bool| {

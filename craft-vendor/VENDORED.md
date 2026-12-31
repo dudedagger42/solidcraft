@@ -50,7 +50,8 @@ lacks, set the rev above, then run the tests above and build SolidCraft with `--
   `Incoming::Request`, `Connection::serve`, `Reply` and `HostInfo::serves`, and the SDK's `Context::ask`, `pick_open`,
   `pick_save`, `insert_step` and `unsaved`.
 - Trust: `TrustPolicy::ask_first` and `Pin::allowed_in` (`craft-addin-host/src/trust.rs`). A developer add-in waits for
-  the user's yes once per folder instead of being pinned on first use; SolidCraft sets it.
+  the user's yes once per folder instead of being pinned on first use; SolidCraft sets it. The yes is for the build the
+  user was asked about (`PinStore::asked`, not saved).
 - `craft-addin-host/src/inbox.rs`: what an add-in sent waits in a bounded `Inbox` (`AddinProcess::incoming`) instead of
   an unbounded channel; the reader stops reading while it is full. An add-in's own output is kept in pieces of 16 KiB.
 - `craft-addin-host/src/trust.rs`, `craft-verify/src/windows.rs`: a folder that others can change is refused with what to
