@@ -740,7 +740,7 @@ pub fn traces_on_hover(s: &Session, view: u64) -> bool {
     let Ok(view) = d.resolve_view(view) else { return false };
     let choice = ViewSessions::new(s).choice(&view);
     let as_drawn = || choice.is_placed() && s.pending_moves.is_empty() && !crate::drawing_scene::held(s, d);
-    !choice.evaluates() && (view.cut.is_none() || as_drawn())
+    !choice.evaluates() && (view.cut.is_none() || !as_drawn())
 }
 
 /// A copy of the design a view draws from ([`copy_for`]), and the features it fails to build, in its

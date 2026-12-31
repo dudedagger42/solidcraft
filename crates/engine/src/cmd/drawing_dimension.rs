@@ -2706,7 +2706,7 @@ pub fn traced_edge(s: &Session, view: u64, body: &str, face: usize, path: &[u64]
     // An exploded or posed view draws its parts moved: the edges are read where it draws them, on
     // its own copy of the design, whose faces and edges have the same numbers (#45618).
     let mut sessions = crate::drawing_view::ViewSessions::new(s);
-    let from = if crate::drawing_view::evaluates(s, view) { s } else { sessions.of_view(d, view) };
+    let from = if !crate::drawing_view::evaluates(s, view) { s } else { sessions.of_view(d, view) };
     let faced = EdgePick::Index { body: body.to_owned(), index: face };
     let id = d.centre_marks.iter().map(|m| m.id).max().map_or(1, |id| id + 1);
     let mut left = view_break::MAX_CUT_WORK;
