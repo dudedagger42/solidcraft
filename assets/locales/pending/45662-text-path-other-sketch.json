@@ -1,0 +1,29 @@
+{
+  "en": {
+    "sketch_text.path_other_sketch": "The path must be a curve of the text's own sketch. To use this one, project it into the sketch, then pick the projected curve."
+  },
+  "ar": {
+    "sketch_text.path_other_sketch": "يجب أن يكون المسار منحنى من رسم النص نفسه. لاستخدام هذا المنحنى، أسقطه على الرسم ثم اختر المنحنى المُسقط."
+  },
+  "de": {
+    "sketch_text.path_other_sketch": "Der Pfad muss eine Kurve aus der Skizze des Textes sein. Um diese zu verwenden, projizieren Sie sie in die Skizze und wählen Sie dann die projizierte Kurve."
+  },
+  "fr": {
+    "sketch_text.path_other_sketch": "La trajectoire doit être une courbe de l’esquisse du texte. Pour utiliser celle-ci, projetez-la dans l’esquisse, puis choisissez la courbe projetée."
+  },
+  "he": {
+    "sketch_text.path_other_sketch": "המסלול חייב להיות עקומה מהסקיצה של הטקסט עצמו. כדי להשתמש בעקומה הזו, יש להטיל אותה אל הסקיצה ואז לבחור את העקומה המוטלת."
+  },
+  "ja": {
+    "sketch_text.path_other_sketch": "パスには、文字と同じスケッチの曲線を使います。この曲線を使うには、スケッチに投影してから、投影した曲線を選択してください。"
+  },
+  "ko": {
+    "sketch_text.path_other_sketch": "경로는 텍스트와 같은 스케치의 곡선이어야 합니다. 이 곡선을 쓰려면 스케치에 투영한 다음 투영된 곡선을 선택하세요."
+  },
+  "vi": {
+    "sketch_text.path_other_sketch": "Đường dẫn phải là đường cong thuộc chính phác thảo của văn bản. Để dùng đường cong này, hãy chiếu nó vào phác thảo rồi chọn đường cong đã chiếu."
+  },
+  "zh": {
+    "sketch_text.path_other_sketch": "路径必须是文字所在草图中的曲线。要使用这条曲线，请先将其投影到该草图，再选择投影后的曲线。"
+  }
+}
