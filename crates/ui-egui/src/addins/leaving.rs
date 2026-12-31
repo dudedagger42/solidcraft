@@ -130,6 +130,11 @@ pub(super) fn show(app: &mut SolveApp, ctx: &egui::Context) {
     if !kept && action != ui_kit::Action::Ok {
         return;
     }
+    // To keep everything is anyone's to say, to lose it only the person's.
+    if !kept && super::person::scripted(app) {
+        app.set_localized_status(tr!("addins.person_only").to_owned(), false);
+        return ctx.request_repaint();
+    }
     if let Some(Question { then, .. }) = app.addins.question.take() {
         if kept { keep(app, then) } else { carry_out(app, then) }
     }
