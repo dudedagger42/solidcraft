@@ -188,8 +188,7 @@ impl Link {
         match (&self.course, &other.course) {
             (Course::Line, Course::Line) => true,
             (Course::Arc(middle), Course::Arc(its)) => middle.dist(*its) <= MERGE_TOL,
-            (Course::Other, _) => false,
-            (own, its) if own == its => {
+            (own, its) if own == its && *own != Course::Other => {
                 let (Some(own), Some(its)) = (&self.hull, &other.hull) else { return false };
                 let near = |(p, q): (&[f64; 3], &[f64; 3])| Vec3::from(*p).dist(Vec3::from(*q)) <= MERGE_TOL;
                 own.len() == its.len() && (own.iter().zip(its).all(near) || own.iter().zip(its.iter().rev()).all(near))
