@@ -5902,8 +5902,9 @@ fn settle_design_images(s: &Session, doc: &mut Document, comp: u64, places: &Ima
         put_in_component(&mut settled, comp, to, &owner.frame);
         if image.component == settled.component {
             let on_part = to != comp && places.on_faces.iter().any(|(source, _)| *source == owner.image);
-            let plane = |c: &solidcraft_doc::canvas::Canvas| doc.canvas_plane_local(&vals, c, &state).ok();
-            let in_place = plane(image).zip(plane(&settled)).is_none_or(|(now, design)| same_plane(&now, &design));
+            let frame =
+                |c: &solidcraft_doc::canvas::Canvas| doc.canvas_plane_local(&vals, c, &state).ok().map(|plane| solidcraft_doc::plane_frame(&plane));
+            let in_place = frame(image).zip(frame(&settled)).is_none_or(|(now, design)| super::sketch::face::same_place(&now, &design));
             if !on_part || in_place {
                 continue;
             }
@@ -5914,12 +5915,6 @@ fn settle_design_images(s: &Session, doc: &mut Document, comp: u64, places: &Ima
         }
     }
     moved
-}
-
-/// Whether two planes have one origin and the same axes.
-fn same_plane(a: &cad_values::Plane, b: &cad_values::Plane) -> bool {
-    let near = |a: cad_values::Vec3, b: cad_values::Vec3| (a.x - b.x).abs() < 1e-6 && (a.y - b.y).abs() < 1e-6 && (a.z - b.z).abs() < 1e-6;
-    near(a.origin, b.origin) && near(a.x, b.x) && near(a.y, b.y)
 }
 
 /// The images among `images` that are attached to a face of the linked design, by id there.
