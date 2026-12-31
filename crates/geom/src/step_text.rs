@@ -228,6 +228,86 @@ fn is_measure_with_unit(name: &[u8]) -> bool {
     }
 }
 
+/// How far past a unit's name [`short_units`] looks for its attributes: no file it can be given
+/// makes it read the same bytes more than this many times.
+const UNIT_WINDOW: usize = 1024;
+
+/// The attributes, as written, of each unit STEP text can hold as a simple instance
+/// (`#5=SI_UNIT(*,.CENTI.,.METRE.);`), and whether it is an `SI_UNIT` rather than a
+/// `CONVERSION_BASED_UNIT`. Such a unit lists its dimensions before the attributes a record of a
+/// complex instance has. Reads a name as the exchange's parser does: in either case, by its ISO
+/// short name too, comments and line ends before its bracket. Never misses one; one that cannot be
+/// told apart within the next [`UNIT_WINDOW`] bytes (then without its attributes), or is inside a
+/// string, counts too.
+fn short_units(text: &str) -> impl Iterator<Item = (bool, &str)> {
+    let bytes = text.as_bytes();
+    let in_name = |b: &u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-');
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        while at < bytes.len() {
+            if !in_name(&bytes[at]) {
+                at += 1;
+                continue;
+            }
+            let end = bytes[at..].iter().position(|b| !in_name(b)).map_or(bytes.len(), |n| at + n);
+            let name = &bytes[at..end];
+            at = end;
+            let is = |names: [&str; 2]| names.iter().any(|n| name.eq_ignore_ascii_case(n.as_bytes()));
+            let si = is(["SI_UNIT", "SUNT"]);
+            if !si && !is(["CONVERSION_BASED_UNIT", "CNBSUN"]) {
+                continue;
+            }
+            let next = &bytes[end..bytes.len().min(end + UNIT_WINDOW)];
+            let open = skip_ws_comments(next, 0);
+            let cut = open + 1 >= next.len() || next[open..].starts_with(b"/*");
+            if !cut && next[open] != b'(' {
+                continue;
+            }
+            let Some(close) = next[open..].iter().position(|b| *b == b')').filter(|_| !cut) else {
+                return Some((si, ""));
+            };
+            let attributes = &text[end + open + 1..end + open + close];
+            let long = if si {
+                attributes.split(',').count() == 2 && !attributes.contains(['(', '\'', '/'])
+            } else {
+                // A name, then the factor.
+                let name = skip_ws_comments(next, open + 1);
+                let factor = scan_quoted(next, name).filter(|_| next.get(name) == Some(&b'\'')).map(|(.., after)| skip_ws_comments(next, after));
+                factor.is_some_and(|comma| next.get(comma) == Some(&b',') && next.get(skip_ws_comments(next, comma + 1)) == Some(&b'#'))
+            };
+            if !long {
+                return Some((si, attributes));
+            }
+        }
+        None
+    })
+}
+
+/// Whether STEP text can hold a unit as a simple instance, which imports gave no size before
+/// #42451. Text without any reads the same either way.
+pub fn short_form_units(text: &str) -> bool {
+    short_units(text).next().is_some()
+}
+
+/// Whether a unit STEP text holds as a simple instance ([`short_form_units`]) can have another size
+/// than the 1 imports took it for before #42451: not a millimetre, a radian or a unit of neither
+/// length nor angle.
+pub fn short_form_sizes(text: &str) -> bool {
+    short_units(text).any(|(si, attributes)| {
+        let mut last = attributes.rsplit(',').map(str::trim);
+        let (base, prefix) = (last.next().unwrap_or_default(), last.next().unwrap_or_default());
+        let is = |value: &str, name: &str| value.eq_ignore_ascii_case(name);
+        let as_one = if is(base, ".METRE.") {
+            is(prefix, ".MILLI.")
+        } else if is(base, ".RADIAN.") {
+            prefix == "$"
+        } else {
+            base.len() > 2 && base.starts_with('.') && base.ends_with('.')
+        };
+        !(si && as_one)
+    })
+}
+
 /// The FILE_NAME `time_stamp` string of a STEP file, if it has one. Doubled quotes are
 /// unescaped. Reads only the header; anything it cannot parse answers `None`.
 ///
@@ -647,6 +727,42 @@ mod endsec_comment_tests {
             "#6=(A()ECM0(ELECTRIC_CHARGE_MEASURE(1.),#5));",
         ] {
             assert!(complex_measures(complex), "{complex}");
+        }
+    }
+
+    #[test]
+    fn a_unit_written_as_a_simple_instance_is_found() {
+        for (text, held, sized) in [
+            ("", false, false),
+            ("#5=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.CENTI.,.METRE.));", false, false),
+            ("#5=(CONVERSION_BASED_UNIT('INCH',#6)LENGTH_UNIT()NAMED_UNIT(*));", false, false),
+            ("#5 = ( LENGTH_UNIT ( )\n SI_UNIT ( .CENTI., .METRE. ) );", false, false),
+            ("#5=SI_UNIT(*,.MILLI.,.METRE.);#6=SI_UNIT(*,$,.RADIAN.);#7=SI_UNIT(*, $, .STERADIAN.);", true, false),
+            ("#5=SI_UNIT(*,.CENTI.,.METRE.);", true, true),
+            ("#5 = /* cm */ SI_UNIT ( * ,\n .CENTI. , .METRE. ) ;", true, true),
+            ("#5=SI_UNIT(*,$,.METRE.);", true, true),
+            ("#5=SI_UNIT(*,.MILLI.,.RADIAN.);", true, true),
+            ("#5=CONVERSION_BASED_UNIT(#7,'INCH',#6);", true, true),
+            ("#5=si_unit(*,.centi.,.metre.);", true, true),
+            ("#5=si_unit(*,.milli.,.metre.);", true, false),
+            ("#5=SUNT(*,.CENTI.,.METRE.);", true, true),
+            ("#5=CNBSUN(#7,'INCH',#6);", true, true),
+            ("#5=(SI_UNIT(*,.CENTI.,.METRE.));", true, true),
+            ("#5=SI_UNIT/* ( */(*,.CENTI.,.METRE.);", true, true),
+            ("#5=SI_UNIT(*,/* ) */.CENTI.,.METRE.);", true, true),
+            ("#5=(LNGUNT()NMDUNT(*)SUNT(.CENTI.,.METRE.));", false, false),
+            ("#5=(CNBSUN( 'INCH, (US)',#6)LNGUNT()NMDUNT(*));", false, false),
+            ("#5=MY_SI_UNIT(*,.CENTI.,.METRE.);", false, false),
+            ("#5=(CNBSUN('IT''S (US)' , #6)LNGUNT()NMDUNT(*));", false, false),
+            ("#5=SI_UNIT(*,X(1),.METRE.);", true, true),
+            ("#5=CONVERSION_BASED_UNIT('x','INCH',#6);", true, true),
+            // Attributes too far away to be looked at count as a unit of any size.
+            (&format!("#5=SI_UNIT/*{}*/(*,.MILLI.,.METRE.);", "é".repeat(UNIT_WINDOW)), true, true),
+            (&format!("#5=SI_UNIT(*,.MILLI.,{}.METRE.);", " ".repeat(UNIT_WINDOW)), true, true),
+            (&format!("#5=SI_UNIT{}/**/(*,.MILLI.,.METRE.);", " ".repeat(UNIT_WINDOW - 1)), true, true),
+            (&format!("/*{}*/#5=SI_UNIT(*,.MILLI.,.METRE.);", "SUNT/*".repeat(100_000)), true, true),
+        ] {
+            assert_eq!((short_form_units(text), short_form_sizes(text)), (held, sized), "{text}");
         }
     }
 }

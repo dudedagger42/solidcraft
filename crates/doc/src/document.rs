@@ -8166,6 +8166,11 @@ pub struct Feature {
     /// hand since is not scaled twice.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub complex_unit_factors: bool,
+    /// Read a unit an `Import` feature's STEP text writes as a simple instance
+    /// (`SI_UNIT(*,.CENTI.,.METRE.)`) at its size (`format/pending/import-short-form-units.rs`,
+    /// #42451). Set and left out as `complex_unit_factors` is, and for the same reason.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub short_form_units: bool,
     /// This body Pattern reads its stored `body_names` in the order it makes its copies, as builds
     /// before #12114 read them, instead of by source and copy number. Set on the Patterns of
     /// several bodies in designs saved before then, whose stored names mean that order. The
@@ -8382,7 +8387,11 @@ impl Feature {
 
     /// How an `Import` feature reads its STEP text: as it did when it was made.
     pub fn step_read_mode(&self) -> solidcraft_kernel::StepReadMode {
-        solidcraft_kernel::StepReadMode { closed_surface_models: self.closed_surface_models, complex_unit_factors: self.complex_unit_factors }
+        solidcraft_kernel::StepReadMode {
+            closed_surface_models: self.closed_surface_models,
+            complex_unit_factors: self.complex_unit_factors,
+            short_form_units: self.short_form_units,
+        }
     }
 
     /// Where in `body_names` the names of the first `count` bodies the feature builds are kept,
@@ -11970,6 +11979,7 @@ impl Document {
             geometry_face_names: false,
             closed_surface_models: reads_step,
             complex_unit_factors: reads_step,
+            short_form_units: reads_step,
             pattern_names_in_order: false,
             pattern_names_by_place: false,
             copy_places: Vec::new(),
