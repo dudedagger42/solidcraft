@@ -75,8 +75,10 @@ pub fn notch_corner(before: Line, after: Line, distance: f64) -> Option<Vec2> {
 /// `lines` runs from its start to its end; `None` is a piece that is no line, or is to stay. The
 /// notch is two lines or more with one among them whose copy its neighbours have run over, and the
 /// copies of the lines beside it meet before the notch would turn them away. The shortest such run
-/// comes first. A closed outline keeps three pieces, an open one two. The offset without the
-/// notch still has to be checked ([`is_whole_offset`]).
+/// comes first. Where that keeps no more of a line beside it than the tip of its corner, the run
+/// with that line too goes before it: on a ridge, one side of a slot would else stay as a small
+/// horn. A closed outline keeps three pieces, an open one two. The offset without the notch still
+/// has to be checked ([`is_whole_offset`]).
 pub fn closed_notch(lines: &[Option<Line>], closed: bool, distance: f64) -> Option<(usize, usize)> {
     let n = lines.len();
     let longest = n.checked_sub(if closed { 3 } else { 2 })?.min(NOTCH_LINES);
@@ -110,6 +112,28 @@ pub fn closed_notch(lines: &[Option<Line>], closed: bool, distance: f64) -> Opti
     }
     // Of the lines after each place so far: whether all are lines, and whether one is run over.
     let mut runs_after = vec![(true, false); n];
+    // Whether the copies of `i` and `j` meet over the lines between them, and then whether each
+    // keeps a part that lies beside its own line.
+    let closes = |i: usize, j: usize| -> Option<(bool, bool)> {
+        let (x, y) = (copy(i)?, copy(j)?);
+        let (first, last) = (end(i)?, start(j)?);
+        let (corner, d, e) = (joint(x, y)?, way(x)?, way(y)?);
+        let reached = if runs_on_in_line(x, y) {
+            (first - last).dot(d) >= -IN_LINE
+        } else {
+            (first - corner).dot(d) >= -IN_LINE && (corner - last).dot(e) >= -IN_LINE
+        };
+        // Beside a piece that is no line, and at the ends of an open outline, a copy starts and
+        // ends across from its own ends.
+        let (from, to) = (start(i).unwrap_or(x[0]), end(j).unwrap_or(y[1]));
+        if !(reached && runs(i, from, corner) && runs(j, corner, to)) {
+            return None;
+        }
+        let beside = |[a, b]: Line, d: Vec2, from: Vec2, to: Vec2| {
+            (to - a).dot(d) > IN_LINE && (b - from).dot(d) > IN_LINE
+        };
+        Some((beside(x, d, from, corner), beside(y, e, corner, to)))
+    };
     for length in 1..=longest {
         for (i, (whole, over)) in runs_after.iter_mut().enumerate() {
             let last = after(i, length);
@@ -121,24 +145,25 @@ pub fn closed_notch(lines: &[Option<Line>], closed: bool, distance: f64) -> Opti
             let Some(j) = after(i, length + 1) else {
                 continue;
             };
-            let (Some(x), Some(y), Some(first), Some(last)) = (copy(i), copy(j), end(i), start(j))
-            else {
+            let Some((keeps_i, keeps_j)) = closes(i, j) else {
                 continue;
             };
-            let (Some(corner), Some(d), Some(e)) = (joint(x, y), way(x), way(y)) else {
-                continue;
-            };
-            let reached = if runs_on_in_line(x, y) {
-                (first - last).dot(d) >= -IN_LINE
-            } else {
-                (first - corner).dot(d) >= -IN_LINE && (corner - last).dot(e) >= -IN_LINE
-            };
-            // Beside a piece that is no line, and at the ends of an open outline, a copy starts and
-            // ends across from its own ends.
-            let (from, to) = (start(i).unwrap_or(x[0]), end(j).unwrap_or(y[1]));
-            if reached && runs(i, from, corner) && runs(j, corner, to) {
-                return Some((i, j));
+            if length < longest {
+                let before = if i > 0 {
+                    Some(i - 1)
+                } else {
+                    closed.then(|| n - 1)
+                };
+                let wider = [
+                    after(j, 1).filter(|_| !keeps_j).map(|j| (i, j)),
+                    before.filter(|_| !keeps_i).map(|i| (i, j)),
+                ];
+                let mut wider = wider.into_iter().flatten();
+                if let Some(run) = wider.find(|&(i, j)| closes(i, j) == Some((true, true))) {
+                    return Some(run);
+                }
             }
+            return Some((i, j));
         }
     }
     None
@@ -146,12 +171,13 @@ pub fn closed_notch(lines: &[Option<Line>], closed: bool, distance: f64) -> Opti
 
 /// Whether `copy` is the offset of `source` at `distance` to the left of the way it runs (negative:
 /// right) and the whole of it. `source` is a simple outline of lines and arcs, each piece from where
-/// the one before it ends, and `copy` the offset's pieces in the same order. Two things are asked:
+/// the one before it ends, and `copy` the offset's pieces in the same order. Three things are asked:
 /// - no line or arc of `copy` comes nearer to the outline than the distance, or lies on its other
 ///   side;
 /// - every piece of the boundary, which the lines' copies carried on to their sharp corners make up,
 ///   is on `copy`, so no pocket or island is missing. Only the tip of a corner may stand out past
-///   `copy`, as the ones at the mouth of a slot do where its shoulders fall away from it.
+///   `copy`, as the ones at the mouth of a slot do where its shoulders fall away from it;
+/// - outside a closed outline, `copy` goes round it.
 ///
 /// False also for other curves, for outlines of more than 1000 pieces, and where an open outline's
 /// corner tip stands out. The arcs of `copy` are looked at in some of their points.
@@ -175,6 +201,10 @@ pub fn is_whole_offset(source: &[Seg2], closed: bool, distance: f64, copy: &[Seg
     };
     let (outline, offset) = (round(source), round(copy));
     let inner = twice_area(&outline) * distance > 0.0;
+    // No line of a right copy comes near the outline, so one of its points tells for all.
+    if closed && !inner && !outline.first().is_some_and(|p| inside(&offset, *p)) {
+        return false;
+    }
     let too_near = |near: &[&Seg2], p: Vec2| {
         near.iter()
             .any(|s| distance_to(s, p) < reach - BESIDE / 2.0)
@@ -715,6 +745,22 @@ mod tests {
             11.0,
             &[(83.0, 77.0), (83.0, 67.0), (85.0, 67.0), (85.0, 77.0)]
         ));
+        // Beside its source and not round it.
+        let source = [
+            (-6.0, -52.0),
+            (5.0, -25.0),
+            (-5.0, -23.0),
+            (1.0, -11.0),
+            (8.0, -16.0),
+            (-8.0, 22.0),
+        ];
+        let lines = outline(&source);
+        let at = |i: usize, j: usize| {
+            notch_corner(lines[i], lines[j], -4.6)
+                .map(|p| (p.x, p.y))
+                .unwrap()
+        };
+        assert!(!whole(&source, -4.6, &[at(1, 2), at(2, 3), at(3, 1)]));
     }
 
     /// The slotted outline with its lower right corner rounded by 5 mm: the round's copy, 7.6 mm,
