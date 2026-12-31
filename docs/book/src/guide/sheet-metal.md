@@ -20,6 +20,8 @@ and selected when the active body is a sheet), and builds parts from a sheet of 
 - **Fold** (`sheet.fold`) bends the sheet along a sketch line, by any angle up to 180°. At 180° the side
   that moves lies back over the side that stays, parallel to it, twice the bend radius away. A
   fold of 180° has no mould line, so its `position` is centerline, start or end.
+  On a line where the outline steps in beside a flap, the rule's bend relief is cut beside the
+  flap where the bend reaches past its root. A rule with a tear relief cuts none, and the fold is refused.
 - **Jog** (`sheet.jog`) steps a flat panel across a line: it bends, runs straight for a short wall
   and bends back, in one feature.
 - **Unfold / Refold** (`sheet.unfold`, `sheet.refold`) for working on the flat part.
