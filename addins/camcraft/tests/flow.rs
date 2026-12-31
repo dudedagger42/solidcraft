@@ -254,6 +254,49 @@ fn without_person_only_buttons_post_and_machine_stay_off() {
     assert!(b.log.calls("post").is_empty() && !b.output().exists());
 }
 
+/// A script can type a path. It starts nothing and is not kept until the person agrees to the path
+/// the confirm shows.
+#[test]
+fn another_program_is_the_persons_to_choose() {
+    let mut b = Bench::new([Manner::default()]);
+    let cli = b.dir.join(if cfg!(windows) { "camcraft-cli.exe" } else { "camcraft-cli" });
+    let other = b.dir.join("other.exe");
+    for file in [&cli, &other] {
+        std::fs::write(file, "x").unwrap();
+    }
+    let type_path = |b: &mut Bench, p: &std::path::Path| {
+        b.state.input(&b.glass, ui::PROGRAM, &json!({"set": {"text": p.display().to_string()}}), "commit");
+    };
+    type_path(&mut b, &other);
+    b.press(ui::PROGRAM_USE);
+    assert!(b.state.trouble.as_ref().is_some_and(|t| t.text().contains("must name")), "{:?}", b.state.trouble);
+    assert_eq!((b.state.confirm(), b.state.job.session.setting.as_ref()), (None, None));
+    type_path(&mut b, &cli);
+    assert_eq!(b.state.job.session.setting, None, "typed is not chosen");
+    b.press(ui::PROGRAM_USE);
+    assert_eq!(b.state.confirm(), Some(&Confirm::Program(Some(cli.clone()))));
+    assert!(b.state.confirm().is_some_and(Confirm::needs_person));
+    // Typed over while the confirm is open: that confirm is gone.
+    type_path(&mut b, &other);
+    b.press(ui::CONFIRM_GO);
+    assert_eq!(b.state.job.session.setting, None);
+    type_path(&mut b, &cli);
+    b.press(ui::PROGRAM_USE);
+    b.press(ui::CONFIRM_GO);
+    assert_eq!(b.state.job.session.setting.as_ref(), Some(&cli));
+    // In a host that lets scripts press: not at all.
+    b.state.person_clicks = false;
+    assert!(text(&b.state.open_program(&b.glass).unwrap_err()).contains("cannot tell your click"));
+}
+
+#[test]
+fn a_program_that_is_not_camcraft_is_ended_before_it_is_used() {
+    let mut b = Bench::new([Manner { other_name: Some("notcraft"), ..Manner::default() }]);
+    let e = b.state.import(&b.glass, FileParam::default()).unwrap_err();
+    assert!(text(&e).contains("is not CamCraft") && text(&e).contains("notcraft"), "{e}");
+    assert!(b.log.calls("import_model").is_empty() && !b.state.job.session.is_running());
+}
+
 #[test]
 fn an_older_camcraft_is_named_with_what_it_lacks() {
     let mut b = Bench::new([Manner { without_tool: Some("export_sim_job"), ..Manner::default() }]);

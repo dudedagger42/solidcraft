@@ -25,8 +25,12 @@ says what comes next.
 6. **Post**: opens a confirm with the machine, post, work offset and file. It opens only after a Verify
    that CamCraft answered with "ok"; what CamCraft did not check is counted in it.
 
-The buttons of the machine's and the post's confirm work only for a click of the person at the computer,
-not for a script or an agent (`person_only`, `ui@0.3`). In a SolidCraft without that, both stay off and the
+**CamCraft on this PC** shows which program runs. To use another `camcraft-cli`, type its path and press
+**Use this program...**: a confirm shows the path, and nothing else is started or kept. A program that does
+not answer as CamCraft is ended.
+
+The buttons of the machine's, the post's and the program's confirm work only for a click of the person at the computer,
+not for a script or an agent (`person_only`, `ui@0.3`). In a SolidCraft without that, they stay off and the
 panel says why.
 
 When the design changes, the toolpath leaves the view and Post is off until the part is imported,

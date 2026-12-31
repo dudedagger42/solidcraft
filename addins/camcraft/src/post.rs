@@ -12,9 +12,9 @@ use crate::trouble::Trouble;
 /// The one machine offered, by CamCraft's name for it.
 pub const MACHINE: &str = "VMC 3-axis";
 
-/// Why the machine change and the post are off in a SolidCraft that passes a script's press on.
+/// Why what needs a person's click is off in a SolidCraft that passes a script's press on.
 pub const NO_PERSON: &str =
-    "This SolidCraft cannot tell your click from a script's, so the machine change and Post stay off. They need a newer SolidCraft.";
+    "This SolidCraft cannot tell your click from a script's, so the machine change, another program and Post stay off. They need a newer SolidCraft.";
 
 /// What a post will use, read from CamCraft when the confirm opens and again when it is carried out.
 #[derive(Debug, Clone, PartialEq)]
@@ -33,14 +33,17 @@ pub struct Plan {
 pub enum Confirm {
     Machine,
     Post(Plan),
+    /// The program to start as CamCraft from now on; `None` looks for the installed one.
+    Program(Option<PathBuf>),
     NewJob,
     Restart,
 }
 
 impl Confirm {
-    /// It reaches the machine or a file for it, so only the person at the computer may agree.
+    /// It reaches the machine, a file for it or a program that then runs, so only the person at the
+    /// computer may agree.
     pub fn needs_person(&self) -> bool {
-        matches!(self, Self::Machine | Self::Post(_))
+        matches!(self, Self::Machine | Self::Post(_) | Self::Program(_))
     }
 }
 

@@ -1,9 +1,9 @@
 //! The add-in itself: its commands, its panels' input and its workspace.
 //!
-//! The host stops only ribbon commands, so Generate is a command and never a panel button. The two
-//! things that need a person's click, the machine and the post, are the other way round: their
-//! commands open a confirm and only the panel's button carries it out. SolidCraft sends that button on
-//! only when the person pressed it; where it cannot ([`State::person_clicks`]) both stay off.
+//! The host stops only ribbon commands, so Generate is a command and never a panel button. What
+//! needs a person's click (the machine, the post, another program as CamCraft) is the other way round:
+//! it opens a confirm and only the panel's button carries it out. SolidCraft sends that button on only
+//! when the person pressed it; where it cannot ([`State::person_clicks`]) all of it stays off.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -18,6 +18,7 @@ use crate::cl_text;
 use crate::demo::{self, Stage};
 use crate::host_requests::{HostFiles, TypedPaths};
 use crate::job::{Design, Job, Steps, StockAsk, Zero};
+use crate::mcp_client::find::{self, Places};
 use crate::mcp_client::{Connector, Installed, Wait};
 use crate::post::{Confirm, NO_PERSON};
 use crate::trouble::Trouble;
@@ -503,7 +504,25 @@ impl State {
         self.finish(screen, r)
     }
 
-    /// The confirm's own button: the only way to a machine change or a G-code file.
+    /// Opens the confirm for the program typed in the panel. Typing alone starts and keeps nothing: a
+    /// script can type.
+    pub fn open_program(&mut self, screen: &dyn Screen) -> Done {
+        if self.demo.is_some() {
+            return done("Demo: no program is started.");
+        }
+        if let Some(why) = self.before_person() {
+            return self.finish(screen, Err(Trouble::ours(why)));
+        }
+        let typed = self.form.program.trim().trim_matches('"');
+        let r = if typed.is_empty() { Ok(None) } else { find::check(Path::new(typed), &Places::here()).map(Some) };
+        let r = r.and_then(|path| {
+            self.ask(Confirm::Program(path));
+            done("Confirm the program in the CamCraft job panel.")
+        });
+        self.finish(screen, r)
+    }
+
+    /// The confirm's own button: the only way to a machine change, a G-code file or another program.
     fn carry_out(&mut self, screen: &dyn Screen) -> Done {
         if let Some(r) = self.demo_step(screen, Stage::Posted) {
             return r;
@@ -518,6 +537,7 @@ impl State {
             Some(Confirm::Machine) => self.job.set_machine().and_then(|()| done("The machine is set.")),
             Some(Confirm::NewJob) => self.job.new_job().and_then(|()| done("A new job.")),
             Some(Confirm::Restart) => self.job.restart().and_then(|()| done("CamCraft was started again.")),
+            Some(Confirm::Program(path)) => self.set_program(path).and_then(|()| done("CamCraft's next start uses this program.")),
             Some(Confirm::Post(plan)) => self.job.post(&self.design, &plan).and_then(|()| done("CamCraft wrote the program.")),
         };
         self.finish(screen, r)
@@ -564,6 +584,7 @@ impl State {
             ui::POCKET => self.pocket(screen),
             ui::VERIFY => self.verify(screen),
             ui::POST => self.open_post(screen, FileParam::default()),
+            ui::PROGRAM_USE => self.open_program(screen),
             _ => done(""),
         };
     }
@@ -578,7 +599,13 @@ impl State {
                     let _ = self.show_stage(screen, stage);
                 }
             }
-            ui::PROGRAM => self.set_program(text()),
+            ui::PROGRAM => {
+                self.form.program = text();
+                // An open confirm would show another path than the field.
+                if matches!(self.confirm, Some((Confirm::Program(_), _))) {
+                    self.confirm = None;
+                }
+            }
             ui::STEP_FILE => {
                 if let Some(t) = self.files.typed() {
                     t.step = text();
@@ -649,29 +676,37 @@ impl State {
         }
     }
 
-    fn set_program(&mut self, text: String) {
-        let path = text.trim().trim_matches('"').to_owned();
-        self.job.session.setting = (!path.is_empty()).then(|| PathBuf::from(&path));
-        if let Some(file) = &self.settings
-            && let Err(e) = write_setting(file, &path)
-        {
-            self.trouble = Some(Trouble::ours(format!("The CamCraft path is used now but could not be kept: {e}")));
+    /// Only from the confirm.
+    fn set_program(&mut self, path: Option<PathBuf>) -> Result<(), Trouble> {
+        self.form.program = path.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
+        self.form.revision += 1;
+        self.job.session.setting = path;
+        // What ran before is not what starts next.
+        if !self.job.session.is_running() {
+            self.job.session.program = None;
         }
-        self.form.program = path;
+        match &self.settings {
+            Some(file) => write_setting(file, &self.form.program)
+                .map_err(|e| Trouble::ours(format!("The CamCraft path is used now but could not be kept: {e}"))),
+            None => Ok(()),
+        }
     }
 }
+
+/// Holds the program the person agreed to, and nothing that was only typed.
+const PROGRAM_KEY: &str = "allowed_program";
 
 fn read_setting(file: &Path) -> Option<String> {
     let text = std::fs::read_to_string(file).ok()?;
     let v: Value = serde_json::from_str(&text).ok()?;
-    v.get("camcraft_cli").and_then(Value::as_str).filter(|p| !p.is_empty()).map(str::to_owned)
+    v.get(PROGRAM_KEY).and_then(Value::as_str).filter(|p| !p.is_empty()).map(str::to_owned)
 }
 
 fn write_setting(file: &Path, path: &str) -> std::io::Result<()> {
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::write(file, json!({ "camcraft_cli": path }).to_string())
+    std::fs::write(file, json!({ PROGRAM_KEY: path }).to_string())
 }
 
 /// The workspace; `addin.json` repeats it and a test compares the two.

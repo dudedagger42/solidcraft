@@ -32,6 +32,8 @@ pub struct Manner {
     pub twin_floor: bool,
     /// Verify answers "not ok".
     pub not_ok: bool,
+    /// What it calls itself, when that is not CamCraft.
+    pub other_name: Option<&'static str>,
     /// The `warning` of a new operation.
     pub remark: Option<&'static str>,
 }
@@ -115,7 +117,7 @@ impl Fake {
             let method = m["method"].as_str().unwrap_or_default();
             let result = match method {
                 "initialize" => {
-                    json!({"protocolVersion": "2025-06-18", "capabilities": {}, "serverInfo": {"name": "camcraft", "version": "0.34.0"}})
+                    json!({"protocolVersion": "2025-06-18", "capabilities": {}, "serverInfo": {"name": self.manner.other_name.unwrap_or("camcraft"), "version": "0.34.0"}})
                 }
                 "tools/list" => self.tools(),
                 "tools/call" => {
