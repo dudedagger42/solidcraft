@@ -7682,6 +7682,13 @@ fn redefine(s: &mut Session, p: &Value) -> Result<Value> {
         None => bad(cmd, format!("`{cid}` did not make a feature")),
     })?;
     let mut new = trial.doc.feature(made).cloned().ok_or_else(|| bad(cmd, format!("`{cid}` did not make a feature")))?;
+    // It would stay where such a plane was saved, instead of following it. A feature of a
+    // saved design that is on one already is not refused here.
+    if let Some(plane) = s.doc.later_face_plane(new.kind.referenced_features(), id)
+        && s.doc.later_face_plane(old.kind.referenced_features(), id).is_none()
+    {
+        return Err(bad(cmd, format!("{plane} comes after {} in the timeline: move {} after it first", old.name, old.name)));
+    }
     // A session can keep an edit that fails: how many bodies it makes isn't known then.
     let failed = trial.model.result(made).is_some_and(|r| r.error.is_some());
     let built = (!failed).then(|| made_bodies_of(&trial, made).len());
