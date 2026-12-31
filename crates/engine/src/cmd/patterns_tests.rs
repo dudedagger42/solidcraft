@@ -10965,13 +10965,14 @@ fn a_split_face_copy_by_a_copied_split_piece_is_refused() {
 /// Z and moved splits the part's own body where the copy is shown: the root's +Y is the part's
 /// +X, so 4 along it puts the copy of the split at 6 at 10, by a plane, by a sketch, and by a
 /// tool body. The picks, the sketch and the tool are kept in the part's frame, not the pattern's.
+/// So it does with the top picked at 19, whose copy at 23 is off the part (#45834).
 #[test]
 fn pattern_of_a_split_face_made_in_a_turned_part_splits_where_the_copy_is_shown() {
-    for by in ["plane", "sketch", "tool"] {
+    for (by, picked) in [("plane", 8), ("sketch", 8), ("tool", 8), ("plane", 19), ("sketch", 19), ("tool", 19)] {
         let mut s = Session::default();
         run(&mut s, "component.create", json!({"name": "Part", "grounded": false}));
         run(&mut s, "solid.box", json!({"length": 20, "width": 10, "height": 10, "body_name": "Block", "name": "BlockBox"}));
-        let mut params = json!({"body": "Block", "faces": [[8, 5, 10]], "name": "F"});
+        let mut params = json!({"body": "Block", "faces": [[picked, 5, 10]], "name": "F"});
         match by {
             "plane" => params["plane"] = json!({"origin": [6, 0, 0], "normal": [1, 0, 0]}),
             "sketch" => {
@@ -10991,8 +10992,89 @@ fn pattern_of_a_split_face_made_in_a_turned_part_splits_where_the_copy_is_shown(
         let part = json!({"occurrence": "Part:1", "translate": [50, 3, 0], "axis": [0, 0, 1], "angle": "90 deg"});
         run(&mut s, "occurrence.move", part);
         let r = run(&mut s, "solid.pattern.rectangular", json!({"features": ["F"], "dir1": [0, 1, 0], "count1": 2, "spacing1": 4}));
-        assert!(r["error"].is_null() && r["warning"].is_null(), "by {by}: {r}");
-        assert_eq!(face_areas(&s, "Block"), [40.0, 60.0, 100.0, 100.0, 100.0, 200.0, 200.0, 200.0], "by {by}");
+        assert!(r["error"].is_null() && r["warning"].is_null(), "by {by}, picked at {picked}: {r}");
+        assert_eq!(face_areas(&s, "Block"), [40.0, 60.0, 100.0, 100.0, 100.0, 200.0, 200.0, 200.0], "by {by}, picked at {picked}");
+    }
+}
+
+/// A 90 x 24 x 8 plate `B` whose top, picked at `pick`, is split (feature `Sp`) by an 8 x 8 square
+/// around x = `middle`, y = 12. With `step` its end from x = 60 on is 6 higher.
+fn plate_split_by_a_square(pick: [f64; 3], middle: f64, step: bool) -> Session {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"corner": [0, 0, 0], "length": 90, "width": 24, "height": 8, "body_name": "B"}));
+    if step {
+        let end = json!({"corner": [60, 0, 8], "length": 30, "width": 24, "height": 6, "operation": "join", "targets": ["B"]});
+        run(&mut s, "solid.box", end);
+    }
+    run(&mut s, "sketch.create", json!({"plane": "XY", "offset": 20, "name": "Square"}));
+    let (a, b) = (middle - 4.0, middle + 4.0);
+    run(&mut s, "sketch.line", json!({"points": [[a, 8], [b, 8], [b, 16], [a, 16]], "closed": true, "infer": false}));
+    run(&mut s, "sketch.finish", json!({}));
+    let r = run(&mut s, "solid.split_face", json!({"faces": [pick], "sketch": "Square", "loops": true, "name": "Sp"}));
+    assert!(r["error"].is_null() && r["warning"].is_null(), "{r}");
+    s
+}
+
+/// #45834: a pattern and a mirror of a Split Face split the face their curves land on, wherever on
+/// it the face was picked: far from the curves, where the copied pick is off the plate, beside
+/// them, or inside them.
+#[test]
+fn copies_of_a_split_face_do_not_depend_on_where_the_face_was_picked() {
+    for pick in [[85.0, 12.0, 8.0], [12.0, 3.0, 8.0], [12.0, 12.0, 8.0]] {
+        let mut s = plate_split_by_a_square(pick, 12.0, false);
+        let params = json!({"features": ["Sp"], "dir1": [1, 0, 0], "count1": 3, "spacing1": 22});
+        copy_splits(&mut s, "solid.pattern.rectangular", &params, "B", &[2096.0], &[64.0, 64.0, 1968.0], 17280.0, &["B"]);
+        let mut s = plate_split_by_a_square(pick, 12.0, false);
+        let params = json!({"features": ["Sp"], "plane": {"origin": [30, 0, 0], "normal": [1, 0, 0]}});
+        copy_splits(&mut s, "solid.mirror", &params, "B", &[2096.0], &[64.0, 2032.0], 17280.0, &["B"]);
+    }
+}
+
+/// #45834: the copied pick can also land on another face than the copied curves: in the square the
+/// Split Face itself cut out, or under the raised end of the plate.
+#[test]
+fn a_split_face_copy_splits_the_face_its_curves_land_on_not_the_one_under_the_copied_pick() {
+    let params = json!({"features": ["Sp"], "dir1": [1, 0, 0], "count1": 2, "spacing1": 22});
+    let mut s = plate_split_by_a_square([34.0, 12.0, 8.0], 56.0, false);
+    copy_splits(&mut s, "solid.pattern.rectangular", &params, "B", &[2096.0], &[64.0, 2032.0], 17280.0, &["B"]);
+    let mut s = plate_split_by_a_square([45.0, 3.0, 8.0], 12.0, true);
+    copy_splits(&mut s, "solid.pattern.rectangular", &params, "B", &[1376.0], &[64.0, 1312.0], 21600.0, &["B"]);
+}
+
+/// #45834: a copy of a Split Face whose curves land off the body is refused, and changes nothing.
+#[test]
+fn a_split_face_copy_whose_curves_land_off_the_body_is_refused() {
+    let mut s = plate_split_by_a_square([85.0, 12.0, 8.0], 12.0, false);
+    let (features, areas) = (s.doc.features.len(), face_areas(&s, "B"));
+    let params = json!({"features": ["Sp"], "dir1": [1, 0, 0], "count1": 2, "spacing1": 200});
+    let error = s.execute("solid.pattern.rectangular", &params).map(|_| ()).unwrap_err().to_string();
+    assert!(error.contains("Split Face: no face of B at"), "{error}");
+    assert_eq!((s.doc.features.len(), face_areas(&s, "B")), (features, areas));
+}
+
+/// #45834: with the faces of two bodies split at once, each body's copy is made on the face its own
+/// cut lands on, by a plane and by a tool body: both 60 x 10 tops, picked at x = 55 and split at
+/// x = 4, are split again at x = 24.
+#[test]
+fn copies_of_a_split_face_of_two_bodies_do_not_depend_on_where_the_faces_were_picked() {
+    for by_tool in [false, true] {
+        let mut s = Session::default();
+        for (name, y) in [("A", 0), ("B", 20)] {
+            run(&mut s, "solid.box", json!({"corner": [0, y, 0], "length": 60, "width": 10, "height": 10, "body_name": name}));
+        }
+        let mut params = json!({"faces": [[55, 5, 10], [55, 25, 10]], "face_bodies": ["A", "B"], "name": "F"});
+        if by_tool {
+            run(&mut s, "solid.box", json!({"corner": [4, -5, 12], "length": 1, "width": 40, "height": 5, "body_name": "Tool"}));
+            params["tool"] = json!({"body": "Tool", "point": [4, 10, 14]});
+        } else {
+            params["plane"] = json!({"origin": [4, 0, 0], "normal": [1, 0, 0]});
+        }
+        run(&mut s, "solid.split_face", params);
+        let r = run(&mut s, "solid.pattern.rectangular", json!({"features": ["F"], "dir1": [1, 0, 0], "count1": 2, "spacing1": 20}));
+        assert!(r["error"].is_null() && r["warning"].is_null(), "by tool {by_tool}: {r}");
+        for name in ["A", "B"] {
+            assert_eq!(face_areas(&s, name), [40.0, 100.0, 100.0, 200.0, 360.0, 600.0, 600.0, 600.0], "{name}, by tool {by_tool}");
+        }
     }
 }
 
