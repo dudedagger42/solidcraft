@@ -19,7 +19,9 @@
 //!
 //! A relief that cannot be cut refuses, naming the segment the caller wrote; nothing is clamped.
 
-use cad_geom::junction::{flange_reach, junction_axis, junction_line, junction_slit, notch, point_along, room_behind, slit_strip};
+use cad_geom::junction::{
+    flange_reach, junction_axis, junction_line, junction_slit, level_along, notch, point_along, room_behind, slit_strip, zones_meet,
+};
 use cad_values::{Loop2, Region2, Seg2, Vec2};
 use solidcraft_feature_sheet_metal::{Anchor, Cut, Development, Joint, JointKind, Sheet};
 use solidcraft_geom::prelude::*;
@@ -82,7 +84,7 @@ pub(crate) fn junction_of(sheet: &Sheet, dev: &Development, [ends, starts]: [usi
     };
     let (far_x, far_y) = (reach(&bx, length)?, reach(&by, 0.0)?);
     let (origin, reach) = junction_line([near_x, near_y], [far_x, far_y], n);
-    let level = |p: Vec2, q: Vec2| (p - q).dot(n).abs() <= ON_LINE;
+    let level = |p: Vec2, q: Vec2| level_along(p, q, n, ON_LINE);
     let alike = turn_x.0 == turn_y.0
         && (turn_x.1 - turn_y.1).abs() <= 1e-9
         && (turn_x.2 - turn_y.2).abs() <= 1e-9
@@ -117,28 +119,20 @@ pub(crate) fn junction_slits(sheet: &Sheet, dev: &Development, junctions: &[[usi
 /// from the deeper of their tangent lines out to the nearer of their flanges' far edges. The
 /// sheet records no such pair, so each is found where the bends lie in the flat.
 pub(crate) fn beside_slits(sheet: &Sheet, dev: &Development, junctions: &[[usize; 2]]) -> Vec<[Vec2; 2]> {
-    // Each bend: its joint, the panel it stands on, its ends there, the way it runs, and the way out
-    // to its flange at either end. An end beside a slanted side of the plate leans with it, so only
-    // the two ends that meet are looked at.
-    let bends: Vec<(usize, usize, [Vec2; 2], Vec2, [Option<Vec2>; 2])> = dev
+    // Each bend: its joint, the panel it stands on, and its zone's ends there and at its flange. An
+    // end beside a slanted side of the plate leans with it, so only the two ends that meet count.
+    let bends: Vec<(usize, usize, [[Vec2; 2]; 2])> = dev
         .zones
         .iter()
         .filter_map(|z| {
             let joint = sheet.joints.get(z.joint)?;
-            let along = (z.near[1] - z.near[0]).normalized()?;
-            let out = [0, 1].map(|end| junction_axis(z.near[end], z.far[end]).filter(|out| along.dot(*out).abs() <= ON_LINE));
-            matches!(joint.kind, JointKind::Bend(_)).then_some((z.joint, joint.a.panel, z.near, along, out))
+            matches!(joint.kind, JointKind::Bend(_)).then_some((z.joint, joint.a.panel, [z.near, z.far]))
         })
         .collect();
     let mut found = Vec::new();
-    for &(ends, parent, x, along, [_, out]) in &bends {
-        for &(starts, other, y, way, [side, _]) in &bends {
-            let meet = ends != starts
-                && parent == other
-                && along.dot(way) >= 1.0 - 1e-9
-                && out.zip(side).is_some_and(|(out, side)| out.dot(side) > 0.0)
-                && (y[0] - x[1]).dot(along).abs() <= ON_LINE
-                && !junctions.contains(&[ends, starts]);
+    for &(ends, parent, x) in &bends {
+        for &(starts, other, y) in &bends {
+            let meet = ends != starts && parent == other && !junctions.contains(&[ends, starts]) && zones_meet(x, y, ON_LINE);
             if meet
                 && let Some(j) = junction_of(sheet, dev, [ends, starts])
                 && !j.alike
