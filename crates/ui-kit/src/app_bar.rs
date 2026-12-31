@@ -3586,7 +3586,7 @@ pub fn tabs_with_view_drop_zones(ui: &mut egui::Ui, strip: &mut TabStrip, r: Rec
         let count = if tab.views.len() > 1 && plain { 7.0 + badge_width(ui, tab.views.len()) } else { 0.0 };
         let chevron = if folded(strip, i) { CHEVRON } else { 0.0 };
         // The Assistant's dot comes first in a plain tab; an expanded tab's `dot` already holds its slot.
-        let agent = if plain { mark_width(tab) } else { 0.0 };
+        let agent = if plain { mark_width(&tab) } else { 0.0 };
         let (text_x, text_w) = if plain {
             (tr.left() + 10.0 + agent, (tr.width() - 30.0 - badge - plus - chevron - count - agent).max(10.0))
         } else {
@@ -3628,7 +3628,7 @@ pub fn tabs_with_view_drop_zones(ui: &mut egui::Ui, strip: &mut TabStrip, r: Rec
             paint_agent_dot(ui, pos2(x + AGENT_DOT_RADIUS, tr.center().y), status);
         }
         if dot > 0.0 && tab.dirty {
-            let after_agent = if plain { 0.0 } else { mark_width(tab) };
+            let after_agent = if plain { 0.0 } else { mark_width(&tab) };
             ui.painter().circle_filled(pos2(tr.left() + 13.0 + after_agent + 3.5, tr.center().y), 3.5, t.warning);
         }
         let shield_x = if plain { tr.right() - 31.0 - plus - chevron } else { text_x + text_w + 11.0 };
