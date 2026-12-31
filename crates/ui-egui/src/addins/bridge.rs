@@ -31,8 +31,8 @@ pub(super) struct PanelState {
     pub note: Option<String>,
     /// The note offers to start the add-in again.
     pub restart: bool,
-    /// The note offers "Trust this build" (a developer add-in changed since it was allowed).
-    pub trust: bool,
+    /// The note offers to allow a developer add-in that is new or changed.
+    pub trust: Option<super::Yes>,
     /// Nobody would answer what the user does in the tree.
     pub off: bool,
 }
@@ -44,7 +44,7 @@ pub(super) struct Inner {
     pub input: IntentQueue,
     pub restart: bool,
     pub trust: bool,
-    /// SolidCraft's own buttons that a script may not press ("Trust this build").
+    /// SolidCraft's own buttons that a script may not press ("Allow this add-in").
     /// Each with the frame it was drawn in: an id is another button's once this one is gone.
     own: HashMap<egui::Id, u64>,
 }
@@ -77,8 +77,8 @@ impl Bridge {
                 crate::scenario::publish_target(&format!("addin:restart:{module}"), button.rect);
                 restart = button.clicked();
             }
-            if view.state.trust {
-                let button = crate::ui_kit::button(ui, tr!("addins.trust_build"), crate::ui_kit::Button::Normal);
+            if let Some(yes) = view.state.trust {
+                let button = crate::ui_kit::button(ui, yes.label(), crate::ui_kit::Button::Normal);
                 crate::scenario::publish_target(&format!("addin:trust:{module}"), button.rect);
                 trust = button.clicked();
                 trust_button = Some(button.id);

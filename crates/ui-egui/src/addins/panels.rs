@@ -309,7 +309,7 @@ fn state_of(state: &State, id: &str, name: &str) -> PanelState {
         (Some(Running { stopped: Some(why), .. }), _) => PanelState { note: Some(why.clone()), restart: true, off: true, ..Default::default() },
         (Some(Running { unresponsive: Some(why), .. }), _) => PanelState { note: Some(why.clone()), restart: true, ..Default::default() },
         (Some(_), _) => PanelState::default(),
-        (None, Some(failed)) => PanelState { note: Some(failed.text.clone()), restart: !failed.changed, trust: failed.changed, off: true },
+        (None, Some(failed)) => PanelState { note: Some(failed.text.clone()), restart: failed.yes.is_none(), trust: failed.yes, off: true },
         (None, None) => PanelState { note: Some(tr!("addins.not_running", name = name)), restart: true, off: true, ..Default::default() },
     }
 }
@@ -345,7 +345,7 @@ pub(super) fn take_input(app: &mut SolveApp) {
     }
 }
 
-/// "Trust this build": the user allows the developer add-in as it is now. Only on this click, and
+/// "Allow this add-in" and "Trust this build": the user allows the developer add-in as it is now. Only on this click, and
 /// only while Developer add-ins is on, which [`trust::trust_build`] checks too: an installed add-in
 /// is never trusted again from here.
 pub(super) fn trust_this_build(app: &mut SolveApp, id: &str) {

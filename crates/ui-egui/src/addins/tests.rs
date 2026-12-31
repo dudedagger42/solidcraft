@@ -288,27 +288,91 @@ fn an_addin_with_unsaved_work_is_ended_only_after_a_yes() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// An add-in nobody installed is refused before its program runs, and one is let in by the
-/// Developer add-ins switch only.
-#[test]
-fn an_addin_that_was_not_installed_does_not_start() {
-    crate::i18n::install();
-    let root = scratch("uninstalled");
-    install(&root, "trial", "trial", b"not a program");
-    let mut h = found_in(&root);
-    assert!(usable(&h.app.addins, "trial").is_some(), "it is for this platform");
-    assert!(!h.app.addins.settings.developer_addins, "off unless the user turns it on");
-    launch(&mut h.app, "trial");
+/// Starts the add-in and gives back why that failed: the text, and what the user is asked.
+fn start_fails(h: &mut Harness, id: &str) -> (String, Option<Yes>) {
+    launch(&mut h.app, id);
     let deadline = Instant::now() + START_TIMEOUT;
     while !h.app.addins.starting.is_empty() && Instant::now() < deadline {
         poll_starting(&mut h.app);
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(h.app.addins.running.is_empty() && h.app.addins.starting.is_empty());
-    let (text, _, error) = h.app.status.clone().expect("the refusal is shown");
-    assert!(text.starts_with("Trial could not start:"), "{text}");
-    assert!(!error, "a refusal, not a defect of the add-in");
-    assert!(trust_of(&h.app.addins, None).enforce);
+    let failed = &h.app.addins.failed[id];
+    assert_eq!(h.app.status.as_ref().map(|s| (s.0.as_str(), s.2)), Some((failed.text.as_str(), false)), "shown, as a refusal");
+    (failed.text.clone(), failed.yes)
+}
+
+/// An add-in folder with a program that runs and ends, so a start that is not refused is told from
+/// one that is by what it says.
+fn install_real(root: &Path) -> PathBuf {
+    let dir = install(root, "trial", "trial", b"");
+    let real =
+        if cfg!(windows) { PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/whoami.exe") } else { "/usr/bin/true".into() };
+    std::fs::copy(real, dir.join("bin/x.exe")).unwrap();
+    dir
+}
+
+/// An add-in nobody installed is refused before its program runs. The Developer add-ins switch lets
+/// it in only after a yes, once for each folder and each change.
+#[test]
+fn an_addin_that_was_not_installed_starts_only_after_a_yes() {
+    const RAN: &str = "The add-in stopped before it connected";
+    crate::i18n::install();
+    let root = scratch("uninstalled");
+    let dir = install_real(&root);
+    let mut h = found_in(&root);
+    h.app.addins.settings_path = Some(root.join("addins.json"));
+    assert!(usable(&h.app.addins, "trial").is_some(), "it is for this platform");
+    assert!(!h.app.addins.settings.developer_addins, "off unless the user turns it on");
+    let (text, yes) = start_fails(&mut h, "trial");
+    assert!(text.contains("does not match what was installed") && yes.is_none(), "{text}");
+    panels::trust_this_build(&mut h.app, "trial");
+    assert!(h.app.addins.starting.is_empty(), "with the switch off there is nothing to allow");
+
+    h.app.addins.settings.developer_addins = true;
+    for _ in 0..2 {
+        let (text, yes) = start_fails(&mut h, "trial");
+        assert!(yes == Some(Yes::New) && text.contains(&*dir.join("bin").to_string_lossy()), "it names the program: {text}");
+    }
+    let allowed = |h: &mut Harness| {
+        panels::trust_this_build(&mut h.app, "trial");
+        let (text, yes) = start_fails(h, "trial");
+        assert!(text.contains(RAN) && yes.is_none(), "its program ran: {text}");
+    };
+    allowed(&mut h);
+    let (text, _) = start_fails(&mut h, "trial");
+    assert!(text.contains(RAN), "asked once: {text}");
+    load_pins(&mut h.app.addins);
+    assert!(start_fails(&mut h, "trial").0.contains(RAN), "and kept for the next run of SolidCraft");
+    // Another file beside the program is another build.
+    std::fs::write(dir.join("bin/more.txt"), "x").unwrap();
+    assert!(start_fails(&mut h, "trial").1 == Some(Yes::Changed));
+    allowed(&mut h);
+    // The switch off again: the yes does not count without it.
+    h.app.addins.settings.developer_addins = false;
+    let (text, yes) = start_fails(&mut h, "trial");
+    assert!(!text.contains(RAN) && yes.is_none(), "{text}");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// "Allow this add-in" is on its card, and a script cannot press it.
+#[test]
+fn a_new_addin_is_allowed_by_the_person_only() {
+    let (mut h, root) = addins_page("allow");
+    h.app.addins.settings.developer_addins = true;
+    let failure = core::Code::AddinUntrusted.failure("You have not allowed it yet.").with_remedy(Remedy::TrustBuild);
+    could_not_start(&mut h.app, "trial", "Trial", &failure);
+    h.frames(2);
+    crate::prefs::reveal_preference(&mut h, "prefs:addin:trial:trust");
+    let at = rect_of("prefs:addin:trial:trust").expect("the button is drawn").center();
+    assert!(h.widget("Allow this add-in").is_some());
+    let reply = h.call("ui.click", json!({"x": at.x, "y": at.y}));
+    assert_eq!(reply["error"], "This button needs a click from the person at the computer.", "{reply}");
+    let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    h.app.synthetic.extend([egui::Event::PointerMoved(at), button(true), button(false)]);
+    h.frames(5);
+    assert_eq!(h.app.status.as_ref().map(|s| s.0.as_str()), Some("This button needs a click from the person at the computer."));
+    assert!(h.app.addins.pins.lock().unwrap().get("trial").is_none());
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -1059,6 +1123,8 @@ fn the_camcraft_addin_mills_a_pocket_and_posts_for_the_person_only() {
     assert_eq!(listed(&h), ["ui.workspace.addin:camcraft/camcraft"]);
 
     // Its workspace opens: the ribbon at once, the panels when its program has started.
+    // The person allowed it on its card.
+    panels::trust_this_build(&mut h.app, "camcraft");
     crate::workspace::enter(&mut h.app, "addin:camcraft/camcraft").unwrap();
     let wait = |h: &mut Harness, what: &str, done: &dyn Fn(&Harness) -> bool| {
         let deadline = Instant::now() + START_TIMEOUT;
