@@ -141,6 +141,7 @@ pub use pattern_pieces::{PatternPieces, names_follow_copies, pattern_pieces, pat
 pub mod persistent_name;
 pub mod physical_material;
 mod pick_distances;
+mod picked_placement;
 mod piece_axes;
 mod piece_names;
 pub use piece_axes::{NumberedPieces, PieceAxis, counted_along, has_numbered_pieces, numbered_pieces_of};
