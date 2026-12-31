@@ -63,6 +63,15 @@ pub fn lines_cross(x: Line, y: Line) -> bool {
     !runs_on_in_line(x, y) && joint(x, y).is_some()
 }
 
+/// Whether an outline that runs along `x` and then `y` turns back on itself between them: the two
+/// run opposite ways, parallel within rounding. Their copies, one on either side, meet nowhere,
+/// though rounding can make them cross far away.
+pub fn turns_back(x: Line, y: Line) -> bool {
+    way(x)
+        .zip(way(y))
+        .is_some_and(|(d, e)| d.dot(e) < 0.0 && d.cross(e).abs() <= 1e-6)
+}
+
 /// Where the copies of the lines `before` and `after` a closed notch meet, `distance` to the left
 /// of the way the outline runs (negative: right). It says nothing about whether the notch is
 /// closed: that is for [`is_whole_offset`].
@@ -734,6 +743,21 @@ mod tests {
         assert!(!lines_cross(side, [v(12.4, 7.6), v(12.4 + 1e-9, 16.0)]));
         assert!(!lines_cross(side, [v(13.6, 5.0), v(13.6 + 1e-9, 1.0)]));
         assert!(lines_cross(side, [v(12.4, 7.6), v(12.5, 16.0)]));
+    }
+
+    /// The way back along a line, off by what a solve or a projection leaves; a sharp corner that is
+    /// no more than that, and a line that runs on, are no such turn.
+    #[test]
+    fn a_line_drawn_back_over_another_turns_back() {
+        let v = Vec2::new;
+        let first = [v(0.0, 0.0), v(10.0, 0.0)];
+        for off in [0.0, 1e-11, -1e-11, 1e-9, -9e-6] {
+            assert!(turns_back(first, [v(10.0, 0.0), v(0.0, off)]), "{off}");
+            assert!(turns_back([v(5.0, off / 2.0), v(0.0, 0.0)], first), "{off}");
+            assert!(!turns_back(first, [v(10.0, 0.0), v(20.0, off)]), "{off}");
+        }
+        assert!(!turns_back(first, [v(10.0, 0.0), v(0.0, 1e-4)]));
+        assert!(!turns_back(first, [v(10.0, 0.0), v(10.0, 5.0)]));
     }
 
     /// Where nothing is left of a shape, an outline made up from its copies is not its offset: a Z

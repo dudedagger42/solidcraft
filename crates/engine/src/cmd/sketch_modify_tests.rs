@@ -7323,6 +7323,40 @@ fn has_corners(got: &[Vec2], want: &[(f64, f64)]) -> bool {
     got.len() == want.len() && want.iter().all(|w| got.iter().any(|g| g.dist(Vec2::new(w.0, w.1)) < 1e-9))
 }
 
+/// #45691: the last line of a chain runs back along its first, off parallel by 1e-11 mm. The copies
+/// of the two crossed 200 000 km away, and the offset was refused both ways. It is the offset of the
+/// exactly parallel outline: the same curves, with a round where the chain turns back.
+#[test]
+fn offset_of_a_chain_that_turns_back_on_itself_rounds_the_turn() {
+    for flip in [false, true] {
+        let offset = |off: f64| {
+            let mut s = new_sketch();
+            let points = json!([[0, 0], [12, 0], [12, 25], [10, 25], [10, 0.5], [9.5, 0.5], [9.5, 0], [6, off]]);
+            run(&mut s, "sketch.line", json!({"points": points, "closed": true}));
+            let made = ids(&run(&mut s, "sketch.offset", json!({"curves": ["l1"], "distance": 0.3, "flip": flip, "chain": true}))["curves"]);
+            let sk = sketch(&s);
+            let of = |id: &String| sk.curves.iter().find(|c| c.id == *id).unwrap();
+            let (rounds, lines): (Vec<_>, Vec<_>) = made.iter().partition(|id| matches!(of(id).kind, CurveKind::Arc { .. }));
+            let ends: Vec<Vec2> = lines
+                .iter()
+                .flat_map(|id| match of(id).kind {
+                    CurveKind::Line { a, b } => [a, b],
+                    ref other => panic!("{other:?}"),
+                })
+                .map(|p| sk.point(p).unwrap())
+                .collect();
+            (rounds.len(), ends)
+        };
+        let (rounds, exact) = offset(0.0);
+        assert_eq!((rounds, exact.len()), (1, 16), "flip {flip}");
+        for off in [1e-11, -1e-11, 1e-9] {
+            let (rounds, near) = offset(off);
+            assert_eq!((rounds, near.len()), (1, 16), "flip {flip}, off by {off}");
+            assert!(near.iter().zip(&exact).all(|(p, q)| p.dist(*q) < 1e-6), "flip {flip}, off by {off}: {near:?}");
+        }
+    }
+}
+
 /// A 26 x 14 mm outline with a slot in its top, 4 mm wide, from (15, 14) down to y = 5, its other
 /// shoulder at `left`: the lines l1 to l8.
 fn slotted_plate(left: f64) -> Session {

@@ -6073,7 +6073,7 @@ fn without_overrun_lines(sk: &Sketch, order: &[(usize, bool)], sources: &[(Strin
                 return Some(e);
             }
             let guess = (e + s0) * 0.5;
-            intersections(&piece_shape(x), &piece_shape(y)).into_iter().min_by(|a, b| a.dist(guess).total_cmp(&b.dist(guess)))
+            copies_meet(x, y).into_iter().min_by(|a, b| a.dist(guess).total_cmp(&b.dist(guess)))
         };
         let before = |k: usize| if k > 0 { Some(k - 1) } else { closed.then_some(n - 1) };
         let after = |k: usize| if k + 1 < n { Some(k + 1) } else { closed.then_some(0) };
@@ -6129,6 +6129,18 @@ fn without_overrun_lines(sk: &Sketch, order: &[(usize, bool)], sources: &[(Strin
         }
     }
     ((order, sources), closed_over)
+}
+
+/// Where the copies of two pieces that follow one another meet, carried on past their ends. Two
+/// lines that turn back on each other have none, though rounding can put a crossing far outside the
+/// sketch (#45691): a round joins their copies, as it does where the lines are exactly parallel.
+fn copies_meet(x: &Piece, y: &Piece) -> Vec<Vec2> {
+    if let (Piece::Line(a, b), Piece::Line(c, d)) = (x, y)
+        && cad_geom::offset_notch::turns_back([*a, *b], [*c, *d])
+    {
+        return Vec::new();
+    }
+    intersections(&piece_shape(x), &piece_shape(y))
 }
 
 /// Build one side of a chain offset at the signed distance `d`. `order` and `sources` are the
@@ -6211,7 +6223,7 @@ fn offset_side(sk: &mut Sketch, cmd: &str, order: &[(usize, bool)], sources: &[(
         {
             return Some((e, e, None));
         }
-        let mut found = intersections(&piece_shape(x), &piece_shape(y));
+        let mut found = copies_meet(x, y);
         if found.is_empty() {
             // At a smooth corner that is almost tangent the copies always meet, but rounding can hide
             // it: a round there would turn all the way about the corner (#38542). The offset's
