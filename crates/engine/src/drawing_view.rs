@@ -724,6 +724,13 @@ impl Choice {
     }
 }
 
+/// Whether reading what view `view` of the open drawing draws evaluates the design
+/// ([`Choice::evaluates`]): not something to do as the pointer moves over it.
+pub fn evaluates(s: &Session, view: u64) -> bool {
+    let drawn = s.drawing("drawing.inspect").ok().and_then(|d| d.resolve_view(view).ok());
+    drawn.is_some_and(|view| ViewSessions::new(s).choice(&view).evaluates())
+}
+
 /// A copy of the design a view draws from ([`copy_for`]), and the features it fails to build, in its
 /// configuration row or with its threads as symbols, that the design builds, each as `name: error`,
 /// as `config.activate` says them.
