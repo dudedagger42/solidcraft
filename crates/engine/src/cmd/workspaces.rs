@@ -94,6 +94,44 @@ mod tests {
         }
     }
 
+    /// A new family of commands is either in one of the workspaces or named here as one that works
+    /// everywhere: otherwise a search in its workspace would not find it.
+    #[test]
+    fn every_command_family_has_its_place() {
+        const EVERYWHERE: &[&str] = &[
+            "browser",
+            "design_notes",
+            "diagnostics",
+            "doc",
+            "document",
+            "edit",
+            "engine",
+            "expr",
+            "file",
+            "generator",
+            "library",
+            "markup",
+            "measurement",
+            "named_selection",
+            "note",
+            "parts",
+            "plugin",
+            "select",
+            "selection",
+            "settings",
+            "storage",
+            "tab",
+            "ui",
+            "view",
+            "window",
+            "workspace",
+        ];
+        let placed = |family: &str| EVERYWHERE.contains(&family) || crate::addins::OWN.iter().any(|(.., own)| own.contains(&family));
+        let lost: std::collections::BTreeSet<&str> =
+            crate::command_specs().iter().filter_map(|c| c.id.split('.').next()).filter(|family| !placed(family)).collect();
+        assert!(lost.is_empty(), "in no workspace: {lost:?}");
+    }
+
     /// An add-in's command is listed and described like SolidCraft's own, also after another
     /// design took the session's place, and is refused as a step of a script.
     #[test]
