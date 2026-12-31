@@ -2713,7 +2713,17 @@ impl SurfaceSheet {
         position: &str,
         frees: Frees,
     ) -> Result<std::result::Result<FoldPlan, &'static str>> {
-        let planned = self.plan_fold_drawn(i, (here, places), (region, sheet_cuts), line, n, bend, position, frees);
+        let planned = self.plan_fold_drawn(i, (here, places), (region, sheet_cuts), self.panel_origins(i), line, n, bend, position, frees);
+        // The zone runs into the shoulders beside a flap whose root the line is drawn on (#44103):
+        // the rule's bend relief, cut beside the flap, leaves the zone the flap's own width.
+        if matches!(&planned, Err(DocError::Invalid(m)) if m.contains(FOLD_AT_OUTLINE)) {
+            if let Ok(Some((relieved, origins))) = self.relieve_steps(i, region, line, n, bend, position)
+                && let Ok(Ok(plan)) = self.plan_fold_drawn(i, (here, places), (&relieved, sheet_cuts), origins, line, n, bend, position, frees)
+            {
+                return Ok(Ok(plan));
+            }
+            return planned;
+        }
         // A round-ended notch can connect the zone while separating the material beyond it
         // (#18560). Close its mouth for the panel/joint recipe, then keep the original notch
         // as a cross-joint cut: the rebuilt surface model cuts it from panels and bends alike.
@@ -2748,6 +2758,99 @@ impl SurfaceSheet {
         }
     }
 
+    /// Panel `i`'s `region` with the rule's bend relief cut beside the flap a fold's `line` is
+    /// drawn across the root of, at each end where the outline steps in within the bend zone, and
+    /// where its edges came from. `None` where no such corner is, where the rule cuts no relief (a
+    /// tear, or one too small to cut), and where a notch would take more than the shoulder's own
+    /// material: another flap close beside this one, a joint, or something made on the panel.
+    fn relieve_steps(
+        &self,
+        i: usize,
+        region: &Region2,
+        line: [Vec2; 2],
+        n: Vec2,
+        bend: &Bend,
+        position: &str,
+    ) -> Result<Option<(Region2, RegionOrigins)>> {
+        let relief = match self.reliefs.bend_end() {
+            Relief::Slot { width, depth } => cad_geom::fold_relief::ReliefSlot { width, depth, round: false },
+            Relief::Obround { width, depth } => cad_geom::fold_relief::ReliefSlot { width, depth, round: true },
+            _ => return Ok(None),
+        };
+        if !(relief.width >= crate::sheet_surface_convert::MIN_RELIEF) {
+            return Ok(None);
+        }
+        let t = self.sheet.thickness;
+        let ba = bend.allowance(t, self.sheet.k_factor);
+        let Some(s0) = zone_start(position, (line[0].dot(n), n), ba, bend, t, region)? else { return Ok(None) };
+        let tol = (ba.max(t) * 1e-6).max(1e-9);
+        let (p, q) = (line[0].dot(n.perp()), line[1].dot(n.perp()));
+        let zone = cad_geom::fold_relief::FoldZone { across: n, start: s0, width: ba, drawn: (p.min(q), p.max(q)) };
+        let notches = cad_geom::fold_relief::step_notches(&region.outer, &zone, &relief, tol);
+        if notches.is_empty() {
+            return Ok(None);
+        }
+        let whole = |outer: Loop2| Region2 { outer, holes: Vec::new() };
+        let meet = |a: &Region2, b: &Region2| -> Result<bool> {
+            let common = solidcraft_kernel::planar_regions_boolean(std::slice::from_ref(a), std::slice::from_ref(b), BoolOp::Intersect, 1e-9)?;
+            Ok(common.iter().any(|g| width(g) > SLIVER))
+        };
+        for notch in &notches {
+            if meet(region, &whole(notch.past.clone()))? {
+                return Ok(None);
+            }
+        }
+        // The joints on the panel: a seam holds no length of its own, so all of its line counts.
+        let far = crate::sheet_surface_cuts::loop_box(&region.outer).size().len();
+        let on_joint = |a: Vec2, b: Vec2| notches.iter().any(|k| k.reaches(a, b, tol));
+        for joint in &self.sheet.joints {
+            for (on_a, an) in [(true, &joint.a), (false, &joint.b)] {
+                if an.panel != i {
+                    continue;
+                }
+                let met = match &joint.kind {
+                    JointKind::Bend(b) => on_joint(an.origin, an.origin + an.dir * b.length),
+                    JointKind::Seam => on_joint(an.origin - an.dir * far, an.origin + an.dir * far),
+                    JointKind::Rip(rip) => {
+                        let edge = if on_a { &rip.edges.0 } else { &rip.edges.1 };
+                        edge.windows(2).any(|w| matches!(w, [a, b] if on_joint(*a, *b)))
+                    }
+                };
+                if met {
+                    return Ok(None);
+                }
+            }
+        }
+        // What was made on the panel, by its outline there.
+        let mut made: Vec<Loop2> = Vec::new();
+        made.extend(self.recesses.iter().filter(|r| r.panel == i).map(|r| r.region.outer.clone()));
+        made.extend(self.countersinks.iter().filter(|c| c.panel == i).map(|c| Loop2::circle(c.center, c.outer_radius)));
+        made.extend(self.loose.iter().filter(|l| l.panel == i).map(|l| l.region.outer.clone()));
+        made.extend(self.beads.iter().filter(|b| b.panel == i).filter_map(|b| b.footprint_loop(t)));
+        made.extend(self.seam_drills.iter().filter(|d| d.panel == i).map(|d| Loop2::circle(d.center, d.radius)));
+        for outline in made {
+            let outline = whole(outline.ccw());
+            for notch in &notches {
+                if meet(&outline, &whole(notch.cut.clone()))? {
+                    return Ok(None);
+                }
+            }
+        }
+        let cuts: Vec<Region2> = notches.into_iter().map(|k| whole(k.cut)).collect();
+        let left = compose_regions(
+            solidcraft_kernel::planar_regions_boolean_with_history(std::slice::from_ref(region), &cuts, BoolOp::Cut, 1e-9)?,
+            &[self.panel_origins(i)],
+            &[],
+            &mut crate::sheet::FlatWork::new(),
+        );
+        let mut left = left.geometry.into_iter().zip(left.origins).filter(|(g, _)| width(g) > SLIVER);
+        // A shoulder a notch cuts off whole would be lost.
+        Ok(match (left.next(), left.next()) {
+            (Some(one), None) => Some(one),
+            _ => None,
+        })
+    }
+
     /// The fold planned for `line` as drawn; where that can't be made, for the line pulled in
     /// from each end by a hair. A line drawn exactly to the far edges of the cut-outs at its ends
     /// (across a tongue, from one side of its slot to the other) also touches the material past
@@ -2759,13 +2862,14 @@ impl SurfaceSheet {
         i: usize,
         (here, places): (&Rigid3, &[Option<Rigid3>]),
         (region, sheet_cuts): (&Region2, &[Region2]),
+        origins: RegionOrigins,
         line: [Vec2; 2],
         n: Vec2,
         bend: &Bend,
         position: &str,
         frees: Frees,
     ) -> Result<std::result::Result<FoldPlan, &'static str>> {
-        let planned = self.plan_fold_outline(i, (here, places), (region, sheet_cuts), self.panel_origins(i), line, n, bend, position, frees);
+        let planned = self.plan_fold_outline(i, (here, places), (region, sheet_cuts), origins.clone(), line, n, bend, position, frees);
         if matches!(planned, Ok(Ok(_))) {
             return planned;
         }
@@ -2774,9 +2878,7 @@ impl SurfaceSheet {
         if length > 4.0 * hair {
             let d = (line[1] - line[0]) * (hair / length);
             let inner = [line[0] + d, line[1] - d];
-            if let Ok(Ok(plan)) =
-                self.plan_fold_outline(i, (here, places), (region, sheet_cuts), self.panel_origins(i), inner, n, bend, position, frees)
-            {
+            if let Ok(Ok(plan)) = self.plan_fold_outline(i, (here, places), (region, sheet_cuts), origins, inner, n, bend, position, frees) {
                 return Ok(Ok(plan));
             }
         }
@@ -3166,7 +3268,7 @@ impl SurfaceSheet {
                 let to_stay = corners.iter().fold(0.0_f64, |m, (_, s)| m.max(ba - *s));
                 // Where it lies on the sheet's surface.
                 let w = here.point(Vec3::new(c.x, c.y, 0.0));
-                let of = if outline.iter().any(|q| q.dist(c) <= tol) { "the sheet's outline" } else { "a cut-out" };
+                let of = if outline.iter().any(|q| q.dist(c) <= tol) { FOLD_AT_OUTLINE } else { "a cut-out" };
                 // A chord spanning the opening cannot carry both pieces. Round up
                 // so that moving by the printed distance clears the corner.
                 if cut_outs {
@@ -5581,6 +5683,9 @@ const FOLD_FIXED_APART: &str = "the fold cuts its panel into more than one piece
 /// before, lying in its slot): the gap's cut would take that material too.
 const FOLD_ZONE_OVER_FLAT_PANEL: &str =
     "not supported yet: a fold whose bend zone crosses a cut-out where a part folded before lies in the flat pattern";
+/// Whose corner a fold's bend zone reaches, where it is the panel's outline and not a cut-out.
+const FOLD_AT_OUTLINE: &str = "the sheet's outline";
+
 const FOLD_ROUND_MATERIAL: &str = "not supported yet: a fold whose folding piece runs round another piece that bends on the same line or stays";
 
 /// The fixed point lies on a piece only its own side's fold frees (a tongue): the fold can't
