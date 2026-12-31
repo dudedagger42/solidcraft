@@ -4328,6 +4328,11 @@ fn requires_foreground_in_shared_session(req: &ControlRequest) -> bool {
     }
 }
 
+/// What a model that reaches files only through the app is told when it calls an add-in's command.
+const ADDIN_REFUSAL: &str = "an add-in's commands are not for a model used through an API: such a model may use the Assistant's allowed \
+     folders only, and an add-in is a program of its own that they do not hold; tell the user, who can run the command in the \
+     add-in's workspace";
+
 /// The add-in command `req` runs, when it does: its id, and what the user is asked to allow. An
 /// add-in is a program of its own that reads and writes files, so its commands ask like the
 /// commands that do.
@@ -4885,7 +4890,13 @@ fn pump_tools_for(
         // batch's file steps by their own ids), never by an answer for some other batch.
         // An add-in's command: the gate knows the registry only.
         let addin = matches!(judged, gate::Verdict::Unknown(_)).then(|| addin_call(session, &req)).flatten();
-        let judged = addin.as_ref().map_or(judged, |(_, title)| gate::Verdict::Ask(title.clone()));
+        let judged = match &addin {
+            // Such a model's requests carry folders, which an add-in is not held to: the call would
+            // be refused after the user had allowed it, so the user is not asked.
+            Some(_) if req.app_only => gate::Verdict::Refuse(ADDIN_REFUSAL.into()),
+            Some((_, title)) => gate::Verdict::Ask(title.clone()),
+            None => judged,
+        };
         let (tool, always) = if let Some((id, _)) = addin {
             let always = policy_mode.is_none() && agents::always_allowed(preferences, &chat.running_id, &id);
             (id, always)

@@ -15441,10 +15441,8 @@ fn format_usage_reflects_claude_auto_compact_window_and_keeps_model_window_in_to
     assert!(tip.contains("Context window: 200000"), "{tip}");
 }
 
-/// The question about an add-in's command shows its parameters, and says so when they go on.
-#[test]
-fn a_cut_question_about_an_addins_command_shows_that_it_is_cut() {
-    let (mut app, _script, _ctx) = app_with_script();
+/// The catalogue of an add-in with one command, `echo.say`.
+fn echo_addin() -> std::sync::Arc<solidcraft_engine::addins::Catalog> {
     let command = solidcraft_engine::addins::AddinCommand {
         id: "echo.say".into(),
         addin: "Echo".into(),
@@ -15453,7 +15451,38 @@ fn a_cut_question_about_an_addins_command_shows_that_it_is_cut() {
         input: None,
         disabled: None,
     };
-    app.session.addins = std::sync::Arc::new(solidcraft_engine::addins::Catalog { commands: vec![command], ..Default::default() });
+    std::sync::Arc::new(solidcraft_engine::addins::Catalog { commands: vec![command], ..Default::default() })
+}
+
+/// A model behind an API may not use add-ins, and is told so before the user is asked to allow it.
+/// An agent program's call asks.
+#[test]
+fn an_api_model_is_refused_an_addins_command_without_a_question() {
+    let say = json!({"command": "echo.say", "params": {"text": "hi"}});
+    for (kind, asks) in [(agents::Kind::Api, false), (agents::Kind::Anthropic, false), (agents::Kind::Acp, true)] {
+        for mode in [agents::Mode::Ask, agents::Mode::Edits, agents::Mode::All] {
+            let (mut app, tx) = app_in_a_turn();
+            app.agent_chat.running_kind = Some(kind);
+            app.preferences.ai_permissions = mode;
+            app.session.addins = echo_addin();
+            let reply = ask(&tx, "engine.execute", say.clone());
+            pump_tools(&mut app);
+            if asks {
+                assert_eq!(app.agent_chat.held.len(), usize::from(mode != agents::Mode::All), "{kind:?} {mode:?}");
+                continue;
+            }
+            assert!(app.agent_chat.held.is_empty(), "{kind:?} {mode:?}");
+            let refused = reply.try_recv().expect("answered at once");
+            assert!(refused["ok"] == false && refused["error"].as_str().unwrap().contains("not for a model used through an API"), "{refused}");
+        }
+    }
+}
+
+/// The question about an add-in's command shows its parameters, and says so when they go on.
+#[test]
+fn a_cut_question_about_an_addins_command_shows_that_it_is_cut() {
+    let (mut app, _script, _ctx) = app_with_script();
+    app.session.addins = echo_addin();
     let question = |text: &str| {
         let (request, _reply) = ControlRequest::new("engine.execute", json!({"command": "echo.say", "params": {"text": text}}));
         addin_call(&app.session, &request).unwrap().1

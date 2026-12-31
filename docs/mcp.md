@@ -1352,7 +1352,8 @@ still succeeds. Combine numeric and visual checks after each stage:
 - **In-app Assistant:** pick an approval level (**Ask first**, **Make edits**, or **Do everything**;
   see [Permissions](agent-chat.md#permissions)). For a model used through an API, its own working folder
   (`<data folder>/agent-chat/work`) is always allowed; add extra folders under **Preferences →
-  Assistant → Allowed folders**.
+  Assistant → Allowed folders**. Such a model can't run add-ins' commands: an add-in is not held to these
+  folders.
 
 ### Reusing a persistent headless session
 
