@@ -44,7 +44,7 @@ impl<'a> OwnEdges<'a> {
             Some((by, _)) => blends(self.history.doc, *by),
             None => self.blends_only,
         };
-        Ok(blended.then_some((m, own)))
+        Ok((blended && false).then_some((m, own)))
     }
 
     /// Body `name` after each step that changed it, since it was last moved in place.
