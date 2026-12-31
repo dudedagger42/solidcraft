@@ -16,6 +16,8 @@ pub(super) struct View {
     drawn: HashMap<NodeId, Drawn>,
     /// One of them that was pressed while it was out of view: the panel scrolls to it.
     reveal: Option<NodeId>,
+    /// What had the keyboard when the panel was last drawn.
+    focus: Option<egui::Id>,
     presentation: crate::ui_kit::PresentationState,
     pub title: String,
     pub state: PanelState,
@@ -74,9 +76,15 @@ impl View {
     fn show_pressed(&mut self, ctx: &egui::Context) {
         let Some(module) = self.described.as_ref().map(|d| &d.module) else { return };
         let asked = self.reveal.take();
+        // Not egui's `gained_focus`: that misses a focus given between two frames.
+        let focus = ctx.memory(|m| m.focused());
+        let had = std::mem::replace(&mut self.focus, focus);
         for node in self.person_only.iter() {
-            let button = self.presentation.control(module, node).and_then(|id| ctx.read_response(id));
-            let Some(button) = button.filter(|b| b.gained_focus() || asked.as_ref() == Some(node)) else { continue };
+            let Some(id) = self.presentation.control(module, node) else { continue };
+            if (focus != Some(id) || had == focus) && asked.as_ref() != Some(node) {
+                continue;
+            }
+            let Some(button) = ctx.read_response(id) else { continue };
             if !button.interact_rect.contains_rect(button.rect) {
                 button.scroll_to_me_animation(None, egui::style::ScrollAnimation::none());
                 ctx.request_repaint();

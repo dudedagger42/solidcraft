@@ -2632,7 +2632,9 @@ fn the_old_construct_layout_is_kept_with_the_toolbar_preference() {
 
 #[test]
 fn the_workspace_menu_lists_design_drawing_and_render_only() {
-    let app = sample_app();
+    let mut app = sample_app();
+    // A build with built-in tools lists those after SolidCraft's own.
+    app.built_in_tools.tools = &[];
     let items = context_menu::items(&app, &Target::Workspace);
     assert!(find(&items, "Design").enabled);
     assert!(find(&items, "Render").enabled);
@@ -2640,7 +2642,11 @@ fn the_workspace_menu_lists_design_drawing_and_render_only() {
     // Drawing comes second, right after Design (the owner's order), then Render; workspaces still to
     // come (Animation, Simulation, Manufacture) aren't listed.
     let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).filter(|l| !l.is_empty()).collect();
-    assert_eq!(labels, ["Design", "Drawing", "Render"], "{labels:?}");
+    let mut expected = vec!["Design", "Drawing", "Render"];
+    if cfg!(feature = "addins") {
+        expected.push("Add more...");
+    }
+    assert_eq!(labels, expected);
 }
 
 /// A right-click on a construction plane's browser row opens its menu, like a body's or a

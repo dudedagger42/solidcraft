@@ -7558,6 +7558,8 @@ mod workspace_menu_tests {
     #[test]
     fn workspace_rows_keep_switching_handles_and_disabled_render_behavior() {
         let mut h = Harness::new();
+        // SolidCraft's own workspaces: a build with built-in tools lists those after them.
+        h.app.built_in_tools.tools = &[];
         // The classic switcher, which this test covers: since #19655 the default lets the focused
         // view choose the workspace (`workspace_follows_view`).
         h.app.preferences.workspace_follows_view = false;
