@@ -21,7 +21,7 @@ use crate::demo::{self, Stage};
 use crate::host_requests::{HostFiles, TypedPaths};
 use crate::job::{Design, Job, Steps, StockAsk, Zero};
 use crate::mcp_client::find::{Allowed, Places};
-use crate::mcp_client::{Connector, Installed, Wait};
+use crate::mcp_client::{Connector, Installed, SILENT, Wait};
 use crate::post::{Confirm, NO_PERSON};
 use crate::trouble::Trouble;
 use crate::ui;
@@ -493,10 +493,17 @@ impl State {
             tick: &|t: Duration| screen.progress(&format!("CamCraft is calculating the toolpath, {} s", t.as_secs())),
         };
         let r = match self.job.generate(&self.design, &wait) {
+            Err(Trouble::Stopped) if screen.cancelled() => {
+                if self.job.session.is_silent() {
+                    self.job.news = Some(format!("Generate was stopped. {SILENT}"));
+                }
+                Err(Trouble::Stopped)
+            }
             // Nobody pressed Stop, so it was the time.
-            Err(Trouble::Stopped) if !screen.cancelled() => {
+            Err(Trouble::Stopped) => {
                 let minutes = self.generate_limit.as_secs() / 60;
-                Err(Trouble::ours(format!("Generate was stopped after {minutes} minutes without a toolpath. The job is as it was.")))
+                let job = if self.job.session.is_silent() { SILENT } else { "The job is as it was." };
+                Err(Trouble::ours(format!("Generate was stopped after {minutes} minutes without a toolpath. {job}")))
             }
             r => r.and_then(|()| self.draw(screen)),
         };

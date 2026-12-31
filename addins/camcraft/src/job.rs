@@ -20,6 +20,8 @@ pub const POCKET: &str = "SolidCraft pocket";
 
 const SHORT: Duration = Duration::from_secs(60);
 const LONG: Duration = Duration::from_secs(600);
+/// An operation's state that CamCraft has not said.
+pub const UNKNOWN: &str = "unknown";
 /// The most faces `list_features` gives in one answer.
 const FACES: u32 = 20_000;
 
@@ -85,6 +87,13 @@ pub struct Pocket {
     pub floor_is_current: bool,
     /// What CamCraft noted about it, in its words.
     pub notes: Vec<String>,
+}
+
+impl Pocket {
+    /// It has no toolpath of its settings, or nobody knows.
+    pub fn needs_generate(&self) -> bool {
+        matches!(self.status.as_str(), "never" | "stale" | UNKNOWN)
+    }
 }
 
 /// One line of CamCraft's checks, in its words.
@@ -306,7 +315,7 @@ impl Job {
 
     pub fn before_verify(&self, design: &Design) -> Option<&'static str> {
         self.before_generate(design).or(match &self.steps.pocket {
-            Some(p) if matches!(p.status.as_str(), "never" | "stale") => Some("Generate the toolpath first."),
+            Some(p) if p.needs_generate() => Some("Generate the toolpath first."),
             _ => None,
         })
     }
@@ -376,9 +385,16 @@ impl Job {
 
     /// Reads the pocket's state and settings back from CamCraft.
     fn refresh(&mut self) -> Result<(), Trouble> {
+        if self.steps.pocket.is_none() {
+            return Ok(());
+        }
+        let job = self.call("get_job", json!({}))?;
+        self.take_state(&job)
+    }
+
+    fn take_state(&mut self, job: &Value) -> Result<(), Trouble> {
         let Some(old) = self.steps.pocket.as_ref() else { return Ok(()) };
         let floor_is_current = old.floor_is_current;
-        let job = self.call("get_job", json!({}))?;
         let rows = job.get("operations").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
         let Some(row) = rows.iter().find(|r| text_at(r, "name").as_deref() == Some(POCKET)) else {
             self.steps.pocket = None;
@@ -565,6 +581,14 @@ impl Job {
             return Err(e);
         }
         // After a stop or a refusal too: the state shown must be CamCraft's.
+        if matches!(answer, Err(Trouble::Stopped)) {
+            // One that is stuck does not say it. It still has the job, so it is not ended for that.
+            match self.session.look("get_job", json!({}))? {
+                Some(job) => self.take_state(&job)?,
+                None => self.steps.pocket.iter_mut().for_each(|p| p.status = UNKNOWN.into()),
+            }
+            return Err(Trouble::Stopped);
+        }
         self.refresh()?;
         let answer = answer?;
         let row = answer.get("generated").and_then(Value::as_array).and_then(|g| g.first());
@@ -700,7 +724,7 @@ fn read_pocket(row: &Value, floor_is_current: bool) -> Pocket {
     let inner = params.and_then(|p| p.values().find_map(Value::as_object)).filter(|o| o.contains_key("feed")).or(params);
     let value = |name: &str| inner.and_then(|p| p.get(name)).or_else(|| row.get(name)).and_then(Value::as_f64);
     Pocket {
-        status: text_at(row, "status").unwrap_or_else(|| "unknown".into()),
+        status: text_at(row, "status").unwrap_or_else(|| UNKNOWN.into()),
         values: SETTINGS.iter().filter_map(|s| value(s.name).map(|v| (s.name.to_owned(), v))).collect(),
         floor_is_current,
         notes: operation_notes(row),
