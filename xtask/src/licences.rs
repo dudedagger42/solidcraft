@@ -1,7 +1,9 @@
-//! `cargo xtask licences [--check]`: THIRD-PARTY-LICENSES.txt, the licences of every crate built
+//! `cargo xtask licences [--check] [--features LIST]`: THIRD-PARTY-LICENSES.txt, the licences of every crate built
 //! into the shipped programs (solidcraft, solidcraft-cli, solidcraft-web), read from
 //! `cargo metadata` and the crates' own licence files. The programs embed it (Help ▸ About ▸
 //! Licences, `solidcraft-cli licences`), so a release download needs no licence files beside it.
+//! `--features` counts in what a build with those features holds (`solidcraft/addins,...`); without it the
+//! file is about the released programs.
 //! `--check` (part of `cargo xtask ci`) generates it without writing it: it fails when the
 //! dependency graph can't be read, and only reports a file that is out of date, since pull
 //! requests leave it to the Generated files workflow (`.github/workflows/generated.yml`), which
@@ -40,8 +42,13 @@ const NOT_TAKEN: &[(&str, &str, &str)] = &[
     ("zstd-sys", "zstd/COPYING", "zstd is under BSD or GPL-2.0, as one chooses; the project takes BSD (LICENSE.BSD-3-Clause)"),
 ];
 
-pub fn run(root: &Path, check: bool) -> Result<(), String> {
-    let (text, crates, nested_copyleft) = generate(root)?;
+pub fn run(root: &Path, args: &[&str]) -> Result<(), String> {
+    let check = args.contains(&"--check");
+    let features = match args.iter().position(|a| *a == "--features") {
+        Some(i) => Some(*args.get(i + 1).ok_or("licences: --features needs a list")?),
+        None => None,
+    };
+    let (text, crates, nested_copyleft) = generate(root, features)?;
     if !nested_copyleft.is_empty() {
         let report = format!(
             "licences: a GPL, LGPL or AGPL text below a crate's top folder (AGENTS.md: no such code). Leave the crate out, or say in NOT_TAKEN (xtask/src/licences.rs) why it doesn't apply:\n  {}\n",
@@ -211,8 +218,12 @@ struct Crate {
     files: Vec<(String, String)>,
 }
 
-fn generate(root: &Path) -> Result<(String, Vec<Crate>, Vec<String>), String> {
-    let out = cargo().args(["metadata", "--format-version", "1", "--locked"]).output().map_err(|e| format!("cargo metadata: {e}"))?;
+fn generate(root: &Path, features: Option<&str>) -> Result<(String, Vec<Crate>, Vec<String>), String> {
+    let out = cargo()
+        .args(["metadata", "--format-version", "1", "--locked"])
+        .args(features.into_iter().flat_map(|list| ["--features", list]))
+        .output()
+        .map_err(|e| format!("cargo metadata: {e}"))?;
     if !out.status.success() {
         return Err(format!("cargo metadata failed:\n{}", String::from_utf8_lossy(&out.stderr)));
     }
@@ -324,6 +335,9 @@ fn licence_files(dir: &Path, p: &Value) -> Vec<(String, String)> {
         .into_iter()
         .filter_map(|n| {
             let text = std::fs::read_to_string(dir.join(&n)).ok()?;
+            // Git for Windows checks a link out as a file that holds the path it leads to.
+            let target = text.trim();
+            let text = if target.starts_with("../") && !target.contains('\n') { std::fs::read_to_string(dir.join(target)).ok()? } else { text };
             let text = text.replace("\r\n", "\n").trim().to_string();
             (!text.is_empty()).then(|| (Path::new(&n).file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or(n), text))
         })
@@ -505,6 +519,17 @@ mod tests {
         let found = nested_copyleft_files(&dir);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(found, ["protocols/COPYING.LIB"]);
+    }
+
+    #[test]
+    fn a_link_checked_out_as_its_path_gives_the_text_it_leads_to() {
+        let dir = std::env::temp_dir().join(format!("solidcraft-xtask-licence-links-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("krate")).unwrap();
+        std::fs::write(dir.join("NOTICE"), "The notice").unwrap();
+        std::fs::write(dir.join("krate/NOTICE"), "../NOTICE").unwrap();
+        let files = licence_files(&dir.join("krate"), &serde_json::json!({}));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(files, [("NOTICE".to_string(), "The notice".to_string())]);
     }
 
     #[test]

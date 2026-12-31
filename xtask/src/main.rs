@@ -199,9 +199,9 @@ commands:
                   memory budgets (#1397); run nightly by the External corpus workflow, not by
                   ci (it downloads from the internet). --bless re-records the expected values
                   in the manifest with the reason given
-  licences [--check]
+  licences [--check] [--features LIST]
                   write THIRD-PARTY-LICENSES.txt (the licences of every shipped crate, embedded
-                  in the programs); --check only reports when it is out of date: pull requests
+                  in the programs); --features counts in a build with those features; --check only reports when it is out of date: pull requests
                   leave it to the Generated files workflow on main
   symbols BIN --out FILE
                   write the gzip symbol index the macOS app bundle carries for crash reports
@@ -350,7 +350,7 @@ fn main() -> ExitCode {
         Some("drawing-corpus") => drawing_corpus::run(&root(), &rest),
         Some("drawing-standards") => drawing_standards::run(&root(), &rest),
         Some("external-corpus") => external_corpus::run(&root(), &rest),
-        Some("licences") => licences::run(&root(), rest.contains(&"--check")),
+        Some("licences") => licences::run(&root(), &rest),
         Some("symbols") => symbols::run(&root(), &rest),
         Some("fold-pending") => pending::run(&root()),
         Some("skills") => skills::run(&root()),

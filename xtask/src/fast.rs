@@ -147,7 +147,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<(), String> {
     let manifests = paths.iter().any(|p| p == "Cargo.lock" || p == "Cargo.toml" || (p.ends_with("/Cargo.toml") && !p.starts_with("solidcore/")));
     step("shared", crate::shared::check(root, Some(&paths), crate::shared::Tests::Build));
     if manifests {
-        step("licences --check", crate::licences::run(root, true));
+        step("licences --check", crate::licences::run(root, &["--check"]));
     }
     if changed("crates/look/icons/") || changed("tests/tools/") {
         step("icons", crate::icons::run(root));

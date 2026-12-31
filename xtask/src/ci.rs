@@ -291,7 +291,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<(), String> {
     p.step("fmt --check", || crate::rustfmt::run(root, true))?;
     p.step("assets", || crate::assets::run(root))?;
     p.step("icons", || crate::icons::run(root))?;
-    p.step("licences --check", || crate::licences::run(root, true))?;
+    p.step("licences --check", || crate::licences::run(root, &["--check"]))?;
     p.step("lists", || crate::lists::run(root, false))?;
     p.step("skills", || crate::skills::run(root))?;
     gate(&mut p, "scripts/test-format-pending.sh")?;
