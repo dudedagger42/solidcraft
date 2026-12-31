@@ -1334,12 +1334,16 @@ impl<'a> Tree<'a> {
         };
         // A negative volume (a body inside out) is unknown, never a negative mass. So is what an
         // open body's faces add up to, which changes with where it lies (Measure and the mass
-        // properties give it none); only one that adds up to nothing at all weighs 0 g.
+        // properties give it none); only one that adds up to nothing at all weighs 0 g, also when
+        // it was given a mass, as they leave that out too.
         let open = !body.is_closed() && !body.is_closed_sheet();
-        body.volume()
-            .map(|v| (v - holes) * scale)
-            .filter(|v| if open { *v == 0.0 } else { *v >= 0.0 })
-            .map(|v| (self.doc.body_mass(&body.name).map_or(v * self.doc.density(&body.name) / 1000.0, |kg| kg * 1000.0), 1))
+        body.volume().map(|v| (v - holes) * scale).filter(|v| if open { *v == 0.0 } else { *v >= 0.0 }).map(|v| {
+            match self.doc.body_mass(&body.name) {
+                _ if open => (0.0, 1),
+                Some(kg) => (kg * 1000.0, 1),
+                None => (v * self.doc.density(&body.name) / 1000.0, 1),
+            }
+        })
     }
 }
 
