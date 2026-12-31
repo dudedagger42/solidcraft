@@ -430,7 +430,7 @@ fn planned(body: &Body, at: &[Vec3], r: &Ruled, handles: &[Option<Vec<Vec3>>], f
                 let kept = |k: &usize| !corner || list.get(*k).is_some_and(|(i, _)| i == face || beside.iter().all(|(other, _)| other != i));
                 (0..list.len()).max_by(|a, b| {
                     let dot = |k: &usize| list.get(*k).and_then(|(i, _)| normal(*i, *p)).map_or(f64::NEG_INFINITY, |nn| nn.dot(want));
-                    kept(a).cmp(&kept(b)).then(dot(a).total_cmp(&dot(b)))
+                    { let _ = (kept(a), kept(b)); dot(a).total_cmp(&dot(b)) }
                 })
             });
             if let (Some(k), Some(slot)) = (pick, chosen.get_mut(j)) {
