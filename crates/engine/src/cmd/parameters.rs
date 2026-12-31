@@ -8,7 +8,8 @@ use serde_json::{Value, json};
 use solidcraft_doc::FeatureKind;
 use solidcraft_doc::expr::{self, Kind};
 use solidcraft_sketch::{
-    Analysis, ConstraintKind, CurveKind, Hold, Sketch, joints_doubled_back, keep_point_order, keep_sides_at_zero, solve_with, turns_a_corner,
+    Analysis, ConstraintKind, CurveKind, Hold, Sketch, angle_labels, joints_doubled_back, keep_angle_labels, keep_point_order, keep_sides_at_zero,
+    solve_with, turns_a_corner,
 };
 
 use super::{CommandSpec, sketch_store};
@@ -774,6 +775,7 @@ fn keep_dimension_start(s: &mut Session, name: &str) {
             for (p, q) in kept.points.iter_mut().zip(&trial.points) {
                 p.pos = q.pos;
             }
+            keep_angle_labels(&mut kept, &angle_labels(stored));
             for (c, t) in kept.constraints.iter_mut().zip(&trial.constraints) {
                 keep_point_order(&mut c.kind, &t.kind);
             }
