@@ -203,9 +203,9 @@ impl Running {
     }
 
     /// Whether it does something for the user now, or waits for the user in one of SolidCraft's
-    /// dialogs.
+    /// dialogs. What it sent and nobody has read yet may say that it has work that is not saved.
     fn works(&mut self) -> bool {
-        self.asked_work() || self.sup.current().is_some_and(|p| p.conn.is_asked())
+        self.asked_work() || self.sup.current().is_some_and(|p| p.conn.is_asked() || p.incoming.waiting() > 0)
     }
 }
 

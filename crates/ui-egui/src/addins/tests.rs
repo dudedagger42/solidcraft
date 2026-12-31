@@ -175,7 +175,7 @@ fn found_in(root: &Path) -> Harness {
 fn the_echo_addin_starts_answers_and_stops() {
     let started = start_process(&echo_spec(), &host_info(TrustPolicy::off(), None), None).unwrap();
     let Started { process, commands: declared, workspaces, modules } = started;
-    assert_eq!(declared.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), ["Say", "Cut", "Keep", "Saved"]);
+    assert_eq!(declared.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), ["Say", "Cut", "Keep", "Wait", "Flood", "Saved"]);
     assert!(workspaces.is_empty(), "it declares none: the manifest's count");
     assert_eq!(modules.len(), 2);
     assert_eq!((process.hello.addin.id.as_str(), process.hello.addin.version.as_str()), ("echo", "1.2.3"));
@@ -252,8 +252,14 @@ fn an_idle_addin_with_something_to_lose_is_not_stopped() {
     stop_idle(&mut h.app, &ctx);
     assert_eq!(echo(&mut h), (None, true));
     pump(&mut h, |h| !h.app.addins.running["echo"].asked_work());
-    stop_idle(&mut h.app, &ctx);
-    assert!(h.app.addins.running.is_empty());
+    // Its panel may still be on its way.
+    let deadline = Instant::now() + START_TIMEOUT;
+    while h.app.addins.running.contains_key("echo") {
+        assert!(Instant::now() < deadline, "it has nothing to do any more");
+        tick(&mut h.app);
+        stop_idle(&mut h.app, &ctx);
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// The window's own input, as the person at the computer makes it.
@@ -682,6 +688,12 @@ fn an_addin_that_sends_too_much_is_stopped_and_the_window_goes_on() {
         assert!(Instant::now() < deadline, "{} arrived", waiting(&mut h));
         std::thread::sleep(Duration::from_millis(5));
     }
+    // What it sent is not read yet, so nobody knows what it would lose.
+    h.app.addins.settings.idle_minutes = 0;
+    h.app.addins.running.get_mut("echo").unwrap().asked.clear();
+    let ctx = h.ctx.clone();
+    stop_idle(&mut h.app, &ctx);
+    assert!(h.app.addins.running.contains_key("echo") && unsaved(&mut h.app).iter().any(|line| line.contains("still working")));
     tick(&mut h.app);
     assert!(waiting(&mut h) > 0, "one frame took them all");
     let running = h.app.addins.running.get_mut("echo").unwrap();
