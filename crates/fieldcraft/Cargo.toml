@@ -1,0 +1,26 @@
+[package]
+# Include the ignored inputs staged by scripts/package-inputs.py before cargo package/publish.
+include = ["**"]
+name = "solidcraft-fieldcraft"
+description = "FieldCraft's simulations on SolidCraft's live bodies: the design handed over, one solve at a time on a thread of its own, results as values on a mesh"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# FieldCraft's own forms, for the window that shows a study.
+forms = ["fieldcraft-library/forms"]
+
+[dependencies]
+fieldcraft-library = { workspace = true }
+log = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+solidcraft-doc = { workspace = true }
+
+[dev-dependencies]
+solidcraft-engine = { workspace = true, features = ["solidcore"] }
+solidcraft-engine-app = { workspace = true, features = ["test-support", "solidcore"] }

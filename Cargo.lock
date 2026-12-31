@@ -2538,6 +2538,260 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "28dea519a9695b9977216879a3ebfddf92f1c08c05d984f8996aecd6ecdc811d"
 
 [[package]]
+name = "fieldcraft-decks"
+version = "0.11.0"
+source = "git+https://github.com/dudedagger42/fieldcraft?rev=27682336a611095e57acbbc156956d0cf8dc278b#27682336a611095e57acbbc156956d0cf8dc278b"
+dependencies = [
+ "fieldcraft-model",
+ "libm",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "fieldcraft-engine"
+version = "0.11.0"
+source = "git+https://github.com/dudedagger42/fieldcraft?rev=27682336a611095e57acbbc156956d0cf8dc278b#27682336a611095e57acbbc156956d0cf8dc278b"
+dependencies = [
+ "fieldcraft-decks",
+ "fieldcraft-explicit",
+ "fieldcraft-fcm",
+ "fieldcraft-fcm-step",
+ "fieldcraft-fem",
+ "fieldcraft-fv",
+ "fieldcraft-geometry",
+ "fieldcraft-io",
+ "fieldcraft-lbm",
+ "fieldcraft-mesh",
+ "fieldcraft-model",
+ "fieldcraft-parallel",
+ "fieldcraft-render",
+ "fieldcraft-solver",
+ "fieldcraft-spacemouse",
+ "libm",
+ "log",
+ "serde",
+ "serde_json",
+ "sysinfo",
+ "thiserror 2.0.21",
+ "web-time",
+]
+
+[[package]]
+name = "fieldcraft-explicit"
+version = "0.11.0"
+source = "git+https://github.com/dudedagger42/fieldcraft?rev=27682336a611095e57acbbc156956d0cf8dc278b#27682336a611095e57acbbc156956d0cf8dc278b"
+dependencies = [
+ "fieldcraft-fem",
+ "fieldcraft-model",
+ "fieldcraft-parallel",
+ "libm",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "fieldcraft-fcm"
+version = "0.11.0"
+source = "git+https://github.com/dudedagger42/fieldcraft?rev=27682336a611095e57acbbc156956d0cf8dc278b#27682336a611095e57acbbc156956d0cf8dc278b"
+dependencies = [
+ "fieldcraft-fem",
+ "fieldcraft-mesh",
+ "fieldcraft-model",
+ "fieldcraft-parallel",
+ "fieldcraft-solver",
+ "libm",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "fieldcraft-fcm-step"
+version = "0.11.0"
+source = "git+https://github.com/dudedagger42/fieldcraft?rev=27682336a611095e57acbbc156956d0cf8dc278b#27682336a611095e57acbbc156956d0cf8dc278b"
+dependencies = [
+ "fieldcraft-fcm",
+ "fieldcraft-fem",
+ "fieldcraft-mesh",
+ "fieldcraft-model",
+ "fieldcraft-parallel",
+ "fieldcraft-solver",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "fieldcraft-fem"
+version = "0.11.0"
+source = "git+https://github.com/dudedagger42/fieldcraft?rev=27682336a611095e57acbbc156956d0cf8dc278b#27682336a611095e57acbbc156956d0cf8dc278b"
+dependencies = [
+ "fieldcraft-model",
+ "libm",
+ "num-complex",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "fieldcraft-forms"
+version = "0.11.0"
+source = "git+https://github.com/dudedagger42/fieldcraft?rev=27682336a611095e57acbbc156956d0cf8dc278b#27682336a611095e57acbbc156956d0cf8dc278b"
+dependencies = [
+ "egui",
+ "fieldcraft-engine",
+ "fieldcraft-model",
+ "serde_json",
+ "solidcraft-theme",
+ "solidcraft-ui-kit",
+ "solidcraft-ui-registry",
+]
+
+[[package]]
+name = "fieldcraft-fv"
+version = "0.11.0"
+source = "git+https://github.com/dudedagger42/fieldcraft?rev=27682336a611095e57acbbc156956d0cf8dc278b#27682336a611095e57acbbc156956d0cf8dc278b"
+dependencies = [
+ "fieldcraft-mesh",
+ "fieldcraft-model",
+ "fieldcraft-parallel",
+ "fieldcraft-solver",
+ "libm",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "fieldcraft-geometry"
+version = "0.11.0"
+source = "git+https://github.com/dudedagger42/fieldcraft?rev=27682336a611095e57acbbc156956d0cf8dc278b#27682336a611095e57acbbc156956d0cf8dc278b"
+dependencies = [
+ "fieldcraft-model",
+ "libm",
+ "log",
+ "quick-xml 0.42.0",
+ "serde",
+ "serde_json",
+ "solidcore-record",
+ "solidcore-tess",
+ "solidcraft-doc",
+ "solidcraft-geom",
+ "solidcraft-io",
+ "solidcraft-kernel",
+ "thiserror 2.0.21",
+ "zip",
+]
+
+[[package]]
+name = "fieldcraft-io"
+version = "0.11.0"
+source = "git+https://github.com/dudedagger42/fieldcraft?rev=27682336a611095e57acbbc156956d0cf8dc278b#27682336a611095e57acbbc156956d0cf8dc278b"
+dependencies = [
+ "base64 0.23.1",
+ "fieldcraft-explicit",
+ "fieldcraft-fem",
+ "fieldcraft-fv",
+ "fieldcraft-lbm",
+ "fieldcraft-mesh",
+ "fieldcraft-model",
+ "fieldcraft-solver",
+ "flate2",
+ "log",
+ "quick-xml 0.42.0",
+ "roxmltree",
+ "ruzstd",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "zip",
+]
+
+[[package]]
+name = "fieldcraft-lbm"
+version = "0.11.0"
+source = "git+https://github.com/dudedagger42/fieldcraft?rev=27682336a611095e57acbbc156956d0cf8dc278b#27682336a611095e57acbbc156956d0cf8dc278b"
+dependencies = [
+ "fieldcraft-mesh",
+ "fieldcraft-model",
+ "fieldcraft-parallel",
+ "libm",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "fieldcraft-library"
+version = "0.11.0"
+source = "git+https://github.com/dudedagger42/fieldcraft?rev=27682336a611095e57acbbc156956d0cf8dc278b#27682336a611095e57acbbc156956d0cf8dc278b"
+dependencies = [
+ "fieldcraft-engine",
+ "fieldcraft-forms",
+ "fieldcraft-geometry",
+ "fieldcraft-model",
+ "fieldcraft-render",
+]
+
+[[package]]
+name = "fieldcraft-mesh"
+version = "0.11.0"
+source = "git+https://github.com/dudedagger42/fieldcraft?rev=27682336a611095e57acbbc156956d0cf8dc278b#27682336a611095e57acbbc156956d0cf8dc278b"
+dependencies = [
+ "fieldcraft-model",
+ "fieldcraft-parallel",
+ "libm",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "fieldcraft-model"
+version = "0.11.0"
+source = "git+https://github.com/dudedagger42/fieldcraft?rev=27682336a611095e57acbbc156956d0cf8dc278b#27682336a611095e57acbbc156956d0cf8dc278b"
+dependencies = [
+ "libm",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "fieldcraft-parallel"
+version = "0.11.0"
+source = "git+https://github.com/dudedagger42/fieldcraft?rev=27682336a611095e57acbbc156956d0cf8dc278b#27682336a611095e57acbbc156956d0cf8dc278b"
+dependencies = [
+ "rayon",
+]
+
+[[package]]
+name = "fieldcraft-render"
+version = "0.11.0"
+source = "git+https://github.com/dudedagger42/fieldcraft?rev=27682336a611095e57acbbc156956d0cf8dc278b#27682336a611095e57acbbc156956d0cf8dc278b"
+dependencies = [
+ "fieldcraft-model",
+ "png",
+ "serde",
+]
+
+[[package]]
+name = "fieldcraft-solver"
+version = "0.11.0"
+source = "git+https://github.com/dudedagger42/fieldcraft?rev=27682336a611095e57acbbc156956d0cf8dc278b#27682336a611095e57acbbc156956d0cf8dc278b"
+dependencies = [
+ "fieldcraft-fem",
+ "fieldcraft-mesh",
+ "fieldcraft-model",
+ "fieldcraft-parallel",
+ "libm",
+ "num-complex",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "fieldcraft-spacemouse"
+version = "0.11.0"
+source = "git+https://github.com/dudedagger42/fieldcraft?rev=27682336a611095e57acbbc156956d0cf8dc278b#27682336a611095e57acbbc156956d0cf8dc278b"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5314,6 +5568,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "quick-xml"
+version = "0.42.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7120,7 +7383,7 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "pollster 0.4.0",
- "quick-xml",
+ "quick-xml 0.41.0",
  "raw-window-handle",
  "rfd",
  "ron",
@@ -7328,7 +7591,7 @@ dependencies = [
  "image",
  "log",
  "png",
- "quick-xml",
+ "quick-xml 0.41.0",
  "resvg",
  "rustc-demangle",
  "rustls",
@@ -7603,6 +7866,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "solidcraft-fieldcraft"
+version = "0.78.0"
+dependencies = [
+ "fieldcraft-library",
+ "log",
+ "serde",
+ "serde_json",
+ "solidcraft-doc",
+ "solidcraft-engine",
+ "solidcraft-engine-app",
+]
+
+[[package]]
 name = "solidcraft-format"
 version = "0.78.0"
 dependencies = [
@@ -7691,7 +7967,7 @@ dependencies = [
  "pdf-writer",
  "pgp",
  "png",
- "quick-xml",
+ "quick-xml 0.41.0",
  "rand 0.8.8",
  "rustix 1.1.6",
  "ruzstd",
@@ -9489,7 +9765,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "338e30461b3a2b67d70eb30a6d89f8e0c93a833e07d2ae89085cd070c4a00ac0"
 dependencies = [
  "proc-macro2",
- "quick-xml",
+ "quick-xml 0.41.0",
  "quote",
 ]
 
@@ -10320,7 +10596,7 @@ dependencies = [
  "object 0.40.0",
  "png",
  "proc-macro2",
- "quick-xml",
+ "quick-xml 0.41.0",
  "resvg",
  "serde",
  "serde_json",

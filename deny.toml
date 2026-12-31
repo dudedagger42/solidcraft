@@ -81,5 +81,5 @@ unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 # Remove with the temporary wgpu and Naga pins for gfx-rs/wgpu#10985.
-allow-git = ["https://github.com/gfx-rs/wgpu"]
+allow-git = ["https://github.com/gfx-rs/wgpu", "https://github.com/dudedagger42/fieldcraft"]
 required-git-spec = "rev"

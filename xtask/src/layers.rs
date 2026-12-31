@@ -117,6 +117,8 @@ pub const TABLE: &[(&str, Class)] = &[
     // every family to the engine for each program (solidcraft_engine_app::install)
     ("engine-cam", Class::Layer(4)),
     ("engine-app", Class::Layer(4)),
+    // FieldCraft's simulations on the document's bodies; the only crate that names fieldcraft-library
+    ("fieldcraft", Class::Layer(4)),
     ("ui-egui", Class::Layer(5)),
     ("gpu", Class::Layer(5)),
     ("mcp", Class::Layer(5)),
