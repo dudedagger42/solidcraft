@@ -1861,6 +1861,7 @@ fn project_ref(s: &Session, doc: &Document, id: u64, sk: &mut Sketch, v: &Value,
         }
     }
     let v = &framed;
+    let links_before = sk.links.len();
     // An edge of another component's copy follows that copy, as Project does.
     let (src, placement) = pick(s, doc, id, sk, v, cmd, false, PickedIn::Sketch)?;
     let what = src.describe();
@@ -1886,6 +1887,11 @@ fn project_ref(s: &Session, doc: &Document, id: u64, sk: &mut Sketch, v: &Value,
     // An edge, another sketch's curve, a plane or an axis stands for its curve (a point when it is
     // seen end on), a vertex or another sketch's point for its point.
     let curve = if wants_curve { sk.link_curves(&link).first().and_then(|c| sk.curves.get(*c)).map(|c| c.id.clone()) } else { None };
+    // A curve this call brought in is a reference as Project makes one (#45793); one the sketch
+    // had keeps its kind.
+    if s.project_construction && sk.links.len() > links_before {
+        mark_construction(sk, &link);
+    }
     curve
         .or_else(|| sk.link_points(&link).first().and_then(|q| sk.points.get(*q)).map(|q| q.id.clone()))
         .ok_or_else(|| bad(cmd, format!("{what} projects to nothing on this sketch")))

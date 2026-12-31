@@ -1903,6 +1903,22 @@ fn a_surface_sweep_takes_a_body_s_edge_as_its_profile_and_follows_it() {
     assert!((followed - drawn_so).abs() < 1e-6, "{followed}, and {drawn_so} when drawn so");
 }
 
+/// The picked edges are the profile: they stay normal geometry when the design projects references
+/// as construction, or the sweep would have nothing to build (#45793). The preference stays on.
+#[test]
+fn a_surface_sweep_from_an_edge_works_with_construction_projections() {
+    let mut s = pocketed_wall(SECOND);
+    s.project_construction = true;
+    run(
+        &mut s,
+        "surface.sweep",
+        json!({"path_body": "Wall", "path_edges": [[0, -30, 3]], "profile_edges": [[0, 10, 0]], "profile_body": "Wall", "body_name": "Side"}),
+    );
+    let side = measure(&s, "Side").area;
+    assert!((side - 2400.0).abs() < 1e-6, "{side}");
+    assert!(s.project_construction);
+}
+
 /// #14313: a straight edge between two flat faces takes the face the path leaves, not the one it
 /// runs in; edges that lie round no one flat face are refused with what the profile takes, and so
 /// is a pick beside every edge, a second profile, and a body named without edges. A refusal
