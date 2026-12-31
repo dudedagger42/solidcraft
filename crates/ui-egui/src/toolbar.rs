@@ -287,6 +287,8 @@ pub fn app_bar(app: &mut SolveApp, ui: &mut egui::Ui) {
             // While a file loads the design waits: no menus or commands from the bar.
             let idle = !app.file_load_holds();
             // Save, Undo and Redo use the same actions as the File menu and shortcuts.
+            // While a board is in front they are the board's, and nothing here reaches the design.
+            let board = crate::pcbcraft::buttons(app);
             let shown = design_shown(app) && idle;
             // The keys as the platform names them (Cmd on macOS); Redo has two (#12902).
             let tip = |id: &str, keys: &[&str]| {
@@ -308,20 +310,24 @@ pub fn app_bar(app: &mut SolveApp, ui: &mut egui::Ui) {
                 app.toolbar_custom.quick_access.iter().filter(|id| solidcraft_engine::find_command(id).is_some()).map(String::as_str).collect();
             let action = |id, icon, tip, enabled, wide_only| app_bar::BarButton { id, icon, tip, enabled, narrow: true, wide_only };
             let palette_shortcut = crate::keymap::display_for(app, "ui.palette");
+            let [save_button, undo_button, redo_button] = match &board {
+                Some(buttons) => buttons.each_ref().map(|button| (button.tip.as_str(), button.enabled && idle)),
+                None => [(save_tip.as_str(), shown), (undo_tip.as_str(), shown), (redo_tip.as_str(), shown)],
+            };
             // Narrow windows retain Save; Undo and Redo remain available from their shortcuts and menus.
             let bar = app_bar::AppBar {
                 items: Some(&preview_layout),
                 quick_ids: &quick_ids,
                 mark: &|painter, at| solidcraft_look::glyphs::brand_mark(painter, at),
                 name: "SolidCraft",
-                leading: crate::parts_library::available(app).then_some(vec2(app_bar::ITEM_HEIGHT, app_bar::ITEM_HEIGHT)),
+                leading: (crate::parts_library::available(app) && board.is_none()).then_some(vec2(app_bar::ITEM_HEIGHT, app_bar::ITEM_HEIGHT)),
                 home: app_bar::BarButton { id: "home", icon: "home", tip: tr!(app, "ui.start_page"), enabled: idle, narrow: false, wide_only: false },
                 file: tr!(app, "ui.file"),
                 file_open,
                 actions: vec![
-                    action("save", "save", &save_tip, shown, false),
-                    action("undo", "undo", &undo_tip, shown, true),
-                    action("redo", "redo", &redo_tip, shown, true),
+                    action("save", "save", save_button.0, save_button.1, false),
+                    action("undo", "undo", undo_button.0, undo_button.1, true),
+                    action("redo", "redo", redo_button.0, redo_button.1, true),
                 ],
                 quick: quick_ids.len(),
                 help: app_bar::BarButton { id: "help", icon: "help", tip: tr!(app, "ui.help"), enabled: true, narrow: false, wide_only: false },
@@ -403,6 +409,7 @@ pub fn app_bar(app: &mut SolveApp, ui: &mut egui::Ui) {
                         });
                     }
                     app_bar::BarAction::Button { id } => match id.as_str() {
+                        "save" if board.is_some() => FileAction::Save.run(app),
                         "save" => save(app),
                         "undo" => FileAction::Undo.run(app),
                         "redo" => FileAction::Redo.run(app),
@@ -662,6 +669,10 @@ impl FileAction {
         // covers it (#7188). Quit too, as behind any modal window: it would switch to a design
         // with unsaved changes under the report, and ask about it where it can't be answered.
         let behind_report = app.issue_report.draft.is_some();
+        // The board in front takes what is about a document; the design behind it keeps out of it.
+        if let Some(row) = crate::pcbcraft::file_action(app, self) {
+            return row.is_some() && !behind_report && !app.file_picker_busy() && !app.file_load_holds();
+        }
         let available = match self {
             Self::NewDrawing => app.session.doc.has_something_to_draw(),
             Self::Undo => crate::forms_prototype::can_undo_insert_point(app) || !app.session.undo.is_empty(),
@@ -685,6 +696,12 @@ impl FileAction {
     /// Execute through the same document, save-job and preferences paths as the toolbar.
     pub fn run(&self, app: &mut SolveApp) {
         if !self.enabled(app) {
+            return;
+        }
+        if let Some(row) = crate::pcbcraft::file_action(app, self) {
+            if let Some(row) = row {
+                crate::pcbcraft::ask(app, &row);
+            }
             return;
         }
         match self {
@@ -775,6 +792,9 @@ fn file_menu(app: &mut SolveApp, ctx: &egui::Context) {
 /// The File menu's rows, each named by what it runs ([`run_file_row`]).
 pub(crate) fn file_rows(app: &SolveApp) -> Vec<crate::ui_kit::Item> {
     use crate::ui_kit::Item;
+    if let Some(rows) = crate::pcbcraft::file_rows(app) {
+        return rows;
+    }
     let row = |id: &str, label: &str, key: &str, icon: &str, enabled: bool| Item::action(id, label, icon).key(key).on_if(enabled);
     let button = |id: &str, label: &str, icon: &str, tip: Option<&str>| {
         let mut item = Item::action(id, label, icon);
@@ -981,6 +1001,9 @@ const PLUGIN_EXPORT: &str = "plugin_export:";
 
 /// Runs the File menu's row `id` ([`file_rows`]).
 pub(crate) fn run_file_row(app: &mut SolveApp, id: &str) {
+    if crate::pcbcraft::run_file_row(app, id) {
+        return;
+    }
     if id == "plugins.preferences" {
         crate::prefs::open_at(app, crate::prefs::PAGE_PLUGINS);
         return;
@@ -1083,8 +1106,9 @@ pub fn design_clipboard(app: &SolveApp) -> bool {
 
 /// Whether the design is on screen: viewport/menu editing stays disabled behind File.
 /// File owns its explicit Save/Save As/export actions and returns to the design before dispatch.
+/// A board in front hides it as well: then nothing that acts on the design may run.
 pub fn design_shown(app: &SolveApp) -> bool {
-    !app.home.open
+    !app.home.open && !crate::pcbcraft::shown(app)
 }
 
 /// App-bar clicks use committed history, even while a dialog has its own pick history.
@@ -1708,7 +1732,8 @@ pub(crate) const RENDER_JOBS: [&str; 2] = ["render.start", "render.cancel"];
 
 /// Plugin and add-in workspaces draw a separate, manifest-owned ribbon.
 pub(crate) fn builtin_ribbon_tabs(app: &SolveApp) -> Vec<&'static str> {
-    let own = crate::plugin_workspaces::active_id(app).is_some() || crate::addins::active(app) || crate::built_in_tools::window::window(app).is_some();
+    let own =
+        crate::plugin_workspaces::active_id(app).is_some() || crate::addins::active(app) || crate::built_in_tools::window::window(app).is_some();
     if own { Vec::new() } else { crate::workspace::visible_tabs(app) }
 }
 

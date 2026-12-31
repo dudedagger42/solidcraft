@@ -25,11 +25,6 @@ pub(crate) mod addins;
 #[cfg(not(all(feature = "addins", not(target_arch = "wasm32"))))]
 #[path = "addins/off.rs"]
 pub(crate) mod addins;
-#[cfg(all(feature = "pcbcraft", not(target_arch = "wasm32")))]
-pub mod pcbcraft;
-#[cfg(not(all(feature = "pcbcraft", not(target_arch = "wasm32"))))]
-#[path = "pcbcraft/off.rs"]
-pub(crate) mod pcbcraft;
 pub mod agent_chat;
 pub mod agent_cursor;
 pub mod agent_label;
@@ -41,6 +36,11 @@ pub(crate) mod fieldcraft;
 #[cfg(not(all(feature = "fieldcraft", not(target_arch = "wasm32"))))]
 #[path = "fieldcraft/off.rs"]
 pub(crate) mod fieldcraft;
+#[cfg(all(feature = "pcbcraft", not(target_arch = "wasm32")))]
+pub mod pcbcraft;
+#[cfg(not(all(feature = "pcbcraft", not(target_arch = "wasm32"))))]
+#[path = "pcbcraft/off.rs"]
+pub(crate) mod pcbcraft;
 pub use solidcraft_ui_kit::app_bar;
 pub(crate) mod assemble_snap;
 #[cfg(feature = "bench-support")]
@@ -3947,6 +3947,10 @@ impl SolveApp {
     }
 
     fn start_with_variant_memory(&mut self, id: &str, remember_variant: bool, opener: Option<egui::Rect>, section_edit: bool) {
+        // A board in front takes its own; the design behind it takes none.
+        if pcbcraft::start(self, id) {
+            return;
+        }
         // A tool can be started outside the frame's scope (a direct `start`, a shortcut in
         // `logic`): build its hint in the user's language, not the thread default.
         let _language = solidcraft_ui_text::scope(&self.preferences.language);
@@ -7524,7 +7528,7 @@ impl SolveApp {
             built_in_tools::upload_logos(self, ui.ctx());
             built_in_tools::poll(self, ui.ctx());
             fieldcraft::show(self, ui.ctx());
-            pcbcraft::tick(self);
+            pcbcraft::tick(self, ui.ctx());
         }
         drop(report_input);
         // After everything else, on every page (the start page too, which returns early from

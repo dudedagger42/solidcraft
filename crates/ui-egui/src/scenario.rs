@@ -590,7 +590,7 @@ impl Harness {
             // Synthetic frames can run much faster than real time. Give an outstanding
             // control worker (such as plugin.run) time to compute, as settle does for
             // other workers. Keep counting every frame for callers that check animation.
-            if self.app.control_job.is_some() {
+            if self.app.control_job.is_some() || crate::built_in_tools::working(&self.app) {
                 if began.elapsed() >= bound {
                     return (json!({"ok": false, "error": "no answer from the control worker in 120 seconds"}), frames);
                 }

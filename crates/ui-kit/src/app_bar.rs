@@ -1426,6 +1426,8 @@ pub struct DocTab<'a> {
     pub agent: Option<TabAgentStatus>,
     /// The tooltip line that says it ("Assistant: Working…"); empty for none.
     pub agent_tip: &'a str,
+    /// A picture before its name, for a document that is no design. It takes the Assistant dot's place.
+    pub logo: Option<egui::TextureId>,
 }
 
 /// What a design's Assistant shows on its tab: a dot before the name, coloured by the state.
@@ -1445,9 +1447,24 @@ pub enum TabAgentStatus {
 const AGENT_SLOT: f32 = 12.0;
 const AGENT_DOT_RADIUS: f32 = 3.0;
 
+/// What a logo takes there.
+const LOGO_SLOT: f32 = 20.0;
+const LOGO: f32 = 15.0;
+
+/// What a tab's logo or Assistant dot takes before the name.
+fn mark_width(tab: &DocTab) -> f32 {
+    if tab.logo.is_some() {
+        LOGO_SLOT
+    } else if tab.agent.is_some() {
+        AGENT_SLOT
+    } else {
+        0.0
+    }
+}
+
 /// What comes before an expanded tab's name: the unsaved dot and the Assistant's, each with its gap.
 fn lead_width(tab: &DocTab) -> f32 {
-    (if tab.dirty { 14.0 } else { 0.0 }) + if tab.agent.is_some() { AGENT_SLOT } else { 0.0 }
+    (if tab.dirty { 14.0 } else { 0.0 }) + mark_width(tab)
 }
 
 fn agent_ink(t: &Tokens, status: TabAgentStatus) -> egui::Color32 {
@@ -3415,7 +3432,7 @@ pub fn tabs_with_view_drop_zones(ui: &mut egui::Ui, strip: &mut TabStrip, r: Rec
             let font = crate::type_face::semibold(t.font_button);
             let mark = if tab.dirty { text_width(ui, " •", font.clone()) } else { 0.0 };
             let least = (least_name_width(ui, &shown_name, font) + mark).min(name);
-            let agent = if tab.agent.is_some() { AGENT_SLOT } else { 0.0 };
+            let agent = mark_width(tab);
             ((name + 40.0 + badge + plus + chevron + count + agent).max(72.0), name, least)
         })
         .collect();
@@ -3569,7 +3586,7 @@ pub fn tabs_with_view_drop_zones(ui: &mut egui::Ui, strip: &mut TabStrip, r: Rec
         let count = if tab.views.len() > 1 && plain { 7.0 + badge_width(ui, tab.views.len()) } else { 0.0 };
         let chevron = if folded(strip, i) { CHEVRON } else { 0.0 };
         // The Assistant's dot comes first in a plain tab; an expanded tab's `dot` already holds its slot.
-        let agent = if plain && tab.agent.is_some() { AGENT_SLOT } else { 0.0 };
+        let agent = if plain { mark_width(tab) } else { 0.0 };
         let (text_x, text_w) = if plain {
             (tr.left() + 10.0 + agent, (tr.width() - 30.0 - badge - plus - chevron - count - agent).max(10.0))
         } else {
@@ -3603,12 +3620,15 @@ pub fn tabs_with_view_drop_zones(ui: &mut egui::Ui, strip: &mut TabStrip, r: Rec
                 }
             }
         }
-        if let Some(status) = tab.agent.filter(|_| !renaming) {
-            let x = if plain { tr.left() + 10.0 } else { tr.left() + 13.0 };
+        let x = if plain { tr.left() + 10.0 } else { tr.left() + 13.0 };
+        if let Some(logo) = tab.logo.filter(|_| !renaming) {
+            let place = Rect::from_center_size(pos2(x + LOGO / 2.0, tr.center().y), vec2(LOGO, LOGO));
+            crate::Icon::Texture(logo).paint_plain(ui.painter(), place, 1.0);
+        } else if let Some(status) = tab.agent.filter(|_| !renaming) {
             paint_agent_dot(ui, pos2(x + AGENT_DOT_RADIUS, tr.center().y), status);
         }
         if dot > 0.0 && tab.dirty {
-            let after_agent = if plain || tab.agent.is_none() { 0.0 } else { AGENT_SLOT };
+            let after_agent = if plain { 0.0 } else { mark_width(tab) };
             ui.painter().circle_filled(pos2(tr.left() + 13.0 + after_agent + 3.5, tr.center().y), 3.5, t.warning);
         }
         let shield_x = if plain { tr.right() - 31.0 - plus - chevron } else { text_x + text_w + 11.0 };

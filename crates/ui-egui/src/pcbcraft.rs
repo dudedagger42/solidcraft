@@ -1,15 +1,20 @@
 //! PCBCraft's own interface as a workspace (feature `pcbcraft`, desktop only).
 //!
 //! PCBCraft is a library here: its whole interface runs in an egui context of its own and is drawn in
-//! the window below the app bar ([`Hosted`]), so its dialogs, shortcuts and undo are its own. No
-//! PCBCraft app is needed. A project stays open while another workspace is shown.
-use pcbcraft_app::host::{Hosted, Storage};
+//! the window below the app bar ([`Hosted`]), so its dialogs, shortcuts and undo are its own. Its title
+//! bar is not drawn: SolidCraft's shows what it offers ([`bar`]), for the tab in front. No
+//! PCBCraft app is needed. A project stays open while another tab or workspace is shown.
+use pcbcraft_app::host::{HostLook, Hosted, Shared, Storage, Tile};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use crate::SolveApp;
-use crate::built_in_tools::Tool;
-use crate::ui_kit::app_bar;
+use crate::built_in_tools::{Place, Tool};
+use crate::ui_kit::{Container, LayoutMode, Surface, app_bar};
+
+mod agent;
+mod bar;
+pub(crate) use bar::{ask, buttons, file_action, file_rows, run_file_row, start, tab, take_tab_actions};
 
 pub(crate) const ID: &str = "builtin:pcbcraft";
 
@@ -19,24 +24,36 @@ pub(crate) const TOOL: Tool = Tool {
     about: "pcbcraft.about",
     tabs: "pcbcraft.tabs",
     icon: "compute",
-    families: &[],
+    logo: Some(include_bytes!("pcbcraft/logo.png")),
+    place: Place::AddIn,
+    families: &["pcbcraft"],
+    commands: agent::COMMANDS,
     on_by_default: true,
     when_off: "pcbcraft.when_off",
+    window: None,
     enter: |app| {
         app.pcbcraft.start();
+        app.pcbcraft.design = app.session.uid;
         Ok(())
     },
     leave: |app| app.pcbcraft.save(),
 };
 
-/// The height of the row with the workspace switcher above PCBCraft's interface.
-const ROW: f32 = 30.0;
-const SWITCHER: f32 = 150.0;
+/// Both workspace buttons while PCBCraft is shown: SolidCraft's and, beside it, PCBCraft's.
+const BUTTON: f32 = 104.0;
 
 #[derive(Default)]
 pub(crate) struct State {
     hosted: Option<Box<Hosted>>,
     settings: Settings,
+    /// PCBCraft can ask this window for a frame.
+    woken: bool,
+    /// Its tab is being closed: PCBCraft may still ask about its changes.
+    closing: bool,
+    /// The design shown when the board came to the front.
+    design: u64,
+    /// The views in its tab are folded.
+    collapsed: bool,
 }
 
 impl State {
@@ -44,6 +61,8 @@ impl State {
         if self.hosted.is_none() {
             self.settings = Settings::read();
             self.hosted = Some(Box::new(Hosted::new(Some(&self.settings), None)));
+            self.woken = false;
+            self.closing = false;
         }
     }
 
@@ -124,52 +143,144 @@ pub fn hosted(app: &mut SolveApp) -> Option<&mut Hosted> {
     app.pcbcraft.hosted.as_deref_mut()
 }
 
-/// Serves PCBCraft's files and timers while it is open but not shown.
-pub(crate) fn tick(app: &mut SolveApp) {
-    if !shown(app)
-        && let Some(hosted) = &mut app.pcbcraft.hosted
-    {
+/// Once a frame, after the window is drawn: files and timers of a board that is not in front, and the
+/// closing of its tab.
+pub(crate) fn tick(app: &mut SolveApp, ctx: &egui::Context) {
+    // Another design came to the front (an agent opened one, a tab closed), or a question about one
+    // waits for an answer: it is drawn with the design.
+    if shown(app) && (app.session.uid != app.pcbcraft.design || app.docs.closing.is_some() || app.docs.group.is_some()) {
+        step_back(app);
+    }
+    let front = shown(app);
+    let State { hosted: Some(hosted), woken, .. } = &mut app.pcbcraft else { return };
+    if !std::mem::replace(woken, true) {
+        hosted.wake(ctx);
+    }
+    if !front {
+        // What was asked of the board and not done yet is not done later, behind a design.
+        hosted.forget();
         hosted.idle();
+    }
+    if app.pcbcraft.closing && !app.docs.save_prompt_busy() {
+        close(app);
     }
 }
 
-/// The workspace: the switcher, then PCBCraft's interface in the rest of the window.
+/// Asks PCBCraft whether its tab may close, and closes it when it agrees.
+fn close(app: &mut SolveApp) {
+    let Some(hosted) = &mut app.pcbcraft.hosted else {
+        app.pcbcraft.closing = false;
+        return;
+    };
+    match hosted.may_close() {
+        Some(true) => {
+            app.pcbcraft.save();
+            if let Some(hosted) = &mut app.pcbcraft.hosted {
+                hosted.end();
+            }
+            step_back(app);
+            app.pcbcraft.hosted = None;
+            app.pcbcraft.closing = false;
+        }
+        Some(false) => app.pcbcraft.closing = false,
+        None => ask_in_front(app),
+    }
+}
+
+/// Shows PCBCraft, whose own dialog asks about its changes.
+fn ask_in_front(app: &mut SolveApp) {
+    app.home.open = false;
+    if !shown(app)
+        && let Err(e) = crate::built_in_tools::enter(app, ID)
+    {
+        log::warn!("PCBCraft could not be shown to ask about its changes: {e}");
+    }
+}
+
+/// Shows the design again if the board is over it. The board stays open in its tab.
+pub(crate) fn step_back(app: &mut SolveApp) {
+    if crate::built_in_tools::open(app).is_some_and(|tool| tool.id == ID) {
+        if let Some(hosted) = &mut app.pcbcraft.hosted {
+            hosted.forget();
+        }
+        crate::built_in_tools::leave(app);
+    }
+}
+
+/// Whether keys nobody has the focus for are PCBCraft's: nothing of SolidCraft's lies over it.
+fn has_keys(app: &SolveApp, ctx: &egui::Context) -> bool {
+    let file_menu = ctx.data(|data| data.get_temp::<bool>(egui::Id::unique("sc_file_menu")).unwrap_or(false));
+    let menus = file_menu || app.help.menu || app.plugin_menu.open || app.ui.palette_open || app.viewport.context_menu.is_some();
+    let windows = app.prefs_window.shell.open || app.keymap.open || app.issue_report.draft.is_some() || app.file_picker_busy();
+    !(menus || windows || app.toolbar_custom.app_bar_customizing || app.menu.rename.is_some())
+}
+
+/// SolidCraft's workspace button: PCBCraft's one, moved to the left into the room kept for it.
+fn button(hosted: &Hosted, ctx: &egui::Context, gap: f32) -> Option<egui::Rect> {
+    let tile = hosted.tile(ctx)?;
+    // PCBCraft may be drawn larger or smaller than SolidCraft.
+    let scale = tile.width() / BUTTON;
+    Some(tile.translate(egui::vec2(-(BUTTON + gap) * scale, 0.0)))
+}
+
+/// The workspace: PCBCraft's interface in all of the window below the bar, with SolidCraft's workspace
+/// button at the left end of its ribbon.
 pub(crate) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
-    let space = ui.available_rect_before_wrap();
-    let row = egui::Rect::from_min_size(space.min, egui::vec2(space.width(), ROW.min(space.height())));
+    let ctx = ui.ctx().clone();
+    let keys = has_keys(app, &ctx);
+    let look = HostLook::current(&ctx);
+    let gap = if look.docked { 0.0 } else { solidcraft_theme::Tokens::get().space_8 };
+    let Some(hosted) = &mut app.pcbcraft.hosted else { return };
+    hosted.set_look(Some(look));
+    hosted.set_bar(Some(Tile { lead: BUTTON + gap, width: BUTTON, caption: solidcraft_ui_text::tr_by_id("pcbcraft.workspace") }));
+    let cover = button(hosted, &ctx, gap);
+    let requests = ui.push_id("pcbcraft", |ui| hosted.show(ui, Shared { cover, keys })).inner;
+    let place = button(hosted, &ctx, gap);
+    crate::scenario::publish_rect("pcbcraft", hosted.area());
+    if let Some(tile) = hosted.tile(&ctx) {
+        crate::scenario::publish_rect("pcbcraft:workspace", tile);
+    }
+    if let Some(place) = place {
+        workspace_button(app, ui, place);
+    }
+    if requests.quit {
+        crate::documents::request_quit(app);
+    }
+}
+
+fn workspace_button(app: &mut SolveApp, ui: &mut egui::Ui, place: egui::Rect) {
     let t = solidcraft_theme::Tokens::get();
-    ui.painter().rect_filled(row, 0, t.toolbar);
+    let layout = LayoutMode::current(ui.ctx());
+    let host = Container::for_layout(layout, Surface::Chrome);
+    let frame = host.frame(ui.ctx(), t.toolbar, crate::frame::Side::Left);
+    host.paint_background(ui.painter(), frame, place);
     let switcher = app_bar::Switcher {
         name: solidcraft_ui_text::tr_by_id(TOOL.name),
-        caption: "",
+        caption: tr!(app, "ui.ribbon_workspace"),
         icon: TOOL.icon,
-        picture: None,
+        picture: crate::built_in_tools::active_logo(app),
         tip: tr!(app, "ui.change_workspace"),
         open: app.viewport.context_menu.is_some() && matches!(app.menu.target, crate::context_menu::Target::Workspace),
-        floating: false,
-        labels: false,
-        folded: true,
+        floating: layout == LayoutMode::Floating,
+        // The tall form needs the room of a ribbon with labels.
+        labels: place.height() >= 96.0,
+        folded: false,
         stage: false,
         accent: t.accent,
         handle_rect: "workspace_switcher",
         handle_target: "ribbon:workspace",
     };
-    let place = egui::Rect::from_min_size(row.min, egui::vec2(SWITCHER.min(row.width()), row.height()));
-    if app_bar::switcher(ui, &switcher, place).picked {
+    let click = app_bar::switcher(ui, &switcher, place);
+    if click.picked {
         crate::context_menu::toggle_for(app, place, place.left_bottom(), crate::context_menu::Target::Workspace);
-    }
-    let below = egui::Rect::from_min_max(egui::pos2(space.left(), row.bottom()), space.max);
-    let mut child = ui.new_child(egui::UiBuilder::new().id_salt("pcbcraft").max_rect(below));
-    if let Some(hosted) = &mut app.pcbcraft.hosted {
-        // Its window commands (title, size, close) are about a window it does not have here.
-        let _ = hosted.show(&mut child);
-        crate::scenario::publish_rect("pcbcraft", hosted.area());
     }
 }
 
 /// Whether SolidCraft may close as far as PCBCraft goes. PCBCraft asks in its own dialog when it has
 /// unsaved changes, so it is shown; the answer comes in a later frame.
 pub(crate) fn may_quit(app: &mut SolveApp) -> bool {
+    // Quitting asks the same question.
+    app.pcbcraft.closing = false;
     let Some(hosted) = &mut app.pcbcraft.hosted else { return true };
     match hosted.may_close() {
         Some(true) => {
@@ -184,12 +295,7 @@ pub(crate) fn may_quit(app: &mut SolveApp) -> bool {
             false
         }
         None => {
-            app.home.open = false;
-            if !shown(app)
-                && let Err(e) = crate::built_in_tools::enter(app, ID)
-            {
-                log::warn!("PCBCraft could not be shown to ask about its changes: {e}");
-            }
+            ask_in_front(app);
             false
         }
     }

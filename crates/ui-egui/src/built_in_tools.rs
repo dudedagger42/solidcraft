@@ -94,6 +94,11 @@ pub(crate) fn has_family(app: &SolveApp, family: &str) -> bool {
     app.built_in_tools.tools.iter().any(of)
 }
 
+/// Whether a command works on its answer.
+pub(crate) fn working(app: &SolveApp) -> bool {
+    !app.built_in_tools.working.is_empty()
+}
+
 /// Whether the user has the tool on.
 pub(crate) fn is_on(prefs: &Prefs, tool: &Tool) -> bool {
     prefs.built_in_tools.get(tool.id).copied().unwrap_or(tool.on_by_default)
@@ -149,6 +154,12 @@ pub(crate) fn upload_logos(app: &mut SolveApp, ctx: &egui::Context) {
 
 fn logo(app: &SolveApp, tool: &Tool) -> Option<egui::TextureId> {
     app.built_in_tools.logos.get(tool.id)?.as_ref().map(egui::TextureHandle::id)
+}
+
+/// The logo of the tool `id`, wherever it is shown.
+#[allow(dead_code, reason = "for the tools, which a build may have none of")]
+pub(crate) fn tool_logo(app: &SolveApp, id: &str) -> Option<egui::TextureId> {
+    logo(app, app.built_in_tools.tools.iter().find(|tool| tool.id == id)?)
 }
 
 /// The logo of the tool whose workspace is open, for the workspace switcher.
