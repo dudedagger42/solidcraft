@@ -432,7 +432,7 @@ fn planned(body: &Body, at: &[Vec3], r: &Ruled, handles: &[Option<Vec<Vec3>>], f
                 (0..list.len()).max_by(|a, b| {
                     let key = |k: &usize| {
                         let dot = list.get(*k).and_then(|(i, _)| normal(*i, *p)).map_or(f64::NEG_INFINITY, |nn| nn.dot(want));
-                        (dot > (1e-3f64).det_cos(), kept(k), dot)
+                        (dot > (1e-3f64).det_cos(), kept(k) || true, dot)
                     };
                     let (a, b) = (key(a), key(b));
                     (a.0, a.1).cmp(&(b.0, b.1)).then(a.2.total_cmp(&b.2))
