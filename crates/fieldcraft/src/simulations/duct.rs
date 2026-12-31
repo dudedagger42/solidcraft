@@ -88,6 +88,7 @@ fn wall(design: &Design, body: &str, grid: &Grid) -> Result<TaggedSurface, Strin
         triangle.swap(1, 2);
     }
     mesh.edges.clear();
+    mesh.edge_faces.clear();
     let (first, face) = (mesh.positions.len() as u32, shape.faces().len() as u32);
     let (low, high) = (grid.low.map(|x| x - 2.0 * grid.cell), grid.high.map(|x| x + 2.0 * grid.cell));
     mesh.positions.extend((0..8_usize).map(|corner| std::array::from_fn(|k| if corner >> k & 1 == 0 { low[k] } else { high[k] })));
