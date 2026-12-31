@@ -111,7 +111,28 @@ pub(crate) fn switcher_items(app: &SolveApp) -> Vec<crate::ui_kit::Item> {
             }));
         }
     }
+    if app.addins.settings.show_add_more {
+        let mut hide = crate::context_menu::act(HIDE_ADD_MORE, tr!("addins.hide_add_more"), "close");
+        hide.tip = Some(tr!("addins.hide_add_more_tip").to_owned());
+        hide.aliases.push("workspace:menu:hide_add_more".to_owned());
+        let mut more = crate::context_menu::act(ADD_MORE, tr!("addins.add_more"), "plus").secondary(hide);
+        more.tip = Some(tr!("addins.add_more_tip").to_owned());
+        more.aliases.push("workspace:menu:add_more".to_owned());
+        items.push(more);
+    }
     items
+}
+
+const ADD_MORE: &str = "ui.addins.add_more";
+const HIDE_ADD_MORE: &str = "ui.addins.hide_add_more";
+
+/// Runs the workspace menu's last entry, or the X on it.
+pub(crate) fn run_menu_item(app: &mut SolveApp, id: &str) {
+    match id {
+        ADD_MORE => crate::prefs::open_at(app, crate::prefs::PAGE_ADDINS),
+        HIDE_ADD_MORE => super::settings::hide_add_more(app),
+        _ => {}
+    }
 }
 
 /// A manifest description's first sentence, for a one-line menu row.

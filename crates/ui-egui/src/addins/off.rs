@@ -42,6 +42,8 @@ pub(crate) fn switcher_items(_app: &SolveApp) -> Vec<crate::ui_kit::Item> {
     Vec::new()
 }
 
+pub(crate) fn run_menu_item(_app: &mut SolveApp, _id: &str) {}
+
 pub(crate) fn enter(app: &mut SolveApp, _id: &str) -> Result<(), String> {
     Err(tr!(app, "ui.plugin_workspace.unknown").to_owned())
 }

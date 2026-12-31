@@ -869,3 +869,30 @@ fn a_built_in_tool_is_a_workspace_that_can_be_turned_off() {
     assert!(crate::workspace::enter(&mut h.app, ID).unwrap_err().contains("turned off"));
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// The workspace menu ends with "Add more...", which opens the page; its X hides it until the page's
+/// switch brings it back.
+#[test]
+fn add_more_ends_the_workspace_menu_until_its_x_hides_it() {
+    let (mut h, root) = addins_page("more");
+    let last = |h: &Harness| crate::context_menu::items(&h.app, &crate::context_menu::Target::Workspace).last().map(|i| i.id.clone());
+    assert_eq!(last(&h).as_deref(), Some("ui.addins.add_more"));
+    h.app.prefs_window.shell.open = false;
+    h.frames(2);
+    for (pick, shown) in [("workspace:menu:add_more", true), ("workspace:menu:hide_add_more", false)] {
+        h.step(&json!({"click": {"handle": "ribbon:workspace"}})).unwrap();
+        h.step(&json!({"click": {"handle": pick}})).unwrap();
+        h.frames(2);
+        assert_eq!(h.app.addins.settings.show_add_more, shown, "{pick}");
+        assert_eq!(rect_of("prefs:addins:add_more").is_some(), shown, "Add more... opens the page, its X does not");
+        h.app.prefs_window.shell.open = false;
+        h.frames(2);
+    }
+    assert_eq!(last(&h).as_deref(), Some("ui.workspace.addin:trial/study"));
+    assert!(!settings::load(Some(&root.join("addins.json"))).show_add_more);
+    h.call("ui.prefs", json!({"open": "Add-ins"}));
+    h.frames(3);
+    h.step(&json!({"click": {"handle": "prefs:addins:add_more"}})).unwrap();
+    assert_eq!(last(&h).as_deref(), Some("ui.addins.add_more"));
+    let _ = std::fs::remove_dir_all(root);
+}
