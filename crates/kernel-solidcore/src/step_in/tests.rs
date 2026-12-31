@@ -7417,6 +7417,38 @@ fn a_solid_with_every_face_twice_comes_in_once() {
     }
 }
 
+/// A solid whose faces can all be sewn, into a body SMLib's check fails, comes in without the faces
+/// that crowd its edges where the others are the solid (#43736): two boxes side by side in one shell,
+/// each with its own face between them, the first with a cavity. The two faces between are named.
+#[test]
+fn a_wall_twice_in_a_solid_with_a_cavity_is_left_out_not_kept_to_repair() {
+    let flats = |lo: [i32; 3], hi: [i32; 3]| {
+        let place = |p: [i32; 3]| [0, 1, 2].map(|k| if p[k] == 0 { lo[k] } else { hi[k] });
+        BOX_FLATS.map(|(corners, n)| (corners.map(place).to_vec(), n))
+    };
+    let all = [flats([0, 0, 0], [40, 30, 20]), flats([40, 0, 0], [55, 30, 20]), flats([10, 10, 12], [18, 18, 17])].concat();
+    let (text, ids) = flat_solid(&all);
+    let list = |ids: &[u64]| ids.iter().map(|f| format!("#{f}")).collect::<Vec<_>>().join(",");
+    let one = format!("#100=CLOSED_SHELL('',({}));\n#101=MANIFOLD_SOLID_BREP('Cube',#100);\n", list(&ids));
+    assert!(text.contains(&one));
+    let hollow = format!(
+        "#100=CLOSED_SHELL('',({}));\n#102=CLOSED_SHELL('',({}));\n#103=ORIENTED_CLOSED_SHELL('',*,#102,.F.);\n\
+         #101=BREP_WITH_VOIDS('Cube',#100,(#103));\n",
+        list(&ids[..12]),
+        list(&ids[12..])
+    );
+    let imp = step_import(&box_file(&text.replace(&one, &hollow))).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(imp.bodies.len(), 1, "{:?}", imp.warnings);
+    let made = &imp.bodies[0];
+    assert!(made.closed && made.body.face_count() == 16, "{} faces, {:?}", made.body.face_count(), imp.warnings);
+    // 40 x 30 x 20 and 15 x 30 x 20, less 8 x 8 x 5.
+    assert!(rel(measure(&made.body).unwrap().volume, 24_000.0 + 9000.0 - 320.0) < 1e-9, "{:?}", imp.warnings);
+    for face in [ids[5], ids[10]] {
+        assert!(imp.warnings.iter().any(|w| w.contains(&format!("left out: face #{face}:"))), "{:?}", imp.warnings);
+    }
+    assert!(!imp.warnings.iter().any(|w| w.contains("repair")), "{:?}", imp.warnings);
+}
+
 /// Where two exact shapes of one part both have faces that cannot be sewn, only the main one comes
 /// in, so that the part's mass counts once (#43736).
 #[test]
