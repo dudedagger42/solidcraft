@@ -981,8 +981,9 @@ const MAX_LEFT_OUT_ROUNDS: usize = 8;
 /// 2. Where a refusal names no face of the solid: the faces that read alone, stitched by SMLib
 ///    into one surface body (their edges sewn at ten times their tolerance).
 ///
-/// Faces a stitch joins whose body SMLib's check fails come in as that body, noted to need repair,
-/// as a part read whole does. An open shell so sewn is read as the sheet the file has instead.
+/// Faces a stitch joins whose body SMLib's check fails come in as the solid they are without the
+/// faces that crowd its edges ([`without_crowding`]), else as that body, noted to need repair, as a
+/// part read whole does. An open shell so sewn is read as the sheet the file has instead.
 ///
 /// Where SMLib cannot stitch them either, the faces no stitch takes are set aside
 /// ([`unsewn_part`]), unless the solid is over the record's size limit. Where that makes no body, or
@@ -1099,8 +1100,24 @@ fn surface_part(ex: &Exchange, item: u64, units: Units, refused: Failure) -> std
     // Where SMLib cannot stitch them either, the faces that keep it from it are set aside.
     let (part, without, fails) = match stitched_part(&pieces, faces.len(), &refused.msg) {
         Ok((part, fails)) => {
-            let without = not_sewn(&pieces, &part).collect();
-            (part, without, fails)
+            let solid = if fails.is_some() && !over_the_limit(&refused.msg) {
+                let held: Vec<u64> = pieces.iter().map(|(face, _)| *face).collect();
+                let crowding = solidcore_step::topology::faces_crowding_edges(ex, &held);
+                match without_crowding(ex, &pieces, &crowding, faces.len(), &refused) {
+                    Ok(Some((solid, Some(out)))) => Some((solid, out)),
+                    Err(e) if stopped(&e) => return Err(refused),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            match solid {
+                Some((solid, out)) => (solid, out, None),
+                None => {
+                    let without = not_sewn(&pieces, &part).collect();
+                    (part, without, fails)
+                }
+            }
         }
         Err(e) => {
             log::debug!(target: "step", "item #{item}: its faces not stitched ({e})");
@@ -1212,7 +1229,7 @@ fn stitched_part(pieces: &[(u64, Body)], file_faces: usize, refused: &str) -> cr
 }
 
 /// [`stitched_part`] for some of a solid's faces: an error too where SMLib's check fails the body,
-/// so that no piece of a part taken apart needs repair.
+/// so that none of them sewn for themselves needs repair.
 fn sound_part(pieces: &[(u64, Body)], file_faces: usize, refused: &str) -> crate::Result<Part> {
     match stitched_part(pieces, file_faces, refused)? {
         (part, None) => Ok(part),
@@ -1241,29 +1258,9 @@ const MOST_NAMED: usize = 5;
 fn unsewn_part(ex: &Exchange, pieces: &[(u64, Body)], file_faces: usize, refused: &Failure) -> crate::Result<(Part, Vec<Note>)> {
     let held: Vec<u64> = pieces.iter().map(|(face, _)| *face).collect();
     let crowding = solidcore_step::topology::faces_crowding_edges(ex, &held);
-    let rest: Vec<(u64, Body)> = pieces.iter().filter(|(face, _)| !crowding.contains(face)).cloned().collect();
-    let sewn = if rest.len() > 1 && rest.len() < pieces.len() {
-        match sound_part(&rest, file_faces, &refused.msg) {
-            Ok(part) => Some(part),
-            Err(e) if stopped(&e) => return Err(e),
-            Err(_) => None,
-        }
-    } else {
-        None
-    };
-    let joined: std::collections::HashSet<u64> = sewn.iter().flat_map(|part| part.face_origin.iter().copied()).collect();
-    let alone: Vec<&(u64, Body)> = pieces.iter().filter(|(face, _)| !joined.contains(face)).collect();
-    let out: Vec<u64> = alone.iter().map(|(face, _)| *face).collect();
-    let lie_on_it = |solid: &Part| solidcore_step::topology::faces_lie_on_edges_of(ex, &out, &solid.face_origin);
-    let sewn = match sewn {
-        Some(solid) if solid.closed && lie_on_it(&solid) => {
-            let out = |(face, _): &&(u64, Body)| {
-                Note::NotSewn(format!("left out: face #{face}: the solid's other faces close without it; its shape may differ from the file's"))
-            };
-            // A solid, not surfaces: only the notes say what it is without.
-            return Ok((Part { refused: None, unsewn: Some(refused.clone()), ..solid }, alone.iter().map(out).collect()));
-        }
-        Some(part) => vec![(part.face_origin, part.body)],
+    let sewn = match without_crowding(ex, pieces, &crowding, file_faces, refused)? {
+        Some((solid, Some(out))) => return Ok((solid, out)),
+        Some((part, None)) => vec![(part.face_origin, part.body)],
         None => {
             let bodies: std::collections::HashMap<u64, &Body> = pieces.iter().map(|(face, body)| (*face, body)).collect();
             sewn_apart(ex, &held, &crowding, |faces| {
@@ -1292,6 +1289,37 @@ fn unsewn_part(ex: &Exchange, pieces: &[(u64, Body)], file_faces: usize, refused
         .ok_or_else(|| KernelError::Failed("a face from no piece".into()))?;
     let unsewn = Some(refused.clone());
     Ok((Part { body, closed: false, file_faces, face_origin, face_numbers: None, refused: Some(why), split_edges: 0, unsewn }, Vec::new()))
+}
+
+/// The `pieces` of a solid without its faces `crowding`, stitched, where that makes a sound body.
+/// Where it is closed and the faces it is without lie on its edges, it is the solid, and comes with
+/// a note for each of those. `None` where none crowds, or the others make no sound body; an error
+/// where the read was stopped.
+fn without_crowding(
+    ex: &Exchange,
+    pieces: &[(u64, Body)],
+    crowding: &std::collections::HashSet<u64>,
+    file_faces: usize,
+    refused: &Failure,
+) -> crate::Result<Option<(Part, Option<Vec<Note>>)>> {
+    let rest: Vec<(u64, Body)> = pieces.iter().filter(|(face, _)| !crowding.contains(face)).cloned().collect();
+    if rest.len() < 2 || rest.len() == pieces.len() {
+        return Ok(None);
+    }
+    let part = match sound_part(&rest, file_faces, &refused.msg) {
+        Ok(part) => part,
+        Err(e) if stopped(&e) => return Err(e),
+        Err(_) => return Ok(None),
+    };
+    let joined: std::collections::HashSet<u64> = part.face_origin.iter().copied().collect();
+    let out: Vec<u64> = pieces.iter().map(|(face, _)| *face).filter(|face| !joined.contains(face)).collect();
+    if !part.closed || !solidcore_step::topology::faces_lie_on_edges_of(ex, &out, &part.face_origin) {
+        return Ok(Some((part, None)));
+    }
+    let note =
+        |face: &u64| Note::NotSewn(format!("left out: face #{face}: the solid's other faces close without it; its shape may differ from the file's"));
+    // A solid, not surfaces: only the notes say what it is without.
+    Ok(Some((Part { refused: None, unsewn: Some(refused.clone()), ..part }, Some(out.iter().map(note).collect()))))
 }
 
 /// What can be sewn of the faces `held` of a shell where all of them without `aside` cannot be in
