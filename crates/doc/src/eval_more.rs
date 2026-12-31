@@ -3402,13 +3402,16 @@ fn copied_ends(
         let shorter = copied / whole;
         let [(s0, e0), (s1, e1)] = [(first, before, start_back, start), (last, after, end_back, end)].map(|(had, gap, bent_back, at)| {
             let setback = gap + had.inside * shorter - bent_back;
+            // At an end a cut left beside a bend a set-back counts from the corner past it: this much
+            // of it only reaches the edge.
+            let least = (-bent_back).max(0.0);
             let (setback, off) = if had.setback <= 0.0 {
                 // A corner closed against a bend is the bend's, not the edge's end.
                 (0.0, if bent_back > 0.0 || had.inside > 0.0 { 0.0 } else { gap })
             } else if (setback - had.setback).abs() <= SAME_END {
                 (had.setback, 0.0)
-            } else if setback <= SAME_END {
-                (AT_EDGE_END, setback)
+            } else if setback - least <= SAME_END {
+                (least.max(AT_EDGE_END), setback - least)
             } else {
                 (setback, 0.0)
             };
