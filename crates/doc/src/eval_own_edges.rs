@@ -51,7 +51,7 @@ impl<'a> OwnEdges<'a> {
     pub fn belongs(&self, st: &ModelState, picks: &PickFrames, m: &Mat, (i, p): (usize, Vec3), on: Option<usize>) -> Result<Option<Own>> {
         let Some(name) = self.edges.bodies.get(i).and_then(Option::as_ref) else { return Ok(None) };
         let Some((own, now)) = st.bodies.iter().enumerate().find(|(_, b)| b.name == *name) else { return Ok(None) };
-        if on.is_none_or(|on| on == own) {
+        if on.is_none_or(|on| on == own) || !name.is_empty() {
             return Ok(None);
         }
         let (m, _) = picks.copy(st, m, p, |b, _| (b.name == *name).then_some(0.0))?;
