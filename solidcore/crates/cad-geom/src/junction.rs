@@ -57,6 +57,33 @@ pub fn junction_line(near: [Vec2; 2], far: [f64; 2], axis: Vec2) -> (Vec2, f64) 
     (near_x + axis * (start - along), end - start)
 }
 
+/// Whether `p` and `q` lie level along the unit `axis`, within `tolerance`.
+#[must_use]
+pub fn level_along(p: Vec2, q: Vec2, axis: Vec2, tolerance: f64) -> bool {
+    (p - q).dot(axis).abs() <= tolerance
+}
+
+/// Whether the bend zone `x` ends on the line the zone `y` starts on: both run the same way and
+/// go out to the same side, and the ends that meet are square to the bends, within `tolerance`.
+/// Each zone is its two ends on its near tangent line, then its two ends on the far one. The
+/// zones' other ends may lean, and how far out each tangent line lies does not matter.
+#[must_use]
+pub fn zones_meet(x: [[Vec2; 2]; 2], y: [[Vec2; 2]; 2], tolerance: f64) -> bool {
+    let ([near_x, far_x], [near_y, far_y]) = (x, y);
+    let along = (near_x[1] - near_x[0]).normalized();
+    let way = (near_y[1] - near_y[0]).normalized();
+    let out = junction_axis(near_x[1], far_x[1]);
+    let side = junction_axis(near_y[0], far_y[0]);
+    let (Some(along), Some(way), Some(out), Some(side)) = (along, way, out, side) else {
+        return false;
+    };
+    along.dot(way) >= 1.0 - 1e-9
+        && along.dot(out).abs() <= tolerance
+        && way.dot(side).abs() <= tolerance
+        && out.dot(side) > 0.0
+        && level_along(near_y[0], near_x[1], along, tolerance)
+}
+
 /// How far the `outline` runs behind `origin`, against the unit `axis`: the most negative
 /// distance of its points along the axis, with its sign turned. `outline` is not empty.
 #[must_use]
@@ -151,6 +178,41 @@ mod tests {
         let corner = Vec2::new(2.0, 0.0);
         assert_eq!(flange_reach(outline, corner, x, shift, y), Some(6.0));
         assert_eq!(flange_reach(outline, Vec2::ZERO, x, shift, y), None);
+    }
+
+    #[test]
+    fn zones_meet_where_the_one_ends_and_the_other_starts() {
+        // A zone between two tangent lines, from (x0, near) and (x0 + lean0, far) to (x1, near)
+        // and (x1 + lean1, far).
+        let zone = |[x0, x1]: [f64; 2], [near, far]: [f64; 2], [lean0, lean1]: [f64; 2]| {
+            [
+                [Vec2::new(x0, near), Vec2::new(x1, near)],
+                [Vec2::new(x0 + lean0, far), Vec2::new(x1 + lean1, far)],
+            ]
+        };
+        let first = zone([0.0, 4.0], [0.0, 2.0], [0.0, 0.0]);
+        let second = zone([4.0, 9.0], [-1.0, 3.0], [0.0, 0.0]);
+        assert!(zones_meet(first, second, 1e-6));
+        // The second does not end where the first starts.
+        assert!(!zones_meet(second, first, 1e-6));
+        // The ends away from the line may lean, the ones on it may not.
+        let first_leans = zone([0.0, 4.0], [0.0, 2.0], [0.5, 0.0]);
+        let second_leans = zone([4.0, 9.0], [-1.0, 3.0], [0.0, -0.5]);
+        assert!(zones_meet(first_leans, second_leans, 1e-6));
+        let torn = zone([0.0, 4.0], [0.0, 2.0], [0.0, -0.5]);
+        assert!(!zones_meet(torn, second, 1e-6));
+        let torn = zone([4.0, 9.0], [-1.0, 3.0], [0.5, 0.0]);
+        assert!(!zones_meet(first, torn, 1e-6));
+        // Apart, on the other side of the line, or without a length.
+        let apart = zone([4.1, 9.0], [-1.0, 3.0], [0.0, 0.0]);
+        assert!(!zones_meet(first, apart, 1e-6));
+        let other_side = zone([4.0, 9.0], [0.0, -2.0], [0.0, 0.0]);
+        assert!(!zones_meet(first, other_side, 1e-6));
+        let point = zone([4.0, 4.0], [0.0, 2.0], [0.0, 0.0]);
+        assert!(!zones_meet(first, point, 1e-6));
+        // Running the other way.
+        let back = zone([4.0, 0.0], [0.0, 2.0], [0.0, 0.0]);
+        assert!(!zones_meet(first, back, 1e-6));
     }
 
     #[test]
