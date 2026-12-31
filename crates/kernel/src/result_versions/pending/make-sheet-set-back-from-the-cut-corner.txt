@@ -1,0 +1,1 @@
+make: a flange set back on a sheet's slanted cut end counts from the sheet's corner, not from the bend beside it (#42768)
