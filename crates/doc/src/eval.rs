@@ -39762,6 +39762,8 @@ fn replay_planned(
                 } else {
                     targets.push((body.clone(), crate::plain(faces)));
                 }
+                // Where the Split Face cut each body's faces, asked only where a copy's picks fail it.
+                let cuts: Vec<std::cell::OnceCell<Vec<FaceCut>>> = targets.iter().map(|_| std::cell::OnceCell::new()).collect();
                 let targets: Vec<_> = targets
                     .into_iter()
                     .map(|(name, at)| {
@@ -39794,45 +39796,79 @@ fn replay_planned(
                     }
                     // Every body's split is made before any is kept, as the Split Face makes them.
                     let mut results: Vec<(usize, ModelBody)> = Vec::with_capacity(targets.len());
-                    for (name, picked, picks, per_instance, world) in &targets {
+                    for ((name, picked, picks, per_instance, world), cuts) in targets.iter().zip(&cuts) {
                         let instance_body = match per_instance.as_ref().and_then(|per| per.get(k)) {
                             Some(InstanceBodyTarget::AlreadyApplied) => continue,
                             Some(InstanceBodyTarget::Apply(names)) => Some(names.as_slice()),
                             None => None,
                         };
-                        let (m, moved, i) = resolve_replayed_face_target(st, picks, &placement.transform, picked, name, instance_body)?;
-                        let Some(mb) = st.bodies.get(i).cloned() else { return Err(DocError::Invalid("body".into())) };
-                        // A copied body made in another part than its source is not where its copy
-                        // is shown, so its split would fall in the wrong place.
-                        if mb.feature == f.id && body_world(doc, &mb) != *world {
-                            return Err(DocError::Invalid(format!(
-                                "{} was made in a moved part, so its copies on copied bodies are made there: activate that part, then pattern or mirror",
-                                src.name
-                            )));
-                        }
-                        let tool_at = match &tool_seed {
-                            Some((before, seed, point, copies)) => {
-                                // The tool where the Split Face used it, in the frame of its picks.
-                                let (at_source, into) = split_tool_in(doc, before, seed, world)?;
-                                let point = match into {
-                                    Some(into) if across => crate::apply_point(&into, *point),
-                                    _ => *point,
-                                };
-                                let copy = copies.iter().find(|(n, _)| *n == placement.instance).and_then(|(_, j)| st.bodies.get(*j));
-                                let tb = match copy {
-                                    Some(copy) => split_tool_in(doc, st, copy, &body_world(doc, &mb))?.0.into_owned(),
-                                    None => ModelBody::new(
-                                        at_source.name.clone(),
-                                        transform_pattern_copy(&f.kind, &at_source.body, m)?,
-                                        at_source.feature,
-                                    ),
-                                };
-                                Some((tb, crate::apply_point(&m, point)))
+                        // `at`: the picks, or with `cuts` the points on those. `None`: the copy of a cut
+                        // face lands on no face.
+                        let split_at = |at: &[Vec3], cuts: Option<&[FaceCut]>| -> Result<Option<(usize, ModelBody, Traced, Option<String>)>> {
+                            let (m, moved, i) = resolve_replayed_face_target(st, picks, &placement.transform, at, name, instance_body)?;
+                            let Some(mb) = st.bodies.get(i).cloned() else { return Err(DocError::Invalid("body".into())) };
+                            // A copied body made in another part than its source is not where its copy
+                            // is shown, so its split would fall in the wrong place.
+                            if mb.feature == f.id && body_world(doc, &mb) != *world {
+                                return Err(DocError::Invalid(format!(
+                                    "{} was made in a moved part, so its copies on copied bodies are made there: activate that part, then pattern or mirror",
+                                    src.name
+                                )));
                             }
-                            None => None,
+                            let moved = match cuts {
+                                Some(cuts) => match cuts_on_faces(&mb, cuts, &moved)? {
+                                    Some(landed) => landed,
+                                    None => return Ok(None),
+                                },
+                                None => moved,
+                            };
+                            let tool_at = match &tool_seed {
+                                Some((before, seed, point, copies)) => {
+                                    // The tool where the Split Face used it, in the frame of its picks.
+                                    let (at_source, into) = split_tool_in(doc, before, seed, world)?;
+                                    let point = match into {
+                                        Some(into) if across => crate::apply_point(&into, *point),
+                                        _ => *point,
+                                    };
+                                    let copy = copies.iter().find(|(n, _)| *n == placement.instance).and_then(|(_, j)| st.bodies.get(*j));
+                                    let tb = match copy {
+                                        Some(copy) => split_tool_in(doc, st, copy, &body_world(doc, &mb))?.0.into_owned(),
+                                        None => ModelBody::new(
+                                            at_source.name.clone(),
+                                            transform_pattern_copy(&f.kind, &at_source.body, m)?,
+                                            at_source.feature,
+                                        ),
+                                    };
+                                    Some((tb, crate::apply_point(&m, point)))
+                                }
+                                None => None,
+                            };
+                            let tool_at = tool_at.as_ref().map(|(tb, p)| (tb, *p));
+                            let (nb, note) = split_faces_by(doc, vals, &found, st, &mb, &moved, tool_at, Some((world, &m)))?;
+                            // A cut can also touch a face it does not divide, which no one picked.
+                            Ok(Some((i, mb, nb, note.filter(|_| cuts.is_none()))))
                         };
-                        let tool_at = tool_at.as_ref().map(|(tb, p)| (tb, *p));
-                        let (nb, note) = split_faces_by(doc, vals, &found, st, &mb, &moved, tool_at, Some((world, &m)))?;
+                        // A pick far from the curves can land off the face the copied curves land on
+                        // (#45834). The copy is then made on the faces the cuts themselves land on.
+                        let (i, mb, nb, note) = match split_at(picked, None) {
+                            Err(e) if !surface::stopped(&e) => {
+                                let cuts = match cuts.get() {
+                                    Some(cuts) => cuts,
+                                    None => {
+                                        let found = inputs.before(sources, src).and_then(|st| split_face_cuts(doc, vals, &found, st, name, picked));
+                                        let found = match found {
+                                            Err(stop) if surface::stopped(&stop) => return Err(stop),
+                                            found => found.unwrap_or_default(),
+                                        };
+                                        cuts.get_or_init(|| found)
+                                    }
+                                };
+                                let at: Vec<Vec3> = cuts.iter().map(|cut| cut.at).collect();
+                                let made = if cuts.is_empty() { None } else { split_at(&at, Some(cuts))? };
+                                made.ok_or(e)?
+                            }
+                            made => made?.ok_or_else(|| DocError::Invalid("body".into()))?,
+                        };
                         if let Some(note) = note {
                             append_warning(warning, note);
                         }
@@ -47839,6 +47875,73 @@ fn split_faces_by(
     });
     let (pieces, parted) = split_piece_roles(&nb, &from, &picked, &split_tool);
     Ok((Traced::step(nb, &[&mb.traced()]).with_pieces(pieces).with_parted(parted), note))
+}
+
+/// A point where a Split Face cut a face, in the frame its picks are kept in.
+struct FaceCut {
+    /// The face it cut, of the body before the split.
+    face: usize,
+    at: Vec3,
+}
+
+/// How many points are taken along each edge a Split Face made: a copy can land on a face with only
+/// a part of the edge.
+const CUT_POINTS: u32 = 16;
+
+/// Where Split Face `f` cut the faces at `at` of body `body` of `before`, the model it found:
+/// points along each edge between two pieces of one picked face, starting at its middle. None
+/// where the split has no history to tell the pieces by.
+fn split_face_cuts(
+    doc: &Document,
+    vals: &BTreeMap<String, Value>,
+    f: &Feature,
+    before: &ModelState,
+    body: &Option<crate::BodyName>,
+    at: &[Vec3],
+) -> Result<Vec<FaceCut>> {
+    use solidcraft_kernel::history::FaceOrigin;
+    let FeatureKind::SplitFace { face_bodies, tool, .. } = &f.kind else { return Ok(Vec::new()) };
+    let Some(mb) = before.bodies.get(body_at(before, body, at)?) else { return Ok(Vec::new()) };
+    let tool = match tool {
+        Some(t) => Some(split_tool_of(doc, before, t, mb, !face_bodies.is_empty())?),
+        None => None,
+    };
+    let (split, _) = split_faces_by(doc, vals, f, before, mb, at, tool.as_ref().map(|(tb, p)| (tb.as_ref(), *p)), None)?;
+    let Some(history) = split.body.history() else { return Ok(Vec::new()) };
+    let from = |face: usize| match history.faces.get(face)?.origins.as_slice() {
+        [FaceOrigin::Face { face, .. }] => Some(*face),
+        _ => None,
+    };
+    let topology = split.body.topology();
+    let mut cuts = Vec::new();
+    for e in 0..topology.edge_count() {
+        if let &[a, b] = topology.edge_faces(e).as_slice()
+            && let Some(face) = from(a)
+            && from(b) == Some(face)
+            && let Some(curve) = split.body.edge_curve(e)
+        {
+            let [t0, t1] = curve.interval();
+            let along = (0..CUT_POINTS).map(|k| (f64::from((k + CUT_POINTS / 2) % CUT_POINTS) + 0.5) / f64::from(CUT_POINTS));
+            cuts.extend(along.filter_map(|u| curve.point(t0 + (t1 - t0) * u)).filter(|p| p.is_finite()).map(|at| FaceCut { face, at }));
+        }
+    }
+    Ok(cuts)
+}
+
+/// Points of `moved`, those of `cuts` moved with a copy, that lie on faces of `mb`: one for each
+/// face, or faces that meet there, however many land on it. `None` where one of the faces cut has
+/// no point on a face: its copy is off the body.
+fn cuts_on_faces(mb: &ModelBody, cuts: &[FaceCut], moved: &[Vec3]) -> Result<Option<Vec<Vec3>>> {
+    // (an edge on a curved face lies on it only as exactly as the split fitted it)
+    let reach = mb.body.tolerance() + mb.body.size() * 1e-6;
+    let every: Vec<usize> = (0..mb.body.face_count()).collect();
+    let on = mb.body.faces_within_each(moved, &every, reach)?;
+    let landed: std::collections::BTreeSet<usize> = cuts.iter().zip(&on).filter(|(_, on)| !on.is_empty()).map(|(cut, _)| cut.face).collect();
+    if !cuts.iter().all(|cut| landed.contains(&cut.face)) {
+        return Ok(None);
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    Ok(Some(moved.iter().zip(&on).filter(|(_, on)| !on.is_empty() && seen.insert(*on)).map(|(p, _)| *p).collect()))
 }
 
 /// What Delete Face leaves of `mb` once the faces at `at` go, with every face on the same surface
