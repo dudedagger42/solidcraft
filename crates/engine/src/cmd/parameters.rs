@@ -1481,8 +1481,10 @@ pub fn completion_word(text: &str) -> &str {
 }
 
 /// A scoped query only visits immediate children. At the root a partial
-/// name also searches across namespaces. Prefer prefixes, then substrings,
-/// then the starts of successive words (#11978).
+/// name also searches across namespaces. The rank, best first: 0 the word is
+/// the whole name; 1 all of it after its namespace (`gear` for `Clearance.Gear`,
+/// #45617); 2 the name starts with it; 3 the part after the namespace does; 4 the
+/// name contains it; 5 the starts of successive words (#11978). Case is ignored.
 pub fn completion_rank(name: &str, word: &str) -> Option<u8> {
     let name = name.strip_suffix('.').unwrap_or(name);
     let (candidate, query) = if let Some((parent, query)) = word.rsplit_once('.') {
@@ -1499,12 +1501,19 @@ pub fn completion_rank(name: &str, word: &str) -> Option<u8> {
     }
     let lower = query.to_ascii_lowercase();
     let candidate_lower = candidate.to_ascii_lowercase();
-    if candidate_lower.starts_with(&lower) {
+    let leaf = candidate_lower.rsplit('.').next().unwrap_or_default();
+    if candidate_lower == lower {
         Some(0)
-    } else if candidate_lower.contains(&lower) {
+    } else if leaf == lower {
         Some(1)
+    } else if candidate_lower.starts_with(&lower) {
+        Some(2)
+    } else if leaf.starts_with(&lower) {
+        Some(3)
+    } else if candidate_lower.contains(&lower) {
+        Some(4)
     } else {
-        solidcraft_doc::name_words_match(candidate, query).then_some(2)
+        solidcraft_doc::name_words_match(candidate, query).then_some(5)
     }
 }
 
