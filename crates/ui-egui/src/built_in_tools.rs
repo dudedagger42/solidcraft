@@ -79,7 +79,6 @@ impl Default for State {
     }
 }
 
-/// Whether the user has the tool on.
 /// Whether commands of this family are a tool's, also of one that is off.
 pub(crate) fn has_family(app: &SolveApp, family: &str) -> bool {
     let of = |tool: &Tool| {
@@ -89,6 +88,7 @@ pub(crate) fn has_family(app: &SolveApp, family: &str) -> bool {
     app.built_in_tools.tools.iter().any(of)
 }
 
+/// Whether the user has the tool on.
 pub(crate) fn is_on(prefs: &Prefs, tool: &Tool) -> bool {
     prefs.built_in_tools.get(tool.id).copied().unwrap_or(tool.on_by_default)
 }

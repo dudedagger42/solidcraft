@@ -47,7 +47,10 @@ fn parts(echo: &Echo) -> Value {
     let post = node::person_only(node::action("echo.parts/post", "Post now", "echo.post", None));
     let kept = node::body("echo.parts/kept", &format!("kept {}", echo.kept));
     let file = node::text_field("echo.parts/file", "File", &echo.file, 0);
-    node::section("echo.parts", None, vec![posted, post, picked, design, kept, node::list("echo.parts/list", rows), file])
+    // "tall" in the file field puts more above the button than the panel can show.
+    let above = (0..if echo.file == "tall" { 150 } else { 0 }).map(|i| node::body(&format!("echo.parts/above{i}"), "above the button"));
+    let below = [post, picked, design, kept, node::list("echo.parts/list", rows), file];
+    node::section("echo.parts", None, std::iter::once(posted).chain(above).chain(below).collect())
 }
 
 /// A setup's moves over the body it knows: a rapid of 100 mm and a cut.
@@ -1475,7 +1478,7 @@ fn a_press_of_a_button_that_just_came_up_does_not_count() {
         h.frame_with(vec![button(false)]);
     };
     click(&mut h);
-    assert!(h.app.status.as_ref().is_some_and(|s| s.0.contains("just appeared")), "{:?}", h.app.status);
+    assert!(h.app.status.as_ref().is_some_and(|s| s.0.contains("just come into view")), "{:?}", h.app.status);
     assert_eq!(posted(&mut h), 0);
     settle(&mut h);
     click(&mut h);
@@ -1505,6 +1508,82 @@ fn a_press_of_a_button_that_just_came_up_does_not_count() {
     settle(&mut h);
     space(&mut h);
     assert_eq!(posted(&mut h), 3);
+    stop(&mut h.app, "echo");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A button below what the panel shows can still be pressed: with the keyboard on it, or by a screen
+/// reader, the panel scrolls to it, and a press half a second later counts.
+#[test]
+fn a_button_below_the_panel_comes_into_view_and_can_be_pressed() {
+    let (mut h, root) = echo_docked("below");
+    let instance = json!({"module": "echo.parts", "instance": h.app.addins.starts});
+    let type_in = |h: &mut Harness, text: &str| {
+        let typed = json!({"node": "echo.parts/file", "instance": instance, "act": {"set": {"text": text}}, "phase": "commit"});
+        assert_eq!(h.call_queued("ui.intent", typed).0["ok"], true);
+        let tall = text == "tall";
+        pump(h, |h| module_tree(h, "echo.parts").to_string().contains("above the button") == tall);
+        settle(h);
+    };
+    let id = h.app.addins.bridge.0.borrow().views["echo.parts"].control(&NodeId::new("echo.parts/post").unwrap()).unwrap();
+    let in_view = |h: &Harness| h.ctx.read_response(id).is_some_and(|r| r.interact_rect.is_positive());
+    let space = |h: &mut Harness| {
+        for pressed in [true, false] {
+            let key = egui::Key::Space;
+            h.frame_with(vec![egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE }]);
+        }
+    };
+    type_in(&mut h, "tall");
+    assert!(!in_view(&h));
+    h.ctx.memory_mut(|m| m.request_focus(id));
+    h.frames(3);
+    assert!(in_view(&h), "the keyboard brings it into view");
+    settle(&mut h);
+    space(&mut h);
+    assert_eq!(posted(&mut h), 1);
+
+    // Out of view again, for a press that comes without the keyboard.
+    h.ctx.memory_mut(|m| m.surrender_focus(id));
+    type_in(&mut h, "");
+    type_in(&mut h, "tall");
+    h.ctx.enable_accesskit();
+    h.frames(2);
+    let scrolled_away = |h: &mut Harness| {
+        let panel = h.ctx.read_response(id).unwrap().rect.center();
+        let at = egui::pos2(panel.x, 400.0);
+        for _ in 0..40 {
+            h.frame_with(vec![
+                egui::Event::PointerMoved(at),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Line,
+                    delta: egui::vec2(0.0, 50.0),
+                    phase: egui::TouchPhase::Move,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]);
+        }
+        settle(h);
+    };
+    if in_view(&h) {
+        scrolled_away(&mut h);
+    }
+    assert!(!in_view(&h));
+    let press = |h: &mut Harness| {
+        let request = egui::accesskit::ActionRequest {
+            action: egui::accesskit::Action::Click,
+            target_tree: egui::accesskit::TreeId::ROOT,
+            target_node: id.accesskit_id(),
+            data: None,
+        };
+        h.frame_with(vec![egui::Event::AccessKitActionRequest(request)]);
+    };
+    press(&mut h);
+    assert!(h.app.status.as_ref().is_some_and(|s| s.0.contains("just come into view")), "{:?}", h.app.status);
+    assert_eq!(posted(&mut h), 1);
+    assert!(in_view(&h), "the refused press brings it into view");
+    settle(&mut h);
+    press(&mut h);
+    assert_eq!(posted(&mut h), 2);
     stop(&mut h.app, "echo");
     let _ = std::fs::remove_dir_all(root);
 }

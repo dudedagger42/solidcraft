@@ -14,6 +14,8 @@ pub(super) struct View {
     pub person_only: Arc<[NodeId]>,
     /// Those of them on screen since when, by [`Inner::watch`].
     drawn: HashMap<NodeId, Drawn>,
+    /// One of them that was pressed while it was out of view: the panel scrolls to it.
+    reveal: Option<NodeId>,
     presentation: crate::ui_kit::PresentationState,
     pub title: String,
     pub state: PanelState,
@@ -22,6 +24,24 @@ pub(super) struct View {
 /// How long a button that only the person may press stands still on screen before a press counts, in
 /// seconds: a script may bring it up or move it, and a click on its way is not meant for it.
 pub(super) const SETTLES: f64 = 0.5;
+
+/// Why a press of a button that only the person may press does not count.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Early {
+    /// It is not in view, or not for [`SETTLES`] yet. The panel shows it, and a later press counts.
+    Soon,
+    /// It was pressed with the keyboard, which a script gave it.
+    Moved,
+}
+
+impl Early {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Soon => tr!("addins.too_soon"),
+            Self::Moved => tr!("addins.keyboard_moved"),
+        }
+    }
+}
 
 /// A drawn button that only the person may press.
 struct Drawn {
@@ -32,14 +52,36 @@ struct Drawn {
     /// It has the keyboard, and whether a script gave it.
     focused: bool,
     by_script: bool,
-    /// Whether a press in the last frame was meant for it.
-    settled: bool,
+    /// Why a press in the last frame was not meant for it.
+    early: Option<Early>,
 }
 
 impl View {
-    /// Whether a press of `node` in the last frame came before the person can have meant it.
-    pub(super) fn too_soon(&self, node: &NodeId) -> bool {
-        self.person_only.contains(node) && !self.drawn.get(node).is_some_and(|drawn| drawn.settled)
+    /// Why a press of `node` in the last frame was not the person's decision; `None` when it counts.
+    pub(super) fn early(&mut self, node: &NodeId) -> Option<Early> {
+        if !self.person_only.contains(node) {
+            return None;
+        }
+        let Some(drawn) = self.drawn.get(node) else {
+            self.reveal = Some(node.clone());
+            return Some(Early::Soon);
+        };
+        drawn.early
+    }
+
+    /// Scrolls to a person's button that has just got the keyboard, or was pressed out of view.
+    /// Inside the panel's scroll area, after the tree is drawn.
+    fn show_pressed(&mut self, ctx: &egui::Context) {
+        let Some(module) = self.described.as_ref().map(|d| &d.module) else { return };
+        let asked = self.reveal.take();
+        for node in self.person_only.iter() {
+            let button = self.presentation.control(module, node).and_then(|id| ctx.read_response(id));
+            let Some(button) = button.filter(|b| b.gained_focus() || asked.as_ref() == Some(node)) else { continue };
+            if !button.interact_rect.contains_rect(button.rect) {
+                button.scroll_to_me_animation(None, egui::style::ScrollAnimation::none());
+                ctx.request_repaint();
+            }
+        }
     }
 }
 
@@ -102,8 +144,8 @@ impl Inner {
                 let since = old.as_ref().filter(|old| still(old)).map_or(now, |old| old.since);
                 let focused = focus == Some(id);
                 let by_script = focused && old.filter(|old| old.focused).map_or(script, |old| old.by_script);
-                let settled = now - since >= SETTLES && (clicked || !by_script);
-                view.drawn.insert(node.clone(), Drawn { rect, since, frame, focused, by_script, settled });
+                let early = if now - since < SETTLES { Some(Early::Soon) } else { (by_script && !clicked).then_some(Early::Moved) };
+                view.drawn.insert(node.clone(), Drawn { rect, since, frame, focused, by_script, early });
             }
         }
     }
@@ -130,33 +172,39 @@ impl Bridge {
         let sink = if live { inner.input.sink(HostInstance::default()) } else { IntentQueue::new().sink(HostInstance::default()) };
         let view = inner.views.entry(module.to_owned()).or_default();
         let (mut restart, mut settings, mut trust, mut trust_button) = (false, false, false, None);
-        if let Some(note) = &view.state.note {
-            ui.label(note);
-            if view.state.restart {
-                let button = crate::ui_kit::button(ui, tr!("addins.restart"), crate::ui_kit::Button::Normal);
-                crate::scenario::publish_target(&format!("addin:restart:{module}"), button.rect);
-                restart = button.clicked();
-            }
-            if view.state.settings {
-                let button = crate::ui_kit::button(ui, tr!("addins.open_settings"), crate::ui_kit::Button::Normal);
-                crate::scenario::publish_target(&format!("addin:settings:{module}"), button.rect);
-                settings = button.clicked();
-            }
-            if let Some(yes) = view.state.trust {
-                let button = crate::ui_kit::button(ui, yes.label(), crate::ui_kit::Button::Normal);
-                crate::scenario::publish_target(&format!("addin:trust:{module}"), button.rect);
-                trust = button.clicked();
-                trust_button = Some(button.id);
-            }
-        }
-        if let Some(described) = view.described.clone() {
-            ui.scope(|ui| {
-                if view.state.off {
-                    ui.disable();
+        // The panel's place is as high as the user made it, whatever the add-in puts in it.
+        egui::ScrollArea::vertical().id_salt("addin_panel").auto_shrink([false, false]).show(ui, |ui| {
+            if let Some(note) = &view.state.note {
+                ui.label(note);
+                if view.state.restart {
+                    let button = crate::ui_kit::button(ui, tr!("addins.restart"), crate::ui_kit::Button::Normal);
+                    crate::scenario::publish_target(&format!("addin:restart:{module}"), button.rect);
+                    restart = button.clicked();
                 }
-                crate::ui_kit::present(ui, &described, &mut view.presentation, &sink);
-            });
-        }
+                if view.state.settings {
+                    let button = crate::ui_kit::button(ui, tr!("addins.open_settings"), crate::ui_kit::Button::Normal);
+                    crate::scenario::publish_target(&format!("addin:settings:{module}"), button.rect);
+                    settings = button.clicked();
+                }
+                if let Some(yes) = view.state.trust {
+                    let button = crate::ui_kit::button(ui, yes.label(), crate::ui_kit::Button::Normal);
+                    crate::scenario::publish_target(&format!("addin:trust:{module}"), button.rect);
+                    trust = button.clicked();
+                    trust_button = Some(button.id);
+                }
+            }
+            if let Some(described) = view.described.clone() {
+                ui.scope(|ui| {
+                    if view.state.off {
+                        ui.disable();
+                    }
+                    crate::ui_kit::present(ui, &described, &mut view.presentation, &sink);
+                });
+                if live {
+                    view.show_pressed(ui.ctx());
+                }
+            }
+        });
         inner.restart |= restart && live;
         inner.settings |= settings && live;
         inner.trust |= trust && live;

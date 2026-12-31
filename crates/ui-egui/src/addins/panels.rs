@@ -328,8 +328,9 @@ pub(super) fn take_input(app: &mut SolveApp) {
             b.watch(ctx, by == By::Script);
         }
         let input = b.input.drain();
-        let too_soon = |intent: &Intent| intent.act != Act::Focus && b.views.values().any(|view| view.too_soon(&intent.node));
-        let input: Vec<_> = input.into_iter().map(|stamped| (too_soon(&stamped.intent), stamped.intent)).collect();
+        let mut early =
+            |intent: &Intent| (intent.act != Act::Focus).then(|| b.views.values_mut().find_map(|view| view.early(&intent.node))).flatten();
+        let input: Vec<_> = input.into_iter().map(|stamped| (early(&stamped.intent), stamped.intent)).collect();
         (input, std::mem::take(&mut b.restart), std::mem::take(&mut b.trust), std::mem::take(&mut b.settings))
     }) else {
         return;
@@ -337,10 +338,15 @@ pub(super) fn take_input(app: &mut SolveApp) {
     if open_settings {
         crate::prefs::open_at(app, crate::prefs::PAGE_ADDINS);
     }
-    let (mut refused, mut early) = (false, false);
-    for (too_soon, intent) in input {
-        if too_soon && by == By::Person {
-            early = true;
+    let mut refused = false;
+    for (early, intent) in input {
+        if let Some(early) = early
+            && by == By::Person
+        {
+            app.set_localized_status(early.label().to_owned(), false);
+            if let Some(ctx) = &app.addins.ctx {
+                ctx.request_repaint();
+            }
             continue;
         }
         let module = &intent.instance.module;
@@ -351,9 +357,6 @@ pub(super) fn take_input(app: &mut SolveApp) {
     }
     // The script's request was refused before it became a click where that was foreseen
     // ([`super::person::refuse_script`]); this is what got past it, by a drag or a menu.
-    if early {
-        app.set_localized_status(tr!("addins.too_soon").to_owned(), false);
-    }
     if refused || (trust && by == By::Script) {
         app.set_localized_status(tr!("addins.person_only").to_owned(), false);
     }
