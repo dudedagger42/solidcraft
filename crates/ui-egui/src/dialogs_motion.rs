@@ -1768,17 +1768,15 @@ fn name_of(v: &Value) -> String {
 pub fn commands(app: &SolveApp, k: &Mo, inputs: &[SelInput]) -> Result<Vec<(String, Value)>, String> {
     Ok(match k {
         Mo::ContactSet { name, .. } => {
+            // The placement each picked body is shown in, not its component's first one (#45705).
+            let mut placements = crate::dialogs::PlacementPaths::new(&app.session);
             let mut occs: Vec<u64> = Vec::new();
             for x in inputs.first().map(|i| i.items.as_slice()).unwrap_or(&[]) {
                 if let solidcraft_engine::Sel::Body { name } = x
-                    && let Some(b) = crate::open_meshing::session_world(&app.session).body(name)
+                    && let Some(o) = placements.full_path(name).and_then(|path| path.last().copied())
+                    && !occs.contains(&o)
                 {
-                    let comp = app.session.doc.model_body_component(b);
-                    if let Some(o) = app.session.doc.occurrence_of(comp).map(|o| o.id)
-                        && !occs.contains(&o)
-                    {
-                        occs.push(o);
-                    }
+                    occs.push(o);
                 }
             }
             if occs.is_empty() {
@@ -1859,6 +1857,38 @@ mod tests {
         let dialog = h.app.dialog.as_ref().expect("the list stays open");
         let Kind::Motion(k) = &dialog.kind else { panic!("not the contact set list") };
         assert_eq!(commands(&h.app, k, &dialog.inputs).unwrap(), Vec::new(), "OK makes no new set");
+    }
+
+    /// New Contact Set takes the placement whose body was picked, of a component placed twice (#45705).
+    #[test]
+    fn a_new_contact_set_holds_the_placements_picked() {
+        let mut h = crate::scenario::Harness::new();
+        for (name, x) in [("Block", 0), ("Stop", 100)] {
+            h.app.run("component.activate", json!({"component": "root"})).unwrap();
+            h.app.run("component.create", json!({"name": name})).unwrap();
+            h.app.run("solid.box", json!({"length": 20, "width": 20, "height": 20, "corner": [x, 0, 0]})).unwrap();
+        }
+        h.app.run("component.activate", json!({"component": "root"})).unwrap();
+        let first = h.app.session.doc.occurrences[0].id;
+        let stop = h.app.session.doc.occurrences[1].id;
+        h.app.run("occurrence.copy", json!({"occurrence": first})).unwrap();
+        let second = h.app.session.doc.occurrences[2].id;
+        h.app.run("occurrence.move", json!({"occurrence": second, "translate": [50, 0, 0], "capture": true})).unwrap();
+        // The body whose low x end is there, as the window names it.
+        let body = |x: f64| {
+            let world = crate::open_meshing::session_world(&h.app.session);
+            let there = |b: &&solidcraft_engine::doc::ModelBody| b.body.exact_bounds().is_ok_and(|bounds| (bounds.min.x - x).abs() < 1e-6);
+            solidcraft_engine::Sel::Body { name: world.bodies.iter().find(there).expect("a body stands there").name.clone() }
+        };
+        for (picked, members) in
+            [(vec![body(50.0), body(100.0)], vec![second, stop]), (vec![body(0.0), body(50.0)], vec![first, second]), (vec![body(0.0)], vec![first])]
+        {
+            let mut input = SelInput::new("Components", BODIES, true);
+            input.items = picked;
+            let k = Mo::ContactSet { name: "Set".into(), check: None, edit: false };
+            let made = commands(&h.app, &k, &[input]).unwrap();
+            assert_eq!(made, vec![("contact.create".to_string(), json!({"name": "Set", "occurrences": members}))]);
+        }
     }
 
     /// The depth Check collisions lists is in the design's units, as the Interference results are.
