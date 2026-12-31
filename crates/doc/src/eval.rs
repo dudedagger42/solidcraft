@@ -38441,6 +38441,18 @@ fn replay_planned(
         let mut buried: Vec<(usize, usize)> = Vec::new();
         let mut probe_boxes = Vec::new();
         let mut probe_rays = Vec::new();
+        // The bodies the copies of a Cell Grid can change: they are not the grid's own.
+        let changed = if matches!(src.kind, FeatureKind::CellGrid { .. }) {
+            let named = match instance_targets(st, f.id, targets, placements) {
+                Some(per) => union_targets(targets, &per),
+                None => targets.to_vec(),
+            };
+            let changed = boolean_scope(st, f, &named).1;
+            cell_grid::refuse_sheet_metal(st, src, &changed)?;
+            changed
+        } else {
+            Vec::new()
+        };
         if let FeatureKind::Hole { diameter, depth, hole, measure_from, far, .. } = &src.kind {
             let from_position = *measure_from == crate::HoleMeasure::Position;
             let diameter = hole_diameter(doc, vals, src, diameter)?;
@@ -38856,24 +38868,28 @@ fn replay_planned(
             {
                 return Err(why);
             }
-        } else if cell_grid::is_raised(src) && st.bodies.len() > 1 {
+        } else if cell_grid::is_raised(src) {
             // Raised cells join each body they meet, and a copy's meet other bodies than the
-            // grid's own: they are packed again at each copy, so that one tool never fuses bodies
-            // no single cell bridges.
-            let shown = targets_as_shown(st, src, &["*".to_string()])?;
-            let bodies: Vec<String> = shown.bodies.iter().filter(|b| !b.sheet).map(|b| b.name.clone()).collect();
+            // grid's own: they are packed again for all the copies together, so that one tool never
+            // fuses bodies the cells themselves do not bridge.
+            let shown = targets_as_shown(st, src, &changed)?;
             let cells = cell_grid::cells(doc, vals, src, st)?;
             tools_per_placement = 1;
+            let mut moved = Vec::with_capacity(placements.len());
             for placement in placements {
-                let start = copies.len();
+                let mut of_copy = Vec::new();
                 if placement.keeps(Some(&PatternMemberKey::Stable(PatternMemberIdentity::Single))) {
                     let m = transform(placement)?;
-                    let moved = cells
-                        .iter()
-                        .map(|t| Ok(t.copied_from(transform_pattern_copy(&f.kind, &t.body, m)?, &m, src.id, placement.instance, None)))
-                        .collect::<Result<Vec<_>>>()?;
-                    copies.extend(cell_grid::per_bodies_met(moved, &shown, &bodies)?);
+                    for t in &cells {
+                        let copy = transform_pattern_copy(&f.kind, &t.body, m)?;
+                        of_copy.push(t.copied_from(copy, &m, src.id, placement.instance, None));
+                    }
                 }
+                moved.push(of_copy);
+            }
+            for of_copy in cell_grid::packed_copies(moved, &shown, &changed)? {
+                let start = copies.len();
+                copies.extend(of_copy);
                 instances.push(start..copies.len());
             }
         } else {

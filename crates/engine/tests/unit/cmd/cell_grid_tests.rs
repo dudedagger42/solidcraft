@@ -1088,3 +1088,48 @@ fn copies_of_raised_cells_do_not_fuse_the_plates_they_stand_on() {
         assert!((v - (length * 62.0 * 3.0 + cells * cell)).abs() < 1e-6, "{name}: {v}");
     }
 }
+
+#[test]
+fn stacked_copies_of_raised_cells_keep_two_plates_apart() {
+    // The third layer touches no plate, only the second one's cells: it must not bridge A and B.
+    let mut s = two_plates(30.0, 40.0);
+    cut(&mut s, json!({"mode": "raised", "depth": 1.5, "direction": "negative", "targets": ["A", "B"], "name": "Studs"})).unwrap();
+    run(&mut s, "solid.pattern.rectangular", json!({"features": ["Studs"], "dir1": [0, 0, -1], "count1": 4, "spacing1": 1.5}));
+    assert_eq!(s.model.state().bodies.len(), 2);
+    let cell = 100.0 * 6.0;
+    assert!((volume_of(&s, "A") - (30.0 * 62.0 * 3.0 + 15.0 * cell)).abs() < 1e-6, "{}", volume_of(&s, "A"));
+    assert!((volume_of(&s, "B") - (22.0 * 62.0 * 3.0 + 10.0 * cell)).abs() < 1e-6, "{}", volume_of(&s, "B"));
+}
+
+#[test]
+fn copies_of_a_cell_grid_do_not_reach_sheet_metal_made_after_it() {
+    for (extra, says) in [
+        (json!({"depth": 1.5}), "sheet.perforate"),
+        (json!({"mode": "raised", "depth": 1.5, "direction": "negative"}), "cannot add cells to sheet metal"),
+    ] {
+        for named in [false, true] {
+            let mut s = crate::session();
+            run(&mut s, "solid.box", json!({"length": 124, "width": 62, "height": 3, "body_name": "Plate"}));
+            run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Field"}));
+            run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [62, 62]}));
+            run(&mut s, "sketch.finish", json!({}));
+            let mut p = extra.clone();
+            p["name"] = json!("Vents");
+            if named {
+                p["targets"] = json!(["Plate"]);
+            }
+            cut(&mut s, p).unwrap();
+            run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Flat"}));
+            run(&mut s, "sketch.rectangle.two_point", json!({"p0": [200, 0], "p1": [240, 40]}));
+            run(&mut s, "sketch.finish", json!({}));
+            run(&mut s, "sheet.flange", json!({"sketch": "Flat"}));
+            let made = s.execute("solid.pattern.rectangular", &json!({"features": ["Vents"], "dir1": [1, 0, 0], "count1": 2, "spacing1": 62}));
+            if named {
+                made.unwrap();
+            } else {
+                let e = made.map(|_| ()).unwrap_err().to_string();
+                assert!(e.contains(says), "{e}");
+            }
+        }
+    }
+}
