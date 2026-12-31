@@ -62,7 +62,8 @@ under the name it gives for the platform:
 
 The add-ins folder is `addins` beside SolidCraft's program, or the one `SOLIDCRAFT_ADDINS` names.
 Preferences > Add-ins shows what was found. A copy that no installer has recorded runs only with
-**Developer add-ins** on, which lets such a program do what you can do on the PC.
+**Developer add-ins** on and after **Allow this add-in** on its card, once for each folder and each change
+of the files. Such a program can do what you can do on the PC.
 
 ## Licence
 

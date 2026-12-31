@@ -147,8 +147,26 @@ impl Running {
 
 struct Failed {
     text: String,
-    /// A developer add-in is not the one the user allowed any more: they may allow this build.
-    changed: bool,
+    /// A developer add-in waits for the user's yes, on a button only the person may press.
+    yes: Option<Yes>,
+}
+
+/// What the user is asked to allow.
+#[derive(Clone, Copy, PartialEq)]
+enum Yes {
+    /// A developer add-in they have not allowed yet.
+    New,
+    /// One that changed since.
+    Changed,
+}
+
+impl Yes {
+    fn label(self) -> &'static str {
+        match self {
+            Self::New => tr!("addins.allow"),
+            Self::Changed => tr!("addins.trust_build"),
+        }
+    }
 }
 
 struct Started {
@@ -165,11 +183,12 @@ struct Starting {
 }
 
 /// The launch check of this host for the add-in in `dir`: pins are the installer's record, the
-/// Developer add-ins switch lets an unpinned, unsigned add-in run and pins it on first use.
+/// Developer add-ins switch lets an unpinned, unsigned add-in run once the user has allowed it.
 fn trust_of(state: &State, dir: Option<&Path>) -> TrustPolicy {
     let root = dir.and_then(|dir| state.roots.iter().find(|root| dir.starts_with(root)));
     let mut trust = TrustPolicy::enforcing(state.pins.clone(), root.cloned());
     trust.developer_addins = state.settings.developer_addins;
+    trust.ask_first = true;
     trust
 }
 
@@ -312,7 +331,7 @@ fn launch(app: &mut SolveApp, id: &str) {
     if let Some(error) = &app.addins.pins_unreadable {
         let text = tr!("addins.pins_unreadable", name = &name, error = error);
         app.set_localized_status(text.clone(), true);
-        app.addins.failed.insert(id.to_owned(), Failed { text, changed: false });
+        app.addins.failed.insert(id.to_owned(), Failed { text, yes: None });
         return;
     }
     app.addins.failed.remove(id);
@@ -337,8 +356,10 @@ fn launch(app: &mut SolveApp, id: &str) {
 fn could_not_start(app: &mut SolveApp, id: &str, name: &str, failure: &Failure) {
     let text = tr!("addins.could_not_start", name = name, error = failure.message());
     app.set_localized_status(text.clone(), failure.class() == Class::Defect);
-    let changed = matches!(failure, Failure::Block { remedy: Some(Remedy::TrustBuild), .. }) && app.addins.settings.developer_addins;
-    app.addins.failed.insert(id.to_owned(), Failed { text, changed });
+    let asks = matches!(failure, Failure::Block { remedy: Some(Remedy::TrustBuild), .. }) && app.addins.settings.developer_addins;
+    let known = || app.addins.pins.lock().is_ok_and(|pins| pins.get(id).is_some_and(|pin| pin.allowed_in.is_some()));
+    let yes = asks.then(|| if known() { Yes::Changed } else { Yes::New });
+    app.addins.failed.insert(id.to_owned(), Failed { text, yes });
 }
 
 /// Checks and starts the program, and reads what it declares. Every message it sends later wakes
@@ -386,13 +407,6 @@ fn poll_starting(app: &mut SolveApp) {
 /// Takes over a program that started.
 fn adopt(app: &mut SolveApp, id: &str, starting: Starting, started: Started) {
     let Started { process, modules, commands, workspaces } = started;
-    // A developer add-in is pinned on its first launch, so the next one is checked against it.
-    if let Some(v) = process.verified.as_ref().filter(|v| v.first_use) {
-        if let Ok(mut pins) = app.addins.pins.lock() {
-            pins.set(id, v.pin.clone());
-        }
-        save_pins(&app.addins);
-    }
     let dir = starting.spec.trust.as_ref().map(|t| t.dir.clone());
     let mut sup = Supervisor::new(starting.spec, host_info(trust_of(&app.addins, dir.as_deref()), data_dir_of(&app.addins)));
     sup.timeout = START_TIMEOUT;

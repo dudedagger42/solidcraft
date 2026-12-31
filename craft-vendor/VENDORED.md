@@ -49,3 +49,5 @@ lacks, set the rev above, then run the tests above and build SolidCraft with `--
   schema, fixtures, the version and direction tables). The first requests from an add-in to its host: the host crate's
   `Incoming::Request`, `Connection::serve`, `Reply` and `HostInfo::serves`, and the SDK's `Context::ask`, `pick_open`,
   `pick_save`, `insert_step` and `unsaved`.
+- Trust: `TrustPolicy::ask_first` and `Pin::allowed_in` (`craft-addin-host/src/trust.rs`). A developer add-in waits for
+  the user's yes once per folder instead of being pinned on first use; SolidCraft sets it.

@@ -68,6 +68,10 @@ pub struct Pin {
     /// The publisher's ed25519 public key (hex), for detached signatures.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub publisher_key: Option<String>,
+    /// The folder the user allowed a developer add-in in ([`trust_build`]); see
+    /// [`TrustPolicy::ask_first`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed_in: Option<String>,
 }
 
 /// The host's own record of installed add-ins (`addins.json` in its settings, never in the
@@ -116,6 +120,9 @@ pub struct TrustPolicy {
     pub enforce: bool,
     /// The "Developer add-ins" switch: lets unsigned add-ins run and pins them on first use.
     pub developer_addins: bool,
+    /// A developer add-in starts only once the user has allowed it ([`trust_build`]) in the folder it
+    /// is in; without this it is pinned on first use, unasked. A host with a user sets it.
+    pub ask_first: bool,
     pub pins: Arc<Mutex<PinStore>>,
     /// The folder holding all add-ins; the writability check covers each folder up to it.
     pub root: Option<PathBuf>,
@@ -132,7 +139,15 @@ impl TrustPolicy {
     }
 
     pub fn enforcing(pins: Arc<Mutex<PinStore>>, root: Option<PathBuf>) -> Self {
-        Self { enforce: true, developer_addins: false, pins, root, mac_team_id: None, detached_signatures: !cfg!(any(windows, target_os = "macos")) }
+        Self {
+            enforce: true,
+            developer_addins: false,
+            ask_first: false,
+            pins,
+            root,
+            mac_team_id: None,
+            detached_signatures: !cfg!(any(windows, target_os = "macos")),
+        }
     }
 }
 
@@ -158,6 +173,17 @@ fn untrusted(spec: &TrustSpec, why: impl std::fmt::Display) -> Failure {
 /// not a reinstall.
 fn changed_since_allowed(spec: &TrustSpec, what: impl std::fmt::Display) -> Failure {
     core::Code::AddinUntrusted.failure(format!("{} changed since you allowed it ({what}).", spec.name)).with_remedy(craft_channel::Remedy::TrustBuild)
+}
+
+/// A developer add-in the user was not asked about yet, or not in this folder.
+fn not_allowed_yet(exe: &Path, stored: Option<&Pin>) -> Failure {
+    let why = match stored.and_then(|pin| pin.allowed_in.as_deref()) {
+        Some(before) => format!("You allowed it in another folder ({before})"),
+        None => "You have not allowed it yet".to_owned(),
+    };
+    core::Code::AddinUntrusted
+        .failure(format!("{why}. It is the program {}, which can do what you can do on this PC.", exe.display()))
+        .with_remedy(craft_channel::Remedy::TrustBuild)
 }
 
 fn from_verdict(spec: &TrustSpec, v: Verdict) -> Failure {
@@ -312,6 +338,13 @@ pub fn check_launch_held(policy: &TrustPolicy, spec: &TrustSpec, exe: &Path) -> 
         stored.as_ref().and_then(|p| p.publisher_display.as_deref()),
         developer,
     )?;
+    // Last, so that nobody is asked to allow what could not run anyway.
+    if policy.ask_first && stored.as_ref().is_none_or(|p| p.publisher_key.is_none()) {
+        let here = norm(&spec.dir.to_string_lossy());
+        if stored.as_ref().and_then(|p| p.allowed_in.as_deref()).is_none_or(|allowed| norm(allowed) != here) {
+            return Err(not_allowed_yet(exe, stored.as_ref()));
+        }
+    }
     let pin = match stored {
         Some(pin) => pin,
         None => Pin {
@@ -322,14 +355,16 @@ pub fn check_launch_held(policy: &TrustPolicy, spec: &TrustSpec, exe: &Path) -> 
             publisher: signer.clone(),
             publisher_display: signer_display.clone(),
             publisher_key: None,
+            allowed_in: None,
         },
     };
     Ok((Verified { signer, signer_display, pin, first_use }, held))
 }
 
-/// "Trust this build": the user has seen that a developer add-in changed and allows it as it is
-/// now. Checks the folder again as for first use and stores the new pin. Only for a developer pin
-/// (one with no publisher key): an installed add-in is never re-trusted from here.
+/// "Trust this build": the user has seen that a developer add-in is new or changed and allows it as
+/// it is now, in the folder it is in. Checks the folder again as for first use and stores the new
+/// pin. Only for a developer pin (one with no publisher key): an installed add-in is never
+/// re-trusted from here.
 pub fn trust_build(policy: &TrustPolicy, spec: &TrustSpec, exe: &Path) -> Result<Verified, Failure> {
     if !policy.developer_addins {
         return Err(untrusted(spec, "turn on Developer add-ins to trust a build"));
@@ -342,7 +377,9 @@ pub fn trust_build(policy: &TrustPolicy, spec: &TrustSpec, exe: &Path) -> Result
     }
     let mut again = policy.clone();
     again.pins = Arc::new(Mutex::new(PinStore::default()));
-    let (v, _held) = check_launch_held(&again, spec, exe)?;
+    again.ask_first = false;
+    let (mut v, _held) = check_launch_held(&again, spec, exe)?;
+    v.pin.allowed_in = Some(spec.dir.to_string_lossy().into_owned());
     pins.set(&spec.id, v.pin.clone());
     Ok(v)
 }
@@ -397,6 +434,7 @@ pub fn pin_for_install(policy: &TrustPolicy, spec: &TrustSpec, exe: &Path, publi
         publisher: Some(publisher),
         publisher_display: Some(display),
         publisher_key: Some(craft_verify::to_hex(publisher_key)),
+        allowed_in: None,
     })
 }
 
@@ -596,6 +634,46 @@ mod tests {
         assert!(v.first_use && v.signer.is_none());
         // Without the switch and without a pin: not installed, so it does not start.
         assert!(blocked(check_launch(&policy(&f, false), &s, &s.dir.join("bin/demo.exe"))).contains("not installed through the installer"));
+    }
+
+    /// With `ask_first` no developer add-in starts before a yes: a new one, one that was pinned
+    /// unasked, one moved to another folder and one that changed. An installed one is not asked about.
+    #[test]
+    fn a_developer_addin_waits_for_the_users_yes_once() {
+        let f = folder();
+        let s = spec(&f);
+        let exe = s.dir.join("bin/demo.exe");
+        let mut p = policy(&f, true);
+        pin(&p, &s, None);
+        assert!(check_launch(&p, &s, &exe).is_ok(), "a host that does not ask");
+        p.ask_first = true;
+        let asks = |r: Result<Verified, Failure>, says: &str| {
+            let f = r.expect_err("it asks");
+            assert!(matches!(f, Failure::Block { remedy: Some(craft_channel::Remedy::TrustBuild), .. }), "{f:?}");
+            assert!(f.message().contains(says), "{f:?}");
+        };
+        asks(check_launch(&p, &s, &exe), "have not allowed it yet");
+        p.pins.lock().unwrap().remove(&s.id);
+        asks(check_launch(&p, &s, &exe), &exe.display().to_string());
+        trust_build(&p, &s, &exe).unwrap();
+        assert!(!check_launch(&p, &s, &exe).unwrap().first_use);
+        assert!(!check_launch(&p, &s, &exe).unwrap().first_use, "asked once");
+        // The same files under the same id somewhere else.
+        let copy = folder();
+        let moved = spec(&copy);
+        let mut there = p.clone();
+        there.root = Some(copy.root.clone());
+        asks(check_launch(&there, &moved, &moved.dir.join("bin/demo.exe")), "in another folder");
+        std::fs::write(&exe, b"program bytez").unwrap();
+        asks(check_launch(&p, &s, &exe), "changed since you allowed it");
+        // No yes counts with the switch off, and an install needs none.
+        p.developer_addins = false;
+        assert!(trust_build(&p, &s, &exe).is_err());
+        std::fs::write(&exe, b"program bytes").unwrap();
+        let mut installed = policy(&f, true);
+        pin(&installed, &s, Some("Someone"));
+        installed.ask_first = true;
+        assert!(!format!("{:?}", check_launch(&installed, &s, &exe)).contains("TrustBuild"));
     }
 
     #[test]

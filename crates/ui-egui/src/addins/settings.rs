@@ -57,7 +57,7 @@ pub(crate) struct Settings {
     /// How long an add-in stays running after the user leaves its workspace.
     pub idle_minutes: u32,
     /// The "Developer add-ins" switch: lets an add-in that was not installed through the installer
-    /// run (unpinned, unsigned) and pins it on its first launch. Off by default.
+    /// run (unpinned, unsigned) once the user has allowed it. Off by default.
     pub developer_addins: bool,
     /// The workspace menu ends with "Add more...".
     pub show_add_more: bool,
@@ -351,7 +351,7 @@ fn card(app: &mut SolveApp, ui: &mut egui::Ui, d: &Discovered, m: &Manifest) -> 
     let id = m.id.as_str();
     let (badge, tone, reason) = state(app, d, m);
     let running = app.addins.starting.contains_key(id) || app.addins.running.get(id).is_some_and(|r| r.stopped.is_none());
-    let changed_build = app.addins.settings.developer_addins && app.addins.failed.get(id).is_some_and(|f| f.changed);
+    let yes = app.addins.failed.get(id).and_then(|f| f.yes).filter(|_| app.addins.settings.developer_addins);
     let removing = app.addins.page.removing.as_deref() == Some(id);
     // One folder of a root: a root that is itself an add-in is the user's own to move.
     let removable = d.dir.parent().is_some_and(|parent| app.addins.roots.iter().any(|root| root == parent));
@@ -397,8 +397,8 @@ fn card(app: &mut SolveApp, ui: &mut egui::Ui, d: &Discovered, m: &Manifest) -> 
                 r.id
             };
             button(ui, "stop", tr!("addins.stop_now"), "stop", running, false, Act::Stop(id.to_owned()));
-            if changed_build {
-                let trust = button(ui, "trust", tr!("addins.trust_build"), "shield", true, false, Act::Trust(id.to_owned()));
+            if let Some(yes) = yes {
+                let trust = button(ui, "trust", yes.label(), "shield", true, false, Act::Trust(id.to_owned()));
                 bridge.guard(ui.ctx(), trust);
             }
             if removing {
