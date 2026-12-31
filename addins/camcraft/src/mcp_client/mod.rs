@@ -110,7 +110,8 @@ impl Client {
     /// Calls one tool and returns its structured answer.
     ///
     /// Stop reaches CamCraft only during `generate`, the one call it can cancel. It sends no answer
-    /// to a cancelled call, so this returns at once; other calls are waited for.
+    /// to a cancelled call, so this returns at once; other calls are waited for. Over the time limit
+    /// `generate` is cancelled in the same way ([`Trouble::Stopped`]), and any other call ends CamCraft.
     pub fn call(&mut self, tool: &str, args: Value, wait: &Wait<'_>) -> Result<Value, Trouble> {
         tools::allowed(tool, &args).map_err(Trouble::Ours)?;
         let answer = self.request("tools/call", json!({ "name": tool, "arguments": args }), wait, tool == "generate")?;
@@ -136,14 +137,14 @@ impl Client {
                 Ok(FromChild::Ended(None)) | Err(RecvTimeoutError::Disconnected) => return Err(self.lost("CamCraft ended by itself.")),
                 Err(RecvTimeoutError::Timeout) => {}
             }
-            if can_cancel && (wait.cancelled)() {
-                self.send(
-                    &json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": id, "reason": "stopped by the user"}}),
-                );
+            let spent = start.elapsed();
+            let over = wait.limit.is_some_and(|l| spent > l);
+            if can_cancel && (over || (wait.cancelled)()) {
+                let reason = if over { "it took too long" } else { "stopped by the user" };
+                self.send(&json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": id, "reason": reason}}));
                 return Err(Trouble::Stopped);
             }
-            let spent = start.elapsed();
-            if wait.limit.is_some_and(|l| spent > l) {
+            if over {
                 return Err(self.lost(&format!("CamCraft did not answer within {} s, so it was ended.", spent.as_secs())));
             }
             if spent >= ticked + TICK {

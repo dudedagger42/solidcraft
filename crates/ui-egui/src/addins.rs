@@ -46,6 +46,7 @@ use craft_addin_host::{
 use serde_json::{Value, json};
 
 use crate::SolveApp;
+use crate::operations::{AddinWork, Outcome};
 pub(crate) use bridge::Bridge;
 pub(crate) use leaving::{may_quit, unsaved};
 pub(crate) use overlay::{Overlays, overlay_key, overlay_legend, overlays};
@@ -123,6 +124,8 @@ struct Running {
     seq: u64,
     /// What it was asked and has not answered.
     asked: Vec<Answer>,
+    /// How far those are, by request.
+    doing: BTreeMap<u64, Doing>,
     /// The watchdog's word on a program that does not answer, until it does again.
     unresponsive: Option<String>,
     /// What it says is not saved (`files.unsaved`).
@@ -138,12 +141,61 @@ struct Running {
 type Answer = (Asked, Pending);
 
 enum Asked {
-    /// To run a command, by its title.
-    Command(String),
+    /// To run a command, by its title. `stoppable`: it said that it can be stopped.
+    Command { title: String, stoppable: bool },
     /// What a panel holds, by its module.
     Describe(String),
     /// To take what the user did in a panel: a button there can start work as a command does.
     Panel(String),
+}
+
+/// What a request that is not answered yet said of itself.
+#[derive(Default)]
+struct Doing {
+    fraction: Option<f64>,
+    message: Option<String>,
+    /// The user asked it to stop.
+    stopping: bool,
+}
+
+/// The key of its row in the list of running operations.
+fn work_key(id: &str, request: u64) -> String {
+    format!("addin:{id}:{request}")
+}
+
+/// What the add-ins do for the user now, for the list of running operations: each command, and what
+/// a panel's button started once it reports progress. Only a command can say that it can be stopped.
+pub(crate) fn work(app: &SolveApp) -> Vec<AddinWork> {
+    let mut out = Vec::new();
+    for (id, running) in app.addins.running.iter().filter(|(_, r)| r.stopped.is_none()) {
+        for (asked, pending) in &running.asked {
+            let doing = running.doing.get(&pending.id);
+            let (name, stoppable) = match asked {
+                Asked::Command { title, stoppable } => (title, *stoppable),
+                Asked::Panel(_) if doing.is_some() => (&running.name, false),
+                Asked::Panel(_) | Asked::Describe(_) => continue,
+            };
+            out.push(AddinWork {
+                key: work_key(id, pending.id),
+                label: doing.and_then(|d| d.message.clone()).unwrap_or_else(|| name.clone()),
+                fraction: doing.and_then(|d| d.fraction),
+                stoppable,
+                stopping: doing.is_some_and(|d| d.stopping),
+            });
+        }
+    }
+    out
+}
+
+/// Asks the add-in to stop the work of this row; its answer says how it ended.
+pub(crate) fn cancel_work(app: &mut SolveApp, key: &str) {
+    for (id, running) in &mut app.addins.running {
+        let Some(request) = running.asked.iter().map(|(_, pending)| pending.id).find(|request| work_key(id, *request) == key) else { continue };
+        running.doing.entry(request).or_default().stopping = true;
+        if let Some(process) = running.sup.current() {
+            process.conn.cancel(request);
+        }
+    }
 }
 
 impl Running {
@@ -438,6 +490,7 @@ fn adopt(app: &mut SolveApp, id: &str, starting: Starting, started: Started) {
         sent: design::Sent::default(),
         seq: 0,
         asked: Vec::new(),
+        doing: BTreeMap::new(),
         unresponsive: None,
         unsaved: None,
         behind: Duration::ZERO,
@@ -510,10 +563,12 @@ fn waiting_for(app: &SolveApp, id: &str) -> Option<String> {
 /// Runs one of the add-in's commands; its answer is taken in [`tick`].
 fn run_command(app: &mut SolveApp, id: &str, command: &str) {
     let Some(r) = app.addins.running.get_mut(id).filter(|r| r.stopped.is_none()) else { return };
-    let title = r.commands.iter().find(|c| c.name == command).map_or_else(|| command.to_owned(), |c| c.title.clone());
+    let known = r.commands.iter().find(|c| c.name == command);
+    let title = known.map_or_else(|| command.to_owned(), |c| c.title.clone());
+    let stoppable = known.is_some_and(|c| c.cancellable);
     let Some(p) = r.sup.current() else { return };
     let pending = p.request(commands::RUN, &commands::Run { name: command.to_owned(), params: json!({}) });
-    r.asked.push((Asked::Command(title), pending));
+    r.asked.push((Asked::Command { title, stoppable }, pending));
 }
 
 /// Stops the add-in's program off the window thread; [`State::is_ending`] until it has ended.
@@ -576,7 +631,7 @@ fn reason_text(reason: &Reason) -> String {
 fn tick(app: &mut SolveApp) -> bool {
     let mut messages = Vec::new();
     let mut questions = Vec::new();
-    let (mut behind, mut flooding) = (false, Vec::new());
+    let (mut behind, mut flooding, mut ended) = (false, Vec::new(), Vec::new());
     for (id, running) in &mut app.addins.running {
         let Some(process) = running.sup.current() else { continue };
         let started = Instant::now();
@@ -604,6 +659,16 @@ fn tick(app: &mut SolveApp) -> bool {
                 }
                 Incoming::Notify { method, params } if method == files_wire::UNSAVED => match files::unsaved(params) {
                     Ok(what) => running.unsaved = what,
+                    Err(e) => log::warn!("add-in {id}: {method} was not read: {e}"),
+                },
+                Incoming::Notify { method, params } if method == core::PROGRESS => match serde_json::from_value::<core::Progress>(params) {
+                    // One that was answered meanwhile is not under way.
+                    Ok(p) if running.asked.iter().any(|(_, pending)| pending.id == p.request) => {
+                        let doing = running.doing.entry(p.request).or_default();
+                        doing.fraction = p.fraction;
+                        doing.message = p.message.map(|m| said(&m));
+                    }
+                    Ok(_) => {}
                     Err(e) => log::warn!("add-in {id}: {method} was not read: {e}"),
                 },
                 Incoming::Notify { .. } => {}
@@ -656,15 +721,23 @@ fn tick(app: &mut SolveApp) -> bool {
                 waiting.push((asked, pending));
                 continue;
             };
+            running.doing.remove(&pending.id);
+            let outcome = match &answer {
+                Ok(_) => Outcome::Done,
+                Err(f) if f.class() == Class::Stopped => Outcome::Cancelled,
+                Err(f) => Outcome::Failed(said(f.message())),
+            };
+            ended.push((work_key(id, pending.id), outcome));
             let text = match (asked, answer) {
-                (Asked::Command(_), Ok(_)) => continue,
+                (Asked::Command { .. }, Ok(_)) => continue,
                 (Asked::Describe(module) | Asked::Panel(module), Ok(answer)) => {
                     panels::answered(&running.panels, &module, answer);
                     continue;
                 }
                 // The end of the program is reported once, not once per question.
                 (_, Err(_)) if running.stopped.is_some() => continue,
-                (Asked::Command(title), Err(f)) => {
+                (Asked::Command { title, .. }, Err(f)) if f.class() == Class::Stopped => (tr!("operations.cancelled", name = &title), false),
+                (Asked::Command { title, .. }, Err(f)) => {
                     (tr!("addins.command_failed", name = &running.name, command = &title, error = &said(f.message())), f.class() == Class::Defect)
                 }
                 (Asked::Describe(_) | Asked::Panel(_), Err(f)) => {
@@ -675,6 +748,9 @@ fn tick(app: &mut SolveApp) -> bool {
         }
         running.asked = waiting;
     }
+    for (key, outcome) in ended {
+        crate::operations::ended(app, &key, outcome);
+    }
     let told = !messages.is_empty();
     for (text, error) in messages {
         app.set_localized_status(text, error);
@@ -683,6 +759,7 @@ fn tick(app: &mut SolveApp) -> bool {
         // What it still sends is dropped with it; the card and the panels keep the reason.
         let Some(running) = app.addins.running.get_mut(&id) else { continue };
         running.asked.clear();
+        running.doing.clear();
         if let Some(process) = running.sup.take() {
             end_process(&mut app.addins, &id, || Some(process));
         }

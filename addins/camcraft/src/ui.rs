@@ -419,7 +419,10 @@ fn operation(s: &State) -> Value {
     if let Some(why) = s.job.before_generate(s.seen()) {
         head.push(node::body("camcraft.operation/state/next", why));
     } else if matches!(p.status.as_str(), "never" | "stale") {
-        head.push(node::body("camcraft.operation/state/next", "Press Generate on the Actions tab. Stop is on its progress box."));
+        head.push(node::body(
+            "camcraft.operation/state/next",
+            "Press Generate on the Actions tab. It can be stopped in the list of running operations in the view.",
+        ));
     }
     head.extend(lines("camcraft.operation/state/note", Some("warning"), p.notes.iter().map(String::as_str)));
 

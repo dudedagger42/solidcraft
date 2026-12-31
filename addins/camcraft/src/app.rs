@@ -30,6 +30,9 @@ pub const NAME: &str = "CamCraft";
 /// A field longer than this is not something a person typed.
 const MAX_TEXT: usize = 2000;
 
+/// Long: a fine finish over a large part takes many minutes.
+const GENERATE_LIMIT: Duration = Duration::from_secs(60 * 60);
+
 /// What a step can do to the outside while it runs. The host's [`Context`], or a test's own.
 pub trait Screen {
     fn cancelled(&self) -> bool;
@@ -124,6 +127,8 @@ pub struct Shown {
 
 pub struct State {
     pub job: Job,
+    /// Generate is stopped after this long.
+    pub generate_limit: Duration,
     pub design: Design,
     pub files: Box<dyn HostFiles>,
     pub form: Form,
@@ -175,6 +180,7 @@ impl State {
     pub fn new(connector: Box<dyn Connector>, files: Box<dyn HostFiles>, data: &Path) -> Self {
         Self {
             job: Job::new(connector, data.join("toolpaths")),
+            generate_limit: GENERATE_LIMIT,
             design: Design::default(),
             files,
             form: Form::default(),
@@ -445,11 +451,18 @@ impl State {
         }
         screen.progress("CamCraft is calculating the toolpath");
         let wait = Wait {
-            limit: None,
+            limit: Some(self.generate_limit),
             cancelled: &|| screen.cancelled(),
             tick: &|t: Duration| screen.progress(&format!("CamCraft is calculating the toolpath, {} s", t.as_secs())),
         };
-        let r = self.job.generate(&self.design, &wait).and_then(|()| self.draw(screen));
+        let r = match self.job.generate(&self.design, &wait) {
+            // Nobody pressed Stop, so it was the time.
+            Err(Trouble::Stopped) if !screen.cancelled() => {
+                let minutes = self.generate_limit.as_secs() / 60;
+                Err(Trouble::ours(format!("Generate was stopped after {minutes} minutes without a toolpath. The job is as it was.")))
+            }
+            r => r.and_then(|()| self.draw(screen)),
+        };
         self.finish(screen, r)
     }
 

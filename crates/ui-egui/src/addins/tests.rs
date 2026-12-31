@@ -86,6 +86,14 @@ fn echo() -> App<Echo> {
             };
             Ok::<_, Failure>(Value::Null)
         })
+        .command(Command::new("wait", "Wait", "Goes on until it is stopped.").cancellable(), |_: &mut Echo, cx: &Context, _: Value| {
+            let started = Instant::now();
+            while !cx.cancelled() && started.elapsed() < START_TIMEOUT {
+                cx.progress(Some(0.25), "Waiting for Stop");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err::<Value, _>(craft_addin::stopped())
+        })
         .command(Command::new("flood", "Flood", "Sends a hundred large sets of moves at once."), |_: &mut Echo, cx: &Context, _: Value| {
             let cut = overlay_wire::Move { kind: overlay_wire::MoveKind::Feed, points: vec![1.5; 30_000] };
             let set = overlay_wire::MoveSet { moves: vec![cut], ..moves(&Echo::default()) };
@@ -661,6 +669,32 @@ fn an_addin_that_sends_too_much_is_stopped_and_the_window_goes_on() {
     let running = h.app.addins.running.get_mut("echo").unwrap();
     assert_eq!(running.stopped.as_ref(), Some(&said));
     assert!(running.sup.current().is_none() && !running.works(), "its program is ended");
+}
+
+/// A command shows in the list of running operations as far as it says, and its X stops it there:
+/// the add-in goes on running.
+#[test]
+fn a_running_command_shows_how_far_it_is_and_can_be_stopped() {
+    let mut h = Harness::new();
+    adopt_echo(&mut h);
+    let rows = |h: &Harness| crate::operations::current(&h.app).into_iter().filter(|r| r.key.starts_with("addin:echo:")).collect::<Vec<_>>();
+    run_command(&mut h.app, "echo", "wait");
+    pump(&mut h, |h| rows(h).iter().any(|r| r.label == "Waiting for Stop"));
+    h.frames(1);
+    let row = rows(&h).remove(0);
+    assert!(row.steps == Some((25, 100)) && row.percent && row.cancellable());
+    crate::operations::cancel(&mut h.app, &row.key).unwrap();
+    assert!(rows(&h)[0].cancelling, "until the add-in says that it stopped");
+    pump(&mut h, |h| rows(h).is_empty());
+    assert!(h.app.addins.running["echo"].stopped.is_none());
+    let list = crate::operations::control(&mut h.app, &json!({})).unwrap().to_string();
+    assert!(list.contains("cancelled"), "{list}");
+
+    // One that does not offer it has no X.
+    run_command(&mut h.app, "echo", "say");
+    assert!(!rows(&h)[0].cancellable());
+    pump(&mut h, |h| rows(h).is_empty());
+    stop(&mut h.app, "echo");
 }
 
 /// What the module says now, as JSON.
