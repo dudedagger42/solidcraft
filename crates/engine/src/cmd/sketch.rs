@@ -714,6 +714,16 @@ impl EditSteps {
     fn start(s: &Session, doc: &solidcraft_doc::Document, id: u64, strict: bool, links_fresh: bool) -> Result<(Sketch, EditSteps)> {
         let live_driven = (!s.model.results.is_empty()).then(|| s.model.state().driven_params());
         let mut sk = sketch_store::read(doc, id)?.clone();
+        // An offset that can't be made is no reason to refuse an edit of the rest of its sketch
+        // (#45693). One that can must stay so.
+        if sk.has_freeform_offsets() && s.model.result(id).is_some_and(|r| r.lost_projections.is_some()) {
+            let state = s.model.state();
+            if let Some(shown) = state.sketch(id) {
+                sk.hold_offsets_failed_in(&shown.sketch);
+            } else if let Some(shown) = s.model.failed_sketch_shown(doc, id) {
+                sk.hold_offsets_failed_in(&shown.sketch);
+            }
+        }
         if sk.patterns.iter().any(solidcraft_sketch::SketchPattern::has_expressions) {
             doc.apply_pattern_values(&doc.param_values_with(live_driven.as_ref()).0, &mut sk)?;
         }
@@ -781,7 +791,7 @@ impl EditSteps {
             // solved positions. A drag changes no values, so there is nothing to continue.
             Left::MovedFrom(last) => {
                 doc.apply_dimension_values(&doc.param_values_with(live_driven.as_ref()).0, sk)?;
-                sk.refresh_offsets()?;
+                sk.refresh_offsets_to_solve()?;
                 let solve = |sk: &mut Sketch| -> Result<SolveReport> {
                     let first_analysis = if offsets { Analysis::StatusOnly } else { analysis };
                     let readings = DrivenReadings::of(sk);
@@ -809,7 +819,7 @@ impl EditSteps {
                 if !keeps(&rep, &unsolved, sk) {
                     let mut back = unsolved.clone();
                     last.restore(&mut back);
-                    back.refresh_offsets()?;
+                    back.refresh_offsets_to_solve()?;
                     let before = back.clone();
                     let again = solve(&mut back)?;
                     if keeps(&again, &before, &back) {
@@ -822,7 +832,7 @@ impl EditSteps {
             Left::Solved | Left::Unsolved => {
                 let (vals, _) = doc.param_values_with(live_driven.as_ref());
                 let placed = offsets.then(|| sk.clone());
-                sk.refresh_offsets()?;
+                sk.refresh_offsets_to_solve()?;
                 let mut unsolved = sk.clone();
                 #[cfg(test)]
                 solve_counts::record(analysis);
@@ -838,7 +848,7 @@ impl EditSteps {
                     })
                 });
                 if let Some(mut slid) = freed {
-                    slid.refresh_offsets()?;
+                    slid.refresh_offsets_to_solve()?;
                     let before = slid.clone();
                     let again = doc.solve_sketch_with_analysis(&vals, &mut slid, &stored, None, analysis)?;
                     if again.keeps_orientation() {
@@ -851,6 +861,7 @@ impl EditSteps {
         if let Some(r) = rep.as_mut() {
             doc.discount_traces(id, sk, r);
         }
+        sk.check_owed_offsets()?;
         // What `sketch_store::write` checks too.
         sketch_store::checked(sk)?;
         Ok(rep)

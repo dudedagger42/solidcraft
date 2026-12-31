@@ -15645,3 +15645,71 @@ fn projections_of_a_cut_curve_take_in_every_piece() {
         assert!((drawn_length(&reopened, c) - left).abs() < 0.1, "{name}: reopened {}", drawn_length(&reopened, c));
     }
 }
+
+/// A line and a spline with their chain offset at 2 mm, saved with a spline handle where the offset
+/// can't be made from them (#45693): the sketch's id, and where the handle was.
+fn saved_with_an_offset_that_fails() -> (Session, u64, Vec2) {
+    let mut s = Session::default();
+    run(&mut s, "parameters.add", json!({"name": "gap", "expression": "0.5 mm"}));
+    let id = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "S"}))["sketch"].as_u64().unwrap();
+    run(&mut s, "sketch.line", json!({"points": [[-15, -1.9251678853759389], [0, 0]]}));
+    let through =
+        json!([[0, 0], [4.742694370531558, 7.4870066111576605], [12.33822051857048, 1.4553375183010058], [19.085407679130267, 7.3587312033358465]]);
+    run(&mut s, "sketch.spline.fit_point", json!({"points": through}));
+    run(&mut s, "sketch.spline.handles", json!({"curve": "s1"}));
+    run(&mut s, "sketch.offset", json!({"curves": ["l1", "s1"], "distance": "gap", "chain": true}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "parameters.change", json!({"name": "gap", "expression": "2 mm"}));
+    assert_eq!(s.model.result(id).unwrap().error, None);
+    let mut doc = solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap();
+    let handle = doc.sketch_mut(id).unwrap().points.iter_mut().find(|p| p.id == "p6").unwrap();
+    let was = std::mem::replace(&mut handle.pos, Vec2::new(4.543164708989535, 7.500714789918015));
+    (Session::new(doc), id, was)
+}
+
+#[test]
+fn a_sketch_with_an_offset_that_cannot_be_made_opens_with_the_rest_and_is_repaired() {
+    let (mut s, id, handle) = saved_with_an_offset_that_fails();
+    let curves = |sk: &solidcraft_sketch::Sketch| sk.curves.iter().map(|c| c.id.clone()).collect::<Vec<_>>();
+    let all = curves(s.doc.sketch(id).unwrap());
+    let error = |s: &Session| s.model.result(id).unwrap().error.clone();
+    let failed = error(&s).unwrap();
+    assert!(failed.contains("the offset `l2`, `s2` can't be made from its curves any more"), "{failed}");
+    // Drawn with all its curves, and no feature can take them.
+    let shown = s.model.failed_sketch_shown(&s.doc, id).unwrap();
+    assert_eq!(curves(&shown.sketch), all);
+    assert!(s.model.state().sketch(id).is_none());
+    // Open for editing it is there, and the rest of it can be edited.
+    run(&mut s, "sketch.edit", json!({"sketch": id}));
+    assert_eq!(curves(&s.model.state().sketch(id).unwrap().sketch), all);
+    run(&mut s, "sketch.line", json!({"points": [[-15, -20], [0, -20]]}));
+    assert_eq!(s.doc.sketch(id).unwrap().curves.len(), all.len() + 1);
+    assert_eq!(error(&s).as_ref(), Some(&failed), "the edit does not hide the error");
+    // Nothing is lost by saving it so.
+    let reopened = Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap());
+    assert_eq!(reopened.doc.sketch(id).unwrap(), s.doc.sketch(id).unwrap());
+    assert_eq!(reopened.model.result(id).unwrap().error.as_ref(), Some(&failed));
+    // The handle put back, the offset is made again.
+    run(&mut s, "sketch.move_points", json!({"moves": [{"point": "p6", "to": [handle.x, handle.y]}]}));
+    run(&mut s, "sketch.finish", json!({}));
+    assert_eq!(error(&s), None);
+    assert!(s.model.state().sketch(id).unwrap().sketch.failed_offsets().is_empty());
+}
+
+#[test]
+fn an_offset_that_cannot_be_made_can_be_deleted_and_no_edit_makes_another_one() {
+    let (mut s, id, handle) = saved_with_an_offset_that_fails();
+    run(&mut s, "sketch.edit", json!({"sketch": id}));
+    run(&mut s, "sketch.delete", json!({"entities": ["l2", "s2"]}));
+    assert_eq!(s.model.result(id).unwrap().error, None);
+    assert!(s.doc.sketch(id).unwrap().curve_index("s1").is_some());
+    // An offset that can be made is still not given up: the edit that would break it is refused.
+    run(&mut s, "edit.undo", json!({}));
+    run(&mut s, "sketch.move_points", json!({"moves": [{"point": "p6", "to": [handle.x, handle.y]}]}));
+    assert_eq!(s.model.result(id).unwrap().error, None);
+    let before = s.doc.to_json();
+    let bad = json!({"moves": [{"point": "p6", "to": [4.543164708989535, 7.500714789918015]}]});
+    let e = s.execute("sketch.move_points", &bad).unwrap_err().to_string();
+    assert!(e.contains("offset"), "{e}");
+    assert_eq!(s.doc.to_json(), before);
+}

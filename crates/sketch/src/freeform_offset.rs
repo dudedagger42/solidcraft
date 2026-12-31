@@ -726,10 +726,21 @@ impl Sketch {
 
     pub(crate) fn refresh_freeform_offsets(&mut self) -> Result<()> {
         self.validate_freeform_offsets()?;
+        let ids: Vec<String> = self.freeform_offsets.iter().map(|o| o.output.clone()).collect();
+        self.rebuild_holding(&ids, Self::rebuild_freeform_offsets)
+    }
+
+    /// Rebuild every linked offset but the `held` ones; `at` is the one it is at.
+    fn rebuild_freeform_offsets(&mut self, held: &std::collections::BTreeMap<String, SketchError>, at: &mut Option<String>) -> Result<()> {
         let mut candidate = self.clone();
         let mut seen = std::collections::BTreeSet::new();
         let mut work = MAX_OFFSET_WORK;
         for (record_index, record) in self.freeform_offsets.clone().into_iter().enumerate() {
+            if held.contains_key(&record.output) {
+                seen.insert(record.output);
+                continue;
+            }
+            *at = Some(record.output.clone());
             if !matches!(record.certificate, 1 | 2)
                 || record.source == record.output
                 || !seen.insert(record.output.clone())
@@ -856,12 +867,20 @@ impl Sketch {
             return Ok(());
         }
         self.validate_freeform_chain_offsets()?;
-        let mut candidate = self.clone();
-        for record in candidate.freeform_chain_offsets.clone() {
-            candidate.rebuild_freeform_chain_offset(&record)?;
-        }
-        *self = candidate;
-        Ok(())
+        let ids: Vec<String> = self.freeform_chain_offsets.iter().filter_map(|o| o.outputs.first().cloned()).collect();
+        self.rebuild_holding(&ids, |sketch, held, at| {
+            let mut candidate = sketch.clone();
+            for record in candidate.freeform_chain_offsets.clone() {
+                let first = record.outputs.first();
+                if first.is_some_and(|id| held.contains_key(id)) {
+                    continue;
+                }
+                *at = first.cloned();
+                candidate.rebuild_freeform_chain_offset(&record)?;
+            }
+            *sketch = candidate;
+            Ok(())
+        })
     }
 
     /// Give every other curve that took a generated offset node (a line drawn from an open
@@ -1152,6 +1171,54 @@ mod tests {
         let mut reopened: Sketch = serde_json::from_str(&encoded).unwrap();
         reopened.refresh_offsets().unwrap();
         assert_eq!(reopened, sk);
+    }
+
+    /// An offset that can't be made stays as it was, with why, and the others are made (#45693).
+    #[test]
+    fn an_offset_that_cannot_be_made_is_held_and_the_others_are_made() {
+        let (mut sk, source) = ellipse();
+        let kept = sk.add_freeform_offset(source, true, -1.0).unwrap();
+        let made = sk.add_freeform_offset(source, true, -2.0).unwrap();
+        let first = |sk: &Sketch, curve: usize| sk.segs(curve)[0].point_at(0.0).x;
+        let id = sk.curves[kept].id.clone();
+        // An inward offset of 3 crosses the evolute, as below.
+        sk.freeform_offsets[0].distance = 3.0;
+        sk.freeform_offsets[1].distance = -3.0;
+        let before = sk.clone();
+        assert!(sk.refresh_offsets().is_err());
+        assert_eq!(sk, before);
+        sk.hold_failing_offsets();
+        sk.refresh_offsets().unwrap();
+        assert!((first(&sk, kept) - 11.0).abs() < 1e-9 && (first(&sk, made) - 13.0).abs() < 1e-9);
+        let failed = sk.failed_offsets();
+        assert_eq!(failed.iter().map(|(curves, _)| curves.clone()).collect::<Vec<_>>(), [[id]]);
+        assert!(!failed[0].1.is_empty());
+        // Held for that one alone: another that fails is refused, as is any once none is held.
+        sk.hold_failed_offsets_only();
+        sk.refresh_offsets().unwrap();
+        let mut other = sk.clone();
+        other.freeform_offsets[1].distance = 3.0;
+        assert!(other.refresh_offsets().is_err());
+        let mut edited = before.clone();
+        edited.hold_offsets_failed_in(&sk);
+        edited.refresh_offsets().unwrap();
+        edited.hold_no_offsets();
+        assert!(edited.refresh_offsets().is_err());
+        // An edit that starts where it fails goes on when its new distance can be made, and is
+        // refused when it can't.
+        let mut edited = before.clone();
+        edited.freeform_offsets[1].distance = -2.0;
+        edited.refresh_offsets_to_solve().unwrap();
+        assert!(edited.check_owed_offsets().is_err());
+        edited.freeform_offsets[0].distance = -1.5;
+        edited.refresh_offsets().unwrap();
+        edited.check_owed_offsets().unwrap();
+        assert!((first(&edited, kept) - 11.5).abs() < 1e-9);
+        // Made again once it can be.
+        sk.freeform_offsets[0].distance = -1.5;
+        sk.refresh_offsets().unwrap();
+        assert!((first(&sk, kept) - 11.5).abs() < 1e-9);
+        assert!(sk.failed_offsets().is_empty());
     }
 
     #[test]

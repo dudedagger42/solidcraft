@@ -5503,7 +5503,9 @@ pub struct FeatureResult {
     #[serde(skip)]
     pub repair: Option<Arc<kernel::RepairReport>>,
     /// A sketch that failed for projections kept by names that find nothing: which
-    /// ([`crate::DocError::LostProjections`]; `error` is their message).
+    /// ([`crate::DocError::LostProjections`]; `error` is their message). None of them for one that
+    /// failed for its offsets alone ([`crate::DocError::FailedOffsets`]). Either is still shown
+    /// ([`Model::failed_sketch_shown`]).
     #[serde(skip)]
     pub lost_projections: Option<Arc<Vec<crate::LostProjection>>>,
     /// A feature that failed refusing some faces of its body: which, grouped by why
@@ -13531,6 +13533,7 @@ fn proofs_cannot_change(kind: &FeatureKind, error: &DocError) -> bool {
                 | DocError::Unknown(_)
                 | DocError::Reselect { .. }
                 | DocError::LostProjections { .. }
+                | DocError::FailedOffsets(_)
                 | DocError::Deleted { .. }
         )
 }
@@ -14057,7 +14060,8 @@ impl Model {
         true
     }
 
-    /// The sketch `id` that failed because links lost their named face or edge (#12085): the
+    /// The sketch `id` that failed because links lost their named face or edge (#12085), or because
+    /// a free-form offset can't be made any more (#45693; its curves stay as they last were): the
     /// evaluation keeps no sketch for it, so it would show nothing to repair. Built here as it is
     /// evaluated, on the model before it, but with each such link marked lost and kept where it
     /// was (no other face or edge is taken for it). `None` for a sketch that did not fail that
@@ -15597,6 +15601,9 @@ impl Model {
                                                     || kernel_error_code.as_ref().is_some_and(kernel::failure::corner_edges_not_computed);
                                                 if let crate::DocError::LostProjections { links, .. } = &e {
                                                     lost_projections = Some(Arc::new(links.clone()));
+                                                }
+                                                if matches!(&e, crate::DocError::FailedOffsets(_)) {
+                                                    lost_projections = Some(Arc::default());
                                                 }
                                                 if let crate::DocError::RefusedFaces { faces, .. } = &e {
                                                     refused_faces = Some(Arc::new((**faces).clone()));
@@ -47662,10 +47669,21 @@ pub(crate) fn import_warning<S: AsRef<str>>(warnings: &[S]) -> Option<String> {
     Some(format!("{}{more}", shown.join("; ")))
 }
 
+/// What a sketch says of the `failed` offsets it holds ([`solidcraft_sketch::Sketch::failed_offsets`]).
+fn failed_offsets_message(failed: &[(Vec<String>, String)]) -> String {
+    let one = |(curves, why): &(Vec<String>, String)| {
+        let named = curves.iter().map(|id| format!("`{id}`")).collect::<Vec<_>>().join(", ");
+        format!("the offset {named} can't be made from its curves any more ({why})")
+    };
+    let all = failed.iter().map(one).collect::<Vec<_>>().join("; ");
+    format!("{all}; edit the sketch and change the offset's distance or its curves, or delete it")
+}
+
 /// A sketch feature: its links refreshed against the model before it, solved, its profiles
 /// found. `lost_names` says what a link whose named face or edge is gone does: the evaluation
 /// fails the sketch ([`crate::project::LostNames::Fail`]); a failed sketch shown for editing
-/// marks the link lost instead ([`Model::hold_failed_sketch`]).
+/// marks the link lost instead ([`Model::hold_failed_sketch`]), and keeps the offsets that can't be
+/// made as they last were.
 #[allow(clippy::too_many_arguments)]
 fn eval_sketch(
     doc: &Document,
@@ -47771,6 +47789,8 @@ fn eval_sketch(
     drop(fst);
     {
         let _sp = solidcraft_profile::span("sketch", "offsets");
+        // Whether one fails is known once the sketch is solved for its values.
+        sk.hold_failing_offsets();
         sk.refresh_offsets()?;
     }
     if let Some(w) = face_warning {
@@ -47783,6 +47803,15 @@ fn eval_sketch(
         let _sp = solidcraft_profile::span("sketch", "solve");
         doc.solve_sketch(vals, &mut sk, &stored, Some(sketch))?
     };
+    let failed_offsets = sk.failed_offsets();
+    if !failed_offsets.is_empty() {
+        let message = failed_offsets_message(&failed_offsets);
+        if lost_names == crate::project::LostNames::Fail {
+            return Err(DocError::FailedOffsets(message));
+        }
+        warns.push(message);
+    }
+    sk.hold_failed_offsets_only();
     doc.discount_traces(f.id, &sk, &mut report);
     if !report.keeps_orientation() {
         warns.insert(0, report.failure(|f| format!("the sketch constraints conflict ({f})")));

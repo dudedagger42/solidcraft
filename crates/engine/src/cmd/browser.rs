@@ -5153,7 +5153,8 @@ pub(crate) fn only_lost_before(before: &solidcraft_doc::Model, trial: &Session, 
         Some(r) => r.lost_projections.as_ref().is_some_and(|was| now.iter().all(|l| was.iter().any(|w| w.link == l.link))),
         None => false,
     };
-    earlier && trial.model.failed_sketch_shown(&trial.doc, id).is_some()
+    // One shown with an offset held where it was fails for that offset too (#45693).
+    earlier && trial.model.failed_sketch_shown(&trial.doc, id).is_some_and(|shown| shown.sketch.failed_offsets().is_empty())
 }
 
 /// Validated placement and explicit-plane frame shared by `redefine_sketch`, `redefine_in_place`,

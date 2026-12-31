@@ -29,6 +29,7 @@ mod fillet_seed;
 mod fonts;
 mod freeform_offset;
 mod group;
+mod held_offsets;
 pub mod limits;
 pub mod linalg;
 mod link;

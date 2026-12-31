@@ -1539,7 +1539,9 @@ mod rebuilt {
     /// Enough for every chain offset of a few open sketches; the oldest goes first.
     const MAX_ENTRIES: usize = 64;
 
-    type Entries = Vec<(u128, Arc<Vec<Fitted>>)>;
+    /// A fit, or why there is none.
+    type Entry = super::Result<Arc<Vec<Fitted>>>;
+    type Entries = Vec<(u128, Entry)>;
 
     /// The entries, shared by every thread (the app solves a sketch on whichever thread runs the
     /// edit).
@@ -1561,17 +1563,17 @@ mod rebuilt {
         CACHE.with(|entries| entries.try_borrow_mut().ok().map(|mut entries| f(&mut entries)))
     }
 
-    pub(super) fn get(key: u128) -> Option<Arc<Vec<Fitted>>> {
-        with_entries(|entries| entries.iter().rev().find(|(k, _)| *k == key).map(|(_, fitted)| Arc::clone(fitted))).flatten()
+    pub(super) fn get(key: u128) -> Option<Entry> {
+        with_entries(|entries| entries.iter().rev().find(|(k, _)| *k == key).map(|(_, fitted)| fitted.clone())).flatten()
     }
 
-    pub(super) fn put(key: u128, fitted: &Arc<Vec<Fitted>>) {
+    pub(super) fn put(key: u128, fitted: Entry) {
         with_entries(|entries| {
             entries.retain(|(k, _)| *k != key);
             if entries.len() >= MAX_ENTRIES {
                 entries.remove(0);
             }
-            entries.push((key, Arc::clone(fitted)));
+            entries.push((key, fitted));
         });
     }
 
@@ -1971,7 +1973,7 @@ impl Sketch {
         // The rebuild that follows (the solve after the command) fits the curve in the form it
         // was made in, which is this very fit: it finds it here instead of certifying it again.
         let held = curves.iter().filter_map(|c| self.curves.get(*c)).map(|c| c.kind.clone()).collect::<Vec<_>>();
-        rebuilt::put(rebuild_key(&raw, 1, &held, self.holds_short_piece(&held)), &std::sync::Arc::new(fitted));
+        rebuilt::put(rebuild_key(&raw, 1, &held, self.holds_short_piece(&held)), Ok(std::sync::Arc::new(fitted)));
         Ok(curves)
     }
 
@@ -2183,13 +2185,14 @@ impl Sketch {
         // looks the fit up instead of certifying it again.
         let key = rebuild_key(&raw, order.len(), &held, self.holds_short_piece(&held));
         if let Some(fitted) = rebuilt::get(key) {
-            return self.move_chain_outputs(record, &fitted);
+            return self.move_chain_outputs(record, &fitted?);
         }
         #[cfg(test)]
         rebuilt::FITS.with(|fits| fits.set(fits.get() + 1));
-        let (fitted, settled) = self.rebuild_fit(&raw, &order, &held)?;
+        // A fit that fails is remembered too: a sketch that holds the offset asks at every solve.
+        let (fitted, settled) = self.rebuild_fit(&raw, &order, &held).inspect_err(|error| rebuilt::put(key, Err(error.clone())))?;
         let fitted = std::sync::Arc::new(fitted);
-        rebuilt::put(key, &fitted);
+        rebuilt::put(key, Ok(std::sync::Arc::clone(&fitted)));
         self.move_chain_outputs(record, &fitted)?;
         // The rebuild may have changed the form its curves are held in (more or fewer points).
         // Where the fit is one the rebuild gives back for that form too, the next solve finds it
@@ -2204,7 +2207,7 @@ impl Sketch {
                 .collect::<Result<Vec<_>>>()?;
             let moved = rebuild_key(&raw, order.len(), &now, self.holds_short_piece(&now));
             if moved != key {
-                rebuilt::put(moved, &fitted);
+                rebuilt::put(moved, Ok(std::sync::Arc::clone(&fitted)));
             }
         }
         Ok(())
