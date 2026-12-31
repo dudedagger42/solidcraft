@@ -1215,6 +1215,28 @@ mod tests {
         }
     }
 
+    /// An SVG placed without its text says so in the status line and in Messages (#45609).
+    #[test]
+    fn an_svg_placed_without_its_text_says_so() {
+        for command in ["canvas.insert", "canvas.decal"] {
+            let mut h = crate::scenario::Harness::new();
+            h.app.home.open = false;
+            h.app.run("solid.box", json!({"length":10,"width":10,"height":10})).unwrap();
+            let path = h.dir.join("text.svg");
+            std::fs::write(&path, r#"<svg xmlns="http://www.w3.org/2000/svg" width="30" height="10"><text x="2" y="9">Mr</text></svg>"#).unwrap();
+            let params = if command == "canvas.decal" {
+                json!({"path": path.to_string_lossy(), "width": 5, "face": [5, 5, 10]})
+            } else {
+                json!({"path": path.to_string_lossy(), "width": 5, "plane": "XY"})
+            };
+            let reply = h.app.run(command, params).unwrap();
+            let warning = reply["warnings"][0].as_str().unwrap_or_default();
+            assert!(warning.contains("text was left out"), "{command}: {reply}");
+            let status = h.app.status.as_ref().map(|s| s.0.clone()).unwrap_or_default();
+            assert!(status.contains(warning), "{command}: {status}");
+        }
+    }
+
     #[test]
     fn a_many_picker_returns_every_chosen_file() {
         let mut app = SolveApp::new(solidcraft_engine::Session::default(), Default::default());

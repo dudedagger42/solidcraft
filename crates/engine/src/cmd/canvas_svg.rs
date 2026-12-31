@@ -6,6 +6,8 @@
 //! names a file or address draws nothing, so reading an SVG reads no other file (images given
 //! inline as `data:` URLs still draw). A compressed SVG (SVGZ) is refused rather than inflated to
 //! an unknown size. The picture's size is capped before anything is drawn.
+//!
+//! Text the picture is without is found by [`leaves_out_text`], so the caller can say so.
 
 use image::ImageEncoder;
 
@@ -13,6 +15,12 @@ use image::ImageEncoder;
 pub(super) const DEFAULT_SIDE: u32 = 1024;
 /// The largest longest side that may be asked for, in pixels.
 pub(super) const MAX_SIDE: u32 = 4096;
+
+/// What an image placed without its text says (#45609).
+pub(super) const TEXT_LEFT_OUT: &str =
+    "The SVG's text was left out of the image. To keep it, convert the text to paths in the program that made the SVG, then insert it again.";
+
+const SVG_NS: &str = "http://www.w3.org/2000/svg";
 
 /// The two bytes a gzip stream, and so an SVGZ file, starts with.
 const GZIP: [u8; 2] = [0x1f, 0x8b];
@@ -106,9 +114,115 @@ pub(super) fn rasterize(bytes: &[u8], side: u32) -> Result<Vec<u8>, String> {
     Ok(png)
 }
 
+/// Whether the SVG would show text that [`rasterize`] leaves out: a `<text>`, or the HTML of a
+/// `<foreignObject>`, with more than white space in it. Text that shows nowhere is not counted: in
+/// a layer switched off (`display: none`), or in a definition nothing refers to. False for a file
+/// that is no XML, which [`rasterize`] refuses.
+pub(super) fn leaves_out_text(bytes: &[u8]) -> bool {
+    use resvg::usvg::roxmltree::{Document, ParsingOptions};
+    let Ok(source) = std::str::from_utf8(bytes) else { return false };
+    // As usvg reads it: a DOCTYPE is common in SVG files.
+    let options = ParsingOptions { allow_dtd: true, ..Default::default() };
+    let Ok(document) = Document::parse_with_options(source, options) else { return false };
+    let mut referred = None;
+    document.descendants().any(|node| {
+        is_svg_element(node, &["text", "foreignObject"])
+            && node.descendants().any(|n| n.is_text() && n.text().is_some_and(|t| !t.trim().is_empty()))
+            && !node.ancestors().any(is_switched_off)
+            && !has_fallback(node)
+            && (!node.ancestors().any(is_definition)
+                || node.ancestors().filter_map(|n| n.attribute("id")).any(|id| referred.get_or_insert_with(|| referred_ids(&document)).contains(id)))
+    })
+}
+
+type XmlNode<'a, 'input> = resvg::usvg::roxmltree::Node<'a, 'input>;
+
+/// Whether `node` is one of the SVG elements `names`.
+fn is_svg_element(node: XmlNode, names: &[&str]) -> bool {
+    let tag = node.tag_name();
+    tag.namespace() == Some(SVG_NS) && names.contains(&tag.name())
+}
+
+/// Whether `node` itself says `display: none`, as an attribute or in its style.
+fn is_switched_off(node: XmlNode) -> bool {
+    let none = |value: &str| value.trim().trim_end_matches("!important").trim_end() == "none";
+    node.attribute("display").is_some_and(none)
+        || node.attribute("style").is_some_and(|style| {
+            style.split(';').filter_map(|rule| rule.split_once(':')).any(|(name, value)| name.trim() == "display" && none(value))
+        })
+}
+
+/// Whether `node` is an element whose content shows only where something refers to it.
+fn is_definition(node: XmlNode) -> bool {
+    is_svg_element(node, &["defs", "symbol", "clipPath", "mask", "pattern", "marker"])
+}
+
+/// Whether `node` is the HTML of a `<switch>` that asks for a program with HTML and has something
+/// else for the others, as diagrams.net writes its labels: that is drawn instead, and counts by
+/// itself. HTML that asks for nothing is what usvg takes, and draws as nothing.
+fn has_fallback(node: XmlNode) -> bool {
+    is_svg_element(node, &["foreignObject"])
+        && (node.has_attribute("requiredFeatures") || node.has_attribute("requiredExtensions"))
+        && node.parent_element().is_some_and(|parent| is_svg_element(parent, &["switch"]))
+        && node.next_siblings().skip(1).any(|n| n.is_element())
+}
+
+/// Every id the document refers to, as `#id` in a link or `url(#id)` in a style.
+fn referred_ids<'a>(document: &'a resvg::usvg::roxmltree::Document) -> std::collections::HashSet<&'a str> {
+    let ends = |c: char| c.is_whitespace() || matches!(c, ')' | '"' | '\'' | ';');
+    document
+        .descendants()
+        .flat_map(|node| node.attributes())
+        .flat_map(|a| a.value().split('#').skip(1))
+        .filter_map(|rest| rest.split(ends).next())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn svg(body: &str) -> String {
+        format!(r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="40" height="20">{body}</svg>"#)
+    }
+
+    /// Text that would show is found wherever it stands (#45609).
+    #[test]
+    fn text_the_picture_is_without_is_found() {
+        for body in [
+            "<text x=\"1\" y=\"9\">Mr</text>",
+            "<g><text><tspan>Mr</tspan></text></g>",
+            "<defs><g id=\"a\"><text>Mr</text></g></defs><use xlink:href=\"#a\"/>",
+            "<symbol id=\"a\"><text>Mr</text></symbol><use href=\"#a\"/>",
+            "<clipPath id=\"a\"><text>Mr</text></clipPath><rect width=\"9\" height=\"9\" style=\"fill:red;clip-path:url(#a)\"/>",
+            "<foreignObject><p xmlns=\"http://www.w3.org/1999/xhtml\">Mr</p></foreignObject>",
+            "<switch><foreignObject requiredExtensions=\"x\"><p xmlns=\"http://www.w3.org/1999/xhtml\">Mr</p></foreignObject><text>Mr</text></switch>",
+            "<switch><foreignObject><p xmlns=\"http://www.w3.org/1999/xhtml\">Mr</p></foreignObject><path d=\"M0 0h9v9z\"/></switch>",
+        ] {
+            assert!(leaves_out_text(svg(body).as_bytes()), "{body}");
+        }
+        let prolog = format!("\u{feff}<!DOCTYPE svg [ <!ENTITY a \"b\"> ]>{}", svg("<text>&a;</text>"));
+        assert!(leaves_out_text(prolog.as_bytes()), "after a DOCTYPE, from an entity");
+    }
+
+    /// A drawing whose picture lacks nothing says nothing.
+    #[test]
+    fn text_that_shows_nowhere_is_not_counted() {
+        for body in [
+            "",
+            "<title>Mr</title><desc>Mr</desc><rect width=\"9\" height=\"9\"/>",
+            "<text x=\"1\"> \n </text><text/>",
+            "<g style=\"opacity:1; display : none\"><text>Mr</text></g>",
+            "<text display=\"none\">Mr</text>",
+            "<defs><text id=\"a\">Mr</text></defs><use xlink:href=\"#ab\"/>",
+            "<switch><foreignObject requiredFeatures=\"http://www.w3.org/TR/SVG11/feature#Extensibility\"><p xmlns=\"http://www.w3.org/1999/xhtml\">Mr</p></foreignObject><path d=\"M0 0h9v9z\"/></switch>",
+            "<text xmlns=\"http://example.com/other\">Mr</text>",
+        ] {
+            assert!(!leaves_out_text(svg(body).as_bytes()), "{body}");
+        }
+        assert!(!leaves_out_text(b"not an svg at all"));
+        assert!(!leaves_out_text(b"\xff\xfe<svg/>"), "not UTF-8");
+    }
 
     const SQUARES: &str = r##"<?xml version="1.0"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="40" height="20" viewBox="0 0 40 20">
