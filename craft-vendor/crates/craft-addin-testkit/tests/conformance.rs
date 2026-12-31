@@ -263,7 +263,7 @@ fn a_second_message_before_the_handshake_finishes_drops_the_peer() {
 struct LocalLaunch {
     child: std::process::Child,
     conn: craft_addin_host::Connection,
-    _incoming: std::sync::mpsc::Receiver<Incoming>,
+    _incoming: craft_addin_host::Inbox,
 }
 
 fn token() -> Vec<u8> {
@@ -500,7 +500,7 @@ fn a_closed_channel_ends_the_addin_after_two_seconds_even_when_its_work_ignores_
     assert!(closed.elapsed() >= Duration::from_millis(1500), "it waited out the grace period: {:?}", closed.elapsed());
 }
 
-fn connected_pair() -> (craft_addin_host::Connection, std::sync::mpsc::Receiver<Incoming>, craft_transport::Reader, craft_transport::Writer) {
+fn connected_pair() -> (craft_addin_host::Connection, craft_addin_host::Inbox, craft_transport::Reader, craft_transport::Writer) {
     let (listener, endpoint) = craft_transport::Listener::create().unwrap();
     let peer = std::thread::spawn(move || craft_transport::connect(&endpoint).unwrap());
     let (r, w, _) = listener.accept(Instant::now() + Duration::from_secs(5)).unwrap();
@@ -513,7 +513,7 @@ fn quick_watchdog(stall_ms: u64) -> craft_addin_host::Watchdog {
     craft_addin_host::Watchdog { ping_every: Duration::from_millis(200), missed_limit: 3, write_stall: Duration::from_millis(stall_ms) }
 }
 
-fn next_health(rx: &std::sync::mpsc::Receiver<Incoming>, within: Duration) -> Option<craft_addin_host::Health> {
+fn next_health(rx: &craft_addin_host::Inbox, within: Duration) -> Option<craft_addin_host::Health> {
     let end = Instant::now() + within;
     while let Some(left) = end.checked_duration_since(Instant::now()) {
         if let Ok(Incoming::Health(h)) = rx.recv_timeout(left) {

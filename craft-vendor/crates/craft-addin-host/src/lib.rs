@@ -5,11 +5,13 @@
 
 pub mod connection;
 pub mod discovery;
+pub mod inbox;
 pub mod process;
 pub mod trust;
 
 pub use connection::{Connection, Health, Incoming, Pending, Reason, Reply, Waker, Watchdog};
 pub use craft_channel;
 pub use discovery::{Discovered, Manifest, ManifestFile, Status, discover};
+pub use inbox::Inbox;
 pub use process::{AddinProcess, HostInfo, LaunchSpec, Scope, Supervisor, Transport};
 pub use trust::{Pin, PinStore, TrustPolicy, TrustSpec, Verified};

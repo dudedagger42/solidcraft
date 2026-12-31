@@ -55,6 +55,14 @@ pub(crate) use workspace::{
     active, active_id, active_label, active_logo, enter, leave, previous_layout_id, ribbon, ribbon_tab, run_menu_item, switcher_items,
 };
 
+/// How long a frame works on what one add-in sent; the rest waits for the next frame.
+const TAKE_FOR: Duration = Duration::from_millis(8);
+/// How long the window works on an add-in's messages without ever reaching the last one before the
+/// add-in is stopped. Counted in work, so a window that was busy with something else is no reason.
+const FLOOD_AFTER: Duration = Duration::from_secs(2);
+/// The longest text of an add-in on the status line and its card, in characters.
+const MAX_SAID: usize = 500;
+
 /// How long an add-in has to start and answer.
 const START_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -115,6 +123,8 @@ struct Running {
     unresponsive: Option<String>,
     /// What it says is not saved (`files.unsaved`).
     unsaved: Option<String>,
+    /// How long the frames worked on its messages since one of them reached the last.
+    behind: Duration,
     /// Why the program is gone, when it is.
     stopped: Option<String>,
     /// When the user left its workspace; `None` while it is open.
@@ -354,7 +364,7 @@ fn launch(app: &mut SolveApp, id: &str) {
 
 /// Tells the user why the add-in did not start, on the status line and in its panels.
 fn could_not_start(app: &mut SolveApp, id: &str, name: &str, failure: &Failure) {
-    let text = tr!("addins.could_not_start", name = name, error = failure.message());
+    let text = tr!("addins.could_not_start", name = name, error = &said(failure.message()));
     app.set_localized_status(text.clone(), failure.class() == Class::Defect);
     let asks = matches!(failure, Failure::Block { remedy: Some(Remedy::TrustBuild), .. }) && app.addins.settings.developer_addins;
     let known = || app.addins.pins.lock().is_ok_and(|pins| pins.get(id).is_some_and(|pin| pin.allowed_in.is_some()));
@@ -423,6 +433,7 @@ fn adopt(app: &mut SolveApp, id: &str, starting: Starting, started: Started) {
         asked: Vec::new(),
         unresponsive: None,
         unsaved: None,
+        behind: Duration::ZERO,
         stopped: None,
         left_at: Some(Instant::now()),
     };
@@ -502,14 +513,28 @@ fn run_command(app: &mut SolveApp, id: &str, command: &str) {
 fn stop(app: &mut SolveApp, id: &str) {
     app.addins.starting.remove(id);
     app.addins.overlays.clear(id, None);
-    if let Some(mut r) = app.addins.running.remove(id)
-        && let Some(p) = r.sup.take()
-    {
-        let stopping = std::thread::Builder::new().name("addin-stop".into()).spawn(move || p.shutdown(Duration::from_secs(2)));
-        if let Err(e) = stopping {
-            // The program was handed to the thread that did not start, which ended it.
-            log::warn!("add-in {id}: stopped without a farewell: {e}");
-        }
+    if let Some(p) = app.addins.running.remove(id).and_then(|mut r| r.sup.take()) {
+        end_process(id, p, || {});
+    }
+}
+
+/// Ends a program off the window thread, then calls `ended`.
+fn end_process(id: &str, process: AddinProcess, ended: impl FnOnce() + Send + 'static) {
+    let stopping = std::thread::Builder::new().name("addin-stop".into()).spawn(move || {
+        process.shutdown(Duration::from_secs(2));
+        ended();
+    });
+    if let Err(e) = stopping {
+        // The program was handed to the thread that did not start, which ended it.
+        log::warn!("add-in {id}: stopped without a farewell: {e}");
+    }
+}
+
+/// An add-in's own text, as much of it as is shown.
+fn said(text: &str) -> String {
+    match text.char_indices().nth(MAX_SAID) {
+        Some((end, _)) => format!("{}…", text.get(..end).unwrap_or_default()),
+        None => text.to_owned(),
     }
 }
 
@@ -526,17 +551,23 @@ fn reason_text(reason: &Reason) -> String {
 fn tick(app: &mut SolveApp) -> bool {
     let mut messages = Vec::new();
     let mut questions = Vec::new();
+    let (mut behind, mut flooding) = (false, Vec::new());
     for (id, running) in &mut app.addins.running {
         let Some(process) = running.sup.current() else { continue };
-        while let Ok(incoming) = process.incoming.try_recv() {
+        let started = Instant::now();
+        // Of each panel only the newest tree: the ones before it would not be seen.
+        let mut snapshots: BTreeMap<String, Value> = BTreeMap::new();
+        while started.elapsed() < TAKE_FOR
+            && let Ok(incoming) = process.incoming.try_recv()
+        {
             match incoming {
                 Incoming::Notify { method, params } if method == core::LOG => {
                     log::info!("add-in {id}: {}", params.get("message").and_then(Value::as_str).unwrap_or_default());
                 }
-                Incoming::Notify { method, params } if method == wire::SNAPSHOT => match serde_json::from_value(params) {
-                    Ok(snapshot) => panels::accept(&running.panels, snapshot),
-                    Err(e) => log::warn!("add-in {id}: {method} was not read: {e}"),
-                },
+                Incoming::Notify { method, params } if method == wire::SNAPSHOT => {
+                    let module = params.get("module").and_then(Value::as_str).unwrap_or_default().to_owned();
+                    snapshots.insert(module, params);
+                }
                 Incoming::Notify { method, params } if overlay::takes(&method) => {
                     match app.addins.overlays.take(id, &method, params, &running.sent) {
                         Ok(told) => told.iter().for_each(|told| overlay::tell(process, told)),
@@ -572,6 +603,25 @@ fn tick(app: &mut SolveApp) -> bool {
                 }
             }
         }
+        for snapshot in snapshots.into_values() {
+            match serde_json::from_value(snapshot) {
+                Ok(snapshot) => panels::accept(&running.panels, snapshot),
+                Err(e) => log::warn!("add-in {id}: a panel's tree was not read: {e}"),
+            }
+        }
+        if process.incoming.waiting() == 0 {
+            running.behind = Duration::ZERO;
+        } else {
+            behind = true;
+            running.behind += started.elapsed();
+            if running.behind >= FLOOD_AFTER && running.stopped.is_none() {
+                let text = tr!("addins.flooded", name = &running.name);
+                messages.push((text.clone(), true));
+                app.addins.overlays.clear(id, None);
+                running.stopped = Some(text);
+                flooding.push(id.clone());
+            }
+        }
         if running.stopped.is_none() {
             panels::send_input(&running.panels, process, &mut running.seq, &mut running.asked);
         }
@@ -590,10 +640,10 @@ fn tick(app: &mut SolveApp) -> bool {
                 // The end of the program is reported once, not once per question.
                 (_, Err(_)) if running.stopped.is_some() => continue,
                 (Asked::Command(title), Err(f)) => {
-                    (tr!("addins.command_failed", name = &running.name, command = &title, error = f.message()), f.class() == Class::Defect)
+                    (tr!("addins.command_failed", name = &running.name, command = &title, error = &said(f.message())), f.class() == Class::Defect)
                 }
                 (Asked::Describe(_) | Asked::Panel(_), Err(f)) => {
-                    (tr!("addins.failed", name = &running.name, error = f.message()), f.class() == Class::Defect)
+                    (tr!("addins.failed", name = &running.name, error = &said(f.message())), f.class() == Class::Defect)
                 }
             };
             messages.push(text);
@@ -604,11 +654,19 @@ fn tick(app: &mut SolveApp) -> bool {
     for (text, error) in messages {
         app.set_localized_status(text, error);
     }
+    for id in flooding {
+        // What it still sends is dropped with it; the card and the panels keep the reason.
+        let Some(running) = app.addins.running.get_mut(&id) else { continue };
+        running.asked.clear();
+        if let Some(process) = running.sup.take() {
+            end_process(&id, process, || {});
+        }
+    }
     for (id, method, params, reply) in questions {
         files::asked(app, &id, &method, params, reply);
     }
     files::poll(app);
-    told
+    told || behind
 }
 
 /// Idle add-ins stop after the grace period, unless one still works, has work that is not saved, or
