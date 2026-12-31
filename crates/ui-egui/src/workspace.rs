@@ -59,10 +59,14 @@ pub fn tab_label(tab: &str) -> &str {
 
 /// Workspace switching has one lifecycle for menus and automation.
 pub fn enter(app: &mut crate::SolveApp, workspace: &str) -> Result<(), String> {
-    if workspace.starts_with("addin:") || workspace.starts_with("builtin:") {
+    if workspace.starts_with("addin:") {
         return crate::addins::enter(app, workspace);
     }
+    if workspace.starts_with("builtin:") {
+        return crate::built_in_tools::enter(app, workspace);
+    }
     if workspace.starts_with("plugin:") {
+        crate::built_in_tools::leave(app);
         crate::addins::leave(app);
         return crate::plugin_workspaces::enter(app, workspace);
     }
@@ -71,6 +75,7 @@ pub fn enter(app: &mut crate::SolveApp, workspace: &str) -> Result<(), String> {
     }
     // Leaving is best effort: a plugin or add-in workspace that cannot restore its layout must
     // never trap the user away from the built-in workspaces.
+    crate::built_in_tools::leave(app);
     crate::addins::leave(app);
     if let Some(reason) = crate::plugin_workspaces::leave_best_effort(app) {
         app.messages.push(&reason, true, crate::now_ms());
@@ -84,7 +89,8 @@ pub fn enter(app: &mut crate::SolveApp, workspace: &str) -> Result<(), String> {
 /// The workspace shown, as [`enter`] takes it: `design`, `drawing`, `render`, or a plugin's,
 /// add-in's or built-in tool's namespaced id.
 pub fn current_workspace(app: &crate::SolveApp) -> &str {
-    if let Some(id) = crate::addins::active_id(app).or_else(|| crate::plugin_workspaces::active_id(app)) {
+    let own = crate::built_in_tools::open(app).map(|tool| tool.id);
+    if let Some(id) = own.or_else(|| crate::addins::active_id(app)).or_else(|| crate::plugin_workspaces::active_id(app)) {
         id
     } else if crate::drawing_workspace::active(app) {
         "drawing"

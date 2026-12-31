@@ -49,6 +49,7 @@ pub mod browser_search;
 #[cfg(test)]
 mod browser_search_tests;
 mod brush_3d;
+pub(crate) mod built_in_tools;
 mod cage_edit;
 pub mod canvas;
 mod card_resize;
@@ -1599,6 +1600,7 @@ pub struct SolveApp {
     pub(crate) plugin_workspaces: plugin_workspaces::State,
     /// The add-ins found, running and starting (feature `addins`; empty without it).
     pub(crate) addins: addins::State,
+    pub(crate) built_in_tools: built_in_tools::State,
     /// The agent cursor acting out control requests.
     pub agent: agent_cursor::AgentCursor,
     /// The agent chat panel (docs/design/in-app-agent-chat.md).
@@ -2038,6 +2040,7 @@ impl SolveApp {
             plugin_slots: Default::default(),
             plugin_workspaces: Default::default(),
             addins: Default::default(),
+            built_in_tools: Default::default(),
             agent: Default::default(),
             shots: solidcraft_control_egui::screenshot::Shots::new("no frame was presented (window hidden?); use ui.render"),
             shot_guards: std::collections::HashMap::new(),
@@ -7497,6 +7500,7 @@ impl SolveApp {
         // The main window's: add-ins belong to the app, not to a window.
         if !self.view_windows.is_child() {
             addins::show(self, ui.ctx());
+            built_in_tools::leave_if_off(self);
         }
         drop(report_input);
         // After everything else, on every page (the start page too, which returns early from

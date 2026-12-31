@@ -12,7 +12,6 @@
 //! ([`overlay`]). Leaving one keeps the program for a while; a running command keeps it alive.
 
 mod bridge;
-mod built_in;
 mod design;
 mod files;
 mod leaving;
@@ -75,7 +74,6 @@ pub(crate) struct State {
     settings: Settings,
     settings_path: Option<PathBuf>,
     page: settings::Page,
-    built_in: built_in::BuiltIn,
     /// What the host installed and trusts, by add-in id (`addin-pins.json` beside the settings).
     pins: Arc<Mutex<PinStore>>,
     /// Why that file could not be read. Nothing starts then: without the record an installed

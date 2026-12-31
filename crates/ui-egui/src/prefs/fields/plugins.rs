@@ -13,6 +13,8 @@ macro_rules! plugins_preferences {
             /// The picture each chosen texture of a background effect shows, `plugin-id/shader-id/<texture
             /// name>` to an absolute file path (`choose` in the manifest). Absent: the shipped `file`.
             background_shader_pictures: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new(), PAGE_PLUGINS;
+            /// SolidCraft's own tools the user turned on or off, by id (`built_in_tools.rs`).
+            built_in_tools: std::collections::BTreeMap<String, bool> = std::collections::BTreeMap::new(), PAGE_BUILT_IN;
             /// Plugin ids turned off (Preferences › Plugins). An installed plugin whose id is absent is on.
             disabled_plugins: std::collections::BTreeSet<String> = std::collections::BTreeSet::new(), PAGE_PLUGINS;
             /// A plugin's shader for see-through panels' backgrounds, `plugin-id/shader-id` (`shaders@0.2`);
