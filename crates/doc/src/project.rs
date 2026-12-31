@@ -4045,7 +4045,7 @@ fn refresh_links_in(
     lost_names: LostNames,
     frame: Option<&(u64, crate::Mat)>,
 ) -> Result<Vec<String>> {
-    let placed = Placed { raw: st, component: frame.map_or(0, |(component, _)| *component) };
+    let placed = Placed { raw: st, component: frame.map_or(0, |(component, _)| *component), design: doc };
     refresh_sketch_links_with(doc, vals, placed, st, plane, sk, anchor, lost_names, frame, None)
 }
 
@@ -4158,12 +4158,14 @@ pub(crate) fn relay_path_texts(sk: &mut Sketch) -> Vec<String> {
 }
 
 /// What links to an exact placement of another component are resolved with: the model before
-/// the sketch in each component's own frame (`raw`, as evaluation builds it) and the sketch's
-/// component. Other links read the model as that component sees it.
+/// the sketch in each component's own frame (`raw`, as evaluation builds it), the sketch's
+/// component, and the design with the placements it is saved with (`design`). Other links read the
+/// model as that component sees it, in a sketch being edited with the moves not captured yet.
 #[derive(Clone, Copy)]
 pub struct Placed<'a> {
     pub raw: &'a ModelState,
     pub component: u64,
+    pub design: &'a Document,
 }
 
 /// "A:2/B:1": the names of a placement path's occurrences (an unknown id as `#id`).
@@ -4489,8 +4491,8 @@ fn map_wires(r: &mut Resolved, m: &Mat) {
     }
 }
 
-/// Re-resolve every link of a sketch (in place): `st` is the model before it as its component
-/// sees it, `placed` what links to an exact placement read, `anchor` the face the sketch is
+/// Re-resolve every link of a sketch (in place): `doc` is the design with the placements `st` and
+/// `frame` are taken with, `st` the model before the sketch as its component sees it, `placed` what links to an exact placement read, `anchor` the face the sketch is
 /// attached to, `frame` as [`resolve_at`] takes it. Returns warnings for lost, moved or rebuilt
 /// links; lost links keep their last geometry, and frozen ones are left as they are. A link kept
 /// by a face or edge name that finds nothing fails the sketch ([`LostNames::Fail`]). `sketch_id`,
@@ -4540,7 +4542,7 @@ pub(crate) fn refresh_sketch_links_with(
         // assembly motion. Otherwise a link with a placement reads its source at that placement.
         let (framed, plane, relative, mut source) = match l.placement.as_ref().filter(|_| l.sketch_placements.is_empty()) {
             None => (state_for_link(doc, st, l, frame)?, *sketch_plane, None, l.source.clone()),
-            Some(placement) => match placed_source(doc, placed, &l.source, l.edge_name.as_deref(), placement)
+            Some(placement) => match placed_source(placed.design, placed, &l.source, l.edge_name.as_deref(), placement)
                 .and_then(|(source, relative)| Ok((plane_in_source(&relative, sketch_plane)?, relative, source)))
             {
                 Ok((plane, relative, source)) => (std::borrow::Cow::Borrowed(placed.raw), plane, Some(relative), source),

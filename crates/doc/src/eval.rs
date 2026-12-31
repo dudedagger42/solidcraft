@@ -47524,7 +47524,7 @@ fn eval_sketch(
         Some(Ok(frame)) => frame,
         _ => doc.component_transform(f.component),
     };
-    let placed = crate::project::Placed { raw: st, component: f.component };
+    let placed = crate::project::Placed { raw: st, component: f.component, design: doc };
     let mut warns = {
         let _sp = solidcraft_profile::span("sketch", "links");
         crate::project::refresh_sketch_links_with(

@@ -363,7 +363,7 @@ fn a_projection_saved_as_lost_keeps_the_curves_a_profile_is_picked_by() {
     let refresh = |doc: &Document, lost: bool| {
         let mut sketch = saved.clone();
         sketch.links[0].lost = lost;
-        let placed = crate::project::Placed { component: 0, raw: &round };
+        let placed = crate::project::Placed { component: 0, raw: &round, design: doc };
         let warnings =
             crate::project::refresh_sketch_links(doc, &BTreeMap::new(), placed, &round, &plane, &mut sketch, None, None, Some(id)).unwrap();
         (sketch, warnings)
@@ -1292,7 +1292,7 @@ fn a_projected_edge_keeps_its_curve_where_a_cut_put_a_vertex_on_it() {
         let split = crate::naming::edge_names(state.body("Body1").unwrap()).iter().filter(|n| n.starts_with(&format!("{name}~"))).count();
         assert_eq!(split, 2, "the cut put a vertex on the edge");
         let mut after = before.clone();
-        let placed = crate::project::Placed { component: 0, raw: &state };
+        let placed = crate::project::Placed { component: 0, raw: &state, design: &touching };
         let warnings = crate::project::refresh_sketch_links(&touching, &BTreeMap::new(), placed, &state, plane, &mut after, None, None, None)
             .expect("the edge is found");
         assert_eq!(warnings, Vec::<String>::new(), "nothing about the curve changed: {was:?}");

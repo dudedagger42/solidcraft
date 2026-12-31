@@ -1171,7 +1171,7 @@ pub(super) fn refresh_detail(s: &Session, doc: &Document, id: u64, sk: &mut Sket
     };
     let Ok(plane) = sketch_plane_with(&doc, &vals, id, &st) else { return Vec::new() };
     let frame = sketch_frame(s, &doc, id);
-    let placed = solidcraft_doc::project::Placed { raw: &raw, component: doc.sketch_component(id) };
+    let placed = solidcraft_doc::project::Placed { raw: &raw, component: doc.sketch_component(id), design: captured };
     let saved = sketch_store::is_annotation(s, id).then(|| sk.clone());
     // A curve on a face of a body that is not where the design has it is read where it is shown, and
     // built where the design has it: it keeps the face it was made on, with the point it had there,
@@ -1180,7 +1180,7 @@ pub(super) fn refresh_detail(s: &Session, doc: &Document, id: u64, sk: &mut Sket
     let bodies: std::collections::BTreeSet<&str> = on_one_face().map(|(_, body)| body).collect();
     let bodies: std::collections::BTreeSet<&str> = bodies.into_iter().filter(|body| shown_apart(s, captured, &doc, id, body)).collect();
     let apart: Vec<solidcraft_sketch::Link> = on_one_face().filter(|(_, body)| bodies.contains(body)).map(|(l, _)| l.clone()).collect();
-    let refreshed = solidcraft_doc::project::refresh_sketch_links(captured, &vals, placed, &st, &plane, sk, attachment, frame.as_ref(), Some(id));
+    let refreshed = solidcraft_doc::project::refresh_sketch_links(&doc, &vals, placed, &st, &plane, sk, attachment, frame.as_ref(), Some(id));
     for was in apart {
         let Some(l) = sk.links.iter_mut().find(|l| l.id == was.id) else { continue };
         if was.kept_face().is_some() {
@@ -1305,7 +1305,7 @@ fn resolve_new_placed_fit(
     let shown = placed_candidate(s, doc);
     let framed = state_for_sketch_scoped(s, &shown, id, &raw, &[], true)?;
     let plane = sketch_plane_with(&shown, &vals, id, &framed)?;
-    let placed = solidcraft_doc::project::Placed { raw: &raw, component: doc.sketch_component(id) };
+    let placed = solidcraft_doc::project::Placed { raw: &raw, component: doc.sketch_component(id), design: doc };
     let (r, relative) = solidcraft_doc::project::resolve_placed_fit(doc, &vals, placed, &plane, kind, src, placement, scan_fit)?;
     // A mesh body's face is found again by its point, not a name (#13464), as on the ordinary path.
     let named = |body: &str| raw.body(body).filter(|body| !body.body.is_mesh());
@@ -1333,7 +1333,7 @@ pub(super) fn link_pieces(
     let named: Vec<&str> = sketch.iter().flat_map(|sk| sk.links.iter()).filter(|l| links.contains(&l.id)).flat_map(|l| l.source.bodies()).collect();
     let framed = state_for_sketch(s, &shown, id, &raw, &named).map_err(|e| e.to_string());
     let plane = framed.as_ref().map_err(Clone::clone).and_then(|framed| sketch_plane(&shown, id, framed).map_err(|e| e.to_string()));
-    let placed = solidcraft_doc::project::Placed { raw: &raw, component: doc.sketch_component(id) };
+    let placed = solidcraft_doc::project::Placed { raw: &raw, component: doc.sketch_component(id), design: doc };
     let anchor = attachment(doc, id);
     links
         .iter()
@@ -2088,8 +2088,7 @@ pub(super) fn relink<T>(
             None => return Err(bad(cmd, format!("the sketch being edited has no link `{link}`"))),
         };
         let what = src.describe();
-        // As `refresh`: captured frames are read against the design as committed, the rest where
-        // the viewport shows it.
+        // As `refresh`: read where the viewport shows it, the frames kept with the link too.
         let captured = doc;
         let doc = placed_candidate(s, doc);
         let (vals, _) = doc.param_values();
@@ -2109,7 +2108,7 @@ pub(super) fn relink<T>(
             None => Vec::new(),
         };
         let reading = solidcraft_sketch::Link { source: src.clone(), sketch_placements: sketch_placements.clone(), ..old.clone() };
-        let st = solidcraft_doc::project::state_for_link(captured, &st, &reading, frame.as_ref()).map_err(|e| bad(cmd, format!("{what}: {e}")))?;
+        let st = solidcraft_doc::project::state_for_link(&doc, &st, &reading, frame.as_ref()).map_err(|e| bad(cmd, format!("{what}: {e}")))?;
         let checked = check(&st, &old.source, &mut src).map_err(|e| bad(cmd, e.to_string()))?;
         let r = resolve_at(&doc, &vals, &st, &plane, old.kind, &src, frame.as_ref()).map_err(|e| bad(cmd, format!("{what}: {e}")))?;
         if !r.geom.is_empty() {
