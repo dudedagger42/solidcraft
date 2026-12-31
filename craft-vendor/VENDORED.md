@@ -53,3 +53,5 @@ lacks, set the rev above, then run the tests above and build SolidCraft with `--
   the user's yes once per folder instead of being pinned on first use; SolidCraft sets it.
 - `craft-addin-host/src/inbox.rs`: what an add-in sent waits in a bounded `Inbox` (`AddinProcess::incoming`) instead of
   an unbounded channel; the reader stops reading while it is full. An add-in's own output is kept in pieces of 16 KiB.
+- `craft-addin-host/src/trust.rs`, `craft-verify/src/windows.rs`: a folder that others can change is refused with what to
+  do about it, and the usual Windows groups are named.

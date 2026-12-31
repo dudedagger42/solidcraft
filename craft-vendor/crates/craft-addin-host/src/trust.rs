@@ -195,6 +195,15 @@ fn from_verdict(spec: &TrustSpec, v: Verdict) -> Failure {
     }
 }
 
+/// Others can change the folder, or the host cannot tell: what helps is another place, not a reinstall.
+fn not_private(spec: &TrustSpec, v: Verdict) -> Failure {
+    let Verdict::Untrusted { reason } = v else { return from_verdict(spec, v) };
+    core::Code::AddinUntrusted.failure(format!(
+        "{} is not started, because only you may be able to change an add-in's files ({reason}). Put the add-ins folder under your own user folder, or take away the write access of other users.",
+        spec.name
+    ))
+}
+
 fn manifest_hash(spec: &TrustSpec) -> String {
     craft_verify::to_hex(&craft_verify::sha256_bytes(&spec.manifest))
 }
@@ -319,7 +328,7 @@ pub fn check_launch_held(policy: &TrustPolicy, spec: &TrustSpec, exe: &Path) -> 
     }
     check_no_extras(spec, &files).map_err(|f| if dev_pin { changed_since_allowed(spec, f.message()) } else { f })?;
     let root = policy.root.clone().or_else(|| spec.dir.parent().map(Path::to_path_buf)).unwrap_or_else(|| spec.dir.clone());
-    craft_verify::check_tree_private(&spec.dir, &root).map_err(|v| from_verdict(spec, v))?;
+    craft_verify::check_tree_private(&spec.dir, &root).map_err(|v| not_private(spec, v))?;
 
     let verdict = if policy.detached_signatures {
         let key = stored.as_ref().and_then(|p| p.publisher_key.as_deref()).and_then(parse_key);
@@ -412,7 +421,7 @@ pub fn pin_for_install(policy: &TrustPolicy, spec: &TrustSpec, exe: &Path, publi
     let held = craft_verify::check_files(&spec.dir, &spec.files, MAX_FILE).map_err(|v| from_verdict(spec, v))?;
     check_no_extras(spec, &spec.files)?;
     let root = policy.root.clone().or_else(|| spec.dir.parent().map(Path::to_path_buf)).unwrap_or_else(|| spec.dir.clone());
-    craft_verify::check_tree_private(&spec.dir, &root).map_err(|v| from_verdict(spec, v))?;
+    craft_verify::check_tree_private(&spec.dir, &root).map_err(|v| not_private(spec, v))?;
     let sig = spec.signature.as_deref().ok_or_else(|| untrusted(spec, "no signature file"))?;
     let listed = match craft_verify::verify_detached(&spec.manifest, sig, publisher_key) {
         Verdict::Trusted { signer, display } => (signer, display),
@@ -791,6 +800,16 @@ mod tests {
         let p = policy(&f, true);
         std::fs::set_permissions(&f.dir, std::fs::Permissions::from_mode(0o775)).unwrap();
         assert!(blocked(check_launch(&p, &s, &s.dir.join("bin/demo.exe"))).contains("writ"));
+    }
+
+    #[test]
+    fn a_folder_others_can_change_says_what_to_do() {
+        let f = folder();
+        let why = r"D:\craft-addins: Authenticated Users (S-1-5-11) may write here";
+        let failure = not_private(&spec(&f), Verdict::Untrusted { reason: why.into() });
+        assert!(failure.message().contains(why) && failure.message().contains("under your own user folder"), "{failure:?}");
+        assert!(!failure.message().contains("Reinstall"), "{failure:?}");
+        assert!(matches!(failure, Failure::Block { remedy: None, .. }), "{failure:?}");
     }
 
     #[test]
