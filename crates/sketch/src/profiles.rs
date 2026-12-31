@@ -320,7 +320,9 @@ fn touches_along(line: &Edge, arc: &Edge, tol: f64) -> bool {
 /// both sides would be lost (#635). Each piece left out is given as the kept piece it lies on, so
 /// the curve it belongs to still bounds the regions beside it (#20503). A line and an arc that
 /// touch along a piece are one only between the nodes `joins` allows ([`settled_overlaps`]), and
-/// pieces of two free-form curves where `one_course` says so.
+/// a sampled piece of a free-form curve and one of a line or of another such curve where
+/// `one_course` says so. Of a sampled piece and a line's the sampled one stays, so that the curve
+/// keeps all its pieces and comes back whole.
 fn without_overlaps(
     edges: &[Edge],
     tol: f64,
@@ -330,8 +332,10 @@ fn without_overlaps(
     // Between the same nodes, two pieces of lines run along one path, and so do two pieces of
     // arcs or circles on one circle through the same middle (not the two halves of a circle). A
     // line and an arc do only where they touch ([`touches_along`]), and a sampled piece of a
-    // free-form curve never does: a chord and its curve bound a region, however thin.
+    // free-form curve only where `one_course` says so: a chord and its curve bound a region,
+    // however thin.
     let same_path = |a: &Edge, b: &Edge| match (a.seg, b.seg) {
+        (Seg2::Line { .. }, Seg2::Line { .. }) if (a.tag.is_some() && b.analytic) || (a.analytic && b.tag.is_some()) => one_course(a, b),
         (Seg2::Line { .. }, Seg2::Line { .. }) if a.tag.is_some() && b.tag.is_some() && a.curve != b.curve => one_course(a, b),
         _ if !(a.analytic && b.analytic) => false,
         (Seg2::Line { .. }, Seg2::Line { .. }) => true,
@@ -343,18 +347,17 @@ fn without_overlaps(
         _ => false,
     };
     let mut kept: std::collections::HashMap<(usize, usize), Vec<usize>> = std::collections::HashMap::new();
-    edges
-        .iter()
-        .enumerate()
-        .map(|(i, e)| {
-            let between = kept.entry((e.u.min(e.v), e.u.max(e.v))).or_default();
-            let twin = between.iter().copied().find(|k| edges.get(*k).is_some_and(|f| same_path(f, e)));
-            if twin.is_none() {
-                between.push(i);
-            }
-            twin
-        })
-        .collect()
+    let mut twins = vec![None; edges.len()];
+    let (sampled, drawn): (Vec<usize>, Vec<usize>) = (0..edges.len()).partition(|i| edges.get(*i).is_some_and(|e| e.tag.is_some()));
+    for i in sampled.into_iter().chain(drawn) {
+        let (Some(e), Some(to)) = (edges.get(i), twins.get_mut(i)) else { continue };
+        let between = kept.entry((e.u.min(e.v), e.u.max(e.v))).or_default();
+        *to = between.iter().copied().find(|k| edges.get(*k).is_some_and(|f| same_path(f, e)));
+        if to.is_none() {
+            between.push(i);
+        }
+    }
+    twins
 }
 
 /// How many groups of touches [`settled_overlaps`] tries to join: with one bad touch among many,
@@ -3911,7 +3914,22 @@ fn island_loops(sk: &Sketch, curves: &[usize], max_edges: usize, turns: Turns) -
         // curves stay within the tolerance of each other all the way, as near the ends of a side
         // drawn twice.
         let part = |e: &Edge| exact_under(&exact, &places, e.tag?, (e.seg.start(), e.seg.end()), tol);
+        // A sampled piece and one of a line are one where the curve itself stays within the
+        // tolerance of the line: a spline whose first control points lie along a line runs so
+        // close to it that several of its samples are corners on both. Kept both, each two
+        // pieces bound a strip of no width, and the walk turned the wrong way at its ends, so the
+        // region on the line's side of the curve was lost (#45888).
+        let along = |line: &Edge, piece: &Edge| {
+            let Seg2::Line { a, b } = line.seg else { return false };
+            part(piece).is_some_and(|curve| [0.25, 0.5, 0.75].iter().all(|t| side_of(&Shape::Line { a, b }, curve.point_at(*t)).abs() <= tol))
+        };
         let one_course = |a: &Edge, b: &Edge| {
+            if a.tag.is_none() {
+                return along(a, b);
+            }
+            if b.tag.is_none() {
+                return along(b, a);
+            }
             turns == Turns::ByPieces
                 && (a.cut
                     || b.cut
