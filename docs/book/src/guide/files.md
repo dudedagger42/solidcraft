@@ -1083,6 +1083,8 @@ or Ctrl+W) still asks **Save changes to <name>?**, and **Don't Save** drops its 
 
 A canvas is a picture on a plane or face that you trace over in a sketch. On the **Insert** tab's
 Images panel choose **Canvas**, pick a PNG, JPEG or SVG file, then click a plane or face.
+Text in an SVG is left out of the picture, and SolidCraft says so: convert the text to paths in the
+program that made the SVG to keep it.
 
 **To make the image more or less see-through**, right-click it under **Canvases** in the Browser,
 choose **Edit Canvas** and drag the **Opacity** slider: 0 is invisible, 1 is solid. A new canvas

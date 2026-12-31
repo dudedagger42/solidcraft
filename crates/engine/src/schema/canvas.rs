@@ -715,6 +715,9 @@ pub struct CanvasPlaced {
     /// With `frame`: the rectangle the image follows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<CanvasFrame>,
+    /// What the placed image lacks of the file, such as an SVG's text.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
     /// In the warn parameter-check mode: what the call's parameters got wrong.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub param_warnings: Vec<String>,
