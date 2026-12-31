@@ -184,7 +184,7 @@ fn a_flat_cell_the_planar_search_does_not_list_is_here() {
     sk.wires.push(wire("w1", &[v(0.0, 0.0, 0.0), v(20.0, 0.0, 0.0)]));
     let half = vec![arc.clone(), "w1".into()];
     assert!(find_planar_3d_profiles(&sk, Plane::XY).is_empty());
-    assert_eq!(loops(&sk), [half.clone()]);
+    assert_eq!(loops(&sk), std::slice::from_ref(&half));
     let far = [v(20.0, 0.0, 0.0), v(20.0, -20.0, 6.0), v(0.0, -20.0, 1.0), v(0.0, 0.0, 0.0)];
     for (k, p) in far.windows(2).enumerate() {
         sk.wires.push(wire(&format!("q{k}"), p));
