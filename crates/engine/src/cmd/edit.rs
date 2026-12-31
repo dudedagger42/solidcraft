@@ -8058,6 +8058,9 @@ fn redefine(s: &mut Session, p: &Value) -> Result<Value> {
     }
     s.model.keep(Some(shared));
     s.refresh();
+    let computed = s.model.last_recomputed;
+    // Before a feature on a later body counts as failing: that body keeps its name.
+    super::number_past_taken_names(s);
     s.model.keep(kept);
     let failure = s.model.result(id).and_then(|r| r.error.clone());
     if let Some(e) = failure.clone().filter(|_| !s.keep_failed_features) {
@@ -8098,7 +8101,7 @@ fn redefine(s: &mut Session, p: &Value) -> Result<Value> {
     let note = [unbuilt, resized, moved, table].into_iter().flatten().reduce(|a, b| format!("{a}. {b}"));
     let out = TimelineRedefined {
         feature: id,
-        recomputed: rebuilt + s.model.last_recomputed,
+        recomputed: rebuilt + computed,
         restored: reused,
         rolled_back,
         failing: super::newly_failing_features(s, &worked),
