@@ -1518,7 +1518,10 @@ fn services(cc: &eframe::CreationContext<'_>, native_window: Option<&winit::wind
         agent_http: Some(std::sync::Arc::new(agent_http)),
         agent_http_stream: Some(std::sync::Arc::new(agent_http_stream)),
         secrets: Some(std::sync::Arc::new(Keychain("SolidCraft agent chat"))),
-        tickets_http: Some(std::sync::Arc::new(tickets_http)),
+        // A build with an issues page of its own files nothing on the project's ticket server.
+        tickets_http: solidcraft_ui_egui::issue_report::OWN_ISSUES
+            .is_none()
+            .then(|| std::sync::Arc::new(tickets_http) as solidcraft_ui_egui::tickets::Http),
         #[cfg(feature = "usage-stats")]
         usage_http: Some(std::sync::Arc::new(usage_http)),
         ticket_secrets: Some(std::sync::Arc::new(Keychain("SolidCraft tickets"))),

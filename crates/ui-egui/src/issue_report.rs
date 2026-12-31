@@ -23,7 +23,23 @@ const MAX_BODY: usize = 24_000;
 // context.
 const MAX_REPORT: usize = 3 * 4 * MAX_ANSWER + MAX_BODY + 1000;
 const MAX_IMAGE_PIXELS: usize = 16_000_000;
-const ISSUE_URL: &str = "https://github.com/tangency-labs/solidcraft/issues/new";
+/// Where the GitHub draft opens: the project's new-issue form, or this build's own ([`OWN_ISSUES`]).
+const ISSUE_URL: &str = match OWN_ISSUES {
+    Some(url) => url,
+    None => "https://github.com/tangency-labs/solidcraft/issues/new",
+};
+/// A modified build someone else gives out names its own new-issue form when it is compiled
+/// (`SOLIDCRAFT_ISSUES_URL`): its problems are not the project's. The host then connects no ticket
+/// server, so every report is a GitHub draft there.
+pub const OWN_ISSUES: Option<&str> = own_issues(option_env!("SOLIDCRAFT_ISSUES_URL"));
+
+/// An empty variable names nothing.
+const fn own_issues(url: Option<&str>) -> Option<&str> {
+    match url {
+        Some(url) if !url.is_empty() => Some(url),
+        _ => None,
+    }
+}
 /// GitHub turns away a request whose link and headers together pass about 7,000 bytes: someone
 /// who isn't signed in gets "Whoops, something went wrong!" instead of the form (#20510).
 const GITHUB_REQUEST: usize = 7000;
@@ -3871,6 +3887,14 @@ mod tests {
                 && h.widget(solidcraft_ui_text::tr_by_id("report.copy_details")).is_some()
         );
         assert_eq!(requests.lock().unwrap().iter().filter(|r| r.url.ends_with("/api/drafts")).count(), 1);
+    }
+
+    #[test]
+    fn a_build_names_its_own_issues_page_or_none() {
+        assert_eq!(own_issues(None), None);
+        assert_eq!(own_issues(Some("")), None);
+        assert_eq!(own_issues(Some("https://github.com/someone/fork/issues/new")), Some("https://github.com/someone/fork/issues/new"));
+        assert!(draft_url("t", "b").0.starts_with(OWN_ISSUES.unwrap_or("https://github.com/tangency-labs/solidcraft/issues/new")));
     }
 
     #[test]
