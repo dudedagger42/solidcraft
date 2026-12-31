@@ -569,7 +569,9 @@ External MCP clients connected to the desktop app can also use:
 - `documents {}` lists tabs. `action: "switch"` selects `index`; `"close"` closes it
   (the active tab if omitted); `"new"` opens an empty design. A `switch` with no open tab at `index`,
   and a `new` when no more tabs can open, are refused.
-- `quit_app {}` exits cleanly, avoiding crash recovery on the next launch.
+- `quit_app {}` exits cleanly, avoiding crash recovery on the next launch. While designs or add-ins have
+  unsaved work it refuses and names them; `force: true` drops that work, and `addins_lost` in the reply
+  names what add-ins lost.
 - `preferences {}` reads the display and unit preferences: `default_units`, `theme`, `language`, `up_axis`, `ui_scale`, `zoom_to_cursor`, `smooth_wheel_zoom` and `show_frame_rate`. Named keys set them and return the updated values.
 - `agent_cursor {}` reads cursor settings; `show`, `speed` (1–5 or `"instant"`), and `follow_camera` change them.
 

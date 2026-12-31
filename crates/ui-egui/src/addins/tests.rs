@@ -351,6 +351,32 @@ fn an_addin_with_unsaved_work_is_ended_only_after_a_yes() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// A quit that may not ask is refused while an add-in has unsaved work, and says whose.
+#[test]
+fn a_quit_without_questions_names_the_addin_with_unsaved_work() {
+    crate::i18n::install();
+    let mut h = Harness::new();
+    adopt_echo(&mut h);
+    h.app.addins.running.get_mut("echo").unwrap().unsaved = Some("Part.nc".into());
+    let refused = h.call("app.quit", json!({"ask": false}));
+    assert!(refused["error"].as_str().is_some_and(|e| e.contains("Echo: Part.nc is not saved.")), "{refused}");
+    assert!(!h.app.quit_requested && h.app.addins.running.contains_key("echo"));
+    stop(&mut h.app, "echo");
+}
+
+/// One that is forced goes ahead as it does for designs, and says what the add-in lost.
+#[test]
+fn a_forced_quit_names_what_an_addin_lost() {
+    crate::i18n::install();
+    let mut h = Harness::new();
+    adopt_echo(&mut h);
+    h.app.addins.running.get_mut("echo").unwrap().unsaved = Some("Part.nc".into());
+    let reply = h.call("app.quit", json!({"ask": false, "force": true}));
+    assert_eq!(reply["result"]["quitting"], true, "{reply}");
+    assert_eq!(reply["result"]["addins_lost"], json!(["Echo: Part.nc is not saved."]), "{reply}");
+    stop(&mut h.app, "echo");
+}
+
 /// Starts the add-in and gives back why that failed: the text, and what the user is asked.
 fn start_fails(h: &mut Harness, id: &str) -> (String, Option<Yes>) {
     launch(&mut h.app, id);
