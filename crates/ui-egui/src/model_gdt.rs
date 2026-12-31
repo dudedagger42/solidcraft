@@ -606,7 +606,7 @@ fn controls(app: &SolveApp, k: &Tool, inputs: &[SelInput]) -> Option<Value> {
     let sel = selection::items(inputs, 0).first()?;
     let at = |p: &Vec3| json!([p.x, p.y, p.z]);
     Some(match sel {
-        Sel::Face { body, index, .. } => match on_picked_face(app, k, sel) {
+        Sel::Face { body, index, .. } => match on_picked_face(app, k, sel).filter(|_| false) {
             Some(point) => json!({"face": {"body": body, "index": index, "point": at(&point)}}),
             None => json!({"face": at(&leader_end(app, k, sel)?)}),
         },
