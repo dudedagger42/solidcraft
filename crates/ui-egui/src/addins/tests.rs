@@ -1252,7 +1252,7 @@ fn cancel_in_preferences_takes_back_the_addins_choices() {
     chosen.developer_addins = true;
     chosen.addins.insert("trial".into(), settings::PerAddin { enabled: false, ..Default::default() });
     h.app.addins.settings = chosen;
-    crate::prefs_window::close(&mut h.app, true);
+    crate::prefs_window::close(&mut *h.app, true);
     assert_eq!(kept(&h), (false, true));
 
     for (script, developer) in [(false, true), (true, false)] {
@@ -1261,7 +1261,7 @@ fn cancel_in_preferences_takes_back_the_addins_choices() {
         h.frames(2);
         h.app.addins.settings.developer_addins = false;
         h.app.scripted_input = script;
-        crate::prefs_window::close(&mut h.app, true);
+        crate::prefs_window::close(&mut *h.app, true);
         assert_eq!(kept(&h), (developer, true), "script: {script}");
     }
     h.app.scripted_input = false;
