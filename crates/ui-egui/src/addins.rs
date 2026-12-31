@@ -7,25 +7,28 @@
 //! in [`settings`].
 //!
 //! Each add-in is one or more workspaces in the workspace menu beside Design, Drawing and Render
-//! ([`workspace`]), with a ribbon of its commands. Leaving one keeps the program for a while; a
-//! running command keeps it alive.
+//! ([`workspace`]), with a ribbon of its commands and docked panels the program describes
+//! ([`panels`]). Leaving one keeps the program for a while; a running command keeps it alive.
 
+mod bridge;
 mod logos;
+mod panels;
 pub(crate) mod settings;
 #[cfg(test)]
 mod tests;
 mod workspace;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use craft_addin_host::craft_channel::Remedy;
 use craft_addin_host::craft_channel::commands::{self, CommandSpec};
 use craft_addin_host::craft_channel::message::core::{self, CapabilityVersion, Product};
 use craft_addin_host::craft_channel::message::{Class, Failure};
-use craft_addin_host::craft_channel::ui as wire;
+use craft_addin_host::craft_channel::ui::{self as wire, ModuleDecl};
 use craft_addin_host::craft_channel::workspace::{self as ws_wire, Workspace};
 use craft_addin_host::{
     AddinProcess, Discovered, Health, HostInfo, Incoming, LaunchSpec, Pending, PinStore, Reason, Status, Supervisor, TrustPolicy, discover,
@@ -33,6 +36,7 @@ use craft_addin_host::{
 use serde_json::{Value, json};
 
 use crate::SolveApp;
+pub(crate) use bridge::Bridge;
 use settings::{Policy, Settings};
 pub(crate) use workspace::{active, active_id, active_label, active_logo, enter, leave, previous_layout_id, ribbon, ribbon_tab, switcher_items};
 
@@ -58,6 +62,13 @@ pub(crate) struct State {
     /// The layout to go back to when leaving could not switch at once (a tool was finishing).
     restore: Option<solidcraft_engine::panels::WorkspaceId>,
     logos: BTreeMap<String, logos::Logo>,
+    bridge: Bridge,
+    /// Why the last start of an add-in failed, until it is started again.
+    failed: BTreeMap<String, Failed>,
+    /// How often an add-in was started: tells one start's panels from the next one's.
+    starts: u64,
+    /// The module ids of add-ins in the window's module runtime.
+    registered: BTreeSet<String>,
     /// Woken from the channel threads when an add-in sends something.
     ctx: Option<egui::Context>,
 }
@@ -68,16 +79,43 @@ struct Running {
     commands: Vec<CommandSpec>,
     /// The workspaces it declares now; empty for the manifest's.
     workspaces: Vec<Workspace>,
-    /// The commands it was asked for and has not answered, by title.
-    commands_running: Vec<(String, Pending)>,
+    panels: Vec<panels::Panel>,
+    /// Intents sent to it.
+    seq: u64,
+    /// What it was asked and has not answered.
+    asked: Vec<Answer>,
+    /// The watchdog's word on a program that does not answer, until it does again.
+    unresponsive: Option<String>,
     /// Why the program is gone, when it is.
     stopped: Option<String>,
     /// When the user left its workspace; `None` while it is open.
     left_at: Option<Instant>,
 }
 
+type Answer = (Asked, Pending);
+
+enum Asked {
+    /// To run a command, by its title.
+    Command(String),
+    /// About a panel: its module.
+    Panel(String),
+}
+
+impl Running {
+    fn command_runs(&self) -> bool {
+        self.asked.iter().any(|(asked, _)| matches!(asked, Asked::Command(_)))
+    }
+}
+
+struct Failed {
+    text: String,
+    /// A developer add-in is not the one the user allowed any more: they may allow this build.
+    changed: bool,
+}
+
 struct Started {
     process: AddinProcess,
+    modules: Vec<ModuleDecl>,
     commands: Vec<CommandSpec>,
     workspaces: Vec<Workspace>,
 }
@@ -231,9 +269,11 @@ fn launch(app: &mut SolveApp, id: &str) {
     let info = host_info(trust_of(&app.addins, Some(&d.dir)), data_dir_of(&app.addins));
     if let Some(error) = &app.addins.pins_unreadable {
         let text = tr!("addins.pins_unreadable", name = &name, error = error);
-        app.set_localized_status(text, true);
+        app.set_localized_status(text.clone(), true);
+        app.addins.failed.insert(id.to_owned(), Failed { text, changed: false });
         return;
     }
+    app.addins.failed.remove(id);
     let (tx, rx) = mpsc::channel();
     let thread_spec = spec.clone();
     let wake = app.addins.ctx.clone();
@@ -247,8 +287,16 @@ fn launch(app: &mut SolveApp, id: &str) {
         Ok(_) => {
             app.addins.starting.insert(id.to_owned(), Starting { spec, name, rx });
         }
-        Err(e) => app.set_localized_status(tr!("addins.could_not_start", name = &name, error = &e.to_string()), true),
+        Err(e) => could_not_start(app, id, &name, &core::Code::Internal.failure(e.to_string())),
     }
+}
+
+/// Tells the user why the add-in did not start, on the status line and in its panels.
+fn could_not_start(app: &mut SolveApp, id: &str, name: &str, failure: &Failure) {
+    let text = tr!("addins.could_not_start", name = name, error = failure.message());
+    app.set_localized_status(text.clone(), failure.class() == Class::Defect);
+    let changed = matches!(failure, Failure::Block { remedy: Some(Remedy::TrustBuild), .. }) && app.addins.settings.developer_addins;
+    app.addins.failed.insert(id.to_owned(), Failed { text, changed });
 }
 
 /// Checks and starts the program, and reads what it declares. Every message it sends later wakes
@@ -263,12 +311,12 @@ fn start_process(spec: &LaunchSpec, info: &HostInfo, wake: Option<egui::Context>
     let commands = if granted(commands::NAME, commands::MAJOR) { ask::<commands::List>(&process, commands::LIST)?.commands } else { Vec::new() };
     let mut workspaces =
         if granted(ws_wire::NAME, ws_wire::MAJOR) { ask::<ws_wire::Workspaces>(&process, ws_wire::LIST)?.workspaces } else { Vec::new() };
-    let modules: Vec<String> = modules.into_iter().map(|m| m.id).collect();
-    if let Some(problem) = workspaces.iter().find_map(|w| w.check(&modules).err()) {
+    let ids: Vec<String> = modules.iter().map(|m| m.id.clone()).collect();
+    if let Some(problem) = workspaces.iter().find_map(|w| w.check(&ids).err()) {
         log::warn!("add-in {}: its workspaces are taken from its manifest: {problem}", process.hello.addin.id);
         workspaces.clear();
     }
-    Ok(Started { process, commands, workspaces })
+    Ok(Started { process, modules, commands, workspaces })
 }
 
 /// One declaration of an add-in that just started.
@@ -288,17 +336,14 @@ fn poll_starting(app: &mut SolveApp) {
         let Some(starting) = app.addins.starting.remove(&id) else { continue };
         match result {
             Ok(started) => adopt(app, &id, starting, started),
-            Err(f) => {
-                let text = tr!("addins.could_not_start", name = &starting.name, error = f.message());
-                app.set_localized_status(text, f.class() == Class::Defect);
-            }
+            Err(f) => could_not_start(app, &id, &starting.name, &f),
         }
     }
 }
 
 /// Takes over a program that started.
 fn adopt(app: &mut SolveApp, id: &str, starting: Starting, started: Started) {
-    let Started { process, commands, workspaces } = started;
+    let Started { process, modules, commands, workspaces } = started;
     // A developer add-in is pinned on its first launch, so the next one is checked against it.
     if let Some(v) = process.verified.as_ref().filter(|v| v.first_use) {
         if let Ok(mut pins) = app.addins.pins.lock() {
@@ -310,15 +355,26 @@ fn adopt(app: &mut SolveApp, id: &str, starting: Starting, started: Started) {
     let mut sup = Supervisor::new(starting.spec, host_info(trust_of(&app.addins, dir.as_deref()), data_dir_of(&app.addins)));
     sup.timeout = START_TIMEOUT;
     sup.adopt(process);
-    let running = Running {
+    let panels = panels::adopt(app, id, &starting.name, modules);
+    let mut running = Running {
         sup,
         name: starting.name,
         commands,
         workspaces,
-        commands_running: Vec::new(),
+        panels,
+        seq: 0,
+        asked: Vec::new(),
+        unresponsive: None,
         stopped: None,
         left_at: Some(Instant::now()),
     };
+    if let Some(p) = running.sup.current() {
+        let describe = |panel: &panels::Panel| {
+            let module = panel.decl.id.clone();
+            (Asked::Panel(module.clone()), p.request(wire::DESCRIBE, &wire::Describe { module }))
+        };
+        running.asked = running.panels.iter().map(describe).collect();
+    }
     app.addins.running.insert(id.to_owned(), running);
     // Its workspace was opened before it was ready.
     if let Some(ws) = app.addins.active.as_ref().filter(|a| a.addin == id).map(|a| a.decl.id.clone()) {
@@ -368,10 +424,11 @@ fn waiting_for(app: &SolveApp, id: &str) -> Option<String> {
     if app.addins.starting.contains_key(id) {
         return Some(tr!("addins.starting_tip", name = &name()));
     }
-    match app.addins.running.get(id) {
-        Some(r) => r.stopped.as_ref().map(|why| tr!("addins.reopen", reason = why)),
-        None => Some(tr!("addins.reopen", reason = &tr!("addins.not_running", name = &name()))),
-    }
+    let why = match app.addins.running.get(id) {
+        Some(r) => r.stopped.clone()?,
+        None => app.addins.failed.get(id).map_or_else(|| tr!("addins.not_running", name = &name()), |failed| failed.text.clone()),
+    };
+    Some(tr!("addins.reopen", reason = &why))
 }
 
 /// Runs one of the add-in's commands; its answer is taken in [`tick`].
@@ -380,7 +437,7 @@ fn run_command(app: &mut SolveApp, id: &str, command: &str) {
     let title = r.commands.iter().find(|c| c.name == command).map_or_else(|| command.to_owned(), |c| c.title.clone());
     let Some(p) = r.sup.current() else { return };
     let pending = p.request(commands::RUN, &commands::Run { name: command.to_owned(), params: json!({}) });
-    r.commands_running.push((title, pending));
+    r.asked.push((Asked::Command(title), pending));
 }
 
 /// Stops the add-in's program off the window thread.
@@ -405,8 +462,9 @@ fn reason_text(reason: &Reason) -> String {
     }
 }
 
-/// Takes what every running add-in sent since the last frame.
-fn tick(app: &mut SolveApp) {
+/// Sends what the user did to every running add-in and takes what it sent since the last frame;
+/// whether it told the user something.
+fn tick(app: &mut SolveApp) -> bool {
     let mut messages = Vec::new();
     for (id, running) in &mut app.addins.running {
         let Some(process) = running.sup.current() else { continue };
@@ -415,11 +473,17 @@ fn tick(app: &mut SolveApp) {
                 Incoming::Notify { method, params } if method == core::LOG => {
                     log::info!("add-in {id}: {}", params.get("message").and_then(Value::as_str).unwrap_or_default());
                 }
+                Incoming::Notify { method, params } if method == wire::SNAPSHOT => match serde_json::from_value(params) {
+                    Ok(snapshot) => panels::accept(&running.panels, snapshot),
+                    Err(e) => log::warn!("add-in {id}: {method} was not read: {e}"),
+                },
                 Incoming::Notify { .. } => {}
                 Incoming::Health(Health::NotResponding(reason)) => {
-                    messages.push((tr!("addins.not_responding", name = &running.name, reason = &reason_text(&reason)), true));
+                    let text = tr!("addins.not_responding", name = &running.name, reason = &reason_text(&reason));
+                    messages.push((text.clone(), true));
+                    running.unresponsive = Some(text);
                 }
-                Incoming::Health(Health::Responsive) => {}
+                Incoming::Health(Health::Responsive) => running.unresponsive = None,
                 Incoming::Refused { method } => log::warn!("add-in {id}: asked for {method}, which it was not granted"),
                 Incoming::Closed { reason } => {
                     let text = match reason {
@@ -431,22 +495,37 @@ fn tick(app: &mut SolveApp) {
                 }
             }
         }
-        let mut waiting = Vec::new();
-        for (title, pending) in std::mem::take(&mut running.commands_running) {
-            match pending.try_take() {
-                None => waiting.push((title, pending)),
-                Some(Ok(_)) => {}
-                // The end of the program is reported once, not once per command.
-                Some(Err(_)) if running.stopped.is_some() => {}
-                Some(Err(f)) => messages
-                    .push((tr!("addins.command_failed", name = &running.name, command = &title, error = f.message()), f.class() == Class::Defect)),
-            }
+        if running.stopped.is_none() {
+            panels::send_input(&running.panels, process, &mut running.seq, &mut running.asked);
         }
-        running.commands_running = waiting;
+        let mut waiting = Vec::new();
+        for (asked, pending) in std::mem::take(&mut running.asked) {
+            let Some(answer) = pending.try_take() else {
+                waiting.push((asked, pending));
+                continue;
+            };
+            let text = match (asked, answer) {
+                (Asked::Command(_), Ok(_)) => continue,
+                (Asked::Panel(module), Ok(answer)) => {
+                    panels::answered(&running.panels, &module, answer);
+                    continue;
+                }
+                // The end of the program is reported once, not once per question.
+                (_, Err(_)) if running.stopped.is_some() => continue,
+                (Asked::Command(title), Err(f)) => {
+                    (tr!("addins.command_failed", name = &running.name, command = &title, error = f.message()), f.class() == Class::Defect)
+                }
+                (Asked::Panel(_), Err(f)) => (tr!("addins.failed", name = &running.name, error = f.message()), f.class() == Class::Defect),
+            };
+            messages.push(text);
+        }
+        running.asked = waiting;
     }
+    let told = !messages.is_empty();
     for (text, error) in messages {
         app.set_localized_status(text, error);
     }
+    told
 }
 
 /// Idle add-ins stop after the grace period, unless a command still runs or the user chose to
@@ -457,7 +536,7 @@ fn stop_idle(app: &mut SolveApp, ctx: &egui::Context) {
         .addins
         .running
         .iter()
-        .filter(|(id, r)| app.addins.settings.of(id).policy == Policy::WhenOpen && r.commands_running.is_empty())
+        .filter(|(id, r)| app.addins.settings.of(id).policy == Policy::WhenOpen && !r.command_runs())
         .filter_map(|(id, r)| r.left_at.map(|t| (id.clone(), idle.saturating_sub(t.elapsed()))))
         .collect();
     let mut next: Option<Duration> = None;
@@ -482,8 +561,14 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
     }
     ensure_scanned(app);
     logos::upload(app, ctx);
+    let starting = app.addins.starting.len();
     poll_starting(app);
     workspace::retry_restore(app, ctx);
-    tick(app);
+    panels::take_input(app);
+    let told = tick(app);
+    // The ribbon and the panels were drawn before this: what changed shows in the next frame.
+    if panels::prepare(app) || told || app.addins.starting.len() != starting {
+        ctx.request_repaint();
+    }
     stop_idle(app, ctx);
 }

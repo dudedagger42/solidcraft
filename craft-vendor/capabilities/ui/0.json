@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "craft:capability/ui/0",
   "title": "ui@0 (draft)",
-  "description": "Add-in panels drawn by the host. Draft: major 0 is not frozen. A module tree is a solidcraft-ui-intent Node (SolidCraft v0.58.0) using only the kinds group, text, readout, action, action_set, separator, value, notice, progress; the host validates it with ui-intent itself.",
-  "x-craft": { "capability": "ui", "major": 0, "minor": 1 },
+  "description": "Add-in panels drawn by the host. Draft: major 0 is not frozen. A module tree is a solidcraft-ui-intent Node (SolidCraft v0.58.0) using only the kinds group, text, readout, action, action_set, separator, value, collection, notice, progress; the host validates it with ui-intent itself. A collection (list, tree or table, since minor 2) is read-only: all of its rows are in the window, nothing is reordered or dragged, and neither rows nor the selection carry actions; the user selects and expands rows.",
+  "x-craft": { "capability": "ui", "major": 0, "minor": 2 },
   "oneOf": [
     { "$ref": "#/$defs/ModulesRequest" },
     { "$ref": "#/$defs/DescribeRequest" },
@@ -73,7 +73,7 @@
         "instance": { "type": "integer", "minimum": 0 },
         "seq": { "type": "integer", "minimum": 0 },
         "node": { "type": "string" },
-        "act": { "description": "ui-intent Act JSON." },
+        "act": { "description": "ui-intent Act JSON: \"activate\", {\"set\": ..}, {\"select\": {\"ids\": [..], \"mode\": \"replace\"}}, {\"expand\": true}." },
         "phase": { "enum": ["live", "commit", "cancel"] }
       }
     },

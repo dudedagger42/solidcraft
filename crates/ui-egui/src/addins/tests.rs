@@ -1,10 +1,11 @@
 //! The add-in host against this test program playing the add-in, and against folders on disk.
 use super::*;
-use craft_addin::{App, Command, Context};
+use craft_addin::{App, Command, Context, node};
 use craft_addin_host::{Transport, TrustSpec};
 use serde_json::json;
 
 use crate::scenario::{Harness, rect_of};
+use crate::ui_intent::{Act, HostInstance, InstanceEpoch, Intent, ModuleId, Node, NodeId, NodeKind, Phase, SelectMode, ValueData};
 
 /// The test below that is not one: it is the add-in's program.
 const ECHO: &str = "addins::tests::the_echo_addin_the_other_tests_start";
@@ -22,14 +23,34 @@ fn echo_spec() -> LaunchSpec {
     }
 }
 
-fn echo() -> App<u32> {
-    App::new("echo", "Echo", "1.2.3", || 0).command(
-        Command::new("say", "Say", "Gives back what it was given."),
-        |count: &mut u32, _: &Context, params: Value| -> Result<Value, Failure> {
-            *count += 1;
-            Ok(json!({"said": params.get("text"), "count": *count}))
-        },
-    )
+#[derive(Default)]
+struct Echo {
+    said: u32,
+    picked: String,
+}
+
+fn echo() -> App<Echo> {
+    App::new("echo", "Echo", "1.2.3", Echo::default)
+        .command(
+            Command::new("say", "Say", "Gives back what it was given."),
+            |echo: &mut Echo, _: &Context, params: Value| -> Result<Value, Failure> {
+                echo.said += 1;
+                Ok(json!({"said": params.get("text"), "count": echo.said}))
+            },
+        )
+        .panel("echo.parts", "Parts", "tool_panel", |echo: &Echo| {
+            let row = |id: &str, name: &str| node::Row::new(id, name).selected(echo.picked == id);
+            let rows = vec![row("echo.parts/list/pin", "Pin"), row("echo.parts/list/plate", "Plate")];
+            let picked = node::body("echo.parts/picked", &format!("picked {}", echo.picked));
+            node::section("echo.parts", None, vec![picked, node::list("echo.parts/list", rows)])
+        })
+        .panel("other.parts", "Not its own", "tool_panel", |_: &Echo| node::body("other.parts", "never shown"))
+        .on_intent(|echo: &mut Echo, _: &Context, _: &str, _: &str, act: &Value, _: &str| {
+            if let Some((rows, node::SelectMode::Replace)) = node::selection(act) {
+                echo.picked = rows.first().copied().unwrap_or_default().to_owned();
+            }
+            Ok(())
+        })
 }
 
 #[test]
@@ -81,9 +102,11 @@ fn found_in(root: &Path) -> Harness {
 
 #[test]
 fn the_echo_addin_starts_answers_and_stops() {
-    let Started { process, commands: declared, workspaces } = start_process(&echo_spec(), &host_info(TrustPolicy::off(), None), None).unwrap();
+    let started = start_process(&echo_spec(), &host_info(TrustPolicy::off(), None), None).unwrap();
+    let Started { process, commands: declared, workspaces, modules } = started;
     assert_eq!(declared.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), ["Say"]);
     assert!(workspaces.is_empty(), "it declares none: the manifest's count");
+    assert_eq!(modules.len(), 2);
     assert_eq!((process.hello.addin.id.as_str(), process.hello.addin.version.as_str()), ("echo", "1.2.3"));
     let run = commands::Run { name: "say".into(), params: json!({"text": "hi"}) };
     assert_eq!(process.call(commands::RUN, &run, START_TIMEOUT).unwrap(), json!({"said": "hi", "count": 1}));
@@ -222,19 +245,13 @@ fn install_three(h: &mut Harness, name: &str) -> PathBuf {
     let ws = json!([{"id": "study", "name": "Design", "ribbon": [
         {"name": "Setup", "groups": [{"name": "Study", "commands": [{"command": "stress", "title": "Stress", "icon": "mesh_body"}]}]},
         {"name": "Solve", "groups": [{"name": "Solve", "commands": [{"command": "solve", "title": "Solve", "icon": "timeline_play"}]}]}],
-        "panels": []}]);
+        "panels": [{"module": "trial.tree", "zone": "left"}, {"module": "trial.sizes", "zone": "left"}, {"module": "trial.log", "zone": "bottom"}]}]);
     let trial = root.join("trial");
     std::fs::create_dir_all(&trial).unwrap();
     image::RgbaImage::from_pixel(64, 64, image::Rgba([40, 120, 220, 255])).save(trial.join("icon.png")).unwrap();
     let available = |dir: &Path| {
-        let spec = LaunchSpec {
-            executable: dir.join("bin/x.exe"),
-            args: vec![],
-            cwd: None,
-            transports: vec![Transport::Local1],
-            scope: None,
-            trust: None,
-        };
+        let spec =
+            LaunchSpec { executable: dir.join("bin/x.exe"), args: vec![], cwd: None, transports: vec![Transport::Local1], scope: None, trust: None };
         Status::Available(spec)
     };
     let blocked = core::Code::PlatformUnsupported.failure("Blocked is not available here: no ARM build yet.");
@@ -313,7 +330,10 @@ fn an_addin_workspace_is_entered_named_and_left_like_the_others() {
     assert_eq!(reply["result"]["workspace"], "addin:trial/study", "{reply}");
     assert_eq!(crate::workspace::where_now(&h.app), ["Setup", "addin:trial/study"]);
     assert_eq!(layout(&h).workspace.0, "addin.trial.study");
-    assert!(layout(&h).instances.is_empty(), "none of Design's panels");
+    let shown = layout(&h);
+    assert_eq!(shown.instances.len(), 3, "the add-in's three panels");
+    assert!(shown.instances.iter().all(|instance| instance.id.0.starts_with("addin.")), "none of Design's panels: {:?}", shown.instances);
+    assert_eq!(shown.columns.len(), 1, "the two on the left share its column");
     assert!(!crate::plugin_workspaces::builtin_available(&h.app, "browser"));
     assert_eq!(crate::plugin_workspaces::panel_access(&h.app, "gears", "sizes"), crate::plugin_workspaces::PanelAccess::Hidden);
     assert!(crate::toolbar::builtin_ribbon_tabs(&h.app).is_empty());
@@ -344,7 +364,7 @@ fn a_command_runs_in_the_addin_and_its_failure_is_shown() {
     stop_idle(&mut h.app, &ctx);
     assert!(h.app.addins.running.contains_key("echo"), "a command is running");
     let deadline = Instant::now() + START_TIMEOUT;
-    while !h.app.addins.running["echo"].commands_running.is_empty() && Instant::now() < deadline {
+    while h.app.addins.running["echo"].command_runs() && Instant::now() < deadline {
         tick(&mut h.app);
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -352,4 +372,183 @@ fn a_command_runs_in_the_addin_and_its_failure_is_shown() {
     assert!(shown.starts_with("Echo: no-such-command failed:"), "{shown}");
     stop_idle(&mut h.app, &ctx);
     assert!(h.app.addins.running.is_empty(), "nothing runs any more");
+}
+
+/// The layout the user gives an add-in's workspace is still there when they come back.
+#[test]
+fn an_addin_workspace_keeps_its_layout_from_one_visit_to_the_next() {
+    use solidcraft_engine::panels::{Layout, LayoutAction, Mutation};
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    let root = install_three(&mut h, "layout");
+    crate::workspace::enter(&mut h.app, "addin:trial/study").unwrap();
+    let layout = |h: &Harness| h.app.panel_runtime.as_ref().unwrap().runtime().layout().layout().clone();
+    let section = layout(&h).sections[0].id.clone();
+    let collapse = Mutation::Collapse { section: section.clone(), collapsed: true };
+    h.app.dispatch_panel_layout(LayoutAction::Apply { expected_revision: None, mutations: vec![collapse] }).unwrap();
+    let arranged = layout(&h);
+    crate::workspace::enter(&mut h.app, "design").unwrap();
+    assert!(layout(&h).instances.iter().all(|instance| !instance.id.0.starts_with("addin.")));
+    crate::workspace::enter(&mut h.app, "addin:trial/study").unwrap();
+    let places = |layout: &Layout| layout.sections.iter().map(|s| (s.id.clone(), s.location.clone(), s.collapsed)).collect::<Vec<_>>();
+    assert!(layout(&h).sections.iter().any(|s| s.id == section && s.collapsed));
+    assert_eq!(places(&layout(&h)), places(&arranged));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// The panels say why they are empty, and offer to start the add-in again.
+#[test]
+fn a_panel_says_why_its_addin_is_not_there() {
+    crate::i18n::install();
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    h.call("ui.resize", json!({"width": 1600, "height": 1000}));
+    let root = install_three(&mut h, "notes");
+    crate::workspace::enter(&mut h.app, "addin:trial/study").unwrap();
+    let deadline = Instant::now() + START_TIMEOUT;
+    while !h.app.addins.starting.is_empty() && Instant::now() < deadline {
+        h.frames(1);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    h.frames(3);
+    let why = h.app.addins.failed.get("trial").map(|f| f.text.clone()).expect("there is no program to start");
+    assert!(why.starts_with("Trial could not start:"), "{why}");
+    assert!(rect_of("addin:restart:trial.tree").is_some(), "Restart is offered");
+    assert!(rect_of("addin:trust:trial.tree").is_none(), "nothing to trust: this is not a changed developer add-in");
+    assert!(waiting_for(&h.app, "trial").is_some_and(|tip| tip.starts_with(&why)));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// Frames of a window in which the echo add-in runs, until `done`.
+fn pump(h: &mut Harness, done: impl Fn(&Harness) -> bool) {
+    let deadline = Instant::now() + START_TIMEOUT;
+    while !done(h) {
+        assert!(Instant::now() < deadline, "the add-in did not answer");
+        panels::take_input(&mut h.app);
+        tick(&mut h.app);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// What the module says now, as JSON.
+fn module_tree(h: &Harness, module: &str) -> Value {
+    let described = h.app.ui_runtime.placement(&h.app, module, None);
+    described.map_or(Value::Null, |d| serde_json::to_value(&d.root).unwrap())
+}
+
+/// A click on a row of an add-in's list goes to the add-in as a selection, shows at once, and is
+/// what the add-in then answers.
+#[test]
+fn picking_a_row_of_an_addins_list_tells_the_addin() {
+    let mut h = Harness::new();
+    adopt_echo(&mut h);
+    assert_eq!(h.app.addins.running["echo"].panels.len(), 1, "a module outside its namespace is left out");
+    assert_eq!(module_tree(&h, "other.parts"), Value::Null);
+    let says = |h: &Harness, text: &str| module_tree(h, "echo.parts").to_string().contains(text);
+    pump(&mut h, |h| says(h, "Plate"));
+    let plate = NodeId::new("echo.parts/list/plate").unwrap();
+    let pick = |instance: u64| Intent {
+        node: plate.clone(),
+        instance: InstanceEpoch { module: "echo.parts".into(), instance },
+        act: Act::Select { ids: vec![plate.clone()], mode: SelectMode::Replace },
+        phase: Phase::Commit,
+    };
+    // As the presenter posts it from the docked panel.
+    let sink = h.app.addins.bridge.0.borrow().input.sink(HostInstance::default());
+    let starts = h.app.addins.starts;
+    sink.post(pick(starts + 1)).unwrap();
+    panels::take_input(&mut h.app);
+    assert!(!says(&h, "\"selected\":true"), "input for another start of the add-in is dropped");
+    sink.post(pick(starts)).unwrap();
+    panels::take_input(&mut h.app);
+    assert!(says(&h, "\"selected\":true") && !says(&h, "picked echo.parts/list/plate"), "shown before the add-in answers");
+    pump(&mut h, |h| says(h, "picked echo.parts/list/plate"));
+    assert!(says(&h, "\"selected\":true"));
+    stop(&mut h.app, "echo");
+}
+
+/// The SDK's builders and this SolidCraft's ui-intent agree on every wire kind.
+#[test]
+fn sdk_trees_are_valid_ui_intent_nodes() {
+    let m = "echo.panel";
+    let rows = |under: &str| {
+        let id = |row: &str| format!("echo.panel/{under}/{row}");
+        vec![
+            node::Row::new(&id("setup"), "Setup").expanded(true).selected(true).badge("2 tools"),
+            node::Row::new(&id("setup/pocket"), "Pocket").depth(1).cells(&["Pocket", "6 mm"]),
+            node::Row::new(&id("drill"), "Drill").disabled("There is no hole."),
+        ]
+    };
+    let tree = node::section(
+        m,
+        Some("Echo"),
+        vec![
+            node::heading("echo.panel/h", "Title"),
+            node::body("echo.panel/b", "Text"),
+            node::readout("echo.panel/r", "Peak", "213 MPa"),
+            node::separator("echo.panel/s"),
+            node::action("echo.panel/a", "Run", "echo.run", None),
+            node::action("echo.panel/d", "Stop", "echo.stop", Some("Nothing is running.")),
+            node::text_field("echo.panel/t", "Name", "x", 1),
+            node::number_field("echo.panel/n", "Force", 10.0, Some("N"), Some(0.0), None, 1),
+            node::choice("echo.panel/c", "Material", &[("steel", "Steel"), ("al", "Aluminium")], "steel", 1),
+            node::list("echo.panel/list", rows("list")),
+            node::tree("echo.panel/tree", rows("tree")),
+            node::table("echo.panel/table", &[("name", "Name"), ("size", "Size")], rows("table")),
+            node::notice("echo.panel/w", "warning", "Coarse mesh"),
+            node::progress("echo.panel/p", "Solving", Some(0.5)),
+        ],
+    );
+    wire::check_tree(m, &tree).unwrap();
+    let root: Node = serde_json::from_value(tree).unwrap();
+    if let Err(errors) = crate::ui_intent::validate(&root) {
+        panic!("{errors:?}");
+    }
+}
+
+#[test]
+fn a_set_or_a_pick_shows_before_the_addin_answers() {
+    let rows = ["a", "b"].map(|row| node::Row::new(&format!("echo.panel/l/{row}"), row)).to_vec();
+    let tree = node::section("echo.panel", None, vec![node::text_field("echo.panel/t", "Text", "", 1), node::list("echo.panel/l", rows)]);
+    let mut root: Node = serde_json::from_value(tree).unwrap();
+    let id = |id: &str| NodeId::new(format!("echo.panel/{id}")).unwrap();
+    assert!(panels::set_value(&mut root, &id("t"), &ValueData::Text("hi".into())));
+    assert!(!panels::set_value(&mut root, &id("none"), &ValueData::Bool(true)));
+    let state = |root: &Node| {
+        let NodeKind::Group { children, .. } = &root.kind else { panic!("{root:?}") };
+        let NodeKind::Value(value) = &children[0].kind else { panic!("{root:?}") };
+        let NodeKind::Collection(list) = &children[1].kind else { panic!("{root:?}") };
+        (value.value.clone(), list.window.rows.iter().map(|row| row.selected).collect::<Vec<_>>())
+    };
+    assert_eq!(state(&root), (ValueData::Text("hi".into()), vec![false, false]));
+    for (row, mode, want) in [
+        ("l/a", SelectMode::Replace, [true, false]),
+        ("l/b", SelectMode::Toggle, [true, true]),
+        ("l/a", SelectMode::Toggle, [false, true]),
+        ("l/a", SelectMode::Replace, [true, false]),
+    ] {
+        assert!(panels::select(&mut root, &[id(row)], mode));
+        assert_eq!(state(&root).1, want, "{row} {mode:?}");
+    }
+    assert!(!panels::select(&mut root, &[id("l/b")], SelectMode::Range), "a range is the add-in's to work out");
+    assert!(!panels::select(&mut root, &[id("l/none")], SelectMode::Replace));
+}
+
+#[test]
+fn snapshots_out_of_order_or_outside_the_profile_are_not_shown() {
+    // The refusal is a catalog sentence: without the catalog it would be its bare id.
+    crate::i18n::install();
+    let mut cache = panels::Cache::new(ModuleId::new("echo.panel").unwrap(), 1);
+    let snap = |seq, root: Value| wire::Snapshot { module: "echo.panel".into(), instance: 1, seq, root };
+    let shown = |cache: &mut panels::Cache| serde_json::to_value(&cache.placed().root).unwrap()["kind"]["text"]["text"]["user"].clone();
+    cache.accept(snap(5, node::body("echo.panel", "new")));
+    cache.accept(snap(3, node::body("echo.panel", "old")));
+    assert_eq!(shown(&mut cache), "new");
+    // Outside the wire profile; then in it, but two nodes with one id, which ui-intent refuses.
+    cache.accept(snap(6, json!({"id": "echo.panel", "kind": {"canvas": {}}})));
+    assert!(shown(&mut cache).as_str().is_some_and(|text| text.contains("canvas")), "{}", shown(&mut cache));
+    cache.accept(snap(7, node::section("echo.panel", None, vec![node::separator("echo.panel/s"), node::separator("echo.panel/s")])));
+    assert!(shown(&mut cache).as_str().is_some_and(|text| text.starts_with("This panel could not be shown")), "{}", shown(&mut cache));
+    cache.accept(snap(8, node::body("echo.panel", "back")));
+    assert_eq!(shown(&mut cache), "back");
 }

@@ -15,7 +15,7 @@ fn stage(name: &str, exe: &str, requires: &[(&str, u32)]) -> PathBuf {
     std::fs::create_dir_all(dir.join("bin")).unwrap();
     std::fs::copy(exe, dir.join("bin/addin.exe")).unwrap();
     let here = craft_addin_host::HostInfo::platform_here();
-    let mut requires: Vec<_> = requires.iter().map(|(n, m)| json!({"name": n, "major": m, "minor": 1})).collect();
+    let mut requires: Vec<_> = requires.iter().map(|(n, m)| json!({"name": n, "major": m, "minor": if *n == "ui" { 2 } else { 1 }})).collect();
     requires.push(json!({"name": "core", "major": 1, "minor": 0}));
     let mut manifest = json!({
         "id": "sample", "name": "Sample", "version": "1.0.0",

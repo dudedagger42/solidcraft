@@ -12,6 +12,9 @@ use super::*;
 
 const VIEWPORT: &str = "solidcraft.panels";
 const MAX_ACTIONS: usize = 16;
+/// What the layout ids of add-in workspaces and the instances of their panels start with.
+pub(super) const ADDIN_PREFIX: &str = "addin.";
+
 const WORKSPACES: [(&str, &str, &str); 5] = [
     ("solidcraft.classic", "Classic", "classic"),
     ("solidcraft.modelling", "Modelling", "modelling"),
@@ -1882,7 +1885,7 @@ struct ProductionServices {
 }
 impl AppPanelServices for ProductionServices {
     fn refresh_workspace(&mut self, workspace: &WorkspaceId) -> PanelResult<()> {
-        let added = ["plugin:", "addin."].iter().any(|prefix| workspace.0.starts_with(prefix));
+        let added = ["plugin:", ADDIN_PREFIX].iter().any(|prefix| workspace.0.starts_with(prefix));
         if !added && !WORKSPACES.iter().any(|(id, _, _)| *id == workspace.0) {
             return Err(error(Rule::Placement, "unregistered application layout workspace"));
         }
@@ -1910,7 +1913,8 @@ struct ProductionLocal {
 impl ProductionLocal {
     fn validate(&self, scope: &LocalScope, instance: &InstanceId) -> PanelResult<()> {
         scope.validate()?;
-        if Product::from_instance(instance).is_err() && !instance.0.starts_with("plugin.") {
+        let added = ["plugin.", ADDIN_PREFIX].iter().any(|prefix| instance.0.starts_with(prefix));
+        if !added && Product::from_instance(instance).is_err() {
             return Err(error(Rule::MissingTarget, "unknown application panel"));
         }
         if scope.workspace != self.workspace || scope.document.as_ref() != Some(&self.document) || scope.viewport != self.viewport {
@@ -2062,7 +2066,7 @@ impl FramePanelContent for ProductionFrame<'_> {
         content: &mut dyn PanelController,
         services: &mut ContentServices<'_>,
     ) -> PanelResult<()> {
-        if context.instance.0.starts_with(super::plugin::PREFIX) {
+        if [super::plugin::PREFIX, ADDIN_PREFIX].iter().any(|prefix| context.instance.0.starts_with(prefix)) {
             return content.render(slot, ui, context, services);
         }
         if slot == ContentSlot::Title {

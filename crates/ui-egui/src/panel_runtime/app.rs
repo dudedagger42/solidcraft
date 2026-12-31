@@ -2162,30 +2162,59 @@ impl AppPanelRuntime {
         Ok(())
     }
 
-    /// Give an add-in's workspace its layout, without the panels of the workspace the user came
-    /// from. A layout the user arranged earlier is kept.
+    /// Give an add-in's workspace its layout: only the add-in's own panels, docked where the
+    /// workspace declares them. A layout the user arranged earlier, in this session or a saved
+    /// one, is kept; declared panels it lacks are added in their zones.
     #[cfg(all(feature = "addins", not(target_arch = "wasm32")))]
-    pub(crate) fn register_addin_workspace(&mut self, id: &WorkspaceId, base: &Layout) -> PanelResult<()> {
+    pub(crate) fn register_addin_workspace(
+        &mut self,
+        id: &WorkspaceId,
+        panels: &[(String, Zone)],
+        bridge: &crate::addins::Bridge,
+    ) -> PanelResult<()> {
         use commands::LayoutCatalogue as _;
-        if self.catalogue.state().summaries().iter().any(|entry| entry.id == *id) {
-            return Ok(());
+        for (module, zone) in panels {
+            let spec = super::addin::registration(module, *zone)?;
+            if self.runtime.layout().registry().get(&spec.kind).is_err() {
+                self.runtime.register_panel(spec, super::addin::binding(module, bridge))?;
+            }
         }
         let registry = self.runtime.layout().registry().clone();
-        let mut layout = base.clone();
-        layout.workspace = id.clone();
-        layout.extent_priority_context = ExtentPriorityContext::default();
-        layout.instances.clear();
-        layout.sections.clear();
-        layout.columns.clear();
-        validate(&layout, &registry)?;
+        let mut fresh = self.runtime.layout().layout().clone();
+        fresh.workspace = id.clone();
+        fresh.extent_priority_context = ExtentPriorityContext::default();
+        fresh.instances.clear();
+        fresh.sections.clear();
+        fresh.columns.clear();
+        let add_missing = |layout: &mut Layout| -> PanelResult<()> {
+            for (module, zone) in panels {
+                let kind = super::addin::kind_for(module)?;
+                if !layout.instances.iter().any(|instance| instance.kind == kind) {
+                    super::addin::dock(layout, &registry, kind, *zone)?;
+                }
+            }
+            normalize_column_widths(layout, &registry)?;
+            validate(layout, &registry)
+        };
+        add_missing(&mut fresh)?;
+        // A layout saved in an earlier session was read before the add-in's panels were known:
+        // read again now, it has them.
+        let remembered = self.catalogue.state().remembered(id).and_then(|stored| decode(stored.bytes(), &registry, &fresh).ok());
         let mut catalogue = commands::InMemoryCatalogue::from_snapshot(&self.catalogue.state().export()?, &registry)?;
-        let preset = crate::plugin_workspaces::identity("addin", &id.0);
-        catalogue.register_builtin(&preset, &LayoutEnvelope::new(layout), &registry)?;
-        catalogue.register_workspace(commands::WorkspaceDescriptor {
-            id: id.clone(),
-            title_key: "ui.plugin_workspace.panel".into(),
-            default_preset: preset,
-        })?;
+        if !self.catalogue.state().summaries().iter().any(|entry| entry.id == *id) {
+            let preset = crate::plugin_workspaces::identity("addin", &id.0);
+            catalogue.register_builtin(&preset, &LayoutEnvelope::new(fresh), &registry)?;
+            catalogue.register_workspace(commands::WorkspaceDescriptor {
+                id: id.clone(),
+                title_key: "ui.plugin_workspace.panel".into(),
+                default_preset: preset,
+            })?;
+        }
+        if let Some(outcome) = remembered.filter(|outcome| outcome.notice.is_none()) {
+            let mut layout = outcome.envelope.layout;
+            add_missing(&mut layout)?;
+            catalogue.remember(&LayoutEnvelope::new(layout), None, &registry)?;
+        }
         let staged = self.catalogue.prepare(catalogue.state().clone())?;
         self.catalogue.publish(staged);
         Ok(())
