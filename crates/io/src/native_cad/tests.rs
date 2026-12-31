@@ -691,6 +691,60 @@ fn freecad_features_rebuild_on_a_base_feature() {
     assert!(m.iter().any(|b| measures(b, 3000.0, [60.0, 0.0, 0.0], [70.0, 10.0, 30.0])), "Bar: {m:?}");
 }
 
+/// #45430: an object hidden in FreeCAD is left out of the history as it is out of the file's solids,
+/// with a warning that names it, and the rest is rebuilt: a body with all its features, and an object
+/// a shown body starts from a copy of. What cannot be rebuilt does not matter in a hidden body.
+#[test]
+fn a_hidden_freecad_body_does_not_cost_the_history() {
+    let names = |d: &NativeDesign| d.doc.features.iter().map(|f| f.name.clone()).collect::<Vec<_>>();
+    let blank = "Blank: hidden in FreeCAD, where a body starts from a copy of it; left out";
+    let d = native_cad_design(&crate::with_hidden_object(BASED_FCSTD, "Stock"), "based.FCStd").unwrap();
+    assert_eq!(names(&d), ["BaseFeature", "PostSketch", "Pad", "HoleSketch", "Pocket", "Bar"]);
+    assert_eq!(d.warnings, ["1 object hidden in FreeCAD was left out: Stock", blank]);
+    assert_eq!(measured(&d).len(), 2);
+    let d = native_cad_design(&crate::with_hidden_object(BASED_FCSTD, "Body"), "based.FCStd").unwrap();
+    assert_eq!(names(&d), ["BaseFeature001", "Bar"]);
+    assert!(d.warnings.contains(&"1 object hidden in FreeCAD was left out: Bracket".to_string()), "{:?}", d.warnings);
+    let both = crate::with_hidden_object(&crate::with_hidden_object(BASED_FCSTD, "Stock"), "Bar");
+    let d = native_cad_design(&both, "based.FCStd").unwrap();
+    assert_eq!(measured(&d).len(), 1);
+    assert!(d.hidden.is_empty());
+
+    let mut history = convert::history("based.FCStd", &crate::with_hidden_object(BASED_FCSTD, "Stock")).unwrap();
+    let id = "fcstd:design:feature#Shell".to_string();
+    history.features.push(serde_json::json!({"id": id, "name": "Shell", "definition": {"operation": {"kind": "shell", "value": {}}}}));
+    history.types.insert(id.clone(), "PartDesign::Thickness".to_string());
+    history.bodies.insert(id.clone(), ("Stock".to_string(), "Stock".to_string()));
+    assert!(design::rebuild(&history, "based.FCStd").is_ok());
+    history.bodies.insert(id, ("Bracket".to_string(), "Body".to_string()));
+    assert!(design::rebuild(&history, "based.FCStd").is_err(), "in the shown body it stops the rebuild");
+}
+
+/// #45430: a sketch of a hidden body that a shown one is made with is kept.
+#[test]
+fn a_hidden_bodys_sketch_stays_where_a_shown_body_uses_it() {
+    let mut history = convert::history("based.FCStd", BASED_FCSTD).unwrap();
+    history.hidden.insert("Holder".to_string());
+    let sketch = history.features.iter().find(|f| f["name"] == "PostSketch").unwrap()["id"].as_str().unwrap().to_string();
+    history.bodies.insert(sketch, ("Holder".to_string(), "Holder".to_string()));
+    let d = design::rebuild(&history, "based.FCStd").unwrap();
+    assert!(d.doc.features.iter().any(|f| f.name == "PostSketch") && d.doc.features.iter().any(|f| f.name == "Pad"));
+}
+
+/// #45430: an object in a hidden part is rebuilt, and its body comes in hidden. A folder hides nothing.
+#[test]
+fn an_object_in_a_hidden_freecad_part_comes_in_hidden() {
+    for (kind, hides) in [("App::Part", true), ("App::DocumentObjectGroup", false)] {
+        for object in ["Bar", "Stock"] {
+            let d = native_cad_design(&crate::in_hidden_container(BASED_FCSTD, kind, object), "based.FCStd").unwrap();
+            assert_eq!(measured(&d).len(), 3, "{kind} {object}");
+            let body = |id: &u64| d.doc.feature(*id).unwrap().body_names.first().cloned();
+            let hidden: Vec<_> = d.hidden.iter().filter_map(body).collect();
+            assert_eq!(hidden, if hides { vec![object.to_string()] } else { Vec::new() }, "{kind} {object}");
+        }
+    }
+}
+
 /// A history that cannot be rebuilt says every feature type that stops it, each with its
 /// features, not only the first: here two types that are not rebuilt, and then a pad with no
 /// profile before one of them, which stops the rebuild first.
