@@ -406,3 +406,166 @@ fn a_part_moved_by_a_parameter_still_follows_it_when_its_joint_goes() {
     run(&mut s, "parameters.change", json!({"name": "len", "expression": "70 mm"}));
     assert!((height(&s) - 70.0).abs() < 1e-6, "B follows len: {}", height(&s));
 }
+
+/// What a joint drive in Assemble mode, and deleting the joint after it, cost with many parts standing by.
+#[test]
+#[ignore = "manual measurement"]
+fn time_a_drive_and_a_delete() {
+    for parts in [100_u64, 1_000, 3_000] {
+        let mut s = crate::session();
+        boxed(&mut s, "Base", json!("root"), [0.0, 0.0, 0.0]);
+        let (_, b) = boxed(&mut s, "B", json!("root"), [30.0, 0.0, 0.0]);
+        let (_, one) = boxed(&mut s, "Part", json!("root"), [0.0, 60.0, 0.0]);
+        let doc = std::sync::Arc::make_mut(&mut s.doc);
+        let first = doc.occurrences.iter().find(|o| o.id == one).unwrap().clone();
+        for k in 1..parts {
+            let mut o = first.clone();
+            o.id = doc.allocate_id().unwrap();
+            o.name = format!("Part:{}", k + 1);
+            o.transform = solidcraft_doc::rigid(cad_values::Vec3::Y * (30.0 * k as f64), cad_values::Vec3::ZERO, cad_values::Vec3::Z, 0.0);
+            doc.occurrences.push(o);
+        }
+        hinge(&mut s, json!(b));
+        run(&mut s, "assemble.begin", json!({}));
+        let ms = |s: &mut Session, command: &str, p: Value| {
+            let start = std::time::Instant::now();
+            run(s, command, p);
+            start.elapsed().as_secs_f64() * 1e3
+        };
+        drive(&mut s, 5.0);
+        let mut drives: Vec<f64> =
+            (1..=11).map(|k| ms(&mut s, "joint.drive", json!({"joint": "Hinge", "value": 5.0 + 3.0 * f64::from(k)}))).collect();
+        drives.sort_by(f64::total_cmp);
+        run(&mut s, "assemble.finish", json!({}));
+        let mut deletes = Vec::new();
+        for _ in 0..5 {
+            deletes.push(ms(&mut s, "joint.delete", json!({"joint": "Hinge"})));
+            run(&mut s, "edit.undo", json!({}));
+        }
+        deletes.sort_by(f64::total_cmp);
+        println!(
+            "TIME parts={parts} drive median={:.1} min={:.1} max={:.1} ms; delete median={:.1} ms",
+            drives[5], drives[0], drives[10], deletes[2]
+        );
+    }
+}
+
+/// B was moved by `len`, then driven on its hinge: it still follows `len`, with the drive recorded in
+/// Assemble mode, and with the hinge deleted after a drive outside it.
+#[test]
+fn a_part_moved_by_a_parameter_still_follows_it_after_a_drive() {
+    let mut failed = Vec::new();
+    for assembling in [true, false] {
+        let mut s = crate::session();
+        boxed(&mut s, "Base", json!("root"), [0.0, 0.0, 0.0]);
+        let (_, b) = boxed(&mut s, "B", json!("root"), [30.0, 0.0, 0.0]);
+        run(&mut s, "parameters.add", json!({"name": "len", "expression": "50 mm"}));
+        run(&mut s, "component.capture_position", json!({"moves": [{"occurrence": b, "translate": [0, 0, "len"]}]}));
+        let height = |s: &Session| s.doc.occurrences.iter().find(|o| o.id == b).unwrap().transform[3][2];
+        hinge(&mut s, json!(b));
+        if assembling {
+            run(&mut s, "assemble.begin", json!({}));
+        }
+        drive(&mut s, 60.0);
+        if assembling {
+            run(&mut s, "assemble.finish", json!({}));
+        }
+        run(&mut s, "joint.delete", json!({"joint": "Hinge"}));
+        assert!((height(&s) - 50.0).abs() < 1e-6, "B is at len: {}", height(&s));
+        run(&mut s, "parameters.change", json!({"name": "len", "expression": "70 mm"}));
+        if (height(&s) - 70.0).abs() > 1e-6 {
+            failed.push(format!("assembling {assembling}: len is 70 and B is at {}", height(&s)));
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// B hangs on a copy that a pattern of components made: when the pattern goes, and its copies and the
+/// hinge with it, B stays where the hinge has carried it since the capture.
+#[test]
+fn a_part_stays_when_the_pattern_whose_copy_holds_it_goes() {
+    let mut failed = Vec::new();
+    for way in ["timeline", "selection"] {
+        let mut s = crate::session();
+        boxed(&mut s, "Base", json!("root"), [0.0, 0.0, 0.0]);
+        let (_, post) = boxed(&mut s, "Post", json!("root"), [0.0, 60.0, 0.0]);
+        let (_, b) = boxed(&mut s, "B", json!("root"), [30.0, 120.0, 0.0]);
+        let made = run(&mut s, "solid.pattern.rectangular", json!({"occurrences": [[post]], "dir1": [0, 1, 0], "count1": 2, "spacing1": 60}));
+        let copy =
+            s.doc.occurrences.iter().find(|o| o.id != post && o.component == s.doc.occurrences.iter().find(|o| o.id == post).unwrap().component);
+        let copy = copy.unwrap_or_else(|| panic!("the pattern made a copy: {made}")).id;
+        let pattern = s.doc.features.last().unwrap().id;
+        let at = json!({"occurrence": copy, "point": [25, 130, 4], "z": [0, 0, 1]});
+        run(&mut s, "joint.as_built", json!({"type": "revolute", "name": "Hinge", "a": copy, "b": b, "at": at}));
+        drive(&mut s, 90.0);
+        run(&mut s, "component.capture_position", json!({}));
+        drive(&mut s, 120.0);
+        let place = |s: &Session| s.doc.occurrences.iter().find(|o| o.id == b).unwrap().transform;
+        let before = place(&s);
+        if way == "timeline" {
+            run(&mut s, "timeline.delete", json!({"feature": pattern}));
+        } else {
+            run(&mut s, "selection.delete", json!({"items": [{"type": "occurrence", "id": post}]}));
+        }
+        assert!(s.doc.assembly.joints.is_empty(), "{way}: the hinge goes with the copy");
+        for (when, now) in [("at once", place(&s)), ("opened again", place(&reopened(&s)))] {
+            if solidcraft_doc::joints::placement_moved(&before, &now) {
+                failed.push(format!("{way}, {when}: B was at {before:?} and is at {now:?}"));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// B was moved into place, a slot cut across A and B, and a parameter has turned B on its hinge since
+/// the hinge was captured: the slot stays in B when the hinge goes.
+#[test]
+fn a_cut_after_a_parts_older_move_stays_when_a_joint_turned_by_a_parameter_goes() {
+    let mut s = crate::session();
+    boxed(&mut s, "A", json!("root"), [0.0, 0.0, 0.0]);
+    boxed(&mut s, "B", json!("root"), [25.0, 0.0, 0.0]);
+    for (command, params) in [
+        ("assemble.begin", json!({})),
+        ("occurrence.drag", json!({"occurrence": "B:1", "at": [35, 10, 20], "point": [40, 10, 20]})),
+        ("assemble.finish", json!({})),
+        ("component.activate", json!({"component": "A"})),
+        ("sketch.create", json!({"plane": {"x_dir": [1, 0, 0], "y_dir": [0, 1, 0], "origin": [0, 0, 20]}, "name": "CutSketch"})),
+        ("sketch.rectangle.two_point", json!({"p0": [5, 5], "p1": [45, 15]})),
+        ("sketch.finish", json!({})),
+        ("solid.extrude", json!({"sketch": "CutSketch", "distance": 5, "direction": "negative", "operation": "cut", "targets": ["A", "B"]})),
+        ("component.activate", json!({"component": "root"})),
+        ("parameters.add", json!({"name": "turn", "expression": "0 deg"})),
+    ] {
+        run(&mut s, command, params);
+    }
+    let volume = |s: &mut Session| run(s, "inspect.measure", json!({"bodies": ["B"]}))["bodies"][0]["volume_mm3"].as_f64().unwrap();
+    let at = json!({"occurrence": "A:1", "point": [25, 10, 4], "z": [0, 0, 1]});
+    run(&mut s, "joint.as_built", json!({"type": "revolute", "name": "Hinge", "a": "A:1", "b": "B:1", "at": at}));
+    let id = s.doc.assembly.joints[0].id;
+    run(&mut s, "component.capture_position", json!({"joints": [{"joint": id, "values": [0], "exprs": ["turn"]}]}));
+    run(&mut s, "parameters.change", json!({"name": "turn", "expression": "60 deg"}));
+    let before = volume(&mut s);
+    run(&mut s, "joint.delete", json!({"joint": "Hinge"}));
+    let after = volume(&mut s);
+    assert!((before - 7250.0).abs() < 1e-6 && (after - 7250.0).abs() < 1e-6, "B had {before} and has {after} mm³");
+}
+
+/// The hinge was captured at 90 degrees; with the timeline rolled back before that it is driven to 30
+/// and deleted. Rolled to the end again, B is not turned by both.
+#[test]
+fn a_joint_deleted_while_rolled_back_does_not_add_its_moves_up() {
+    let mut s = crate::session();
+    boxed(&mut s, "Base", json!("root"), [0.0, 0.0, 0.0]);
+    let (_, b) = boxed(&mut s, "B", json!("root"), [30.0, 0.0, 0.0]);
+    hinge(&mut s, json!(b));
+    drive(&mut s, 90.0);
+    run(&mut s, "component.capture_position", json!({}));
+    let last = s.doc.features.len() - 1;
+    run(&mut s, "timeline.roll_to", json!({"position": last}));
+    drive(&mut s, 30.0);
+    run(&mut s, "joint.delete", json!({"joint": "Hinge"}));
+    run(&mut s, "timeline.roll_to", json!({}));
+    let m = s.doc.occurrences.iter().find(|o| o.id == b).unwrap().transform;
+    let angle = m[0][1].atan2(m[0][0]).to_degrees();
+    assert!((angle - 30.0).abs() < 1e-6 || (angle - 90.0).abs() < 1e-6, "B is turned by {angle} degrees");
+}
