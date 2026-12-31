@@ -4466,6 +4466,49 @@ fn balloon_tool_points_a_balloon_at_the_part_clicked_and_stays_in_hand() {
     finish_leaves(&mut h, crate::drawing_workspace::placing_balloon);
 }
 
+/// #45618: the side of a part with rounded corners is drawn by the outline of its corner alone. The
+/// Balloon tool shades it and takes it as the edge it traces, so the balloon is on that part and its
+/// leader ends on the line clicked. A round pin's outline traces no edge, and is still passed over.
+#[test]
+fn balloon_tool_takes_the_outline_of_a_rounded_corner_as_the_edge_it_traces() {
+    use crate::drawing_workspace::edge_pick::{Shape, hovered_shape};
+    let (mut h, part) = ballooned_plate();
+    h.app.run("component.activate", json!({"component": "Part"})).unwrap();
+    let corners = json!([[0, 0, 10], [100, 0, 10], [0, 80, 10], [100, 80, 10]]);
+    h.app.run("solid.fillet", json!({"edges": corners, "radius": 6})).unwrap();
+    h.app.run("solid.cylinder", json!({"radius": 10, "height": 20, "base": [160, 40, 0], "body_name": "Pin"})).unwrap();
+    h.app.run("component.activate", json!({"component": 0})).unwrap();
+    settle(&mut h);
+    // The view's centre is now the middle of both, x = 85: the plate runs from 97.5 to 147.5 on
+    // paper, the pin from 172.5 to 182.5.
+    for (x, body) in [(97.5, "Plate"), (147.5, "Plate"), (172.5, "Pin"), (182.5, "Pin")] {
+        let line = h.app.run("drawing.scene.line", json!({"sheet": "Sheet 1", "point_mm": [x, 180], "band_mm": 0.1})).unwrap();
+        assert_eq!((&line["line"]["source"]["kind"], &line["line"]["body"]), (&json!("silhouette"), &json!(body)), "at {x}: {line}");
+    }
+    assert!(crate::drawing_workspace::start(&mut h.app, "drawing.balloon"));
+    h.frames(4);
+    for (side, x) in [(97.5_f32, 0.0), (147.5, 100.0)] {
+        let paper = crate::scenario::rect_of("sheet:paper").unwrap();
+        let at = [paper.left() + paper.width() * side / 420.0, paper.bottom() - paper.height() * 180.0 / 297.0];
+        h.step(&json!({"move": at})).unwrap();
+        h.frames(2);
+        assert!(matches!(hovered_shape(&h.app), Some(Shape::Straight(_))), "shaded before the click: {:?}", hovered_shape(&h.app));
+        let before = h.app.session.drawing("drawing.inspect").unwrap().balloons.len();
+        click_paper(&mut h, side, 180.0);
+        assert!(crate::drawing_workspace::balloon::has_pick(&h.app), "the side at {side} is picked");
+        click_paper(&mut h, side, 150.0);
+        let balloons = h.app.session.drawing("drawing.inspect").unwrap().balloons.clone();
+        assert_eq!(balloons.len(), before + 1, "and the next click places a balloon");
+        assert_eq!((balloons[before].edge.body.as_str(), balloons[before].edge.path.as_slice()), ("Plate", [part].as_slice()));
+        let id = solidcraft_engine::doc::ids::encode(balloons[before].id);
+        let read = h.app.run("drawing.balloon.inspect", json!({"balloon": id})).unwrap();
+        assert_eq!((&read["status"], &read["item"]), (&json!("ok"), &json!("1")), "{read}");
+        assert!((number(&read["point"][0]) - x).abs() < 1e-6, "the leader ends on that side: {read}");
+    }
+    click_paper(&mut h, 172.5, 180.0);
+    assert!(!crate::drawing_workspace::balloon::has_pick(&h.app), "a whole cylinder's outline traces no edge");
+}
+
 /// In a drawing of a plain part, with no components, the Balloon tool refuses the edge at the first
 /// click, in plain words, and keeps no pick (#25430's hands-on check): before, it took the click and
 /// the engine refused at the second click in its own words. Nothing changes, so undo still takes the

@@ -60,6 +60,9 @@ pub(super) enum Want {
     /// The nearest of a view that can be cut, as the sheet shows it: none of a section that shows its cut
     /// face alone, which may lie over the view it cuts ([`drawing_scene::line_shown_to_cut_at`]).
     ToCut,
+    /// The nearest, an outline taken as the edge it traces ([`Picked::traced_edge`]) where it traces
+    /// one: a rounded corner seen side on is drawn by its outline alone (#45618).
+    Traced,
 }
 
 /// A line picked on a view: what drew it, how the drawing commands name that, and its shape on
@@ -324,6 +327,13 @@ pub(super) fn pick_want(app: &mut SolveApp, sheet: u64, point: Vec2, band: f64, 
         Want::ToCut => {
             let line = drawing_scene::line_shown_to_cut_at(&mut app.session, sheet, point, band);
             return Ok(line.map_err(|error| error.to_string())?.map(picked));
+        }
+        Want::Traced => {
+            let hit = pick(app, sheet, point, band, draw)?;
+            return Ok(hit.map(|(view, line)| {
+                let line = with_traced(app, view, with_outline(app, view, line), point);
+                (view, line.traced_edge().unwrap_or(line))
+            }));
         }
         Want::Centre => {}
     }
