@@ -137,6 +137,18 @@ pub fn intersections_within(x: &Shape, y: &Shape, tol: f64) -> Vec<Vec2> {
     }
 }
 
+/// Where the copies of two curves of an offset that follow one another meet, carried on past their
+/// ends; each line runs the way the chain does. Two lines that turn back on each other have no such
+/// point, though rounding can put a crossing far outside the sketch (#45691): their copies lie on
+/// either side of the turn, and a round joins them.
+#[must_use]
+pub fn copies_meet(first: &Shape, second: &Shape) -> Vec<Vec2> {
+    match (*first, *second) {
+        (Shape::Line { a, b }, Shape::Line { a: c, b: d }) if cad_geom::offset_notch::turns_back([a, b], [c, d]) => Vec::new(),
+        _ => intersections(first, second),
+    }
+}
+
 /// Where the copies of two curves that run almost smoothly into each other touch, missing by no
 /// more than `tol` ([`intersections_within`]): only within half the way from their corner to the
 /// far end of either. `first` starts at `starts` and ends at the corner, `second` starts there and

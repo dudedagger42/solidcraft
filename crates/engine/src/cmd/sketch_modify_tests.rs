@@ -7357,6 +7357,30 @@ fn offset_of_a_chain_that_turns_back_on_itself_rounds_the_turn() {
     }
 }
 
+/// Without a round at the turn there is nothing to join the copies by, as with exactly parallel
+/// lines: a chain whose ends are a hair apart there, and an offset whose outline is moved into such
+/// a turn. The move put the corner 360 000 km away before.
+#[test]
+fn an_offset_without_a_round_is_refused_where_its_chain_turns_back() {
+    let outline = |last: &[[f64; 2]], closed: bool| {
+        let mut s = new_sketch();
+        let mut points = vec![[0.0, 0.0], [12.0, 0.0], [12.0, 25.0], [10.0, 25.0], [10.0, 0.5], [9.5, 0.5], [9.5, 0.0]];
+        points.extend(last);
+        run(&mut s, "sketch.line", json!({"points": points, "closed": closed}));
+        s
+    };
+    let offset = json!({"curves": ["l1"], "distance": 0.3, "flip": true, "chain": true});
+    for off in [0.0, 1e-11] {
+        let mut s = outline(&[[6.0, off], [-5e-6, 0.0]], false);
+        let e = s.execute("sketch.offset", &offset).unwrap_err().to_string();
+        assert!(e.contains("the offset curves no longer meet"), "off by {off}: {e}");
+        let mut s = outline(&[[6.0, -1.0]], true);
+        run(&mut s, "sketch.offset", offset.clone());
+        let e = s.execute("sketch.move_point", &json!({"point": "l7.end", "to": [6.0, off]})).unwrap_err().to_string();
+        assert!(e.contains("the offset curves no longer meet"), "moved, off by {off}: {e}");
+    }
+}
+
 /// A 26 x 14 mm outline with a slot in its top, 4 mm wide, from (15, 14) down to y = 5, its other
 /// shoulder at `left`: the lines l1 to l8.
 fn slotted_plate(left: f64) -> Session {
