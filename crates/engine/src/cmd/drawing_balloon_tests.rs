@@ -730,6 +730,52 @@ fn a_balloon_on_an_exploded_view_ends_where_the_view_draws_its_edge() {
     ends_near(&run(&mut s, INSPECT, json!({"balloon": added["balloon"]})), [65.0, 0.0, 0.0]);
 }
 
+/// #45618: a rounded corner's outline in an exploded view traces the edge where the view draws its
+/// part, not where the design has it, so a balloon can be placed on the moved part's side too.
+#[test]
+fn an_outline_in_an_exploded_view_traces_the_edge_where_the_view_draws_it() {
+    let (mut s, [first, second]) = crate::drawing_scene::tests::two_cubes();
+    run(&mut s, "solid.fillet", json!({"edges": [[0, 0, 5], [10, 0, 5], [0, 10, 5], [10, 10, 5]], "radius": 2}));
+    run(&mut s, "explode.create", json!({"name": "Apart", "moves": [{"occurrence": second, "translate": [30, 0, 0]}]}));
+    run(&mut s, "drawing.create", json!({}));
+    let p = json!({"sheet": "Sheet 1", "view": "front", "scale": "1:1", "position_mm": [150, 150], "exploded": "Apart"});
+    let view = run(&mut s, "drawing.view.base", p)["view"].as_str().unwrap().to_string();
+    // The view shows 0 to 70 along X: the first cube's left side is at 115 on paper, the moved one's at 175.
+    for (at, occurrence, x) in [(115.0, first, 0.0), (175.0, second, 60.0)] {
+        let line = run(&mut s, "drawing.scene.line", json!({"sheet": "Sheet 1", "point_mm": [at, 150], "band_mm": 0.1}))["line"].clone();
+        assert_eq!((&line["source"]["kind"], &line["occurrence"]), (&json!("silhouette"), &json!([occurrence])), "{line}");
+        let face = line["source"]["face"].as_u64().unwrap() as usize;
+        let [a, b] = [145.0, 155.0].map(|y| cad_values::Vec2::new(at, y));
+        let stroke = [cad_values::Seg2::Line { a, b }];
+        let id = ids::decode(&view).unwrap();
+        let on = cad_values::Vec2::new(at, 150.0);
+        let edge = crate::cmd::drawing_traced_edge(&s, id, "Cube", face, &[occurrence], &stroke, on, false).expect("the edge it traces");
+        let picked = json!({"body": "Cube", "index": edge, "path": [occurrence]});
+        let added = run(&mut s, ADD, json!({"view": view, "edge": picked, "at": [0, -40]}));
+        assert!((added["point"][0].as_f64().unwrap() - x).abs() < 1e-6, "the leader ends on the side clicked: {added}");
+    }
+}
+
+/// #45618: what an outline traces is read as the pointer moves over a view of the parts as they are
+/// placed, cut or not, and over an exploded one, but not over a section of an exploded one.
+#[test]
+fn an_outline_is_not_traced_on_hover_in_a_section_of_an_exploded_view() {
+    let (mut s, [_, second]) = crate::drawing_scene::tests::two_cubes();
+    run(&mut s, "explode.create", json!({"name": "Apart", "moves": [{"occurrence": second, "translate": [30, 0, 0]}]}));
+    run(&mut s, "drawing.create", json!({}));
+    for (exploded, across, traced) in [(false, 45, true), (true, 75, false)] {
+        let mut p = json!({"sheet": "Sheet 1", "view": "front", "scale": "1:1", "position_mm": [150, 150]});
+        if exploded {
+            p["exploded"] = json!("Apart");
+        }
+        let front = run(&mut s, "drawing.view.base", p)["view"].clone();
+        let line = json!({"kind": "full", "points": [[-5, 5], [across, 5]], "arrows": "left"});
+        let section = run(&mut s, "drawing.view.section", json!({"parent": front, "line": line, "place": {"at": [150, 80]}}))["view"].clone();
+        let hovers = |view: &Value| crate::drawing_view::traces_on_hover(&s, ids::decode(view.as_str().unwrap()).unwrap());
+        assert_eq!((hovers(&front), hovers(&section)), (true, traced), "exploded: {exploded}");
+    }
+}
+
 /// The balloon's group in the reply of `drawing.scene` for the first sheet (`Null` when it isn't
 /// drawn), and the reply's word on it (`Null` when it isn't listed).
 fn on_sheet(s: &mut Session, balloon: &str) -> (Value, Value) {

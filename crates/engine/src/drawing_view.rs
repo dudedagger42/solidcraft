@@ -724,6 +724,22 @@ impl Choice {
     }
 }
 
+/// Whether reading what view `view` of the open drawing draws evaluates the design
+/// ([`Choice::evaluates`]): not something to do as the pointer moves over it.
+pub fn evaluates(s: &Session, view: u64) -> bool {
+    let drawn = s.drawing("drawing.inspect").ok().and_then(|d| d.resolve_view(view).ok());
+    drawn.is_some_and(|view| ViewSessions::new(s).choice(&view).evaluates())
+}
+
+/// Whether what an outline of view `view` of the open drawing traces can be read as the pointer moves
+/// over it (#45618): not where that evaluates the design ([`Choice::evaluates`]), nor on a section of
+/// parts drawn moved, which cuts every one of them again. A click reads it either way.
+pub fn traces_on_hover(s: &Session, view: u64) -> bool {
+    let Some(view) = s.drawing("drawing.inspect").ok().and_then(|d| d.resolve_view(view).ok()) else { return false };
+    let choice = ViewSessions::new(s).choice(&view);
+    !choice.evaluates() && (view.cut.is_none() || choice.is_placed())
+}
+
 /// A copy of the design a view draws from ([`copy_for`]), and the features it fails to build, in its
 /// configuration row or with its threads as symbols, that the design builds, each as `name: error`,
 /// as `config.activate` says them.
