@@ -387,8 +387,8 @@ along their junction, from the inner bend line out to the nearer stretch's far e
 pattern and the DXF: a blank still joined there cannot be folded. Stretches that bend alike stay one
 piece, also at different heights, unless that segment asks for a `tear`, which is the junction's own
 cut. Two flanges made side by side on one edge as features of their own are parted the same way where
-their side, angle, radius or bend line differs. With a `tear` bend relief they are parted in any case:
-each is torn along the line where they meet, which is one cut.
+their side, angle, radius or bend line differs. If either has a `tear` bend relief they
+are parted in any case, by one cut along the line where they meet.
 Stretches at different angles have different setbacks, so their bend lines are offset: the cut starts
 at the inner of the two, so it covers the strip between the bend lines, over which the folded part
 separates. Its outer end is the nearer far edge: past that only the longer stretch's material
