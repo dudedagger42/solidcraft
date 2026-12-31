@@ -340,8 +340,7 @@ pub(super) fn take_input(app: &mut SolveApp) {
             trust_this_build(app, &addin);
         }
         if restart {
-            super::stop(app, &addin);
-            super::launch(app, &addin);
+            super::leaving::end(app, super::leaving::Then::Restart(addin));
         }
     }
 }

@@ -4347,6 +4347,12 @@ pub fn request_quit(app: &mut SolveApp) {
     quit_step(app);
 }
 
+/// The user does not quit after all: every design stays as it is.
+pub(crate) fn quit_cancelled(app: &mut SolveApp) {
+    app.docs.quitting = None;
+    crate::linked_source::update_changed(app);
+}
+
 /// Ask about the next design with unsaved changes, or quit when none is left.
 fn quit_step(app: &mut SolveApp) {
     let Some(skip) = app.docs.quitting.clone() else {
@@ -4361,6 +4367,10 @@ fn quit_step(app: &mut SolveApp) {
             app.docs.closing = Some(i);
         }
         None => {
+            // The add-ins end with the window: one with work of its own asks first.
+            if !crate::addins::may_quit(app) {
+                return;
+            }
             // Don't Save means discard: no recovery copy is kept for the next launch either,
             // except the one promised when no dialog could save, which first takes the design
             // as it is now. If that cannot be written, nothing is discarded and the app stays.
@@ -4774,9 +4784,13 @@ pub(crate) fn check_new_or_switch(app: &SolveApp, action: &str, index: Option<&V
 }
 
 /// Refuse a noninteractive quit before changing the active tab or creating a save prompt.
-pub(crate) fn check_quit_without_prompt(app: &SolveApp, force: bool) -> Result<(), String> {
+pub(crate) fn check_quit_without_prompt(app: &mut SolveApp, force: bool) -> Result<(), String> {
     check_noninteractive_idle(app)?;
     if !force {
+        let addins = crate::addins::unsaved(app);
+        if !addins.is_empty() {
+            return Err(format!("add-ins with work to lose: {} Save it there first or use force: true to discard it.", addins.join(" ")));
+        }
         let names: Vec<String> = tabs_info(app).into_iter().filter(|(_, dirty)| *dirty).map(|(name, _)| format!("`{name}`")).collect();
         if !names.is_empty() {
             return Err(format!("designs with unsaved changes: {}; save them first or use force: true to discard them", names.join(", ")));
@@ -5928,8 +5942,7 @@ pub(crate) fn saved_for_close(app: &mut SolveApp) {
     app.docs.busy_close_confirmed = None;
     if app.docs.quitting.is_some() {
         if !saved {
-            app.docs.quitting = None;
-            crate::linked_source::update_changed(app);
+            quit_cancelled(app);
         }
     } else if saved {
         close(app, asked, true);

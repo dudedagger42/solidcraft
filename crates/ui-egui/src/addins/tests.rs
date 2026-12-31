@@ -210,6 +210,84 @@ fn an_idle_addin_stops_unless_it_is_kept() {
     assert!(h.app.addins.running.is_empty());
 }
 
+/// One with work that is not saved, or that is in the middle of something, does not stop for not
+/// being used.
+#[test]
+fn an_idle_addin_with_something_to_lose_is_not_stopped() {
+    let mut h = Harness::new();
+    adopt_echo(&mut h);
+    h.app.addins.settings.idle_minutes = 0;
+    let ctx = h.ctx.clone();
+    let echo = |h: &mut Harness| h.app.addins.running.get_mut("echo").map(|r| (r.unsaved.clone(), r.works())).expect("it still runs");
+    h.app.addins.running.get_mut("echo").unwrap().unsaved = Some("Part.nc".into());
+    stop_idle(&mut h.app, &ctx);
+    assert_eq!(echo(&mut h), (Some("Part.nc".into()), false));
+    h.app.addins.running.get_mut("echo").unwrap().unsaved = None;
+    // Pressed in its panel: what a button there starts is work too.
+    let node = NodeId::new("echo.parts/post").unwrap();
+    let intent = Intent {
+        node,
+        instance: InstanceEpoch { module: "echo.parts".into(), instance: h.app.addins.starts },
+        act: Act::Activate,
+        phase: Phase::Commit,
+    };
+    h.app.addins.bridge.0.borrow().input.sink(HostInstance::default()).post(intent).unwrap();
+    panels::take_input(&mut h.app);
+    let running = h.app.addins.running.get_mut("echo").unwrap();
+    panels::send_input(&running.panels, running.sup.current().unwrap(), &mut running.seq, &mut running.asked);
+    stop_idle(&mut h.app, &ctx);
+    assert_eq!(echo(&mut h), (None, true));
+    pump(&mut h, |h| !h.app.addins.running["echo"].asked_work());
+    stop_idle(&mut h.app, &ctx);
+    assert!(h.app.addins.running.is_empty());
+}
+
+/// Every other way to end it asks first, and "Keep running" puts back what was chosen.
+#[test]
+fn an_addin_with_unsaved_work_is_ended_only_after_a_yes() {
+    crate::i18n::install();
+    let (mut h, root) = addins_page("unsaved");
+    adopt_echo(&mut h);
+    let keep_unsaved = |h: &mut Harness| h.app.addins.running.get_mut("echo").unwrap().unsaved = Some("Part.nc".into());
+    keep_unsaved(&mut h);
+    let answer = |h: &mut Harness, button: &str| {
+        h.frames(2);
+        assert!(h.app.addins.question.is_some(), "it asks");
+        h.step(&json!({"click": {"handle": format!("dialog:{button}")}})).unwrap();
+        h.frames(2);
+        assert!(h.app.addins.question.is_none());
+    };
+    let runs = |h: &Harness| h.app.addins.running.contains_key("echo");
+    let all_ways: [fn(&mut SolveApp); 4] = [
+        |app| leaving::end(app, leaving::Then::Close("echo".into())),
+        |app| leaving::end(app, leaving::Then::Restart("echo".into())),
+        |app| settings::turn_off(app, "echo"),
+        |app| crate::documents::request_quit(app),
+    ];
+    for way in all_ways {
+        way(&mut h.app);
+        assert!(runs(&h), "nothing ends before the answer");
+        answer(&mut h, "Keep running");
+        assert!(runs(&h) && h.app.addins.settings.of("echo").enabled && !h.app.quit_requested);
+    }
+    let refused = h.call("app.quit", json!({"ask": false}));
+    assert!(refused["error"].as_str().is_some_and(|e| e.contains("Part.nc")), "{refused}");
+    leaving::end(&mut h.app, leaving::Then::Close("echo".into()));
+    answer(&mut h, "Stop anyway");
+    assert!(!runs(&h));
+    // Nothing to lose: nothing is asked.
+    adopt_echo(&mut h);
+    leaving::end(&mut h.app, leaving::Then::Close("echo".into()));
+    assert!(!runs(&h) && h.app.addins.question.is_none());
+    adopt_echo(&mut h);
+    keep_unsaved(&mut h);
+    crate::documents::request_quit(&mut h.app);
+    answer(&mut h, "Quit anyway");
+    assert!(h.app.quit_requested);
+    stop(&mut h.app, "echo");
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// An add-in nobody installed is refused before its program runs, and one is let in by the
 /// Developer add-ins switch only.
 #[test]
@@ -421,7 +499,7 @@ fn a_command_runs_in_the_addin_and_its_failure_is_shown() {
     stop_idle(&mut h.app, &ctx);
     assert!(h.app.addins.running.contains_key("echo"), "a command is running");
     let deadline = Instant::now() + START_TIMEOUT;
-    while h.app.addins.running["echo"].command_runs() && Instant::now() < deadline {
+    while h.app.addins.running["echo"].asked_work() && Instant::now() < deadline {
         tick(&mut h.app);
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -1019,7 +1097,7 @@ fn the_camcraft_addin_mills_a_pocket_and_posts_for_the_person_only() {
     }
     let run = |h: &mut Harness, command: &str| {
         run_command(&mut h.app, "camcraft", command);
-        wait(h, command, &|h| !h.app.addins.running["camcraft"].command_runs());
+        wait(h, command, &|h| !h.app.addins.running["camcraft"].asked_work());
         let checks = module_tree(h, "camcraft.checks").to_string();
         assert!(!checks.contains("camcraft.checks/trouble"), "{command}: {checks}");
     };
