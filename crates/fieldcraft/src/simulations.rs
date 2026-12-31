@@ -8,7 +8,7 @@ use fieldcraft_library::geometry::tagged_mesh::TaggedSurface;
 use serde_json::{Map, Value, json};
 
 use crate::schema::Field;
-use crate::{Design, Outcome, Study, task};
+use crate::{Design, Number, Outcome, Study, task};
 
 pub(crate) use air::settled;
 
