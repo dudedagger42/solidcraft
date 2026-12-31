@@ -47,6 +47,7 @@ workspace can be looked at without CamCraft. It is marked "Demo", starts nothing
   before it closes over it, but a crash still loses it: save it as a `.cc` file. A new start of the add-in cannot open an old job yet.
 - One unturned part, one box stock, one end mill, one pocket.
 - The toolpath is a picture only. Drill cycles and tilted moves are refused, not left out.
+- Generate shows in the list of running operations in the view, with an X that stops it. After an hour it is stopped.
 - After Stop, CamCraft may need a moment before it takes the next Generate; it says so itself. If it stays
   busy, use Restart CamCraft.
 

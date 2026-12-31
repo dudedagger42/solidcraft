@@ -397,6 +397,18 @@ fn stop_cancels_the_running_generate_and_nothing_else() {
 }
 
 #[test]
+fn a_generate_that_takes_too_long_is_stopped_and_the_job_stays() {
+    let mut b = Bench::new([Manner { on_generate: OnGenerate::Hang, ..Manner::default() }]);
+    b.set_up();
+    b.state.generate_limit = std::time::Duration::ZERO;
+    let e = b.state.generate(&b.glass).unwrap_err();
+    assert!(text(&e).contains("stopped after"), "{e}");
+    assert_eq!(b.log.calls("notifications/cancelled")[0]["reason"], "it took too long");
+    assert!(b.state.job.session.is_running(), "CamCraft and the job stay");
+    assert_eq!(b.status(), "never");
+}
+
+#[test]
 fn a_verify_that_is_not_ok_keeps_post_shut() {
     let mut b = Bench::new([Manner { not_ok: true, ..Manner::default() }]);
     b.verified();

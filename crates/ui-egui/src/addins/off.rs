@@ -75,6 +75,12 @@ pub(crate) fn overlay_legend(_app: &SolveApp) -> Option<crate::ui_kit::Details> 
     None
 }
 
+pub(crate) fn work(_app: &SolveApp) -> Vec<crate::operations::AddinWork> {
+    Vec::new()
+}
+
+pub(crate) fn cancel_work(_app: &mut SolveApp, _key: &str) {}
+
 pub(crate) fn may_quit(_app: &mut SolveApp) -> bool {
     true
 }

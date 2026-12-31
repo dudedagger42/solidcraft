@@ -134,8 +134,22 @@ enum Cancel {
     DrawingRead,
     /// The request held behind the agent's command that has this [`ControlRequest::serial`].
     AgentQueued(u64),
+    /// What an add-in works on: it is asked to stop.
+    Addin,
     /// A summary row standing for the waiting ones past [`MAX_WAITING_SHOWN`].
     More,
+}
+
+/// What an add-in works on for the user ([`crate::addins::work`]).
+pub(crate) struct AddinWork {
+    pub key: String,
+    pub label: String,
+    /// How far it is, 0 to 1, where the add-in says so.
+    pub fraction: Option<f64>,
+    /// It takes the request to stop.
+    pub stoppable: bool,
+    /// It was asked to stop.
+    pub stopping: bool,
 }
 
 impl Row {
@@ -216,6 +230,13 @@ fn command_name(id: &str) -> String {
 /// The operations under way, oldest first.
 pub fn current(app: &SolveApp) -> Vec<Row> {
     let mut rows = Vec::new();
+    rows.extend(crate::addins::work(app).into_iter().map(|work| Row {
+        steps: work.fraction.map(|f| ((f.clamp(0.0, 1.0) * 100.0) as usize, 100)),
+        percent: true,
+        cancelling: work.stopping,
+        cancel: work.stoppable.then_some(Cancel::Addin),
+        ..Row::new(work.key, work.label)
+    }));
     // The bodies of a design just opened, meshed for the view.
     // The live staged preview already has a cancellable file row.
     if !crate::file_load::browser_preview(app)
@@ -517,6 +538,11 @@ pub fn cancel(app: &mut SolveApp, key: &str) -> Result<(), String> {
     }
     match how {
         Cancel::File => app.file_load.cancel_running(),
+        // The add-in's answer says how it ended.
+        Cancel::Addin => {
+            crate::addins::cancel_work(app, &row.key);
+            return Ok(());
+        }
         Cancel::FileWaiting(serial) => crate::file_load::cancel_waiting(app, serial),
         Cancel::FileQueued(n) => app.file_load.cancel_queued(n),
         // Dropping the job stops its worker; the dialog stays open with its inputs.
