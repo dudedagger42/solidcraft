@@ -217,10 +217,7 @@ impl Assembly<'_> {
                 if let Some(log) = tol_log.take() {
                     made = log.made.into_iter().enumerate().filter(|(i, _)| *i != fi).map(|(_, d)| d).collect();
                 }
-                #[cfg(test)]
-                if MAKE_ALL_AGAIN.with(std::cell::Cell::get) {
-                    made.clear();
-                }
+                made.clear();
                 left_out += 1;
                 continue;
             }
