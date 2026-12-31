@@ -26,7 +26,7 @@
 use std::collections::{HashMap, HashSet};
 
 use cad_geom::loop_cells::loop_cells;
-use cad_geom::path::PathSpan;
+use cad_geom::path::{PathSpan, rotate_about};
 use cad_geom::plane_geom::farthest_from_plane;
 use cad_geom::space_section::span_hull;
 use cad_geom::stepped_lines::hulls_along_one_line;
@@ -141,18 +141,61 @@ struct Link {
     wire: bool,
     /// Whether the curve is one straight piece (a line, or a 3D curve of two points).
     straight: bool,
+    course: Course,
     /// Control points whose hull holds the curve, where it is known by such.
     hull: Option<Vec<[f64; 3]>>,
 }
 
+/// What a curve is between its ends, as far as two of them are told apart by it.
+#[derive(PartialEq)]
+enum Course {
+    /// One straight piece.
+    Line,
+    /// An arc with this middle point.
+    Arc(Vec3),
+    /// The polyline of its hull's points.
+    Points,
+    /// The spline through given points.
+    Through,
+    /// The control point spline of this degree.
+    Control(u8),
+    /// Anything else: never taken for another curve.
+    Other,
+}
+
+impl Course {
+    fn of_wire(w: &Wire) -> Course {
+        if let Some(arc) = &w.arc {
+            Course::Arc(rotate_about(arc.start, arc.center, arc.normal, crate::wire::arc_sweep(arc) / 2.0))
+        } else if w.pts.len() == 2 {
+            Course::Line
+        } else if !w.exact.is_empty() {
+            Course::Other
+        } else if let Some(control) = w.control {
+            Course::Control(control.degree)
+        } else if w.fit.len() >= 3 {
+            Course::Through
+        } else {
+            Course::Points
+        }
+    }
+}
+
 impl Link {
-    /// Whether it runs along `other`, which joins the same two nodes: both are lines, or their
-    /// control points are the same, in either order.
+    /// Whether it is the same curve as `other`, which joins the same two nodes, drawn again either
+    /// way round.
     fn runs_over(&self, other: &Link) -> bool {
-        let (Some(own), Some(theirs)) = (&self.hull, &other.hull) else { return self.straight && other.straight };
-        let near = |(p, q): (&[f64; 3], &[f64; 3])| Vec3::from(*p).dist(Vec3::from(*q)) <= MERGE_TOL;
-        let same = own.len() == theirs.len() && (own.iter().zip(theirs).all(near) || own.iter().zip(theirs.iter().rev()).all(near));
-        same || (self.straight && other.straight)
+        match (&self.course, &other.course) {
+            (Course::Line, Course::Line) => true,
+            (Course::Arc(middle), Course::Arc(its)) => middle.dist(*its) <= MERGE_TOL,
+            (Course::Other, _) => false,
+            (own, its) if own == its => {
+                let (Some(own), Some(its)) = (&self.hull, &other.hull) else { return false };
+                let near = |(p, q): (&[f64; 3], &[f64; 3])| Vec3::from(*p).dist(Vec3::from(*q)) <= MERGE_TOL;
+                own.len() == its.len() && (own.iter().zip(its).all(near) || own.iter().zip(its.iter().rev()).all(near))
+            }
+            _ => false,
+        }
     }
 }
 
@@ -216,8 +259,13 @@ pub(crate) fn find_spatial_3d_loops(sk: &Sketch, plane: Plane, planar: &[Profile
         // A closed curve of the sketch plane (a circle) is a 2D profile of its own.
         if a.dist(b) > MERGE_TOL {
             let straight = matches!(c.kind, crate::model::CurveKind::Line { .. });
+            let course = match (&c.kind, segs.as_slice()) {
+                (crate::model::CurveKind::Line { .. }, _) => Course::Line,
+                (crate::model::CurveKind::Arc { .. }, [arc]) => Course::Arc(lift(cad_geom::sketch::seg_point_at(arc, 0.5))),
+                _ => Course::Other,
+            };
             let spans: Option<Vec<_>> = segs.iter().map(|s| span_hull(&PathSpan::of_sketch(&plane, s))).collect();
-            links.push(Link { a: node(a), b: node(b), id: c.id.clone(), wire: false, straight, hull: spans.map(|s| s.concat()) });
+            links.push(Link { a: node(a), b: node(b), id: c.id.clone(), wire: false, straight, course, hull: spans.map(|s| s.concat()) });
         }
     }
     for w in &sk.wires {
@@ -229,7 +277,15 @@ pub(crate) fn find_spatial_3d_loops(sk: &Sketch, plane: Plane, planar: &[Profile
             continue;
         }
         // A closed wire (its ends one node) is a loop of one curve.
-        links.push(Link { a: node(a), b: node(b), id: w.id.clone(), wire: true, straight: w.pts.len() == 2, hull: wire_hull(w) });
+        links.push(Link {
+            a: node(a),
+            b: node(b),
+            id: w.id.clone(),
+            wire: true,
+            straight: w.pts.len() == 2,
+            course: Course::of_wire(w),
+            hull: wire_hull(w),
+        });
     }
     // Curves hanging off a loop are dropped: a node on one curve end only takes that curve with
     // it, until every node left joins two or more ends.
@@ -352,9 +408,10 @@ pub(crate) fn find_spatial_3d_loops(sk: &Sketch, plane: Plane, planar: &[Profile
         // One loop when every node of the piece joins exactly two curve ends, a network when not.
         let simple = piece.iter().all(|&i| links.get(i).is_some_and(|l| joins.get(l.a) == Some(&2) && joins.get(l.b) == Some(&2)));
         if !simple {
-            // A curve drawn over another is that side once more, not another.
+            // A curve drawn over another is that side once more, not another: a 3D curve stays before
+            // one of the sketch's own, as the planar search has it.
             let mut drawn: HashMap<(usize, usize), Vec<&Link>> = HashMap::new();
-            piece.sort_unstable();
+            piece.sort_unstable_by_key(|&i| (links.get(i).is_some_and(|l| !l.wire), i));
             piece.retain(|&i| {
                 let Some(l) = links.get(i) else { return false };
                 let beside = drawn.entry((l.a.min(l.b), l.a.max(l.b))).or_default();
@@ -364,6 +421,7 @@ pub(crate) fn find_spatial_3d_loops(sk: &Sketch, plane: Plane, planar: &[Profile
                 }
                 new
             });
+            piece.sort_unstable();
             let ends: Vec<(usize, usize)> = piece.iter().filter_map(|&i| links.get(i).map(|l| (l.a, l.b))).collect();
             for cell in loop_cells(&ends, NETWORK_CURVES, NETWORK_CELLS).unwrap_or_default() {
                 let order: Vec<usize> = cell.iter().filter_map(|&k| piece.get(k).copied()).collect();
