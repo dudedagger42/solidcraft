@@ -7506,6 +7506,31 @@ fn construction(s: &mut Session, p: &Value) -> Result<Value> {
     reply(cmd, ConstructionResult { changed: n.0, construction: n.1, sketch: info, param_warnings: Vec::new() })
 }
 
+/// The points a delete of `curves` leaves although no other curve uses them, as they are there on
+/// their own account (#36000): held by a Fix constraint, or projected by a link none of the curves
+/// belongs to. The points `named` in the delete go all the same. A point's `fixed` flag and its
+/// expressions say nothing here: offsets and equation curves set the flag on their own points, and
+/// a shape drawn at expressions has them on its own ends.
+fn points_to_keep(sk: &Sketch, curves: &[usize], named: &[usize]) -> Vec<usize> {
+    let going: std::collections::BTreeSet<&str> = curves.iter().filter_map(|c| sk.curves.get(*c)?.link.as_deref()).collect();
+    let named: std::collections::BTreeSet<usize> = named.iter().copied().collect();
+    let fixed: std::collections::BTreeSet<usize> = sk
+        .constraints
+        .iter()
+        .filter_map(|c| match c.kind {
+            ConstraintKind::Fix { p } => Some(p),
+            _ => None,
+        })
+        .collect();
+    sk.points
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !named.contains(i))
+        .filter(|(i, p)| fixed.contains(i) || p.link.as_deref().is_some_and(|l| !going.contains(l)))
+        .map(|(i, _)| i)
+        .collect()
+}
+
 /// The outer curves and holes of the letters "every profile" takes from `sketch`, when a letter
 /// there has a hole of its own and every profile is the default pick; otherwise none. Read before a
 /// text is broken off, for [`keep_letter_holes`].
@@ -7728,7 +7753,8 @@ pub(super) fn sketch_delete(s: &mut Session, p: &Value) -> Result<Value> {
             sk.curves.iter().map(|c| c.id.clone()).chain(sk.points.iter().map(|q| q.id.clone())).collect::<std::collections::BTreeSet<_>>()
         };
         let held_2d = if sk.wire_constraints.is_empty() { Default::default() } else { flat(sk) };
-        sk.remove_curves(&curves);
+        let keep = points_to_keep(sk, &curves, &points);
+        sk.remove_curves_keeping(&curves, &keep);
         let pidx: Vec<usize> = pids.iter().filter_map(|id| sk.point_index(id)).collect();
         sk.remove_points(&pidx);
         if !held_2d.is_empty() {
