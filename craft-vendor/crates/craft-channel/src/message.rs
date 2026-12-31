@@ -68,8 +68,14 @@ impl Envelope {
         Self::Notify { method: method.to_owned(), params: to_value(params) }
     }
 
+    /// The answer to a request. A method without a result (`null`) answers `{}`, as the schema says:
+    /// a receiver takes `null` for a response without a result.
     pub fn ok(id: u64, result: &impl Serialize) -> Self {
-        Self::Response { id, outcome: Outcome::Result(to_value(result)) }
+        let result = match to_value(result) {
+            Value::Null => Value::Object(Default::default()),
+            result => result,
+        };
+        Self::Response { id, outcome: Outcome::Result(result) }
     }
 
     pub fn err(id: u64, failure: Failure) -> Self {
@@ -616,6 +622,15 @@ mod tests {
         let ready = fixtures("valid").into_iter().find(|(p, _)| p.ends_with("ready-auth.json")).unwrap().1;
         let ready: core::Ready = serde_json::from_value(ready["params"].clone()).unwrap();
         assert!(auth::verify(&token, Role::Host, &na, &nh, &ready.auth.unwrap().proof));
+    }
+
+    #[test]
+    fn a_method_without_a_result_answers_an_empty_object() {
+        for nothing in [Envelope::ok(3, &()), Envelope::ok(3, &Value::Null), Envelope::ok(3, &None::<u8>)] {
+            let (json, _) = nothing.encode().unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(&json).unwrap()["result"], serde_json::json!({}));
+            assert!(Envelope::decode(&json).is_ok());
+        }
     }
 
     #[test]
