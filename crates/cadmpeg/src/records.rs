@@ -32,7 +32,6 @@ pub(crate) fn records_of(
     externals: Option<&crate::creo::Externals>,
 ) -> Result<Read, ExchangeError> {
     decode::hide_binders(&mut ir);
-    decode::hide_storey_copies(&mut ir);
     decode::fold_freecad_bodies(&mut ir);
     // A Creo assembly holds no geometry of its own: its parts are in the files it places.
     let placed_files = externals.is_some() && crate::creo::places_files(&ir);
