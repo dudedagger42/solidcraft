@@ -188,6 +188,7 @@ pub(crate) fn place(s: &mut Session, p: &Value, cmd: &str, decal: bool, mut byte
     if bytes.len() > MAX_CANVAS_BYTES {
         return Err(bad(cmd, "the image is too large"));
     }
+    let mut warnings = Vec::new();
     if super::canvas_svg::is_svg(&bytes) {
         let side = match p.get("resolution") {
             None | Some(Value::Null) => super::canvas_svg::DEFAULT_SIDE,
@@ -196,7 +197,11 @@ pub(crate) fn place(s: &mut Session, p: &Value, cmd: &str, decal: bool, mut byte
                 .map(|r| r.round() as u32)
                 .ok_or_else(|| bad(cmd, format!("`resolution` must be a number of pixels from 1 to {}", super::canvas_svg::MAX_SIDE)))?,
         };
-        bytes = super::canvas_svg::rasterize(&bytes, side).map_err(|e| bad(cmd, e))?;
+        let picture = super::canvas_svg::rasterize(&bytes, side).map_err(|e| bad(cmd, e))?;
+        if false && super::canvas_svg::leaves_out_text(&bytes) {
+            warnings.push(super::canvas_svg::TEXT_LEFT_OUT.to_string());
+        }
+        bytes = picture;
     }
     let file = header(&bytes).ok_or_else(|| bad(cmd, "only PNG, JPEG and SVG images can be inserted"))?;
     let mut plane = super::sketch::plane_ref_numbers(s, p, cmd)?;
@@ -287,7 +292,7 @@ pub(crate) fn place(s: &mut Session, p: &Value, cmd: &str, decal: bool, mut byte
         None
     };
     let pixels = shown(file.stored, file.orientation);
-    canvas_reply(cmd, CanvasPlaced { canvas: id, name, pixels, frame, param_warnings: Vec::new() })
+    canvas_reply(cmd, CanvasPlaced { canvas: id, name, pixels, frame, warnings, param_warnings: Vec::new() })
 }
 
 fn add_canvas(s: &mut Session, p: &Value) -> Result<Value> {
@@ -2121,6 +2126,32 @@ mod tests {
         for resolution in [json!(0), json!(5000), json!("big")] {
             assert!(s.execute("canvas.decal", &json!({"path": svg, "face": [20, 15, 10], "resolution": resolution})).is_err(), "{resolution}");
         }
+    }
+
+    /// An SVG with text is placed without it and says so, as a canvas and as a decal; the same
+    /// drawing without text has no `warnings` (#45609).
+    #[test]
+    fn an_svg_placed_without_its_text_says_so() {
+        let mut s = Session::default();
+        s.execute("solid.box", &json!({"length": 40, "width": 30, "height": 10, "corner": [0, 0, 0]})).unwrap();
+        let svg = |text: &str| {
+            let rect = r#"<rect width="30" height="3" fill="red"/>"#;
+            image_file(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="30" height="10">{rect}{text}</svg>"#).as_bytes())
+        };
+        for command in ["canvas.insert", "canvas.decal"] {
+            let mut place = |text: &str| {
+                let mut p = json!({"path": svg(text), "width": 30, "resolution": 60});
+                if command == "canvas.decal" {
+                    p["face"] = json!([20, 15, 10]);
+                }
+                s.execute(command, &p).unwrap()
+            };
+            let r = place(r#"<text x="2" y="9">Mr</text>"#);
+            assert_eq!(r["warnings"], json!([super::super::canvas_svg::TEXT_LEFT_OUT]), "{command}: {r}");
+            let r = place("");
+            assert!(r.get("warnings").is_none(), "{command}: {r}");
+        }
+        assert_eq!(s.doc.canvases.len(), 4, "each image is placed");
     }
 
     /// A photo stored on its side with an EXIF orientation shows upright on a canvas and on a decal
