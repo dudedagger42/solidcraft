@@ -2115,7 +2115,7 @@ pub(super) fn sketch_on_plane_with_translation(
         s.selection = selection;
     }
     s.sketching_view = Some(sketching_view);
-    s.sketch_entry = Some(SketchEntry { sketch: id, ..before });
+    s.sketch_entry = Some(SketchEntry { sketch: id, created: true, ..before });
     let name = s.doc.feature(id).map(|f| f.name.clone()).unwrap_or_default();
     // Sketching on a face projects the face's edges (unless turned off).
     let face = p.get("plane").and_then(|v| v.get("face")).and_then(vec3);
@@ -2214,7 +2214,9 @@ fn edit_sketch(s: &mut Session, p: &Value) -> Result<Value> {
         let worked = continuing.map_or_else(|| super::working_features(s), |entry| (*entry.working_features).clone());
         let warned = continuing.map_or_else(|| Some(std::sync::Arc::new(WarnedFeature::before(&s.model.results))), |entry| entry.warned.clone());
         let model = continuing.map_or_else(|| restore_marker.map(|_| s.model.state()), |entry| entry.model.clone());
-        s.sketch_entry = Some(SketchEntry { sketch: id, restore_marker, edit_redo_len: Some(s.redo.len()), warned, model, ..entry_point(s, worked) });
+        let created = continuing.is_some_and(|entry| entry.created);
+        s.sketch_entry =
+            Some(SketchEntry { sketch: id, restore_marker, edit_redo_len: Some(s.redo.len()), warned, model, created, ..entry_point(s, worked) });
         if restore_marker.is_some()
             && let Some(index) = s.doc.feature_index(id)
         {
@@ -2251,6 +2253,7 @@ fn entry_point(s: &Session, working_features: std::collections::BTreeSet<u64>) -
         undo_len: s.undo.len(),
         undo_top: s.undo.last().map(|snap| snap.doc.clone()),
         edit_redo_len: None,
+        created: false,
         restore_marker: None,
         model: None,
         pending_moves: s.pending_moves.clone(),
