@@ -215,6 +215,26 @@ fn a_curve_drawn_over_another_in_a_network_is_no_side_of_its_own() {
     assert_eq!(once, vec![vec!["w1", "w2", "w3", "w4"]]);
     sk.wires.push(wire("again", &[bent[2], bent[1], bent[0]]));
     assert_eq!(loops(&sk), once);
+    // The same network with a quarter arc of 20 mm about the origin for that side, and the arc drawn
+    // back over it.
+    let (a, b, c) = (v(20.0, 0.0, 0.0), v(0.0, 20.0, 0.0), v(-5.0, 30.0, 9.0));
+    let mut sk = lines(&[a, b, c, v(30.0, 25.0, -4.0)]);
+    let arc = |id: &str, start: Vec3, end: Vec3, up: f64| {
+        let arc = crate::wire::WireArc { center: v(0.0, 0.0, 0.0), normal: v(0.0, 0.0, up), radius: 20.0, start, end };
+        Wire { arc: Some(arc), ..wire(id, &crate::wire::arc_polyline(&arc, 0.01)) }
+    };
+    sk.wires[0] = arc("w1", a, b, 1.0);
+    sk.wires.push(wire("t1", &[b, v(-20.0, 20.0, 3.0)]));
+    sk.wires.push(wire("t2", &[v(-20.0, 20.0, 3.0), c]));
+    assert_eq!(loops(&sk), once);
+    sk.wires.push(arc("again", b, a, -1.0));
+    assert_eq!(loops(&sk), once);
+    // The control spline on the arc's own three control points runs 1.2 mm beside it: another side.
+    let corner = [a, v(20.0, 20.0, 0.0), b];
+    let control = Some(crate::wire::WireControl { degree: 2 });
+    sk.wires.push(Wire { fit: corner.to_vec(), control, ..wire("beside", &[a, v(15.0, 15.0, 0.0), b]) });
+    let with = |id: &str, other: &str| loops(&sk).iter().filter(|l| l.iter().any(|c| c == id) && !l.iter().any(|c| c == other)).count();
+    assert_eq!((with("w1", "beside"), with("beside", "w1")), (1, 1));
 }
 
 #[test]
