@@ -141,7 +141,9 @@ pub(crate) fn share_catalog(app: &mut crate::SolveApp, tab: Option<u64>, req: &s
 pub fn where_now(app: &crate::SolveApp) -> Vec<&str> {
     let sketching = (app.session.active_sketch.is_some() || app.session.sheet_sketching()) && focused_sketch(app).is_some();
     let tab = crate::addins::ribbon_tab(app).or_else(|| crate::plugin_workspaces::ribbon_tab(app)).unwrap_or(&app.ui.tab);
-    let places = [sketching.then_some("SKETCH"), Some(tab), app.ui.mode_return_tab.as_deref(), Some(current_workspace(app))];
+    // A tool's own ribbon stands over the design's: its tab is not where the user is.
+    let tab = crate::built_in_tools::window::window(app).is_none().then_some(tab);
+    let places = [sketching.then_some("SKETCH"), tab, app.ui.mode_return_tab.as_deref(), Some(current_workspace(app))];
     let mut names: Vec<&str> = Vec::new();
     for name in places.into_iter().flatten() {
         if !name.is_empty() && !names.contains(&name) {
@@ -958,8 +960,9 @@ pub fn starts_a_sketch(app: &crate::SolveApp, id: &str) -> bool {
 /// other tabs to remain usable for the rest of that context. Sketch takes precedence over sheet
 /// metal, and sheet metal over weldments.
 pub fn sync_context(app: &mut crate::SolveApp) {
-    // A plugin or add-in workspace owns the ribbon while it is shown.
-    if crate::plugin_workspaces::active_id(app).is_some() || crate::addins::active(app) {
+    // A plugin, an add-in or a tool with a ribbon of its own has the ribbon while it is shown.
+    let tool = crate::built_in_tools::window::window(app).is_some();
+    if tool || crate::plugin_workspaces::active_id(app).is_some() || crate::addins::active(app) {
         return;
     }
     if sheet_scope(app) {

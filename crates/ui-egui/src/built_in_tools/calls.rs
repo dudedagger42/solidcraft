@@ -318,6 +318,7 @@ mod tests {
         commands: COMMANDS,
         on_by_default: true,
         when_off: "addins.none_match",
+        window: None,
         enter: |_| Ok(()),
         leave: |_| {},
     }];
