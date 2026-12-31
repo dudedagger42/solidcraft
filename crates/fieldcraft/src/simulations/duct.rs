@@ -19,9 +19,13 @@ const STEP: &str = "Duct";
 /// The wall around the air, as an obstacle.
 const WALL: &str = "Wall around the duct";
 
-/// How often the air passes through, and how often its friction reaches the middle: the longer counts.
+/// How often the air passes through, and how often its friction reaches the middle: the longer counts,
+/// but in fast air friction would take hundreds of passes to get there.
 const PASSES: f64 = 3.0;
 const DIFFUSIONS: f64 = 3.0;
+const MOST_PASSES: f64 = 10.0;
+/// From this Reynolds number on the air in a duct may be turbulent.
+const TURBULENT: f64 = 2300.0;
 
 static FORM: &[Field] = &[
     schema::reference("body", "Air in the duct", Collection::Body)
@@ -130,6 +134,23 @@ fn across(result: &FluidResult, frame: &Frame, axis: usize, high: bool) -> Optio
     (cells > 0).then(|| (pressure / f64::from(cells), flow * grid.spacing * grid.spacing))
 }
 
+/// How long the run is, in s.
+fn seconds(plan: &Plan, speed: f64) -> f64 {
+    let pass = plan.length / speed;
+    let friction = DIFFUSIONS * 0.25 * plan.width * plan.width / plan.lattice.viscosity();
+    friction.clamp(PASSES * pass, MOST_PASSES * pass)
+}
+
+/// What the pressure drop is worth.
+fn worth(reynolds: f64) -> &'static str {
+    if reynolds < TURBULENT {
+        "The pressure drop is rough and reads high for a short duct: good for comparing two ducts with the same setup."
+    } else {
+        "The air in this duct may be turbulent, which these cells cannot follow at the wall: the pressure drop may be too high or too low. Do \
+         not choose a fan by it."
+    }
+}
+
 impl Simulation for Duct {
     fn id(&self) -> &'static str {
         "duct"
@@ -167,7 +188,7 @@ impl Simulation for Duct {
     fn steps(&self, design: &Design, setup: &Map<String, Value>) -> Result<Vec<Step>, String> {
         let plan = plan(design, setup)?;
         let speed = air::speed(setup);
-        let seconds = (PASSES * plan.length / speed).max(DIFFUSIONS * 0.25 * plan.width * plan.width / plan.lattice.viscosity());
+        let seconds = seconds(&plan, speed);
         let stream = Stream { axis: plan.axis, forward: plan.forward, speed, sides: "wall", outflow: "uniform" };
         Ok(air::steps(STEP, WALL, &plan.grid, &stream, &plan.lattice, seconds))
     }
@@ -187,7 +208,7 @@ impl Simulation for Duct {
         if !note.is_empty() {
             note.push(' ');
         }
-        note.push_str("The pressure drop is rough and reads high for a short duct: good for comparing two ducts with the same setup.");
+        note.push_str(worth(air::reynolds(air::speed(setup), plan.width)));
         Ok(Shown {
             step: STEP,
             body: text(setup, "body").to_owned(),
@@ -200,5 +221,23 @@ impl Simulation for Duct {
             note: Some(note),
             air: AirSide::Inside,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fast_duct_takes_no_more_than_ten_passes() {
+        let plan = |length: f64, width: f64, speed: f64| {
+            let cell = width / 16.0;
+            let grid = Grid { cell: cell * 1e3, low: [0.0; 3], high: [1.0; 3] };
+            Plan { grid, axis: 0, forward: true, length, width, lattice: air::lattice(speed, width, cell) }
+        };
+        let passes = |length: f64, width: f64, speed: f64| seconds(&plan(length, width, speed), speed) * speed / length;
+        assert!((passes(0.06, 0.01, 0.03) - 3.0).abs() < 1e-9);
+        assert!((passes(0.3, 0.1, 5.0) - 10.0).abs() < 1e-9);
+        assert!(worth(20.0).contains("reads high") && !worth(5000.0).contains("reads high"));
     }
 }

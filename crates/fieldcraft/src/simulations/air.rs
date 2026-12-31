@@ -20,6 +20,9 @@ const LATTICE_VISCOSITY: f64 = 4e-5;
 /// The share of the run at its end that results are averaged over: air behind a blunt part swings.
 const SETTLED: f64 = 0.2;
 
+/// From how many times the real viscosity on a result has little to do with the real air.
+const FAR_OFF: f64 = 5.0;
+
 const DETAIL: &[(&str, &str, f64)] =
     &[("quick", "Quick: 16 cells across", 16.0), ("normal", "Normal: 24 cells across", 24.0), ("fine", "Fine: 32 cells across", 32.0)];
 const DETAIL_CHOICES: &[(&str, &str)] = &[(DETAIL[0].0, DETAIL[0].1), (DETAIL[1].0, DETAIL[1].1), (DETAIL[2].0, DETAIL[2].1)];
@@ -57,6 +60,26 @@ pub(super) fn extent(design: &Design, body: &str) -> Result<[[f64; 3]; 2], Strin
     if (0..3).all(|k| high[k] > low[k]) { Ok([low, high]) } else { Err(format!("{body} has no size.")) }
 }
 
+/// How much the air's speed counts against its friction, for something `size` m large.
+pub(super) fn reynolds(speed: f64, size: f64) -> f64 {
+    speed * size * DENSITY / VISCOSITY
+}
+
+/// The solver's warning in plain words where it is one that air on few cells gives as a rule; any
+/// other as it is.
+pub(super) fn plainly(warning: &str) -> String {
+    let says = |part: &str| warning.contains(part);
+    if says("regularized collision went unstable") {
+        "The cells are coarse for air this fast, so pressure waves may linger in the air around it. A finer detail or slower air is safer.".into()
+    } else if says("lattice Mach number") || says("largest local Mach number") || says("the density varies by") {
+        "The air was calculated a little too compressible, as this quick look does with fast air: pressures may be off by some percent.".into()
+    } else if says("sampled fields exceed") {
+        "Somewhere the air goes faster than this way of calculating is meant for. Do not rely on the numbers without another check.".into()
+    } else {
+        warning.to_owned()
+    }
+}
+
 /// How the lattice runs.
 pub(super) struct Lattice {
     /// The time a step takes, in s.
@@ -70,7 +93,7 @@ pub(super) struct Lattice {
 /// part needs finer cells than there are: it is then taken more viscous.
 pub(super) fn lattice(speed: f64, size: f64, cell: f64) -> Lattice {
     let air = VISCOSITY / DENSITY;
-    let reynolds = speed * size / air;
+    let reynolds = reynolds(speed, size);
     let on_lattice = (LATTICE_VISCOSITY * reynolds * cell / size).clamp(LATTICE_SPEED.0, LATTICE_SPEED.1);
     let step = on_lattice * cell / speed;
     let viscosity = air.max(LATTICE_VISCOSITY * cell * cell / step);
@@ -86,7 +109,8 @@ impl Lattice {
     /// What to say when the air had to be taken more viscous.
     pub fn warning(&self) -> Option<String> {
         (self.thicker > 1.01).then(|| {
-            format!("The cells are too coarse for air this fast: it was calculated as if the air were {:.1} times as viscous.", self.thicker)
+            let far = if self.thicker > FAR_OFF { " That is far from the real air: the result says little about it." } else { "" };
+            format!("The cells are too coarse for air this fast: it was calculated as if the air were {:.1} times as viscous.{far}", self.thicker)
         })
     }
 }
@@ -175,10 +199,12 @@ pub(super) fn mean(result: &FluidResult, value: impl Fn(&Frame) -> f64) -> f64 {
     frames.iter().map(|f| value(f)).sum::<f64>() / frames.len().max(1) as f64
 }
 
-/// The fastest air anywhere, in m/s.
+/// The fastest air anywhere, in m/s. Not in the cells the air enters and leaves by: eddies that meet
+/// the end make false peaks there.
 pub(super) fn fastest(result: &FluidResult) -> f64 {
     let speed = |v: &[f32; 3]| v.iter().map(|x| f64::from(*x).powi(2)).sum::<f64>().sqrt();
-    mean(result, |f| f.velocity.iter().zip(&result.solid).filter(|(_, solid)| !**solid).map(|(v, _)| speed(v)).fold(0.0, f64::max))
+    let counts: Vec<bool> = result.solid.iter().enumerate().map(|(k, solid)| !solid && !result.in_open_layer(k)).collect();
+    mean(result, |f| f.velocity.iter().zip(&counts).filter(|(_, counts)| **counts).map(|(v, _)| speed(v)).fold(0.0, f64::max))
 }
 
 #[cfg(test)]
@@ -186,11 +212,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_unknown_warning_stays_as_it_is() {
+        assert!(plainly("lattice Mach number 0.190: the error may be visible").starts_with("The air was"));
+        assert_eq!(plainly("something else"), "something else");
+    }
+
+    #[test]
     fn slow_air_is_solved_as_it_is_and_fast_air_says_it_is_not() {
         let slow = lattice(0.03, 0.01, 0.001);
         assert!(slow.thicker == 1.0 && slow.warning().is_none());
         let fast = lattice(10.0, 0.1, 0.1 / 16.0);
         assert!(fast.thicker > 1.01 && fast.warning().is_some_and(|w| w.contains("viscous")));
+        let farther = lattice(30.0, 0.5, 0.5 / 16.0);
+        assert!(farther.warning().is_some_and(|w| w.contains("says little")), "{} times", farther.thicker);
         // Never faster on the lattice than its limit.
         assert!(10.0 * fast.step * 16.0 / 0.1 <= LATTICE_SPEED.1 + 1e-12);
     }

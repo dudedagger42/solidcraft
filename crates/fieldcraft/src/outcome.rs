@@ -33,6 +33,8 @@ pub struct Outcome {
     pub numbers: Vec<Number>,
     /// What to know before trusting it.
     pub note: Option<String>,
+    /// What the solver doubts about this solve.
+    pub warnings: Vec<String>,
 }
 
 /// A number with its name.
@@ -153,7 +155,7 @@ impl Outcome {
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
-        Ok(Self { body: shown.body, positions, triangles, faces, fields, numbers: shown.numbers, note: shown.note })
+        Ok(Self { body: shown.body, positions, triangles, faces, fields, numbers: shown.numbers, note: shown.note, warnings: Vec::new() })
     }
 
     /// The values of `field` at the point of the outside nearest to `at`: that point, how far it is

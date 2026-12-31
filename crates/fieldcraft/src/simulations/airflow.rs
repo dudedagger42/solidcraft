@@ -130,7 +130,7 @@ impl Simulation for Airflow {
                 number("drag", "Drag, rough", drag, "N"),
                 number("fastest_air", "Fastest air", air::fastest(result), "m/s"),
                 number("dynamic_pressure", "Pressure of the oncoming air", 0.5 * DENSITY * speed * speed, "Pa"),
-                Number { unit: None, ..number("reynolds", "Reynolds number", speed * size / lattice.viscosity(), "") },
+                Number { unit: None, ..number("reynolds", "Reynolds number of the real air", air::reynolds(speed, size), "") },
             ],
             note: Some(note),
             air: AirSide::Outside,

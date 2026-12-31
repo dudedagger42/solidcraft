@@ -116,13 +116,22 @@ pub(crate) fn solve(study: &Study, design: Arc<Design>) -> Result<Outcome, Strin
     let mut session = Session::default();
     session.surfaces = simulation.surfaces(&design, &study.setup)?;
     session.design = Some(design);
+    let mut warnings: Vec<String> = Vec::new();
     for (command, params) in steps {
         let reply = session.execute(command, &params).map_err(|e| e.to_string())?;
         if reply.get("execution").is_some_and(|how| how != "completed") {
             return Err("The air did not settle: its numbers ran away. Choose a finer detail or slower air.".into());
         }
+        // The same doubt about each of several solves is said once.
+        for warning in reply.get("warnings").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+            let warning = air::plainly(warning);
+            if !warnings.contains(&warning) {
+                warnings.push(warning);
+            }
+        }
     }
-    Outcome::read(&session, simulation.results(&session, &study.setup)?)
+    let outcome = Outcome::read(&session, simulation.results(&session, &study.setup)?)?;
+    Ok(Outcome { warnings, ..outcome })
 }
 
 // ---- What several of them need ----
