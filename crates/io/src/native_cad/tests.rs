@@ -826,6 +826,60 @@ fn a_linked_freecad_storey_comes_in_where_the_link_is() {
     }
 }
 
+/// A link hidden in FreeCAD shows nothing: neither its copy of the storey nor the storey's own comes
+/// in beside the walls.
+#[test]
+fn a_hidden_link_to_a_freecad_storey_brings_nothing_in() {
+    let gui = r#"<?xml version='1.0' encoding='utf-8'?>
+<Document SchemaVersion="1"><ViewProviderData Count="1"><ViewProvider name="Link" expanded="0"><Properties Count="1">
+<Property name="Visibility" type="App::PropertyBool"><Bool value="false"/></Property>
+</Properties></ViewProvider></ViewProviderData></Document>"#;
+    let file = linked_storey_with(&[], Some(gui));
+    for reader in READERS {
+        assert_eq!(shown_volumes(&file, "hidden_link.FCStd", reader), [1000, 2000], "{reader:?}");
+    }
+}
+
+/// A storey with a link into another file, which is not read, keeps its own shape: nothing else in
+/// the file holds what the link shows.
+#[test]
+fn a_freecad_storey_with_a_part_of_another_file_keeps_its_shape() {
+    let walls = r#"<LinkList count="2"><Link value="WallA"/><Link value="WallB"/>"#;
+    let with_link = r#"<LinkList count="3"><Link value="WallA"/><Link value="WallB"/><Link value="Link"/>"#;
+    let here = r#"<XLink file="" stamp="" name="Ground"/>"#;
+    let elsewhere = r#"<XLink file="other.FCStd" stamp="" name="Wall"/>"#;
+    let file = linked_storey_with(&[(walls, with_link), (here, elsewhere)], None);
+    for reader in READERS {
+        assert_eq!(shown_volumes(&file, "far_link.FCStd", reader), [1000, 1000, 2000, 2000], "{reader:?}");
+    }
+}
+
+/// `linked_storey.FCStd` with each text of `changes` in its Document.xml replaced, and with `gui`
+/// as its GuiDocument.xml.
+fn linked_storey_with(changes: &[(&str, &str)], gui: Option<&str>) -> Vec<u8> {
+    use std::io::{Cursor, Read, Write};
+    let mut source = zip::ZipArchive::new(Cursor::new(LINKED_STOREY_FCSTD)).unwrap();
+    let mut xml = String::new();
+    source.by_name("Document.xml").unwrap().read_to_string(&mut xml).unwrap();
+    for (from, to) in changes {
+        assert_eq!(xml.matches(from).count(), 1, "{from}");
+        xml = xml.replace(from, to);
+    }
+    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, text) in [("Document.xml", Some(xml.as_str())), ("GuiDocument.xml", gui)] {
+        let Some(text) = text else { continue };
+        out.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        out.write_all(text.as_bytes()).unwrap();
+    }
+    for i in 0..source.len() {
+        let entry = source.by_index(i).unwrap();
+        if entry.name().unwrap() != "Document.xml" {
+            out.raw_copy_file(entry).unwrap();
+        }
+    }
+    out.finish().unwrap().into_inner()
+}
+
 /// The volumes, in whole mm³ and by size, of the bodies an import of `bytes` shows.
 fn shown_volumes(bytes: &[u8], file: &str, reader: crate::StepReader) -> Vec<i64> {
     let sf = read(bytes, file, reader);

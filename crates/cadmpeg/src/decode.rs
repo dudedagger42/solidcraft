@@ -154,74 +154,95 @@ pub(crate) fn hide_binders(ir: &mut CadIr) {
 
 /// Leave out the shape a FreeCAD storey or building keeps of its own: all its members' shapes
 /// together, which FreeCAD does not show beside them (#45427). Such a group is an
-/// `App::GeometryPython` object with its members in `Group`. One whose members, and their members,
-/// bring nothing into the model keeps its shape. A link to a storey shows that shape, so there the
-/// storey's own place goes and the shape stays.
+/// `App::GeometryPython` object with its members in `Group`. One keeps its shape when its members
+/// bring nothing into the model, or when one is a link to a shape that is not in the model (in
+/// another file): the storey's is the only one there. A shown link to a storey shows that shape,
+/// so there the storey's own place goes and the shape stays.
 pub(crate) fn hide_storey_copies(ir: &mut CadIr) {
     use std::collections::{HashMap, HashSet};
     const OBJECT: &str = "fcstd:native:object#";
-    let storeys: HashMap<String, Vec<String>> = ir
-        .native
-        .namespace("fcstd")
-        .and_then(|n| n.arenas().get("objects"))
-        .into_iter()
-        .flatten()
-        .filter(|r| r.field("type_name").is_some_and(|t| t.as_str() == Some("App::GeometryPython")))
-        .filter_map(|r| {
-            let members = r.field("raw_xml").and_then(|xml| xml.as_str().map(group_members))?;
-            Some((r.id().strip_prefix(OBJECT)?.to_string(), members))
-        })
-        .collect();
+    let mut storeys: HashMap<String, Vec<String>> = HashMap::new();
+    let mut links: HashSet<String> = HashSet::new();
+    for r in ir.native.namespace("fcstd").and_then(|n| n.arenas().get("objects")).into_iter().flatten() {
+        let (Some(name), Some(kind)) = (r.id().strip_prefix(OBJECT), r.field("type_name")) else { continue };
+        match kind.as_str() {
+            Some("App::GeometryPython") => {
+                let members = r.field("raw_xml").and_then(|xml| xml.as_str().map(group_members)).unwrap_or_default();
+                storeys.insert(name.to_string(), members);
+            }
+            Some("App::Link") => {
+                links.insert(name.to_string());
+            }
+            _ => {}
+        }
+    }
     if storeys.is_empty() {
         return;
     }
     let object = |id: &str| id.strip_prefix("fcstd:model:body#").and_then(|rest| rest.split(':').next()).map(str::to_string);
-    let native = |id: Option<&str>| id.and_then(|id| id.strip_prefix(OBJECT)).map(str::to_string);
-    // What the model holds or places, but for the storeys themselves; then each storey with such
-    // a member, and each with such a storey in it.
-    let mut there: HashSet<String> = ir.geometry.bodies.iter().filter_map(|b| object(b.id.as_str())).collect();
-    there.extend(ir.model.occurrences.iter().filter_map(|o| native(o.native_ref.as_ref().map(|n| n.as_str()))));
-    there.retain(|o| !storeys.contains_key(o));
-    let mut copies: HashSet<String> = HashSet::new();
-    loop {
-        let more: Vec<String> = storeys
-            .iter()
-            .filter(|(storey, members)| {
-                !copies.contains(*storey) && members.iter().any(|m| m != *storey && (there.contains(m) || copies.contains(m)))
-            })
-            .map(|(storey, _)| storey.clone())
-            .collect();
-        if more.is_empty() {
-            break;
+    let native = |id: &cadmpeg_ir::ids::Identity| id.as_str().strip_prefix(OBJECT).map(str::to_string);
+    let with_body: HashSet<String> = ir.geometry.bodies.iter().filter_map(|b| object(b.id.as_str())).collect();
+    // The definitions with a body in them or below them, and so the objects that place one.
+    let mut holders: HashMap<&str, Vec<&str>> = HashMap::new();
+    let prototypes: HashMap<&str, &str> = ir.model.occurrences.iter().map(|o| (o.id.as_str(), o.prototype.as_str())).collect();
+    for d in &ir.model.product_definitions {
+        for placed in d.occurrences.iter().filter_map(|o| prototypes.get(o.as_str()).copied()) {
+            holders.entry(placed).or_default().push(d.id.as_str());
         }
-        copies.extend(more);
     }
-    // The storeys something else places, a link: their shape stays there.
+    let mut next: Vec<&str> = ir.model.product_definitions.iter().filter(|d| !d.bodies.is_empty()).map(|d| d.id.as_str()).collect();
+    let mut filled: HashSet<&str> = next.iter().copied().collect();
+    while let Some(d) = next.pop() {
+        next.extend(holders.get(d).into_iter().flatten().copied().filter(|holder| filled.insert(*holder)));
+    }
+    let mut there = with_body.clone();
+    there.extend(ir.model.occurrences.iter().filter(|o| filled.contains(o.prototype.as_str())).filter_map(|o| native(o.native_ref.as_ref()?)));
+    // The storeys that hold a copy: from the members that are there up to every storey above. A
+    // storey whose own shape stays counts as such a member too.
+    let mut within: HashMap<&str, Vec<&str>> = HashMap::new();
+    for (storey, members) in &storeys {
+        for member in members {
+            within.entry(member.as_str()).or_default().push(storey.as_str());
+        }
+    }
+    let keeps = |storey: &str, members: &[String]| {
+        with_body.contains(storey)
+            && (members.iter().any(|m| links.contains(m) && !there.contains(m))
+                || !members.iter().any(|m| there.contains(m) || storeys.contains_key(m)))
+    };
+    let kept: HashSet<&str> = storeys.iter().filter(|(storey, members)| keeps(storey, members)).map(|(storey, _)| storey.as_str()).collect();
+    let mut next: Vec<&str> = there.iter().map(String::as_str).filter(|o| !storeys.contains_key(*o)).chain(kept.iter().copied()).collect();
+    let mut copies: HashSet<String> = HashSet::new();
+    while let Some(member) = next.pop() {
+        for storey in within.get(member).into_iter().flatten().copied() {
+            if !kept.contains(storey) && copies.insert(storey.to_string()) {
+                next.push(storey);
+            }
+        }
+    }
+    // Where the storeys with a copy are placed: by themselves, and by the links that show them.
     let own: HashMap<&str, String> =
-        ir.model.product_definitions.iter().filter_map(|d| Some((d.id.as_str(), native(d.native_ref.as_ref().map(|n| n.as_str()))?))).collect();
+        ir.model.product_definitions.iter().filter_map(|d| Some((d.id.as_str(), native(d.native_ref.as_ref()?)?))).collect();
     let mut linked: HashSet<String> = HashSet::new();
-    let mut places: HashSet<String> = HashSet::new();
+    let mut places: Vec<(String, String)> = Vec::new();
     for o in &ir.model.occurrences {
         let Some(storey) = own.get(o.prototype.as_str()).filter(|storey| copies.contains(*storey)) else { continue };
-        if native(o.native_ref.as_ref().map(|n| n.as_str())).as_ref() == Some(storey) {
-            places.insert(o.id.as_str().to_string());
-        } else {
+        if o.native_ref.as_ref().and_then(native).as_ref() == Some(storey) {
+            places.push((o.id.as_str().to_string(), storey.clone()));
+        } else if o.visible != Some(false) {
             linked.insert(storey.clone());
         }
     }
-    let of_linked = |o: &cadmpeg_ir::products::Occurrence| {
-        places.contains(o.id.as_str()) && native(o.native_ref.as_ref().map(|n| n.as_str())).is_some_and(|storey| linked.contains(&storey))
-    };
-    let mut gone: HashSet<String> = ir.model.occurrences.iter().filter(|o| of_linked(o)).map(|o| o.id.as_str().to_string()).collect();
+    let mut gone: HashSet<String> = places.into_iter().filter(|(_, storey)| linked.contains(storey)).map(|(place, _)| place).collect();
     if !gone.is_empty() {
+        for o in ir.model.occurrences.iter_mut().filter(|o| gone.contains(o.id.as_str())) {
+            o.visible = Some(false);
+        }
         // A place something else in the model names is only hidden.
         let m = &ir.model;
         let nested: Vec<_> = m.occurrences.iter().map(|o| &o.overrides).collect();
         let shown: Vec<_> = m.product_definitions.iter().map(|d| &d.instance_bodies).collect();
         let names = format!("{:?}", (&m.drawings, &m.pmi, &m.presentation_layers, &m.appearance_bindings, nested, shown));
-        for o in ir.model.occurrences.iter_mut().filter(|o| gone.contains(o.id.as_str())) {
-            o.visible = Some(false);
-        }
         gone.retain(|id| !names.contains(id.as_str()));
         ir.model.occurrences.retain(|o| !gone.contains(o.id.as_str()));
         for d in &mut ir.model.product_definitions {
@@ -237,7 +258,7 @@ pub(crate) fn hide_storey_copies(ir: &mut CadIr) {
 
 /// The objects the `Group` property in `xml`, a FreeCAD object's element of `Document.xml`, lists:
 /// `<Property name="Group" ...><LinkList count="2"><Link value="Wall"/>...`. FreeCAD's object names
-/// are letters, digits and underscores, so they are never escaped.
+/// are letters, digits and underscores, with nothing to unescape.
 fn group_members(xml: &str) -> Vec<String> {
     let Some((_, rest)) = xml.split_once("<Property name=\"Group\"") else { return Vec::new() };
     let list = rest.split_once("</Property>").map_or(rest, |(list, _)| list);

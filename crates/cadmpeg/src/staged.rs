@@ -20,7 +20,7 @@ use crate::{ExchangeError, decode::decode, records};
 
 /// A FreeCAD or Rhino file (`name`, its extension `.fcstd` or `.3dm`) restated as STEP AP214 by
 /// cadmpeg's STEP writer, with the losses and warnings cadmpeg reported. The body members FreeCAD
-/// shows only through its body are written invisible (cadmpeg's reader hides them), and the swept surfaces cadmpeg's FreeCAD
+/// shows only through its body are written invisible (cadmpeg's reader hides them), as is a storey's copy of its members, and the swept surfaces cadmpeg's FreeCAD
 /// reader keeps in their source form are restated as the sweeps the writer writes exactly.
 pub fn restate_as_step(name: &str, bytes: &[u8], max_bytes: u64) -> Result<(String, Vec<String>), ExchangeError> {
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();

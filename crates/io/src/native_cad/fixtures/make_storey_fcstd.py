@@ -10,7 +10,7 @@ import zipfile
 
 def boxes(solids):
     """The BREP text of a compound of boxes, each (x, height), 10 x 10 mm in plan from y = 0."""
-    curves, surfaces, shapes = [], [], []
+    curves, surfaces = [], []
 
     def uses(count, of):
         return "".join(f"{side}{count - i} 0 " for side, i in of) + "*"
