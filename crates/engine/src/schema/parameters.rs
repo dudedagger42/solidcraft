@@ -1388,8 +1388,10 @@ pub struct Completion {
 pub struct ExprCompletions {
     /// The word being completed; empty when the text ends in something else.
     pub word: String,
-    /// Parameters first (names that start with the word, then the rest; favourites and user
-    /// parameters first, at most 200), then functions, the constant `pi` and units.
+    /// Parameters first, at most 200, then functions, the constant `pi` and units. Of the parameters
+    /// the one called exactly the word comes first, then one called that after its group, names that
+    /// start with the word, names that do after their group, names that contain it, and names whose
+    /// words start with its parts; within each, favourites and user parameters first.
     pub suggestions: Vec<Completion>,
     /// In the warn parameter-check mode: what the call's parameters got wrong.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

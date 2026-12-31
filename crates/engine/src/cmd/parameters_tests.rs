@@ -625,6 +625,36 @@ fn completion_matches_parameters_anywhere_in_their_name() {
     assert_eq!(each, asked);
 }
 
+/// #45617: the parameter whose name after its group is the word comes first, in any case, though it
+/// was added last and a favourite only starts with the word. Then names that start with it, then those
+/// that do after their group, then those that contain it, then a match by word starts.
+#[test]
+fn completion_puts_the_name_typed_after_its_group_first() {
+    let mut s = Session::default();
+    for group in ["Drive", "Clearance"] {
+        run(&mut s, "parameters.group.create", json!({"name": group, "namespace": true}));
+    }
+    for name in ["g_e_a_r", "spur_gear", "Drive.GearModule", "gear_ratio", "Clearance.Gear"] {
+        run(&mut s, "parameters.add", json!({"name": name, "expression": "1 mm"}));
+    }
+    run(&mut s, "parameters.favorite", json!({"name": "Drive.GearModule", "favorite": true}));
+    for prefix in ["2 * gear", "GEAR"] {
+        let c = run(&mut s, "parameters.complete", json!({"prefix": prefix}));
+        let texts: Vec<&str> =
+            c["suggestions"].as_array().unwrap().iter().filter(|x| x["kind"] == "parameter").filter_map(|x| x["text"].as_str()).collect();
+        assert_eq!(texts, ["Clearance.Gear", "gear_ratio", "Drive.GearModule", "spur_gear", "g_e_a_r"], "{c}");
+    }
+    // A parameter that is the word itself comes before the one in a group, though added later.
+    run(&mut s, "parameters.add", json!({"name": "gear", "expression": "1 mm"}));
+    run(&mut s, "parameters.favorite", json!({"name": "Clearance.Gear", "favorite": true}));
+    let c = run(&mut s, "parameters.complete", json!({"prefix": "gear"}));
+    assert_eq!((&c["suggestions"][0]["text"], &c["suggestions"][1]["text"]), (&json!("gear"), &json!("Clearance.Gear")), "{c}");
+    // Within a group the word is compared with what follows it.
+    assert_eq!(super::completion_rank("Drive.GearModule", "Drive.gearmodule"), Some(0));
+    assert_eq!(super::completion_rank("Drive.GearModule", "Drive.gear"), Some(2));
+    assert_eq!(super::completion_rank("Drive.GearModule", "Clearance.gear"), None);
+}
+
 /// #29569: the driving dimension, its measured diagonal and the extrusion each belong to
 /// the feature that defines them. The user parameter supplies 3 cm and the sketch reads 30 mm.
 #[test]
