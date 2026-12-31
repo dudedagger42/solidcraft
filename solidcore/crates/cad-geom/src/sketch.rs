@@ -1669,7 +1669,8 @@ fn notch_outline(
 }
 
 /// A notch the copies of an outline's lines close over, `distance` to the left of the way it runs
-/// (negative: right): the lines before and after it, by their places in `lines`. Each of `lines`
+/// (negative: right): the lines before and after it, by their places in `lines`. Offset the other
+/// way it is a tab narrower than twice the distance. Each of `lines`
 /// runs from its start to its end; `None` is a piece that is no line, or is to stay. The notch is
 /// two lines or more with one among them whose copy its neighbours have run over, the copies of
 /// the lines beside it cross in its place, and nothing of the copy inside is left ([`notch_corner`]).

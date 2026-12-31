@@ -7382,6 +7382,15 @@ fn offset_closes_a_notch_narrower_than_twice_its_distance() {
     let corners = line_corners(&sketch(&s), &made);
     let want = [(-3.0, -3.0), (43.0, -3.0), (43.0, 17.0), (30.0, 17.0), (12.0, 17.0), (-3.0, 17.0)];
     assert!(made.len() == 6 && has_corners(&corners, &want), "{corners:?}");
+
+    // The same inward for a tab 4 mm wide: 2.6 mm in there is nothing of it left.
+    let mut s = new_sketch();
+    let points = json!([[0, 0], [26, 0], [26, 14], [15, 14], [15, 23], [11, 23], [11, 14], [0, 14]]);
+    run(&mut s, "sketch.line", json!({"points": points, "closed": true}));
+    let o = run(&mut s, "sketch.offset", json!({"curves": ["l1"], "distance": 2.6, "side": [13, 7], "chain": true}));
+    let corners = line_corners(&sketch(&s), &ids(&o["curves"]));
+    let want = [(2.6, 2.6), (23.4, 2.6), (23.4, 11.4), (15.0, 11.4), (2.6, 11.4)];
+    assert!(has_corners(&corners, &want), "{corners:?}");
 }
 
 /// The offset over a closed slot follows its distance and its outline while the slot has no room.

@@ -6041,7 +6041,7 @@ fn without_used_up_arcs(sk: &Sketch, order: &[(usize, bool)], sources: &[(String
 /// before any line ([`without_used_up_arcs`]), and a line beside one stays: the offset's refresh
 /// looks for one curve where it left something out.
 /// Where no single line can go, a notch the copies close over goes as a whole (#45540): a slot
-/// narrower than twice the distance, offset outward. The second value is the lines of those
+/// narrower than twice the distance, offset outward, or such a tab, offset inward. The second value is the lines of those
 /// notches, for the refresh.
 fn without_overrun_lines(sk: &Sketch, order: &[(usize, bool)], sources: &[(String, bool)], closed: bool, d: f64) -> (Walk, Vec<String>) {
     let (whole_order, whole_sources) = (order, sources);
