@@ -252,10 +252,18 @@ pub(crate) fn page(app: &mut SolveApp, ui: &mut egui::Ui) {
         }
         let query = app.addins.page.query.trim().to_lowercase();
         let found: Vec<Discovered> = super::installed(&app.addins).into_iter().cloned().collect();
-        ui_kit::settings_list_section(ui, "addins_installed", tr!("addins.installed"), Some(&found.len().to_string()), |ui| {
+        let tools: Vec<_> = crate::built_in_tools::among_addins(app).collect();
+        let hit = |ui: &egui::Ui, all: bool, texts: &[&str]| {
+            if searching {
+                all || ui_kit::settings_search::texts_hit(ui, texts)
+            } else {
+                query.is_empty() || texts.iter().any(|text| text.to_lowercase().contains(&query))
+            }
+        };
+        ui_kit::settings_list_section(ui, "addins_installed", tr!("addins.installed"), Some(&(found.len() + tools.len()).to_string()), |ui| {
             ui.spacing_mut().item_spacing.y = t.space_8;
             let all = ui_kit::settings_search::shows_all(ui);
-            if found.is_empty() && (!searching || all) {
+            if found.is_empty() && tools.is_empty() && (!searching || all) {
                 ui_kit::text(ui, tr!("addins.none_installed"), ui_kit::Text::Hint("addins_empty"));
             }
             let mut shown = 0;
@@ -268,26 +276,20 @@ pub(crate) fn page(app: &mut SolveApp, ui: &mut egui::Ui) {
                     continue;
                 };
                 let texts = [m.name.as_str(), m.id.as_str(), m.description.as_str(), m.version.as_str()];
-                let hit = if searching {
-                    all || ui_kit::settings_search::texts_hit(ui, &texts)
-                } else {
-                    query.is_empty() || texts.iter().any(|text| text.to_lowercase().contains(&query))
-                };
-                if !hit {
+                if !hit(ui, all, &texts) {
                     continue;
                 }
                 shown += 1;
-                // The card is one search result: all of it shows.
-                if searching {
-                    ui_kit::settings_search::reveal(ui);
-                    ui_kit::settings_search::push_force(ui);
-                }
-                act = card(app, ui, d, m).or(act.take());
-                if searching {
-                    ui_kit::settings_search::pop_force(ui);
+                one_result(ui, searching, |ui| act = card(app, ui, d, m).or(act.take()));
+            }
+            for tool in &tools {
+                let texts = [tool.name, tool.about].map(solidcraft_ui_text::tr_by_id);
+                if hit(ui, all, &texts) {
+                    shown += 1;
+                    one_result(ui, searching, |ui| crate::built_in_tools::card(app, ui, tool));
                 }
             }
-            if !searching && !found.is_empty() && shown == 0 {
+            if !searching && !(found.is_empty() && tools.is_empty()) && shown == 0 {
                 ui.label(tr!("addins.none_match"));
             }
         });
@@ -302,6 +304,18 @@ pub(crate) fn page(app: &mut SolveApp, ui: &mut egui::Ui) {
     }
     if let Some(act) = act {
         carry_out(app, act);
+    }
+}
+
+/// A card is one search result: all of it shows.
+fn one_result(ui: &mut egui::Ui, searching: bool, card: impl FnOnce(&mut egui::Ui)) {
+    if searching {
+        ui_kit::settings_search::reveal(ui);
+        ui_kit::settings_search::push_force(ui);
+    }
+    card(ui);
+    if searching {
+        ui_kit::settings_search::pop_force(ui);
     }
 }
 

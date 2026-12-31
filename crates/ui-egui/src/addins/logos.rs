@@ -12,25 +12,9 @@ pub(crate) struct Logo {
     texture: Option<egui::TextureHandle>,
 }
 
-/// The side an icon is scaled to: sharp in the workspace menu's tile and on the workspace button
-/// at 2x.
-const SIDE: u32 = 128;
-
-/// The icon file as an image `SIDE` square, or why not. The host already bounds the file's size.
+/// The icon file as an image, or why not. The host already bounds the file's size.
 fn read(path: &Path) -> Result<egui::ColorImage, String> {
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    let mut decoder = image::ImageReader::with_format(std::io::Cursor::new(bytes), image::ImageFormat::Png);
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(2048);
-    limits.max_image_height = Some(2048);
-    limits.max_alloc = Some(64 << 20);
-    decoder.limits(limits);
-    let picture = decoder.decode().map_err(|e| e.to_string())?;
-    if picture.width() < 32 || picture.width() != picture.height() {
-        return Err(format!("{} x {}: not a square of at least 32 px", picture.width(), picture.height()));
-    }
-    let rgba = picture.resize_exact(SIDE, SIDE, image::imageops::FilterType::Lanczos3).to_rgba8();
-    Ok(egui::ColorImage::from_rgba_unmultiplied([SIDE as usize; 2], rgba.as_raw()))
+    crate::app_logo::decode(&std::fs::read(path).map_err(|e| e.to_string())?)
 }
 
 pub(super) fn read_all<'a>(installed: impl IntoIterator<Item = &'a Discovered>) -> BTreeMap<String, Logo> {
@@ -50,7 +34,7 @@ pub(super) fn read_all<'a>(installed: impl IntoIterator<Item = &'a Discovered>) 
 pub(super) fn upload(app: &mut SolveApp, ctx: &egui::Context) {
     for (id, logo) in &mut app.addins.logos {
         if let Some(image) = logo.image.take() {
-            logo.texture = Some(ctx.load_texture(format!("addin-icon-{id}"), image, egui::TextureOptions::LINEAR));
+            logo.texture = Some(crate::app_logo::upload(ctx, format!("addin-icon-{id}"), image));
         }
     }
 }

@@ -405,6 +405,7 @@ pub fn help_icon(ui: &mut Ui, text: &str) -> Response {
 /// The host's text on a plugin card: its folder action, the enable check's name and, when a
 /// newer version is offered, the Update button beside the check.
 pub struct PluginCardLabels<'a> {
+    /// Empty for an item without a folder: no such action then.
     pub show_in_folder: &'a str,
     pub enabled: &'a str,
     pub update: Option<&'a str>,
@@ -462,7 +463,8 @@ pub fn settings_plugin_card_with_actions<R>(
         let folder_label = labels.show_in_folder;
         let folder_font = FontId::proportional(t.font_body);
         let folder_galley = ui.painter().layout_no_wrap(folder_label.into(), folder_font, t.form_dim);
-        let folder_width = folder_galley.size().x + t.space_8 * 2.0 + t.space_14 + t.space_6;
+        let has_folder = !folder_label.is_empty();
+        let folder_width = if has_folder { folder_galley.size().x + t.space_8 * 2.0 + t.space_14 + t.space_6 } else { 0.0 };
         let update_galley = labels.update.map(|label| ui.painter().layout_no_wrap(label.into(), FontId::proportional(t.font_body), t.form_ink));
         let update_width = update_galley.as_ref().map_or(0.0, |galley| galley.size().x + t.space_12 * 2.0 + t.space_8);
         let actions_width = folder_width + t.space_12 + super::switch_size().x + update_width;
@@ -509,17 +511,19 @@ pub fn settings_plugin_card_with_actions<R>(
             pos2(check_rect.left() - t.space_12 - update_width - folder_width, center_y - t.space_12),
             vec2(folder_width, t.space_24),
         );
-        let folder = ui.interact(folder_rect, ui.make_persistent_id("plugin_folder"), Sense::click());
+        let folder = ui.interact(folder_rect, ui.make_persistent_id("plugin_folder"), if has_folder { Sense::click() } else { Sense::hover() });
         // Quiet actions retain their focus affordance without a button surface.
         if folder.has_focus() {
             ui.painter().rect_stroke(folder_rect, t.control_radius, Stroke::new(1.0, t.form_primary), StrokeKind::Inside);
         }
         let icon = Rect::from_center_size(pos2(folder_rect.left() + t.space_8 + t.space_14 / 2.0, center_y), vec2(t.space_14, t.space_14));
-        crate::icons::paint_ink(ui.painter(), icon, "folder", t.form_dim);
-        ui.painter().galley(pos2(icon.right() + t.space_6, center_y - folder_galley.size().y / 2.0), folder_galley, t.form_dim);
-        folder.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), folder_label));
-        if folder.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        if has_folder {
+            crate::icons::paint_ink(ui.painter(), icon, "folder", t.form_dim);
+            ui.painter().galley(pos2(icon.right() + t.space_6, center_y - folder_galley.size().y / 2.0), folder_galley, t.form_dim);
+            folder.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), folder_label));
+            if folder.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
         }
         // The switch reads on or off at full strength on a dimmed (turned-off) card.
         let check = ui

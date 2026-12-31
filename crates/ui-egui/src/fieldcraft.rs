@@ -29,6 +29,8 @@ pub(crate) const TOOL: crate::built_in_tools::Tool = crate::built_in_tools::Tool
     about: "fieldcraft.about",
     tabs: "fieldcraft.tabs",
     icon: "compute",
+    logo: None,
+    place: crate::built_in_tools::Place::BuiltIn,
     families: &[],
     on_by_default: true,
     when_off: "fieldcraft.when_off",

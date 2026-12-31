@@ -59,18 +59,18 @@ pub fn checkbox(ui: &mut Ui, label: &str, value: &mut bool) -> Response {
 
 /// A checkbox with a command's icon between the box and the label (Customize Toolbar, #11471).
 /// The icon is part of the target. Tokens: as [`checkbox`], plus space_16 for the icon.
-pub fn checkbox_icon(ui: &mut Ui, label: &str, icon: &str, value: &mut bool) -> Response {
-    check_row(ui, label, icon, value, false)
+pub fn checkbox_icon<'a>(ui: &mut Ui, label: &str, icon: impl Into<super::Icon<'a>>, value: &mut bool) -> Response {
+    check_row(ui, label, Some(icon.into()).filter(|icon| !matches!(icon, super::Icon::Kit(""))), value, false)
 }
 
 /// Mixed values become checked when activated; the caller owns whether selection is mixed.
 /// Tokens: space_14/3/2/6, radius_sm, control_fill/border, form_primary/ink, hover, on_accent.
 pub fn checkbox_indeterminate(ui: &mut Ui, label: &str, value: &mut bool, mixed: bool) -> Response {
-    check_row(ui, label, "", value, mixed)
+    check_row(ui, label, None, value, mixed)
 }
 
-/// The box, then `icon` when it is not empty, then the label.
-fn check_row(ui: &mut Ui, label: &str, icon: &str, value: &mut bool, mixed: bool) -> Response {
+/// The box, then `icon` when there is one, then the label.
+fn check_row(ui: &mut Ui, label: &str, icon: Option<super::Icon<'_>>, value: &mut bool, mixed: bool) -> Response {
     super::settings_search::note_unlabelled(ui, &[label]);
     if super::settings_search::querying(ui) && !super::settings_search::visible(ui, &[label]) {
         return super::settings_search::hidden_response(ui);
@@ -78,7 +78,7 @@ fn check_row(ui: &mut Ui, label: &str, icon: &str, value: &mut bool, mixed: bool
     let t = Tokens::get();
     let font = egui::FontId::proportional(t.font_label);
     let gap = if label.is_empty() { 0.0 } else { t.space_6 };
-    let icon_width = if icon.is_empty() { 0.0 } else { t.space_6 + t.space_16 };
+    let icon_width = if icon.is_none() { 0.0 } else { t.space_6 + t.space_16 };
     let wrap = ui.style().wrap_mode == Some(egui::TextWrapMode::Wrap);
     let galley = if wrap {
         ui.painter().layout(label.to_owned(), font.clone(), t.form_ink, (ui.available_width() - t.space_14 - icon_width - gap).max(0.0))
@@ -87,7 +87,7 @@ fn check_row(ui: &mut Ui, label: &str, icon: &str, value: &mut bool, mixed: bool
     };
     let width =
         (t.space_14 + icon_width + gap + galley.size().x).max(ui.spacing().interact_size.y).min(super::metrics::dimension(ui.available_width()));
-    let height = ui.spacing().interact_size.y.max(t.space_14).max(galley.size().y).max(if icon.is_empty() { 0.0 } else { t.space_16 });
+    let height = ui.spacing().interact_size.y.max(t.space_14).max(galley.size().y).max(if icon.is_none() { 0.0 } else { t.space_16 });
     let (rect, mut response) = ui.allocate_exact_size(vec2(width, height), egui::Sense::click());
     super::settings_search::remember(ui, label, rect);
     super::settings_search::follow(ui, label, rect);
@@ -97,9 +97,9 @@ fn check_row(ui: &mut Ui, label: &str, icon: &str, value: &mut bool, mixed: bool
     }
     let square = box_at(ui, pos2(rect.left() + t.space_14 / 2.0, rect.center().y));
     paint_box(ui, square, &response, *value, mixed && !response.changed());
-    if !icon.is_empty() {
+    if let Some(icon) = icon {
         let at = Rect::from_center_size(pos2(square.right() + t.space_6 + t.space_16 / 2.0, rect.center().y), vec2(t.space_16, t.space_16));
-        super::icons::paint_icon(&ui.painter().with_clip_rect(ui.clip_rect().intersect(rect)), at, icon, 1.0);
+        icon.paint_plain(&ui.painter().with_clip_rect(ui.clip_rect().intersect(rect)), at, 1.0);
     }
     // The box is snapped to a device pixel, which can leave the text less room than its width by a
     // fraction of one: a pixel of slack keeps an exactly-sized label from eliding ("Fl…").

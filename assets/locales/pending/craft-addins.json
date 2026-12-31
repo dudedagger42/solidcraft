@@ -9,6 +9,7 @@
     "addins.built_in": "Built-in tools",
     "addins.built_in_is_off": "{name} is turned off. Its switch is in Preferences.",
     "addins.command_failed": "{name}: {command} failed: {error}",
+    "addins.compiled_in": "Part of this build",
     "addins.could_not_start": "{name} could not start: {error}",
     "addins.developer": "Developer add-ins",
     "addins.developer_help": "Lets an add-in run that was not installed by an installer. SolidCraft asks once for each new or changed one. Its program can do what you can do on this PC, so allow only one you built or trust.",

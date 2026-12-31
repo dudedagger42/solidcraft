@@ -30,6 +30,7 @@ pub mod agent_cursor;
 pub mod agent_label;
 pub mod ai_connect;
 pub(crate) mod also_export;
+mod app_logo;
 #[cfg(all(feature = "fieldcraft", not(target_arch = "wasm32")))]
 pub(crate) mod fieldcraft;
 #[cfg(not(all(feature = "fieldcraft", not(target_arch = "wasm32"))))]
@@ -7509,6 +7510,7 @@ impl SolveApp {
         if !self.view_windows.is_child() {
             addins::show(self, ui.ctx());
             built_in_tools::leave_if_off(self);
+            built_in_tools::upload_logos(self, ui.ctx());
             fieldcraft::show(self, ui.ctx());
         }
         drop(report_input);
