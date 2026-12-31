@@ -1801,7 +1801,7 @@ fn pattern_on_path_follows_its_edge_by_name_when_the_body_changes_size() {
         let mut s = start("100", "60");
         let id = pattern(&mut s, 70.0, 60.0);
         let picked = names(&s, id);
-        assert_eq!(picked.len(), 1);
+        assert_eq!(picked.len(), 2, "the edge and the corner the path starts at: {picked:?}");
         run(&mut s, "parameters.change", json!({"name": "W", "expression": width}));
         run(&mut s, "parameters.change", json!({"name": "D", "expression": depth}));
         // As a pattern made now on the back edge, from its end by x = W.
@@ -1849,6 +1849,11 @@ fn pattern_on_path_starts_from_the_same_end_when_its_edges_move() {
         let want = body_boxes(&mut fresh);
         let mut s = start("0 mm");
         let id = pattern(&mut s, 0.0);
+        let mut kept = Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap());
+        run(&mut kept, "parameters.change", json!({"name": "Y", "expression": "100 mm"}));
+        assert_eq!(body_boxes(&mut kept), want, "{peg_y}, with its corner");
+        assert_eq!(kept.model.result(id).and_then(|r| r.warning.clone()), None, "{peg_y}, with its corner");
+        forget_start_corner(&mut s, id, 2);
         run(&mut s, "parameters.change", json!({"name": "Y", "expression": "100 mm"}));
         assert_eq!(body_boxes(&mut s), want, "{peg_y}");
         let sent = run(&mut s, "timeline.inspect", json!({"feature": id}))["definition"]["pattern"].clone();
@@ -1876,6 +1881,8 @@ fn pattern_on_path_warns_when_the_start_of_two_edges_is_a_guess() {
         let params = |y: f64| json!({"bodies": ["Peg"], "path_body": "Block", "path_edges": picks(y)[..edges], "count": 3, "spacing": 5});
         let id = run(&mut s, "solid.pattern.path", params(0.0))["feature"].as_u64().unwrap();
         assert_eq!(s.model.result(id).and_then(|r| r.warning.clone()), None, "{edges} edges");
+        // as a design saved it without the corner the path starts at
+        forget_start_corner(&mut s, id, edges);
         run(&mut s, "parameters.change", json!({"name": "Y", "expression": format!("{by} mm")}));
         let warning = s.model.result(id).and_then(|r| r.warning.clone());
         assert_eq!(warning.is_some_and(|w| w.contains("is a guess")), guess, "{edges} edges moved by {by}");
@@ -1889,8 +1896,174 @@ fn pattern_on_path_warns_when_the_start_of_two_edges_is_a_guess() {
     }
 }
 
-/// A single edge moved along itself past its own length leaves nothing to say which end was meant:
-/// the pattern says the start is a guess. Moved less, the pick is still on the edge.
+/// The Pattern on Path `id` as a design saved it before the corner its path starts at was kept (#41620).
+fn forget_start_corner(s: &mut Session, id: u64, edges: usize) {
+    let f = s.doc_mut().feature_mut(id).unwrap();
+    assert_eq!(f.edge_names.len(), edges + 1);
+    f.edge_names.truncate(edges);
+}
+
+/// A Pattern on Path keeps the end of the edge it started from when the block changes size (#41620):
+/// picked nearer one end, the pick is nearer the other one once the block is wider, or narrower, and
+/// the copies turned round without a message. The same picks sent back by an edit keep it too, and a
+/// pick near the other end turns the copies round. A design saved before goes by its pick, as it did.
+#[test]
+fn pattern_on_path_keeps_its_end_when_the_body_changes_size() {
+    let corners = |s: &mut Session| {
+        let mut boxes = body_boxes(s);
+        boxes.remove(0);
+        boxes.iter().map(|b| b[0][1]).collect::<Vec<_>>()
+    };
+    // (the pick, the new width, the way the copies go: 1 towards the wide end, -1 towards y = 0)
+    for (pick, width, way) in [(28.0, 64.0, -1.0), (12.0, 20.0, 1.0)] {
+        let start = || {
+            let mut s = Session::default();
+            run(&mut s, "parameters.add", json!({"name": "W", "expression": "40 mm"}));
+            run(&mut s, "solid.box", json!({"length": 90, "width": "W", "height": 8, "corner": [0, 0, 0], "body_name": "Block"}));
+            run(&mut s, "solid.box", json!({"length": 3, "width": 3, "height": 3, "corner": [200, 30, 0], "body_name": "Peg"}));
+            s
+        };
+        let params = |y: f64| json!({"bodies": ["Peg"], "path_body": "Block", "path_edges": [[0, y, 8]], "count": 3, "spacing": 6});
+        // `body_boxes` gives them by their place along y
+        let want = |way: f64| if way > 0.0 { vec![30.0, 36.0, 42.0] } else { vec![18.0, 24.0, 30.0] };
+        let assert_near = |got: Vec<f64>, want: Vec<f64>, what: &str| {
+            assert!(
+                got.len() == want.len() && got.iter().zip(&want).all(|(a, b)| (a - b).abs() < 1e-6),
+                "{what}, {width} wide: {got:?}, not {want:?}"
+            );
+        };
+        let mut s = start();
+        let id = run(&mut s, "solid.pattern.path", params(pick))["feature"].as_u64().unwrap();
+        assert_near(corners(&mut s), want(way), "as made");
+        let mut older = Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap());
+        let mut again = Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap());
+        run(&mut again, "timeline.edit", json!({"feature": id, "set": {"pattern": {"path_edges": [[0, pick - way, 8]]}}}));
+        assert_eq!(again.doc.feature(id).unwrap().edge_names.len(), 2);
+        run(&mut again, "parameters.change", json!({"name": "W", "expression": format!("{width} mm")}));
+        assert_near(corners(&mut again), want(way), "picked anew, then resized");
+        run(&mut s, "parameters.change", json!({"name": "W", "expression": format!("{width} mm")}));
+        assert_near(corners(&mut s), want(way), "resized");
+        assert_eq!(s.model.result(id).and_then(|r| r.warning.clone()), None);
+        let mut reopened = Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap());
+        assert_near(corners(&mut reopened), want(way), "reopened");
+        // The edit window's markers stand on the copies, for the pick as saved and as the window shows it.
+        let shown = solidcraft_doc::edge_path_points(&s.doc, &s.model.state_before(id), s.doc.feature(id).unwrap())[0].y;
+        for y in [pick, shown] {
+            let info = s.pattern_marker_info_for_edit("solid.pattern.path", &params(y), Some(id)).unwrap();
+            let mut at: Vec<f64> = info.markers.iter().map(|m| m.positions[0].y - 1.5).collect();
+            at.sort_by(f64::total_cmp);
+            assert_near(at, want(way).into_iter().filter(|y| *y != 30.0).collect(), "markers");
+            let guide = s.pattern_guide_for_edit("solid.pattern.path", &params(y), Some(id)).unwrap();
+            let Some(solidcraft_doc::PatternGuide::Run(guide)) = guide else { panic!("no guide") };
+            assert!((guide.points[guide.points.len() - 1].1.y - guide.points[0].1.y) * way > 0.0, "the handle at {y}, {width} wide");
+        }
+        run(&mut s, "timeline.edit", json!({"feature": id, "set": {"pattern": {"path_edges": [[0, pick, 8]]}}}));
+        assert_near(corners(&mut s), want(way), "same pick by timeline.edit");
+        run(&mut s, "timeline.redefine", json!({"feature": id, "command": "solid.pattern.path", "params": params(pick)}));
+        assert_near(corners(&mut s), want(way), "same pick by timeline.redefine");
+        let near_other = if way < 0.0 { 1.0 } else { width - 1.0 };
+        run(&mut s, "timeline.redefine", json!({"feature": id, "command": "solid.pattern.path", "params": params(near_other)}));
+        assert_near(corners(&mut s), want(-way), "picked near the other end");
+
+        forget_start_corner(&mut older, id, 1);
+        run(&mut older, "parameters.change", json!({"name": "W", "expression": format!("{width} mm")}));
+        assert_near(corners(&mut older), want(-way), "saved before");
+    }
+}
+
+/// The picked edge moves too, so the window shows its middle as the pick, not the point saved: its
+/// markers stand on the copies for that one, and OK sends it back and turns nothing round (#41620).
+#[test]
+fn the_markers_of_a_pattern_on_path_whose_edge_moved_stand_on_its_copies() {
+    let mut s = Session::default();
+    for (name, value) in [("L", "50 mm"), ("W", "40 mm")] {
+        run(&mut s, "parameters.add", json!({"name": name, "expression": value}));
+    }
+    run(&mut s, "solid.box", json!({"length": "L", "width": "W", "height": 8, "corner": [0, 0, 0], "body_name": "Block"}));
+    run(&mut s, "solid.box", json!({"length": 3, "width": 3, "height": 3, "corner": [200, 30, 0], "body_name": "Peg"}));
+    let params = |p: [f64; 3]| json!({"bodies": ["Peg"], "path_body": "Block", "path_edges": [p], "count": 3, "spacing": 6});
+    let id = run(&mut s, "solid.pattern.path", params([50.0, 28.0, 8.0]))["feature"].as_u64().unwrap();
+    for (name, value) in [("L", "70 mm"), ("W", "64 mm")] {
+        run(&mut s, "parameters.change", json!({"name": name, "expression": value}));
+    }
+    let shown = solidcraft_doc::edge_path_points(&s.doc, &s.model.state_before(id), s.doc.feature(id).unwrap())[0];
+    assert!((shown.x - 70.0).abs() < 1e-6, "{shown:?}");
+    let shown = params([shown.x, shown.y, shown.z]);
+    let info = s.pattern_marker_info_for_edit("solid.pattern.path", &shown, Some(id)).unwrap();
+    let mut at: Vec<f64> = info.markers.iter().map(|m| m.positions[0].y - 1.5).collect();
+    at.sort_by(f64::total_cmp);
+    assert!(at.len() == 2 && (at[0] - 18.0).abs() < 1e-6 && (at[1] - 24.0).abs() < 1e-6, "{at:?}");
+    for edited in [false, true] {
+        if edited {
+            run(&mut s, "timeline.redefine", json!({"feature": id, "command": "solid.pattern.path", "params": shown.clone()}));
+        }
+        let at: Vec<f64> = body_boxes(&mut s)[1..].iter().map(|b| b[0][1]).collect();
+        assert!(at.len() == 3 && at.iter().zip([18.0, 24.0, 30.0]).all(|(a, b)| (a - b).abs() < 1e-6), "edited {edited}: {at:?}");
+    }
+}
+
+/// Where the corner a Pattern on Path started at is gone, the end it starts from is a guess again, and
+/// the pattern says so (#41620): the upright edge at the path's start is rounded. With `flip` the copies
+/// run from the other end, and that one is kept too when the block is made wider.
+#[test]
+fn pattern_on_path_says_that_its_corner_is_gone_and_keeps_a_flipped_end() {
+    let start = |flip: bool| {
+        let mut s = Session::default();
+        run(&mut s, "parameters.add", json!({"name": "W", "expression": "40 mm"}));
+        run(&mut s, "solid.box", json!({"length": 90, "width": "W", "height": 8, "corner": [0, 0, 0], "body_name": "Block"}));
+        let round = run(&mut s, "solid.fillet", json!({"edges": [[0, 40, 4]], "radius": 2}))["feature"].as_u64().unwrap();
+        run(&mut s, "timeline.suppress", json!({"feature": round, "suppressed": true}));
+        run(&mut s, "solid.box", json!({"length": 3, "width": 3, "height": 3, "corner": [200, 30, 0], "body_name": "Peg"}));
+        let params = json!({"bodies": ["Peg"], "path_body": "Block", "path_edges": [[0, 28, 8]], "count": 3, "spacing": 6, "flip": flip});
+        let id = run(&mut s, "solid.pattern.path", params)["feature"].as_u64().unwrap();
+        (s, round, id)
+    };
+    let guess = |s: &Session, id| s.model.result(id).and_then(|r| r.warning.clone()).is_some_and(|w| w.contains("The corner the path started at"));
+    let (mut s, round, id) = start(false);
+    assert!(!guess(&s, id));
+    run(&mut s, "timeline.suppress", json!({"feature": round, "suppressed": false}));
+    assert!(guess(&s, id), "{:?}", s.model.result(id));
+    run(&mut s, "timeline.suppress", json!({"feature": round, "suppressed": true}));
+    assert!(!guess(&s, id), "the corner is back");
+
+    let (mut s, _, _) = start(true);
+    for width in ["40 mm", "64 mm"] {
+        run(&mut s, "parameters.change", json!({"name": "W", "expression": width}));
+        let at: Vec<f64> = body_boxes(&mut s)[1..].iter().map(|b| b[0][1]).collect();
+        assert!(at.len() == 3 && at.iter().zip([30.0, 36.0, 42.0]).all(|(a, b)| (a - b).abs() < 1e-6), "{width}: {at:?}");
+    }
+}
+
+/// Of two edges in a row the path keeps the end it started from too, wherever the picks lie then.
+#[test]
+fn pattern_on_path_along_two_edges_keeps_its_end_when_the_body_changes_size() {
+    // Beside the shared corner, the first pick is nearer the far end of the short edge: 60 against 9.
+    let start = |width: &str| {
+        let mut s = Session::default();
+        run(&mut s, "parameters.add", json!({"name": "W", "expression": width}));
+        run(&mut s, "solid.box", json!({"length": "W", "width": 65, "height": 8, "corner": [0, 0, 0], "body_name": "Block"}));
+        run(&mut s, "solid.box", json!({"length": 3, "width": 3, "height": 3, "corner": [300, 30, 0], "body_name": "Peg"}));
+        s
+    };
+    let pattern = |s: &mut Session, first: [f64; 3], second: [f64; 3]| {
+        let params = json!({"bodies": ["Peg"], "path_body": "Block", "path_edges": [first, second], "count": 3, "spacing": 4});
+        run(s, "solid.pattern.path", params)["feature"].as_u64().unwrap()
+    };
+    let mut s = start("8 mm");
+    let id = pattern(&mut s, [0.0, 5.0, 8.0], [4.0, 0.0, 8.0]);
+    run(&mut s, "parameters.change", json!({"name": "W", "expression": "90 mm"}));
+    assert_eq!(s.model.result(id).and_then(|r| r.warning.clone()), None);
+    // As one made now from the far end of the edge along x.
+    let mut fresh = start("90 mm");
+    pattern(&mut fresh, [89.0, 0.0, 8.0], [0.0, 30.0, 8.0]);
+    let (got, want) = (body_boxes(&mut s), body_boxes(&mut fresh));
+    assert_eq!(got.len(), want.len());
+    got.iter().zip(want).for_each(|(got, want)| assert_box(got, want));
+}
+
+/// A single edge moved along itself past its own length leaves nothing to say which end was meant
+/// in a design saved without the corner the path starts at: the pattern says the start is a guess.
+/// Moved less, the pick is still on the edge. With the corner saved there is nothing to guess.
 #[test]
 fn pattern_on_path_warns_when_the_start_of_a_single_edge_is_a_guess() {
     for (x, guess) in [("60", false), ("100", true)] {
@@ -1901,9 +2074,13 @@ fn pattern_on_path_warns_when_the_start_of_a_single_edge_is_a_guess() {
         let params = json!({"bodies": ["Peg"], "path_body": "Block", "path_edges": [[90, 0, 20]], "count": 3, "spacing": 5});
         let id = run(&mut s, "solid.pattern.path", params)["feature"].as_u64().unwrap();
         assert_eq!(s.model.result(id).and_then(|r| r.warning.clone()), None);
-        run(&mut s, "parameters.change", json!({"name": "X", "expression": x}));
-        let warning = s.model.result(id).and_then(|r| r.warning.clone());
-        assert_eq!(warning.is_some_and(|w| w.contains("is a guess")), guess, "{x}");
+        let mut kept = Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap());
+        forget_start_corner(&mut s, id, 1);
+        for (s, guess) in [(&mut s, guess), (&mut kept, false)] {
+            run(s, "parameters.change", json!({"name": "X", "expression": x}));
+            let warning = s.model.result(id).and_then(|r| r.warning.clone());
+            assert_eq!(warning.is_some_and(|w| w.contains("is a guess")), guess, "{x}");
+        }
     }
 }
 
