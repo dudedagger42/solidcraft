@@ -830,6 +830,56 @@ pub(crate) fn is_parted(names: &Names, index: usize, parted: &BTreeSet<&str>) ->
     crate::piece_names::piece_parts(core).is_some_and(|(_, around)| around.iter().any(|q| parted.contains(*q)))
 }
 
+/// The rounds (or chamfers) of one feature that face `index` is, by the names of the edges they
+/// replaced: its own, and where the feature turned several of them into one face at a corner, the
+/// others too (see [`merged`]). Every piece of a face has the same ones, so faces of one stem with
+/// other ones are other faces. None for a face of another kind. The names of its pieces that a face
+/// joined again keeps are no other rounds, nor are its synonyms (rounds a later join made one).
+fn rounds_of(names: &Names, index: usize) -> BTreeSet<&str> {
+    let Some(own) = names.faces.get(index).filter(|name| crate::persistent_name::is_blend(name)) else { return BTreeSet::new() };
+    // Without the piece, the copy and what told the round apart before it was copied.
+    fn stem(name: &str) -> &str {
+        crate::naming::strip_piece(instance_suffix(crate::naming::strip_piece(name)).0)
+    }
+    let mut rounds = BTreeSet::from([stem(own)]);
+    if let Some(info) = names.info.get(index) {
+        let whole = |alias: &str| stem(alias) == instance_suffix(alias).0;
+        let others = info.aliases.iter().filter(|alias| whole(alias) && twin_blends(alias, own)).map(|alias| stem(alias));
+        rounds.extend(others.filter(|other| !info.synonyms.iter().any(|synonym| stem(synonym) == *other)));
+    }
+    rounds
+}
+
+/// Those of `faces` that can be pieces of one of the faces `of`: a round is no piece of the corner
+/// it runs into, nor the corner of a round, though they share a name (#5859).
+pub(crate) fn of_the_same_rounds(names: &Names, of: &[usize], faces: &[usize]) -> Vec<usize> {
+    let wanted: BTreeSet<BTreeSet<&str>> = of.iter().map(|&i| rounds_of(names, i)).collect();
+    if wanted.iter().all(BTreeSet::is_empty) {
+        return faces.to_vec();
+    }
+    faces.iter().copied().filter(|&i| wanted.contains(&rounds_of(names, i))).collect()
+}
+
+/// Leaves of `faces`, all found by the name `name` a colour is saved under, the one it was given
+/// to where a round and the corner it runs into both answer to it: the face still named so, else
+/// the round, whose name the corner only shares (#5859).
+pub(crate) fn drop_shared_corners(names: &Names, name: &str, faces: &mut Vec<usize>) {
+    if faces.len() < 2 {
+        return;
+    }
+    let rounds: Vec<BTreeSet<&str>> = faces.iter().map(|&i| rounds_of(names, i)).collect();
+    if rounds.iter().all(|r| r.len() < 2) {
+        return;
+    }
+    let named = faces.iter().position(|&i| names.faces.get(i).is_some_and(|face| face == name)).and_then(|at| rounds.get(at));
+    let is_it = |r: &BTreeSet<&str>| match named {
+        Some(named) => r == named,
+        None => !rounds.iter().any(|other| !other.is_empty() && other.len() < r.len() && other.is_subset(r)),
+    };
+    let mut keep = rounds.iter().map(is_it);
+    faces.retain(|_| keep.next().unwrap_or(true));
+}
+
 /// The names a build before Split Face named its pieces (#22228) gave these faces, where one of
 /// them is such a piece (`None` otherwise): each face as it was named then, its
 /// [`FaceInfo::former`] name, told apart from the faces that share it by the faces around it, as

@@ -72,6 +72,61 @@ fn pieces_are_told_apart_by_the_faces_only_they_touch() {
     assert_eq!(matches(&names, 2, "top"), None);
 }
 
+/// Three rounds of one fillet that meet: the corner is one face made of all three, so it has the
+/// first one's name and the others as aliases. A colour saved on a round is not the corner's, nor
+/// one saved on the corner a round's, and pieces of either stay together (#5859).
+#[test]
+fn a_colour_on_a_round_is_not_the_corners_it_runs_into() {
+    use crate::name_lookup::FaceNameLookup;
+    let look = |names: &Names, name: &str| FaceNameLookup::new(names).look_faces(name, names.faces.len());
+    let (a, b, c) = ("F2:blend(F1:+x|F1:+z)", "F2:blend(F1:+x|F1:+y)", "F2:blend(F1:+y|F1:+z)");
+    // Round a in two pieces, rounds b and c, the corner in two pieces.
+    let mut faces = named(&[a, a, b, c, a, a, "F1:-y", "F1:-x", "F1:top", "F1:bottom"]);
+    for corner in &mut faces[4..6] {
+        corner.aliases = vec![b.into(), c.into()];
+    }
+    let names = qualify(faces, &[(0, 6), (1, 7), (4, 8), (5, 9)]);
+    assert_eq!(look(&names, b), [2]);
+    assert_eq!(look(&names, c), [3]);
+    // The name round a had while it was the fillet's only one: the round, not the corner made since.
+    assert_eq!(look(&names, a), [0, 1]);
+    for face in 0..6 {
+        assert_eq!(look(&names, &names.faces[face]), [face], "{}", names.faces[face]);
+    }
+    let every = [0, 1, 2, 3, 4, 5];
+    assert_eq!(of_the_same_rounds(&names, &[0], &every), [0, 1]);
+    assert_eq!(of_the_same_rounds(&names, &[2], &every), [2]);
+    assert_eq!(of_the_same_rounds(&names, &[5], &every), [4, 5]);
+    assert_eq!(of_the_same_rounds(&names, &[6], &every), every, "no round");
+    // The corner alone still answers to a round it swallowed.
+    let mut corner = named(&[a, "F1:top"]);
+    corner[0].aliases = vec![b.into()];
+    assert_eq!(look(&qualify(corner, &[(0, 1)]), a), [0]);
+
+    // Two rounds a join made one face, cut in two and one part joined again: that part has the
+    // names of its former pieces as aliases, and both are still pieces of the one round.
+    let d = "F2:blend(F1:-x|F1:+z)";
+    let mut parts = named(&[a, a, "F1:-y", "F1:top"]);
+    for part in &mut parts[..2] {
+        part.synonyms = vec![d.into()];
+    }
+    parts[0].aliases = vec![format!("{a}#[F3:side]"), format!("{d}#[F3:side]"), d.into()];
+    let names = qualify(parts, &[(0, 2), (1, 3)]);
+    assert_eq!(look(&names, a), [0, 1]);
+    assert_eq!(of_the_same_rounds(&names, &[1], &[0, 1]), [0, 1]);
+
+    // On a pattern's copy, cut since or not.
+    let mut copies = named(&[
+        "F2:blend(F1:+x|F1:+z)#[F1:-y]@F9.1#[F3:side]",
+        "F2:blend(F1:+x|F1:+z)#[F1:-y]@F9.1#[F3:top]",
+        "F2:blend(F1:+x|F1:+z)#[F1:top]@F9.1",
+    ]);
+    copies[2].aliases = vec!["F2:blend(F1:+x|F1:+y)@F9.1".into()];
+    let names = qualify(copies, &[]);
+    assert_eq!(of_the_same_rounds(&names, &[0], &[0, 1, 2]), [0, 1]);
+    assert_eq!(of_the_same_rounds(&names, &[2], &[0, 1, 2]), [2]);
+}
+
 /// A pattern's copy names its faces after the original's with the instance after them
 /// (`…@F9.1`, after any qualifier): a stored piece name of a copy finds its piece as the
 /// original's does, in that copy only.

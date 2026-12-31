@@ -4328,7 +4328,7 @@ fn inherit_faces(
                 if solidcraft_doc::naming::is_split_piece_match(body, face_name, named) {
                     blocked.extend(solidcraft_doc::appearance::seam_connected_split_pieces(body, face_name, named));
                 } else {
-                    blocked.extend(solidcraft_doc::naming::faces_with_stem(body, face_name));
+                    blocked.extend(solidcraft_doc::appearance::pieces_of_named(body, face_name, named));
                 }
             }
             // Remember an explicit local removal too, including after save/reopen.
