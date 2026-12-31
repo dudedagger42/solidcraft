@@ -7548,7 +7548,7 @@ fn the_notes_of_joined_pieces_are_said_once_repair_first() {
         .into_iter()
         .map(|note| match note {
             Note::NeedsRepair(text) => (true, text),
-            Note::Repaired(text) | Note::LeftOut(text) => (false, text),
+            Note::Repaired(text) | Note::LeftOut(text) | Note::NotSewn(text) => (false, text),
         })
         .collect();
     let of = |faces: u64, text: &str| format!("a piece of {faces} faces joined by the file's edges{text}");
