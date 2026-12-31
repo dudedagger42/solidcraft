@@ -5,7 +5,9 @@
 
 use cad_values::{Seg2, Vec2};
 
-use crate::sketch::{line_copy, line_meets_circle, runs_along, seg_point_at, seg_polyline};
+use crate::sketch::{
+    line_copy, line_meets_circle, runs_along, seg_hull, seg_point_at, seg_polyline,
+};
 use crate::vec_geom::Vec2Geom;
 
 /// The most lines [`closed_notch`] looks for in one notch.
@@ -53,6 +55,12 @@ fn joint(x: Line, y: Line) -> Option<Vec2> {
     }
     let at = x[0] + d * ((y[0] - x[0]).cross(e) / across);
     at.is_finite().then_some(at)
+}
+
+/// Whether the lines `x` and `y`, carried on, cross: not when they are parallel within rounding, as
+/// the sides of a slot placed by a solve are.
+pub fn lines_cross(x: Line, y: Line) -> bool {
+    !runs_on_in_line(x, y) && joint(x, y).is_some()
 }
 
 /// Where the copies of the lines `before` and `after` a closed notch meet, `distance` to the left
@@ -125,21 +133,10 @@ pub fn closed_notch(lines: &[Option<Line>], closed: bool, distance: f64) -> Opti
             } else {
                 (first - corner).dot(d) >= -IN_LINE && (corner - last).dot(e) >= -IN_LINE
             };
-            // An open outline's copies start and end across from its ends.
-            let from = if closed || i > 0 {
-                start(i)
-            } else {
-                Some(x[0])
-            };
-            let to = if closed || j + 1 < n {
-                end(j)
-            } else {
-                Some(y[1])
-            };
-            if reached
-                && from.is_some_and(|from| runs(i, from, corner))
-                && to.is_some_and(|to| runs(j, corner, to))
-            {
+            // Beside a piece that is no line, and at the ends of an open outline, a copy starts and
+            // ends across from its own ends.
+            let (from, to) = (start(i).unwrap_or(x[0]), end(j).unwrap_or(y[1]));
+            if reached && runs(i, from, corner) && runs(j, corner, to) {
                 return Some((i, j));
             }
         }
@@ -147,29 +144,121 @@ pub fn closed_notch(lines: &[Option<Line>], closed: bool, distance: f64) -> Opti
     None
 }
 
-/// Whether the offset of `source` at `distance` to the left of the way it runs (negative: right),
-/// with its corners carried on until they meet, is `copy` and nothing else: every piece of
-/// `source`'s copies that has nothing of the outline nearer than the distance is on `copy`, and
-/// `copy` has no other line. `source` is a simple outline of lines and arcs, each piece from where
-/// the one before it ends, and `copy` the pieces of the offset in any order. False also for other
-/// curves and for outlines of more than 1000 pieces.
+/// Whether `copy` is the offset of `source` at `distance` to the left of the way it runs (negative:
+/// right) and the whole of it. `source` is a simple outline of lines and arcs, each piece from where
+/// the one before it ends, and `copy` the offset's pieces in the same order. Two things are asked:
+/// - no line or arc of `copy` comes nearer to the outline than the distance, or lies on its other
+///   side;
+/// - every piece of the boundary, which the lines' copies carried on to their sharp corners make up,
+///   is on `copy`, so no pocket or island is missing. Only the tip of a corner may stand out past
+///   `copy`, as the ones at the mouth of a slot do where its shoulders fall away from it.
 ///
-/// Only the lines' copies are looked for on `copy`; the arcs of `copy` are checked at some of
-/// their points for their distance from `source`.
+/// False also for other curves, for outlines of more than 1000 pieces, and where an open outline's
+/// corner tip stands out. The arcs of `copy` are looked at in some of their points.
 pub fn is_whole_offset(source: &[Seg2], closed: bool, distance: f64, copy: &[Seg2]) -> bool {
     let plain = |s: &Seg2| matches!(s, Seg2::Line { .. } | Seg2::Arc { .. });
-    let n = source.len();
-    let few = n <= MOST_PIECES && copy.len() <= 2 * MOST_PIECES;
+    let few = source.len() <= MOST_PIECES && copy.len() <= 2 * MOST_PIECES;
     if !few || !source.iter().chain(copy).all(plain) || !distance.is_finite() {
         return false;
     }
     let reach = distance.abs();
-    let near = |p: Vec2| {
-        source
-            .iter()
+    let (copies, corners) = copies_to_corners(source, closed, distance);
+    let boxes = |segs: &[Seg2]| segs.iter().map(seg_hull).collect::<Vec<_>>();
+    let (source_boxes, copy_boxes) = (boxes(source), boxes(copy));
+    let round = |segs: &[Seg2]| -> Vec<Vec2> {
+        let points = segs.iter().flat_map(|s| {
+            let mut points = seg_polyline(s, reach / 8.0);
+            points.pop();
+            points
+        });
+        points.collect()
+    };
+    let (outline, offset) = (round(source), round(copy));
+    let inner = twice_area(&outline) * distance > 0.0;
+    let too_near = |near: &[&Seg2], p: Vec2| {
+        near.iter()
             .any(|s| distance_to(s, p) < reach - BESIDE / 2.0)
     };
-    // The copies, each carried on to the corner it makes with the next, and the corners.
+    let lines = copy.iter().filter_map(|s| match s {
+        Seg2::Line { a, b } => Some([*a, *b]),
+        _ => None,
+    });
+    let lines_right = copies.into_iter().flatten().chain(lines).all(|[a, b]| {
+        let Some(d) = (b - a).normalized() else {
+            return true;
+        };
+        let out = d.perp() * distance.signum();
+        let length = (b - a).dot(d);
+        // Only what a box round this line, grown by the distance, touches can matter to it.
+        let grown = Vec2::new(reach + SPECK, reach + SPECK);
+        let low = Vec2::new(a.x.min(b.x), a.y.min(b.y)) - grown;
+        let high = Vec2::new(a.x.max(b.x), a.y.max(b.y)) + grown;
+        let touches =
+            |(l, h): (Vec2, Vec2)| l.x <= high.x && l.y <= high.y && h.x >= low.x && h.y >= low.y;
+        let near = touched(source, &source_boxes, touches);
+        let drawn = touched(copy, &copy_boxes, touches);
+        let tips: Vec<&[Vec2; 4]> = corners
+            .iter()
+            .filter(|[p, q, r, s]| {
+                let low = Vec2::new(
+                    p.x.min(q.x).min(r.x).min(s.x),
+                    p.y.min(q.y).min(r.y).min(s.y),
+                );
+                let high = Vec2::new(
+                    p.x.max(q.x).max(r.x).max(s.x),
+                    p.y.max(q.y).max(r.y).max(s.y),
+                );
+                touches((low, high))
+            })
+            .collect();
+        let mut cuts = cuts_along(a, d, length, &near, &tips, reach);
+        let marks = drawn.iter().filter_map(|s| ends(s)).flatten();
+        cuts.extend(marks.map(|p| (p - a).dot(d)));
+        cuts.retain(|t| (0.0..=length).contains(t));
+        cuts.sort_by(f64::total_cmp);
+        cuts.windows(2).all(|pair| match pair {
+            [from, to] if to - from > SPECK => {
+                let p = a + d * ((from + to) / 2.0);
+                let beside = p + out * BESIDE;
+                let bounds =
+                    !too_near(&near, beside) && (!closed || inside(&outline, beside) == inner);
+                if drawn.iter().any(|s| distance_to(s, p) <= BESIDE) {
+                    return bounds;
+                }
+                !bounds
+                    || tips.iter().any(|corner| in_corner(corner, beside))
+                    || (closed && inside(&offset, p) == inner)
+            }
+            _ => true,
+        })
+    });
+    let every: Vec<&Seg2> = source.iter().collect();
+    let mut arcs = copy.iter().filter(|s| matches!(s, Seg2::Arc { .. }));
+    lines_right
+        && arcs.all(|s| (1..16).all(|i| !too_near(&every, seg_point_at(s, f64::from(i) / 16.0))))
+}
+
+/// Those of `segs` whose box, in `boxes`, `touches`.
+fn touched<'a>(
+    segs: &'a [Seg2],
+    boxes: &[Option<(Vec2, Vec2)>],
+    touches: impl Fn((Vec2, Vec2)) -> bool,
+) -> Vec<&'a Seg2> {
+    let near = segs.iter().zip(boxes);
+    near.filter(|(_, b)| b.is_some_and(&touches))
+        .map(|(s, _)| s)
+        .collect()
+}
+
+/// The copies of `source`'s lines, each carried on to the sharp corner it makes with the next where
+/// the outline turns away from them, and those corners: the outline's, the first copy's end, the
+/// tip and the next copy's start.
+fn copies_to_corners(
+    source: &[Seg2],
+    closed: bool,
+    distance: f64,
+) -> (Vec<Option<Line>>, Vec<[Vec2; 4]>) {
+    let n = source.len();
     let line = |k: usize| match source.get(k) {
         Some(Seg2::Line { a, b }) => Some([*a, *b]),
         _ => None,
@@ -203,52 +292,7 @@ pub fn is_whole_offset(source: &[Seg2], closed: bool, distance: f64, copy: &[Seg
             c[0] = at;
         }
     }
-    let round: Vec<Vec2> = source
-        .iter()
-        .flat_map(|s| {
-            let mut points = seg_polyline(s, reach / 8.0);
-            points.pop();
-            points
-        })
-        .collect();
-    let inner = twice_area(&round) * distance > 0.0;
-    // Whether `p`, a point of a copy with `out` square to it, is on the offset's boundary.
-    let bounds = |p: Vec2, out: Vec2| {
-        let beside = p + out * BESIDE;
-        !near(beside)
-            && !corners.iter().any(|corner| in_corner(corner, beside))
-            && (!closed || inside(&round, beside) == inner)
-    };
-    let lines = copy.iter().filter_map(|s| match s {
-        Seg2::Line { a, b } => Some([*a, *b]),
-        _ => None,
-    });
-    let on_copy = |p: Vec2| copy.iter().any(|s| distance_to(s, p) <= BESIDE);
-    let all_right = copies.into_iter().flatten().chain(lines).all(|[a, b]| {
-        let Some(d) = (b - a).normalized() else {
-            return true;
-        };
-        let out = d.perp() * distance.signum();
-        let length = (b - a).dot(d);
-        let mut cuts = cuts_along(a, d, length, source, &corners, reach);
-        cuts.extend(
-            copy.iter()
-                .filter_map(ends)
-                .flatten()
-                .map(|p| (p - a).dot(d)),
-        );
-        cuts.retain(|t| (0.0..=length).contains(t));
-        cuts.sort_by(f64::total_cmp);
-        cuts.windows(2).all(|pair| match pair {
-            [from, to] if to - from > SPECK => {
-                let p = a + d * ((from + to) / 2.0);
-                bounds(p, out) == on_copy(p)
-            }
-            _ => true,
-        })
-    });
-    let arcs = || copy.iter().filter(|s| matches!(s, Seg2::Arc { .. }));
-    all_right && arcs().all(|s| (1..16).all(|i| !near(seg_point_at(s, f64::from(i) / 16.0))))
+    (copies, corners)
 }
 
 /// Where the line from `a` along `d` passes the edge of what lies within `reach` of `source`, or a
@@ -257,8 +301,8 @@ fn cuts_along(
     a: Vec2,
     d: Vec2,
     length: f64,
-    source: &[Seg2],
-    corners: &[[Vec2; 4]],
+    source: &[&Seg2],
+    corners: &[&[Vec2; 4]],
     reach: f64,
 ) -> Vec<f64> {
     let mut cuts = vec![0.0, length];
@@ -479,6 +523,10 @@ mod tests {
         let mut held = some(&level);
         held[4] = None;
         assert_eq!(closed_notch(&held, true, -2.6), None);
+        // Pieces that are no lines beside the shoulders, such as rounded corners, don't.
+        let mut rounded = some(&level);
+        (rounded[1], rounded[7]) = (None, None);
+        assert_eq!(closed_notch(&rounded, true, -2.6), Some((2, 6)));
         // Inward there is nothing to close.
         assert_eq!(closed_notch(&some(&level), true, 1.0), None);
         // An open outline: the same slot between its two shoulders.
@@ -576,6 +624,55 @@ mod tests {
         }
     }
 
+    /// Shoulders that fall away from the slot: their copies meet on the ridge, and the tips of the
+    /// corners at the mouth, which stand out above them, are not asked for. The slot still open is
+    /// noticed.
+    #[test]
+    fn a_slot_on_a_ridge_closes_without_the_tips_of_its_corners() {
+        for fall in [0.22, 1.0, 2.0] {
+            let low = 14.0 - fall;
+            let ridge = [
+                (0.0, 0.0),
+                (26.0, 0.0),
+                (26.0, low),
+                (15.0, 14.0),
+                (15.0, 5.0),
+                (11.0, 5.0),
+                (11.0, 14.0),
+                (0.0, low),
+            ];
+            let lines = outline(&ridge);
+            let some: Vec<_> = lines.iter().copied().map(Some).collect();
+            for (d, right) in [(2.05, true), (2.6, true), (6.0, true), (1.9, false)] {
+                let Some(top) = notch_corner(lines[2], lines[6], -d) else {
+                    panic!("no corner at {d}")
+                };
+                let at = |i: usize, j: usize| {
+                    notch_corner(lines[i], lines[j], -d)
+                        .map(|p| (p.x, p.y))
+                        .unwrap()
+                };
+                let copy = [at(7, 0), at(0, 1), at(1, 2), (top.x, top.y), at(6, 7)];
+                assert_eq!(whole(&ridge, -d, &copy), right, "fall {fall} at {d}");
+                assert_eq!(
+                    closed_notch(&some, true, -d),
+                    right.then_some((2, 6)),
+                    "fall {fall} at {d}"
+                );
+            }
+        }
+    }
+
+    /// The sides of a slot placed by a solve are parallel only within its tolerance.
+    #[test]
+    fn nearly_parallel_lines_do_not_cross() {
+        let v = Vec2::new;
+        let side = [v(13.6, 16.0), v(13.6, 7.6)];
+        assert!(!lines_cross(side, [v(12.4, 7.6), v(12.4 + 1e-9, 16.0)]));
+        assert!(!lines_cross(side, [v(13.6, 5.0), v(13.6 + 1e-9, 1.0)]));
+        assert!(lines_cross(side, [v(12.4, 7.6), v(12.5, 16.0)]));
+    }
+
     /// Where nothing is left of a shape, an outline made up from its copies is not its offset: a Z
     /// of two 8 mm bars at 4 mm, and one that runs the right way round but outside its source.
     #[test]
@@ -651,10 +748,9 @@ mod tests {
             a: v(28.6, 5.0),
             b: v(28.6, 16.6),
         };
-        copy.push(round(7.6));
+        copy.insert(1, round(7.6));
         assert!(is_whole_offset(&source, true, -2.6, &copy));
-        copy.pop();
-        copy.push(round(7.0));
+        copy[1] = round(7.0);
         assert!(!is_whole_offset(&source, true, -2.6, &copy));
     }
 }

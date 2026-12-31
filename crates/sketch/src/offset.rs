@@ -1204,13 +1204,18 @@ impl Sketch {
                 )
             };
             let mut notch_lines: Vec<[Vec2; 2]> = Vec::new();
+            // An arc can go while its corner stays, as the round of a convex offset does.
+            let mut some_gone = false;
             for id in offset.left_out.iter().filter(|_| !convex) {
-                let curve = find(id).and_then(|i| self.curves.get(i)).ok_or_else(notch_changed)?;
-                if let CurveKind::Line { a, b } = &curve.kind {
-                    notch_lines.push([self.point(*a).ok_or_else(bad)?, self.point(*b).ok_or_else(bad)?]);
+                match find(id).and_then(|i| self.curves.get(i)).map(|c| &c.kind) {
+                    Some(CurveKind::Line { a, b }) => notch_lines.push([self.point(*a).ok_or_else(bad)?, self.point(*b).ok_or_else(bad)?]),
+                    Some(_) => {}
+                    None => some_gone = true,
                 }
             }
             let mut notches = std::collections::BTreeMap::new();
+            // The arcs left out, keyed by the piece before each.
+            let mut left_arcs = std::collections::BTreeMap::new();
             // A short line the offset left out when it was made, because the copies of the
             // pieces beside it met before its own copy started (#32535), is still drawn between
             // two sources that no longer touch. While it stays run over, the pieces beside it
@@ -1232,14 +1237,20 @@ impl Sketch {
                 }
                 // An arc the distance used up was left out too (#11251): it has a copy again once
                 // its radius is larger than the distance.
-                let arc_has_room = e.dist(s) > 1e-6
-                    && offset.left_out.iter().filter_map(|id| self.curves.get(find(id)?)).any(|curve| {
-                        let CurveKind::Arc { c, a, b } = curve.kind else { return false };
+                let left_arcs_here =
+                    offset.left_out.iter().filter(|_| e.dist(s) > 1e-6).filter_map(|id| self.curves.get(find(id)?)).filter_map(|curve| {
+                        let CurveKind::Arc { c, a, b } = curve.kind else { return None };
                         let ccw = near(a, e) && near(b, s);
-                        (ccw || (near(a, s) && near(b, e)))
-                            && self.point(c).is_some_and(|c| cad_geom::sketch::arc_copy_radius(c.dist(e), ccw, offset.distance).is_some())
+                        (ccw || (near(a, s) && near(b, e))).then_some((self.point(c)?, ccw))
                     });
-                if arc_has_room {
+                let left_arcs_here: Vec<(Vec2, bool)> = left_arcs_here.collect();
+                if let Some(&(c, ccw)) = left_arcs_here.first() {
+                    let (from, to) = if ccw { (e, s) } else { (s, e) };
+                    let start = (from - c).angle();
+                    let sweep = ((to - c).angle() - start).rem_euclid(std::f64::consts::TAU);
+                    left_arcs.insert(i, (Shape::Round { c, r: c.dist(e), start, sweep }, from, to, Some(ccw)));
+                }
+                if left_arcs_here.iter().any(|(c, ccw)| cad_geom::sketch::arc_copy_radius(c.dist(e), *ccw, offset.distance).is_some()) {
                     return Err(SketchError::Invalid(
                         "an arc this offset left out has room for a copy now: delete the offset and make it again to follow the whole outline".into(),
                     ));
@@ -1251,6 +1262,10 @@ impl Sketch {
                         .iter()
                         .any(|c| matches!(c.kind, CurveKind::Line { a, b } if (near(a, e) && near(b, s)) || (near(a, s) && near(b, e))));
                 if !drawn {
+                    // Nothing leads across this gap any more: it may have been a notch.
+                    if some_gone && e.dist(s) > 1e-6 && left_arcs_here.is_empty() {
+                        return Err(notch_changed());
+                    }
                     continue;
                 }
                 let (Some(x), Some(y)) = (pieces.get(i), pieces.get(j)) else { continue };
@@ -1354,7 +1369,7 @@ impl Sketch {
             // With a notch closed, the offset has to be the outline's whole offset and nothing else:
             // a notch with room for a copy again would lose it without a word.
             if !notches.is_empty() {
-                let source = whole_outline(&outline, &notches, offset.closed);
+                let source = whole_outline(&outline, &notches, &left_arcs, offset.closed);
                 let copy: Vec<Seg2> = cut_to_joints(&pieces, &outline, &joints, &round_at, offset.distance).iter().map(seg_of).collect();
                 if !cad_geom::offset_notch::is_whole_offset(&source, offset.closed, offset.distance, &copy) {
                     return Err(notch_changed());
@@ -1512,8 +1527,14 @@ fn seg_of(piece: &Outline) -> Seg2 {
 }
 
 /// The outline an offset with closed `notches` (its corner and lines, keyed by the piece before
-/// it) was made from, end to end. A line stands for anything else the offset left out.
-fn whole_outline(outline: &[Outline], notches: &std::collections::BTreeMap<usize, (Vec2, Vec<[Vec2; 2]>)>, closed: bool) -> Vec<Seg2> {
+/// it) was made from, end to end, with the `left_arcs`, keyed alike. A line stands for anything else
+/// the offset left out.
+fn whole_outline(
+    outline: &[Outline],
+    notches: &std::collections::BTreeMap<usize, (Vec2, Vec<[Vec2; 2]>)>,
+    left_arcs: &std::collections::BTreeMap<usize, Outline>,
+    closed: bool,
+) -> Vec<Seg2> {
     let mut whole = Vec::with_capacity(outline.len());
     // The ends of a piece, the way the chain runs.
     let ends = |o: &Outline| if o.3 == Some(false) { (o.2, o.1) } else { (o.1, o.2) };
@@ -1523,6 +1544,8 @@ fn whole_outline(outline: &[Outline], notches: &std::collections::BTreeMap<usize
         let (from, to) = (ends(piece).1, ends(next).0);
         if let Some((_, run)) = notches.get(&i) {
             whole.extend(run.iter().map(|[a, b]| Seg2::Line { a: *a, b: *b }));
+        } else if let Some(arc) = left_arcs.get(&i) {
+            whole.push(seg_of(arc));
         } else if from.dist(to) > 1e-6 {
             whole.push(Seg2::Line { a: from, b: to });
         }

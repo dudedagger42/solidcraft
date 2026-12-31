@@ -7409,10 +7409,26 @@ fn offset_closes_a_notch_narrower_than_twice_its_distance() {
     assert_eq!(ids(&o["curves"]).len(), 5, "{o}");
     assert!(s.execute("parameters.change", &json!({"name": o["param"], "expression": "2.1 mm"})).is_err());
 
-    // A rounded outer corner, the outline picked on both sides at once, and three instances.
+    // The slot's sides off parallel by what a solve leaves, a slot on a ridge, and one beside an
+    // inside round of 2 mm that the distance uses up.
+    let mut s = new_sketch();
+    let points = json!([[0, 0], [26, 0], [26, 14], [15.000000001, 14], [15, 5.000000001], [11, 5], [11.000000001, 14], [0, 14]]);
+    run(&mut s, "sketch.line", json!({"points": points, "closed": true}));
+    assert_eq!(offset(&mut s, "l1", 2.6).len(), 5);
+    let mut s = new_sketch();
+    let points = json!([[0, 0], [26, 0], [26, 13], [15, 14], [15, 5], [11, 5], [11, 14], [0, 13]]);
+    run(&mut s, "sketch.line", json!({"points": points, "closed": true}));
+    assert_eq!(offset(&mut s, "l1", 2.6).len(), 5);
+    let mut s = new_sketch();
+    let points = json!([[0, 0], [60, 0], [60, 20], [20, 20], [20, 40], [12, 40], [12, 30], [8, 30], [8, 40], [0, 40]]);
+    run(&mut s, "sketch.line", json!({"points": points, "closed": true}));
+    run(&mut s, "sketch.fillet", json!({"points": ["l3.end"], "radius": "2 mm"}));
+    assert_eq!(offset(&mut s, "l1", 2.6).len(), 7);
+
+    // Rounded outer corners, one of them beside the slot's shoulder, the outline picked on both sides at once, and three instances.
     let mut s = slotted_plate(14.0);
-    run(&mut s, "sketch.fillet", json!({"points": ["l1.end"], "radius": "5 mm"}));
-    assert_eq!(offset(&mut s, "l1", 2.6).len(), 6);
+    run(&mut s, "sketch.fillet", json!({"points": ["l1.end", "l2.end"], "radius": "3 mm"}));
+    assert_eq!(offset(&mut s, "l1", 2.6).len(), 7);
     let mut s = slotted_plate(14.0);
     let o = run(&mut s, "sketch.offset", json!({"curves": ["l1"], "distance": 2.6, "side": [-50, 5], "chain": true, "instances": 3}));
     assert_eq!(o["sides"].as_array().map(Vec::len), Some(3), "{o}");

@@ -6090,7 +6090,10 @@ fn without_overrun_lines(sk: &Sketch, order: &[(usize, bool)], sources: &[(Strin
                 && !overrun(i)
                 && !overrun(j)
                 && i != j
-                && pieces.get(i).zip(pieces.get(j)).is_some_and(|(x, y)| !intersections(&piece_shape(x), &piece_shape(y)).is_empty())
+                && pieces.get(i).zip(pieces.get(j)).is_some_and(|(x, y)| match (x, y) {
+                    (Piece::Line(a, b), Piece::Line(c, d)) => cad_geom::offset_notch::lines_cross([*a, *b], [*c, *d]),
+                    _ => !intersections(&piece_shape(x), &piece_shape(y)).is_empty(),
+                })
         });
         if let Some(gone) = gone {
             order.remove(gone);
