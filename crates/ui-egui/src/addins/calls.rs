@@ -7,7 +7,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use solidcraft_control::ControlRequest;
-use solidcraft_engine::addins::{AddinCommand, Workspace as ListedWorkspace, may_add};
+use solidcraft_engine::addins::{AddinCommand, Workspace as ListedWorkspace};
 
 use super::*;
 
@@ -96,13 +96,20 @@ fn command_of(step: &Value) -> Option<&str> {
     step.get("command").or_else(|| step.get("id")).and_then(Value::as_str)
 }
 
+/// Whether an add-in with this id may add commands: not where its ids would be those of SolidCraft, a
+/// plugin or a built-in tool, on or off. What such a tool says of a command would else be taken for
+/// what the add-in's does.
+fn may_add(app: &SolveApp, addin: &str) -> bool {
+    solidcraft_engine::addins::may_add(&app.session, addin) && !crate::built_in_tools::has_family(app, addin)
+}
+
 /// The add-in and its command that `id` names; `None` for everything that is not an add-in's. One
 /// that is off or cannot run here counts too: [`intercept`] says so ([`not_offered`]).
 fn split(app: &SolveApp, id: &str) -> Option<(String, String)> {
     let (addin, command) = solidcraft_engine::normalize_command_id(id)?.split_once('.')?;
     let known = installed(&app.addins).into_iter().filter_map(id_of).chain(app.addins.running.keys().map(String::as_str));
     let addin = known.into_iter().find(|known| known.eq_ignore_ascii_case(addin))?.to_owned();
-    may_add(&app.session, &addin).then(|| (addin, command.to_owned()))
+    may_add(app, &addin).then(|| (addin, command.to_owned()))
 }
 
 /// Why an installed add-in runs no commands now; `None` when it does.
@@ -223,7 +230,7 @@ fn send(app: &mut SolveApp, call: Call) {
 /// that its commands are the buttons its manifest declares.
 pub(crate) fn listed_commands(app: &SolveApp) -> Vec<AddinCommand> {
     let mut out: Vec<AddinCommand> = Vec::new();
-    for id in offering(&app.addins).into_iter().filter(|id| may_add(&app.session, id)) {
+    for id in offering(&app.addins).into_iter().filter(|id| may_add(app, id)) {
         let found = installed(&app.addins).into_iter().find(|d| id_of(d) == Some(id.as_str()));
         let name = found.map(name_of).or_else(|| app.addins.running.get(&id).map(|r| r.name.clone())).unwrap_or_else(|| id.clone());
         let disabled = app.addins.failed.get(&id).filter(|failed| failed.yes.is_some()).map(|failed| failed.text.clone());
@@ -262,7 +269,7 @@ pub(crate) fn listed_workspaces(app: &SolveApp) -> Vec<ListedWorkspace> {
     let of = |id: String| {
         let about = installed(&app.addins).into_iter().find(|d| id_of(d) == Some(id.as_str())).and_then(|d| d.manifest.as_ref());
         let about = about.map(|m| said(&m.description)).unwrap_or_default();
-        let families = if may_add(&app.session, &id) { vec![id.clone()] } else { Vec::new() };
+        let families = if may_add(app, &id) { vec![id.clone()] } else { Vec::new() };
         workspace::declarations(app, &id)
             .iter()
             .map(|w| ListedWorkspace { id: workspace::host_id(&id, &w.id), name: w.name.clone(), about: about.clone(), families: families.clone() })

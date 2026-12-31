@@ -926,7 +926,7 @@ fn request(h: &mut Harness, method: &str, params: Value) -> (Arc<solidcraft_cont
     let ticket = request.ticket.clone();
     let ctx = h.ctx.clone();
     crate::workspace::share_catalog(&mut h.app, None, &request);
-    if let Some(request) = intercept(&mut h.app, &ctx, request, true) {
+    if let Some(request) = intercept(&mut h.app, &ctx, request, true).and_then(|r| crate::built_in_tools::intercept(&mut h.app, &ctx, r, true)) {
         h.app.run_control(&ctx, request);
     }
     (ticket, reply)
@@ -977,6 +977,55 @@ fn a_client_runs_an_addins_command_and_gets_its_answer() {
     let (_, batch) = request(&mut h, "engine.batch", json!({"commands": [{"command": "echo.say", "params": {}}]}));
     let batch = answer(&mut h, &batch);
     assert!(batch["error"].as_str().unwrap().starts_with("engine.batch unavailable: step 0"), "{batch}");
+}
+
+/// An add-in named as a built-in tool's commands are adds none: the tool's own mark of what is read only
+/// would else let the add-in's command run unasked. The tool's run, also while the add-in does.
+#[test]
+fn an_addin_with_a_built_in_tools_name_adds_no_commands() {
+    use crate::built_in_tools::{Answer, Place, Tool, ToolCommand};
+    static COMMANDS: &[ToolCommand] = &[ToolCommand {
+        id: "echo.say",
+        label: "Say",
+        description: "The tool's own.",
+        input: || json!({"type": "object"}),
+        read_only: true,
+        files: false,
+        run: |_, _| Answer::Now(Ok(json!({"by": "the tool"}))),
+    }];
+    static TOOLS: &[Tool] = &[Tool {
+        id: "builtin:echo",
+        name: "addins.built_in",
+        about: "addins.page_intro",
+        tabs: "addins.runs",
+        icon: "compute",
+        logo: None,
+        place: Place::BuiltIn,
+        families: &["Echo"],
+        commands: COMMANDS,
+        on_by_default: true,
+        when_off: "addins.none_match",
+        enter: |_| Ok(()),
+        leave: |_| {},
+    }];
+    crate::i18n::install();
+    let mut h = Harness::new();
+    adopt_echo(&mut h);
+    h.app.built_in_tools.tools = TOOLS;
+    let listed = |h: &mut Harness| {
+        let all = call(h, "engine.commands", json!({}));
+        all["result"].as_array().unwrap().iter().filter(|c| c["id"].as_str().unwrap().starts_with("echo.")).count()
+    };
+    assert_eq!(call(&mut h, "echo.say", json!({}))["result"]["by"], "the tool");
+    assert_eq!(listed(&mut h), 1);
+    let unknown = call(&mut h, "echo.typed", json!({}));
+    assert!(unknown["error"].as_str().unwrap().contains("unknown command"), "{unknown}");
+    // Off, the tool keeps its name.
+    h.app.preferences.built_in_tools.insert("builtin:echo".into(), false);
+    let off = call(&mut h, "echo.say", json!({}));
+    assert!(off["error"].as_str().unwrap().contains("turned off"), "{off}");
+    assert_eq!(listed(&mut h), 0);
+    stop(&mut h.app, "echo");
 }
 
 /// A client that cancels its call is answered at once, and one whose add-in ends is told so.

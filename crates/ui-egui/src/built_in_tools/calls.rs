@@ -28,9 +28,10 @@ pub(crate) struct ToolCommand {
     pub description: &'static str,
     /// The JSON Schema of its parameters, an object. They are checked against it before `run`.
     pub input: fn() -> Value,
-    /// It changes neither the design nor what the tool holds, so the Assistant runs it unasked.
+    /// It changes neither the design nor what the tool holds, so the Assistant runs it unasked, also
+    /// while it only plans. A debug build stops at one that changed the design all the same.
     pub read_only: bool,
-    /// It reads or writes files its parameters name. It is not for a caller that may use some folders
+    /// It reads or writes files: those its parameters name, or one the tool was told before. It is not for a caller that may use some folders
     /// only, which the tool would not hold to them.
     pub files: bool,
     /// Runs on the window's thread, with the design shown. It never waits: what takes longer is
@@ -48,7 +49,8 @@ pub(crate) enum Answer {
 /// Asked once a frame; the result, once there is one.
 pub(crate) type Poll = Box<dyn FnMut(&mut SolveApp) -> Option<Result<Value, String>>>;
 
-/// Work that goes on after `run` returned.
+/// Work that goes on after `run` returned. The window may show another design by the time it is
+/// asked: work remembers the design it began with, and says so when that one is gone.
 pub(crate) struct Work {
     pub poll: Poll,
     /// Ends the work: its caller cancelled it, or it took too long. Nobody asks for the result then.
@@ -59,6 +61,7 @@ pub(crate) struct Work {
 pub(super) struct Working {
     tool: &'static Tool,
     id: &'static str,
+    read_only: bool,
     work: Work,
     /// Taken by the one answer.
     request: Option<ControlRequest>,
@@ -169,7 +172,10 @@ pub(crate) fn intercept(app: &mut SolveApp, ctx: &egui::Context, request: Contro
     if let Err(e) = craft_plugin::check_input(&(command.input)(), &params) {
         return refuse(&request, format!("{id}: {e}"));
     }
-    match (command.run)(app, &params) {
+    let before = app.session.doc_revision();
+    let answered = (command.run)(app, &params);
+    debug_assert!(!command.read_only || app.session.doc_revision() == before, "{id} is marked read_only and changed the design");
+    match answered {
         Answer::Now(result) => {
             let _ = request.reply.send(answer(id, result));
         }
@@ -181,7 +187,15 @@ pub(crate) fn intercept(app: &mut SolveApp, ctx: &egui::Context, request: Contro
                 wake.request_repaint();
             });
             request.ticket.computing(false);
-            app.built_in_tools.working.push(Working { tool, id, work, request: Some(request), cancelled, since: Instant::now() });
+            app.built_in_tools.working.push(Working {
+                tool,
+                id,
+                read_only: command.read_only,
+                work,
+                request: Some(request),
+                cancelled,
+                since: Instant::now(),
+            });
         }
     }
     ctx.request_repaint();
@@ -195,11 +209,15 @@ pub(crate) fn poll(app: &mut SolveApp, ctx: &egui::Context) {
         if let Some(reply) = working.given_up(is_on(&app.preferences, working.tool)) {
             (working.work.stop)(app);
             working.reply(reply);
-        } else if let Some(result) = (working.work.poll)(app) {
-            let reply = answer(working.id, result);
-            working.reply(reply);
-        } else {
-            still.push(working);
+            continue;
+        }
+        let before = app.session.doc_revision();
+        let result = (working.work.poll)(app);
+        let id = working.id;
+        debug_assert!(!working.read_only || app.session.doc_revision() == before, "{id} is marked read_only and changed the design");
+        match result {
+            Some(result) => working.reply(answer(id, result)),
+            None => still.push(working),
         }
     }
     if !still.is_empty() {
