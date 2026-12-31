@@ -20,6 +20,11 @@ pub use solidcraft_ui_text_macros::{msg, template, tr};
 use crate::ui_kit::recent_colors;
 
 pub mod access;
+#[cfg(all(feature = "addins", not(target_arch = "wasm32")))]
+pub(crate) mod addins;
+#[cfg(not(all(feature = "addins", not(target_arch = "wasm32"))))]
+#[path = "addins/off.rs"]
+pub(crate) mod addins;
 pub mod agent_chat;
 pub mod agent_cursor;
 pub mod agent_label;
@@ -1592,6 +1597,8 @@ pub struct SolveApp {
     pub(crate) plugins: app_plugins::State,
     plugin_slots: plugin_slots::State,
     pub(crate) plugin_workspaces: plugin_workspaces::State,
+    /// The add-ins found, running and starting (feature `addins`; empty without it).
+    pub(crate) addins: addins::State,
     /// The agent cursor acting out control requests.
     pub agent: agent_cursor::AgentCursor,
     /// The agent chat panel (docs/design/in-app-agent-chat.md).
@@ -2030,6 +2037,7 @@ impl SolveApp {
             plugins: Default::default(),
             plugin_slots: Default::default(),
             plugin_workspaces: Default::default(),
+            addins: Default::default(),
             agent: Default::default(),
             shots: solidcraft_control_egui::screenshot::Shots::new("no frame was presented (window hidden?); use ui.render"),
             shot_guards: std::collections::HashMap::new(),
@@ -7485,6 +7493,10 @@ impl SolveApp {
         #[cfg(not(target_arch = "wasm32"))]
         if !self.view_windows.is_child() {
             panel_runtime::show_desktop_windows(self, ui.ctx());
+        }
+        // The main window's: add-ins belong to the app, not to a window.
+        if !self.view_windows.is_child() {
+            addins::show(self, ui.ctx());
         }
         drop(report_input);
         // After everything else, on every page (the start page too, which returns early from
