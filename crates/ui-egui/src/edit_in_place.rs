@@ -311,7 +311,7 @@ fn design_in_component(session: &Session, component: u64) -> Mat {
         .filter(|b| b.feature == feature && session.doc.model_body_component(b) == component)
         .map(|b| session.doc.model_body_offset(b).map_or_else(|| b.support_frame(), |offset| mat_mul(offset, &b.support_frame())));
     let Some(first) = places.next() else { return IDENTITY };
-    if places.all(|place| place == first) { first } else { IDENTITY }
+    if places.all(|place| place == first) && component == u64::MAX { first } else { IDENTITY }
 }
 
 /// The bodies of `session` around its linked component `component`, in the frame of the design
