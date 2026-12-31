@@ -1145,6 +1145,11 @@ fn an_addin_that_runs_is_stopped_and_then_removed() {
     assert!(dir.is_dir() && !h.app.addins.running.contains_key("trial"));
     launch(&mut h.app, "trial");
     assert!(h.app.addins.starting.is_empty(), "it is on its way out");
+    assert!(!h.app.addins.settings.of("trial").enabled, "and off, should SolidCraft close before the folder is gone");
+    let kept = std::fs::read_to_string(h.app.addins.settings_path.as_ref().unwrap()).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&kept).unwrap()["addins"]["trial"]["enabled"], false, "{kept}");
+    leaving::end(&mut h.app, leaving::Then::Remove("trial".into(), dir.clone()));
+    assert_eq!(h.app.addins.removals.len(), 1, "removed once");
     let deadline = Instant::now() + START_TIMEOUT;
     while !h.app.addins.removals.is_empty() {
         assert!(Instant::now() < deadline);
@@ -1152,6 +1157,7 @@ fn an_addin_that_runs_is_stopped_and_then_removed() {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(!dir.exists() && root.join(".removed/trial").is_dir());
+    assert!(h.app.addins.settings.of("trial").enabled, "nothing is kept of one that is gone");
     let _ = std::fs::remove_dir_all(root);
 }
 
