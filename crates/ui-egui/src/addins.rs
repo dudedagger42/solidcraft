@@ -14,6 +14,7 @@
 mod bridge;
 mod built_in;
 mod design;
+mod files;
 mod logos;
 mod overlay;
 mod panels;
@@ -32,6 +33,7 @@ use std::time::{Duration, Instant};
 use craft_addin_host::craft_channel::Remedy;
 use craft_addin_host::craft_channel::commands::{self, CommandSpec};
 use craft_addin_host::craft_channel::design as design_wire;
+use craft_addin_host::craft_channel::files as files_wire;
 use craft_addin_host::craft_channel::message::core::{self, CapabilityVersion, Product};
 use craft_addin_host::craft_channel::message::{Class, Failure};
 use craft_addin_host::craft_channel::overlay as overlay_wire;
@@ -84,6 +86,8 @@ pub(crate) struct State {
     registered: BTreeSet<String>,
     /// What add-ins draw over the design.
     overlays: overlay::Shown,
+    /// STEP files add-ins asked to have put into the design.
+    inserting: Vec<files::Inserting>,
     /// Woken from the channel threads when an add-in sends something.
     ctx: Option<egui::Context>,
 }
@@ -103,6 +107,8 @@ struct Running {
     asked: Vec<Answer>,
     /// The watchdog's word on a program that does not answer, until it does again.
     unresponsive: Option<String>,
+    /// What it says is not saved (`files.unsaved`).
+    unsaved: Option<String>,
     /// Why the program is gone, when it is.
     stopped: Option<String>,
     /// When the user left its workspace; `None` while it is open.
@@ -198,8 +204,10 @@ fn host_info(trust: TrustPolicy, data_dir: Option<PathBuf>) -> HostInfo {
         offer(ws_wire::NAME, ws_wire::MAJOR, ws_wire::MINOR),
         offer(design_wire::DESIGN, design_wire::MAJOR, design_wire::MINOR),
         offer(overlay_wire::OVERLAY, overlay_wire::MAJOR, overlay_wire::MINOR),
+        offer(files_wire::NAME, files_wire::MAJOR, files_wire::MINOR),
     ];
     let mut info = HostInfo::new(product, offers, trust);
+    info.serves = files_wire::REQUESTS.map(str::to_owned).to_vec();
     info.data_dir = data_dir;
     info
 }
@@ -385,6 +393,7 @@ fn adopt(app: &mut SolveApp, id: &str, starting: Starting, started: Started) {
         seq: 0,
         asked: Vec::new(),
         unresponsive: None,
+        unsaved: None,
         stopped: None,
         left_at: Some(Instant::now()),
     };
@@ -487,6 +496,7 @@ fn reason_text(reason: &Reason) -> String {
 /// whether it told the user something.
 fn tick(app: &mut SolveApp) -> bool {
     let mut messages = Vec::new();
+    let mut questions = Vec::new();
     for (id, running) in &mut app.addins.running {
         let Some(process) = running.sup.current() else { continue };
         while let Ok(incoming) = process.incoming.try_recv() {
@@ -507,7 +517,14 @@ fn tick(app: &mut SolveApp) -> bool {
                         }
                     }
                 }
+                Incoming::Notify { method, params } if method == files_wire::UNSAVED => match files::unsaved(params) {
+                    Ok(what) => running.unsaved = what,
+                    Err(e) => log::warn!("add-in {id}: {method} was not read: {e}"),
+                },
                 Incoming::Notify { .. } => {}
+                Incoming::Request { id: request, method, params } => {
+                    questions.push((id.clone(), method, params, process.conn.reply_to(request)));
+                }
                 Incoming::Health(Health::NotResponding(reason)) => {
                     let text = tr!("addins.not_responding", name = &running.name, reason = &reason_text(&reason));
                     messages.push((text.clone(), true));
@@ -556,6 +573,10 @@ fn tick(app: &mut SolveApp) -> bool {
     for (text, error) in messages {
         app.set_localized_status(text, error);
     }
+    for (id, method, params, reply) in questions {
+        files::asked(app, &id, &method, params, reply);
+    }
+    files::poll(app);
     told
 }
 

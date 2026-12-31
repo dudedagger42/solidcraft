@@ -45,3 +45,7 @@ lacks, set the rev above, then run the tests above and build SolidCraft with `--
   `node::person_only`, `craft_addin::person_only`). The host sends such an action only for the person's own input. The
   SDK sends it disabled to a host that granted a lower minor. The testkit's manifests ask for minor 3, and so must the
   `addin.json` of an add-in built with this SDK. That does not keep it out of an older host: the lower minor is granted.
+- `files@0`: file dialogs, a STEP file into the design and "unsaved" (`craft-channel/src/files.rs`, both copies of the
+  schema, fixtures, the version and direction tables). The first requests from an add-in to its host: the host crate's
+  `Incoming::Request`, `Connection::serve`, `Reply` and `HostInfo::serves`, and the SDK's `Context::ask`, `pick_open`,
+  `pick_save`, `insert_step` and `unsaved`.

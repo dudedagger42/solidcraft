@@ -22,9 +22,8 @@ pub struct Generated {
 fn direction(method: &str) -> &'static str {
     match method {
         "core.ping" => "both",
-        "core.progress" | "core.log" | "ui.snapshot" | "values.show" | "values.clear" | "overlay.show" | "overlay.show_moves" | "overlay.clear" => {
-            "add-in to host"
-        }
+        "core.progress" | "core.log" | "ui.snapshot" | "values.show" | "values.clear" | "overlay.show" | "overlay.show_moves" | "overlay.clear"
+        | "files.open" | "files.save" | "files.insert" | "files.unsaved" => "add-in to host",
         _ => "host to add-in",
     }
 }

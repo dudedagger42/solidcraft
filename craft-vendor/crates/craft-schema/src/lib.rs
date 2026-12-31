@@ -22,6 +22,7 @@ pub const SCHEMAS: &[(&str, u64, &str)] = &[
     ("values", 0, include_str!("../schemas/values-0.json")),
     ("overlay", 0, include_str!("../schemas/overlay-0.json")),
     ("goals", 0, include_str!("../schemas/goals-0.json")),
+    ("files", 0, include_str!("../schemas/files-0.json")),
 ];
 
 /// The schema of `name@major`, parsed; `None` for a capability this toolkit does not ship.

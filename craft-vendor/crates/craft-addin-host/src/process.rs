@@ -25,6 +25,8 @@ pub struct HostInfo {
     pub product: Product,
     pub platform: Platform,
     pub offers: Vec<CapabilityVersion>,
+    /// The add-in's requests this host answers ([`Connection::serve`]); none unless set.
+    pub serves: Vec<String>,
     pub limits: Limits,
     /// The liveness rule applied to every add-in this host starts.
     pub watchdog: Watchdog,
@@ -52,6 +54,7 @@ impl HostInfo {
             product,
             platform: Self::platform_here(),
             offers,
+            serves: Vec::new(),
             limits: Limits::default(),
             watchdog: Watchdog::default(),
             trust,
@@ -516,6 +519,7 @@ impl AddinProcess {
         }
         let negotiated = negotiate_hello(&hello, &addin)?;
         self.conn.grant(negotiated.capabilities.iter().map(|c| c.name.clone()));
+        self.conn.serve(host.serves.iter().cloned());
         self.conn.set_peer_limits(addin.limits);
         self.conn.establish(craft_channel::grant::receive_limits(&negotiated.capabilities, host.limits));
         let mut ready = negotiated.ready();

@@ -52,7 +52,7 @@
 pub mod app;
 pub mod node;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -62,10 +62,11 @@ use std::sync::{Arc, Mutex};
 pub use app::{App, Command};
 pub use craft_channel;
 use craft_channel::commands::{self, CommandSpec};
+use craft_channel::files;
 use craft_channel::frame::{Event, Limits};
 pub use craft_channel::message::Failure;
 use craft_channel::message::core::{self, AddinHello, CapabilityVersion, HostHello, Level, Product, Ready, Requirement};
-use craft_channel::message::{Code, Envelope, Remedy};
+use craft_channel::message::{Code, Envelope, Outcome, Remedy};
 use craft_channel::outbox::Outbox;
 use craft_channel::stream::{FrameReader, ReadError, write_next};
 use craft_channel::ui::{self, Applied, ModuleDecl, Snapshot};
@@ -220,38 +221,81 @@ impl Cancels {
     }
 }
 
+type Answer = Result<Value, Failure>;
+
+/// What this add-in asked the host and waits for. The reader thread brings the answers, as the
+/// serving thread is the one that waits.
+#[derive(Clone, Default)]
+struct Asks {
+    waiting: Arc<Mutex<HashMap<u64, Sender<Answer>>>>,
+    next: Arc<AtomicU64>,
+    closed: Arc<AtomicBool>,
+}
+
+impl Asks {
+    /// A new request's id, and where its answer arrives. Once the channel has ended none does,
+    /// and the receiver says so at once.
+    fn begin(&self) -> (u64, Receiver<Answer>) {
+        let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
+        let (tx, rx) = mpsc::channel();
+        if let Ok(mut w) = self.waiting.lock()
+            && !self.closed.load(Ordering::SeqCst)
+        {
+            w.insert(id, tx);
+        }
+        (id, rx)
+    }
+
+    fn answer(&self, id: u64, answer: Answer) {
+        let waiter = self.waiting.lock().ok().and_then(|mut w| w.remove(&id));
+        if let Some(w) = waiter {
+            let _ = w.send(answer);
+        }
+    }
+
+    /// The channel ended: whoever waits stops waiting.
+    fn close(&self) {
+        if let Ok(mut w) = self.waiting.lock() {
+            self.closed.store(true, Ordering::SeqCst);
+            w.clear();
+        }
+    }
+}
+
 #[derive(Clone)]
 struct Shared {
     writer: Arc<Mutex<Writer>>,
+    asks: Asks,
     cancels: Cancels,
     seq: Arc<AtomicU64>,
     /// The minor of `ui@0` the host granted.
     ui_minor: Arc<AtomicU32>,
 }
 
-fn send_via(writer: &Mutex<Writer>, env: &Envelope) {
-    let Ok((json, priority)) = env.encode() else { return };
-    let Ok(mut w) = writer.lock() else { return };
+/// Whether the message went out.
+fn send_via(writer: &Mutex<Writer>, env: &Envelope) -> bool {
+    let Ok((json, priority)) = env.encode() else { return false };
+    let Ok(mut w) = writer.lock() else { return false };
     let w = &mut *w;
     if let Err(e) = w.outbox.send_message(&json, priority) {
         eprintln!("craft-addin: not sent: {e}");
-        return;
+        return false;
     }
     loop {
         match write_next(&mut w.outbox, &mut w.out) {
             Ok(true) => {}
-            Ok(false) => break,
+            Ok(false) => return true,
             Err(e) => {
                 eprintln!("craft-addin: write failed: {e}");
-                break;
+                return false;
             }
         }
     }
 }
 
 impl Shared {
-    fn send(&self, env: &Envelope) {
-        send_via(&self.writer, env);
+    fn send(&self, env: &Envelope) -> bool {
+        send_via(&self.writer, env)
     }
 
     fn next_seq(&self) -> u64 {
@@ -293,6 +337,50 @@ impl Context {
     /// Sends a notification to the host (`values.show`, ...).
     pub fn notify(&self, method: &str, params: &impl Serialize) {
         self.shared.send(&Envelope::notify(method, params));
+    }
+
+    /// Asks the host something and waits for its answer. While it waits nothing else is served, so
+    /// what the user does in the add-in's panels waits too. A host that was not granted the
+    /// method's capability, or is too old to have it, refuses at once.
+    pub fn ask(&self, method: &str, params: &impl Serialize) -> Result<Value, Failure> {
+        let (id, answer) = self.shared.asks.begin();
+        if !self.shared.send(&Envelope::request(id, method, params)) {
+            let failure = Err(core::Code::Internal.failure("The question could not be sent to the host.").with_detail(method.to_owned()));
+            self.shared.asks.answer(id, failure);
+        }
+        answer.recv().unwrap_or_else(|_| Err(core::Code::Cancelled.failure("The host closed.")))
+    }
+
+    fn pick(&self, method: &str, params: &impl Serialize) -> Result<Option<String>, Failure> {
+        let picked: files::Picked = serde_json::from_value(self.ask(method, params)?)
+            .map_err(|e| core::Code::Protocol.failure("The host's answer could not be read.").with_detail(format!("{method}: {e}")))?;
+        Ok(picked.path)
+    }
+
+    /// The host's open dialog (`files@0`): the file the user picked, or `None`. `extensions` are
+    /// without the dot.
+    pub fn pick_open(&self, label: &str, extensions: &[&str]) -> Result<Option<String>, Failure> {
+        let open = files::Open { label: label.to_owned(), extensions: extensions.iter().map(|e| (*e).to_owned()).collect() };
+        self.pick(files::OPEN, &open)
+    }
+
+    /// The host's save dialog (`files@0`) with `name` offered: where the user wants the file, or
+    /// `None`. The add-in writes it.
+    pub fn pick_save(&self, name: &str, extensions: &[&str]) -> Result<Option<String>, Failure> {
+        let save = files::Save { name: name.to_owned(), extensions: extensions.iter().map(|e| (*e).to_owned()).collect() };
+        self.pick(files::SAVE, &save)
+    }
+
+    /// Puts the STEP file at `path` into the design open in the host (`files@0`). The file is no
+    /// longer needed when this returns.
+    pub fn insert_step(&self, path: &str) -> Result<(), Failure> {
+        self.ask(files::INSERT, &files::Insert { path: path.to_owned() }).map(|_| ())
+    }
+
+    /// Tells the host what is not saved, or that everything is (`files@0`), so it does not stop
+    /// this program for not being used and asks before it closes. Say it whenever it changes.
+    pub fn unsaved(&self, what: Option<&str>) {
+        self.notify(files::UNSAVED, &files::Unsaved { what: what.map(str::to_owned) });
     }
 
     /// Shows result geometry over a body (`overlay.show`). Refuses a set that breaks the bounds
@@ -368,6 +456,7 @@ fn run_with_auth(
 ) -> std::io::Result<()> {
     let shared = Shared {
         writer: Arc::new(Mutex::new(Writer { outbox: Outbox::new(Limits::default()), out: Box::new(output) })),
+        asks: Asks::default(),
         cancels: Cancels::default(),
         seq: Arc::new(AtomicU64::new(0)),
         ui_minor: Arc::new(AtomicU32::new(0)),
@@ -375,15 +464,16 @@ fn run_with_auth(
     let (tx, rx) = mpsc::channel();
     // The reader gets only the cancel set: holding the writer would keep stdout open after serve ends.
     let cancels = shared.cancels.clone();
+    let asks = shared.asks.clone();
     // Weak, for the same reason: the reader answers pings itself, so a long solve on the serving
     // thread never makes the add-in look hung, without keeping the output open.
     let pinger = Arc::downgrade(&shared.writer);
-    std::thread::Builder::new().name("craft-addin-reader".into()).spawn(move || read_loop(input, &cancels, &pinger, &tx, exit_on_eof))?;
+    std::thread::Builder::new().name("craft-addin-reader".into()).spawn(move || read_loop(input, &cancels, &asks, &pinger, &tx, exit_on_eof))?;
     serve_loop(&mut addin, &shared, &rx, token);
     Ok(())
 }
 
-fn read_loop(input: impl Read, cancels: &Cancels, pinger: &std::sync::Weak<Mutex<Writer>>, tx: &Sender<Input>, exit_on_eof: bool) {
+fn read_loop(input: impl Read, cancels: &Cancels, asks: &Asks, pinger: &std::sync::Weak<Mutex<Writer>>, tx: &Sender<Input>, exit_on_eof: bool) {
     let mut reader = FrameReader::new(input, Limits::default());
     let reason = loop {
         match reader.next_event() {
@@ -400,6 +490,17 @@ fn read_loop(input: impl Read, cancels: &Cancels, pinger: &std::sync::Weak<Mutex
                     if let Ok(c) = env.params::<core::Cancel>() {
                         cancels.add(c.request);
                     }
+                    continue;
+                }
+                // Answers too: the serving thread is the one that waits for them.
+                if let Envelope::Response { id, outcome } = env {
+                    asks.answer(
+                        id,
+                        match outcome {
+                            Outcome::Result(v) => Ok(v),
+                            Outcome::Error(f) => Err(f),
+                        },
+                    );
                     continue;
                 }
                 if let Envelope::Request { id, method, .. } = &env
@@ -420,6 +521,7 @@ fn read_loop(input: impl Read, cancels: &Cancels, pinger: &std::sync::Weak<Mutex
             Err(ReadError::Frame(e)) => break Some(e.to_string()),
         }
     };
+    asks.close();
     if exit_on_eof {
         // The host is gone or the channel broke. Running work is told to stop, and if the main
         // thread is stuck in a solve that ignores it, the process leaves anyway.
@@ -692,7 +794,7 @@ fn unknown_module(module: &str) -> Failure {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use craft_channel::message::{Class, Outcome};
+    use craft_channel::message::Class;
     use std::io::{PipeReader, PipeWriter};
 
     struct Greeter {

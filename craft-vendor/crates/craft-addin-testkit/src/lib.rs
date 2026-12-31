@@ -19,6 +19,7 @@ pub fn fake_host() -> HostInfo {
         product: Product { id: "fake-host".into(), name: "Fake host".into(), version: env!("CARGO_PKG_VERSION").into() },
         platform: HostInfo::platform_here(),
         offers: craft_addin::sdk_capabilities(),
+        serves: Vec::new(),
         limits: Limits::default(),
         watchdog: Default::default(),
         data_dir: None,

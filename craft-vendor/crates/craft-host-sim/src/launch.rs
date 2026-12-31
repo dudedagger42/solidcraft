@@ -93,6 +93,7 @@ impl SimHost {
             offers(),
             policy,
         );
+        info.serves = craft_addin_host::craft_channel::files::REQUESTS.map(str::to_owned).to_vec();
         info.watchdog = opts.watchdog;
         info.data_dir = Some(data_dir);
         Self { info, pins, timeout: opts.timeout, transport: opts.transport, args: opts.args.clone(), owns_data_dir }
@@ -226,7 +227,7 @@ pub fn spec_executable(spec: &LaunchSpec) -> String {
 #[cfg(test)]
 mod version_tests {
     use super::offers;
-    use craft_channel::{commands, design, goals, message::core, overlay, ui, workspace};
+    use craft_channel::{commands, design, files, goals, message::core, overlay, ui, workspace};
 
     /// The versions the channel crate's constants (which SolidCraft offers and add-ins require) say
     /// are the ones the schema files declare (which the simulator offers and the reference lists).
@@ -241,6 +242,7 @@ mod version_tests {
             (design::VALUES, design::MAJOR, design::VALUES_MINOR),
             (overlay::OVERLAY, overlay::MAJOR, overlay::MINOR),
             (goals::GOALS, goals::MAJOR, goals::MINOR),
+            (files::NAME, files::MAJOR, files::MINOR),
         ];
         let got: Vec<(String, u32, u32)> = offers().into_iter().map(|c| (c.name, c.major, c.minor)).collect();
         for (name, major, minor) in expected {

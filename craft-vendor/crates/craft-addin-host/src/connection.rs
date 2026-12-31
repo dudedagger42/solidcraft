@@ -26,6 +26,13 @@ pub enum Incoming {
         method: String,
         params: Value,
     },
+    /// A request for something this host serves ([`Connection::serve`]). Answer it with
+    /// [`Connection::reply_to`]; the add-in waits until then.
+    Request {
+        id: u64,
+        method: String,
+        params: Value,
+    },
     /// The stream ended. `reason` is set when it ended badly (garbage on stdout, a broken pipe).
     Closed {
         reason: Option<String>,
@@ -102,9 +109,15 @@ struct Recv {
     established: AtomicBool,
     /// Capability names the add-in may speak (`core` and what was negotiated); none until set.
     granted: Mutex<Option<std::collections::HashSet<String>>>,
+    /// The requests this host serves, by method; every other one is refused by the reader.
+    serves: Mutex<std::collections::HashSet<String>>,
 }
 
 impl Recv {
+    fn serves(&self, method: &str) -> bool {
+        self.allows(method) && self.serves.lock().is_ok_and(|s| s.contains(method))
+    }
+
     fn allows(&self, method: &str) -> bool {
         let cap = method.split('.').next().unwrap_or_default();
         self.granted.lock().map(|g| g.as_ref().is_none_or(|g| cap == core::NAME || g.contains(cap))).unwrap_or(false)
@@ -115,6 +128,8 @@ impl Recv {
 struct Core {
     out: Out,
     waiting: Arc<Mutex<HashMap<u64, Waiter>>>,
+    /// The add-in's requests that were passed on and are not answered yet.
+    asked: Mutex<std::collections::HashSet<u64>>,
     closed: AtomicBool,
     next_id: AtomicU64,
     /// When the writer thread began the write it is in, while it is in one.
@@ -192,6 +207,7 @@ impl Connection {
         let core = Arc::new(Core {
             out: Out { outbox: Mutex::new(Outbox::new(Limits::default())), ready: Condvar::new() },
             waiting: Arc::default(),
+            asked: Mutex::default(),
             closed: AtomicBool::new(false),
             next_id: AtomicU64::new(1),
             write_since: Mutex::new(None),
@@ -205,7 +221,7 @@ impl Connection {
         let wake = Wake::default();
         let (r_core, r_wake, r_recv) = (core.clone(), wake.clone(), recv.clone());
         let _ = std::thread::Builder::new().name("craft-host-reader".into()).spawn(move || {
-            let reason = read_loop(input, limits, &r_recv, &r_core.out, &r_core.waiting, &tx, &r_wake);
+            let reason = read_loop(input, limits, &r_recv, &r_core, &tx, &r_wake);
             r_core.closed.store(true, Ordering::SeqCst);
             r_core.out.ready.notify_all();
             let waiters: Vec<Waiter> = r_core.waiting.lock().map(|mut w| w.drain().map(|(_, s)| s).collect()).unwrap_or_default();
@@ -300,6 +316,25 @@ impl Connection {
         }
     }
 
+    /// The add-in's requests this host answers itself ([`Incoming::Request`]), as far as their
+    /// capability is granted. Any other request is refused at once, so nothing waits for an answer
+    /// nobody gives.
+    pub fn serve(&self, methods: impl IntoIterator<Item = String>) {
+        if let Ok(mut s) = self.recv.serves.lock() {
+            *s = methods.into_iter().collect();
+        }
+    }
+
+    /// Whether the add-in waits for an answer of this host.
+    pub fn is_asked(&self) -> bool {
+        self.core.asked.lock().is_ok_and(|a| !a.is_empty())
+    }
+
+    /// Takes the add-in's request `id` ([`Incoming::Request`]) to answer it, now or later.
+    pub fn reply_to(&self, id: u64) -> Reply {
+        Reply { core: self.core.clone(), id }
+    }
+
     pub fn set_waker(&self, waker: Waker) {
         if let Ok(mut w) = self.wake.0.lock() {
             *w = Some(waker);
@@ -338,7 +373,57 @@ impl Connection {
     }
 }
 
+/// The answer to one request of the add-in. It belongs to the program that asked, not to the one
+/// started after it. Dropped unanswered, it tells the add-in the request was stopped.
+pub struct Reply {
+    core: Arc<Core>,
+    id: u64,
+}
+
+impl Reply {
+    pub fn send(self, answer: Result<Value, Failure>) {
+        self.core.answer(self.id, answer);
+    }
+}
+
+impl Drop for Reply {
+    fn drop(&mut self) {
+        // Nothing is sent for one that was answered.
+        self.core.answer(self.id, Err(core::Code::Cancelled.failure("The host did not finish this.")));
+    }
+}
+
+/// How many requests of one add-in may wait for this host at a time.
+const MAX_ASKED: usize = 64;
+
 impl Core {
+    /// Answers a request of the add-in, once.
+    fn answer(&self, id: u64, answer: Result<Value, Failure>) {
+        if !self.asked.lock().is_ok_and(|mut a| a.remove(&id)) {
+            return;
+        }
+        let reply = match answer {
+            Ok(v) => Envelope::ok(id, &v),
+            Err(f) => Envelope::err(id, f),
+        };
+        if let Err(f) = self.send(&reply) {
+            // Too large for the add-in: it hears that instead of waiting for ever.
+            let _ = self.send(&Envelope::err(id, f));
+        }
+    }
+
+    /// Notes a request that is passed on, or says why it is not.
+    fn ask(&self, id: u64) -> Result<(), Failure> {
+        let mut asked = self.asked.lock().map_err(|_| core::Code::Internal.failure("The host cannot take requests."))?;
+        if asked.len() >= MAX_ASKED {
+            return Err(core::Code::LimitExceeded.failure(format!("The host answers at most {MAX_ASKED} requests at a time.")));
+        }
+        if !asked.insert(id) {
+            return Err(core::Code::Protocol.failure("A request with this id is not answered yet."));
+        }
+        Ok(())
+    }
+
     fn request(&self, method: &str, params: &impl Serialize) -> Pending {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = mpsc::channel();
@@ -406,15 +491,7 @@ fn write_loop(mut output: impl Write, core: &Core) {
     }
 }
 
-fn read_loop(
-    input: impl Read,
-    limits: Limits,
-    recv: &Recv,
-    out: &Out,
-    waiting: &Mutex<HashMap<u64, Waiter>>,
-    tx: &Sender<Incoming>,
-    wake: &Wake,
-) -> Option<String> {
+fn read_loop(input: impl Read, limits: Limits, recv: &Recv, core: &Core, tx: &Sender<Incoming>, wake: &Wake) -> Option<String> {
     let mut reader = FrameReader::new(input, limits);
     let mut before_established = 0u32;
     loop {
@@ -450,7 +527,7 @@ fn read_loop(
         }
         match env {
             Envelope::Response { id, outcome } => {
-                let waiter = waiting.lock().ok().and_then(|mut w| w.remove(&id));
+                let waiter = core.waiting.lock().ok().and_then(|mut w| w.remove(&id));
                 if let Some(w) = waiter {
                     let _ = w.send(match outcome {
                         Outcome::Result(v) => Ok(v),
@@ -459,19 +536,29 @@ fn read_loop(
                     wake.wake();
                 }
             }
-            Envelope::Request { id, method, .. } => {
+            Envelope::Request { id, method, params } => {
+                let refused = match recv.serves(&method).then(|| core.ask(id)) {
+                    Some(Ok(())) => {
+                        if tx.send(Incoming::Request { id, method, params }).is_err() {
+                            return None;
+                        }
+                        wake.wake();
+                        continue;
+                    }
+                    Some(Err(f)) => Some(f),
+                    None => None,
+                };
                 if method != core::PING && !recv.allows(&method) && tx.send(Incoming::Refused { method: method.clone() }).is_err() {
                     return None;
                 }
                 let reply = if method == core::PING {
                     Envelope::ok(id, &serde_json::json!({}))
+                } else if let Some(f) = refused {
+                    Envelope::err(id, f)
                 } else {
                     Envelope::err(id, core::Code::UnknownMethod.failure("The host does not serve this request.").with_detail(method))
                 };
-                if let (Ok((json, p)), Ok(mut o)) = (reply.encode(), out.outbox.lock()) {
-                    let _ = o.send_message(&json, p);
-                    out.ready.notify_one();
-                }
+                let _ = core.send(&reply);
             }
             Envelope::Notify { method, params } => {
                 if !recv.allows(&method) {
