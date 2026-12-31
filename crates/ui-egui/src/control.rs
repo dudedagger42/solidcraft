@@ -1460,7 +1460,7 @@ fn run_request(app: &mut SolveApp, ctx: &egui::Context, req: &ControlRequest) ->
                 {
                     return err(format!("ui.intent: an intent runs {c}, which changes the active design; send it through engine.execute"));
                 }
-                if let Some(why) = crate::addins::refuse_intents(app, &p) {
+                if let Some(why) = crate::addins::refuse_intents(app, &p, stored.is_some()) {
                     return err(why);
                 }
                 return match app.post_module_intents(ctx, &p, req.reply.clone()) {

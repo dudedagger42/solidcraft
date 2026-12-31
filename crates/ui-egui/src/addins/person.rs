@@ -25,10 +25,29 @@ pub(crate) fn refuse_script(app: &SolveApp, ctx: &egui::Context, at: Option<egui
     app.addins.bridge.guards(ctx, at).then(|| tr!("addins.person_only").to_owned())
 }
 
+/// Why a caller limited to folders uses no add-in. The add-in keeps to no such limit, and it may use
+/// a path that this caller never named: one the person typed into it earlier.
+pub(super) const FOLDER_LIMITED: &str = "this caller is limited to folders (`allow_paths`), and an add-in is a program of its own \
+     that this limit does not hold, so its commands and panels are not for this caller; a client without a folder limit, or the \
+     person at the computer, can use them";
+
+/// Whether a request's caller may use some folders only, whatever else it says of itself.
+pub(super) fn folder_limited(params: &Value) -> bool {
+    params.get("allow_paths").is_some()
+}
+
 /// Why a `ui.intent` request may not go to the add-ins; `None` when it may. One refused intent
-/// refuses the request, before any of it is done.
-pub(crate) fn refuse_intents(app: &SolveApp, request: &Value) -> Option<String> {
+/// refuses the request, before any of it is done. `limited`: its caller may use some folders only.
+pub(crate) fn refuse_intents(app: &SolveApp, request: &Value, limited: bool) -> Option<String> {
     let intents = request.get("intents").and_then(Value::as_array).map_or(std::slice::from_ref(request), Vec::as_slice);
+    let of_addin = |intent: &Value| {
+        let node = intent.get("node").and_then(Value::as_str).and_then(|node| node.split('/').next());
+        let module = intent.pointer("/instance/module").and_then(Value::as_str);
+        app.addins.running.values().flat_map(|r| &r.panels).any(|p| [node, module].contains(&Some(p.decl.id.as_str())))
+    };
+    if limited && intents.iter().any(of_addin) {
+        return Some(format!("ui.intent: {FOLDER_LIMITED}"));
+    }
     let refused = intents.iter().any(|intent| {
         let Some(node) = intent.get("node").and_then(Value::as_str) else { return false };
         let panels = app.addins.running.values().flat_map(|r| &r.panels);

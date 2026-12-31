@@ -34,6 +34,8 @@ struct Echo {
     posted: u32,
     /// What came of its save dialog.
     kept: String,
+    /// The file typed into its panel.
+    file: String,
 }
 
 fn parts(echo: &Echo) -> Value {
@@ -44,7 +46,8 @@ fn parts(echo: &Echo) -> Value {
     let posted = node::body("echo.parts/posted", &format!("posted {}", echo.posted));
     let post = node::person_only(node::action("echo.parts/post", "Post now", "echo.post", None));
     let kept = node::body("echo.parts/kept", &format!("kept {}", echo.kept));
-    node::section("echo.parts", None, vec![posted, post, picked, design, kept, node::list("echo.parts/list", rows)])
+    let file = node::text_field("echo.parts/file", "File", &echo.file, 0);
+    node::section("echo.parts", None, vec![posted, post, picked, design, kept, node::list("echo.parts/list", rows), file])
 }
 
 /// A setup's moves over the body it knows: a rapid of 100 mm and a cut.
@@ -105,6 +108,9 @@ fn echo() -> App<Echo> {
             cx.unsaved(None);
             Ok::<_, Failure>(Value::Null)
         })
+        .command(Command::new("typed", "Typed", "Gives back the file typed into its panel."), |echo: &mut Echo, _: &Context, _: Value| {
+            Ok::<_, Failure>(json!({"file": echo.file}))
+        })
         .on_notify(design_wire::BODIES, |echo: &mut Echo, cx: &Context, params: Value| {
             let sent: design_wire::Bodies = serde_json::from_value(params).unwrap();
             echo.body = sent.bodies.first().map(|b| (b.name.clone(), b.revision));
@@ -118,6 +124,9 @@ fn echo() -> App<Echo> {
         .panel("other.parts", "Not its own", "tool_panel", |_: &Echo| node::body("other.parts", "never shown"))
         .on_intent(|echo: &mut Echo, _: &Context, _: &str, id: &str, act: &Value, _: &str| {
             echo.posted += u32::from(id == "echo.parts/post" && node::is_activate(act));
+            if let Some(text) = node::set_value(act).and_then(Value::as_str) {
+                echo.file = text.to_owned();
+            }
             if let Some((rows, node::SelectMode::Replace)) = node::selection(act) {
                 echo.picked = rows.first().copied().unwrap_or_default().to_owned();
             }
@@ -176,7 +185,7 @@ fn found_in(root: &Path) -> Harness {
 fn the_echo_addin_starts_answers_and_stops() {
     let started = start_process(&echo_spec(), &host_info(TrustPolicy::off(), None), None).unwrap();
     let Started { process, commands: declared, workspaces, modules } = started;
-    assert_eq!(declared.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), ["Say", "Cut", "Keep", "Wait", "Flood", "Saved"]);
+    assert_eq!(declared.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), ["Say", "Cut", "Keep", "Wait", "Flood", "Saved", "Typed"]);
     assert!(workspaces.is_empty(), "it declares none: the manifest's count");
     assert_eq!(modules.len(), 2);
     assert_eq!((process.hello.addin.id.as_str(), process.hello.addin.version.as_str()), ("echo", "1.2.3"));
@@ -864,8 +873,7 @@ fn a_client_runs_an_addins_command_and_gets_its_answer() {
     assert!(batch["error"].as_str().unwrap().starts_with("engine.batch unavailable: step 0"), "{batch}");
 }
 
-/// A client that cancels its call is answered at once, one whose add-in ends is told so, and one
-/// limited to folders cannot name a file outside them.
+/// A client that cancels its call is answered at once, and one whose add-in ends is told so.
 #[test]
 fn a_call_of_an_addin_always_ends() {
     crate::i18n::install();
@@ -876,32 +884,45 @@ fn a_call_of_an_addin_always_ends() {
     assert_eq!(answer(&mut h, &reply)["cancelled"], true);
     pump(&mut h, |h| !h.app.addins.running["echo"].asked_work());
 
-    let outside = std::env::temp_dir().join("outside.step");
-    let inside = scratch("calls");
-    let limited = |h: &mut Harness, text: &str| {
-        let (_, reply) = request(h, "engine.execute", json!({"command": "echo.say", "params": {"text": text}, "allow_paths": [&inside]}));
-        answer(h, &reply)
-    };
-    let outside = outside.display().to_string();
-    let slashes = outside.replace('\\', "/");
-    // An add-in may take the quotes and spaces around a path away.
-    for text in [outside.clone(), format!("\"{slashes}\""), format!("  {slashes}"), format!("file://{slashes}"), "../outside.step".to_owned()] {
-        let refused = limited(&mut h, &text);
-        assert!(refused["ok"] == false && refused["error"].as_str().unwrap().starts_with("echo.say: "), "{text}: {refused}");
-    }
-    for text in [inside.join("new.step").display().to_string(), "1/4 in end mill".to_owned()] {
-        assert_eq!(limited(&mut h, &text)["ok"], true, "{text}");
-    }
-    // The add-in knows the design shown, so one saved outside the folders is not for this caller.
-    h.app.session.path = Some(outside.replace(".step", ".sc"));
-    assert_eq!(limited(&mut h, "hi")["ok"], false);
-    h.app.session.path = None;
-
     let (_, reply) = request(&mut h, "engine.execute", json!({"command": "echo.wait"}));
     stop(&mut h.app, "echo");
     let ended = answer(&mut h, &reply);
     assert!(ended["error"].as_str().unwrap().contains("ended before it answered"), "{ended}");
-    let _ = std::fs::remove_dir_all(inside);
+}
+
+/// An add-in works with paths it was told before, so a caller limited to folders runs none of its
+/// commands, not even one without a path, and types nothing into its panel.
+#[test]
+fn a_caller_limited_to_folders_uses_no_addin() {
+    let (mut h, root) = echo_docked("limited");
+    let instance = json!({"module": "echo.parts", "instance": h.app.addins.starts});
+    let typed = |path: &str| json!({"node": "echo.parts/file", "instance": instance, "act": {"set": {"text": path}}, "phase": "commit"});
+    let outside = std::env::temp_dir().join("outside.step").display().to_string();
+    let reply = h.call_queued("ui.intent", typed(&outside)).0;
+    assert_eq!(reply["ok"], true, "{reply}");
+    h.frames(3);
+    assert_eq!(call(&mut h, "echo.typed", json!({}))["result"]["file"], outside, "the add-in uses what was typed");
+
+    let folders = json!([&root]);
+    // An older bridge says that it follows the open design; it is held to folders all the same.
+    for more in [json!({}), json!({"allow_open_design": true})] {
+        let limited = |mut params: Value| {
+            params["allow_paths"] = folders.clone();
+            params.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            params
+        };
+        let refused = |reply: Value| assert!(reply["ok"] == false && reply["error"].as_str().unwrap().contains("limited to folders"), "{reply}");
+        for command in [json!({"command": "echo.typed"}), json!({"command": "echo.say", "params": {"text": "hi"}})] {
+            let (_, reply) = request(&mut h, "engine.execute", limited(command));
+            refused(answer(&mut h, &reply));
+        }
+        refused(h.call_queued("ui.intent", limited(typed("other.step"))).0);
+        refused(h.call_queued("ui.intent", limited(json!({"intents": [typed("other.step")]}))).0);
+    }
+    h.frames(3);
+    assert_eq!(call(&mut h, "echo.typed", json!({}))["result"]["file"], outside, "nothing was typed");
+    stop(&mut h.app, "echo");
+    let _ = std::fs::remove_dir_all(root);
 }
 
 /// A call starts an add-in that does not run; one that cannot start says why.

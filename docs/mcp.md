@@ -477,7 +477,8 @@ solidcraft-cli mcp --all-tools
   built-in tools that are on, each with a line on what it is for, and shows none of them. An
   add-in's commands (`camcraft.generate`) run through `call_command` from any workspace: the add-in
   starts when it does not run, and its answer is the reply. They act on the design the window shows
-  and cannot be steps of a `batch` or script.
+  and cannot be steps of a `batch` or script. A server limited to folders (`--allow-path`) runs none of
+  them: an add-in is a program of its own that this limit does not hold.
 - `call_command {id, params?}` checks `params` against the command's schema, as
   `--param-check strict` does, and refuses a mismatch naming the field, without running anything.
   Otherwise it runs the command as `execute` does with `verbose: false`. It is a `batch` step too

@@ -128,6 +128,6 @@ pub(crate) fn refuse_script(_app: &SolveApp, _ctx: &egui::Context, _at: Option<e
     None
 }
 
-pub(crate) fn refuse_intents(_app: &SolveApp, _request: &serde_json::Value) -> Option<String> {
+pub(crate) fn refuse_intents(_app: &SolveApp, _request: &serde_json::Value, _limited: bool) -> Option<String> {
     None
 }
