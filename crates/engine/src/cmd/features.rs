@@ -1713,6 +1713,13 @@ pub(super) fn add_feature_in(s: &mut Session, p: &Value, kind: FeatureKind, worl
     if keep_removed && !solidcraft_doc::keeps_removed_material(&kind) {
         return Err(EngineError::Other("`keep_removed` needs a cut: a feature with operation cut that makes its own tool".into()));
     }
+    // It would stay where such a plane was saved, instead of following it. A redefinition checks that
+    // for the place of the feature it edits.
+    if s.redefining.is_none()
+        && let Some(plane) = s.doc.face_plane_past_marker(&kind)
+    {
+        return Err(EngineError::Other(format!("{plane} comes after the timeline marker: move the marker after it first")));
+    }
     // A body that is gone and still keeps its material or another setting under a name given here
     // moves aside with them, so the new body starts clean (#41597). One that can't move leaves the
     // new body a numbered name (below).

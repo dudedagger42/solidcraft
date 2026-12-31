@@ -11686,20 +11686,63 @@ impl Document {
     /// The name of a construction plane on a body's face that comes after feature `id` in the
     /// timeline, among the features `used` and the planes those are built on. Feature `id` finds
     /// such a plane where it was saved, not where its face is.
-    pub fn later_face_plane(&self, mut used: Vec<u64>, id: u64) -> Option<&str> {
-        let at = self.feature_index(id)?;
-        let mut seen = std::collections::BTreeSet::new();
-        while let Some(next) = used.pop() {
-            if seen.insert(next)
-                && let Some(Feature { kind: kind @ FeatureKind::ConstructionPlane { plane }, name, .. }) = self.feature(next)
-            {
-                if crate::face_anchor::plane_face_anchor(plane).is_some() && self.feature_index(next).is_some_and(|i| i > at) {
-                    return Some(name);
-                }
-                used.extend(kind.referenced_features());
-            }
+    pub fn later_face_plane(&self, used: Vec<u64>, id: u64) -> Option<&str> {
+        self.later_face_planes(used, self.place_after(id)).next().and_then(|plane| Some(self.feature(plane)?.name.as_str()))
+    }
+
+    /// The name of a plane feature `id` would come to use as [`Self::later_face_plane`] says with
+    /// `new` for its definition, and doesn't with `old`.
+    pub fn newly_later_face_plane(&self, old: &FeatureKind, new: &FeatureKind, id: u64) -> Option<&str> {
+        let had: std::collections::BTreeSet<u64> = self.later_face_planes(old.referenced_features(), self.place_after(id)).collect();
+        let plane = self.later_face_planes(new.referenced_features(), self.place_after(id)).find(|plane| !had.contains(plane))?;
+        Some(self.feature(plane)?.name.as_str())
+    }
+
+    /// The name of a plane as [`Self::later_face_plane`] says that comes after a new feature `kind`,
+    /// which goes in at the history marker. `None` with the marker at the end.
+    pub fn face_plane_past_marker(&self, kind: &FeatureKind) -> Option<&str> {
+        let plane = self.later_face_planes(kind.referenced_features(), Some(self.marker?)).next()?;
+        Some(self.feature(plane)?.name.as_str())
+    }
+
+    /// The place in the timeline right after feature `id`.
+    fn place_after(&self, id: u64) -> Option<usize> {
+        self.feature_index(id).map(|at| at + 1)
+    }
+
+    /// The name of the first feature before plane `id` that is built on it, when the definition `new`
+    /// puts that plane on a body's face and it isn't on one now: it would become such a feature as
+    /// [`Self::later_face_plane`] is for.
+    pub fn user_before_new_face_plane(&self, id: u64, new: &FeatureKind) -> Option<&str> {
+        let on_face =
+            |kind: &FeatureKind| matches!(kind, FeatureKind::ConstructionPlane { plane } if crate::face_anchor::plane_face_anchor(plane).is_some());
+        if !on_face(new) || on_face(&self.feature(id)?.kind) {
+            return None;
         }
-        None
+        let earlier = self.features.get(..self.feature_index(id)?)?;
+        earlier.iter().find(|f| self.planes_under(f.kind.referenced_features()).any(|(plane, _)| plane == id)).map(|f| f.name.as_str())
+    }
+
+    /// The planes [`Self::later_face_plane`] looks for, by id: those from the place `from` on.
+    fn later_face_planes(&self, used: Vec<u64>, from: Option<usize>) -> impl Iterator<Item = u64> + '_ {
+        let later = move |id: u64| self.feature_index(id).zip(from).is_some_and(|(at, from)| at >= from);
+        self.planes_under(used).filter(move |(id, plane)| crate::face_anchor::plane_face_anchor(plane).is_some() && later(*id)).map(|(id, _)| id)
+    }
+
+    /// The construction planes among the features `used`, and those they are built on.
+    fn planes_under(&self, mut used: Vec<u64>) -> impl Iterator<Item = (u64, &PlaneRef)> + '_ {
+        let mut seen = std::collections::BTreeSet::new();
+        std::iter::from_fn(move || {
+            while let Some(next) = used.pop() {
+                if seen.insert(next)
+                    && let Some(Feature { kind: kind @ FeatureKind::ConstructionPlane { plane }, .. }) = self.feature(next)
+                {
+                    used.extend(kind.referenced_features());
+                    return Some((next, plane));
+                }
+            }
+            None
+        })
     }
 
     /// `st`, the model before feature `f`, for working out something of `f` outside its build: with
