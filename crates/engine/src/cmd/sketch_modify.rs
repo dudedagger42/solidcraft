@@ -980,9 +980,14 @@ fn follow_corners(doc: &mut solidcraft_doc::Document, sketch: Option<u64>, drawn
     }
 }
 
-fn follow_cut(doc: &mut solidcraft_doc::Document, watch: Option<(u64, Sketch)>, after: &Sketch) {
+fn follow_cut(
+    doc: &mut solidcraft_doc::Document,
+    watch: Option<(u64, Sketch)>,
+    after: &Sketch,
+    live_driven: Option<&std::collections::BTreeMap<String, solidcraft_doc::expr::Value>>,
+) {
     if let Some((sketch, before)) = watch {
-        doc.follow_loft_connectors(sketch, &before, after);
+        doc.follow_loft_connectors(sketch, &before, after, live_driven);
     }
 }
 
@@ -1034,7 +1039,7 @@ fn trim(s: &mut Session, p: &Value) -> Result<Value> {
             cuts.push((cut, pieces));
             warnings = cut_notes::notes(doc, pieces_watch.as_ref(), sk, &cuts);
         }
-        follow_cut(doc, watch, sk);
+        follow_cut(doc, watch, sk, live_driven.as_ref());
         if model_edit {
             doc.prune_model_params();
         }
@@ -1861,7 +1866,7 @@ fn trim_path_reply(s: &mut Session, p: &Value) -> Result<TrimPathResult> {
             }
             warnings = cut_notes::notes(doc, pieces_watch.as_ref(), sk, &cuts);
         }
-        follow_cut(doc, watch, sk);
+        follow_cut(doc, watch, sk, live_driven.as_ref());
         followed = cuts;
         if model_edit {
             #[cfg(test)]
@@ -2060,6 +2065,7 @@ fn break_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     let sketch = if model_edit { Some(sketch_store::target(s, p, cmd)?) } else { None };
     let mut cuts = Vec::new();
     let (mut patterns, mut warnings) = (Vec::new(), Vec::new());
+    let live_driven = measured_now(s);
     let (out, info) = edit(s, p, cmd, false, |sk, doc| {
         patterns.clone_from(&sk.patterns);
         let pieces_watch = cut_notes::watch(sk, doc, sketch);
@@ -2108,7 +2114,7 @@ fn break_cmd(s: &mut Session, p: &Value) -> Result<Value> {
                 doc.follow_split_curve(sketch, &cut, &pieces);
                 cuts.push((cut, pieces));
             }
-            follow_cut(doc, watch, sk);
+            follow_cut(doc, watch, sk, live_driven.as_ref());
             if model_edit {
                 doc.prune_model_params();
             }
@@ -2243,7 +2249,7 @@ fn break_cmd(s: &mut Session, p: &Value) -> Result<Value> {
             cuts.push((cut, pieces));
             warnings = cut_notes::notes(doc, pieces_watch.as_ref(), sk, &cuts);
         }
-        follow_cut(doc, watch, sk);
+        follow_cut(doc, watch, sk, live_driven.as_ref());
         Ok(ids_of(sk, &pieces))
     })?;
     if let Some(sketch) = sketch {
