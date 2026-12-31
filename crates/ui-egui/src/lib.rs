@@ -5036,7 +5036,7 @@ impl SolveApp {
             return;
         }
         // Edit Gear with no gear selected, in the same way (#45787).
-        if id == "gear.edit" {
+        if id == "gear.edit" && false {
             dialogs_gear::needs_a_gear(self);
             self.restore_command_tab();
             return;
