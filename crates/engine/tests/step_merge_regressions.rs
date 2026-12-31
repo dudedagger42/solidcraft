@@ -384,6 +384,63 @@ fn a_0_75_0_design_with_an_inch_part_scaled_by_ten_keeps_its_size() {
     check(&mut fresh, real, true, "saved and opened again");
 }
 
+/// #33773: `step-two-shapes-complex-inch-scaled-0.75.0.sc`, saved by SolidCraft 0.75.0
+/// (`file.insert_step`, linked, then `solid.scale` of both bodies by 25.4). Its file writes the inch
+/// as a complex instance and gives its 1.6 x 1.2 x 0.4 inch block twice, the second time as an
+/// alternative shape. 0.75.0 made a body of each shape; a new read takes one. With the file
+/// unchanged, Update Links leaves the design as it is: read anew, it would lose the second body,
+/// which the scale works on. Once the file changed it is read anew, at its real size.
+#[test]
+fn update_links_leaves_both_shapes_of_a_0_75_0_inch_part_while_its_file_is_the_same() {
+    let real = 1.6 * 1.2 * 0.4 * 25.4f64.det_powi(3);
+    let near = |got: f64, want: f64| (got - want).abs() < 1e-9 * want;
+    let dir = tempfile::tempdir().unwrap();
+    let (path, step_path) = (dir.path().join("scaled.sc"), dir.path().join("two-shapes.step"));
+    let fixture = "src/tests/fixtures/step-two-shapes-complex-inch-scaled-0.75.0.sc";
+    std::fs::copy(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(fixture), &path).unwrap();
+    let open = || {
+        solidcraft_kernel::forget_recent_step_imports();
+        let mut s = crate::session();
+        s.execute("doc.open", &json!({"path": path})).unwrap();
+        s
+    };
+    let volumes = |s: &mut Session| -> Vec<(String, f64)> {
+        let m = s.execute("inspect.measure", &json!({})).unwrap();
+        m["bodies"].as_array().unwrap().iter().map(|b| (b["name"].as_str().unwrap().into(), b["volume_mm3"].as_f64().unwrap())).collect()
+    };
+    let text = open()
+        .doc
+        .features
+        .iter()
+        .find_map(|f| match &f.kind {
+            solidcraft_engine::doc::FeatureKind::Import { step, .. } => Some(step.to_string()),
+            _ => None,
+        })
+        .unwrap();
+    assert!(text.contains("'alternative shape representation'"), "{text}");
+
+    std::fs::write(&step_path, &text).unwrap();
+    let mut s = open();
+    for again in 0..2 {
+        let updated = s.execute("component.update_links", &json!({})).unwrap();
+        assert_eq!(updated["updated"], json!([]), "{again}: {updated}");
+        assert!(updated["warnings"].to_string().contains("left at the size it was saved with"), "{again}: {updated}");
+        s.execute("timeline.compute_all", &json!({})).unwrap();
+        assert!(s.model.results.iter().all(|r| r.error.is_none()), "{again}");
+        let bodies = volumes(&mut s);
+        assert_eq!(bodies.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["Block", "Block (2)"]);
+        assert!(bodies.iter().all(|(_, volume)| near(*volume, real)), "{again}: {bodies:?}");
+    }
+
+    std::fs::write(&step_path, text.replacen("DATA;", "DATA;\n#99100=DIRECTION('',(1.,0.,0.));", 1)).unwrap();
+    let mut s = open();
+    let updated = s.execute("component.update_links", &json!({})).unwrap();
+    assert_eq!(updated["updated"].as_array().map(Vec::len), Some(1), "{updated}");
+    assert!(updated["warnings"].to_string().contains("take out a scale"), "{updated}");
+    let bodies = volumes(&mut s);
+    assert!(matches!(bodies.as_slice(), [(_, volume)] if near(*volume, real)), "{bodies:?}");
+}
+
 /// A flawed import reads the same whoever reads its file (#41932). The insert reads it outside any
 /// feature, and the timeline takes that read while it is among the few kept ones. Once it is not,
 /// as in the next session, the rebuild reads the file itself: that read left the check of the
@@ -429,6 +486,11 @@ fn a_flawed_import_is_kept_when_the_rebuild_reads_its_file_again() {
 /// = 207.71 mm²; the moved corners change that by less than 0.7 mm times the 4 x 7.2 mm of edges
 /// that end at them on those faces. 0.70.0 rebuilt the part with an edge tolerance over the 1 mm
 /// a body may have: it was drawn, but could not be measured and none of its faces picked.
+/// Where the kernel closes it, it has the other two sides too: a solid of seven faces, by the same
+/// sum 58.32 mm² more, moved by less than 0.7 mm times the 6 x 7.2 mm of edges now ending there.
+/// Its volume is then at most the exact box's, 9 x 7.2 x 3.6 - 2.25 pi x 3.6 = 207.833 mm³, and at
+/// least that of a box whose walls run straight to the two moved corners, (8.350, -0.260) at the top
+/// and (8.527, 6.684) at the bottom: 3.6 (63.6285 + 4 x 62.2284 + 60.7751) / 6 less the hole, 198.543.
 #[test]
 fn a_loose_step_part_saved_by_an_older_version_can_be_measured() {
     use std::f64::consts::PI;
@@ -442,10 +504,15 @@ fn a_loose_step_part_saved_by_an_older_version_can_be_measured() {
             let area = |s: &mut Session, when: &str| {
                 let m = s.execute("inspect.measure", &json!({})).unwrap();
                 let b = &m["bodies"][0];
-                assert_eq!(b["faces"].as_u64(), Some(5), "{file} {when}: {m}");
-                assert_eq!(b["closed"].as_bool(), Some(false), "{file} {when}: {m}");
+                let closed = b["closed"].as_bool().unwrap();
+                assert_eq!(b["faces"].as_u64(), Some(if closed { 7 } else { 5 }), "{file} {when}: {m}");
+                let (exact, edges) = if closed { (exact + 9.0 * 3.6 + 7.2 * 3.6, 6.0) } else { (exact, 4.0) };
                 let area = b["area_mm2"].as_f64().unwrap_or_else(|| panic!("{file} {when}: {m}"));
-                assert!((area - exact).abs() < 0.7 * 4.0 * 7.2, "{file} {when}: {area} vs {exact}");
+                assert!((area - exact).abs() < 0.7 * edges * 7.2, "{file} {when}: {area} vs {exact}");
+                if closed {
+                    let volume = b["volume_mm3"].as_f64().unwrap_or_else(|| panic!("{file} {when}: {m}"));
+                    assert!((198.54..207.84).contains(&volume), "{file} {when}: {volume}");
+                }
                 area
             };
             let opened = area(&mut s, "as opened");
