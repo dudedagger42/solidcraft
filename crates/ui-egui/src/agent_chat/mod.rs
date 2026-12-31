@@ -4335,8 +4335,11 @@ fn addin_call(session: &solidcraft_engine::Session, req: &ControlRequest) -> Opt
     let id = req.params.get("command").or_else(|| req.params.get("id")).and_then(Value::as_str).filter(|_| req.method == "engine.execute")?;
     let command = solidcraft_engine::addins::find(session, id)?;
     let params = req.params.get("params").filter(|p| p.as_object().is_some_and(|p| !p.is_empty()));
-    let params: String = params.map(|p| p.to_string().chars().take(300).collect()).unwrap_or_default();
-    Some((command.id.clone(), format!("{}: {} {params}", command.addin, command.label).trim_end().to_owned()))
+    let params = params.map(Value::to_string).unwrap_or_default();
+    let shown: String = params.chars().take(300).collect();
+    // The user allows what is shown, so what is not has to be seen to be missing.
+    let more = if shown.len() < params.len() { "…" } else { "" };
+    Some((command.id.clone(), format!("{}: {} {shown}{more}", command.addin, command.label).trim_end().to_owned()))
 }
 
 /// A request that names its `document` runs on that design, not on the turn's tab.

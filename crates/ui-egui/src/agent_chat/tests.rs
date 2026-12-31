@@ -15441,6 +15441,28 @@ fn format_usage_reflects_claude_auto_compact_window_and_keeps_model_window_in_to
     assert!(tip.contains("Context window: 200000"), "{tip}");
 }
 
+/// The question about an add-in's command shows its parameters, and says so when they go on.
+#[test]
+fn a_cut_question_about_an_addins_command_shows_that_it_is_cut() {
+    let (mut app, _script, _ctx) = app_with_script();
+    let command = solidcraft_engine::addins::AddinCommand {
+        id: "echo.say".into(),
+        addin: "Echo".into(),
+        label: "Say".into(),
+        description: String::new(),
+        input: None,
+        disabled: None,
+    };
+    app.session.addins = std::sync::Arc::new(solidcraft_engine::addins::Catalog { commands: vec![command], ..Default::default() });
+    let question = |text: &str| {
+        let (request, _reply) = ControlRequest::new("engine.execute", json!({"command": "echo.say", "params": {"text": text}}));
+        addin_call(&app.session, &request).unwrap().1
+    };
+    assert_eq!(question("hi"), r#"Echo: Say {"text":"hi"}"#);
+    let long = question(&"é".repeat(400));
+    assert!(long.ends_with("é…") && long.chars().count() < 320, "{long}");
+}
+
 /// An agent program's New Design waits for the user while the design has unsaved changes, and a
 /// denied one leaves the design as it was; without changes it runs at once (#37034).
 #[test]
