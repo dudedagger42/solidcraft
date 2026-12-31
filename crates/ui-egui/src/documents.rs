@@ -3653,6 +3653,8 @@ pub fn new_design(app: &mut SolveApp) {
     }
     app.home.open = false;
     if active_is_blank(app) {
+        // The blank design may be behind a board.
+        crate::pcbcraft::step_back(app);
         crate::prefs::apply_new_design(app);
         // A blank tab kept for New Design is a Unified design's again, after New Part.
         app.session.save_extension = None;

@@ -34,6 +34,11 @@ pub(crate) fn prepare(app: &mut SolveApp, ctx: &Context) {
     app.notice_frame.pen = crate::pen_offer::due(app, ctx);
     app.notice_frame.wheel = crate::wheel_hint::due(app, ctx).is_some();
     app.notice_frame.now_ms = crate::now_ms();
+    age_status(app, ctx);
+}
+
+/// Counts down the status message, and takes it away when its time is over.
+fn age_status(app: &mut SolveApp, ctx: &Context) {
     if let Some((_, at, error)) = &app.status
         && (*error || !app.status_is_tool_hint || (app.preferences.sketch_tool_hints && crate::workspace::tool_receives_input(app)))
         && app.status_sticky_at != Some(*at)
@@ -139,6 +144,19 @@ pub(crate) fn report_status(app: &mut SolveApp) {
         let dialog = app.dialog.clone();
         crate::issue_report::begin(app, &ctx, dialog.as_ref(), text.as_deref());
     }
+}
+
+/// The status message alone, over a workspace that is not the design's view. Returns where it is.
+#[cfg_attr(not(feature = "pcbcraft"), allow(dead_code, reason = "only a board hides the design's view"))]
+pub(crate) fn paint_status(app: &mut SolveApp, ui: &egui::Ui, area: egui::Rect) -> Option<egui::Rect> {
+    age_status(app, ui.ctx());
+    app.status.as_ref()?;
+    let free = match crate::viewport::ToastPlace::current(ui.ctx()) {
+        crate::viewport::ToastPlace::Corner => crate::viewport::corner_free(area, &[]),
+        crate::viewport::ToastPlace::Centre => area.shrink(solidcraft_theme::Tokens::get().space_8),
+    };
+    app.record_viewport_module(ui.ctx(), "notices");
+    paint(app, ui, free, None, Some("status")).into_iter().next()
 }
 
 /// Place the described notices in the free rectangle supplied by the owning surface.

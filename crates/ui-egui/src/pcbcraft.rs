@@ -62,6 +62,8 @@ pub(crate) struct State {
     closing_after: Option<After>,
     /// Its question about changes has been brought to the front.
     asked: bool,
+    /// Where SolidCraft's status message lies over the board.
+    notice: Option<egui::Rect>,
     /// The design shown when the board came to the front.
     design: u64,
     /// The views in its tab are folded.
@@ -196,8 +198,11 @@ pub(crate) fn tick(app: &mut SolveApp, ctx: &egui::Context) {
     // A question PCBCraft asks by itself, as when an agent closes its project, is not left behind a design.
     let asks = hosted.asks();
     if asks && !front && !app.pcbcraft.asked && !design_asks(app) {
-        app.home.open = false;
-        app.pcbcraft.asked = crate::built_in_tools::enter(app, ID).is_ok();
+        app.pcbcraft.asked = true;
+        match crate::built_in_tools::show_to_ask(app, &TOOL) {
+            Ok(()) => app.home.open = false,
+            Err(why) => app.set_status(why, true),
+        }
     } else if !asks || front {
         app.pcbcraft.asked = asks;
     }
@@ -245,6 +250,10 @@ fn close(app: &mut SolveApp) {
 /// status line says why.
 fn ask_in_front(app: &mut SolveApp) {
     app.home.open = false;
+    // One question at a time: the design's first, which is drawn with the design.
+    if design_asks(app) {
+        return;
+    }
     if let Err(why) = crate::built_in_tools::show_to_ask(app, &TOOL) {
         app.pcbcraft.closing = false;
         if app.docs.quitting.is_some() {
@@ -295,19 +304,22 @@ pub(crate) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
     let keys = has_keys(app, &ctx);
     let look = HostLook::current(&ctx);
     let gap = if look.docked { 0.0 } else { solidcraft_theme::Tokens::get().space_8 };
+    let notice = app.pcbcraft.notice;
     let Some(hosted) = &mut app.pcbcraft.hosted else { return };
     hosted.set_look(Some(look));
     hosted.set_bar(Some(Tile { lead: BUTTON + gap, width: BUTTON, caption: solidcraft_ui_text::tr_by_id("pcbcraft.workspace") }));
-    let cover = button(hosted, &ctx, gap);
+    let cover = [button(hosted, &ctx, gap), notice];
     let requests = ui.push_id("pcbcraft", |ui| hosted.show(ui, Shared { cover, keys })).inner;
     let place = button(hosted, &ctx, gap);
-    crate::scenario::publish_rect("pcbcraft", hosted.area());
+    let area = hosted.area();
+    crate::scenario::publish_rect("pcbcraft", area);
     if let Some(tile) = hosted.tile(&ctx) {
         crate::scenario::publish_rect("pcbcraft:workspace", tile);
     }
     if let Some(place) = place {
         workspace_button(app, ui, place);
     }
+    app.pcbcraft.notice = crate::notice_host::paint_status(app, ui, area);
     if requests.quit {
         crate::documents::request_quit(app);
     }

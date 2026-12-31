@@ -645,6 +645,14 @@ fn nothing_on_the_start_page_saves_the_design_behind_a_board() -> Outcome {
         window.settle()?;
         run(&mut window)?;
         window.hosted()?.forget();
+        if !way.starts_with("Save As") {
+            window.settle()?;
+            assert_eq!(window.workspace(), PCBCRAFT, "{way}");
+            assert!(window.h.app.status.is_some() && rect_of("toast").is_some(), "{way}: nothing says why it was not done");
+            window.picture("refused.png")?;
+            window.click_handle("toast:status:close")?;
+            assert!(window.h.app.status.is_none(), "{way}: the message cannot be closed over a board");
+        }
         window.key(Key::Escape, Modifiers::NONE)?;
         assert_eq!(asked.get(), 0, "{way} asked where to write the design");
         assert!(window.h.app.dialog.is_none(), "{way} opened a dialog of the design");
