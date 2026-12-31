@@ -1450,7 +1450,13 @@ pub(super) fn eval(
             let chains = sheet_chains(&ss, profiles.as_ref(), curves, *omit_construction)?;
             let mut base = off;
             let body = match extent.to {
-                Some(to) => sheet_to_object(doc, vals, f, st, &ss, &chains, extent, to.0, off, *whole_curves)?,
+                Some(to) => {
+                    let body = sheet_to_object(doc, vals, f, st, &ss, &chains, extent, to.0, off, *whole_curves)?;
+                    if extent.symmetric_to_object() {
+                        base = kernel::levels_along(&body, &ss.plane)?[0];
+                    }
+                    body
+                }
                 None if *to_next => sheet_to_next(doc, f, st, &ss, &chains, extent, off, *whole_curves)?,
                 None => {
                     let d = val(vals, &extent.distance, Kind::Length)?;
@@ -2372,14 +2378,17 @@ fn sheet_to_object(
         if (end - start).abs() < 1e-9 {
             return Err(DocError::Invalid("the To object is where the surface extrude starts".into()));
         }
-        let (a, b) = extent_sides(vals, extent, end - start, crate::Direction::Positive, None)?;
+        let direction = if extent.symmetric_to_object() { extent.direction } else { crate::Direction::Positive };
+        let (a, b) = extent_sides(vals, extent, end - start, direction, None)?;
         return sheet_walls(ss, chains, a + start, b + start, whole_curves);
     };
     if to_offset.abs() > 1e-9 {
         return Err(DocError::Invalid("not supported yet: a To offset on a surface extrude to a curved or slanted face".into()));
     }
-    if extent.distance2.is_some() {
-        return Err(DocError::Invalid("not supported yet: a second side on a surface extrude to a curved or slanted face".into()));
+    if extent.distance2.is_some() || extent.symmetric_to_object() {
+        return Err(DocError::Invalid(
+            "not supported yet: a surface extrude to both sides (symmetric or a second side) with To Object on a curved or slanted face".into(),
+        ));
     }
     // The picked point lies on the face, so its level says which way the face is.
     let toward = if level_along(plane, to) >= start { 1.0 } else { -1.0 };
