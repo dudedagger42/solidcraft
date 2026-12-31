@@ -3335,3 +3335,30 @@ fn steps_cut_label_shows_in_full_on_hover() {
         assert_eq!(tooltip_open(&ctx), cut, "tooltip for {label:?}");
     }
 }
+
+/// An item's own picture takes the plug's place on its card's tile.
+#[test]
+fn a_plugin_card_draws_the_items_own_picture() {
+    let logo = egui::TextureId::User(7);
+    let drawn = |icon: Option<Icon<'_>>| {
+        let ctx = super::test_support::context();
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(700.0, 200.0));
+        let mut drawn = false;
+        for _ in 0..2 {
+            let output = super::test_support::raw_frame(&ctx, egui::RawInput { screen_rect: Some(bounds), ..Default::default() }, |ui| {
+                let content = PluginCardContent { key: "own", name: "Own", version: "1.0", description: "", icon };
+                let labels = PluginCardLabels { show_in_folder: "Show in folder", enabled: "Enabled", update: None };
+                settings_plugin_card_with_actions(ui, content, &mut true, &labels, |_| ());
+            });
+            let tile = solidcraft_ui_registry::rect_of("prefs:plugin:own:icon").unwrap();
+            for clipped in &output.shapes {
+                super::test_support::each_shape(&clipped.shape, &mut |shape| {
+                    drawn |= matches!(shape, egui::Shape::Mesh(mesh) if mesh.texture_id == logo && tile.contains_rect(mesh.calc_bounds()));
+                });
+            }
+        }
+        drawn
+    };
+    assert!(drawn(Some(Icon::Texture(logo))));
+    assert!(!drawn(None));
+}
