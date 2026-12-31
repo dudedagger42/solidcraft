@@ -93,6 +93,7 @@ pub mod least;
 pub mod least_width;
 pub mod line_pair;
 pub mod linear_range;
+pub mod loop_cells;
 pub mod loop_close;
 pub mod loop_corner;
 pub mod loop_flatten;

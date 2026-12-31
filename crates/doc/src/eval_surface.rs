@@ -2629,7 +2629,7 @@ fn loop_3d_patches(doc: &Document, ss: &SolvedSketch, component: u64, loops: &[V
                     ids.join(", ")
                 ))
             };
-            let (_, found) = listed.made_of(ids).ok_or_else(|| refused("one is gone, another curve joins them, or they cross"))?;
+            let (_, found) = listed.made_of(ids).ok_or_else(|| refused("one is gone, another curve divides the loop, or they cross"))?;
             if !found.whole() {
                 return Err(refused("they cross"));
             }

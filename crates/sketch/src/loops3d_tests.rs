@@ -104,11 +104,149 @@ fn a_curve_hanging_off_a_loop_is_left_out_of_it() {
 }
 
 #[test]
-fn a_network_where_three_curves_meet_lists_no_loop() {
-    // A diagonal across the saddle: two triangles (each planar) and the saddle share it; the
-    // saddle is no longer the piece's one loop.
+fn a_loop_that_a_line_divides_into_flat_ones_is_not_listed() {
+    // A diagonal across the saddle: two triangles, each planar, and the saddle is the two together.
     let mut sk = saddle();
     sk.wires.push(wire("d", &[v(0.0, 0.0, 0.0), v(20.0, 20.0, 0.0)]));
+    assert!(loops(&sk).is_empty());
+}
+
+#[test]
+fn the_cells_of_a_network_are_loops_after_those_that_stand_alone() {
+    // Two skew quads side by side, the side `w2` shared, and a saddle apart, drawn last.
+    let [a, b, c] = [v(0.0, 0.0, 0.0), v(20.0, 0.0, 5.0), v(40.0, 0.0, 0.0)];
+    let [d, e, f] = [v(0.0, 30.0, 6.0), v(20.0, 30.0, 0.0), v(40.0, 30.0, 7.0)];
+    let mut sk = lines(&[a, b, e, d]);
+    for (id, ends) in [("x1", [b, c]), ("x2", [c, f]), ("x3", [f, e])] {
+        sk.wires.push(wire(id, &ends));
+    }
+    let cells = [vec!["w1", "w2", "w3", "w4"], vec!["w2", "x3", "x2", "x1"]];
+    assert!(find_planar_3d_profiles(&sk, Plane::XY).is_empty());
+    assert_eq!(loops(&sk), cells);
+    // A line hanging off it, and one drawn over a side, change nothing.
+    let mut more = sk.clone();
+    more.wires.push(wire("tail", &[f, v(60.0, 40.0, 3.0)]));
+    more.wires.push(wire("over", &[c, b]));
+    assert_eq!(loops(&more), cells);
+    // Loops that stand alone keep their places before the cells.
+    for (k, mut w) in saddle().wires.into_iter().enumerate() {
+        w.id = format!("s{}", k + 1);
+        for p in &mut w.pts {
+            p.x += 100.0;
+        }
+        sk.wires.push(w);
+    }
+    assert_eq!(loops(&sk), [vec!["s1", "s2", "s3", "s4"], cells[0].clone(), cells[1].clone()]);
+}
+
+#[test]
+fn a_flat_cell_of_a_network_stays_with_the_planar_search() {
+    // A skew quad with a triangle on its first side: the triangle is flat, the quad is not.
+    let [a, b] = [v(0.0, 0.0, 0.0), v(30.0, 0.0, 8.0)];
+    let mut sk = lines(&[a, b, v(30.0, 30.0, 0.0), v(0.0, 30.0, 8.0)]);
+    let e = v(15.0, -20.0, 15.0);
+    sk.wires.push(wire("t1", &[a, e]));
+    sk.wires.push(wire("t2", &[e, b]));
+    let planar = find_planar_3d_profiles(&sk, Plane::XY);
+    assert_eq!(planar.len(), 1);
+    assert_eq!(loops(&sk), vec![vec!["w1", "w2", "w3", "w4"]]);
+    // A flat square divided by a line in its plane, one side shared with a skew quad: the square's
+    // two parts are the planar search's, and the whole square is not listed here.
+    let mut sk = lines(&[v(0.0, 0.0, 0.0), v(20.0, 0.0, 0.0), v(20.0, 20.0, 0.0), v(0.0, 20.0, 0.0)]);
+    let (m, n) = (v(5.0, 0.0, 0.0), v(5.0, 20.0, 0.0));
+    let steps = [m, v(6.0, 4.0, 0.0), v(5.0, 8.0, 0.0), v(6.0, 12.0, 0.0), v(5.0, 16.0, 0.0), n];
+    sk.wires.remove(0);
+    sk.wires.remove(1);
+    for (k, p) in steps.windows(2).enumerate() {
+        sk.wires.push(wire(&format!("m{k}"), p));
+    }
+    for (id, ends) in [("a1", [v(0.0, 0.0, 0.0), m]), ("a2", [m, v(20.0, 0.0, 0.0)]), ("b1", [v(0.0, 20.0, 0.0), n]), ("b2", [n, v(20.0, 20.0, 0.0)])]
+    {
+        sk.wires.push(wire(id, &ends));
+    }
+    let (p, q) = (v(40.0, 0.0, 6.0), v(40.0, 20.0, 1.0));
+    for (id, ends) in [("q1", [v(20.0, 0.0, 0.0), p]), ("q2", [p, q]), ("q3", [q, v(20.0, 20.0, 0.0)])] {
+        sk.wires.push(wire(id, &ends));
+    }
+    assert_eq!(find_planar_3d_profiles(&sk, Plane::XY).len(), 2);
+    assert_eq!(loops(&sk), vec![vec!["w2", "q3", "q2", "q1"]]);
+}
+
+#[test]
+fn a_flat_cell_the_planar_search_does_not_list_is_here() {
+    // Half a circle of the sketch plane closed by a 3D line, and a skew quad on that line. The
+    // planar search takes only lines of the sketch along with the 3D curves.
+    let mut sk = Sketch::new();
+    sk.view.three_d = true;
+    let [c, a, b] = [(10.0, 0.0), (20.0, 0.0), (0.0, 0.0)].map(|(x, y)| sk.add_point(Vec2 { x, y }, None).unwrap());
+    let ci = sk.add_curve(CurveKind::Arc { c, a, b }, None).unwrap();
+    let arc = sk.curves[ci].id.clone();
+    sk.wires.push(wire("w1", &[v(0.0, 0.0, 0.0), v(20.0, 0.0, 0.0)]));
+    let half = vec![arc.clone(), "w1".into()];
+    assert!(find_planar_3d_profiles(&sk, Plane::XY).is_empty());
+    assert_eq!(loops(&sk), [half.clone()]);
+    let far = [v(20.0, 0.0, 0.0), v(20.0, -20.0, 6.0), v(0.0, -20.0, 1.0), v(0.0, 0.0, 0.0)];
+    for (k, p) in far.windows(2).enumerate() {
+        sk.wires.push(wire(&format!("q{k}"), p));
+    }
+    // The quad is there with the line and with the arc.
+    let quad = [vec![arc, "q2".into(), "q1".into(), "q0".into()], vec!["w1".into(), "q0".into(), "q1".into(), "q2".into()]];
+    assert_eq!(loops(&sk), [half.clone(), quad[0].clone(), quad[1].clone()]);
+    // With a flat square on that line instead, in the same plane, the half circle is still there.
+    for w in &mut sk.wires[1..] {
+        for p in &mut w.pts {
+            p.z = 0.0;
+        }
+    }
+    assert_eq!(find_planar_3d_profiles(&sk, Plane::XY).len(), 1);
+    assert_eq!(loops(&sk), [half, quad[0].clone()]);
+}
+
+#[test]
+fn a_curve_drawn_over_another_in_a_network_is_no_side_of_its_own() {
+    // The skew quad with a bent first side, a triangle on its second, and the bent side again, back.
+    let [a, b, c] = [v(0.0, 0.0, 0.0), v(20.0, 0.0, 4.0), v(20.0, 20.0, 0.0)];
+    let mut sk = lines(&[a, b, c, v(0.0, 20.0, 4.0)]);
+    let bent = [a, v(10.0, -5.0, 3.0), b];
+    sk.wires[0].pts = bent.to_vec();
+    sk.wires.push(wire("t1", &[b, v(30.0, 10.0, 9.0)]));
+    sk.wires.push(wire("t2", &[v(30.0, 10.0, 9.0), c]));
+    let once = loops(&sk);
+    assert_eq!(once, vec![vec!["w1", "w2", "w3", "w4"]]);
+    sk.wires.push(wire("again", &[bent[2], bent[1], bent[0]]));
+    assert_eq!(loops(&sk), once);
+    // The same network with a quarter arc of 20 mm about the origin for that side, and the arc drawn
+    // back over it.
+    let (a, b, c) = (v(20.0, 0.0, 0.0), v(0.0, 20.0, 0.0), v(-5.0, 30.0, 9.0));
+    let mut sk = lines(&[a, b, c, v(30.0, 25.0, -4.0)]);
+    let arc = |id: &str, start: Vec3, end: Vec3, up: f64| {
+        let arc = crate::wire::WireArc { center: v(0.0, 0.0, 0.0), normal: v(0.0, 0.0, up), radius: 20.0, start, end };
+        Wire { arc: Some(arc), ..wire(id, &crate::wire::arc_polyline(&arc, 0.01)) }
+    };
+    sk.wires[0] = arc("w1", a, b, 1.0);
+    sk.wires.push(wire("t1", &[b, v(-20.0, 20.0, 3.0)]));
+    sk.wires.push(wire("t2", &[v(-20.0, 20.0, 3.0), c]));
+    assert_eq!(loops(&sk), once);
+    sk.wires.push(arc("again", b, a, -1.0));
+    assert_eq!(loops(&sk), once);
+    // The control spline on the arc's own three control points runs 1.2 mm beside it: another side.
+    let corner = [a, v(20.0, 20.0, 0.0), b];
+    let control = Some(crate::wire::WireControl { degree: 2 });
+    sk.wires.push(Wire { fit: corner.to_vec(), control, ..wire("beside", &[a, v(15.0, 15.0, 0.0), b]) });
+    let with = |id: &str, other: &str| loops(&sk).iter().filter(|l| l.iter().any(|c| c == id) && !l.iter().any(|c| c == other)).count();
+    assert_eq!((with("w1", "beside"), with("beside", "w1")), (1, 1));
+}
+
+#[test]
+fn a_3d_line_over_a_side_of_a_flat_profile_makes_no_loop() {
+    // A rectangle of the sketch's own lines is a 2D profile; a 3D line back over its first side.
+    let mut sk = Sketch::new();
+    sk.view.three_d = true;
+    let corners = [(0.0, 0.0), (30.0, 0.0), (30.0, 20.0), (0.0, 20.0)].map(|(x, y)| sk.add_point(Vec2 { x, y }, None).unwrap());
+    for k in 0..4 {
+        sk.add_curve(CurveKind::Line { a: corners[k], b: corners[(k + 1) % 4] }, None).unwrap();
+    }
+    sk.wires.push(wire("over", &[v(30.0, 0.0, 0.0), v(0.0, 0.0, 0.0)]));
     assert!(loops(&sk).is_empty());
 }
 
