@@ -2268,7 +2268,9 @@ pub(crate) fn suggestions_for(ctx: &egui::Context, word: &str, explicit: bool) -
     // not every name with `in` somewhere in it. A typed unit is complete in every sense, so only
     // parameters, functions and constants extend it: `in` does not offer `inch`.
     let exact = !explicit && all.iter().any(|s| s.kind != "group" && s.text == word);
-    let mut buckets: [Vec<&Suggestion>; 3] = Default::default();
+    let starts = |s: &Suggestion| s.text.get(..word.len()).is_some_and(|prefix| prefix.eq_ignore_ascii_case(word));
+    // One for each `completion_rank`. The best match can come last in the list (#45617).
+    let mut buckets: [Vec<&Suggestion>; 6] = Default::default();
     for s in all.iter() {
         if (!explicit && s.text.trim_end_matches('(') == word) || (exact && s.kind == "unit") {
             continue;
@@ -2276,10 +2278,11 @@ pub(crate) fn suggestions_for(ctx: &egui::Context, word: &str, explicit: bool) -
         let rank = if matches!(s.kind.as_str(), "parameter" | "group") {
             solidcraft_engine::cmd::completion_rank(&s.text, word)
         } else {
-            s.text.get(..word.len()).is_some_and(|prefix| prefix.eq_ignore_ascii_case(word)).then_some(0)
+            // With the names that start with the word.
+            starts(s).then_some(2)
         };
         if let Some(rank) = rank
-            && (!exact || rank == 0)
+            && (!exact || starts(s))
             && let Some(bucket) = buckets.get_mut(usize::from(rank))
             && bucket.len() < 8
         {
@@ -4015,6 +4018,43 @@ mod tests {
         assert!(texts("thicab").is_empty());
         assert_eq!(texts("id"), ["cab_side_thickness", "sides", "inner_diameter"]);
         assert!(!texts("in").iter().any(|t| t == "sin("), "functions match from the start");
+    }
+
+    /// #45617: the parameter called exactly what was typed after its group comes first, though it is
+    /// last in the list and eight others contain the word. Then the names that start with it, whole
+    /// before after their group, then the rest. A word that is itself a parameter is still extended
+    /// only by names that start with it.
+    #[test]
+    fn the_name_typed_after_its_group_is_offered_first() {
+        let ctx = egui::Context::default();
+        let mut app = SolveApp::new(solidcraft_engine::Session::default(), Default::default());
+        for group in ["Drive", "Ots", "Clearance"] {
+            app.run("parameters.group.create", json!({"name": group, "namespace": true})).unwrap();
+        }
+        let mut add = |name: &str| {
+            app.run("parameters.add", json!({"name": name, "expression": "1 mm"})).unwrap();
+            publish(&mut app, &ctx);
+        };
+        let gears = ["GearModule", "GearTeethL", "GearTeethS", "GearPdiaL", "GearOdiaL", "GearPdiaS", "GearOdiaS"];
+        for name in gears {
+            add(&format!("Drive.{name}"));
+        }
+        add("Ots.GearShaft");
+        add("Clearance.Gear");
+        let texts = |w: &str| suggestions(&ctx, w).into_iter().map(|s| s.text).collect::<Vec<_>>();
+        let mut want = vec!["Clearance.Gear".to_string()];
+        want.extend(gears.iter().map(|name| format!("Drive.{name}")));
+        assert_eq!(texts("gear"), want);
+        assert_eq!(texts("Gear"), want);
+        add("spur_gear");
+        add("gear_ratio");
+        assert_eq!(texts("gear")[..3], ["Clearance.Gear", "gear_ratio", "Drive.GearModule"]);
+        assert!(!texts("gear").contains(&"spur_gear".to_string()));
+        add("gear");
+        assert_eq!(texts("gear"), ["gear_ratio"]);
+        // Asked for with Ctrl+Space, the whole name is listed too, before the one in a group.
+        let asked: Vec<String> = suggestions_for(&ctx, "gear", true).into_iter().map(|s| s.text).collect();
+        assert_eq!(asked[..3], ["gear", "Clearance.Gear", "gear_ratio"]);
     }
 
     /// A favourite is listed twice, under Favorites and in its own table; typing into either of its
