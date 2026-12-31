@@ -45182,7 +45182,7 @@ fn eval_feature_kind(
             });
             Ok(())
         }
-        FeatureKind::BoundaryFill { tools, tool_features, planes, cells, operation, remove_tools } => {
+        FeatureKind::BoundaryFill { tools, tool_features, planes, cells, operation, remove_tools, one_region } => {
             let resolved_tools = resolve_body_inputs(doc, st, f, tools, tool_features, warning)?;
             if resolved_tools.is_empty() || resolved_tools.len() + planes.len() > 64 || cells.is_empty() || cells.len() > 1000 {
                 return Err(DocError::Invalid("Boundary Fill needs 1…64 tool bodies and 1…1000 cells".into()));
@@ -45248,6 +45248,15 @@ fn eval_feature_kind(
                 }
                 _ => None,
             };
+            let finish = |cell: Traced| -> Result<Traced> {
+                if cell.body.is_surface() {
+                    return Err(DocError::Invalid("Boundary Fill did not produce a closed solid cell".into()));
+                }
+                if crate::is_identity(&back) { Ok(cell) } else { Ok(Traced::step(kernel::transform_matrix(&cell.body, back)?, &[&cell])) }
+            };
+            // With body tools alone, the regions of each cell built so far, by the tools that hold it:
+            // the points of regions inside the same tools share one build. Planes have their own way below.
+            let mut built: Vec<(Vec<bool>, Vec<Traced>)> = Vec::new();
             let mut made = Vec::new();
             for p in cells {
                 // The cell: inside the tools that hold the point, outside the others.
@@ -45261,6 +45270,15 @@ fn eval_feature_kind(
                         }
                     })
                     .collect::<Result<_>>()?;
+                let region = |regions: &[Traced]| {
+                    crate::fill_regions::region_holding(regions, p.0)
+                        .cloned()
+                        .ok_or_else(|| DocError::Invalid(format!("the point {p:?} is not inside a cell the tools enclose")))
+                };
+                if let Some((_, regions)) = built.iter().find(|(held, _)| *held == inside) {
+                    made.push(finish(region(regions)?)?);
+                    continue;
+                }
                 let mut acc: Option<Traced> = None;
                 for (b, _) in tb.iter().zip(&inside).filter(|(_, i)| **i) {
                     acc = match acc {
@@ -45311,14 +45329,12 @@ fn eval_feature_kind(
                             "the point {p:?} is in a region the tools and planes leave open: no enclosed cell there"
                         )));
                     }
+                } else if *one_region {
+                    let regions = crate::fill_regions::regions_of(cell)?;
+                    cell = region(&regions)?;
+                    built.push((inside, regions));
                 }
-                if cell.body.is_surface() {
-                    return Err(DocError::Invalid("Boundary Fill did not produce a closed solid cell".into()));
-                }
-                if !crate::is_identity(&back) {
-                    cell = Traced::step(kernel::transform_matrix(&cell.body, back)?, &[&cell]);
-                }
-                made.push(cell);
+                made.push(finish(cell)?);
             }
             if *remove_tools {
                 st.bodies.retain(|b| !resolved_tools.iter().any(|t| *t == b.name));

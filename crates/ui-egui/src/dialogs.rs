@@ -8781,8 +8781,39 @@ pub(crate) fn resolve_sel_body_names(doc: &solidcraft_engine::doc::Document, st:
     out
 }
 
-/// The cells a set of tool bodies makes: each region inside some of them and outside the rest,
-/// as a point inside it and which tools hold it. Found by sampling a grid over the tools.
+/// The connected regions inside the tools `held` marks (bit `t`: tool `t`) and outside the others,
+/// built from the tools' exact surfaces. Empty where they can't be built: the fill says why.
+fn tool_regions(st: &solidcraft_engine::doc::ModelState, tools: &[String], held: u32) -> Vec<solidcraft_engine::kernel::Body> {
+    let bodies: Vec<_> = tools.iter().filter_map(|n| st.body(n).map(|b| &b.body)).take(16).collect();
+    let inside: Vec<bool> = (0..bodies.len()).map(|t| held & (1 << t) != 0).collect();
+    solidcraft_engine::doc::fill_regions(&bodies, &inside).unwrap_or_default()
+}
+
+/// The points of a grid of `n` × `n` × `n` steps over `bb`, each in the middle of its step.
+fn grid_points(bb: Aabb3, n: usize) -> impl Iterator<Item = Vec3> {
+    let at = move |i: usize, lo: f64, hi: f64| lo + (hi - lo) * (i as f64 + 0.5) / n as f64;
+    (0..n * n * n).map(move |c| Vec3::new(at(c / (n * n), bb.min.x, bb.max.x), at(c / n % n, bb.min.y, bb.max.y), at(c % n, bb.min.z, bb.max.z)))
+}
+
+/// The point of `pts` nearest their middle (the middle itself may be outside a curved cell).
+fn middle_sample(pts: &[Vec3]) -> Option<Vec3> {
+    let c = pts.iter().fold(Vec3::ZERO, |a, p| a + *p) * (1.0 / pts.len().max(1) as f64);
+    pts.iter().min_by(|a, b| a.dist(c).total_cmp(&b.dist(c))).copied()
+}
+
+/// A point inside `region`, on a grid of its own that gets finer until a point of it is inside.
+fn point_in_region(region: &solidcraft_engine::kernel::Body) -> Option<Vec3> {
+    let mesh = region.mesh(&solidcraft_engine::kernel::MeshTolerance::chord(region.size() * 1e-3)).ok()?;
+    let index = mesh.inside_index();
+    [20, 40, 80].into_iter().find_map(|n| {
+        let inside: Vec<Vec3> = grid_points(mesh.bounds(), n).filter(|p| index.contains(*p)).collect();
+        middle_sample(&inside)
+    })
+}
+
+/// The cells a set of tool bodies makes: each connected region inside some of them and outside the
+/// rest, as a point inside it and which tools hold it. Which tools make a cell together is found by
+/// sampling a grid over them; regions apart inside the same tools are told apart exactly (#45599).
 pub(crate) fn fill_cells(st: &solidcraft_engine::doc::ModelState, tools: &[String], planes: &[(String, cad_values::Plane)]) -> Vec<(Vec3, String)> {
     let bodies: Vec<_> = tools.iter().filter_map(|n| st.body(n).map(|b| (n.clone(), b.mesh()))).take(16).collect();
     if bodies.is_empty() {
@@ -8795,35 +8826,33 @@ pub(crate) fn fill_cells(st: &solidcraft_engine::doc::ModelState, tools: &[Strin
         let names: Vec<&str> = bodies.iter().map(|(name, _)| name.as_str()).collect();
         return fill_cells_between(&names, &indexes, &bb, planes, n);
     }
-    let at = |i: usize, lo: f64, hi: f64| lo + (hi - lo) * (i as f64 + 0.5) / n as f64;
     // Signature (which tools hold the point) → the points with it.
     let mut groups: Vec<(u32, Vec<Vec3>)> = Vec::new();
-    for i in 0..n {
-        for j in 0..n {
-            for k in 0..n {
-                let p = Vec3::new(at(i, bb.min.x, bb.max.x), at(j, bb.min.y, bb.max.y), at(k, bb.min.z, bb.max.z));
-                let sig = indexes.iter().enumerate().fold(0u32, |acc, (t, ix)| if ix.contains(p) { acc | (1 << t) } else { acc });
-                if sig == 0 {
-                    continue;
-                }
-                match groups.iter_mut().find(|(g, _)| *g == sig) {
-                    Some((_, v)) => v.push(p),
-                    None => groups.push((sig, vec![p])),
-                }
-            }
+    for p in grid_points(bb, n) {
+        let sig = fill_signature(&indexes, &[], p);
+        if sig == 0 {
+            continue;
+        }
+        match groups.iter_mut().find(|(g, _)| *g == sig) {
+            Some((_, v)) => v.push(p),
+            None => groups.push((sig, vec![p])),
         }
     }
     groups.sort_by_key(|(sig, _)| *sig);
-    groups
-        .into_iter()
-        .filter_map(|(sig, pts)| {
-            let c = pts.iter().fold(Vec3::ZERO, |a, p| a + *p) * (1.0 / pts.len() as f64);
-            // The sample nearest the middle (the middle itself may be outside a curved cell).
-            let rep = pts.iter().min_by(|a, b| a.dist(c).total_cmp(&b.dist(c))).copied()?;
-            let inside: Vec<&str> = bodies.iter().enumerate().filter(|(t, _)| sig & (1 << t) != 0).map(|(_, (name, _))| name.as_str()).collect();
-            Some((rep, format!("Inside {}", inside.join(", "))))
-        })
-        .collect()
+    let mut cells = Vec::new();
+    for (sig, pts) in groups {
+        let inside: Vec<&str> = bodies.iter().enumerate().filter(|(t, _)| sig & (1 << t) != 0).map(|(_, (name, _))| name.as_str()).collect();
+        let label = format!("Inside {}", inside.join(", "));
+        let regions = tool_regions(st, tools, sig);
+        let found: Vec<Vec3> = if regions.len() > 1 { regions.iter().filter_map(point_in_region).collect() } else { Vec::new() };
+        if found.is_empty() {
+            cells.extend(middle_sample(&pts).map(|p| (p, label)));
+            continue;
+        }
+        // A region apart from another inside the same tools gets its own number.
+        cells.extend(found.into_iter().enumerate().map(|(i, p)| (p, if i == 0 { label.clone() } else { format!("{label} #{}", i + 1) })));
+    }
+    cells
 }
 
 /// What Boundary Fill's Tools take: bodies, upstream features, and planes that close them.
@@ -8879,23 +8908,35 @@ fn fill_signature(indexes: &[solidcraft_engine::geom::InsideIndex<'_>], planes: 
     planes.iter().enumerate().fold(held, |acc, (t, (_, pl))| if pl.height(p) > 0.0 { acc | (1 << (16 + t)) } else { acc })
 }
 
-/// The label of the found cell each stored point lies in: the cell with the point's own signature
-/// (the tools that hold it and its side of each plane), the nearest of those to the point. A point
-/// in no found cell takes the nearest cell.
+/// The labels of the found cells the stored points fill: the cell with the point's own signature
+/// (the tools that hold it and its side of each plane) in the same connected region, else the
+/// nearest of those to the point. A point in no found cell takes the nearest cell. With `one_region`
+/// off (a fill saved before #45599) and no planes, a point fills every region of its signature.
 pub(crate) fn fill_cells_holding(
     st: &solidcraft_engine::doc::ModelState,
     tools: &[String],
     planes: &[(String, cad_values::Plane)],
     stored: &[Vec3],
     found: &[(Vec3, String)],
+    one_region: bool,
 ) -> Vec<String> {
     let bodies: Vec<_> = tools.iter().filter_map(|n| st.body(n).map(|b| b.mesh())).take(16).collect();
     let indexes: Vec<_> = bodies.iter().map(|m| m.inside_index()).collect();
     let reps: Vec<u32> = found.iter().map(|(p, _)| fill_signature(&indexes, planes, *p)).collect();
     stored
         .iter()
-        .filter_map(|c| {
+        .flat_map(|c| {
             let sig = fill_signature(&indexes, planes, *c);
+            let same: Vec<&(Vec3, String)> = found.iter().zip(&reps).filter(|(_, r)| **r == sig).map(|(x, _)| x).collect();
+            if planes.is_empty() && same.len() > 1 {
+                if !one_region {
+                    return same.into_iter().map(|x| x.1.clone()).collect();
+                }
+                let region = tool_regions(st, tools, sig).into_iter().find(|r| r.contains(*c));
+                if let Some(x) = region.and_then(|r| same.into_iter().find(|x| r.contains(x.0))) {
+                    return vec![x.1.clone()];
+                }
+            }
             let nearest = |same: bool| {
                 found
                     .iter()
@@ -8904,7 +8945,7 @@ pub(crate) fn fill_cells_holding(
                     .min_by(|a, b| a.0.0.dist(*c).total_cmp(&b.0.0.dist(*c)))
                     .map(|(x, _)| x.1.clone())
             };
-            nearest(true).or_else(|| nearest(false))
+            nearest(true).or_else(|| nearest(false)).into_iter().collect::<Vec<_>>()
         })
         .collect()
 }
@@ -18336,7 +18377,7 @@ fn for_feature_filled(app: &SolveApp, id: u64, marker: Option<usize>) -> Option<
             stand_on_face(app, &mut d, &f, base, axis, references);
             d
         }
-        FeatureKind::BoundaryFill { tools, tool_features, planes, cells, operation, remove_tools } => {
+        FeatureKind::BoundaryFill { tools, tool_features, planes, cells, operation, remove_tools, one_region } => {
             let mut d = start("solid.boundary_fill")?;
             // The cells again, ticked where a stored cell point lies in the same cell. Cells are
             // picked where the tools are shown; the feature keeps them in its component's frame.
@@ -18360,7 +18401,7 @@ fn for_feature_filled(app: &SolveApp, id: u64, marker: Option<usize>) -> Option<
             });
             let shown = first_tool.and_then(|t| placed.body(t)).and_then(|b| s.doc.body_frame_at(b, &[]).ok());
             let stored: Vec<Vec3> = cells.iter().map(|c| shown.map_or(c.0, |m| solidcraft_engine::doc::apply_point(&m, c.0))).collect();
-            let filled: Vec<String> = fill_cells_holding(&before, &tool_names, &fill_on, &stored, &found);
+            let filled: Vec<String> = fill_cells_holding(&before, &tool_names, &fill_on, &stored, &found, *one_region);
             d.kind = Kind::BoundaryFill {
                 operation: op_index(operation),
                 cells: found.into_iter().map(|(p, l)| (p, l.clone(), filled.contains(&l))).collect(),
