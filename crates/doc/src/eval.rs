@@ -52319,7 +52319,7 @@ mod migrated_placement_digest_tests {
             body.component = comp;
             body.transferred = true;
             st.bodies.push(body);
-            pins.push(crate::PickedPlacement { component: comp, placement: crate::IDENTITY });
+            pins.push(crate::PickedPlacement { component: comp, placement: crate::IDENTITY, path: Vec::new() });
         }
         let digest = || {
             let mut h = std::collections::hash_map::DefaultHasher::new();
