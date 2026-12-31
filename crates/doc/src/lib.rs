@@ -126,6 +126,7 @@ pub mod bump_note;
 mod name_lookup;
 mod names;
 pub mod naming;
+mod near_triangles;
 pub mod occurrence_mirror;
 mod occurrence_tree;
 pub mod old_cap_names;

@@ -730,7 +730,7 @@ impl Document {
                 }
             }
             if !f.strict_name
-                && let Some(i) = face_index_at(b, p)
+                && let Some(i) = painted_face_at(b, p)
             {
                 slots.get_or_insert_with(|| FaceColorSlots::from_initial(std::mem::take(out))).set(i, look);
             }
@@ -949,6 +949,19 @@ pub fn face_index_at(b: &crate::ModelBody, p: Vec3) -> Option<usize> {
     (d <= pick_tolerance(b)).then_some(f)
 }
 
+/// [`face_index_at`] for a face appearance stored by its point, on a body that is drawn and so has
+/// its mesh. A point on a display triangle names that triangle's face, which needs no question to
+/// the kernel, and a design can hold thousands of them (#39557); any other point is asked as there.
+fn painted_face_at(b: &crate::ModelBody, p: Vec3) -> Option<usize> {
+    if !b.body.is_mesh()
+        && let Some((d, face)) = nearest_face(b, p, Some(None))
+        && d <= pick_tolerance(b)
+    {
+        return Some(face);
+    }
+    face_index_at(b, p)
+}
+
 /// [`face_index_at`] for each of `points`, in order, asked of the kernel together: for a command
 /// that is given many picks on one body.
 pub fn face_indices_at(b: &crate::ModelBody, points: &[Vec3]) -> Vec<Option<usize>> {
@@ -1020,22 +1033,31 @@ pub fn faces_within(b: &crate::ModelBody, p: Vec3, tolerance: f64) -> Vec<usize>
 /// no less than the body's tolerance. Any other point names the nearest exact face: `exact` where
 /// the kernel was asked already (for many points together), else asked here.
 pub fn nearest_face(b: &crate::ModelBody, p: Vec3, exact: Option<Option<(f64, usize)>>) -> Option<(f64, usize)> {
-    let on_triangles = || {
+    // The nearest triangle's face, the first in the mesh of those equally near.
+    let on_triangles = |within: f64| {
         let m = b.mesh();
+        if let Some(tree) = b.near_triangles().tree(&m) {
+            let (d, t) = tree.nearest_in_order(p, within)?;
+            return Some((d, *m.tri_face.get(t as usize)? as usize));
+        }
         let mut best: Option<(f64, usize)> = None;
         for (t, f) in m.triangles.iter().zip(&m.tri_face) {
-            let Some([a, bb, c]) = m.tri(t) else { continue };
+            let Some([a, bb, c]) = m.tri(t).filter(|corners| corners.iter().all(|p| p.is_finite())) else { continue };
             let d = cad_geom::simplify::closest_on_triangle(p, a, bb, c).dist(p);
             if best.is_none_or(|(x, _)| d < x) {
                 best = Some((d, *f as usize));
             }
         }
-        best
+        best.filter(|&(d, _)| d <= within)
     };
     if b.body.is_mesh() {
-        return on_triangles();
+        return on_triangles(f64::INFINITY);
     }
-    let exact = exact.unwrap_or_else(|| b.body.nearest_face(p));
+    let exact = exact.unwrap_or_else(|| {
+        #[cfg(test)]
+        tests::KERNEL_ASKED.with(|n| n.set(n.get() + 1));
+        b.body.nearest_face(p)
+    });
     let tolerance = b.body.tolerance();
     // No triangle lies as far off its face as a pick may, so a point further off is no click.
     if exact.is_some_and(|(d, _)| d > pick_tolerance(b)) {
@@ -1044,7 +1066,7 @@ pub fn nearest_face(b: &crate::ModelBody, p: Vec3, exact: Option<Option<(f64, us
     let rounding = 1e-9 * (b.body.size() + p.length());
     // How far: as the exact faces say where one holds the point, else no less than the tolerance.
     let held = exact.map(|(d, _)| d).filter(|&d| d <= tolerance);
-    on_triangles().filter(|&(d, _)| d <= rounding).map(|(d, face)| (held.unwrap_or(d.max(tolerance)), face)).or(exact)
+    on_triangles(rounding).map(|(d, face)| (held.unwrap_or(d.max(tolerance)), face)).or(exact)
 }
 
 /// How far from a face of `b` a picked point may lie and still pick it (`face_index_at`).
@@ -1551,6 +1573,81 @@ mod tests {
             .collect();
         let region = Region2 { outer: Loop2::polygon(&pts), holes: Vec::new() };
         solidcraft_kernel::extrude(&Plane::XY, &[region], 0.0, height).unwrap().pop().unwrap()
+    }
+
+    thread_local! {
+        /// How often [`nearest_face`] asked the kernel.
+        pub(super) static KERNEL_ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// The face at `p` as it was found before the triangles were kept in a tree: a scan of them
+    /// all, after the kernel's nearest face.
+    fn scanned_face_at(b: &crate::ModelBody, p: Vec3) -> Option<usize> {
+        let m = b.mesh();
+        let mut best: Option<(f64, usize)> = None;
+        for (t, f) in m.triangles.iter().zip(&m.tri_face) {
+            let [a, bb, c] = m.tri(t).unwrap();
+            let d = cad_geom::simplify::closest_on_triangle(p, a, bb, c).dist(p);
+            if best.is_none_or(|(x, _)| d < x) {
+                best = Some((d, *f as usize));
+            }
+        }
+        let exact = b.body.nearest_face(p);
+        if exact.is_some_and(|(d, _)| d > pick_tolerance(b)) {
+            return None;
+        }
+        best.filter(|&(d, _)| d <= 1e-9 * (b.body.size() + p.length())).or(exact).map(|(_, face)| face)
+    }
+
+    /// #39557: thousands of face appearances stored by point only give the faces the scan gave, for
+    /// points on the triangles, on the edges and corners several faces share, just off the faces
+    /// and far from them, on flat and round walls.
+    #[test]
+    fn thousands_of_looks_stored_by_point_colour_the_faces_a_scan_finds() {
+        for (solid, round) in [(prism_solid(60, 20.0, 10.0), false), (solidcraft_kernel::cylinder(Vec3::ZERO, Vec3::Z, 20.0, 10.0).unwrap(), true)] {
+            let b = crate::ModelBody::new("Board".into(), solid, 1);
+            let m = b.mesh();
+            let middle = Vec3::new(0.0, 0.0, 5.0);
+            let mut points = Vec::new();
+            for t in m.triangles.iter().step_by(3) {
+                let [a, bb, c] = m.tri(t).unwrap();
+                for on in [(a + bb + c) / 3.0, a, a.lerp(bb, 0.5), a.lerp(bb, 0.3).lerp(c, 0.2)] {
+                    points.extend([0.0, 1e-10, 1e-6, 0.01, 0.5, 30.0].map(|off| on + (on - middle).normalized().unwrap() * off));
+                }
+            }
+            assert!(points.len() > 1000, "{}", points.len());
+            let on_mesh = points.iter().step_by(6).count();
+            let mut doc = Document::default();
+            let mut want: Vec<(usize, Look)> = Vec::new();
+            for (i, &point) in points.iter().enumerate() {
+                let look = Look::custom([(i % 251) as u8, (i / 251) as u8, 7], 1.0);
+                let face = scanned_face_at(&b, point);
+                assert_eq!(painted_face_at(&b, point), face, "round {round}: {point:?}");
+                assert_eq!(face_index_at(&b, point), face, "round {round}: {point:?}");
+                if let Some(face) = face {
+                    want.retain(|(f, _)| *f != face);
+                    want.push((face, look.clone()));
+                }
+                doc.appearances.faces.push(FaceLook { body: "Board".into(), point, name: None, look, strict_name: false, certificate: None });
+            }
+            assert!(b.near_triangles().tree(&m).is_some());
+            let before = KERNEL_ASKED.with(std::cell::Cell::get);
+            assert_eq!(doc.authored_face_colors(&b), want, "round {round}");
+            let asked = KERNEL_ASKED.with(std::cell::Cell::get) - before;
+            assert!(asked <= points.len() - on_mesh, "round {round}: {asked} questions, though {on_mesh} of {} points lie on the mesh", points.len());
+        }
+    }
+
+    /// A body given another mesh is looked up on that one.
+    #[test]
+    fn a_kept_tree_answers_only_for_its_own_mesh() {
+        let near = crate::near_triangles::NearTriangles::default();
+        let of = |r: f64| crate::ModelBody::new("B".into(), prism_solid(6, r, 10.0), 1).mesh();
+        let (small, large) = (of(10.0), of(20.0));
+        assert!((0..8).all(|_| near.tree(&small).is_none()));
+        let far = Vec3::new(0.0, 0.0, 30.0);
+        assert!(near.tree(&small).unwrap().nearest_in_order(far, f64::INFINITY).is_some_and(|(d, _)| (d - 20.0).abs() < 1e-9));
+        assert!(near.tree(&large).is_none(), "the lookups on the other mesh don't count");
     }
 
     fn reference_apply_overrides(doc: &Document, b: &crate::ModelBody, out: &mut Vec<(usize, Look)>) {

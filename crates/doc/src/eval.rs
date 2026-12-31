@@ -1018,6 +1018,12 @@ impl ModelBody {
         self.read_mesh(MeshRead::Display).unwrap_or_else(|_| placed_mesh::empty_mesh())
     }
 
+    /// [`ModelBody::mesh`]'s triangles in a tree once many points were looked up on them, kept and
+    /// shared with the mesh.
+    pub(crate) fn near_triangles(&self) -> &crate::near_triangles::NearTriangles {
+        &self.mesh.near
+    }
+
     /// The reference mesh or the kernel's diagnostic. A failed attempt can be retried.
     pub fn try_mesh(&self) -> kernel::Result<Arc<Mesh>> {
         self.read_mesh(MeshRead::Retry)
