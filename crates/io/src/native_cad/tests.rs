@@ -37,6 +37,11 @@ const KNOB_FCSTD: &[u8] = include_bytes!("fixtures/knob.FCStd");
 /// repeated about Z and along X, a shape binder and filleted corners (`fixtures/make_plate_fcstd.py`,
 /// FreeCAD 26.3).
 const PLATE_FCSTD: &[u8] = include_bytes!("fixtures/plate.FCStd");
+/// Walls in a storey in a building, and a storey with a shape and no members
+/// (`fixtures/make_storey_fcstd.py`).
+const STOREY_FCSTD: &[u8] = include_bytes!("fixtures/storey.FCStd");
+/// The same walls in a storey, and a link that shows the storey again 50 mm along y.
+const LINKED_STOREY_FCSTD: &[u8] = include_bytes!("fixtures/linked_storey.FCStd");
 
 /// A PartDesign body whose history ends in a Thickness, which is not rebuilt, with its three
 /// sketches (fixtures/make_shelled_fcstd.py).
@@ -793,6 +798,42 @@ fn freecad_shown_tip_and_binders_are_not_imported_twice() {
         let v = solidcraft_kernel::measure(&built[0].body).unwrap().volume;
         assert!((v - 7818.009).abs() < 0.05, "{reader:?}: volume {v}");
     }
+}
+
+/// A FreeCAD storey or building stores all its members' shapes together as a shape of its own,
+/// which FreeCAD does not show beside them: only the members come in, once (#45427). House holds
+/// the storey Ground, which holds two walls of 10 x 10 x 10 and 10 x 10 x 20 mm; the storey Spare
+/// lists nothing, so its own 10 x 10 x 5 mm shape stays.
+#[test]
+fn a_freecad_storeys_copy_of_its_members_is_not_imported() {
+    for reader in READERS {
+        assert_eq!(shown_volumes(STOREY_FCSTD, "storey.FCStd", reader), [500, 1000, 2000], "{reader:?}");
+    }
+}
+
+/// A link to a storey shows the storey's own shape, so that comes in where the link puts it, and
+/// not a second time over the walls.
+#[test]
+fn a_linked_freecad_storey_comes_in_where_the_link_is() {
+    for reader in READERS {
+        assert_eq!(shown_volumes(LINKED_STOREY_FCSTD, "linked_storey.FCStd", reader), [1000, 1000, 2000, 2000], "{reader:?}");
+        let sf = read(LINKED_STOREY_FCSTD, "linked_storey.FCStd", reader);
+        let solidcraft_doc::FeatureKind::Import { skip, .. } = &sf.kind else { panic!("not an Import feature") };
+        let shown = sf.import.bodies.iter().zip(0u64..).filter(|(_, i)| !skip.contains(i));
+        let mut at: Vec<i64> = shown.map(|(b, _)| solidcraft_kernel::measure(&b.body).unwrap().bbox.min.y.round() as i64).collect();
+        at.sort_unstable();
+        assert_eq!(at, [0, 0, 50, 50], "{reader:?}");
+    }
+}
+
+/// The volumes, in whole mm³ and by size, of the bodies an import of `bytes` shows.
+fn shown_volumes(bytes: &[u8], file: &str, reader: crate::StepReader) -> Vec<i64> {
+    let sf = read(bytes, file, reader);
+    let solidcraft_doc::FeatureKind::Import { skip, .. } = &sf.kind else { panic!("not an Import feature") };
+    let shown = sf.import.bodies.iter().zip(0u64..).filter(|(_, i)| !skip.contains(i));
+    let mut volumes: Vec<i64> = shown.map(|(b, _)| solidcraft_kernel::measure(&b.body).unwrap().volume.round() as i64).collect();
+    volumes.sort_unstable();
+    volumes
 }
 
 /// What an import built, body by body, ordered by volume: whether it is whole (not a surface body

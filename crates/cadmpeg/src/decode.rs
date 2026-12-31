@@ -152,6 +152,98 @@ pub(crate) fn hide_binders(ir: &mut CadIr) {
     }
 }
 
+/// Leave out the shape a FreeCAD storey or building keeps of its own: all its members' shapes
+/// together, which FreeCAD does not show beside them (#45427). Such a group is an
+/// `App::GeometryPython` object with its members in `Group`. One whose members, and their members,
+/// bring nothing into the model keeps its shape. A link to a storey shows that shape, so there the
+/// storey's own place goes and the shape stays.
+pub(crate) fn hide_storey_copies(ir: &mut CadIr) {
+    use std::collections::{HashMap, HashSet};
+    const OBJECT: &str = "fcstd:native:object#";
+    let storeys: HashMap<String, Vec<String>> = ir
+        .native
+        .namespace("fcstd")
+        .and_then(|n| n.arenas().get("objects"))
+        .into_iter()
+        .flatten()
+        .filter(|r| r.field("type_name").is_some_and(|t| t.as_str() == Some("App::GeometryPython")))
+        .filter_map(|r| {
+            let members = r.field("raw_xml").and_then(|xml| xml.as_str().map(group_members))?;
+            Some((r.id().strip_prefix(OBJECT)?.to_string(), members))
+        })
+        .collect();
+    if storeys.is_empty() {
+        return;
+    }
+    let object = |id: &str| id.strip_prefix("fcstd:model:body#").and_then(|rest| rest.split(':').next()).map(str::to_string);
+    let native = |id: Option<&str>| id.and_then(|id| id.strip_prefix(OBJECT)).map(str::to_string);
+    // What the model holds or places, but for the storeys themselves; then each storey with such
+    // a member, and each with such a storey in it.
+    let mut there: HashSet<String> = ir.geometry.bodies.iter().filter_map(|b| object(b.id.as_str())).collect();
+    there.extend(ir.model.occurrences.iter().filter_map(|o| native(o.native_ref.as_ref().map(|n| n.as_str()))));
+    there.retain(|o| !storeys.contains_key(o));
+    let mut copies: HashSet<String> = HashSet::new();
+    loop {
+        let more: Vec<String> = storeys
+            .iter()
+            .filter(|(storey, members)| {
+                !copies.contains(*storey) && members.iter().any(|m| m != *storey && (there.contains(m) || copies.contains(m)))
+            })
+            .map(|(storey, _)| storey.clone())
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        copies.extend(more);
+    }
+    // The storeys something else places, a link: their shape stays there.
+    let own: HashMap<&str, String> =
+        ir.model.product_definitions.iter().filter_map(|d| Some((d.id.as_str(), native(d.native_ref.as_ref().map(|n| n.as_str()))?))).collect();
+    let mut linked: HashSet<String> = HashSet::new();
+    let mut places: HashSet<String> = HashSet::new();
+    for o in &ir.model.occurrences {
+        let Some(storey) = own.get(o.prototype.as_str()).filter(|storey| copies.contains(*storey)) else { continue };
+        if native(o.native_ref.as_ref().map(|n| n.as_str())).as_ref() == Some(storey) {
+            places.insert(o.id.as_str().to_string());
+        } else {
+            linked.insert(storey.clone());
+        }
+    }
+    let of_linked = |o: &cadmpeg_ir::products::Occurrence| {
+        places.contains(o.id.as_str()) && native(o.native_ref.as_ref().map(|n| n.as_str())).is_some_and(|storey| linked.contains(&storey))
+    };
+    let mut gone: HashSet<String> = ir.model.occurrences.iter().filter(|o| of_linked(o)).map(|o| o.id.as_str().to_string()).collect();
+    if !gone.is_empty() {
+        // A place something else in the model names is only hidden.
+        let m = &ir.model;
+        let nested: Vec<_> = m.occurrences.iter().map(|o| &o.overrides).collect();
+        let shown: Vec<_> = m.product_definitions.iter().map(|d| &d.instance_bodies).collect();
+        let names = format!("{:?}", (&m.drawings, &m.pmi, &m.presentation_layers, &m.appearance_bindings, nested, shown));
+        for o in ir.model.occurrences.iter_mut().filter(|o| gone.contains(o.id.as_str())) {
+            o.visible = Some(false);
+        }
+        gone.retain(|id| !names.contains(id.as_str()));
+        ir.model.occurrences.retain(|o| !gone.contains(o.id.as_str()));
+        for d in &mut ir.model.product_definitions {
+            d.occurrences.retain(|o| !gone.contains(o.as_str()));
+        }
+    }
+    for body in &mut ir.geometry.bodies {
+        if object(body.id.as_str()).is_some_and(|o| copies.contains(&o) && !linked.contains(&o)) {
+            body.visible = Some(false);
+        }
+    }
+}
+
+/// The objects the `Group` property in `xml`, a FreeCAD object's element of `Document.xml`, lists:
+/// `<Property name="Group" ...><LinkList count="2"><Link value="Wall"/>...`. FreeCAD's object names
+/// are letters, digits and underscores, so they are never escaped.
+fn group_members(xml: &str) -> Vec<String> {
+    let Some((_, rest)) = xml.split_once("<Property name=\"Group\"") else { return Vec::new() };
+    let list = rest.split_once("</Property>").map_or(rest, |(list, _)| list);
+    list.split("<Link value=\"").skip(1).filter_map(|l| l.split('"').next()).filter(|name| !name.is_empty()).map(str::to_string).collect()
+}
+
 /// Fold each FreeCAD PartDesign Body back into the document, so a FreeCAD file's solids come in
 /// as one component, as before cadmpeg 0.7.2: 0.7.2 makes each Body a definition of its own,
 /// placed in the document by one occurrence. A definition the document places once that holds
