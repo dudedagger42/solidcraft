@@ -41,6 +41,9 @@ kernel-stub = []
 # Add-ins: separate programs that open as workspaces (crates/ui-egui/src/addins.rs). A trial, never
 # in a release build.
 addins = ["solidcraft-ui-egui/addins"]
+# FieldCraft's simulations as a workspace (crates/fieldcraft). A trial, off by default: a build
+# without it compiles none of FieldCraft.
+fieldcraft = ["dep:solidcraft-fieldcraft", "solidcraft-ui-egui/fieldcraft"]
 
 # The workspace lints, except unsafe_code: denied, not forbidden, so that src/open_documents.rs
 # (macOS file-open events), src/native_crash.rs (Windows exception filter), src/native_crash_macos.rs
@@ -62,6 +65,7 @@ neg_cmp_op_on_partial_ord = "allow"
 print_stderr = "deny"
 
 [dependencies]
+solidcraft-fieldcraft = { workspace = true, optional = true }
 # Security-scoped bookmarks of opened files and linked designs (Mac App Store build, #26091);
 # does nothing in any other build.
 solidcraft-bookmarks = { workspace = true }

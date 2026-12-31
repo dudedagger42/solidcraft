@@ -688,6 +688,9 @@ pub(crate) fn legacy_legends(app: &SolveApp, ui: &mut egui::Ui, viewport: egui::
     if let Some(legend) = crate::addins::overlay_legend(app) {
         descriptions.push(("addins:legend", legend));
     }
+    if let Some(legend) = crate::fieldcraft::legend(app) {
+        descriptions.push(("fieldcraft:legend", legend));
+    }
     if !app.preferences.viewport_analysis_status {
         descriptions.push(("analysis:legend", legacy_description(app)));
     }

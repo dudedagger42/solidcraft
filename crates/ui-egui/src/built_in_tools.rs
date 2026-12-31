@@ -11,7 +11,7 @@ use crate::prefs::Prefs;
 use crate::ui_kit::{self, BackingTooltipExt as _};
 
 /// One tool. `name`, `about`, `tabs` and `when_off` are ids of catalog sentences.
-#[allow(dead_code, reason = "nothing makes one while the list is empty")]
+#[cfg_attr(not(feature = "fieldcraft"), allow(dead_code, reason = "nothing makes one while the list is empty"))]
 pub(crate) struct Tool {
     /// `builtin:<name>`: the workspace as [`crate::workspace::enter`] takes it, and the key of its
     /// saved switch.
@@ -34,7 +34,10 @@ pub(crate) struct Tool {
     pub leave: fn(&mut SolveApp),
 }
 
-const TOOLS: &[Tool] = &[];
+const TOOLS: &[Tool] = &[
+    #[cfg(all(feature = "fieldcraft", not(target_arch = "wasm32")))]
+    crate::fieldcraft::TOOL,
+];
 
 /// The list, and the tool whose workspace the window shows.
 pub(crate) struct State {

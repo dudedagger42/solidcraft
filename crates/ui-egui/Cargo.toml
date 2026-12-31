@@ -36,6 +36,9 @@ mas = ["solidcraft-engine/mas"]
 # Add-ins: separate programs found in local folders that open as workspaces (src/addins.rs). A
 # trial, off by default, desktop only: a browser starts no processes.
 addins = ["dep:craft-addin-host"]
+# FieldCraft's simulations as a workspace (src/fieldcraft.rs). A trial, off by default, desktop only:
+# a solve is a process of its own.
+fieldcraft = ["dep:solidcraft-fieldcraft"]
 
 [dependencies]
 # det: the transcendental functions, the same bits on every platform (#13866).
@@ -146,6 +149,8 @@ quote = { workspace = true }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Finds, checks, starts and watches add-ins (feature `addins`).
 craft-addin-host = { workspace = true, optional = true }
+# Simulations and FieldCraft's forms (feature `fieldcraft`).
+solidcraft-fieldcraft = { workspace = true, features = ["forms"], optional = true }
 # Our own window painter's frame hook, which the blur draws through (tests paint as it does).
 solidcraft-window-gpu = { workspace = true }
 arboard = { workspace = true, default-features = false, features = ["image-data"] }

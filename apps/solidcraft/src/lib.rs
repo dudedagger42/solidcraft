@@ -2028,6 +2028,14 @@ pub fn run() -> eframe::Result {
         let adapter = graphics().and_then(|v| v.get("adapter").and_then(serde_json::Value::as_str).map(str::to_string));
         gpu_probe::child(&rest, adapter.as_deref(), |backend| wgpu_options(startup::cpu_renderer_env(backend), backend));
     }
+    // `solidcraft --fieldcraft-worker`: the child that solves a simulation. No window, nothing
+    // written; the kernel is set up as below, since it takes the design's bodies as they are.
+    #[cfg(feature = "fieldcraft")]
+    if std::env::args_os().nth(1).is_some_and(|a| a == solidcraft_fieldcraft::worker::ARG) {
+        solidcraft_engine::kernel::start();
+        solidcraft_cli::install_kernel();
+        std::process::exit(solidcraft_fieldcraft::worker::run());
+    }
     // One engine binary serves the window and the CLI: each package's `solidcraft-cli` starts this
     // program with `--cli` (packaging/*/package.*). The CLI never enters the watchdog: it has no
     // window to lose and no design to restore. On Windows it loads none of the window's libraries
