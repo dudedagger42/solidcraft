@@ -737,7 +737,7 @@ pub fn evaluates(s: &Session, view: u64) -> bool {
 pub fn traces_on_hover(s: &Session, view: u64) -> bool {
     let Some(view) = s.drawing("drawing.inspect").ok().and_then(|d| d.resolve_view(view).ok()) else { return false };
     let choice = ViewSessions::new(s).choice(&view);
-    !choice.evaluates() && (view.cut.is_none() || choice.is_placed())
+    !choice.evaluates() && (view.cut.is_none() || !choice.is_placed())
 }
 
 /// A copy of the design a view draws from ([`copy_for`]), and the features it fails to build, in its

@@ -82,7 +82,7 @@ pub(crate) fn on_sheet(app: &mut SolveApp, painter: &egui::Painter, at: OnScreen
                 place(app, ready, point);
                 None
             }
-            None => match edge_pick::pick_want(app, sheet, point, band, true, Want::Traced) {
+            None => match edge_pick::pick_want(app, sheet, point, band, true, Want::Nearest) {
                 // A balloon numbers a part placed as a component (the engine's rule, `check_balloon`):
                 // an edge of the design's own body is refused here, in plain words, not after the
                 // second click in the engine's.
