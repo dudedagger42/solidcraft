@@ -5886,8 +5886,11 @@ fn put_in_component(image: &mut solidcraft_doc::canvas::Canvas, comp: u64, owner
 /// of a part when it is elsewhere on that part here: the part has moved in the design, and the image
 /// kept its place without it. Not an image of another design, as after a relink. Those moved are on a
 /// fixed plane until [`attach_design_images`]. Returns whether any moved.
-fn settle_design_images(doc: &mut Document, comp: u64, places: &ImagePlaces, state: &solidcraft_doc::ModelState) -> bool {
-    let brought = doc.links.get(&comp).and_then(|link| link.canvases.clone()).unwrap_or_default();
+fn settle_design_images(s: &Session, doc: &mut Document, comp: u64, places: &ImagePlaces) -> bool {
+    let Some(link) = doc.links.get(&comp) else { return false };
+    let brought = link.canvases.clone().unwrap_or_default();
+    // The bodies as the link brings them, before a later feature here moves or cuts them.
+    let state = bodies_under_images(s, doc, link.feature).unwrap_or_else(|| s.model.state());
     let (vals, _) = doc.param_values();
     let mut moved = false;
     for owner in &places.owners {
@@ -5899,7 +5902,7 @@ fn settle_design_images(doc: &mut Document, comp: u64, places: &ImagePlaces, sta
         put_in_component(&mut settled, comp, to, &owner.frame);
         if image.component == settled.component {
             let on_part = to != comp && places.on_faces.iter().any(|(source, _)| *source == owner.image);
-            let plane = |c: &solidcraft_doc::canvas::Canvas| doc.canvas_plane_local(&vals, c, state).ok();
+            let plane = |c: &solidcraft_doc::canvas::Canvas| doc.canvas_plane_local(&vals, c, &state).ok();
             let in_place = plane(image).zip(plane(&settled)).is_none_or(|(now, design)| same_plane(&now, &design));
             if !on_part || in_place {
                 continue;
@@ -7273,7 +7276,7 @@ fn update_links_inner(s: &mut Session, p: &Value, only_if_unchanged: bool, faile
             }
         }
         for (comp, places) in &image_queue {
-            let settled = settle_design_images(&mut doc, *comp, places, &s.model.state());
+            let settled = settle_design_images(s, &mut doc, *comp, places);
             if attach_design_images(s, &mut doc, *comp, &places.on_faces) || settled {
                 tree_changed.insert(*comp, true);
                 any_tree_doc_changed = true;
@@ -9896,7 +9899,7 @@ fn take_design(
     places.on_faces.retain(|(image, _)| places.owners.iter().any(|owner| owner.image == *image));
     if !places.is_empty() {
         let mut doc = (*s.doc).clone();
-        let settled = settle_design_images(&mut doc, comp, &places, &s.model.state());
+        let settled = settle_design_images(s, &mut doc, comp, &places);
         if attach_design_images(s, &mut doc, comp, &places.on_faces) || settled {
             s.set_doc(doc);
         }

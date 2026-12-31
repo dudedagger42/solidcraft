@@ -7707,6 +7707,19 @@ fn update_links_keeps_the_images_of_parts_with_the_parts() {
     }
     assert!(image_on_face(&s, "Label"));
 
+    // Also while the link's step is suppressed here.
+    let step = s.doc.links[&unit_here].feature;
+    run(&mut s, "timeline.suppress", json!({"feature": step, "suppressed": true}));
+    run(&mut unit, "occurrence.move", json!({"occurrence": "Plate:1", "translate": [0, 15, 0]}));
+    run(&mut unit, "file.save", json!({"path": file}));
+    run(&mut s, "component.update_links", json!({"component": unit_here}));
+    run(&mut s, "timeline.suppress", json!({"feature": step, "suppressed": false}));
+    for name in ["Label", "Flat"] {
+        same_places(&image_places(&s, name), &image_places(&unit, name), 0.0, &format!("{name}, moved while suppressed"));
+    }
+    let update = run(&mut s, "component.update_links", json!({"component": unit_here}));
+    assert_eq!(update["updated"], json!([]), "nothing is left to change: {update}");
+
     run(&mut unit, "canvas.delete", json!({"canvas": serde_json::to_value(flat).unwrap()}));
     run(&mut unit, "file.save", json!({"path": file}));
     run(&mut s, "component.update_links", json!({"component": unit_here}));
