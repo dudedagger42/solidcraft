@@ -75,6 +75,14 @@ pub(crate) fn overlay_legend(_app: &SolveApp) -> Option<crate::ui_kit::Details> 
     None
 }
 
+pub(crate) fn may_quit(_app: &mut SolveApp) -> bool {
+    true
+}
+
+pub(crate) fn unsaved(_app: &mut SolveApp) -> Vec<String> {
+    Vec::new()
+}
+
 /// Nothing is kept from scripts: that is for add-ins' buttons.
 pub(crate) fn refuse_script(_app: &SolveApp, _ctx: &egui::Context, _at: Option<egui::Pos2>) -> Option<String> {
     None

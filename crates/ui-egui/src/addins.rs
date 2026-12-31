@@ -15,6 +15,7 @@ mod bridge;
 mod built_in;
 mod design;
 mod files;
+mod leaving;
 mod logos;
 mod overlay;
 mod panels;
@@ -46,6 +47,7 @@ use serde_json::{Value, json};
 
 use crate::SolveApp;
 pub(crate) use bridge::Bridge;
+pub(crate) use leaving::{may_quit, unsaved};
 pub(crate) use overlay::{Overlays, overlay_key, overlay_legend, overlays};
 pub(crate) use person::{refuse_intents, refuse_script};
 use settings::{Policy, Settings};
@@ -88,6 +90,10 @@ pub(crate) struct State {
     overlays: overlay::Shown,
     /// STEP files add-ins asked to have put into the design.
     inserting: Vec<files::Inserting>,
+    /// The question before an add-in is ended that has something to lose.
+    question: Option<leaving::Question>,
+    /// The user agreed to lose it all and quit.
+    quit_agreed: bool,
     /// Woken from the channel threads when an add-in sends something.
     ctx: Option<egui::Context>,
 }
@@ -120,13 +126,22 @@ type Answer = (Asked, Pending);
 enum Asked {
     /// To run a command, by its title.
     Command(String),
-    /// About a panel: its module.
+    /// What a panel holds, by its module.
+    Describe(String),
+    /// To take what the user did in a panel: a button there can start work as a command does.
     Panel(String),
 }
 
 impl Running {
-    fn command_runs(&self) -> bool {
-        self.asked.iter().any(|(asked, _)| matches!(asked, Asked::Command(_)))
+    /// Whether a command, or what the user did in a panel, is not answered yet.
+    fn asked_work(&self) -> bool {
+        self.asked.iter().any(|(asked, _)| !matches!(asked, Asked::Describe(_)))
+    }
+
+    /// Whether it does something for the user now, or waits for the user in one of SolidCraft's
+    /// dialogs.
+    fn works(&mut self) -> bool {
+        self.asked_work() || self.sup.current().is_some_and(|p| p.conn.is_asked())
     }
 }
 
@@ -400,7 +415,7 @@ fn adopt(app: &mut SolveApp, id: &str, starting: Starting, started: Started) {
     if let Some(p) = running.sup.current() {
         let describe = |panel: &panels::Panel| {
             let module = panel.decl.id.clone();
-            (Asked::Panel(module.clone()), p.request(wire::DESCRIBE, &wire::Describe { module }))
+            (Asked::Describe(module.clone()), p.request(wire::DESCRIBE, &wire::Describe { module }))
         };
         running.asked = running.panels.iter().map(describe).collect();
     }
@@ -554,7 +569,7 @@ fn tick(app: &mut SolveApp) -> bool {
             };
             let text = match (asked, answer) {
                 (Asked::Command(_), Ok(_)) => continue,
-                (Asked::Panel(module), Ok(answer)) => {
+                (Asked::Describe(module) | Asked::Panel(module), Ok(answer)) => {
                     panels::answered(&running.panels, &module, answer);
                     continue;
                 }
@@ -563,7 +578,9 @@ fn tick(app: &mut SolveApp) -> bool {
                 (Asked::Command(title), Err(f)) => {
                     (tr!("addins.command_failed", name = &running.name, command = &title, error = f.message()), f.class() == Class::Defect)
                 }
-                (Asked::Panel(_), Err(f)) => (tr!("addins.failed", name = &running.name, error = f.message()), f.class() == Class::Defect),
+                (Asked::Describe(_) | Asked::Panel(_), Err(f)) => {
+                    (tr!("addins.failed", name = &running.name, error = f.message()), f.class() == Class::Defect)
+                }
             };
             messages.push(text);
         }
@@ -580,15 +597,14 @@ fn tick(app: &mut SolveApp) -> bool {
     told
 }
 
-/// Idle add-ins stop after the grace period, unless a command still runs or the user chose to
-/// keep them.
+/// Idle add-ins stop after the grace period, unless one still works, has work that is not saved, or
+/// the user chose to keep it.
 fn stop_idle(app: &mut SolveApp, ctx: &egui::Context) {
     let idle = app.addins.settings.idle();
-    let left: Vec<(String, Duration)> = app
-        .addins
-        .running
-        .iter()
-        .filter(|(id, r)| app.addins.settings.of(id).policy == Policy::WhenOpen && !r.command_runs())
+    let State { running, settings, .. } = &mut app.addins;
+    let left: Vec<(String, Duration)> = running
+        .iter_mut()
+        .filter_map(|(id, r)| (settings.of(id).policy == Policy::WhenOpen && r.unsaved.is_none() && !r.works()).then_some((id, r)))
         .filter_map(|(id, r)| r.left_at.map(|t| (id.clone(), idle.saturating_sub(t.elapsed()))))
         .collect();
     let mut next: Option<Duration> = None;
@@ -624,4 +640,5 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
         ctx.request_repaint();
     }
     stop_idle(app, ctx);
+    leaving::show(app, ctx);
 }

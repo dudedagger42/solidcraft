@@ -7,6 +7,7 @@ use std::time::Duration;
 use craft_addin_host::{Discovered, Manifest, Status};
 use serde::{Deserialize, Serialize};
 
+use super::leaving::{self, Then};
 use crate::SolveApp;
 use crate::ui_kit::{self, BackingTooltipExt as _};
 
@@ -142,14 +143,29 @@ fn changed(app: &mut SolveApp) {
         app.set_localized_status(tr!("addins.not_saved", error = &e.to_string()), true);
     }
     super::built_in::leave_if_off(app);
-    let started: Vec<String> = app.addins.running.keys().chain(app.addins.starting.keys()).cloned().collect();
-    for id in started.iter().filter(|id| !app.addins.settings.of(id).enabled).collect::<Vec<_>>() {
-        close(app, id);
+    let started = app.addins.running.keys().chain(app.addins.starting.keys());
+    let off: Vec<String> = started.filter(|id| !app.addins.settings.of(id).enabled).cloned().collect();
+    if !off.is_empty() {
+        leaving::end(app, Then::TurnOff(off));
     }
 }
 
+#[cfg(test)]
+pub(super) fn turn_off(app: &mut SolveApp, id: &str) {
+    app.addins.settings.addins.entry(id.to_owned()).or_default().enabled = false;
+    changed(app);
+}
+
+/// The user keeps add-ins that were turned off while they had something to lose.
+pub(super) fn turn_on_again(app: &mut SolveApp, ids: &[String]) {
+    for id in ids {
+        app.addins.settings.addins.entry(id.clone()).or_default().enabled = true;
+    }
+    changed(app);
+}
+
 /// Leaves the add-in's workspace if it is open, and stops its program.
-fn close(app: &mut SolveApp, id: &str) {
+pub(super) fn close(app: &mut SolveApp, id: &str) {
     if super::workspace::active_addin(app) == Some(id) {
         super::leave(app);
     }
@@ -317,7 +333,10 @@ fn state(app: &SolveApp, d: &Discovered, m: &Manifest) -> (&'static str, ui_kit:
     match (&d.status, app.addins.running.get(&m.id)) {
         (Status::Blocked(why), _) => (tr!("addins.state_not_available"), Tone::Warning, Some(why.message().to_owned())),
         _ if app.addins.starting.contains_key(&m.id) => (tr!("addins.state_starting"), Tone::Accent, None),
-        (_, Some(r)) if r.stopped.is_none() => (tr!("addins.state_running"), Tone::Success, r.unresponsive.clone()),
+        (_, Some(r)) if r.stopped.is_none() => {
+            let unsaved = || r.unsaved.as_ref().map(|what| tr!("addins.not_saved_there", name = &r.name, what = what));
+            (tr!("addins.state_running"), Tone::Success, r.unresponsive.clone().or_else(unsaved))
+        }
         (_, Some(r)) => (tr!("addins.state_stopped"), Tone::Warning, r.stopped.clone()),
         (_, None) if failed.is_some() => (tr!("addins.state_not_started"), Tone::Warning, failed),
         (_, None) => {
@@ -415,7 +434,7 @@ fn carry_out(app: &mut SolveApp, act: Act) {
             let count = super::installed(&app.addins).len();
             app.addins.page.note = Some(tr!("addins.found", count = &count.to_string()));
         }
-        Act::Stop(id) => close(app, &id),
+        Act::Stop(id) => leaving::end(app, Then::Close(id)),
         Act::Trust(id) => {
             if super::person::scripted(app) {
                 app.set_localized_status(tr!("addins.person_only").to_owned(), false);
@@ -430,15 +449,18 @@ fn carry_out(app: &mut SolveApp, act: Act) {
             }
         }
         Act::AskRemove(id) => app.addins.page.removing = Some(id),
-        Act::Remove(id, dir) => {
-            close(app, &id);
-            app.addins.page.note = Some(match remove(&dir) {
-                Ok(to) => tr!("addins.removed", path = &to.display().to_string()),
-                Err(e) => tr!("addins.remove_failed", error = &e.to_string()),
-            });
-            super::rescan(&mut app.addins);
-        }
+        Act::Remove(id, dir) => leaving::end(app, Then::Remove(id, dir)),
     }
+}
+
+/// Stops the add-in and moves its folder away.
+pub(super) fn remove_now(app: &mut SolveApp, id: &str, dir: &Path) {
+    close(app, id);
+    app.addins.page.note = Some(match remove(dir) {
+        Ok(to) => tr!("addins.removed", path = &to.display().to_string()),
+        Err(e) => tr!("addins.remove_failed", error = &e.to_string()),
+    });
+    super::rescan(&mut app.addins);
 }
 
 /// Moves the add-in's folder into `.removed` beside it: nothing is deleted, and nothing in there is
