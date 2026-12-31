@@ -299,19 +299,30 @@ fn add_transformed_bounds(bounds: &mut Aabb3, local: &Aabb3, m: &Mat) {
 }
 
 /// Where the design of the linked component `component` lies in that component's frame: moved as
-/// Moves in the assembly moved its bodies (#45590). Bodies moved apart have no one place, and the
-/// design then lies where the component does.
+/// Moves in the assembly moved its bodies (#45590). Bodies moved apart have no one place: the
+/// design then lies where the component does. So does a linked assembly that has bodies in parts
+/// of its own, which a Move of its other bodies leaves where they are.
 fn design_in_component(session: &Session, component: u64) -> Mat {
-    let Some(feature) = session.doc.links.get(&component).map(|link| link.feature) else { return IDENTITY };
-    let mut places = session
-        .model
-        .state()
-        .bodies
-        .iter()
-        .filter(|b| b.feature == feature && session.doc.model_body_component(b) == component)
-        .map(|b| session.doc.model_body_offset(b).map_or_else(|| b.support_frame(), |offset| mat_mul(offset, &b.support_frame())));
-    let Some(first) = places.next() else { return IDENTITY };
-    if places.all(|place| place == first) { first } else { IDENTITY }
+    let Some(link) = session.doc.links.get(&component) else { return IDENTITY };
+    let state = session.model.state();
+    let mut first: Option<Mat> = None;
+    for b in state.bodies.iter().filter(|b| b.feature == link.feature) {
+        let owner = session.doc.model_body_component(b);
+        if owner != component {
+            if link.tree.as_ref().is_some_and(|tree| tree.components.values().any(|part| *part == owner)) {
+                return IDENTITY;
+            }
+            continue;
+        }
+        let place = session.doc.model_body_offset(b).map_or_else(|| b.support_frame(), |offset| mat_mul(offset, &b.support_frame()));
+        // Bodies moved alike in separate steps can differ by rounding.
+        let alike = |other: &Mat| place.iter().flatten().zip(other.iter().flatten()).all(|(a, b)| (a - b).abs() <= 1e-9);
+        if first.as_ref().is_some_and(|first| !alike(first)) {
+            return IDENTITY;
+        }
+        first.get_or_insert(place);
+    }
+    first.unwrap_or(IDENTITY)
 }
 
 /// The bodies of `session` around its linked component `component`, in the frame of the design

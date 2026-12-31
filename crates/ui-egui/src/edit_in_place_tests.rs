@@ -1195,28 +1195,25 @@ fn a_body_moved_and_turned_in_a_turned_component_keeps_its_place_in_the_assembly
     let plate = bodies_of(&f.app, f.plate);
     f.app.run("solid.move", json!({"bodies": plate, "translate": [30, 0, 0]})).unwrap();
     f.app.run("solid.move", json!({"bodies": plate, "axis": [1, 0, 0], "angle": "90 deg"})).unwrap();
-    // The plate's 10 x 20 x 30 box and the post's in the assembly: how far each side of the one
-    // is from the other's centre says how they stand to each other.
+    // What takes the plate's own 10 x 20 x 30 box to where it is in the assembly takes the
+    // surroundings to where they are there.
     let world = f.app.session.world_state().unwrap();
-    let plate = world.bodies.iter().find(|b| b.component == f.plate).unwrap().mesh().bounds();
+    let placed = world.bodies.iter().find(|b| b.component == f.plate).unwrap();
+    let (to_world, plate) = (placed.support_frame(), placed.mesh().bounds());
     let post = world.bodies.iter().find(|b| b.component != f.plate).unwrap().mesh().bounds();
-    let gaps = |a: &Aabb3, b: &Aabb3| {
-        let mid = |lo: f64, hi: f64| f64::midpoint(lo, hi);
-        let mut gaps = [
-            ((a.max.x - a.min.x), (mid(a.min.x, a.max.x) - mid(b.min.x, b.max.x)).abs()),
-            ((a.max.y - a.min.y), (mid(a.min.y, a.max.y) - mid(b.min.y, b.max.y)).abs()),
-            ((a.max.z - a.min.z), (mid(a.min.z, a.max.z) - mid(b.min.z, b.max.z)).abs()),
-        ];
-        gaps.sort_by(|a, b| a.0.total_cmp(&b.0));
-        gaps
-    };
-    let want = gaps(&plate, &post);
+    let same = |a: &Aabb3, b: &Aabb3| (a.min - b.min).len() < 1e-6 && (a.max - b.max).len() < 1e-6;
     f.app.run("file.save", json!({})).unwrap();
     double_click_component(&mut f.app, json!({"component": f.plate}));
     settle(&mut f.app);
-    let part = f.app.session.world_state().unwrap().bodies[0].mesh().bounds();
-    let got = gaps(&part, &context(&f.app).bounds);
-    assert!(got.iter().zip(&want).all(|(g, w)| (g.0 - w.0).abs() < 1e-6 && (g.1 - w.1).abs() < 1e-6), "{got:?}, not {want:?}");
+    let in_world = |local: &Aabb3| {
+        let mut bounds = Aabb3::default();
+        add_transformed_bounds(&mut bounds, local, &to_world);
+        bounds
+    };
+    let part = in_world(&f.app.session.world_state().unwrap().bodies[0].mesh().bounds());
+    assert!(same(&part, &plate), "{part:?}, not {plate:?}");
+    let around = in_world(&context(&f.app).bounds);
+    assert!(same(&around, &post), "{around:?}, not {post:?}");
 }
 
 /// Bodies of one part moved apart have no one place around them: the component's is kept.
@@ -1231,7 +1228,31 @@ fn a_part_whose_bodies_were_moved_apart_keeps_its_components_place() {
     let made = f.app.run("component.insert_design", json!({"path": pair_file, "translate": [0, 200, 0]})).unwrap()["component"].as_u64().unwrap();
     let bodies = bodies_of(&f.app, made);
     assert_eq!(bodies.len(), 2, "{bodies:?}");
-    f.app.run("solid.move", json!({"bodies": [bodies[1]], "translate": [0, 0, 40]})).unwrap();
+    f.app.run("solid.move", json!({"bodies": [bodies[0]], "translate": [0, 0, 40]})).unwrap();
+    f.app.run("file.save", json!({})).unwrap();
+    double_click_component(&mut f.app, json!({"component": made}));
+    settle(&mut f.app);
+    // The post at (-100, 0, 0) and the plate at (50, 0, 0), from (0, 200, 0).
+    let b = context(&f.app).bounds;
+    assert!((b.min.x - -100.0).abs() < 1e-6 && (b.min.y - -200.0).abs() < 1e-6 && b.min.z.abs() < 1e-6, "{b:?}");
+}
+
+/// A linked assembly has a body of its own beside its part: with only that body moved, the part
+/// and the rest of the assembly stand as they did.
+#[test]
+fn moving_only_a_linked_assemblys_own_body_leaves_the_assembly_around_its_parts() {
+    let mut f = assembly("own-body");
+    let unit_file = f.folder.join("unit.solidcraft");
+    let mut unit = solidcraft_engine_app::session();
+    unit.execute("solid.box", &json!({"length": 10, "width": 10, "height": 10})).unwrap();
+    unit.execute("component.insert_design", &json!({"path": f.plate_file, "translate": [0, 0, 40]})).unwrap();
+    unit.execute("file.save", &json!({"path": unit_file})).unwrap();
+    let made = f.app.run("component.insert_design", json!({"path": unit_file, "translate": [0, 200, 0], "structure": true})).unwrap();
+    assert_eq!(made["subcomponents"], 1, "{made}");
+    let made = made["component"].as_u64().unwrap();
+    let own = bodies_of(&f.app, made);
+    assert_eq!(own.len(), 1, "{own:?}");
+    f.app.run("solid.move", json!({"bodies": own, "translate": [0, 0, 40]})).unwrap();
     f.app.run("file.save", json!({})).unwrap();
     double_click_component(&mut f.app, json!({"component": made}));
     settle(&mut f.app);
