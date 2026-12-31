@@ -36160,7 +36160,7 @@ fn own_copies_noting(
             let copier = doc.feature_index(f.id);
             let path_names = pattern_path_names(Some(f), pattern);
             let sources = PatternSources { features, bodies, placements, seed, path_names, copier, closed_path };
-            source_pattern_transforms(doc, vals, st, f.component, pattern, sources)
+            source_pattern_transforms(doc, vals, &doc.state_to_build(st, f), f.component, pattern, sources)
         }
         FeatureKind::Mirror { plane, .. } => Ok(vec![mirror_copy(doc, vals, &doc.state_to_build(st, f), f, plane)?]),
         _ => Ok(Vec::new()),
