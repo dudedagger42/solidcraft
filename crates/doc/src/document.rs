@@ -333,9 +333,12 @@ pub enum ProfileSel {
     /// self-crossing loop covers twice stays out, as 0.69.0 built it.
     DrawnMaterial,
     /// [`Self::DrawnMaterial`] that keeps what a self-crossing loop covers twice (nonzero
-    /// winding, #31336): what a feature made or picked now saves. Saved as
-    /// `{"type": "drawn_material_filled"}`.
+    /// winding, #31336). Saved as `{"type": "drawn_material_filled"}`.
     DrawnMaterialFilled,
+    /// [`Self::DrawnMaterialFilled`] where a loop that only touches the outline around it from
+    /// inside is a hole too, not filled (#45770): what a feature made or picked now saves. Saved
+    /// as `{"type": "drawn_material_touching"}`.
+    DrawnMaterialTouching,
     /// Profiles by index in the solved sketch's profile list.
     Indices { indices: Vec<usize> },
     /// Profiles whose outer loop is made of exactly these curves, or pieces of them where other
@@ -436,9 +439,19 @@ pub(crate) fn numbered_id(id: &str) -> Option<(&str, u64)> {
 }
 
 impl ProfileSel {
-    /// Whether this is the default pick, with or without its twice-covered regions.
+    /// Whether this is the default pick, by today's rule or one an older design was made with.
     pub fn is_drawn_material(&self) -> bool {
-        matches!(self, Self::DrawnMaterial | Self::DrawnMaterialFilled)
+        matches!(self, Self::DrawnMaterial | Self::DrawnMaterialFilled | Self::DrawnMaterialTouching)
+    }
+
+    /// The default pick saved with the type `tag`; `None` for any other type.
+    pub fn drawn_material_of_type(tag: &str) -> Option<Self> {
+        match tag {
+            "drawn_material" => Some(Self::DrawnMaterial),
+            "drawn_material_filled" => Some(Self::DrawnMaterialFilled),
+            "drawn_material_touching" => Some(Self::DrawnMaterialTouching),
+            _ => None,
+        }
     }
 }
 

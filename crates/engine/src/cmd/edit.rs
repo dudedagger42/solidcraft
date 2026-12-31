@@ -6568,7 +6568,7 @@ struct NotFollowed {
 /// Whether `sel` picks profiles out, not whatever the sketch has.
 fn picks_profiles(sel: &solidcraft_doc::ProfileSel) -> bool {
     use solidcraft_doc::ProfileSel;
-    !matches!(sel, ProfileSel::All | ProfileSel::DrawnMaterial | ProfileSel::DrawnMaterialFilled)
+    !matches!(sel, ProfileSel::All | ProfileSel::DrawnMaterial | ProfileSel::DrawnMaterialFilled | ProfileSel::DrawnMaterialTouching)
 }
 
 /// Whether the bodies `f` makes in `s` are those of its profiles, not pieces of a body it works on: a

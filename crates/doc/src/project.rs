@@ -3940,6 +3940,7 @@ fn profile_names_curve(profiles: &crate::ProfileSel, is: &dyn Fn(&str) -> bool) 
         Sel::All
         | Sel::DrawnMaterial
         | Sel::DrawnMaterialFilled
+        | Sel::DrawnMaterialTouching
         | Sel::Indices { .. }
         | Sel::OffsetBoundaries { .. }
         | Sel::Points { .. }

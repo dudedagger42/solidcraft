@@ -908,7 +908,7 @@ fn loft_join_joins_the_target_bodies_picked_in_the_dialog() {
 }
 
 /// Sections made without picking profiles, from squares with round holes, keep that default as a
-/// rule (`drawn_material_filled`) that follows their sketches (#33362). An unchanged edit keeps both; a
+/// rule (`drawn_material_touching`) that follows their sketches (#33362). An unchanged edit keeps both; a
 /// pick in one section's sketch, even of the region it has, saves that section as picked and
 /// leaves the other one the rule.
 #[test]
@@ -928,11 +928,11 @@ fn an_edit_keeps_the_default_profile_rule_section_by_section() {
         FeatureKind::Loft { sections, .. } => sections.iter().map(|s| s.profiles.clone()).collect::<Vec<_>>(),
         k => panic!("{k:?}"),
     };
-    assert_eq!(sections(&h), vec![ProfileSel::DrawnMaterialFilled, ProfileSel::DrawnMaterialFilled]);
+    assert_eq!(sections(&h), vec![ProfileSel::DrawnMaterialTouching, ProfileSel::DrawnMaterialTouching]);
     h.step(&json!({"call":"ui.editFeature","params":{"feature":name}})).unwrap();
     h.frames(8);
     let commands = crate::dialogs::apply_commands(&h.app, h.app.dialog.as_ref().unwrap()).unwrap();
-    let rule = json!({"type": "drawn_material_filled"});
+    let rule = json!({"type": "drawn_material_touching"});
     assert_eq!(commands[0].1["params"]["sections"], json!([{"sketch": low, "profiles": rule}, {"sketch": high, "profiles": rule}]));
     let plate = |h: &Harness, sketch: u64| {
         h.app.session.model.state().sketch(sketch).unwrap().profiles.iter().position(|p| !p.region.holes.is_empty()).unwrap()

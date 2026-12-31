@@ -7510,7 +7510,7 @@ fn letter_loops(s: &Session, sketch: u64) -> Vec<(Vec<String>, Vec<Vec<String>>)
     let st = s.model.state();
     let Some(ss) = st.sketch(sketch) else { return Vec::new() };
     let counters = solidcraft_sketch::text_counters(&ss.sketch, &ss.profiles);
-    if !counters.contains(&true) || solidcraft_doc::default_profile_selection(ss) != ProfileSel::All {
+    if !counters.contains(&true) || !solidcraft_doc::every_profile_was_the_default(ss) {
         return Vec::new();
     }
     ss.profiles.iter().zip(counters).filter(|(_, counter)| !counter).map(|(p, _)| (p.outer_curves.clone(), p.hole_curves.clone())).collect()

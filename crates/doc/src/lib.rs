@@ -167,7 +167,7 @@ pub use profile_refs::profile_selection_indices;
 pub use profile_refs::profile_selection_indices_lenient;
 pub use profile_refs::{capture_patch_loops, patch_loop_mostly_new, patch_loops};
 pub use profile_refs::{capture_profile_selection, keep_outlines_beside, picked_holes, picked_sides};
-pub use profile_refs::{default_profile_selection, material_profiles};
+pub use profile_refs::{default_profile_selection, every_profile_was_the_default, material_profiles};
 pub use saved_radii::SavedRadii;
 pub mod plastic;
 mod plugin_screen;

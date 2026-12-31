@@ -1070,6 +1070,93 @@ fn enclosed_gaps_leave_a_cell_another_crossing_loop_holds() {
     assert!(gaps.is_empty(), "{gaps:?}");
 }
 
+/// A loop inside a 40 x 40 square that only touches it is a hole in it (#45770), also corner on
+/// corner, on a square with a line across it, or where it reaches the square through another hole,
+/// and a loop touching that one from inside lies in two. A loop that crosses the square, shares a
+/// stretch of a side with it, touches it from outside or has lines that end on it or run into it
+/// from outside is none. Each case: the circles (x, y, radius), the closed
+/// loops, the lines, and the areas that lie in one hole and in two.
+#[test]
+fn touching_holes_are_loops_that_only_touch_the_outline_around_them() {
+    type Case<'a> = (&'a str, &'a [(f64, f64, f64)], &'a [&'a [(f64, f64)]], &'a [[(f64, f64); 2]], f64, f64);
+    let disc = |r: f64| std::f64::consts::PI * r * r;
+    let cases: [Case; 19] = [
+        ("one side", &[(3.0, 20.0, 3.0)], &[], &[], disc(3.0), 0.0),
+        ("clear of the side", &[(3.01, 20.0, 3.0)], &[], &[], 0.0, 0.0),
+        ("all four sides", &[(20.0, 20.0, 20.0)], &[], &[], disc(20.0), 0.0),
+        ("a tip on the side", &[], &[&[(0.0, 20.0), (10.0, 10.0), (10.0, 30.0)]], &[], 100.0, 0.0),
+        ("through another hole", &[(3.0, 20.0, 3.0), (9.0, 20.0, 3.0)], &[], &[], 2.0 * disc(3.0), 0.0),
+        ("one in the other", &[(10.0, 20.0, 10.0), (4.0, 20.0, 4.0)], &[], &[], disc(10.0) - disc(4.0), disc(4.0)),
+        ("a line across the square", &[(3.0, 20.0, 3.0)], &[], &[[(30.0, 0.0), (30.0, 40.0)]], disc(3.0), 0.0),
+        ("a line from corner to corner", &[(37.0, 20.0, 3.0)], &[], &[[(0.0, 0.0), (40.0, 40.0)]], disc(3.0), 0.0),
+        ("a line that touches it too", &[(3.0, 20.0, 3.0)], &[], &[[(6.0, 0.0), (6.0, 40.0)]], disc(3.0), 0.0),
+        ("corner on corner", &[(37.0, 20.0, 3.0)], &[&[(0.0, 0.0), (20.0, 8.0), (8.0, 20.0)]], &[], 168.0 + disc(3.0), 0.0),
+        ("another loop crosses the square", &[(3.0, 20.0, 3.0), (40.0, 20.0, 5.0)], &[], &[], disc(3.0), 0.0),
+        ("crossing the side", &[(0.0, 20.0, 5.0)], &[], &[], 0.0, 0.0),
+        ("along a side", &[], &[&[(0.0, 10.0), (10.0, 10.0), (10.0, 20.0), (0.0, 20.0)]], &[], 0.0, 0.0),
+        ("in a corner", &[], &[&[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)]], &[], 0.0, 0.0),
+        ("from outside", &[(43.0, 20.0, 3.0)], &[], &[], 0.0, 0.0),
+        ("held by lines", &[(20.0, 20.0, 5.0)], &[], &[[(0.0, 20.0), (15.0, 20.0)], [(25.0, 20.0), (40.0, 20.0)]], 0.0, 0.0),
+        ("held by longer lines", &[(20.0, 20.0, 5.0)], &[], &[[(0.0, 20.0), (16.0, 20.0)], [(24.0, 20.0), (40.0, 20.0)]], 0.0, 0.0),
+        ("a line along its side", &[], &[&[(10.0, 10.0), (20.0, 10.0), (20.0, 20.0), (10.0, 20.0)]], &[[(0.0, 20.0), (40.0, 20.0)]], 0.0, 0.0),
+        ("a line through it", &[(3.0, 20.0, 3.0)], &[], &[[(3.0, 0.0), (3.0, 40.0)]], 0.0, 0.0),
+    ];
+    for (name, circles, closed, lines, one, two) in cases {
+        let mut sk = Sketch::new();
+        rect(&mut sk, [v(0.0, 0.0), v(40.0, 0.0), v(40.0, 40.0), v(0.0, 40.0)]);
+        for (x, y, r) in circles {
+            sk.add_circle(v(*x, *y), *r, None, None).unwrap();
+        }
+        for corners in closed {
+            let points: Vec<_> = corners.iter().map(|(x, y)| sk.add_point(v(*x, *y), None).unwrap()).collect();
+            for k in 0..points.len() {
+                sk.add_line_pts(points[k], points[(k + 1) % points.len()], None).unwrap();
+            }
+        }
+        for [a, b] in lines {
+            sk.add_line(v(a.0, a.1), v(b.0, b.1), None, None, None).unwrap();
+        }
+        let ps = find_profiles(&sk);
+        let around = touching_holes(&sk, &ps);
+        assert_eq!(around.len(), ps.len(), "{name}");
+        let within = |n: usize| -> f64 { ps.iter().zip(&around).filter(|(_, a)| **a == n).map(|(p, _)| p.area).sum() };
+        assert!((within(1) - one).abs() < 1e-6 && (within(2) - two).abs() < 1e-6, "{name}: {around:?}");
+        assert!(around.iter().all(|a| *a < 3), "{name}: {around:?}");
+    }
+}
+
+/// Six circles all round a seventh, each touching the next and the middle one, with nothing drawn
+/// around them: the slivers between them are gaps, so the middle circle is a hole in nothing (#45770).
+#[test]
+fn a_circle_amid_circles_that_touch_it_is_no_hole() {
+    let mut sk = Sketch::new();
+    sk.add_circle(v(0.0, 0.0), 5.0, None, None).unwrap();
+    for k in 0..6 {
+        let (sin, cos) = (f64::from(k) * PI / 3.0).det_sin_cos();
+        sk.add_circle(v(10.0 * cos, 10.0 * sin), 5.0, None, None).unwrap();
+    }
+    let ps = find_profiles(&sk);
+    assert!(ps.len() >= 7, "{}", ps.len());
+    assert!(touching_holes(&sk, &ps).iter().all(|a| *a == 0));
+}
+
+/// Four squares in a ring, corner to corner, inside a plate are its hole with all that lies between
+/// them. A circle there that touches one of them is not counted a second time, which would make it
+/// material (#45770).
+#[test]
+fn a_circle_between_holes_drawn_corner_to_corner_is_not_counted_again() {
+    let mut sk = Sketch::new();
+    let square = |sk: &mut Sketch, x: f64, y: f64, a: f64| rect(sk, [v(x, y), v(x + a, y), v(x + a, y + a), v(x, y + a)]);
+    square(&mut sk, 0.0, 0.0, 50.0);
+    for (x, y) in [(20.0, 10.0), (30.0, 20.0), (20.0, 30.0), (10.0, 20.0)] {
+        square(&mut sk, x, y, 10.0);
+    }
+    sk.add_circle(v(25.0, 22.0), 2.0, None, None).unwrap();
+    let ps = find_profiles(&sk);
+    assert_eq!(ps.len(), 7, "the plate, the squares, the middle and the circle");
+    assert!(touching_holes(&sk, &ps).iter().all(|a| *a == 0));
+}
+
 /// Only loops that cross the ones around a gap can hold it (#24857). The # of four strips from
 /// `enclosed_gaps_are_regions_crossing_closed_loops_shut_off` inside an outline [-10, 10]² that
 /// crosses none of them keeps its 6 x 6 gap: the outline counts only through nesting. A square

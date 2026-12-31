@@ -20316,6 +20316,72 @@ fn default_extrude_profiles_keep_the_piece_between_holes_in_a_plate() {
     }
 }
 
+/// A circle that touches the outline from inside is its hole, as one 0.01 mm clear of it is
+/// (#45770). A 50 x 36 plate, 4 thick, with a circle of radius 5: (1800 - 25 pi) x 4. An
+/// extrude of every profile keeps both filled, 7200, and one that holds the default as designs saved
+/// it before keeps the touching one filled when it is computed again.
+#[test]
+fn default_extrude_profiles_keep_a_hole_that_touches_the_outline() {
+    use solidcraft_doc::ProfileSel;
+    let holed = (1800.0 - 25.0 * PI) * 4.0;
+    for (x, touches) in [(5.01, false), (5.0, true)] {
+        let mut s = Session::default();
+        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "S"}));
+        run(&mut s, "sketch.line", json!({"points": [[0, 0], [50, 0], [50, 36], [0, 36]], "closed": true}));
+        run(&mut s, "sketch.circle.center", json!({"center": [x, 18], "radius": 5}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"sketch": "S", "distance": 4, "name": "Plate"}));
+        assert_eq!(saved_profiles(&s, "Plate"), ProfileSel::DrawnMaterialTouching, "{x}");
+        assert!(rel(total_volume(&s), holed) < 1e-6, "{x}: {}", total_volume(&s));
+        for (older, filled) in
+            [(json!("all"), true), (json!({"type": "drawn_material"}), touches), (json!({"type": "drawn_material_filled"}), touches)]
+        {
+            run(
+                &mut s,
+                "timeline.redefine",
+                json!({"feature": "Plate", "command": "solid.extrude", "params": {"sketch": "S", "distance": 4, "profiles": older}}),
+            );
+            run(&mut s, "timeline.compute_all", json!({}));
+            assert_eq!(timeline_errors(&s), Vec::<String>::new());
+            let expected = if filled { 7200.0 } else { holed };
+            assert!(rel(total_volume(&s), expected) < 1e-6, "{x}, {older}: {}", total_volume(&s));
+        }
+    }
+}
+
+/// Holes that touch each other are all holes in the plate around them, the ones amid the others too,
+/// whether they stay clear of its side or touch it (#45770). Areas in a 60 x 60 plate: nine circles
+/// of radius 5 in a 3 x 3 grid, 3600 - 225 pi; seven in a ring round the middle one, 3600 - 175 pi;
+/// four 12 x 1 strips crossing as a # with a circle of radius 3 that touches all four in the middle,
+/// 3600 - 44 - 9 pi.
+#[test]
+fn default_extrude_profiles_keep_every_hole_of_a_cluster_open() {
+    let circle = |x: f64, y: f64, r: f64| ("sketch.circle.center", json!({"center": [x, y], "radius": r}));
+    let strip = |x: i32, y: i32, w: i32, h: i32| ("sketch.line", json!({"points": [[x, y], [x + w, y], [x + w, y + h], [x, y + h]], "closed": true}));
+    let grid = |x0: f64| -> Vec<_> { (0..9).map(|k| circle(x0 + 10.0 * f64::from(k % 3), 20.0 + 10.0 * f64::from(k / 3), 5.0)).collect() };
+    let mut ring = vec![circle(30.0, 30.0, 5.0)];
+    ring.extend((0..6).map(|k| (f64::from(k) * PI / 3.0).det_sin_cos()).map(|(sin, cos)| circle(30.0 + 10.0 * cos, 30.0 + 10.0 * sin, 5.0)));
+    let crossed = vec![strip(24, 33, 12, 1), strip(24, 26, 12, 1), strip(26, 24, 1, 12), strip(33, 24, 1, 12), circle(30.0, 30.0, 3.0)];
+    let cases = [
+        ("a grid", grid(20.0), 3600.0 - 225.0 * PI),
+        ("a grid that touches the side", grid(5.0), 3600.0 - 225.0 * PI),
+        ("a ring", ring, 3600.0 - 175.0 * PI),
+        ("strips", crossed, 3600.0 - 44.0 - 9.0 * PI),
+    ];
+    for (name, holes, expected) in cases {
+        let mut s = Session::default();
+        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "S"}));
+        run(&mut s, "sketch.line", json!({"points": [[0, 0], [60, 0], [60, 60], [0, 60]], "closed": true}));
+        for (command, params) in holes {
+            run(&mut s, command, params);
+        }
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"sketch": "S", "distance": 1}));
+        assert_eq!(timeline_errors(&s), Vec::<String>::new(), "{name}");
+        assert!(rel(total_volume(&s), expected) < 1e-6, "{name}: {} vs {expected}", total_volume(&s));
+    }
+}
+
 /// SolidCraft 0.69.0 saved `plate-holes-that-touch-0.69.0.sc` from
 /// `plate_with_four_touching_holes`, without the middle piece: 2500 less the four discs, 100 pi,
 /// and less that piece, (4 - pi) x 25, which is 2400 - 75 pi. This build keeps the piece, a
@@ -20482,7 +20548,7 @@ fn default_extrude_profiles_on_an_ellipse_follow_a_deleted_hole() {
     let hole = run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "radius": 3}))["curves"].clone();
     run(&mut s, "sketch.finish", json!({}));
     run(&mut s, "solid.extrude", json!({"sketch": "Oval", "distance": 5, "name": "Disc"}));
-    assert_eq!(saved_profiles(&s, "Disc"), solidcraft_doc::ProfileSel::DrawnMaterialFilled);
+    assert_eq!(saved_profiles(&s, "Disc"), solidcraft_doc::ProfileSel::DrawnMaterialTouching);
     assert!(rel(volume(&mut s), PI * (200.0 - 9.0) * 5.0) < 1e-6);
     run(&mut s, "sketch.edit", json!({"sketch": sk}));
     let items: Vec<_> = hole.as_array().unwrap().iter().map(|id| json!({"type": "sketch_curve", "id": id})).collect();
@@ -20517,14 +20583,14 @@ fn timeline_errors(s: &Session) -> Vec<String> {
 }
 
 /// An extrude made with `profiles` left out, from a square with a round hole, saves that default
-/// as a rule worked out again from the sketch (`drawn_material_filled`), not as the square's curve ids.
+/// as a rule worked out again from the sketch (`drawn_material_touching`), not as the square's curve ids.
 /// So it keeps building, hole kept, after the square is deleted and drawn again bigger with new
 /// curves, and so does a cut after it (#33362). Before, the new curves bounded "no profile".
 #[test]
 fn default_extrude_profiles_follow_a_redrawn_outline() {
     let mut s = Session::default();
     let (sk, square) = holed_slab(&mut s);
-    assert_eq!(saved_profiles(&s, "Slab"), solidcraft_doc::ProfileSel::DrawnMaterialFilled);
+    assert_eq!(saved_profiles(&s, "Slab"), solidcraft_doc::ProfileSel::DrawnMaterialTouching);
     run(&mut s, "solid.cylinder", json!({"base": [5, 5, -1], "radius": 1, "height": 10, "operation": "cut", "name": "Pin"}));
     let hole = std::f64::consts::PI * 25.0;
     let pin = std::f64::consts::PI * 5.0;
@@ -20547,10 +20613,10 @@ fn default_extrude_profiles_follow_a_redrawn_outline() {
     let path = dir.join("slab.json");
     run(&mut s, "file.save", json!({"path": path.to_string_lossy()}));
     let text = std::fs::read_to_string(&path).unwrap();
-    assert!(text.contains(r#""drawn_material_filled""#), "the saved design names the rule");
+    assert!(text.contains(r#""drawn_material_touching""#), "the saved design names the rule");
     let mut opened = Session::default();
     run(&mut opened, "doc.open", json!({"path": path.to_string_lossy()}));
-    assert_eq!(saved_profiles(&opened, "Slab"), solidcraft_doc::ProfileSel::DrawnMaterialFilled);
+    assert_eq!(saved_profiles(&opened, "Slab"), solidcraft_doc::ProfileSel::DrawnMaterialTouching);
     let actual = volume(&mut opened);
     assert!(rel(actual, expected) < 1e-6, "reopened: {actual} vs {expected}");
     let _ = std::fs::remove_dir_all(&dir);
@@ -20623,7 +20689,7 @@ fn drawn_material_is_taken_only_where_it_is_the_default() {
     assert!(refused(s.execute("timeline.edit", &json!({"feature": "Skin", "set": {"profiles": given}}))));
     let wall = json!({"curves": ["l1"], "thickness": "1", "outline": true});
     assert!(refused(s.execute("timeline.edit", &json!({"feature": "Slab", "set": {"thin": wall}}))));
-    assert_eq!(saved_profiles(&s, "Slab"), solidcraft_doc::ProfileSel::DrawnMaterialFilled);
+    assert_eq!(saved_profiles(&s, "Slab"), solidcraft_doc::ProfileSel::DrawnMaterialTouching);
     // Nor hide it in a mixed list, or in the profiles a thin wall along curves leaves unread.
     let mixed = json!({"type": "mixed", "picks": [given]});
     assert!(refused(s.execute("timeline.edit", &json!({"feature": "Again", "set": {"profiles": mixed}}))));
@@ -20683,7 +20749,7 @@ fn the_default_pick_keeps_its_hole_once_a_projected_edge_cuts_the_plate() {
     run(&mut s, "sketch.rectangle.two_point", json!({"p0": [20, 15], "p1": [40, 25]}));
     run(&mut s, "sketch.finish", json!({}));
     run(&mut s, "solid.extrude", json!({"sketch": "Top", "distance": 5, "name": "Slab"}));
-    assert_eq!(saved_profiles(&s, "Slab"), solidcraft_doc::ProfileSel::DrawnMaterialFilled);
+    assert_eq!(saved_profiles(&s, "Slab"), solidcraft_doc::ProfileSel::DrawnMaterialTouching);
     assert!(rel(volume(&mut s), 60.0 * 40.0 * 20.0 + 600.0 * 5.0) < 1e-6);
     run(&mut s, "timeline.edit", json!({"feature": "Base", "set": {"length": "45"}}));
     assert_eq!(timeline_errors(&s), Vec::<String>::new());
@@ -20840,7 +20906,7 @@ fn a_saved_star_keeps_its_points_and_a_new_one_is_filled() {
     run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "radius": 1}));
     run(&mut s, "sketch.finish", json!({}));
     run(&mut s, "solid.extrude", json!({"sketch": "Star", "distance": 2, "name": "Holed"}));
-    assert_eq!(saved_profiles(&s, "Holed"), solidcraft_doc::ProfileSel::DrawnMaterialFilled);
+    assert_eq!(saved_profiles(&s, "Holed"), solidcraft_doc::ProfileSel::DrawnMaterialTouching);
     measured(&mut s, 1, STAR - 2.0 * std::f64::consts::PI);
     run(&mut s, "timeline.edit", json!({"feature": "Holed", "set": {"profiles": {"type": "drawn_material"}}}));
     measured(&mut s, 5, POINTS);
@@ -20925,7 +20991,7 @@ fn the_default_pick_is_what_was_drawn_around_a_projected_rim() {
         run(&mut s, "solid.extrude", json!({"sketch": id, "distance": 5, "operation": "new", "body_name": "Pad", "name": "Pad"}));
         let material = if drawn_hole { 400.0 - 9.0 } else { 400.0 };
         let saved = saved_profiles(&s, "Pad");
-        let expected = if drawn_hole { solidcraft_doc::ProfileSel::DrawnMaterialFilled } else { solidcraft_doc::ProfileSel::All };
+        let expected = if drawn_hole { solidcraft_doc::ProfileSel::DrawnMaterialTouching } else { solidcraft_doc::ProfileSel::All };
         assert_eq!(saved, expected);
         let state = s.model.state();
         let ss = state.sketch(id).unwrap();

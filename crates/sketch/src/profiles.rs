@@ -2130,7 +2130,7 @@ pub fn enclosed_gaps(sk: &Sketch, profiles: &[Profile]) -> Vec<bool> {
 /// without it, what it goes round an odd number of times, as designs saved before that did.
 pub fn every_enclosed_gap(sk: &Sketch, profiles: &[Profile], fill_twice_covered: bool) -> Vec<bool> {
     let none = vec![false; profiles.len()];
-    let loops = drawn_loops(sk);
+    let loops = drawn_loops(sk, false);
     if loops.is_empty() {
         return none;
     }
@@ -2190,10 +2190,198 @@ pub fn every_enclosed_gap(sk: &Sketch, profiles: &[Profile], fill_twice_covered:
         .collect()
 }
 
+/// How many holes that only touch what is drawn around them each of `profiles` lies in (#45770). A
+/// loop inside another is a hole of the region around it as long as it stays clear of it. Where
+/// the two meet at a point the region runs along both and has no hole, so this counts them.
+///
+/// Such a hole is a drawn loop (as for [`enclosed_gaps`], or one that meets others at a corner) with
+/// a region all round it that is no gap: a loop joined to it holds it, or other curves close it off
+/// too, in a drawing that is no hole itself. It crosses no loop, shares no stretch of a curve with
+/// one (a rectangle drawn against a side parts the outline in two), and no open curve ends on it from
+/// outside or runs into it (as the spokes of a wheel do).
+pub fn touching_holes(sk: &Sketch, profiles: &[Profile]) -> Vec<usize> {
+    let mut around = vec![0; profiles.len()];
+    let loops = drawn_loops(sk, true);
+    if profiles.len() < 2 || loops.is_empty() {
+        return around;
+    }
+    let mut loop_of: Vec<Option<usize>> = vec![None; sk.curves.len()];
+    for (l, (curves, _)) in loops.iter().enumerate() {
+        for ci in curves {
+            if let Some(slot) = loop_of.get_mut(*ci) {
+                *slot = Some(l);
+            }
+        }
+    }
+    let looped = |source: &LoopSegSource| loop_of.get(source.curve).copied().flatten();
+    // Along each profile's outer loop: the drawn loops, each with how much of it runs there, and the
+    // other curves.
+    let mut beside: Vec<Vec<(usize, f64)>> = Vec::with_capacity(profiles.len());
+    let mut open: Vec<Vec<usize>> = Vec::with_capacity(profiles.len());
+    let mut bounded: Vec<Vec<usize>> = vec![Vec::new(); loops.len()];
+    for (i, p) in profiles.iter().enumerate() {
+        let mut lengths: std::collections::BTreeMap<usize, f64> = std::collections::BTreeMap::new();
+        let mut others: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
+        for (seg, source) in p.region.outer.segs.iter().zip(&p.outer_seg_sources) {
+            match looped(source) {
+                Some(l) => *lengths.entry(l).or_default() += seg.length(),
+                None => {
+                    others.insert(source.curve);
+                }
+            }
+        }
+        for l in lengths.keys() {
+            if let Some(list) = bounded.get_mut(*l) {
+                list.push(i);
+            }
+        }
+        beside.push(lengths.into_iter().collect());
+        open.push(others.into_iter().collect());
+    }
+    // Most sketches end here: no region runs along a loop and anything else.
+    if beside.iter().zip(&open).all(|(ls, others)| ls.is_empty() || ls.len() + others.len() < 2) {
+        return around;
+    }
+    // The curves round a hole of a region already, and the loops among them.
+    let round_holes: Vec<&LoopSegSource> = profiles.iter().flat_map(|p| p.hole_seg_sources.iter().flatten()).collect();
+    let cut_out: HashSet<usize> = round_holes.iter().filter_map(|source| looped(source)).collect();
+    // All curves joined through the regions they bound together, and which of those are such a hole.
+    let mut joined: Vec<usize> = (0..sk.curves.len()).collect();
+    for p in profiles {
+        for pair in p.outer_seg_sources.windows(2) {
+            if let [a, b] = pair {
+                union(&mut joined, a.curve, b.curve);
+            }
+        }
+    }
+    let cut_out_drawings: HashSet<usize> = round_holes.iter().map(|source| find(&mut joined, source.curve)).collect();
+    let in_a_hole: Vec<bool> =
+        open.iter().map(|others| others.first().is_some_and(|ci| cut_out_drawings.contains(&find(&mut joined, *ci)))).collect();
+    let polys: Vec<Ring<Vec2>> = loops.iter().map(|(_, lp)| lp.polyline(SAMPLE_TOL)).collect();
+    let boxes: Vec<Aabb2> = polys.iter().map(|pl| pl.bounds().inflated(SAMPLE_TOL)).collect();
+    let probes: Vec<Vec2> = profiles.iter().map(|p| p.region.interior_point()).collect();
+    let holds = |l: usize, i: usize| match (boxes.get(l), polys.get(l), probes.get(i)) {
+        (Some(b), Some(pl), Some(probe)) => b.contains(*probe) && pl.contains_nonzero(*probe),
+        _ => false,
+    };
+    // Loops joined through the regions they bound together, as in [`every_enclosed_gap`]: only those
+    // tell a gap. An outline clear of them has them all for a hole, the ones amid others too.
+    let mut group: Vec<usize> = (0..loops.len()).collect();
+    for ls in &beside {
+        for pair in ls.windows(2) {
+            if let &[(a, _), (b, _)] = pair {
+                union(&mut group, a, b);
+            }
+        }
+    }
+    let group: Vec<usize> = (0..loops.len()).map(|l| find(&mut group, l)).collect();
+    let group_of = |l: usize| group.get(l).copied().unwrap_or(l);
+    // The regions that are no gap, asking the largest loops first: an outline holds all in it.
+    let mut largest_first: Vec<(f64, usize)> = boxes.iter().enumerate().map(|(l, b)| (b.diagonal(), l)).collect();
+    largest_first.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let filled: Vec<bool> = beside
+        .iter()
+        .zip(&open)
+        .enumerate()
+        .map(|(i, (ls, others))| {
+            let Some(&(first, _)) = ls.first() else { return false };
+            let own = group_of(first);
+            (!others.is_empty() && !in_a_hole.get(i).copied().unwrap_or(true))
+                || (ls.len() > 1 && largest_first.iter().any(|(_, l)| group_of(*l) == own && holds(*l, i)))
+        })
+        .collect();
+    // The open curves along a region that a loop bounds too, and as points.
+    let mut paths: std::collections::HashMap<usize, (Vec<Seg2>, Vec<Vec2>)> = std::collections::HashMap::new();
+    for ci in beside.iter().zip(&open).filter(|(ls, _)| !ls.is_empty()).flat_map(|(_, others)| others) {
+        paths.entry(*ci).or_insert_with(|| {
+            let segs = sk.segs(*ci);
+            let points = segs.iter().flat_map(|s| s.polyline(SAMPLE_TOL)).collect();
+            (segs, points)
+        });
+    }
+    let share = |a: &[Seg2], b: Vec<Seg2>| shared_stretches(a, &[b]).is_none_or(|shared| !shared.is_empty());
+    // Whether an open curve ends on loop `l`, runs along it or into it; one that only touches it does
+    // none of these.
+    let meets = |ci: usize, l: usize| {
+        let (Some((segs, path)), Some((_, lp)), Some(pl), Some(near)) = (paths.get(&ci), loops.get(l), polys.get(l), boxes.get(l)) else {
+            return false;
+        };
+        if !near.overlaps(&path.iter().copied().collect()) {
+            return false;
+        }
+        let off = |p: Vec2| lp.segs.iter().map(|s| s.point_at(s.closest_param(p)).dist(p)).fold(f64::INFINITY, f64::min);
+        if [path.first(), path.last()].into_iter().flatten().any(|p| near.contains(*p) && (pl.contains_nonzero(*p) || off(*p) <= SAMPLE_TOL)) {
+            return true;
+        }
+        if share(&lp.segs, segs.clone()) || share(&lp.segs, segs.iter().rev().map(Seg2::reversed).collect()) {
+            return true;
+        }
+        let corners: Vec<Vec2> = lp.segs.iter().flat_map(|s| s.polyline(SAMPLE_TOL)).collect();
+        path.windows(2).any(|side| {
+            let &[a, b] = side else { return false };
+            if !near.overlaps(&[a, b].into_iter().collect()) {
+                return false;
+            }
+            // Between two places where it can pass the loop's outline it lies on one side of it.
+            let line = Shape::Line { a, b };
+            let mut at = vec![0.0, 1.0];
+            for edge in corners.windows(2) {
+                let &[p, q] = edge else { continue };
+                at.extend(intersections(&line, &Shape::Line { a: p, b: q }).into_iter().filter_map(|c| line.param_on(c, SAMPLE_TOL)));
+            }
+            at.sort_by(f64::total_cmp);
+            at.windows(2).any(|part| {
+                let &[from, to] = part else { return false };
+                let p = a.lerp(b, (from + to) / 2.0);
+                near.contains(p) && pl.contains_nonzero(p) && off(p) > SAMPLE_TOL
+            })
+        })
+    };
+    let along = |i: usize| beside.get(i).map_or(&[][..], Vec::as_slice);
+    let is_hole = |l: usize| {
+        let (Some((_, own)), Some(near), Some(bounds)) = (loops.get(l), bounded.get(l), boxes.get(l)) else { return false };
+        if cut_out.contains(&l) {
+            return false;
+        }
+        let (inside, outside): (Vec<usize>, Vec<usize>) = near.iter().copied().partition(|i| holds(l, *i));
+        if outside.is_empty() || !outside.iter().all(|i| filled.get(*i).copied().unwrap_or(false)) {
+            return false;
+        }
+        // A region all round it, but for the rounding of a free-form curve's pieces.
+        let length: f64 = own.segs.iter().map(Seg2::length).sum();
+        let beside_it: f64 = outside.iter().flat_map(|i| along(*i)).filter(|(other, _)| *other == l).map(|(_, part)| part).sum();
+        if beside_it < 0.99 * length {
+            return false;
+        }
+        // Two loops that cross both hold a region that both bound.
+        if inside.iter().any(|i| along(*i).iter().any(|(other, _)| *other != l && holds(*other, *i))) {
+            return false;
+        }
+        if outside.iter().filter_map(|i| open.get(*i)).flatten().any(|ci| meets(*ci, l)) {
+            return false;
+        }
+        let own = own.ccw();
+        near.iter()
+            .flat_map(|i| along(*i))
+            .filter(|(other, _)| *other != l && boxes.get(*other).is_some_and(|b| b.overlaps(bounds)))
+            .filter_map(|(other, _)| loops.get(*other))
+            .all(|(_, other)| !share(&own.segs, other.ccw().segs) && !share(&own.segs, other.ccw().reversed().segs))
+    };
+    for l in (0..loops.len()).filter(|l| is_hole(*l)) {
+        for (i, slot) in around.iter_mut().enumerate() {
+            *slot += usize::from(holds(l, i));
+        }
+    }
+    around
+}
+
 /// The sketch's closed drawn loops, each as its curves and the loop they make: closed curves on
 /// their own, and runs of open curves end to end through corners where exactly two curve ends
-/// meet (ends within [`ENDPOINT_JOIN_TOL`] are one corner).
-fn drawn_loops(sk: &Sketch) -> Vec<(Vec<usize>, Loop2)> {
+/// meet (ends within [`ENDPOINT_JOIN_TOL`] are one corner). With `at_corners` a run may also start
+/// and end at one corner where more meet: two loops drawn corner to corner, or a loop with another
+/// line drawn from its corner. A loop with two such corners is still none: which way round it goes
+/// on at them is not told.
+fn drawn_loops(sk: &Sketch, at_corners: bool) -> Vec<(Vec<usize>, Loop2)> {
     let mut out = Vec::new();
     // Corners: positions of curve ends, found through a grid of cells ENDPOINT_JOIN_TOL wide.
     let mut corners: Vec<Vec2> = Vec::new();
@@ -2248,11 +2436,15 @@ fn drawn_loops(sk: &Sketch) -> Vec<(Vec<usize>, Loop2)> {
         }
     }
     let mut used = vec![false; open.len()];
-    for first in 0..open.len() {
+    let shared = |c: usize| at_corners && at.get(c).is_some_and(|e| e.len() > 2);
+    // Runs from such a corner first: met in the middle, one would end there.
+    let mut starts: Vec<(usize, usize)> =
+        open.iter().enumerate().map(|(k, (_, u, v))| (k, if shared(*v) && !shared(*u) { *v } else { *u })).collect();
+    starts.sort_by_key(|(_, start)| !shared(*start));
+    for (first, start) in starts {
         if used.get(first).copied().unwrap_or(true) {
             continue;
         }
-        let Some(&(_, start, _)) = open.get(first) else { continue };
         // Walk from `first`'s start corner along curves through corners of exactly two ends.
         let mut run: Vec<(usize, bool)> = Vec::new();
         let (mut k, mut from) = (first, start);
@@ -2276,8 +2468,8 @@ fn drawn_loops(sk: &Sketch) -> Vec<(Vec<usize>, Loop2)> {
             let Some(&next) = ends.iter().find(|e| **e != k) else { break };
             (k, from) = (next, far);
         }
-        // A closed run needs its start corner to hold exactly two ends too.
-        if !closed || at.get(start).is_none_or(|e| e.len() != 2) {
+        // A closed run needs its start corner to hold exactly two ends too, or be a shared one.
+        if !closed || (!shared(start) && at.get(start).is_none_or(|e| e.len() != 2)) {
             continue;
         }
         let mut curves = Vec::with_capacity(run.len());

@@ -3701,7 +3701,7 @@ fn extrude_from_the_parent_onto_a_moved_parts_face_joins_it() {
 }
 
 /// An extrude made without picking profiles, from a square with a round hole, saves the default
-/// as a rule (`drawn_material_filled`) that follows the sketch (#33362). Edited with its picks
+/// as a rule (`drawn_material_touching`) that follows the sketch (#33362). Edited with its picks
 /// unchanged, it keeps the rule, so a later redraw of the outline still builds; picking a profile
 /// saves that pick instead.
 #[test]
@@ -3717,13 +3717,13 @@ fn an_unchanged_edit_keeps_the_default_profile_rule() {
         let FeatureKind::Extrude { profiles, .. } = &h.app.session.doc.find_feature("Depth").unwrap().kind else { panic!("extrude") };
         profiles.clone()
     };
-    assert_eq!(profiles(&h), ProfileSel::DrawnMaterialFilled);
+    assert_eq!(profiles(&h), ProfileSel::DrawnMaterialTouching);
     open(&mut h);
     let commands = crate::dialogs::apply_commands(&h.app, h.app.dialog.as_ref().unwrap()).unwrap();
-    assert_eq!(commands[0].1["params"]["profiles"], json!({"type":"drawn_material_filled"}), "{:?}", commands[0]);
+    assert_eq!(commands[0].1["params"]["profiles"], json!({"type":"drawn_material_touching"}), "{:?}", commands[0]);
     h.step(&json!({"widget":"OK"})).unwrap();
     h.frames(4);
-    assert_eq!(profiles(&h), ProfileSel::DrawnMaterialFilled);
+    assert_eq!(profiles(&h), ProfileSel::DrawnMaterialTouching);
     // Picking the plate's region again is a pick: it is saved as that pick.
     let id = h.app.session.doc.find_feature("Depth").unwrap().id;
     let mut d = crate::dialogs::for_feature(&h.app, id, None).unwrap();
@@ -3732,6 +3732,33 @@ fn an_unchanged_edit_keeps_the_default_profile_rule() {
     d.take_box(&h.app.session, vec![plate], false);
     let commands = crate::dialogs::apply_commands(&h.app, &d).unwrap();
     assert!(commands[0].1["params"]["profiles"].is_array(), "{:?}", commands[0]);
+}
+
+/// Ticked on a square with a circle that touches its side, Follow Sketch picks the square less the
+/// circle, which is what it builds (#45770): (40 x 40 - 9 pi) x 10.
+#[test]
+fn follow_sketch_picks_a_touching_hole_as_it_builds_it() {
+    let mut h = Harness::new();
+    h.app.run("sketch.create", json!({"plane":"XY","name":"Base"})).unwrap();
+    h.app.run("sketch.line", json!({"points":[[0,0],[40,0],[40,40],[0,40]],"closed":true})).unwrap();
+    h.app.run("sketch.circle.center", json!({"center":[3,20],"radius":3})).unwrap();
+    h.app.run("sketch.finish", json!({})).unwrap();
+    let sketch = h.app.session.doc.find_feature("Base").unwrap().id;
+    h.app.session.selection = vec![solidcraft_engine::Sel::Profile { sketch, index: 0 }];
+    h.app.start("solid.extrude");
+    let dialog = h.app.dialog.as_mut().unwrap();
+    if let crate::dialogs::Kind::Extrude { distance, .. } = &mut dialog.kind {
+        *distance = "10 mm".into();
+    }
+    h.frames(8);
+    h.step(&json!({"click":{"handle":"dialog:ui.follow_sketch"}})).unwrap();
+    assert_eq!(h.app.dialog.as_ref().unwrap().inputs[0].items.len(), 1, "the circle is no pick");
+    h.step(&json!({"widget":"OK"})).unwrap();
+    assert!(h.app.dialog.is_none(), "{:?}", h.app.session.log);
+    let state = h.app.session.world_state().unwrap();
+    let volume: f64 = state.bodies.iter().map(|b| solidcraft_engine::doc::kernel::measure(&b.body).unwrap().volume).sum();
+    let want = (1600.0 - 9.0 * std::f64::consts::PI) * 10.0;
+    assert!((volume - want).abs() < 1e-6 * want, "{volume}");
 }
 
 /// Follow Sketch (#8200): off, an Extrude of every profile of its sketch keeps those profiles; on, a
