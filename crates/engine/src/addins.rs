@@ -82,6 +82,8 @@ pub(crate) const OWN: &[(&str, &str, &str, &[&str])] = &[
             "scan",
             "shaft_spline",
             "tolerance",
+            "annotation",
+            "assemble",
         ],
     ),
     ("drawing", "Drawing", "Drawing sheets of the design: views, dimensions, notes, tables and their export.", &["drawing"]),
