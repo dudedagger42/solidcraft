@@ -1806,6 +1806,7 @@ fn boundary_fill_body(s: &mut Session, p: &Value) -> Result<Value> {
             cells: cells.into_iter().map(Position).collect(),
             operation,
             remove_tools: bool_(p, "remove_tools").unwrap_or(false),
+            one_region: true,
         },
     )
 }

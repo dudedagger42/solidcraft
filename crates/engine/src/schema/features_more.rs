@@ -333,7 +333,7 @@ impl JsonSchema for FillCells {
     }
     fn json_schema(generator: &mut SchemaGenerator) -> Schema {
         json_schema!({
-            "description": "A point inside each cell to fill, 1 to 1000. A cell is a region inside some of the tools and outside the rest.",
+            "description": "A point inside each cell to fill, 1 to 1000. A cell is one connected region inside some of the tools and outside the rest: two regions that do not touch are two cells.",
             "type": "array",
             "items": generator.subschema_for::<Point3>(),
             "minItems": 1,
