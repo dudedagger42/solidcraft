@@ -304,7 +304,8 @@ pub(super) fn rebuild(arenas: &Arenas, file: &str) -> Result<NativeDesign, Strin
         .collect();
     // Hidden objects are left out, unless nothing else makes a solid: then the file's solids come
     // in with them too.
-    let some_shown = arenas.features.iter().any(|feature| makes_solid(feature) && !hides(arenas, feature));
+    let active = |feature: &Value| !flag(feature.get("suppressed")).unwrap_or(false);
+    let some_shown = arenas.features.iter().any(|feature| makes_solid(feature) && active(feature) && !hides(arenas, feature));
     let left = |feature: &Value| some_shown && hides(arenas, feature);
     // What the shown features are made with: a sketch of a hidden body can be among it. A hidden
     // solid is of no use to them: outside a body, only features that start a solid are rebuilt.
@@ -333,7 +334,7 @@ pub(super) fn rebuild(arenas: &Arenas, file: &str) -> Result<NativeDesign, Strin
         let base = kind == "extract" && body.is_some() && v.get("reversed").and_then(Value::as_bool) != Some(true);
         // An object a body starts from a copy of, hidden in the file (FreeCAD shows the body in
         // its place): it makes no body, as the file's solids come in without its hidden shapes.
-        if body.is_none() && copied.contains(id) && arenas.hidden.contains(short(id)) {
+        if some_shown && body.is_none() && copied.contains(id) && arenas.hidden.contains(short(id)) {
             b.warnings.push(format!("{name}: hidden in FreeCAD, where a body starts from a copy of it; left out"));
             continue;
         }

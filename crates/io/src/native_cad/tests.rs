@@ -726,9 +726,24 @@ fn a_freecad_file_with_everything_hidden_keeps_its_history() {
     let bytes = ["Stock", "Bar", "Body"].iter().fold(BASED_FCSTD.to_vec(), |bytes, name| crate::with_hidden_object(&bytes, name));
     let history = convert::history("based.FCStd", &bytes).unwrap();
     assert!(["Blank", "Stock", "Bar", "Body"].iter().all(|o| history.hidden.contains(*o)), "{:?}", history.hidden);
+    let d = native_cad_design(&bytes, "based.FCStd").unwrap();
+    assert!(d.doc.features.iter().any(|f| f.name == "Pad"));
+    assert_eq!(measured(&d).len(), 4);
+    assert!(!d.warnings.iter().any(|w| w.contains("hidden in FreeCAD w")), "{:?}", d.warnings);
+}
+
+/// #45430: a shown body whose only step is suppressed makes no solid, so the hidden one comes in.
+#[test]
+fn a_suppressed_step_does_not_count_as_shown() {
+    let mut history = convert::history("based.FCStd", BASED_FCSTD).unwrap();
+    history.hidden.extend(["Stock", "Bar", "Body"].map(String::from));
+    let id = "fcstd:design:feature#Rest".to_string();
+    let operation = serde_json::json!({"kind": "primitive", "value": {}});
+    history.features.push(
+        serde_json::json!({"id": id, "name": "Rest", "suppressed": {"kind": "literal", "value": true}, "definition": {"operation": operation}}),
+    );
     let d = design::rebuild(&history, "based.FCStd").unwrap();
     assert!(d.doc.features.iter().any(|f| f.name == "Pad"));
-    assert!(!d.warnings.iter().any(|w| w.contains("hidden in FreeCAD w")), "{:?}", d.warnings);
 }
 
 /// #45430: a shown body's binder of a hidden solid does not bring that solid back.
