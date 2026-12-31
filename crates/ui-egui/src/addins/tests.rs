@@ -1043,6 +1043,33 @@ fn the_addins_page_shows_a_card_each_and_keeps_what_is_chosen() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// Removed while it runs: its program ends first, then the folder goes, and it does not start again.
+#[test]
+fn an_addin_that_runs_is_stopped_and_then_removed() {
+    let (mut h, root) = addins_page("remove_running");
+    // Windows does not move the working folder of a program.
+    let dir = root.join("trial");
+    let spec = LaunchSpec { cwd: Some(dir.clone()), ..echo_spec() };
+    let (tx, rx) = mpsc::channel();
+    tx.send(start_process(&spec, &host_info(TrustPolicy::off(), None), None)).unwrap();
+    h.app.addins.starting.insert("trial".into(), Starting { spec, name: "Trial".into(), rx });
+    poll_starting(&mut h.app);
+    assert!(h.app.addins.running.contains_key("trial"), "{:?}", h.app.status);
+
+    leaving::end(&mut h.app, leaving::Then::Remove("trial".into(), dir.clone()));
+    assert!(dir.is_dir() && !h.app.addins.running.contains_key("trial"));
+    launch(&mut h.app, "trial");
+    assert!(h.app.addins.starting.is_empty(), "it is on its way out");
+    let deadline = Instant::now() + START_TIMEOUT;
+    while !h.app.addins.removals.is_empty() {
+        assert!(Instant::now() < deadline);
+        h.frames(1);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!dir.exists() && root.join(".removed/trial").is_dir());
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// Developer add-ins lets programs run that nobody installed: a script cannot turn it on.
 #[test]
 fn the_addins_page_turns_developer_addins_on_for_the_person_only() {
