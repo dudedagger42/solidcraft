@@ -43,8 +43,8 @@ workspace can be looked at without CamCraft. It is marked "Demo", starts nothing
 
 ## Limits
 
-- The job lives only in CamCraft. Save it as a `.cc` file: SolidCraft stops an idle add-in after 5 minutes,
-  and an unsaved job is gone then. A new start of the add-in cannot open an old job yet.
+- The job lives only in CamCraft. SolidCraft does not stop the add-in while the job is not saved and asks
+  before it closes over it, but a crash still loses it: save it as a `.cc` file. A new start of the add-in cannot open an old job yet.
 - One unturned part, one box stock, one end mill, one pocket.
 - The toolpath is a picture only. Drill cycles and tilted moves are refused, not left out.
 - After Stop, CamCraft may need a moment before it takes the next Generate; it says so itself. If it stays

@@ -30,6 +30,7 @@ struct Glass {
     stop_after: Cell<u32>,
     looks: Cell<u32>,
     shown: RefCell<Option<Set>>,
+    unsaved: RefCell<Option<String>>,
 }
 
 impl Screen for Glass {
@@ -45,6 +46,9 @@ impl Screen for Glass {
     }
     fn clear(&self) {
         *self.shown.borrow_mut() = None;
+    }
+    fn unsaved(&self, what: Option<&str>) {
+        *self.unsaved.borrow_mut() = what.map(str::to_owned);
     }
 }
 
@@ -295,6 +299,27 @@ fn a_program_that_is_not_camcraft_is_ended_before_it_is_used() {
     let e = b.state.import(&b.glass, FileParam::default()).unwrap_err();
     assert!(text(&e).contains("is not CamCraft") && text(&e).contains("notcraft"), "{e}");
     assert!(b.log.calls("import_model").is_empty() && !b.state.job.session.is_running());
+}
+
+/// SolidCraft hears when the job is not saved and when it is; a demo is nothing to lose.
+#[test]
+fn solidcraft_is_told_what_is_not_saved() {
+    let mut b = Bench::new([Manner::default()]);
+    let told = |b: &Bench| b.glass.unsaved.borrow().clone();
+    b.state.switch_demo(&b.glass).unwrap();
+    b.press(ui::IMPORT);
+    assert_eq!(told(&b), None);
+    b.press(ui::DEMO_LEAVE);
+    b.state.import(&b.glass, FileParam::default()).unwrap();
+    assert_eq!(told(&b).as_deref(), Some("the job"));
+    b.state.save(&b.glass, FileParam::default()).unwrap();
+    assert_eq!(told(&b), None);
+    b.state.open_machine(&b.glass).unwrap();
+    b.press(ui::CONFIRM_GO);
+    assert_eq!(told(&b).as_deref(), Some("job.cc"));
+    b.state.open_new_job(&b.glass).unwrap();
+    b.press(ui::CONFIRM_GO);
+    assert_eq!(told(&b), None);
 }
 
 #[test]

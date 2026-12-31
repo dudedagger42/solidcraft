@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use craft_addin::craft_channel::design::{self, Bodies, Selection};
+use craft_addin::craft_channel::files;
 use craft_addin::craft_channel::overlay::{self, Set};
 use craft_addin::craft_channel::workspace::{Panel, RibbonCommand, RibbonGroup, RibbonTab, Workspace, Zone};
 use craft_addin::{App, Command, Context, Failure, Value, json, node};
@@ -35,6 +36,8 @@ pub trait Screen {
     fn progress(&self, message: &str);
     fn show(&self, set: &Set) -> Result<(), String>;
     fn clear(&self);
+    /// What is not saved, or that everything is.
+    fn unsaved(&self, what: Option<&str>);
 }
 
 impl Screen for Context {
@@ -49,6 +52,9 @@ impl Screen for Context {
     }
     fn clear(&self) {
         self.clear_overlay(Some(cl_text::OVERLAY_ID));
+    }
+    fn unsaved(&self, what: Option<&str>) {
+        Context::unsaved(self, what);
     }
 }
 
@@ -130,6 +136,8 @@ pub struct State {
     /// The host keeps `person_only` buttons to the person. Not so until it has said it does.
     pub person_clicks: bool,
     settings: Option<PathBuf>,
+    /// What SolidCraft was last told is not saved.
+    told_unsaved: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -176,6 +184,7 @@ impl State {
             demo: None,
             person_clicks: false,
             settings: None,
+            told_unsaved: None,
         }
     }
 
@@ -286,6 +295,13 @@ impl State {
         }
         if self.confirm().is_none() {
             self.confirm = None;
+        }
+        // SolidCraft keeps the program running and asks before it closes over an unsaved job.
+        let unsaved = (self.demo.is_none() && self.job.is_started() && !self.job.is_saved())
+            .then(|| self.job.saved_at().and_then(Path::file_name).map_or_else(|| "the job".to_owned(), |n| n.to_string_lossy().into_owned()));
+        if unsaved != self.told_unsaved {
+            screen.unsaved(unsaved.as_deref());
+            self.told_unsaved = unsaved;
         }
     }
 
@@ -770,6 +786,7 @@ pub fn build() -> App<State> {
     let mut app = App::new(ID, NAME, env!("CARGO_PKG_VERSION"), State::installed)
         .requires(design::DESIGN, design::MAJOR, design::MINOR)
         .requires(overlay::OVERLAY, overlay::MAJOR, overlay::MINOR)
+        .requires(files::NAME, files::MAJOR, files::MINOR)
         .command(
             Command::new("import-part", "Import part", "Gives CamCraft the part as a STEP file.").params_schema(file_schema("The part's STEP file")),
             |s: &mut State, cx, p: FileParam| run(s.import(cx, p)),
