@@ -1098,9 +1098,90 @@ fn picked_lines_round_only_where_two_of_them_meet() {
     );
 }
 
+/// #45666: a box dragged over a whole outline picks its corner points with its lines, and the
+/// centre of a circle in it. Fillet and Chamfer take every corner once, in one step; before, OK
+/// stayed grey.
+#[test]
+fn a_box_over_an_outline_takes_every_corner_once() {
+    for (command, arcs, more) in [("sketch.fillet", 6, 6), ("sketch.chamfer.equal_distance", 0, 6)] {
+        let mut h = crate::scenario::Harness::new();
+        h.app.run("sketch.create", json!({"plane":"XY"})).unwrap();
+        let outline = [[-50, -20], [-20, -20], [-20, -9], [-38, -9], [-38, 10], [-50, 10]];
+        h.app.run("sketch.line", json!({"points": outline, "closed": true})).unwrap();
+        h.app.run("sketch.circle.center", json!({"center":[-44,-14],"radius":2})).unwrap();
+        h.settle();
+        h.step(&json!({"call":"ui.view","params":{"view":"top"}})).unwrap();
+        // Keep the box left of the floating window.
+        h.step(&json!({"call":"ui.camera","params":{"target":[-15,0,0],"distance":150}})).unwrap();
+        let (undo, before) = (h.app.session.undo.len(), sketch_curves(&h).len());
+        h.step(&json!({"start":command})).unwrap();
+        h.frames(2);
+        h.step(&json!({"drag":[{"sketch":[-53,-23]},{"sketch":[-17,13]}]})).unwrap();
+        let picked = h.app.dialog.as_ref().map_or(0, |d| d.inputs[0].items.len());
+        assert!(picked >= dialog_curves(&h).len() + 6, "{command}: the lines and their points, {picked} picks");
+        set_size(&mut h.app, "3");
+        apply(&mut h);
+        assert!(h.app.dialog.is_none(), "{command}: {:?}", h.app.status);
+        assert_eq!(h.app.session.undo.len(), undo + 1, "{command}: one step");
+        assert_eq!(sketch_curves(&h).len(), before + more, "{command}: a new curve at each corner");
+        assert_eq!(arcs_and_area(&h).0, arcs, "{command}");
+    }
+}
+
+/// #45666: what points and lines picked together stand for: the corners between the lines, and a
+/// picked point that is a corner itself, each once. The loose ends of a chain are left as they are.
+#[test]
+fn points_picked_with_lines_add_only_their_own_corners() {
+    let mut h = crate::scenario::Harness::new();
+    h.app.run("sketch.create", json!({"plane":"XY"})).unwrap();
+    for (id, from, to) in
+        [("a", json!([0, 0]), [24, 0]), ("b", json!("a.end"), [24, 16]), ("c", json!("b.end"), [5, 16]), ("d", json!("c.end"), [5, 30])]
+    {
+        h.app.run("sketch.line", json!({"points":[from, to],"ids":[id]})).unwrap();
+    }
+    h.frames(2);
+    let point = |id: &str| solidcraft_engine::Sel::SketchPoint { id: id.to_string() };
+    let sides = |ids: &[&str]| ids.iter().map(|id| curve_sel(id)).collect::<Vec<_>>();
+    let all = ["a.start", "a.end", "b.end", "c.end", "d.end"].map(point);
+    for k in [corner_mod(false, 0, false), corner_mod(true, 0, false), corner_mod(true, 1, true)] {
+        let corners = |picks: &[solidcraft_engine::Sel]| corner_commands(&h, &k, picks).unwrap().remove(0).1["points"].clone();
+        let three = corners(&sides(&["a", "b", "c", "d"]));
+        assert_eq!(three.as_array().map(Vec::len), Some(3), "{three}");
+        let boxed: Vec<_> = sides(&["a", "b", "c", "d"]).into_iter().chain(all.clone()).collect();
+        assert_eq!(corners(&boxed), three, "{k:?}");
+        // Two lines and the corner beyond them: the corner between the two, and the picked one.
+        let beyond: Vec<_> = sides(&["a", "b"]).into_iter().chain([point("c.end")]).collect();
+        assert_eq!(corners(&beyond).as_array().map(Vec::len), Some(2), "{k:?}");
+        // One line with both its ends: only the end that is a corner.
+        let one: Vec<_> = sides(&["a"]).into_iter().chain([point("a.start"), point("a.end")]).collect();
+        assert_eq!(corners(&one).as_array().map(Vec::len), Some(1), "{k:?}");
+        // Two lines that share no end, with a loose end: the same as the two lines alone.
+        let apart = sides(&["a", "c"]);
+        let with_loose: Vec<_> = apart.iter().cloned().chain([point("a.start")]).collect();
+        assert_eq!(corner_commands(&h, &k, &with_loose), corner_commands(&h, &k, &apart), "{k:?}");
+    }
+    // With one corner rounded before, a box over everything takes the two that are left.
+    h.app.run("sketch.fillet", json!({"points":["b.end"],"radius":3})).unwrap();
+    let everything = |h: &crate::scenario::Harness| -> Vec<_> {
+        let st = h.app.session.world_state().unwrap();
+        let sk = &st.sketch(h.app.session.active_sketch.unwrap()).unwrap().sketch;
+        sk.curves.iter().map(|c| curve_sel(&c.id)).chain(sk.points.iter().map(|p| point(&p.id))).collect()
+    };
+    for k in [corner_mod(false, 0, false), corner_mod(true, 0, false)] {
+        let params = corner_commands(&h, &k, &everything(&h)).unwrap().remove(0).1;
+        assert_eq!(params["points"].as_array().map(Vec::len), Some(2), "{k:?}: {params}");
+    }
+    // With all of them rounded there is no corner left to take.
+    h.app.run("sketch.fillet", json!({"points":["a.end", "c.end"],"radius":3})).unwrap();
+    for k in [corner_mod(false, 0, false), corner_mod(true, 0, false)] {
+        let refused = corner_commands(&h, &k, &everything(&h)).expect_err("only smooth joints");
+        assert!(refused.starts_with("select "), "{k:?}: {refused}");
+    }
+}
+
 /// #27497: several picked lines that make no corner, or three that end at one point (which
-/// names no single corner), are refused with what to pick, for Fillet and Chamfer alike; so is
-/// a pick of points and lines together, as before.
+/// names no single corner), are refused with what to pick, for Fillet and Chamfer alike; so are
+/// such lines with a picked point that is no single corner either.
 #[test]
 fn picked_lines_with_no_corner_or_an_unclear_one_are_refused() {
     let mut h = crate::scenario::Harness::new();
