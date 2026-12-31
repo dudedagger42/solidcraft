@@ -3,9 +3,11 @@
 //! is a pair of its bends (see [`SurfaceSheet::junctions`]), and what is cut at it is derived
 //! from them.
 //!
-//! - Two stretches that bend to opposite sides are parted along the junction by a cut with no
-//!   width, from the deeper of the two bends' tangent lines out to the nearer far edge
-//!   ([`junction_slits`]); stretches that bend the same way stay joined.
+//! - Two stretches whose bends differ (in side, angle, radius or where they start) are parted along
+//!   the junction by a cut with no width, from the deeper of the two bends' tangent lines out to
+//!   the nearer far edge ([`junction_slits`]): one piece of sheet can't take two bends across one
+//!   line. Stretches that bend alike stay joined, also at different heights. Flanges of separate
+//!   features side by side on one edge are parted just so ([`beside_slits`]).
 //! - A relief that takes material out (`straight`, `rectangular`, `obround`) is a cut of the
 //!   sheet's ([`Cut`]) on the panel the two bends stand on: `width` across the junction, centred
 //!   on it, from `depth` before the deeper tangent line out to the nearer far edge. The cut
@@ -17,7 +19,9 @@
 //!
 //! A relief that cannot be cut refuses, naming the segment the caller wrote; nothing is clamped.
 
-use cad_geom::junction::{flange_reach, junction_axis, junction_line, junction_slit, notch, point_along, room_behind, slit_strip};
+use cad_geom::junction::{
+    flange_reach, junction_axis, junction_line, junction_slit, level_along, notch, point_along, room_behind, slit_strip, zones_meet,
+};
 use cad_values::{Loop2, Region2, Seg2, Vec2};
 use solidcraft_feature_sheet_metal::{Anchor, Cut, Development, Joint, JointKind, Sheet};
 use solidcraft_geom::prelude::*;
@@ -30,6 +34,8 @@ use crate::{DocError, Result, SurfaceSheet};
 /// strip this wide (mm), which reaches a hair past its far end, and the pieces left are counted
 /// (see [`SurfaceSheet::flat_pieces`]).
 const SLIT_STRIP: f64 = 1e-3;
+/// How near two bends' ends or tangent lines lie to be on one line (mm).
+const ON_LINE: f64 = 1e-6;
 
 /// A junction of a split edge as the flat lays it out: the line the two bends' zones end on.
 #[derive(Clone, Copy, Debug)]
@@ -42,25 +48,26 @@ pub(crate) struct Junction {
     pub n: Vec2,
     /// How far out from `origin` the nearer of the two flanges' far edges lies.
     pub reach: f64,
-    /// Whether the two bends turn to opposite sides of the sheet's material.
-    pub opposite: bool,
+    /// Whether the two bends are one across the junction: to one side of the sheet, by one angle
+    /// and radius, and starting and ending on the same lines of the flat.
+    pub alike: bool,
     /// The lengths of the bend that ends at the junction and of the one that starts there.
     pub lengths: [f64; 2],
 }
 
 /// The junction of the pair of bends `[ends, starts]` (see [`SurfaceSheet::junctions`]) in the
-/// flat `dev` of `sheet`: along the line the two zones' ends share, from the deeper of the bends'
-/// tangent lines on the panel they stand on out to the nearer of their flanges' far edges (each
-/// flange's farthest corner on that line). Past that only the longer flange's material lies on
-/// the line: nothing of the other is left to part.
+/// flat `dev` of `sheet`, or of two flanges side by side on one edge: along the line the two
+/// zones' ends share, from the deeper of the bends' tangent lines on the panel they stand on out
+/// to the nearer of their flanges' far edges (each flange's farthest corner on that line). Past
+/// that only the longer flange's material lies on the line, unless the other goes on in a further
+/// bend: that one isn't looked at.
 pub(crate) fn junction_of(sheet: &Sheet, dev: &Development, [ends, starts]: [usize; 2]) -> Option<Junction> {
     let bend = |j: usize| match sheet.joints.get(j) {
-        Some(Joint { a, b, kind: JointKind::Bend(bend) }) => Some((a.panel, *b, bend.toward_material, bend.length)),
+        Some(Joint { a, b, kind: JointKind::Bend(bend) }) => Some((a.panel, *b, (bend.toward_material, bend.angle, bend.radius), bend.length)),
         _ => None,
     };
     let zone = |j: usize| dev.zones.iter().find(|z| z.joint == j);
-    let (Some((parent, bx, toward_x, length)), Some((_, by, toward_y, other)), Some(zx), Some(zy)) =
-        (bend(ends), bend(starts), zone(ends), zone(starts))
+    let (Some((parent, bx, turn_x, length)), Some((_, by, turn_y, other)), Some(zx), Some(zy)) = (bend(ends), bend(starts), zone(ends), zone(starts))
     else {
         return None;
     };
@@ -77,19 +84,25 @@ pub(crate) fn junction_of(sheet: &Sheet, dev: &Development, [ends, starts]: [usi
     };
     let (far_x, far_y) = (reach(&bx, length)?, reach(&by, 0.0)?);
     let (origin, reach) = junction_line([near_x, near_y], [far_x, far_y], n);
-    Some(Junction { parent, origin, n, reach, opposite: toward_x != toward_y, lengths: [length, other] })
+    let level = |p: Vec2, q: Vec2| level_along(p, q, n, ON_LINE);
+    let alike = turn_x.0 == turn_y.0
+        && (turn_x.1 - turn_y.1).abs() <= 1e-9
+        && (turn_x.2 - turn_y.2).abs() <= 1e-9
+        && level(near_x, near_y)
+        && level(zx.far[1], zy.far[0]);
+    Some(Junction { parent, origin, n, reach, alike, lengths: [length, other] })
 }
 
 /// Where the flat `dev` of `sheet` is cut along the `junctions` of split edges (see
-/// [`SurfaceSheet::slits`]): at each junction whose two bends turn to opposite sides, and at each
-/// of the `tears` whichever sides they turn to, from the deeper of the bends' tangent lines (a
-/// tear's, as far before it as it asks) out to the nearer of their flanges' far edges.
+/// [`SurfaceSheet::slits`]): at each junction whose two bends differ, and at each of the `tears`
+/// whether they do or not, from the deeper of the bends' tangent lines (a tear's, as far before it
+/// as it asks) out to the nearer of their flanges' far edges.
 pub(crate) fn junction_slits(sheet: &Sheet, dev: &Development, junctions: &[[usize; 2]], tears: &[([usize; 2], f64)]) -> Vec<[Vec2; 2]> {
     let mut out = Vec::new();
     for &pair in junctions {
         let tear = tears.iter().find(|(p, _)| *p == pair).map(|(_, depth)| *depth);
         let Some(j) = junction_of(sheet, dev, pair) else { continue };
-        if !j.opposite && tear.is_none() {
+        if j.alike && tear.is_none() {
             continue;
         }
         if j.reach > 1e-9 {
@@ -98,6 +111,38 @@ pub(crate) fn junction_slits(sheet: &Sheet, dev: &Development, junctions: &[[usi
         }
     }
     out
+}
+
+/// Where the flat `dev` of `sheet` is cut between bends that stand side by side on one panel
+/// without being a junction of `junctions`, such as two flanges made on one edge by separate
+/// features (#45399): where one bend ends on the line the next one starts on, and the two differ,
+/// from the deeper of their tangent lines out to the nearer of their flanges' far edges. The
+/// sheet records no such pair, so each is found where the bends lie in the flat.
+pub(crate) fn beside_slits(sheet: &Sheet, dev: &Development, junctions: &[[usize; 2]]) -> Vec<[Vec2; 2]> {
+    // Each bend: its joint, the panel it stands on, and its zone's ends there and at its flange. An
+    // end beside a slanted side of the plate leans with it, so only the two ends that meet count.
+    let bends: Vec<(usize, usize, [[Vec2; 2]; 2])> = dev
+        .zones
+        .iter()
+        .filter_map(|z| {
+            let joint = sheet.joints.get(z.joint)?;
+            matches!(joint.kind, JointKind::Bend(_)).then_some((z.joint, joint.a.panel, [z.near, z.far]))
+        })
+        .collect();
+    let mut found = Vec::new();
+    for &(ends, parent, x) in &bends {
+        for &(starts, other, y) in &bends {
+            let meet = ends != starts && parent == other && !junctions.contains(&[ends, starts]) && zones_meet(x, y, ON_LINE);
+            if meet
+                && let Some(j) = junction_of(sheet, dev, [ends, starts])
+                && !j.alike
+                && j.reach > 1e-9
+            {
+                found.push(junction_slit(j.origin, j.n, j.reach, 0.0));
+            }
+        }
+    }
+    found
 }
 
 impl SurfaceSheet {

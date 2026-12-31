@@ -5397,10 +5397,10 @@ pub struct SurfaceSheet {
     /// [`SurfaceSheet::profile_flange_on`]): the joint and the end, as `kept_ends` has them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub leaning: Vec<(usize, bool)>,
-    /// Where the flat is cut along a junction of a split edge whose two stretches bend to opposite
-    /// sides (see [`SurfaceSheet::junctions`]), as last laid out: each `[start, end]` in the flat,
-    /// from the deeper of the two bends' lines on the panel they stand on out to the nearer of
-    /// their flanges' far edges. The cut has no width: the flat's material (`regions`) is the same
+    /// Where the flat is cut along a junction of a split edge whose two stretches bend differently
+    /// (see [`SurfaceSheet::junctions`]), or between two such flanges side by side on one edge, as
+    /// last laid out: each `[start, end]` in the flat, from the deeper of the two bends' lines on
+    /// the panel they stand on out to the nearer of their flanges' far edges. The cut has no width: the flat's material (`regions`) is the same
     /// either side of it, and the two stretches part along it, as they do folded. Also the cuts
     /// along the sides of a flange in a hole that lie along the hole's, with no relief between.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -7292,11 +7292,16 @@ impl SurfaceSheet {
             })
             .collect();
         self.regions = regions;
-        self.slits = crate::sheet_surface_junction::junction_slits(&self.sheet, dev, &self.junctions, &self.junction_tears)
+        let mut cuts: Vec<[Vec2; 2]> = crate::sheet_surface_junction::junction_slits(&self.sheet, dev, &self.junctions, &self.junction_tears)
             .into_iter()
             .chain(tear_slits(&self.sheet, dev, &self.torn, self.reliefs.depth))
+            .chain(crate::sheet_surface_junction::beside_slits(&self.sheet, dev, &self.junctions))
             .flat_map(|s| in_material(&self.regions, s))
             .collect();
+        // Two flanges side by side can each be torn along the line they meet on: one line is one cut,
+        // never two on top of each other. Joining takes the last cut first, so this keeps their order.
+        cuts.reverse();
+        self.slits = solidcraft_feature_sheet_metal::flat::join_stretches(cuts);
         self.rolls = self.sheet.panels.iter().filter(|p| p.surface != Surface::Plane).count();
         self.roll_lines =
             if self.rolls > 0 { roll_lines(&self.sheet, &fold_onto(&self.sheet, dev, &self.places)?, &self.regions) } else { Vec::new() };
