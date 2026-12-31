@@ -1110,6 +1110,7 @@ fn a_box_over_an_outline_takes_every_corner_once() {
         h.app.run("sketch.line", json!({"points": outline, "closed": true})).unwrap();
         h.app.run("sketch.circle.center", json!({"center":[-44,-14],"radius":2})).unwrap();
         h.settle();
+        h.step(&json!({"call":"ui.view","params":{"view":"top"}})).unwrap();
         // Keep the box left of the floating window.
         h.step(&json!({"call":"ui.camera","params":{"target":[-15,0,0],"distance":150}})).unwrap();
         let (undo, before) = (h.app.session.undo.len(), sketch_curves(&h).len());
@@ -1154,6 +1155,21 @@ fn points_picked_with_lines_add_only_their_own_corners() {
         // One line with both its ends: only the end that is a corner.
         let one: Vec<_> = sides(&["a"]).into_iter().chain([point("a.start"), point("a.end")]).collect();
         assert_eq!(corners(&one).as_array().map(Vec::len), Some(1), "{k:?}");
+        // Two lines that share no end, with a loose end: the same as the two lines alone.
+        let apart = sides(&["a", "c"]);
+        let with_loose: Vec<_> = apart.iter().cloned().chain([point("a.start")]).collect();
+        assert_eq!(corner_commands(&h, &k, &with_loose), corner_commands(&h, &k, &apart), "{k:?}");
+    }
+    // With one corner rounded before, a box over everything takes the two that are left.
+    h.app.run("sketch.fillet", json!({"points":["b.end"],"radius":3})).unwrap();
+    let everything: Vec<_> = {
+        let st = h.app.session.world_state().unwrap();
+        let sk = &st.sketch(h.app.session.active_sketch.unwrap()).unwrap().sketch;
+        sk.curves.iter().map(|c| curve_sel(&c.id)).chain(sk.points.iter().map(|p| point(&p.id))).collect()
+    };
+    for k in [corner_mod(false, 0, false), corner_mod(true, 0, false)] {
+        let params = corner_commands(&h, &k, &everything).unwrap().remove(0).1;
+        assert_eq!(params["points"].as_array().map(Vec::len), Some(2), "{k:?}: {params}");
     }
 }
 
