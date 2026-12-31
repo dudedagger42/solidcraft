@@ -1188,6 +1188,23 @@ mod tests {
         assert_eq!(where_now(&h.app).first(), Some(&"SKETCH"), "without the preference the sketch is global");
     }
 
+    /// `find_commands` does not cover plugins' commands, so the list of what it searches leaves their
+    /// workspaces out, also while one is shown.
+    #[test]
+    fn a_plugins_workspace_is_not_listed_with_the_addins() {
+        let mut h = crate::scenario::Harness::new();
+        crate::plugin_workspaces::discovered(&mut h.app, &[workspace_plugin()]);
+        for workspace in ["design", "plugin:manufacture/cam"] {
+            enter(&mut h.app, workspace).unwrap();
+            let (request, _reply) = solidcraft_control::ControlRequest::new("engine.execute", json!({"command": "workspace.list"}));
+            share_catalog(&mut h.app, None, &request);
+            let listed = h.app.run("workspace.list", json!({})).unwrap();
+            let ids: Vec<&str> = listed["workspaces"].as_array().unwrap().iter().filter_map(|w| w["id"].as_str()).collect();
+            assert!(ids.starts_with(&["design", "drawing", "render"]), "{ids:?}");
+            assert!(!ids.iter().any(|id| id.starts_with("plugin:")), "{ids:?}");
+        }
+    }
+
     #[test]
     fn plugin_workspace_switcher_entry_uses_the_shared_command_and_live_enablement() {
         let mut h = crate::scenario::Harness::new();
