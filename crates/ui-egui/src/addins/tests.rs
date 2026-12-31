@@ -884,6 +884,19 @@ fn a_call_of_an_addin_always_ends() {
     assert_eq!(answer(&mut h, &reply)["cancelled"], true);
     pump(&mut h, |h| !h.app.addins.running["echo"].asked_work());
 
+    // Stop in the Assistant ends the turn that asked, which its own request does not say.
+    let turn = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let (mut asked, reply) = solidcraft_control::ControlRequest::new("engine.execute", json!({"command": "echo.wait"}));
+    asked.chat_turn = Some(turn.clone());
+    let ctx = h.ctx.clone();
+    assert!(intercept(&mut h.app, &ctx, asked, true).is_none());
+    pump(&mut h, |h| h.app.addins.running["echo"].asked_work());
+    assert!(reply.try_recv().is_err(), "it works on");
+    turn.store(false, std::sync::atomic::Ordering::Relaxed);
+    let stopped = answer(&mut h, &reply);
+    assert!(stopped["ok"] == false && stopped["error"].as_str().unwrap().contains("turn ended"), "{stopped}");
+    pump(&mut h, |h| !h.app.addins.running["echo"].asked_work());
+
     let (_, reply) = request(&mut h, "engine.execute", json!({"command": "echo.wait"}));
     stop(&mut h.app, "echo");
     let ended = answer(&mut h, &reply);

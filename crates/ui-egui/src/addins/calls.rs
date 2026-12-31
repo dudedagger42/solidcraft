@@ -66,6 +66,8 @@ impl Caller {
             let error =
                 format!("stopped: `{}` was cancelled (control.cancel); the add-in was told to stop, and what it did until then stays", self.id);
             self.reply(json!({"ok": false, "cancelled": true, "error": error}));
+        } else if self.request.as_ref().is_some_and(|request| crate::control::chat_turn_cancelled(request.chat_turn.as_deref())) {
+            self.refuse("stopped: the Assistant's turn ended; the add-in was told to stop, and what it did until then stays");
         } else if self.heard.elapsed() >= SILENT_FOR {
             self.refuse(&format!("the add-in said nothing for {} minutes, so it was told to stop", SILENT_FOR.as_secs() / 60));
         }
