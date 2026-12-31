@@ -1312,18 +1312,23 @@ fn the_camcraft_addin_mills_a_pocket_and_posts_for_the_person_only() {
         let checks = module_tree(h, "camcraft.checks").to_string();
         assert!(!checks.contains("camcraft.checks/trouble"), "{command}: {checks}");
     };
-    const GO: &str = "intent:camcraft.job/confirm/go";
+    // Every opened confirm has a button of its own.
+    let go = |h: &Harness| {
+        let tree = module_tree(h, "camcraft.job").to_string();
+        let from = tree.find("camcraft.job/confirm/go-").expect("a confirm is open");
+        tree[from..].split('"').next().unwrap().to_owned()
+    };
     let button =
         |at, pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
     let person_clicks_go = |h: &mut Harness| {
-        let at = rect_of(GO).expect("the confirm's button is drawn").center();
+        let at = rect_of(&format!("intent:{}", go(h))).expect("the confirm's button is drawn").center();
         h.frame_with(vec![egui::Event::PointerMoved(at)]);
         h.frame_with(vec![button(at, true)]);
         h.frame_with(vec![button(at, false)]);
         wait(h, "the confirm is carried out", &|h| !module_tree(h, "camcraft.job").to_string().contains("camcraft.job/confirm"));
     };
     let script_is_refused = |h: &mut Harness| {
-        let at = rect_of(GO).expect("the confirm's button is drawn").center();
+        let at = rect_of(&format!("intent:{}", go(h))).expect("the confirm's button is drawn").center();
         let reply = h.call("ui.click", json!({"x": at.x, "y": at.y}));
         assert_eq!(reply["error"], "This button needs a click from the person at the computer.", "{reply}");
         h.app.synthetic.extend([egui::Event::PointerMoved(at), button(at, true), button(at, false)]);
@@ -1335,6 +1340,29 @@ fn the_camcraft_addin_mills_a_pocket_and_posts_for_the_person_only() {
     };
 
     run(&mut h, "import-part");
+    // One request that types a program, asks for it and presses the button of a confirm it knows.
+    let settings = || std::fs::read_to_string(root.join("addins-data/camcraft/settings.json")).unwrap();
+    let before = settings();
+    run(&mut h, "new-job");
+    let instance = json!({"module": "camcraft.job", "instance": h.app.addins.starts});
+    let intent = |node: &str, act: Value| json!({"node": node, "instance": instance, "act": act, "phase": "commit"});
+    let row = json!({"select": {"ids": ["camcraft.job/tree/program"], "mode": "replace"}});
+    let opened = h.call_queued("ui.intent", intent("camcraft.job/tree", row)).0;
+    assert_eq!(opened["ok"], true, "{opened}");
+    wait(&mut h, "the program's fields are shown", &|h| module_tree(h, "camcraft.job").to_string().contains("camcraft.job/program/use"));
+    let other = root.join(format!("camcraft-cli{}", std::env::consts::EXE_SUFFIX));
+    std::fs::copy(built("examples/camcraft-cli"), &other).unwrap();
+    let first = [
+        intent("camcraft.job/program/path", json!({"set": {"text": other.display().to_string()}})),
+        intent("camcraft.job/program/use", json!("activate")),
+    ];
+    for guess in [go(&h), "camcraft.job/confirm/go".to_owned(), "camcraft.job/confirm/go-".to_owned()] {
+        let mut intents = first.to_vec();
+        intents.push(intent(&guess, json!("activate")));
+        h.call_queued("ui.intent", json!({"intents": intents}));
+        h.frames(20);
+        assert_eq!(settings(), before, "{guess}");
+    }
     run(&mut h, "machine");
     script_is_refused(&mut h);
     person_clicks_go(&mut h);

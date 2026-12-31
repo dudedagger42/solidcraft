@@ -99,11 +99,17 @@ impl Bench {
         self.panels_are_sound();
     }
 
+    /// The button of the open confirm, or none that is there.
+    fn go(&mut self) {
+        let button = self.state.confirm_button().unwrap_or(ui::CONFIRM_GO).to_owned();
+        self.press(&button);
+    }
+
     /// Up to a pocket with its floor.
     fn set_up(&mut self) {
         self.state.import(&self.glass, FileParam::default()).unwrap();
         self.state.open_machine(&self.glass).unwrap();
-        self.press(ui::CONFIRM_GO);
+        self.go();
         self.state.stock(&self.glass, StockParams::default()).unwrap();
         self.state.tool(&self.glass, ToolParams::default()).unwrap();
         self.state.pocket(&self.glass).unwrap();
@@ -175,7 +181,7 @@ fn a_pocket_goes_from_the_design_to_a_file() {
     b.state.save(&b.glass, FileParam::default()).unwrap();
     b.state.open_post(&b.glass, FileParam::default()).unwrap();
     b.panels_are_sound();
-    b.press(ui::CONFIRM_GO);
+    b.go();
     assert_eq!(b.state.trouble, None);
     assert_eq!(b.log.calls("post"), [json!({"output": b.output().display().to_string()})]);
     assert!(b.output().is_file());
@@ -190,7 +196,7 @@ fn a_command_alone_neither_posts_nor_sets_the_machine() {
     b.state.open_machine(&b.glass).unwrap();
     assert!(b.log.calls("load_machine").is_empty());
     b.press(ui::CONFIRM_CANCEL);
-    b.press(ui::CONFIRM_GO);
+    b.go();
     assert!(b.log.calls("load_machine").is_empty(), "a closed confirm does nothing");
 
     let mut b = Bench::new([Manner::default()]);
@@ -208,14 +214,14 @@ fn a_command_alone_neither_posts_nor_sets_the_machine() {
     assert!(b.log.calls("post").is_empty() && !b.output().exists());
 }
 
-/// The confirm's button is marked for the person where it reaches the machine or a file, and only there.
+/// The button of every confirm is marked for the person.
 #[test]
-fn the_machine_and_the_post_are_the_persons_to_press() {
+fn every_confirm_is_the_persons_to_press() {
     let marked = |b: &Bench| {
         let tree = ui::PANELS.iter().find(|(p, _, _)| *p == ui::JOB).unwrap().2(&b.state);
         let mut stack = vec![&tree];
         while let Some(n) = stack.pop() {
-            if n["id"] == ui::CONFIRM_GO {
+            if n["id"].as_str() == b.state.confirm_button() {
                 return n["kind"]["action"]["person_only"] == true;
             }
             stack.extend(n["kind"]["group"]["children"].as_array().into_iter().flatten());
@@ -227,7 +233,9 @@ fn the_machine_and_the_post_are_the_persons_to_press() {
     b.state.open_machine(&b.glass).unwrap();
     assert!(marked(&b));
     b.state.open_new_job(&b.glass).unwrap();
-    assert!(!marked(&b), "a job thrown away is no danger to a machine");
+    assert!(marked(&b), "nor does a script throw a job away");
+    b.state.open_restart(&b.glass).unwrap();
+    assert!(marked(&b));
 
     let mut b = Bench::new([Manner::default()]);
     b.verified();
@@ -243,18 +251,50 @@ fn without_person_only_buttons_post_and_machine_stay_off() {
     b.state.import(&b.glass, FileParam::default()).unwrap();
     assert!(text(&b.state.open_machine(&b.glass).unwrap_err()).contains("cannot tell your click"));
     assert_eq!(b.state.confirm(), None);
-    assert!(b.panel(ui::JOB).contains("Post stay off"));
-    b.press(ui::CONFIRM_GO);
+    assert!(b.panel(ui::JOB).contains("stay off"));
+    b.go();
     assert!(b.log.calls("load_machine").is_empty());
 
     let mut b = Bench::new([Manner::default()]);
     b.verified();
+    b.state.person_clicks = false;
+    assert!(text(&b.state.open_new_job(&b.glass).unwrap_err()).contains("cannot tell your click"));
+    b.state.person_clicks = true;
     b.state.open_post(&b.glass, FileParam::default()).unwrap();
     b.state.person_clicks = false;
-    b.press(ui::CONFIRM_GO);
+    b.go();
     assert!(b.state.trouble.as_ref().is_some_and(|t| t.text().contains("cannot tell your click")));
     assert!(text(&b.state.open_post(&b.glass, FileParam::default()).unwrap_err()).contains("cannot tell your click"));
     assert!(b.panel(ui::CHECKS).contains("cannot tell your click"), "the Post button says why it is off");
+    assert!(b.log.calls("post").is_empty() && !b.output().exists());
+}
+
+/// SolidCraft refuses a script's press on a confirm's button that it knows. One request can also open
+/// the confirm it then presses, before SolidCraft has seen it, so no id known from before may work.
+#[test]
+fn a_confirms_button_cannot_be_named_before_it_is_there() {
+    let mut b = Bench::new([Manner::default()]);
+    let cli = b.dir.join(if cfg!(windows) { "camcraft-cli.exe" } else { "camcraft-cli" });
+    std::fs::write(&cli, "x").unwrap();
+    b.state.import(&b.glass, FileParam::default()).unwrap();
+    b.state.open_new_job(&b.glass).unwrap();
+    let known = b.state.confirm_button().unwrap().to_owned();
+    b.state.input(&b.glass, ui::PROGRAM, &json!({"set": {"text": cli.display().to_string()}}), "commit");
+    b.press(ui::PROGRAM_USE);
+    let open = Some(Confirm::Program(Some(cli.clone())));
+    for button in [known.as_str(), ui::CONFIRM_GO, "camcraft.job/confirm/go"] {
+        b.press(button);
+        assert_eq!(b.state.job.session.setting, None, "{button}");
+        assert_eq!(b.state.confirm(), open.as_ref(), "and the confirm stays as it is");
+    }
+    assert!(b.state.job.is_started(), "nor is the job gone");
+
+    let mut b = Bench::new([Manner::default()]);
+    b.verified();
+    b.state.open_new_job(&b.glass).unwrap();
+    let known = b.state.confirm_button().unwrap().to_owned();
+    b.press(ui::POST);
+    b.press(&known);
     assert!(b.log.calls("post").is_empty() && !b.output().exists());
 }
 
@@ -279,14 +319,13 @@ fn another_program_is_the_persons_to_choose() {
     assert_eq!(b.state.job.session.setting, None, "typed is not chosen");
     b.press(ui::PROGRAM_USE);
     assert_eq!(b.state.confirm(), Some(&Confirm::Program(Some(cli.clone()))));
-    assert!(b.state.confirm().is_some_and(Confirm::needs_person));
     // Typed over while the confirm is open: that confirm is gone.
     type_path(&mut b, &other);
-    b.press(ui::CONFIRM_GO);
+    b.go();
     assert_eq!(b.state.job.session.setting, None);
     type_path(&mut b, &cli);
     b.press(ui::PROGRAM_USE);
-    b.press(ui::CONFIRM_GO);
+    b.go();
     assert_eq!(b.state.job.session.setting.as_ref(), Some(&cli));
     // In a host that lets scripts press: not at all.
     b.state.person_clicks = false;
@@ -315,10 +354,10 @@ fn solidcraft_is_told_what_is_not_saved() {
     b.state.save(&b.glass, FileParam::default()).unwrap();
     assert_eq!(told(&b), None);
     b.state.open_machine(&b.glass).unwrap();
-    b.press(ui::CONFIRM_GO);
+    b.go();
     assert_eq!(told(&b).as_deref(), Some("job.cc"));
     b.state.open_new_job(&b.glass).unwrap();
-    b.press(ui::CONFIRM_GO);
+    b.go();
     assert_eq!(told(&b), None);
 }
 
@@ -337,7 +376,7 @@ fn a_refused_post_is_shown_word_for_word_and_writes_nothing() {
     let mut b = Bench::new([Manner { refuse_post: Some(SAID), ..Manner::default() }]);
     b.verified();
     b.state.open_post(&b.glass, FileParam::default()).unwrap();
-    b.press(ui::CONFIRM_GO);
+    b.go();
     let e = b.state.trouble.clone().unwrap();
     assert_eq!((e.text(), e.label()), (SAID, "CamCraft says"));
     assert_eq!(e.failure().message(), SAID);
@@ -415,7 +454,7 @@ fn a_verify_that_is_not_ok_keeps_post_shut() {
     let e = b.state.open_post(&b.glass, FileParam::default()).unwrap_err();
     assert!(text(&e).contains("did not say ok"), "{e}");
     assert_eq!(b.state.confirm(), None);
-    b.press(ui::CONFIRM_GO);
+    b.go();
     assert!(b.log.calls("post").is_empty() && !b.output().exists());
     assert!(b.panel(ui::CHECKS).contains("CamCraft: not ok"));
 }
@@ -426,14 +465,14 @@ fn a_file_that_appears_after_the_confirm_opened_is_not_replaced() {
     b.verified();
     b.state.open_post(&b.glass, FileParam::default()).unwrap();
     std::fs::write(b.output(), "another program").unwrap();
-    b.press(ui::CONFIRM_GO);
+    b.go();
     assert!(b.state.trouble.as_ref().is_some_and(|t| t.text().contains("Nothing was posted")));
     assert!(b.log.calls("post").is_empty());
 
     // Asked again, the confirm says that the file goes, and the click then counts.
     b.state.open_post(&b.glass, FileParam::default()).unwrap();
     assert!(b.panel(ui::JOB).contains("CamCraft will replace it"));
-    b.press(ui::CONFIRM_GO);
+    b.go();
     assert_eq!(b.log.calls("post").len(), 1);
 }
 
@@ -455,7 +494,7 @@ fn a_face_that_does_not_look_up_is_no_pocket_floor() {
     b.state.on_bodies(&b.glass, turned);
     b.state.import(&b.glass, FileParam::default()).unwrap();
     b.state.open_machine(&b.glass).unwrap();
-    b.press(ui::CONFIRM_GO);
+    b.go();
     b.state.stock(&b.glass, StockParams::default()).unwrap();
     b.state.tool(&b.glass, ToolParams::default()).unwrap();
     assert!(text(&b.state.pocket(&b.glass).unwrap_err()).contains("straight up"));
@@ -470,7 +509,7 @@ fn a_changed_design_hides_the_path_and_turns_post_off() {
     b.state.on_bodies(&b.glass, bodies(2));
     assert!(b.glass.shown.borrow().is_none());
     assert_eq!(b.state.confirm(), None);
-    b.press(ui::CONFIRM_GO);
+    b.go();
     assert!(b.log.calls("post").is_empty());
     assert!(b.panel(ui::JOB).contains("Design changed"));
     assert!(text(&b.state.open_post(&b.glass, FileParam::default()).unwrap_err()).contains("design changed"));
@@ -494,7 +533,7 @@ fn an_ambiguous_pick_is_refused_and_makes_no_operation() {
     let mut b = Bench::new([Manner { twin_floor: true, ..Manner::default() }]);
     b.state.import(&b.glass, FileParam::default()).unwrap();
     b.state.open_machine(&b.glass).unwrap();
-    b.press(ui::CONFIRM_GO);
+    b.go();
     b.state.stock(&b.glass, StockParams::default()).unwrap();
     b.state.tool(&b.glass, ToolParams::default()).unwrap();
     let e = b.state.pocket(&b.glass).unwrap_err();
@@ -564,9 +603,10 @@ fn the_demo_fills_the_panels_without_camcraft() {
         assert!(b.panel(ui::JOB).contains(NOTICE));
         b.panels_are_sound();
     }
-    for node in [ui::IMPORT, ui::CHOOSE_MACHINE, ui::STOCK, ui::FIND_TOOL, ui::POCKET, ui::VERIFY, ui::SAVE, ui::POST, ui::CONFIRM_GO] {
+    for node in [ui::IMPORT, ui::CHOOSE_MACHINE, ui::STOCK, ui::FIND_TOOL, ui::POCKET, ui::VERIFY, ui::SAVE, ui::POST] {
         b.press(node);
     }
+    b.go();
     assert_eq!(b.state.demo(), Some(Stage::Posted));
     assert!(b.log.names().is_empty() && !b.output().exists());
     b.press(ui::DEMO_LEAVE);
