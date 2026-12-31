@@ -105,3 +105,25 @@ fn a_pierced_curve_in_a_moved_component_is_read_where_the_component_puts_it() {
     let p = point(&run(&mut s, "sketch.inspect", json!({"sketch": pierced})), "p1");
     assert!((p["at"][0].as_f64().unwrap() - 55.0).abs() < 1e-9, "after the rebuild: {p}");
 }
+
+/// A curve of a part whose move is not captured is pierced where the part is shown, and the stored
+/// point stays there when the sketch is edited further (#45727): x = 55 for the line at the part's
+/// x = 5.
+#[test]
+fn a_pierced_curve_of_a_part_with_a_pending_move_is_read_where_the_part_is_shown() {
+    let mut s = crate::session();
+    run(&mut s, "component.create", json!({"name": "Part", "grounded": false, "activate": true}));
+    let other = other_sketch(&mut s);
+    run(&mut s, "component.activate", json!({"component": "root"}));
+    run(&mut s, "occurrence.move", json!({"occurrence": "Part:1", "translate": [50, 0, 0], "capture": false}));
+    let pierced = run(&mut s, "sketch.create", json!({"plane": "XY"}))["sketch"].as_u64().unwrap();
+    run(&mut s, "sketch.point", json!({"point": [20, 20], "id": "p1"}));
+    run(&mut s, "sketch.constraint.pierce", json!({"point": "p1", "curve": {"sketch": other, "curve": "l1"}}));
+    let check = |s: &Session, what: &str| {
+        let at = s.doc.sketch(pierced).unwrap().points.iter().find(|p| p.id == "p1").unwrap().pos;
+        assert!((at.x - 55.0).abs() < 1e-9 && at.y.abs() < 1e-9, "{what}: {at:?}");
+    };
+    check(&s, "as made");
+    run(&mut s, "sketch.line", json!({"points": [[200, 200], [210, 200]]}));
+    check(&s, "after an edit");
+}
