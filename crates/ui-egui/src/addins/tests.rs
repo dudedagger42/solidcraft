@@ -472,7 +472,8 @@ fn an_addin_this_build_comes_with_needs_no_switch() {
     let dir = install_real(&root);
     let list = |dir: &Path| {
         let mut manifest: Value = serde_json::from_slice(&std::fs::read(dir.join("addin.json")).unwrap()).unwrap();
-        manifest["files"] = serde_json::to_value(craft_addin_host::trust::manifest_files(dir).unwrap()).unwrap();
+        let files = craft_addin_host::trust::manifest_files(dir).unwrap();
+        manifest["files"] = files.iter().map(|f| json!({"path": f.path, "sha256": f.sha256})).collect();
         let bytes = serde_json::to_vec_pretty(&manifest).unwrap();
         std::fs::write(dir.join("addin.json"), &bytes).unwrap();
         craft_addin_host::craft_channel::auth::to_hex(&<sha2::Sha256 as sha2::Digest>::digest(&bytes))
