@@ -692,6 +692,7 @@ fn sync_doc_inner(
     let fail = |e: solidcraft_doc::DocError| EngineError::Other(format!("{top_name}: {e}"));
     fits_doc(d, top, source, keep)?;
     let kept = d.links.get(&top).and_then(|link| link.tree.clone()).unwrap_or_default();
+    let images = images_inside(d, top, as_it_was.or(state));
     let asked = keep.flexible_in(d, top);
     // Said also when no joint can be carried any more, which leaves the occurrence rigid.
     let uncarried = if asked.is_empty() { Vec::new() } else { source.uncarried_warnings(&top_name, top) };
@@ -1095,6 +1096,13 @@ fn sync_doc_inner(
         changed = true;
         d.assembly.joints.iter().filter(|j| !recorded.contains(&j.id)).map(|j| (j.id, j.name.clone())).collect()
     };
+    // The images the link brought are not the lost component's: they wait in the linked one, where
+    // they were, until they get their place in the design again.
+    for (id, plane) in images {
+        if let Some(image) = d.canvases.iter_mut().find(|c| c.id == id && lost.contains(&c.component)) {
+            (image.component, image.plane) = (top, solidcraft_doc::PlaneRef::Custom { plane });
+        }
+    }
     let mut gone_joints = d.remove_occurrences(&gone_placed);
     if !lost.is_empty() {
         gone_joints.extend(d.remove_component_trees(&lost).map_err(fail)?.joints);
@@ -1441,6 +1449,34 @@ impl JointNames {
         }
         base
     }
+}
+
+/// The images link `top` brought that are in a component it keeps, each with its plane in the linked
+/// component's frame, for one whose component goes. `shown` is the model their faces are found in;
+/// a face that is not there leaves the image where it was put on it.
+fn images_inside(d: &Document, top: u64, shown: Option<&ModelState>) -> Vec<(solidcraft_doc::ids::ObjectId, cad_values::Plane)> {
+    let Some(link) = d.links.get(&top) else { return Vec::new() };
+    let Some(tree) = &link.tree else { return Vec::new() };
+    let kept: BTreeSet<u64> = tree.components.values().copied().collect();
+    let brought: BTreeSet<_> = link.canvases.iter().flatten().map(|(_, here)| *here).collect();
+    let mut images = d.canvases.iter().filter(|c| kept.contains(&c.component) && brought.contains(&c.id)).peekable();
+    if images.peek().is_none() {
+        return Vec::new();
+    }
+    let values = d.param_values().0;
+    let none = ModelState::default();
+    let state = shown.unwrap_or(&none);
+    let place = |c: &solidcraft_doc::canvas::Canvas| {
+        let plane = d.canvas_plane_local(&values, c, state).ok().or_else(|| {
+            let mut root = &c.plane;
+            while let solidcraft_doc::PlaneRef::Flipped { base, .. } | solidcraft_doc::PlaneRef::Offset { base, .. } = root {
+                root = base;
+            }
+            if let solidcraft_doc::PlaneRef::Face { plane, .. } = root { Some(*plane) } else { None }
+        })?;
+        Some((c.id, solidcraft_doc::map_plane(&d.component_transform_in(c.component, top), &plane)?))
+    };
+    images.filter_map(place).collect()
 }
 
 /// Remove joints, with the motion links and motion study keys that name them and their places
