@@ -1110,7 +1110,7 @@ fn the_camcraft_addin_mills_a_pocket_and_posts_for_the_person_only() {
     }
     std::fs::copy(source.join("addin.json"), root.join("addins/camcraft/addin.json")).unwrap();
     std::fs::copy(built("camcraft-addin"), root.join("addins/camcraft").join(program)).unwrap();
-    let setting = json!({"camcraft_cli": built("examples/camcraft-cli")});
+    let setting = json!({"allowed_program": built("examples/camcraft-cli")});
     std::fs::write(root.join("addins-data/camcraft/settings.json"), setting.to_string()).unwrap();
     std::fs::write(root.join("plate.step"), "the stand-in does not read it").unwrap();
 

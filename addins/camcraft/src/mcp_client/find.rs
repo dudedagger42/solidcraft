@@ -58,14 +58,16 @@ impl Places {
 /// The program to start.
 pub fn find(setting: Option<&Path>, places: &Places) -> Result<PathBuf, Trouble> {
     if let Some(p) = setting {
-        return check_setting(p, &places.os);
+        return check(p, places);
     }
     places.candidates().into_iter().find(|p| p.is_file()).ok_or_else(|| {
         Trouble::ours("CamCraft was not found on this PC. Install CamCraft 0.34 or newer, or type the path of its camcraft-cli program in the CamCraft job panel.")
     })
 }
 
-fn check_setting(p: &Path, os: &str) -> Result<PathBuf, Trouble> {
+/// Whether the user's own path can be CamCraft's command-line program: by its name, as nothing can be
+/// asked of it before it runs ([`super::Client::start`] then checks what it answers).
+pub fn check(p: &Path, places: &Places) -> Result<PathBuf, Trouble> {
     let shown = p.display();
     if !p.is_absolute() {
         return Err(Trouble::ours(format!("The CamCraft path in the settings is not a full path: {shown}")));
@@ -73,9 +75,10 @@ fn check_setting(p: &Path, os: &str) -> Result<PathBuf, Trouble> {
     if !p.is_file() {
         return Err(Trouble::ours(format!("There is no program at the CamCraft path in the settings: {shown}")));
     }
-    // A .bat or .cmd would start a shell.
-    if os == "windows" && !p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) {
-        return Err(Trouble::ours(format!("The CamCraft path in the settings must name camcraft-cli.exe: {shown}")));
+    let name = places.file_name();
+    let named = p.file_name().and_then(|n| n.to_str()).is_some_and(|n| if places.os == "windows" { n.eq_ignore_ascii_case(name) } else { n == name });
+    if !named {
+        return Err(Trouble::ours(format!("The CamCraft path must name {name}: {shown}")));
     }
     Ok(p.to_owned())
 }
@@ -103,6 +106,22 @@ mod tests {
         assert!(e.text().contains("There is no program"), "{e}");
         let e = find(Some(Path::new("camcraft-cli.exe")), &Places::here()).unwrap_err();
         assert!(e.text().contains("not a full path"), "{e}");
+    }
+
+    #[test]
+    fn only_camcrafts_own_program_name_is_taken() {
+        let dir = std::env::temp_dir().join(format!("camcraft-addin-names-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let windows = Places { os: "windows".into(), ..Places::default() };
+        for name in ["CamCraft-CLI.exe", "other.exe", "camcraft-cli.bat", "camcraft-cli"] {
+            std::fs::write(dir.join(name), "x").unwrap();
+        }
+        assert!(check(&dir.join("CamCraft-CLI.exe"), &windows).is_ok());
+        for name in ["other.exe", "camcraft-cli.bat", "camcraft-cli"] {
+            assert!(check(&dir.join(name), &windows).unwrap_err().text().contains("must name camcraft-cli.exe"), "{name}");
+        }
+        assert!(check(&dir.join("camcraft-cli"), &Places { os: "linux".into(), ..Places::default() }).is_ok());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

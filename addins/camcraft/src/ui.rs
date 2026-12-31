@@ -40,6 +40,7 @@ pub const ADD_TOOL: &str = "camcraft.job/tool/add";
 pub const JOB_FILE: &str = "camcraft.job/save/file";
 pub const SAVE: &str = "camcraft.job/save/save";
 pub const PROGRAM: &str = "camcraft.job/program/path";
+pub const PROGRAM_USE: &str = "camcraft.job/program/use";
 pub const POCKET: &str = "camcraft.operation/pick/use";
 /// Followed by CamCraft's name of the setting.
 pub const SETTING: &str = "camcraft.operation/settings/";
@@ -239,9 +240,10 @@ fn job_file(s: &State) -> Value {
 }
 
 fn program(s: &State) -> Value {
+    let chosen = s.job.session.setting.as_ref().map(|p| p.display().to_string());
     let (place, version) = match &s.job.session.program {
         Some((p, v)) => (p.as_str(), v.as_str()),
-        None => ("Starts with the first step", "Not known yet"),
+        None => (chosen.as_deref().unwrap_or("The installed one, looked for at the first step"), "Not known yet"),
     };
     node::section(
         "camcraft.job/program",
@@ -250,6 +252,7 @@ fn program(s: &State) -> Value {
             node::readout("camcraft.job/program/place", "Program", place),
             node::readout("camcraft.job/program/version", "Version", version),
             node::text_field(PROGRAM, "Path of camcraft-cli (empty: find it)", &s.form.program, s.form.revision),
+            node::action(PROGRAM_USE, "Use this program...", "camcraft.program", s.before_person()),
         ],
     )
 }
@@ -272,6 +275,18 @@ fn confirm(s: &State) -> Option<Value> {
             "Restart CamCraft?",
             vec![node::body(&at("text"), "The CamCraft job is not saved, or changed since. What is not saved will be gone.")],
             "Restart CamCraft",
+        ),
+        Confirm::Program(path) => (
+            "Start this program as CamCraft?",
+            vec![
+                node::readout(
+                    &at("program"),
+                    "Program",
+                    &path.as_ref().map_or_else(|| "The installed CamCraft".to_owned(), |p| p.display().to_string()),
+                ),
+                node::body(&at("text"), "It can do what you can do on this PC. It is used from CamCraft's next start on, and kept."),
+            ],
+            "Use it",
         ),
         Confirm::Post(p) => {
             let mut rows = vec![

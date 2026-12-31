@@ -18,6 +18,8 @@ use child::{Link, Owner};
 use wire::{FromChild, Message};
 
 const PROTOCOL: &str = "2025-06-18";
+/// What CamCraft calls itself in its answer to `initialize`.
+const SERVER: &str = "camcraft";
 /// How often a waiting call looks at Stop.
 const POLL: Duration = Duration::from_millis(50);
 const TICK: Duration = Duration::from_secs(1);
@@ -82,6 +84,11 @@ impl Client {
             "clientInfo": { "name": "camcraft-addin", "version": env!("CARGO_PKG_VERSION") },
         });
         let info = c.request("initialize", hello, &wait, false)?;
+        let name = info.get("serverInfo").and_then(|s| s.get("name")).and_then(Value::as_str).unwrap_or("nothing");
+        if name != SERVER {
+            let name: String = name.chars().take(60).collect();
+            return Err(Trouble::ours(format!("The program at {place} is not CamCraft: it calls itself \"{name}\". It was ended.")));
+        }
         c.version = info.get("serverInfo").and_then(|s| s.get("version")).and_then(Value::as_str).unwrap_or("unknown").chars().take(60).collect();
         c.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
         let list = c.request("tools/list", json!({}), &wait, false)?;
