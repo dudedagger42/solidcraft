@@ -1,0 +1,1 @@
+split: a face split right along an edge it already had (the seam of a round face) keeps its pieces apart there too, so a later offset, shell or draft takes only the picked one (#45901)
