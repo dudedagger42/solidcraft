@@ -401,6 +401,93 @@ pub(crate) fn heal_short_edges(body: &Body, own: &CheckFailure) -> Result<Option
     Ok(Some((healed, ShortEdgeHeal { edges, face_source: heal.face_source, check: heal.check })))
 }
 
+/// What [`heal_narrow_parts`] did.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct NarrowPartHeal {
+    /// Faces left out whole.
+    pub left_out: usize,
+    /// Faces kept with a narrow part of theirs left out.
+    pub shortened: usize,
+    /// The widest of what was left out, mm.
+    pub width: f64,
+    /// For each face of the healed body, the face of the body as it was (a face kept in two parts
+    /// is named twice).
+    pub face_source: Vec<usize>,
+}
+
+impl NarrowPartHeal {
+    /// The heal in a line, for the import's note.
+    pub(crate) fn summary(&self) -> String {
+        let faces = |n: usize| if n == 1 { "1 face".to_string() } else { format!("{n} faces") };
+        let mut what = Vec::new();
+        if self.left_out > 0 {
+            what.push(format!("{} left out", faces(self.left_out)));
+        }
+        if self.shortened > 0 {
+            what.push(format!("{} cut back", faces(self.shortened)));
+        }
+        format!("parts of faces at most {:.2e} mm wide, narrower than their edges' tolerances, taken out ({})", self.width, what.join(", "))
+    }
+}
+
+/// The relative accuracy [`heal_narrow_parts`] allows between the two volumes it compares, over what
+/// the parts left out can hold: ten times the accuracy SMLib integrates at.
+const NARROW_PART_VOLUME_ACCURACY: f64 = 10.0 * solidcraft_smlib::MEASURE_ACCURACY;
+
+/// `body` with the narrow parts of its faces left out, where its check fails two edges of one face
+/// as coincident (`SmFace` test #34, issue #45615): a face, or a neck or tail of one, narrower than
+/// the tolerance its edges were given to cover their gaps
+/// ([`solidcore_step::assembly::without_narrow_parts`]). `own` is what the check of `body` fails.
+/// `None` where the body has no such part, and unless SMLib's check passes the result whole, the
+/// body stays closed and its volume changes by no more than the parts left out can hold: their area
+/// times their width (every point of them lies within that width of the edge that stays), and the
+/// two measures' accuracy.
+///
+/// # Errors
+/// As [`heal_tolerance_defects`].
+pub(crate) fn heal_narrow_parts(body: &Body, own: &CheckFailure) -> Result<Option<(Body, NarrowPartHeal)>> {
+    if !own.tests.iter().any(|t| t.name.starts_with("SmFace::Test #34 ")) || body.is_mesh() || body.is_surface() {
+        return Ok(None);
+    }
+    let trims = solidcraft_smlib::pcurves::SmlibImportTrims;
+    let made = stoppable(|| Ok(solidcore_step::assembly::without_narrow_parts(body.record(), MOST_AT_A_NARROW_SIDE, Some(&trims))))?;
+    let parts = match made {
+        Ok(Some(parts)) => parts,
+        Ok(None) => return Ok(None),
+        Err(_) if stopped() => return Err(KernelError::Heal(HealFailure::Stopped)),
+        Err(why) => {
+            log::debug!(target: "repair", "narrow parts not taken out: {why}");
+            return Ok(None);
+        }
+    };
+    let out = Body::from_record(parts.brep)?.with_color(body.color()).inherit_regularization_protection(body);
+    if let Some(refused) = out.smlib_refusal() {
+        log::debug!(target: "repair", "narrow parts not taken out: SMLib refuses the body: {}", refused.why);
+        return Ok(None);
+    }
+    if out.is_surface() || out.face_count() != parts.face_source.len() {
+        log::debug!(target: "repair", "narrow parts not taken out: the body is open or its faces are not those made");
+        return Ok(None);
+    }
+    let check = crate::validation::failing_check(&out).and_then(crate::validation::Checked::gate).map_err(|e| match e {
+        e @ KernelError::Internal(_) => e,
+        _ if stopped() => KernelError::Heal(HealFailure::Stopped),
+        e => KernelError::Heal(HealFailure::CouldNotRun(format!("SMLib's check of the healed body: {e}"))),
+    })?;
+    if let Some(still) = check {
+        log::debug!(target: "repair", "narrow parts not taken out: the check still fails {} tests", still.failures);
+        return Ok(None);
+    }
+    let (before, after) = (crate::measure_mass(body)?.volume, crate::measure_mass(&out)?.volume);
+    let most = parts.area * parts.width + NARROW_PART_VOLUME_ACCURACY * before.abs();
+    if (after - before).abs() > most || !after.is_finite() {
+        log::debug!(target: "repair", "narrow parts not taken out: the volume goes from {before} to {after}, more than {most}");
+        return Ok(None);
+    }
+    let heal = NarrowPartHeal { left_out: parts.left_out, shortened: parts.shortened, width: parts.width, face_source: parts.face_source };
+    Ok(Some((out, heal)))
+}
+
 /// `run` under the token over this thread's work, its errors as a heal's.
 fn stoppable<T>(run: impl FnOnce() -> solidcore_ops::Result<T>) -> Result<T> {
     let made = match solidcraft_smlib::stop::token() {

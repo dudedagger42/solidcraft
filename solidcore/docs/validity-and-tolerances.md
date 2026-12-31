@@ -457,6 +457,15 @@ another vertex or the whole of another edge. All of a body's sides are left, whe
 tubes and balls there are not proved clear of what they do not bound. As in its other uses,
 the proof for a tube passes over the faces and edges that meet the tube's edge at one of its ends
 (`solidcore-kernel/src/heal/narrow_sides.rs`).
+A face, or a neck or tail of one, with two of its edges within their own tolerance of each other
+(Face 34) holds no stored meaning as a region there. In such a face the parts narrower than twice the
+largest tolerance its edges were given go: their two sides, each held to that tolerance, meet.
+An edge that runs past a vertex of the face within that width is split there, edges then proved within
+it over their whole spans are made one, and what is left of the loop stays the face, or a face for each
+closed chain left. No part wider than 0.05 mm goes, and none of a face whose edges are as exact as the
+body or that has no such two edges: that may be a chamfer a few µm wide. The result is kept only where the check passes it whole, it
+stays closed and its volume moves by no more than what was left out can hold
+(`solidcore-step/src/assembly/narrow.rs`).
 An edge the check refuses as shorter than its tolerance, between faces that keep their shape without it,
 is made a vertex where the heal can prove that. Where an edge beside it holds too little for its own gap and the move of its end, that
 edge is first given what the two need and a hundredth more, by the same rule, limits and proof
