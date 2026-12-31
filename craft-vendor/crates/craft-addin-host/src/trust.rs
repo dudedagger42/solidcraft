@@ -80,6 +80,10 @@ pub struct Pin {
 pub struct PinStore {
     #[serde(default)]
     addins: BTreeMap<String, Pin>,
+    /// The builds the user was asked about in this run (manifest hash, files pin): a yes is for that
+    /// one, not for what the folder holds by then.
+    #[serde(skip)]
+    asked: BTreeMap<String, (String, String)>,
 }
 
 impl PinStore {
@@ -173,6 +177,13 @@ fn untrusted(spec: &TrustSpec, why: impl std::fmt::Display) -> Failure {
 /// not a reinstall.
 fn changed_since_allowed(spec: &TrustSpec, what: impl std::fmt::Display) -> Failure {
     core::Code::AddinUntrusted.failure(format!("{} changed since you allowed it ({what}).", spec.name)).with_remedy(craft_channel::Remedy::TrustBuild)
+}
+
+/// It is not the build the user was asked about any more, so they are asked again.
+fn changed_since_asked(spec: &TrustSpec) -> Failure {
+    core::Code::AddinUntrusted
+        .failure(format!("{} changed after you were asked about it. Allow it again if the change is yours.", spec.name))
+        .with_remedy(craft_channel::Remedy::TrustBuild)
 }
 
 /// A developer add-in the user was not asked about yet, or not in this folder.
@@ -302,6 +313,11 @@ pub fn check_launch_held(policy: &TrustPolicy, spec: &TrustSpec, exe: &Path) -> 
     }
     let manifest_sha256 = manifest_hash(spec);
     let files_pin = craft_verify::pin_of(&files).map_err(|v| from_verdict(spec, v))?;
+    if policy.ask_first && developer && stored.as_ref().is_none_or(|p| p.publisher_key.is_none()) {
+        // Whatever is refused from here on, a question about it is about this build.
+        let mut pins = policy.pins.lock().map_err(|_| untrusted(spec, "the pin store is unavailable"))?;
+        pins.asked.insert(spec.id.clone(), (manifest_sha256.clone(), files_pin.clone()));
+    }
     match &stored {
         Some(pin) => {
             if pin.version != spec.version {
@@ -372,7 +388,8 @@ pub fn check_launch_held(policy: &TrustPolicy, spec: &TrustSpec, exe: &Path) -> 
 
 /// "Trust this build": the user has seen that a developer add-in is new or changed and allows it as
 /// it is now, in the folder it is in. Checks the folder again as for first use and stores the new
-/// pin. Only for a developer pin (one with no publisher key): an installed add-in is never
+/// pin. With [`TrustPolicy::ask_first`] it has to be the build the last [`check_launch`] refused; another
+/// one is refused with the question again. Only for a developer pin (one with no publisher key): an installed add-in is never
 /// re-trusted from here.
 pub fn trust_build(policy: &TrustPolicy, spec: &TrustSpec, exe: &Path) -> Result<Verified, Failure> {
     if !policy.developer_addins {
@@ -388,6 +405,13 @@ pub fn trust_build(policy: &TrustPolicy, spec: &TrustSpec, exe: &Path) -> Result
     again.pins = Arc::new(Mutex::new(PinStore::default()));
     again.ask_first = false;
     let (mut v, _held) = check_launch_held(&again, spec, exe)?;
+    if policy.ask_first {
+        let now = (v.pin.manifest_sha256.clone(), v.pin.files_pin.clone());
+        if pins.asked.get(&spec.id) != Some(&now) {
+            pins.asked.insert(spec.id.clone(), now);
+            return Err(changed_since_asked(spec));
+        }
+    }
     v.pin.allowed_in = Some(spec.dir.to_string_lossy().into_owned());
     pins.set(&spec.id, v.pin.clone());
     Ok(v)
@@ -683,6 +707,27 @@ mod tests {
         pin(&installed, &s, Some("Someone"));
         installed.ask_first = true;
         assert!(!format!("{:?}", check_launch(&installed, &s, &exe)).contains("TrustBuild"));
+    }
+
+    /// Another program put into the folder while the question is open is not what the yes was for.
+    #[test]
+    fn a_yes_is_for_the_build_that_was_asked_about() {
+        let f = folder();
+        let mut s = spec(&f);
+        s.files.clear();
+        let exe = s.dir.join("bin/demo.exe");
+        let mut p = policy(&f, true);
+        p.ask_first = true;
+        assert!(blocked(trust_build(&p, &s, &exe)).contains("changed after you were asked"), "nobody was asked");
+        p.pins = Arc::default();
+        assert!(blocked(check_launch(&p, &s, &exe)).contains("have not allowed it yet"));
+        std::fs::write(&exe, b"another program").unwrap();
+        let again = trust_build(&p, &s, &exe).unwrap_err();
+        assert!(again.message().contains("changed after you were asked"), "{again:?}");
+        assert!(matches!(again, Failure::Block { remedy: Some(craft_channel::Remedy::TrustBuild), .. }), "it asks again");
+        assert!(p.pins.lock().unwrap().get(&s.id).is_none() && check_launch(&p, &s, &exe).is_err());
+        trust_build(&p, &s, &exe).unwrap();
+        assert!(check_launch(&p, &s, &exe).is_ok());
     }
 
     #[test]
