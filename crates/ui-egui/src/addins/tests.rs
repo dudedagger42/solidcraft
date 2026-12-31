@@ -679,6 +679,7 @@ fn pump(h: &mut Harness, done: impl Fn(&Harness) -> bool) {
 /// ever: each frame takes a part, and one the window never catches up with is stopped, saying so.
 #[test]
 fn an_addin_that_sends_too_much_is_stopped_and_the_window_goes_on() {
+    crate::i18n::install();
     let mut h = Harness::new();
     adopt_echo(&mut h);
     run_command(&mut h.app, "echo", "flood");
@@ -700,8 +701,9 @@ fn an_addin_that_sends_too_much_is_stopped_and_the_window_goes_on() {
     assert!(running.behind > Duration::ZERO && running.stopped.is_none());
 
     running.behind = FLOOD_AFTER;
+    running.unsaved = Some("Part.nc".into());
     tick(&mut h.app);
-    let said = tr!("addins.flooded", name = "Echo");
+    let said = format!("{} Not saved and lost with it: Part.nc.", tr!("addins.flooded", name = "Echo"));
     let running = h.app.addins.running.get_mut("echo").unwrap();
     assert_eq!(running.stopped.as_ref(), Some(&said));
     assert!(running.sup.current().is_none() && !running.works(), "its program is ended");

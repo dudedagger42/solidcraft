@@ -97,7 +97,29 @@ pub(super) fn poll(app: &mut SolveApp) {
     app.addins.inserting = waiting;
 }
 
-/// What the add-in says is not saved.
-pub(super) fn unsaved(params: Value) -> Result<Option<String>, String> {
-    read(params, wire::Unsaved::check).map(|u| u.what).map_err(|f| f.message().to_owned())
+/// What the add-in says is not saved. Words that cannot be read are still words about something, so
+/// they count as unsaved.
+pub(super) fn unsaved(id: &str, params: Value) -> Option<String> {
+    read(params, wire::Unsaved::check).map_or_else(
+        |f| {
+            log::warn!("add-in {id}: {} was not read: {}", wire::UNSAVED, f.message());
+            Some(tr!("addins.unsaved_unnamed").to_owned())
+        },
+        |u| u.what,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unsaved_work_with_an_unreadable_name_is_still_unsaved() {
+        crate::i18n::install();
+        assert_eq!(unsaved("echo", json!({"what": "Part.nc"})).as_deref(), Some("Part.nc"));
+        assert_eq!(unsaved("echo", json!({})), None);
+        for unreadable in [json!({"what": "x".repeat(5000)}), json!({"what": ""}), json!({"what": 7}), json!([1])] {
+            assert_eq!(unsaved("echo", unreadable).as_deref(), Some("Something it did not name"));
+        }
+    }
 }

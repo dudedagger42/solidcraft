@@ -608,6 +608,14 @@ impl State {
     }
 }
 
+/// Why an add-in is gone, and what went with it.
+fn with_loss(why: String, unsaved: Option<&str>) -> String {
+    match unsaved {
+        Some(what) => tr!("addins.lost_with_it", why = &why, what = what),
+        None => why,
+    }
+}
+
 /// An add-in's own text, as much of it as is shown.
 fn said(text: &str) -> String {
     match text.char_indices().nth(MAX_SAID) {
@@ -655,10 +663,7 @@ fn tick(app: &mut SolveApp) -> bool {
                         }
                     }
                 }
-                Incoming::Notify { method, params } if method == files_wire::UNSAVED => match files::unsaved(params) {
-                    Ok(what) => running.unsaved = what,
-                    Err(e) => log::warn!("add-in {id}: {method} was not read: {e}"),
-                },
+                Incoming::Notify { method, params } if method == files_wire::UNSAVED => running.unsaved = files::unsaved(id, params),
                 Incoming::Notify { method, params } if method == core::PROGRESS => match serde_json::from_value::<core::Progress>(params) {
                     // One that was answered meanwhile is not under way.
                     Ok(p) if running.asked.iter().any(|(_, pending)| pending.id == p.request) => {
@@ -685,6 +690,7 @@ fn tick(app: &mut SolveApp) -> bool {
                         Some(reason) => tr!("addins.stopped_because", name = &running.name, reason = &reason),
                         None => tr!("addins.stopped", name = &running.name),
                     };
+                    let text = with_loss(text, running.unsaved.as_deref());
                     messages.push((text.clone(), true));
                     app.addins.overlays.clear(id, None);
                     running.stopped = Some(text);
@@ -703,7 +709,7 @@ fn tick(app: &mut SolveApp) -> bool {
             behind = true;
             running.behind += started.elapsed();
             if running.behind >= FLOOD_AFTER && running.stopped.is_none() {
-                let text = tr!("addins.flooded", name = &running.name);
+                let text = with_loss(tr!("addins.flooded", name = &running.name), running.unsaved.as_deref());
                 messages.push((text.clone(), true));
                 app.addins.overlays.clear(id, None);
                 running.stopped = Some(text);
