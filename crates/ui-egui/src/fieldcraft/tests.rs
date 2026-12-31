@@ -68,7 +68,7 @@ fn a_solved_box_shows_its_stress_in_the_view() {
     let mut h = Harness::new();
     h.app.home.open = false;
     h.app.run("solid.box", json!({"length": 100, "width": 20, "height": 20, "body_name": "Bar"})).unwrap();
-    enter(&mut h.app).unwrap();
+    crate::workspace::enter(&mut h.app, ID).unwrap();
     h.call("ui.view", json!({"view": "home"}));
     h.settle();
     h.ctx = egui::Context::default();
@@ -193,6 +193,34 @@ fn call(h: &mut Harness, command: &str, params: Value) -> Result<Value, String> 
         std::thread::sleep(Duration::from_millis(10));
         crate::built_in_tools::poll(&mut h.app, &ctx);
     }
+}
+
+/// What the commands say they take, the control channel lets through: the fields of every
+/// simulation, and what else each command has. What they do not take it stops.
+#[test]
+fn every_command_takes_what_it_says_it_takes() {
+    let check = |id: &str, params: &Value| {
+        let command = commands::COMMANDS.iter().find(|command| command.id == id).unwrap();
+        craft_plugin::check_input(&(command.input)(), params).map_err(|e| format!("{id} {params}: {e}"))
+    };
+    for simulation in solidcraft_fieldcraft::SIMULATIONS {
+        let fields = simulation.form().iter().map(|field| (field.key.to_owned(), json!("a value")));
+        let mut setup: serde_json::Map<String, Value> = fields.collect();
+        setup.extend([("force".to_owned(), json!([0, 0, -1])), ("size".to_owned(), Value::Null)]);
+        for id in ["fieldcraft.set", "fieldcraft.solve"] {
+            check(id, &json!({"simulation": simulation.id(), "setup": setup})).unwrap();
+            check(id, &json!({"setup": setup})).unwrap();
+        }
+    }
+    check("fieldcraft.results", &json!({"field": "stress", "points": [[1, 2.5, -3], [0, 0, 0]]})).unwrap();
+    check("fieldcraft.show", &json!({"field": "stress"})).unwrap();
+    for command in commands::COMMANDS {
+        // Everything may be left out.
+        check(command.id, &json!({})).unwrap();
+        assert!(check(command.id, &json!({"colour": 1})).is_err(), "{}", command.id);
+    }
+    assert_eq!(commands::COMMANDS.len(), 7);
+    assert!(check("fieldcraft.set", &json!({"simulation": "cheese"})).is_err());
 }
 
 /// An agent's whole job without a person: it finds the simulations, builds a bar, finds its end faces
