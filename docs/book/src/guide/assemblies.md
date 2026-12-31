@@ -152,7 +152,7 @@ planes work as in Align from the model. It is one undo step, made with `occurren
 rims, too.
 
 **Move a jointed part.** Select a face or a single assembly part, then choose **Assemble →
-Move**, **Move/Copy**, or right-click the selected face and choose **Move/Copy**: the panel
+Move**, **Move/Copy**, or right-click the selected face and choose **Move/Copy Component**: the panel
 opens on the part, the same as on a part no joint holds. Under **Constrained by joint** it names
 the joint that holds the part, which then moves only along that joint's free axes; a coordinate a
 parameter expression controls stays locked. To swing or slide a jointed part by hand, drag it in

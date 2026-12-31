@@ -1834,8 +1834,9 @@ fn viewport_items(app: &SolveApp) -> Vec<Item> {
         }
         // A locked body's face is not moved from here, as the body's own Move/Copy is off.
         let locked = sel.iter().any(|s| matches!(s, Sel::Face { body, .. } if app.session.visibility.locked_bodies.contains(body)));
-        // The row moves the face itself; the ring's Move/Copy moves its body.
-        v.push(cmd(app, "solid.move", "Move/Copy").with(json!({ "face": true })).on(!locked));
+        // The row moves the face itself; the ring's Move/Copy moves its body. It says so: a placed
+        // part's face has a row for the part further down (#45699).
+        v.push(cmd(app, "solid.move", "Move/Copy Face").with(json!({ "face": true })).on(!locked));
         if matches!(sel, [Sel::Face { .. }]) {
             v.push(cmd(app, "solid.transform_face", "Transform Face"));
         }
@@ -1847,7 +1848,7 @@ fn viewport_items(app: &SolveApp) -> Vec<Item> {
         v.push(cmd(app, "solid.shell", "Shell"));
         v.push(cmd(app, "solid.dome", "Dome"));
         if crate::joint_handles::selected_occurrence(app).is_some() {
-            v.push(cmd(app, "occurrence.move", "Move/Copy"));
+            v.push(cmd(app, "occurrence.move", "Move/Copy Component"));
         }
         // A fillet's or chamfer's face: its editor opens with the arrow and value box on the edge
         // of the face right-clicked, as a double-click there opens it (#4986), not on the

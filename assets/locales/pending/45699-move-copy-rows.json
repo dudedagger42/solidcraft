@@ -1,0 +1,162 @@
+{
+  "en": {
+    "menu.move_copy_component": "Move/Copy Component",
+    "menu.move_copy_face": "Move/Copy Face"
+  },
+  "ar": {
+    "menu.move_copy_component": "تحريك/نسخ (مكوّن)",
+    "menu.move_copy_face": "تحريك/نسخ (الوجه)"
+  },
+  "bg": {
+    "menu.move_copy_component": "Преместване/Копиране (Компонент)",
+    "menu.move_copy_face": "Преместване/Копиране (Повърхност)"
+  },
+  "bs": {
+    "menu.move_copy_component": "Pomjeri/kopiraj (Komponenta)",
+    "menu.move_copy_face": "Pomjeri/kopiraj (Lice)"
+  },
+  "ca": {
+    "menu.move_copy_component": "Moure/copiar (Component)",
+    "menu.move_copy_face": "Moure/copiar (Cara)"
+  },
+  "cs": {
+    "menu.move_copy_component": "Posunout/kopírovat (Komponenta)",
+    "menu.move_copy_face": "Posunout/kopírovat (Plocha)"
+  },
+  "da": {
+    "menu.move_copy_component": "Flyt/kopiér (Komponent)",
+    "menu.move_copy_face": "Flyt/kopiér (Flade)"
+  },
+  "de": {
+    "menu.move_copy_component": "Verschieben/Kopieren (Komponente)",
+    "menu.move_copy_face": "Verschieben/Kopieren (Fläche)"
+  },
+  "el": {
+    "menu.move_copy_component": "Μετακίνηση/αντιγραφή (Εξάρτημα)",
+    "menu.move_copy_face": "Μετακίνηση/αντιγραφή (Έδρα)"
+  },
+  "es": {
+    "menu.move_copy_component": "Mover/copiar (Componente)",
+    "menu.move_copy_face": "Mover/copiar (Cara)"
+  },
+  "fa": {
+    "menu.move_copy_component": "جابجایی/کپی (مؤلفه)",
+    "menu.move_copy_face": "جابجایی/کپی (وجه)"
+  },
+  "fi": {
+    "menu.move_copy_component": "Siirrä/kopioi (Komponentti)",
+    "menu.move_copy_face": "Siirrä/kopioi (Pinta)"
+  },
+  "fr": {
+    "menu.move_copy_component": "Déplacer/Copier (Composant)",
+    "menu.move_copy_face": "Déplacer/Copier (Face)"
+  },
+  "gl": {
+    "menu.move_copy_component": "Mover/Copiar (Compoñente)",
+    "menu.move_copy_face": "Mover/Copiar (Cara)"
+  },
+  "he": {
+    "menu.move_copy_component": "הזזה/העתקה (רכיב)",
+    "menu.move_copy_face": "הזזה/העתקה (פאה)"
+  },
+  "hr": {
+    "menu.move_copy_component": "Pomakni/kopiraj (Komponenta)",
+    "menu.move_copy_face": "Pomakni/kopiraj (Lice)"
+  },
+  "hu": {
+    "menu.move_copy_component": "Mozgatás/másolás (Komponens)",
+    "menu.move_copy_face": "Mozgatás/másolás (Lap)"
+  },
+  "id": {
+    "menu.move_copy_component": "Pindah/Salin (Komponen)",
+    "menu.move_copy_face": "Pindah/Salin (Muka)"
+  },
+  "it": {
+    "menu.move_copy_component": "Sposta/Copia (Componente)",
+    "menu.move_copy_face": "Sposta/Copia (Faccia)"
+  },
+  "ja": {
+    "menu.move_copy_component": "移動/コピー (コンポーネント)",
+    "menu.move_copy_face": "移動/コピー (面)"
+  },
+  "ka": {
+    "menu.move_copy_component": "გადაადგილება/კოპირება (კომპონენტი)",
+    "menu.move_copy_face": "გადაადგილება/კოპირება (წახნაგი)"
+  },
+  "ko": {
+    "menu.move_copy_component": "이동/복사 (구성 요소)",
+    "menu.move_copy_face": "이동/복사 (면)"
+  },
+  "lo": {
+    "menu.move_copy_component": "ຍ້າຍ/ສຳເນົາ (ສ່ວນປະກອບ)",
+    "menu.move_copy_face": "ຍ້າຍ/ສຳເນົາ (ໜ້າພຽງ)"
+  },
+  "lv": {
+    "menu.move_copy_component": "Pārvietot/kopēt (Komponente)",
+    "menu.move_copy_face": "Pārvietot/kopēt (Skaldne)"
+  },
+  "ms": {
+    "menu.move_copy_component": "Alih/Salin (Komponen)",
+    "menu.move_copy_face": "Alih/Salin (Muka)"
+  },
+  "nb": {
+    "menu.move_copy_component": "Flytt/kopier (Komponent)",
+    "menu.move_copy_face": "Flytt/kopier (Flate)"
+  },
+  "nl": {
+    "menu.move_copy_component": "Verplaatsen/kopiëren (Component)",
+    "menu.move_copy_face": "Verplaatsen/kopiëren (Vlak)"
+  },
+  "pl": {
+    "menu.move_copy_component": "Przesuń/kopiuj (Komponent)",
+    "menu.move_copy_face": "Przesuń/kopiuj (Ściana)"
+  },
+  "pt-BR": {
+    "menu.move_copy_component": "Mover/Copiar (Componente)",
+    "menu.move_copy_face": "Mover/Copiar (Face)"
+  },
+  "pt-PT": {
+    "menu.move_copy_component": "Mover/Copiar (Componente)",
+    "menu.move_copy_face": "Mover/Copiar (Face)"
+  },
+  "ro": {
+    "menu.move_copy_component": "Mută/Copiază (Componentă)",
+    "menu.move_copy_face": "Mută/Copiază (Față)"
+  },
+  "ru": {
+    "menu.move_copy_component": "Переместить/Копировать (Компонент)",
+    "menu.move_copy_face": "Переместить/Копировать (Грань)"
+  },
+  "sk": {
+    "menu.move_copy_component": "Presunúť/kopírovať (Komponent)",
+    "menu.move_copy_face": "Presunúť/kopírovať (Stena)"
+  },
+  "sr": {
+    "menu.move_copy_component": "Помери/копирај (Компонента)",
+    "menu.move_copy_face": "Помери/копирај (Лице)"
+  },
+  "sv": {
+    "menu.move_copy_component": "Flytta/kopiera (Komponent)",
+    "menu.move_copy_face": "Flytta/kopiera (Yta)"
+  },
+  "tr": {
+    "menu.move_copy_component": "Taşı/Kopyala (Bileşen)",
+    "menu.move_copy_face": "Taşı/Kopyala (Yüz)"
+  },
+  "uk": {
+    "menu.move_copy_component": "Перемістити/копіювати (Компонент)",
+    "menu.move_copy_face": "Перемістити/копіювати (Грань)"
+  },
+  "vi": {
+    "menu.move_copy_component": "Di chuyển/Sao chép (Thành phần)",
+    "menu.move_copy_face": "Di chuyển/Sao chép (Bề mặt)"
+  },
+  "zh-TW": {
+    "menu.move_copy_component": "移動/複製 (組件)",
+    "menu.move_copy_face": "移動/複製 (面)"
+  },
+  "zh": {
+    "menu.move_copy_component": "移动/复制 (组件)",
+    "menu.move_copy_face": "移动/复制 (面)"
+  }
+}
