@@ -11,25 +11,28 @@
   model through the built-in MCP server.
 </p>
 
-<div align="center">
+## What this fork is working on
 
-[![Download for Windows][badge-windows]][windows-portable]
+This is a development fork of [SolidCraft](https://github.com/tangency-labs/solidcraft). For everyday
+work, use the [official release](https://solidcraft.io/download). Here we build and try things before
+they are ready for it.
 
-</div>
+| | What it is | Where it stands |
+|---|---|---|
+| **Add-ins** | Separate programs that open as a workspace inside SolidCraft, with their own tools and panels. Each runs in its own process and can be switched off in the settings. | On the [`craft/preview`](https://github.com/dudedagger42/solidcraft/tree/craft/preview) branch, in testing |
+| **CamCraft add-in** | Milling from the open design: import the part, set stock and tool, pick a pocket, generate, verify, save the G-code. CamCraft itself does the planning and is installed separately. | An early trial on [`craft/preview`](https://github.com/dudedagger42/solidcraft/tree/craft/preview/addins/camcraft): one pocket operation so far. **Don't run its G-code on a machine yet.** |
+| **FieldCraft, built in** | Simulation as part of SolidCraft, starting with static stress on the part you have open. | First test part agrees with the textbook values; not in the public branch yet |
+| **Fixes for SolidCraft** | STEP import, sketches, sheet metal, assemblies, saving and more. | Sent to the official project as [small pull requests](https://github.com/tangency-labs/solidcraft/pulls?q=is%3Apr+author%3Adudedagger42) |
 
-> [!WARNING]
-> **This fork's simulation features are experimental and not ready for engineering use.**
-> The Airflow studies and the fan and compressor tools in this fork's
-> [all-in-one builds](https://github.com/dudedagger42/solidcraft/releases) are still being
-> developed: they are validated for laminar duct flow only (below), not for turbulent flow. Don't base design, safety or
-> certification decisions on their results; confirm anything that matters with a validated solver
-> or a physical test.
-> These builds are not official tangency-labs releases.
->
-> **Measured accuracy so far** ([details](docs/airflow-validation.md)): laminar duct flow is
-> within about 1–2 % at 16–24 cells across a passage; turbulent duct flow is not reliable yet
-> (pressure drops read 35–65 % high). How the solver works and the plan to fix turbulent flow:
-> [airflow-solver.md](docs/airflow-solver.md).
+**There is no download of the add-ins or FieldCraft yet.** Test builds will appear on the
+[releases page](https://github.com/dudedagger42/solidcraft/releases) when they are ready to try. The
+`craft/preview` branch is moved onto the newest SolidCraft regularly, so its history changes.
+
+Found a problem in something from this fork? [Open an issue here](https://github.com/dudedagger42/solidcraft/issues).
+For SolidCraft itself, use the [official issue list](https://github.com/tangency-labs/solidcraft/issues).
+
+The code on this `main` branch, and the text from "Built with SolidCraft" down, are from October 2026.
+SolidCraft has moved on a lot since: see the [official README](https://github.com/tangency-labs/solidcraft#readme).
 
 <p align="center">
   <a href="https://solidcraft.io">Website</a> ·
@@ -55,6 +58,24 @@
 *A Raspberry Pi 4 case from an empty design: a sketch dimensioned with the board's parameters, extrude, fillet, shell, the rim rounded in one pick, an M2.5 standoff patterned on the 58 × 49 mm hole rectangle, port cut-outs, vent slots, "Pi 4" engraved in DejaVu Sans Bold and a PETG material defined in the design, with its mass in Properties, then height 24 → 32 mm in Parameters and it all rebuilds. 9× playback. [Full video](https://github.com/tangency-labs/solidcraft/raw/refs/heads/main/docs/screenshots/demo-0.8.mp4), recorded with the [demo script](examples/demo/record_ui.sh).*
 
 ## Download
+
+**For normal use: [solidcraft.io/download](https://solidcraft.io/download).**
+
+The newest full build of this fork is from November 2026 (based on SolidCraft 0.48.0) and has its older airflow tools, not the add-ins or FieldCraft.
+
+> [!WARNING]
+> **This fork's simulation features are experimental and not ready for engineering use.**
+> The Airflow studies and the fan and compressor tools in this fork's older
+> [all-in-one builds](https://github.com/dudedagger42/solidcraft/releases) are still being
+> developed: they are validated for laminar duct flow only (below), not for turbulent flow. Don't base design, safety or
+> certification decisions on their results; confirm anything that matters with a validated solver
+> or a physical test.
+> These builds are not official tangency-labs releases.
+>
+> **Measured accuracy so far** ([details](docs/airflow-validation.md)): laminar duct flow is
+> within about 1–2 % at 16–24 cells across a passage; turbulent duct flow is not reliable yet
+> (pressure drops read 35–65 % high). How the solver works and the plan to fix turbulent flow:
+> [airflow-solver.md](docs/airflow-solver.md).
 
 This fork's builds are Windows only (x64, Windows 10/11):
 
