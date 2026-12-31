@@ -143,7 +143,7 @@ the file leaves out.
 
 SolidCraft writes AP242 Edition 1 (2014) by default. If the receiver asks for Edition 2 (2020),
 3 (2022) or 4 (2025), choose it under File › Export › CAD & 2D › STEP options. In a script, pass
-`"ap242_edition": 2`, `3` or `4` to `file.export_step`. The reply includes the edition you requested.
+`"ap242_edition": 2`, `3` or `4` to `file.export_step` or `file.export`. The reply includes the edition you requested.
 SolidCraft's STEP writer changes only the schema identifier and protocol year. The model and PMI
 records stay the same.
 
@@ -154,6 +154,10 @@ printing, export the body as 3MF.
 With the PMI included, STEP options shows before the export how many datums, tolerances and dimensions
 the file will hold, and lists each item it will leave out with the reason. To ask the same from a script,
 call `file.export_step` with `{"pmi": true, "dry_run": true}`: it answers without writing a file.
+
+`file.export` takes the other STEP options of `file.export_step` too (`pmi`, `ap242_edition`, `units`,
+`structure`, `face_names`, `persistent_face_names`, `named_selections` and `check_uncertainty`) and writes
+the same file. For another format, or with `writer: "cadmpeg"`, it refuses them.
 
 A STEP or IGES file can also hold the curves of your sketches, such as a rim line or a cable path.
 Check **Sketch curves** under File › Export › CAD & 2D › STEP options or IGES options, or pass
