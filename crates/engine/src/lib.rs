@@ -1973,6 +1973,11 @@ pub struct Session {
     pub(crate) numbered_views: Vec<(u64, solidcraft_doc::bom::View)>,
     sketch_finish_sequence: u64,
     sketch_finish_pending: bool,
+    /// The design and model from before a sketch change whose later features are not evaluated yet: of a
+    /// sketch another command finished, from when it was opened, and of a live drag, from before its first
+    /// frame. The pieces the change splits off are told from these once it is evaluated
+    /// ([`Session::settle_late_looks`]).
+    looks_before: Option<(Arc<Document>, Arc<ModelState>)>,
     /// The commands that leave the evaluation of their change to the next command that reads
     /// the model: a standard part's drawing commands while `parts.insert` or `parts.resize`
     /// builds it. None otherwise.
@@ -3615,6 +3620,7 @@ impl Session {
             numbered_views: Vec::new(),
             sketch_finish_sequence: 0,
             sketch_finish_pending: false,
+            looks_before: None,
             leaves_evaluation: &[],
             sketch_by_person: None,
             edit_source_sketch: None,
@@ -6688,6 +6694,24 @@ impl Session {
         Arc::ptr_eq(&self.doc, &before.doc) && self.visibility != before.visibility
     }
 
+    /// Once a sketch change that waited for its evaluation is evaluated: the pieces it split off are made of
+    /// what their bodies were (`carry_looks_to_late_pieces`), told from the design and model before it
+    /// (#43198). It belongs to that change, so it is no undo step of its own.
+    pub(crate) fn settle_late_looks(&mut self) {
+        if self.sketch_finish_pending || self.deferred_dirty || self.model.is_stale() {
+            return;
+        }
+        let Some((doc, model)) = self.looks_before.take() else { return };
+        let token_current = self.design_token_is_current();
+        let unmarked = self.doc.clone();
+        if cmd::carry_looks_to_late_pieces(self, &model, &doc) {
+            self.refresh_render(&unmarked);
+            if token_current {
+                self.follow_design_token();
+            }
+        }
+    }
+
     fn refresh_render(&mut self, previous: &Arc<Document>) {
         self.revision += 1;
         // Geometry/placements have been proved identical. Retarget the cache's document key
@@ -7500,6 +7524,7 @@ impl Session {
                     self.keep_copy_places();
                 }
                 self.hide_split_pieces();
+                self.settle_late_looks();
                 self.background_checks = background;
             }
         }
@@ -7640,6 +7665,15 @@ impl Session {
         // Only hold a strong handle when tracking copy appearances on non-live edits: live drag
         // frames rely on `Arc::make_mut` updating `ModelState` in place (strong=1, weak=0).
         let before_state = track_copy_appearances.then(|| self.model.state());
+        // Likewise only for the first frame of a drag, which copies the state anyway. In a sketch opened with
+        // a rollback the later features are not built: the sketch's entry has the model to compare with. Cancel
+        // leaves the entry of a sketch no longer open.
+        let drag_start = (outermost
+            && live.is_some()
+            && !self.live_drag
+            && self.looks_before.is_none()
+            && self.sketch_entry.as_ref().is_none_or(|entry| Some(entry.sketch) != self.active_sketch || entry.model.is_none()))
+        .then(|| (self.doc.clone(), self.model.state()));
         // The open sketch, and the design and model from before it was opened: what Finish Sketch
         // compares with, as the change was made in the commands before it.
         let opened = self.sketch_entry.as_ref().filter(|entry| Some(entry.sketch) == self.active_sketch);
@@ -7891,6 +7925,7 @@ impl Session {
                         Some(edit) => {
                             let sketch = edit.sketch;
                             self.hold_sheet_sketches_for_edit();
+                            self.looks_before = self.looks_before.take().or(drag_start);
                             self.refresh_live(edit);
                             self.live_links = Some((sketch, self.doc.clone(), self.revision));
                         }
@@ -7950,9 +7985,12 @@ impl Session {
                         {
                             self.inherit_new_copy_appearances(&previous_copies);
                             let unmarked = self.doc.clone();
+                            let earlier = self.looks_before.take();
                             let (was, prev) = opened
                                 .filter(|(sketch, ..)| self.active_sketch != Some(*sketch))
-                                .map_or_else(|| (previous_doc.clone(), prev), |(_, doc, model)| (doc, model));
+                                .map(|(_, doc, model)| (doc, model))
+                                .or(earlier)
+                                .unwrap_or_else(|| (previous_doc.clone(), prev));
                             if cmd::carry_looks_to_late_pieces(self, &prev, &was) {
                                 self.refresh_render(&unmarked);
                             }
@@ -7991,6 +8029,14 @@ impl Session {
                 }
                 if let Some(before) = joints_before {
                     cmd::add_failing_joints(&mut v, self, &before);
+                }
+                if outermost && live.is_none() {
+                    // These bring a design back with what its pieces were made of.
+                    if matches!(spec.id, "edit.undo" | "edit.redo" | "edit.restore_checkpoint") {
+                        self.looks_before = None;
+                    }
+                    // `sketch.drag_end` evaluates the drag and changes no design itself.
+                    self.settle_late_looks();
                 }
                 if outermost && live.is_none() && self.replacements == replacements {
                     let ignored = self.watch_kept_bodies(matches!(spec.id, "edit.undo" | "edit.redo" | "edit.restore_checkpoint"));
@@ -8547,6 +8593,7 @@ impl Session {
             numbered_views: Vec::new(),
             sketch_finish_sequence: self.sketch_finish_sequence,
             sketch_finish_pending: self.sketch_finish_pending,
+            looks_before: self.looks_before.clone(),
             leaves_evaluation: &[],
             sketch_by_person: self.sketch_by_person,
             edit_source_sketch: self.edit_source_sketch,
@@ -8868,6 +8915,7 @@ impl Session {
             numbered_views: Vec::new(),
             sketch_finish_sequence: 0,
             sketch_finish_pending: false,
+            looks_before: None,
             leaves_evaluation: &[],
             sketch_by_person: None,
             edit_source_sketch: None,
@@ -9983,6 +10031,7 @@ impl Session {
         }
         merge_view(&mut self.visibility, &start, own);
         self.sketch_finish_pending = computed.sketch_finish_pending;
+        self.looks_before = computed.looks_before;
         self.noted_patterns = computed.noted_patterns;
         self.sketch_by_person = computed.sketch_by_person;
         self.sheet_holds = std::mem::take(&mut computed.sheet_holds);
