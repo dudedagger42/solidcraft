@@ -23,7 +23,8 @@ const TREE: &str = "camcraft.job/tree";
 pub const DEMO_STAGE: &str = "camcraft.job/demo/stage";
 pub const DEMO_LEAVE: &str = "camcraft.job/demo/leave";
 pub const CONFIRM_CANCEL: &str = "camcraft.job/confirm/cancel";
-pub const CONFIRM_GO: &str = "camcraft.job/confirm/go";
+/// Followed by what only the open confirm's button has ([`State::confirm_button`]).
+pub const CONFIRM_GO: &str = "camcraft.job/confirm/go-";
 pub const IMPORT: &str = "camcraft.job/part/import";
 pub const STEP_FILE: &str = "camcraft.job/part/file";
 /// The button, not the machine.
@@ -260,8 +261,8 @@ fn program(s: &State) -> Value {
 /// Written out in full, Cancel first. `ui@0` has no default button, so Enter does nothing here.
 fn confirm(s: &State) -> Option<Value> {
     let at = |rest: &str| id("camcraft.job/confirm", rest);
-    let asked = s.confirm()?;
-    let (title, mut rows, go) = match asked {
+    let button = s.confirm_button()?;
+    let (title, mut rows, go) = match s.confirm()? {
         Confirm::Machine => (
             "Set this machine?",
             vec![
@@ -310,8 +311,7 @@ fn confirm(s: &State) -> Option<Value> {
         }
     };
     rows.push(node::action(CONFIRM_CANCEL, "Cancel", "camcraft.cancel", None));
-    let go = node::action(CONFIRM_GO, go, "camcraft.confirm", None);
-    rows.push(if asked.needs_person() { node::person_only(go) } else { go });
+    rows.push(node::person_only(node::action(button, go, "camcraft.confirm", None)));
     Some(node::section("camcraft.job/confirm", Some(title), rows))
 }
 

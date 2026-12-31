@@ -29,9 +29,10 @@ says what comes next.
 **Use this program...**: a confirm shows the path, and nothing else is started or kept. A program that does
 not answer as CamCraft is ended.
 
-The buttons of the machine's, the post's and the program's confirm work only for a click of the person at the computer,
-not for a script or an agent (`person_only`, `ui@0.3`). In a SolidCraft without that, they stay off and the
-panel says why.
+The buttons that carry a confirm out (machine, post, program, an unsaved job that goes) work only for a
+click of the person at the computer, not for a script or an agent (`person_only`, `ui@0.3`). Each opened
+confirm has a button of its own that cannot be named before it is there. In a SolidCraft without
+`person_only` they stay off and the panel says why.
 
 When the design changes, the toolpath leaves the view and Post is off until the part is imported,
 generated and verified again.

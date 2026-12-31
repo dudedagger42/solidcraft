@@ -1,6 +1,6 @@
-//! The confirm steps. CamCraft has no window here to ask in, so the add-in asks: a machine change
-//! and every post need their own click, with what will happen written out. Commands only open a
-//! confirm; nothing but the button in the panel carries it out, and SolidCraft keeps that button to the
+//! The confirm steps. CamCraft has no window here to ask in, so the add-in asks: a machine change,
+//! every post, another program and the end of an unsaved job need their own click, with what will
+//! happen written out. Commands only open a confirm; nothing but the button in the panel carries it out, and SolidCraft keeps that button to the
 //! person at the computer (`person_only`, `ui@0.3`). One that cannot do that gets neither.
 
 use std::path::PathBuf;
@@ -13,8 +13,7 @@ use crate::trouble::Trouble;
 pub const MACHINE: &str = "VMC 3-axis";
 
 /// Why what needs a person's click is off in a SolidCraft that passes a script's press on.
-pub const NO_PERSON: &str =
-    "This SolidCraft cannot tell your click from a script's, so the machine change, another program and Post stay off. They need a newer SolidCraft.";
+pub const NO_PERSON: &str = "This SolidCraft cannot tell your click from a script's, so the machine change, another program, Post and what ends an unsaved job stay off. They need a newer SolidCraft.";
 
 /// What a post will use, read from CamCraft when the confirm opens and again when it is carried out.
 #[derive(Debug, Clone, PartialEq)]
@@ -37,14 +36,6 @@ pub enum Confirm {
     Program(Option<PathBuf>),
     NewJob,
     Restart,
-}
-
-impl Confirm {
-    /// It reaches the machine, a file for it or a program that then runs, so only the person at the
-    /// computer may agree.
-    pub fn needs_person(&self) -> bool {
-        matches!(self, Self::Machine | Self::Post(_) | Self::Program(_))
-    }
 }
 
 fn text_of(v: Option<&Value>) -> Option<String> {

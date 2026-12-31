@@ -5,6 +5,7 @@
 //! it opens a confirm and only the panel's button carries it out. SolidCraft sends that button on only
 //! when the person pressed it; where it cannot ([`State::person_clicks`]) all of it stays off.
 
+use std::hash::BuildHasher;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -116,6 +117,22 @@ impl Default for Form {
     }
 }
 
+/// The open confirm.
+struct Open {
+    what: Confirm,
+    /// The job's stamp when it was opened.
+    stamp: u64,
+    /// The button that carries it out: this confirm's own, and not to be guessed. One made for all
+    /// confirms could be named before its confirm is open, so by a script in the same request that opens it.
+    go: String,
+}
+
+/// 128 bits nobody outside this process knows: the keys of the standard library's hash maps are random.
+fn unguessable() -> String {
+    let part = || std::collections::hash_map::RandomState::new().hash_one(std::time::Instant::now());
+    format!("{:016x}{:016x}", part(), part())
+}
+
 /// The toolpath in the view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Shown {
@@ -132,8 +149,7 @@ pub struct State {
     pub design: Design,
     pub files: Box<dyn HostFiles>,
     pub form: Form,
-    /// The open confirm and the job's stamp when it was opened.
-    confirm: Option<(Confirm, u64)>,
+    confirm: Option<Open>,
     pub trouble: Option<Trouble>,
     pub shown: Option<Shown>,
     /// Made-up data instead of a job, and the made-up design it is for.
@@ -209,7 +225,16 @@ impl State {
 
     /// The open confirm, if the job is still what it was opened for.
     pub fn confirm(&self) -> Option<&Confirm> {
-        self.confirm.as_ref().filter(|(_, at)| *at == self.job.stamp).map(|(c, _)| c)
+        self.open().map(|open| &open.what)
+    }
+
+    fn open(&self) -> Option<&Open> {
+        self.confirm.as_ref().filter(|open| open.stamp == self.job.stamp)
+    }
+
+    /// The id of the button that carries the open confirm out.
+    pub fn confirm_button(&self) -> Option<&str> {
+        self.open().map(|open| open.go.as_str())
     }
 
     /// Why nothing that needs the person's own click can be done here; `None` when it can.
@@ -275,8 +300,8 @@ impl State {
         self.demo.is_some().then(|| self.show_stage(screen, to))
     }
 
-    fn ask(&mut self, c: Confirm) {
-        self.confirm = Some((c, self.job.stamp));
+    fn ask(&mut self, what: Confirm) {
+        self.confirm = Some(Open { what, stamp: self.job.stamp, go: format!("{}{}", ui::CONFIRM_GO, unguessable()) });
     }
 
     /// Ends a step: what is out of date leaves the view, and a trouble goes to the panel.
@@ -358,8 +383,7 @@ impl State {
             return r;
         }
         let r = if self.job.is_started() && !self.job.is_saved() {
-            self.ask(Confirm::NewJob);
-            done("Confirm in the CamCraft job panel: the job is not saved.")
+            self.ask_to_lose_the_job(Confirm::NewJob)
         } else {
             self.job.new_job().and_then(|()| done("A new job."))
         };
@@ -371,12 +395,19 @@ impl State {
             return r;
         }
         let r = if self.job.is_started() && !self.job.is_saved() {
-            self.ask(Confirm::Restart);
-            done("Confirm in the CamCraft job panel: the job is not saved.")
+            self.ask_to_lose_the_job(Confirm::Restart)
         } else {
             self.job.restart().and_then(|()| done("CamCraft was started again."))
         };
         self.finish(screen, r)
+    }
+
+    fn ask_to_lose_the_job(&mut self, what: Confirm) -> Done {
+        if let Some(why) = self.before_person() {
+            return Err(Trouble::ours(why));
+        }
+        self.ask(what);
+        done("Confirm in the CamCraft job panel: the job is not saved.")
     }
 
     /// Opens the confirm; it does not touch the machine.
@@ -551,23 +582,26 @@ impl State {
         self.finish(screen, r)
     }
 
-    /// The confirm's own button: the only way to a machine change, a G-code file or another program.
-    fn carry_out(&mut self, screen: &dyn Screen) -> Done {
+    /// A confirm's own button: the only way to a machine change, a G-code file, another program or the
+    /// end of an unsaved job. Only that of the confirm open now counts; any other leaves it as it is.
+    fn carry_out(&mut self, screen: &dyn Screen, button: &str) -> Done {
+        if self.confirm_button() != Some(button) {
+            let gone = "What was opened for confirmation is not open any more, or the job changed after it. Nothing was done; start it again.";
+            return self.finish(screen, Err(Trouble::ours(gone)));
+        }
         if let Some(r) = self.demo_step(screen, Stage::Posted) {
             return r;
         }
-        let open = self.confirm().cloned();
-        self.confirm = None;
-        if let Some(why) = self.before_person().filter(|_| open.as_ref().is_some_and(Confirm::needs_person)) {
+        let Some(Open { what, .. }) = self.confirm.take() else { return done("") };
+        if let Some(why) = self.before_person() {
             return self.finish(screen, Err(Trouble::ours(why)));
         }
-        let r = match open {
-            None => Err(Trouble::ours("The job changed after this was opened for confirmation. Nothing was done; start it again.")),
-            Some(Confirm::Machine) => self.job.set_machine().and_then(|()| done("The machine is set.")),
-            Some(Confirm::NewJob) => self.job.new_job().and_then(|()| done("A new job.")),
-            Some(Confirm::Restart) => self.job.restart().and_then(|()| done("CamCraft was started again.")),
-            Some(Confirm::Program(path)) => self.set_program(path).and_then(|()| done("CamCraft's next start uses this program.")),
-            Some(Confirm::Post(plan)) => self.job.post(&self.design, &plan).and_then(|()| done("CamCraft wrote the program.")),
+        let r = match what {
+            Confirm::Machine => self.job.set_machine().and_then(|()| done("The machine is set.")),
+            Confirm::NewJob => self.job.new_job().and_then(|()| done("A new job.")),
+            Confirm::Restart => self.job.restart().and_then(|()| done("CamCraft was started again.")),
+            Confirm::Program(path) => self.set_program(path).and_then(|()| done("CamCraft's next start uses this program.")),
+            Confirm::Post(plan) => self.job.post(&self.design, &plan).and_then(|()| done("CamCraft wrote the program.")),
         };
         self.finish(screen, r)
     }
@@ -595,7 +629,7 @@ impl State {
     fn press(&mut self, screen: &dyn Screen, node_id: &str) {
         // Each step leaves its trouble in the panel.
         let _ = match node_id {
-            ui::CONFIRM_GO => self.carry_out(screen),
+            _ if node_id.starts_with(ui::CONFIRM_GO) => self.carry_out(screen, node_id),
             ui::CONFIRM_CANCEL => self.demo_step(screen, Stage::Checked).unwrap_or_else(|| {
                 self.confirm = None;
                 done("")
@@ -631,7 +665,7 @@ impl State {
             ui::PROGRAM => {
                 self.form.program = text();
                 // An open confirm would show another path than the field.
-                if matches!(self.confirm, Some((Confirm::Program(_), _))) {
+                if matches!(self.confirm, Some(Open { what: Confirm::Program(_), .. })) {
                     self.confirm = None;
                 }
             }
@@ -700,7 +734,7 @@ impl State {
 
     /// The file or post changed under an open confirm.
     fn close_post(&mut self) {
-        if matches!(self.confirm, Some((Confirm::Post(_), _))) {
+        if matches!(self.confirm, Some(Open { what: Confirm::Post(_), .. })) {
             self.confirm = None;
         }
     }
