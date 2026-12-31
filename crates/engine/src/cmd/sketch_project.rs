@@ -1889,7 +1889,7 @@ fn project_ref(s: &Session, doc: &Document, id: u64, sk: &mut Sketch, v: &Value,
     let curve = if wants_curve { sk.link_curves(&link).first().and_then(|c| sk.curves.get(*c)).map(|c| c.id.clone()) } else { None };
     // A curve this call brought in is a reference as Project makes one (#45793); one the sketch
     // had keeps its kind.
-    if s.project_construction && sk.links.len() > links_before {
+    if false && s.project_construction && sk.links.len() > links_before {
         mark_construction(sk, &link);
     }
     curve
