@@ -3298,7 +3298,7 @@ fn solve_after_edit_now(sk: &mut Sketch, old: &DrivingValues, stored: Option<&[V
     // A fillet's new radius starts between the same lines, so they stay where they are (#33363).
     // Only a solution that keeps every side and turn is taken from there, and from the places of
     // fillets that something else is tied to only one that leaves every point in its place (#40731).
-    let crate::fillet_seed::AtNewRadii { in_place, start } = crate::fillet_seed::at_new_radii(sk, &old_values);
+    let crate::fillet_seed::AtNewRadii { in_place, start } = crate::fillet_seed::at_new_radii(sk, &[]);
     // The solve starts a rigid piece, as an arc with its radius is, where it fits the reference
     // best: with the arc's old places there, it would pull the moved corner back toward them. So
     // the reference is the moved corner too. Where links moved, it is the stored sketch with the
