@@ -7391,6 +7391,34 @@ fn offset_closes_a_notch_narrower_than_twice_its_distance() {
     let corners = line_corners(&sketch(&s), &ids(&o["curves"]));
     let want = [(2.6, 2.6), (23.4, 2.6), (23.4, 11.4), (15.0, 11.4), (2.6, 11.4)];
     assert!(has_corners(&corners, &want), "{corners:?}");
+
+    // Nothing is left of a Z of two 8 mm bars 4 mm in, and behind the mouth of a T-slot there is a
+    // pocket at 2.1 mm: still refused.
+    let z = json!([[0, 0], [8, 0], [8, 10], [12, 10], [12, 20], [4, 20], [4, 10], [0, 10]]);
+    let tee = json!([[0, 0], [26, 0], [26, 14], [15, 14], [15, 9], [19, 9], [19, 4.6], [7, 4.6], [7, 9], [11, 9], [11, 14], [0, 14]]);
+    for (points, distance, side) in [(z, 4.0, [6, 5]), (tee.clone(), 2.1, [-50, 5])] {
+        let mut s = new_sketch();
+        run(&mut s, "sketch.line", json!({"points": points, "closed": true}));
+        let e = s.execute("sketch.offset", &json!({"curves": ["l1"], "distance": distance, "side": side, "chain": true})).unwrap_err().to_string();
+        assert!(e.contains("would cross"), "{distance}: {e}");
+    }
+    // At 2.6 mm there is none, and the T-slot closes; back to 2.1 mm it isn't dropped.
+    let mut s = new_sketch();
+    run(&mut s, "sketch.line", json!({"points": tee, "closed": true}));
+    let o = run(&mut s, "sketch.offset", json!({"curves": ["l1"], "distance": 2.6, "side": [-50, 5], "chain": true}));
+    assert_eq!(ids(&o["curves"]).len(), 5, "{o}");
+    assert!(s.execute("parameters.change", &json!({"name": o["param"], "expression": "2.1 mm"})).is_err());
+
+    // A rounded outer corner, the outline picked on both sides at once, and three instances.
+    let mut s = slotted_plate(14.0);
+    run(&mut s, "sketch.fillet", json!({"points": ["l1.end"], "radius": "5 mm"}));
+    assert_eq!(offset(&mut s, "l1", 2.6).len(), 6);
+    let mut s = slotted_plate(14.0);
+    let o = run(&mut s, "sketch.offset", json!({"curves": ["l1"], "distance": 2.6, "side": [-50, 5], "chain": true, "instances": 3}));
+    assert_eq!(o["sides"].as_array().map(Vec::len), Some(3), "{o}");
+    let mut s = slotted_plate(14.0);
+    let o = run(&mut s, "sketch.offset", json!({"curves": ["l1"], "distance": 2.1, "symmetric": true, "chain": true}));
+    assert_eq!(o["sides"].as_array().map(Vec::len), Some(2), "{o}");
 }
 
 /// The offset over a closed slot follows its distance and its outline while the slot has no room.
@@ -7405,7 +7433,7 @@ fn an_offset_over_a_closed_notch_follows_until_the_notch_has_room() {
     run(&mut s, "parameters.change", json!({"name": param, "expression": "2.6 mm"}));
     assert!(top(&s, 2.6));
     let e = s.execute("parameters.change", &json!({"name": param, "expression": "1.5 mm"})).unwrap_err().to_string();
-    assert!(e.contains("left out has room for a copy now"), "{e}");
+    assert!(e.contains("has room for a copy now"), "{e}");
     assert!(top(&s, 2.6), "the offset is still the one made at 2.6 mm");
 
     let saved = serde_json::to_string(&sketch(&s)).unwrap();
@@ -7425,7 +7453,26 @@ fn an_offset_over_a_closed_notch_follows_until_the_notch_has_room() {
     assert!(moved(&[(15.0, 5.0), (11.0, 5.0)], Vec2::new(0.0, -3.0)).is_ok());
     // 6 mm wide it has room at 2.6 mm.
     let e = moved(&[(11.0, 5.0), (11.0, 14.0)], Vec2::new(-2.0, 0.0)).unwrap_err().to_string();
-    assert!(e.contains("left out has room for a copy now"), "{e}");
+    assert!(e.contains("has room for a copy now"), "{e}");
+    // Its floor alone made 12 mm wide leaves a pocket behind the closed mouth.
+    let mut dovetail = opened.clone();
+    for p in &mut dovetail.points {
+        if (p.pos.y - 5.0).abs() < 1e-9 {
+            p.pos.x += if p.pos.x > 13.0 { 4.0 } else { -4.0 };
+        }
+    }
+    assert!(dovetail.refresh_offsets().is_err());
+
+    // Trimming away one of its lines releases the offset too, also with a round in the outline.
+    for rounded in [false, true] {
+        let mut s = slotted_plate(14.0);
+        if rounded {
+            run(&mut s, "sketch.fillet", json!({"points": ["l1.end"], "radius": "5 mm"}));
+        }
+        run(&mut s, "sketch.offset", json!({"curves": ["l1"], "distance": 2.6, "side": [-50, 5], "chain": true}));
+        run(&mut s, "sketch.trim", json!({"curve": "l5", "at": [13, 5]}));
+        assert!(sketch(&s).offsets.is_empty(), "rounded: {rounded}");
+    }
 
     run(&mut s, "sketch.delete", json!({"entities": ["l5"]}));
     let sk = sketch(&s);

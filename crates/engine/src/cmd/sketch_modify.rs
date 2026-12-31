@@ -1325,8 +1325,8 @@ fn release_trim_offsets(
             let of_source = offset.sources.iter().any(|(source, _)| source == &id);
             (offset.topology.is_none()
                 && offset.outputs.len() > offset.sources.len()
-                && of_source
-                && (deletes || trial_after.as_ref().is_some_and(|trial| !round_offset_survives(trial, offset))))
+                && (sk.in_closed_notch(offset, &id)
+                    || of_source && (deletes || trial_after.as_ref().is_some_and(|trial| !round_offset_survives(trial, offset)))))
             .then_some(i)
         })
         .collect();
@@ -1348,12 +1348,13 @@ fn release_trim_offsets(
             let one_family = offset.sources.first().and_then(|(first, _)| family(first)).is_some_and(|kind| {
                 offset.sources.iter().zip(&offset.outputs).all(|((source, _), output)| family(source) == Some(kind) && family(output) == Some(kind))
             });
-            let of_source = offset.sources.iter().any(|(source, _)| source == &id) || sk.in_closed_notch(offset, &id);
+            let of_source = offset.sources.iter().any(|(source, _)| source == &id);
             let of_copy = offset.outputs.contains(&id);
             let lines_and_arcs = offset.outputs.iter().all(line_or_arc) && offset.sources.iter().all(|(source, _)| line_or_arc(source));
             (offset.topology.is_none()
                 && offset.sources.len() == offset.outputs.len()
-                && ((one_family && (of_source || (of_copy && offset.sources.len() == 1))) || ((of_copy || (of_source && deletes)) && lines_and_arcs)))
+                && ((one_family && (of_source || (of_copy && offset.sources.len() == 1)))
+                    || ((of_copy || (of_source && deletes) || sk.in_closed_notch(offset, &id)) && lines_and_arcs)))
                 .then_some(i)
         })
         .collect();
@@ -6106,7 +6107,7 @@ fn without_overrun_lines(sk: &Sketch, order: &[(usize, bool)], sources: &[(Strin
         };
         let lines: Vec<Option<[Vec2; 2]>> =
             order.iter().zip(&sources).map(|(piece, (id, _))| if beside.contains(id) { None } else { line(piece) }).collect();
-        let Some((i, j)) = cad_geom::sketch::closed_notch(&lines, closed, d) else { break };
+        let Some((i, j)) = cad_geom::offset_notch::closed_notch(&lines, closed, d) else { break };
         let Some(ends) = order.get(i).zip(order.get(j)).map(|(x, y)| (x.0, y.0)) else { break };
         notches.push(ends);
         let stays = |k: usize| if i < j { k <= i || k >= j } else { k <= i && k >= j };
@@ -6203,7 +6204,7 @@ fn offset_side(sk: &mut Sketch, cmd: &str, order: &[(usize, bool)], sources: &[(
         // The shoulders of a closed notch can lie on one line: the first goes on into the second.
         if let (Piece::Line(a, b), Piece::Line(c, d)) = (x, y)
             && !notched.is_empty()
-            && cad_geom::sketch::runs_on_in_line([*a, *b], [*c, *d])
+            && cad_geom::offset_notch::runs_on_in_line([*a, *b], [*c, *d])
         {
             return Some((e, e, None));
         }
