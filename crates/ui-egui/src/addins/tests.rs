@@ -1559,6 +1559,7 @@ fn a_button_below_the_panel_comes_into_view_and_can_be_pressed() {
                     unit: egui::MouseWheelUnit::Line,
                     delta: egui::vec2(0.0, 50.0),
                     phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
                     modifiers: egui::Modifiers::NONE,
                 },
             ]);

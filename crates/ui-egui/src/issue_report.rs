@@ -3949,8 +3949,9 @@ mod tests {
     fn the_details_for_a_builds_own_issues_page_name_nothing_of_the_design() {
         let mut app = failing_sample();
         let private = "PrivateCustomerPart";
-        app.session.doc.name = private.into();
-        for feature in &mut app.session.doc.features {
+        let doc = std::sync::Arc::make_mut(&mut app.session.doc);
+        doc.name = private.into();
+        for feature in &mut doc.features {
             feature.name = private.into();
         }
         for result in &mut app.session.model.results {

@@ -245,7 +245,7 @@ pub(crate) fn section(app: &mut SolveApp, ui: &mut egui::Ui) {
     let logos: Vec<_> = tools.iter().map(|tool| logo(app, tool)).collect();
     let prefs = &mut app.preferences;
     ui_kit::settings_list_section(ui, "addins_built_in", tr!("addins.built_in"), None, |ui| {
-        for (tool, logo) in tools.iter().zip(logos) {
+        for (tool, logo) in tools.iter().zip(&logos) {
             let mut on = is_on(prefs, tool);
             let icon = logo.map_or(ui_kit::Icon::Kit(tool.icon), ui_kit::Icon::Texture);
             let switch = ui_kit::checkbox_icon(ui, solidcraft_ui_text::tr_by_id(tool.name), icon, &mut on);
