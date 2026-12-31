@@ -770,3 +770,67 @@ fn a_screen_reader_presses_a_person_only_button() {
     stop(&mut h.app, "echo");
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// The add-ins' workspaces in the workspace menu.
+fn listed(h: &Harness) -> Vec<String> {
+    workspace::switcher_items(&h.app).into_iter().map(|i| i.id).filter(|id| id.starts_with("ui.workspace.")).collect()
+}
+
+/// The page over the three add-ins, opened in the Preferences window.
+fn addins_page(name: &str) -> (Harness, PathBuf) {
+    crate::i18n::install();
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    h.call("ui.resize", json!({"width": 1600, "height": 1400}));
+    let root = install_three(&mut h, name);
+    h.app.addins.roots = vec![root.clone()];
+    h.app.addins.settings_path = Some(root.join("addins.json"));
+    h.call("ui.prefs", json!({"open": "Add-ins"}));
+    h.frames(3);
+    (h, root)
+}
+
+/// A card per add-in says what it is and does, and its choices are kept in the settings file.
+#[test]
+fn the_addins_page_shows_a_card_each_and_keeps_what_is_chosen() {
+    let (mut h, root) = addins_page("page");
+    for (id, state) in [("trial", "Not running"), ("blocked", "Not available"), ("bare", "Not running")] {
+        assert!(rect_of(&format!("prefs:addin:{id}:card")).is_some(), "{id} has a card");
+        assert!(h.widget(state).is_some(), "{id}: {state}");
+    }
+    assert!(h.widget("Bare has no workspace to open.").is_some());
+    assert_eq!(listed(&h), ["ui.workspace.addin:trial/study"]);
+    // Turned off: kept, and its workspace is no longer offered.
+    h.step(&json!({"click": {"handle": "prefs:addin:trial"}})).unwrap();
+    assert!(!h.app.addins.settings.of("trial").enabled);
+    assert_eq!(settings::load(Some(&root.join("addins.json"))), h.app.addins.settings);
+    assert!(listed(&h).is_empty());
+    settings::defaults(&mut h.app);
+    assert_eq!(settings::load(Some(&root.join("addins.json"))), Settings::default());
+    // Removed: asked twice, moved and not deleted.
+    h.frames(2);
+    h.step(&json!({"click": {"handle": "prefs:addin:trial:remove"}})).unwrap();
+    assert!(root.join("trial").is_dir(), "the first press only asks");
+    h.step(&json!({"click": {"handle": "prefs:addin:trial:remove"}})).unwrap();
+    assert!(!root.join("trial").exists() && root.join(".removed/trial/icon.png").is_file());
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// Developer add-ins lets programs run that nobody installed: a script cannot turn it on.
+#[test]
+fn the_addins_page_turns_developer_addins_on_for_the_person_only() {
+    let (mut h, root) = addins_page("developer");
+    let at = rect_of("prefs:addins:developer").expect("the switch is drawn").center();
+    let reply = h.call("ui.click", json!({"x": at.x, "y": at.y}));
+    assert_eq!(reply["error"], "This button needs a click from the person at the computer.", "{reply}");
+    let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    h.app.synthetic.extend([egui::Event::PointerMoved(at), button(true), button(false)]);
+    h.frames(5);
+    assert!(!h.app.addins.settings.developer_addins);
+    h.frame_with(vec![egui::Event::PointerMoved(at)]);
+    h.frame_with(vec![button(true)]);
+    h.frame_with(vec![button(false)]);
+    assert!(h.app.addins.settings.developer_addins);
+    assert!(settings::load(Some(&root.join("addins.json"))).developer_addins);
+    let _ = std::fs::remove_dir_all(root);
+}

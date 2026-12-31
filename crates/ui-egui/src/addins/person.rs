@@ -1,5 +1,5 @@
 //! Buttons only the person at the computer may press: the actions an add-in marked `person_only`
-//! (`ui@0.3`), and SolidCraft's own "Trust this build".
+//! (`ui@0.3`), and SolidCraft's own "Trust this build" and "Developer add-ins".
 //!
 //! Every click and key the control channel makes (`ui.click`, `ui.key`, `ui.drag`, `ui.text`,
 //! scenarios) goes through the queue [`SolveApp::synthetic`], and [`SolveApp::raw_input_hook`]

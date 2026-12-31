@@ -317,6 +317,8 @@ pub const PAGES: &[&str] = &[
     "Shortcuts",
     "Assistant",
     "Plugins",
+    #[cfg(all(feature = "addins", not(target_arch = "wasm32")))]
+    "Add-ins",
     "Privacy",
 ];
 pub const PAGE_GENERAL: usize = 0;
@@ -333,7 +335,10 @@ pub const PAGE_PEN: usize = 10;
 pub const PAGE_SHORTCUTS: usize = 11;
 pub const PAGE_ASSISTANT: usize = 12;
 pub const PAGE_PLUGINS: usize = 13;
-pub const PAGE_PRIVACY: usize = 14;
+/// Only in a build with add-ins.
+#[cfg(all(feature = "addins", not(target_arch = "wasm32")))]
+pub const PAGE_ADDINS: usize = 14;
+pub const PAGE_PRIVACY: usize = if cfg!(all(feature = "addins", not(target_arch = "wasm32"))) { 15 } else { 14 };
 /// What Preferences accepts for `parameter_list_rows`: `parameters.complete` answers at most 200.
 pub const PARAMETER_LIST_ROWS: std::ops::RangeInclusive<u16> = 5..=200;
 pub(crate) const WINDOW_PAGES: &[prefs_window::Page<SolveApp>] = &[
@@ -463,6 +468,16 @@ pub(crate) const WINDOW_PAGES: &[prefs_window::Page<SolveApp>] = &[
         scroll: true,
         draw: page_draw::<PAGE_PLUGINS>,
         defaults: page_defaults::<PAGE_PLUGINS>,
+    }),
+    #[cfg(all(feature = "addins", not(target_arch = "wasm32")))]
+    prefs_window::Page::Host(prefs_window::HostPage {
+        icon: ui_kit::Icon::Kit("prefs_plugins"),
+        label: "prefs.addins",
+        group: None,
+        handle: "prefs:page:Add-ins",
+        scroll: true,
+        draw: page_draw::<PAGE_ADDINS>,
+        defaults: page_defaults::<PAGE_ADDINS>,
     }),
     prefs_window::Page::Host(prefs_window::HostPage {
         icon: ui_kit::Icon::Kit("eye"),
@@ -2248,6 +2263,10 @@ fn defaults(app: &mut SolveApp, page: usize) {
     if page == PAGE_PLUGINS {
         app.prefs_window.plugin_limit_inputs = None;
     }
+    #[cfg(all(feature = "addins", not(target_arch = "wasm32")))]
+    if page == PAGE_ADDINS {
+        crate::addins::settings::defaults(app);
+    }
     crate::plugins::sync_policy(app);
     sync_surface_analysis(app);
     crate::render_workspace::apply_memory_policy(app);
@@ -3378,6 +3397,8 @@ fn draw_page(app: &mut SolveApp, ui: &mut egui::Ui, index: usize, _t: &Tokens) {
         }
         PAGE_ASSISTANT => crate::agent_chat::settings::page(app, ui),
         PAGE_PLUGINS => crate::plugins::page(app, ui),
+        #[cfg(all(feature = "addins", not(target_arch = "wasm32")))]
+        PAGE_ADDINS => crate::addins::settings::page(app, ui),
         PAGE_GENERAL => general::show(app, ui),
         PAGE_APPEARANCE => interface::appearance(app, ui),
         PAGE_LAYOUT => interface::layout(app, ui),
@@ -9181,6 +9202,8 @@ mod tests {
                 "Shortcuts",
                 "Assistant",
                 "Plugins",
+                #[cfg(all(feature = "addins", not(target_arch = "wasm32")))]
+                "Add-ins",
                 "Privacy"
             ]
         );

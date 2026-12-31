@@ -1,7 +1,7 @@
 //! What the docked add-in panels draw, shared between [`super::panels`] (which fills it in each
 //! frame) and the panel runtime's controllers (which only draw).
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -12,8 +12,6 @@ pub(super) struct View {
     pub described: Option<Arc<Described>>,
     /// The buttons of `described` that only the person at the computer may press.
     pub person_only: Arc<[NodeId]>,
-    /// The egui ids of the notes' own buttons that are theirs alone too ("Trust this build").
-    trust_button: Option<egui::Id>,
     presentation: crate::ui_kit::PresentationState,
     pub title: String,
     pub state: PanelState,
@@ -46,6 +44,9 @@ pub(super) struct Inner {
     pub input: IntentQueue,
     pub restart: bool,
     pub trust: bool,
+    /// SolidCraft's own buttons that a script may not press ("Trust this build").
+    /// Each with the frame it was drawn in: an id is another button's once this one is gone.
+    own: HashMap<egui::Id, u64>,
 }
 
 #[derive(Clone, Default)]
@@ -83,7 +84,6 @@ impl Bridge {
                 trust_button = Some(button.id);
             }
         }
-        view.trust_button = trust_button;
         if let Some(described) = view.described.clone() {
             ui.scope(|ui| {
                 if view.state.off {
@@ -94,6 +94,19 @@ impl Bridge {
         }
         inner.restart |= restart && live;
         inner.trust |= trust && live;
+        drop(inner);
+        if let Some(button) = trust_button {
+            self.guard(ui.ctx(), button);
+        }
+    }
+
+    /// Keeps one of SolidCraft's own buttons, just drawn, to the person at the computer.
+    pub(super) fn guard(&self, ctx: &egui::Context, button: egui::Id) {
+        if let Ok(mut inner) = self.0.try_borrow_mut() {
+            let now = ctx.cumulative_frame_nr();
+            inner.own.retain(|_, drawn| now.saturating_sub(*drawn) <= 1);
+            inner.own.insert(button, now);
+        }
     }
 
     /// Whether a press at `at`, or of a key without it, would land on a button only the person at
@@ -109,8 +122,7 @@ impl Bridge {
         };
         inner.views.values().any(|view| {
             let module = view.described.as_ref().map(|d| &d.module);
-            let nodes = view.person_only.iter().filter_map(|node| view.presentation.control(module?, node));
-            nodes.chain(view.trust_button).any(&hit)
-        })
+            view.person_only.iter().filter_map(|node| view.presentation.control(module?, node)).any(&hit)
+        }) || inner.own.iter().filter(|(_, drawn)| ctx.cumulative_frame_nr().saturating_sub(**drawn) <= 1).map(|(id, _)| *id).any(&hit)
     }
 }
