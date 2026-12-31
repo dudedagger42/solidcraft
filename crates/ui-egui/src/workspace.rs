@@ -59,14 +59,19 @@ pub fn tab_label(tab: &str) -> &str {
 
 /// Workspace switching has one lifecycle for menus and automation.
 pub fn enter(app: &mut crate::SolveApp, workspace: &str) -> Result<(), String> {
+    if workspace.starts_with("addin:") {
+        return crate::addins::enter(app, workspace);
+    }
     if workspace.starts_with("plugin:") {
+        crate::addins::leave(app);
         return crate::plugin_workspaces::enter(app, workspace);
     }
     if !matches!(workspace, "design" | "render" | "drawing") {
         return Err(tr!(app, "ui.plugin_workspace.unknown").to_owned());
     }
-    // Leaving is best effort: a plugin workspace that cannot restore its layout must never trap
-    // the user away from the built-in workspaces.
+    // Leaving is best effort: a plugin or add-in workspace that cannot restore its layout must
+    // never trap the user away from the built-in workspaces.
+    crate::addins::leave(app);
     if let Some(reason) = crate::plugin_workspaces::leave_best_effort(app) {
         app.messages.push(&reason, true, crate::now_ms());
     }
@@ -76,10 +81,10 @@ pub fn enter(app: &mut crate::SolveApp, workspace: &str) -> Result<(), String> {
     enter_legacy(app, workspace)
 }
 
-/// The workspace shown, as [`enter`] takes it: `design`, `drawing`, `render`, or a plugin
-/// workspace's namespaced id.
+/// The workspace shown, as [`enter`] takes it: `design`, `drawing`, `render`, or a plugin or
+/// add-in workspace's namespaced id.
 pub fn current_workspace(app: &crate::SolveApp) -> &str {
-    if let Some(id) = crate::plugin_workspaces::active_id(app) {
+    if let Some(id) = crate::addins::active_id(app).or_else(|| crate::plugin_workspaces::active_id(app)) {
         id
     } else if crate::drawing_workspace::active(app) {
         "drawing"
@@ -92,14 +97,14 @@ pub fn current_workspace(app: &crate::SolveApp) -> &str {
 
 /// Where the user is now, most specific first, for a device that shows a screen for each place
 /// (a device app on the navigation bridge): `SKETCH` while a sketch is being edited, then the
-/// ribbon tab shown (in a plugin workspace, the tab of its own ribbon), then the tab a contextual
+/// ribbon tab shown (in a plugin or add-in workspace, the tab of its own ribbon), then the tab a contextual
 /// tab such as SKETCH goes back to, then the workspace ([`current_workspace`]). Each name once,
 /// as the app keeps it: ribbon tabs by their registry names ("SHEET METAL"). A sketch suspended
 /// because another view has the focus (the workspace follows the view) is not where the user is:
 /// [`focused_sketch`] decides, as it does for the ribbon.
 pub fn where_now(app: &crate::SolveApp) -> Vec<&str> {
     let sketching = (app.session.active_sketch.is_some() || app.session.sheet_sketching()) && focused_sketch(app).is_some();
-    let tab = crate::plugin_workspaces::ribbon_tab(app).unwrap_or(&app.ui.tab);
+    let tab = crate::addins::ribbon_tab(app).or_else(|| crate::plugin_workspaces::ribbon_tab(app)).unwrap_or(&app.ui.tab);
     let places = [sketching.then_some("SKETCH"), Some(tab), app.ui.mode_return_tab.as_deref(), Some(current_workspace(app))];
     let mut names: Vec<&str> = Vec::new();
     for name in places.into_iter().flatten() {
@@ -917,8 +922,8 @@ pub fn starts_a_sketch(app: &crate::SolveApp, id: &str) -> bool {
 /// other tabs to remain usable for the rest of that context. Sketch takes precedence over sheet
 /// metal, and sheet metal over weldments.
 pub fn sync_context(app: &mut crate::SolveApp) {
-    // A plugin workspace owns the ribbon while it is shown.
-    if crate::plugin_workspaces::active_id(app).is_some() {
+    // A plugin or add-in workspace owns the ribbon while it is shown.
+    if crate::plugin_workspaces::active_id(app).is_some() || crate::addins::active(app) {
         return;
     }
     if sheet_scope(app) {

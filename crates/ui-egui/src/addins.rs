@@ -5,10 +5,16 @@
 //! what was installed ([`TrustPolicy`]), starts the program in the background, watches that it
 //! answers, and stops it when it has not been used for a while. What the user chose per add-in is
 //! in [`settings`].
+//!
+//! Each add-in is one or more workspaces in the workspace menu beside Design, Drawing and Render
+//! ([`workspace`]), with a ribbon of its commands. Leaving one keeps the program for a while; a
+//! running command keeps it alive.
 
+mod logos;
 pub(crate) mod settings;
 #[cfg(test)]
 mod tests;
+mod workspace;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -16,18 +22,19 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use craft_addin_host::craft_channel::commands;
+use craft_addin_host::craft_channel::commands::{self, CommandSpec};
 use craft_addin_host::craft_channel::message::core::{self, CapabilityVersion, Product};
 use craft_addin_host::craft_channel::message::{Class, Failure};
 use craft_addin_host::craft_channel::ui as wire;
-use craft_addin_host::craft_channel::workspace as ws_wire;
+use craft_addin_host::craft_channel::workspace::{self as ws_wire, Workspace};
 use craft_addin_host::{
-    AddinProcess, Discovered, Health, HostInfo, Incoming, LaunchSpec, PinStore, Reason, Status, Supervisor, TrustPolicy, discover,
+    AddinProcess, Discovered, Health, HostInfo, Incoming, LaunchSpec, Pending, PinStore, Reason, Status, Supervisor, TrustPolicy, discover,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::SolveApp;
 use settings::{Policy, Settings};
+pub(crate) use workspace::{active, active_id, active_label, active_logo, enter, leave, previous_layout_id, ribbon, ribbon_tab, switcher_items};
 
 /// How long an add-in has to start and answer.
 const START_TIMEOUT: Duration = Duration::from_secs(20);
@@ -46,6 +53,11 @@ pub(crate) struct State {
     pins_unreadable: Option<String>,
     running: BTreeMap<String, Running>,
     starting: BTreeMap<String, Starting>,
+    /// The add-in workspace the window shows.
+    active: Option<workspace::Active>,
+    /// The layout to go back to when leaving could not switch at once (a tool was finishing).
+    restore: Option<solidcraft_engine::panels::WorkspaceId>,
+    logos: BTreeMap<String, logos::Logo>,
     /// Woken from the channel threads when an add-in sends something.
     ctx: Option<egui::Context>,
 }
@@ -53,16 +65,27 @@ pub(crate) struct State {
 struct Running {
     sup: Supervisor,
     name: String,
+    commands: Vec<CommandSpec>,
+    /// The workspaces it declares now; empty for the manifest's.
+    workspaces: Vec<Workspace>,
+    /// The commands it was asked for and has not answered, by title.
+    commands_running: Vec<(String, Pending)>,
     /// Why the program is gone, when it is.
     stopped: Option<String>,
-    /// Since when it is not in use; `None` while it is.
+    /// When the user left its workspace; `None` while it is open.
     left_at: Option<Instant>,
+}
+
+struct Started {
+    process: AddinProcess,
+    commands: Vec<CommandSpec>,
+    workspaces: Vec<Workspace>,
 }
 
 struct Starting {
     spec: LaunchSpec,
     name: String,
-    rx: Receiver<Result<AddinProcess, Failure>>,
+    rx: Receiver<Result<Started, Failure>>,
 }
 
 /// The launch check of this host for the add-in in `dir`: pins are the installer's record, the
@@ -135,6 +158,7 @@ fn roots() -> Vec<PathBuf> {
 fn rescan(state: &mut State) {
     state.roots = roots();
     state.found = discover(&state.roots, &HostInfo::platform_here(), &host_info(TrustPolicy::off(), None).offers);
+    state.logos = logos::read_all(installed(state));
     if !state.scanned {
         state.settings_path = settings::path();
         state.settings = settings::load(state.settings_path.as_deref());
@@ -227,13 +251,30 @@ fn launch(app: &mut SolveApp, id: &str) {
     }
 }
 
-/// Checks and starts the program. Every message it sends later wakes the window.
-fn start_process(spec: &LaunchSpec, info: &HostInfo, wake: Option<egui::Context>) -> Result<AddinProcess, Failure> {
+/// Checks and starts the program, and reads what it declares. Every message it sends later wakes
+/// the window.
+fn start_process(spec: &LaunchSpec, info: &HostInfo, wake: Option<egui::Context>) -> Result<Started, Failure> {
     let process = AddinProcess::launch(spec, info, START_TIMEOUT)?;
     if let Some(ctx) = wake {
         process.conn.set_waker(Arc::new(move || ctx.request_repaint()));
     }
-    Ok(process)
+    let granted = |name: &str, major: u32| process.negotiated.minor(name, major).is_some();
+    let modules = if granted(wire::NAME, wire::MAJOR) { ask::<wire::Modules>(&process, wire::MODULES)?.modules } else { Vec::new() };
+    let commands = if granted(commands::NAME, commands::MAJOR) { ask::<commands::List>(&process, commands::LIST)?.commands } else { Vec::new() };
+    let mut workspaces =
+        if granted(ws_wire::NAME, ws_wire::MAJOR) { ask::<ws_wire::Workspaces>(&process, ws_wire::LIST)?.workspaces } else { Vec::new() };
+    let modules: Vec<String> = modules.into_iter().map(|m| m.id).collect();
+    if let Some(problem) = workspaces.iter().find_map(|w| w.check(&modules).err()) {
+        log::warn!("add-in {}: its workspaces are taken from its manifest: {problem}", process.hello.addin.id);
+        workspaces.clear();
+    }
+    Ok(Started { process, commands, workspaces })
+}
+
+/// One declaration of an add-in that just started.
+fn ask<T: serde::de::DeserializeOwned>(process: &AddinProcess, method: &str) -> Result<T, Failure> {
+    serde_json::from_value(process.call(method, &json!({}), START_TIMEOUT)?)
+        .map_err(|e| core::Code::Protocol.failure(tr!("addins.malformed")).with_detail(format!("{method}: {e}")))
 }
 
 fn poll_starting(app: &mut SolveApp) {
@@ -246,7 +287,7 @@ fn poll_starting(app: &mut SolveApp) {
         };
         let Some(starting) = app.addins.starting.remove(&id) else { continue };
         match result {
-            Ok(process) => adopt(app, &id, starting, process),
+            Ok(started) => adopt(app, &id, starting, started),
             Err(f) => {
                 let text = tr!("addins.could_not_start", name = &starting.name, error = f.message());
                 app.set_localized_status(text, f.class() == Class::Defect);
@@ -256,7 +297,8 @@ fn poll_starting(app: &mut SolveApp) {
 }
 
 /// Takes over a program that started.
-fn adopt(app: &mut SolveApp, id: &str, starting: Starting, process: AddinProcess) {
+fn adopt(app: &mut SolveApp, id: &str, starting: Starting, started: Started) {
+    let Started { process, commands, workspaces } = started;
     // A developer add-in is pinned on its first launch, so the next one is checked against it.
     if let Some(v) = process.verified.as_ref().filter(|v| v.first_use) {
         if let Ok(mut pins) = app.addins.pins.lock() {
@@ -268,8 +310,77 @@ fn adopt(app: &mut SolveApp, id: &str, starting: Starting, process: AddinProcess
     let mut sup = Supervisor::new(starting.spec, host_info(trust_of(&app.addins, dir.as_deref()), data_dir_of(&app.addins)));
     sup.timeout = START_TIMEOUT;
     sup.adopt(process);
-    let running = Running { sup, name: starting.name, stopped: None, left_at: Some(Instant::now()) };
+    let running = Running {
+        sup,
+        name: starting.name,
+        commands,
+        workspaces,
+        commands_running: Vec::new(),
+        stopped: None,
+        left_at: Some(Instant::now()),
+    };
     app.addins.running.insert(id.to_owned(), running);
+    // Its workspace was opened before it was ready.
+    if let Some(ws) = app.addins.active.as_ref().filter(|a| a.addin == id).map(|a| a.decl.id.clone()) {
+        entered(app, id, &ws);
+    }
+}
+
+/// The user opened one of the add-in's workspaces: the program is told, or started.
+fn entered(app: &mut SolveApp, id: &str, ws: &str) {
+    match app.addins.running.get_mut(id).filter(|r| r.stopped.is_none()) {
+        Some(r) => {
+            r.left_at = None;
+            if let Some(p) = r.sup.current() {
+                p.set_workspace_shown(true);
+                tell(p, ws_wire::ENTER, ws);
+            }
+        }
+        None => launch(app, id),
+    }
+}
+
+/// The user left it: the program idles until the grace period ends.
+fn left(app: &mut SolveApp, id: &str, ws: &str) {
+    if let Some(r) = app.addins.running.get_mut(id) {
+        r.left_at = Some(Instant::now());
+        if r.stopped.is_none()
+            && let Some(p) = r.sup.current()
+        {
+            p.set_workspace_shown(false);
+            tell(p, ws_wire::LEAVE, ws);
+        }
+    }
+}
+
+fn tell(process: &AddinProcess, method: &str, ws: &str) {
+    if process.negotiated.minor(ws_wire::NAME, ws_wire::MAJOR).is_some()
+        && let Err(e) = process.conn.notify(method, &ws_wire::Switch { id: ws.to_owned() })
+    {
+        // The reader reports the closed stream; this only says what was not sent.
+        log::warn!("add-in {}: {method} was not sent: {}", process.hello.addin.id, e.message());
+    }
+}
+
+/// Why the add-in's commands cannot run now; `None` when they can.
+fn waiting_for(app: &SolveApp, id: &str) -> Option<String> {
+    let name = || app.addins.active.as_ref().map_or_else(|| id.to_owned(), |a| a.decl.name.clone());
+    if app.addins.starting.contains_key(id) {
+        return Some(tr!("addins.starting_tip", name = &name()));
+    }
+    match app.addins.running.get(id) {
+        Some(r) => r.stopped.as_ref().map(|why| tr!("addins.reopen", reason = why)),
+        None => Some(tr!("addins.reopen", reason = &tr!("addins.not_running", name = &name()))),
+    }
+}
+
+/// Runs one of the add-in's commands; its answer is taken in [`tick`].
+fn run_command(app: &mut SolveApp, id: &str, command: &str) {
+    let Some(r) = app.addins.running.get_mut(id).filter(|r| r.stopped.is_none()) else { return };
+    let title = r.commands.iter().find(|c| c.name == command).map_or_else(|| command.to_owned(), |c| c.title.clone());
+    let Some(p) = r.sup.current() else { return };
+    let pending = p.request(commands::RUN, &commands::Run { name: command.to_owned(), params: json!({}) });
+    r.commands_running.push((title, pending));
 }
 
 /// Stops the add-in's program off the window thread.
@@ -306,7 +417,7 @@ fn tick(app: &mut SolveApp) {
                 }
                 Incoming::Notify { .. } => {}
                 Incoming::Health(Health::NotResponding(reason)) => {
-                    messages.push(tr!("addins.not_responding", name = &running.name, reason = &reason_text(&reason)));
+                    messages.push((tr!("addins.not_responding", name = &running.name, reason = &reason_text(&reason)), true));
                 }
                 Incoming::Health(Health::Responsive) => {}
                 Incoming::Refused { method } => log::warn!("add-in {id}: asked for {method}, which it was not granted"),
@@ -315,25 +426,38 @@ fn tick(app: &mut SolveApp) {
                         Some(reason) => tr!("addins.stopped_because", name = &running.name, reason = &reason),
                         None => tr!("addins.stopped", name = &running.name),
                     };
-                    messages.push(text.clone());
+                    messages.push((text.clone(), true));
                     running.stopped = Some(text);
                 }
             }
         }
+        let mut waiting = Vec::new();
+        for (title, pending) in std::mem::take(&mut running.commands_running) {
+            match pending.try_take() {
+                None => waiting.push((title, pending)),
+                Some(Ok(_)) => {}
+                // The end of the program is reported once, not once per command.
+                Some(Err(_)) if running.stopped.is_some() => {}
+                Some(Err(f)) => messages
+                    .push((tr!("addins.command_failed", name = &running.name, command = &title, error = f.message()), f.class() == Class::Defect)),
+            }
+        }
+        running.commands_running = waiting;
     }
-    for text in messages {
-        app.set_localized_status(text, true);
+    for (text, error) in messages {
+        app.set_localized_status(text, error);
     }
 }
 
-/// Idle add-ins stop after the grace period, unless the user chose to keep them.
+/// Idle add-ins stop after the grace period, unless a command still runs or the user chose to
+/// keep them.
 fn stop_idle(app: &mut SolveApp, ctx: &egui::Context) {
     let idle = app.addins.settings.idle();
     let left: Vec<(String, Duration)> = app
         .addins
         .running
         .iter()
-        .filter(|(id, _)| app.addins.settings.of(id).policy == Policy::WhenOpen)
+        .filter(|(id, r)| app.addins.settings.of(id).policy == Policy::WhenOpen && r.commands_running.is_empty())
         .filter_map(|(id, r)| r.left_at.map(|t| (id.clone(), idle.saturating_sub(t.elapsed()))))
         .collect();
     let mut next: Option<Duration> = None;
@@ -357,7 +481,9 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
         app.addins.ctx = Some(ctx.clone());
     }
     ensure_scanned(app);
+    logos::upload(app, ctx);
     poll_starting(app);
+    workspace::retry_restore(app, ctx);
     tick(app);
     stop_idle(app, ctx);
 }

@@ -1,12 +1,23 @@
 {
   "en": {
+    "addins.command_failed": "{name}: {command} failed: {error}",
     "addins.could_not_start": "{name} could not start: {error}",
+    "addins.malformed": "What the add-in says about itself could not be read.",
+    "addins.menu_about": "Add-in {name}",
+    "addins.menu_version": "Version {version}",
     "addins.no_answer": "it did not answer {count} checks in a row",
+    "addins.no_layout": "The panels of this window are not ready.",
+    "addins.no_such_workspace": "The add-in {addin} has no workspace {workspace}.",
     "addins.not_reading": "it is not reading what SolidCraft sends",
     "addins.not_responding": "{name} is not responding: {reason}.",
+    "addins.not_running": "{name} is not running.",
     "addins.pins_unreadable": "{name} was not started: the record of installed add-ins could not be read ({error}).",
+    "addins.reopen": "{reason} Open its workspace again to start it.",
     "addins.start_lost": "Its start was interrupted.",
+    "addins.starting_tip": "{name} is starting…",
     "addins.stopped": "{name} stopped.",
-    "addins.stopped_because": "{name} stopped: {reason}"
+    "addins.stopped_because": "{name} stopped: {reason}",
+    "addins.unavailable": "The add-in {addin} is not installed, is turned off or cannot run here.",
+    "addins.unknown_workspace": "There is no workspace {id}."
   }
 }

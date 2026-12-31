@@ -1706,9 +1706,10 @@ const TAB_HANDLES: ribbon::TabHandles<'static> =
 /// The Render workspace's job buttons after the search field.
 pub(crate) const RENDER_JOBS: [&str; 2] = ["render.start", "render.cancel"];
 
-/// Plugin workspaces draw a separate, manifest-owned ribbon.
+/// Plugin and add-in workspaces draw a separate, manifest-owned ribbon.
 pub(crate) fn builtin_ribbon_tabs(app: &SolveApp) -> Vec<&'static str> {
-    if crate::plugin_workspaces::active_id(app).is_some() { Vec::new() } else { crate::workspace::visible_tabs(app) }
+    let own = crate::plugin_workspaces::active_id(app).is_some() || crate::addins::active(app);
+    if own { Vec::new() } else { crate::workspace::visible_tabs(app) }
 }
 
 /// Returns `Some(already shown)` when a tab was clicked.
@@ -2503,7 +2504,7 @@ fn ribbon_contents(app: &mut SolveApp, ui: &mut egui::Ui, shape: RibbonShape) ->
         }
         let render = crate::render_workspace::active(app);
         let drawing = crate::drawing_workspace::active(app) || crate::workspace::sheet_scope(app);
-        let plugin_workspace = app.plugin_workspaces.active_label();
+        let plugin_workspace = app.plugin_workspaces.active_label().or_else(|| crate::addins::active_label(app));
         let switcher = app_bar::Switcher {
             name: if let Some((name, _)) = plugin_workspace.as_ref() {
                 name
@@ -2524,7 +2525,7 @@ fn ribbon_contents(app: &mut SolveApp, ui: &mut egui::Ui, shape: RibbonShape) ->
             } else {
                 "ws_design"
             },
-            picture: None,
+            picture: crate::addins::active_logo(app),
             tip: tr!(app, "ui.change_workspace"),
             open: app.viewport.context_menu.is_some()
                 && matches!(app.menu.target, crate::context_menu::Target::Workspace | crate::context_menu::Target::WorkspaceOptions),
@@ -2546,6 +2547,9 @@ fn ribbon_contents(app: &mut SolveApp, ui: &mut egui::Ui, shape: RibbonShape) ->
         crate::scenario::publish_rect("toolbar", r);
         if crate::plugin_workspaces::active_id(app).is_some() {
             return crate::plugin_workspaces::ribbon(app, ui, Rect::from_min_max(pos2(ribbon_left, r.top()), r.max), folded);
+        }
+        if crate::addins::active(app) {
+            return crate::addins::ribbon(app, ui, Rect::from_min_max(pos2(ribbon_left, r.top()), r.max), folded);
         }
         if render {
             crate::render_ui::stage_bar(app, ui, cards.ribbon);
