@@ -26,9 +26,9 @@ use std::sync::Arc;
 pub use fieldcraft_library::engine::schema;
 #[cfg(feature = "forms")]
 pub use fieldcraft_library::forms;
-pub use fieldcraft_library::geometry::Design;
+pub use fieldcraft_library::geometry::{Design, Face};
 pub use job::{Job, Stage, this_program};
-pub use outcome::{FieldValues, NO_FACE, Outcome, Reading};
+pub use outcome::{FieldValues, NO_FACE, Number, Outcome, Reading};
 pub use simulations::{SIMULATIONS, Simulation, find};
 pub use study::{FORMAT, Sent, Study};
 pub use task::Task;

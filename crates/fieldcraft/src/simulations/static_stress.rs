@@ -1,9 +1,11 @@
-//! Static stress: one body, held at one face and pushed at another.
+//! Static stress: one body, held at one face and pushed at another. Solved on a grid, so there is no
+//! mesh to make.
+use fieldcraft_library::engine::Session;
 use fieldcraft_library::engine::results::Field as ResultField;
 use fieldcraft_library::engine::schema::{self, Collection, Dim, Field, Side3};
 use serde_json::{Map, Value, json};
 
-use super::{Shown, Simulation, Step};
+use super::{Show, Shown, Simulation, Step, gone, part, text};
 use crate::Design;
 
 pub(super) struct StaticStress;
@@ -11,7 +13,7 @@ pub(super) struct StaticStress;
 const STEP: &str = "Load";
 
 /// Entries of FieldCraft's cited material library.
-const MATERIALS: &[(&str, &str)] = &[
+pub(super) const MATERIALS: &[(&str, &str)] = &[
     ("EN10025-S235", "Steel S235"),
     ("EN10025-S355", "Steel S355"),
     ("EN10088-14301", "Stainless steel 1.4301"),
@@ -26,14 +28,8 @@ static FORM: &[Field] = &[
     schema::topology("fixed", "Fixed face", Side3::Face, "body").help("This face cannot move or turn.").req(),
     schema::topology("loaded", "Loaded face", Side3::Face, "body").help("The force is spread evenly over this face.").req(),
     schema::xyz("force", "Force", Dim::Force).help("The whole force on the face, along X, Y and Z.").req(),
-    schema::positive("size", "Element size", Dim::Length)
-        .help("Smaller elements give more accurate stresses and take longer.")
-        .hint("1/20 of the body"),
+    schema::above_zero("size", "Cell size", Dim::Length).help("Smaller cells give more accurate stresses and take longer.").hint("1/20 of the body"),
 ];
-
-fn text<'a>(setup: &'a Map<String, Value>, key: &str) -> &'a str {
-    setup.get(key).and_then(Value::as_str).unwrap_or_default()
-}
 
 impl Simulation for StaticStress {
     fn id(&self) -> &'static str {
@@ -53,15 +49,7 @@ impl Simulation for StaticStress {
     }
 
     fn missing(&self, design: &Design, setup: &Map<String, Value>) -> Vec<String> {
-        let body = text(setup, "body");
-        let Some(shape) = design.body(body) else { return vec![format!("The design has no body called {body}.")] };
-        let mut out = Vec::new();
-        for (key, what) in [("fixed", "fixed"), ("loaded", "loaded")] {
-            let face = text(setup, key);
-            if shape.face_index(face).is_none() {
-                out.push(format!("The {what} face {face} is no longer on {body}. Pick it again."));
-            }
-        }
+        let mut out = gone(design, setup, &[("fixed", "fixed"), ("loaded", "loaded")]);
         if text(setup, "fixed") == text(setup, "loaded") {
             out.push("The fixed and the loaded face are the same.".into());
         }
@@ -76,28 +64,30 @@ impl Simulation for StaticStress {
         vec![text(setup, "body").to_owned()]
     }
 
-    fn steps(&self, setup: &Map<String, Value>) -> Vec<Step> {
-        let body = text(setup, "body");
-        let face = |key: &str| json!([{"body": body, "face": text(setup, key)}]);
-        let mut mesh = json!({"body": body, "order": "quadratic"});
+    fn steps(&self, _design: &Design, setup: &Map<String, Value>) -> Result<Vec<Step>, String> {
+        let mut solve = json!({"step": STEP, "body": text(setup, "body")});
         if let Some(size) = setup.get("size").filter(|v| !v.is_null()) {
-            mesh["size"] = size.clone();
+            solve["cell_size"] = size.clone();
         }
-        vec![
-            ("mesh.tet.generate", mesh),
-            ("model.material.library.add", json!({"entry": text(setup, "material"), "name": "Material"})),
-            ("model.set.create", json!({"name": "part", "geometry": [{"body": body}]})),
-            ("model.set.create", json!({"name": "fixed", "geometry": face("fixed")})),
-            ("model.set.create", json!({"name": "loaded", "geometry": face("loaded")})),
-            ("model.section.create", json!({"name": "part", "set": "part", "material": "Material", "kind": {"type": "solid"}})),
+        let mut out = part(setup, &[("fixed", vec![text(setup, "fixed")]), ("loaded", vec![text(setup, "loaded")])]);
+        out.extend([
             ("model.boundary_condition.create", json!({"name": "fixed", "type": "fixed", "target": {"set": "fixed"}})),
             ("model.load.create", json!({"name": "force", "type": "force", "target": {"set": "loaded"}, "vector": setup.get("force")})),
             ("model.step.create", json!({"name": STEP, "procedure": {"type": "static"}, "boundary_conditions": ["fixed"], "loads": ["force"]})),
-            ("solve.static", json!({})),
-        ]
+            ("solve.static.grid", solve),
+        ]);
+        Ok(out)
     }
 
-    fn results(&self, setup: &Map<String, Value>) -> Shown {
-        Shown { step: STEP, body: text(setup, "body").to_owned(), fields: &[ResultField::VonMises, ResultField::Displacement] }
+    fn results(&self, _session: &Session, setup: &Map<String, Value>) -> Result<Shown, String> {
+        Ok(Shown {
+            step: STEP,
+            body: text(setup, "body").to_owned(),
+            fields: vec![Show::new("stress", ResultField::VonMises), Show::new("displacement", ResultField::Displacement)],
+            numbers: Vec::new(),
+            note: Some(
+                "At a sharp inner corner and at the edge of the fixed face the highest stress grows with smaller cells: read it a little beside them.",
+            ),
+        })
     }
 }
