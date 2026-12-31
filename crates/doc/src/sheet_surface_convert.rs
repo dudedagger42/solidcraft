@@ -6988,13 +6988,16 @@ impl SurfaceSheet {
             })
             .collect();
         self.regions = regions;
-        self.slits = crate::sheet_surface_junction::junction_slits(&self.sheet, dev, &self.junctions, &self.junction_tears)
+        let mut cuts: Vec<[Vec2; 2]> = crate::sheet_surface_junction::junction_slits(&self.sheet, dev, &self.junctions, &self.junction_tears)
             .into_iter()
             .chain(tear_slits(&self.sheet, dev, &self.torn, self.reliefs.depth))
+            .chain(crate::sheet_surface_junction::beside_slits(&self.sheet, dev, &self.junctions))
             .flat_map(|s| in_material(&self.regions, s))
             .collect();
-        // Beside a tear bend relief the two bends may be parted already.
-        self.cut_along(crate::sheet_surface_junction::beside_slits(&self.sheet, dev, &self.junctions));
+        // Two flanges side by side can each be torn along the line they meet on: one line is one cut,
+        // never two on top of each other. Joining takes the last cut first, so this keeps their order.
+        cuts.reverse();
+        self.slits = solidcraft_feature_sheet_metal::flat::join_stretches(cuts);
         self.rolls = self.sheet.panels.iter().filter(|p| p.surface != Surface::Plane).count();
         self.roll_lines =
             if self.rolls > 0 { roll_lines(&self.sheet, &fold_onto(&self.sheet, dev, &self.places)?, &self.regions) } else { Vec::new() };
