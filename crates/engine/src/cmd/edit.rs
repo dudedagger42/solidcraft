@@ -187,7 +187,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&MOVE_MANY_CONTRACT)
         .output(output_schema_for::<TimelineMoved>)
         .params(
-        "features?: [id|name], groups?: [folder ids], group?: folder id, position: insertion slot | after: id|name | before: id|name (exactly one; a feature that does not move, found in the timeline as it is when the command runs), active?: bool (true = the moved contents end up before the history marker, false = behind it; other features keep their state); atomically changes folder membership and moves all selected contents as one block; refused when a feature that worked would fail, unless allow_errors?: bool (default false): then made, and broken: [{feature, error}] lists the features it broke → warnings?: [{feature, warning}] (the features whose warning the move gave, changed or ended: the warning now, null when it ended), failing_joints?: [{joint, name, why}] lists the joints and mates that solved before and cannot now, as joint.solve lists them in errors",
+        "features?: [id|name], groups?: [folder ids], group?: folder id, position: insertion slot | after: id|name | before: id|name (exactly one; a feature that does not move, found in the timeline as it is when the command runs), active?: bool (true = the moved contents end up before the history marker, false = behind it; other features keep their state); atomically changes folder membership and moves all selected contents as one block (with a group whose features are not next to position, the block goes to that folder's end, or to its start when it stands before it, and the reply's position says where; after and before are refused there); refused when a feature that worked would fail, unless allow_errors?: bool (default false): then made, and broken: [{feature, error}] lists the features it broke → warnings?: [{feature, warning}] (the features whose warning the move gave, changed or ended: the warning now, null when it ended), failing_joints?: [{joint, name, why}] lists the joints and mates that solved before and cannot now, as joint.solve lists them in errors",
     ),
     CommandSpec::new("timeline.rollback", "Move Timeline Marker", crate::checked!("timeline.rollback", rollback))
         .icon("rollback")
@@ -1495,9 +1495,9 @@ fn move_to_group(s: &mut Session, p: &Value) -> Result<Value> {
         next = regrouped(&s.doc);
         let mut moving = group_feature_ids(&s.doc, &groups);
         moving.extend(features.iter().copied());
-        let (moved, model) = move_beside_folder(s, &next, target, &moving, cmd)?;
-        next = moved;
-        if let Some(model) = model {
+        let moved = move_beside_folder(s, &next, target, &moving, None, false, cmd)?;
+        next = moved.doc;
+        if let Some(model) = moved.model {
             s.model = model;
         }
     } else if split {
@@ -1523,15 +1523,17 @@ fn move_to_group(s: &mut Session, p: &Value) -> Result<Value> {
 /// moved next to what the folder holds besides them, or, when it holds nothing, next to what the
 /// nearest folder around it holds, or to each other. They go after it when one of them stands
 /// after its first feature, else before it, and to its other side when that would break a feature.
-/// They are active or rolled back as the feature they land next to. Returns the design and the
-/// model the move was checked on.
+/// They are active or rolled back as `active` asks, or as the feature they land next to. With
+/// `allow_errors`, a move that breaks a feature on either side is made all the same.
 fn move_beside_folder(
     s: &Session,
     next: &Document,
     target: ObjectId,
     moving: &std::collections::BTreeSet<u64>,
+    active: Option<bool>,
+    allow_errors: bool,
     cmd: &str,
-) -> Result<(Document, Option<solidcraft_doc::Model>)> {
+) -> Result<BesideFolder> {
     let mut beside = std::collections::BTreeSet::new();
     let mut folder = Some(target);
     for _ in 0..=s.doc.timeline_groups.len() {
@@ -1553,12 +1555,23 @@ fn move_beside_folder(
     };
     let marker = s.doc.marker.unwrap_or(features.len());
     let ids: Vec<u64> = moving.iter().copied().collect();
-    let go = |slot: usize, neighbour: usize| {
-        reorder_features(s, next.clone(), &ids, slot, Some(neighbour < marker), false, cmd).map(|(doc, _, _, model)| (doc, model))
-    };
+    let go =
+        |(slot, neighbour): (usize, usize), allow: bool| {
+            reorder_features(s, next.clone(), &ids, slot, active.or(Some(neighbour < marker)), allow, cmd)
+                .map(|(doc, _, broken, model)| BesideFolder { doc, slot, broken, model })
+        };
     let (after, before) = ((last.saturating_add(1), last), (first, first));
     let (one, other) = if moving_last < first { (before, after) } else { (after, before) };
-    go(one.0, one.1).or_else(|refusal| go(other.0, other.1).map_err(|_| refusal))
+    go(one, false).or_else(|refusal| go(other, false).or_else(|_| if allow_errors { go(one, true) } else { Err(refusal) }))
+}
+
+/// What [`move_beside_folder`] made: the design, the slot the features went to, what the move
+/// broke, and the model it was checked on.
+struct BesideFolder {
+    doc: Document,
+    slot: usize,
+    broken: Vec<(String, String)>,
+    model: Option<solidcraft_doc::Model>,
 }
 
 /// Moves each feature of `leaving` (those that just left their folder for the top level) that still
@@ -1628,7 +1641,7 @@ fn move_many(s: &mut Session, p: &Value) -> Result<Value> {
     features.retain(|feature| !nested.contains(feature));
     let moving: Vec<u64> =
         s.doc.features.iter().filter(|feature| nested.contains(&feature.id) || features.contains(&feature.id)).map(|feature| feature.id).collect();
-    let (slot, _) = move_slot(s, p, &moving, cmd)?;
+    let (mut slot, named) = move_slot(s, p, &moving, cmd)?;
     let active = active_param(p, cmd)?;
     let allow = allow_errors(p, cmd)?;
     s.pin_timeline_body_names();
@@ -1643,7 +1656,25 @@ fn move_many(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
     sort_group_features(&mut next);
-    let (next, ordered, broken, checked) = reorder_features(s, next, &moving, slot, active, allow, cmd)?;
+    let split = target.filter(|_| {
+        let (placed, _) = put_at_slot(next.clone(), &moving, slot);
+        solidcraft_doc::non_contiguous_timeline_group(&placed.features, &placed.timeline_groups).is_some()
+    });
+    let (next, ordered, broken, checked) = match split {
+        // A place named by its neighbour is that one or none.
+        Some(target) if named => {
+            let name = next.timeline_groups.iter().find(|group| group.id == target).map_or("", |group| group.name.as_str());
+            return Err(bad(cmd, format!("the place given is not next to the features of timeline folder `{name}`: name one of them")));
+        }
+        // Dropped away from the folder, the features go next to it, as Move to Folder does (#45747).
+        Some(target) => {
+            let block = moving.iter().copied().collect();
+            let moved = move_beside_folder(s, &next, target, &block, active, allow, cmd)?;
+            slot = moved.slot;
+            (moved.doc, moving, moved.broken, moved.model)
+        }
+        None => reorder_features(s, next, &moving, slot, active, allow, cmd)?,
+    };
     if next != *s.doc {
         if let Some(model) = checked {
             s.model = model;
@@ -5541,13 +5572,21 @@ fn reorder_many(s: &mut Session, p: &Value) -> Result<Value> {
 /// (none when neither the order nor the history marker changed), for the caller to keep (#6186).
 fn reorder_features(
     s: &Session,
-    mut next: solidcraft_doc::Document,
+    next: solidcraft_doc::Document,
     ids: &[u64],
     slot: usize,
     active: Option<bool>,
     allow_errors: bool,
     cmd: &str,
 ) -> Result<(solidcraft_doc::Document, Vec<u64>, Vec<(String, String)>, Option<solidcraft_doc::Model>)> {
+    let (next, ordered) = put_at_slot(next, ids, slot);
+    let (next, broken, checked) = check_reorder(s, next, &ordered, active, allow_errors, "moving the selected features there", cmd)?;
+    Ok((next, ordered, broken, checked))
+}
+
+/// `next` with the features `ids` put as one block at `slot`, counted before they are taken out,
+/// and those features in their order.
+fn put_at_slot(mut next: solidcraft_doc::Document, ids: &[u64], slot: usize) -> (solidcraft_doc::Document, Vec<u64>) {
     let n = next.features.len();
     let slot = slot.min(n);
     let selected: std::collections::BTreeSet<u64> = ids.iter().copied().collect();
@@ -5566,8 +5605,7 @@ fn reorder_features(
     });
     next.features.splice(insert_at..insert_at, moving);
     sort_group_features(&mut next);
-    let (next, broken, checked) = check_reorder(s, next, &ordered, active, allow_errors, "moving the selected features there", cmd)?;
-    Ok((next, ordered, broken, checked))
+    (next, ordered)
 }
 
 /// `next`, the design with its features in a new order, with the history marker placed for the
