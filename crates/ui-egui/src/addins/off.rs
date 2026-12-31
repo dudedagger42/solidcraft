@@ -51,3 +51,24 @@ pub(crate) fn leave(_app: &mut SolveApp) {}
 pub(crate) fn ribbon(_app: &mut SolveApp, _ui: &mut egui::Ui, _rect: egui::Rect, _folded: bool) -> Option<bool> {
     None
 }
+
+/// The lines add-ins draw over the design: none.
+pub(crate) struct Overlays;
+
+impl Overlays {
+    pub(crate) fn lines(&self, _half_height: f64) -> Vec<solidcraft_viewport::SceneLine> {
+        Vec::new()
+    }
+}
+
+pub(crate) fn overlays(_app: &SolveApp) -> Overlays {
+    Overlays
+}
+
+pub(crate) fn overlay_key(_app: &SolveApp) -> u64 {
+    0
+}
+
+pub(crate) fn overlay_legend(_app: &SolveApp) -> Option<crate::ui_kit::Details> {
+    None
+}

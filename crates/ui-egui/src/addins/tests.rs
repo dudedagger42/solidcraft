@@ -27,6 +27,32 @@ fn echo_spec() -> LaunchSpec {
 struct Echo {
     said: u32,
     picked: String,
+    /// The body it was sent last, and what it heard of its moves.
+    body: Option<(String, u64)>,
+    outdated: Option<bool>,
+}
+
+fn parts(echo: &Echo) -> Value {
+    let row = |id: &str, name: &str| node::Row::new(id, name).selected(echo.picked == id);
+    let rows = vec![row("echo.parts/list/pin", "Pin"), row("echo.parts/list/plate", "Plate")];
+    let picked = node::body("echo.parts/picked", &format!("picked {}", echo.picked));
+    let design = node::body("echo.parts/design", &format!("body {:?} outdated {:?}", echo.body, echo.outdated));
+    node::section("echo.parts", None, vec![picked, design, node::list("echo.parts/list", rows)])
+}
+
+/// A setup's moves over the body it knows: a rapid of 100 mm and a cut.
+fn moves(echo: &Echo) -> overlay_wire::MoveSet {
+    let bodies = echo.body.iter().map(|(body, revision)| overlay_wire::BodyRevision { body: body.clone(), revision: *revision });
+    overlay_wire::MoveSet {
+        id: "op1".into(),
+        setup: "Setup 1".into(),
+        title: "Pocket".into(),
+        bodies: bodies.collect(),
+        moves: vec![
+            overlay_wire::Move { kind: overlay_wire::MoveKind::Rapid, points: vec![0.0, 0.0, 30.0, 100.0, 0.0, 30.0] },
+            overlay_wire::Move { kind: overlay_wire::MoveKind::Feed, points: vec![0.0, 0.0, 20.0, 10.0, 0.0, 20.0, 10.0, 10.0, 20.0] },
+        ],
+    }
 }
 
 fn echo() -> App<Echo> {
@@ -38,12 +64,22 @@ fn echo() -> App<Echo> {
                 Ok(json!({"said": params.get("text"), "count": echo.said}))
             },
         )
-        .panel("echo.parts", "Parts", "tool_panel", |echo: &Echo| {
-            let row = |id: &str, name: &str| node::Row::new(id, name).selected(echo.picked == id);
-            let rows = vec![row("echo.parts/list/pin", "Pin"), row("echo.parts/list/plate", "Plate")];
-            let picked = node::body("echo.parts/picked", &format!("picked {}", echo.picked));
-            node::section("echo.parts", None, vec![picked, node::list("echo.parts/list", rows)])
+        .optional(design_wire::DESIGN, design_wire::MAJOR, design_wire::MINOR)
+        .optional(overlay_wire::OVERLAY, overlay_wire::MAJOR, overlay_wire::MINOR)
+        .command(Command::new("cut", "Cut", "Shows its moves."), |echo: &mut Echo, cx: &Context, _: Value| -> Result<Value, Failure> {
+            cx.show_moves(&moves(echo)).map_err(|e| core::Code::Internal.failure(e))?;
+            Ok(Value::Null)
         })
+        .on_notify(design_wire::BODIES, |echo: &mut Echo, cx: &Context, params: Value| {
+            let sent: design_wire::Bodies = serde_json::from_value(params).unwrap();
+            echo.body = sent.bodies.first().map(|b| (b.name.clone(), b.revision));
+            cx.snapshot("echo.parts", parts(echo));
+        })
+        .on_notify(overlay_wire::OUTDATED, |echo: &mut Echo, cx: &Context, params: Value| {
+            echo.outdated = Some(serde_json::from_value::<overlay_wire::Outdated>(params).unwrap().outdated);
+            cx.snapshot("echo.parts", parts(echo));
+        })
+        .panel("echo.parts", "Parts", "tool_panel", parts)
         .panel("other.parts", "Not its own", "tool_panel", |_: &Echo| node::body("other.parts", "never shown"))
         .on_intent(|echo: &mut Echo, _: &Context, _: &str, _: &str, act: &Value, _: &str| {
             if let Some((rows, node::SelectMode::Replace)) = node::selection(act) {
@@ -104,7 +140,7 @@ fn found_in(root: &Path) -> Harness {
 fn the_echo_addin_starts_answers_and_stops() {
     let started = start_process(&echo_spec(), &host_info(TrustPolicy::off(), None), None).unwrap();
     let Started { process, commands: declared, workspaces, modules } = started;
-    assert_eq!(declared.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), ["Say"]);
+    assert_eq!(declared.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), ["Say", "Cut"]);
     assert!(workspaces.is_empty(), "it declares none: the manifest's count");
     assert_eq!(modules.len(), 2);
     assert_eq!((process.hello.addin.id.as_str(), process.hello.addin.version.as_str()), ("echo", "1.2.3"));
@@ -425,6 +461,7 @@ fn pump(h: &mut Harness, done: impl Fn(&Harness) -> bool) {
     while !done(h) {
         assert!(Instant::now() < deadline, "the add-in did not answer");
         panels::take_input(&mut h.app);
+        design::sync(&mut h.app);
         tick(&mut h.app);
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -551,4 +588,65 @@ fn snapshots_out_of_order_or_outside_the_profile_are_not_shown() {
     assert!(shown(&mut cache).as_str().is_some_and(|text| text.starts_with("This panel could not be shown")), "{}", shown(&mut cache));
     cache.accept(snap(8, node::body("echo.panel", "back")));
     assert_eq!(shown(&mut cache), "back");
+}
+
+/// The echo add-in runs and its workspace is open, over a box of 10 mm called Plate.
+fn echo_over_a_plate() -> Harness {
+    let mut h = Harness::new();
+    adopt_echo(&mut h);
+    let decl = serde_json::from_value(json!({"id": "parts", "name": "Parts", "ribbon": [], "panels": []})).unwrap();
+    let previous = ("MODEL".to_owned(), solidcraft_engine::panels::WorkspaceId::new("design").unwrap());
+    h.app.addins.active =
+        Some(workspace::Active { addin: "echo".into(), id: workspace::host_id("echo", "parts"), decl, previous, tab: 0, menu: None });
+    h.app.run("solid.box", json!({"corner": [0, 0, 0], "length": 10, "width": 10, "height": 10, "body_name": "Plate"})).unwrap();
+    pump(&mut h, |h| module_tree(h, "echo.parts").to_string().contains("Plate\\\", 1"));
+    h
+}
+
+/// A setup's moves are in pictures of the view and in the view's scene, stay dimmed when the body
+/// they were made for changes, and count again when the change is undone.
+#[test]
+fn a_setups_moves_stay_out_of_date_until_the_design_fits_them_again() {
+    crate::i18n::install();
+    let mut h = echo_over_a_plate();
+    let lines = |h: &Harness| {
+        let scene = crate::control::view_scene(&h.app, Default::default()).unwrap();
+        scene.lines.iter().filter(|l| l.width == 1.6 && l.points.iter().all(|p| p.z >= 20.0)).map(|l| (l.points.len(), l.alpha)).collect::<Vec<_>>()
+    };
+    let says = |h: &Harness, text: &str| module_tree(h, "echo.parts").to_string().contains(text);
+    assert!(lines(&h).is_empty() && overlay_key(&h.app) == 0 && overlay_legend(&h.app).is_none());
+    run_command(&mut h.app, "echo", "cut");
+    pump(&mut h, |h| overlay_key(&h.app) != 0);
+    let fresh = overlay_key(&h.app);
+    let drawn = lines(&h);
+    assert!(drawn.contains(&(3, 1.0)) && drawn.iter().filter(|(points, _)| *points == 2).count() > 1, "one cut and a dashed rapid: {drawn:?}");
+    let legend = overlay_legend(&h.app).unwrap();
+    assert_eq!((legend.caption, legend.key.len()), (None, 2));
+    h.app.run("edit.undo", json!({})).unwrap();
+    pump(&mut h, |h| says(h, "outdated Some(true)"));
+    assert!(lines(&h).iter().all(|(_, alpha)| *alpha < 1.0) && lines(&h).len() == drawn.len());
+    assert_ne!(overlay_key(&h.app), fresh);
+    assert!(overlay_legend(&h.app).unwrap().caption.is_some_and(|text| text.starts_with("Setup 1 is out of date")));
+    h.app.run("edit.redo", json!({})).unwrap();
+    pump(&mut h, |h| says(h, "outdated Some(false)"));
+    assert_eq!(lines(&h), drawn);
+    // Over no other design, and gone with the program that drew them.
+    let document = std::mem::replace(&mut h.app.session.document_id, "another".into());
+    assert_eq!(overlay_key(&h.app), 0);
+    h.app.session.document_id = document;
+    stop(&mut h.app, "echo");
+    assert_eq!(overlay_key(&h.app), 0);
+}
+
+#[test]
+fn a_picked_face_is_sent_with_the_exact_normal_out_of_the_body() {
+    let mut h = Harness::new();
+    h.app.run("solid.box", json!({"corner": [0, 0, 0], "length": 10, "width": 10, "height": 10, "body_name": "Plate"})).unwrap();
+    let world = h.app.session.world_state().unwrap();
+    for face in 0..6 {
+        let point = design::point_on_face(&world, &("Plate".into(), face, [5.0, 5.0, 5.0])).unwrap();
+        let away: f64 = point.position.iter().zip(point.normal).map(|(p, n)| (p - 5.0) * n).sum();
+        assert!((away - 5.0).abs() < 1e-9, "{point:?}");
+    }
+    assert!(design::point_on_face(&world, &("Nothing".into(), 0, [0.0; 3])).is_none());
 }

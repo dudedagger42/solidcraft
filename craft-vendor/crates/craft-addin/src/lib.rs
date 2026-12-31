@@ -279,6 +279,15 @@ impl Context {
         Ok(())
     }
 
+    /// Shows the moves of a machining setup (`overlay.show_moves`, `overlay@0.1`), checked like
+    /// [`Context::show_overlay`]. The host keeps them when the design changes and then sends
+    /// `overlay.outdated` ([`craft_channel::overlay::Outdated`]) to [`App::on_notify`].
+    pub fn show_moves(&self, set: &craft_channel::overlay::MoveSet) -> Result<(), String> {
+        set.check()?;
+        self.notify(craft_channel::overlay::SHOW_MOVES, set);
+        Ok(())
+    }
+
     /// Removes one overlay set, or every set of this add-in when `id` is `None`.
     pub fn clear_overlay(&self, id: Option<&str>) {
         self.notify(craft_channel::overlay::CLEAR, &craft_channel::overlay::Clear { id: id.map(str::to_owned) });

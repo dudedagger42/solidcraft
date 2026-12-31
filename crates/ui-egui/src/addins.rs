@@ -8,10 +8,13 @@
 //!
 //! Each add-in is one or more workspaces in the workspace menu beside Design, Drawing and Render
 //! ([`workspace`]), with a ribbon of its commands and docked panels the program describes
-//! ([`panels`]). Leaving one keeps the program for a while; a running command keeps it alive.
+//! ([`panels`]). It is told of the design's bodies and picks ([`design`]) and draws over them
+//! ([`overlay`]). Leaving one keeps the program for a while; a running command keeps it alive.
 
 mod bridge;
+mod design;
 mod logos;
+mod overlay;
 mod panels;
 pub(crate) mod settings;
 #[cfg(test)]
@@ -26,8 +29,10 @@ use std::time::{Duration, Instant};
 
 use craft_addin_host::craft_channel::Remedy;
 use craft_addin_host::craft_channel::commands::{self, CommandSpec};
+use craft_addin_host::craft_channel::design as design_wire;
 use craft_addin_host::craft_channel::message::core::{self, CapabilityVersion, Product};
 use craft_addin_host::craft_channel::message::{Class, Failure};
+use craft_addin_host::craft_channel::overlay as overlay_wire;
 use craft_addin_host::craft_channel::ui::{self as wire, ModuleDecl};
 use craft_addin_host::craft_channel::workspace::{self as ws_wire, Workspace};
 use craft_addin_host::{
@@ -37,6 +42,7 @@ use serde_json::{Value, json};
 
 use crate::SolveApp;
 pub(crate) use bridge::Bridge;
+pub(crate) use overlay::{Overlays, overlay_key, overlay_legend, overlays};
 use settings::{Policy, Settings};
 pub(crate) use workspace::{active, active_id, active_label, active_logo, enter, leave, previous_layout_id, ribbon, ribbon_tab, switcher_items};
 
@@ -69,6 +75,8 @@ pub(crate) struct State {
     starts: u64,
     /// The module ids of add-ins in the window's module runtime.
     registered: BTreeSet<String>,
+    /// What add-ins draw over the design.
+    overlays: overlay::Shown,
     /// Woken from the channel threads when an add-in sends something.
     ctx: Option<egui::Context>,
 }
@@ -80,6 +88,8 @@ struct Running {
     /// The workspaces it declares now; empty for the manifest's.
     workspaces: Vec<Workspace>,
     panels: Vec<panels::Panel>,
+    /// What it was told of the design.
+    sent: design::Sent,
     /// Intents sent to it.
     seq: u64,
     /// What it was asked and has not answered.
@@ -179,6 +189,8 @@ fn host_info(trust: TrustPolicy, data_dir: Option<PathBuf>) -> HostInfo {
         offer(wire::NAME, wire::MAJOR, wire::MINOR),
         offer(commands::NAME, commands::MAJOR, commands::MINOR),
         offer(ws_wire::NAME, ws_wire::MAJOR, ws_wire::MINOR),
+        offer(design_wire::DESIGN, design_wire::MAJOR, design_wire::MINOR),
+        offer(overlay_wire::OVERLAY, overlay_wire::MAJOR, overlay_wire::MINOR),
     ];
     let mut info = HostInfo::new(product, offers, trust);
     info.data_dir = data_dir;
@@ -362,6 +374,7 @@ fn adopt(app: &mut SolveApp, id: &str, starting: Starting, started: Started) {
         commands,
         workspaces,
         panels,
+        sent: design::Sent::default(),
         seq: 0,
         asked: Vec::new(),
         unresponsive: None,
@@ -443,6 +456,7 @@ fn run_command(app: &mut SolveApp, id: &str, command: &str) {
 /// Stops the add-in's program off the window thread.
 fn stop(app: &mut SolveApp, id: &str) {
     app.addins.starting.remove(id);
+    app.addins.overlays.clear(id, None);
     if let Some(mut r) = app.addins.running.remove(id)
         && let Some(p) = r.sup.take()
     {
@@ -477,6 +491,15 @@ fn tick(app: &mut SolveApp) -> bool {
                     Ok(snapshot) => panels::accept(&running.panels, snapshot),
                     Err(e) => log::warn!("add-in {id}: {method} was not read: {e}"),
                 },
+                Incoming::Notify { method, params } if overlay::takes(&method) => {
+                    match app.addins.overlays.take(id, &method, params, &running.sent) {
+                        Ok(told) => told.iter().for_each(|told| overlay::tell(process, told)),
+                        Err(e) => {
+                            log::warn!("add-in {id}: {method}: {e}");
+                            messages.push((tr!("addins.overlay_refused", name = &running.name, error = &e), true));
+                        }
+                    }
+                }
                 Incoming::Notify { .. } => {}
                 Incoming::Health(Health::NotResponding(reason)) => {
                     let text = tr!("addins.not_responding", name = &running.name, reason = &reason_text(&reason));
@@ -491,6 +514,7 @@ fn tick(app: &mut SolveApp) -> bool {
                         None => tr!("addins.stopped", name = &running.name),
                     };
                     messages.push((text.clone(), true));
+                    app.addins.overlays.clear(id, None);
                     running.stopped = Some(text);
                 }
             }
@@ -565,6 +589,7 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
     poll_starting(app);
     workspace::retry_restore(app, ctx);
     panels::take_input(app);
+    design::sync(app);
     let told = tick(app);
     // The ribbon and the panels were drawn before this: what changed shows in the next frame.
     if panels::prepare(app) || told || app.addins.starting.len() != starting {
