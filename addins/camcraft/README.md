@@ -1,0 +1,69 @@
+# CamCraft add-in
+
+Mills a pocket from the open SolidCraft design with CamCraft.
+
+**CamCraft is not part of this and has to be installed separately, version 0.34 or newer.** The add-in
+starts the installed `camcraft-cli mcp` as its own child and talks to it over stdin and stdout. CamCraft
+plans, checks and writes the G-code; this program adds the workspace, the panels, the face match, the
+picture of the toolpath and the clicks before anything is written. It contains no CamCraft code; the
+rows, groups and field labels have the names CamCraft's own window uses.
+
+It is an early trial. The add-in protocol is a draft, and the tests use a stand-in for CamCraft.
+
+## A job
+
+The tree on the left shows the job, with the fields of the picked row under it. The line above the tree
+says what comes next.
+
+1. **Import part**: the body as a STEP file. SolidCraft cannot write it for the add-in yet: export it and
+   type the path.
+2. **Machine**: opens a confirm; its button sets CamCraft's `VMC 3-axis`.
+3. **Stock and work zero**, then **Tool**.
+4. Pick the flat floor of the pocket and press **2D Pocket**. Exactly one face of the part in CamCraft
+   must match, or the pick is refused.
+5. **Generate**, then **Verify**.
+6. **Post**: opens a confirm with the machine, post, work offset and file. It opens only after a Verify
+   that CamCraft answered with "ok"; what CamCraft did not check is counted in it.
+
+The buttons of the machine's and the post's confirm work only for a click of the person at the computer,
+not for a script or an agent (`person_only`, `ui@0.3`). In a SolidCraft without that, both stay off and the
+panel says why.
+
+When the design changes, the toolpath leaves the view and Post is off until the part is imported,
+generated and verified again.
+
+## Demo
+
+**Demo** on the Actions tab fills the panels with made-up data and shows each state of a job, so the
+workspace can be looked at without CamCraft. It is marked "Demo", starts nothing and writes nothing.
+
+## Limits
+
+- The job lives only in CamCraft. Save it as a `.cc` file: SolidCraft stops an idle add-in after 5 minutes,
+  and an unsaved job is gone then. A new start of the add-in cannot open an old job yet.
+- One unturned part, one box stock, one end mill, one pocket.
+- The toolpath is a picture only. Drill cycles and tilted moves are refused, not left out.
+- After Stop, CamCraft may need a moment before it takes the next Generate; it says so itself. If it stays
+  busy, use Restart CamCraft.
+
+## Build and try
+
+The add-in is a Cargo workspace of its own; SolidCraft's builds do not include it.
+
+    cd addins/camcraft
+    cargo build --release
+    cargo test
+
+SolidCraft has to be built with `--features addins`. An add-in folder holds `addin.json` and the program
+under the name it gives for the platform:
+
+    <add-ins folder>/camcraft/addin.json
+    <add-ins folder>/camcraft/bin/camcraft-addin.exe
+
+The add-ins folder is `addins` beside SolidCraft's program, or the one `SOLIDCRAFT_ADDINS` names.
+Preferences > Add-ins shows what was found. A copy that no installer has recorded runs only with
+**Developer add-ins** on, which lets such a program do what you can do on the PC.
+
+## Licence
+
+MIT or Apache-2.0, as SolidCraft (`LICENSE-MIT`, `LICENSE-APACHE` in the repository's root).

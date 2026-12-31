@@ -1,0 +1,70 @@
+{
+  "id": "camcraft",
+  "name": "CamCraft",
+  "version": "0.1.0",
+  "description": "Mills a pocket from the design with the CamCraft installed on this PC. CamCraft plans, checks and writes the G-code. Needs CamCraft 0.34 or newer.",
+  "icon": "",
+  "platforms": [
+    {"os": "windows", "arch": "x86_64", "executable": "bin/camcraft-addin.exe"},
+    {"os": "linux", "arch": "x86_64", "executable": "bin/camcraft-addin"},
+    {"os": "macos", "arch": "aarch64", "executable": "bin/camcraft-addin"},
+    {"os": "macos", "arch": "x86_64", "executable": "bin/camcraft-addin"}
+  ],
+  "blocks": [
+    {"os": "android", "arch": "aarch64", "reason": "CamCraft does not run on Android (this includes Quest and other Android headsets)."},
+    {"os": "android", "arch": "x86_64", "reason": "CamCraft does not run on Android."},
+    {"os": "android", "arch": "arm", "reason": "CamCraft does not run on Android."},
+    {"os": "", "arch": "wasm32", "reason": "A web page cannot start the CamCraft installed on a PC."}
+  ],
+  "transports": ["local-1", "stdio-1"],
+  "requires": [
+    {"name": "core", "major": 1, "minor": 1},
+    {"name": "ui", "major": 0, "minor": 3},
+    {"name": "addin-commands", "major": 0, "minor": 1},
+    {"name": "workspace", "major": 0, "minor": 1},
+    {"name": "design", "major": 0, "minor": 2},
+    {"name": "overlay", "major": 0, "minor": 1}
+  ],
+  "workspaces": [
+    {
+      "id": "camcraft",
+      "name": "CamCraft",
+      "icon": "extrude_cut",
+      "ribbon": [
+        {"name": "Setup", "groups": [
+          {"name": "Job", "commands": [
+            {"command": "new-job", "title": "New job", "icon": "new"},
+            {"command": "save-job", "title": "Save job", "icon": "save"}
+          ]},
+          {"name": "Model", "commands": [{"command": "import-part", "title": "Import part", "icon": "import"}]},
+          {"name": "Setup", "commands": [
+            {"command": "machine", "title": "Machine", "icon": "gear"},
+            {"command": "stock", "title": "Stock and work zero", "icon": "bounding_solid"},
+            {"command": "tool", "title": "Tool", "icon": "cylinder"}
+          ]}
+        ]},
+        {"name": "2D", "groups": [
+          {"name": "2D milling", "commands": [{"command": "pocket", "title": "2D Pocket", "icon": "extrude_cut"}]}
+        ]},
+        {"name": "Actions", "groups": [
+          {"name": "Run", "commands": [
+            {"command": "generate", "title": "Generate", "icon": "compute"},
+            {"command": "show-path", "title": "Show path", "icon": "trace"}
+          ]},
+          {"name": "Check", "commands": [{"command": "verify", "title": "Verify", "icon": "inspect"}]},
+          {"name": "Output", "commands": [{"command": "post", "title": "Post", "icon": "export"}]},
+          {"name": "CamCraft", "commands": [
+            {"command": "restart", "title": "Restart CamCraft", "icon": "reload"},
+            {"command": "demo", "title": "Demo", "icon": "display"}
+          ]}
+        ]}
+      ],
+      "panels": [
+        {"module": "camcraft.job", "zone": "left"},
+        {"module": "camcraft.operation", "zone": "right"},
+        {"module": "camcraft.checks", "zone": "bottom"}
+      ]
+    }
+  ],
+  "standalone": ""
+}

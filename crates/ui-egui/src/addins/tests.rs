@@ -896,3 +896,123 @@ fn add_more_ends_the_workspace_menu_until_its_x_hides_it() {
     assert_eq!(last(&h).as_deref(), Some("ui.addins.add_more"));
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// The CamCraft add-in's own program in this window: `CAMCRAFT_ADDIN` is its source folder, built with
+/// `cargo build --bins --examples` (the example is a stand-in for CamCraft, which need not be installed).
+#[test]
+#[ignore = "needs the CamCraft add-in, built: CAMCRAFT_ADDIN=<its folder>"]
+fn the_camcraft_addin_mills_a_pocket_and_posts_for_the_person_only() {
+    crate::i18n::install();
+    let source = PathBuf::from(std::env::var_os("CAMCRAFT_ADDIN").expect("CAMCRAFT_ADDIN names the add-in's folder"));
+    let built = |name: &str| source.join("target/debug").join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    let root = scratch("camcraft");
+    // Installed as a folder, with the stand-in as the CamCraft the user named.
+    let program = format!("bin/camcraft-addin{}", std::env::consts::EXE_SUFFIX);
+    for dir in ["addins/camcraft/bin", "addins-data/camcraft"] {
+        std::fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    std::fs::copy(source.join("addin.json"), root.join("addins/camcraft/addin.json")).unwrap();
+    std::fs::copy(built("camcraft-addin"), root.join("addins/camcraft").join(program)).unwrap();
+    let setting = json!({"camcraft_cli": built("examples/camcraft-cli")});
+    std::fs::write(root.join("addins-data/camcraft/settings.json"), setting.to_string()).unwrap();
+    std::fs::write(root.join("plate.step"), "the stand-in does not read it").unwrap();
+
+    let mut h = found_in(&root.join("addins"));
+    h.app.home.open = false;
+    h.app.addins.settings_path = Some(root.join("addins.json"));
+    h.app.addins.settings.developer_addins = true;
+    h.call("ui.resize", json!({"width": 1600, "height": 1400}));
+    h.app.run("solid.box", json!({"corner": [0, 0, 0], "length": 20, "width": 10, "height": 5, "body_name": "Plate"})).unwrap();
+    assert_eq!(listed(&h), ["ui.workspace.addin:camcraft/camcraft"]);
+
+    // Its workspace opens: the ribbon at once, the panels when its program has started.
+    crate::workspace::enter(&mut h.app, "addin:camcraft/camcraft").unwrap();
+    let wait = |h: &mut Harness, what: &str, done: &dyn Fn(&Harness) -> bool| {
+        let deadline = Instant::now() + START_TIMEOUT;
+        while !done(h) {
+            let panels = ["camcraft.job", "camcraft.checks"].map(|m| module_tree(h, m).to_string());
+            assert!(Instant::now() < deadline, "{what}: {:?} {:?} {panels:?}", h.app.status, h.app.addins.failed.get("camcraft").map(|f| &f.text));
+            h.frames(1);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        h.frames(3);
+    };
+    wait(&mut h, "it starts and knows the body", &|h| {
+        let sent = h.app.addins.running.get("camcraft").is_some_and(|r| r.sent.body("Plate", 1).is_some());
+        sent && ["camcraft.job", "camcraft.operation", "camcraft.checks"].iter().all(|m| !module_tree(h, m).is_null())
+    });
+    for tab in ["Setup", "2D", "Actions"] {
+        assert!(rect_of(&format!("addin:tab_rect:{tab}")).is_some(), "the {tab} tab");
+    }
+    for node in ["camcraft.job/part/import", "camcraft.operation/pick/use", "camcraft.checks/verify/run"] {
+        assert!(rect_of(&format!("intent:{node}")).is_some(), "{node} is drawn in its docked panel");
+    }
+
+    let world = h.app.session.world_state().unwrap();
+    let on_top = |face: &u32| design::point_on_face(&world, &("Plate".into(), *face, [10.0, 5.0, 5.0])).is_some_and(|p| p.normal[2] > 0.9);
+    let index = (0..6).find(on_top).expect("the box's top") as usize;
+    h.app.session.selection = vec![solidcraft_engine::Sel::Face { body: "Plate".into(), index, point: cad_values::Vec3::new(10.0, 5.0, 5.0) }];
+    for (node, file) in [("camcraft.job/part/file", "plate.step"), ("camcraft.checks/post/file", "plate.nc")] {
+        let module = node.split('/').next().unwrap();
+        let intent = Intent {
+            node: NodeId::new(node).unwrap(),
+            instance: InstanceEpoch { module: module.into(), instance: h.app.addins.starts },
+            act: Act::Set(ValueData::Text(root.join(file).display().to_string())),
+            phase: Phase::Commit,
+        };
+        h.app.addins.bridge.0.borrow().input.sink(HostInstance::default()).post(intent).unwrap();
+    }
+    let run = |h: &mut Harness, command: &str| {
+        run_command(&mut h.app, "camcraft", command);
+        wait(h, command, &|h| !h.app.addins.running["camcraft"].command_runs());
+        let checks = module_tree(h, "camcraft.checks").to_string();
+        assert!(!checks.contains("camcraft.checks/trouble"), "{command}: {checks}");
+    };
+    const GO: &str = "intent:camcraft.job/confirm/go";
+    let button =
+        |at, pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    let person_clicks_go = |h: &mut Harness| {
+        let at = rect_of(GO).expect("the confirm's button is drawn").center();
+        h.frame_with(vec![egui::Event::PointerMoved(at)]);
+        h.frame_with(vec![button(at, true)]);
+        h.frame_with(vec![button(at, false)]);
+        wait(h, "the confirm is carried out", &|h| !module_tree(h, "camcraft.job").to_string().contains("camcraft.job/confirm"));
+    };
+    let script_is_refused = |h: &mut Harness| {
+        let at = rect_of(GO).expect("the confirm's button is drawn").center();
+        let reply = h.call("ui.click", json!({"x": at.x, "y": at.y}));
+        assert_eq!(reply["error"], "This button needs a click from the person at the computer.", "{reply}");
+        h.app.synthetic.extend([egui::Event::PointerMoved(at), button(at, true), button(at, false)]);
+        for _ in 0..40 {
+            h.frames(1);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(module_tree(h, "camcraft.job").to_string().contains("camcraft.job/confirm"), "still asked");
+    };
+
+    run(&mut h, "import-part");
+    run(&mut h, "machine");
+    script_is_refused(&mut h);
+    person_clicks_go(&mut h);
+    run(&mut h, "stock");
+    run(&mut h, "tool");
+    run(&mut h, "pocket");
+    let before = crate::control::view_scene(&h.app, Default::default()).unwrap().lines.len();
+    assert_eq!(overlay_key(&h.app), 0);
+    run(&mut h, "generate");
+    wait(&mut h, "the toolpath is shown", &|h| overlay_key(&h.app) != 0);
+    let after = crate::control::view_scene(&h.app, Default::default()).unwrap().lines.len();
+    assert!(after > before && overlay_legend(&h.app).is_some(), "the toolpath is in the view: {before} lines, then {after}");
+    run(&mut h, "verify");
+    run(&mut h, "post");
+    script_is_refused(&mut h);
+    assert!(!root.join("plate.nc").exists(), "a script's click posts nothing");
+    person_clicks_go(&mut h);
+    assert_eq!(std::fs::read_to_string(root.join("plate.nc")).unwrap(), "G0 X0\n");
+    stop(&mut h.app, "camcraft");
+    // Its program ends beside this thread; Windows keeps a running program's file until then.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while std::fs::remove_dir_all(&root).is_err() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
