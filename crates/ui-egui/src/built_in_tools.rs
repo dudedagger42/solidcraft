@@ -22,6 +22,8 @@ pub(crate) struct Tool {
     pub tabs: &'static str,
     /// The kit's name of its picture.
     pub icon: &'static str,
+    /// The first part of its commands' ids (`gear` of `gear.create`), for `workspace.list`.
+    pub families: &'static [&'static str],
     pub on_by_default: bool,
     /// What turning it off leaves behind, shown while it is off: what a design holds of it stays.
     pub when_off: &'static str,
@@ -118,6 +120,18 @@ pub(crate) fn menu_items(app: &SolveApp) -> Vec<ui_kit::Item> {
     .collect()
 }
 
+/// The tools that are on, for `workspace.list`.
+pub(crate) fn listed(app: &SolveApp) -> Vec<solidcraft_engine::addins::Workspace> {
+    let on = app.built_in_tools.tools.iter().filter(|tool| is_on(&app.preferences, tool));
+    on.map(|tool| solidcraft_engine::addins::Workspace {
+        id: tool.id.to_owned(),
+        name: solidcraft_ui_text::tr_by_id(tool.name).to_owned(),
+        about: solidcraft_ui_text::tr_by_id(tool.about).to_owned(),
+        families: tool.families.iter().map(|family| (*family).to_owned()).collect(),
+    })
+    .collect()
+}
+
 /// A switch for each tool, with its picture and name.
 pub(crate) fn section(app: &mut SolveApp, ui: &mut egui::Ui) {
     let (tools, prefs) = (app.built_in_tools.tools, &mut app.preferences);
@@ -159,6 +173,7 @@ mod tests {
             about: "addins.page_intro",
             tabs: "addins.runs",
             icon: "compute",
+            families: &["gear"],
             on_by_default: true,
             when_off: "addins.none_match",
             enter: |app| {

@@ -438,6 +438,7 @@ fn work_session(session: &Session) -> Session {
     work.keep_print_faces = session.keep_print_faces;
     work.param_check = session.param_check;
     work.disabled_plugins = session.disabled_plugins.clone();
+    work.addins = std::sync::Arc::clone(&session.addins);
     work.plugin_limits = session.plugin_limits;
     work.plugin_state = session.plugin_state.clone();
     for package in work.plugin_state.panels.values_mut() {

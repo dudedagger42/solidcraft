@@ -12,6 +12,7 @@
 //! ([`overlay`]). Leaving one keeps the program for a while; a running command keeps it alive.
 
 mod bridge;
+mod calls;
 mod design;
 mod files;
 mod leaving;
@@ -47,6 +48,7 @@ use serde_json::{Value, json};
 use crate::SolveApp;
 use crate::operations::{AddinWork, Outcome};
 pub(crate) use bridge::Bridge;
+pub(crate) use calls::{intercept, listed_commands, listed_workspaces};
 pub(crate) use leaving::{forget_quit, may_quit, unsaved};
 pub(crate) use overlay::{Overlays, overlay_key, overlay_legend, overlays};
 pub(crate) use person::{refuse_intents, refuse_script};
@@ -81,6 +83,10 @@ pub(crate) struct State {
     pins_unreadable: Option<String>,
     running: BTreeMap<String, Running>,
     starting: BTreeMap<String, Starting>,
+    /// Commands called from outside the window that wait for an add-in to start.
+    calls: Vec<calls::Call>,
+    /// The commands of the add-ins that ran before, by add-in.
+    known: BTreeMap<String, Vec<CommandSpec>>,
     /// The add-in workspace the window shows.
     active: Option<workspace::Active>,
     /// The layout to go back to when leaving could not switch at once (a tool was finishing).
@@ -140,7 +146,8 @@ type Answer = (Asked, Pending);
 
 enum Asked {
     /// To run a command, by its title. `stoppable`: it said that it can be stopped.
-    Command { title: String, stoppable: bool },
+    /// `caller`: who waits for the answer, when it was not a button here.
+    Command { title: String, stoppable: bool, caller: Option<calls::Caller> },
     /// What a panel holds, by its module.
     Describe(String),
     /// To take what the user did in a panel: a button there can start work as a command does.
@@ -169,7 +176,7 @@ pub(crate) fn work(app: &SolveApp) -> Vec<AddinWork> {
         for (asked, pending) in &running.asked {
             let doing = running.doing.get(&pending.id);
             let (name, stoppable) = match asked {
-                Asked::Command { title, stoppable } => (title, *stoppable),
+                Asked::Command { title, stoppable, .. } => (title, *stoppable),
                 Asked::Panel(_) if doing.is_some() => (&running.name, false),
                 Asked::Panel(_) | Asked::Describe(_) => continue,
             };
@@ -479,6 +486,7 @@ fn adopt(app: &mut SolveApp, id: &str, starting: Starting, started: Started) {
     sup.timeout = START_TIMEOUT;
     sup.adopt(process);
     let panels = panels::adopt(app, id, &starting.name, modules);
+    app.addins.known.insert(id.to_owned(), commands.clone());
     let mut running = Running {
         sup,
         name: starting.name,
@@ -566,7 +574,7 @@ fn run_command(app: &mut SolveApp, id: &str, command: &str) {
     let stoppable = known.is_some_and(|c| c.cancellable);
     let Some(p) = r.sup.current() else { return };
     let pending = p.request(commands::RUN, &commands::Run { name: command.to_owned(), params: json!({}) });
-    r.asked.push((Asked::Command { title, stoppable }, pending));
+    r.asked.push((Asked::Command { title, stoppable, caller: None }, pending));
 }
 
 /// Stops the add-in's program off the window thread; [`State::is_ending`] until it has ended.
@@ -667,6 +675,11 @@ fn tick(app: &mut SolveApp) -> bool {
                 Incoming::Notify { method, params } if method == core::PROGRESS => match serde_json::from_value::<core::Progress>(params) {
                     // One that was answered meanwhile is not under way.
                     Ok(p) if running.asked.iter().any(|(_, pending)| pending.id == p.request) => {
+                        for (asked, _) in running.asked.iter_mut().filter(|(_, pending)| pending.id == p.request) {
+                            if let Asked::Command { caller: Some(caller), .. } = asked {
+                                caller.heard = Instant::now();
+                            }
+                        }
                         let doing = running.doing.entry(p.request).or_default();
                         doing.fraction = p.fraction;
                         doing.message = p.message.map(|m| said(&m));
@@ -720,12 +733,21 @@ fn tick(app: &mut SolveApp) -> bool {
             panels::send_input(&running.panels, process, &mut running.seq, &mut running.asked);
         }
         let mut waiting = Vec::new();
-        for (asked, pending) in std::mem::take(&mut running.asked) {
+        for (mut asked, pending) in std::mem::take(&mut running.asked) {
             let Some(answer) = pending.try_take() else {
+                if let Asked::Command { caller, .. } = &mut asked
+                    && caller.take_if(|caller| caller.gave_up()).is_some()
+                {
+                    process.conn.cancel(pending.id);
+                    running.doing.entry(pending.id).or_default().stopping = true;
+                }
                 waiting.push((asked, pending));
                 continue;
             };
             running.doing.remove(&pending.id);
+            if let Asked::Command { caller: Some(caller), .. } = &mut asked {
+                caller.answer(&answer);
+            }
             let outcome = match &answer {
                 Ok(_) => Outcome::Done,
                 Err(f) if f.class() == Class::Stopped => Outcome::Cancelled,
@@ -809,6 +831,7 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
     logos::upload(app, ctx);
     let starting = app.addins.starting.len();
     poll_starting(app);
+    calls::send_waiting(app);
     workspace::retry_restore(app, ctx);
     panels::take_input(app);
     design::sync(app);

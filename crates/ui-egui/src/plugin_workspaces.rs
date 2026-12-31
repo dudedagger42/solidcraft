@@ -189,6 +189,18 @@ pub(crate) fn switcher_items(app: &SolveApp) -> Vec<crate::ui_kit::Item> {
         .collect()
 }
 
+/// The workspaces of the plugins that are on, for `workspace.list`.
+pub(crate) fn listed(app: &SolveApp) -> Vec<solidcraft_engine::addins::Workspace> {
+    let on = app.plugin_workspaces.items.iter().filter(|workspace| plugins::enabled(app, &workspace.plugin.id));
+    on.map(|workspace| solidcraft_engine::addins::Workspace {
+        id: workspace.id.clone(),
+        name: workspace.spec.name.clone(),
+        about: format!("A workspace of the plugin {}.", workspace.plugin.id),
+        families: vec![workspace.plugin.id.clone()],
+    })
+    .collect()
+}
+
 /// Whether the window may change workspace now, by the same rule the built-in switcher uses.
 pub(crate) fn switchable(app: &SolveApp) -> bool {
     if app.preferences.workspace_follows_view {

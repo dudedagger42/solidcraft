@@ -68,7 +68,7 @@ pub(crate) fn previous_layout_id(app: &SolveApp) -> Option<&WorkspaceId> {
 }
 
 /// The declarations to draw: the running add-in's own answer, else its manifest's.
-fn declarations<'a>(app: &'a SolveApp, addin: &str) -> &'a [Workspace] {
+pub(super) fn declarations<'a>(app: &'a SolveApp, addin: &str) -> &'a [Workspace] {
     let live = app.addins.running.get(addin).map(|r| r.workspaces.as_slice()).filter(|w| !w.is_empty());
     live.or_else(|| super::usable(&app.addins, addin).and_then(|(d, _)| d.manifest.as_ref()).map(|m| m.workspaces.as_slice())).unwrap_or_default()
 }

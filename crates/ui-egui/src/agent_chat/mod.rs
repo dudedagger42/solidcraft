@@ -4328,6 +4328,17 @@ fn requires_foreground_in_shared_session(req: &ControlRequest) -> bool {
     }
 }
 
+/// The add-in command `req` runs, when it does: its id, and what the user is asked to allow. An
+/// add-in is a program of its own that reads and writes files, so its commands ask like the
+/// commands that do.
+fn addin_call(session: &solidcraft_engine::Session, req: &ControlRequest) -> Option<(String, String)> {
+    let id = req.params.get("command").or_else(|| req.params.get("id")).and_then(Value::as_str).filter(|_| req.method == "engine.execute")?;
+    let command = solidcraft_engine::addins::find(session, id)?;
+    let params = req.params.get("params").filter(|p| p.as_object().is_some_and(|p| !p.is_empty()));
+    let params: String = params.map(|p| p.to_string().chars().take(300).collect()).unwrap_or_default();
+    Some((command.id.clone(), format!("{}: {} {params}", command.addin, command.label).trim_end().to_owned()))
+}
+
 /// A request that names its `document` runs on that design, not on the turn's tab.
 fn names_document(req: &ControlRequest) -> bool {
     req.params.get("document").is_some_and(|v| !v.is_null())
@@ -4869,7 +4880,13 @@ fn pump_tools_for(
         let judged = gate::request_on(&req.method, &req.params, undo_left, reach, unsaved);
         // A question the gate asks is covered only by answers for each command that asks it (a
         // batch's file steps by their own ids), never by an answer for some other batch.
-        let (tool, always) = if matches!(judged, gate::Verdict::Ask(_)) {
+        // An add-in's command: the gate knows the registry only.
+        let addin = matches!(judged, gate::Verdict::Unknown(_)).then(|| addin_call(session, &req)).flatten();
+        let judged = addin.as_ref().map_or(judged, |(_, title)| gate::Verdict::Ask(title.clone()));
+        let (tool, always) = if let Some((id, _)) = addin {
+            let always = policy_mode.is_none() && agents::always_allowed(preferences, &chat.running_id, &id);
+            (id, always)
+        } else if matches!(judged, gate::Verdict::Ask(_)) {
             let keys = gate::asking_keys_on(&req.method, &req.params, undo_left, reach, unsaved);
             let always = policy_mode.is_none() && keys.iter().all(|k| agents::always_allowed(preferences, &chat.running_id, k));
             (keys.join("\n"), always)

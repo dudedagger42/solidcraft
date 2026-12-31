@@ -94,6 +94,8 @@
     "addins.unavailable": "The add-in {addin} is not installed, is turned off or cannot run here.",
     "addins.unknown_workspace": "There is no workspace {id}.",
     "addins.unsaved_unnamed": "Something it did not name",
-    "prefs.addins": "Add-ins"
+    "cmd.workspace.list": "List Workspaces",
+    "prefs.addins": "Add-ins",
+    "ui.agent_tool.workspaces": "Workspaces"
   }
 }

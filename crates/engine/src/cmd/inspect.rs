@@ -295,7 +295,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .output(output_schema_for::<Vec<CommandEntry>>)
         .params(
             "no parameters → [{id, label, tab, panel, icon, shortcut, params, enabled, state: {checked, pressed}, disabled_reason, planned?}]: every command in toolbar order, \
-             then the runtime entries of the installed plugins. params is the command's description as prose; enabled says whether it can run now, \
+             then the runtime entries of the installed plugins and the commands of the add-ins. params is the command's description as prose; enabled says whether it can run now, \
              and disabled_reason why not (null when it can). engine.describe gives one command's schemas",
         ),
     CommandSpec::new("engine.script_types", "Script Types", crate::checked!("engine.script_types", script_types)).any_part()
@@ -1607,6 +1607,18 @@ fn describe(s: &mut Session, p: &Value) -> Result<Value> {
         }
         return Ok(entry);
     }
+    if let Some(c) = crate::addins::find(s, id) {
+        let reply = crate::schema::inspect::DescribeResult {
+            id: c.id.clone(),
+            label: c.label.clone(),
+            state: Default::default(),
+            params: c.description.clone(),
+            input: c.input.clone(),
+            output: None,
+            param_warnings: Vec::new(),
+        };
+        return typed_reply("engine.describe", reply);
+    }
     let spec = super::find_command(id).ok_or_else(|| crate::EngineError::UnknownCommand(id.to_string()))?;
     let reply = crate::schema::inspect::DescribeResult {
         id: spec.id.to_string(),
@@ -1644,6 +1656,20 @@ fn commands(s: &mut Session, _p: &Value) -> Result<Value> {
             }
         }
     }
+    list.extend(s.addins.commands.iter().map(|c| CommandEntry {
+        id: c.id.clone(),
+        label: c.label.clone(),
+        tab: String::new(),
+        panel: c.addin.clone(),
+        ribbon: Vec::new(),
+        icon: "play".into(),
+        shortcut: None,
+        params: c.description.clone(),
+        enabled: c.disabled.is_none(),
+        state: Default::default(),
+        disabled_reason: c.disabled.clone(),
+        planned: None,
+    }));
     typed_reply("engine.commands", list)
 }
 

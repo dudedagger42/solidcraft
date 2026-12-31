@@ -65,7 +65,8 @@ fn moves(echo: &Echo) -> overlay_wire::MoveSet {
 fn echo() -> App<Echo> {
     App::new("echo", "Echo", "1.2.3", Echo::default)
         .command(
-            Command::new("say", "Say", "Gives back what it was given."),
+            Command::new("say", "Say", "Gives back what it was given.")
+                .params_schema(json!({"type": "object", "properties": {"text": {"type": "string"}}})),
             |echo: &mut Echo, _: &Context, params: Value| -> Result<Value, Failure> {
                 echo.said += 1;
                 Ok(json!({"said": params.get("text"), "count": echo.said}))
@@ -746,6 +747,103 @@ fn a_running_command_shows_how_far_it_is_and_can_be_stopped() {
     assert!(!rows(&h)[0].cancellable());
     pump(&mut h, |h| rows(h).is_empty());
     stop(&mut h.app, "echo");
+}
+
+/// Sends a request the way a client of the control channel does.
+fn request(h: &mut Harness, method: &str, params: Value) -> (Arc<solidcraft_control::Ticket>, Receiver<Value>) {
+    let (request, reply) = solidcraft_control::ControlRequest::new(method, params);
+    let ticket = request.ticket.clone();
+    let ctx = h.ctx.clone();
+    crate::workspace::share_catalog(&mut h.app, None, &request);
+    if let Some(request) = intercept(&mut h.app, &ctx, request, true) {
+        h.app.run_control(&ctx, request);
+    }
+    (ticket, reply)
+}
+
+fn answer(h: &mut Harness, reply: &Receiver<Value>) -> Value {
+    let deadline = Instant::now() + START_TIMEOUT;
+    loop {
+        if let Ok(answer) = reply.try_recv() {
+            return answer;
+        }
+        assert!(Instant::now() < deadline, "no answer: {:?}", h.app.status);
+        poll_starting(&mut h.app);
+        calls::send_waiting(&mut h.app);
+        tick(&mut h.app);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn call(h: &mut Harness, command: &str, params: Value) -> Value {
+    let (_, reply) = request(h, "engine.execute", json!({"command": command, "params": params}));
+    answer(h, &reply)
+}
+
+/// An add-in's commands are in the registry under its name, take parameters that are checked, and
+/// answer their caller, who also hears why one did not run.
+#[test]
+fn a_client_runs_an_addins_command_and_gets_its_answer() {
+    crate::i18n::install();
+    let mut h = Harness::new();
+    adopt_echo(&mut h);
+    let listed = call(&mut h, "workspace.list", json!({}));
+    assert_eq!(listed["result"]["workspaces"][0]["active"], true, "{listed}");
+    let all = call(&mut h, "engine.commands", json!({}));
+    assert!(all["result"].as_array().unwrap().iter().any(|c| c["id"] == "echo.say" && c["panel"] == "Echo"));
+    let say = call(&mut h, "engine.describe", json!({"command": "echo.say"}));
+    assert_eq!(say["result"]["input"]["properties"]["text"]["type"], "string", "{say}");
+
+    let said = call(&mut h, "echo.say", json!({"text": "hi"}));
+    assert_eq!((&said["ok"], &said["result"]["said"]), (&json!(true), &json!("hi")), "{said}");
+    let refused = [("echo.say", json!({"text": 7})), ("echo.say", json!({"words": "hi"})), ("echo.sing", json!({}))];
+    for (command, params) in refused {
+        let refused = call(&mut h, command, params);
+        assert!(refused["ok"] == false && refused["error"].as_str().unwrap().starts_with(command), "{refused}");
+    }
+    assert_eq!(call(&mut h, "echo.say", json!({}))["result"]["count"], 2, "a refused call does not reach the add-in");
+
+    let (_, batch) = request(&mut h, "engine.batch", json!({"commands": [{"command": "echo.say", "params": {}}]}));
+    let batch = answer(&mut h, &batch);
+    assert!(batch["error"].as_str().unwrap().starts_with("engine.batch unavailable: step 0"), "{batch}");
+}
+
+/// A client that cancels its call is answered at once, one whose add-in ends is told so, and one
+/// limited to folders cannot name a file outside them.
+#[test]
+fn a_call_of_an_addin_always_ends() {
+    crate::i18n::install();
+    let mut h = Harness::new();
+    adopt_echo(&mut h);
+    let (ticket, reply) = request(&mut h, "engine.execute", json!({"command": "echo.wait"}));
+    assert!(matches!(ticket.cancel(), solidcraft_control::Cancel::Stopped { .. }));
+    assert_eq!(answer(&mut h, &reply)["cancelled"], true);
+    pump(&mut h, |h| !h.app.addins.running["echo"].asked_work());
+
+    let outside = std::env::temp_dir().join("outside.step");
+    let inside = scratch("calls");
+    let limited = json!({"command": "echo.say", "params": {"text": outside}, "allow_paths": [&inside]});
+    let (_, reply) = request(&mut h, "engine.execute", limited);
+    assert_eq!(answer(&mut h, &reply)["ok"], false);
+
+    let (_, reply) = request(&mut h, "engine.execute", json!({"command": "echo.wait"}));
+    stop(&mut h.app, "echo");
+    let ended = answer(&mut h, &reply);
+    assert!(ended["error"].as_str().unwrap().contains("ended before it answered"), "{ended}");
+    let _ = std::fs::remove_dir_all(inside);
+}
+
+/// A call starts an add-in that does not run; one that cannot start says why.
+#[test]
+fn a_call_starts_the_addin_or_says_why_not() {
+    crate::i18n::install();
+    let root = scratch("call-starts");
+    install(&root, "trial", "trial", b"not a program");
+    let mut h = found_in(&root);
+    let refused = call(&mut h, "trial.go", json!({}));
+    assert!(refused["error"].as_str().unwrap().contains("could not start"), "{refused}");
+    assert_eq!(call(&mut h, "nobody.go", json!({}))["ok"], false);
+    let _ = std::fs::remove_dir_all(root);
 }
 
 /// What the module says now, as JSON.

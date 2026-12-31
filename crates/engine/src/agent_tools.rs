@@ -51,6 +51,7 @@ pub const MESSAGE_TOOLS: &[&str] = &[
     "screenshot",
     "skill_reference",
     "version",
+    "workspaces",
 ];
 
 /// What a script uses in place of a tool of [`MESSAGE_TOOLS`], where commands do the same: an
@@ -63,6 +64,7 @@ pub fn commands_instead(tool: &str) -> Option<&'static str> {
         "describe_command" => "`engine.describe` {command}",
         "documents" => "`document.list`",
         "find_commands" | "list_commands" => "`engine.commands`",
+        "workspaces" => "`workspace.list`",
         _ => return None,
     })
 }

@@ -366,6 +366,7 @@ pub(crate) mod config;
 mod design_link;
 mod documents;
 mod file;
+mod workspaces;
 pub use file::check_export_path;
 #[cfg(test)]
 pub(crate) use file::split_step::{test_fail_after_saves, test_fail_clear};
@@ -1221,6 +1222,7 @@ fn gather_command_specs() -> Vec<&'static CommandSpec> {
     v.extend(tab_layouts::COMMANDS.iter());
     v.extend(tab_views::COMMANDS.iter());
     v.extend(documents::COMMANDS.iter());
+    v.extend(workspaces::COMMANDS.iter());
     v.extend(generator::COMMANDS.iter());
     v.extend(view_pick::COMMANDS.iter());
     v.extend(view_dxf::COMMANDS.iter());

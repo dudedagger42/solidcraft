@@ -81,6 +81,24 @@ pub(crate) fn work(_app: &SolveApp) -> Vec<crate::operations::AddinWork> {
 
 pub(crate) fn cancel_work(_app: &mut SolveApp, _key: &str) {}
 
+/// No command is an add-in's.
+pub(crate) fn intercept(
+    _app: &mut SolveApp,
+    _ctx: &egui::Context,
+    request: solidcraft_control::ControlRequest,
+    _shown: bool,
+) -> Option<solidcraft_control::ControlRequest> {
+    Some(request)
+}
+
+pub(crate) fn listed_commands(_app: &SolveApp) -> Vec<solidcraft_engine::addins::AddinCommand> {
+    Vec::new()
+}
+
+pub(crate) fn listed_workspaces(_app: &SolveApp) -> Vec<solidcraft_engine::addins::Workspace> {
+    Vec::new()
+}
+
 pub(crate) fn may_quit(_app: &mut SolveApp) -> bool {
     true
 }

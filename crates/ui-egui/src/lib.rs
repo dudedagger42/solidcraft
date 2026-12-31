@@ -7934,6 +7934,8 @@ impl SolveApp {
             return;
         }
         req.started.store(true, std::sync::atomic::Ordering::Relaxed);
+        workspace::share_catalog(self, None, &req);
+        let Some(req) = addins::intercept(self, ctx, req, true) else { return };
         // Opening or importing a file: answered when the file is in, without freezing the window.
         let Some(req) = file_load::control(self, req) else {
             ctx.request_repaint();
@@ -7974,6 +7976,8 @@ impl SolveApp {
 
     fn route_background_tab_request(&mut self, ctx: &egui::Context, tab_id: u64, mut req: ControlRequest, max_held: usize) {
         documents::strip_document_param(&req.method, &mut req.params);
+        workspace::share_catalog(self, Some(tab_id), &req);
+        let Some(req) = addins::intercept(self, ctx, req, false) else { return };
         if Self::is_mutating_existing_tab(&req)
             && let Some(reason) = documents::linked_hierarchy_reserved(self, tab_id, req.chat_turn.as_ref())
         {

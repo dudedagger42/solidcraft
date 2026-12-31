@@ -271,6 +271,7 @@ pub mod view_pick;
 pub mod weld;
 pub mod weld_import;
 pub mod where_used;
+pub mod workspaces;
 
 pub use check::Contract;
 pub use check::Issue;

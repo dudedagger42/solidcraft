@@ -7,6 +7,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
+pub mod addins;
 pub mod agent_setup;
 pub mod agent_tools;
 pub mod apps;
@@ -2110,6 +2111,8 @@ pub struct Session {
     pub project_construction: bool,
     /// Host preferences; never saved in a design.
     pub disabled_plugins: std::collections::BTreeSet<String>,
+    /// The add-ins' commands and workspaces, as the window last knew them; never saved in a design.
+    pub addins: std::sync::Arc<addins::Catalog>,
     /// User resource ceilings; never loaded from or saved in a design.
     pub plugin_limits: plugin::HostLimits,
     /// Trusted package locations and folder grants, kept outside the design.
@@ -3645,6 +3648,7 @@ impl Session {
             auto_project: true,
             project_construction: false,
             disabled_plugins: Default::default(),
+            addins: Default::default(),
             plugin_limits: plugin::default_host_limits(),
             plugin_state: plugin::AppState::for_process(),
             generators_dir: None,
@@ -3814,6 +3818,7 @@ impl Session {
         let validation = self.validation();
         let single_surface_analysis = self.single_surface_analysis;
         let disabled_plugins = self.disabled_plugins.clone();
+        let addins = std::sync::Arc::clone(&self.addins);
         let plugin_limits = self.plugin_limits;
         let mut plugin_state = self.plugin_state.clone();
         // A file the design that comes in was opened from named for Update Links stays the user's
@@ -3868,6 +3873,7 @@ impl Session {
         self.set_validation(validation);
         self.set_single_surface_analysis(single_surface_analysis);
         self.disabled_plugins = disabled_plugins;
+        self.addins = addins;
         self.plugin_limits = plugin_limits;
         self.plugin_state = plugin_state;
         self.plugin_state.link_changes = Default::default();
@@ -7289,6 +7295,7 @@ impl Session {
         if let Some(call) = plugin::resolve_call(self, id, params)? {
             return self.execute("plugin.run", &call);
         }
+        addins::refuse(self, id)?;
         let spec = find_command(id).ok_or_else(|| EngineError::UnknownCommand(id.into()))?;
         self.with_sketch_exit_receiver(spec.id, |session| session.execute_registered(spec, params))
     }
@@ -7376,6 +7383,7 @@ impl Session {
         if let Some(call) = plugin::resolve_call(self, id, params)? {
             return self.execute("plugin.run", &call);
         }
+        addins::refuse(self, id)?;
         let spec = find_command(id).ok_or_else(|| EngineError::UnknownCommand(id.to_string()))?;
         self.execute_spec(spec, params)
     }
@@ -8552,6 +8560,7 @@ impl Session {
             auto_project: self.auto_project,
             project_construction: self.project_construction,
             disabled_plugins: self.disabled_plugins.clone(),
+            addins: std::sync::Arc::clone(&self.addins),
             plugin_limits: self.plugin_limits,
             plugin_state: {
                 let mut state = self.plugin_state.clone();
@@ -8869,6 +8878,7 @@ impl Session {
             auto_project: self.auto_project,
             project_construction: self.project_construction,
             disabled_plugins: self.disabled_plugins.clone(),
+            addins: std::sync::Arc::clone(&self.addins),
             plugin_limits: self.plugin_limits,
             plugin_state: {
                 let mut state = self.plugin_state.clone();

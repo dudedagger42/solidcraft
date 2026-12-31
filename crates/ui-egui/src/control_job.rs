@@ -652,6 +652,7 @@ const READ_ONLY_COMMANDS: &[&str] = &[
     "doc.info",
     "engine.commands",
     "engine.describe",
+    "workspace.list",
     "annotation.graphics.read",
     "body.list",
     "body.topology",

@@ -101,6 +101,35 @@ pub fn current_workspace(app: &crate::SolveApp) -> &str {
     }
 }
 
+/// Tells the design a request is for (`tab`: one in the background) which commands and workspaces
+/// add-ins, plugins and built-in tools have, when the request asks for them or may name one.
+pub(crate) fn share_catalog(app: &mut crate::SolveApp, tab: Option<u64>, req: &solidcraft_control::ControlRequest) {
+    let asks = match req.method.as_str() {
+        "engine.commands" | "engine.describe" | "engine.script" | "engine.batch" => true,
+        "engine.execute" | "command" => {
+            let id = req.params.get("command").or_else(|| req.params.get("id")).and_then(serde_json::Value::as_str).unwrap_or_default();
+            solidcraft_engine::find_command(id).is_none_or(|spec| matches!(spec.id, "engine.commands" | "engine.describe" | "workspace.list"))
+        }
+        _ => false,
+    };
+    if !asks {
+        return;
+    }
+    let workspaces = [crate::built_in_tools::listed(app), crate::addins::listed_workspaces(app), crate::plugin_workspaces::listed(app)].concat();
+    let catalog = solidcraft_engine::addins::Catalog {
+        commands: crate::addins::listed_commands(app),
+        workspaces,
+        active: Some(current_workspace(app).to_owned()),
+    };
+    let session = match tab {
+        None => Some(&mut app.session),
+        Some(tab) => app.docs.slot_for_tab_mut(tab).map(|slot| &mut slot.session),
+    };
+    if let Some(session) = session.filter(|session| *session.addins != catalog) {
+        session.addins = std::sync::Arc::new(catalog);
+    }
+}
+
 /// Where the user is now, most specific first, for a device that shows a screen for each place
 /// (a device app on the navigation bridge): `SKETCH` while a sketch is being edited, then the
 /// ribbon tab shown (in a plugin or add-in workspace, the tab of its own ribbon), then the tab a contextual

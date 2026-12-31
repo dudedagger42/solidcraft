@@ -1014,7 +1014,7 @@ fn allows_outside_active_design(method: &str, params: &Value) -> bool {
         return false;
     };
     let new_tab = params.get("params").and_then(|p| p.get("new_tab")).and_then(Value::as_bool) == Some(true);
-    matches!(id, "document.list" | "document.activate" | "engine.commands" | "doc.recovery_list")
+    matches!(id, "document.list" | "document.activate" | "engine.commands" | "workspace.list" | "doc.recovery_list")
         || (new_tab && matches!(id, "file.new" | "doc.open"))
 }
 
