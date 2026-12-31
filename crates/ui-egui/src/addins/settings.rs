@@ -58,6 +58,8 @@ pub(crate) struct Settings {
     /// The "Developer add-ins" switch: lets an add-in that was not installed through the installer
     /// run (unpinned, unsigned) and pins it on its first launch. Off by default.
     pub developer_addins: bool,
+    /// The workspace menu ends with "Add more...".
+    pub show_add_more: bool,
     /// SolidCraft's own tools the user turned on or off ([`super::built_in`]).
     pub built_in: BTreeMap<String, bool>,
     pub addins: BTreeMap<String, PerAddin>,
@@ -65,7 +67,7 @@ pub(crate) struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { idle_minutes: 5, developer_addins: false, built_in: BTreeMap::new(), addins: BTreeMap::new() }
+        Self { idle_minutes: 5, developer_addins: false, show_add_more: true, built_in: BTreeMap::new(), addins: BTreeMap::new() }
     }
 }
 
@@ -152,6 +154,13 @@ fn close(app: &mut SolveApp, id: &str) {
         super::leave(app);
     }
     super::stop(app, id);
+}
+
+/// The X on the workspace menu's "Add more...": gone until the page's switch brings it back.
+pub(super) fn hide_add_more(app: &mut SolveApp) {
+    app.addins.settings.show_add_more = false;
+    changed(app);
+    app.set_localized_status(tr!("addins.add_more_hidden").to_owned(), false);
 }
 
 /// Restore Defaults: Developer add-ins goes off, every add-in is on and runs while it is open.
@@ -276,6 +285,8 @@ fn for_all(app: &mut SolveApp, ui: &mut egui::Ui) {
             app.addins.settings.idle_minutes = minutes.get(index).copied().unwrap_or(now);
         });
     });
+    let more = ui_kit::checkbox(ui, tr!("addins.show_add_more"), &mut app.addins.settings.show_add_more);
+    crate::scenario::publish_target("prefs:addins:add_more", more.rect);
     let was = app.addins.settings.developer_addins;
     let mut on = was;
     let switch = ui_kit::checkbox(ui, tr!("addins.developer"), &mut on);

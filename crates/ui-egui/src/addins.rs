@@ -47,7 +47,9 @@ pub(crate) use bridge::Bridge;
 pub(crate) use overlay::{Overlays, overlay_key, overlay_legend, overlays};
 pub(crate) use person::{refuse_intents, refuse_script};
 use settings::{Policy, Settings};
-pub(crate) use workspace::{active, active_id, active_label, active_logo, enter, leave, previous_layout_id, ribbon, ribbon_tab, switcher_items};
+pub(crate) use workspace::{
+    active, active_id, active_label, active_logo, enter, leave, previous_layout_id, ribbon, ribbon_tab, run_menu_item, switcher_items,
+};
 
 /// How long an add-in has to start and answer.
 const START_TIMEOUT: Duration = Duration::from_secs(20);

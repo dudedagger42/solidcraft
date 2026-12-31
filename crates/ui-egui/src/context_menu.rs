@@ -3880,6 +3880,7 @@ pub fn run_item(app: &mut SolveApp, item: &Item, at: Pos2) {
         "layout.apply" | "layout.reset" | "ui.workspaceSaveLayout" | "ui.workspaceLayoutPreferences" => {
             crate::workspace::run_option(app, &item.id, p);
         }
+        "ui.addins.add_more" | "ui.addins.hide_add_more" => crate::addins::run_menu_item(app, &item.id),
         "ui.librarySort" => {
             // Picked here, an order sets what the Parts Library's Sort by menu sets.
             if let Some(sort) = p.get("sort").and_then(Value::as_str).and_then(crate::prefs::LibrarySort::from_id) {
