@@ -171,7 +171,12 @@ fn both_cells_of_a_network_are_listed_and_patched() {
     // left one's says that its loop is gone.
     edit_a(&mut s, &[("sketch.delete", json!({ "entities": ["w4"] }))]);
     assert_eq!(loop_of_a(&mut s, 0), (ids(&["w2", "w7", "w6", "w5"]), false));
-    assert!(last_error(&s).is_some_and(|e| e.contains("has no closed 3D loop of the curves w1, w2, w3, w4 any more")), "{:?}", last_error(&s));
+    let made = |s: &Session, back: usize| {
+        let id = s.doc.features[s.doc.features.len() - back].id;
+        s.model.result(id).and_then(|r| r.error.clone())
+    };
+    assert_eq!(made(&s, 2), None, "the right patch");
+    assert!(made(&s, 1).is_some_and(|e| e.contains("has no closed 3D loop of the curves w1, w2, w3, w4 any more")), "{:?}", made(&s, 1));
 }
 
 #[test]
@@ -761,7 +766,7 @@ fn a_patched_saddle_follows_a_split_curve() {
     assert!(z("min") >= -3e-5 && z("max") <= 4.0 + 3e-5, "{m}");
     edit_a(&mut s, &[("sketch.line3d", json!({ "points": [SADDLE[0], SADDLE[2]] }))]);
     let e = last_error(&s).expect("no loop is the patch's own");
-    assert!(e.contains("another curve joins them"), "{e}");
+    assert!(e.contains("another curve divides the loop"), "{e}");
 }
 
 /// A corner of the patched loop rounded is followed too: the loop is the four lines and the arc.
