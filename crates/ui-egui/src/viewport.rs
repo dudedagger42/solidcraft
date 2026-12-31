@@ -15713,6 +15713,8 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
                     if let Some(sketch) = sketch {
                         dialog.refuse_sketch(&app.session, sketch);
                     }
+                    // A curve of another sketch clicked for a text's path: say why it is none (#45662).
+                    crate::sketch_text::refuse_click(&mut dialog, &hits);
                     // A section's cut face clicked for a face of the model: say why it is none.
                     crate::cut_face::refuse_click(app, &mut dialog, &proj, p);
                     let state = crate::open_meshing::shown_world(app);
@@ -17671,7 +17673,8 @@ fn box_select(app: &mut SolveApp, proj: &Proj, bx: BoxSel, add: bool, allow_togg
     {
         let active = crate::sketch_view::active_sketch(app);
         let profile = dialog.sweep_path_profile_sketch(&app.session);
-        for sid in visible_sketches(app).into_iter().filter(|&sid| Some(sid) != profile) {
+        let own = crate::sketch_text::path_sketch(dialog);
+        for sid in visible_sketches(app).into_iter().filter(|&sid| Some(sid) != profile && own.is_none_or(|own| own == sid)) {
             let Some(ss) = st.sketch(sid) else { continue };
             let shown = solidcraft_engine::view::sketch_curves_visible(&ss.sketch);
             for (i, c) in ss.sketch.curves.iter().enumerate() {

@@ -36,6 +36,9 @@ const FORMULA: char = '=';
 /// No input is active: a click on the canvas picks no path until the Path chip is clicked.
 const NO_INPUT: usize = usize::MAX;
 
+/// The note for a curve of another sketch clicked as the path.
+pub(crate) const PATH_OTHER_SKETCH: &str = "sketch_text.path_other_sketch";
+
 /// The Edit Text dialog's state: the text being edited and its values as expressions.
 #[derive(Clone, Debug)]
 pub struct Tx {
@@ -382,13 +385,43 @@ fn dialog(tx: Box<Tx>) -> Dialog {
 
 fn inputs_for(tx: &Tx) -> Vec<SelInput> {
     let mut path = SelInput::new("Path", crate::selection::CURVES, false);
-    path.items.extend(tx.style.path.iter().map(|id| Sel::SketchCurve { id: id.clone(), sketch: None }));
+    path.items = path_items(&tx.style);
     vec![path]
+}
+
+fn path_items(style: &TextStyle) -> Vec<Sel> {
+    style.path.iter().map(|id| Sel::SketchCurve { id: id.clone(), sketch: None }).collect()
+}
+
+/// The sketch whose curves the Path input takes while it waits for one: the text's own (#45662).
+pub(crate) fn path_sketch(d: &Dialog) -> Option<u64> {
+    match &d.kind {
+        Kind::Text(k) if k.picking && d.active == 0 => Some(k.sketch),
+        _ => None,
+    }
+}
+
+/// A click on `hits` that picked nothing while the Path waits for a curve: a curve of another sketch
+/// among them is no path, and the form says why. A click beside it takes that back.
+pub(crate) fn refuse_click(d: &mut Dialog, hits: &[crate::viewport::Hit]) {
+    let Some(own) = path_sketch(d) else { return };
+    if hits.iter().any(|hit| matches!(hit, crate::viewport::Hit::SketchCurve { sketch, .. } if *sketch != own)) {
+        d.pick_refused = Some(PATH_OTHER_SKETCH);
+    } else {
+        d.pick_refused = d.pick_refused.filter(|why| *why != PATH_OTHER_SKETCH);
+    }
 }
 
 /// Each frame, before the rows: the path is the Path input's curve; a new pick ends picking.
 pub(crate) fn sync_path(d: &mut Dialog) {
     let Kind::Text(k) = &mut d.kind else { return };
+    // Ids repeat from one sketch to the next: a curve of another sketch is never read by its id.
+    if let Some(input) = d.inputs.first_mut()
+        && input.items.iter().any(|sel| matches!(sel, Sel::SketchCurve { sketch: Some(other), .. } if *other != k.sketch))
+    {
+        input.items = path_items(&k.style);
+        d.pick_refused = Some(PATH_OTHER_SKETCH);
+    }
     let picked = d.inputs.first().and_then(|i| i.items.first()).and_then(|sel| match sel {
         Sel::SketchCurve { id, .. } => Some(id.clone()),
         _ => None,
@@ -401,6 +434,7 @@ pub(crate) fn sync_path(d: &mut Dialog) {
     k.picking &= !k.waiting;
     if !k.picking {
         d.active = NO_INPUT;
+        d.pick_refused = d.pick_refused.filter(|why| *why != PATH_OTHER_SKETCH);
     }
 }
 
@@ -2400,6 +2434,60 @@ mod tests {
         assert_eq!(style_of(&h, &link).path, None);
         h.step(&json!({"widget":"Cancel"})).unwrap();
         assert_eq!(style_of(&h, &link), TextStyle::default());
+    }
+
+    /// #45662: a line of another sketch clicked as the path is not taken, and the form says why. The
+    /// two lines have one id: read by it alone, the text went to the line of its own sketch instead.
+    #[test]
+    fn the_path_takes_no_curve_of_another_sketch_and_says_why() {
+        let (mut h, link, curve) = setup();
+        let sid = h.app.session.active_sketch.unwrap();
+        let line = |h: &mut Harness, y: i32| {
+            let made = h.app.run("sketch.line", json!({"points":[[-20,y],[40,y]]})).unwrap();
+            made["curves"][0].as_str().unwrap().to_string()
+        };
+        let own = line(&mut h, -20);
+        h.app.run("sketch.finish", json!({})).unwrap();
+        h.app.run("sketch.create", json!({"plane":"XY"})).unwrap();
+        // Lines far away first, so that the next one gets the id of the text's line.
+        let number: i32 = own.trim_start_matches('l').parse().unwrap();
+        for i in 1..number {
+            line(&mut h, -500 - 10 * i);
+        }
+        assert_eq!(line(&mut h, -30), own);
+        h.app.run("sketch.finish", json!({})).unwrap();
+        h.app.run("sketch.edit", json!({"sketch": sid})).unwrap();
+        h.call("ui.view", json!({"view":"top"}));
+        h.app.cam.distance = 120.0;
+        h.frames(3);
+        h.app.session.selection = vec![Sel::SketchCurve { id: curve, sketch: None }];
+        h.app.start("sketch.edit_text");
+        h.frames(3);
+        h.step(&json!({"click":{"handle":"dialog:Path"}})).unwrap();
+        h.step(&json!({"click":{"sketch":[10,-30]}})).unwrap();
+        h.frames(3);
+        assert_eq!((tx(&h.app).style.path.as_deref(), style_of(&h, &link).path), (None, None));
+        let d = h.app.dialog.as_ref().unwrap();
+        assert_eq!((d.error.as_deref(), d.pick_refused), (None, Some(PATH_OTHER_SKETCH)));
+        assert!(crate::scenario::rect_of("dialog:pick_refused").is_some(), "the note shows under the form");
+        // A click between the two lines picks nothing and takes the note back.
+        h.step(&json!({"click":{"sketch":[30,-25]}})).unwrap();
+        h.frames(3);
+        assert_eq!(h.app.dialog.as_ref().unwrap().pick_refused, None);
+        // The Path still waits: a line of the text's own sketch is taken, and no note stays.
+        assert!(tx(&h.app).picking);
+        h.step(&json!({"click":{"sketch":[10,-30]}})).unwrap();
+        h.step(&json!({"click":{"sketch":[10,-20]}})).unwrap();
+        h.frames(3);
+        assert_eq!(style_of(&h, &link).path.as_deref(), Some(own.as_str()));
+        assert_eq!(h.app.dialog.as_ref().unwrap().pick_refused, None);
+        // However such a curve gets into the input, the text keeps the path it has.
+        let other = h.app.session.doc.features.iter().map(|f| f.id).find(|id| *id != sid && h.app.session.doc.sketch(*id).is_ok()).unwrap();
+        let d = h.app.dialog.as_mut().unwrap();
+        d.inputs[0].items = vec![Sel::SketchCurve { id: "l1".into(), sketch: Some(other) }];
+        sync_path(d);
+        assert_eq!(d.inputs[0].items, [Sel::SketchCurve { id: own.clone(), sketch: None }]);
+        assert_eq!(tx(&h.app).style.path.as_deref(), Some(own.as_str()));
     }
 
     #[test]
