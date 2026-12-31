@@ -350,7 +350,7 @@ fn for_all(app: &mut SolveApp, ui: &mut egui::Ui) {
     if !was {
         app.addins.bridge.guard(ui.ctx(), switch.id);
     }
-    switch.backing_on_hover_text(tr!("addins.developer_help"));
+    ui_kit::text(ui, tr!("addins.developer_help"), ui_kit::Text::Hint("addins_developer_help"));
     // It lets programs run that nobody installed, so no script turns it on.
     if on && !was && super::person::scripted(app) {
         app.set_localized_status(tr!("addins.person_only").to_owned(), false);
