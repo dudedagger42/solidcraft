@@ -2458,6 +2458,8 @@ fn configuration_rows_with_other_fillet_radii_keep_an_undimensioned_outline() {
 /// The labels of the angles beside a fillet stay where they were put when its radius changes, by
 /// parameter and by configuration row (#33363, #44833): that of the rounded corner, and one between
 /// two nearly parallel lines that cross 1500 mm away, where the least tilt takes the crossing far.
+/// Here the lines stay, and with them their crossings. Labels whose crossing does move are tested
+/// in `sketch_ux_tests`.
 #[test]
 fn a_fillet_radius_edit_keeps_the_labels_of_the_angles_beside_it() {
     let places = [Vec2::new(80.0, 40.0), Vec2::new(52.0, -12.0)];
