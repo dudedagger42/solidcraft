@@ -6,7 +6,7 @@ use fieldcraft_library::engine::results::{Field as ResultField, Kind, Pick};
 use fieldcraft_library::engine::schema::{self, Collection, Dim, Field, Side3};
 use serde_json::{Map, Value, json};
 
-use super::{Show, Shown, Simulation, Step, gone, mesh, part, text};
+use super::{AirSide, Show, Shown, Simulation, Step, gone, mesh, part, text};
 use crate::{Design, Number};
 
 pub(super) struct Heat;
@@ -149,7 +149,8 @@ impl Simulation for Heat {
                 number("cooling_coefficient", "Cooling used", coefficient(setup), Some("W/(m²·K)".into())),
                 number("heat_supplied", "Heat supplied", supplied, Some("W".into())),
             ],
-            note: Some("The cooling by air is an assumed number, not calculated. Radiation is not counted."),
+            note: Some("The cooling by air is an assumed number, not calculated. Radiation is not counted.".into()),
+            air: AirSide::default(),
         })
     }
 }

@@ -4,17 +4,23 @@ use std::sync::Arc;
 
 use fieldcraft_library::engine::Session;
 use fieldcraft_library::engine::results::Field as ResultField;
+use fieldcraft_library::geometry::tagged_mesh::TaggedSurface;
 use serde_json::{Map, Value, json};
 
 use crate::schema::Field;
 use crate::{Design, Outcome, Study, task};
 
+pub(crate) use air::settled;
+
+mod air;
+mod airflow;
+mod duct;
 mod heat;
 mod static_stress;
 mod vibration;
 
 /// Every simulation offered, the default first.
-pub static SIMULATIONS: &[&dyn Simulation] = &[&static_stress::StaticStress, &heat::Heat, &vibration::Vibration];
+pub static SIMULATIONS: &[&dyn Simulation] = &[&static_stress::StaticStress, &heat::Heat, &vibration::Vibration, &airflow::Airflow, &duct::Duct];
 
 /// The simulation with this id.
 pub fn find(id: &str) -> Option<&'static dyn Simulation> {
@@ -38,6 +44,10 @@ pub trait Simulation: Sync {
     /// The setup as FieldCraft's commands, the solve last. They are all a solve runs, and all
     /// FieldCraft's own app needs to have the same study.
     fn steps(&self, design: &Design, setup: &Map<String, Value>) -> Result<Vec<Step>, String>;
+    /// Surfaces its commands name beside the bodies: a wall around the air in a duct.
+    fn surfaces(&self, _design: &Design, _setup: &Map<String, Value>) -> Result<Vec<Arc<TaggedSurface>>, String> {
+        Ok(Vec::new())
+    }
     /// What to show once they ran.
     fn results(&self, session: &Session, setup: &Map<String, Value>) -> Result<Shown, String>;
     /// The setup as it is in a model changed in FieldCraft's own app; `None` when the model holds
@@ -60,7 +70,18 @@ pub struct Shown {
     /// What it answers beside the fields.
     pub numbers: Vec<Number>,
     /// What to know before trusting it, in a sentence.
-    pub note: Option<&'static str>,
+    pub note: Option<String>,
+    /// Where the air is, for a simulation of air.
+    pub air: AirSide,
+}
+
+/// On which side of the body's faces the air is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AirSide {
+    #[default]
+    Outside,
+    /// The body is the air.
+    Inside,
 }
 
 /// A field to show.
@@ -93,9 +114,13 @@ pub(crate) fn solve(study: &Study, design: Arc<Design>) -> Result<Outcome, Strin
     let simulation = find(&study.simulation).ok_or_else(|| task::unknown(&study.simulation))?;
     let steps = steps(study, &design)?;
     let mut session = Session::default();
+    session.surfaces = simulation.surfaces(&design, &study.setup)?;
     session.design = Some(design);
     for (command, params) in steps {
-        session.execute(command, &params).map_err(|e| e.to_string())?;
+        let reply = session.execute(command, &params).map_err(|e| e.to_string())?;
+        if reply.get("execution").is_some_and(|how| how != "completed") {
+            return Err("The air did not settle: its numbers ran away. Choose a finer detail or slower air.".into());
+        }
     }
     Outcome::read(&session, simulation.results(&session, &study.setup)?)
 }

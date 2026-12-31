@@ -1,8 +1,10 @@
 //! A solved study as the view and the panel need it.
+mod air;
+
 use std::collections::HashMap;
 
 use fieldcraft_library::engine::Session;
-use fieldcraft_library::engine::results::{Pick, with_unit};
+use fieldcraft_library::engine::results::{Kind, Pick, with_unit};
 use fieldcraft_library::render::DisplayMesh;
 use serde::{Deserialize, Serialize};
 
@@ -70,6 +72,9 @@ impl Outcome {
     /// What `shown` names of a solved step.
     pub(crate) fn read(session: &Session, shown: Shown) -> Result<Self, String> {
         let result = session.result(shown.step).ok_or("The solve gave no result.")?;
+        if let Kind::Fluid(flow) = result.kind() {
+            return air::read(flow, session.design.as_deref().ok_or("The design is gone.")?, shown);
+        }
         let units = session.units();
         let shape = session.design.as_ref().and_then(|d| d.body(&shown.body));
         let index = |name: &str| shape.and_then(|s| s.face_index(name)).unwrap_or(NO_FACE);
@@ -148,7 +153,7 @@ impl Outcome {
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
-        Ok(Self { body: shown.body, positions, triangles, faces, fields, numbers: shown.numbers, note: shown.note.map(str::to_owned) })
+        Ok(Self { body: shown.body, positions, triangles, faces, fields, numbers: shown.numbers, note: shown.note })
     }
 
     /// The values of `field` at the point of the outside nearest to `at`: that point, how far it is

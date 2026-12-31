@@ -5,7 +5,7 @@ use fieldcraft_library::engine::schema::{self, Collection, Dim, Field, Side3};
 use serde_json::{Map, Value, json};
 
 use super::static_stress::MATERIALS;
-use super::{Show, Shown, Simulation, Step, gone, mesh, part, text};
+use super::{AirSide, Show, Shown, Simulation, Step, gone, mesh, part, text};
 use crate::{Design, Number};
 
 pub(super) struct Vibration;
@@ -85,7 +85,8 @@ impl Simulation for Vibration {
                     unit: Some("Hz".into()),
                 })
                 .collect(),
-            note: Some("The colours show where it moves more and less, not how far: that depends on what shakes it."),
+            note: Some("The colours show where it moves more and less, not how far: that depends on what shakes it.".into()),
+            air: AirSide::default(),
         })
     }
 }

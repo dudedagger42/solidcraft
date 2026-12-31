@@ -5,7 +5,7 @@ use fieldcraft_library::engine::results::Field as ResultField;
 use fieldcraft_library::engine::schema::{self, Collection, Dim, Field, Side3};
 use serde_json::{Map, Value, json};
 
-use super::{Show, Shown, Simulation, Step, gone, part, text};
+use super::{AirSide, Show, Shown, Simulation, Step, gone, part, text};
 use crate::Design;
 
 pub(super) struct StaticStress;
@@ -86,8 +86,9 @@ impl Simulation for StaticStress {
             fields: vec![Show::new("stress", ResultField::VonMises), Show::new("displacement", ResultField::Displacement)],
             numbers: Vec::new(),
             note: Some(
-                "At a sharp inner corner and at the edge of the fixed face the highest stress grows with smaller cells: read it a little beside them.",
+                "At a sharp inner corner and at the edge of the fixed face the highest stress grows with smaller cells: read it a little beside them.".into(),
             ),
+            air: AirSide::default(),
         })
     }
 }

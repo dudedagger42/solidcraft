@@ -26,6 +26,8 @@ fn picture(simulation: &str) -> &'static str {
         "static_stress" => "press_in_hardware",
         "heat" => "render_sun",
         "vibration" => "spline",
+        "airflow" => "airfoil",
+        "duct" => "sweep",
         _ => "compute",
     }
 }

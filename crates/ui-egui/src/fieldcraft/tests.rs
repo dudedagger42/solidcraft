@@ -205,7 +205,7 @@ fn an_agent_solves_a_bar_and_reads_the_numbers() {
     h.app.home.open = false;
     let listed = call(&mut h, "fieldcraft.simulations", json!({})).unwrap();
     let ids: Vec<&str> = listed["simulations"].as_array().unwrap().iter().filter_map(|s| s["simulation"].as_str()).collect();
-    assert_eq!(ids, ["static_stress", "heat", "vibration"]);
+    assert_eq!(ids, ["static_stress", "heat", "vibration", "airflow", "duct"]);
     assert_eq!(call(&mut h, "fieldcraft.status", json!({})).unwrap()["simulation"], Value::Null);
     assert!(call(&mut h, "fieldcraft.results", json!({})).unwrap_err().contains("fieldcraft.solve"));
 
