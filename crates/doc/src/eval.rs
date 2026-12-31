@@ -31568,18 +31568,31 @@ fn copied_edge_missing(e: DocError, src: &Feature, f: &Feature) -> DocError {
 struct CopiedEdges {
     /// How each edge runs at its middle; `None` where that can't be told.
     along: Vec<Option<kernel::EdgeBeside>>,
+    /// The body each edge was on, by name.
+    bodies: Vec<Option<String>>,
 }
 
 impl CopiedEdges {
-    /// The edges at `found`, their middles, on the bodies of `before`.
-    fn new(before: Option<&ModelState>, preferred: Option<&str>, found: &[Vec3]) -> CopiedEdges {
-        let along = |p: &Vec3| {
+    /// The edges at `found`, their middles, on the bodies of `before`. Where the blend names no
+    /// body (`preferred`), an edge is on the one the blend changed (`after` it) of those that have
+    /// an edge there.
+    fn new(before: Option<&ModelState>, after: Option<&ModelState>, preferred: Option<&str>, found: &[Vec3]) -> CopiedEdges {
+        let body = |p: &Vec3| {
             let st = before?;
-            let b = &st.bodies.get(body_on_edge_preferring(st, preferred, *p)?)?.body;
+            let changed = |b: &ModelBody| after.is_some_and(|after| after.body(&b.name).is_some_and(|now| !now.body.same_shape(&b.body)));
+            let blended = || {
+                let on = st.bodies.iter().filter(|b| changed(b)).filter_map(|b| Some((b, edge_through(b, *p)?)));
+                on.min_by(|a, b| a.1.total_cmp(&b.1)).map(|(b, _)| b)
+            };
+            let named = if preferred.is_none() { blended() } else { None };
+            named.or_else(|| st.bodies.get(body_on_edge_preferring(st, preferred, *p)?))
+        };
+        let along = |p: &Vec3| {
+            let b = &body(p)?.body;
             let edge = *kernel::blend_edges(b, &[*p]).ok()?.first()?;
             kernel::edge_beside(b, edge, *p).ok().flatten()
         };
-        CopiedEdges { along: found.iter().map(along).collect() }
+        CopiedEdges { along: found.iter().map(along).collect(), bodies: found.iter().map(|p| Some(body(p)?.name.clone())).collect() }
     }
 
     /// The edges of `body` that are the copies of these ones, each given by its number, the
@@ -37546,7 +37559,7 @@ fn fillet_copies_together(
     found: &[Vec3],
     mats: &[PatternPlacement],
     preferred_body: Option<&str>,
-    copied: Option<&CopiedEdges>,
+    (copied, own_edges): (Option<&CopiedEdges>, Option<&OwnEdges>),
     chain: bool,
     reach: Option<f64>,
     per_seed_radii: Option<(&[f64], f64)>,
@@ -37578,6 +37591,12 @@ fn fillet_copies_together(
             };
             let q = crate::apply_point(&m, *p);
             let Some(ti) = on.or_else(|| body_on_edge_preferring(st, preferred_body, q)) else { return Ok(false) };
+            // Refused, or found done, one by one.
+            if let Some(own) = own_edges
+                && own.belongs(st, picks, &placement.transform, (i, *p), Some(ti))?.is_some()
+            {
+                return Ok(false);
+            }
             if *target.get_or_insert(ti) != ti {
                 return Ok(false);
             }
@@ -39301,8 +39320,12 @@ fn replay_planned(
             // its picked points.
             let found = st.blend_edges.get(&src.id).cloned().unwrap_or_else(|| crate::plain(edges));
             // Only the edges found are exact points on them; a pick may lie off its edge.
-            let copied = (blends_only && st.blend_edges.contains_key(&src.id))
-                .then(|| CopiedEdges::new(inputs.before(sources, src).ok(), body.as_deref(), &found));
+            let edges_before = st.blend_edges.contains_key(&src.id).then(|| {
+                let after = inputs.history.results.iter().find(|r| r.id == src.id && !r.skipped && r.error.is_none()).map(|r| &*r.state);
+                CopiedEdges::new(inputs.before(sources, src).ok(), after, body.as_deref(), &found)
+            });
+            let copied = edges_before.as_ref().filter(|_| blends_only);
+            let own_edges = edges_before.as_ref().map(|edges| OwnEdges::new(edges, inputs.history, blends_only));
             let picks = PickFrames::new(doc, st, own, src);
             let per_instance = instance_body_targets(doc, st, f.id, src.id, body, mats, true);
             let chain = blend_follows_tangent_chain(&src.kind);
@@ -39332,7 +39355,7 @@ fn replay_planned(
                             &found,
                             mats,
                             body.as_deref(),
-                            copied.as_ref(),
+                            (copied, own_edges.as_ref()),
                             chain,
                             None,
                             Some((&radii, r)),
@@ -39349,7 +39372,7 @@ fn replay_planned(
                             &found,
                             mats,
                             body.as_deref(),
-                            copied.as_ref(),
+                            (copied, own_edges.as_ref()),
                             false,
                             None,
                             Some((&radii, r)),
@@ -39360,13 +39383,22 @@ fn replay_planned(
                     // The same blend at every copy's edges: only where the copy reads nothing from its
                     // place (no radius law start, no corner setbacks), and it must keep the radius and
                     // taper nothing, as one copy alone does not either.
-                    (_, None) if each_r.is_none() && copy_blend_is_the_source(src) => {
-                        fillet_copies_together(st, &picks, &found, mats, body.as_deref(), copied.as_ref(), chain, reach, None, |mb, pts, _| {
+                    (_, None) if each_r.is_none() && copy_blend_is_the_source(src) => fillet_copies_together(
+                        st,
+                        &picks,
+                        &found,
+                        mats,
+                        body.as_deref(),
+                        (copied, own_edges.as_ref()),
+                        chain,
+                        reach,
+                        None,
+                        |mb, pts, _| {
                             let (nb, from, used, tapered) = blend_raw(vals, src, mb, pts, r, &mut None)?;
                             Ok((used.is_none() && tapered.is_empty()).then(|| from.then(nb)))
-                        })
-                        .map_err(|e| copied_edge_missing(e, src, f))?
-                    }
+                        },
+                    )
+                    .map_err(|e| copied_edge_missing(e, src, f))?,
                     _ => false,
                 };
             if together {
@@ -39390,7 +39422,7 @@ fn replay_planned(
                     None => None,
                 };
                 // Each edge's copy, in the frame of the body it lands on.
-                let each: Vec<(Mat, Option<usize>)> = match (instance_body, body.as_deref()) {
+                let mut each: Vec<(Mat, Option<usize>)> = match (instance_body, body.as_deref()) {
                     (Some(names), _) => found
                         .iter()
                         .map(|p| picks.copy(st, m, *p, |b, q| names.contains(&b.name).then(|| edge_through(b, q)).flatten()))
@@ -39404,6 +39436,21 @@ fn replay_planned(
                         .collect::<Result<_>>()?,
                     (None, None) => found.iter().map(|p| picks.copy(st, m, *p, edge_through)).collect::<Result<_>>()?,
                 };
+                // An edge that a blend took from its own body is not looked for on another (#45548).
+                if let (Some(own), None) = (&own_edges, instance_body) {
+                    for ((i, p), hit) in found.iter().enumerate().zip(&mut each) {
+                        let q = crate::apply_point(&hit.0, *p);
+                        let on = hit.1.or_else(|| body_on_edge_preferring(st, body.as_deref(), q));
+                        match own.belongs(st, &picks, m, (i, *p), on)? {
+                            None => {}
+                            Some(own_edges::Own::Here(m, ti)) => *hit = (m, Some(ti)),
+                            Some(own_edges::Own::Taken(q)) => {
+                                let none = format!("no edge near the pick at ({:.3}, {:.3}, {:.3})", q.x, q.y, q.z);
+                                return Err(copied_edge_missing(kernel::KernelError::Invalid(none).into(), src, f));
+                            }
+                        }
+                    }
+                }
                 let moved_all: Vec<Vec3> = found.iter().zip(&each).map(|(p, (m, _))| crate::apply_point(m, *p)).collect();
                 // The copies of a blend over several bodies blend each body's own edges.
                 let mut groups: Vec<(usize, Vec<usize>)> = Vec::new();
@@ -39430,7 +39477,7 @@ fn replay_planned(
                     let moved: Vec<Vec3> = idx.iter().filter_map(|i| moved_all.get(*i).copied()).collect();
                     let m = idx.first().and_then(|i| each.get(*i)).map_or(m, |(m, _)| m);
                     let Some(mb) = st.bodies.get(ti).cloned() else { continue };
-                    let (idx, moved) = match &copied {
+                    let (idx, moved) = match copied {
                         Some(copied) => {
                             let images: Vec<(usize, Mat, Vec3)> =
                                 idx.iter().zip(&moved).filter_map(|(&i, p)| Some((i, each.get(i)?.0, *p))).collect();
@@ -40840,6 +40887,9 @@ pub mod living_hinge;
 pub(crate) mod loft_shape;
 #[path = "eval_net_edit.rs"]
 mod net_edit;
+#[path = "eval_own_edges.rs"]
+mod own_edges;
+use own_edges::OwnEdges;
 #[path = "eval_release.rs"]
 mod release;
 #[path = "eval_shaft_spline.rs"]
