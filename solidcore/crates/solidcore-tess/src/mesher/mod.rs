@@ -269,7 +269,7 @@ fn detail(e: &TessError) -> std::borrow::Cow<'_, str> {
         TessError::Invalid(m) | TessError::Failed(m) | TessError::Internal(m) => {
             std::borrow::Cow::Borrowed(m)
         }
-        TessError::TooManyVertices { .. } => std::borrow::Cow::Owned(e.to_string()),
+        TessError::TooManyVertices { .. } | TessError::Stopped => std::borrow::Cow::Owned(e.to_string()),
     }
 }
 
@@ -407,6 +407,7 @@ fn plan_with_stations(
         why,
         tangled,
     } = prepare(b, tol, turn, focus, purpose, stations)?;
+    crate::stop::check()?;
     let curved = evals
         .iter()
         .filter(|e| !matches!(***e, EvalSurface::Plane { .. }))
@@ -414,6 +415,7 @@ fn plan_with_stations(
     // One face for `purpose`: its plan, oriented, with its poles of higher order; or the boundary
     // sides the mesh path's shaping split.
     let plan_one = |fi: usize, purpose: Purpose<'_>, boundaries: &[Boundary], halving: &mut Halving| -> Result<(Planned, PlanStats)> {
+        crate::stop::check()?;
         if let Some(Some(e)) = why.get(fi) {
             return Err(e.clone());
         }
@@ -503,6 +505,7 @@ fn plan_with_stations(
     let mut todo: Vec<usize> = (0..faces.len()).collect();
     // One round past the last that splits sides: for the faces found there to want their columns.
     for round in 0..=MAX_SPLIT_ROUNDS + 1 {
+        crate::stop::check()?;
         let whole = round >= MAX_SPLIT_ROUNDS;
         let last = round > MAX_SPLIT_ROUNDS;
         let done = crate::par::map(
@@ -935,6 +938,8 @@ fn plan_with_stations(
         .enumerate()
         .map(|(fi, s)| s.unwrap_or_else(|| Err(unsupported(format!("face {fi}: not planned")))))
         .collect();
+    // A loop told to stop left its work unfinished: nothing made of it is a plan.
+    crate::stop::check()?;
     let mut plan = TessPlan::default();
     let mut stats = PlanStats {
         unsampled_edges,
@@ -1068,6 +1073,10 @@ fn turned_sides_of(s: &poles::Face, fixed: &[Vec3], uv: &[[f64; 2]], triangles: 
 fn on_edges(f: &brep::Face, nodes: &[edges::Nodes], sides: &[SplitSide]) -> Vec<(usize, f64)> {
     let mut out = Vec::new();
     for side in sides.iter().filter(|s| s.from != s.to) {
+        // Told to stop: the plan is refused, whatever is split.
+        if crate::stop::asked() {
+            break;
+        }
         let found = face_edges(f).find_map(|oe| {
             let e = oe.edge as usize;
             let n = nodes.get(e)?;
@@ -1283,6 +1292,7 @@ pub(crate) fn prepare(
         .count();
     let sizes: Vec<(f64, [f64; 2])> =
         crate::par::map("face sizes", &evals, curved >= PARALLEL_SIZES, |s| {
+            crate::stop::check()?;
             Ok(size::face_size(s, &uv::domain(s), &rules.outside()))
         })
         .into_iter()
@@ -1345,7 +1355,10 @@ pub(crate) fn prepare(
         "edge nodes",
         &jobs,
         solved >= PARALLEL_CURVES || jobs.len() >= PARALLEL_EDGES,
-        |(e, h)| edges::sample_edge_sized(b, *e, &rules, *h, size_at, matches!(purpose, Purpose::Display)),
+        |(e, h)| {
+            crate::stop::check()?;
+            edges::sample_edge_sized(b, *e, &rules, *h, size_at, matches!(purpose, Purpose::Display))
+        },
     )
     .into_iter()
     .enumerate()
@@ -1373,6 +1386,8 @@ pub(crate) fn prepare(
             }
         });
     }
+    // An edge not sampled for a stop is no fault of its faces.
+    crate::stop::check()?;
     // Narrow bands are kept open on the display's mesh only: the mesh path (an export) keeps its
     // edges' nodes and its crowded faces' relaxing as they were, with no gap to keep to.
     let (gaps, kept_coarse) = if matches!(purpose, Purpose::Display) {
@@ -1380,7 +1395,9 @@ pub(crate) fn prepare(
     } else {
         (vec![f64::INFINITY; nodes.len()], Vec::new())
     };
+    crate::stop::check()?;
     let kept_strict = relax_crowded_faces(b, &jobs, &rules, &gaps, &mut nodes);
+    crate::stop::check()?;
     for (ei, e) in split_thin_loops(b, &mut nodes) {
         for &fi in edge_faces.get(ei).map_or(&[][..], Vec::as_slice) {
             if let (Some(slot @ None), Some(f)) = (why.get_mut(fi), faces.get(fi)) {
@@ -1642,6 +1659,7 @@ fn boundary(
             );
         }
         for oe in edges {
+            crate::stop::check()?;
             let n = nodes
                 .get(oe.edge as usize)
                 .ok_or_else(|| fail(oe.edge, "no nodes".into()))?;
@@ -1665,7 +1683,7 @@ fn boundary(
             // box takes what the body's own plan does: a pcurve that far off draws a face, not a hole.
             let accept = (whole * 10.0).max(1e-6) + edge.tolerance.max(0.0);
             let mut ep: Vec<Vec3> = n.points.clone();
-            let mut es: Vec<bool> = n.params.iter().map(|t| n.snapped.contains(t)).collect();
+            let mut es: Vec<bool> = n.params.iter().map(|t| !crate::stop::asked() && n.snapped.contains(t)).collect();
             let mut eq: Vec<[f64; 2]> = Vec::with_capacity(ep.len());
             let pcurve = solidcore_convert::curve2(&oe.pcurve).evaluator();
             for (k, (t, p)) in n.params.iter().zip(&n.points).enumerate() {
@@ -1821,6 +1839,7 @@ fn boundary(
     // within the chord tolerance of that point, not on it.
     for (l, flags) in snapped.iter().enumerate() {
         for (k, _) in flags.iter().enumerate().filter(|(_, f)| **f) {
+            crate::stop::check()?;
             let Some((&p, &q)) = out
                 .loops
                 .get(l)
@@ -2136,6 +2155,7 @@ fn untangle(
         .filter(|(_, c)| !c.is_empty())
         .collect();
     for round in 0..=MAX_UNTANGLE {
+        crate::stop::check()?;
         if tangled.is_empty() {
             return Ok(Vec::new());
         }
@@ -2211,6 +2231,7 @@ fn untangle(
         redo.dedup();
         tangled.clear();
         for fi in redo {
+            crate::stop::check()?;
             if why.get(fi).is_some_and(Option::is_some) {
                 continue;
             }
@@ -2425,6 +2446,7 @@ fn snap_touches(
                 continue;
             };
             for (l, k) in crossing(fi, fb) {
+                crate::stop::check()?;
                 let Some(&(e, j)) = fb.segments.get(l).and_then(|s| s.get(k)) else {
                     continue;
                 };
@@ -2458,6 +2480,7 @@ fn snap_touches(
         redo.dedup();
         tangled.clear();
         for fi in redo {
+            crate::stop::check()?;
             // A face already left out keeps its reason, as in [`untangle`]'s rounds.
             if why.get(fi).is_some_and(Option::is_some) {
                 continue;
@@ -2802,6 +2825,7 @@ fn snap_inverted_pinches(
         let mut add: std::collections::BTreeMap<u32, Vec<(f64, Vec3)>> =
             std::collections::BTreeMap::new();
         for &fi in &active {
+            crate::stop::check()?;
             let (Some(fb), Some(s)) = (boundaries.get(fi), evals.get(fi)) else {
                 continue;
             };
@@ -3083,6 +3107,10 @@ fn relax_crowded_faces(
             ..*rules
         };
         for e in crowded {
+            // Told to stop: [`prepare`] refuses the plan next.
+            if crate::stop::asked() {
+                return kept;
+            }
             let Some(&(_, h)) = jobs.get(e) else { continue };
             // A coarser angle lets a chord sag up to the tolerance; on a band narrower than that
             // (a thread's flank) the chords of its two sides would cross and its triangles fold
@@ -3194,6 +3222,10 @@ fn keep_narrow_faces_open(
     let thin = thin_loop_edges(b, nodes);
     let mut narrow: Vec<(usize, f64, size::Rules)> = Vec::new();
     for (e, &gap) in gaps.iter().enumerate() {
+        // Told to stop: [`prepare`] refuses the plan next.
+        if crate::stop::asked() {
+            break;
+        }
         // A loop of fewer than three segments (a lens of two arcs) is split evenly on all its
         // edges by [`split_thin_loops`]; a node added to one of them here would make it a
         // triangle with one straight side, which can cross the bent one.
@@ -3854,6 +3886,7 @@ fn plan_or_fill_split(
     match strict {
         Ok(fp) => Ok((fp, stats)),
         Err(first) => {
+            crate::stop::check()?;
             let mut stats = PlanStats::default();
             match plan_face_split(
                 fi,
