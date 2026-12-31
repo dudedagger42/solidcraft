@@ -56,8 +56,9 @@ pub(crate) struct Junction {
 /// The junction of the pair of bends `[ends, starts]` (see [`SurfaceSheet::junctions`]) in the
 /// flat `dev` of `sheet`, or of two flanges side by side on one edge: along the line the two
 /// zones' ends share, from the deeper of the bends' tangent lines on the panel they stand on out
-/// to the nearer of their flanges' far edges (each flange's farthest corner on that line). Past that only the longer flange's material lies on
-/// the line: nothing of the other is left to part.
+/// to the nearer of their flanges' far edges (each flange's farthest corner on that line). Past
+/// that only the longer flange's material lies on the line, unless the other goes on in a further
+/// bend: that one isn't looked at.
 pub(crate) fn junction_of(sheet: &Sheet, dev: &Development, [ends, starts]: [usize; 2]) -> Option<Junction> {
     let bend = |j: usize| match sheet.joints.get(j) {
         Some(Joint { a, b, kind: JointKind::Bend(bend) }) => Some((a.panel, *b, (bend.toward_material, bend.angle, bend.radius), bend.length)),
@@ -116,24 +117,26 @@ pub(crate) fn junction_slits(sheet: &Sheet, dev: &Development, junctions: &[[usi
 /// from the deeper of their tangent lines out to the nearer of their flanges' far edges. The
 /// sheet records no such pair, so each is found where the bends lie in the flat.
 pub(crate) fn beside_slits(sheet: &Sheet, dev: &Development, junctions: &[[usize; 2]]) -> Vec<[Vec2; 2]> {
-    // Each bend that runs square out from its panel: its joint, that panel, its ends there, the way
-    // it runs and the way out to its flange.
-    let bends: Vec<(usize, usize, [Vec2; 2], Vec2, Vec2)> = dev
+    // Each bend: its joint, the panel it stands on, its ends there, the way it runs, and the way out
+    // to its flange at either end. An end beside a slanted side of the plate leans with it, so only
+    // the two ends that meet are looked at.
+    let bends: Vec<(usize, usize, [Vec2; 2], Vec2, [Option<Vec2>; 2])> = dev
         .zones
         .iter()
         .filter_map(|z| {
             let joint = sheet.joints.get(z.joint)?;
-            let (along, out) = ((z.near[1] - z.near[0]).normalized()?, junction_axis(z.near[1], z.far[1])?);
-            (matches!(joint.kind, JointKind::Bend(_)) && along.dot(out).abs() <= ON_LINE).then_some((z.joint, joint.a.panel, z.near, along, out))
+            let along = (z.near[1] - z.near[0]).normalized()?;
+            let out = [0, 1].map(|end| junction_axis(z.near[end], z.far[end]).filter(|out| along.dot(*out).abs() <= ON_LINE));
+            matches!(joint.kind, JointKind::Bend(_)).then_some((z.joint, joint.a.panel, z.near, along, out))
         })
         .collect();
     let mut found = Vec::new();
-    for &(ends, parent, x, along, out) in &bends {
-        for &(starts, other, y, way, side) in &bends {
+    for &(ends, parent, x, along, [_, out]) in &bends {
+        for &(starts, other, y, way, [side, _]) in &bends {
             let meet = ends != starts
                 && parent == other
                 && along.dot(way) >= 1.0 - 1e-9
-                && out.dot(side) > 0.0
+                && out.zip(side).is_some_and(|(out, side)| out.dot(side) > 0.0)
                 && (y[0] - x[1]).dot(along).abs() <= ON_LINE
                 && !junctions.contains(&[ends, starts]);
             if meet

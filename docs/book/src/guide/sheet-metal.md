@@ -391,7 +391,8 @@ their side, angle, radius or bend line differs.
 Stretches at different angles have different setbacks, so their bend lines are offset: the cut starts
 at the inner of the two, so it covers the strip between the bend lines, over which the folded part
 separates. Its outer end is the nearer far edge: past that only the longer stretch's material
-remains, so there is nothing of the other stretch left to part. Where
+remains, so there is nothing of the other stretch left to part. A further flange bent from that far
+edge is not parted from the longer stretch beside it. Where
 a cut-out took that far edge away, the cut is clipped to the material that is left: it runs from the
 bend line to the nearest boundary the junction line meets (a notch's edge, for one), so the blank is
 parted as far as its remaining material allows. Only the stretch of the junction line from the bend
