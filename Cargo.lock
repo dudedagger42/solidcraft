@@ -1455,6 +1455,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-addin"
+version = "0.1.0"
+dependencies = [
+ "craft-channel",
+ "craft-stdout",
+ "craft-transport",
+ "getrandom 0.3.4",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "craft-addin-host"
+version = "0.1.0"
+dependencies = [
+ "craft-channel",
+ "craft-transport",
+ "craft-verify",
+ "getrandom 0.3.4",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "craft-channel"
+version = "0.1.0"
+dependencies = [
+ "hmac",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "zeroize",
+]
+
+[[package]]
 name = "craft-plugin"
 version = "0.78.0"
 dependencies = [
@@ -1495,6 +1531,33 @@ dependencies = [
  "rquickjs",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "craft-stdout"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "craft-transport"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "libc",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "craft-verify"
+version = "0.1.0"
+dependencies = [
+ "ed25519-dalek",
+ "libc",
+ "sha2 0.10.9",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -7981,6 +8044,8 @@ dependencies = [
  "arboard",
  "cad-geom",
  "cad-values",
+ "craft-addin",
+ "craft-addin-host",
  "craft-plugin",
  "craft-plugin-wasm",
  "dhat",

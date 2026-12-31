@@ -72,6 +72,7 @@ pub fn is_app_crate(path: &str) -> bool {
         || path.starts_with("solidcore/")
         || path == "vendor"
         || path.starts_with("vendor/")
+        || path.starts_with("craft-vendor/")
         || KERNEL_SIDE.contains(&path)
         || crate::layers::ADAPTER_CRATES.contains(&path))
 }

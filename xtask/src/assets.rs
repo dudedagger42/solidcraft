@@ -42,7 +42,7 @@ fn walk(dir: &Path, root: &Path, out: &mut Vec<String>) -> Result<(), String> {
         // kernel (solidcore/); their images, STEP files and fonts are not SolidCraft's assets.
         if name.starts_with('.')
             || name.starts_with("target")
-            || matches!(name.as_str(), "plan" | "dist" | "node_modules" | "corpus" | "solidcore" | "vendor")
+            || matches!(name.as_str(), "plan" | "dist" | "node_modules" | "corpus" | "solidcore" | "vendor" | "craft-vendor")
         {
             continue;
         }

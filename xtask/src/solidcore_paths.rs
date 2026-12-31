@@ -22,8 +22,9 @@ use proc_macro2::{Delimiter, TokenStream, TokenTree};
 /// The committed per-crate counts.
 pub const BASELINE: &str = "xtask/solidcore-paths.txt";
 
-/// Top-level directories that are not SolidCraft's code: solidcore's own tree and third-party code.
-const SKIPPED_TOP: &[&str] = &["solidcore", "vendor"];
+/// Top-level directories that are not SolidCraft's code: solidcore's own tree, third-party code and
+/// the add-in host crates.
+const SKIPPED_TOP: &[&str] = &["solidcore", "vendor", "craft-vendor"];
 
 /// One counted path: where it is and what it names.
 #[derive(Debug, Clone, PartialEq, Eq)]
