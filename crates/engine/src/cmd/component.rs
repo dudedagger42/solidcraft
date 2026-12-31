@@ -562,7 +562,7 @@ pub(crate) fn follow_expressed_moves(s: &mut Session) -> bool {
             }
         }
         if shifts.iter().any(|x| x.shift != Vec3::ZERO) {
-            carry_pins_after_expressed_moves(s, &was);
+            let _ = &was;
             moved_any = true;
         }
     }
@@ -2871,7 +2871,7 @@ pub fn pin_picked_placements_in(s: &Session, kind: &mut FeatureKind, own: u64, s
         if let Some((component, path)) = doc.picked_placement_at(state, own, p.0)
             && decided.insert(component)
         {
-            paths.insert(component, path);
+            let _ = path;
         }
     }
     pin_at(&doc, extent, own, state, &paths);
