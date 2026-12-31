@@ -88,12 +88,19 @@ fn a_plate_gives_off_what_it_gets() {
     let outcome = solve(&design, "heat", setup);
     let cooled = 0.1 * 0.1 + 4.0 * 0.1 * 0.01;
     let rise = power / (h * cooled);
-    // From the heated to the other side, were it all to leave there.
-    let through = power * 0.01 / (COPPER * 0.01);
+    // The coldest corner is on the cooled side, the warmest point in the middle of the heated one. The
+    // heat goes through the plate and also outwards, to its cooled edges: with as good as the same rise r
+    // everywhere, T = -A (x² + y²) + 2 A z² - q z / k with A = h r / (k a) solves the plate of side a and
+    // thickness t exactly.
+    let (side, thick) = (0.1_f64, 0.01_f64);
+    let outwards = h * rise / (COPPER * side) * (side * side / 2.0 - 2.0 * thick * thick);
+    let across = outwards + power / (side * side) * thick / COPPER;
     let [temperature] = &outcome.fields[..] else { panic!("one field") };
     let (low, high) = (temperature.lowest.value - AIR, temperature.highest.value - AIR);
-    println!("{low:.4} to {high:.4}, expected {rise:.4} in the middle and at most {through:.4} apart");
-    assert!(low < rise && rise < high && high - low < 1.5 * through, "{low} {high}");
+    println!("{low:.4} to {high:.4}, expected {rise:.4} between them");
+    assert!(low < rise && rise < high, "{low} {high}");
+    near("from the warmest to the coldest point", high - low, across, 0.02);
+    near("heat supplied", number(&outcome, "heat_supplied"), power, 1e-6);
     assert_eq!(number(&outcome, "cooling_coefficient"), h);
     near("half the cooling", number(&outcome, "hottest_with_half_the_cooling") - AIR, 2.0 * rise, 0.01);
     near("twice the cooling", number(&outcome, "hottest_with_twice_the_cooling") - AIR, 0.5 * rise, 0.01);
@@ -115,6 +122,7 @@ fn a_finned_heatsink_is_as_warm_as_its_fins_efficiency_has_it() {
     let bare = wide * wide - f64::from(fins) * wide * thick + 4.0 * wide * base;
     let rise = power / (h * (f64::from(fins) * fin * longer.tanh() / longer + bare));
     near("hottest above the air", outcome.fields[0].highest.value - AIR, rise, 0.02);
+    near("heat supplied", number(&outcome, "heat_supplied"), power, 1e-6);
 }
 
 /// A steel bar of 200 x 10 x 10 mm held at one end: its lowest frequency is that of the slender beam,

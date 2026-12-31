@@ -12,6 +12,8 @@ use crate::{Design, Number};
 pub(super) struct Heat;
 
 const STEP: &str = "Heat";
+/// The heat that enters, as a load.
+const HEAT: &str = "heat";
 /// The same with half and with twice the cooling: how far the assumption moves the answer.
 const LESS: &str = "Half_the_cooling";
 const MORE: &str = "Twice_the_cooling";
@@ -114,12 +116,12 @@ impl Simulation for Heat {
         let film = coefficient(setup);
         let mut out = vec![mesh(setup)];
         out.extend(part(setup, &[("heated", vec![heated]), ("cooled", cooled)]));
-        out.push(("model.load.create", json!({"name": "heat", "type": "surface_flux", "set": "heated", "flux": {"value": flux, "unit": "W/m²"}})));
+        out.push(("model.load.create", json!({"name": HEAT, "type": "surface_flux", "set": "heated", "flux": {"value": flux, "unit": "W/m²"}})));
         for (step, times) in [(LESS, 0.5), (MORE, 2.0), (STEP, 1.0)] {
             let film = json!({"value": film * times, "unit": "W/(m²·K)"});
             out.extend([
                 ("model.load.create", json!({"name": step, "type": "convection", "set": "cooled", "film": film, "sink": setup.get("air")})),
-                ("model.step.create", json!({"name": step, "procedure": {"type": "heat_transfer"}, "loads": ["heat", step]})),
+                ("model.step.create", json!({"name": step, "procedure": {"type": "heat_transfer"}, "loads": [HEAT, step]})),
                 ("solve.heat", json!({"step": step})),
             ]);
         }
@@ -135,7 +137,11 @@ impl Simulation for Heat {
         };
         let unit = session.result(STEP).and_then(|result| ResultField::Temperature.unit(result, session.units()));
         let supplied = match session.result(STEP).map(|result| result.kind()) {
-            Some(Kind::Heat(result)) => result.applied_total,
+            // What enters by the heated face. The result's own total has what the air takes away in it, so
+            // it is nothing once the part gets no warmer.
+            Some(Kind::Heat(result)) => {
+                result.loads.iter().find(|load| load.name == HEAT).map(|load| load.heat).ok_or("The solve does not say how much heat entered.")?
+            }
             _ => return Err("The solve gave no temperatures.".into()),
         };
         let number = |id: &str, label: &str, value: f64, unit: Option<String>| Number { id: id.into(), label: label.into(), value, unit };
