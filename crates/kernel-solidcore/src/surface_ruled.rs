@@ -403,7 +403,11 @@ fn planned(body: &Body, at: &[Vec3], r: &Ruled, handles: &[Option<Vec<Vec3>>], f
     }
     let bases: Vec<CurveN<4>> = chain.iter().map(|&(e, forward)| base_curve(rec, e, forward)).collect::<Result<_>>()?;
     let ends = |k: usize| -> Option<(Vec3, Vec3)> { Some((point(bases.get(k)?, 0.0)?, point(bases.get(k)?, 1.0)?)) };
-    // Carried on from a chosen neighbour across the vertex they share.
+    let heading = |k: usize, f: f64| -> Option<Vec3> { point_tangent(bases.get(k)?, f)?.1.normalized() };
+    // Carried on from a chosen neighbour across the vertex they share: to the face whose normal is
+    // closest to that of the neighbour's. Where the chain turns a corner there, a face beside both
+    // edges that the neighbour did not take is passed over: round a prism the walls' normals can
+    // turn by so much that the flat top beside every edge is closer than the next wall (#45482).
     for _ in 0..n {
         let mut changed = false;
         for j in 0..n {
@@ -411,15 +415,22 @@ fn planned(body: &Body, at: &[Vec3], r: &Ruled, handles: &[Option<Vec<Vec3>>], f
                 continue;
             }
             let Some((start, end)) = ends(j) else { continue };
-            let neighbours = [(j.checked_sub(1).or(closed.then(|| n - 1)), start), ((j + 1 < n).then_some(j + 1).or(closed.then_some(0)), end)];
-            let pick = neighbours.iter().find_map(|(k, p)| {
+            // The neighbour, the shared vertex, and which end of this edge and of the neighbour it is.
+            let neighbours = [
+                (j.checked_sub(1).or(closed.then(|| n - 1)), start, [0.0, 1.0]),
+                ((j + 1 < n).then_some(j + 1).or(closed.then_some(0)), end, [1.0, 0.0]),
+            ];
+            let pick = neighbours.iter().find_map(|(k, p, [here, there])| {
                 let k = (*k)?;
-                let (face, _) = around.get(k)?.get(chosen.get(k).copied().flatten()?)?;
+                let beside = around.get(k)?;
+                let (face, _) = beside.get(chosen.get(k).copied().flatten()?)?;
                 let want = normal(*face, *p)?;
                 let list = around.get(j)?;
+                let corner = heading(j, *here).zip(heading(k, *there)).is_some_and(|(a, b)| a.dot(b) <= (1e-3f64).det_cos());
+                let kept = |k: &usize| !corner || list.get(*k).is_some_and(|(i, _)| i == face || beside.iter().all(|(other, _)| other != i));
                 (0..list.len()).max_by(|a, b| {
                     let dot = |k: &usize| list.get(*k).and_then(|(i, _)| normal(*i, *p)).map_or(f64::NEG_INFINITY, |nn| nn.dot(want));
-                    dot(a).total_cmp(&dot(b))
+                    kept(a).cmp(&kept(b)).then(dot(a).total_cmp(&dot(b)))
                 })
             });
             if let (Some(k), Some(slot)) = (pick, chosen.get_mut(j)) {
@@ -1931,6 +1942,64 @@ mod tests {
         let round = ruled_surface(&ell, &rim, &Ruled { corners: RuledCorners::Round, ..ruled(RuledMode::Tangent, 2.0, top) }).unwrap();
         let want = 156.0 + 5.0 * PI;
         assert!(rel(area(&round), want) < 2e-3, "{} vs {want}", area(&round)); // (measured on meshes)
+    }
+
+    /// The top edges of prisms with 3 to 6 sides, corners 20 from the middle, with a wall picked:
+    /// every strip, 2 wide at 20°, leans out from its own wall and rises 2 · sin 20° (#45482).
+    /// Mitred, a strip is as long as its edge and grows by its reach · tan(π / sides) at each end.
+    /// With 3 sides the walls turn by 120°, and strips stood up from the flat top.
+    #[test]
+    fn strips_keep_to_the_walls_round_every_prism() {
+        let (up, out) = 20f64.to_radians().det_sin_cos();
+        for sides in 3..=6u8 {
+            let half = PI / f64::from(sides);
+            let corners: Vec<Vec2> = (0..sides)
+                .map(|k| {
+                    let (s, c) = (2.0 * half * f64::from(k)).det_sin_cos();
+                    Vec2::new(20.0 * c, 20.0 * s)
+                })
+                .collect();
+            let region = Region2 { outer: Loop2::polygon(&corners), holes: vec![] };
+            let prism = crate::extrude(&Plane::XY, &[region], 0.0, 10.0).unwrap().pop().unwrap();
+            let middles: Vec<Vec2> = corners.iter().zip(corners.iter().cycle().skip(1)).map(|(a, b)| (*a + *b) * 0.5).collect();
+            let rim: Vec<Vec3> = middles.iter().map(|m| Vec3::new(m.x, m.y, 10.0)).collect();
+            let angle = RuledMode::Angle { angle: 20f64.to_radians(), reference: None };
+            // Each wall picked, and all edges of the top or two of them.
+            for wall in &middles {
+                for edges in [rim.as_slice(), &rim[..2]] {
+                    let told = format!("{sides} sides, wall {wall:?}, {} edges", edges.len());
+                    let face = Vec3::new(wall.x, wall.y, 5.0);
+                    let s = ruled_surface(&prism, edges, &ruled(angle, 2.0, face)).unwrap_or_else(|e| panic!("{told}: {e}"));
+                    // Two edges with neither beside the picked wall are ruled off the face beside both: the top.
+                    if edges.len() == 2 && middles.iter().take(2).all(|m| m != wall) {
+                        continue;
+                    }
+                    let bb = measure(&s).unwrap().bbox;
+                    assert!((bb.max.z - 10.0 - 2.0 * up).abs() < 1e-6 && (bb.min.z - 10.0).abs() < 1e-6, "{told}: {bb:?}");
+                    assert_eq!((s.face_count(), on_edges_of(&s, &prism)), (edges.len(), edges.len()), "{told}");
+                    if edges.len() > 2 {
+                        let edge = 40.0 * half.det_sin();
+                        let want = 2.0 * f64::from(sides) * (edge + 2.0 * out * half.det_tan());
+                        assert!(rel(area(&s), want) < 1e-9, "{told}: {} vs {want}", area(&s));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Walls that lean in by 45°, 20 square at the foot and 10 at the top, 5 up: each wall's normal
+    /// is closer to the top's (45°) than to the next wall's (60°), at corners of 90°. Along the
+    /// walls' normals every strip, 2 wide, still rises 2 · sin 45° (#45482).
+    #[test]
+    fn strips_keep_to_leaning_walls_round_a_square_corner() {
+        let foot = [Vec2::new(-10.0, -10.0), Vec2::new(10.0, -10.0), Vec2::new(10.0, 10.0), Vec2::new(-10.0, 10.0)];
+        let region = Region2 { outer: Loop2::polygon(&foot), holes: vec![] };
+        let stump = crate::extrude_tapered(&Plane::XY, &region, 5.0, 1.0, -PI / 4.0, crate::DraftCorner::default()).unwrap();
+        let rim = [Vec3::new(0.0, -5.0, 5.0), Vec3::new(5.0, 0.0, 5.0), Vec3::new(0.0, 5.0, 5.0), Vec3::new(-5.0, 0.0, 5.0)];
+        let s = ruled_surface(&stump, &rim, &ruled(RuledMode::Normal, 2.0, Vec3::new(0.0, -7.5, 2.5))).unwrap();
+        let bb = measure(&s).unwrap().bbox;
+        assert!((bb.max.z - 5.0 - 2.0 * FRAC_1_SQRT_2).abs() < 1e-6, "{bb:?}");
+        assert_eq!((s.face_count(), on_edges_of(&s, &stump)), (4, 4));
     }
 
     /// A curved edge a cut left (a box side cut by a cylinder of radius 40: an arc of it on the
