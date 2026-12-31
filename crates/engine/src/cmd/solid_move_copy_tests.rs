@@ -1020,6 +1020,113 @@ fn a_turn_about_an_edge_of_a_body_in_a_turned_component_is_taken() {
     }
 }
 
+/// `Part` with a 10 × 6 × 4 mm `Block` and a peg of 4 mm across standing at x = 5, y = 20 (`Peg`),
+/// placed at the origin and once more at x = 100; and `Stand` with a 4 × 4 × 10 mm `Post` at x = 50.
+/// The root is active. Gives the names of the second placement's block and peg.
+fn part_placed_twice_and_a_post(s: &mut Session) -> (String, String) {
+    run(s, "component.create", json!({"name": "Part", "grounded": false}));
+    run(s, "solid.box", json!({"length": 10, "width": 6, "height": 4, "body_name": "Block"}));
+    run(s, "solid.cylinder", json!({"diameter": 4, "height": 8, "base": [5, 20, 0], "body_name": "Peg", "operation": "new"}));
+    run(s, "component.activate", json!({"component": "root"}));
+    let second = run(s, "occurrence.copy", json!({"component": "Part", "translate": [100, 0, 0]}))["occurrence"].as_u64().unwrap();
+    run(s, "component.create", json!({"name": "Stand", "grounded": false}));
+    run(s, "solid.box", json!({"length": 4, "width": 4, "height": 10, "corner": [50, 0, 0], "body_name": "Post"}));
+    run(s, "component.activate", json!({"component": "root"}));
+    let names = s.occurrence_bodies(&[second], true).unwrap();
+    let named = |start: &str| names.iter().find(|n| n.starts_with(start)).unwrap().clone();
+    (named("Block"), named("Peg"))
+}
+
+/// A copy of `body` turned half round Z about the edge or face (`kind`) of `on` at `at`.
+fn half_turn_copy(s: &mut Session, body: &str, kind: &str, at: [f64; 3], on: &str) -> String {
+    let mut about = json!({"body": on});
+    about[kind] = json!(at);
+    let turn = json!({"bodies": [body], "axis": [0, 0, 1], "angle": "180 deg", "about": about, "copy": true});
+    let reply = run(s, "solid.move", turn);
+    let result = s.model.result(reply["feature"].as_u64().unwrap()).unwrap();
+    assert_eq!((&result.error, &result.warning), (&None, &None), "{body} about {on}");
+    created(&reply)
+}
+
+/// The least and greatest x and y of `body` in the world.
+fn plan_of(s: &Session, body: &str) -> [f64; 4] {
+    let b = s.world_state().unwrap().body(body).unwrap().body.exact_bounds().unwrap();
+    [b.min.x, b.max.x, b.min.y, b.max.y]
+}
+
+fn assert_plan(s: &Session, body: &str, want: [f64; 4], what: &str) {
+    let got = plan_of(s, body);
+    assert!(got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-6), "{what}: {got:?}, not {want:?}");
+}
+
+/// #45276: the edge was found in the design's frame and taken into the frame of the body's first
+/// placement, so a copy of the second one landed off by twice the way between them.
+#[test]
+fn a_copy_turned_about_an_edge_lands_where_the_picked_placement_turns_to() {
+    let mut s = Session::default();
+    let (block, peg) = part_placed_twice_and_a_post(&mut s);
+    // The body, what it turns about, and where the copy then is.
+    let cases = [
+        ("Block", "edge", [50.0, 0.0, 5.0], "Post", [90.0, 100.0, -6.0, 0.0]),
+        (&*block, "edge", [50.0, 0.0, 5.0], "Post", [-10.0, 0.0, -6.0, 0.0]),
+        // Its own edge, and the same edge of the other placement.
+        (&*block, "edge", [100.0, 0.0, 2.0], &*block, [90.0, 100.0, -6.0, 0.0]),
+        (&*block, "edge", [0.0, 0.0, 2.0], "Block", [-110.0, -100.0, -6.0, 0.0]),
+        // Round faces, about their axis.
+        (&*peg, "face", [107.0, 20.0, 4.0], &*peg, [103.0, 107.0, 18.0, 22.0]),
+        (&*peg, "face", [7.0, 20.0, 4.0], "Peg", [-97.0, -93.0, 18.0, 22.0]),
+    ];
+    let copies = cases.map(|(body, kind, at, on, want)| {
+        let copy = half_turn_copy(&mut s, body, kind, at, on);
+        assert_plan(&s, &copy, want, &format!("{body} about the {kind} of {on}"));
+        (copy, want)
+    });
+    let reopened = Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap());
+    for (copy, want) in copies {
+        assert_plan(&reopened, &copy, want, "reopened");
+    }
+}
+
+/// #45276: a placement that is turned, not only shifted.
+#[test]
+fn a_copy_of_a_turned_placement_turns_about_the_edge_picked() {
+    let mut s = Session::default();
+    let (block, _) = part_placed_twice_and_a_post(&mut s);
+    run(
+        &mut s,
+        "occurrence.move",
+        json!({"occurrence": "Part:2", "translate": [0, 0, 0], "axis": [0, 0, 1], "angle": "90 deg", "origin": [100, 0, 0]}),
+    );
+    let [x0, x1, y0, y1] = plan_of(&s, &block);
+    assert!((x1 - x0 - 6.0).abs() < 1e-6, "the block lies along Y");
+    let copy = half_turn_copy(&mut s, &block, "edge", [50.0, 0.0, 5.0], "Post");
+    assert_plan(&s, &copy, [100.0 - x1, 100.0 - x0, -y1, -y0], "the turned placement");
+}
+
+/// A copy stays where it was made when its source is moved later, also when it turned about an
+/// edge or face of that source, and follows an edge of another body.
+#[test]
+fn a_copy_turned_about_an_edge_does_not_move_with_its_source() {
+    let mut s = Session::default();
+    let (block, peg) = part_placed_twice_and_a_post(&mut s);
+    let copies = [
+        (half_turn_copy(&mut s, "Block", "edge", [0.0, 0.0, 2.0], "Block"), [-10.0, 0.0, -6.0, 0.0]),
+        (half_turn_copy(&mut s, &block, "edge", [100.0, 0.0, 2.0], &block), [90.0, 100.0, -6.0, 0.0]),
+        (half_turn_copy(&mut s, "Peg", "face", [7.0, 20.0, 4.0], "Peg"), [3.0, 7.0, 18.0, 22.0]),
+        (half_turn_copy(&mut s, &peg, "face", [107.0, 20.0, 4.0], &peg), [103.0, 107.0, 18.0, 22.0]),
+    ];
+    let about_post = half_turn_copy(&mut s, &block, "edge", [50.0, 0.0, 5.0], "Post");
+    for (occurrence, by) in [("Part:1", [0, 30, 0]), ("Part:2", [40, 0, 0])] {
+        run(&mut s, "occurrence.move", json!({"occurrence": occurrence, "translate": by}));
+        for (copy, want) in &copies {
+            assert_plan(&s, copy, *want, occurrence);
+        }
+        assert_plan(&s, &about_post, [-10.0, 0.0, -6.0, 0.0], occurrence);
+    }
+    run(&mut s, "occurrence.move", json!({"occurrence": "Stand:1", "translate": [10, 0, 0]}));
+    assert_plan(&s, &about_post, [10.0, 20.0, -6.0, 0.0], "the post moved");
+}
+
 #[test]
 fn filleted_spline_extrusion_moved_far_from_origin_still_measures() {
     // Regression for #29322: a small extruded closed fit-point spline with a closed-form
