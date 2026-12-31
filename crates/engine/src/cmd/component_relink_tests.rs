@@ -7582,6 +7582,152 @@ fn update_links_passes_a_given_mass_on_to_the_copies() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Where image `name` is in the world on each placement of its component, sorted by X.
+fn image_places(s: &Session, name: &str) -> Vec<[cad_values::Vec3; 4]> {
+    let (vals, _) = s.doc.param_values();
+    let c = s.doc.canvases.iter().find(|c| c.name == name).unwrap_or_else(|| panic!("no image `{name}`"));
+    let plane = s.doc.canvas_plane_local(&vals, c, &s.model.state()).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let corners = c.world_corners(&plane);
+    let placements = s.doc.placements().into_iter().filter(|(component, ..)| *component == c.component);
+    let mut places: Vec<_> = placements.map(|(_, _, m)| corners.map(|p| solidcraft_doc::apply_point(&m, p))).collect();
+    if c.component == 0 {
+        places = vec![corners];
+    }
+    places.sort_by(|a, b| a[0].x.total_cmp(&b[0].x));
+    places
+}
+
+/// `now` is `was` moved by `x` mm along X.
+fn same_places(now: &[[cad_values::Vec3; 4]], was: &[[cad_values::Vec3; 4]], x: f64, what: &str) {
+    let near = |a: &cad_values::Vec3, b: &cad_values::Vec3| (a.x - b.x - x).abs() < 1e-6 && (a.y - b.y).abs() < 1e-6 && (a.z - b.z).abs() < 1e-6;
+    let same = now.len() == was.len() && now.iter().zip(was).all(|(a, b)| a.iter().zip(b).all(|(a, b)| near(a, b)));
+    assert!(same, "{what}: {now:?} vs {was:?}");
+}
+
+/// The component image `name` is in, by name.
+fn image_owner(s: &Session, name: &str) -> String {
+    let c = s.doc.canvases.iter().find(|c| c.name == name).unwrap_or_else(|| panic!("no image `{name}`"));
+    s.doc.components.iter().find(|o| o.id == c.component).map(|o| o.name.clone()).unwrap_or_default()
+}
+
+fn image_on_face(s: &Session, name: &str) -> bool {
+    s.doc.canvases.iter().find(|c| c.name == name).is_some_and(|c| c.on_face())
+}
+
+/// A design with a plate placed twice, the first 5 mm up at X 10 and the second 80 mm along X from
+/// it, saved at `file`: "Label" is on the plate's top face, "Flat" on the plate's own XY plane and
+/// "Note" on the design's.
+fn plates_with_images(file: &Path) -> Session {
+    let mut unit = Session::default();
+    let plate = run(&mut unit, "component.create", json!({"name": "Plate", "grounded": false}))["occurrence"].as_u64().unwrap();
+    run(&mut unit, "solid.box", json!({"length": 40, "width": 30, "height": 10, "corner": [0, 0, 0], "body_name": "Block"}));
+    let picture = crate::tests::image_file(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x14\0\0\0\x0a\x08\x06\0\0\0\0\0\0\0");
+    run(&mut unit, "canvas.insert", json!({"path": picture, "plane": {"face": [20, 15, 10]}, "width": 20, "name": "Label"}));
+    run(&mut unit, "canvas.insert", json!({"path": picture, "plane": "XY", "width": 12, "name": "Flat"}));
+    run(&mut unit, "component.activate", json!({"component": 0}));
+    run(&mut unit, "canvas.insert", json!({"path": picture, "plane": "XY", "width": 8, "name": "Note"}));
+    run(&mut unit, "occurrence.move", json!({"occurrence": plate, "translate": [10, 0, 5]}));
+    run(&mut unit, "occurrence.copy", json!({"occurrence": plate, "translate": [80, 0, 0]}));
+    run(&mut unit, "file.save", json!({"path": file}));
+    unit
+}
+
+/// #45616: inserted with its components kept, a design's image stays with the part it is on, so every
+/// placement of the part shows it; the design's own image is in the inserted component. The link
+/// made one component and back takes them along.
+#[test]
+fn an_image_of_a_part_stays_with_the_part_when_the_design_keeps_its_components() {
+    let dir = folder("images-parts");
+    let file = dir.join("unit.sc");
+    let unit = plates_with_images(&file);
+    let was = |name: &str| image_places(&unit, name);
+    assert_eq!([was("Label").len(), was("Flat").len(), was("Note").len()], [2, 2, 1]);
+
+    let mut s = Session::default();
+    let inserted = run(&mut s, "component.insert_design", json!({"path": file, "name": "Unit", "translate": [100, 0, 0], "structure": true}));
+    let kept = |s: &Session, when: &str| {
+        assert_eq!(["Label", "Flat", "Note"].map(|name| image_owner(s, name)), ["Plate", "Plate", "Unit"], "{when}");
+        for name in ["Label", "Flat", "Note"] {
+            same_places(&image_places(s, name), &was(name), 100.0, &format!("{when}: {name}"));
+        }
+        assert!(image_on_face(s, "Label") && !image_on_face(s, "Flat"), "{when}");
+    };
+    kept(&s, "inserted");
+
+    let unit_here = inserted["component"].as_u64().unwrap();
+    run(&mut s, "component.link_mode", json!({"component": unit_here, "structure": false}));
+    for name in ["Label", "Flat", "Note"] {
+        assert_eq!(image_owner(&s, name), "Unit");
+        same_places(&image_places(&s, name), &was(name)[..1], 100.0, &format!("one component: {name}"));
+    }
+    assert!(image_on_face(&s, "Label"));
+    run(&mut s, "component.link_mode", json!({"component": unit_here, "structure": true}));
+    kept(&s, "components kept again");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// #45616: Update Links brings an image the design gained to its part, also when the part is new, takes
+/// away one the design dropped, and moves the ones an older version put in the inserted component.
+#[test]
+fn update_links_keeps_the_images_of_parts_with_the_parts() {
+    let dir = folder("images-parts-update");
+    let file = dir.join("unit.sc");
+    let mut unit = plates_with_images(&file);
+    let mut s = Session::default();
+    let inserted = run(&mut s, "component.insert_design", json!({"path": file, "name": "Unit", "structure": true}));
+    let unit_here = inserted["component"].as_u64().unwrap();
+    // As an older version inserted it: every image in the inserted component, on a fixed plane.
+    for name in ["Label", "Flat"] {
+        let there = unit.doc.canvases.iter().find(|c| c.name == name).unwrap();
+        let plane = unit.doc.canvas_plane(&unit.doc.param_values().0, there, &unit.model.state()).unwrap();
+        let here = s.doc_mut().canvases.iter_mut().find(|c| c.name == name).unwrap();
+        (here.component, here.plane) = (unit_here, solidcraft_doc::PlaneRef::Custom { plane });
+    }
+
+    let flat = unit.doc.canvases.iter().find(|c| c.name == "Flat").unwrap().id;
+    let picture = crate::tests::image_file(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x0a\0\0\0\x0a\x08\x06\0\0\0\0\0\0\0");
+    run(&mut unit, "component.create", json!({"name": "Cap"}));
+    run(&mut unit, "solid.box", json!({"length": 10, "width": 10, "height": 5, "corner": [0, 50, 0], "body_name": "Lid"}));
+    run(&mut unit, "canvas.insert", json!({"path": picture, "plane": {"face": [5, 55, 5]}, "width": 6, "name": "Mark"}));
+    run(&mut unit, "component.activate", json!({"component": 0}));
+    run(&mut unit, "file.save", json!({"path": file}));
+    run(&mut s, "component.update_links", json!({"component": unit_here}));
+    assert_eq!(["Label", "Flat", "Mark"].map(|name| image_owner(&s, name)), ["Plate", "Plate", "Cap"]);
+    for name in ["Label", "Flat", "Mark"] {
+        same_places(&image_places(&s, name), &image_places(&unit, name), 0.0, name);
+    }
+    assert!(image_on_face(&s, "Label") && image_on_face(&s, "Mark"));
+
+    // The design moves the plate along its top face: its images go with it.
+    run(&mut unit, "occurrence.move", json!({"occurrence": "Plate:1", "translate": [-30, 0, 0]}));
+    run(&mut unit, "file.save", json!({"path": file}));
+    run(&mut s, "component.update_links", json!({"component": unit_here}));
+    for name in ["Label", "Flat", "Mark"] {
+        same_places(&image_places(&s, name), &image_places(&unit, name), 0.0, &format!("{name}, the plate moved"));
+    }
+    assert!(image_on_face(&s, "Label"));
+
+    // Also while the link's step is suppressed here.
+    let step = s.doc.links[&unit_here].feature;
+    run(&mut s, "timeline.suppress", json!({"feature": step, "suppressed": true}));
+    run(&mut unit, "occurrence.move", json!({"occurrence": "Plate:1", "translate": [0, 15, 0]}));
+    run(&mut unit, "file.save", json!({"path": file}));
+    run(&mut s, "component.update_links", json!({"component": unit_here}));
+    run(&mut s, "timeline.suppress", json!({"feature": step, "suppressed": false}));
+    for name in ["Label", "Flat"] {
+        same_places(&image_places(&s, name), &image_places(&unit, name), 0.0, &format!("{name}, moved while suppressed"));
+    }
+    let update = run(&mut s, "component.update_links", json!({"component": unit_here}));
+    assert_eq!(update["updated"], json!([]), "nothing is left to change: {update}");
+
+    run(&mut unit, "canvas.delete", json!({"canvas": serde_json::to_value(flat).unwrap()}));
+    run(&mut unit, "file.save", json!({"path": file}));
+    run(&mut s, "component.update_links", json!({"component": unit_here}));
+    assert!(!s.doc.canvases.iter().any(|c| c.name == "Flat"), "the design no longer has it");
+    assert_eq!(s.doc.canvases.len(), 3);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// The names of the bodies the feature of `reply` made.
 fn made(s: &Session, reply: &Value) -> Vec<String> {
     let id = reply["feature"].as_u64().unwrap();
