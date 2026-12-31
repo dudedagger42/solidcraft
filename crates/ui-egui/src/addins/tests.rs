@@ -324,6 +324,9 @@ fn an_addin_with_unsaved_work_is_ended_only_after_a_yes() {
     adopt_echo(&mut h);
     leaving::end(&mut h.app, leaving::Then::Close("echo".into()));
     assert!(!runs(&h) && h.app.addins.question.is_none());
+    // A yes to a quit that has ended meanwhile is kept for no later one.
+    leaving::end(&mut h.app, leaving::Then::Quit);
+    assert!(!h.app.addins.quit_agreed);
     adopt_echo(&mut h);
     keep_unsaved(&mut h);
     // A quit that was called off takes its question along, and a yes left over from one is none.
