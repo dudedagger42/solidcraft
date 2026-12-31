@@ -6315,6 +6315,20 @@ fn fingerprint(doc: &Document, prev: u64, f: &Feature, vals: &BTreeMap<String, V
         // end (#40695) rebuild once, so a design that comes out differently says so.
         "sheet-flange-beside-chamfer-40695".hash(&mut h);
     }
+    if matches!(
+        f.kind,
+        FeatureKind::SheetFlange { .. }
+            | FeatureKind::SheetHem { .. }
+            | FeatureKind::SheetPath { .. }
+            | FeatureKind::SheetConvert { .. }
+            | FeatureKind::SheetSurfaceConvert { .. }
+            | FeatureKind::SheetRecognize { .. }
+    ) {
+        // Saved flanges side by side on one edge that bend by different angles or radii, or start
+        // apart, stayed joined in the flat (#45399): they rebuild once, with the features after
+        // them, so the flat they keep is cut between them.
+        "sheet-unlike-bends-side-by-side-45399".hash(&mut h);
+    }
     let tears = |shape: &str| crate::sheet::BendReliefShape::parse(shape) == Some(crate::sheet::BendReliefShape::Tear);
     let slit = match &f.kind {
         FeatureKind::SheetFlange { bend_relief_shape, edges, .. } => {
