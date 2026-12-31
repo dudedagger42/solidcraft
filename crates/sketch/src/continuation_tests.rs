@@ -745,6 +745,34 @@ fn longer_bevels_beside_a_shorter_line_keep_their_side() {
     }
 }
 
+/// #41635 with a rounded corner beside the profile whose radius changes in the same edit: the bevels
+/// keep their side there too.
+#[test]
+fn a_dimensioned_bevel_keeps_its_side_when_a_fillet_radius_changes_with_it() {
+    for (r, c, from, to) in [(30.0, 5.0, 50.0, 25.0), (40.0, 8.0, 80.0, 40.0), (40.0, 8.0, 80.0, 20.0), (300.0, 5.0, 400.0, 60.0)] {
+        let case = format!("r {r}, c {c}, {from} to {to}");
+        let (mut sk, mut old) = beveled(r, c, from, to, false);
+        let x = 1000.0;
+        let [far_a, a, b, far_b] =
+            [(x, 0.0), (x + 90.0, 0.0), (x + 100.0, 10.0), (x + 100.0, 60.0)].map(|(x, y)| sk.add_point(Vec2::new(x, y), None).unwrap());
+        let sides = [sk.add_line_pts(far_a, a, None).unwrap(), sk.add_line_pts(b, far_b, None).unwrap()];
+        let arc = sk.add_arc(Vec2::new(x + 90.0, 10.0), sk.points[a].pos, sk.points[b].pos, [None, Some(a), Some(b)], None).unwrap();
+        for side in sides {
+            sk.add_constraint(ConstraintKind::Tangent { a: side, b: arc }, None).unwrap();
+        }
+        let radius = sk.add_constraint(ConstraintKind::Radius { c: arc, value: 6.0 }, None).unwrap();
+        old.insert(radius, 10.0);
+        let report = solve_after_value_edit(&mut sk, &old);
+        assert!(report.keeps_orientation(), "{case}: {report:?}");
+        assert!((sk.radius(arc).unwrap() - 6.0).abs() < 1e-6, "{case}");
+        let want = [(0.0, 0.0), (0.0, r - c), (c, r), (c + to, r), (to + 2.0 * c, r - c), (to + 2.0 * c, 0.0)];
+        for (i, (x, y)) in want.into_iter().enumerate() {
+            let at = sk.points[i + 1].pos;
+            assert!(at.dist(Vec2::new(x, y)) < 1e-6, "{case}: corner {i} at {at:?}, not ({x}, {y})");
+        }
+    }
+}
+
 /// An edit that has to turn a corner still does: a step down in a profile whose right side grows
 /// past the left one becomes a step up.
 #[test]
