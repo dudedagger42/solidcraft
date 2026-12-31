@@ -804,7 +804,7 @@ eccentric_cone silent 1-4 constructed solids
 eccentric_conical_volume silent 2-4 constructed solids
 edge helper 1-4 exact shape
 edge_based_topological_representation_with_length_constraint helper 3-4 free curves, wireframes
-edge_based_wireframe_model silent 1-4 free curves, wireframes
+edge_based_wireframe_model named 1-4 free curves, wireframes
 edge_based_wireframe_shape_representation helper 1-4 free curves, wireframes
 edge_blended_solid helper 1-4 construction steps
 edge_bounded_curve_with_length silent 3-4 free curves, wireframes
@@ -1987,7 +1987,7 @@ shape_representation_with_parameters helper 1-4 properties
 shape_summary_request_with_representative_value helper 1-4 quality reports
 sharp_triangle_vertex silent 4-4 quality reports
 shell_based_surface_model used 1-4 surfaces without a body
-shell_based_wireframe_model silent 1-4 free curves, wireframes
+shell_based_wireframe_model named 1-4 free curves, wireframes
 shell_based_wireframe_shape_representation helper 1-4 free curves, wireframes
 shelled_solid silent 1-4 construction steps
 short_height_triangle silent 4-4 quality reports
