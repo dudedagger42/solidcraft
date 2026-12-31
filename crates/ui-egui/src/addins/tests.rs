@@ -256,7 +256,17 @@ fn an_idle_addin_with_something_to_lose_is_not_stopped() {
     assert!(h.app.addins.running.is_empty());
 }
 
-/// Every other way to end it asks first, and "Keep running" puts back what was chosen.
+/// The window's own input, as the person at the computer makes it.
+fn person_clicks(h: &mut Harness, target: &str) {
+    let at = rect_of(target).unwrap_or_else(|| panic!("{target} is drawn")).center();
+    let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    h.frame_with(vec![egui::Event::PointerMoved(at)]);
+    h.frame_with(vec![button(true)]);
+    h.frame_with(vec![button(false)]);
+}
+
+/// Every other way to end it asks first, and "Keep running" puts back what was chosen. A script may
+/// say that, and never that the work is lost.
 #[test]
 fn an_addin_with_unsaved_work_is_ended_only_after_a_yes() {
     crate::i18n::install();
@@ -264,10 +274,24 @@ fn an_addin_with_unsaved_work_is_ended_only_after_a_yes() {
     adopt_echo(&mut h);
     let keep_unsaved = |h: &mut Harness| h.app.addins.running.get_mut("echo").unwrap().unsaved = Some("Part.nc".into());
     keep_unsaved(&mut h);
-    let answer = |h: &mut Harness, button: &str| {
+    let script_keeps = |h: &mut Harness| {
         h.frames(2);
         assert!(h.app.addins.question.is_some(), "it asks");
-        h.step(&json!({"click": {"handle": format!("dialog:{button}")}})).unwrap();
+        h.step(&json!({"click": {"handle": "dialog:Keep running"}})).unwrap();
+        h.frames(2);
+        assert!(h.app.addins.question.is_none());
+    };
+    let person_loses_it = |h: &mut Harness, letter: &str| {
+        h.frames(2);
+        let at = rect_of("dialog:ok").expect("the question is drawn").center();
+        h.call("ui.click", json!({"x": at.x, "y": at.y}));
+        h.frames(3);
+        h.call("ui.key", json!({"key": letter}));
+        h.frames(3);
+        assert!(h.app.addins.question.is_some() && h.app.addins.running.contains_key("echo"), "a script does not end it");
+        assert!(!h.app.quit_requested);
+        assert_eq!(h.app.status.as_ref().map(|s| s.0.as_str()), Some("This button needs a click from the person at the computer."));
+        person_clicks(h, "dialog:ok");
         h.frames(2);
         assert!(h.app.addins.question.is_none());
     };
@@ -281,13 +305,13 @@ fn an_addin_with_unsaved_work_is_ended_only_after_a_yes() {
     for way in all_ways {
         way(&mut h.app);
         assert!(runs(&h), "nothing ends before the answer");
-        answer(&mut h, "Keep running");
+        script_keeps(&mut h);
         assert!(runs(&h) && h.app.addins.settings.of("echo").enabled && !h.app.quit_requested);
     }
     let refused = h.call("app.quit", json!({"ask": false}));
     assert!(refused["error"].as_str().is_some_and(|e| e.contains("Part.nc")), "{refused}");
     leaving::end(&mut h.app, leaving::Then::Close("echo".into()));
-    answer(&mut h, "Stop anyway");
+    person_loses_it(&mut h, "S");
     assert!(!runs(&h));
     // Nothing to lose: nothing is asked.
     adopt_echo(&mut h);
@@ -296,7 +320,7 @@ fn an_addin_with_unsaved_work_is_ended_only_after_a_yes() {
     adopt_echo(&mut h);
     keep_unsaved(&mut h);
     crate::documents::request_quit(&mut h.app);
-    answer(&mut h, "Quit anyway");
+    person_loses_it(&mut h, "Q");
     assert!(h.app.quit_requested);
     stop(&mut h.app, "echo");
     let _ = std::fs::remove_dir_all(root);
