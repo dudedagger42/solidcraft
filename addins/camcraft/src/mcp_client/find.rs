@@ -1,8 +1,12 @@
-//! Where the user's CamCraft is. A path in the settings wins, and a wrong one is said, not skipped;
-//! then the usual install places, then PATH.
+//! Where the user's CamCraft is: the program the person agreed to, as it was then, or the one where
+//! CamCraft's installer puts it. A wrong path is said, not skipped. PATH is not searched: any program can
+//! put its folder there, and nobody would have agreed to what is found in it.
 
-use std::ffi::OsString;
+use std::fs::File;
 use std::path::{Path, PathBuf};
+
+use craft_addin::craft_channel::auth::to_hex;
+use sha2::{Digest, Sha256};
 
 use crate::trouble::Trouble;
 
@@ -13,7 +17,6 @@ pub struct Places {
     pub local_app_data: Option<PathBuf>,
     pub program_files: Option<PathBuf>,
     pub home: Option<PathBuf>,
-    pub path: Option<OsString>,
 }
 
 impl Places {
@@ -24,7 +27,6 @@ impl Places {
             local_app_data: var("LOCALAPPDATA").map(PathBuf::from),
             program_files: var("ProgramFiles").map(PathBuf::from),
             home: var("HOME").map(PathBuf::from),
-            path: var("PATH"),
         }
     }
 
@@ -48,10 +50,31 @@ impl Places {
             }
             _ => out.push(PathBuf::from("/usr/lib/camcraft").join(name)),
         }
-        // A relative entry of PATH would mean "whatever folder we happen to be in".
-        let on_path = self.path.iter().flat_map(std::env::split_paths).filter(|d| d.is_absolute()).map(|d| d.join(name));
-        out.extend(on_path);
         out
+    }
+}
+
+/// The program the person agreed to: where it is, and what it was then.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Allowed {
+    pub path: PathBuf,
+    /// The file's SHA-256 in hex.
+    pub sha256: String,
+}
+
+impl Allowed {
+    /// The program at `path` as it is now. While the file that comes back is open, Windows lets nobody
+    /// write to it or take its place.
+    pub fn now(path: &Path, places: &Places) -> Result<(Self, File), Trouble> {
+        let path = check(path, places)?;
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 1); // FILE_SHARE_READ
+        let mut hash = Sha256::new();
+        let file = options.open(&path).and_then(|mut file| std::io::copy(&mut file, &mut hash).map(|_| file));
+        let file = file.map_err(|e| Trouble::ours(format!("The CamCraft program cannot be read: {} ({e})", path.display())))?;
+        Ok((Self { path, sha256: to_hex(&hash.finalize()) }, file))
     }
 }
 
@@ -88,15 +111,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn windows_looks_in_the_users_programs_first_and_never_in_a_relative_path_entry() {
-        let here = std::env::temp_dir();
-        let path = std::env::join_paths([PathBuf::from("tools"), here.clone()]).unwrap();
-        let p = Places { os: "windows".into(), local_app_data: Some("L".into()), program_files: Some("P".into()), home: None, path: Some(path) };
+    fn windows_looks_where_camcraft_is_installed_and_nowhere_else() {
+        let p = Places { os: "windows".into(), local_app_data: Some("L".into()), program_files: Some("P".into()), home: None };
         let all = p.candidates();
         assert_eq!(all.first(), Some(&PathBuf::from("L").join("Programs").join("camcraft").join("camcraft-cli.exe")));
         assert_eq!(all.get(1), Some(&PathBuf::from("P").join("camcraft").join("camcraft-cli.exe")));
-        assert_eq!(all.get(2), Some(&here.join("camcraft-cli.exe")));
-        assert_eq!(all.len(), 3);
+        assert_eq!(all.len(), 2, "a camcraft-cli that only PATH leads to is not started unasked");
     }
 
     #[test]

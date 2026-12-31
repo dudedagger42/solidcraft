@@ -25,9 +25,12 @@ says what comes next.
 6. **Post**: opens a confirm with the machine, post, work offset and file. It opens only after a Verify
    that CamCraft answered with "ok"; what CamCraft did not check is counted in it.
 
-**CamCraft on this PC** shows which program runs. To use another `camcraft-cli`, type its path and press
-**Use this program...**: a confirm shows the path, and nothing else is started or kept. A program that does
-not answer as CamCraft is ended.
+**CamCraft on this PC** shows which program runs. Without a path it is the `camcraft-cli` where CamCraft's
+installer puts it (on Windows `%LOCALAPPDATA%\Programs\camcraft`, then `%ProgramFiles%\camcraft`), started
+unasked; PATH is not searched. To use another one, type its path and press **Use this program...**: a
+confirm shows the path, and nothing else is started or kept. The add-in keeps the file's SHA-256 with the
+yes. When another file is there at the next start, an update of CamCraft included, it is not started and
+the confirm asks again. A program that does not answer as CamCraft is ended.
 
 The buttons that carry a confirm out (machine, post, program, an unsaved job that goes) work only for a
 click of the person at the computer, not for a script or an agent (`person_only`, `ui@0.3`). Each opened
