@@ -1,6 +1,7 @@
 use super::*;
 use serde_json::json;
 use solidcraft_engine::Session;
+use solidcraft_engine::geom::Vec3Geom as _;
 
 fn volume_of(session: &Session, prefix: &str) -> f64 {
     session
