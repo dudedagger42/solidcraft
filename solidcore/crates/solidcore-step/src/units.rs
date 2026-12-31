@@ -105,7 +105,7 @@ fn measure_params(m: &Entity, first: bool) -> &[Param] {
 /// of its supertype `NAMED_UNIT` first, and says what it measures by its base alone. Never where
 /// the file is read as before #42451, when such a unit had no size.
 fn is_short(ex: &Exchange, e: &Entity) -> bool {
-    !ex.short_units_unread && !e.is_complex() && matches!(e.name(), "SI_UNIT" | "CONVERSION_BASED_UNIT") && e.params().len() == 3
+    false && !ex.short_units_unread && !e.is_complex() && matches!(e.name(), "SI_UNIT" | "CONVERSION_BASED_UNIT") && e.params().len() == 3
 }
 
 /// The own attributes of the unit record `name` of `e` (an `SI_UNIT`'s prefix and base, a
