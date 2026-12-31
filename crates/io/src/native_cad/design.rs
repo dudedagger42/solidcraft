@@ -2,7 +2,9 @@
 //! use them (Pad, Pocket, Revolution, Groove, Fillet, Chamfer) and the bodies they build. A body
 //! that starts from another object's shape (a BaseFeature) starts from that shape as the file
 //! stores it, an Import feature, and its later features are rebuilt on it; the object it copies
-//! is left out when the file hides it.
+//! is left out when the file hides it. So is every other object that makes a solid and is hidden, as
+//! the file's solids come in without them, unless the file hides them all; an object in a hidden
+//! part is rebuilt, and its body comes in hidden.
 //!
 //! cadmpeg decodes the file at full depth into its neutral model (CADIR 11); this module reads
 //! that model's design arenas through their serialised (wire) form, which is stable for a pinned
@@ -44,6 +46,8 @@ pub struct NativeDesign {
     pub doc: Document,
     /// What came over only in part (constraints that were left out, for one).
     pub warnings: Vec<String>,
+    /// The features (ids in `doc`) whose bodies come in hidden: FreeCAD hides the part they are in.
+    pub hidden: Vec<u64>,
 }
 
 pub(super) use solidcraft_cadmpeg::DesignHistory as Arenas;
@@ -206,19 +210,52 @@ impl NotRebuilt {
             .iter()
             .map(|stop| match stop {
                 Stop::Reason(why) => why.clone(),
-                Stop::Type { tag, kind, names } => {
-                    let listed = match names.as_slice() {
-                        [] => String::new(),
-                        [a] => a.clone(),
-                        [a, b] => format!("{a} and {b}"),
-                        [a, b, c] => format!("{a}, {b} and {c}"),
-                        [a, b, rest @ ..] => format!("{a}, {b} and {} more", rest.len()),
-                    };
-                    format!("{listed}: FreeCAD {tag} ({kind}) is not rebuilt yet")
-                }
+                Stop::Type { tag, kind, names } => format!("{}: FreeCAD {tag} ({kind}) is not rebuilt yet", listed(names)),
             })
             .collect();
         sentences.join("; ")
+    }
+}
+
+/// `names` in a sentence: the first of them, and how many more there are.
+fn listed(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [a] => a.clone(),
+        [a, b] => format!("{a} and {b}"),
+        [a, b, c] => format!("{a}, {b} and {c}"),
+        [a, b, rest @ ..] => format!("{a}, {b} and {} more", rest.len()),
+    }
+}
+
+/// Every text in `value`, a feature's definition: the ids of what it is made with are among them.
+fn texts<'a>(value: &'a Value, found: &mut std::collections::HashSet<&'a str>) {
+    match value {
+        Value::String(text) => {
+            found.insert(text);
+        }
+        Value::Array(a) => a.iter().for_each(|v| texts(v, found)),
+        Value::Object(o) => o.values().for_each(|v| texts(v, found)),
+        _ => {}
+    }
+}
+
+/// Whether `feature` makes or changes a solid: not a sketch, nor construction geometry, nor a linked
+/// copy of other geometry.
+fn makes_solid(feature: &Value) -> bool {
+    operation(feature).is_some_and(|(kind, v)| {
+        let linked = kind == "stored" && v.pointer("/origin/kind").and_then(Value::as_str) == Some("linked");
+        !matches!(kind, "sketch" | "datum" | "spreadsheet") && !linked
+    })
+}
+
+/// Whether the file hides the object `feature` belongs to: its PartDesign body, or outside one the
+/// object itself, where it is one that makes a solid.
+fn hides(arenas: &Arenas, feature: &Value) -> bool {
+    let id = s(feature, "id").unwrap_or_default();
+    match arenas.bodies.get(id) {
+        Some((_, body)) => arenas.hidden.contains(body),
+        None => makes_solid(feature) && arenas.hidden.contains(short(id)),
     }
 }
 
@@ -265,6 +302,22 @@ pub(super) fn rebuild(arenas: &Arenas, file: &str) -> Result<NativeDesign, Strin
         .filter_map(|feature| operation(feature).filter(|(kind, _)| *kind == "extract"))
         .flat_map(|(_, v)| picked_features(v.get("source")))
         .collect();
+    // Hidden objects are left out, unless nothing else makes a solid: then the file's solids come
+    // in with them too.
+    let active = |feature: &Value| !flag(feature.get("suppressed")).unwrap_or(false);
+    let some_shown = arenas.features.iter().any(|feature| makes_solid(feature) && active(feature) && !hides(arenas, feature));
+    let left = |feature: &Value| some_shown && hides(arenas, feature);
+    // What the shown features are made with: a sketch of a hidden body can be among it. A hidden
+    // solid is of no use to them: outside a body, only features that start a solid are rebuilt.
+    let mut used = std::collections::HashSet::new();
+    for feature in arenas.features.iter().filter(|feature| makes_solid(feature) && !left(feature)) {
+        if let Some((_, v)) = operation(feature) {
+            texts(v, &mut used);
+        }
+    }
+    // The hidden objects left out: each one's object name, and the name FreeCAD shows.
+    let mut left_out: Vec<(&str, String)> = Vec::new();
+    let mut hidden = Vec::new();
     let mut stops = NotRebuilt::default();
     for feature in &arenas.features {
         let id = s(feature, "id").unwrap_or_default();
@@ -281,8 +334,16 @@ pub(super) fn rebuild(arenas: &Arenas, file: &str) -> Result<NativeDesign, Strin
         let base = kind == "extract" && body.is_some() && v.get("reversed").and_then(Value::as_bool) != Some(true);
         // An object a body starts from a copy of, hidden in the file (FreeCAD shows the body in
         // its place): it makes no body, as the file's solids come in without its hidden shapes.
-        if body.is_none() && copied.contains(id) && arenas.stored.hidden(id) {
+        if some_shown && body.is_none() && copied.contains(id) && arenas.hidden.contains(short(id)) {
             b.warnings.push(format!("{name}: hidden in FreeCAD, where a body starts from a copy of it; left out"));
+            continue;
+        }
+        let object = arenas.bodies.get(id).map_or(short(id), |(_, key)| key.as_str());
+        let needed = kind == "sketch" && (used.contains(id) || v.as_str().is_some_and(|sketch| used.contains(sketch)));
+        if !needed && left(feature) {
+            if !left_out.iter().any(|(known, _)| *known == object) {
+                left_out.push((object, body.unwrap_or(name)));
+            }
             continue;
         }
         if !suppressed && !rebuilds(kind, linked, base) {
@@ -322,6 +383,9 @@ pub(super) fn rebuild(arenas: &Arenas, file: &str) -> Result<NativeDesign, Strin
         };
         if let Some(fid) = made {
             b.made.insert(id.to_string(), fid);
+            if arenas.in_hidden_part.contains(object) {
+                hidden.push(fid);
+            }
         }
         if let (Some(fid), true) = (made, suppressed)
             && let Some(f) = b.doc.feature_mut(fid)
@@ -335,7 +399,12 @@ pub(super) fn rebuild(arenas: &Arenas, file: &str) -> Result<NativeDesign, Strin
     if b.bodies.is_empty() {
         return Err("no solid is built by its history".into());
     }
-    Ok(NativeDesign { doc: b.doc, warnings: b.warnings })
+    if !left_out.is_empty() {
+        let names: Vec<String> = left_out.into_iter().map(|(_, name)| name).collect();
+        let what = if names.len() == 1 { "object hidden in FreeCAD was" } else { "objects hidden in FreeCAD were" };
+        b.warnings.insert(0, format!("{} {what} left out: {}", names.len(), listed(&names)));
+    }
+    Ok(NativeDesign { doc: b.doc, warnings: b.warnings, hidden })
 }
 
 /// The design's sketches alone, for a file whose history is not rebuilt: each comes in as
@@ -361,7 +430,7 @@ pub(super) fn sketches(arenas: &Arenas) -> Result<NativeDesign, String> {
     if made == 0 {
         return Err("no sketch could be read".into());
     }
-    Ok(NativeDesign { doc: b.doc, warnings: b.warnings })
+    Ok(NativeDesign { doc: b.doc, warnings: b.warnings, hidden: Vec::new() })
 }
 
 struct Builder {

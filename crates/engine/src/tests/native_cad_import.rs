@@ -132,6 +132,26 @@ fn a_rebuilt_freecad_history_replies_with_its_first_features_name() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// #45430: a FreeCAD file with something hidden keeps its history. A hidden body is left out with a
+/// warning; the body of an object in a hidden part is there, hidden.
+#[test]
+fn a_freecad_file_with_hidden_objects_keeps_its_history() {
+    let based = include_bytes!("../../../io/src/native_cad/fixtures/based.FCStd");
+    let part = solidcraft_io::in_hidden_container(based, "App::Part", "Bar");
+    for (tag, bytes, bodies, hidden) in
+        [("fc-hidden-body", solidcraft_io::with_hidden_object(based, "Stock"), 2, vec![]), ("fc-hidden-part", part, 3, vec!["Bar".to_string()])]
+    {
+        let (dir, path) = file(tag, "based.FCStd", &bytes);
+        let mut s = Session::default();
+        let r = run(&mut s, "file.insert_step", json!({"path": path}));
+        assert_eq!(r["history"], "features", "{tag}: {r}");
+        assert_eq!(s.model.state().bodies.len(), bodies, "{tag}: {r}");
+        assert_eq!(s.visibility.hidden_bodies, hidden, "{tag}");
+        assert_eq!(r["warnings"].to_string().contains("left out: Stock"), tag == "fc-hidden-body", "{tag}: {r}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 /// A broken file is refused with a message naming it, and the design is left as it was.
 #[test]
 fn a_broken_freecad_or_rhino_file_is_refused_cleanly() {
