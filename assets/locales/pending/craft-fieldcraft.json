@@ -1,6 +1,6 @@
 {
   "en": {
-    "fieldcraft.about": "How strong a part is, how hot it gets and how it vibrates",
+    "fieldcraft.about": "How strong a part is, how hot it gets, how it vibrates and how air flows past it",
     "fieldcraft.colours": "Colours",
     "fieldcraft.colours_tip": "Show the result as colours on the part, or the part as it is",
     "fieldcraft.group_check": "Check",
@@ -20,6 +20,7 @@
     "fieldcraft.setup_tip": "Back to what is checked and how",
     "fieldcraft.solve": "Solve",
     "fieldcraft.solve_tip": "Solve the setup. What is missing is said in the panel",
+    "fieldcraft.solver_warns": "What the solver doubts",
     "fieldcraft.starting": "Starting the solver…",
     "fieldcraft.stop": "Stop",
     "fieldcraft.stop_tip": "Stop the solve that is running",

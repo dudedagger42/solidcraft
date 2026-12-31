@@ -153,6 +153,7 @@ mod tests {
             }],
             numbers: Vec::new(),
             note: None,
+            warnings: Vec::new(),
         };
         let body = Mesh { edges: vec![vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0)]], ..Mesh::default() };
         let (mesh, values) = faces(&outcome, 0, &body);

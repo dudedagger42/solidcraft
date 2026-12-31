@@ -51,6 +51,7 @@ fn serve(mut input: impl Read + Send + 'static, output: &mut impl Write) -> io::
         let _ = io::copy(&mut input, &mut io::sink());
         std::process::exit(2);
     });
+    let names = task.names();
     let progress = Progress::new();
     let (send, result) = channel();
     let reporter = progress.clone();
@@ -64,7 +65,8 @@ fn serve(mut input: impl Read + Send + 'static, output: &mut impl Write) -> io::
             // A panic between FieldCraft's commands, which catch their own.
             Err(RecvTimeoutError::Disconnected) => break Err("The solver failed. The design is unchanged.".into()),
             Err(RecvTimeoutError::Timeout) => {
-                let now = how_far(&progress);
+                let (doing, share) = how_far(&progress);
+                let now = (names.back(&doing), share);
                 if said.as_ref() != Some(&now) {
                     write_json(output, &Message::Running { doing: now.0.clone(), share: now.1 })?;
                     output.flush()?;

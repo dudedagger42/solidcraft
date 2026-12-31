@@ -389,6 +389,13 @@ debug = false
 [profile.dev.package.cavalier_contours]
 debug-assertions = false
 
+# FieldCraft's airflow solver steps millions of cells thousands of times: its tests need the
+# optimisation FieldCraft's own dev build gives it, without checks in the innermost loops.
+[profile.dev.package.fieldcraft-lbm]
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
+
 # cadmpeg (FreeCAD, Rhino and OpenUSD import; STEP and IGES export) at opt-level 1 in dev builds:
 # 332 CPU-s to compile instead of 517 at opt-level 2, and decoding the FreeCAD and Rhino fixtures
 # takes the same time (104 ms at 2, 101 ms at 1; opt-level 0 took 745 ms). At opt-level 1 the

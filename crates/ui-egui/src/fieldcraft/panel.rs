@@ -420,5 +420,11 @@ impl Panel {
         if let Some(note) = &solved.outcome.note {
             ui_kit::text(ui, note, ui_kit::Text::Hint("fieldcraft:note"));
         }
+        if !solved.outcome.warnings.is_empty() {
+            ui_kit::text(ui, tr!("fieldcraft.solver_warns"), ui_kit::Text::Heading("fieldcraft:warnings"));
+        }
+        for warning in &solved.outcome.warnings {
+            ui_kit::text(ui, warning, ui_kit::Text::Note("fieldcraft:warning"));
+        }
     }
 }

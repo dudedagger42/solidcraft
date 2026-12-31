@@ -96,7 +96,7 @@ pub(super) fn read(result: &FluidResult, design: &Design, shown: Shown) -> Resul
         })
         .collect::<Result<Vec<_>, String>>()?;
     let Faces { points, triangles, faces, .. } = faces;
-    Ok(Outcome { body: shown.body, positions: points, triangles, faces, fields, numbers: shown.numbers, note: shown.note })
+    Ok(Outcome { body: shown.body, positions: points, triangles, faces, fields, numbers: shown.numbers, note: shown.note, warnings: Vec::new() })
 }
 
 impl Faces {

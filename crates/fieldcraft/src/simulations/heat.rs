@@ -13,8 +13,8 @@ pub(super) struct Heat;
 
 const STEP: &str = "Heat";
 /// The same with half and with twice the cooling: how far the assumption moves the answer.
-const LESS: &str = "Half the cooling";
-const MORE: &str = "Twice the cooling";
+const LESS: &str = "Half_the_cooling";
+const MORE: &str = "Twice_the_cooling";
 
 /// Entries of FieldCraft's cited material library that give a conductivity.
 const MATERIALS: &[(&str, &str)] = &[

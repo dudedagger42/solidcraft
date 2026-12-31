@@ -17,7 +17,7 @@ pub(super) const COMMANDS: &[ToolCommand] = &[
     ToolCommand {
         id: "fieldcraft.simulations",
         label: "List Simulations",
-        description: "What FieldCraft can simulate on a body of the open design (stress, heat, vibration), each with the fields of its setup as a \
+        description: "What FieldCraft can simulate on a body of the open design (stress, heat, vibration, airflow, air through a duct), each with the fields of its setup as a \
                       JSON Schema: units, choices, defaults and which are required. Start here.",
         input: || json!({"type": "object", "properties": {}, "additionalProperties": false}),
         read_only: true,
@@ -29,7 +29,8 @@ pub(super) const COMMANDS: &[ToolCommand] = &[
         label: "Set Up Simulation",
         description: "Sets fields of the study, which the FieldCraft panel shows too. `simulation` begins another kind of study; left out, the one \
                       that is set up is changed. `setup` holds the fields fieldcraft.simulations lists; fields left out stay, null clears one. \
-                      Bodies by name; faces by the `name` body_topology gives. Answers with what is still missing.",
+                      Bodies by name; faces by the `name` body_topology gives. Answers with what is still missing. \
+                      This replaces what the person has set up in the panel, and there is no undo for it.",
         input: || setup_input(),
         read_only: false,
         files: false,
@@ -39,7 +40,9 @@ pub(super) const COMMANDS: &[ToolCommand] = &[
         id: "fieldcraft.solve",
         label: "Solve Simulation",
         description: "Solves the study and answers with the numbers when it is done: the highest and lowest value of each result with its place in mm, \
-                      units in the names (max_stress_mpa, max_temperature_c). Takes seconds to minutes. `simulation` and `setup` as in \
+                      units in the names (max_stress_mpa, max_temperature_c). Takes seconds to minutes, air with fine \
+                      detail longer. `solver_warnings` says what the solver doubts: pass it on. A setup given here replaces what the person \
+                      has set up. `simulation` and `setup` as in \
                       fieldcraft.set, to set up and solve in one call. The design is not changed.",
         input: || setup_input(),
         read_only: false,
@@ -52,7 +55,7 @@ pub(super) const COMMANDS: &[ToolCommand] = &[
     ToolCommand {
         id: "fieldcraft.stop",
         label: "Stop Solving",
-        description: "Ends a solve that runs. The setup and the last result stay.",
+        description: "Ends a solve that runs, also one the person started. The setup and the last result stay.",
         input: || json!({"type": "object", "properties": {}, "additionalProperties": false}),
         read_only: false,
         files: false,
@@ -125,7 +128,7 @@ fn simulations() -> Value {
         SIMULATIONS.iter().map(|s| json!({"simulation": s.id(), "name": s.name(), "about": s.about(), "setup": schema::json_schema(s.form())}));
     json!({
         "simulations": list.collect::<Vec<_>>(),
-        "units": "mm, N, MPa, °C, W",
+        "units": "mm, N, MPa, °C, W; for air m/s and Pa",
         "faces": "by the name body_topology gives",
         "next": "fieldcraft.solve with simulation and setup",
     })
@@ -242,6 +245,9 @@ fn numbers(outcome: &Outcome) -> Map<String, Value> {
     }
     if let Some(note) = &outcome.note {
         out.insert("note".into(), json!(note));
+    }
+    if !outcome.warnings.is_empty() {
+        out.insert("solver_warnings".into(), json!(outcome.warnings));
     }
     out
 }

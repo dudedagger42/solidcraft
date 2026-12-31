@@ -105,7 +105,6 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
         return;
     }
     hand_over_changes(app);
-    let picks = picks(app);
     app.fieldcraft.panel.listen();
     // The person who waits for a solve sees what came out.
     let given = app.fieldcraft.panel.results_given();

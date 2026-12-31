@@ -6,6 +6,7 @@ use fieldcraft_library::geometry::BodyData;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::names::Names;
 use crate::{Design, Outcome, Study, find, simulations};
 
 /// A study with the bodies it is of.
@@ -36,8 +37,18 @@ impl Task {
 
     /// Solve it here and now. FieldCraft's commands report to the progress in scope.
     pub fn solve(self) -> Result<Outcome, String> {
-        let design = Design::from_bodies("Study", self.bodies).map_err(|e| e.to_string())?;
-        simulations::solve(&self.study, Arc::new(design))
+        let Self { mut study, mut bodies } = self;
+        let names = Names::code(&mut study, &mut bodies);
+        let solved = Design::from_bodies("Study", bodies).map_err(|e| e.to_string()).and_then(|design| simulations::solve(&study, Arc::new(design)));
+        let mut outcome = solved.map_err(|why| names.back(&why))?;
+        outcome.body = names.back(&outcome.body);
+        outcome.warnings.iter_mut().for_each(|warning| *warning = names.back(warning));
+        Ok(outcome)
+    }
+
+    /// The names of its bodies and faces, to turn back what the solver says while it runs.
+    pub(crate) fn names(&self) -> Names {
+        Names::of(&self.bodies)
     }
 
     pub(crate) fn write(&self, to: &mut impl Write) -> io::Result<()> {
