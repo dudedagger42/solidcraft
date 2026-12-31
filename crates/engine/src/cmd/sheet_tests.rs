@@ -14949,6 +14949,9 @@ fn flange_segments_take_their_own_angles() {
     assert!(!flat_has(&f, (50.0, 1.0)) || flat_has(&f, (150.0, 1.0)), "the zones differ: {f}");
     let step = 3.0 - SETBACK_45;
     assert!((step - 1.7573593128807148).abs() < 1e-12);
+    // One piece of sheet can't bend by both angles across one line: the blank is cut between the
+    // two, from the 90 deg bend's start out to the 45 deg segment's far edge (#45399).
+    assert_cuts(&flat_cuts(&f), &[[100.0, 3.0, 100.0, SETBACK_45 - (FRAC_PI_2 + leg45)]], "two angles");
     // The bend table gives each segment's own centre line, so an agent can check where they land.
     let table = run(&mut s, "sheet.export_bend_table", json!({"format":"json"}));
     let table: Value = serde_json::from_str(table["text"].as_str().unwrap_or_default()).unwrap_or(Value::Null);
@@ -17195,6 +17198,12 @@ fn same_line(l: &[cad_values::Vec2; 2], m: &[cad_values::Vec2; 2]) -> bool {
     (near(l[0], m[0]) && near(l[1], m[1])) || (near(l[0], m[1]) && near(l[1], m[0]))
 }
 
+/// The cuts with no width of the flat pattern `f`.
+fn flat_cuts(f: &Value) -> Vec<[cad_values::Vec2; 2]> {
+    let slits: Vec<[[f64; 2]; 2]> = serde_json::from_value(f["slits"].clone()).unwrap_or_default();
+    slits.into_iter().map(|c| c.map(|p| cad_values::Vec2::new(p[0], p[1]))).collect()
+}
+
 /// The cuts are those of `want` (each x0, y0, x1, y1) and no others.
 fn assert_cuts(cuts: &[[cad_values::Vec2; 2]], want: &[[f64; 4]], what: &str) {
     let want: Vec<[cad_values::Vec2; 2]> = want.iter().map(|w| [cad_values::Vec2::new(w[0], w[1]), cad_values::Vec2::new(w[2], w[3])]).collect();
@@ -17319,6 +17328,78 @@ fn a_tear_beside_a_set_back_bend_is_cut_at_every_position() {
             let flange = json!({"edges": [[90, 30, z]], "height": 15, "position": position, "start_setback": 10, "end_setback": 10});
             assert_cuts(&torn_flat(&[&plate], flange)[0], &want, &format!("face z {z}, {position}"));
         }
+    }
+}
+
+/// Two flanges side by side on one edge, each a feature of its own, are parted in the flat where
+/// their bends differ, and stay joined where they are alike (#45399: they stayed joined either way).
+/// A plate 120 x 80, T 2, K 0.4, the edge at x = 120: one flange on y 0 ... 30, the other on
+/// y 30 ... 80. A bend of angle a and radius r starts (r + 2) tan(a / 2) inside the edge, takes
+/// (r + 0.8) a of the flat, and leaves a wall of h - (r + 2) tan(a / 2) past it. The bend relief of
+/// the one that starts deeper parts the two as far as the other's start; from there the cut runs to
+/// the nearer far edge. A tear bend relief has cut the first part, 0.5 deeper, with no width.
+#[test]
+fn unlike_flanges_side_by_side_on_one_edge_are_parted_in_the_flat() {
+    // Angle in degrees, radius, height, and the face picked: 2 bends one way, 0 the other.
+    type Side = (f64, f64, f64, u8);
+    let start = |(a, r, _, _): Side| 120.0 - (r + 2.0) * (a.to_radians() / 2.0).det_tan();
+    let far = |f: Side| 2.0 * start(f) - 120.0 + (f.1 + 0.8) * f.0.to_radians() + f.2;
+    let built = |shape: &str, low: Side, high: Side, high_first: bool| {
+        let mut s = Session::default();
+        let rule = json!({"name": "R", "thickness": "2 mm", "k_factor": 0.4, "bend_radius": "2 mm",
+            "relief_width": "1 mm", "relief_depth": "0.5 mm", "bend_relief_shape": shape, "active": true});
+        run(&mut s, "sheet.manage_rules", rule);
+        base(&mut s, 120.0, 80.0);
+        let on = |(a, r, h, z): Side, y: f64, end: &str, by: f64| json!({"edges": [[120, y, z]], "angle": a, "radius": r, "height": h, end: by});
+        let mut flanges = [on(low, 10.0, "end_setback", 50.0), on(high, 60.0, "start_setback", 30.0)];
+        if high_first {
+            flanges.reverse();
+        }
+        for flange in flanges {
+            run(&mut s, "sheet.flange", flange);
+        }
+        assert!(s.model.results.iter().all(|r| r.error.is_none()), "{:?}", s.model.results);
+        s
+    };
+    let square = (90.0, 2.0, 20.0, 2);
+    let cases: [(&str, Side); 5] = [
+        ("another angle and radius", (45.0, 5.0, 25.0, 2)),
+        ("another angle", (60.0, 2.0, 25.0, 2)),
+        ("another radius", (90.0, 4.0, 30.0, 2)),
+        ("the other side", (90.0, 2.0, 25.0, 0)),
+        ("the nearer far edge", (45.0, 5.0, 12.0, 2)),
+    ];
+    for (what, other) in cases {
+        let (deep, shallow, end) = (start(square).min(start(other)), start(square).max(start(other)), far(square).min(far(other)));
+        for high_first in [false, true] {
+            for (low, high) in [(square, other), (other, square)] {
+                let what = format!("{what}: {low:?} beside {high:?}, the second first: {high_first}");
+                let mut s = built("rectangular", low, high, high_first);
+                assert_cuts(&flat_cuts(&flat(&mut s)), &[[shallow, 30.0, end, 30.0]], &what);
+                // Torn, the cuts together run from 0.5 inside the deeper start where the plate runs on
+                // beside it, and none of it is cut twice.
+                let mut s = built("tear", low, high, high_first);
+                let cuts = flat_cuts(&flat(&mut s));
+                let (from, to) = cuts.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| (a.min(p.x), b.max(p.x)));
+                let length: f64 = cuts.iter().map(|[a, b]| a.dist(*b)).sum();
+                assert!(cuts.iter().flatten().all(|p| (p.y - 30.0).abs() < 1e-6), "{what}: {cuts:?}");
+                let first = if shallow - deep > 1e-6 { deep - 0.5 } else { deep };
+                assert!((from - first).abs() < 1e-6 && (to - end).abs() < 1e-6, "{what}: {cuts:?}");
+                assert!((length - (to - from)).abs() < 1e-6, "{what}, torn: {cuts:?}");
+            }
+        }
+    }
+    // The DXF writes the cut on the outline, out and back.
+    let mut s = built("rectangular", square, cases[0].1, false);
+    let cut = flat_cuts(&flat(&mut s)).remove(0);
+    let dxf = run(&mut s, "sheet.export_dxf", json!({}))["dxf"].as_str().unwrap_or_default().to_string();
+    let lines = solidcraft_io::read_dxf(&dxf).unwrap_or_default();
+    let written = lines.iter().filter(|g| matches!(g, solidcraft_io::Geom2::Line(a, b) if same_line(&[*a, *b], &cut))).count();
+    assert_eq!(written, 2, "{cut:?}");
+    // One angle, radius and side: one straight bend, whatever the heights.
+    for height in [20.0, 35.0] {
+        let mut s = built("rectangular", square, (90.0, 2.0, height, 2), false);
+        assert_cuts(&flat_cuts(&flat(&mut s)), &[], &format!("alike, {height} high"));
     }
 }
 
