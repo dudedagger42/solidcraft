@@ -1,6 +1,6 @@
 {
   "en": {
-    "fieldcraft.about": "How a part of this design bends and is stressed under load",
+    "fieldcraft.about": "How strong a part is, how hot it gets and how it vibrates",
     "fieldcraft.highest": "Highest: {value}",
     "fieldcraft.lowest": "Lowest: {value}",
     "fieldcraft.name": "FieldCraft",
@@ -8,7 +8,7 @@
     "fieldcraft.solve": "Solve",
     "fieldcraft.starting": "Starting the solver…",
     "fieldcraft.stop": "Stop",
-    "fieldcraft.tabs": "Static Stress",
+    "fieldcraft.tabs": "Stress, Heat, Vibration",
     "fieldcraft.unfinished": "One of the fields does not hold a value yet.",
     "fieldcraft.when_off": "FieldCraft is hidden. Your designs stay as they are."
   }

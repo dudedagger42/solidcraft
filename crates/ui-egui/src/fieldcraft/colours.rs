@@ -138,14 +138,15 @@ mod tests {
             triangles: vec![[0, 1, 2], [0, 3, 1]],
             faces: vec![4, 2],
             fields: vec![FieldValues {
+                id: "stress".into(),
                 title: "Stress (MPa)".into(),
                 unit: Some("MPa".into()),
                 values: vec![Some(1.0), Some(2.0), None, Some(3.0)],
                 lowest: reading(1.0),
                 highest: reading(3.0),
             }],
-            elements: 1,
-            nodes: 4,
+            numbers: Vec::new(),
+            note: None,
         };
         let body = Mesh { edges: vec![vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0)]], ..Mesh::default() };
         let (mesh, values) = faces(&outcome, 0, &body);

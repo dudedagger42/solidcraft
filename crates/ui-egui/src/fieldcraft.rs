@@ -4,6 +4,7 @@
 //!
 //! Nothing here runs before the workspace is first opened.
 mod colours;
+mod commands;
 mod panel;
 #[cfg(test)]
 mod tests;
@@ -31,8 +32,8 @@ pub(crate) const TOOL: crate::built_in_tools::Tool = crate::built_in_tools::Tool
     icon: "compute",
     logo: None,
     place: crate::built_in_tools::Place::BuiltIn,
-    families: &[],
-    commands: &[],
+    families: &["fieldcraft"],
+    commands: commands::COMMANDS,
     on_by_default: true,
     when_off: "fieldcraft.when_off",
     enter,
@@ -63,16 +64,27 @@ pub(crate) fn enter(app: &mut SolveApp) -> Result<(), String> {
     Ok(())
 }
 
-/// Ends a solve that runs and lets go of the design and the results. The setup stays.
+/// Takes the colours away. A solve goes on and its result stays, for whoever comes back or reads it
+/// from another workspace. The setup stays too.
 pub(crate) fn leave(app: &mut SolveApp) {
     app.fieldcraft.open = false;
-    app.fieldcraft.handed = None;
     app.fieldcraft.painted = None;
-    app.fieldcraft.panel.rest();
+    if !app.fieldcraft.panel.busy() {
+        app.fieldcraft.handed = None;
+    }
+}
+
+/// Turned off, it keeps the setup alone: no solve, no result, no design.
+fn rest_if_off(app: &mut SolveApp) {
+    if app.fieldcraft.handed.is_some() && !crate::built_in_tools::is_on(&app.preferences, &TOOL) {
+        app.fieldcraft.panel.rest();
+        app.fieldcraft.handed = None;
+    }
 }
 
 /// The workspace's part of a frame.
 pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
+    rest_if_off(app);
     if !app.fieldcraft.open {
         return;
     }
