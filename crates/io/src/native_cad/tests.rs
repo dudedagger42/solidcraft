@@ -426,6 +426,110 @@ fn freecad_history_rebuilds_as_features() {
     assert!((m[0].volume - expected).abs() < 0.05, "volume {}", m[0].volume);
 }
 
+/// The bracket with the first constraint of FreeCAD type `kind` in its file changed by `change`.
+fn bracket_with_constraint(kind: u32, change: impl Fn(&str) -> String) -> NativeDesign {
+    let bytes = crate::with_document_xml(BRACKET_FCSTD, |xml| {
+        let at = xml.find(&format!(r#"MetaData="" Type="{kind}""#)).unwrap();
+        let start = xml[..at].rfind("<Constrain ").unwrap();
+        let end = start + xml[start..].find('>').unwrap();
+        format!("{}{}{}", &xml[..start], change(&xml[start..end]), &xml[end..])
+    });
+    native_cad_design(&bytes, "bracket.FCStd").unwrap()
+}
+
+/// `element` with the constraint's name and FreeCAD type changed.
+fn renamed(element: &str, name: &str, from: u32, to: u32) -> String {
+    element.replace(r#"Name="""#, &format!(r#"Name="{name}""#)).replace(&format!(r#" Type="{from}""#), &format!(r#" Type="{to}""#))
+}
+
+fn sketch_of(d: &NativeDesign, feature: usize) -> &solidcraft_doc::sketch::Sketch {
+    match &d.doc.features[feature].kind {
+        solidcraft_doc::FeatureKind::Sketch { sketch, .. } => sketch,
+        _ => panic!("not a sketch"),
+    }
+}
+
+/// #45431: a constraint that did not come over is named, by its kind and its name in FreeCAD, with
+/// why. Here a side of the outline that runs up is called horizontal.
+#[test]
+fn a_lost_freecad_constraint_is_named_with_the_reason() {
+    let d = bracket_with_constraint(3, |c| renamed(c, "Post", 3, 2));
+    let [note] = d.warnings.as_slice() else { panic!("{:?}", d.warnings) };
+    assert!(note.starts_with(r#"Profile: 5 of its 6 constraints came over; lost: horizontal "Post" (the sketch "#), "{note}");
+    assert!(!note.contains("repeat") && !note.contains("outside"), "{note}");
+}
+
+/// #45431: a constraint that says only what the others do is listed apart from lost ones. Here the
+/// height of the outline's side is changed to its two ends standing one above the other. The reader
+/// gives that one first, so the side's own unnamed vertical is the one that repeats it.
+#[test]
+fn a_freecad_constraint_that_repeats_others_is_listed_apart() {
+    let d = bracket_with_constraint(8, |c| renamed(c, "Plumb", 8, 3));
+    assert_eq!(d.warnings, [r#"Profile: 5 of its 6 constraints came over; left out, as they only repeat others: vertical"#]);
+}
+
+/// #45431: a reference dimension comes in as one: it measures, and holds nothing.
+#[test]
+fn a_freecad_reference_dimension_comes_in_as_one() {
+    let d = bracket_with_constraint(8, |c| renamed(c, "HeightRef", 8, 8).replace(r#"IsDriving="1""#, r#"IsDriving="0""#));
+    assert!(d.warnings.is_empty(), "{:?}", d.warnings);
+    let sketch = sketch_of(&d, 0);
+    let driven: Vec<_> = sketch.constraints.iter().filter(|c| c.driven).collect();
+    let [height] = driven.as_slice() else { panic!("{driven:?}") };
+    assert!(height.param.is_none() && (height.kind.value().unwrap() - 20.0).abs() < 1e-9, "{height:?}");
+    assert_eq!(solidcraft_doc::sketch::solve(&mut sketch.clone()).dof, 1, "the height is free, as in FreeCAD");
+}
+
+/// #45431: FreeCAD's Block on a circle fixes its centre and its radius. It comes after the
+/// dimensions that place the centre, though it is before them in the file, so they stay parameters.
+#[test]
+fn a_blocked_freecad_circle_keeps_its_centre_and_radius() {
+    let d = bracket_with_constraint(18, |c| renamed(c, "Hold", 18, 17));
+    let sketch = sketch_of(&d, 2);
+    assert!(sketch.curves.iter().any(|c| c.fixed && matches!(c.kind, solidcraft_doc::sketch::CurveKind::Circle { .. })), "{:?}", sketch.curves);
+    assert_eq!(solidcraft_doc::sketch::solve(&mut sketch.clone()).dof, 0);
+    assert_eq!(sketch.constraints.iter().filter(|c| c.param.is_some()).count(), 2, "both dimensions of its centre: {:?}", sketch.constraints);
+    assert!(d.warnings.is_empty(), "{:?}", d.warnings);
+}
+
+/// #45431: of a symmetry about one of the sketch's axes only half has a match here, so it is told as
+/// lost, not as kept or as one that repeats others. Here the outline's right side has one.
+#[test]
+fn a_freecad_symmetry_about_an_axis_is_told_as_lost() {
+    let mut arenas = native_cad_history(BRACKET_FCSTD, "bracket.FCStd").read.unwrap();
+    let kind = |c: &serde_json::Value| c.pointer("/relation/kind").and_then(|k| k.as_str()).map(str::to_string);
+    let along = |c: &serde_json::Value| c.pointer("/relation/value/along/kind").and_then(|k| k.as_str()) == Some("vertical");
+    // Of the outline's sketch, the only one with a vertical line.
+    let sid = arenas.constraints.iter().find(|c| kind(c).as_deref() == Some("vertical")).unwrap()["sketch"].as_str().unwrap().to_string();
+    let of_it = |c: &serde_json::Value| c["sketch"].as_str() == Some(sid.as_str());
+    let height = arenas.constraints.iter().find(|c| of_it(c) && kind(c).as_deref() == Some("distance") && along(c)).unwrap().clone();
+    let ends = &height["relation"]["value"];
+    let side = arenas.constraints.iter_mut().find(|c| kind(c).as_deref() == Some("vertical")).unwrap();
+    side["relation"] = serde_json::json!({
+        "kind": "symmetric",
+        "value": { "a": ends["a"], "b": ends["b"], "about": { "kind": "frame", "value": "x_axis" } }
+    });
+    let values = design::parameter_values(&arenas);
+    let (_, read) = design::build_sketch(&arenas, &values, &sid, &mut solidcraft_doc::Document::default()).unwrap();
+    assert_eq!((read.kept, read.total), (5, 6), "{read:?}");
+    assert!(read.repeats.is_empty() && read.lost.len() == 1 && read.lost[0].starts_with("symmetric (the points stay in line"), "{read:?}");
+}
+
+/// #45431: a dimension to an edge outside the sketch comes over to the place the edge had, so the
+/// message says that it no longer follows it. Here the outline's right side is made such an edge.
+#[test]
+fn freecad_constraints_on_outside_geometry_are_named() {
+    let mut arenas = native_cad_history(BRACKET_FCSTD, "bracket.FCStd").read.unwrap();
+    let is_line = |e: &serde_json::Value| e.pointer("/definition/value/kind").and_then(|k| k.as_str()) == Some("line");
+    let side = arenas.entities.iter_mut().filter(|e| is_line(e)).nth(1).unwrap();
+    let sid = side["sketch"].as_str().unwrap().to_string();
+    side["definition"] = serde_json::json!({ "kind": "defined", "value": { "form": { "kind": "derived", "value": {} } } });
+    let values = design::parameter_values(&arenas);
+    let (_, read) = design::build_sketch(&arenas, &values, &sid, &mut solidcraft_doc::Document::default()).unwrap();
+    assert!(read.unlinked.iter().any(|c| c == "vertical distance 20 mm"), "{read:?}");
+    assert_eq!(read.lost, ["vertical (it refers to geometry outside the sketch)"], "{read:?}");
+}
+
 /// A revolved body placed off the origin: the sketch on the body's XZ plane, the revolution and
 /// groove turning the way FreeCAD turns them, and the chamfered edge found where the body puts it.
 #[test]
