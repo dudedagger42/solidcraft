@@ -17338,18 +17338,23 @@ fn a_tear_beside_a_set_back_bend_is_cut_at_every_position() {
 /// (r + 0.8) a of the flat, and leaves a wall of h - (r + 2) tan(a / 2) past it. The bend relief of
 /// the one that starts deeper parts the two as far as the other's start; from there the cut runs to
 /// the nearer far edge. A tear bend relief has cut the first part, 0.5 deeper, with no width.
+/// Where the plate's sides beside the edge are slanted, the flanges' outer ends lean with them, and
+/// the cut between the two is the same.
 #[test]
 fn unlike_flanges_side_by_side_on_one_edge_are_parted_in_the_flat() {
     // Angle in degrees, radius, height, and the face picked: 2 bends one way, 0 the other.
     type Side = (f64, f64, f64, u8);
     let start = |(a, r, _, _): Side| 120.0 - (r + 2.0) * (a.to_radians() / 2.0).det_tan();
     let far = |f: Side| 2.0 * start(f) - 120.0 + (f.1 + 0.8) * f.0.to_radians() + f.2;
-    let built = |shape: &str, low: Side, high: Side, high_first: bool| {
+    let built = |shape: &str, slant: f64, low: Side, high: Side, high_first: bool| {
         let mut s = Session::default();
         let rule = json!({"name": "R", "thickness": "2 mm", "k_factor": 0.4, "bend_radius": "2 mm",
             "relief_width": "1 mm", "relief_depth": "0.5 mm", "bend_relief_shape": shape, "active": true});
         run(&mut s, "sheet.manage_rules", rule);
-        base(&mut s, 120.0, 80.0);
+        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Base"}));
+        run(&mut s, "sketch.line", json!({"points": [[0, -slant], [120, 0], [120, 80], [0, 80.0 + slant]], "closed": true}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "sheet.flange", json!({"sketch": "Base"}));
         let on = |(a, r, h, z): Side, y: f64, end: &str, by: f64| json!({"edges": [[120, y, z]], "angle": a, "radius": r, "height": h, end: by});
         let mut flanges = [on(low, 10.0, "end_setback", 50.0), on(high, 60.0, "start_setback", 30.0)];
         if high_first {
@@ -17374,11 +17379,13 @@ fn unlike_flanges_side_by_side_on_one_edge_are_parted_in_the_flat() {
         for high_first in [false, true] {
             for (low, high) in [(square, other), (other, square)] {
                 let what = format!("{what}: {low:?} beside {high:?}, the second first: {high_first}");
-                let mut s = built("rectangular", low, high, high_first);
-                assert_cuts(&flat_cuts(&flat(&mut s)), &[[shallow, 30.0, end, 30.0]], &what);
+                for slant in [0.0, 12.0] {
+                    let mut s = built("rectangular", slant, low, high, high_first);
+                    assert_cuts(&flat_cuts(&flat(&mut s)), &[[shallow, 30.0, end, 30.0]], &format!("{what}, slant {slant}"));
+                }
                 // Torn, the cuts together run from 0.5 inside the deeper start where the plate runs on
                 // beside it, and none of it is cut twice.
-                let mut s = built("tear", low, high, high_first);
+                let mut s = built("tear", 0.0, low, high, high_first);
                 let cuts = flat_cuts(&flat(&mut s));
                 let (from, to) = cuts.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| (a.min(p.x), b.max(p.x)));
                 let length: f64 = cuts.iter().map(|[a, b]| a.dist(*b)).sum();
@@ -17390,16 +17397,16 @@ fn unlike_flanges_side_by_side_on_one_edge_are_parted_in_the_flat() {
         }
     }
     // The DXF writes the cut on the outline, out and back.
-    let mut s = built("rectangular", square, cases[0].1, false);
+    let mut s = built("rectangular", 0.0, square, cases[0].1, false);
     let cut = flat_cuts(&flat(&mut s)).remove(0);
     let dxf = run(&mut s, "sheet.export_dxf", json!({}))["dxf"].as_str().unwrap_or_default().to_string();
     let lines = solidcraft_io::read_dxf(&dxf).unwrap_or_default();
     let written = lines.iter().filter(|g| matches!(g, solidcraft_io::Geom2::Line(a, b) if same_line(&[*a, *b], &cut))).count();
     assert_eq!(written, 2, "{cut:?}");
     // One angle, radius and side: one straight bend, whatever the heights.
-    for height in [20.0, 35.0] {
-        let mut s = built("rectangular", square, (90.0, 2.0, height, 2), false);
-        assert_cuts(&flat_cuts(&flat(&mut s)), &[], &format!("alike, {height} high"));
+    for (height, slant) in [(20.0, 0.0), (35.0, 0.0), (35.0, 12.0)] {
+        let mut s = built("rectangular", slant, square, (90.0, 2.0, height, 2), false);
+        assert_cuts(&flat_cuts(&flat(&mut s)), &[], &format!("alike, {height} high, slant {slant}"));
     }
 }
 
