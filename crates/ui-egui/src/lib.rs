@@ -4236,6 +4236,11 @@ impl SolveApp {
         if render_workspace::start_interactive(self, id) {
             return;
         }
+        // They need a library file: it is asked for, and Appearance lists it (#45758).
+        if matches!(id, "library.inspect" | "library.apply") {
+            dialogs_library::start_open(self, id);
+            return;
+        }
         match id {
             "tab.view.pop_out" => {
                 let view = self.docs.views.active().id;

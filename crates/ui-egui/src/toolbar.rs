@@ -10804,7 +10804,6 @@ mod command_start_tab_tests {
             "view.navigate",
             "edit.restore_checkpoint",
             "parameters.move",
-            "library.inspect",
             // surface.fair and surface.match open their dialogs (#4644), so they start something.
             "sheet.export_bend_table",
         ] {
