@@ -26,6 +26,12 @@ type OnNotify<S> = Box<dyn FnMut(&mut S, &Context, Value) + Send>;
 type OnReady<S> = Box<dyn FnMut(&mut S, &Ready) + Send>;
 
 /// One command the add-in offers in the host's catalog (`addin-commands.list`).
+///
+/// Agents and scripts run commands too, and the host does not ask the person first in every case. A
+/// command cannot be kept to the person; only a button can ([`crate::node::person_only`]). For anything
+/// only a person may decide (replace a file, trust a program, send to a machine), let the command open
+/// the add-in's own confirm with a `person_only` button, and do it only when that is pressed. That
+/// holds also for a value the person typed or picked earlier: the command may be somebody else's.
 #[derive(Debug, Clone)]
 pub struct Command(CommandSpec);
 

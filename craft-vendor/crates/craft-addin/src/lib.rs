@@ -47,6 +47,9 @@
 //! - [`serve`] is the entry point (`App::serve` calls it): call it first thing in `main`. [`App::new`] takes a
 //!   closure that builds your state *after* the handshake, so start-up work has a place that is not before `serve()`.
 //!
+//! An add-in must open its own confirm for anything only a person may decide: agents and scripts run its
+//! commands too, and only a button can be kept to the person ([`node::person_only`], see [`Command`]).
+//!
 //! Test with `craft-host-sim` (starts your add-in like SolidCraft does) and `craft-conform`.
 
 pub mod app;
