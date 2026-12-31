@@ -4,6 +4,7 @@ description = "Per-launch local transport for the Craft channel: two one-way nam
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 # Not built for wasm32: everything here is an OS endpoint.

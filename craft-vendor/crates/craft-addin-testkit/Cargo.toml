@@ -4,6 +4,7 @@ description = "Fake host, conformance runner and sample add-ins for the Craft ch
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]

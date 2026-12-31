@@ -4,6 +4,7 @@ description = "SDK an add-in links to speak the Craft channel over its stdin/std
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]
