@@ -49,15 +49,30 @@ fn click(gpu: &mut EguiFixture, h: &mut Harness, target: &str) {
     }
 }
 
-/// How far apart the colours of the two ends of the bar's top are in `picture`.
-fn ends_apart(h: &Harness, picture: &image::RgbaImage, ends: [Vec3; 2]) -> i32 {
+type Colour = [u8; 4];
+
+/// The colours of `picture` at these points of the part.
+fn colours_at<const N: usize>(h: &Harness, picture: &image::RgbaImage, points: [Vec3; N]) -> [Colour; N] {
     let projection = crate::viewport::projection(&h.app, h.app.viewport.rect.unwrap());
-    let [a, b] = ends.map(|p| {
+    points.map(|p| {
         let at = projection.to_screen(p).unwrap();
         assert!(projection.rect.contains(at) && !crate::shell::covered(&h.app, at), "{p:?} at {at:?} can be seen");
         picture.get_pixel(at.x as u32, at.y as u32).0
-    });
+    })
+}
+
+/// How far apart two colours are, the three parts added up.
+fn apart(a: Colour, b: Colour) -> i32 {
     (0..3).map(|k| (i32::from(a[k]) - i32::from(b[k])).abs()).sum()
+}
+
+/// How many points of the workspace's picture in the switcher are not of its background.
+fn logo_points(picture: &image::RgbaImage) -> usize {
+    let switcher = rect_of("ribbon:workspace").expect("the workspace switcher is drawn");
+    // 30 wide, its middle 39 below the top: `ui_kit::app_bar::switcher`.
+    let (left, top) = (switcher.center().x as u32 - 15, switcher.top() as u32 + 24);
+    let ground = picture.get_pixel(left - 6, top).0;
+    (0..30 * 30).filter(|i| apart(picture.get_pixel(left + i % 30, top + i / 30).0, ground) > 40).count()
 }
 
 /// A box held at one end and pressed down at the other: Solve is pressed, the stress colours the
@@ -74,6 +89,8 @@ fn a_solved_box_shows_its_stress_in_the_view() {
     h.ctx = egui::Context::default();
     crate::fonts::setup_bundled_fonts(&h.ctx);
     solidcraft_theme::apply(&h.ctx);
+    // They were uploaded in the context before; the app has one for as long as it runs.
+    crate::built_in_tools::forget_logos(&mut h.app);
     let Some(mut gpu) = EguiFixture::new(&mut h.app, SIZE) else { return };
     paint(&mut gpu, &mut h, Vec::new());
 
@@ -85,10 +102,11 @@ fn a_solved_box_shows_its_stress_in_the_view() {
         design.body("Bar").unwrap().faces()[mesh.tri_face[on] as usize].name.clone()
     };
     let (fixed, loaded) = (end(-1.0), end(1.0));
-    let force = |z: i32| json!({"body": "Bar", "fixed": fixed, "loaded": loaded, "force": [0, 0, z], "size": 5});
+    let force = |z: i32| json!({"body": "Bar", "fixed": fixed, "loaded": loaded, "force": [0, 0, z]});
     h.app.fieldcraft.panel.fill(force(-1000));
     let along = |share: f64| Vec3::new(low.x + share * (high.x - low.x), (low.y + high.y) / 2.0, high.z);
     let ends = [along(0.1), along(0.9)];
+    let pressed = Vec3::new(high.x, (low.y + high.y) / 2.0, (low.z + high.z) / 2.0);
 
     let before = picture(&mut gpu, &mut h, "1-set-up");
     // Its own ribbon with its logo, and none of the design's tabs, browser or history.
@@ -99,8 +117,22 @@ fn a_solved_box_shows_its_stress_in_the_view() {
     assert!(crate::toolbar::builtin_ribbon_tabs(&h.app).is_empty() && crate::built_in_tools::active_logo(&h.app).is_some());
     assert!(!drawn("fieldcraft:highest"), "that is on the other tab");
     assert_eq!((key(&h.app), legend(&h.app).is_some()), (0, false));
-    let plain = ends_apart(&h, &before, ends);
-    assert!(plain < 30, "one colour before: {plain}");
+    assert!(logo_points(&before) > 100, "the logo is in the switcher: {} points", logo_points(&before));
+    // The top as the light leaves it, without a result: what it is compared with from here on.
+    let plain = colours_at(&h, &before, ends);
+    let is_plain = |colours: [Colour; 2]| plain.iter().zip(colours).all(|(plain, now)| apart(*plain, now) < 10);
+
+    // The pointer on a face's field lights that face up in the view, and only that long.
+    let point_at = |gpu: &mut EguiFixture, h: &mut Harness, pos: egui::Pos2| paint(gpu, h, vec![egui::Event::PointerMoved(pos)]);
+    let unlit = colours_at(&h, &before, [pressed]);
+    point_at(&mut gpu, &mut h, rect_of("fieldcraft:setup:loaded").unwrap().left_center() + egui::vec2(10.0, 0.0));
+    let lit = picture(&mut gpu, &mut h, "1b-face-lit");
+    assert_eq!(super::lit(&h.app).len(), 1);
+    assert!(apart(colours_at(&h, &lit, [pressed])[0], unlit[0]) > 20, "the pressed end is lit");
+    assert!(is_plain(colours_at(&h, &lit, ends)), "the top is not");
+    point_at(&mut gpu, &mut h, egui::pos2(800.0, 20.0));
+    let left = picture(&mut gpu, &mut h, "1c-face-left");
+    assert!(super::lit(&h.app).is_empty() && apart(colours_at(&h, &left, [pressed])[0], unlit[0]) < 10);
 
     click(&mut gpu, &mut h, "fieldcraft:ribbon:solve");
     let started = Instant::now();
@@ -111,13 +143,15 @@ fn a_solved_box_shows_its_stress_in_the_view() {
     }
     let after = picture(&mut gpu, &mut h, "2-solved");
     assert!(legend(&h.app).is_some_and(|l| l.key.len() == 3));
-    let coloured = ends_apart(&h, &after, ends);
-    assert!(coloured > plain + 60, "the held end is stressed, the pressed one is not: {plain}, then {coloured}");
+    let coloured = colours_at(&h, &after, ends);
+    assert!((0..2).all(|end| apart(coloured[end], plain[end]) > 60), "coloured: {plain:?}, then {coloured:?}");
+    let (then, now) = (apart(plain[0], plain[1]), apart(coloured[0], coloured[1]));
+    assert!(now > then + 60, "the held end is stressed, the pressed one is not: {then}, then {now}");
 
     // The results' tab came up by itself. The colours go and come back, and the highest place is marked.
     click(&mut gpu, &mut h, "fieldcraft:colours");
     let bare = picture(&mut gpu, &mut h, "3-no-colours");
-    assert!(key(&h.app) == 0 && ends_apart(&h, &bare, ends) < 30);
+    assert!(key(&h.app) == 0 && is_plain(colours_at(&h, &bare, ends)), "as before the solve");
     click(&mut gpu, &mut h, "fieldcraft:colours");
     click(&mut gpu, &mut h, "fieldcraft:highest");
     let marked = picture(&mut gpu, &mut h, "4-highest");
@@ -126,8 +160,69 @@ fn a_solved_box_shows_its_stress_in_the_view() {
     h.app.fieldcraft.panel.fill(force(-2000));
     let changed = picture(&mut gpu, &mut h, "5-other-force");
     assert_eq!((key(&h.app), legend(&h.app).is_some()), (0, false), "colours of another force");
-    let plain = ends_apart(&h, &changed, ends);
-    assert!(plain < 30, "one colour again: {plain}");
+    assert!(is_plain(colours_at(&h, &changed, ends)), "as before the solve again");
+}
+
+/// The panel says which face is set in words, shows it, takes it out and takes the next one clicked;
+/// and the detail says how large its cells are.
+#[test]
+fn the_panel_names_faces_and_sizes_in_words() {
+    crate::i18n::install();
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    h.app.run("solid.box", json!({"length": 100, "width": 20, "height": 20, "body_name": "Bar"})).unwrap();
+    let magnifier = || crate::scenario::handle_at("browser:magnifier").is_some();
+    h.frames(3);
+    assert!(magnifier(), "in the Browser's head");
+    crate::workspace::enter(&mut h.app, ID).unwrap();
+    h.frames(3);
+    assert!(!magnifier(), "there is nothing to search in this panel");
+    let mesh = h.app.session.world_state().unwrap().body("Bar").unwrap().mesh();
+    let end = |sign: f64| {
+        let on = mesh.triangles.iter().position(|t| mesh.normals[t[0] as usize].x * sign > 0.9).unwrap();
+        mesh.tri_face[on] as usize
+    };
+    let (left, right) = (end(-1.0), end(1.0));
+    let name = |h: &Harness, index: usize| {
+        h.app.fieldcraft.handed.as_ref().unwrap().design.as_ref().unwrap().body("Bar").unwrap().faces()[index].name.clone()
+    };
+    let press = |h: &mut Harness, target: &str| {
+        h.step(&json!({"click": {"handle": target}})).unwrap();
+        h.frames(2);
+    };
+    let setup = |h: &Harness, key: &str| h.app.fieldcraft.panel.study().unwrap().setup.get(key).cloned();
+    let select = |h: &mut Harness, index: usize| {
+        h.app.session.selection = vec![Sel::Face { body: "Bar".into(), index, point: Vec3::ZERO }];
+        h.frames(2);
+    };
+
+    // With nothing selected the field waits for the next face; with one selected it takes that.
+    assert!(h.widget("None yet").is_some());
+    press(&mut h, "fieldcraft:setup:fixed");
+    assert!(h.widget("Click a face").is_some() && setup(&h, "fixed").is_none());
+    select(&mut h, left);
+    assert_eq!(setup(&h, "fixed"), Some(json!(name(&h, left))));
+    select(&mut h, right);
+    assert_eq!(setup(&h, "fixed"), Some(json!(name(&h, left))), "it waits no more");
+    press(&mut h, "fieldcraft:setup:loaded");
+    assert_eq!(setup(&h, "loaded"), Some(json!(name(&h, right))));
+    assert!(h.widget("Left end of Bar").is_some() && h.widget("Right end of Bar").is_some());
+
+    // A click shows the face; without its tick it is out and nothing is selected.
+    press(&mut h, "fieldcraft:setup:fixed");
+    assert!(matches!(h.app.session.selection.as_slice(), [Sel::Face { index, .. }] if *index == left));
+    assert_eq!(setup(&h, "loaded"), Some(json!(name(&h, right))));
+    press(&mut h, "fieldcraft:setup:fixed:given");
+    assert!(setup(&h, "fixed").is_none() && h.app.session.selection.is_empty());
+
+    // A twentieth of the diagonal; a size of one's own takes its place.
+    assert!(h.widget("≈ 5.2 mm").is_some());
+    h.app.fieldcraft.panel.fill(json!({"detail": "fine"}));
+    h.frames(2);
+    assert!(h.widget("≈ 3.5 mm").is_some());
+    h.app.fieldcraft.panel.fill(json!({"size": 4}));
+    h.frames(2);
+    assert!(rect_of("fieldcraft:detail:size").is_none());
 }
 
 /// The ribbon's face buttons take the face selected in the view, and the browser that was hidden

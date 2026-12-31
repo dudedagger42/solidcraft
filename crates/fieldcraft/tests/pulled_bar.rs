@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use fieldcraft_library::geometry::FaceSurface;
 use serde_json::json;
-use solidcraft_fieldcraft::{Design, Job, SIMULATIONS, Stage, Study, Task, hand_over, worker};
+use solidcraft_fieldcraft::{Design, Job, SIMULATIONS, Stage, Study, Task, cell_size, hand_over, worker};
 
 const LENGTH: f64 = 100.0;
 const SIDE: f64 = 20.0;
@@ -133,6 +133,31 @@ fn what_the_stretch_lacks_comes_from_the_held_end() {
         lacks
     });
     assert!(lacks[0] > 0.0 && lacks.iter().all(|l| (l - lacks[0]).abs() < 0.1 * lacks[0]), "{lacks:?}");
+}
+
+/// The detail's size is the one solved with, an own size goes before it, and the normal one is
+/// FieldCraft's: a twentieth of the bar's diagonal.
+#[test]
+fn the_detail_decides_how_large_the_cells_are() {
+    let (design, fixed, loaded) = bar();
+    let normal = (LENGTH * LENGTH + 2.0 * SIDE * SIDE).sqrt() / 20.0;
+    for simulation in SIMULATIONS.iter().filter(|s| s.form().iter().any(|field| field.key == "size")) {
+        let asked = |detail: &str, own: Option<f64>| {
+            let mut study = study(&fixed, &loaded);
+            study.setup.extend([("heated".to_owned(), json!(fixed)), ("power".to_owned(), json!(5))]);
+            study.setup.insert("detail".into(), json!(detail));
+            study.setup.insert("size".into(), json!(own));
+            let steps = simulation.steps(&design, &study.setup).unwrap();
+            let given = steps.iter().find_map(|(_, p)| p.get("cell_size").or(p.get("size")).cloned()).map(|size| size.as_f64().unwrap());
+            (cell_size(&design, &study.setup).unwrap(), given)
+        };
+        assert!((asked("normal", None).0 - normal).abs() < 1e-9 && asked("normal", None).1.is_none(), "{}", simulation.id());
+        for (detail, share) in [("rough", 1.5), ("fine", 2.0 / 3.0)] {
+            let (said, given) = asked(detail, None);
+            assert!((said - share * normal).abs() < 1e-9 && given == Some(said), "{}: {said}, {given:?}", simulation.id());
+        }
+        assert_eq!(asked("fine", Some(7.0)), (7.0, Some(7.0)));
+    }
 }
 
 #[test]

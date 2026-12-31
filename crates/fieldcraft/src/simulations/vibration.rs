@@ -1,11 +1,11 @@
 //! At which frequencies a part held at one face rings, and how it moves then.
 use fieldcraft_library::engine::Session;
 use fieldcraft_library::engine::results::{Field as ResultField, Kind};
-use fieldcraft_library::engine::schema::{self, Collection, Dim, Field, Side3};
+use fieldcraft_library::engine::schema::{self, Collection, Field, Side3};
 use serde_json::{Map, Value, json};
 
 use super::static_stress::MATERIALS;
-use super::{AirSide, Show, Shown, Simulation, Step, gone, mesh, part, text};
+use super::{AirSide, Show, Shown, Simulation, Step, detail, gone, mesh, own_size, part, text};
 use crate::{Design, Number};
 
 pub(super) struct Vibration;
@@ -17,9 +17,8 @@ static FORM: &[Field] = &[
     schema::choice("material", "Material", MATERIALS).def("\"EN10025-S235\"").req(),
     schema::topology("fixed", "Fixed face", Side3::Face, "body").help("This face cannot move or turn.").req(),
     schema::int("modes", "Frequencies", 1, 20).help("How many to find, the lowest first.").def("6").req(),
-    schema::above_zero("size", "Element size", Dim::Length)
-        .help("Smaller elements give more accurate frequencies and take longer.")
-        .hint("1/25 of the body"),
+    detail(),
+    own_size(),
 ];
 
 impl Simulation for Vibration {
@@ -47,8 +46,8 @@ impl Simulation for Vibration {
         vec![text(setup, "body").to_owned()]
     }
 
-    fn steps(&self, _design: &Design, setup: &Map<String, Value>) -> Result<Vec<Step>, String> {
-        let mut out = vec![mesh(setup)];
+    fn steps(&self, design: &Design, setup: &Map<String, Value>) -> Result<Vec<Step>, String> {
+        let mut out = vec![mesh(design, setup)];
         out.extend(part(setup, &[("fixed", vec![text(setup, "fixed")])]));
         out.extend([
             ("model.boundary_condition.create", json!({"name": "fixed", "type": "fixed", "target": {"set": "fixed"}})),

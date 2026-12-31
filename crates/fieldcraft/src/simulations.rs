@@ -7,7 +7,7 @@ use fieldcraft_library::engine::results::Field as ResultField;
 use fieldcraft_library::geometry::tagged_mesh::TaggedSurface;
 use serde_json::{Map, Value, json};
 
-use crate::schema::Field;
+use crate::schema::{self, Dim, Field};
 use crate::{Design, Number, Outcome, Study, task};
 
 pub(crate) use air::settled;
@@ -156,11 +156,48 @@ fn gone(design: &Design, setup: &Map<String, Value>, keys: &[(&str, &str)]) -> V
     out
 }
 
+/// How finely a body is divided: the choice for a program, for a person, and the size of its cells
+/// as a share of the normal size.
+pub const DETAIL: [(&str, &str, f64); 3] = [("rough", "Rough", 1.5), ("normal", "Normal", 1.0), ("fine", "Fine", 2.0 / 3.0)];
+const DETAIL_CHOICES: &[(&str, &str)] = &[(DETAIL[0].0, DETAIL[0].1), (DETAIL[1].0, DETAIL[1].1), (DETAIL[2].0, DETAIL[2].1)];
+/// Cells along the diagonal of a body's box when no size is given: FieldCraft's own default, of the
+/// grid and of the mesh of tetrahedra.
+const NORMAL_CELLS: f64 = 20.0;
+
+const fn detail() -> Field {
+    schema::choice("detail", "Detail", DETAIL_CHOICES)
+        .help("How small the pieces are that the part is divided in. Finer is more accurate and takes several times as long.")
+        .def("\"normal\"")
+}
+
+const fn own_size() -> Field {
+    schema::above_zero("size", "Own size", Dim::Length).help("The size of the pieces, in place of the detail's.").hint("that of the detail")
+}
+
+/// The size of the cells the setup's body is divided in, in mm: about, as they are smaller at thin
+/// and round places. `None` without a body or for a setup that has no such choice.
+pub fn cell_size(design: &Design, setup: &Map<String, Value>) -> Option<f64> {
+    if let Some(own) = setup.get("size").filter(|v| !v.is_null()) {
+        return own.as_f64();
+    }
+    let share = DETAIL.iter().find(|(id, ..)| *id == text(setup, "detail")).map_or(1.0, |d| d.2);
+    Some(design.body(text(setup, "body"))?.size().ok()? / NORMAL_CELLS * share)
+}
+
+/// The size to solve with; `None` leaves the normal one to FieldCraft.
+fn asked_size(design: &Design, setup: &Map<String, Value>) -> Option<Value> {
+    match setup.get("size").filter(|v| !v.is_null()) {
+        Some(own) => Some(own.clone()),
+        None if matches!(text(setup, "detail"), "" | "normal") => None,
+        None => cell_size(design, setup).map(Value::from),
+    }
+}
+
 /// A mesh of tetrahedra for the body, as fine as the setup asks.
-fn mesh(setup: &Map<String, Value>) -> Step {
+fn mesh(design: &Design, setup: &Map<String, Value>) -> Step {
     let mut mesh = json!({"body": text(setup, "body"), "order": "quadratic"});
-    if let Some(size) = setup.get("size").filter(|v| !v.is_null()) {
-        mesh["size"] = size.clone();
+    if let Some(size) = asked_size(design, setup) {
+        mesh["size"] = size;
     }
     ("mesh.tet.generate", mesh)
 }

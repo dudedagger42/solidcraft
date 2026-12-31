@@ -6,7 +6,7 @@ use fieldcraft_library::engine::results::{Field as ResultField, Kind, Pick};
 use fieldcraft_library::engine::schema::{self, Collection, Dim, Field, Side3};
 use serde_json::{Map, Value, json};
 
-use super::{AirSide, Show, Shown, Simulation, Step, gone, mesh, part, text};
+use super::{AirSide, Show, Shown, Simulation, Step, detail, gone, mesh, own_size, part, text};
 use crate::{Design, Number};
 
 pub(super) struct Heat;
@@ -49,9 +49,8 @@ static FORM: &[Field] = &[
         .def("\"still_air\"")
         .req(),
     schema::above_zero("coefficient", "Own value (W/(m²·K))", Dim::None).help("In place of the cooling's value.").hint("that of the cooling"),
-    schema::above_zero("size", "Element size", Dim::Length)
-        .help("Smaller elements follow thin fins better and take longer.")
-        .hint("1/25 of the body"),
+    detail(),
+    own_size(),
 ];
 
 /// The coefficient used, in W/(m²·K).
@@ -114,7 +113,7 @@ impl Simulation for Heat {
         let faces = design.body(body).map(|shape| shape.faces()).unwrap_or_default();
         let cooled = faces.iter().map(|f| f.name.as_str()).filter(|name| *name != heated).collect();
         let film = coefficient(setup);
-        let mut out = vec![mesh(setup)];
+        let mut out = vec![mesh(design, setup)];
         out.extend(part(setup, &[("heated", vec![heated]), ("cooled", cooled)]));
         out.push(("model.load.create", json!({"name": HEAT, "type": "surface_flux", "set": "heated", "flux": {"value": flux, "unit": "W/m²"}})));
         for (step, times) in [(LESS, 0.5), (MORE, 2.0), (STEP, 1.0)] {

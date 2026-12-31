@@ -5,6 +5,7 @@
 //! Nothing here runs before the workspace is first opened.
 mod colours;
 mod commands;
+mod faces;
 mod panel;
 mod ribbon;
 #[cfg(test)]
@@ -53,6 +54,10 @@ pub(crate) struct State {
     plain: bool,
     /// The highest value is marked in the view.
     mark: bool,
+    /// The face whose field in the panel the pointer is on, lit in the view.
+    lit: Vec<Sel>,
+    /// The panel was drawn since the workspace's last frame: what is lit is of now.
+    panel_drawn: bool,
     /// The results given when the workspace was last drawn.
     seen: u64,
     /// Whether the browser, whose place the panel has, was hidden before.
@@ -86,6 +91,7 @@ pub(crate) fn leave(app: &mut SolveApp) {
         app.ui.show_browser = false;
     }
     app.fieldcraft.painted = None;
+    app.fieldcraft.lit.clear();
     if !app.fieldcraft.panel.busy() {
         app.fieldcraft.handed = None;
     }
@@ -106,6 +112,10 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
         return;
     }
     hand_over_changes(app);
+    if !std::mem::take(&mut app.fieldcraft.panel_drawn) && !app.fieldcraft.lit.is_empty() {
+        app.fieldcraft.lit.clear();
+        ctx.request_repaint();
+    }
     app.fieldcraft.panel.listen();
     // The person who waits for a solve sees what came out.
     let given = app.fieldcraft.panel.results_given();
@@ -119,11 +129,17 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
 /// The panel at the browser's place.
 fn panel_contents(app: &mut SolveApp, ui: &mut egui::Ui) {
     hand_over_changes(app);
-    let picks = picks(app);
+    let view = faces::view(app);
     let State { panel, handed, .. } = &mut app.fieldcraft;
     if let Some(handed) = handed {
-        panel.show(ui, handed.design.as_ref().map_err(String::as_str), &picks);
+        let wish = panel.show(ui, handed.design.as_ref().map_err(String::as_str), &view);
+        faces::grant(app, ui.ctx(), wish);
     }
+}
+
+/// What to light up in the view beside the selection.
+pub(crate) fn lit(app: &SolveApp) -> &[Sel] {
+    &app.fieldcraft.lit
 }
 
 /// A ring in the view where the shown field is highest, with its value. It may be on the side turned

@@ -1,6 +1,6 @@
 //! The workspace's ribbon. It is made from the list of simulations, the form of the one that is set
 //! up and the fields of the result: a new simulation needs nothing here.
-use solidcraft_fieldcraft::schema::{Field, Kind, Side3};
+use solidcraft_fieldcraft::schema::Field;
 use solidcraft_fieldcraft::{SIMULATIONS, find};
 
 use crate::SolveApp;
@@ -38,7 +38,7 @@ fn button(id: String, label: &str, icon: &'static str, tip: &str) -> Button {
 
 /// The fields of the form that name a face.
 fn faces(form: &'static [Field]) -> impl Iterator<Item = &'static Field> {
-    form.iter().filter(|field| matches!(field.kind, Kind::Topology { entity: Side3::Face, .. }))
+    form.iter().filter(|field| super::faces::names_a_face(field))
 }
 
 fn tabs(app: &SolveApp) -> Vec<Tab> {
