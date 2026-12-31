@@ -2796,7 +2796,9 @@ fn app_quit(app: &mut SolveApp, ctx: &egui::Context, q: params::Quit) -> Outcome
     {
         return err(e);
     }
-    // `force`: quit without asking about unsaved designs.
+    // `force`: quit without asking about unsaved designs, or about what an add-in would lose. The
+    // reply names the latter, since nothing else tells the caller of it.
+    let lost = if q.force { crate::addins::unsaved(app) } else { Vec::new() };
     if q.force {
         if !q.ask {
             // An explicit noninteractive discard also drops the recovery copies at shutdown.
@@ -2821,9 +2823,11 @@ fn app_quit(app: &mut SolveApp, ctx: &egui::Context, q: params::Quit) -> Outcome
     if app.ready_to_quit() {
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
-    ok(
-        json!({"quitting": app.quit_requested, "asking": app.docs.closing.is_some() || app.docs.closing_busy.is_some() || app.docs.quitting.is_some()}),
-    )
+    let mut reply = json!({"quitting": app.quit_requested, "asking": app.docs.closing.is_some() || app.docs.closing_busy.is_some() || app.docs.quitting.is_some()});
+    if !lost.is_empty() {
+        reply["addins_lost"] = json!(lost);
+    }
+    ok(reply)
 }
 
 /// `ui.camera`: the viewport's orbit camera (`target`, `yaw`, `pitch`, `roll` in radians,

@@ -770,10 +770,13 @@ pub fn tool_definitions_with(opts: Options) -> Vec<Value> {
         tool(
             "quit_app",
             "Quit the app",
-            "Quit the desktop app cleanly (so the next start does not offer crash recovery). `force: true` quits even with unsaved designs; \
-             otherwise a design with unsaved changes is refused and named. Programmatic calls never open a \"save changes?\" dialog. Needs the \
+            "Quit the desktop app cleanly (so the next start does not offer crash recovery). `force: true` quits even with unsaved designs and \
+             drops unsaved work in add-ins too (`addins_lost` in the reply names it); otherwise a design or add-in with unsaved work is refused and named. Programmatic calls never open a \"save changes?\" dialog. Needs the \
              desktop app: headless returns an error. External MCP clients only; not available in the in-app Assistant.",
-            object(json!({"force": {"type": "boolean", "description": "Quit even with unsaved designs (refused otherwise, naming them)"}}), &[]),
+            object(
+                json!({"force": {"type": "boolean", "description": "Quit even with unsaved designs or unsaved work in add-ins, which is lost (refused otherwise, naming them)"}}),
+                &[],
+            ),
             Effect::Replaces,
         ),
         tool(

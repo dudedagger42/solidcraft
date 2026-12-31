@@ -7532,6 +7532,7 @@ impl crate::backend::Backend for AppTools {
         self.calls.push((method.to_string(), params.clone()));
         match method {
             "ui.documents" => Ok(json!({"documents": [{"name": "A", "active": true, "unsaved": false}], "active_index": 0})),
+            "app.quit" if params["force"] == true => Ok(json!({"quitting": true, "addins_lost": ["Mill: Part.nc is not saved."]})),
             "app.quit" => Ok(json!({"quitting": true})),
             "ui.prefs" => Ok(json!({"default_units": "mm", "theme": "dark", "plugin_grants": {"gears": ["/data"]}, "graphics_backend": "gl"})),
             "ui.agent_cursor" => Ok(json!({"show": true, "speed": 2.0, "follow_camera": false})),
@@ -7607,9 +7608,13 @@ fn quit_app_bridges_to_app_quit() {
     assert_eq!(app_methods(&b), ["app.quit"]);
     assert_eq!(b.calls[0].1, json!({"ask": false}));
 
-    let (b, _r, is_err) = app_tool("quit_app", json!({"force": true}));
+    let (b, r, is_err) = app_tool("quit_app", json!({"force": true}));
     assert!(!is_err);
     assert_eq!(b.calls[0].1, json!({"force": true, "ask": false}));
+    assert!(r["content"][0]["text"].as_str().unwrap().contains("Part.nc"), "what an add-in lost is passed on: {r}");
+    let tools = crate::tools::tool_definitions_with(crate::Options::default());
+    let quit = tools.iter().find(|t| t["name"] == "quit_app").unwrap();
+    assert!(quit["description"].as_str().unwrap().contains("unsaved work in add-ins"), "{quit}");
 }
 
 /// #3704: `preferences` reads with no arguments and passes allowed settings straight to ui.prefs;
