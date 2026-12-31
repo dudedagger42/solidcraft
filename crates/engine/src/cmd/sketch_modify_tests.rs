@@ -2455,6 +2455,60 @@ fn configuration_rows_with_other_fillet_radii_keep_an_undimensioned_outline() {
     }
 }
 
+/// The labels of the angles beside a fillet stay where they were put when its radius changes, by
+/// parameter and by configuration row (#33363, #44833): that of the rounded corner, and one between
+/// two nearly parallel lines that cross 1500 mm away, where the least tilt takes the crossing far.
+#[test]
+fn a_fillet_radius_edit_keeps_the_labels_of_the_angles_beside_it() {
+    let places = [Vec2::new(80.0, 40.0), Vec2::new(52.0, -12.0)];
+    for by_row in [false, true] {
+        let mut s = Session::default();
+        run(&mut s, "parameters.add", json!({"name": "R", "expression": "10 mm", "unit": "mm"}));
+        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "S"}));
+        run(&mut s, "sketch.line", json!({"closed": true, "points": [[0, 0], [100, 0], [104, 60], [0, 60]], "infer": false}));
+        run(&mut s, "sketch.fillet", json!({"point": "l2.end", "radius": "R"}));
+        for (lines, at) in [["l2", "l3"], ["l4", "l2"]].into_iter().zip(places) {
+            run(&mut s, "sketch.dimension", json!({"entities": [lines[0], lines[1]], "type": "angle", "text_at": [at.x, at.y]}));
+        }
+        let id = s.active_sketch.unwrap();
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"distance": 5, "name": "Plate", "body_name": "Plate"}));
+        if by_row {
+            run(&mut s, "config.configure", json!({"params": ["R"]}));
+            run(&mut s, "config.row", json!({"name": "Small", "values": {"param:R": "6 mm"}}));
+        }
+        for (row, r) in [("Small", 6.0), ("Default", 10.0), ("Small", 6.0)] {
+            if by_row {
+                run(&mut s, "config.activate", json!({"row": row}));
+            } else {
+                run(&mut s, "parameters.change", json!({"name": "R", "expression": format!("{r} mm")}));
+            }
+            // The corner has atan(60 / 4): what a round takes off it is r² (cot(w/2) - (π - w)/2).
+            let w = 15.0_f64.det_atan();
+            let drawn = 5.0 * (6120.0 - r * r * (1.0 / (0.5 * w).det_tan() - 0.5 * (std::f64::consts::PI - w)));
+            let volume = run(&mut s, "inspect.measure", json!({}))["total"]["volume_mm3"].as_f64().unwrap();
+            assert!((volume - drawn).abs() < 1e-3, "by row {by_row}, {r} mm: {volume} mm³, drawn {drawn}");
+            let state = s.model.state();
+            let sk = &state.sketch(id).unwrap().sketch;
+            let labels: Vec<Vec2> = sk
+                .constraints
+                .iter()
+                .filter(|c| matches!(c.kind, ConstraintKind::Angle { .. }))
+                .map(|c| {
+                    let Some(solidcraft_sketch::DimFrame::Angular { vertex, .. }) = solidcraft_sketch::dim_frame(sk, &c.kind) else {
+                        panic!("no frame")
+                    };
+                    vertex + c.text.unwrap()
+                })
+                .collect();
+            assert_eq!(labels.len(), 2);
+            for (is, at) in labels.iter().zip(places) {
+                assert!(is.dist(at) < 1e-6, "by row {by_row}, {r} mm: the label put at {at:?} is at {is:?}");
+            }
+        }
+    }
+}
+
 /// The outline also stays when a line beside the fillet has a length: one given to the sharp corner
 /// before the fillet, or one of the straight part that follows the radius. By parameter and by
 /// configuration row (#33363, #40731).
