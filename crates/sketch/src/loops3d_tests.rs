@@ -182,14 +182,39 @@ fn a_flat_cell_the_planar_search_does_not_list_is_here() {
     let ci = sk.add_curve(CurveKind::Arc { c, a, b }, None).unwrap();
     let arc = sk.curves[ci].id.clone();
     sk.wires.push(wire("w1", &[v(0.0, 0.0, 0.0), v(20.0, 0.0, 0.0)]));
-    let half = vec![arc, "w1".into()];
+    let half = vec![arc.clone(), "w1".into()];
     assert!(find_planar_3d_profiles(&sk, Plane::XY).is_empty());
     assert_eq!(loops(&sk), [half.clone()]);
     let far = [v(20.0, 0.0, 0.0), v(20.0, -20.0, 6.0), v(0.0, -20.0, 1.0), v(0.0, 0.0, 0.0)];
     for (k, p) in far.windows(2).enumerate() {
         sk.wires.push(wire(&format!("q{k}"), p));
     }
-    assert_eq!(loops(&sk), [half, vec!["w1".into(), "q0".into(), "q1".into(), "q2".into()]]);
+    // The quad is there with the line and with the arc.
+    let quad = [vec![arc, "q2".into(), "q1".into(), "q0".into()], vec!["w1".into(), "q0".into(), "q1".into(), "q2".into()]];
+    assert_eq!(loops(&sk), [half.clone(), quad[0].clone(), quad[1].clone()]);
+    // With a flat square on that line instead, in the same plane, the half circle is still there.
+    for w in &mut sk.wires[1..] {
+        for p in &mut w.pts {
+            p.z = 0.0;
+        }
+    }
+    assert_eq!(find_planar_3d_profiles(&sk, Plane::XY).len(), 1);
+    assert_eq!(loops(&sk), [half, quad[0].clone()]);
+}
+
+#[test]
+fn a_curve_drawn_over_another_in_a_network_is_no_side_of_its_own() {
+    // The skew quad with a bent first side, a triangle on its second, and the bent side again, back.
+    let [a, b, c] = [v(0.0, 0.0, 0.0), v(20.0, 0.0, 4.0), v(20.0, 20.0, 0.0)];
+    let mut sk = lines(&[a, b, c, v(0.0, 20.0, 4.0)]);
+    let bent = [a, v(10.0, -5.0, 3.0), b];
+    sk.wires[0].pts = bent.to_vec();
+    sk.wires.push(wire("t1", &[b, v(30.0, 10.0, 9.0)]));
+    sk.wires.push(wire("t2", &[v(30.0, 10.0, 9.0), c]));
+    let once = loops(&sk);
+    assert_eq!(once, vec![vec!["w1", "w2", "w3", "w4"]]);
+    sk.wires.push(wire("again", &[bent[2], bent[1], bent[0]]));
+    assert_eq!(loops(&sk), once);
 }
 
 #[test]

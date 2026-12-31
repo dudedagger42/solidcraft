@@ -43,6 +43,9 @@ pub fn loop_cells(
             sides.entry((a.min(b), a.max(b))).or_default().push(i);
         }
     }
+    if loops.len() > most_loops {
+        return None;
+    }
     for side in sides.values() {
         for (k, &i) in side.iter().enumerate() {
             loops.extend(side.iter().skip(k + 1).map(|&j| vec![i, j]));
@@ -421,6 +424,7 @@ mod tests {
         let links = [(0, 1), (1, 2), (2, 0)];
         assert_eq!(loop_cells(&links, 2, 10), None);
         assert_eq!(loop_cells(&links, 3, 0), None);
+        assert_eq!(loop_cells(&[(0, 0), (1, 1)], 2, 1), None);
         assert_eq!(loop_cells(&links, 3, 1), Some(vec![vec![0, 1, 2]]));
     }
 }

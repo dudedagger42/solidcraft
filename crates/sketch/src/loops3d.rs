@@ -10,8 +10,9 @@
 //! curves is one loop. In a piece where three or more meet at a node, a network of wires, the loops
 //! are its cells ([`loop_cells`]): those not put together from loops of fewer curves (#45610). They
 //! are listed after the loops that stand alone. A cell in the plane of a planar loop that shares a
-//! curve with it is left to the planar search: other curves divide it there. A network of more than
-//! [`NETWORK_CURVES`] curves or [`NETWORK_CELLS`] cells lists none.
+//! curve with it is left to the planar search, since other curves divide it there; one with an arc
+//! or a spline of the sketch itself is listed all the same, since that search doesn't take those. A
+//! network of more than [`NETWORK_CURVES`] curves or [`NETWORK_CELLS`] cells lists none.
 //!
 //! A loop needs a 3D curve (one of the sketch's own curves only is a 2D profile), and a loop the
 //! planar search already lists (as its outer loop) is not listed again; nor is one that crosses
@@ -142,6 +143,17 @@ struct Link {
     straight: bool,
     /// Control points whose hull holds the curve, where it is known by such.
     hull: Option<Vec<[f64; 3]>>,
+}
+
+impl Link {
+    /// Whether it runs along `other`, which joins the same two nodes: both are lines, or their
+    /// control points are the same, in either order.
+    fn runs_over(&self, other: &Link) -> bool {
+        let (Some(own), Some(theirs)) = (&self.hull, &other.hull) else { return self.straight && other.straight };
+        let near = |(p, q): (&[f64; 3], &[f64; 3])| Vec3::from(*p).dist(Vec3::from(*q)) <= MERGE_TOL;
+        let same = own.len() == theirs.len() && (own.iter().zip(theirs).all(near) || own.iter().zip(theirs.iter().rev()).all(near));
+        same || (self.straight && other.straight)
+    }
 }
 
 /// Control points whose hull holds the 3D curve `w`: a drawn arc's or spline's own, a linked
@@ -297,7 +309,7 @@ pub(crate) fn find_spatial_3d_loops(sk: &Sketch, plane: Plane, planar: &[Profile
                     && farthest_from_plane(p.plane.origin, p.plane.normal(), points.iter().map(|&q| q.into()))
                         .is_some_and(|(far, ..)| far <= 2.0 * MERGE_TOL)
             };
-            hulls_along_one_line(&points, MERGE_TOL) || (network && planar.iter().any(divided))
+            hulls_along_one_line(&points, MERGE_TOL) || (network && of.iter().all(|l| l.wire || l.straight) && planar.iter().any(divided))
         }) {
             return None;
         }
@@ -340,10 +352,18 @@ pub(crate) fn find_spatial_3d_loops(sk: &Sketch, plane: Plane, planar: &[Profile
         // One loop when every node of the piece joins exactly two curve ends, a network when not.
         let simple = piece.iter().all(|&i| links.get(i).is_some_and(|l| joins.get(l.a) == Some(&2) && joins.get(l.b) == Some(&2)));
         if !simple {
-            // A line drawn over another between the same ends is that side once more, not another.
-            let mut drawn = HashSet::new();
+            // A curve drawn over another is that side once more, not another.
+            let mut drawn: HashMap<(usize, usize), Vec<&Link>> = HashMap::new();
             piece.sort_unstable();
-            piece.retain(|&i| links.get(i).is_some_and(|l| !l.straight || drawn.insert((l.a.min(l.b), l.a.max(l.b)))));
+            piece.retain(|&i| {
+                let Some(l) = links.get(i) else { return false };
+                let beside = drawn.entry((l.a.min(l.b), l.a.max(l.b))).or_default();
+                let new = !beside.iter().any(|other| l.runs_over(other));
+                if new {
+                    beside.push(l);
+                }
+                new
+            });
             let ends: Vec<(usize, usize)> = piece.iter().filter_map(|&i| links.get(i).map(|l| (l.a, l.b))).collect();
             for cell in loop_cells(&ends, NETWORK_CURVES, NETWORK_CELLS).unwrap_or_default() {
                 let order: Vec<usize> = cell.iter().filter_map(|&k| piece.get(k).copied()).collect();
