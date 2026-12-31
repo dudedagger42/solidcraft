@@ -3061,8 +3061,9 @@ impl SolveApp {
                 "view.fit" if self.session.forms_prototype.is_some() => forms_prototype::fit(self),
                 "view.home" if self.session.forms_prototype.is_some() => forms_prototype::home(self),
                 // A drawing inserted with curves kept as drawn that the curve check refuses says so,
-                // as other imports' warnings do (#16190).
-                "sketch.insert_svg" | "sketch.insert_dxf" => {
+                // as other imports' warnings do (#16190), and so does an image placed without the text
+                // of its SVG (#45609).
+                "sketch.insert_svg" | "sketch.insert_dxf" | "canvas.insert" | "canvas.decal" => {
                     timeline::keep_warnings(self, v);
                     if let Some(w) = v.get("warnings").and_then(Value::as_array).filter(|w| !w.is_empty()) {
                         use i18n::LocaleNames as _;
