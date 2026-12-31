@@ -90,6 +90,8 @@ pub fn listed(item: &str) -> bool {
     match item {
         "install_cli" => cfg!(target_os = "macos"),
         "updates" => !crate::update::STORE_BUILD,
+        // The entry in the AI apps belongs to the installed SolidCraft, not to a modified build beside it.
+        "connect" => crate::issue_report::OWN_ISSUES.is_none(),
         _ => true,
     }
 }
@@ -121,7 +123,7 @@ pub fn run(app: &mut SolveApp, ctx: &egui::Context, item: &str) {
             app.keymap.open = true;
         }
         "crashes" => crate::crash_ui::open(app),
-        "connect" => app.help.connect = Some(connect_view(None)),
+        "connect" if listed("connect") => app.help.connect = Some(connect_view(None)),
         "install_cli" => {
             let (msg, error) = crate::cli_link::install_from_menu();
             app.set_status(msg, error);

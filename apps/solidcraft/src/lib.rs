@@ -70,6 +70,7 @@ mod winit_pointers;
 mod x11_pointers;
 
 use solidcraft_engine::{Session, io};
+use solidcraft_ui_egui::issue_report::OWN_ISSUES;
 use solidcraft_ui_egui::recovery_ui::Startup;
 use solidcraft_ui_egui::save_job::SaveAsEnd;
 use solidcraft_ui_egui::starting::{Poll, Worker};
@@ -547,7 +548,10 @@ impl eframe::App for App {
                 }
                 // Automation runs (a control port was asked for) leave the user's AI apps alone.
                 if !self.take_focus_unwanted {
-                    solidcraft_ui_egui::ai_connect::begin(&mut self.solve);
+                    // Nor does a build with an issues page of its own: the entry is the installed one's.
+                    if OWN_ISSUES.is_none() {
+                        solidcraft_ui_egui::ai_connect::begin(&mut self.solve);
+                    }
                     solidcraft_ui_egui::agent_chat::begin(&mut self.solve);
                 }
                 if !self.setup.settled() {
@@ -1517,13 +1521,14 @@ fn services(cc: &eframe::CreationContext<'_>, native_window: Option<&winit::wind
         browser_files: None,
         agent_http: Some(std::sync::Arc::new(agent_http)),
         agent_http_stream: Some(std::sync::Arc::new(agent_http_stream)),
-        secrets: Some(std::sync::Arc::new(Keychain("SolidCraft agent chat"))),
+        secrets: Some(std::sync::Arc::new(Keychain(if OWN_ISSUES.is_none() { "SolidCraft agent chat" } else { "SolidCraft agent chat (own build)" }))),
         // A build with an issues page of its own files nothing on the project's ticket server.
-        tickets_http: solidcraft_ui_egui::issue_report::OWN_ISSUES
+        tickets_http: OWN_ISSUES
             .is_none()
             .then(|| std::sync::Arc::new(tickets_http) as solidcraft_ui_egui::tickets::Http),
         #[cfg(feature = "usage-stats")]
-        usage_http: Some(std::sync::Arc::new(usage_http)),
+        // Nor does it count as the project's in the usage statistics.
+        usage_http: OWN_ISSUES.is_none().then(|| std::sync::Arc::new(usage_http) as solidcraft_ui_egui::tickets::Http),
         ticket_secrets: Some(std::sync::Arc::new(Keychain("SolidCraft tickets"))),
         show_in_folder: Some(Box::new(open_with::show_in_folder)),
         open_path: Some(Box::new(open_with::open_with_default_app)),

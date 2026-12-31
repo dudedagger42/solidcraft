@@ -612,6 +612,11 @@ fn names_nothing_private(app: &SolveApp, dialog: Option<&dialogs::Dialog>) -> St
 
 /// Read-only context excludes whole documents, sketch geometry and imported file contents.
 pub fn draft_for(app: &SolveApp, dialog: Option<&dialogs::Dialog>, error: Option<&str>) -> Draft {
+    draft_on(app, dialog, error, OWN_ISSUES.is_some())
+}
+
+/// [`draft_for`]; `own`: for a build's own issues page.
+fn draft_on(app: &SolveApp, dialog: Option<&dialogs::Dialog>, error: Option<&str>, own: bool) -> Draft {
     let mut context = String::new();
     let label = dialog.map(dialogs::report_title).unwrap_or_else(|| crate::mouse_gesture::Studio::of(app).label().into());
     if let Some(d) = dialog {
@@ -666,7 +671,7 @@ pub fn draft_for(app: &SolveApp, dialog: Option<&dialogs::Dialog>, error: Option
         app.session.revision,
         block(&debug(&app.cam, 1500))
     );
-    if OWN_ISSUES.is_some() {
+    if own {
         body = names_nothing_private(app, dialog);
     }
     if body.len() > MAX_BODY {
@@ -694,6 +699,12 @@ pub fn draft_for(app: &SolveApp, dialog: Option<&dialogs::Dialog>, error: Option
 /// A draft from a crash report (`solidcraft_engine::crash`): what happened, where, the command
 /// and how to replay it. The design stays on this computer; the draft says how to share it.
 pub fn crash_draft(report: &serde_json::Value) -> Draft {
+    crash_draft_on(report, OWN_ISSUES.is_some())
+}
+
+/// [`crash_draft`]; `own`: for a build's own issues page, where the command is its id alone, without
+/// the values it was given.
+fn crash_draft_on(report: &serde_json::Value, own: bool) -> Draft {
     use serde::Deserialize as _;
     use solidcraft_engine::crash::ProcessExit;
 
@@ -714,7 +725,13 @@ pub fn crash_draft(report: &serde_json::Value) -> Draft {
     let shared = solidcraft_engine::crash_share::for_draft(report);
     let command = shared.command.get("command").and_then(serde_json::Value::as_str);
     let command_text = json_context(&shared.command, 4000);
-    let command_text = if shared.replaced.is_empty() { command_text } else { format!("{command_text}\n{}", shared.replaced) };
+    let command_text = if own {
+        command.and_then(solidcraft_engine::find_command).map_or("(none recorded)", |spec| spec.id).to_owned()
+    } else if shared.replaced.is_empty() {
+        command_text
+    } else {
+        format!("{command_text}\n{}", shared.replaced)
+    };
     let recent: Vec<String> = report
         .get("recent_commands")
         .and_then(serde_json::Value::as_array)
@@ -1868,6 +1885,9 @@ mod tests {
             assert!(public_body.contains(retained), "{retained} is missing from {public_body}");
         }
         assert_eq!(report["command"]["params"]["path"], path);
+        // On a build's own issues page not even the values: the command's id alone.
+        let own = crash_draft_on(&report, true).report_body();
+        assert!(own.contains("## Command\n    solid.box") && !own.contains("length") && !own.contains("20"), "{own}");
 
         let ctx = crate::fonts::test_context();
         let (mut app, _, _, _) = ticket_app(true, None);
@@ -3938,8 +3958,11 @@ mod tests {
         }
         app.messages.push(&format!("Opened D:/{private}/part.sc"), false, crate::now_ms());
         let dialog = app.dialog.clone();
-        assert!(draft_for(&app, dialog.as_ref(), None).body.contains(private) || OWN_ISSUES.is_some(), "the sample holds the name");
-        let details = names_nothing_private(&app, dialog.as_ref());
+        let error = format!("could not write D:/{private}/part.step");
+        assert!(draft_on(&app, dialog.as_ref(), Some(&error), false).body.contains(private), "the sample holds the name");
+        let draft = draft_on(&app, dialog.as_ref(), Some(&error), true);
+        assert!(!draft.report_title().contains(private), "{}", draft.report_title());
+        let details = draft.report_body();
         assert!(!details.contains(private), "{details}");
         assert!(details.contains("SolidCraft ") && details.contains("Design: (") && !details.contains("Failing features: none"), "{details}");
     }
