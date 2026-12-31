@@ -311,6 +311,12 @@ impl Sketch {
                 return refuse(what, format!("`{}` uses", constraint.id));
             }
         }
+        // The 3D constraints name this sketch's curves and points by id.
+        for constraint in &self.wire_constraints {
+            if let Some(what) = constraint.kind.wires().into_iter().find_map(named) {
+                return refuse(what, format!("`{}` uses", constraint.id));
+            }
+        }
         for (index, curve) in self.curves.iter().enumerate() {
             if curves.contains(&index) {
                 continue;

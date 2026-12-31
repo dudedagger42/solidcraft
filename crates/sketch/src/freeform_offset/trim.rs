@@ -4049,6 +4049,30 @@ mod tests {
         }
     }
 
+    /// #31417: a 3D constraint names the curves and points of the sketch by id. One on a curve or a
+    /// corner the new distance removes refuses it, where the constraint was left on nothing.
+    #[test]
+    fn a_3d_constraint_on_a_slot_curve_or_corner_refuses_the_distance_that_removes_it() {
+        use crate::wire_solve::{Axis, WireConstraint, WireConstraintKind, WirePoint};
+        let sk = slot_offset(1.0);
+        let wall = slot_lines(&sk)[0].clone();
+        let floor = [Vec2::new(41.0, 9.0), Vec2::new(39.0, 9.0)];
+        let corner = sk.points.iter().find(|p| floor.iter().any(|at| p.pos.dist(*at) < 1e-6)).unwrap();
+        let corner = WirePoint { wire: corner.id.clone(), index: 0 };
+        for (kind, lost) in [
+            (WireConstraintKind::AlongAxis { line: wall.clone(), axis: Axis::Y }, format!("`{wall}`")),
+            (WireConstraintKind::Fix { p: corner.clone(), at: cad_values::Vec3::ZERO, exprs: None }, format!("point `{}`", corner.wire)),
+        ] {
+            let mut sk = sk.clone();
+            sk.wire_constraints.push(WireConstraint { id: "w1".into(), kind, param: None, driven: false, driven_param: None });
+            sk.constraints[0].kind.set_value(3.0);
+            let before = sk.clone();
+            let error = sk.refresh_offsets().unwrap_err().to_string();
+            assert!(error.contains(&format!("the offset loses {lost}, which `w1` uses")), "{error}");
+            assert_eq!(sk, before);
+        }
+    }
+
     /// A distance that keeps the slot open keeps every curve.
     #[test]
     fn a_slot_chain_offset_keeps_every_id_while_the_slot_stays_open() {
