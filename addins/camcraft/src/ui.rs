@@ -8,7 +8,7 @@ use craft_addin::{Value, node};
 
 use crate::app::{Page, State};
 use crate::demo::{NOTICE, STAGES};
-use crate::job::{Group, SETTINGS, Zero};
+use crate::job::{Group, SETTINGS, UNKNOWN, Zero};
 use crate::post::{Confirm, MACHINE};
 use crate::trouble::FROM_CAMCRAFT;
 
@@ -76,6 +76,7 @@ fn state_word(status: &str) -> &str {
         "never" => "Never generated",
         "ok" => "Up to date",
         "stale" => "Needs regenerate",
+        UNKNOWN => "Not known",
         "failed" => "Failed",
         "incomplete" => "Incomplete",
         "refused" | "blocked" => "Refused",
@@ -104,7 +105,7 @@ fn next(s: &State) -> (&'static str, Option<Page>) {
     let text = match &steps.pocket {
         None => "Next: pick the pocket's flat floor in the view, then press 2D Pocket.",
         Some(p) if !p.floor_is_current => "Next: pick the pocket's floor again, then press 2D Pocket.",
-        Some(p) if matches!(p.status.as_str(), "never" | "stale") => "Next: press Generate on the Actions tab.",
+        Some(p) if p.needs_generate() => "Next: press Generate on the Actions tab.",
         Some(_) => match &steps.checks {
             None => "Next: press Verify.",
             Some(c) if c.ok != Some(true) => "Next: look at the issues below the view. Post is off until Verify says ok.",
@@ -421,7 +422,7 @@ fn operation(s: &State) -> Value {
     let mut head = vec![node::readout("camcraft.operation/state/now", "State", state_word(&p.status))];
     if let Some(why) = s.job.before_generate(s.seen()) {
         head.push(node::body("camcraft.operation/state/next", why));
-    } else if matches!(p.status.as_str(), "never" | "stale") {
+    } else if p.needs_generate() {
         head.push(node::body(
             "camcraft.operation/state/next",
             "Press Generate on the Actions tab. It can be stopped in the list of running operations in the view.",

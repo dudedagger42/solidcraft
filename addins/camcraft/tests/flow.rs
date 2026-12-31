@@ -489,6 +489,46 @@ fn a_generate_that_takes_too_long_is_stopped_and_the_job_stays() {
     assert_eq!(b.status(), "never");
 }
 
+/// A CamCraft that is stuck has the only copy of the job, so nothing but the person's Restart ends it.
+#[test]
+fn a_camcraft_that_hangs_after_a_stop_keeps_the_job() {
+    // The look after the stop and the first try to save stay without an answer.
+    let mut b = Bench::new([Manner { on_generate: OnGenerate::Deaf(2), ..Manner::default() }]);
+    b.set_up();
+    b.state.job.session.answer_limit = std::time::Duration::from_millis(200);
+    b.state.generate_limit = std::time::Duration::ZERO;
+    let e = b.state.generate(&b.glass).unwrap_err();
+    assert!(text(&e).contains("stopped after") && text(&e).contains("does not answer"), "{e}");
+    let kept = |b: &Bench| {
+        assert!(b.state.job.session.is_running() && b.state.job.is_started(), "CamCraft and the job stay");
+        assert_eq!(b.glass.unsaved.borrow().as_deref(), Some("the job"));
+        assert_eq!(b.status(), "unknown");
+    };
+    kept(&b);
+    assert!(text(&b.state.verify(&b.glass).unwrap_err()).contains("Generate the toolpath first"), "what it has is not known");
+    assert!(text(&b.state.save(&b.glass, FileParam::default()).unwrap_err()).contains("does not answer"));
+    kept(&b);
+    // It is back, and the job with it.
+    b.state.save(&b.glass, FileParam::default()).unwrap();
+    assert!(b.dir.join("job.cc").exists() && b.log.names().iter().filter(|n| *n == "(start)").count() == 1);
+    b.state.generate_limit = std::time::Duration::from_secs(60);
+    b.state.generate(&b.glass).unwrap();
+    assert_eq!(b.status(), "ok");
+
+    // One that never comes back, stopped by the person, ends only with Restart.
+    let mut b = Bench::new([Manner { on_generate: OnGenerate::Deaf(u32::MAX), ..Manner::default() }]);
+    b.set_up();
+    b.state.job.session.answer_limit = std::time::Duration::from_millis(200);
+    b.glass.stop_after.set(b.glass.looks.get() + 2);
+    assert_eq!(b.state.generate(&b.glass).unwrap_err(), Trouble::Stopped);
+    kept(&b);
+    assert!(b.panel(ui::JOB).contains("does not answer"));
+    b.state.open_restart(&b.glass).unwrap();
+    kept(&b);
+    b.go();
+    assert_eq!(b.log.names().iter().filter(|n| *n == "(start)").count(), 2);
+}
+
 #[test]
 fn a_verify_that_is_not_ok_keeps_post_shut() {
     let mut b = Bench::new([Manner { not_ok: true, ..Manner::default() }]);

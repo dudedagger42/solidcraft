@@ -52,8 +52,8 @@ workspace can be looked at without CamCraft. It is marked "Demo", starts nothing
 - One unturned part, one box stock, one end mill, one pocket.
 - The toolpath is a picture only. Drill cycles and tilted moves are refused, not left out.
 - Generate shows in the list of running operations in the view, with an X that stops it. After an hour it is stopped.
-- After Stop, CamCraft may need a moment before it takes the next Generate; it says so itself. If it stays
-  busy, use Restart CamCraft.
+- After Stop, CamCraft may need a moment before it takes the next Generate; it says so itself. One
+  that does not answer at all is left running with the job in it; Restart CamCraft ends it.
 
 ## Build and try
 

@@ -19,6 +19,8 @@ pub enum OnGenerate {
     /// Works until it is cancelled and then never answers. Like CamCraft, it refuses the next
     /// `generate` too, because the worker has not ended yet; the one after that it takes.
     Hang,
+    /// The same, and it does not answer this many requests after it either.
+    Deaf(u32),
     /// Ends in the middle of the work.
     Crash,
 }
@@ -88,6 +90,8 @@ pub struct Fake {
     offset: u64,
     /// A cancelled `generate` has not ended yet.
     worker: bool,
+    /// Requests it will not answer.
+    deaf: u32,
 }
 
 pub const POCKET: &str = "SolidCraft pocket";
@@ -107,7 +111,7 @@ Rapid 5000 10000 15000
 
 impl Fake {
     pub fn new(manner: Manner, log: Log) -> Self {
-        Self { manner, log, status: "never", params: json!({}), has_pocket: false, offset: 1, worker: false }
+        Self { manner, log, status: "never", params: json!({}), has_pocket: false, offset: 1, worker: false, deaf: 0 }
     }
 
     pub fn serve(mut self, input: impl Read, mut out: impl Write) {
@@ -115,7 +119,12 @@ impl Fake {
             let Ok(line) = line else { return };
             let m: Value = serde_json::from_str(&line).unwrap();
             let method = m["method"].as_str().unwrap_or_default();
+            if self.deaf > 0 && m.get("id").is_some() {
+                self.deaf -= 1;
+                continue;
+            }
             let result = match method {
+                "ping" => json!({}),
                 "initialize" => {
                     json!({"protocolVersion": "2025-06-18", "capabilities": {}, "serverInfo": {"name": self.manner.other_name.unwrap_or("camcraft"), "version": "0.34.0"}})
                 }
@@ -128,6 +137,11 @@ impl Fake {
                             OnGenerate::Finish => {}
                             OnGenerate::Hang => {
                                 self.worker = true;
+                                self.manner.on_generate = OnGenerate::Finish;
+                                continue;
+                            }
+                            OnGenerate::Deaf(requests) => {
+                                self.deaf = requests;
                                 self.manner.on_generate = OnGenerate::Finish;
                                 continue;
                             }

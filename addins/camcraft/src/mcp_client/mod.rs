@@ -24,6 +24,10 @@ const SERVER: &str = "camcraft";
 const POLL: Duration = Duration::from_millis(50);
 const TICK: Duration = Duration::from_secs(1);
 const START_LIMIT: Duration = Duration::from_secs(60);
+/// How long a CamCraft that was just told to stop has to show that it still answers.
+const ANSWER_LIMIT: Duration = Duration::from_secs(10);
+/// Said while a CamCraft that did not answer in that time is left alone with the job in it.
+pub const SILENT: &str = "CamCraft does not answer since then. It was left running with the job in it: try again in a while, or choose Restart CamCraft, which loses what is not saved.";
 /// Lines of CamCraft that may wait for us to read them.
 const WAITING_LINES: usize = 16;
 
@@ -48,6 +52,8 @@ pub struct Client {
     owner: Box<dyn Owner>,
     next_id: u64,
     pub version: String,
+    /// It did not answer after a stop, so it is asked for a sign of life before the next call.
+    silent: bool,
 }
 
 impl Drop for Client {
@@ -76,7 +82,7 @@ impl Client {
             .map_err(thread)?;
         std::thread::Builder::new().name("camcraft-out".into()).spawn(move || wire::read_lines(from_child, &send)).map_err(thread)?;
 
-        let mut c = Self { out: Some(out), incoming, owner, next_id: 0, version: String::new() };
+        let mut c = Self { out: Some(out), incoming, owner, next_id: 0, version: String::new(), silent: false };
         let wait = Wait::plain(START_LIMIT);
         let hello = json!({
             "protocolVersion": PROTOCOL,
@@ -112,10 +118,31 @@ impl Client {
     /// Stop reaches CamCraft only during `generate`, the one call it can cancel. It sends no answer
     /// to a cancelled call, so this returns at once; other calls are waited for. Over the time limit
     /// `generate` is cancelled in the same way ([`Trouble::Stopped`]), and any other call ends CamCraft.
-    pub fn call(&mut self, tool: &str, args: Value, wait: &Wait<'_>) -> Result<Value, Trouble> {
+    pub fn call(&mut self, tool: &str, args: Value, wait: &Wait<'_>, answer_limit: Duration) -> Result<Value, Trouble> {
         tools::allowed(tool, &args).map_err(Trouble::Ours)?;
+        if self.silent {
+            match self.request("ping", json!({}), &Wait::plain(answer_limit), true) {
+                Err(Trouble::Stopped) => return Err(Trouble::ours(SILENT)),
+                Err(gone @ Trouble::Lost(_)) => return Err(gone),
+                // Any answer is one.
+                _ => self.silent = false,
+            }
+        }
         let answer = self.request("tools/call", json!({ "name": tool, "arguments": args }), wait, tool == "generate")?;
         read_answer(tool, answer)
+    }
+
+    /// The same for a look at CamCraft right after a stop, when it may be stuck: without an answer in
+    /// time this is `None`, and CamCraft and the job in it stay.
+    pub fn look(&mut self, tool: &str, args: Value, answer_limit: Duration) -> Result<Option<Value>, Trouble> {
+        tools::allowed(tool, &args).map_err(Trouble::Ours)?;
+        match self.request("tools/call", json!({ "name": tool, "arguments": args }), &Wait::plain(answer_limit), true) {
+            Err(Trouble::Stopped) => {
+                self.silent = true;
+                Ok(None)
+            }
+            answer => read_answer(tool, answer?).map(Some),
+        }
     }
 
     fn request(&mut self, method: &str, params: Value, wait: &Wait<'_>, can_cancel: bool) -> Result<Value, Trouble> {
@@ -220,11 +247,13 @@ pub struct Session {
     pub exchanged: Option<Allowed>,
     /// Place and version of the last one started.
     pub program: Option<(String, String)>,
+    /// How long a CamCraft that was told to stop has to answer.
+    pub answer_limit: Duration,
 }
 
 impl Session {
     pub fn new(connector: Box<dyn Connector>) -> Self {
-        Self { connector, client: None, setting: None, exchanged: None, program: None }
+        Self { connector, client: None, setting: None, exchanged: None, program: None, answer_limit: ANSWER_LIMIT }
     }
 
     pub fn is_running(&self) -> bool {
@@ -259,8 +288,21 @@ impl Session {
 
     pub fn call(&mut self, tool: &str, args: Value, wait: &Wait<'_>) -> Result<Value, Trouble> {
         match &mut self.client {
-            Some(c) => c.call(tool, args, wait),
+            Some(c) => c.call(tool, args, wait, self.answer_limit),
             None => Err(Trouble::ours("CamCraft is not running.")),
         }
+    }
+
+    /// [`Client::look`].
+    pub fn look(&mut self, tool: &str, args: Value) -> Result<Option<Value>, Trouble> {
+        match &mut self.client {
+            Some(c) => c.look(tool, args, self.answer_limit),
+            None => Err(Trouble::ours("CamCraft is not running.")),
+        }
+    }
+
+    /// It runs, and has not answered since it was told to stop.
+    pub fn is_silent(&self) -> bool {
+        self.client.as_ref().is_some_and(|c| c.silent)
     }
 }
