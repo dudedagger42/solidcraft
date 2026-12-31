@@ -327,6 +327,14 @@ fn an_addin_with_unsaved_work_is_ended_only_after_a_yes() {
     // A yes to a quit that has ended meanwhile is kept for no later one.
     leaving::end(&mut h.app, leaving::Then::Quit);
     assert!(!h.app.addins.quit_agreed);
+    // Nor is one when the person cancels at a design that is not saved.
+    h.app.run("parameters.add", json!({"name": "width", "expression": "12 mm"})).unwrap();
+    crate::documents::request_quit(&mut h.app);
+    h.app.addins.quit_agreed = true;
+    crate::documents::answer_prompt(&mut h.app, crate::documents::Answer::Cancel);
+    assert!(!h.app.addins.quit_agreed && h.app.docs.quitting.is_none());
+    h.app.run("edit.undo", json!({})).unwrap();
+    h.app.session.discard_unsaved();
     adopt_echo(&mut h);
     keep_unsaved(&mut h);
     // A quit that was called off takes its question along, and a yes left over from one is none.
@@ -1299,6 +1307,25 @@ fn an_addin_that_runs_is_stopped_and_then_removed() {
     }
     assert!(!dir.exists() && root.join(".removed/trial").is_dir());
     assert!(h.app.addins.settings.of("trial").enabled, "nothing is kept of one that is gone");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// One whose folder cannot be moved away is as it was before.
+#[test]
+fn an_addin_that_cannot_be_removed_keeps_its_choices() {
+    let (mut h, root) = addins_page("remove_fails");
+    let was = settings::PerAddin { in_dropdown: false, policy: Policy::KeepRunning, ..Default::default() };
+    h.app.addins.settings.addins.insert("trial".into(), was.clone());
+    leaving::end(&mut h.app, leaving::Then::Remove("trial".into(), root.join("not there")));
+    assert!(!h.app.addins.settings.of("trial").enabled);
+    let deadline = Instant::now() + START_TIMEOUT;
+    while !h.app.addins.removals.is_empty() {
+        assert!(Instant::now() < deadline);
+        h.frames(1);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(h.app.addins.settings.of("trial") == was);
+    assert!(settings::load(Some(&root.join("addins.json"))).of("trial") == was, "and it is kept");
     let _ = std::fs::remove_dir_all(root);
 }
 

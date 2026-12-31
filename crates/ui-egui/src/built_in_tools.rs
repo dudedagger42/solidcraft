@@ -201,6 +201,6 @@ mod tests {
         assert_eq!((crate::workspace::current_workspace(&h.app), h.app.ui.tab.as_str()), ("design", "MODEL"));
         assert!(!listed(&h).contains(&row));
         assert_eq!(h.app.preferences.built_in_tools.get(ID), Some(&false));
-        assert!(crate::workspace::enter(&mut h.app, ID).unwrap_err().contains("turned off"));
+        assert!(crate::workspace::enter(&mut h.app, ID).unwrap_err().ends_with("is turned off. Its switch is in Preferences."));
     }
 }
