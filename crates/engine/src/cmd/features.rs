@@ -7865,8 +7865,10 @@ impl Session {
         if features.is_empty() && bodies.is_empty() {
             return Ok(solidcraft_doc::PatternMarkerInfo::default());
         }
+        let saved = editing.and_then(|id| self.doc.feature(id));
+        let component = self.active_component;
         let mut info =
-            solidcraft_doc::pattern_marker_info_within(&self.doc, state, self.active_component, pattern, features, bodies, placements, *copier)?;
+            solidcraft_doc::pattern_marker_info_within(&self.doc, state, component, pattern, features, bodies, placements, *copier, saved)?;
         for marker in &mut info.markers {
             marker.positions = marker.positions.map(|point| solidcraft_doc::apply_point(frame, point));
         }
@@ -7886,7 +7888,9 @@ impl Session {
         if command == PATH_PATTERN && features.is_empty() && bodies.is_empty() {
             return Ok(None);
         }
-        let guide = solidcraft_doc::pattern_guide_within(&self.doc, state, self.active_component, pattern, features, bodies, placements, *copier)?;
+        let saved = editing.and_then(|id| self.doc.feature(id));
+        let component = self.active_component;
+        let guide = solidcraft_doc::pattern_guide_within(&self.doc, state, component, pattern, features, bodies, placements, *copier, saved)?;
         Ok(guide.map(|guide| match guide {
             PatternGuide::Turn(mut turn) => {
                 turn.origin = solidcraft_doc::apply_point(frame, turn.origin);
