@@ -33,6 +33,7 @@ mod export_tests;
 mod export_textures;
 mod export_write;
 mod freecad_history;
+mod freecad_storeys;
 mod loose_objects;
 mod records;
 #[cfg(test)]

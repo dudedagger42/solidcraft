@@ -227,6 +227,9 @@ when those loose pieces make the file's model fail cadmpeg's check, they are lef
 warning naming how many, rather than the whole file being refused. A file that still fails is
 refused with the errors named.
 
+A storey or a building in a FreeCAD file repeats the shapes of the walls, slabs and windows it holds.
+Each of them comes in once, and one that FreeCAD hides stays out.
+
 Lines drawn on their own in a FreeCAD file (not sketches) do not come in yet: the import names
 the objects left out, unless the file hides them.
 
