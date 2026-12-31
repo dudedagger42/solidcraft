@@ -2266,8 +2266,8 @@ pub(crate) fn surface_flat_json_with_summary(sk: &solidcraft_doc::SurfaceSheet, 
     if !beads.is_empty() {
         out["beads"] = Value::Array(beads);
     }
-    // Cuts with no width, beside the outline: along the junction of stretches of a split edge that
-    // bend to opposite sides, and along the sides of a flange that fills its hole's edge.
+    // Cuts with no width, beside the outline: between flanges side by side on one edge, or stretches
+    // of a split edge, that bend differently, and along the sides of a flange that fills its hole's edge.
     if !sk.slits.is_empty() {
         out["slits"] = Value::Array(sk.slits.iter().map(|[a, b]| json!([pt(a), pt(b)])).collect());
     }

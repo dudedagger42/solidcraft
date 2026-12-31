@@ -382,10 +382,12 @@ differ and the flange's far edge steps where their heights differ. A segment's `
 feature's `flip` outright: `false` is the default direction and `true` the other one, whatever the
 feature's `flip` is, so it is not a turn relative to the feature. No relief is cut where two segments meet unless the segment before
 the junction asks for one (`relief`, below), and
-where the two stretches bend to opposite sides the blank is cut along their junction, from the inner
-bend line out to the nearer stretch's far edge, in the flat pattern and the DXF: a blank still joined
-there cannot fold one stretch up and the next down, while same-side stretches stay one piece unless
-that segment asks for a `tear`, which is the junction's own cut.
+where the two stretches bend differently (to opposite sides, or by different angles) the blank is cut
+along their junction, from the inner bend line out to the nearer stretch's far edge, in the flat
+pattern and the DXF: a blank still joined there cannot be folded. Stretches that bend alike stay one
+piece, also at different heights, unless that segment asks for a `tear`, which is the junction's own
+cut. Two flanges made side by side on one edge as features of their own are parted the same way where
+their side, angle, radius or bend line differs.
 Stretches at different angles have different setbacks, so their bend lines are offset: the cut starts
 at the inner of the two, so it covers the strip between the bend lines, over which the folded part
 separates. Its outer end is the nearer far edge: past that only the longer stretch's material
