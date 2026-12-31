@@ -3321,7 +3321,10 @@ fn solve_after_edit_now(sk: &mut Sketch, old: &DrivingValues, stored: Option<&[V
         let reference = stored_corners.as_ref().map_or(&at_seed, |(in_place, start)| if stays { in_place } else { start });
         let mut budget = Budget::full().for_edit(edit_work());
         let report = solve_from(&mut seeded, &Hold::default(), Some(reference), analysis, Some(&old_values), &mut budget);
-        if report.keeps_orientation() && (!stays || seeded.points.iter().zip(&at_seed).all(|(p, at)| p.pos.dist(*at) <= 1e-6)) {
+        // Another value of the same edit can turn a corner over or fold a smooth joint back, which no
+        // constraint sees: the solve below looks for a way there that does neither (#41635, #39654).
+        let turned = || stored.is_none() && (turns_a_corner(&seeded, &drawn) || !doubled_joints(&seeded, &smooth_joints(sk)).is_empty());
+        if report.keeps_orientation() && (!stays || seeded.points.iter().zip(&at_seed).all(|(p, at)| p.pos.dist(*at) <= 1e-6)) && !turned() {
             *sk = seeded;
             keep_sides_at_zero(sk, &drawn);
             return report;
