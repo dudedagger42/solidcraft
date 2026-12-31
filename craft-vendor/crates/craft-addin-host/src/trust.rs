@@ -209,10 +209,15 @@ fn from_verdict(spec: &TrustSpec, v: Verdict) -> Failure {
 /// Others can change the folder, or the host cannot tell: what helps is another place, not a reinstall.
 fn not_private(spec: &TrustSpec, v: Verdict) -> Failure {
     let Verdict::Untrusted { reason } = v else { return from_verdict(spec, v) };
-    core::Code::AddinUntrusted.failure(format!(
+    let mut failure = core::Code::AddinUntrusted.failure(format!(
         "{} is not started, because only you may be able to change an add-in's files ({reason}). Put the add-ins folder under your own user folder, or take away the write access of other users.",
         spec.name
-    ))
+    ));
+    // The code's own remedy is an update, which would leave the folder as it is.
+    if let Failure::Block { remedy, .. } = &mut failure {
+        *remedy = None;
+    }
+    failure
 }
 
 fn manifest_hash(spec: &TrustSpec) -> String {
@@ -844,7 +849,8 @@ mod tests {
         let s = spec(&f);
         let p = policy(&f, true);
         std::fs::set_permissions(&f.dir, std::fs::Permissions::from_mode(0o775)).unwrap();
-        assert!(blocked(check_launch(&p, &s, &s.dir.join("bin/demo.exe"))).contains("writ"));
+        let failure = check_launch(&p, &s, &s.dir.join("bin/demo.exe")).unwrap_err();
+        assert!(matches!(failure, Failure::Block { .. }) && failure.message().contains("writ"), "{failure:?}");
     }
 
     #[test]
