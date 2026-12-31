@@ -45,6 +45,27 @@ fn count(s: &Session) -> usize {
     s.model.state().sketch(id).unwrap().sketch.curves.len()
 }
 
+/// A spline cuts the corner off a triangle and runs flat along a side at one end (#45888): both
+/// regions extrude, alone and together.
+#[test]
+fn both_regions_beside_a_spline_that_runs_along_a_side_extrude() {
+    let volume = |profiles: Value| -> f64 {
+        let mut s = new_sketch();
+        for line in [json!([[0, 0], [0, 40]]), json!([[0, 0], [40, 0]]), json!([[0, 40], [40, 0]])] {
+            add(&mut s, "sketch.line", json!({"points": line}));
+        }
+        add(&mut s, "sketch.spline.control_point_5", json!({"points": [[0, 30], [0, 22], [0, 10], [5, 0], [12, 0], [20, 0], [30, 0]]}));
+        s.execute("sketch.finish", &json!({})).unwrap();
+        s.execute("solid.extrude", &json!({"sketch": "Sketch1", "distance": 1, "profiles": profiles})).unwrap();
+        s.execute("inspect.measure", &json!({})).unwrap()["total"]["volume_mm3"].as_f64().unwrap()
+    };
+    let mut each = [volume(json!([0])), volume(json!([1]))];
+    each.sort_by(f64::total_cmp);
+    assert!((each[0] - 71.4087).abs() < 2e-3 && (each[1] - 728.5913).abs() < 2e-3, "{each:?}");
+    let both = volume(json!([0, 1]));
+    assert!((both - 800.0).abs() < 2e-3, "{both}");
+}
+
 #[test]
 fn trim_cases() {
     // A line crossing a circle twice: trimming the chord leaves the two outer stubs.
