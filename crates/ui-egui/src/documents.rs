@@ -574,6 +574,11 @@ impl Documents {
         self.asked_places().filter(|place| **place >= at).for_each(|place| *place += 1);
     }
 
+    /// Whether a question about a design's changes is on screen, which is drawn over the design.
+    pub(crate) fn asks_about_design(&self) -> bool {
+        self.closing.is_some() || self.closing_busy.is_some() || self.group.is_some()
+    }
+
     /// Whether a close, busy-assistant close, quit, batch-close, or grouped-save prompt is active.
     pub(crate) fn save_prompt_busy(&self) -> bool {
         self.closing.is_some() || self.closing_busy.is_some() || self.quitting.is_some() || self.batch.is_some() || self.group.is_some()

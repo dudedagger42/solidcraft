@@ -381,7 +381,9 @@ fn the_bar_acts_on_the_tab_in_front_only() -> Outcome {
     window.until("the board counts as saved", |window| window.hosted().is_ok_and(|hosted| !hosted.unsaved()))?;
 
     // A command meant for the design does nothing while it is behind the board.
-    window.h.app.start("solid.box");
+    for command in ["solid.box", "ui.toggle_visibility", "ui.dialog_ok", "timeline.delete", "edit.repeat"] {
+        window.h.app.start(command);
+    }
     window.h.app.start("edit.undo");
     window.settle()?;
     assert_ne!(window.parts(), moved, "Undo is the board's");
@@ -421,7 +423,16 @@ fn the_bar_acts_on_the_tab_in_front_only() -> Outcome {
     assert_eq!(std::fs::read(&design)?, design_file, "the board's tab saved the design");
     assert!(window.h.app.session.is_dirty());
 
+    // Close All Tabs, cancelled at the design: both stay, though the board has nothing to ask about.
+    assert!(!window.hosted()?.unsaved());
+    window.tab_menu(0, "ui.closeAllTabs")?;
+    assert_eq!(window.workspace(), "design", "the question about the design is behind the board");
+    window.h.step(&json!({"click": {"handle": "dialog:Cancel"}}))?;
+    window.settle()?;
+    assert!(window.hosted().is_ok() && window.h.app.session.is_dirty(), "a cancelled close closed a tab");
+
     // Closing the board asks in PCBCraft's dialog, about the board only.
+    window.click_handle("tab:design:1")?;
     window.move_a_part()?;
     let board_file = std::fs::read(&project)?;
     window.tab_menu(1, "ui.closeTab")?;

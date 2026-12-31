@@ -5,7 +5,7 @@
 //! ([`pcbcraft_app::host::Bar`]), so in a library item's editor Save and Undo are that item's.
 use pcbcraft_app::host::{MenuIcon, Row, View, WorkspaceIcon};
 
-use super::{ID, TOOL, shown};
+use super::{After, ID, TOOL, shown};
 use crate::SolveApp;
 use crate::app_bar::TabAction;
 use crate::documents::ExtraTab;
@@ -65,9 +65,9 @@ pub(crate) fn file_action(app: &SolveApp, wanted: &FileAction) -> Option<Option<
         FileAction::Save => action(app, Action::Save),
         FileAction::Undo => action(app, Action::Undo),
         FileAction::Redo => action(app, Action::Redo),
-        FileAction::SaveAs => find(&menus(), &|row| row.id == "file:save_as"),
-        FileAction::New => find(&menus(), &|row| matches!(row.icon, Some(MenuIcon::New))),
-        FileAction::Open => find(&menus(), &|row| matches!(row.icon, Some(MenuIcon::Open))),
+        FileAction::SaveAs => find(&menus(), &|row: &Row| row.id == "file:save_as"),
+        FileAction::New => find(&menus(), &|row: &Row| matches!(row.icon, Some(MenuIcon::New))),
+        FileAction::Open => find(&menus(), &|row: &Row| matches!(row.icon, Some(MenuIcon::Open))),
         FileAction::OpenRecent(_)
         | FileAction::ClearRecent
         | FileAction::Settings
@@ -99,7 +99,9 @@ pub(crate) fn start(app: &mut SolveApp, id: &str) -> bool {
         "edit.redo" => FileAction::Redo,
         "file.save" => FileAction::Save,
         "file.save_as" => FileAction::SaveAs,
-        id if id.starts_with("ui.") => return false,
+        // About the window, not about a document.
+        "ui.palette" | "ui.assistant" | "ui.appBarCustomize" | "ui.appBarReset" => return false,
+        id if id.starts_with("ui.workspace.") => return false,
         _ => {
             app.set_status(tr!("pcbcraft.design_behind").to_owned(), true);
             return true;
@@ -258,14 +260,15 @@ pub(crate) fn take_tab_actions(app: &mut SolveApp, actions: Vec<TabAction>, n: u
                 "ui.closeTab" => begin_close(app),
                 "ui.closeOtherTabs" => rest.push(TabAction::Menu { tab, id }),
                 "ui.closeAllTabs" => {
-                    app.pcbcraft.closing = true;
+                    app.pcbcraft.closing_after = idle.then_some(After::All);
                     rest.push(TabAction::Menu { tab, id });
                 }
                 _ => app.set_status(tr!("pcbcraft.not_for_boards").to_owned(), true),
             },
             // The board goes with the others.
             TabAction::Menu { tab, id } if matches!(id.as_str(), "ui.closeOtherTabs" | "ui.closeAllTabs") => {
-                app.pcbcraft.closing = true;
+                let after = if id == "ui.closeAllTabs" { After::All } else { After::Others };
+                app.pcbcraft.closing_after = idle.then_some(after);
                 rest.push(TabAction::Menu { tab, id });
             }
             TabAction::Reorder { from, to } if from == n || to == n => {}

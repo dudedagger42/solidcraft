@@ -42,6 +42,14 @@ pub(crate) const TOOL: Tool = Tool {
 /// Both workspace buttons while PCBCraft is shown: SolidCraft's and, beside it, PCBCraft's.
 const BUTTON: f32 = 104.0;
 
+/// The designs whose tabs close before the board's.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum After {
+    /// All but one, which keeps its changes.
+    Others,
+    All,
+}
+
 #[derive(Default)]
 pub(crate) struct State {
     hosted: Option<Box<Hosted>>,
@@ -50,6 +58,8 @@ pub(crate) struct State {
     woken: bool,
     /// Its tab is being closed: PCBCraft may still ask about its changes.
     closing: bool,
+    /// It closes after the designs that close with it, if nobody cancels that.
+    closing_after: Option<After>,
     /// The design shown when the board came to the front.
     design: u64,
     /// The views in its tab are folded.
@@ -63,6 +73,7 @@ impl State {
             self.hosted = Some(Box::new(Hosted::new(Some(&self.settings), None)));
             self.woken = false;
             self.closing = false;
+            self.closing_after = None;
         }
     }
 
@@ -148,7 +159,7 @@ pub fn hosted(app: &mut SolveApp) -> Option<&mut Hosted> {
 pub(crate) fn tick(app: &mut SolveApp, ctx: &egui::Context) {
     // Another design came to the front (an agent opened one, a tab closed), or a question about one
     // waits for an answer: it is drawn with the design.
-    if shown(app) && (app.session.uid != app.pcbcraft.design || app.docs.closing.is_some() || app.docs.group.is_some()) {
+    if shown(app) && (app.session.uid != app.pcbcraft.design || app.docs.asks_about_design()) {
         step_back(app);
     }
     let front = shown(app);
@@ -161,7 +172,14 @@ pub(crate) fn tick(app: &mut SolveApp, ctx: &egui::Context) {
         hosted.forget();
         hosted.idle();
     }
-    if app.pcbcraft.closing && !app.docs.save_prompt_busy() {
+    if app.docs.save_prompt_busy() {
+        return;
+    }
+    if let Some(after) = app.pcbcraft.closing_after.take() {
+        // Cancelled, or not saved: a design that was to close is still there, and so the board stays.
+        app.pcbcraft.closing = app.docs.count() == 1 && (after == After::Others || !app.session.is_dirty());
+    }
+    if app.pcbcraft.closing {
         close(app);
     }
 }
@@ -281,6 +299,7 @@ fn workspace_button(app: &mut SolveApp, ui: &mut egui::Ui, place: egui::Rect) {
 pub(crate) fn may_quit(app: &mut SolveApp) -> bool {
     // Quitting asks the same question.
     app.pcbcraft.closing = false;
+    app.pcbcraft.closing_after = None;
     let Some(hosted) = &mut app.pcbcraft.hosted else { return true };
     match hosted.may_close() {
         Some(true) => {
