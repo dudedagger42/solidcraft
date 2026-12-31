@@ -349,7 +349,7 @@ pub(super) fn take_input(app: &mut SolveApp) {
 /// "Trust this build": the user allows the developer add-in as it is now. Only on this click, and
 /// only while Developer add-ins is on, which [`trust::trust_build`] checks too: an installed add-in
 /// is never trusted again from here.
-fn trust_this_build(app: &mut SolveApp, id: &str) {
+pub(super) fn trust_this_build(app: &mut SolveApp, id: &str) {
     if !app.addins.settings.developer_addins || app.addins.pins_unreadable.is_some() {
         return;
     }

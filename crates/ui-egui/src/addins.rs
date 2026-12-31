@@ -58,6 +58,7 @@ pub(crate) struct State {
     found: Vec<Discovered>,
     settings: Settings,
     settings_path: Option<PathBuf>,
+    page: settings::Page,
     /// What the host installed and trusts, by add-in id (`addin-pins.json` beside the settings).
     pins: Arc<Mutex<PinStore>>,
     /// Why that file could not be read. Nothing starts then: without the record an installed
