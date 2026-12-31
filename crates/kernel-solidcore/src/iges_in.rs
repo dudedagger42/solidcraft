@@ -605,7 +605,7 @@ fn used_part(knots: &[f64], (lo, hi): (f64, f64), given: [Option<f64>; 2]) -> Us
     let [Some(a), Some(b)] = given.map(|t| t.map(at)) else { return Used::Unclear };
     if !(lo <= a && a < b && b <= hi) {
         Used::Unclear
-    } else if a == lo && b == hi {
+    } else if (a == lo && b == hi) || a < b {
         Used::Whole
     } else {
         Used::Part(a, b)
