@@ -25,7 +25,8 @@ pub(super) struct Tool {
     pub on_by_default: bool,
     /// What turning it off leaves behind, shown while it is off: what a design holds of it stays.
     pub when_off: &'static str,
-    /// Shows its workspace. The one that was open has been left already.
+    /// Shows its workspace. The one that was open has been left already. The ribbon goes back to
+    /// Design's first tab from a tab SolidCraft does not have.
     pub enter: fn(&mut SolveApp) -> Result<(), String>,
     /// Puts back what `enter` changed; also called when it is turned off while it is open.
     pub leave: fn(&mut SolveApp),
