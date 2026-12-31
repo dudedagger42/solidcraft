@@ -30587,7 +30587,7 @@ fn pattern_path_start(
     let Some(saved) = points.first().copied() else { return (Vec3::new(f64::NAN, f64::NAN, f64::NAN), None) };
     let Ok(b) = edge_path_body(doc, st, comp, body) else { return (saved, None) };
     let named = path_points_by_name(&b, &points, names);
-    if let Some(corner) = saved_path_start(&b, &named, names) {
+    if let Some(corner) = saved_path_start(&b, &named, names).filter(|_| false) {
         return (corner, None);
     }
     let (start, guess) = path_start_by_picks(&b, &points, &named);
