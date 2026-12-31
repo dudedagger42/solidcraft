@@ -1,0 +1,146 @@
+//! The workspace's ribbon. It is made from the list of simulations, the form of the one that is set
+//! up and the fields of the result: a new simulation needs nothing here.
+use solidcraft_fieldcraft::schema::{Field, Kind, Side3};
+use solidcraft_fieldcraft::{SIMULATIONS, find};
+
+use crate::SolveApp;
+use crate::built_in_tools::window::{Button, Group, Tab, Window, show_tab};
+
+pub(super) const WINDOW: Window = Window { tabs, press, panel: super::panel_contents };
+
+pub(super) const STUDY: usize = 0;
+pub(super) const RESULTS: usize = 1;
+
+const CHECK: &str = "fieldcraft:check:";
+const FACE: &str = "fieldcraft:face:";
+const FIELD: &str = "fieldcraft:field:";
+const SOLVE: &str = "fieldcraft:ribbon:solve";
+const STOP: &str = "fieldcraft:ribbon:stop";
+const HIGHEST: &str = "fieldcraft:highest";
+const COLOURS: &str = "fieldcraft:colours";
+const SETUP: &str = "fieldcraft:setup";
+
+/// The kit's picture for a simulation; one without its own has the workspace's.
+fn picture(simulation: &str) -> &'static str {
+    match simulation {
+        "static_stress" => "press_in_hardware",
+        "heat" => "render_sun",
+        "vibration" => "spline",
+        _ => "compute",
+    }
+}
+
+fn button(id: String, label: &str, icon: &'static str, tip: &str) -> Button {
+    Button { id, label: label.to_owned(), icon, tip: tip.to_owned(), pressed: false, off: None }
+}
+
+/// The fields of the form that name a face.
+fn faces(form: &'static [Field]) -> impl Iterator<Item = &'static Field> {
+    form.iter().filter(|field| matches!(field.kind, Kind::Topology { entity: Side3::Face, .. }))
+}
+
+fn tabs(app: &SolveApp) -> Vec<Tab> {
+    let state = &app.fieldcraft;
+    let panel = &state.panel;
+    let running = panel.solving();
+    let wait = || running.then(|| tr!("fieldcraft.wait").to_owned());
+    let chosen = panel.study().and_then(|study| find(&study.simulation));
+
+    let check = SIMULATIONS
+        .iter()
+        .map(|s| Button {
+            pressed: chosen.is_some_and(|chosen| chosen.id() == s.id()),
+            off: wait(),
+            ..button(format!("{CHECK}{}", s.id()), s.name(), picture(s.id()), s.about())
+        })
+        .collect();
+    let picked = !super::picks(app).is_empty();
+    let held = chosen.map(|s| faces(s.form())).into_iter().flatten().map(|field| Button {
+        off: wait().or_else(|| (!picked).then(|| tr!("fieldcraft.pick_first").to_owned())),
+        ..button(
+            format!("{FACE}{}", field.key),
+            field.label,
+            if field.key == "fixed" { "status_pin" } else { "presspull" },
+            &tr!("fieldcraft.use_face", field = field.label),
+        )
+    });
+    let solve = || Group {
+        name: tr!("fieldcraft.solve").to_owned(),
+        buttons: vec![
+            Button { off: wait(), ..button(SOLVE.to_owned(), tr!("fieldcraft.solve"), "timeline_play", tr!("fieldcraft.solve_tip")) },
+            Button {
+                off: (!running).then(|| tr!("fieldcraft.nothing_runs").to_owned()),
+                ..button(STOP.to_owned(), tr!("fieldcraft.stop"), "timeline_stop", tr!("fieldcraft.stop_tip"))
+            },
+        ],
+    };
+    let study = Tab {
+        name: tr!("fieldcraft.tab_study").to_owned(),
+        groups: vec![
+            Group { name: tr!("fieldcraft.group_check").to_owned(), buttons: check },
+            Group { name: tr!("fieldcraft.group_faces").to_owned(), buttons: held.collect() },
+            solve(),
+        ],
+    };
+
+    let shown = state.handed.as_ref().and_then(|h| panel.shown(h.design.as_ref().ok()?));
+    let none = || shown.is_none().then(|| tr!("fieldcraft.no_result").to_owned());
+    let fields = shown.map(|(outcome, field)| {
+        let one = |(index, f): (usize, &solidcraft_fieldcraft::FieldValues)| Button {
+            pressed: index == field && !state.plain,
+            ..button(format!("{FIELD}{}", f.id), f.title.split(" (").next().unwrap_or_default(), "iso_analysis", &f.title)
+        };
+        outcome.fields.iter().enumerate().map(one).collect()
+    });
+    let mut groups = Vec::new();
+    if let Some(buttons) = fields {
+        groups.push(Group { name: tr!("fieldcraft.group_show").to_owned(), buttons });
+    }
+    groups.push(Group {
+        name: tr!("fieldcraft.group_picture").to_owned(),
+        buttons: vec![
+            Button {
+                pressed: state.mark && shown.is_some(),
+                off: none(),
+                ..button(HIGHEST.to_owned(), tr!("fieldcraft.mark_highest"), "measure", tr!("fieldcraft.mark_highest_tip"))
+            },
+            Button {
+                pressed: !state.plain && shown.is_some(),
+                off: none(),
+                ..button(COLOURS.to_owned(), tr!("fieldcraft.colours"), "colored_components", tr!("fieldcraft.colours_tip"))
+            },
+        ],
+    });
+    groups.push(Group {
+        name: tr!("fieldcraft.tab_study").to_owned(),
+        buttons: vec![button(SETUP.to_owned(), tr!("fieldcraft.setup"), "list", tr!("fieldcraft.setup_tip"))],
+    });
+    groups.push(solve());
+    vec![study, Tab { name: tr!("fieldcraft.tab_results").to_owned(), groups }]
+}
+
+fn press(app: &mut SolveApp, id: &str, ctx: &egui::Context) {
+    if let Some(simulation) = id.strip_prefix(CHECK).and_then(find) {
+        app.fieldcraft.panel.pick(simulation);
+    } else if let Some(key) = id.strip_prefix(FACE) {
+        if let Some(face) = super::picks(app).into_iter().next() {
+            app.fieldcraft.panel.take_face(key, &face);
+        }
+    } else if let Some(field) = id.strip_prefix(FIELD) {
+        app.fieldcraft.plain = false;
+        app.fieldcraft.panel.show_field_called(field);
+    } else {
+        match id {
+            SOLVE => {
+                if let Some(Ok(design)) = app.fieldcraft.handed.as_ref().map(|h| h.design.clone()) {
+                    app.fieldcraft.panel.ask_to_solve(&design, ctx);
+                }
+            }
+            STOP => app.fieldcraft.panel.stop(),
+            HIGHEST => app.fieldcraft.mark = !app.fieldcraft.mark,
+            COLOURS => app.fieldcraft.plain = !app.fieldcraft.plain,
+            SETUP => show_tab(app, STUDY),
+            _ => {}
+        }
+    }
+}

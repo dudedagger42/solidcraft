@@ -1708,7 +1708,7 @@ pub(crate) const RENDER_JOBS: [&str; 2] = ["render.start", "render.cancel"];
 
 /// Plugin and add-in workspaces draw a separate, manifest-owned ribbon.
 pub(crate) fn builtin_ribbon_tabs(app: &SolveApp) -> Vec<&'static str> {
-    let own = crate::plugin_workspaces::active_id(app).is_some() || crate::addins::active(app);
+    let own = crate::plugin_workspaces::active_id(app).is_some() || crate::addins::active(app) || crate::built_in_tools::window::window(app).is_some();
     if own { Vec::new() } else { crate::workspace::visible_tabs(app) }
 }
 
@@ -2551,6 +2551,9 @@ fn ribbon_contents(app: &mut SolveApp, ui: &mut egui::Ui, shape: RibbonShape) ->
         }
         if crate::addins::active(app) {
             return crate::addins::ribbon(app, ui, Rect::from_min_max(pos2(ribbon_left, r.top()), r.max), folded);
+        }
+        if let Some(window) = crate::built_in_tools::window::window(app) {
+            return crate::built_in_tools::window::ribbon(app, ui, Rect::from_min_max(pos2(ribbon_left, r.top()), r.max), folded, window);
         }
         if render {
             crate::render_ui::stage_bar(app, ui, cards.ribbon);

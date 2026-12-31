@@ -1,23 +1,25 @@
-//! FieldCraft's simulations as a workspace (feature `fieldcraft`): the open design, a study's panel
-//! over it, and FieldCraft's own forms in it. Everything of FieldCraft in the window is in this
+//! FieldCraft's simulations as a workspace (feature `fieldcraft`): its own ribbon over the open
+//! design, and the study's panel with FieldCraft's own forms at the browser's place. Everything of FieldCraft in the window is in this
 //! folder; what can be simulated is in `solidcraft-fieldcraft`.
 //!
 //! Nothing here runs before the workspace is first opened.
 mod colours;
 mod commands;
 mod panel;
+mod ribbon;
 #[cfg(test)]
 mod tests;
 
 use std::sync::{Arc, Weak};
 
+use cad_values::Vec3;
 use solidcraft_engine::Sel;
 use solidcraft_engine::doc::ModelState;
 use solidcraft_fieldcraft::{Design, Picks, hand_over, picked_face};
 
 pub(crate) use colours::{key, legend, mode, on};
 
-use crate::{SolveApp, ui_kit};
+use crate::SolveApp;
 
 /// The workspace, as [`crate::workspace::enter`] takes it. Also the key of its saved switch: it
 /// never changes.
@@ -30,12 +32,13 @@ pub(crate) const TOOL: crate::built_in_tools::Tool = crate::built_in_tools::Tool
     about: "fieldcraft.about",
     tabs: "fieldcraft.tabs",
     icon: "compute",
-    logo: None,
+    logo: Some(solidcraft_fieldcraft::LOGO),
     place: crate::built_in_tools::Place::BuiltIn,
     families: &["fieldcraft"],
     commands: commands::COMMANDS,
     on_by_default: true,
     when_off: "fieldcraft.when_off",
+    window: Some(&ribbon::WINDOW),
     enter,
     leave,
 };
@@ -46,6 +49,14 @@ pub(crate) struct State {
     panel: panel::Panel,
     handed: Option<Handed>,
     painted: Option<colours::Painted>,
+    /// The part is shown in its own colours, not the result's.
+    plain: bool,
+    /// The highest value is marked in the view.
+    mark: bool,
+    /// The results given when the workspace was last drawn.
+    seen: u64,
+    /// Whether the browser, whose place the panel has, was hidden before.
+    browser_was_hidden: bool,
 }
 
 /// The design as it was handed over, kept until the design changes.
@@ -56,11 +67,13 @@ struct Handed {
     design: Result<Arc<Design>, String>,
 }
 
-/// Shows the workspace: Design's own view, browser and ribbon, with the study's panel.
+/// Shows the workspace: Design's own view under FieldCraft's ribbon, with the study's panel.
 pub(crate) fn enter(app: &mut SolveApp) -> Result<(), String> {
     // From a drawing or a render: faces are picked in the design.
     crate::workspace::enter(app, "design")?;
     app.fieldcraft.open = true;
+    app.fieldcraft.browser_was_hidden = !std::mem::replace(&mut app.ui.show_browser, true);
+    app.fieldcraft.seen = app.fieldcraft.panel.results_given();
     Ok(())
 }
 
@@ -68,6 +81,9 @@ pub(crate) fn enter(app: &mut SolveApp) -> Result<(), String> {
 /// from another workspace. The setup stays too.
 pub(crate) fn leave(app: &mut SolveApp) {
     app.fieldcraft.open = false;
+    if std::mem::take(&mut app.fieldcraft.browser_was_hidden) {
+        app.ui.show_browser = false;
+    }
     app.fieldcraft.painted = None;
     if !app.fieldcraft.panel.busy() {
         app.fieldcraft.handed = None;
@@ -90,19 +106,47 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
     }
     hand_over_changes(app);
     let picks = picks(app);
-    let (pivot, at) = crate::shell::floating_editor_anchor(app, ctx);
-    let State { panel, handed, .. } = &mut app.fieldcraft;
-    let Some(handed) = handed else { return };
-    let design = handed.design.as_ref().map_err(String::as_str);
-    let (closed, _) = ui_kit::Window::new(egui::Id::unique("fieldcraft_study"), "compute", tr!("fieldcraft.name"))
-        .placed(pivot, at)
-        .fields()
-        .actions("", tr!("ui.close"), None)
-        .show(ctx, true, |ui| panel.show(ui, design, &picks));
-    paint(app, ctx);
-    if closed && let Err(e) = crate::workspace::enter(app, "design") {
-        app.messages.push(&e, true, crate::now_ms());
+    app.fieldcraft.panel.listen();
+    // The person who waits for a solve sees what came out.
+    let given = app.fieldcraft.panel.results_given();
+    if std::mem::replace(&mut app.fieldcraft.seen, given) != given {
+        crate::built_in_tools::window::show_tab(app, ribbon::RESULTS);
     }
+    paint(app, ctx);
+    mark_highest(app, ctx);
+}
+
+/// The panel at the browser's place.
+fn panel_contents(app: &mut SolveApp, ui: &mut egui::Ui) {
+    hand_over_changes(app);
+    let picks = picks(app);
+    let State { panel, handed, .. } = &mut app.fieldcraft;
+    if let Some(handed) = handed {
+        panel.show(ui, handed.design.as_ref().map_err(String::as_str), &picks);
+    }
+}
+
+/// A ring in the view where the shown field is highest, with its value. It may be on the side turned
+/// away: the ring is drawn over the part.
+fn mark_highest(app: &SolveApp, ctx: &egui::Context) {
+    if !app.fieldcraft.mark {
+        return;
+    }
+    let Some(field) = colours::shown_field(app) else { return };
+    let [x, y, z] = field.highest.at;
+    let Some(at) = app.viewport.rect.and_then(|rect| crate::viewport::projection(app, rect).to_screen(Vec3::new(x, y, z))) else { return };
+    if !app.viewport.rect.is_some_and(|rect| rect.contains(at)) || crate::shell::covered(app, at) {
+        return;
+    }
+    let t = solidcraft_theme::Tokens::get();
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::unique("fieldcraft_highest")));
+    let value = solidcraft_fieldcraft::forms::words::number(field.highest.value);
+    let text = format!("{value} {}", field.unit.as_deref().unwrap_or_default());
+    let galley = painter.layout_no_wrap(text, egui::FontId::proportional(t.font_small), t.text);
+    let corner = at + egui::vec2(12.0, -galley.size().y - 6.0);
+    painter.circle_stroke(at, 6.0, egui::Stroke::new(2.0, t.accent));
+    painter.rect_filled(egui::Rect::from_min_size(corner, galley.size()).expand(4.0), 4.0, t.panel);
+    painter.galley(corner, galley, t.text);
 }
 
 /// Keeps the colours those of the result and the field the panel shows.

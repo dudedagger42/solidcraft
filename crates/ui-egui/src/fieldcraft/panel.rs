@@ -9,7 +9,9 @@ use solidcraft_fieldcraft::forms::form;
 use solidcraft_fieldcraft::schema::Collection;
 #[cfg(not(test))]
 use solidcraft_fieldcraft::this_program;
-use solidcraft_fieldcraft::{Design, Job, Outcome, Picks, SIMULATIONS, Simulation, Stage, Study, Task, body_names, find, schema, units};
+use solidcraft_fieldcraft::{
+    Design, Entity, GeometryRef, Job, Outcome, Picks, SIMULATIONS, Simulation, Stage, Study, Task, body_names, find, schema, units,
+};
 
 use crate::ui_kit;
 
@@ -30,6 +32,7 @@ pub(crate) struct Panel {
     ended: Option<(u64, Result<(), String>)>,
     problem: Option<String>,
     solved: Option<Solved>,
+    given: u64,
 }
 
 /// The window's tests are no program that can be the solver: one of them is.
@@ -99,6 +102,16 @@ impl Panel {
         (self.solved, self.problem) = (None, None);
     }
 
+    /// Whether a solve runs.
+    pub(super) fn solving(&self) -> bool {
+        self.job.is_some()
+    }
+
+    /// How many solves gave a result.
+    pub(super) fn results_given(&self) -> u64 {
+        self.given
+    }
+
     /// Takes what the solver sent since the last frame.
     pub(super) fn listen(&mut self) {
         let ended = match self.job.as_mut().map(|r| r.job.poll().clone()) {
@@ -109,6 +122,7 @@ impl Panel {
         let how = match ended {
             Stage::Done(outcome) => {
                 self.solved = Some(Solved { outcome: Arc::new(*outcome), study, design, field: 0 });
+                self.given += 1;
                 Ok(())
             }
             Stage::Failed(why) => {
@@ -227,6 +241,40 @@ impl Panel {
         }
     }
 
+    /// Shows the field with this id.
+    pub(super) fn show_field_called(&mut self, id: &str) {
+        if let Some(solved) = &mut self.solved
+            && let Some(index) = solved.outcome.fields.iter().position(|field| field.id == id)
+        {
+            solved.field = index;
+        }
+    }
+
+    /// Sets up `simulation`, unless it is the one set up.
+    pub(super) fn pick(&mut self, simulation: &dyn Simulation) {
+        if self.job.is_none() && self.study.as_ref().is_none_or(|study| study.simulation != simulation.id()) {
+            self.choose(simulation);
+        }
+    }
+
+    /// Puts a face picked in the view in the setup's field `key`. A face of another body than the one
+    /// set up takes that body, and the faces of the one before go.
+    pub(super) fn take_face(&mut self, key: &str, face: &GeometryRef) {
+        let Some(study) = self.study.as_mut().filter(|_| self.job.is_none()) else { return };
+        let Entity::Face(name) = &face.entity else { return };
+        if study.setup.get("body").and_then(Value::as_str) != Some(face.body.as_str()) {
+            let form = find(&study.simulation).map(Simulation::form).unwrap_or_default();
+            for field in form.iter().filter(|field| matches!(field.kind, schema::Kind::Topology { .. })) {
+                study.setup.remove(field.key);
+            }
+            study.setup.insert("body".to_owned(), face.body.clone().into());
+        }
+        study.setup.insert(key.to_owned(), name.clone().into());
+        // The form's text fields start again from the values.
+        self.opened += 1;
+        (self.unfinished, self.problem) = (false, None);
+    }
+
     /// Begins a study of `simulation`, with what the one before it has in common: the body and the
     /// face it is held at.
     fn choose(&mut self, simulation: &dyn Simulation) {
@@ -258,6 +306,11 @@ impl Panel {
         self.solve_row(ui, design);
         if let Some(problem) = &self.problem {
             ui.colored_label(solidcraft_theme::Tokens::get().error, problem);
+        } else if self.job.is_none() {
+            // What is still to do, before Solve is pressed.
+            for missing in self.study.as_ref().map(|s| s.missing(design)).unwrap_or_default() {
+                ui_kit::text(ui, &missing, ui_kit::Text::Note("fieldcraft:missing"));
+            }
         }
         self.results(ui, design);
     }
@@ -265,23 +318,16 @@ impl Panel {
     /// Which simulation, and its form. It rests while a solve runs.
     fn setup(&mut self, ui: &mut egui::Ui, design: &Arc<Design>, picks: &Picks) {
         let running = self.job.is_some();
-        let names: Vec<&str> = SIMULATIONS.iter().map(|s| s.name()).collect();
-        let current = self.study.as_ref().and_then(|s| SIMULATIONS.iter().position(|x| x.id() == s.simulation));
-        let mut chosen = current.unwrap_or(0);
-        ui.add_enabled_ui(!running, |ui| {
-            // One simulation is no choice.
-            if names.len() > 1 {
-                ui_kit::dropdown(ui, "fieldcraft:simulation", &mut chosen, &names);
-            }
-        });
-        if current != Some(chosen)
-            && let Some(simulation) = SIMULATIONS.get(chosen)
+        // Which one is the ribbon's choice; the first one to begin with.
+        if self.study.is_none()
+            && let Some(simulation) = SIMULATIONS.first()
         {
             self.choose(*simulation);
         }
         let Some(study) = self.study.as_mut() else { return };
         let Some(simulation) = find(&study.simulation) else { return };
-        ui.label(simulation.about());
+        ui_kit::text(ui, simulation.name(), ui_kit::Text::Heading("fieldcraft:simulation"));
+        ui_kit::text(ui, simulation.about(), ui_kit::Text::Hint("fieldcraft:about"));
         let bodies = body_names(design);
         let problems = form::messages(simulation.form(), &study.setup);
         let units = units(study);
@@ -326,7 +372,14 @@ impl Panel {
         }
         let solve = ui_kit::button(ui, tr!("fieldcraft.solve"), ui_kit::Button::Primary);
         crate::scenario::publish_target("fieldcraft:solve", solve.rect);
-        if !solve.clicked() {
+        if solve.clicked() {
+            self.ask_to_solve(design, ui.ctx());
+        }
+    }
+
+    /// Solves the setup, or says what it still needs.
+    pub(super) fn ask_to_solve(&mut self, design: &Arc<Design>, ctx: &egui::Context) {
+        if self.job.is_some() {
             return;
         }
         if self.unfinished {
@@ -337,7 +390,7 @@ impl Panel {
         let missing = self.study.as_ref().map(|s| s.missing(design)).unwrap_or_default();
         self.attempted = !missing.is_empty();
         if missing.is_empty() {
-            let ctx = ui.ctx().clone();
+            let ctx = ctx.clone();
             // Why it did not start is the problem shown.
             let _ = self.solve(design, move || ctx.request_repaint());
         } else {

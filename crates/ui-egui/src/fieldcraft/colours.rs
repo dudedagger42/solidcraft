@@ -6,7 +6,7 @@ use std::sync::{Arc, Weak};
 use cad_values::Vec3;
 use solidcraft_engine::doc::ModelBody;
 use solidcraft_engine::geom::{Mesh, Vec3Geom as _};
-use solidcraft_fieldcraft::Outcome;
+use solidcraft_fieldcraft::{FieldValues, Outcome};
 use solidcraft_viewport::AnalysisMode;
 
 use crate::SolveApp;
@@ -72,7 +72,13 @@ fn faces(outcome: &Outcome, field: usize, body: &Mesh) -> (Mesh, Vec<f32>) {
 
 /// The result shown now. None under one of the view's own analyses: there is one colour ramp.
 fn shown(app: &SolveApp) -> Option<&Painted> {
-    app.fieldcraft.painted.as_ref().filter(|_| app.fieldcraft.open && app.session.analysis.is_none())
+    app.fieldcraft.painted.as_ref().filter(|_| app.fieldcraft.open && !app.fieldcraft.plain && app.session.analysis.is_none())
+}
+
+/// The field the view is coloured by.
+pub(super) fn shown_field(app: &SolveApp) -> Option<&FieldValues> {
+    let painted = shown(app)?;
+    painted.outcome.fields.get(painted.field)
 }
 
 /// The mesh and the values to draw `body` with, when a result is shown on it.

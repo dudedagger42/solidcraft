@@ -272,6 +272,8 @@ fn show(app: &mut SolveApp, params: &Value) -> Result<Value, String> {
     let title = outcome.fields.get(chosen).map(|f| f.title.clone());
     crate::workspace::enter(app, ID)?;
     app.fieldcraft.panel.show_field(chosen);
+    app.fieldcraft.plain = false;
+    crate::built_in_tools::window::show_tab(app, super::ribbon::RESULTS);
     Ok(json!({"shown": title}))
 }
 

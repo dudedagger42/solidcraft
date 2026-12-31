@@ -190,6 +190,10 @@ impl Product {
         if !crate::plugin_workspaces::builtin_available(app, self.id()) {
             return false;
         }
+        // A tool with a window of its own shows its panel at the browser's place, without modelling.
+        if matches!(self, Self::History | Self::PartsLibrary) && crate::built_in_tools::window::window(app).is_some() {
+            return false;
+        }
         let render = crate::render_workspace::active(app);
         match self {
             Self::Browser => !render && !crate::render_ui::focused(app),
@@ -290,6 +294,13 @@ impl Product {
             return crate::sketch_palette::shared_presentation(app).unwrap_or_else(|| self.empty_presentation());
         }
         let mut presentation = self.empty_presentation();
+        if self == Self::Browser
+            && crate::built_in_tools::window::window(app).is_some()
+            && let Some((title, icon)) = crate::built_in_tools::active_label(app)
+        {
+            (presentation.title, presentation.icon) = (title, icon);
+            return presentation;
+        }
         if self == Self::Assistant {
             let waiting = app.agent_chat.waiting();
             let state = app.agent_chat.state();
@@ -2071,7 +2082,10 @@ impl FramePanelContent for ProductionFrame<'_> {
         }
         if slot == ContentSlot::Title {
             // Only the Browser asks for the title's place (`set_header_content`): its search field.
-            if Product::from_instance(&context.instance)? == Product::Browser && crate::browser_search::bar_shown(self.app) {
+            if Product::from_instance(&context.instance)? == Product::Browser
+                && crate::browser_search::bar_shown(self.app)
+                && crate::built_in_tools::window::window(self.app).is_none()
+            {
                 crate::browser_search::header_field(self.app, ui);
             }
             return Ok(());
@@ -2124,7 +2138,10 @@ impl FramePanelContent for ProductionFrame<'_> {
             )
         });
         match product {
-            Product::Browser => crate::browser::panel_contents(self.app, ui),
+            Product::Browser => match crate::built_in_tools::window::window(self.app) {
+                Some(window) => crate::built_in_tools::window::panel(self.app, ui, window),
+                None => crate::browser::panel_contents(self.app, ui),
+            },
             Product::DrawingSheets => crate::drawing_workspace::sheets_section(self.app, ui),
             Product::DrawingInspector => crate::drawing_workspace::inspector_contents(self.app, ui),
             Product::RenderBrowser => crate::browser::panel_contents(self.app, ui),

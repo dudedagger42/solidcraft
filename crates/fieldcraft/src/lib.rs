@@ -27,12 +27,17 @@ pub use fieldcraft_library::engine::schema;
 #[cfg(feature = "forms")]
 pub use fieldcraft_library::forms;
 pub use fieldcraft_library::geometry::{Design, Face};
+pub use fieldcraft_library::model::GeometryRef;
+pub use fieldcraft_library::model::geometry::Entity;
 pub use job::{Job, Stage, this_program};
 pub use outcome::{FieldValues, NO_FACE, Number, Outcome, Reading};
 pub use simulations::{SIMULATIONS, Simulation, find};
 pub use study::{FORMAT, Sent, Study};
 pub use task::Task;
 pub use window::{Picks, body_names, picked_face, units};
+
+/// FieldCraft's logo, a square PNG.
+pub const LOGO: &[u8] = include_bytes!("../logo.png");
 
 /// The evaluated design as FieldCraft's geometry: the bodies where the design shows them, with
 /// the persistent face names SolidCraft gives them. Nothing is rebuilt.

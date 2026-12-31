@@ -1005,6 +1005,7 @@ fn an_addin_with_a_built_in_tools_name_adds_no_commands() {
         commands: COMMANDS,
         on_by_default: true,
         when_off: "addins.none_match",
+        window: None,
         enter: |_| Ok(()),
         leave: |_| {},
     }];

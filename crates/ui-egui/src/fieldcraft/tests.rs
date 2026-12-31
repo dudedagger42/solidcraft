@@ -91,11 +91,18 @@ fn a_solved_box_shows_its_stress_in_the_view() {
     let ends = [along(0.1), along(0.9)];
 
     let before = picture(&mut gpu, &mut h, "1-set-up");
+    // Its own ribbon with its logo, and none of the design's tabs, browser or history.
+    let drawn = |target: &str| rect_of(target).is_some();
+    for target in ["tool:tab:Study", "tool:tab:Results", "fieldcraft:check:heat", "fieldcraft:face:fixed", "fieldcraft:face:loaded"] {
+        assert!(drawn(target), "{target}");
+    }
+    assert!(crate::toolbar::builtin_ribbon_tabs(&h.app).is_empty() && crate::built_in_tools::active_logo(&h.app).is_some());
+    assert!(!drawn("fieldcraft:highest"), "that is on the other tab");
     assert_eq!((key(&h.app), legend(&h.app).is_some()), (0, false));
     let plain = ends_apart(&h, &before, ends);
     assert!(plain < 30, "one colour before: {plain}");
 
-    click(&mut gpu, &mut h, "fieldcraft:solve");
+    click(&mut gpu, &mut h, "fieldcraft:ribbon:solve");
     let started = Instant::now();
     while key(&h.app) == 0 {
         assert!(started.elapsed() < Duration::from_secs(120), "{}", h.app.fieldcraft.panel.state());
@@ -107,11 +114,66 @@ fn a_solved_box_shows_its_stress_in_the_view() {
     let coloured = ends_apart(&h, &after, ends);
     assert!(coloured > plain + 60, "the held end is stressed, the pressed one is not: {plain}, then {coloured}");
 
+    // The results' tab came up by itself. The colours go and come back, and the highest place is marked.
+    click(&mut gpu, &mut h, "fieldcraft:colours");
+    let bare = picture(&mut gpu, &mut h, "3-no-colours");
+    assert!(key(&h.app) == 0 && ends_apart(&h, &bare, ends) < 30);
+    click(&mut gpu, &mut h, "fieldcraft:colours");
+    click(&mut gpu, &mut h, "fieldcraft:highest");
+    let marked = picture(&mut gpu, &mut h, "4-highest");
+    assert!(key(&h.app) != 0 && marked != after, "the mark is drawn");
+
     h.app.fieldcraft.panel.fill(force(-2000));
-    let changed = picture(&mut gpu, &mut h, "3-other-force");
+    let changed = picture(&mut gpu, &mut h, "5-other-force");
     assert_eq!((key(&h.app), legend(&h.app).is_some()), (0, false), "colours of another force");
     let plain = ends_apart(&h, &changed, ends);
     assert!(plain < 30, "one colour again: {plain}");
+}
+
+/// The ribbon's face buttons take the face selected in the view, and the browser that was hidden
+/// before is hidden again afterwards.
+#[test]
+fn a_ribbon_button_takes_the_selected_face() {
+    crate::i18n::install();
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    for (name, x) in [("One", 0), ("Two", 50)] {
+        h.app.run("solid.box", json!({"length": 10, "width": 10, "height": 10, "corner": [x, 0, 0], "body_name": name})).unwrap();
+    }
+    h.app.ui.show_browser = false;
+    crate::workspace::enter(&mut h.app, ID).unwrap();
+    h.frames(3);
+    assert!(h.app.ui.show_browser);
+    let press = |h: &mut Harness, id: &str| {
+        let ctx = h.ctx.clone();
+        (ribbon::WINDOW.press)(&mut h.app, id, &ctx);
+        h.frames(1);
+    };
+    let off = |h: &Harness, id: &str| {
+        let tabs = (ribbon::WINDOW.tabs)(&h.app);
+        tabs.iter().flat_map(|tab| &tab.groups).flat_map(|group| &group.buttons).find(|b| b.id == id).unwrap().off.is_some()
+    };
+    press(&mut h, "fieldcraft:check:static_stress");
+    assert!(off(&h, "fieldcraft:face:fixed"), "no face is selected");
+
+    let select = |h: &mut Harness, body: &str, index: usize| {
+        let name = h.app.fieldcraft.handed.as_ref().unwrap().design.as_ref().unwrap().body(body).unwrap().faces()[index].name.clone();
+        h.app.session.selection = vec![Sel::Face { body: body.into(), index, point: Vec3::ZERO }];
+        h.frames(1);
+        name
+    };
+    let setup = |h: &Harness, key: &str| h.app.fieldcraft.panel.study().unwrap().setup.get(key).cloned();
+    let held = select(&mut h, "One", 0);
+    assert!(!off(&h, "fieldcraft:face:fixed"));
+    press(&mut h, "fieldcraft:face:fixed");
+    assert_eq!((setup(&h, "body"), setup(&h, "fixed")), (Some(json!("One")), Some(json!(held))));
+    // A face of the other body: that body is meant, and the first one's face is no longer named.
+    let pushed = select(&mut h, "Two", 1);
+    press(&mut h, "fieldcraft:face:loaded");
+    assert_eq!((setup(&h, "body"), setup(&h, "fixed"), setup(&h, "loaded")), (Some(json!("Two")), None, Some(json!(pushed))));
+
+    crate::workspace::enter(&mut h.app, "design").unwrap();
+    assert!(!h.app.ui.show_browser && !crate::toolbar::builtin_ribbon_tabs(&h.app).is_empty());
 }
 
 /// Sends a command as a client of the control channel does (MCP, the command line) and draws frames

@@ -6,6 +6,7 @@
 //! tool that shows anything outside its workspace asks [`is_on`] first. The section and the menu rows
 //! are not there while the list is empty.
 mod calls;
+pub(crate) mod window;
 
 use std::collections::BTreeMap;
 
@@ -51,6 +52,8 @@ pub(crate) struct Tool {
     pub on_by_default: bool,
     /// What turning it off leaves behind, shown while it is off: what a design holds of it stays.
     pub when_off: &'static str,
+    /// Its own ribbon and panel; `None`: the workspace is Design's with something added.
+    pub window: Option<&'static window::Window>,
     /// Shows its workspace. The one that was open has been left already. The ribbon goes back to
     /// Design's first tab from a tab SolidCraft does not have.
     pub enter: fn(&mut SolveApp) -> Result<(), String>,
@@ -67,6 +70,7 @@ const TOOLS: &[Tool] = &[
 pub(crate) struct State {
     pub tools: &'static [Tool],
     open: Option<&'static Tool>,
+    shown: window::Shown,
     /// The logos on the graphics card, by tool; `None` where the picture is not usable.
     logos: BTreeMap<&'static str, Option<egui::TextureHandle>>,
     /// Commands that work on their answer.
@@ -75,11 +79,10 @@ pub(crate) struct State {
 
 impl Default for State {
     fn default() -> Self {
-        Self { tools: TOOLS, open: None, logos: BTreeMap::new(), working: Vec::new() }
+        Self { tools: TOOLS, open: None, shown: window::Shown::default(), logos: BTreeMap::new(), working: Vec::new() }
     }
 }
 
-/// Whether the user has the tool on.
 /// Whether commands of this family are a tool's, also of one that is off.
 pub(crate) fn has_family(app: &SolveApp, family: &str) -> bool {
     let of = |tool: &Tool| {
@@ -89,6 +92,7 @@ pub(crate) fn has_family(app: &SolveApp, family: &str) -> bool {
     app.built_in_tools.tools.iter().any(of)
 }
 
+/// Whether the user has the tool on.
 pub(crate) fn is_on(prefs: &Prefs, tool: &Tool) -> bool {
     prefs.built_in_tools.get(tool.id).copied().unwrap_or(tool.on_by_default)
 }
@@ -116,6 +120,7 @@ pub(crate) fn enter(app: &mut SolveApp, id: &str) -> Result<(), String> {
     crate::addins::leave(app);
     (tool.enter)(app)?;
     app.built_in_tools.open = Some(tool);
+    window::show_tab(app, 0);
     Ok(())
 }
 
@@ -281,6 +286,7 @@ mod tests {
             commands: &[],
             on_by_default: true,
             when_off: "addins.none_match",
+            window: None,
             enter: |app| {
                 app.ui.tab = "SURFACE".to_owned();
                 Ok(())
@@ -329,6 +335,7 @@ mod tests {
             commands: &[],
             on_by_default: true,
             when_off: "addins.none_match",
+            window: None,
             enter: |_| Ok(()),
             leave: |_| {},
         };
