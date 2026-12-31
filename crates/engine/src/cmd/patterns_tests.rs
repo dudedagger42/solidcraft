@@ -1936,6 +1936,11 @@ fn pattern_on_path_keeps_its_end_when_the_body_changes_size() {
         let id = run(&mut s, "solid.pattern.path", params(pick))["feature"].as_u64().unwrap();
         assert_near(corners(&mut s), want(way), "as made");
         let mut older = Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap());
+        let mut again = Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap());
+        run(&mut again, "timeline.edit", json!({"feature": id, "set": {"pattern": {"path_edges": [[0, pick - way, 8]]}}}));
+        assert_eq!(again.doc.feature(id).unwrap().edge_names.len(), 2);
+        run(&mut again, "parameters.change", json!({"name": "W", "expression": format!("{width} mm")}));
+        assert_near(corners(&mut again), want(way), "picked anew, then resized");
         run(&mut s, "parameters.change", json!({"name": "W", "expression": format!("{width} mm")}));
         assert_near(corners(&mut s), want(way), "resized");
         assert_eq!(s.model.result(id).and_then(|r| r.warning.clone()), None);
@@ -1948,6 +1953,9 @@ fn pattern_on_path_keeps_its_end_when_the_body_changes_size() {
             let mut at: Vec<f64> = info.markers.iter().map(|m| m.positions[0].y - 1.5).collect();
             at.sort_by(f64::total_cmp);
             assert_near(at, want(way).into_iter().filter(|y| *y != 30.0).collect(), "markers");
+            let guide = s.pattern_guide_for_edit("solid.pattern.path", &params(y), Some(id)).unwrap();
+            let Some(solidcraft_doc::PatternGuide::Run(guide)) = guide else { panic!("no guide") };
+            assert!((guide.points[guide.points.len() - 1].1.y - guide.points[0].1.y) * way > 0.0, "the handle at {y}, {width} wide");
         }
         run(&mut s, "timeline.edit", json!({"feature": id, "set": {"pattern": {"path_edges": [[0, pick, 8]]}}}));
         assert_near(corners(&mut s), want(way), "same pick by timeline.edit");

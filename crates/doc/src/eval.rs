@@ -30656,8 +30656,6 @@ pub fn resent_edge_path_names(doc: &Document, st: &ModelState, comp: u64, kind: 
     let mut out = edge_path_names(doc, st, comp, kind);
     let Some((body, edges)) = kind.edge_path() else { return out };
     let Ok(b) = edge_path_body(doc, st, comp, body) else { return out };
-    // The corner a Pattern on Path starts at is named after its edges and stays after them.
-    let corner = if out.len() > edges.len() { out.split_off(edges.len()) } else { Vec::new() };
     out.resize(edges.len(), String::new());
     for (slot, (p, kept)) in out.iter_mut().zip(edges.iter().zip(saved_edge_path_names(kind, saved, names))) {
         if !kept.is_empty() && crate::name_lookup::locate_projected_edge(&b, &kept, p.0).is_ok() {
@@ -30667,7 +30665,11 @@ pub fn resent_edge_path_names(doc: &Document, st: &ModelState, comp: u64, kind: 
     if out.iter().all(String::is_empty) {
         return Vec::new();
     }
-    out.extend(corner);
+    // The corner a Pattern on Path starts at is named after its edges, from where those edges are.
+    if matches!(kind, FeatureKind::Pattern { .. }) {
+        let now = path_points_by_name(&b, &crate::plain(edges), &out);
+        out.extend(path_start_corner_name(&b, &now));
+    }
     out
 }
 
