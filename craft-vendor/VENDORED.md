@@ -12,7 +12,8 @@ craft-stdout, craft-addin, craft-addin-host, craft-addin-testkit), `xtask/`, `ca
 capability schemas) and the upstream workspace files. Not here: `fuzz/`, `toolkit/` and `docs/`,
 which some comments and the README name.
 
-The upstream repository has no licence file yet.
+Licence: MIT or Apache-2.0, at your choice, like SolidCraft itself (`LICENSE-MIT` and
+`LICENSE-APACHE` in the root of this repository).
 
 ## Use
 

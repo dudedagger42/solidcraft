@@ -4,6 +4,7 @@ description = "The Craft add-in channel: framing, core@1 messages, capability ne
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]
