@@ -79,6 +79,35 @@ pub fn hulls_along_one_line(points: &[[f64; 3]], tolerance: f64) -> bool {
         .all(|p| length(offset_from_line(*p, first, along)) <= allowed)
 }
 
+/// Whether curves with the control points `points` lie in one plane: whether every control point is
+/// within `tolerance` of the plane through the first, the one farthest from it and the one farthest
+/// from the line of these two. As with [`hulls_along_one_line`] it holds for all of each curve, and
+/// `false` says only that it is not sure.
+#[must_use]
+pub fn hulls_in_one_plane(points: &[[f64; 3]], tolerance: f64) -> bool {
+    if hulls_along_one_line(points, tolerance) {
+        return true;
+    }
+    let Some(&first) = points.first() else {
+        return false;
+    };
+    let from_first = |p: &[f64; 3]| sub(*p, first);
+    let longest = |a: &[f64; 3], b: &[f64; 3]| length(*a).total_cmp(&length(*b));
+    let Some(along) = points.iter().map(from_first).max_by(longest).and_then(unit) else {
+        return false;
+    };
+    let square = |p: &[f64; 3]| offset_from_line(*p, first, along);
+    let Some(across) = points.iter().map(square).max_by(longest).and_then(unit) else {
+        return false;
+    };
+    let largest = points.iter().map(|p| length(*p)).fold(0.0, f64::max);
+    let allowed = tolerance - 64.0 * f64::EPSILON * largest;
+    // What is left of a point past the two directions stands square to the plane.
+    points
+        .iter()
+        .all(|p| length(offset_from_line(square(p), [0.0; 3], across)) <= allowed)
+}
+
 /// Whether a point moved along a line from `from` to `to` starts on one of `cuts` or passes one,
 /// each within `tolerance`. Ending on a cut is not passing it, and a point that moves no more
 /// than `tolerance` passes none.
@@ -168,6 +197,35 @@ mod tests {
     use crate::profile::Seg2Geom;
 
     const X: [f64; 3] = [1.0, 0.0, 0.0];
+
+    /// A tilted square (z = y / 2), the same with one corner off its plane, and a saddle.
+    #[test]
+    fn curves_in_one_plane_are_told_from_those_beside_it() {
+        let tol = 1e-5;
+        let square = |off: f64| {
+            // Square to the plane is (0, -1, 2) / sqrt 5.
+            let (y, z) = (-off / 5.0_f64.sqrt(), 2.0 * off / 5.0_f64.sqrt());
+            [
+                [0.0; 3],
+                [20.0, 0.0, 0.0],
+                [20.0, 20.0, 10.0],
+                [0.0, 20.0 + y, 10.0 + z],
+            ]
+        };
+        assert!(hulls_in_one_plane(&square(0.0), tol));
+        assert!(hulls_in_one_plane(&square(0.4 * tol), tol));
+        assert!(!hulls_in_one_plane(&square(5.0 * tol), tol));
+        let saddle = [
+            [0.0; 3],
+            [20.0, 0.0, 4.0],
+            [20.0, 20.0, 0.0],
+            [0.0, 20.0, 4.0],
+        ];
+        assert!(!hulls_in_one_plane(&saddle, tol));
+        // Along one line there are planes enough; no points are in none.
+        assert!(hulls_in_one_plane(&[[0.0; 3], [3.0, 4.0, 5.0]], tol));
+        assert!(!hulls_in_one_plane(&[], tol));
+    }
 
     /// Control points within the tolerance of one line, or of one point, and the same with one a
     /// little further off; far from the origin the rounding of the distances counts against it.

@@ -4,15 +4,19 @@
 //! their own. A loop that lies in no plane (a saddle of four lines, a rim drawn in space) is in
 //! no plane's face tracing, so it is listed here instead: a Patch fills it with one fitted face.
 //!
-//! Without a plane there are no faces to trace, so a loop is what the curves themselves close
-//! with no choice to make: a connected piece of the curve graph (the drawn wires and the
-//! sketch's own curves, end points merged as the planar search merges them) whose every node,
-//! once curves hanging off it are dropped, joins exactly two curves. A piece where three or more
-//! curves meet at a node holds several loops and none is the piece's own; it is left out. A loop
-//! needs a 3D curve (one of the sketch's own curves only is a 2D profile), and a loop the planar
-//! search already lists (as its outer loop) is not listed again; nor is one that crosses itself in
-//! a plane (four lines drawn as a bow tie), where that search lists the parts it closes; nor
-//! curves that all run along one line, or are no longer than the merge distance: they enclose
+//! Without a plane there are no faces to trace, so a loop is read from how the curves are joined:
+//! the drawn wires and the sketch's own curves, end points merged as the planar search merges them,
+//! curves hanging off a loop dropped. A connected piece of them whose every node joins exactly two
+//! curves is one loop. In a piece where three or more meet at a node, a network of wires, the loops
+//! are its cells ([`loop_cells`]): those not put together from loops of fewer curves (#45610). They
+//! are listed after the loops that stand alone, and a cell that lies in a plane is left to the
+//! planar search, whether or not it lists it: other curves may divide it there. A network of more
+//! than [`NETWORK_CURVES`] curves or [`NETWORK_CELLS`] cells lists none.
+//!
+//! A loop needs a 3D curve (one of the sketch's own curves only is a 2D profile), and a loop the
+//! planar search already lists (as its outer loop) is not listed again; nor is one that crosses
+//! itself in a plane (four lines drawn as a bow tie), where that search lists the parts it closes;
+//! nor curves that all run along one line, or are no longer than the merge distance: they enclose
 //! nothing.
 //!
 //! [`ClosedLoops3D`] is the one list of both kinds, numbered as `sketch.inspect` shows it: every
@@ -20,15 +24,22 @@
 
 use std::collections::{HashMap, HashSet};
 
+use cad_geom::loop_cells::loop_cells;
 use cad_geom::path::PathSpan;
 use cad_geom::space_section::span_hull;
-use cad_geom::stepped_lines::hulls_along_one_line;
+use cad_geom::stepped_lines::{hulls_along_one_line, hulls_in_one_plane};
 use cad_values::{Plane, Vec3};
 use solidcraft_geom::prelude::*;
 
 use crate::model::Sketch;
 use crate::profiles3d::{MERGE_TOL, Nodes, Profile3D, sorted_ids};
 use crate::wire::{Wire, WireSpace};
+
+/// The most curves of a connected network whose cells are listed.
+const NETWORK_CURVES: usize = 400;
+
+/// The most cells of one network that are listed.
+const NETWORK_CELLS: usize = 1000;
 
 /// A closed chain of sketch curves lying in no plane of its own.
 #[derive(Clone, Debug, PartialEq)]
@@ -162,8 +173,9 @@ fn wire_hull(w: &Wire) -> Option<Vec<[f64; 3]>> {
 }
 
 /// The closed loops of `sk`'s curves that lie in no plane, in the order of their first curve in
-/// the sketch (its own curves first, then its wires); `planar` is the sketch's planar 3D
-/// profiles ([`crate::find_planar_3d_profiles`] with the same `plane`), whose loops are left out.
+/// the sketch (its own curves first, then its wires), the cells of networks after the others;
+/// `planar` is the sketch's planar 3D profiles ([`crate::find_planar_3d_profiles`] with the same
+/// `plane`), whose loops are left out.
 ///
 /// `plane` is the sketch's plane in the frame the caller works in; drawn wires
 /// (`WireSpace::Component`) are read in the same frame, as the planar search reads them. Returns
@@ -263,6 +275,30 @@ pub(crate) fn find_spatial_3d_loops(sk: &Sketch, plane: Plane, planar: &[Profile
     }
     let kept_at = |n: usize| at.get(n).map(|l| l.iter().copied().filter(|&i| kept.get(i) == Some(&true)).collect::<Vec<usize>>()).unwrap_or_default();
     let mut out = Vec::new();
+    // The cells of networks, listed last so that they move no other loop's index.
+    let mut cells = Vec::new();
+    // `order` as a loop of the list, unless it encloses nothing or the planar search lists it.
+    let as_loop = |order: &[usize], network: bool| -> Option<Loop3D> {
+        let of: Vec<&Link> = order.iter().filter_map(|&i| links.get(i)).collect();
+        // One straight curve (shorter than the merge distance, its ends one node), or two between
+        // the same two ends (a 3D line drawn over a sketch line), run along one line and enclose
+        // nothing.
+        if !of.iter().any(|l| l.wire) || (of.len() <= 2 && of.iter().all(|l| l.straight)) {
+            return None;
+        }
+        // Nor do curves of any kind that stay within the merge distance of one line, or of one
+        // point: a spline of that size, or one drawn along a line.
+        let hulls: Option<Vec<_>> = of.iter().map(|l| l.hull.as_deref()).collect();
+        if hulls.is_some_and(|h| {
+            let points = h.concat();
+            hulls_along_one_line(&points, MERGE_TOL) || (network && hulls_in_one_plane(&points, MERGE_TOL))
+        }) {
+            return None;
+        }
+        let mut sorted: Vec<&str> = of.iter().map(|l| l.id.as_str()).collect();
+        sorted.sort_unstable();
+        (!planar_sets.contains(&sorted)).then(|| Loop3D { curves: of.iter().map(|l| l.id.clone()).collect() })
+    };
     let mut seen = vec![false; links.len()];
     let mut expanded = vec![false; count];
     for start in 0..links.len() {
@@ -292,9 +328,21 @@ pub(crate) fn find_spatial_3d_loops(sk: &Sketch, plane: Plane, planar: &[Profile
                 }
             }
         }
-        // One loop only when every node of the piece joins exactly two curve ends.
+        if !piece.iter().any(|&i| links.get(i).is_some_and(|l| l.wire)) {
+            continue;
+        }
+        // One loop when every node of the piece joins exactly two curve ends, a network when not.
         let simple = piece.iter().all(|&i| links.get(i).is_some_and(|l| joins.get(l.a) == Some(&2) && joins.get(l.b) == Some(&2)));
-        if !simple || !piece.iter().any(|&i| links.get(i).is_some_and(|l| l.wire)) {
+        if !simple {
+            // A line drawn over another between the same ends is that side once more, not another.
+            let mut drawn = HashSet::new();
+            piece.sort_unstable();
+            piece.retain(|&i| links.get(i).is_some_and(|l| !l.straight || drawn.insert((l.a.min(l.b), l.a.max(l.b)))));
+            let ends: Vec<(usize, usize)> = piece.iter().filter_map(|&i| links.get(i).map(|l| (l.a, l.b))).collect();
+            for cell in loop_cells(&ends, NETWORK_CURVES, NETWORK_CELLS).unwrap_or_default() {
+                let order: Vec<usize> = cell.iter().filter_map(|&k| piece.get(k).copied()).collect();
+                cells.extend(as_loop(&order, true));
+            }
             continue;
         }
         // Walk it from the first curve's start along that curve, at each node onto the other.
@@ -311,38 +359,25 @@ pub(crate) fn find_spatial_3d_loops(sk: &Sketch, plane: Plane, planar: &[Profile
         if here != first.a || order.len() != piece.len() {
             continue;
         }
-        // One straight curve (shorter than the merge distance, its ends one node), or two between
-        // the same two ends (a 3D line drawn over a sketch line), run along one line and enclose
-        // nothing.
-        if order.len() <= 2 && order.iter().all(|&i| links.get(i).is_some_and(|l| l.straight)) {
-            continue;
-        }
-        // Nor do curves of any kind that stay within the merge distance of one line, or of one
-        // point: a spline of that size, or one drawn along a line.
-        let hulls: Option<Vec<_>> = order.iter().map(|&i| links.get(i).and_then(|l| l.hull.as_deref())).collect();
-        if hulls.is_some_and(|h| hulls_along_one_line(&h.concat(), MERGE_TOL)) {
-            continue;
-        }
-        let ids: Vec<String> = order.iter().filter_map(|&i| links.get(i).map(|l| l.id.clone())).collect();
-        let mut sorted: Vec<&str> = ids.iter().map(String::as_str).collect();
-        sorted.sort_unstable();
-        if planar_sets.contains(&sorted) {
-            continue;
-        }
-        out.push(Loop3D { curves: ids });
+        out.extend(as_loop(&order, false));
     }
+    out.append(&mut cells);
     // A planar loop that uses only parts of curves all of one loop here is a part that loop closes
     // off where it crosses or touches itself: the loop bounds no one face, and is left out.
-    let of: HashMap<&str, usize> = out.iter().enumerate().flat_map(|(k, l)| l.curves.iter().map(move |id| (id.as_str(), k))).collect();
-    let crossed: HashSet<usize> = planar
-        .iter()
-        .filter(|p| !p.outer_whole)
-        .filter_map(|p| {
-            let mut loops = p.outer_curves.iter().map(|id| of.get(id.as_str()).copied());
-            let first = loops.next()??;
-            loops.all(|l| l == Some(first)).then_some(first)
-        })
-        .collect();
+    // Cells that share a curve can both be such loops.
+    let mut of: HashMap<&str, HashSet<usize>> = HashMap::new();
+    for (k, l) in out.iter().enumerate() {
+        for id in &l.curves {
+            of.entry(id).or_default().insert(k);
+        }
+    }
+    let mut crossed: HashSet<usize> = HashSet::new();
+    for p in planar.iter().filter(|p| !p.outer_whole) {
+        let mut with = p.outer_curves.iter().map(|id| of.get(id.as_str()));
+        let Some(Some(first)) = with.next() else { continue };
+        let rest: Vec<Option<&HashSet<usize>>> = with.collect();
+        crossed.extend(first.iter().filter(|k| rest.iter().all(|ks| ks.is_some_and(|ks| ks.contains(*k)))));
+    }
     out.into_iter().enumerate().filter(|(k, _)| !crossed.contains(k)).map(|(_, l)| l).collect()
 }
 

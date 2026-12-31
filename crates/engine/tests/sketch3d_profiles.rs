@@ -137,6 +137,43 @@ fn the_issue_saddle_loop_lists_after_the_planar_loops_and_patches_with_one_face(
     assert!(z("min") >= -3e-5 && z("max") <= 4.0 + 3e-5, "{m}");
 }
 
+/// Two skew cells of a wire network that share a side (#45610): each is listed, patched on its own,
+/// and saved by its curves, so a patch stays on its cell when the other one is taken apart.
+#[test]
+fn both_cells_of_a_network_are_listed_and_patched() {
+    let [a, b, c] = [[0.0, 0.0, 0.0], [20.0, 0.0, 5.0], [40.0, 0.0, 0.0]];
+    let [d, e, f] = [[0.0, 30.0, 6.0], [20.0, 30.0, 0.0], [40.0, 30.0, 7.0]];
+    let mut s = crate::session();
+    run(&mut s, "sketch.create3d", json!({ "name": "A" }));
+    for side in [[a, b], [b, e], [e, d], [d, a], [b, c], [c, f], [f, e]] {
+        run(&mut s, "sketch.line3d", json!({ "points": side }));
+    }
+    run(&mut s, "sketch.finish", json!({}));
+    let ids = |list: &[&str]| list.iter().map(|id| (*id).to_string()).collect::<Vec<String>>();
+    let listed = run(&mut s, "sketch.inspect", json!({ "sketch": "A" }));
+    assert_eq!(listed["profiles_3d"].as_array().map(Vec::len), Some(2), "{listed}");
+    assert_eq!(loop_of_a(&mut s, 0), (ids(&["w1", "w2", "w3", "w4"]), false));
+    assert_eq!(loop_of_a(&mut s, 1), (ids(&["w2", "w7", "w6", "w5"]), false));
+    run(&mut s, "surface.patch", json!({ "sketch": "A", "profiles_3d": [1], "body_name": "Right" }));
+    assert_eq!(saved_loops(&s), (vec![], vec![ids(&["w2", "w5", "w6", "w7"])]));
+    run(&mut s, "surface.patch", json!({ "sketch": "A", "profiles_3d": [0], "body_name": "Left" }));
+    let near = |got: &Value, want: f64| got.as_f64().is_some_and(|x| (x - want).abs() < 1e-3);
+    let cells = |s: &mut Session| {
+        let m = run(s, "inspect.measure", json!({}));
+        for (k, from) in [(0, 20.0), (1, 0.0)] {
+            let body = &m["bodies"][k];
+            assert_eq!((body["faces"].as_u64(), body["kernel"]["edges"].as_u64()), (Some(1), Some(4)), "{m}");
+            assert!(near(&body["bbox"]["min"][0], from) && near(&body["bbox"]["max"][0], from + 20.0), "{m}");
+        }
+    };
+    cells(&mut s);
+    // Without the left cell's far side the right one is the only loop, and its patch stays; the
+    // left one's says that its loop is gone.
+    edit_a(&mut s, &[("sketch.delete", json!({ "entities": ["w4"] }))]);
+    assert_eq!(loop_of_a(&mut s, 0), (ids(&["w2", "w7", "w6", "w5"]), false));
+    assert!(last_error(&s).is_some_and(|e| e.contains("has no closed 3D loop of the curves w1, w2, w3, w4 any more")), "{:?}", last_error(&s));
+}
+
 #[test]
 fn the_issue_five_curve_loop_patches_with_one_face() {
     let mut s = sketch_3d(&[[0.0, 0.0, 0.0], [20.0, 0.0, 4.0], [25.0, 12.0, 0.0], [10.0, 22.0, 4.0], [-4.0, 12.0, 0.0], [0.0, 0.0, 0.0]]);
@@ -705,8 +742,8 @@ fn a_patched_saddle_with_a_curve_gone_is_refused_by_name() {
 /// curves follows them: the patch has five edges, still between the saddle's lowest and highest
 /// corners (z 0 and 4, to the fill's tolerance of 2.9·10⁻⁵ mm). The loop is the same in space, so
 /// the area is the same but for how the fill samples its sides: closer than to another surface on
-/// the loop, Boundary's Coons patch, whose area is 0.008 mm² less. A third curve joining the
-/// loop's corner leaves no loop that is the patch's own, and is refused.
+/// the loop, Boundary's Coons patch, whose area is 0.008 mm² less. A line across the loop
+/// divides it into two others: it is no loop of its own any more, and is refused.
 #[test]
 fn a_patched_saddle_follows_a_split_curve() {
     let mut s = sketch_3d(&SADDLE);
