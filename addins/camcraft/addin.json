@@ -23,7 +23,8 @@
     {"name": "addin-commands", "major": 0, "minor": 1},
     {"name": "workspace", "major": 0, "minor": 1},
     {"name": "design", "major": 0, "minor": 2},
-    {"name": "overlay", "major": 0, "minor": 1}
+    {"name": "overlay", "major": 0, "minor": 1},
+    {"name": "files", "major": 0, "minor": 0}
   ],
   "workspaces": [
     {
