@@ -4918,9 +4918,9 @@ fn a_locked_bodys_face_has_no_move_copy() {
     s.execute("solid.box", &json!({"length": 20, "width": 20, "height": 20})).unwrap();
     let mut app = SolveApp::new(s, Services::default());
     app.session.selection = vec![solidcraft_engine::Sel::Face { body: "Body1".into(), index: 0, point: Vec3::new(3.0, 5.0, 20.0) }];
-    assert!(find(&context_menu::items(&app, &Target::Viewport), "Move/Copy").enabled, "an unlocked body's face");
+    assert!(find(&context_menu::items(&app, &Target::Viewport), "Move/Copy Face").enabled, "an unlocked body's face");
     app.session.visibility.locked_bodies.push("Body1".into());
-    assert!(context_menu::items(&app, &Target::Viewport).iter().all(|i| i.label != "Move/Copy"), "a locked body's face");
+    assert!(context_menu::items(&app, &Target::Viewport).iter().all(|i| !i.label.starts_with("Move/Copy")), "a locked body's face");
 }
 
 /// The menu row `label` of a component's Browser menu (in flyout `flyout`, if given): the key it
