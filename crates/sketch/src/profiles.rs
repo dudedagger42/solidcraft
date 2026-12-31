@@ -357,6 +357,68 @@ fn without_overlaps(
         .collect()
 }
 
+/// `twins` ([`without_overlaps`]) with each piece of a line that runs `along` a sampled piece of a
+/// free-form curve between the same two nodes left out as well, given as the curve's piece.
+///
+/// A spline whose first control points lie along a line runs so close to it that several of its
+/// samples are corners on both, and one can lie on a line for a stretch. Kept both, the two pieces
+/// between each two such corners bound a strip of no width, and the walk turned the wrong way at
+/// its ends, so the region on the line's side of the curve was lost (#45888). The curve's piece
+/// stays, so that the curve keeps all its pieces and comes back whole. This is taken only where it
+/// [`brings_regions_back`]: a curve that near its chord can bound a region of its own.
+fn without_lines_along_curves(edges: &[Edge], twins: &[Option<usize>], along: impl Fn(&Edge, &Edge) -> bool) -> Vec<Option<usize>> {
+    let between = |e: &Edge| (e.u.min(e.v), e.u.max(e.v));
+    let mut sampled: std::collections::HashMap<(usize, usize), Vec<usize>> = std::collections::HashMap::new();
+    for (i, (e, twin)) in edges.iter().zip(twins).enumerate() {
+        if e.tag.is_some() && twin.is_none() {
+            sampled.entry(between(e)).or_default().push(i);
+        }
+    }
+    let onto: Vec<Option<usize>> = edges
+        .iter()
+        .map(|e| {
+            let curves = sampled.get(&between(e)).filter(|_| e.analytic)?;
+            curves.iter().copied().find(|k| edges.get(*k).is_some_and(|curve| along(e, curve)))
+        })
+        .collect();
+    // A piece left out for a line's that goes now lies on the curve's piece too.
+    twins.iter().enumerate().map(|(i, twin)| onto.get(twin.unwrap_or(i)).copied().flatten().or(*twin)).collect()
+}
+
+/// A region as its half-edges, with its area and perimeter.
+type RegionWalk = (Vec<usize>, f64, f64);
+
+/// The regions between the edges that `twins` keeps.
+fn regions_between(
+    n: usize,
+    edges: &[Edge],
+    twins: &[Option<usize>],
+    corners: Option<&[Vec2]>,
+    course: &impl Fn(usize) -> Option<Seg2>,
+) -> Vec<RegionWalk> {
+    let mut alive: Vec<bool> = twins.iter().map(Option::is_none).collect();
+    prune_dangling_edges(n, edges, &mut alive);
+    closed_walks(n, edges, &alive, corners, course)
+        .into_iter()
+        .filter_map(|walk| {
+            let segs: Vec<Seg2> = walk.iter().filter_map(|&h| half_edge(edges, h)).map(|(seg, _, _)| seg).collect();
+            let area = area_about_start(&segs);
+            let perimeter: f64 = segs.iter().map(Seg2::length).sum();
+            bounds_a_region(area, perimeter).then_some((walk, area, perimeter))
+        })
+        .collect()
+}
+
+/// Whether `found` holds area that `before` lacks, or parts the same area into more regions.
+/// Strips and crumbs thinner than [`APART`] count for neither.
+fn brings_regions_back(found: &[RegionWalk], before: &[RegionWalk]) -> bool {
+    let area = |regions: &[RegionWalk]| regions.iter().map(|(_, area, _)| area).sum::<f64>();
+    let count = |regions: &[RegionWalk]| regions.iter().filter(|(_, area, perimeter)| *area > perimeter * APART).count();
+    let strip = found.iter().map(|(_, _, perimeter)| perimeter).sum::<f64>() * APART;
+    let gained = area(found) - area(before);
+    gained > strip || (gained >= -strip && count(found) > count(before))
+}
+
 /// How many groups of touches [`settled_overlaps`] tries to join: with one bad touch among many,
 /// about two for each halving. The touches left when it is reached stay apart.
 const MAX_JOIN_TRIES: usize = 100;
@@ -405,19 +467,7 @@ fn settled_overlaps(
     touches.dedup();
 
     // The regions as half-edges, each with its area and perimeter.
-    let regions = |twins: &[Option<usize>]| -> Vec<(Vec<usize>, f64, f64)> {
-        let mut alive: Vec<bool> = twins.iter().map(Option::is_none).collect();
-        prune_dangling_edges(n, edges, &mut alive);
-        closed_walks(n, edges, &alive, corners, course)
-            .into_iter()
-            .filter_map(|walk| {
-                let segs: Vec<Seg2> = walk.iter().filter_map(|&h| half_edge(edges, h)).map(|(seg, _, _)| seg).collect();
-                let area = area_about_start(&segs);
-                let perimeter: f64 = segs.iter().map(Seg2::length).sum();
-                bounds_a_region(area, perimeter).then_some((walk, area, perimeter))
-            })
-            .collect()
-    };
+    let regions = |twins: &[Option<usize>]| regions_between(n, edges, twins, corners, course);
     let mut twins = without_overlaps(edges, tol, one_course, |_, _| false);
     let apart = regions(&twins);
     // Whether a region is lost with `twins` left out: it is there where the regions on the same
@@ -3924,6 +3974,14 @@ fn island_loops(sk: &Sketch, curves: &[usize], max_edges: usize, turns: Turns) -
         };
         settled_overlaps(n, &edges, tol, corners, &one_course, &course)
     };
+    // A line's piece runs along a curve's where the curve itself stays within the tolerance of it.
+    let along = without_lines_along_curves(&edges, &twins, |line, piece| {
+        let (Seg2::Line { a, b }, Some(tag)) = (line.seg, piece.tag) else { return false };
+        exact_under(&exact, &places, tag, (piece.seg.start(), piece.seg.end()), tol)
+            .is_some_and(|curve| [0.25, 0.5, 0.75].iter().all(|t| side_of(&Shape::Line { a, b }, curve.point_at(*t)).abs() <= tol))
+    });
+    let regions = |twins: &[Option<usize>]| regions_between(n, &edges, twins, corners, &course);
+    let twins = if along != twins && brings_regions_back(&regions(&along), &regions(&twins)) { along } else { twins };
     let mut alive: Vec<bool> = twins.iter().map(Option::is_none).collect();
     // The curves of the pieces left out on each kept piece (a side drawn on a projected edge).
     let mut also: Vec<Vec<String>> = vec![Vec::new(); edges.len()];
