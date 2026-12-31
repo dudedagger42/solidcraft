@@ -1,0 +1,12 @@
+{
+  "en": {
+    "addins.could_not_start": "{name} could not start: {error}",
+    "addins.no_answer": "it did not answer {count} checks in a row",
+    "addins.not_reading": "it is not reading what SolidCraft sends",
+    "addins.not_responding": "{name} is not responding: {reason}.",
+    "addins.pins_unreadable": "{name} was not started: the record of installed add-ins could not be read ({error}).",
+    "addins.start_lost": "Its start was interrupted.",
+    "addins.stopped": "{name} stopped.",
+    "addins.stopped_because": "{name} stopped: {reason}"
+  }
+}
