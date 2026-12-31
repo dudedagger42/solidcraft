@@ -230,7 +230,16 @@ pub(crate) fn listed_commands(app: &SolveApp) -> Vec<AddinCommand> {
         let mut add = |command: &str, label: &str, description: String, input: Option<Value>| {
             let id = format!("{id}.{command}");
             if solidcraft_engine::normalize_command_id(&id).is_some() && !out.iter().any(|c| c.id.eq_ignore_ascii_case(&id)) {
-                out.push(AddinCommand { id, addin: name.clone(), label: said(label), description, input, disabled: disabled.clone() });
+                out.push(AddinCommand {
+                    id,
+                    addin: name.clone(),
+                    label: said(label),
+                    description,
+                    input,
+                    disabled: disabled.clone(),
+                    read_only: false,
+                    own_files: true,
+                });
             }
         };
         if let Some(specs) = app.addins.running.get(&id).map(|r| &r.commands).or_else(|| app.addins.known.get(&id)) {

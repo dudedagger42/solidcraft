@@ -76,6 +76,8 @@ mod tests {
             description: "Cuts the part.".into(),
             input: Some(json!({"type": "object", "properties": {"depth": {"type": "number"}}})),
             disabled: None,
+            read_only: false,
+            own_files: true,
         };
         let workspace = Workspace { id: "addin:mill/main".into(), name: "Mill".into(), about: "Cuts.".into(), families: vec!["mill".into()] };
         let mut s = Session::default();

@@ -118,7 +118,7 @@ pub(crate) fn share_catalog(app: &mut crate::SolveApp, tab: Option<u64>, req: &s
     }
     let workspaces = [crate::built_in_tools::listed(app), crate::addins::listed_workspaces(app)].concat();
     let catalog = solidcraft_engine::addins::Catalog {
-        commands: crate::addins::listed_commands(app),
+        commands: [crate::built_in_tools::listed_commands(app), crate::addins::listed_commands(app)].concat(),
         workspaces,
         active: Some(current_workspace(app).to_owned()),
     };

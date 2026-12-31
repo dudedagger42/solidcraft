@@ -4333,10 +4333,19 @@ const ADDIN_REFUSAL: &str = "an add-in's commands are not for a model used throu
      folders only, and an add-in is a program of its own that they do not hold; tell the user, who can run the command in the \
      add-in's workspace";
 
-/// The add-in command `req` runs, when it does: its id, and what the user is asked to allow. An
-/// add-in is a program of its own that reads and writes files, so its commands ask like the
-/// commands that do.
-fn addin_call(session: &solidcraft_engine::Session, req: &ControlRequest) -> Option<(String, String)> {
+/// A command of an add-in or a built-in tool that a request runs.
+struct AddinCall {
+    id: String,
+    /// What the user is asked to allow.
+    title: String,
+    read_only: bool,
+    own_files: bool,
+}
+
+/// The add-in command `req` runs, when it does. An add-in is a program of its own that reads and
+/// writes files, so its commands ask like the commands that do; a built-in tool says of each command
+/// what it does.
+fn addin_call(session: &solidcraft_engine::Session, req: &ControlRequest) -> Option<AddinCall> {
     let id = req.params.get("command").or_else(|| req.params.get("id")).and_then(Value::as_str).filter(|_| req.method == "engine.execute")?;
     let command = solidcraft_engine::addins::find(session, id)?;
     let params = req.params.get("params").filter(|p| p.as_object().is_some_and(|p| !p.is_empty()));
@@ -4344,7 +4353,8 @@ fn addin_call(session: &solidcraft_engine::Session, req: &ControlRequest) -> Opt
     let shown: String = params.chars().take(300).collect();
     // The user allows what is shown, so what is not has to be seen to be missing.
     let more = if shown.len() < params.len() { "…" } else { "" };
-    Some((command.id.clone(), format!("{}: {} {shown}{more}", command.addin, command.label).trim_end().to_owned()))
+    let title = format!("{}: {} {shown}{more}", command.addin, command.label).trim_end().to_owned();
+    Some(AddinCall { id: command.id.clone(), title, read_only: command.read_only, own_files: command.own_files })
 }
 
 /// A request that names its `document` runs on that design, not on the turn's tab.
@@ -4893,11 +4903,12 @@ fn pump_tools_for(
         let judged = match &addin {
             // Such a model's requests carry folders, which an add-in is not held to: the call would
             // be refused after the user had allowed it, so the user is not asked.
-            Some(_) if req.app_only => gate::Verdict::Refuse(ADDIN_REFUSAL.into()),
-            Some((_, title)) => gate::Verdict::Ask(title.clone()),
+            Some(call) if req.app_only && call.own_files => gate::Verdict::Refuse(ADDIN_REFUSAL.into()),
+            Some(call) if call.read_only => gate::Verdict::Run { change: false },
+            Some(call) => gate::Verdict::Ask(call.title.clone()),
             None => judged,
         };
-        let (tool, always) = if let Some((id, _)) = addin {
+        let (tool, always) = if let Some(AddinCall { id, .. }) = addin {
             let always = policy_mode.is_none() && agents::always_allowed(preferences, &chat.running_id, &id);
             (id, always)
         } else if matches!(judged, gate::Verdict::Ask(_)) {

@@ -5,6 +5,8 @@
 //! A tool is one entry in [`TOOLS`]. [`Prefs::built_in_tools`] keeps what the user chose; code of a
 //! tool that shows anything outside its workspace asks [`is_on`] first. The section and the menu rows
 //! are not there while the list is empty.
+mod calls;
+
 use std::collections::BTreeMap;
 
 use serde_json::json;
@@ -12,6 +14,9 @@ use serde_json::json;
 use crate::SolveApp;
 use crate::prefs::Prefs;
 use crate::ui_kit::{self, BackingTooltipExt as _};
+#[allow(unused_imports, reason = "for the tools, which a build may have none of")]
+pub(crate) use calls::{Answer, Work};
+pub(crate) use calls::{ToolCommand, intercept, listed as listed_commands, poll};
 
 /// Where Preferences > Add-ins lists a tool. It makes no other difference.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -41,6 +46,8 @@ pub(crate) struct Tool {
     pub place: Place,
     /// The first part of its commands' ids (`gear` of `gear.create`), for `workspace.list`.
     pub families: &'static [&'static str],
+    /// What an agent can do with it, as an add-in's commands ([`calls`]).
+    pub commands: &'static [ToolCommand],
     pub on_by_default: bool,
     /// What turning it off leaves behind, shown while it is off: what a design holds of it stays.
     pub when_off: &'static str,
@@ -62,11 +69,13 @@ pub(crate) struct State {
     open: Option<&'static Tool>,
     /// The logos on the graphics card, by tool; `None` where the picture is not usable.
     logos: BTreeMap<&'static str, Option<egui::TextureHandle>>,
+    /// Commands that work on their answer.
+    working: Vec<calls::Working>,
 }
 
 impl Default for State {
     fn default() -> Self {
-        Self { tools: TOOLS, open: None, logos: BTreeMap::new() }
+        Self { tools: TOOLS, open: None, logos: BTreeMap::new(), working: Vec::new() }
     }
 }
 
@@ -260,6 +269,7 @@ mod tests {
             logo: None,
             place: Place::BuiltIn,
             families: &["gear"],
+            commands: &[],
             on_by_default: true,
             when_off: "addins.none_match",
             enter: |app| {
@@ -307,6 +317,7 @@ mod tests {
             logo,
             place,
             families: &[],
+            commands: &[],
             on_by_default: true,
             when_off: "addins.none_match",
             enter: |_| Ok(()),

@@ -32,6 +32,7 @@ pub(crate) const TOOL: crate::built_in_tools::Tool = crate::built_in_tools::Tool
     logo: None,
     place: crate::built_in_tools::Place::BuiltIn,
     families: &[],
+    commands: &[],
     on_by_default: true,
     when_off: "fieldcraft.when_off",
     enter,

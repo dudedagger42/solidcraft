@@ -15450,6 +15450,8 @@ fn echo_addin() -> std::sync::Arc<solidcraft_engine::addins::Catalog> {
         description: String::new(),
         input: None,
         disabled: None,
+        read_only: false,
+        own_files: true,
     };
     std::sync::Arc::new(solidcraft_engine::addins::Catalog { commands: vec![command], ..Default::default() })
 }
@@ -15478,6 +15480,26 @@ fn an_api_model_is_refused_an_addins_command_without_a_question() {
     }
 }
 
+/// A built-in tool's command that keeps to no files of its own is for a model behind an API too: one
+/// that changes nothing runs, another asks.
+#[test]
+fn an_api_model_may_use_a_built_in_tools_command_that_uses_no_files() {
+    for (read_only, own_files, refused) in [(true, false, false), (false, false, false), (true, true, true)] {
+        let (mut app, tx) = app_in_a_turn();
+        app.agent_chat.running_kind = Some(agents::Kind::Api);
+        app.preferences.ai_permissions = agents::Mode::Ask;
+        let mut catalog = (*echo_addin()).clone();
+        for command in &mut catalog.commands {
+            (command.read_only, command.own_files) = (read_only, own_files);
+        }
+        app.session.addins = std::sync::Arc::new(catalog);
+        let reply = ask(&tx, "engine.execute", json!({"command": "echo.say"}));
+        pump_tools(&mut app);
+        assert_eq!(app.agent_chat.held.len(), usize::from(!read_only && !refused), "{read_only} {own_files}");
+        assert_eq!(reply.try_recv().is_ok_and(|r| r["error"].as_str().unwrap_or_default().contains("not for a model")), refused);
+    }
+}
+
 /// The question about an add-in's command shows its parameters, and says so when they go on.
 #[test]
 fn a_cut_question_about_an_addins_command_shows_that_it_is_cut() {
@@ -15485,7 +15507,7 @@ fn a_cut_question_about_an_addins_command_shows_that_it_is_cut() {
     app.session.addins = echo_addin();
     let question = |text: &str| {
         let (request, _reply) = ControlRequest::new("engine.execute", json!({"command": "echo.say", "params": {"text": text}}));
-        addin_call(&app.session, &request).unwrap().1
+        addin_call(&app.session, &request).unwrap().title
     };
     assert_eq!(question("hi"), r#"Echo: Say {"text":"hi"}"#);
     let long = question(&"é".repeat(400));

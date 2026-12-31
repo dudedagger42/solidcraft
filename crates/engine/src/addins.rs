@@ -16,7 +16,7 @@ pub struct Catalog {
     pub active: Option<String>,
 }
 
-/// A command an add-in offers, called as `<add-in>.<command>`.
+/// A command an add-in or a built-in tool offers, called as `<add-in>.<command>`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AddinCommand {
     pub id: String,
@@ -28,6 +28,10 @@ pub struct AddinCommand {
     pub input: Option<Value>,
     /// Why it cannot run now.
     pub disabled: Option<String>,
+    /// It changes nothing. An add-in's never says so of itself: SolidCraft cannot check it.
+    pub read_only: bool,
+    /// It may use files that a caller's allowed folders do not hold it to. An add-in's always may.
+    pub own_files: bool,
 }
 
 /// A workspace of an add-in or a built-in tool.

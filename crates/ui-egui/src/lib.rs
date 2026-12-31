@@ -7511,6 +7511,7 @@ impl SolveApp {
             addins::show(self, ui.ctx());
             built_in_tools::leave_if_off(self);
             built_in_tools::upload_logos(self, ui.ctx());
+            built_in_tools::poll(self, ui.ctx());
             fieldcraft::show(self, ui.ctx());
         }
         drop(report_input);
@@ -7947,6 +7948,7 @@ impl SolveApp {
         req.started.store(true, std::sync::atomic::Ordering::Relaxed);
         workspace::share_catalog(self, None, &req);
         let Some(req) = addins::intercept(self, ctx, req, true) else { return };
+        let Some(req) = built_in_tools::intercept(self, ctx, req, true) else { return };
         // Opening or importing a file: answered when the file is in, without freezing the window.
         let Some(req) = file_load::control(self, req) else {
             ctx.request_repaint();
@@ -7989,6 +7991,7 @@ impl SolveApp {
         documents::strip_document_param(&req.method, &mut req.params);
         workspace::share_catalog(self, Some(tab_id), &req);
         let Some(req) = addins::intercept(self, ctx, req, false) else { return };
+        let Some(req) = built_in_tools::intercept(self, ctx, req, false) else { return };
         if Self::is_mutating_existing_tab(&req)
             && let Some(reason) = documents::linked_hierarchy_reserved(self, tab_id, req.chat_turn.as_ref())
         {
