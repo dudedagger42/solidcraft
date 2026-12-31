@@ -4340,6 +4340,7 @@ pub fn request_quit(app: &mut SolveApp) {
         }
         app.docs.quitting = Some(Vec::new());
         app.docs.batch = None;
+        crate::addins::forget_quit(app);
         if app.docs.closing.is_none() && start_group(app, &(0..app.docs.count()).collect::<Vec<_>>()) {
             return;
         }
@@ -4350,6 +4351,7 @@ pub fn request_quit(app: &mut SolveApp) {
 /// The user does not quit after all: every design stays as it is.
 pub(crate) fn quit_cancelled(app: &mut SolveApp) {
     app.docs.quitting = None;
+    crate::addins::forget_quit(app);
     crate::linked_source::update_changed(app);
 }
 
@@ -5891,6 +5893,7 @@ pub fn answer_prompt(app: &mut SolveApp, answer: Answer) {
             app.docs.busy_close_confirmed = None;
             app.docs.quitting = None;
             app.docs.batch = None;
+            crate::addins::forget_quit(app);
             // The tab left in front was shown on the way without reading what it missed.
             crate::linked_source::update_changed(app);
         }

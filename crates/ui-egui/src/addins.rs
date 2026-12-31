@@ -47,7 +47,7 @@ use serde_json::{Value, json};
 use crate::SolveApp;
 use crate::operations::{AddinWork, Outcome};
 pub(crate) use bridge::Bridge;
-pub(crate) use leaving::{may_quit, unsaved};
+pub(crate) use leaving::{forget_quit, may_quit, unsaved};
 pub(crate) use overlay::{Overlays, overlay_key, overlay_legend, overlays};
 pub(crate) use person::{refuse_intents, refuse_script};
 use settings::{Policy, Settings};

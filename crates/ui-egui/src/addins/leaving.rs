@@ -71,7 +71,8 @@ fn carry_out(app: &mut SolveApp, then: Then) {
             super::launch(app, &id);
         }
         Then::Remove(id, dir) => super::settings::remove_now(app, &id, &dir),
-        Then::Quit => app.addins.quit_agreed = true,
+        // A quit that ended meanwhile leaves no yes behind for the next one.
+        Then::Quit => app.addins.quit_agreed = app.docs.quitting.is_some(),
     }
 }
 
@@ -99,6 +100,12 @@ pub(crate) fn may_quit(app: &mut SolveApp) -> bool {
         end(app, Then::Quit);
     }
     std::mem::take(&mut app.addins.quit_agreed)
+}
+
+/// A quit starts or was called off: neither a question nor a yes of an earlier one counts.
+pub(crate) fn forget_quit(app: &mut SolveApp) {
+    app.addins.quit_agreed = false;
+    app.addins.question.take_if(|question| matches!(question.then, Then::Quit));
 }
 
 /// What the add-ins would lose, for a quit that may not ask.

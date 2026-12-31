@@ -85,6 +85,8 @@ pub(crate) fn may_quit(_app: &mut SolveApp) -> bool {
     true
 }
 
+pub(crate) fn forget_quit(_app: &mut SolveApp) {}
+
 pub(crate) fn unsaved(_app: &mut SolveApp) -> Vec<String> {
     Vec::new()
 }
