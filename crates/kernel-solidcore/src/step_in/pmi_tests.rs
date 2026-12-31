@@ -472,9 +472,9 @@ fn a_tolerance_in_a_unit_that_is_no_known_length_is_listed_with_its_unit() {
 }
 
 /// #42346: a dimension on a vertex finds it where the bodies have it. Once in a file whose own unit
-/// is an inch over a centimetre written alone, whose points come in at 2.54 mm per unit while its
-/// tolerances read as the inches they are; and once where only the product's context is in inches
-/// and the bodies' own is in mm.
+/// is an inch over a centimetre written alone, whose points come in at 25.4 mm per unit (#42451), as
+/// its tolerances do; and once where only the product's context is in inches and the bodies' own is
+/// in mm.
 #[test]
 fn a_vertex_is_found_at_the_size_the_bodies_came_in() {
     let (bodies, pmi) = every_kind();
@@ -501,7 +501,7 @@ fn a_vertex_is_found_at_the_size_the_bodies_came_in() {
 #999000=SI_UNIT(*,.CENTI.,.METRE.);
 #999001=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(2.54),#999000);";
     let (length, inch) = read(&changed(&[(unit, over_cm)]));
-    near(length, 40.0 * 2.54);
+    near(length, 40.0 * 25.4);
     assert!(inch.not_read.is_empty(), "{:?}", inch.not_read);
     assert_eq!(inch.pmi.dimensions.len(), mm.pmi.dimensions.len());
     for (inch, mm) in inch.pmi.tolerances.iter().zip(&mm.pmi.tolerances) {
