@@ -248,6 +248,21 @@ pub(crate) fn curves_within(a: &Curve, a_on: [f64; 2], b: &Curve, b_on: [f64; 2]
     a.curve.proved_together(&kernel, &a.interval, &b.curve, &b.interval, tol, &[]).map(Some).map_err(|e| e.to_string())
 }
 
+/// Whether what the edges and vertices at each of `places` hold, on a kernel B-rep made from
+/// `record`, is proved clear of everything they do not bound
+/// ([`solidcore::heal::narrow_sides::stay_clear`]: the edges' tubes along their whole lengths and
+/// the vertices' balls). A place is where the ends of edges made one lay, its vertex among them,
+/// and how near a vertex is to one to be looked at. `false` where the record makes no B-rep.
+pub(crate) fn record_stays_clear(record: &solidcore_record::brep::Brep, places: &[([Vec3; 4], f64)]) -> Result<bool, Error> {
+    let mut kernel = solidcore::kernel::Kernel::default();
+    if let Some(token) = solidcore_ops::cancel::current() {
+        kernel.set_cancel_token(token);
+    }
+    let Ok((mut brep, _)) = c::brep::to_kernel(&mut kernel, record, true) else { return Ok(false) };
+    let places: Vec<_> = places.iter().map(|&(at, near)| (at.map(c::vec3), near)).collect();
+    solidcore::heal::narrow_sides::stay_clear(&kernel, &mut brep, &places).map_err(|e| e.to_string())
+}
+
 /// The range of an edge projected onto an axis. Project the kernel's certified control hull
 /// with each point's coordinate error, or project its certified box if it has no piece hull.
 pub(crate) fn curve_axis_range(curve: &Curve, interval: [f64; 2], origin: Vec3, axis: Vec3) -> Option<Ivl> {
