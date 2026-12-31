@@ -13515,6 +13515,7 @@ fn proofs_cannot_change(kind: &FeatureKind, error: &DocError) -> bool {
                 | DocError::Unknown(_)
                 | DocError::Reselect { .. }
                 | DocError::LostProjections { .. }
+                | DocError::FailedOffsets(_)
                 | DocError::Deleted { .. }
         )
 }

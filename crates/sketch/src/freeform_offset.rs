@@ -731,7 +731,7 @@ impl Sketch {
     }
 
     /// Rebuild every linked offset but the `held` ones; `at` is the one it is at.
-    fn rebuild_freeform_offsets(&mut self, held: &std::collections::BTreeMap<String, String>, at: &mut Option<String>) -> Result<()> {
+    fn rebuild_freeform_offsets(&mut self, held: &std::collections::BTreeMap<String, SketchError>, at: &mut Option<String>) -> Result<()> {
         let mut candidate = self.clone();
         let mut seen = std::collections::BTreeSet::new();
         let mut work = MAX_OFFSET_WORK;
@@ -1204,6 +1204,16 @@ mod tests {
         edited.refresh_offsets().unwrap();
         edited.hold_no_offsets();
         assert!(edited.refresh_offsets().is_err());
+        // An edit that starts where it fails goes on when its new distance can be made, and is
+        // refused when it can't.
+        let mut edited = before.clone();
+        edited.freeform_offsets[1].distance = -2.0;
+        edited.refresh_offsets_to_solve().unwrap();
+        assert!(edited.check_owed_offsets().is_err());
+        edited.freeform_offsets[0].distance = -1.5;
+        edited.refresh_offsets().unwrap();
+        edited.check_owed_offsets().unwrap();
+        assert!((first(&edited, kept) - 11.5).abs() < 1e-9);
         // Made again once it can be.
         sk.freeform_offsets[0].distance = -1.5;
         sk.refresh_offsets().unwrap();
