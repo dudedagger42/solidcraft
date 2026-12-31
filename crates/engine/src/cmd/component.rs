@@ -552,6 +552,7 @@ pub(crate) fn follow_expressed_moves(s: &mut Session) -> bool {
                 *m = solidcraft_doc::mat_mul(&translation(shift.shift), m);
             }
         }
+        let was = s.doc.clone();
         let doc = s.doc_mut();
         doc.apply_expressed_shifts(&shifts);
         for (i, prev) in before {
@@ -560,7 +561,10 @@ pub(crate) fn follow_expressed_moves(s: &mut Session) -> bool {
                 o.adjust_base_for_direct_move(&prev, &next);
             }
         }
-        moved_any |= shifts.iter().any(|x| x.shift != Vec3::ZERO);
+        if shifts.iter().any(|x| x.shift != Vec3::ZERO) {
+            carry_pins_after_expressed_moves(s, &was);
+            moved_any = true;
+        }
     }
     if replay_pending_move_records(s) {
         moved_any = true;
@@ -2852,25 +2856,51 @@ pub fn pin_picked_placements_in(s: &Session, kind: &mut FeatureKind, own: u64, s
         FeatureKind::SurfaceExtrude { extent, .. } if extent.from.is_some() => extent,
         _ => return,
     };
+    let mut paths = pinned_paths(extent);
     extent.picked_placements.clear();
     if (extent.to.is_none() && extent.from.is_none() && extent.to2.is_none()) || s.doc.occurrences.is_empty() {
         return;
     }
     let doc = s.design_document();
+    // A pick on a further placement of a component pins that one: at the first there is no face
+    // at the pick, so the end had nothing to follow (#45683). One pin holds for each component: of
+    // picks on two placements of it, the first decides. A pick on no face keeps what was pinned.
+    let mut decided = BTreeSet::new();
+    let picks = [(extent.to, extent.to_ref.is_some()), (extent.from, extent.from_ref.is_some()), (extent.to2, extent.to2_ref.is_some())];
+    for p in picks.into_iter().filter_map(|(p, constructed)| p.filter(|_| !constructed)) {
+        if let Some((component, path)) = doc.picked_placement_at(state, own, p.0)
+            && decided.insert(component)
+        {
+            paths.insert(component, path);
+        }
+    }
+    pin_at(&doc, extent, own, state, &paths);
+}
+
+/// The placement each component an extrude pins is pinned at, by its path.
+fn pinned_paths(extent: &solidcraft_doc::Extent) -> BTreeMap<u64, Vec<u64>> {
+    extent.picked_placements.iter().map(|p| (p.component, p.path.clone())).collect()
+}
+
+/// Pins every component with bodies in `state` but `own` where `doc` has it: at the placement
+/// `paths` names, else at its first.
+fn pin_at(doc: &Document, extent: &mut solidcraft_doc::Extent, own: u64, state: &solidcraft_doc::ModelState, paths: &BTreeMap<u64, Vec<u64>>) {
+    extent.picked_placements.clear();
     let Some(inverse) = solidcraft_doc::mat_inverse(&doc.component_transform(own)) else { return };
-    let mut owners = s.doc.model_body_components(state);
+    let mut owners = doc.model_body_components(state);
     owners.sort_unstable();
     owners.dedup();
     for component in owners.into_iter().filter(|c| *c != own) {
-        let placement = solidcraft_doc::mat_mul(&inverse, &doc.component_transform(component));
-        extent.picked_placements.push(solidcraft_doc::PickedPlacement { component, placement });
+        let path = paths.get(&component).cloned().unwrap_or_default();
+        let placement = solidcraft_doc::mat_mul(&inverse, &doc.picked_component_frame(component, &path));
+        extent.picked_placements.push(solidcraft_doc::PickedPlacement { component, placement, path });
     }
 }
 
 /// A move the user makes (not a joint's) changes where a component stands for good, so each
 /// To / From Object extrude that keeps placements ([`pin_picked_placements`]) with that component
 /// as its own or as a pinned one picks again against the placements shown now (#16732): a face in
-/// a component that was moved is followed, as it always was.
+/// a component that was moved is followed, as it always was. Each stays at the placement picked.
 fn repin_after_move(s: &mut Session, occurrence: u64) {
     let Some(component) = s.doc.occurrences.iter().find(|o| o.id == occurrence).map(|o| o.component) else { return };
     let affected: Vec<u64> = s
@@ -2885,9 +2915,34 @@ fn repin_after_move(s: &mut Session, occurrence: u64) {
         let Some(feature) = s.doc.feature(id) else { continue };
         let (own, mut kind) = (feature.component, feature.kind.clone());
         let before = s.model.state_before(id);
-        pin_picked_placements_in(s, &mut kind, own, &before);
+        if let FeatureKind::Extrude { extent, .. } | FeatureKind::SurfaceExtrude { extent, .. } = &mut kind {
+            let paths = pinned_paths(extent);
+            pin_at(&s.design_document(), extent, own, &before, &paths);
+        }
         if let Some(f) = s.doc_mut().feature_mut(id) {
             f.kind = kind;
+        }
+    }
+}
+
+/// A parameter that moves a part ([`follow_expressed_moves`]) changes where it stands for good, as a
+/// move by the user does ([`repin_after_move`]): each To / From Object extrude's pins go with the
+/// parts, from where `before` has them (#45683).
+fn carry_pins_after_expressed_moves(s: &mut Session, before: &Document) {
+    let carried: Vec<(u64, Vec<solidcraft_doc::PickedPlacement>)> = s
+        .doc
+        .features
+        .iter()
+        .filter_map(|f| {
+            let (FeatureKind::Extrude { extent, .. } | FeatureKind::SurfaceExtrude { extent, .. }) = &f.kind else { return None };
+            Some((f.id, s.doc.carried_pins(before, f.component, &extent.picked_placements)?))
+        })
+        .collect();
+    for (id, pins) in carried {
+        if let Some(FeatureKind::Extrude { extent, .. } | FeatureKind::SurfaceExtrude { extent, .. }) =
+            s.doc_mut().feature_mut(id).map(|f| &mut f.kind)
+        {
+            extent.picked_placements = pins;
         }
     }
 }

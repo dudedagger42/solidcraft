@@ -3838,6 +3838,7 @@ fn join_of_a_lobed_disc_pattern_is_not_refused() {
     assert!(rel(got, want) < 1e-3, "{got} vs {want}");
 }
 
+mod to_object_further_placement;
 mod turned_ball_parts_saved;
 
 mod rings_ends_apart_saved;
