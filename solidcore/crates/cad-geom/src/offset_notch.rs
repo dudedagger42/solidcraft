@@ -112,6 +112,10 @@ pub fn closed_notch(lines: &[Option<Line>], closed: bool, distance: f64) -> Opti
     }
     // Of the lines after each place so far: whether all are lines, and whether one is run over.
     let mut runs_after = vec![(true, false); n];
+    // Whether some of the copy `[a, b]`, which runs along `d`, lies between `from` and `to`.
+    let beside = |[a, b]: Line, d: Vec2, from: Vec2, to: Vec2| {
+        (to - a).dot(d) > IN_LINE && (b - from).dot(d) > IN_LINE
+    };
     // Whether the copies of `i` and `j` meet over the lines between them, and then whether each
     // keeps a part that lies beside its own line.
     let closes = |i: usize, j: usize| -> Option<(bool, bool)> {
@@ -129,10 +133,15 @@ pub fn closed_notch(lines: &[Option<Line>], closed: bool, distance: f64) -> Opti
         if !(reached && runs(i, from, corner) && runs(j, corner, to)) {
             return None;
         }
-        let beside = |[a, b]: Line, d: Vec2, from: Vec2, to: Vec2| {
-            (to - a).dot(d) > IN_LINE && (b - from).dot(d) > IN_LINE
-        };
         Some((beside(x, d, from, corner), beside(y, e, corner, to)))
+    };
+    // Whether the copy of `k` keeps nothing beside its line, notch or not: one of a short line does.
+    let only_tips = |k: usize| {
+        let ends = (copy(k), start(k), end(k));
+        let (Some(x), Some(from), Some(to)) = ends else {
+            return false;
+        };
+        way(x).is_some_and(|d| !beside(x, d, from, to))
     };
     for length in 1..=longest {
         for (i, (whole, over)) in runs_after.iter_mut().enumerate() {
@@ -159,8 +168,14 @@ pub fn closed_notch(lines: &[Option<Line>], closed: bool, distance: f64) -> Opti
                     before.filter(|_| !keeps_i).map(|i| (i, j)),
                 ];
                 let mut wider = wider.into_iter().flatten();
-                if let Some(run) = wider.find(|&(i, j)| closes(i, j) == Some((true, true))) {
-                    return Some(run);
+                let run = wider.find(|&(a, b)| {
+                    closes(a, b).is_some_and(|(keeps_a, keeps_b)| {
+                        (keeps_a || (a != i && only_tips(a)))
+                            && (keeps_b || (b != j && only_tips(b)))
+                    })
+                });
+                if run.is_some() {
+                    return run;
                 }
             }
             return Some((i, j));
@@ -691,6 +706,24 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A tab in a sloping valley, with a shoulder shorter than the distance: neither side of the tab
+    /// stays as a step.
+    #[test]
+    fn a_tab_beside_a_short_shoulder_leaves_no_step() {
+        let valley = [
+            (0.0, 0.0),
+            (40.0, 0.0),
+            (40.0, 21.0),
+            (11.0, 20.0),
+            (11.0, 26.0),
+            (5.0, 26.0),
+            (5.0, 20.0),
+            (0.0, 20.5),
+        ];
+        let some: Vec<_> = outline(&valley).into_iter().map(Some).collect();
+        assert_eq!(closed_notch(&some, true, 6.0), Some((2, 6)));
     }
 
     /// The sides of a slot placed by a solve are parallel only within its tolerance.
