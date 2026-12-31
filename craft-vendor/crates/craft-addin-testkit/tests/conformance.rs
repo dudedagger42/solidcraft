@@ -757,7 +757,7 @@ fn write_manifest(dir: &std::path::Path, executable: &str) {
     let mut m = json!({
         "id": "echo", "name": "Echo", "version": "1.0.0",
         "platforms": [{"os": here.os, "arch": here.arch, "executable": executable}],
-        "requires": [{"name": "ui", "major": 0, "minor": 1}, {"name": "addin-commands", "major": 0, "minor": 1}],
+        "requires": [{"name": "ui", "major": 0, "minor": 2}, {"name": "addin-commands", "major": 0, "minor": 1}],
     });
     let _ = std::fs::remove_file(dir.join("addin.json"));
     let files = craft_addin_host::trust::manifest_files(dir).unwrap();

@@ -1,0 +1,1 @@
+{"kind": "request", "id": 8, "method": "ui.intent", "params": {"module": "echo.panel", "instance": 1, "seq": 4, "node": "echo.panel/setup/op1", "act": {"select": {"ids": ["echo.panel/setup/op1"], "mode": "replace"}}, "phase": "commit"}}

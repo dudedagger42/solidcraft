@@ -1,9 +1,9 @@
 //! An add-in's workspace in the window, entered from the workspace menu like Design, Drawing or
 //! Render. It is drawn at once from the manifest's declaration; the program starts behind it and
 //! its commands turn on when it is ready.
-use craft_addin_host::craft_channel::workspace::Workspace;
+use craft_addin_host::craft_channel::workspace::{Workspace, Zone as WireZone};
 use serde_json::json;
-use solidcraft_engine::panels::WorkspaceId;
+use solidcraft_engine::panels::{WorkspaceId, Zone};
 
 use crate::SolveApp;
 
@@ -152,15 +152,12 @@ pub(crate) fn enter(app: &mut SolveApp, id: &str) -> Result<(), String> {
     if app.panel_runtime.is_none() {
         crate::panel_runtime::ensure_production(app).map_err(|e| e.to_string())?;
     }
-    let integration = app.panel_runtime.as_mut().ok_or_else(|| tr!("addins.no_layout").to_owned())?;
-    let base = integration.runtime().layout().layout().clone();
-    integration.register_addin_workspace(&target, &base).map_err(|e| e.to_string())?;
+    let current = app.panel_runtime.as_ref().map(|i| i.runtime().layout().layout().workspace.clone());
     // A layout still waiting to come back is the one to go back to, not the add-in's.
-    let layout = app.addins.restore.clone().unwrap_or(base.workspace);
+    let layout = app.addins.restore.clone().or(current).ok_or_else(|| tr!("addins.no_layout").to_owned())?;
     let previous = (std::mem::replace(&mut app.ui.tab, TAB.into()), layout);
-    app.addins.active =
-        Some(Active { addin: addin.to_owned(), id: id.to_owned(), decl, previous, tab: 0, menu: None });
-    if let Err(e) = switch_layout(app, &target) {
+    app.addins.active = Some(Active { addin: addin.to_owned(), id: id.to_owned(), decl, previous, tab: 0, menu: None });
+    if let Err(e) = open_layout(app, &target) {
         if let Some(active) = app.addins.active.take() {
             app.ui.tab = active.previous.0;
         }
@@ -170,6 +167,25 @@ pub(crate) fn enter(app: &mut SolveApp, id: &str) -> Result<(), String> {
     app.ui.ribbon_context = None;
     super::entered(app, addin, ws);
     Ok(())
+}
+
+/// Shows the open workspace's own panels, where the user left them or else where it docks them.
+fn open_layout(app: &mut SolveApp, target: &WorkspaceId) -> Result<(), String> {
+    // The panels have their titles and what they say before the layout asks for them.
+    super::panels::prepare(app);
+    let docked: Vec<(String, Zone)> =
+        app.addins.active.iter().flat_map(|a| &a.decl.panels).map(|panel| (panel.module.clone(), zone(panel.zone))).collect();
+    let integration = app.panel_runtime.as_mut().ok_or_else(|| tr!("addins.no_layout").to_owned())?;
+    integration.register_addin_workspace(target, &docked, &app.addins.bridge).map_err(|e| e.to_string())?;
+    switch_layout(app, target)
+}
+
+fn zone(zone: WireZone) -> Zone {
+    match zone {
+        WireZone::Left => Zone::Left,
+        WireZone::Right => Zone::Right,
+        WireZone::Bottom => Zone::Bottom,
+    }
 }
 
 /// Leaves the add-in's workspace whatever happens, so the user can always reach a built-in one.
@@ -365,18 +381,14 @@ fn groups(app: &mut SolveApp, ui: &mut egui::Ui, rect: egui::Rect, tab: &craft_a
         let popup = ui.scope_id().with(("addin-workspace-group-menu", index));
         let mut items = vec![crate::ui_kit::Item::heading(name)];
         items.extend(menu_items(buttons, waiting.as_ref()));
-        let output =
-            crate::ui_kit::Menu::popup(ui.ctx(), popup, crate::ui_kit::MenuAnchor::Rect(drawn.label), &items, open != Some(index));
+        let output = crate::ui_kit::Menu::popup(ui.ctx(), popup, crate::ui_kit::MenuAnchor::Rect(drawn.label), &items, open != Some(index));
         picked.extend(output.picked.map(|item| item.id));
         if output.close {
             menu = None;
         }
     }
-    let run: Vec<String> = picked
-        .iter()
-        .filter_map(|id| built.iter().flat_map(|(_, buttons)| buttons).find(|b| b.id == *id))
-        .map(|b| b.command.clone())
-        .collect();
+    let run: Vec<String> =
+        picked.iter().filter_map(|id| built.iter().flat_map(|(_, buttons)| buttons).find(|b| b.id == *id)).map(|b| b.command.clone()).collect();
     if let Some(a) = app.addins.active.as_mut() {
         a.menu = menu;
     }
