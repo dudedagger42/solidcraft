@@ -20,6 +20,16 @@ const LATTICE_VISCOSITY: f64 = 4e-5;
 /// The share of the run at its end that results are averaged over: air behind a blunt part swings.
 const SETTLED: f64 = 0.2;
 
+/// How long the air is brought up to its speed, in periods of the sound that runs to and fro in the
+/// box. An air that starts at once, or over a part of a period, leaves that sound ringing, at many
+/// times the pressure of the flow. FieldCraft measured what is left (its manual, boundary conditions,
+/// "Raising the inlet"): 7.0 times the dynamic pressure after a rise of one period, 0.05 after 2.5.
+const RISE: f64 = 2.5;
+/// The whole run in rises at least, so that the results are read well after the rise.
+const RUN: f64 = 1.4;
+/// Saved moments: five of them in the part the results are averaged over, which is about a period.
+const FRAMES: u32 = 20;
+
 /// From how many times the real viscosity on a result has little to do with the real air.
 const FAR_OFF: f64 = 5.0;
 
@@ -84,6 +94,8 @@ pub(super) fn plainly(warning: &str) -> String {
 pub(super) struct Lattice {
     /// The time a step takes, in s.
     step: f64,
+    /// A cell's size, in m.
+    cell: f64,
     viscosity: f64,
     /// How much more viscous the air had to be taken than it is; 1 when it was not.
     thicker: f64,
@@ -97,13 +109,20 @@ pub(super) fn lattice(speed: f64, size: f64, cell: f64) -> Lattice {
     let on_lattice = (LATTICE_VISCOSITY * reynolds * cell / size).clamp(LATTICE_SPEED.0, LATTICE_SPEED.1);
     let step = on_lattice * cell / speed;
     let viscosity = air.max(LATTICE_VISCOSITY * cell * cell / step);
-    Lattice { step, viscosity, thicker: viscosity / air }
+    Lattice { step, cell, viscosity, thicker: viscosity / air }
 }
 
 impl Lattice {
     /// The viscosity solved with, in m²/s.
     pub fn viscosity(&self) -> f64 {
         self.viscosity
+    }
+
+    /// The period of the slowest sound in a box `length` m long, in s: a tube the air enters with a
+    /// given speed at one end and leaves at a given pressure at the other.
+    pub fn period(&self, length: f64, speed: f64) -> f64 {
+        let sound = self.cell / self.step / 3.0_f64.sqrt();
+        4.0 * (length - 0.5 * self.cell) / sound / (1.0 - (speed / sound).powi(2))
     }
 
     /// What to say when the air had to be taken more viscous.
@@ -134,7 +153,16 @@ pub(super) struct Stream {
     pub outflow: &'static str,
 }
 
-/// The commands that solve `stream` around the surface `obstacle` for `seconds`.
+/// How long the air takes to its speed and how long the whole run is, in s, when it is to blow for
+/// `seconds` at its speed. While it rises it goes half as far.
+fn run(grid: &Grid, stream: &Stream, lattice: &Lattice, seconds: f64) -> (f64, f64) {
+    let length = (grid.high[stream.axis] - grid.low[stream.axis]) * 1e-3;
+    let rise = RISE * lattice.period(length, stream.speed);
+    (rise, (seconds + 0.5 * rise).max(RUN * rise))
+}
+
+/// The commands that solve `stream` around the surface `obstacle`: as much air passes as in `seconds`
+/// at its speed, or more.
 pub(super) fn steps(name: &str, obstacle: &str, grid: &Grid, stream: &Stream, lattice: &Lattice, seconds: f64) -> Vec<Step> {
     let of = |value: f64, unit: &str| json!({"value": value, "unit": unit});
     let mm = |corner: [f64; 3]| corner.map(|x| of(x, "mm"));
@@ -163,6 +191,7 @@ pub(super) fn steps(name: &str, obstacle: &str, grid: &Grid, stream: &Stream, la
         }
     }
     let viscosity = lattice.viscosity * DENSITY;
+    let (rise, end) = run(grid, stream, lattice, seconds);
     vec![
         (
             "model.material.create",
@@ -178,9 +207,9 @@ pub(super) fn steps(name: &str, obstacle: &str, grid: &Grid, stream: &Stream, la
         (
             "model.step.create",
             json!({"name": name, "procedure": {
-                "type": "fluid", "domain": "Air", "end_time": of(seconds, "s"), "time_step": of(lattice.step, "s"), "frames": 10,
+                "type": "fluid", "domain": "Air", "end_time": of(end, "s"), "time_step": of(lattice.step, "s"), "frames": FRAMES,
                 "collision": "hrr", "sigma": 0.99, "walls": "interpolated", "turbulence": {"type": "vreman", "constant": 0.18, "prandtl": 0.9},
-                "inlet_ramp": of(0.15 * seconds, "s"),
+                "inlet_ramp": of(rise, "s"),
             }}),
         ),
         ("solve.fluid", json!({"step": name, "backend": "cpu"})),
@@ -199,6 +228,18 @@ pub(super) fn mean(result: &FluidResult, value: impl Fn(&Frame) -> f64) -> f64 {
     frames.iter().map(|f| value(f)).sum::<f64>() / frames.len().max(1) as f64
 }
 
+/// How far `value` still swings over [`settled`], from its lowest to its highest.
+pub(super) fn swing(result: &FluidResult, value: impl Fn(&Frame) -> f64) -> f64 {
+    let range = settled(result).into_iter().map(value).fold((f64::MAX, f64::MIN), |(low, high), v| (low.min(v), high.max(v)));
+    (range.1 - range.0).max(0.0)
+}
+
+/// The mean pressure of all the air in the box, in Pa. Sound in the box moves it; the flow hardly does.
+pub(super) fn level(result: &FluidResult, frame: &Frame) -> f64 {
+    let air = || frame.pressure.iter().zip(&result.solid).filter(|(_, solid)| !**solid).map(|(p, _)| f64::from(*p));
+    air().sum::<f64>() / air().count().max(1) as f64
+}
+
 /// The fastest air anywhere, in m/s. Not in the cells the air enters and leaves by: eddies that meet
 /// the end make false peaks there.
 pub(super) fn fastest(result: &FluidResult) -> f64 {
@@ -215,6 +256,20 @@ mod tests {
     fn an_unknown_warning_stays_as_it_is() {
         assert!(plainly("lattice Mach number 0.190: the error may be visible").starts_with("The air was"));
         assert_eq!(plainly("something else"), "something else");
+    }
+
+    #[test]
+    fn the_results_are_read_after_the_rise() {
+        for (speed, size) in [(0.03, 0.01), (1.0, 0.02), (10.0, 0.1), (100.0, 0.5)] {
+            let cell = size / 16.0;
+            let grid = Grid { cell: cell * 1e3, low: [0.0; 3], high: [6.5 * size * 1e3; 3] };
+            let stream = Stream { axis: 0, forward: true, speed, sides: "slip", outflow: "convective" };
+            let lattice = lattice(speed, size, cell);
+            let (rise, end) = run(&grid, &stream, &lattice, 1.5 * 6.5 * size / speed);
+            assert!(rise < (1.0 - SETTLED) * end, "{speed} m/s: {rise} of {end} s");
+            // The part averaged over is at least half a period, so a rest of sound mostly cancels.
+            assert!(SETTLED * end > 0.5 * rise / RISE, "{speed} m/s");
+        }
     }
 
     #[test]

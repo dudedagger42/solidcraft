@@ -21,6 +21,9 @@ const BEHIND: f64 = 4.0;
 const BESIDE: f64 = 1.5;
 /// How often the air passes through the whole box.
 const PASSES: f64 = 1.5;
+/// How far the pressure of all the air may still swing at the end, in dynamic pressures. Above it
+/// there is sound left in the box and the pressures are not shown.
+const STILL: f64 = 0.6;
 
 static FORM: &[Field] = &[
     schema::reference("body", "Body", Collection::Body).req(),
@@ -122,10 +125,16 @@ impl Simulation for Airflow {
             note.push(' ');
         }
         note.push_str("The drag is rough: good for comparing two shapes with the same setup, not as a figure for one.");
+        let mut fields = vec![Show::new("pressure", ResultField::Pressure), Show::new("speed", ResultField::Velocity)];
+        let swing = air::swing(result, |frame| air::level(result, frame));
+        if swing > STILL * 0.5 * DENSITY * speed * speed {
+            fields.remove(0);
+            note.push_str(&format!(" The air pressure is not shown: it still swung by {swing:.2} Pa at the end, so it would be wrong."));
+        }
         Ok(Shown {
             step: STEP,
             body: body.to_owned(),
-            fields: vec![Show::new("pressure", ResultField::Pressure), Show::new("speed", ResultField::Velocity)],
+            fields,
             numbers: vec![
                 number("drag", "Drag, rough", drag, "N"),
                 number("fastest_air", "Fastest air", air::fastest(result), "m/s"),
@@ -135,5 +144,47 @@ impl Simulation for Airflow {
             note: Some(note),
             air: AirSide::Outside,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    /// The start leaves no sound in the box; brought up over two thirds of a period, as it once was, it
+    /// leaves the pressure swinging by many times that of the flow.
+    #[test]
+    #[ignore = "solves the air twice, some minutes"]
+    fn the_start_leaves_no_sound_in_the_box() {
+        solidcraft_engine_app::install();
+        let mut made = solidcraft_engine::Session::default();
+        made.execute("solid.box", &json!({"length": 20, "width": 20, "height": 20, "body_name": "Part"})).unwrap();
+        let design = crate::hand_over(&made.doc, &made.model).unwrap();
+        let mut study = crate::Study::new("study-1", &Airflow);
+        study.setup.extend([("body".to_owned(), json!("Part")), ("speed".to_owned(), json!(1))]);
+        let dynamic = 0.5 * DENSITY;
+        let swing = |short: bool| {
+            let mut session = Session::default();
+            session.design = Some(design.clone());
+            for (command, mut params) in crate::simulations::steps(&study, &design).unwrap() {
+                if short && command == "model.step.create" {
+                    // A cube's box is 6.5 cubes long.
+                    let seconds = PASSES * 6.5 * 0.02;
+                    params["procedure"]["end_time"]["value"] = json!(seconds);
+                    params["procedure"]["inlet_ramp"]["value"] = json!(0.15 * seconds);
+                }
+                session.execute(command, &params).unwrap();
+            }
+            let Some(Kind::Fluid(result)) = session.result(STEP).map(|result| result.kind()) else { panic!("no flow") };
+            for frame in &result.frames {
+                println!("short {short}: {:.4} s, {:.3} dynamic pressures", frame.time, air::level(result, frame) / dynamic);
+            }
+            air::swing(result, |frame| air::level(result, frame)) / dynamic
+        };
+        let (short, now) = (swing(true), swing(false));
+        println!("the pressure of all the air swings by {short:.3} after a short rise, by {now:.3} now");
+        assert!(short > 5.0 && now < STILL, "{short} {now}");
     }
 }

@@ -24,6 +24,8 @@ const WALL: &str = "Duct_wall";
 const PASSES: f64 = 3.0;
 const DIFFUSIONS: f64 = 3.0;
 const MOST_PASSES: f64 = 10.0;
+/// The share of itself the pressure drop may still swing by at the end before that is said.
+const SWINGS: f64 = 0.2;
 /// From this Reynolds number on the air in a duct may be turbulent.
 const TURBULENT: f64 = 2300.0;
 
@@ -201,7 +203,8 @@ impl Simulation for Duct {
         let last = result.frames.last().ok_or("The solve gave no flow.")?;
         across(result, last, plan.axis, false).and(across(result, last, plan.axis, true)).ok_or(narrow)?;
         let at = |frame: &Frame, inlet: bool| across(result, frame, plan.axis, inlet != plan.forward).unwrap_or_default();
-        let drop = air::mean(result, |f| at(f, true).0 - at(f, false).0);
+        let drop_at = |f: &Frame| at(f, true).0 - at(f, false).0;
+        let (drop, swing) = (air::mean(result, drop_at), air::swing(result, drop_at));
         let flow = air::mean(result, |f| at(f, true).1).abs();
         let number = |id: &str, label: &str, value: f64, unit: &str| Number { id: id.into(), label: label.into(), value, unit: Some(unit.into()) };
         let mut note = plan.lattice.warning().unwrap_or_default();
@@ -209,6 +212,9 @@ impl Simulation for Duct {
             note.push(' ');
         }
         note.push_str(worth(air::reynolds(air::speed(setup), plan.width)));
+        if swing > SWINGS * drop.abs() {
+            note.push_str(&format!(" It still swung by {swing:.3} Pa at the end, so it is uncertain by about that much."));
+        }
         Ok(Shown {
             step: STEP,
             body: text(setup, "body").to_owned(),
