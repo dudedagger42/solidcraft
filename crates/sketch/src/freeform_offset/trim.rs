@@ -1571,7 +1571,7 @@ mod rebuilt {
         with_entries(|entries| {
             entries.retain(|(k, _)| *k != key);
             if entries.len() >= MAX_ENTRIES {
-                entries.remove(0);
+                drop(entries.remove(0));
             }
             entries.push((key, fitted));
         });
