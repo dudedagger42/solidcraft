@@ -17,7 +17,7 @@ use solidcraft_sketch::{
     Axis, CurveKind, OriginPlane, PointExprs3, WireConstraintKind, WireEnd, WireFrame, WirePick, WirePoint, WireSpace, WireTrimOutcome,
 };
 
-use super::sketch::edit;
+use super::sketch::{add_c, edit, equal_kind};
 use super::sketch_cut_notes as cut_notes;
 use super::sketch_store;
 use super::{CommandSpec, in_sketch};
@@ -1335,6 +1335,57 @@ pub(super) fn relation_3d(s: &mut Session, p: &Value, cmd: &str) -> Result<Optio
     let (ids, info) = add_3d(s, p, cmd, vec![kind])?;
     let constraint = ids.into_iter().next().ok_or_else(|| bad(cmd, "no 3D constraint was added"))?;
     Ok(Some(Constrained { constraint, sketch: info, redundant: None, determined_by: None }))
+}
+
+/// `sketch.constraint.equal` over a list with a 3D curve in it (#45703), in one step: each curve is
+/// made equal to the first drawn 3D one, since every 3D Equal holds a drawn curve. The solve places
+/// the plane's curves before the 3D ones and then keeps them still, so those listed are also made
+/// equal among themselves. Returns the constraints added; one that was already there is left out.
+pub(super) fn equal_list_3d(s: &mut Session, p: &Value, cmd: &str, curves: &[String]) -> Result<(Vec<String>, Value)> {
+    let id = sketch_store::target(s, p, cmd)?;
+    edit(s, p, cmd, true, |sk, doc| {
+        let mut seen = std::collections::HashSet::new();
+        for curve in curves {
+            if sk.wire_index(curve).is_none() && sk.curve_index(curve).is_none() {
+                return Err(bad(cmd, format!("unknown curve `{curve}`")));
+            }
+            if !seen.insert(curve.as_str()) {
+                return Err(bad(cmd, format!("`{curve}` is listed twice")));
+            }
+        }
+        off_traces(doc, id, curves.iter().map(String::as_str), cmd)?;
+        let Some(first) = curves.iter().find(|c| sk.is_drawn_line(c) || sk.is_drawn_arc(c)) else {
+            return Err(bad(cmd, "Equal with a 3D curve takes lines, or circles and arcs, at least one of them drawn in 3D"));
+        };
+        let kinds = curves
+            .iter()
+            .filter(|c| *c != first)
+            .map(|c| {
+                sk.equal_kind(first, c).ok_or_else(|| {
+                    bad(cmd, format!("`{first}` and `{c}` can't be made equal: with a 3D curve, Equal takes only lines, or only circles and arcs"))
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        join_all(sk, doc, id)?;
+        let mut added = Vec::new();
+        let planar: Vec<usize> = curves.iter().filter(|c| sk.wire_index(c).is_none()).filter_map(|c| sk.curve_index(c)).collect();
+        if let Some((&a, rest)) = planar.split_first() {
+            for &b in rest {
+                let kind = equal_kind(sk, a, b, cmd)?;
+                if sk.same_constraint(&kind).is_none() {
+                    added.push(add_c(sk, kind)?);
+                }
+            }
+        }
+        for kind in kinds {
+            let before = sk.wire_constraints.len();
+            let constraint = sk.add_wire_constraint(kind).map_err(|e| bad(cmd, e.to_string()))?;
+            if sk.wire_constraints.len() > before {
+                added.push(constraint);
+            }
+        }
+        Ok(added)
+    })
 }
 
 /// `sketch.constraint.symmetry` on 3D refs: two points or two curves mirror images across the

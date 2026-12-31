@@ -1795,6 +1795,12 @@ fn middle_of(v: &Value) -> Option<Value> {
     v.get("midpoint").filter(|m| (m.get("edge").is_some() || m.get("curve").is_some()) && model_ref(m)).cloned()
 }
 
+/// How a command links operand `v`: a model edge or another sketch's curve as `edge_kind`, anything
+/// else projected.
+fn link_kind(v: &Value, edge_kind: LinkKind) -> LinkKind {
+    if v.get("edge").is_some() || (v.get("sketch").is_some() && v.get("curve").is_some()) { edge_kind } else { LinkKind::Project }
+}
+
 fn project_operands_with(s: &mut Session, p: &Value, cmd: &str, keys: &[&str], edge_kind: LinkKind) -> Result<Value> {
     if !keys.iter().any(|k| p.get(*k).is_some_and(|v| model_ref(v) || middle_of(v).is_some())) {
         return Ok(p.clone());
@@ -1812,8 +1818,7 @@ fn project_operands_with(s: &mut Session, p: &Value, cmd: &str, keys: &[&str], e
         if let Some(m) = middle_of(v) {
             out[*key] = json!({"midpoint": project_ref(s, &doc, id, &mut sk, &m, cmd, LinkKind::Project)?});
         } else if model_ref(v) {
-            let kind = if v.get("edge").is_some() || (v.get("sketch").is_some() && v.get("curve").is_some()) { edge_kind } else { LinkKind::Project };
-            out[*key] = json!(project_ref(s, &doc, id, &mut sk, v, cmd, kind)?);
+            out[*key] = json!(project_ref(s, &doc, id, &mut sk, v, cmd, link_kind(v, edge_kind))?);
         }
     }
     sketch_store::write(&mut doc, id, sk)?;
@@ -1905,6 +1910,16 @@ pub(crate) fn model_point_ref(v: &Value) -> bool {
 /// first, replacing each with the projected curve or point id (or `{midpoint: <curve>}` for an
 /// edge midpoint).
 pub(super) fn project_operand_array(s: &mut Session, p: &Value, cmd: &str, key: &str, points_only: bool) -> Result<Value> {
+    project_operand_array_with(s, p, cmd, key, points_only, LinkKind::Project)
+}
+
+/// [`project_operand_array`] for a list with 3D geometry in it: a model edge or another sketch's
+/// curve keeps its 3D position, as in [`project_3d_coincident_operands`].
+pub(super) fn project_3d_operand_array(s: &mut Session, p: &Value, cmd: &str, key: &str) -> Result<Value> {
+    project_operand_array_with(s, p, cmd, key, false, LinkKind::Include)
+}
+
+fn project_operand_array_with(s: &mut Session, p: &Value, cmd: &str, key: &str, points_only: bool, edge_kind: LinkKind) -> Result<Value> {
     let Some(Value::Array(entities)) = p.get(key) else { return Ok(p.clone()) };
     // A long list is refused before anything is projected, so it costs nothing.
     if entities.len() > MAX_PROJECTED_ENTITIES {
@@ -1926,7 +1941,7 @@ pub(super) fn project_operand_array(s: &mut Session, p: &Value, cmd: &str, key: 
         if let Some(m) = middle_of(entity) {
             *entity = json!({"midpoint": project_ref(s, &doc, id, &mut sk, &m, cmd, LinkKind::Project)?});
         } else if is_ref(entity) {
-            *entity = json!(project_ref(s, &doc, id, &mut sk, entity, cmd, LinkKind::Project)?);
+            *entity = json!(project_ref(s, &doc, id, &mut sk, entity, cmd, link_kind(entity, edge_kind))?);
         }
     }
     let mut params = p.clone();
