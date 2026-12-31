@@ -848,6 +848,28 @@ fn same_bodies(a: &[(bool, usize, f64, [f64; 6])], b: &[(bool, usize, f64, [f64;
         })
 }
 
+#[test]
+fn many_loose_objects_are_named_by_the_first_few_and_a_number() {
+    let five: Vec<Option<String>> = ["A", "B", "C", "D", "E"].map(|n| Some(n.to_string())).to_vec();
+    assert_eq!(
+        loose_objects::whole_note("p.FCStd", &five).as_deref(),
+        Some(
+            "p.FCStd: \"A\", \"B\", \"C\" and 2 more not imported: they are made of loose edges only, and edges that belong to no face can't be imported yet"
+        )
+    );
+    assert_eq!(
+        loose_objects::whole_note("p.FCStd", &[None]).as_deref(),
+        Some("p.FCStd: an object not imported: it is made of loose edges only, and edges that belong to no face can't be imported yet")
+    );
+    let mixed = loose_objects::beside_note("p.FCStd", &five[..1]);
+    assert_eq!(
+        mixed.as_deref(),
+        Some("p.FCStd: loose edges beside the faces of \"A\" not imported: edges that belong to no face can't be imported yet")
+    );
+    assert!(mixed.is_some_and(|w| crate::is_loose_objects_note(&w)));
+    assert_eq!(loose_objects::whole_note("p.FCStd", &[]), None);
+}
+
 /// `entries` as a zip archive, each stored as it is.
 fn stored_zip(entries: &[(&str, &str)]) -> Vec<u8> {
     let crc =
