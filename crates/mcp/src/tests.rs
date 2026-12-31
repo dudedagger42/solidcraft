@@ -6246,6 +6246,7 @@ fn tool_annotations_tell_the_whole_truth() {
         "crash_reports",
         "skill_reference",
         "running",
+        "workspaces",
         "pending",
     ] {
         assert_eq!(hints(name), (true, false, false), "{name}");
@@ -13577,6 +13578,17 @@ fn a_message_counts_as_at_work_until_its_reply_is_flushed() {
         .unwrap();
     let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(out.status.success() && text.contains("1 passed"), "{text}");
+}
+
+/// `workspaces` says what there is without a window too, and `find_commands` searches one of them.
+#[test]
+fn workspaces_are_listed_and_searched() {
+    let mut s = server();
+    let listed = tool(&mut s, "workspaces", json!({}));
+    let ids: Vec<&str> = listed["workspaces"].as_array().unwrap().iter().filter_map(|w| w["id"].as_str()).collect();
+    assert_eq!(ids, ["design", "drawing", "render"]);
+    let found = tool(&mut s, "find_commands", json!({"query": "view", "workspace": "drawing"}));
+    assert!(found["matches"].as_array().unwrap().iter().all(|m| m["id"].as_str().unwrap().starts_with("drawing.")), "{found}");
 }
 
 /// `docs/mcp.md` says which tools the server lists and documents each tool's parameters in one

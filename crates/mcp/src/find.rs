@@ -37,10 +37,16 @@ fn words(s: &str) -> Vec<String> {
 /// counts most, then the label, the toolbar tab and panel, and the parameter notes least; the
 /// exact id wins outright, and a planned command (not built yet) sinks below working ones.
 fn score(spec: &CommandSpec, query: &str, q: &[String]) -> f64 {
-    let id = words(spec.id);
-    let label = words(spec.label);
     let place = words(&format!("{} {}", spec.tab, spec.panel));
-    let doc = words(spec.params);
+    let mut s = score_words(spec.id, &words(spec.label), &place, &words(spec.params), query, q);
+    if s > 0.0 && spec.planned.is_some() {
+        s -= 3.0;
+    }
+    s.max(0.0)
+}
+
+fn score_words(whole_id: &str, label: &[String], place: &[String], doc: &[String], query: &str, q: &[String]) -> f64 {
+    let id = words(whole_id);
     let mut s: f64 = 0.0;
     for w in q {
         if id.contains(w) {
@@ -58,13 +64,10 @@ fn score(spec: &CommandSpec, query: &str, q: &[String]) -> f64 {
             s += 0.5;
         }
     }
-    if s > 0.0 && spec.id.eq_ignore_ascii_case(query.trim()) {
+    if s > 0.0 && whole_id.eq_ignore_ascii_case(query.trim()) {
         s += 100.0;
     }
-    if s > 0.0 && spec.planned.is_some() {
-        s -= 3.0;
-    }
-    s.max(0.0)
+    s
 }
 
 fn parse_fields(a: &Map<String, Value>) -> Result<Option<Vec<&'static str>>, String> {
@@ -97,6 +100,67 @@ fn parse_fields(a: &Map<String, Value>) -> Result<Option<Vec<&'static str>>, Str
 /// `{id, label, planned?, input?, types?, doc?}` (or only the requested `fields`), and how many
 /// commands matched at all.
 pub(crate) fn find_commands(specs: &[&CommandSpec], a: &Map<String, Value>) -> Result<Value, String> {
+    search(specs, &[], a)
+}
+
+/// [`find_commands`] in one workspace of `listed` (`workspace.list` with `commands`), given by its
+/// id or name: SolidCraft's own commands of its families, and an add-in's.
+pub(crate) fn find_in_workspace(specs: &[&CommandSpec], a: &Map<String, Value>, workspace: &str, listed: &Value) -> Result<Value, String> {
+    let all = listed.get("workspaces").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    let named = |w: &&Value| ["id", "name"].iter().any(|key| w[*key].as_str().is_some_and(|text| text.eq_ignore_ascii_case(workspace.trim())));
+    let Some(found) = all.iter().find(named) else {
+        let ids: Vec<&str> = all.iter().filter_map(|w| w["id"].as_str()).collect();
+        return Err(format!("unknown workspace `{}`; there are {}", clip(workspace, 64), ids.join(", ")));
+    };
+    let families: Vec<&str> = found["families"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    let own: Vec<&CommandSpec> = specs.iter().filter(|s| s.id.split('.').next().is_some_and(|family| families.contains(&family))).copied().collect();
+    search(&own, found["commands"].as_array().map_or(&[], Vec::as_slice), a)
+}
+
+/// A command a search can find: one of the registry, or an add-in's as `workspace.list` gives it.
+#[derive(Clone, Copy)]
+enum Found<'a> {
+    Own(&'a CommandSpec),
+    Addin(&'a Value),
+}
+
+impl<'a> Found<'a> {
+    fn id(self) -> &'a str {
+        match self {
+            Self::Own(spec) => spec.id,
+            Self::Addin(command) => command["id"].as_str().unwrap_or_default(),
+        }
+    }
+
+    fn score(self, query: &str, q: &[String]) -> f64 {
+        match self {
+            Self::Own(spec) => score(spec, query, q),
+            Self::Addin(command) => {
+                let text = |key: &str| words(command[key].as_str().unwrap_or_default());
+                score_words(self.id(), &text("label"), &[], &text("description"), query, q)
+            }
+        }
+    }
+
+    fn entry(self, detail: bool) -> Value {
+        let command = match self {
+            Self::Own(spec) => return entry(spec, detail),
+            Self::Addin(command) => command,
+        };
+        let mut e = json!({"id": command["id"], "label": command["label"]});
+        if command["input"].is_object() {
+            describe_input(&mut e, &command["input"]);
+        }
+        let notes = [&command["description"], &command["disabled_reason"]].into_iter().filter_map(Value::as_str).filter(|note| !note.is_empty());
+        let notes = notes.collect::<Vec<_>>().join(" ");
+        if !notes.is_empty() {
+            e["doc"] = json!(if detail { notes } else { clip(&notes, DOC_CHARS) });
+        }
+        e
+    }
+}
+
+fn search(specs: &[&CommandSpec], addins: &[Value], a: &Map<String, Value>) -> Result<Value, String> {
     let query: String = a
         .get("query")
         .and_then(Value::as_str)
@@ -111,16 +175,17 @@ pub(crate) fn find_commands(specs: &[&CommandSpec], a: &Map<String, Value>) -> R
     let detail = a.get("detail").and_then(Value::as_bool).unwrap_or(false);
     let limit = a.get("limit").and_then(Value::as_u64).map_or(DEFAULT_LIMIT, |n| (n as usize).clamp(1, MAX_LIMIT));
     let fields = parse_fields(a)?;
-    let mut ranked: Vec<(f64, &CommandSpec)> = specs.iter().map(|s| (score(s, &query, &q), *s)).filter(|(s, _)| *s > 0.0).collect();
+    let all = specs.iter().map(|s| Found::Own(s)).chain(addins.iter().map(Found::Addin));
+    let mut ranked: Vec<(f64, Found)> = all.map(|c| (c.score(&query, &q), c)).filter(|(s, _)| *s > 0.0).collect();
     // Best first; among equals the shorter id (the plainer command), then the id itself, so the
     // same query always lists the same commands in the same order.
-    ranked.sort_by(|(sa, a), (sb, b)| sb.total_cmp(sa).then(a.id.len().cmp(&b.id.len())).then(a.id.cmp(b.id)));
+    ranked.sort_by(|(sa, a), (sb, b)| sb.total_cmp(sa).then(a.id().len().cmp(&b.id().len())).then(a.id().cmp(b.id())));
     let total = ranked.len();
     let matches: Vec<Value> = ranked
         .iter()
         .take(limit)
-        .map(|(_, spec)| {
-            let mut m = entry(spec, detail);
+        .map(|(_, command)| {
+            let mut m = command.entry(detail);
             if let (Some(wanted), Some(obj)) = (&fields, m.as_object_mut()) {
                 obj.retain(|k, _| wanted.contains(&k.as_str()));
             }
@@ -145,17 +210,21 @@ pub(crate) fn entry(spec: &CommandSpec, detail: bool) -> Value {
         e["planned"] = json!(true);
     }
     if let Some(contract) = spec.contract {
-        let schema = contract.input_schema().to_value();
-        let mut sig = Signature::new(schema.get("$defs"));
-        e["input"] = json!(sig.of(&schema));
-        if !sig.types.is_empty() {
-            e["types"] = Value::Object(sig.types.into_iter().map(|(k, v)| (k, Value::String(v))).collect());
-        }
+        describe_input(&mut e, &contract.input_schema().to_value());
     }
     if !spec.params.is_empty() {
         e["doc"] = json!(if detail { spec.params.to_string() } else { clip(spec.params, DOC_CHARS) });
     }
     e
+}
+
+/// Adds the parameters `schema` describes to a match, as a signature and the types it names.
+fn describe_input(e: &mut Value, schema: &Value) {
+    let mut sig = Signature::new(schema.get("$defs"));
+    e["input"] = json!(sig.of(schema));
+    if !sig.types.is_empty() {
+        e["types"] = Value::Object(sig.types.into_iter().map(|(k, v)| (k, Value::String(v))).collect());
+    }
 }
 
 /// `s` cut to at most `n` characters, with an ellipsis when cut.
@@ -323,6 +392,23 @@ mod tests {
         assert!(none["hint"].is_string());
         assert!(find_commands(&specs(), json!({"query": " .. "}).as_object().unwrap()).is_err());
         assert!(find_commands(&specs(), json!({}).as_object().unwrap()).is_err());
+    }
+
+    /// A workspace, by its id or name, narrows the search to its commands; an add-in's are found
+    /// there like SolidCraft's own, with what they take.
+    #[test]
+    fn a_workspace_narrows_the_search() {
+        let listed = json!({"workspaces": [
+            {"id": "drawing", "name": "Drawing", "families": ["drawing"]},
+            {"id": "addin:mill/main", "name": "Mill", "families": ["mill"], "commands": [
+                {"id": "mill.pocket", "label": "2D Pocket", "description": "Clears a pocket.", "disabled_reason": null,
+                 "input": {"type": "object", "properties": {"depth": {"type": "number"}}}}]}]});
+        let find = |query: &str, workspace: &str| find_in_workspace(&specs(), json!({"query": query}).as_object().unwrap(), workspace, &listed);
+        let views = ids(&find("view", "Drawing").unwrap());
+        assert!(!views.is_empty() && views.iter().all(|id| id.starts_with("drawing.")), "{views:?}");
+        let pocket = find("pocket", "addin:mill/main").unwrap();
+        assert_eq!(pocket["matches"], json!([{"id": "mill.pocket", "label": "2D Pocket", "input": "{depth?: num}", "doc": "Clears a pocket."}]));
+        assert!(find("pocket", "lathe").unwrap_err().contains("addin:mill/main"));
     }
 
     /// A search for a picture points at the `screenshot` tool, which no command stands for; other

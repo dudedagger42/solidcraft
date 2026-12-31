@@ -105,9 +105,9 @@ fn uri_affected_by_design_change(uri: &str) -> bool {
 /// read-only queries return `false` to avoid redundant `document.revision` polls.
 fn tool_may_change_design(name: &str, args: &Value) -> bool {
     match name {
-        "running" | "quit_app" | "find_commands" | "skill_reference" | "list_commands" | "describe_command" | "version" | "crash_reports"
-        | "preferences" | "agent_cursor" | "assistant_list" | "assistant_read" | "inspect_design" | "measure" | "body_topology" | "capture_views"
-        | "cross_section" | "checkpoint" | "conjure_mode" => false,
+        "running" | "quit_app" | "find_commands" | "workspaces" | "skill_reference" | "list_commands" | "describe_command" | "version"
+        | "crash_reports" | "preferences" | "agent_cursor" | "assistant_list" | "assistant_read" | "inspect_design" | "measure" | "body_topology"
+        | "capture_views" | "cross_section" | "checkpoint" | "conjure_mode" => false,
         "documents" => args.get("action").is_some_and(|a| !a.is_null() && a.as_str() != Some("list")),
         "execute" => args.get("command").and_then(Value::as_str).is_none_or(|cmd| !crate::tools::is_read_only_command(cmd)),
         "call_command" => args.get("id").and_then(Value::as_str).is_none_or(|cmd| !crate::tools::is_read_only_command(cmd)),
@@ -469,7 +469,7 @@ pub(crate) fn side_call(line: &str) -> Option<(Value, String, Value)> {
     let allow = match tool {
         "running" => args.as_object().is_some_and(|m| m.is_empty()),
         "documents" => args.get("action").is_none_or(|a| a.is_null() || a.as_str() == Some("list")),
-        "measure" | "inspect_design" | "body_topology" | "find_commands" | "list_commands" | "describe_command" => true,
+        "measure" | "inspect_design" | "body_topology" | "find_commands" | "workspaces" | "list_commands" | "describe_command" => true,
         "execute" => args.get("command").and_then(Value::as_str).is_some_and(crate::tools::is_read_only_command),
         "call_command" => args.get("id").and_then(Value::as_str).is_some_and(crate::tools::is_read_only_command),
         _ => false,

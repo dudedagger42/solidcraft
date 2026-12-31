@@ -91,6 +91,7 @@ fn default_word(step_mode: bool) -> &'static str {
 pub const CORE_TOOLS: &[&str] = &[
     "find_commands",
     "call_command",
+    "workspaces",
     "batch",
     "run_script",
     "inspect_design",
@@ -214,6 +215,7 @@ pub fn tool_definitions_with(opts: Options) -> Vec<Value> {
                         "minItems": 1,
                         "description": "Fields to keep in each match (default: all present). Allowed: id, label, planned, input, types, doc"
                     },
+                    "workspace": string("Search only this workspace's commands (its id or name from `workspaces`); an add-in's commands are found only this way"),
                 }),
                 &["query"],
             ),
@@ -241,6 +243,15 @@ pub fn tool_definitions_with(opts: Options) -> Vec<Value> {
                 &["id"],
             ),
             Effect::Files,
+        ),
+        tool(
+            "workspaces",
+            "Workspaces",
+            "List SolidCraft's workspaces (Design, Drawing, Render, and those of add-ins such as CAM) with a line on what each is \
+             for: {id, name, about, active, families}, `families` being the first part of its command ids. Switches nothing: \
+             find_commands with `workspace` searches one, and call_command runs its commands whichever is shown.",
+            object(json!({}), &[]),
+            Effect::ReadOnly,
         ),
         tool(
             "execute",
@@ -1334,6 +1345,7 @@ impl CallContext {
 /// post-call `document.revision` polling.
 const READ_ONLY_COMMANDS: &[&str] = &[
     "document.list",
+    "workspace.list",
     "document.revision",
     "document.selection",
     "document.inspect",
@@ -1746,7 +1758,11 @@ fn call_tool_inner(b: &mut dyn Backend, name: &str, args: &Value, a: &Map<String
         "run_script" => return crate::code_mode::run_script(b, a, opts, ctx),
         "check_parameters" => return check_parameters(b, a, opts),
         "execute" => return execute(b, a, opts, ctx),
-        "find_commands" => crate::find::find_commands(&solidcraft_engine::command_specs(), a),
+        "find_commands" => match str_arg(a, "workspace") {
+            None => crate::find::find_commands(&solidcraft_engine::command_specs(), a),
+            Some(workspace) => exec(b, "workspace.list", json!({"commands": true}))
+                .and_then(|listed| crate::find::find_in_workspace(&solidcraft_engine::command_specs(), a, workspace, &listed)),
+        },
         "call_command" => return call_command(b, a, opts, ctx),
         "undo" if opts.conjure => return conjure_simple_mutation(b, "undo", "edit.undo", a, opts),
         "redo" if opts.conjure => return conjure_simple_mutation(b, "redo", "edit.redo", a, opts),
@@ -2806,6 +2822,7 @@ fn dispatch(b: &mut dyn Backend, name: &str, a: &Map<String, Value>) -> Result<V
         },
         "skill_reference" => crate::skill_reference::read(a),
         "running" => b.call("control.running", json!({})),
+        "workspaces" => exec(b, "workspace.list", json!({})),
         "cancel" => b.call("control.cancel", pick(a, &["connection", "id"])),
         "documents" => {
             if !b.has_ui() {
@@ -3260,6 +3277,7 @@ fn batch_step(step: &Value) -> Result<(String, Value, Option<Narrow>), String> {
             Err(format!("`{command}` is a tool, not a command: call it on its own"))
         }
         "version" => Err("`version` is a tool, not a command: call it on its own".into()),
+        "workspaces" => Err("`workspaces` is a tool, not a command: call it on its own".into()),
         // An engine command: the step goes as it is.
         _ => Ok((String::new(), Value::Null, None)),
     }
@@ -3336,6 +3354,7 @@ const TOOL_STEPS: &[&str] = &[
     "skill_reference",
     "undo",
     "version",
+    "workspaces",
 ];
 
 /// Names for an error message: at most 40 of them.
