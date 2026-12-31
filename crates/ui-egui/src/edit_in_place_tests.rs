@@ -1159,6 +1159,87 @@ fn a_turned_placement_draws_the_assembly_turned_the_other_way() {
     assert!((b.min.x - 0.0).abs() < 1e-6 && (b.max.x - 10.0).abs() < 1e-6, "{b:?}");
 }
 
+/// The names of the bodies of the linked component `component`.
+fn bodies_of(app: &SolveApp, component: u64) -> Vec<String> {
+    let doc = &app.session.doc;
+    app.session.model.state().bodies.iter().filter(|b| doc.model_body_component(b) == component).map(|b| b.name.clone()).collect()
+}
+
+/// Move in the assembly moves a linked part's body and leaves its component where it is: the
+/// assembly stands around the part as it does around the moved body (#45590).
+#[test]
+fn a_part_whose_body_was_moved_in_the_assembly_has_the_assembly_around_the_body() {
+    let mut f = assembly("moved-body");
+    let plate = bodies_of(&f.app, f.plate);
+    f.app.run("solid.move", json!({"bodies": plate, "translate": [50, 0, 7]})).unwrap();
+    f.app.run("file.save", json!({})).unwrap();
+    double_click_component(&mut f.app, json!({"component": f.plate}));
+    settle(&mut f.app);
+    // The plate's corner is at (100, 0, 7) in the assembly, the post at x -100..-90, z 0..10.
+    let b = context(&f.app).bounds;
+    assert!((b.min.x - -200.0).abs() < 1e-6 && (b.max.x - -190.0).abs() < 1e-6, "{b:?}");
+    assert!((b.min.z - -7.0).abs() < 1e-6 && (b.max.z - 3.0).abs() < 1e-6, "{b:?}");
+    // Read again, it stays there.
+    f.app.start("component.update_links");
+    settle(&mut f.app);
+    let b = context(&f.app).bounds;
+    assert!((b.min.x - -200.0).abs() < 1e-6 && (b.min.z - -7.0).abs() < 1e-6, "{b:?}");
+}
+
+/// The same where the component is turned, and its body moved and then turned.
+#[test]
+fn a_body_moved_and_turned_in_a_turned_component_keeps_its_place_in_the_assembly() {
+    let mut f = assembly("turned-body");
+    let turn = json!({"occurrence": "plate:1", "space": "world", "axis": [0, 0, 1], "angle": "90 deg", "origin": [50, 0, 0], "move_grounded": true});
+    f.app.run("occurrence.move", turn).unwrap();
+    let plate = bodies_of(&f.app, f.plate);
+    f.app.run("solid.move", json!({"bodies": plate, "translate": [30, 0, 0]})).unwrap();
+    f.app.run("solid.move", json!({"bodies": plate, "axis": [1, 0, 0], "angle": "90 deg"})).unwrap();
+    // The plate's 10 x 20 x 30 box and the post's in the assembly: how far each side of the one
+    // is from the other's centre says how they stand to each other.
+    let world = f.app.session.world_state().unwrap();
+    let plate = world.bodies.iter().find(|b| b.component == f.plate).unwrap().mesh().bounds();
+    let post = world.bodies.iter().find(|b| b.component != f.plate).unwrap().mesh().bounds();
+    let gaps = |a: &Aabb3, b: &Aabb3| {
+        let mid = |lo: f64, hi: f64| f64::midpoint(lo, hi);
+        let mut gaps = [
+            ((a.max.x - a.min.x), (mid(a.min.x, a.max.x) - mid(b.min.x, b.max.x)).abs()),
+            ((a.max.y - a.min.y), (mid(a.min.y, a.max.y) - mid(b.min.y, b.max.y)).abs()),
+            ((a.max.z - a.min.z), (mid(a.min.z, a.max.z) - mid(b.min.z, b.max.z)).abs()),
+        ];
+        gaps.sort_by(|a, b| a.0.total_cmp(&b.0));
+        gaps
+    };
+    let want = gaps(&plate, &post);
+    f.app.run("file.save", json!({})).unwrap();
+    double_click_component(&mut f.app, json!({"component": f.plate}));
+    settle(&mut f.app);
+    let part = f.app.session.world_state().unwrap().bodies[0].mesh().bounds();
+    let got = gaps(&part, &context(&f.app).bounds);
+    assert!(got.iter().zip(&want).all(|(g, w)| (g.0 - w.0).abs() < 1e-6 && (g.1 - w.1).abs() < 1e-6), "{got:?}, not {want:?}");
+}
+
+/// Bodies of one part moved apart have no one place around them: the component's is kept.
+#[test]
+fn a_part_whose_bodies_were_moved_apart_keeps_its_components_place() {
+    let mut f = assembly("moved-apart");
+    let pair_file = f.folder.join("pair.solidcraft");
+    let mut pair = solidcraft_engine_app::session();
+    pair.execute("solid.box", &json!({"length": 10, "width": 10, "height": 10})).unwrap();
+    pair.execute("solid.box", &json!({"length": 10, "width": 10, "height": 10, "corner": [20, 0, 0], "operation": "new"})).unwrap();
+    pair.execute("file.save", &json!({"path": pair_file})).unwrap();
+    let made = f.app.run("component.insert_design", json!({"path": pair_file, "translate": [0, 200, 0]})).unwrap()["component"].as_u64().unwrap();
+    let bodies = bodies_of(&f.app, made);
+    assert_eq!(bodies.len(), 2, "{bodies:?}");
+    f.app.run("solid.move", json!({"bodies": [bodies[1]], "translate": [0, 0, 40]})).unwrap();
+    f.app.run("file.save", json!({})).unwrap();
+    double_click_component(&mut f.app, json!({"component": made}));
+    settle(&mut f.app);
+    // The post at (-100, 0, 0) and the plate at (50, 0, 0), from (0, 200, 0).
+    let b = context(&f.app).bounds;
+    assert!((b.min.x - -100.0).abs() < 1e-6 && (b.min.y - -200.0).abs() < 1e-6 && b.min.z.abs() < 1e-6, "{b:?}");
+}
+
 /// A linked assembly's parts are components of their own here (#5526): edited in place, they
 /// are the assembly being edited, not what stands around it.
 #[test]

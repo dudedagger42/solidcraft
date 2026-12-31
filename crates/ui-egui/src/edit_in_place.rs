@@ -15,7 +15,7 @@ use cad_values::Vec3;
 use serde_json::{Value, json};
 use solidcraft_engine::Session;
 use solidcraft_engine::doc::config::RowKey;
-use solidcraft_engine::doc::{Document, Mat, apply_point, mat_inverse, mat_mul};
+use solidcraft_engine::doc::{Document, IDENTITY, Mat, apply_point, mat_inverse, mat_mul};
 use solidcraft_engine::geom::{Aabb3, MeshGeom};
 use solidcraft_engine::io::design_lock::FileStamp;
 
@@ -298,11 +298,28 @@ fn add_transformed_bounds(bounds: &mut Aabb3, local: &Aabb3, m: &Mat) {
     }
 }
 
-/// The bodies of `session` around its linked component `component`, in that component's frame
-/// at `placement`: how many, their grouped instanced meshes and their extent. `None` when the
-/// placement is gone.
+/// Where the design of the linked component `component` lies in that component's frame: moved as
+/// Moves in the assembly moved its bodies (#45590). Bodies moved apart have no one place, and the
+/// design then lies where the component does.
+fn design_in_component(session: &Session, component: u64) -> Mat {
+    let Some(feature) = session.doc.links.get(&component).map(|link| link.feature) else { return IDENTITY };
+    let mut places = session
+        .model
+        .state()
+        .bodies
+        .iter()
+        .filter(|b| b.feature == feature && session.doc.model_body_component(b) == component)
+        .map(|b| session.doc.model_body_offset(b).map_or_else(|| b.support_frame(), |offset| mat_mul(offset, &b.support_frame())));
+    let Some(first) = places.next() else { return IDENTITY };
+    if places.all(|place| place == first) { first } else { IDENTITY }
+}
+
+/// The bodies of `session` around its linked component `component`, in the frame of the design
+/// it is linked to, at `placement`: how many, their grouped instanced meshes and their extent.
+/// `None` when the placement is gone.
 fn snapshot(session: &Session, component: u64, placement: &[u64]) -> Option<(usize, Vec<ContextMesh>, Aabb3)> {
-    let frame = session.occurrence_placement(placement).ok().and_then(|p| mat_inverse(&p.world))?;
+    let placed = session.occurrence_placement(placement).ok()?.world;
+    let frame = mat_inverse(&mat_mul(&placed, &design_in_component(session, component)))?;
     let world = crate::open_meshing::session_world(session);
     let (mut bodies, mut meshes, mut bounds) = (0, Vec::<ContextMesh>::new(), Aabb3::default());
     let mut by_mesh: HashMap<usize, (Arc<solidcraft_engine::geom::Mesh>, Aabb3, Option<usize>)> = HashMap::new();
