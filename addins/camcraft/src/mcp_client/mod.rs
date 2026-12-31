@@ -1,0 +1,242 @@
+//! A small MCP client for one CamCraft process: one call at a time, with a stop, a time limit and a
+//! plain answer when the process ends.
+
+pub mod child;
+pub mod find;
+pub mod wire;
+
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::time::{Duration, Instant};
+
+use craft_addin::{Value, json};
+
+use crate::tools;
+use crate::trouble::Trouble;
+use child::{Link, Owner};
+use wire::{FromChild, Message};
+
+const PROTOCOL: &str = "2025-06-18";
+/// How often a waiting call looks at Stop.
+const POLL: Duration = Duration::from_millis(50);
+const TICK: Duration = Duration::from_secs(1);
+const START_LIMIT: Duration = Duration::from_secs(60);
+/// Lines of CamCraft that may wait for us to read them.
+const WAITING_LINES: usize = 16;
+
+/// How a call waits.
+pub struct Wait<'a> {
+    pub limit: Option<Duration>,
+    pub cancelled: &'a dyn Fn() -> bool,
+    /// Called about once a second with the time so far.
+    pub tick: &'a dyn Fn(Duration),
+}
+
+impl Wait<'static> {
+    pub fn plain(limit: Duration) -> Self {
+        Self { limit: Some(limit), cancelled: &|| false, tick: &|_| {} }
+    }
+}
+
+pub struct Client {
+    /// `None` once the connection is over. Dropping it closes CamCraft's input.
+    out: Option<Sender<Vec<u8>>>,
+    incoming: Receiver<FromChild>,
+    owner: Box<dyn Owner>,
+    next_id: u64,
+    pub version: String,
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+impl Client {
+    /// Opens the session and checks that this CamCraft has every tool and argument we use.
+    pub fn start(link: Link, place: &str) -> Result<Self, Trouble> {
+        let Link { mut to_child, from_child, owner } = link;
+        let (out, to_write) = mpsc::channel::<Vec<u8>>();
+        let (send, incoming) = mpsc::sync_channel(WAITING_LINES);
+        let thread = |e: std::io::Error| Trouble::ours(format!("No thread for CamCraft's pipes: {e}"));
+        // Writing has its own thread, so a CamCraft that does not read cannot block Stop.
+        std::thread::Builder::new()
+            .name("camcraft-in".into())
+            .spawn(move || {
+                for line in to_write {
+                    if to_child.write_all(&line).and_then(|()| to_child.flush()).is_err() {
+                        return; // The reader sees the end and reports it.
+                    }
+                }
+            })
+            .map_err(thread)?;
+        std::thread::Builder::new().name("camcraft-out".into()).spawn(move || wire::read_lines(from_child, &send)).map_err(thread)?;
+
+        let mut c = Self { out: Some(out), incoming, owner, next_id: 0, version: String::new() };
+        let wait = Wait::plain(START_LIMIT);
+        let hello = json!({
+            "protocolVersion": PROTOCOL,
+            "capabilities": {},
+            "clientInfo": { "name": "camcraft-addin", "version": env!("CARGO_PKG_VERSION") },
+        });
+        let info = c.request("initialize", hello, &wait, false)?;
+        c.version = info.get("serverInfo").and_then(|s| s.get("version")).and_then(Value::as_str).unwrap_or("unknown").chars().take(60).collect();
+        c.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+        let list = c.request("tools/list", json!({}), &wait, false)?;
+        let missing = tools::missing(&list);
+        if !missing.is_empty() {
+            return Err(Trouble::ours(format!(
+                "This add-in needs CamCraft 0.34 or newer. The CamCraft at {place} is version {} and does not have {}.",
+                c.version,
+                missing.join(", ")
+            )));
+        }
+        Ok(c)
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.out.is_some()
+    }
+
+    /// Calls one tool and returns its structured answer.
+    ///
+    /// Stop reaches CamCraft only during `generate`, the one call it can cancel. It sends no answer
+    /// to a cancelled call, so this returns at once; other calls are waited for.
+    pub fn call(&mut self, tool: &str, args: Value, wait: &Wait<'_>) -> Result<Value, Trouble> {
+        tools::allowed(tool, &args).map_err(Trouble::Ours)?;
+        let answer = self.request("tools/call", json!({ "name": tool, "arguments": args }), wait, tool == "generate")?;
+        read_answer(tool, answer)
+    }
+
+    fn request(&mut self, method: &str, params: Value, wait: &Wait<'_>, can_cancel: bool) -> Result<Value, Trouble> {
+        self.next_id += 1;
+        let id = self.next_id;
+        self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+        let (start, mut ticked) = (Instant::now(), Duration::ZERO);
+        loop {
+            match self.incoming.recv_timeout(POLL) {
+                Ok(FromChild::Line(line)) => match wire::parse(&line) {
+                    Message::Answer { id: got, result } if got == id => {
+                        return result.map_err(|text| Trouble::CamCraft { text, findings: vec![] });
+                    }
+                    // A late answer of a stopped call, or a notification.
+                    Message::Answer { .. } | Message::Other => {}
+                    Message::Garbage => return Err(self.lost("CamCraft sent something that is not an MCP message, so it was ended.")),
+                },
+                Ok(FromChild::Ended(Some(why))) => return Err(self.lost(&format!("CamCraft's connection broke ({why})."))),
+                Ok(FromChild::Ended(None)) | Err(RecvTimeoutError::Disconnected) => return Err(self.lost("CamCraft ended by itself.")),
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+            if can_cancel && (wait.cancelled)() {
+                self.send(
+                    &json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": id, "reason": "stopped by the user"}}),
+                );
+                return Err(Trouble::Stopped);
+            }
+            let spent = start.elapsed();
+            if wait.limit.is_some_and(|l| spent > l) {
+                return Err(self.lost(&format!("CamCraft did not answer within {} s, so it was ended.", spent.as_secs())));
+            }
+            if spent >= ticked + TICK {
+                ticked = spent;
+                (wait.tick)(spent);
+            }
+        }
+    }
+
+    fn send(&self, message: &Value) {
+        let mut line = message.to_string().into_bytes();
+        line.push(b'\n');
+        if let Some(out) = &self.out {
+            // A closed writer means the process is gone; the reader says so.
+            let _ = out.send(line);
+        }
+    }
+
+    fn close(&mut self) {
+        if self.out.take().is_some() {
+            self.owner.end();
+        }
+    }
+
+    fn lost(&mut self, why: &str) -> Trouble {
+        self.close();
+        let log = self.owner.last_words();
+        let last = log.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default();
+        if last.is_empty() { Trouble::Lost(why.to_owned()) } else { Trouble::Lost(format!("{why} Its last log line: {last}")) }
+    }
+}
+
+/// A tool answer: the structured content, or the refusal with its text untouched.
+fn read_answer(tool: &str, mut answer: Value) -> Result<Value, Trouble> {
+    let text = answer.get("content").and_then(Value::as_array).and_then(|c| c.first()).and_then(|c| c.get("text")).and_then(Value::as_str);
+    let text = text.map(str::to_owned);
+    let structured = answer.get_mut("structuredContent").map(Value::take).filter(|v| !v.is_null());
+    if answer.get("isError").and_then(Value::as_bool) == Some(true) {
+        let Some(text) = text else {
+            return Err(Trouble::ours(format!("CamCraft refused {tool} and gave no text.")));
+        };
+        let findings = structured.as_ref().and_then(|s| s.get("findings")).and_then(Value::as_array).cloned().unwrap_or_default();
+        return Err(Trouble::CamCraft { text, findings });
+    }
+    structured
+        .or_else(|| text.and_then(|t| serde_json::from_str(&t).ok()))
+        .ok_or_else(|| Trouble::ours(format!("CamCraft's answer to {tool} was not in the form this add-in knows.")))
+}
+
+/// Where a new CamCraft comes from. The real one finds and starts the installed program.
+pub trait Connector: Send {
+    /// The pipes, and the place to show the user.
+    fn connect(&mut self, setting: Option<&std::path::Path>) -> Result<(Link, String), Trouble>;
+}
+
+pub struct Installed;
+
+impl Connector for Installed {
+    fn connect(&mut self, setting: Option<&std::path::Path>) -> Result<(Link, String), Trouble> {
+        let program = find::find(setting, &find::Places::here())?;
+        Ok((child::spawn(&program)?, program.display().to_string()))
+    }
+}
+
+/// The current CamCraft, if any: started when first needed, replaced after it ended.
+pub struct Session {
+    connector: Box<dyn Connector>,
+    client: Option<Client>,
+    pub setting: Option<PathBuf>,
+    /// Place and version of the last one started.
+    pub program: Option<(String, String)>,
+}
+
+impl Session {
+    pub fn new(connector: Box<dyn Connector>) -> Self {
+        Self { connector, client: None, setting: None, program: None }
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.client.as_ref().is_some_and(Client::is_open)
+    }
+
+    pub fn start(&mut self) -> Result<(), Trouble> {
+        self.end();
+        let (link, place) = self.connector.connect(self.setting.as_deref())?;
+        let client = Client::start(link, &place)?;
+        self.program = Some((place, client.version.clone()));
+        self.client = Some(client);
+        Ok(())
+    }
+
+    /// Ends our own child; nothing else.
+    pub fn end(&mut self) {
+        self.client = None;
+    }
+
+    pub fn call(&mut self, tool: &str, args: Value, wait: &Wait<'_>) -> Result<Value, Trouble> {
+        match &mut self.client {
+            Some(c) => c.call(tool, args, wait),
+            None => Err(Trouble::ours("CamCraft is not running.")),
+        }
+    }
+}

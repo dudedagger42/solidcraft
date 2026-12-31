@@ -1,0 +1,510 @@
+//! A pocket end to end against a stand-in for CamCraft: every step as the panels and commands take it.
+
+// Clippy allows these in test functions only; the helpers here are tests too.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
+
+mod fake;
+
+use std::cell::{Cell, RefCell};
+use std::collections::{HashSet, VecDeque};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use camcraft_addin::app::{FileParam, Screen, State, StockParams, ToolParams, workspace};
+use camcraft_addin::demo::{NOTICE, STAGES, Stage};
+use camcraft_addin::host_requests::TypedPaths;
+use camcraft_addin::job::Pocket;
+use camcraft_addin::post::Confirm;
+use camcraft_addin::tools::NEVER;
+use camcraft_addin::trouble::Trouble;
+use camcraft_addin::ui;
+use craft_addin::craft_channel::overlay::Set;
+use craft_addin::craft_channel::ui::check_tree;
+use craft_addin::craft_channel::workspace::Workspace;
+use craft_addin::{Value, json};
+use fake::{BUSY, Fakes, Log, MACHINE, Manner, OnGenerate, POST};
+
+#[derive(Default)]
+struct Glass {
+    /// Stop is pressed after this many looks at it; 0 is never.
+    stop_after: Cell<u32>,
+    looks: Cell<u32>,
+    shown: RefCell<Option<Set>>,
+}
+
+impl Screen for Glass {
+    fn cancelled(&self) -> bool {
+        self.looks.set(self.looks.get() + 1);
+        self.stop_after.get() != 0 && self.looks.get() >= self.stop_after.get()
+    }
+    fn progress(&self, _message: &str) {}
+    fn show(&self, set: &Set) -> Result<(), String> {
+        set.check()?;
+        *self.shown.borrow_mut() = Some(set.clone());
+        Ok(())
+    }
+    fn clear(&self) {
+        *self.shown.borrow_mut() = None;
+    }
+}
+
+struct Bench {
+    state: State,
+    glass: Glass,
+    log: Log,
+    dir: PathBuf,
+}
+
+impl Drop for Bench {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// A 20 x 10 floor at z = 5, which is all the add-in looks at.
+fn bodies(revision: u64) -> Value {
+    json!({"bodies": [{
+        "name": "Bracket", "revision": revision,
+        "positions": [0.0, 0.0, 5.0, 20.0, 0.0, 5.0, 20.0, 10.0, 5.0, 0.0, 10.0, 5.0],
+        "normals": [0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0],
+        "triangles": [0, 1, 2, 0, 2, 3], "tri_face": [0, 0], "faces": [{"name": "floor"}],
+    }]})
+}
+
+impl Bench {
+    fn new(manners: impl Into<VecDeque<Manner>>) -> Self {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!("camcraft-addin-flow-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("part.step"), "revision 1").unwrap();
+        let log = Log::default();
+        let mut paths = TypedPaths::default();
+        paths.step = dir.join("part.step").display().to_string();
+        paths.job = dir.join("job.cc").display().to_string();
+        paths.gcode = dir.join("out.nc").display().to_string();
+        let state = State::new(Box::new(Fakes { manners: manners.into(), log: log.clone() }), Box::new(paths), &dir.join("data"));
+        let mut b = Self { state, glass: Glass::default(), log, dir };
+        b.state.person_clicks = true;
+        b.state.on_bodies(&b.glass, bodies(1));
+        b.state.on_selection(json!({"faces": [{"body": "Bracket", "face": 0}]}));
+        b
+    }
+
+    fn press(&mut self, node: &str) {
+        self.state.input(&self.glass, node, &json!("activate"), "commit");
+        self.panels_are_sound();
+    }
+
+    /// Up to a pocket with its floor.
+    fn set_up(&mut self) {
+        self.state.import(&self.glass, FileParam::default()).unwrap();
+        self.state.open_machine(&self.glass).unwrap();
+        self.press(ui::CONFIRM_GO);
+        self.state.stock(&self.glass, StockParams::default()).unwrap();
+        self.state.tool(&self.glass, ToolParams::default()).unwrap();
+        self.state.pocket(&self.glass).unwrap();
+        self.panels_are_sound();
+    }
+
+    fn verified(&mut self) {
+        self.set_up();
+        self.state.generate(&self.glass).unwrap();
+        self.state.verify(&self.glass).unwrap();
+        self.panels_are_sound();
+    }
+
+    fn status(&self) -> &str {
+        self.state.job.steps.pocket.as_ref().map_or("", |p: &Pocket| p.status.as_str())
+    }
+
+    fn output(&self) -> PathBuf {
+        self.dir.join("out.nc")
+    }
+
+    fn panel(&self, id: &str) -> String {
+        ui::PANELS.iter().find(|(p, _, _)| *p == id).unwrap().2(&self.state).to_string()
+    }
+
+    /// Every tree is inside the wire profile and no id is used twice (the host blanks such a panel).
+    fn panels_are_sound(&self) {
+        for (id, _, tree) in ui::PANELS {
+            let tree = tree(&self.state);
+            check_tree(id, &tree).unwrap();
+            let (mut seen, mut stack) = (HashSet::new(), vec![&tree]);
+            while let Some(n) = stack.pop() {
+                let node_id = n["id"].as_str().unwrap();
+                assert!(seen.insert(node_id), "{node_id} is there twice");
+                stack.extend(n["kind"]["group"]["children"].as_array().into_iter().flatten());
+            }
+        }
+    }
+}
+
+fn text(e: &Trouble) -> &str {
+    e.text()
+}
+
+#[test]
+fn a_pocket_goes_from_the_design_to_a_file() {
+    let mut b = Bench::new([Manner::default()]);
+    b.panels_are_sound();
+    assert!(b.log.names().is_empty(), "CamCraft starts with the first step, not before");
+    b.set_up();
+    assert_eq!(b.log.calls("import_model")[0]["name"], "SolidCraft part");
+    assert_eq!(b.log.calls("fit_stock")[0], json!({"sides": [2.0, 2.0, 2.0, 2.0, 0.0, 1.0]}));
+    assert_eq!(b.log.calls("set_wcs")[0], json!({"stock_point": {"x": "min", "y": "min", "z": "max"}}));
+    assert_eq!(b.log.calls("add_operation")[0]["params"]["bottom_z"]["reference"], "bottom_of_selection");
+    assert_eq!(b.log.calls("set_operation_geometry")[0]["picks"][0]["id"], "face:0x5");
+    assert_eq!(b.status(), "never");
+
+    b.state.generate(&b.glass).unwrap();
+    assert_eq!(b.status(), "ok");
+    let set = b.glass.shown.borrow().clone().expect("the toolpath is in the view");
+    assert_eq!((set.body.as_str(), set.revision, set.lines.len()), ("Bracket", 1, 4));
+
+    b.state.verify(&b.glass).unwrap();
+    assert!(b.glass.shown.borrow().is_some(), "Verify leaves the toolpath in the view");
+    let checks = b.panel(ui::CHECKS);
+    assert!(checks.contains("move 3 cuts air") && checks.contains("no fixture is modelled"));
+    assert!(checks.contains("ok, but not everything was checked"), "not checked never looks like passed");
+
+    b.state.save(&b.glass, FileParam::default()).unwrap();
+    b.state.open_post(&b.glass, FileParam::default()).unwrap();
+    b.panels_are_sound();
+    b.press(ui::CONFIRM_GO);
+    assert_eq!(b.state.trouble, None);
+    assert_eq!(b.log.calls("post"), [json!({"output": b.output().display().to_string()})]);
+    assert!(b.output().is_file());
+    assert_eq!(b.log.names().iter().filter(|n| n.as_str() == "(start)").count(), 1);
+    assert!(b.log.names().iter().all(|n| !NEVER.contains(&n.as_str())));
+}
+
+#[test]
+fn a_command_alone_neither_posts_nor_sets_the_machine() {
+    let mut b = Bench::new([Manner::default()]);
+    b.state.import(&b.glass, FileParam::default()).unwrap();
+    b.state.open_machine(&b.glass).unwrap();
+    assert!(b.log.calls("load_machine").is_empty());
+    b.press(ui::CONFIRM_CANCEL);
+    b.press(ui::CONFIRM_GO);
+    assert!(b.log.calls("load_machine").is_empty(), "a closed confirm does nothing");
+
+    let mut b = Bench::new([Manner::default()]);
+    b.verified();
+    b.state.open_post(&b.glass, FileParam::default()).unwrap();
+    let Some(Confirm::Post(plan)) = b.state.confirm().cloned() else { panic!("a confirm is open") };
+    assert_eq!((plan.machine.as_str(), plan.post.as_str(), plan.offset.as_str(), plan.file), (MACHINE, POST, "G54", b.output()));
+    let panel = b.panel(ui::JOB);
+    let (cancel, go) = (panel.find(ui::CONFIRM_CANCEL).unwrap(), panel.find(ui::CONFIRM_GO).unwrap());
+    assert!(cancel < go, "Cancel comes first");
+    for shown in [MACHINE, POST, "G54", "out.nc"] {
+        assert!(panel.contains(shown));
+    }
+    b.state.open_post(&b.glass, FileParam::default()).unwrap();
+    assert!(b.log.calls("post").is_empty() && !b.output().exists());
+}
+
+/// The confirm's button is marked for the person where it reaches the machine or a file, and only there.
+#[test]
+fn the_machine_and_the_post_are_the_persons_to_press() {
+    let marked = |b: &Bench| {
+        let tree = ui::PANELS.iter().find(|(p, _, _)| *p == ui::JOB).unwrap().2(&b.state);
+        let mut stack = vec![&tree];
+        while let Some(n) = stack.pop() {
+            if n["id"] == ui::CONFIRM_GO {
+                return n["kind"]["action"]["person_only"] == true;
+            }
+            stack.extend(n["kind"]["group"]["children"].as_array().into_iter().flatten());
+        }
+        panic!("no confirm is open");
+    };
+    let mut b = Bench::new([Manner::default()]);
+    b.state.import(&b.glass, FileParam::default()).unwrap();
+    b.state.open_machine(&b.glass).unwrap();
+    assert!(marked(&b));
+    b.state.open_new_job(&b.glass).unwrap();
+    assert!(!marked(&b), "a job thrown away is no danger to a machine");
+
+    let mut b = Bench::new([Manner::default()]);
+    b.verified();
+    b.state.open_post(&b.glass, FileParam::default()).unwrap();
+    assert!(marked(&b));
+}
+
+/// In a SolidCraft that passes a script's press on, the machine and the post stay off and say why.
+#[test]
+fn without_person_only_buttons_post_and_machine_stay_off() {
+    let mut b = Bench::new([Manner::default()]);
+    b.state.person_clicks = false;
+    b.state.import(&b.glass, FileParam::default()).unwrap();
+    assert!(text(&b.state.open_machine(&b.glass).unwrap_err()).contains("cannot tell your click"));
+    assert_eq!(b.state.confirm(), None);
+    assert!(b.panel(ui::JOB).contains("Post stay off"));
+    b.press(ui::CONFIRM_GO);
+    assert!(b.log.calls("load_machine").is_empty());
+
+    let mut b = Bench::new([Manner::default()]);
+    b.verified();
+    b.state.open_post(&b.glass, FileParam::default()).unwrap();
+    b.state.person_clicks = false;
+    b.press(ui::CONFIRM_GO);
+    assert!(b.state.trouble.as_ref().is_some_and(|t| t.text().contains("cannot tell your click")));
+    assert!(text(&b.state.open_post(&b.glass, FileParam::default()).unwrap_err()).contains("cannot tell your click"));
+    assert!(b.panel(ui::CHECKS).contains("cannot tell your click"), "the Post button says why it is off");
+    assert!(b.log.calls("post").is_empty() && !b.output().exists());
+}
+
+#[test]
+fn an_older_camcraft_is_named_with_what_it_lacks() {
+    let mut b = Bench::new([Manner { without_tool: Some("export_sim_job"), ..Manner::default() }]);
+    let e = b.state.import(&b.glass, FileParam::default()).unwrap_err();
+    assert!(text(&e).contains("needs CamCraft 0.34 or newer") && text(&e).contains("export_sim_job"), "{e}");
+    assert!(b.log.calls("import_model").is_empty());
+    b.panels_are_sound();
+}
+
+#[test]
+fn a_refused_post_is_shown_word_for_word_and_writes_nothing() {
+    const SAID: &str = "post: 'SolidCraft pocket' holds the program - 1 rapid through stock (nothing was written to out.nc)";
+    let mut b = Bench::new([Manner { refuse_post: Some(SAID), ..Manner::default() }]);
+    b.verified();
+    b.state.open_post(&b.glass, FileParam::default()).unwrap();
+    b.press(ui::CONFIRM_GO);
+    let e = b.state.trouble.clone().unwrap();
+    assert_eq!((e.text(), e.label()), (SAID, "CamCraft says"));
+    assert_eq!(e.failure().message(), SAID);
+    let panel = b.panel(ui::CHECKS);
+    assert!(panel.contains(SAID) && panel.contains("rapid move 7 travels through stock"));
+    assert!(!b.output().exists() && b.state.job.steps.posted.is_empty());
+}
+
+#[test]
+fn a_crash_during_generate_reopens_the_saved_job() {
+    let mut b = Bench::new([Manner { on_generate: OnGenerate::Crash, ..Manner::default() }, Manner::default()]);
+    b.set_up();
+    b.state.save(&b.glass, FileParam::default()).unwrap();
+    let e = b.state.generate(&b.glass).unwrap_err();
+    assert!(matches!(e, Trouble::Lost(_)), "{e}");
+    assert!(!b.state.job.session.is_running());
+    b.panels_are_sound();
+
+    b.state.generate(&b.glass).unwrap();
+    assert_eq!(b.log.calls("open_project")[0]["path"], b.dir.join("job.cc").display().to_string());
+    assert_eq!(b.status(), "ok");
+    assert!(b.panel(ui::JOB).contains("your saved job was opened"));
+}
+
+#[test]
+fn a_crash_of_an_unsaved_job_says_that_it_is_gone() {
+    let mut b = Bench::new([Manner { on_generate: OnGenerate::Crash, ..Manner::default() }, Manner::default()]);
+    b.set_up();
+    b.state.generate(&b.glass).unwrap_err();
+    let e = b.state.generate(&b.glass).unwrap_err();
+    assert!(text(&e).contains("not saved"), "{e}");
+    assert!(!b.state.job.is_started());
+    b.panels_are_sound();
+    b.state.import(&b.glass, FileParam::default()).unwrap();
+}
+
+#[test]
+fn stop_cancels_the_running_generate_and_nothing_else() {
+    let mut b = Bench::new([Manner { on_generate: OnGenerate::Hang, ..Manner::default() }]);
+    b.set_up();
+    b.glass.stop_after.set(3);
+    assert_eq!(b.state.generate(&b.glass).unwrap_err(), Trouble::Stopped);
+    let cancelled = b.log.calls("notifications/cancelled");
+    assert_eq!(cancelled.len(), 1);
+    assert!(cancelled[0]["requestId"].is_u64());
+    assert!(b.state.job.session.is_running(), "CamCraft and the job stay");
+    assert_eq!(b.status(), "never");
+    assert!(b.glass.shown.borrow().is_none());
+    assert_eq!(b.state.trouble, None, "a stop is not a trouble");
+
+    // CamCraft refuses until the stopped work has ended, and says so itself.
+    b.glass.stop_after.set(0);
+    let e = b.state.generate(&b.glass).unwrap_err();
+    assert_eq!((e.text(), e.label()), (BUSY, "CamCraft says"));
+    b.state.generate(&b.glass).unwrap();
+    assert_eq!(b.status(), "ok");
+}
+
+#[test]
+fn a_verify_that_is_not_ok_keeps_post_shut() {
+    let mut b = Bench::new([Manner { not_ok: true, ..Manner::default() }]);
+    b.verified();
+    let e = b.state.open_post(&b.glass, FileParam::default()).unwrap_err();
+    assert!(text(&e).contains("did not say ok"), "{e}");
+    assert_eq!(b.state.confirm(), None);
+    b.press(ui::CONFIRM_GO);
+    assert!(b.log.calls("post").is_empty() && !b.output().exists());
+    assert!(b.panel(ui::CHECKS).contains("CamCraft: not ok"));
+}
+
+#[test]
+fn a_file_that_appears_after_the_confirm_opened_is_not_replaced() {
+    let mut b = Bench::new([Manner::default()]);
+    b.verified();
+    b.state.open_post(&b.glass, FileParam::default()).unwrap();
+    std::fs::write(b.output(), "another program").unwrap();
+    b.press(ui::CONFIRM_GO);
+    assert!(b.state.trouble.as_ref().is_some_and(|t| t.text().contains("Nothing was posted")));
+    assert!(b.log.calls("post").is_empty());
+
+    // Asked again, the confirm says that the file goes, and the click then counts.
+    b.state.open_post(&b.glass, FileParam::default()).unwrap();
+    assert!(b.panel(ui::JOB).contains("CamCraft will replace it"));
+    b.press(ui::CONFIRM_GO);
+    assert_eq!(b.log.calls("post").len(), 1);
+}
+
+#[test]
+fn what_camcraft_remarks_and_lists_reaches_the_panels() {
+    const REMARK: &str = "clearance lies inside the stock";
+    let mut b = Bench::new([Manner { remark: Some(REMARK), ..Manner::default() }]);
+    b.set_up();
+    assert!(b.panel(ui::JOB).contains(&format!("CamCraft says: {REMARK}")));
+    let mills = b.state.job.end_mills(&b.state.design, 6.0).unwrap();
+    assert_eq!(mills, [("EM-0600-4FL".to_owned(), "EM-0600-4FL, 4 flutes".to_owned())]);
+}
+
+#[test]
+fn a_face_that_does_not_look_up_is_no_pocket_floor() {
+    let mut b = Bench::new([Manner::default()]);
+    let mut turned = bodies(1);
+    turned["bodies"][0]["triangles"] = json!([0, 2, 1, 0, 3, 2]);
+    b.state.on_bodies(&b.glass, turned);
+    b.state.import(&b.glass, FileParam::default()).unwrap();
+    b.state.open_machine(&b.glass).unwrap();
+    b.press(ui::CONFIRM_GO);
+    b.state.stock(&b.glass, StockParams::default()).unwrap();
+    b.state.tool(&b.glass, ToolParams::default()).unwrap();
+    assert!(text(&b.state.pocket(&b.glass).unwrap_err()).contains("straight up"));
+    assert!(b.log.calls("list_features").is_empty() && b.log.calls("add_operation").is_empty());
+}
+
+#[test]
+fn a_changed_design_hides_the_path_and_turns_post_off() {
+    let mut b = Bench::new([Manner::default()]);
+    b.verified();
+    b.state.open_post(&b.glass, FileParam::default()).unwrap();
+    b.state.on_bodies(&b.glass, bodies(2));
+    assert!(b.glass.shown.borrow().is_none());
+    assert_eq!(b.state.confirm(), None);
+    b.press(ui::CONFIRM_GO);
+    assert!(b.log.calls("post").is_empty());
+    assert!(b.panel(ui::JOB).contains("Design changed"));
+    assert!(text(&b.state.open_post(&b.glass, FileParam::default()).unwrap_err()).contains("design changed"));
+
+    // The stand-in for the host's export: the old file is not taken for the new design.
+    let e = b.state.import(&b.glass, FileParam::default()).unwrap_err();
+    assert!(text(&e).contains("Export the body"), "{e}");
+    std::fs::write(b.dir.join("part.step"), "revision number 2").unwrap();
+    b.state.import(&b.glass, FileParam::default()).unwrap();
+    assert_eq!(b.status(), "stale", "CamCraft's own word");
+    assert!(b.state.generate(&b.glass).is_err(), "the floor must be picked again");
+    b.state.stock(&b.glass, StockParams::default()).unwrap();
+    b.state.pocket(&b.glass).unwrap();
+    b.state.generate(&b.glass).unwrap();
+    assert!(text(&b.state.open_post(&b.glass, FileParam::default()).unwrap_err()).contains("Verify"));
+    b.panels_are_sound();
+}
+
+#[test]
+fn an_ambiguous_pick_is_refused_and_makes_no_operation() {
+    let mut b = Bench::new([Manner { twin_floor: true, ..Manner::default() }]);
+    b.state.import(&b.glass, FileParam::default()).unwrap();
+    b.state.open_machine(&b.glass).unwrap();
+    b.press(ui::CONFIRM_GO);
+    b.state.stock(&b.glass, StockParams::default()).unwrap();
+    b.state.tool(&b.glass, ToolParams::default()).unwrap();
+    let e = b.state.pocket(&b.glass).unwrap_err();
+    assert!(text(&e).contains("More than one face"), "{e}");
+    assert_eq!(e.label(), "Add-in message (not from CamCraft)");
+    assert!(b.log.calls("add_operation").is_empty());
+}
+
+#[test]
+fn an_edited_setting_goes_to_camcraft_and_makes_the_path_old() {
+    let mut b = Bench::new([Manner::default()]);
+    b.verified();
+    let feed = format!("{}feed", ui::SETTING);
+    b.state.input(&b.glass, &feed, &json!({"set": {"number": 700.0}}), "live");
+    assert!(b.log.calls("edit_operation").is_empty(), "nothing is sent while a value is dragged");
+    b.state.input(&b.glass, &feed, &json!({"set": {"number": 700.0}}), "commit");
+    assert_eq!(b.log.calls("edit_operation")[0]["params"], json!({"feed": 700.0}));
+    assert_eq!(b.status(), "stale");
+    assert!(b.glass.shown.borrow().is_none() && b.state.job.steps.checks.is_none());
+    b.state.input(&b.glass, &feed, &json!({"set": {"number": 0.0}}), "commit");
+    assert_eq!(b.state.trouble.as_ref().map(Trouble::text), Some("edit_operation: feed must be positive, got 0"));
+    b.panels_are_sound();
+}
+
+#[test]
+fn a_save_never_replaces_a_file_of_another_job() {
+    let mut b = Bench::new([Manner::default()]);
+    b.set_up();
+    std::fs::write(b.dir.join("job.cc"), "another").unwrap();
+    assert!(text(&b.state.save(&b.glass, FileParam::default()).unwrap_err()).contains("already a file"));
+    assert!(b.log.calls("save_project").is_empty());
+}
+
+#[test]
+fn the_manifest_repeats_the_programs_workspace_and_blocks_what_cannot_run() {
+    let m: Value = serde_json::from_str(include_str!("../addin.json")).unwrap();
+    let w: Vec<Workspace> = serde_json::from_value(m["workspaces"].clone()).unwrap();
+    assert_eq!(w, [workspace()]);
+    assert_eq!((m["id"].as_str(), m["version"].as_str()), (Some("camcraft"), Some(env!("CARGO_PKG_VERSION"))));
+    assert!(m["description"].as_str().unwrap().len() <= 240);
+    // The host compares with `std::env::consts::OS`, which is empty in a browser build.
+    let blocked = |os: &str| m["blocks"].as_array().unwrap().iter().any(|b| b["os"] == os);
+    assert!(blocked("android") && blocked(""));
+    assert!(m["platforms"].as_array().unwrap().iter().all(|p| !blocked(p["os"].as_str().unwrap())));
+
+    use craft_addin::Addin;
+    let app = camcraft_addin::app::build();
+    let commands: Vec<String> = app.commands().into_iter().map(|c| c.name).collect();
+    for c in workspace().ribbon.iter().flat_map(|t| &t.groups).flat_map(|g| &g.commands) {
+        assert!(commands.contains(&c.command), "{} is a command", c.command);
+    }
+    let requires: Vec<Value> = Addin::requires(&app).iter().map(|r| json!([r.name, r.major, r.minor])).collect();
+    for r in m["requires"].as_array().unwrap().iter().filter(|r| r["name"] != "core") {
+        assert!(requires.contains(&json!([r["name"], r["major"], r["minor"]])), "{r}");
+    }
+}
+
+/// Every stage has whole panels that say "Demo", and pressing through them starts and writes nothing.
+#[test]
+fn the_demo_fills_the_panels_without_camcraft() {
+    let mut b = Bench::new([Manner::default()]);
+    b.state.switch_demo(&b.glass).unwrap();
+    for (stage, id, _) in STAGES {
+        b.state.input(&b.glass, ui::DEMO_STAGE, &json!({"set": {"choice": [id]}}), "commit");
+        assert_eq!(b.state.demo(), Some(*stage));
+        assert_eq!(b.glass.shown.borrow().is_some(), stage.draws(), "{id}");
+        assert!(b.panel(ui::JOB).contains(NOTICE));
+        b.panels_are_sound();
+    }
+    for node in [ui::IMPORT, ui::CHOOSE_MACHINE, ui::STOCK, ui::FIND_TOOL, ui::POCKET, ui::VERIFY, ui::SAVE, ui::POST, ui::CONFIRM_GO] {
+        b.press(node);
+    }
+    assert_eq!(b.state.demo(), Some(Stage::Posted));
+    assert!(b.log.names().is_empty() && !b.output().exists());
+    b.press(ui::DEMO_LEAVE);
+    assert!(b.state.demo().is_none() && !b.state.job.is_started() && b.glass.shown.borrow().is_none());
+
+    b.state.import(&b.glass, FileParam::default()).unwrap();
+    assert!(text(&b.state.switch_demo(&b.glass).unwrap_err()).contains("There is a job"), "it never takes a real job's place");
+}
+
+/// The left panel shows the fields the next step needs, or those of the row picked in the tree.
+#[test]
+fn the_job_tree_opens_the_fields_of_a_row() {
+    let mut b = Bench::new([Manner::default()]);
+    assert!(b.panel(ui::JOB).contains(ui::IMPORT) && !b.panel(ui::JOB).contains(ui::DIAMETER));
+    let pick = json!({"select": {"ids": ["camcraft.job/tree/tools"], "mode": "replace"}});
+    b.state.input(&b.glass, "camcraft.job/tree", &pick, "commit");
+    assert!(b.panel(ui::JOB).contains(ui::DIAMETER) && !b.panel(ui::JOB).contains(ui::IMPORT));
+    b.panels_are_sound();
+    b.state.import(&b.glass, FileParam::default()).unwrap();
+    assert!(b.panel(ui::JOB).contains(ui::CHOOSE_MACHINE), "a step done goes on to the next");
+}

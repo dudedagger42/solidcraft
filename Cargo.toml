@@ -3,8 +3,9 @@ resolver = "3"
 members = ["crates/*", "crates/kernel/services", "apps/*", "xtask"]
 # Third-party code kept with local fixes (vendor/), and the vendored SolidCore kernel (solidcore/);
 # neither is linted as ours. craft-vendor/ (the add-in host crates, craft-vendor/VENDORED.md) is a
-# workspace of its own, reached through path dependencies. See CONTRIBUTING.md, "How the code is laid out".
-exclude = ["solidcore", "vendor", "craft-vendor"]
+# workspace of its own, reached through path dependencies. Each add-in in addins/ is a workspace of
+# its own too. See CONTRIBUTING.md, "How the code is laid out".
+exclude = ["solidcore", "vendor", "craft-vendor", "addins"]
 
 [workspace.package]
 version = "0.78.0"

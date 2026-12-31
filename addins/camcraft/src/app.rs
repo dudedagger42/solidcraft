@@ -1,0 +1,800 @@
+//! The add-in itself: its commands, its panels' input and its workspace.
+//!
+//! The host stops only ribbon commands, so Generate is a command and never a panel button. The two
+//! things that need a person's click, the machine and the post, are the other way round: their
+//! commands open a confirm and only the panel's button carries it out. SolidCraft sends that button on
+//! only when the person pressed it; where it cannot ([`State::person_clicks`]) both stay off.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use craft_addin::craft_channel::design::{self, Bodies, Selection};
+use craft_addin::craft_channel::overlay::{self, Set};
+use craft_addin::craft_channel::workspace::{Panel, RibbonCommand, RibbonGroup, RibbonTab, Workspace, Zone};
+use craft_addin::{App, Command, Context, Failure, Value, json, node};
+use serde::Deserialize;
+
+use crate::cl_text;
+use crate::demo::{self, Stage};
+use crate::host_requests::{HostFiles, TypedPaths};
+use crate::job::{Design, Job, Steps, StockAsk, Zero};
+use crate::mcp_client::{Connector, Installed, Wait};
+use crate::post::{Confirm, NO_PERSON};
+use crate::trouble::Trouble;
+use crate::ui;
+
+pub const ID: &str = "camcraft";
+pub const NAME: &str = "CamCraft";
+/// A field longer than this is not something a person typed.
+const MAX_TEXT: usize = 2000;
+
+/// What a step can do to the outside while it runs. The host's [`Context`], or a test's own.
+pub trait Screen {
+    fn cancelled(&self) -> bool;
+    fn progress(&self, message: &str);
+    fn show(&self, set: &Set) -> Result<(), String>;
+    fn clear(&self);
+}
+
+impl Screen for Context {
+    fn cancelled(&self) -> bool {
+        Context::cancelled(self)
+    }
+    fn progress(&self, message: &str) {
+        Context::progress(self, None, message);
+    }
+    fn show(&self, set: &Set) -> Result<(), String> {
+        self.show_overlay(set)
+    }
+    fn clear(&self) {
+        self.clear_overlay(Some(cl_text::OVERLAY_ID));
+    }
+}
+
+/// What the user has typed or chosen and not yet applied.
+#[derive(Debug, Clone)]
+pub struct Form {
+    /// Raised when the add-in changes a value itself; the host keeps the user's typing otherwise.
+    pub revision: u64,
+    pub program: String,
+    pub side: f64,
+    pub top: f64,
+    pub zero: Zero,
+    pub offset: u32,
+    pub diameter: f64,
+    /// End mills found: name in the catalog and what to show.
+    pub tools: Vec<(String, String)>,
+    pub tool: String,
+    pub posts: Vec<String>,
+    /// Empty: the post the machine names.
+    pub post: String,
+    /// The part of the job whose fields are shown; `None` is the one the next step needs.
+    pub page: Option<Page>,
+    /// The setup's rows are folded away.
+    pub folded: bool,
+}
+
+/// The parts of the job with fields of their own: the rows of the job tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Job,
+    Model,
+    Machine,
+    Stock,
+    Zero,
+    Tools,
+    Program,
+}
+
+impl Default for Form {
+    fn default() -> Self {
+        Self {
+            revision: 1,
+            program: String::new(),
+            side: 2.0,
+            top: 1.0,
+            zero: Zero::Corner,
+            offset: 1,
+            diameter: 6.0,
+            tools: vec![],
+            tool: String::new(),
+            posts: vec![],
+            post: String::new(),
+            page: None,
+            folded: false,
+        }
+    }
+}
+
+/// The toolpath in the view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shown {
+    pub moves: usize,
+    /// The host leaves pieces out of a set this large.
+    pub simplified: bool,
+    stamp: u64,
+}
+
+pub struct State {
+    pub job: Job,
+    pub design: Design,
+    pub files: Box<dyn HostFiles>,
+    pub form: Form,
+    /// The open confirm and the job's stamp when it was opened.
+    confirm: Option<(Confirm, u64)>,
+    pub trouble: Option<Trouble>,
+    pub shown: Option<Shown>,
+    /// Made-up data instead of a job, and the made-up design it is for.
+    demo: Option<(Stage, Design)>,
+    /// The host keeps `person_only` buttons to the person. Not so until it has said it does.
+    pub person_clicks: bool,
+    settings: Option<PathBuf>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct Nothing {}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct FileParam {
+    pub file: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct StockParams {
+    pub side: Option<f64>,
+    pub top: Option<f64>,
+    /// `corner` or `centre`.
+    pub zero: Option<String>,
+    /// 54 to 59.
+    pub offset: Option<u32>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct ToolParams {
+    pub diameter: Option<f64>,
+    /// A name of CamCraft's catalog.
+    pub name: Option<String>,
+}
+
+type Done = Result<Value, Trouble>;
+
+fn done(message: &str) -> Done {
+    Ok(json!({ "message": message }))
+}
+
+impl State {
+    pub fn new(connector: Box<dyn Connector>, files: Box<dyn HostFiles>, data: &Path) -> Self {
+        Self {
+            job: Job::new(connector, data.join("toolpaths")),
+            design: Design::default(),
+            files,
+            form: Form::default(),
+            confirm: None,
+            trouble: None,
+            shown: None,
+            demo: None,
+            person_clicks: false,
+            settings: None,
+        }
+    }
+
+    /// The real one: the installed CamCraft, typed paths, the add-in's own data folder.
+    pub fn installed() -> Self {
+        let data = std::env::var_os("CRAFT_DATA_DIR").map_or_else(|| std::env::temp_dir().join("camcraft-addin"), PathBuf::from);
+        let mut s = Self::new(Box::new(Installed), Box::new(TypedPaths::default()), &data);
+        let file = data.join("settings.json");
+        if let Some(p) = read_setting(&file) {
+            s.job.session.setting = Some(PathBuf::from(&p));
+            s.form.program = p;
+        }
+        s.settings = Some(file);
+        s
+    }
+
+    /// The open confirm, if the job is still what it was opened for.
+    pub fn confirm(&self) -> Option<&Confirm> {
+        self.confirm.as_ref().filter(|(_, at)| *at == self.job.stamp).map(|(c, _)| c)
+    }
+
+    /// Why nothing that needs the person's own click can be done here; `None` when it can.
+    pub fn before_person(&self) -> Option<&'static str> {
+        (!self.person_clicks).then_some(NO_PERSON)
+    }
+
+    pub fn demo(&self) -> Option<Stage> {
+        self.demo.as_ref().map(|(stage, _)| *stage)
+    }
+
+    /// The design the panels are about: SolidCraft's, or the demo's own.
+    pub fn seen(&self) -> &Design {
+        self.demo.as_ref().map_or(&self.design, |(_, design)| design)
+    }
+
+    /// Turns the demo on or off. It never takes the place of a real job.
+    pub fn switch_demo(&mut self, screen: &dyn Screen) -> Done {
+        if self.demo.is_some() {
+            self.demo = None;
+            self.job.steps = Steps::default();
+            self.leave_stage(screen);
+            return done("The demo is off.");
+        }
+        if self.job.is_started() {
+            return self.finish(screen, Err(Trouble::ours("There is a job. Save it and choose New job first; the demo would take its place.")));
+        }
+        self.job.news = None;
+        self.show_stage(screen, Stage::Empty)
+    }
+
+    fn leave_stage(&mut self, screen: &dyn Screen) {
+        self.job.stamp += 1;
+        (self.confirm, self.trouble, self.form.page) = (None, None, None);
+        if self.shown.take().is_some() {
+            screen.clear();
+        }
+    }
+
+    fn show_stage(&mut self, screen: &dyn Screen, stage: Stage) -> Done {
+        self.leave_stage(screen);
+        self.job.steps = stage.steps();
+        self.trouble = stage.trouble();
+        self.demo = Some((stage, stage.design()));
+        self.form.revision += 1;
+        if let Some(c) = stage.confirm() {
+            self.ask(c);
+        }
+        // Over a body of the real design, if there is one to draw on.
+        if stage.draws()
+            && let Some(body) = self.design.bodies.first()
+            && let Some(path) = demo::path_over(body)
+            && let Ok(set) = cl_text::overlay(&path, "Demo toolpath", &body.name, body.revision)
+            && screen.show(&set).is_ok()
+        {
+            self.shown = Some(Shown { moves: path.moves, simplified: false, stamp: self.job.stamp });
+        }
+        done("Demo: made-up data.")
+    }
+
+    /// In the demo a step only leads to the state after it; `None` when this is no demo.
+    fn demo_step(&mut self, screen: &dyn Screen, to: Stage) -> Option<Done> {
+        self.demo.is_some().then(|| self.show_stage(screen, to))
+    }
+
+    fn ask(&mut self, c: Confirm) {
+        self.confirm = Some((c, self.job.stamp));
+    }
+
+    /// Ends a step: what is out of date leaves the view, and a trouble goes to the panel.
+    fn finish(&mut self, screen: &dyn Screen, r: Done) -> Done {
+        self.sync(screen);
+        if r.is_ok() {
+            // On to what the next step needs.
+            self.form.page = None;
+        }
+        self.trouble = r.as_ref().err().filter(|t| **t != Trouble::Stopped).cloned();
+        r
+    }
+
+    fn sync(&mut self, screen: &dyn Screen) {
+        let stale = self.job.is_stale(self.seen());
+        if self.shown.is_some_and(|s| stale || s.stamp != self.job.stamp) {
+            self.shown = None;
+            screen.clear();
+        }
+        if stale {
+            self.close_post();
+        }
+        if self.confirm().is_none() {
+            self.confirm = None;
+        }
+    }
+
+    // ---- from the host --------------------------------------------------------------
+
+    pub fn on_bodies(&mut self, screen: &dyn Screen, params: Value) {
+        match serde_json::from_value::<Bodies>(params) {
+            Ok(b) => {
+                let bad = b.bodies.iter().find_map(|x| x.check().err());
+                self.design.bodies = b.bodies.into_iter().filter(|x| x.check().is_ok()).collect();
+                if let Some(why) = bad {
+                    self.trouble = Some(Trouble::ours(format!("SolidCraft sent a body the add-in cannot use: {why}")));
+                }
+            }
+            Err(e) => {
+                // An unknown design is not the imported one: everything counts as changed.
+                self.design.bodies.clear();
+                self.trouble = Some(Trouble::ours(format!("SolidCraft's design could not be read: {e}")));
+            }
+        }
+        self.sync(screen);
+    }
+
+    pub fn on_selection(&mut self, params: Value) {
+        self.design.selection = match serde_json::from_value::<Selection>(params) {
+            Ok(s) if s.check().is_ok() => s,
+            _ => Selection { faces: vec![], points: vec![] },
+        };
+    }
+
+    // ---- commands -------------------------------------------------------------------
+
+    pub fn import(&mut self, screen: &dyn Screen, p: FileParam) -> Done {
+        if let Some(r) = self.demo_step(screen, Stage::Part) {
+            return r;
+        }
+        if let (Some(f), Some(t)) = (p.file, self.files.typed()) {
+            t.step = f;
+            self.form.revision += 1;
+        }
+        screen.progress("CamCraft is reading the part");
+        let r = self.job.import(&self.design, self.files.as_mut()).and_then(|()| done("The part is in CamCraft."));
+        self.finish(screen, r)
+    }
+
+    pub fn open_new_job(&mut self, screen: &dyn Screen) -> Done {
+        if let Some(r) = self.demo_step(screen, Stage::Empty) {
+            return r;
+        }
+        let r = if self.job.is_started() && !self.job.is_saved() {
+            self.ask(Confirm::NewJob);
+            done("Confirm in the CamCraft job panel: the job is not saved.")
+        } else {
+            self.job.new_job().and_then(|()| done("A new job."))
+        };
+        self.finish(screen, r)
+    }
+
+    pub fn open_restart(&mut self, screen: &dyn Screen) -> Done {
+        if let Some(r) = self.demo_step(screen, Stage::Empty) {
+            return r;
+        }
+        let r = if self.job.is_started() && !self.job.is_saved() {
+            self.ask(Confirm::Restart);
+            done("Confirm in the CamCraft job panel: the job is not saved.")
+        } else {
+            self.job.restart().and_then(|()| done("CamCraft was started again."))
+        };
+        self.finish(screen, r)
+    }
+
+    /// Opens the confirm; it does not touch the machine.
+    pub fn open_machine(&mut self, screen: &dyn Screen) -> Done {
+        if let Some(r) = self.demo_step(screen, Stage::Setup) {
+            return r;
+        }
+        if let Some(why) = self.before_person() {
+            return self.finish(screen, Err(Trouble::ours(why)));
+        }
+        self.ask(Confirm::Machine);
+        self.finish(screen, done("Confirm the machine in the CamCraft job panel."))
+    }
+
+    pub fn stock(&mut self, screen: &dyn Screen, p: StockParams) -> Done {
+        if let Some(r) = self.demo_step(screen, Stage::Setup) {
+            return r;
+        }
+        let r = self.stock_ask(&p).and_then(|ask| self.job.set_stock(&self.design, ask)).and_then(|()| done("Stock and zero are set."));
+        self.finish(screen, r)
+    }
+
+    fn stock_ask(&self, p: &StockParams) -> Result<StockAsk, Trouble> {
+        let zero = match p.zero.as_deref() {
+            None => self.form.zero,
+            Some("corner") => Zero::Corner,
+            Some("centre") => Zero::Centre,
+            Some(_) => return Err(Trouble::ours("The zero is \"corner\" or \"centre\".")),
+        };
+        let offset = p.offset.map_or(self.form.offset, |g| g.saturating_sub(53));
+        Ok(StockAsk { side: p.side.unwrap_or(self.form.side), top: p.top.unwrap_or(self.form.top), zero, offset })
+    }
+
+    pub fn tool(&mut self, screen: &dyn Screen, p: ToolParams) -> Done {
+        if let Some(r) = self.demo_step(screen, Stage::Setup) {
+            return r;
+        }
+        let r = self.find_tool(p);
+        self.finish(screen, r)
+    }
+
+    fn find_tool(&mut self, p: ToolParams) -> Done {
+        if let Some(name) = p.name {
+            self.job.add_tool(&self.design, &name)?;
+            return done("The tool is in the job.");
+        }
+        let diameter = p.diameter.unwrap_or(self.form.diameter);
+        let tools = self.job.end_mills(&self.design, diameter)?;
+        if let [(name, _)] = tools.as_slice() {
+            self.job.add_tool(&self.design, name)?;
+            self.form.tools.clear();
+            return done("The tool is in the job.");
+        }
+        self.form.revision += 1;
+        self.form.tool = tools.first().map(|(n, _)| n.clone()).unwrap_or_default();
+        self.form.tools = tools;
+        done("Choose one of the end mills in the CamCraft job panel.")
+    }
+
+    pub fn pocket(&mut self, screen: &dyn Screen) -> Done {
+        if let Some(r) = self.demo_step(screen, Stage::Pocket) {
+            return r;
+        }
+        let r = self.job.set_pocket(&self.design).and_then(|()| done("The pocket has the picked floor."));
+        self.form.revision += 1;
+        self.finish(screen, r)
+    }
+
+    pub fn generate(&mut self, screen: &dyn Screen) -> Done {
+        if let Some(r) = self.demo_step(screen, Stage::Path) {
+            return r;
+        }
+        screen.progress("CamCraft is calculating the toolpath");
+        let wait = Wait {
+            limit: None,
+            cancelled: &|| screen.cancelled(),
+            tick: &|t: Duration| screen.progress(&format!("CamCraft is calculating the toolpath, {} s", t.as_secs())),
+        };
+        let r = self.job.generate(&self.design, &wait).and_then(|()| self.draw(screen));
+        self.finish(screen, r)
+    }
+
+    pub fn show_path(&mut self, screen: &dyn Screen) -> Done {
+        if let Some(r) = self.demo_step(screen, Stage::Path) {
+            return r;
+        }
+        let r = self.draw(screen);
+        self.finish(screen, r)
+    }
+
+    fn draw(&mut self, screen: &dyn Screen) -> Done {
+        let Some((body, revision)) = self.job.steps.part.as_ref().map(|p| (p.body.clone(), p.revision)) else {
+            return Err(Trouble::ours("Import the part first."));
+        };
+        let path = self.job.toolpath(&self.design)?;
+        let no = |e: String| Trouble::ours(format!("The toolpath cannot be shown: {e}."));
+        let set = cl_text::overlay(&path, "CamCraft toolpath", &body, revision).map_err(no)?;
+        screen.show(&set).map_err(no)?;
+        self.shown = Some(Shown { moves: path.moves, simplified: path.pieces() > cl_text::HOST_PIECES, stamp: self.job.stamp });
+        done("The toolpath is in the view.")
+    }
+
+    pub fn verify(&mut self, screen: &dyn Screen) -> Done {
+        if let Some(r) = self.demo_step(screen, Stage::Checked) {
+            return r;
+        }
+        screen.progress("CamCraft is checking the job");
+        let r = self.job.verify(&self.design).and_then(|()| {
+            if self.form.posts.is_empty() {
+                self.form.posts = self.job.post_names()?;
+                self.form.revision += 1;
+            }
+            done("CamCraft has checked the job; see Checks.")
+        });
+        self.finish(screen, r)
+    }
+
+    pub fn save(&mut self, screen: &dyn Screen, p: FileParam) -> Done {
+        if self.demo.is_some() {
+            return done("Demo: nothing is saved.");
+        }
+        if let (Some(f), Some(t)) = (p.file, self.files.typed()) {
+            t.job = f;
+            self.form.revision += 1;
+        }
+        let r = self.job.save(self.files.as_mut()).and_then(|()| done("The CamCraft job is saved."));
+        self.finish(screen, r)
+    }
+
+    /// Opens the confirm; it posts nothing, whoever runs the command.
+    pub fn open_post(&mut self, screen: &dyn Screen, p: FileParam) -> Done {
+        if let Some(r) = self.demo_step(screen, Stage::Confirm) {
+            return r;
+        }
+        if let Some(why) = self.before_person() {
+            return self.finish(screen, Err(Trouble::ours(why)));
+        }
+        if let (Some(f), Some(t)) = (p.file, self.files.typed()) {
+            t.gcode = f;
+            self.form.revision += 1;
+        }
+        let chosen = Some(self.form.post.clone()).filter(|p| !p.is_empty());
+        let r = self.job.plan_post(&self.design, chosen.as_deref(), self.files.as_mut()).and_then(|plan| {
+            self.ask(Confirm::Post(plan));
+            done("Nothing is posted yet. Confirm in the CamCraft job panel.")
+        });
+        self.finish(screen, r)
+    }
+
+    /// The confirm's own button: the only way to a machine change or a G-code file.
+    fn carry_out(&mut self, screen: &dyn Screen) -> Done {
+        if let Some(r) = self.demo_step(screen, Stage::Posted) {
+            return r;
+        }
+        let open = self.confirm().cloned();
+        self.confirm = None;
+        if let Some(why) = self.before_person().filter(|_| open.as_ref().is_some_and(Confirm::needs_person)) {
+            return self.finish(screen, Err(Trouble::ours(why)));
+        }
+        let r = match open {
+            None => Err(Trouble::ours("The job changed after this was opened for confirmation. Nothing was done; start it again.")),
+            Some(Confirm::Machine) => self.job.set_machine().and_then(|()| done("The machine is set.")),
+            Some(Confirm::NewJob) => self.job.new_job().and_then(|()| done("A new job.")),
+            Some(Confirm::Restart) => self.job.restart().and_then(|()| done("CamCraft was started again.")),
+            Some(Confirm::Post(plan)) => self.job.post(&self.design, &plan).and_then(|()| done("CamCraft wrote the program.")),
+        };
+        self.finish(screen, r)
+    }
+
+    // ---- panel input ----------------------------------------------------------------
+
+    /// One input. Troubles go to the panel, so nothing is returned.
+    pub fn input(&mut self, screen: &dyn Screen, node_id: &str, act: &Value, phase: &str) {
+        if matches!(phase, "live" | "cancel") {
+            return;
+        }
+        if node::is_activate(act) {
+            self.press(screen, node_id);
+        } else if let Some((rows, _)) = node::selection(act) {
+            if let Some(row) = rows.first() {
+                self.form.page = ui::page_of(row);
+            }
+        } else if let Some(open) = node::expansion(act) {
+            self.form.folded = !open;
+        } else if let Some(v) = node::set_value(act) {
+            self.set(screen, node_id, v);
+        }
+    }
+
+    fn press(&mut self, screen: &dyn Screen, node_id: &str) {
+        // Each step leaves its trouble in the panel.
+        let _ = match node_id {
+            ui::CONFIRM_GO => self.carry_out(screen),
+            ui::CONFIRM_CANCEL => self.demo_step(screen, Stage::Checked).unwrap_or_else(|| {
+                self.confirm = None;
+                done("")
+            }),
+            ui::DEMO_LEAVE => self.switch_demo(screen),
+            ui::IMPORT => self.import(screen, FileParam::default()),
+            ui::CHOOSE_MACHINE => self.open_machine(screen),
+            ui::STOCK => self.stock(screen, StockParams::default()),
+            ui::FIND_TOOL => self.tool(screen, ToolParams::default()),
+            ui::ADD_TOOL => {
+                let name = Some(self.form.tool.clone());
+                self.tool(screen, ToolParams { diameter: None, name })
+            }
+            ui::SAVE => self.save(screen, FileParam::default()),
+            ui::POCKET => self.pocket(screen),
+            ui::VERIFY => self.verify(screen),
+            ui::POST => self.open_post(screen, FileParam::default()),
+            _ => done(""),
+        };
+    }
+
+    fn set(&mut self, screen: &dyn Screen, node_id: &str, v: &Value) {
+        let text = || -> String { v.as_str().unwrap_or_default().chars().take(MAX_TEXT).collect() };
+        let picked = || v.as_array().and_then(|a| a.first()).and_then(Value::as_str).unwrap_or_default();
+        let number = v.as_f64().filter(|n| n.is_finite());
+        match node_id {
+            ui::DEMO_STAGE => {
+                if let (true, Some(stage)) = (self.demo.is_some(), Stage::named(picked())) {
+                    let _ = self.show_stage(screen, stage);
+                }
+            }
+            ui::PROGRAM => self.set_program(text()),
+            ui::STEP_FILE => {
+                if let Some(t) = self.files.typed() {
+                    t.step = text();
+                }
+            }
+            ui::JOB_FILE => {
+                if let Some(t) = self.files.typed() {
+                    t.job = text();
+                }
+            }
+            ui::GCODE_FILE => {
+                if let Some(t) = self.files.typed() {
+                    t.gcode = text();
+                }
+                self.close_post();
+            }
+            ui::SIDE => self.form.side = number.unwrap_or(self.form.side),
+            ui::TOP => self.form.top = number.unwrap_or(self.form.top),
+            ui::DIAMETER => self.form.diameter = number.unwrap_or(self.form.diameter),
+            ui::ZERO => self.form.zero = if picked() == "centre" { Zero::Centre } else { Zero::Corner },
+            ui::OFFSET => self.form.offset = picked().parse().ok().filter(|n| (1..=6).contains(n)).unwrap_or(self.form.offset),
+            ui::TOOL_LIST => {
+                if self.form.tools.iter().any(|(n, _)| n == picked()) {
+                    self.form.tool = picked().to_owned();
+                }
+            }
+            ui::POST_LIST => {
+                let name = picked();
+                self.form.post = if self.form.posts.iter().any(|n| n == name) { name.to_owned() } else { String::new() };
+                self.close_post();
+            }
+            _ => {
+                if let (Some(setting), Some(n)) = (node_id.strip_prefix(ui::SETTING), number) {
+                    if self.demo.is_some() {
+                        self.demo_edit(setting, n);
+                        return;
+                    }
+                    let r = self.job.edit_pocket(setting, n).and_then(|()| done(""));
+                    // CamCraft's value goes back into the field, also when it refused ours.
+                    self.form.revision += 1;
+                    let _ = self.finish(screen, r);
+                }
+            }
+        }
+    }
+
+    /// An edited setting makes the demo's toolpath old, as it does a real one.
+    fn demo_edit(&mut self, setting: &str, value: f64) {
+        self.job.steps.checks = None;
+        self.job.steps.posted.clear();
+        self.trouble = None;
+        if let Some(p) = &mut self.job.steps.pocket {
+            for (name, now) in &mut p.values {
+                if name == setting {
+                    *now = value;
+                }
+            }
+            if p.status == "ok" {
+                p.status = "stale".into();
+            }
+        }
+    }
+
+    /// The file or post changed under an open confirm.
+    fn close_post(&mut self) {
+        if matches!(self.confirm, Some((Confirm::Post(_), _))) {
+            self.confirm = None;
+        }
+    }
+
+    fn set_program(&mut self, text: String) {
+        let path = text.trim().trim_matches('"').to_owned();
+        self.job.session.setting = (!path.is_empty()).then(|| PathBuf::from(&path));
+        if let Some(file) = &self.settings
+            && let Err(e) = write_setting(file, &path)
+        {
+            self.trouble = Some(Trouble::ours(format!("The CamCraft path is used now but could not be kept: {e}")));
+        }
+        self.form.program = path;
+    }
+}
+
+fn read_setting(file: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(file).ok()?;
+    let v: Value = serde_json::from_str(&text).ok()?;
+    v.get("camcraft_cli").and_then(Value::as_str).filter(|p| !p.is_empty()).map(str::to_owned)
+}
+
+fn write_setting(file: &Path, path: &str) -> std::io::Result<()> {
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(file, json!({ "camcraft_cli": path }).to_string())
+}
+
+/// The workspace; `addin.json` repeats it and a test compares the two.
+pub fn workspace() -> Workspace {
+    let cmd = |command: &str, title: &str, icon: &str| RibbonCommand { command: command.into(), title: title.into(), icon: icon.into() };
+    let group = |name: &str, commands: Vec<RibbonCommand>| RibbonGroup { name: name.into(), commands };
+    let tab = |name: &str, groups: Vec<RibbonGroup>| RibbonTab { name: name.into(), groups };
+    let panel = |module: &str, zone: Zone| Panel { module: module.into(), zone };
+    Workspace {
+        id: ID.into(),
+        name: NAME.into(),
+        icon: "extrude_cut".into(),
+        ribbon: vec![
+            tab(
+                "Setup",
+                vec![
+                    group("Job", vec![cmd("new-job", "New job", "new"), cmd("save-job", "Save job", "save")]),
+                    group("Model", vec![cmd("import-part", "Import part", "import")]),
+                    group(
+                        "Setup",
+                        vec![
+                            cmd("machine", "Machine", "gear"),
+                            cmd("stock", "Stock and work zero", "bounding_solid"),
+                            cmd("tool", "Tool", "cylinder"),
+                        ],
+                    ),
+                ],
+            ),
+            tab("2D", vec![group("2D milling", vec![cmd("pocket", "2D Pocket", "extrude_cut")])]),
+            tab(
+                "Actions",
+                vec![
+                    group("Run", vec![cmd("generate", "Generate", "compute"), cmd("show-path", "Show path", "trace")]),
+                    group("Check", vec![cmd("verify", "Verify", "inspect")]),
+                    group("Output", vec![cmd("post", "Post", "export")]),
+                    group("CamCraft", vec![cmd("restart", "Restart CamCraft", "reload"), cmd("demo", "Demo", "display")]),
+                ],
+            ),
+        ],
+        panels: vec![panel(ui::JOB, Zone::Left), panel(ui::OPERATION, Zone::Right), panel(ui::CHECKS, Zone::Bottom)],
+    }
+}
+
+fn file_schema(what: &str) -> Value {
+    json!({"type": "object", "properties": {"file": {"type": "string", "description": what}}})
+}
+
+/// The add-in, ready to serve.
+pub fn build() -> App<State> {
+    fn run(r: Done) -> Result<Value, Failure> {
+        r.map_err(|t| t.failure())
+    }
+    let stock = json!({"type": "object", "properties": {
+        "side": {"type": "number", "description": "Extra stock on each side, mm"},
+        "top": {"type": "number", "description": "Extra stock on top, mm"},
+        "zero": {"enum": ["corner", "centre"], "description": "Work zero on the stock's top"},
+        "offset": {"type": "integer", "description": "Work offset, 54 to 59"}}});
+    let tool = json!({"type": "object", "properties": {
+        "diameter": {"type": "number", "description": "End mill diameter, mm"},
+        "name": {"type": "string", "description": "A tool name of CamCraft's catalog"}}});
+    let mut app = App::new(ID, NAME, env!("CARGO_PKG_VERSION"), State::installed)
+        .requires(design::DESIGN, design::MAJOR, design::MINOR)
+        .requires(overlay::OVERLAY, overlay::MAJOR, overlay::MINOR)
+        .command(
+            Command::new("import-part", "Import part", "Gives CamCraft the part as a STEP file.").params_schema(file_schema("The part's STEP file")),
+            |s: &mut State, cx, p: FileParam| run(s.import(cx, p)),
+        )
+        .command(Command::new("new-job", "New job", "Starts an empty job; asks first if this one is not saved."), |s, cx, _: Nothing| {
+            run(s.open_new_job(cx))
+        })
+        .command(
+            Command::new("machine", "Machine", "Opens the confirm for CamCraft's 3-axis machine. Changes nothing by itself."),
+            |s, cx, _: Nothing| run(s.open_machine(cx)),
+        )
+        .command(
+            Command::new("stock", "Stock and work zero", "Fits the stock to the part and sets the work zero.").params_schema(stock),
+            |s, cx, p: StockParams| run(s.stock(cx, p)),
+        )
+        .command(Command::new("tool", "Tool", "Adds an end mill of CamCraft's catalog.").params_schema(tool), |s, cx, p: ToolParams| {
+            run(s.tool(cx, p))
+        })
+        .command(Command::new("pocket", "2D Pocket", "Makes a pocket down to the picked flat face."), |s, cx, _: Nothing| run(s.pocket(cx)))
+        .command(Command::new("generate", "Generate", "CamCraft calculates the toolpath.").cancellable(), |s, cx, _: Nothing| run(s.generate(cx)))
+        .command(Command::new("show-path", "Show path", "Shows the toolpath in the view."), |s, cx, _: Nothing| run(s.show_path(cx)))
+        .command(Command::new("verify", "Verify", "CamCraft checks the job."), |s, cx, _: Nothing| run(s.verify(cx)))
+        .command(
+            Command::new("post", "Post", "Opens the confirm for the G-code file. Posts nothing by itself.")
+                .params_schema(file_schema("The G-code file")),
+            |s, cx, p: FileParam| run(s.open_post(cx, p)),
+        )
+        .command(Command::new("save-job", "Save job", "Saves the CamCraft job.").params_schema(file_schema("The .cc file")), |s, cx, p: FileParam| {
+            run(s.save(cx, p))
+        })
+        .command(Command::new("restart", "Restart CamCraft", "Ends the add-in's own CamCraft and opens the saved job again."), |s, cx, _: Nothing| {
+            run(s.open_restart(cx))
+        })
+        .command(
+            Command::new("demo", "Demo", "Fills the panels with made-up data, or takes it away again. Starts nothing and writes nothing."),
+            |s, cx, _: Nothing| run(s.switch_demo(cx)),
+        )
+        .on_ready(|s, ready| s.person_clicks = craft_addin::person_only(ready))
+        .on_notify(design::BODIES, |s, cx, v| {
+            s.on_bodies(cx, v);
+            redraw(s, cx);
+        })
+        .on_notify(design::SELECTION, |s, cx, v| {
+            s.on_selection(v);
+            redraw(s, cx);
+        })
+        .on_intent(|s, cx, _module, node_id, act, phase| {
+            s.input(cx, node_id, act, phase);
+            Ok(())
+        })
+        .workspace(workspace());
+    for (id, title, tree) in ui::PANELS {
+        app = app.panel(id, title, "tool_panel", *tree);
+    }
+    app
+}
+
+/// The SDK redraws after commands and panel input, not after a notification.
+fn redraw(s: &State, cx: &Context) {
+    for (id, _, tree) in ui::PANELS {
+        cx.snapshot(id, tree(s));
+    }
+}

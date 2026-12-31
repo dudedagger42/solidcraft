@@ -1,0 +1,28 @@
+[package]
+name = "camcraft-addin"
+description = "Connects SolidCraft's add-in system to an installed, unmodified CamCraft over MCP."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# A program of its own, outside SolidCraft's workspace as the SDK in craft-vendor/ is.
+[workspace]
+
+[dependencies]
+craft-addin = { path = "../../craft-vendor/crates/craft-addin" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# Everything this program reads comes from another process or a file: no panic paths.
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
