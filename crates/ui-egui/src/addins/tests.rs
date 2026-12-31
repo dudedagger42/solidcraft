@@ -325,7 +325,14 @@ fn an_addin_with_unsaved_work_is_ended_only_after_a_yes() {
     assert!(!runs(&h) && h.app.addins.question.is_none());
     adopt_echo(&mut h);
     keep_unsaved(&mut h);
+    // A quit that was called off takes its question along, and a yes left over from one is none.
     crate::documents::request_quit(&mut h.app);
+    assert!(h.app.addins.question.is_some());
+    crate::documents::quit_cancelled(&mut h.app);
+    assert!(h.app.addins.question.is_none());
+    h.app.addins.quit_agreed = true;
+    crate::documents::request_quit(&mut h.app);
+    assert!(h.app.addins.question.is_some() && !h.app.quit_requested, "it asks again");
     person_loses_it(&mut h, "Q");
     assert!(h.app.quit_requested);
     stop(&mut h.app, "echo");
