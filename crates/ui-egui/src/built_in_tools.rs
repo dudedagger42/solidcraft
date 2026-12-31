@@ -30,7 +30,7 @@ pub(crate) enum Place {
 }
 
 /// One tool. `name`, `about`, `tabs` and `when_off` are ids of catalog sentences.
-#[cfg_attr(not(feature = "fieldcraft"), allow(dead_code, reason = "nothing makes one while the list is empty"))]
+#[cfg_attr(not(any(feature = "fieldcraft", feature = "pcbcraft")), allow(dead_code, reason = "nothing makes one while the list is empty"))]
 pub(crate) struct Tool {
     /// `builtin:<name>`: the workspace as [`crate::workspace::enter`] takes it, and the key of its
     /// saved switch.
@@ -64,6 +64,8 @@ pub(crate) struct Tool {
 const TOOLS: &[Tool] = &[
     #[cfg(all(feature = "fieldcraft", not(target_arch = "wasm32")))]
     crate::fieldcraft::TOOL,
+    #[cfg(all(feature = "pcbcraft", not(target_arch = "wasm32")))]
+    crate::pcbcraft::TOOL,
 ];
 
 /// The list, and the tool whose workspace the window shows.

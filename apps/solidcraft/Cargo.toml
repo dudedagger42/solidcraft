@@ -44,6 +44,9 @@ addins = ["solidcraft-ui-egui/addins"]
 # FieldCraft's simulations as a workspace (crates/fieldcraft). A trial, off by default: a build
 # without it compiles none of FieldCraft.
 fieldcraft = ["dep:solidcraft-fieldcraft", "solidcraft-ui-egui/fieldcraft"]
+# PCBCraft's own interface as a workspace (crates/ui-egui/src/pcbcraft.rs). A trial, never in a
+# release build.
+pcbcraft = ["solidcraft-ui-egui/pcbcraft"]
 
 # The workspace lints, except unsafe_code: denied, not forbidden, so that src/open_documents.rs
 # (macOS file-open events), src/native_crash.rs (Windows exception filter), src/native_crash_macos.rs

@@ -4373,6 +4373,9 @@ fn quit_step(app: &mut SolveApp) {
             if !crate::addins::may_quit(app) {
                 return;
             }
+            if !crate::pcbcraft::may_quit(app) {
+                return;
+            }
             // Don't Save means discard: no recovery copy is kept for the next launch either,
             // except the one promised when no dialog could save, which first takes the design
             // as it is now. If that cannot be written, nothing is discarded and the app stays.
@@ -4792,6 +4795,9 @@ pub(crate) fn check_quit_without_prompt(app: &mut SolveApp, force: bool) -> Resu
         let addins = crate::addins::unsaved(app);
         if !addins.is_empty() {
             return Err(format!("add-ins with work to lose: {} Save it there first or use force: true to discard it.", addins.join(" ")));
+        }
+        if let Some(why) = crate::pcbcraft::unsaved(app) {
+            return Err(format!("{why} Save it there first or use force: true to discard it."));
         }
         let names: Vec<String> = tabs_info(app).into_iter().filter(|(_, dirty)| *dirty).map(|(name, _)| format!("`{name}`")).collect();
         if !names.is_empty() {

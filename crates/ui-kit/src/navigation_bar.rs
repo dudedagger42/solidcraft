@@ -53,15 +53,30 @@ pub fn strong(id: &str) -> bool {
 /// The host's catalogue, installed once per process ([`install_catalogue`]).
 static CATALOGUE: std::sync::OnceLock<&'static Catalogue> = std::sync::OnceLock::new();
 
+thread_local! {
+    /// Another interface's catalogue while it draws on this thread ([`lend_catalogue`]).
+    static LENT: std::cell::Cell<Option<&'static Catalogue>> = const { std::cell::Cell::new(None) };
+}
+
+/// Exchanges the catalogue this thread reads in place of the installed one; `None` is the installed
+/// one. A host that shows another interface in its window lends that one's catalogue for its pass
+/// and puts back what this returned.
+pub fn lend_catalogue(catalogue: Option<&'static Catalogue>) -> Option<&'static Catalogue> {
+    LENT.replace(catalogue)
+}
+
 /// Installs the host's catalogue. The first call installs it; a later call with the same table
 /// does nothing and one with another table is ignored. Returns whether `catalogue` is the
 /// installed one.
 pub fn install_catalogue(catalogue: &'static Catalogue) -> bool {
+    if let Some(lent) = LENT.get() {
+        return lent == catalogue;
+    }
     *CATALOGUE.get_or_init(|| catalogue) == catalogue
 }
 
 fn installed() -> Option<&'static Catalogue> {
-    CATALOGUE.get().copied()
+    LENT.get().or_else(|| CATALOGUE.get().copied())
 }
 
 /// The installed slots, or none before [`install_catalogue`].

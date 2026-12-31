@@ -1,0 +1,9 @@
+{
+  "en": {
+    "pcbcraft.about": "Draw schematics and lay out circuit boards",
+    "pcbcraft.name": "PCBCraft",
+    "pcbcraft.not_saved": "PCBCraft has changes that are not saved.",
+    "pcbcraft.tabs": "Schematic · PCB Layout · Libraries",
+    "pcbcraft.when_off": "PCBCraft is hidden. Your board files stay as they are."
+  }
+}

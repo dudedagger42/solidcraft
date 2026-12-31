@@ -35,12 +35,27 @@ pub use svg::theme_palette_state;
 
 static INSTALLED: OnceLock<&'static IconSet> = OnceLock::new();
 
+thread_local! {
+    /// Another interface's set while it draws on this thread ([`lend`]).
+    static LENT: std::cell::Cell<Option<&'static IconSet>> = const { std::cell::Cell::new(None) };
+}
+
+/// Exchanges the set this thread draws in place of the installed one; `None` is the installed one.
+/// A host that shows another interface in its window lends that one's set for its pass and puts
+/// back what this returned.
+pub fn lend(set: Option<&'static IconSet>) -> Option<&'static IconSet> {
+    LENT.replace(set)
+}
+
 /// No artwork: what the painters draw from before a set is installed.
 static NO_ICONS: IconSet = IconSet::new(IconData::EMPTY);
 
 /// Install the host's icons, once per process, before the first frame. Installing the same set
 /// again does nothing; a different set is ignored and logged.
 pub fn install(set: &'static IconSet) {
+    if LENT.get().is_some() {
+        return;
+    }
     if let Err(ignored) = INSTALLED.set(set)
         && let Some(installed) = INSTALLED.get()
         && !std::ptr::eq(*installed, ignored)
@@ -51,7 +66,7 @@ pub fn install(set: &'static IconSet) {
 
 /// The installed set, or an empty one before [`install`].
 pub fn installed() -> &'static IconSet {
-    INSTALLED.get().copied().unwrap_or(&NO_ICONS)
+    LENT.get().or_else(|| INSTALLED.get().copied()).unwrap_or(&NO_ICONS)
 }
 
 /// [`IconSet::resolve`] in the installed set.
