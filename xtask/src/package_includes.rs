@@ -191,7 +191,7 @@ fn walk(dir: &Path, package: Option<&Path>, errors: &mut Vec<String>) -> Result<
         let name = name.to_string_lossy();
         if entry.file_type().map_err(|e| e.to_string())?.is_dir() {
             if !name.starts_with('.')
-                && !["target", "vendor", "solidcore", "tests", "examples", "benches"].contains(&name.as_ref())
+                && !["target", "vendor", "craft-vendor", "solidcore", "tests", "examples", "benches"].contains(&name.as_ref())
                 && !name.starts_with("target-")
             {
                 walk(&path, package, errors)?;

@@ -140,7 +140,7 @@ pub fn app_crates_in(meta: &serde_json::Value, root: &Path) -> Result<Vec<AppCra
     for p in meta["packages"].as_array().ok_or("cargo metadata: no packages array")? {
         let Some(dir) = p["manifest_path"].as_str().and_then(|m| Path::new(m).parent()).and_then(|d| rel(&d.to_string_lossy())) else { continue };
         let top = dir.split('/').next().unwrap_or_default();
-        if dir.is_empty() || top == "solidcore" || top == "vendor" || dir == "xtask" {
+        if dir.is_empty() || ["solidcore", "vendor", "craft-vendor"].contains(&top) || dir == "xtask" {
             continue;
         }
         let mut roots: Vec<String> = p["targets"]

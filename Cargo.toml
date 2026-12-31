@@ -2,8 +2,9 @@
 resolver = "3"
 members = ["crates/*", "crates/kernel/services", "apps/*", "xtask"]
 # Third-party code kept with local fixes (vendor/), and the vendored SolidCore kernel (solidcore/);
-# neither is linted as ours. See CONTRIBUTING.md, "How the code is laid out".
-exclude = ["solidcore", "vendor"]
+# neither is linted as ours. craft-vendor/ (the add-in host crates, craft-vendor/VENDORED.md) is a
+# workspace of its own, reached through path dependencies. See CONTRIBUTING.md, "How the code is laid out".
+exclude = ["solidcore", "vendor", "craft-vendor"]
 
 [workspace.package]
 version = "0.78.0"
@@ -18,6 +19,10 @@ robust = "1.2"
 # internal
 craft-plugin = { path = "crates/craft-plugin" }
 craft-plugin-wasm = { path = "crates/craft-plugin-wasm" }
+# The add-in host and the SDK its tests play an add-in with (craft-vendor/VENDORED.md); only behind
+# solidcraft-ui-egui's `addins` feature.
+craft-addin = { path = "craft-vendor/crates/craft-addin" }
+craft-addin-host = { path = "craft-vendor/crates/craft-addin-host" }
 # the one embedded script runtime: Rhai in a sandbox (docs/design/scripting.md)
 craft-script = { path = "crates/script" }
 solidcraft-geom = { path = "crates/geom" }

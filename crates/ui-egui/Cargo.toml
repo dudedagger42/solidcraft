@@ -33,6 +33,9 @@ usage-stats = ["dep:getrandom", "solidcraft-engine/usage-stats"]
 # update installs (App Review guideline 2.5.2). Never a default feature; every other build is
 # unchanged.
 mas = ["solidcraft-engine/mas"]
+# Add-ins: separate programs found in local folders that open as workspaces (src/addins.rs). A
+# trial, off by default, desktop only: a browser starts no processes.
+addins = ["dep:craft-addin-host"]
 
 [dependencies]
 # det: the transcendental functions, the same bits on every platform (#13866).
@@ -141,6 +144,8 @@ quote = { workspace = true }
 # Pictures pasted into the agent chat; already in the tree, with the same features, through
 # egui-winit's clipboard.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Finds, checks, starts and watches add-ins (feature `addins`).
+craft-addin-host = { workspace = true, optional = true }
 # Our own window painter's frame hook, which the blur draws through (tests paint as it does).
 solidcraft-window-gpu = { workspace = true }
 arboard = { workspace = true, default-features = false, features = ["image-data"] }
@@ -151,6 +156,8 @@ pollster = { workspace = true }
 same-file = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+# The SDK: the add-in tests start their own test program as an add-in with it (src/addins/tests.rs).
+craft-addin = { workspace = true }
 eframe = { workspace = true, features = ["default_fonts", "wgpu", "wayland", "x11"] }
 wat = { workspace = true }
 
