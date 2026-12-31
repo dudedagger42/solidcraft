@@ -956,6 +956,13 @@ fn a_call_starts_the_addin_or_says_why_not() {
     let refused = call(&mut h, "trial.go", json!({}));
     assert!(refused["error"].as_str().unwrap().contains("could not start"), "{refused}");
     assert_eq!(call(&mut h, "nobody.go", json!({}))["ok"], false);
+    // One that is off says so, and is not started.
+    h.app.addins.failed.clear();
+    h.app.addins.settings.addins.insert("trial".into(), settings::PerAddin { enabled: false, ..Default::default() });
+    let off = call(&mut h, "Trial.go", json!({}));
+    assert!(off["error"].as_str().unwrap().starts_with("trial.go: the add-in Trial is turned off"), "{off}");
+    assert!(h.app.addins.starting.is_empty() && h.app.addins.failed.is_empty());
+    h.app.addins.settings.addins.clear();
     // While the person is asked about it, a call neither starts it nor asks anew.
     h.app.addins.settings.developer_addins = true;
     h.app.addins.failed.insert("trial".into(), Failed { text: "It is new.".into(), yes: Some(Yes::New) });

@@ -94,12 +94,28 @@ fn command_of(step: &Value) -> Option<&str> {
     step.get("command").or_else(|| step.get("id")).and_then(Value::as_str)
 }
 
-/// The add-in and its command that `id` names; `None` for everything that is not an add-in's.
+/// The add-in and its command that `id` names; `None` for everything that is not an add-in's. One
+/// that is off or cannot run here counts too: [`intercept`] says so ([`not_offered`]).
 fn split(app: &SolveApp, id: &str) -> Option<(String, String)> {
     let (addin, command) = solidcraft_engine::normalize_command_id(id)?.split_once('.')?;
-    let known = offering(&app.addins);
-    let addin = known.into_iter().find(|known| known.eq_ignore_ascii_case(addin))?;
+    let known = installed(&app.addins).into_iter().filter_map(id_of).chain(app.addins.running.keys().map(String::as_str));
+    let addin = known.into_iter().find(|known| known.eq_ignore_ascii_case(addin))?.to_owned();
     may_add(&app.session, &addin).then(|| (addin, command.to_owned()))
+}
+
+/// Why an installed add-in runs no commands now; `None` when it does.
+fn not_offered(state: &State, addin: &str) -> Option<String> {
+    if offering(state).contains(addin) {
+        return None;
+    }
+    let found = installed(state).into_iter().find(|d| id_of(d) == Some(addin));
+    Some(match found.map(|d| (&d.status, name_of(d))) {
+        Some((Status::Blocked(why), name)) => format!("the add-in {name} cannot run here: {}", said(why.message())),
+        Some((Status::Available(_), name)) => {
+            format!("the add-in {name} is turned off; the person at the computer can turn it on in Preferences, Add-ins")
+        }
+        None => "the add-in stopped and is not installed any more".to_owned(),
+    })
 }
 
 /// The add-ins whose commands are listed: those that are on and can run here.
@@ -132,6 +148,9 @@ pub(crate) fn intercept(app: &mut SolveApp, ctx: &egui::Context, request: Contro
     let id = format!("{addin}.{command}");
     if person::folder_limited(&request.params) {
         return refuse(&request, format!("{id}: {}", person::FOLDER_LIMITED));
+    }
+    if let Some(why) = not_offered(&app.addins, &addin) {
+        return refuse(&request, format!("{id}: {why}"));
     }
     if !shown {
         return refuse(&request, format!("{id}: an add-in works with the design the window shows; show this one first (document.activate)"));
