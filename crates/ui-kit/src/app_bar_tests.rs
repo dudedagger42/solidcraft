@@ -1569,6 +1569,7 @@ fn the_workspace_switcher_returns_its_click() {
         name: "Design",
         caption: "Workspace",
         icon: "ws_design",
+        picture: None,
         tip: "Change",
         open: false,
         floating: false,
@@ -1605,6 +1606,22 @@ fn the_workspace_switcher_returns_its_click() {
     }
     assert!(right.iter().all(|c| !c.picked), "a right click does not open the workspace menu");
     assert_eq!(right.last().and_then(|c| c.options), Some(at));
+    // The host's own picture takes the kit icon's place.
+    let logo = egui::TextureId::User(7);
+    let drawn = |data: &Switcher| {
+        let output = crate::test_support::raw_frame(&ctx, egui::RawInput::default(), |ui| {
+            switcher(ui, data, ws);
+        });
+        let mut drawn = false;
+        for clipped in &output.shapes {
+            crate::test_support::each_shape(&clipped.shape, &mut |shape| {
+                drawn |= matches!(shape, egui::Shape::Mesh(mesh) if mesh.texture_id == logo && ws.contains_rect(mesh.calc_bounds()));
+            });
+        }
+        drawn
+    };
+    assert!(!drawn(&data));
+    assert!(drawn(&Switcher { picture: Some(logo), ..data }));
 }
 
 fn press(pos: Pos2, pressed: bool) -> egui::Event {
