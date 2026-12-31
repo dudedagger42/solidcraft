@@ -39,6 +39,19 @@ pub enum Confirm {
     Restart,
 }
 
+impl Confirm {
+    /// What it is about, for the answer to a caller. Never the button's id: that is the person's.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Machine => "machine",
+            Self::Post(_) => "post",
+            Self::Program(_) => "program",
+            Self::NewJob => "new-job",
+            Self::Restart => "restart",
+        }
+    }
+}
+
 fn text_of(v: Option<&Value>) -> Option<String> {
     v.and_then(Value::as_str).filter(|s| !s.trim().is_empty()).map(str::to_owned)
 }

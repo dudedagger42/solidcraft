@@ -133,6 +133,18 @@ fn unguessable() -> String {
     format!("{:016x}{:016x}", part(), part())
 }
 
+/// What the person did with the last confirm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Answered {
+    /// Nothing yet. The confirm may have closed by itself: the job, file or program changed after it.
+    NotYet,
+    Cancelled,
+    /// Pressed, and carried out.
+    Done,
+    /// Pressed, and it did not work.
+    Failed,
+}
+
 /// The toolpath in the view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Shown {
@@ -150,6 +162,8 @@ pub struct State {
     pub files: Box<dyn HostFiles>,
     pub form: Form,
     confirm: Option<Open>,
+    /// The last confirm, by [`Confirm::name`], and what came of it.
+    answered: Option<(&'static str, Answered)>,
     pub trouble: Option<Trouble>,
     pub shown: Option<Shown>,
     /// Made-up data instead of a job, and the made-up design it is for.
@@ -192,6 +206,13 @@ fn done(message: &str) -> Done {
     Ok(json!({ "message": message }))
 }
 
+/// The answer of a command that opened a confirm: it did nothing yet, and no caller can do the rest.
+fn waits(message: &str) -> Done {
+    let note = "Nothing is done until the person at the computer clicks in the CamCraft job panel; no command can. \
+                camcraft.status says when it was given.";
+    Ok(json!({ "message": message, "waiting_for_person": true, "note": note }))
+}
+
 impl State {
     pub fn new(connector: Box<dyn Connector>, files: Box<dyn HostFiles>, data: &Path) -> Self {
         Self {
@@ -201,6 +222,7 @@ impl State {
             files,
             form: Form::default(),
             confirm: None,
+            answered: None,
             trouble: None,
             shown: None,
             demo: None,
@@ -268,7 +290,7 @@ impl State {
 
     fn leave_stage(&mut self, screen: &dyn Screen) {
         self.job.stamp += 1;
-        (self.confirm, self.trouble, self.form.page) = (None, None, None);
+        (self.confirm, self.answered, self.trouble, self.form.page) = (None, None, None, None);
         if self.shown.take().is_some() {
             screen.clear();
         }
@@ -301,6 +323,7 @@ impl State {
     }
 
     fn ask(&mut self, what: Confirm) {
+        self.answered = Some((what.name(), Answered::NotYet));
         self.confirm = Some(Open { what, stamp: self.job.stamp, go: format!("{}{}", ui::CONFIRM_GO, unguessable()) });
     }
 
@@ -413,7 +436,7 @@ impl State {
             return Err(Trouble::ours(why));
         }
         self.ask(what);
-        done("Confirm in the CamCraft job panel: the job is not saved.")
+        waits("Confirm in the CamCraft job panel: the job is not saved.")
     }
 
     /// Opens the confirm; it does not touch the machine.
@@ -425,7 +448,7 @@ impl State {
             return self.finish(screen, Err(Trouble::ours(why)));
         }
         self.ask(Confirm::Machine);
-        self.finish(screen, done("Confirm the machine in the CamCraft job panel."))
+        self.finish(screen, waits("Confirm the machine in the CamCraft job panel."))
     }
 
     pub fn stock(&mut self, screen: &dyn Screen, p: StockParams) -> Done {
@@ -470,7 +493,8 @@ impl State {
         self.form.revision += 1;
         self.form.tool = tools.first().map(|(n, _)| n.clone()).unwrap_or_default();
         self.form.tools = tools;
-        done("Choose one of the end mills in the CamCraft job panel.")
+        let choices: Vec<&str> = self.form.tools.iter().map(|(name, _)| name.as_str()).collect();
+        Ok(json!({"message": "Choose one of the end mills in the CamCraft job panel, or by its name.", "added": false, "choices": choices}))
     }
 
     pub fn pocket(&mut self, screen: &dyn Screen) -> Done {
@@ -540,9 +564,58 @@ impl State {
                 self.form.posts = self.job.post_names()?;
                 self.form.revision += 1;
             }
-            done("CamCraft has checked the job; see Checks.")
+            let mut answer = self.checks_now();
+            answer["message"] = "CamCraft has checked the job; see Checks.".into();
+            Ok(answer)
         });
         self.finish(screen, r)
+    }
+
+    /// Verify's result as the Checks panel shows it; `ok` is null while there is none.
+    fn checks_now(&self) -> Value {
+        let Some(checks) = &self.job.steps.checks else { return json!({"ok": null, "findings": [], "not_checked": []}) };
+        let findings: Vec<Value> = checks.findings.iter().map(|f| json!({"text": f.text, "holds_post": f.holds_post})).collect();
+        json!({"ok": checks.ok, "findings": findings, "not_checked": checks.not_checked})
+    }
+
+    /// The job as the panels show it. It starts nothing and changes nothing.
+    pub fn status(&self) -> Value {
+        let steps = &self.job.steps;
+        let design = self.seen();
+        let part = steps.part.as_ref().map(|p| json!({"body": p.body, "as_in_the_design": !self.job.is_stale(design), "notes": p.notes}));
+        let pocket = steps.pocket.as_ref().map(|p| {
+            let values: Value = p.values.iter().map(|(name, value)| (name.clone(), Value::from(*value))).collect();
+            json!({"toolpath": p.status, "needs_generate": p.needs_generate(), "values": values, "notes": p.notes})
+        });
+        let waiting = self.confirm().map(Confirm::name);
+        let last = self.answered.map(|(what, answered)| {
+            let answer = match answered {
+                Answered::NotYet if waiting.is_some() => "waiting for the person's click",
+                Answered::NotYet => "closed without an answer, because something changed after it was opened; start it again",
+                Answered::Cancelled => "the person cancelled it",
+                Answered::Done => "the person gave it, and it is done",
+                Answered::Failed => "the person gave it, but it did not work; see trouble",
+            };
+            json!({"what": what, "given": matches!(answered, Answered::Done | Answered::Failed), "answer": answer})
+        });
+        json!({
+            "demo": self.demo.is_some(),
+            "part": part,
+            "machine": steps.machine,
+            "stock": steps.stock,
+            "work_offset": steps.offset,
+            "tool": steps.tool,
+            "pocket": pocket,
+            "checks": self.checks_now(),
+            "posted": steps.posted,
+            "saved": self.job.is_saved(),
+            "saved_at": self.job.saved_at().map(|p| p.display().to_string()),
+            "waiting_for_person": waiting,
+            "last_confirm": last,
+            "before_generate": self.job.before_generate(design),
+            "before_post": self.job.before_post(design),
+            "trouble": self.trouble.as_ref().map(|t| format!("{}: {}", t.label(), t.text())),
+        })
     }
 
     pub fn save(&mut self, screen: &dyn Screen, p: FileParam) -> Done {
@@ -572,7 +645,7 @@ impl State {
         let chosen = Some(self.form.post.clone()).filter(|p| !p.is_empty());
         let r = self.job.plan_post(&self.design, chosen.as_deref(), self.files.as_mut()).and_then(|plan| {
             self.ask(Confirm::Post(plan));
-            done("Nothing is posted yet. Confirm in the CamCraft job panel.")
+            waits("Nothing is posted yet. Confirm in the CamCraft job panel.")
         });
         self.finish(screen, r)
     }
@@ -590,7 +663,7 @@ impl State {
         let r = if typed.is_empty() { Ok(None) } else { Allowed::now(Path::new(typed), &Places::here()).map(|(program, _)| Some(program)) };
         let r = r.and_then(|program| {
             self.ask(Confirm::Program(program));
-            done("Confirm the program in the CamCraft job panel.")
+            waits("Confirm the program in the CamCraft job panel.")
         });
         self.finish(screen, r)
     }
@@ -606,6 +679,8 @@ impl State {
             return r;
         }
         let Some(Open { what, .. }) = self.confirm.take() else { return done("") };
+        let name = what.name();
+        self.answered = Some((name, Answered::Failed));
         if let Some(why) = self.before_person() {
             return self.finish(screen, Err(Trouble::ours(why)));
         }
@@ -616,6 +691,9 @@ impl State {
             Confirm::Program(program) => self.set_program(program).and_then(|()| done("CamCraft's next start uses this program.")),
             Confirm::Post(plan) => self.job.post(&self.design, &plan).and_then(|()| done("CamCraft wrote the program.")),
         };
+        if r.is_ok() {
+            self.answered = Some((name, Answered::Done));
+        }
         self.finish(screen, r)
     }
 
@@ -644,7 +722,9 @@ impl State {
         let _ = match node_id {
             _ if node_id.starts_with(ui::CONFIRM_GO) => self.carry_out(screen, node_id),
             ui::CONFIRM_CANCEL => self.demo_step(screen, Stage::Checked).unwrap_or_else(|| {
-                self.confirm = None;
+                if let Some(open) = self.confirm.take() {
+                    self.answered = Some((open.what.name(), Answered::Cancelled));
+                }
                 done("")
             }),
             ui::DEMO_LEAVE => self.switch_demo(screen),
@@ -872,7 +952,9 @@ pub fn build() -> App<State> {
         .command(Command::new("pocket", "2D Pocket", "Makes a pocket down to the picked flat face."), |s, cx, _: Nothing| run(s.pocket(cx)))
         .command(Command::new("generate", "Generate", "CamCraft calculates the toolpath.").cancellable(), |s, cx, _: Nothing| run(s.generate(cx)))
         .command(Command::new("show-path", "Show path", "Shows the toolpath in the view."), |s, cx, _: Nothing| run(s.show_path(cx)))
-        .command(Command::new("verify", "Verify", "CamCraft checks the job."), |s, cx, _: Nothing| run(s.verify(cx)))
+        .command(Command::new("verify", "Verify", "CamCraft checks the job; answers its findings and what it did not check."), |s, cx, _: Nothing| {
+            run(s.verify(cx))
+        })
         .command(
             Command::new("post", "Post", "Opens the confirm for the G-code file. Posts nothing by itself.")
                 .params_schema(file_schema("The G-code file")),
@@ -884,6 +966,15 @@ pub fn build() -> App<State> {
         .command(Command::new("restart", "Restart CamCraft", "Ends the add-in's own CamCraft and opens the saved job again."), |s, cx, _: Nothing| {
             run(s.open_restart(cx))
         })
+        .command(
+            Command::new(
+                "status",
+                "Status",
+                "The job as it is: part, machine, stock, tool, pocket, checks, files written, what waits for the person's click and what came of \
+                 the last one. Starts and changes nothing.",
+            ),
+            |s, _, _: Nothing| Ok(s.status()),
+        )
         .command(
             Command::new("demo", "Demo", "Fills the panels with made-up data, or takes it away again. Starts nothing and writes nothing."),
             |s, cx, _: Nothing| run(s.switch_demo(cx)),

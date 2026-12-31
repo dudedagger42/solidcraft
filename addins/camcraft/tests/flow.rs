@@ -220,6 +220,48 @@ fn a_command_alone_neither_posts_nor_sets_the_machine() {
     assert!(b.log.calls("post").is_empty() && !b.output().exists());
 }
 
+/// An agent can follow the job by the commands' answers alone: what waits for the person, that it was
+/// given, and what Verify found. The button's id is in none of them.
+#[test]
+fn status_tells_what_waits_what_was_given_and_what_verify_found() {
+    let mut b = Bench::new([Manner::default()]);
+    assert_eq!(b.state.status()["part"], json!(null));
+    assert!(b.log.names().is_empty(), "asking starts no CamCraft");
+    b.state.import(&b.glass, FileParam::default()).unwrap();
+    let asked = b.state.open_machine(&b.glass).unwrap();
+    let now = b.state.status();
+    assert_eq!((&asked["waiting_for_person"], &now["waiting_for_person"]), (&json!(true), &json!("machine")));
+    assert_eq!(now["last_confirm"]["given"], false);
+    let button = b.state.confirm_button().unwrap().to_owned();
+    assert!(!asked.to_string().contains(&button) && !now.to_string().contains(&button));
+    b.press(ui::CONFIRM_CANCEL);
+    let now = b.state.status();
+    assert_eq!((&now["waiting_for_person"], &now["machine"]), (&json!(null), &json!(null)));
+    assert!(now["last_confirm"]["answer"].as_str().unwrap().contains("cancelled"));
+    b.state.open_machine(&b.glass).unwrap();
+    b.go();
+    let now = b.state.status();
+    assert_eq!((&now["last_confirm"]["given"], now["machine"].is_string()), (&json!(true), true));
+
+    b.state.stock(&b.glass, StockParams::default()).unwrap();
+    b.state.tool(&b.glass, ToolParams::default()).unwrap();
+    b.state.pocket(&b.glass).unwrap();
+    b.state.generate(&b.glass).unwrap();
+    let checked = b.state.verify(&b.glass).unwrap();
+    assert_eq!(checked["ok"], true);
+    assert!(checked["findings"].to_string().contains("move 3 cuts air") && checked["not_checked"].to_string().contains("no fixture is modelled"));
+    assert_eq!(b.state.status()["checks"]["findings"], checked["findings"]);
+    b.state.open_post(&b.glass, FileParam::default()).unwrap();
+    assert_eq!(b.state.status()["posted"], json!([]));
+    b.state.input(&b.glass, ui::GCODE_FILE, &json!({"set": {"text": b.output().display().to_string()}}), "commit");
+    let now = b.state.status();
+    assert!(now["waiting_for_person"].is_null() && now["last_confirm"]["answer"].as_str().unwrap().contains("start it again"));
+    b.state.open_post(&b.glass, FileParam::default()).unwrap();
+    b.go();
+    let now = b.state.status();
+    assert_eq!((&now["last_confirm"]["given"], now["posted"].as_array().unwrap().is_empty()), (&json!(true), false));
+}
+
 /// The button of every confirm is marked for the person.
 #[test]
 fn every_confirm_is_the_persons_to_press() {
