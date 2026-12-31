@@ -2491,7 +2491,11 @@ fn compute_sheet_batch(
     let outside_sheet: Vec<Value> = exports.iter().filter_map(|reply| reply["outside_sheet"].as_array()).flatten().cloned().collect();
     // Keep each actual command reply, in commit order. Unselected or uncommitted sheets
     // contribute neither a reply nor a finding. A late Cancel after the final commit stays success.
-    let result = json!({"exports": exports, "outside_sheet": outside_sheet});
+    let not_drawn: Vec<Value> = exports.iter().filter_map(|reply| reply["not_drawn"].as_array()).flatten().cloned().collect();
+    let mut result = json!({"exports": exports, "outside_sheet": outside_sheet});
+    if !not_drawn.is_empty() {
+        result["not_drawn"] = json!(not_drawn);
+    }
     if let Err(mut failure) = completed {
         failure.partial_result = Some(result);
         return Err(failure);
@@ -3299,6 +3303,8 @@ fn land_now(app: &mut SolveApp, mut running: Running) {
                     } else {
                         tr!("drawing_export.batch_outside", status = &failure.text, count = &count.to_string())
                     };
+                    let missing = failure.partial_result.as_ref().map_or(0, crate::drawing_workspace::export::missing_count);
+                    let status = crate::drawing_workspace::export::with_missing(status, missing);
                     app.set_status(status, !running.cancelled());
                     request.answer_failure(&failure);
                 }
@@ -5588,6 +5594,27 @@ M30
         land_now(&mut h.app, running);
         assert!(Arc::ptr_eq(&before, &h.app.session.doc));
         response.try_recv().unwrap()
+    }
+
+    /// Several sheets of a deferred drawing not updated since it was opened: the reply joins what each
+    /// file misses, and the status says how many objects that is (#45741).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn selected_sheets_say_how_many_objects_are_missing() {
+        let mut h = crate::scenario::Harness::new();
+        let (mut session, batch) = sheet_batch_fixture(&h.dir, "svg");
+        for (sheet, _) in &batch.files {
+            let on = json!({"sheet": solidcraft_engine::doc::ids::encode(*sheet), "scale": "1:2", "position_mm": [100, 100]});
+            session.execute("drawing.view.base", &on).unwrap();
+        }
+        session.execute("drawing.set", &json!({"updates": "deferred"})).unwrap();
+        let progress = Arc::new(Progress::default());
+        let made = compute_sheet_batch(session, &batch, None, &progress).unwrap();
+        let count = batch.files.len();
+        assert_eq!(crate::drawing_workspace::export::missing_count(&made.result), count, "{}", made.result);
+        land_batch_for_test(&mut h, &batch, Ok(made), progress);
+        let status = &h.app.status.as_ref().unwrap().0;
+        assert!(status.starts_with(&format!("Objects missing: {count}.")), "{status}");
     }
 
     #[cfg(not(target_arch = "wasm32"))]

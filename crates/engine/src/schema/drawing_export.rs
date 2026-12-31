@@ -309,6 +309,11 @@ pub struct ExportResult {
     /// What a deferred drawing wrote as it last was, as `drawing.scene` reports it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub out_of_date: Vec<String>,
+    /// What of `out_of_date` a deferred drawing has never drawn, as its views, what is on them and its
+    /// sketches after its file is opened, or one added since its last update: missing from what was
+    /// written until `drawing.update`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_drawn: Vec<String>,
     /// Each sheet sketch on the sheet, in id order, as `drawing.scene` reports it.
     pub sketches: Vec<SheetSceneSketch>,
     /// Each fill and its boundary/expansion status, as drawing.scene reports it.
