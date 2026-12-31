@@ -284,8 +284,12 @@ pub(crate) fn validated(name: &str, format: &str, ir: &mut CadIr, bytes: &[u8], 
             )
         }));
     }
-    // First: the window names only the first warning, and this one says that something is missing.
+    // First: the window names only the first warning, and these say that something is missing;
+    // an object left out before the drawings, which show what did come in.
     warnings.splice(0..0, drawings_note(name, ir));
+    if format == "fcstd" {
+        warnings.splice(0..0, loose_objects_note(name, ir, bytes, limit));
+    }
     let validation = check(ir)?;
     warnings.extend(validation.findings.iter().map(|f| format!("{}: {}", f.severity, f.message)));
     if !validation.is_ok() {
@@ -298,6 +302,140 @@ pub(crate) fn validated(name: &str, format: &str, ir: &mut CadIr, bytes: &[u8], 
         return Err(format!("{name}: the {format} model is invalid ({} errors: {})", validation.error_count(), errors.join("; ")));
     }
     Ok(())
+}
+
+/// FreeCAD objects whose shapes are construction geometry, not something drawn to be a part of
+/// the model: sketches (which come in as sketches), datums, and the origin's axes and planes.
+fn is_construction(type_name: &str) -> bool {
+    matches!(
+        type_name,
+        "Sketcher::SketchObject"
+            | "PartDesign::Plane"
+            | "PartDesign::Line"
+            | "PartDesign::Point"
+            | "PartDesign::CoordinateSystem"
+            | "App::Line"
+            | "App::Plane"
+            | "App::Point"
+    )
+}
+
+/// What an import of the FreeCAD file `name` says about the shown objects made of loose edges
+/// only, naming each: they are not imported. Said here because the objects are gone after this:
+/// cadmpeg writes one STEP product for the whole file, with unnamed wireframe models. The bodies
+/// of sketches and datums are marked hidden, so that nothing later counts their edges as lost.
+///
+/// FreeCAD only: a Rhino file's curve objects are left to what the reader says of its curves.
+fn loose_objects_note(name: &str, ir: &mut CadIr, bytes: &[u8], limit: u64) -> Option<String> {
+    use std::collections::{HashMap, HashSet};
+    let types: HashMap<String, String> = ir
+        .native
+        .namespace("fcstd")
+        .and_then(|n| n.arenas().get("objects"))
+        .into_iter()
+        .flatten()
+        .filter_map(|r| {
+            let object = r.field("name").and_then(|n| n.as_str().map(str::to_string))?;
+            let type_name = r.field("type_name").and_then(|t| t.as_str().map(str::to_string))?;
+            Some((object, type_name))
+        })
+        .collect();
+    // A FreeCAD body's id names its object (`fcstd:model:body#<object>:...`).
+    let object = |id: &str| id.strip_prefix("fcstd:model:body#").and_then(|rest| rest.split(':').next()).map(str::to_string);
+    let g = &ir.geometry;
+    let faced: HashSet<&str> = g.faces.iter().map(|f| f.shell.as_str()).collect();
+    let body_of: HashMap<&str, &str> = g.regions.iter().map(|r| (r.id.as_str(), r.body.as_str())).collect();
+    let (mut solid, mut wired): (HashSet<&str>, HashSet<&str>) = Default::default();
+    for shell in &g.shells {
+        let Some(&body) = body_of.get(shell.region.as_str()) else { continue };
+        if faced.contains(shell.id.as_str()) {
+            solid.insert(body);
+        }
+        if shell.wire_edges().next().is_some() {
+            wired.insert(body);
+        }
+    }
+    // An object with a body of faces is not left out whole.
+    let solid_objects: HashSet<String> = solid.iter().filter_map(|b| object(b)).collect();
+    // A definition that every one of its occurrences hides is not shown.
+    let hidden_by_occurrence: HashSet<&str> = ir
+        .model
+        .product_definitions
+        .iter()
+        .filter(|d| {
+            let mut placed = ir.model.occurrences.iter().filter(|o| o.prototype == d.id).peekable();
+            placed.peek().is_some() && placed.all(|o| o.visible == Some(false))
+        })
+        .flat_map(|d| d.bodies.iter().map(|b| b.as_str()))
+        .collect();
+    let mut construction: HashSet<String> = HashSet::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    // Each object once: its id's name, and the body's own.
+    let mut left: Vec<(Option<String>, Option<String>)> = Vec::new();
+    for body in &g.bodies {
+        let id = body.id.as_str();
+        if solid.contains(id) || !wired.contains(id) {
+            continue;
+        }
+        let of = object(id);
+        if of.as_ref().is_some_and(|o| solid_objects.contains(o)) {
+            continue;
+        }
+        if of.as_ref().and_then(|o| types.get(o)).is_some_and(|t| is_construction(t)) {
+            construction.insert(id.to_string());
+            continue;
+        }
+        if body.visible == Some(false) || hidden_by_occurrence.contains(id) {
+            continue;
+        }
+        if seen.insert(of.clone().unwrap_or_else(|| id.to_string())) {
+            left.push((of, body.name.clone()));
+        }
+    }
+    for body in &mut ir.geometry.bodies {
+        if construction.contains(body.id.as_str()) {
+            body.visible = Some(false);
+        }
+    }
+    if left.is_empty() {
+        return None;
+    }
+    // An object's label is read at design depth only, so the file is decoded once more, and only
+    // when there is an object to name. Should that fail, the object's name in the file serves.
+    let design = decode_with_fcstd_depth(name, "fcstd", bytes, &["fcstd"], limit, DecodeDepth::Design).ok().map(|(_, d)| d.into_parts().0);
+    let label = |object: &str| -> Option<String> {
+        design.as_ref()?.design.features.iter().find_map(|f| {
+            let of = f.native_ref.as_ref()?.as_str().rsplit_once('#')?.1;
+            (of == object).then(|| f.name.clone()).flatten()
+        })
+    };
+    let names: Vec<Option<String>> =
+        left.into_iter().map(|(of, own)| own.or_else(|| of.as_deref().and_then(|o| label(o).or_else(|| Some(o.to_string()))))).collect();
+    Some(loose_objects_text(name, &names))
+}
+
+/// The note on the objects of file `name` made of loose edges only, with the names of the first
+/// few and the number of the rest.
+pub(crate) fn loose_objects_text(name: &str, objects: &[Option<String>]) -> String {
+    /// How many objects are named, and how many characters of each name.
+    const NAMES: usize = 3;
+    const NAME_CHARS: usize = 60;
+    let mut named: Vec<String> = objects
+        .iter()
+        .take(NAMES)
+        .map(|o| {
+            let o: String = o.as_deref().unwrap_or_default().trim().chars().filter(|c| !c.is_control()).take(NAME_CHARS).collect();
+            if o.is_empty() { "an object".to_string() } else { format!("\"{o}\"") }
+        })
+        .collect();
+    let more = objects.len().saturating_sub(named.len());
+    if more > 0 {
+        named.push(format!("{more} more"));
+    }
+    let last = named.pop().unwrap_or_default();
+    let list = if named.is_empty() { last } else { format!("{} and {last}", named.join(", ")) };
+    let (they, are) = if objects.len() == 1 { ("it", "is") } else { ("they", "are") };
+    format!("{name}: {list} not imported: {they} {are} {}, and edges that belong to no face can't be imported yet", crate::LOOSE_OBJECTS)
 }
 
 /// Link each archive entry of a FreeCAD file that could not be read to the document. cadmpeg 0.7.12

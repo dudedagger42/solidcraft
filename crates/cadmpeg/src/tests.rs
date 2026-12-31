@@ -848,6 +848,19 @@ fn same_bodies(a: &[(bool, usize, f64, [f64; 6])], b: &[(bool, usize, f64, [f64;
         })
 }
 
+#[test]
+fn many_loose_objects_are_named_by_the_first_few_and_a_number() {
+    let five: Vec<Option<String>> = ["A", "B", "C", "D", "E"].map(|n| Some(n.to_string())).to_vec();
+    assert_eq!(
+        decode::loose_objects_text("p.FCStd", &five),
+        "p.FCStd: \"A\", \"B\", \"C\" and 2 more not imported: they are made of loose edges only, and edges that belong to no face can't be imported yet"
+    );
+    assert_eq!(
+        decode::loose_objects_text("p.FCStd", &[None]),
+        "p.FCStd: an object not imported: it is made of loose edges only, and edges that belong to no face can't be imported yet"
+    );
+}
+
 /// `entries` as a zip archive, each stored as it is.
 fn stored_zip(entries: &[(&str, &str)]) -> Vec<u8> {
     let crc =

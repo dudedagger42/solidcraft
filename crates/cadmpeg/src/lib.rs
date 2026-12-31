@@ -48,6 +48,10 @@ pub mod staged;
 /// against: the default limit for STEP and the other CAD files read as an Import feature.
 pub const DEFAULT_MAX_BYTES: u64 = 512 << 20;
 
+/// The words that mark a restatement's note on the FreeCAD objects left out for being loose edges:
+/// a caller knows by them not to say the same loss again.
+pub const LOOSE_OBJECTS: &str = "made of loose edges only";
+
 /// A row-major 4 × 4 placement matrix of a FreeCAD file's objects.
 type Mat4 = [[f64; 4]; 4];
 
