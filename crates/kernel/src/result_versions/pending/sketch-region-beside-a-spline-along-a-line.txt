@@ -1,0 +1,1 @@
+sketch: the region beside a spline that runs along a line for a stretch is found, where it was missing (#45888)
