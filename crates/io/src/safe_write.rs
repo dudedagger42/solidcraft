@@ -542,7 +542,7 @@ fn is_damaged(mut file: impl Read + Seek) -> std::io::Result<bool> {
     let mut head = Vec::new();
     file.by_ref().take(TORN.len() as u64).read_to_end(&mut head)?;
     // Nothing at all, or a container cut off within its first four bytes.
-    if ZIP_START.starts_with(&head) || head == TORN {
+    if head.is_empty() || head == TORN {
         return Ok(true);
     }
     if !head.starts_with(ZIP_START) {
