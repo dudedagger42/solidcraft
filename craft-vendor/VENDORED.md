@@ -37,6 +37,8 @@ lacks, set the rev above, then run the tests above and build SolidCraft with `--
   tables and reads those intents.
 - `overlay@0.1`: move sets (`overlay.show_moves`, `overlay.outdated`; `craft-channel/src/overlay.rs`, both copies of the
   schema, four fixtures, `Context::show_moves`, the direction table in `xtask/src/protocol_doc.rs`).
+- `core@1`: `Envelope::ok` answers `{}` for a method without a result (`craft-channel/src/message.rs`). It sent `null`,
+  which the receiver took for a malformed message, so the host dropped the add-in.
 - `design`: `Body::from_mesh` builds the wire body from a host's own arrays (`craft-channel/src/design.rs`).
 - `ui@0.3`: `person_only` on an action (`craft-channel/src/ui.rs`, both copies of the ui schema, two fixtures,
   `node::person_only`, `craft_addin::person_only`). The host sends such an action only for the person's own input. The
