@@ -9,7 +9,7 @@ use serde_json::Value;
 use solidcraft_doc::annotations::FlatnessFilter;
 use solidcraft_geom::gdt::Standard;
 
-use super::drawing_dimension::{EdgeParam, FaceParam};
+use super::drawing_dimension::{AnnotatedFaceParam, EdgeParam, FaceParam};
 use super::drawing_gdt::{CharacteristicParam, DatumRefParam, MaterialParam, StandardParam};
 
 /// What an annotation plane lies on: `{plane: "XY"}` (an origin plane, XY, XZ or YZ, or a
@@ -103,13 +103,13 @@ pub struct PlaneListResult {
 }
 
 /// What a frame controls, or what a datum feature is, on the model: `{face}` a face (the leader
-/// ends where it is picked), `{edge, along?}` an edge (the leader ends `along` it, 0 to 1 from its
+/// ends at the point given; `{body, index, point}` picks one of two faces that touch), `{edge, along?}` an edge (the leader ends `along` it, 0 to 1 from its
 /// start; default its middle), or `{dimension}` a size dimension on the same plane (its constraint
 /// id).
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum ModelControlsParam {
-    Face(FaceParam),
+    Face(AnnotatedFaceParam),
     Edge {
         edge: EdgeParam,
         #[serde(default)]

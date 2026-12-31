@@ -1883,6 +1883,7 @@ fn edge_picks_at_a_corner_are_refused() {
 }
 
 mod curves_that_nearly_cross;
+mod frame_on_touching_faces;
 
 /// Edge picks on bodies apart: one pick keeps its body on the feature (the model has two), and
 /// picks on both keep none, each found where it lies.

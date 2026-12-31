@@ -28,6 +28,7 @@ const MAX_LISTED_EDGES: usize = 64;
 
 const EDGE: &str = "an edge is a point on it [x, y, z], or {point} or {body, index}, with path?";
 const FACE: &str = "a face is a point on it [x, y, z], or {point} or {body, index}, with path?";
+const ANNOTATED_FACE: &str = "a face is a point on it [x, y, z], or {point}, {body, index} or {body, index, point}, with path?";
 const LINE: &str = "a line is {edge: an edge} or {axis: a cylinder or cone face}";
 const INTERSECTION: &str = "an intersection is {a: line, b: line}, each line {edge} or {axis}";
 const ARM: &str = "an angle's line is an edge (a point on it [x, y, z], or {point} or {body, index}, with path?; also as {edge: an edge}) or {axis: a cylinder or cone face}";
@@ -77,6 +78,15 @@ pub enum ArmParam {
 pub struct FaceParam {
     pub pick: EdgePick,
     pub path: Vec<u64>,
+}
+
+/// The face a model annotation is on: as [`FaceParam`] picks one, or by its body and index together
+/// with the point on it where the leader ends, which names a curved face that another body touches.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AnnotatedFaceParam {
+    pub face: FaceParam,
+    /// The point given beside the body and index.
+    pub leader: Option<Vec3>,
 }
 
 /// What a repair puts into a reference, by the reference's kind: as `drawing.dimension.add` picks
@@ -181,6 +191,15 @@ fn edge_param(v: &Value) -> Result<EdgeParam, String> {
 fn face_param(v: &Value) -> Result<FaceParam, String> {
     let path = path(v.get("path"))?;
     Ok(FaceParam { pick: pick(v, "a face", FACE)?, path })
+}
+
+fn annotated_face_param(v: &Value) -> Result<AnnotatedFaceParam, String> {
+    let path = path(v.get("path"))?;
+    let mut picked = v.clone();
+    // A point beside a body and an index is where the leader ends; alone it is the pick.
+    let beside = picked.as_object_mut().filter(|o| o.contains_key("body") && o.contains_key("index")).and_then(|o| o.remove("point"));
+    let leader = beside.map(|p| params::vec3(&p).ok_or_else(|| ANNOTATED_FACE.to_string())).transpose()?;
+    Ok(AnnotatedFaceParam { face: FaceParam { pick: pick(&picked, "a face", ANNOTATED_FACE)?, path }, leader })
 }
 
 fn line_pick(v: &Value, default_path: &[u64], has_outer_path: bool, for_repair: bool) -> Result<LinePick, String> {
@@ -374,6 +393,12 @@ impl<'de> Deserialize<'de> for FaceParam {
     }
 }
 
+impl<'de> Deserialize<'de> for AnnotatedFaceParam {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        annotated_face_param(&Value::deserialize(d)?).map_err(D::Error::custom)
+    }
+}
+
 impl JsonSchema for EdgeParam {
     fn schema_name() -> Cow<'static, str> {
         "DrawingDimensionEdge".into()
@@ -393,6 +418,18 @@ impl JsonSchema for FaceParam {
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         json_schema!({
             "description": "A face: a point on it [x, y, z] in the design's frame, or {point} or {body, index} (its index among the body's faces as the model lists them), with path? as an edge's.",
+            "anyOf": [{"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}, {"type": "object"}]
+        })
+    }
+}
+
+impl JsonSchema for AnnotatedFaceParam {
+    fn schema_name() -> Cow<'static, str> {
+        "AnnotationFace".into()
+    }
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "description": "A face: a point on it [x, y, z] in the design's frame, or {point}, {body, index} (a flat face, its index among the body's faces as the model lists them) or {body, index, point}: that face, with the leader ending at the point on it, for a curved face that another body touches there. With path? as an edge's.",
             "anyOf": [{"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}, {"type": "object"}]
         })
     }

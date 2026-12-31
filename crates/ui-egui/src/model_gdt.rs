@@ -33,7 +33,7 @@ use egui::Pos2;
 use serde_json::{Value, json};
 use solidcraft_engine::Sel;
 use solidcraft_engine::doc::annotations::{AnnotationPlane, LeaderEnd, ModelControls, is_size_dimension};
-use solidcraft_engine::doc::drawing::dimension::{EdgePick, ModelFace, Reference, ReferenceShape};
+use solidcraft_engine::doc::drawing::dimension::{ModelFace, Reference, ReferenceShape};
 use solidcraft_engine::drawing_scene;
 use solidcraft_engine::geom::gdt::{self as rules, Standard, Style};
 use solidcraft_engine::geom::prelude::*;
@@ -582,15 +582,33 @@ fn end_as_placed(app: &SolveApp, k: &Tool, sel: &Sel) -> Option<LeaderEnd> {
     Some(LeaderEnd::on_face(body, *index, at).unwrap_or(picked))
 }
 
-/// What it controls, as `annotation.*.add` takes it: a face by the point picked on it (where its
-/// leader ends), an edge by its own point, a dimension by its id. None while Feature is empty.
-fn controls(k: &Tool, inputs: &[SelInput]) -> Option<Value> {
+/// Where the leader ends on the face picked, `sel`, when that point is on the face its body and index
+/// name now: they then say which face it is where another body's lies at the same place (#45761).
+/// None for a pick the model has changed under, and on a further placement of a part, whose body
+/// only the shown world has: the point alone names those.
+fn on_picked_face(app: &SolveApp, k: &Tool, sel: &Sel) -> Option<Vec3> {
+    let Sel::Face { body, index, .. } = sel else { return None };
+    let at = leader_end(app, k, sel)?;
+    if app.session.model.state().bodies.iter().filter(|b| b.name == *body).count() != 1 {
+        return None;
+    }
+    let world = crate::open_meshing::shown_world(app);
+    let shown = world.body(body)?;
+    let end = LeaderEnd::on_face(&shown.body, *index, at)?;
+    // A click is on the facets the view draws, off the exact face by up to their tolerance.
+    (end.at.dist(at) <= shown.display_tol()).then_some(at)
+}
+
+/// What it controls, as `annotation.*.add` takes it: a face by its body, its index and the point
+/// picked on it, where its leader ends (by the point alone where [`on_picked_face`] has none), an
+/// edge by its own point, a dimension by its id. None while Feature is empty.
+fn controls(app: &SolveApp, k: &Tool, inputs: &[SelInput]) -> Option<Value> {
     let sel = selection::items(inputs, 0).first()?;
     let at = |p: &Vec3| json!([p.x, p.y, p.z]);
     Some(match sel {
-        Sel::Face { point, .. } => match &k.clicked {
-            Some((clicked, point)) if clicked == sel => json!({"face": point}),
-            _ => json!({"face": at(point)}),
+        Sel::Face { body, index, .. } => match on_picked_face(app, k, sel) {
+            Some(point) => json!({"face": {"body": body, "index": index, "point": at(&point)}}),
+            None => json!({"face": at(&leader_end(app, k, sel)?)}),
         },
         Sel::Edge { point, .. } => json!({"edge": at(point)}),
         _ => json!({"dimension": plane_dimension(sel)?.1}),
@@ -739,16 +757,11 @@ fn feature_face(app: &SolveApp, k: &mut Tool, inputs: &[SelInput]) -> Option<Ref
             {
                 return pick.shape;
             }
-            // OK names a face by the leader point. At a shared rim that point may name two
-            // faces, or a stale pick may now name a different one. Neither warrants advice.
-            let placed = s.placed_document();
-            let resolved = placed.face_reference(&s.model, &EdgePick::Point(at), &[]).ok().and_then(|face| {
-                let expected = placed.face_reference(&s.model, &EdgePick::Index { body: body.clone(), index: *index }, &[]).ok()?;
-                if face != expected {
-                    return None;
-                }
-                shape(&face)
-            });
+            // OK names the face picked by its body and index. A stale pick, whose point is on
+            // another face now, warrants no advice.
+            let resolved = on_picked_face(app, k, selected)
+                .and_then(|at| s.placed_document().face_reference_at(&s.model, body, *index, at, &[]).ok())
+                .and_then(|face| shape(&face));
             k.face_pick = Some(FacePick { revision: s.revision, selected: selected.clone(), at, shape: resolved });
             resolved
         }
@@ -814,7 +827,7 @@ pub fn commands(app: &SolveApp, k: &Tool, inputs: &[SelInput]) -> Result<Vec<(St
         What::Plane => return plane_commands(app, k, inputs),
         What::Gdt => {}
     }
-    let controls = controls(k, inputs);
+    let controls = controls(app, k, inputs);
     if k.editing.is_none() && controls.is_none() {
         return Err(tr!(app, "ui.model_gdt.pick_first").into());
     }
@@ -1197,7 +1210,14 @@ mod tests {
         }
         k.fields.characteristic = Flatness;
         k.clicked = Some((wall.clone(), [13.0, 14.0, 20.0]));
-        assert_eq!(face_hint(&h.app, &mut k, &inputs), None, "the rim belongs to two faces");
+        assert_eq!(
+            face_hint(&h.app, &mut k, &inputs),
+            Some(tr!("ui.model_gdt.flatness_on_cylinder")),
+            "at the rim it is still the wall that was picked"
+        );
+        k.clicked = Some((wall.clone(), [30.0, 25.0, 20.0]));
+        assert_eq!(face_hint(&h.app, &mut k, &inputs), None, "a point off the wall is a stale pick's");
+        assert_eq!(commands(&h.app, &k, &inputs).unwrap()[0].1["controls"], json!({"face": [30.0, 25.0, 20.0]}));
         inputs[0].items = vec![top, wall];
         assert_eq!(face_hint(&h.app, &mut k, &inputs), None);
         inputs[0].items.clear();
@@ -1214,7 +1234,9 @@ mod tests {
         let (mut k, mut inputs) = tool(&h, DATUM);
         assert_eq!(k.fields.letters, "A", "the next free letter");
         assert!(commands(&h.app, &k, &inputs).is_err(), "no feature yet");
-        inputs[0].items = vec![face(40.0, 0.0, 15.0)];
+        let front = Vec3::new(40.0, 0.0, 15.0);
+        let index = solidcraft_engine::doc::appearance::faces_within(h.app.session.model.state().body("Box").unwrap(), front, 1e-6)[0];
+        inputs[0].items = vec![Sel::Face { body: "Box".into(), index, point: front }];
         assert!(k.placing(&inputs));
         assert!(commands(&h.app, &k, &inputs).is_err(), "not placed yet");
         k.at = Some([40.0, 40.0]);
@@ -1223,7 +1245,7 @@ mod tests {
         let cmds = commands(&h.app, &k, &inputs).unwrap();
         assert_eq!(cmds[0], ("annotation.plane.add".to_string(), json!({"component": 0, "on": {"view": "front"}})));
         assert_eq!(cmds[1].0, DATUM);
-        assert_eq!(cmds[1].1["controls"], json!({"face": [40.0, 0.0, 15.0]}));
+        assert_eq!(cmds[1].1["controls"], json!({"face": {"body": "Box", "index": index, "point": [40.0, 0.0, 15.0]}}));
         let steps = h.app.session.undo.len();
         run(&mut h.app, &k, &inputs).unwrap();
         let planes = &h.app.session.doc.annotations.planes;
@@ -1233,6 +1255,33 @@ mod tests {
         assert_eq!(h.app.session.undo.len(), steps + 1, "one undo step");
         h.app.run("edit.undo", json!({})).unwrap();
         assert!(h.app.session.doc.annotations.planes.is_empty(), "undo takes the plane and the datum");
+    }
+
+    /// #45761: a pin in its hole has its wall where the hole has its own, so the point clicked is on
+    /// both. The frame goes on the one that was picked.
+    #[test]
+    fn a_frame_goes_on_the_picked_one_of_two_faces_that_touch() {
+        let mut h = Harness::new();
+        h.app.run("solid.box", json!({"length": 40, "width": 40, "height": 20, "body_name": "Block"})).unwrap();
+        let bore = json!({"diameter": 10, "height": 20, "base": [20, 20, 0], "operation": "cut", "targets": ["Block"]});
+        h.app.run("solid.cylinder", bore).unwrap();
+        let pin = json!({"diameter": 10, "height": 20, "base": [20, 20, 0], "operation": "new", "body_name": "Pin"});
+        h.app.run("solid.cylinder", pin).unwrap();
+        let plane = h.app.run("annotation.plane.add", json!({"on": {"view": "front"}})).unwrap()["plane"].as_u64().unwrap();
+        let point = Vec3::new(23.0, 24.0, 10.0);
+        for (i, name) in ["Block", "Pin"].into_iter().enumerate() {
+            let index = solidcraft_engine::doc::appearance::faces_within(h.app.session.model.state().body(name).unwrap(), point, 1e-6)[0];
+            let (mut k, mut inputs) = tool(&h, FRAME);
+            inputs[0].items = vec![Sel::Face { body: name.into(), index, point }];
+            k.fields.characteristic = rules::Characteristic::Cylindricity;
+            k.on = Some(On::Plane(plane));
+            k.at = Some([50.0, 20.0]);
+            run(&mut h.app, &k, &inputs).unwrap();
+            let frames = &h.app.session.doc.annotations.planes[0].frames;
+            assert_eq!(frames.len(), i + 1);
+            let ModelControls::Face { face, at } = &frames[i].controls else { panic!("on a face: {:?}", frames[i].controls) };
+            assert_eq!((face.body.as_str(), *at), (name, point));
+        }
     }
 
     /// #39530: before the text is placed OK waits, and neither it nor Enter reports a failure.
