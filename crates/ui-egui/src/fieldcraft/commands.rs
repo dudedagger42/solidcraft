@@ -117,7 +117,8 @@ fn setup_input() -> Value {
         "type": "object",
         "properties": {
             "simulation": {"enum": ids, "description": "Which kind of study."},
-            "setup": {"type": "object", "description": "Its fields, as fieldcraft.simulations lists them."},
+            // Which fields there are depends on the simulation: `Panel::set` checks them and names those it has.
+            "setup": {"type": "object", "description": "Its fields, as fieldcraft.simulations lists them.", "additionalProperties": true},
         },
         "additionalProperties": false,
     })

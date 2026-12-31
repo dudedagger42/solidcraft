@@ -72,6 +72,7 @@ pub(crate) fn enter(app: &mut SolveApp) -> Result<(), String> {
     // From a drawing or a render: faces are picked in the design.
     crate::workspace::enter(app, "design")?;
     app.fieldcraft.open = true;
+    app.fieldcraft.panel.begin();
     app.fieldcraft.browser_was_hidden = !std::mem::replace(&mut app.ui.show_browser, true);
     app.fieldcraft.seen = app.fieldcraft.panel.results_given();
     Ok(())

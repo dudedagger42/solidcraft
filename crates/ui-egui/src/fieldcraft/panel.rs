@@ -47,7 +47,7 @@ fn this_program() -> std::io::Result<std::process::Command> {
 impl Panel {
     /// The setup's fields, as if they were filled in.
     pub(super) fn fill(&mut self, fields: serde_json::Value) {
-        let study = self.study.as_mut().expect("the panel was drawn");
+        let study = self.study.as_mut().expect("the workspace was opened");
         study.setup.extend(fields.as_object().cloned().unwrap_or_default());
     }
 
@@ -250,6 +250,15 @@ impl Panel {
         }
     }
 
+    /// Something is set up from the start, so the ribbon's buttons have a study to work on.
+    pub(super) fn begin(&mut self) {
+        if self.study.is_none()
+            && let Some(simulation) = SIMULATIONS.first()
+        {
+            self.choose(*simulation);
+        }
+    }
+
     /// Sets up `simulation`, unless it is the one set up.
     pub(super) fn pick(&mut self, simulation: &dyn Simulation) {
         if self.job.is_none() && self.study.as_ref().is_none_or(|study| study.simulation != simulation.id()) {
@@ -319,11 +328,7 @@ impl Panel {
     fn setup(&mut self, ui: &mut egui::Ui, design: &Arc<Design>, picks: &Picks) {
         let running = self.job.is_some();
         // Which one is the ribbon's choice; the first one to begin with.
-        if self.study.is_none()
-            && let Some(simulation) = SIMULATIONS.first()
-        {
-            self.choose(*simulation);
-        }
+        self.begin();
         let Some(study) = self.study.as_mut() else { return };
         let Some(simulation) = find(&study.simulation) else { return };
         ui_kit::text(ui, simulation.name(), ui_kit::Text::Heading("fieldcraft:simulation"));

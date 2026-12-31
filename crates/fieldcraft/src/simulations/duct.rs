@@ -36,7 +36,7 @@ static FORM: &[Field] = &[
     schema::topology("inlet", "Inlet", Side3::Face, "body").help("The flat end the air enters through.").req(),
     schema::topology("outlet", "Outlet", Side3::Face, "body").help("The flat end the air leaves through, opposite the inlet.").req(),
     schema::above_zero("speed", "Air speed (m/s)", Dim::None).help("The mean speed at the inlet.").def("1").req(),
-    air::detail(),
+    air::detail("\"normal\""),
 ];
 
 /// The duct on its grid.

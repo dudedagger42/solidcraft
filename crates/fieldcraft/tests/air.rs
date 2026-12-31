@@ -51,18 +51,30 @@ fn number(outcome: &Outcome, id: &str) -> f64 {
 /// box of air, of which the cube fills a sixteenth, makes it larger.
 #[test]
 fn air_presses_on_the_front_of_a_cube_and_pulls_at_its_back() {
+    a_cube_in_the_wind("normal");
+}
+
+/// The rough look keeps the same limits: it is not to be wrong, only less exact.
+#[test]
+fn a_quick_look_at_a_cube_keeps_the_same_limits() {
+    a_cube_in_the_wind("quick");
+}
+
+fn a_cube_in_the_wind(detail: &str) {
     let design = block([20.0; 3]);
     let [front, back] = ends(&design);
-    let outcome = solve(&design, "airflow", json!({"direction": "+x", "speed": 1, "detail": "quick"}));
+    let outcome = solve(&design, "airflow", json!({"direction": "+x", "speed": 1, "detail": detail}));
     let pressure = &outcome.fields[0];
     assert_eq!((pressure.id.as_str(), pressure.unit.as_deref()), ("pressure", Some("Pa")));
     let dynamic = 0.5 * DENSITY;
     let stops = pressure.highest.value / dynamic;
+    println!("{detail}: the front takes {stops:.3} times the dynamic pressure");
     assert!((0.8..1.35).contains(&stops), "{stops} times the dynamic pressure");
     assert!((pressure.highest.at[0] - front.1).abs() < 0.1, "{:?}", pressure.highest);
     let middle = |x: f64| [x, outcome_middle(&outcome, 1), outcome_middle(&outcome, 2)];
     assert!(outcome.nearest(pressure, middle(back.1)).unwrap().0.value < 0.0);
     let drag = number(&outcome, "drag") / (dynamic * 0.02 * 0.02);
+    println!("{detail}: drag coefficient {drag:.3}");
     assert!((0.7..1.8).contains(&drag), "drag coefficient {drag}");
     assert!((1.0..2.5).contains(&number(&outcome, "fastest_air")));
 }
@@ -80,7 +92,7 @@ fn a_square_duct_takes_the_pressure_the_textbook_has() {
     let design = block([60.0, 10.0, 10.0]);
     let [inlet, outlet] = ends(&design).map(|end| end.0);
     let speed = 0.03;
-    let there = solve(&design, "duct", json!({"inlet": inlet, "outlet": outlet, "speed": speed, "detail": "quick"}));
+    let there = solve(&design, "duct", json!({"inlet": inlet, "outlet": outlet, "speed": speed, "detail": "normal"}));
     let expected = 28.45 * VISCOSITY * speed * 0.06 / (0.01 * 0.01);
     let share = number(&there, "pressure_drop") / expected;
     assert!((1.0..1.45).contains(&share), "{share} times the textbook's {expected} Pa");
@@ -88,7 +100,7 @@ fn a_square_duct_takes_the_pressure_the_textbook_has() {
     assert!((flow - 1.0).abs() < 0.05, "{flow} times the speed times the area");
     assert_eq!(there.fields[0].id, "pressure");
     // The other way round it takes the same.
-    let back = solve(&design, "duct", json!({"inlet": outlet, "outlet": inlet, "speed": speed, "detail": "quick"}));
+    let back = solve(&design, "duct", json!({"inlet": outlet, "outlet": inlet, "speed": speed, "detail": "normal"}));
     let both = number(&back, "pressure_drop") / number(&there, "pressure_drop");
     assert!((both - 1.0).abs() < 0.01, "{both}");
 }

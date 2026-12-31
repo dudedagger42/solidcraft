@@ -29,7 +29,7 @@ static FORM: &[Field] = &[
     schema::reference("body", "Body", Collection::Body).req(),
     schema::choice("direction", "The air blows", DIRECTIONS).def("\"+x\"").req(),
     schema::above_zero("speed", "Air speed (m/s)", Dim::None).help("Before it reaches the part. 10 m/s is 36 km/h.").def("10").req(),
-    air::detail(),
+    air::detail("\"quick\""),
 ];
 
 fn direction(setup: &Map<String, Value>) -> (usize, bool) {
@@ -163,7 +163,7 @@ mod tests {
         made.execute("solid.box", &json!({"length": 20, "width": 20, "height": 20, "body_name": "Part"})).unwrap();
         let design = crate::hand_over(&made.doc, &made.model).unwrap();
         let mut study = crate::Study::new("study-1", &Airflow);
-        study.setup.extend([("body".to_owned(), json!("Part")), ("speed".to_owned(), json!(1))]);
+        study.setup.extend([("body".to_owned(), json!("Part")), ("speed".to_owned(), json!(1)), ("detail".to_owned(), json!("normal"))]);
         let dynamic = 0.5 * DENSITY;
         let swing = |short: bool| {
             let mut session = Session::default();

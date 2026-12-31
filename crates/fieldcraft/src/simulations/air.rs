@@ -33,14 +33,23 @@ const FRAMES: u32 = 20;
 /// From how many times the real viscosity on a result has little to do with the real air.
 const FAR_OFF: f64 = 5.0;
 
-const DETAIL: &[(&str, &str, f64)] =
-    &[("quick", "Quick: 16 cells across", 16.0), ("normal", "Normal: 24 cells across", 24.0), ("fine", "Fine: 32 cells across", 32.0)];
-const DETAIL_CHOICES: &[(&str, &str)] = &[(DETAIL[0].0, DETAIL[0].1), (DETAIL[1].0, DETAIL[1].1), (DETAIL[2].0, DETAIL[2].1)];
+const DETAIL: &[(&str, &str, f64)] = &[
+    ("quick", "Quick: 12 cells across, rough", 12.0),
+    ("normal", "Normal: 16 cells across", 16.0),
+    ("fine", "Fine: 24 cells across", 24.0),
+    ("finest", "Finest: 32 cells across", 32.0),
+];
+const DETAIL_CHOICES: &[(&str, &str)] =
+    &[(DETAIL[0].0, DETAIL[0].1), (DETAIL[1].0, DETAIL[1].1), (DETAIL[2].0, DETAIL[2].1), (DETAIL[3].0, DETAIL[3].1)];
 
-pub(super) const fn detail() -> Field {
+/// The choice of detail; `default` is one of [`DETAIL`]'s as JSON text.
+pub(super) const fn detail(default: &'static str) -> Field {
     schema::choice("detail", "Detail", DETAIL_CHOICES)
-        .help("How many cells the air is divided in across the part. Twice as many take about sixteen times as long.")
-        .def("\"quick\"")
+        .help(
+            "How many cells the air is divided in across the part. Normal takes about three times as long as quick, fine sixteen times and \
+             finest fifty times.",
+        )
+        .def(default)
         .req()
 }
 
