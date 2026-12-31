@@ -165,6 +165,8 @@ pub struct Job {
     scratch: PathBuf,
     exports: u32,
     shown_from: Option<PathBuf>,
+    /// The G-code files CamCraft wrote for this add-in since it started.
+    written: Vec<PathBuf>,
     /// Counts changes, so a confirm opened before one is not carried out after it.
     pub stamp: u64,
 }
@@ -248,7 +250,17 @@ pub fn read_findings(list: &[Value]) -> Vec<Finding> {
 
 impl Job {
     pub fn new(connector: Box<dyn Connector>, scratch: PathBuf) -> Self {
-        Self { session: Session::new(connector), steps: Steps::default(), news: None, saved: None, scratch, exports: 0, shown_from: None, stamp: 0 }
+        Self {
+            session: Session::new(connector),
+            steps: Steps::default(),
+            news: None,
+            saved: None,
+            scratch,
+            exports: 0,
+            shown_from: None,
+            written: vec![],
+            stamp: 0,
+        }
     }
 
     pub fn is_started(&self) -> bool {
@@ -257,6 +269,11 @@ impl Job {
 
     pub fn is_saved(&self) -> bool {
         self.saved.as_ref().is_some_and(|s| s.steps == self.steps.to_save())
+    }
+
+    /// Whether that G-code file is one written from here.
+    pub fn wrote(&self, file: &Path) -> bool {
+        self.written.iter().any(|w| w == file)
     }
 
     pub fn saved_at(&self) -> Option<&Path> {
@@ -689,6 +706,7 @@ impl Job {
             )),
             other => other,
         })?;
+        self.written.push(plan.file.clone());
         let mut files = texts(answer.get("files"));
         if files.is_empty() {
             files = texts(answer.get("path"));

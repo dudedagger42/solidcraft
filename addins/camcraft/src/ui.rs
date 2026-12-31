@@ -301,7 +301,9 @@ fn confirm(s: &State) -> Option<Value> {
                 node::readout(&at("file"), "File", &p.file.display().to_string()),
             ];
             if p.replaces {
-                rows.push(node::notice(&at("exists"), "warning", "This file exists. CamCraft will replace it."));
+                let name = p.file.file_name().unwrap_or_default().to_string_lossy();
+                let whose = if s.job.wrote(&p.file) { "is there from an earlier post" } else { "exists and was not written from here" };
+                rows.push(node::notice(&at("exists"), "warning", &format!("{name} {whose}. CamCraft will replace it.")));
             }
             let holds = s.job.steps.checks.as_ref().map_or(0, |c| c.findings.iter().filter(|f| f.holds_post).count());
             let open = s.job.steps.checks.as_ref().map_or(0, |c| c.not_checked.len());
