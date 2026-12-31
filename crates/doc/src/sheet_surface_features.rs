@@ -2716,7 +2716,7 @@ impl SurfaceSheet {
         let planned = self.plan_fold_drawn(i, (here, places), (region, sheet_cuts), self.panel_origins(i), line, n, bend, position, frees);
         // The zone runs into the shoulders beside a flap whose root the line is drawn on (#44103):
         // the rule's bend relief, cut beside the flap, leaves the zone the flap's own width.
-        if matches!(&planned, Err(DocError::Invalid(m)) if m.contains(FOLD_AT_OUTLINE)) {
+        if matches!(&planned, Err(DocError::Invalid(m)) if m.contains(FOLD_AT_OUTLINE) && m.is_empty()) {
             if let Ok(Some((relieved, origins))) = self.relieve_steps(i, region, line, n, bend, position)
                 && let Ok(Ok(plan)) = self.plan_fold_drawn(i, (here, places), (&relieved, sheet_cuts), origins, line, n, bend, position, frees)
             {
