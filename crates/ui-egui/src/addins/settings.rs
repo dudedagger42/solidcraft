@@ -2,7 +2,7 @@
 //! Preferences page that changes it.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use craft_addin_host::{Discovered, LaunchSpec, Manifest, Status};
 use serde::{Deserialize, Serialize};
@@ -493,14 +493,52 @@ fn carry_out(app: &mut SolveApp, act: Act) {
     }
 }
 
-/// Stops the add-in and moves its folder away.
+/// How long the folder of a program that has ended may still be held, by a virus scanner say,
+/// before the user is told that it could not be moved.
+const HELD_FOR: Duration = Duration::from_secs(3);
+
+/// An add-in's folder that goes once its program has ended: Windows does not move the folder a
+/// program runs from.
+pub(super) struct Removal {
+    pub id: String,
+    dir: PathBuf,
+    /// When it was first tried.
+    since: Option<Instant>,
+}
+
+/// Stops the add-in, then moves its folder away. It does not start again meanwhile.
 pub(super) fn remove_now(app: &mut SolveApp, id: &str, dir: &Path) {
     close(app, id);
-    app.addins.page.note = Some(match remove(dir) {
-        Ok(to) => tr!("addins.removed", path = &to.display().to_string()),
-        Err(e) => tr!("addins.remove_failed", error = &e.to_string()),
-    });
-    super::rescan(&mut app.addins);
+    app.addins.page.note = Some(tr!("addins.stopping_first").to_owned());
+    app.addins.removals.push(Removal { id: id.to_owned(), dir: dir.to_owned(), since: None });
+    move_away(app);
+}
+
+/// Goes on with the removals; the note on the page says how each ended.
+pub(super) fn poll_removals(app: &mut SolveApp, ctx: &egui::Context) {
+    move_away(app);
+    if !app.addins.removals.is_empty() {
+        ctx.request_repaint_after(Duration::from_millis(100));
+    }
+}
+
+fn move_away(app: &mut SolveApp) {
+    for mut removal in std::mem::take(&mut app.addins.removals) {
+        if app.addins.is_ending(&removal.id) {
+            app.addins.removals.push(removal);
+            continue;
+        }
+        let note = match remove(&removal.dir) {
+            Ok(to) => tr!("addins.removed", path = &to.display().to_string()),
+            Err(_) if removal.since.get_or_insert_with(Instant::now).elapsed() < HELD_FOR => {
+                app.addins.removals.push(removal);
+                continue;
+            }
+            Err(e) => tr!("addins.remove_failed", error = &e.to_string()),
+        };
+        app.addins.page.note = Some(note);
+        super::rescan(&mut app.addins);
+    }
 }
 
 /// Moves the add-in's folder into `.removed` beside it: nothing is deleted, and nothing in there is

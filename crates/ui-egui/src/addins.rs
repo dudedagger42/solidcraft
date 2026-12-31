@@ -98,6 +98,10 @@ pub(crate) struct State {
     overlays: overlay::Shown,
     /// STEP files add-ins asked to have put into the design.
     inserting: Vec<files::Inserting>,
+    /// Programs that were told to end, until they have.
+    ending: Vec<(String, Receiver<()>)>,
+    /// Add-ins whose folder goes once their program has ended.
+    removals: Vec<settings::Removal>,
     /// The question before an add-in is ended that has something to lose.
     question: Option<leaving::Question>,
     /// The user agreed to lose it all and quit.
@@ -335,6 +339,9 @@ fn launch(app: &mut SolveApp, id: &str) {
     if app.addins.starting.contains_key(id) || app.addins.running.get(id).is_some_and(|r| r.stopped.is_none()) {
         return;
     }
+    if app.addins.removals.iter().any(|removal| removal.id == id) {
+        return;
+    }
     let Some((d, spec)) = usable(&app.addins, id) else { return };
     let (spec, name) = (spec.clone(), name_of(d));
     let info = host_info(trust_of(&app.addins, Some(&d.dir)), data_dir_of(&app.addins));
@@ -509,24 +516,42 @@ fn run_command(app: &mut SolveApp, id: &str, command: &str) {
     r.asked.push((Asked::Command(title), pending));
 }
 
-/// Stops the add-in's program off the window thread.
+/// Stops the add-in's program off the window thread; [`State::is_ending`] until it has ended.
 fn stop(app: &mut SolveApp, id: &str) {
-    app.addins.starting.remove(id);
     app.addins.overlays.clear(id, None);
-    if let Some(p) = app.addins.running.remove(id).and_then(|mut r| r.sup.take()) {
-        end_process(id, p, || {});
+    if let Some(starting) = app.addins.starting.remove(id) {
+        end_process(&mut app.addins, id, move || starting.rx.recv().ok()?.ok().map(|started| started.process));
+    }
+    if let Some(process) = app.addins.running.remove(id).and_then(|mut r| r.sup.take()) {
+        end_process(&mut app.addins, id, || Some(process));
     }
 }
 
-/// Ends a program off the window thread, then calls `ended`.
-fn end_process(id: &str, process: AddinProcess, ended: impl FnOnce() + Send + 'static) {
+/// Ends the program that `process` gives, off the window thread.
+fn end_process(state: &mut State, id: &str, process: impl FnOnce() -> Option<AddinProcess> + Send + 'static) {
+    let (tx, rx) = mpsc::channel();
+    let wake = state.ctx.clone();
     let stopping = std::thread::Builder::new().name("addin-stop".into()).spawn(move || {
-        process.shutdown(Duration::from_secs(2));
-        ended();
+        if let Some(process) = process() {
+            process.shutdown(Duration::from_secs(2));
+        }
+        let _ = tx.send(());
+        if let Some(ctx) = wake {
+            ctx.request_repaint();
+        }
     });
-    if let Err(e) = stopping {
+    match stopping {
+        Ok(_) => state.ending.push((id.to_owned(), rx)),
         // The program was handed to the thread that did not start, which ended it.
-        log::warn!("add-in {id}: stopped without a farewell: {e}");
+        Err(e) => log::warn!("add-in {id}: stopped without a farewell: {e}"),
+    }
+}
+
+impl State {
+    /// Whether a program of this add-in was told to end and has not yet.
+    fn is_ending(&mut self, id: &str) -> bool {
+        self.ending.retain(|(_, ended)| matches!(ended.try_recv(), Err(TryRecvError::Empty)));
+        self.ending.iter().any(|(of, _)| of == id)
     }
 }
 
@@ -659,7 +684,7 @@ fn tick(app: &mut SolveApp) -> bool {
         let Some(running) = app.addins.running.get_mut(&id) else { continue };
         running.asked.clear();
         if let Some(process) = running.sup.take() {
-            end_process(&id, process, || {});
+            end_process(&mut app.addins, &id, || Some(process));
         }
     }
     for (id, method, params, reply) in questions {
@@ -712,5 +737,6 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
         ctx.request_repaint();
     }
     stop_idle(app, ctx);
+    settings::poll_removals(app, ctx);
     leaving::show(app, ctx);
 }
