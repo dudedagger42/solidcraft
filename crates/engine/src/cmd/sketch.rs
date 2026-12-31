@@ -329,7 +329,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .from_selection(super::sketch_selection::equal)
         .contract(&EQUAL_CONTRACT)
         .output(output_schema_for::<EqualResult>)
-        .params(concat!("a, b: two lines (same length), two circles/arcs (same radius), two ellipses (both half-axes alike), or a 2D line and a circular arc (the line matches the length along the arc). In 3D, a drawn 3D line with any line or a drawn 3D arc with any circle or arc, 2D curves and model edges included. Or curves: [a 2D pair as above, or 3 to 200 lines, circles/arcs or ellipses, all of one kind], each made equal to the first in one step, with no check for redundancy", sketch_target_doc!(), model_operand_doc!(), redundant_doc!())),
+        .params(concat!("a, b: two lines (same length), two circles/arcs (same radius), two ellipses (both half-axes alike), or a 2D line and a circular arc (the line matches the length along the arc). In 3D, a drawn 3D line with any line or a drawn 3D arc with any circle or arc, 2D curves and model edges included. Or curves: [a 2D pair as above, or 3 to 200 lines, circles/arcs or ellipses, all of one kind], each made equal to the first in one step, with no check for redundancy. With a 3D curve in the list, all are lines or all are circles/arcs, and at least one is drawn in 3D", sketch_target_doc!(), model_operand_doc!(), redundant_doc!())),
     CommandSpec::new("sketch.constraint.parallel", "Parallel", crate::checked!("sketch.constraint.parallel", c_parallel))
         .in_sketch_part()
         .at("SKETCH", "CONSTRAINTS")
@@ -5567,12 +5567,7 @@ fn c_equal(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(made) = super::sketch_3d::relation_3d(s, p, "sketch.constraint.equal")? {
         return reply("sketch.constraint.equal", EqualResult { made: EqualMade::Pair(made), param_warnings: Vec::new() });
     }
-    if let Some(list) = p.get("curves") {
-        let cmd = "sketch.constraint.equal";
-        let sk = sketch_store::read(&s.doc, sketch_store::target(s, p, cmd)?)?;
-        if list.as_array().into_iter().flatten().filter_map(Value::as_str).any(|id| sk.wire_index(id).is_some()) {
-            return Err(bad(cmd, "3D curves take Equal a pair at a time: give `a` and `b`"));
-        }
+    if p.get("curves").is_some() {
         return equal_curves(s, p);
     }
     let p = &super::sketch_project::project_operands(s, p, "sketch.constraint.equal", &["a", "b"])?;
@@ -5595,7 +5590,7 @@ fn equal_line_arc(sk: &Sketch, a: usize, b: usize) -> Option<ConstraintKind> {
 
 /// Ordinary Equal compares lengths, radii or both half-axes (#24228). It reads any other
 /// curve's radius as 0. Designs that saved such a pair keep it as it was.
-fn equal_kind(sk: &Sketch, a: usize, b: usize, cmd: &str) -> Result<ConstraintKind> {
+pub(super) fn equal_kind(sk: &Sketch, a: usize, b: usize, cmd: &str) -> Result<ConstraintKind> {
     if let Some(kind) = equal_line_arc(sk, a, b) {
         return Ok(kind);
     }
@@ -5629,9 +5624,16 @@ fn equal_kind(sk: &Sketch, a: usize, b: usize, cmd: &str) -> Result<ConstraintKi
 
 /// Equal over a list of curves (#4985): each one is made equal to the first, in one edit (one
 /// undo step). A pair already made equal is not constrained twice. The solve moves as little as it
-/// can, so a dimensioned curve keeps its size and the others take it, whatever the order.
+/// can, so a dimensioned curve keeps its size and the others take it, whatever the order. A list
+/// with a 3D curve in it goes to [`super::sketch_3d::equal_list_3d`] (#45703): there a 2D
+/// curve never takes the size of a 3D one, only the other way round.
 fn equal_curves(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "sketch.constraint.equal";
+    let in_3d = !s.sheet_sketching() && {
+        let sk = sketch_store::read(&s.doc, sketch_store::target(s, p, cmd)?)?;
+        let listed = p.get("curves").and_then(Value::as_array).into_iter().flatten();
+        listed.filter_map(Value::as_str).any(|id| sk.wire_index(id).is_some())
+    };
     if let Some(Value::Array(items)) = p.get("curves") {
         if items.len() > crate::params::MAX_STRING_LIST {
             return Err(bad(cmd, format!("`curves` may list at most {}", crate::params::MAX_STRING_LIST)));
@@ -5645,10 +5647,18 @@ fn equal_curves(s: &mut Session, p: &Value) -> Result<Value> {
             return Err(bad(cmd, "`curves` must list 2 to 200 lines, circles/arcs or ellipses"));
         }
     }
-    let p = &super::sketch_project::project_operand_array(s, p, cmd, "curves", false)?;
+    let p = &if in_3d {
+        super::sketch_project::project_3d_operand_array(s, p, cmd, "curves")?
+    } else {
+        super::sketch_project::project_operand_array(s, p, cmd, "curves", false)?
+    };
     let ids = string_list(cmd, p, "curves")?;
     if !(2..=200).contains(&ids.len()) {
         return Err(bad(cmd, "`curves` must list 2 to 200 lines, circles/arcs or ellipses"));
+    }
+    if in_3d {
+        let (constraints, sketch) = super::sketch_3d::equal_list_3d(s, p, cmd, &ids)?;
+        return reply(cmd, EqualResult { made: EqualMade::Curves { constraints, sketch }, param_warnings: Vec::new() });
     }
     let (out, info) = edit(s, p, cmd, true, |sk, _| {
         let mut curves: Vec<usize> = Vec::with_capacity(ids.len());

@@ -669,7 +669,8 @@ pub enum EqualMade {
     /// `a` and `b`: one Equal constraint.
     Pair(Constrained),
     /// `curves`: an Equal constraint from the first curve to each other one (a pair that was
-    /// already equal is left out).
+    /// already equal is left out). With a 3D curve in the list, from the first one drawn in 3D,
+    /// and the 2D curves are also made equal among themselves.
     Curves {
         /// The constraints added.
         constraints: Vec<String>,
