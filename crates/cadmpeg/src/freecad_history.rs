@@ -230,6 +230,7 @@ fn out_of_sight(ir: &CadIr) -> (HashSet<String>, HashSet<String>) {
             next.extend(below.filter(|(_, seen)| *seen).map(|(definition, _)| *definition));
         }
     }
+    let reached = &reached;
     let objects = |seen: bool| {
         let of = definitions.values().filter(move |d| reached.contains(d.id.as_str()) == seen);
         of.flat_map(|d| &d.bodies).filter_map(|b| shape_object(b.as_str())).map(str::to_string).collect::<HashSet<String>>()

@@ -2,8 +2,9 @@
 //! use them (Pad, Pocket, Revolution, Groove, Fillet, Chamfer) and the bodies they build. A body
 //! that starts from another object's shape (a BaseFeature) starts from that shape as the file
 //! stores it, an Import feature, and its later features are rebuilt on it; the object it copies
-//! is left out when the file hides it. So is every other object the file hides, as its solids come
-//! in without them; an object in a hidden part is rebuilt, and its body comes in hidden.
+//! is left out when the file hides it. So is every other object that makes a solid and is hidden, as
+//! the file's solids come in without them, unless the file hides them all; an object in a hidden
+//! part is rebuilt, and its body comes in hidden.
 //!
 //! cadmpeg decodes the file at full depth into its neutral model (CADIR 11); this module reads
 //! that model's design arenas through their serialised (wire) form, which is stable for a pinned
@@ -239,17 +240,22 @@ fn texts<'a>(value: &'a Value, found: &mut std::collections::HashSet<&'a str>) {
     }
 }
 
+/// Whether `feature` makes or changes a solid: not a sketch, nor construction geometry, nor a linked
+/// copy of other geometry.
+fn makes_solid(feature: &Value) -> bool {
+    operation(feature).is_some_and(|(kind, v)| {
+        let linked = kind == "stored" && v.pointer("/origin/kind").and_then(Value::as_str) == Some("linked");
+        !matches!(kind, "sketch" | "datum" | "spreadsheet") && !linked
+    })
+}
+
 /// Whether the file hides the object `feature` belongs to: its PartDesign body, or outside one the
 /// object itself, where it is one that makes a solid.
 fn hides(arenas: &Arenas, feature: &Value) -> bool {
     let id = s(feature, "id").unwrap_or_default();
     match arenas.bodies.get(id) {
         Some((_, body)) => arenas.hidden.contains(body),
-        None => {
-            let linked = |v: &Value| v.pointer("/origin/kind").and_then(Value::as_str) == Some("linked");
-            let solid = operation(feature).is_some_and(|(kind, v)| !matches!(kind, "sketch" | "datum" | "spreadsheet") && !linked(v));
-            solid && arenas.hidden.contains(short(id))
-        }
+        None => makes_solid(feature) && arenas.hidden.contains(short(id)),
     }
 }
 
@@ -296,19 +302,17 @@ pub(super) fn rebuild(arenas: &Arenas, file: &str) -> Result<NativeDesign, Strin
         .filter_map(|feature| operation(feature).filter(|(kind, _)| *kind == "extract"))
         .flat_map(|(_, v)| picked_features(v.get("source")))
         .collect();
-    // What the shown features are made with, and what that is made with in turn. A hidden object is
-    // left out unless it is among them: from a hidden body its sketches can be, as nothing else in a
-    // body is of use outside it.
+    // Hidden objects are left out, unless nothing else makes a solid: then the file's solids come
+    // in with them too.
+    let some_shown = arenas.features.iter().any(|feature| makes_solid(feature) && !hides(arenas, feature));
+    let left = |feature: &Value| some_shown && hides(arenas, feature);
+    // What the shown features are made with: a sketch of a hidden body can be among it. A hidden
+    // solid is of no use to them: outside a body, only features that start a solid are rebuilt.
     let mut used = std::collections::HashSet::new();
-    let (mut later, mut next): (Vec<&Value>, Vec<&Value>) = arenas.features.iter().partition(|feature| hides(arenas, feature));
-    while !next.is_empty() {
-        for feature in next {
-            if let Some((_, v)) = operation(feature).filter(|(kind, _)| !matches!(*kind, "extract" | "sketch")) {
-                texts(v, &mut used);
-            }
+    for feature in arenas.features.iter().filter(|feature| makes_solid(feature) && !left(feature)) {
+        if let Some((_, v)) = operation(feature) {
+            texts(v, &mut used);
         }
-        let free = |feature: &&Value| s(feature, "id").is_some_and(|id| used.contains(id) && !arenas.bodies.contains_key(id));
-        (next, later) = later.into_iter().partition(free);
     }
     // The hidden objects left out: each one's object name, and the name FreeCAD shows.
     let mut left_out: Vec<(&str, String)> = Vec::new();
@@ -334,8 +338,8 @@ pub(super) fn rebuild(arenas: &Arenas, file: &str) -> Result<NativeDesign, Strin
             continue;
         }
         let object = arenas.bodies.get(id).map_or(short(id), |(_, key)| key.as_str());
-        let needed = used.contains(id) && body.is_none() || kind == "sketch" && v.as_str().is_some_and(|sketch| used.contains(sketch));
-        if !needed && hides(arenas, feature) {
+        let needed = kind == "sketch" && (used.contains(id) || v.as_str().is_some_and(|sketch| used.contains(sketch)));
+        if !needed && left(feature) {
             if !left_out.iter().any(|(known, _)| *known == object) {
                 left_out.push((object, body.unwrap_or(name)));
             }

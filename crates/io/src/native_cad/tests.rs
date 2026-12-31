@@ -720,6 +720,35 @@ fn a_hidden_freecad_body_does_not_cost_the_history() {
     assert!(design::rebuild(&history, "based.FCStd").is_err(), "in the shown body it stops the rebuild");
 }
 
+/// #45430: a file that hides every solid still comes in with its history, as its solids do.
+#[test]
+fn a_freecad_file_with_everything_hidden_keeps_its_history() {
+    let bytes = ["Stock", "Bar", "Body"].iter().fold(BASED_FCSTD.to_vec(), |bytes, name| crate::with_hidden_object(&bytes, name));
+    let history = convert::history("based.FCStd", &bytes).unwrap();
+    assert!(["Blank", "Stock", "Bar", "Body"].iter().all(|o| history.hidden.contains(*o)), "{:?}", history.hidden);
+    let d = design::rebuild(&history, "based.FCStd").unwrap();
+    assert!(d.doc.features.iter().any(|f| f.name == "Pad"));
+    assert!(!d.warnings.iter().any(|w| w.contains("hidden in FreeCAD w")), "{:?}", d.warnings);
+}
+
+/// #45430: a shown body's binder of a hidden solid does not bring that solid back.
+#[test]
+fn a_binder_of_a_hidden_solid_leaves_it_out() {
+    let mut history = convert::history("based.FCStd", BASED_FCSTD).unwrap();
+    let mut add = |name: &str, kind: &str, value: serde_json::Value| {
+        let id = format!("fcstd:design:feature#{name}");
+        history.features.push(serde_json::json!({"id": id, "name": name, "definition": {"operation": {"kind": kind, "value": value}}}));
+        id
+    };
+    let loose = add("Loose", "primitive", serde_json::json!({}));
+    let binder = add("Binder", "stored", serde_json::json!({"origin": {"kind": "linked"}, "source": loose}));
+    history.bodies.insert(binder, ("Bracket".to_string(), "Body".to_string()));
+    assert!(design::rebuild(&history, "based.FCStd").is_err(), "shown, it is built, and can't be");
+    history.hidden.insert("Loose".to_string());
+    let d = design::rebuild(&history, "based.FCStd").unwrap();
+    assert!(d.warnings.contains(&"1 object hidden in FreeCAD was left out: Loose".to_string()), "{:?}", d.warnings);
+}
+
 /// #45430: a sketch of a hidden body that a shown one is made with is kept.
 #[test]
 fn a_hidden_bodys_sketch_stays_where_a_shown_body_uses_it() {
