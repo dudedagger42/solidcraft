@@ -6,7 +6,6 @@ pub mod find;
 pub mod wire;
 
 use std::io::Write;
-use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
@@ -15,6 +14,7 @@ use craft_addin::{Value, json};
 use crate::tools;
 use crate::trouble::Trouble;
 use child::{Link, Owner};
+use find::Allowed;
 use wire::{FromChild, Message};
 
 const PROTOCOL: &str = "2025-06-18";
@@ -213,14 +213,18 @@ impl Connector for Installed {
 pub struct Session {
     connector: Box<dyn Connector>,
     client: Option<Client>,
-    pub setting: Option<PathBuf>,
+    /// The program to start; `None` is the installed one.
+    pub setting: Option<Allowed>,
+    /// What is at the allowed path now, when a start found another program there than the person
+    /// agreed to.
+    pub exchanged: Option<Allowed>,
     /// Place and version of the last one started.
     pub program: Option<(String, String)>,
 }
 
 impl Session {
     pub fn new(connector: Box<dyn Connector>) -> Self {
-        Self { connector, client: None, setting: None, program: None }
+        Self { connector, client: None, setting: None, exchanged: None, program: None }
     }
 
     pub fn is_running(&self) -> bool {
@@ -229,7 +233,19 @@ impl Session {
 
     pub fn start(&mut self) -> Result<(), Trouble> {
         self.end();
-        let (link, place) = self.connector.connect(self.setting.as_deref())?;
+        // Kept open until the program runs, so what starts is what was looked at.
+        let mut held = None;
+        if let Some(allowed) = &self.setting {
+            let (now, file) = Allowed::now(&allowed.path, &find::Places::here())?;
+            if now != *allowed {
+                let why = format!("The program at {} is not the one you allowed: it was changed since. It was not started.", now.path.display());
+                self.exchanged = Some(now);
+                return Err(Trouble::ours(why));
+            }
+            held = Some(file);
+        }
+        let (link, place) = self.connector.connect(self.setting.as_ref().map(|allowed| allowed.path.as_path()))?;
+        drop(held);
         let client = Client::start(link, &place)?;
         self.program = Some((place, client.version.clone()));
         self.client = Some(client);

@@ -20,7 +20,7 @@ use crate::cl_text;
 use crate::demo::{self, Stage};
 use crate::host_requests::{HostFiles, TypedPaths};
 use crate::job::{Design, Job, Steps, StockAsk, Zero};
-use crate::mcp_client::find::{self, Places};
+use crate::mcp_client::find::{Allowed, Places};
 use crate::mcp_client::{Connector, Installed, Wait};
 use crate::post::{Confirm, NO_PERSON};
 use crate::trouble::Trouble;
@@ -216,8 +216,8 @@ impl State {
         let mut s = Self::new(Box::new(Installed), Box::new(TypedPaths::default()), &data);
         let file = data.join("settings.json");
         if let Some(p) = read_setting(&file) {
-            s.job.session.setting = Some(PathBuf::from(&p));
-            s.form.program = p;
+            s.form.program = p.path.display().to_string();
+            s.job.session.setting = Some(p);
         }
         s.settings = Some(file);
         s
@@ -312,6 +312,12 @@ impl State {
             self.form.page = None;
         }
         self.trouble = r.as_ref().err().filter(|t| **t != Trouble::Stopped).cloned();
+        // Another program is where the allowed one was: the trouble says so, and this asks about it.
+        if let Some(now) = self.job.session.exchanged.take()
+            && self.person_clicks
+        {
+            self.ask(Confirm::Program(Some(now)));
+        }
         r
     }
 
@@ -574,9 +580,9 @@ impl State {
             return self.finish(screen, Err(Trouble::ours(why)));
         }
         let typed = self.form.program.trim().trim_matches('"');
-        let r = if typed.is_empty() { Ok(None) } else { find::check(Path::new(typed), &Places::here()).map(Some) };
-        let r = r.and_then(|path| {
-            self.ask(Confirm::Program(path));
+        let r = if typed.is_empty() { Ok(None) } else { Allowed::now(Path::new(typed), &Places::here()).map(|(program, _)| Some(program)) };
+        let r = r.and_then(|program| {
+            self.ask(Confirm::Program(program));
             done("Confirm the program in the CamCraft job panel.")
         });
         self.finish(screen, r)
@@ -600,7 +606,7 @@ impl State {
             Confirm::Machine => self.job.set_machine().and_then(|()| done("The machine is set.")),
             Confirm::NewJob => self.job.new_job().and_then(|()| done("A new job.")),
             Confirm::Restart => self.job.restart().and_then(|()| done("CamCraft was started again.")),
-            Confirm::Program(path) => self.set_program(path).and_then(|()| done("CamCraft's next start uses this program.")),
+            Confirm::Program(program) => self.set_program(program).and_then(|()| done("CamCraft's next start uses this program.")),
             Confirm::Post(plan) => self.job.post(&self.design, &plan).and_then(|()| done("CamCraft wrote the program.")),
         };
         self.finish(screen, r)
@@ -740,16 +746,16 @@ impl State {
     }
 
     /// Only from the confirm.
-    fn set_program(&mut self, path: Option<PathBuf>) -> Result<(), Trouble> {
-        self.form.program = path.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
+    fn set_program(&mut self, program: Option<Allowed>) -> Result<(), Trouble> {
+        self.form.program = program.as_ref().map(|p| p.path.display().to_string()).unwrap_or_default();
         self.form.revision += 1;
-        self.job.session.setting = path;
+        self.job.session.setting = program;
         // What ran before is not what starts next.
         if !self.job.session.is_running() {
             self.job.session.program = None;
         }
         match &self.settings {
-            Some(file) => write_setting(file, &self.form.program)
+            Some(file) => write_setting(file, self.job.session.setting.as_ref())
                 .map_err(|e| Trouble::ours(format!("The CamCraft path is used now but could not be kept: {e}"))),
             None => Ok(()),
         }
@@ -758,18 +764,22 @@ impl State {
 
 /// Holds the program the person agreed to, and nothing that was only typed.
 const PROGRAM_KEY: &str = "allowed_program";
+/// The SHA-256 of that program. Without it, whatever is at the path now asks again.
+const PROGRAM_HASH_KEY: &str = "allowed_program_sha256";
 
-fn read_setting(file: &Path) -> Option<String> {
+fn read_setting(file: &Path) -> Option<Allowed> {
     let text = std::fs::read_to_string(file).ok()?;
     let v: Value = serde_json::from_str(&text).ok()?;
-    v.get(PROGRAM_KEY).and_then(Value::as_str).filter(|p| !p.is_empty()).map(str::to_owned)
+    let text = |key: &str| v.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
+    Some(Allowed { path: text(PROGRAM_KEY).into(), sha256: text(PROGRAM_HASH_KEY) }).filter(|p| !p.path.as_os_str().is_empty())
 }
 
-fn write_setting(file: &Path, path: &str) -> std::io::Result<()> {
+fn write_setting(file: &Path, program: Option<&Allowed>) -> std::io::Result<()> {
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::write(file, json!({ PROGRAM_KEY: path }).to_string())
+    let kept = program.map_or_else(|| json!({}), |p| json!({ PROGRAM_KEY: p.path.display().to_string(), PROGRAM_HASH_KEY: p.sha256 }));
+    std::fs::write(file, kept.to_string())
 }
 
 /// The workspace; `addin.json` repeats it and a test compares the two.

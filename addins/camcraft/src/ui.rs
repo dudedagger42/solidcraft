@@ -241,7 +241,7 @@ fn job_file(s: &State) -> Value {
 }
 
 fn program(s: &State) -> Value {
-    let chosen = s.job.session.setting.as_ref().map(|p| p.display().to_string());
+    let chosen = s.job.session.setting.as_ref().map(|p| p.path.display().to_string());
     let (place, version) = match &s.job.session.program {
         Some((p, v)) => (p.as_str(), v.as_str()),
         None => (chosen.as_deref().unwrap_or("The installed one, looked for at the first step"), "Not known yet"),
@@ -252,7 +252,7 @@ fn program(s: &State) -> Value {
         vec![
             node::readout("camcraft.job/program/place", "Program", place),
             node::readout("camcraft.job/program/version", "Version", version),
-            node::text_field(PROGRAM, "Path of camcraft-cli (empty: find it)", &s.form.program, s.form.revision),
+            node::text_field(PROGRAM, "Path of camcraft-cli (empty: the installed one)", &s.form.program, s.form.revision),
             node::action(PROGRAM_USE, "Use this program...", "camcraft.program", s.before_person()),
         ],
     )
@@ -283,9 +283,12 @@ fn confirm(s: &State) -> Option<Value> {
                 node::readout(
                     &at("program"),
                     "Program",
-                    &path.as_ref().map_or_else(|| "The installed CamCraft".to_owned(), |p| p.display().to_string()),
+                    &path.as_ref().map_or_else(|| "The installed CamCraft".to_owned(), |p| p.path.display().to_string()),
                 ),
-                node::body(&at("text"), "It can do what you can do on this PC. It is used from CamCraft's next start on, and kept."),
+                node::body(
+                    &at("text"),
+                    "It can do what you can do on this PC. It is used from CamCraft's next start on, and kept. A changed one asks again.",
+                ),
             ],
             "Use it",
         ),

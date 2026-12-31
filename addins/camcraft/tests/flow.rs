@@ -14,6 +14,7 @@ use camcraft_addin::app::{FileParam, Screen, State, StockParams, ToolParams, wor
 use camcraft_addin::demo::{NOTICE, STAGES, Stage};
 use camcraft_addin::host_requests::TypedPaths;
 use camcraft_addin::job::Pocket;
+use camcraft_addin::mcp_client::find::{Allowed, Places};
 use camcraft_addin::post::Confirm;
 use camcraft_addin::tools::NEVER;
 use camcraft_addin::trouble::Trouble;
@@ -50,6 +51,11 @@ impl Screen for Glass {
     fn unsaved(&self, what: Option<&str>) {
         *self.unsaved.borrow_mut() = what.map(str::to_owned);
     }
+}
+
+/// The program at a path as it is now.
+fn program(path: &std::path::Path) -> Allowed {
+    Allowed::now(path, &Places::here()).unwrap().0
 }
 
 struct Bench {
@@ -281,7 +287,7 @@ fn a_confirms_button_cannot_be_named_before_it_is_there() {
     let known = b.state.confirm_button().unwrap().to_owned();
     b.state.input(&b.glass, ui::PROGRAM, &json!({"set": {"text": cli.display().to_string()}}), "commit");
     b.press(ui::PROGRAM_USE);
-    let open = Some(Confirm::Program(Some(cli.clone())));
+    let open = Some(Confirm::Program(Some(program(&cli))));
     for button in [known.as_str(), ui::CONFIRM_GO, "camcraft.job/confirm/go"] {
         b.press(button);
         assert_eq!(b.state.job.session.setting, None, "{button}");
@@ -318,7 +324,7 @@ fn another_program_is_the_persons_to_choose() {
     type_path(&mut b, &cli);
     assert_eq!(b.state.job.session.setting, None, "typed is not chosen");
     b.press(ui::PROGRAM_USE);
-    assert_eq!(b.state.confirm(), Some(&Confirm::Program(Some(cli.clone()))));
+    assert_eq!(b.state.confirm(), Some(&Confirm::Program(Some(program(&cli)))));
     // Typed over while the confirm is open: that confirm is gone.
     type_path(&mut b, &other);
     b.go();
@@ -326,10 +332,46 @@ fn another_program_is_the_persons_to_choose() {
     type_path(&mut b, &cli);
     b.press(ui::PROGRAM_USE);
     b.go();
-    assert_eq!(b.state.job.session.setting.as_ref(), Some(&cli));
+    assert_eq!(b.state.job.session.setting, Some(program(&cli)));
     // In a host that lets scripts press: not at all.
     b.state.person_clicks = false;
     assert!(text(&b.state.open_program(&b.glass).unwrap_err()).contains("cannot tell your click"));
+}
+
+/// The yes is for the program that was there, not for its path.
+#[test]
+fn another_program_at_the_allowed_path_asks_again() {
+    let mut b = Bench::new([Manner::default()]);
+    let cli = b.dir.join(if cfg!(windows) { "camcraft-cli.exe" } else { "camcraft-cli" });
+    let ask = |b: &mut Bench| {
+        b.state.input(&b.glass, ui::PROGRAM, &json!({"set": {"text": cli.display().to_string()}}), "commit");
+        b.press(ui::PROGRAM_USE);
+    };
+    std::fs::write(&cli, "one").unwrap();
+    let one = program(&cli);
+    ask(&mut b);
+    b.go();
+    b.state.import(&b.glass, FileParam::default()).unwrap();
+    assert_eq!(b.log.names().iter().filter(|n| *n == "(start)").count(), 1);
+    b.state.job.session.end();
+
+    std::fs::write(&cli, "two").unwrap();
+    for _ in 0..2 {
+        let e = b.state.import(&b.glass, FileParam::default()).unwrap_err();
+        assert!(text(&e).contains("not the one you allowed"), "{e}");
+        assert_eq!(b.log.names().iter().filter(|n| *n == "(start)").count(), 1, "it was not started");
+        assert_eq!(b.state.job.session.setting.as_ref(), Some(&one));
+        assert_eq!(b.state.confirm(), Some(&Confirm::Program(Some(program(&cli)))), "and is asked about");
+        b.panels_are_sound();
+    }
+    // Exchanged once more while the confirm is open: the yes was for the one it showed.
+    std::fs::write(&cli, "three").unwrap();
+    b.go();
+    assert!(text(&b.state.import(&b.glass, FileParam::default()).unwrap_err()).contains("not the one you allowed"));
+    b.go();
+    // The job itself went with the CamCraft that ended.
+    let _ = b.state.import(&b.glass, FileParam::default());
+    assert_eq!(b.log.names().iter().filter(|n| *n == "(start)").count(), 2, "allowed as it is now, it starts");
 }
 
 #[test]

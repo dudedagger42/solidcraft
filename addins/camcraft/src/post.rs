@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use craft_addin::Value;
 
+use crate::mcp_client::find::Allowed;
 use crate::trouble::Trouble;
 
 /// The one machine offered, by CamCraft's name for it.
@@ -33,7 +34,7 @@ pub enum Confirm {
     Machine,
     Post(Plan),
     /// The program to start as CamCraft from now on; `None` looks for the installed one.
-    Program(Option<PathBuf>),
+    Program(Option<Allowed>),
     NewJob,
     Restart,
 }

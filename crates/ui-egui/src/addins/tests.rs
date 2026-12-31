@@ -1279,7 +1279,9 @@ fn the_camcraft_addin_mills_a_pocket_and_posts_for_the_person_only() {
     }
     std::fs::copy(source.join("addin.json"), root.join("addins/camcraft/addin.json")).unwrap();
     std::fs::copy(built("camcraft-addin"), root.join("addins/camcraft").join(program)).unwrap();
-    let setting = json!({"allowed_program": built("examples/camcraft-cli")});
+    let cli = built("examples/camcraft-cli");
+    let sha256 = <sha2::Sha256 as sha2::Digest>::digest(std::fs::read(&cli).unwrap());
+    let setting = json!({"allowed_program": cli, "allowed_program_sha256": craft_addin_host::craft_channel::auth::to_hex(&sha256)});
     std::fs::write(root.join("addins-data/camcraft/settings.json"), setting.to_string()).unwrap();
     std::fs::write(root.join("plate.step"), "the stand-in does not read it").unwrap();
 
