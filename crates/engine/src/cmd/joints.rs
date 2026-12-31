@@ -3810,18 +3810,8 @@ fn solve_drive(s: &mut Session, p: &Value) -> Result<Value> {
     // What the other joints of its loops stand at, to say which of them followed. Not for a drag's
     // frames: nobody reads their replies.
     let was = (!hold && bool_(p, "continuous") != Some(true)).then(|| active_joint_values(&s.doc));
-    let before_vals: Vec<(u64, Vec<f64>, Vec<Option<String>>)> = if hold {
-        Vec::new()
-    } else {
-        s.doc
-            .assembly
-            .joints
-            .iter()
-            .filter(|j| j.kind != JointKind::Rigid && (j.captured.is_none() || j.base_values.is_none()))
-            .map(|j| (j.id, j.values.clone(), crate::normalize_joint_exprs(&j.exprs.values, j.kind.dofs().len())))
-            .collect()
-    };
     let before = super::motion::positions(s);
+    let design = (!hold).then(|| s.doc.clone());
     let (r, drive_sol) = if hold {
         (json!({"stopped_by_contact": null, "stopped_by_loop": null}), None)
     } else {
@@ -3836,18 +3826,12 @@ fn solve_drive(s: &mut Session, p: &Value) -> Result<Value> {
         s.joints_placed();
         (r, Some(sol))
     };
-    if !hold {
-        let mut pending = std::mem::take(&mut s.pending_joint_bases);
-        for (jid, old_vals, old_exprs) in before_vals {
-            if let Some(j) = s.doc.assembly.joints.iter().find(|j| j.id == jid) {
-                let dofs = j.kind.dofs().len();
-                let cur_exprs = crate::normalize_joint_exprs(&j.exprs.values, dofs);
-                if j.values != old_vals || cur_exprs != old_exprs {
-                    pending.entry(jid).or_insert((old_vals, old_exprs));
-                }
-            }
+    if let Some(design) = design {
+        s.keep_joint_bases(&design);
+        if s.assembling() {
+            super::component::capture_joint_move(s, &design)?;
+            s.joints_placed();
         }
-        s.pending_joint_bases = pending;
     }
     let analysis = response_analysis(p);
     let sol = match drive_sol {
@@ -4177,14 +4161,6 @@ fn reach(s: &mut Session, p: &Value) -> Result<Value> {
             Some(usize::try_from(n).unwrap_or(usize::MAX))
         }
     });
-    let before_vals: Vec<(u64, Vec<f64>, Vec<Option<String>>)> = s
-        .doc
-        .assembly
-        .joints
-        .iter()
-        .filter(|j| j.kind != JointKind::Rigid && (j.captured.is_none() || j.base_values.is_none()))
-        .map(|j| (j.id, j.values.clone(), crate::normalize_joint_exprs(&j.exprs.values, j.kind.dofs().len())))
-        .collect();
     let before = super::motion::positions(s);
     // Only the joints that start elsewhere than the design has them: a `from` that names where
     // they are already changes nothing (and so adds no undo step).
@@ -4195,6 +4171,7 @@ fn reach(s: &mut Session, p: &Value) -> Result<Value> {
     if !from.is_empty() && s.doc.assembly.contact_enabled {
         return Err(bad(cmd, "`from` can't be used with contact sets on: the move to it isn't checked for contact"));
     }
+    let design = s.doc.clone();
     let mut seeded: BTreeSet<u64> = from.iter().map(|(id, _)| *id).collect();
     if !from.is_empty() {
         let doc = s.doc_mut();
@@ -4251,17 +4228,11 @@ fn reach(s: &mut Session, p: &Value) -> Result<Value> {
     };
     // That solve placed every occurrence for this model: the refresh after the command keeps it.
     s.joints_placed();
-    let mut pending = std::mem::take(&mut s.pending_joint_bases);
-    for (jid, old_vals, old_exprs) in before_vals {
-        if let Some(j) = s.doc.assembly.joints.iter().find(|j| j.id == jid) {
-            let dofs = j.kind.dofs().len();
-            let cur_exprs = crate::normalize_joint_exprs(&j.exprs.values, dofs);
-            if j.values != old_vals || cur_exprs != old_exprs {
-                pending.entry(jid).or_insert((old_vals, old_exprs));
-            }
-        }
+    s.keep_joint_bases(&design);
+    if s.assembling() && (!reached.values.is_empty() || !seeded.is_empty()) {
+        super::component::capture_joint_move(s, &design)?;
+        s.joints_placed();
     }
-    s.pending_joint_bases = pending;
     // The exact placement, when the reach is for one: a part inside a flexible occurrence is
     // where that occurrence shows it.
     let placed = if path.is_empty() { None } else { s.doc.path_placement(&path).map(|(_, m)| m) };
@@ -5854,6 +5825,9 @@ pub(super) fn edit_joint(s: &mut Session, p: &Value, plain: bool) -> Result<Valu
             *slot = candidate;
         }
         if let Some(x) = bool_(p, "suppressed") {
+            if x {
+                super::component::capture_moves_of_joints_going(s, &[id])?;
+            }
             suppress_joints(s.doc_mut(), &[id], x);
         }
         if let Some(k) = kind {
@@ -5948,6 +5922,9 @@ pub(super) fn edit_joint(s: &mut Session, p: &Value, plain: bool) -> Result<Valu
         j.name = n;
     }
     if let Some(x) = bool_(p, "suppressed") {
+        if x {
+            super::component::capture_moves_of_joints_going(s, &[id])?;
+        }
         suppress_joints(s.doc_mut(), &[id], x);
     }
     if let Some(k) = kind {
@@ -6126,6 +6103,7 @@ fn delete(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(why) = super::component_link::linked_joint_refusal(s, id, super::component_link::LinkedJointAsk::Delete) {
         return Err(bad(cmd, why));
     }
+    super::component::capture_moves_of_joints_going(s, &[id])?;
     delete_joints(s.doc_mut(), &[id]);
     s.visibility.hidden_joints.retain(|hidden| *hidden != id);
     let sol = resolve(s);

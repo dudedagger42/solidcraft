@@ -729,10 +729,12 @@ fn apply(s: &mut Session, p: &Value) -> Result<Value> {
         super::joints::delete_origins(s, &origins, spec.id)?;
         done = true;
     }
-    for id in &joints {
-        sub(s, "joint.delete", json!({"joint": id}))?;
-        done = true;
-    }
+    // Not on top of a Capture Position that goes with them, as `timeline.delete` has it for its folders.
+    s.captures_going = super::component::captures_of(&s.doc, &features);
+    let gone = joints.iter().try_for_each(|id| sub(s, "joint.delete", json!({"joint": id})).map(|_| ()));
+    s.captures_going.clear();
+    gone?;
+    done |= !joints.is_empty();
     if let Some(sk) = sketch_store::active(s).and_then(|id| sketch_store::read(&s.doc, id).ok()) {
         keep_shared_ends(sk, &mut entities);
     }
@@ -809,6 +811,7 @@ fn apply(s: &mut Session, p: &Value) -> Result<Value> {
         if s.doc.occurrences.iter().filter(|x| x.component == component).count() > 1 {
             // The joints on it and the other assembly records naming it go with it: left behind,
             // a joint stays in the Browser joined to nothing (#7749).
+            super::component::capture_moves_of_occurrences_going(s, &placement)?;
             let gone = s.doc_mut().remove_occurrences(&placement);
             s.visibility.hidden_joints.retain(|h| !gone.contains(h));
             joints.extend(gone);

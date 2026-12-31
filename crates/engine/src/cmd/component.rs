@@ -1052,6 +1052,27 @@ pub(super) fn delete_components(s: &mut Session, ids: &[u64], cmd: &str) -> Resu
         return Err(bad(cmd, "the design itself can't be deleted"));
     }
 
+    if s.doc.occurrences.iter().any(|o| o.base_transform.is_some()) {
+        let parents: HashMap<u64, u64> = s.doc.components.iter().map(|c| (c.id, c.parent)).collect();
+        let going: BTreeSet<u64> = ids.iter().copied().collect();
+        let goes = |component: u64| {
+            std::iter::successors(Some(component), |c| parents.get(c).copied().filter(|p| *p != 0))
+                .take(parents.len() + 1)
+                .any(|c| going.contains(&c))
+        };
+        let placed: BTreeSet<u64> = s.doc.occurrences.iter().filter(|o| goes(o.component)).map(|o| o.id).collect();
+        capture_moves_of_occurrences_going(s, &placed)?;
+        // A step made while one of these was active holds the moves of other parts too: it stays, in
+        // the design itself, or those parts would jump back.
+        let stays =
+            |f: &Feature| matches!(&f.kind, FeatureKind::CapturePosition { moves, .. } if moves.iter().any(|m| !placed.contains(&m.occurrence)));
+        let steps: Vec<u64> = s.doc.features.iter().filter(|f| f.component != 0 && goes(f.component) && stays(f)).map(|f| f.id).collect();
+        for step in steps {
+            if let Some(f) = s.doc_mut().feature_mut(step) {
+                f.component = 0;
+            }
+        }
+    }
     // Pin surviving features' evaluated body names before removing these components, so even a
     // design loaded in memory without `Session::opened_at` keeps disambiguated names stable.
     s.pin_body_names();
@@ -1269,6 +1290,7 @@ fn unlock(s: &mut Session, p: &Value) -> Result<Value> {
         };
         return Err(bad(cmd, why));
     }
+    capture_moves_of_holds_going(s, &gone, group, &[])?;
     let doc = s.doc_mut();
     doc.assembly.rigid_groups.retain(|g| Some(g.id) != group);
     doc.assembly.joints.retain(|j| !gone.contains(&j.id));
@@ -2271,6 +2293,12 @@ fn capture(s: &mut Session, p: &Value) -> Result<Value> {
             .map_err(|e| bad(cmd, e.to_string()))?;
 
         let occ_ids: BTreeSet<u64> = captured_moves.iter().map(|m| m.occurrence).collect();
+        // With the joints go the parts they move, as in the form without `moves` and `joints`.
+        let by_joints = moved_by_given_joints(s, &resolved_joints);
+        put_joint_moves_first(&by_joints, &mut captured_moves);
+        for m in &by_joints {
+            s.pending_joint_bases.parts.remove(&m.occurrence);
+        }
         for id in &occ_ids {
             s.clear_pending_move(*id);
         }
@@ -2278,6 +2306,7 @@ fn capture(s: &mut Session, p: &Value) -> Result<Value> {
         let mut pending_bases = std::mem::take(&mut s.pending_joint_bases);
         let feature_id = {
             let doc = s.doc_mut();
+            keep_timeline_starts(doc, &by_joints);
             for o in &mut doc.occurrences {
                 if occ_ids.contains(&o.id) {
                     o.base_transform.get_or_insert(o.transform);
@@ -2416,15 +2445,7 @@ fn capture(s: &mut Session, p: &Value) -> Result<Value> {
     let mut any_joint_changed = false;
     for j in s.doc.assembly.joints.iter().filter(|j| j.kind != solidcraft_doc::joints::JointKind::Rigid) {
         let dofs = j.kind.dofs().len();
-        let mut q = current_joints.get(&j.id).cloned().unwrap_or_else(|| j.values.clone());
-        q.resize(dofs, 0.0);
-        let mut e = crate::normalize_joint_exprs(&j.exprs.values, dofs);
-        for (i, slot) in e.iter_mut().enumerate() {
-            if s.doc.assembly.links.iter().any(|l| (l.b, l.ib) == (j.id, i)) {
-                *slot = None;
-            }
-        }
-        let exprs = crate::normalize_joint_exprs(&e, dofs);
+        let CapturedJoint { values: q, exprs, .. } = captured_joint(&s.doc, &current_joints, j);
         let prev_exprs: Vec<Option<String>> = if let Some(cj) = resolved_joints.and_then(|m| m.get(&j.id)) {
             crate::normalize_joint_exprs(&cj.exprs, dofs)
         } else if let Some((_, base_exprs)) = s.pending_joint_bases.get(&j.id) {
@@ -2451,6 +2472,11 @@ fn capture(s: &mut Session, p: &Value) -> Result<Value> {
         });
     }
 
+    // The moves the joints made come first: the others were made from where those left the parts.
+    let by_joints = moved_by_joints(s);
+    put_joint_moves_first(&by_joints, &mut captured_moves);
+    keep_timeline_starts(s.doc_mut(), &by_joints);
+    s.pending_joint_bases.parts.clear();
     let n = uncaptured.len();
     s.clear_pending_moves_of(|id| uncaptured.contains_key(&id));
     for (&id, &m) in &uncaptured {
@@ -2579,66 +2605,485 @@ fn add_move_step(s: &mut Session, holder: u64, moves: Vec<(CapturedOccurrenceMov
     Ok(step)
 }
 
+/// Joint `j` as Capture Position records it: at its value in `current`, with its expressions, except
+/// for a value that a motion link sets.
+fn captured_joint(doc: &Document, current: &BTreeMap<u64, Vec<f64>>, j: &solidcraft_doc::joints::Joint) -> CapturedJoint {
+    let dofs = j.kind.dofs().len();
+    let mut values = current.get(&j.id).cloned().unwrap_or_else(|| j.values.clone());
+    values.resize(dofs, 0.0);
+    let mut exprs = crate::normalize_joint_exprs(&j.exprs.values, dofs);
+    for (i, slot) in exprs.iter_mut().enumerate() {
+        if doc.assembly.links.iter().any(|l| (l.b, l.ib) == (j.id, i)) {
+            *slot = None;
+        }
+    }
+    CapturedJoint { joint: j.id, values, exprs: crate::normalize_joint_exprs(&exprs, dofs) }
+}
+
+/// A part that joints moved: where the timeline has it, and where it goes.
+struct JointMove {
+    occurrence: u64,
+    from: Mat,
+    to: Mat,
+}
+
+/// Joint `j`'s stored `values`, or what their expressions come to now, within its limits.
+fn stored_value(
+    s: &Session,
+    vals: &BTreeMap<String, solidcraft_doc::expr::Value>,
+    j: &solidcraft_doc::joints::Joint,
+    (values, exprs): (Vec<f64>, Vec<Option<String>>),
+) -> Vec<f64> {
+    let stored = CapturedJoint { joint: j.id, values, exprs };
+    let mut q = solidcraft_doc::eval_captured_joint(&s.doc, vals, &stored).unwrap_or(stored).values;
+    q.resize(j.kind.dofs().len(), 0.0);
+    solidcraft_doc::joints::clamp(j, &mut q);
+    q
+}
+
+/// The value the timeline leaves joint `j` at: the one kept since an uncaptured drive, or the one
+/// last captured. `None` for a joint that was neither driven nor captured.
+fn value_in_timeline(s: &Session, vals: &BTreeMap<String, solidcraft_doc::expr::Value>, j: &solidcraft_doc::joints::Joint) -> Option<Vec<f64>> {
+    if j.kind == solidcraft_doc::joints::JointKind::Rigid {
+        return None;
+    }
+    let stored = s
+        .pending_joint_bases
+        .get(&j.id)
+        .cloned()
+        .or_else(|| s.model.resolved_joints().get(&j.id).map(|cj| (cj.values.clone(), cj.exprs.clone())))
+        .or_else(|| j.captured.clone().map(|values| (values, Vec::new())))?;
+    Some(stored_value(s, vals, j, stored))
+}
+
+/// The design with the joints solved at `values`, on the model as it is now; `None` when that is
+/// where the joints are, or nothing moves.
+fn placed_with(s: &Session, values: impl IntoIterator<Item = (u64, Vec<f64>)>) -> Option<Document> {
+    let mut doc = (*s.doc).clone();
+    let mut other = false;
+    for (id, q) in values {
+        if let Some(j) = doc.assembly.joints.iter_mut().find(|j| j.id == id) {
+            other |= j.values != q;
+            j.values = q;
+        }
+    }
+    if !other {
+        return None;
+    }
+    let held = solidcraft_doc::joints::Held::new();
+    let analysis = solidcraft_doc::joints::Analysis::Placement;
+    let sol = solidcraft_doc::joints::solve_holding_with_analysis(&doc, &s.model.state(), &held, analysis).grounded_placements();
+    doc.with_joint_solution(&sol)
+}
+
+/// The parts that stand elsewhere than the timeline has them because joints moved them. A part
+/// that joints did not move since is not listed, also where it was joined to one that moved before.
+fn moved_by_joints(s: &Session) -> Vec<JointMove> {
+    let mut out = moved_from_timeline(s);
+    out.extend(moved_without_start(s));
+    out
+}
+
+/// [`moved_by_joints`] for the parts with a timeline start of their own: the model's evaluation
+/// has where the timeline puts them.
+fn moved_from_timeline(s: &Session) -> Vec<JointMove> {
+    let resolved = s.model.resolved_occurrences();
+    s.doc
+        .occurrences
+        .iter()
+        .filter(|o| o.base_transform.is_some())
+        .filter_map(|o| Some(JointMove { occurrence: o.id, from: *resolved.get(&o.id)?, to: o.transform }))
+        .filter(|m| solidcraft_doc::joints::placement_moved(&m.from, &m.to))
+        .collect()
+}
+
+/// [`moved_by_joints`] for the parts without a timeline start: each drive kept where the parts it
+/// moved had stood. The timeline can't work that out where a joint sits on a face that a later
+/// feature builds (#43507).
+fn moved_without_start(s: &Session) -> Vec<JointMove> {
+    let starts = s.pending_joint_bases.starts(&s.doc);
+    if starts.is_empty() {
+        return Vec::new();
+    }
+    let mut out: Vec<JointMove> = s
+        .doc
+        .occurrences
+        .iter()
+        .filter(|o| o.base_transform.is_none())
+        .filter_map(|o| Some(JointMove { occurrence: o.id, from: *starts.get(&o.id)?, to: o.transform }))
+        .filter(|m| solidcraft_doc::joints::placement_moved(&m.from, &m.to))
+        .collect();
+    start_where_older_captures_did(s, &mut out);
+    out
+}
+
+/// The parts that the joints `given` to Capture Position move: from where the timeline leaves those
+/// joints to the values given, the other joints as they are. A part that the drives since the last
+/// capture did not move was joined on after them and stands where it did; after opening a design
+/// nothing is known of its drives, so there every part counts as moved.
+fn moved_by_given_joints(s: &Session, given: &[CapturedJoint]) -> Vec<JointMove> {
+    let (vals, _) = s.doc.param_values();
+    let joint = |id: u64| s.doc.assembly.joints.iter().find(|j| j.id == id);
+    let from = placed_with(s, given.iter().filter_map(|cj| value_in_timeline(s, &vals, joint(cj.joint)?).map(|q| (cj.joint, q))));
+    let to =
+        placed_with(s, given.iter().filter_map(|cj| Some((cj.joint, stored_value(s, &vals, joint(cj.joint)?, (cj.values.clone(), Vec::new()))))));
+    let starts = s.pending_joint_bases.starts(&s.doc);
+    let at = |doc: &Option<Document>, i: usize, o: &Occurrence| {
+        doc.as_ref().and_then(|d| d.occurrences.get(i)).filter(|x| x.id == o.id).map_or(o.transform, |x| x.transform)
+    };
+    let mut out: Vec<JointMove> = s
+        .doc
+        .occurrences
+        .iter()
+        .enumerate()
+        .map(|(i, o)| {
+            let driven = s.pending_joint_bases.parts.is_empty() || starts.contains_key(&o.id);
+            JointMove { occurrence: o.id, from: if driven { at(&from, i, o) } else { o.transform }, to: at(&to, i, o) }
+        })
+        .filter(|m| solidcraft_doc::joints::placement_moved(&m.from, &m.to))
+        .collect();
+    start_where_older_captures_did(s, &mut out);
+    out
+}
+
+/// Versions before #43507 captured joints without the parts they moved. A part in `moves` that such
+/// a capture moved starts where it stood at the start of the timeline, before it.
+fn start_where_older_captures_did(s: &Session, moves: &mut [JointMove]) {
+    let no_start: BTreeSet<u64> = s.doc.occurrences.iter().filter(|o| o.base_transform.is_none()).map(|o| o.id).collect();
+    let parts: BTreeSet<u64> = moves.iter().map(|m| m.occurrence).filter(|id| no_start.contains(id)).collect();
+    let captured = captured_without_their_moves(&s.doc, parts);
+    let mut older: Vec<&mut JointMove> = moves.iter_mut().filter(|m| captured.contains(&m.occurrence)).collect();
+    if older.is_empty() {
+        return;
+    }
+    let (vals, _) = s.doc.param_values();
+    let first = s.doc.assembly.joints.iter().filter(|j| j.kind != solidcraft_doc::joints::JointKind::Rigid).filter_map(|j| {
+        let base = j.base_values.clone().map(|values| (values, j.base_exprs.clone())).or_else(|| s.pending_joint_bases.get(&j.id).cloned())?;
+        Some((j.id, stored_value(s, &vals, j, base)))
+    });
+    let Some(then) = placed_with(s, first) else { return };
+    let stood: HashMap<u64, Mat> = then.occurrences.iter().map(|o| (o.id, o.transform)).collect();
+    for m in &mut older {
+        if let Some(from) = stood.get(&m.occurrence) {
+            m.from = *from;
+        }
+    }
+}
+
+/// Those of `parts` whose chain of joints the active Capture Position steps hold, but no move of the
+/// part, and whose whole chain was joined before the first of those steps. A joint made later has
+/// a higher id: the part may then have come to a chain that had moved already.
+fn captured_without_their_moves(doc: &Document, mut parts: BTreeSet<u64>) -> BTreeSet<u64> {
+    let steps: Vec<(u64, &Vec<CapturedOccurrenceMove>, &Vec<CapturedJoint>)> = doc
+        .features
+        .iter()
+        .take(doc.marker.unwrap_or(usize::MAX))
+        .filter(|f| !f.suppressed)
+        .filter_map(|f| match &f.kind {
+            FeatureKind::CapturePosition { moves, joints } if !joints.is_empty() => Some((f.id, moves, joints)),
+            _ => None,
+        })
+        .collect();
+    if steps.is_empty() || parts.is_empty() {
+        return BTreeSet::new();
+    }
+    // The joints on each part; a chain ends at the grounded parts.
+    let grounded: BTreeSet<u64> = doc.occurrences.iter().filter(|o| o.grounded).map(|o| o.id).chain([0]).collect();
+    let mut on_part: HashMap<u64, Vec<&solidcraft_doc::joints::Joint>> = HashMap::new();
+    for j in doc.assembly.joints.iter().filter(|j| !j.suppressed) {
+        for part in [j.a.part(), j.b.part()] {
+            if !grounded.contains(&part) {
+                on_part.entry(part).or_default().push(j);
+            }
+        }
+    }
+    // Each part's chain, and of each chain its joints and the newest of them.
+    let mut chain_of: HashMap<u64, usize> = HashMap::new();
+    let mut chains: Vec<(BTreeSet<u64>, u64)> = Vec::new();
+    for &part in &parts {
+        if chain_of.contains_key(&part) {
+            continue;
+        }
+        let chain = chains.len();
+        let (mut joints, mut next) = (BTreeSet::new(), vec![part]);
+        chain_of.insert(part, chain);
+        while let Some(part) = next.pop() {
+            for j in on_part.get(&part).into_iter().flatten() {
+                joints.insert(j.id);
+                for other in [j.a.part(), j.b.part()] {
+                    if !grounded.contains(&other) && !chain_of.contains_key(&other) {
+                        chain_of.insert(other, chain);
+                        next.push(other);
+                    }
+                }
+            }
+        }
+        let newest = joints.last().copied().unwrap_or(u64::MAX);
+        chains.push((joints, newest));
+    }
+    let mut held = vec![false; chains.len()];
+    let mut joined_later = vec![false; chains.len()];
+    for (step, moves, joints) in steps {
+        let in_step: BTreeSet<u64> = joints.iter().map(|cj| cj.joint).collect();
+        let moved: BTreeSet<u64> = moves.iter().map(|m| m.occurrence).collect();
+        let mut holds = vec![false; chains.len()];
+        for (((chain, newest), holds), (held, later)) in chains.iter().zip(&mut holds).zip(held.iter_mut().zip(&mut joined_later)) {
+            *holds = !chain.is_disjoint(&in_step);
+            *held |= *holds;
+            *later |= *holds && step < *newest;
+        }
+        parts.retain(|part| !(moved.contains(part) && chain_of.get(part).and_then(|c| holds.get(*c)) == Some(&true)));
+    }
+    parts.retain(|part| chain_of.get(part).is_some_and(|&c| held.get(c) == Some(&true) && joined_later.get(c) == Some(&false)));
+    parts
+}
+
+/// Put the moves that joints made before `moves`, which start from where those left the parts.
+fn put_joint_moves_first(by_joints: &[JointMove], moves: &mut Vec<CapturedOccurrenceMove>) {
+    let steps: Vec<CapturedOccurrenceMove> =
+        by_joints.iter().filter_map(|m| crate::occurrences::captured_delta_move(m.occurrence, &m.from, &m.to)).collect();
+    moves.splice(0..0, steps);
+}
+
+/// Each part of `by_joints` without a timeline start gets the one listed.
+fn keep_timeline_starts(doc: &mut Document, by_joints: &[JointMove]) {
+    let from: HashMap<u64, Mat> = by_joints.iter().map(|m| (m.occurrence, m.from)).collect();
+    for o in &mut doc.occurrences {
+        if let Some(from) = from.get(&o.id) {
+            o.base_transform.get_or_insert(*from);
+        }
+    }
+}
+
+/// A joint drag or drive made in Assemble mode, captured where it is made as the drag of a free
+/// part is (#43507). `before` is the design before it. The move is recorded from where the
+/// timeline has each part, so it takes in what joints moved earlier without a capture.
+pub(crate) fn capture_joint_move(s: &mut Session, before: &Document) -> Result<()> {
+    let joints_before: HashMap<u64, &solidcraft_doc::joints::Joint> = before.assembly.joints.iter().map(|j| (j.id, j)).collect();
+    let moved = moved_by_joints(s);
+    let moved: Vec<(u64, Mat)> = moved.into_iter().map(|m| (m.occurrence, m.from)).collect();
+    let current = solidcraft_doc::joints::joint_values(&s.doc.assembly);
+    let joints: Vec<u64> = s
+        .doc
+        .assembly
+        .joints
+        .iter()
+        .filter(|j| {
+            let changed = joints_before.get(&j.id).is_some_and(|was| was.values != j.values || was.exprs != j.exprs);
+            // A value that a motion link sets changes with the joint it follows.
+            let followed = j.captured.is_some() && j.captured.as_ref() != Some(&captured_joint(&s.doc, &current, j).values);
+            changed || followed || s.pending_joint_bases.contains_key(&j.id)
+        })
+        .map(|j| j.id)
+        .collect();
+    if joints.is_empty() && moved.is_empty() {
+        return Ok(());
+    }
+    capture_now(s, &moved, &joints, &[])?;
+    Ok(())
+}
+
+/// The parts with a timeline start that would stand elsewhere without the joints `ids`, the rigid
+/// group `group` and the welds `welds`: the design is placed as it would be then, by the timeline and
+/// the joints that stay.
+/// The solver answers, not the ends the joints name, because it moves more than those: the assembly a
+/// joined part is held in by a rigid group, or the copy of it the joint is on (#43507). A mirrored
+/// part follows its source.
+fn parts_let_go(s: &Session, ids: &[u64], group: Option<u64>, welds: &[u64]) -> BTreeSet<u64> {
+    let mut doc = (*s.doc).clone();
+    doc.assembly.rigid_groups.retain(|g| Some(g.id) != group);
+    doc.welds.retain(|w| !welds.contains(&w.id));
+    super::joints::delete_joints(&mut doc, ids);
+    let Ok((alone, _)) = doc.replay_occurrence_transforms() else { return BTreeSet::new() };
+    for o in doc.occurrences.iter_mut().filter(|o| o.base_transform.is_some()) {
+        if let Some(at) = alone.get(&o.id) {
+            o.transform = *at;
+        }
+    }
+    let held = solidcraft_doc::joints::Held::new();
+    let analysis = solidcraft_doc::joints::Analysis::Placement;
+    let sol = solidcraft_doc::joints::solve_holding_with_analysis(&doc, &s.model.state(), &held, analysis).grounded_placements();
+    let doc = doc.with_joint_solution(&sol).unwrap_or(doc);
+    let then: HashMap<u64, Mat> = doc.occurrences.iter().map(|o| (o.id, o.transform)).collect();
+    let mirrored: BTreeSet<u64> = s.doc.assembly.mirrors.iter().map(|m| m.occurrence).collect();
+    s.doc
+        .occurrences
+        .iter()
+        .filter(|o| o.base_transform.is_some() && !mirrored.contains(&o.id))
+        .filter(|o| then.get(&o.id).is_some_and(|then| solidcraft_doc::joints::placement_moved(then, &o.transform)))
+        .map(|o| o.id)
+        .collect()
+}
+
+/// The Capture Position steps among the features `ids`.
+pub(crate) fn captures_of(doc: &Document, ids: &[u64]) -> BTreeSet<u64> {
+    ids.iter().copied().filter(|id| doc.feature(*id).is_some_and(|f| matches!(f.kind, FeatureKind::CapturePosition { .. }))).collect()
+}
+
+/// Record what the joints `ids`, and those in their chains, moved since the last Capture Position,
+/// before they are deleted or suppressed. Without them the timeline alone places the parts it has a
+/// start for, and an uncaptured move would be lost: the part would jump back. Returns whether it did.
+pub(crate) fn capture_moves_of_joints_going(s: &mut Session, ids: &[u64]) -> Result<bool> {
+    capture_moves_of_holds_going(s, ids, None, &[])
+}
+
+/// [`capture_moves_of_joints_going`] for the welds `ids`, which hold parts together as joints do. One
+/// that is suppressed holds nothing.
+pub(crate) fn capture_moves_of_welds_going(s: &mut Session, ids: &[u64]) -> Result<bool> {
+    let welds: Vec<u64> = s.doc.welds.iter().filter(|w| !w.suppressed && ids.contains(&w.id)).map(|w| w.id).collect();
+    capture_moves_of_holds_going(s, &[], None, &welds)
+}
+
+/// [`capture_moves_of_joints_going`] where the rigid group `group` or the welds `welds` go with the
+/// joints `ids`, or alone.
+fn capture_moves_of_holds_going(s: &mut Session, ids: &[u64], group: Option<u64>, welds: &[u64]) -> Result<bool> {
+    if (ids.is_empty() && group.is_none() && welds.is_empty()) || s.doc.occurrences.iter().all(|o| o.base_transform.is_none()) {
+        return Ok(false);
+    }
+    s.flush_deferred_edits();
+    let (mut parts, mut chain) = crate::occurrences::chain_of(&s.doc, &s.doc.assembly.joints, &ids.iter().copied().collect());
+    let let_go = parts_let_go(s, ids, group, welds);
+    // A joint on a part of the group placed the whole of it: what it did is kept with it.
+    let members = s.doc.assembly.rigid_groups.iter().filter(|g| Some(g.id) == group).flat_map(|g| &g.members);
+    let placed: BTreeSet<u64> = let_go.iter().chain(members).copied().collect();
+    chain.extend(s.doc.assembly.joints.iter().filter(|j| !j.suppressed && j.uses_any_occurrence(&placed)).map(|j| j.id));
+    parts.extend(let_go);
+    // A part that a step going with the joints moves goes back with it.
+    for step in &s.captures_going {
+        if let Some(Feature { kind: FeatureKind::CapturePosition { moves, .. }, .. }) = s.doc.feature(*step) {
+            for m in moves {
+                parts.remove(&m.occurrence);
+            }
+        }
+    }
+    if !s.doc.occurrences.iter().any(|o| o.base_transform.is_some() && parts.contains(&o.id)) {
+        return Ok(false);
+    }
+    let carried = record_what_joints_carried(s, &parts);
+    let moved: Vec<(u64, Mat)> =
+        moved_from_timeline(s).into_iter().filter(|m| parts.contains(&m.occurrence)).map(|m| (m.occurrence, m.from)).collect();
+    if moved.is_empty() {
+        return Ok(carried);
+    }
+    let joints: Vec<u64> = s.doc.assembly.joints.iter().filter(|j| j.captured.is_some() && chain.contains(&j.id)).map(|j| j.id).collect();
+    Ok(capture_now(s, &moved, &joints, &[])?.is_some() || carried)
+}
+
+/// Record where the joints have carried `parts` since they were captured (a parameter or a dimension
+/// changed, or another joint holds them now): the timeline's end has them there only as long as the
+/// joints are there. It goes into the last step that moves the part, so that the cuts made since,
+/// with the part where the joints have it, stay as they are. Returns whether anything was recorded.
+fn record_what_joints_carried(s: &mut Session, parts: &BTreeSet<u64>) -> bool {
+    let Ok((alone, _)) = s.doc.replay_occurrence_transforms() else { return false };
+    let resolved = s.model.resolved_occurrences();
+    let end = s.doc.marker.unwrap_or(usize::MAX);
+    let mut by_step: BTreeMap<u64, Vec<(u64, Mat, CapturedOccurrenceMove)>> = BTreeMap::new();
+    for o in s.doc.occurrences.iter().filter(|o| o.base_transform.is_some() && parts.contains(&o.id)) {
+        let (Some(from), Some(to)) = (alone.get(&o.id), resolved.get(&o.id)) else { continue };
+        if !solidcraft_doc::joints::placement_moved(from, to) {
+            continue;
+        }
+        let moves_it = |f: &&Feature| {
+            !f.suppressed && matches!(&f.kind, FeatureKind::CapturePosition { moves, .. } if moves.iter().any(|m| m.occurrence == o.id))
+        };
+        let last = s.doc.features.iter().take(end).rfind(moves_it).map(|f| f.id);
+        if let (Some(step), Some(m)) = (last, crate::occurrences::captured_delta_move(o.id, from, to)) {
+            by_step.entry(step).or_default().push((o.id, *from, m));
+        }
+    }
+    if by_step.is_empty() {
+        return false;
+    }
+    let (vals, _) = s.doc.param_values();
+    let doc = s.doc_mut();
+    for (id, carried) in by_step {
+        let Some(Feature { kind: FeatureKind::CapturePosition { moves, .. }, param_names, .. }) = doc.feature_mut(id) else { continue };
+        let mut names = names_by_move(moves, param_names);
+        let mut places = move_places(moves);
+        for (occurrence, from, step) in carried {
+            // A move typed as an expression goes on following it: only what comes after it is joined.
+            let mine = places.entry(occurrence).or_default();
+            if let Some(typed) = mine.iter().rposition(|&i| moves.get(i).is_some_and(is_typed)) {
+                mine.drain(..=typed);
+            }
+            merge_move(moves, &mut names, &mut places, step, occurrence, &from, &vals);
+        }
+        *param_names = names_of_moves(moves, names);
+        doc.name_feature_inputs(id);
+    }
+    true
+}
+
+/// [`capture_moves_of_joints_going`] for the joints on `occurrences`, which go with them. The model
+/// has the move then, so that asked again for the next of several placements it records nothing more.
+pub(crate) fn capture_moves_of_occurrences_going(s: &mut Session, occurrences: &BTreeSet<u64>) -> Result<()> {
+    let joints: Vec<u64> = s.doc.assembly.joints.iter().filter(|j| j.uses_any_occurrence(occurrences)).map(|j| j.id).collect();
+    if capture_moves_of_joints_going(s, &joints)? {
+        s.refresh();
+    }
+    Ok(())
+}
+
 /// Capture Position for a move just made, without asking (#26617). `moved` lists the occurrences
 /// that moved, each with its local placement before the move. Each keeps that placement as its
 /// timeline start (`base_transform`) when it has none yet, the `joints` keep their values as
-/// captured, and a Capture Position marker at the timeline's insertion point records the move;
+/// captured (and those from before an uncaptured drive as their timeline start), and a Capture
+/// Position marker at the timeline's insertion point records the move;
 /// the joints in `starts` hold from that marker on (`Joint::starts_at`), so the timeline before it
 /// builds with their parts where they stood. A marker right before the insertion point takes the
 /// move instead of a new one, so a run of joints makes one marker. Returns the marker, or None
 /// when nothing moved and nothing starts.
 pub(crate) fn capture_now(s: &mut Session, moved: &[(u64, Mat)], joints: &[u64], starts: &[u64]) -> Result<Option<u64>> {
     // One step per part moved (None where its placement can't be recorded as a move).
-    let steps: Vec<Option<CapturedOccurrenceMove>> = moved
-        .iter()
-        .map(|(id, before)| {
-            let now = s.doc.occurrences.iter().find(|o| o.id == *id)?.transform;
-            crate::occurrences::captured_delta_move(*id, before, &now)
-        })
-        .collect();
+    let before: HashMap<u64, Mat> = moved.iter().copied().collect();
+    let now: HashMap<u64, Mat> = s.doc.occurrences.iter().filter(|o| before.contains_key(&o.id)).map(|o| (o.id, o.transform)).collect();
+    let steps: Vec<Option<CapturedOccurrenceMove>> =
+        moved.iter().map(|(id, before)| crate::occurrences::captured_delta_move(*id, before, now.get(id)?)).collect();
+    let current = solidcraft_doc::joints::joint_values(&s.doc.assembly);
     let captured: Vec<CapturedJoint> = s
         .doc
         .assembly
         .joints
         .iter()
         .filter(|j| joints.contains(&j.id) && j.kind != solidcraft_doc::joints::JointKind::Rigid)
-        .map(|j| {
-            let dofs = j.kind.dofs().len();
-            let mut values = j.values.clone();
-            values.resize(dofs, 0.0);
-            CapturedJoint { joint: j.id, values, exprs: crate::normalize_joint_exprs(&j.exprs.values, dofs) }
-        })
+        .map(|j| captured_joint(&s.doc, &current, j))
         .collect();
     if steps.iter().all(Option::is_none) && captured.is_empty() && starts.is_empty() {
         return Ok(None);
     }
     let active_component = s.active_component;
     let (vals, _) = s.doc.param_values();
+    let mut bases: BTreeMap<u64, (Vec<f64>, Vec<Option<String>>)> =
+        captured.iter().filter_map(|cj| s.pending_joint_bases.remove(&cj.joint).map(|base| (cj.joint, base))).collect();
+    s.pending_joint_bases.parts.retain(|id, _| !before.contains_key(id));
+    let going = s.captures_going.clone();
     let doc = s.doc_mut();
-    for (id, before) in moved {
-        if let Some(o) = doc.occurrences.iter_mut().find(|o| o.id == *id) {
+    for o in &mut doc.occurrences {
+        if let Some(before) = before.get(&o.id) {
             o.base_transform.get_or_insert(*before);
         }
     }
     for cj in &captured {
         if let Some(j) = doc.assembly.joints.iter_mut().find(|j| j.id == cj.joint) {
             if j.base_values.is_none() {
-                j.base_values = Some(cj.values.clone());
-                j.base_exprs = cj.exprs.clone();
+                let (values, exprs) = bases.remove(&cj.joint).unwrap_or_else(|| (cj.values.clone(), cj.exprs.clone()));
+                j.base_values = Some(values);
+                j.base_exprs = exprs;
             }
             j.captured = Some(cj.values.clone());
         }
     }
     let at = doc.marker.map_or(doc.features.len(), |m| m.min(doc.features.len()));
-    let previous = at.checked_sub(1).and_then(|i| doc.features.get_mut(i)).filter(|f| !f.suppressed);
+    let previous = at.checked_sub(1).and_then(|i| doc.features.get_mut(i)).filter(|f| !f.suppressed && !going.contains(&f.id));
     let marker = match previous {
         Some(Feature { id, kind: FeatureKind::CapturePosition { moves: had, joints: had_joints }, param_names, .. }) => {
             // Each move's input names go with it, so a move the marker takes is named below and
             // the moves it had keep theirs.
             let mut names = names_by_move(had, param_names);
+            let mut places = move_places(had);
             for (step, (occurrence, before)) in steps.into_iter().zip(moved) {
                 if let Some(step) = step {
-                    merge_move(had, &mut names, step, *occurrence, before, &vals);
+                    merge_move(had, &mut names, &mut places, step, *occurrence, before, &vals);
                 }
             }
             for cj in captured {
@@ -2647,14 +3092,7 @@ pub(crate) fn capture_now(s: &mut Session, moved: &[(u64, Mat)], joints: &[u64],
                     None => had_joints.push(cj),
                 }
             }
-            *param_names = had
-                .iter()
-                .zip(names)
-                .flat_map(|(m, mut n)| {
-                    n.resize(move_inputs(m), String::new());
-                    n
-                })
-                .collect();
+            *param_names = names_of_moves(had, names);
             let id = *id;
             doc.name_feature_inputs(id);
             id
@@ -2677,18 +3115,30 @@ pub(crate) fn capture_now(s: &mut Session, moved: &[(u64, Mat)], joints: &[u64],
     Ok(Some(marker))
 }
 
-/// Add `step`, which moves `occurrence` on from `before`, to a marker's `moves`. When the marker
-/// already moves it, by plain moves in its own frame, the two become one move from where it stood
-/// before the marker: a drag of many small steps records one move.
+/// Where in a marker's `moves` each occurrence is moved, so that a step of thousands of parts finds
+/// them without searching.
+fn move_places(moves: &[CapturedOccurrenceMove]) -> HashMap<u64, Vec<usize>> {
+    let mut places: HashMap<u64, Vec<usize>> = HashMap::new();
+    for (i, m) in moves.iter().enumerate() {
+        places.entry(m.occurrence).or_default().push(i);
+    }
+    places
+}
+
+/// Add `step`, which moves `occurrence` on from `before`, to a marker's `moves`, whose `places` are
+/// kept up to date. When the marker already moves it, by plain moves in its own frame, the two
+/// become one move from where it stood before the marker: a drag of many small steps records one move.
 fn merge_move(
     moves: &mut Vec<CapturedOccurrenceMove>,
     names: &mut Vec<Vec<String>>,
+    places: &mut HashMap<u64, Vec<usize>>,
     step: CapturedOccurrenceMove,
     occurrence: u64,
     before: &Mat,
     vals: &BTreeMap<String, solidcraft_doc::expr::Value>,
 ) {
-    let mine: Vec<&CapturedOccurrenceMove> = moves.iter().filter(|m| m.occurrence == occurrence).collect();
+    let at = places.get(&occurrence).cloned().unwrap_or_default();
+    let mine: Vec<&CapturedOccurrenceMove> = at.iter().filter_map(|&i| moves.get(i)).collect();
     let plain = !mine.is_empty() && mine.iter().all(|m| m.space == MoveSpace::Local && m.path.is_none());
     // The marker's moves of it, as one delta (each applies on top of the one before).
     let earlier = plain
@@ -2699,26 +3149,55 @@ fn merge_move(
         let now = solidcraft_doc::mat_mul(&step.eval_delta(vals).ok()?, before);
         crate::occurrences::captured_delta_move(occurrence, &start, &now)
     });
-    match joined {
-        Some(one) => {
-            let at = moves.iter().position(|m| m.occurrence == occurrence).unwrap_or(moves.len());
-            // The joined move keeps the names of the first of the moves it replaces.
-            let kept = names.get(at).cloned().unwrap_or_default();
-            *names = std::mem::take(names).into_iter().zip(moves.iter()).filter(|(_, m)| m.occurrence != occurrence).map(|(n, _)| n).collect();
-            moves.retain(|m| m.occurrence != occurrence);
-            moves.insert(at.min(moves.len()), one);
-            names.insert(at.min(names.len()), kept);
+    match (joined, at.as_slice()) {
+        // The joined move takes the place, and keeps the names, of the first of the moves it replaces.
+        (Some(one), &[first, ref rest @ ..]) => {
+            if let Some(slot) = moves.get_mut(first) {
+                *slot = one;
+            }
+            if !rest.is_empty() {
+                for &i in rest.iter().rev() {
+                    moves.remove(i);
+                    if i < names.len() {
+                        names.remove(i);
+                    }
+                }
+                *places = move_places(moves);
+            }
         }
-        None => {
+        _ => {
+            places.entry(occurrence).or_default().push(moves.len());
             moves.push(step);
             names.push(Vec::new());
         }
     }
 }
 
+/// Whether a captured move has an expression, not only numbers.
+fn is_typed(m: &CapturedOccurrenceMove) -> bool {
+    m.translate.iter().chain(m.origin.iter().flatten()).chain(&m.angle).any(|e| !solidcraft_doc::expr::is_literal(e))
+}
+
 /// How many inputs (named values) one captured move has.
 fn move_inputs(m: &CapturedOccurrenceMove) -> usize {
+    if m.origin.is_none() && m.angle.is_none() {
+        // The three lengths of its translation, as every move made by joints has: thousands of
+        // parts are counted on each step of a drag.
+        return m.translate.len();
+    }
     FeatureKind::CapturePosition { moves: vec![m.clone()], joints: Vec::new() }.inputs().len()
+}
+
+/// The input names of a Capture Position with `moves`, put together again from `names`, each move's.
+fn names_of_moves(moves: &[CapturedOccurrenceMove], names: Vec<Vec<String>>) -> Vec<String> {
+    moves
+        .iter()
+        .zip(names)
+        .flat_map(|(m, mut n)| {
+            n.resize(move_inputs(m), String::new());
+            n
+        })
+        .collect()
 }
 
 /// A Capture Position's input names split by the move they belong to (its joints have none),

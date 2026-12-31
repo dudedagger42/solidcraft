@@ -2242,3 +2242,144 @@ pub(crate) fn captured_move_from_delta(
         path,
     }
 }
+
+/// What drives and drags of joints moved since the last Capture Position: each joint's values and
+/// expressions from before (what this derefs to), and where each part stood.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct JointBases {
+    joints: std::collections::BTreeMap<u64, (Vec<f64>, Vec<Option<String>>)>,
+    /// By occurrence. Read through [`JointBases::starts`], which leaves out what no longer holds.
+    pub(crate) parts: std::collections::BTreeMap<u64, DrivenPart>,
+    /// The joints as they were at the last drive.
+    placed_by: std::sync::Arc<Vec<solidcraft_doc::joints::Joint>>,
+}
+
+/// A part that drives moved.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct DrivenPart {
+    /// Its placement before the first of the drives that moved it.
+    from: Mat,
+    /// Its placement after the last of them.
+    to: Mat,
+    /// Whether it had a timeline start of its own (`base_transform`) then.
+    had_start: bool,
+}
+
+impl std::ops::Deref for JointBases {
+    type Target = std::collections::BTreeMap<u64, (Vec<f64>, Vec<Option<String>>)>;
+    fn deref(&self) -> &Self::Target {
+        &self.joints
+    }
+}
+
+impl std::ops::DerefMut for JointBases {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.joints
+    }
+}
+
+impl JointBases {
+    /// Where the parts of `doc` stood before the uncaptured drives that moved them. A part counts only
+    /// while nothing but those drives has a say in where it stands: it is where the last of them left
+    /// it, no Capture Position has come or gone for it, and the joints of its chain are the ones that
+    /// moved it. Anything else that moves it, or lets it go, makes where it is now its place.
+    pub(crate) fn starts(&self, doc: &solidcraft_doc::Document) -> std::collections::BTreeMap<u64, Mat> {
+        if self.parts.is_empty() {
+            return Default::default();
+        }
+        let now: std::collections::HashMap<u64, &solidcraft_doc::joints::Joint> = doc.assembly.joints.iter().map(|j| (j.id, j)).collect();
+        let changed: std::collections::BTreeSet<u64> =
+            self.placed_by.iter().filter(|was| !now.get(&was.id).is_some_and(|j| places_alike(was, j))).map(|was| was.id).collect();
+        let let_go = chain_of(doc, &self.placed_by, &changed).0;
+        doc.occurrences
+            .iter()
+            .filter(|o| !let_go.contains(&o.id))
+            .filter_map(|o| self.parts.get(&o.id).map(|part| (o, part)))
+            .filter(|(o, part)| part.had_start == o.base_transform.is_some() && !solidcraft_doc::joints::placement_moved(&part.to, &o.transform))
+            .map(|(o, part)| (o.id, part.from))
+            .collect()
+    }
+}
+
+/// The parts and joints of the chains that the joints `ids`, some of `joints`, belong to. A chain ends
+/// at the grounded parts, and a suppressed joint joins nothing.
+pub(crate) fn chain_of(
+    doc: &solidcraft_doc::Document,
+    joints: &[solidcraft_doc::joints::Joint],
+    ids: &std::collections::BTreeSet<u64>,
+) -> (std::collections::BTreeSet<u64>, std::collections::BTreeSet<u64>) {
+    let (mut parts, mut chain) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
+    if ids.is_empty() {
+        return (parts, chain);
+    }
+    let grounded: std::collections::BTreeSet<u64> = doc.occurrences.iter().filter(|o| o.grounded).map(|o| o.id).chain([0]).collect();
+    let mut on_part: std::collections::HashMap<u64, Vec<&solidcraft_doc::joints::Joint>> = std::collections::HashMap::new();
+    let mut next: Vec<u64> = Vec::new();
+    for j in joints.iter().filter(|j| !j.suppressed) {
+        for part in [j.a.part(), j.b.part()].into_iter().filter(|part| !grounded.contains(part)) {
+            on_part.entry(part).or_default().push(j);
+            if ids.contains(&j.id) && parts.insert(part) {
+                next.push(part);
+            }
+        }
+    }
+    while let Some(part) = next.pop() {
+        for j in on_part.get(&part).into_iter().flatten() {
+            chain.insert(j.id);
+            for other in [j.a.part(), j.b.part()] {
+                if !grounded.contains(&other) && parts.insert(other) {
+                    next.push(other);
+                }
+            }
+        }
+    }
+    (parts, chain)
+}
+
+/// Whether two states of one joint differ at most in its values and what is captured of them.
+fn places_alike(a: &solidcraft_doc::joints::Joint, b: &solidcraft_doc::joints::Joint) -> bool {
+    a.kind == b.kind
+        && a.suppressed == b.suppressed
+        && a.flip == b.flip
+        && a.offset == b.offset
+        && a.offset_xy == b.offset_xy
+        && a.angle == b.angle
+        && a.constraint == b.constraint
+        && a.a == b.a
+        && a.b == b.b
+}
+
+impl Session {
+    /// Keep what the drive just made changed, for Capture Position: `before` is the design before it.
+    /// The parts it moved are taken from the design itself. Worked out later by turning the joints
+    /// back, a part joined on after the drive would seem to have moved as well (#43507).
+    pub(crate) fn keep_joint_bases(&mut self, before: &solidcraft_doc::Document) {
+        let bases = &mut self.pending_joint_bases;
+        let now: std::collections::HashMap<u64, &solidcraft_doc::joints::Joint> = self.doc.assembly.joints.iter().map(|j| (j.id, j)).collect();
+        for was in &before.assembly.joints {
+            if was.kind == solidcraft_doc::joints::JointKind::Rigid || (was.captured.is_some() && was.base_values.is_some()) {
+                continue;
+            }
+            let Some(j) = now.get(&was.id) else { continue };
+            let old_exprs = crate::normalize_joint_exprs(&was.exprs.values, was.kind.dofs().len());
+            if j.values != was.values || crate::normalize_joint_exprs(&j.exprs.values, j.kind.dofs().len()) != old_exprs {
+                bases.entry(was.id).or_insert_with(|| (was.values.clone(), old_exprs));
+            }
+        }
+        // A mirrored part follows the part it mirrors, whatever moved that: it has no move of its own.
+        let mirrored: std::collections::HashSet<u64> = self.doc.assembly.mirrors.iter().map(|m| m.occurrence).collect();
+        let starts = bases.starts(before);
+        bases.parts.retain(|id, _| starts.contains_key(id));
+        for (o, was) in self.doc.occurrences.iter().zip(&before.occurrences) {
+            if o.id == was.id && !mirrored.contains(&o.id) && solidcraft_doc::joints::placement_moved(&was.transform, &o.transform) {
+                let from = starts.get(&o.id).copied().unwrap_or(was.transform);
+                bases.parts.insert(o.id, DrivenPart { from, to: o.transform, had_start: o.base_transform.is_some() });
+            }
+        }
+        let joints = &self.doc.assembly.joints;
+        let same = bases.placed_by.len() == joints.len() && bases.placed_by.iter().zip(joints).all(|(a, b)| a.id == b.id && places_alike(a, b));
+        if !same {
+            bases.placed_by = std::sync::Arc::new(joints.clone());
+        }
+    }
+}

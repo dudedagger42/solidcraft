@@ -4752,9 +4752,13 @@ fn capture_position_joint_driven_20644_isolation_across_suppress_rollback_and_re
     let base_z = plane_z(&s, "PreArmTop");
 
     // Drive Rail by +20 mm and capture in timeline.
+    let arm = |s: &Session| s.doc.occurrences.iter().find(|o| o.id == arm_occ).unwrap().clone();
+    let stood = arm(&s).transform;
     run(&mut s, "joint.drive", json!({"joint": "Rail", "value": 20}));
     let cp1 = run(&mut s, "component.capture_position", json!({}))["feature"].as_u64().unwrap();
-    assert_eq!(s.doc.occurrences.iter().find(|o| o.id == arm_occ).unwrap().base_transform, None);
+    // The timeline starts with the arm where it stood before the drive (#43507).
+    let start = arm(&s).base_transform.expect("the arm has its timeline start");
+    assert!(!solidcraft_doc::joints::placement_moved(&start, &stood), "{start:?} vs {stood:?}");
 
     // #20644 isolation: pre-capture Plate cut and PreArmTop must keep pre-capture pose while CP1 is active.
     assert!((plate_vol(&s) - base_vol).abs() < 1e-4, "active CP1 leaked joint pose into pre-capture Plate: {} vs {base_vol}", plate_vol(&s));
@@ -5902,6 +5906,26 @@ fn a_view_moving_a_placement_by_a_hundredth_blocks_a_pattern_and_a_rounding_move
             assert!(e.contains("is shown in an exploded view"), "moved by {step}: {e}");
             assert_eq!(s.doc.occurrences.len(), count, "nothing placed");
         }
+    }
+}
+
+/// The inputs of a captured move, counted without making a feature of it, are those it has (#43507).
+#[test]
+fn a_captured_moves_inputs_are_counted_as_the_feature_has_them() {
+    let plain = solidcraft_doc::CapturedOccurrenceMove {
+        occurrence: 4,
+        space: solidcraft_doc::MoveSpace::Local,
+        translate: ["1".into(), "0".into(), "0".into()],
+        origin: None,
+        rotate_axis: None,
+        angle: None,
+        rotation: Some(solidcraft_doc::IDENTITY),
+        path: None,
+    };
+    let turned = solidcraft_doc::CapturedOccurrenceMove { rotate_axis: Some([0.0, 0.0, 1.0]), angle: Some("30 deg".into()), ..plain.clone() };
+    for m in [plain, turned] {
+        let kind = solidcraft_doc::FeatureKind::CapturePosition { moves: vec![m.clone()], joints: Vec::new() };
+        assert_eq!(super::move_inputs(&m), kind.inputs().len());
     }
 }
 

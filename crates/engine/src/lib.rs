@@ -1176,7 +1176,7 @@ pub struct Snapshot {
     /// The view shown last ([`Session::exploded_view`]), so Undo and Redo name the view they bring back.
     pub(crate) exploded_view: Option<u64>,
     pub(crate) pending_move_records: Vec<PendingMoveRecord>,
-    pub(crate) pending_joint_bases: std::collections::BTreeMap<u64, (Vec<f64>, Vec<Option<String>>)>,
+    pub(crate) pending_joint_bases: crate::occurrences::JointBases,
     pub(crate) last_capture_state:
         Option<(std::collections::BTreeMap<u64, solidcraft_doc::Mat>, std::collections::BTreeMap<u64, solidcraft_doc::CapturedJoint>)>,
     /// What was hidden or shown then (`browser.visibility`). It is saved with the design, so
@@ -1376,7 +1376,7 @@ pub(crate) struct SketchEntry {
     /// The view shown then ([`Session::exploded_view`]), so the step folded at Finish names it.
     pub(crate) exploded_view: Option<u64>,
     pub(crate) pending_move_records: Vec<PendingMoveRecord>,
-    pub(crate) pending_joint_bases: std::collections::BTreeMap<u64, (Vec<f64>, Vec<Option<String>>)>,
+    pub(crate) pending_joint_bases: crate::occurrences::JointBases,
     pub(crate) last_capture_state:
         Option<(std::collections::BTreeMap<u64, solidcraft_doc::Mat>, std::collections::BTreeMap<u64, solidcraft_doc::CapturedJoint>)>,
     pub(crate) visibility: Visibility,
@@ -2157,10 +2157,13 @@ pub struct Session {
     /// Chronological expression-preserving move records matching `pending_moves`.
     pub(crate) pending_move_records: Vec<PendingMoveRecord>,
     /// Pre-drive/reach baselines for non-rigid joints before any `CapturePosition` takes ownership.
-    pub(crate) pending_joint_bases: std::collections::BTreeMap<u64, (Vec<f64>, Vec<Option<String>>)>,
+    pub(crate) pending_joint_bases: crate::occurrences::JointBases,
     /// Last synced `CapturePosition` resolved state (`Model::resolved_occurrences/joints`), runtime only.
     pub(crate) last_capture_state:
         Option<(std::collections::BTreeMap<u64, solidcraft_doc::Mat>, std::collections::BTreeMap<u64, solidcraft_doc::CapturedJoint>)>,
+    /// The Capture Position steps that this command deletes or suppresses: a joint that goes with them
+    /// records no move into them, nor one of a part they move.
+    pub(crate) captures_going: std::collections::BTreeSet<u64>,
     /// The placements the exploded view (`explode.show`) put in `pending_moves` to be shown:
     /// display only. An entry of `pending_moves` still equal to its one here is the exploded view's,
     /// not a move of the design's, so the placements the design reports and Capture Position
@@ -2512,7 +2515,7 @@ pub(crate) struct Checkpoint {
     pub pending_moves: std::collections::BTreeMap<u64, solidcraft_doc::Mat>,
     exploded: std::collections::BTreeMap<u64, solidcraft_doc::Mat>,
     pub(crate) pending_move_records: Vec<PendingMoveRecord>,
-    pub(crate) pending_joint_bases: std::collections::BTreeMap<u64, (Vec<f64>, Vec<Option<String>>)>,
+    pub(crate) pending_joint_bases: crate::occurrences::JointBases,
     pub(crate) last_capture_state:
         Option<(std::collections::BTreeMap<u64, solidcraft_doc::Mat>, std::collections::BTreeMap<u64, solidcraft_doc::CapturedJoint>)>,
     pub visibility: Visibility,
@@ -3632,6 +3635,7 @@ impl Session {
             pending_move_records: Vec::new(),
             pending_joint_bases: Default::default(),
             last_capture_state: None,
+            captures_going: Default::default(),
             exploded: Default::default(),
             exploded_view: None,
             pending_poses: None,
@@ -8489,6 +8493,7 @@ impl Session {
             pending_move_records: self.pending_move_records.clone(),
             pending_joint_bases: self.pending_joint_bases.clone(),
             last_capture_state: self.last_capture_state.clone(),
+            captures_going: Default::default(),
             exploded: self.exploded.clone(),
             exploded_view: self.exploded_view,
             // A copy solves and shows its own design, not the poses this one only shows.
@@ -8806,6 +8811,7 @@ impl Session {
             pending_move_records: Vec::new(),
             pending_joint_bases: Default::default(),
             last_capture_state: None,
+            captures_going: Default::default(),
             exploded: Default::default(),
             exploded_view: None,
             pending_poses: None,
