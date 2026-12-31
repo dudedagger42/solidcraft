@@ -585,6 +585,31 @@ fn failures_context(app: &SolveApp, home: Option<&str>) -> String {
     }
 }
 
+/// The technical details of a build with its own issues page ([`OWN_ISSUES`]), where every report is
+/// public and comes from people who try something out: kinds and counts only. No names, values,
+/// messages, errors or paths of the design; the person writes those if they want them there.
+fn names_nothing_private(app: &SolveApp, dialog: Option<&dialogs::Dialog>) -> String {
+    let command = dialog
+        .and_then(|d| dialogs::apply_commands(app, d).ok())
+        .and_then(|commands| commands.last().and_then(|(id, _)| solidcraft_engine::find_command(id)).map(|spec| spec.id));
+    let failing: Vec<&str> = app
+        .session
+        .doc
+        .features
+        .iter()
+        .filter(|f| app.session.model.result(f.id).is_some_and(|r| r.error.is_some()))
+        .take(REPORT_FAILURES)
+        .map(|f| f.kind.type_name())
+        .collect();
+    let environment = help::diagnostics(app).replacen(&format!("\nDesign: {} (", app.session.doc.name), "\nDesign: (", 1);
+    format!(
+        "## Operation context\nCommand: {}\nFailing features: {}\n\n## Environment\n{}\n",
+        command.unwrap_or("none open"),
+        if failing.is_empty() { "none".to_string() } else { failing.join(", ") },
+        block(&limited(&environment, 2000)),
+    )
+}
+
 /// Read-only context excludes whole documents, sketch geometry and imported file contents.
 pub fn draft_for(app: &SolveApp, dialog: Option<&dialogs::Dialog>, error: Option<&str>) -> Draft {
     let mut context = String::new();
@@ -641,6 +666,9 @@ pub fn draft_for(app: &SolveApp, dialog: Option<&dialogs::Dialog>, error: Option
         app.session.revision,
         block(&debug(&app.cam, 1500))
     );
+    if OWN_ISSUES.is_some() {
+        body = names_nothing_private(app, dialog);
+    }
     if body.len() > MAX_BODY {
         truncate(&mut body, MAX_BODY - 32);
         body.push_str("\n[report context truncated]\n");
@@ -3895,6 +3923,25 @@ mod tests {
         assert_eq!(own_issues(Some("")), None);
         assert_eq!(own_issues(Some("https://github.com/someone/fork/issues/new")), Some("https://github.com/someone/fork/issues/new"));
         assert!(draft_url("t", "b").0.starts_with(OWN_ISSUES.unwrap_or("https://github.com/tangency-labs/solidcraft/issues/new")));
+    }
+
+    #[test]
+    fn the_details_for_a_builds_own_issues_page_name_nothing_of_the_design() {
+        let mut app = failing_sample();
+        let private = "PrivateCustomerPart";
+        app.session.doc.name = private.into();
+        for feature in &mut app.session.doc.features {
+            feature.name = private.into();
+        }
+        for result in &mut app.session.model.results {
+            result.error = Some(format!("could not read D:/{private}/part.step"));
+        }
+        app.messages.push(&format!("Opened D:/{private}/part.sc"), false, crate::now_ms());
+        let dialog = app.dialog.clone();
+        assert!(draft_for(&app, dialog.as_ref(), None).body.contains(private) || OWN_ISSUES.is_some(), "the sample holds the name");
+        let details = names_nothing_private(&app, dialog.as_ref());
+        assert!(!details.contains(private), "{details}");
+        assert!(details.contains("SolidCraft ") && details.contains("Design: (") && !details.contains("Failing features: none"), "{details}");
     }
 
     #[test]
