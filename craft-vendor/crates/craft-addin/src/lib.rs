@@ -55,7 +55,7 @@ pub mod node;
 use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
@@ -156,6 +156,20 @@ pub fn stopped() -> Failure {
     core::Code::Cancelled.failure("Stopped; nothing was kept.")
 }
 
+/// Whether the host keeps [`node::person_only`] actions to the person at the computer. To one that
+/// does not they go out disabled; ask here, in [`App::on_ready`], to say why in your own words and to
+/// refuse what they would have done.
+pub fn person_only(ready: &Ready) -> bool {
+    ui_minor(ready) >= ui::PERSON_ONLY_SINCE
+}
+
+/// The minor of `ui@0` the host granted; 0 without `ui`.
+fn ui_minor(ready: &Ready) -> u32 {
+    ready.capabilities.iter().find(|c| c.name == ui::NAME && c.major == ui::MAJOR).map_or(0, |c| c.minor)
+}
+
+const NOT_PERSON_ONLY: &str = "This needs a newer version of the program it is shown in: this one cannot tell your click from a script's.";
+
 /// The capability versions this SDK serves, for fake hosts and tests.
 pub fn sdk_capabilities() -> Vec<CapabilityVersion> {
     vec![
@@ -211,6 +225,8 @@ struct Shared {
     writer: Arc<Mutex<Writer>>,
     cancels: Cancels,
     seq: Arc<AtomicU64>,
+    /// The minor of `ui@0` the host granted.
+    ui_minor: Arc<AtomicU32>,
 }
 
 fn send_via(writer: &Mutex<Writer>, env: &Envelope) {
@@ -240,6 +256,14 @@ impl Shared {
 
     fn next_seq(&self) -> u64 {
         self.seq.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// A module's tree for this host.
+    fn snapshot(&self, module: String, mut root: Value) -> Snapshot {
+        if self.ui_minor.load(Ordering::SeqCst) < ui::PERSON_ONLY_SINCE {
+            ui::without_person_only(&mut root, NOT_PERSON_ONLY);
+        }
+        Snapshot { module, instance: 1, seq: self.next_seq(), root }
     }
 }
 
@@ -295,7 +319,7 @@ impl Context {
 
     /// Pushes a module's new tree without waiting for the host to ask (progress, a result).
     pub fn snapshot(&self, module: &str, root: Value) {
-        let s = Snapshot { module: module.to_owned(), instance: 1, seq: self.shared.next_seq(), root };
+        let s = self.shared.snapshot(module.to_owned(), root);
         self.shared.send(&Envelope::notify(ui::SNAPSHOT, &s));
     }
 }
@@ -346,6 +370,7 @@ fn run_with_auth(
         writer: Arc::new(Mutex::new(Writer { outbox: Outbox::new(Limits::default()), out: Box::new(output) })),
         cancels: Cancels::default(),
         seq: Arc::new(AtomicU64::new(0)),
+        ui_minor: Arc::new(AtomicU32::new(0)),
     };
     let (tx, rx) = mpsc::channel();
     // The reader gets only the cancel set: holding the writer would keep stdout open after serve ends.
@@ -537,6 +562,7 @@ fn serve_loop(addin: &mut dyn Addin, shared: &Shared, rx: &Receiver<Input>, toke
                         }
                     }
                     ready = true;
+                    shared.ui_minor.store(ui_minor(&r), Ordering::SeqCst);
                     addin.ready(&r);
                     Ok(json!({}))
                 }
@@ -612,7 +638,7 @@ fn dispatch(addin: &mut dyn Addin, cx: &Context, env: &Envelope, method: &str) -
         ui::DESCRIBE => {
             let d: ui::Describe = env.params()?;
             let root = addin.describe(&d.module).ok_or_else(|| unknown_module(&d.module))?;
-            Ok(to_json(&Snapshot { module: d.module, instance: 1, seq: cx.shared.next_seq(), root }))
+            Ok(to_json(&cx.shared.snapshot(d.module, root)))
         }
         ui::INTENT => {
             let i: ui::Intent = env.params()?;
@@ -622,7 +648,7 @@ fn dispatch(addin: &mut dyn Addin, cx: &Context, env: &Envelope, method: &str) -
             addin.intent(cx, &i.module, &i.node, &i.act, &i.phase)?;
             push_modules(addin, cx, Some(&i.module));
             let root = addin.describe(&i.module).ok_or_else(|| unknown_module(&i.module))?;
-            let snapshot = Snapshot { module: i.module, instance: 1, seq: cx.shared.next_seq(), root };
+            let snapshot = cx.shared.snapshot(i.module, root);
             Ok(to_json(&Applied { through_seq: i.seq, snapshot: Some(snapshot) }))
         }
         workspace::LIST => {
@@ -715,8 +741,11 @@ mod tests {
             vec![ModuleDecl { id: "greeter.panel".into(), title: "Greeter".into(), role: "tool_panel".into() }]
         }
         fn describe(&self, module: &str) -> Option<Value> {
-            (module == "greeter.panel")
-                .then(|| node::section(module, None, vec![node::readout("greeter.panel/n", "Greeted", &self.greeted.to_string())]))
+            (module == "greeter.panel").then(|| {
+                let greeted = node::readout("greeter.panel/n", "Greeted", &self.greeted.to_string());
+                let sign = node::person_only(node::action("greeter.panel/sign", "Sign", "greeter.sign", None));
+                node::section(module, None, vec![greeted, sign])
+            })
         }
         fn intent(&mut self, _: &Context, _: &str, node: &str, act: &Value, _: &str) -> Result<(), Failure> {
             if node == "greeter.panel/n" && node::is_activate(act) {
@@ -800,11 +829,14 @@ mod tests {
             }
         }
         fn handshake(&mut self) -> AddinHello {
+            self.handshake_with(sdk_capabilities())
+        }
+        fn handshake_with(&mut self, offers: Vec<CapabilityVersion>) -> AddinHello {
             let hello = HostHello {
                 framing: 1,
                 host: Product { id: "test-host".into(), name: "Test".into(), version: "0".into() },
                 platform: core::Platform { os: "windows".into(), arch: "x86_64".into() },
-                offers: sdk_capabilities(),
+                offers,
                 limits: Limits::default(),
                 auth: None,
             };
@@ -839,6 +871,22 @@ mod tests {
 
         assert_eq!(c.ok(core::SHUTDOWN, json!({})), json!({}));
         assert_eq!(c.from.next_event().unwrap(), None);
+    }
+
+    /// A host that cannot keep a script off such a button never gets it as one that works.
+    #[test]
+    fn a_person_only_action_is_off_in_an_older_host() {
+        for (minor, works) in [(ui::PERSON_ONLY_SINCE, true), (ui::PERSON_ONLY_SINCE - 1, false)] {
+            let mut offers = sdk_capabilities();
+            offers.iter_mut().filter(|c| c.name == ui::NAME).for_each(|c| c.minor = minor);
+            assert_eq!(person_only(&Ready { capabilities: offers.clone(), absent: vec![], auth: None }), works);
+            let mut c = Client::start();
+            c.handshake_with(offers);
+            let s: Snapshot = serde_json::from_value(c.ok(ui::DESCRIBE, json!({"module": "greeter.panel"}))).unwrap();
+            let sign = s.root.pointer("/kind/group/children/1/kind/action").unwrap();
+            assert_eq!(sign.get("person_only").is_some(), works, "{sign}");
+            assert_eq!(sign["availability"] == "enabled", works, "{sign}");
+        }
     }
 
     #[test]

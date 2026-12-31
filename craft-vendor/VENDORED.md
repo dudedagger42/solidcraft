@@ -34,8 +34,11 @@ lacks, set the rev above, then run the tests above and build SolidCraft with `--
 - `Cargo.toml`: `rust-version` 1.100, SolidCraft's own (upstream says 1.95). The edition is 2024 in both.
 - `ui@0.2`: `collection` is in the wire profile (`craft-channel/src/ui.rs`, both copies of the ui schema, two
   fixtures), read-only with row selection and folding as intents; `craft-addin/src/node.rs` builds lists, trees and
-  tables and reads those intents. The testkit's manifests ask for minor 2. An add-in built with this SDK asks for
-  `ui@0.2`, so its `addin.json` must list that minor and an older host refuses it.
+  tables and reads those intents.
 - `overlay@0.1`: move sets (`overlay.show_moves`, `overlay.outdated`; `craft-channel/src/overlay.rs`, both copies of the
   schema, four fixtures, `Context::show_moves`, the direction table in `xtask/src/protocol_doc.rs`).
 - `design`: `Body::from_mesh` builds the wire body from a host's own arrays (`craft-channel/src/design.rs`).
+- `ui@0.3`: `person_only` on an action (`craft-channel/src/ui.rs`, both copies of the ui schema, two fixtures,
+  `node::person_only`, `craft_addin::person_only`). The host sends such an action only for the person's own input. The
+  SDK sends it disabled to a host that granted a lower minor. The testkit's manifests ask for minor 3, and so must the
+  `addin.json` of an add-in built with this SDK. That does not keep it out of an older host: the lower minor is granted.

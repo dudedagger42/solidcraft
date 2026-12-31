@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "craft:capability/ui/0",
   "title": "ui@0 (draft)",
-  "description": "Add-in panels drawn by the host. Draft: major 0 is not frozen. A module tree is a solidcraft-ui-intent Node (SolidCraft v0.58.0) using only the kinds group, text, readout, action, action_set, separator, value, collection, notice, progress; the host validates it with ui-intent itself. A collection (list, tree or table, since minor 2) is read-only: all of its rows are in the window, nothing is reordered or dragged, and neither rows nor the selection carry actions; the user selects and expands rows.",
-  "x-craft": { "capability": "ui", "major": 0, "minor": 2 },
+  "description": "Add-in panels drawn by the host. Draft: major 0 is not frozen. A module tree is a solidcraft-ui-intent Node (SolidCraft v0.58.0) using only the kinds group, text, readout, action, action_set, separator, value, collection, notice, progress; the host validates it with ui-intent itself. A collection (list, tree or table, since minor 2) is read-only: all of its rows are in the window, nothing is reordered or dragged, and neither rows nor the selection carry actions; the user selects and expands rows. An action may be person_only (since minor 3, see Action).",
+  "x-craft": { "capability": "ui", "major": 0, "minor": 3 },
   "oneOf": [
     { "$ref": "#/$defs/ModulesRequest" },
     { "$ref": "#/$defs/DescribeRequest" },
@@ -64,6 +64,11 @@
         "seq": { "type": "integer", "minimum": 0 },
         "root": { "type": "object" }
       }
+    },
+    "Action": {
+      "description": "What an action node may have beside ui-intent's own fields. person_only (default false, since minor 3): the host sends its activate only for input of the person at the computer, never for input that a script, an agent or another program asked the host to make. To a host that granted a lower minor the add-in sends the action disabled and without this field.",
+      "type": "object",
+      "properties": { "person_only": { "type": "boolean" } }
     },
     "Intent": {
       "type": "object",

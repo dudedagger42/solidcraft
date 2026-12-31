@@ -1,0 +1,1 @@
+{"label": {"user": "Post now"}, "icon": null, "action": {"command": {"id": "echo.post", "params": null}}, "availability": "enabled", "checked": null, "pressed": false, "busy": false, "help": null, "shortcut": null, "person_only": "yes"}

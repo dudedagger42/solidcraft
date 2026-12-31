@@ -46,6 +46,16 @@ pub fn action(id: &str, label: &str, command: &str, disabled: Option<&str>) -> V
     )
 }
 
+/// Keeps an [`action`] to the person at the computer: the host does not send it on for a click or
+/// key that a script or an agent made. For what must not happen without the user. A host that cannot
+/// tell the two apart gets it disabled; [`crate::person_only`] says so in time to explain it.
+pub fn person_only(mut action: Value) -> Value {
+    if let Some(fields) = action.pointer_mut("/kind/action").and_then(Value::as_object_mut) {
+        fields.insert("person_only".into(), json!(true));
+    }
+    action
+}
+
 fn value(id: &str, label: &str, ty: Value, data: Value, revision: u64) -> Value {
     node(
         id,
@@ -216,6 +226,7 @@ mod tests {
                 readout("m/r", "Peak", "213 MPa"),
                 separator("m/s"),
                 action("m/a", "Run", "demo.run", None),
+                person_only(action("m/x", "Post now", "demo.post", None)),
                 action("m/d", "Stop", "demo.stop", Some("Nothing is running.")),
                 text_field("m/t", "Name", "x", 1),
                 number_field("m/n", "Force", 10.0, Some("N"), Some(0.0), None, 1),

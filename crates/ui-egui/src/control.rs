@@ -23,7 +23,8 @@
 //! - `ui.start {command}`: like clicking the toolbar button (starts tools/dialogs)
 //! - `ui.click {x, y, button?, shift?}`, `ui.move {x, y}`: real
 //!   pointer input in screen points; `ui.scroll {x, y, delta}`: mouse-wheel input in
-//!   points (zooms); `ui.key {key, cmd?, shift?}`, `ui.text {text}`
+//!   points (zooms); `ui.key {key, cmd?, shift?}`, `ui.text {text}`. A press on an add-in's button that
+//!   only the person at the computer may use is refused with that reason;
 //! - `ui.screenshot {path?}`: PNG of the window; `ui.render {path, width?, height?, grid?, axes?, threads?, labels?}`:
 //!   render of the model with the current camera, drawn on the app's GPU device, or by the CPU
 //!   rasterizer in the web app and where the device cannot draw it (the reply's `renderer` names
@@ -1459,6 +1460,9 @@ fn run_request(app: &mut SolveApp, ctx: &egui::Context, req: &ControlRequest) ->
                 {
                     return err(format!("ui.intent: an intent runs {c}, which changes the active design; send it through engine.execute"));
                 }
+                if let Some(why) = crate::addins::refuse_intents(app, &p) {
+                    return err(why);
+                }
                 return match app.post_module_intents(ctx, &p, req.reply.clone()) {
                     Ok(()) => {
                         // A caller with folders is authorised against this design and scope only:
@@ -1702,8 +1706,8 @@ fn dispatch(app: &mut SolveApp, ctx: &egui::Context, method: &str, p: &Value, in
         "ui.palette" => ui_palette(app, p),
         "ui.start" => with(p, |q| ui_start(app, q)),
         "ui.move" => with(p, |q| ui_move(app, q)),
-        "ui.click" => with(p, |q| ui_click(app, q)),
-        "ui.drag" => with(p, |q| ui_drag(app, q)),
+        "ui.click" => with(p, |q| ui_click(app, ctx, q)),
+        "ui.drag" => with(p, |q| ui_drag(app, ctx, q)),
         "ui.editFeature" => with(p, |q| ui_edit_feature(app, q)),
         "ui.editFolder" => ui_edit_folder(app, p),
         "ui.selection" => ui_selection(app),
@@ -1726,6 +1730,11 @@ fn dispatch(app: &mut SolveApp, ctx: &egui::Context, method: &str, p: &Value, in
             // The agent at work: its hidden pointer shows again (`agent_cursor`).
             app.agent.acted(app.now);
             let (key, modifiers, pressed) = (q.key.0, q.modifiers(), q.pressed);
+            if matches!(key, egui::Key::Enter | egui::Key::Space)
+                && let Some(why) = crate::addins::refuse_script(app, ctx, None)
+            {
+                return err(why);
+            }
             app.synthetic.push(egui::Event::ModifiersChanged(modifiers));
             if pressed != Some(false) {
                 app.synthetic.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
@@ -2377,8 +2386,11 @@ fn ui_move(app: &mut SolveApp, q: params::Move) -> Outcome {
 }
 
 /// `ui.click {x, y, button?, shift?, ctrl?, alt?, double?}`: a click there.
-fn ui_click(app: &mut SolveApp, q: params::Click) -> Outcome {
+fn ui_click(app: &mut SolveApp, ctx: &egui::Context, q: params::Click) -> Outcome {
     let (pos, button, modifiers) = (q.at.0, q.button.egui(), q.mods.press());
+    if let Some(why) = crate::addins::refuse_script(app, ctx, Some(pos)) {
+        return err(why);
+    }
     app.synthetic.push(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
     app.synthetic.push(egui::Event::PointerMoved(pos));
     // `double: true` sends two clicks. Their events reach egui one a frame, on queued input's own 60 Hz
@@ -2391,9 +2403,14 @@ fn ui_click(app: &mut SolveApp, q: params::Click) -> Outcome {
 }
 
 /// `ui.drag {x0, y0, x1, y1, button?, steps?, hold?, hold_end?, via?}`: press, move, release.
-fn ui_drag(app: &mut SolveApp, q: params::Drag) -> Outcome {
+fn ui_drag(app: &mut SolveApp, ctx: &egui::Context, q: params::Drag) -> Outcome {
     let (button, modifiers) = (q.button.egui(), q.mods.press());
     let (a, z) = (egui::pos2(q.x0 as f32, q.y0 as f32), egui::pos2(q.x1 as f32, q.y1 as f32));
+    // Pressed and let go on one button, a drag is a click.
+    let refused = |at| crate::addins::refuse_script(app, ctx, Some(at));
+    if let Some(why) = refused(a).and_then(|_| refused(z)) {
+        return err(why);
+    }
     // Positioning precedes the press by a frame: it is not a modifier-only gesture.
     app.synthetic.push(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
     app.synthetic.push(egui::Event::PointerMoved(a));

@@ -45,6 +45,12 @@ impl PresentationState {
         self.modules.get(module)?.visible_rows.get(collection).cloned()
     }
 
+    /// The control last drawn for a node that can be used, to ask egui where it is and whether it
+    /// has the keyboard.
+    pub fn control(&self, module: &ModuleId, node: &NodeId) -> Option<egui::Id> {
+        self.modules.get(module)?.widgets.get(node).copied()
+    }
+
     pub(super) fn module(&mut self, id: &ModuleId, epoch: u64) -> (&mut ModuleState, &mut Option<(InstanceEpoch, NodeId)>) {
         let state = self.modules.entry(id.clone()).or_default();
         if state.epoch != epoch {

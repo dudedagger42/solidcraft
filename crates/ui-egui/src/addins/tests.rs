@@ -30,6 +30,8 @@ struct Echo {
     /// The body it was sent last, and what it heard of its moves.
     body: Option<(String, u64)>,
     outdated: Option<bool>,
+    /// How often "Post now" was pressed.
+    posted: u32,
 }
 
 fn parts(echo: &Echo) -> Value {
@@ -37,7 +39,9 @@ fn parts(echo: &Echo) -> Value {
     let rows = vec![row("echo.parts/list/pin", "Pin"), row("echo.parts/list/plate", "Plate")];
     let picked = node::body("echo.parts/picked", &format!("picked {}", echo.picked));
     let design = node::body("echo.parts/design", &format!("body {:?} outdated {:?}", echo.body, echo.outdated));
-    node::section("echo.parts", None, vec![picked, design, node::list("echo.parts/list", rows)])
+    let posted = node::body("echo.parts/posted", &format!("posted {}", echo.posted));
+    let post = node::person_only(node::action("echo.parts/post", "Post now", "echo.post", None));
+    node::section("echo.parts", None, vec![posted, post, picked, design, node::list("echo.parts/list", rows)])
 }
 
 /// A setup's moves over the body it knows: a rapid of 100 mm and a cut.
@@ -81,7 +85,8 @@ fn echo() -> App<Echo> {
         })
         .panel("echo.parts", "Parts", "tool_panel", parts)
         .panel("other.parts", "Not its own", "tool_panel", |_: &Echo| node::body("other.parts", "never shown"))
-        .on_intent(|echo: &mut Echo, _: &Context, _: &str, _: &str, act: &Value, _: &str| {
+        .on_intent(|echo: &mut Echo, _: &Context, _: &str, id: &str, act: &Value, _: &str| {
+            echo.posted += u32::from(id == "echo.parts/post" && node::is_activate(act));
             if let Some((rows, node::SelectMode::Replace)) = node::selection(act) {
                 echo.picked = rows.first().copied().unwrap_or_default().to_owned();
             }
@@ -525,6 +530,7 @@ fn sdk_trees_are_valid_ui_intent_nodes() {
             node::readout("echo.panel/r", "Peak", "213 MPa"),
             node::separator("echo.panel/s"),
             node::action("echo.panel/a", "Run", "echo.run", None),
+            node::person_only(node::action("echo.panel/x", "Post now", "echo.post", None)),
             node::action("echo.panel/d", "Stop", "echo.stop", Some("Nothing is running.")),
             node::text_field("echo.panel/t", "Name", "x", 1),
             node::number_field("echo.panel/n", "Force", 10.0, Some("N"), Some(0.0), None, 1),
@@ -537,6 +543,9 @@ fn sdk_trees_are_valid_ui_intent_nodes() {
         ],
     );
     wire::check_tree(m, &tree).unwrap();
+    // The host's own field: without it the tree is a plain node.
+    let mut tree = tree;
+    assert_eq!(wire::take_person_only(&mut tree), ["echo.panel/x"]);
     let root: Node = serde_json::from_value(tree).unwrap();
     if let Err(errors) = crate::ui_intent::validate(&root) {
         panic!("{errors:?}");
@@ -649,4 +658,115 @@ fn a_picked_face_is_sent_with_the_exact_normal_out_of_the_body() {
         assert!((away - 5.0).abs() < 1e-9, "{point:?}");
     }
     assert!(design::point_on_face(&world, &("Nothing".into(), 0, [0.0; 3])).is_none());
+}
+
+/// A window with the echo add-in's panel docked, its "Post now" drawn.
+fn echo_docked(name: &str) -> (Harness, PathBuf) {
+    crate::i18n::install();
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    h.call("ui.resize", json!({"width": 1600, "height": 1000}));
+    let root = install_three(&mut h, name);
+    let found = &mut h.app.addins.found[0];
+    let manifest = found.manifest.as_mut().unwrap();
+    (manifest.id, manifest.name) = ("echo".into(), "Echo".into());
+    let parts = json!([{"id": "parts", "name": "Parts", "ribbon": [], "panels": [{"module": "echo.parts", "zone": "left"}]}]);
+    manifest.workspaces = serde_json::from_value(parts).unwrap();
+    adopt_echo(&mut h);
+    crate::workspace::enter(&mut h.app, "addin:echo/parts").unwrap();
+    pump(&mut h, |h| module_tree(h, "echo.parts").to_string().contains("posted 0"));
+    h.frames(3);
+    (h, root)
+}
+
+/// Frames with no input, so that a press that was let through would have been answered.
+fn posted(h: &mut Harness) -> u64 {
+    for _ in 0..20 {
+        h.frames(1);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let tree = module_tree(h, "echo.parts").to_string();
+    let count = tree.split("posted ").nth(1).and_then(|rest| rest.split('"').next()).and_then(|n| n.parse().ok());
+    count.unwrap_or_else(|| panic!("{tree}"))
+}
+
+/// "Post now" is the person's alone: a script's click, key, drag or intent does nothing and is told
+/// so, and a click or key of the window works.
+#[test]
+fn a_person_only_button_is_pressed_by_the_person_and_not_by_a_script() {
+    const WHY: &str = "This button needs a click from the person at the computer.";
+    const POST: &str = "intent:echo.parts/post";
+    let (mut h, root) = echo_docked("person");
+    let at = rect_of(POST).expect("Post now is drawn").center();
+    let refused = |reply: Value| assert_eq!((reply["ok"].as_bool(), reply["error"].as_str()), (Some(false), Some(WHY)), "{reply}");
+    refused(h.call("ui.click", json!({"x": at.x, "y": at.y})));
+    refused(h.call("ui.drag", json!({"x0": at.x, "y0": at.y, "x1": at.x + 1.0, "y1": at.y})));
+    assert!(h.app.synthetic.is_empty(), "refused before it was input");
+    let instance = json!({"module": "echo.parts", "instance": h.app.addins.starts});
+    let intent = json!({"node": "echo.parts/post", "instance": instance, "act": "activate", "phase": "commit"});
+    refused(h.call_queued("ui.intent", intent.clone()).0);
+    refused(h.call_queued("ui.intent", json!({"intents": [intent]})).0);
+    // Past that check, as queued input that lands on the button only later.
+    let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    h.app.synthetic.extend([egui::Event::PointerMoved(at), button(true), button(false)]);
+    h.frames(5);
+    assert_eq!(h.app.status.as_ref().map(|s| s.0.as_str()), Some(WHY));
+    assert_eq!(posted(&mut h), 0, "nothing was sent to the add-in");
+    // Any other place is still a script's to click.
+    let row = rect_of("intent:echo.parts/list/plate").map_or(egui::pos2(at.x, at.y + 200.0), |r| r.center());
+    assert_eq!(h.call("ui.click", json!({"x": row.x, "y": row.y}))["ok"], true);
+
+    // The window's own input.
+    h.frame_with(vec![egui::Event::PointerMoved(at)]);
+    h.frame_with(vec![button(true)]);
+    h.frame_with(vec![button(false)]);
+    assert_eq!(posted(&mut h), 1);
+
+    // The same with the keyboard on it.
+    let id = {
+        let bridge = h.app.addins.bridge.0.borrow();
+        let view = &bridge.views["echo.parts"];
+        view.control(&NodeId::new("echo.parts/post").unwrap()).expect("the button's id")
+    };
+    h.ctx.memory_mut(|m| m.request_focus(id));
+    h.frames(1);
+    let key = |pressed| egui::Event::Key { key: egui::Key::Space, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE };
+    for name in ["Enter", "Space"] {
+        refused(h.call("ui.key", json!({"key": name})));
+    }
+    h.app.synthetic.extend([key(true), key(false)]);
+    h.frames(3);
+    assert_eq!(posted(&mut h), 1);
+    h.ctx.memory_mut(|m| m.request_focus(id));
+    h.frames(1);
+    h.frame_with(vec![key(true)]);
+    h.frame_with(vec![key(false)]);
+    assert_eq!(posted(&mut h), 2);
+    stop(&mut h.app, "echo");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// What a real screen reader asks for comes from the platform, so it is the person's.
+#[test]
+fn a_screen_reader_presses_a_person_only_button() {
+    let (mut h, root) = echo_docked("reader");
+    h.ctx.enable_accesskit();
+    h.frames(2);
+    let tree = h.output.accesskit_update.as_ref().expect("the accessibility tree");
+    let target = tree.nodes.iter().find(|(_, n)| n.role() == egui::accesskit::Role::Button && n.label() == Some("Post now")).expect("Post now").0;
+    let press = || {
+        egui::Event::AccessKitActionRequest(egui::accesskit::ActionRequest {
+            action: egui::accesskit::Action::Click,
+            target_tree: egui::accesskit::TreeId::ROOT,
+            target_node: target,
+            data: None,
+        })
+    };
+    h.app.synthetic.push(press());
+    h.frames(2);
+    assert_eq!(posted(&mut h), 0, "through the script's queue it is a script's");
+    h.frame_with(vec![press()]);
+    assert_eq!(posted(&mut h), 1);
+    stop(&mut h.app, "echo");
+    let _ = std::fs::remove_dir_all(root);
 }
