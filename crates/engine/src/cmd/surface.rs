@@ -7334,6 +7334,22 @@ mod tests {
         }
     }
 
+    /// The sheet's lowest edge is its base when it goes both ways to an object too, so the side picked
+    /// for an extension stays that side.
+    #[test]
+    fn extend_keeps_its_side_on_a_wall_symmetric_to_an_object() {
+        let mut s = Session::default();
+        run(&mut s, "parameters.add", json!({"name": "W", "expression": "100 mm"}));
+        run(&mut s, "sketch.create", json!({"name": "Foot", "plane": "XY"}));
+        run(&mut s, "sketch.line", json!({"points": [[0, 0], ["W", 0]], "closed": false}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "surface.extrude", json!({"sketch": "Foot", "to": [0, 0, 30], "direction": "symmetric", "curves": ["l1"], "body_name": "S"}));
+        run(&mut s, "surface.extend", json!({"body": "S", "edges": [[50, 0, 30]], "distance": 10}));
+        check_wall(&s, [0., -30., 100., 40.]);
+        resize_sheet(&mut s, "W", 40);
+        check_wall(&s, [0., -30., 40., 40.]);
+    }
+
     fn wall_with_numbered_top() -> solidcraft_doc::Document {
         let s = extended_wall(100, 60, [50, 0, 60], 10);
         let mut doc = solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap();

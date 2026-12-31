@@ -1444,7 +1444,13 @@ pub(super) fn eval(
             let chains = sheet_chains(&ss, profiles.as_ref(), curves, *omit_construction)?;
             let mut base = off;
             let body = match extent.to {
-                Some(to) => sheet_to_object(doc, vals, f, st, &ss, &chains, extent, to.0, off, *whole_curves)?,
+                Some(to) => {
+                    let body = sheet_to_object(doc, vals, f, st, &ss, &chains, extent, to.0, off, *whole_curves)?;
+                    if extent.symmetric_to_object() {
+                        base = kernel::levels_along(&body, &ss.plane)?[0];
+                    }
+                    body
+                }
                 None if *to_next => sheet_to_next(doc, f, st, &ss, &chains, extent, off, *whole_curves)?,
                 None => {
                     let d = val(vals, &extent.distance, Kind::Length)?;
