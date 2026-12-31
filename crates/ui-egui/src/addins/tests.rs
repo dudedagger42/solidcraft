@@ -464,7 +464,8 @@ fn a_panel_says_why_its_addin_is_not_there() {
 fn pump(h: &mut Harness, done: impl Fn(&Harness) -> bool) {
     let deadline = Instant::now() + START_TIMEOUT;
     while !done(h) {
-        assert!(Instant::now() < deadline, "the add-in did not answer");
+        let stopped = h.app.addins.running.get("echo").map(|r| &r.stopped);
+        assert!(Instant::now() < deadline, "the add-in did not answer: {stopped:?} {:?}", h.app.status);
         panels::take_input(&mut h.app);
         design::sync(&mut h.app);
         tick(&mut h.app);
@@ -820,6 +821,7 @@ fn the_addins_page_shows_a_card_each_and_keeps_what_is_chosen() {
 #[test]
 fn the_addins_page_turns_developer_addins_on_for_the_person_only() {
     let (mut h, root) = addins_page("developer");
+    crate::prefs::reveal_preference(&mut h, "prefs:addins:developer");
     let at = rect_of("prefs:addins:developer").expect("the switch is drawn").center();
     let reply = h.call("ui.click", json!({"x": at.x, "y": at.y}));
     assert_eq!(reply["error"], "This button needs a click from the person at the computer.", "{reply}");
@@ -849,10 +851,10 @@ fn a_built_in_tool_is_a_workspace_that_can_be_turned_off() {
         on_by_default: true,
         when_off: "addins.none_match",
         enter: |app| {
-            app.ui.tab = "SUMS".to_owned();
+            app.ui.tab = "SURFACE".to_owned();
             Ok(())
         },
-        leave: |app| app.ui.tab = "SOLID".to_owned(),
+        leave: |app| app.ui.tab = "MODEL".to_owned(),
     }];
     let (mut h, root) = addins_page("built_in");
     let row = format!("ui.workspace.{ID}");
@@ -861,9 +863,10 @@ fn a_built_in_tool_is_a_workspace_that_can_be_turned_off() {
     h.frames(2);
     assert_eq!(listed(&h)[0], row);
     crate::workspace::enter(&mut h.app, ID).unwrap();
-    assert_eq!((crate::workspace::current_workspace(&h.app), h.app.ui.tab.as_str()), (ID, "SUMS"));
+    assert_eq!((crate::workspace::current_workspace(&h.app), h.app.ui.tab.as_str()), (ID, "SURFACE"));
+    crate::prefs::reveal_preference(&mut h, "prefs:built_in:builtin:sums");
     h.step(&json!({"click": {"handle": "prefs:built_in:builtin:sums"}})).unwrap();
-    assert_eq!((crate::workspace::current_workspace(&h.app), h.app.ui.tab.as_str()), ("design", "SOLID"));
+    assert_eq!((crate::workspace::current_workspace(&h.app), h.app.ui.tab.as_str()), ("design", "MODEL"));
     assert!(!listed(&h).contains(&row));
     assert_eq!(settings::load(Some(&root.join("addins.json"))).built_in.get(ID), Some(&false));
     assert!(crate::workspace::enter(&mut h.app, ID).unwrap_err().contains("turned off"));
@@ -892,6 +895,7 @@ fn add_more_ends_the_workspace_menu_until_its_x_hides_it() {
     assert!(!settings::load(Some(&root.join("addins.json"))).show_add_more);
     h.call("ui.prefs", json!({"open": "Add-ins"}));
     h.frames(3);
+    crate::prefs::reveal_preference(&mut h, "prefs:addins:add_more");
     h.step(&json!({"click": {"handle": "prefs:addins:add_more"}})).unwrap();
     assert_eq!(last(&h).as_deref(), Some("ui.addins.add_more"));
     let _ = std::fs::remove_dir_all(root);
