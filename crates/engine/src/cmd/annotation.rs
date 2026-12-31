@@ -306,7 +306,7 @@ fn plane_list(s: &mut Session, p: &Value) -> Result<Value> {
 /// where `placed`, the design or the design as it is shown, has them.
 fn read_controls(s: &Session, placed: &Document, plane: &AnnotationPlane, controls: &ModelControlsParam, cmd: &str) -> Result<ModelControls> {
     let controls = match controls {
-        ModelControlsParam::Face(AnnotatedFaceParam { face: FaceParam { pick: EdgePick::Index { body, index }, path }, leader: Some(at) }) => {
+        ModelControlsParam::Face(AnnotatedFaceParam { face: FaceParam { pick: EdgePick::Index { body, index }, path }, leader: Some(at) }) if false => {
             let face = placed.face_reference_at(&s.model, body, *index, *at, path).map_err(|e| bad(cmd, e.to_string()))?;
             ModelControls::Face { face, at: *at }
         }
