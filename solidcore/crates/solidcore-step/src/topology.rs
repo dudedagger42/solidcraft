@@ -511,7 +511,8 @@ pub trait Beside: Sync {
 /// [`read_solid_with`] with the faces `left_out` (file face entities: the ADVANCED_FACE or
 /// FACE_SURFACE, or the ORIENTED_FACE a shell lists) left out of their shells: what is left of a
 /// solid that cannot be read or made whole, its faces still sharing their edges. With any face
-/// left out it is a surface model of open shells (`sheet`), none of them bounding a region.
+/// left out it is a surface model of open shells (`sheet`), none of them bounding a region. A shell
+/// with every face left out is none.
 pub fn read_solid_without(ex: &Exchange, item: u64, context: units::Context, trims: &dyn Trims, left_out: &HashSet<u64>) -> R<Solid> {
     let mut reader = Reader::new(ex, context.units);
     let mut budget = MAX_FILE_FACES;
@@ -1079,6 +1080,9 @@ fn fine_for(shortest: f64, stated: f64) -> Option<f64> {
     (fine < stated).then_some(fine)
 }
 
+/// Why a note says a face was not imported that the caller of [`read_solid_without`] left out.
+pub const LEFT_OUT_ON_PURPOSE: &str = "excluded while recovering the remaining faces";
+
 /// The notes with the faces left out for one reason named together: a part with many narrow
 /// faces says so once, not once for each, so the import's other warnings stay in sight.
 fn one_note_per_reason(notes: Vec<String>) -> Vec<String> {
@@ -1150,12 +1154,19 @@ fn read_at_joined<'a>(
     let (ids, kind) = item_shells(ex, item)?;
     b.chords = std::sync::Arc::new(b.item_chord_arcs(&ids));
     let mut skipped = false;
+    // Whether the first of `shells` is the solid's outer one.
+    let mut outer = true;
     let mut shells = Vec::new();
     let mut expected = Vec::new();
     for s in ids {
         let (faces, any) = b.shell(s, left_out)?;
         skipped |= any;
-        shells.push(faces);
+        // A shell all of whose faces are left out is none.
+        if any && faces.is_empty() {
+            outer &= !shells.is_empty();
+        } else {
+            shells.push(faces);
+        }
         if let Ok((listed, _)) = shell_faces(ex, s) {
             expected.extend(listed.into_iter().map(|f| (f, b.face_entity(f, 0))));
         }
@@ -1163,7 +1174,7 @@ fn read_at_joined<'a>(
     // Check provenance after all cleanup, including faces deliberately left out by a
     // recovery read. A successful build must never hide a missing source face.
     let solid = b
-        .finish(item, name, shells, if skipped || sheets { Kind::Open { voids: kind == Kind::Voids, outer: true } } else { kind }, joined)
+        .finish(item, name, shells, if skipped || sheets { Kind::Open { voids: kind == Kind::Voids, outer } } else { kind }, joined)
         .and_then(|mut solid| {
             // not doubled facets kept as open surfaces ([`Assembly::finish_exterior_facets`]):
             // each is a shell of its own there, and none encloses the others
@@ -1171,12 +1182,15 @@ fn read_at_joined<'a>(
                 leave_outside_voids(&mut solid)?;
             }
             let imported: HashSet<u64> = solid.face_origin.iter().copied().collect();
+            // Faces a note names already: nearly all of a large solid's can be left out.
+            let mut named: HashSet<String> =
+                solid.notes.iter().filter_map(|n| Some(format!("{} not imported:", n.split_once(" not imported:")?.0))).collect();
             for (listed, resolved) in expected {
                 let (source, reason) = match resolved {
                     Ok(source) if imported.contains(&source) => continue,
                     Ok(source) => {
                         let reason = if left_out.contains(&listed) || left_out.contains(&source) {
-                            "excluded while recovering the remaining faces"
+                            LEFT_OUT_ON_PURPOSE
                         } else {
                             "not retained by shell assembly"
                         };
@@ -1185,8 +1199,9 @@ fn read_at_joined<'a>(
                     Err(error) => (listed, format!("could not resolve listed face: {error}")),
                 };
                 let prefix = format!("face #{source} not imported:");
-                if !solid.notes.iter().any(|note| note.starts_with(&prefix)) {
-                    solid.notes.push(format!("{prefix} {reason}"));
+                let note = format!("{prefix} {reason}");
+                if named.insert(prefix) {
+                    solid.notes.push(note);
                 }
             }
             solid.notes = one_note_per_reason(std::mem::take(&mut solid.notes));
@@ -3730,21 +3745,26 @@ fn carried_to_vertices(curve: &BCurve, interval: [f64; 2], ends: [Vec3; 2], stat
     Some(Carried { curve, interval, gap: widest })
 }
 
+/// What [`carried_note`] says of the edges it counts.
+pub const CARRIED_ON: &str = "B-spline edges that stop short of a vertex carried on straight to it";
+
 /// The note that splines were carried on to their vertices: `carried` holds each one's
 /// EDGE_CURVE and the gap it closed (mm), an edge read for several faces counted once. `None`
 /// where there is none.
 pub fn carried_note(carried: &[(u64, f64)]) -> Option<String> {
     let edges: HashSet<u64> = carried.iter().map(|c| c.0).collect();
     let widest = carried.iter().fold(0.0f64, |w, c| w.max(c.1));
-    (!edges.is_empty())
-        .then(|| format!("{} B-spline edges that stop short of a vertex carried on straight to it (up to {widest:.3e} mm)", edges.len()))
+    (!edges.is_empty()).then(|| format!("{} {CARRIED_ON} (up to {widest:.3e} mm)", edges.len()))
 }
+
+/// What [`chords_note`] says of the edges it counts.
+pub const CHORDS_READ: &str = "straight edges across a cylinder read as the arcs they are the chords of";
 
 /// The note that edges written as an arc's chord were read as the arc: `chords` holds the
 /// EDGE_CURVE of each, one read for several faces counted once. `None` where there is none.
 pub fn chords_note(chords: &[u64]) -> Option<String> {
     let edges: HashSet<u64> = chords.iter().copied().collect();
-    (!edges.is_empty()).then(|| format!("{} straight edges across a cylinder read as the arcs they are the chords of", edges.len()))
+    (!edges.is_empty()).then(|| format!("{} {CHORDS_READ}", edges.len()))
 }
 
 /// The STEP placement of a record frame: its axis x × y.
