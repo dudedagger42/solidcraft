@@ -1368,6 +1368,51 @@ fn timeline_move_many_is_atomic_and_one_undo_step() {
     assert_eq!(*s.doc, before_parent, "creating a parent for selected folders is one undo step");
 }
 
+/// A feature put into a folder at a place away from it goes next to the folder, as Move to Folder
+/// does, in one undo step (#45747). Before, `folder F must contain one contiguous run` refused it.
+#[test]
+fn a_feature_dropped_into_a_folder_away_from_it_goes_next_to_it() {
+    let design = || {
+        let mut s = Session::default();
+        for name in ["A", "B", "C", "D", "E", "F"] {
+            run(&mut s, "sketch.create", json!({"plane": "XY", "name": name}));
+            run(&mut s, "sketch.finish", json!({}));
+        }
+        let folder = new_folder(&mut s, json!({"name": "Holder", "features": ["C", "D"]}));
+        (s, folder)
+    };
+    // Where they stand, at the end, after another feature: behind the folder; from before it, ahead.
+    for (features, position, order, slot) in [
+        (json!(["F"]), 5, ["A", "B", "C", "D", "F", "E"], 4),
+        (json!(["F"]), 6, ["A", "B", "C", "D", "F", "E"], 4),
+        (json!(["E", "F"]), 0, ["A", "B", "C", "D", "E", "F"], 4),
+        (json!(["A"]), 0, ["B", "A", "C", "D", "E", "F"], 2),
+        // Next to the folder the place given holds.
+        (json!(["F"]), 3, ["A", "B", "C", "F", "D", "E"], 3),
+    ] {
+        let (mut s, folder) = design();
+        let before = s.doc.clone();
+        let r = run(&mut s, "timeline.move_many", json!({"features": features, "group": folder, "position": position, "active": true}));
+        assert_eq!(feature_names(&s), order, "{features} at {position}");
+        assert_eq!(r["position"], json!(slot), "{features} at {position}: {r}");
+        assert_eq!(s.doc.timeline_groups[0].features.len(), 2 + features.as_array().unwrap().len());
+        assert_eq!(s.doc.marker, None);
+        run(&mut s, "edit.undo", json!({}));
+        assert_eq!(s.doc, before, "one undo puts the order and the folder back");
+    }
+
+    // A neighbour named by the call is kept to, or refused.
+    let (mut s, folder) = design();
+    let before = s.doc.clone();
+    let error = s.execute("timeline.move_many", &json!({"features": ["A"], "group": folder, "after": "E"})).unwrap_err().to_string();
+    assert!(error.contains("`Holder` must contain one contiguous run"), "{error}");
+    assert_eq!(s.doc, before);
+    // Into the middle of a folder without joining it is refused as before.
+    let error = s.execute("timeline.move_many", &json!({"features": ["F"], "group": null, "position": 3})).unwrap_err().to_string();
+    assert!(error.contains("`Holder` must contain one contiguous run"), "{error}");
+    assert_eq!(s.doc, before);
+}
+
 /// `active` moves features across the history marker together with the reorder: one undo step
 /// restores both the order and the marker. Before, moving a feature more than one step behind the
 //  history marker would need two undo steps: one to retore the order and one to move the marker
