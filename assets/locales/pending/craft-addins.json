@@ -33,6 +33,7 @@
     "addins.look_again": "Look for add-ins again",
     "addins.lose_detail": "What it has not saved is gone when it stops.",
     "addins.lose_title": "Stop an add-in that is not finished?",
+    "addins.lost_with_it": "{why} Not saved and lost with it: {what}.",
     "addins.malformed": "What the add-in says about itself could not be read.",
     "addins.menu_about": "Add-in {name}",
     "addins.menu_version": "Version {version}",
@@ -92,6 +93,7 @@
     "addins.trust_build": "Trust this build",
     "addins.unavailable": "The add-in {addin} is not installed, is turned off or cannot run here.",
     "addins.unknown_workspace": "There is no workspace {id}.",
+    "addins.unsaved_unnamed": "Something it did not name",
     "prefs.addins": "Add-ins"
   }
 }

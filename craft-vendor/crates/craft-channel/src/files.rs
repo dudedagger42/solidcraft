@@ -126,6 +126,15 @@ impl Insert {
 }
 
 impl Unsaved {
+    /// `what` as the wire takes it: a long name is cut, and one that is empty is still something.
+    pub fn of(what: Option<&str>) -> Self {
+        let named = |what: &str| {
+            let what: String = what.trim().chars().map(|c| if c.is_control() { ' ' } else { c }).take(MAX_NAME).collect();
+            if what.is_empty() { "unsaved work".to_owned() } else { what }
+        };
+        Self { what: what.map(named) }
+    }
+
     pub fn check(&self) -> Result<(), String> {
         self.what.as_ref().map_or(Ok(()), |w| text("what is not saved", w, MAX_NAME))
     }
@@ -162,5 +171,10 @@ mod tests {
         assert_eq!(serde_json::to_string(&Picked::default()).unwrap(), "{}");
         assert_eq!(serde_json::to_string(&Unsaved::default()).unwrap(), "{}");
         assert!(Unsaved { what: Some(String::new()) }.check().is_err());
+        assert_eq!(Unsaved::of(None).what, None);
+        for what in ["", "  ", "a\nb.nc", "Part.nc", "x".repeat(MAX_NAME + 9).as_str()] {
+            let unsaved = Unsaved::of(Some(what));
+            assert!(unsaved.what.is_some() && unsaved.check().is_ok(), "{unsaved:?}");
+        }
     }
 }

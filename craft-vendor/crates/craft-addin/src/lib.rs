@@ -380,7 +380,7 @@ impl Context {
     /// Tells the host what is not saved, or that everything is (`files@0`), so it does not stop
     /// this program for not being used and asks before it closes. Say it whenever it changes.
     pub fn unsaved(&self, what: Option<&str>) {
-        self.notify(files::UNSAVED, &files::Unsaved { what: what.map(str::to_owned) });
+        self.notify(files::UNSAVED, &files::Unsaved::of(what));
     }
 
     /// Shows result geometry over a body (`overlay.show`). Refuses a set that breaks the bounds
