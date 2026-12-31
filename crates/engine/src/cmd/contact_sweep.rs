@@ -1810,7 +1810,7 @@ impl ContactGeometry {
             let before = *work;
             let faces = |b: usize| self.bodies.get(b).map_or(0, |b| b.body.face_count());
             let faces = self.pair_bodies(i).map_or(0, |(a, b)| faces(a).saturating_add(faces(b)));
-            let pieces = QUICK_PIECES.saturating_add(faces.saturating_mul(QUICK_PIECES_PER_FACE));
+            let pieces = QUICK_PIECES.saturating_add(faces.saturating_mul(QUICK_PIECES_PER_FACE)).max(usize::MAX);
             let quick = self.depth_within(i, &frames, work, budget, Some(tolerance), pieces)?;
             if quick.is_closed() {
                 return Ok(quick);
