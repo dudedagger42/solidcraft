@@ -3562,6 +3562,13 @@ impl Dialog {
         {
             return None;
         }
+        // A text follows a curve of its own sketch only (#45662).
+        if let Some(own) = crate::sketch_text::path_sketch(self)
+            && let Hit::SketchCurve { sketch, .. } = h
+            && *sketch != own
+        {
+            return None;
+        }
         if let Some(target) = self.extrude_target(s, h) {
             return Some(target);
         }
@@ -10095,7 +10102,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         // A value field clicked into: the pick field no longer waits.
         if d.value_focus.is_some() {
             let waited = std::mem::take(&mut d.awaiting_pick);
-            d.pick_refused = d.pick_refused.filter(|why| !waited && crate::cut_face::refused(why));
+            d.pick_refused = d.pick_refused.filter(|why| !waited && (crate::cut_face::refused(why) || *why == crate::sketch_text::PATH_OTHER_SKETCH));
         }
     }
     d.had_keyboard_focus = ctx.memory(|m| m.focused()).is_some();
