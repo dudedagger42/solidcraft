@@ -406,3 +406,46 @@ fn a_part_moved_by_a_parameter_still_follows_it_when_its_joint_goes() {
     run(&mut s, "parameters.change", json!({"name": "len", "expression": "70 mm"}));
     assert!((height(&s) - 70.0).abs() < 1e-6, "B follows len: {}", height(&s));
 }
+
+/// What a joint drive in Assemble mode, and deleting the joint after it, cost with many parts standing by.
+#[test]
+#[ignore = "manual measurement"]
+fn time_a_drive_and_a_delete() {
+    for parts in [100_u64, 1_000, 3_000] {
+        let mut s = crate::session();
+        boxed(&mut s, "Base", json!("root"), [0.0, 0.0, 0.0]);
+        let (_, b) = boxed(&mut s, "B", json!("root"), [30.0, 0.0, 0.0]);
+        let (_, one) = boxed(&mut s, "Part", json!("root"), [0.0, 60.0, 0.0]);
+        let doc = std::sync::Arc::make_mut(&mut s.doc);
+        let first = doc.occurrences.iter().find(|o| o.id == one).unwrap().clone();
+        for k in 1..parts {
+            let mut o = first.clone();
+            o.id = doc.allocate_id().unwrap();
+            o.name = format!("Part:{}", k + 1);
+            o.transform = solidcraft_doc::rigid(cad_values::Vec3::Y * (30.0 * k as f64), cad_values::Vec3::ZERO, cad_values::Vec3::Z, 0.0);
+            doc.occurrences.push(o);
+        }
+        hinge(&mut s, json!(b));
+        run(&mut s, "assemble.begin", json!({}));
+        let ms = |s: &mut Session, command: &str, p: Value| {
+            let start = std::time::Instant::now();
+            run(s, command, p);
+            start.elapsed().as_secs_f64() * 1e3
+        };
+        drive(&mut s, 5.0);
+        let mut drives: Vec<f64> =
+            (1..=11).map(|k| ms(&mut s, "joint.drive", json!({"joint": "Hinge", "value": 5.0 + 3.0 * f64::from(k)}))).collect();
+        drives.sort_by(f64::total_cmp);
+        run(&mut s, "assemble.finish", json!({}));
+        let mut deletes = Vec::new();
+        for _ in 0..5 {
+            deletes.push(ms(&mut s, "joint.delete", json!({"joint": "Hinge"})));
+            run(&mut s, "edit.undo", json!({}));
+        }
+        deletes.sort_by(f64::total_cmp);
+        println!(
+            "TIME parts={parts} drive median={:.1} min={:.1} max={:.1} ms; delete median={:.1} ms",
+            drives[5], drives[0], drives[10], deletes[2]
+        );
+    }
+}
