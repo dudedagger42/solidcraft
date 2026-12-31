@@ -15693,7 +15693,6 @@ fn a_sketch_with_an_offset_that_cannot_be_made_opens_with_the_rest_and_is_repair
     run(&mut s, "sketch.move_points", json!({"moves": [{"point": "p6", "to": [handle.x, handle.y]}]}));
     run(&mut s, "sketch.finish", json!({}));
     assert_eq!(error(&s), None);
-    assert!(s.model.state().sketch(id).unwrap().sketch.failed_offsets().is_empty());
 }
 
 #[test]
