@@ -7,6 +7,8 @@
 # - the renderer without the CPU ray tracer (`raytrace-cpu`) and the engine without the bundled
 #   render library (`bundled-render-library`): the CLI and the window turn them on, so a workspace
 #   build always has them.
+# - the window with add-ins (`addins`), which no app turns on, and the add-in crates it brings
+#   (craft-vendor/, a workspace of its own).
 # Each step builds only its own packages (`-p`, whose features resolve for those packages alone).
 # Schedule and Run workflow only: these builds are not what a pull request changes, and each is a
 # build of its own. The OCCT backend's tests (`backend-occt`) need OCCT and stay out by design.
@@ -84,3 +86,9 @@ jobs:
           cargo nextest run -p solidcraft-render -p solidcraft-engine --lib \
             --cargo-profile ci --locked --profile ci-features --no-tests=fail \
             -E 'package(=solidcraft-render) | (package(=solidcraft-engine) & test(/^cmd::render::/))'
+      - name: The tests of the window with add-ins and of the add-in crates
+        if: ${{ !cancelled() }}
+        run: |
+          cargo nextest run -p solidcraft-ui-egui --features addins --lib \
+            --cargo-profile ci --locked --profile ci-features --no-tests=fail -E 'test(/^addins::/)'
+          cargo test --manifest-path craft-vendor/Cargo.toml --workspace --locked
