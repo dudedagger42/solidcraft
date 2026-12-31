@@ -90,7 +90,7 @@ fn tabs(app: &SolveApp) -> Vec<Tab> {
     let fields = shown.map(|(outcome, field)| {
         let one = |(index, f): (usize, &solidcraft_fieldcraft::FieldValues)| Button {
             pressed: index == field && !state.plain,
-            ..button(format!("{FIELD}{}", f.id), f.title.split(" (").next().unwrap_or_default(), "iso_analysis", &f.title)
+            ..button(format!("{FIELD}{}", f.id), f.title.split(" [").next().unwrap_or_default(), "iso_analysis", &f.title)
         };
         outcome.fields.iter().enumerate().map(one).collect()
     });
