@@ -3920,6 +3920,9 @@ impl Session {
     /// with it and takes the pieces' names from it, as opening the file before did (#46033).
     pub(super) fn model_not_rebuilt(&self, design: &Document) -> Option<SavedModel> {
         let recheck = self.recheck.as_ref()?;
+        if !design.features.is_empty() {
+            return None;
+        }
         // (`names` may be of the design before an edit that started the rebuild again: `saved` never is)
         if let Some(opened_with) = recheck.saved.as_ref().filter(|_| !edited(&recheck.doc, &self.doc)) {
             return Some(opened_with.as_another_builds());
