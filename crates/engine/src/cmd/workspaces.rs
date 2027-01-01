@@ -80,9 +80,8 @@ mod tests {
             own_files: true,
         };
         let workspace = Workspace { id: "addin:mill/main".into(), name: "Mill".into(), about: "Cuts.".into(), families: vec!["mill".into()] };
-        let mut s = Session::default();
-        s.addins = Catalog { commands: vec![cut], workspaces: vec![workspace], active: Some("addin:mill/main".into()) }.into();
-        s
+        let addins = Catalog { commands: vec![cut], workspaces: vec![workspace], active: Some("addin:mill/main".into()) };
+        Session { addins: addins.into(), ..Session::default() }
     }
 
     /// Without a window there are Design, Drawing and Render, and every family they name exists.
