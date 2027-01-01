@@ -89,6 +89,8 @@ fn a_solved_box_shows_its_stress_in_the_view() {
     h.ctx = egui::Context::default();
     crate::fonts::setup_bundled_fonts(&h.ctx);
     solidcraft_theme::apply(&h.ctx);
+    // The fixture's clock stands still: what fades in would stay at its first, faint step.
+    h.ctx.global_style_mut(|style| style.animation_time = 0.0);
     // They were uploaded in the context before; the app has one for as long as it runs.
     crate::built_in_tools::forget_logos(&mut h.app);
     let Some(mut gpu) = EguiFixture::new(&mut h.app, SIZE) else { return };
@@ -142,7 +144,14 @@ fn a_solved_box_shows_its_stress_in_the_view() {
         paint(&mut gpu, &mut h, Vec::new());
     }
     let after = picture(&mut gpu, &mut h, "2-solved");
-    assert!(legend(&h.app).is_some_and(|l| l.key.len() == 3));
+    let scale = legend(&h.app).unwrap();
+    assert_eq!(scale.key.len(), 3);
+    let (at, highest) = (rect_of("fieldcraft:legend").expect("the scale is drawn"), scale.key[0].colour.to_array());
+    let swatch = (at.top() as u32..at.bottom() as u32)
+        .flat_map(|y| (at.left() as u32..at.right() as u32).map(move |x| (x, y)))
+        .filter(|&(x, y)| apart(after.get_pixel(x, y).0, highest) < 12)
+        .count();
+    assert!(swatch > 20, "the highest value's colour is in the scale: {swatch} points");
     let coloured = colours_at(&h, &after, ends);
     assert!((0..2).all(|end| apart(coloured[end], plain[end]) > 60), "coloured: {plain:?}, then {coloured:?}");
     let (then, now) = (apart(plain[0], plain[1]), apart(coloured[0], coloured[1]));
