@@ -113,13 +113,16 @@ fn behind(board: &Board, session: &Session) -> bool {
 /// The board of the shown design was left, or is to be saved: its part follows it. False when there is nothing
 /// to do. The board must have been written into the design.
 pub(super) fn follow(app: &mut SolveApp, then: Option<Then>) -> bool {
-    let Some(board) = app.pcbcraft.boards.get_mut(&app.session.uid) else { return false };
-    if !board.part.busy() {
+    let Some(board) = app.pcbcraft.boards.get(&app.session.uid) else { return false };
+    let busy = board.part.busy();
+    if !busy {
         if !behind(board, &app.session) {
             return false;
         }
         take_thickness(app);
-        let Some(board) = app.pcbcraft.boards.get_mut(&app.session.uid) else { return false };
+    }
+    let Some(board) = app.pcbcraft.boards.get_mut(&app.session.uid) else { return false };
+    if !busy {
         if let Err(lacks) = board.hosted.board_body() {
             board.part.tried = board.hosted.kept_now().map(|now| now.project);
             // A person who saves knows. One who goes to look at the model does not find it there.
