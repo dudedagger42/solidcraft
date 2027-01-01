@@ -716,7 +716,7 @@ mod tests {
         let v = check_launch(&policy(&f, true), &s, &s.dir.join("bin/demo.exe")).unwrap();
         assert!(v.first_use && v.signer.is_none());
         // Without the switch and without a pin: not installed, so it does not start.
-        assert!(blocked(check_launch(&policy(&f, false), &s, &s.dir.join("bin/demo.exe"))).contains("not installed through the installer"));
+        assert!(blocked(check_launch(&policy(&f, false), &s, &s.dir.join("bin/demo.exe"))).contains("not installed by an installer"));
     }
 
     /// With `ask_first` no developer add-in starts before a yes: a new one, one that was pinned
