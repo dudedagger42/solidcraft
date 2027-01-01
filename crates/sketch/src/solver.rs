@@ -3699,6 +3699,7 @@ fn flips(solved: &Sketch, stored: &Sketch, which: Turned, reach: f64) -> Vec<Str
         && solved.curves.len() == stored.curves.len()
         && solved.constraints.len() == stored.constraints.len()
         && solved.points.iter().zip(&stored.points).all(|(p, q)| p.id == q.id)
+        && solved.curves.iter().zip(&stored.curves).all(|(c, d)| c.id == d.id)
         && solved.constraints.iter().zip(&stored.constraints).all(|(c, d)| c.id == d.id);
     if !aligned {
         return Vec::new();
@@ -3839,7 +3840,10 @@ fn walk_links(
     left: &mut LinkAllowance,
 ) -> Option<SolveReport> {
     let aligned = sk.points.len() == stored.points.len() && sk.points.iter().zip(&stored.points).all(|(p, q)| p.id == q.id);
-    if !aligned || sk.curves.len() != stored.curves.len() {
+    // An offset made again can retire one corner's arc and bring back another's: as many curves, in
+    // other places.
+    let same_curves = sk.curves.len() == stored.curves.len() && sk.curves.iter().zip(&stored.curves).all(|(c, d)| c.id == d.id);
+    if !aligned || !same_curves {
         return None;
     }
     let to: Vec<Vec2> = sk.points.iter().map(|p| p.pos).collect();
@@ -3888,7 +3892,7 @@ fn walk_links(
     // `sk` can come from a solve that is given up for this walk: the driven angles go on from what
     // they read where the sketch was stored.
     DrivenReadings::of(stored).restore_angles(&mut target);
-    // The walk's sketch at `t` of the way: the moved points and linked radii there, every other
+    // The walk's sketch at `t` of the way: the moved points and given radii there, every other
     // point and every other circle's radius where the last solved step left them (a circle held
     // a distance from a linked circle that grows past it follows it, rather than starting each
     // step from where it was stored, on the other side or right on it).

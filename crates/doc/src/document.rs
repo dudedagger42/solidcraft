@@ -13258,18 +13258,22 @@ impl Document {
                 // The offsets' ends went to their new places in one jump, which can take a line that
                 // hangs on one past a point dimensioned from it: that solve then keeps the point on
                 // the side the jump left it (#46006). They are walked there in steps instead, and
-                // where that leaves the point across its line too, the result stands.
+                // where that leaves the point across its line too, the result stands. So does a side
+                // the first solve had changed already, where a link left no other.
                 if again.ok()
                     && let (Some(first), Some(drawn)) = (&first, moved_from.or(before.as_ref()))
-                    && !solidcraft_sketch::crossed_lines(sk, drawn).is_empty()
                 {
-                    let mut walked = sk.clone();
-                    let values = sk.driving_values();
-                    if let Some(report) = solidcraft_sketch::solve_after_link_move(&mut walked, first, &values, analysis)
-                        && solidcraft_sketch::crossed_lines(&walked, drawn).is_empty()
-                    {
-                        *sk = walked;
-                        again = report;
+                    let crossed = solidcraft_sketch::crossed_lines(sk, drawn);
+                    let was = if crossed.is_empty() { Vec::new() } else { solidcraft_sketch::crossed_lines(first, drawn) };
+                    if crossed.iter().any(|id| !was.contains(id)) {
+                        let mut walked = sk.clone();
+                        let values = sk.driving_values();
+                        if let Some(report) = solidcraft_sketch::solve_after_link_move(&mut walked, first, &values, analysis)
+                            && solidcraft_sketch::crossed_lines(&walked, drawn).iter().all(|id| was.contains(id))
+                        {
+                            *sk = walked;
+                            again = report;
+                        }
                     }
                 }
                 if again.ok()
