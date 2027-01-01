@@ -322,6 +322,7 @@ pub use solver::SolveReport;
 pub use solver::SolveStatus;
 pub use solver::TOL as SOLVE_TOLERANCE;
 pub use solver::constraint_residual;
+pub use solver::crossed_lines;
 pub use solver::determined_by;
 pub use solver::fillets_kept;
 pub use solver::flips_from_stored;

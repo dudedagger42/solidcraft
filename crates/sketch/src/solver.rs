@@ -3670,6 +3670,14 @@ pub fn side_flips_from_stored(solved: &Sketch, stored: &Sketch) -> Vec<String> {
     flips(solved, stored, Turned::Sides, 0.0)
 }
 
+/// The dimensions and tangencies, by id, whose point or round `solved` has on the other side of its
+/// line than `stored` (the same sketch before the edit). A line that came end for end, or turned more
+/// than square, is not told from one that was crossed, so only a level or upright one counts then, by
+/// its side along the axis. Empty when the two sketches are not the same entities.
+pub fn crossed_lines(solved: &Sketch, stored: &Sketch) -> Vec<String> {
+    flips(solved, stored, Turned::Crossed, 0.0)
+}
+
 /// Which orientations [`flips`] compares.
 #[derive(Clone, Copy, PartialEq)]
 enum Turned {
@@ -3680,6 +3688,8 @@ enum Turned {
     Both,
     /// Both, and the sides of level and upright lines along the axes ([`level_sides`]).
     WithAxes,
+    /// Only the sides of lines ([`crossed_lines`]).
+    Crossed,
 }
 
 /// [`flips_from_stored`] of the orientations `which` names; a sense is no reference for a line
@@ -3689,6 +3699,7 @@ fn flips(solved: &Sketch, stored: &Sketch, which: Turned, reach: f64) -> Vec<Str
         && solved.curves.len() == stored.curves.len()
         && solved.constraints.len() == stored.constraints.len()
         && solved.points.iter().zip(&stored.points).all(|(p, q)| p.id == q.id)
+        && solved.curves.iter().zip(&stored.curves).all(|(c, d)| c.id == d.id)
         && solved.constraints.iter().zip(&stored.constraints).all(|(c, d)| c.id == d.id);
     if !aligned {
         return Vec::new();
@@ -3700,12 +3711,19 @@ fn flips(solved: &Sketch, stored: &Sketch, which: Turned, reach: f64) -> Vec<Str
     let now = State { sk: solved, lay: &lay_now, x: &x_now };
     let (blocks, _) = build_blocks(stored, &lay_before, &points_on_curves(stored));
     let mut checked = orients(&before, &blocks);
-    let across = if which == Turned::WithAxes { level_sides(&before, &now, &blocks, &checked, reach) } else { Vec::new() };
+    let across = if matches!(which, Turned::WithAxes | Turned::Crossed) { level_sides(&before, &now, &blocks, &checked, reach) } else { Vec::new() };
     if which == Turned::Senses {
         checked.clear();
     }
+    if which == Turned::Crossed {
+        let way = |s: &State, l: usize| {
+            let (a, b) = s.line(l);
+            b - a
+        };
+        checked.retain(|(o, _)| matches!(*o, Orient::OfLine(_, l, _) if cad_geom::sketch::along(way(&before, l), way(&now, l)) > 0.0));
+    }
     checked.extend(across);
-    if which != Turned::Sides {
+    if !matches!(which, Turned::Sides | Turned::Crossed) {
         checked.extend(senses(&before, &now, &blocks, reach));
     }
     let mut out: Vec<String> = Vec::new();
@@ -3780,7 +3798,7 @@ const THROUGH_ZERO: f64 = 4.0;
 /// halve where a step fails or turns a constraint over and grow again where they solve, each
 /// solved from the last two solutions carried on along their secant. `sk` is the stored sketch with its links refreshed and
 /// its new values applied (what [`solve_after_edit`] takes), `old` the values `stored` is
-/// solved for. `None` (and `sk` left as it was) when nothing moved, the point lists differ (a
+/// solved for. `None` (and `sk` left as it was) when nothing moved, the points or curves differ (a
 /// link was rebuilt), or the walk does not reach the end.
 ///
 /// The walk keeps the sides of level and upright lines too ([`level_sides`]), and those can stop it
@@ -3822,7 +3840,10 @@ fn walk_links(
     left: &mut LinkAllowance,
 ) -> Option<SolveReport> {
     let aligned = sk.points.len() == stored.points.len() && sk.points.iter().zip(&stored.points).all(|(p, q)| p.id == q.id);
-    if !aligned || sk.curves.len() != stored.curves.len() {
+    // An offset made again can retire one corner's arc and bring back another's: as many curves, in
+    // other places.
+    let same_curves = sk.curves.len() == stored.curves.len() && sk.curves.iter().zip(&stored.curves).all(|(c, d)| c.id == d.id);
+    if !aligned || !same_curves {
         return None;
     }
     let to: Vec<Vec2> = sk.points.iter().map(|p| p.pos).collect();
@@ -3840,9 +3861,14 @@ fn walk_links(
         })
         .map(|(i, _)| i)
         .collect();
-    // Linked circles keep their radius as a constant: it is walked with the points.
+    // Linked circles, and those an offset keeps at its distance, have their radius as a constant: it
+    // is walked with the points.
     let radius = |i: usize, c: &crate::model::Curve| match c.kind {
-        CurveKind::Circle { r, .. } | CurveKind::Ellipse { r, .. } if c.link.is_some() && !sk.is_closed_group_text_curve(i) => Some(r),
+        CurveKind::Circle { r, .. } | CurveKind::Ellipse { r, .. }
+            if c.link.is_some() && !sk.is_closed_group_text_curve(i) || sk.offset_circle_follows_source(i) =>
+        {
+            Some(r)
+        }
         _ => None,
     };
     let radii: Vec<(usize, f64, f64)> = sk
@@ -3866,7 +3892,7 @@ fn walk_links(
     // `sk` can come from a solve that is given up for this walk: the driven angles go on from what
     // they read where the sketch was stored.
     DrivenReadings::of(stored).restore_angles(&mut target);
-    // The walk's sketch at `t` of the way: the moved points and linked radii there, every other
+    // The walk's sketch at `t` of the way: the moved points and given radii there, every other
     // point and every other circle's radius where the last solved step left them (a circle held
     // a distance from a linked circle that grows past it follows it, rather than starting each
     // step from where it was stored, on the other side or right on it).
