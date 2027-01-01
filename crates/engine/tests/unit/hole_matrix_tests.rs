@@ -1501,7 +1501,7 @@ fn a_far_seat_opens_through_two_low_walls_the_bore_cuts() {
     assert!(solid_at(&s, Vec3::new(5.5, 9.2, 10.0)), "the wall beside the seat");
 }
 
-/// #46040: a tall wall that stands on a groove's shoulder, or runs down into it in a fillet, is not
+/// #46040: a tall wall that stands on a groove's shoulder, or runs down to the floor in a chamfer, is not
 /// notched by the far seat, though the bore's own way out is through low material on both sides.
 #[test]
 fn a_far_seat_leaves_a_wall_that_stands_on_a_shoulder_whole() {
@@ -1524,6 +1524,117 @@ fn a_far_seat_leaves_a_wall_that_stands_on_a_shoulder_whole() {
     for x in [-4.0, 4.0] {
         assert!(solid_at(&s, Vec3::new(x, 9.5, 10.0)), "the foot of the channel's wall at x = {x}");
         assert!(!solid_at(&s, Vec3::new(x, 11.0, 10.0)), "the seat in the channel's floor at x = {x}");
+    }
+}
+
+/// #46040: nor is that wall notched where the groove's floor rises from the axis of the hole, on a slant or
+/// round: the shoulder under the wall is then one piece with the floor's own rise.
+#[test]
+fn a_far_seat_leaves_a_wall_on_the_shoulder_of_a_rising_groove_whole() {
+    let far = json!({"type": "counterbore", "cb_diameter": 10, "cb_depth": 3});
+    let hole = json!({"position": [0, 16, 10], "direction": [0, -1, 0], "diameter": 4, "far": far});
+    // The 1.5 mm shoulders of a 3 mm groove whose floor is y = 10 - x / 10, and a wall from x = 4.
+    let mut s = crate::session();
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Slant"})).unwrap();
+    let outline = json!([[-15, 16], [15, 16], [15, -11.5], [4, -11.5], [4, 8.5], [1.5, 8.5], [1.5, 9.85], [-1.5, 10.15], [-1.5, 8.5], [-15, 8.5]]);
+    run(&mut s, "sketch.line", json!({"points": outline, "closed": true})).unwrap();
+    run(&mut s, "solid.extrude", json!({"sketch": "Slant", "distance": 20, "operation": "new"})).unwrap();
+    run(&mut s, "solid.hole", hole.clone()).unwrap();
+    assert!(solid_at(&s, Vec3::new(4.5, 8.45, 10.0)), "the foot of the wall over the slanted floor");
+    assert!(!solid_at(&s, Vec3::new(4.0, 11.0, 10.0)), "the seat in the slanted floor");
+    // A groove 3 mm wide with a round floor of radius 1.5 at y = 10, its shoulders 2.5 mm high.
+    let mut s = crate::session();
+    run(&mut s, "solid.box", json!({"corner": [-15, 7.5, 0], "length": 30, "width": 8.5, "height": 20})).unwrap();
+    run(&mut s, "solid.box", json!({"corner": [-1.5, 6.5, -1], "length": 3, "width": 2, "height": 22, "operation": "cut"})).unwrap();
+    run(&mut s, "solid.cylinder", json!({"base": [0, 8.5, -1], "axis": [0, 0, 1], "radius": 1.5, "height": 22, "operation": "cut"})).unwrap();
+    run(&mut s, "solid.box", json!({"corner": [4, -12.5, 0], "length": 11, "width": 20, "height": 20, "operation": "join"})).unwrap();
+    run(&mut s, "solid.hole", hole).unwrap();
+    assert!(solid_at(&s, Vec3::new(4.5, 7.45, 10.0)), "the foot of the wall over the round floor");
+    assert!(!solid_at(&s, Vec3::new(4.0, 11.0, 10.0)), "the seat in the round floor");
+}
+
+/// #46040: a slanted face the hole comes out of, which rises on one side of the axis, and a wall on the other
+/// side are no two shoulders: the wall stays whole.
+#[test]
+fn a_far_seat_leaves_one_wall_on_a_slanted_exit_whole() {
+    let far = json!({"type": "counterbore", "cb_diameter": 10, "cb_depth": 3});
+    let mut s = crate::session();
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Slant"})).unwrap();
+    let outline = json!([[-15, 16], [15, 16], [15, 8.5], [-1.5, 10.15], [-1.5, 8.5], [-15, 8.5]]);
+    run(&mut s, "sketch.line", json!({"points": outline, "closed": true})).unwrap();
+    run(&mut s, "solid.extrude", json!({"sketch": "Slant", "distance": 20, "operation": "new"})).unwrap();
+    run(&mut s, "solid.hole", json!({"position": [0, 16, 10], "direction": [0, -1, 0], "diameter": 4, "far": far})).unwrap();
+    assert!(solid_at(&s, Vec3::new(-4.0, 9.0, 10.0)), "the wall");
+    assert!(!solid_at(&s, Vec3::new(4.0, 9.7, 10.0)), "the seat opens through the slanted face");
+}
+
+/// #46040: a second plate a hundredth of a millimetre past the face a hole ends on is no shoulder. On a part
+/// 2 m long that gap is thinner than the distance at which points beside a face are asked.
+#[test]
+fn a_far_seat_leaves_a_plate_past_a_thin_gap_whole() {
+    let far = json!({"type": "counterbore", "cb_diameter": 10, "cb_depth": 3});
+    let mut s = crate::session();
+    run(&mut s, "solid.box", json!({"corner": [-1000, 10, 0], "length": 2000, "width": 6, "height": 20})).unwrap();
+    run(&mut s, "solid.box", json!({"corner": [-1000, 8.49, 0], "length": 2000, "width": 1.5, "height": 20, "operation": "new"})).unwrap();
+    run(&mut s, "solid.hole", json!({"position": [0, 16, 10], "direction": [0, -1, 0], "diameter": 4, "depth": 6, "far": far})).unwrap();
+    assert!(!solid_at(&s, Vec3::new(4.0, 11.0, 10.0)), "the seat in the first plate");
+    for x in [0.0, 4.0] {
+        assert!(solid_at(&s, Vec3::new(x, 9.2, 10.0)), "the second plate at x = {x}");
+    }
+}
+
+/// #46040: other bodies that lie against the part like a groove's shoulders are not the part's own: they stay
+/// whole, on its flat far face and on low shoulders it has itself, which are opened.
+#[test]
+fn a_far_seat_leaves_bodies_lying_on_the_part_whole() {
+    let far = json!({"type": "counterbore", "cb_diameter": 10, "cb_depth": 3});
+    for shoulder in [0.0, 0.5] {
+        let mut s = crate::session();
+        if shoulder > 0.0 {
+            s = grooved_plate(3.0, shoulder);
+        } else {
+            run(&mut s, "solid.box", json!({"corner": [-15, 10, 0], "length": 30, "width": 6, "height": 20})).unwrap();
+        }
+        for x in [-15.0, 1.5] {
+            let strip = json!({"corner": [x, 9.0 - shoulder, 0], "length": 13.5, "width": 1, "height": 20, "operation": "new"});
+            run(&mut s, "solid.box", strip).unwrap();
+        }
+        let hole = json!({"position": [0, 16, 10], "direction": [0, -1, 0], "diameter": 4, "depth": 6, "far": far});
+        run(&mut s, "solid.hole", hole).unwrap();
+        for x in [-4.0, 4.0] {
+            assert!(solid_at(&s, Vec3::new(x, 9.5 - shoulder, 10.0)), "shoulders {shoulder}: the strip at x = {x}");
+            assert!(!solid_at(&s, Vec3::new(x, 10.2 - shoulder, 10.0)), "shoulders {shoulder}: the seat at x = {x}");
+        }
+    }
+}
+
+/// #46040: nor is a tall body cut that stands in the same place as one of the shoulders.
+#[test]
+fn a_far_seat_leaves_a_body_that_overlaps_a_shoulder_whole() {
+    let mut s = grooved_plate(3.0, 1.5);
+    run(&mut s, "solid.box", json!({"corner": [1.6, -10, 0], "length": 13, "width": 19.5, "height": 20, "operation": "new"})).unwrap();
+    let far = json!({"type": "counterbore", "cb_diameter": 10, "cb_depth": 3});
+    run(&mut s, "solid.hole", json!({"position": [0, 16, 10], "direction": [0, -1, 0], "diameter": 4, "far": far})).unwrap();
+    assert!(solid_at(&s, Vec3::new(4.5, 8.3, 10.0)), "the foot of the other body");
+    assert!(!solid_at(&s, Vec3::new(4.0, 11.0, 10.0)), "the seat");
+}
+
+/// #46040: a wall on one side of the hole and a step a hundredth of a millimetre high on the other, or a face
+/// that turns into a slope there, are no two shoulders.
+#[test]
+fn a_far_seat_leaves_a_wall_opposite_a_low_step_whole() {
+    let far = json!({"type": "counterbore", "cb_diameter": 10, "cb_depth": 3});
+    for other in [json!([[15, 9.99], [1, 9.99], [1, 10]]), json!([[15, 8.6], [1, 10]])] {
+        let mut outline = json!([[-15, 8.5], [-15, 16], [15, 16]]);
+        outline.as_array_mut().unwrap().extend(other.as_array().unwrap().iter().cloned());
+        outline.as_array_mut().unwrap().extend([json!([-1, 10]), json!([-1, 8.5])]);
+        let mut s = crate::session();
+        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Step"})).unwrap();
+        run(&mut s, "sketch.line", json!({"points": outline, "closed": true})).unwrap();
+        run(&mut s, "solid.extrude", json!({"sketch": "Step", "distance": 20, "operation": "new"})).unwrap();
+        run(&mut s, "solid.hole", json!({"position": [0, 16, 10], "direction": [0, -1, 0], "diameter": 4, "far": far})).unwrap();
+        assert!(solid_at(&s, Vec3::new(-4.0, 9.0, 10.0)), "{other}: the wall");
+        assert!(!solid_at(&s, Vec3::new(4.0, 10.5, 10.0)), "{other}: the seat");
     }
 }
 
