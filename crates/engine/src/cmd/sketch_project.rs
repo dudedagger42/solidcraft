@@ -2620,6 +2620,10 @@ pub(super) fn snap_points(s: &mut Session, p: &Value, cmd: &str) -> Result<Value
             let plane = sketch_plane(d, id, &*state_for_sketch(s, d, id, &before, &[])?)?;
             let q = plane.to_local(at);
             let ci = sk.link_curves(&l).first().copied().ok_or_else(|| bad(cmd, "the edge projects to a point"))?;
+            // The edge is a reference, as Project makes one (#45814); what is drawn from it is not.
+            if s.project_construction {
+                mark_construction(sk, &l);
+            }
             let pi = sk.add_point(q, None)?;
             sk.add_constraint(ConstraintKind::PointOnCurve { p: pi, c: ci }, None)?;
             sk.points.get(pi).map(|q| q.id.clone()).unwrap_or_default()
