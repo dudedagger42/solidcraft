@@ -323,13 +323,26 @@ fn shows_logo(image: &Image, name: &str, logo: &[u8], places: &[(f32, f32)]) -> 
     Ok(())
 }
 
+/// What an installed PCBCraft may own here: its recovery folder, and its folder in the user's local data.
+fn of_an_installed_pcbcraft() -> Outcome<(Vec<std::ffi::OsString>, bool)> {
+    let mut entries = Vec::new();
+    if let Ok(folder) = std::fs::read_dir(needed("PCBCRAFT_RECOVERY_DIR")?) {
+        for entry in folder {
+            entries.push(entry?.file_name());
+        }
+    }
+    entries.sort();
+    let local = std::env::var_os("LOCALAPPDATA").is_some_and(|folder| PathBuf::from(folder).join("PCBcraft").exists());
+    Ok((entries, local))
+}
+
 fn needed(name: &str) -> Outcome<PathBuf> {
     std::env::var_os(name).map(PathBuf::from).ok_or_else(|| format!("set {name} first, see the top of this file").into())
 }
 
 #[test]
 fn pcbcraft_is_a_workspace_that_edits_undoes_and_saves_a_board() -> Outcome {
-    needed("PCBCRAFT_RECOVERY_DIR")?;
+    let installed = of_an_installed_pcbcraft()?;
     let settings = needed("SOLIDCRAFT_SETTINGS_DIR")?;
     let folder = settings.join("board");
     std::fs::create_dir_all(&folder)?;
@@ -397,6 +410,8 @@ fn pcbcraft_is_a_workspace_that_edits_undoes_and_saves_a_board() -> Outcome {
     window.click_label("Don't Save")?;
     window.until("SolidCraft closes", |window| window.h.app.quit_requested)?;
     assert!(settings.join("pcbcraft.json").is_file(), "PCBCraft's settings were not kept");
+    assert!(settings.join("pcbcraft/recovery").is_dir(), "no recovery and history beside SolidCraft's settings");
+    assert_eq!(of_an_installed_pcbcraft()?, installed, "the folders of an installed PCBCraft were written to");
     Ok(())
 }
 

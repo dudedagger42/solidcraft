@@ -74,6 +74,7 @@ impl State {
     fn start(&mut self) {
         if self.hosted.is_none() {
             self.settings = Settings::read();
+            pcbcraft_app::host::keep_files_in(own_folder());
             self.hosted = Some(Box::new(Hosted::new(Some(&self.settings), None)));
             self.woken = false;
             self.closing = false;
@@ -87,6 +88,13 @@ impl State {
             self.settings.write();
         }
     }
+}
+
+/// Where the board keeps recovery, history and cache: beside SolidCraft's settings, never with an installed
+/// PCBCraft. Tests, and a SolidCraft without a settings folder, use a temporary one.
+fn own_folder() -> PathBuf {
+    let settings = if cfg!(test) { None } else { solidcraft_engine::plugin::user_storage::settings_dir() };
+    settings.map_or_else(|| std::env::temp_dir().join("solidcraft-pcbcraft"), |dir| dir.join("pcbcraft"))
 }
 
 /// PCBCraft's own settings: `pcbcraft.json` beside SolidCraft's, never the PCBCraft app's file.
