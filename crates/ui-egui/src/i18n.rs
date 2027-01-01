@@ -656,6 +656,9 @@ fn save_warning(locale: Locale, text: &str) -> Option<String> {
             "a feature's geometry check was still running (a save once it ends keeps it)" => {
                 tr!(locale, "diagnostic.save_cache_reason.feature_checking").to_string()
             }
+            "the design was still being rebuilt in this version (save again once it ends to keep its bodies)" => {
+                tr!(locale, "diagnostic.save_cache_reason.still_rebuilt").to_string()
+            }
             "an imported file's parts were healed after evaluation (a save once it updates keeps it)" => {
                 tr!(locale, "diagnostic.save_cache_reason.imports_healed").to_string()
             }
@@ -2006,6 +2009,7 @@ mod tests {
             ("a sketch is being edited", FILE_RS),
             ("a component was moved and its position not captured yet", FILE_RS),
             ("the cache could not fit or be encoded within the design file budget", FILE_RS),
+            ("the design was still being rebuilt in this version (save again once it ends to keep its bodies)", FILE_RS),
             ("the model has not been evaluated yet", MODEL_CACHE_RS),
             ("the model was not up to date with the design", MODEL_CACHE_RS),
             ("the design still uses legacy face or edge names", MODEL_CACHE_RS),

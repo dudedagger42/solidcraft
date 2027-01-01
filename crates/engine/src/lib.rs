@@ -2040,6 +2040,10 @@ pub struct Session {
     /// Whether the last save went to another file than the design's own: what
     /// [`Session::adopt_save`] goes by.
     pub(crate) saved_to_another_file: bool,
+    /// What the file holds ([`Session::saved`]), where it was written before the rebuild of the
+    /// design beside the window had ended ([`Session::settle_recheck`]): without the saved model that
+    /// says how its pieces and rounds were named. Of no meaning once another design is the saved one.
+    pub(crate) saved_unrebuilt: Option<Arc<Document>>,
     /// The extension an unsaved design's first Save offers: `scprt` for New Part, `scasm` for New
     /// Assembly, none (`.sc`) otherwise. Only a label for the file: the design is the same.
     pub save_extension: Option<&'static str>,
@@ -3699,6 +3703,7 @@ impl Session {
             drawing_files: std::collections::BTreeMap::new(),
             own_file_save: None,
             saved_to_another_file: false,
+            saved_unrebuilt: None,
             save_extension: None,
             model_focus: false,
             sketch_entry: None,
@@ -9164,6 +9169,7 @@ impl Session {
             drawing_files: self.drawing_files.clone(),
             own_file_save: None,
             saved_to_another_file: false,
+            saved_unrebuilt: None,
             save_extension: self.save_extension,
             model_focus: self.model_focus,
             sketch_entry: self.sketch_entry.clone(),
@@ -9496,6 +9502,7 @@ impl Session {
             drawing_files: std::collections::BTreeMap::new(),
             own_file_save: None,
             saved_to_another_file: false,
+            saved_unrebuilt: None,
             save_extension: None,
             model_focus: false,
             sketch_entry: None,
