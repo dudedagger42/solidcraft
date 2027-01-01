@@ -128,6 +128,7 @@ fn tabs(app: &SolveApp) -> Vec<Tab> {
 }
 
 fn press(app: &mut SolveApp, id: &str, ctx: &egui::Context) {
+    super::turn_to_shown(app);
     if let Some(simulation) = id.strip_prefix(CHECK).and_then(find) {
         app.fieldcraft.panel.pick(simulation);
     } else if let Some(key) = id.strip_prefix(FACE) {

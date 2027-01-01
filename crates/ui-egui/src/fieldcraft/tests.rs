@@ -421,19 +421,56 @@ fn another_field_never_takes_the_face_just_picked() {
     assert_eq!((counts(&h, "supports"), counts(&h, "loads")), (vec![2], vec![1]));
 }
 
-/// Faces picked, pointed at or lit from the panel are outlined while a result is shown, so its colours
-/// can be read there; without one they are filled as everywhere.
+/// Each open design has its own study and result: another one with a body of the same name begins
+/// empty, and the first one is as it was left, its result still its own. A closed design's study goes.
 #[test]
-fn a_picked_face_keeps_the_colours_of_the_result() {
+fn every_open_design_has_its_own_study() {
     crate::i18n::install();
     let mut h = Harness::new();
     h.app.home.open = false;
-    h.app.run("solid.box", json!({"length": 100, "width": 20, "height": 20, "body_name": "Bar"})).unwrap();
+    let bar = |h: &mut Harness| h.app.run("solid.box", json!({"length": 100, "width": 20, "height": 20, "body_name": "Bar"})).unwrap();
+    bar(&mut h);
     crate::workspace::enter(&mut h.app, ID).unwrap();
     h.frames(3);
+    let names: Vec<String> = {
+        let design = h.app.fieldcraft.handed.as_ref().unwrap().design.clone().unwrap();
+        design.body("Bar").unwrap().faces().iter().map(|face| face.name.clone()).collect()
+    };
+    h.app.fieldcraft.panel.fill(json!({"body": "Bar", "fixed": names[0], "loaded": names[1], "force": [0, 0, -5]}));
+    h.frames(2);
     let mesh = h.app.session.world_state().unwrap().body("Bar").unwrap().mesh();
+    let design = h.app.fieldcraft.handed.as_ref().unwrap().design.clone().unwrap();
+    h.app.fieldcraft.panel.solved_as(along_x(&mesh), &design);
+    h.frames(2);
+    let setup = |h: &Harness| h.app.fieldcraft.panel.study().unwrap().setup.clone();
+    let (first, colours) = (setup(&h), key(&h.app));
+    assert!(colours != 0 && first.contains_key("loads"));
+
+    crate::documents::new_tab(&mut h.app);
+    bar(&mut h);
+    crate::workspace::enter(&mut h.app, ID).unwrap();
+    h.frames(3);
+    let second = setup(&h);
+    assert!(!second.contains_key("loads") && !second.contains_key("supports"), "{second:?}");
+    assert!(key(&h.app) == 0 && !h.app.fieldcraft.panel.busy(), "nothing is solved here");
+
+    crate::documents::switch(&mut h.app, 0);
+    crate::workspace::enter(&mut h.app, ID).unwrap();
+    h.frames(3);
+    assert_eq!(setup(&h), first);
+    assert!(key(&h.app) != 0, "its colours are back: nothing of it changed");
+    assert_eq!(h.app.fieldcraft.others.len(), 1);
+
+    // The first design's tab gets another document: the study of the one before goes with it.
+    h.app.session = solidcraft_engine::Session::new_design("Other");
+    h.frames(3);
+    assert!(h.app.fieldcraft.others.len() == 1 && !setup(&h).contains_key("loads"));
+}
+
+/// A result on the body with this mesh that grows along X.
+fn along_x(mesh: &solidcraft_engine::geom::Mesh) -> solidcraft_fieldcraft::Outcome {
     let reading = |value| solidcraft_fieldcraft::Reading { value, at: [0.0; 3] };
-    let outcome = Arc::new(solidcraft_fieldcraft::Outcome {
+    solidcraft_fieldcraft::Outcome {
         body: "Bar".into(),
         positions: mesh.positions.iter().map(|p| [p.x, p.y, p.z]).collect(),
         triangles: mesh.triangles.clone(),
@@ -449,7 +486,21 @@ fn a_picked_face_keeps_the_colours_of_the_result() {
         numbers: Vec::new(),
         note: None,
         warnings: Vec::new(),
-    });
+    }
+}
+
+/// Faces picked, pointed at or lit from the panel are outlined while a result is shown, so its colours
+/// can be read there; without one they are filled as everywhere.
+#[test]
+fn a_picked_face_keeps_the_colours_of_the_result() {
+    crate::i18n::install();
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    h.app.run("solid.box", json!({"length": 100, "width": 20, "height": 20, "body_name": "Bar"})).unwrap();
+    crate::workspace::enter(&mut h.app, ID).unwrap();
+    h.frames(3);
+    let mesh = h.app.session.world_state().unwrap().body("Bar").unwrap().mesh();
+    let outcome = Arc::new(along_x(&mesh));
     h.app.viewport.hover = None;
     let face = |index| Sel::Face { body: "Bar".into(), index, point: Vec3::ZERO };
     let hit = crate::viewport::Hit::Face { body: "Bar".into(), index: 3, point: Vec3::ZERO };
@@ -642,6 +693,15 @@ fn an_agent_solves_a_bar_and_reads_the_numbers() {
     let old = call(&mut h, "fieldcraft.results", json!({})).unwrap();
     assert!(old["current"] == false && old["warning"].is_string(), "{old}");
     assert!(call(&mut h, "fieldcraft.show", json!({})).unwrap_err().contains("solve again"));
+
+    // Another open design has a study of its own, also for commands: no body, face or number of this one.
+    let setup = call(&mut h, "fieldcraft.status", json!({})).unwrap()["setup"].clone();
+    crate::documents::new_tab(&mut h.app);
+    assert_eq!(call(&mut h, "fieldcraft.status", json!({})).unwrap()["simulation"], Value::Null);
+    assert!(call(&mut h, "fieldcraft.results", json!({})).unwrap_err().contains("fieldcraft.solve"));
+    crate::documents::switch(&mut h.app, 0);
+    assert_eq!(call(&mut h, "fieldcraft.status", json!({})).unwrap()["setup"], setup);
+    assert!(call(&mut h, "fieldcraft.results", json!({})).is_ok());
 
     // Turned off, it keeps the setup alone.
     h.app.preferences.built_in_tools.insert(ID.to_owned(), false);

@@ -71,9 +71,10 @@ fn faces(outcome: &Outcome, field: usize, body: &Mesh) -> (Mesh, Vec<f32>) {
     (mesh, values)
 }
 
-/// The result shown now. None under one of the view's own analyses: there is one colour ramp.
+/// The result shown now. None on another design than its own, and under one of the view's own analyses: there is one colour ramp.
 fn shown(app: &SolveApp) -> Option<&Painted> {
-    app.fieldcraft.painted.as_ref().filter(|_| app.fieldcraft.open && !app.fieldcraft.plain && app.session.analysis.is_none())
+    let here = app.fieldcraft.open && app.fieldcraft.of == app.session.uid;
+    app.fieldcraft.painted.as_ref().filter(|_| here && !app.fieldcraft.plain && app.session.analysis.is_none())
 }
 
 /// The field the view is coloured by.

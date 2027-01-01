@@ -63,6 +63,12 @@ impl Panel {
         study.setup.extend(given);
     }
 
+    /// As if the setup had been solved on `design` with this outcome.
+    pub(super) fn solved_as(&mut self, outcome: Outcome, design: &Arc<Design>) {
+        let study = self.study.clone().expect("the workspace was opened");
+        self.solved = Some(Solved { outcome: Arc::new(outcome), study, design: design.clone(), field: 0 });
+    }
+
     /// What it says when nothing came out.
     pub(super) fn state(&self) -> String {
         format!("solving: {}, problem: {:?}, solved: {}", self.job.is_some(), self.problem, self.solved.is_some())

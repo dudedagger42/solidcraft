@@ -11,6 +11,7 @@ mod ribbon;
 #[cfg(test)]
 mod tests;
 
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
 
 use cad_values::Vec3;
@@ -47,6 +48,12 @@ pub(crate) const TOOL: crate::built_in_tools::Tool = crate::built_in_tools::Tool
 #[derive(Default)]
 pub(crate) struct State {
     open: bool,
+    /// The open design ([`solidcraft_engine::Session::uid`]) that `panel`, `handed` and `painted` are of.
+    of: u64,
+    /// Those of the other open designs: each has a study and a result of its own.
+    others: HashMap<u64, Own>,
+    /// The design a command solves in.
+    asked: Option<u64>,
     panel: panel::Panel,
     handed: Option<Handed>,
     painted: Option<colours::Painted>,
@@ -66,6 +73,55 @@ pub(crate) struct State {
     browser_was_hidden: bool,
 }
 
+/// What an open design has of its own, while another one is shown.
+#[derive(Default)]
+struct Own {
+    panel: panel::Panel,
+    handed: Option<Handed>,
+    painted: Option<colours::Painted>,
+}
+
+/// Takes up the study of the design that is shown now, and lays the one before aside as it is.
+fn turn_to_shown(app: &mut SolveApp) {
+    let (shown, state) = (app.session.uid, &mut app.fieldcraft);
+    if state.of == shown {
+        return;
+    }
+    let own = state.others.remove(&shown).unwrap_or_default();
+    let before = Own {
+        panel: std::mem::replace(&mut state.panel, own.panel),
+        handed: std::mem::replace(&mut state.handed, own.handed),
+        painted: std::mem::replace(&mut state.painted, own.painted),
+    };
+    state.others.insert(std::mem::replace(&mut state.of, shown), before);
+    state.lit.clear();
+    // What came out meanwhile is no news that changes the ribbon's tab.
+    state.panel.listen();
+    state.seen = state.panel.results_given();
+    if state.open {
+        state.panel.begin();
+    }
+}
+
+/// The study of the open design `of`, shown or not, with the design as it was handed over.
+fn of_design(app: &mut SolveApp, of: u64) -> Option<(&mut panel::Panel, Option<&Handed>)> {
+    let state = &mut app.fieldcraft;
+    if state.of == of {
+        return Some((&mut state.panel, state.handed.as_ref()));
+    }
+    state.others.get_mut(&of).map(|own| (&mut own.panel, own.handed.as_ref()))
+}
+
+/// Solves of designs not shown go on; the studies of closed designs go.
+fn mind_others(app: &mut SolveApp) {
+    if app.fieldcraft.others.is_empty() {
+        return;
+    }
+    let open: HashSet<u64> = app.docs.background().map(|session| session.uid).collect();
+    app.fieldcraft.others.retain(|of, _| open.contains(of));
+    app.fieldcraft.others.values_mut().for_each(|own| own.panel.listen());
+}
+
 /// The design as it was handed over, kept until the design changes.
 struct Handed {
     /// The bodies it was made from. Held weakly: whether they are still the design's is all that is
@@ -78,6 +134,7 @@ struct Handed {
 pub(crate) fn enter(app: &mut SolveApp) -> Result<(), String> {
     // From a drawing or a render: faces are picked in the design.
     crate::workspace::enter(app, "design")?;
+    turn_to_shown(app);
     app.fieldcraft.open = true;
     app.fieldcraft.panel.begin();
     app.fieldcraft.browser_was_hidden = !std::mem::replace(&mut app.ui.show_browser, true);
@@ -101,19 +158,29 @@ pub(crate) fn leave(app: &mut SolveApp) {
 
 /// Turned off, it keeps the setup alone: no solve, no result, no design.
 fn rest_if_off(app: &mut SolveApp) {
-    if app.fieldcraft.handed.is_some() && !crate::built_in_tools::is_on(&app.preferences, &TOOL) {
-        app.fieldcraft.panel.rest();
-        app.fieldcraft.handed = None;
+    if (app.fieldcraft.handed.is_none() && app.fieldcraft.others.is_empty()) || crate::built_in_tools::is_on(&app.preferences, &TOOL) {
+        return;
+    }
+    app.fieldcraft.panel.rest();
+    app.fieldcraft.handed = None;
+    for own in app.fieldcraft.others.values_mut() {
+        own.panel.rest();
+        (own.handed, own.painted) = (None, None);
     }
 }
 
 /// The workspace's part of a frame.
 pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
     rest_if_off(app);
+    mind_others(app);
     if !app.fieldcraft.open {
         return;
     }
+    let of_before = app.fieldcraft.of;
     hand_over_changes(app);
+    if of_before != app.fieldcraft.of {
+        ctx.request_repaint();
+    }
     if !std::mem::take(&mut app.fieldcraft.panel_drawn) && !app.fieldcraft.lit.is_empty() {
         app.fieldcraft.lit.clear();
         ctx.request_repaint();
@@ -190,6 +257,7 @@ fn paint(app: &mut SolveApp, ctx: &egui::Context) {
 
 /// Hands the design over again when its bodies are others than last time.
 fn hand_over_changes(app: &mut SolveApp) {
+    turn_to_shown(app);
     let world = match app.session.world_state() {
         Ok(world) => world,
         Err(e) => {
@@ -206,7 +274,9 @@ fn hand_over_changes(app: &mut SolveApp) {
 
 /// The faces selected in the view, by their lasting names.
 fn picks(app: &SolveApp) -> Picks {
-    let Some(Ok(design)) = app.fieldcraft.handed.as_ref().map(|h| h.design.as_ref()) else { return Picks::new() };
+    // The design just left is no measure for what is selected in this one.
+    let handed = app.fieldcraft.handed.as_ref().filter(|_| app.fieldcraft.of == app.session.uid);
+    let Some(Ok(design)) = handed.map(|h| h.design.as_ref()) else { return Picks::new() };
     let face = |sel: &Sel| match sel {
         Sel::Face { body, index, .. } => picked_face(design, body, *index),
         _ => None,
