@@ -148,7 +148,7 @@ pub(super) fn sketch_of_edges(s: &mut Session, edges: &[Vec3], body: Option<&str
     for (_, at) in picked {
         let link = json!({"sketch": sketch, "edge": {"edge": [at.x, at.y, at.z], "body": body}});
         // The edges are the profile: normal geometry, whatever the preference for references says.
-        let construction = std::mem::replace(&mut s.project_construction, false);
+        let construction = s.project_construction;
         let linked = super::sketch_project::project_operands(s, &link, cmd, &["edge"]);
         s.project_construction = construction;
         let linked = linked?;
