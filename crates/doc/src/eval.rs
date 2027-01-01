@@ -26523,8 +26523,8 @@ fn separate_lumps(body: Body) -> Option<Vec<Body>> {
 /// runs up into one, and the seat would only bite into that wall's foot. Two low walls that meet in a
 /// corner close beside the hole count as shoulders, as they leave less than half of the rim clear.
 /// Shoulders are the same body as that face and go on from it without a gap, however thin: another
-/// body, touching or not, is another part of the way. What rises no higher than that face itself does
-/// within the bore is that face, and what is lower than half the highest of them is a step beside a
+/// body, touching or not, is another part of the way, and one in the same place as a shoulder keeps
+/// the seat at that face. What rises no higher than that face itself does within the bore is that face, and what is lower than half the highest of them is a step beside a
 /// wall. `None` too when none is higher than that face rises within the seat (`face_rise`): of one
 /// curved face the seat is clear already, and a floor as steep as that keeps its shoulders. So too
 /// where the kernel cannot tell. A groove narrower than the bore by a few hundredths of it or less may
@@ -26580,6 +26580,11 @@ fn seat_mouth(st: &ModelState, exit: &Plane, face_rise: f64, r: f64, wide: f64, 
     }
     let shoulders = ring.iter().zip(&heights).zip(&held).filter(|(_, held)| **held);
     let mut mouth = SeatMouth { rise: highest, inside: shoulders.map(|((p, t), _)| offset_point(*p, n, t / 2.0)).collect() };
+    // Another body in the same place as one of them would be taken for it, and cut.
+    let mut others = st.bodies.iter().filter(cuts).filter(|b| !std::ptr::eq(&b.body, part));
+    if others.any(|b| mouth.inside.iter().any(|p| may_hold(b, *p) && holds(b, *p))) {
+        return None;
+    }
     // Their height anywhere within the seat, in a column that goes on past the seat's depth. Asked
     // here and not of what the run-on finds: where the floor rises from the axis, that takes them for
     // the floor's own face and does not tell of them, nor of a wall that stands on the rising floor.

@@ -1608,6 +1608,17 @@ fn a_far_seat_leaves_bodies_lying_on_the_part_whole() {
     }
 }
 
+/// #46040: nor is a tall body cut that stands in the same place as one of the shoulders.
+#[test]
+fn a_far_seat_leaves_a_body_that_overlaps_a_shoulder_whole() {
+    let mut s = grooved_plate(3.0, 1.5);
+    run(&mut s, "solid.box", json!({"corner": [1.6, -10, 0], "length": 13, "width": 19.5, "height": 20, "operation": "new"})).unwrap();
+    let far = json!({"type": "counterbore", "cb_diameter": 10, "cb_depth": 3});
+    run(&mut s, "solid.hole", json!({"position": [0, 16, 10], "direction": [0, -1, 0], "diameter": 4, "far": far})).unwrap();
+    assert!(solid_at(&s, Vec3::new(4.5, 8.3, 10.0)), "the foot of the other body");
+    assert!(!solid_at(&s, Vec3::new(4.0, 11.0, 10.0)), "the seat");
+}
+
 /// #46040: a wall on one side of the hole and a step a hundredth of a millimetre high on the other, or a face
 /// that turns into a slope there, are no two shoulders.
 #[test]
