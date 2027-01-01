@@ -26636,11 +26636,12 @@ fn seat_mouth(st: &ModelState, exit: &Plane, face_rise: f64, r: f64, wide: f64, 
     let disc = [Region2 { outer: Loop2::circle_from(Vec2::ZERO, wide, 0.0), holes: vec![] }];
     let top = depth + (depth * 0.25).max(4.0 * probe);
     // The air under a plate across the groove may lie wholly before the floor's level, where the groove
-    // is deeper beside the hole: seen from that level on, the plate stands on it as a shoulder does.
-    let seat = kernel::extrude(exit, &disc, -depth, top).ok()?.pop()?;
+    // is deeper beside the hole: seen from that level on, the plate stands on it as a shoulder does. The
+    // column starts a little before the seat's own bottom, so an underside level with that is no cut.
+    let seat = kernel::extrude(exit, &disc, -depth - 4.0 * probe, top).ok()?.pop()?;
     for lump in separate_lumps(kernel::boolean(part, &seat, BoolOp::Intersect).ok()??)? {
-        // Its faces past that level are asked below, of the shoulders alone.
-        if hangs_over(&lump, exit, |height| height <= level - depth || height > level)? {
+        // Its faces square to the hole past that level are asked below, of the shoulders alone.
+        if hangs_over(&lump, exit, |height| height < -depth - level || height > level)? {
             return None;
         }
     }
