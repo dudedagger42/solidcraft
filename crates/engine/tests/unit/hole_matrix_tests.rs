@@ -1598,13 +1598,14 @@ fn a_far_seat_leaves_a_plate_across_the_groove_whole() {
 }
 
 /// #46040: nor is a bridge over a deeper part of the groove beside the hole, whose underside is level with the
-/// face the hole comes out of or lies before it: seen from that face on, no air is under it.
+/// face the hole comes out of or lies before it, as far as the seat's own bottom: seen from that face on, no air is
+/// under it.
 #[test]
 fn a_far_seat_leaves_a_bridge_over_a_deeper_part_of_the_groove_whole() {
     let far = json!({"type": "counterbore", "cb_diameter": 10, "cb_depth": 3});
-    for thick in [1.0, 1.5] {
+    for (thick, deep) in [(1.0, 3.5), (1.5, 3.5), (4.0, 6.5)] {
         let mut s = grooved_plate(3.0, 1.5);
-        let deeper = json!({"corner": [-1.5, 7.5, 12], "length": 3, "width": 3.5, "height": 9, "operation": "cut"});
+        let deeper = json!({"corner": [-1.5, 7.5, 12], "length": 3, "width": deep, "height": 9, "operation": "cut"});
         run(&mut s, "solid.box", deeper).unwrap();
         let bridge = json!({"corner": [-1.5, 9, 13], "length": 3, "width": thick, "height": 1, "operation": "join"});
         run(&mut s, "solid.box", bridge).unwrap();
