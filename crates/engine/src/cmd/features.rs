@@ -10585,8 +10585,7 @@ pub(super) fn hole_with(s: &mut Session, p: &Value, cmd: &'static str, hardware:
                 && let Some((at_points, _, _)) = &points =>
         {
             let component = s.doc.feature(at_points.sketch.0).map_or(s.active_component, |sketch| sketch.component);
-            let frame = if component == s.active_component { s.active_component_frame() } else { s.placed_document().component_transform(component) };
-            let inverse = solidcraft_doc::mat_inverse(&frame).ok_or_else(|| bad(cmd, "invalid hole sketch frame"))?;
+            let inverse = solidcraft_doc::mat_inverse(&shown_frame(s, component)).ok_or_else(|| bad(cmd, "invalid hole sketch frame"))?;
             Some(solidcraft_doc::apply_point(&inverse, point))
         }
         // A position picked on a placed body reaches here in that body's frame: the point it
