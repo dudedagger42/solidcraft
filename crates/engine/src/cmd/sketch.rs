@@ -135,7 +135,7 @@ pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec::new("sketch.edit", "Edit Sketch", crate::checked!("sketch.edit", edit_sketch)).begins_edit()
         .noundo().icon("sketch")
         .contract(&EDIT_CONTRACT).output(output_schema_for::<EditResult>)
-        .params("sketch: id or name; view?: open Model view id; restore_marker?: nonnegative timeline position, null (end) or false. A position or null: temporarily roll to this sketch and restore that position on Finish or Cancel; Finish groups the edit into one Undo step. Omitted: the same with the current position when features come after the sketch, so they rebuild once at Finish rather than after every sketch command. false: leave the timeline in place (later features rebuild after every sketch command)"),
+        .params("sketch: id or name; view?: open Model view id; restore_marker?: nonnegative timeline position, null (end) or false. A position or null: temporarily roll to this sketch and restore that position on Finish or Cancel; after Finish, Undo takes back the edit one change at a time. Omitted: the same with the current position when features come after the sketch, so they rebuild once at Finish rather than after every sketch command. false: leave the timeline in place (later features rebuild after every sketch command)"),
     CommandSpec::new("sketch.finish", "Finish Sketch", crate::checked!("sketch.finish", finish_sketch))
         .in_sketch_part()
         .at("SKETCH", "FINISH SKETCH").icon("finish").enabled(super::has_sketch_edit).noundo()
@@ -2197,7 +2197,7 @@ fn edit_sketch(s: &mut Session, p: &Value) -> Result<Value> {
         s.active_occurrence_path = (!path.is_empty()).then_some(path);
     }
     // A worker starts with an empty undo history. Re-entering the open sketch gives Cancel a
-    // boundary in that history, while Finish still compares against the model before the edit.
+    // boundary in that history, while Finish still compares its failures with the model before the edit.
     // An entry that follows a step has no place in an empty history either, whatever its length
     // says: the undo limit can have counted it down to nothing.
     let continuing = s.sketch_entry.as_ref().filter(|entry| entry.sketch == id && s.active_sketch == Some(id));
@@ -2258,13 +2258,10 @@ fn entry_point(s: &Session, working_features: std::collections::BTreeSet<u64>) -
         restore_marker: None,
         model: None,
         pending_moves: s.pending_moves.clone(),
-        exploded: s.exploded.clone(),
-        exploded_view: s.exploded_view,
         pending_move_records: s.pending_move_records.clone(),
         pending_joint_bases: s.pending_joint_bases.clone(),
         last_capture_state: s.last_capture_state.clone(),
         visibility: s.visibility.clone(),
-        bodies_hidden_together: s.bodies_hidden_together.clone(),
     }
 }
 
@@ -2359,7 +2356,7 @@ fn finish_sketch(s: &mut Session, p: &Value) -> Result<Value> {
     if s.sheet_sketching() {
         return super::drawing_sketch::finish(s, p);
     }
-    finish_model_edit(s, restore, true)
+    finish_model_edit(s, restore)
 }
 
 /// Whether Finish Sketch removes the sketch `id` instead of keeping it. Only a sketch a person
@@ -2377,11 +2374,10 @@ pub(crate) fn restore_history_marker(s: &mut Session, marker: Option<usize>) {
     }
 }
 
-/// Finish the model receiver even when another window has a drawing open. `fold` groups the
-/// sketch's own steps into one undo step, as Finish Sketch does. Another edit that finishes
-/// the sketch leaves them apart (#15414): one Undo then takes back one change of the sketch,
-/// not the whole session the person had drawn.
-pub(crate) fn finish_model_edit(s: &mut Session, restore: bool, fold: bool) -> Result<Value> {
+/// Finish the model receiver even when another window has a drawing open. The sketch's own steps
+/// stay apart, whether Finish Sketch (#30861) or another edit (#15414) finishes it: one Undo then
+/// takes back one change of the sketch, not the whole session the person had drawn.
+pub(crate) fn finish_model_edit(s: &mut Session, restore: bool) -> Result<Value> {
     // Leaving the sketch closes the group open in it, in the edit's last step.
     super::sketch_group::close_on_leaving_checked(s, "sketch.finish")?;
     let id = s.active_sketch.take();
@@ -2390,11 +2386,7 @@ pub(crate) fn finish_model_edit(s: &mut Session, restore: bool, fold: bool) -> R
     if let Some(entry) = s.sketch_entry.take().filter(|entry| Some(entry.sketch) == id)
         && let Some(marker) = entry.restore_marker
     {
-        if fold {
-            finish_edit_history(s, &entry, marker);
-        } else {
-            keep_edit_history(s, &entry, marker);
-        }
+        keep_edit_history(s, &entry, marker);
         if restore {
             restore_history_marker(s, marker);
         }
@@ -2448,9 +2440,8 @@ fn edit_history_start(s: &Session, entry: &SketchEntry) -> Option<usize> {
     .filter(|&start| s.undo.get(start..).is_some_and(|steps| steps.iter().all(|snap| snap.active_sketch == Some(entry.sketch))))
 }
 
-/// Another edit finished the sketch (#15414): the steps of its edit stay in the history, one
-/// change each, and each of them describes the complete design, with the temporary rollback
-/// undone with it. One Undo then takes back one change of the sketch, not the whole session.
+/// The steps of a finished sketch's edit stay in the history, one change each, and each of them
+/// describes the complete design, with the temporary rollback undone with it (#10691).
 fn keep_edit_history(s: &mut Session, entry: &SketchEntry, marker: Option<usize>) {
     let Some(start) = edit_history_start(s, entry) else { return };
     // Each snapshot stands alone. Skip just the intermediate edits that cannot be closed.
@@ -2461,7 +2452,7 @@ fn keep_edit_history(s: &mut Session, entry: &SketchEntry, marker: Option<usize>
 /// Normalize retained redo snapshots from a finished sketch edit, dropping any model redo step
 /// (and further-future model redo steps built on it) whose open patterned seed cannot close
 /// cleanly so Redo can never restore a detached pattern copy.
-fn complete_redo_steps(redo: &mut Vec<crate::Snapshot>, sketch: u64, marker: Option<usize>) {
+fn complete_redo_steps(redo: &mut Vec<Snapshot>, sketch: u64, marker: Option<usize>) {
     let mut poisoned_model = false;
     let mut keep = vec![true; redo.len()];
     for (step, retain) in redo.iter_mut().zip(&mut keep).rev() {
@@ -2481,8 +2472,8 @@ fn complete_redo_steps(redo: &mut Vec<crate::Snapshot>, sketch: u64, marker: Opt
 }
 
 /// A step of a finished sketch's edit describes the whole design: the temporary rollback the
-/// edit used is undone with it, and the sketch is closed, as another edit left it.
-fn complete_edit_step(step: &mut crate::Snapshot, marker: Option<usize>) -> bool {
+/// edit used is undone with it, and the sketch is closed.
+fn complete_edit_step(step: &mut Snapshot, marker: Option<usize>) -> bool {
     use std::sync::Arc;
     let doc = Arc::make_mut(&mut step.doc);
     doc.marker = marker.filter(|m| *m < doc.features.len());
@@ -2495,58 +2486,6 @@ fn complete_edit_step(step: &mut crate::Snapshot, marker: Option<usize>) -> bool
     step.sketch_restore_marker = None;
     step.sketch_entry = None;
     true
-}
-
-/// Fold only the steps still belonging to this edit. Its snapshots describe the complete
-/// design, never the temporary marker. The anchor may have moved when the undo limit trimmed
-/// older steps; if it is gone, only a stack entirely from this sketch can be folded safely.
-fn finish_edit_history(s: &mut Session, entry: &SketchEntry, marker: Option<usize>) {
-    use std::sync::Arc;
-    let Some(start) = edit_history_start(s, entry) else {
-        return;
-    };
-    let mut before = (*entry.doc).clone();
-    before.marker = marker.filter(|m| *m < before.features.len());
-    let mut after = (*s.doc).clone();
-    after.marker = marker.filter(|m| *m < after.features.len());
-    let section = s.undo.get(start..).unwrap_or_default().iter().find_map(|snap| snap.section.clone()).filter(|was| *was != s.section_state());
-    let changed = before != after
-        || entry.pending_moves != s.pending_moves
-        || entry.pending_move_records != s.pending_move_records
-        || entry.visibility != s.visibility
-        || section.is_some();
-    let folded_steps = s.undo.get(start..).unwrap_or_default().iter().map(|snap| snap.steps).sum::<usize>().max(1);
-    s.undo.truncate(start);
-    if changed {
-        s.undo.push(Snapshot {
-            id: crate::StepId::next(),
-            label: "Edit Sketch".into(),
-            steps: folded_steps,
-            doc: Arc::new(before),
-            active_sketch: None,
-            sketching_view: None,
-            sketch_restore_marker: None,
-            sketch_entry: None,
-            active_sheet_sketch: s.active_sheet_sketch.clone(),
-            pending_moves: entry.pending_moves.clone(),
-            exploded: entry.exploded.clone(),
-            exploded_view: entry.exploded_view,
-            pending_move_records: entry.pending_move_records.clone(),
-            pending_joint_bases: entry.pending_joint_bases.clone(),
-            last_capture_state: entry.last_capture_state.clone(),
-            visibility: entry.visibility.clone(),
-            bodies_hidden_together: entry.bodies_hidden_together.clone(),
-            part: None,
-            numbers: Vec::new(),
-            section,
-            active_switch: None,
-            evaluated: None,
-        });
-        s.trim_undo_history();
-    }
-    // Redo of a step undone while editing must not reopen a finished temporary rollback or
-    // normalize an unclosable open patterned seed into a detached pattern.
-    complete_redo_steps(&mut s.redo, entry.sketch, marker);
 }
 
 // ---------------------------------------------------------------------------------------------
