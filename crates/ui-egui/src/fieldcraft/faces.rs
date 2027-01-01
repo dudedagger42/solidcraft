@@ -21,6 +21,8 @@ pub(super) struct View {
     pub picks: Picks,
     /// Out of the left, right, front, back, bottom and top side, as the standard views have them.
     sides: [Vec3; 6],
+    /// FieldCraft's logo, for the panel's first line.
+    pub logo: Option<egui::TextureId>,
 }
 
 /// What the panel wants of the view.
@@ -54,7 +56,7 @@ pub(super) fn view(app: &SolveApp) -> View {
     };
     let sides =
         [StandardView::Left, StandardView::Right, StandardView::Front, StandardView::Back, StandardView::Bottom, StandardView::Top].map(out_of);
-    View { picks: super::picks(app), sides }
+    View { picks: super::picks(app), sides, logo: crate::built_in_tools::tool_logo(app, super::ID) }
 }
 
 /// Which way the faces of the body asked about last look.

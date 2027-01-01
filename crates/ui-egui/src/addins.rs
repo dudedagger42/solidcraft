@@ -55,7 +55,7 @@ pub(crate) use overlay::{Overlays, overlay_key, overlay_legend, overlays};
 pub(crate) use person::{refuse_intents, refuse_script};
 use settings::{Policy, Settings};
 pub(crate) use workspace::{
-    active, active_id, active_label, active_logo, enter, leave, previous_layout_id, ribbon, ribbon_tab, run_menu_item, switcher_items,
+    active, active_addin, active_id, active_label, active_logo, enter, leave, previous_layout_id, ribbon, ribbon_tab, run_menu_item, switcher_items,
 };
 
 /// How long a frame works on what one add-in sent; the rest waits for the next frame.
@@ -404,6 +404,12 @@ fn installed(state: &State) -> Vec<&Discovered> {
         }
     }
     out
+}
+
+/// The version of an installed add-in and whether it is on, for a problem report.
+pub(crate) fn version_and_switch(app: &SolveApp, id: &str) -> Option<(String, bool)> {
+    let manifest = installed(&app.addins).into_iter().find(|d| id_of(d) == Some(id))?.manifest.as_ref()?;
+    Some((manifest.version.clone(), app.addins.settings.of(id).enabled))
 }
 
 /// The folder an add-in starts from, when it is on and can start here.

@@ -748,6 +748,27 @@ fn an_addin_workspace_uses_designs_tab_row() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// A problem report on a build's own issues page names the add-in the build comes with and its version,
+/// and is about it while its workspace is open. Other add-ins are not named.
+#[test]
+fn an_own_report_names_the_add_in_of_the_build() {
+    crate::i18n::install();
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    let root = install_three(&mut h, "report");
+    h.app.built_in_tools.tools = &[];
+    let (title, body) = crate::issue_report::own_report(&h.app);
+    assert!(!title.starts_with('[') && body.contains("In this build: none\n"), "{title} {body}");
+    h.app.addins.found[0].manifest.as_mut().unwrap().id = "camcraft".into();
+    let (title, body) = crate::issue_report::own_report(&h.app);
+    assert!(title.starts_with("[SolidCraft] ") && body.contains("In this build: CamCraft 1.2.0 (on)\n"), "{title} {body}");
+    crate::workspace::enter(&mut h.app, "addin:camcraft/study").unwrap();
+    assert!(crate::issue_report::own_report(&h.app).0.starts_with("[CamCraft] "));
+    settings::turn_off(&mut h.app, "camcraft");
+    assert!(crate::issue_report::own_report(&h.app).1.contains("In this build: CamCraft 1.2.0 (off)\n"));
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// The control channel, device screens and the panels see an add-in's workspace as a workspace
 /// of its own, and leaving it brings back what was there.
 #[test]

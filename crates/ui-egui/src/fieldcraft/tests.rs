@@ -117,6 +117,7 @@ fn a_solved_box_shows_its_stress_in_the_view() {
         assert!(drawn(target), "{target}");
     }
     assert!(crate::toolbar::builtin_ribbon_tabs(&h.app).is_empty() && crate::built_in_tools::active_logo(&h.app).is_some());
+    assert!(drawn("fieldcraft:logo"), "the logo is in the panel");
     assert!(!drawn("fieldcraft:highest"), "that is on the other tab");
     assert_eq!((key(&h.app), legend(&h.app).is_some()), (0, false));
     assert!(logo_points(&before) > 100, "the logo is in the switcher: {} points", logo_points(&before));

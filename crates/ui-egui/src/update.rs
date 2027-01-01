@@ -13,6 +13,8 @@
 //! development builds never check. Turning off Preferences ▸ General ▸ Check for updates
 //! automatically stops the automatic checks; Check now still works.
 //!
+//! A modified build someone else gives out can name its own releases instead: see [`own`].
+//!
 //! The host provides the HTTP client (`Services::http_get`), so this crate stays portable and
 //! the browser build never checks (it updates itself through its service worker).
 
@@ -732,7 +734,12 @@ impl Memo {
 
     /// The Update button shows for `release`.
     pub fn offers(&self, release: &Release, current: &str, now: f64) -> bool {
-        is_newer(&release.tag, current) && !same_version(&self.skipped, &release.tag) && now >= self.remind_after
+        is_newer(&release.tag, current) && self.wants(release, now)
+    }
+
+    /// `release` was not skipped or put off.
+    fn wants(&self, release: &Release, now: f64) -> bool {
+        !same_version(&self.skipped, &release.tag) && now >= self.remind_after
     }
 
     pub fn skip(&mut self, release: &Release) {
@@ -790,6 +797,8 @@ pub enum Status {
 
 #[derive(Default)]
 pub struct Updater {
+    /// The releases this build is one of, when they are not SolidCraft's.
+    pub(crate) series: Option<own::Series>,
     /// The installation, looked up at the first frame.
     pub kind: Option<InstallKind>,
     /// What manages this copy (`SOLIDCRAFT_MANAGED_BY`, or a launcher's record), looked up with
@@ -830,6 +839,35 @@ pub struct Updater {
 }
 
 impl Updater {
+    /// The updater of this build.
+    pub fn new() -> Self {
+        Self { series: own::Series::THIS, ..Self::default() }
+    }
+
+    /// `release` is newer than this build.
+    fn is_newer(&self, release: &Release) -> bool {
+        self.series.map_or_else(|| is_newer(&release.tag, current_version()), |series| series.is_newer(&release.tag))
+    }
+
+    /// `release` as the window names it: a version, or the name of a release of this build's own.
+    fn named(&self, release: &Release) -> String {
+        if self.series.is_some() { own::words(&release.tag) } else { release.version().to_string() }
+    }
+
+    /// This build, named as [`Self::named`] does.
+    fn this_build(&self) -> String {
+        self.series.map_or_else(|| current_version().to_string(), |series| series.this())
+    }
+
+    /// The sentence that `name` can be had: SolidCraft in that version, or a release by its own name.
+    fn available_text(&self, name: &str) -> String {
+        if self.series.is_some() { tr!("update.own.available", release = name) } else { tr!("update.available", version = name) }
+    }
+
+    fn up_to_date_text(&self) -> String {
+        self.series.map_or_else(|| tr!("update.up_to_date").to_string(), |series| tr!("update.own.up_to_date", release = &series.this()))
+    }
+
     /// The installation (looked up on first use).
     pub fn kind(&mut self) -> &InstallKind {
         self.kind.get_or_insert_with(this_install)
@@ -848,7 +886,13 @@ impl Updater {
 /// The Update button shows.
 pub fn offered(app: &SolveApp) -> Option<&Release> {
     let r = app.updater.release.as_ref()?;
-    (approved(r, app.policy.update_max_version()) && app.preferences.update.offers(r, current_version(), unix_now())).then_some(r)
+    (permitted(app, r) && app.updater.is_newer(r) && app.preferences.update.wants(r, unix_now())).then_some(r)
+}
+
+/// The organization's highest version allows `release`. Releases of this build's own have no version,
+/// and under such a policy it looks for none ([`available`]).
+fn permitted(app: &SolveApp, release: &Release) -> bool {
+    app.updater.series.is_some() || approved(release, app.policy.update_max_version())
 }
 
 /// Checks may run here: a release build with the host's HTTP client, or a test feed, unless the
@@ -857,7 +901,14 @@ pub fn available(app: &mut SolveApp) -> bool {
     !STORE_BUILD
         && !app.updater.off
         && app.policy.mandatory.check_for_updates() != Some(false)
-        && (app.updater.feed.is_some() || (app.services.http_get.is_some() && app.updater.kind().checks()))
+        && if app.updater.series.is_some() {
+            // An organization that says where SolidCraft's updates come from, or up to which version,
+            // does not mean someone else's build.
+            let own_rules = app.policy.update_feed_url().is_some() || app.policy.update_max_version().is_some();
+            !own_rules && (app.updater.feed.is_some() || app.services.http_get.is_some())
+        } else {
+            app.updater.feed.is_some() || (app.services.http_get.is_some() && app.updater.kind().checks())
+        }
 }
 
 /// Quitting to restart or install was cancelled (a "save changes?" answered Cancel): the next quit
@@ -962,18 +1013,22 @@ fn fetch_latest(feed: Option<&Path>, http: Option<&HttpGet>, feed_url: Option<&s
             .and_then(|body| Release::parse_feed(&body))
             .inspect_err(|e| log::warn!("update feed {url} failed ({e}); this check fails and is retried at the next check"));
     }
+    Release::parse(&answer(feed, http, LATEST_API)?)
+}
+
+/// What `url` answers; the test feed's file stands in for it.
+fn answer(feed: Option<&Path>, http: Option<&HttpGet>, url: &str) -> Result<Vec<u8>, FetchError> {
     use std::io::Read;
-    let body = match (feed, http) {
+    match (feed, http) {
         (Some(path), _) => {
             let file = std::fs::File::open(path).map_err(|e| FetchError::Failed(e.to_string()))?;
             let mut body = Vec::new();
             file.take(MAX_RELEASE_BYTES as u64 + 1).read_to_end(&mut body).map_err(|e| FetchError::Failed(e.to_string()))?;
-            body
+            Ok(body)
         }
-        (None, Some(get)) => get(LATEST_API)?,
-        (None, None) => return Err(FetchError::Failed("no network client".into())),
-    };
-    Release::parse(&body)
+        (None, Some(get)) => get(url),
+        (None, None) => Err(FetchError::Failed("no network client".into())),
+    }
 }
 
 /// An absent policy preserves the existing offer rules.
@@ -1009,7 +1064,7 @@ fn approval_notice(app: &SolveApp) -> Option<String> {
 
 /// Shared by the bar's measurement and renderer.
 pub(crate) fn pill_text(app: &SolveApp) -> Option<String> {
-    approval_notice(app).or_else(|| offered(app).map(|release| tr!("update.button_version", version = release.version())))
+    approval_notice(app).or_else(|| offered(app).map(|release| tr!("update.button_version", version = &app.updater.named(release))))
 }
 
 fn start(app: &mut SolveApp, ctx: &egui::Context, manual: bool) {
@@ -1022,7 +1077,11 @@ fn start(app: &mut SolveApp, ctx: &egui::Context, manual: bool) {
     let cap = app.policy.update_max_version().cloned();
     // The worker has no language scope: carry the interface language to it.
     let language = solidcraft_ui_text::effective_language(&app.preferences.language);
+    let series = app.updater.series;
     let fetch = move || -> Result<Release, FetchError> {
+        if let Some(series) = series {
+            return series.newest(&answer(feed.as_deref(), http.as_ref(), &series.api())?);
+        }
         let mut release = fetch_approved(feed.as_deref(), http.as_ref(), feed_url.as_deref(), cap.as_ref())?;
         if let Some(get) = &http {
             release.fetch_translated_notes(language, get);
@@ -1062,7 +1121,7 @@ fn poll(app: &mut SolveApp) {
     app.preferences.update.checked_every(unix_now(), &result, interval);
     match result {
         Ok(release) => {
-            let newer = is_newer(&release.tag, current_version());
+            let newer = app.updater.is_newer(&release);
             app.updater.status = if newer { Status::Idle } else { Status::UpToDate };
             if newer && manual {
                 // Asked for: offer it even if it was skipped or put off. check_now already
@@ -1076,7 +1135,9 @@ fn poll(app: &mut SolveApp) {
             if app.updater.job.is_none()
                 && !matches!(&app.updater.installed, Some(Ok(install::Outcome::DmgReady(_))))
                 && app.updater.release.as_ref().is_none_or(|known| {
-                    !is_newer(&known.tag, &release.tag)
+                    // A list names its newest one each time, also when a later one was taken back.
+                    app.updater.series.is_some()
+                        || !is_newer(&known.tag, &release.tag)
                         || (!approved(known, app.policy.update_max_version()) && approved(&release, app.policy.update_max_version()))
                 })
             {
@@ -1095,6 +1156,10 @@ fn poll(app: &mut SolveApp) {
 /// How this installation updates in place, when the host can download (None: Download only).
 pub fn install_method(app: &mut SolveApp) -> Option<install::Method> {
     if STORE_BUILD {
+        return None;
+    }
+    // Its packages hold more than the files that an update in place replaces.
+    if app.updater.series.is_some() {
         return None;
     }
     // A launcher updates its copies itself: no Update now, no replacing the AppImage under it.
@@ -1329,13 +1394,13 @@ pub fn take_launch(app: &mut SolveApp) -> Option<(PathBuf, Vec<String>)> {
 /// The application bar's Update pill ("Update to 0.14.0"), at the right of `span`: it opens and
 /// closes the Update window. Returns its rect (None: not shown).
 pub fn button(app: &mut SolveApp, ui: &mut egui::Ui, span: egui::Rect, labeled: bool) -> Option<egui::Rect> {
-    let version = offered(app)?.version().to_string();
+    let version = app.updater.named(offered(app)?);
     // "Update to 0.14.0" while the document tabs keep room; a short "Update" when they would be
     // squeezed; the icon alone in a narrow bar.
     let full = tr!("update.button_version", version = &version);
     let labels = [full.as_str(), tr!("update.button")];
     let (rect, response) = crate::toolbar::offer_pill(ui, span, labeled, &labels, TAB_ROOM, "update", "titlebar:update", false)?;
-    if response.backing_on_hover_text(tr!("update.available", version = &version)).clicked() {
+    if response.backing_on_hover_text(app.updater.available_text(&version)).clicked() {
         app.updater.open = !app.updater.open;
     }
     Some(rect)
@@ -1366,7 +1431,8 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let Some(release) = app.updater.release.clone() else { return };
     let kind = app.updater.kind().clone();
     let install = install_method(app);
-    let managed = app.updater.managed_by().map(str::to_string);
+    let own = app.updater.series.is_some();
+    let managed = if own { None } else { app.updater.managed_by().map(str::to_string) };
     let arch = std::env::consts::ARCH;
     let t = Tokens::get();
     let language = solidcraft_ui_text::effective_language(&app.preferences.language);
@@ -1383,7 +1449,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         (Some(install::Method::Msi { .. }), true) => tr!("update.install_msi"),
         (Some(install::Method::Dmg), true) => tr!("update.prepare_dmg"),
         (Some(_), true) => tr!("update.update_now"),
-        _ if kind.system_managed() => tr!("update.release_page"),
+        _ if own || kind.system_managed() => tr!("update.release_page"),
         _ => tr!("update.download"),
     };
     let download = if kind.system_managed() { tr!("update.release_page") } else { tr!("update.download") };
@@ -1410,8 +1476,8 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let mut also_download = false;
     let (closed, answer) =
         ui_kit::Window::new(id, "update", tr!("update.title")).cards(1.7).actions(ok, cancel, apply).wrap_actions().show(ctx, true, |ui| {
-            ui_kit::text(ui, &tr!("update.available", version = release.version()), ui_kit::Text::Report("available", false));
-            ui_kit::text(ui, &tr!("update.you_have", version = current_version()), ui_kit::Text::Note("have"));
+            ui_kit::text(ui, &app.updater.available_text(&app.updater.named(&release)), ui_kit::Text::Report("available", false));
+            ui_kit::text(ui, &tr!("update.you_have", version = &app.updater.this_build()), ui_kit::Text::Note("have"));
             if let Some(message) = approval_notice(app) {
                 ui_kit::text(ui, &message, ui_kit::Text::Note("approval"));
             }
@@ -1430,7 +1496,9 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                 });
             });
             let asset = release.asset_for(&kind, arch).map(|a| a.name.clone());
-            if let Some(manager) = &managed {
+            if own {
+                ui_kit::text(ui, tr!("update.own.how"), ui_kit::Text::Note("how"));
+            } else if let Some(manager) = &managed {
                 ui_kit::text(ui, &tr!("update.managed", manager = manager), ui_kit::Text::Report("managed", false));
             } else if let Some(cmd) = kind.update_command(asset.as_deref()) {
                 let how = match kind {
@@ -1518,7 +1586,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let now = unix_now();
     match action {
         Some("download") => {
-            let url = release.download_url(&kind, arch).to_string();
+            let url = if own { release.page.clone() } else { release.download_url(&kind, arch).to_string() };
             ctx.open_url(egui::OpenUrl::new_tab(url));
             app.updater.open = false;
         }
@@ -1557,7 +1625,7 @@ fn check_status_message(app: &mut SolveApp) -> (String, bool) {
     } else {
         match &app.updater.status {
             Status::Checking => (tr!("update.checking").to_string(), false),
-            Status::UpToDate => (tr!("update.up_to_date").to_string(), false),
+            Status::UpToDate => (app.updater.up_to_date_text(), false),
             Status::Failed(error) => (tr!("update.failed", error = error), true),
             Status::Idle => (tr!("update.check_unavailable").to_string(), false),
         }
@@ -1573,7 +1641,7 @@ fn show_check_status(app: &mut SolveApp, ctx: &egui::Context) {
             if let Some(notice) = approval_notice(app) {
                 ui_kit::text(ui, &notice, ui_kit::Text::Note("approval"));
             }
-            ui_kit::text(ui, &tr!("update.you_have", version = current_version()), ui_kit::Text::Note("have"));
+            ui_kit::text(ui, &tr!("update.you_have", version = &app.updater.this_build()), ui_kit::Text::Note("have"));
         });
     if let Some(area) = ctx.memory(|m| m.area_rect(id)) {
         crate::scenario::publish_rect("update:window", area);
@@ -1607,6 +1675,8 @@ pub fn prefs_rows(app: &mut SolveApp, ui: &mut egui::Ui) {
         tr!("update.prefs_web").to_string()
     } else if policy == Some(false) {
         tr!("policy.updates_off").to_string()
+    } else if can && app.updater.series.is_some() {
+        tr!("update.own.prefs_note", release = &app.updater.this_build())
     } else if can && let Some(manager) = app.updater.managed_by().map(str::to_string) {
         tr!("update.prefs_managed", version = current_version(), manager = &manager)
     } else if can {
@@ -1621,8 +1691,8 @@ pub fn prefs_rows(app: &mut SolveApp, ui: &mut egui::Ui) {
             let (status, warning) = match (&app.updater.status, offered_or_newer(app)) {
                 (Status::Checking, _) => (tr!("update.checking").to_string(), false),
                 (Status::Failed(e), _) => (tr!("update.failed", error = e), true),
-                (_, Some(v)) => (tr!("update.available", version = &v), false),
-                (Status::UpToDate, None) => (tr!("update.up_to_date").to_string(), false),
+                (_, Some(v)) => (app.updater.available_text(&v), false),
+                (Status::UpToDate, None) => (app.updater.up_to_date_text(), false),
                 (Status::Idle, None) => (String::new(), false),
             };
             if !status.is_empty() {
@@ -1682,11 +1752,7 @@ pub fn prefs_rows(app: &mut SolveApp, ui: &mut egui::Ui) {
 
 /// The newer version found, if any (offered or skipped).
 fn offered_or_newer(app: &SolveApp) -> Option<String> {
-    app.updater
-        .release
-        .as_ref()
-        .filter(|r| approved(r, app.policy.update_max_version()) && is_newer(&r.tag, current_version()))
-        .map(|r| r.version().to_string())
+    app.updater.release.as_ref().filter(|r| permitted(app, r) && app.updater.is_newer(r)).map(|r| app.updater.named(r))
 }
 
 // ---- release notes ----------------------------------------------------------------------------
@@ -1978,6 +2044,7 @@ fn show_markdown_blocks(ui: &mut egui::Ui, blocks: &[Block], t: &Tokens, inline_
 pub mod at_quit;
 pub mod install;
 pub mod others;
+pub mod own;
 
 #[cfg(test)]
 mod install_tests;

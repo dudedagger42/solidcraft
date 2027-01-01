@@ -22,6 +22,14 @@ pub(crate) fn active_id(_app: &SolveApp) -> Option<&str> {
     None
 }
 
+pub(crate) fn active_addin(_app: &SolveApp) -> Option<&str> {
+    None
+}
+
+pub(crate) fn version_and_switch(_app: &SolveApp, _id: &str) -> Option<(String, bool)> {
+    None
+}
+
 pub(crate) fn active_label(_app: &SolveApp) -> Option<(String, String)> {
     None
 }

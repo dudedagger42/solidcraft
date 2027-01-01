@@ -347,7 +347,15 @@ impl Panel {
         let mut wish = Wish::default();
         let Some(study) = self.study.as_mut() else { return wish };
         let Some(simulation) = find(&study.simulation) else { return wish };
-        ui_kit::text(ui, simulation.name(), ui_kit::Text::Heading("fieldcraft:simulation"));
+        ui.horizontal(|ui| {
+            if let Some(logo) = view.logo {
+                let side = solidcraft_theme::Tokens::get().control_height;
+                let (at, _) = ui.allocate_exact_size(egui::Vec2::splat(side), egui::Sense::hover());
+                ui_kit::Icon::Texture(logo).paint_plain(ui.painter(), at, 1.0);
+                crate::scenario::publish_rect("fieldcraft:logo", at);
+            }
+            ui_kit::text(ui, simulation.name(), ui_kit::Text::Heading("fieldcraft:simulation"));
+        });
         ui_kit::text(ui, simulation.about(), ui_kit::Text::Hint("fieldcraft:about"));
         let bodies = body_names(design);
         let problems = form::messages(simulation.form(), &study.setup);

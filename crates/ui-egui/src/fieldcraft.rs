@@ -34,7 +34,7 @@ pub(crate) const TOOL: crate::built_in_tools::Tool = crate::built_in_tools::Tool
     tabs: "fieldcraft.tabs",
     icon: "compute",
     logo: Some(solidcraft_fieldcraft::LOGO),
-    place: crate::built_in_tools::Place::BuiltIn,
+    place: crate::built_in_tools::Place::AddIn,
     families: &["fieldcraft"],
     commands: commands::COMMANDS,
     on_by_default: true,
