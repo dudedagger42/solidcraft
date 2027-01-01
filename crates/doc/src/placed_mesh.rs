@@ -33,6 +33,8 @@ pub(super) enum MeshRead {
 pub(crate) struct MeshCell {
     pub(super) ready: OnceLock<Arc<Mesh>>,
     failure: std::sync::Mutex<Option<Box<kernel::KernelError>>>,
+    /// The mesh's triangles in a tree, once many points were looked up on them.
+    pub(super) near: crate::near_triangles::NearTriangles,
 }
 
 impl MeshCell {
@@ -509,7 +511,7 @@ impl UnitOf<'_> {
 /// (Normal quality's) holds none of its own.
 fn filled_bytes(mesh: &MeshCell, plans: &[OnceLock<Option<Arc<TessPlan>>>; 4], plan_meshes: &[OnceLock<Option<Arc<Mesh>>>; 4]) -> usize {
     let reference = mesh.get();
-    let mut bytes = reference.map_or(0, |m| m.heap_bytes());
+    let mut bytes = reference.map_or(0, |m| m.heap_bytes()).saturating_add(mesh.near.heap_bytes());
     for cell in plans {
         if let Some(Some(plan)) = cell.get() {
             bytes = bytes.saturating_add(plan.heap_bytes());
