@@ -4995,95 +4995,106 @@ fn a_step_shorter_than_the_tolerance_does_not_open_an_outline() {
     }
 }
 
-/// DIAGNOSTIC ONLY (#46053), not for a PR: prints what each boolean of a tab on a round end gives.
+/// DIAGNOSTIC ONLY (#46053), not for a PR: what a tab on a round end adds, as `profile - had`, clipped to
+/// the flat's pieces and united again, for several shapes, places and hairs. Prints failures and counts.
 #[test]
 fn diag_46053() {
-    use cad_geom::sketch::loop_with_ends_met;
-    use solidcore_record::{Loop2 as L, Region2 as R, Seg2 as S, Vec2 as V};
     use solidcore_ops::prism::planar_regions_boolean as pb;
     use solidcore_ops::BooleanOp as B;
+    use solidcore_record::{Loop2 as L, Region2 as R, Seg2 as S, Vec2 as V};
     all_fixes();
-    let pi = std::f64::consts::PI;
     let ends = |s: &S| match *s {
         S::Line { a, b } => (a, b),
-        S::Arc { center: c, radius: r, start: t, sweep: w } => (
-            V::new(c.x + r * t.cos(), c.y + r * t.sin()),
-            V::new(c.x + r * (t + w).cos(), c.y + r * (t + w).sin()),
-        ),
-        _ => (V::new(0.0, 0.0), V::new(0.0, 0.0)),
+        S::Arc { center: c, radius: r, start: t, sweep: w } => (V::new(c.x + r * t.cos(), c.y + r * t.sin()), V::new(c.x + r * (t + w).cos(), c.y + r * (t + w).sin())),
+        _ => panic!("segment"),
     };
     let area = |rs: &[R]| {
-        let one = |l: &L| {
-            l.segs
-                .iter()
-                .map(|s| {
-                    let (a, b) = ends(s);
-                    let seg = if let S::Arc { radius, sweep, .. } = *s { radius * radius * (sweep - sweep.sin()) } else { 0.0 };
-                    (a.x * b.y - a.y * b.x + seg) / 2.0
-                })
-                .sum::<f64>()
-        };
+        let one = |l: &L| l.segs.iter().map(|s| { let (a, b) = ends(s); let seg = if let S::Arc { radius, sweep, .. } = *s { radius * radius * (sweep - sweep.sin()) } else { 0.0 }; (a.x * b.y - a.y * b.x + seg) / 2.0 }).sum::<f64>();
         rs.iter().map(|r| one(&r.outer).abs() - r.holes.iter().map(|h| one(h).abs()).sum::<f64>()).sum::<f64>()
     };
-    let say = |what: &str, r: &Result<Vec<R>, solidcore_ops::Error>| match r {
-        Ok(rs) => {
-            let segs: Vec<String> = rs
-                .iter()
-                .flat_map(|r| std::iter::once(&r.outer).chain(&r.holes))
-                .map(|l| {
-                    let n = l.segs.len();
-                    let gap = (0..n).map(|i| { let (e, s) = (ends(&l.segs[i]).1, ends(&l.segs[(i + 1) % n]).0); (e.x - s.x).hypot(e.y - s.y) }).fold(0.0, f64::max);
-                    let short = l.segs.iter().map(|s| match *s { S::Arc { radius, sweep, .. } => (radius * sweep).abs(), _ => { let (a, b) = ends(s); (a.x - b.x).hypot(a.y - b.y) } }).fold(f64::MAX, f64::min);
-                    format!("{n} segs gap {gap:.2e} shortest {short:.2e}")
-                })
-                .collect();
-            println!("    {what}: area {:.6} {segs:?}", area(rs));
-        }
-        Err(e) => println!("    {what}: ERR {e}"),
+    let gap = |rs: &[R]| rs.iter().flat_map(|r| std::iter::once(&r.outer).chain(&r.holes)).flat_map(|l| { let n = l.segs.len(); (0..n).map(move |i| (l.segs[i], l.segs[(i + 1) % n])) }).map(|(a, b)| { let (e, s) = (ends(&a).1, ends(&b).0); (e.x - s.x).hypot(e.y - s.y) }).fold(0.0, f64::max);
+    // A placement: turned by `w`, then moved; `back` undoes it, with its rounding.
+    let put = |rs: &[R], w: f64, m: (f64, f64), back: bool| -> Vec<R> {
+        let (s, c) = w.sin_cos();
+        let f = |p: V| if back { let (x, y) = (p.x - m.0, p.y - m.1); V::new(c * x + s * y, c * y - s * x) } else { V::new(c * p.x - s * p.y + m.0, s * p.x + c * p.y + m.1) };
+        let d = if back { -w } else { w };
+        let lp = |l: &L| L { segs: l.segs.iter().map(|g| match *g { S::Line { a, b } => S::Line { a: f(a), b: f(b) }, S::Arc { center, radius, start, sweep } => S::Arc { center: f(center), radius, start: start + d, sweep }, ref o => *o }).collect() };
+        rs.iter().map(|r| R { outer: lp(&r.outer), holes: r.holes.iter().map(lp).collect() }).collect()
     };
-    let meet = |rs: &[R]| {
-        let mut out = rs.to_vec();
-        for l in out.iter_mut().flat_map(|r| std::iter::once(&mut r.outer).chain(&mut r.holes)) {
-            l.segs = loop_with_ends_met(&l.segs, 1e-7, 2e-4);
-        }
-        out
+    let reg = |segs: Vec<S>| vec![R { outer: L { segs }, holes: vec![] }];
+    let poly = |ps: &[(f64, f64)]| (0..ps.len() - 1).map(|i| S::Line { a: V::new(ps[i].0, ps[i].1), b: V::new(ps[i + 1].0, ps[i + 1].1) }).collect::<Vec<_>>();
+    let rect = |x0: f64, y0: f64, x1: f64, y1: f64| reg(poly(&[(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]));
+    let arc = |c: (f64, f64), r: f64, start: f64, sweep: f64| S::Arc { center: V::new(c.0, c.1), radius: r, start, sweep };
+    let half = |c: (f64, f64)| arc(c, 5.0, FRAC_PI_2, -PI);
+    let far = 39f64.sqrt();
+    let a8 = (5.0 / 8.0_f64).asin();
+    let wall = |c: (f64, f64)| {
+        let mut s = poly(&[(c.0, c.1 - 5.0), (c.0 + far, c.1 - 5.0)]);
+        s.push(arc(c, 8.0, -a8, 2.0 * a8));
+        s.extend(poly(&[(c.0 + far, c.1 + 5.0), (c.0, c.1 + 5.0)]));
+        s.push(half(c));
+        reg(s)
     };
-    for turn in 0..4 {
-        for off in [0.0, 2e-5, 3e-5, 5e-5, 1e-4_f64] {
-            println!("DIAG turn {turn} off {off:e}");
-            let q = |x: f64, y: f64| match turn { 0 => V::new(x, y), 1 => V::new(-y, x), 2 => V::new(-x, -y), _ => V::new(y, -x) };
-            let line = |a: (f64, f64), b: (f64, f64)| S::Line { a: q(a.0, a.1), b: q(b.0, b.1) };
-            let arc = |c: (f64, f64), r: f64, t: f64, w: f64| S::Arc { center: q(c.0, c.1), radius: r, start: t + f64::from(turn) * pi / 2.0, sweep: w };
-            let reg = |segs: Vec<S>| vec![R { outer: L { segs }, holes: vec![] }];
-            let (cx, cy) = (102.0, -7.5);
-            let wall = reg(vec![line((0.5, -14.0), (99.5, -14.0)), line((99.5, -14.0), (99.5, -1.0)), line((99.5, -1.0), (0.5, -1.0)), line((0.5, -1.0), (0.5, -14.0))]);
-            let h = (25.0 - off * off).sqrt();
-            let t = h.atan2(-off);
-            let tongue = reg(vec![line((cx - off, cy + h), (cx - 3.0, cy + h)), line((cx - 3.0, cy + h), (cx - 3.0, cy - h)), line((cx - 3.0, cy - h), (cx - off, cy - h)), arc((cx, cy), 5.0, -t, 2.0 * t)]);
-            let far = cx + 39f64.sqrt();
-            let a8 = (5.0 / 8.0_f64).asin();
-            let ear = reg(vec![line((cx, cy - 5.0), (far, cy - 5.0)), arc((cx, cy), 8.0, -a8, 2.0 * a8), line((far, cy + 5.0), (cx, cy + 5.0)), arc((cx, cy), 5.0, pi / 2.0, -pi)]);
-            let p1 = pb(&wall, &tongue, B::Union, 1e-9);
-            say("panel = wall + tongue", &p1);
-            let Ok(p1) = p1 else { continue };
-            let one = pb(&p1, &ear, B::Union, 1e-9);
-            say("one = panel + ear", &one);
-            let Ok(one) = one else { continue };
-            let added = pb(&one, &p1, B::Subtract, 1e-9);
-            say("added = one - panel", &added);
-            let direct = pb(&ear, &p1, B::Subtract, 1e-9);
-            say("direct = ear - panel", &direct);
-            say("CLIP one & ear", &pb(&one, &ear, B::Intersect, 1e-7));
-            for (name, a) in [("added", added), ("direct", direct)] {
-                let Ok(a) = a else { continue };
-                let a = meet(&a);
-                say(&format!("{name} closed"), &Ok(a.clone()));
-                for tol in [1e-7, 1e-4] {
-                    say(&format!("CLIP one & {name}, tol {tol:e}"), &pb(&one, &a, B::Intersect, tol));
+    let through = |c: (f64, f64), ps: &[(f64, f64)]| { let mut s = poly(ps); s.push(half(c)); reg(s) };
+    // Flared and stepped ears leave an arc against an arc or a corner in the hair.
+    let round = |c: (f64, f64)| { let mut s = vec![arc((c.0, c.1 - 8.0), 3.0, FRAC_PI_2, -PI / 2.0)]; s.extend(poly(&[(c.0 + 3.0, c.1 - 8.0), (c.0 + 9.0, c.1 - 8.0), (c.0 + 9.0, c.1 + 5.0), (c.0, c.1 + 5.0)])); s.push(half(c)); reg(s) };
+    let (none, cut) = (Vec::<R>::new(), rect(70.0, 55.0, 110.0, 61.0));
+    // Name, plate, round end's centre, profile, cut filled, line the flat's pieces part at.
+    let cases: Vec<(&str, Vec<R>, (f64, f64), Vec<R>, Vec<R>, Option<f64>)> = vec![
+        ("ear", rect(0.5, -14.0, 99.5, -1.0), (102.0, -7.5), wall((102.0, -7.5)), none.clone(), None),
+        ("round", rect(0.0, 0.0, 100.0, 50.0), (102.0, 25.0), round((102.0, 25.0)), none.clone(), None),
+        ("taper", rect(0.0, 0.0, 100.0, 50.0), (102.0, 25.0), through((102.0, 25.0), &[(102.0, 20.0), (112.0, 22.0), (112.0, 28.0), (102.0, 30.0)]), none.clone(), None),
+        ("big", rect(0.0, 0.0, 100.0, 50.0), (102.0, 25.0), through((102.0, 25.0), &[(102.0, 20.0), (112.0, 20.0), (112.0, 49.5), (20.0, 49.5), (20.0, 35.0), (105.0, 35.0), (105.0, 30.0), (102.0, 30.0)]), none.clone(), None),
+        ("big2", rect(0.0, 0.0, 100.0, 50.0), (102.0, 25.0), through((102.0, 25.0), &[(102.0, 20.0), (112.0, 20.0), (112.0, 49.5), (20.0, 49.5), (20.0, 35.0), (105.0, 35.0), (105.0, 30.0), (102.0, 30.0)]), none.clone(), Some(40.0)),
+        ("fill", rect(0.0, 0.0, 100.0, 60.0), (102.0, 40.0), through((102.0, 40.0), &[(102.0, 35.0), (110.0, 35.0), (110.0, 59.0), (90.0, 59.0), (90.0, 50.0), (105.0, 50.0), (105.0, 45.0), (102.0, 45.0)]), cut.clone(), Some(57.0)),
+    ];
+    let (mut ran, mut bad) = (0, 0);
+    let mut old_bad = 0;
+    for (name, plate, c, profile, cut, part) in &cases {
+        let mut want = None;
+        for off in [0.0, 1e-5, 1.5e-5, 2e-5, 3e-5, 5e-5, 1e-4, 1.5e-4_f64] {
+            for w in [0.0, FRAC_PI_2, PI, 1.5 * PI, 0.37, 2.1] {
+                let h = (25.0 - off * off).sqrt();
+                let t = h.atan2(-off);
+                let mut s = poly(&[(c.0 - off, c.1 + h), (c.0 - 3.0, c.1 + h), (c.0 - 3.0, c.1 - h), (c.0 - off, c.1 - h)]);
+                s.push(arc(*c, 5.0, -t, 2.0 * t));
+                let at = |rs: &[R]| put(rs, w, (13.7, -4.3), false);
+                let go = || -> Result<(Vec<R>, Vec<R>, Vec<R>), (String, Error)> {
+                    let e = |what: &'static str| move |x: Error| (what.to_string(), x);
+                    let region = pb(&at(plate), &at(&reg(s.clone())), B::Union, 1e-9).map_err(e("region"))?;
+                    let (p, cut) = (at(profile), at(cut));
+                    let had = if cut.is_empty() { region.clone() } else { pb(&region, &cut, B::Subtract, 1e-9).map_err(e("region - cut"))? };
+                    let one = pb(&had, &p, B::Union, 1e-9).map_err(e("one"))?;
+                    let old = pb(&one, &had, B::Subtract, 1e-9).map_err(e("one - had"))?;
+                    let added = pb(&p, &had, B::Subtract, 1e-9).map_err(e("profile - had"))?;
+                    Ok((one, old, added))
+                };
+                ran += 1;
+                let tag = format!("{name} off {off:e} turn {w:.2}");
+                let (one, old, added) = match go() { Ok(x) => x, Err((at, e)) => { println!("  SETUP {tag}: {at}: {e}"); bad += 1; continue } };
+                if gap(&old) > 1e-7 { old_bad += 1; }
+                let want = *want.get_or_insert(area(&added));
+                if gap(&added) > 1e-7 || (area(&added) - want).abs() > 1e-4 { bad += 1; println!("  ADDED {tag}: gap {:.1e} area {:.6} want {want:.6} (one - had: gap {:.1e})", gap(&added), area(&added), gap(&old)); continue; }
+                // The flat's pieces: carried into the flat and back.
+                let trip = |rs: &[R]| put(&put(rs, 0.81, (210.3, 77.1), false), 0.81, (210.3, 77.1), true);
+                let pieces: Vec<Vec<R>> = match part {
+                    None => vec![trip(&one)],
+                    Some(y) => { let cutter = at(&rect(-50.0, *y, 300.0, 300.0)); match (pb(&one, &cutter, B::Subtract, 1e-7), pb(&one, &cutter, B::Intersect, 1e-7)) { (Ok(a), Ok(b)) => vec![trip(&a), trip(&b)], (a, b) => { println!("  PART {tag}: {:?} {:?}", a.err(), b.err()); bad += 1; continue } } }
+                };
+                let mut covered: Vec<Vec<R>> = Vec::new();
+                let mut failed = false;
+                for piece in &pieces { match pb(piece, &added, B::Intersect, 1e-7) { Ok(x) => covered.push(x), Err(e) => { failed = true; println!("  CLIP {tag}: {e}") } } }
+                if failed { bad += 1; continue; }
+                let sum: f64 = covered.iter().map(|x| area(x)).sum();
+                let g = covered.iter().map(|x| gap(x)).fold(0.0, f64::max);
+                let whole = match covered.as_slice() { [a, b] => pb(a, b, B::Union, 1e-7), [a] => Ok(a.clone()), _ => continue };
+                match whole {
+                    Ok(x) if (area(&x) - sum).abs() < 1e-4 && (sum - want).abs() < 1e-4 => {}
+                    Ok(x) => { bad += 1; println!("  UNITE {tag}: whole {:.6} sum {sum:.6} want {want:.6} gap {g:.1e}", area(&x)) }
+                    Err(e) => { bad += 1; println!("  UNITE {tag}: gap {g:.1e}: {e}") }
                 }
-                say(&format!("REST {name} - one"), &pb(&a, &one, B::Subtract, 1e-7));
-                say(&format!("CLIP met(one) & {name}"), &pb(&meet(&one), &a, B::Intersect, 1e-7));
             }
         }
     }
+    println!("DIAG2 ran {ran}, bad {bad}; 'one - had' open in {old_bad}");
 }
