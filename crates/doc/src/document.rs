@@ -13609,6 +13609,7 @@ impl Document {
             // Source dimensions may have moved curves during the solve.
             sk.refresh_offsets()?;
             readings.take(sk);
+            let placed = sk.clone();
             report = if report.ok() {
                 // This solve starts from the first one's result and compares nothing with the
                 // stored state: a smooth joint the first one doubled back is still a refusal
@@ -13642,6 +13643,8 @@ impl Document {
                     report = retried;
                 }
             }
+            // A curve that follows another offset moved only now, and its own offset with it (#46467).
+            sk.settle_offsets(&placed, &mut report, analysis);
         }
         // The 3D constraints (#10608), reported apart: the planar report is the planar sketch's,
         // which planar edits compare their freedoms and conflicts with.
