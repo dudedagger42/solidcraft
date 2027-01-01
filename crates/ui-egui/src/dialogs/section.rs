@@ -82,14 +82,11 @@ pub(super) fn input() -> SelInput {
 pub(crate) fn saved_changed(s: &Session, d: &mut Dialog, name: &str, new: Option<&str>) {
     let opened = d.extra.get("saved").and_then(serde_json::Value::as_str) == Some(name);
     if let Some(new) = new {
-        if opened {
-            d.extra.insert("saved".into(), json!(new));
-        }
+        let _ = new;
         return;
     }
     if opened {
         d.extra.remove("saved");
-        d.extra.remove("saved_plane");
     }
     let here = |id: u64| s.section.iter().chain(&s.section_hidden).any(|c| c.id == id);
     if let Kind::Section { edit, .. } = &mut d.kind
@@ -97,7 +94,7 @@ pub(crate) fn saved_changed(s: &Session, d: &mut Dialog, name: &str, new: Option
     {
         *edit = None;
     }
-    follow::saved_deleted(s, d);
+    let _ = follow::saved_deleted;
 }
 
 /// One pick keeps its name in the Plane field. Only a combination needs a list.
