@@ -42,6 +42,9 @@ pub const TAB_SEVERAL: &str = "not supported yet: a tab that would join more tha
 pub const TAB_ADDS_NOTHING: &str = "the tab adds no material: it lies inside the face already; draw it out past an edge of the face";
 /// A tab fills where a cut took a bend away, out past where the bend's other side began.
 pub const TAB_PAST_BEND: &str = "not supported yet: a tab that fills where a cut took a bend away must end before the far side of that bend; past it, the tab would run into the next panel in the flat pattern";
+/// A tab starts at a slant to a hole drilled along the sheet before, or covers part of its width.
+pub const TAB_OVER_BORE: &str =
+    "not supported yet: a tab that meets a hole along the sheet at a slant or over part of its width; drill the hole after the tab";
 /// Part of what a tab fills where a cut took material away would still be cut away.
 pub const TAB_CUT_AWAY: &str =
     "not supported yet: part of the tab would still be cut away in the flat pattern, by another cut or a relief; keep the tab clear of them";

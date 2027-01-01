@@ -7441,6 +7441,40 @@ impl SurfaceSheet {
         Ok((body, names))
     }
 
+    /// Ends the bores of panel `i` where metal added to it starts, as what is put into a notch after a
+    /// hole was drilled across it is whole (#46487). `before` is the panel's material without it and
+    /// `added` what it adds, both in the panel's chart. False, and no bore changed, where no bores say
+    /// what the holes then are (see [`cad_geom::panel_drill::bore_left`]).
+    pub(crate) fn end_bores_at(&mut self, i: usize, before: &[Region2], added: &[Region2]) -> bool {
+        let hair = self.thickness * 1e-2;
+        let mut bores = Vec::with_capacity(self.bores.len());
+        for b in &self.bores {
+            if b.panel != i {
+                bores.push(b.clone());
+                continue;
+            }
+            let (p, u) = (Vec2::new(b.base.x, b.base.y), Vec2::new(b.axis.x, b.axis.y));
+            let half = b.radius - cad_geom::panel_drill::SIDE_SLACK;
+            let read = |of: &[Region2]| {
+                let outline = of.iter().flat_map(Region2::loops).flat_map(|l| &l.segs);
+                let rims = cad_geom::panel_drill::stretches_in_band(outline, p, u, half, hair * 0.25);
+                let runs: Vec<Vec<f64>> = of.iter().map(|r| crossings_across(r, (p, u))).collect();
+                let metal = runs.iter().flat_map(|at| at.chunks_exact(2)).filter_map(|w| Some((*w.first()?, *w.last()?)));
+                (metal.collect::<Vec<_>>(), rims)
+            };
+            let ((metal, rims), (more, more_rims)) = (read(before), read(added));
+            let run = (b.height.min(0.0), b.height.max(0.0));
+            let Some(left) = cad_geom::panel_drill::bore_left(run, &metal, &rims, &more, &more_rims, hair) else { return false };
+            if left == [run] {
+                bores.push(b.clone());
+                continue;
+            }
+            bores.extend(left.into_iter().map(|(from, to)| crate::sheet::SheetBore { base: b.base + b.axis * from, height: to - from, ..b.clone() }));
+        }
+        self.bores = bores;
+        true
+    }
+
     /// The ground past the slanted rims bore `b` runs out of that bends on its panel take up, in
     /// the panel's chart (see [`cad_geom::panel_drill::ground_past_rim`]).
     fn ground_of_bends(&self, b: &crate::sheet::SheetBore) -> Vec<[Vec2; 4]> {
