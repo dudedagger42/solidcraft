@@ -4237,7 +4237,7 @@ impl SolveApp {
             return;
         }
         // They need a library file: it is asked for, and Appearance lists it (#45758).
-        if matches!(id, "library.inspect" | "library.apply") {
+        if id.is_empty() && matches!(id, "library.inspect" | "library.apply") {
             dialogs_library::start_open(self, id);
             return;
         }
