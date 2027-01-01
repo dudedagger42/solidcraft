@@ -1213,6 +1213,11 @@ pub struct DriveJointParams {
     /// Default: false.
     #[serde(default)]
     pub continuous: Option<bool>,
+    /// A frame of a drag on the design: while frames come, the features that read a named joint
+    /// value (`parameters.name_joint_value`) are not rebuilt. The next command without `frame`,
+    /// the release included, builds them once for where the drag ended. Default: false.
+    #[serde(default)]
+    pub frame: Option<bool>,
     /// Where a contact check runs past its sample or work budget: false fails the drive; true
     /// stops it at the last placement checked clear (`stopped_by_budget`). Default: false.
     #[serde(default)]
@@ -1261,6 +1266,7 @@ impl<'de> Deserialize<'de> for DriveJointParams {
             index,
             quiet: flag(&m, "quiet")?,
             continuous: flag(&m, "continuous")?,
+            frame: flag(&m, "frame")?,
             stop_at_budget: flag(&m, "stop_at_budget")?,
             keep: listed(&m, "keep", |v| JointKeyList::read(v).map_err(|e| e.replace("`joints`", "`keep`")))?,
         })
@@ -1641,6 +1647,10 @@ pub struct ListedJoint {
     pub b_inside: Vec<u64>,
     /// Its values as the solver places them (after motion links), with their limits.
     pub values: Vec<NamedValue>,
+    /// Per value, the name it has as a read-only parameter (`parameters.name_joint_value`), or
+    /// `null`. Left out when no value of the joint is named.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub params: Vec<Option<String>>,
     /// Whether b's z lies along a's.
     pub flip: bool,
     /// Whether larger values of a revolute joint turn b clockwise about a's z. Left out when not.
@@ -3289,6 +3299,11 @@ pub struct ReachParams {
     /// Default: false.
     #[serde(default)]
     pub continuous: Option<bool>,
+    /// A frame of a drag on the design: while frames come, the features that read a named joint
+    /// value (`parameters.name_joint_value`) are not rebuilt. The next command without `frame`,
+    /// the release included, builds them once for where the drag ended. Default: false.
+    #[serde(default)]
+    pub frame: Option<bool>,
     /// With contact sets on, a frame of a drag: the most positions the step's contact drives sample
     /// along the way, all of them together; the check where each drive starts and closing in on a
     /// contact found come on top. Where they would sample more, it stops at the last position checked
@@ -3345,6 +3360,7 @@ impl<'de> Deserialize<'de> for ReachParams {
             from,
             quiet: flag(&m, "quiet")?,
             continuous: flag(&m, "continuous")?,
+            frame: flag(&m, "frame")?,
             frame_checks,
         })
     }
