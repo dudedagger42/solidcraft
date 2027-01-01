@@ -57,12 +57,28 @@ fn c_pierce(s: &mut Session, p: &Value) -> Result<Value> {
         ));
     }
     let state = s.model.state();
-    let plane = state.sketch(id).map(|ss| ss.plane).ok_or_else(|| bad(cmd, "this sketch has no plane yet"))?;
-    // The other sketch is placed into this sketch's frame.
-    let component = s.doc.feature(id).map_or(0, |f| f.component);
-    let frame = s.doc.component_transform(component);
-    let world = solidcraft_doc::project::pierced_curve(&s.doc, &state, (component, &frame), other_id, curve_id, &plane)
-        .map_err(|e| bad(cmd, format!("the pierced curve: {e}")))?;
+    let sketch = s.doc.feature(id);
+    let component = sketch.map_or(0, |f| f.component);
+    // Another part's construction geometry is placed only as the sketch is built: a sketch that uses
+    // some is read as it is built, as every sketch is while no move waits for its capture.
+    let foreign = |used: u64| s.doc.feature(used).is_some_and(|f| f.kind.is_construction() && f.component != component);
+    let as_built = s.pending_moves.is_empty() || sketch.is_some_and(|f| f.kind.referenced_features().into_iter().any(foreign));
+    // The other sketch is placed into this sketch's frame: with a move not captured yet, where the
+    // design shows both, as an edit's refresh places it.
+    let (plane, world) = {
+        let (plane, shown, frame) = if as_built {
+            let plane = state.sketch(id).map(|ss| ss.plane).ok_or_else(|| bad(cmd, "this sketch has no plane yet"))?;
+            let built: &solidcraft_doc::Document = &s.doc;
+            (plane, std::borrow::Cow::Borrowed(built), built.component_transform(component))
+        } else {
+            let (_, _, plane, (_, frame)) =
+                super::sketch_project::wire_context(s, id, &[]).ok_or_else(|| bad(cmd, "this sketch has no plane yet"))?;
+            (plane, super::sketch_project::placed_candidate(s, &s.doc), frame)
+        };
+        let world = solidcraft_doc::project::pierced_curve(&shown, &state, (component, &frame), other_id, curve_id, &plane)
+            .map_err(|e| bad(cmd, format!("the pierced curve: {e}")))?;
+        (plane, world)
+    };
     let curve_id = curve_id.to_string();
     constrain_reply(s, p, cmd, |sk| {
         let point = point_ref(sk, p.get("point"), cmd, "point")?;
