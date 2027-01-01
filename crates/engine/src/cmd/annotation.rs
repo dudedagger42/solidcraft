@@ -36,6 +36,7 @@ use crate::schema::annotation::{
     KindParam, ListParams, ListResult, ModelChoiceResult, ModelControlsParam, ModelPickKind, PlaneAddParams, PlaneEditParams, PlaneListParams,
     PlaneListResult, PlaneOnParam, PlaneParams, PlaneResult, ReferenceResult, StandardParams, StandardResult, UnresolvedFrame,
 };
+use crate::schema::drawing_dimension::{AnnotatedFaceParam, FaceParam};
 use crate::schema::drawing_gdt::{DatumRefParam, MaterialParam, standard_word};
 use crate::schema::{TypedContract, output_schema_for};
 use crate::{EngineError, Result, Session};
@@ -91,7 +92,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .params("component?: id → planes: [{plane, component, name, on, status (ok|lost), why?, frames, datums, dimensions, hidden}]. Read-only."),
     CommandSpec::new(FRAME_ADD, "Add Model Feature Control Frame", crate::checked!("annotation.frame.add", frame_add))
         .at("SOLID", "INSPECT").icon("drawing_gdt").contract(&FRAME_ADD_CONTRACT).output(output_schema_for::<ItemResult>)
-        .params("plane: id; controls: {face: a face} | {edge: an edge, along?: 0..1} | {dimension: a size dimension's constraint id on the plane}; at: [x, y] the frame's lower-left corner, mm on the plane; characteristic; tolerance_mm; diameter?; material?: none|maximum|least; projected_height_mm?; datums?: [{letters, material?}] letters of the component's datum features; filters?: [{kind: gaussian, owner: feature|tolerance, parameters: [{mm: length}|{um: length}|{count: integer}]}] cut-off length first, for flatness on a face; dry_run? → the frame, its text, references and status. As drawing.gdt.frame.add: the component's standard (annotation.standard) and the pick decide what is allowed (annotation.choices). One undo step."),
+        .params("plane: id; controls: {face: a point on it, or {body, index, point} where bodies touch} | {edge: an edge, along?: 0..1} | {dimension: a size dimension's constraint id on the plane}; at: [x, y] the frame's lower-left corner, mm on the plane; characteristic; tolerance_mm; diameter?; material?: none|maximum|least; projected_height_mm?; datums?: [{letters, material?}] letters of the component's datum features; filters?: [{kind: gaussian, owner: feature|tolerance, parameters: [{mm: length}|{um: length}|{count: integer}]}] cut-off length first, for flatness on a face; dry_run? → the frame, its text, references and status. As drawing.gdt.frame.add: the component's standard (annotation.standard) and the pick decide what is allowed (annotation.choices). One undo step."),
     CommandSpec::new(FRAME_EDIT, "Edit Model Feature Control Frame", crate::checked!("annotation.frame.edit", frame_edit))
         .icon("edit").contract(&FRAME_EDIT_CONTRACT).output(output_schema_for::<ChangeResult>)
         .params("frame: id; set: {controls?, at?, characteristic?, tolerance_mm?, diameter?, material?, projected_height_mm? (0 removes it), datums?, filters? ([] removes them)}; dry_run? → what changed. The frame after the change keeps the add rules. One undo step if changed."),
@@ -305,14 +306,18 @@ fn plane_list(s: &mut Session, p: &Value) -> Result<Value> {
 /// where `placed`, the design or the design as it is shown, has them.
 fn read_controls(s: &Session, placed: &Document, plane: &AnnotationPlane, controls: &ModelControlsParam, cmd: &str) -> Result<ModelControls> {
     let controls = match controls {
-        ModelControlsParam::Face(face) => {
+        ModelControlsParam::Face(AnnotatedFaceParam { face: FaceParam { pick: EdgePick::Index { body, index }, path }, leader: Some(at) }) => {
+            let face = placed.face_reference_at(&s.model, body, *index, *at, path).map_err(|e| bad(cmd, e.to_string()))?;
+            ModelControls::Face { face, at: *at }
+        }
+        ModelControlsParam::Face(AnnotatedFaceParam { face, .. }) => {
             let named = placed.face_reference(&s.model, &face.pick, &face.path).map_err(|e| bad(cmd, e.to_string()))?;
             let at = match &face.pick {
                 EdgePick::Point(at) => *at,
                 EdgePick::Index { .. } => placed
                     .face_plane(&s.model, &face.pick, &face.path)
                     .map(|(at, _)| at)
-                    .map_err(|_| bad(cmd, "pick a curved face by a point on it, where its leader ends"))?,
+                    .map_err(|_| bad(cmd, "a curved face needs a point on it, where its leader ends: give {body, index, point}"))?,
             };
             ModelControls::Face { face: named, at }
         }
