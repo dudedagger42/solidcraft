@@ -3854,19 +3854,6 @@ fn edit_feature(s: &mut Session, p: &Value) -> Result<Value> {
     {
         super::features::check_hole_tip_angle_on(s, &nf.kind, cmd)?;
     }
-    // A new To or From Object pick measures against the placements shown now (#16732).
-    if let (FeatureKind::Extrude { extent: a, .. }, FeatureKind::Extrude { extent: b, .. })
-    | (FeatureKind::SurfaceExtrude { extent: a, .. }, FeatureKind::SurfaceExtrude { extent: b, .. }) = (&nf.kind, &f.kind)
-        && (a.to != b.to || a.from != b.from)
-    {
-        let has_object = a.to.is_some() || a.from.is_some() || a.to2.is_some();
-        if has_object && unbuilt_before {
-            return Err(picks_past_marker(cmd, &f.name, "picked faces"));
-        }
-        s.flush_deferred_edits_checked()?;
-        let before = s.model.state_before(id);
-        super::component::pin_picked_placements_in(s, &mut nf.kind, nf.component, &before);
-    }
     if !sets_path(set, "extent.from_level") {
         keep_from_level_on_the_same_face(s, &f, &mut nf);
     }
