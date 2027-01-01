@@ -16309,12 +16309,20 @@ fn hole_place_body(s: &Session, f: &solidcraft_engine::doc::Feature, pick: &Sel,
 }
 
 /// The frame the saved To Object point of hole `f` is in, as OK reads the point back: its sketch's
-/// component for a hole at sketch points, else the body the window `d` shows its position on, or, over
-/// an opening, the body it names and cuts there. The point is taken as it is when no body is known.
+/// component for a hole at sketch points (the placement a Single one is shown on), else the body the
+/// window `d` shows its position on, or, over an opening, the body it names and cuts there. The point
+/// is taken as it is when no body is known.
 fn hole_frame(s: &Session, d: &Dialog, f: &solidcraft_engine::doc::Feature) -> solidcraft_engine::doc::Mat {
     if let FeatureKind::Hole { points: Some(sp), .. } = &f.kind
         && let Some(sketch) = s.doc.feature(sp.sketch.0)
     {
+        let shown_on = match d.inputs.first().and_then(|i| i.items.first()) {
+            Some(Sel::Face { body, .. }) if sp.single && !body.is_empty() => component_body_frame(s, sketch.component, body),
+            _ => None,
+        };
+        if let Some(frame) = shown_on {
+            return frame;
+        }
         // OK runs with the hole's own component active: only a hole of the sketch's component is read
         // at the placement being worked on, any other at the component's first one.
         return if sketch.component == f.component {
@@ -16328,6 +16336,15 @@ fn hole_frame(s: &Session, d: &Dialog, f: &solidcraft_engine::doc::Feature) -> s
         _ => d.extra.get("place_body").and_then(|place| place["body"].as_str()),
     };
     on.and_then(|body| stored_frames(s)?.into_iter().find(|(name, _)| name == body)).map_or(solidcraft_engine::doc::IDENTITY, |(_, frame)| frame)
+}
+
+/// The placement of `component` that the body shown as `body` is in, when it is one of that component
+/// and lies in its frame.
+fn component_body_frame(s: &Session, component: u64, body: &str) -> Option<solidcraft_engine::doc::Mat> {
+    let st = s.model.state();
+    let (_, source, owner, _, frame) = s.placed_document().body_frames_with_source(&st).into_iter().find(|(name, ..)| name == body)?;
+    let own = st.bodies.iter().find(|b| b.definition_name() == source)?;
+    (owner == component && s.doc.model_body_offset(own).is_none()).then_some(frame)
 }
 
 /// Where the model shows the sketch point the Single hole `f` follows, while its sketch has it.

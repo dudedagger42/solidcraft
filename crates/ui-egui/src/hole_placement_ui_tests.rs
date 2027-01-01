@@ -592,6 +592,51 @@ fn editing_a_roots_hole_keeps_its_to_object_while_a_second_placement_is_active()
     assert!(after.dist(before) < 1e-6, "{before:?} -> {after:?}");
 }
 
+/// The same for a Single hole: its place and its To Object are shown on one placement of the part, and
+/// OK keeps the depth, whichever placement is worked on (#44890).
+#[test]
+fn editing_a_single_hole_shows_its_place_and_to_object_on_one_placement() {
+    for second_active in [false, true] {
+        let mut h = Harness::new();
+        h.app.run("component.create", json!({"name": "Plate", "grounded": false})).unwrap();
+        h.app.run("solid.box", json!({"length": 40, "width": 30, "height": 20, "operation": "new"})).unwrap();
+        h.app.run("sketch.create", json!({"plane": {"face": [20, 15, 20]}, "name": "Spot"})).unwrap();
+        h.app.run("sketch.circle.center", json!({"center": [12, 9], "radius": 4})).unwrap();
+        h.app.run("sketch.finish", json!({})).unwrap();
+        let (sketch, centre) = circle_centre_id(&h);
+        h.app.run("component.activate", json!({"component": "root"})).unwrap();
+        let hole = json!({"sketch": sketch, "points": [centre], "single": true, "to": [40, 15, 5], "diameter": 6});
+        let id = h.app.run("solid.hole", hole).unwrap()["feature"].as_u64().unwrap();
+        let second = h.app.run("occurrence.copy", json!({"component": "Plate", "translate": [100, 0, -3]})).unwrap()["occurrence"].clone();
+        if second_active {
+            h.app.run("component.activate", json!({"component": "Plate", "occurrence": second})).unwrap();
+        }
+        h.settle();
+        let depths = |h: &mut Harness| -> Vec<f64> {
+            let reply = h.app.run("inspect.holes", json!({})).unwrap();
+            reply["holes"].as_array().unwrap().iter().map(|hole| hole["depth"].as_f64().unwrap()).collect()
+        };
+        let before = depths(&mut h);
+        assert!(!before.is_empty() && before.iter().all(|d| (d - 15.0).abs() < 1e-5), "{before:?}");
+        h.step(&json!({"call": "ui.editFeature", "params": {"feature": id}})).unwrap();
+        h.frames(4);
+        let d = h.app.dialog.as_mut().expect("the hole dialog");
+        let at = |i: usize| match d.inputs[i].items.as_slice() {
+            [Sel::Face { point, .. } | Sel::Vertex { point, .. }] => *point,
+            other => panic!("one place, not {other:?}"),
+        };
+        let to = d.inputs.iter().position(|i| i.label == crate::dialogs::TO_OBJECT).expect("To Object");
+        let apart = at(to) - at(0);
+        assert!(apart.dist(Vec3::new(28.0, 6.0, -15.0)) < 1e-6, "{apart:?}, second active: {second_active}");
+        let Kind::Hole { diameter, .. } = &mut d.kind else { panic!("the hole dialog") };
+        *diameter = "8".into();
+        h.step(&json!({"key": "Enter"})).unwrap();
+        assert!(h.app.dialog.is_none(), "OK closed the dialog: {:?}", h.app.dialog.as_ref().map(|d| &d.error));
+        let after = depths(&mut h);
+        assert!(!after.is_empty() && after.iter().all(|d| (d - 15.0).abs() < 1e-5), "{after:?}, second active: {second_active}");
+    }
+}
+
 fn to_object_stays_in_a_moved_part(at_point: bool) {
     let mut h = hole_in_the_second_of_two_parts(at_point);
     let (id, _, _) = hole(&h);

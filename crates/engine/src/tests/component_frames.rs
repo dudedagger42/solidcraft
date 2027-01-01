@@ -1170,3 +1170,24 @@ fn a_hole_at_a_sketch_point_ends_at_the_point_shown_in_a_moved_part() {
         }
     }
 }
+
+/// A Single hole at a sketch point of a part placed twice takes To Object on the placement its
+/// position is picked on: 15 mm deep from either, the second 3 mm lower (#44890).
+#[test]
+fn a_single_holes_to_object_is_read_on_the_placement_its_position_is_picked_on() {
+    for (position, to) in [([12, 9, 20], [40, 15, 5]), ([112, 9, 17], [140, 15, 2])] {
+        let mut s = Session::default();
+        run(&mut s, "component.create", json!({"name": "Plate", "grounded": false}));
+        run(&mut s, "solid.box", json!({"length": 40, "width": 30, "height": 20, "operation": "new"}));
+        run(&mut s, "sketch.create", json!({"plane": {"face": [20, 15, 20]}, "name": "Spot"}));
+        run(&mut s, "sketch.point", json!({"point": [12, 9], "id": "q7"}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "component.activate", json!({"component": "root"}));
+        run(&mut s, "occurrence.copy", json!({"component": "Plate", "translate": [100, 0, -3]}));
+        let hole = json!({"sketch": "Spot", "points": ["q7"], "single": true, "position": position, "to": to, "diameter": 6});
+        run(&mut s, "solid.hole", hole);
+        let reply = run(&mut s, "inspect.holes", json!({}));
+        let depths: Vec<f64> = reply["holes"].as_array().unwrap().iter().map(|h| h["depth"].as_f64().unwrap()).collect();
+        assert!(!depths.is_empty() && depths.iter().all(|d| (d - 15.0).abs() < 1e-5), "{depths:?} deep, picked at {position:?}");
+    }
+}
