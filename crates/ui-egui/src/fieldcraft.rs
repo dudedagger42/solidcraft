@@ -52,6 +52,8 @@ pub(crate) struct State {
     painted: Option<colours::Painted>,
     /// The part is shown in its own colours, not the result's.
     plain: bool,
+    /// The result's colours are the rainbow many know, not those every eye can tell apart.
+    rainbow: bool,
     /// The highest value is marked in the view.
     mark: bool,
     /// The face whose field in the panel the pointer is on, lit in the view.

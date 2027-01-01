@@ -1,12 +1,15 @@
-//! Static stress: one body, held at one face and pushed at another. Solved on a grid, so there is no
-//! mesh to make.
+//! Static stress: one body, held at some of its faces and loaded at others. Solved on a grid, so there
+//! is no mesh to make.
 use fieldcraft_library::engine::Session;
 use fieldcraft_library::engine::results::Field as ResultField;
-use fieldcraft_library::engine::schema::{self, Collection, Dim, Field, Side3};
+use fieldcraft_library::engine::schema::{self, Collection, Dim, Field, Variant};
 use serde_json::{Map, Value, json};
 
-use super::{AirSide, Show, Shown, Simulation, Step, asked_size, detail, gone, own_size, part, text};
-use crate::Design;
+use super::{
+    AirSide, Earlier, FIXED, MOST, Show, Shown, Simulation, Step, asked_size, detail, faces, faces_of, gone, held, held_by, held_faces, open_rows,
+    own_size, part, repeated, rows, supports, text,
+};
+use crate::{Design, Number};
 
 pub(super) struct StaticStress;
 
@@ -22,12 +25,32 @@ pub(super) const MATERIALS: &[(&str, &str)] = &[
     ("Ti6Al4V-annealed", "Titanium Ti-6Al-4V"),
 ];
 
+const LOADS: &str = "loads";
+
+/// The loads the grid's solver takes on whole faces that are offered here. Another one needs its line
+/// here and its command in `steps`.
+const KINDS: &[Variant] = &[
+    schema::variant(
+        "force",
+        "Force",
+        &[schema::xyz("force", "Force", Dim::Force).help("The whole force along X, Y and Z. Several faces share it by their area.").req()],
+    ),
+    schema::variant(
+        "pressure",
+        "Pressure",
+        &[schema::num("pressure", "Pressure", Dim::Stress).help("On every one of the faces, straight into the part. Below zero it pulls.").req()],
+    ),
+];
+const LOAD: &[Field] = &[faces("The load is spread evenly over these faces."), schema::tagged("", "Kind", "kind", KINDS).def("\"force\"").req()];
+
+/// The one face that was loaded, with its force.
+const LOADED: Earlier = Earlier { face: "loaded", amount: Some("force"), list: LOADS, kind: Some("force") };
+
 static FORM: &[Field] = &[
     schema::reference("body", "Body", Collection::Body).req(),
     schema::choice("material", "Material", MATERIALS).def("\"EN10025-S235\"").req(),
-    schema::topology("fixed", "Fixed face", Side3::Face, "body").help("This face cannot move or turn.").req(),
-    schema::topology("loaded", "Loaded face", Side3::Face, "body").help("The force is spread evenly over this face.").req(),
-    schema::xyz("force", "Force", Dim::Force).help("The whole force on the face, along X, Y and Z.").req(),
+    supports(),
+    schema::rows_up_to(LOADS, "Loads", LOAD, MOST).help("What pushes or pulls on the part, each with faces and a size of its own.").req().non_empty(),
     detail(),
     own_size(),
 ];
@@ -50,15 +73,34 @@ impl Simulation for StaticStress {
     }
 
     fn missing(&self, design: &Design, setup: &Map<String, Value>) -> Vec<String> {
-        let mut out = gone(design, setup, &[("fixed", "fixed"), ("loaded", "loaded")]);
-        if text(setup, "fixed") == text(setup, "loaded") {
-            out.push("The fixed and the loaded face are the same.".into());
+        let (fixed, loads) = (held_faces(setup), rows(setup, LOADS));
+        let loaded: Vec<&str> = loads.iter().flat_map(|load| faces_of(load)).collect();
+        let all: Vec<_> = fixed.iter().map(|face| ("fixed", *face)).chain(loaded.iter().map(|face| ("loaded", *face))).collect();
+        let mut out = gone(design, setup, &all);
+        out.extend(held(setup));
+        out.extend(open_rows(setup, LOADS, "Loads"));
+        for (kind, label) in [("force", "forces"), ("pressure", "pressures")] {
+            let of_kind: Vec<&str> = loads.iter().filter(|load| text(load, "kind") == kind).flat_map(|load| faces_of(load)).collect();
+            out.extend(repeated(&of_kind).iter().map(|face| format!("{face} is there twice among the {label}. Put them together in one.")));
         }
-        let force = setup.get("force").and_then(Value::as_array);
-        if force.is_some_and(|f| f.iter().all(|x| x.as_f64() == Some(0.0))) {
-            out.push("The force is zero.".into());
+        for (i, face) in loaded.iter().enumerate() {
+            if fixed.contains(face) && !loaded.iter().take(i).any(|before| before == face) {
+                out.push(format!("{face} is fixed and loaded at once. A fixed face cannot move, so take it out of one of the two."));
+            }
+        }
+        for (load, number) in loads.iter().zip(1..) {
+            let (kind, zero) = (text(load, "kind"), |x: &Value| x.as_f64() == Some(0.0));
+            let none = load.get(kind).is_some_and(|size| size.as_array().map_or_else(|| zero(size), |size| size.iter().all(zero)));
+            if none {
+                out.push(if loads.len() > 1 { format!("Loads, number {number}: the {kind} is zero.") } else { format!("The {kind} is zero.") });
+            }
         }
         out
+    }
+
+    fn renew(&self, given: &mut Map<String, Value>, setup: &Map<String, Value>) -> Result<(), String> {
+        FIXED.renew(given, setup)?;
+        LOADED.renew(given, setup)
     }
 
     fn bodies(&self, setup: &Map<String, Value>) -> Vec<String> {
@@ -70,24 +112,49 @@ impl Simulation for StaticStress {
         if let Some(size) = asked_size(design, setup) {
             solve["cell_size"] = size;
         }
-        let mut out = part(setup, &[("fixed", vec![text(setup, "fixed")]), ("loaded", vec![text(setup, "loaded")])]);
+        let (mut sets, holding, supports) = held_by(setup);
+        let (mut pushing, mut loads) = (Vec::new(), Vec::new());
+        for (load, number) in rows(setup, LOADS).into_iter().zip(1..) {
+            let name = format!("load_{number}");
+            // A set of its own: a force is the whole of what is on its set.
+            sets.push((name.clone(), faces_of(load)));
+            let params = match text(load, "kind") {
+                "pressure" => json!({"name": name, "type": "pressure", "set": name, "magnitude": load.get("pressure")}),
+                _ => json!({"name": name, "type": "force", "target": {"set": name}, "vector": load.get("force")}),
+            };
+            pushing.push(("model.load.create", params));
+            loads.push(name);
+        }
+        let mut out = part(setup, &sets);
+        out.extend(holding);
+        out.extend(pushing);
         out.extend([
-            ("model.boundary_condition.create", json!({"name": "fixed", "type": "fixed", "target": {"set": "fixed"}})),
-            ("model.load.create", json!({"name": "force", "type": "force", "target": {"set": "loaded"}, "vector": setup.get("force")})),
-            ("model.step.create", json!({"name": STEP, "procedure": {"type": "static"}, "boundary_conditions": ["fixed"], "loads": ["force"]})),
+            ("model.step.create", json!({"name": STEP, "procedure": {"type": "static"}, "boundary_conditions": supports, "loads": loads})),
             ("solve.static.grid", solve),
         ]);
         Ok(out)
     }
 
-    fn results(&self, _session: &Session, setup: &Map<String, Value>) -> Result<Shown, String> {
+    fn results(&self, session: &Session, setup: &Map<String, Value>) -> Result<Shown, String> {
+        let result = &session.result(STEP).and_then(|result| result.grid()).ok_or("The solve gave no result.")?.result;
+        // What rounding leaves of forces that cancel is nothing.
+        let largest = result.reaction_total.iter().chain(&result.applied_total).fold(0.0, |most: f64, x| most.max(x.abs()));
+        let held = |axis: usize, id: &str, label: &str| {
+            let force = result.reaction_total.get(axis).copied().filter(|x| x.abs() > 1e-9 * largest).unwrap_or(0.0);
+            Number { id: id.into(), label: label.into(), value: force, unit: Some("N".into()) }
+        };
         Ok(Shown {
             step: STEP,
             body: text(setup, "body").to_owned(),
             fields: vec![Show::new("stress", ResultField::VonMises), Show::new("displacement", ResultField::Displacement)],
-            numbers: Vec::new(),
+            numbers: vec![
+                held(0, "held_x", "The supports push back, X"),
+                held(1, "held_y", "The supports push back, Y"),
+                held(2, "held_z", "The supports push back, Z"),
+            ],
             note: Some(
-                "At a sharp inner corner and at the edge of the fixed face the highest stress grows with smaller cells: read it a little beside them.".into(),
+                "At a sharp inner corner and at the edge of a fixed face the highest stress grows with smaller cells: read it a little beside them."
+                    .into(),
             ),
             air: AirSide::default(),
         })

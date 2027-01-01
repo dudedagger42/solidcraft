@@ -896,6 +896,11 @@ fn analysis(i: TOut, k: f32) -> vec4<f32> {
         return out_color(vec4<f32>(vec3<f32>(c), 1.0));
     }
     if (u.ana.x > 7.5) {
+        // A calculated result: its values on its own ramp, each end's colour beyond that end.
+        if (u.ana.w > 0.5) {
+            let t = clamp((i.v - u.ana.y) / max(u.ana.z - u.ana.y, 1e-12), 0.0, 1.0);
+            return out_color(vec4<f32>(result_ramp(t) * lit, 1.0));
+        }
         // Thickness Analysis: negated thickness on the curvature ramp from `ana.y` (-thick_end)
         // to `ana.z` (-min), with out-of-range regions clipped and contrast-hatched in every mode.
         let eps_min = 1e-5 * max(abs(u.ana.z), 1e-3);
@@ -973,6 +978,13 @@ fn analysis(i: TOut, k: f32) -> vec4<f32> {
 /// The curvature colours' ramp at `t` (0 to 1): flat, through the middle colour, to tight.
 fn ramp(t: f32) -> vec3<f32> {
     return select(mix(u.ana_c[6].rgb, u.ana_c[7].rgb, t * 2.0 - 1.0), mix(u.ana_c[5].rgb, u.ana_c[6].rgb, t * 2.0), t < 0.5);
+}
+
+/// A result's ramp at `t` (0 to 1): five colours equally far apart, in the places of the draft and
+/// the access colours.
+fn result_ramp(t: f32) -> vec3<f32> {
+    let k = min(u32(t * 4.0), 3u);
+    return mix(u.ana_c[k].rgb, u.ana_c[k + 1u].rgb, t * 4.0 - f32(k));
 }
 
 /// A "bad" analysis face (negative draft, overhang, blocked): with the stripes on (colour vision modes), the

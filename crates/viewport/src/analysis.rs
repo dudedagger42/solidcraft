@@ -1,7 +1,7 @@
 //! Surface analysis as a view draws it: the shading mode and the colours it uses.
 
 use cad_values::Vec3;
-use solidcraft_color::AnalysisColors;
+use solidcraft_color::{AnalysisColors, ResultRamp};
 
 /// A way of shading the model's faces to judge their shape.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -38,6 +38,9 @@ pub enum AnalysisMode {
     /// true. Triangles without values (unmeasured or excluded by `edge_margin`) draw in the
     /// body's own colour.
     Thickness { low: f64, high: f64, clip_low: bool, focus: bool },
+    /// A calculated result: the vertices' values from `low` to `high` on a ramp of its own. Values
+    /// beyond an end have that end's colour, and triangles without values the body's own.
+    Result { low: f64, high: f64, ramp: ResultRamp },
 }
 
 /// A surface analysis shading a picture: the mode and its colours.

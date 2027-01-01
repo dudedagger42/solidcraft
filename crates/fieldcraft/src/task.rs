@@ -26,6 +26,7 @@ struct Head {
 impl Task {
     /// The study with the bodies it takes from `design`.
     pub fn new(study: Study, design: &Design) -> Result<Self, String> {
+        let study = study.renewed();
         let simulation = find(&study.simulation).ok_or_else(|| unknown(&study.simulation))?;
         let bodies = simulation
             .bodies(&study.setup)

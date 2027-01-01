@@ -10587,10 +10587,12 @@ fn bounds_of(app: &SolveApp, items: impl Iterator<Item = Sel>) -> Option<solidcr
 /// The section as the shader's clip plane (normal, d), zero when there is none.
 /// The surface analysis for the shader (see `gpu::Frame::analysis`).
 fn analysis_uniform(app: &SolveApp) -> [f32; 8] {
-    solidcraft_viewport_gpu::view::analysis_uniform(
-        app.session.analysis_mode().or_else(|| crate::fieldcraft::mode(app)),
-        crate::access::map(app).as_ref(),
-    )
+    solidcraft_viewport_gpu::view::analysis_uniform(analysis_mode(app), crate::access::map(app).as_ref())
+}
+
+/// What the faces are shaded by: a surface analysis, or else a result.
+fn analysis_mode(app: &SolveApp) -> Option<solidcraft_viewport::AnalysisMode> {
+    app.session.analysis_mode().or_else(|| crate::fieldcraft::mode(app))
 }
 
 /// While a surface analysis has a colour key, what each of its colours means and
@@ -14983,7 +14985,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
             images,
             clouds: crate::point_clouds::gpu_clouds(app, ui.ctx()),
             analysis: analysis_uniform(app),
-            analysis_colors: crate::gpu::analysis_colors(&t.analysis),
+            analysis_colors: solidcraft_viewport_gpu::view::mode_colors(analysis_mode(app), &t.analysis),
             access: crate::access::map(app),
             outline: draws_silhouettes(app),
             ao_radius,

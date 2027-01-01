@@ -171,7 +171,7 @@ impl Simulation for Duct {
     }
 
     fn missing(&self, design: &Design, setup: &Map<String, Value>) -> Vec<String> {
-        let mut out = gone(design, setup, &[("inlet", "inlet"), ("outlet", "outlet")]);
+        let mut out = gone(design, setup, &[("inlet", text(setup, "inlet")), ("outlet", text(setup, "outlet"))]);
         if out.is_empty() && text(setup, "inlet") == text(setup, "outlet") {
             out.push("The inlet and the outlet are the same face. Pick the other end for one of them.".into());
         }

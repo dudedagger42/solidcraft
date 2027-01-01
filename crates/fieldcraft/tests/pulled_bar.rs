@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fieldcraft_library::geometry::FaceSurface;
-use serde_json::json;
-use solidcraft_fieldcraft::{Design, Job, SIMULATIONS, Stage, Study, Task, cell_size, hand_over, worker};
+use serde_json::{Map, Value, json};
+use solidcraft_fieldcraft::{Design, Job, Outcome, SIMULATIONS, Stage, Study, Task, cell_size, hand_over, worker};
 
 const LENGTH: f64 = 100.0;
 const SIDE: f64 = 20.0;
@@ -33,11 +33,21 @@ fn bar_of(length: f64) -> (Arc<Design>, String, String) {
     (design, fixed, loaded)
 }
 
+/// One face each, as a setup named them before there were lists.
 fn study(fixed: &str, loaded: &str) -> Study {
     let mut study = Study::new("study-1", SIMULATIONS[0]);
     for (key, value) in
         [("body", json!("Bar")), ("fixed", json!(fixed)), ("loaded", json!(loaded)), ("force", json!([FORCE, 0, 0])), ("size", json!(10))]
     {
+        study.setup.insert(key.into(), value);
+    }
+    study
+}
+
+/// The bar with these supports and loads.
+fn rows(supports: Value, loads: Value) -> Study {
+    let mut study = Study::new("study-1", SIMULATIONS[0]);
+    for (key, value) in [("body", json!("Bar")), ("supports", supports), ("loads", loads), ("size", json!(10))] {
         study.setup.insert(key.into(), value);
     }
     study
@@ -147,6 +157,7 @@ fn the_detail_decides_how_large_the_cells_are() {
             study.setup.extend([("heated".to_owned(), json!(fixed)), ("power".to_owned(), json!(5))]);
             study.setup.insert("detail".into(), json!(detail));
             study.setup.insert("size".into(), json!(own));
+            simulation.renew(&mut study.setup, &Map::new()).unwrap();
             let steps = simulation.steps(&design, &study.setup).unwrap();
             let given = steps.iter().find_map(|(_, p)| p.get("cell_size").or(p.get("size")).cloned()).map(|size| size.as_f64().unwrap());
             (cell_size(&design, &study.setup).unwrap(), given)
@@ -158,6 +169,103 @@ fn the_detail_decides_how_large_the_cells_are() {
         }
         assert_eq!(asked("fine", Some(7.0)), (7.0, Some(7.0)));
     }
+}
+
+/// The name of the bar's flat face that looks along `axis` (0 to 2), to its high side or its low one.
+fn side(design: &Design, axis: usize, sign: f64) -> String {
+    let shape = design.body("Bar").unwrap();
+    let looks = |s: &Option<FaceSurface>| matches!(s, Some(FaceSurface::Plane { normal, .. }) if normal[axis] * sign > 0.9);
+    shape.faces()[shape.face_surfaces().unwrap().iter().position(looks).unwrap()].name.clone()
+}
+
+/// The forces its supports push back with, along X, Y and Z.
+fn held(outcome: &Outcome) -> [f64; 3] {
+    ["held_x", "held_y", "held_z"].map(|id| outcome.numbers.iter().find(|n| n.id == id && n.unit.as_deref() == Some("N")).unwrap().value)
+}
+
+/// Held at both ends, pushed on its top and on one side with a force each: the two ends together push
+/// back what both forces come to, and neither end moves.
+#[test]
+fn several_fixed_and_loaded_faces_balance() {
+    let (design, left, right) = bar();
+    let (top, front) = (side(&design, 2, 1.0), side(&design, 1, -1.0));
+    let supports = json!([{"kind": "fixed", "faces": [left, right]}]);
+    let loads = json!([{"kind": "force", "faces": [top], "force": [30, 0, -400]}, {"kind": "force", "faces": [front], "force": [0, 150, 70]}]);
+    let study = rows(supports, loads);
+    assert_eq!(study.missing(&design), Vec::<String>::new());
+    let stage = end_of(&mut job(study, &design));
+    let Stage::Done(outcome) = stage else { panic!("{stage:?}") };
+    for (back, applied) in held(&outcome).into_iter().zip([30.0, 150.0, -330.0]) {
+        println!("{back} N against {applied} N");
+        assert!((back + applied).abs() < 1e-3 * 330.0, "{back} N against {applied} N");
+    }
+    let moved = &outcome.fields[1];
+    let ends = outcome.positions.iter().map(|p| p[0]).fold((f64::MAX, f64::MIN), |(low, high), x| (low.min(x), high.max(x)));
+    for end in [ends.0, ends.1] {
+        let on_it = outcome.positions.iter().zip(&moved.values).filter(|(p, _)| (p[0] - end).abs() < 1e-6);
+        let most = on_it.filter_map(|(_, v)| *v).map(f64::from).fold(0.0, f64::max);
+        assert!(most < 0.05 * moved.highest.value, "the end at {end} moves {most} of {} mm", moved.highest.value);
+    }
+}
+
+/// A pressure on a face pushes into the part with its size times the face's area; a force that two
+/// faces share is the whole of it, not that much on each.
+#[test]
+fn a_pressure_and_a_shared_force_come_to_their_whole() {
+    let (design, left, right) = bar();
+    let (top, front, back) = (side(&design, 2, 1.0), side(&design, 1, -1.0), side(&design, 1, 1.0));
+    let supports = json!([{"kind": "fixed", "faces": [left]}, {"kind": "fixed", "faces": [right]}]);
+    let loads = json!([{"kind": "pressure", "faces": [top], "pressure": 0.5}, {"kind": "force", "faces": [front, back], "force": [0, 200, 0]}]);
+    let study = rows(supports, loads);
+    assert_eq!(study.missing(&design), Vec::<String>::new());
+    let back = held(&Task::new(study, &design).unwrap().solve().unwrap());
+    let down = 0.5 * LENGTH * SIDE;
+    println!("{back:?} N against 200 N along Y and {down} N down");
+    assert!(back[0].abs() < 1.0 && (back[1] + 200.0).abs() < 1.0 && (back[2] - down).abs() < 1.0, "{back:?}");
+}
+
+/// A setup that names one face each, as all did before there were lists, is solved as its lists of one.
+#[test]
+fn one_face_by_name_is_a_list_of_one() {
+    let (design, fixed, loaded) = bar();
+    let old = study(&fixed, &loaded);
+    let new = rows(json!([{"kind": "fixed", "faces": [fixed]}]), json!([{"kind": "force", "faces": [loaded], "force": [FORCE, 0, 0]}]));
+    assert_eq!((old.missing(&design), new.missing(&design)), (Vec::new(), Vec::new()));
+    let solved = [old, new].map(|study| Task::new(study, &design).unwrap().solve().unwrap());
+    for field in 0..2 {
+        let [old, new] = [0, 1].map(|i: usize| solved[i].fields[field].highest.value);
+        assert!((old - new).abs() <= 1e-9 * old, "{old} {new}");
+    }
+    assert!((solved[0].fields[1].highest.value - FORCE * LENGTH / (YOUNG * SIDE * SIDE)).abs() < 4e-5);
+}
+
+/// A face is held or loaded, once: twice is refused with the face's name.
+#[test]
+fn the_same_face_twice_is_refused_by_name() {
+    let (design, left, right) = bar();
+    let top = side(&design, 2, 1.0);
+    let refused = |fixed: &[&str], loaded: &[&str]| {
+        let loads = loaded.iter().map(|face| json!({"kind": "force", "faces": [face], "force": [0, 0, -1]})).collect();
+        let missing = rows(json!([{"kind": "fixed", "faces": fixed}]), loads).missing(&design);
+        assert_eq!(missing.len(), 1, "{missing:?}");
+        missing[0].clone()
+    };
+    for (said, face, word) in [
+        (refused(&[&left], &[&right, &left]), &left, "fixed and loaded"),
+        (refused(&[&left, &top, &left], &[&right]), &left, "twice"),
+        (refused(&[&left], &[&right, &top, &right]), &right, "twice"),
+    ] {
+        assert!(said.contains(face.as_str()) && said.contains(word), "{said}");
+    }
+    assert!(refused(&[], &[&right]).contains("Supports"));
+    // The old form, one face each, and that beside the new one.
+    let mut old = study(&left, &left);
+    assert!(old.missing(&design)[0].contains("fixed and loaded"));
+    old.setup.insert("loads".into(), json!([]));
+    assert!(old.missing(&design)[0].contains("without loaded and force"), "{:?}", old.missing(&design));
+    // Among several it is said which one is not finished.
+    let loads = json!([{"kind": "force", "faces": [right], "force": [0, 0, -1]}, {"kind": "force", "faces": [top]}]);
+    assert_eq!(rows(json!([{"kind": "fixed", "faces": [left]}]), loads).missing(&design), ["Loads, number 2. Force: required"]);
 }
 
 #[test]
