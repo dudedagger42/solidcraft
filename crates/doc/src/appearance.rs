@@ -1002,11 +1002,7 @@ pub fn one_face_problem(body: &str, at: Vec3, held: &[usize]) -> String {
 /// `p` to hold it is not asked: each exact answer opens the whole body, so on a converted mesh of
 /// tens of thousands of faces asking them all took minutes (#46225).
 pub fn faces_within(b: &crate::ModelBody, p: Vec3, tolerance: f64) -> Vec<usize> {
-    // A body another kernel holds is asked face by face: boxes would make its record first. None
-    // (a body the kernel cannot box) leaves every face to ask too.
-    let near = if b.body.held_body().is_none() { b.body.faces_near(p, tolerance) } else { None };
-    let may_hold = |face: usize| near.as_ref().and_then(|near| near.get(face)).is_none_or(|near| *near);
-    (0..b.body.face_count()).filter(|&face| may_hold(face) && holds(b, face, p, tolerance)).collect()
+    (0..b.body.face_count()).filter(|&face| holds(b, face, p, tolerance)).collect()
 }
 
 /// Whether face `face` of `b` holds `p` within `tolerance`, decided exactly.
