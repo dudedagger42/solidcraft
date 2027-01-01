@@ -218,7 +218,7 @@ pub(crate) fn derive(b: &ModelBody, o: &NamingOrigin, lineage: &Lineage) -> Opti
     let fid = o.feature.id;
     let named: Vec<Option<Named>> = h.faces.iter().map(|f| from_origins(f, &operands, fid)).collect();
     if named.iter().all(Option::is_some) {
-        return Some(finish(b, o, lineage, &operands, named.into_iter().flatten().collect()));
+        return Some(finish(b, o, lineage, &operands, named.into_iter().flatten().collect(), &[]));
     }
     if past_limit(o) {
         return None;
@@ -228,15 +228,21 @@ pub(crate) fn derive(b: &ModelBody, o: &NamingOrigin, lineage: &Lineage) -> Opti
     // the same way as another there took that body's names, and lost its references when that
     // body was deleted (#44164).
     let own = lineage.bodies_before(&b.name);
-    let (geometric, others) = crate::naming::geometric_names_among(b, o, named.len(), &own);
-    let names = finish(b, o, lineage, &operands, from_geometry(h, &operands, &named, geometric, fid));
-    if !others {
+    let geometric = crate::naming::geometric_names_among(b, o, named.len(), &own);
+    // The rounds builds before #44699 named after another of the blend's edges.
+    let renamed: Vec<(usize, String)> = geometric.rounds_before.into_iter().filter(|(fi, _)| named.get(*fi).is_some_and(Option::is_none)).collect();
+    let mut faces = from_geometry(h, &operands, &named, geometric.names, fid);
+    if let Some(input) = o.before.body(&b.name) {
+        pass_on_round_names(&mut faces, h, &crate::naming::names(input));
+    }
+    let names = finish(b, o, lineage, &operands, faces, &renamed);
+    if !geometric.others {
         return Some(names);
     }
     // Builds before named it after any body it lay on: it still answers to the name it had then
     // (`FaceInfo::lent`), so a reference a design saved then holds finds it while that body is there.
     let geometric = crate::naming::geometric_names(b, o, named.len());
-    let then = finish(b, o, lineage, &operands, from_geometry(h, &operands, &named, geometric, fid));
+    let then = finish(b, o, lineage, &operands, from_geometry(h, &operands, &named, geometric, fid), &[]);
     Some(keep_names_of_other_bodies(names, &then.faces))
 }
 
@@ -286,8 +292,9 @@ fn keep_names_of_other_bodies(mut names: Names, then: &[String]) -> Names {
 }
 
 /// The names of the faces of `b`, made by `o`'s feature, whose lineage is `lineage` (over
-/// `operands`), from `named`, each face's name before pieces are told apart ([`derive`]).
-fn finish(b: &ModelBody, o: &NamingOrigin, lineage: &Lineage, operands: &[OperandNames], named: Vec<Named>) -> Names {
+/// `operands`), from `named`, each face's name before pieces are told apart ([`derive`]). Those of
+/// `renamed` (by face) keep the name given there beside their own ([`keep_round_names`]).
+fn finish(b: &ModelBody, o: &NamingOrigin, lineage: &Lineage, operands: &[OperandNames], named: Vec<Named>, renamed: &[(usize, String)]) -> Names {
     let h = &lineage.history;
     let fid = o.feature.id;
     let unnamed_before = unnamed_before(lineage);
@@ -303,7 +310,7 @@ fn finish(b: &ModelBody, o: &NamingOrigin, lineage: &Lineage, operands: &[Operan
     // Every face's name as builds before gave it, where they named some of these from geometry.
     let then = (!unnamed_before.is_empty()).then(|| {
         // Geometry lent them the names the faces before had then, not those they have now.
-        let (geometric, _) = crate::naming::geometric_names_from(b, o, named.len(), &names_before, None);
+        let geometric = crate::naming::geometric_names_from(b, o, named.len(), &names_before, None).names;
         let former = |n: &Named| n.former.clone().filter(|f| !names_rim_by_bend(f, &n.name));
         let mut then: Vec<Named> = named.iter().map(|n| Named { name: former(n).unwrap_or_else(|| n.name.clone()), ..n.clone() }).collect();
         for &fi in unnamed_before {
@@ -313,7 +320,9 @@ fn finish(b: &ModelBody, o: &NamingOrigin, lineage: &Lineage, operands: &[Operan
         let parents: Vec<(String, bool)> = then.iter().map(|n| (n.name.clone(), n.verified)).collect();
         fold_cap_pieces(qualify_at(then, &adjacent, by_place(&o.feature, b, &centres)), &parents, &lineage.cap_pieces).faces
     });
+    let rounds_before = names_with(&named, renamed, &adjacent, by_place(&o.feature, b, &centres));
     let names = qualify_at(named, &adjacent, by_place(&o.feature, b, &centres));
+    let names = keep_round_names(names, rounds_before);
     let names = fold_cap_pieces(names, &parents, &lineage.cap_pieces);
     let names = bent_from_edges(names, &parents, &edges);
     let names = match lineage.pieces.as_deref() {
@@ -327,6 +336,84 @@ fn finish(b: &ModelBody, o: &NamingOrigin, lineage: &Lineage, operands: &[Operan
     let names = keep_rim_names(names, rims);
     let names = part_shared_former_names(names, &adjacent, by_place(&o.feature, b, &centres));
     part_shared_lent_names(names, &parents, &adjacent, by_place(&o.feature, b, &centres))
+}
+
+/// The rounds among `named` that geometry named after one of the body before (whose names are
+/// `before`) keep that round's older names too (#44699): a sheet's later cut says nothing of where
+/// its rounds came from. Only where one face has that name now and one had it before.
+fn pass_on_round_names(named: &mut [Named], h: &History, before: &Names) {
+    if before.info.iter().all(|i| i.former.is_none() && i.edge_former.is_none()) {
+        return;
+    }
+    let mut now: BTreeMap<String, usize> = BTreeMap::new();
+    for n in named.iter() {
+        *now.entry(crate::naming::strip_piece(&n.name).to_string()).or_default() += 1;
+    }
+    let mut had: BTreeMap<&str, Vec<&FaceInfo>> = BTreeMap::new();
+    for (name, info) in before.faces.iter().zip(&before.info) {
+        had.entry(crate::naming::strip_piece(name)).or_default().push(info);
+    }
+    for (n, face) in named.iter_mut().zip(&h.faces) {
+        if !face.origins.is_empty() || n.verified || !crate::persistent_name::is_blend(&n.name) {
+            continue;
+        }
+        if let (Some(1), Some([info])) = (now.get(&n.name), had.get(n.name.as_str()).map(Vec::as_slice)) {
+            n.former.clone_from(&info.former);
+            n.edge_former.clone_from(&info.edge_former);
+        }
+    }
+}
+
+/// The names of all faces with some of them (`renamed`, by face) named as builds before #44699 did.
+/// `None` where there are none.
+fn names_with(named: &[Named], renamed: &[(usize, String)], adjacent: &[(usize, usize)], place: Option<ByPlace>) -> Option<Arc<Vec<String>>> {
+    if renamed.is_empty() {
+        return None;
+    }
+    let mut then = named.to_vec();
+    for (fi, name) in renamed {
+        if let Some(slot) = then.get_mut(*fi) {
+            *slot = Named { name: crate::naming::strip_piece(name).to_string(), ..Named::default() };
+        }
+    }
+    Some(qualify_at(then, adjacent, place).faces)
+}
+
+/// `names` with the names `then` (see [`names_with`]) kept beside them, as [`keep_earlier_names`]
+/// keeps them. A former name a face already has stays: it is from an earlier build still.
+fn keep_round_names(mut names: Names, then: Option<Arc<Vec<String>>>) -> Names {
+    let Some(then) = then else { return names };
+    let taken: BTreeSet<String> = names
+        .faces
+        .iter()
+        .chain(names.info.iter().flat_map(|i| i.synonyms.iter().chain(&i.aliases).chain(&i.former).chain(&i.lent)))
+        .cloned()
+        .collect();
+    for ((info, now), then) in names.info.iter_mut().zip(names.faces.iter()).zip(then.iter()) {
+        if now == then || info.former.is_some() || info.edge_former.is_some() {
+            continue;
+        }
+        if taken.contains(then) {
+            info.edge_former = Some(then.clone());
+        } else {
+            info.former = Some(then.clone());
+        }
+    }
+    names
+}
+
+/// [`Names::unverified`] of `names`, with the names builds before gave the faces `before` kept.
+pub(crate) fn unverified_after(names: Vec<String>, before: Vec<(usize, String)>, adjacent: &[(usize, usize)], place: Option<ByPlace>) -> Names {
+    let then = (!before.is_empty()).then(|| {
+        let mut then = names.clone();
+        for (fi, name) in before {
+            if let Some(slot) = then.get_mut(fi) {
+                *slot = name;
+            }
+        }
+        Names::unverified(then, adjacent, place).faces
+    });
+    keep_round_names(Names::unverified(names, adjacent, place), then)
 }
 
 /// The names builds before gave the faces of `body` (see [`keep_earlier_names`]).
