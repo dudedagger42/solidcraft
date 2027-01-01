@@ -5317,7 +5317,7 @@ impl Session {
         // session has one of its own from now on (on the kernel of now), or no save would ever have its
         // bodies.
         if self.recheck.is_none()
-            && let Some(recheck) = done.recheck.as_ref().filter(|_| super::piece_names::unsettled(&self.doc))
+            && let Some(recheck) = done.recheck.as_ref().filter(|_| self.doc.features.is_empty() && super::piece_names::unsettled(&self.doc))
         {
             self.recheck = super::open_saved_model::Recheck::start_named(self.doc.clone(), recheck.names(), self.model.state(), self.validation());
         }
