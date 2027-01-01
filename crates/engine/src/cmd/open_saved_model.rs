@@ -3872,8 +3872,16 @@ impl Session {
     }
 
     fn settle_recheck_waiting(&mut self, wait: Wait) -> Vec<String> {
+        // A file written before the rebuild ended has neither the names the rebuild settles nor the
+        // saved model that says them, so an open could settle them otherwise: they are unsaved (#46033).
+        let without_names = self.saved_unrebuilt.clone().filter(|file| Arc::ptr_eq(file, &self.saved) && super::piece_names::unsettled(file));
         // What the rebuild settles is no change of the user's: rows checked before stay checked.
-        self.keeping_row_checks(false, |s| Ok(s.take_recheck(wait))).unwrap_or_default()
+        let said = self.keeping_row_checks(false, |s| Ok(s.take_recheck(wait))).unwrap_or_default();
+        if let Some(file) = without_names {
+            self.saved = file;
+            self.forget_dirty_answer();
+        }
+        said
     }
 
     /// Whether a live edit or an open sketch keeps the rebuild from being taken, also once it ends.
@@ -3881,10 +3889,10 @@ impl Session {
         self.live_links.is_some() || self.active_sketch.is_some() || self.provisional
     }
 
-    /// Have the rebuild beside the window wait at its first feature until [`Session::stop_recheck`].
+    /// Have the rebuild beside the window wait at its first feature, or (`held` false) go on.
     #[cfg(test)]
-    pub(crate) fn hold_recheck(&self) {
-        self.recheck.as_ref().expect("a rebuild beside the window").progress.hold_at(0);
+    pub(crate) fn hold_recheck(&self, held: bool) {
+        self.recheck.as_ref().expect("a rebuild beside the window").progress.hold_at(if held { 0 } else { usize::MAX });
     }
 
     /// Stop the rebuild beside the window, for the copies that share it too.

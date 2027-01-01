@@ -1,32 +1,32 @@
 {
   "en": {
-    "diagnostic.save_cache_reason.still_rebuilt": "the design was still being rebuilt in this version (a save once that ends keeps it)"
+    "diagnostic.save_cache_reason.still_rebuilt": "the design was still being rebuilt in this version (save again once it ends to keep its bodies)"
   },
   "ar": {
-    "diagnostic.save_cache_reason.still_rebuilt": "لا تزال إعادة بناء التصميم في هذا الإصدار جارية (الحفظ بعد انتهائها يحتفظ بالمخزن)"
+    "diagnostic.save_cache_reason.still_rebuilt": "لا تزال إعادة بناء التصميم في هذا الإصدار جارية (احفظ مرة أخرى بعد انتهائها للاحتفاظ بأجسامه)"
   },
   "de": {
-    "diagnostic.save_cache_reason.still_rebuilt": "der Entwurf wurde in dieser Version noch neu erstellt (eine Speicherung nach Abschluss behält den Cache)"
+    "diagnostic.save_cache_reason.still_rebuilt": "der Entwurf wurde in dieser Version noch neu erstellt (nach Abschluss erneut speichern, um seine Körper zu behalten)"
   },
   "es": {
-    "diagnostic.save_cache_reason.still_rebuilt": "el diseño aún se estaba reconstruyendo en esta versión (un guardado posterior a su fin la conserva)"
+    "diagnostic.save_cache_reason.still_rebuilt": "el diseño aún se estaba reconstruyendo en esta versión (guárdelo de nuevo cuando termine para conservar sus cuerpos)"
   },
   "fr": {
-    "diagnostic.save_cache_reason.still_rebuilt": "la conception était encore en cours de reconstruction dans cette version (enregistrez à nouveau une fois la reconstruction terminée pour conserver le cache)"
+    "diagnostic.save_cache_reason.still_rebuilt": "la conception était encore en cours de reconstruction dans cette version (enregistrez à nouveau une fois la reconstruction terminée pour conserver ses corps)"
   },
   "he": {
-    "diagnostic.save_cache_reason.still_rebuilt": "העיצוב עדיין נבנה מחדש בגרסה זו (שמירה אחרי סיום הבנייה תשמור על המטמון)"
+    "diagnostic.save_cache_reason.still_rebuilt": "העיצוב עדיין נבנה מחדש בגרסה זו (שמרו שוב אחרי סיום הבנייה כדי לשמור את הגופים שלו)"
   },
   "ja": {
-    "diagnostic.save_cache_reason.still_rebuilt": "このバージョンでのデザインの再構築がまだ終わっていません（終わってから保存するとキャッシュが保持されます）"
+    "diagnostic.save_cache_reason.still_rebuilt": "このバージョンでのデザインの再構築がまだ終わっていません（ボディを残すには、終わってからもう一度保存してください）"
   },
   "ko": {
-    "diagnostic.save_cache_reason.still_rebuilt": "이 버전에서 설계를 아직 다시 빌드하는 중입니다(끝난 뒤 저장하면 캐시가 유지됩니다)"
+    "diagnostic.save_cache_reason.still_rebuilt": "이 버전에서 설계를 아직 다시 빌드하는 중입니다(바디를 유지하려면 끝난 뒤 다시 저장하세요)"
   },
   "vi": {
-    "diagnostic.save_cache_reason.still_rebuilt": "thiết kế vẫn đang được xây dựng lại trong phiên bản này (lưu sau khi xong sẽ giữ lại bộ nhớ đệm)"
+    "diagnostic.save_cache_reason.still_rebuilt": "thiết kế vẫn đang được xây dựng lại trong phiên bản này (lưu lại sau khi xong để giữ các khối của nó)"
   },
   "zh": {
-    "diagnostic.save_cache_reason.still_rebuilt": "此版本仍在重新构建该设计（结束后保存即可保留缓存）"
+    "diagnostic.save_cache_reason.still_rebuilt": "此版本仍在重新构建该设计（结束后请再次保存以保留其实体）"
   }
 }

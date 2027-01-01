@@ -4503,7 +4503,7 @@ fn write_bytes(
         over_default_expanded,
     );
     let cache_not_saved = if still_rebuilt {
-        Some(cache_not_saved_because("the design was still being rebuilt in this version (a save once that ends keeps it)"))
+        Some(cache_not_saved_because("the design was still being rebuilt in this version (save again once it ends to keep its bodies)"))
     } else {
         missing_save_cache(s, cache, skip_reason, reader.as_ref())
     };
@@ -4513,6 +4513,7 @@ fn write_bytes(
     s.provenance_chain = reader.and_then(|mut r| r.provenance_chain());
     s.provenance = None;
     s.mark_saved();
+    s.saved_unrebuilt = s.rechecking().then(|| s.saved.clone());
     let mut out = SaveResult {
         path: path.to_string(),
         bytes: bytes.len(),
@@ -5276,8 +5277,14 @@ impl Session {
         self.provenance.clone_from(&done.provenance);
         self.forget_dirty_answer();
         self.saved = done.saved.clone();
+        self.saved_unrebuilt.clone_from(&done.saved_unrebuilt);
         self.saved_visibility = done.saved_visibility.clone();
         self.linked_bodies = done.linked_bodies;
+        // A rebuild the save started, for names no rebuild here settles, and did not wait out goes on
+        // for this session: each save would start it anew, and never have its bodies.
+        if self.recheck.is_none() && super::piece_names::unsettled(&self.doc) {
+            self.recheck.clone_from(&done.recheck);
+        }
     }
 
     /// The design's file was renamed (browser OPFS rename, or an equivalent host move): keep the
@@ -13789,7 +13796,7 @@ Shape { geometry Box { size 2 2 2 } }",
         let path = with_stale_model(dir, "another-build.sc", &s.doc, &saved);
         let mut opened = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
         opened.execute("doc.open", &json!({"path": path})).unwrap();
-        opened.hold_recheck();
+        opened.hold_recheck(true);
         let lid = json!({"body_name": "Lid", "length": 5, "width": 5, "height": 5, "corner": [50, 0, 0], "operation": "new"});
         opened.execute("solid.box", &lid).unwrap();
         opened
@@ -13823,6 +13830,49 @@ Shape { geometry Box { size 2 2 2 } }",
         let json_path = dir.path().join("plain.json");
         let (_, reply, _) = saved_beside(&opened, ("file.save_as", json!({"path": json_path, "format": "json"})), Default::default());
         assert!(reply.unwrap().get("cache_not_saved").is_none());
+    }
+
+    /// #46033: a wheel 0.69.0 saved, whose pieces this build would name otherwise, saved before its
+    /// rebuild ended. The file has neither the names the rebuild settles nor the model that says them,
+    /// so once the window has them they are unsaved, and the next save writes them. A rebuild the
+    /// save itself started is the window's from then on.
+    #[test]
+    fn names_settled_after_a_save_that_did_not_wait_for_them_are_unsaved() {
+        use crate::cmd::open_saved_model::Recheck;
+        let dir = tempfile::tempdir().unwrap();
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/spoked-wheel-9-0.69.0.sc");
+        let names = solidcraft_io::read_design_with_stale_model(&std::fs::read(&fixture).unwrap()).unwrap().1;
+        let mut opened = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
+        opened.execute("doc.open", &json!({"path": fixture, "reuse_import": false})).unwrap();
+        opened.recheck = Recheck::start_named(opened.doc.clone(), Some(std::sync::Arc::new(names)), opened.model.state(), opened.validation());
+        opened.hold_recheck(true);
+        assert!(opened.doc.pieces_named_before);
+        let path = dir.path().join("wheel.sc");
+        let (copy, reply, _) = saved_beside(&opened, ("file.save_as", json!({"path": path})), Default::default());
+        reply.unwrap();
+        opened.adopt_save(&copy);
+        assert!(opened.doc.pieces_named_before && !opened.is_dirty());
+        opened.hold_recheck(false);
+        opened.settle_recheck(true);
+        assert!(!opened.doc.pieces_named_before && !opened.rechecking());
+        assert!(opened.is_dirty(), "the file does not have the names");
+        opened.execute("file.save", &json!({})).unwrap();
+        assert!(!opened.is_dirty());
+        let named = |doc: &Document| doc.features.iter().map(|f| f.name_kept_by.clone()).collect::<Vec<_>>();
+        let reread = solidcraft_io::read_design_file_once(&path.to_string_lossy(), None::<fn(solidcraft_io::DesignPreview)>, false).unwrap();
+        assert!(!reread.doc.pieces_named_before && reread.model.is_some());
+        assert!(named(&reread.doc) == named(&opened.doc) && named(&reread.doc).iter().any(Option::is_some));
+
+        // The window's own rebuild was dropped: it takes up the one the save did not wait out.
+        let mut dropped = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
+        dropped.execute("doc.open", &json!({"path": fixture, "reuse_import": false})).unwrap();
+        dropped.drop_recheck();
+        let mut copy = dropped.scratch();
+        copy.recheck = Recheck::start_named(copy.doc.clone(), None, copy.model.state(), copy.validation());
+        dropped.adopt_save(&copy);
+        drop(copy);
+        dropped.settle_recheck(true);
+        assert!(!dropped.doc.pieces_named_before, "settled by that rebuild");
     }
 
     /// #46033: Cancel ends a save's wait for the rebuild at once, and the file stays as it was.
