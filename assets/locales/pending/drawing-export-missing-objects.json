@@ -1,0 +1,26 @@
+{
+  "en": {
+    "drawing_export.objects_missing": "Objects missing: {count}. Choose Update Drawing, then try again. {status}"
+  },
+  "ar": {
+    "drawing_export.objects_missing": "العناصر الناقصة: {count}. اختر «تحديث اللوحة» ثم أعد المحاولة. {status}"
+  },
+  "de": {
+    "drawing_export.objects_missing": "Fehlende Objekte: {count}. Wählen Sie „Zeichnung aktualisieren“ und versuchen Sie es erneut. {status}"
+  },
+  "he": {
+    "drawing_export.objects_missing": "אובייקטים חסרים: {count}. בחרו ב\"עדכון שרטוט\" ונסו שוב. {status}"
+  },
+  "ja": {
+    "drawing_export.objects_missing": "含まれていないオブジェクト: {count} 個。「図面を更新」を実行してから、もう一度お試しください。{status}"
+  },
+  "ko": {
+    "drawing_export.objects_missing": "누락된 객체: {count}개. '도면 업데이트'를 선택한 다음 다시 시도하세요. {status}"
+  },
+  "vi": {
+    "drawing_export.objects_missing": "Số đối tượng còn thiếu: {count}. Hãy chọn Cập nhật bản vẽ rồi thử lại. {status}"
+  },
+  "zh": {
+    "drawing_export.objects_missing": "缺少的对象：{count}。请选择“更新图纸”，然后重试。{status}"
+  }
+}
