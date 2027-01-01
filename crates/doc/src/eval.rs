@@ -22274,24 +22274,76 @@ fn snap_on_boundary(b: &ModelBody, p: Vec3, dir: Vec3) -> Vec3 {
 /// point. Only faces within `reach` of `p`, of the bodies in `scope` (every body when it is
 /// empty). Ties keep body order, then face order.
 fn faces_near(st: &ModelState, p: Vec3, reach: f64, scope: &[String]) -> Vec<NearFace> {
+    faces_near_in(st, p, reach, scope, |b| b.body.exact_bounds().is_ok_and(|bounds| !bounds.inflated(reach).contains(p)))
+}
+
+/// [`faces_near`], leaving out the bodies that are `away`.
+fn faces_near_in(st: &ModelState, p: Vec3, reach: f64, scope: &[String], away: impl Fn(&ModelBody) -> bool) -> Vec<NearFace> {
     let mut out: Vec<NearFace> = Vec::new();
     for (i, b) in st.bodies.iter().enumerate().filter(|(_, b)| !b.body.is_mesh() && in_hole_scope(scope, b)) {
-        if b.body.exact_bounds().is_ok_and(|bounds| !bounds.inflated(reach).contains(p)) {
+        if away(b) {
             continue;
         }
         for face in faces_to_measure(b, p, reach) {
-            #[cfg(test)]
-            cost_tests::count(|c| c.faces_measured += 1);
-            let Ok(Some(closest)) = kernel::point_closest(p, &b.body, kernel::Members::Faces(&[face])) else { continue };
-            if closest.distance > reach {
-                continue;
-            }
-            let Ok(Some(normal)) = b.body.face_normal_at(face, closest.to) else { continue };
-            out.push((closest.distance, i, face as u32, normal));
+            out.extend(measure_face(b, i, face, p, reach));
         }
     }
     out.sort_by(|a, b| a.0.total_cmp(&b.0));
     out
+}
+
+/// Whether the whole of `b` is further than `reach` from `p`. Its box is looked at a hair further out,
+/// so rounding never drops a body whose face is exactly that far: of two faces as near as each other,
+/// the one of the first body answers.
+fn body_past(b: &ModelBody, p: Vec3, reach: f64) -> bool {
+    b.body.exact_bounds().is_ok_and(|bounds| !bounds.inflated(further_than(b, p, reach)).contains(p))
+}
+
+/// `reach` and what rounding can add to it at `p` and on `b`.
+fn further_than(b: &ModelBody, p: Vec3, reach: f64) -> f64 {
+    reach + (reach + b.body.size() + p.len()) * 1e-9
+}
+
+/// Face `face` of `b`, body `body` of the model, as [`faces_near`] gives it: `None` past `reach`, or
+/// where the kernel gives no closest point or no normal there.
+fn measure_face(b: &ModelBody, body: usize, face: usize, p: Vec3, reach: f64) -> Option<NearFace> {
+    #[cfg(test)]
+    cost_tests::count(|c| c.faces_measured += 1);
+    let closest = kernel::point_closest(p, &b.body, kernel::Members::Faces(&[face])).ok()??;
+    if closest.distance > reach {
+        return None;
+    }
+    let normal = b.body.face_normal_at(face, closest.to).ok()??;
+    Some((closest.distance, body, face as u32, normal))
+}
+
+/// The face nearest `p` of those whose own surface passes within `on` of it, ties in body order,
+/// then face order: any face within `reach` of `p`, or with no `reach` the planar ones, however
+/// far. The surfaces are read first and only the faces that pass are measured, since a body of many
+/// faces has few of them (#46266).
+fn nearest_face_through(st: &ModelState, p: Vec3, on: f64, reach: Option<f64>) -> Option<NearFace> {
+    let mut best: Option<NearFace> = None;
+    for (i, b) in st.bodies.iter().enumerate().filter(|(_, b)| !b.body.is_mesh()) {
+        if reach.is_some_and(|reach| body_past(b, p, reach)) {
+            continue;
+        }
+        let far = reach.unwrap_or(f64::INFINITY);
+        for face in faces_to_measure(b, p, far) {
+            // Its label tells a plane without working out what the other faces' surfaces are.
+            if reach.is_none() && kernel::face_label(&b.body, face) != kernel::FaceLabel::Plane {
+                continue;
+            }
+            // Only how far its surface is: the distance and the closest point's normal aren't known yet.
+            let (_, _, off, _) = face_through(st, p, (f64::INFINITY, i, face as u32, Vec3::ZERO));
+            if off.is_some_and(|off| off <= on)
+                && let Some(near) = measure_face(b, i, face, p, far)
+                && best.is_none_or(|best| near.0.total_cmp(&best.0).is_lt())
+            {
+                best = Some(near);
+            }
+        }
+    }
+    best
 }
 
 /// The faces of `b` that may lie within `reach` of `p`, in face order. One question to the kernel
@@ -22303,8 +22355,7 @@ fn faces_to_measure(b: &ModelBody, p: Vec3, reach: f64) -> Vec<usize> {
     if !reach.is_finite() || !p.is_finite() {
         return all();
     }
-    let further = reach + (reach + b.body.size() + p.len()) * 1e-9;
-    b.body.faces_within(p, further).map_or_else(|_| all(), |near| near.into_iter().map(|(face, _)| face).collect())
+    b.body.faces_within(p, further_than(b, p, reach)).map_or_else(|_| all(), |near| near.into_iter().map(|(face, _)| face).collect())
 }
 
 /// A face of [`faces_near`]: its distance from the point, its body, its index and the outward
@@ -22383,23 +22434,24 @@ pub fn hole_direction_at(st: &ModelState, p: Vec3, scope: &[String]) -> Option<V
     if let Some(nearest) = hole_faces_near(st, p, on, on, scope).first() {
         return Some(-face_through(st, p, *nearest).1);
     }
-    // Every face of the model, nearest first; each surface is classified only when the rules
-    // below reach it. Classifying all of them first took most of a hole's time in an assembly
-    // of hundreds of parts, where the nearest face nearly always answers.
-    let near = hole_faces_near(st, p, f64::INFINITY, on, scope);
-    let mut faces = near.iter().map(|c| face_through(st, p, *c));
-    let first = faces.next();
     // A point on a plane's surface counts wherever it is on it. One on a curved surface counts
     // where it is near that face's mesh: the mesh passes inside the surface, so a point on a
     // round wall is a chord's depth from it, not on it, and must not give way to the plane of
     // a face it happens to lie in (the end of a partial revolve at the wall's middle).
     let reach = st.bodies.iter().map(crate::appearance::pick_tolerance).fold(CURVED_FACE_BAND, f64::max);
-    if let Some((_, n, _, _)) =
-        first.into_iter().chain(faces).find(|(d, _, off, curved)| off.is_some_and(|o| o <= size * 1e-4) && (!*curved || *d <= reach))
-    {
-        return Some(-n);
+    if let Some(through) = nearest_face_through(st, p, on, Some(reach)).or_else(|| nearest_face_through(st, p, on, None)) {
+        return Some(-face_through(st, p, through).1);
     }
-    first.filter(|(d, _, _, _)| *d <= reach).map(|(_, n, _, _)| -n)
+    // No surface passes through `p`: the face nearest it, looked for further out step by step, so
+    // only the faces about as near as that one are measured, not every face within the reach.
+    let mut within = on;
+    while within < reach {
+        within = (within * 8.0).min(reach);
+        if let Some(nearest) = faces_near_in(st, p, within, &[], |b| body_past(b, p, within)).first() {
+            return Some(-face_through(st, p, *nearest).1);
+        }
+    }
+    None
 }
 
 /// Whether a hole mirrors a direction that leaves its face: only a design saved before an
