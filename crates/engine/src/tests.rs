@@ -3923,6 +3923,7 @@ mod fillet_recess_corner_saved;
 mod fillet_reduce_failed;
 mod fillet_rib_top_and_foot_saved;
 mod fillet_rim_touching_a_foot_saved;
+mod fillet_row_saved;
 mod fillet_slit_past_a_stepped_wall_saved;
 mod fillet_thin_round_end_saved;
 mod flush_join_loft;
