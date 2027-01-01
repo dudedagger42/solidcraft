@@ -550,6 +550,8 @@ fn adopt(app: &mut SolveApp, id: &str, starting: Starting, started: Started) {
 
 /// The user opened one of the add-in's workspaces: the program is told, or started.
 fn entered(app: &mut SolveApp, id: &str, ws: &str) {
+    // A sketch tool would go on drawing under the add-in's panels. What it drew stays.
+    crate::toolbar::finish_tool(app);
     match app.addins.running.get_mut(id).filter(|r| r.stopped.is_none()) {
         Some(r) => {
             r.left_at = None;

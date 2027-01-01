@@ -134,6 +134,8 @@ struct Handed {
 
 /// Shows the workspace: Design's own view under FieldCraft's ribbon, with the study's panel.
 pub(crate) fn enter(app: &mut SolveApp) -> Result<(), String> {
+    // A click picks a face here: a sketch tool would go on drawing. What it drew stays.
+    crate::toolbar::finish_tool(app);
     // From a drawing or a render: faces are picked in the design.
     crate::workspace::enter(app, "design")?;
     turn_to_shown(app);
