@@ -16911,6 +16911,124 @@ fn free_curves_beside_a_solid_are_warned_of_and_an_edges_curve_is_not_counted() 
     assert!(said[0].starts_with("2 free curve(s) (\"Guides\", \"Spine\") not imported"), "{said:?}");
 }
 
+/// A 7 mm line and two edges on it, #208 and #209.
+const LOOSE_EDGES: &str = "#201=CARTESIAN_POINT('',(0.,0.,0.));\n\
+     #202=CARTESIAN_POINT('',(7.,0.,0.));\n\
+     #203=VERTEX_POINT('',#201);\n\
+     #204=VERTEX_POINT('',#202);\n\
+     #205=DIRECTION('',(1.,0.,0.));\n\
+     #206=VECTOR('',#205,1.);\n\
+     #207=LINE('',#201,#206);\n\
+     #208=EDGE_CURVE('',#203,#204,#207,.T.);\n\
+     #209=EDGE_CURVE('',#203,#204,#207,.T.);\n";
+
+/// #208 in the wireframe model "Outline" (#211) of representation #212.
+const OUTLINE: &str = "#210=CONNECTED_EDGE_SET('',(#208));\n\
+     #211=EDGE_BASED_WIREFRAME_MODEL('Outline',(#210));\n\
+     #212=EDGE_BASED_WIREFRAME_SHAPE_REPRESENTATION('',(#211),$);\n";
+
+/// The seam sphere of radius 2 with `more` entities beside it: its one edge is #16, which #14
+/// orients.
+fn ball_beside(more: &str) -> StepImport {
+    let ball = seam_sphere_step(Vec3::ZERO, 2.0, Vec3::Z, Vec3::X, 0.0, false, std::f64::consts::PI);
+    let imp = step_import(&ball.replace(TAIL, &format!("{more}{TAIL}"))).unwrap();
+    assert_eq!(imp.bodies.len(), 1, "{:?}", imp.warnings);
+    imp
+}
+
+fn loose_edge_notes(imp: &StepImport) -> Vec<&str> {
+    imp.warnings.iter().map(String::as_str).filter(|w| w.contains("loose edge")).collect()
+}
+
+#[test]
+fn loose_edges_beside_a_solid_are_warned_of_by_object_and_counted_once() {
+    // #208 is listed by "Outline" and again, oriented, by the unnamed model, whose set "Rails"
+    // adds #209: two edges. #16 and #14 are the ball's own. The line under the edges, listed in
+    // a geometric set too, is not a free curve besides.
+    let models = "#210=CONNECTED_EDGE_SET('',(#208,#16,#14));\n\
+                  #211=EDGE_BASED_WIREFRAME_MODEL('Outline',(#210));\n\
+                  #212=EDGE_BASED_WIREFRAME_SHAPE_REPRESENTATION('',(#211),$);\n\
+                  #213=ORIENTED_EDGE('',*,*,#208,.F.);\n\
+                  #214=CONNECTED_EDGE_SET('Rails',(#213,#209));\n\
+                  #215=EDGE_BASED_WIREFRAME_MODEL('',(#214));\n\
+                  #216=EDGE_BASED_WIREFRAME_SHAPE_REPRESENTATION('',(#215,#211),$);\n\
+                  #217=GEOMETRIC_CURVE_SET('',(#207));\n\
+                  #218=SHAPE_REPRESENTATION('',(#217),$);\n";
+    let imp = ball_beside(&format!("{LOOSE_EDGES}{models}"));
+    // 4/3 pi 2^3
+    let volume = measure(&imp.bodies[0].body).unwrap().volume;
+    assert!(rel(volume, 32.0 * std::f64::consts::PI / 3.0) < 1e-6, "volume {volume}");
+    assert_eq!(
+        loose_edge_notes(&imp),
+        ["2 loose edge(s) (\"Outline\", \"Rails\") not imported: edges that belong to no face can't be imported yet"],
+        "{:?}",
+        imp.warnings
+    );
+    assert!(!imp.warnings.iter().any(|w| w.contains("free curve")), "{:?}", imp.warnings);
+}
+
+#[test]
+fn a_solids_edges_and_an_invisible_wireframe_are_not_loose() {
+    let own = "#210=CONNECTED_EDGE_SET('',(#16,#14));\n\
+               #211=EDGE_BASED_WIREFRAME_MODEL('Seam',(#210));\n\
+               #212=EDGE_BASED_WIREFRAME_SHAPE_REPRESENTATION('',(#211),$);\n";
+    let imp = ball_beside(own);
+    assert!(loose_edge_notes(&imp).is_empty(), "{:?}", imp.warnings);
+    // Hidden as the model, then as the representation that lists it.
+    for hidden in ["#211", "#212"] {
+        let imp = ball_beside(&format!("{LOOSE_EDGES}{OUTLINE}#219=INVISIBILITY(({hidden}));\n"));
+        assert!(loose_edge_notes(&imp).is_empty(), "{hidden}: {:?}", imp.warnings);
+    }
+}
+
+#[test]
+fn loose_edges_of_a_shell_based_wireframe_are_warned_of() {
+    let shell = "#220=ORIENTED_EDGE('',*,*,#208,.T.);\n\
+                 #221=EDGE_LOOP('',(#220));\n\
+                 #222=WIRE_SHELL('',(#221));\n\
+                 #223=SHELL_BASED_WIREFRAME_MODEL('Frame',(#222));\n\
+                 #224=SHELL_BASED_WIREFRAME_SHAPE_REPRESENTATION('',(#223),$);\n";
+    let imp = ball_beside(&format!("{LOOSE_EDGES}{shell}"));
+    let notes = loose_edge_notes(&imp);
+    assert!(notes.len() == 1 && notes[0].starts_with("1 loose edge(s) (\"Frame\") not imported"), "{:?}", imp.warnings);
+}
+
+#[test]
+fn an_unnamed_wireframe_is_named_after_its_product() {
+    // The model and its set have no name and the representation's is no name of an object. The
+    // product "Sketch" lists #305, which a relationship links to the wireframe's #212.
+    let sketch = "#210=CONNECTED_EDGE_SET('',(#208));\n\
+                  #211=EDGE_BASED_WIREFRAME_MODEL('',(#210));\n\
+                  #212=EDGE_BASED_WIREFRAME_SHAPE_REPRESENTATION('body-local',(#211),$);\n\
+                  #301=PRODUCT('Sketch','Sketch','',());\n\
+                  #302=PRODUCT_DEFINITION_FORMATION('','',#301);\n\
+                  #303=PRODUCT_DEFINITION('design','',#302,$);\n\
+                  #304=PRODUCT_DEFINITION_SHAPE('','',#303);\n\
+                  #305=SHAPE_REPRESENTATION('',(),$);\n\
+                  #306=SHAPE_DEFINITION_REPRESENTATION(#304,#305);\n\
+                  #307=SHAPE_REPRESENTATION_RELATIONSHIP('','',#305,#212);\n";
+    let imp = ball_beside(&format!("{LOOSE_EDGES}{sketch}"));
+    let notes = loose_edge_notes(&imp);
+    assert!(notes.len() == 1 && notes[0].starts_with("1 loose edge(s) (\"Sketch\") not imported"), "{:?}", imp.warnings);
+
+    // The same product holding the ball too is the whole part: its name is not the wireframe's.
+    let part = sketch.replace("#305=SHAPE_REPRESENTATION('',(),$);", "#305=SHAPE_REPRESENTATION('',(#21),$);");
+    let imp = ball_beside(&format!("{LOOSE_EDGES}{part}"));
+    assert_eq!(loose_edge_notes(&imp), ["1 loose edge(s) not imported: edges that belong to no face can't be imported yet"], "{:?}", imp.warnings);
+}
+
+#[test]
+fn a_file_of_loose_edges_alone_is_refused_saying_so() {
+    let error = step_import(&format!("{HEAD}{LOOSE_EDGES}{OUTLINE}{TAIL}")).expect_err("nothing to build").to_string();
+    let want = "STEP import: no bodies (the file holds only loose edges, which can't be imported yet: 1 loose edge(s) (\"Outline\"))";
+    assert!(error.contains(want), "{error}");
+
+    let error = step_import(&format!("{HEAD}{FREE_CURVES}{LOOSE_EDGES}{OUTLINE}{TAIL}")).expect_err("nothing to build").to_string();
+    let want = "the file holds only free curves and loose edges, which can't be imported yet: \
+                2 free curve(s) (\"Guides\", \"Spine\"), 1 loose edge(s) (\"Outline\")";
+    assert!(error.contains(want), "{error}");
+}
+
 #[test]
 fn free_curves_in_a_complex_set_or_a_bounded_surface_curve_are_counted() {
     // The set of a complex instance keeps its list in the GEOMETRIC_SET record. #121 is one

@@ -255,6 +255,18 @@ pub fn step_import_selection_shared_mode(text: &str, body_index: Option<usize>, 
     unread("STEP import")
 }
 
+/// `imp` without the note on free curves: as it is, since no kernel read it.
+pub fn step_import_without_free_curve_note(imp: Arc<StepImport>) -> Arc<StepImport> {
+    imp
+}
+
+/// Whether a warning is the reader's note on loose edges: never, since no kernel read the file.
+#[must_use]
+pub fn step_is_loose_edge_note(warning: &str) -> bool {
+    let _ = warning;
+    false
+}
+
 /// The STEP text a design keeps, read as the design (`saved`: its product tree) was made from it:
 /// refused.
 ///
