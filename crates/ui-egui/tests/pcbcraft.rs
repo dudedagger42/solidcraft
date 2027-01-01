@@ -170,6 +170,27 @@ impl Window {
         self.settle()
     }
 
+    /// After something only a design has was started over a board: PCBCraft is in view and a message, which can be
+    /// closed, says why it was not done. Not for Save As (`refused` is false), which the board has too.
+    fn says_why_not(&mut self, refused: bool) -> Outcome {
+        if !refused {
+            return Ok(());
+        }
+        self.settle()?;
+        if self.workspace() != PCBCRAFT {
+            return Err(format!("`{}` is in view", self.workspace()).into());
+        }
+        if self.h.app.status.is_none() {
+            return Err("no message says why it was not done".into());
+        }
+        if rect_of("toast").is_none() {
+            return Err(format!("the message is not shown, start page open: {}, {:?}", self.h.app.home.open, self.h.app.status).into());
+        }
+        self.picture("refused.png")?;
+        self.click_handle("toast:status:close")?;
+        if self.h.app.status.is_some() { Err("the message cannot be closed over a board".into()) } else { Ok(()) }
+    }
+
     /// The window as it was painted last. Nothing in it may use a texture the painter never got: that would
     /// be a white square here and not in the program.
     fn picture(&self, name: &str) -> Outcome<Image> {
@@ -739,26 +760,33 @@ fn nothing_on_the_start_page_saves_the_design_behind_a_board() -> Outcome {
             Ok(())
         }),
     ];
+    // One run tells about every way, so a wrong one does not hide those after it.
+    let mut wrong = Vec::new();
     for (way, run) in others {
         window.h.app.home.open = true;
+        window.h.app.status = None;
+        window.h.app.dialog = None;
+        asked.set(0);
         window.settle()?;
-        run(&mut window)?;
+        let ran = run(&mut window);
         window.hosted()?.forget();
-        if !way.starts_with("Save As") {
-            window.settle()?;
-            assert_eq!(window.workspace(), PCBCRAFT, "{way}");
-            assert!(window.h.app.status.is_some(), "{way}: no message says why it was not done");
-            assert!(rect_of("toast").is_some(), "{way}: the message is not shown: {:?}", window.h.app.status);
-            window.picture("refused.png")?;
-            window.click_handle("toast:status:close")?;
-            assert!(window.h.app.status.is_none(), "{way}: the message cannot be closed over a board");
+        if let Err(why) = ran.and_then(|()| window.says_why_not(!way.starts_with("Save As"))) {
+            wrong.push(format!("{way}: {why}"));
         }
         window.key(Key::Escape, Modifiers::NONE)?;
-        assert_eq!(asked.get(), 0, "{way} asked where to write the design");
-        assert!(window.h.app.dialog.is_none(), "{way} opened a dialog of the design");
-        assert_eq!(std::fs::read(&design)?, design_file, "{way} wrote the design");
-        assert_eq!((window.h.app.session.undo.len(), window.h.app.session.is_dirty()), (steps, true), "{way} changed the design");
+        let kept = (window.h.app.session.undo.len(), window.h.app.session.is_dirty()) == (steps, true);
+        for (is_wrong, what) in [
+            (asked.get() != 0, "asked where to write the design"),
+            (window.h.app.dialog.is_some(), "opened a dialog of the design"),
+            (std::fs::read(&design)? != design_file, "wrote the design"),
+            (!kept, "changed the design"),
+        ] {
+            if is_wrong {
+                wrong.push(format!("{way}: {what}"));
+            }
+        }
     }
+    assert!(wrong.is_empty(), "{} things are wrong:\n{}", wrong.len(), wrong.join("\n"));
 
     // From a design's tab the page is the design's again.
     window.click_handle("tab:design:0")?;

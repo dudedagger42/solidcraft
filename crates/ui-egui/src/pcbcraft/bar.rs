@@ -176,10 +176,8 @@ pub(crate) fn start(app: &mut SolveApp, id: &str) -> bool {
         // About the window, not about a document.
         "ui.palette" | "ui.assistant" | "ui.appBarCustomize" | "ui.appBarReset" => return false,
         id if id.starts_with("ui.workspace.") => return false,
-        _ => {
-            app.set_status(tr!("pcbcraft.design_behind").to_owned(), true);
-            return true;
-        }
+        // The start page shows no message, so it closes here as for its own tiles.
+        _ => return takes(app, Wanted::Design),
     };
     wanted.run(app);
     true
@@ -339,7 +337,11 @@ pub(crate) fn take_tab_actions(app: &mut SolveApp, actions: Vec<TabAction>, n: u
                     app.pcbcraft.closing_after = idle.then_some(After::All);
                     rest.push(TabAction::Menu { tab, id });
                 }
-                _ => app.set_status(tr!("pcbcraft.not_for_boards").to_owned(), true),
+                _ => {
+                    // The start page shows no message.
+                    app.home.open = false;
+                    app.set_status(tr!("pcbcraft.not_for_boards").to_owned(), true);
+                }
             },
             // The board goes with the others.
             TabAction::Menu { tab, id } if matches!(id.as_str(), "ui.closeOtherTabs" | "ui.closeAllTabs") => {
