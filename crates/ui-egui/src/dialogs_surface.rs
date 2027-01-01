@@ -2634,11 +2634,14 @@ fn tool_sel(app: &SolveApp, plane: &PlaneRef, tool: Option<&FaceAt>, name: Optio
 /// The frame body `name` is shown in, with the moves not captured yet; `frame` (the feature's
 /// component's) when no body has that name.
 pub(crate) fn shown_frame(s: &solidcraft_engine::Session, name: &str, frame: &Mat) -> Mat {
+<<<<<<< HEAD
     found_frame(s, name).unwrap_or(*frame)
 }
 
 /// The frame body `name` (its shown or its own name) is shown in, if there is such a body.
 fn found_frame(s: &solidcraft_engine::Session, name: &str) -> Option<Mat> {
+=======
+>>>>>>> dba89f574f86dcf9c48a2c676a13a89b92963aa4
     let frames = s.placed_document().body_frames_with_source(&s.model.state());
     let found = frames.iter().find(|(world, ..)| world == name).or_else(|| frames.iter().find(|(_, source, ..)| source == name));
     found.map(|(.., m)| *m)
@@ -2669,6 +2672,7 @@ pub(crate) fn extra_on_body(s: &solidcraft_engine::Session, extra: &Map<String, 
     let Some(shown) = out.remove(SHOWN_ON) else { return out };
     if let (Some(on), Some(now)) = (kept_frame(&shown), body.and_then(|body| found_frame(s, body)))
         && !turned_alike(&on, &now)
+        && out.is_empty()
     {
         for (key, v) in shown.get("values").and_then(Value::as_object).into_iter().flatten() {
             if let (Some(shown), Some(saved)) = (v.get(0), v.get(1))
@@ -3499,6 +3503,9 @@ pub fn for_feature(
                     kept.insert("sketch".into(), json!(sketch.0));
                 }
             }
+            // A fixed plane and the tool's point are kept in the frame of the body that is split, and
+            // in the feature's component where there are several.
+            let saved = body.as_ref().map_or(*frame, |body| shown_frame(s, body.as_ref(), frame));
             // A fixed plane is kept as given (origin and normal), not swapped for a pick. A face
             // tool of a split across bodies reopens on its own body, by its saved name if it has one.
             let tool_items: Vec<Sel> = match (tool, plane) {
@@ -3513,14 +3520,10 @@ pub fn for_feature(
                     .collect()
                 }
                 (None, PlaneRef::Custom { plane }) if sketch.is_none() => {
-                    kept.insert("plane".into(), crate::dialogs::fixed_plane_value(frame, plane));
+                    kept.insert("plane".into(), crate::dialogs::fixed_plane_value(&saved, plane));
                     Vec::new()
                 }
-                _ => {
-                    // The tool's point is kept in the frame of the body that is split.
-                    let saved = body.as_ref().map_or(*frame, |body| shown_frame(s, body.as_ref(), frame));
-                    tool_sel(app, plane, tool.as_ref(), face_names.get(faces.len()), &saved).into_iter().collect()
-                }
+                _ => tool_sel(app, plane, tool.as_ref(), face_names.get(faces.len()), &saved).into_iter().collect(),
             };
             keep_tool_face(&mut kept, tool.as_ref(), &tool_items);
             // The saved direction in world axes, as a picked direction is: Edit Feature maps both
