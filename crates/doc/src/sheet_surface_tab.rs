@@ -9,7 +9,9 @@ use solidcraft_feature_sheet_metal::{Cut, Development, JointKind, Rigid3, Surfac
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel::BoolOp;
 
-use crate::sheet::{FlatWork, TAB_ADDS_NOTHING, TAB_APART, TAB_CUT_AWAY, TAB_IN_BEND, TAB_OFF_SHEET, TAB_OVERLAPS, TAB_PAST_BEND, TAB_SEVERAL};
+use crate::sheet::{
+    FlatWork, TAB_ADDS_NOTHING, TAB_APART, TAB_CUT_AWAY, TAB_IN_BEND, TAB_OFF_SHEET, TAB_OVER_BORE, TAB_OVERLAPS, TAB_PAST_BEND, TAB_SEVERAL,
+};
 use crate::sheet_surface::{Piece, RegionOrigins, compose_regions};
 use crate::sheet_surface_features::PieceMetal;
 use crate::{DocError, Result, SurfaceSheet};
@@ -148,13 +150,23 @@ impl SurfaceSheet {
             strips
         };
         let whole = across(&[]);
+        let met_cuts: Vec<Region2> = met.iter().map(|(_, c)| c.clone()).collect();
         match dev.as_ref().filter(|_| !met.is_empty()) {
-            None => self.join_outline(i, profile, &region, &whole),
-            Some(dev) => {
-                let met_cuts: Vec<Region2> = met.iter().map(|(_, c)| c.clone()).collect();
-                self.fill_cuts(i, profile, &region, (&across(&met_cuts), &whole), dev, &met)
+            None => self.join_outline(i, profile, &region, &whole)?,
+            Some(dev) => self.fill_cuts(i, profile, &region, (&across(&met_cuts), &whole), dev, &met)?,
+        }
+        // A hole drilled along the panel before is not in what the tab adds.
+        if self.bores.iter().any(|b| b.panel == i) {
+            let mut before = vec![region];
+            for cut in &met_cuts {
+                before = solidcraft_kernel::planar_regions_boolean(&before, std::slice::from_ref(cut), BoolOp::Cut, 1e-9)?;
+            }
+            let added = solidcraft_kernel::planar_regions_boolean(profile, &before, BoolOp::Cut, 1e-9)?;
+            if !self.end_bores_at(i, &before, &added) {
+                return err(TAB_OVER_BORE);
             }
         }
+        Ok(())
     }
 
     /// Joins `profile` (panel `i`'s chart) to panel `i`'s outline `region`, as it is: no part of
