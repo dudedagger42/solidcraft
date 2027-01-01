@@ -47,6 +47,16 @@ pub fn settings_directory(override_path: Option<&std::ffi::OsStr>, default: Opti
     }
 }
 
+/// Shown instead of a window when a build someone else gives out was started without its start file.
+pub const START_FILE_MESSAGE: &str = "Start this beta with Start-beta.cmd, in the folder you unpacked.\n\n\
+    Started on its own, it would use the settings and unsaved designs of an installed SolidCraft. Nothing was read or changed.";
+
+/// Whether this launch has to end before it touches the installed SolidCraft's folders: a build with an
+/// issues page of its own (`OWN_ISSUES`) keeps its settings apart, and only its start file says where.
+pub fn needs_start_file(own_build: bool, settings: Option<&std::ffi::OsStr>) -> bool {
+    own_build && settings.is_none_or(std::ffi::OsStr::is_empty)
+}
+
 /// Whether an environment value switches something on.
 pub fn env_on(v: Option<&str>) -> bool {
     v.map(str::trim).is_some_and(|v| !v.is_empty() && v != "0" && !v.eq_ignore_ascii_case("false"))
@@ -1206,6 +1216,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn only_an_own_build_without_a_settings_folder_needs_its_start_file() {
+        let folder = Some(std::ffi::OsStr::new("C:/beta/settings"));
+        assert!(needs_start_file(true, None));
+        assert!(needs_start_file(true, Some(std::ffi::OsStr::new(""))), "an empty name is no folder");
+        assert!(!needs_start_file(true, folder), "the start file names one");
+        assert!(!needs_start_file(false, None), "the project's own build uses its own settings");
+        assert!(!needs_start_file(false, folder));
     }
 
     #[test]

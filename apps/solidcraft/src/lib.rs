@@ -2056,6 +2056,16 @@ pub fn run() -> eframe::Result {
         }
         cli_exit(solidcraft_cli::run());
     }
+    // Before the watchdog, the settings and a hand-over to a running window; the CLI above goes on.
+    if startup::needs_start_file(OWN_ISSUES.is_some(), std::env::var_os("SOLIDCRAFT_SETTINGS_DIR").as_deref()) {
+        let _ = rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Info)
+            .set_title("SolidCraft beta")
+            .set_description(startup::START_FILE_MESSAGE)
+            .set_buttons(rfd::MessageButtons::Ok)
+            .show();
+        return Err(eframe::Error::AppCreation(startup::START_FILE_MESSAGE.into()));
+    }
     // The agent chat starts this executable with `--cli` as its agent's MCP server.
     solidcraft_ui_egui::agent_chat::set_runs_cli();
     // macOS: the helper that starts the app again after a crash; it never shows anything.
