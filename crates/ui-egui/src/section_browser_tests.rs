@@ -2529,8 +2529,50 @@ fn a_dialog_on_a_deleted_section_that_has_no_id_spares_the_twin_with_its_name() 
     }
 }
 
-/// A section that has no id saved again in the dialog's list, which gives it one, and that save undone: it
-/// stays the one the dialog is on. Save made a second section.
+/// More is renamed, deleted and undone before Save. Where Undo brings both sections back as they were, the
+/// dialog's is known again and Save moves it. Where only the twin came back, and got the name the dialog's
+/// had, it stays as it is.
+#[test]
+fn a_dialog_on_a_section_that_has_no_id_knows_it_after_several_undos() {
+    let undo = |h: &mut Harness| {
+        h.app.run("edit.undo", json!({})).unwrap();
+        h.frames(3);
+    };
+    let z = |h: &Harness, name: &str| planes_of(h, name)[0].origin.z.abs();
+    let mut h = one_of_two_alike_open(false);
+    rename_in_browser(&mut h, "Cut", "Mine");
+    rename_in_browser(&mut h, "Twin", "Other");
+    undo(&mut h);
+    undo(&mut h);
+    set_offset(&mut h, "4 mm");
+    ok(&mut h);
+    assert_eq!(saved_names(&h), [("Cut".to_string(), 1), ("Twin".to_string(), 1)]);
+    assert!((z(&h, "Cut") - 4.0).abs() < 1e-9 && (z(&h, "Twin") - 10.0).abs() < 1e-9);
+
+    // The twin gets the dialog's name, or an earlier one of its names.
+    for name in ["Mine", "Cut"] {
+        let mut h = one_of_two_alike_open(false);
+        click(&mut h, "section:rename:Cut");
+        type_into(&mut h, "Name", "Mine");
+        click(&mut h, "dialog:action:save_section");
+        crate::browser::delete_saved_section(&mut h.app, "Mine");
+        h.frames(3);
+        crate::browser::delete_saved_section(&mut h.app, "Twin");
+        h.frames(3);
+        undo(&mut h);
+        rename_in_browser(&mut h, "Twin", name);
+        let before = h.app.session.doc.saved_sections.clone();
+        assert_eq!(saved_names(&h), [(name.to_string(), 1)]);
+        set_offset(&mut h, "4 mm");
+        h.frames(2);
+        h.step(&json!({"widget":"Save"})).unwrap();
+        h.frames(3);
+        assert_eq!(h.app.session.doc.saved_sections, before, "{name}");
+    }
+}
+
+/// A section that has no id saved again in the dialog's list, which gives it one: it stays the one the
+/// dialog is on, also with that save undone. Save made a second section.
 #[test]
 fn a_dialog_on_a_section_that_has_no_id_keeps_it_when_it_is_saved_again() {
     for undone in [false, true] {
