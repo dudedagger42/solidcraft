@@ -5858,20 +5858,25 @@ fn follow_to_copy(
             Err(_) => {}
         }
     }
-    let (Some((first, of_first)), Some((last, _))) = (followed.first(), followed.last()) else { return Ok(false) };
+    let (Some((first, _)), Some((last, _))) = (followed.first(), followed.last()) else { return Ok(false) };
     let (first, last) = (*first, *last);
     // A step of the copy's own (a body brought as it stands, its move to its place) has no original to
-    // stand behind.
-    if made.iter().any(|id| !copies.contains(id)) {
-        return Err(cant_follow(cmd, name, &of_first.name, "the part has steps that the copy can only keep as their result"));
-    }
-    // The copy stands where the placement is at the end, not where it was before a later move.
+    // stand behind. And the copy stands where the placement is at the end, not where it was before a
+    // later move.
+    let own_steps = made.iter().any(|id| !copies.contains(id));
     let moved_later = s.doc.features.iter().skip(first).any(|f| match &f.kind {
         FeatureKind::CapturePosition { moves, .. } => moves.iter().any(|m| m.occurrence == was),
         _ => false,
     });
-    if moved_later {
-        return Err(cant_follow(cmd, name, &of_first.name, "a Capture Position after it moves the placement"));
+    if own_steps || moved_later {
+        let why = if own_steps {
+            "the part has steps that the copy can only keep as their result"
+        } else {
+            "a Capture Position after it moves the placement"
+        };
+        // Those that did not work stay as they are.
+        let hurt = followed.iter().find(|(_, f)| worked.contains(&f.id));
+        return hurt.map_or(Ok(false), |(_, f)| Err(cant_follow(cmd, name, &f.name, why)));
     }
     // Moved features must not number the bodies anew.
     s.pin_timeline_body_names();
@@ -5897,7 +5902,7 @@ fn cant_follow(cmd: &str, name: &str, feature: &str, why: &str) -> EngineError {
     bad(
         cmd,
         format!(
-            "the combine would use up a placement of `{name}`, and `{feature}` would fail without it ({why}). Nothing was changed: keep the tools, or make `{feature}` on something else first"
+            "the combine would use up a placement of `{name}`, and `{feature}` would fail without it ({why}). Nothing was changed: make `{feature}` on something else first, or keep the tools if `{name}` is one"
         ),
     )
 }
