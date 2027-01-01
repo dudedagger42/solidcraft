@@ -2656,6 +2656,7 @@ struct DesignFile {
     linked_bodies: bool,
     saved: Arc<Document>,
     saved_visibility: Visibility,
+    saved_incomplete: bool,
     opened_import: Option<Arc<Document>>,
 }
 
@@ -2716,6 +2717,7 @@ impl DesignFile {
             linked_bodies: s.linked_bodies,
             saved: s.saved.clone(),
             saved_visibility: s.saved_visibility.clone(),
+            saved_incomplete: s.saved_incomplete,
             opened_import: s.opened_import.clone(),
         }
     }
@@ -2745,6 +2747,7 @@ impl DesignFile {
         s.linked_bodies = self.linked_bodies;
         s.saved = self.saved;
         s.saved_visibility = self.saved_visibility;
+        s.saved_incomplete = self.saved_incomplete;
         s.opened_import = self.opened_import;
     }
 }

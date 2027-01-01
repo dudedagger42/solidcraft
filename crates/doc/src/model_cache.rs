@@ -2153,6 +2153,12 @@ impl SavedModel {
         SavedModel { records, bodies: self.bodies.clone() }
     }
 
+    /// Whether the build that computed this model may have had to guess how the design's pieces were
+    /// named: its bodies are the ones shown, but it is no record of their names.
+    pub fn names_unsure(&self) -> bool {
+        self.records.get("names_unsure").and_then(Json::as_bool) == Some(true)
+    }
+
     /// Whether this model is marked as another build's ([`Self::as_another_builds`]).
     pub fn is_another_builds(&self) -> bool {
         self.records.get("another_build").and_then(Json::as_bool) == Some(true)
@@ -2555,6 +2561,9 @@ impl SavedModel {
         }
         if self.is_another_builds() {
             records["another_build"] = json!(true);
+        }
+        if self.names_unsure() {
+            records["names_unsure"] = json!(true);
         }
         let kept: Vec<usize> = (0..self.bodies.len()).filter(|i| kernel_used.get(*i) == Some(&true)).collect();
         let bodies = kept.iter().filter_map(|i| self.bodies.get(*i).cloned()).collect();

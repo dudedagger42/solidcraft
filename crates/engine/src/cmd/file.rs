@@ -4405,11 +4405,8 @@ fn write_bytes(
         s.pin_dropped_link_names();
     }
     // A rebuild still pending: the model shown is another build's, which a save never keeps as this
-    // build's. Where a live link edit holds the rebuild, the design is saved without it, and opening
-    // it evaluates the design. Where it takes longer than the save waits, the model is kept as the
-    // other build's.
-    let still_rebuilt = s.rechecking() && !s.holds_recheck();
-    let cache = cache && (!s.rechecking() || still_rebuilt);
+    // build's. It is kept as the other build's, where it can be: not while a sketch is open.
+    let still_rebuilt = s.rechecking();
     // Before the bytes are made: a check that ends meanwhile leaves this save without the cache.
     let skip_reason = (cache && !still_rebuilt).then(|| s.model.cache_skip_reason(&s.design_saved(Some(path)))).flatten();
     let chain = s.provenance_chain.clone().unwrap_or_default();
@@ -4530,9 +4527,11 @@ fn write_bytes(
         over_default_expanded,
     );
     // The file has the other build's model where the design was saved before its rebuild ended. Plain
-    // JSON has none, an open never takes a signed file's, and one may be left out or not fit: the only
-    // bodies that say how the design was are the window's then, and it is not saved yet.
-    let incomplete = still_rebuilt && !reader.as_ref().is_some_and(|r| r.has_model_cache() && !r.has_provenance());
+    // JSON has none, an open never takes a signed file's, and one may be left out (a sketch is open,
+    // which can hide every body) or not fit: the only bodies that say how the design was are the
+    // window's then, and it is not saved yet.
+    let bodies = s.active_sketch.is_some() || !s.model.state().bodies.is_empty();
+    let incomplete = still_rebuilt && bodies && !reader.as_ref().is_some_and(|r| r.has_model_cache() && !r.has_provenance());
     let cache_not_saved = if incomplete {
         Some(cache_not_saved_because("the design was still being rebuilt in this version (save again once it ends to keep its bodies)"))
     } else if still_rebuilt {
@@ -13935,6 +13934,57 @@ Shape { geometry Box { size 2 2 2 } }",
         }
     }
 
+    /// #46033: a save while a sketch is open, which also holds the rebuild, has no bodies either. It
+    /// says so, the design stays unsaved, also where a save before it already was without them, and the
+    /// backup keeps them.
+    #[test]
+    fn a_save_with_a_sketch_open_during_the_rebuild_is_not_a_whole_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut opened = opened_with_a_rebuild_that_never_ends(dir.path());
+        let path = opened.path.clone().unwrap();
+        let first = std::fs::read(&path).unwrap();
+        opened.execute("sketch.create", &json!({"plane": "XY"})).unwrap();
+        assert!(opened.active_sketch.is_some() && opened.rechecking());
+        for _ in 0..2 {
+            let reply = opened.execute("file.save", &json!({})).unwrap();
+            assert!(reply["cache_not_saved"].as_str().unwrap().contains("still being rebuilt"), "{reply}");
+            assert!(opened.is_dirty() && opened.saved_incomplete);
+            assert_eq!(std::fs::read(solidcraft_io::safe_write::backup_path(std::path::Path::new(&path))).unwrap(), first);
+        }
+        opened.stop_recheck();
+    }
+
+    /// #46033: a design saved while its checks ran, edited so that its rebuild starts again, and saved
+    /// before that one ended: the file still says that no body is to be kept from its model.
+    #[test]
+    fn a_model_saved_unchecked_stays_that_through_an_edit_and_a_save_that_did_not_wait() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Session::default();
+        s.execute("solid.box", &json!({"body_name": "Block", "length": 10, "width": 20, "height": 30})).unwrap();
+        let mut saved = s.model.saved(&s.doc).unwrap();
+        bump_result_numbers(&mut saved);
+        saved.records["unchecked"] = json!(true);
+        let path = with_stale_model(dir.path(), "unchecked.sc", &s.doc, &saved);
+        let mut opened = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
+        opened.execute("doc.open", &json!({"path": path, "reuse_import": false})).unwrap();
+        let first = opened.recheck.clone().expect("rebuilt beside the window");
+        let lid = json!({"body_name": "Lid", "length": 5, "width": 5, "height": 5, "corner": [50, 0, 0], "operation": "new"});
+        opened.execute("solid.box", &lid).unwrap();
+        opened.begin_recheck();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while opened.recheck.as_ref().is_some_and(|now| std::sync::Arc::ptr_eq(now, &first)) {
+            assert!(std::time::Instant::now() < end, "the first rebuild never ended");
+            opened.settle_recheck(false);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        // The second has not started: only the window starts it, once idle, or a save.
+        opened.hold_recheck(true);
+        let (copy, reply, _) = saved_beside(&opened, ("file.save", json!({})), Default::default());
+        assert!(reply.unwrap().get("cache_not_saved").is_none());
+        assert!(kept_as_another_builds(copy.path.as_deref().unwrap()).is_unchecked());
+        opened.stop_recheck();
+    }
+
     /// #46033: a peg 0.69.0 built from z = 10.1, which this build makes from z = 10
     /// ([`a_sketch_on_a_curved_edged_face_saved_by_0_69_0_says_its_plane_moved`]), saved before its
     /// rebuild ended, as it opened and with a box added: opened again, the peg is where it was, and
@@ -14009,6 +14059,8 @@ Shape { geometry Box { size 2 2 2 } }",
         dropped.drop_recheck();
         let mut copy = dropped.scratch();
         copy.recheck = Recheck::start_named(copy.doc.clone(), None, copy.model.state(), copy.validation());
+        // With no model that says the names, one saved from it is no record of them either.
+        assert!(copy.model_not_rebuilt(&copy.doc).unwrap().names_unsure());
         dropped.adopt_save(&copy);
         drop(copy);
         dropped.settle_recheck(true);

@@ -3226,6 +3226,18 @@ fn keep_body(
     Ok(Kept { body: body.name.clone(), base: base_name, base_id: base, map, ..Kept::default() })
 }
 
+/// What the model a design shows while it is rebuilt says of the design as it was saved. It holds
+/// for every rebuild started after an edit too ([`Session::model_not_rebuilt`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shown {
+    /// Its bodies and the names of its pieces.
+    Saved,
+    /// The names of its pieces: it was saved while its checks ran, so no body is kept from it.
+    Unchecked,
+    /// Its bodies: an earlier build kept it here, and may have had to guess the names.
+    Kept,
+}
+
 /// The rebuild of a design that opened as another build's saved model ([`Session::recheck`]):
 /// the design is the user's to look at and edit at once, while this build evaluates it on a
 /// thread of its own and compares it there, body by body, with what the design shows (the exact
@@ -3250,6 +3262,7 @@ pub struct Recheck {
     /// The model that says how the design's pieces were named ([`super::piece_names`]): `saved`, or
     /// one that no body is kept from, as a model saved while its checks ran is.
     names: Option<Arc<SavedModel>>,
+    shown: Shown,
     /// Set when the design was edited before the rebuild of it as it opened had ended.
     early: Option<Arc<Early>>,
     /// Bodies the rebuild of the design as it opened found different from what it showed, and how,
@@ -3623,10 +3636,17 @@ impl Recheck {
             }
         };
         let waiting: Box<dyn FnOnce() + Send> = Box::new(spawn);
+        let says = match &names {
+            _ if early.is_some() => Shown::Saved,
+            Some(names) if names.is_unchecked() => Shown::Unchecked,
+            Some(names) if !names.names_unsure() => Shown::Saved,
+            _ => Shown::Kept,
+        };
         Some(Arc::new(Recheck {
             doc,
             saved,
             names,
+            shown: says,
             early,
             progress,
             done,
@@ -3638,11 +3658,13 @@ impl Recheck {
         }))
     }
 
-    /// This rebuild, not started yet, with what one before it found (see [`Recheck::told`]).
-    fn telling(self: Arc<Self>, told: Vec<(String, String)>) -> Arc<Self> {
+    /// This rebuild, not started yet, with what one before it found (see [`Recheck::told`]) and
+    /// what the design showed then.
+    fn telling(self: Arc<Self>, told: Vec<(String, String)>, shown: Shown) -> Arc<Self> {
         match Arc::try_unwrap(self) {
             Ok(mut recheck) => {
                 recheck.told = told;
+                recheck.shown = shown;
                 Arc::new(recheck)
             }
             Err(shared) => shared,
@@ -3925,9 +3947,10 @@ impl Session {
             return Some(opened_with.as_another_builds());
         }
         let mut shown = self.model.saved_as_another_builds(design)?;
-        // One saved while its checks ran is still no model to keep a body from.
-        if recheck.names.as_ref().is_some_and(|names| names.is_unchecked()) {
-            shown.records["unchecked"] = serde_json::json!(true);
+        match recheck.shown {
+            Shown::Saved => {}
+            Shown::Unchecked => shown.records["unchecked"] = serde_json::json!(true),
+            Shown::Kept => shown.records["names_unsure"] = serde_json::json!(true),
         }
         Some(shown)
     }
@@ -4016,7 +4039,8 @@ impl Session {
                     told.push((body, why));
                 }
             }
-            self.recheck = Recheck::start(self.doc.clone(), None, self.model.state(), self.validation()).map(|again| again.telling(told));
+            self.recheck =
+                Recheck::start(self.doc.clone(), None, self.model.state(), self.validation()).map(|again| again.telling(told, recheck.shown));
             let later = if wait.waits() { self.settle_recheck_waiting(wait) } else { Vec::new() };
             return said_before(to_check, sketches, later);
         }
