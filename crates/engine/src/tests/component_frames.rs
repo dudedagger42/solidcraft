@@ -1136,3 +1136,37 @@ fn redefine_warns_where_the_two_readings_differ() {
         assert_eq!(redefine(&mut s, &moved, json!({"bodies": ["Home"], "translate": [x, 0, 0]})), serde_json::Value::Null);
     }
 }
+
+/// Holes at sketch points take To Object where it is shown, like a hole picked on a face: in a part
+/// lifted by 100 mm a point 15 mm under the top gives 15 mm, whichever component is active, and a
+/// redefine with the same point keeps it (#44890: it was read in the part's own frame, so the hole
+/// was refused, or went to another depth).
+#[test]
+fn a_hole_at_a_sketch_point_ends_at_the_point_shown_in_a_moved_part() {
+    for turned in [false, true] {
+        for active in ["Lifted", "root"] {
+            let mut s = Session::default();
+            run(&mut s, "component.create", json!({"name": "Lifted", "grounded": false}));
+            run(&mut s, "solid.box", json!({"length": 40, "width": 30, "height": 20, "operation": "new"}));
+            run(&mut s, "sketch.create", json!({"plane": {"face": [20, 15, 20]}, "name": "Spots"}));
+            run(&mut s, "sketch.circle.center", json!({"center": [12, 9], "radius": 4}));
+            run(&mut s, "sketch.finish", json!({}));
+            run(&mut s, "component.activate", json!({"component": "root"}));
+            if turned {
+                // Upside down about X: the part's top faces down, at world z -20.
+                run(&mut s, "occurrence.move", json!({"occurrence": "Lifted:1", "axis": [1, 0, 0], "angle": "180 deg", "origin": [0, 0, 0]}));
+            }
+            run(&mut s, "occurrence.move", json!({"occurrence": "Lifted:1", "translate": [0, 0, 100]}));
+            run(&mut s, "component.activate", json!({"component": active}));
+            let to = if turned { json!([35, -15, 95]) } else { json!([35, 15, 105]) };
+            let hole = json!({"sketch": "Spots", "to": to, "diameter": 6});
+            let id = run(&mut s, "solid.hole", hole.clone())["feature"].clone();
+            let depth = |s: &mut Session| run(s, "inspect.holes", json!({}))["holes"][0]["depth"].as_f64().unwrap();
+            let made = depth(&mut s);
+            assert!((made - 15.0).abs() < 1e-5, "{made} deep, turned: {turned}, active: {active}");
+            run(&mut s, "timeline.redefine", json!({"feature": id, "command": "solid.hole", "params": hole}));
+            let kept = depth(&mut s);
+            assert!((kept - 15.0).abs() < 1e-5, "{kept} deep after the redefine, turned: {turned}, active: {active}");
+        }
+    }
+}
