@@ -589,6 +589,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 140.0))
         .leave_keys_to_view()
         .actions("Stand it up", "Leave it", Some("Don't ask again"))
+        .wrap_actions()
         .show(ctx, true, |ui| {
             ui_kit::text(
                 ui,
