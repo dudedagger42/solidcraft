@@ -3974,7 +3974,7 @@ impl Session {
             return Some(opened_with.as_another_builds());
         }
         let mut shown = self.model.saved_as_another_builds(design)?;
-        match recheck.shown {
+        match if design.features.is_empty() { recheck.shown } else { Shown::Saved } {
             Shown::Saved => {}
             Shown::Unchecked => shown.records["unchecked"] = serde_json::json!(true),
             Shown::Kept => shown.records["names_unsure"] = serde_json::json!(true),
