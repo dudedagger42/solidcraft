@@ -93,7 +93,7 @@ impl Simulation for Vibration {
                     unit: Some("Hz".into()),
                 })
                 .collect(),
-            note: Some("The colours show where it moves more and less, not how far: that depends on what shakes it.".into()),
+            note: Some("The colors show where it moves more and less, not how far: that depends on what shakes it.".into()),
             air: AirSide::default(),
         })
     }
