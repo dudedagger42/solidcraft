@@ -45820,7 +45820,7 @@ fn eval_feature_kind(
             });
             Ok(())
         }
-        FeatureKind::BoundaryFill { tools, tool_features, planes, cells, cell_sides, operation, remove_tools } => {
+        FeatureKind::BoundaryFill { tools, tool_features, planes, cells, cell_sides, operation, remove_tools, one_region } => {
             let resolved_tools = resolve_body_inputs(doc, st, f, tools, tool_features, warning)?;
             if resolved_tools.is_empty() || resolved_tools.len() + planes.len() > 64 || cells.is_empty() || cells.len() > 1000 {
                 return Err(DocError::Invalid("Boundary Fill needs 1…64 tool bodies and 1…1000 cells".into()));
@@ -45850,12 +45850,22 @@ fn eval_feature_kind(
                 }
                 _ => None,
             };
+            let finish = |cell: Traced| -> Result<Traced> {
+                if cell.body.is_surface() {
+                    return Err(DocError::Invalid("Boundary Fill did not produce a closed solid cell".into()));
+                }
+                if crate::is_identity(&back) { Ok(cell) } else { Ok(Traced::step(kernel::transform_matrix(&cell.body, back)?, &[&cell])) }
+            };
+            let kept_of = |p: &Position| cell_sides.iter().find(|c| c.at == *p);
+            let all_sides = cells.iter().map(|p| inputs.sides(p.0, kept_of(p))).collect::<Result<Vec<_>>>()?;
+            // With body tools alone, the regions of each cell built so far, by the tools that hold it, and
+            // which of them each of its points picks. Planes have their own way below.
+            let mut built: Vec<(Vec<bool>, (Vec<Traced>, Vec<(Vec3, usize, bool)>))> = Vec::new();
             let mut made = Vec::new();
-            for p in cells {
+            for (p, sides) in cells.iter().zip(&all_sides) {
                 // The cell: inside the tools that held the point when it was picked, outside the others.
                 // The point alone lies in another cell once a tool has grown over it (#45357).
-                let kept = cell_sides.iter().find(|c| c.at == *p);
-                let sides = inputs.sides(p.0, kept)?;
+                let kept = kept_of(p);
                 if sides.unsure {
                     append_warning(warning, format!("the cell picked at {} may be another one now: pick it again", p.0));
                 }
@@ -45870,6 +45880,28 @@ fn eval_feature_kind(
                     .iter()
                     .map(|side| side.ok_or_else(|| DocError::Invalid("Boundary Fill cell points must be away from tool boundaries".into())))
                     .collect::<Result<_>>()?;
+                let region = |(regions, picks): &(Vec<Traced>, Vec<(Vec3, usize, bool)>), warning: &mut Option<String>| -> Result<Traced> {
+                    let (at, holds) = picks
+                        .iter()
+                        .find(|(q, _, holds)| *q == p.0 && (*holds || kept.is_some()))
+                        .map(|(_, at, holds)| (*at, *holds))
+                        .ok_or_else(|| DocError::Invalid(format!("the point {p:?} is not inside a cell the tools enclose")))?;
+                    if !holds {
+                        append_warning(
+                            warning,
+                            format!(
+                                "the point picked at {} is no longer in its region: of the {} there, the nearest free one is filled. Pick it again if it is another",
+                                p.0,
+                                regions.len()
+                            ),
+                        );
+                    }
+                    regions.get(at).cloned().ok_or_else(empty)
+                };
+                if let Some((_, cell)) = built.iter().find(|(held, _)| *held == inside) {
+                    made.push(finish(region(cell, warning)?)?);
+                    continue;
+                }
                 let mut acc: Option<Traced> = None;
                 for (b, _) in tb.iter().zip(&inside).filter(|(_, i)| **i) {
                     acc = Some(match acc {
@@ -45958,14 +45990,17 @@ fn eval_feature_kind(
                             "the point {p:?} is in a region the tools and planes leave open: no enclosed cell there"
                         )));
                     }
+                } else if *one_region {
+                    let regions = crate::fill_regions::regions_of(cell)?;
+                    let points: Vec<Vec3> = cells.iter().zip(&all_sides).filter(|(_, s)| s.tools == sides.tools).map(|(q, _)| q.0).collect();
+                    let bodies: Vec<&Body> = regions.iter().map(|r| &r.body).collect();
+                    let picks = crate::fill_regions::region_picks(&bodies, &points)?;
+                    let picks = points.into_iter().zip(picks).map(|(q, (at, holds))| (q, at, holds)).collect();
+                    let whole = (regions, picks);
+                    cell = region(&whole, warning)?;
+                    built.push((inside, whole));
                 }
-                if cell.body.is_surface() {
-                    return Err(DocError::Invalid("Boundary Fill did not produce a closed solid cell".into()));
-                }
-                if !crate::is_identity(&back) {
-                    cell = Traced::step(kernel::transform_matrix(&cell.body, back)?, &[&cell]);
-                }
-                made.push(cell);
+                made.push(finish(cell)?);
             }
             if *remove_tools {
                 st.bodies.retain(|b| !resolved_tools.iter().any(|t| *t == b.name));

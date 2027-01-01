@@ -4483,6 +4483,11 @@ pub enum FeatureKind {
         /// Remove the tool bodies afterwards.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         remove_tools: bool,
+        /// A point fills only the connected region it is in (#45599). Off in a fill saved before
+        /// that and not made again since (`timeline.redefine`, which Edit Feature runs): with body
+        /// tools alone, its point fills every region inside the same tools, as one body.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        one_region: bool,
     },
     /// Remove bodies from the model (from here on in the timeline).
     Remove {
