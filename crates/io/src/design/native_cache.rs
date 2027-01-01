@@ -368,7 +368,7 @@ pub(super) fn encode_model_with_budget(model: &SavedModel, document: &[u8], file
                     records.get("features").and_then(Value::as_array).map_or(0, |l| l.iter().filter(|f| f.get("state").is_some()).count())
                 };
                 let left_out = with_state(&model.records).saturating_sub(with_state(&thin.records));
-                LAST_CACHE_THINNED.set(left_out > 0);
+                LAST_CACHE_THINNED.set(false);
                 if failing {
                     let note = partial_note(&encoded.failures, left_out);
                     log::info!("the model cache is partial: {note}");
