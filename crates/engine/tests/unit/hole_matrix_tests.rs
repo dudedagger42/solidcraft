@@ -1583,6 +1583,49 @@ fn a_far_seat_leaves_a_plate_past_a_thin_gap_whole() {
     }
 }
 
+/// #46040: a plate across the groove, joined to its shoulders, hangs over the floor the hole comes out of: it
+/// is not cut through with them.
+#[test]
+fn a_far_seat_leaves_a_plate_across_the_groove_whole() {
+    let far = json!({"type": "counterbore", "cb_diameter": 10, "cb_depth": 3});
+    let mut s = grooved_plate(3.0, 1.5);
+    run(&mut s, "solid.box", json!({"corner": [-15, 8, 0], "length": 30, "width": 0.5, "height": 20, "operation": "join"})).unwrap();
+    run(&mut s, "solid.hole", json!({"position": [0, 16, 10], "direction": [0, -1, 0], "diameter": 4, "depth": 6, "far": far})).unwrap();
+    for (x, z) in [(0.0, 13.0), (4.0, 10.0)] {
+        assert!(solid_at(&s, Vec3::new(x, 8.25, z)), "the plate at x = {x}, z = {z}");
+    }
+    assert!(!solid_at(&s, Vec3::new(4.0, 11.0, 10.0)), "the seat in the groove's floor");
+}
+
+/// #46040: a strip 0.02 mm thick a hundredth of a millimetre off the floor of a groove 2 m long is the part the
+/// hole comes out of: the shoulders beside it are another body's.
+#[test]
+fn a_far_seat_on_a_thin_strip_leaves_the_shoulders_beside_it_whole() {
+    let far = json!({"type": "counterbore", "cb_diameter": 10, "cb_depth": 3});
+    let mut s = crate::session();
+    run(&mut s, "solid.box", json!({"corner": [-1000, 8.5, 0], "length": 2000, "width": 7.5, "height": 20})).unwrap();
+    run(&mut s, "solid.box", json!({"corner": [-1.5, 7.5, -1], "length": 3, "width": 2.53, "height": 22, "operation": "cut"})).unwrap();
+    run(&mut s, "solid.box", json!({"corner": [-1, 10, 0], "length": 2, "width": 0.02, "height": 20, "operation": "new"})).unwrap();
+    run(&mut s, "solid.hole", json!({"position": [0, 16, 10], "direction": [0, -1, 0], "diameter": 4, "depth": 6, "far": far})).unwrap();
+    for x in [-4.0, 4.0] {
+        assert!(solid_at(&s, Vec3::new(x, 9.2, 10.0)), "the shoulder at x = {x}");
+        assert!(!solid_at(&s, Vec3::new(x, 11.0, 10.0)), "the seat at x = {x}");
+    }
+}
+
+/// #46040: a shoulder a hundredth of a millimetre higher than the seat is deep is higher, on a part 2 m long too.
+#[test]
+fn a_far_seat_leaves_a_shoulder_just_higher_than_it_is_deep_whole() {
+    let far = json!({"type": "counterbore", "cb_diameter": 10, "cb_depth": 3});
+    let mut s = crate::session();
+    run(&mut s, "solid.box", json!({"corner": [-1000, 8.5, 0], "length": 2000, "width": 7.5, "height": 20})).unwrap();
+    run(&mut s, "solid.box", json!({"corner": [-1.5, 7.5, -1], "length": 3, "width": 2.5, "height": 22, "operation": "cut"})).unwrap();
+    run(&mut s, "solid.box", json!({"corner": [4, 6.99, 0], "length": 11, "width": 1.51, "height": 20, "operation": "join"})).unwrap();
+    run(&mut s, "solid.hole", json!({"position": [0, 16, 10], "direction": [0, -1, 0], "diameter": 4, "depth": 6, "far": far})).unwrap();
+    assert!(solid_at(&s, Vec3::new(4.5, 8.0, 10.0)), "the higher part of the shoulder");
+    assert!(!solid_at(&s, Vec3::new(4.0, 11.0, 10.0)), "the seat in the groove's floor");
+}
+
 /// #46040: other bodies that lie against the part like a groove's shoulders are not the part's own: they stay
 /// whole, on its flat far face and on low shoulders it has itself, which are opened.
 #[test]
