@@ -133,8 +133,10 @@ pub struct Ruled {
     /// The strip on the other side: every ruling reversed.
     pub flip: bool,
     pub corners: RuledCorners,
-    /// A point on the face the directions are taken from, for the edges it borders; elsewhere
-    /// the face beside the most picked edges (the first in face order on a tie).
+    /// A point on the face the directions are taken from, for the edges it borders. From there they
+    /// are carried along the chain: to the face that runs on smoothly, else round a corner to a wall
+    /// that leans as the last one does, else to the face closest in normal. With no such face beside
+    /// the chain, the face beside the most picked edges (the first in face order on a tie).
     pub face: Option<Vec3>,
     /// One chain edge and its prior traversal direction `(point, tangent)` saved when an edit
     /// changes `edges`: if the current chain runs the opposite way along that edge, the stitched
@@ -344,8 +346,8 @@ pub enum BoundsApart {
 }
 
 /// What a caller may want to say about a ruled surface that built (`ruled_surface_noted`): a strip
-/// that can't be the asked width out from its edge all along, or a saved side reference that could
-/// no longer be found on the chain.
+/// that can't be the asked width out from its edge all along, strips that run through each other, or
+/// a saved side reference that could no longer be found on the chain.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum RuledNote {
@@ -359,6 +361,12 @@ pub enum RuledNote {
     /// The strip is flat and runs into itself further along: across the neck of a horseshoe.
     CrossesItself {
         /// The middle of the edge.
+        at: Vec3,
+    },
+    /// Two strips, or a strip and a corner face, run through each other: off the two walls of a
+    /// slot narrower than both strips reach (#45482).
+    StripsCross {
+        /// A point where they cross.
         at: Vec3,
     },
     /// The edge saved to keep the strip's side after an edit could not be found on the chain, so

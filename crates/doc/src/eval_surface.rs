@@ -5768,6 +5768,9 @@ fn ruled_note(n: &kernel::RuledNote, d: f64) -> Option<String> {
             at(middle),
             super::show_mm(d)
         )),
+        kernel::RuledNote::StripsCross { at: crossing } => {
+            Some(format!("strips of the ruled surface run through each other at {}: try a shorter distance or another angle", at(crossing)))
+        }
         kernel::RuledNote::SideNotFound { at: saved } => Some(format!(
             "the saved side reference at {} was not found on the ruled surface's edge chain, so the strip fell back to its natural side and may have turned over",
             at(saved)
@@ -6376,6 +6379,10 @@ mod tests {
         assert_eq!(
             ruled_note(&kernel::RuledNote::Folds { at, up_to: 0.0004 }, 6.0).as_deref(),
             Some("the strip folds over itself, so it is not 6 mm wide all along: its edge bends too tightly for that at [10, 8, 0]")
+        );
+        assert_eq!(
+            ruled_note(&kernel::RuledNote::StripsCross { at }, 6.5).as_deref(),
+            Some("strips of the ruled surface run through each other at [10, 8, 0]: try a shorter distance or another angle")
         );
         assert_eq!(
             ruled_note(&kernel::RuledNote::CrossesItself { at }, 6.5).as_deref(),
