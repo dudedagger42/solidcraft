@@ -263,8 +263,8 @@ fn one_face_by_name_is_a_list_of_one() {
     let new = rows(json!([{"kind": "fixed", "faces": [fixed]}]), json!([{"kind": "force", "faces": [loaded], "force": [FORCE, 0, 0]}]));
     assert_eq!((old.missing(&design), new.missing(&design)), (Vec::new(), Vec::new()));
     let solved = [old, new].map(|study| Task::new(study, &design).unwrap().solve().unwrap());
-    for field in 0..2 {
-        let [old, new] = [0, 1].map(|i: usize| solved[i].fields[field].highest.value);
+    for (old, new) in solved[0].fields.iter().zip(&solved[1].fields).take(2) {
+        let (old, new) = (old.highest.value, new.highest.value);
         assert!((old - new).abs() <= 1e-9 * old, "{old} {new}");
     }
     assert!((solved[0].fields[1].highest.value - FORCE * LENGTH / (YOUNG * SIDE * SIDE)).abs() < 4e-5);

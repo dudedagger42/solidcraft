@@ -351,9 +351,9 @@ mod tests {
     fn every_tool_and_addin_has_a_logo_that_can_be_shown() {
         let usable = |name: &str, png: &[u8]| {
             let logo = crate::app_logo::decode(png).unwrap_or_else(|e| panic!("{name}: its logo: {e}"));
-            let drawn = logo.pixels.iter().filter(|p| p.a() > 200).count();
-            let colours: std::collections::BTreeSet<[u8; 4]> = logo.pixels.iter().filter(|p| p.a() > 200).map(|p| p.to_array()).collect();
-            assert!(drawn * 5 > logo.pixels.len() && colours.len() > 1, "{name}: its logo is as good as empty");
+            let drawn = logo.pixels().iter().filter(|p| p.a() > 200).count();
+            let colours: std::collections::BTreeSet<[u8; 4]> = logo.pixels().iter().filter(|p| p.a() > 200).map(|p| p.to_array()).collect();
+            assert!(drawn * 5 > logo.pixels().len() && colours.len() > 1, "{name}: its logo is as good as empty");
         };
         for tool in TOOLS {
             usable(tool.id, tool.logo.unwrap_or_else(|| panic!("{} has no logo", tool.id)));

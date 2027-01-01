@@ -1847,7 +1847,8 @@ mod tests {
     /// A name in an interface that has other messages is shown as it is, never as a message's id.
     #[test]
     fn default_names_stay_as_they_are_under_lent_messages() {
-        static OTHER: [&solidcraft_ui_text::Catalog; 1] = [&solidcraft_ui_text::Catalog::new("en", "English", "{}")];
+        static ENGLISH: solidcraft_ui_text::Catalog = solidcraft_ui_text::Catalog::new("en", "English", "{}");
+        static OTHER: [&solidcraft_ui_text::Catalog; 1] = [&ENGLISH];
         let own = solidcraft_ui_text::lend_catalogs(Some(&OTHER));
         let shown = ["Untitled", "Component3"].map(|name| solidcraft_ui_text::locale().given_name(name));
         solidcraft_ui_text::lend_catalogs(own);
