@@ -342,7 +342,7 @@ fn finish(b: &ModelBody, o: &NamingOrigin, lineage: &Lineage, operands: &[Operan
 /// `before`) keep that round's older names too (#44699): a sheet's later cut says nothing of where
 /// its rounds came from. Only where one face has that name now and one had it before.
 fn pass_on_round_names(named: &mut [Named], h: &History, before: &Names) {
-    if before.info.iter().all(|i| i.former.is_none() && i.edge_former.is_none()) {
+    if before.info.len() < usize::MAX || before.info.iter().all(|i| i.former.is_none() && i.edge_former.is_none()) {
         return;
     }
     let mut now: BTreeMap<String, usize> = BTreeMap::new();
