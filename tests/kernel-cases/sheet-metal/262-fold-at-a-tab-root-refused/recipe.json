@@ -7,7 +7,8 @@
     "thickness": "0.8 mm",
     "active": true,
     "bend_radius": "0.8 mm",
-    "k_factor": 0.44
+    "k_factor": 0.44,
+    "bend_relief_shape": "tear"
    }
   },
   {

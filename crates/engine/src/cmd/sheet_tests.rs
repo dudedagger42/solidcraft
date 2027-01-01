@@ -7560,18 +7560,26 @@ fn fold_fixed_point_off_the_sheet_is_not_silently_ignored() {
     }
 }
 
-/// A tab whose fold line sits exactly at its root: the bend zone reaches the blank outline beside
-/// the tab and would take the base's material there, so the fold is refused, naming a corner at
-/// the tab's root, and the sheet stays as it was. Every edge is straight, so the error must not
-/// blame a slanted or curved edge (#262). The root's corners (40, 50) and (60, 50) are equally far
-/// from the line's middle (50, 50); the line is drawn from (40, 50) toward (60, 50), so (40, 50)
-/// comes first along it and is the one named. With its zone starting at the root, or 1 mm into
-/// the tab, the same fold works.
+/// A tab whose fold line sits exactly at its root, under a rule whose bend relief is a tear: the
+/// bend zone reaches the blank outline beside the tab and would take the base's material there, and
+/// no relief is cut to part the two, so the fold is refused, naming a corner at the tab's root, and
+/// the sheet stays as it was. Every edge is straight, so the error must not blame a slanted or
+/// curved edge (#262). The root's corners (40, 50) and (60, 50) are equally far from the line's
+/// middle (50, 50); the line is drawn from (40, 50) toward (60, 50), so (40, 50) comes first along
+/// it and is the one named. With its zone starting at the root, or 1 mm into the tab, the same fold
+/// works.
 #[test]
 fn fold_at_a_tab_root_names_the_real_cause() {
     let blank = json!([[0, 0], [100, 0], [100, 50], [60, 50], [60, 70], [40, 70], [40, 50], [0, 50]]);
+    let torn = |s: &mut Session| {
+        run(s, "sheet.manage_rules", json!({"name": "Steel 0.8", "thickness": "0.8", "bend_relief_shape": "tear", "active": true}));
+        run(s, "sketch.create", json!({"plane": "XY", "name": "Blank"}));
+        run(s, "sketch.line", json!({"points": blank, "closed": true}));
+        run(s, "sketch.finish", json!({}));
+        run(s, "sheet.flange", json!({"sketch": "Blank"}));
+    };
     let mut s = Session::default();
-    outline_blank(&mut s, blank.clone());
+    torn(&mut s);
     let before = s.doc.to_json();
     let e = s.execute("sheet.fold", &json!({"points": [[40, 50, 0.8], [60, 50, 0.8]], "fixed": [50, 25, 0.8]})).unwrap_err().to_string();
     assert!(!e.contains("slanted or curved"), "all edges are straight: {e}");
@@ -7580,8 +7588,194 @@ fn fold_at_a_tab_root_names_the_real_cause() {
     assert_eq!(s.doc.to_json(), before);
     for (y, position) in [(50, "start"), (51, "centerline")] {
         let mut ok = Session::default();
-        outline_blank(&mut ok, blank.clone());
+        torn(&mut ok);
         run(&mut ok, "sheet.fold", json!({"points": [[40, y, 0.8], [60, y, 0.8]], "fixed": [50, 25, 0.8], "position": position}));
+    }
+}
+
+/// A plate 100 x 60 x 2 with a flap 40 x 40 on its right edge, y 10..50 (R 0.25, K 0.4, bend relief
+/// 2 x 1 of `shape`), its top face z = 2.
+fn flap_plate(s: &mut Session, shape: &str, outline: Value) {
+    run(
+        s,
+        "sheet.manage_rules",
+        json!({"name": "Flap", "thickness": "2", "bend_radius": "0.25", "k_factor": "0.4", "relief_width": "2", "relief_depth": "1",
+               "bend_relief_shape": shape, "active": true}),
+    );
+    run(s, "sketch.create", json!({"plane": "XY", "name": "Blank"}));
+    run(s, "sketch.line", json!({"points": outline, "closed": true}));
+    run(s, "sketch.finish", json!({}));
+    run(s, "sheet.flange", json!({"sketch": "Blank"}));
+}
+
+fn flap_outline() -> Value {
+    json!([[0, 0], [100, 0], [100, 10], [140, 10], [140, 50], [100, 50], [100, 60], [0, 60]])
+}
+
+/// A flap folded on the line where the outline steps in (#44103): the bend zone (BA = pi/2 (R + K T)
+/// = 1.649, half of it on each side of the line) reaches past the flap's root into the shoulders
+/// beside it, so the rule's bend relief is cut there. Each notch is 2 wide and takes 1 + BA/2 of
+/// the shoulder, from 1 past the zone to the plate's edge; an obround one leaves (2 - pi/2) r^2 in
+/// the corners of its end, r = 1. The rest is the flat's volume and what the bend adds,
+/// theta T^2 (1/2 - K) per mm of its 40. The same holds whichever side stays.
+#[test]
+fn fold_on_the_line_where_the_outline_steps_in_cuts_the_bend_relief() {
+    let (t, r, k) = (2.0, 0.25, 0.4);
+    let ba = FRAC_PI_2 * (r + k * t);
+    for (shape, corners) in [("rectangular", 0.0), ("obround", 2.0 - FRAC_PI_2)] {
+        let notch = 2.0 * (1.0 + ba / 2.0) - corners;
+        let area = 100.0 * 60.0 + 40.0 * 40.0 - 2.0 * notch;
+        let want = area * t + FRAC_PI_2 * 40.0 * t * t * (0.5 - k);
+        for fixed in [[50, 30, 2], [130, 30, 2]] {
+            let what = format!("{shape}, {fixed:?} fixed");
+            let mut s = Session::default();
+            flap_plate(&mut s, shape, flap_outline());
+            run(&mut s, "sheet.fold", json!({"points": [[100, 10, 2], [100, 50, 2]], "fixed": fixed}));
+            assert!(rel(volume(&mut s), want) < 1e-6, "{what}: {} {want}", volume(&mut s));
+            // In the notch is nothing; the shoulder past it keeps its edge where the plate stays.
+            if fixed[0] == 50 {
+                assert!(!contains(&s, [99.5, 9.0, 1.0]) && !contains(&s, [98.6, 51.0, 1.0]), "{what}");
+                assert!(contains(&s, [99.9, 7.5, 1.0]) && contains(&s, [99.9, 52.5, 1.0]), "{what}");
+                assert!(contains(&s, [97.9, 9.0, 1.0]), "{what}: no deeper than the relief");
+                let b = bbox(&mut s);
+                // The flap's 40 less the half of the zone it gave, on top of the bend's R + T.
+                assert!((b["max"][2].as_f64().unwrap_or(f64::NAN) - (t + r + 40.0 - ba / 2.0)).abs() < 1e-6, "{what}: {b}");
+            }
+            let f = flat(&mut s);
+            assert_eq!(f["bends"].as_array().map(Vec::len), Some(1), "{what}: {f}");
+            assert!((f["bends"][0]["length"].as_f64().unwrap_or(f64::NAN) - 40.0).abs() < 1e-6, "{what}: {f}");
+            run(&mut s, "sheet.unfold", json!({}));
+            assert!(rel(volume(&mut s), area * t) < 1e-6, "{what}, flat: {} {}", volume(&mut s), area * t);
+            run(&mut s, "sheet.refold", json!({}));
+            assert!(rel(volume(&mut s), want) < 1e-6, "{what}, folded again: {} {want}", volume(&mut s));
+        }
+    }
+}
+
+/// The outline steps in on one side of the flap only: one notch. The fold line may also lie a
+/// little off the step, as long as the step is in the bend zone.
+#[test]
+fn fold_on_a_step_at_one_side_of_the_flap_cuts_one_notch() {
+    let (t, r, k) = (2.0, 0.25, 0.4);
+    let ba = FRAC_PI_2 * (r + k * t);
+    for x in [100.0, 100.5, 99.5] {
+        let mut s = Session::default();
+        flap_plate(&mut s, "rectangular", json!([[0, 0], [140, 0], [140, 50], [100, 50], [100, 60], [0, 60]]));
+        run(&mut s, "sheet.fold", json!({"points": [[x, 0, 2], [x, 50, 2]], "fixed": [50, 30, 2]}));
+        // From 1 past the zone's start to the step.
+        let notch = 2.0 * (100.0 - (x - ba / 2.0 - 1.0));
+        let want = (100.0 * 60.0 + 40.0 * 50.0 - notch) * t + FRAC_PI_2 * 50.0 * t * t * (0.5 - k);
+        assert!(rel(volume(&mut s), want) < 1e-6, "x {x}: {} {want}", volume(&mut s));
+    }
+}
+
+/// No notch is cut into anything but the shoulder: with a second flap 1 mm beside the first, less
+/// than the relief's width, the fold is refused as it was and the sheet stays; 5 mm beside it, the
+/// first folds and the second stays flat and whole.
+#[test]
+fn fold_on_a_step_leaves_a_flap_close_beside_it_alone() {
+    let (t, r, k) = (2.0, 0.25, 0.4);
+    let ba = FRAC_PI_2 * (r + k * t);
+    let two =
+        |gap: f64| json!([[0, 0], [100, 0], [100, 10], [140, 10], [140, 30], [100, 30], [100, 30.0 + gap], [140, 30.0 + gap], [140, 60], [0, 60]]);
+    let fold = json!({"points": [[100, 10, 2], [100, 30, 2]], "fixed": [50, 30, 2]});
+    let mut s = Session::default();
+    flap_plate(&mut s, "rectangular", two(1.0));
+    let before = s.doc.to_json();
+    let e = s.execute("sheet.fold", &fold).unwrap_err().to_string();
+    assert!(e.contains("reaches a corner of the sheet's outline at (100.000, 10.000, 2.000)"), "{e}");
+    assert_eq!(s.doc.to_json(), before);
+
+    let mut s = Session::default();
+    flap_plate(&mut s, "rectangular", two(5.0));
+    run(&mut s, "sheet.fold", fold);
+    let area = 100.0 * 60.0 + 40.0 * 20.0 + 40.0 * 25.0 - 2.0 * 2.0 * (1.0 + ba / 2.0);
+    let want = area * t + FRAC_PI_2 * 20.0 * t * t * (0.5 - k);
+    assert!(rel(volume(&mut s), want) < 1e-6, "{} {want}", volume(&mut s));
+    assert!(!contains(&s, [120.0, 20.0, 1.0]), "the first flap stands up");
+    for y in [35.1, 45.0, 59.9] {
+        assert!(contains(&s, [100.0, y, 1.0]) && contains(&s, [139.0, y, 1.0]), "the second lies flat and whole at y {y}");
+    }
+}
+
+/// Two flaps parted by a slot cut back past the bend, y 10..30 and 35..50: folding the first cuts
+/// its own notch and none at the far corner of the second, whose root is a step of the outline too.
+#[test]
+fn fold_on_a_step_cuts_nothing_at_another_flaps_root() {
+    let (t, r, k) = (2.0, 0.25, 0.4);
+    let ba = FRAC_PI_2 * (r + k * t);
+    let outline = json!([[0, 0], [100, 0], [100, 10], [140, 10], [140, 30], [90, 30], [90, 35], [140, 35], [140, 50], [100, 50], [100, 60], [0, 60]]);
+    let area = 100.0 * 60.0 - 10.0 * 5.0 + 40.0 * 20.0 + 40.0 * 15.0 - 2.0 * (1.0 + ba / 2.0);
+    let want = area * t + FRAC_PI_2 * 20.0 * t * t * (0.5 - k);
+    // The whole root, and a line drawn short of both its ends.
+    for (from, to) in [(10, 30), (12, 28)] {
+        let mut s = Session::default();
+        flap_plate(&mut s, "rectangular", outline.clone());
+        run(&mut s, "sheet.fold", json!({"points": [[100, from, 2], [100, to, 2]], "fixed": [50, 30, 2]}));
+        assert!(rel(volume(&mut s), want) < 1e-6, "{from}..{to}: {} {want}", volume(&mut s));
+        assert!(contains(&s, [99.5, 51.0, 1.0]), "{from}..{to}: the plate is whole beside the second flap");
+        assert!(!contains(&s, [99.5, 9.0, 1.0]), "{from}..{to}: the relief is cut beside the first");
+    }
+}
+
+/// A hole in the shoulder where the notch would go, and one clear of it (#44103): the notch never
+/// opens a hole, so the first fold is refused as it was.
+#[test]
+fn fold_on_a_step_does_not_open_a_hole_beside_it() {
+    let plate = |s: &mut Session, x: f64| {
+        flap_plate(s, "rectangular", flap_outline());
+        run(s, "sketch.create", json!({"plane": "XY", "name": "Hole"}));
+        run(s, "sketch.circle.center", json!({"center": [x, 7.5], "diameter": 2}));
+        run(s, "sketch.finish", json!({}));
+        run(s, "solid.extrude", json!({"sketch": "Hole", "distance": "2", "operation": "cut"}));
+    };
+    let fold = json!({"points": [[100, 10, 2], [100, 50, 2]], "fixed": [50, 30, 2]});
+    // The notch: x 98.175..100, y 8..10. The hole reaches up to y = 8.5.
+    let mut s = Session::default();
+    plate(&mut s, 98.5);
+    let before = s.doc.to_json();
+    assert!(!contains(&s, [98.5, 7.0, 1.0]), "the hole is there");
+    let e = s.execute("sheet.fold", &fold).unwrap_err().to_string();
+    assert!(e.contains("reaches a corner of the sheet's outline"), "{e}");
+    assert_eq!(s.doc.to_json(), before);
+    let mut s = Session::default();
+    plate(&mut s, 90.0);
+    run(&mut s, "sheet.fold", fold);
+    assert!(!contains(&s, [90.0, 7.0, 1.0]) && !contains(&s, [99.5, 9.0, 1.0]));
+}
+
+/// A shoulder 1.5 wide, narrower than the relief: the notch takes its end whole. With a flange on
+/// the plate's edge there, whose bend the notch would cut into, the fold is refused as it was. So it
+/// is where the notch clears the line that flange stands on (y = 2) and not the strip its bend takes
+/// (to y = 2.25), and 3 mm further in it folds beside the flange.
+#[test]
+fn fold_on_a_step_does_not_cut_into_a_flange_beside_it() {
+    let (t, r, k) = (2.0, 0.25, 0.4);
+    let ba = FRAC_PI_2 * (r + k * t);
+    let outline = json!([[0, 0], [100, 0], [100, 1.5], [140, 1.5], [140, 50], [100, 50], [100, 60], [0, 60]]);
+    let fold = json!({"points": [[100, 1.5, 2], [100, 50, 2]], "fixed": [50, 30, 2]});
+    let mut s = Session::default();
+    flap_plate(&mut s, "rectangular", outline);
+    run(&mut s, "sheet.fold", fold);
+    let area = 100.0 * 60.0 + 40.0 * 48.5 - 3.5 * (1.0 + ba / 2.0);
+    let want = area * t + FRAC_PI_2 * 48.5 * t * t * (0.5 - k);
+    assert!(rel(volume(&mut s), want) < 1e-6, "{} {want}", volume(&mut s));
+
+    for (side, folds) in [(1.5, false), (4.1, false), (7.1, true)] {
+        let mut s = Session::default();
+        flap_plate(&mut s, "rectangular", json!([[0, 0], [100, 0], [100, side], [140, side], [140, 50], [100, 50], [100, 60], [0, 60]]));
+        run(&mut s, "sheet.flange", json!({"type": "edge", "edges": [[50, 0, 2]], "height": 15}));
+        let (before, had) = (s.doc.to_json(), volume(&mut s));
+        let fold = json!({"points": [[100, side, 2], [100, 50, 2]], "fixed": [50, 30, 2]});
+        if folds {
+            run(&mut s, "sheet.fold", fold);
+            let want = had - 2.0 * 2.0 * (1.0 + ba / 2.0) * t + FRAC_PI_2 * (50.0 - side) * t * t * (0.5 - k);
+            assert!(rel(volume(&mut s), want) < 1e-6, "{side}: {} {want}", volume(&mut s));
+        } else {
+            let e = s.execute("sheet.fold", &fold).unwrap_err().to_string();
+            assert!(e.contains(&format!("reaches a corner of the sheet's outline at (100.000, {side:.3}, 2.000)")), "{e}");
+            assert_eq!(s.doc.to_json(), before);
+        }
     }
 }
 
