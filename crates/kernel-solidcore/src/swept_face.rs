@@ -44,6 +44,8 @@ const LINES: &str = "a moved face's check";
 thread_local! {
     /// Test-only: the swept spaces [`trimmed`] made and the lines [`overlaps`] drew on this thread.
     pub(crate) static WORK: std::cell::Cell<[usize; 2]> = const { std::cell::Cell::new([0, 0]) };
+    /// Test-only: the calls [`overlaps`] made on this thread for the closest points of faces.
+    pub(crate) static CLOSEST: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Whether the caller's stop flag is set: an error of a step then is the stop, not an answer.
@@ -800,6 +802,10 @@ const LEANS: [(f64, f64); 2] = [(0.0131, 0.0173), (-0.0191, 0.0117)];
 /// a line through an edge does not tell.
 const INWARD: [f64; 2] = [0.03, 0.3];
 
+/// How many closest points [`overlaps`] asks for in one call: the kernel keeps a shape for each
+/// until the call ends.
+const AT_ONCE: usize = 4096;
+
 /// Whether faces of `moved` run through each other where `face` moved: on a line past the moved
 /// face, or past one of the faces `near` where it comes closest to the moved one or to the middle
 /// of its way (or a little further in on that face, [`INWARD`]), the part takes a place away twice or fills it twice
@@ -817,6 +823,8 @@ fn overlaps(body: &Body, face: usize, plane: &Plane, near: &BTreeSet<usize>, swe
     let mut places = from.clone();
     for &g in near {
         let on = |p: Vec3| -> Result<Option<Vec3>> {
+            #[cfg(test)]
+            CLOSEST.with(|n| n.set(n.get() + 1));
             Ok(unless_stopped(body.closest_to_point(&[g], &[], [p.x, p.y, p.z]))?.flatten().map(|c| Vec3::from(c.to)))
         };
         let middle = unless_stopped(body.point_inside_face(g))?;
@@ -876,6 +884,8 @@ fn ran_through(body: &Body, face: usize, plane: &Plane, moved: &Body) -> Result<
             points.extend(edge.vertices.iter().filter_map(|&v| record.vertices.get(v as usize)).map(|v| Vec3::from(v.point)));
         }
     }
+    // What the kernel makes of the body to answer is kept from one point to the next.
+    let mut queries = body.queries();
     for p in points {
         let out = plane.height(p);
         let wrong = if out > reach {
@@ -885,7 +895,7 @@ fn ran_through(body: &Body, face: usize, plane: &Plane, moved: &Body) -> Result<
         } else {
             continue;
         };
-        if unless_stopped(body.classify_point(p))? == Some(wrong) && unless_stopped(body.face_within(p, reach))? == Some(None) {
+        if unless_stopped(queries.classify_point(p))? == Some(wrong) && unless_stopped(body.face_within(p, reach))? == Some(None) {
             return Ok(true);
         }
     }

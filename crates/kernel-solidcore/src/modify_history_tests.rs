@@ -1363,6 +1363,22 @@ fn many_chamfers_moved_at_once_pass_no_face_and_are_not_searched() {
     }
 }
 
+/// #46289: the closest points on the faces near a moved one are asked for in a few calls, however many
+/// faces and points there are. Each was a call of its own, which reads the whole body again.
+#[test]
+fn closest_points_near_a_moved_face_are_asked_for_together() {
+    let (b, chamfers) = chamfered_pads(1, true);
+    crate::swept_face::CLOSEST.set(0);
+    let (got, [_, lines]) = moved_chamfers(&b, &chamfers[..1]);
+    // Two lines from each of 6 places on the chamfer and its way and 18 on the ball, at most.
+    assert!(lines > 0 && lines <= 48, "{lines} lines");
+    // 18 points on the ball alone.
+    let calls = crate::swept_face::CLOSEST.get();
+    assert!((1..=4).contains(&calls), "{calls} calls for closest points");
+    // The chamfer moved 0.25 into the pad passes no face: only its own strip is gone.
+    assert!(got < b.measured_volume().unwrap(), "{got}");
+}
+
 /// #38630: with a ball-shaped hollow in the box round one chamfer of each pad, but behind the
 /// chamfer (2 + 2 is past 2.354), the check runs, on what is near each chamfer only. A chamfer has
 /// six places to look from: a point inside it, the middles of its four edges, and the middle of
