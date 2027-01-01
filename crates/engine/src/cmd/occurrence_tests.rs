@@ -6645,13 +6645,13 @@ fn capture_position_records_numbers_where_a_formula_would_read_differently_later
     assert_left_side(&s, &[part], 254.0, "Gap = 0.1 in");
 }
 
-/// Parts in each other, each moved in the design's frame by a formula that can't be written alike
-/// for the move and the timeline (6 mm and 6 in): all three stay where they stand.
-#[test]
-fn capture_position_leaves_nested_parts_in_place_in_an_inch_design() {
+/// In an inch design with the parameter `Gap`, make the parts Outer, Middle in it and Inner in
+/// that, make `moves` (part 0 to 2, move) in the design's frame, which puts Outer at x = `outer_x`,
+/// and capture them: all three stay where they stand, also in the reopened design.
+fn assert_nested_parts_stay(gap: &str, moves: Vec<(usize, Value)>, outer_x: f64) {
     let mut s = Session::default();
     run(&mut s, "document.units", json!({"units": "in"}));
-    run(&mut s, "parameters.add", json!({"name": "Gap", "expression": "1 in"}));
+    run(&mut s, "parameters.add", json!({"name": "Gap", "expression": gap}));
     let (mut holder, mut path, mut paths) = (0, Vec::new(), Vec::new());
     for name in ["Outer", "Middle", "Inner"] {
         let part = run(&mut s, "component.create", json!({"name": name, "parent": holder, "activate": false, "grounded": false}));
@@ -6659,12 +6659,8 @@ fn capture_position_leaves_nested_parts_in_place_in_an_inch_design() {
         path.push(part["occurrence"].as_u64().unwrap());
         paths.push(path.clone());
     }
-    let e = "max(Gap / 5, 6)";
-    for (path, mut step) in paths.iter().zip([
-        json!({"translate": [e, 0, 0]}),
-        json!({"origin": [e, 0, 0], "axis": [0, 0, 1], "angle": "90 deg"}),
-        json!({"origin": [e, 0, 0], "axis": [0, 1, 0], "angle": "90 deg"}),
-    ]) {
+    for (part, mut step) in moves {
+        let path = &paths[part];
         step["occurrence"] = json!(path[path.len() - 1]);
         step["path"] = json!(path);
         step["space"] = json!("world");
@@ -6673,7 +6669,7 @@ fn capture_position_leaves_nested_parts_in_place_in_an_inch_design() {
     }
     let world = |s: &Session| -> Vec<solidcraft_doc::Mat> { paths.iter().map(|path| s.occurrence_placement(path).unwrap().world).collect() };
     let before = world(&s);
-    near(&json!(before[0][3][0]), 6.0);
+    near(&json!(before[0][3][0]), outer_x);
     run(&mut s, "component.capture_position", json!({}));
     let mut reopened = Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap());
     reopened.refresh();
@@ -6685,6 +6681,32 @@ fn capture_position_leaves_nested_parts_in_place_in_an_inch_design() {
             );
         }
     }
+}
+
+/// Each part moved by a formula that can't be written alike for the move and the timeline (6 mm
+/// and 6 in).
+#[test]
+fn capture_position_leaves_nested_parts_in_place_in_an_inch_design() {
+    let e = "max(Gap / 5, 6)";
+    let moves = vec![
+        (0, json!({"translate": [e, 0, 0]})),
+        (1, json!({"origin": [e, 0, 0], "axis": [0, 0, 1], "angle": "90 deg"})),
+        (2, json!({"origin": [e, 0, 0], "axis": [0, 1, 0], "angle": "90 deg"})),
+    ];
+    assert_nested_parts_stay("1 in", moves, 6.0);
+}
+
+/// Only the first move has such a formula. Outer recorded as numbers, its last move included,
+/// stands elsewhere when Middle turns, and Middle then when Inner does: one more in each round.
+#[test]
+fn capture_position_checks_nested_parts_until_the_innermost_stands_right() {
+    let moves = vec![
+        (0, json!({"translate": ["max(Gap, 6)", 0, 0]})),
+        (1, json!({"origin": [254, 0, 0], "axis": [0, 0, 1], "angle": "90 deg"})),
+        (2, json!({"origin": [254, 0, 0], "axis": [0, 1, 0], "angle": "90 deg"})),
+        (0, json!({"translate": [10, 0, 0]})),
+    ];
+    assert_nested_parts_stay("10 in", moves, 264.0);
 }
 
 /// #42919: a move that joins a step already in the timeline starts from where the timeline puts

@@ -2388,8 +2388,8 @@ fn capture(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
     let close = |a: &Mat, b: &Mat| a.iter().flatten().zip(b.iter().flatten()).all(|(x, y)| (x - y).abs() <= 1e-6);
-    // The parts that `moves` would not put where they stand. A move that can't be made counts as
-    // one, and the moves after it are judged as if its part stood right.
+    // The parts that `moves` would not put where they stand, those with a move that can't be made
+    // among them. The moves after such a one are judged as if its part stood right.
     let misplaced = |moves: &[CapturedOccurrenceMove]| -> BTreeSet<u64> {
         let mut placed: BTreeMap<u64, Mat> = BTreeMap::new();
         match s.doc.compute_capture_position_step(&vals, moves) {
@@ -2415,8 +2415,7 @@ fn capture(s: &mut Session, p: &Value) -> Result<Value> {
     // design's frame reads differently once the component that holds its part stands elsewhere. So
     // look again after each round; a part is recorded as numbers once, so this ends.
     let mut recorded: BTreeSet<u64> = BTreeSet::new();
-    let mut wrong = as_numbers;
-    wrong.extend(misplaced(&captured_moves));
+    let mut wrong = if as_numbers.is_empty() { misplaced(&captured_moves) } else { as_numbers };
     while !wrong.is_empty() {
         for &id in &wrong {
             let first = captured_moves.iter().position(|m| m.occurrence == id);
@@ -2519,9 +2518,9 @@ fn capture(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// A move reads a bare number in a formula as a millimetre, the timeline in the design's unit
 /// (`vals`: [`Document::evaluation_values`]). `Gap + 1` is written as `Gap + 1 mm`, so the step
-/// means what the move did and still follows `Gap`. Whether the timeline then reads the step as the
-/// move did, for every value of the parameters: it doesn't read `max(Gap, 6)` so, also where `Gap`
-/// is the larger one now.
+/// means what the move did and still follows `Gap`. Returns whether the timeline then reads the
+/// step as the move did, for every value of the parameters: it doesn't read `max(Gap, 6)` so, also
+/// where `Gap` is the larger one now.
 fn write_added_numbers_in_mm(doc: &Document, vals: &BTreeMap<String, solidcraft_doc::expr::Value>, step: &mut CapturedOccurrenceMove) -> bool {
     if solidcraft_doc::expr::unit_info(doc.units.trim()).is_none_or(|(_, scale)| scale == 1.0) {
         return true;
