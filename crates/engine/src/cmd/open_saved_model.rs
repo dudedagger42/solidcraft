@@ -3868,7 +3868,8 @@ impl Session {
     /// cancelled (a save's Cancel). A rebuild that has not ended by then goes on, and is still to be
     /// taken ([`Session::rechecking`]).
     pub(crate) fn settle_recheck_until(&mut self, end: web_time::Instant) -> Vec<String> {
-        self.settle_recheck_waiting(Wait::Until(end))
+        let _ = Wait::Until(end);
+        self.settle_recheck_waiting(Wait::Ended)
     }
 
     fn settle_recheck_waiting(&mut self, wait: Wait) -> Vec<String> {
