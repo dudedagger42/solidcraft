@@ -1501,7 +1501,7 @@ fn a_far_seat_opens_through_two_low_walls_the_bore_cuts() {
     assert!(solid_at(&s, Vec3::new(5.5, 9.2, 10.0)), "the wall beside the seat");
 }
 
-/// #46040: a tall wall that stands on a groove's shoulder, or runs down into it in a fillet, is not
+/// #46040: a tall wall that stands on a groove's shoulder, or runs down to the floor in a chamfer, is not
 /// notched by the far seat, though the bore's own way out is through low material on both sides.
 #[test]
 fn a_far_seat_leaves_a_wall_that_stands_on_a_shoulder_whole() {
