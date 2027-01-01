@@ -92,7 +92,7 @@ pub(crate) use imp::{
 pub(crate) use imp::extrude_box;
 
 #[cfg(test)]
-pub(crate) use imp::{at_path_start, loft_joined_turns_back, loft_piece_by_piece};
+pub(crate) use imp::{SEGMENTS_SEARCHED, at_path_start, loft_joined_turns_back, loft_piece_by_piece};
 #[cfg(feature = "backend-occt")]
 pub(crate) use imp::{
     cylinder_circle, extrusion_curves, loft_curves_of, name_extrusion, name_loft, name_loft_to_point, name_revolution, revolution_curves,
@@ -2862,9 +2862,9 @@ mod imp {
             }
             let centre = middle_of(plane, profile_segs.iter());
             let start_dist = cad_geom::profile::distance_to_segments(&profile_segs, plane.to_local(start));
+            let closed = is_closed(path);
             // Round a closed path only a crossing within the profile, or within a hole of it, says where
             // it belongs: one clear of them all stays at the path's start (#38472).
-            let closed = is_closed(path);
             let within = |q: Vec3| {
                 let mut rings = profile_segs.chunk_by(|a, b| a.end().dist(b.start()) <= 1e-5);
                 rings.any(|ring| cad_geom::profile::distance_to_segments(ring, plane.to_local(q)) <= tol)
@@ -2925,6 +2925,12 @@ mod imp {
         mids.iter().fold(Vec3::ZERO, |s, q| s + *q) * (1.0 / mids.len().max(1) as f64)
     }
 
+    #[cfg(test)]
+    thread_local! {
+        /// The path segments [`crossings`] has sampled on this thread.
+        pub(crate) static SEGMENTS_SEARCHED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
     /// Where `path` (its segments `lens` long) crosses or touches `plane`: each crossing as (its
     /// point, the length along the path to it). Endpoints within tolerance are recorded explicitly
     /// because floating-point rounding can leave an endpoint slightly on one side of the plane
@@ -2935,6 +2941,8 @@ mod imp {
         let mut crossings: Vec<(Vec3, f64)> = Vec::new();
         let mut before = 0.0;
         for (s, len) in path.iter().zip(lens) {
+            #[cfg(test)]
+            SEGMENTS_SEARCHED.with(|c| c.set(c.get() + 1));
             let seg_start = s.start();
             if plane.height(seg_start).abs() <= tol {
                 crossings.push((seg_start, before));
