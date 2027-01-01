@@ -98,6 +98,24 @@ pub struct LinkedCanvasFace {
     at: Vec3,
     /// The image's plane, with the face's own plane as a fixed plane at its root.
     plane: PlaneRef,
+    /// The frame of the image's component in the linked design.
+    #[serde(default = "unmoved")]
+    frame: crate::Mat,
+}
+
+impl LinkedCanvasFace {
+    /// The point and the plane in the coordinates of the component the image is in in the linked
+    /// design, for an image in the component a link keeps for that one.
+    fn in_own_component(&self) -> Option<(Vec3, PlaneRef)> {
+        let inverse = crate::mat_inverse(&self.frame)?;
+        let mut plane = self.plane.clone();
+        crate::map_plane_ref(&inverse, &mut plane);
+        Some((crate::apply_point(&inverse, self.at), plane))
+    }
+}
+
+fn unmoved() -> crate::Mat {
+    crate::IDENTITY
 }
 
 // A canvas's id loads only as a whole number, as before canvases held an ObjectId: no version
@@ -318,7 +336,8 @@ impl crate::Document {
         // Without the picture, which the plane does not depend on.
         let bare = Canvas { data: Default::default(), ..c.clone() };
         let resolve = |plane: &PlaneRef| self.canvas_plane(vals, &Canvas { plane: plane.clone(), ..bare.clone() }, state).ok();
-        Some(LinkedCanvasFace { face, at: crate::apply_point(&self.component_transform(c.component), *at), plane: fixed(&c.plane, 0, &resolve)? })
+        let frame = self.component_transform(c.component);
+        Some(LinkedCanvasFace { face, at: crate::apply_point(&frame, *at), plane: fixed(&c.plane, 0, &resolve)?, frame })
     }
 
     /// Attach canvas `id`, which a link brought in on a fixed plane, to the face it is on in the
@@ -330,7 +349,14 @@ impl crate::Document {
         let Some(c) = self.canvases.iter().find(|c| c.id == id) else { return false };
         let author = c.component;
         let author_path = self.first_path(author);
-        let mut plane = on.plane.clone();
+        // The link's bodies come in the linked design's coordinates; a component the link keeps
+        // has its own.
+        let (on_at, mut plane) = if self.feature(feature).is_some_and(|f| f.component == author) {
+            (on.at, on.plane.clone())
+        } else {
+            let Some(own) = on.in_own_component() else { return false };
+            own
+        };
         let mut root = &mut plane;
         while let PlaneRef::Flipped { base, .. } | PlaneRef::Offset { base, .. } = root {
             root = base;
@@ -350,7 +376,7 @@ impl crate::Document {
                 }
                 let Ok(mut anchor) = self.capture_face_anchor(body, face, &picked, &path, author, &author_path) else { continue };
                 Self::hold_to_bend(&mut anchor, state, body, face);
-                let at = anchor.source_to_author(self, author, body).ok().and_then(|m| crate::mat_inverse(&m)).map(|m| crate::apply_point(&m, on.at));
+                let at = anchor.source_to_author(self, author, body).ok().and_then(|m| crate::mat_inverse(&m)).map(|m| crate::apply_point(&m, on_at));
                 let holds = at.is_some_and(|at| body.body.point_lies_on_face(face, at, 1e-6).ok().flatten().is_some());
                 found.push((anchor, holds));
             }
@@ -362,7 +388,7 @@ impl crate::Document {
             return false;
         }
         let Some((anchor, _)) = found.pop() else { return false };
-        *root = PlaneRef::Face { plane: picked, at: on.at, name: Some(name), anchor: Some(Box::new(anchor)), centred: false };
+        *root = PlaneRef::Face { plane: picked, at: on_at, name: Some(name), anchor: Some(Box::new(anchor)), centred: false };
         let Some(c) = self.canvases.iter_mut().find(|c| c.id == id) else { return false };
         c.plane = plane;
         true

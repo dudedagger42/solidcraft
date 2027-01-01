@@ -27618,7 +27618,7 @@ fn offset_profile(
 }
 
 /// The frame of a plane: its axes and origin, as the placement that takes the XY plane onto it.
-fn plane_frame(plane: &Plane) -> Mat {
+pub fn plane_frame(plane: &Plane) -> Mat {
     let n = plane.normal();
     [
         [plane.x.x, plane.x.y, plane.x.z, 0.0],
