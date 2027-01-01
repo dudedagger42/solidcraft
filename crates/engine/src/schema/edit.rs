@@ -1858,7 +1858,9 @@ pub struct TimelineMoveManyParams {
     // Optional in the type and required in the schema (`move_many_needs_an_item`).
     /// Where the block goes: the insertion slot among the timeline's features, counted before
     /// the block is taken out. A number below 0 is 0, a fraction is cut to a whole number, and a
-    /// number past the end is the end. Give exactly one of `position`, `after` and `before`.
+    /// number past the end is the end. A block that goes into a `group` this slot is not next to
+    /// goes right after that folder's features, or right before them when it comes from before the
+    /// folder. Give exactly one of `position`, `after` and `before`.
     #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     #[schemars(with = "SlotNumber")]
     pub position: Option<SlotNumber>,
@@ -1872,7 +1874,8 @@ pub struct TimelineMoveManyParams {
     #[schemars(with = "FeatureRef")]
     pub before: Option<FeatureRef>,
     /// True: the moved features end up before the history marker. False: behind it. Other
-    /// features keep their state. Default: the marker stays where it is. `null` is read as
+    /// features keep their state. Default: the marker stays where it is; for a block that goes next
+    /// to its folder instead of to `position`, as the folder's feature beside it. `null` is read as
     /// absent.
     #[serde(default, deserialize_with = "active_flag", skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Option<bool>")]
@@ -1896,7 +1899,8 @@ pub struct TimelineMoved {
     /// The folder they are in now, by id; `null` at the top level.
     #[schemars(with = "Option<u64>")]
     pub group: Option<ObjectId>,
-    /// The slot asked for, as a whole number of at least 0, or the one `after` or `before` named.
+    /// The slot the block went to, as a whole number of at least 0: the one asked for, the one
+    /// `after` or `before` named, or the one next to the folder.
     pub position: usize,
     /// With `allow_errors`: the features the move broke; empty when it broke none. Absent
     /// otherwise.
