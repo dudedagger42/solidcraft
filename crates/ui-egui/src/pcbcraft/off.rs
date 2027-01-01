@@ -70,6 +70,10 @@ pub(crate) fn flush(_app: &mut SolveApp) -> bool {
     true
 }
 
+pub(crate) fn flush_shown(_app: &mut SolveApp) -> bool {
+    true
+}
+
 pub(crate) fn keeps_open(_app: &mut SolveApp, _uid: u64) -> bool {
     false
 }

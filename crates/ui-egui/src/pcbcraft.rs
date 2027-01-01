@@ -74,6 +74,10 @@ fn left(app: &mut SolveApp) {
 
 /// The editor on the shown design's board, started when it is needed first.
 fn open_board(app: &mut SolveApp) -> Result<&mut Board, String> {
+    // The rebuilt design takes this one's place: what is drawn until then would go with it.
+    if app.session.provisional {
+        return Err(tr!("pcbcraft.rebuilding").to_owned());
+    }
     app.pcbcraft.ready();
     let State { boards, settings, .. } = &mut app.pcbcraft;
     match boards.entry(app.session.uid) {
@@ -93,9 +97,19 @@ fn design(app: &mut SolveApp, uid: u64) -> Option<&mut solidcraft_engine::Sessio
 /// Writes every board into its design, now: before a save, a copy or an agent's command reads the design.
 /// False when one could not be written; the status line says why.
 pub(crate) fn flush(app: &mut SolveApp) -> bool {
+    flush_those(app, |_| true)
+}
+
+/// [`flush`] for the shown design alone: a board of another one does not keep it from being saved.
+pub(crate) fn flush_shown(app: &mut SolveApp) -> bool {
+    let shown = app.session.uid;
+    flush_those(app, |uid| uid == shown)
+}
+
+fn flush_those(app: &mut SolveApp, which: impl Fn(u64) -> bool) -> bool {
     let mut boards = std::mem::take(&mut app.pcbcraft.boards);
     let mut failed = None;
-    for (uid, board) in &mut boards {
+    for (uid, board) in boards.iter_mut().filter(|(uid, _)| which(**uid)) {
         if let Some(Err(why)) = design(app, *uid).map(|session| board.flush(session)) {
             failed = Some(why);
         }
@@ -158,6 +172,8 @@ pub(crate) struct State {
     collapsed: bool,
     /// Looks once for work an earlier run left unsaved in a project file.
     left_over: Option<std::sync::mpsc::Receiver<bool>>,
+    /// A save that waited for the part of a board starts now: it is the design's, whatever is in front.
+    resuming: bool,
     looked: bool,
 }
 

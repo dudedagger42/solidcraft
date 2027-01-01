@@ -339,11 +339,24 @@ fn end(app: &mut SolveApp, uid: u64, ended: Result<Value, String>) {
         Ok(_) => {}
     }
     // The save goes on without the part: the board itself is in the design.
-    match waited.pop() {
-        Some(Then::Save) => crate::toolbar::save(app),
-        Some(Then::SaveAs) => crate::toolbar::save_as(app),
-        Some(Then::Reply(_)) | None => {}
+    let save_as = match waited.pop() {
+        Some(Then::Save) => false,
+        Some(Then::SaveAs) => true,
+        Some(Then::Reply(_)) | None => return,
+    };
+    // A project file's tab may have come to the front meanwhile. A save without a question leaves it there; one
+    // that asks where to shows the design it asks about.
+    let asks = save_as || app.session.path.is_none() || app.session.read_only;
+    if asks && super::in_front(app) && app.pcbcraft.alone {
+        super::step_back(app);
     }
+    app.pcbcraft.resuming = true;
+    if save_as {
+        crate::toolbar::save_as(app);
+    } else {
+        crate::toolbar::save(app);
+    }
+    app.pcbcraft.resuming = false;
 }
 
 /// Whether a save of the shown design waits for the part of its board. The person's own saves only: a question
@@ -358,7 +371,7 @@ pub(super) fn save_waits(app: &mut SolveApp, wanted: Wanted) -> bool {
     if app.docs.save_prompt_busy() || !(waiting || on_design(app)) || design_busy(app) || !crate::plugin_workspaces::switchable(app) {
         return false;
     }
-    if !super::flush(app) {
+    if !super::flush_shown(app) {
         return true;
     }
     let waits = follow(app, Some(then));

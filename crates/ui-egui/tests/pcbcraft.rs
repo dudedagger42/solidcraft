@@ -466,6 +466,53 @@ fn board_in(name: &str) -> Outcome<(PathBuf, PathBuf)> {
     Ok((folder, project))
 }
 
+/// A design that is still being rebuilt is replaced when that is done, and a board drawn on it would go with it.
+#[test]
+fn a_design_being_rebuilt_has_no_board_yet() -> Outcome {
+    let (folder, _) = board_in("rebuilt")?;
+    let mut window = Window::new();
+    window.make_design(&folder.join("design.sc"))?;
+    window.h.app.session.provisional = true;
+    window.click_handle("ribbon:workspace")?;
+    window.click_handle(&format!("workspace:menu:{PCBCRAFT}"))?;
+    assert_eq!(window.workspace(), "design");
+    let status = format!("{:?}", window.h.app.status);
+    assert!(status.contains("rebuilt"), "{status}");
+    window.h.app.session.provisional = false;
+    window.open_workspace()
+}
+
+/// A save of the design that waits for its board's part stays the design's, though a project file's tab comes to
+/// the front before the part is done.
+#[test]
+fn a_save_that_waits_is_the_designs_whatever_tab_is_in_front() -> Outcome {
+    let (folder, project) = board_in("late-save")?;
+    let (_, inside) = board_in("late-save-inside")?;
+    let design = folder.join("design.sc");
+    let mut window = Window::new();
+    window.make_design(&design)?;
+    window.open_board(&project)?;
+    window.hosted()?.apply("project.rename", &json!({"name": "Not saved"}))?;
+    window.settle()?;
+    window.click_handle("tab:design:0")?;
+    window.open_workspace()?;
+    let open = json!({"command": "file.open", "params": {"path": inside.to_string_lossy()}, "inspect": false});
+    window.agent("pcbcraft.execute", open)??;
+    window.until("the board is there", |window| !window.parts().is_empty())?;
+
+    let (design_file, project_file) = (std::fs::read(&design)?, std::fs::read(&project)?);
+    solidcraft_ui_egui::toolbar::save(&mut window.h.app);
+    assert_eq!(std::fs::read(&design)?, design_file, "the save does not wait for the part");
+    window.agent("pcbcraft.own_tab", json!({}))??;
+    window.until("the design is saved", |window| !window.h.app.session.is_dirty())?;
+    window.settle()?;
+    assert_eq!(window.workspace(), PCBCRAFT, "the tab in front changed");
+    assert!(std::fs::read(&design)? != design_file, "the design was not written");
+    assert_eq!(std::fs::read(&project)?, project_file, "the project file was written");
+    assert!(window.hosted()?.unsaved(), "the project counts as saved");
+    Ok(())
+}
+
 /// File > Open gives PCBCraft's file to PCBCraft, Save All saves it with the designs, and after a run that ended
 /// without a word its last change is offered again.
 #[test]

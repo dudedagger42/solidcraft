@@ -153,6 +153,9 @@ pub(crate) enum Wanted {
 ///
 /// What is about a design that is not in front brings it there first ([`super::step_back`]).
 pub(crate) fn takes(app: &mut SolveApp, wanted: Wanted) -> bool {
+    if app.pcbcraft.resuming {
+        return false;
+    }
     if part::save_waits(app, wanted) {
         return true;
     }

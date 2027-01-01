@@ -192,7 +192,7 @@ impl Saving {
 /// Returns true while the save is under way.
 pub fn start(app: &mut SolveApp, command: &'static str, mut params: Value) -> bool {
     crate::joint_drag::land(app);
-    if !crate::pcbcraft::flush(app) {
+    if !crate::pcbcraft::flush_shown(app) {
         return false;
     }
     // A plain-JSON save of a design holding images is refused before any save starts: the
