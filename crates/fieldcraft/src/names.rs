@@ -150,6 +150,8 @@ mod tests {
             "loads": [{"kind": "force", "faces": ["Oben"], "force": [100, 0, 0]}, {"kind": "pressure", "faces": ["Rand 3"], "pressure": 1}],
             "heated": [{"faces": [HEATED], "power": 5}], "coefficient": 25,
             "material": if simulation.id() == "heat" { "Cu-ETP-R240" } else { "EN10025-S235" }, "inlet": HEATED, "outlet": "Oben",
+            // Slow enough for the cells of a duct this small.
+            "speed": 0.2,
         });
         for field in simulation.form() {
             if let Some(value) = setup.get(field.key) {
