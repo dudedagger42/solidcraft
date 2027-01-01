@@ -1727,7 +1727,7 @@ mod tests {
     fn an_own_report_with_tools_holds_nothing_of_the_design() {
         let mut h = window_with_tools("builtin:fieldcraft");
         h.app.run("solid.box", json!({"length":17.5,"width":10,"height":10,"body_name":"SecretBody"})).unwrap();
-        h.app.session.doc.name = "SecretDesign".into();
+        std::sync::Arc::make_mut(&mut h.app.session.doc).name = "SecretDesign".into();
         h.app.set_status("Could not open C:/SecretFolder/part.sc".to_string(), true);
         let mut draft = draft_on(&h.app, None, Some("SecretBody could not be cut"), true);
         draft.description = "It stops".into();
