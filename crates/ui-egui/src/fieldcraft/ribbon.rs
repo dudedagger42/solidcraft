@@ -132,7 +132,10 @@ fn press(app: &mut SolveApp, id: &str, ctx: &egui::Context) {
         app.fieldcraft.panel.pick(simulation);
     } else if let Some(key) = id.strip_prefix(FACE) {
         let picks = super::picks(app);
-        app.fieldcraft.panel.add_faces(key, &picks);
+        let Some(Ok(design)) = app.fieldcraft.handed.as_ref().map(|h| h.design.clone()) else { return };
+        if let Some(faces) = app.fieldcraft.panel.add_faces(&design, key, &picks) {
+            super::faces::select(app, ctx, &faces);
+        }
     } else if let Some(field) = id.strip_prefix(FIELD) {
         app.fieldcraft.plain = false;
         app.fieldcraft.panel.show_field_called(field);

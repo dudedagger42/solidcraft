@@ -318,13 +318,55 @@ impl Panel {
     }
 
     /// Puts the faces picked in the view where the next ones of the field `key` go: in a row that has
-    /// none yet, or in one of their own.
-    pub(super) fn add_faces(&mut self, key: &str, picks: &[GeometryRef]) {
-        let Some(study) = &self.study else { return };
-        let Some(field) = self.form().iter().find(|field| field.key == key) else { return };
+    /// none yet, or in one of their own. Faces that have a place already stay there, and the row waits
+    /// for others. Returns what to select then: the faces of that row.
+    pub(super) fn add_faces(&mut self, design: &Design, key: &str, picks: &[GeometryRef]) -> Option<Vec<faces::Face>> {
+        let study = self.study.as_ref().filter(|_| self.job.is_none())?;
+        let field = self.form().iter().find(|field| field.key == key)?;
         let rows = faces::named(field, &study.setup);
-        let row = rows.iter().position(Vec::is_empty).unwrap_or(rows.len());
-        self.take_faces(key, row, picks);
+        let one = matches!(faces::takes(field), Some(Takes::One));
+        let row = if one { 0 } else { rows.iter().position(Vec::is_empty).unwrap_or(rows.len()) };
+        let new = self.unused(picks);
+        if new.is_empty() {
+            let place = Some(Slot { key: field.key, row });
+            (self.waiting, self.unfolded, self.problem) = (place, place, None);
+        } else {
+            self.take_faces(key, row, &new);
+        }
+        Some(self.active_faces(design))
+    }
+
+    /// The names of the faces in this row.
+    fn faces_named_at(&self, place: Slot) -> Vec<String> {
+        let Some(study) = &self.study else { return Vec::new() };
+        let field = self.form().iter().find(|field| field.key == place.key);
+        field.and_then(|field| faces::named(field, &study.setup).into_iter().nth(place.row)).unwrap_or_default()
+    }
+
+    /// The faces in this row, as the view has them.
+    fn faces_at(&self, design: &Design, place: Slot) -> Vec<faces::Face> {
+        let body = self.study.as_ref().and_then(|study| study.setup.get("body")).and_then(Value::as_str).unwrap_or_default();
+        faces::places(design, body, &self.faces_named_at(place))
+    }
+
+    /// The faces of the row that is open.
+    fn active_faces(&self, design: &Design) -> Vec<faces::Face> {
+        self.unfolded.map(|place| self.faces_at(design, place)).unwrap_or_default()
+    }
+
+    /// What the row is called that has one of `picks`, when it is another one than `place`.
+    fn has_already(&self, place: Slot, picks: &[GeometryRef]) -> Option<String> {
+        let study = self.study.as_ref()?;
+        let own = self.faces_named_at(place);
+        let named = |face: &GeometryRef| if let Entity::Face(name) = &face.entity { Some(name.clone()) } else { None };
+        let name = picks.iter().filter_map(named).find(|name| !own.contains(name))?;
+        self.form().iter().find_map(|field| {
+            let row = faces::named(field, &study.setup).iter().position(|names| names.contains(&name))?;
+            Some(match faces::takes(field) {
+                Some(Takes::Rows(fields, _)) => faces::title(field, fields, &faces::rows(field, &study.setup), row),
+                _ => field.label.to_owned(),
+            })
+        })
     }
 
     /// The faces picked in the view that the setup does not name yet, in whatever field.
@@ -385,10 +427,18 @@ impl Panel {
         let running = self.job.is_some();
         // Which one is the ribbon's choice; the first one to begin with.
         self.begin();
-        if let (Some(place), [_], false) = (self.waiting, view.picks.as_slice(), running) {
-            self.take_faces(place.key, place.row, &view.picks);
-        }
         let mut wish = Wish::default();
+        if let Some(place) = self.waiting.filter(|_| !running) {
+            let new = self.unused(&view.picks);
+            if new.len() == 1 {
+                self.take_faces(place.key, place.row, &new);
+                wish.select = Some(self.active_faces(design));
+            } else if let Some(row) = self.has_already(place, &view.picks).filter(|_| new.is_empty()) {
+                // It has its place: said, and the view shows what this row has.
+                self.problem = Some(tr!("fieldcraft.face_used", row = &row));
+                wish.select = Some(self.active_faces(design));
+            }
+        }
         let Some(study) = self.study.as_mut() else { return wish };
         let Some(simulation) = find(&study.simulation) else { return wish };
         ui.horizontal(|ui| {
@@ -466,18 +516,19 @@ impl Panel {
                 let new = self.unused(&view.picks);
                 if !new.is_empty() {
                     self.take_faces(place.key, place.row, &new);
+                    wish.select = Some(self.active_faces(design));
                 } else if matches!(asked, Act::Pick) && self.waiting == Some(place) {
                     self.waiting = None;
                 } else {
                     (self.waiting, self.unfolded, self.problem) = (Some(place), Some(place), None);
-                    wish.select = Some(Vec::new());
+                    wish.select = Some(self.active_faces(design));
                 }
             }
             Some((place, Act::TakeOut(at))) => {
                 let open =
                     form.iter().find(|field| field.key == place.key).is_some_and(|field| faces::take_out(field, &mut study.setup, place.row, at));
                 (self.waiting, self.problem) = (open.then_some(place), None);
-                wish = Wish { lit: Vec::new(), select: Some(Vec::new()) };
+                wish = Wish { lit: Vec::new(), select: Some(self.faces_at(design, place)) };
             }
             Some((place, Act::Remove)) => {
                 if let Some(field) = form.iter().find(|field| field.key == place.key) {
@@ -491,9 +542,12 @@ impl Panel {
             }
             Some((place, Act::Fold)) => {
                 let open = self.unfolded == Some(place);
-                (self.waiting, self.unfolded) = (None, (!open).then_some(place));
+                let has = self.faces_named_at(place);
+                // One without a face waits for it at once.
+                self.waiting = (!open && has.is_empty()).then_some(place);
+                self.unfolded = (!open).then_some(place);
                 // Its faces are shown, in the view too.
-                wish.select = Some(if open { Vec::new() } else { std::mem::take(&mut wish.lit) });
+                wish.select = Some(self.active_faces(design));
             }
         }
         wish
@@ -653,8 +707,7 @@ impl List {
     ) {
         let field = self.field;
         ui_kit::text(ui, field.label, ui_kit::Text::Heading(&format!("fieldcraft:list:{}", field.key))).backing_on_hover_text(field.help);
-        let kept = setup.get(field.key).and_then(Value::as_array);
-        let mut rows: Vec<Map<String, Value>> = kept.into_iter().flatten().filter_map(Value::as_object).cloned().collect();
+        let mut rows = faces::rows(field, setup);
         let (there, unfolded) = (rows.len(), self.unfolded.filter(|place| place.key == field.key).map(|place| place.row));
         // The one that is asked for is made by its first face or value.
         if there == 0 || unfolded == Some(there) {
@@ -709,7 +762,8 @@ impl List {
                 required: one.required,
                 handle: handle(place, at),
                 at,
-                waiting: waiting && at == names.len(),
+                // One face gives way to the next.
+                waiting: waiting && (at == names.len() || !several),
                 spare: at > 0,
             };
             let name = names.get(at).map(String::as_str).unwrap_or_default();

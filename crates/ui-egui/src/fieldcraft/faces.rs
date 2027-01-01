@@ -179,6 +179,11 @@ pub(super) fn remove_row(field: &Field, setup: &mut Map<String, Value>, row: usi
     }
 }
 
+/// The rows `field` has in `setup`.
+pub(super) fn rows(field: &Field, setup: &Map<String, Value>) -> Vec<Map<String, Value>> {
+    setup.get(field.key).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_object).cloned().collect()
+}
+
 /// What row `at` of `rows` is called: the name it was given, or its kind and number.
 pub(super) fn title(field: &Field, fields: &'static [Field], rows: &[Map<String, Value>], at: usize) -> String {
     let of = |row: &Map<String, Value>| {
@@ -396,11 +401,16 @@ pub(super) fn add_button(ui: &mut egui::Ui, style: &fields::Style, (label, tip):
     ui.horizontal(|ui| ui.push_id(handle, draw).inner).inner
 }
 
+/// Selects these faces in the view, and nothing else.
+pub(super) fn select(app: &mut SolveApp, ctx: &egui::Context, faces: &[Face]) {
+    app.session.selection = faces.iter().filter_map(|face| in_view(app, face)).collect();
+    ctx.request_repaint();
+}
+
 /// Does what the panel wants of the view.
 pub(super) fn grant(app: &mut SolveApp, ctx: &egui::Context, wish: Wish) {
     if let Some(faces) = wish.select {
-        app.session.selection = faces.iter().filter_map(|face| in_view(app, face)).collect();
-        ctx.request_repaint();
+        select(app, ctx, &faces);
     }
     let lit: Vec<Sel> = wish.lit.iter().filter_map(|face| in_view(app, face)).collect();
     app.fieldcraft.panel_drawn = true;

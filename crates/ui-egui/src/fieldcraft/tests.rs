@@ -333,6 +333,86 @@ fn the_panel_adds_and_removes_rows() {
     assert_eq!(setup(&h, "supports"), json!([{"kind": "fixed", "faces": [faces[0]]}]));
 }
 
+/// A face that has its place is never taken a second time, whichever way another field is activated:
+/// the face picked last is still selected then. The view shows the faces of the row that is active.
+#[test]
+fn another_field_never_takes_the_face_just_picked() {
+    crate::i18n::install();
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    h.app.run("solid.box", json!({"length": 100, "width": 20, "height": 20, "body_name": "Bar"})).unwrap();
+    crate::workspace::enter(&mut h.app, ID).unwrap();
+    h.frames(3);
+    let press = |h: &mut Harness, target: &str| {
+        h.step(&json!({"click": {"handle": target}})).unwrap();
+        h.frames(2);
+    };
+    let select = |h: &mut Harness, index: usize| {
+        h.app.session.selection = vec![Sel::Face { body: "Bar".into(), index, point: Vec3::ZERO }];
+        h.frames(2);
+    };
+    let ribbon = |h: &mut Harness, id: &str| {
+        let ctx = h.ctx.clone();
+        (ribbon::WINDOW.press)(&mut h.app, id, &ctx);
+        h.frames(2);
+    };
+    let selected = |h: &Harness| -> Vec<usize> {
+        h.app.session.selection.iter().filter_map(|sel| if let Sel::Face { index, .. } = sel { Some(*index) } else { None }).collect()
+    };
+    // How many faces each row of a list has.
+    let counts = |h: &Harness, key: &str| -> Vec<usize> {
+        let rows = h.app.fieldcraft.panel.study().unwrap().setup.get(key).and_then(Value::as_array).cloned().unwrap_or_default();
+        rows.iter().map(|row| row["faces"].as_array().map_or(0, Vec::len)).collect()
+    };
+
+    press(&mut h, "fieldcraft:setup:supports");
+    select(&mut h, 0);
+    assert_eq!((counts(&h, "supports"), selected(&h)), (vec![1], vec![0]));
+    // The load's field, with the held face still selected: it waits, and nothing is selected.
+    press(&mut h, "fieldcraft:setup:loads");
+    assert_eq!((counts(&h, "loads"), selected(&h)), (vec![], vec![]));
+    // That face clicked all the same: it stays where it is, and the panel says so.
+    select(&mut h, 0);
+    assert_eq!((counts(&h, "supports"), counts(&h, "loads"), selected(&h)), (vec![1], vec![], vec![]));
+    assert!(h.widget("That face is already in Fixed 1. Click another one.").is_some());
+    select(&mut h, 1);
+    assert_eq!((counts(&h, "loads"), selected(&h)), (vec![1], vec![1]));
+    assert!(h.widget("That face is already in Fixed 1. Click another one.").is_none());
+
+    // By the ribbon and by both lists' buttons, with the loaded face selected.
+    for (way, by_ribbon) in
+        [("fieldcraft:face:supports", true), ("fieldcraft:face:loads", true), ("fieldcraft:add:supports", false), ("fieldcraft:add:loads", false)]
+    {
+        h.app.session.selection = vec![Sel::Face { body: "Bar".into(), index: 1, point: Vec3::ZERO }];
+        if by_ribbon {
+            ribbon(&mut h, way)
+        } else {
+            press(&mut h, way)
+        }
+        assert_eq!((counts(&h, "supports"), counts(&h, "loads"), selected(&h)), (vec![1], vec![1], vec![]), "{way}");
+        // The row that waits is folded, or the next round would end waiting.
+        let row = if way.ends_with("supports") { "fieldcraft:row:supports:1" } else { "fieldcraft:row:loads:1" };
+        press(&mut h, row);
+    }
+
+    // Another face for a row: the view shows those it has. Opening a row shows its own, or waits.
+    press(&mut h, "fieldcraft:row:supports:0");
+    press(&mut h, "fieldcraft:add-face:supports:0");
+    assert_eq!(selected(&h), [0]);
+    select(&mut h, 1);
+    assert_eq!((counts(&h, "supports"), selected(&h)), (vec![1], vec![0]));
+    select(&mut h, 2);
+    assert_eq!((counts(&h, "supports"), selected(&h)), (vec![2], vec![0, 2]));
+    press(&mut h, "fieldcraft:row:loads:0");
+    assert_eq!(selected(&h), [1]);
+    press(&mut h, "fieldcraft:setup:loads:remove");
+    press(&mut h, "fieldcraft:row:supports:0");
+    press(&mut h, "fieldcraft:row:loads:0");
+    assert_eq!((counts(&h, "loads"), selected(&h)), (vec![0], vec![]));
+    select(&mut h, 3);
+    assert_eq!((counts(&h, "supports"), counts(&h, "loads")), (vec![2], vec![1]));
+}
+
 /// The ribbon's face buttons take the face selected in the view, and the browser that was hidden
 /// before is hidden again afterwards.
 #[test]
