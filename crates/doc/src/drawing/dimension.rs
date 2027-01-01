@@ -1673,10 +1673,26 @@ impl Document {
     pub fn face_reference(&self, model: &Model, pick: &EdgePick, path: &[u64]) -> Result<ModelFace> {
         let mut picker = Picker::new(self, model, path);
         let (body, face) = picker.face(pick)?;
-        let b = picker.state.bodies.get(body).ok_or_else(|| DocError::Invalid("the body picked no longer exists".into()))?;
-        let name = picker.face_name(b, face, pick);
-        let name = name.ok_or_else(|| DocError::Invalid(format!("{} of `{}` has no name", crate::face_numbers::face(face), b.name)))?;
-        Ok(ModelFace { body: b.name.clone(), origin_feature: b.feature, name, path: path.to_vec() })
+        picker.saved_face(body, face, pick)
+    }
+
+    /// Face `index` of `body` picked at `point`, by its persistent name: the face the point alone
+    /// can't tell from another body's at the same place, such as a pin's in its hole (#45761). Named
+    /// as [`Document::face_reference`] names a face by a point on it, which must lie on this one (to
+    /// the body's pick tolerance).
+    pub fn face_reference_at(&self, model: &Model, body: &str, index: usize, point: Vec3, path: &[u64]) -> Result<ModelFace> {
+        let mut picker = Picker::new(self, model, path);
+        let (i, face) = picker.face(&EdgePick::Index { body: body.to_string(), index })?;
+        let b = picker.state.bodies.get(i).ok_or_else(|| DocError::Invalid("the body picked no longer exists".into()))?;
+        let near = match picker.on_body(b, point) {
+            Some(p) => b.body.faces_within(p, pick_tolerance(b).max(point_tolerance(point)))?,
+            None => Vec::new(),
+        };
+        let pick = EdgePick::Point(point);
+        require(near.iter().any(|(f, _)| *f == face), || {
+            format!("{} is not on {} of `{body}`: give a point on that face", at(&pick), crate::face_numbers::face(face))
+        })?;
+        picker.saved_face(i, face, &pick)
     }
 
     /// The straight edge `pick` names, found as [`Document::edge_reference`] finds it: its two ends in
@@ -5934,6 +5950,14 @@ impl<'a> Picker<'a> {
             Some(p) => b.picked_face_name(face, p),
             None => face_names(b).get(face).filter(|n| !n.is_empty()).cloned(),
         }
+    }
+
+    /// Face `face` of body `body`, picked by `pick`, as a record saves it.
+    fn saved_face(&self, body: usize, face: usize, pick: &EdgePick) -> Result<ModelFace> {
+        let b = self.state.bodies.get(body).ok_or_else(|| DocError::Invalid("the body picked no longer exists".into()))?;
+        let name = self.face_name(b, face, pick);
+        let name = name.ok_or_else(|| DocError::Invalid(format!("{} of `{}` has no name", crate::face_numbers::face(face), b.name)))?;
+        Ok(ModelFace { body: b.name.clone(), origin_feature: b.feature, name, path: self.path.to_vec() })
     }
 
     /// `at`, a point in the design's frame, in the own coordinates of `b`.
