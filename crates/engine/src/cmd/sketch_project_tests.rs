@@ -10937,3 +10937,92 @@ fn a_projected_corner_does_not_jump_to_the_other_end_of_a_round_wall() {
     let error = later_error(&s);
     assert!(error.contains("projected vertex"), "{error}");
 }
+
+/// A bar (x 10..70, top at z = 20) with a round groove across its top, and a mirrored copy of it. The
+/// sketch "Later" projects the front top edge of one half of `body`, at x = `pick`.
+fn half_of_a_grooved_bar(body: &str, pick: f64) -> Session {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 60, "width": 20, "height": 20, "corner": [10, 0, 0], "name": "Bar", "body_name": "Bar"}));
+    run(&mut s, "sketch.create", json!({"plane": "XZ", "name": "Round"}));
+    run(&mut s, "sketch.circle.center", json!({"center": [40, -20], "radius": 5}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"sketch": "Round", "distance": "100 mm", "direction": "symmetric", "operation": "cut", "name": "Groove"}));
+    run(&mut s, "solid.mirror", json!({"bodies": ["Bar"], "plane": "YZ", "operation": "new_body", "name": "Mirror"}));
+    run(&mut s, "sketch.create", json!({"plane": "XZ", "name": "Later", "project_edges": false}));
+    run(&mut s, "sketch.project", json!({"refs": [{"edge": [pick, 0, 20], "body": body}]}));
+    run(&mut s, "sketch.finish", json!({}));
+    s
+}
+
+/// The x of the ends of the edge the sketch "Later" projects, sorted.
+fn projected_x(s: &Session) -> Vec<f64> {
+    let id = s.doc.find_feature("Later").unwrap().id;
+    let state = s.model.state();
+    let solved = state.sketch(id).unwrap();
+    let sk = &solved.sketch;
+    let x = |i: usize| (solved.plane.origin + solved.plane.x * sk.points[i].pos.x + solved.plane.y * sk.points[i].pos.y).x;
+    let mut at: Vec<f64> = sk.link_points(&sk.links[0].id).into_iter().map(|i| (x(i) * 1e6).round() / 1e6).collect();
+    at.sort_unstable_by(f64::total_cmp);
+    at
+}
+
+/// A groove splits a bar's top in two. A join put into the history before the sketch fills it: the top
+/// is one face again, named after its first half, and only the half with that name kept its
+/// projection. Either half's edge is found now, on the bar and on its mirrored copy.
+#[test]
+fn a_projected_edge_of_either_half_is_found_when_a_join_makes_the_face_one_again() {
+    for (body, side, from) in [("Bar", 1.0, 34), ("Bar (2)", -1.0, -46)] {
+        for (pick, ends) in [(22.0, [10.0, 35.0]), (60.0, [45.0, 70.0])] {
+            let sorted = |ends: [f64; 2]| if side < 0.0 { [-ends[1], -ends[0]] } else { ends };
+            let mut s = half_of_a_grooved_bar(body, side * pick);
+            assert_eq!(projected_x(&s), sorted(ends), "{body}, half at {pick}");
+            run(&mut s, "timeline.roll_to", json!({"position": 4}));
+            let fill = json!({"length": 12, "width": 20, "height": 10, "corner": [from, 0, 10], "operation": "join", "participants": [body], "name": "Fill"});
+            run(&mut s, "solid.box", fill);
+            run(&mut s, "timeline.roll_to", json!({"position": "end"}));
+            assert_eq!(later_error(&s), "", "{body}, half at {pick}, filled");
+            assert_eq!(projected_x(&s), sorted([10.0, 70.0]), "{body}, half at {pick}, filled");
+            // The face has the first half's own name; the other half's edge asks for a look.
+            assert_eq!(later_asks_to_check(&s), pick > 40.0, "{body}, half at {pick}, filled");
+        }
+    }
+}
+
+/// Two grooves split the top in three, and one join fills both: the edge of the middle piece, which
+/// ended at a groove on both sides, is found on the whole edge.
+#[test]
+fn a_projected_edge_between_two_grooves_is_found_when_one_join_fills_both() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 60, "width": 20, "height": 20, "corner": [10, 0, 0], "name": "Bar", "body_name": "Bar"}));
+    for (n, x) in [30, 50].into_iter().enumerate() {
+        let round = format!("Round{n}");
+        run(&mut s, "sketch.create", json!({"plane": "XZ", "name": round}));
+        run(&mut s, "sketch.circle.center", json!({"center": [x, -20], "radius": 4}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"sketch": round, "distance": "100 mm", "direction": "symmetric", "operation": "cut"}));
+    }
+    run(&mut s, "sketch.create", json!({"plane": "XZ", "name": "Later", "project_edges": false}));
+    run(&mut s, "sketch.project", json!({"refs": [{"edge": [40, 0, 20], "body": "Bar"}]}));
+    run(&mut s, "sketch.finish", json!({}));
+    assert_eq!(projected_x(&s), [34.0, 46.0]);
+    run(&mut s, "timeline.roll_to", json!({"position": 5}));
+    let fill = json!({"length": 30, "width": 20, "height": 10, "corner": [25, 0, 10], "operation": "join", "participants": ["Bar"], "name": "Fill"});
+    run(&mut s, "solid.box", fill);
+    run(&mut s, "timeline.roll_to", json!({"position": "end"}));
+    assert_eq!(later_error(&s), "");
+    assert_eq!(projected_x(&s), [10.0, 70.0]);
+    assert!(later_asks_to_check(&s));
+}
+
+/// The half that was projected is cut away: the half left is another piece of the top, not the one
+/// projected, and the sketch says that its projection is lost.
+#[test]
+fn a_projected_edge_does_not_move_to_the_other_half_when_its_own_is_cut_away() {
+    let mut s = half_of_a_grooved_bar("Bar", 60.0);
+    run(&mut s, "timeline.roll_to", json!({"position": 4}));
+    let away =
+        json!({"length": 40, "width": 40, "height": 40, "corner": [40, -10, -10], "operation": "cut", "participants": ["Bar"], "name": "Away"});
+    run(&mut s, "solid.box", away);
+    run(&mut s, "timeline.roll_to", json!({"position": "end"}));
+    assert!(later_error(&s).contains("lost"), "{}", later_error(&s));
+}
