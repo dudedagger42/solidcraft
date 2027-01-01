@@ -193,6 +193,9 @@ pub struct Harness {
     /// Every texture the frames have uploaded (the font atlas, icons), for [`Harness::picture`].
     #[cfg(test)]
     textures: std::collections::HashMap<egui::TextureId, egui::ColorImage>,
+    /// The texture changes of every frame so far, for a test that paints the window itself
+    /// ([`Harness::new_to_paint`]).
+    kept_textures: Option<Vec<egui::TexturesDelta>>,
     /// Files the scenario saves and opens live here; file pickers answer from it.
     pub dir: PathBuf,
     /// The file the next Open picker returns (a `choose_file` step).
@@ -227,6 +230,8 @@ impl Default for Harness {
 impl Drop for Harness {
     /// The scenario's files go with it (kept with SOLIDCRAFT_SCENARIO_KEEP set).
     fn drop(&mut self) {
+        // egui wants to be told when texture changes are left unpainted.
+        self.take_textures().iter_mut().for_each(egui::TexturesDelta::clear);
         if solidcraft_engine::geom::env::var_os("SCENARIO_KEEP").is_none() {
             let _ = std::fs::remove_dir_all(&self.dir);
         }
@@ -250,6 +255,22 @@ fn new_app() -> Box<SolveApp> {
 
 impl Harness {
     pub fn new() -> Harness {
+        Harness::start(None)
+    }
+
+    /// A harness for a test that paints the window itself: each frame's texture changes are kept, those
+    /// of the harness's own frames too, until [`Harness::take_textures`]. A painter that misses one shows
+    /// white squares and gaps in the text.
+    pub fn new_to_paint() -> Harness {
+        Harness::start(Some(Vec::new()))
+    }
+
+    /// The texture changes since the last call, oldest first.
+    pub fn take_textures(&mut self) -> Vec<egui::TexturesDelta> {
+        self.kept_textures.as_mut().map(std::mem::take).unwrap_or_default()
+    }
+
+    fn start(kept_textures: Option<Vec<egui::TexturesDelta>>) -> Harness {
         // Test-owned reuse store: never the developer's per-user data folder.
         solidcraft_engine::use_import_cache_dir(std::env::temp_dir().join(format!("solidcraft-scenario-imports-{}", std::process::id())));
         solidcraft_ui_text::pin_system_language();
@@ -268,6 +289,7 @@ impl Harness {
             last_raw_events: Vec::new(),
             #[cfg(test)]
             textures: std::collections::HashMap::new(),
+            kept_textures,
             dir: scratch_dir(),
             next_file: Rc::new(RefCell::new(None)),
             queue: None,
@@ -387,10 +409,13 @@ impl Harness {
             last_raw_events = ui.ctx().input(|i| i.raw.events.clone());
         });
         self.last_raw_events = last_raw_events;
-        // Nothing is painted: drop the frame's texture changes, which tests keep for pictures.
+        // Nothing is painted here: the frame's texture changes are for who asked for them, and for pictures.
         #[cfg(test)]
         crate::ui_kit::test_textures_update(&mut self.textures, &out.textures_delta);
-        out.textures_delta.clear();
+        match &mut self.kept_textures {
+            Some(kept) => kept.push(std::mem::take(&mut out.textures_delta)),
+            None => out.textures_delta.clear(),
+        }
         self.opened.extend(out.platform_output.commands.iter().filter_map(|c| match c {
             egui::OutputCommand::OpenUrl(u) => Some(u.url.clone()),
             _ => None,

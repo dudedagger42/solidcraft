@@ -5,9 +5,10 @@
 //! `PCBCRAFT_RECOVERY_DIR` and `SOLIDCRAFT_SETTINGS_DIR` to empty folders and `PCBCRAFT_BOARD` to a
 //! project to copy. `HOSTED_PICTURES` names a folder for pictures.
 use egui::{Color32, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, vec2};
-use pcbcraft_app::{FramePainter, host::Hosted};
+use pcbcraft_app::{FramePainter, board_snapshot::Image, host::Hosted};
 use serde_json::json;
-use solidcraft_ui_egui::scenario::{Harness, rect_of};
+use solidcraft_ui_egui::scenario::{Harness, handle_at, rect_of};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -16,10 +17,15 @@ type Outcome<T = ()> = Result<T, Box<dyn std::error::Error>>;
 const SIZE: [u32; 2] = [1700, 1000];
 const CTRL: Modifiers = Modifiers { alt: false, ctrl: true, shift: false, mac_cmd: false, command: true };
 const PCBCRAFT: &str = "builtin:pcbcraft";
+const PCBCRAFT_LOGO: &[u8] = include_bytes!("../src/pcbcraft/logo.png");
+/// A place in the logo's green board and one in its gold board, in parts of its side.
+const PCBCRAFT_COLOURS: [(f32, f32); 2] = [(0.5, 0.3), (0.3, 0.55)];
 
 struct Window {
     h: Harness,
     painter: FramePainter,
+    /// Every texture the painter was given.
+    textures: HashSet<egui::TextureId>,
     primitives: Vec<egui::ClippedPrimitive>,
     time: f64,
     tree: Option<egui::accesskit::TreeUpdate>,
@@ -27,12 +33,10 @@ struct Window {
 
 impl Window {
     fn new() -> Self {
-        let mut h = Harness::new();
-        // A context whose textures are all seen from the start, for the pictures.
-        h.ctx = egui::Context::default();
-        solidcraft_ui_egui::fonts::setup_bundled_fonts(&h.ctx);
+        // In its one context from the first frame on: a texture's number means another picture in another one.
+        let mut h = Harness::new_to_paint();
         h.app.home.open = false;
-        Self { h, painter: FramePainter::default(), primitives: Vec::new(), time: 100.0, tree: None }
+        Self { h, painter: FramePainter::default(), textures: HashSet::new(), primitives: Vec::new(), time: 100.0, tree: None }
     }
 
     fn hosted(&mut self) -> Outcome<&mut Hosted> {
@@ -57,7 +61,13 @@ impl Window {
             app.logic(ui.ctx());
             app.ui(ui);
         });
-        self.painter.update(std::mem::take(&mut output.textures_delta))?;
+        // First those of the frames the harness ran since.
+        let mut deltas = self.h.take_textures();
+        deltas.push(std::mem::take(&mut output.textures_delta));
+        for delta in deltas {
+            self.textures.extend(delta.set.keys());
+            self.painter.update(delta)?;
+        }
         self.primitives = self.h.ctx.tessellate(output.shapes, output.pixels_per_point);
         if let Ok(hosted) = self.hosted()
             && let Some(tree) = hosted.take_tree()
@@ -120,14 +130,14 @@ impl Window {
     /// Presses `name` and stops before the frame in which PCBCraft would do what it was asked: Save As opens the
     /// system's dialog there.
     fn press_handle(&mut self, name: &str) -> Outcome {
-        let at = rect_of(name).ok_or_else(|| format!("SolidCraft shows no `{name}`"))?.center();
+        let at = place_of(name)?;
         self.frame(vec![Event::PointerMoved(at)])?;
         self.frame(vec![button(at, true)])?;
         self.frame(vec![button(at, false)])
     }
 
     fn click_handle(&mut self, name: &str) -> Outcome {
-        let at = rect_of(name).ok_or_else(|| format!("SolidCraft shows no `{name}`"))?.center();
+        let at = place_of(name)?;
         self.click(at)
     }
 
@@ -159,12 +169,22 @@ impl Window {
         self.settle()
     }
 
-    fn picture(&self, name: &str) -> Outcome {
+    /// The window as it was painted last. Nothing in it may use a texture the painter never got: that would
+    /// be a white square here and not in the program.
+    fn picture(&self, name: &str) -> Outcome<Image> {
+        for primitive in &self.primitives {
+            if let egui::epaint::Primitive::Mesh(mesh) = &primitive.primitive
+                && matches!(mesh.texture_id, egui::TextureId::Managed(_))
+                && !self.textures.contains(&mesh.texture_id)
+            {
+                return Err(format!("{name}: {:?} at {:?} was never given to the painter", mesh.texture_id, mesh.calc_bounds()).into());
+            }
+        }
         let image = self.painter.paint(SIZE, Color32::BLACK, &self.primitives)?;
         if let Some(folder) = std::env::var_os("HOSTED_PICTURES") {
             std::fs::write(Path::new(&folder).join(name), image.to_png()?)?;
         }
-        Ok(())
+        Ok(image)
     }
 
     /// Every placed part with its position in nanometres.
@@ -259,6 +279,29 @@ fn button(pos: Pos2, pressed: bool) -> Event {
     Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }
 }
 
+/// Where SolidCraft shows the control `name`. Some say only where to click.
+fn place_of(name: &str) -> Outcome<Pos2> {
+    rect_of(name).map(|rect| rect.center()).or_else(|| handle_at(name)).ok_or_else(|| format!("SolidCraft shows no `{name}`").into())
+}
+
+/// The control `name` shows `logo` itself: the colours it has at `places` are there, each on several pixels.
+/// A plain square or another program's picture fails.
+fn shows_logo(image: &Image, name: &str, logo: &[u8], places: &[(f32, f32)]) -> Outcome {
+    let area = rect_of(name).ok_or_else(|| format!("SolidCraft shows no `{name}`"))?;
+    let logo = Image::from_png(logo)?;
+    for (x, y) in places {
+        let wanted = logo.pixel((x * logo.width() as f32) as u32, (y * logo.height() as f32) as u32).ok_or("outside the logo")?;
+        let like = |pixel: [u8; 4]| pixel.iter().zip(wanted).take(3).all(|(a, b)| a.abs_diff(b) <= 24);
+        let columns = area.left() as u32..area.right() as u32;
+        let found = (area.top() as u32..area.bottom() as u32)
+            .flat_map(|y| columns.clone().map(move |x| (x, y)))
+            .filter(|(x, y)| image.pixel(*x, *y).is_some_and(like))
+            .count();
+        assert!(found >= 4, "`{name}` does not show its logo: {found} pixels are like {wanted:?}");
+    }
+    Ok(())
+}
+
 fn needed(name: &str) -> Outcome<PathBuf> {
     std::env::var_os(name).map(PathBuf::from).ok_or_else(|| format!("set {name} first, see the top of this file").into())
 }
@@ -285,7 +328,9 @@ fn pcbcraft_is_a_workspace_that_edits_undoes_and_saves_a_board() -> Outcome {
     let design_text = solidcraft_ui_text::locales().len();
 
     window.open_board(&project)?;
-    window.picture("2-board.png")?;
+    let picture = window.picture("2-board.png")?;
+    shows_logo(&picture, "ribbon:workspace", PCBCRAFT_LOGO, &PCBCRAFT_COLOURS)?;
+    shows_logo(&picture, "tab:design:1", PCBCRAFT_LOGO, &PCBCRAFT_COLOURS[..1])?;
 
     let start = window.parts();
     let after = window.move_a_part()?;
@@ -423,6 +468,8 @@ fn the_bar_acts_on_the_tab_in_front_only() -> Outcome {
     window.move_a_part()?;
     window.tab_menu(0, "ui.saveTab")?;
     window.until("the design is saved from its tab", |_| std::fs::read(&design).is_ok_and(|new| new != design_file))?;
+    // The file is written beside the window, which hears of it a frame later and takes no edit until then.
+    window.until("the design's save ends", |window| !window.h.app.session.is_dirty())?;
     assert_eq!(window.workspace(), "design");
     assert_eq!(std::fs::read(&project)?, board_file, "the design's tab saved the board");
     let design_file = std::fs::read(&design)?;
@@ -484,7 +531,12 @@ fn pcbcraft_looks_like_a_part_of_the_window() -> Outcome {
     }
     // The button that lies over PCBCraft takes its own clicks.
     window.click_handle("ribbon:workspace")?;
-    window.picture("look-menu.png")?;
+    let picture = window.picture("look-menu.png")?;
+    shows_logo(&picture, &format!("workspace:menu:{PCBCRAFT}"), PCBCRAFT_LOGO, &PCBCRAFT_COLOURS)?;
+    if rect_of("workspace:menu:builtin:fieldcraft").is_some() {
+        let logo = include_bytes!("../../fieldcraft/logo.png");
+        shows_logo(&picture, "workspace:menu:builtin:fieldcraft", logo, &[(0.25, 0.45), (0.12, 0.5)])?;
+    }
     window.click_handle("workspace:menu:design")?;
     assert_eq!(window.workspace(), "design");
     window.click_handle("tab:design:1")?;
@@ -496,7 +548,8 @@ fn pcbcraft_looks_like_a_part_of_the_window() -> Outcome {
         assert_eq!(solidcraft_theme::is_dark(), dark, "SolidCraft's theme did not change");
         let fill = window.hosted()?.context().global_style().visuals.panel_fill;
         assert_eq!(fill, window.h.ctx.global_style().visuals.panel_fill, "PCBCraft keeps colours of its own");
-        window.picture(if dark { "look-dark.png" } else { "look-light.png" })?;
+        let picture = window.picture(if dark { "look-dark.png" } else { "look-light.png" })?;
+        shows_logo(&picture, "ribbon:workspace", PCBCRAFT_LOGO, &PCBCRAFT_COLOURS)?;
     }
     Ok(())
 }
@@ -530,18 +583,27 @@ fn an_agent_edits_a_board_and_puts_it_into_the_design() -> Outcome {
     let refused = window.agent("pcbcraft.execute", archive)?.unwrap_err();
     assert!(refused.contains("Trash") && !folder.join("a.pc").exists(), "{refused}");
 
-    // A board without a finished thickness is refused, not guessed; else it is one undo step of the design.
-    match window.agent("pcbcraft.to_design", json!({"components": false}))? {
-        Ok(inserted) => {
-            assert!(inserted["board"]["thickness_nm"].as_i64().is_some_and(|thickness| thickness > 0), "{inserted}");
-            assert_eq!(window.h.app.session.undo.len(), steps + 1, "one undo step");
-        }
-        Err(why) => {
-            println!("refused: {why}");
-            assert!(why.contains("thickness"), "{why}");
-            assert_eq!(window.h.app.session.undo.len(), steps);
-        }
-    }
+    // A board without a finished thickness is refused, not guessed, and the refusal says how to state it.
+    let refused = window.agent("pcbcraft.to_design", json!({}))?.unwrap_err();
+    assert!(refused.contains("thickness") && refused.contains("pcb.set_board_setup"), "{refused}");
+    assert_eq!(window.h.app.session.undo.len(), steps);
+    let found = window.agent("pcbcraft.inspect_project", json!({}))??;
+    let mut setup = found["project"]["board"]["setup"].clone();
+    assert!(setup["stackup"].is_object(), "no board setup: {setup}");
+    setup["stackup"]["finished_thickness_nm"] = json!(1_600_000);
+    let stated = json!({"setup": setup, "expected_revision": found["revision"]});
+    window.agent("pcbcraft.execute", json!({"command": "pcb.set_board_setup", "params": stated, "inspect": false}))??;
+
+    // Then the board and its parts are in the design, as one undo step.
+    let bodies = window.h.app.session.model.state().bodies.len();
+    let inserted = window.agent("pcbcraft.to_design", json!({}))??;
+    assert_eq!(inserted["board"]["thickness_nm"], 1_600_000, "{inserted}");
+    assert_eq!(window.h.app.session.undo.len(), steps + 1, "one undo step");
+    let now = window.h.app.session.model.state().bodies.len();
+    assert!(now > bodies + 1, "{now} bodies after {bodies}: {inserted}");
+    assert_eq!(window.workspace(), "design");
+    window.settle()?;
+    window.picture("agent-board-in-design.png")?;
     Ok(())
 }
 
