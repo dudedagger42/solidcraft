@@ -4083,6 +4083,7 @@ mod shelled_rim_sweep_saved;
 mod short_pin_under_a_blend;
 mod short_trim_saved;
 mod sketch_line_beside_a_projected_edge;
+mod sketch_line_beside_an_offsets_end;
 mod slope_foot_round_saved;
 mod slot_across_two_breaks_refused_saved;
 mod slot_under_a_leaning_tool_saved;
