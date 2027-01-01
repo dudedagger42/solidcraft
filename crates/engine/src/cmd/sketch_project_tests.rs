@@ -2278,6 +2278,25 @@ fn drawing_on_a_model_vertex_projects_it() {
     assert!(si["constraints"].as_array().unwrap().iter().any(|c| c["type"] == "point_on_curve"), "{si}");
 }
 
+/// #45814: a point drawn on a model edge projects the edge as the session's preference says; the
+/// line drawn from it stays normal either way.
+#[test]
+fn an_edge_a_line_is_drawn_from_follows_the_construction_preference() {
+    for construction in [false, true] {
+        let mut s = Session::default();
+        box_part(&mut s);
+        s.project_construction = construction;
+        run(&mut s, "sketch.create", json!({"plane": "XY"}));
+        run(&mut s, "sketch.line", json!({"points": [{"on_edge": [40, 15, 20]}, [63, 25]], "infer": false, "ids": ["drawn"]}));
+        let found = inspect(&mut s);
+        let linked = linked_curves(&found);
+        assert_eq!(linked.len(), 1, "still linked");
+        assert_eq!(linked[0]["construction"] == true, construction);
+        let drawn = found["curves"].as_array().unwrap().iter().find(|c| c["id"] == "drawn").unwrap();
+        assert!(drawn["construction"] != true, "the drawn line stays normal");
+    }
+}
+
 /// A model vertex or edge snapped to while drawing in a sketch of a moved and turned part, or
 /// given as a constraint's operand there, is picked where the world shows it, as
 /// `sketch.project`'s references are: it lands on that corner and that edge. They used to be
