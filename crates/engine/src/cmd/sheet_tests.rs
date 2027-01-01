@@ -19361,6 +19361,50 @@ fn metal_folded_down_through_another_wall_says_where() {
     }
 }
 
+/// #46037: a contour flange 36 mm wide of 1.5 mm sheet, whose last leg comes down on its own first
+/// leg (y 0 to 1.5) at x = 14. It is built as drawn, and where the leg ends inside the first one it
+/// says so, with the place. One that ends clear of it, or on its face, says nothing. The design has
+/// another sheet already, which is not the one that is looked at.
+#[test]
+fn a_contour_flange_folded_into_its_own_first_leg_says_where() {
+    let drawn = |end: f64, more: Value| {
+        let mut s = Session::default();
+        let rule = json!({"name": "T", "thickness": 1.5, "bend_radius": 2.5, "k_factor": 0.42, "active": true});
+        run(&mut s, "sheet.manage_rules", rule);
+        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Plate"}));
+        run(&mut s, "sketch.rectangle.two_point", json!({"p0": [100, 0], "p1": [120, 20]}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "sheet.flange", json!({"sketch": "Plate"}));
+        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "P"}));
+        let corners = [[0.0, 0.0], [48.0, 0.0], [48.0, 30.0], [14.0, 30.0], [14.0, end]];
+        for (k, ends) in corners.windows(2).enumerate() {
+            run(&mut s, "sketch.line", json!({"points": ends, "ids": [format!("l{k}")]}));
+        }
+        run(&mut s, "sketch.finish", json!({}));
+        let mut p = json!({"type": "contour", "sketch": "P", "curves": ["l0", "l1", "l2", "l3"], "distance": 36});
+        p.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        run(&mut s, "sheet.flange", p);
+        assert!(s.model.results.iter().all(|r| r.error.is_none()), "{end}: {:?}", s.model.results);
+        s.model.results.last().and_then(|r| r.warning.clone()).unwrap_or_default()
+    };
+    // With `side2` the sheet lies on the left of the lines as drawn: the first leg takes y 0 to 1.5.
+    for (end, through) in [(4.0, false), (1.5, false), (0.5, true)] {
+        let said = drawn(end, json!({"orientation": "side2"}));
+        assert_eq!(said.contains(solidcraft_doc::RUNS_THROUGH), through, "{end}: {said:?}");
+        if through {
+            let at = said.split_once("near (").and_then(|(_, rest)| rest.split_once(')')).map(|(at, _)| at).unwrap_or_default();
+            let at: Vec<f64> = at.split(", ").filter_map(|x| x.parse().ok()).collect();
+            let [x, y, z] = at[..] else { panic!("no place in {said:?}") };
+            assert!((12.5..=15.5).contains(&x) && (y - 1.0).abs() < 0.01 && (z.abs() - 18.0).abs() < 0.01, "{said:?}");
+        }
+    }
+    // Through the middle of the sheet, the first leg takes y -0.75 to 0.75.
+    for (end, through) in [(1.0, false), (0.25, true)] {
+        let said = drawn(end, json!({"orientation": "center", "symmetric": true}));
+        assert_eq!(said.contains(solidcraft_doc::RUNS_THROUGH), through, "center, {end}: {said:?}");
+    }
+}
+
 /// Opens `fixture`, [`contour_u_with_hems`] on both edges as a build from before #29606 saved it
 /// with its model, in a window: the hems run on to the bends' sharps, 30 mm past a bend at three
 /// ends (the left wall's at one, the back wall's at both).

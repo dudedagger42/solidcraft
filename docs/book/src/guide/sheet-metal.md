@@ -263,6 +263,11 @@ from its own bend. If nothing of it would be left past the bend, the flange is r
 wall in the way. Where the flange can't be notched exactly (it leans, or the notch would cut into
 its bend) it is built as drawn, and the feature reports a warning naming the wall it runs through.
 
+A contour flange whose profile brings one wall down into another, as a last line that ends inside
+the sheet of the first, can't be folded either. It is built as drawn, and the feature reports a
+warning saying where the two meet. Walls that only touch say nothing. Walls rolled from an arc are
+not checked.
+
 An edge flange can also stand short of its edge's ends, or run past them. `start_setback` and
 `end_setback` (Start Set-back and End Set-back under Advanced in the Flange dialog) stop the
 flange, its bend with it, that far short of each end of its edge. The base keeps its edge
