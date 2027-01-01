@@ -28,8 +28,8 @@ pub use fieldcraft_library::engine::schema;
 #[cfg(feature = "forms")]
 pub use fieldcraft_library::forms;
 pub use fieldcraft_library::geometry::{Design, Face};
-pub use fieldcraft_library::model::GeometryRef;
 pub use fieldcraft_library::model::geometry::Entity;
+pub use fieldcraft_library::model::{DisplaySystem, GeometryRef};
 pub use job::{Job, Stage, this_program};
 pub use outcome::{FieldValues, NO_FACE, Number, Outcome, Reading};
 pub use simulations::{DETAIL, ROW_NAME, SIMULATIONS, SUPPORTS, Simulation, cell_size, find};
