@@ -3954,6 +3954,152 @@ fn boundary_fill_finds_the_cells_again_when_the_tools_change() {
     assert_eq!(count(&app), 2, "apart, the tools make two cells: no overlap is left to fill");
 }
 
+/// A square tube (16 mm outside, 10 mm inside, 30 mm long) through a plate of 34 × 30 × 8 mm.
+/// Inside the plate alone there are two regions: 800 mm³ in the bore, 6112 mm³ round the tube.
+fn tube_through_a_plate() -> SolveApp {
+    app_with(json!([
+        {"command": "solid.box", "params": {"length": 16, "width": 16, "height": 30, "corner": [-8, -8, 0], "body_name": "Tube"}},
+        {"command": "solid.box", "params": {"length": 10, "width": 10, "height": 30, "corner": [-5, -5, 0], "operation": "cut", "targets": ["Tube"]}},
+        {"command": "solid.box", "params": {"length": 34, "width": 30, "height": 8, "corner": [-17, -15, 11], "operation": "new", "body_name": "Plate"}}
+    ]))
+}
+
+fn fill_cells_of(d: &Dialog) -> &Vec<(Vec3, String, bool)> {
+    match &d.kind {
+        Kind::BoundaryFill { cells, .. } => cells,
+        _ => panic!("Boundary Fill"),
+    }
+}
+
+fn volumes_of(app: &SolveApp) -> Vec<f64> {
+    let mut v: Vec<f64> = app.session.model.state().bodies.iter().map(|b| b.mesh().measure().volume).collect();
+    v.sort_by(f64::total_cmp);
+    v
+}
+
+/// Boundary Fill's dialog with the tools `Tube` and `Plate` picked and its cells found.
+fn fill_dialog(app: &mut SolveApp) -> Dialog {
+    let mut d = start(app, vec![], "solid.boundary_fill");
+    d.inputs[0].items = vec![Sel::Body { name: "Tube".into() }, Sel::Body { name: "Plate".into() }];
+    app.dialog = Some(d);
+    let ctx = crate::fonts::test_context();
+    ctx.run_ui(Default::default(), |ui| crate::dialogs::show(app, ui.ctx())).textures_delta.clear();
+    app.dialog.take().unwrap()
+}
+
+/// A round tube (Ø16 outside, Ø10 inside) through the plate: each cell ticked by itself fills
+/// that cell. The ring's point nearest its middle is right beside the tube, where the tube's mesh
+/// leaves out a little of its wall: it must not be in that wall.
+#[test]
+fn boundary_fill_ticks_fill_the_right_side_of_a_round_wall() {
+    use std::f64::consts::PI;
+    let mut app = app_with(json!([
+        {"command": "solid.cylinder", "params": {"radius": 8, "height": 30, "base": [0, 0, 0], "body_name": "Tube"}},
+        {"command": "solid.cylinder", "params": {"radius": 5, "height": 30, "base": [0, 0, 0], "operation": "cut", "targets": ["Tube"]}},
+        {"command": "solid.box", "params": {"length": 34, "width": 30, "height": 8, "corner": [-17, -15, 11], "operation": "new", "body_name": "Plate"}}
+    ]));
+    let found = fill_dialog(&mut app);
+    for (wanted, volume) in [
+        ("Inside Plate", (34.0 * 30.0 - 64.0 * PI) * 8.0),
+        ("Inside Plate #2", 25.0 * PI * 8.0),
+        ("Inside Tube, Plate", (64.0 - 25.0) * PI * 8.0),
+        ("Inside Tube", (64.0 - 25.0) * PI * 11.0),
+        ("Inside Tube #2", (64.0 - 25.0) * PI * 11.0),
+    ] {
+        let mut d = found.clone();
+        let Kind::BoundaryFill { cells, .. } = &mut d.kind else { panic!() };
+        cells.iter_mut().for_each(|c| c.2 = c.1 == wanted);
+        d.extra.insert("remove_tools".into(), json!(true));
+        apply(&mut app, &d);
+        let st = app.session.model.state();
+        assert_eq!(st.bodies.len(), 1, "{wanted}");
+        let got = solidcraft_engine::kernel::measure(&st.bodies[0].body).unwrap().volume;
+        assert!((got - volume).abs() < 1e-3, "{wanted}: {got}, not {volume}");
+        app.session.execute("edit.undo", &json!({})).unwrap();
+    }
+}
+
+/// Regions apart inside the same tools are cells of their own in the dialog (#45599), and the one
+/// ticked is the one filled. Editing the fill ticks that cell again and no other.
+#[test]
+fn boundary_fill_lists_regions_apart_inside_the_same_tools_as_cells_of_their_own() {
+    let mut app = tube_through_a_plate();
+    let found = fill_dialog(&mut app);
+    // The tube above the plate and below it, the plug and the ring, and the wall inside the plate.
+    let mut labels: Vec<&str> = fill_cells_of(&found).iter().map(|c| c.1.as_str()).collect();
+    labels.sort_unstable();
+    assert_eq!(labels, ["Inside Plate", "Inside Plate #2", "Inside Tube", "Inside Tube #2", "Inside Tube, Plate"]);
+    let mut filled = Vec::new();
+    for wanted in ["Inside Plate", "Inside Plate #2"] {
+        let mut d = found.clone();
+        let Kind::BoundaryFill { cells, .. } = &mut d.kind else { panic!() };
+        cells.iter_mut().for_each(|c| c.2 = c.1 == wanted);
+        d.extra.insert("remove_tools".into(), json!(true));
+        let id = apply(&mut app, &d);
+        filled.extend(volumes_of(&app));
+        let again = crate::dialogs::for_feature(&app, id, None).unwrap();
+        let ticked: Vec<&str> = fill_cells_of(&again).iter().filter(|c| c.2).map(|c| c.1.as_str()).collect();
+        assert_eq!(ticked, [wanted]);
+        app.session.execute("edit.undo", &json!({})).unwrap();
+    }
+    filled.sort_by(f64::total_cmp);
+    assert!(filled.len() == 2 && (filled[0] - 800.0).abs() < 1e-3 && (filled[1] - 6112.0).abs() < 1e-3, "{filled:?}");
+}
+
+/// A fill saved before #45599 filled both regions from its one point: Edit Feature ticks both, so
+/// OK loses no material. A point near the bore but in the ring stays in the ring for a newer one.
+#[test]
+fn editing_a_boundary_fill_ticks_the_cells_it_fills() {
+    for (saved_before, want) in [(true, 6912.0), (false, 6112.0)] {
+        let mut app = tube_through_a_plate();
+        // 8.5 mm from the middle: nearer to the plug's middle than to the ring's far side.
+        app.session.execute("solid.boundary_fill", &json!({"tools": ["Tube", "Plate"], "cells": [[8.5, 0, 15]], "remove_tools": true})).unwrap();
+        let id = app.session.doc.features.last().unwrap().id;
+        if saved_before {
+            // The fields a design saved before does not have.
+            let mut old: serde_json::Value = serde_json::from_str(&app.session.doc.to_json()).unwrap();
+            let fill = old["features"].as_array_mut().unwrap().last_mut().unwrap();
+            let kind = if fill.get("kind").is_some() { &mut fill["kind"] } else { fill };
+            assert_eq!(kind["type"], "boundary_fill", "{kind}");
+            for field in ["one_region", "cell_sides"] {
+                kind.as_object_mut().unwrap().remove(field);
+            }
+            app.session = solidcraft_engine_app::session_new(solidcraft_engine::doc::Document::from_json(&old.to_string()).unwrap());
+        }
+        let total = |app: &SolveApp| volumes_of(app).iter().sum::<f64>();
+        assert!((total(&app) - want).abs() < 1e-3, "{:?}", volumes_of(&app));
+        let d = crate::dialogs::for_feature(&app, id, None).unwrap();
+        assert_eq!(fill_cells_of(&d).iter().filter(|c| c.2).count(), if saved_before { 2 } else { 1 });
+        apply(&mut app, &d);
+        assert!((total(&app) - want).abs() < 1e-3, "after OK: {:?}", volumes_of(&app));
+    }
+}
+
+/// The tube has grown over the point that picked the ring: the edit window ticks the ring, which the fill
+/// takes by its distance, not the plug, whose middle is nearer to the point. OK fills the ring again.
+#[test]
+fn editing_a_boundary_fill_ticks_the_region_it_fills_when_a_tool_has_grown_over_its_point() {
+    let mut app = app_with(json!([
+        {"command": "parameters.add", "params": {"name": "W", "expression": "12 mm"}},
+        {"command": "solid.box", "params": {"length": "W", "width": 16, "height": 30, "corner": [-6, -8, 0], "body_name": "Tube"}},
+        {"command": "solid.box", "params": {"length": 10, "width": 10, "height": 30, "corner": [-5, -5, 0], "operation": "cut", "targets": ["Tube"]}},
+        {"command": "solid.box", "params": {"length": 34, "width": 30, "height": 8, "corner": [-17, -15, 11], "operation": "new", "body_name": "Plate"}},
+        {"command": "solid.boundary_fill", "params": {"tools": ["Tube", "Plate"], "cells": [[7, 0, 15]], "remove_tools": true, "name": "F"}}
+    ]));
+    app.run("parameters.change", json!({"name": "W", "expression": "14 mm"})).unwrap();
+    let id = app.session.doc.find_feature("F").unwrap().id;
+    let ring = (34.0 * 30.0 - 14.0 * 16.0) * 8.0;
+    let filled = |app: &SolveApp| {
+        let v = volumes_of(app);
+        assert!(v.len() == 1 && (v[0] - ring).abs() < 1e-3, "{v:?}, not {ring}");
+    };
+    filled(&app);
+    let d = crate::dialogs::for_feature(&app, id, None).unwrap();
+    assert_eq!(fill_cells_of(&d).iter().filter(|c| c.2).count(), 1);
+    apply(&mut app, &d);
+    filled(&app);
+}
+
 #[test]
 fn align_snaps_to_centres_and_edge_middles() {
     let mut app = boxed();
