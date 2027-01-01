@@ -1223,12 +1223,17 @@ fn edges_along(split: &Body, faces: &[usize], fields: &[ToolSide], tol: f64) -> 
             if asked.contains(&a) == asked.contains(&b) {
                 return false;
             }
-            let Some(c) = split.edge_curve(e) else { return false };
-            let [t0, t1] = c.interval();
-            let on = |field: &ToolSide| (0..=4).all(|k| c.point(t0 + (t1 - t0) * f64::from(k) / 4.0).is_some_and(|p| field.holds(p, tol)));
-            fields.iter().any(on)
+            split.edge_curve(e).is_some_and(|c| runs_along(&c, fields, tol))
         })
         .collect()
+}
+
+/// Whether an edge's curve lies along one of the tool's `fields`, within `tol` at its ends and three
+/// points inside.
+fn runs_along(c: &crate::EdgeCurve, fields: &[ToolSide], tol: f64) -> bool {
+    let [t0, t1] = c.interval();
+    let on = |field: &ToolSide| (0..=4).all(|k| c.point(t0 + (t1 - t0) * f64::from(k) / 4.0).is_some_and(|p| field.holds(p, tol)));
+    fields.iter().any(on)
 }
 
 /// A point inside each face of `body` (in its face order), on its surface and inside its trims
@@ -1525,7 +1530,8 @@ fn split_as_given(body: &Body, faces: &[usize], tool: &SplitTool, continued: Con
             .map(|f| f.origins.iter().find_map(|o| if let FaceOrigin::Face { face, .. } = o { Some(*face) } else { None }))
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| failed(NAME, "a face of the result comes from no face of the body"))?;
-        let out = with_split_boundary(out, body, &h)?.with_checked_history(Some(h), &record::counts(&[body]));
+        let fields = || ToolSide::fields(tool, &groups);
+        let out = with_split_boundary(out, body, &h, faces, fields)?.with_checked_history(Some(h), &record::counts(&[body]));
         Ok(Some((out, map, made)))
     })
 }
@@ -1556,35 +1562,92 @@ fn stops_short(tool: &SplitTool, continued: Option<Continuation>) -> KernelError
 /// were split along kept: `body`'s and the split's new edges, remembered so that export and later
 /// rebuilds keep the pieces apart (an authored boundary, never merged back). The same for the
 /// split solidcore makes and for one another kernel made of a body it holds, read through the
-/// body's edge curves, so the held one reads no record.
+/// body's edge curves, so the held one's record isn't read (a face tool's may be). So are the edges the pieces of `faces`,
+/// the faces split, have from before where the tool ran along them ([`lines_along`]; `fields`
+/// makes the tool's sides, asked for only where there may be one).
 ///
 /// # Errors
-/// An edge of the split has no curve.
-pub(crate) fn with_split_boundary(split: Body, body: &Body, h: &History) -> Result<Body> {
+/// A new edge of the split has no curve, or the work was stopped.
+pub(crate) fn with_split_boundary(
+    split: Body,
+    body: &Body,
+    h: &History,
+    faces: &[usize],
+    fields: impl FnOnce() -> Result<Vec<ToolSide>>,
+) -> Result<Body> {
     let mut lines: Vec<Vec<Vec3>> = body.split_lines().map(|l| l.to_vec()).unwrap_or_default();
     lines.extend(new_lines(&split, h)?);
+    lines.extend(lines_along(&split, h, faces, fields)?);
     let mut split = split.with_split_lines(Some(std::sync::Arc::new(lines)));
     split.regularization_protected = true;
     Ok(split)
+}
+
+/// [`with_split_boundary`] of a split another kernel made of `body`'s faces `faces` by `tool`.
+///
+/// # Errors
+/// As [`with_split_boundary`].
+pub(crate) fn with_held_split_boundary(split: Body, body: &Body, h: &History, faces: &[usize], tool: &SplitTool) -> Result<Body> {
+    with_split_boundary(split, body, h, faces, || {
+        ToolSide::fields(tool, &cutters(tool, &reach_of(body), Against::Faces { body, faces, solid: false, apart: None })?)
+    })
 }
 
 /// The edges of `split` that no edge of the body was before (its split lines), as polylines
 /// through their exact points.
 fn new_lines(split: &Body, h: &History) -> Result<Vec<Vec<Vec3>>> {
     let mut out = Vec::new();
-    for (e, prov) in h.edges.iter().enumerate() {
-        if prov.origins.iter().any(|o| matches!(o, EdgeOrigin::Edge { .. })) {
-            continue;
-        }
+    for (e, _) in h.edges.iter().enumerate().filter(|(_, prov)| !prov.origins.iter().any(|o| matches!(o, EdgeOrigin::Edge { .. }))) {
         let c = split.edge_curve(e).ok_or_else(|| failed("split face", format!("edge {e} has no curve")))?;
-        let n = if matches!(c.kind(), crate::EdgeCurveKind::Line) { 1 } else { 64 };
-        let [t0, t1] = c.interval();
-        let pts: Option<Vec<Vec3>> = (0..=n).map(|k| c.point(t0 + (t1 - t0) * k as f64 / n as f64)).collect();
-        if let Some(pts) = pts.filter(|p| p.iter().all(|q| q.is_finite())) {
-            out.push(pts);
+        out.extend(polyline(&c));
+    }
+    Ok(out)
+}
+
+/// The edges of `split` that the body had before and the tool ran along, as [`new_lines`] gives
+/// the new ones: the seam of a round face split right there (#45901). The tool cut nothing at
+/// such an edge, so no new edge says that the faces beside it were parted on purpose. Only an
+/// edge of a piece of `faces` to a face that would else be taken as one with it
+/// ([`crate::offset::with_same_surface`]) is told: any other edge parts its faces by itself.
+fn lines_along(split: &Body, h: &History, faces: &[usize], fields: impl FnOnce() -> Result<Vec<ToolSide>>) -> Result<Vec<Vec<Vec3>>> {
+    let of_split = |o: &FaceOrigin| matches!(o, FaceOrigin::Face { face, .. } if faces.contains(face));
+    let pieces: Vec<usize> = h.faces.iter().enumerate().filter(|(_, f)| f.origins.iter().any(of_split)).map(|(i, _)| i).collect();
+    let joined: std::collections::BTreeSet<usize> = crate::offset::with_same_surface(split, &pieces).into_iter().collect();
+    let topology = split.topology();
+    let mut between: Vec<(usize, usize, usize)> = Vec::new();
+    for (e, _) in h.edges.iter().enumerate().filter(|(_, prov)| prov.origins.iter().any(|o| matches!(o, EdgeOrigin::Edge { .. }))) {
+        let sides = topology.edge_faces(e);
+        let &[a, b] = sides.as_slice() else { continue };
+        if a != b && joined.contains(&a) && joined.contains(&b) && (pieces.contains(&a) || pieces.contains(&b)) {
+            between.push((e, a, b));
+        }
+    }
+    if between.is_empty() {
+        return Ok(Vec::new());
+    }
+    // The split is made: a line that can't be told stays out of the record, and no split fails for it.
+    let fields = match fields() {
+        Ok(fields) => fields,
+        Err(e @ KernelError::Stopped(_)) => return Err(e),
+        Err(_) => return Ok(Vec::new()),
+    };
+    let tol = (split.size() * 1e-6).max(1e-9);
+    let mut out = Vec::new();
+    for (e, a, b) in between {
+        let Some(c) = split.edge_curve(e) else { continue };
+        if runs_along(&c, &fields, tol) && crate::offset::with_same_surface(split, &[a]).contains(&b) {
+            out.extend(polyline(&c));
         }
     }
     Ok(out)
+}
+
+/// An edge's curve as a polyline through its exact points; `None` where one can't be told.
+fn polyline(c: &crate::EdgeCurve) -> Option<Vec<Vec3>> {
+    let n = if matches!(c.kind(), crate::EdgeCurveKind::Line) { 1 } else { 64 };
+    let [t0, t1] = c.interval();
+    let pts: Option<Vec<Vec3>> = (0..=n).map(|k| c.point(t0 + (t1 - t0) * k as f64 / n as f64)).collect();
+    pts.filter(|p| p.iter().all(|q| q.is_finite()))
 }
 
 /// Split a body into the parts on either side of a tool: a plane, another face's surface
@@ -2199,6 +2262,32 @@ mod tests {
         let s2 = split_faces(&s, &tops, &SplitTool::Plane(pl2)).unwrap();
         assert_eq!(s2.face_count(), 9);
         assert_eq!(round_trip_faces(&s2), 9);
+    }
+
+    /// #45901: a cylinder's side split by a plane through its axis is two halves, and each is
+    /// taken alone also where the plane runs along the seam, where the side had an edge already.
+    /// The seam inside a half, which nothing was split along, goes on joining what it parts.
+    #[test]
+    fn a_split_along_the_seam_keeps_the_halves_apart() {
+        use solidcore_record::{Loop2, Region2};
+        // Not `cylinder`, whose seam is at an odd angle: an extruded circle's is at +X.
+        let c = crate::extrude(&Plane::XY, &[Region2 { outer: Loop2::circle(Vec2::ZERO, 10.0), holes: vec![] }], 0.0, 20.0).unwrap().remove(0);
+        let side = c.faces(0.01).unwrap().iter().position(|f| f.plane_normal.is_none()).unwrap();
+        let half = std::f64::consts::PI * 10.0 * 20.0;
+        for (across, normal, faces) in [(Vec3::X, Vec3::Y, 2), (Vec3::Y, Vec3::X, 3)] {
+            let along = Plane::new(Vec3::ZERO, across, Vec3::Z).unwrap();
+            let s = split_faces(&c, &[side], &SplitTool::Plane(along)).unwrap();
+            let all = s.faces(0.01).unwrap();
+            let round: Vec<usize> = (0..all.len()).filter(|i| all[*i].plane_normal.is_none()).collect();
+            assert_eq!(round.len(), faces, "{normal:?}: two halves, and the seam across one of them where the plane leaves it");
+            for &i in &round {
+                let one = crate::with_same_surface(&s, &[i]);
+                let at = all[i].centroid.dot(normal);
+                assert!(one.iter().all(|j| all[*j].centroid.dot(normal) * at > 0.0), "{normal:?}: {i} with {one:?}");
+                let area: f64 = one.iter().map(|j| all[*j].area).sum();
+                assert!(rel(area, half) < 1e-3, "{normal:?}: {area}");
+            }
+        }
     }
 
     #[test]
