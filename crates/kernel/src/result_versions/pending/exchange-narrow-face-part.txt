@@ -1,0 +1,1 @@
+exchange: an imported solid whose face, or a neck or tail of one, is narrower than the tolerance its edges were given, which the check refuses, is read without that part (#45615)

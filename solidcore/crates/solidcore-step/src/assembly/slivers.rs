@@ -26,6 +26,9 @@
 //! (`SmFace` tests #33 and #34, two coincident edges of one face) and every operation on the
 //! body after it. It has no short edges, so it is no chamfer a few µm wide either (that has
 //! four). The faces either side of it meet along the edge kept.
+//!
+//! Faces and parts of faces narrower than what their edges' tolerances were later raised to are
+//! left out of the finished record by [`super::without_narrow_parts`].
 
 use crate::vec::Vec3Geom as _;
 use std::collections::{HashMap, HashSet};
@@ -64,29 +67,29 @@ fn root(parent: &HashMap<u32, u32>, mut v: u32) -> u32 {
 
 /// Two long edges of a sliver made one.
 #[derive(Clone)]
-struct Pair {
+pub(super) struct Pair {
     /// The long edge kept, the one made it, and whether that one runs against it.
-    kept: u32,
-    gone: u32,
-    against: bool,
+    pub(super) kept: u32,
+    pub(super) gone: u32,
+    pub(super) against: bool,
     /// A proved bound on how far apart the two lie (mm), at most `tol`: the kept one's
     /// tolerance covers it.
-    apart: f64,
+    pub(super) apart: f64,
 }
 
 /// What collapsing one sliver face does.
 #[derive(Clone)]
-struct Collapse {
-    face: usize,
+pub(super) struct Collapse {
+    pub(super) face: usize,
     /// The short edges, left out wherever they are used.
-    short: Vec<u32>,
+    pub(super) short: Vec<u32>,
     /// Each vertex merged into another, to its class's representative.
-    merged: HashMap<u32, u32>,
+    pub(super) merged: HashMap<u32, u32>,
     /// Not the shape the collapse was first made for (one pair of long edges): a dot, or several
     /// pairs.
-    wide: bool,
+    pub(super) wide: bool,
     /// The long edges made one, by pairs (none for a dot).
-    pairs: Vec<Pair>,
+    pub(super) pairs: Vec<Pair>,
 }
 
 impl Assembly<'_> {
@@ -131,7 +134,7 @@ impl Assembly<'_> {
     }
 
     /// Faces `gone` out of the assembly, the rest renumbered in `shells`.
-    fn drop_faces(&mut self, gone: &HashSet<usize>, shells: &mut [Vec<(u32, bool)>]) -> R<()> {
+    pub(super) fn drop_faces(&mut self, gone: &HashSet<usize>, shells: &mut [Vec<(u32, bool)>]) -> R<()> {
         if gone.is_empty() {
             return Ok(());
         }
@@ -562,7 +565,7 @@ impl Assembly<'_> {
     /// Collapse a sliver ([`Self::sliver`]): its vertices made one, its short edges left out of
     /// every loop, its long edges made one, and its loop left empty (the face is taken out by
     /// the caller).
-    fn apply(&mut self, c: &Collapse) {
+    pub(super) fn apply(&mut self, c: &Collapse) {
         // Each merged vertex's tolerance covers its representative's, and how far apart they lie.
         for (&v, &r) in &c.merged {
             let (Some(x), Some(y)) = (self.vertices.get(v as usize), self.vertices.get(r as usize)) else { continue };
