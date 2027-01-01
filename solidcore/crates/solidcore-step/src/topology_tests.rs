@@ -6587,6 +6587,35 @@ fn a_solid_with_a_void_and_a_face_left_out_keeps_its_cavity() {
     assert_eq!(s.brep.regions[1], Region { shells: vec![1], void: true });
 }
 
+/// A solid with a void read without all the faces of one of its shells is the other shell alone, still
+/// closed: the shell without a face made the whole read fail (#43736).
+#[test]
+fn a_shell_with_every_face_left_out_is_none() {
+    struct NoTrims;
+    impl Trims for NoTrims {
+        fn trims(&self, _: &TrimFace<'_>) -> std::result::Result<Vec<Vec<Curve2>>, String> {
+            Err("no trims".into())
+        }
+    }
+    let mut w = W::default();
+    let outside = box_faces(&mut w, [0.0; 3], [10.0; 3], BoxStyle::default(), &mut |_, _| Vec::new());
+    let outer = closed_shell(&mut w, &outside);
+    let inside = box_faces(&mut w, [4.0; 3], [6.0; 3], BoxStyle { flip_faces: true, ..Default::default() }, &mut |_, _| Vec::new());
+    let inner = closed_shell(&mut w, &inside);
+    let void = w.add(format!("ORIENTED_CLOSED_SHELL('',*,#{inner},.F.)"));
+    let solid = w.add(format!("BREP_WITH_VOIDS('',#{outer},(#{void}))"));
+    let ex = w.file(&[solid]);
+    // The outer shell alone is an open sheet's, the cavity bounds the void it did.
+    for (kept, left_out, void) in [(&outside, &inside, false), (&inside, &outside, true)] {
+        let s = read_solid_without(&ex, solid, units::Context::default(), &NoTrims, &left_out.iter().copied().collect()).unwrap();
+        solidcore_ops::record_check::validate(&s.brep).unwrap();
+        assert!(s.sheet && !s.enclosing_shell_first);
+        assert_eq!((s.brep.shells.len(), s.brep.faces.len()), (1, 6));
+        assert_eq!(s.face_origin.iter().copied().collect::<HashSet<_>>(), kept.iter().copied().collect());
+        assert_eq!(s.brep.regions.iter().any(|r| r.void), void, "{:?}", s.brep.regions);
+    }
+}
+
 /// Five faces of a cube remain a valid open sheet when its sixth face cannot be read.
 /// The note keeps the shell's id for a listed face that cannot be resolved, and names the face a
 /// readable wrapper stands for.
@@ -6627,6 +6656,76 @@ fn recovery_keeps_faces_when_excluded_face_provenance_is_unreadable() {
         let diagnostic = format!("face #{source} not imported: {reason}");
         assert!(s.notes.iter().any(|n| n.starts_with(&diagnostic)), "case {case}: {:?}", s.notes);
     }
+}
+
+/// The faces that give an edge more than two: of a box, none; with one of its faces written twice,
+/// the copy listed last; with a wall between two of its edges, the wall, on two crowded edges where
+/// each of its neighbours is on one.
+#[test]
+fn faces_that_crowd_an_edge_are_told() {
+    let boxed = || {
+        let mut w = W::default();
+        let faces = box_faces(&mut w, [0.0; 3], [10.0; 3], BoxStyle::default(), &mut |_, _| Vec::new());
+        (w, faces)
+    };
+    let (w, faces) = boxed();
+    let ex = w.file(&[]);
+    // The same entities again, to write more faces on them.
+    let (mut w, _) = boxed();
+    let edges: Vec<Vec<u64>> = faces.iter().map(|f| face_edge_loops(&ex, ex.get(*f).unwrap()).concat()).collect();
+    assert!(faces_crowding_edges(&ex, &faces).is_empty());
+    // Faces of the edges alone: only those are read here.
+    let on = |w: &mut W, edges: &[u64]| {
+        let uses: Vec<u64> = edges.iter().map(|e| w.oe(*e, true)).collect();
+        let bound = w.bound(&uses, true, true);
+        let plane = w.plane([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+        w.face(&[bound], plane, true)
+    };
+    let copy = on(&mut w, &edges[2]);
+    // Two edges with no face between them.
+    let (a, b) = (edges[0][0], edges[1].iter().copied().find(|e| !edges.iter().any(|f| f.contains(&edges[0][0]) && f.contains(e))).unwrap());
+    let wall = on(&mut w, &[a, b]);
+    let ex = w.file(&[]);
+    let with = |more: &[u64]| faces_crowding_edges(&ex, &[&faces[..], more].concat());
+    assert_eq!(with(&[copy]), HashSet::from([copy]));
+    assert_eq!(with(&[wall]), HashSet::from([wall]));
+    assert_eq!(with(&[wall, copy]), HashSet::from([copy, wall]));
+    assert!(faces_lie_on_edges_of(&ex, &[copy, wall], &faces));
+    assert!(!faces_lie_on_edges_of(&ex, &[copy], &faces[..1]));
+}
+
+/// Of a solid whose faces are all there twice, one whole copy stays, though its faces have
+/// different numbers of edges: a prism on nine edges, 0 to 2 below, 3 to 5 above, 6 to 8 upright.
+#[test]
+fn of_a_solid_written_twice_one_whole_copy_stays() {
+    let mut w = W::default();
+    let faces = box_faces(&mut w, [0.0; 3], [10.0; 3], BoxStyle::default(), &mut |_, _| Vec::new());
+    let ex = w.file(&[]);
+    let mut edges: Vec<u64> = faces.iter().flat_map(|f| face_edge_loops(&ex, ex.get(*f).unwrap()).concat()).collect();
+    edges.sort_unstable();
+    edges.dedup();
+    let mut w = W::default();
+    box_faces(&mut w, [0.0; 3], [10.0; 3], BoxStyle::default(), &mut |_, _| Vec::new());
+    let sides: [&[usize]; 5] = [&[0, 1, 2], &[3, 4, 5], &[0, 3, 6, 7], &[1, 4, 7, 8], &[2, 5, 8, 6]];
+    let mut copy = || {
+        sides.map(|side| {
+            let uses: Vec<u64> = side.iter().map(|e| w.oe(edges[*e], true)).collect();
+            let bound = w.bound(&uses, true, true);
+            let plane = w.plane([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+            w.face(&[bound], plane, true)
+        })
+    };
+    let (one, two) = (copy(), copy());
+    let ex = w.file(&[]);
+    assert_eq!(faces_crowding_edges(&ex, &[one, two].concat()), HashSet::from(two));
+    let in_turn: Vec<u64> = one.iter().zip(&two).flat_map(|(a, b)| [*a, *b]).collect();
+    assert_eq!(faces_crowding_edges(&ex, &in_turn), HashSet::from(two));
+    // A side joins the two ends, which share no edge.
+    assert_eq!(pieces_by_edges(&ex, &[one[0], one[1], one[2]]), [one[..3].to_vec()]);
+    assert_eq!(pieces_by_edges(&ex, &[one[1], one[0]]), [[one[1]], [one[0]]]);
+    assert_eq!(pieces_by_edges(&ex, &one), [one.to_vec()]);
+    assert!(faces_on_crowded_edges(&ex, &one).is_empty());
+    assert_eq!(faces_on_crowded_edges(&ex, &[&one[..], &two[..1]].concat()), HashSet::from([one[0], one[2], one[3], one[4], two[0]]));
 }
 
 /// A model that lists one shell 40 times, the shell its one face 50 times: the face is read once

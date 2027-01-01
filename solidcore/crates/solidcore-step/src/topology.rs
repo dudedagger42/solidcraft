@@ -41,7 +41,7 @@
 //! a whole file is bounded (shared shells count each time a solid uses them).
 
 use crate::vec::Vec3Geom as _;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::f64::consts::TAU;
 use std::sync::OnceLock;
 
@@ -511,7 +511,8 @@ pub trait Beside: Sync {
 /// [`read_solid_with`] with the faces `left_out` (file face entities: the ADVANCED_FACE or
 /// FACE_SURFACE, or the ORIENTED_FACE a shell lists) left out of their shells: what is left of a
 /// solid that cannot be read or made whole, its faces still sharing their edges. With any face
-/// left out it is a surface model of open shells (`sheet`), none of them bounding a region.
+/// left out it is a surface model of open shells (`sheet`), none of them bounding a region. A shell
+/// with every face left out is none.
 pub fn read_solid_without(ex: &Exchange, item: u64, context: units::Context, trims: &dyn Trims, left_out: &HashSet<u64>) -> R<Solid> {
     let mut reader = Reader::new(ex, context.units);
     let mut budget = MAX_FILE_FACES;
@@ -534,6 +535,134 @@ pub fn named_face(message: &str) -> Option<u64> {
         let digits = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
         rest.get(..digits)?.parse().ok()
     })
+}
+
+/// Which of `faces` of a solid (as [`FaceRead::face`] names them, in the file's order) to set aside
+/// so that no edge is left with more than two uses: in a solid's boundary two faces meet at an edge,
+/// or one face meets itself at its seam, and a face written twice, or a wall inside the solid, is
+/// one more. First the faces go that have just the edges of an earlier one, most of them with more
+/// than two uses: of a solid written twice, one whole copy stays. Then, one at a time, the face on
+/// the most such edges, of equals one that uses none of its edges twice (a seam is no surplus),
+/// then the one listed last. One there is room for in the end is put back.
+/// Edges are told apart by their EDGE_CURVEs; a POLY_LOOP has none.
+pub fn faces_crowding_edges(ex: &Exchange, faces: &[u64]) -> HashSet<u64> {
+    // How often each face uses each of its edges.
+    let used: Vec<HashMap<u64, usize>> = faces
+        .iter()
+        .map(|face| {
+            let mut used = HashMap::new();
+            for edge in ex.get(*face).into_iter().flat_map(|e| face_edge_loops(ex, e)).flatten() {
+                *used.entry(edge).or_default() += 1;
+            }
+            used
+        })
+        .collect();
+    let mut uses: HashMap<u64, usize> = HashMap::new();
+    let mut on: HashMap<u64, Vec<usize>> = HashMap::new();
+    for (i, used) in used.iter().enumerate() {
+        for (edge, n) in used {
+            *uses.entry(*edge).or_default() += n;
+            on.entry(*edge).or_default().push(i);
+        }
+    }
+    let is_crowded = |uses: &HashMap<u64, usize>, edge: &u64| uses.get(edge).is_some_and(|n| *n > 2);
+    let crowded_on = |uses: &HashMap<u64, usize>, used: &HashMap<u64, usize>| used.keys().filter(|edge| is_crowded(uses, edge)).count();
+    let mut aside: BTreeSet<usize> = BTreeSet::new();
+    let mut seen: HashSet<BTreeSet<u64>> = HashSet::new();
+    let copies: Vec<(usize, &HashMap<u64, usize>)> =
+        used.iter().enumerate().filter(|(_, used)| !seen.insert(used.keys().copied().collect())).collect();
+    for (i, edges) in copies.into_iter().rev() {
+        if 2 * crowded_on(&uses, edges) > edges.len() {
+            aside.insert(i);
+            for (edge, n) in edges {
+                uses.entry(*edge).and_modify(|left| *left -= n);
+            }
+        }
+    }
+    // How many crowded edges each face still in is on, and the same in order.
+    let mut crowded: Vec<usize> = used.iter().enumerate().map(|(i, used)| if aside.contains(&i) { 0 } else { crowded_on(&uses, used) }).collect();
+    let seamless: Vec<bool> = used.iter().map(|used| used.values().all(|n| *n == 1)).collect();
+    let key = |n: usize, i: usize| (n, seamless.get(i).copied().unwrap_or_default(), i);
+    let mut worst: BTreeSet<(usize, bool, usize)> = crowded.iter().enumerate().filter(|(_, n)| **n > 0).map(|(i, n)| key(*n, i)).collect();
+    while let Some((_, _, gone)) = worst.pop_last() {
+        let Some(edges) = used.get(gone) else { continue };
+        aside.insert(gone);
+        for (edge, n) in edges {
+            let was_crowded = is_crowded(&uses, edge);
+            if let Some(left) = uses.get_mut(edge) {
+                *left -= n;
+            }
+            // Two uses are left on it: it counts for none of the faces on it any more.
+            if was_crowded && !is_crowded(&uses, edge) {
+                for i in on.get(edge).into_iter().flatten() {
+                    let Some(n) = crowded.get_mut(*i) else { continue };
+                    if worst.remove(&key(*n, *i)) {
+                        *n -= 1;
+                        if *n > 0 {
+                            worst.insert(key(*n, *i));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    aside.retain(|i| {
+        let Some(edges) = used.get(*i) else { return false };
+        let fits = edges.iter().all(|(edge, n)| uses.get(edge).is_some_and(|left| left + n <= 2));
+        if fits {
+            for (edge, n) in edges {
+                uses.entry(*edge).and_modify(|left| *left += n);
+            }
+        }
+        !fits
+    });
+    aside.into_iter().filter_map(|i| faces.get(i).copied()).collect()
+}
+
+/// Those of `faces` on an edge with more than two uses among them.
+pub fn faces_on_crowded_edges(ex: &Exchange, faces: &[u64]) -> HashSet<u64> {
+    let edges_of = |face: &u64| ex.get(*face).into_iter().flat_map(|e| face_edge_loops(ex, e)).flatten().collect::<Vec<u64>>();
+    let mut uses: HashMap<u64, usize> = HashMap::new();
+    for edge in faces.iter().flat_map(edges_of) {
+        *uses.entry(edge).or_default() += 1;
+    }
+    faces.iter().copied().filter(|face| edges_of(face).iter().any(|edge| uses.get(edge).is_some_and(|n| *n > 2))).collect()
+}
+
+/// `faces` in the pieces that hang together by their edges, the pieces and the faces of each in the
+/// order given.
+pub fn pieces_by_edges(ex: &Exchange, faces: &[u64]) -> Vec<Vec<u64>> {
+    let edges: Vec<Vec<u64>> = faces.iter().map(|face| ex.get(*face).into_iter().flat_map(|e| face_edge_loops(ex, e)).flatten().collect()).collect();
+    let mut on: HashMap<u64, Vec<usize>> = HashMap::new();
+    for (i, edges) in edges.iter().enumerate() {
+        for edge in edges {
+            on.entry(*edge).or_default().push(i);
+        }
+    }
+    let mut left: BTreeSet<usize> = (0..faces.len()).collect();
+    let mut pieces = Vec::new();
+    while let Some(first) = left.pop_first() {
+        let (mut piece, mut todo) = (BTreeSet::from([first]), vec![first]);
+        while let Some(i) = todo.pop() {
+            // Each edge is followed once.
+            for next in edges.get(i).into_iter().flatten().filter_map(|edge| on.remove(edge)).flatten() {
+                if left.remove(&next) {
+                    piece.insert(next);
+                    todo.push(next);
+                }
+            }
+        }
+        pieces.push(piece.into_iter().filter_map(|i| faces.get(i).copied()).collect());
+    }
+    pieces
+}
+
+/// Whether every edge of each of `faces` is an edge of one of `others`, as of a second copy of one
+/// of them or a wall between them are: where the others close, none has a free edge.
+pub fn faces_lie_on_edges_of(ex: &Exchange, faces: &[u64], others: &[u64]) -> bool {
+    let edges_of = |face: &u64| -> Vec<u64> { ex.get(*face).into_iter().flat_map(|e| face_edge_loops(ex, e)).flatten().collect() };
+    let there: HashSet<u64> = others.iter().flat_map(edges_of).collect();
+    faces.iter().map(edges_of).all(|edges| !edges.is_empty() && edges.iter().all(|edge| there.contains(edge)))
 }
 
 /// The faces of solid `item` with more than `most` bounds, each with how many it has; nothing is
@@ -951,6 +1080,9 @@ fn fine_for(shortest: f64, stated: f64) -> Option<f64> {
     (fine < stated).then_some(fine)
 }
 
+/// Why a note says a face was not imported that the caller of [`read_solid_without`] left out.
+pub const LEFT_OUT_ON_PURPOSE: &str = "excluded while recovering the remaining faces";
+
 /// The notes with the faces left out for one reason named together: a part with many narrow
 /// faces says so once, not once for each, so the import's other warnings stay in sight.
 fn one_note_per_reason(notes: Vec<String>) -> Vec<String> {
@@ -1022,12 +1154,19 @@ fn read_at_joined<'a>(
     let (ids, kind) = item_shells(ex, item)?;
     b.chords = std::sync::Arc::new(b.item_chord_arcs(&ids));
     let mut skipped = false;
+    // Whether the first of `shells` is the solid's outer one.
+    let mut outer = true;
     let mut shells = Vec::new();
     let mut expected = Vec::new();
     for s in ids {
         let (faces, any) = b.shell(s, left_out)?;
         skipped |= any;
-        shells.push(faces);
+        // A shell all of whose faces are left out is none.
+        if any && faces.is_empty() {
+            outer &= !shells.is_empty();
+        } else {
+            shells.push(faces);
+        }
         if let Ok((listed, _)) = shell_faces(ex, s) {
             expected.extend(listed.into_iter().map(|f| (f, face_entity(ex, f, 0))));
         }
@@ -1035,7 +1174,7 @@ fn read_at_joined<'a>(
     // Check provenance after all cleanup, including faces deliberately left out by a
     // recovery read. A successful build must never hide a missing source face.
     let solid = b
-        .finish(item, name, shells, if skipped || sheets { Kind::Open { voids: kind == Kind::Voids, outer: true } } else { kind }, joined)
+        .finish(item, name, shells, if skipped || sheets { Kind::Open { voids: kind == Kind::Voids, outer } } else { kind }, joined)
         .and_then(|mut solid| {
             // not doubled facets kept as open surfaces ([`Assembly::finish_exterior_facets`]):
             // each is a shell of its own there, and none encloses the others
@@ -1043,12 +1182,15 @@ fn read_at_joined<'a>(
                 leave_outside_voids(&mut solid)?;
             }
             let imported: HashSet<u64> = solid.face_origin.iter().copied().collect();
+            // Faces a note names already: nearly all of a large solid's can be left out.
+            let mut named: HashSet<String> =
+                solid.notes.iter().filter_map(|n| Some(format!("{} not imported:", n.split_once(" not imported:")?.0))).collect();
             for (listed, resolved) in expected {
                 let (source, reason) = match resolved {
                     Ok(source) if imported.contains(&source) => continue,
                     Ok(source) => {
                         let reason = if left_out.contains(&listed) || left_out.contains(&source) {
-                            "excluded while recovering the remaining faces"
+                            LEFT_OUT_ON_PURPOSE
                         } else {
                             "not retained by shell assembly"
                         };
@@ -1057,8 +1199,9 @@ fn read_at_joined<'a>(
                     Err(error) => (listed, format!("could not resolve listed face: {error}")),
                 };
                 let prefix = format!("face #{source} not imported:");
-                if !solid.notes.iter().any(|note| note.starts_with(&prefix)) {
-                    solid.notes.push(format!("{prefix} {reason}"));
+                let note = format!("{prefix} {reason}");
+                if named.insert(prefix) {
+                    solid.notes.push(note);
                 }
             }
             solid.notes = one_note_per_reason(std::mem::take(&mut solid.notes));
@@ -3623,21 +3766,26 @@ fn carried_to_vertices(curve: &BCurve, interval: [f64; 2], ends: [Vec3; 2], stat
     Some(Carried { curve, interval, gap: widest })
 }
 
+/// What [`carried_note`] says of the edges it counts.
+pub const CARRIED_ON: &str = "B-spline edges that stop short of a vertex carried on straight to it";
+
 /// The note that splines were carried on to their vertices: `carried` holds each one's
 /// EDGE_CURVE and the gap it closed (mm), an edge read for several faces counted once. `None`
 /// where there is none.
 pub fn carried_note(carried: &[(u64, f64)]) -> Option<String> {
     let edges: HashSet<u64> = carried.iter().map(|c| c.0).collect();
     let widest = carried.iter().fold(0.0f64, |w, c| w.max(c.1));
-    (!edges.is_empty())
-        .then(|| format!("{} B-spline edges that stop short of a vertex carried on straight to it (up to {widest:.3e} mm)", edges.len()))
+    (!edges.is_empty()).then(|| format!("{} {CARRIED_ON} (up to {widest:.3e} mm)", edges.len()))
 }
+
+/// What [`chords_note`] says of the edges it counts.
+pub const CHORDS_READ: &str = "straight edges across a cylinder read as the arcs they are the chords of";
 
 /// The note that edges written as an arc's chord were read as the arc: `chords` holds the
 /// EDGE_CURVE of each, one read for several faces counted once. `None` where there is none.
 pub fn chords_note(chords: &[u64]) -> Option<String> {
     let edges: HashSet<u64> = chords.iter().copied().collect();
-    (!edges.is_empty()).then(|| format!("{} straight edges across a cylinder read as the arcs they are the chords of", edges.len()))
+    (!edges.is_empty()).then(|| format!("{} {CHORDS_READ}", edges.len()))
 }
 
 /// The STEP placement of a record frame: its axis x × y.
