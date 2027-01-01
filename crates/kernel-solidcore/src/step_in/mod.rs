@@ -131,6 +131,36 @@ fn settled(mut imp: StepImport) -> Result<StepImport> {
     Ok(imp)
 }
 
+/// `imp` without the note on free curves, for a caller that knows its curves are no loss: the
+/// STEP text a FreeCAD file was restated as holds every curve no edge owns, though an object
+/// drawn in FreeCAD is made of edges. Later reads of the same text (the timeline's) take the copy.
+/// So would an import of a STEP file with that very text; such a file can only be the kept text of
+/// a FreeCAD import, whose curves are no more drawn than they were there.
+pub fn step_import_without_free_curve_note(imp: Arc<StepImport>) -> Arc<StepImport> {
+    if !imp.warnings.iter().any(|w| free_curves::is_curve_note(w)) {
+        return imp;
+    }
+    let mut own = (*imp).clone();
+    own.warnings.retain(|w| !free_curves::is_curve_note(w));
+    own.report.issues.retain(|i| !free_curves::is_curve_note(&i.detail));
+    let own = Arc::new(own);
+    if let Ok(mut cache) = RECENT.lock() {
+        for recent in cache.iter_mut().filter(|r| std::ptr::eq(r.import.as_ptr(), Arc::as_ptr(&imp))) {
+            recent.import = Arc::downgrade(&own);
+            if recent._small.is_some() {
+                recent._small = Some(own.clone());
+            }
+        }
+    }
+    own
+}
+
+/// Whether a warning of a STEP import is the note on loose edges, for a caller that names what was
+/// left out itself.
+pub fn step_is_loose_edge_note(warning: &str) -> bool {
+    free_curves::is_edge_note(warning)
+}
+
 /// What an import made of the file's parts, and its warnings by kind and part (kernel-api's),
 /// with SMLib's check of the parts ([`ImportChecks`]), which may still be running after the
 /// import ([`step_import_shared`]).
@@ -2263,6 +2293,22 @@ impl Reader {
         label(1).or_else(|| label(0).filter(|id| !generated_usage_id(id))).map(|name| self.kept_name(name))
     }
 
+    /// The product's name for representation `rep`: of the product that lists it (`owners`), else
+    /// of one that lists a representation linked to it. `None` when that product is more than
+    /// edges and curves (it holds a solid or surface, or places parts): its name is the whole
+    /// part's, and would say that the part was left out.
+    fn rep_product_name(&self, owners: &HashMap<u64, u64>, rep: u64) -> Option<String> {
+        let pd = self.rep_closure(&[rep]).into_iter().find_map(|r| owners.get(&r).copied())?;
+        if self.children.contains_key(&pd) {
+            return None;
+        }
+        let mut items = self.rep_closure(self.pd_reps.get(&pd)?).into_iter().filter_map(|r| self.reps.get(&r)).flat_map(|(items, _)| items);
+        if !items.all(|&item| free_curves::draws_only_curves(&self.ex, item)) {
+            return None;
+        }
+        self.given_product_name(pd)
+    }
+
     fn product_name(&self, pd: u64) -> String {
         self.given_product_name(pd).unwrap_or_else(|| "Import".into())
     }
@@ -3580,10 +3626,20 @@ impl LiveReading {
                 Vec::new()
             }
         };
-        // Curves on their own are left out: the import takes solids and surfaces only.
-        let free = free_curves::find(&ex, rd.reps.values().map(|(items, _)| items.as_slice()));
-        let note = free.as_ref().map(|free| format!("{} not imported: curves that belong to no face or edge can't be imported yet", free.counted()));
-        if let Some(note) = &note {
+        // Curves and edges on their own are left out: the import takes solids and surfaces only.
+        let mut owners: HashMap<u64, u64> = HashMap::new(); // representation → the first product listing it
+        for (&pd, reps) in &rd.pd_reps {
+            for &rep in reps {
+                let owner = owners.entry(rep).or_insert(pd);
+                *owner = (*owner).min(pd);
+            }
+        }
+        let mut named: HashMap<u64, Option<String>> = HashMap::new(); // representation → its name
+        let left = free_curves::find(&ex, rd.reps.iter().map(|(id, (items, _))| (*id, items.as_slice())), &rd.invisible, |rep| {
+            named.entry(rep).or_insert_with(|| rd.rep_product_name(&owners, rep)).clone()
+        });
+        let notes = left.notes();
+        for note in &notes {
             rd.warn(note.clone());
         }
         if rd.name_cut.load(Ordering::Relaxed) {
@@ -3628,12 +3684,11 @@ impl LiveReading {
                 .filter(|issue| matches!(issue.kind, IssueKind::NotImported | IssueKind::Refused))
                 .map(|issue| issue.detail.as_str())
                 .collect();
-            let only_curves = free.filter(|free| free.only && rd.plan.is_empty());
-            let why = if let Some(free) = only_curves {
-                format!("the file holds only free curves, which can't be imported yet: {}", free.counted())
+            let why = if let Some(why) = left.refusal().filter(|_| rd.plan.is_empty()) {
+                why
             } else if failures.is_empty() {
-                // The note on free curves is not why nothing was built.
-                warnings.into_iter().find(|w| note.as_ref() != Some(w)).unwrap_or_else(|| "the file has no solids".into())
+                // The notes on what is left out are not why nothing was built.
+                warnings.into_iter().find(|w| !notes.contains(w)).unwrap_or_else(|| "the file has no solids".into())
             } else {
                 failures.join("; ")
             };
