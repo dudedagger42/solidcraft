@@ -133,14 +133,30 @@ pub(crate) fn outside_count(outside: &Value) -> usize {
     distinct(outside.as_array().into_iter().flatten().map(|finding| finding["object"].to_string()))
 }
 
+/// How many objects are missing from what was written, when any are, and then `status`: a deferred
+/// drawing hasn't drawn them since its file was opened, until it is updated (#45741).
+pub(crate) fn with_missing(status: String, missing: usize) -> String {
+    match missing {
+        0 => status,
+        count => tr!("drawing_export.objects_missing", status = &status, count = &count.to_string()),
+    }
+}
+
+/// How many objects `reply`, a `drawing.export` or `drawing.print` reply, lists as missing.
+pub(crate) fn missing_count(reply: &Value) -> usize {
+    reply["not_drawn"].as_array().map_or(0, Vec::len)
+}
+
 /// The status once an export is written to `path`, with `reply` what the command answered: where it
-/// is, and how many objects lie outside the sheet when any do. The file is written either way.
+/// is, how many objects lie outside the sheet and how many are missing, when any do or are.
+/// The file is written either way.
 pub(crate) fn saved_status(path: &str, reply: &Value) -> String {
-    match outside_count(&reply["outside_sheet"]) {
+    let saved = match outside_count(&reply["outside_sheet"]) {
         0 => tr!("ui.saved_to", path = path),
         1 => tr!("ui.drawing_export.saved_outside_one", path = path),
         count => tr!("ui.drawing_export.saved_outside_other", path = path, count = &count.to_string()),
-    }
+    };
+    with_missing(saved, missing_count(reply))
 }
 
 /// Ask where to write it, then write it in the background.
@@ -563,6 +579,17 @@ pub(super) mod tests {
         let said = h.app.status.as_ref().map(|s| s.0.clone()).unwrap_or_default();
         assert_eq!(said, solidcraft_ui_text::format(key, &[("path", &path), ("count", &count.to_string())]));
         assert!(said.contains(&path) && said.contains(&count.to_string()), "{said}");
+    }
+
+    /// The status says first how many objects are missing from the file (#45741).
+    #[test]
+    fn an_export_says_how_many_objects_are_missing() {
+        let saved = tr!("ui.saved_to", path = "sheet.pdf");
+        let status = |reply: Value| saved_status("sheet.pdf", &reply);
+        assert_eq!(status(json!({"path": "sheet.pdf"})), saved);
+        let said = status(json!({"path": "sheet.pdf", "not_drawn": ["a", "b"]}));
+        assert_eq!(said, tr!("drawing_export.objects_missing", status = &saved, count = "2"));
+        assert!(said.ends_with(&saved) && said.contains('2'), "{said}");
     }
 
     /// An object listed twice is counted once, and a reply without the list counts none.

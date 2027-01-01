@@ -582,6 +582,24 @@ impl SheetScene {
         self.drawn.iter().flat_map(|(state, owners)| owners.bodies.iter().map(move |shown| (state, shown)))
     }
 
+    /// What is out of date and was never drawn here, so the scene has nothing of it: a deferred
+    /// drawing's views, what is on them, its sketches and fills after its file is opened, or one added
+    /// since its last [`update`] (#45741). What is known not to draw, with its reason, isn't listed.
+    pub fn not_drawn(&self) -> Vec<u64> {
+        if self.out_of_date.is_empty() {
+            return Vec::new();
+        }
+        // By their states, not the scene's groups: the cutting line or circle of a section or detail
+        // view is drawn on its parent under the view's own id.
+        let mut known: BTreeSet<u64> = self.views.iter().map(|state| state.view).collect();
+        known.extend(self.dimensions.iter().map(|state| state.dimension));
+        known.extend(self.notes.iter().map(|state| state.note));
+        known.extend(self.balloons.iter().map(|state| state.balloon));
+        known.extend(self.sketches.iter().map(|state| state.sketch));
+        known.extend(self.fills.iter().map(|state| state.fill));
+        self.out_of_date.iter().map(|(id, _)| *id).filter(|id| !known.contains(id)).collect()
+    }
+
     /// Only views whose pictures were accepted into this scene, with the model
     /// and body choices that drew them, even while the drawing is deferred.
     pub(crate) fn picture_sources(&self) -> impl Iterator<Item = (&PictureSource, &Arc<ModelState>, &[Shown])> {

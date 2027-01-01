@@ -79,7 +79,7 @@ pub(crate) fn start(app: &mut SolveApp) {
         (Ok(printed), Some(open)) => match open(&name, "application/pdf", &printed.bytes) {
             Ok(()) => {
                 let objects = printed.outside_sheet.iter().map(|finding| (finding.object.kind, &finding.object.id));
-                app.set_status(opened_status(super::export::distinct(objects)), false);
+                app.set_status(opened_status(super::export::distinct(objects), printed.not_drawn.len()), false);
             }
             Err(e) => app.set_status(format!("{}: {e}", tr!("ui.drawing_print.failed")), true),
         },
@@ -88,14 +88,15 @@ pub(crate) fn start(app: &mut SolveApp) {
     }
 }
 
-/// The status once the PDF is open in a viewer: to print it at actual size, and how many objects
-/// lie outside the sheet (`outside`) when any do.
-fn opened_status(outside: usize) -> String {
-    match outside {
+/// The status once the PDF is open in a viewer: to print it at actual size, how many objects lie
+/// outside the sheet (`outside`) and how many are `missing`, when any do or are.
+fn opened_status(outside: usize, missing: usize) -> String {
+    let opened: String = match outside {
         0 => tr!("ui.drawing_print.opened").into(),
         1 => tr!("ui.drawing_print.opened_outside_one").into(),
         count => tr!("ui.drawing_print.opened_outside_other", count = &count.to_string()),
-    }
+    };
+    super::export::with_missing(opened, missing)
 }
 
 /// The PDF at `path` is written, with `reply` what `drawing.print` answered: opens it in the default
@@ -107,7 +108,10 @@ pub(crate) fn written(app: &mut SolveApp, path: &str, reply: &serde_json::Value)
         None => Err(tr!("ui.drawing_print.unavailable").into()),
     };
     match opened {
-        Ok(()) => app.set_status(opened_status(super::export::outside_count(&reply["outside_sheet"])), false),
+        Ok(()) => {
+            let (outside, missing) = (super::export::outside_count(&reply["outside_sheet"]), super::export::missing_count(reply));
+            app.set_status(opened_status(outside, missing), false);
+        }
         Err(e) => app.set_localized_status(tr!("ui.drawing_print.not_opened", path = path, reason = &crate::i18n::tr_diagnostic(&e)), true),
     }
 }
@@ -207,6 +211,38 @@ mod tests {
             if desktop {
                 let _ = std::fs::remove_file(&paths[0]);
                 let _ = std::fs::remove_dir(std::path::Path::new(&paths[0]).parent().unwrap());
+            }
+        }
+    }
+
+    /// A deferred drawing not updated since it was opened prints without its view: the status says one
+    /// object is missing, on the desktop and in a browser (#45741).
+    #[test]
+    fn print_says_how_many_objects_are_missing() {
+        for desktop in [true, false] {
+            let mut h = Harness::new();
+            drawing_open(&mut h);
+            h.app.run("drawing.view.base", json!({"sheet": "Sheet 1", "scale": "1:1"})).unwrap();
+            h.app.run("drawing.set", json!({"updates": "deferred"})).unwrap();
+            let opened = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+            let seen = opened.clone();
+            if desktop {
+                h.app.services.open_path = Some(Box::new(move |path| {
+                    seen.lock().unwrap().push(path.to_string());
+                    Ok(())
+                }));
+            } else {
+                h.app.services.open_path = None;
+                h.app.services.open_bytes = Some(Box::new(|_, _, _| Ok(())));
+            }
+            start(&mut h.app);
+            wait(&mut h);
+            let said = h.app.status.as_ref().map(|s| s.0.clone()).unwrap_or_default();
+            assert_eq!(said, super::super::export::with_missing(tr!("ui.drawing_print.opened").into(), 1), "desktop {desktop}");
+            assert!(said.contains('1') && said.ends_with(tr!("ui.drawing_print.opened")), "desktop {desktop}: {said}");
+            for path in opened.lock().unwrap().iter() {
+                let _ = std::fs::remove_file(path);
+                let _ = std::fs::remove_dir(std::path::Path::new(path).parent().unwrap());
             }
         }
     }

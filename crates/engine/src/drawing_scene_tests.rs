@@ -3129,6 +3129,62 @@ fn a_reopened_held_drawing_exports_the_same_from_a_scratch_copy_before_its_sheet
     assert_eq!((&there["svg"], &there["out_of_date"]), (&here["svg"], &here["out_of_date"]));
 }
 
+/// #45741: a deferred drawing's last lines aren't saved, so the first export after its file is opened
+/// has none of its views, their dimensions or its sketches: the reply names them, a print's too, and
+/// the check says the sheet doesn't show them, until the drawing is updated.
+#[test]
+fn an_export_names_what_a_deferred_drawing_opened_from_its_file_has_not_drawn() {
+    let (mut s, sheet, [front, top]) = front_and_top();
+    let dimension = front_edge(&mut s, front);
+    let made = run(&mut s, "drawing.sketch.create", json!({"owner": ids::encode(sheet)}));
+    let sketch = ids::decode(made["sketch"].as_str().unwrap()).unwrap();
+    run(&mut s, "sketch.line", json!({"points": [[15, 10], [55, 10]], "infer": false}));
+    run(&mut s, "sketch.finish", json!({}));
+    let drawing = s.open_drawing.unwrap();
+    let svg = json!({"sheet": ids::encode(sheet), "format": "svg"});
+    run(&mut s, "drawing.set", json!({"updates": "deferred"}));
+    run(&mut s, "drawing.update", json!({}));
+    let first = run(&mut s, "drawing.export", svg.clone());
+    assert!(first.get("not_drawn").is_none(), "everything is drawn: {first}");
+
+    let mut opened = reopened(&mut s, drawing, "deferred.sc");
+    let mut all: Vec<String> = [front, top, dimension, sketch].map(ids::encode).into();
+    all.sort();
+    let named = |reply: &Value| {
+        let mut named: Vec<String> = serde_json::from_value(reply["not_drawn"].clone()).unwrap();
+        named.sort();
+        named
+    };
+    // The copy the window's export runs on says so too.
+    assert_eq!(named(&opened.scratch_as_shown().execute("drawing.export", &svg).unwrap()), all);
+    assert_eq!(named(&run(&mut opened, "drawing.export", svg.clone())), all);
+    let mut printed = crate::print_pdf(&mut opened).unwrap().not_drawn;
+    printed.sort();
+    assert_eq!(printed, all);
+    let why = |s: &mut Session| {
+        let checked = run(s, "drawing.check", json!({}));
+        let findings = checked["findings"].as_array().unwrap();
+        findings.iter().find(|f| f["kind"] == "out_of_date" && f["object"]["id"] == ids::encode(front)).map(|f| f["why"].to_string())
+    };
+    assert!(why(&mut opened).unwrap().contains("doesn't show it"));
+
+    run(&mut opened, "drawing.update", json!({}));
+    let after = run(&mut opened, "drawing.export", svg.clone());
+    assert!(after.get("not_drawn").is_none() && after.get("out_of_date").is_none(), "updated: {after}");
+
+    // Held again by a change of the model, it has its last lines: out of date, not missing.
+    let block = opened.doc.features[0].id;
+    run(&mut opened, "timeline.edit", json!({"feature": block.to_string(), "set": {"height": 40}}));
+    let held = run(&mut opened, "drawing.export", svg);
+    assert!(held.get("not_drawn").is_none() && held["out_of_date"].as_array().is_some_and(|l| l.len() > 1), "held: {held}");
+    assert!(why(&mut opened).unwrap().contains("as it last was"));
+
+    // A section added now has nothing to show, though its cutting line is on the front view.
+    let section = add_full_section(&mut opened, front, 50.0);
+    let export = json!({"sheet": ids::encode(sheet), "format": "svg"});
+    assert_eq!(run(&mut opened, "drawing.export", export)["not_drawn"], json!([ids::encode(section)]));
+}
+
 /// `drawing.update` on a drawing that follows the model changes nothing, and draws nothing itself.
 #[test]
 fn updating_an_automatic_drawing_changes_nothing() {
