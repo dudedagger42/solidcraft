@@ -574,7 +574,7 @@ fn editing_a_roots_hole_keeps_its_to_object_while_a_second_placement_is_active()
     let id = h.app.run("solid.hole", json!({"sketch": "Spot", "to": [40, 15, 5], "diameter": 6})).unwrap()["feature"].as_u64().unwrap();
     // 3 mm lower, so a point read at the wrong placement changes the depth.
     let second = h.app.run("occurrence.copy", json!({"component": "Plate", "translate": [100, 0, -3]})).unwrap()["occurrence"].clone();
-    h.app.run("component.activate", json!({"occurrence": second})).unwrap();
+    h.app.run("component.activate", json!({"component": "Plate", "occurrence": second})).unwrap();
     h.settle();
     let to = |h: &Harness| match &h.app.session.doc.feature(id).unwrap().kind {
         FeatureKind::Hole { to: Some(to), .. } => to.0,
