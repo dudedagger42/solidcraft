@@ -3639,6 +3639,105 @@ fn a_hole_along_the_sheet_across_a_notch_takes_both_sides_of_it() {
     lost(&s, before, PI * 4.0 * 60.0 / 15f64.to_radians().det_cos(), "across the notch");
 }
 
+/// The plate of these tests with a notch x 30 to 40, down to y = 10.
+fn notched_plate() -> Session {
+    thick_plate(&json!([[0, 0], [70, 0], [70, 50], [40, 50], [40, 10], [30, 10], [30, 50], [0, 50]]))
+}
+
+/// A rectangle from `p0` to `p1` on XY, joined to the plate by a 8 mm extrude or by a tab.
+fn add_to_plate(s: &mut Session, p0: [f64; 2], p1: [f64; 2], tab: bool) {
+    run(s, "sketch.create", json!({"plane": "XY", "name": "Fill"}));
+    run(s, "sketch.rectangle.two_point", json!({"p0": p0, "p1": p1}));
+    run(s, "sketch.finish", json!({}));
+    if tab {
+        run(s, "sheet.tab", json!({"sketch": "Fill"}));
+    } else {
+        run(s, "solid.extrude", json!({"sketch": "Fill", "distance": 8, "operation": "join"}));
+    }
+}
+
+/// #46487: what is put into a notch after a hole was drilled across it is whole, by an extrude or a
+/// tab: the hole keeps its 30 mm on either side, π 4 · 60 of the 28000 mm³ plate, less what is left of
+/// the notch. Folded, unfolded, folded again and opened again.
+#[test]
+fn what_fills_a_notch_after_a_hole_crossed_it_is_not_drilled() {
+    for tab in [false, true] {
+        for (p0, p1, open) in [([30.0, 10.0], [40.0, 50.0], 0.0), ([30.0, 10.0], [35.0, 50.0], 1600.0)] {
+            let mut s = notched_plate();
+            hole_along(&mut s, 0.0, 4.0, None);
+            add_to_plate(&mut s, p0, p1, tab);
+            let what = format!("tab {tab}, to x = {}", p1[0]);
+            let whole = 28000.0 - open;
+            lost(&s, whole, PI * 4.0 * 60.0, &what);
+            assert_eq!(s.model.state().surface_sheets[0].bores.len(), 2, "{what}: one bore on either side");
+            run(&mut s, "sheet.unfold", json!({}));
+            lost(&s, whole, PI * 4.0 * 60.0, &format!("{what}, unfolded"));
+            run(&mut s, "sheet.refold", json!({}));
+            lost(&s, whole, PI * 4.0 * 60.0, &format!("{what}, refolded"));
+            let again = Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap());
+            lost(&again, whole, PI * 4.0 * 60.0, &format!("{what}, opened again"));
+        }
+    }
+}
+
+/// A blind hole starts a little before the rim it is drilled into: what is joined to that rim later
+/// is whole there too. 12 deep from the notch's side x = 40, and 18 deep from the plate's rim x = 0.
+#[test]
+fn what_is_joined_to_the_rim_a_blind_hole_starts_from_is_not_drilled() {
+    for tab in [false, true] {
+        let mut s = notched_plate();
+        run(&mut s, "solid.hole", json!({"position": [40, 26, 4], "direction": [1, 0, 0], "diameter": 4, "depth": 12}));
+        add_to_plate(&mut s, [30.0, 10.0], [40.0, 50.0], tab);
+        lost(&s, 28000.0, PI * 4.0 * 12.0, "from the notch's side");
+        // Over the whole rim, and from the hole's axis up: over half its width.
+        for (from, whole) in [(0.0, 32000.0), (26.0, 29920.0)] {
+            let mut s = plate_70_by_50();
+            hole_along(&mut s, 0.0, 4.0, Some(18.0));
+            add_to_plate(&mut s, [-10.0, from], [0.0, 50.0], tab);
+            lost(&s, whole, PI * 4.0 * 18.0, &format!("from the plate's rim, y = {from}"));
+            assert_eq!(s.model.state().surface_sheets[0].bores.len(), 1);
+            run(&mut s, "sheet.flat_pattern", json!({}));
+        }
+    }
+}
+
+/// Across a notch at 15°, or with a piece that covers half the hole's width, no straight bores say
+/// what is left of the hole. An extrude joins the body itself, which is right; a tab is refused and
+/// changes nothing.
+#[test]
+fn what_no_bore_can_say_is_joined_to_the_body_or_refused() {
+    let slanted = 60.0 / 15f64.to_radians().det_cos();
+    for (degrees, from, open, length) in [(15.0, 10.0, 0.0, slanted), (0.0, 26.0, 1280.0, 60.0)] {
+        let mut s = notched_plate();
+        hole_along(&mut s, degrees, 4.0, None);
+        add_to_plate(&mut s, [30.0, from], [40.0, 50.0], false);
+        lost(&s, 28000.0 - open, PI * 4.0 * length, &format!("{degrees}° from y = {from}"));
+
+        let mut s = notched_plate();
+        hole_along(&mut s, degrees, 4.0, None);
+        let before = exact_volume(&s);
+        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Fill"}));
+        run(&mut s, "sketch.rectangle.two_point", json!({"p0": [30, from], "p1": [40, 50]}));
+        run(&mut s, "sketch.finish", json!({}));
+        let said = s.execute("sheet.tab", &json!({"sketch": "Fill"})).unwrap_err().to_string();
+        assert!(said.contains("a hole along the sheet"), "{said}");
+        assert!((exact_volume(&s) - before).abs() < 1e-6);
+    }
+}
+
+/// What fills the notch clear of the hole leaves it the one bore it was.
+#[test]
+fn what_is_joined_beside_a_hole_along_the_sheet_leaves_its_bore() {
+    for tab in [false, true] {
+        let mut s = notched_plate();
+        hole_along(&mut s, 0.0, 4.0, None);
+        let bores = s.model.state().surface_sheets[0].bores.clone();
+        add_to_plate(&mut s, [30.0, 32.0], [40.0, 50.0], tab);
+        lost(&s, 28000.0 - 1760.0, PI * 4.0 * 60.0, "beside the hole");
+        assert_eq!(s.model.state().surface_sheets[0].bores, bores);
+    }
+}
+
 /// A plate that ends in a half round of radius 25 about (50, 25), and a hole through it along y = 40,
 /// 15 off the round's middle: a side `v` off its axis is 50 + √(25² − (15 + v)²) long, its slice of
 /// the drill 2 √(4 − v²) high. With v = 2 sin θ the volume is the integral of 8 cos² θ times that
