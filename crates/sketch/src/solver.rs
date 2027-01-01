@@ -3670,6 +3670,14 @@ pub fn side_flips_from_stored(solved: &Sketch, stored: &Sketch) -> Vec<String> {
     flips(solved, stored, Turned::Sides, 0.0)
 }
 
+/// The dimensions and tangencies, by id, whose point or round `solved` has on the other side of its
+/// line than `stored` (the same sketch before the edit). A line that came end for end, or turned more
+/// than square, is not told from one that was crossed, so only a level or upright one counts then, by
+/// its side along the axis. Empty when the two sketches are not the same entities.
+pub fn crossed_lines(solved: &Sketch, stored: &Sketch) -> Vec<String> {
+    flips(solved, stored, Turned::Crossed, 0.0)
+}
+
 /// Which orientations [`flips`] compares.
 #[derive(Clone, Copy, PartialEq)]
 enum Turned {
@@ -3680,6 +3688,8 @@ enum Turned {
     Both,
     /// Both, and the sides of level and upright lines along the axes ([`level_sides`]).
     WithAxes,
+    /// Only the sides of lines ([`crossed_lines`]).
+    Crossed,
 }
 
 /// [`flips_from_stored`] of the orientations `which` names; a sense is no reference for a line
@@ -3700,12 +3710,19 @@ fn flips(solved: &Sketch, stored: &Sketch, which: Turned, reach: f64) -> Vec<Str
     let now = State { sk: solved, lay: &lay_now, x: &x_now };
     let (blocks, _) = build_blocks(stored, &lay_before, &points_on_curves(stored));
     let mut checked = orients(&before, &blocks);
-    let across = if which == Turned::WithAxes { level_sides(&before, &now, &blocks, &checked, reach) } else { Vec::new() };
+    let across = if matches!(which, Turned::WithAxes | Turned::Crossed) { level_sides(&before, &now, &blocks, &checked, reach) } else { Vec::new() };
     if which == Turned::Senses {
         checked.clear();
     }
+    if which == Turned::Crossed {
+        let way = |s: &State, l: usize| {
+            let (a, b) = s.line(l);
+            b - a
+        };
+        checked.retain(|(o, _)| matches!(*o, Orient::OfLine(_, l, _) if cad_geom::sketch::along(way(&before, l), way(&now, l)) > 0.0));
+    }
     checked.extend(across);
-    if which != Turned::Sides {
+    if !matches!(which, Turned::Sides | Turned::Crossed) {
         checked.extend(senses(&before, &now, &blocks, reach));
     }
     let mut out: Vec<String> = Vec::new();
@@ -3840,9 +3857,14 @@ fn walk_links(
         })
         .map(|(i, _)| i)
         .collect();
-    // Linked circles keep their radius as a constant: it is walked with the points.
+    // Linked circles, and those an offset keeps at its distance, have their radius as a constant: it
+    // is walked with the points.
     let radius = |i: usize, c: &crate::model::Curve| match c.kind {
-        CurveKind::Circle { r, .. } | CurveKind::Ellipse { r, .. } if c.link.is_some() && !sk.is_closed_group_text_curve(i) => Some(r),
+        CurveKind::Circle { r, .. } | CurveKind::Ellipse { r, .. }
+            if c.link.is_some() && !sk.is_closed_group_text_curve(i) || sk.offset_circle_follows_source(i) =>
+        {
+            Some(r)
+        }
         _ => None,
     };
     let radii: Vec<(usize, f64, f64)> = sk

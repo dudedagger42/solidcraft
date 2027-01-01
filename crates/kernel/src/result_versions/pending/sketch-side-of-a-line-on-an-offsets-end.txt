@@ -1,0 +1,1 @@
+sketch: a point keeps its side of a line that hangs on the end of an offset when the offset moves past it (#46006)
