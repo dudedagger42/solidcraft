@@ -41,7 +41,8 @@ impl Window {
 
     /// One frame of SolidCraft's window, as its shell runs it.
     fn frame(&mut self, events: Vec<Event>) -> Outcome {
-        self.time += 0.05;
+        // The harness runs frames of its own, so the clock may be further on. It never goes back.
+        self.time = self.time.max(self.h.ctx.input(|i| i.time)) + 0.05;
         let mut raw = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(SIZE[0] as f32, SIZE[1] as f32))),
             max_texture_side: Some(8192),
