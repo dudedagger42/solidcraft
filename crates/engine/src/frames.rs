@@ -1111,7 +1111,7 @@ impl Mapper<'_> {
     /// that placement, so the body is taken there too: in a part placed twice, `Block` and `XY` belong
     /// together whichever placement is active, although `Block` is also the name the first one is shown by.
     fn active_body_frame(&self, body: Option<&str>) -> Option<Mat> {
-        if !self.by_name {
+        if !self.by_name || self.f.active.len() == 4 {
             return None;
         }
         let body = body?;

@@ -2671,6 +2671,7 @@ pub(crate) fn extra_on_body(s: &solidcraft_engine::Session, extra: &Map<String, 
     let Some(shown) = out.remove(SHOWN_ON) else { return out };
     if let (Some(on), Some(body)) = (shown.get("body").and_then(Value::as_str), body)
         && on != body
+        && out.is_empty()
         && !placed_alike(s, on, body)
     {
         for (key, v) in shown.get("values").and_then(Value::as_object).into_iter().flatten() {
