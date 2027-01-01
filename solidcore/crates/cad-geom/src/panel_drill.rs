@@ -426,6 +426,91 @@ pub fn bore_left(
     Some(left)
 }
 
+/// What is left of a bore along a panel once bends are put on the panel: it is in the panel's own metal,
+/// and not in a bend that starts at a rim it comes out of. Its parts in order, none where a bend took
+/// all the metal it was in; the bore as it was where no bend starts within its width. An end past the
+/// panel with none of `starts` on that side stays: a bore runs on so in metal folded up before.
+///
+/// Lengths are along the bore: `bore` its two ends, the lower first; `metal` where its axis runs in the
+/// panel's material, `rims` the outline of that within the bore's width ([`stretches_in_band`]), and
+/// `starts` the lines the bends start at, as far as they lie in it. At a bend that starts square to the
+/// bore a part ends on that line; at a slant, `hair` past where its whole width is out, for
+/// [`ground_past_rim`] to give back what the bend has of it.
+pub fn bore_between_bends(
+    bore: (f64, f64),
+    metal: &[(f64, f64)],
+    rims: &[BandStretch],
+    starts: &[BandStretch],
+    hair: f64,
+) -> Vec<(f64, f64)> {
+    if starts.is_empty() {
+        return vec![bore];
+    }
+    // The runs of the panel's metal within the bore's width: where its axis is in it, and where a rim
+    // at a slant leaves part of the width in it.
+    let mut cells: Vec<(f64, f64)> = metal
+        .iter()
+        .copied()
+        .chain(rims.iter().map(|s| (s.from, s.to)))
+        .filter(|c| c.1 - c.0 > SAME_PLACE)
+        .collect();
+    cells.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut runs: Vec<(f64, f64)> = Vec::with_capacity(cells.len());
+    for c in cells {
+        match runs.last_mut() {
+            Some(last) if c.0 <= last.1 + SAME_PLACE => last.1 = last.1.max(c.1),
+            _ => runs.push(c),
+        }
+    }
+    let near = |a: f64, b: f64| (a - b).abs() <= 10.0 * SAME_PLACE;
+    // How far past the end of a run a part goes where a bend starts there.
+    let past = |s: &BandStretch| {
+        if s.to - s.from > 10.0 * SAME_PLACE {
+            hair
+        } else {
+            0.0
+        }
+    };
+    let bend_after = |r: &(f64, f64)| starts.iter().find(|s| near(s.to, r.1)).map(past);
+    let bend_before = |r: &(f64, f64)| starts.iter().find(|s| near(s.from, r.0)).map(past);
+    let (within, beside): (Vec<_>, Vec<_>) = runs
+        .iter()
+        .copied()
+        .partition(|r| r.1.min(bore.1) - r.0.max(bore.0) > SAME_PLACE);
+    let (Some(first), Some(last)) = (within.first(), within.last()) else {
+        // In none of the panel's metal: what it was in is a new bend's where one starts at the run next
+        // to it on either side.
+        let left = beside.iter().rfind(|r| r.0 < bore.0);
+        let right = beside.iter().find(|r| r.0 >= bore.0);
+        let taken = left.and_then(bend_after).is_some() || right.and_then(bend_before).is_some();
+        return if taken || beside.is_empty() {
+            Vec::new()
+        } else {
+            vec![bore]
+        };
+    };
+    let mut parts = Vec::with_capacity(within.len());
+    let mut from = match bend_before(first) {
+        None if !starts.iter().any(|s| s.from < first.0) => bore.0,
+        past => bore.0.max(first.0 - past.unwrap_or(hair)),
+    };
+    for (r, next) in within.iter().zip(within.iter().skip(1)) {
+        let (after, before) = (bend_after(r), bend_before(next));
+        if after.is_none() && before.is_none() {
+            continue;
+        }
+        let half = (next.0 - r.1) * 0.5;
+        parts.push((from, r.1 + after.unwrap_or(hair).min(half)));
+        from = next.0 - before.unwrap_or(hair).min(half);
+    }
+    let to = match bend_after(last) {
+        None if !starts.iter().any(|s| s.to > last.1) => bore.1,
+        past => bore.1.min(last.1 + past.unwrap_or(hair)),
+    };
+    parts.push((from, to));
+    parts
+}
+
 /// Of a bore that came out of a panel by a slanted rim ([`bore_along`]), the ground past that rim
 /// that a bend put on it later takes up: a rectangle on the rim's outer side, as long as the rim,
 /// that holds all the bore reaches there. The bore was the panel's alone, and must leave the bend
@@ -725,6 +810,79 @@ mod tests {
         let (added, band) = piece((30.0, 40.0), wide, 0.0);
         let blind = bore_left((39.0, 52.0), &metal, &rims, &added, &band, HAIR);
         assert_eq!(blind, Some(vec![(40.0, 52.0)]));
+    }
+
+    /// The panel of x = 0 to 30 and 40 to 70 again, and bends that start at its rims.
+    #[test]
+    fn a_bore_ends_where_a_bend_starts() {
+        let (one, other) = (
+            piece((0.0, 30.0), (-9.0, 9.0), 0.0),
+            piece((40.0, 70.0), (-9.0, 9.0), 0.0),
+        );
+        let metal = [one.0, other.0].concat();
+        let rims = [one.1, other.1].concat();
+        let whole = (-HAIR, 70.0 + HAIR);
+        let at = |x: f64| BandStretch {
+            from: x,
+            to: x,
+            across: true,
+        };
+        let cut =
+            |bore, starts: &[BandStretch]| bore_between_bends(bore, &metal, &rims, starts, HAIR);
+        assert_eq!(cut(whole, &[]), vec![whole]);
+        // On one side of the gap, and on both.
+        assert_eq!(
+            cut(whole, &[at(30.0)]),
+            vec![(-HAIR, 30.0), (40.0 - HAIR, 70.0 + HAIR)]
+        );
+        assert_eq!(
+            cut(whole, &[at(30.0), at(40.0)]),
+            vec![(-HAIR, 30.0), (40.0, 70.0 + HAIR)]
+        );
+        // On the outer rims, which the gap between has nothing to do with.
+        assert_eq!(cut(whole, &[at(0.0), at(70.0)]), vec![(0.0, 70.0)]);
+        // A blind hole ends at its floor, and its run before the rim is short of a bend beyond the gap.
+        assert_eq!(cut((39.0, 52.0), &[at(40.0)]), vec![(40.0, 52.0)]);
+        assert_eq!(cut((39.0, 52.0), &[at(30.0)]), vec![(40.0 - HAIR, 52.0)]);
+        // One wholly in what a bend took is gone.
+        assert_eq!(cut((32.0, 38.0), &[at(40.0)]), vec![]);
+        // The plate was folded up past x = 70 before: what was drilled there stays.
+        assert_eq!(
+            cut((-HAIR, 95.0), &[at(0.0), at(40.0)]),
+            vec![(0.0, 30.0 + HAIR), (40.0, 95.0)]
+        );
+        assert_eq!(cut((90.0, 95.0), &[at(0.0)]), vec![(90.0, 95.0)]);
+    }
+
+    /// Two strips at a slant, their rims over 1 along the bore in its width: a bend on the first ends
+    /// the bore a hair past where its whole width is out, where the ground past the rim is given back.
+    #[test]
+    fn a_bore_ends_past_a_slanted_rim_a_bend_starts_at() {
+        let (one, other) = (
+            piece((0.0, 30.0), (-8.0, 8.0), 4.0),
+            piece((40.0, 70.0), (-8.0, 8.0), 4.0),
+        );
+        let metal = [one.0, other.0].concat();
+        let rims = [one.1, other.1].concat();
+        let rim = [Vec2::new(30.0, -8.0), Vec2::new(34.0, 8.0)];
+        let starts = stretches_in_band(
+            &[Seg2::Line {
+                a: rim[0],
+                b: rim[1],
+            }],
+            Vec2::ZERO,
+            Vec2::X,
+            2.0 - SIDE_SLACK,
+            HAIR,
+        );
+        let parts = bore_between_bends((-3.0, 80.0), &metal, &rims, &starts, HAIR);
+        assert!(
+            matches!(parts.as_slice(), [a, b] if near(a.0, -3.0) && near(a.1, 32.5 + HAIR) && near(b.0, 41.5 - HAIR) && near(b.1, 80.0)),
+            "{parts:?}"
+        );
+        let height = parts[0].1 - parts[0].0;
+        let base = Vec3::X * parts[0].0;
+        assert!(ground_past_rim(base, Vec3::X, height, 2.0, rim, 0.0, HAIR).is_some());
     }
 
     /// Nothing is read of a band of no width or of points that are not numbers, and nothing
