@@ -5,7 +5,7 @@ use fieldcraft_library::engine::results::Field as ResultField;
 use fieldcraft_library::engine::schema::{self, Collection, Dim, Field, Side3};
 use serde_json::{Map, Value, json};
 
-use super::{AirSide, Show, Shown, Simulation, Step, gone, part, text};
+use super::{AirSide, Show, Shown, Simulation, Step, asked_size, detail, gone, own_size, part, text};
 use crate::Design;
 
 pub(super) struct StaticStress;
@@ -28,7 +28,8 @@ static FORM: &[Field] = &[
     schema::topology("fixed", "Fixed face", Side3::Face, "body").help("This face cannot move or turn.").req(),
     schema::topology("loaded", "Loaded face", Side3::Face, "body").help("The force is spread evenly over this face.").req(),
     schema::xyz("force", "Force", Dim::Force).help("The whole force on the face, along X, Y and Z.").req(),
-    schema::above_zero("size", "Cell size", Dim::Length).help("Smaller cells give more accurate stresses and take longer.").hint("1/20 of the body"),
+    detail(),
+    own_size(),
 ];
 
 impl Simulation for StaticStress {
@@ -64,10 +65,10 @@ impl Simulation for StaticStress {
         vec![text(setup, "body").to_owned()]
     }
 
-    fn steps(&self, _design: &Design, setup: &Map<String, Value>) -> Result<Vec<Step>, String> {
+    fn steps(&self, design: &Design, setup: &Map<String, Value>) -> Result<Vec<Step>, String> {
         let mut solve = json!({"step": STEP, "body": text(setup, "body")});
-        if let Some(size) = setup.get("size").filter(|v| !v.is_null()) {
-            solve["cell_size"] = size.clone();
+        if let Some(size) = asked_size(design, setup) {
+            solve["cell_size"] = size;
         }
         let mut out = part(setup, &[("fixed", vec![text(setup, "fixed")]), ("loaded", vec![text(setup, "loaded")])]);
         out.extend([

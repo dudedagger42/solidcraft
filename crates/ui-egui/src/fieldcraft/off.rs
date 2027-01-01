@@ -11,6 +11,10 @@ pub(crate) struct State;
 
 pub(crate) fn show(_app: &mut SolveApp, _ctx: &egui::Context) {}
 
+pub(crate) fn lit(_app: &SolveApp) -> &[solidcraft_engine::Sel] {
+    &[]
+}
+
 pub(crate) fn on(_app: &SolveApp, _body: &ModelBody) -> Option<(Arc<Mesh>, Arc<Vec<f32>>)> {
     None
 }

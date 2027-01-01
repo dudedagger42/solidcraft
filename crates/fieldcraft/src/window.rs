@@ -1,5 +1,6 @@
 //! What the window's form asks for beside the study: the design's names, the faces picked in the
 //! view and the units.
+use fieldcraft_library::geometry::FaceSurface;
 use fieldcraft_library::model::geometry::Entity;
 use fieldcraft_library::model::{DisplaySystem, GeometryRef};
 
@@ -13,6 +14,16 @@ pub type Picks = Vec<GeometryRef>;
 pub fn picked_face(design: &Design, body: &str, index: usize) -> Option<GeometryRef> {
     let face = design.body(body)?.faces().get(index)?;
     Some(GeometryRef { body: body.to_owned(), entity: Entity::Face(face.name.clone()) })
+}
+
+/// Which way each face of `body` looks, by face index: out of the body, and only for a flat one.
+pub fn flat_faces(design: &Design, body: &str) -> Vec<Option<[f64; 3]>> {
+    let surfaces = design.body(body).and_then(|shape| shape.face_surfaces().ok()).unwrap_or_default();
+    let normal = |surface: Option<FaceSurface>| match surface {
+        Some(FaceSurface::Plane { normal, .. }) => Some(normal),
+        _ => None,
+    };
+    surfaces.into_iter().map(normal).collect()
 }
 
 /// The names of the design's bodies.

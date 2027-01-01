@@ -5,15 +5,16 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
-use solidcraft_fieldcraft::forms::form;
-use solidcraft_fieldcraft::schema::Collection;
+use solidcraft_fieldcraft::forms::{fields, form};
+use solidcraft_fieldcraft::schema::{Collection, Field};
 #[cfg(not(test))]
 use solidcraft_fieldcraft::this_program;
 use solidcraft_fieldcraft::{
-    Design, Entity, GeometryRef, Job, Outcome, Picks, SIMULATIONS, Simulation, Stage, Study, Task, body_names, find, schema, units,
+    DETAIL, Design, Entity, GeometryRef, Job, Outcome, SIMULATIONS, Simulation, Stage, Study, Task, body_names, cell_size, find, schema, units,
 };
 
-use crate::ui_kit;
+use super::faces::{self, Act, View, Wish};
+use crate::ui_kit::{self, BackingTooltipExt as _};
 
 /// A study being set up, solved and looked at.
 #[derive(Default)]
@@ -26,6 +27,11 @@ pub(crate) struct Panel {
     attempted: bool,
     /// Text in a field that is not a value yet. The setup still has the value before it, so Solve waits.
     unfinished: bool,
+    /// The field that takes the next face clicked in the view.
+    waiting: Option<&'static str>,
+    /// The size of the cells is typed in, not chosen by the detail.
+    own_size: bool,
+    known: faces::Known,
     job: Option<Running>,
     /// Counts the solves started, and how the last one that ended did.
     solves: u64,
@@ -187,6 +193,7 @@ impl Panel {
         // The form's text fields start again from the values.
         self.opened += 1;
         (self.attempted, self.unfinished, self.problem) = (false, false, None);
+        (self.waiting, self.own_size) = (None, false);
         Ok(())
     }
 
@@ -273,7 +280,7 @@ impl Panel {
         let Entity::Face(name) = &face.entity else { return };
         if study.setup.get("body").and_then(Value::as_str) != Some(face.body.as_str()) {
             let form = find(&study.simulation).map(Simulation::form).unwrap_or_default();
-            for field in form.iter().filter(|field| matches!(field.kind, schema::Kind::Topology { .. })) {
+            for field in form.iter().filter(|field| faces::names_a_face(field)) {
                 study.setup.remove(field.key);
             }
             study.setup.insert("body".to_owned(), face.body.clone().into());
@@ -281,7 +288,7 @@ impl Panel {
         study.setup.insert(key.to_owned(), name.clone().into());
         // The form's text fields start again from the values.
         self.opened += 1;
-        (self.unfinished, self.problem) = (false, None);
+        (self.unfinished, self.problem, self.waiting) = (false, None, None);
     }
 
     /// Begins a study of `simulation`, with what the one before it has in common: the body and the
@@ -297,20 +304,22 @@ impl Panel {
         }
         self.study = Some(study);
         (self.attempted, self.unfinished, self.problem) = (false, false, None);
+        (self.waiting, self.own_size) = (None, false);
         self.touched.clear();
     }
 
     /// Draws the panel. `design` is the open design handed over, or why it could not be.
-    pub(crate) fn show(&mut self, ui: &mut egui::Ui, design: Result<&Arc<Design>, &str>, picks: &Picks) {
+    /// Returns what it wants of the view.
+    pub(super) fn show(&mut self, ui: &mut egui::Ui, design: Result<&Arc<Design>, &str>, view: &View) -> Wish {
         self.listen();
         let design = match design {
             Ok(design) => design,
             Err(why) => {
                 ui.label(why);
-                return;
+                return Wish::default();
             }
         };
-        self.setup(ui, design, picks);
+        let wish = self.setup(ui, design, view);
         ui.add_space(solidcraft_theme::Tokens::get().space_8);
         self.solve_row(ui, design);
         if let Some(problem) = &self.problem {
@@ -322,41 +331,108 @@ impl Panel {
             }
         }
         self.results(ui, design);
+        wish
     }
 
-    /// Which simulation, and its form. It rests while a solve runs.
-    fn setup(&mut self, ui: &mut egui::Ui, design: &Arc<Design>, picks: &Picks) {
+    /// Which simulation, and its form. It rests while a solve runs. Faces and the detail have fields
+    /// of their own here; the others are drawn as FieldCraft draws them.
+    fn setup(&mut self, ui: &mut egui::Ui, design: &Arc<Design>, view: &View) -> Wish {
         let running = self.job.is_some();
         // Which one is the ribbon's choice; the first one to begin with.
         self.begin();
-        let Some(study) = self.study.as_mut() else { return };
-        let Some(simulation) = find(&study.simulation) else { return };
+        if let (Some(key), [face], false) = (self.waiting, view.picks.as_slice(), running) {
+            self.take_face(key, face);
+        }
+        let mut wish = Wish::default();
+        let Some(study) = self.study.as_mut() else { return wish };
+        let Some(simulation) = find(&study.simulation) else { return wish };
         ui_kit::text(ui, simulation.name(), ui_kit::Text::Heading("fieldcraft:simulation"));
         ui_kit::text(ui, simulation.about(), ui_kit::Text::Hint("fieldcraft:about"));
         let bodies = body_names(design);
         let problems = form::messages(simulation.form(), &study.setup);
         let units = units(study);
-        let context = form::Context {
-            units: &units,
-            names: &|collection| if matches!(collection, Collection::Body) { bodies.clone() } else { Vec::new() },
-            salt: egui::Id::unique("fieldcraft:form").with(self.opened),
-            touched: &self.touched,
-            attempted: self.attempted,
-            refused: None,
-            problems: &problems,
-            picked: form::Picked::default(),
-            selection: Some(picks),
-            browse_path: None,
-            allow_create: false,
-            hidden: &[],
-            chosen: &[],
-        };
-        let out = ui.add_enabled_ui(!running, |ui| form::show(ui, &context, simulation.form(), &mut study.setup)).inner;
-        self.touched.extend(out.touched);
-        self.unfinished = out.invalid > 0;
-        if out.changed {
+        let form = simulation.form();
+        let sized = form.iter().any(|field| field.key == "size");
+        let own_row = |field: &Field| faces::names_a_face(field) || (sized && field.key == "detail");
+        self.own_size |= study.setup.get("size").is_some_and(|size| !size.is_null());
+        let salt = egui::Id::unique("fieldcraft:form").with(self.opened);
+        let (mut touched, mut invalid, mut changed, mut act) = (Vec::new(), 0, false, None);
+        ui.add_enabled_ui(!running, |ui| {
+            let style = form::style(form::label_column(ui, form, &units, ui.available_width()));
+            let mut at = 0;
+            while let Some(field) = form.get(at) {
+                if faces::names_a_face(field) {
+                    let of = |key: &str| study.setup.get(key).and_then(Value::as_str).unwrap_or_default();
+                    let help = field.help_text(&units);
+                    let waiting = self.waiting == Some(field.key);
+                    let known = (&mut self.known, design, view);
+                    let (pointed, done) = faces::row(ui, &style, (field, &help), (of("body"), of(field.key)), waiting, known);
+                    if let Some(index) = pointed {
+                        wish.lit = Some((of("body").to_owned(), index));
+                    }
+                    if let Some(done) = done {
+                        act = Some((field.key, done));
+                    }
+                    at += 1;
+                } else if own_row(field) {
+                    changed |= detail_row(ui, &style, (field, &field.help_text(&units)), &mut study.setup, design, &mut self.own_size);
+                    at += 1;
+                } else {
+                    // The fields up to the next one with a row of its own.
+                    let end = form.iter().skip(at).position(own_row).map_or(form.len(), |more| at + more);
+                    let elsewhere = |(i, field): (usize, &Field)| {
+                        let here = (at..end).contains(&i) && (self.own_size || field.key != "size");
+                        (!here).then_some(field.key)
+                    };
+                    let hidden: Vec<&str> = form.iter().enumerate().filter_map(elsewhere).collect();
+                    let context = form::Context {
+                        units: &units,
+                        names: &|collection| if matches!(collection, Collection::Body) { bodies.clone() } else { Vec::new() },
+                        salt,
+                        touched: &self.touched,
+                        attempted: self.attempted,
+                        refused: None,
+                        problems: &problems,
+                        picked: form::Picked::default(),
+                        selection: None,
+                        browse_path: None,
+                        allow_create: false,
+                        hidden: &hidden,
+                        chosen: &[],
+                    };
+                    let out = form::show(ui, &context, form, &mut study.setup);
+                    touched.extend(out.touched);
+                    invalid += out.invalid;
+                    changed |= out.changed;
+                    at = end;
+                }
+            }
+        });
+        self.touched.extend(touched);
+        self.unfinished = invalid > 0;
+        if changed {
             self.problem = None;
         }
+        match act {
+            None => {}
+            Some((_, Act::Show(index))) => {
+                let body = study.setup.get("body").and_then(Value::as_str).unwrap_or_default();
+                wish.select = Some(Some((body.to_owned(), index)));
+                // Shown, not chosen: it goes in no other field.
+                self.waiting = None;
+            }
+            // The face selected already, or the next one.
+            Some((key, Act::Pick)) => match view.picks.as_slice() {
+                [face] => self.take_face(key, face),
+                _ => self.waiting = if self.waiting == Some(key) { None } else { Some(key) },
+            },
+            Some((key, Act::TakeOut)) => {
+                study.setup.remove(key);
+                (self.waiting, self.problem) = (Some(key), None);
+                wish = Wish { lit: None, select: Some(None) };
+            }
+        }
+        wish
     }
 
     /// Solve, or how far the solve is and Stop.
@@ -432,4 +508,54 @@ impl Panel {
             ui_kit::text(ui, warning, ui_kit::Text::Note("fieldcraft:warning"));
         }
     }
+}
+
+/// The detail in words with the size it gives beside it, or a size of one's own, typed in the field
+/// below. Returns whether it was changed.
+fn detail_row(
+    ui: &mut egui::Ui,
+    style: &fields::Style,
+    (field, help): (&Field, &str),
+    setup: &mut Map<String, Value>,
+    design: &Design,
+    own: &mut bool,
+) -> bool {
+    let size = cell_size(design, setup).map(rounded);
+    let names: Vec<&str> = DETAIL.iter().map(|(_, name, _)| *name).chain([tr!("fieldcraft.own_size")]).collect();
+    let detail = setup.get("detail").and_then(Value::as_str).unwrap_or("normal");
+    let chosen = if *own { DETAIL.len() } else { DETAIL.iter().position(|(id, ..)| *id == detail).unwrap_or_default() };
+    let beside = size.filter(|_| !*own).map(|size| tr!("fieldcraft.about_mm", size = &size.to_string())).unwrap_or_default();
+    let picked = fields::row(ui, style, field.label, field.required, help, |ui| {
+        let font = egui::FontId::proportional(solidcraft_theme::Tokens::get().font_label);
+        let room = ui.painter().layout_no_wrap(beside.clone(), font, style.dim).size().x + ui.spacing().item_spacing.x;
+        let width = ui.available_width() - if beside.is_empty() { 0.0 } else { room };
+        let selected = names.get(chosen).copied().unwrap_or_default();
+        let picked = fields::combo(ui, egui::Id::unique("fieldcraft:detail"), selected, &names, width);
+        if !beside.is_empty() {
+            let text = ui_kit::text(ui, &beside, ui_kit::Text::Inline).backing_on_hover_text(tr!("fieldcraft.about_mm_tip"));
+            crate::scenario::publish_target("fieldcraft:detail:size", text.rect);
+        }
+        picked
+    });
+    let Some(picked) = picked.filter(|picked| *picked != chosen) else { return false };
+    *own = picked == DETAIL.len();
+    match DETAIL.get(picked) {
+        Some((id, ..)) => {
+            setup.remove("size");
+            setup.insert(field.key.to_owned(), (*id).into());
+        }
+        // From where the detail was.
+        None => {
+            if let Some(size) = size {
+                setup.insert("size".to_owned(), size.into());
+            }
+        }
+    }
+    true
+}
+
+/// To two digits, or whole.
+fn rounded(size: f64) -> f64 {
+    let digits = (1.0 - size.abs().max(1e-6).log10().floor()).max(0.0) as usize;
+    format!("{size:.digits$}").parse().unwrap_or(size)
 }

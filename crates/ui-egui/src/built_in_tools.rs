@@ -145,6 +145,12 @@ pub(crate) fn upload_logos(app: &mut SolveApp, ctx: &egui::Context) {
     }
 }
 
+/// For a test that draws on in another context: the logos are uploaded there too.
+#[cfg(test)]
+pub(crate) fn forget_logos(app: &mut SolveApp) {
+    app.built_in_tools.logos.clear();
+}
+
 fn logo(app: &SolveApp, tool: &Tool) -> Option<egui::TextureId> {
     app.built_in_tools.logos.get(tool.id)?.as_ref().map(egui::TextureHandle::id)
 }
