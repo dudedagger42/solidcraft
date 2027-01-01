@@ -345,6 +345,52 @@ mod tests {
         assert!(crate::workspace::enter(&mut h.app, ID).unwrap_err().ends_with("is turned off. Its switch is in Preferences."));
     }
 
+    /// Every tool this build has and every add-in made here comes with a logo of its own: a picture
+    /// the window can use, and not an empty one.
+    #[test]
+    fn every_tool_and_addin_has_a_logo_that_can_be_shown() {
+        let usable = |name: &str, png: &[u8]| {
+            let logo = crate::app_logo::decode(png).unwrap_or_else(|e| panic!("{name}: its logo: {e}"));
+            let drawn = logo.pixels.iter().filter(|p| p.a() > 200).count();
+            let colours: std::collections::BTreeSet<[u8; 4]> = logo.pixels.iter().filter(|p| p.a() > 200).map(|p| p.to_array()).collect();
+            assert!(drawn * 5 > logo.pixels.len() && colours.len() > 1, "{name}: its logo is as good as empty");
+        };
+        for tool in TOOLS {
+            usable(tool.id, tool.logo.unwrap_or_else(|| panic!("{} has no logo", tool.id)));
+        }
+        let addins = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addins");
+        for addin in std::fs::read_dir(addins).unwrap() {
+            let folder = addin.unwrap().path();
+            let Ok(manifest) = std::fs::read(folder.join("addin.json")) else { continue };
+            let manifest: serde_json::Value = serde_json::from_slice(&manifest).unwrap();
+            let name = manifest["id"].as_str().unwrap();
+            let icon = manifest["icon"].as_str().filter(|icon| icon.ends_with(".png")).unwrap_or_else(|| panic!("{name} names no icon"));
+            usable(name, &std::fs::read(folder.join(icon)).unwrap());
+        }
+    }
+
+    /// Each tool of this build shows its logo in all places alike: the workspace menu, and Preferences,
+    /// where it has a card as the add-ins do. The workspace button takes the same one.
+    #[cfg(feature = "addins")]
+    #[test]
+    fn every_tool_shows_its_logo_wherever_the_others_do() {
+        crate::i18n::install();
+        let mut h = Harness::new();
+        h.app.home.open = false;
+        h.call("ui.resize", json!({"width": 1600, "height": 1400}));
+        h.frames(3);
+        let rows = menu_items(&h.app);
+        assert_eq!(rows.len(), TOOLS.len());
+        for (tool, row) in TOOLS.iter().zip(&rows) {
+            assert!(tool_logo(&h.app, tool.id).is_some() && row.icon.is_empty(), "{}: the kit's picture stands in the menu", tool.id);
+        }
+        crate::prefs::open_at(&mut h.app, crate::prefs::PAGE_BUILT_IN);
+        h.frames(3);
+        for tool in TOOLS {
+            assert!(rect_of(&format!("prefs:built_in:{}:card", tool.id)).is_some(), "{} has no card", tool.id);
+        }
+    }
+
     /// A tool with a logo of its own shows it in the menu and on the workspace button. One that is
     /// listed among the add-ins has a card there and no line under Built-in tools.
     #[test]
