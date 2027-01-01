@@ -79,34 +79,13 @@ pub(super) fn input() -> SelInput {
 /// The dialog is on the saved section `name`. Its id is kept too: it stays that section when it is
 /// renamed while the dialog is open.
 pub(crate) fn open_saved(s: &Session, d: &mut Dialog, name: &str) {
-    forget_saved(d);
-    let saved = s.doc.saved_sections.iter().find(|x| x.name == name);
+    let id = s.doc.saved_sections.iter().find(|x| x.name == name).map_or(0, |x| x.id);
     d.extra.insert("saved".into(), json!(name));
-    d.extra.insert("saved_id".into(), json!(saved.map_or(0, |x| x.id)));
-    if let Some(saved) = saved.filter(|x| x.id == 0) {
-        d.extra.insert("saved_as".into(), json!(saved.planes));
-    }
-}
-
-/// The saved section the dialog is on was renamed to `name` in its list. One of an older design has no
-/// id to find it by, so the dialog keeps its earlier names too: Undo brings them back.
-pub(crate) fn renamed_without_id(s: &Session, d: &mut Dialog, name: &str) {
-    let mut before = d.extra.remove("saved_before").and_then(|x| x.as_array().cloned()).unwrap_or_default();
-    before.extend(d.extra.get("saved").cloned());
-    let plane = ["saved_plane", "edited_plane"].map(|key| d.extra.remove_entry(key));
-    open_saved(s, d, name);
-    d.extra.extend(plane.into_iter().flatten());
-    d.extra.insert("saved_before".into(), json!(before));
-}
-
-/// The saved section `name` was picked in the dialog's list: Save keeps that one from here on, not the
-/// one the dialog was opened on (#46082).
-pub(super) fn picked_saved(s: &Session, d: &mut Dialog, name: &str) {
-    open_saved(s, d, name);
+    d.extra.insert("saved_id".into(), json!(id));
 }
 
 fn forget_saved(d: &mut Dialog) {
-    for key in ["saved", "saved_id", "saved_as", "saved_before", "saved_plane", "edited_plane"] {
+    for key in ["saved", "saved_id", "saved_plane"] {
         d.extra.remove(key);
     }
 }
@@ -114,21 +93,12 @@ fn forget_saved(d: &mut Dialog) {
 /// The saved section the dialog was opened on, as the design has it now. `None` where it is gone (or,
 /// opened while it was not on show, the plane it was opened on): Save then makes a new one, and never
 /// puts one plane in place of several.
-pub(super) fn saved_now<'a>(s: &'a Session, d: &Dialog) -> Option<&'a solidcraft_engine::doc::SavedSection> {
+pub(super) fn saved_now<'a>(s: &'a Session, d: &Dialog) -> Option<&'a solidcraft_engine::doc::saved_sections::SavedSection> {
     use serde_json::Value;
-    use solidcraft_engine::doc::SavedSection;
     let name = d.extra.get("saved").and_then(Value::as_str)?;
-    let sections = &s.doc.saved_sections;
-    let found = match d.extra.get("saved_id").and_then(Value::as_u64).filter(|id| *id != 0) {
-        Some(id) => sections.iter().find(|x| x.id == id),
-        // A section of an older design has no id. It goes by its planes and its name: the last one it
-        // had here that the design has now. Another section can have got that name since.
-        None => {
-            let before = d.extra.get("saved_before").and_then(Value::as_array).into_iter().flatten().rev().filter_map(Value::as_str);
-            let same = |x: &&SavedSection| x.id == 0 && d.extra.get("saved_as") == Some(&json!(x.planes));
-            std::iter::once(name).chain(before).find_map(|name| sections.iter().filter(same).find(|x| x.name == name))
-        }
-    }?;
+    // A section of an older design has no id, and goes by its name.
+    let id = d.extra.get("saved_id").and_then(Value::as_u64).filter(|id| *id != 0);
+    let found = s.doc.saved_sections.iter().find(|x| id.map_or_else(|| x.name == name, |id| x.id == id))?;
     let plane = d.extra.get("saved_plane").and_then(Value::as_u64);
     let opened = plane.is_none_or(|plane| found.planes.iter().any(|p| p.id == plane));
     (opened || !matches!(d.kind, Kind::Section { edit: None, .. })).then_some(found)
@@ -140,52 +110,9 @@ pub(super) fn on_show(s: &Session, id: u64) -> bool {
 
 /// The plane Save moves, of the one the dialog edits: none where that left with its saved section
 /// (#46082). Undo can bring both back, so the dialog keeps them. A plane only taken off show is still
-/// the one meant, and the command says that it isn't there. Taken off show and shown again, it can have
-/// another number: then that one is meant.
-fn edited(app: &SolveApp, d: &Dialog, edit: Option<u64>) -> Option<u64> {
-    let s = &app.session;
-    let edit = edit.filter(|id| on_show(s, *id) || !d.extra.contains_key("saved") || saved_now(s, d).is_some())?;
-    let now = d.extra.get("edited_plane").and_then(serde_json::Value::as_u64).zip(saved_now(s, d)).and_then(|(own, saved)| {
-        let shown = s.section.iter().chain(&s.section_hidden).map(|c| c.id);
-        std::iter::once(edit).chain(shown).find(|id| super::saved_plane_of(app, &saved.name, *id) == Some(own))
-    });
-    Some(now.unwrap_or(edit))
-}
-
-/// What Save does with the dialog's plane.
-pub(super) struct Target {
-    /// The plane on show that it moves; none where it adds one.
-    pub replace: Option<u64>,
-    /// The plane of the saved section it is kept in place of, where that section has others.
-    pub over: Option<u64>,
-    /// It becomes a saved section of its own, though the dialog is on one: another cut took the number of
-    /// the plane edited, and the saved section would lose planes (#46082).
-    pub apart: bool,
-}
-
-pub(super) fn target(app: &SolveApp, d: &Dialog, edit: Option<u64>) -> Target {
-    use serde_json::Value;
-    let s = &app.session;
-    let replace = edited(app, d, edit);
-    let saved = saved_now(s, d);
-    let over = match replace {
-        Some(id) => saved.and_then(|saved| super::saved_plane_of(app, &saved.name, id)),
-        None => saved.and(d.extra.get("saved_plane")).and_then(Value::as_u64),
-    };
-    let own = d.extra.get("edited_plane").and_then(Value::as_u64).filter(|_| replace.is_some());
-    let other = over.is_none() || own.is_some_and(|own| over != Some(own));
-    if other && would_drop_planes(s, d, replace) {
-        return Target { replace: None, over: None, apart: true };
-    }
-    Target { replace, over, apart: false }
-}
-
-/// Whether saving the plane `edit` of the section on show (none: a new one), which is none of the saved
-/// section's own, would put it in place of that section's several planes (#46082). A box is saved as a
-/// plane on purpose. A plane that is not on show is left to the command, which says so.
-fn would_drop_planes(s: &Session, d: &Dialog, edit: Option<u64>) -> bool {
-    edit.is_none_or(|id| on_show(s, id))
-        && saved_now(s, d).is_some_and(|saved| saved.planes.len() > 1 && super::section_box::of_saved(&saved.planes).is_none())
+/// the one meant, and the command says that it isn't there.
+pub(super) fn edited(s: &Session, d: &Dialog, edit: Option<u64>) -> Option<u64> {
+    edit.filter(|id| on_show(s, *id) || !d.extra.contains_key("saved") || saved_now(s, d).is_some())
 }
 
 /// A saved section was deleted in the dialog's list, and its planes left the section with it. A dialog
