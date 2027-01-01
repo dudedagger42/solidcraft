@@ -2602,10 +2602,10 @@ fn a_twin_with_a_name_the_dialogs_section_had_is_not_taken_for_it() {
 }
 
 /// A section that has no id saved again in the dialog's list, which gives it one: it stays the one the
-/// dialog is on, also with that save undone. Save made a second section.
+/// dialog is on, also with that save undone, or a renaming after it and the save. Save made a second section.
 #[test]
 fn a_dialog_on_a_section_that_has_no_id_keeps_it_when_it_is_saved_again() {
-    for undone in [false, true] {
+    for (renamed, undos) in [(false, 0), (false, 1), (true, 2)] {
         let mut h = harness();
         h.app.run("solid.box", json!({"length":40,"width":30,"height":20})).unwrap();
         h.app.run("inspect.section", json!({"plane":"XY","at":10,"save":"Cut"})).unwrap();
@@ -2616,15 +2616,23 @@ fn a_dialog_on_a_section_that_has_no_id_keeps_it_when_it_is_saved_again() {
         click(&mut h, "dialog:action:save_section");
         h.frames(3);
         assert_ne!(h.app.session.doc.saved_sections[0].id, 0, "saved again, it has an id");
-        if undone {
+        if renamed {
+            click(&mut h, "section:rename:Cut");
+            type_into(&mut h, "Name", "New");
+            click(&mut h, "dialog:action:save_section");
+            h.frames(3);
+        }
+        for _ in 0..undos {
             h.app.run("edit.undo", json!({})).unwrap();
             h.frames(3);
+        }
+        if undos > 0 {
             assert_eq!(h.app.session.doc.saved_sections[0].id, 0);
         }
         set_offset(&mut h, "4 mm");
         ok(&mut h);
-        assert_eq!(saved_names(&h), [("Cut".to_string(), 1)], "undone {undone}");
-        assert!((planes_of(&h, "Cut")[0].origin.z.abs() - 4.0).abs() < 1e-9, "undone {undone}");
+        assert_eq!(saved_names(&h), [("Cut".to_string(), 1)], "renamed {renamed}, undos {undos}");
+        assert!((planes_of(&h, "Cut")[0].origin.z.abs() - 4.0).abs() < 1e-9, "renamed {renamed}, undos {undos}");
     }
 }
 
