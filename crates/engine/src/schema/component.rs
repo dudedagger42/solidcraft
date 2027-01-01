@@ -240,6 +240,9 @@ impl<'de> Deserialize<'de> for AlignPlaneParam {
             Value::String(s) if !s.trim().is_empty() && s.len() <= 4096 => Ok(AlignPlaneParam(v)),
             Value::Number(n) if n.as_u64().is_some() => Ok(AlignPlaneParam(v)),
             Value::Object(o) => {
+                if let Some(why) = params::unknown_key(&v, "plane", &params::PLANE_KEYS) {
+                    return Err(D::Error::custom(whole(why)));
+                }
                 if let Some(origin) = o.get("origin") {
                     PointExpr3::deserialize(origin).map_err(|_| D::Error::custom("plane `origin` must be [x, y, z]"))?;
                 }
@@ -266,13 +269,15 @@ impl JsonSchema for AlignPlaneParam {
                 {"type": "integer", "minimum": 0, "maximum": u64::MAX},
                 json!({
                     "type": "object",
-                    "properties": {"origin": expr_point.clone(), "normal": direction.clone()},
-                    "required": ["normal"]
+                    "properties": {"origin": expr_point.clone(), "normal": direction.clone(), "x_dir": {}, "y_dir": {}, "type": {}},
+                    "required": ["normal"],
+                    "additionalProperties": false
                 }),
                 json!({
                     "type": "object",
-                    "properties": {"origin": expr_point, "x_dir": direction.clone(), "y_dir": direction},
-                    "required": ["x_dir", "y_dir"]
+                    "properties": {"origin": expr_point, "x_dir": direction.clone(), "y_dir": direction, "normal": {}, "type": {}},
+                    "required": ["x_dir", "y_dir"],
+                    "additionalProperties": false
                 })
             ]
         })

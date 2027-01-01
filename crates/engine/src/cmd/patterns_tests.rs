@@ -19021,3 +19021,52 @@ fn copies_of_a_split_face_follow_its_tool_face_when_the_tool_moves() {
         }
     }
 }
+
+/// A mistyped `origin` in an axis or a plane is refused by name, not read as the world origin
+/// (#46019). Without any origin the world's is still meant.
+#[test]
+fn an_axis_or_plane_with_a_key_it_does_not_have_is_refused() {
+    // A 3 x 7 mm rectangle beside the line X 30, turned about that line: a pin.
+    let turned = |axis: Value| {
+        let mut s = Session::default();
+        run(&mut s, "sketch.create", json!({"plane": "XZ", "flip": true}));
+        run(&mut s, "sketch.rectangle.two_point", json!({"p0": [30, 5], "p1": [33, 12]}));
+        run(&mut s, "sketch.finish", json!({}));
+        s.execute("solid.revolve", &json!({"axis": axis, "angle": "360 deg"})).map(|_| volume(&mut s))
+    };
+    let pin = turned(json!({"origin": [30, 0, 0], "dir": [0, 0, 1]})).unwrap();
+    assert!(rel(pin, PI * 9.0 * 7.0) < 1e-9, "{pin}");
+    let ring = turned(json!({"dir": [0, 0, 1]})).unwrap();
+    assert!(rel(ring, PI * (33.0 * 33.0 - 30.0 * 30.0) * 7.0) < 1e-9, "{ring}");
+    for key in ["point", "Origin", "nonsense"] {
+        let mut axis = json!({"dir": [0, 0, 1]});
+        axis[key] = json!([30, 0, 0]);
+        let e = turned(axis).unwrap_err().to_string();
+        assert!(e.contains(&format!("axis: unknown key `{key}` (origin, dir)")), "{e}");
+    }
+
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 5, "body_name": "Block"}));
+    let before = s.doc.to_json();
+    let plane = "plane: unknown key `point` (origin, x_dir, y_dir, normal)";
+    for (command, params, why) in [
+        (
+            "solid.pattern.circular",
+            json!({"bodies": ["Block"], "axis": {"point": [30, 0, 0], "dir": [0, 0, 1]}, "count": 2}),
+            "axis: unknown key `point` (origin, dir)",
+        ),
+        (
+            "solid.pattern.circular",
+            json!({"bodies": ["Block"], "axis": {"origin": [30, 0, 0], "point": [1, 0, 0], "dir": [0, 0, 1]}, "count": 2}),
+            "axis: unknown key `point` (origin, dir)",
+        ),
+        ("solid.mirror", json!({"bodies": ["Block"], "plane": {"point": [30, 0, 0], "normal": [1, 0, 0]}}), plane),
+        ("sketch.create", json!({"plane": {"point": [0, 0, 30], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}}), plane),
+    ] {
+        let e = s.execute(command, &params).unwrap_err().to_string();
+        assert!(e.contains(why), "{command}: {e}");
+        assert_eq!(s.doc.to_json(), before, "{command} leaves the design as it was");
+    }
+    // What a plane is read back as can be given again, its normal with it.
+    run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, 30], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0], "normal": [0, 0, 1]}}));
+}
