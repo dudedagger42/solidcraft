@@ -4187,13 +4187,7 @@ impl<'a> SheetFront<'a> {
     }
 
     /// The sheet put back among the model's, and built again.
-    fn build(mut self, st: &mut ModelState) -> Result<()> {
-        // The metal a flange or a hem brings is in no hole drilled before it. A fold or a jog bends
-        // what the sheet has, its holes too.
-        let bends = |f: &Feature| matches!(f.kind, FeatureKind::SheetFold { .. } | FeatureKind::SheetJog { .. });
-        if let Some(before) = st.surface_sheets.get(self.at).filter(|_| !self.doc.feature(self.feature).is_some_and(bends)) {
-            self.sheet.end_bores_at_bends(before, self.joints);
-        }
+    fn build(self, st: &mut ModelState) -> Result<()> {
         if !st.surface_sheets.set(self.at, self.sheet) {
             return Err(DocError::Invalid("sheet".into()));
         }
