@@ -11,6 +11,7 @@
 //! state; [`items`] lists them and [`run_item`] runs one, so the control channel (`ui.menu`,
 //! `ui.menuPick`) and tests reach everything a click does.
 
+use crate::i18n::LocaleNames as _;
 #[cfg(test)]
 use crate::ui_kit::LIST_W;
 use crate::ui_kit::{Container, Item, Menu, MenuAnchor, Surface};
@@ -4198,9 +4199,10 @@ pub(crate) fn placement_rename(app: &SolveApp, component: u64, occurrence: u64) 
     if app.session.occurrence_has_own_name(occurrence) { RenameWhat::Occurrence(occurrence) } else { RenameWhat::Component(component) }
 }
 
-pub fn start_rename(app: &mut SolveApp, what: RenameWhat, at: Pos2) {
+/// The name the design has saved for `what`, empty where it is gone.
+fn saved_name(app: &SolveApp, what: &RenameWhat) -> String {
     let doc = &app.session.doc;
-    let text = match &what {
+    match what {
         RenameWhat::Body(b) => b.clone(),
         RenameWhat::Bodies(list) => list.first().cloned().unwrap_or_default(),
         RenameWhat::Feature(f) => doc.feature(*f).map(|f| f.name.clone()).unwrap_or_default(),
@@ -4214,7 +4216,45 @@ pub fn start_rename(app: &mut SolveApp, what: RenameWhat, at: Pos2) {
         RenameWhat::Selection(v) => v.clone(),
         RenameWhat::SavedSection(s) => s.clone(),
         RenameWhat::Joint(j) => doc.assembly.joints.iter().find(|x| x.id == *j).map(|x| x.name.clone()).unwrap_or_default(),
-    };
+    }
+}
+
+/// The name of `what` to edit: a default name is translated where its row in the tree is, so
+/// `Sketch1` is `Skizze 1` in German (#45991).
+pub(crate) fn name_to_edit(app: &SolveApp, what: &RenameWhat) -> String {
+    let saved = saved_name(app, what);
+    let locale = solidcraft_ui_text::Locale::for_language(&app.preferences.language);
+    match what {
+        // A design's own name is shown as it is, unless it was never named.
+        RenameWhat::Component(0) if saved != "Untitled" => return saved,
+        RenameWhat::Component(0) => {}
+        // The row of a placement says `Component1:1` in every language.
+        RenameWhat::Component(_) => return saved,
+        RenameWhat::Joint(id) => {
+            let joint = app.session.doc.assembly.joints.iter().find(|joint| joint.id == *id);
+            if let Some(name) = joint.and_then(|j| crate::dialogs_assembly::joint_name_in(locale, &j.name, j.kind, j.constraint)) {
+                return name;
+            }
+        }
+        _ => {}
+    }
+    locale.name_to_edit(&saved)
+}
+
+/// The name to save for `what` when `typed` is in the field: the saved one while it still reads as
+/// [`name_to_edit`] gave it, so a default name stays one and reads in every language.
+pub(crate) fn name_to_save(app: &SolveApp, what: &RenameWhat, typed: &str) -> String {
+    if typed.trim() == name_to_edit(app, what).trim() { saved_name(app, what) } else { typed.to_string() }
+}
+
+/// The dialog that renames `feature`, as the History bar does; none when it is gone.
+pub(crate) fn rename_dialog(app: &SolveApp, feature: u64) -> Option<crate::dialogs::Dialog> {
+    app.session.doc.feature(feature)?;
+    Some(crate::dialogs::Dialog::rename(feature, &name_to_edit(app, &RenameWhat::Feature(feature))))
+}
+
+pub fn start_rename(app: &mut SolveApp, what: RenameWhat, at: Pos2) {
+    let text = name_to_edit(app, &what);
     app.menu.rename = Some(Rename { what, text, at, focused: false, inline: false, inline_id: None, session: app.session.uid });
 }
 
@@ -4231,6 +4271,7 @@ pub(crate) fn commit_rename(app: &mut SolveApp, r: &Rename) -> Result<(), String
     if name.is_empty() {
         return Ok(());
     }
+    let name = name_to_save(app, &r.what, &name);
     let result = match &r.what {
         RenameWhat::Body(old) => {
             // One body goes the way several do: a name another body has becomes the next free

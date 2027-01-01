@@ -15223,7 +15223,10 @@ fn feature_commands(app: &SolveApp, d: &Dialog, preview: bool) -> Result<Vec<(St
             ("solid.finger_joint", p)
         }
         Kind::EditParam { name, expr } => ("parameters.change", json!({"name": name, "expression": expr})),
-        Kind::Rename { feature, name } => ("timeline.rename", json!({"feature": feature, "name": name})),
+        Kind::Rename { feature, name } => {
+            let name = crate::context_menu::name_to_save(app, &crate::context_menu::RenameWhat::Feature(*feature), name);
+            ("timeline.rename", json!({"feature": feature, "name": name}))
+        }
         Kind::RenameGroup { group, name } => ("timeline.rename_group", json!({"group": group, "name": name})),
         Kind::ConfirmDelete { features, groups, .. } => {
             ("timeline.delete", crate::delete::checked_as_preferred(app, crate::timeline::delete_params(features, groups)))

@@ -5151,7 +5151,11 @@ pub(crate) fn snap_name(k: SnapKind) -> &'static str {
 /// Translate only an automatic name of this row's actual kind. Tree rows put their names in
 /// display order themselves, so supply reading order even for right-to-left languages.
 pub(crate) fn browser_joint_name(name: &str, kind: JointKind, rule: Option<Constraint>) -> Option<String> {
-    let locale = solidcraft_ui_text::locale();
+    joint_name_in(solidcraft_ui_text::locale(), name, kind, rule)
+}
+
+/// [`browser_joint_name`] in the language of `locale`.
+pub(crate) fn joint_name_in(locale: solidcraft_ui_text::Locale, name: &str, kind: JointKind, rule: Option<Constraint>) -> Option<String> {
     if matches!(locale.catalog().id, "en" | "en-GB") {
         return None;
     }
