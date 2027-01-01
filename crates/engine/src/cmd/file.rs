@@ -4406,7 +4406,7 @@ fn write_bytes(
     }
     // A rebuild still pending: the model shown is another build's, which a save never keeps as this
     // build's. It is kept as the other build's, where it can be: not while a sketch is open.
-    let still_rebuilt = s.rechecking();
+    let still_rebuilt = s.rechecking() && !s.holds_recheck();
     // Before the bytes are made: a check that ends meanwhile leaves this save without the cache.
     let skip_reason = (cache && !still_rebuilt).then(|| s.model.cache_skip_reason(&s.design_saved(Some(path)))).flatten();
     let chain = s.provenance_chain.clone().unwrap_or_default();
