@@ -10589,6 +10589,20 @@ pub(super) fn hole_with(s: &mut Session, p: &Value, cmd: &'static str, hardware:
             let inverse = solidcraft_doc::mat_inverse(&s.active_component_frame()).ok_or_else(|| bad(cmd, "invalid hole component frame"))?;
             Some(solidcraft_doc::apply_point(&inverse, point))
         }
+        // Holes at sketch points are made in the frame of their sketch's component: the point they
+        // drill to, given in the world, goes into that frame (#44890). A Single hole's position says
+        // which placement of the component was picked.
+        Some(point)
+            if to_ref.is_none()
+                && crate::frames::mapped()
+                && let Some((at_points, _, _)) = &points =>
+        {
+            let component = s.doc.feature(at_points.sketch.0).map_or(s.active_component, |sketch| sketch.component);
+            let picked = given("position").then(|| component_placement_picked_at(s, component, position)).flatten();
+            let frame = picked.unwrap_or_else(|| shown_frame(s, component));
+            let inverse = solidcraft_doc::mat_inverse(&frame).ok_or_else(|| bad(cmd, "invalid hole sketch frame"))?;
+            Some(solidcraft_doc::apply_point(&inverse, point))
+        }
         // A position picked on a placed body reaches here in that body's frame: the point it
         // drills to, given in the world as the pick was, goes into the same frame.
         Some(point)
@@ -10899,6 +10913,15 @@ fn body_of_other_component_at(s: &Session, p: Vec3, picked: Option<&[String]>) -
     let st = s.model.state();
     let body = body_with_face_at(&st, p, |b| picked.is_none_or(|names| names.contains(&b.name)))?;
     (s.doc.model_body_component(body) != s.active_component).then(|| body.name.clone())
+}
+
+/// The placement of `component` the running command picked at `p` (as the command sees it), when the
+/// body picked there is one of that component and lies in its frame.
+fn component_placement_picked_at(s: &Session, component: u64, p: Vec3) -> Option<solidcraft_doc::Mat> {
+    let under = crate::frames::picked(p)?.into_iter().next()?;
+    let st = s.model.state();
+    let body = st.bodies.iter().find(|b| b.definition_name() == under)?;
+    (s.doc.model_body_component(body) == component && s.doc.model_body_offset(body).is_none()).then(|| crate::frames::picked_frame(p)).flatten()
 }
 
 /// The model body under a vertex, face or edge pick (`{vertex|face|edge: p}`), when the running
