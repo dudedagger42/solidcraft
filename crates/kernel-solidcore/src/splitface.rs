@@ -1631,9 +1631,7 @@ fn lines_along(split: &Body, h: &History, faces: &[usize], fields: impl FnOnce()
         Err(e @ KernelError::Stopped(_)) => return Err(e),
         Err(_) => return Ok(Vec::new()),
     };
-    // As near as the kernel takes the tool to be on the edge and makes no new one, at any size: a tool
-    // that passes beside the edge parts nothing there.
-    let tol = crate::surfaces::PATCH_TOLERANCE;
+    let tol = (split.size() * 1e-6).max(1e-9);
     let mut out = Vec::new();
     for (e, a, b) in between {
         let Some(c) = split.edge_curve(e) else { continue };
