@@ -162,7 +162,7 @@ impl Shift {
     /// The joint: its number that holds the value goes up as the value goes down. The angle of a
     /// joint that turns the other way goes down with it.
     fn joint(&self, j: &mut Joint, at: Holder) {
-        let up = if at == Holder::Angle && j.turns_back() { -self.by } else { self.by };
+        let up = self.by;
         let (number, expr) = match at {
             Holder::OffsetX => (&mut j.offset_xy[0], &mut j.exprs.offset_x),
             Holder::OffsetY => (&mut j.offset_xy[1], &mut j.exprs.offset_y),
@@ -592,10 +592,6 @@ impl Document {
     /// stay the same positions. For undo and redo, which keep one part's history apart from the
     /// other's. `None` when none changes.
     pub fn drawing_as_posed_in(&self, drawing: &Drawing, other: &Document) -> Option<Drawing> {
-        let (held, new) = self.zero_changes(other);
-        let theirs = other.drawing(drawing.id).map(|d| &**d);
-        let out = shifted_drawing(drawing, &held, theirs, false);
-        let out = self.drawing_as_jointed_in(out.as_ref().unwrap_or(drawing), other, theirs).or(out);
-        shifted_drawing(out.as_ref().unwrap_or(drawing), &new, theirs, true).or(out)
+        self.drawing_as_jointed_in(drawing, other, other.drawing(drawing.id).map(|d| &**d))
     }
 }
