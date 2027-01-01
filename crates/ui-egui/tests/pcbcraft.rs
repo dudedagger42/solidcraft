@@ -15,6 +15,7 @@ use std::time::Duration;
 type Outcome<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 const SIZE: [u32; 2] = [1700, 1000];
+const SIZE_3D: [u32; 2] = [1600, 1000];
 const CTRL: Modifiers = Modifiers { alt: false, ctrl: true, shift: false, mac_cmd: false, command: true };
 const PCBCRAFT: &str = "builtin:pcbcraft";
 const PCBCRAFT_LOGO: &[u8] = include_bytes!("../src/pcbcraft/logo.png");
@@ -185,6 +186,26 @@ impl Window {
             std::fs::write(Path::new(&folder).join(name), image.to_png()?)?;
         }
         Ok(image)
+    }
+
+    /// The design's bodies as the 3D view draws them, seen from where the window looks. [`Self::picture`]
+    /// leaves the 3D view empty: the graphics card draws it, and [`FramePainter`] does not use one.
+    fn model_picture(&mut self, folder: &Path, name: &str) -> Outcome {
+        solidcraft_engine::capture::install(std::sync::Arc::new(|scene, cam, width, height| {
+            let (rgba, renderer) = solidcraft_gpu::env::headless_rgba(scene, cam, width, height)?;
+            Ok(solidcraft_engine::capture::Picture { rgba, renderer })
+        }));
+        let path = std::env::var_os("HOSTED_PICTURES").map_or_else(|| folder.to_owned(), PathBuf::from).join(name);
+        let asked = json!({"path": path.to_string_lossy(), "width": SIZE_3D[0], "height": SIZE_3D[1], "fit": true, "grid": false, "axes": false});
+        let drawn = self.h.call("ui.render", asked);
+        assert_eq!(drawn["ok"], json!(true), "{drawn}");
+        let image = Image::from_png(&std::fs::read(&path)?)?;
+        let ground = image.pixel(0, 0).ok_or("no picture")?;
+        let apart = |pixel: [u8; 4]| pixel.iter().zip(ground).any(|(a, b)| a.abs_diff(b) > 40);
+        let model =
+            (0..SIZE_3D[1]).flat_map(|y| (0..SIZE_3D[0]).map(move |x| (x, y))).filter(|(x, y)| image.pixel(*x, *y).is_some_and(apart)).count();
+        assert!(model > 20_000, "the picture shows no model: {model} pixels differ from its background");
+        Ok(())
     }
 
     /// Every placed part with its position in nanometres.
@@ -604,7 +625,7 @@ fn an_agent_edits_a_board_and_puts_it_into_the_design() -> Outcome {
     assert_eq!(window.workspace(), "design");
     window.settle()?;
     window.picture("agent-board-in-design.png")?;
-    Ok(())
+    window.model_picture(&folder, "agent-board-in-3d.png")
 }
 
 /// Board in front, then the start page over it: each way to save or export from there. None writes or asks
@@ -711,7 +732,8 @@ fn nothing_on_the_start_page_saves_the_design_behind_a_board() -> Outcome {
         if !way.starts_with("Save As") {
             window.settle()?;
             assert_eq!(window.workspace(), PCBCRAFT, "{way}");
-            assert!(window.h.app.status.is_some() && rect_of("toast").is_some(), "{way}: nothing says why it was not done");
+            assert!(window.h.app.status.is_some(), "{way}: no message says why it was not done");
+            assert!(rect_of("toast").is_some(), "{way}: the message is not shown: {:?}", window.h.app.status);
             window.picture("refused.png")?;
             window.click_handle("toast:status:close")?;
             assert!(window.h.app.status.is_none(), "{way}: the message cannot be closed over a board");
