@@ -5993,7 +5993,7 @@ fn separate_placements(
         if let (Some(now), Some((_, worked))) = (copy_occurrence, &mut worked) {
             // What the copy was given has to go on working too.
             let works = super::working_features(s);
-            worked.extend(steps.iter().filter(|id| works.contains(id)));
+            worked.extend(steps.iter().filter(|id| works.contains(*id)));
             followed = follow_to_copy(s, cmd, &name, (occurrence, now), &steps, &maps, worked)?;
         }
         // A pattern copying the part from this placement loses the part, as when the placement is
