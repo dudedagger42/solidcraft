@@ -2720,3 +2720,48 @@ fn a_sweep_whose_path_starts_in_the_profile_plane_starts_at_the_nearest_crossing
     let kept_in_plane = smlib_sweeps::at_path_start(&in_plane_profile, in_plane_pieces.iter().map(|p| &p.seg), &in_plane_start_path, false).unwrap();
     assert_eq!(kept_in_plane, in_plane_profile);
 }
+
+/// #46459: a helix crosses the plane of its wire's profile twice a turn, and finding where costs
+/// thousands of length integrals a span. A profile drawn round the path's start stays there without
+/// a search, and one drawn further along is carried back with only the spans that reach its plane
+/// searched, whose crossings still place it.
+#[test]
+fn a_profile_along_a_helix_is_placed_without_searching_the_whole_helix() {
+    let placement = cad_geom::helix::HelixPlacement {
+        matrix: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]],
+        height: 30.0,
+        radius_start: 8.0,
+        radius_end: 8.0,
+        turns: 6.0,
+        pitch: 5.0,
+        right_handed: true,
+        start: [8.0, 0.0, 0.0],
+        end: [8.0, 0.0, 30.0],
+    };
+    let (curve, interval) = crate::helix_curve(&placement).unwrap();
+    let path = crate::curve_path(&curve, interval).unwrap();
+    let pieces = pieces_of(&region(Loop2::circle(Vec2::ZERO, 1.0)));
+    let placed = |plane: &Plane| {
+        smlib_sweeps::SEGMENTS_SEARCHED.with(|c| c.set(0));
+        let at_start = smlib_sweeps::at_path_start(plane, pieces.iter().map(|p| &p.seg), &path, false).unwrap();
+        (at_start, smlib_sweeps::SEGMENTS_SEARCHED.with(std::cell::Cell::get))
+    };
+
+    let round_the_start = Plane { origin: Vec3::new(8.0, 0.0, 0.0), x: Vec3::X, y: Vec3::Z };
+    let (kept, searched) = placed(&round_the_start);
+    assert_eq!(kept, round_the_start);
+    assert_eq!(searched, 0, "spans searched for a profile round the path's start");
+
+    // A quarter turn along, on a plane the start is not on; and half a turn along, on the plane the
+    // start is on too, with the start outside the profile.
+    let quarter = Plane { origin: Vec3::new(0.0, 8.0, 1.25), x: Vec3::Y, y: Vec3::Z };
+    let half = Plane { origin: Vec3::new(-8.0, 0.0, 2.5), x: Vec3::X, y: Vec3::Z };
+    // Six turns cross the first plane 12 times and the second 13 times, its ends counted; a crossing
+    // at a joint is searched for in the spans on both sides of it.
+    for (what, plane, crossings) in [("a quarter turn", quarter, 12), ("half a turn", half, 13)] {
+        assert!(path.len() > 2 * crossings, "{what}: a helix of only {} spans", path.len());
+        let (carried, searched) = placed(&plane);
+        assert!(carried.origin.dist(Vec3::new(8.0, 0.0, 0.0)) < 1e-3, "{what}: carried back to {:?}", carried.origin);
+        assert!((1..=2 * crossings).contains(&searched), "{what}: {searched} of {} spans searched", path.len());
+    }
+}
