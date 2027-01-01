@@ -575,7 +575,6 @@ fn planned(body: &Body, at: &[Vec3], r: &Ruled, handles: &[Option<Vec<Vec3>>], f
     }
     let bases: Vec<CurveN<4>> = chain.iter().map(|&(e, forward)| base_curve(rec, e, forward)).collect::<Result<_>>()?;
     let ends = |k: usize| -> Option<(Vec3, Vec3)> { Some((point(bases.get(k)?, 0.0)?, point(bases.get(k)?, 1.0)?)) };
-    let heading = |k: usize, f: f64| -> Option<Vec3> { Some(point_tangent(bases.get(k)?, f)?.1) };
     // Carried on from a chosen neighbour across the vertex they share: to a face that runs on
     // smoothly from the neighbour's there, else to the one whose normal is closest to that one's.
     // Before the second, where the chain turns a corner, comes a wall like the neighbour's: one that
@@ -590,32 +589,15 @@ fn planned(body: &Body, at: &[Vec3], r: &Ruled, handles: &[Option<Vec<Vec3>>], f
                 continue;
             }
             let Some((start, end)) = ends(j) else { continue };
-            // The neighbour, the shared vertex, and which end of this edge and of the neighbour it is.
-            let neighbours = [
-                (j.checked_sub(1).or(closed.then(|| n - 1)), start, [0.0, 1.0]),
-                ((j + 1 < n).then_some(j + 1).or(closed.then_some(0)), end, [1.0, 0.0]),
-            ];
-            let pick = neighbours.iter().find_map(|(k, p, [here, there])| {
+            let neighbours = [(j.checked_sub(1).or(closed.then(|| n - 1)), start), ((j + 1 < n).then_some(j + 1).or(closed.then_some(0)), end)];
+            let pick = neighbours.iter().find_map(|(k, p)| {
                 let k = (*k)?;
-                let beside = around.get(k)?;
-                let own = chosen.get(k).copied().flatten()?;
-                let want = normal(beside.get(own)?.0, *p)?;
+                let (face, _) = around.get(k)?.get(chosen.get(k).copied().flatten()?)?;
+                let want = normal(*face, *p)?;
                 let list = around.get(j)?;
-                let corner = heading(j, *here).zip(heading(k, *there)).is_some_and(|(a, b)| cad_geom::facing::turns_a_corner(a, b, 1e-3));
-                let others = |faces: &[(usize, bool)], but: usize| -> Vec<Vec3> {
-                    faces.iter().enumerate().filter(|(k, _)| *k != but).filter_map(|(_, (i, _))| normal(*i, *p)).collect()
-                };
-                let smooth = (1e-3f64).det_cos();
-                let before = others(beside, own);
-                let alike = |k: usize, nn: Vec3| corner && cad_geom::facing::lean_alike((nn, &others(list, k)), (want, &before), smooth, 1e-6);
                 (0..list.len()).max_by(|a, b| {
-                    let key = |k: &usize| {
-                        let Some(nn) = list.get(*k).and_then(|(i, _)| normal(*i, *p)) else { return (0, f64::NEG_INFINITY) };
-                        let dot = nn.dot(want);
-                        (if dot > smooth { 2 } else { u8::from(alike(*k, nn)) }, dot)
-                    };
-                    let (a, b) = (key(a), key(b));
-                    a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
+                    let dot = |k: &usize| list.get(*k).and_then(|(i, _)| normal(*i, *p)).map_or(f64::NEG_INFINITY, |nn| nn.dot(want));
+                    dot(a).total_cmp(&dot(b))
                 })
             });
             if let (Some(k), Some(slot)) = (pick, chosen.get_mut(j)) {
