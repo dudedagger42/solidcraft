@@ -78,6 +78,7 @@ pub mod fair_chain;
 pub mod fillet_reach;
 pub mod film_rays;
 pub mod flat_loop;
+pub mod fold_relief;
 pub mod forms;
 pub mod frame;
 pub mod half_spaces;
