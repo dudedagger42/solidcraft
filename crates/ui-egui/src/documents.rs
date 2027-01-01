@@ -3261,13 +3261,24 @@ pub fn adopt(app: &mut SolveApp, session: Session) -> bool {
 /// The design rebuilt from a [`Session::provisional`] one that the active tab shows takes its
 /// place there: the tab, its views and its camera stay as the person left them.
 pub(crate) fn replace_provisional(app: &mut SolveApp, session: Session) -> bool {
-    app.session.provisional && take_in_active(app, session, false)
+    if !app.session.provisional {
+        return false;
+    }
+    let from = app.session.uid;
+    let study = crate::fieldcraft::before_rebuild(app, from);
+    let taken = take_in_active(app, session, false);
+    if taken {
+        crate::fieldcraft::rebuilt(app, from, app.session.uid, study);
+    }
+    taken
 }
 
 /// The design rebuilt from a [`Session::provisional`] one in the tab numbered `tab`, behind the
 /// one shown, takes its place there; its view stays as the person left it.
 pub(crate) fn replace_provisional_behind(app: &mut SolveApp, tab: u64, mut session: Session) -> bool {
     let Some(index) = app.docs.provisional_behind(tab) else { return false };
+    let Some(from) = session_uid(app, index) else { return false };
+    let study = crate::fieldcraft::before_rebuild(app, from);
     let Some(slot) = app.docs.slots.get_mut(index).and_then(Option::as_mut) else { return false };
     if session.plugin_state.publish_user_settings().is_err() {
         return false;
@@ -3276,6 +3287,8 @@ pub(crate) fn replace_provisional_behind(app: &mut SolveApp, tab: u64, mut sessi
     slot.session.replace_design(session);
     slot.session.invalidate_view(rev);
     slot.link_stamps.clear();
+    let to = slot.session.uid;
+    crate::fieldcraft::rebuilt(app, from, to, study);
     release_panels(app);
     true
 }

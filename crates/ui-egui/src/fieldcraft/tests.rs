@@ -478,6 +478,121 @@ fn every_open_design_has_its_own_study() {
     assert!(h.app.fieldcraft.others.len() == 1 && !setup(&h).contains_key("loads"));
 }
 
+/// A bar with a study on two of its faces, FieldCraft open, and the setup.
+fn set_up(h: &mut Harness) -> serde_json::Map<String, Value> {
+    h.app.home.open = false;
+    h.app.run("solid.box", bar_of(100)).unwrap();
+    crate::workspace::enter(&mut h.app, ID).unwrap();
+    h.frames(3);
+    let design = h.app.fieldcraft.handed.as_ref().unwrap().design.clone().unwrap();
+    let names: Vec<String> = design.body("Bar").unwrap().faces().iter().map(|face| face.name.clone()).collect();
+    h.app.fieldcraft.panel.fill(json!({"body": "Bar", "fixed": names[0], "loaded": names[1], "force": [0, 0, -5]}));
+    h.frames(2);
+    h.app.fieldcraft.panel.study().unwrap().setup.clone()
+}
+
+fn bar_of(length: u32) -> Value {
+    json!({"length": length, "width": 20, "height": 20, "body_name": "Bar"})
+}
+
+/// A design that comes to the front while FieldCraft is closed keeps its study and its result.
+#[test]
+fn a_study_waits_for_its_design_outside_fieldcraft() {
+    crate::i18n::install();
+    let mut h = Harness::new();
+    let setup = set_up(&mut h);
+    let mesh = h.app.session.world_state().unwrap().body("Bar").unwrap().mesh();
+    let design = h.app.fieldcraft.handed.as_ref().unwrap().design.clone().unwrap();
+    h.app.fieldcraft.panel.solved_as(along_x(&mesh), &design);
+    h.frames(2);
+
+    crate::documents::new_tab(&mut h.app);
+    h.app.run("solid.box", bar_of(50)).unwrap();
+    crate::workspace::enter(&mut h.app, ID).unwrap();
+    h.frames(3);
+    crate::workspace::enter(&mut h.app, "design").unwrap();
+    crate::documents::switch(&mut h.app, 0);
+    h.frames(5);
+    assert!(!h.app.fieldcraft.open, "FieldCraft is closed while the first design is shown");
+    crate::workspace::enter(&mut h.app, ID).unwrap();
+    h.frames(3);
+    assert_eq!(h.app.fieldcraft.panel.study().unwrap().setup, setup);
+    assert!(key(&h.app) != 0, "its result is there");
+
+    // Closed, it takes its study along.
+    crate::workspace::enter(&mut h.app, "design").unwrap();
+    crate::documents::switch(&mut h.app, 1);
+    crate::workspace::enter(&mut h.app, ID).unwrap();
+    h.frames(2);
+    assert_eq!(h.app.fieldcraft.others.len(), 1);
+    crate::documents::close(&mut h.app, 0, true);
+    h.frames(2);
+    assert!(h.app.fieldcraft.others.is_empty(), "a closed design's study is kept");
+}
+
+/// What is set up while a design is rebuilt goes on with the rebuilt one, shown or behind another tab. The result
+/// does not, and a face the rebuilt one has not is asked for again.
+#[test]
+fn a_setup_goes_on_with_the_rebuilt_design() {
+    crate::i18n::install();
+    let rebuilt = |command: &str, params: Value| {
+        let mut session = solidcraft_engine::Session::new_design("Rebuilt");
+        session.execute(command, &params).unwrap();
+        session
+    };
+    let missing = |h: &Harness| {
+        let design = h.app.fieldcraft.handed.as_ref().unwrap().design.clone().unwrap();
+        h.app.fieldcraft.panel.study().unwrap().missing(&design)
+    };
+    for behind in [false, true] {
+        let mut h = Harness::new();
+        let setup = set_up(&mut h);
+        let mesh = h.app.session.world_state().unwrap().body("Bar").unwrap().mesh();
+        let design = h.app.fieldcraft.handed.as_ref().unwrap().design.clone().unwrap();
+        h.app.fieldcraft.panel.solved_as(along_x(&mesh), &design);
+        for (command, params, same) in
+            [("solid.box", bar_of(100), true), ("solid.cylinder", json!({"radius": 10, "height": 20, "body_name": "Bar"}), false)]
+        {
+            let (before, tab) = (h.app.session.uid, h.app.docs.current_tab());
+            h.app.session.provisional = true;
+            let new = rebuilt(command, params);
+            if behind {
+                crate::documents::new_tab(&mut h.app);
+                h.frames(2);
+                assert!(crate::documents::replace_provisional_behind(&mut h.app, tab, new));
+                h.frames(2);
+                crate::documents::switch(&mut h.app, 0);
+                crate::workspace::enter(&mut h.app, ID).unwrap();
+            } else {
+                assert!(crate::documents::replace_provisional(&mut h.app, new));
+            }
+            h.frames(3);
+            assert_ne!(h.app.session.uid, before);
+            let now = &h.app.fieldcraft.panel;
+            assert_eq!(now.study().unwrap().setup["body"], "Bar");
+            assert!(!now.busy() && key(&h.app) == 0, "the result of the old bodies is shown");
+            if same {
+                assert_eq!((&now.study().unwrap().setup, missing(&h)), (&setup, Vec::new()), "behind: {behind}");
+            } else {
+                assert!(!missing(&h).is_empty(), "a face that is gone is not missed");
+            }
+        }
+    }
+}
+
+/// A face whose name does not follow the history is the same only where it is the same place: not its opposite.
+#[test]
+fn a_face_is_told_from_the_others_by_its_place() {
+    crate::i18n::install();
+    let mut h = Harness::new();
+    set_up(&mut h);
+    let design = h.app.fieldcraft.handed.as_ref().unwrap().design.clone().unwrap();
+    let count = design.body("Bar").unwrap().faces().len();
+    for (a, b) in (0..count).flat_map(|a| (0..count).map(move |b| (a, b))) {
+        assert_eq!(faces::is_in_the_same_place((&design, a), (&design, b), "Bar"), a == b, "{a} {b}");
+    }
+}
+
 /// What was wrong with the design goes once it is another one, and a result goes with its simulation.
 #[test]
 fn old_news_does_not_stay_in_the_panel() {

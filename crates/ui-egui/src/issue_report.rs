@@ -1714,7 +1714,7 @@ mod tests {
         assert!(draft.place.is_none() && !draft.body.contains("## Tools"));
         assert_eq!(draft.report_title(), "Custom summary");
         assert!(place::tip(false).is_none());
-        assert_eq!(place::tip(true), Some("Opens a GitHub page with everything filled in. Nothing is sent until you press Submit there."));
+        assert_eq!(place::tip(true), Some("Opens a GitHub page with everything filled in. Nothing is posted until you press Submit there."));
         h.app.built_in_tools.tools = &[];
         let mut draft = draft_on(&h.app, None, None, true);
         draft.title = "Custom summary".into();

@@ -119,9 +119,37 @@ fn mind_others(app: &mut SolveApp) {
     if app.fieldcraft.others.is_empty() {
         return;
     }
-    let open: HashSet<u64> = app.docs.background().map(|session| session.uid).collect();
+    // The shown one too: its study is taken up only when FieldCraft is opened.
+    let open: HashSet<u64> = app.docs.background().map(|session| session.uid).chain([app.session.uid]).collect();
     app.fieldcraft.others.retain(|of, _| open.contains(of));
     app.fieldcraft.others.values_mut().for_each(|own| own.panel.listen());
+}
+
+/// The open design `of` as its study knows it, when the setup names faces: asked just before the rebuilt design
+/// takes its place, for [`rebuilt`].
+pub(crate) fn before_rebuild(app: &SolveApp, of: u64) -> Option<Result<Arc<Design>, String>> {
+    let state = &app.fieldcraft;
+    let panel = if state.of == of { &state.panel } else { &state.others.get(&of)?.panel };
+    let session = crate::documents::render_owner(app, of).filter(|_| panel.names_faces())?;
+    Some(hand_over(&session.doc, &session.model))
+}
+
+/// The rebuilt design `to` took the place of `from`, which was shown while it was rebuilt: the setup goes on with
+/// it. A result was of the old bodies, and a solve that runs too: they end.
+pub(crate) fn rebuilt(app: &mut SolveApp, from: u64, to: u64, before: Option<Result<Arc<Design>, String>>) {
+    if from == to {
+        return;
+    }
+    let state = &mut app.fieldcraft;
+    if state.of == from {
+        state.of = to;
+        state.panel.go_on_with_rebuilt(before);
+        (state.handed, state.painted) = (None, None);
+        state.lit.clear();
+    } else if let Some(mut own) = state.others.remove(&from) {
+        own.panel.go_on_with_rebuilt(before);
+        state.others.insert(to, Own { panel: own.panel, ..Own::default() });
+    }
 }
 
 /// The design as it was handed over, kept until the design changes.
@@ -294,6 +322,9 @@ fn hand_over_changes(app: &mut SolveApp) {
         return;
     }
     let design = hand_over(&app.session.doc, &app.session.model);
+    if let Ok(design) = &design {
+        app.fieldcraft.panel.check_faces(design);
+    }
     app.fieldcraft.handed = Some(Handed { world: Arc::downgrade(&world), design });
 }
 

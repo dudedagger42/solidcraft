@@ -30,3 +30,9 @@ pub(crate) fn mode(_app: &SolveApp) -> Option<solidcraft_viewport::AnalysisMode>
 pub(crate) fn legend(_app: &SolveApp) -> Option<crate::ui_kit::Details> {
     None
 }
+
+pub(crate) fn before_rebuild(_app: &SolveApp, _of: u64) -> Option<()> {
+    None
+}
+
+pub(crate) fn rebuilt(_app: &mut SolveApp, _from: u64, _to: u64, _before: Option<()>) {}

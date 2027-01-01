@@ -221,7 +221,7 @@ pub(super) fn size(fields: &'static [Field], row: &Map<String, Value>, units: &D
 }
 
 /// The face called `name` of `body`. Two faces of one name are none: which is meant is not known.
-fn index_of(design: &Design, body: &str, name: &str) -> Option<usize> {
+pub(super) fn index_of(design: &Design, body: &str, name: &str) -> Option<usize> {
     let mut called = design.body(body).into_iter().flat_map(|shape| shape.faces().iter().enumerate()).filter(|(_, face)| face.name == name);
     called.next().filter(|_| called.next().is_none()).map(|(index, _)| index)
 }
@@ -258,6 +258,79 @@ pub(super) fn headline(ui: &mut egui::Ui, (title, says): (&str, &str), open: boo
         (line.contains_pointer(), act)
     };
     ui.push_id(handle, draw).inner
+}
+
+/// Gives the faces of `field` the names `new` says; those it says nothing of keep theirs.
+pub(super) fn rename(field: &Field, setup: &mut Map<String, Value>, new: impl Fn(&str) -> Option<String>) {
+    let change = |name: &mut Value| {
+        if let Some(new) = name.as_str().and_then(&new) {
+            *name = new.into();
+        }
+    };
+    match takes(field) {
+        None => {}
+        Some(Takes::One) => setup.get_mut(field.key).into_iter().for_each(change),
+        Some(Takes::Rows(_, faces)) => {
+            let rows = setup.get_mut(field.key).and_then(Value::as_array_mut).into_iter().flatten();
+            rows.filter_map(|row| row.get_mut(faces.key)?.as_array_mut()).flatten().for_each(change);
+        }
+    }
+}
+
+/// Whether a face of `body` is the same in two states of a design that is the same but for its rebuild. A name that
+/// follows the history says so by itself; one worked out from the shape only where the face is where it was.
+pub(super) fn is_same((before, then): (&Design, usize), (after, now): (&Design, usize), body: &str) -> bool {
+    let exact = |design: &Design, index: usize| design.body(body).and_then(|body| body.faces().get(index)).is_some_and(|face| face.exact);
+    if exact(before, then) && exact(after, now) {
+        return true;
+    }
+    is_in_the_same_place((before, then), (after, now), body)
+}
+
+pub(super) fn is_in_the_same_place((before, then): (&Design, usize), (after, now): (&Design, usize), body: &str) -> bool {
+    place(before, body, then).zip(place(after, body, now)).is_some_and(|(then, now)| then.is_at(&now))
+}
+
+/// Where a face is and which way it looks.
+struct Place {
+    low: [f64; 3],
+    high: [f64; 3],
+    /// Its area times the direction it looks in on the whole, and its area.
+    out: [f64; 3],
+    area: f64,
+    /// How far its points may be off.
+    off: f64,
+}
+
+fn place(design: &Design, body: &str, index: usize) -> Option<Place> {
+    let shape = design.body(body)?;
+    let off = (shape.size().ok()? * 1e-4).max(1e-4);
+    let mesh = shape.tessellate(off).ok()?;
+    let mut place = Place { low: [f64::INFINITY; 3], high: [f64::NEG_INFINITY; 3], out: [0.0; 3], area: 0.0, off };
+    for (triangle, _) in mesh.triangles.iter().zip(&mesh.tri_face).filter(|(_, face)| **face as usize == index) {
+        let [a, b, c] = triangle.map(|at| mesh.positions.get(at as usize).copied().unwrap_or_default());
+        for p in [a, b, c] {
+            place.low = std::array::from_fn(|k| place.low[k].min(p[k]));
+            place.high = std::array::from_fn(|k| place.high[k].max(p[k]));
+        }
+        let (p, q): ([f64; 3], [f64; 3]) = (std::array::from_fn(|k| b[k] - a[k]), std::array::from_fn(|k| c[k] - a[k]));
+        let out: [f64; 3] = std::array::from_fn(|k| 0.5 * (p[(k + 1) % 3] * q[(k + 2) % 3] - p[(k + 2) % 3] * q[(k + 1) % 3]));
+        place.out = std::array::from_fn(|k| place.out[k] + out[k]);
+        place.area += out.iter().map(|o| o * o).sum::<f64>().sqrt();
+    }
+    (place.area > 0.0).then_some(place)
+}
+
+impl Place {
+    fn is_at(&self, other: &Self) -> bool {
+        let off = 3.0 * self.off.max(other.off);
+        let near = |a: [f64; 3], b: [f64; 3], off: f64| a.iter().zip(b).all(|(a, b)| (a - b).abs() <= off);
+        let share = 0.02 * self.area.max(other.area);
+        near(self.low, other.low, off)
+            && near(self.high, other.high, off)
+            && near(self.out, other.out, share)
+            && (self.area - other.area).abs() <= share
+    }
 }
 
 /// Takes every face out of `field`. What belongs to them stays: a force on one body's faces is as good

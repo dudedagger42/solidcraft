@@ -46,6 +46,9 @@ pub(crate) struct Panel {
     seen: Weak<Design>,
     solved: Option<Solved>,
     given: u64,
+    /// The design before it was rebuilt, or why it could not be handed over: whether the setup's faces are still
+    /// the same ones is looked at when the rebuilt one is handed over.
+    before: Option<Result<Arc<Design>, String>>,
 }
 
 /// The window's tests are no program that can be the solver: one of them is.
@@ -121,6 +124,37 @@ impl Panel {
     pub(crate) fn rest(&mut self) {
         self.stop();
         (self.solved, self.problem) = (None, None);
+    }
+
+    /// Whether the setup names a face.
+    pub(super) fn names_faces(&self) -> bool {
+        self.study.as_ref().is_some_and(|study| self.form().iter().any(|field| faces::named(field, &study.setup).iter().any(|row| !row.is_empty())))
+    }
+
+    /// The design was rebuilt: the setup alone goes on. `before` is the design its faces were picked on.
+    pub(super) fn go_on_with_rebuilt(&mut self, before: Option<Result<Arc<Design>, String>>) {
+        self.rest();
+        // Rebuilt again before it was looked at: its faces were picked on the first one.
+        self.before = self.before.take().or(before);
+    }
+
+    /// The first time a rebuilt design is handed over: a face of the setup whose name another face has now counts as
+    /// gone, so it is asked for again.
+    pub(super) fn check_faces(&mut self, design: &Arc<Design>) {
+        let Some(before) = self.before.take() else { return };
+        let form = self.form();
+        let Some(study) = self.study.as_mut() else { return };
+        let body = study.setup.get("body").and_then(Value::as_str).unwrap_or_default().to_owned();
+        let is_other = |name: &str| {
+            let Some(now) = faces::index_of(design, &body, name) else { return false };
+            let Ok(before) = &before else { return true };
+            !faces::index_of(before, &body, name).is_some_and(|then| faces::is_same((before, then), (design, now), &body))
+        };
+        for field in form {
+            faces::rename(field, &mut study.setup, |name| is_other(name).then(|| format!("{name} (before the rebuild)")));
+        }
+        // The form's text fields start again from the values.
+        self.opened += 1;
     }
 
     /// Whether a solve runs.

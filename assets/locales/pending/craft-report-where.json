@@ -1,26 +1,26 @@
 {
   "en": {
-    "report.own.tip": "Opens a GitHub page with everything filled in. Nothing is sent until you press Submit there.",
+    "report.own.tip": "Opens a GitHub page with everything filled in. Nothing is posted until you press Submit there.",
     "report.own.where": "Where"
   },
   "ar": {
-    "report.own.tip": "يفتح صفحة GitHub مع ملء كل شيء. لا يُرسل أي شيء حتى تضغط على Submit هناك.",
+    "report.own.tip": "يفتح صفحة GitHub مع ملء كل شيء. لا يُنشر أي شيء حتى تضغط على Submit هناك.",
     "report.own.where": "المكان"
   },
   "he": {
-    "report.own.tip": "פותח דף ב־GitHub שבו הכול כבר ממולא. שום דבר לא נשלח עד שלוחצים שם על Submit.",
+    "report.own.tip": "פותח דף ב־GitHub שבו הכול כבר ממולא. שום דבר לא מתפרסם עד שלוחצים שם על Submit.",
     "report.own.where": "היכן"
   },
   "ja": {
-    "report.own.tip": "すべて入力済みの GitHub ページを開きます。そこで Submit を押すまで何も送信されません。",
+    "report.own.tip": "すべて入力済みの GitHub ページを開きます。そこで Submit を押すまで何も投稿されません。",
     "report.own.where": "発生箇所"
   },
   "vi": {
-    "report.own.tip": "Mở một trang GitHub đã điền sẵn mọi thứ. Không có gì được gửi cho đến khi bạn nhấn Submit ở đó.",
+    "report.own.tip": "Mở một trang GitHub đã điền sẵn mọi thứ. Không có gì được đăng cho đến khi bạn nhấn Submit ở đó.",
     "report.own.where": "Ở đâu"
   },
   "zh": {
-    "report.own.tip": "打开已填好全部内容的 GitHub 页面。在该页面点击 Submit 之前不会发送任何内容。",
+    "report.own.tip": "打开已填好全部内容的 GitHub 页面。在该页面点击 Submit 之前不会发布任何内容。",
     "report.own.where": "出现位置"
   }
 }
