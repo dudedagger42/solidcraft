@@ -94,21 +94,78 @@ fn save_library(app: &mut SolveApp, token: Arc<()>, overwrite: bool) {
     });
 }
 
+/// Inspect Local Library or Apply Local Library Entry (`id`) started without a file, as from the
+/// ribbon, where they only failed with "`path` is required" (#45758): asks for the library, then
+/// Appearance opens and lists its entries to look through and apply. No file chosen changes
+/// nothing. An Appearance already open keeps its edits and takes the library. The browser build
+/// opens no library file, which the panel says there.
+pub(crate) fn start_open(app: &mut SolveApp, id: &str) {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(token) = open_editor(app) {
+        open_library(app, token);
+        return;
+    }
+    // Appearance would refuse or ask this only once the file is chosen, and then open without it.
+    if crate::forms_prototype::waits_for_form(app, "appearance.assign") {
+        return;
+    }
+    if crate::browser::asks_capture(app, "appearance.assign") {
+        app.tree.capture_prompt = Some(id.to_string());
+        return;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if app.services.pick_open.is_some() {
+        app.pick_open_for(&["json"], |app, path| {
+            let Some(path) = path else { return };
+            app.start("appearance.assign");
+            if let Some(token) = open_editor(app) {
+                load_file(app, &token, path);
+            }
+        });
+        return;
+    }
+    app.start("appearance.assign");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn open_editor(app: &SolveApp) -> Option<Arc<()>> {
+    let crate::dialogs::Kind::Appearance(k) = &app.dialog.as_ref()?.kind else { return None };
+    Some(k.local.token.clone())
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn open_library(app: &mut SolveApp, token: Arc<()>) {
-    app.pick_open(move |app, path| {
-        let Some(path) = path else { return };
-        let Some(k) = editor(app, &token) else { return };
-        let mut local = k.local.clone();
-        local.path = path;
-        local.catalog = None;
-        local.selected = None;
-        let note = load(app, &mut local).unwrap_or_else(|error| error);
-        if let Some(k) = editor(app, &token) {
-            k.local = local;
-            k.note = Some(note);
+    app.pick_open_for(&["json"], move |app, path| {
+        if let Some(path) = path {
+            load_file(app, &token, path);
         }
     });
+}
+
+/// Loads the library file `path` into the editor `token` names, if that one is still open.
+#[cfg(not(target_arch = "wasm32"))]
+fn load_file(app: &mut SolveApp, token: &Arc<()>, path: String) {
+    let Some(k) = editor(app, token) else { return };
+    let mut local = k.local.clone();
+    local.path = path;
+    local.catalog = None;
+    local.selected = None;
+    let note = load(app, &mut local).unwrap_or_else(|error| {
+        app.set_status(error.clone(), true);
+        error
+    });
+    // A library of one kind alone, materials or appearances, shows that kind, not an empty list.
+    if let Some(catalog) = &local.catalog {
+        let is_material = |entry: &solidcraft_engine::io::catalog::Entry| matches!(entry.definition, Definition::Material(_));
+        let materials = catalog.entries.iter().filter(|entry| is_material(entry)).count();
+        if materials == 0 || materials == catalog.entries.len() {
+            local.materials = materials > 0;
+        }
+    }
+    if let Some(k) = editor(app, token) {
+        k.local = local;
+        k.note = Some(note);
+    }
 }
 
 /// Exports the design's library to `path` and shows it as the local library.
