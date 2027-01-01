@@ -88,7 +88,7 @@ pub(super) const COMMANDS: &[ToolCommand] = &[
     ToolCommand {
         id: "pcbcraft.to_design",
         label: "Board to design",
-        description: "Insert the PCBCraft board as it is now into the shown design, as one undo step: a new component with the board and its parts at their real heights. The board must state its finished thickness. It is a copy: call it again after the board changed.",
+        description: "Insert the PCBCraft board as it is now into the shown design, as one undo step: a new component with the board and its parts at their real heights. The board must state its finished thickness first: pcbcraft.execute with pcb.set_board_setup, as pcbcraft.guide says. It is a copy: call it again after the board changed.",
         input: || {
             object(json!({
                 "components": {"type": "boolean", "default": true, "description": "With the parts that have a 3D model"},
@@ -196,9 +196,13 @@ fn status(app: &mut SolveApp, _: &Value) -> Answer {
     Answer::Now(Ok(json!({"started": app.pcbcraft.hosted.is_some(), "shown": shown, "busy": busy, "project": project})))
 }
 
+/// How an agent states what a new board does not.
+const STATE_THE_THICKNESS: &str = "`pcbcraft.inspect_project` gives `project.board.setup` and `revision`. If there is no setup, first run `pcbcraft.execute` with `pcb.initialize_board_setup` and `{\"copper_layers\": 2, \"expected_revision\": revision}`, and inspect again. Then put `finished_thickness_nm` into `setup.stackup` (1600000 is the usual 1.6 mm) and send the whole setup back: `pcbcraft.execute` with `pcb.set_board_setup` and `{\"setup\": setup, \"expected_revision\": revision}`.";
+
 fn guide(_: &mut SolveApp, _: &Value) -> Answer {
     let here = "In SolidCraft every tool this guide names begins with `pcbcraft.`: `execute` is `pcbcraft.execute`, `describe_commands` is `pcbcraft.describe_commands`. Lengths are in nanometres. `pcbcraft.to_design` puts the finished board into the design.";
-    Answer::Now(Ok(json!({"here": here, "guide": agent::guide()})))
+    let thickness = format!("A board goes into the design only when it states its finished thickness. {STATE_THE_THICKNESS}");
+    Answer::Now(Ok(json!({"here": here, "before_to_design": thickness, "guide": agent::guide()})))
 }
 
 /// Ends with the command: takes the file away again, and takes back an insert that has not happened yet.
@@ -223,7 +227,13 @@ enum Step {
 
 fn to_design(app: &mut SolveApp, params: &Value) -> Answer {
     let Some(hosted) = &mut app.pcbcraft.hosted else { return Answer::Now(Err("no board project is open in PCBCraft".to_owned())) };
-    let name = hosted.app().session().project().map(|project| project.name.clone()).unwrap_or_default();
+    let project = hosted.app().session().project();
+    let name = project.map(|project| project.name.clone()).unwrap_or_default();
+    // Bottom parts sit on the board's underside, so PCBCraft guesses no thickness. An agent is told how to give it.
+    let board = project.and_then(|project| project.board_view(project.board_target()?));
+    if board.is_some_and(|board| board.setup().and_then(|setup| setup.stackup().finished_thickness_nm).is_none()) {
+        return Answer::Now(Err(format!("the board does not state its finished thickness. {STATE_THE_THICKNESS}")));
+    }
     let options = Options {
         include_components: params["components"].as_bool().unwrap_or(true),
         include_copper: params["copper"].as_bool().unwrap_or(false),
