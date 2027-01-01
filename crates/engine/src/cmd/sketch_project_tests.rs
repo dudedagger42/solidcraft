@@ -8145,6 +8145,49 @@ fn projected_references_can_start_as_construction() {
     assert_eq!(flags(&mut s), vec![true, false]);
 }
 
+/// #45793: a model edge given to a dimension or a constraint is projected as the session's
+/// preference says, as Project does it: with it on, the curve is linked construction geometry and
+/// bounds no profile. A curve the sketch already had keeps its kind.
+#[test]
+fn an_edge_given_to_a_dimension_or_a_constraint_follows_the_construction_preference() {
+    let edge = json!({"edge": [40, 15, 20]});
+    let cases = [
+        ("sketch.dimension", json!({"entities": ["loose.start", edge], "value": 25})),
+        ("sketch.constraint.parallel", json!({"a": "loose", "b": edge})),
+        ("sketch.constraint.perpendicular", json!({"a": "loose", "b": edge})),
+        ("sketch.constraint.collinear", json!({"a": "loose", "b": edge})),
+        ("sketch.constraint.coincident", json!({"a": "loose.start", "b": edge})),
+        ("sketch.constraint.coincident", json!({"a": "loose.start", "b": {"midpoint": edge}})),
+    ];
+    for construction in [false, true] {
+        for (cmd, params) in &cases {
+            let mut s = Session::default();
+            box_part(&mut s);
+            s.project_construction = construction;
+            run(&mut s, "sketch.create", json!({"plane": "XY"}));
+            run(&mut s, "sketch.line", json!({"points": [[60, 5], [63, 25]], "infer": false, "ids": ["loose"]}));
+            run(&mut s, cmd, params.clone());
+            let found = inspect(&mut s);
+            let linked = linked_curves(&found);
+            assert_eq!(linked.len(), 1, "{cmd} {params}: still linked");
+            assert_eq!(linked[0]["construction"] == true, construction, "{cmd} {params}");
+            let loose = found["curves"].as_array().unwrap().iter().find(|c| c["id"] == "loose").unwrap();
+            assert!(loose["construction"] != true, "{cmd} {params}: the drawn line stays normal");
+        }
+    }
+    // An edge projected as normal geometry before stays that when a dimension uses it.
+    let mut s = Session::default();
+    box_part(&mut s);
+    s.project_construction = true;
+    run(&mut s, "sketch.create", json!({"plane": "XY"}));
+    run(&mut s, "sketch.line", json!({"points": [[60, 5], [63, 25]], "infer": false, "ids": ["loose"]}));
+    run(&mut s, "sketch.project", json!({"refs": [edge], "construction": false}));
+    let id = linked_curves(&inspect(&mut s))[0]["id"].clone();
+    run(&mut s, "sketch.dimension", json!({"entities": ["loose.start", id], "value": 25}));
+    let linked = linked_curves(&inspect(&mut s));
+    assert!(linked.len() == 1 && linked[0]["construction"] != true, "{linked:?}");
+}
+
 /// #13464: an imported mesh is one face with no edges, so Project on one of its faces projected
 /// nothing. The pick now means the flat patch of triangles there: a box's top projects as its
 /// rectangle, its side seen edge-on as a line, and the link keeps the pick's point (a mesh's face

@@ -147,7 +147,11 @@ pub(super) fn sketch_of_edges(s: &mut Session, edges: &[Vec3], body: Option<&str
     let mut curves: Vec<String> = Vec::with_capacity(picked.len());
     for (_, at) in picked {
         let link = json!({"sketch": sketch, "edge": {"edge": [at.x, at.y, at.z], "body": body}});
-        let linked = super::sketch_project::project_operands(s, &link, cmd, &["edge"])?;
+        // The edges are the profile: normal geometry, whatever the preference for references says.
+        let construction = std::mem::replace(&mut s.project_construction, false);
+        let linked = super::sketch_project::project_operands(s, &link, cmd, &["edge"]);
+        s.project_construction = construction;
+        let linked = linked?;
         let curve = linked.get("edge").and_then(Value::as_str).ok_or_else(|| bad(cmd, "an edge could not be projected"))?;
         if !curves.iter().any(|c| c == curve) {
             curves.push(curve.to_string());

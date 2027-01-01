@@ -2133,9 +2133,10 @@ pub struct Session {
     pub(crate) followed: Option<cmd::inspect::Followed>,
     /// Project a face's edges into a sketch created on it (the default; `sketch.auto_project`).
     pub auto_project: bool,
-    /// Project, Intersect, Include 3D Geometry and the face edges projected into a new sketch
-    /// make construction geometry rather than normal geometry (off by default; #13142). A
-    /// preference, kept like `auto_project` when another design is opened or started.
+    /// Project, Intersect, Include 3D Geometry, a model edge given to a dimension or a constraint,
+    /// and the face edges projected into a new sketch make construction geometry rather than normal
+    /// geometry (off by default; #13142). A preference, kept like `auto_project` when another
+    /// design is opened or started.
     pub project_construction: bool,
     /// Host preferences; never saved in a design.
     pub disabled_plugins: std::collections::BTreeSet<String>,
