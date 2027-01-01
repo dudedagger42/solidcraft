@@ -127,3 +127,25 @@ fn a_pierced_curve_of_a_part_with_a_pending_move_is_read_where_the_part_is_shown
     run(&mut s, "sketch.line", json!({"points": [[200, 200], [210, 200]]}));
     check(&s, "after an edit");
 }
+
+/// A sketch on another part's construction plane is pierced where that plane is placed (#45727): the
+/// part is 10 mm up with its plane at 5, and the line runs from z = 14 to 16.
+#[test]
+fn a_sketch_on_a_moved_parts_construction_plane_is_pierced_where_the_plane_is() {
+    let mut s = crate::session();
+    run(&mut s, "component.create", json!({"name": "Part", "grounded": false, "activate": true}));
+    run(&mut s, "construct.plane.offset", json!({"base": "XY", "offset": 5, "name": "Level"}));
+    run(&mut s, "component.activate", json!({"component": "root"}));
+    run(&mut s, "occurrence.move", json!({"occurrence": "Part:1", "translate": [0, 0, 10]}));
+    // Up in the XZ plane is -z.
+    let upright = run(&mut s, "sketch.create", json!({"plane": "XZ"}))["sketch"].as_u64().unwrap();
+    run(&mut s, "sketch.line", json!({"points": [[7, -14], [7, -16]], "ids": ["l1"]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "sketch.create", json!({"plane": "Level"}));
+    run(&mut s, "sketch.point", json!({"point": [20, 20], "id": "p1"}));
+    run(&mut s, "sketch.constraint.pierce", json!({"point": "p1", "curve": {"sketch": upright, "curve": "l1"}}));
+    let p = point(&run(&mut s, "sketch.inspect", json!({})), "p1");
+    for (axis, at) in [7.0, 0.0, 15.0].into_iter().enumerate() {
+        assert!((p["world"][axis].as_f64().unwrap() - at).abs() < 1e-9, "{p}");
+    }
+}
