@@ -26468,6 +26468,28 @@ fn hole_last_exit(st: &ModelState, position: &Vec3, dir: Vec3, reach: f64, cut: 
     if candidates.is_empty() && !inside(probe) { FarExit::NoMaterial } else { FarExit::Blind }
 }
 
+/// Whether material of `lump`, a piece of a body cut off level at `plane`, hangs over air on the side
+/// `plane`'s normal points to: a face of it other than that cut (within `slack` of `plane`) is turned
+/// back towards `plane`. `None` where the kernel proves neither.
+fn hangs_over(lump: &Body, plane: &Plane, slack: f64) -> Option<bool> {
+    // Walls square to `plane` are proved to a little past a quarter turn.
+    const ROUNDING: f64 = 1e-3;
+    let (o, n) = (plane.origin, plane.normal());
+    for face in 0..lump.face_count() {
+        if lump.face_square_level(face, n, o).ok()?.is_some_and(|at| at.level.abs() <= slack) {
+            continue;
+        }
+        let [least, most] = lump.face_normal_angle_interval(face, n).ok()??;
+        if least > std::f64::consts::FRAC_PI_2 + ROUNDING {
+            return Some(true);
+        }
+        if most > std::f64::consts::FRAC_PI_2 + ROUNDING {
+            return None;
+        }
+    }
+    Some(false)
+}
+
 /// How deep a far-side seat cuts into the material on a hole of radius `r`.
 fn far_seat_depth(vals: &BTreeMap<String, Value>, seat: &crate::HoleSeat, r: f64) -> Result<f64> {
     match seat {
@@ -26524,11 +26546,14 @@ fn separate_lumps(body: Body) -> Option<Vec<Body>> {
 /// corner close beside the hole count as shoulders, as they leave less than half of the rim clear.
 /// Shoulders are the same body as that face and go on from it without a gap, however thin: another
 /// body, touching or not, is another part of the way, and one in the same place as a shoulder keeps
-/// the seat at that face. What rises no higher than that face itself does within the bore is that face, and what is lower than half the highest of them is a step beside a
-/// wall. `None` too when none is higher than that face rises within the seat (`face_rise`): of one
-/// curved face the seat is clear already, and a floor as steep as that keeps its shoulders. So too
-/// where the kernel cannot tell. A groove narrower than the bore by a few hundredths of it or less may
-/// fall between the lines asked, and is then left as one as wide as the bore is.
+/// the seat at that face. So does one that hangs over air anywhere within the seat ([`hangs_over`]): a
+/// plate across the groove, or sides that lean over it. What rises no higher than that face itself does
+/// within the bore is that face, and what is lower than half the highest of them is a step beside a
+/// wall. `None` too when none is higher than that face's own surface, carried on past the groove's
+/// sides, rises within the seat (`face_rise`): of one curved face the seat is clear already, and a
+/// floor as steep as that keeps its shoulders. So too where the kernel cannot tell. A groove narrower
+/// than the bore by a few hundredths of it or less may fall between the lines asked, and is then left
+/// as one as wide as the bore is.
 fn seat_mouth(st: &ModelState, exit: &Plane, face_rise: f64, r: f64, wide: f64, depth: f64, cut: &[String]) -> Option<SeatMouth> {
     const RAYS: usize = 32;
     use solidcraft_feature_holes::{
@@ -26541,9 +26566,19 @@ fn seat_mouth(st: &ModelState, exit: &Plane, face_rise: f64, r: f64, wide: f64, 
     let tolerance = st.bodies.iter().filter(cuts).map(|b| b.body.tolerance()).fold(0.0, f64::max);
     let probe = (hole_axis_size(st, &o, n) * 1e-5).max(1e-5).max(tolerance * 4.0);
     let back = 2.0 * probe;
+    // Two levels closer than this are one: a micrometre, or what the bodies are known to. `probe` grows
+    // with the part, so it is no measure for that.
+    let level = probe.min((2.0 * tolerance + 1e-6).max(1e-3));
     // The body the hole comes out of. Wholly below the face, as it is as a rule, it has nothing past it.
     let holds = |b: &ModelBody, p: Vec3| b.body.classify_point(p).is_ok_and(|c| c == kernel::PointClass::Inside);
     let part = &st.bodies.iter().filter(cuts).find(|b| holds(b, offset_point(o, n, -back)))?.body;
+    // Past a part thinner than `back` that point is in another body: the first face from there is then
+    // that body's own, before the exit.
+    let from = offset_point(o, n, -back);
+    let first = part.face_hits_by_ray([from.x, from.y, from.z], [n.x, n.y, n.z]).ok()?.iter().map(|h| h.distance).fold(f64::INFINITY, f64::min);
+    if (first - back).abs() > level {
+        return None;
+    }
     if more::exact_box(part).is_some_and(|bb| box_all_corners_below(bb.min, bb.max, o, n, probe)) {
         return None;
     }
@@ -26575,7 +26610,7 @@ fn seat_mouth(st: &ModelState, exit: &Plane, face_rise: f64, r: f64, wide: f64, 
     if (0..RAYS).any(|k| (0..half).all(|i| !held.get((k + i) % RAYS).copied().unwrap_or(false))) {
         return None;
     }
-    if !(highest > face_rise + probe && highest <= depth + probe) {
+    if !(highest > face_rise + probe && highest <= depth + level) {
         return None;
     }
     let shoulders = ring.iter().zip(&heights).zip(&held).filter(|(_, held)| **held);
@@ -26593,10 +26628,13 @@ fn seat_mouth(st: &ModelState, exit: &Plane, face_rise: f64, r: f64, wide: f64, 
     let frame = hole_frame(o, n, exit.x);
     for lump in separate_lumps(kernel::boolean(part, &column, BoolOp::Intersect).ok()??)? {
         if mouth.holds(&lump)? || lump.classify_point(o).ok()? != kernel::PointClass::Outside {
+            if hangs_over(&lump, exit, level)? {
+                return None;
+            }
             mouth.rise = mouth.rise.max(kernel::transform_matrix(&lump, frame).and_then(|t| t.exact_bounds()).ok()?.max.z);
         }
     }
-    (mouth.rise <= depth + probe).then_some(mouth)
+    (mouth.rise <= depth + level).then_some(mouth)
 }
 
 /// How far two lengths of a hole may differ, relative to their size, and still be the same length:
