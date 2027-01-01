@@ -117,9 +117,9 @@ fn export_one(s: &mut Session, design: &str, path: &str, option: (&str, Option<&
     if s.doc.newer_file.as_ref().is_some_and(|file| file.any_unread_field_in("features", |_| true)) {
         return Err("update SolidCraft before exporting on save: this version could not read all the feature inputs".into());
     }
-    // The design file just written has no bodies, and the rebuild it waits for may make them
-    // otherwise than the ones shown (#46033).
-    if s.saved_incomplete {
+    // The rebuild may make the bodies otherwise than the ones shown, or keep another build's where
+    // these are this one's (#46033).
+    if s.saved_incomplete || s.rechecking() {
         return Err("the design was still being rebuilt in this version: save again once it ends".into());
     }
     // A design on a network share has its exports written in its own folder and nowhere else.

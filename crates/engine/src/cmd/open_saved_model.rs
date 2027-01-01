@@ -3957,9 +3957,8 @@ impl Session {
     /// Whether a save while the design is rebuilt keeps the very model it opened with. Not once it was
     /// edited: what it shows then can have bodies this build made already, of any step after the edited
     /// one, and lacks those a rolled back timeline or a suppressed step hides. Nor where no body is to be
-    /// kept from that model, which was saved while its checks ran, or where this build has computed all
-    /// again: what is shown then is not what the rebuild gives, and may not say how the pieces were
-    /// named (#46033).
+    /// kept from that model, which was saved while its checks ran: what is shown then is not what the
+    /// rebuild gives, and may not say how the pieces were named (#46033).
     pub(super) fn saves_model_opened_with(&self) -> bool {
         self.recheck.as_ref().is_some_and(|recheck| recheck.saved.is_some() && recheck.early.is_none() && !edited(&recheck.doc, &self.doc))
     }
@@ -3980,7 +3979,7 @@ impl Session {
             Shown::Unchecked => shown.records["unchecked"] = serde_json::json!(true),
             Shown::Kept => shown.records["names_unsure"] = serde_json::json!(true),
         }
-        Some(shown)
+        Some(shown.with_weld_beads(self.beads_to_save()))
     }
 
     /// Whether a live edit or an open sketch keeps the rebuild from being taken, also once it ends.

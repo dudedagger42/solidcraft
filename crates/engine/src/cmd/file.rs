@@ -14128,21 +14128,26 @@ Shape { geometry Box { size 2 2 2 } }",
         opened.stop_recheck();
     }
 
-    /// #46033: Compute All during the rebuild gives the wheel's pieces this build's names. How they were
-    /// named is only in the window then, so a save before the rebuild has ended is not a whole one.
+    /// #46033: the peg 0.69.0 built from z = 10.1, as it opened and after Compute All, which shows it from
+    /// z = 10. The design's file keeps the model it opened with, but a STEP file has the bodies shown, which
+    /// may be neither that model's nor the rebuild's: none is written before the rebuild has ended.
     #[test]
-    fn a_save_after_compute_all_during_the_rebuild_is_not_a_whole_save() {
+    fn no_step_file_is_written_beside_a_design_still_being_rebuilt() {
         let dir = tempfile::tempdir().unwrap();
-        let mut opened = fixture_held("spoked-wheel-9-0.69.0.sc");
-        opened.execute("timeline.compute_all", &json!({})).unwrap();
-        assert!(opened.rechecking());
-        opened.hold_recheck(true);
-        let path = dir.path().join("wheel.sc").to_string_lossy().into_owned();
-        let (copy, reply, _) = saved_beside(&opened, ("file.save_as", json!({"path": path})), Default::default());
-        let reply = reply.unwrap();
-        assert!(reply["cache_not_saved"].as_str().is_some_and(|said| said.contains("still being rebuilt")), "{reply}");
-        assert!(copy.is_dirty());
-        opened.stop_recheck();
+        for compute_all in [false, true] {
+            let mut opened = fixture_held("sketch-face-plane-0.69.0.sc");
+            if compute_all {
+                opened.execute("timeline.compute_all", &json!({})).unwrap();
+                assert!(opened.rechecking());
+            }
+            let path = dir.path().join(format!("peg-{compute_all}.sc"));
+            let save = json!({"path": path, "also_export": ["step"]});
+            let (_, reply, _) = saved_beside(&opened, ("file.save_as", save), Default::default());
+            let reply = reply.unwrap();
+            assert!(reply["also_exported"][0]["error"].as_str().is_some_and(|said| said.contains("still being rebuilt")), "{reply}");
+            assert!(path.exists() && !path.with_extension("step").exists());
+            opened.stop_recheck();
+        }
     }
 
     /// #46033: a peg 0.69.0 built from z = 10.1, which this build makes from z = 10
