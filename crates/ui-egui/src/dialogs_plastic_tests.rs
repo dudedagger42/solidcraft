@@ -562,3 +562,30 @@ fn a_listed_catch_keeps_its_way_in_a_part_turned_about_any_axis() {
         }
     }
 }
+
+/// In a part turned about more than one axis, two of the catch directions can run most along the same one
+/// of the design's axes. Each still has a name of its own, and they stay in their order.
+#[test]
+fn the_catch_directions_of_a_turned_part_have_different_names() {
+    let mut app = app_with(&[
+        ("component.create", json!({"name": "Part", "grounded": false})),
+        ("solid.box", json!({"length": 40, "width": 30, "height": 4, "body_name": "Block"})),
+    ]);
+    let snap = json!({"position": [20, 15, 4], "body": "Block", "hook": [1, 0, 0], "length": "12 mm", "thickness": "2 mm", "width": "6 mm", "catch_depth": "1 mm", "catch_length": "3 mm"});
+    let id = app.run("plastic.snap_fit", snap).unwrap()["feature"].as_u64().unwrap();
+    app.run("component.activate", json!({"component": "root"})).unwrap();
+    // The part's X then runs along (-21, 22, -6) and its Y along (18, 21, 14), both most along the design's Y.
+    app.run("occurrence.move", json!({"occurrence": "Part:1", "axis": [2, 5, 1], "angle": "159.3067 deg"})).unwrap();
+    let mut d = edit_dialog(&app, id, None).unwrap();
+    let part = app.session.doc.occurrences.last().unwrap().component;
+    let placed = app.session.placed_document().component_transform(part);
+    // The plate's top, clear of the snap fit.
+    d.inputs[0].items = vec![face_sel_on(&app.session, Some("Block"), apply_point(&placed, Vec3::new(5.0, 5.0, 4.0))).unwrap()];
+    let listed = hook_dirs_on(&app, &d.extra, &d.inputs, face_normal(&app, &d.inputs).unwrap());
+    let want = [[-21.0, 22.0, -6.0], [21.0, -22.0, 6.0], [18.0, 21.0, 14.0], [-18.0, -21.0, -14.0]];
+    for ((name, dir), [x, y, z]) in listed.iter().zip(want) {
+        assert!(dir.dist(Vec3::new(x, y, z) / 31.0) < 1e-4, "{name}: {dir:?}");
+    }
+    let names: Vec<&str> = listed.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["+Y", "−Y", "+X", "−X"]);
+}
