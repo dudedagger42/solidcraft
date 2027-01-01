@@ -720,8 +720,8 @@ fn round_ended_wall(s: &mut Session, off: f64, both: bool, up: bool) {
 }
 
 /// A tab on a round end builds though the end's arc stops a hair off its tangent points (#46053):
-/// the outline of what the tab adds is then left open by that hair, and the checks of where it
-/// lies take the profile as drawn instead. It adds [`ear_area`] by 1 mm. With the second profile,
+/// the outline of what the tab adds is then left open by that hair, and is closed for the checks of
+/// where it lies. It adds [`ear_area`] by 1 mm. With the second profile,
 /// beside A's bend and so near its metal: 1.5 · 10.9 past A's end at x = 0.5, less the 1 mm wide
 /// relief from z = -1.5 to its top at 0.9: 13.95 mm³ more.
 #[test]
@@ -761,6 +761,61 @@ fn a_tab_that_fills_a_cut_and_sits_on_a_round_end_a_hair_off_builds() {
         run(&mut s, "sheet.tab", json!({"sketch": "Ear"}));
         let (added, want) = (volume(&mut s) - before, 2.0 * ear_area() + 80.0);
         assert!((added - want).abs() < 1e-3, "{off}: {added}, not {want}");
+    }
+}
+
+/// The sketch `Ear` in `plane`, one outline through `points`, the last joined to the first by the
+/// [`round_end`]'s true arc about `c`, and its tab. What the tab adds.
+fn ear_through(s: &mut Session, plane: &Value, c: [f64; 2], points: [[f64; 2]; 8]) -> f64 {
+    let before = volume(s);
+    run(s, "sketch.create", json!({"plane": plane, "name": "Ear", "project_edges": false}));
+    run(s, "sketch.line", json!({"points": points}));
+    run(s, "sketch.arc.center_point", json!({"center": c, "start": points[0], "end": points[7], "clockwise": false}));
+    run(s, "sketch.finish", json!({}));
+    run(s, "sheet.tab", json!({"sketch": "Ear"}));
+    volume(s) - before
+}
+
+/// A tab from a round end a hair off and back over its own panel, up to beside a bend whose metal
+/// starts before the panel's own outline ends (`material_outside`): only what the tab adds is looked
+/// at, not what of its profile lies there already (#46053). A 100 x 50 plate (T 1, R 1, K 0.4), its
+/// flange on y = 50 set back 10 at both ends. Past the plate's end at x = 100 the profile has
+/// 7 · 29.5 + 3 · 24.5 + 2 · 14.5 = 309 mm², less the half disc of r = 5: 269.7301.
+#[test]
+fn a_tab_from_a_round_end_a_hair_off_may_lie_on_its_panel_beside_a_bend() {
+    for off in [0.0, 2e-5, 5e-5, 1e-4] {
+        let mut s = crate::session();
+        run(&mut s, "sheet.manage_rules", json!({"name": "r", "thickness": "1 mm", "k_factor": 0.4, "bend_radius": "1 mm", "active": true}));
+        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Base"}));
+        run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [100, 50]}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "sheet.flange", json!({"sketch": "Base"}));
+        let setback = "10 mm";
+        let flange = json!({"type": "edge", "edges": [[50, 50, 1]], "height": "15 mm", "angle": "90 deg", "position": "material_outside", "start_setback": setback, "end_setback": setback});
+        run(&mut s, "sheet.flange", flange);
+        let top = json!({"origin": [0, 0, 1], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]});
+        round_end(&mut s, &top, [102.0, 25.0], off);
+        let points = [[102.0, 20.0], [112.0, 20.0], [112.0, 49.5], [20.0, 49.5], [20.0, 35.0], [105.0, 35.0], [105.0, 30.0], [102.0, 30.0]];
+        let added = ear_through(&mut s, &top, [102.0, 25.0], points);
+        let want = 309.0 - 12.5 * std::f64::consts::PI;
+        assert!((added - want).abs() < 1e-3, "{off}: {added}, not {want}");
+    }
+}
+
+/// One profile that both sits on a round end a hair off and fills a cut at a bend's end, so the panel
+/// and the piece of bend it gives back meet inside what the tab adds (#46053): [`gap_part`]'s sheet
+/// with the cut over x 70 to 110 instead. 0.78.0 added 375.4602 mm³ with the end true and a hair off.
+#[test]
+fn one_profile_on_a_round_end_a_hair_off_that_fills_a_cut_builds() {
+    for off in [0.0, 2e-5, 5e-5, 1e-4] {
+        let mut s = crate::session();
+        gap_part(&mut s, false);
+        run(&mut s, "solid.box", json!({"corner": [70, 55, -1], "length": 40, "width": 6, "height": 7, "operation": "cut"}));
+        let top = json!({"origin": [0, 0, 2], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]});
+        round_end(&mut s, &top, [102.0, 40.0], off);
+        let points = [[102.0, 35.0], [110.0, 35.0], [110.0, 59.0], [90.0, 59.0], [90.0, 50.0], [105.0, 50.0], [105.0, 45.0], [102.0, 45.0]];
+        let added = ear_through(&mut s, &top, [102.0, 40.0], points);
+        assert!((added - 375.4602).abs() < 1e-3, "{off}: {added}");
     }
 }
 

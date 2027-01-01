@@ -189,7 +189,9 @@ impl SurfaceSheet {
             if crate::sheet_surface::boxes_clear(&crate::sheet_surface_cuts::loop_box(&r.outer), &reach) {
                 continue;
             }
-            covered.extend(solidcraft_kernel::planar_regions_boolean(std::slice::from_ref(&r), added, BoolOp::Intersect, CLOSE)?);
+            let mut part = solidcraft_kernel::planar_regions_boolean(std::slice::from_ref(&r), added, BoolOp::Intersect, CLOSE)?;
+            ends_met(&mut part);
+            covered.extend(part);
         }
         let whole = crate::sheet_surface::planar_union(crate::sheet_surface::Regions::unknown(covered.clone()), &mut FlatWork::new())?.geometry;
         let all: f64 = pieces.iter().map(|(_, r)| r.area().abs()).sum();
@@ -425,13 +427,26 @@ fn clear_of(profile: &[Region2], strips: &[Region2]) -> Result<()> {
     Ok(())
 }
 
-/// What a tab adds to its panel, for the checks of where it lies: `added`, what a boolean left of
-/// the tab's `profile`, or, where that boolean left an outline open, the profile as drawn, which
-/// is closed and holds all of `added`. The booleans take two points a hair apart for one and leave
-/// the curves that meet there as they are, so where a tab ends on a plate's round end, whose arc
-/// stops 3e-5 to 1e-4 mm off the point its side is tangent at, the curves of `added` end that far
-/// apart, and neither the flat's booleans nor the folded slab take such an outline (#46053).
-fn closed_or(added: Vec<Region2>, profile: &[Region2]) -> Vec<Region2> {
+/// How far apart (mm) a boolean may leave two curves of an outline that [`ends_met`] joins: it takes
+/// two points up to about 1e-4 apart for one and leaves the curves that meet there as they are.
+const HAIR: f64 = 2e-4;
+
+/// Closes the outlines of `regions` where a boolean left them open by a [`HAIR`]: where a tab ends
+/// on a plate's round end, whose arc stops 2e-5 to 1e-4 mm off the point its side is tangent at, the
+/// side and the arc end that far apart, and neither the flat's booleans nor the folded slab take such
+/// an outline (#46053). Only for the checks of where a tab lies, never for what is built.
+fn ends_met(regions: &mut [Region2]) {
+    for l in regions.iter_mut().flat_map(|r| std::iter::once(&mut r.outer).chain(&mut r.holes)) {
+        l.segs = cad_geom::sketch::loop_with_ends_met(&l.segs, CLOSE, HAIR);
+    }
+}
+
+/// What a tab adds to its panel, for the checks of where it lies: `added`, what a boolean left of the
+/// tab's `profile`, its outlines closed ([`ends_met`]). Where that leaves one open (two arcs stay as
+/// they are), the profile as drawn, which is closed and holds all of `added`, and more: what of it lies
+/// on the panel, or past the panel's trim on a bend, can have a tab refused that lies clear.
+fn closed_or(mut added: Vec<Region2>, profile: &[Region2]) -> Vec<Region2> {
+    ends_met(&mut added);
     let closed = added.iter().flat_map(|r| std::iter::once(&r.outer).chain(&r.holes)).all(|l| l.is_closed(CLOSE));
     if closed { added } else { profile.to_vec() }
 }
