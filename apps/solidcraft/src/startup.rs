@@ -52,10 +52,14 @@ pub const START_FILE_MESSAGE: &str = "Start this beta with Start-beta.cmd, in th
     Started on its own, it would use the settings and unsaved designs of an installed SolidCraft. Nothing was read or changed.";
 
 /// Whether this launch has to end before it touches the installed SolidCraft's folders: a build with an
-/// issues page of its own (`OWN_ISSUES`) keeps its settings apart, and only its start file says where.
-pub fn needs_start_file(own_build: bool, settings: Option<&std::ffi::OsStr>) -> bool {
-    own_build && settings.is_none_or(std::ffi::OsStr::is_empty)
+/// issues page of its own (`OWN_ISSUES`) keeps settings, unsaved designs and the rest of its data apart, and only
+/// its start file says where. `variable` reads the environment.
+pub fn needs_start_file(own_build: bool, variable: impl Fn(&str) -> Option<std::ffi::OsString>) -> bool {
+    own_build && OWN_FOLDERS.iter().any(|name| variable(name).is_none_or(|folder| !Path::new(&folder).is_absolute()))
 }
+
+/// The folders a start file has to name ([`needs_start_file`]).
+const OWN_FOLDERS: [&str; 3] = ["SOLIDCRAFT_SETTINGS_DIR", "SOLIDCRAFT_RECOVERY_DIR", "SOLIDCRAFT_DATA_DIR"];
 
 /// Whether an environment value switches something on.
 pub fn env_on(v: Option<&str>) -> bool {
@@ -1219,13 +1223,19 @@ mod tests {
     }
 
     #[test]
-    fn only_an_own_build_without_a_settings_folder_needs_its_start_file() {
-        let folder = Some(std::ffi::OsStr::new("C:/beta/settings"));
-        assert!(needs_start_file(true, None));
-        assert!(needs_start_file(true, Some(std::ffi::OsStr::new(""))), "an empty name is no folder");
-        assert!(!needs_start_file(true, folder), "the start file names one");
-        assert!(!needs_start_file(false, None), "the project's own build uses its own settings");
-        assert!(!needs_start_file(false, folder));
+    fn only_an_own_build_without_folders_of_its_own_needs_its_start_file() {
+        let all = |name: &str| Some(std::env::temp_dir().join(name).into_os_string());
+        assert!(!needs_start_file(true, all), "the start file names them all");
+        assert!(needs_start_file(true, |_| None));
+        for missing in ["SOLIDCRAFT_SETTINGS_DIR", "SOLIDCRAFT_RECOVERY_DIR", "SOLIDCRAFT_DATA_DIR"] {
+            assert!(needs_start_file(true, |name| if name == missing { None } else { all(name) }), "without {missing}");
+            for no_folder in ["", "beta/settings"] {
+                let given = |name: &str| if name == missing { Some(no_folder.into()) } else { all(name) };
+                assert!(needs_start_file(true, given), "{missing} is `{no_folder}`, which the program would pass over");
+            }
+        }
+        assert!(!needs_start_file(false, |_| None), "the project's own build uses its own folders");
+        assert!(!needs_start_file(false, all));
     }
 
     #[test]

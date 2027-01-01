@@ -1529,7 +1529,10 @@ fn services(cc: &eframe::CreationContext<'_>, native_window: Option<&winit::wind
         #[cfg(feature = "usage-stats")]
         // Nor does it count as the project's in the usage statistics.
         usage_http: OWN_ISSUES.is_none().then(|| std::sync::Arc::new(usage_http) as solidcraft_ui_egui::tickets::Http),
-        ticket_secrets: Some(std::sync::Arc::new(Keychain("SolidCraft tickets"))),
+        // Nor does it clear the old sign-in an installed SolidCraft kept there.
+        ticket_secrets: OWN_ISSUES
+            .is_none()
+            .then(|| std::sync::Arc::new(Keychain("SolidCraft tickets")) as std::sync::Arc<dyn solidcraft_ui_egui::agent_chat::backend::Secrets>),
         show_in_folder: Some(Box::new(open_with::show_in_folder)),
         open_path: Some(Box::new(open_with::open_with_default_app)),
         open_bytes: None,
@@ -2057,7 +2060,7 @@ pub fn run() -> eframe::Result {
         cli_exit(solidcraft_cli::run());
     }
     // Before the watchdog, the settings and a hand-over to a running window; the CLI above goes on.
-    if startup::needs_start_file(OWN_ISSUES.is_some(), std::env::var_os("SOLIDCRAFT_SETTINGS_DIR").as_deref()) {
+    if startup::needs_start_file(OWN_ISSUES.is_some(), |name| std::env::var_os(name)) {
         let _ = rfd::MessageDialog::new()
             .set_level(rfd::MessageLevel::Info)
             .set_title("SolidCraft beta")
