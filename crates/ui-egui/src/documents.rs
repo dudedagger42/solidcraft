@@ -5300,6 +5300,7 @@ pub fn tabs(app: &mut SolveApp, ui: &mut egui::Ui, r: Rect, x0: f32, x1: f32) {
                     collapsed: false,
                     agent: None,
                     agent_tip: "",
+                    logo: None,
                 })
                 .enumerate()
                 .map(|(design, tab)| crate::app_bar::DocTab {

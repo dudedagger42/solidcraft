@@ -1296,6 +1296,7 @@ impl TabsRig {
             collapsed: false,
             agent: None,
             agent_tip: "",
+            logo: None,
         };
         let mut views = VIEWS;
         for (view, compass) in views.iter_mut().zip(self.compass) {
