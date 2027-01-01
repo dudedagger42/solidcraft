@@ -85,7 +85,7 @@ pub(crate) fn sync_saved(s: &Session, d: &mut Dialog) {
     use serde_json::Value;
     if let Some(name) = d.extra.get("saved").and_then(Value::as_str) {
         // Which section the name meant when the dialog took it. A section without an id goes by its name.
-        let known = d.extra.get("saved_id").filter(|k| k["name"] == name).and_then(|k| k["id"].as_u64()).filter(|id| *id != 0);
+        let known = d.extra.get("saved_id").filter(|k| k["name"] == name).and_then(|k| k["id"].as_u64()).filter(|_| s.doc.saved_sections.is_empty());
         let plane = d.extra.get("saved_plane").and_then(Value::as_u64);
         let found = s.doc.saved_sections.iter().find(|x| known.map_or_else(|| x.name == name, |id| x.id == id));
         match found.filter(|x| plane.is_none_or(|plane| x.planes.iter().any(|p| p.id == plane))) {
