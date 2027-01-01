@@ -69,6 +69,7 @@ pub const ALLOWED: &[(&str, &str)] = &[
     ("step_import_shared_with_workers", READS),
     ("step_import_shared_with_workers_mode", READS),
     ("step_import_unchecked", READS),
+    ("step_import_without_free_curve_note", READS),
     ("transform_matrix", "asks the kernel that holds the body itself"),
 ];
 

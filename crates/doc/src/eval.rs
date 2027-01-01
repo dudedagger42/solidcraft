@@ -47549,6 +47549,10 @@ fn eval_feature_kind(
                     },
                 },
             };
+            // The note on free curves is no loss for a FreeCAD file, as when it was imported; only
+            // its name is here to tell by.
+            let freecad = std::path::Path::new(file).extension().is_some_and(|e| e.eq_ignore_ascii_case("fcstd"));
+            let imp = if records.is_none() && freecad { kernel::step_import_without_free_curve_note(imp) } else { imp };
             // Its check may heal parts after it shows: the model holds the read until then.
             ImportReads::note(f.id, &imp);
             let names = import_body_names(st, &f.body_names, &imp, skip);
