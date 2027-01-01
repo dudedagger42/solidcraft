@@ -13044,13 +13044,26 @@ fn commands_without_parameter(app: &SolveApp, d: &Dialog, preview: bool) -> Resu
             params["axis"] = axis;
         }
         // A dialog's values are world ones, also where they match the saved numbers (#37460).
-        let mut cmds = vec![("timeline.redefine".into(), json!({"feature": id, "command": cmd, "params": params, "world": true}))];
+        let mut edit = json!({"feature": id, "command": cmd, "params": params, "world": true});
+        if picked_at_the_feature(&app.session.doc, id) {
+            edit["at_feature"] = json!(true);
+        }
+        let mut cmds = vec![("timeline.redefine".into(), edit)];
         if let Some(name) = rename {
             cmds.push(("timeline.rename".into(), json!({"feature": id, "name": name})));
         }
         return Ok(cmds);
     }
     Ok(cmds)
+}
+
+/// Whether the history marker is just before the feature `id`, as its edit window puts it, in a
+/// design whose history moves parts (Capture Position): the window's picks are where the parts stand
+/// at the feature, and OK puts the marker back where it was, after or before such a move, before it
+/// edits the feature (#46008).
+fn picked_at_the_feature(doc: &solidcraft_engine::doc::Document, id: u64) -> bool {
+    let moves = |f: &solidcraft_engine::doc::Feature| f.id != id && !f.suppressed && matches!(f.kind, FeatureKind::CapturePosition { .. });
+    doc.feature_index(id).is_some_and(|at| doc.marker == Some(at)) && doc.features.iter().any(moves)
 }
 
 /// A feature dialog's Name row: blank keeps the name when editing. Extrude also suggests a
