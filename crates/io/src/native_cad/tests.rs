@@ -20,6 +20,15 @@ const LOOSE_BLOCK_FCSTD: &[u8] = include_bytes!("fixtures/loose_block.FCStd");
 const SKETCH_ONLY_FCSTD: &[u8] = include_bytes!("fixtures/sketch_only.FCStd");
 const EMPTY_BODY_FCSTD: &[u8] = include_bytes!("fixtures/empty_body.FCStd");
 
+/// `block.FCStd` with objects of one line each beside it: "Outline", one hidden itself, one in a
+/// hidden Part, one in a shown Part that a hidden Part holds, and a sketch
+/// (`fixtures/make_outline_block_fcstd.py`).
+const OUTLINE_BLOCK_FCSTD: &[u8] = include_bytes!("fixtures/outline_block.FCStd");
+
+/// `block.FCStd` with two Draft lines beside it, "Outline" and one with no label ("Wire003"), and
+/// a sketch (`fixtures/make_outline_block_fcstd.py`).
+const DRAFT_BLOCK_FCSTD: &[u8] = include_bytes!("fixtures/draft_block.FCStd");
+
 /// The same box as a Rhino 7 file, written with McNeel's MIT-licensed rhino3dm package
 /// (`fixtures/make_block_3dm.py`).
 const BLOCK_3DM: &[u8] = include_bytes!("fixtures/block.3dm");
@@ -262,6 +271,114 @@ fn a_compound_listing_its_solids_edges_again_imports_the_solid() {
         assert_eq!(sf.import.bodies.len(), 1, "{reader:?}");
         let v = sf.import.bodies.first().map(|b| solidcraft_kernel::measure(&b.body).map(|m| m.volume));
         assert!(matches!(v, Some(Ok(v)) if (v - 6000.0).abs() < 1e-6), "{reader:?}: volume {v:?}");
+    }
+}
+
+/// Every warning of an Import feature: its own, its import's and its report's.
+fn all_warnings(sf: &crate::StepFeature) -> Vec<&str> {
+    sf.warnings.iter().chain(&sf.import.warnings).map(String::as_str).chain(sf.import.report.issues.iter().map(|i| i.detail.as_str())).collect()
+}
+
+/// cadmpeg writes every curve no edge owns into one geometric set of the STEP text. In a FreeCAD
+/// file what is drawn is made of edges, so none of them is a loss: neither when the file is
+/// imported nor when the timeline reads the kept text.
+#[test]
+fn a_freecad_files_unowned_curves_are_not_warned_of() {
+    for (bytes, file) in [(SHELLED_FCSTD, "dir/shelled.FCStd"), (LOOSE_BLOCK_FCSTD, "dir/loose.FCStd")] {
+        let sf = read(bytes, file, crate::StepReader::SolidCraft);
+        assert!(!sf.import.bodies.is_empty(), "{file}: {:?}", sf.warnings);
+        assert!(!all_warnings(&sf).iter().any(|w| w.contains("free curve")), "{file}: {:?}", all_warnings(&sf));
+        let solidcraft_doc::FeatureKind::Import { step, .. } = &sf.kind else { panic!("{file}: not an Import feature") };
+        let again = solidcraft_kernel::step_import_shared(step).unwrap();
+        assert!(!again.warnings.iter().any(|w| w.contains("free curve")), "{file}: {:?}", again.warnings);
+    }
+}
+
+/// A line drawn as its own object beside the box is left out and named by its label, once. The
+/// lines that the file does not show (hidden itself, or only in a hidden Part) and a shown sketch
+/// are not.
+#[test]
+fn a_freecad_line_object_beside_a_solid_is_named_as_left_out() {
+    let want = "\"Outline\" not imported: it is made of loose edges only, and edges that belong to no face can't be imported yet";
+    for reader in READERS {
+        let sf = read(OUTLINE_BLOCK_FCSTD, "dir/outline_block.FCStd", reader);
+        let said: Vec<&String> = sf.warnings.iter().filter(|w| w.contains("loose edge")).collect();
+        assert!(said.len() == 1 && said[0].ends_with(want), "{reader:?}: {:?}", sf.warnings);
+        assert!(said[0].contains("outline_block.FCStd: "), "{reader:?}: {said:?}");
+        assert_eq!(sf.import.bodies.len(), 1, "{reader:?}: {:?}", sf.warnings);
+        let v = sf.import.bodies.first().map(|b| solidcraft_kernel::measure(&b.body).map(|m| m.volume));
+        assert!(matches!(v, Some(Ok(v)) if (v - 6000.0).abs() < 1e-6), "{reader:?}: volume {v:?}");
+    }
+    // The kept text is all the timeline has: it counts the one edge of "Outline", none of the
+    // lines not shown and not the sketch's. A line break more, so the text is read again.
+    let sf = read(OUTLINE_BLOCK_FCSTD, "dir/outline_block.FCStd", crate::StepReader::SolidCraft);
+    let solidcraft_doc::FeatureKind::Import { step, .. } = &sf.kind else { panic!("not an Import feature") };
+    let again = solidcraft_kernel::step_import_shared(&format!("{}\n", &**step)).unwrap();
+    let counted = "1 loose edge(s) not imported: edges that belong to no face can't be imported yet";
+    for warnings in [&sf.import.warnings, &again.warnings] {
+        assert!(warnings.iter().any(|w| w == counted), "{warnings:?}");
+    }
+}
+
+/// Draft objects are no features, so the history is rebuilt past them: the design names the shown
+/// ones, once each, by label, or by name where there is none, and not the sketch it brings in. The
+/// solids import, which the history's read is compared with, names the same.
+#[test]
+fn a_draft_line_is_named_when_the_history_is_rebuilt() {
+    let file = "dir/draft_block.FCStd";
+    let design = crate::native_cad_history(DRAFT_BLOCK_FCSTD, file).design(DRAFT_BLOCK_FCSTD, file);
+    let rebuilt = match design {
+        Ok(design) => design.warnings,
+        Err(why) => panic!("the history was not rebuilt: {why}"),
+    };
+    let solids = read(DRAFT_BLOCK_FCSTD, file, crate::StepReader::SolidCraft).warnings;
+    for warnings in [rebuilt, solids] {
+        let said: Vec<&String> = warnings.iter().filter(|w| w.contains("loose edge")).collect();
+        assert!(said.len() == 1 && said[0].contains("made of loose edges only"), "{warnings:?}");
+        for name in ["\"Outline\"", "\"Wire003\""] {
+            assert_eq!(said[0].matches(name).count(), 1, "{said:?}");
+        }
+        assert!(!said[0].contains("Profile") && !said[0].contains("Sketch") && !said[0].contains("more"), "{said:?}");
+    }
+}
+
+/// Neither the sketches of a PartDesign body nor what a compound holds beside its solid is an
+/// object of loose edges.
+#[test]
+fn freecad_files_with_no_line_object_name_none() {
+    for (bytes, file) in [(SHELLED_FCSTD, "dir/shelled.FCStd"), (LOOSE_BLOCK_FCSTD, "dir/loose.FCStd")] {
+        for reader in READERS {
+            let sf = read(bytes, file, reader);
+            assert!(!sf.warnings.iter().any(|w| w.contains("made of loose edges only")), "{file} ({reader:?}): {:?}", sf.warnings);
+        }
+    }
+}
+
+/// A free curve of a Rhino file or of a STEP file is a curve someone drew: the note stays.
+#[test]
+fn free_curves_of_rhino_and_step_files_are_still_warned_of() {
+    let block = native_cad_to_step(BLOCK_FCSTD, "block.FCStd").unwrap().0;
+    // The box with one line more in a geometric set. Each case's line has its own name, so no
+    // case takes another's read from the cache.
+    let with_line = |name: &str| {
+        let line = format!(
+            "#900001=CARTESIAN_POINT('',(0.,0.,0.));\n#900002=DIRECTION('',(1.,0.,0.));\n#900003=VECTOR('',#900002,1.);\n\
+             #900004=LINE('{name}',#900001,#900003);\n#900005=GEOMETRIC_CURVE_SET('',(#900004));\n#900006=SHAPE_REPRESENTATION('',(#900005),$);\n"
+        );
+        let mut text = block.clone();
+        let at = text.rfind("ENDSEC;").expect("a data section");
+        text.insert_str(at, &line);
+        text
+    };
+    for (name, bytes, file, said) in
+        [("Rail", BLOCK_3DM, "part.3dm", true), ("Spine", &b""[..], "part.step", true), ("Guide", BLOCK_FCSTD, "part.FCStd", false)]
+    {
+        let text = with_line(name);
+        let bytes = if bytes.is_empty() { text.clone().into_bytes() } else { bytes.to_vec() };
+        let sf = crate::restated_import_feature(text, Vec::new(), &bytes, file, Default::default(), None, Default::default()).unwrap();
+        let note = format!("1 free curve(s) (\"{name}\") not imported");
+        assert_eq!(sf.warnings.iter().any(|w| w.starts_with(&note)), said, "{file}: {:?}", sf.warnings);
+        assert_eq!(sf.import.warnings.iter().any(|w| w.starts_with(&note)), said, "{file}: {:?}", sf.import.warnings);
     }
 }
 

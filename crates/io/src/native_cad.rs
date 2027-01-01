@@ -703,6 +703,9 @@ impl NativeHistory {
         // The file's drawings do not come in, whether its history is rebuilt or not. First: the window
         // names only the first warning, and this one says that something is missing.
         design.warnings.splice(0..0, history.drawings_note.clone());
+        // Nor do the objects made of loose edges, which the rebuild passes over when they are of a
+        // type that is no feature (a Draft line).
+        design.warnings.splice(0..0, history.loose_notes.clone());
         let rebuilt = design::evaluate(&design.doc)?;
         let file_solids = crate::step_import_feature(bytes, file).map_err(|e| e.to_string())?;
         let skip = match &file_solids.kind {
@@ -718,7 +721,15 @@ impl NativeHistory {
     /// Import feature and these sketches beside them, or alone.
     pub fn into_sketches(self) -> NativeSketches {
         let alone = self.read.as_ref().is_ok_and(|h| h.faces == 0);
-        NativeSketches { read: self.read.and_then(|h| guarded("cadmpeg sketches", || design::sketches(&h))), alone }
+        let read = self.read.and_then(|h| {
+            let mut sketches = guarded("cadmpeg sketches", || design::sketches(&h))?;
+            // Beside solids, their import says which objects are left out.
+            if alone {
+                sketches.warnings.splice(0..0, h.loose_notes);
+            }
+            Ok(sketches)
+        });
+        NativeSketches { read, alone }
     }
 }
 
