@@ -426,6 +426,110 @@ fn freecad_history_rebuilds_as_features() {
     assert!((m[0].volume - expected).abs() < 0.05, "volume {}", m[0].volume);
 }
 
+/// The bracket with the first constraint of FreeCAD type `kind` in its file changed by `change`.
+fn bracket_with_constraint(kind: u32, change: impl Fn(&str) -> String) -> NativeDesign {
+    let bytes = crate::with_document_xml(BRACKET_FCSTD, |xml| {
+        let at = xml.find(&format!(r#"MetaData="" Type="{kind}""#)).unwrap();
+        let start = xml[..at].rfind("<Constrain ").unwrap();
+        let end = start + xml[start..].find('>').unwrap();
+        format!("{}{}{}", &xml[..start], change(&xml[start..end]), &xml[end..])
+    });
+    native_cad_design(&bytes, "bracket.FCStd").unwrap()
+}
+
+/// `element` with the constraint's name and FreeCAD type changed.
+fn renamed(element: &str, name: &str, from: u32, to: u32) -> String {
+    element.replace(r#"Name="""#, &format!(r#"Name="{name}""#)).replace(&format!(r#" Type="{from}""#), &format!(r#" Type="{to}""#))
+}
+
+fn sketch_of(d: &NativeDesign, feature: usize) -> &solidcraft_doc::sketch::Sketch {
+    match &d.doc.features[feature].kind {
+        solidcraft_doc::FeatureKind::Sketch { sketch, .. } => sketch,
+        _ => panic!("not a sketch"),
+    }
+}
+
+/// #45431: a constraint that did not come over is named, by its kind and its name in FreeCAD, with
+/// why. Here a side of the outline that runs up is called horizontal.
+#[test]
+fn a_lost_freecad_constraint_is_named_with_the_reason() {
+    let d = bracket_with_constraint(3, |c| renamed(c, "Post", 3, 2));
+    let [note] = d.warnings.as_slice() else { panic!("{:?}", d.warnings) };
+    assert!(note.starts_with(r#"Profile: 5 of its 6 constraints came over; lost: horizontal "Post" (the sketch "#), "{note}");
+    assert!(!note.contains("repeat") && !note.contains("outside"), "{note}");
+}
+
+/// #45431: a constraint that says only what the others do is listed apart from lost ones. Here the
+/// height of the outline's side is changed to its two ends standing one above the other. The reader
+/// gives that one first, so the side's own unnamed vertical is the one that repeats it.
+#[test]
+fn a_freecad_constraint_that_repeats_others_is_listed_apart() {
+    let d = bracket_with_constraint(8, |c| renamed(c, "Plumb", 8, 3));
+    assert_eq!(d.warnings, [r#"Profile: 5 of its 6 constraints came over; left out, as they only repeat others: vertical"#]);
+}
+
+/// #45431: a reference dimension comes in as one: it measures, and holds nothing.
+#[test]
+fn a_freecad_reference_dimension_comes_in_as_one() {
+    let d = bracket_with_constraint(8, |c| renamed(c, "HeightRef", 8, 8).replace(r#"IsDriving="1""#, r#"IsDriving="0""#));
+    assert!(d.warnings.is_empty(), "{:?}", d.warnings);
+    let sketch = sketch_of(&d, 0);
+    let driven: Vec<_> = sketch.constraints.iter().filter(|c| c.driven).collect();
+    let [height] = driven.as_slice() else { panic!("{driven:?}") };
+    assert!(height.param.is_none() && (height.kind.value().unwrap() - 20.0).abs() < 1e-9, "{height:?}");
+    assert_eq!(solidcraft_doc::sketch::solve(&mut sketch.clone()).dof, 1, "the height is free, as in FreeCAD");
+}
+
+/// #45431: FreeCAD's Block on a circle fixes its centre and its radius. It comes after the
+/// dimensions that place the centre, though it is before them in the file, so they stay parameters.
+#[test]
+fn a_blocked_freecad_circle_keeps_its_centre_and_radius() {
+    let d = bracket_with_constraint(18, |c| renamed(c, "Hold", 18, 17));
+    let sketch = sketch_of(&d, 2);
+    assert!(sketch.curves.iter().any(|c| c.fixed && matches!(c.kind, solidcraft_doc::sketch::CurveKind::Circle { .. })), "{:?}", sketch.curves);
+    assert_eq!(solidcraft_doc::sketch::solve(&mut sketch.clone()).dof, 0);
+    assert_eq!(sketch.constraints.iter().filter(|c| c.param.is_some()).count(), 2, "both dimensions of its centre: {:?}", sketch.constraints);
+    assert!(d.warnings.is_empty(), "{:?}", d.warnings);
+}
+
+/// #45431: of a symmetry about one of the sketch's axes only half has a match here, so it is told as
+/// lost, not as kept or as one that repeats others. Here the outline's right side has one.
+#[test]
+fn a_freecad_symmetry_about_an_axis_is_told_as_lost() {
+    let mut arenas = native_cad_history(BRACKET_FCSTD, "bracket.FCStd").read.unwrap();
+    let kind = |c: &serde_json::Value| c.pointer("/relation/kind").and_then(|k| k.as_str()).map(str::to_string);
+    let along = |c: &serde_json::Value| c.pointer("/relation/value/along/kind").and_then(|k| k.as_str()) == Some("vertical");
+    // Of the outline's sketch, the only one with a vertical line.
+    let sid = arenas.constraints.iter().find(|c| kind(c).as_deref() == Some("vertical")).unwrap()["sketch"].as_str().unwrap().to_string();
+    let of_it = |c: &serde_json::Value| c["sketch"].as_str() == Some(sid.as_str());
+    let height = arenas.constraints.iter().find(|c| of_it(c) && kind(c).as_deref() == Some("distance") && along(c)).unwrap().clone();
+    let ends = &height["relation"]["value"];
+    let side = arenas.constraints.iter_mut().find(|c| kind(c).as_deref() == Some("vertical")).unwrap();
+    side["relation"] = serde_json::json!({
+        "kind": "symmetric",
+        "value": { "a": ends["a"], "b": ends["b"], "about": { "kind": "frame", "value": "x_axis" } }
+    });
+    let values = design::parameter_values(&arenas);
+    let (_, read) = design::build_sketch(&arenas, &values, &sid, &mut solidcraft_doc::Document::default()).unwrap();
+    assert_eq!((read.kept, read.total), (5, 6), "{read:?}");
+    assert!(read.repeats.is_empty() && read.lost.len() == 1 && read.lost[0].starts_with("symmetric (the points stay in line"), "{read:?}");
+}
+
+/// #45431: a dimension to an edge outside the sketch comes over to the place the edge had, so the
+/// message says that it no longer follows it. Here the outline's right side is made such an edge.
+#[test]
+fn freecad_constraints_on_outside_geometry_are_named() {
+    let mut arenas = native_cad_history(BRACKET_FCSTD, "bracket.FCStd").read.unwrap();
+    let is_line = |e: &serde_json::Value| e.pointer("/definition/value/kind").and_then(|k| k.as_str()) == Some("line");
+    let side = arenas.entities.iter_mut().filter(|e| is_line(e)).nth(1).unwrap();
+    let sid = side["sketch"].as_str().unwrap().to_string();
+    side["definition"] = serde_json::json!({ "kind": "defined", "value": { "form": { "kind": "derived", "value": {} } } });
+    let values = design::parameter_values(&arenas);
+    let (_, read) = design::build_sketch(&arenas, &values, &sid, &mut solidcraft_doc::Document::default()).unwrap();
+    assert!(read.unlinked.iter().any(|c| c == "vertical distance 20 mm"), "{read:?}");
+    assert_eq!(read.lost, ["vertical (it refers to geometry outside the sketch)"], "{read:?}");
+}
+
 /// A revolved body placed off the origin: the sketch on the body's XZ plane, the revolution and
 /// groove turning the way FreeCAD turns them, and the chamfered edge found where the body puts it.
 #[test]
@@ -689,6 +793,104 @@ fn freecad_features_rebuild_on_a_base_feature() {
     assert!(m.iter().any(|b| measures(b, bracket, [0.0, 30.0, 0.0], [40.0, 50.0, 25.0])), "Bracket: {m:?}");
     assert!(m.iter().any(|b| measures(b, 3000.0, [60.0, 30.0, 0.0], [70.0, 40.0, 30.0])), "Stock: {m:?}");
     assert!(m.iter().any(|b| measures(b, 3000.0, [60.0, 0.0, 0.0], [70.0, 10.0, 30.0])), "Bar: {m:?}");
+}
+
+/// #45430: an object hidden in FreeCAD is left out of the history as it is out of the file's solids,
+/// with a warning that names it, and the rest is rebuilt: a body with all its features, and an object
+/// a shown body starts from a copy of. What cannot be rebuilt does not matter in a hidden body.
+#[test]
+fn a_hidden_freecad_body_does_not_cost_the_history() {
+    let names = |d: &NativeDesign| d.doc.features.iter().map(|f| f.name.clone()).collect::<Vec<_>>();
+    let blank = "Blank: hidden in FreeCAD, where a body starts from a copy of it; left out";
+    let d = native_cad_design(&crate::with_hidden_object(BASED_FCSTD, "Stock"), "based.FCStd").unwrap();
+    assert_eq!(names(&d), ["BaseFeature", "PostSketch", "Pad", "HoleSketch", "Pocket", "Bar"]);
+    assert_eq!(d.warnings, ["1 object hidden in FreeCAD was left out: Stock", blank]);
+    assert_eq!(measured(&d).len(), 2);
+    let d = native_cad_design(&crate::with_hidden_object(BASED_FCSTD, "Body"), "based.FCStd").unwrap();
+    assert_eq!(names(&d), ["BaseFeature001", "Bar"]);
+    assert!(d.warnings.contains(&"1 object hidden in FreeCAD was left out: Bracket".to_string()), "{:?}", d.warnings);
+    let both = crate::with_hidden_object(&crate::with_hidden_object(BASED_FCSTD, "Stock"), "Bar");
+    let d = native_cad_design(&both, "based.FCStd").unwrap();
+    assert_eq!(measured(&d).len(), 1);
+    assert!(d.hidden.is_empty());
+
+    let mut history = convert::history("based.FCStd", &crate::with_hidden_object(BASED_FCSTD, "Stock")).unwrap();
+    let id = "fcstd:design:feature#Shell".to_string();
+    history.features.push(serde_json::json!({"id": id, "name": "Shell", "definition": {"operation": {"kind": "shell", "value": {}}}}));
+    history.types.insert(id.clone(), "PartDesign::Thickness".to_string());
+    history.bodies.insert(id.clone(), ("Stock".to_string(), "Stock".to_string()));
+    assert!(design::rebuild(&history, "based.FCStd").is_ok());
+    history.bodies.insert(id, ("Bracket".to_string(), "Body".to_string()));
+    assert!(design::rebuild(&history, "based.FCStd").is_err(), "in the shown body it stops the rebuild");
+}
+
+/// #45430: a file that hides every solid still comes in with its history, as its solids do.
+#[test]
+fn a_freecad_file_with_everything_hidden_keeps_its_history() {
+    let bytes = ["Stock", "Bar", "Body"].iter().fold(BASED_FCSTD.to_vec(), |bytes, name| crate::with_hidden_object(&bytes, name));
+    let history = convert::history("based.FCStd", &bytes).unwrap();
+    assert!(["Blank", "Stock", "Bar", "Body"].iter().all(|o| history.hidden.contains(*o)), "{:?}", history.hidden);
+    let d = native_cad_design(&bytes, "based.FCStd").unwrap();
+    assert!(d.doc.features.iter().any(|f| f.name == "Pad"));
+    assert_eq!(measured(&d).len(), 4);
+    assert!(!d.warnings.iter().any(|w| w.contains("hidden in FreeCAD w")), "{:?}", d.warnings);
+}
+
+/// #45430: a shown body whose only step is suppressed makes no solid, so the hidden one comes in.
+#[test]
+fn a_suppressed_step_does_not_count_as_shown() {
+    let mut history = convert::history("based.FCStd", BASED_FCSTD).unwrap();
+    history.hidden.extend(["Stock", "Bar", "Body"].map(String::from));
+    let id = "fcstd:design:feature#Rest".to_string();
+    let operation = serde_json::json!({"kind": "primitive", "value": {}});
+    history.features.push(
+        serde_json::json!({"id": id, "name": "Rest", "suppressed": {"kind": "literal", "value": true}, "definition": {"operation": operation}}),
+    );
+    let d = design::rebuild(&history, "based.FCStd").unwrap();
+    assert!(d.doc.features.iter().any(|f| f.name == "Pad"));
+}
+
+/// #45430: a shown body's binder of a hidden solid does not bring that solid back.
+#[test]
+fn a_binder_of_a_hidden_solid_leaves_it_out() {
+    let mut history = convert::history("based.FCStd", BASED_FCSTD).unwrap();
+    let mut add = |name: &str, kind: &str, value: serde_json::Value| {
+        let id = format!("fcstd:design:feature#{name}");
+        history.features.push(serde_json::json!({"id": id, "name": name, "definition": {"operation": {"kind": kind, "value": value}}}));
+        id
+    };
+    let loose = add("Loose", "primitive", serde_json::json!({}));
+    let binder = add("Binder", "stored", serde_json::json!({"origin": {"kind": "linked"}, "source": loose}));
+    history.bodies.insert(binder, ("Bracket".to_string(), "Body".to_string()));
+    assert!(design::rebuild(&history, "based.FCStd").is_err(), "shown, it is built, and can't be");
+    history.hidden.insert("Loose".to_string());
+    let d = design::rebuild(&history, "based.FCStd").unwrap();
+    assert!(d.warnings.contains(&"1 object hidden in FreeCAD was left out: Loose".to_string()), "{:?}", d.warnings);
+}
+
+/// #45430: a sketch of a hidden body that a shown one is made with is kept.
+#[test]
+fn a_hidden_bodys_sketch_stays_where_a_shown_body_uses_it() {
+    let mut history = convert::history("based.FCStd", BASED_FCSTD).unwrap();
+    history.hidden.insert("Holder".to_string());
+    let sketch = history.features.iter().find(|f| f["name"] == "PostSketch").unwrap()["id"].as_str().unwrap().to_string();
+    history.bodies.insert(sketch, ("Holder".to_string(), "Holder".to_string()));
+    let d = design::rebuild(&history, "based.FCStd").unwrap();
+    assert!(d.doc.features.iter().any(|f| f.name == "PostSketch") && d.doc.features.iter().any(|f| f.name == "Pad"));
+}
+
+/// #45430: an object in a hidden part is rebuilt, and its body comes in hidden. A folder hides nothing.
+#[test]
+fn an_object_in_a_hidden_freecad_part_comes_in_hidden() {
+    for (kind, hides) in [("App::Part", true), ("App::DocumentObjectGroup", false)] {
+        for object in ["Bar", "Stock"] {
+            let d = native_cad_design(&crate::in_hidden_container(BASED_FCSTD, kind, object), "based.FCStd").unwrap();
+            assert_eq!(measured(&d).len(), 3, "{kind} {object}");
+            let body = |id: &u64| d.doc.feature(*id).unwrap().body_names.first().cloned();
+            let hidden: Vec<_> = d.hidden.iter().filter_map(body).collect();
+            assert_eq!(hidden, if hides { vec![object.to_string()] } else { Vec::new() }, "{kind} {object}");
+        }
+    }
 }
 
 /// A history that cannot be rebuilt says every feature type that stops it, each with its

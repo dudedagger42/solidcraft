@@ -7661,6 +7661,44 @@ pub fn bracket_with_drawing_views() -> Vec<u8> {
     with_drawing_views(BRACKET_FCSTD, "Bracket")
 }
 
+/// The FreeCAD file `bytes`, saved from FreeCAD's window, with its shown object `name` hidden.
+#[cfg(any(test, feature = "test-support"))]
+#[allow(clippy::unwrap_used)]
+pub fn with_hidden_object(bytes: &[u8], name: &str) -> Vec<u8> {
+    with_file_xml(bytes, "GuiDocument.xml", |xml| {
+        let view = xml.find(&format!(r#"<ViewProvider name="{name}""#)).unwrap();
+        let says = view + xml[view..].find(r#"name="Visibility""#).unwrap();
+        let (before, after) = xml.split_at(says);
+        format!("{before}{}", after.replacen(r#"value="true""#, r#"value="false""#, 1))
+    })
+}
+
+/// The FreeCAD file `bytes`, saved from FreeCAD's window, with its object `of` in a new hidden
+/// container of FreeCAD type `kind` (an `App::Part`, or a folder, an `App::DocumentObjectGroup`).
+#[cfg(any(test, feature = "test-support"))]
+#[allow(clippy::unwrap_used)]
+pub fn in_hidden_container(bytes: &[u8], kind: &str, of: &str) -> Vec<u8> {
+    // Each list says how many objects it holds.
+    let counted = |xml: String, list: &str| {
+        let at = xml.find(list).unwrap() + list.len();
+        let end = at + xml[at..].find('"').unwrap();
+        format!("{}{}{}", &xml[..at], xml[at..end].parse::<usize>().unwrap() + 1, &xml[end..])
+    };
+    let bytes = with_document_xml(bytes, |xml| {
+        let data = format!(
+            r#"<Object name="Holder"><Properties Count="2" TransientCount="0"><Property name="Group" type="App::PropertyLinkList"><LinkList count="1"><Link value="{of}"/></LinkList></Property><Property name="Label" type="App::PropertyString"><String value="Holder"/></Property></Properties></Object>"#
+        );
+        counted(counted(xml, r#"<Objects Count=""#), r#"<ObjectData Count=""#)
+            .replacen("<Object type=", &format!(r#"<ObjectDeps Name="Holder" Count="1"><Dep Name="{of}"/></ObjectDeps><Object type="#), 1)
+            .replace("</Objects>", &format!(r#"<Object type="{kind}" name="Holder" id="9001" /></Objects>"#))
+            .replace("</ObjectData>", &format!("{data}</ObjectData>"))
+    });
+    with_file_xml(&bytes, "GuiDocument.xml", |xml| {
+        let view = r#"<ViewProvider name="Holder" expanded="0"><Properties Count="1" TransientCount="0"><Property name="Visibility" type="App::PropertyBool" status="1"><Bool value="false"/></Property></Properties></ViewProvider>"#;
+        counted(xml, r#"<ViewProviderData Count=""#).replace("</ViewProviderData>", &format!("{view}</ViewProviderData>"))
+    })
+}
+
 /// The FreeCAD file `bytes` with two drawing views of its object `of` added, one placed by a
 /// projection group's item.
 #[cfg(any(test, feature = "test-support"))]
@@ -7697,20 +7735,27 @@ pub fn with_drawing_views(bytes: &[u8], of: &str) -> Vec<u8> {
 #[cfg(any(test, feature = "test-support"))]
 #[allow(clippy::unwrap_used)]
 pub fn with_document_xml(bytes: &[u8], edit: impl FnOnce(String) -> String) -> Vec<u8> {
+    with_file_xml(bytes, "Document.xml", edit)
+}
+
+/// The FreeCAD file `bytes` with the text file `name` in it changed by `edit`.
+#[cfg(any(test, feature = "test-support"))]
+#[allow(clippy::unwrap_used)]
+fn with_file_xml(bytes: &[u8], name: &str, edit: impl FnOnce(String) -> String) -> Vec<u8> {
     use std::io::{Cursor, Read, Write};
 
     let mut source = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
     let mut document = String::new();
-    source.by_name("Document.xml").unwrap().read_to_string(&mut document).unwrap();
+    source.by_name(name).unwrap().read_to_string(&mut document).unwrap();
     let document = edit(document);
     let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for i in 0..source.len() {
         let entry = source.by_index(i).unwrap();
-        if entry.name().unwrap() != "Document.xml" {
+        if entry.name().unwrap() != name {
             out.raw_copy_file(entry).unwrap();
             continue;
         }
-        out.start_file("Document.xml", zip::write::SimpleFileOptions::default()).unwrap();
+        out.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
         out.write_all(document.as_bytes()).unwrap();
     }
     out.finish().unwrap().into_inner()

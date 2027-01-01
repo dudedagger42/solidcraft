@@ -1,7 +1,7 @@
 //! A FreeCAD file's design history (sketches, features, parameters, placements) read from
 //! cadmpeg's decoded model in its wire form, for `crates/io` to rebuild as SolidCraft features.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use cad_values::Vec3;
 use cadmpeg_core::decode::{DecodeDepth, WorkBudget};
@@ -9,6 +9,7 @@ use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::{admission::EvaluationAdmission, finite_or_refusal, model_curve_point_by_id};
 use cadmpeg_ir::index::ModelIndex;
+use cadmpeg_ir::products::{ProductDefinition, ProductDefinitionKind};
 use serde_json::Value;
 
 use crate::{DesignHistory as Arenas, Mat4};
@@ -103,14 +104,6 @@ impl Decoded {
             None => Ok(records),
         })
     }
-
-    /// Whether the model's current state after feature `id` holds bodies and the file hides every
-    /// one: the shape of an object the user hid in FreeCAD.
-    pub(crate) fn hidden_after(&self, id: &str) -> bool {
-        let ir = &self.0;
-        let Some(current) = ir.design.scopes.iter().find_map(|s| s.current.iter().find(|c| after(&c.at, id))) else { return false };
-        !current.bodies.is_empty() && current.bodies.iter().all(|body| ir.geometry.bodies.iter().any(|b| b.id == *body && b.visible == Some(false)))
-    }
 }
 
 /// Puts a point on each edge of `ids` that `ir`'s geometry holds into `points`, and takes it
@@ -203,6 +196,50 @@ fn in_history_order(design: &[Value], containers: &[Value], scopes: &[Value]) ->
     (ordered, bodies)
 }
 
+/// The object a body of `ir` is the shape of, by its id (`fcstd:model:body#<object>:Shape:...`).
+fn shape_object(body: &str) -> Option<&str> {
+    let (object, property) = body.strip_prefix("fcstd:model:body#")?.split_once(':')?;
+    property.starts_with("Shape:").then_some(object)
+}
+
+/// The objects whose shape the file hides, and those it hides only by hiding every part they are
+/// in ([`Arenas::hidden`], [`Arenas::in_hidden_part`]). A group is a folder: hiding it hides
+/// nothing in it.
+fn out_of_sight(ir: &CadIr) -> (HashSet<String>, HashSet<String>) {
+    let shapes = || ir.geometry.bodies.iter().filter_map(|b| Some((shape_object(b.id.as_str())?, b.visible == Some(false))));
+    let shown: HashSet<&str> = shapes().filter(|(_, hidden)| !hidden).map(|(object, _)| object).collect();
+    let hidden: HashSet<String> = shapes().map(|(object, _)| object).filter(|o| !shown.contains(o)).map(str::to_string).collect();
+    let definitions: HashMap<&str, &ProductDefinition> = ir.model.product_definitions.iter().map(|d| (d.id.as_str(), d)).collect();
+    // Each occurrence's definition, and whether it is in sight where it is placed.
+    let folder = |d: &str| definitions.get(d).is_some_and(|d| d.kind == Some(ProductDefinitionKind::Group));
+    let occurrences: HashMap<&str, (&str, bool)> = ir
+        .model
+        .occurrences
+        .iter()
+        .map(|o| (o.id.as_str(), (o.prototype.as_str(), o.visible != Some(false) || folder(o.prototype.as_str()))))
+        .collect();
+    if occurrences.values().all(|(_, seen)| *seen) {
+        return (hidden, HashSet::new());
+    }
+    let placed: HashSet<&str> = occurrences.values().map(|(definition, _)| *definition).collect();
+    let mut reached: HashSet<&str> = HashSet::new();
+    let mut next: Vec<&str> = definitions.keys().copied().filter(|d| !placed.contains(d)).collect();
+    while let Some(id) = next.pop() {
+        if reached.insert(id) {
+            let below = definitions.get(id).into_iter().flat_map(|d| &d.occurrences).filter_map(|o| occurrences.get(o.as_str()));
+            next.extend(below.filter(|(_, seen)| *seen).map(|(definition, _)| *definition));
+        }
+    }
+    let reached = &reached;
+    let objects = |seen: bool| {
+        let of = definitions.values().filter(move |d| reached.contains(d.id.as_str()) == seen);
+        of.flat_map(|d| &d.bodies).filter_map(|b| shape_object(b.as_str())).map(str::to_string).collect::<HashSet<String>>()
+    };
+    let seen = objects(true);
+    let unseen = objects(false).into_iter().filter(|o| !seen.contains(o) && !hidden.contains(o)).collect();
+    (hidden, unseen)
+}
+
 fn arenas_of(ir: &CadIr) -> Result<Arenas, String> {
     let design = &ir.design;
     let wire = |e: serde_json::Error| format!("could not read the design history: {e}");
@@ -226,6 +263,7 @@ fn arenas_of(ir: &CadIr) -> Result<Arenas, String> {
         .collect();
     let types =
         features.iter().filter_map(|f| Some((f.get("id")?.as_str()?.to_string(), objects.get(f.get("native_ref")?.as_str()?)?.clone()))).collect();
+    let (hidden, in_hidden_part) = out_of_sight(ir);
     Ok(Arenas {
         features,
         bodies,
@@ -238,6 +276,8 @@ fn arenas_of(ir: &CadIr) -> Result<Arenas, String> {
         pattern_axes: HashMap::new(),
         edge_points: HashMap::new(),
         faces: ir.geometry.faces.len(),
+        hidden,
+        in_hidden_part,
         drawings_note: None,
         stored: crate::StoredShapes::default(),
     })
@@ -309,6 +349,24 @@ mod tests {
     use super::*;
 
     const BASED_FCSTD: &[u8] = include_bytes!("../../io/src/native_cad/fixtures/based.FCStd");
+
+    /// #45430: "Blank" is hidden itself. "Stock" is hidden by its placement alone, as an object in a
+    /// hidden part is, and by neither when what places it is a folder.
+    #[test]
+    fn what_is_hidden_by_itself_and_what_by_its_part_are_told_apart() {
+        let (mut ir, arenas) = read_design("based.FCStd", BASED_FCSTD, u64::MAX).unwrap();
+        assert!(arenas.hidden.contains("Blank") && arenas.in_hidden_part.is_empty(), "{:?} {:?}", arenas.hidden, arenas.in_hidden_part);
+        assert!(["Bar", "Body", "Stock"].iter().all(|o| !arenas.hidden.contains(*o)), "{:?}", arenas.hidden);
+        let holds_stock = |d: &ProductDefinition| d.bodies.iter().any(|b| shape_object(b.as_str()) == Some("Stock"));
+        let at = ir.model.product_definitions.iter().position(holds_stock).unwrap();
+        let id = ir.model.product_definitions[at].id.clone();
+        for o in ir.model.occurrences.iter_mut().filter(|o| o.prototype == id) {
+            o.visible = Some(false);
+        }
+        assert_eq!(out_of_sight(&ir).1, HashSet::from(["Stock".to_string()]));
+        ir.model.product_definitions[at].kind = Some(ProductDefinitionKind::Group);
+        assert_eq!(out_of_sight(&ir).1, HashSet::new());
+    }
 
     /// A stored state with a body whose B-rep is not read is an error with the reason: the body
     /// that was read is not given as the whole shape, which a base feature would then be built

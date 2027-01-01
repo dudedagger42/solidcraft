@@ -83,6 +83,11 @@ pub struct DesignHistory {
     /// How many B-rep faces the file's model holds. None: the file has no solid or surface to
     /// import, only sketches or other edges.
     pub faces: usize,
+    /// The objects (by object name) whose shape the file hides. A feature's in a PartDesign body
+    /// is among them, as only the body shows it.
+    pub hidden: std::collections::HashSet<String>,
+    /// The objects (by object name) in sight themselves, but only in a part that is hidden.
+    pub in_hidden_part: std::collections::HashSet<String>,
     /// The note that the file's drawings do not come in, when it holds any.
     pub drawings_note: Option<String>,
     /// The shapes the file stores for the states of its design, read when asked for.
@@ -110,14 +115,6 @@ impl StoredShapes {
     pub fn after(&self, id: &str) -> Option<Result<solidcraft_kernel::ImportRecords, String>> {
         let file = self.0.as_deref()?;
         solidcraft_kernel::guard("cadmpeg stored shape", || Ok(file.state_after(id))).ok().flatten()
-    }
-
-    /// Whether the file hides the shape of the object that feature `id` is: an object the user
-    /// hid in FreeCAD, which the file's solids come in without. `false` for a feature inside a
-    /// PartDesign body, which FreeCAD shows only through its body, and for one with no shape.
-    pub fn hidden(&self, id: &str) -> bool {
-        let Some(file) = self.0.as_deref() else { return false };
-        solidcraft_kernel::guard("cadmpeg stored shape", || Ok(file.hidden_after(id))).unwrap_or(false)
     }
 }
 
