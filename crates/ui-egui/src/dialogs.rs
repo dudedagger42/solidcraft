@@ -12720,7 +12720,7 @@ fn saved_box_shown(app: &SolveApp, name: &str) -> bool {
 /// Show a Section Analysis dialog's plane as a slice `t` thick (mm).
 fn set_section_slice(d: &mut Dialog, doc: &solidcraft_engine::doc::Document, t: f64) {
     if let Kind::Section { slice, thickness, flip, .. } = &mut d.kind {
-        (*slice, *flip, *thickness) = (true, false, crate::length_input::model(doc, (t * 1e4).round() / 1e4));
+        (*slice, *flip, *thickness) = (true, false, crate::length_input::model(doc, t));
     }
 }
 
@@ -12892,6 +12892,12 @@ pub(crate) fn load_shown_section(app: &SolveApp, d: &mut Dialog, name: &str) {
     section_from_geometry(&app.session, d, plane, app.session.section_hatch, Some(plane.id));
     as_on_show(app, d, plane.id);
     open_shown_box(app, d);
+    // A box shows all its sides when it is saved. One with a side hidden stays as it is, and Save makes a new one.
+    let hides = |x: &solidcraft_engine::doc::SavedSection| x.name == name && x.planes.iter().any(|p| p.hidden);
+    if section_box::on(&d.kind) && app.session.doc.saved_sections.iter().any(hides) {
+        section::forget_saved(d);
+        return;
+    }
     section::picked_saved(&app.session, d, name);
     keep_saved_plane(app, d);
 }
@@ -12947,10 +12953,14 @@ pub(crate) fn same_plane(app: &SolveApp, c: &solidcraft_engine::SectionPlane, p:
 /// what saving that plane again gives as `save_plane`, so the others stay in the section.
 pub(crate) fn saved_plane_of(app: &SolveApp, name: &str, id: u64) -> Option<u64> {
     let saved = app.session.doc.saved_sections.iter().find(|x| x.name == name).filter(|x| x.planes.len() > 1)?;
-    if let Some(&(of, plane)) = app.session.section_sources.get(&id)
-        && of == saved.id
-    {
-        return Some(plane);
+    plane_on_show(app, saved, id)
+}
+
+/// The plane of `saved` that the section's plane `id` is. One that follows a reference for another saved
+/// section is that section's, also where it cuts the same.
+fn plane_on_show(app: &SolveApp, saved: &solidcraft_engine::doc::SavedSection, id: u64) -> Option<u64> {
+    if let Some(&(of, plane)) = app.session.section_sources.get(&id) {
+        return (of == saved.id).then_some(plane);
     }
     let c = app.session.section.iter().chain(&app.session.section_hidden).find(|c| c.id == id)?;
     saved.planes.iter().find(|p| p.attachment.is_none() && same_plane(app, c, p)).map(|p| p.id)

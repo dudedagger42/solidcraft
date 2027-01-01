@@ -3059,6 +3059,7 @@ fn additional_rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBody)
             crate::kept_measurements::rows(app, d, host);
         }
         Kind::Section { .. } => {
+            crate::dialogs::section::watch_saved(&app.session, d);
             let boxed = super::section_box::on(&d.kind);
             enter |= if boxed { super::section_box::rows(app, d, host) } else { section::rows(app, d, host) };
             let Kind::Section { flip, hatch, add, edit, slice, thickness, .. } = &mut d.kind else { return enter };
@@ -3226,6 +3227,7 @@ fn saved_section_rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBo
         // A section of an older design has no id to find it by under its new name.
         let no_id = d.extra.get("saved_id").and_then(Value::as_u64) == Some(0);
         let opened = no_id
+            && !crate::dialogs::section::is_gone(d)
             && cmd == "inspect.section.rename"
             && crate::dialogs::section::saved_now(&app.session, d)
                 .is_some_and(|x| params.get("section").and_then(Value::as_str) == Some(x.name.as_str()));
