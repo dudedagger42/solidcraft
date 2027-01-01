@@ -3954,11 +3954,13 @@ impl Session {
         self.keeping_row_checks(false, |s| Ok(s.take_recheck(wait))).unwrap_or_default()
     }
 
-    /// Whether the timeline is rolled back, and the model a save would keep ([`Session::model_not_rebuilt`])
-    /// is not the one the design opened with: it lacks the bodies of the steps past the marker.
-    pub(super) fn rolled_back_unrebuilt(&self) -> bool {
-        self.doc.marker.is_some_and(|marker| marker < self.doc.features.len())
-            && self.recheck.as_ref().is_some_and(|recheck| recheck.saved.is_none() || edited(&recheck.doc, &self.doc))
+    /// Whether a save now keeps another model than the one the design opened with, where bodies are to
+    /// be kept from that one: the design was edited since. What it shows then can have bodies this
+    /// build made already, of any step after the edited one, and lacks those a rolled back timeline or
+    /// a suppressed step hides; the rebuild compares them with the model it opened with (#46033).
+    pub(super) fn edited_unrebuilt(&self) -> bool {
+        let edited = |recheck: &Recheck| recheck.saved.is_some() && edited(&recheck.doc, &self.doc);
+        self.recheck.as_ref().is_some_and(|recheck| recheck.early.is_some() || edited(recheck))
     }
 
     /// The model a save keeps of `design`, this design as it is saved, while its rebuild has not

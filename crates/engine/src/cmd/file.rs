@@ -4528,10 +4528,10 @@ fn write_bytes(
     );
     // The file has the other build's model where the design was saved before its rebuild ended. Plain
     // JSON has none, an open never takes a signed file's, and one may be left out (a sketch is open,
-    // which can hide every body) or not fit; and with the timeline rolled back since, the model lacks
-    // the steps past the marker. The only bodies that say how the design was are the window's then,
-    // and it is not saved yet.
-    let whole = reader.as_ref().is_some_and(|r| r.has_model_cache() && !r.has_provenance()) && !s.rolled_back_unrebuilt();
+    // which can hide every body) or not fit; and edited since it opened, its bodies may be this
+    // build's already. What the design was saved as is only in the window then, whose rebuild compares
+    // with it, and it is not saved yet.
+    let whole = reader.as_ref().is_some_and(|r| r.has_model_cache() && !r.has_provenance()) && !s.edited_unrebuilt();
     let incomplete = still_rebuilt && !whole;
     let cache_not_saved = if incomplete {
         Some(cache_not_saved_because("the design was still being rebuilt in this version (save again once it ends to keep its bodies)"))
@@ -13876,8 +13876,9 @@ Shape { geometry Box { size 2 2 2 } }",
     }
 
     /// #46033: a save beside a rebuild that never ends writes the design all the same, every step in
-    /// it, with the bodies it shows, as the other build's. Plain JSON has no bodies: the save says so,
-    /// exports nothing beside it, and the design still counts as unsaved.
+    /// it, with the bodies it shows, as the other build's. Edited since it opened, those may be this
+    /// build's already, and plain JSON has none: the save says so, exports nothing beside it, and the
+    /// design still counts as unsaved.
     #[test]
     fn a_save_beside_a_rebuild_that_never_ends_writes_every_step_and_the_bodies_shown() {
         let dir = tempfile::tempdir().unwrap();
@@ -13885,13 +13886,14 @@ Shape { geometry Box { size 2 2 2 } }",
         assert!(opened.is_dirty() && opened.rechecking());
         let path = opened.path.clone().unwrap();
         let (copy, reply, _) = saved_beside(&opened, ("file.save", json!({})), Default::default());
-        assert!(reply.unwrap().get("cache_not_saved").is_none());
-        // Edited since it opened: no result is marked with the numbers a rebuild would take it by.
+        let reply = reply.unwrap();
+        assert!(reply["cache_not_saved"].as_str().is_some_and(|said| said.contains("still being rebuilt")), "{reply}");
+        // No result is marked with the numbers a rebuild would take it by.
         let kept = kept_as_another_builds(&path);
         assert!(kept.records["features"].as_array().unwrap().iter().all(|f| f.get("state").is_some() && f.get("results").is_none()));
         // The window takes the save up; its rebuild goes on.
         opened.adopt_save(&copy);
-        assert!(!opened.is_dirty() && opened.rechecking());
+        assert!(opened.is_dirty() && opened.rechecking());
         for window in [true, false] {
             let (again, _) = opened_and_rebuilt(&path, window);
             assert_eq!(again.doc.features.len(), 3);
@@ -13953,6 +13955,38 @@ Shape { geometry Box { size 2 2 2 } }",
             assert_eq!(std::fs::read(solidcraft_io::safe_write::backup_path(std::path::Path::new(&path))).unwrap(), first);
         }
         opened.stop_recheck();
+    }
+
+    /// #46033: the same peg, the plate it stands on made thicker during the rebuild. That step is before
+    /// the peg's, so this build makes the peg at once, from z = 10, and the file has no other. The design
+    /// stays unsaved and the backup keeps the one 0.69.0 made, until the rebuild, which compares with
+    /// that, has put the peg back; a save then has it.
+    #[test]
+    fn a_body_an_edit_rebuilt_is_not_saved_as_the_other_builds() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("peg.sc");
+        let first = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/sketch-face-plane-0.69.0.sc")).unwrap();
+        std::fs::write(&path, &first).unwrap();
+        let mut opened = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
+        opened.execute("doc.open", &json!({"path": path, "reuse_import": false})).unwrap();
+        opened.hold_recheck(true);
+        opened.execute("parameters.change", &json!({"name": "d3", "expression": "2 mm"})).unwrap();
+        for _ in 0..2 {
+            let (copy, reply, _) = saved_beside(&opened, ("file.save", json!({})), Default::default());
+            let reply = reply.unwrap();
+            assert!(reply["cache_not_saved"].as_str().is_some_and(|said| said.contains("still being rebuilt")), "{reply}");
+            opened.adopt_save(&copy);
+            assert!(opened.is_dirty());
+            assert_eq!(std::fs::read(solidcraft_io::safe_write::backup_path(&path)).unwrap(), first);
+        }
+        let bottom = |s: &Session| s.model.state().body("Body3").unwrap().body.exact_bounds().unwrap().min.z;
+        opened.hold_recheck(false);
+        let said = opened.settle_recheck(true);
+        assert!((bottom(&opened) - 10.1).abs() < 1e-9, "{}: {said:?}", bottom(&opened));
+        opened.execute("file.save", &json!({})).unwrap();
+        assert!(!opened.is_dirty());
+        let (again, said) = opened_and_rebuilt(path.to_str().unwrap(), false);
+        assert!((bottom(&again) - 10.1).abs() < 1e-9, "{}: {said}", bottom(&again));
     }
 
     /// #46033: with the timeline rolled back since the design opened, no body shown or only those of the
@@ -14024,9 +14058,9 @@ Shape { geometry Box { size 2 2 2 } }",
             }
             let path = dir.path().join(format!("peg-{edited}.sc")).to_string_lossy().into_owned();
             let (copy, reply, _) = saved_beside(&opened, ("file.save_as", json!({"path": path})), Default::default());
-            assert!(reply.unwrap().get("cache_not_saved").is_none());
+            assert_eq!(reply.unwrap().get("cache_not_saved").is_some(), edited);
             opened.adopt_save(&copy);
-            assert!(!opened.is_dirty() && opened.rechecking());
+            assert!(opened.is_dirty() == edited && opened.rechecking());
             kept_as_another_builds(&path);
             for window in [true, false] {
                 let (again, said) = opened_and_rebuilt(&path, window);
@@ -14066,7 +14100,7 @@ Shape { geometry Box { size 2 2 2 } }",
             let (copy, reply, _) = saved_beside(&opened, ("file.save_as", json!({"path": path})), Default::default());
             reply.unwrap();
             opened.adopt_save(&copy);
-            assert!(opened.doc.pieces_named_before && !opened.is_dirty());
+            assert!(opened.doc.pieces_named_before && opened.is_dirty() == edited);
             kept_as_another_builds(&path);
             for window in [true, false] {
                 let (again, said) = opened_and_rebuilt(&path, window);
