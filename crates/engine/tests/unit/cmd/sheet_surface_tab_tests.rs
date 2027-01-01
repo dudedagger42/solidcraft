@@ -663,3 +663,115 @@ fn a_tab_is_judged_by_the_flat_it_adds_not_by_an_overlap_already_there() {
     assert!((after - before - 12.5).abs() < 1e-6, "{after} - {before}");
     assert!((after - 9766.903).abs() < 1e-3, "{after}");
 }
+
+/// The sketch `Tongue` in `plane`, and its tab: 10 wide, from 3 short of `c` in x to a round end of
+/// r = 5 about `c`, whose arc starts and stops `off` short of the points its sides are tangent at.
+fn round_end(s: &mut Session, plane: &Value, c: [f64; 2], off: f64) {
+    let half = (25.0 - off * off).sqrt();
+    let (from, x, low, high) = (c[0] - 3.0, c[0] - off, c[1] - half, c[1] + half);
+    run(s, "sketch.create", json!({"plane": plane, "name": "Tongue", "project_edges": false}));
+    run(s, "sketch.line", json!({"points": [[x, high], [from, high], [from, low], [x, low]]}));
+    run(s, "sketch.arc.center_point", json!({"center": c, "start": [x, low], "end": [x, high], "clockwise": false}));
+    run(s, "sketch.finish", json!({}));
+    run(s, "sheet.tab", json!({"sketch": "Tongue"}));
+}
+
+/// The sketch `Ear` in `plane`, left open for more: from the round end about `c` (true, whatever
+/// [`round_end`]'s is) out to an arc of R = 8 about the same centre, its sides on the tongue's.
+fn ear_sketch(s: &mut Session, plane: &Value, c: [f64; 2]) {
+    let (far, low, high) = (c[0] + 39f64.sqrt(), c[1] - 5.0, c[1] + 5.0);
+    run(s, "sketch.create", json!({"plane": plane, "name": "Ear", "project_edges": false}));
+    run(s, "sketch.line", json!({"points": [[c[0], low], [far, low]]}));
+    run(s, "sketch.line", json!({"points": [[c[0], high], [far, high]]}));
+    run(s, "sketch.arc.center_point", json!({"center": c, "start": [far, low], "end": [far, high], "clockwise": false}));
+    run(s, "sketch.arc.center_point", json!({"center": c, "start": [c[0], low], "end": [c[0], high], "clockwise": false}));
+}
+
+/// The area of [`ear_sketch`]'s profile, by hand: two sides √(8² - 5²) = √39 long and 10 apart, and
+/// past them the segment of R = 8 over a chord of 10, 8²·asin(5/8) - 5·√39, less the half disc of
+/// r = 5: 35.1635 mm².
+fn ear_area() -> f64 {
+    5.0 * 39f64.sqrt() + 64.0 * cad_geom::det::asin(5.0 / 8.0) - 12.5 * std::f64::consts::PI
+}
+
+/// A 100 x 80 plate (T 1, R 1, K 0.4) with a 15 mm flange A on its edge y = 0, as in
+/// [`a_tab_is_judged_by_the_flat_it_adds_not_by_an_overlap_already_there`] (and its flange B on
+/// x = 0 too, `both`: the two zones overlap in the flat). A's wall, z -14 to -1, runs on past its
+/// end at x = 99.5 to a [`round_end`]. Then the sketch `Ear` past it, and, with `up`, a second
+/// profile at A's other end.
+fn round_ended_wall(s: &mut Session, off: f64, both: bool, up: bool) {
+    run(s, "sheet.manage_rules", json!({"name": "r", "thickness": "1 mm", "k_factor": 0.4, "bend_radius": "1 mm", "active": true}));
+    run(s, "sketch.create", json!({"plane": "XY", "name": "Base"}));
+    run(s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [100, 80]}));
+    run(s, "sketch.finish", json!({}));
+    run(s, "sheet.flange", json!({"sketch": "Base", "name": "Plate"}));
+    for (at, name) in [([30, 0, 0], "A"), ([0, 40, 0], "B")].into_iter().take(if both { 2 } else { 1 }) {
+        let ends = "0.5 mm";
+        let edge = json!({"type": "edge", "edges": [at], "height": "15 mm", "angle": "90 deg", "position": "material_outside", "start_setback": ends, "end_setback": ends, "name": name});
+        run(s, "sheet.flange", edge);
+    }
+    let wall = json!({"origin": [0, -1, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]});
+    round_end(s, &wall, [102.0, -7.5], off);
+    ear_sketch(s, &wall, [102.0, -7.5]);
+    if up {
+        run(s, "sketch.line", json!({"points": [[2.5, -10], [2.5, -2], [0.5, -2], [0.5, 0.9], [-1, 0.9], [-1, -10]], "closed": true}));
+    }
+    run(s, "sketch.finish", json!({}));
+}
+
+/// A tab on a round end builds though the end's arc stops a hair off its tangent points (#46053):
+/// the outline of what the tab adds is then left open by that hair, and the checks of where it
+/// lies take the profile as drawn instead. It adds [`ear_area`] by 1 mm. With the second profile,
+/// beside A's bend and so near its metal: 1.5 · 10.9 past A's end at x = 0.5, less the 1 mm wide
+/// relief from z = -1.5 to its top at 0.9: 13.95 mm³ more.
+#[test]
+fn a_tab_on_a_round_end_a_hair_off_its_tangent_points_builds() {
+    assert!((ear_area() - 35.1635).abs() < 1e-4, "{}", ear_area());
+    for (off, both, up) in
+        [(0.0, false, false), (3e-5, false, false), (5e-5, false, false), (1e-4, false, false), (5e-5, true, false), (5e-5, false, true)]
+    {
+        let mut s = crate::session();
+        round_ended_wall(&mut s, off, both, up);
+        let before = volume(&mut s);
+        match s.execute("sheet.tab", &json!({"sketch": "Ear"})) {
+            Ok(r) => assert_eq!(r["changed_bodies"], json!(["Body1"])),
+            Err(e) => panic!("{off} {both} {up}: {e}"),
+        }
+        let want = ear_area() + if up { 13.95 } else { 0.0 };
+        let added = volume(&mut s) - before;
+        assert!((added - want).abs() < 1e-4, "{off} {both} {up}: {added}, not {want}");
+        solidcraft_kernel::check_kept(&s.model.state().body("Body1").unwrap().body).unwrap();
+    }
+}
+
+/// So does one that also fills a cut across a bend (#46053, #22259): [`gap_part`] with a round end
+/// on its edge x = 100, and the ear with the 10 x 9 rectangle of
+/// [`a_tab_fills_the_gap_a_cut_took_out_of_a_bend`], which gives back 80 mm³.
+#[test]
+fn a_tab_that_fills_a_cut_and_sits_on_a_round_end_a_hair_off_builds() {
+    for off in [0.0, 5e-5] {
+        let mut s = crate::session();
+        gap_part(&mut s, true);
+        let top = json!({"origin": [0, 0, 2], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]});
+        round_end(&mut s, &top, [102.0, 25.0], off);
+        let before = volume(&mut s);
+        ear_sketch(&mut s, &top, [102.0, 25.0]);
+        run(&mut s, "sketch.rectangle.two_point", json!({"p0": [45, 50], "p1": [55, 59]}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "sheet.tab", json!({"sketch": "Ear"}));
+        let (added, want) = (volume(&mut s) - before, 2.0 * ear_area() + 80.0);
+        assert!((added - want).abs() < 1e-3, "{off}: {added}, not {want}");
+    }
+}
+
+/// The same tab with a second profile that lies on B's bend zone in the flat (as in
+/// [`a_tab_is_judged_by_the_flat_it_adds_not_by_an_overlap_already_there`]) is still refused for
+/// it, with the round end true and with it a hair off (#46053).
+#[test]
+fn a_tab_on_a_round_end_a_hair_off_is_still_refused_where_it_overlaps() {
+    for off in [0.0, 5e-5] {
+        let mut s = crate::session();
+        round_ended_wall(&mut s, off, true, true);
+        refused(&mut s, json!({"sketch": "Ear"}), solidcraft_doc::sheet::TAB_OVERLAPS);
+    }
+}
