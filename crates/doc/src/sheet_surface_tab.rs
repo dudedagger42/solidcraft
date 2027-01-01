@@ -437,7 +437,7 @@ const HAIR: f64 = 2e-4;
 /// an outline (#46053). Only for the checks of where a tab lies, never for what is built.
 fn ends_met(regions: &mut [Region2]) {
     for l in regions.iter_mut().flat_map(|r| std::iter::once(&mut r.outer).chain(&mut r.holes)) {
-        l.segs = cad_geom::sketch::loop_with_ends_met(&l.segs, CLOSE, HAIR);
+        l.segs = cad_geom::sketch::loop_with_ends_met(&l.segs, CLOSE, 0.0 * HAIR);
     }
 }
 
