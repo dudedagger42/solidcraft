@@ -13245,6 +13245,7 @@ impl Document {
             // The solve so far is not published: what the driven angles read there says nothing
             // about how the next one reads them. The refresh may renumber the curves they name.
             readings.restore_angles(sk);
+            let first = report.ok().then(|| sk.clone());
             // Source dimensions may have moved curves during the solve.
             sk.refresh_offsets()?;
             readings.take(sk);
@@ -13254,6 +13255,27 @@ impl Document {
                 // where it stays so with the offsets in place (#39654).
                 let folded = report.folded;
                 let mut again = solidcraft_sketch::solve_with(sk, &solidcraft_sketch::Hold::default(), None, analysis, None);
+                // The offsets' ends went to their new places in one jump, which can take a line that
+                // hangs on one past a point dimensioned from it: that solve then keeps the point on
+                // the side the jump left it (#46006). They are walked there in steps instead, and
+                // where that leaves the point across its line too, the result stands. So does a side
+                // the first solve had changed already, where a link left no other.
+                if again.ok()
+                    && let (Some(first), Some(drawn)) = (&first, moved_from.or(before.as_ref()))
+                {
+                    let crossed = solidcraft_sketch::crossed_lines(sk, drawn);
+                    let was = if crossed.is_empty() { Vec::new() } else { solidcraft_sketch::crossed_lines(first, drawn) };
+                    if crossed.iter().any(|id| !was.contains(id)) {
+                        let mut walked = sk.clone();
+                        let values = sk.driving_values();
+                        if let Some(report) = solidcraft_sketch::solve_after_link_move(&mut walked, first, &values, analysis)
+                            && solidcraft_sketch::crossed_lines(&walked, drawn).iter().all(|id| was.contains(id) && crossed.contains(id))
+                        {
+                            *sk = walked;
+                            again = report;
+                        }
+                    }
+                }
                 if again.ok()
                     && !folded.is_empty()
                     && let Some(before) = &before
