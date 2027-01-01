@@ -99,11 +99,17 @@ pub struct Show {
     pub mode: usize,
     /// In place of the field's own title.
     pub title: Option<String>,
+    /// For a closer look: listed after the results most people want.
+    pub more: bool,
 }
 
 impl Show {
     fn new(id: &str, field: ResultField) -> Self {
-        Self { id: id.to_owned(), field, mode: 0, title: None }
+        Self { id: id.to_owned(), field, mode: 0, title: None, more: false }
+    }
+
+    fn more(id: &str, field: ResultField) -> Self {
+        Self { more: true, ..Self::new(id, field) }
     }
 }
 

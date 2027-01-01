@@ -623,8 +623,10 @@ impl Panel {
         if !current {
             ui.label(tr!("fieldcraft.out_of_date"));
         }
-        let titles: Vec<&str> = solved.outcome.fields.iter().map(|f| f.title.as_str()).collect();
-        ui_kit::dropdown(ui, "fieldcraft:result", &mut solved.field, &titles);
+        let fields = &solved.outcome.fields;
+        let titles: Vec<&str> = fields.iter().map(|f| f.title.as_str()).collect();
+        let more = fields.iter().position(|f| f.more).map(|first| (first, tr!("fieldcraft.more_results")));
+        ui_kit::dropdown_grouped(ui, "fieldcraft:result", &mut solved.field, &titles, more.as_slice());
         // A mode's shape has no size of its own: its numbers would mean nothing.
         if let Some(field) = solved.outcome.fields.get(solved.field).filter(|field| field.unit.is_some()) {
             ui.label(tr!("fieldcraft.highest", value = &colours::with_unit(field, field.highest.value)));

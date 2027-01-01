@@ -97,7 +97,8 @@ fn tabs(app: &SolveApp) -> Vec<Tab> {
             pressed: index == field && !state.plain,
             ..button(format!("{FIELD}{}", f.id), short(&f.title), "iso_analysis", &f.title)
         };
-        outcome.fields.iter().enumerate().map(one).collect()
+        // The panel's list has the others.
+        outcome.fields.iter().enumerate().filter(|(_, f)| !f.more).map(one).collect()
     });
     let mut groups = Vec::new();
     if let Some(buttons) = fields {

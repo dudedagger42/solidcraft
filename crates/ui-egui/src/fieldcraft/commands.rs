@@ -239,7 +239,8 @@ fn results(app: &mut SolveApp, params: &Value) -> Result<Value, String> {
 /// The result `panel` has, which is of `design` or of what it was before.
 fn read(panel: &Panel, design: &Arc<Design>, params: &Value) -> Result<Value, String> {
     let (outcome, study, current) = panel.result(design).ok_or(NO_RESULT)?;
-    let mut out = numbers(outcome);
+    let chosen = field(outcome, params)?;
+    let mut out = numbers(outcome, chosen);
     out.insert("simulation".into(), json!(study.simulation));
     out.insert("body".into(), json!(outcome.body));
     out.insert("setup".into(), json!(study.setup));
@@ -248,7 +249,7 @@ fn read(panel: &Panel, design: &Arc<Design>, params: &Value) -> Result<Value, St
         out.insert("warning".into(), json!("The design or the setup changed after this was solved. Solve again."));
     }
     if let Some(points) = params.get("points").and_then(Value::as_array) {
-        let field = outcome.fields.get(field(outcome, params)?).ok_or(NO_RESULT)?;
+        let field = outcome.fields.get(chosen).ok_or(NO_RESULT)?;
         let read = points.iter().take(MAX_POINTS).map(|point| -> Result<Value, String> {
             let at: [f64; 3] = serde_json::from_value(point.clone()).map_err(|_| format!("{point} is no point [x, y, z] in mm"))?;
             let (nearest, away) = outcome.nearest(field, at).ok_or("the result has no values")?;
@@ -261,8 +262,9 @@ fn read(panel: &Panel, design: &Arc<Design>, params: &Value) -> Result<Value, St
 }
 
 /// The result as numbers, each with its unit in its name. A field without a unit, a mode's shape, has
-/// no size of its own: only where it moves most is given.
-fn numbers(outcome: &Outcome) -> Map<String, Value> {
+/// no size of its own: only where it moves most is given. Of the fields for a closer look, the one that
+/// was asked for.
+fn numbers(outcome: &Outcome, chosen: usize) -> Map<String, Value> {
     let mut out = Map::new();
     let mut extremes = |f: &FieldValues| match f.unit.as_deref().map(in_a_name) {
         Some(unit) => {
@@ -275,7 +277,7 @@ fn numbers(outcome: &Outcome) -> Map<String, Value> {
             out.insert(format!("{}_moves_most_at_mm", f.id), json!(f.highest.at));
         }
     };
-    outcome.fields.iter().for_each(&mut extremes);
+    outcome.fields.iter().enumerate().filter(|(i, f)| !f.more || *i == chosen).for_each(|(_, f)| extremes(f));
     for n in &outcome.numbers {
         let name = n.unit.as_deref().map_or_else(|| n.id.clone(), |unit| format!("{}_{}", n.id, in_a_name(unit)));
         out.insert(name, json!(n.value));

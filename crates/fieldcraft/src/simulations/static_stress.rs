@@ -158,7 +158,22 @@ impl Simulation for StaticStress {
         Ok(Shown {
             step: STEP,
             body: text(setup, "body").to_owned(),
-            fields: vec![Show::new("stress", ResultField::VonMises), Show::new("displacement", ResultField::Displacement)],
+            fields: vec![
+                Show::new("stress", ResultField::VonMises),
+                Show::new("displacement", ResultField::Displacement),
+                Show::more("displacement_x", ResultField::DisplacementX),
+                Show::more("displacement_y", ResultField::DisplacementY),
+                Show::more("displacement_z", ResultField::DisplacementZ),
+                Show::more("max_principal", ResultField::MaxPrincipal),
+                Show::more("mid_principal", ResultField::MidPrincipal),
+                Show::more("min_principal", ResultField::MinPrincipal),
+                Show::more("stress_xx", ResultField::StressXx),
+                Show::more("stress_yy", ResultField::StressYy),
+                Show::more("stress_zz", ResultField::StressZz),
+                Show::more("stress_xy", ResultField::StressXy),
+                Show::more("stress_xz", ResultField::StressXz),
+                Show::more("stress_yz", ResultField::StressYz),
+            ],
             numbers,
             note: Some(
                 "At a sharp inner corner and at the edge of a fixed face the highest stress grows with smaller cells: read it a little beside them. \

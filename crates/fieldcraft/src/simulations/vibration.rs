@@ -82,6 +82,7 @@ impl Simulation for Vibration {
                     field: ResultField::Displacement,
                     mode,
                     title: Some(format!("Mode {mode}: {:.1} Hz (where it moves most)", m.frequency)),
+                    more: false,
                 })
                 .collect(),
             numbers: modes()

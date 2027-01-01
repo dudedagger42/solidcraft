@@ -89,6 +89,8 @@ pub(super) fn read(result: &FluidResult, design: &Design, shown: Shown) -> Resul
                 id: show.id,
                 title: show.title.unwrap_or_else(|| with_unit(name, Some(unit))),
                 unit: Some(unit.to_owned()),
+                more: show.more,
+                signed: false,
                 lowest: found().min_by(|a, b| a.value.total_cmp(&b.value)).ok_or_else(none)?,
                 highest: found().max_by(|a, b| a.value.total_cmp(&b.value)).ok_or_else(none)?,
                 values: values.iter().map(|v| v.map(|v| v as f32)).collect(),

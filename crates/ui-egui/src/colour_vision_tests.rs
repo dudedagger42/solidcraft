@@ -1458,22 +1458,40 @@ fn the_curvature_scale_lightens_steadily_for_every_eye() {
     }
 }
 
+/// The colour of `ramp` at `i` sixteenths of its length.
+fn along(ramp: &solidcraft_color::ResultRamp, i: usize) -> Rgb8 {
+    let (k, u) = ((i / 4).min(3), i as f64 / 4.0 - (i / 4).min(3) as f64);
+    let (a, b) = (ramp[k], ramp[k + 1]);
+    std::array::from_fn(|k| ((f64::from(a[k]) + (f64::from(b[k]) - f64::from(a[k])) * u) * 255.0).round().clamp(0.0, 255.0) as u8)
+}
+
 /// The colours of a calculated result do as the Curvature Map's above: along their four blends the
 /// lightness rises the whole way, and each quarter is a clear step, for every eye.
 #[test]
 fn the_result_colours_lighten_steadily_for_every_eye() {
-    let ramp = solidcraft_color::RESULT_EVEN;
-    let at = |i: usize| -> Rgb8 {
-        let (k, u) = ((i / 4).min(3), i as f64 / 4.0 - (i / 4).min(3) as f64);
-        let (a, b) = (ramp[k], ramp[k + 1]);
-        std::array::from_fn(|k| ((f64::from(a[k]) + (f64::from(b[k]) - f64::from(a[k])) * u) * 255.0).round().clamp(0.0, 255.0) as u8)
-    };
+    let at = |i| along(&solidcraft_color::RESULT_EVEN, i);
     for eye in [Eye::Normal, Eye::Protan, Eye::Deutan, Eye::Tritan] {
         let labs: Vec<V3> = (0..=16).map(|i| lab(simulate(at(i), eye, Instrument::Machado))).collect();
         assert!(labs.windows(2).all(|w| w[1][0] > w[0][0]), "{eye:?}: the lightness falls along the scale: {labs:?}");
         for quarter in 0..4 {
             let step = de2000(labs[quarter * 4], labs[quarter * 4 + 4]);
             assert!(step >= 10.0, "{eye:?}: quarter {quarter} of the scale is only {step:.1} apart");
+        }
+    }
+}
+
+/// For values on both sides of zero the lightest colour is zero, it darkens steadily to both sides, and
+/// as far from zero the two sides are told apart, for every eye.
+#[test]
+fn the_signed_result_colours_darken_from_zero_to_both_sides_for_every_eye() {
+    for eye in [Eye::Normal, Eye::Protan, Eye::Deutan, Eye::Tritan] {
+        let labs: Vec<V3> = (0..=16).map(|i| lab(simulate(along(&solidcraft_color::RESULT_SIGNED, i), eye, Instrument::Machado))).collect();
+        let (below, above) = labs.split_at(8);
+        assert!(below.windows(2).all(|w| w[1][0] > w[0][0]) && above.windows(2).all(|w| w[1][0] < w[0][0]), "{eye:?}: {labs:?}");
+        assert!(above[0][0] > below[7][0], "{eye:?}: zero is not the lightest: {labs:?}");
+        for away in [2, 4, 6, 8] {
+            let apart = de2000(labs[8 - away], labs[8 + away]);
+            assert!(apart >= 20.0, "{eye:?}: {away} steps from zero the sides are only {apart:.1} apart");
         }
     }
 }

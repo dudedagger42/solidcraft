@@ -13,7 +13,7 @@ mod kernel_kinds;
 mod sheet_lines;
 pub mod srgb;
 
-pub use analysis::{AnalysisColors, RESULT_EVEN, RESULT_RAINBOW, ResultRamp};
+pub use analysis::{AnalysisColors, RESULT_EVEN, RESULT_RAINBOW, RESULT_SIGNED, ResultRamp};
 pub use identification::PALETTE as IDENTIFICATION_PALETTE;
 pub use kernel_kinds::KernelKindColors;
 pub use sheet_lines::SheetLines;

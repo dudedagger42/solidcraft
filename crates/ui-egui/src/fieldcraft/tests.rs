@@ -508,6 +508,40 @@ fn old_news_does_not_stay_in_the_panel() {
     assert!(tabs.iter().flat_map(|tab| &tab.groups).all(|group| !group.buttons.is_empty()));
 }
 
+/// A result whose sign says which way has zero in the middle of its colours. It is in the panel's list
+/// and not in the ribbon.
+#[test]
+fn a_signed_result_has_zero_in_the_middle_of_its_colours() {
+    crate::i18n::install();
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    h.app.run("solid.box", json!({"length": 100, "width": 20, "height": 20, "body_name": "Bar"})).unwrap();
+    crate::workspace::enter(&mut h.app, ID).unwrap();
+    h.app.fieldcraft.panel.fill(json!({"body": "Bar"}));
+    h.frames(3);
+    let design = h.app.fieldcraft.handed.as_ref().unwrap().design.clone().unwrap();
+    let mut outcome = along_x(&h.app.session.world_state().unwrap().body("Bar").unwrap().mesh());
+    let mut signed = outcome.fields[0].clone();
+    (signed.id, signed.more, signed.signed) = ("stress_xx".into(), true, true);
+    (signed.lowest.value, signed.highest.value) = (-100.0, 40.0);
+    outcome.fields.push(signed);
+    h.app.fieldcraft.panel.solved_as(outcome, &design);
+    h.frames(2);
+    let scale = |h: &Harness| match colours::mode(&h.app) {
+        Some(solidcraft_viewport::AnalysisMode::Result { low, high, ramp }) => (low, high, ramp),
+        _ => panic!("no result is shown"),
+    };
+    assert_eq!(scale(&h), (0.0, 100.0, solidcraft_color::RESULT_EVEN));
+    h.app.fieldcraft.panel.show_field_called("stress_xx");
+    h.frames(2);
+    assert_eq!(scale(&h), (-100.0, 100.0, solidcraft_color::RESULT_SIGNED));
+    let key: Vec<String> = colours::legend(&h.app).unwrap().key.into_iter().map(|row| row.value).collect();
+    assert_eq!(key[2], "0", "{key:?}");
+    let tabs = (ribbon::WINDOW.tabs)(&h.app);
+    let ids: Vec<&str> = tabs.iter().flat_map(|tab| &tab.groups).flat_map(|group| &group.buttons).map(|b| b.id.as_str()).collect();
+    assert!(ids.contains(&"fieldcraft:field:stress") && !ids.contains(&"fieldcraft:field:stress_xx"), "{ids:?}");
+}
+
 /// A result on the body with this mesh that grows along X.
 fn along_x(mesh: &solidcraft_engine::geom::Mesh) -> solidcraft_fieldcraft::Outcome {
     let reading = |value| solidcraft_fieldcraft::Reading { value, at: [0.0; 3] };
@@ -520,6 +554,8 @@ fn along_x(mesh: &solidcraft_engine::geom::Mesh) -> solidcraft_fieldcraft::Outco
             id: "stress".into(),
             title: "Stress [MPa]".into(),
             unit: Some("MPa".into()),
+            more: false,
+            signed: false,
             values: mesh.positions.iter().map(|p| Some(p.x as f32)).collect(),
             lowest: reading(0.0),
             highest: reading(100.0),
