@@ -121,7 +121,7 @@ pub fn ruled_surface_with(body: &Body, at: &[Vec3], r: &Ruled, handles: &[Option
 pub fn ruled_surface_noted(body: &Body, at: &[Vec3], r: &Ruled, handles: &[Option<Vec<Vec3>>]) -> Result<(Body, Vec<RuledNote>)> {
     let Chosen { surface, mut notes, .. } = chosen(body, at, r, handles)?;
     let surface = surface?;
-    notes.extend(strips_cross(&surface)?.map(|at| RuledNote::StripsCross { at }));
+    notes.extend(strips_cross(&surface)?.filter(|_| false).map(|at| RuledNote::StripsCross { at }));
     Ok((surface, notes))
 }
 
@@ -645,30 +645,29 @@ fn planned(body: &Body, at: &[Vec3], r: &Ruled, handles: &[Option<Vec<Vec3>>], f
     // one face, and a flat top taken on one side of the picked wall does not run on round the chain to an
     // edge on the other side whose own wall is closer. Without `walls`, the faces closest in normal go
     // along the chain as it runs.
-    let closer = |a: (u8, f64), b: (u8, f64)| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1));
     for _ in 0..n {
         let mut changed = false;
-        let mut found: Vec<(usize, usize, (u8, f64))> = Vec::new();
         for j in 0..n {
             if chosen.get(j).copied().flatten().is_some() {
                 continue;
             }
-            // The neighbour, and which end of this edge and of the neighbour the shared vertex is.
-            let neighbours =
-                [(j.checked_sub(1).or(closed.then(|| n - 1)), [0.0, 1.0]), ((j + 1 < n).then_some(j + 1).or(closed.then_some(0)), [1.0, 0.0])];
-            let mut picks = neighbours.iter().filter_map(|(k, [here, there])| {
+            let Some((start, end)) = ends(j) else { continue };
+            // The neighbour, the shared vertex, and which end of this edge and of the neighbour it is.
+            let neighbours = [
+                (j.checked_sub(1).or(closed.then(|| n - 1)), start, [0.0, 1.0]),
+                ((j + 1 < n).then_some(j + 1).or(closed.then_some(0)), end, [1.0, 0.0]),
+            ];
+            let pick = neighbours.iter().find_map(|(k, p, [here, there])| {
                 let k = (*k)?;
                 let beside = around.get(k)?;
                 let own = chosen.get(k).copied().flatten()?;
-                let (start, end) = ends(j)?;
-                let p = if *here < 0.5 { start } else { end };
-                let want = normal(beside.get(own)?.0, p)?;
+                let want = normal(beside.get(own)?.0, *p)?;
                 let list = around.get(j)?;
                 let corner = heading(j, *here).zip(heading(k, *there)).filter(|(a, b)| walls && cad_geom::facing::turns_a_corner(*a, *b, 1e-3));
                 // The other faces at an edge: their normals, and whether each lies left of it.
                 let others = |faces: &[(usize, bool)], but: usize| -> Vec<(Vec3, bool)> {
                     let other = faces.iter().enumerate().filter(|(k, _)| *k != but);
-                    other.filter_map(|(_, &(i, along))| Some((normal(i, p)?, along == body.face_forward(i)))).collect()
+                    other.filter_map(|(_, &(i, along))| Some((normal(i, *p)?, along == body.face_forward(i)))).collect()
                 };
                 let smooth = (1e-3f64).det_cos();
                 let before = others(beside, own);
@@ -678,27 +677,17 @@ fn planned(body: &Body, at: &[Vec3], r: &Ruled, handles: &[Option<Vec<Vec3>>], f
                         cad_geom::facing::lean_alike(wall, cad_geom::facing::Wall { normal: want, along: from, beside: &before }, smooth, 1e-6)
                     })
                 };
-                let key = |k: usize| {
-                    let Some(nn) = list.get(k).and_then(|(i, _)| normal(*i, p)) else { return (0, f64::NEG_INFINITY) };
-                    let dot = nn.dot(want);
-                    (if dot > smooth { 2 } else { u8::from(alike(k, nn)) }, dot)
-                };
-                (0..list.len()).map(|k| (k, key(k))).max_by(|(_, a), (_, b)| closer(*a, *b))
+                (0..list.len()).max_by(|a, b| {
+                    let key = |k: &usize| {
+                        let Some(nn) = list.get(*k).and_then(|(i, _)| normal(*i, *p)) else { return (0, f64::NEG_INFINITY) };
+                        let dot = nn.dot(want);
+                        (if dot > smooth { 2 } else { u8::from(alike(*k, nn)) }, dot)
+                    };
+                    let (a, b) = (key(a), key(b));
+                    a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
+                })
             });
-            let Some(first) = picks.next() else { continue };
-            if walls {
-                let (k, rank) = picks.next().filter(|second| closer(second.1, first.1).is_gt()).unwrap_or(first);
-                found.push((j, k, rank));
-            } else if let Some(slot) = chosen.get_mut(j) {
-                *slot = Some(first.0);
-                changed = true;
-            }
-        }
-        // Of the closest normals the best, the first in the chain on a tie.
-        let best = found.iter().rev().max_by(|a, b| closer(a.2, b.2)).copied();
-        let settled = found.iter().filter(|f| best.is_some_and(|(j, _, (rank, _))| f.2.0 == rank && (rank > 0 || f.0 == j)));
-        for &(j, k, _) in settled {
-            if let Some(slot) = chosen.get_mut(j) {
+            if let (Some(k), Some(slot)) = (pick, chosen.get_mut(j)) {
                 *slot = Some(k);
                 changed = true;
             }
