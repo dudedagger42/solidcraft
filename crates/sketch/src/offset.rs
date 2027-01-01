@@ -22,9 +22,12 @@ pub struct OffsetChain {
     pub left_out: Vec<String>,
 }
 
-/// Rounds of placing the offsets and solving that [`Sketch::free_restless_offset_ends`] watches.
+/// Rounds of placing the offsets and solving that [`Sketch::free_restless_offset_ends`] watches,
+/// and that [`Sketch::settle_offsets`] goes on for without getting any further.
 const RESTLESS_ROUNDS: usize = 6;
-/// Offset ends that move no further than this, in mm, are at rest.
+/// The most rounds [`Sketch::settle_offsets`] takes, far more than any drawing needs.
+const SETTLE_ROUNDS: usize = 200;
+/// Offset ends, and offsets and their sources, that move no further than this, in mm, are at rest.
 const AT_REST: f64 = 1e-6;
 
 impl OffsetChain {
@@ -966,6 +969,104 @@ impl Sketch {
         }
         *self = candidate;
         Some(report)
+    }
+
+    /// Places the offsets and solves again while a solve moves what they follow (#46467).
+    /// `placed` is this sketch as the solve behind `report` began, with each offset in place.
+    ///
+    /// A curve held to another offset's output, such as a circle equal to it, gets there only in
+    /// the solve. An offset of that curve then still lies beside where the curve was, and a next
+    /// curve may be held to that offset in turn.
+    ///
+    /// The sketch and `report` change only once every offset lies where its source puts it. An
+    /// offset and its source that push each other on for ever (#6611) stay as they were solved.
+    pub fn settle_offsets(&mut self, placed: &Sketch, report: &mut crate::SolveReport, analysis: crate::Analysis) {
+        if !report.keeps_orientation() || !self.offset_sources_moved(placed) {
+            return;
+        }
+        let readings = crate::DrivenReadings::of(placed);
+        let mut trial = self.clone();
+        // The curves that moved in any round so far, the longest move of the last round that got
+        // further, and the rounds since. A round gets further when it moves another curve, or when
+        // its longest move is under half the best so far: half the last would not do, as the moves
+        // can go up and down for ever.
+        let mut reached = std::collections::BTreeSet::new();
+        let mut best = f64::INFINITY;
+        let mut idle = 0;
+        let mut rounds = 0;
+        loop {
+            rounds += 1;
+            if rounds > SETTLE_ROUNDS {
+                return;
+            }
+            // What the driven angles read in a pose that is solved again is no reading to go on from.
+            let mut next = trial.clone();
+            readings.restore_angles(&mut next);
+            if next.refresh_offsets().is_err() {
+                return;
+            }
+            let moved = next.curves_moved(&trial, |_| true);
+            let furthest = moved.iter().map(|(_, by)| *by).fold(0.0, f64::max);
+            if moved.is_empty() {
+                break;
+            }
+            let count = reached.len();
+            reached.extend(moved.into_iter().map(|(id, _)| id.to_string()));
+            if reached.len() > count || furthest < 0.5 * best {
+                best = furthest;
+                idle = 0;
+            } else {
+                idle += 1;
+                if idle == RESTLESS_ROUNDS {
+                    return;
+                }
+            }
+            if !crate::solve_with(&mut next, &crate::Hold::default(), None, crate::Analysis::StatusOnly, None).keeps_orientation() {
+                return;
+            }
+            trial = next;
+        }
+        if reached.is_empty() {
+            return;
+        }
+        let settled = crate::solve_with(&mut trial, &crate::Hold::default(), None, analysis, None);
+        if settled.keeps_orientation() && crate::joints_doubled_back(self, &trial).is_empty() {
+            *self = trial;
+            *report = settled;
+        }
+    }
+
+    /// Whether the source of an offset lies elsewhere than in `other`, the same sketch.
+    fn offset_sources_moved(&self, other: &Sketch) -> bool {
+        let chains = self.offsets.iter().map(|o| &o.sources).chain(self.freeform_chain_offsets.iter().map(|o| &o.sources));
+        let mut sources: std::collections::BTreeSet<&str> = chains.flatten().map(|(id, _)| id.as_str()).collect();
+        sources.extend(self.freeform_offsets.iter().map(|o| o.source.as_str()));
+        !self.curves_moved(other, |id| sources.contains(id)).is_empty()
+    }
+
+    /// The curves whose ids `of` takes that lie elsewhere than in `other`, the same sketch, each
+    /// with how far its points or its radius moved: infinitely far where `other` has no such curve
+    /// or one with another number of points.
+    fn curves_moved(&self, other: &Sketch, of: impl Fn(&str) -> bool) -> Vec<(&str, f64)> {
+        let radius = |kind: &CurveKind| match kind {
+            CurveKind::Circle { r, .. } | CurveKind::Ellipse { r, .. } => *r,
+            _ => 0.0,
+        };
+        let at = crate::pattern::first_index(other.curves.iter().map(|c| c.id.as_str()));
+        let by = |curve: &crate::Curve| -> Option<f64> {
+            let was = other.curves.get(*at.get(curve.id.as_str())?)?;
+            let (now, then) = (curve.kind.point_ids(), was.kind.point_ids());
+            if now.len() != then.len() {
+                return None;
+            }
+            let mut furthest = (radius(&curve.kind) - radius(&was.kind)).abs();
+            for (p, q) in now.into_iter().zip(then) {
+                furthest = furthest.max(self.point(p)?.dist(other.point(q)?));
+            }
+            Some(furthest)
+        };
+        let moved = self.curves.iter().filter(|c| of(&c.id)).map(|c| (c.id.as_str(), by(c).unwrap_or(f64::INFINITY)));
+        moved.filter(|(_, by)| *by > AT_REST).collect()
     }
 
     pub fn refresh_offsets(&mut self) -> Result<(), SketchError> {

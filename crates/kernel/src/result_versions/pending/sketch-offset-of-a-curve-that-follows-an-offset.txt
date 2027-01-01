@@ -1,0 +1,1 @@
+sketch: an offset of a curve that follows another offset takes its place after that one changed (#46467)
