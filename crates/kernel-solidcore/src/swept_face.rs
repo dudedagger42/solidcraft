@@ -44,6 +44,8 @@ const LINES: &str = "a moved face's check";
 thread_local! {
     /// Test-only: the swept spaces [`trimmed`] made and the lines [`overlaps`] drew on this thread.
     pub(crate) static WORK: std::cell::Cell<[usize; 2]> = const { std::cell::Cell::new([0, 0]) };
+    /// Test-only: the calls [`overlaps`] made on this thread for the closest points of faces.
+    pub(crate) static CLOSEST: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Whether the caller's stop flag is set: an error of a step then is the stop, not an answer.
@@ -814,22 +816,35 @@ fn overlaps(body: &Body, face: usize, plane: &Plane, near: &BTreeSet<usize>, swe
         }
     }
     from.extend(swept.map(|b| (b.min + b.max) * 0.5));
-    let mut places = from.clone();
-    for &g in near {
-        let on = |p: Vec3| -> Result<Option<Vec3>> {
-            Ok(unless_stopped(body.closest_to_point(&[g], &[], [p.x, p.y, p.z]))?.flatten().map(|c| Vec3::from(c.to)))
-        };
-        let middle = unless_stopped(body.point_inside_face(g))?;
-        for p in &from {
-            let Some(closest) = on(*p)? else { continue };
-            places.push(closest);
-            for part in INWARD {
-                if let Some(middle) = middle {
-                    places.extend(on(closest + (middle - closest) * part)?);
-                }
-            }
+    // The closest point of each pair's face to its point, all asked in one call: a call of its own
+    // for each would read the whole body again, half the time of a move on a converted mesh
+    // (#46289).
+    let on = |pairs: &[(usize, Vec3)]| -> Result<Vec<Option<Vec3>>> {
+        if pairs.is_empty() {
+            return Ok(Vec::new());
         }
+        #[cfg(test)]
+        CLOSEST.with(|n| n.set(n.get() + 1));
+        let asked: Vec<(usize, [f64; 3])> = pairs.iter().map(|&(g, p)| (g, [p.x, p.y, p.z])).collect();
+        let found = unless_stopped(body.closest_on_faces(&asked))?;
+        Ok(found.map_or_else(|| vec![None; pairs.len()], |found| found.into_iter().map(|c| c.map(|c| Vec3::from(c.to))).collect()))
+    };
+    let mut middles = Vec::with_capacity(near.len());
+    for &g in near {
+        middles.push((g, unless_stopped(body.point_inside_face(g))?));
     }
+    let to_near: Vec<(usize, Vec3)> = near.iter().flat_map(|&g| from.iter().map(move |&p| (g, p))).collect();
+    let closest = on(&to_near)?;
+    let further: Vec<(usize, Vec3)> = middles
+        .iter()
+        .flat_map(|&(g, middle)| std::iter::repeat_n((g, middle), from.len()))
+        .zip(&closest)
+        .filter_map(|((g, middle), closest)| Some((g, middle?, (*closest)?)))
+        .flat_map(|(g, middle, closest)| INWARD.map(|part| (g, closest + (middle - closest) * part)))
+        .collect();
+    let mut places = from.clone();
+    places.extend(closest.into_iter().flatten());
+    places.extend(on(&further)?.into_iter().flatten());
     let reach = 2.0 * (body.size() + moved.size());
     let along = LEANS.map(|(x, y)| plane.normal() + plane.dir_to_world(Vec2::new(x, y)));
     // The places where every leaning line says `want`, all asked in one session: a session of its
