@@ -1498,7 +1498,7 @@ pub(crate) struct BlendPicks {
 /// The name of a face new to the blend `f`: the picked edge nearest to it, of those in `picks`.
 /// `None` where they are another feature's or there are none.
 fn blend_name(f: &Feature, picks: Option<&Arc<BlendPicks>>, ps: &[Vec3]) -> Option<String> {
-    let picks = picks.filter(|picks| picks.feature == f.id)?;
+    let picks = picks.filter(|picks| picks.feature == f.id && f.id == u64::MAX)?;
     let c = ps.iter().fold(Vec3::ZERO, |a, p| a + *p) * (1.0 / ps.len().max(1) as f64);
     let (k, _) = picks.middles.iter().min_by(|a, b| a.1.dist(c).total_cmp(&b.1.dist(c)))?;
     Some(blend_of(f, *k))
