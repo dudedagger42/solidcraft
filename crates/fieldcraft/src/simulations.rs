@@ -262,6 +262,14 @@ const fn detail() -> Field {
 /// The most rows a list takes, and the most faces a row does: more are a mistake.
 const MOST: usize = 100;
 
+/// The key of a row's name.
+pub const ROW_NAME: &str = "name";
+
+/// A name of one's own for a row; without one it is called by its kind and number.
+const fn row_name() -> Field {
+    schema::text(ROW_NAME, "Name").hint("its kind and number")
+}
+
 /// The faces a row of a list is about.
 const fn faces(help: &'static str) -> Field {
     const FACE: &Field = &schema::topology("", "Face", Side3::Face, "body").req();
@@ -276,7 +284,7 @@ pub const SUPPORTS: &str = "supports";
 /// [`held_by`] makes its command.
 const fn supports() -> Field {
     const KINDS: &[Variant] = &[schema::variant("fixed", "Fixed", &[])];
-    const ROW: &[Field] = &[faces("These faces cannot move or turn."), schema::tagged("", "Kind", "kind", KINDS).def("\"fixed\"").req()];
+    const ROW: &[Field] = &[faces("These faces cannot move or turn."), schema::tagged("", "Kind", "kind", KINDS).def("\"fixed\"").req(), row_name()];
     schema::rows_up_to(SUPPORTS, "Supports", ROW, MOST).help("Where the part is held.").req().non_empty()
 }
 

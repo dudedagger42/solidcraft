@@ -4,7 +4,7 @@ use fieldcraft_library::model::DisplaySystem;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::{Design, Simulation, find, task};
+use crate::{Design, ROW_NAME, Simulation, find, task};
 
 /// The format written. A study of a later one is kept and passed on as it is, never solved: what
 /// this version does not know could change the answer. One of an earlier version is brought up to
@@ -68,7 +68,7 @@ impl Study {
 
     /// Whether both ask the same question, wherever they are kept or were sent.
     pub fn asks_the_same(&self, other: &Self) -> bool {
-        (&self.simulation, &self.setup, &self.units) == (&other.simulation, &other.setup, &other.units)
+        (&self.simulation, unnamed(&self.setup), &self.units) == (&other.simulation, unnamed(&other.setup), &other.units)
     }
 
     /// The study with its setup in the words of its simulation's form now. One of a later version, or
@@ -106,6 +106,15 @@ impl Study {
             problems.iter().map(|p| in_words(simulation.form(), &setup, p)).collect()
         }
     }
+}
+
+/// The setup without the names a person gave its rows, which change nothing of what is asked.
+fn unnamed(setup: &Map<String, Value>) -> Map<String, Value> {
+    let mut setup = setup.clone();
+    for row in setup.values_mut().filter_map(Value::as_array_mut).flatten().filter_map(Value::as_object_mut) {
+        row.remove(ROW_NAME);
+    }
+    setup
 }
 
 /// A problem as the form says it, and in which entry of a list it is when there are several.
@@ -181,6 +190,13 @@ mod tests {
         let mut sent = study.clone();
         sent.sent = Some(Sent { path: "a.fc".into(), checksum: "00".into(), at: 1, unknown: Map::new() });
         assert!(study.asks_the_same(&sent));
+        // Nor does another name for one of its loads.
+        let row = |name: &str| json!([{"kind": "force", "faces": ["F1"], "force": [0, 0, 1], "name": name}]);
+        let mut named = study.clone();
+        named.setup.insert("loads".into(), row("Push"));
+        sent.setup.insert("loads".into(), row("Press"));
+        assert!(named.asks_the_same(&sent));
+        sent = study.clone();
         sent.units = "m-kg-s-N-Pa".into();
         assert!(!study.asks_the_same(&sent));
     }

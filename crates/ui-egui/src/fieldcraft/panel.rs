@@ -31,6 +31,8 @@ pub(crate) struct Panel {
     unfinished: bool,
     /// The row that takes the next face clicked in the view.
     waiting: Option<Slot>,
+    /// The row whose fields are open. The others are one line each.
+    unfolded: Option<Slot>,
     /// The size of the cells is typed in, not chosen by the detail.
     own_size: bool,
     known: faces::Known,
@@ -202,7 +204,7 @@ impl Panel {
         // The form's text fields start again from the values.
         self.opened += 1;
         (self.attempted, self.unfinished, self.problem) = (false, false, None);
-        (self.waiting, self.own_size) = (None, false);
+        (self.waiting, self.unfolded, self.own_size) = (None, None, false);
         Ok(())
     }
 
@@ -300,7 +302,7 @@ impl Panel {
             form.iter().for_each(|field| faces::clear(field, &mut study.setup));
             study.setup.insert("body".to_owned(), body.into());
             // Rows that were their faces alone are gone.
-            row = row.min(faces::named(field, &study.setup).len().saturating_sub(1));
+            row = row.min(faces::named(field, &study.setup).len());
         }
         let most = if matches!(faces::takes(field), Some(Takes::One)) { 1 } else { usize::MAX };
         for face in picks.iter().filter(|face| face.body == body).take(most) {
@@ -308,22 +310,20 @@ impl Panel {
                 faces::put(field, &mut study.setup, row, name);
             }
         }
+        // Open for its size, and for more faces.
+        self.unfolded = Some(Slot { key: field.key, row });
         // The form's text fields start again from the values.
         self.opened += 1;
         (self.unfinished, self.problem, self.waiting) = (false, None, None);
     }
 
     /// Puts the faces picked in the view where the next ones of the field `key` go: in a row that has
-    /// none yet, with the others where nothing tells two rows apart, or in a row of their own.
+    /// none yet, or in one of their own.
     pub(super) fn add_faces(&mut self, key: &str, picks: &[GeometryRef]) {
         let Some(study) = &self.study else { return };
         let Some(field) = self.form().iter().find(|field| field.key == key) else { return };
         let rows = faces::named(field, &study.setup);
-        let open = rows.iter().position(Vec::is_empty);
-        let row = match faces::takes(field) {
-            Some(Takes::Rows(fields, _)) if !faces::faces_alone(fields) => open.unwrap_or(rows.len()),
-            _ => open.unwrap_or(rows.len().saturating_sub(1)),
-        };
+        let row = rows.iter().position(Vec::is_empty).unwrap_or(rows.len());
         self.take_faces(key, row, picks);
     }
 
@@ -349,7 +349,7 @@ impl Panel {
         }
         self.study = Some(study);
         (self.attempted, self.unfinished, self.problem) = (false, false, None);
-        (self.waiting, self.own_size) = (None, false);
+        (self.waiting, self.unfolded, self.own_size) = (None, None, false);
         self.touched.clear();
     }
 
@@ -411,17 +411,18 @@ impl Panel {
         let own_row = |field: &Field| faces::takes(field).is_some() || (sized && field.key == "detail");
         self.own_size |= study.setup.get("size").is_some_and(|size| !size.is_null());
         let salt = egui::Id::unique("fieldcraft:form").with(self.opened);
-        let (mut touched, mut invalid, mut changed, mut act) = (Vec::new(), 0, false, None);
+        let (mut touched, mut invalid, mut changed, mut act, mut unfold) = (Vec::new(), 0, false, None, None);
         ui.add_enabled_ui(!running, |ui| {
             let style = form::style(form::label_column(ui, form, &units, ui.available_width()));
             let names = |collection: Collection| if matches!(collection, Collection::Body) { bodies.clone() } else { Vec::new() };
-            let around = Around { units: &units, names: &names, touched: &self.touched, attempted: self.attempted };
+            let around = Around { style: &style, units: &units, names: &names, touched: &self.touched, attempted: self.attempted };
             let mut at = 0;
             while let Some(field) = form.get(at) {
                 if let Some(takes) = faces::takes(field) {
-                    let list = List { field, takes, waiting: self.waiting, salt: salt.with(field.key) };
-                    let out = list.show(ui, &style, &around, &mut study.setup, (&mut self.known, design, view));
-                    wish.lit = out.lit.or(wish.lit.take());
+                    let list = List { field, takes, waiting: self.waiting, unfolded: self.unfolded, salt: salt.with(field.key) };
+                    let out = list.show(ui, &around, &mut study.setup, (&mut self.known, design, view));
+                    wish.lit.extend(out.lit);
+                    unfold = out.unfold.or(unfold);
                     act = out.act.or(act.take());
                     touched.extend(out.form.touched);
                     invalid += out.form.invalid;
@@ -448,6 +449,7 @@ impl Panel {
         });
         self.touched.extend(touched);
         self.unfinished = invalid > 0;
+        self.unfolded = unfold.or(self.unfolded);
         if changed {
             self.problem = None;
         }
@@ -455,7 +457,7 @@ impl Panel {
             None => {}
             Some((_, Act::Show(index))) => {
                 let body = study.setup.get("body").and_then(Value::as_str).unwrap_or_default();
-                wish.select = Some(Some((body.to_owned(), index)));
+                wish.select = Some(vec![(body.to_owned(), index)]);
                 // Shown, not chosen: it goes in no other field.
                 self.waiting = None;
             }
@@ -467,19 +469,31 @@ impl Panel {
                 } else if matches!(asked, Act::Pick) && self.waiting == Some(place) {
                     self.waiting = None;
                 } else {
-                    (self.waiting, self.problem) = (Some(place), None);
-                    wish.select = Some(None);
+                    (self.waiting, self.unfolded, self.problem) = (Some(place), Some(place), None);
+                    wish.select = Some(Vec::new());
                 }
             }
             Some((place, Act::TakeOut(at))) => {
                 let open =
                     form.iter().find(|field| field.key == place.key).is_some_and(|field| faces::take_out(field, &mut study.setup, place.row, at));
+                (self.waiting, self.problem) = (open.then_some(place), None);
+                wish = Wish { lit: Vec::new(), select: Some(Vec::new()) };
+            }
+            Some((place, Act::Remove)) => {
+                if let Some(field) = form.iter().find(|field| field.key == place.key) {
+                    faces::remove_row(field, &mut study.setup, place.row);
+                }
                 // The rows after it have moved up, and their text with them.
                 self.opened += 1;
-                self.unfinished = false;
                 self.touched.retain(|path| !path.starts_with(&format!("{}/", place.key)));
-                (self.waiting, self.problem) = (open.then_some(place), None);
-                wish = Wish { lit: None, select: Some(None) };
+                (self.waiting, self.unfolded, self.unfinished, self.problem) = (None, None, false, None);
+                wish = Wish { lit: Vec::new(), select: Some(Vec::new()) };
+            }
+            Some((place, Act::Fold)) => {
+                let open = self.unfolded == Some(place);
+                (self.waiting, self.unfolded) = (None, (!open).then_some(place));
+                // Its faces are shown, in the view too.
+                wish.select = Some(if open { Vec::new() } else { std::mem::take(&mut wish.lit) });
             }
         }
         wish
@@ -562,6 +576,7 @@ impl Panel {
 
 /// What every part of the form is drawn with.
 struct Around<'a> {
+    style: &'a fields::Style,
     units: &'a DisplaySystem,
     names: &'a dyn Fn(Collection) -> Vec<String>,
     touched: &'a BTreeSet<String>,
@@ -593,88 +608,119 @@ struct List {
     field: &'static Field,
     takes: Takes,
     waiting: Option<Slot>,
+    unfolded: Option<Slot>,
     salt: egui::Id,
 }
 
 /// What came of drawing it.
 #[derive(Default)]
 struct Drawn {
-    /// The face the pointer is on.
-    lit: Option<faces::Face>,
+    /// The faces the pointer is on.
+    lit: Vec<faces::Face>,
     act: Option<(Slot, Act)>,
+    /// This row was filled in: it stays open.
+    unfold: Option<Slot>,
     form: form::Outcome,
 }
 
+/// The design and the view, and what is known of its faces.
+type Seen<'a> = (&'a mut faces::Known, &'a Arc<Design>, &'a View);
+
 impl List {
-    /// Its rows, each with its faces, the button for another face and the fields that belong to them, and
-    /// the button for another row. A field with no row yet shows the first one open.
-    fn show(
-        &self,
-        ui: &mut egui::Ui,
-        style: &fields::Style,
-        around: &Around<'_>,
-        setup: &mut Map<String, Value>,
-        (known, design, view): (&mut faces::Known, &Arc<Design>, &View),
-    ) -> Drawn {
+    fn show(&self, ui: &mut egui::Ui, around: &Around<'_>, setup: &mut Map<String, Value>, seen: Seen<'_>) -> Drawn {
         let mut out = Drawn::default();
-        let Self { field, takes, .. } = *self;
         let body = setup.get("body").and_then(Value::as_str).unwrap_or_default().to_owned();
-        let named = faces::named(field, setup);
-        let waiting = self.waiting.filter(|place| place.key == field.key).map(|place| place.row);
-        let rows = named.len().max(waiting.map_or(1, |row| row + 1));
-        if let Takes::Rows(..) = takes {
-            let handle = format!("fieldcraft:list:{}", field.key);
-            ui_kit::text(ui, field.label, ui_kit::Text::Heading(&handle)).backing_on_hover_text(field.help);
-        }
-        for row in 0..rows {
-            let place = Slot { key: field.key, row };
-            if rows > 1 {
-                let number = tr!("fieldcraft.row_number", list = field.label, number = &(row + 1).to_string());
-                ui_kit::text(ui, &number, ui_kit::Text::Note("fieldcraft:row"));
+        match self.takes {
+            Takes::One => {
+                let names = faces::named(self.field, setup).pop().unwrap_or_default();
+                self.chips(ui, around, (0, self.field), (&body, &names), seen, &mut out);
             }
-            let names = named.get(row).map(Vec::as_slice).unwrap_or_default();
-            let (label, one) = match takes {
-                Takes::One => (field.label, field),
-                // A row that can be of one kind only says which.
-                Takes::Rows(fields, faces) => (if let [kind] = faces::kinds(fields) { kind.label } else { faces.label }, faces),
-            };
-            let help = one.help_text(around.units);
-            let open = names.is_empty() || (waiting == Some(row) && !matches!(takes, Takes::One));
-            for at in 0..names.len() + usize::from(open) {
-                let look = faces::Chip {
-                    label,
-                    help: &help,
-                    required: one.required,
-                    handle: handle(place, at),
-                    at,
-                    waiting: waiting == Some(row) && at == names.len(),
-                    spare: rows > 1 || at > 0,
-                };
-                let name = names.get(at).map(String::as_str).unwrap_or_default();
-                let (pointed, done) = faces::row(ui, style, &look, (&body, name), (&mut *known, design, view));
-                out.lit = pointed.map(|index| (body.clone(), index)).or(out.lit.take());
-                out.act = done.map(|done| (place, done)).or(out.act.take());
-            }
-            if let Takes::Rows(fields, faces) = takes {
-                let words = (tr!("fieldcraft.add_face"), tr!("fieldcraft.add_face_tip"));
-                if !open && faces::add_button(ui, style, words, &format!("fieldcraft:add-face:{}:{row}", field.key)) {
-                    out.act = Some((place, Act::Add));
-                }
-                if !faces::faces_alone(fields) {
-                    self.beside(ui, around, (fields, faces), (setup, row), &mut out.form);
-                }
-            }
-        }
-        if let Takes::Rows(fields, _) = takes
-            && !faces::faces_alone(fields)
-            && !named.is_empty()
-        {
-            let label = tr!("fieldcraft.add_row", list = field.label);
-            if faces::add_button(ui, style, (&label, tr!("fieldcraft.add_row_tip")), &format!("fieldcraft:add:{}", field.key)) {
-                out.act = Some((Slot { key: field.key, row: named.len() }, Act::AddRow));
-            }
+            Takes::Rows(fields, faces) => self.rows(ui, around, (fields, faces), (setup, &body), seen, &mut out),
         }
         out
+    }
+
+    /// Each row in one line that says what it is, the open one with its faces and fields under it, and the
+    /// button for another. With no row yet the first one is there to be filled in.
+    fn rows(
+        &self,
+        ui: &mut egui::Ui,
+        around: &Around<'_>,
+        (fields, one): (&'static [Field], &'static Field),
+        (setup, body): (&mut Map<String, Value>, &str),
+        (known, design, view): Seen<'_>,
+        out: &mut Drawn,
+    ) {
+        let field = self.field;
+        ui_kit::text(ui, field.label, ui_kit::Text::Heading(&format!("fieldcraft:list:{}", field.key))).backing_on_hover_text(field.help);
+        let kept = setup.get(field.key).and_then(Value::as_array);
+        let mut rows: Vec<Map<String, Value>> = kept.into_iter().flatten().filter_map(Value::as_object).cloned().collect();
+        let (there, unfolded) = (rows.len(), self.unfolded.filter(|place| place.key == field.key).map(|place| place.row));
+        // The one that is asked for is made by its first face or value.
+        if there == 0 || unfolded == Some(there) {
+            rows.push(faces::fresh(fields));
+        }
+        let named = faces::named(field, setup);
+        for (row, given) in rows.iter().enumerate() {
+            let place = Slot { key: field.key, row };
+            let names = named.get(row).map(Vec::as_slice).unwrap_or_default();
+            let open = there == 0 || unfolded == Some(row);
+            let wanting = form::messages(fields, given).into_iter().find(|(path, _)| path != one.key).map(|(_, why)| why);
+            let size = wanting.or_else(|| faces::size(fields, given, around.units));
+            let says: Vec<String> = size.into_iter().chain([faces::whereabouts(known, design, view, body, names)]).collect();
+            let handle = format!("fieldcraft:row:{}:{row}", field.key);
+            let (pointed, act) = faces::headline(ui, (&faces::title(field, fields, &rows, row), &says.join(" · ")), open, &handle);
+            if pointed {
+                out.lit = faces::places(design, body, names);
+            }
+            out.act = act.map(|act| (place, act)).or(out.act.take());
+            if open {
+                self.chips(ui, around, (row, one), (body, names), (&mut *known, design, view), out);
+                self.beside(ui, around, (fields, one), (setup, row), out);
+            }
+        }
+        if there > 0 {
+            let label = tr!("fieldcraft.add_row", list = field.label);
+            let words = (label.as_str(), tr!("fieldcraft.add_row_tip"));
+            if faces::add_button(ui, around.style, words, &format!("fieldcraft:add:{}", field.key)) {
+                out.act = Some((Slot { key: field.key, row: there }, Act::AddRow));
+            }
+        }
+    }
+
+    /// The faces of row `row`, an open place for the next one, and the button for another.
+    fn chips(
+        &self,
+        ui: &mut egui::Ui,
+        around: &Around<'_>,
+        (row, one): (usize, &'static Field),
+        (body, names): (&str, &[String]),
+        (known, design, view): Seen<'_>,
+        out: &mut Drawn,
+    ) {
+        let place = Slot { key: self.field.key, row };
+        let several = matches!(self.takes, Takes::Rows(..));
+        let waiting = self.waiting == Some(place);
+        let open = names.is_empty() || (waiting && several);
+        for at in 0..names.len() + usize::from(open) {
+            let look = faces::Chip {
+                label: one.label,
+                help: &one.help_text(around.units),
+                required: one.required,
+                handle: handle(place, at),
+                at,
+                waiting: waiting && at == names.len(),
+                spare: at > 0,
+            };
+            let name = names.get(at).map(String::as_str).unwrap_or_default();
+            let (pointed, done) = faces::row(ui, around.style, &look, (body, name), (&mut *known, design, view));
+            out.lit.extend(pointed.map(|index| (body.to_owned(), index)));
+            out.act = done.map(|done| (place, done)).or(out.act.take());
+        }
+        let words = (tr!("fieldcraft.add_face"), tr!("fieldcraft.add_face_tip"));
+        if several && !open && faces::add_button(ui, around.style, words, &format!("fieldcraft:add-face:{}:{row}", place.key)) {
+            out.act = Some((place, Act::Add));
+        }
     }
 
     /// The fields beside row `row`'s faces: which kind of load it is, and how large. Filled in before there
@@ -685,7 +731,7 @@ impl List {
         around: &Around<'_>,
         (fields, faces): (&'static [Field], &'static Field),
         (setup, row): (&mut Map<String, Value>, usize),
-        out: &mut form::Outcome,
+        out: &mut Drawn,
     ) {
         let key = self.field.key;
         let list = setup.get(key).and_then(Value::as_array);
@@ -694,10 +740,11 @@ impl List {
         let touched = around.touched.iter().filter_map(|path| path.strip_prefix(&prefix)).map(str::to_owned).collect();
         let problems = form::messages(fields, &given);
         let shown = form::show(ui, &around.context(self.salt.with(row), &touched, &problems, &[faces.key]), fields, &mut given);
-        out.touched.extend(shown.touched.into_iter().map(|path| format!("{prefix}{path}")));
-        out.invalid += shown.invalid;
+        out.form.touched.extend(shown.touched.into_iter().map(|path| format!("{prefix}{path}")));
+        out.form.invalid += shown.invalid;
         if shown.changed {
-            out.changed = true;
+            out.form.changed = true;
+            out.unfold = Some(Slot { key, row });
             if let Some(place) = faces::row_mut(setup, key, row, fields) {
                 *place = given;
             }

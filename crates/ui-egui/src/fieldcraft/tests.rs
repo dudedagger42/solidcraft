@@ -128,7 +128,7 @@ fn a_solved_box_shows_its_stress_in_the_view() {
     // The pointer on a face's field lights that face up in the view, and only that long.
     let point_at = |gpu: &mut EguiFixture, h: &mut Harness, pos: egui::Pos2| paint(gpu, h, vec![egui::Event::PointerMoved(pos)]);
     let unlit = colours_at(&h, &before, [pressed]);
-    point_at(&mut gpu, &mut h, rect_of("fieldcraft:setup:loads").unwrap().left_center() + egui::vec2(10.0, 0.0));
+    point_at(&mut gpu, &mut h, rect_of("fieldcraft:row:loads:0").unwrap().left_center() + egui::vec2(10.0, 0.0));
     let lit = picture(&mut gpu, &mut h, "1b-face-lit");
     assert_eq!(super::lit(&h.app).len(), 1);
     assert!(apart(colours_at(&h, &lit, [pressed])[0], unlit[0]) > 20, "the pressed end is lit");
@@ -226,14 +226,16 @@ fn the_panel_names_faces_and_sizes_in_words() {
     assert_eq!(setup(&h, "supports"), held(&h, left), "it waits no more");
     press(&mut h, "fieldcraft:setup:loads");
     assert_eq!(setup(&h, "loads"), pushed(&h, right));
-    assert!(h.widget("Left end of Bar").is_some() && h.widget("Right end of Bar").is_some());
+    assert!(h.widget("Fixed 1 · Left end of Bar").is_some() && h.widget("Force 1 · Force: required · Right end of Bar").is_some());
 
     // A click shows the face; its x takes it out and nothing is selected.
+    press(&mut h, "fieldcraft:row:supports:0");
     press(&mut h, "fieldcraft:setup:supports");
     assert!(matches!(h.app.session.selection.as_slice(), [Sel::Face { index, .. }] if *index == left));
     assert_eq!(setup(&h, "loads"), pushed(&h, right));
     press(&mut h, "fieldcraft:setup:supports:remove");
-    assert!(setup(&h, "supports").is_none() && h.app.session.selection.is_empty());
+    assert_eq!(setup(&h, "supports"), Some(json!([{"kind": "fixed"}])));
+    assert!(h.app.session.selection.is_empty());
 
     // A twentieth of the diagonal; a size of one's own takes its place.
     assert!(h.widget("≈ 5.2 mm").is_some());
@@ -246,7 +248,8 @@ fn the_panel_names_faces_and_sizes_in_words() {
 }
 
 /// More faces and more loads by their buttons, each load with a force of its own, and out again by
-/// their x; a face in use is not taken a second time, and the panel says it is a quick check.
+/// their x. A row says in one line what it is and where, or what it still needs; a click opens it.
+/// A face in use is not taken a second time, and the panel says it is a quick check.
 #[test]
 fn the_panel_adds_and_removes_rows() {
     crate::i18n::install();
@@ -286,13 +289,41 @@ fn the_panel_adds_and_removes_rows() {
     press(&mut h, "fieldcraft:add:loads");
     let first = json!({"kind": "force", "faces": [faces[2]], "force": [0, 0, -100]});
     assert_eq!(setup(&h, "loads"), json!([first, {"kind": "force", "faces": [faces[3]]}]));
-    assert!(rect_of("fieldcraft:setup:loads:1:0").is_some() && rect_of("fieldcraft:add:loads").is_some());
+    h.frames(2);
+    // The one just begun is open, the others say in a line what they are.
+    let drawn = |target: &str| rect_of(target).is_some();
+    assert!(drawn("fieldcraft:setup:loads:1:0") && !drawn("fieldcraft:setup:loads") && !drawn("fieldcraft:setup:supports"));
+    let said = |h: &Harness, words: &str| assert!(h.widget(words).is_some(), "{words}");
+    said(&h, "Fixed 1 · 2 faces of Bar");
+    let place = |h: &Harness, index: usize| {
+        let design = h.app.fieldcraft.handed.as_ref().unwrap().design.clone().unwrap();
+        faces::whereabouts(&mut faces::Known::default(), &design, &faces::view(&h.app), "Bar", &[name(h, index)])
+    };
+    let (third, fourth) = (place(&h, 2), place(&h, 3));
+    said(&h, &format!("Force 1 · 100 N, −Z · {third}"));
+    said(&h, &format!("Force 2 · Force: required · {fourth}"));
 
-    // The x takes the second load away, and the first one's force stays when its face goes.
-    press(&mut h, "fieldcraft:setup:loads:1:0:remove");
-    assert_eq!(setup(&h, "loads"), json!([first]));
+    // A click opens a row, folds the other one and selects its faces. A name of one's own is shown.
+    press(&mut h, "fieldcraft:row:loads:0");
+    assert!(drawn("fieldcraft:setup:loads") && !drawn("fieldcraft:setup:loads:1:0"));
+    assert!(matches!(h.app.session.selection.as_slice(), [Sel::Face { index: 2, .. }]));
+    h.app.fieldcraft.panel.fill(json!({"loads": [{"kind": "pressure", "faces": [faces[2]], "pressure": 0.5, "name": "Oil"}, {"kind": "force"}]}));
+    h.frames(2);
+    said(&h, &format!("Oil · 0.5 MPa · {third}"));
+    said(&h, "Force 1 · Force: required · Click a face");
+    h.app.fieldcraft.panel.fill(json!({"loads": [first]}));
+    h.frames(2);
+
+    // A new one waits for a face at once; its x takes it away again.
+    press(&mut h, "fieldcraft:add:loads");
+    said(&h, "Click a face");
+    press(&mut h, "fieldcraft:row:loads:1:remove");
+    assert!(setup(&h, "loads") == json!([first]) && !drawn("fieldcraft:row:loads:1"));
+    // The force stays when its face goes.
+    press(&mut h, "fieldcraft:row:loads:0");
     press(&mut h, "fieldcraft:setup:loads:remove");
     assert_eq!(setup(&h, "loads"), json!([{"kind": "force", "force": [0, 0, -100]}]));
+    press(&mut h, "fieldcraft:row:supports:0");
     press(&mut h, "fieldcraft:setup:supports:0:1:remove");
     assert_eq!(setup(&h, "supports"), json!([{"kind": "fixed", "faces": [faces[0]]}]));
 

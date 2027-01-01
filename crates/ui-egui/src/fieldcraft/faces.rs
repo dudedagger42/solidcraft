@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 use solidcraft_engine::Sel;
 use solidcraft_fieldcraft::forms::fields;
 use solidcraft_fieldcraft::schema::{self, Field, Kind, Side3};
-use solidcraft_fieldcraft::{Design, Picks, flat_faces};
+use solidcraft_fieldcraft::{Design, DisplaySystem, Picks, ROW_NAME, flat_faces};
 use solidcraft_viewport::StandardView;
 
 use crate::SolveApp;
@@ -29,10 +29,10 @@ pub(super) struct View {
 /// What the panel wants of the view.
 #[derive(Default)]
 pub(super) struct Wish {
-    /// The face whose field the pointer is on.
-    pub lit: Option<Face>,
-    /// Select this face, or nothing.
-    pub select: Option<Option<Face>>,
+    /// The faces whose field or row the pointer is on.
+    pub lit: Vec<Face>,
+    /// Select these faces and nothing else.
+    pub select: Option<Vec<Face>>,
 }
 
 /// What happened in a face's field.
@@ -41,8 +41,12 @@ pub(super) enum Act {
     Show(usize),
     /// It was clicked with none in it.
     Pick,
-    /// The face in this place of its row was taken out, or the row when none is there.
+    /// The face in this place of its row was taken out.
     TakeOut(usize),
+    /// The whole row was.
+    Remove,
+    /// The row was opened or folded.
+    Fold,
     /// Another face was asked for.
     Add,
     /// Another row was asked for.
@@ -83,11 +87,6 @@ pub(super) fn takes(field: &Field) -> Option<Takes> {
 /// The kinds a row with these fields can be of.
 pub(super) fn kinds(fields: &'static [Field]) -> &'static [schema::Variant] {
     fields.iter().find_map(|field| if let Kind::Variants { variants, .. } = field.kind { Some(variants) } else { None }).unwrap_or_default()
-}
-
-/// Whether a row with these fields is its faces alone: nothing tells two such rows apart.
-pub(super) fn faces_alone(fields: &'static [Field]) -> bool {
-    fields.len() == 2 && matches!(kinds(fields), [only] if only.fields.is_empty())
 }
 
 /// A row nothing is filled in yet.
@@ -146,34 +145,112 @@ pub(super) fn put(field: &Field, setup: &mut Map<String, Value>, row: usize, nam
     true
 }
 
-/// Takes the face in place `at` out of row `row` of `field`. A row without a face goes, but the last
-/// one keeps its force for the next face. Returns whether the row waits for a face now.
+/// Takes the face in place `at` out of row `row` of `field`; nothing when that place is only asked for.
+/// Returns whether the row waits for a face now. What belongs to the faces stays.
 pub(super) fn take_out(field: &Field, setup: &mut Map<String, Value>, row: usize, at: usize) -> bool {
-    let Some(Takes::Rows(fields, faces)) = takes(field) else {
+    let Some(Takes::Rows(_, faces)) = takes(field) else {
         setup.remove(field.key);
         return true;
     };
-    let Some(list) = setup.get_mut(field.key).and_then(Value::as_array_mut) else { return true };
-    let several = list.len() > 1;
-    // One that was asked for and is not wanted after all.
-    let Some(one) = list.get_mut(row).and_then(Value::as_object_mut) else { return false };
-    let mut left = in_list(one.get(faces.key));
+    let list = setup.get_mut(field.key).and_then(Value::as_array_mut);
+    let Some(row) = list.and_then(|list| list.get_mut(row)).and_then(Value::as_object_mut) else { return true };
+    let mut left = in_list(row.get(faces.key));
     if at < left.len() {
         left.remove(at);
     }
-    if !left.is_empty() {
-        one.insert(faces.key.to_owned(), left.into());
-        return false;
+    let none = left.is_empty();
+    if none {
+        row.remove(faces.key);
+    } else {
+        row.insert(faces.key.to_owned(), left.into());
     }
-    if several {
-        list.remove(row);
-        return false;
+    none
+}
+
+/// Takes row `row` out of `field`.
+pub(super) fn remove_row(field: &Field, setup: &mut Map<String, Value>, row: usize) {
+    if let Some(list) = setup.get_mut(field.key).and_then(Value::as_array_mut) {
+        if row < list.len() {
+            list.remove(row);
+        }
+        if list.is_empty() {
+            setup.remove(field.key);
+        }
     }
-    one.remove(faces.key);
-    if *one == fresh(fields) {
-        setup.remove(field.key);
+}
+
+/// What row `at` of `rows` is called: the name it was given, or its kind and number.
+pub(super) fn title(field: &Field, fields: &'static [Field], rows: &[Map<String, Value>], at: usize) -> String {
+    let of = |row: &Map<String, Value>| {
+        let kind = kinds(fields).iter().find(|kind| row.get("kind").and_then(Value::as_str) == Some(kind.tag));
+        kind.map_or(field.label, |kind| kind.label)
+    };
+    let Some(row) = rows.get(at) else { return field.label.to_owned() };
+    match row.get(ROW_NAME).and_then(Value::as_str).map(str::trim).filter(|name| !name.is_empty()) {
+        Some(name) => name.to_owned(),
+        None => format!("{} {}", of(row), rows.iter().take(at + 1).filter(|other| of(other) == of(row)).count()),
     }
-    true
+}
+
+/// How large what a row does is: "5000 N, −Z", "2 MPa". `None` for a row without a size.
+pub(super) fn size(fields: &'static [Field], row: &Map<String, Value>, units: &DisplaySystem) -> Option<String> {
+    let kind = kinds(fields).iter().find(|kind| row.get("kind").and_then(Value::as_str) == Some(kind.tag));
+    let sized = |field: &&Field| matches!(field.kind, Kind::Number { .. } | Kind::Vector { .. });
+    let field = kind.map_or(fields, |kind| kind.fields).iter().find(sized)?;
+    let value = row.get(field.key)?;
+    let plain = |x: f64| x.to_string().replace('-', "−");
+    let parts: Vec<f64> =
+        value.as_array().map_or_else(|| value.as_f64().into_iter().collect(), |list| list.iter().filter_map(Value::as_f64).collect());
+    let mut acting = parts.iter().zip(["X", "Y", "Z"]).filter(|(part, _)| **part != 0.0);
+    let (number, along) = match (value.is_array(), acting.next(), acting.next()) {
+        (true, Some((part, axis)), None) => (plain(part.abs()), format!(", {}{axis}", if *part < 0.0 { "−" } else { "+" })),
+        (true, ..) => (format!("({})", parts.iter().map(|part| plain(*part)).collect::<Vec<_>>().join(", ")), String::new()),
+        (false, ..) => (plain(*parts.first()?), String::new()),
+    };
+    Some(match field.unit_label(units) {
+        Some(unit) => format!("{number} {unit}{along}"),
+        None => format!("{}: {number}{along}", field.label),
+    })
+}
+
+/// The face called `name` of `body`. Two faces of one name are none: which is meant is not known.
+fn index_of(design: &Design, body: &str, name: &str) -> Option<usize> {
+    let mut called = design.body(body).into_iter().flat_map(|shape| shape.faces().iter().enumerate()).filter(|(_, face)| face.name == name);
+    called.next().filter(|_| called.next().is_none()).map(|(index, _)| index)
+}
+
+/// The places of these faces of `body`, those that are still there.
+pub(super) fn places(design: &Design, body: &str, names: &[String]) -> Vec<Face> {
+    names.iter().filter_map(|name| Some((body.to_owned(), index_of(design, body, name)?))).collect()
+}
+
+/// Where a row acts: its one face in words, or how many there are.
+pub(super) fn whereabouts(known: &mut Known, design: &Arc<Design>, view: &View, body: &str, names: &[String]) -> String {
+    match names {
+        [] => tr!("fieldcraft.click_a_face").to_owned(),
+        [name] => index_of(design, body, name).map_or_else(|| tr!("fieldcraft.face_gone").to_owned(), |index| known.words(design, body, index, view)),
+        _ => tr!("fieldcraft.faces_of", count = &names.len().to_string(), body = body),
+    }
+}
+
+/// A row in one line: what it is, and what is said of it. Opened, its fields are under it.
+pub(super) fn headline(ui: &mut egui::Ui, (title, says): (&str, &str), open: bool, handle: &str) -> (bool, Option<Act>) {
+    let draw = |ui: &mut egui::Ui| {
+        let text = if says.is_empty() { title.to_owned() } else { format!("{title} · {says}") };
+        let tip = if open { tr!("fieldcraft.fold_row") } else { tr!("fieldcraft.open_row") };
+        let line =
+            ui_kit::selection_field(ui, &text, ui_kit::Selection { active: open, filled: true }).backing_on_hover_text(format!("{text}\n{tip}"));
+        line.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &text));
+        crate::scenario::publish_target(handle, line.rect);
+        let t = solidcraft_theme::Tokens::get();
+        let at = egui::pos2(line.rect.right() - t.space_24 / 2.0, line.rect.center().y);
+        let square = egui::Rect::from_center_size(at, egui::Vec2::splat(t.space_16));
+        let out = ui_kit::icon_button_at(ui, square, "close", tr!("fieldcraft.remove_row")).clicked();
+        crate::scenario::publish_target(&format!("{handle}:remove"), square);
+        let act = if out { Some(Act::Remove) } else { line.clicked().then_some(Act::Fold) };
+        (line.contains_pointer(), act)
+    };
+    ui.push_id(handle, draw).inner
 }
 
 /// Takes every face out of `field`. What belongs to them stays: a force on one body's faces is as good
@@ -247,7 +324,7 @@ pub(super) struct Chip<'a> {
     pub at: usize,
     /// The next face clicked in the view goes in it.
     pub waiting: bool,
-    /// It can be taken away with no face in it, too: there are others.
+    /// It can be taken away with no face in it, too: the row has others.
     pub spare: bool,
 }
 
@@ -259,9 +336,7 @@ pub(super) fn row(
     (body, name): (&str, &str),
     (known, design, view): (&mut Known, &Arc<Design>, &View),
 ) -> (Option<usize>, Option<Act>) {
-    let mut called = design.body(body).into_iter().flat_map(|shape| shape.faces().iter().enumerate()).filter(|(_, face)| face.name == name);
-    // Two faces of one name are none: which is meant is not known.
-    let index = called.next().filter(|_| called.next().is_none()).map(|(index, _)| index);
+    let index = index_of(design, body, name);
     let (text, tip) = match index {
         Some(index) => {
             let words = known.words(design, body, index, view);
@@ -323,11 +398,11 @@ pub(super) fn add_button(ui: &mut egui::Ui, style: &fields::Style, (label, tip):
 
 /// Does what the panel wants of the view.
 pub(super) fn grant(app: &mut SolveApp, ctx: &egui::Context, wish: Wish) {
-    if let Some(face) = wish.select {
-        app.session.selection = face.and_then(|face| in_view(app, &face)).into_iter().collect();
+    if let Some(faces) = wish.select {
+        app.session.selection = faces.iter().filter_map(|face| in_view(app, face)).collect();
         ctx.request_repaint();
     }
-    let lit: Vec<Sel> = wish.lit.and_then(|face| in_view(app, &face)).into_iter().collect();
+    let lit: Vec<Sel> = wish.lit.iter().filter_map(|face| in_view(app, face)).collect();
     app.fieldcraft.panel_drawn = true;
     if app.fieldcraft.lit != lit {
         app.fieldcraft.lit = lit;

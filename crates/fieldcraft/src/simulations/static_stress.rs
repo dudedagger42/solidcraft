@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 
 use super::{
     AirSide, Earlier, FIXED, MOST, Show, Shown, Simulation, Step, asked_size, detail, faces, faces_of, gone, held, held_by, held_faces, open_rows,
-    own_size, part, repeated, rows, supports, text,
+    own_size, part, repeated, row_name, rows, supports, text,
 };
 use crate::{Design, Number};
 
@@ -41,7 +41,8 @@ const KINDS: &[Variant] = &[
         &[schema::num("pressure", "Pressure", Dim::Stress).help("On every one of the faces, straight into the part. Below zero it pulls.").req()],
     ),
 ];
-const LOAD: &[Field] = &[faces("The load is spread evenly over these faces."), schema::tagged("", "Kind", "kind", KINDS).def("\"force\"").req()];
+const LOAD: &[Field] =
+    &[faces("The load is spread evenly over these faces."), schema::tagged("", "Kind", "kind", KINDS).def("\"force\"").req(), row_name()];
 
 /// The one face that was loaded, with its force.
 const LOADED: Earlier = Earlier { face: "loaded", amount: Some("force"), list: LOADS, kind: Some("force") };

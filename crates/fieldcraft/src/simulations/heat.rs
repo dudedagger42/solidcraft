@@ -7,7 +7,8 @@ use fieldcraft_library::engine::schema::{self, Collection, Dim, Field};
 use serde_json::{Map, Value, json};
 
 use super::{
-    AirSide, Earlier, MOST, Show, Shown, Simulation, Step, detail, faces, faces_of, gone, mesh, open_rows, own_size, part, repeated, rows, text,
+    AirSide, Earlier, MOST, Show, Shown, Simulation, Step, detail, faces, faces_of, gone, mesh, open_rows, own_size, part, repeated, row_name, rows,
+    text,
 };
 use crate::{Design, Number};
 
@@ -43,6 +44,7 @@ const HEATED: &str = "heated";
 const SOURCE: &[Field] = &[
     faces("The heat enters evenly over these faces."),
     schema::above_zero("power", "Heat (W)", Dim::None).help("How many watts enter through these faces together.").req(),
+    row_name(),
 ];
 
 /// The one face that was heated, with its watts.
