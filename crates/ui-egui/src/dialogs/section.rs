@@ -85,16 +85,59 @@ pub(crate) fn open_saved(s: &Session, d: &mut Dialog, name: &str) {
     d.extra.insert("saved_id".into(), json!(saved.map_or(0, |x| x.id)));
     if let Some(saved) = saved.filter(|x| x.id == 0) {
         d.extra.insert("saved_as".into(), json!(saved.planes));
-        let twins = json!(twins(s, d, name));
-        d.extra.insert("saved_twins".into(), twins);
+        d.extra.insert("saved_own".into(), json!(name));
+        let twins: Vec<String> = alike(s, d).into_iter().filter(|x| x != name).collect();
+        d.extra.insert("saved_twins".into(), json!(twins));
     }
 }
 
-/// The names of the saved sections without an id that are as the dialog's own was when it opened, without
-/// the one named `but`.
-fn twins<'a>(s: &'a Session, d: &Dialog, but: &str) -> Vec<&'a str> {
-    let same = |x: &&solidcraft_engine::doc::SavedSection| x.id == 0 && x.name != but && d.extra.get("saved_as") == Some(&json!(x.planes));
-    s.doc.saved_sections.iter().filter(same).map(|x| x.name.as_str()).collect()
+/// The names of the saved sections without an id that are as the dialog's own was when it opened.
+fn alike(s: &Session, d: &Dialog) -> Vec<String> {
+    let same = |x: &&solidcraft_engine::doc::SavedSection| x.id == 0 && d.extra.get("saved_as") == Some(&json!(x.planes));
+    s.doc.saved_sections.iter().filter(same).map(|x| x.name.clone()).collect()
+}
+
+fn names_kept(d: &Dialog, key: &str) -> Vec<String> {
+    d.extra.get(key).and_then(serde_json::Value::as_array).into_iter().flatten().filter_map(|x| x.as_str().map(str::to_string)).collect()
+}
+
+/// Follows the dialog's section of an older design, which has no id, from frame to frame: one just like it
+/// can be renamed, or get its name once it is gone, and only the order of the two tells them apart. Once
+/// gone it is the dialog's again when its name comes back beside all the others, as Undo does it.
+pub(crate) fn watch_saved(s: &Session, d: &mut Dialog) {
+    if d.extra.get("saved_id").and_then(serde_json::Value::as_u64) != Some(0) || !d.extra.contains_key("saved_as") {
+        return;
+    }
+    let alike = alike(s, d);
+    let last = d.extra.get("saved_own").and_then(serde_json::Value::as_str).unwrap_or_default().to_string();
+    let before = names_kept(d, "saved_before");
+    let own = d.extra.get("saved").and_then(serde_json::Value::as_str).map(str::to_string);
+    let own = own.into_iter().chain(before.into_iter().rev()).find(|name| alike.contains(name));
+    let (twins, was_gone) = (names_kept(d, "saved_twins"), is_gone(d));
+    let all_here = twins.iter().all(|name| alike.contains(name));
+    let (twins, gone) = match own {
+        Some(own) if !twins.contains(&own) && (all_here || !was_gone) => {
+            let others: Vec<String> = alike.into_iter().filter(|name| *name != own).collect();
+            d.extra.insert("saved_own".into(), json!(own));
+            (others, false)
+        }
+        Some(_) => (alike, true),
+        None => {
+            // Saving it again under its name gives it an id.
+            if !was_gone && let Some(again) = s.doc.saved_sections.iter().find(|x| x.id != 0 && x.name == last) {
+                d.extra.insert("saved_again".into(), json!(again.id));
+                return;
+            }
+            (if all_here { twins } else { alike }, true)
+        }
+    };
+    d.extra.insert("saved_twins".into(), json!(twins));
+    d.extra.insert("saved_gone".into(), json!(gone));
+}
+
+/// Whether the dialog's section of an older design is gone, though another like it may have its name.
+pub(crate) fn is_gone(d: &Dialog) -> bool {
+    d.extra.get("saved_gone").and_then(serde_json::Value::as_bool).unwrap_or(false)
 }
 
 /// Save keeps the section the dialog was opened on, and only as it was opened: with the plane it edits, or
@@ -106,8 +149,7 @@ pub(super) fn still_opened(s: &Session, d: &Dialog) -> Result<(), String> {
     let Some(saved) = saved_now(s, d) else { return Ok(()) };
     let boxed = d.extra.get("saved_box").and_then(Value::as_array);
     let mut kept = ["edited_plane", "saved_plane"].into_iter().filter_map(|key| d.extra.get(key)).chain(boxed.into_iter().flatten());
-    let before: Vec<&str> = d.extra.get("saved_twins").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
-    let known = saved.id != 0 || twins(s, d, &saved.name).iter().all(|name| before.contains(name));
+    let known = saved.id != 0 || !is_gone(d);
     if known && boxed.is_none_or(|planes| planes.len() == saved.planes.len()) && kept.all(|plane| plane_now(saved, plane).is_some()) {
         return Ok(());
     }
@@ -131,8 +173,9 @@ pub(super) fn picked_saved(s: &Session, d: &mut Dialog, name: &str) {
     open_saved(s, d, name);
 }
 
-fn forget_saved(d: &mut Dialog) {
-    for key in ["saved", "saved_id", "saved_as", "saved_twins", "saved_before", "saved_plane", "edited_plane", "saved_box"] {
+pub(super) fn forget_saved(d: &mut Dialog) {
+    let of_no_id = ["saved_as", "saved_own", "saved_twins", "saved_gone", "saved_again", "saved_before"];
+    for key in ["saved", "saved_id", "saved_plane", "edited_plane", "saved_box"].into_iter().chain(of_no_id) {
         d.extra.remove(key);
     }
 }
@@ -147,11 +190,16 @@ pub(super) fn saved_now<'a>(s: &'a Session, d: &Dialog) -> Option<&'a solidcraft
     match d.extra.get("saved_id").and_then(Value::as_u64).filter(|id| *id != 0) {
         Some(id) => sections.iter().find(|x| x.id == id),
         // A section of an older design has no id. It goes by its planes and its name: the last one it
-        // had here that the design has now. Another section can have got that name since.
+        // had here that the design has now. Another section can have got that name since. Saved again,
+        // it goes by the id it got.
         None => {
             let before = d.extra.get("saved_before").and_then(Value::as_array).into_iter().flatten().rev().filter_map(Value::as_str);
             let same = |x: &&SavedSection| x.id == 0 && d.extra.get("saved_as") == Some(&json!(x.planes));
-            std::iter::once(name).chain(before).find_map(|name| sections.iter().filter(same).find(|x| x.name == name))
+            let again = d.extra.get("saved_again").and_then(Value::as_u64);
+            std::iter::once(name)
+                .chain(before)
+                .find_map(|name| sections.iter().filter(same).find(|x| x.name == name))
+                .or_else(|| sections.iter().find(|x| again == Some(x.id)))
         }
     }
 }
@@ -186,16 +234,17 @@ pub(super) fn on_show(s: &Session, id: u64) -> bool {
 /// The plane Save moves, of the one the dialog edits: none where that left with its saved section
 /// (#46082). Undo can bring both back, so the dialog keeps them. A plane only taken off show is still
 /// the one meant, and the command says that it isn't there. Taken off show and shown again, it can have
-/// another number: then that one is meant.
+/// another number: then that one is meant. A section of one plane that is not on show is saved whole, so
+/// its plane is added, and a cut that has its number now stays.
 fn edited(app: &SolveApp, d: &Dialog, edit: Option<u64>) -> Option<u64> {
     let s = &app.session;
     let edit = edit.filter(|id| on_show(s, *id) || !d.extra.contains_key("saved") || saved_now(s, d).is_some())?;
-    let now = d.extra.get("edited_plane").zip(saved_now(s, d)).and_then(|(kept, saved)| {
-        let own = plane_now(saved, kept)?;
-        let shown = s.section.iter().chain(&s.section_hidden).map(|c| c.id);
-        std::iter::once(edit).chain(shown).find(|id| super::saved_plane_of(app, &saved.name, *id) == Some(own))
-    });
-    Some(now.unwrap_or(edit))
+    let Some((saved, own)) = d.extra.get("edited_plane").zip(saved_now(s, d)).and_then(|(kept, saved)| Some((saved, plane_now(saved, kept)?))) else {
+        return Some(edit);
+    };
+    let shown = s.section.iter().chain(&s.section_hidden).map(|c| c.id);
+    let now = std::iter::once(edit).chain(shown).find(|id| super::plane_on_show(app, saved, *id) == Some(own));
+    now.or((saved.planes.len() > 1).then_some(edit))
 }
 
 /// What Save does with the dialog's plane.
@@ -215,7 +264,11 @@ pub(super) fn target(app: &SolveApp, d: &Dialog, edit: Option<u64>) -> Target {
     let saved = saved_now(s, d);
     let over = match replace {
         Some(id) => saved.and_then(|saved| super::saved_plane_of(app, &saved.name, id)),
-        None => saved.zip(d.extra.get("saved_plane")).and_then(|(saved, kept)| plane_now(saved, kept)),
+        // A section of one plane when it was opened can have others now.
+        None => saved
+            .filter(|saved| saved.planes.len() > 1)
+            .zip(d.extra.get("saved_plane").or(d.extra.get("edited_plane")))
+            .and_then(|(saved, kept)| plane_now(saved, kept)),
     };
     let kept = d.extra.get("edited_plane").filter(|_| replace.is_some());
     let other = over.is_none() || saved.zip(kept).is_some_and(|(saved, kept)| over != plane_now(saved, kept));
@@ -226,11 +279,14 @@ pub(super) fn target(app: &SolveApp, d: &Dialog, edit: Option<u64>) -> Target {
 }
 
 /// Whether saving the plane `edit` of the section on show (none: a new one), which is none of the saved
-/// section's own, would put it in place of that section's several planes (#46082). A box is saved as a
-/// plane on purpose. A plane that is not on show is left to the command, which says so.
+/// section's own, would put it in place of that section's several planes (#46082). A box the dialog was
+/// opened on is saved as a plane on purpose. A plane that is not on show is left to the command, which says so.
 fn would_drop_planes(s: &Session, d: &Dialog, edit: Option<u64>) -> bool {
     edit.is_none_or(|id| on_show(s, id))
-        && saved_now(s, d).is_some_and(|saved| saved.planes.len() > 1 && super::section_box::of_saved(&saved.planes).is_none())
+        && saved_now(s, d).is_some_and(|saved| {
+            let opened_as_box = d.extra.contains_key("saved_box") && super::section_box::of_saved(&saved.planes).is_some();
+            saved.planes.len() > 1 && !opened_as_box
+        })
 }
 
 /// A saved section was deleted in the dialog's list, and its planes left the section with it. A dialog
