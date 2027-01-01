@@ -97,7 +97,7 @@ pub(super) fn saved_now<'a>(s: &'a Session, d: &Dialog) -> Option<&'a solidcraft
     use serde_json::Value;
     let name = d.extra.get("saved").and_then(Value::as_str)?;
     // A section of an older design has no id, and goes by its name.
-    let id = d.extra.get("saved_id").and_then(Value::as_u64).filter(|id| *id != 0);
+    let id = d.extra.get("saved_id").and_then(Value::as_u64).filter(|_| s.doc.saved_sections.is_empty());
     let found = s.doc.saved_sections.iter().find(|x| id.map_or_else(|| x.name == name, |id| x.id == id))?;
     let plane = d.extra.get("saved_plane").and_then(Value::as_u64);
     let opened = plane.is_none_or(|plane| found.planes.iter().any(|p| p.id == plane));
