@@ -8,7 +8,7 @@
 //! PCB Workspace shows the board of the shown design: it is kept in the design ([`board`]), saved and closed
 //! with it, and its finished form is a component of the model ([`part`]). A PCBCraft project file can be
 //! opened as well, by choice, in a tab of its own.
-use pcbcraft_app::host::{HostLook, Hosted, Shared, Storage, Tile, kept::HostAsk};
+use pcbcraft_app::host::{HostHelp, HostLook, Hosted, Shared, Storage, Tile, kept::HostAsk};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -486,7 +486,9 @@ pub(crate) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
     let look = HostLook::current(&ctx);
     let gap = if look.docked { 0.0 } else { solidcraft_theme::Tokens::get().space_8 };
     let notice = app.pcbcraft.notice;
+    let graphics = app.plugin_shaders.render_state().cloned();
     let Some(hosted) = front_mut(app) else { return };
+    hosted.set_render_state(graphics.as_ref());
     hosted.set_look(Some(look));
     hosted.set_bar(Some(Tile { lead: BUTTON + gap, width: BUTTON, caption: solidcraft_ui_text::tr_by_id("pcbcraft.workspace") }));
     let cover = [button(hosted, &ctx, gap), notice];
@@ -503,6 +505,14 @@ pub(crate) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
     app.pcbcraft.notice = crate::notice_host::paint_status(app, ui, area);
     if requests.quit {
         crate::documents::request_quit(app);
+    }
+    // Reports and updates are this build's, not the PCBCraft app's.
+    if let Some(help) = requests.help {
+        let row = match help {
+            HostHelp::ReportIssue => "report",
+            HostHelp::CheckForUpdates => "updates",
+        };
+        crate::help::run(app, &ctx, row);
     }
     // A key that is about the design, which keeps this board.
     if let Some(ask) = requests.ask {

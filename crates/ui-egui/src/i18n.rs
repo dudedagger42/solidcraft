@@ -196,6 +196,10 @@ fn split_piece_suffix(text: &str) -> Option<(&str, &str)> {
 /// `Component3`, `Extrude1`, `Chamfer1`, …), translated. A drawing's paper reads the first four through
 /// [`solidcraft_engine::paper_words::default_name`].
 fn default_name(locale: Locale, text: &str) -> Option<String> {
+    // An interface shown in this window reads its own messages (`lend_catalogs`), which have no default names.
+    if locale.text("ui.untitled") == "ui.untitled" {
+        return None;
+    }
     if let Some((base, number)) = split_piece_suffix(text)
         && let Some(base) = default_name(locale, base)
     {
@@ -1840,6 +1844,16 @@ mod tests {
 
     /// A name someone gave is shown in display order, like a catalog message: a multi-word
     /// Hebrew name must read from the right, not with its words backwards (#10471).
+    /// A name in an interface that has other messages is shown as it is, never as a message's id.
+    #[test]
+    fn default_names_stay_as_they_are_under_lent_messages() {
+        static OTHER: [&solidcraft_ui_text::Catalog; 1] = [&solidcraft_ui_text::Catalog::new("en", "English", "{}")];
+        let own = solidcraft_ui_text::lend_catalogs(Some(&OTHER));
+        let shown = ["Untitled", "Component3"].map(|name| solidcraft_ui_text::locale().given_name(name));
+        solidcraft_ui_text::lend_catalogs(own);
+        assert_eq!(shown, ["Untitled", "Component3"]);
+    }
+
     #[test]
     fn given_names_are_shown_in_display_order() {
         install();
