@@ -30,7 +30,7 @@ pub(crate) enum Place {
 }
 
 /// One tool. `name`, `about`, `tabs` and `when_off` are ids of catalog sentences.
-#[cfg_attr(not(feature = "fieldcraft"), allow(dead_code, reason = "nothing makes one while the list is empty"))]
+#[cfg_attr(not(any(feature = "fieldcraft", feature = "pcbcraft")), allow(dead_code, reason = "nothing makes one while the list is empty"))]
 pub(crate) struct Tool {
     /// `builtin:<name>`: the workspace as [`crate::workspace::enter`] takes it, and the key of its
     /// saved switch.
@@ -64,6 +64,8 @@ pub(crate) struct Tool {
 const TOOLS: &[Tool] = &[
     #[cfg(all(feature = "fieldcraft", not(target_arch = "wasm32")))]
     crate::fieldcraft::TOOL,
+    #[cfg(all(feature = "pcbcraft", not(target_arch = "wasm32")))]
+    crate::pcbcraft::TOOL,
 ];
 
 /// The list, and the tool whose workspace the window shows.
@@ -92,6 +94,11 @@ pub(crate) fn has_family(app: &SolveApp, family: &str) -> bool {
     app.built_in_tools.tools.iter().any(of)
 }
 
+/// Whether a command works on its answer.
+pub(crate) fn working(app: &SolveApp) -> bool {
+    !app.built_in_tools.working.is_empty()
+}
+
 /// Whether the user has the tool on.
 pub(crate) fn is_on(prefs: &Prefs, tool: &Tool) -> bool {
     prefs.built_in_tools.get(tool.id).copied().unwrap_or(tool.on_by_default)
@@ -113,6 +120,17 @@ pub(crate) fn enter(app: &mut SolveApp, id: &str) -> Result<(), String> {
     if !is_on(&app.preferences, tool) {
         return Err(tr!("addins.built_in_is_off", name = solidcraft_ui_text::tr_by_id(tool.name)));
     }
+    show(app, tool)
+}
+
+/// Shows a tool that has to ask something before it or the window closes: also over an open dialog, which is
+/// there again afterwards, and when it was just turned off.
+#[cfg_attr(not(feature = "pcbcraft"), allow(dead_code, reason = "for a tool with documents of its own"))]
+pub(crate) fn show_to_ask(app: &mut SolveApp, tool: &'static Tool) -> Result<(), String> {
+    if open(app).is_some_and(|open| open.id == tool.id) { Ok(()) } else { show(app, tool) }
+}
+
+fn show(app: &mut SolveApp, tool: &'static Tool) -> Result<(), String> {
     if let Some(reason) = crate::plugin_workspaces::leave_best_effort(app) {
         app.messages.push(&reason, true, crate::now_ms());
     }
@@ -155,6 +173,12 @@ fn logo(app: &SolveApp, tool: &Tool) -> Option<egui::TextureId> {
     app.built_in_tools.logos.get(tool.id)?.as_ref().map(egui::TextureHandle::id)
 }
 
+/// The logo of the tool `id`, wherever it is shown.
+#[allow(dead_code, reason = "for the tools, which a build may have none of")]
+pub(crate) fn tool_logo(app: &SolveApp, id: &str) -> Option<egui::TextureId> {
+    logo(app, app.built_in_tools.tools.iter().find(|tool| tool.id == id)?)
+}
+
 /// The logo of the tool whose workspace is open, for the workspace switcher.
 pub(crate) fn active_logo(app: &SolveApp) -> Option<egui::TextureId> {
     logo(app, open(app)?)
@@ -162,7 +186,7 @@ pub(crate) fn active_logo(app: &SolveApp) -> Option<egui::TextureId> {
 
 /// Leaves a tool that was turned off while its workspace is open.
 pub(crate) fn leave_if_off(app: &mut SolveApp) {
-    if open(app).is_some_and(|tool| !is_on(&app.preferences, tool)) {
+    if open(app).is_some_and(|tool| !is_on(&app.preferences, tool)) && !crate::pcbcraft::asking(app) {
         leave(app);
     }
 }

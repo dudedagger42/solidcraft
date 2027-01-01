@@ -382,6 +382,7 @@ pub fn answer_disk(app: &mut SolveApp, answer: DiskAnswer) {
     if !std::mem::take(&mut app.disk_prompt) {
         return;
     }
+    crate::pcbcraft::step_back(app);
     match answer {
         DiskAnswer::SaveCopy => crate::toolbar::save_copy(app),
         DiskAnswer::Overwrite => {

@@ -269,6 +269,10 @@ impl Module<SolveApp> for Notices {
 fn respond(app: &mut SolveApp, id: &NodeId, button: &str) -> Outcome {
     let source = id.as_str().split('/').nth(1).unwrap_or_default().split(':').next().unwrap_or_default();
     let mut undo = UndoClass::Ui;
+    // These act on the design the message is about, which a board may be over.
+    if source == "status" && matches!(button, "undo" | "save" | "convert_mesh" | "make_driving" | "use_rebuilt") {
+        crate::pcbcraft::step_back(app);
+    }
     match (source, button) {
         ("safe_graphics", "dismiss") => app.safe_graphics_dismissed = true,
         ("safe_graphics", "respond") => {

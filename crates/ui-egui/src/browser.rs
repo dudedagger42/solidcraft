@@ -6926,6 +6926,7 @@ fn changes_or_writes(what: &str) -> bool {
 /// (or save) then goes ahead, unless cancelled.
 pub fn answer_capture(app: &mut SolveApp, action: &str) -> Result<(), String> {
     let Some(what) = app.tree.capture_prompt.clone() else { return Err("no Capture Position question is open".into()) };
+    crate::pcbcraft::step_back(app);
     match action {
         "capture" => drop(app.run("component.capture_position", json!({}))),
         "revert" => drop(app.run("component.revert_position", json!({}))),

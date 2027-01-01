@@ -42,6 +42,7 @@ thread_local! {
     /// Paint-only panel palette. It never changes authored theme state or cache generations.
     static PANEL_TOKENS: Cell<Option<Tokens>> = const { Cell::new(None) };
     static CUSTOM_GENERATION: Cell<u64> = const { Cell::new(0) };
+    static LAST_GENERATION: Cell<u64> = const { Cell::new(0) };
     /// The application bar's logo in the theme's accent instead of its own logo colours
     /// (Preferences › Interface › Logo), per thread like the rest.
     static LOGO_ACCENT: Cell<bool> = const { Cell::new(false) };
@@ -56,6 +57,57 @@ thread_local! {
     /// The last published frame, guarded by every palette input so another app/context cannot
     /// reuse it after changing the thread's theme. Resolution/fade state lives in that context.
     static PUBLISHED: Cell<Option<PublishedTab>> = const { Cell::new(None) };
+}
+
+/// The whole theme state of one interface, kept while another one draws on the same thread. A host
+/// that shows a second interface in its window swaps that one's state in for its pass and swaps it
+/// out again after it, so neither changes the other's colours nor clears its cached palettes.
+#[derive(Clone, Copy)]
+pub struct ThreadTheme {
+    dark: bool,
+    vision: ColorVision,
+    custom: Option<Custom>,
+    panel: Option<Tokens>,
+    generation: u64,
+    logo: bool,
+    viewport_dark: Option<bool>,
+    background: Option<ViewBackground>,
+    classic: bool,
+    published: Option<PublishedTab>,
+}
+
+impl Default for ThreadTheme {
+    /// What a thread starts with.
+    fn default() -> Self {
+        Self {
+            dark: true,
+            vision: ColorVision::Off,
+            custom: None,
+            panel: None,
+            generation: 0,
+            logo: false,
+            viewport_dark: None,
+            background: None,
+            classic: false,
+            published: None,
+        }
+    }
+}
+
+impl ThreadTheme {
+    /// Exchanges this state and the thread's.
+    pub fn swap(&mut self) {
+        self.dark = DARK.replace(self.dark);
+        self.vision = VISION.replace(self.vision);
+        self.custom = CUSTOM.replace(self.custom);
+        self.panel = PANEL_TOKENS.replace(self.panel);
+        self.generation = CUSTOM_GENERATION.replace(self.generation);
+        self.logo = LOGO_ACCENT.replace(self.logo);
+        self.viewport_dark = VIEWPORT_DARK.replace(self.viewport_dark);
+        self.background = VIEWPORT_BACKGROUND.replace(self.background);
+        self.classic = CLASSIC_VIEW.replace(self.classic);
+        self.published = PUBLISHED.replace(self.published);
+    }
 }
 
 /// Every input of the thread's theme state: a palette resolved under one is stale under another.
@@ -397,7 +449,11 @@ pub struct Custom {
 pub fn set_custom(custom: Option<Custom>) -> bool {
     let changed = CUSTOM.with(|c| c.replace(custom) != custom);
     if changed {
-        CUSTOM_GENERATION.with(|generation| generation.set(generation.get().wrapping_add(1)));
+        // Never reused on this thread, so a palette cached under one interface's number is not
+        // taken for another's after [`ThreadTheme::swap`].
+        let next = LAST_GENERATION.get().wrapping_add(1);
+        LAST_GENERATION.set(next);
+        CUSTOM_GENERATION.set(next);
     }
     changed
 }

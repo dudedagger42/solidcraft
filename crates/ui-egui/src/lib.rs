@@ -36,6 +36,11 @@ pub(crate) mod fieldcraft;
 #[cfg(not(all(feature = "fieldcraft", not(target_arch = "wasm32"))))]
 #[path = "fieldcraft/off.rs"]
 pub(crate) mod fieldcraft;
+#[cfg(all(feature = "pcbcraft", not(target_arch = "wasm32")))]
+pub mod pcbcraft;
+#[cfg(not(all(feature = "pcbcraft", not(target_arch = "wasm32"))))]
+#[path = "pcbcraft/off.rs"]
+pub(crate) mod pcbcraft;
 pub use solidcraft_ui_kit::app_bar;
 pub(crate) mod assemble_snap;
 #[cfg(feature = "bench-support")]
@@ -1609,6 +1614,8 @@ pub struct SolveApp {
     pub(crate) built_in_tools: built_in_tools::State,
     /// The study that is set up and its result (feature `fieldcraft`; empty without it).
     pub(crate) fieldcraft: fieldcraft::State,
+    /// PCBCraft's interface and its open project (feature `pcbcraft`; empty without it).
+    pub(crate) pcbcraft: pcbcraft::State,
     /// The agent cursor acting out control requests.
     pub agent: agent_cursor::AgentCursor,
     /// The agent chat panel (docs/design/in-app-agent-chat.md).
@@ -2050,6 +2057,7 @@ impl SolveApp {
             addins: Default::default(),
             built_in_tools: Default::default(),
             fieldcraft: Default::default(),
+            pcbcraft: Default::default(),
             agent: Default::default(),
             shots: solidcraft_control_egui::screenshot::Shots::new("no frame was presented (window hidden?); use ui.render"),
             shot_guards: std::collections::HashMap::new(),
@@ -3939,6 +3947,10 @@ impl SolveApp {
     }
 
     fn start_with_variant_memory(&mut self, id: &str, remember_variant: bool, opener: Option<egui::Rect>, section_edit: bool) {
+        // A board in front takes its own; the design behind it takes none.
+        if pcbcraft::start(self, id) {
+            return;
+        }
         // A tool can be started outside the frame's scope (a direct `start`, a shortcut in
         // `logic`): build its hint in the user's language, not the thread default.
         let _language = solidcraft_ui_text::scope(&self.preferences.language);
@@ -6972,7 +6984,8 @@ impl SolveApp {
         edit_in_place::tick(self);
         browser_links::refresh(self, ctx, fresh_input);
         context_menu::refresh_extract_trial(self, ctx);
-        if fresh_input {
+        // Not over a board: the part edited in place behind it would be finished unseen.
+        if fresh_input && !pcbcraft::in_front(self) {
             let typing = ctx.egui_wants_keyboard_input();
             if ctx.input(|i| i.pointer.button_clicked(egui::PointerButton::Extra1) || (i.key_pressed(egui::Key::BrowserBack) && !typing)) {
                 edit_in_place::back(self);
@@ -7058,7 +7071,7 @@ impl SolveApp {
             }
             // The Endplate Connector sketch's keys, while the pointer is over it.
             end_plate_canvas::claim_keys(self, ctx);
-            if !self.embedded && self.pick_history.is_none() {
+            if !self.embedded && self.pick_history.is_none() && !pcbcraft::shown(self) {
                 toolbar::shortcuts(self, ctx);
             }
         } else if !fresh_input {
@@ -7084,8 +7097,11 @@ impl SolveApp {
             // Files dropped on the tab bar open in tabs of their own there.
             #[cfg(not(target_arch = "wasm32"))]
             documents::take_file_drops(self, ctx);
-            let dropped: Vec<String> =
-                ctx.input_mut(|i| std::mem::take(&mut i.raw.dropped_files)).iter().map(|f| f.path().to_string_lossy().to_string()).collect();
+            let dropped: Vec<String> = if pcbcraft::shown(self) {
+                Vec::new()
+            } else {
+                ctx.input_mut(|i| std::mem::take(&mut i.raw.dropped_files)).iter().map(|f| f.path().to_string_lossy().to_string()).collect()
+            };
             self.drop_paths(&dropped);
         }
         let watch = self.design_watch;
@@ -7514,6 +7530,7 @@ impl SolveApp {
             built_in_tools::upload_logos(self, ui.ctx());
             built_in_tools::poll(self, ui.ctx());
             fieldcraft::show(self, ui.ctx());
+            pcbcraft::tick(self, ui.ctx());
         }
         drop(report_input);
         // After everything else, on every page (the start page too, which returns early from
@@ -7661,6 +7678,28 @@ impl SolveApp {
                 file_load::show_refusal(self, ui.ctx());
                 return;
             }
+        }
+        if pcbcraft::shown(self) {
+            let workspace = ui.available_rect_before_wrap();
+            panel_runtime::hide_app_host(self);
+            // The model view is not drawn: nothing on it can be pointed at.
+            self.viewport.rect = None;
+            self.viewport.layout = None;
+            pcbcraft::show(self, ui);
+            dialogs::poll_apply(self, ui.ctx());
+            agent_chat::poll(self, ui.ctx());
+            let settings_open = self.prefs_window.shell.open;
+            if settings_open {
+                self.prepare_workspace_panels(ui, workspace, false);
+            }
+            prefs::show(self, ui.ctx());
+            context_menu::show(self, ui.ctx());
+            app_bar_custom::show(self, ui.ctx());
+            if settings_open {
+                panel_runtime::hide_app_host(self);
+            }
+            file_load::show_refusal(self, ui.ctx());
+            return;
         }
         // Populate expression completions before dialogs/editors draw only when a focused box is
         // actively receiving identifier-editing input (#24011).

@@ -574,6 +574,12 @@ impl Documents {
         self.asked_places().filter(|place| **place >= at).for_each(|place| *place += 1);
     }
 
+    /// Whether a question about a design's changes is on screen, which is drawn over the design.
+    #[cfg_attr(not(feature = "pcbcraft"), allow(dead_code, reason = "only a board can be over a design"))]
+    pub(crate) fn asks_about_design(&self) -> bool {
+        self.closing.is_some() || self.closing_busy.is_some() || self.group.is_some() || self.reverting
+    }
+
     /// Whether a close, busy-assistant close, quit, batch-close, or grouped-save prompt is active.
     pub(crate) fn save_prompt_busy(&self) -> bool {
         self.closing.is_some() || self.closing_busy.is_some() || self.quitting.is_some() || self.batch.is_some() || self.group.is_some()
@@ -995,6 +1001,8 @@ pub fn switch(app: &mut SolveApp, i: usize) {
         return;
     }
     let over_home = std::mem::replace(&mut app.home.open, false);
+    // Also over a board: a design asked for by its tab, or by a question about it, is then in view.
+    crate::pcbcraft::step_back(app);
     // A single design has no slots: its tab is still tab 0.
     if i >= app.docs.count() {
         return;
@@ -3645,6 +3653,8 @@ pub fn new_design(app: &mut SolveApp) {
     }
     app.home.open = false;
     if active_is_blank(app) {
+        // The blank design may be behind a board.
+        crate::pcbcraft::step_back(app);
         crate::prefs::apply_new_design(app);
         // A blank tab kept for New Design is a Unified design's again, after New Part.
         app.session.save_extension = None;
@@ -3939,6 +3949,14 @@ pub(crate) fn tab_assistant_busy(app: &SolveApp, i: usize) -> bool {
 /// (`force`: close anyway).
 pub fn close(app: &mut SolveApp, i: usize, force: bool) {
     close_with_next(app, i, force, force, None);
+}
+
+/// Close the document in front, as its key and its menu row do: the design shown, or the board over it.
+pub(crate) fn close_front(app: &mut SolveApp) {
+    if crate::pcbcraft::takes(app, crate::pcbcraft::Wanted::Close) {
+        return;
+    }
+    close(app, app.docs.active, false);
 }
 
 /// Close the tab at `at` that was opened for a request, with nothing asked. A question that waits for
@@ -4373,6 +4391,9 @@ fn quit_step(app: &mut SolveApp) {
             if !crate::addins::may_quit(app) {
                 return;
             }
+            if !crate::pcbcraft::may_quit(app) {
+                return;
+            }
             // Don't Save means discard: no recovery copy is kept for the next launch either,
             // except the one promised when no dialog could save, which first takes the design
             // as it is now. If that cannot be written, nothing is discarded and the app stays.
@@ -4381,9 +4402,11 @@ fn quit_step(app: &mut SolveApp) {
                 let uid = app.session.uid;
                 if !crate::recovery_ui::settle_kept_copy(app, uid) {
                     app.docs.quitting = None;
+                    crate::pcbcraft::stay(app);
                     return;
                 }
             }
+            crate::pcbcraft::end(app);
             for i in skip {
                 switch(app, i);
                 app.take_release();
@@ -4793,6 +4816,9 @@ pub(crate) fn check_quit_without_prompt(app: &mut SolveApp, force: bool) -> Resu
         if !addins.is_empty() {
             return Err(format!("add-ins with work to lose: {} Save it there first or use force: true to discard it.", addins.join(" ")));
         }
+        if let Some(why) = crate::pcbcraft::unsaved(app) {
+            return Err(format!("{why} Save it there first or use force: true to discard it."));
+        }
         let names: Vec<String> = tabs_info(app).into_iter().filter(|(_, dirty)| *dirty).map(|(name, _)| format!("`{name}`")).collect();
         if !names.is_empty() {
             return Err(format!("designs with unsaved changes: {}; save them first or use force: true to discard them", names.join(", ")));
@@ -5029,6 +5055,46 @@ fn tab_menu(text: &TabMenuText) -> Vec<crate::ui_kit::Item> {
     ]
 }
 
+/// A tab after the designs' that is no design: what the strip shows of it.
+#[cfg_attr(not(feature = "pcbcraft"), allow(dead_code, reason = "nothing makes one without a board"))]
+pub(crate) struct ExtraTab {
+    pub name: String,
+    pub place: String,
+    pub dirty: bool,
+    /// It is the tab in front; the design is not on screen then.
+    pub front: bool,
+    pub collapsed: bool,
+    pub logo: Option<egui::TextureId>,
+    /// Each view's name, its glyph and whether it is the focused one.
+    pub views: Vec<(String, &'static str, bool)>,
+    pub plus: Vec<ui_kit::Item>,
+    pub view_menu: Vec<ui_kit::Item>,
+}
+
+impl ExtraTab {
+    fn view_tabs(&self) -> Vec<crate::app_bar::ViewTab<'_>> {
+        let accent = solidcraft_theme::Tokens::get().accent;
+        self.views
+            .iter()
+            .map(|(name, icon, active)| crate::app_bar::ViewTab {
+                compass: None,
+                name,
+                icon,
+                accent,
+                underline: accent,
+                sketch_mode: false,
+                state: crate::app_bar::ViewState::Normal,
+                active: *active,
+                on_screen: false,
+                window_name: None,
+                window_number: None,
+                to_window: None,
+                tip: name,
+            })
+            .collect()
+    }
+}
+
 pub(crate) fn strip_view_id(app: &SolveApp, index: usize) -> Option<u64> {
     crate::view_windows::strip_views(app).get(index).map(|(_, view)| view.id)
 }
@@ -5077,6 +5143,11 @@ pub fn tabs(app: &mut SolveApp, ui: &mut egui::Ui, r: Rect, x0: f32, x1: f32) {
         .map(|(((_, dirty), path), security)| tab_place(path.as_deref(), *dirty, security.as_deref()))
         .collect();
     let selected = if child || app.docs.slots.is_empty() { 0 } else { app.docs.active };
+    // A board has the last place. In front, its views are the ones the strip shows.
+    let extra = crate::pcbcraft::tab(app);
+    let extra_views = extra.as_ref().map(ExtraTab::view_tabs).unwrap_or_default();
+    let extra_front = extra.as_ref().is_some_and(|extra| extra.front);
+    let front = if extra_front { n } else { selected };
     let mut rename = app.menu.rename.take();
     let renaming = renaming_tab_state(rename.as_ref());
     crate::view_windows::remember_strip_order(app);
@@ -5130,7 +5201,7 @@ pub fn tabs(app: &mut SolveApp, ui: &mut egui::Ui, r: Rect, x0: f32, x1: f32) {
         })
         .collect();
     // Local views expose their editor in both the switcher and sub-tab presentations.
-    let mut view_edit = app.docs.view_rename.take().filter(|r| !app.home.open && app.docs.views.get(r.view).is_some());
+    let mut view_edit = app.docs.view_rename.take().filter(|r| !app.home.open && !extra_front && app.docs.views.get(r.view).is_some());
     let view_place = view_edit.as_ref().and_then(|r| design_views.get(selected)?.iter().position(|(view, _, _, _)| view.id == r.view));
     let window_choices = crate::view_windows::window_choices(app);
     let view_tips: Vec<Vec<String>> = design_views
@@ -5237,12 +5308,22 @@ pub fn tabs(app: &mut SolveApp, ui: &mut egui::Ui, r: Rect, x0: f32, x1: f32) {
                     agent_tip: agent_tips.get(design).map_or("", String::as_str),
                     ..tab
                 })
+                .chain(extra.as_ref().map(|extra| crate::app_bar::DocTab {
+                    name: &extra.name,
+                    list_name: &extra.name,
+                    dirty: extra.dirty,
+                    place: &extra.place,
+                    views: &extra_views,
+                    collapsed: extra.collapsed,
+                    logo: extra.logo,
+                    ..Default::default()
+                }))
                 .collect(),
-            selected,
-            shown_selected: (!app.home.open).then_some(selected),
+            selected: front,
+            shown_selected: (!app.home.open).then_some(front),
             title_bar: app.custom_titlebar || app.integrated_titlebar,
             double_click_renames: app.preferences.tab_double_click_renames,
-            rename: rename.as_mut().filter(|_| renaming).map(|r| crate::app_bar::TabRename {
+            rename: rename.as_mut().filter(|_| renaming && !extra_front).map(|r| crate::app_bar::TabRename {
                 text: &mut r.text,
                 focused: &mut r.focused,
                 max: MAX_DESIGN_NAME,
@@ -5267,21 +5348,22 @@ pub fn tabs(app: &mut SolveApp, ui: &mut egui::Ui, r: Rect, x0: f32, x1: f32) {
                 collapse_views: tr!("tab_strip.collapse_views"),
                 expand_views: tr!("tab_strip.expand_views"),
             },
-            view_menu: &view_menu,
+            view_menu: extra.as_ref().filter(|extra| extra.front).map_or(view_menu.as_slice(), |extra| &extra.view_menu),
             view_right_row: crate::design_view_ui::VIEW_CLOSE_RIGHT,
             view_rename_row: crate::design_view_ui::VIEW_RENAME,
             view_rename: view_edit
                 .as_mut()
                 .zip(view_place)
                 .map(|(r, place)| (place, crate::app_bar::TabRename { text: &mut r.text, focused: &mut r.focused, max: solidcraft_views::MAX_NAME })),
-            plus_menu: &plus_menu,
-            layout_menu: &layout_menu,
-            view_layout: view_layout.as_ref(),
+            plus_menu: extra.as_ref().filter(|extra| extra.front).map_or(plus_menu.as_slice(), |extra| &extra.plus),
+            // A board's layouts are in the menu of its +.
+            layout_menu: if extra_front { &[] } else { &layout_menu },
+            view_layout: view_layout.as_ref().filter(|_| !extra_front),
             layout_current,
             layout_tip: solidcraft_ui_text::tr_label("Show views together"),
             layout_fill: app.docs.layout_fill.key(),
             layout_fill_heading: solidcraft_ui_text::tr_label("Empty cells show"),
-            switcher_menu: &switcher_menu,
+            switcher_menu: extra.as_ref().filter(|extra| extra.front).map_or(switcher_menu.as_slice(), |extra| &extra.plus),
             tear_off_below: TEAR_OFF_BELOW,
         };
         if child {
@@ -5297,8 +5379,9 @@ pub fn tabs(app: &mut SolveApp, ui: &mut egui::Ui, r: Rect, x0: f32, x1: f32) {
             }
         }
         let linked = crate::view_window_drag::hovered_view(app)
+            .filter(|_| !extra_front)
             .and_then(|id| design_views.get(selected)?.iter().position(|(view, _, _, window)| view.id == id && window.is_none()));
-        let detached = design_views.get(selected).and_then(|views| {
+        let detached = design_views.get(selected).filter(|_| !extra_front).and_then(|views| {
             views.iter().position(|(view, _, _, window)| window.is_none() && crate::view_window_drag::unanchored(app, ui.ctx(), view.id))
         });
         ui.ctx().data_mut(|data| {
@@ -5327,9 +5410,10 @@ pub fn tabs(app: &mut SolveApp, ui: &mut egui::Ui, r: Rect, x0: f32, x1: f32) {
         .collect();
     // The id outside `data`: a context lock taken inside another can freeze the window (#21091).
     let hover_id = tab_strip_id(ui.ctx().viewport_id()).with("view_hover");
-    let hovered = ui.ctx().data(|data| data.get_temp::<usize>(hover_id)).and_then(|view| strip_view_id(app, view));
+    let hovered = ui.ctx().data(|data| data.get_temp::<usize>(hover_id)).filter(|_| !extra_front).and_then(|view| strip_view_id(app, view));
     crate::view_window_drag::hover(app, ui.ctx(), hovered);
-    let drag_continues = !app.file_load_holds() && actions.iter().any(|action| matches!(action, crate::app_bar::TabAction::DockView { .. }));
+    let drag_continues =
+        !extra_front && !app.file_load_holds() && actions.iter().any(|action| matches!(action, crate::app_bar::TabAction::DockView { .. }));
     crate::view_window_drag::record(app, ui.ctx(), drop_zones, drag_continues);
     // The name typed into the selected tab: kept when it changed and isn't blank, given up on
     // Escape, still being edited otherwise.
@@ -5374,6 +5458,7 @@ pub fn tabs(app: &mut SolveApp, ui: &mut egui::Ui, r: Rect, x0: f32, x1: f32) {
         (None, Some(editing)) => app.docs.view_rename = Some(editing),
         _ => {}
     }
+    let actions = crate::pcbcraft::take_tab_actions(app, actions, n);
     // A file loading into the window keeps the tabs as they are (dragging still moves it).
     let idle = !app.file_load_holds();
     let (mut shut, mut pick, mut many, mut dropped, mut renamed, mut copied, mut saved) = (None, None, None, None, None, None, None);
@@ -5449,11 +5534,11 @@ pub fn tabs(app: &mut SolveApp, ui: &mut egui::Ui, r: Rect, x0: f32, x1: f32) {
     // Rename from the menu: the design's tab is shown first (over the start page too), so its
     // name is edited in place.
     if let Some(tab) = renamed.filter(|_| idle) {
-        if tab != selected || app.home.open {
+        if tab != selected || !crate::toolbar::design_shown(app) {
             switch(app, tab);
         }
         let shown = if app.docs.slots.is_empty() { 0 } else { app.docs.active };
-        if let Some((name, _)) = info.get(tab).filter(|_| shown == tab && !app.home.open) {
+        if let Some((name, _)) = info.get(tab).filter(|_| shown == tab && crate::toolbar::design_shown(app)) {
             start_tab_rename(app, name, Rect::ZERO);
         }
     }
@@ -5468,7 +5553,7 @@ fn save_tab(app: &mut SolveApp, i: usize, as_new: bool) {
         return;
     }
     let shown = if app.docs.slots.is_empty() { 0 } else { app.docs.active };
-    if i != shown || app.home.open {
+    if i != shown || !crate::toolbar::design_shown(app) {
         switch(app, i);
     }
     if as_new {
@@ -5489,7 +5574,7 @@ pub fn duplicate(app: &mut SolveApp, i: usize) {
         return;
     }
     let shown = if app.docs.slots.is_empty() { 0 } else { app.docs.active };
-    if i != shown || app.home.open {
+    if i != shown || !crate::toolbar::design_shown(app) {
         switch(app, i);
     }
     let source = &app.session;
@@ -5570,6 +5655,9 @@ pub enum Answer {
 /// File > Revert to Saved: read the active design again from the file it was opened or saved as.
 /// With unsaved changes it asks first ([`revert_prompt`]), as they cannot be undone afterwards.
 pub fn revert(app: &mut SolveApp) {
+    if crate::pcbcraft::takes(app, crate::pcbcraft::Wanted::Design) {
+        return;
+    }
     if app.session.path.is_none() {
         return;
     }

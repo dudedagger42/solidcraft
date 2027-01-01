@@ -282,7 +282,7 @@ fn view_menu(app: &mut SolveApp, index: usize, id: &str) -> bool {
             let window = app.view_windows.current_window();
             return app.run(command, serde_json::json!({"id": view, "window": window})).is_ok();
         }
-        DESIGN_CLOSE => documents::close(app, app.docs.active, false),
+        DESIGN_CLOSE => documents::close_front(app),
         _ => return false,
     }
     true

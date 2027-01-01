@@ -586,6 +586,12 @@ impl Drop for Scope {
     }
 }
 
+/// No surface asks for a backdrop until the scope drops: for another interface shown in this window,
+/// whose surfaces are not where the window's own are.
+pub fn paused() -> Scope {
+    Scope { previous: CURRENT.with(|c| c.replace(None)), alpha: SURFACE_ALPHA.with(|a| a.replace(None)) }
+}
+
 pub fn enabled() -> bool {
     CURRENT.with(|c| c.borrow().is_some())
 }

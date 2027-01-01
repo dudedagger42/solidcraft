@@ -287,6 +287,8 @@ pub fn app_bar(app: &mut SolveApp, ui: &mut egui::Ui) {
             // While a file loads the design waits: no menus or commands from the bar.
             let idle = !app.file_load_holds();
             // Save, Undo and Redo use the same actions as the File menu and shortcuts.
+            // While a board is in front they are the board's, and nothing here reaches the design.
+            let board = crate::pcbcraft::buttons(app);
             let shown = design_shown(app) && idle;
             // The keys as the platform names them (Cmd on macOS); Redo has two (#12902).
             let tip = |id: &str, keys: &[&str]| {
@@ -308,20 +310,24 @@ pub fn app_bar(app: &mut SolveApp, ui: &mut egui::Ui) {
                 app.toolbar_custom.quick_access.iter().filter(|id| solidcraft_engine::find_command(id).is_some()).map(String::as_str).collect();
             let action = |id, icon, tip, enabled, wide_only| app_bar::BarButton { id, icon, tip, enabled, narrow: true, wide_only };
             let palette_shortcut = crate::keymap::display_for(app, "ui.palette");
+            let [save_button, undo_button, redo_button] = match &board {
+                Some(buttons) => buttons.each_ref().map(|button| (button.tip.as_str(), button.enabled && idle)),
+                None => [(save_tip.as_str(), shown), (undo_tip.as_str(), shown), (redo_tip.as_str(), shown)],
+            };
             // Narrow windows retain Save; Undo and Redo remain available from their shortcuts and menus.
             let bar = app_bar::AppBar {
                 items: Some(&preview_layout),
                 quick_ids: &quick_ids,
                 mark: &|painter, at| solidcraft_look::glyphs::brand_mark(painter, at),
                 name: "SolidCraft",
-                leading: crate::parts_library::available(app).then_some(vec2(app_bar::ITEM_HEIGHT, app_bar::ITEM_HEIGHT)),
+                leading: (crate::parts_library::available(app) && board.is_none()).then_some(vec2(app_bar::ITEM_HEIGHT, app_bar::ITEM_HEIGHT)),
                 home: app_bar::BarButton { id: "home", icon: "home", tip: tr!(app, "ui.start_page"), enabled: idle, narrow: false, wide_only: false },
                 file: tr!(app, "ui.file"),
                 file_open,
                 actions: vec![
-                    action("save", "save", &save_tip, shown, false),
-                    action("undo", "undo", &undo_tip, shown, true),
-                    action("redo", "redo", &redo_tip, shown, true),
+                    action("save", "save", save_button.0, save_button.1, false),
+                    action("undo", "undo", undo_button.0, undo_button.1, true),
+                    action("redo", "redo", redo_button.0, redo_button.1, true),
                 ],
                 quick: quick_ids.len(),
                 help: app_bar::BarButton { id: "help", icon: "help", tip: tr!(app, "ui.help"), enabled: true, narrow: false, wide_only: false },
@@ -403,6 +409,7 @@ pub fn app_bar(app: &mut SolveApp, ui: &mut egui::Ui) {
                         });
                     }
                     app_bar::BarAction::Button { id } => match id.as_str() {
+                        "save" if board.is_some() => FileAction::Save.run(app),
                         "save" => save(app),
                         "undo" => FileAction::Undo.run(app),
                         "redo" => FileAction::Redo.run(app),
@@ -662,6 +669,10 @@ impl FileAction {
         // covers it (#7188). Quit too, as behind any modal window: it would switch to a design
         // with unsaved changes under the report, and ask about it where it can't be answered.
         let behind_report = app.issue_report.draft.is_some();
+        // The board in front takes what is about a document; the design behind it keeps out of it.
+        if let Some(row) = crate::pcbcraft::file_action(app, self) {
+            return row.is_some() && !behind_report && !app.file_picker_busy() && !app.file_load_holds();
+        }
         let available = match self {
             Self::NewDrawing => app.session.doc.has_something_to_draw(),
             Self::Undo => crate::forms_prototype::can_undo_insert_point(app) || !app.session.undo.is_empty(),
@@ -685,6 +696,12 @@ impl FileAction {
     /// Execute through the same document, save-job and preferences paths as the toolbar.
     pub fn run(&self, app: &mut SolveApp) {
         if !self.enabled(app) {
+            return;
+        }
+        if let Some(row) = crate::pcbcraft::file_action(app, self) {
+            if let Some(row) = row {
+                crate::pcbcraft::ask(app, &row);
+            }
             return;
         }
         match self {
@@ -775,6 +792,9 @@ fn file_menu(app: &mut SolveApp, ctx: &egui::Context) {
 /// The File menu's rows, each named by what it runs ([`run_file_row`]).
 pub(crate) fn file_rows(app: &SolveApp) -> Vec<crate::ui_kit::Item> {
     use crate::ui_kit::Item;
+    if let Some(rows) = crate::pcbcraft::file_rows(app) {
+        return rows;
+    }
     let row = |id: &str, label: &str, key: &str, icon: &str, enabled: bool| Item::action(id, label, icon).key(key).on_if(enabled);
     let button = |id: &str, label: &str, icon: &str, tip: Option<&str>| {
         let mut item = Item::action(id, label, icon);
@@ -981,6 +1001,9 @@ const PLUGIN_EXPORT: &str = "plugin_export:";
 
 /// Runs the File menu's row `id` ([`file_rows`]).
 pub(crate) fn run_file_row(app: &mut SolveApp, id: &str) {
+    if crate::pcbcraft::run_file_row(app, id) {
+        return;
+    }
     if id == "plugins.preferences" {
         crate::prefs::open_at(app, crate::prefs::PAGE_PLUGINS);
         return;
@@ -1083,8 +1106,9 @@ pub fn design_clipboard(app: &SolveApp) -> bool {
 
 /// Whether the design is on screen: viewport/menu editing stays disabled behind File.
 /// File owns its explicit Save/Save As/export actions and returns to the design before dispatch.
+/// A board in front hides it as well: then nothing that acts on the design may run.
 pub fn design_shown(app: &SolveApp) -> bool {
-    !app.home.open
+    !app.home.open && !crate::pcbcraft::in_front(app)
 }
 
 /// App-bar clicks use committed history, even while a dialog has its own pick history.
@@ -1116,6 +1140,9 @@ pub(crate) fn provenance_params(app: &SolveApp) -> Value {
 }
 
 pub fn save(app: &mut SolveApp) {
+    if crate::pcbcraft::takes(app, crate::pcbcraft::Wanted::Save) {
+        return;
+    }
     if app.session.forms_prototype.is_some() {
         app.set_status(tr!(app, "forms.prototype.finish_before_save").to_owned(), true);
         return;
@@ -1147,10 +1174,16 @@ pub fn save(app: &mut SolveApp) {
 
 /// Save every open tab that is dirty and already has a writable file path.
 pub fn save_all(app: &mut SolveApp) {
+    if crate::pcbcraft::takes(app, crate::pcbcraft::Wanted::Design) {
+        return;
+    }
     crate::save_job::start_all(app);
 }
 
 pub(crate) fn save_as(app: &mut SolveApp) {
+    if crate::pcbcraft::takes(app, crate::pcbcraft::Wanted::SaveAs) {
+        return;
+    }
     // Drawing shows a drawing kept in a drawing file of its own: Save As writes that file anew.
     if crate::drawing_workspace::active(app)
         && let Some(id) = app.session.open_drawing
@@ -1212,6 +1245,9 @@ fn save_as_with_extension(app: &mut SolveApp, extension: &str) {
 }
 
 pub(crate) fn save_as_named(app: &mut SolveApp, name: &str, extension: &str) {
+    if crate::pcbcraft::takes(app, crate::pcbcraft::Wanted::SaveAs) {
+        return;
+    }
     if app.session.forms_prototype.is_some() {
         app.set_status(tr!(app, "forms.prototype.finish_before_save").to_owned(), true);
         return;
@@ -1272,6 +1308,9 @@ pub(crate) fn download_design(app: &mut SolveApp) {
 }
 
 pub(crate) fn export(app: &mut SolveApp, ext: &str) {
+    if crate::pcbcraft::takes(app, crate::pcbcraft::Wanted::Design) {
+        return;
+    }
     // These formats write bodies, and `file.export` refuses them without one: say so before
     // asking for options or a file, in its words. Not SDF: it writes the links and joints too,
     // as URDF and MJCF do, so a design without bodies has something to export.
@@ -1401,6 +1440,9 @@ impl StepOptions {
 /// Opens the options dialog `kind` of an export with extension `ext`, unless a file operation is in
 /// progress.
 fn export_options(app: &mut SolveApp, ext: &'static str, kind: crate::dialogs::Kind) {
+    if crate::pcbcraft::takes(app, crate::pcbcraft::Wanted::Design) {
+        return;
+    }
     if !FileAction::Export(ext).enabled(app) {
         return;
     }
@@ -1414,6 +1456,9 @@ fn export_options(app: &mut SolveApp, ext: &'static str, kind: crate::dialogs::K
 /// AP242 `edition` (an index into [`STEP_EDITIONS`]) and the curves of sketches. Leave the user's
 /// usual writer and assembly structure alone when the options are as they start.
 pub(crate) fn export_step(app: &mut SolveApp, named_selections: bool, pmi: bool, edition: usize, sketch_curves: bool) {
+    if crate::pcbcraft::takes(app, crate::pcbcraft::Wanted::Design) {
+        return;
+    }
     if !named_selections && !pmi && edition == 0 && !sketch_curves {
         return export_as(app, "step", None);
     }
@@ -1434,6 +1479,9 @@ pub(crate) fn export_iges(app: &mut SolveApp, sketch_curves: bool) {
 
 /// Export the curves of the sketch `id` alone, as STEP or IGES by the extension chosen.
 pub(crate) fn export_sketch(app: &mut SolveApp, id: u64) {
+    if crate::pcbcraft::takes(app, crate::pcbcraft::Wanted::Design) {
+        return;
+    }
     let name = app.session.doc.feature(id).map(|f| f.name.clone()).unwrap_or_default();
     app.pick_save(&format!("{name}.step"), &["step", "igs"], move |app, path| {
         if let Some(path) = path {
@@ -1450,6 +1498,9 @@ fn export_as(app: &mut SolveApp, ext: &str, format: Option<&str>) {
 
 /// [`export_as`], with the curves of the visible sketches when `sketch_curves` is set.
 fn export_with(app: &mut SolveApp, ext: &str, format: Option<&str>, sketch_curves: bool) {
+    if crate::pcbcraft::takes(app, crate::pcbcraft::Wanted::Design) {
+        return;
+    }
     let name = export_filename(app, ext);
     let format = format.map(str::to_string);
     // OpenUSD: the extension chosen picks binary (`.usd`, `.usdc`), text (`.usda`) or a package
@@ -1708,7 +1759,8 @@ pub(crate) const RENDER_JOBS: [&str; 2] = ["render.start", "render.cancel"];
 
 /// Plugin and add-in workspaces draw a separate, manifest-owned ribbon.
 pub(crate) fn builtin_ribbon_tabs(app: &SolveApp) -> Vec<&'static str> {
-    let own = crate::plugin_workspaces::active_id(app).is_some() || crate::addins::active(app) || crate::built_in_tools::window::window(app).is_some();
+    let own =
+        crate::plugin_workspaces::active_id(app).is_some() || crate::addins::active(app) || crate::built_in_tools::window::window(app).is_some();
     if own { Vec::new() } else { crate::workspace::visible_tabs(app) }
 }
 
@@ -4139,7 +4191,7 @@ fn shortcuts_focused(app: &mut SolveApp, ctx: &egui::Context) {
                     } else if !mods.shift && app.docs.views.len() < 2 && app.view_windows.close_current() {
                         continue;
                     } else if mods.shift || app.docs.views.len() < 2 {
-                        crate::documents::close(app, app.docs.active, false);
+                        crate::documents::close_front(app);
                     } else {
                         drop(app.run("tab.view.close", json!({})));
                     }

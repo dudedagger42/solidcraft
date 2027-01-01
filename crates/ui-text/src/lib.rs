@@ -336,6 +336,18 @@ struct Installed {
 
 static INSTALLED: OnceLock<Installed> = OnceLock::new();
 
+thread_local! {
+    /// Another interface's catalogs while it draws on this thread ([`lend_catalogs`]).
+    static LENT: std::cell::Cell<Option<&'static [&'static Catalog]>> = const { std::cell::Cell::new(None) };
+}
+
+/// Exchanges the catalogs this thread reads in place of the installed ones; `None` is the installed
+/// ones. A host that shows another interface in its window lends that one's catalogs for its pass
+/// and puts back what this returned.
+pub fn lend_catalogs(locales: Option<&'static [&'static Catalog]>) -> Option<&'static [&'static Catalog]> {
+    LENT.replace(locales)
+}
+
 /// English when none is installed: no messages, so every id reads as itself.
 static NO_MESSAGES: Catalog = Catalog::new(ENGLISH_ID, "English", "{}");
 
@@ -343,6 +355,9 @@ static NO_MESSAGES: Catalog = Catalog::new(ENGLISH_ID, "English", "{}");
 /// catalog with the id `en`) is the fallback; list it first. Installing the same list again does
 /// nothing; a different list is ignored and logged.
 pub fn install(locales: &'static [&'static Catalog]) {
+    if LENT.get().is_some() {
+        return;
+    }
     let english = match locales.iter().copied().find(|catalog| catalog.id == ENGLISH_ID) {
         Some(english) => english,
         None => {
@@ -364,10 +379,13 @@ fn same_catalogs(a: &[&Catalog], b: &[&Catalog]) -> bool {
 
 /// The installed catalogs, in the host's order (none before [`install`]).
 pub fn locales() -> &'static [&'static Catalog] {
-    INSTALLED.get().map_or(&[], |installed| installed.locales)
+    LENT.get().unwrap_or_else(|| INSTALLED.get().map_or(&[], |installed| installed.locales))
 }
 
 fn english() -> &'static Catalog {
+    if let Some(lent) = LENT.get() {
+        return lent.iter().copied().find(|catalog| catalog.id == ENGLISH_ID).unwrap_or(&NO_MESSAGES);
+    }
     INSTALLED.get().map_or(&NO_MESSAGES, |installed| installed.english)
 }
 

@@ -1,0 +1,18 @@
+{
+  "en": {
+    "pcbcraft.about": "Draw schematics and lay out circuit boards",
+    "pcbcraft.design_behind": "Return to a design's tab to use this command.",
+    "pcbcraft.host_preferences": "SolidCraft preferences",
+    "pcbcraft.name": "PCBCraft",
+    "pcbcraft.not_for_boards": "A board cannot be renamed or duplicated from its tab.",
+    "pcbcraft.not_saved": "PCBCraft has changes that are not saved.",
+    "pcbcraft.nothing_to_save": "PCBCraft has nothing open to save.",
+    "pcbcraft.preferences": "PCBCraft preferences",
+    "pcbcraft.shortcuts": "PCBCraft keyboard shortcuts",
+    "pcbcraft.stays_on": "PCBCraft stays on, because its board is still open.",
+    "pcbcraft.tabs": "Schematic · PCB Layout · Libraries",
+    "pcbcraft.view_layout": "View layout",
+    "pcbcraft.when_off": "PCBCraft is hidden. Your board files stay as they are.",
+    "pcbcraft.workspace": "PCB Workspace"
+  }
+}
