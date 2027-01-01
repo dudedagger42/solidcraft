@@ -5858,6 +5858,87 @@ fn combine_placements(s: &Session) -> Vec<(u64, Vec<u64>, solidcraft_doc::Mat)> 
     s.doc.placements()
 }
 
+/// Before placement `was` of a part goes, its copy standing at `now`: every feature outside the part
+/// that is on that placement (a sketch or plane on its face, a projected edge, a pattern or mirror of
+/// its body) goes over to the copy (#46438). Each copied feature then stands right behind its original,
+/// up to the last of them, so each finds the copy as it found the part. `made`: the features the copy
+/// was given; `worked`: those that worked before. Refused, saying which, when one that worked can't go
+/// over. Returns whether any went over.
+fn follow_to_copy(
+    s: &mut Session,
+    cmd: &str,
+    name: &str,
+    (was, now): (u64, u64),
+    made: &[u64],
+    maps: &solidcraft_doc::config::ConfigCloneMaps,
+    worked: &std::collections::BTreeSet<u64>,
+) -> Result<bool> {
+    let copy = solidcraft_doc::PlacementCopy { was, now, features: &maps.features, components: &maps.components, bodies: &maps.bodies };
+    let copies: std::collections::BTreeSet<u64> = maps.features.values().copied().collect();
+    let mut followed = Vec::new();
+    for (at, f) in s.doc.features.iter().enumerate() {
+        // The part's own features are on the part, wherever it is placed.
+        if copies.contains(&f.id) || maps.components.contains_key(&f.component) {
+            continue;
+        }
+        let mut f = f.clone();
+        match f.follow_placement_copy(&copy) {
+            Ok(true) => followed.push((at, f)),
+            Ok(false) => {}
+            Err(e) if worked.contains(&f.id) => return Err(cant_follow(cmd, name, &f.name, &e.to_string())),
+            // It did not work with the placement either.
+            Err(_) => {}
+        }
+    }
+    let (Some((first, _)), Some((last, _))) = (followed.first(), followed.last()) else { return Ok(false) };
+    let (first, last) = (*first, *last);
+    // A step of the copy's own (a body brought as it stands, its move to its place) has no original to
+    // stand behind. And the copy stands where the placement is at the end, not where it was before a
+    // later move.
+    let own_steps = made.iter().any(|id| !copies.contains(id));
+    let moved_later = s.doc.features.iter().skip(first).any(|f| match &f.kind {
+        FeatureKind::CapturePosition { moves, .. } => moves.iter().any(|m| m.occurrence == was),
+        _ => false,
+    });
+    if own_steps || moved_later {
+        let why = if own_steps {
+            "the part has steps that the copy can only keep as their result"
+        } else {
+            "a Capture Position after it moves the placement"
+        };
+        // Those that did not work stay as they are.
+        let hurt = followed.iter().find(|(_, f)| worked.contains(&f.id));
+        return hurt.map_or(Ok(false), |(_, f)| Err(cant_follow(cmd, name, &f.name, why)));
+    }
+    // Moved features must not number the bodies anew.
+    s.pin_timeline_body_names();
+    let behind: Vec<(u64, u64)> = s.doc.features.iter().take(last).filter_map(|f| maps.features.get(&f.id).map(|to| (f.id, *to))).collect();
+    let d = s.doc_mut();
+    for (_, f) in followed {
+        if let Some(old) = d.feature_mut(f.id) {
+            old.kind = f.kind;
+        }
+    }
+    for (original, copied) in behind {
+        if let Some(at) = d.feature_index(original)
+            && d.feature_index(copied).is_some_and(|i| i > at)
+        {
+            super::component_link::move_features_to(d, &[copied], at.saturating_add(1));
+        }
+    }
+    Ok(true)
+}
+
+/// Why a combine that would take a placement from under `feature` is refused.
+fn cant_follow(cmd: &str, name: &str, feature: &str, why: &str) -> EngineError {
+    bad(
+        cmd,
+        format!(
+            "the combine would use up a placement of `{name}`, and `{feature}` would fail without it ({why}). Nothing was changed: make `{feature}` on something else first, or keep the tools if `{name}` is one"
+        ),
+    )
+}
+
 /// The bodies a combine changes or consumes, as one placement of a part: a body of a part that is
 /// placed more than once is copied at its placement into a component of its own (no link), and its
 /// placement is removed from the part, so the other placements keep their link and place.
@@ -5886,6 +5967,8 @@ fn separate_placements(
     let mut done: Vec<(String, String, Vec3)> = Vec::new();
     let mut names: Vec<String> = Vec::new();
     let mut target_component = None;
+    // What works before the first placement goes has to work after the last.
+    let mut worked: Option<(String, std::collections::BTreeSet<u64>)> = None;
     for i in 0..keys.len() {
         let Some((name, is_target, key)) = keys.get(i).cloned() else {
             break;
@@ -5936,9 +6019,20 @@ fn separate_placements(
         // The bodies of the placement, to find each one's copy in the independent one.
         let bodies: Vec<String> = frames.iter().filter(|f| f.2 == comp && f.3 == path).map(|f| f.1.clone()).collect();
         let index = bodies.iter().position(|b| *b == source);
+        worked.get_or_insert_with(|| (name.clone(), super::working_features(s)));
+        s.copied_as = None;
         let made = s.execute("component.paste_new", &json!({"component": comp, "occurrence": occurrence}))?;
         let copy_comp = made["component"].as_u64().ok_or_else(|| bad(cmd, format!("`{name}` could not be copied")))?;
         let copy_occurrence = made["occurrence"].as_u64();
+        let maps = s.copied_as.take().ok_or_else(|| bad(cmd, format!("`{name}` could not be copied")))?;
+        let steps: Vec<u64> = made["features"].as_array().into_iter().flatten().filter_map(Value::as_u64).collect();
+        let mut followed = false;
+        if let (Some(now), Some((_, worked))) = (copy_occurrence, &mut worked) {
+            // What the copy was given has to go on working too.
+            let works = super::working_features(s);
+            worked.extend(steps.iter().filter(|id| works.contains(*id)));
+            followed = follow_to_copy(s, cmd, &name, (occurrence, now), &steps, &maps, worked)?;
+        }
         // A pattern copying the part from this placement loses the part, as when the placement is
         // deleted: left naming a placement that is gone, it would copy the first one instead.
         let placement = std::collections::BTreeSet::from([occurrence]);
@@ -5949,14 +6043,21 @@ fn separate_placements(
         placements = None;
         let first = copy_occurrence.map(|o| vec![o]);
         let copies: Vec<_> = frames.iter().filter(|f| f.2 == copy_comp && first.as_ref().is_none_or(|p| f.3.last() == p.last())).collect();
-        let copy = copies.get(index.unwrap_or(0)).map(|f| f.0.clone()).ok_or_else(|| bad(cmd, format!("`{name}` could not be found in its copy")))?;
+        // The copy of each body, which stand in the order of the part's; a pattern or mirror that went
+        // over adds bodies of its own between them, so then they are told by their names.
+        let copied = |body: &str, at: usize| match followed {
+            true => maps.bodies.get(body).and_then(|name| copies.iter().find(|f| f.1 == *name)),
+            false => copies.get(at),
+        };
+        let copy =
+            copied(&source, index.unwrap_or(0)).map(|f| f.0.clone()).ok_or_else(|| bad(cmd, format!("`{name}` could not be found in its copy")))?;
         // The placement is gone: a later body named at it is the same body of the copy. Looked up
         // where it was, its name would mean another placement's body, or none.
         for (_, _, later) in keys.iter_mut().skip(i.saturating_add(1)) {
             if let Some((c, p, b)) = later
                 && *c == comp
                 && *p == path
-                && let Some(theirs) = bodies.iter().position(|x| x == b).and_then(|k| copies.get(k))
+                && let Some(theirs) = bodies.iter().position(|x| x == b).and_then(|k| copied(b, k))
             {
                 (*c, *p, *b) = (theirs.2, theirs.3.clone(), theirs.1.clone());
             }
@@ -5966,6 +6067,11 @@ fn separate_placements(
         }
         done.push((name.clone(), copy.clone(), Vec3::new(world[3][0], world[3][1], world[3][2])));
         names.push(copy);
+    }
+    if let Some((name, worked)) = &worked
+        && let Some(lost) = super::newly_failing_features(s, worked).first()
+    {
+        return Err(cant_follow(cmd, name, &lost.feature, &lost.error));
     }
     let mut it = names.into_iter();
     let target = it.next().unwrap_or_else(|| target.to_string());

@@ -714,6 +714,11 @@ fn remap_sketch_link(
     Ok(())
 }
 
+/// [`remap_sketch_link`] for a link whose source is replaced by a copy.
+pub(crate) fn link_onto_copy(link: &mut solidcraft_sketch::Link, ids: &BTreeMap<u64, u64>, bodies: &BTreeMap<String, String>) -> crate::Result<()> {
+    remap_sketch_link(link, ids, bodies, FrozenFaces::none())
+}
+
 /// A link of a copied component's annotation plane, moved onto the copies of what it reads: `ids` maps the feature
 /// ids and `bodies` the body names to the copy's, and `faces` the faces of each body that an import stands in for. One
 /// that reads anything that was not copied is refused, and left as it was. Its placement is the caller's to move.

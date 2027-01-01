@@ -2269,6 +2269,95 @@ pub fn feature_face_anchor_targets(feature: &crate::Feature) -> Vec<(String, u64
     anchors.into_iter().map(|anchor| (anchor.target.body.clone(), anchor.target.origin_feature)).collect()
 }
 
+/// One placement of a part that is to place a copy of the part instead: what each thing of the part
+/// is in the copy.
+pub struct PlacementCopy<'a> {
+    /// The placement of the part, and that of its copy.
+    pub was: u64,
+    pub now: u64,
+    pub features: &'a std::collections::BTreeMap<u64, u64>,
+    pub components: &'a std::collections::BTreeMap<u64, u64>,
+    pub bodies: &'a std::collections::BTreeMap<String, String>,
+}
+
+impl PlacementCopy<'_> {
+    /// Whether `path` goes through the placement. One that goes on to a part inside it is refused.
+    fn holds(&self, path: &[u64]) -> Result<bool> {
+        match path {
+            [only] => Ok(*only == self.was),
+            _ if path.contains(&self.was) => Err(DocError::Invalid("it is on a component inside that placement".into())),
+            _ => Ok(false),
+        }
+    }
+
+    fn body(&self, name: &str) -> Result<String> {
+        self.bodies.get(name).cloned().ok_or_else(|| DocError::Invalid(format!("the copy has no body for `{name}`")))
+    }
+}
+
+impl Feature {
+    /// Moves what this feature takes from a placement onto the copy that replaces it: the faces its
+    /// planes lie on, what its sketch projects, and the bodies it patterns or mirrors. What it takes
+    /// from any other placement of the part stays. Returns whether it took anything from it.
+    pub fn follow_placement_copy(&mut self, copy: &PlacementCopy<'_>) -> Result<bool> {
+        use crate::walk::{GeoItemMut, Walk};
+        let mut targets = Vec::new();
+        self.kind.walk_geometry_mut(&mut |g| match g {
+            GeoItemMut::Plane(p) => collect_plane_anchors_mut(p, 0, &mut targets),
+            GeoItemMut::Construct(g) => collect_geo_anchors_mut(g, 0, &mut targets),
+            _ => {}
+        });
+        let mut followed = false;
+        for (name, anchor) in targets {
+            if !copy.holds(&anchor.path)? {
+                continue;
+            }
+            copy.body(&anchor.target.body)?;
+            anchor.remap_target(copy.features, copy.bodies)?;
+            if let Some(name) = name {
+                *name = crate::remap_topology(name, copy.features, copy.bodies);
+            }
+            anchor.component = copy.components.get(&anchor.component).copied().unwrap_or(anchor.component);
+            anchor.path = vec![copy.now];
+            followed = true;
+        }
+        match &mut self.kind {
+            FeatureKind::Sketch { plane, sketch } => {
+                let on_copy = plane_face_anchor(plane).is_some_and(|anchor| anchor.path == [copy.now]);
+                for link in &mut sketch.links {
+                    let from = match &link.placement {
+                        Some(placement) => copy.holds(&placement.source)?,
+                        // The outline of the face the sketch lies on.
+                        None => link.auto_face && on_copy,
+                    };
+                    if !from {
+                        continue;
+                    }
+                    for body in link.source.bodies() {
+                        copy.body(body)?;
+                    }
+                    crate::clipboard::link_onto_copy(link, copy.features, copy.bodies)?;
+                    if let Some(placement) = &mut link.placement {
+                        placement.source = vec![copy.now];
+                    }
+                    followed = true;
+                }
+            }
+            FeatureKind::Pattern { bodies, placements, .. } | FeatureKind::Mirror { bodies, placements, .. } => {
+                for (body, path) in bodies.iter_mut().zip(placements) {
+                    if copy.holds(path)? {
+                        body.0 = copy.body(&body.0)?;
+                        *path = vec![copy.now];
+                        followed = true;
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(followed)
+    }
+}
+
 /// All body names referenced by exact face attachments (`PlaneRef::Face { anchor: Some(..), .. }`)
 /// on `feature`.
 pub fn feature_face_anchor_bodies(feature: &crate::Feature) -> Vec<String> {
