@@ -6631,6 +6631,62 @@ fn capture_position_leaves_a_part_in_place_in_an_inch_design() {
     }
 }
 
+/// A formula whose bare number makes no difference now is recorded as numbers too: in
+/// `max(Gap, 6)` the move read 6 mm and the timeline reads 6 in, which shows once `Gap` is small.
+#[test]
+fn capture_position_records_numbers_where_a_formula_would_read_differently_later() {
+    let mut s = Session::default();
+    let part = part_in_an_inch_design(&mut s, 0);
+    run(&mut s, "parameters.change", json!({"name": "Gap", "expression": "10 in"}));
+    run(&mut s, "occurrence.move", json!({"occurrence": part, "translate": ["max(Gap, 6)", 0, 0], "capture": false}));
+    run(&mut s, "component.capture_position", json!({}));
+    assert_left_side(&s, &[part], 254.0, "captured");
+    run(&mut s, "parameters.change", json!({"name": "Gap", "expression": "0.1 in"}));
+    assert_left_side(&s, &[part], 254.0, "Gap = 0.1 in");
+}
+
+/// Parts in each other, each moved in the design's frame by a formula that can't be written alike
+/// for the move and the timeline (6 mm and 6 in): all three stay where they stand.
+#[test]
+fn capture_position_leaves_nested_parts_in_place_in_an_inch_design() {
+    let mut s = Session::default();
+    run(&mut s, "document.units", json!({"units": "in"}));
+    run(&mut s, "parameters.add", json!({"name": "Gap", "expression": "1 in"}));
+    let (mut holder, mut path, mut paths) = (0, Vec::new(), Vec::new());
+    for name in ["Outer", "Middle", "Inner"] {
+        let part = run(&mut s, "component.create", json!({"name": name, "parent": holder, "activate": false, "grounded": false}));
+        holder = part["component"].as_u64().unwrap();
+        path.push(part["occurrence"].as_u64().unwrap());
+        paths.push(path.clone());
+    }
+    let e = "max(Gap / 5, 6)";
+    for (path, mut step) in paths.iter().zip([
+        json!({"translate": [e, 0, 0]}),
+        json!({"origin": [e, 0, 0], "axis": [0, 0, 1], "angle": "90 deg"}),
+        json!({"origin": [e, 0, 0], "axis": [0, 1, 0], "angle": "90 deg"}),
+    ]) {
+        step["occurrence"] = json!(path[path.len() - 1]);
+        step["path"] = json!(path);
+        step["space"] = json!("world");
+        step["capture"] = json!(false);
+        run(&mut s, "occurrence.move", step);
+    }
+    let world = |s: &Session| -> Vec<solidcraft_doc::Mat> { paths.iter().map(|path| s.occurrence_placement(path).unwrap().world).collect() };
+    let before = world(&s);
+    near(&json!(before[0][3][0]), 6.0);
+    run(&mut s, "component.capture_position", json!({}));
+    let mut reopened = Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap());
+    reopened.refresh();
+    for (what, after) in [("captured", world(&s)), ("reopened", world(&reopened))] {
+        for (i, (after, before)) in after.iter().zip(&before).enumerate() {
+            assert!(
+                after.iter().flatten().zip(before.iter().flatten()).all(|(a, b)| (a - b).abs() < 1e-6),
+                "{what}, part {i}: {after:?}, not {before:?}"
+            );
+        }
+    }
+}
+
 /// #42919: a move that joins a step already in the timeline starts from where the timeline puts
 /// the part: `Gap + 1` is 50.8 mm there, and 10 mm on is 60.8.
 #[test]
