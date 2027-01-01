@@ -2602,26 +2602,33 @@ fn a_twin_with_a_name_the_dialogs_section_had_is_not_taken_for_it() {
 }
 
 /// The dialog's section saved again, which gave it an id, then renamed and deleted, and the twin has its old
-/// name: Save says that the section changed, and the twin stays.
+/// name: Save says that the section changed, and the twin stays. So too with the save undone and redone.
 #[test]
 fn a_dialog_on_a_section_saved_again_and_deleted_spares_the_twin_with_its_name() {
-    let mut h = one_of_two_alike_open(true);
-    type_into(&mut h, "Name", "Cut");
-    click(&mut h, "dialog:action:save_section");
-    h.frames(3);
-    assert_ne!(h.app.session.doc.saved_sections[0].id, 0, "saved again, it has an id");
-    rename_in_browser(&mut h, "Cut", "New");
-    rename_in_browser(&mut h, "Twin", "Cut");
-    crate::browser::delete_saved_section(&mut h.app, "New");
-    h.frames(3);
-    let before = h.app.session.doc.saved_sections.clone();
-    assert_eq!(saved_names(&h), [("Cut".to_string(), 1)]);
-    set_offset(&mut h, "4 mm");
-    h.frames(2);
-    h.step(&json!({"widget":"Save"})).unwrap();
-    h.frames(3);
-    assert_eq!(h.app.session.doc.saved_sections, before);
-    assert!(h.app.dialog.is_some(), "the dialog stays open");
+    let cases: [&[&str]; 2] = [&[], &["edit.undo", "edit.redo"]];
+    for steps in cases {
+        let mut h = one_of_two_alike_open(true);
+        type_into(&mut h, "Name", "Cut");
+        click(&mut h, "dialog:action:save_section");
+        h.frames(3);
+        for step in steps {
+            h.app.run(step, json!({})).unwrap();
+            h.frames(3);
+        }
+        assert_ne!(h.app.session.doc.saved_sections[0].id, 0, "saved again, it has an id");
+        rename_in_browser(&mut h, "Cut", "New");
+        rename_in_browser(&mut h, "Twin", "Cut");
+        crate::browser::delete_saved_section(&mut h.app, "New");
+        h.frames(3);
+        let before = h.app.session.doc.saved_sections.clone();
+        assert_eq!(saved_names(&h), [("Cut".to_string(), 1)]);
+        set_offset(&mut h, "4 mm");
+        h.frames(2);
+        h.step(&json!({"widget":"Save"})).unwrap();
+        h.frames(3);
+        assert_eq!(h.app.session.doc.saved_sections, before, "{steps:?}");
+        assert!(h.app.dialog.is_some(), "the dialog stays open, {steps:?}");
+    }
 }
 
 /// A section that has no id saved again in the dialog's list, which gives it one: it stays the one the
