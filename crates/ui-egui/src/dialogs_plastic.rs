@@ -142,13 +142,31 @@ pub fn start(app: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
 pub fn hook_dirs(n: Vec3) -> Vec<(String, Vec3)> {
     let u = [Vec3::X, Vec3::Y, Vec3::Z].into_iter().filter_map(|a| (a - n * a.dot(n)).normalized()).next().unwrap_or_else(|| n.any_perp());
     let v = n.cross(u);
-    [u, -u, v, -v].into_iter().map(|d| (axis_name(d), d)).collect()
+    named([u, -u, v, -v]).collect()
 }
 
-/// The world axis `d` runs along most, with its sign.
-fn axis_name(d: Vec3) -> String {
-    let (axis, c) = [("X", d.x), ("Y", d.y), ("Z", d.z)].into_iter().max_by(|a, b| a.1.abs().total_cmp(&b.1.abs())).unwrap_or(("X", 0.0));
-    format!("{}{axis}", if c < 0.0 { "−" } else { "+" })
+/// Each of two directions square to each other and their opposites, `[u, -u, v, -v]`, with the world axis
+/// it runs along most and its sign. On a turned part both can run along the same one: the one that runs
+/// less along it is named after the next axis, so no two have the same name.
+fn named(dirs: [Vec3; 4]) -> impl Iterator<Item = (String, Vec3)> {
+    let along = |d: Vec3, axis: char| match axis {
+        'X' => d.x,
+        'Y' => d.y,
+        _ => d.z,
+    };
+    let most = |d: Vec3, but: Option<char>| {
+        ['X', 'Y', 'Z'].into_iter().filter(|i| Some(*i) != but).max_by(|a, b| along(d, *a).abs().total_cmp(&along(d, *b).abs())).unwrap_or('X')
+    };
+    let [u, _, v, _] = dirs;
+    let (mut a, mut b) = (most(u, None), most(v, None));
+    if a == b {
+        if along(u, a).abs() < along(v, b).abs() {
+            a = most(u, Some(b));
+        } else {
+            b = most(v, Some(a));
+        }
+    }
+    dirs.into_iter().zip([a, a, b, b]).map(move |(d, i)| (format!("{}{}", if along(d, i) < 0.0 { "−" } else { "+" }, i), d))
 }
 
 /// [`hook_dirs`] for the face picked in `inputs`, in the order an edited feature's catch is counted in:
@@ -160,7 +178,10 @@ pub(crate) fn hook_dirs_on(app: &SolveApp, extra: &Map<String, Value>, inputs: &
         _ => None,
     };
     match frame.and_then(|m| Some((m, solidcraft_engine::doc::mat_inverse(&m)?))) {
-        Some((m, back)) => hook_dirs(apply_vector(&back, n)).into_iter().map(|(_, d)| apply_vector(&m, d)).map(|d| (axis_name(d), d)).collect(),
+        Some((m, back)) => match hook_dirs(apply_vector(&back, n))[..] {
+            [(_, a), (_, b), (_, c), (_, d)] => named([a, b, c, d].map(|d| apply_vector(&m, d))).collect(),
+            _ => hook_dirs(n),
+        },
         None => hook_dirs(n),
     }
 }
