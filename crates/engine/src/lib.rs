@@ -5992,8 +5992,8 @@ impl Session {
     /// reads a value the drag changed would be taken as built when the drag ends.
     pub(crate) fn keep_results(&mut self, keep: usize) {
         match self.held_design() {
-            Some(held) => {
-                self.model.refingerprint_shared(&held, 0);
+            Some(_) => {
+                self.model.refingerprint_shared(&self.doc, 0);
                 // The held design is dropped here, and another may get its address.
                 self.model.forget_fingerprints();
             }
