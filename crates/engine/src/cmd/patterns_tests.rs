@@ -19070,7 +19070,11 @@ fn an_axis_or_plane_with_a_key_it_does_not_have_is_refused() {
     }
     // What a plane is read back as can be given again, its normal with it.
     let cut = run(&mut s, "inspect.section", json!({"plane": {"origin": [2, 0, 0], "normal": [1, 0, 0]}}));
-    let again = run(&mut s, "inspect.section", json!({"plane": cut["planes"][0]}));
+    let mut listed = cut["planes"][0].clone();
+    // A section that follows a plane lists these two as well.
+    listed["reference"] = json!("Mid");
+    listed["stale"] = json!(false);
+    let again = run(&mut s, "inspect.section", json!({"plane": listed}));
     assert_eq!(again["planes"][0]["origin"], cut["planes"][0]["origin"], "{again}");
     run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, 30], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0], "normal": [0, 0, 1]}}));
 }
