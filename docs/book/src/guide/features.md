@@ -606,8 +606,8 @@ back into the part from the face where the hole comes out of the bodies it cuts 
 through two plates with a gap, it is on the second plate's far face. Where that face is the floor of
 a groove narrower than the hole (by more than a few hundredths of its width), the seat also opens
 through the groove's sides, unless one is higher than the seat is deep, hangs over air within the seat
-(a plate across the groove) or, at the hole's wall, is more than twice as high as the other. Two walls in a corner that the hole cuts into count as sides. A wall
-on one side of the hole stays whole, and so does another body. Each copy of a patterned hole
+(a plate across the groove) or, at the hole's wall, is more than twice as high as the other. Two walls
+in a corner that the hole cuts into count as sides. A wall on one side of the hole stays whole, and so does another body. Each copy of a patterned hole
 has its seat on its own far face, and a copy that misses the part is only a miss. Scripts use
 `far: {type: "countersink", cs_diameter, cs_angle}`, `far: {type: "counterbore", cb_diameter, cb_depth}`
 or `far: "same"` (the hole's own counterbore or countersink) on `solid.hole`.

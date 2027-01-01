@@ -26472,22 +26472,24 @@ fn hole_last_exit(st: &ModelState, position: &Vec3, dir: Vec3, reach: f64, cut: 
 /// `plane`'s normal points to: a face of it other than that cut (within `slack` of `plane`) is turned
 /// back towards `plane`. `None` where the kernel proves neither.
 fn hangs_over(lump: &Body, plane: &Plane, slack: f64) -> Option<bool> {
-    // Walls square to `plane` are proved to a little past a quarter turn.
+    use kernel::pull_side::{NormalsPast, Pull};
+    // A wall square to `plane` is at a quarter turn but for rounding.
     const ROUNDING: f64 = 1e-3;
     let (o, n) = (plane.origin, plane.normal());
+    let mut faces = Vec::new();
     for face in 0..lump.face_count() {
-        if lump.face_square_level(face, n, o).ok()?.is_some_and(|at| at.level.abs() <= slack) {
-            continue;
-        }
-        let [least, most] = lump.face_normal_angle_interval(face, n).ok()??;
-        if least > std::f64::consts::FRAC_PI_2 + ROUNDING {
-            return Some(true);
-        }
-        if most > std::f64::consts::FRAC_PI_2 + ROUNDING {
-            return None;
+        if lump.face_square_level(face, n, o).ok()?.is_none_or(|at| at.level.abs() > slack) {
+            faces.push(face);
         }
     }
-    Some(false)
+    // Not `Body::face_normal_angle_interval`: of a round wall square to `plane` that proves up to a
+    // degree more than a quarter turn.
+    let pull = Pull { origin: o, direction: n, on_plane: slack };
+    let past = kernel::normals_past(lump, &faces, &pull, std::f64::consts::FRAC_PI_2 + ROUNDING).ok()?;
+    if past.iter().any(|p| matches!(p, NormalsPast::Somewhere { .. })) {
+        return Some(true);
+    }
+    (past.len() == faces.len() && past.iter().all(|p| matches!(p, NormalsPast::Nowhere))).then_some(false)
 }
 
 /// How deep a far-side seat cuts into the material on a hole of radius `r`.
