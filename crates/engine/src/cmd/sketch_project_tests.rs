@@ -224,6 +224,68 @@ fn pasted_sketch_reference_uses_a_sources_pending_placement() {
     assert!(point.dist(cad_values::Vec3::new(9., 3., 0.)) < 1e-6, "{point:?}");
 }
 
+/// A sketch of component Other being edited, beside a part with a rod, a construction point and a
+/// sketched line, moved by 60 in y with the move not captured: the session and the sketch.
+fn beside_a_part_with_a_pending_move() -> (Session, u64) {
+    let mut s = Session::default();
+    run(&mut s, "component.create", json!({"name": "Part", "grounded": false}));
+    let rod = json!({"diameter": 10, "height": 10, "base": [50, 10, 0], "operation": "new", "body_name": "Rod"});
+    run(&mut s, "solid.cylinder", rod);
+    run(&mut s, "construct.point.vertex", json!({"point": {"point": [30, 10, 0]}, "name": "Mark"}));
+    run(&mut s, "sketch.create", json!({"plane": "XZ", "name": "Source"}));
+    // Up in this plane is -z: the line runs at z = 5, in front of the rod.
+    run(&mut s, "sketch.line", json!({"points": [[40, -5], [60, -5]]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "component.activate", json!({"component": "root"}));
+    run(&mut s, "component.create", json!({"name": "Other", "grounded": false}));
+    run(&mut s, "component.activate", json!({"component": "root"}));
+    run(&mut s, "occurrence.move", json!({"occurrence": "Part:1", "translate": [0, 60, 0], "capture": false}));
+    run(&mut s, "component.activate", json!({"component": "Other"}));
+    let sketch = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Drawn"}))["sketch"].as_u64().unwrap();
+    (s, sketch)
+}
+
+/// A line of a part's sketch projected onto its rod stays on the front of the rod when the sketch is
+/// edited further, with the part's move not captured (#45727): the move was counted twice, and the
+/// line was projected from behind.
+#[test]
+fn a_curve_projected_onto_a_part_with_a_pending_move_stays_in_front_through_an_edit() {
+    let (mut s, sketch) = beside_a_part_with_a_pending_move();
+    let onto = json!({"face": [50, 65, 5], "curves": [{"sketch": "Source", "curve": "l1"}], "direction": "curve"});
+    run(&mut s, "sketch.project_to_surface", onto);
+    let check = |s: &Session, what: &str| {
+        let sk = s.doc.sketch(sketch).unwrap();
+        assert!(sk.links.iter().all(|l| !l.lost), "{what}");
+        let ys: Vec<f64> = sk.wires.iter().flat_map(|w| w.pts.iter().map(|p| p.y)).collect();
+        assert!(ys.len() > 2 && ys.iter().all(|y| (64.99..70.01).contains(y)), "{what}: {ys:?}");
+    };
+    check(&s, "as drawn");
+    for y in [200, 220] {
+        run(&mut s, "sketch.line", json!({"points": [[200, y], [210, y]]}));
+        check(&s, "after an edit");
+    }
+}
+
+/// A construction point linked from a part whose move is not captured stays where the part is shown
+/// when the sketch is edited further (#45727): it went back to where the part was.
+#[test]
+fn a_construction_point_of_a_part_with_a_pending_move_stays_where_it_is_shown_through_an_edit() {
+    let (mut s, sketch) = beside_a_part_with_a_pending_move();
+    let r = run(&mut s, "sketch.project", json!({"refs": [{"point": "Mark"}]}));
+    let point = r["links"][0]["points"][0].as_str().unwrap().to_string();
+    let check = |s: &Session, what: &str| {
+        let sk = s.doc.sketch(sketch).unwrap();
+        assert!(sk.links.iter().all(|l| !l.lost), "{what}");
+        let at = sk.points.iter().find(|p| p.id == point).unwrap().pos;
+        assert!((at.x - 30.0).abs() < 1e-6 && (at.y - 70.0).abs() < 1e-6, "{what}: {at:?}");
+    };
+    check(&s, "as drawn");
+    for y in [200, 220] {
+        run(&mut s, "sketch.line", json!({"points": [[200, y], [210, y]]}));
+        check(&s, "after an edit");
+    }
+}
+
 #[test]
 fn a_singly_placed_bodys_projections_keep_following_pending_moves() {
     for reference in [json!({"edge":[25,0,10]}), json!({"face":[25,5,10]}), json!({"vertex":[20,0,10]}), json!({})] {
