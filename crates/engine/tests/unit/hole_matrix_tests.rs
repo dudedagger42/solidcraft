@@ -1583,6 +1583,50 @@ fn a_far_seat_leaves_a_plate_past_a_thin_gap_whole() {
     }
 }
 
+/// #46040: other bodies that lie against the part like a groove's shoulders are not the part's own: they stay
+/// whole, on its flat far face and on low shoulders it has itself, which are opened.
+#[test]
+fn a_far_seat_leaves_bodies_lying_on_the_part_whole() {
+    let far = json!({"type": "counterbore", "cb_diameter": 10, "cb_depth": 3});
+    for shoulder in [0.0, 0.5] {
+        let mut s = crate::session();
+        if shoulder > 0.0 {
+            s = grooved_plate(3.0, shoulder);
+        } else {
+            run(&mut s, "solid.box", json!({"corner": [-15, 10, 0], "length": 30, "width": 6, "height": 20})).unwrap();
+        }
+        for x in [-15.0, 1.5] {
+            let strip = json!({"corner": [x, 9.0 - shoulder, 0], "length": 13.5, "width": 1, "height": 20, "operation": "new"});
+            run(&mut s, "solid.box", strip).unwrap();
+        }
+        let hole = json!({"position": [0, 16, 10], "direction": [0, -1, 0], "diameter": 4, "depth": 6, "far": far});
+        run(&mut s, "solid.hole", hole).unwrap();
+        for x in [-4.0, 4.0] {
+            assert!(solid_at(&s, Vec3::new(x, 9.5 - shoulder, 10.0)), "shoulders {shoulder}: the strip at x = {x}");
+            assert!(!solid_at(&s, Vec3::new(x, 10.2 - shoulder, 10.0)), "shoulders {shoulder}: the seat at x = {x}");
+        }
+    }
+}
+
+/// #46040: a wall on one side of the hole and a step a hundredth of a millimetre high on the other, or a face
+/// that turns into a slope there, are no two shoulders.
+#[test]
+fn a_far_seat_leaves_a_wall_opposite_a_low_step_whole() {
+    let far = json!({"type": "counterbore", "cb_diameter": 10, "cb_depth": 3});
+    for other in [json!([[15, 9.99], [1, 9.99], [1, 10]]), json!([[15, 8.6], [1, 10]])] {
+        let mut outline = json!([[-15, 8.5], [-15, 16], [15, 16]]);
+        outline.as_array_mut().unwrap().extend(other.as_array().unwrap().iter().cloned());
+        outline.as_array_mut().unwrap().extend([json!([-1, 10]), json!([-1, 8.5])]);
+        let mut s = crate::session();
+        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Step"})).unwrap();
+        run(&mut s, "sketch.line", json!({"points": outline, "closed": true})).unwrap();
+        run(&mut s, "solid.extrude", json!({"sketch": "Step", "distance": 20, "operation": "new"})).unwrap();
+        run(&mut s, "solid.hole", json!({"position": [0, 16, 10], "direction": [0, -1, 0], "diameter": 4, "far": far})).unwrap();
+        assert!(solid_at(&s, Vec3::new(-4.0, 9.0, 10.0)), "{other}: the wall");
+        assert!(!solid_at(&s, Vec3::new(4.0, 10.5, 10.0)), "{other}: the seat");
+    }
+}
+
 /// #46040: what is no shoulder in the bore's way out stays whole beside a far seat: a wall on
 /// one side of the hole, low or high, whether the bore touches it or not; the shoulders of a groove
 /// wider than the bore; and those of a narrow one that are higher than the seat is deep.

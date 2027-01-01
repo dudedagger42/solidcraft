@@ -6109,6 +6109,8 @@ fn fingerprint(doc: &Document, prev: u64, f: &Feature, vals: &BTreeMap<String, V
     if matches!(f.kind, FeatureKind::Hole { far: Some(_), .. }) {
         // Saved holes with a far seat, built before seats that meet were refused, are checked once.
         "hole-seats-meet".hash(&mut h);
+        // Those over a groove narrower than the hole, shut in behind its shoulders (#46040), rebuild once.
+        "far-seat-narrow-groove-46040".hash(&mut h);
     }
     if matches!(f.kind, FeatureKind::SurfaceBlend { .. }) && !(doc.occurrences.is_empty() && doc.body_offsets.is_empty()) {
         // Saved blends in a design with placed components found a rim on a body of another, moved
@@ -26520,12 +26522,13 @@ fn separate_lumps(body: Body) -> Option<Vec<Body>> {
 /// one is higher than the seat is deep (`depth`) anywhere within the seat: a wall stands on it, or it
 /// runs up into one, and the seat would only bite into that wall's foot. Two low walls that meet in a
 /// corner close beside the hole count as shoulders, as they leave less than half of the rim clear.
-/// What rises no higher than that face itself does within the bore is that face, not a shoulder, and
-/// what stands past a gap, however thin, is another part of the way. `None` too when none of it is
-/// higher than that face rises within the seat (`face_rise`): the bore then comes out of that one
-/// curved face, which the seat clears already, and where the kernel cannot tell. A groove narrower
-/// than the bore by a few hundredths of it or less may fall between the lines asked, and is then left
-/// as one as wide as the bore is.
+/// Shoulders are the same body as that face and go on from it without a gap, however thin: another
+/// body, touching or not, is another part of the way. What rises no higher than that face itself does
+/// within the bore is that face, and what is lower than half the highest of them is a step beside a
+/// wall. `None` too when none is higher than that face rises within the seat (`face_rise`): of one
+/// curved face the seat is clear already, and a floor as steep as that keeps its shoulders. So too
+/// where the kernel cannot tell. A groove narrower than the bore by a few hundredths of it or less may
+/// fall between the lines asked, and is then left as one as wide as the bore is.
 fn seat_mouth(st: &ModelState, exit: &Plane, face_rise: f64, r: f64, wide: f64, depth: f64, cut: &[String]) -> Option<SeatMouth> {
     const RAYS: usize = 32;
     use solidcraft_feature_holes::{
@@ -26537,45 +26540,41 @@ fn seat_mouth(st: &ModelState, exit: &Plane, face_rise: f64, r: f64, wide: f64, 
     // As [`hole_last_exit`]: far enough from a face to be off it.
     let tolerance = st.bodies.iter().filter(cuts).map(|b| b.body.tolerance()).fold(0.0, f64::max);
     let probe = (hole_axis_size(st, &o, n) * 1e-5).max(1e-5).max(tolerance * 4.0);
-    // A body wholly below the face, as the part is as a rule, has nothing past it.
-    let past = |b: &&ModelBody| !more::exact_box(&b.body).is_some_and(|bb| box_all_corners_below(bb.min, bb.max, o, n, probe));
-    if !st.bodies.iter().filter(cuts).any(|b| past(&b)) {
+    let back = 2.0 * probe;
+    // The body the hole comes out of. Wholly below the face, as it is as a rule, it has nothing past it.
+    let holds = |b: &ModelBody, p: Vec3| b.body.classify_point(p).is_ok_and(|c| c == kernel::PointClass::Inside);
+    let part = &st.bodies.iter().filter(cuts).find(|b| holds(b, offset_point(o, n, -back)))?.body;
+    if more::exact_box(part).is_some_and(|bb| box_all_corners_below(bb.min, bb.max, o, n, probe)) {
         return None;
     }
-    // All of them from here on: the way out starts in the part, whichever body holds it there.
-    let bodies: Vec<&ModelBody> = st.bodies.iter().filter(cuts).collect();
-    let classes = |p: Vec3| bodies.iter().filter(|b| may_hold(b, p)).map(|b| b.body.classify_point(p)).collect::<kernel::Result<Vec<_>>>();
-    let inside = |p: Vec3| classes(p).is_ok_and(|c| c.contains(&kernel::PointClass::Inside));
-    let outside = |p: Vec3| classes(p).is_ok_and(|c| c.iter().all(|c| *c == kernel::PointClass::Outside));
+    let is = |p: Vec3, class: kernel::PointClass| part.classify_point(p).is_ok_and(|c| c == class);
     let bore_rise = entry_face_rise(st, &o, exit, r);
-    // How far past the floor the material at `p` goes on without a gap, from just before the floor;
-    // 0 where there is none.
+    // How far past the floor the body goes on at `p` without a gap, from just before the floor; 0
+    // where it is not there.
     let runs_on = |p: Vec3| -> Option<f64> {
-        let back = 2.0 * probe;
         let from = offset_point(p, n, -back);
-        if !inside(from) {
+        if !is(from, kernel::PointClass::Inside) {
             return Some(0.0);
         }
-        let mut hits = Vec::new();
-        for b in &bodies {
-            hits.extend(b.body.face_hits_by_ray([from.x, from.y, from.z], [n.x, n.y, n.z]).ok()?.into_iter().map(|h| h.distance - back));
-        }
+        let mut hits: Vec<f64> =
+            part.face_hits_by_ray([from.x, from.y, from.z], [n.x, n.y, n.z]).ok()?.into_iter().map(|h| h.distance - back).collect();
         hits.sort_by(f64::total_cmp);
         // A gap ends where the next face is, which may be nearer than `probe`.
         let nexts = hits.iter().copied().skip(1).chain(std::iter::once(f64::INFINITY));
-        hits.iter().copied().zip(nexts).find(|(t, next)| outside(offset_point(p, n, t + probe.min((next - t) / 2.0)))).map(|(t, _)| t)
+        let leaves = |(t, next): &(f64, f64)| is(offset_point(p, n, t + probe.min((next - t) / 2.0)), kernel::PointClass::Outside);
+        hits.iter().copied().zip(nexts).find(leaves).map(|(t, _)| t)
     };
     // Just inside the bore's wall: a groove as wide as the bore or wider has no shoulder there.
     let ring: Vec<Vec3> = ray_sample_ring([o.x, o.y, o.z], [n.x, n.y, n.z], r, 0.98, RAYS).into_iter().map(Vec3::from).collect();
     let heights = ring.iter().map(|p| runs_on(*p)).collect::<Option<Vec<f64>>>()?;
-    let held: Vec<bool> = heights.iter().map(|t| *t > bore_rise + probe).collect();
+    let highest = heights.iter().copied().fold(0.0, f64::max);
+    let held: Vec<bool> = heights.iter().map(|t| *t > bore_rise + probe && *t >= highest / 2.0).collect();
     // No half of the ring is without shoulder. A hole beside one wall, or centred on its foot, has it
     // on one half at most.
     let half = RAYS / 2;
     if (0..RAYS).any(|k| (0..half).all(|i| !held.get((k + i) % RAYS).copied().unwrap_or(false))) {
         return None;
     }
-    let highest = heights.iter().copied().fold(0.0, f64::max);
     if !(highest > face_rise + probe && highest <= depth + probe) {
         return None;
     }
@@ -26585,14 +26584,11 @@ fn seat_mouth(st: &ModelState, exit: &Plane, face_rise: f64, r: f64, wide: f64, 
     // here and not of what the run-on finds: where the floor rises from the axis, that takes them for
     // the floor's own face and does not tell of them, nor of a wall that stands on the rising floor.
     let disc = Region2 { outer: Loop2::circle_from(Vec2::ZERO, wide, 0.0), holes: vec![] };
-    let column = kernel::extrude(exit, &[disc], 0.0, depth * 1.25).ok()?.pop()?;
+    let column = kernel::extrude(exit, &[disc], 0.0, depth + (depth * 0.25).max(4.0 * probe)).ok()?.pop()?;
     let frame = hole_frame(o, n, exit.x);
-    for b in bodies.iter().filter(|b| past(b)) {
-        let Some(piece) = kernel::boolean(&b.body, &column, BoolOp::Intersect).ok()? else { continue };
-        for lump in separate_lumps(piece)? {
-            if mouth.holds(&lump)? || lump.classify_point(o).ok()? != kernel::PointClass::Outside {
-                mouth.rise = mouth.rise.max(kernel::transform_matrix(&lump, frame).and_then(|t| t.exact_bounds()).ok()?.max.z);
-            }
+    for lump in separate_lumps(kernel::boolean(part, &column, BoolOp::Intersect).ok()??)? {
+        if mouth.holds(&lump)? || lump.classify_point(o).ok()? != kernel::PointClass::Outside {
+            mouth.rise = mouth.rise.max(kernel::transform_matrix(&lump, frame).and_then(|t| t.exact_bounds()).ok()?.max.z);
         }
     }
     (mouth.rise <= depth + probe).then_some(mouth)
