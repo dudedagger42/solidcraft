@@ -158,6 +158,14 @@ fn a_solved_box_shows_its_stress_in_the_view() {
     let (then, now) = (apart(plain[0], plain[1]), apart(coloured[0], coloured[1]));
     assert!(now > then + 60, "the held end is stressed, the pressed one is not: {then}, then {now}");
 
+    // The pressed face selected: the colours stay on it.
+    let shown = colours_at(&h, &after, [pressed]);
+    let index = mesh.triangles.iter().position(|t| mesh.normals[t[0] as usize].x > 0.9).map(|on| mesh.tri_face[on] as usize).unwrap();
+    h.app.session.selection = vec![Sel::Face { body: "Bar".into(), index, point: pressed }];
+    let selected = picture(&mut gpu, &mut h, "2b-selected");
+    assert!(apart(colours_at(&h, &selected, [pressed])[0], shown[0]) < 10, "no fill over the result");
+    h.app.session.selection.clear();
+
     // The results' tab came up by itself. The colours go and come back, and the highest place is marked.
     click(&mut gpu, &mut h, "fieldcraft:colours");
     let bare = picture(&mut gpu, &mut h, "3-no-colours");
@@ -331,6 +339,138 @@ fn the_panel_adds_and_removes_rows() {
     h.app.fieldcraft.panel.pick(solidcraft_fieldcraft::find("vibration").unwrap());
     h.frames(1);
     assert_eq!(setup(&h, "supports"), json!([{"kind": "fixed", "faces": [faces[0]]}]));
+}
+
+/// A face that has its place is never taken a second time, whichever way another field is activated:
+/// the face picked last is still selected then. The view shows the faces of the row that is active.
+#[test]
+fn another_field_never_takes_the_face_just_picked() {
+    crate::i18n::install();
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    h.app.run("solid.box", json!({"length": 100, "width": 20, "height": 20, "body_name": "Bar"})).unwrap();
+    crate::workspace::enter(&mut h.app, ID).unwrap();
+    h.frames(3);
+    let press = |h: &mut Harness, target: &str| {
+        h.step(&json!({"click": {"handle": target}})).unwrap();
+        h.frames(2);
+    };
+    let select = |h: &mut Harness, index: usize| {
+        h.app.session.selection = vec![Sel::Face { body: "Bar".into(), index, point: Vec3::ZERO }];
+        h.frames(2);
+    };
+    let ribbon = |h: &mut Harness, id: &str| {
+        let ctx = h.ctx.clone();
+        (ribbon::WINDOW.press)(&mut h.app, id, &ctx);
+        h.frames(2);
+    };
+    let selected = |h: &Harness| -> Vec<usize> {
+        h.app.session.selection.iter().filter_map(|sel| if let Sel::Face { index, .. } = sel { Some(*index) } else { None }).collect()
+    };
+    // How many faces each row of a list has.
+    let counts = |h: &Harness, key: &str| -> Vec<usize> {
+        let rows = h.app.fieldcraft.panel.study().unwrap().setup.get(key).and_then(Value::as_array).cloned().unwrap_or_default();
+        rows.iter().map(|row| row["faces"].as_array().map_or(0, Vec::len)).collect()
+    };
+
+    press(&mut h, "fieldcraft:setup:supports");
+    select(&mut h, 0);
+    assert_eq!((counts(&h, "supports"), selected(&h)), (vec![1], vec![0]));
+    // The load's field, with the held face still selected: it waits, and nothing is selected.
+    press(&mut h, "fieldcraft:setup:loads");
+    assert_eq!((counts(&h, "loads"), selected(&h)), (vec![], vec![]));
+    // That face clicked all the same: it stays where it is, and the panel says so.
+    select(&mut h, 0);
+    assert_eq!((counts(&h, "supports"), counts(&h, "loads"), selected(&h)), (vec![1], vec![], vec![]));
+    assert!(h.widget("That face is already in Fixed 1. Click another one.").is_some());
+    select(&mut h, 1);
+    assert_eq!((counts(&h, "loads"), selected(&h)), (vec![1], vec![1]));
+    assert!(h.widget("That face is already in Fixed 1. Click another one.").is_none());
+
+    // By the ribbon and by both lists' buttons, with the loaded face selected.
+    for (way, by_ribbon) in
+        [("fieldcraft:face:supports", true), ("fieldcraft:face:loads", true), ("fieldcraft:add:supports", false), ("fieldcraft:add:loads", false)]
+    {
+        h.app.session.selection = vec![Sel::Face { body: "Bar".into(), index: 1, point: Vec3::ZERO }];
+        if by_ribbon {
+            ribbon(&mut h, way)
+        } else {
+            press(&mut h, way)
+        }
+        assert_eq!((counts(&h, "supports"), counts(&h, "loads"), selected(&h)), (vec![1], vec![1], vec![]), "{way}");
+        // The row that waits is folded, or the next round would end waiting.
+        let row = if way.ends_with("supports") { "fieldcraft:row:supports:1" } else { "fieldcraft:row:loads:1" };
+        press(&mut h, row);
+    }
+
+    // Another face for a row: the view shows those it has. Opening a row shows its own, or waits.
+    press(&mut h, "fieldcraft:row:supports:0");
+    press(&mut h, "fieldcraft:add-face:supports:0");
+    assert_eq!(selected(&h), [0]);
+    select(&mut h, 1);
+    assert_eq!((counts(&h, "supports"), selected(&h)), (vec![1], vec![0]));
+    select(&mut h, 2);
+    assert_eq!((counts(&h, "supports"), selected(&h)), (vec![2], vec![0, 2]));
+    press(&mut h, "fieldcraft:row:loads:0");
+    assert_eq!(selected(&h), [1]);
+    press(&mut h, "fieldcraft:setup:loads:remove");
+    press(&mut h, "fieldcraft:row:supports:0");
+    press(&mut h, "fieldcraft:row:loads:0");
+    assert_eq!((counts(&h, "loads"), selected(&h)), (vec![0], vec![]));
+    select(&mut h, 3);
+    assert_eq!((counts(&h, "supports"), counts(&h, "loads")), (vec![2], vec![1]));
+}
+
+/// Faces picked, pointed at or lit from the panel are outlined while a result is shown, so its colours
+/// can be read there; without one they are filled as everywhere.
+#[test]
+fn a_picked_face_keeps_the_colours_of_the_result() {
+    crate::i18n::install();
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    h.app.run("solid.box", json!({"length": 100, "width": 20, "height": 20, "body_name": "Bar"})).unwrap();
+    crate::workspace::enter(&mut h.app, ID).unwrap();
+    h.frames(3);
+    let mesh = h.app.session.world_state().unwrap().body("Bar").unwrap().mesh();
+    let reading = |value| solidcraft_fieldcraft::Reading { value, at: [0.0; 3] };
+    let outcome = Arc::new(solidcraft_fieldcraft::Outcome {
+        body: "Bar".into(),
+        positions: mesh.positions.iter().map(|p| [p.x, p.y, p.z]).collect(),
+        triangles: mesh.triangles.clone(),
+        faces: mesh.tri_face.clone(),
+        fields: vec![solidcraft_fieldcraft::FieldValues {
+            id: "stress".into(),
+            title: "Stress [MPa]".into(),
+            unit: Some("MPa".into()),
+            values: mesh.positions.iter().map(|p| Some(p.x as f32)).collect(),
+            lowest: reading(0.0),
+            highest: reading(100.0),
+        }],
+        numbers: Vec::new(),
+        note: None,
+        warnings: Vec::new(),
+    });
+    h.app.viewport.hover = None;
+    let face = |index| Sel::Face { body: "Bar".into(), index, point: Vec3::ZERO };
+    let hit = crate::viewport::Hit::Face { body: "Bar".into(), index: 3, point: Vec3::ZERO };
+    // Whether what lights the picks up covers faces, and whether it draws lines.
+    let drawn = |h: &Harness| {
+        let feedback = crate::viewport::build_highlight(&h.app).merged();
+        (!feedback.tris.is_empty(), !feedback.lines.is_empty())
+    };
+    for shown in [false, true] {
+        h.app.fieldcraft.painted = shown.then(|| colours::Painted::new(&outcome, 0, &mesh));
+        assert_eq!(mode(&h.app).is_some(), shown);
+        for (selection, lit) in [(vec![face(1)], vec![]), (vec![face(1), face(2)], vec![]), (vec![], vec![face(1)])] {
+            (h.app.session.selection, h.app.fieldcraft.lit) = (selection, lit);
+            let (filled, lines) = drawn(&h);
+            assert!(filled != shown && (lines || !shown), "{:?}", h.app.session.selection);
+        }
+        (h.app.session.selection, h.app.fieldcraft.lit) = (Vec::new(), Vec::new());
+        h.app.viewport.hover = Some(hit.clone());
+        assert!(!shown || !drawn(&h).0, "the face under the pointer");
+        h.app.viewport.hover = None;
+    }
 }
 
 /// The ribbon's face buttons take the face selected in the view, and the browser that was hidden
