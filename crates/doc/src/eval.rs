@@ -22128,6 +22128,7 @@ fn measure_face(b: &ModelBody, body: usize, face: usize, p: Vec3, reach: f64) ->
 /// then face order: any face within `reach` of `p`, or with no `reach` the planar ones, however
 /// far. The surfaces are read first and only the faces that pass are measured, since a body of many
 /// faces has few of them (#46266).
+#[allow(dead_code)]
 fn nearest_face_through(st: &ModelState, p: Vec3, on: f64, reach: Option<f64>) -> Option<NearFace> {
     let mut best: Option<NearFace> = None;
     for (i, b) in st.bodies.iter().enumerate().filter(|(_, b)| !b.body.is_mesh()) {
@@ -22251,19 +22252,15 @@ pub fn hole_direction_at(st: &ModelState, p: Vec3, scope: &[String]) -> Option<V
     // round wall is a chord's depth from it, not on it, and must not give way to the plane of
     // a face it happens to lie in (the end of a partial revolve at the wall's middle).
     let reach = st.bodies.iter().map(crate::appearance::pick_tolerance).fold(CURVED_FACE_BAND, f64::max);
-    if let Some(through) = nearest_face_through(st, p, on, Some(reach)).or_else(|| nearest_face_through(st, p, on, None)) {
-        return Some(-face_through(st, p, through).1);
+    let near = hole_faces_near(st, p, f64::INFINITY, on, scope);
+    let mut faces = near.iter().map(|c| face_through(st, p, *c));
+    let first = faces.next();
+    if let Some((_, n, _, _)) =
+        first.into_iter().chain(faces).find(|(d, _, off, curved)| off.is_some_and(|o| o <= size * 1e-4) && (!*curved || *d <= reach))
+    {
+        return Some(-n);
     }
-    // No surface passes through `p`: the face nearest it, looked for further out step by step, so
-    // only the faces about as near as that one are measured, not every face within the reach.
-    let mut within = on;
-    while within < reach {
-        within = (within * 8.0).min(reach);
-        if let Some(nearest) = faces_near(st, p, within, &[]).first() {
-            return Some(-face_through(st, p, *nearest).1);
-        }
-    }
-    None
+    first.filter(|(d, _, _, _)| *d <= reach).map(|(_, n, _, _)| -n)
 }
 
 /// Whether a hole mirrors a direction that leaves its face: only a design saved before an
