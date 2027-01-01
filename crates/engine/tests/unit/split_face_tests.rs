@@ -1310,6 +1310,65 @@ fn a_colour_stays_on_its_side_of_a_split_line_on_the_seam_when_its_piece_is_spli
     }
 }
 
+/// Three rounds that meet at a corner of a box: a colour on one of them stays off the corner and the
+/// other two, one on the corner off all three, also when a slot cuts a round in two, when the rounds
+/// are of two fillets, and when the round had its colour before the others were there (#5859).
+#[test]
+fn a_colour_on_one_of_three_rounds_that_meet_stays_off_the_corner() {
+    let red = [255, 0, 0];
+    // Half way over a round of radius 5, and over the corner's ball.
+    let (over, ball) = (40.0 - 5.0 * (1.0 - 0.5f64.sqrt()), 40.0 - 5.0 * (1.0 - (1.0f64 / 3.0).sqrt()));
+    let rounds = [[over, over, 12.0], [20.0, over, over], [over, 5.0, over]];
+    let corner = [ball; 3];
+    let block = || {
+        let mut s = crate::session();
+        run(&mut s, "solid.box", json!({"length": 40, "width": 40, "height": 40, "body_name": "B"}));
+        run(&mut s, "solid.fillet", json!({"edges": [[40, 40, 20], [40, 20, 40], [20, 40, 40]], "radius": 5}));
+        s
+    };
+    for at in rounds.into_iter().chain([corner]) {
+        let mut s = block();
+        run(&mut s, "appearance.assign", json!({"body": "B", "faces": [at], "color": "#ff0000"}));
+        assert_eq!(coloured(&s, "B"), [(face_at(&s, "B", at).0, red)], "{at:?}");
+        let saved = s.model.saved(&s.doc).unwrap();
+        s.model = solidcraft_doc::Model::adopt(&s.doc, &saved).unwrap();
+        assert_eq!(coloured(&s, "B"), [(face_at(&s, "B", at).0, red)], "{at:?}, saved");
+        // A slot across the round along y, between 12 and 16.
+        run(&mut s, "solid.box", json!({"length": 60, "width": 4, "height": 10, "corner": [-5, 12, 33], "operation": "cut"}));
+        let on = coloured(&s, "B");
+        assert!(on.contains(&(face_at(&s, "B", at).0, red)), "{at:?}, cut: {on:?}");
+        for other in rounds.into_iter().chain([corner]).filter(|other| *other != at) {
+            assert!(!on.contains(&(face_at(&s, "B", other).0, red)), "{at:?}, cut: {other:?} in {on:?}");
+        }
+    }
+    // The round along y and the corner of a second fillet that runs on into the round along x.
+    for at in [rounds[1], rounds[2], corner] {
+        let mut s = crate::session();
+        run(&mut s, "solid.box", json!({"length": 40, "width": 40, "height": 40, "body_name": "B"}));
+        run(&mut s, "solid.fillet", json!({"edges": [[40, 40, 20]], "radius": 5}));
+        run(&mut s, "solid.fillet", json!({"edges": [[40, 20, 40]], "radius": 5}));
+        run(&mut s, "appearance.assign", json!({"body": "B", "faces": [at], "color": "#ff0000"}));
+        assert_eq!(coloured(&s, "B"), [(face_at(&s, "B", at).0, red)], "{at:?}, two fillets");
+    }
+    // A fillet of one edge, coloured, that gets the other two edges afterwards.
+    let mut s = crate::session();
+    run(&mut s, "solid.box", json!({"length": 40, "width": 40, "height": 40, "body_name": "B"}));
+    run(&mut s, "solid.fillet", json!({"edges": [[40, 20, 40]], "radius": 5, "name": "R"}));
+    run(&mut s, "appearance.assign", json!({"body": "B", "faces": [rounds[2]], "color": "#ff0000"}));
+    run(&mut s, "timeline.edit", json!({"feature": "R", "set": {"edges": [[40, 20, 40], [40, 40, 20], [20, 40, 40]]}}));
+    assert_eq!(coloured(&s, "B"), [(face_at(&s, "B", rounds[2]).0, red)], "edges added later");
+    // Each keeps its own colour, whichever came last.
+    let mut s = block();
+    let mut want = Vec::new();
+    for (at, colour) in rounds.into_iter().chain([corner]).zip([[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0]]) {
+        let [r, g, b] = colour;
+        run(&mut s, "appearance.assign", json!({"body": "B", "faces": [at], "color": format!("#{r:02x}{g:02x}{b:02x}")}));
+        want.push((face_at(&s, "B", at).0, colour));
+    }
+    want.sort();
+    assert_eq!(coloured(&s, "B"), want);
+}
+
 /// The faces of body `b` at 20 and -20 degrees on [`split_twice`]'s side, `x` along it: two faces,
 /// an eighth and a quarter of the side (radius 4, 11.5 long), so both split lines are there.
 fn beside_the_seam(s: &Session, b: &str, x: f64) -> [usize; 2] {

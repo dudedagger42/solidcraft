@@ -5002,12 +5002,18 @@ pub fn face_has_name(b: &ModelBody, index: usize, name: &str) -> bool {
 
 /// Whether a colour saved on the face named `name` is face `index`'s: as [`face_has_name`], but a
 /// numbered piece is that piece alone (see [`crate::history_names::matches_look`]), and a piece a
-/// split line along a seam parts from it is not it (see [`crate::history_names::parted_from`]).
+/// split line along a seam parts from it is not it (see [`crate::history_names::parted_from`]), nor
+/// is the corner a round runs into (see [`crate::history_names::drop_shared_corners`]).
 pub fn face_has_look(b: &ModelBody, index: usize, name: &str) -> bool {
     if !face_answers_to(b, index, name, crate::history_names::matches_look) {
         return false;
     }
     let names = naming::names(b);
+    let mut found: Vec<usize> = (0..names.faces.len()).filter(|&i| face_answers_to(b, i, name, crate::history_names::matches_look)).collect();
+    crate::history_names::drop_shared_corners(&names, name, &mut found);
+    if !found.contains(&index) {
+        return false;
+    }
     let parted = crate::history_names::parted_from(&names, name, 0..names.faces.len());
     !crate::history_names::is_parted(&names, index, &parted)
 }
@@ -5405,6 +5411,7 @@ impl<'a> FaceNameLookup<'a> {
     /// ascending order.
     pub(crate) fn look_faces(&self, raw_name: &str, max_faces: usize) -> Vec<usize> {
         let mut faces = self.faces_by(raw_name, max_faces, crate::history_names::matches_look);
+        crate::history_names::drop_shared_corners(self.names, raw_name, &mut faces);
         if faces.is_empty() || !self.may_part {
             return faces;
         }

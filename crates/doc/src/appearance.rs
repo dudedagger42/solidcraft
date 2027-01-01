@@ -691,7 +691,8 @@ impl Document {
             // pieces joined to them. A Split Face piece shares its colour across an unsplit
             // curved-surface seam, where the last colour given to either side wins, and never
             // across a split line (#34786), one that lies on a seam and cut nothing included
-            // (#39630). The cap of one profile of an extrude is named by its own sides, so the
+            // (#39630). A round and the corner it runs into are two faces, though the corner has
+            // the names of all rounds that meet there (#5859). The cap of one profile of an extrude is named by its own sides, so the
             // other profiles' caps are not it. Else by the point.
             if let Some(n) = &f.name {
                 let lookup = lookup.get_or_insert_with(|| {
@@ -713,7 +714,12 @@ impl Document {
                     }
                 } else {
                     let candidates = lookup.faces_with_stem_slice(n);
-                    if isolated_named_face(b, candidates, &named) { named } else { joined(b, candidates, named) }
+                    if isolated_named_face(b, candidates, &named) {
+                        named
+                    } else {
+                        let names = names_cell.get_or_init(|| crate::naming::names(b));
+                        joined(b, &crate::history_names::of_the_same_rounds(names, &named, candidates), named)
+                    }
                 };
                 if !hits.is_empty() {
                     let table = slots.get_or_insert_with(|| FaceColorSlots::from_initial(std::mem::take(out)));
@@ -904,7 +910,13 @@ fn near_pieces(b: &crate::ModelBody, hits: Vec<usize>, p: Vec3) -> Vec<usize> {
     let size = b.body.size();
     let seed = [1e-6, 1e-4, 1e-2].into_iter().find_map(|k| hit_within(size * k + 1e-9)).or_else(|| hit_within(pick_tolerance(b)));
     let Some(seed) = seed else { return hits };
-    joined(b, &hits, vec![seed])
+    joined(b, &crate::history_names::of_the_same_rounds(&crate::naming::names(b), &[seed], &hits), vec![seed])
+}
+
+/// The faces of `b` that a colour saved as `face_name` can be on, given those it is on by its name
+/// (`named`): they and every piece of the same face, joined to them or not.
+pub fn pieces_of_named(b: &crate::ModelBody, face_name: &str, named: &[usize]) -> Vec<usize> {
+    crate::history_names::of_the_same_rounds(&crate::naming::names(b), named, &crate::naming::faces_with_stem(b, face_name))
 }
 
 /// `group` with every face of `hits` joined to it through shared B-rep edges, sorted.
@@ -1577,7 +1589,7 @@ mod tests {
                         near_pieces(b, candidates, p)
                     }
                 } else {
-                    joined(b, &crate::naming::faces_with_stem(b, n), named)
+                    joined(b, &pieces_of_named(b, n, &named), named)
                 };
                 if !hits.is_empty() {
                     for i in hits {
