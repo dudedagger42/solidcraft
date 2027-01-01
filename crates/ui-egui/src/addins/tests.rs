@@ -403,9 +403,26 @@ fn start_fails(h: &mut Harness, id: &str) -> (String, Option<Yes>) {
     (failed.text.clone(), failed.yes)
 }
 
+/// Gives `root` permissions of its own: another program may have let its accounts write to the
+/// temporary folder, and an add-in others can change is not started.
+#[cfg(windows)]
+fn make_private(root: &Path) {
+    let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+    let who = std::process::Command::new(system.join("whoami.exe")).args(["/user", "/fo", "csv", "/nh"]).output().unwrap();
+    let who = String::from_utf8_lossy(&who.stdout);
+    let user = who.trim().rsplit(',').next().unwrap().trim_matches('"');
+    assert!(user.starts_with("S-1-"), "{who}");
+    let mut icacls = std::process::Command::new(system.join("icacls.exe"));
+    icacls.arg(root).args(["/inheritance:r", "/grant:r"]);
+    let done = icacls.args([user, "S-1-5-18", "S-1-5-32-544"].map(|sid| format!("*{sid}:(OI)(CI)F"))).output().unwrap();
+    assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stdout));
+}
+
 /// An add-in folder with a program that runs and ends, so a start that is not refused is told from
 /// one that is by what it says.
 fn install_real(root: &Path) -> PathBuf {
+    #[cfg(windows)]
+    make_private(root);
     let dir = install(root, "trial", "trial", b"");
     let real =
         if cfg!(windows) { PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/whoami.exe") } else { "/usr/bin/true".into() };
