@@ -2862,12 +2862,7 @@ mod imp {
             }
             let centre = middle_of(plane, profile_segs.iter());
             let start_dist = cad_geom::profile::distance_to_segments(&profile_segs, plane.to_local(start));
-            // No crossing is nearer the profile than a start within it, so an open path is not searched:
-            // that took seconds along a helix, which crosses the plane twice a turn (#46459).
             let closed = is_closed(path);
-            if !closed && start_dist <= tol {
-                return None;
-            }
             // Round a closed path only a crossing within the profile, or within a hole of it, says where
             // it belongs: one clear of them all stays at the path's start (#38472).
             let within = |q: Vec3| {
@@ -2946,10 +2941,6 @@ mod imp {
         let mut crossings: Vec<(Vec3, f64)> = Vec::new();
         let mut before = 0.0;
         for (s, len) in path.iter().zip(lens) {
-            if curve_clear_of(plane, s, tol) {
-                before += len;
-                continue;
-            }
             #[cfg(test)]
             SEGMENTS_SEARCHED.with(|c| c.set(c.get() + 1));
             let seg_start = s.start();
@@ -2984,16 +2975,6 @@ mod imp {
             before += len;
         }
         crossings
-    }
-
-    /// Whether the free-form segment `s` stays on one side of `plane`, further than `tol` from it,
-    /// because all its control points do: a span with positive weights runs within their hull.
-    /// False for a line or an arc, whose places cost little to look up.
-    fn curve_clear_of(plane: &Plane, s: &crate::PathSeg, tol: f64) -> bool {
-        s.space_bezier().is_some_and(|b| {
-            let beyond = |side: f64| b.ctrl().iter().all(|q| q.project().is_some_and(|p| plane.height(p) * side > tol));
-            beyond(1.0) || beyond(-1.0)
-        })
     }
 
     /// [`at_path_start`] for a solid sweep's profile. One on a corner of a closed path is carried
