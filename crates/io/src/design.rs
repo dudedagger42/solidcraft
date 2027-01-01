@@ -20,6 +20,7 @@ pub use drawing::{FileKind, file_kind, read_drawing, read_drawing_file, write_dr
 pub use import_cache::ImportCache;
 pub use native_cache::{
     CacheStanding, import_store_identity, max_model_records, read_design_geometry, take_last_cache_partial, take_last_cache_refusal,
+    take_last_cache_thinned,
 };
 pub use provenance::{
     OpenPgpSignature, OpenPgpSigner, ProvenanceChain, ProvenanceRecord, ProvenanceReport, ProvenanceSave, ProvenanceSigner, ProvenanceStatus,
@@ -809,6 +810,7 @@ fn write_container(
     }
     native_cache::take_last_cache_refusal();
     native_cache::take_last_cache_partial();
+    native_cache::take_last_cache_thinned();
     let cache = match geometry {
         // Named after the kernel the design runs on.
         Some(g) => {
@@ -4623,6 +4625,7 @@ mod tests {
         assert_eq!(back.bodies.len(), 1);
         assert_eq!(back.final_state()?.bodies.len(), 1);
         assert!(take_last_cache_partial().is_some());
+        assert!(take_last_cache_thinned() && !take_last_cache_thinned(), "told once");
         Ok(())
     }
 
@@ -5069,9 +5072,12 @@ mod tests {
         let model = timeline_model();
         let document = b"{}";
         let states = |space| {
+            take_last_cache_thinned();
             let (manifest, payload) = native_cache::encode_model(&model, document, space).ok()?;
             assert!(manifest.len() + bodies_len(&manifest, &payload) <= space);
-            Some(kept_states(&serde_json::from_slice::<Value>(&manifest).unwrap()["model"]))
+            let kept = kept_states(&serde_json::from_slice::<Value>(&manifest).unwrap()["model"]);
+            assert_eq!(take_last_cache_thinned(), kept.contains(&false), "{kept:?}");
+            Some(kept)
         };
         // The cache of the states room for so many bodies picks, at its own size.
         let pieces: Vec<Vec<(usize, usize)>> = (0..40).map(|i| vec![(i, BODY)]).collect();
