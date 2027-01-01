@@ -87,6 +87,11 @@ impl Series {
         self.number(tag) > self.number(self.tag)
     }
 
+    /// The release the build is.
+    pub fn tag(&self) -> &'static str {
+        self.tag
+    }
+
     /// The build, in words.
     pub fn this(&self) -> String {
         words(self.tag)

@@ -326,6 +326,11 @@ pub(super) fn show(app: &mut SolveApp, draft: &mut Draft, ctx: &egui::Context) -
                             ui_kit::Text::Note("offline"),
                         );
                         ui_kit::divider(ui, "report");
+                        if let Some(place) = draft.place.as_mut()
+                            && place.ask(ui)
+                        {
+                            draft.opened_github = false;
+                        }
                         ui_kit::text(ui, tr_label("Summary"), ui_kit::Text::Heading("Summary"));
                         let response = ui_kit::bounded_cell_editor(
                             ui,

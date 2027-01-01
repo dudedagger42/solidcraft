@@ -12,6 +12,7 @@ use solidcraft_ui_text::tr_label;
 use crate::{SolveApp, dialogs, help};
 
 mod form;
+mod place;
 pub mod ticket;
 
 /// The most an answer keeps, in characters (as `TextEdit::char_limit` counts them, not bytes).
@@ -169,6 +170,8 @@ struct Waiting {
 pub struct Draft {
     pub title: String,
     title_prefix: String,
+    /// Which tool it is about, on a build with its own issues page ([`OWN_ISSUES`]).
+    place: Option<place::Place>,
     /// Collected technical context, separately reviewable and editable.
     pub body: String,
     pub(crate) description: String,
@@ -216,6 +219,7 @@ impl Draft {
             restore_allowed: false,
             title,
             title_prefix: String::new(),
+            place: None,
             body,
             description: String::new(),
             steps: String::new(),
@@ -245,11 +249,12 @@ impl Draft {
     }
 
     fn report_title(&self) -> String {
+        let place = self.place.as_ref().map(|place| format!("[{}] ", place.name())).unwrap_or_default();
         if self.title.trim().is_empty() {
             let summary = limited(self.description.trim().lines().next().unwrap_or_default(), 160);
-            limited(&format!("{}{summary}", self.title_prefix), 160)
+            limited(&format!("{place}{}{summary}", self.title_prefix), 160)
         } else {
-            limited(&self.title, 160)
+            limited(&format!("{place}{}", self.title), 160)
         }
     }
 
@@ -603,9 +608,10 @@ fn names_nothing_private(app: &SolveApp, dialog: Option<&dialogs::Dialog>) -> St
         .collect();
     let environment = help::diagnostics(app).replacen(&format!("\nDesign: {} (", app.session.doc.name), "\nDesign: (", 1);
     format!(
-        "## Operation context\nCommand: {}\nFailing features: {}\n\n## Environment\n{}\n",
+        "## Operation context\nCommand: {}\nFailing features: {}\n\n{}\n## Environment\n{}\n",
         command.unwrap_or("none open"),
         if failing.is_empty() { "none".to_string() } else { failing.join(", ") },
+        place::details(app),
         block(&limited(&environment, 2000)),
     )
 }
@@ -683,6 +689,7 @@ fn draft_on(app: &SolveApp, dialog: Option<&dialogs::Dialog>, error: Option<&str
     let mut draft = Draft::new(title, body, source_signature(app, dialog));
     draft.restore_allowed = dialog.is_none() && error.is_none();
     draft.title_prefix = format!("{label}: ");
+    draft.place = own.then(|| place::Place::of(app)).flatten();
     // More than the details show of it, so a rebuild shows the same.
     draft.origin = Origin::View { error: error.map(|e| limited(e, 8000)) };
     // The failed operation exactly as the command API takes it: the attached design plus this
@@ -794,6 +801,13 @@ fn crash_draft_on(report: &serde_json::Value, own: bool) -> Draft {
     draft
 }
 
+/// A crash draft on a build's own issues page: a crash report does not say which tools there are.
+fn name_tools(app: &SolveApp, draft: &mut Draft) {
+    draft.place = place::Place::of(app);
+    draft.body.insert_str(0, &format!("{}\n", place::details(app)));
+    truncate(&mut draft.body, MAX_BODY);
+}
+
 /// Open a reviewed draft for a crash report (no screenshot: the view shows nothing of it).
 pub fn begin_crash(app: &mut SolveApp, ctx: &egui::Context, report: &serde_json::Value) {
     if refused(app) || keep_open_draft(app, true) {
@@ -804,6 +818,9 @@ pub fn begin_crash(app: &mut SolveApp, ctx: &egui::Context, report: &serde_json:
     }
     cancel_capture(app);
     let mut draft = crash_draft(report);
+    if OWN_ISSUES.is_some() {
+        name_tools(app, &mut draft);
+    }
     let id = report.get("id").and_then(serde_json::Value::as_str).unwrap_or("report");
     draft.crash = serde_json::to_string_pretty(report).ok().map(|json| (limited(id, 80), limited(&json, 1 << 20)));
     // A screenshot can still be added of the view as it is now.
@@ -857,6 +874,18 @@ fn clipboard_url(draft: &Draft) -> String {
     let title = draft.report_title();
     let (url, too_long) = draft_url(&title, &format!("{}{ON_CLIPBOARD}", draft.answers()));
     if too_long { draft_url(&title, ON_CLIPBOARD).0 } else { url }
+}
+
+/// The tooltip of Report a bug.
+pub(crate) fn button_tip(app: &SolveApp) -> &'static str {
+    menu_tip().unwrap_or_else(|| {
+        if ticket::enabled(app) { tr!("report.pill_tip") } else { tr_label("Report a bug — review a screenshot and open a GitHub draft") }
+    })
+}
+
+/// The tooltip of the Help menu's entry; only a build with its own issues page has one.
+pub(crate) fn menu_tip() -> Option<&'static str> {
+    place::tip(OWN_ISSUES.is_some())
 }
 
 pub fn begin(app: &mut SolveApp, ctx: &egui::Context, dialog: Option<&dialogs::Dialog>, error: Option<&str>) {
@@ -923,12 +952,17 @@ fn retake(app: &mut SolveApp, ctx: &egui::Context, dialog: Option<&dialogs::Dial
     let current = source_signature(app, dialog);
     let Some(draft) = app.issue_report.draft.as_ref() else { return };
     let changed = draft.source_signature != current;
-    let fresh = match &draft.origin {
+    let mut fresh = match &draft.origin {
         Origin::View { error } => Some(window_draft(app, ctx, dialog, error.as_deref())),
         _ => None,
     };
     let Some(draft) = app.issue_report.draft.as_mut() else { return };
     draft.rebuilt = None;
+    if let Some(fresh) = fresh.as_mut()
+        && draft.place.as_ref().is_none_or(|place| !place.chosen)
+    {
+        draft.place = fresh.place.take();
+    }
     if changed {
         draft.source_signature = current;
     }
@@ -1268,6 +1302,13 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     }
 }
 
+/// The title and details of a report made now on a build with its own issues page.
+#[cfg(all(test, feature = "addins", not(target_arch = "wasm32")))]
+pub(crate) fn own_report(app: &SolveApp) -> (String, String) {
+    let draft = draft_on(app, None, None, true);
+    (draft.report_title(), draft.body)
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::panic)]
@@ -1602,6 +1643,149 @@ mod tests {
         let mut draft = draft_for(&app, None, Some("Synthetic command error"));
         draft.description = "Line could not be drawn".into();
         assert_eq!(draft.report_title(), "Sketch: operation failed");
+    }
+
+    /// Two tools under the ids and names of a build that has them; nothing of theirs is drawn.
+    static TOOLS: &[crate::built_in_tools::Tool] = &[tool("builtin:fieldcraft", "fieldcraft.name"), tool("builtin:pcbcraft", "pcbcraft.name")];
+
+    const fn tool(id: &'static str, name: &'static str) -> crate::built_in_tools::Tool {
+        crate::built_in_tools::Tool {
+            id,
+            name,
+            about: "addins.page_intro",
+            tabs: "addins.runs",
+            icon: "compute",
+            logo: None,
+            place: crate::built_in_tools::Place::AddIn,
+            families: &[],
+            commands: &[],
+            on_by_default: true,
+            when_off: "addins.none_match",
+            window: None,
+            enter: |_| Ok(()),
+            leave: |_| {},
+        }
+    }
+
+    /// A window with [`TOOLS`] and the workspace `front` open.
+    fn window_with_tools(front: &str) -> crate::scenario::Harness {
+        crate::i18n::install();
+        let mut h = crate::scenario::Harness::new();
+        h.app.home.open = false;
+        h.app.built_in_tools.tools = TOOLS;
+        if front != "design" {
+            crate::workspace::enter(&mut h.app, front).unwrap();
+        }
+        h
+    }
+
+    /// On a build's own issues page the title starts with the tool in front, and the details list the
+    /// build's tools, their switches and its release.
+    #[test]
+    fn an_own_report_names_the_tool_in_front_and_the_tools_of_the_build() {
+        for (front, name) in [("design", "SolidCraft"), ("builtin:fieldcraft", "FieldCraft"), ("builtin:pcbcraft", "PCBCraft")] {
+            let mut h = window_with_tools(front);
+            let mut draft = draft_on(&h.app, None, None, true);
+            draft.description = "It stops halfway\nMore".into();
+            assert_eq!(draft.report_title(), format!("[{name}] {}It stops halfway", draft.title_prefix));
+            draft.title = "Custom summary".into();
+            assert_eq!(draft.report_title(), format!("[{name}] Custom summary"));
+            let (url, too_long) = draft_url(&draft.report_title(), &draft.report_body());
+            assert!(!too_long);
+            assert_eq!(query(&url).first().unwrap(), &("title".to_string(), format!("[{name}] Custom summary")));
+            assert!(draft.body.contains("## Tools\n") && draft.body.contains("In this build: FieldCraft (on), PCBCraft (on)\n"), "{}", draft.body);
+
+            h.app.preferences.built_in_tools.insert("builtin:pcbcraft".into(), false);
+            h.app.updater.series = Some(crate::update::own::Series::of("someone/somewhere", "my-beta-3"));
+            let body = draft_on(&h.app, None, None, true).body;
+            assert!(body.contains("## Tools\nRelease: my-beta-3\nIn this build: FieldCraft (on), PCBCraft (off)\n"), "{body}");
+            // The start page over a workspace is SolidCraft's.
+            h.app.home.open = true;
+            assert!(draft_on(&h.app, None, Some("Synthetic"), true).report_title().starts_with("[SolidCraft] "));
+        }
+    }
+
+    /// A build without an issues page of its own, or without tools, reports as it always did.
+    #[test]
+    fn a_report_names_no_tool_without_an_own_issues_page_or_without_tools() {
+        let mut h = window_with_tools("builtin:fieldcraft");
+        let mut draft = draft_on(&h.app, None, None, false);
+        draft.title = "Custom summary".into();
+        assert!(draft.place.is_none() && !draft.body.contains("## Tools"));
+        assert_eq!(draft.report_title(), "Custom summary");
+        assert!(place::tip(false).is_none());
+        assert_eq!(place::tip(true), Some("Opens a GitHub page with everything filled in. Nothing is sent until you press Submit there."));
+        h.app.built_in_tools.tools = &[];
+        let mut draft = draft_on(&h.app, None, None, true);
+        draft.title = "Custom summary".into();
+        assert_eq!(draft.report_title(), "Custom summary");
+        assert!(draft.body.contains("In this build: none\n"), "{}", draft.body);
+    }
+
+    /// Such a report is public: with the tools in it, still nothing of the design.
+    #[test]
+    fn an_own_report_with_tools_holds_nothing_of_the_design() {
+        let mut h = window_with_tools("builtin:fieldcraft");
+        h.app.run("solid.box", json!({"length":17.5,"width":10,"height":10,"body_name":"SecretBody"})).unwrap();
+        h.app.session.doc.name = "SecretDesign".into();
+        h.app.set_status("Could not open C:/SecretFolder/part.sc".to_string(), true);
+        let mut draft = draft_on(&h.app, None, Some("SecretBody could not be cut"), true);
+        draft.description = "It stops".into();
+        for text in [draft.report_title(), draft.report_body()] {
+            assert!(!text.contains("Secret") && !text.contains("17.5"), "{text}");
+        }
+    }
+
+    /// A crash report says nothing of the tools, so its draft gets them on such a build.
+    #[test]
+    fn an_own_crash_report_names_the_tools_too() {
+        solidcraft_engine_app::install();
+        let h = window_with_tools("builtin:pcbcraft");
+        let report = json!({"id": "crash-1", "kind": "command_panic", "message": "index out of bounds", "location": "src/lib.rs:1",
+            "command": {"command": "solid.box", "params": {"length": 20}}});
+        let mut draft = crash_draft_on(&report, true);
+        let untouched = draft.report_title();
+        name_tools(&h.app, &mut draft);
+        assert_eq!(draft.report_title(), format!("[PCBCraft] {untouched}"));
+        assert!(draft.body.starts_with("## Tools\n") && draft.body.contains("\n\n## What happened\n"), "{}", draft.body);
+    }
+
+    /// A report too long for the link goes through the clipboard with its tool in the title.
+    #[test]
+    fn a_long_own_report_keeps_its_tool_and_the_clipboard_hint() {
+        let h = window_with_tools("builtin:fieldcraft");
+        let mut draft = draft_on(&h.app, None, None, true);
+        draft.title = "Long".into();
+        draft.description = "名前が元に戻る".repeat(100);
+        assert!(draft_url(&draft.report_title(), &draft.report_body()).1);
+        let filled = query(&clipboard_url(&draft));
+        assert_eq!(filled, [("title".to_string(), "[FieldCraft] Long".to_string()), ("body".to_string(), ON_CLIPBOARD.to_string())]);
+    }
+
+    /// The window asks "Where" only on such a build; the choice goes into the title and a new screenshot
+    /// keeps it.
+    #[test]
+    fn the_report_window_asks_where_on_an_own_build() {
+        crate::i18n::install();
+        let mut h = crate::scenario::Harness::new();
+        h.app.home.open = false;
+        h.app.built_in_tools.tools = TOOLS;
+        h.call("ui.resize", json!({"width": 1400, "height": 1000}));
+        let target = "report:where:builtin:pcbcraft";
+        h.app.issue_report.draft = Some(draft_on(&h.app, None, None, false));
+        h.frames(4);
+        assert!(h.widget("Where").is_none() && crate::scenario::handle_at(target).is_none());
+        h.app.issue_report.draft = Some(draft_on(&h.app, None, None, true));
+        h.frames(4);
+        assert!(h.widget("Where").is_some());
+        h.step(&json!({"click": {"handle": target}})).unwrap();
+        h.frames(2);
+        let draft = h.app.issue_report.draft.as_mut().unwrap();
+        draft.description = "It stops".into();
+        assert!(draft.report_title().starts_with("[PCBCraft] "), "{}", draft.report_title());
+        let ctx = h.ctx.clone();
+        retake(&mut h.app, &ctx, None);
+        assert!(h.app.issue_report.draft.as_ref().unwrap().report_title().starts_with("[PCBCraft] "));
     }
 
     #[test]

@@ -299,7 +299,11 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context, anchor: egui::Pos2) {
         .into_iter()
         .filter(|(id, ..)| listed(id))
         {
-            items.push(Item::action(id, label, icon).on_if(available(app, id)));
+            let mut item = Item::action(id, label, icon).on_if(available(app, id));
+            if id == "report" {
+                item.tip = crate::issue_report::menu_tip().map(str::to_owned);
+            }
+            items.push(item);
             if id == "about" && app.header.version == crate::toolbar::VersionPlace::HelpMenu {
                 let label = tr!("help.version", version = crate::update::current_version());
                 items.push(Item::action("version", &label, "update"));
