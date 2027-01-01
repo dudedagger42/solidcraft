@@ -204,6 +204,9 @@ fn seam_poles(brep: &Brep, face: &Face) -> Vec<(f64, Vec3)> {
     let mut out = Vec::new();
     for l in &face.loops {
         let Loop::Edges { edges } = l else { continue };
+        if face.loops.len() != 1 || edges.len() != 2 || edges.iter().any(|u| u.edge != edges[0].edge) || brep.faces.len() > 1 {
+            continue;
+        }
         let back: HashSet<u32> = edges.iter().filter(|u| !u.forward).map(|u| u.edge).collect();
         for u in edges.iter().filter(|u| u.forward && back.contains(&u.edge)) {
             let Some(edge) = brep.edges.get(u.edge as usize) else {
