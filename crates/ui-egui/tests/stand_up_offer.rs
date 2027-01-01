@@ -7,7 +7,7 @@
 use serde_json::json;
 use solidcraft_engine::geom::prelude::*;
 use solidcraft_ui_egui::prefs::StandUpUnknown;
-use solidcraft_ui_egui::scenario::Harness;
+use solidcraft_ui_egui::scenario::{Harness, rect_of};
 
 /// A harness with a 10 × 40 × 5 mm box (Y up) just opened from STEP, from a program not known to
 /// save Y up, with Preferences set to ask in the dialog: the dialog is up.
@@ -80,6 +80,26 @@ fn the_offer_buttons_are_handles() {
     h.frames(3);
     assert!(h.app.stand_up.is_none());
     assert!((height(&h) - 40.0).abs() < 1e-6, "stood up: {}", height(&h));
+}
+
+/// #45638: every button of the offer is whole inside its window, also where the translated labels
+/// are too long for one row: in Russian they stand one above the other, and still answer the offer.
+#[test]
+fn the_offers_buttons_are_not_cut_off_in_a_language_with_long_labels() {
+    for (language, stacked) in [("en", false), ("ru", true)] {
+        let mut h = opened();
+        h.app.preferences.language = language.into();
+        h.frames(3);
+        let footer = rect_of("dialog:footer").unwrap();
+        let buttons = ["dialog:ok", "dialog:apply", "dialog:cancel"].map(|name| rect_of(name).unwrap());
+        assert!(buttons.iter().all(|button| footer.contains_rect(*button)), "{language}: {buttons:?} in {footer:?}");
+        let above = buttons.windows(2).all(|pair| pair[0].bottom() <= pair[1].top());
+        assert_eq!(above, stacked, "{language}: {buttons:?}");
+        h.run(&json!([{"click": {"handle": "stand_up:stand"}}])).unwrap();
+        h.frames(3);
+        assert!(h.app.stand_up.is_none(), "{language}");
+        assert!((height(&h) - 40.0).abs() < 1e-6, "{language}, stood up: {}", height(&h));
+    }
 }
 
 #[test]
