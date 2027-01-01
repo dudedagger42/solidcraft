@@ -3588,7 +3588,9 @@ pub fn tabs_with_view_drop_zones(ui: &mut egui::Ui, strip: &mut TabStrip, r: Rec
         // The Assistant's dot comes first in a plain tab; an expanded tab's `dot` already holds its slot.
         let agent = if plain { mark_width(&tab) } else { 0.0 };
         let (text_x, text_w) = if plain {
-            (tr.left() + 10.0 + agent, (tr.width() - 30.0 - badge - plus - chevron - count - agent).max(10.0))
+            // Room before the +, or a name that just fits would touch it.
+            let gap = if plus > 0.0 { 8.0 } else { 0.0 };
+            (tr.left() + 10.0 + agent, (tr.width() - 30.0 - badge - plus - gap - chevron - count - agent).max(10.0))
         } else {
             (tr.left() + 13.0 + dot, name_w - badge)
         };
