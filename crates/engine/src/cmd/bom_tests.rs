@@ -2425,6 +2425,40 @@ fn a_closed_surface_body_weighs_nothing_until_stitched() {
     assert!((stitched - 29.658581).abs() < 1e-3, "{stitched}");
 }
 
+/// An open surface body given a mass (`body.mass`) adds none of it to the parts list, as the
+/// component's properties and the mass properties say: a patch, wherever it lies, and a tube
+/// without ends. A solid given a mass weighs it.
+#[test]
+fn an_open_surface_body_given_a_mass_weighs_nothing() {
+    for (z, tube) in [(0.0, false), (5.0, false), (5.0, true)] {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 10, "body_name": "Block"}));
+        run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, z], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}, "name": "Outline"}));
+        run(&mut s, "sketch.rectangle.two_point", json!({"p0": [30, 0], "p1": [70, 30]}));
+        run(&mut s, "sketch.finish", json!({}));
+        if tube {
+            run(&mut s, "surface.extrude", json!({"sketch": "Outline", "distance": 10, "body_name": "Skin"}));
+        } else {
+            run(&mut s, "surface.patch", json!({"sketch": "Outline", "body_name": "Skin"}));
+        }
+        assert!(s.model.state().body("Skin").is_some_and(|b| !b.is_closed()));
+        run(&mut s, "body.mass", json!({"body": "Skin", "mass": 2}));
+        // What the parts list, the component's properties and the mass properties say, in grams.
+        let totals = |s: &mut Session| {
+            let bom = run(s, "assembly.bom", json!({"mass": true}))["total_mass_g"].as_f64();
+            let properties = run(s, "component.properties", json!({}))["total"]["mass_g"].as_f64();
+            let assembly = run(s, "assembly.mass_properties", json!({}))["groups"][0]["mass"]["mass_kg"].as_f64().map(|kg| kg * 1000.0);
+            [bom, properties, assembly].map(|grams| grams.expect("a known mass"))
+        };
+        // The block alone: 1,000 mm³ at 1.29 g/cm³.
+        let all = totals(&mut s);
+        assert!(all.iter().all(|grams| (grams - 1.29).abs() < 1e-6), "at {z}, tube {tube}: {all:?}");
+        run(&mut s, "body.mass", json!({"body": "Block", "mass": 3}));
+        let all = totals(&mut s);
+        assert!(all.iter().all(|grams| (grams - 3000.0).abs() < 1e-6), "at {z}, tube {tube}: {all:?}");
+    }
+}
+
 /// The bill of materials `request` lists for the design `s` holds, as typed rows.
 fn list(s: &Session, request: Request) -> Bom {
     let state = s.model.state();
