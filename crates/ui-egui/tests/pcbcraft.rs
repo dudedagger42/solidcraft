@@ -1,5 +1,6 @@
 //! PCBCraft's own interface as a workspace of SolidCraft's window: the real window code of both, no
-//! window. It opens a board, moves a part, undoes and saves, and SolidCraft's design stays as it is.
+//! window. A design keeps its board: it is edited, saved and opened with the design, and its part of the model
+//! follows it. A project file in a tab of its own is edited and saved, and the design stays as it is.
 //!
 //! PCBCraft runs as the program does, so nothing of a person may be read or written: set
 //! `PCBCRAFT_RECOVERY_DIR` and `SOLIDCRAFT_SETTINGS_DIR` to empty folders and `PCBCRAFT_BOARD` to a
@@ -245,10 +246,20 @@ impl Window {
         Ok(canvas.center() + vec2(x, y) * scale + vec2(x_nm as f32, y_nm as f32) * per_nm)
     }
 
-    /// Opens PCBCraft from the workspace menu, as a person does, with `project` in it.
-    fn open_board(&mut self, project: &Path) -> Outcome {
+    /// Opens the board of the design from the workspace menu, as a person does.
+    fn open_workspace(&mut self) -> Outcome {
         self.click_handle("ribbon:workspace")?;
         self.click_handle(&format!("workspace:menu:{PCBCRAFT}"))?;
+        assert_eq!(self.workspace(), PCBCRAFT, "{:?}", self.h.app.status);
+        let hosted = self.hosted()?;
+        hosted.context().enable_accesskit();
+        hosted.app_mut().preferences_mut().check_updates_automatically = false;
+        self.settle()
+    }
+
+    /// Opens `project` in a tab of its own.
+    fn open_board(&mut self, project: &Path) -> Outcome {
+        self.agent("pcbcraft.own_tab", json!({}))??;
         assert_eq!(self.workspace(), PCBCRAFT);
         let hosted = self.hosted()?;
         hosted.context().enable_accesskit();
@@ -624,9 +635,8 @@ fn an_agent_edits_a_board_and_puts_it_into_the_design() -> Outcome {
     assert_eq!(window.workspace(), "design", "a tool showed PCBCraft");
 
     window.open_board(&project)?;
-    window.click_handle("tab:design:0")?;
     let status = window.agent("pcbcraft.status", json!({}))??;
-    assert_eq!((&status["shown"], &status["project"]["has_board"]), (&json!(false), &json!(true)), "{status}");
+    assert_eq!((&status["of"], &status["project"]["has_board"]), (&json!("project_file"), &json!(true)), "{status}");
     let name = window.hosted()?.app().session().project().ok_or("no project")?.name.clone();
     let rename = |to: &str| json!({"command": "project.rename", "params": {"name": to}, "inspect": false});
     window.agent("pcbcraft.execute", rename("By an agent"))??;
@@ -658,10 +668,108 @@ fn an_agent_edits_a_board_and_puts_it_into_the_design() -> Outcome {
     assert_eq!(window.h.app.session.undo.len(), steps + 1, "one undo step");
     let now = window.h.app.session.model.state().bodies.len();
     assert!(now > bodies + 1, "{now} bodies after {bodies}: {inserted}");
+    // With the design in front the same tools are about the design's own board, which is another one.
+    window.click_handle("tab:design:0")?;
+    window.agent("pcbcraft.execute", rename("Of the design"))??;
+    let status = window.agent("pcbcraft.status", json!({}))??;
+    assert_eq!((&status["of"], &status["project"]["name"]), (&json!("design"), &json!("Of the design")), "{status}");
+    assert_eq!(window.agent("pcbcraft.boards", json!({}))??["boards"][0]["name"], "Of the design");
     assert_eq!(window.workspace(), "design");
     window.settle()?;
     window.picture("agent-board-in-design.png")?;
     window.model_picture(&folder, "agent-board-in-3d.png")
+}
+
+/// PCB Workspace on a design: the board is the design's own. It is in the same tab, is saved and opened with the
+/// design, never goes with the design's Undo, and its part of the model follows it in one component.
+#[test]
+fn a_design_keeps_its_board_and_shows_it_in_the_model() -> Outcome {
+    let (folder, project) = board_in("in-design")?;
+    let design = folder.join("design.sc");
+    let mut window = Window::new();
+    window.make_design(&design)?;
+    let saved = window.h.call("engine.execute", json!({"command": "file.save", "params": {}}));
+    assert_eq!(saved["ok"], json!(true), "{saved}");
+    let bodies = |window: &Window| window.h.app.session.model.state().bodies.len();
+    let kept = |window: &Window| window.h.app.session.doc.plugin_data.keys().filter(|key| key.ends_with(".pc")).count();
+    let components = |window: &Window| window.h.app.session.doc.components.iter().map(|component| component.id).collect::<Vec<_>>();
+    let (own_bodies, own_components) = (bodies(&window), components(&window));
+
+    // Looking at an empty board changes nothing, and no second tab opens.
+    window.open_workspace()?;
+    window.picture("in-design-1-new.png")?;
+    assert!(rect_of("tab:design:1").is_none(), "the board has a tab of its own");
+    assert!(!window.h.app.session.is_dirty() && kept(&window) == 0);
+
+    // A board from a project file becomes the design's; the file is not written any more.
+    let file = std::fs::read(&project)?;
+    let open = json!({"command": "file.open", "params": {"path": project.to_string_lossy()}, "inspect": false});
+    window.agent("pcbcraft.execute", open)??;
+    window.until("the board is there", |window| !window.parts().is_empty())?;
+    window.show_board()?;
+    let found = window.agent("pcbcraft.inspect_project", json!({}))??;
+    let mut setup = found["project"]["board"]["setup"].clone();
+    setup["stackup"]["finished_thickness_nm"] = json!(1_600_000);
+    let stated = json!({"setup": setup, "expected_revision": found["revision"]});
+    window.agent("pcbcraft.execute", json!({"command": "pcb.set_board_setup", "params": stated, "inspect": false}))??;
+    let start = window.parts();
+    let steps = window.h.app.session.undo.len();
+    let moved = window.move_a_part()?;
+    window.key(Key::Z, CTRL)?;
+    assert_eq!(window.parts(), start, "Undo is the board's");
+    window.key(Key::Y, CTRL)?;
+    assert_eq!((window.parts(), window.h.app.session.undo.len()), (moved.clone(), steps));
+    assert!(window.h.app.session.is_dirty(), "the design does not count as changed");
+    window.click_handle("appbar:file")?;
+    window.picture("in-design-2-file.png")?;
+    assert!(rect_of("menu:save").is_some() && rect_of("menu:pcbcraft:host:menu").is_some());
+    window.key(Key::Escape, Modifiers::NONE)?;
+
+    // Save is the design's: with the board, and with its part of the model as it is now.
+    window.key(Key::S, CTRL)?;
+    window.until("the design is saved", |window| !window.h.app.session.is_dirty() && bodies(window) > own_bodies)?;
+    assert_eq!((window.workspace(), kept(&window)), (PCBCRAFT, 1));
+    assert_eq!(std::fs::read(&project)?, file, "the project file was written");
+    let with_board = components(&window);
+    assert_eq!(with_board.len(), own_components.len() + 1, "one component for the board");
+    assert!(window.h.app.session.doc.links.is_empty(), "the model keeps a link to a file that is gone");
+
+    // Changed and left: the same component follows, as one undo step. The design's Undo leaves the board alone.
+    let steps = window.h.app.session.undo.len();
+    let moved = window.move_a_part()?;
+    window.click_handle("ribbon:workspace")?;
+    window.click_handle("workspace:menu:design")?;
+    window.until("the model follows the board", |window| window.h.app.session.undo.len() == steps + 1)?;
+    assert_eq!(components(&window), with_board);
+    window.settle()?;
+    window.picture("in-design-3-model.png")?;
+    window.model_picture(&folder, "in-design-4-3d.png")?;
+    window.key(Key::Z, CTRL)?;
+    assert_eq!(window.h.app.session.undo.len(), steps, "{:?}", window.h.app.status);
+    window.open_workspace()?;
+    assert_eq!(window.parts(), moved, "the design's Undo reached the board");
+
+    // Closing with changes asks about the design, and Cancel keeps both.
+    let moved = window.move_a_part()?;
+    solidcraft_ui_egui::documents::close(&mut window.h.app, 0, false);
+    window.settle()?;
+    assert_eq!(window.workspace(), "design", "the question is behind the board");
+    window.h.step(&json!({"click": {"handle": "dialog:Cancel"}}))?;
+    window.until("the model follows the board again", |window| window.h.app.session.undo.len() > steps)?;
+    window.key(Key::S, CTRL)?;
+    window.until("the design is saved again", |window| !window.h.app.session.is_dirty())?;
+
+    // Opened again, elsewhere.
+    let mut again = Window::new();
+    again.settle()?;
+    let opened = again.h.call("engine.execute", json!({"command": "doc.open", "params": {"path": design.to_string_lossy()}}));
+    assert_eq!(opened["ok"], json!(true), "{opened}");
+    again.settle()?;
+    assert_eq!(components(&again), with_board);
+    again.open_workspace()?;
+    assert_eq!(again.parts(), moved, "the board was not saved with the design");
+    assert!(!again.h.app.session.is_dirty(), "opening the board changed the design");
+    Ok(())
 }
 
 /// Board in front, then the start page over it: each way to save or export from there. None writes or asks

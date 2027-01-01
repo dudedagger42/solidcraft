@@ -5988,6 +5988,10 @@ impl SolveApp {
         {
             for plugin in listed.get("plugins").and_then(serde_json::Value::as_array).into_iter().flatten() {
                 let text = |key: &str| plugin.get(key).and_then(serde_json::Value::as_str).unwrap_or_default();
+                // A board is opened by the workspace this build has.
+                if cfg!(all(feature = "pcbcraft", not(target_arch = "wasm32"))) && text("plugin") == "pcbcraft" {
+                    continue;
+                }
                 let key = match (text("status"), text("plugin_version").is_empty()) {
                     ("missing", false) => "plugin_data.missing",
                     ("missing", true) => "plugin_data.missing_unversioned",
@@ -8311,6 +8315,12 @@ impl SolveApp {
         }
         if req.method == control_joint_drive::METHOD {
             control_joint_drive::run(self, ctx, req);
+            return;
+        }
+        // The command, such as a save, reads the design with its board as it is now.
+        if !pcbcraft::flush(self) {
+            let why = self.status.as_ref().map(|(why, ..)| why.clone()).unwrap_or_default();
+            let _ = req.reply.send(json!({"ok": false, "error": why}));
             return;
         }
         let Some(req) = render_workspace::prepare::control(self, req) else {

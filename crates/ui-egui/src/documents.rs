@@ -3978,6 +3978,14 @@ fn close_opened(app: &mut SolveApp, at: usize) {
     docs.asked_places().filter(|place| **place > at).for_each(|place| *place -= 1);
 }
 
+fn session_uid(app: &SolveApp, i: usize) -> Option<u64> {
+    if i == app.docs.active || app.docs.slots.is_empty() {
+        Some(app.session.uid)
+    } else {
+        app.docs.slots.get(i)?.as_ref().map(|slot| slot.session.uid)
+    }
+}
+
 /// [`close`], showing tab `next_override` next when given. `discard` drops unsaved changes
 /// without asking; only `force` also passes a busy assistant or another close's question.
 fn close_with_next(app: &mut SolveApp, i: usize, force: bool, discard: bool, next_override: Option<usize>) {
@@ -3994,6 +4002,9 @@ fn close_with_next(app: &mut SolveApp, i: usize, force: bool, discard: bool, nex
         return;
     }
     app.docs.closing_busy = None;
+    if !force && session_uid(app, i).is_some_and(|uid| crate::pcbcraft::keeps_open(app, uid)) {
+        return;
+    }
     if !discard && dirty(app, i) {
         app.docs.closing = Some(i);
         return;
@@ -4310,6 +4321,9 @@ pub fn close_many(app: &mut SolveApp, mut tabs: Vec<usize>) {
     tabs.sort_unstable();
     tabs.dedup();
     tabs.retain(|i| *i < app.docs.count());
+    if tabs.iter().any(|i| session_uid(app, *i).is_some_and(|uid| crate::pcbcraft::keeps_open(app, uid))) {
+        return;
+    }
     app.docs.batch = Some(tabs.clone());
     if !start_group(app, &tabs) {
         batch_step(app);
@@ -5146,8 +5160,12 @@ pub fn tabs(app: &mut SolveApp, ui: &mut egui::Ui, r: Rect, x0: f32, x1: f32) {
     // A board has the last place. In front, its views are the ones the strip shows.
     let extra = crate::pcbcraft::tab(app);
     let extra_views = extra.as_ref().map(ExtraTab::view_tabs).unwrap_or_default();
-    let extra_front = extra.as_ref().is_some_and(|extra| extra.front);
-    let front = if extra_front { n } else { selected };
+    // A design's own board has no place of its own: its views stand in the design's tab.
+    let over = crate::pcbcraft::over(app);
+    let over_views = over.as_ref().map(ExtraTab::view_tabs);
+    let board = over.as_ref().or(extra.as_ref().filter(|extra| extra.front));
+    let (extra_front, board_tab) = (board.is_some(), board.is_some() && over.is_none());
+    let front = if board_tab { n } else { selected };
     let mut rename = app.menu.rename.take();
     let renaming = renaming_tab_state(rename.as_ref());
     crate::view_windows::remember_strip_order(app);
@@ -5304,7 +5322,8 @@ pub fn tabs(app: &mut SolveApp, ui: &mut egui::Ui, r: Rect, x0: f32, x1: f32) {
                 })
                 .enumerate()
                 .map(|(design, tab)| crate::app_bar::DocTab {
-                    collapsed: views_collapsed(app, design),
+                    views: over_views.as_deref().filter(|_| design == selected).unwrap_or(tab.views),
+                    collapsed: over.as_ref().filter(|_| design == selected).map_or_else(|| views_collapsed(app, design), |over| over.collapsed),
                     agent: agents.get(design).copied().flatten().map(tab_agent),
                     agent_tip: agent_tips.get(design).map_or("", String::as_str),
                     ..tab
@@ -5324,7 +5343,7 @@ pub fn tabs(app: &mut SolveApp, ui: &mut egui::Ui, r: Rect, x0: f32, x1: f32) {
             shown_selected: (!app.home.open).then_some(front),
             title_bar: app.custom_titlebar || app.integrated_titlebar,
             double_click_renames: app.preferences.tab_double_click_renames,
-            rename: rename.as_mut().filter(|_| renaming && !extra_front).map(|r| crate::app_bar::TabRename {
+            rename: rename.as_mut().filter(|_| renaming && !board_tab).map(|r| crate::app_bar::TabRename {
                 text: &mut r.text,
                 focused: &mut r.focused,
                 max: MAX_DESIGN_NAME,
@@ -5349,14 +5368,14 @@ pub fn tabs(app: &mut SolveApp, ui: &mut egui::Ui, r: Rect, x0: f32, x1: f32) {
                 collapse_views: tr!("tab_strip.collapse_views"),
                 expand_views: tr!("tab_strip.expand_views"),
             },
-            view_menu: extra.as_ref().filter(|extra| extra.front).map_or(view_menu.as_slice(), |extra| &extra.view_menu),
+            view_menu: board.map_or(view_menu.as_slice(), |extra| &extra.view_menu),
             view_right_row: crate::design_view_ui::VIEW_CLOSE_RIGHT,
             view_rename_row: crate::design_view_ui::VIEW_RENAME,
             view_rename: view_edit
                 .as_mut()
                 .zip(view_place)
                 .map(|(r, place)| (place, crate::app_bar::TabRename { text: &mut r.text, focused: &mut r.focused, max: solidcraft_views::MAX_NAME })),
-            plus_menu: extra.as_ref().filter(|extra| extra.front).map_or(plus_menu.as_slice(), |extra| &extra.plus),
+            plus_menu: board.map_or(plus_menu.as_slice(), |extra| &extra.plus),
             // A board's layouts are in the menu of its +.
             layout_menu: if extra_front { &[] } else { &layout_menu },
             view_layout: view_layout.as_ref().filter(|_| !extra_front),
@@ -5364,7 +5383,7 @@ pub fn tabs(app: &mut SolveApp, ui: &mut egui::Ui, r: Rect, x0: f32, x1: f32) {
             layout_tip: solidcraft_ui_text::tr_label("Show views together"),
             layout_fill: app.docs.layout_fill.key(),
             layout_fill_heading: solidcraft_ui_text::tr_label("Empty cells show"),
-            switcher_menu: extra.as_ref().filter(|extra| extra.front).map_or(switcher_menu.as_slice(), |extra| &extra.plus),
+            switcher_menu: board.map_or(switcher_menu.as_slice(), |extra| &extra.plus),
             tear_off_below: TEAR_OFF_BELOW,
         };
         if child {
@@ -5575,6 +5594,10 @@ pub fn duplicate(app: &mut SolveApp, i: usize) {
         return;
     }
     let shown = if app.docs.slots.is_empty() { 0 } else { app.docs.active };
+    // The copy has the board as it is now.
+    if !crate::pcbcraft::flush(app) {
+        return;
+    }
     if i != shown || !crate::toolbar::design_shown(app) {
         switch(app, i);
     }

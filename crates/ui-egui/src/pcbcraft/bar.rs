@@ -1,11 +1,15 @@
-//! PCBCraft in SolidCraft's bar: the board's tab, its File menu, and Save, Undo and Redo.
+//! PCBCraft in SolidCraft's bar: its views, the File menu, and Save, Undo and Redo.
 //!
-//! Everything here is about the tab in front. While the board is, no row or button reaches the design
-//! behind it; while a design is, none reaches the board. PCBCraft's bar decides what a row does
-//! ([`pcbcraft_app::host::Bar`]), so in a library item's editor Save and Undo are that item's.
+//! A design's board is a part of the design: Save, Save As, New and Open are the design's while it is in
+//! front, and its views stand in the design's own tab. Undo and Redo are the board's. What only the model has,
+//! such as an export, waits for the model.
+//!
+//! A project file in a tab of its own is a document beside the designs: while it is in front, no row or
+//! button reaches the design behind it. PCBCraft's bar decides what a row does
+//! ([`pcbcraft_app::host::Bar`]), so in a library item's editor Undo is that item's.
 use pcbcraft_app::host::{MenuIcon, Row, View, WorkspaceIcon};
 
-use super::{After, ID, TOOL, in_front, shown};
+use super::{After, ID, TOOL, front, front_mut, in_front, on_design, part, show_alone, shown};
 use crate::SolveApp;
 use crate::app_bar::TabAction;
 use crate::documents::ExtraTab;
@@ -15,6 +19,10 @@ use crate::ui_kit::Item;
 /// Before the id of a row that is PCBCraft's.
 const OURS: &str = "pcbcraft:";
 const CLOSE_VIEW: &str = "pcbcraft:close_view";
+/// Rows of SolidCraft's about a design's boards.
+const UPDATE_MODEL: &str = "pcbcraft:host:update_model";
+const OWN_TAB: &str = "pcbcraft:host:own_tab";
+const BOARD: &str = "pcbcraft:host:board:";
 
 #[derive(Clone, Copy)]
 enum Action {
@@ -36,13 +44,17 @@ fn action(app: &SolveApp, action: Action) -> Option<Row> {
             (Action::Save, Some(MenuIcon::Save)) | (Action::Undo, Some(MenuIcon::Undo)) | (Action::Redo, Some(MenuIcon::Redo))
         )
     };
-    app.pcbcraft.hosted.as_ref()?.bar().actions.iter().find(of).cloned()
+    front(app)?.bar().actions.iter().find(of).cloned()
 }
 
 /// Save, Undo and Redo while the board is in front.
 pub(crate) fn buttons(app: &SolveApp) -> Option<[BarButton; 3]> {
     shown(app).then(|| {
         [(Action::Save, "ui.save"), (Action::Undo, "ui.undo"), (Action::Redo, "ui.redo")].map(|(which, name)| match action(app, which) {
+            // The design's.
+            _ if matches!(which, Action::Save) && !app.pcbcraft.alone => {
+                BarButton { tip: format!("{} ({})", app.tr_by_id(name), crate::ui_kit::chord_label("Ctrl+S")), enabled: true }
+            }
             Some(row) if row.shortcut.is_empty() => BarButton { tip: row.label, enabled: row.enabled },
             Some(row) => BarButton { tip: format!("{} ({})", row.label, row.shortcut), enabled: row.enabled },
             None => BarButton { tip: app.tr_by_id(name).to_owned(), enabled: false },
@@ -60,6 +72,17 @@ pub(crate) fn file_action(app: &SolveApp, wanted: &FileAction) -> Option<Option<
     if !in_front(app) {
         return None;
     }
+    // The design's own, which keeps the board.
+    if !app.pcbcraft.alone {
+        match wanted {
+            FileAction::Undo | FileAction::Redo if !app.home.open => {}
+            FileAction::Save | FileAction::SaveAs => return None,
+            FileAction::New | FileAction::NewPart | FileAction::NewAssembly | FileAction::NewDrawingFile | FileAction::Open => return None,
+            FileAction::OpenRecent(_) | FileAction::ClearRecent => return None,
+            FileAction::Settings | FileAction::Shortcuts | FileAction::AgentChat | FileAction::Quit => return None,
+            _ => return Some(None),
+        }
+    }
     // The start page covers the board: what makes or opens a design is that page's.
     if app.home.open {
         match wanted {
@@ -70,7 +93,7 @@ pub(crate) fn file_action(app: &SolveApp, wanted: &FileAction) -> Option<Option<
             _ => return Some(None),
         }
     }
-    let menus = || app.pcbcraft.hosted.as_ref().map(|hosted| hosted.bar().menus).unwrap_or_default();
+    let menus = || front(app).map(|hosted| hosted.bar().menus).unwrap_or_default();
     let row = match wanted {
         FileAction::Save => action(app, Action::Save),
         FileAction::Undo => action(app, Action::Undo),
@@ -102,11 +125,11 @@ pub(crate) fn say_why_not(app: &mut SolveApp, wanted: &FileAction) {
 
 /// Presses PCBCraft's row `id`, if the board is still in front. The start page over it goes, or nothing would press it.
 pub(crate) fn ask(app: &mut SolveApp, id: &str) {
-    if in_front(app)
-        && let Some(hosted) = &mut app.pcbcraft.hosted
-    {
+    if in_front(app) {
         app.home.open = false;
-        hosted.ask(id);
+        if let Some(hosted) = front_mut(app) {
+            hosted.ask(id);
+        }
     }
 }
 
@@ -121,12 +144,18 @@ pub(crate) enum Wanted {
 }
 
 /// The gate every save, export and close of the document in front goes through, in the functions that do it, so
-/// no way in can miss it. True when the board is in front, also under the start page: it is done
-/// to the board then, or refused, and the design behind it is left alone.
+/// no way in can miss it. True when a project file is in front, also under the start page: it is done
+/// to that then, or refused, and the design behind it is left alone.
+///
+/// A design's board is saved and closed with the design. Only its part of the model goes first: then the save
+/// starts again when that is done. What only the model has is refused.
 ///
 /// What is about a design that is not in front brings it there first ([`super::step_back`]).
 pub(crate) fn takes(app: &mut SolveApp, wanted: Wanted) -> bool {
-    if !in_front(app) {
+    if part::save_waits(app, wanted) {
+        return true;
+    }
+    if !in_front(app) || (!app.pcbcraft.alone && wanted != Wanted::Design) {
         return false;
     }
     let row = match wanted {
@@ -143,20 +172,24 @@ pub(crate) fn takes(app: &mut SolveApp, wanted: Wanted) -> bool {
         Some(row) => ask(app, &row.id),
         None => {
             app.home.open = false;
-            let why = if wanted == Wanted::Design { tr!("pcbcraft.design_behind") } else { tr!("pcbcraft.nothing_to_save") };
+            let why = match wanted {
+                Wanted::Design if app.pcbcraft.alone => tr!("pcbcraft.design_behind"),
+                Wanted::Design => tr!("pcbcraft.model_behind"),
+                _ => tr!("pcbcraft.nothing_to_save"),
+            };
             app.set_status(why.to_owned(), true);
         }
     }
     true
 }
 
-/// Whether Save has something to save while the board is in front; `None`: the design is.
+/// Whether Save has something to save while a project file is in front; `None`: Save is the design's.
 pub(crate) fn saves(app: &SolveApp) -> Option<bool> {
-    in_front(app).then(|| action(app, Action::Save).is_some())
+    (in_front(app) && app.pcbcraft.alone).then(|| action(app, Action::Save).is_some())
 }
 
 fn save_as_row(app: &SolveApp) -> Option<Row> {
-    let menus = app.pcbcraft.hosted.as_ref()?.bar().menus;
+    let menus = front(app)?.bar().menus;
     find(&menus, &|row: &Row| row.id == "file:save_as")
 }
 
@@ -197,6 +230,23 @@ fn icon(icon: Option<MenuIcon>) -> &'static str {
     }
 }
 
+/// PCBCraft's rows for a board a design keeps: the design saves and closes it.
+fn of_a_kept_board(rows: &[Row]) -> Vec<Row> {
+    let gone = ["file:save", "file:versions", "file:archive_folder", "file:close_project"];
+    let mut rows: Vec<Row> = rows.iter().filter(|row| !gone.contains(&row.id.as_str())).cloned().collect();
+    for row in &mut rows {
+        match row.id.as_str() {
+            "file:project.new" => row.label = tr!("pcbcraft.new_board").to_owned(),
+            "file:open" => row.label = tr!("pcbcraft.add_board").to_owned(),
+            "file:save_as" => row.label = tr!("pcbcraft.copy_board").to_owned(),
+            _ => continue,
+        }
+        // These keys are the design's.
+        row.shortcut.clear();
+    }
+    rows
+}
+
 fn items(rows: &[Row]) -> Vec<Item> {
     let mut out: Vec<Item> = Vec::new();
     // SolidCraft's own Quit is under these rows: it asks for every open document.
@@ -233,7 +283,10 @@ pub(crate) fn file_rows(app: &SolveApp) -> Option<Vec<Item>> {
     if !shown(app) {
         return None;
     }
-    let menus = app.pcbcraft.hosted.as_ref().map(|hosted| hosted.bar().menus).unwrap_or_default();
+    if !app.pcbcraft.alone {
+        return Some(rows_over_a_design(app));
+    }
+    let menus = front(app).map(|hosted| hosted.bar().menus).unwrap_or_default();
     let (mut rows, mut others) = (Vec::new(), Vec::new());
     for (at, menu) in menus.iter().enumerate() {
         if at == 0 {
@@ -253,8 +306,81 @@ pub(crate) fn file_rows(app: &SolveApp) -> Option<Vec<Item>> {
     Some(rows)
 }
 
+/// The File menu over a design's board: the design's file first, then the board.
+fn rows_over_a_design(app: &SolveApp) -> Vec<Item> {
+    let row = |id: &str, label: &str, key: &str, icon: &str| Item::action(id, label, icon).key(&crate::ui_kit::chord_label(key));
+    let save_as = crate::keymap::effective(app, "file.save_as").unwrap_or_default();
+    let mut rows = vec![
+        row("new", tr!(app, "ui.new_design"), "Ctrl+N", "new"),
+        row("open", &format!("{}…", tr!(app, "ui.open")), "Ctrl+O", "open"),
+        Item::sep(),
+        row("save", tr!(app, "ui.save"), "Ctrl+S", "save"),
+        row("save_as", &format!("{}…", tr!(app, "ui.save_as")), &save_as, "save"),
+        Item::sep(),
+    ];
+    let menus = front(app).map(|hosted| hosted.bar().menus).unwrap_or_default();
+    for (at, menu) in menus.iter().enumerate() {
+        if at > 0 {
+            rows.push(Item::submenu(&format!("{OURS}{}", menu.id), &menu.label, "", items(&menu.rows)));
+            continue;
+        }
+        let mut board = Vec::new();
+        if let Some(kept) = app.pcbcraft.boards.get(&app.session.uid).filter(|kept| kept.entries().len() > 1) {
+            let now = kept.slot();
+            let row = |entry: &super::board::Entry| Item::action(&format!("{BOARD}{}", entry.slot), &entry.name, "").checked(now == Some(entry.slot));
+            board.push(Item::submenu("pcbcraft:host:boards", tr!("pcbcraft.boards"), "", kept.entries().iter().map(row).collect()));
+        }
+        board.push(Item::action(UPDATE_MODEL, tr!("pcbcraft.update_model"), ""));
+        board.push(Item::sep());
+        board.extend(items(&of_a_kept_board(&menu.rows)));
+        board.push(Item::sep());
+        board.push(Item::action(OWN_TAB, tr!("pcbcraft.own_tab"), ""));
+        rows.push(Item::submenu("pcbcraft:host:menu", tr!("pcbcraft.board"), "", board));
+    }
+    rows.push(Item::sep());
+    rows.push(Item::action("settings", &format!("{}…", tr!("pcbcraft.host_preferences")), "settings"));
+    rows.push(Item::sep());
+    rows.push(Item::action("quit", tr!(app, "ui.quit"), "close"));
+    rows
+}
+
+/// Opens PCBCraft in a tab of its own, for a project file that is no part of a design.
+pub(super) fn open_own_tab(app: &mut SolveApp) -> Result<(), String> {
+    app.home.open = false;
+    show_alone(app, false)
+}
+
+/// Shows another board of the shown design.
+pub(super) fn show_board(app: &mut SolveApp, slot: u32) -> Result<(), String> {
+    let board = app.pcbcraft.boards.get_mut(&app.session.uid).ok_or("no board is open")?;
+    if board.has_work() {
+        return Err(tr!("pcbcraft.library_open").to_owned());
+    }
+    board.switch(&mut app.session, slot)
+}
+
+fn run_host_row(app: &mut SolveApp, id: &str) {
+    let done = match id {
+        UPDATE_MODEL => {
+            part::ask(app, None, None);
+            Ok(())
+        }
+        OWN_TAB => open_own_tab(app),
+        id => id.strip_prefix(BOARD).and_then(|slot| slot.parse().ok()).map_or(Ok(()), |slot| show_board(app, slot)),
+    };
+    if let Err(why) = done {
+        app.set_status(why, true);
+    }
+}
+
 /// Runs a File row while the board is in front, or one of PCBCraft's. False: it is the window's own.
 pub(crate) fn run_file_row(app: &mut SolveApp, id: &str) -> bool {
+    if id.starts_with("pcbcraft:host:") {
+        if on_design(app) {
+            run_host_row(app, id);
+        }
+        return true;
+    }
     if let Some(id) = id.strip_prefix(OURS) {
         if shown(app) {
             ask(app, id);
@@ -267,9 +393,18 @@ pub(crate) fn run_file_row(app: &mut SolveApp, id: &str) -> bool {
     shown(app) && !windows_own && !mapped && !id.starts_with("recent:")
 }
 
-/// The board's tab, last in the strip; `None` before PCBCraft was opened.
+/// The tab of a project file, last in the strip; `None` while none was opened.
 pub(crate) fn tab(app: &SolveApp) -> Option<ExtraTab> {
     let hosted = app.pcbcraft.hosted.as_ref().filter(|_| !app.view_windows.is_child())?;
+    Some(tab_of(app, hosted, shown(app) && app.pcbcraft.alone))
+}
+
+/// The board over the shown design: its views are the ones in the design's own tab.
+pub(crate) fn over(app: &SolveApp) -> Option<ExtraTab> {
+    on_design(app).then(|| front(app).map(|hosted| tab_of(app, hosted, true))).flatten()
+}
+
+fn tab_of(app: &SolveApp, hosted: &pcbcraft_app::host::Hosted, in_front: bool) -> ExtraTab {
     let bar = hosted.bar();
     let glyph = |icon| match icon {
         WorkspaceIcon::Schematic | WorkspaceIcon::Library => "sheet",
@@ -283,37 +418,39 @@ pub(crate) fn tab(app: &SolveApp) -> Option<ExtraTab> {
         plus.push(Item::submenu("pcbcraft:layout", tr!("pcbcraft.view_layout"), "", items(&bar.layout)));
     }
     let name = bar.title.as_ref().map_or_else(|| solidcraft_ui_text::tr_by_id(TOOL.name).to_owned(), |(name, _)| name.clone());
-    Some(ExtraTab {
+    ExtraTab {
         place: format!("{} · {name}", solidcraft_ui_text::tr_by_id(TOOL.name)),
         name,
         dirty: hosted.unsaved(),
-        front: shown(app),
+        front: in_front,
         collapsed: app.pcbcraft.collapsed,
         logo: crate::built_in_tools::tool_logo(app, ID),
         views: bar.views.iter().map(|view| (view.title.clone(), glyph(view.icon), view.active)).collect(),
         plus,
         view_menu: vec![Item::action(CLOSE_VIEW, solidcraft_ui_text::tr_label("Close view"), "close")],
-    })
+    }
 }
 
-/// Shows the board, over the start page too.
+/// Shows the project file in its tab, over the start page too.
 fn bring_to_front(app: &mut SolveApp) -> bool {
     app.home.open = false;
-    if !shown(app)
-        && let Err(why) = crate::built_in_tools::enter(app, ID)
-    {
+    if let Err(why) = show_alone(app, false) {
         app.set_status(why, true);
     }
-    shown(app)
+    shown(app) && app.pcbcraft.alone
 }
 
 /// Takes what was asked of the board's tab, which has place `n`, and, while it is in front, of its views.
 /// The rest is about the designs.
 pub(crate) fn take_tab_actions(app: &mut SolveApp, actions: Vec<TabAction>, n: usize) -> Vec<TabAction> {
-    if app.pcbcraft.hosted.is_none() || app.view_windows.is_child() {
+    if app.view_windows.is_child() {
         return actions;
     }
-    let front = shown(app);
+    let over_design = on_design(app).then_some(app.docs.active);
+    if app.pcbcraft.hosted.is_none() {
+        return views_only(app, actions, over_design);
+    }
+    let front = shown(app) && app.pcbcraft.alone;
     let idle = !app.file_load_holds();
     let mut rest = Vec::new();
     for action in actions {
@@ -359,12 +496,20 @@ pub(crate) fn take_tab_actions(app: &mut SolveApp, actions: Vec<TabAction>, n: u
             action => rest.push(action),
         }
     }
-    rest
+    views_only(app, rest, over_design)
+}
+
+/// While a design's board is in front, the views in the tab of the design at `tab` are the board's.
+fn views_only(app: &mut SolveApp, actions: Vec<TabAction>, tab: Option<usize>) -> Vec<TabAction> {
+    let Some(tab) = tab.filter(|_| on_design(app)) else { return actions };
+    // The design's own tab is the one in front already.
+    let others = actions.into_iter().filter(|action| !matches!(action, TabAction::Select(at) if *at == tab));
+    others.filter_map(|action| view_action(app, action)).collect()
 }
 
 /// One about the views, which are the board's while it is in front.
 fn view_action(app: &mut SolveApp, action: TabAction) -> Option<TabAction> {
-    let bar = app.pcbcraft.hosted.as_ref()?.bar();
+    let bar = front(app)?.bar();
     let focus = |view: usize| bar.views.get(view).map(|view: &View| view.focus.clone());
     let close = |view: usize| bar.views.get(view).and_then(|view: &View| view.close.clone());
     let id = match action {

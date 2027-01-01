@@ -1,6 +1,9 @@
 //! PCBCraft for agents, through SolidCraft's own server. PCBCraft's tools are here under their own
 //! names with their own parameters and answers (`pcbcraft.execute`, `pcbcraft.inspect_project`…);
-//! three commands are SolidCraft's: where it stands, its guide, and the board as a part of the design.
+//! five commands are SolidCraft's: where it stands, its guide, the boards of the design, the board as a part
+//! of the model, and a tab for a project file of its own.
+//!
+//! They work on the board the shown design keeps, or on the project file whose tab is in front.
 //!
 //! A tool waits for PCBCraft, which runs on the window's thread, so it runs beside it ([`Answer::Later`]).
 use pcbcraft_app::host::agent::{self, Running};
@@ -31,7 +34,7 @@ const TOOLS: [(&str, &str, &str, bool, bool); 11] = [
     (
         "pcbcraft.execute",
         "Run a PCBCraft command",
-        "Run one PCBCraft command on the open board project: `command` with its `params`. Lengths are in nanometres (`_nm`). Edits share PCBCraft's undo; the design in SolidCraft is not touched. Set `inspect` to false for a short answer. Commands that begin with ui. need PCBCraft on screen.",
+        "Run one PCBCraft command on the board of the shown design, or on the project file whose tab is in front: `command` with its `params`. Lengths are in nanometres (`_nm`). Edits share PCBCraft's undo; the board is saved with the design, by file.save. Set `inspect` to false for a short answer. Commands that begin with ui. need PCBCraft on screen.",
         false,
         true,
     ),
@@ -70,7 +73,7 @@ pub(super) const COMMANDS: &[ToolCommand] = &[
     ToolCommand {
         id: "pcbcraft.status",
         label: "PCBCraft status",
-        description: "Whether a board project is open in PCBCraft, its name, and whether it has unsaved changes. Start with pcbcraft.guide to make a board.",
+        description: "The board PCBCraft's commands work on: `of` says whether it belongs to the shown design or is a project file in a tab of its own, with its name and whether it has unsaved changes. Start with pcbcraft.guide to make a board.",
         input: || object(json!({})),
         read_only: true,
         files: false,
@@ -88,7 +91,7 @@ pub(super) const COMMANDS: &[ToolCommand] = &[
     ToolCommand {
         id: "pcbcraft.to_design",
         label: "Board to design",
-        description: "Insert the PCBCraft board as it is now into the shown design, as one undo step: a new component with the board and its parts at their real heights. The board must state its finished thickness first: pcbcraft.execute with pcb.set_board_setup, as pcbcraft.guide says. It is a copy: call it again after the board changed.",
+        description: "Put the board as it is now into the 3D model, as one undo step: a component with the board and its parts at their real heights. The design's own board keeps one component, which is brought up to date and stays where it was placed. A project file from a tab of its own is inserted as a new component each time. The board needs an outline and must state its finished thickness: pcbcraft.execute with pcb.set_board_setup, as pcbcraft.guide says.",
         input: || {
             object(json!({
                 "components": {"type": "boolean", "default": true, "description": "With the parts that have a 3D model"},
@@ -98,6 +101,24 @@ pub(super) const COMMANDS: &[ToolCommand] = &[
         read_only: false,
         files: false,
         run: to_design,
+    },
+    ToolCommand {
+        id: "pcbcraft.boards",
+        label: "Boards of the design",
+        description: "The boards the shown design keeps, and which one is being edited. With `show`, the number of one of them: edit that one.",
+        input: || object(json!({"show": {"type": "integer", "minimum": 1, "description": "The `board` number of the one to edit"}})),
+        read_only: false,
+        files: false,
+        run: boards,
+    },
+    ToolCommand {
+        id: "pcbcraft.own_tab",
+        label: "PCBCraft in its own tab",
+        description: "Show PCBCraft in a tab of its own, for a PCBCraft project file that is no part of a design. Then open the file with pcbcraft.execute and file.open.",
+        input: || object(json!({})),
+        read_only: false,
+        files: false,
+        run: |app, _| Answer::Now(super::bar::open_own_tab(app).map(|()| json!({"shown": true}))),
     },
     tool::<0>(),
     tool::<1>(),
@@ -146,13 +167,27 @@ fn say_what_is_open(schema: &mut Value) {
 
 fn run<const I: usize>(app: &mut SolveApp, params: &Value) -> Answer {
     // PCBCraft starts here without being shown, so an agent need not open it first.
-    app.pcbcraft.start();
-    let Some(hosted) = &mut app.pcbcraft.hosted else { return Answer::Now(Err("PCBCraft did not start".to_owned())) };
+    let hosted = match project_in_use(app) {
+        Ok(hosted) => hosted,
+        Err(why) => return Answer::Now(Err(why)),
+    };
     let params = if params.is_null() { json!({}) } else { params.clone() };
     match hosted.call_tool(own_name(TOOLS[I].0), params) {
         Ok(running) => later(move |_| Some(running.poll()?.and_then(|answer| answer).and_then(plain))),
         Err(why) => Answer::Now(Err(why)),
     }
+}
+
+/// What a command works on: the project file whose tab is in front, else the shown design's board.
+fn project_in_use(app: &mut SolveApp) -> Result<&mut pcbcraft_app::host::Hosted, String> {
+    if own_tab_in_front(app) {
+        return app.pcbcraft.hosted.as_deref_mut().ok_or_else(|| "PCBCraft did not start".to_owned());
+    }
+    super::open_board(app).map(|board| &mut *board.hosted)
+}
+
+fn own_tab_in_front(app: &SolveApp) -> bool {
+    super::in_front(app) && app.pcbcraft.alone
 }
 
 /// Dropping the work cancels it.
@@ -188,20 +223,42 @@ fn plain(answer: Value) -> Result<Value, String> {
 
 fn status(app: &mut SolveApp, _: &Value) -> Answer {
     let shown = super::shown(app);
-    let project = app.pcbcraft.hosted.as_ref().and_then(|hosted| {
+    let alone = own_tab_in_front(app);
+    let keeps = app.session.doc.plugin_data.keys().any(|key| key.starts_with("pcbcraft/blobs/"));
+    let kept = app.pcbcraft.boards.get(&app.session.uid).map(|board| &board.hosted);
+    let hosted = if alone { app.pcbcraft.hosted.as_ref() } else { kept };
+    let unsaved = |hosted: &pcbcraft_app::host::Hosted| if alone { hosted.unsaved() } else { app.session.is_dirty() };
+    let project = hosted.and_then(|hosted| {
         let project = hosted.app().session().project()?;
-        Some(json!({"name": project.name, "has_board": project.board_target().is_some(), "unsaved": hosted.unsaved()}))
+        Some(json!({"name": project.name, "has_board": project.board_target().is_some(), "unsaved": unsaved(hosted)}))
     });
-    let busy = app.pcbcraft.hosted.as_ref().is_some_and(|hosted| hosted.busy());
-    Answer::Now(Ok(json!({"started": app.pcbcraft.hosted.is_some(), "shown": shown, "busy": busy, "project": project})))
+    let busy = hosted.is_some_and(|hosted| hosted.busy());
+    let of = if alone { "project_file" } else { "design" };
+    Answer::Now(Ok(json!({"of": of, "design_keeps_a_board": keeps, "started": hosted.is_some(), "shown": shown, "busy": busy, "project": project})))
+}
+
+fn boards(app: &mut SolveApp, params: &Value) -> Answer {
+    let shown = super::open_board(app).map(|_| ()).and_then(|()| match params["show"].as_u64().map(u32::try_from) {
+        Some(Ok(slot)) => super::bar::show_board(app, slot).map_err(|why| format!("board {slot}: {why}")),
+        Some(Err(_)) => Err("there is no such board".to_owned()),
+        None => Ok(()),
+    });
+    if let Err(why) = shown {
+        return Answer::Now(Err(why));
+    }
+    let Some(board) = app.pcbcraft.boards.get(&app.session.uid) else { return Answer::Now(Err("PCBCraft did not start".to_owned())) };
+    let now = board.slot();
+    let all: Vec<_> =
+        board.entries().iter().map(|entry| json!({"board": entry.slot, "name": entry.name, "edited": now == Some(entry.slot)})).collect();
+    Answer::Now(Ok(json!({"boards": all})))
 }
 
 /// How an agent states what a new board does not.
 const STATE_THE_THICKNESS: &str = "`pcbcraft.inspect_project` gives `project.board.setup` and `revision`. If there is no setup, first run `pcbcraft.execute` with `pcb.initialize_board_setup` and `{\"copper_layers\": 2, \"expected_revision\": revision}`, and inspect again. Then put `finished_thickness_nm` into `setup.stackup` (1600000 is the usual 1.6 mm) and send the whole setup back: `pcbcraft.execute` with `pcb.set_board_setup` and `{\"setup\": setup, \"expected_revision\": revision}`.";
 
 fn guide(_: &mut SolveApp, _: &Value) -> Answer {
-    let here = "In SolidCraft every tool this guide names begins with `pcbcraft.`: `execute` is `pcbcraft.execute`, `describe_commands` is `pcbcraft.describe_commands`. Lengths are in nanometres. `pcbcraft.to_design` puts the finished board into the design.";
-    let thickness = format!("A board goes into the design only when it states its finished thickness. {STATE_THE_THICKNESS}");
+    let here = "In SolidCraft every tool this guide names begins with `pcbcraft.`: `execute` is `pcbcraft.execute`, `describe_commands` is `pcbcraft.describe_commands`. Lengths are in nanometres. The board belongs to the shown design and is saved with it (`file.save`), so there is no project file to open or save first. `pcbcraft.to_design` puts the finished board into the 3D model.";
+    let thickness = format!("A board goes into the model only when it states its finished thickness. {STATE_THE_THICKNESS}");
     Answer::Now(Ok(json!({"here": here, "before_to_design": thickness, "guide": agent::guide()})))
 }
 
@@ -226,13 +283,20 @@ enum Step {
 }
 
 fn to_design(app: &mut SolveApp, params: &Value) -> Answer {
-    let Some(hosted) = &mut app.pcbcraft.hosted else { return Answer::Now(Err("no board project is open in PCBCraft".to_owned())) };
+    let alone = own_tab_in_front(app);
+    let hosted = match project_in_use(app) {
+        Ok(hosted) => hosted,
+        Err(why) => return Answer::Now(Err(why)),
+    };
     let project = hosted.app().session().project();
     let name = project.map(|project| project.name.clone()).unwrap_or_default();
     // Bottom parts sit on the board's underside, so PCBCraft guesses no thickness. An agent is told how to give it.
     let board = project.and_then(|project| project.board_view(project.board_target()?));
     if board.is_some_and(|board| board.setup().and_then(|setup| setup.stackup().finished_thickness_nm).is_none()) {
         return Answer::Now(Err(format!("the board does not state its finished thickness. {STATE_THE_THICKNESS}")));
+    }
+    if !alone {
+        return follow(app, params);
     }
     let options = Options {
         include_components: params["components"].as_bool().unwrap_or(true),
@@ -277,6 +341,27 @@ fn to_design(app: &mut SolveApp, params: &Value) -> Answer {
     })
 }
 
+/// The design's own board: its one component of the model follows it.
+fn follow(app: &mut SolveApp, params: &Value) -> Answer {
+    let (reply, done) = std::sync::mpsc::channel();
+    let options = (params["components"].is_boolean() || params["copper"].is_boolean())
+        .then(|| (params["components"].as_bool().unwrap_or(true), params["copper"].as_bool().unwrap_or(false)));
+    super::part::ask(app, options, Some(reply));
+    let design = app.session.uid;
+    later(move |app| match done.try_recv() {
+        Ok(answer) => {
+            Some(answer.map(
+                |inserted| json!({"inserted": {"component": inserted["component"]}, "board": inserted["board"], "missing": inserted["missing"]}),
+            ))
+        }
+        Err(std::sync::mpsc::TryRecvError::Empty) if app.session.uid != design => {
+            Some(Err("another design is shown now. The board goes into its own design when that is shown again".to_owned()))
+        }
+        Err(std::sync::mpsc::TryRecvError::Empty) => None,
+        Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(Err("the design was closed".to_owned())),
+    })
+}
+
 /// Hands the STEP file to SolidCraft's loader, which reads it off the window's thread.
 fn insert(app: &mut SolveApp, name: &str, step: &[u8]) -> Result<(std::sync::mpsc::Receiver<Value>, Handover), String> {
     let failed = |e: std::io::Error| format!("the board's file could not be written: {e}");
@@ -307,7 +392,7 @@ mod tests {
             agent::tools().iter().map(|tool| (tool["name"].as_str().unwrap().to_owned(), tool["annotations"]["readOnlyHint"] == true)).collect();
         let ours: Vec<_> = TOOLS.iter().map(|tool| (own_name(tool.0).to_owned(), tool.3)).collect();
         assert_eq!(ours, theirs);
-        for command in &COMMANDS[3..] {
+        for command in &COMMANDS[5..] {
             assert_eq!((command.input)()["type"], "object", "{}", command.id);
         }
     }

@@ -58,6 +58,22 @@ pub(crate) fn take_tab_actions(_app: &mut SolveApp, actions: Vec<crate::app_bar:
     actions
 }
 
+pub(crate) fn over(_app: &SolveApp) -> Option<crate::documents::ExtraTab> {
+    None
+}
+
+pub(crate) fn on_design(_app: &SolveApp) -> bool {
+    false
+}
+
+pub(crate) fn flush(_app: &mut SolveApp) -> bool {
+    true
+}
+
+pub(crate) fn keeps_open(_app: &mut SolveApp, _uid: u64) -> bool {
+    false
+}
+
 pub(crate) fn step_back(_app: &mut SolveApp) {}
 
 /// What a save, an export or a close is about ([`takes`]).
