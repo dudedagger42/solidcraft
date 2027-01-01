@@ -171,3 +171,44 @@ fn a_hole_named_on_its_cone_and_on_its_bore_takes_one_part_and_each_end_its_own(
         }
     }
 }
+
+/// A chamfer cut in two steps at each end of the Ø6.6 hole of a 60 x 30 x 20 plate (#45533): 2 mm at
+/// 45° from the bore's r = 3.3 at z = 18, then 1 mm on that chamfer's mouth. Measured along the faces,
+/// the second cuts 1 mm down the first cone, to r = 5.3 - 1/√2 = 4.593 at z = 20 - 1/√2 = 19.293, and
+/// 1 mm out on the top face, to r = 6.3. The nut is narrower than that (r = 4.57), so a point anywhere
+/// on the outer cone seats it on the plate's face. The step between the cones is a pick on the inner
+/// one, whose own outer rim it is: the nut stands there, facing out.
+#[test]
+fn a_nut_picked_anywhere_on_the_outer_cone_of_a_chamfer_in_two_steps_sits_on_its_outer_rim() {
+    let mut base = crate::session();
+    run(&mut base, "solid.box", json!({"length": 60, "width": 30, "height": 20, "body_name": "Plate"}));
+    run(&mut base, "solid.hole", json!({"position": [20, 15, 20], "diameter": 6.6}));
+    run(&mut base, "solid.chamfer", json!({"edges": [[23.3, 15, 20], [23.3, 15, 0]], "distance": 2}));
+    run(&mut base, "solid.chamfer", json!({"edges": [[25.3, 15, 20], [25.3, 15, 0]], "distance": 1}));
+    let step = std::f64::consts::FRAC_1_SQRT_2;
+    // From the step (0) to the outer rim (1), off the cone's seam: (0.6, 0.8) is a unit radial.
+    let point = |top: bool, t: f64| {
+        let (r, deep) = (5.3 - step + (1.0 + step) * t, step * (1.0 - t));
+        [20.0 + 0.6 * r, 15.0 + 0.8 * r, if top { 20.0 - deep } else { deep }]
+    };
+    for (top, way, face) in [(true, 1.0, 20.0), (false, -1.0, 0.0)] {
+        for t in [0.0, 0.1, 0.3, 0.499, 0.5, 0.501, 0.7, 0.9, 1.0] {
+            let mut s = base.scratch();
+            let r = run(&mut s, "parts.insert", json!({"family": "hex_nut", "size": "M6", "at": point(top, t), "name": "Nut"}));
+            let (lo, hi) = bounds(&s, "Nut");
+            let what = format!("at {t} of the cone, top {top}: {r} {lo:?} {hi:?}");
+            assert!((r["directions"][0][2].as_f64().unwrap() - way).abs() < 1e-9, "faces out of the hole: {what}");
+            let seat = if t == 0.0 { face - way * step } else { face };
+            let (low, high) = if top { (seat, seat + 5.2) } else { (seat - 5.2, seat) };
+            assert!(((lo[0] + hi[0]) / 2.0 - 20.0).abs() < 0.05 && ((lo[1] + hi[1]) / 2.0 - 15.0).abs() < 0.05, "on the axis: {what}");
+            assert!((lo[2] - low).abs() < 0.02 && (hi[2] - high).abs() < 0.02, "{what}");
+        }
+    }
+    // The outer cone and the bore named in one list are one hole, the cones at its two ends two.
+    let (outer, bore, far) = (point(true, 0.3), [21.98, 17.64, 12.0], point(false, 0.3));
+    for (at, parts) in [(vec![outer, bore], 1), (vec![bore, outer], 1), (vec![outer, far], 2)] {
+        let mut s = base.scratch();
+        let r = run(&mut s, "parts.insert", json!({"family": "hex_nut", "size": "M6", "at": at, "name": "Nut"}));
+        assert_eq!(r["occurrences"].as_array().map_or(0, Vec::len), parts, "{at:?}: {r}");
+    }
+}
