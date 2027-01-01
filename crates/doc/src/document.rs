@@ -1083,6 +1083,10 @@ pub struct ObjectRef(pub GeoRef);
 pub struct PickedPlacement {
     pub component: u64,
     pub placement: crate::Mat,
+    /// Which placement of the component that is, as its occurrence path. Empty for the first one,
+    /// which every pin saved before it stands for (#45683).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub path: Vec<u64>,
 }
 
 /// One rule of a Combine's placement (#23542): an assembly constraint between a reference on the

@@ -140,6 +140,7 @@ pub use pick_slots::each_pick_makes_a_body;
 pub mod persistent_name;
 pub mod physical_material;
 mod pick_distances;
+mod picked_placement;
 mod piece_axes;
 mod piece_names;
 pub use piece_axes::{NumberedPieces, PieceAxis, counted_along, has_numbered_pieces, numbered_pieces_of};
