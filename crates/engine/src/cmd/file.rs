@@ -5280,10 +5280,13 @@ impl Session {
         self.saved_unrebuilt.clone_from(&done.saved_unrebuilt);
         self.saved_visibility = done.saved_visibility.clone();
         self.linked_bodies = done.linked_bodies;
-        // A rebuild the save started, for names no rebuild here settles, and did not wait out goes on
-        // for this session: each save would start it anew, and never have its bodies.
-        if self.recheck.is_none() && super::piece_names::unsettled(&self.doc) {
-            self.recheck.clone_from(&done.recheck);
+        // The save started a rebuild, for names no rebuild here settles, and did not wait it out: this
+        // session has one of its own from now on (on the kernel of now), or no save would ever have its
+        // bodies.
+        if self.recheck.is_none()
+            && let Some(recheck) = done.recheck.as_ref().filter(|_| super::piece_names::unsettled(&self.doc))
+        {
+            self.recheck = super::open_saved_model::Recheck::start_named(self.doc.clone(), recheck.names(), self.model.state(), self.validation());
         }
     }
 
@@ -13834,8 +13837,8 @@ Shape { geometry Box { size 2 2 2 } }",
 
     /// #46033: a wheel 0.69.0 saved, whose pieces this build would name otherwise, saved before its
     /// rebuild ended. The file has neither the names the rebuild settles nor the model that says them,
-    /// so once the window has them they are unsaved, and the next save writes them. A rebuild the
-    /// save itself started is the window's from then on.
+    /// so once the window has them they are unsaved, and the next save writes them. Where the save
+    /// itself had to start the rebuild, the window has one from then on.
     #[test]
     fn names_settled_after_a_save_that_did_not_wait_for_them_are_unsaved() {
         use crate::cmd::open_saved_model::Recheck;
@@ -13863,7 +13866,7 @@ Shape { geometry Box { size 2 2 2 } }",
         assert!(!reread.doc.pieces_named_before && reread.model.is_some());
         assert!(named(&reread.doc) == named(&opened.doc) && named(&reread.doc).iter().any(Option::is_some));
 
-        // The window's own rebuild was dropped: it takes up the one the save did not wait out.
+        // The window's own rebuild was dropped: it has one again after a save that did not wait its own out.
         let mut dropped = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
         dropped.execute("doc.open", &json!({"path": fixture, "reuse_import": false})).unwrap();
         dropped.drop_recheck();

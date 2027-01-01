@@ -3874,10 +3874,10 @@ impl Session {
     fn settle_recheck_waiting(&mut self, wait: Wait) -> Vec<String> {
         // A file written before the rebuild ended has neither the names the rebuild settles nor the
         // saved model that says them, so an open could settle them otherwise: they are unsaved (#46033).
-        let without_names = self.saved_unrebuilt.clone().filter(|file| Arc::ptr_eq(file, &self.saved) && super::piece_names::unsettled(file));
+        let unrebuilt = self.saved_unrebuilt.clone().filter(|file| Arc::ptr_eq(file, &self.saved));
         // What the rebuild settles is no change of the user's: rows checked before stay checked.
         let said = self.keeping_row_checks(false, |s| Ok(s.take_recheck(wait))).unwrap_or_default();
-        if let Some(file) = without_names {
+        if let Some(file) = unrebuilt.filter(|file| !Arc::ptr_eq(file, &self.saved) && super::piece_names::unsettled(file)) {
             self.saved = file;
             self.forget_dirty_answer();
         }
