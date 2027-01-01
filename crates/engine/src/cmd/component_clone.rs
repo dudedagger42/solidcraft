@@ -2958,6 +2958,16 @@ fn transfer_into_copy(
             *seed = *occurrences.get(seed).ok_or_else(|| bad(CMD, "a patterned placement is outside the copied graph"))?;
         }
     }
+    // With that component outside the copy, the turn goes by the copies of the body and the edge.
+    if let FeatureKind::Move { turn_seen_from: seen, .. } = kind
+        && let Some(component) = seen.and_then(|seen| seen.component)
+    {
+        let mapped = components.get(&component);
+        *seen = seen.zip(mapped).map(|(seen, mapped)| {
+            let closest = seen.closest.map(|closest| components.get(&closest).copied().unwrap_or(closest));
+            solidcraft_doc::TurnSeenFrom { component: Some(*mapped), closest, ..seen }
+        });
+    }
     Ok(())
 }
 

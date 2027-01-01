@@ -1290,10 +1290,15 @@ pub fn line_of_edge(body: &ModelBody, index: usize) -> Result<(Vec3, Vec3)> {
 }
 
 fn model_line(st: &ModelState, g: &GeoRef) -> Result<(Vec3, Vec3)> {
+    model_line_on(st, g).map(|(_, line)| line)
+}
+
+/// [`model_line`] with the body its edge or face is on.
+fn model_line_on<'a>(st: &'a ModelState, g: &GeoRef) -> Result<(&'a ModelBody, (Vec3, Vec3))> {
     match g {
         GeoRef::Edge { at, name } => {
             let (b, i) = supporting_edge(st, *at, name)?;
-            line_of_edge(b, i)
+            Ok((b, line_of_edge(b, i)?))
         }
         GeoRef::Face { at, name, body } => {
             let (b, fi) = if let Some(name) = name {
@@ -1305,10 +1310,35 @@ fn model_line(st: &ModelState, g: &GeoRef) -> Result<(Vec3, Vec3)> {
                 let (body, face, _) = face_of(st, *at, name, body)?;
                 (body, face)
             };
-            line_of_face(b, fi)
+            Ok((b, line_of_face(b, fi)?))
         }
         _ => Err(bad(MODEL_AXIS_REFS)),
     }
+}
+
+/// The body in `st` that [`model_axis`] finds the edge or face `g` on; `None` for any other
+/// reference, and for one it does not find.
+pub(crate) fn model_axis_body<'a>(st: &'a ModelState, g: &GeoRef) -> Option<&'a ModelBody> {
+    model_line_on(st, g).ok().map(|(body, _)| body)
+}
+
+/// Whether the point of the edge or face `g` lies on the one that [`model_axis`] finds for it in `st`.
+pub(crate) fn lies_on_model_axis(st: &ModelState, g: &GeoRef) -> bool {
+    let (body, distance) = match g {
+        GeoRef::Edge { at, name } => match supporting_edge(st, *at, name) {
+            Ok((body, edge)) => (body, kernel::edge_distance(&body.body, edge, *at).ok().flatten()),
+            Err(_) => return false,
+        },
+        GeoRef::Face { at, name: Some(name), body } => {
+            let hit = crate::name_lookup::locate_axis_face(st, body.as_ref().map(|b| b.0.as_str()), name, *at);
+            match hit.and_then(|hit| st.bodies.get(hit.body).map(|body| (body, hit.face))) {
+                Some((body, face)) => (body, crate::name_lookup::face_distance(body, face, *at)),
+                None => return false,
+            }
+        }
+        _ => return false,
+    };
+    distance.is_some_and(|distance| distance <= crate::name_lookup::pick_reach(body))
 }
 
 /// The axis of the round face `face` of `body`.
