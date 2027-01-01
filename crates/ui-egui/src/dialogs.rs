@@ -16318,9 +16318,18 @@ fn hole_place_body(s: &Session, f: &solidcraft_engine::doc::Feature, pick: &Sel,
 
 /// The frame a hole of component `owner` at a point of a sketch of `component` reads its To Object in,
 /// with no position sent. OK runs with the hole's own component active: only a hole of the sketch's
-/// component is read at the placement being worked on, any other at the component's first one.
+/// component is read at the placement being worked on, or the first one a configuration leaves placed,
+/// any other at the component's first one.
 fn sketch_hole_frame(s: &Session, component: u64, owner: u64) -> solidcraft_engine::doc::Mat {
-    if component == owner { feature_frame(s, component) } else { s.placed_document().component_transform(component) }
+    if component == owner {
+        if component == s.active_component {
+            return s.active_component_frame();
+        }
+        if let Ok(placed) = s.occurrence_placement(&s.doc.first_placed_path(component)) {
+            return placed.world;
+        }
+    }
+    s.placed_document().component_transform(component)
 }
 
 /// The To Object point of the Single hole dialog `d`, as the command is to be given it for the place
@@ -16339,7 +16348,14 @@ fn to_object_as_read(s: &Session, d: &Dialog, sketch: u64, place: &Sel) -> Optio
         return None;
     };
     let component = s.doc.feature(sketch)?.component;
-    let owner = d.editing.and_then(|(id, _)| s.doc.feature(id)).map_or(s.active_component, |f| f.component);
+    let edited = d.editing.and_then(|(id, _)| s.doc.feature(id));
+    // A saved reference shown as its stored point: that point coming back unchanged keeps the reference.
+    if let Some(FeatureKind::Hole { to: Some(stored), to_ref: Some(_), .. }) = edited.map(|f| &f.kind)
+        && stored.0.dist(*point) < 1e-6
+    {
+        return None;
+    }
+    let owner = edited.map_or(s.active_component, |f| f.component);
     let (shown, read) = (component_body_frame(s, component, body)?, sketch_hole_frame(s, component, owner));
     let sent = apply_point(&mat_mul(&read, &mat_inverse(&shown)?), *point);
     (sent.dist(*point) > 1e-9).then(|| pt(sent))
