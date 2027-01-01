@@ -237,7 +237,7 @@ fn loose_edges(
             }
         }
     }
-    (!seen.is_empty()).then(|| Counted { count: seen.len(), names, more })
+    (!seen.is_empty()).then_some(Counted { count: seen.len(), names, more })
 }
 
 /// Whether a representation's item draws nothing but edges, curves and points: a product of such
