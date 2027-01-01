@@ -48785,8 +48785,7 @@ pub fn turn_seen_within(doc: &Document, st: &ModelState, f: &Feature, within: u6
 ///
 /// The edge is found again from the component's first placement, and a body can be placed in several
 /// places, so a component around both counts only where the line picked is the line found, as that
-/// component has them. Where the edge found is the very one picked, they must also start at one point
-/// there: edges of two placements can be on one line. The root is around everything.
+/// component has them. The root is around everything.
 #[allow(clippy::too_many_arguments)]
 pub fn turn_seen_from(
     doc: &Document,
@@ -48806,8 +48805,10 @@ pub fn turn_seen_from(
     let found = (crate::apply_point(&found_frame, found.0), crate::apply_vector(&found_frame, found.1));
     let source = bodies.iter().find_map(|n| st.bodies.iter().find(|b| b.name == *n))?;
     let own = doc.model_body_component(source);
+    let same = |a: &Mat, b: &Mat| a.iter().flatten().zip(b.iter().flatten()).all(|(x, y)| (x - y).abs() <= 1e-9 * (1.0 + x.abs().max(y.abs())));
     // The placements the body can have been copied from, and the one the copy is made in.
-    let mut holders = placements_standing_at(shown, source, own, copied_at);
+    let stands = |(c, _, m): &(u64, Vec<u64>, Mat)| *c == own && same(&shown.placed_body_frame(source, m), copied_at);
+    let mut holders: Vec<Vec<u64>> = shown.placements().into_iter().filter(stands).map(|(_, path, _)| path).collect();
     if comp != 0 {
         holders.push(edited.to_vec());
     }
@@ -48820,9 +48821,6 @@ pub fn turn_seen_from(
         let off = |p: Vec3| kernel::distance_to_line(b.0.into(), b.1.into(), p.into());
         off(a.0).max(off(a.0 + a.1 * 100.0)) <= 1e-5
     };
-    // Edges of two placements can be on one line, as of parts in a stack, but don't start at one point.
-    let one_start = |a: (Vec3, Vec3), b: (Vec3, Vec3)| (a.0 - b.0).len() <= 1e-5;
-    let found_where_picked = one_line(line, found) && one_start(line, found);
     // The body's own component is not named: the body can be put in another one.
     let closest = component_around(doc, &on, own);
     let goes_with = |component: u64, frame: Mat| crate::document::TurnSeenFrom {
@@ -48837,58 +48835,12 @@ pub fn turn_seen_from(
             let Some((_, picked)) = placement_around(shown, path, component).and_then(|p| shown.path_placement(p)) else { continue };
             if let (Some(a), Some(b)) = (as_seen_in(&picked, line), as_seen_in(&here, found))
                 && one_line(a, b)
-                && (!found_where_picked || one_start(a, b))
             {
                 return Some(goes_with(component, crate::mat_mul(&into_body, &picked)));
             }
         }
     }
-    if on.is_empty() || one_line(line, found) {
-        return Some(goes_with(0, into_body));
-    }
-    // The edge picked is the one found, at another placement of its part: as far from it as the two
-    // placements are. With none of them there, or that one not shown where the design has it, which can
-    // change without the edge, the turn goes as a move's does.
-    let (of, here) = (component_at(doc, &on)?, designed_frame(doc, &on)?);
-    let seen_here = as_seen_in(&here, found)?;
-    let (_, path, picked) =
-        shown.placements().into_iter().find(|(c, _, m)| *c == of && as_seen_in(m, line).is_some_and(|seen| one_line(seen, seen_here)))?;
-    if path == on {
-        return Some(goes_with(0, into_body));
-    }
-    if !same_frame(&picked, &designed_frame(doc, &path)?) {
-        return None;
-    }
-    Some(goes_with(0, crate::mat_mul(&into_body, &crate::mat_mul(&picked, &crate::mat_inverse(&here)?))))
-}
-
-fn same_frame(a: &Mat, b: &Mat) -> bool {
-    a.iter().flatten().zip(b.iter().flatten()).all(|(x, y)| (x - y).abs() <= 1e-9 * (1.0 + x.abs().max(y.abs())))
-}
-
-/// The placements of the component `own` at which its body `source` stands at `copied_at` in the world.
-fn placements_standing_at(shown: &Document, source: &ModelBody, own: u64, copied_at: &Mat) -> Vec<Vec<u64>> {
-    let stands = |(c, _, m): &(u64, Vec<u64>, Mat)| *c == own && same_frame(&shown.placed_body_frame(source, m), copied_at);
-    shown.placements().into_iter().filter(stands).map(|(_, path, _)| path).collect()
-}
-
-/// Whether the first of `bodies` still stands, at one of its placements, where a copy was made of it
-/// (`copied_at`, in the world): what the copy's turn goes with can then be found anew.
-pub fn stands_where_copied(doc: &Document, shown: &Document, st: &ModelState, bodies: &[crate::BodyName], copied_at: &Mat) -> bool {
-    let source = bodies.iter().find_map(|n| st.bodies.iter().find(|b| b.name == *n));
-    source.is_some_and(|source| !placements_standing_at(shown, source, doc.model_body_component(source), copied_at).is_empty())
-}
-
-/// Whether the edges or round faces `a` and `b`, of one name, are at the same placement of their part,
-/// as a feature of the component `comp` finds them in `st`. `None` once `a`, the one saved before, was
-/// moved or changed: its point is on no edge then, and the nearest can be another placement's.
-pub fn at_same_placement(doc: &Document, st: &ModelState, comp: u64, a: &crate::construct::GeoRef, b: &crate::construct::GeoRef) -> Option<bool> {
-    let Ok(cs) = construction_state(doc, st, comp) else { return Some(true) };
-    let found = |about| crate::construct::model_axis_in(Some(doc), &cs, about, comp).is_ok();
-    if !found(a) || !found(b) {
-        return Some(true);
-    }
-    crate::construct::lies_on_model_axis(&cs, a).then(|| placement_of_axis(doc, st, &cs, a, comp) == placement_of_axis(doc, st, &cs, b, comp))
+    Some(goes_with(0, into_body))
 }
 
 /// The line `about` gives a Move's turn in the model `st`, in the frame of the bodies it moves, as
