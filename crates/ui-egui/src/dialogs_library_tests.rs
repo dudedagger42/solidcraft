@@ -325,6 +325,92 @@ fn catalog_clicked_material_import_renames_conflicts_and_closing_never_assigns_b
     }
 }
 
+/// #45758: Inspect Local Library and Apply Local Library Entry, started from the ribbon with no
+/// values, ask for the library file and list its entries, where they said "`path` is required".
+#[test]
+fn inspect_and_apply_started_without_a_file_ask_for_one() {
+    use crate::picker_test_support::{Slot, open};
+    for id in ["library.inspect", "library.apply"] {
+        let mut h = Harness::new();
+        h.call("ui.resize", json!({"width":1600,"height":1400}));
+        let (looks, materials, broken) = (h.dir.join("looks.json"), h.dir.join("materials.json"), h.dir.join("broken.json"));
+        let mut source = Session::default();
+        source.execute("solid.box", &json!({"length":10,"width":10,"height":10})).unwrap();
+        source.execute("appearance.assign", &json!({"bodies":["Body1"],"appearance":"PLA - Jade","color":[40,160,120],"opacity":1.0})).unwrap();
+        source.execute("library.export", &json!({"path":looks})).unwrap();
+        let mut source = Session::default();
+        source.execute("material.create", &json!({"name":"Substrate","density_g_cm3":0.8})).unwrap();
+        source.execute("library.export", &json!({"path":materials})).unwrap();
+        std::fs::write(&broken, b"no library").unwrap();
+        h.app.run("solid.box", json!({"length":10,"width":10,"height":10})).unwrap();
+        h.app.status = None;
+        let undo = h.app.session.undo.len();
+        let slot: Slot = Default::default();
+        open(&mut h.app, &slot);
+        let start = |h: &mut Harness, file: Option<&std::path::Path>| {
+            h.app.session.selection = vec![Sel::Body { name: "Body1".into() }];
+            h.app.start(id);
+            assert!(h.app.file_picker_busy(), "{id} asks for a file: {:?}", h.app.status);
+            *slot.borrow_mut() = Some(file.map(|file| file.to_string_lossy().into_owned()));
+            h.frames(3);
+        };
+        let local = |h: &Harness| match h.app.dialog.as_ref().map(|d| &d.kind) {
+            Some(Kind::Appearance(k)) => (k.local.catalog.as_ref().map(|c| c.entries.len()), k.local.materials),
+            _ => panic!("{id}: no appearance editor"),
+        };
+        // No file: nothing opened, nothing changed and nothing complains.
+        start(&mut h, None);
+        assert!(h.app.dialog.is_none(), "{id}");
+        assert!(!h.app.status.as_ref().is_some_and(|s| s.2), "{id}: {:?}", h.app.status);
+        // A file that is no library says so, and another can be chosen.
+        start(&mut h, Some(&broken));
+        assert_eq!(local(&h), (None, false), "{id}");
+        assert!(h.app.status.as_ref().is_some_and(|s| s.2), "{id}: the reason reaches the status line");
+        crate::dialogs::cancel(&mut h.app);
+        // A library of materials alone lists them.
+        start(&mut h, Some(&materials));
+        assert_eq!(local(&h), (Some(1), true), "{id}");
+        crate::dialogs::cancel(&mut h.app);
+        assert_eq!(h.app.session.undo.len(), undo, "{id}: looking changes nothing");
+        // The look chosen there goes onto the selected body.
+        start(&mut h, Some(&looks));
+        assert_eq!(local(&h), (Some(1), false), "{id}");
+        h.step(&json!({"click":{"handle":"library:entry:0"}})).unwrap();
+        h.step(&json!({"widget":"Apply library appearance"})).unwrap();
+        assert_eq!(h.app.session.doc.appearances.bodies["Body1"].name, "PLA - Jade", "{id}");
+        assert_eq!(h.app.session.undo.len(), undo + 1, "{id}");
+        // An Appearance already open stays as it is, with a file or without, and takes the library.
+        let token = open_editor(&h.app).unwrap();
+        editor(&mut h.app, &token).unwrap().search = "kept".into();
+        start(&mut h, None);
+        start(&mut h, Some(&materials));
+        assert_eq!(local(&h), (Some(1), true), "{id}");
+        assert_eq!(editor(&mut h.app, &token).map(|k| k.search.as_str()), Some("kept"), "{id}: the same form");
+        // Then a library of looks alone: the list goes back to them.
+        start(&mut h, Some(&looks));
+        assert_eq!(local(&h), (Some(1), false), "{id}");
+    }
+}
+
+/// #45758: with a moved component the Capture Position question comes before the file, and its
+/// answer goes on to ask for the file.
+#[test]
+fn a_library_command_goes_on_to_the_file_after_the_capture_question() {
+    use crate::picker_test_support::{Slot, open};
+    let mut h = Harness::new();
+    let first = h.app.run("component.create", json!({"name":"A"})).unwrap()["occurrence"].as_u64().unwrap();
+    h.app.run("occurrence.ground", json!({"occurrence":first,"grounded":false})).unwrap();
+    h.app.run("occurrence.move", json!({"occurrence":first,"translate":[5,0,0],"capture":false})).unwrap();
+    assert!(h.app.session.has_uncaptured_positions(), "the move waits to be captured");
+    let slot: Slot = Default::default();
+    open(&mut h.app, &slot);
+    h.app.start("library.inspect");
+    assert_eq!(h.app.tree.capture_prompt.as_deref(), Some("library.inspect"));
+    assert!(!h.app.file_picker_busy());
+    crate::browser::answer_capture(&mut h.app, "capture").unwrap();
+    assert!(h.app.file_picker_busy(), "the file is asked for next");
+}
+
 /// #20361: the panel's checkbox keeps a loaded local library, so the panel opens with it loaded
 /// again; cleared, the panel opens with no library, as it did before.
 #[test]
