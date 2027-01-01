@@ -118,12 +118,22 @@ impl SurfaceSheet {
         let joined =
             |a: usize, b: usize| a == b || self.sheet.joints.iter().any(|j| [j.a.panel, j.b.panel] == [a, b] || [j.a.panel, j.b.panel] == [b, a]);
         let new = |h: &Hull| h.panels.iter().any(|p| *p >= first);
+        // Most pieces of a long profile lie well apart, and a box round each says so first.
+        let boxed = |h: &Hull| {
+            let mut b = Aabb3::EMPTY;
+            h.points.iter().for_each(|p| b.add(*p));
+            b
+        };
+        let boxes: Vec<Aabb3> = hulls.iter().map(boxed).collect();
         let mut meet: Vec<(Piece, Piece)> = Vec::new();
-        for (k, a) in hulls.iter().enumerate().filter(|(_, h)| new(h)) {
+        for (k, (a, near)) in hulls.iter().zip(&boxes).enumerate().filter(|(_, (h, _))| new(h)) {
             // Two new pieces are looked at once.
-            for (_, b) in hulls.iter().enumerate().filter(|(l, h)| *l < k || !new(h)) {
-                let kin = a.panels.iter().any(|p| b.panels.iter().any(|q| joined(*p, *q)));
-                if !kin && !cad_geom::parted::parted(&a.points, &b.points, &[a.ways.as_slice(), &b.ways].concat(), touch) {
+            for (_, (b, other)) in hulls.iter().zip(&boxes).enumerate().filter(|(l, (h, _))| *l < k || !new(h)) {
+                if !near.may_penetrate(other, touch) || cad_geom::parted::parted(&a.points, &b.points, &[a.ways.as_slice(), &b.ways].concat(), touch)
+                {
+                    continue;
+                }
+                if !a.panels.iter().any(|p| b.panels.iter().any(|q| joined(*p, *q))) {
                     meet.push((a.piece, b.piece));
                 }
             }
