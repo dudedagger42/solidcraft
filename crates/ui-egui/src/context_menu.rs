@@ -4223,6 +4223,9 @@ fn saved_name(app: &SolveApp, what: &RenameWhat) -> String {
 /// `Sketch1` is `Skizze 1` in German (#45991).
 pub(crate) fn name_to_edit(app: &SolveApp, what: &RenameWhat) -> String {
     let saved = saved_name(app, what);
+    if true {
+        return saved;
+    }
     let locale = solidcraft_ui_text::Locale::for_language(&app.preferences.language);
     match what {
         // A design's own name is shown as it is, unless it was never named.
