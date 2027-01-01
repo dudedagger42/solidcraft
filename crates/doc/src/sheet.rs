@@ -784,6 +784,28 @@ pub struct SheetBore {
     pub(crate) source: Option<BoreSource>,
 }
 
+impl SheetBore {
+    /// Where the bore's axis runs in the material `of` of its panel, and the outline of that within its
+    /// width, as lengths along it from its base; `hair` is how far past a rim a bore runs.
+    pub(crate) fn runs_in(&self, of: &[Region2], hair: f64) -> (Vec<(f64, f64)>, Vec<cad_geom::panel_drill::BandStretch>) {
+        let line = (Vec2::new(self.base.x, self.base.y), Vec2::new(self.axis.x, self.axis.y));
+        let outline = of.iter().flat_map(Region2::loops).flat_map(|l| &l.segs);
+        let half = self.radius - cad_geom::panel_drill::SIDE_SLACK;
+        let rims = cad_geom::panel_drill::stretches_in_band(outline, line.0, line.1, half, hair * 0.25);
+        let crossed: Vec<Vec<f64>> = of.iter().map(|r| crate::sheet_surface_convert::crossings_across(r, line)).collect();
+        let metal = crossed.iter().flat_map(|at| at.as_chunks::<2>().0).map(|&[from, to]| (from, to));
+        (metal.collect(), rims)
+    }
+
+    /// The bore's `parts`, lengths along it from its base: itself where that is its own `run`.
+    pub(crate) fn parts(&self, run: (f64, f64), parts: Vec<(f64, f64)>) -> Vec<Self> {
+        if parts == [run] {
+            return vec![self.clone()];
+        }
+        parts.into_iter().map(|(from, to)| Self { base: self.base + self.axis * from, height: to - from, ..self.clone() }).collect()
+    }
+}
+
 /// What drilled a bore and its role (e.g. `point:p2:bore`), when drilled at a sketch point.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct BoreSource {
