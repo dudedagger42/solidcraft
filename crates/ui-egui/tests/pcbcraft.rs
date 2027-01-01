@@ -504,6 +504,8 @@ fn a_save_that_waits_is_the_designs_whatever_tab_is_in_front() -> Outcome {
     solidcraft_ui_egui::toolbar::save(&mut window.h.app);
     assert_eq!(std::fs::read(&design)?, design_file, "the save does not wait for the part");
     window.agent("pcbcraft.own_tab", json!({}))??;
+    assert_eq!(window.workspace(), PCBCRAFT);
+    assert!(window.h.app.session.is_dirty(), "the save was done before the tab came to the front");
     window.until("the design is saved", |window| !window.h.app.session.is_dirty())?;
     window.settle()?;
     assert_eq!(window.workspace(), PCBCRAFT, "the tab in front changed");
