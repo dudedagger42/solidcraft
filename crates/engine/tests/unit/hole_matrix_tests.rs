@@ -1597,6 +1597,37 @@ fn a_far_seat_leaves_a_plate_across_the_groove_whole() {
     assert!(!solid_at(&s, Vec3::new(4.0, 11.0, 10.0)), "the seat in the groove's floor");
 }
 
+/// #46040: nor is a bridge over a deeper part of the groove beside the hole, whose underside is level with the
+/// face the hole comes out of or lies before it: seen from that face on, no air is under it.
+#[test]
+fn a_far_seat_leaves_a_bridge_over_a_deeper_part_of_the_groove_whole() {
+    let far = json!({"type": "counterbore", "cb_diameter": 10, "cb_depth": 3});
+    for thick in [1.0, 1.5] {
+        let mut s = grooved_plate(3.0, 1.5);
+        let deeper = json!({"corner": [-1.5, 7.5, 12], "length": 3, "width": 3.5, "height": 9, "operation": "cut"});
+        run(&mut s, "solid.box", deeper).unwrap();
+        let bridge = json!({"corner": [-1.5, 9, 13], "length": 3, "width": thick, "height": 1, "operation": "join"});
+        run(&mut s, "solid.box", bridge).unwrap();
+        run(&mut s, "solid.hole", json!({"position": [0, 16, 10], "direction": [0, -1, 0], "diameter": 4, "depth": 6, "far": far})).unwrap();
+        assert!(solid_at(&s, Vec3::new(0.0, 9.5, 13.5)), "the bridge {thick} mm thick");
+        assert!(!solid_at(&s, Vec3::new(4.0, 11.0, 10.0)), "the seat in the groove's floor, bridge {thick} mm thick");
+    }
+}
+
+/// #46040: nor is the wall of another body that the hole comes out of at the same point, on a slant.
+#[test]
+fn a_far_seat_leaves_the_wall_of_a_body_with_the_same_exit_point_whole() {
+    let mut s = grooved_plate(3.0, 1.5);
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Other"})).unwrap();
+    let outline = json!([[-15, 14], [15, 14], [15, 5], [4, 5], [4, 9.6], [-15, 11.5]]);
+    run(&mut s, "sketch.line", json!({"points": outline, "closed": true})).unwrap();
+    run(&mut s, "solid.extrude", json!({"sketch": "Other", "distance": 20, "operation": "new"})).unwrap();
+    let far = json!({"type": "counterbore", "cb_diameter": 10, "cb_depth": 3});
+    run(&mut s, "solid.hole", json!({"position": [0, 16, 10], "direction": [0, -1, 0], "diameter": 4, "depth": 6, "far": far})).unwrap();
+    assert!(solid_at(&s, Vec3::new(4.5, 8.3, 10.0)), "the other body's wall");
+    assert!(!solid_at(&s, Vec3::new(4.0, 11.0, 10.0)), "the seat");
+}
+
 /// #46040: a strip 0.02 mm thick a hundredth of a millimetre off the floor of a groove 2 m long is the part the
 /// hole comes out of: the shoulders beside it are another body's.
 #[test]

@@ -26468,23 +26468,23 @@ fn hole_last_exit(st: &ModelState, position: &Vec3, dir: Vec3, reach: f64, cut: 
     if candidates.is_empty() && !inside(probe) { FarExit::NoMaterial } else { FarExit::Blind }
 }
 
-/// Whether material of `lump`, a piece of a body cut off level at `plane`, hangs over air on the side
-/// `plane`'s normal points to: a face of it other than that cut (within `slack` of `plane`) is turned
-/// back towards `plane`. `None` where the kernel proves neither.
-fn hangs_over(lump: &Body, plane: &Plane, slack: f64) -> Option<bool> {
+/// Whether material of `lump`, a piece of a body, hangs over air: a face of it is turned back against
+/// `plane`'s normal. Faces square to that normal whose height over `plane` is `left_out` are not
+/// asked, such as the cut the piece was made with. `None` where the kernel proves neither.
+fn hangs_over(lump: &Body, plane: &Plane, left_out: impl Fn(f64) -> bool) -> Option<bool> {
     use kernel::pull_side::{NormalsPast, Pull};
     // A wall square to `plane` is at a quarter turn but for rounding.
     const ROUNDING: f64 = 1e-3;
     let (o, n) = (plane.origin, plane.normal());
     let mut faces = Vec::new();
     for face in 0..lump.face_count() {
-        if lump.face_square_level(face, n, o).ok()?.is_none_or(|at| at.level.abs() > slack) {
+        if lump.face_square_level(face, n, o).ok()?.is_none_or(|at| !left_out(at.level)) {
             faces.push(face);
         }
     }
     // Not `Body::face_normal_angle_interval`: of a round wall square to `plane` that proves up to a
     // degree more than a quarter turn.
-    let pull = Pull { origin: o, direction: n, on_plane: slack };
+    let pull = Pull { origin: o, direction: n, on_plane: 0.0 };
     let past = kernel::normals_past(lump, &faces, &pull, std::f64::consts::FRAC_PI_2 + ROUNDING).ok()?;
     if past.iter().any(|p| matches!(p, NormalsPast::Somewhere { .. })) {
         return Some(true);
@@ -26548,8 +26548,10 @@ fn separate_lumps(body: Body) -> Option<Vec<Body>> {
 /// corner close beside the hole count as shoulders, as they leave less than half of the rim clear.
 /// Shoulders are the same body as that face and go on from it without a gap, however thin: another
 /// body, touching or not, is another part of the way, and one in the same place as a shoulder keeps
-/// the seat at that face. So does one that hangs over air anywhere within the seat ([`hangs_over`]): a
-/// plate across the groove, or sides that lean over it. What rises no higher than that face itself does
+/// the seat at that face, as does one that goes on past it from the very point the axis comes out at.
+/// So does a shoulder that hangs over air anywhere within the seat, as deep as it is cut
+/// ([`hangs_over`]): a plate across the groove, also one that reaches down beside a deeper part of its
+/// floor, or sides that lean over it. What rises no higher than that face itself does
 /// within the bore is that face, and what is lower than half the highest of them is a step beside a
 /// wall. `None` too when none is higher than that face's own surface, carried on past the groove's
 /// sides, rises within the seat (`face_rise`): of one curved face the seat is clear already, and a
@@ -26618,19 +26620,35 @@ fn seat_mouth(st: &ModelState, exit: &Plane, face_rise: f64, r: f64, wide: f64, 
     let shoulders = ring.iter().zip(&heights).zip(&held).filter(|(_, held)| **held);
     let mut mouth = SeatMouth { rise: highest, inside: shoulders.map(|((p, t), _)| offset_point(*p, n, t / 2.0)).collect() };
     // Another body in the same place as one of them would be taken for it, and cut.
+    // And [`hole_run_on_clearing`] takes what goes on from the axis's own way out for the face drilled:
+    // it would not keep a longer run past that face out of another body there.
+    let goes_on = |b: &ModelBody| {
+        !more::exact_box(&b.body).is_some_and(|bb| box_all_corners_below(bb.min, bb.max, o, n, level))
+            && !b.body.classify_point(o).is_ok_and(|c| c == kernel::PointClass::Outside)
+    };
     let mut others = st.bodies.iter().filter(cuts).filter(|b| !std::ptr::eq(&b.body, part));
-    if others.any(|b| mouth.inside.iter().any(|p| may_hold(b, *p) && holds(b, *p))) {
+    if others.any(|b| goes_on(b) || mouth.inside.iter().any(|p| may_hold(b, *p) && holds(b, *p))) {
         return None;
     }
     // Their height anywhere within the seat, in a column that goes on past the seat's depth. Asked
     // here and not of what the run-on finds: where the floor rises from the axis, that takes them for
     // the floor's own face and does not tell of them, nor of a wall that stands on the rising floor.
-    let disc = Region2 { outer: Loop2::circle_from(Vec2::ZERO, wide, 0.0), holes: vec![] };
-    let column = kernel::extrude(exit, &[disc], 0.0, depth + (depth * 0.25).max(4.0 * probe)).ok()?.pop()?;
+    let disc = [Region2 { outer: Loop2::circle_from(Vec2::ZERO, wide, 0.0), holes: vec![] }];
+    let top = depth + (depth * 0.25).max(4.0 * probe);
+    // The air under a plate across the groove may lie wholly before the floor's level, where the groove
+    // is deeper beside the hole: seen from that level on, the plate stands on it as a shoulder does.
+    let seat = kernel::extrude(exit, &disc, -depth, top).ok()?.pop()?;
+    for lump in separate_lumps(kernel::boolean(part, &seat, BoolOp::Intersect).ok()??)? {
+        // Its faces past that level are asked below, of the shoulders alone.
+        if hangs_over(&lump, exit, |height| height <= level - depth || height > level)? {
+            return None;
+        }
+    }
+    let column = kernel::extrude(exit, &disc, 0.0, top).ok()?.pop()?;
     let frame = hole_frame(o, n, exit.x);
     for lump in separate_lumps(kernel::boolean(part, &column, BoolOp::Intersect).ok()??)? {
         if mouth.holds(&lump)? || lump.classify_point(o).ok()? != kernel::PointClass::Outside {
-            if hangs_over(&lump, exit, level)? {
+            if hangs_over(&lump, exit, |height| height.abs() <= level)? {
                 return None;
             }
             mouth.rise = mouth.rise.max(kernel::transform_matrix(&lump, frame).and_then(|t| t.exact_bounds()).ok()?.max.z);
