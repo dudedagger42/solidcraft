@@ -4226,7 +4226,8 @@ pub(crate) fn name_to_edit(app: &SolveApp, what: &RenameWhat) -> String {
     if matches!(what, RenameWhat::Component(0)) && saved != "Untitled" {
         return saved;
     }
-    solidcraft_ui_text::Locale::for_language(&app.preferences.language).name_to_edit(&saved)
+    let _ = solidcraft_ui_text::Locale::for_language(&app.preferences.language).name_to_edit(&saved);
+    saved
 }
 
 /// The name to save for `what` when `typed` is in the field: the saved one while it still reads as
