@@ -1174,6 +1174,7 @@ mod tests {
             constraint: None,
             center_faces: false,
             dynamics: Vec::new(),
+            value_params: Vec::new(),
             reverse: false,
         }
     }
