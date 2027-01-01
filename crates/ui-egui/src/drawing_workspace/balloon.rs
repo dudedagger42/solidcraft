@@ -1,7 +1,7 @@
 //! The Drawing workspace's Balloon tool, and a placed balloon's panel (#19029).
 //!
 //! The tool picks an edge of a part in a view with the drawing tools' shared pick, and shades the edge
-//! under the pointer before the click ([`edge_pick::pick`], [`edge_pick::hovered`]). The next click on
+//! under the pointer before the click ([`edge_pick::pick_want`], [`edge_pick::hovered_want`]). The next click on
 //! the sheet places the balloon there with `drawing.balloon.add`: its leader ends on that edge, and it
 //! numbers the part the edge is placed through. What a balloon may point at, its number and how it is
 //! drawn are the engine's. The tool stays in hand for the next balloon; Esc drops the pick, then
@@ -16,7 +16,10 @@ use solidcraft_engine::doc::{
 };
 use solidcraft_kernel::api::record::Vec2;
 
-use super::{close_panel, edge_pick};
+use super::{
+    close_panel,
+    edge_pick::{self, Want},
+};
 use crate::{SolveApp, drawing_sheet_page::OnScreen, ui_kit::Action};
 
 /// The edge picked for the next balloon, on one sheet as of one revision of the design: a moved
@@ -66,8 +69,9 @@ pub(super) fn card(app: &mut SolveApp, ctx: &egui::Context) {
 /// The tool at paper point `point` of sheet `sheet`: a click within `band` millimetres of an edge of
 /// a drawn view picks it, and the next click places the balloon with its centre there. The edge a
 /// click would pick, and the one picked, are shaded. An outline line is a curved face's, not an edge,
-/// so a balloon's leader can't end on it: the tool passes over it. An edge of the design's own body
-/// isn't shaded, and a click on one says a balloon needs a component.
+/// so a balloon's leader can't end on it: the outline of a rounded corner is taken as the edge it
+/// traces (#45618), and the tool passes over one that traces none, such as a whole cylinder's. An
+/// edge of the design's own body isn't shaded, and a click on one says a balloon needs a component.
 pub(crate) fn on_sheet(app: &mut SolveApp, painter: &egui::Painter, at: OnScreen, sheet: u64, point: Vec2, band: f64, clicked: bool) {
     let revision = app.session.revision;
     let mut draft = app.drawing_workspace.balloon.take().filter(|d| d.sheet == sheet && d.revision == revision);
@@ -78,7 +82,7 @@ pub(crate) fn on_sheet(app: &mut SolveApp, painter: &egui::Painter, at: OnScreen
                 place(app, ready, point);
                 None
             }
-            None => match edge_pick::pick(app, sheet, point, band, true) {
+            None => match edge_pick::pick_want(app, sheet, point, band, true, Want::Nearest) {
                 // A balloon numbers a part placed as a component (the engine's rule, `check_balloon`):
                 // an edge of the design's own body is refused here, in plain words, not after the
                 // second click in the engine's.
@@ -94,7 +98,8 @@ pub(crate) fn on_sheet(app: &mut SolveApp, painter: &egui::Painter, at: OnScreen
             },
         };
     }
-    let hovered = edge_pick::hovered(app, at, sheet, point, band, draft.is_none()).filter(|(_, edge)| !edge.is_outline() && !edge.path.is_empty());
+    let hovered = edge_pick::hovered_want(app, at, sheet, point, band, draft.is_none(), Want::Traced)
+        .filter(|(_, edge)| !edge.is_outline() && !edge.path.is_empty());
     if let Some((_, edge)) = hovered {
         edge_pick::paint_pick(painter, at, edge.shape, &edge.stroke);
     }

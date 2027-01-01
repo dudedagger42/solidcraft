@@ -2703,22 +2703,26 @@ pub fn traced_edge(s: &Session, view: u64, body: &str, face: usize, path: &[u64]
     let step = if length > 0.0 { (TRACED_STEP_MM / length).min(0.5) } else { return None };
     let along = [t, if t < 0.5 { t + step } else { t - step }].map(|t| seg.point_at(t) - on.centre);
 
+    // An exploded or posed view draws its parts moved: the edges are read where it draws them, on
+    // its own copy of the design, whose faces and edges have the same numbers (#45618).
+    let mut sessions = crate::drawing_view::ViewSessions::new(s);
+    let from = if !crate::drawing_view::evaluates(s, view) { s } else { sessions.of_view(d, view) };
     let faced = EdgePick::Index { body: body.to_owned(), index: face };
     let id = d.centre_marks.iter().map(|m| m.id).max().map_or(1, |id| id + 1);
     let mut left = view_break::MAX_CUT_WORK;
     let mut best: Option<(usize, f64)> = None;
-    for index in s.doc.face_border_edges(&s.model, &faced, path) {
+    for index in from.doc.face_border_edges(&from.model, &faced, path) {
         let pick = EdgePick::Index { body: body.to_owned(), index };
         // The edge as the frame draws it, unbroken: a straight edge by its ends, a circle by the
         // centre and radius a centre mark on it reads (face on).
-        let drawn = match s.doc.edge_line(&s.model, &pick, path) {
+        let drawn = match from.doc.edge_line(&from.model, &pick, path) {
             Ok([a, b]) if !round => vec![Seg2::Line { a: on.frame.to_paper(a), b: on.frame.to_paper(b) }],
             Ok(_) => continue,
             Err(_) => {
-                let Ok(edge) = s.doc.edge_reference(&s.model, &pick, path) else { continue };
+                let Ok(edge) = from.doc.edge_reference(&from.model, &pick, path) else { continue };
                 let mut probe = (**d).clone();
                 probe.add_centre_marks([Arc::new(CentreMark { id, view, edge, overshoot_mm: 0.0, end_overshoot_mm: None, along: None })]);
-                let Ok(resolved) = s.doc.resolve_centre_marks(&s.model, &probe, &[id]) else { continue };
+                let Ok(resolved) = from.doc.resolve_centre_marks(&from.model, &probe, &[id]) else { continue };
                 let Some(resolved) = resolved.first() else { continue };
                 let (Status::Ok, Some(centre), Some(radius)) = (&resolved.status, resolved.centre, resolved.radius_mm) else { continue };
                 // An open arc seen at an angle has a centre to mark too, but the view draws it as an
