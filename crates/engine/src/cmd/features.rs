@@ -10589,6 +10589,17 @@ pub(super) fn hole_with(s: &mut Session, p: &Value, cmd: &'static str, hardware:
             let inverse = solidcraft_doc::mat_inverse(&s.active_component_frame()).ok_or_else(|| bad(cmd, "invalid hole component frame"))?;
             Some(solidcraft_doc::apply_point(&inverse, point))
         }
+        // Holes at sketch points are made in the frame of their sketch's component: the point they
+        // drill to, given in the world, goes into that frame (#44890).
+        Some(point)
+            if to_ref.is_none()
+                && crate::frames::mapped()
+                && let Some((at_points, _, _)) = &points =>
+        {
+            let component = s.doc.feature(at_points.sketch.0).map_or(s.active_component, |sketch| sketch.component);
+            let inverse = solidcraft_doc::mat_inverse(&shown_frame(s, component)).ok_or_else(|| bad(cmd, "invalid hole sketch frame"))?;
+            Some(solidcraft_doc::apply_point(&inverse, point))
+        }
         // A position picked on a placed body reaches here in that body's frame: the point it
         // drills to, given in the world as the pick was, goes into the same frame.
         Some(point)
