@@ -652,7 +652,7 @@ fn accuracy(r: &Brep) -> f64 {
         let written = if topology::as_form(face, r.tolerance) { face.parameters() } else { &face.surface };
         crate::topology::accuracy_closing(written, stated, loosest)
     });
-    crate::assembly::accuracy_for_closed_edges(r, closed, loosest)
+    crate::assembly::accuracy_for_closed_edges(r, closed, loosest).max(loosest)
 }
 
 /// The length unit `unit`: an SI unit, or for the inch and the foot a unit converted from the
