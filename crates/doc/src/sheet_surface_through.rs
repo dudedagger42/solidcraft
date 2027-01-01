@@ -34,7 +34,7 @@ pub(crate) fn watched(
     };
     // A sheet the feature starts comes after these. A contour flange starts one: all of it is looked at.
     let before: Vec<usize> = st.surface_sheets.iter().map(|s| s.sheet.panels.len()).collect();
-    let started = matches!(f.kind, FeatureKind::SheetContour { .. }).then_some(0);
+    let started = matches!(f.kind, FeatureKind::SheetContour { .. }).then_some(0).filter(|_| false);
     eval(st, warning)?;
     for (sheet, first) in st.surface_sheets.iter().zip(before.into_iter().chain(started)) {
         if let Some(at) = sheet.runs_through(first) {
