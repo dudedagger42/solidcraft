@@ -581,7 +581,7 @@ impl<'de> Deserialize<'de> for CanvasPlane {
             Value::Number(n) if n.is_u64() => None,
             Value::Number(_) => Some(format!("`plane` must be {}", crate::cmd::PLANE_FORMS)),
             Value::Object(o) if o.contains_key("face") => crate::cmd::face_pick_form(&v).err().map(str::to_string),
-            Value::Object(_) => crate::cmd::custom_plane_form(&v).err().map(str::to_string),
+            Value::Object(_) => crate::cmd::custom_plane_form(&v).err(),
             _ => Some(crate::cmd::PLANE_REF_FORMS.to_string()),
         };
         match problem {
@@ -618,9 +618,9 @@ pub(super) fn plane_schema(point: &Schema, direction: &Schema, origin: Value, de
             face_pick(point),
             {
                 "type": "object",
-                "properties": {"origin": origin, "x_dir": direction, "y_dir": direction},
+                "properties": {"origin": origin, "x_dir": direction, "y_dir": direction, "normal": {}, "type": {}},
                 "required": ["x_dir", "y_dir"],
-                "not": {"required": ["face"]}
+                "additionalProperties": false
             }
         ]
     })

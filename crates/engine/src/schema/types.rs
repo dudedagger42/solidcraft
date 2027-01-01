@@ -2086,6 +2086,9 @@ pub(crate) fn plane_problem_named(v: &Value, key: &str) -> Option<String> {
         Value::String(_) => None,
         Value::Number(n) => n.as_u64().map_or_else(|| Some(forms()), |_| None),
         Value::Object(o) => {
+            if let Some(why) = params::unknown_key(v, key, &params::PLANE_KEYS) {
+                return Some(whole(why));
+            }
             // The handler evaluates each coordinate after reading it; an expression that doesn't
             // evaluate is its to report.
             if o.get("origin").is_some_and(|origin| PointExpr3::deserialize(origin).is_err()) {
@@ -2131,7 +2134,8 @@ impl JsonSchema for PlaneParam {
                 {"type": "integer", "minimum": 0, "maximum": u64::MAX},
                 {
                     "type": "object",
-                    "properties": {"origin": origin},
+                    "properties": {"origin": origin, "x_dir": {}, "y_dir": {}, "normal": {}, "type": {}},
+                    "additionalProperties": false,
                     "anyOf": [
                         {"properties": {"x_dir": direction, "y_dir": direction}, "required": ["x_dir", "y_dir"]},
                         {"properties": {"normal": direction}, "required": ["normal"]}
@@ -2359,7 +2363,9 @@ impl<'de> Deserialize<'de> for AxisLine {
             match &v {
                 Value::String(_) => None,
                 Value::Object(o) if o.contains_key("origin") => {
-                    if serde_json::from_value::<PointExpr3>(o.get("origin").cloned().unwrap_or(Value::Null)).is_err() {
+                    if let Some(why) = params::unknown_key(&v, "axis", &params::AXIS_KEYS) {
+                        Some(whole(why))
+                    } else if serde_json::from_value::<PointExpr3>(o.get("origin").cloned().unwrap_or(Value::Null)).is_err() {
                         Some(whole("`axis.origin` must be a point [x, y, z] of numbers or length expressions"))
                     } else if v.get("dir").and_then(params::direction3).and_then(solidcraft_geom::Vec3Geom::normalized).is_none() {
                         Some(whole("axis needs a non-zero `dir`"))
@@ -2394,9 +2400,10 @@ impl JsonSchema for AxisLine {
                 {"type": "string"},
                 {
                     "type": "object",
-                    "properties": {"origin": origin, "dir": direction},
+                    "properties": {"origin": origin, "dir": direction, "type": {}},
                     "required": ["dir"],
-                    "not": {"anyOf": [{"required": ["edge"]}, {"required": ["face"]}, saved]}
+                    "additionalProperties": false,
+                    "not": saved
                 },
                 picked_at("face", &point),
                 picked_at("edge", &point),
@@ -2515,6 +2522,9 @@ fn revolve_axis_object_problem(o: &Value) -> Option<String> {
         // Whether that sketch and line exist is the handler's, which has the design.
         return None;
     }
+    if let Some(why) = params::unknown_key(o, "axis", &params::AXIS_KEYS) {
+        return Some(whole(why));
+    }
     if let Some(origin) = o.get("origin")
         && serde_json::from_value::<PointExpr3>(origin.clone()).is_err()
     {
@@ -2584,8 +2594,9 @@ impl JsonSchema for RevolveAxis {
                 },
                 {
                     "type": "object",
-                    "properties": {"origin": origin, "dir": direction},
+                    "properties": {"origin": origin, "dir": direction, "type": {}},
                     "required": ["dir"],
+                    "additionalProperties": false,
                     "not": model_or_coordinate_axis
                 },
                 picked_at("face", &point),

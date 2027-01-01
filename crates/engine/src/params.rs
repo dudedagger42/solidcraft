@@ -11,6 +11,28 @@ pub fn bad(cmd: &str, msg: impl Into<String>) -> EngineError {
     EngineError::BadParams { cmd: cmd.to_string(), msg: msg.into() }
 }
 
+/// The keys of an axis object `{origin?, dir}`.
+pub(crate) const AXIS_KEYS: [&str; 2] = ["origin", "dir"];
+
+/// The keys of an explicit plane object `{origin?, x_dir, y_dir}` or `{origin?, normal}`.
+pub(crate) const PLANE_KEYS: [&str; 4] = ["origin", "x_dir", "y_dir", "normal"];
+
+/// What is wrong when the axis or plane object `o`, given as `name`, has a key outside `known`:
+/// a mistyped `origin` would otherwise be left out without a word, and the world origin used
+/// (#46019). `type` is let through: a saved axis or plane has it.
+pub(crate) fn unknown_key(o: &Value, name: &str, known: &[&str]) -> Option<String> {
+    unknown_key_beside(o, name, known, &["type"])
+}
+
+/// [`unknown_key`] for an object that may also have the keys `also`, which a reply adds and nothing
+/// reads: they are let through, and the message doesn't list them.
+pub(crate) fn unknown_key_beside(o: &Value, name: &str, known: &[&str], also: &[&str]) -> Option<String> {
+    let key = o.as_object()?.keys().find(|k| !known.contains(&k.as_str()) && !also.contains(&k.as_str()))?;
+    // A hostile key is cut, so the message stays small.
+    let shown: String = key.chars().take(64).collect();
+    Some(format!("{name}: unknown key `{shown}` ({})", known.join(", ")))
+}
+
 /// Resolve a reference only when one item matches. Callers retain their own name/id precedence;
 /// a repeated name reports every matching id instead of choosing an arbitrary item.
 pub(crate) fn unique_reference<I: Ord + ToString, T>(

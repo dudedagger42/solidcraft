@@ -3964,6 +3964,9 @@ pub(crate) fn axis_param(s: &Session, sketch: u64, p: &Value, cmd: &str) -> Resu
             let owner = o.get("sketch").map(|v| sketch_id(s, Some(v), cmd, "axis.sketch")).transpose()?;
             return Ok(AxisRef::SketchLine { curve: curve.into(), sketch: owner });
         }
+        if let Some(why) = crate::params::unknown_key(o, "axis", &crate::params::AXIS_KEYS) {
+            return Err(bad(cmd, why));
+        }
         let origin = point_param(s, o, "origin", cmd)?.unwrap_or_else(|| solidcraft_doc::point_expr(Vec3::ZERO));
         let dir = match o.get("dir") {
             None => return Err(bad(cmd, "axis needs `dir`")),
@@ -6976,8 +6979,11 @@ fn named_axis_line(
 }
 
 /// An axis line `{origin?, dir}` as [`named_axis_line`] reads it: the origin (default: the
-/// origin) and the unit direction.
-pub(crate) fn axis_line_object(o: &Value) -> std::result::Result<(Vec3, Vec3), &'static str> {
+/// origin) and the unit direction. A key it doesn't have is refused.
+pub(crate) fn axis_line_object(o: &Value) -> std::result::Result<(Vec3, Vec3), String> {
+    if let Some(why) = crate::params::unknown_key(o, "axis", &crate::params::AXIS_KEYS) {
+        return Err(why);
+    }
     let origin = match o.get("origin") {
         None => Vec3::ZERO,
         Some(v) => vec3(v).ok_or("axis.origin must contain three finite numeric coordinates in millimetres")?,
@@ -8318,6 +8324,9 @@ pub(super) fn axis_line_exprs(
         && !super::is_model_axis(a)
         && !super::construct::is_sketch_curve_ref(a)
     {
+        if let Some(why) = crate::params::unknown_key(a, "axis", &crate::params::AXIS_KEYS) {
+            return Err(bad(cmd, why));
+        }
         // Read under its full name, so a refusal says which origin it means.
         let origin = point_param(s, &json!({ "axis.origin": o.get("origin") }), "axis.origin", cmd)?;
         let dir = a.get("dir").and_then(direction3).and_then(|d| d.normalized()).ok_or_else(|| bad(cmd, "axis needs a non-zero `dir`"))?;
@@ -9255,6 +9264,9 @@ pub(super) fn plane_param_named(s: &Session, v: Option<&Value>, cmd: &str, key: 
             None => Err(bad(cmd, format!("`{key}` must be {WANT}"))),
         },
         Some(o @ Value::Object(_)) => {
+            if let Some(why) = crate::params::unknown_key(o, key, &crate::params::PLANE_KEYS) {
+                return Err(bad(cmd, why));
+            }
             // The origin's coordinates are numbers or length expressions; expressions are kept,
             // so the plane follows its parameters.
             let origin = match o.get("origin") {
