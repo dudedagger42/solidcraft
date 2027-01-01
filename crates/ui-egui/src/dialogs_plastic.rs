@@ -350,6 +350,7 @@ fn kept_on(app: &SolveApp, extra: &Map<String, Value>, body: Option<&str>) -> Ma
     let shown_on = kept.remove(SHOWN_ON);
     if let (Some(shown_on), Some(body)) = (shown_on.as_ref().and_then(Value::as_str), body)
         && !crate::dialogs_surface::placed_alike(&app.session, shown_on, body)
+        && kept.is_empty()
     {
         kept.remove("direction");
         kept.remove("along");
