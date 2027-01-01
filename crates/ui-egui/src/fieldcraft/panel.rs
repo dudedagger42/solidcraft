@@ -468,6 +468,9 @@ impl Panel {
         });
         ui_kit::text(ui, simulation.about(), ui_kit::Text::Hint("fieldcraft:about"));
         ui_kit::text(ui, tr!("fieldcraft.quick_note"), ui_kit::Text::Note("fieldcraft:quick"));
+        if super::ribbon::experimental(simulation.id()) {
+            ui_kit::text(ui, tr!("fieldcraft.duct_note"), ui_kit::Text::Note("fieldcraft:experimental"));
+        }
         let bodies = body_names(design);
         if let ([only], None) = (bodies.as_slice(), study.setup.get("body")) {
             study.setup.insert("body".to_owned(), only.as_str().into());

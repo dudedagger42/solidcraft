@@ -105,10 +105,38 @@ fn a_square_duct_takes_the_pressure_the_textbook_has() {
     assert!((both - 1.0).abs() < 0.01, "{both}");
 }
 
+/// As fast as the cells allow, in a short duct: it solves, and the textbook's drop stands beside it.
+#[test]
+fn a_duct_at_the_fastest_its_cells_allow_solves() {
+    let design = block([30.0, 20.0, 20.0]);
+    let [inlet, outlet] = ends(&design).map(|end| end.0);
+    let there = solve(&design, "duct", json!({"inlet": inlet, "outlet": outlet, "speed": 0.18, "detail": "quick"}));
+    let textbook = number(&there, "textbook_pressure_drop");
+    assert!((textbook / 0.02235 - 1.0).abs() < 0.01, "{textbook} Pa");
+    let share = number(&there, "pressure_drop") / textbook;
+    assert!((1.0..1.6).contains(&share), "{share} times the textbook's {textbook} Pa");
+}
+
+/// Who picks the pipe itself is told what to pick.
+#[test]
+fn the_pipe_itself_is_not_the_air_in_it() {
+    solidcraft_engine_app::install();
+    let mut session = solidcraft_engine::Session::default();
+    session.execute("solid.box", &json!({"length": 60, "width": 20, "height": 20, "body_name": "Part"})).unwrap();
+    let inside = json!({"length": 60, "width": 16, "height": 16, "corner": [0, 2, 2], "operation": "cut", "targets": ["Part"]});
+    session.execute("solid.box", &inside).unwrap();
+    let pipe = hand_over(&session.doc, &session.model).unwrap();
+    let [inlet, outlet] = ends(&pipe).map(|end| end.0);
+    let why = Task::new(study("duct", json!({"inlet": inlet, "outlet": outlet, "speed": 0.1})), &pipe).unwrap().solve().unwrap_err();
+    assert!(why.contains("is hollow") && why.contains("fills the inside"), "{why}");
+}
+
 #[test]
 fn what_air_cannot_do_is_said() {
     let design = block([60.0, 10.0, 10.0]);
     let [inlet, outlet] = ends(&design).map(|end| end.0);
+    let fast = Task::new(study("duct", json!({"inlet": inlet, "outlet": outlet, "speed": 5})), &design).unwrap().solve().unwrap_err();
+    assert!(fast.contains("too fast to calculate") && fast.contains("textbook"), "{fast}");
     let too_fast = study("airflow", json!({"speed": 300})).missing(&design).join(" ");
     assert!(too_fast.contains("100 m/s"), "{too_fast}");
     let same = study("duct", json!({"inlet": inlet, "outlet": inlet})).missing(&design).join(" ");

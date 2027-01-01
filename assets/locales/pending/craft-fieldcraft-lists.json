@@ -14,7 +14,9 @@
     "fieldcraft.remove_row": "Remove",
     "fieldcraft.face_used": "That face is already in {row}. Click another one.",
     "fieldcraft.here": "Where you clicked: {value}",
-    "fieldcraft.more_results": "More results"
+    "fieldcraft.more_results": "More results",
+    "fieldcraft.experimental": "{simulation} (Experimental)",
+    "fieldcraft.duct_note": "Experimental: at ordinary duct speeds you mostly get a textbook formula's answer and no flow picture."
   },
   "de": {
     "fieldcraft.add_face": "+ Fläche hinzufügen",
@@ -31,7 +33,9 @@
     "fieldcraft.remove_row": "Entfernen",
     "fieldcraft.face_used": "Diese Fläche gehört schon zu {row}. Klicken Sie auf eine andere.",
     "fieldcraft.here": "Wo Sie geklickt haben: {value}",
-    "fieldcraft.more_results": "Weitere Ergebnisse"
+    "fieldcraft.more_results": "Weitere Ergebnisse",
+    "fieldcraft.experimental": "{simulation} (experimentell)",
+    "fieldcraft.duct_note": "Experimentell: Bei üblichen Geschwindigkeiten im Kanal kommt meist nur das Ergebnis einer Lehrbuchformel, kein Strömungsbild."
   },
   "ar": {
     "fieldcraft.add_face": "+ إضافة وجه",
@@ -48,7 +52,9 @@
     "fieldcraft.remove_row": "إزالة",
     "fieldcraft.face_used": "هذا الوجه موجود بالفعل في {row}. انقر وجهًا آخر.",
     "fieldcraft.here": "حيث نقرت: {value}",
-    "fieldcraft.more_results": "نتائج أخرى"
+    "fieldcraft.more_results": "نتائج أخرى",
+    "fieldcraft.experimental": "{simulation} (تجريبي)",
+    "fieldcraft.duct_note": "تجريبي: عند سرعات الهواء المعتادة في القنوات تحصل غالبًا على نتيجة معادلة من المراجع، من دون صورة للتدفق."
   },
   "he": {
     "fieldcraft.add_face": "+ הוספת פאה",
@@ -65,7 +71,9 @@
     "fieldcraft.remove_row": "הסרה",
     "fieldcraft.face_used": "הפאה הזו כבר נמצאת ב־{row}. לחצו על אחרת.",
     "fieldcraft.here": "במקום שלחצתם: {value}",
-    "fieldcraft.more_results": "תוצאות נוספות"
+    "fieldcraft.more_results": "תוצאות נוספות",
+    "fieldcraft.experimental": "{simulation} (ניסיוני)",
+    "fieldcraft.duct_note": "ניסיוני: במהירויות רגילות בתעלה מתקבלת לרוב תוצאה של נוסחה מספר לימוד, ללא תמונת זרימה."
   },
   "ja": {
     "fieldcraft.add_face": "+ 面を追加",
@@ -82,7 +90,9 @@
     "fieldcraft.remove_row": "削除",
     "fieldcraft.face_used": "その面はすでに {row} にあります。別の面をクリックしてください。",
     "fieldcraft.here": "クリックした位置: {value}",
-    "fieldcraft.more_results": "その他の結果"
+    "fieldcraft.more_results": "その他の結果",
+    "fieldcraft.experimental": "{simulation}(試験版)",
+    "fieldcraft.duct_note": "試験版: 通常のダクト風速では、ほとんどの場合、教科書の公式による値だけが表示され、流れの図は表示されません。"
   },
   "ko": {
     "fieldcraft.add_face": "+ 면 추가",
@@ -99,7 +109,9 @@
     "fieldcraft.remove_row": "제거",
     "fieldcraft.face_used": "이 면은 이미 {row}에 있습니다. 다른 면을 클릭하세요.",
     "fieldcraft.here": "클릭한 위치: {value}",
-    "fieldcraft.more_results": "추가 결과"
+    "fieldcraft.more_results": "추가 결과",
+    "fieldcraft.experimental": "{simulation}(실험적)",
+    "fieldcraft.duct_note": "실험적: 일반적인 덕트 풍속에서는 대부분 교과서 공식의 값만 나오고 흐름 그림은 나오지 않습니다."
   },
   "vi": {
     "fieldcraft.add_face": "+ Thêm mặt",
@@ -116,7 +128,9 @@
     "fieldcraft.remove_row": "Xóa",
     "fieldcraft.face_used": "Mặt này đã có trong {row}. Hãy nhấp vào mặt khác.",
     "fieldcraft.here": "Nơi bạn đã nhấp: {value}",
-    "fieldcraft.more_results": "Kết quả khác"
+    "fieldcraft.more_results": "Kết quả khác",
+    "fieldcraft.experimental": "{simulation} (thử nghiệm)",
+    "fieldcraft.duct_note": "Thử nghiệm: ở tốc độ gió thông thường trong ống, bạn hầu như chỉ nhận được kết quả từ công thức trong sách giáo khoa, không có hình ảnh dòng chảy."
   },
   "zh": {
     "fieldcraft.add_face": "+ 添加面",
@@ -133,6 +147,8 @@
     "fieldcraft.remove_row": "移除",
     "fieldcraft.face_used": "该面已在 {row} 中。请单击其他面。",
     "fieldcraft.here": "单击处：{value}",
-    "fieldcraft.more_results": "更多结果"
+    "fieldcraft.more_results": "更多结果",
+    "fieldcraft.experimental": "{simulation}(实验性)",
+    "fieldcraft.duct_note": "实验性：在常见的风管流速下，大多只能得到教科书公式的结果，没有流动图像。"
   }
 }

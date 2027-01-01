@@ -33,6 +33,11 @@ fn picture(simulation: &str) -> &'static str {
     }
 }
 
+/// Whether a simulation is not to be relied on yet, as its button and the panel say.
+pub(super) fn experimental(simulation: &str) -> bool {
+    simulation == "duct"
+}
+
 fn button(id: String, label: &str, icon: &'static str, tip: &str) -> Button {
     Button { id, label: label.to_owned(), icon, tip: tip.to_owned(), pressed: false, off: None }
 }
@@ -51,10 +56,15 @@ fn tabs(app: &SolveApp) -> Vec<Tab> {
 
     let check = SIMULATIONS
         .iter()
-        .map(|s| Button {
-            pressed: chosen.is_some_and(|chosen| chosen.id() == s.id()),
-            off: wait(),
-            ..button(format!("{CHECK}{}", s.id()), s.name(), picture(s.id()), &format!("{}. {}", s.about(), tr!("fieldcraft.quick_note")))
+        .map(|s| {
+            let trial = experimental(s.id());
+            let label = if trial { tr!("fieldcraft.experimental", simulation = s.name()) } else { s.name().to_owned() };
+            let note = if trial { tr!("fieldcraft.duct_note") } else { tr!("fieldcraft.quick_note") };
+            Button {
+                pressed: chosen.is_some_and(|chosen| chosen.id() == s.id()),
+                off: wait(),
+                ..button(format!("{CHECK}{}", s.id()), &label, picture(s.id()), &format!("{}. {note}", s.about()))
+            }
         })
         .collect();
     let picked = !super::picks(app).is_empty();
