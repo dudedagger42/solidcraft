@@ -2,7 +2,9 @@
 //! use them (Pad, Pocket, Revolution, Groove, Fillet, Chamfer) and the bodies they build. A body
 //! that starts from another object's shape (a BaseFeature) starts from that shape as the file
 //! stores it, an Import feature, and its later features are rebuilt on it; the object it copies
-//! is left out when the file hides it.
+//! is left out when the file hides it. So is every other object that makes a solid and is hidden, as
+//! the file's solids come in without them, unless the file hides them all; an object in a hidden
+//! part is rebuilt, and its body comes in hidden.
 //!
 //! cadmpeg decodes the file at full depth into its neutral model (CADIR 11); this module reads
 //! that model's design arenas through their serialised (wire) form, which is stable for a pinned
@@ -17,7 +19,7 @@
 //! file's own solids ([`check_against`]).
 
 use cad_geom::det::DetMath;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use cad_values::{Plane, Vec2, Vec3};
 use serde_json::Value;
@@ -44,6 +46,8 @@ pub struct NativeDesign {
     pub doc: Document,
     /// What came over only in part (constraints that were left out, for one).
     pub warnings: Vec<String>,
+    /// The features (ids in `doc`) whose bodies come in hidden: FreeCAD hides the part they are in.
+    pub hidden: Vec<u64>,
 }
 
 pub(super) use solidcraft_cadmpeg::DesignHistory as Arenas;
@@ -206,19 +210,52 @@ impl NotRebuilt {
             .iter()
             .map(|stop| match stop {
                 Stop::Reason(why) => why.clone(),
-                Stop::Type { tag, kind, names } => {
-                    let listed = match names.as_slice() {
-                        [] => String::new(),
-                        [a] => a.clone(),
-                        [a, b] => format!("{a} and {b}"),
-                        [a, b, c] => format!("{a}, {b} and {c}"),
-                        [a, b, rest @ ..] => format!("{a}, {b} and {} more", rest.len()),
-                    };
-                    format!("{listed}: FreeCAD {tag} ({kind}) is not rebuilt yet")
-                }
+                Stop::Type { tag, kind, names } => format!("{}: FreeCAD {tag} ({kind}) is not rebuilt yet", listed(names)),
             })
             .collect();
         sentences.join("; ")
+    }
+}
+
+/// `names` in a sentence: the first of them, and how many more there are.
+fn listed(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [a] => a.clone(),
+        [a, b] => format!("{a} and {b}"),
+        [a, b, c] => format!("{a}, {b} and {c}"),
+        [a, b, rest @ ..] => format!("{a}, {b} and {} more", rest.len()),
+    }
+}
+
+/// Every text in `value`, a feature's definition: the ids of what it is made with are among them.
+fn texts<'a>(value: &'a Value, found: &mut std::collections::HashSet<&'a str>) {
+    match value {
+        Value::String(text) => {
+            found.insert(text);
+        }
+        Value::Array(a) => a.iter().for_each(|v| texts(v, found)),
+        Value::Object(o) => o.values().for_each(|v| texts(v, found)),
+        _ => {}
+    }
+}
+
+/// Whether `feature` makes or changes a solid: not a sketch, nor construction geometry, nor a linked
+/// copy of other geometry.
+fn makes_solid(feature: &Value) -> bool {
+    operation(feature).is_some_and(|(kind, v)| {
+        let linked = kind == "stored" && v.pointer("/origin/kind").and_then(Value::as_str) == Some("linked");
+        !matches!(kind, "sketch" | "datum" | "spreadsheet") && !linked
+    })
+}
+
+/// Whether the file hides the object `feature` belongs to: its PartDesign body, or outside one the
+/// object itself, where it is one that makes a solid.
+fn hides(arenas: &Arenas, feature: &Value) -> bool {
+    let id = s(feature, "id").unwrap_or_default();
+    match arenas.bodies.get(id) {
+        Some((_, body)) => arenas.hidden.contains(body),
+        None => makes_solid(feature) && arenas.hidden.contains(short(id)),
     }
 }
 
@@ -265,6 +302,22 @@ pub(super) fn rebuild(arenas: &Arenas, file: &str) -> Result<NativeDesign, Strin
         .filter_map(|feature| operation(feature).filter(|(kind, _)| *kind == "extract"))
         .flat_map(|(_, v)| picked_features(v.get("source")))
         .collect();
+    // Hidden objects are left out, unless nothing else makes a solid: then the file's solids come
+    // in with them too.
+    let active = |feature: &Value| !flag(feature.get("suppressed")).unwrap_or(false);
+    let some_shown = arenas.features.iter().any(|feature| makes_solid(feature) && active(feature) && !hides(arenas, feature));
+    let left = |feature: &Value| some_shown && hides(arenas, feature);
+    // What the shown features are made with: a sketch of a hidden body can be among it. A hidden
+    // solid is of no use to them: outside a body, only features that start a solid are rebuilt.
+    let mut used = std::collections::HashSet::new();
+    for feature in arenas.features.iter().filter(|feature| makes_solid(feature) && !left(feature)) {
+        if let Some((_, v)) = operation(feature) {
+            texts(v, &mut used);
+        }
+    }
+    // The hidden objects left out: each one's object name, and the name FreeCAD shows.
+    let mut left_out: Vec<(&str, String)> = Vec::new();
+    let mut hidden = Vec::new();
     let mut stops = NotRebuilt::default();
     for feature in &arenas.features {
         let id = s(feature, "id").unwrap_or_default();
@@ -281,8 +334,16 @@ pub(super) fn rebuild(arenas: &Arenas, file: &str) -> Result<NativeDesign, Strin
         let base = kind == "extract" && body.is_some() && v.get("reversed").and_then(Value::as_bool) != Some(true);
         // An object a body starts from a copy of, hidden in the file (FreeCAD shows the body in
         // its place): it makes no body, as the file's solids come in without its hidden shapes.
-        if body.is_none() && copied.contains(id) && arenas.stored.hidden(id) {
+        if some_shown && body.is_none() && copied.contains(id) && arenas.hidden.contains(short(id)) {
             b.warnings.push(format!("{name}: hidden in FreeCAD, where a body starts from a copy of it; left out"));
+            continue;
+        }
+        let object = arenas.bodies.get(id).map_or(short(id), |(_, key)| key.as_str());
+        let needed = kind == "sketch" && (used.contains(id) || v.as_str().is_some_and(|sketch| used.contains(sketch)));
+        if !needed && left(feature) {
+            if !left_out.iter().any(|(known, _)| *known == object) {
+                left_out.push((object, body.unwrap_or(name)));
+            }
             continue;
         }
         if !suppressed && !rebuilds(kind, linked, base) {
@@ -322,6 +383,9 @@ pub(super) fn rebuild(arenas: &Arenas, file: &str) -> Result<NativeDesign, Strin
         };
         if let Some(fid) = made {
             b.made.insert(id.to_string(), fid);
+            if arenas.in_hidden_part.contains(object) {
+                hidden.push(fid);
+            }
         }
         if let (Some(fid), true) = (made, suppressed)
             && let Some(f) = b.doc.feature_mut(fid)
@@ -335,7 +399,12 @@ pub(super) fn rebuild(arenas: &Arenas, file: &str) -> Result<NativeDesign, Strin
     if b.bodies.is_empty() {
         return Err("no solid is built by its history".into());
     }
-    Ok(NativeDesign { doc: b.doc, warnings: b.warnings })
+    if !left_out.is_empty() {
+        let names: Vec<String> = left_out.into_iter().map(|(_, name)| name).collect();
+        let what = if names.len() == 1 { "object hidden in FreeCAD was" } else { "objects hidden in FreeCAD were" };
+        b.warnings.insert(0, format!("{} {what} left out: {}", names.len(), listed(&names)));
+    }
+    Ok(NativeDesign { doc: b.doc, warnings: b.warnings, hidden })
 }
 
 /// The design's sketches alone, for a file whose history is not rebuilt: each comes in as
@@ -361,7 +430,7 @@ pub(super) fn sketches(arenas: &Arenas) -> Result<NativeDesign, String> {
     if made == 0 {
         return Err("no sketch could be read".into());
     }
-    Ok(NativeDesign { doc: b.doc, warnings: b.warnings })
+    Ok(NativeDesign { doc: b.doc, warnings: b.warnings, hidden: Vec::new() })
 }
 
 struct Builder {
@@ -1026,10 +1095,8 @@ impl Builder {
         let plane = Plane::new(origin, u, normal.cross(u)).ok_or_else(|| format!("{name}: a degenerate placement"))?;
         let plane_ref = if near_plane(&plane, &Plane::XY) { PlaneRef::Origin { name: "XY".into() } } else { PlaneRef::Custom { plane } };
 
-        let (sketch, kept, total) = build_sketch(arenas, &self.values, sid, &mut self.doc).map_err(|e| format!("{name}: {e}"))?;
-        if kept < total {
-            self.warnings.push(format!("{name}: {kept} of its {total} constraints came over"));
-        }
+        let (sketch, constraints) = build_sketch(arenas, &self.values, sid, &mut self.doc).map_err(|e| format!("{name}: {e}"))?;
+        self.warnings.extend(constraints.note(name));
         let id = self.add(FeatureKind::Sketch { plane: plane_ref, sketch }, name)?;
         self.sketches.insert(sid.to_string(), (id, plane));
         Ok(id)
@@ -1112,7 +1179,7 @@ impl Merge {
 }
 
 /// Each parameter's number (a quantity's or an integer's), by parameter id.
-fn parameter_values(arenas: &Arenas) -> HashMap<String, f64> {
+pub(super) fn parameter_values(arenas: &Arenas) -> HashMap<String, f64> {
     arenas
         .parameters
         .iter()
@@ -1194,8 +1261,13 @@ thread_local! {
 mod merge_ends_tests;
 
 /// A FreeCAD sketch as ours: its geometry, with the constraints that keep it. Returns the sketch
-/// and how many of its constraints were kept out of how many.
-fn build_sketch(arenas: &Arenas, values: &HashMap<String, f64>, sid: &str, doc: &mut Document) -> Result<(Sketch, usize, usize), String> {
+/// and what came over of its constraints.
+pub(super) fn build_sketch(
+    arenas: &Arenas,
+    values: &HashMap<String, f64>,
+    sid: &str,
+    doc: &mut Document,
+) -> Result<(Sketch, ConstraintsRead), String> {
     let entities: Vec<&Value> = arenas.entities.iter().filter(|e| s(e, "sketch") == Some(sid)).collect();
     let constraints: Vec<&Value> =
         arenas.constraints.iter().filter(|c| s(c, "sketch") == Some(sid) && flag(c.get("active")) != Some(false)).collect();
@@ -1339,62 +1411,281 @@ fn build_sketch(arenas: &Arenas, values: &HashMap<String, f64>, sid: &str, doc: 
     let solved = sk.clone();
     let mut held = solidcraft_doc::sketch::solve(&mut sk.clone());
     let ctx = Ctx { pt: &pt, alias: &alias, curve_of: &curve_of, sk: &solved };
-    let mut relations: Vec<(&str, Value)> = Vec::new();
+    let outside = outside_geometry(&entities);
+    let mut read = ConstraintsRead::default();
+    let mut relations: Vec<(&str, Value, String)> = Vec::new();
+    let mut references: Vec<(&str, &Value, String)> = Vec::new();
     for c in &constraints {
         let (Some(kind), v) = relation(c) else { continue };
+        let parameter = parameter_id(v).and_then(|p| arenas.parameters.get(p));
+        let label = constraint_label(kind, v, s(c, "name").or_else(|| s(parameter?, "name")), number(v, "value", values));
         if kind == "coincident" && ctx.point(v.get("a")).is_some() && ctx.point(v.get("b")).is_some() {
+            if mentions(v, &outside) {
+                read.unlinked.push(label);
+            }
             continue;
         }
-        // A reference (driven) dimension says nothing the sketch must keep.
-        let driven = v
-            .pointer("/value/value")
-            .and_then(Value::as_str)
-            .filter(|_| v.pointer("/value/kind").and_then(Value::as_str) == Some("parameter"))
-            .and_then(|p| arenas.parameters.get(p))
-            .is_some_and(|p| p.pointer("/definition/kind").and_then(Value::as_str) == Some("driven"));
-        if driven {
+        // A reference (driven) dimension says nothing the sketch must keep: it comes in as one,
+        // after the constraints that hold the sketch.
+        if parameter.is_some_and(|p| p.pointer("/definition/kind").and_then(Value::as_str) == Some("driven")) {
+            references.push((kind, v, label));
             continue;
         }
         match (kind, v.get("members").and_then(Value::as_array).and_then(|m| m.split_first())) {
             ("equal", Some((head, rest))) => {
                 for m in rest {
-                    relations.push(("equal", serde_json::json!({ "a": head, "b": m })));
+                    relations.push(("equal", serde_json::json!({ "a": head, "b": m }), label.clone()));
                 }
             }
-            _ => relations.push((kind, v.clone())),
+            _ => relations.push((kind, v.clone(), label)),
         }
     }
-    let total = relations.len();
-    let mut kept = 0;
-    for (kind, v) in &relations {
-        let value = |k: &str| -> Option<f64> {
-            let d = v.get(k)?;
-            match s(d, "kind")? {
-                "literal" => d.get("value")?.as_f64(),
-                "parameter" => values.get(s(d, "value")?).copied(),
-                _ => None,
+    read.total = relations.len() + references.len();
+    // Block last: it fixes what the others leave free, and the dimensions stay as parameters.
+    relations.sort_by_key(|(kind, ..)| *kind == "fixed");
+    for (kind, v, label) in relations {
+        // FreeCAD's Block holds a curve where it is, its radius too: our fixed curve.
+        let added = match ctx.curve(v.get("of")).filter(|_| kind == "fixed") {
+            Some(c) => Some(try_block(&mut sk, c, &mut held, &solved)),
+            None => {
+                let mut best = None;
+                for candidate in ctx.candidates(kind, &v, number(&v, "value", values)) {
+                    best = best.max(Some(try_add(&mut sk, doc, candidate, &mut held, &solved)?));
+                    if matches!(best, Some(Added::Kept)) {
+                        break;
+                    }
+                }
+                best
             }
         };
-        for candidate in ctx.candidates(kind, v, value("value")) {
-            if let Some(rep) = try_add(&mut sk, doc, candidate, &held, &solved)? {
-                held = rep;
-                kept += 1;
-                break;
+        let from_outside = mentions(&v, &outside);
+        // About one of the sketch's axes only half of a symmetry has a match: that the points stay in line.
+        let half = kind == "symmetric" && Ctx::axis(v.get("about")).is_some();
+        let why = match added {
+            Some(Added::Kept | Added::Repeats) if half => {
+                if from_outside {
+                    read.unlinked.push(label.clone());
+                }
+                "the points stay in line, but their equal distances from the sketch's axis did not come over"
             }
+            Some(Added::Kept) => {
+                read.kept += 1;
+                if from_outside {
+                    read.unlinked.push(label);
+                }
+                continue;
+            }
+            Some(Added::Repeats) => {
+                if from_outside {
+                    read.unlinked.push(label.clone());
+                }
+                read.repeats.push(label);
+                continue;
+            }
+            Some(Added::Moves) => "the sketch would change with it",
+            Some(Added::Unsolved) => "the sketch doesn't solve with it",
+            Some(Added::Refused) => "SolidCraft can't put it on these shapes",
+            None if from_outside => "it refers to geometry outside the sketch",
+            None => "SolidCraft has none like it for these shapes",
+        };
+        read.lost.push(format!("{label} ({why})"));
+    }
+    for (kind, v, label) in references {
+        let value = number(v, "value", values);
+        let same =
+            |k: &ConstraintKind| solidcraft_doc::sketch::measure_dimension(&sk, k).zip(k.value()).is_some_and(|(is, says)| (is - says).abs() < KEPT);
+        let found = ctx.candidates(kind, v, value).into_iter().find(same);
+        let id = found.and_then(|k| sk.add_constraint(k, None).ok());
+        if let Some(id) = id
+            && let Some(c) = sk.constraints.iter_mut().find(|c| c.id == id)
+        {
+            c.driven = true;
+            read.kept += 1;
+            if mentions(v, &outside) {
+                read.unlinked.push(label);
+            }
+        } else {
+            let why =
+                if mentions(v, &outside) { "it refers to geometry outside the sketch" } else { "SolidCraft has no reference dimension like it" };
+            read.lost.push(format!("{label} ({why})"));
         }
     }
-    Ok((sk, kept, total))
+    Ok((sk, read))
+}
+
+/// What came over of a sketch's constraints, each named by [`constraint_label`].
+#[derive(Debug, Default)]
+pub(super) struct ConstraintsRead {
+    pub kept: usize,
+    pub total: usize,
+    /// Left out, each with why.
+    pub lost: Vec<String>,
+    /// Left out because the others say it already.
+    pub repeats: Vec<String>,
+    /// Tied to geometry outside the sketch in FreeCAD: here they go to free points where it was.
+    pub unlinked: Vec<String>,
+}
+
+impl ConstraintsRead {
+    /// What the user is told of the sketch `name`; `None` when everything came over.
+    fn note(&self, name: &str) -> Option<String> {
+        let mut parts = Vec::new();
+        if self.kept < self.total {
+            parts.push(format!("{} of its {} constraints came over", self.kept, self.total));
+        }
+        if !self.lost.is_empty() {
+            parts.push(format!("lost: {}", counted_list(&self.lost)));
+        }
+        if !self.repeats.is_empty() {
+            parts.push(format!("left out, as they only repeat others: {}", counted_list(&self.repeats)));
+        }
+        if !self.unlinked.is_empty() {
+            parts.push(format!("no longer follow the geometry outside the sketch: {}", counted_list(&self.unlinked)));
+        }
+        (!parts.is_empty()).then(|| format!("{name}: {}", parts.join("; ")))
+    }
+}
+
+/// `items` in a sentence, equal ones counted (`2 × equal`) and at most [`NAMED`] of them named.
+fn counted_list(items: &[String]) -> String {
+    /// Constraints named one by one in a message.
+    const NAMED: usize = 8;
+    let mut counted: Vec<(&str, usize)> = Vec::new();
+    for item in items {
+        match counted.iter_mut().find(|(name, _)| name == item) {
+            Some((_, n)) => *n += 1,
+            None => counted.push((item, 1)),
+        }
+    }
+    let more: usize = counted.iter().skip(NAMED).map(|(_, n)| n).sum();
+    let mut out: Vec<String> =
+        counted.iter().take(NAMED).map(|(name, n)| if *n > 1 { format!("{n} × {name}") } else { (*name).to_string() }).collect();
+    if more > 0 {
+        out.push(format!("{more} more"));
+    }
+    out.join(", ")
+}
+
+/// A constraint in the user's words: its kind, its name in FreeCAD, and a dimension's value
+/// (`horizontal distance "Gap" 2 mm`).
+fn constraint_label(kind: &str, v: &Value, name: Option<&str>, value: Option<f64>) -> String {
+    let along = v.get("along").and_then(|a| s(a, "kind"));
+    let mut out = match (kind, along) {
+        ("fixed", _) => "Block".to_string(),
+        ("coincident", _) => "coincidence".to_string(),
+        ("radial", _) => s(v, "measure").unwrap_or("radius").to_string(),
+        // One the reader has no meaning for: FreeCAD's own word for it.
+        ("native", _) => s(v, "kind").map_or("constraint", |k| k.trim_start_matches("fcstd:")).replace('_', " ").to_lowercase(),
+        ("distance", Some("horizontal")) => "horizontal distance".to_string(),
+        ("distance", Some("vertical")) => "vertical distance".to_string(),
+        (kind, _) => kind.replace('_', " "),
+    };
+    if let Some(name) = name.map(str::trim).filter(|n| !n.is_empty()) {
+        out.push_str(&format!(" \"{name}\""));
+    }
+    if let Some(value) = value {
+        out.push_str(&if kind == "angle" { format!(" {}°", round(value.to_degrees())) } else { format!(" {} mm", round(value)) });
+    }
+    out
+}
+
+/// The parameter a relation's value is bound to, by id.
+fn parameter_id(v: &Value) -> Option<&str> {
+    match v {
+        Value::Object(members) if members.get("kind").and_then(Value::as_str) == Some("parameter") => members.get("value")?.as_str(),
+        Value::Object(members) => members.values().find_map(parameter_id),
+        Value::Array(items) => items.iter().find_map(parameter_id),
+        _ => None,
+    }
+}
+
+/// The number member `key` of a relation states, itself or by its parameter.
+fn number(v: &Value, key: &str, values: &HashMap<String, f64>) -> Option<f64> {
+    let d = v.get(key)?;
+    match s(d, "kind")? {
+        "literal" => d.get("value")?.as_f64(),
+        "parameter" => values.get(s(d, "value")?).copied(),
+        _ => None,
+    }
+}
+
+/// The ids of a sketch's entities projected from geometry outside it, and of the points on them.
+fn outside_geometry(entities: &[&Value]) -> HashSet<String> {
+    let id = |e: &Value| s(e, "id").map(str::to_string);
+    // The reader's ids say it too, for an outside edge whose source it could not read.
+    let projected = |e: &Value| {
+        e.pointer("/definition/value/form/kind").and_then(Value::as_str) == Some("derived") || s(e, "id").is_some_and(|id| id.contains(":external:"))
+    };
+    let mut out: HashSet<String> = entities.iter().filter(|e| projected(e)).filter_map(|e| id(e)).collect();
+    let on_them: Vec<String> = entities
+        .iter()
+        .filter(|e| {
+            let roles = e.get("roles").and_then(Value::as_array);
+            roles.is_some_and(|roles| roles.iter().any(|r| s(r, "of").is_some_and(|of| out.contains(of))))
+        })
+        .filter_map(|e| id(e))
+        .collect();
+    out.extend(on_them);
+    out
+}
+
+/// Whether a relation names one of `ids`.
+fn mentions(v: &Value, ids: &HashSet<String>) -> bool {
+    match v {
+        Value::String(text) => ids.contains(text),
+        Value::Array(items) => items.iter().any(|v| mentions(v, ids)),
+        Value::Object(members) => members.values().any(|v| mentions(v, ids)),
+        _ => false,
+    }
+}
+
+/// What became of a constraint put to the sketch, the worst first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Added {
+    /// The sketch doesn't take it.
+    Refused,
+    /// The sketch doesn't solve with it.
+    Unsolved,
+    /// A point would leave FreeCAD's place.
+    Moves,
+    /// It holds, and the others say it already.
+    Repeats,
+    /// It is in.
+    Kept,
+}
+
+/// What solving `trial` says of the constraint just added to it. `held` is the solve before, and the
+/// one with the constraint when it is kept: when it takes a degree of freedom, or holds one firmly that
+/// was held only by a touch.
+fn judged(trial: &mut Sketch, held: &mut SolveReport, geometry: &Sketch) -> Added {
+    let rep = solidcraft_doc::sketch::solve(trial);
+    if !rep.ok() {
+        Added::Unsolved
+    } else if trial.points.iter().zip(&geometry.points).any(|(a, b)| a.pos.dist(b.pos) > KEPT) {
+        Added::Moves
+    } else if rep.dof < held.dof || rep.unheld() < held.unheld() {
+        *held = rep;
+        Added::Kept
+    } else {
+        Added::Repeats
+    }
+}
+
+/// Fix curve `c` where it is, when that takes a degree of freedom.
+fn try_block(sk: &mut Sketch, c: usize, held: &mut SolveReport, geometry: &Sketch) -> Added {
+    let mut trial = sk.clone();
+    let Some(curve) = trial.curves.get_mut(c) else { return Added::Refused };
+    curve.fixed = true;
+    let added = judged(&mut trial, held, geometry);
+    if matches!(added, Added::Kept) {
+        *sk = trial;
+    }
+    added
 }
 
 /// Add `k` when the sketch still solves, loses a degree of freedom (or gets one held firmly that
 /// `held`, the solve before, holds only by a touch), and keeps every point where FreeCAD put it.
-pub(super) fn try_add(
-    sk: &mut Sketch,
-    doc: &mut Document,
-    k: ConstraintKind,
-    held: &SolveReport,
-    geometry: &Sketch,
-) -> Result<Option<SolveReport>, String> {
+pub(super) fn try_add(sk: &mut Sketch, doc: &mut Document, k: ConstraintKind, held: &mut SolveReport, geometry: &Sketch) -> Result<Added, String> {
     let param = match k.value() {
         Some(v) => {
             let (e, unit) = if k.is_angle() { (format!("{} deg", round(v.to_degrees())), "deg") } else { (format!("{} mm", round(v)), "mm") };
@@ -1410,16 +1701,15 @@ pub(super) fn try_add(
     let mut trial = sk.clone();
     if trial.add_constraint(k, param.clone()).is_err() {
         undo(doc, &param);
-        return Ok(None);
+        return Ok(Added::Refused);
     }
-    let rep = solidcraft_doc::sketch::solve(&mut trial);
-    let moved = trial.points.iter().zip(&geometry.points).any(|(a, b)| a.pos.dist(b.pos) > KEPT);
-    if rep.ok() && (rep.dof < held.dof || rep.unheld() < held.unheld()) && !moved {
+    let added = judged(&mut trial, held, geometry);
+    if matches!(added, Added::Kept) {
         *sk = trial;
-        return Ok(Some(rep));
+    } else {
+        undo(doc, &param);
     }
-    undo(doc, &param);
-    Ok(None)
+    Ok(added)
 }
 
 struct Ctx<'a> {
@@ -1470,12 +1760,6 @@ impl Ctx<'_> {
     }
     fn is_line(&self, c: usize) -> bool {
         self.sk.curves.get(c).is_some_and(|c| matches!(c.kind, CurveKind::Line { .. }))
-    }
-    fn line_points(&self, c: usize) -> Option<(usize, usize)> {
-        match self.sk.curves.get(c)?.kind {
-            CurveKind::Line { a, b } => Some((a, b)),
-            _ => None,
-        }
     }
 
     /// Our constraints that may say what relation `kind` (its members `v`, its value `value`)
@@ -1528,14 +1812,7 @@ impl Ctx<'_> {
                 }
             }
             "fixed" => {
-                if let Some(l) = self.curve(first("of")) {
-                    if let Some((a, b)) = self.line_points(l) {
-                        out.push(Fix { p: a });
-                        out.push(Fix { p: b });
-                    }
-                } else if let Some(p) = self.point(first("of")) {
-                    out.push(Fix { p });
-                }
+                out.extend(self.point(first("of")).map(|p| Fix { p }));
             }
             "radial" => {
                 let c = self.curve_id(first("of"));
