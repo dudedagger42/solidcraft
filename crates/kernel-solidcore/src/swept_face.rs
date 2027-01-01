@@ -820,42 +820,24 @@ fn overlaps(body: &Body, face: usize, plane: &Plane, near: &BTreeSet<usize>, swe
         }
     }
     from.extend(swept.map(|b| (b.min + b.max) * 0.5));
-    // The closest point of each pair's face to its point, asked together: a call of its own
-    // for each would read the whole body again, half the time of a move on a converted mesh
-    // (#46289).
-    let on = |pairs: &[(usize, Vec3)]| -> Result<Vec<Option<Vec3>>> {
-        let mut out = Vec::with_capacity(pairs.len());
-        for some in pairs.chunks(AT_ONCE) {
+    let mut places = from.clone();
+    for &g in near {
+        let on = |p: Vec3| -> Result<Option<Vec3>> {
             #[cfg(test)]
             CLOSEST.with(|n| n.set(n.get() + 1));
-            let asked: Vec<(usize, [f64; 3])> = some.iter().map(|&(g, p)| (g, [p.x, p.y, p.z])).collect();
-            if let Some(found) = unless_stopped(body.closest_on_faces(&asked))? {
-                out.extend(found.into_iter().map(|c| c.map(|c| Vec3::from(c.to))));
-                continue;
-            }
-            // One face the kernel cannot measure fails the call: only that one is left out.
-            for (g, p) in asked {
-                out.push(unless_stopped(body.closest_to_point(&[g], &[], p))?.flatten().map(|c| Vec3::from(c.to)));
+            Ok(unless_stopped(body.closest_to_point(&[g], &[], [p.x, p.y, p.z]))?.flatten().map(|c| Vec3::from(c.to)))
+        };
+        let middle = unless_stopped(body.point_inside_face(g))?;
+        for p in &from {
+            let Some(closest) = on(*p)? else { continue };
+            places.push(closest);
+            for part in INWARD {
+                if let Some(middle) = middle {
+                    places.extend(on(closest + (middle - closest) * part)?);
+                }
             }
         }
-        Ok(out)
-    };
-    let mut middles = Vec::with_capacity(near.len());
-    for &g in near {
-        middles.push((g, unless_stopped(body.point_inside_face(g))?));
     }
-    let to_near: Vec<(usize, Vec3)> = near.iter().flat_map(|&g| from.iter().map(move |&p| (g, p))).collect();
-    let closest = on(&to_near)?;
-    let further: Vec<(usize, Vec3)> = middles
-        .iter()
-        .flat_map(|&(g, middle)| std::iter::repeat_n((g, middle), from.len()))
-        .zip(&closest)
-        .filter_map(|((g, middle), closest)| Some((g, middle?, (*closest)?)))
-        .flat_map(|(g, middle, closest)| INWARD.map(|part| (g, closest + (middle - closest) * part)))
-        .collect();
-    let mut places = from.clone();
-    places.extend(closest.into_iter().flatten());
-    places.extend(on(&further)?.into_iter().flatten());
     let reach = 2.0 * (body.size() + moved.size());
     let along = LEANS.map(|(x, y)| plane.normal() + plane.dir_to_world(Vec2::new(x, y)));
     // The places where every leaning line says `want`, all asked in one session: a session of its
