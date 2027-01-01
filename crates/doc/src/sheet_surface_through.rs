@@ -11,31 +11,35 @@ use crate::sheet::FlatWork;
 use crate::sheet_surface::{Piece, PieceSource};
 use crate::{Feature, FeatureKind, ModelState, Result, SurfaceSheet};
 
-/// What a flange, a path flange and a hem say of metal that, folded, runs through the sheet.
+/// What a flange, a contour flange, a path flange and a hem say of metal that, folded, runs through
+/// the sheet.
 pub const RUNS_THROUGH: &str = "runs through another part of the sheet";
 
 /// Evaluates the sheet metal feature `f` by `eval`. Where it folds metal off a sheet and that metal,
-/// folded, runs through the sheet, the feature's warning says where. It is built as asked: what
-/// gives way is the designer's choice.
+/// folded, runs through the sheet, the feature's warning says where; so does a contour flange whose
+/// own sheet, folded, runs through itself (#46037). It is built as asked: what gives way is the
+/// designer's choice.
 pub(crate) fn watched(
     f: &Feature,
     st: &mut ModelState,
     warning: &mut Option<String>,
     eval: impl FnOnce(&mut ModelState, &mut Option<String>) -> Result<()>,
 ) -> Result<()> {
-    let what = match f.kind {
-        FeatureKind::SheetFlange { .. } => "flange",
-        FeatureKind::SheetPath { .. } => "path flange",
-        FeatureKind::SheetHem { .. } => "hem",
+    let (what, way_out) = match f.kind {
+        FeatureKind::SheetFlange { .. } => ("flange", "make it shorter or turn it away"),
+        FeatureKind::SheetContour { .. } => ("contour flange", "shorten or move a line of its profile"),
+        FeatureKind::SheetPath { .. } => ("path flange", "make it shorter or turn it away"),
+        FeatureKind::SheetHem { .. } => ("hem", "make it shorter or turn it away"),
         _ => return eval(st, warning),
     };
-    // A sheet the feature starts comes after these.
+    // A sheet the feature starts comes after these. A contour flange starts one: all of it is looked at.
     let before: Vec<usize> = st.surface_sheets.iter().map(|s| s.sheet.panels.len()).collect();
+    let started = matches!(f.kind, FeatureKind::SheetContour { .. }).then_some(0).filter(|_| false);
     eval(st, warning)?;
-    for (sheet, first) in st.surface_sheets.iter().zip(before) {
+    for (sheet, first) in st.surface_sheets.iter().zip(before.into_iter().chain(started)) {
         if let Some(at) = sheet.runs_through(first) {
             let near = format!("({:.3}, {:.3}, {:.3})", at.x, at.y, at.z);
-            crate::eval::append_warning(warning, format!("folded, this {what} {RUNS_THROUGH} near {near}: make it shorter or turn it away"));
+            crate::eval::append_warning(warning, format!("folded, this {what} {RUNS_THROUGH} near {near}: {way_out}"));
         }
     }
     Ok(())
@@ -114,12 +118,22 @@ impl SurfaceSheet {
         let joined =
             |a: usize, b: usize| a == b || self.sheet.joints.iter().any(|j| [j.a.panel, j.b.panel] == [a, b] || [j.a.panel, j.b.panel] == [b, a]);
         let new = |h: &Hull| h.panels.iter().any(|p| *p >= first);
+        // Most pieces of a long profile lie well apart, and a box round each says so first.
+        let boxed = |h: &Hull| {
+            let mut b = Aabb3::EMPTY;
+            h.points.iter().for_each(|p| b.add(*p));
+            b
+        };
+        let boxes: Vec<Aabb3> = hulls.iter().map(boxed).collect();
         let mut meet: Vec<(Piece, Piece)> = Vec::new();
-        for (k, a) in hulls.iter().enumerate().filter(|(_, h)| new(h)) {
+        for (k, (a, near)) in hulls.iter().zip(&boxes).enumerate().filter(|(_, (h, _))| new(h)) {
             // Two new pieces are looked at once.
-            for (_, b) in hulls.iter().enumerate().filter(|(l, h)| *l < k || !new(h)) {
-                let kin = a.panels.iter().any(|p| b.panels.iter().any(|q| joined(*p, *q)));
-                if !kin && !cad_geom::parted::parted(&a.points, &b.points, &[a.ways.as_slice(), &b.ways].concat(), touch) {
+            for (_, (b, other)) in hulls.iter().zip(&boxes).enumerate().filter(|(l, (h, _))| *l < k || !new(h)) {
+                if !near.may_penetrate(other, touch) || cad_geom::parted::parted(&a.points, &b.points, &[a.ways.as_slice(), &b.ways].concat(), touch)
+                {
+                    continue;
+                }
+                if !a.panels.iter().any(|p| b.panels.iter().any(|q| joined(*p, *q))) {
                     meet.push((a.piece, b.piece));
                 }
             }
