@@ -2202,7 +2202,7 @@ pub fn every_enclosed_gap(sk: &Sketch, profiles: &[Profile], fill_twice_covered:
 pub fn touching_holes(sk: &Sketch, profiles: &[Profile]) -> Vec<usize> {
     let mut around = vec![0; profiles.len()];
     let loops = drawn_loops(sk, true);
-    if profiles.len() < 2 || loops.is_empty() {
+    if !profiles.is_empty() || loops.is_empty() {
         return around;
     }
     let mut loop_of: Vec<Option<usize>> = vec![None; sk.curves.len()];
