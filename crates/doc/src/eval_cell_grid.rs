@@ -38,6 +38,111 @@ pub(crate) fn tools(
     warning: &mut Option<String>,
     cells: &mut usize,
 ) -> Result<Vec<Traced>> {
+    let FeatureKind::CellGrid { targets, .. } = &f.kind else {
+        return Err(DocError::Invalid("not a cell grid".into()));
+    };
+    refuse_sheet_metal(st, f, &boolean_scope(st, f, &crate::plain(targets)).1)?;
+    let Planned { tools, shown, scope } = prisms(doc, vals, f, st, warning, cells)?;
+    // Raised cells join each body they meet, as a join extrude's regions do: packed into one tool
+    // they would fuse every target any cell touches. So they are packed per set of bodies met.
+    if is_raised(f) { packed(group_by_targets(tools, &shown, &scope)?) } else { packed(vec![tools]) }
+}
+
+/// Every cell of the grid as one tool, whichever bodies the cells meet: what a Pattern or Mirror
+/// copies. Where raised cells can meet several bodies, the copies are made from [`cells`] instead
+/// ([`packed_copy`]).
+pub(crate) fn whole(
+    doc: &Document,
+    vals: &BTreeMap<String, Value>,
+    f: &Feature,
+    st: &ModelState,
+    warning: &mut Option<String>,
+) -> Result<Vec<Traced>> {
+    packed(vec![prisms(doc, vals, f, st, warning, &mut 0)?.tools])
+}
+
+/// The grid's cells, one tool each.
+pub(crate) fn cells(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, st: &ModelState) -> Result<Vec<Traced>> {
+    Ok(prisms(doc, vals, f, st, &mut None, &mut 0)?.tools)
+}
+
+/// Whether `f` is a grid of raised cells.
+pub(crate) fn is_raised(f: &Feature) -> bool {
+    matches!(f.kind, FeatureKind::CellGrid { mode: crate::CellGridMode::Raised, .. })
+}
+
+/// Refuses grid `f` where one of the bodies `scope` is sheet metal. A cut of a sheet metal body is
+/// read back onto the sheet's panels, which a grid of cells is not yet. Only the bodies the grid,
+/// or its copies, can reach count: the targets, else the participants, else the component.
+pub(crate) fn refuse_sheet_metal(st: &ModelState, f: &Feature, scope: &[String]) -> Result<()> {
+    if !st.surface_sheets.iter().any(|sheet| scope.contains(&sheet.body)) {
+        return Ok(());
+    }
+    Err(DocError::Invalid(if is_raised(f) {
+        "not supported yet: a cell grid cannot add cells to sheet metal".into()
+    } else {
+        "not supported yet: a cell grid cannot cut sheet metal; use sheet.perforate".into()
+    }))
+}
+
+/// Whether raised cells can meet more than one of the bodies `scope`: their copies are then packed
+/// by [`packed_copy`].
+pub(crate) fn meets_several(st: &ModelState, scope: &[String]) -> bool {
+    solid_targets(st, scope).len() > 1
+}
+
+/// The raised cells of one copy of a grid, packed for the bodies `scope` of `shown` they join.
+/// Cells that meet none of them stay tools of their own: they may touch another copy's cells
+/// (copies stacked on each other), and as one tool they would fuse every body those lead to. The
+/// join decides where each belongs.
+pub(crate) fn packed_copy(cells: Vec<Traced>, shown: &ModelState, scope: &[String]) -> Result<Vec<Traced>> {
+    let met = bodies_met(&cells, &solid_targets(shown, scope))?;
+    let mut alone = Vec::new();
+    let mut groups: BTreeMap<Vec<usize>, Vec<Traced>> = BTreeMap::new();
+    for (cell, met) in cells.into_iter().zip(met) {
+        if met.is_empty() {
+            alone.push(cell);
+        } else {
+            groups.entry(met).or_default().push(cell);
+        }
+    }
+    let mut tools = packed(groups.into_values().collect())?;
+    tools.extend(alone);
+    Ok(tools)
+}
+
+/// Each group of cells as one tool. The cells lie apart by the web, so the kernel's own check of
+/// their boxes (which a staggered grid's neighbours fail) is not asked.
+fn packed(groups: Vec<Vec<Traced>>) -> Result<Vec<Traced>> {
+    let mut packed: Vec<Traced> = Vec::new();
+    for group in groups {
+        if group.len() > 1 {
+            let bodies: Vec<Body> = group.iter().map(|t| t.body.clone()).collect();
+            if let Some(one) = kernel::join_apart(&bodies)? {
+                packed.push(Traced::step(one, &group.iter().collect::<Vec<_>>()));
+                continue;
+            }
+        }
+        packed.extend(group);
+    }
+    Ok(packed)
+}
+
+/// The cells of a grid, one tool each, with the model where they meet it and the bodies they change.
+struct Planned<'a> {
+    tools: Vec<Traced>,
+    shown: std::borrow::Cow<'a, ModelState>,
+    scope: Vec<String>,
+}
+
+fn prisms<'a>(
+    doc: &Document,
+    vals: &BTreeMap<String, Value>,
+    f: &Feature,
+    st: &'a ModelState,
+    warning: &mut Option<String>,
+    cells: &mut usize,
+) -> Result<Planned<'a>> {
     let FeatureKind::CellGrid {
         sketch,
         profiles,
@@ -73,16 +178,7 @@ pub(crate) fn tools(
     else {
         return Err(DocError::Invalid("not a cell grid".into()));
     };
-    // A cut of a sheet metal body is read back onto the sheet's panels, which a grid of cells is not
-    // yet. Only the bodies the cut reaches count: its targets, else its participants, else its
-    // component.
     let (_, scope) = boolean_scope(st, f, &crate::plain(targets));
-    if st.surface_sheets.iter().any(|sheet| scope.contains(&sheet.body)) {
-        return Err(DocError::Invalid(match mode {
-            crate::CellGridMode::Cut => "not supported yet: a cell grid cannot cut sheet metal; use sheet.perforate".into(),
-            crate::CellGridMode::Raised => "not supported yet: a cell grid cannot add cells to sheet metal".into(),
-        }));
-    }
     // Raised cells stand `depth` from the plane: "through all" has no far side to reach.
     if *mode == crate::CellGridMode::Raised && *through_all {
         return Err(DocError::Invalid("a raised cell grid stands `depth` high: give `depth`, not `through_all`".into()));
@@ -231,36 +327,32 @@ pub(crate) fn tools(
             tools.extend(centered_extrude(&ss.plane, region, lo, hi, None, None, CapRoles::ByHeight, None)?);
         }
     }
-    // Raised cells join each body they meet, as a join extrude's regions do: packed into one tool
-    // they would fuse every target any cell touches. So they are packed per set of bodies met.
-    let groups = match mode {
-        crate::CellGridMode::Cut => vec![tools],
-        crate::CellGridMode::Raised => group_by_targets(tools, &shown, &scope)?,
-    };
-    // The cells lie apart by the web, so the kernel's own check of their boxes (which a
-    // staggered grid's neighbours fail) is not asked.
-    let mut packed: Vec<Traced> = Vec::new();
-    for group in groups {
-        if group.len() > 1 {
-            let bodies: Vec<Body> = group.iter().map(|t| t.body.clone()).collect();
-            if let Some(one) = kernel::join_apart(&bodies)? {
-                packed.push(Traced::step(one, &group.iter().collect::<Vec<_>>()));
-                continue;
-            }
-        }
-        packed.extend(group);
-    }
-    Ok(packed)
+    Ok(Planned { tools, shown, scope })
 }
 
 /// The cell tools in groups that meet the same target bodies (each group in the order of the
-/// cells). With fewer than two target bodies there is nothing to tell apart: one group. Exact
-/// contact, as the join itself decides which bodies a tool joins.
+/// cells). With fewer than two target bodies there is nothing to tell apart: one group.
 fn group_by_targets(tools: Vec<Traced>, shown: &ModelState, scope: &[String]) -> Result<Vec<Vec<Traced>>> {
-    let targets: Vec<&ModelBody> = shown.bodies.iter().filter(|b| scope.contains(&b.name) && !b.body.is_mesh()).collect();
+    let targets = solid_targets(shown, scope);
     if targets.len() < 2 || tools.len() < 2 {
         return Ok(vec![tools]);
     }
+    let met = bodies_met(&tools, &targets)?;
+    let mut groups: BTreeMap<Vec<usize>, Vec<Traced>> = BTreeMap::new();
+    for (tool, m) in tools.into_iter().zip(met) {
+        groups.entry(m).or_default().push(tool);
+    }
+    Ok(groups.into_values().collect())
+}
+
+/// The bodies of `shown` named in `scope` a cell can be tested against: no meshes.
+fn solid_targets<'a>(shown: &'a ModelState, scope: &[String]) -> Vec<&'a ModelBody> {
+    shown.bodies.iter().filter(|b| scope.contains(&b.name) && !b.body.is_mesh()).collect()
+}
+
+/// Which of `targets` each tool meets, by index. Exact contact, as the join itself decides which
+/// bodies a tool joins.
+fn bodies_met(tools: &[Traced], targets: &[&ModelBody]) -> Result<Vec<Vec<usize>>> {
     let mut met: Vec<Vec<usize>> = vec![Vec::new(); tools.len()];
     for (ti, target) in targets.iter().enumerate() {
         for (tool, hits) in tools.iter().zip(&mut met) {
@@ -269,11 +361,7 @@ fn group_by_targets(tools: Vec<Traced>, shown: &ModelState, scope: &[String]) ->
             }
         }
     }
-    let mut groups: BTreeMap<Vec<usize>, Vec<Traced>> = BTreeMap::new();
-    for (tool, m) in tools.into_iter().zip(met) {
-        groups.entry(m).or_default().push(tool);
-    }
-    Ok(groups.into_values().collect())
+    Ok(met)
 }
 
 /// How far from the sketch plane the bodies named in `scope` reach, with a margin: the distance a

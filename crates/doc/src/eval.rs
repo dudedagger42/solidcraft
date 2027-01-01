@@ -30037,6 +30037,8 @@ fn feature_tools_with_constructor(
         // A pattern's or mirror's copy of a Surface Loft or a new Boundary Surface is a copy of the
         // sheet it builds.
         FeatureKind::SurfaceLoft { .. } | FeatureKind::SurfaceNetwork { operation: Operation::NewBody, .. } => surface_sheet_tools(doc, vals, f, st),
+        // A pattern's or mirror's copy of a Cell Grid is a copy of all its cells.
+        FeatureKind::CellGrid { .. } => cell_grid::whole(doc, vals, f, st, warning),
         FeatureKind::Scale { bodies, body_features, .. } => Err(scale_copy_refusal(f, st, bodies, body_features)),
         FeatureKind::Import { .. } | FeatureKind::MeshImport { .. } => Err(import_copy_refusal(f)),
         _ => Err(DocError::Invalid(format!("{} cannot be patterned or mirrored yet", f.name))),
@@ -38713,6 +38715,19 @@ fn replay_planned(
         let mut buried: Vec<(usize, usize)> = Vec::new();
         let mut probe_boxes = Vec::new();
         let mut probe_rays = Vec::new();
+        // The bodies the copies of a Cell Grid can change: they are not the grid's own.
+        let changed = if matches!(src.kind, FeatureKind::CellGrid { .. }) {
+            let named = match instance_targets(st, f.id, targets, placements) {
+                Some(per) => union_targets(targets, &per),
+                None => targets.to_vec(),
+            };
+            let changed: Vec<String> =
+                boolean_targets(doc, st, f, &named, false)?.into_iter().filter_map(|i| st.bodies.get(i)).map(|b| b.name.clone()).collect();
+            cell_grid::refuse_sheet_metal(st, src, &changed)?;
+            changed
+        } else {
+            Vec::new()
+        };
         if let FeatureKind::Hole { diameter, depth, hole, measure_from, far, .. } = &src.kind {
             let from_position = *measure_from == crate::HoleMeasure::Position;
             let diameter = hole_diameter(doc, vals, src, diameter)?;
@@ -39127,6 +39142,26 @@ fn replay_planned(
                 && let Some(why) = why_buried
             {
                 return Err(why);
+            }
+        } else if cell_grid::is_raised(src) && cell_grid::meets_several(st, &changed) {
+            // Raised cells join each body they meet, and a copy's meet other bodies than the
+            // grid's own: they are packed again at each copy, so that one tool never fuses bodies
+            // the cells themselves do not bridge.
+            let shown = targets_as_shown(st, src, &changed)?;
+            let cells = cell_grid::cells(doc, vals, src, st)?;
+            tools_per_placement = 1;
+            for placement in placements {
+                let start = copies.len();
+                if placement.keeps(Some(&PatternMemberKey::Stable(PatternMemberIdentity::Single))) {
+                    let m = transform(placement)?;
+                    let mut moved = Vec::with_capacity(cells.len());
+                    for t in &cells {
+                        let copy = transform_pattern_copy(&f.kind, &t.body, m)?;
+                        moved.push(t.copied_from(copy, &m, src.id, placement.instance, None));
+                    }
+                    copies.extend(cell_grid::packed_copy(moved, &shown, &changed)?);
+                }
+                instances.push(start..copies.len());
             }
         } else {
             // Each copy's faces are named as the source feature's, with the instance. Its face
