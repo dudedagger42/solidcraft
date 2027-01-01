@@ -5,15 +5,14 @@ use crate::dialogs::tool_body::ToolBody;
 use crate::{
     SolveApp,
     dialogs::{Kind, shown_expr},
-    selection::{EDGES, PLANAR_FACES, SelInput, point_value},
+    selection::{EDGES, PLANAR_FACES, SelInput},
     tool_form::Field,
 };
-use cad_values::Vec3;
 use serde_json::{Map, Value, json};
 use solidcraft_engine::{
     Sel,
     doc::{
-        Feature, FeatureKind, apply_point, apply_vector,
+        Feature, FeatureKind,
         dogbone::{DogboneSide, DogboneStyle},
         expr::Kind as ValueKind,
     },
@@ -194,7 +193,7 @@ pub fn for_feature(app: &SolveApp, f: &Feature) -> Option<(Kind, Vec<SelInput>, 
             .or_else(|| crate::dialogs::edge_sel_on(s, only, e.0))
         {
             Some(pick) => items.push(pick),
-            None => kept_edges.push(e.0),
+            None => kept_edges.push(json!([e.0.x, e.0.y, e.0.z])),
         }
     }
     for (i, p) in faces.iter().enumerate() {
@@ -205,29 +204,20 @@ pub fn for_feature(app: &SolveApp, f: &Feature) -> Option<(Kind, Vec<SelInput>, 
             .or_else(|| crate::dialogs::face_sel_on(s, only, p.0))
         {
             Some(pick) => items.push(pick),
-            None => kept_faces.push(p.0),
+            None => kept_faces.push(json!([p.0.x, p.0.y, p.0.z])),
         }
     }
-    // What is kept as stored is in the frame of the body, and the command takes it where the design
-    // shows the body picked (#46137).
-    let on = match items.first() {
-        Some(Sel::Edge { body, .. } | Sel::Face { body, .. }) => Some(body.as_str()),
-        _ => only,
-    };
-    let own = crate::dialogs::feature_frame(s, f.component);
-    let frame = on.map_or(own, |body| crate::dialogs_surface::shown_frame(s, body, &own));
-    let shown_points = |points: Vec<Vec3>| Value::Array(points.into_iter().map(|p| point_value(apply_point(&frame, p))).collect());
     if let Some(input) = inputs.first_mut() {
         input.items = items;
     }
     // Kept as it is: the dialog has no field for the bit's axis.
     let mut extra = Map::new();
     if let Some(a) = along {
-        extra.insert("along".into(), point_value(apply_vector(&frame, a.0)));
+        extra.insert("along".into(), json!([a.0.x, a.0.y, a.0.z]));
     }
     if !kept_edges.is_empty() || !kept_faces.is_empty() {
-        extra.insert(KEPT_EDGES.into(), shown_points(kept_edges));
-        extra.insert(KEPT_FACES.into(), shown_points(kept_faces));
+        extra.insert(KEPT_EDGES.into(), Value::Array(kept_edges));
+        extra.insert(KEPT_FACES.into(), Value::Array(kept_faces));
         if let Some(b) = only {
             extra.insert(KEPT_BODY.into(), json!(b));
         }
