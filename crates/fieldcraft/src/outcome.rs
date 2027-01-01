@@ -4,7 +4,7 @@ mod air;
 use std::collections::HashMap;
 
 use fieldcraft_library::engine::Session;
-use fieldcraft_library::engine::results::{Kind, Pick, with_unit};
+use fieldcraft_library::engine::results::{Field, Kind, Pick, with_unit};
 use fieldcraft_library::render::DisplayMesh;
 use serde::{Deserialize, Serialize};
 
@@ -56,6 +56,10 @@ pub struct FieldValues {
     /// Its name with the unit.
     pub title: String,
     pub unit: Option<String>,
+    /// For a closer look: listed after the results most people want.
+    pub more: bool,
+    /// Its sign says which way: along an axis or against it, pulled or pressed.
+    pub signed: bool,
     /// By vertex of [`Outcome::positions`]; `None` where the solve gave none.
     pub values: Vec<Option<f32>>,
     /// Over everything solved: a mesh has points inside the body too, a grid's result is on its outside.
@@ -68,6 +72,25 @@ pub struct FieldValues {
 pub struct Reading {
     pub value: f64,
     pub at: [f64; 3],
+}
+
+/// Whether the sign of `field`, of a stress solve, says which way.
+fn signed(field: Field) -> bool {
+    matches!(
+        field,
+        Field::DisplacementX
+            | Field::DisplacementY
+            | Field::DisplacementZ
+            | Field::MaxPrincipal
+            | Field::MidPrincipal
+            | Field::MinPrincipal
+            | Field::StressXx
+            | Field::StressYy
+            | Field::StressZz
+            | Field::StressXy
+            | Field::StressXz
+            | Field::StressYz
+    )
 }
 
 impl Outcome {
@@ -149,6 +172,8 @@ impl Outcome {
                     id: show.id,
                     title: show.title.unwrap_or_else(|| with_unit(field.label(), unit.as_deref())),
                     unit,
+                    more: show.more,
+                    signed: signed(field),
                     values: labels.iter().map(|l| row.get(l).and_then(|i| found.get(*i)).filter(|v| v.is_finite()).map(|v| *v as f32)).collect(),
                     lowest: reading(finite().min_by(|a, b| a.0.total_cmp(b.0)))?,
                     highest: reading(finite().max_by(|a, b| a.0.total_cmp(b.0)))?,

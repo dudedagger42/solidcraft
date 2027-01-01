@@ -162,6 +162,8 @@ fn a_solved_box_shows_its_stress_in_the_view() {
     let shown = colours_at(&h, &after, [pressed]);
     let index = mesh.triangles.iter().position(|t| mesh.normals[t[0] as usize].x > 0.9).map(|on| mesh.tri_face[on] as usize).unwrap();
     h.app.session.selection = vec![Sel::Face { body: "Bar".into(), index, point: pressed }];
+    // Not clicked there: no ring with a value is in the way.
+    h.app.fieldcraft.selected = h.app.session.selection.clone();
     let selected = picture(&mut gpu, &mut h, "2b-selected");
     assert!(apart(colours_at(&h, &selected, [pressed])[0], shown[0]) < 10, "no fill over the result");
     h.app.session.selection.clear();
@@ -421,6 +423,149 @@ fn another_field_never_takes_the_face_just_picked() {
     assert_eq!((counts(&h, "supports"), counts(&h, "loads")), (vec![2], vec![1]));
 }
 
+/// Each open design has its own study and result: another one with a body of the same name begins
+/// empty, and the first one is as it was left, its result still its own. A closed design's study goes.
+#[test]
+fn every_open_design_has_its_own_study() {
+    crate::i18n::install();
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    let bar = |h: &mut Harness| h.app.run("solid.box", json!({"length": 100, "width": 20, "height": 20, "body_name": "Bar"})).unwrap();
+    bar(&mut h);
+    crate::workspace::enter(&mut h.app, ID).unwrap();
+    h.frames(3);
+    let names: Vec<String> = {
+        let design = h.app.fieldcraft.handed.as_ref().unwrap().design.clone().unwrap();
+        design.body("Bar").unwrap().faces().iter().map(|face| face.name.clone()).collect()
+    };
+    h.app.fieldcraft.panel.fill(json!({"body": "Bar", "fixed": names[0], "loaded": names[1], "force": [0, 0, -5]}));
+    h.frames(2);
+    let mesh = h.app.session.world_state().unwrap().body("Bar").unwrap().mesh();
+    let design = h.app.fieldcraft.handed.as_ref().unwrap().design.clone().unwrap();
+    h.app.fieldcraft.panel.solved_as(along_x(&mesh), &design);
+    h.frames(2);
+    let setup = |h: &Harness| h.app.fieldcraft.panel.study().unwrap().setup.clone();
+    let (first, colours) = (setup(&h), key(&h.app));
+    assert!(colours != 0 && first.contains_key("loads"));
+    // The numbers have their unit, and a click on the part says what is there.
+    assert!(h.widget("Highest: 100.0 MPa").is_some() && h.widget("Lowest: 0 MPa").is_some());
+    let corner = *mesh.positions.iter().max_by(|a, b| a.x.total_cmp(&b.x)).unwrap();
+    h.app.session.selection = vec![Sel::Face { body: "Bar".into(), index: 0, point: corner }];
+    h.frames(2);
+    let there = colours::with_unit(&along_x(&mesh).fields[0], corner.x);
+    assert!(h.widget(&format!("Where you clicked: {there}")).is_some(), "{there}");
+    h.app.session.selection.clear();
+
+    crate::documents::new_tab(&mut h.app);
+    bar(&mut h);
+    crate::workspace::enter(&mut h.app, ID).unwrap();
+    h.frames(3);
+    let second = setup(&h);
+    assert!(!second.contains_key("loads") && !second.contains_key("supports"), "{second:?}");
+    assert!(key(&h.app) == 0 && !h.app.fieldcraft.panel.busy(), "nothing is solved here");
+    assert_eq!(second["body"], "Bar", "the only one there is");
+
+    crate::documents::switch(&mut h.app, 0);
+    crate::workspace::enter(&mut h.app, ID).unwrap();
+    h.frames(3);
+    assert_eq!(setup(&h), first);
+    assert!(key(&h.app) != 0, "its colours are back: nothing of it changed");
+    assert_eq!(h.app.fieldcraft.others.len(), 1);
+
+    // The first design's tab gets another document: the study of the one before goes with it.
+    h.app.session = solidcraft_engine::Session::new_design("Other");
+    h.frames(3);
+    assert!(h.app.fieldcraft.others.len() == 1 && !setup(&h).contains_key("loads"));
+}
+
+/// What was wrong with the design goes once it is another one, and a result goes with its simulation.
+#[test]
+fn old_news_does_not_stay_in_the_panel() {
+    crate::i18n::install();
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    h.app.run("solid.box", json!({"length": 100, "width": 20, "height": 20, "body_name": "Bar"})).unwrap();
+    crate::workspace::enter(&mut h.app, ID).unwrap();
+    h.frames(3);
+    let design = |h: &Harness| h.app.fieldcraft.handed.as_ref().unwrap().design.clone().unwrap();
+    h.app.fieldcraft.panel.fill(json!({"body": "Arm"}));
+    let (now, ctx) = (design(&h), h.ctx.clone());
+    h.app.fieldcraft.panel.ask_to_solve(&now, &ctx);
+    h.frames(1);
+    assert!(h.app.fieldcraft.panel.problem().is_some());
+    h.app.run("solid.box", json!({"length": 5, "width": 5, "height": 5, "corner": [0, 80, 0], "body_name": "Arm"})).unwrap();
+    h.frames(2);
+    assert_eq!(h.app.fieldcraft.panel.problem(), None);
+
+    let mesh = h.app.session.world_state().unwrap().body("Bar").unwrap().mesh();
+    let now = design(&h);
+    h.app.fieldcraft.panel.solved_as(along_x(&mesh), &now);
+    h.app.fieldcraft.panel.pick(solidcraft_fieldcraft::find("airflow").unwrap());
+    h.frames(1);
+    assert!(!h.app.fieldcraft.panel.busy(), "the stress is no result of the airflow");
+    // Air around a part has no faces to choose, and no empty group for them.
+    let tabs = (ribbon::WINDOW.tabs)(&h.app);
+    assert!(tabs.iter().flat_map(|tab| &tab.groups).all(|group| !group.buttons.is_empty()));
+}
+
+/// A result whose sign says which way has zero in the middle of its colours. It is in the panel's list
+/// and not in the ribbon.
+#[test]
+fn a_signed_result_has_zero_in_the_middle_of_its_colours() {
+    crate::i18n::install();
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    h.app.run("solid.box", json!({"length": 100, "width": 20, "height": 20, "body_name": "Bar"})).unwrap();
+    crate::workspace::enter(&mut h.app, ID).unwrap();
+    h.app.fieldcraft.panel.fill(json!({"body": "Bar"}));
+    h.frames(3);
+    let design = h.app.fieldcraft.handed.as_ref().unwrap().design.clone().unwrap();
+    let mut outcome = along_x(&h.app.session.world_state().unwrap().body("Bar").unwrap().mesh());
+    let mut signed = outcome.fields[0].clone();
+    (signed.id, signed.more, signed.signed) = ("stress_xx".into(), true, true);
+    (signed.lowest.value, signed.highest.value) = (-100.0, 40.0);
+    outcome.fields.push(signed);
+    h.app.fieldcraft.panel.solved_as(outcome, &design);
+    h.frames(2);
+    let scale = |h: &Harness| match colours::mode(&h.app) {
+        Some(solidcraft_viewport::AnalysisMode::Result { low, high, ramp }) => (low, high, ramp),
+        _ => panic!("no result is shown"),
+    };
+    assert_eq!(scale(&h), (0.0, 100.0, solidcraft_color::RESULT_EVEN));
+    h.app.fieldcraft.panel.show_field_called("stress_xx");
+    h.frames(2);
+    assert_eq!(scale(&h), (-100.0, 100.0, solidcraft_color::RESULT_SIGNED));
+    let key: Vec<String> = colours::legend(&h.app).unwrap().key.into_iter().map(|row| row.value).collect();
+    assert_eq!(key[2], "0", "{key:?}");
+    let tabs = (ribbon::WINDOW.tabs)(&h.app);
+    let ids: Vec<&str> = tabs.iter().flat_map(|tab| &tab.groups).flat_map(|group| &group.buttons).map(|b| b.id.as_str()).collect();
+    assert!(ids.contains(&"fieldcraft:field:stress") && !ids.contains(&"fieldcraft:field:stress_xx"), "{ids:?}");
+}
+
+/// A result on the body with this mesh that grows along X.
+fn along_x(mesh: &solidcraft_engine::geom::Mesh) -> solidcraft_fieldcraft::Outcome {
+    let reading = |value| solidcraft_fieldcraft::Reading { value, at: [0.0; 3] };
+    solidcraft_fieldcraft::Outcome {
+        body: "Bar".into(),
+        positions: mesh.positions.iter().map(|p| [p.x, p.y, p.z]).collect(),
+        triangles: mesh.triangles.clone(),
+        faces: mesh.tri_face.clone(),
+        fields: vec![solidcraft_fieldcraft::FieldValues {
+            id: "stress".into(),
+            title: "Stress [MPa]".into(),
+            unit: Some("MPa".into()),
+            more: false,
+            signed: false,
+            values: mesh.positions.iter().map(|p| Some(p.x as f32)).collect(),
+            lowest: reading(0.0),
+            highest: reading(100.0),
+        }],
+        numbers: Vec::new(),
+        note: None,
+        warnings: Vec::new(),
+    }
+}
+
 /// Faces picked, pointed at or lit from the panel are outlined while a result is shown, so its colours
 /// can be read there; without one they are filled as everywhere.
 #[test]
@@ -432,24 +577,7 @@ fn a_picked_face_keeps_the_colours_of_the_result() {
     crate::workspace::enter(&mut h.app, ID).unwrap();
     h.frames(3);
     let mesh = h.app.session.world_state().unwrap().body("Bar").unwrap().mesh();
-    let reading = |value| solidcraft_fieldcraft::Reading { value, at: [0.0; 3] };
-    let outcome = Arc::new(solidcraft_fieldcraft::Outcome {
-        body: "Bar".into(),
-        positions: mesh.positions.iter().map(|p| [p.x, p.y, p.z]).collect(),
-        triangles: mesh.triangles.clone(),
-        faces: mesh.tri_face.clone(),
-        fields: vec![solidcraft_fieldcraft::FieldValues {
-            id: "stress".into(),
-            title: "Stress [MPa]".into(),
-            unit: Some("MPa".into()),
-            values: mesh.positions.iter().map(|p| Some(p.x as f32)).collect(),
-            lowest: reading(0.0),
-            highest: reading(100.0),
-        }],
-        numbers: Vec::new(),
-        note: None,
-        warnings: Vec::new(),
-    });
+    let outcome = Arc::new(along_x(&mesh));
     h.app.viewport.hover = None;
     let face = |index| Sel::Face { body: "Bar".into(), index, point: Vec3::ZERO };
     let hit = crate::viewport::Hit::Face { body: "Bar".into(), index: 3, point: Vec3::ZERO };
@@ -642,6 +770,15 @@ fn an_agent_solves_a_bar_and_reads_the_numbers() {
     let old = call(&mut h, "fieldcraft.results", json!({})).unwrap();
     assert!(old["current"] == false && old["warning"].is_string(), "{old}");
     assert!(call(&mut h, "fieldcraft.show", json!({})).unwrap_err().contains("solve again"));
+
+    // Another open design has a study of its own, also for commands: no body, face or number of this one.
+    let setup = call(&mut h, "fieldcraft.status", json!({})).unwrap()["setup"].clone();
+    crate::documents::new_tab(&mut h.app);
+    assert_eq!(call(&mut h, "fieldcraft.status", json!({})).unwrap()["simulation"], Value::Null);
+    assert!(call(&mut h, "fieldcraft.results", json!({})).unwrap_err().contains("fieldcraft.solve"));
+    crate::documents::switch(&mut h.app, 0);
+    assert_eq!(call(&mut h, "fieldcraft.status", json!({})).unwrap()["setup"], setup);
+    assert!(call(&mut h, "fieldcraft.results", json!({})).is_ok());
 
     // Turned off, it keeps the setup alone.
     h.app.preferences.built_in_tools.insert(ID.to_owned(), false);

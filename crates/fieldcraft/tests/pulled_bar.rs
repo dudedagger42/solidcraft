@@ -100,7 +100,7 @@ fn a_pulled_bar_has_the_stress_and_stretch_of_the_textbook() {
     let on_it: Vec<_> = outcome.triangles.iter().zip(&outcome.faces).filter(|(_, f)| **f == held).flat_map(|(t, _)| t).collect();
     assert!(!on_it.is_empty() && on_it.iter().all(|v| (outcome.positions[**v as usize][0] - low[0]).abs() < 1e-6));
 
-    let [stress, stretch] = &outcome.fields[..] else { panic!("{:?}", outcome.fields.len()) };
+    let [stress, stretch, more @ ..] = &outcome.fields[..] else { panic!("{:?}", outcome.fields.len()) };
     assert_eq!((stress.unit.as_deref(), stretch.unit.as_deref()), (Some("MPa"), Some("mm")));
     // Away from the held end the stress is even.
     let middle = (low[0] + high[0]) / 2.0;
@@ -121,6 +121,37 @@ fn a_pulled_bar_has_the_stress_and_stretch_of_the_textbook() {
     println!("stretch {:.6} mm, expected {expected:.6}", stretch.highest.value);
     assert!((stretch.highest.value - expected).abs() < 0.03 * expected, "{} mm, not {expected}", stretch.highest.value);
     assert!((stretch.highest.at[0] - high[0]).abs() < 1e-6, "{:?}", stretch.highest);
+
+    // The same by direction: pulled is above zero, along X as much as there is in all, across it nothing.
+    assert!(!stress.more && !stretch.more && more.iter().all(|f| f.more && f.signed));
+    let named = |id: &str| more.iter().find(|f| f.id == id).unwrap_or_else(|| panic!("no {id}"));
+    let along = named("displacement_x").highest;
+    assert!((along.value - expected).abs() < 0.03 * expected && (along.at[0] - high[0]).abs() < 1e-6, "{along:?}, not {expected}");
+    for (id, there) in [("stress_xx", even), ("max_principal", even), ("min_principal", 0.0), ("stress_yy", 0.0), ("stress_xy", 0.0)] {
+        for (p, v) in outcome.positions.iter().zip(&named(id).values).filter(|(p, _)| (p[0] - middle).abs() < LENGTH / 5.0) {
+            let v = f64::from(v.expect("every point of the solid has a stress"));
+            assert!((v - there).abs() < 0.02 * even, "{id}: {v} MPa at {p:?}, not {there}");
+        }
+    }
+}
+
+/// Pressed instead of pulled, the stress along the bar and the way its end goes are below zero.
+#[test]
+fn a_pressed_bar_has_values_below_zero() {
+    let (design, fixed, loaded) = bar();
+    let study = rows(json!([{"kind": "fixed", "faces": [fixed]}]), json!([{"kind": "force", "faces": [loaded], "force": [-FORCE, 0, 0]}]));
+    let outcome = Task::new(study, &design).unwrap().solve().unwrap();
+    let named = |id: &str| outcome.fields.iter().find(|f| f.id == id).unwrap();
+    let expected = -FORCE * LENGTH / (YOUNG * SIDE * SIDE);
+    let along = named("displacement_x").lowest.value;
+    assert!((along - expected).abs() < 0.03 * expected.abs(), "{along} mm, not {expected}");
+    let even = -FORCE / (SIDE * SIDE);
+    let middle = [0, 1, 2].map(|k| {
+        let of = |best: fn(f64, f64) -> f64, from| outcome.positions.iter().map(|p| p[k]).fold(from, best);
+        (of(f64::min, f64::MAX) + of(f64::max, f64::MIN)) / 2.0
+    });
+    let (there, _) = outcome.nearest(named("stress_xx"), middle).unwrap();
+    assert!((there.value - even).abs() < 0.02 * even.abs(), "{there:?}, not {even}");
 }
 
 /// The held end cannot narrow, so a bar stretches a little less than F·L/(E·A). That is a matter

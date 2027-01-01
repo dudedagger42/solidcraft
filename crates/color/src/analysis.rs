@@ -43,6 +43,10 @@ pub const RESULT_EVEN: ResultRamp = [[0.24, 0.02, 0.49], [0.16, 0.33, 0.68], [0.
 pub const RESULT_RAINBOW: ResultRamp =
     [[0.169, 0.310, 0.847], [0.184, 0.722, 0.878], [0.235, 0.784, 0.392], [0.941, 0.824, 0.235], [0.878, 0.251, 0.180]];
 
+/// Blue, pale blue, near white, orange, dark red: for values on both sides of zero, which is in the
+/// middle. The lightness falls the same way to both sides, and their hues stay apart for every eye.
+pub const RESULT_SIGNED: ResultRamp = [[0.05, 0.22, 0.55], [0.36, 0.62, 0.86], [0.94, 0.94, 0.92], [0.93, 0.56, 0.27], [0.56, 0.10, 0.08]];
+
 impl Default for AnalysisColors {
     fn default() -> Self {
         AnalysisColors::DEFAULT

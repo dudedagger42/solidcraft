@@ -3,6 +3,7 @@
 use fieldcraft_library::engine::Session;
 use fieldcraft_library::engine::results::Field as ResultField;
 use fieldcraft_library::engine::schema::{self, Collection, Dim, Field, Variant};
+use fieldcraft_library::model::library::{Property, entry};
 use serde_json::{Map, Value, json};
 
 use super::{
@@ -144,17 +145,39 @@ impl Simulation for StaticStress {
             let force = result.reaction_total.get(axis).copied().filter(|x| x.abs() > 1e-9 * largest).unwrap_or(0.0);
             Number { id: id.into(), label: label.into(), value: force, unit: Some("N".into()) }
         };
+        let mut numbers = vec![
+            held(0, "held_x", "The supports push back, X"),
+            held(1, "held_y", "The supports push back, Y"),
+            held(2, "held_z", "The supports push back, Z"),
+        ];
+        // What to hold the stress against. The library has none for some materials.
+        if let Some(from) = entry(text(setup, "material")).ok().and_then(|entry| entry.properties.get(&Property::Yield)) {
+            let label = "The material's yield strength".into();
+            numbers.push(Number { id: "yield_strength".into(), label, value: from.value / 1e6, unit: Some("MPa".into()) });
+        }
         Ok(Shown {
             step: STEP,
             body: text(setup, "body").to_owned(),
-            fields: vec![Show::new("stress", ResultField::VonMises), Show::new("displacement", ResultField::Displacement)],
-            numbers: vec![
-                held(0, "held_x", "The supports push back, X"),
-                held(1, "held_y", "The supports push back, Y"),
-                held(2, "held_z", "The supports push back, Z"),
+            fields: vec![
+                Show::new("stress", ResultField::VonMises),
+                Show::new("displacement", ResultField::Displacement),
+                Show::more("displacement_x", ResultField::DisplacementX),
+                Show::more("displacement_y", ResultField::DisplacementY),
+                Show::more("displacement_z", ResultField::DisplacementZ),
+                Show::more("max_principal", ResultField::MaxPrincipal),
+                Show::more("mid_principal", ResultField::MidPrincipal),
+                Show::more("min_principal", ResultField::MinPrincipal),
+                Show::more("stress_xx", ResultField::StressXx),
+                Show::more("stress_yy", ResultField::StressYy),
+                Show::more("stress_zz", ResultField::StressZz),
+                Show::more("stress_xy", ResultField::StressXy),
+                Show::more("stress_xz", ResultField::StressXz),
+                Show::more("stress_yz", ResultField::StressYz),
             ],
+            numbers,
             note: Some(
-                "At a sharp inner corner and at the edge of a fixed face the highest stress grows with smaller cells: read it a little beside them."
+                "At a sharp inner corner and at the edge of a fixed face the highest stress grows with smaller cells: read it a little beside them. \
+                 Above its yield strength a material stays bent, which is not calculated."
                     .into(),
             ),
             air: AirSide::default(),

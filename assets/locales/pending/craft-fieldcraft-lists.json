@@ -12,7 +12,9 @@
     "fieldcraft.open_row": "Click to open it",
     "fieldcraft.fold_row": "Click to fold it",
     "fieldcraft.remove_row": "Remove",
-    "fieldcraft.face_used": "That face is already in {row}. Click another one."
+    "fieldcraft.face_used": "That face is already in {row}. Click another one.",
+    "fieldcraft.here": "Where you clicked: {value}",
+    "fieldcraft.more_results": "More results"
   },
   "de": {
     "fieldcraft.add_face": "+ Fläche hinzufügen",
@@ -27,7 +29,9 @@
     "fieldcraft.open_row": "Klicken, um es zu öffnen",
     "fieldcraft.fold_row": "Klicken, um es einzuklappen",
     "fieldcraft.remove_row": "Entfernen",
-    "fieldcraft.face_used": "Diese Fläche gehört schon zu {row}. Klicken Sie auf eine andere."
+    "fieldcraft.face_used": "Diese Fläche gehört schon zu {row}. Klicken Sie auf eine andere.",
+    "fieldcraft.here": "Wo Sie geklickt haben: {value}",
+    "fieldcraft.more_results": "Weitere Ergebnisse"
   },
   "ar": {
     "fieldcraft.add_face": "+ إضافة وجه",
@@ -42,7 +46,9 @@
     "fieldcraft.open_row": "انقر لفتحه",
     "fieldcraft.fold_row": "انقر لطيّه",
     "fieldcraft.remove_row": "إزالة",
-    "fieldcraft.face_used": "هذا الوجه موجود بالفعل في {row}. انقر وجهًا آخر."
+    "fieldcraft.face_used": "هذا الوجه موجود بالفعل في {row}. انقر وجهًا آخر.",
+    "fieldcraft.here": "حيث نقرت: {value}",
+    "fieldcraft.more_results": "نتائج أخرى"
   },
   "he": {
     "fieldcraft.add_face": "+ הוספת פאה",
@@ -57,7 +63,9 @@
     "fieldcraft.open_row": "לחצו כדי לפתוח",
     "fieldcraft.fold_row": "לחצו כדי לקפל",
     "fieldcraft.remove_row": "הסרה",
-    "fieldcraft.face_used": "הפאה הזו כבר נמצאת ב־{row}. לחצו על אחרת."
+    "fieldcraft.face_used": "הפאה הזו כבר נמצאת ב־{row}. לחצו על אחרת.",
+    "fieldcraft.here": "במקום שלחצתם: {value}",
+    "fieldcraft.more_results": "תוצאות נוספות"
   },
   "ja": {
     "fieldcraft.add_face": "+ 面を追加",
@@ -72,7 +80,9 @@
     "fieldcraft.open_row": "クリックして開く",
     "fieldcraft.fold_row": "クリックして折りたたむ",
     "fieldcraft.remove_row": "削除",
-    "fieldcraft.face_used": "その面はすでに {row} にあります。別の面をクリックしてください。"
+    "fieldcraft.face_used": "その面はすでに {row} にあります。別の面をクリックしてください。",
+    "fieldcraft.here": "クリックした位置: {value}",
+    "fieldcraft.more_results": "その他の結果"
   },
   "ko": {
     "fieldcraft.add_face": "+ 면 추가",
@@ -87,7 +97,9 @@
     "fieldcraft.open_row": "클릭하여 열기",
     "fieldcraft.fold_row": "클릭하여 접기",
     "fieldcraft.remove_row": "제거",
-    "fieldcraft.face_used": "이 면은 이미 {row}에 있습니다. 다른 면을 클릭하세요."
+    "fieldcraft.face_used": "이 면은 이미 {row}에 있습니다. 다른 면을 클릭하세요.",
+    "fieldcraft.here": "클릭한 위치: {value}",
+    "fieldcraft.more_results": "추가 결과"
   },
   "vi": {
     "fieldcraft.add_face": "+ Thêm mặt",
@@ -102,7 +114,9 @@
     "fieldcraft.open_row": "Nhấp để mở",
     "fieldcraft.fold_row": "Nhấp để thu gọn",
     "fieldcraft.remove_row": "Xóa",
-    "fieldcraft.face_used": "Mặt này đã có trong {row}. Hãy nhấp vào mặt khác."
+    "fieldcraft.face_used": "Mặt này đã có trong {row}. Hãy nhấp vào mặt khác.",
+    "fieldcraft.here": "Nơi bạn đã nhấp: {value}",
+    "fieldcraft.more_results": "Kết quả khác"
   },
   "zh": {
     "fieldcraft.add_face": "+ 添加面",
@@ -117,6 +131,8 @@
     "fieldcraft.open_row": "单击以展开",
     "fieldcraft.fold_row": "单击以折叠",
     "fieldcraft.remove_row": "移除",
-    "fieldcraft.face_used": "该面已在 {row} 中。请单击其他面。"
+    "fieldcraft.face_used": "该面已在 {row} 中。请单击其他面。",
+    "fieldcraft.here": "单击处：{value}",
+    "fieldcraft.more_results": "更多结果"
   }
 }

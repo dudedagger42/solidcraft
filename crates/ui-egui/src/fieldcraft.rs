@@ -11,12 +11,13 @@ mod ribbon;
 #[cfg(test)]
 mod tests;
 
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
 
 use cad_values::Vec3;
 use solidcraft_engine::Sel;
 use solidcraft_engine::doc::ModelState;
-use solidcraft_fieldcraft::{Design, Picks, hand_over, picked_face};
+use solidcraft_fieldcraft::{Design, FieldValues, Picks, Reading, hand_over, picked_face};
 
 pub(crate) use colours::{key, legend, mode, on};
 
@@ -47,6 +48,12 @@ pub(crate) const TOOL: crate::built_in_tools::Tool = crate::built_in_tools::Tool
 #[derive(Default)]
 pub(crate) struct State {
     open: bool,
+    /// The open design ([`solidcraft_engine::Session::uid`]) that `panel`, `handed` and `painted` are of.
+    of: u64,
+    /// Those of the other open designs: each has a study and a result of its own.
+    others: HashMap<u64, Own>,
+    /// The design a command solves in.
+    asked: Option<u64>,
     panel: panel::Panel,
     handed: Option<Handed>,
     painted: Option<colours::Painted>,
@@ -58,12 +65,63 @@ pub(crate) struct State {
     mark: bool,
     /// The face whose field in the panel the pointer is on, lit in the view.
     lit: Vec<Sel>,
+    /// What the panel selected last: no point in it was clicked.
+    selected: Vec<Sel>,
     /// The panel was drawn since the workspace's last frame: what is lit is of now.
     panel_drawn: bool,
     /// The results given when the workspace was last drawn.
     seen: u64,
     /// Whether the browser, whose place the panel has, was hidden before.
     browser_was_hidden: bool,
+}
+
+/// What an open design has of its own, while another one is shown.
+#[derive(Default)]
+struct Own {
+    panel: panel::Panel,
+    handed: Option<Handed>,
+    painted: Option<colours::Painted>,
+}
+
+/// Takes up the study of the design that is shown now, and lays the one before aside as it is.
+fn turn_to_shown(app: &mut SolveApp) {
+    let (shown, state) = (app.session.uid, &mut app.fieldcraft);
+    if state.of == shown {
+        return;
+    }
+    let own = state.others.remove(&shown).unwrap_or_default();
+    let before = Own {
+        panel: std::mem::replace(&mut state.panel, own.panel),
+        handed: std::mem::replace(&mut state.handed, own.handed),
+        painted: std::mem::replace(&mut state.painted, own.painted),
+    };
+    state.others.insert(std::mem::replace(&mut state.of, shown), before);
+    state.lit.clear();
+    // What came out meanwhile is no news that changes the ribbon's tab.
+    state.panel.listen();
+    state.seen = state.panel.results_given();
+    if state.open {
+        state.panel.begin();
+    }
+}
+
+/// The study of the open design `of`, shown or not, with the design as it was handed over.
+fn of_design(app: &mut SolveApp, of: u64) -> Option<(&mut panel::Panel, Option<&Handed>)> {
+    let state = &mut app.fieldcraft;
+    if state.of == of {
+        return Some((&mut state.panel, state.handed.as_ref()));
+    }
+    state.others.get_mut(&of).map(|own| (&mut own.panel, own.handed.as_ref()))
+}
+
+/// Solves of designs not shown go on; the studies of closed designs go.
+fn mind_others(app: &mut SolveApp) {
+    if app.fieldcraft.others.is_empty() {
+        return;
+    }
+    let open: HashSet<u64> = app.docs.background().map(|session| session.uid).collect();
+    app.fieldcraft.others.retain(|of, _| open.contains(of));
+    app.fieldcraft.others.values_mut().for_each(|own| own.panel.listen());
 }
 
 /// The design as it was handed over, kept until the design changes.
@@ -78,6 +136,7 @@ struct Handed {
 pub(crate) fn enter(app: &mut SolveApp) -> Result<(), String> {
     // From a drawing or a render: faces are picked in the design.
     crate::workspace::enter(app, "design")?;
+    turn_to_shown(app);
     app.fieldcraft.open = true;
     app.fieldcraft.panel.begin();
     app.fieldcraft.browser_was_hidden = !std::mem::replace(&mut app.ui.show_browser, true);
@@ -101,19 +160,29 @@ pub(crate) fn leave(app: &mut SolveApp) {
 
 /// Turned off, it keeps the setup alone: no solve, no result, no design.
 fn rest_if_off(app: &mut SolveApp) {
-    if app.fieldcraft.handed.is_some() && !crate::built_in_tools::is_on(&app.preferences, &TOOL) {
-        app.fieldcraft.panel.rest();
-        app.fieldcraft.handed = None;
+    if (app.fieldcraft.handed.is_none() && app.fieldcraft.others.is_empty()) || crate::built_in_tools::is_on(&app.preferences, &TOOL) {
+        return;
+    }
+    app.fieldcraft.panel.rest();
+    app.fieldcraft.handed = None;
+    for own in app.fieldcraft.others.values_mut() {
+        own.panel.rest();
+        (own.handed, own.painted) = (None, None);
     }
 }
 
 /// The workspace's part of a frame.
 pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
     rest_if_off(app);
+    mind_others(app);
     if !app.fieldcraft.open {
         return;
     }
+    let of_before = app.fieldcraft.of;
     hand_over_changes(app);
+    if of_before != app.fieldcraft.of {
+        ctx.request_repaint();
+    }
     if !std::mem::take(&mut app.fieldcraft.panel_drawn) && !app.fieldcraft.lit.is_empty() {
         app.fieldcraft.lit.clear();
         ctx.request_repaint();
@@ -125,7 +194,7 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
         crate::built_in_tools::window::show_tab(app, ribbon::RESULTS);
     }
     paint(app, ctx);
-    mark_highest(app, ctx);
+    mark(app, ctx);
 }
 
 /// The panel at the browser's place.
@@ -144,25 +213,46 @@ pub(crate) fn lit(app: &SolveApp) -> &[Sel] {
     &app.fieldcraft.lit
 }
 
-/// A ring in the view where the shown field is highest, with its value. It may be on the side turned
-/// away: the ring is drawn over the part.
-fn mark_highest(app: &SolveApp, ctx: &egui::Context) {
-    if !app.fieldcraft.mark {
+/// The field shown and its value where a face of the part was clicked.
+fn clicked(app: &SolveApp) -> Option<(&FieldValues, Reading)> {
+    let [sel @ Sel::Face { body, point, .. }] = app.session.selection.as_slice() else { return None };
+    if app.fieldcraft.selected.as_slice() == std::slice::from_ref(sel) {
+        return None;
+    }
+    let (outcome, field) = colours::shown_outcome(app).filter(|(outcome, field)| outcome.body == *body && field.unit.is_some())?;
+    Some((field, outcome.nearest(field, [point.x, point.y, point.z])?.0))
+}
+
+/// Rings in the view where the shown field is highest, when that is asked for, and where a face was
+/// clicked, each with its value.
+fn mark(app: &SolveApp, ctx: &egui::Context) {
+    if app.home.open {
         return;
     }
-    let Some(field) = colours::shown_field(app) else { return };
-    let [x, y, z] = field.highest.at;
+    if let Some(field) = colours::shown_field(app).filter(|_| app.fieldcraft.mark) {
+        ring(app, ctx, field, field.highest);
+    }
+    if let Some((field, reading)) = clicked(app) {
+        ring(app, ctx, field, reading);
+    }
+}
+
+/// It may be on the side turned away: the ring is drawn over the part.
+fn ring(app: &SolveApp, ctx: &egui::Context, field: &FieldValues, reading: Reading) {
+    let [x, y, z] = reading.at;
     let Some(at) = app.viewport.rect.and_then(|rect| crate::viewport::projection(app, rect).to_screen(Vec3::new(x, y, z))) else { return };
     if !app.viewport.rect.is_some_and(|rect| rect.contains(at)) || crate::shell::covered(app, at) {
         return;
     }
     let t = solidcraft_theme::Tokens::get();
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::unique("fieldcraft_highest")));
-    let value = solidcraft_fieldcraft::forms::words::number(field.highest.value);
-    let text = format!("{value} {}", field.unit.as_deref().unwrap_or_default());
+    painter.circle_stroke(at, 6.0, egui::Stroke::new(2.0, t.accent));
+    let text = colours::with_unit(field, reading.value);
+    if text.is_empty() {
+        return;
+    }
     let galley = painter.layout_no_wrap(text, egui::FontId::proportional(t.font_small), t.text);
     let corner = at + egui::vec2(12.0, -galley.size().y - 6.0);
-    painter.circle_stroke(at, 6.0, egui::Stroke::new(2.0, t.accent));
     painter.rect_filled(egui::Rect::from_min_size(corner, galley.size()).expand(4.0), 4.0, t.panel);
     painter.galley(corner, galley, t.text);
 }
@@ -190,6 +280,7 @@ fn paint(app: &mut SolveApp, ctx: &egui::Context) {
 
 /// Hands the design over again when its bodies are others than last time.
 fn hand_over_changes(app: &mut SolveApp) {
+    turn_to_shown(app);
     let world = match app.session.world_state() {
         Ok(world) => world,
         Err(e) => {
@@ -206,7 +297,9 @@ fn hand_over_changes(app: &mut SolveApp) {
 
 /// The faces selected in the view, by their lasting names.
 fn picks(app: &SolveApp) -> Picks {
-    let Some(Ok(design)) = app.fieldcraft.handed.as_ref().map(|h| h.design.as_ref()) else { return Picks::new() };
+    // The design just left is no measure for what is selected in this one.
+    let handed = app.fieldcraft.handed.as_ref().filter(|_| app.fieldcraft.of == app.session.uid);
+    let Some(Ok(design)) = handed.map(|h| h.design.as_ref()) else { return Picks::new() };
     let face = |sel: &Sel| match sel {
         Sel::Face { body, index, .. } => picked_face(design, body, *index),
         _ => None,

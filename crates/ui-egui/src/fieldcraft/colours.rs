@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
 use cad_values::Vec3;
-use solidcraft_color::{RESULT_EVEN, RESULT_RAINBOW, ResultRamp};
+use solidcraft_color::{RESULT_EVEN, RESULT_RAINBOW, RESULT_SIGNED, ResultRamp};
 use solidcraft_engine::doc::ModelBody;
 use solidcraft_engine::geom::{Mesh, Vec3Geom as _};
 use solidcraft_fieldcraft::{FieldValues, Outcome};
@@ -71,15 +71,21 @@ fn faces(outcome: &Outcome, field: usize, body: &Mesh) -> (Mesh, Vec<f32>) {
     (mesh, values)
 }
 
-/// The result shown now. None under one of the view's own analyses: there is one colour ramp.
+/// The result shown now. None on another design than its own, and under one of the view's own analyses: there is one colour ramp.
 fn shown(app: &SolveApp) -> Option<&Painted> {
-    app.fieldcraft.painted.as_ref().filter(|_| app.fieldcraft.open && !app.fieldcraft.plain && app.session.analysis.is_none())
+    let here = app.fieldcraft.open && app.fieldcraft.of == app.session.uid;
+    app.fieldcraft.painted.as_ref().filter(|_| here && !app.fieldcraft.plain && app.session.analysis.is_none())
+}
+
+/// The result the view is coloured by, and which field of it.
+pub(super) fn shown_outcome(app: &SolveApp) -> Option<(&Outcome, &FieldValues)> {
+    let painted = shown(app)?;
+    Some((&*painted.outcome, painted.outcome.fields.get(painted.field)?))
 }
 
 /// The field the view is coloured by.
 pub(super) fn shown_field(app: &SolveApp) -> Option<&FieldValues> {
-    let painted = shown(app)?;
-    painted.outcome.fields.get(painted.field)
+    shown_outcome(app).map(|(_, field)| field)
 }
 
 /// The mesh and the values to draw `body` with, when a result is shown on it.
@@ -93,25 +99,40 @@ pub(crate) fn key(app: &SolveApp) -> usize {
     shown(app).map_or(0, |p| Arc::as_ptr(&p.values) as usize)
 }
 
-/// The colours from the lowest value to the highest.
-fn ramp(app: &SolveApp) -> ResultRamp {
-    if app.fieldcraft.rainbow { RESULT_RAINBOW } else { RESULT_EVEN }
+/// The values the colours run between, and the colours. Where the sign says which way, zero is in the
+/// middle, so a colour never stands for both a pull and a push.
+fn scale(app: &SolveApp, field: &FieldValues) -> (f64, f64, ResultRamp) {
+    let (low, high) = (field.lowest.value, field.highest.value);
+    let most = low.abs().max(high.abs());
+    let (low, high, even) = if field.signed { (-most, most, RESULT_SIGNED) } else { (low, high, RESULT_EVEN) };
+    (low, high, if app.fieldcraft.rainbow { RESULT_RAINBOW } else { even })
 }
 
-/// How the view colours by the values: from the field's lowest to its highest, bodies without values
-/// in their own colour.
+/// How the view colours by the values ([`scale`]), bodies without values in their own colour.
 pub(crate) fn mode(app: &SolveApp) -> Option<AnalysisMode> {
     let painted = shown(app)?;
     let field = painted.outcome.fields.get(painted.field)?;
-    Some(AnalysisMode::Result { low: field.lowest.value, high: field.highest.value, ramp: ramp(app) })
+    let (low, high, ramp) = scale(app, field);
+    Some(AnalysisMode::Result { low, high, ramp })
+}
+
+/// A value of `field` as a person reads it: next to nothing beside its largest is 0, not what rounding
+/// left of it.
+fn plain(field: &FieldValues, value: f64) -> String {
+    let largest = field.lowest.value.abs().max(field.highest.value.abs());
+    solidcraft_fieldcraft::forms::words::number(if value.abs() < 1e-5 * largest { 0.0 } else { value })
+}
+
+/// [`plain`] with its unit; empty where the field has none, as a mode's shape: its size means nothing.
+pub(super) fn with_unit(field: &FieldValues, value: f64) -> String {
+    field.unit.as_deref().map(|unit| format!("{} {unit}", plain(field, value))).unwrap_or_default()
 }
 
 /// What the colours stand for.
 pub(crate) fn legend(app: &SolveApp) -> Option<Details> {
     let painted = shown(app)?;
     let field = painted.outcome.fields.get(painted.field)?;
-    let (low, high) = (field.lowest.value, field.highest.value);
-    let ramp = ramp(app);
+    let (low, high, ramp) = scale(app, field);
     let step = (high - low) / (ramp.len() - 1) as f64;
     let row = |colour: [f32; 3], value: f64| {
         let [r, g, b] = colour.map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8);
@@ -119,7 +140,7 @@ pub(crate) fn legend(app: &SolveApp) -> Option<Details> {
             colour: egui::Color32::from_rgb(r, g, b),
             pattern: false,
             label: String::new(),
-            value: solidcraft_fieldcraft::forms::words::number(value),
+            value: plain(field, value),
             numeric: true,
             pattern_colour: None,
         }
@@ -151,6 +172,8 @@ mod tests {
                 id: "stress".into(),
                 title: "Stress (MPa)".into(),
                 unit: Some("MPa".into()),
+                more: false,
+                signed: false,
                 values: vec![Some(1.0), Some(2.0), None, Some(3.0)],
                 lowest: reading(1.0),
                 highest: reading(3.0),

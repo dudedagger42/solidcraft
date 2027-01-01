@@ -6,7 +6,8 @@ use std::sync::Arc;
 use serde_json::{Map, Value, json};
 use solidcraft_fieldcraft::{Design, FieldValues, Outcome, SIMULATIONS, schema};
 
-use super::{ID, hand_over_changes};
+use super::panel::Panel;
+use super::{ID, hand_over_changes, of_design, turn_to_shown};
 use crate::SolveApp;
 use crate::built_in_tools::{Answer, ToolCommand, Work};
 
@@ -62,6 +63,7 @@ pub(super) const COMMANDS: &[ToolCommand] = &[
         read_only: false,
         files: false,
         run: |app, _| {
+            turn_to_shown(app);
             app.fieldcraft.panel.listen();
             let ran = app.fieldcraft.panel.progress().is_some();
             app.fieldcraft.panel.stop();
@@ -71,7 +73,7 @@ pub(super) const COMMANDS: &[ToolCommand] = &[
     ToolCommand {
         id: "fieldcraft.status",
         label: "Simulation Status",
-        description: "What is set up, what is missing before it can be solved, whether a solve runs and how far it is, and whether the last result is \
+        description: "Each open design has a study of its own; this is the shown one's. What is set up, what is missing before it can be solved, whether a solve runs and how far it is, and whether the last result is \
                       still of the design and the setup as they are now.",
         input: || json!({"type": "object", "properties": {}, "additionalProperties": false}),
         read_only: true,
@@ -153,6 +155,7 @@ fn design(app: &mut SolveApp) -> Result<Arc<Design>, String> {
 fn set(app: &mut SolveApp, params: &Value) -> Result<(), String> {
     let none = Map::new();
     let setup = params.get("setup").and_then(Value::as_object).unwrap_or(&none);
+    turn_to_shown(app);
     app.fieldcraft.panel.listen();
     app.fieldcraft.panel.set(params.get("simulation").and_then(Value::as_str), setup)
 }
@@ -162,14 +165,34 @@ fn solve(app: &mut SolveApp, params: &Value) -> Result<Work, String> {
         set(app, params)?;
     }
     let design = design(app)?;
+    if app.fieldcraft.others.values().any(|own| own.panel.solving()) {
+        return Err("a solve runs for another open design; wait for it, or show that design and call fieldcraft.stop".to_owned());
+    }
     app.fieldcraft.panel.listen();
     let solve = app.fieldcraft.panel.start(&design)?;
+    let of = app.fieldcraft.of;
+    app.fieldcraft.asked = Some(of);
+    // Another design may be shown by the time it is done.
     let poll = move |app: &mut SolveApp| {
-        app.fieldcraft.panel.listen();
-        let how = app.fieldcraft.panel.how_ended(solve)?;
-        Some(how.and_then(|()| results(app, &json!({}))))
+        let shown = app.session.uid == of;
+        let Some((panel, handed)) = of_design(app, of) else { return Some(Err("its design was closed".to_owned())) };
+        panel.listen();
+        if let Err(why) = panel.how_ended(solve)? {
+            return Some(Err(why));
+        }
+        if shown {
+            return Some(results(app, &json!({})));
+        }
+        let design = handed.and_then(|handed| handed.design.as_ref().ok()).ok_or_else(|| NO_RESULT.to_owned());
+        Some(design.and_then(|design| read(panel, design, &json!({}))))
     };
-    Ok(Work { poll: Box::new(poll), stop: |app| app.fieldcraft.panel.stop() })
+    let stop = |app: &mut SolveApp| {
+        let Some(of) = app.fieldcraft.asked else { return };
+        if let Some((panel, _)) = of_design(app, of) {
+            panel.stop();
+        }
+    };
+    Ok(Work { poll: Box::new(poll), stop })
 }
 
 fn status(app: &mut SolveApp) -> Result<Value, String> {
@@ -209,10 +232,15 @@ const NO_RESULT: &str = "nothing is solved yet; use fieldcraft.solve";
 
 fn results(app: &mut SolveApp, params: &Value) -> Result<Value, String> {
     let design = design(app)?;
-    let panel = &mut app.fieldcraft.panel;
-    panel.listen();
-    let (outcome, study, current) = panel.result(&design).ok_or(NO_RESULT)?;
-    let mut out = numbers(outcome);
+    app.fieldcraft.panel.listen();
+    read(&app.fieldcraft.panel, &design, params)
+}
+
+/// The result `panel` has, which is of `design` or of what it was before.
+fn read(panel: &Panel, design: &Arc<Design>, params: &Value) -> Result<Value, String> {
+    let (outcome, study, current) = panel.result(design).ok_or(NO_RESULT)?;
+    let chosen = field(outcome, params)?;
+    let mut out = numbers(outcome, chosen);
     out.insert("simulation".into(), json!(study.simulation));
     out.insert("body".into(), json!(outcome.body));
     out.insert("setup".into(), json!(study.setup));
@@ -221,7 +249,7 @@ fn results(app: &mut SolveApp, params: &Value) -> Result<Value, String> {
         out.insert("warning".into(), json!("The design or the setup changed after this was solved. Solve again."));
     }
     if let Some(points) = params.get("points").and_then(Value::as_array) {
-        let field = outcome.fields.get(field(outcome, params)?).ok_or(NO_RESULT)?;
+        let field = outcome.fields.get(chosen).ok_or(NO_RESULT)?;
         let read = points.iter().take(MAX_POINTS).map(|point| -> Result<Value, String> {
             let at: [f64; 3] = serde_json::from_value(point.clone()).map_err(|_| format!("{point} is no point [x, y, z] in mm"))?;
             let (nearest, away) = outcome.nearest(field, at).ok_or("the result has no values")?;
@@ -234,8 +262,9 @@ fn results(app: &mut SolveApp, params: &Value) -> Result<Value, String> {
 }
 
 /// The result as numbers, each with its unit in its name. A field without a unit, a mode's shape, has
-/// no size of its own: only where it moves most is given.
-fn numbers(outcome: &Outcome) -> Map<String, Value> {
+/// no size of its own: only where it moves most is given. Of the fields for a closer look, the one that
+/// was asked for.
+fn numbers(outcome: &Outcome, chosen: usize) -> Map<String, Value> {
     let mut out = Map::new();
     let mut extremes = |f: &FieldValues| match f.unit.as_deref().map(in_a_name) {
         Some(unit) => {
@@ -248,7 +277,7 @@ fn numbers(outcome: &Outcome) -> Map<String, Value> {
             out.insert(format!("{}_moves_most_at_mm", f.id), json!(f.highest.at));
         }
     };
-    outcome.fields.iter().for_each(&mut extremes);
+    outcome.fields.iter().enumerate().filter(|(i, f)| !f.more || *i == chosen).for_each(|(_, f)| extremes(f));
     for n in &outcome.numbers {
         let name = n.unit.as_deref().map_or_else(|| n.id.clone(), |unit| format!("{}_{}", n.id, in_a_name(unit)));
         out.insert(name, json!(n.value));

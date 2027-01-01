@@ -2,7 +2,7 @@
 //! It knows no simulation by name: the form, the checks and the results come from
 //! [`solidcraft_fieldcraft::Simulation`].
 use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use cad_geom::det::DetMath as _;
 use serde_json::{Map, Value};
@@ -15,6 +15,7 @@ use solidcraft_fieldcraft::{
     find, schema, units,
 };
 
+use super::colours;
 use super::faces::{self, Act, Slot, Takes, View, Wish};
 use crate::ui_kit::{self, BackingTooltipExt as _};
 
@@ -41,6 +42,8 @@ pub(crate) struct Panel {
     solves: u64,
     ended: Option<(u64, Result<(), String>)>,
     problem: Option<String>,
+    /// The design when the panel was last drawn.
+    seen: Weak<Design>,
     solved: Option<Solved>,
     given: u64,
 }
@@ -61,6 +64,12 @@ impl Panel {
         let mut given = fields.as_object().cloned().unwrap_or_default();
         find(&study.simulation).unwrap().renew(&mut given, &study.setup).unwrap();
         study.setup.extend(given);
+    }
+
+    /// As if the setup had been solved on `design` with this outcome.
+    pub(super) fn solved_as(&mut self, outcome: Outcome, design: &Arc<Design>) {
+        let study = self.study.clone().expect("the workspace was opened");
+        self.solved = Some(Solved { outcome: Arc::new(outcome), study, design: design.clone(), field: 0 });
     }
 
     /// What it says when nothing came out.
@@ -390,6 +399,8 @@ impl Panel {
             }
         }
         self.study = Some(study);
+        // The result was of another simulation.
+        self.solved = None;
         (self.attempted, self.unfinished, self.problem) = (false, false, None);
         (self.waiting, self.unfolded, self.own_size) = (None, None, false);
         self.touched.clear();
@@ -406,6 +417,10 @@ impl Panel {
                 return Wish::default();
             }
         };
+        if !std::ptr::eq(self.seen.as_ptr(), Arc::as_ptr(design)) {
+            // What was wrong was wrong with the design as it was.
+            (self.seen, self.problem) = (Arc::downgrade(design), None);
+        }
         let wish = self.setup(ui, design, view);
         ui.add_space(solidcraft_theme::Tokens::get().space_8);
         self.solve_row(ui, design);
@@ -417,7 +432,7 @@ impl Panel {
                 ui_kit::text(ui, &missing, ui_kit::Text::Note("fieldcraft:missing"));
             }
         }
-        self.results(ui, design);
+        self.results(ui, design, view);
         wish
     }
 
@@ -454,6 +469,9 @@ impl Panel {
         ui_kit::text(ui, simulation.about(), ui_kit::Text::Hint("fieldcraft:about"));
         ui_kit::text(ui, tr!("fieldcraft.quick_note"), ui_kit::Text::Note("fieldcraft:quick"));
         let bodies = body_names(design);
+        if let ([only], None) = (bodies.as_slice(), study.setup.get("body")) {
+            study.setup.insert("body".to_owned(), only.as_str().into());
+        }
         let problems = form::messages(simulation.form(), &study.setup);
         let units = units(study);
         let form = simulation.form();
@@ -598,19 +616,24 @@ impl Panel {
     }
 
     /// The field shown and its lowest and highest value, with a word when it is not of what is open.
-    fn results(&mut self, ui: &mut egui::Ui, design: &Arc<Design>) {
+    fn results(&mut self, ui: &mut egui::Ui, design: &Arc<Design>, view: &View) {
         let current = self.solved.as_ref().is_some_and(|s| self.fits(s, design));
         let Some(solved) = &mut self.solved else { return };
         ui.separator();
         if !current {
             ui.label(tr!("fieldcraft.out_of_date"));
         }
-        let titles: Vec<&str> = solved.outcome.fields.iter().map(|f| f.title.as_str()).collect();
-        ui_kit::dropdown(ui, "fieldcraft:result", &mut solved.field, &titles);
-        if let Some(field) = solved.outcome.fields.get(solved.field) {
-            let number = |v: f64| solidcraft_fieldcraft::forms::words::number(v);
-            ui.label(tr!("fieldcraft.highest", value = &number(field.highest.value)));
-            ui.label(tr!("fieldcraft.lowest", value = &number(field.lowest.value)));
+        let fields = &solved.outcome.fields;
+        let titles: Vec<&str> = fields.iter().map(|f| f.title.as_str()).collect();
+        let more = fields.iter().position(|f| f.more).map(|first| (first, tr!("fieldcraft.more_results")));
+        ui_kit::dropdown_grouped(ui, "fieldcraft:result", &mut solved.field, &titles, more.as_slice());
+        // A mode's shape has no size of its own: its numbers would mean nothing.
+        if let Some(field) = solved.outcome.fields.get(solved.field).filter(|field| field.unit.is_some()) {
+            ui.label(tr!("fieldcraft.highest", value = &colours::with_unit(field, field.highest.value)));
+            ui.label(tr!("fieldcraft.lowest", value = &colours::with_unit(field, field.lowest.value)));
+            if let Some(here) = &view.here {
+                ui.label(tr!("fieldcraft.here", value = here));
+            }
         }
         for n in &solved.outcome.numbers {
             let value = solidcraft_fieldcraft::forms::words::number(n.value);
@@ -828,17 +851,18 @@ fn detail_row(
     let chosen = if *own { DETAIL.len() } else { DETAIL.iter().position(|(id, ..)| *id == detail).unwrap_or_default() };
     let beside = size.filter(|_| !*own).map(|size| tr!("fieldcraft.about_mm", size = &size.to_string())).unwrap_or_default();
     let picked = fields::row(ui, style, field.label, field.required, help, |ui| {
-        let font = egui::FontId::proportional(solidcraft_theme::Tokens::get().font_label);
-        let room = ui.painter().layout_no_wrap(beside.clone(), font, style.dim).size().x + ui.spacing().item_spacing.x;
-        let width = ui.available_width() - if beside.is_empty() { 0.0 } else { room };
         let selected = names.get(chosen).copied().unwrap_or_default();
-        let picked = fields::combo(ui, egui::Id::unique("fieldcraft:detail"), selected, &names, width);
-        if !beside.is_empty() {
+        let width = ui.available_width();
+        fields::combo(ui, egui::Id::unique("fieldcraft:detail"), selected, &names, width)
+    });
+    // Under it: beside it, neither could be read.
+    if !beside.is_empty() {
+        ui.horizontal(|ui| {
+            ui.add_space(style.label_width + ui.spacing().item_spacing.x);
             let text = ui_kit::text(ui, &beside, ui_kit::Text::Inline).backing_on_hover_text(tr!("fieldcraft.about_mm_tip"));
             crate::scenario::publish_target("fieldcraft:detail:size", text.rect);
-        }
-        picked
-    });
+        });
+    }
     let Some(picked) = picked.filter(|picked| *picked != chosen) else { return false };
     *own = picked == DETAIL.len();
     match DETAIL.get(picked) {

@@ -99,11 +99,17 @@ pub struct Show {
     pub mode: usize,
     /// In place of the field's own title.
     pub title: Option<String>,
+    /// For a closer look: listed after the results most people want.
+    pub more: bool,
 }
 
 impl Show {
     fn new(id: &str, field: ResultField) -> Self {
-        Self { id: id.to_owned(), field, mode: 0, title: None }
+        Self { id: id.to_owned(), field, mode: 0, title: None, more: false }
+    }
+
+    fn more(id: &str, field: ResultField) -> Self {
+        Self { more: true, ..Self::new(id, field) }
     }
 }
 
@@ -130,7 +136,7 @@ pub(crate) fn solve(study: &Study, design: Arc<Design>) -> Result<Outcome, Strin
         }
         // The same doubt about each of several solves is said once.
         for warning in reply.get("warnings").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
-            let warning = air::plainly(warning);
+            let Some(warning) = air::plainly(warning) else { continue };
             if !warnings.contains(&warning) {
                 warnings.push(warning);
             }

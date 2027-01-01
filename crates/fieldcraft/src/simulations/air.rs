@@ -84,11 +84,19 @@ pub(super) fn reynolds(speed: f64, size: f64) -> f64 {
     speed * size * DENSITY / VISCOSITY
 }
 
-/// The solver's warning in plain words where it is one that air on few cells gives as a rule; any
-/// other as it is.
-pub(super) fn plainly(warning: &str) -> String {
+/// The solver's warning in plain words where it is one that a quick check gives as a rule; any other as
+/// it is. `None` for one that says nothing about this solve.
+pub(super) fn plainly(warning: &str) -> Option<String> {
     let says = |part: &str| warning.contains(part);
-    if says("regularized collision went unstable") {
+    if says("uses its elastic constants alone") {
+        // Every stress solve says it; that yielding is not calculated is in the result's own note.
+        return None;
+    }
+    let plain = if says("curved more tightly than they resolve") {
+        "At tight curves, such as fillets and small holes, the pieces are too coarse to follow the shape: the stress there can be higher than shown. A finer detail is safer.".into()
+    } else if says("wall links kept") {
+        "Some of the walls were followed only roughly: the numbers right beside them are less exact.".into()
+    } else if says("regularized collision went unstable") {
         "The cells are coarse for air this fast, so pressure waves may linger in the air around it. A finer detail or slower air is safer.".into()
     } else if says("lattice Mach number") || says("largest local Mach number") || says("the density varies by") {
         "The air was calculated a little too compressible, as this quick look does with fast air: pressures may be off by some percent.".into()
@@ -96,7 +104,8 @@ pub(super) fn plainly(warning: &str) -> String {
         "Somewhere the air goes faster than this way of calculating is meant for. Do not rely on the numbers without another check.".into()
     } else {
         warning.to_owned()
-    }
+    };
+    Some(plain)
 }
 
 /// How the lattice runs.
@@ -263,8 +272,11 @@ mod tests {
 
     #[test]
     fn an_unknown_warning_stays_as_it_is() {
-        assert!(plainly("lattice Mach number 0.190: the error may be visible").starts_with("The air was"));
-        assert_eq!(plainly("something else"), "something else");
+        assert!(plainly("lattice Mach number 0.190: the error may be visible").unwrap().starts_with("The air was"));
+        assert_eq!(plainly("material `Steel`: a linear solve uses its elastic constants alone"), None);
+        let tight = "198 cells hold surface that is curved more tightly than they resolve: the stress there is not resolved (more levels of `refine`, or smaller cells)";
+        assert!(!plainly(tight).unwrap().contains('`'));
+        assert_eq!(plainly("something else").unwrap(), "something else");
     }
 
     #[test]

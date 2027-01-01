@@ -83,7 +83,11 @@ fn tabs(app: &SolveApp) -> Vec<Tab> {
             Group { name: tr!("fieldcraft.group_check").to_owned(), buttons: check },
             Group { name: tr!("fieldcraft.group_faces").to_owned(), buttons: held.collect() },
             solve(),
-        ],
+        ]
+        .into_iter()
+        // Air around a part has no faces to choose.
+        .filter(|group| !group.buttons.is_empty())
+        .collect(),
     };
 
     let shown = state.handed.as_ref().and_then(|h| panel.shown(h.design.as_ref().ok()?));
@@ -91,9 +95,10 @@ fn tabs(app: &SolveApp) -> Vec<Tab> {
     let fields = shown.map(|(outcome, field)| {
         let one = |(index, f): (usize, &solidcraft_fieldcraft::FieldValues)| Button {
             pressed: index == field && !state.plain,
-            ..button(format!("{FIELD}{}", f.id), f.title.split(" [").next().unwrap_or_default(), "iso_analysis", &f.title)
+            ..button(format!("{FIELD}{}", f.id), short(&f.title), "iso_analysis", &f.title)
         };
-        outcome.fields.iter().enumerate().map(one).collect()
+        // The panel's list has the others.
+        outcome.fields.iter().enumerate().filter(|(_, f)| !f.more).map(one).collect()
     });
     let mut groups = Vec::new();
     if let Some(buttons) = fields {
@@ -127,7 +132,14 @@ fn tabs(app: &SolveApp) -> Vec<Tab> {
     vec![study, Tab { name: tr!("fieldcraft.tab_results").to_owned(), groups }]
 }
 
+/// A field's title without its unit or remark: "Mode 2: 835.6 Hz".
+fn short(title: &str) -> &str {
+    let title = title.split(" [").next().unwrap_or_default();
+    title.split(" (").next().unwrap_or_default()
+}
+
 fn press(app: &mut SolveApp, id: &str, ctx: &egui::Context) {
+    super::turn_to_shown(app);
     if let Some(simulation) = id.strip_prefix(CHECK).and_then(find) {
         app.fieldcraft.panel.pick(simulation);
     } else if let Some(key) = id.strip_prefix(FACE) {
