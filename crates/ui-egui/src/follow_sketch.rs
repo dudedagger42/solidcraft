@@ -1,7 +1,7 @@
 //! Follow Sketch (Extrude and Revolve, #8200): the feature takes what is drawn in its sketch, worked
 //! out again on every rebuild, in place of the profiles picked in the window. A profile drawn later
-//! is then part of it. Ticking it takes every profile the sketch has now, as a click on the sketch in
-//! the Browser does; picking or clearing one afterwards goes back to a list.
+//! is then part of it. Ticking it takes the profiles that rule takes of the sketch as it is now, every
+//! one but the holes; picking or clearing one afterwards goes back to a list.
 
 use serde_json::{Value, json};
 use solidcraft_engine::doc::{FeatureKind, ProfileSel};
@@ -56,7 +56,12 @@ pub(crate) fn on(s: &Session, d: &Dialog) -> bool {
 pub(crate) fn set(s: &Session, d: &mut Dialog, on: bool) {
     let Some((sketch, _)) = picked(d) else { return };
     if on {
-        let all = crate::dialogs::sketch_profiles(s, sketch);
+        // The profiles the rule takes now, so the picks show what will be built.
+        let all = crate::open_meshing::session_world(s)
+            .sketch(sketch)
+            .map(|ss| crate::dialogs::profile_indices(ss, &ProfileSel::DrawnMaterialTouching))
+            .unwrap_or_default();
+        let all: Vec<Sel> = all.into_iter().map(|index| Sel::Profile { sketch, index }).collect();
         if let Some(input) = d.inputs.first_mut().filter(|_| !all.is_empty()) {
             input.items = all;
         }
@@ -78,7 +83,7 @@ pub(crate) fn apply(d: &Dialog, commands: &mut [(String, Value)]) {
         let Some(params) = params.as_object_mut() else { continue };
         params.remove(KEY);
         if ticked && params.contains_key("profiles") {
-            params.insert("profiles".into(), json!(ProfileSel::DrawnMaterialFilled));
+            params.insert("profiles".into(), json!(ProfileSel::DrawnMaterialTouching));
         }
     }
 }
