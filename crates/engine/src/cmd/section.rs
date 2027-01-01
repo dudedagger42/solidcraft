@@ -731,6 +731,10 @@ pub(super) fn construction_plane(s: &Session, v: &Value, cmd: &str) -> Result<Pl
 const PLANE_ORIGIN: &str = "the plane's `origin` must be a point [x, y, z] of numbers (each below 1e9 in size)";
 const PLANE_NORMAL: &str = "the plane's `normal` must be a direction [x, y, z] of numbers (each below 1e9 in size)";
 
+/// The keys a section's own replies add to a plane's `origin` and `normal`: a plane given back as
+/// it was read is taken.
+const PLANE_REPLY_KEYS: [&str; 6] = ["x_dir", "y_dir", "id", "hidden", "hatch", "slice"];
+
 /// The `plane` parameter: a point on it, its unit normal and, for a named plane, the world axis
 /// along its normal.
 pub(super) fn plane(s: &Session, p: &Value, cmd: &str) -> Result<(Vec3, Vec3, Option<usize>)> {
@@ -750,6 +754,10 @@ pub(super) fn plane(s: &Session, p: &Value, cmd: &str) -> Result<(Vec3, Vec3, Op
             (pl.origin, pl.normal(), None)
         }
         Some(o @ Value::Object(_)) => {
+            // A mistyped `origin` is refused, not read as the world origin (#46019).
+            if let Some(why) = crate::params::unknown_key_beside(o, "plane", &["origin", "normal"], &PLANE_REPLY_KEYS) {
+                return Err(bad(cmd, why));
+            }
             let origin = match o.get("origin") {
                 None => Vec3::ZERO,
                 Some(v) => crate::params::vec3(v).ok_or_else(|| bad(cmd, PLANE_ORIGIN))?,

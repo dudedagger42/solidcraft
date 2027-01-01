@@ -19062,11 +19062,15 @@ fn an_axis_or_plane_with_a_key_it_does_not_have_is_refused() {
         ),
         ("solid.mirror", json!({"bodies": ["Block"], "plane": {"point": [30, 0, 0], "normal": [1, 0, 0]}}), plane),
         ("sketch.create", json!({"plane": {"point": [0, 0, 30], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}}), plane),
+        ("inspect.section", json!({"plane": {"point": [5, 0, 0], "normal": [1, 0, 0]}}), "plane: unknown key `point` (origin, normal)"),
     ] {
         let e = s.execute(command, &params).unwrap_err().to_string();
         assert!(e.contains(why), "{command}: {e}");
         assert_eq!(s.doc.to_json(), before, "{command} leaves the design as it was");
     }
     // What a plane is read back as can be given again, its normal with it.
+    let cut = run(&mut s, "inspect.section", json!({"plane": {"origin": [2, 0, 0], "normal": [1, 0, 0]}}));
+    let again = run(&mut s, "inspect.section", json!({"plane": cut["planes"][0]}));
+    assert_eq!(again["planes"][0]["origin"], cut["planes"][0]["origin"], "{again}");
     run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, 30], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0], "normal": [0, 0, 1]}}));
 }

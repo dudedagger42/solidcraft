@@ -21,7 +21,13 @@ pub(crate) const PLANE_KEYS: [&str; 4] = ["origin", "x_dir", "y_dir", "normal"];
 /// a mistyped `origin` would otherwise be left out without a word, and the world origin used
 /// (#46019). `type` is let through: a saved axis or plane has it.
 pub(crate) fn unknown_key(o: &Value, name: &str, known: &[&str]) -> Option<String> {
-    let key = o.as_object()?.keys().find(|k| *k != "type" && !known.contains(&k.as_str()))?;
+    unknown_key_beside(o, name, known, &["type"])
+}
+
+/// [`unknown_key`] for an object that may also have the keys `also`, which a reply adds and nothing
+/// reads: they are let through, and the message doesn't list them.
+pub(crate) fn unknown_key_beside(o: &Value, name: &str, known: &[&str], also: &[&str]) -> Option<String> {
+    let key = o.as_object()?.keys().find(|k| !known.contains(&k.as_str()) && !also.contains(&k.as_str()))?;
     // A hostile key is cut, so the message stays small.
     let shown: String = key.chars().take(64).collect();
     Some(format!("{name}: unknown key `{shown}` ({})", known.join(", ")))
