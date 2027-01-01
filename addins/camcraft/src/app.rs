@@ -613,7 +613,9 @@ impl State {
                 self.form.revision += 1;
             }
             let mut answer = self.checks_now();
-            answer["message"] = "CamCraft has checked the job; see Checks.".into();
+            if let Some(answer) = answer.as_object_mut() {
+                answer.insert("message".into(), "CamCraft has checked the job; see Checks.".into());
+            }
             Ok(answer)
         });
         self.finish(screen, r)
