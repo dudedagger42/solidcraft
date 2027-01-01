@@ -2381,76 +2381,56 @@ fn capture(s: &mut Session, p: &Value) -> Result<Value> {
     let vals = s.doc.evaluation_values();
     let mut captured_moves: Vec<CapturedOccurrenceMove> =
         s.pending_move_records.iter().filter(|r| uncaptured.contains_key(&r.occurrence)).map(|r| r.step.clone()).collect();
+    let mut as_numbers: BTreeSet<u64> = BTreeSet::new();
     for step in &mut captured_moves {
-        write_added_numbers_in_mm(&s.doc, &vals, step);
+        if !write_added_numbers_in_mm(&s.doc, &vals, step) {
+            as_numbers.insert(step.occurrence);
+        }
     }
     let close = |a: &Mat, b: &Mat| a.iter().flatten().zip(b.iter().flatten()).all(|(x, y)| (x - y).abs() <= 1e-6);
-    let fast_ok = s.doc.compute_capture_position_step(&vals, &captured_moves).ok().is_some_and(|updates| {
-        let step_ok: BTreeMap<u64, Mat> = updates.into_iter().filter_map(|(idx, mat)| s.doc.occurrences.get(idx).map(|o| (o.id, mat))).collect();
-        uncaptured.iter().all(|(&id, target_mat)| step_ok.get(&id).is_some_and(|m| close(m, target_mat)))
-    });
-    if !fast_ok {
-        let mut working = (*s.doc).clone();
-        let mut failed_occs: BTreeSet<u64> = BTreeSet::new();
-        for m in &captured_moves {
-            if failed_occs.contains(&m.occurrence) {
-                continue;
-            }
-            if working.apply_capture_position_step(&vals, std::slice::from_ref(m)).is_err() {
-                failed_occs.insert(m.occurrence);
-                if let (Some(o), Some(&target_mat)) = (working.occurrences.iter_mut().find(|o| o.id == m.occurrence), uncaptured.get(&m.occurrence)) {
-                    o.transform = target_mat;
-                }
-            }
-        }
-        let replace_with_delta = |doc: &Document, moves: &mut Vec<CapturedOccurrenceMove>, id: u64, target_mat: &Mat| {
-            let first_pos = moves.iter().position(|m| m.occurrence == id);
-            moves.retain(|m| m.occurrence != id);
-            if let Some(o) = doc.occurrences.iter().find(|o| o.id == id)
-                && let Some(delta_step) = crate::occurrences::captured_delta_move(id, &o.transform, target_mat)
-            {
-                let pos = first_pos.map_or(moves.len(), |p| p.min(moves.len()));
-                moves.insert(pos, delta_step);
-            }
-        };
-        for (&id, &target_mat) in &uncaptured {
-            let matched =
-                !failed_occs.contains(&id) && working.occurrences.iter().find(|o| o.id == id).is_some_and(|o| close(&o.transform, &target_mat));
-            if !matched {
-                replace_with_delta(&s.doc, &mut captured_moves, id, &target_mat);
-            }
-        }
-        if let Ok(updates) = s.doc.compute_capture_position_step(&vals, &captured_moves) {
-            let final_ok: BTreeMap<u64, Mat> = updates.into_iter().filter_map(|(idx, mat)| s.doc.occurrences.get(idx).map(|o| (o.id, mat))).collect();
-            for (&id, &target_mat) in &uncaptured {
-                if !final_ok.get(&id).is_some_and(|m| close(m, &target_mat)) {
-                    replace_with_delta(&s.doc, &mut captured_moves, id, &target_mat);
-                }
-            }
-        } else {
-            let mut verify = (*s.doc).clone();
-            let mut extra_failed: BTreeSet<u64> = BTreeSet::new();
-            for m in &captured_moves {
-                if extra_failed.contains(&m.occurrence) {
-                    continue;
-                }
-                if verify.apply_capture_position_step(&vals, std::slice::from_ref(m)).is_err() {
-                    extra_failed.insert(m.occurrence);
-                    if let (Some(o), Some(&target_mat)) =
-                        (verify.occurrences.iter_mut().find(|o| o.id == m.occurrence), uncaptured.get(&m.occurrence))
-                    {
-                        o.transform = target_mat;
+    // The parts that `moves` would not put where they stand. A move that can't be made counts as
+    // one, and the moves after it are judged as if its part stood right.
+    let misplaced = |moves: &[CapturedOccurrenceMove]| -> BTreeSet<u64> {
+        let mut placed: BTreeMap<u64, Mat> = BTreeMap::new();
+        match s.doc.compute_capture_position_step(&vals, moves) {
+            Ok(updates) => placed.extend(updates.into_iter().filter_map(|(idx, mat)| s.doc.occurrences.get(idx).map(|o| (o.id, mat)))),
+            Err(_) => {
+                let mut working = (*s.doc).clone();
+                let mut failed: BTreeSet<u64> = BTreeSet::new();
+                for m in moves {
+                    if failed.contains(&m.occurrence) || working.apply_capture_position_step(&vals, std::slice::from_ref(m)).is_ok() {
+                        continue;
+                    }
+                    failed.insert(m.occurrence);
+                    if let (Some(o), Some(target)) = (working.occurrences.iter_mut().find(|o| o.id == m.occurrence), uncaptured.get(&m.occurrence)) {
+                        o.transform = *target;
                     }
                 }
-            }
-            for (&id, &target_mat) in &uncaptured {
-                let matched =
-                    !extra_failed.contains(&id) && verify.occurrences.iter().find(|o| o.id == id).is_some_and(|o| close(&o.transform, &target_mat));
-                if !matched {
-                    replace_with_delta(&s.doc, &mut captured_moves, id, &target_mat);
-                }
+                placed.extend(working.occurrences.iter().filter(|o| !failed.contains(&o.id)).map(|o| (o.id, o.transform)));
             }
         }
+        uncaptured.iter().filter(|(id, target)| !placed.get(*id).is_some_and(|m| close(m, target))).map(|(id, _)| *id).collect()
+    };
+    // A part recorded as numbers stands right whatever the others do, but a move typed in the
+    // design's frame reads differently once the component that holds its part stands elsewhere. So
+    // look again after each round; a part is recorded as numbers once, so this ends.
+    let mut recorded: BTreeSet<u64> = BTreeSet::new();
+    let mut wrong = as_numbers;
+    wrong.extend(misplaced(&captured_moves));
+    while !wrong.is_empty() {
+        for &id in &wrong {
+            let first = captured_moves.iter().position(|m| m.occurrence == id);
+            captured_moves.retain(|m| m.occurrence != id);
+            if let Some(o) = s.doc.occurrences.iter().find(|o| o.id == id)
+                && let Some(target) = uncaptured.get(&id)
+                && let Some(step) = crate::occurrences::captured_delta_move(id, &o.transform, target)
+            {
+                let at = first.map_or(captured_moves.len(), |p| p.min(captured_moves.len()));
+                captured_moves.insert(at, step);
+            }
+        }
+        recorded.append(&mut wrong);
+        wrong = misplaced(&captured_moves).difference(&recorded).copied().collect();
     }
 
     let current_joints = solidcraft_doc::joints::joint_values(&s.doc.assembly);
@@ -2539,17 +2519,22 @@ fn capture(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// A move reads a bare number in a formula as a millimetre, the timeline in the design's unit
 /// (`vals`: [`Document::evaluation_values`]). `Gap + 1` is written as `Gap + 1 mm`, so the step
-/// means what the move did and still follows `Gap`. What can't be written that way stays as it is.
-fn write_added_numbers_in_mm(doc: &Document, vals: &BTreeMap<String, solidcraft_doc::expr::Value>, step: &mut CapturedOccurrenceMove) {
+/// means what the move did and still follows `Gap`. Whether the timeline then reads the step as the
+/// move did, for every value of the parameters: it doesn't read `max(Gap, 6)` so, also where `Gap`
+/// is the larger one now.
+fn write_added_numbers_in_mm(doc: &Document, vals: &BTreeMap<String, solidcraft_doc::expr::Value>, step: &mut CapturedOccurrenceMove) -> bool {
     if solidcraft_doc::expr::unit_info(doc.units.trim()).is_none_or(|(_, scale)| scale == 1.0) {
-        return;
+        return true;
     }
+    let mut alike = true;
     let look = |n: &str| vals.get(n).copied().ok_or_else(|| solidcraft_doc::DocError::Expr(format!("unknown parameter `{n}`")));
     for e in step.translate.iter_mut().chain(step.origin.iter_mut().flatten()) {
         if let Some(written) = solidcraft_doc::expr::with_unit_on_added_numbers(e.as_str(), "mm", 1.0, &look) {
             *e = written.into();
         }
+        alike &= solidcraft_doc::expr::length_needs_no_unit(e.as_str(), &look);
     }
+    alike
 }
 
 /// Capture Position for the uncaptured moves of `ids` alone, at the timeline's insertion point.
@@ -2582,8 +2567,10 @@ pub(super) fn capture_moves_of(s: &mut Session, ids: &[u64]) -> Result<()> {
                 step.space = MoveSpace::Local;
             }
             step.path = None;
-            // A move that can't be written so is read differently below, and is kept as numbers.
-            write_added_numbers_in_mm(&s.doc, &vals, &mut step);
+            // A move that can't be written so is kept as numbers.
+            if !write_added_numbers_in_mm(&s.doc, &vals, &mut step) {
+                return None;
+            }
             let to = s.doc.compute_capture_position_step(&vals, std::slice::from_ref(&step)).ok()?;
             to.iter().any(|(_, m)| close(m, &next)).then_some(step)
         });
