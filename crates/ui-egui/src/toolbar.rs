@@ -1173,9 +1173,6 @@ pub fn save(app: &mut SolveApp) {
 
 /// Save every open tab that is dirty and already has a writable file path.
 pub fn save_all(app: &mut SolveApp) {
-    if crate::pcbcraft::takes(app, crate::pcbcraft::Wanted::Design) {
-        return;
-    }
     crate::save_job::start_all(app);
 }
 

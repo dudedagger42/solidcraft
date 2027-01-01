@@ -125,8 +125,17 @@ impl SolveApp {
             return;
         }
         // The dialog offers the files installed importer plugins read too.
-        solidcraft_engine::io::formats::set_plugin_open_filters(solidcraft_engine::plugin::open_filters(&self.session));
+        self.offer_plugin_files();
         self.begin_picker(|services| services.pick_open.as_ref().map(|pick| pick(filters)), Box::new(complete));
+    }
+
+    /// The Open dialog's groups beside the built-in ones: importer plugins' files, and PCBCraft's.
+    fn offer_plugin_files(&self) {
+        #[cfg_attr(not(all(feature = "pcbcraft", not(target_arch = "wasm32"))), allow(unused_mut))]
+        let mut filters = solidcraft_engine::plugin::open_filters(&self.session);
+        #[cfg(all(feature = "pcbcraft", not(target_arch = "wasm32")))]
+        filters.push(("PCBCraft".to_owned(), vec!["pc".to_owned()]));
+        solidcraft_engine::io::formats::set_plugin_open_filters(filters);
     }
 
     /// Open one or more files of this type. A host with [`crate::Services::pick_open_many`] shows
@@ -145,7 +154,7 @@ impl SolveApp {
             complete(self, vec![path]);
             return;
         }
-        solidcraft_engine::io::formats::set_plugin_open_filters(solidcraft_engine::plugin::open_filters(&self.session));
+        self.offer_plugin_files();
         let future = guard_picker(|| self.services.pick_open_many.as_ref().map(|pick| pick(&filters)));
         match future {
             Ok(Some(future)) => self.begin_guarded_picker(Ok(future), complete),

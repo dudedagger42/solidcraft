@@ -1003,6 +1003,11 @@ pub fn start_all(app: &mut SolveApp) -> bool {
     // Each design takes its own level (#39412), so the defaults are added per target.
     let preferred = app.preferences.saved_model_compression.level();
     let (targets, skipped) = collect_save_all_targets(app);
+    let board = crate::pcbcraft::save_with_all(app);
+    if targets.is_empty() && skipped.is_empty() && board {
+        say_unlanded(app, unlanded);
+        return true;
+    }
     if targets.is_empty() {
         report_save_all_status(app, &[], &skipped, &[], 0);
         say_unlanded(app, unlanded);

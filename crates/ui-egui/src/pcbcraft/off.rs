@@ -104,3 +104,15 @@ pub(crate) fn asking(_app: &SolveApp) -> bool {
 pub(crate) fn end(_app: &mut SolveApp) {}
 
 pub(crate) fn stay(_app: &mut SolveApp) {}
+
+pub(crate) fn is_project_file(_path: &str) -> bool {
+    false
+}
+
+pub(crate) fn open_project_file(_app: &mut SolveApp, _path: &str) -> Result<(), String> {
+    Ok(())
+}
+
+pub(crate) fn save_with_all(_app: &mut SolveApp) -> bool {
+    false
+}

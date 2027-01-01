@@ -35,6 +35,15 @@ struct Window {
 
 impl Window {
     fn new() -> Self {
+        // What another test left unsaved would be offered in a tab.
+        if let Some(settings) = std::env::var_os("SOLIDCRAFT_SETTINGS_DIR") {
+            let _ = std::fs::remove_dir_all(Path::new(&settings).join("pcbcraft/recovery"));
+        }
+        Self::again()
+    }
+
+    /// As after an earlier run.
+    fn again() -> Self {
         // In its one context from the first frame on: a texture's number means another picture in another one.
         let mut h = Harness::new_to_paint();
         h.app.home.open = false;
@@ -457,6 +466,41 @@ fn board_in(name: &str) -> Outcome<(PathBuf, PathBuf)> {
     Ok((folder, project))
 }
 
+/// File > Open gives PCBCraft's file to PCBCraft, Save All saves it with the designs, and after a run that ended
+/// without a word its last change is offered again.
+#[test]
+fn a_project_file_opens_in_its_own_tab_and_comes_back_after_a_crash() -> Outcome {
+    let (_, project) = board_in("left-over")?;
+    let mut window = Window::new();
+    window.h.app.open_chosen_file(&project.to_string_lossy());
+    window.until("the project opens", |window| !window.parts().is_empty())?;
+    assert_eq!(window.workspace(), PCBCRAFT);
+
+    let before = std::fs::read(&project)?;
+    window.hosted()?.apply("project.rename", &json!({"name": "Saved with all"}))?;
+    window.settle()?;
+    solidcraft_ui_egui::toolbar::save_all(&mut window.h.app);
+    window.until("Save All", |window| window.hosted().is_ok_and(|hosted| !hosted.has_work()))?;
+    assert!(std::fs::read(&project)? != before, "Save All left the board out");
+
+    window.hosted()?.apply("project.rename", &json!({"name": "Last change"}))?;
+    for _ in 0..50 {
+        window.frame(Vec::new())?;
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    drop(window);
+
+    let mut window = Window::again();
+    window.until("its tab is there again", |_| place_of("tab:design:1").is_ok())?;
+    window.agent("pcbcraft.own_tab", json!({}))??;
+    window.hosted()?.context().enable_accesskit();
+    window.until("PCBCraft offers it", |window| window.labels().contains(&"Recover"))?;
+    window.click_label("Recover")?;
+    window.until("the last change is there", |window| {
+        window.hosted().is_ok_and(|hosted| hosted.app().session().project().is_some_and(|project| project.name == "Last change"))
+    })
+}
+
 /// Save, Undo, Redo and the File menu are the tab's in front, by button, key and menu row. The other
 /// document keeps its file, its history and its unsaved mark each time.
 #[test]
@@ -828,7 +872,7 @@ fn nothing_on_the_start_page_saves_the_design_behind_a_board() -> Outcome {
     window.settle()?;
     window.click_handle("home:export")?;
     window.click_handle("tab:design:1")?;
-    let others: [(&str, Way); 11] = [
+    let others: [(&str, Way); 10] = [
         ("an export tile", |window| window.click_handle("home:export:step")),
         ("the JSON tile", |window| window.click_handle("home:export:json")),
         ("Save As by key", |window| {
@@ -841,10 +885,6 @@ fn nothing_on_the_start_page_saves_the_design_behind_a_board() -> Outcome {
         ("Save As by row", |window| window.press_handle("home:save_as")),
         ("Save As by action", |window| {
             FileAction::SaveAs.run(&mut window.h.app);
-            Ok(())
-        }),
-        ("Save All", |window| {
-            toolbar::save_all(&mut window.h.app);
             Ok(())
         }),
         ("an export", |window| {

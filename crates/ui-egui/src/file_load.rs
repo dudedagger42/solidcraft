@@ -1073,6 +1073,14 @@ fn opens_unlocked(request: &Request) -> bool {
 pub fn begin_request(app: &mut SolveApp, mut request: Request) -> Result<(), String> {
     // Starting `doc.open` closed Home before the file was chosen: `home_at_start` remembers it.
     let started_from_home = std::mem::take(&mut app.file_load.home_at_start);
+    if request.kind == Kind::Open && !request.plugin_import && crate::pcbcraft::is_project_file(&request.path) {
+        let opened = crate::pcbcraft::open_project_file(app, &request.path);
+        if let Err(why) = &opened {
+            app.set_status(why.clone(), true);
+        }
+        request.answer(opened.clone().map(|()| json!({"opened_in": "pcbcraft"})));
+        return if request.reply.is_some() { Ok(()) } else { opened };
+    }
     if request.kind == Kind::Open && request.reply.is_none() {
         request.from_home = app.home.open || started_from_home;
     }

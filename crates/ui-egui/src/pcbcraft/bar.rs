@@ -76,7 +76,7 @@ pub(crate) fn file_action(app: &SolveApp, wanted: &FileAction) -> Option<Option<
     if !app.pcbcraft.alone {
         match wanted {
             FileAction::Undo | FileAction::Redo if !app.home.open => {}
-            FileAction::Save | FileAction::SaveAs => return None,
+            FileAction::Save | FileAction::SaveAs | FileAction::SaveAll => return None,
             FileAction::New | FileAction::NewPart | FileAction::NewAssembly | FileAction::NewDrawingFile | FileAction::Open => return None,
             FileAction::OpenRecent(_) | FileAction::ClearRecent => return None,
             FileAction::Settings | FileAction::Shortcuts | FileAction::AgentChat | FileAction::Quit => return None,
@@ -103,6 +103,7 @@ pub(crate) fn file_action(app: &SolveApp, wanted: &FileAction) -> Option<Option<
         FileAction::Open => find(&menus(), &|row: &Row| matches!(row.icon, Some(MenuIcon::Open))),
         FileAction::OpenRecent(_)
         | FileAction::ClearRecent
+        | FileAction::SaveAll
         | FileAction::Settings
         | FileAction::Shortcuts
         | FileAction::AgentChat
@@ -139,7 +140,7 @@ pub(crate) enum Wanted {
     Save,
     SaveAs,
     Close,
-    /// What only a design has: an export, Revert, Save All.
+    /// What only a design has: an export, Revert.
     Design,
 }
 
@@ -202,6 +203,8 @@ pub(crate) fn start(app: &mut SolveApp, id: &str) -> bool {
     let wanted = match id {
         "file.save" => return takes(app, Wanted::Save),
         "file.save_as" => return takes(app, Wanted::SaveAs),
+        // Every design with its board, and the project file.
+        "file.save_all" => return false,
         // The start page's own.
         "file.new" if app.home.open => return false,
         "edit.undo" => FileAction::Undo,
@@ -295,7 +298,7 @@ pub(crate) fn file_rows(app: &SolveApp) -> Option<Vec<Item>> {
             others.push(Item::submenu(&format!("{OURS}{}", menu.id), &menu.label, "", items(&menu.rows)));
         }
     }
-    for part in [others, vec![Item::action("settings", &format!("{}…", tr!("pcbcraft.host_preferences")), "settings")]] {
+    for part in [others, vec![save_all_row(app)], vec![Item::action("settings", &format!("{}…", tr!("pcbcraft.host_preferences")), "settings")]] {
         if !rows.is_empty() && !part.is_empty() {
             rows.push(Item::sep());
         }
@@ -304,6 +307,11 @@ pub(crate) fn file_rows(app: &SolveApp) -> Option<Vec<Item>> {
     rows.push(Item::sep());
     rows.push(Item::action("quit", tr!(app, "ui.quit"), "close"));
     Some(rows)
+}
+
+fn save_all_row(app: &SolveApp) -> Item {
+    let key = crate::keymap::effective(app, "file.save_all").unwrap_or_default();
+    Item::action("save_all", tr!(app, "cmd.file.save_all"), "save").key(&crate::ui_kit::chord_label(&key))
 }
 
 /// The File menu over a design's board: the design's file first, then the board.
@@ -316,6 +324,7 @@ fn rows_over_a_design(app: &SolveApp) -> Vec<Item> {
         Item::sep(),
         row("save", tr!(app, "ui.save"), "Ctrl+S", "save"),
         row("save_as", &format!("{}…", tr!(app, "ui.save_as")), &save_as, "save"),
+        save_all_row(app),
         Item::sep(),
     ];
     let menus = front(app).map(|hosted| hosted.bar().menus).unwrap_or_default();
@@ -389,7 +398,7 @@ pub(crate) fn run_file_row(app: &mut SolveApp, id: &str) -> bool {
     }
     let windows_own = matches!(id, "settings" | "shortcuts" | "quit" | "clear_recent" | "plugins.preferences" | "ui.appBarCustomize" | "install");
     // Those that map to a row of the board go through `FileAction`.
-    let mapped = matches!(id, "new" | "open" | "save" | "save_as");
+    let mapped = matches!(id, "new" | "open" | "save" | "save_as" | "save_all");
     shown(app) && !windows_own && !mapped && !id.starts_with("recent:")
 }
 

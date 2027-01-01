@@ -1140,6 +1140,36 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
+    /// A board has no recovery file of its own: what was drawn last is in its design's.
+    #[cfg(all(feature = "pcbcraft", not(target_arch = "wasm32")))]
+    #[test]
+    fn a_board_comes_back_with_its_design_after_a_crash() {
+        use crate::pcbcraft;
+        let (mut app, dir) = app("board", Duration::ZERO);
+        name(&mut app, "Box with a board");
+        edit(&mut app);
+        crate::built_in_tools::enter(&mut app, pcbcraft::ID).unwrap();
+        let ctx = egui::Context::default();
+        for name in ["First", "Last"] {
+            pcbcraft::hosted(&mut app).unwrap().apply("project.rename", &json!({"name": name})).unwrap();
+            // The board rests before it is written into the design, and its bytes are made beside the window.
+            for _ in 0..120 {
+                pcbcraft::tick(&mut app, &ctx);
+                tick_and_wait(&mut app);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        drop(app); // Simulate a crash: nothing is saved on the way out.
+        let mut restarted = restart(&dir);
+        let id = restarted.recoverable[0].id.clone();
+        restarted.session.doc = recovery::load(&dir, &id).unwrap().0.into();
+        crate::built_in_tools::enter(&mut restarted, pcbcraft::ID).unwrap();
+        let kept = pcbcraft::hosted(&mut restarted).unwrap().kept_now().unwrap();
+        assert_eq!(kept.project.name, "Last");
+        drop(restarted);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     fn restart(dir: &Path) -> SolveApp {
         let mut app = SolveApp::new(Session::default(), Services::default());
         start(&mut app, dir, Duration::ZERO);

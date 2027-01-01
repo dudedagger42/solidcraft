@@ -118,6 +118,8 @@ pub(super) fn follow(app: &mut SolveApp, then: Option<Then>) -> bool {
         if !behind(board, &app.session) {
             return false;
         }
+        take_thickness(app);
+        let Some(board) = app.pcbcraft.boards.get_mut(&app.session.uid) else { return false };
         if let Err(lacks) = board.hosted.board_body() {
             board.part.tried = board.hosted.kept_now().map(|now| now.project);
             // A person who saves knows. One who goes to look at the model does not find it there.
@@ -136,11 +138,27 @@ pub(super) fn follow(app: &mut SolveApp, then: Option<Then>) -> bool {
 
 /// Somebody asks for the part, also for one that was deleted.
 pub(super) fn ask(app: &mut SolveApp, options: Option<(bool, bool)>, reply: Option<Sender<Result<Value, String>>>) {
+    take_thickness(app);
     let Some(board) = app.pcbcraft.boards.get_mut(&app.session.uid) else { return };
     board.part.wanted = true;
     board.part.asked = true;
     board.part.options = options.or(board.part.options);
     board.part.then.extend(reply.map(Then::Reply));
+}
+
+/// A board whose layers say how thick it is, but that states no finished thickness, gets that one, and the message
+/// says so. It is an edit of the board: its Undo takes it back.
+fn take_thickness(app: &mut SolveApp) {
+    let Some(board) = app.pcbcraft.boards.get_mut(&app.session.uid) else { return };
+    match board.hosted.take_laminate_thickness() {
+        Ok(Some(nm)) => {
+            let text = tr!("pcbcraft.thickness_taken", thickness = &format!("{:.2} mm", nm as f64 / 1e6));
+            app.messages.push(&text, false, crate::now_ms());
+            app.set_status(text, false);
+        }
+        Ok(None) => {}
+        Err(why) => log::warn!("the board's thickness was not taken from its layers: {why}"),
+    }
 }
 
 /// What a board lacks for a part, for the person. `None`: it is no board at all.

@@ -156,6 +156,9 @@ pub(crate) struct State {
     design: u64,
     /// The views in its tab are folded.
     collapsed: bool,
+    /// Looks once for work an earlier run left unsaved in a project file.
+    left_over: Option<std::sync::mpsc::Receiver<bool>>,
+    looked: bool,
 }
 
 impl State {
@@ -303,6 +306,7 @@ pub(crate) fn tick(app: &mut SolveApp, ctx: &egui::Context) {
         step_back(app);
     }
     tick_boards(app, ctx);
+    look_for_left_over(app);
     let front = shown(app) && app.pcbcraft.alone;
     let State { hosted: Some(hosted), woken, .. } = &mut app.pcbcraft else { return };
     if !std::mem::replace(woken, true) {
@@ -385,6 +389,66 @@ fn tick_boards(app: &mut SolveApp, ctx: &egui::Context) {
     }
     if part::tick(app) {
         ctx.request_repaint_after(std::time::Duration::from_millis(50));
+    }
+}
+
+/// A project file that was open when an earlier run ended without a word: its tab is there again, where PCBCraft
+/// offers the changes, and a message says so. The board of a design comes back with the design.
+fn look_for_left_over(app: &mut SolveApp) {
+    if !app.pcbcraft.looked {
+        app.pcbcraft.looked = true;
+        if cfg!(test) || !crate::built_in_tools::is_on(&app.preferences, &TOOL) {
+            return;
+        }
+        app.pcbcraft.ready();
+        let (to, from) = std::sync::mpsc::channel();
+        let look = move || {
+            let _ = to.send(pcbcraft_app::host::recoverable());
+        };
+        match std::thread::Builder::new().name("board-recovery".to_owned()).spawn(look) {
+            Ok(_) => app.pcbcraft.left_over = Some(from),
+            Err(why) => log::warn!("PCBCraft's recovery folder was not read: {why}"),
+        }
+    }
+    match app.pcbcraft.left_over.as_ref().map(std::sync::mpsc::Receiver::try_recv) {
+        None | Some(Err(std::sync::mpsc::TryRecvError::Empty)) => return,
+        Some(Ok(true)) => {
+            app.pcbcraft.start();
+            let text = tr!("pcbcraft.left_over");
+            app.messages.push(text, false, crate::now_ms());
+            app.set_status(text.to_owned(), false);
+        }
+        Some(Ok(false) | Err(_)) => {}
+    }
+    app.pcbcraft.left_over = None;
+}
+
+/// Whether `path` is a PCBCraft project file.
+pub(crate) fn is_project_file(path: &str) -> bool {
+    std::path::Path::new(path).extension().is_some_and(|extension| extension.eq_ignore_ascii_case("pc"))
+}
+
+/// Opens a PCBCraft project file, as File > Open and a dropped file do: in PCBCraft's own tab.
+pub(crate) fn open_project_file(app: &mut SolveApp, path: &str) -> Result<(), String> {
+    app.home.open = false;
+    bar::open_own_tab(app)?;
+    let hosted = app.pcbcraft.hosted.as_mut().ok_or("PCBCraft did not start")?;
+    if hosted.has_work() {
+        return Err(tr!("pcbcraft.tab_has_changes").to_owned());
+    }
+    hosted.open_file(PathBuf::from(path))
+}
+
+/// Save All: the project file in its own tab as well. True when it is being saved.
+pub(crate) fn save_with_all(app: &mut SolveApp) -> bool {
+    match app.pcbcraft.hosted.as_mut().map_or(Ok(false), |hosted| hosted.save_file()) {
+        Ok(saving) => saving,
+        Err(why) => {
+            let text = tr!("pcbcraft.file_not_saved", error = &why);
+            app.messages.push(&text, true, crate::now_ms());
+            app.set_status(text, true);
+            false
+        }
     }
 }
 
@@ -521,6 +585,10 @@ pub(crate) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
             HostAsk::SaveAs => FileAction::SaveAs,
             HostAsk::New => FileAction::New,
             HostAsk::Open => FileAction::Open,
+            HostAsk::Model => {
+                part::ask(app, None, None);
+                return;
+            }
         };
         wanted.run(app);
     }
