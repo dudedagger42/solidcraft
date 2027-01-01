@@ -5078,6 +5078,8 @@ pub fn set_saved_section_shown(app: &mut SolveApp, name: &str, shown: bool) {
 pub fn delete_saved_section(app: &mut SolveApp, name: &str) {
     if let Err(why) = app.run("inspect.section.delete", json!({ "section": name })) {
         app.set_status(why, true);
+    } else if let Some(d) = app.dialog.as_mut() {
+        crate::dialogs::section::saved_changed(&app.session, d, name, None);
     }
 }
 

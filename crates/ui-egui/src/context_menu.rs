@@ -4271,6 +4271,9 @@ pub(crate) fn commit_rename(app: &mut SolveApp, r: &Rename) -> Result<(), String
             if renamed.is_ok() {
                 crate::browser::follow_renamed_row(app, &r.what, RenameWhat::SavedSection(name.clone()));
                 crate::section_look_at::follow_rename(app, s, &name);
+                if let Some(d) = app.dialog.as_mut() {
+                    crate::dialogs::section::saved_changed(&app.session, d, s, Some(&name));
+                }
             }
             renamed
         }

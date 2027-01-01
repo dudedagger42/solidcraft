@@ -3205,7 +3205,13 @@ fn saved_section_rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBo
         });
     }
     if let Some((cmd, params)) = act {
-        let deleted = (cmd == "inspect.section.delete").then(|| params.get("section").and_then(Value::as_str).map(str::to_string)).flatten();
+        let text = |key: &str| params.get(key).and_then(Value::as_str).map(str::to_string);
+        let changed = match cmd {
+            "inspect.section.delete" => text("section").map(|old| (old, None)),
+            // The command keeps the name trimmed.
+            "inspect.section.rename" => text("section").zip(text("name")).map(|(old, new)| (old, Some(new.trim().to_string()))),
+            _ => None,
+        };
         match app.run(cmd, params) {
             Ok(_) => {
                 draft.error.clear();
@@ -3216,19 +3222,8 @@ fn saved_section_rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBo
                     draft.name.clear();
                     draft.renaming = None;
                 }
-                // The deleted section's planes left the section with it (#32599). A dialog that
-                // was editing one of them, or the section itself, goes on as a new plane: Done
-                // would otherwise replace a plane that is gone, and save the deleted name back.
-                if let Some(name) = deleted {
-                    if d.extra.get("saved").and_then(Value::as_str) == Some(name.as_str()) {
-                        d.extra.remove("saved");
-                    }
-                    let here = |id: u64| app.session.section.iter().chain(&app.session.section_hidden).any(|c| c.id == id);
-                    if let crate::dialogs::Kind::Section { edit, .. } = &mut d.kind
-                        && edit.is_some_and(|id| !here(id))
-                    {
-                        *edit = None;
-                    }
+                if let Some((old, new)) = changed {
+                    crate::dialogs::section::saved_changed(&app.session, d, &old, new.as_deref());
                 }
             }
             Err(e) => draft.error = e,

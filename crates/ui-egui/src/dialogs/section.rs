@@ -76,6 +76,30 @@ pub(super) fn input() -> SelInput {
         .tip("section.refs_tip")
 }
 
+/// The saved section `name` was renamed to `new`, or deleted. An open dialog on it then saves under
+/// the new name, or goes on as a new plane (#32599, #46082): Save would otherwise bring the old
+/// name back, or ask for a plane that is gone and be refused.
+pub(crate) fn saved_changed(s: &Session, d: &mut Dialog, name: &str, new: Option<&str>) {
+    let opened = d.extra.get("saved").and_then(serde_json::Value::as_str) == Some(name);
+    if let Some(new) = new {
+        if opened {
+            d.extra.insert("saved".into(), json!(new));
+        }
+        return;
+    }
+    if opened {
+        d.extra.remove("saved");
+        d.extra.remove("saved_plane");
+    }
+    let here = |id: u64| s.section.iter().chain(&s.section_hidden).any(|c| c.id == id);
+    if let Kind::Section { edit, .. } = &mut d.kind
+        && edit.is_some_and(|id| !here(id))
+    {
+        *edit = None;
+    }
+    follow::saved_deleted(s, d);
+}
+
 /// One pick keeps its name in the Plane field. Only a combination needs a list.
 pub(super) fn sync_list(d: &mut Dialog) {
     if let Some(input) = d.inputs.first_mut() {
