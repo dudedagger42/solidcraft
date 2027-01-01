@@ -34,6 +34,8 @@ pub(crate) fn file_action(_app: &SolveApp, _wanted: &crate::toolbar::FileAction)
     None
 }
 
+pub(crate) fn say_why_not(_app: &mut SolveApp, _wanted: &crate::toolbar::FileAction) {}
+
 pub(crate) fn ask(_app: &mut SolveApp, _id: &str) {}
 
 pub(crate) fn start(_app: &mut SolveApp, _id: &str) -> bool {

@@ -14,7 +14,7 @@ use crate::ui_kit::{Container, LayoutMode, Surface, app_bar};
 
 mod agent;
 mod bar;
-pub(crate) use bar::{Wanted, ask, buttons, file_action, file_rows, run_file_row, saves, start, tab, take_tab_actions, takes};
+pub(crate) use bar::{Wanted, ask, buttons, file_action, file_rows, run_file_row, saves, say_why_not, start, tab, take_tab_actions, takes};
 
 pub(crate) const ID: &str = "builtin:pcbcraft";
 

@@ -89,6 +89,17 @@ pub(crate) fn file_action(app: &SolveApp, wanted: &FileAction) -> Option<Option<
     Some(row.filter(|row| row.enabled).map(|row| row.id))
 }
 
+/// Says why `wanted`, which only a design has, was not done: the board is in front. Menus grey it out, but it can
+/// be started without one. What a board has too stays silent, as for a design: nothing to undo or to save.
+pub(crate) fn say_why_not(app: &mut SolveApp, wanted: &FileAction) {
+    let boards_too =
+        matches!(wanted, FileAction::Save | FileAction::SaveAs | FileAction::Undo | FileAction::Redo | FileAction::New | FileAction::Open);
+    let waits = app.issue_report.draft.is_some() || app.file_picker_busy() || app.file_load_holds();
+    if !boards_too && !waits && file_action(app, wanted) == Some(None) {
+        takes(app, Wanted::Design);
+    }
+}
+
 /// Presses PCBCraft's row `id`, if the board is still in front. The start page over it goes, or nothing would press it.
 pub(crate) fn ask(app: &mut SolveApp, id: &str) {
     if in_front(app)

@@ -696,6 +696,7 @@ impl FileAction {
     /// Execute through the same document, save-job and preferences paths as the toolbar.
     pub fn run(&self, app: &mut SolveApp) {
         if !self.enabled(app) {
+            crate::pcbcraft::say_why_not(app, self);
             return;
         }
         if let Some(row) = crate::pcbcraft::file_action(app, self) {
