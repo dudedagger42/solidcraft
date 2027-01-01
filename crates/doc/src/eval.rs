@@ -22098,9 +22098,14 @@ fn snap_on_boundary(b: &ModelBody, p: Vec3, dir: Vec3) -> Vec3 {
 /// point. Only faces within `reach` of `p`, of the bodies in `scope` (every body when it is
 /// empty). Ties keep body order, then face order.
 fn faces_near(st: &ModelState, p: Vec3, reach: f64, scope: &[String]) -> Vec<NearFace> {
+    faces_near_in(st, p, reach, scope, |b| b.body.exact_bounds().is_ok_and(|bounds| !bounds.inflated(reach).contains(p)))
+}
+
+/// [`faces_near`], leaving out the bodies that are `away`.
+fn faces_near_in(st: &ModelState, p: Vec3, reach: f64, scope: &[String], away: impl Fn(&ModelBody) -> bool) -> Vec<NearFace> {
     let mut out: Vec<NearFace> = Vec::new();
     for (i, b) in st.bodies.iter().enumerate().filter(|(_, b)| !b.body.is_mesh() && in_hole_scope(scope, b)) {
-        if b.body.exact_bounds().is_ok_and(|bounds| !bounds.inflated(reach).contains(p)) {
+        if away(b) {
             continue;
         }
         for face in faces_to_measure(b, p, reach) {
@@ -22109,6 +22114,18 @@ fn faces_near(st: &ModelState, p: Vec3, reach: f64, scope: &[String]) -> Vec<Nea
     }
     out.sort_by(|a, b| a.0.total_cmp(&b.0));
     out
+}
+
+/// Whether the whole of `b` is further than `reach` from `p`. Its box is looked at a hair further out,
+/// so rounding never drops a body whose face is exactly that far: of two faces as near as each other,
+/// the one of the first body answers.
+fn body_past(b: &ModelBody, p: Vec3, reach: f64) -> bool {
+    b.body.exact_bounds().is_ok_and(|bounds| !bounds.inflated(further_than(b, p, reach)).contains(p))
+}
+
+/// `reach` and what rounding can add to it at `p` and on `b`.
+fn further_than(b: &ModelBody, p: Vec3, reach: f64) -> f64 {
+    reach + (reach + b.body.size() + p.len()) * 1e-9
 }
 
 /// Face `face` of `b`, body `body` of the model, as [`faces_near`] gives it: `None` past `reach`, or
@@ -22131,7 +22148,7 @@ fn measure_face(b: &ModelBody, body: usize, face: usize, p: Vec3, reach: f64) ->
 fn nearest_face_through(st: &ModelState, p: Vec3, on: f64, reach: Option<f64>) -> Option<NearFace> {
     let mut best: Option<NearFace> = None;
     for (i, b) in st.bodies.iter().enumerate().filter(|(_, b)| !b.body.is_mesh()) {
-        if reach.is_some_and(|reach| b.body.exact_bounds().is_ok_and(|bounds| !bounds.inflated(reach).contains(p))) {
+        if reach.is_some_and(|reach| body_past(b, p, reach)) {
             continue;
         }
         let far = reach.unwrap_or(f64::INFINITY);
@@ -22162,8 +22179,7 @@ fn faces_to_measure(b: &ModelBody, p: Vec3, reach: f64) -> Vec<usize> {
     if !reach.is_finite() || !p.is_finite() {
         return all();
     }
-    let further = reach + (reach + b.body.size() + p.len()) * 1e-9;
-    b.body.faces_within(p, further).map_or_else(|_| all(), |near| near.into_iter().map(|(face, _)| face).collect())
+    b.body.faces_within(p, further_than(b, p, reach)).map_or_else(|_| all(), |near| near.into_iter().map(|(face, _)| face).collect())
 }
 
 /// A face of [`faces_near`]: its distance from the point, its body, its index and the outward
@@ -22255,7 +22271,7 @@ pub fn hole_direction_at(st: &ModelState, p: Vec3, scope: &[String]) -> Option<V
     let mut within = on;
     while within < reach {
         within = (within * 8.0).min(reach);
-        if let Some(nearest) = faces_near(st, p, within, &[]).first() {
+        if let Some(nearest) = faces_near_in(st, p, within, &[], |b| body_past(b, p, within)).first() {
             return Some(-face_through(st, p, *nearest).1);
         }
     }
