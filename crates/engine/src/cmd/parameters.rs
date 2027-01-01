@@ -868,9 +868,11 @@ fn keep_dimension_start(s: &mut Session, name: &str) {
     }
 }
 
-/// A rounded corner whose radius changes keeps the two lines beside it where they are: the arc and
-/// the line ends at it move, and nothing else (#40731). The solve alone shares the change out over
-/// every free point, which moves the lines, or turns them. The new places are stored here, before
+/// A rounded corner whose radius changes keeps the two lines beside it where they are: the round and
+/// the line ends at it move, and nothing else (#40731). Where all the rounds of a sketch are arcs the
+/// solve itself starts from there (#33363), so only a sketch with a curvature-continuous round is
+/// looked at: for that one the solve alone shares the change out over every free point, which moves
+/// the lines, or turns them. The new places are stored here, before
 /// the design evaluates from them, and only where they solve the sketch as they are; otherwise (a
 /// dimension on a shortened line, no room for the arc) evaluation solves as before. A sketch with
 /// offset curves is left to that solve too, which moves the offsets with their sources.
@@ -881,7 +883,10 @@ fn keep_lines_at_rounds(s: &mut Session) {
         .iter()
         .filter_map(|f| match &f.kind {
             FeatureKind::Sketch { sketch, .. }
-                if sketch.offsets.is_empty() && sketch.freeform_offsets.is_empty() && sketch.freeform_chain_offsets.is_empty() =>
+                if sketch.curves.iter().any(|c| c.kind.lead_in().is_some())
+                    && sketch.offsets.is_empty()
+                    && sketch.freeform_offsets.is_empty()
+                    && sketch.freeform_chain_offsets.is_empty() =>
             {
                 Some((f.id, arc_radii(sketch)))
             }
