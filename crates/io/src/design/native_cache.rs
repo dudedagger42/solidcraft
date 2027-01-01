@@ -149,6 +149,16 @@ pub fn take_last_cache_partial() -> Option<String> {
     LAST_CACHE_PARTIAL.with(|r| r.borrow_mut().take())
 }
 
+thread_local! {
+    static LAST_CACHE_THINNED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the model cache of the last write on this thread left out the model after some of the steps
+/// that had it: for want of room, or for a body that could not be stored.
+pub fn take_last_cache_thinned() -> bool {
+    LAST_CACHE_THINNED.take()
+}
+
 /// Counts bytes written without allocating a compressed output buffer.
 struct ByteCount(usize);
 
@@ -354,11 +364,12 @@ pub(super) fn encode_model_with_budget(model: &SavedModel, document: &[u8], file
         match check_fits(&cache)? {
             Ok(()) => {
                 let features = thin.records.get("features").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+                let with_state = |records: &Value| {
+                    records.get("features").and_then(Value::as_array).map_or(0, |l| l.iter().filter(|f| f.get("state").is_some()).count())
+                };
+                let left_out = with_state(&model.records).saturating_sub(with_state(&thin.records));
+                LAST_CACHE_THINNED.set(left_out > 0);
                 if failing {
-                    let with_state = |records: &Value| {
-                        records.get("features").and_then(Value::as_array).map_or(0, |l| l.iter().filter(|f| f.get("state").is_some()).count())
-                    };
-                    let left_out = with_state(&model.records).saturating_sub(with_state(&thin.records));
                     let note = partial_note(&encoded.failures, left_out);
                     log::info!("the model cache is partial: {note}");
                     set_last_cache_partial(note);

@@ -4462,6 +4462,7 @@ fn write_bytes(
             _ => return Err(bad("file.save", "format must be container or json")),
         }
     };
+    let fewer_states = solidcraft_io::take_last_cache_thinned();
     // The linked bodies were deliberately left out with their cache.
     let cache = cache && (s.linked_bodies || s.doc.links.is_empty());
     if !s.linked_bodies {
@@ -4534,9 +4535,10 @@ fn write_bytes(
     // The file has the other build's model where the design was saved before its rebuild ended. Plain
     // JSON has none, an open never takes a signed file's, and one may be left out (a sketch is open,
     // which can hide every body) or not fit; and edited since it opened, its bodies may be this
-    // build's already. What the design was saved as is only in the window then, whose rebuild compares
-    // with it, and it is not saved yet.
-    let whole = reader.as_ref().is_some_and(|r| r.has_model_cache() && !r.has_provenance()) && !s.edited_unrebuilt();
+    // build's already. Saved while its checks ran, no body of it is to be relied on; and a file with no
+    // room for the model after every step may not say how the pieces were named. What the design was
+    // saved as is only in the window then, whose rebuild compares with it, and it is not saved yet.
+    let whole = reader.as_ref().is_some_and(|r| r.has_model_cache() && !r.has_provenance()) && s.saves_model_opened_with() && !fewer_states;
     let incomplete = still_rebuilt && !whole;
     let cache_not_saved = if incomplete {
         Some(cache_not_saved_because("the design was still being rebuilt in this version (save again once it ends to keep its bodies)"))
@@ -4558,8 +4560,9 @@ fn write_bytes(
         name: s.doc.name.clone(),
         kept_format: None,
         // Leaving the cache out while a sketch is open is expected and loses nothing, so it is
-        // reported in `cache_not_saved` alone and the save reads as the success it is (#37243).
-        warnings: cache_not_saved.as_ref().filter(|_| s.active_sketch.is_none()).map(|message| vec![message.clone()]),
+        // reported in `cache_not_saved` alone and the save reads as the success it is (#37243). Not
+        // where the design still counts as unsaved: the window shows the warnings, and that says why.
+        warnings: cache_not_saved.as_ref().filter(|_| incomplete || s.active_sketch.is_none()).map(|message| vec![message.clone()]),
         link_warning: None,
         cache_not_saved,
         drawings_moved_in,
@@ -14001,6 +14004,8 @@ Shape { geometry Box { size 2 2 2 } }",
         for _ in 0..2 {
             let reply = opened.execute("file.save", &json!({})).unwrap();
             assert!(reply["cache_not_saved"].as_str().unwrap().contains("still being rebuilt"), "{reply}");
+            // The window shows the warnings.
+            assert!(reply["warnings"].to_string().contains("still being rebuilt"), "{reply}");
             assert!(opened.is_dirty() && opened.saved_incomplete);
             assert_eq!(std::fs::read(solidcraft_io::safe_write::backup_path(std::path::Path::new(&path))).unwrap(), first);
         }
@@ -14088,8 +14093,55 @@ Shape { geometry Box { size 2 2 2 } }",
         // The second has not started: only the window starts it, once idle, or a save.
         opened.hold_recheck(true);
         let (copy, reply, _) = saved_beside(&opened, ("file.save", json!({})), Default::default());
-        assert!(reply.unwrap().get("cache_not_saved").is_none());
-        assert!(kept_as_another_builds(copy.path.as_deref().unwrap()).is_unchecked());
+        assert!(reply.unwrap()["cache_not_saved"].as_str().unwrap().contains("still being rebuilt"));
+        assert!(copy.is_dirty() && kept_as_another_builds(copy.path.as_deref().unwrap()).is_unchecked());
+        opened.stop_recheck();
+    }
+
+    /// #46033: a design saved while its checks ran, not edited, whose block was 40 high then and is 30 by
+    /// its steps. No body is to be kept from that model, so a save before the rebuild has ended is not a
+    /// whole one, and writes no STEP file of the block shown.
+    #[test]
+    fn a_model_saved_unchecked_is_not_whole_and_not_exported_beside_its_rebuild() {
+        let dir = tempfile::tempdir().unwrap();
+        let block = |height: f64| {
+            let mut s = Session::default();
+            s.execute("solid.box", &json!({"body_name": "Block", "length": 10, "width": 20, "height": height})).unwrap();
+            s
+        };
+        let (designed, shown) = (block(30.0), block(40.0));
+        let mut saved = shown.model.saved(&shown.doc).unwrap();
+        bump_result_numbers(&mut saved);
+        saved.records["unchecked"] = json!(true);
+        let path = with_stale_model(dir.path(), "unchecked.sc", &designed.doc, &saved);
+        let mut opened = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
+        opened.execute("doc.open", &json!({"path": path, "reuse_import": false})).unwrap();
+        opened.hold_recheck(true);
+        assert!((opened.model.state().bodies[0].volume().unwrap() - 8000.0).abs() < 1e-6);
+        let (copy, reply, _) = saved_beside(&opened, ("file.save", json!({"also_export": ["step"]})), Default::default());
+        let reply = reply.unwrap();
+        assert!(reply["cache_not_saved"].as_str().is_some_and(|said| said.contains("still being rebuilt")), "{reply}");
+        assert!(reply["also_exported"][0]["error"].as_str().is_some_and(|said| said.contains("still being rebuilt")), "{reply}");
+        assert!(!path.with_extension("step").exists());
+        opened.adopt_save(&copy);
+        assert!(opened.is_dirty() && kept_as_another_builds(path.to_str().unwrap()).is_unchecked());
+        opened.stop_recheck();
+    }
+
+    /// #46033: Compute All during the rebuild gives the wheel's pieces this build's names. How they were
+    /// named is only in the window then, so a save before the rebuild has ended is not a whole one.
+    #[test]
+    fn a_save_after_compute_all_during_the_rebuild_is_not_a_whole_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut opened = fixture_held("spoked-wheel-9-0.69.0.sc");
+        opened.execute("timeline.compute_all", &json!({})).unwrap();
+        assert!(opened.rechecking());
+        opened.hold_recheck(true);
+        let path = dir.path().join("wheel.sc").to_string_lossy().into_owned();
+        let (copy, reply, _) = saved_beside(&opened, ("file.save_as", json!({"path": path})), Default::default());
+        let reply = reply.unwrap();
+        assert!(reply["cache_not_saved"].as_str().is_some_and(|said| said.contains("still being rebuilt")), "{reply}");
+        assert!(copy.is_dirty());
         opened.stop_recheck();
     }
 
