@@ -1613,8 +1613,10 @@ pub struct SolveApp {
     pub(crate) addins: addins::State,
     pub(crate) built_in_tools: built_in_tools::State,
     /// The study that is set up and its result (feature `fieldcraft`; empty without it).
+    #[cfg_attr(not(feature = "fieldcraft"), allow(dead_code, reason = "empty without it"))]
     pub(crate) fieldcraft: fieldcraft::State,
     /// PCBCraft's interface and its open project (feature `pcbcraft`; empty without it).
+    #[cfg_attr(not(feature = "pcbcraft"), allow(dead_code, reason = "empty without it"))]
     pub(crate) pcbcraft: pcbcraft::State,
     /// The agent cursor acting out control requests.
     pub agent: agent_cursor::AgentCursor,

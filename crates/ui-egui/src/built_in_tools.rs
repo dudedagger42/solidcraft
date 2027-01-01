@@ -86,6 +86,7 @@ impl Default for State {
 }
 
 /// Whether commands of this family are a tool's, also of one that is off.
+#[cfg_attr(not(feature = "addins"), allow(dead_code, reason = "add-ins ask it"))]
 pub(crate) fn has_family(app: &SolveApp, family: &str) -> bool {
     let of = |tool: &Tool| {
         let own = tool.commands.iter().filter_map(|command| command.id.split('.').next());
@@ -164,7 +165,7 @@ pub(crate) fn upload_logos(app: &mut SolveApp, ctx: &egui::Context) {
 }
 
 /// For a test that draws on in another context: the logos are uploaded there too.
-#[cfg(test)]
+#[cfg(all(test, feature = "fieldcraft"))]
 pub(crate) fn forget_logos(app: &mut SolveApp) {
     app.built_in_tools.logos.clear();
 }
