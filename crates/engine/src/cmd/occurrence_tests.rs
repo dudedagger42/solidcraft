@@ -2284,6 +2284,36 @@ fn editing_combine_consumes_only_the_original_tool_placement() {
     }
 }
 
+/// Every body as it stands in the design: its name, volume and centre.
+fn standing(s: &Session) -> Vec<(String, f64, [f64; 3])> {
+    let mut all: Vec<_> = s
+        .world_state()
+        .unwrap()
+        .bodies
+        .iter()
+        .map(|b| {
+            let m = solidcraft_kernel::measure(&b.body).unwrap();
+            (b.name.clone(), m.volume, [m.centroid.x, m.centroid.y, m.centroid.z])
+        })
+        .collect();
+    all.sort_by(|a, b| a.0.cmp(&b.0));
+    all
+}
+
+/// The body `name` of [`standing`].
+#[track_caller]
+fn stands(s: &Session, name: &str) -> (f64, [f64; 3]) {
+    let all = standing(s);
+    let found = all.iter().find(|b| b.0 == name).unwrap_or_else(|| panic!("no `{name}` in {all:?}"));
+    (found.1, found.2)
+}
+
+/// Two bodies of one volume at one place.
+#[track_caller]
+fn stayed(a: (f64, [f64; 3]), b: (f64, [f64; 3])) {
+    assert!((a.0 - b.0).abs() < 1e-6 && a.1.iter().zip(b.1).all(|(a, b)| (a - b).abs() < 1e-6), "{a:?} is not {b:?}");
+}
+
 /// #46438: a join that uses up one of two placements of a part makes that placement independent. What was
 /// made on it before stays: a 2 x 4 x 4 pin on a sketch on the post's top, the same pin on a plane
 /// 5 above that top, and a mirrored copy of the post. The post is 5 x 20 x 30 and stands on a
@@ -2291,20 +2321,6 @@ fn editing_combine_consumes_only_the_original_tool_placement() {
 /// picked, and nothing else changed: not at once, nor after a full rebuild, nor after opening again.
 #[test]
 fn what_was_made_on_a_placement_stays_when_a_join_makes_it_independent() {
-    let shown = |s: &Session| {
-        let mut all: Vec<(String, f64, f64)> = s
-            .model
-            .state()
-            .bodies
-            .iter()
-            .map(|b| {
-                let m = solidcraft_kernel::measure(&b.body).unwrap();
-                (b.name.clone(), m.volume, m.centroid.z)
-            })
-            .collect();
-        all.sort_by(|a, b| a.0.cmp(&b.0));
-        all
-    };
     let failing = |s: &Session| s.model.results.iter().filter_map(|r| r.error.as_ref().map(|e| format!("{}: {e}", r.name))).collect::<Vec<_>>();
     for made in ["sketch", "plane", "mirror"] {
         for second in [false, true] {
@@ -2333,17 +2349,15 @@ fn what_was_made_on_a_placement_stays_when_a_join_makes_it_independent() {
                 ("Pin", 2.0 * 4.0 * 4.0)
             };
             let case = format!("{made} on the {} placement", if second { "second" } else { "first" });
-            let before = shown(&s).into_iter().find(|b| b.0 == kept).unwrap_or_else(|| panic!("{case}: no `{kept}` in {:?}", shown(&s)));
-            assert!((before.1 - volume).abs() < 1e-6, "{case}: {before:?}");
+            let before = stands(&s, kept);
+            assert!((before.0 - volume).abs() < 1e-6, "{case}: {before:?}");
             let tool = if second { "Post (Post:2)" } else { "Post" };
             run(&mut s, "solid.combine", json!({"target":"Base","tools":[tool],"operation":"join","keep_tools":false}));
             let check = |s: &Session, when: &str| {
                 assert!(failing(s).is_empty(), "{case}, {when}: {:?}", failing(s));
-                let now = shown(s);
-                let after = now.iter().find(|b| b.0 == kept).unwrap_or_else(|| panic!("{case}, {when}: `{kept}` is gone: {now:?}"));
-                assert!((after.1 - before.1).abs() < 1e-6 && (after.2 - before.2).abs() < 1e-6, "{case}, {when}: {after:?} was {before:?}");
-                let base = now.iter().find(|b| b.0 == "Base").unwrap();
-                assert!((base.1 - (40.0 * 20.0 * 5.0 + 5.0 * 20.0 * 30.0)).abs() < 1e-6, "{case}, {when}: {base:?}");
+                stayed(stands(s, kept), before);
+                let base = stands(s, "Base").0;
+                assert!((base - (40.0 * 20.0 * 5.0 + 5.0 * 20.0 * 30.0)).abs() < 1e-6, "{case}, {when}: {base}");
             };
             check(&s, "at once");
             run(&mut s, "timeline.compute_all", json!({}));
@@ -2413,9 +2427,74 @@ fn a_join_that_would_take_a_placement_from_under_a_sketch_is_refused() {
     run(&mut s, "solid.extrude", json!({"distance":4,"operation":"new_body","body_name":"Pin"}));
     let (before, bodies) = (s.doc.to_json(), s.model.state().bodies.len());
     let error = s.execute("solid.combine", &json!({"target":"Base","tools":["Post"],"operation":"join","keep_tools":false})).unwrap_err().to_string();
-    assert!(error.contains("`Sketch1` is attached to this placement of `Post`"), "{error}");
+    assert!(error.contains("`Sketch1` would fail without it"), "{error}");
     assert_eq!(s.doc.to_json(), before);
     assert_eq!(s.model.state().bodies.len(), bodies);
+}
+
+/// #46438: a mirror of one body of the placement goes over to the copy and puts its body into it, before
+/// the copy of the part's second body. The join takes the body picked, the 5 x 5 x 10 lug, not the mirrored
+/// post.
+#[test]
+fn a_join_takes_the_body_picked_where_a_mirror_went_over_to_the_copy() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length":40,"width":20,"height":5,"body_name":"Base"}));
+    let (_, first) = created(&mut s, "Post");
+    run(&mut s, "solid.box", json!({"length":5,"width":20,"height":30,"corner":[0,0,5],"operation":"new","body_name":"Post"}));
+    run(&mut s, "component.activate", json!({"component":"root"}));
+    run(&mut s, "solid.mirror", json!({"bodies":["Post"],"placements":[[first]],"plane":"XZ"}));
+    run(&mut s, "component.activate", json!({"component":"Post"}));
+    run(&mut s, "solid.box", json!({"length":5,"width":5,"height":10,"corner":[5,0,5],"operation":"new","body_name":"Lug"}));
+    run(&mut s, "component.activate", json!({"component":"root"}));
+    run(&mut s, "occurrence.copy", json!({"component":"Post","translate":[25,0,0]}));
+    let mirrored = stands(&s, "Post (2)");
+    run(&mut s, "solid.combine", json!({"target":"Base","tools":["Lug"],"operation":"join","keep_tools":false}));
+    near(&json!(stands(&s, "Base").0), 40.0 * 20.0 * 5.0 + 5.0 * 5.0 * 10.0);
+    stayed(stands(&s, "Post (2)"), mirrored);
+}
+
+/// #46438: each of two mirrors of the placement keeps the post as it was at its step: the first 30 high,
+/// the second 20 high, after the part was cut between them.
+#[test]
+fn each_mirror_that_goes_over_to_the_copy_keeps_the_part_of_its_own_step() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length":40,"width":20,"height":5,"body_name":"Base"}));
+    let (_, first) = created(&mut s, "Post");
+    run(&mut s, "solid.box", json!({"length":5,"width":20,"height":30,"corner":[0,0,5],"operation":"new","body_name":"Post"}));
+    run(&mut s, "component.activate", json!({"component":"root"}));
+    run(&mut s, "solid.mirror", json!({"bodies":["Post"],"placements":[[first]],"plane":"XZ"}));
+    run(&mut s, "component.activate", json!({"component":"Post"}));
+    run(&mut s, "solid.box", json!({"length":5,"width":20,"height":10,"corner":[0,0,25],"operation":"cut","targets":["Post"]}));
+    run(&mut s, "component.activate", json!({"component":"root"}));
+    run(&mut s, "solid.mirror", json!({"bodies":["Post"],"placements":[[first]],"plane":"XZ"}));
+    run(&mut s, "occurrence.copy", json!({"component":"Post","translate":[35,0,0]}));
+    let (one, two) = (stands(&s, "Post (2)"), stands(&s, "Post (3)"));
+    near(&json!(one.0), 3000.0);
+    near(&json!(two.0), 2000.0);
+    run(&mut s, "solid.combine", json!({"target":"Base","tools":["Post"],"operation":"join","keep_tools":false}));
+    run(&mut s, "timeline.compute_all", json!({}));
+    stayed(stands(&s, "Post (2)"), one);
+    stayed(stands(&s, "Post (3)"), two);
+    near(&json!(stands(&s, "Base").0), 4000.0 + 2000.0);
+}
+
+/// #46438: a mirror made before a Capture Position moved the placement would jump to where the copy
+/// stands: the join is refused and the design stays.
+#[test]
+fn a_join_is_refused_where_a_later_capture_moves_what_was_mirrored() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length":40,"width":20,"height":5,"body_name":"Base"}));
+    let (_, first) = created(&mut s, "Post");
+    run(&mut s, "solid.box", json!({"length":5,"width":20,"height":30,"corner":[0,0,5],"operation":"new","body_name":"Post"}));
+    run(&mut s, "component.activate", json!({"component":"root"}));
+    run(&mut s, "solid.mirror", json!({"bodies":["Post"],"placements":[[first]],"plane":"XZ"}));
+    run(&mut s, "occurrence.copy", json!({"component":"Post","translate":[35,0,0]}));
+    run(&mut s, "occurrence.move", json!({"occurrence":first,"translate":[10,0,0]}));
+    run(&mut s, "component.capture_position", json!({}));
+    let before = s.doc.to_json();
+    let error = s.execute("solid.combine", &json!({"target":"Base","tools":["Post"],"operation":"join","keep_tools":false})).unwrap_err().to_string();
+    assert!(error.contains("`Mirror1` would fail without it") && error.contains("Capture Position"), "{error}");
+    assert_eq!(s.doc.to_json(), before);
 }
 
 /// #20040: a combine with tools from several placements of one component cuts at each of them,
