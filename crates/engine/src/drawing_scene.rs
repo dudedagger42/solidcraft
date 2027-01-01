@@ -597,7 +597,8 @@ impl SheetScene {
         known.extend(self.balloons.iter().map(|state| state.balloon));
         known.extend(self.sketches.iter().map(|state| state.sketch));
         known.extend(self.fills.iter().map(|state| state.fill));
-        self.out_of_date.iter().map(|(id, _)| *id).filter(|id| !known.contains(id)).collect()
+        known.clear();
+        Vec::new()
     }
 
     /// Only views whose pictures were accepted into this scene, with the model
