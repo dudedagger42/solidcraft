@@ -736,8 +736,9 @@ pub fn paint_timeline_2d(app: &mut SolveApp, ui: &mut Ui, floating: bool) {
                                         }
                                     }
                                     "rename" => {
-                                        let f_name = app.session.doc.feature(fid).map(|f| f.name.clone()).unwrap_or_default();
-                                        app.dialog = Some(crate::dialogs::Dialog::rename(fid, &f_name));
+                                        if let Some(dialog) = crate::context_menu::rename_dialog(app, fid) {
+                                            app.dialog = Some(dialog);
+                                        }
                                     }
                                     "suppress" => {
                                         let base_targets = if state.selected_features.contains(&fid) {

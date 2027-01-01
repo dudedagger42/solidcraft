@@ -160,6 +160,9 @@ pub trait LocaleNames {
     /// A design's own name, from its file or typed: shown as it is, also when it is a feature's
     /// default name (a file `Wedge2`, #42127). Only `Untitled`, a design never named, is translated.
     fn design_name(self, text: &str) -> String;
+    /// [`Self::given_name`] as a text field holds it to be edited: in reading order, as typed text
+    /// is, where the other is in display order.
+    fn name_to_edit(self, text: &str) -> String;
     /// Evaluation errors stay English for scripts; the empty Cut/Intersect hint that names
     /// another component, a feature's request to reselect a reference it lost, an open Stitch
     /// result, a revolve axis hint, a profile pick with too many curves and a pattern's coordinate
@@ -198,17 +201,26 @@ fn split_piece_suffix(text: &str) -> Option<(&str, &str)> {
 /// `Component3`, `Extrude1`, `Chamfer1`, …), translated. A drawing's paper reads the first four through
 /// [`solidcraft_engine::paper_words::default_name`].
 fn default_name(locale: Locale, text: &str) -> Option<String> {
+    default_name_in(locale, text, false)
+}
+
+/// [`default_name`] in the catalog's reading order with `reading`, else in display order.
+fn default_name_in(locale: Locale, text: &str, reading: bool) -> Option<String> {
+    let format = |id: &str, args: &[(&str, &str)]| match locale.reading(id).filter(|_| reading) {
+        Some(template) => args.iter().fold(template.to_string(), |text, (name, value)| text.replace(&format!("{{{name}}}"), value)),
+        None => locale.format(id, args),
+    };
     if let Some((base, number)) = split_piece_suffix(text)
-        && let Some(base) = default_name(locale, base)
+        && let Some(base) = default_name_in(locale, base, reading)
     {
-        return Some(locale.format("browser.split_piece", &[("name", &base), ("number", number)]));
+        return Some(format("browser.split_piece", &[("name", &base), ("number", number)]));
     }
     if text == "Untitled" {
-        return Some(tr!(locale, "ui.untitled").to_string());
+        return Some(locale.reading("ui.untitled").filter(|_| reading).unwrap_or_else(|| tr!(locale, "ui.untitled")).to_string());
     }
     for (prefix, id) in [("Sketch", "browser.sketch_name"), ("Body", "browser.body_name"), ("Component", "browser.component_name")] {
         if let Some(number) = split_numbered_prefix(text, prefix) {
-            return Some(locale.format(id, &[("number", number)]));
+            return Some(format(id, &[("number", number)]));
         }
     }
     if matches!(locale.catalog().id, "en" | "en-GB") {
@@ -223,13 +235,14 @@ fn default_name(locale: Locale, text: &str) -> Option<String> {
             // active catalog, falling back to the feature's existing UI label key otherwise. The
             // message comes in display order already, so it is not reordered again.
             if locale.reading(kind.message_id()).is_some() {
-                return Some(locale.format(kind.message_id(), &[("number", number)]));
+                return Some(format(kind.message_id(), &[("number", number)]));
             }
             if let Some(fallback_id) = kind.fallback_ui_id()
                 && let Some(translated) = locale.reading(fallback_id)
             {
                 let sep = if locale.reading("browser.sketch_name").is_some_and(|template| template.contains(" {number}")) { " " } else { "" };
-                return Some(solidcraft_ui_text::bidi::visual(&format!("{translated}{sep}{number}")).into_owned());
+                let name = format!("{translated}{sep}{number}");
+                return Some(if reading { name } else { solidcraft_ui_text::bidi::visual(&name).into_owned() });
             }
         }
     }
@@ -810,6 +823,10 @@ fn lost_edge(locale: Locale, edge: &solidcraft_engine::doc::lost_edge::LostEdge)
 impl LocaleNames for Locale {
     fn given_name(self, text: &str) -> String {
         default_name(self, text).unwrap_or_else(|| solidcraft_ui_text::bidi::visual(text).into_owned())
+    }
+
+    fn name_to_edit(self, text: &str) -> String {
+        default_name_in(self, text, true).unwrap_or_else(|| text.to_string())
     }
 
     fn design_name(self, text: &str) -> String {
@@ -3440,6 +3457,26 @@ mod tests {
         assert_eq!(ja.dynamic("Section View"), ja.label("Section View"), "a label, not a numbered section plane");
         assert_eq!(ja.dynamic("Sketch of bracket"), "Sketch of bracket");
         assert_eq!(Locale::for_language("en").dynamic("Sketch1"), "Sketch1");
+    }
+
+    /// A text field holds a name in reading order, as typed text is; elsewhere both are the same.
+    #[test]
+    fn a_name_to_edit_is_in_reading_order() {
+        install();
+        let names = ["Untitled", "Sketch1", "Body2 (1)", "Extrude3", "Cable2", "Boss", "Sketch of bracket"];
+        for catalog in LOCALES.iter().filter(|catalog| !catalog.messages().values().any(|text| bidi::has_rtl(text))) {
+            let locale = Locale::new(catalog);
+            for name in names {
+                assert_eq!(locale.name_to_edit(name), locale.given_name(name), "{}: {name}", catalog.id);
+            }
+        }
+        let hebrew = Locale::for_language("he");
+        let messages = hebrew.catalog().messages();
+        assert_eq!(hebrew.name_to_edit("Untitled"), messages["ui.untitled"]);
+        assert_eq!(hebrew.name_to_edit("Sketch1"), messages["browser.sketch_name"].replace("{number}", "1"));
+        assert_ne!(hebrew.name_to_edit("Sketch1"), hebrew.given_name("Sketch1"));
+        let typed = messages["ui.untitled"].as_str();
+        assert_eq!(hebrew.name_to_edit(typed), typed, "a typed name as it is");
     }
 
     #[test]

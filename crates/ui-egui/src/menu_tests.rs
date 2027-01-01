@@ -1524,6 +1524,47 @@ fn a_refused_rename_keeps_the_rename_box_open_and_says_why() {
     assert_eq!(h.app.session.doc.feature(lid).unwrap().name, "Top");
 }
 
+/// A default name is edited as the tree shows it, in the app's language (#45991). Left as it is it
+/// stays the default name, and another one is taken as typed.
+#[test]
+fn a_default_name_is_edited_in_the_apps_language_and_stays_one_when_kept() {
+    use context_menu::RenameWhat;
+    crate::i18n::install();
+    let _german = solidcraft_ui_text::scope("de");
+    let mut h = crate::scenario::Harness::new();
+    h.app.preferences.language = "de".into();
+    let sketch = h.app.run("sketch.create", json!({"plane": "XY"})).unwrap()["sketch"].as_u64().unwrap();
+    h.app.run("sketch.finish", json!({})).unwrap();
+    h.app.run("solid.box", json!({"length": 10, "width": 10, "height": 10})).unwrap();
+    let name = |h: &crate::scenario::Harness| h.app.session.doc.feature(sketch).unwrap().name.clone();
+    assert_eq!(name(&h), "Sketch1");
+    for (what, shown) in
+        [(RenameWhat::Feature(sketch), "Skizze 1"), (RenameWhat::Body("Body1".into()), "Körper 1"), (RenameWhat::Component(0), "Ohne Titel")]
+    {
+        context_menu::start_rename(&mut h.app, what.clone(), pos2(300.0, 200.0));
+        assert_eq!(h.app.menu.rename.as_ref().unwrap().text, shown);
+        context_menu::finish_rename(&mut h.app, None, true).unwrap();
+        assert_eq!(context_menu::name_to_edit(&h.app, &what), shown, "kept");
+    }
+    assert_eq!((name(&h).as_str(), h.app.session.doc.name.as_str()), ("Sketch1", "Untitled"));
+    assert!(h.app.session.model.state().body("Body1").is_some());
+
+    // The box itself, and the dialog of the History bar.
+    context_menu::start_rename(&mut h.app, RenameWhat::Feature(sketch), pos2(300.0, 200.0));
+    h.frames(2);
+    h.step(&json!({"key": "Enter"})).unwrap();
+    h.frames(2);
+    assert!(h.app.menu.rename.is_none());
+    assert_eq!(name(&h), "Sketch1");
+    let dialog = context_menu::rename_dialog(&h.app, sketch).unwrap();
+    assert!(matches!(&dialog.kind, crate::dialogs::Kind::Rename { name, .. } if name == "Skizze 1"));
+    assert_eq!(context_menu::name_to_save(&h.app, &RenameWhat::Feature(sketch), "Skizze 1"), "Sketch1");
+
+    context_menu::start_rename(&mut h.app, RenameWhat::Feature(sketch), pos2(300.0, 200.0));
+    context_menu::finish_rename(&mut h.app, Some("Skizze 1 oben"), true).unwrap();
+    assert_eq!(name(&h), "Skizze 1 oben");
+}
+
 /// `ui.rename` answers a refused name with the reason and leaves the rename in progress.
 #[test]
 fn ui_rename_answers_a_refused_name_with_the_reason() {

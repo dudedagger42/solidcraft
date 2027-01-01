@@ -148,8 +148,8 @@ pub(crate) fn run(app: &mut SolveApp, item: &Item, p: &Value, bodies: &[String],
             } else if let Some(f) = id_of(p, "feature") {
                 // The History bar renames in a dialog.
                 if p.get("dialog").and_then(Value::as_bool) == Some(true) {
-                    if let Some(name) = app.session.doc.feature(f).map(|f| f.name.clone()) {
-                        app.dialog = Some(crate::dialogs::Dialog::rename(f, &name));
+                    if let Some(dialog) = crate::context_menu::rename_dialog(app, f) {
+                        app.dialog = Some(dialog);
                     }
                     return true;
                 }
