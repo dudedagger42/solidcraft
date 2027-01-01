@@ -1978,6 +1978,7 @@ impl Drawing {
             match a {
                 dimension::AngleArm::Edge(e) => edge(e, f),
                 dimension::AngleArm::Axis(l) => face(&mut l.axis, f),
+                dimension::AngleArm::Outline(l) => face(&mut l.outline.face, f),
             }
         }
         fn anchor(a: &mut Anchor, f: &mut Visit<'_>) {
