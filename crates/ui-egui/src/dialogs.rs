@@ -12902,48 +12902,58 @@ fn commands_without_parameter(app: &SolveApp, d: &Dialog, preview: bool) -> Resu
             let original_default = match &feature.kind {
                 FeatureKind::Extrude {
                     sketch,
-                    profiles: sel @ (ProfileSel::All | ProfileSel::DrawnMaterial | ProfileSel::DrawnMaterialFilled),
+                    profiles:
+                        sel @ (ProfileSel::All | ProfileSel::DrawnMaterial | ProfileSel::DrawnMaterialFilled | ProfileSel::DrawnMaterialTouching),
                     thin,
                     ..
                 } if thin.as_ref().is_none_or(|t| t.outline) => Some((*sketch, sel.clone())),
                 FeatureKind::Revolve {
                     sketch,
-                    profiles: sel @ (ProfileSel::All | ProfileSel::DrawnMaterial | ProfileSel::DrawnMaterialFilled),
+                    profiles:
+                        sel @ (ProfileSel::All | ProfileSel::DrawnMaterial | ProfileSel::DrawnMaterialFilled | ProfileSel::DrawnMaterialTouching),
                     ..
                 }
                 | FeatureKind::Emboss {
                     sketch,
-                    profiles: sel @ (ProfileSel::All | ProfileSel::DrawnMaterial | ProfileSel::DrawnMaterialFilled),
+                    profiles:
+                        sel @ (ProfileSel::All | ProfileSel::DrawnMaterial | ProfileSel::DrawnMaterialFilled | ProfileSel::DrawnMaterialTouching),
                     ..
                 }
                 | FeatureKind::CellGrid {
                     sketch,
-                    profiles: sel @ (ProfileSel::All | ProfileSel::DrawnMaterial | ProfileSel::DrawnMaterialFilled),
+                    profiles:
+                        sel @ (ProfileSel::All | ProfileSel::DrawnMaterial | ProfileSel::DrawnMaterialFilled | ProfileSel::DrawnMaterialTouching),
                     ..
                 }
                 | FeatureKind::Sweep {
                     sketch,
-                    profiles: sel @ (ProfileSel::All | ProfileSel::DrawnMaterial | ProfileSel::DrawnMaterialFilled),
+                    profiles:
+                        sel @ (ProfileSel::All | ProfileSel::DrawnMaterial | ProfileSel::DrawnMaterialFilled | ProfileSel::DrawnMaterialTouching),
                     ..
                 }
                 | FeatureKind::SheetBase {
                     sketch,
-                    profiles: sel @ (ProfileSel::All | ProfileSel::DrawnMaterial | ProfileSel::DrawnMaterialFilled),
+                    profiles:
+                        sel @ (ProfileSel::All | ProfileSel::DrawnMaterial | ProfileSel::DrawnMaterialFilled | ProfileSel::DrawnMaterialTouching),
                     ..
                 }
                 | FeatureKind::Coil {
                     sketch: Some(sketch),
-                    profiles: sel @ (ProfileSel::All | ProfileSel::DrawnMaterial | ProfileSel::DrawnMaterialFilled),
+                    profiles:
+                        sel @ (ProfileSel::All | ProfileSel::DrawnMaterial | ProfileSel::DrawnMaterialFilled | ProfileSel::DrawnMaterialTouching),
                     ..
                 }
                 | FeatureKind::SheetTab {
                     sketch,
-                    profiles: sel @ (ProfileSel::All | ProfileSel::DrawnMaterial | ProfileSel::DrawnMaterialFilled),
+                    profiles:
+                        sel @ (ProfileSel::All | ProfileSel::DrawnMaterial | ProfileSel::DrawnMaterialFilled | ProfileSel::DrawnMaterialTouching),
                     ..
                 } => Some((*sketch, sel.clone())),
-                FeatureKind::LivingHinge { sketch, profiles: sel @ (ProfileSel::DrawnMaterial | ProfileSel::DrawnMaterialFilled), .. } => {
-                    Some((*sketch, sel.clone()))
-                }
+                FeatureKind::LivingHinge {
+                    sketch,
+                    profiles: sel @ (ProfileSel::DrawnMaterial | ProfileSel::DrawnMaterialFilled | ProfileSel::DrawnMaterialTouching),
+                    ..
+                } => Some((*sketch, sel.clone())),
                 _ => None,
             };
             // A thin extrude along curves takes no profiles: an extrude of every profile turned
@@ -16091,7 +16101,8 @@ pub(crate) fn profile_indices(ss: &solidcraft_engine::doc::SolvedSketch, sel: &P
         | ProfileSel::TextRegions { .. }
         | ProfileSel::LinkedFaces { .. }
         | ProfileSel::DrawnMaterial
-        | ProfileSel::DrawnMaterialFilled => solidcraft_engine::doc::profile_selection_indices(ss, sel).unwrap_or_default(),
+        | ProfileSel::DrawnMaterialFilled
+        | ProfileSel::DrawnMaterialTouching => solidcraft_engine::doc::profile_selection_indices(ss, sel).unwrap_or_default(),
         // The regions the feature builds, also those a change of the regions left to the closest
         // match (#22548, #35262): re-saving the dialog must not drop them.
         ProfileSel::WholeBoundaries { .. } | ProfileSel::SidedCurves { .. } | ProfileSel::Mixed { .. } => {
