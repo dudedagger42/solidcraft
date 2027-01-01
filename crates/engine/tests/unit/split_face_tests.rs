@@ -1427,6 +1427,126 @@ fn a_colour_still_crosses_a_seam_no_split_line_runs_along() {
     assert_eq!(coloured(&s, "B"), want);
 }
 
+/// `make`s body P, splits its round face at `at` by the plane through the origin square to `normal`,
+/// and runs `then` on the piece at `at`: the volume after it, and how far along `normal` its centre is.
+fn split_then(make: &[(&str, Value)], at: [f64; 3], normal: [i32; 3], then: (&str, Value)) -> (f64, f64) {
+    let mut s = crate::session();
+    for (id, p) in make {
+        run(&mut s, id, p.clone());
+    }
+    run(&mut s, "solid.split_face", json!({"body": "P", "faces": [at], "plane": {"origin": [0, 0, 0], "normal": normal}}));
+    run(&mut s, then.0, then.1);
+    let body = run(&mut s, "inspect.measure", json!({"bodies": ["P"]}))["bodies"][0].clone();
+    let centre = (0..3).map(|i| body["center_of_mass"][i].as_f64().unwrap() * f64::from(normal[i])).sum();
+    (body["volume_mm3"].as_f64().unwrap(), centre)
+}
+
+/// A circle of radius 10 extruded by `height` along Z, its seam at +X.
+fn extruded_circle(height: i32) -> Vec<(&'static str, Value)> {
+    vec![
+        ("sketch.create", json!({"plane": "XY", "name": "S"})),
+        ("sketch.circle.center", json!({"center": [0, 0], "radius": 10})),
+        ("sketch.finish", json!({})),
+        ("solid.extrude", json!({"sketch": "S", "distance": height, "operation": "new", "body_name": "P"})),
+    ]
+}
+
+/// #45901: Offset Face and Press Pull on one half of a round face move that half alone, also where the
+/// split ran along the face's seam, and Shell opens it alone. Half the change of the whole face each,
+/// on the side of the picked half, away from `normal`.
+#[test]
+fn one_half_of_a_round_face_split_along_its_seam_moves_alone() {
+    let pi = std::f64::consts::PI;
+    let rod = |r: f64| pi * r * r * 20.0;
+    let ball = |r: f64| 4.0 / 3.0 * pi * r * r * r;
+    let block = vec![
+        ("solid.box", json!({"length": 60, "width": 60, "height": 20, "corner": [-30, -30, 0], "body_name": "P"})),
+        ("sketch.create", json!({"plane": "XY", "name": "S"})),
+        ("sketch.circle.center", json!({"center": [0, 0], "radius": 10})),
+        ("sketch.finish", json!({})),
+        ("solid.extrude", json!({"sketch": "S", "distance": 20, "operation": "cut", "targets": ["P"]})),
+    ];
+    let sphere = vec![("solid.sphere", json!({"radius": 10, "center": [0, 0, 0], "operation": "new", "body_name": "P"}))];
+    let cases = [
+        ("rod, seam", extruded_circle(20), [0.0, -10.0, 10.0], [0, 1, 0], (rod(10.0) + rod(10.5)) / 2.0),
+        ("rod", extruded_circle(20), [-10.0, 0.0, 10.0], [1, 0, 0], (rod(10.0) + rod(10.5)) / 2.0),
+        ("bore, seam", block.clone(), [0.0, -10.0, 10.0], [0, 1, 0], 72000.0 - (rod(10.0) + rod(9.5)) / 2.0),
+        ("bore", block, [-10.0, 0.0, 10.0], [1, 0, 0], 72000.0 - (rod(10.0) + rod(9.5)) / 2.0),
+        ("ball, seam", sphere.clone(), [0.0, -10.0, 0.0], [0, 1, 0], (ball(10.0) + ball(10.5)) / 2.0),
+        ("ball", sphere, [0.0, -6.0, -8.0], [0, 0, 1], (ball(10.0) + ball(10.5)) / 2.0),
+    ];
+    let mut wrong = Vec::new();
+    for (what, make, at, normal, want) in cases {
+        for (command, params) in [
+            ("solid.offset_face", json!({"body": "P", "faces": [at], "distance": 0.5})),
+            ("solid.press_pull", json!({"face": at, "face_body": "P", "distance": 0.5})),
+        ] {
+            let (got, centre) = split_then(&make, at, normal, (command, params));
+            if (got - want).abs() >= 1e-5 * want || centre > -0.01 {
+                wrong.push(format!("{what}, {command}: {got}, not {want}, centre at {centre}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    // A wall of 1 with one half of the side open: the same whichever way the side is halved.
+    let shelled = |at: [f64; 3], normal: [i32; 3]| {
+        split_then(&extruded_circle(20), at, normal, ("solid.shell", json!({"body": "P", "faces": [at], "thickness": 1})))
+    };
+    let ((along, centre), (across, _)) = (shelled([0.0, -10.0, 10.0], [0, 1, 0]), shelled([-10.0, 0.0, 10.0], [1, 0, 0]));
+    assert!((along - across).abs() < 1e-5 * across && along > 1100.0, "{along}, not {across}");
+    assert!(centre > 1.0, "the picked half is open, centre at {centre}");
+}
+
+/// A split line parts the faces beside a seam only where it runs on the seam, not where it passes it at
+/// a distance the kernel tells apart, however large the body (#45901): a rod 1 m long in quarters, its
+/// seam between two of them, and the second split on the seam or half a micron beside it.
+#[test]
+fn a_split_line_just_beside_a_seam_does_not_part_it() {
+    for (beside, quarters) in [(0.0, 1.0), (5e-4, 2.0)] {
+        let mut s = crate::session();
+        for (id, p) in extruded_circle(1000) {
+            run(&mut s, id, p);
+        }
+        for (faces, origin, normal) in
+            [(json!([[0, -10, 500]]), [0.0, 0.0, 0.0], [1, 0, 0]), (json!([[-6, -8, 500], [6, -8, 500]]), [0.0, beside, 0.0], [0, 1, 0])]
+        {
+            run(&mut s, "solid.split_face", json!({"body": "P", "faces": faces, "plane": {"origin": origin, "normal": normal}}));
+        }
+        run(&mut s, "solid.offset_face", json!({"body": "P", "faces": [[6, 8, 500]], "distance": 0.5}));
+        let got = faces_volume(&mut s, "P").1;
+        let want = std::f64::consts::PI * 1000.0 * (100.0 + quarters / 4.0 * (10.5 * 10.5 - 100.0));
+        assert!((got - want).abs() < 1e-5 * want, "{beside} beside the seam: {got}, not {want}");
+    }
+}
+
+/// #45901 on a ring, which has a seam each way round.
+#[test]
+fn one_half_of_a_ring_split_along_its_seam_moves_alone() {
+    let ring = [("solid.torus", json!({"major": 10, "minor": 3, "center": [0, 0, 0], "operation": "new", "body_name": "P"}))];
+    let volume = |r: f64| 2.0 * std::f64::consts::PI * std::f64::consts::PI * 10.0 * r * r;
+    let want = (volume(3.0) + volume(3.5)) / 2.0;
+    let at = [0.0, -10.0, -3.0];
+    for normal in [[0, 0, 1], [0, 1, 0]] {
+        let (got, centre) = split_then(&ring, at, normal, ("solid.offset_face", json!({"body": "P", "faces": [at], "distance": 0.5})));
+        assert!((got - want).abs() < 1e-5 * want && centre < -0.01, "{normal:?}: {got}, not {want}, centre at {centre}");
+    }
+}
+
+/// A piece the seam holds in two faces moves whole where no split line runs along the seam, and only
+/// up to the seam where one does (#45901): [`split_twice`]'s piece at 20 degrees, 0.5 out.
+#[test]
+fn a_piece_moves_across_a_seam_no_split_line_runs_along() {
+    let slanted = 45.0 + 3.0_f64.det_atan2(8.0).to_degrees();
+    for (pick, line, degrees) in [(-20.0, [8.0, 0.0], 45.0), (-40.0, [8.0, -3.0], slanted)] {
+        let mut s = split_twice(pick, line);
+        let before = faces_volume(&mut s, "B").1;
+        run(&mut s, "solid.offset_face", json!({"body": "B", "faces": [on_side(5.75, 20.0)], "distance": 0.5}));
+        let added = faces_volume(&mut s, "B").1 - before;
+        let want = f64::to_radians(degrees) / 2.0 * (4.5 * 4.5 - 4.0 * 4.0) * 11.5;
+        assert!((added - want).abs() < 1e-4 * want, "{degrees} degrees: {added}, not {want}");
+    }
+}
+
 /// #42620: a wall that cuts across a tongue and ends there leaves the rest of the sheet on both
 /// sides of its surface. One point to keep keeps the piece it is on.
 #[test]
