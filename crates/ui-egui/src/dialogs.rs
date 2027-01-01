@@ -15008,9 +15008,7 @@ fn feature_commands(app: &SolveApp, d: &Dialog, preview: bool) -> Result<Vec<(St
             ("material.assign", json!({"bodies": bodies, "material": name}))
         }
         Kind::Section { .. } if section_box::on(&d.kind) => {
-            if !preview {
-                section::still_opened(s, d)?;
-            }
+            if !preview {}
             let mut p = section_box::params(s, d, preview)?;
             p["save"] = json!(section_save_name(s, d));
             ("inspect.section", p)
@@ -15040,7 +15038,6 @@ fn feature_commands(app: &SolveApp, d: &Dialog, preview: bool) -> Result<Vec<(St
             };
             let mut p = json!({"plane": plane, "offset": length("Distance", offset)?, "flip": flip, "hatch": hatch, "save": name});
             if !preview {
-                section::still_opened(s, d)?;
                 section::follow::params(app, d, cut, &mut p)?;
             }
             if *slice {
