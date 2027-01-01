@@ -1888,6 +1888,20 @@ fn a_to_object_extrude_to_another_component_moves_rigidly_with_its_slider() {
     }
 }
 
+/// A parameter that moves a part the slider holds leaves the post as long as it is, whichever of the
+/// two parts it moves: the joint takes the other along, or puts it back (#45683).
+#[test]
+fn a_to_object_extrude_keeps_its_length_when_a_parameter_moves_a_jointed_part() {
+    for moved in ["Frame", "Drawer"] {
+        let mut s = post_to_the_roof();
+        run(&mut s, "parameters.change", json!({"name": "s", "expression": "0 mm"}));
+        run(&mut s, "occurrence.move", json!({"occurrence": moved, "translate": [0, 0, "s"], "capture": true, "move_grounded": moved == "Frame"}));
+        run(&mut s, "parameters.change", json!({"name": "s", "expression": "5 mm"}));
+        let (volume, low, high) = post_extent(&mut s);
+        assert!((volume - 3000.0).abs() < 1e-6, "{moved} moved: {volume} {low} {high}");
+    }
+}
+
 /// The design as it was saved before the format that pins a To Object extrude's placements
 /// (format 57, `v57/extrude-to-object-keeps-picked-placements.rs`): that step runs as it opens,
 /// whatever changes are pending after it, and no list of the changes it has says otherwise.
