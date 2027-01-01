@@ -3,7 +3,7 @@
 //! changes nothing in it: no placement, no colour, no undo step.
 //!
 //! Each distance is the kernel's closest-point solve on the exact surfaces, edges and vertices
-//! ([`solidcraft_kernel::point_closest`]), never a tessellation, so the result does not depend on
+//! ([`solidcraft_kernel::Body::closest_to_points`]), never a tessellation, so the result does not depend on
 //! how finely the body is drawn. A sign comes from the kernel's exact point classification
 //! ([`solidcraft_kernel::Body::classify_points`]), and only for a body that encloses a volume.
 
@@ -53,6 +53,10 @@ const WORST: usize = 10;
 const MAX_FAILURES: usize = 100;
 /// The most threads the closest-point solves run on.
 const THREADS: usize = 16;
+/// The most points one kernel call measures. Each call copies the body and makes its search
+/// objects once, so a call for each point spends nearly all its time on those (#45752). It also
+/// keeps the body from every other reader while it runs, so it isn't the whole scan.
+const BATCH: usize = 128;
 
 /// What the sign of a signed distance means.
 const SIGN_CONVENTION: &str = "positive outside the body's material, negative inside it, zero on its boundary (within the body's tolerance)";
@@ -169,6 +173,40 @@ enum Outcome {
         closest: Vec3,
     },
     Failed(String),
+}
+
+/// Each of `points` (`None`: missing from the `kind` of scan) against the faces `members` of
+/// `body`, in order, in one kernel call. A point that call has no answer for is asked again by
+/// itself, which gives the reason. `None` when the work was stopped.
+fn measure(points: &[Option<Vec3>], body: &solidcraft_kernel::Body, members: &[usize], kind: &str) -> Option<Vec<Outcome>> {
+    let finite = |p: &Vec3| p.x.is_finite() && p.y.is_finite() && p.z.is_finite();
+    let asked: Vec<[f64; 3]> = points.iter().flatten().filter(|p| finite(p)).map(|p| [p.x, p.y, p.z]).collect();
+    // A body another kernel holds is measured by that kernel, point by point.
+    let found = if body.held_body().is_some() { Ok(Vec::new()) } else { body.closest_to_points(members, &asked) };
+    let mut found = match found {
+        Ok(found) => found.into_iter(),
+        Err(solidcraft_kernel::KernelError::Stopped(_)) => return None,
+        Err(_) => Vec::new().into_iter(),
+    };
+    let one = |point: &Option<Vec3>| {
+        let Some(point) = *point else { return Outcome::Failed(format!("the point is missing from the {kind}")) };
+        if !finite(&point) {
+            return Outcome::Failed("the point's coordinates are not finite".to_string());
+        }
+        if let Some(c) = found.next().flatten() {
+            let closest = Vec3::from(c.to);
+            if c.distance.is_finite() && closest.is_finite() {
+                return Outcome::Measured { distance: c.distance, point, closest };
+            }
+        }
+        match solidcraft_kernel::point_closest(point, body, Members::Faces(members)) {
+            Ok(Some(d)) if d.distance.is_finite() && d.to.is_finite() => Outcome::Measured { distance: d.distance, point, closest: d.to },
+            Ok(Some(_)) => Outcome::Failed("the kernel gave a distance that is not finite".to_string()),
+            Ok(None) => Outcome::Failed("the body has no exact faces to measure against".to_string()),
+            Err(e) => Outcome::Failed(e.to_string()),
+        }
+    };
+    Some(points.iter().map(one).collect())
 }
 
 /// How many rows qualify, their bit mask if filtered, and what filters were applied.
@@ -318,21 +356,19 @@ fn deviation(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let source = samples.describe(s, shown_only, &mut warnings);
 
-    let outcomes: Vec<Outcome> = solidcraft_kernel::map_on_threads(&indices, THREADS, |&i| {
-        let Some(point) = samples.point(i) else { return Outcome::Failed(format!("the point is missing from the {kind}")) };
-        if !(point.x.is_finite() && point.y.is_finite() && point.z.is_finite()) {
-            return Outcome::Failed("the point's coordinates are not finite".to_string());
+    let batches: Vec<&[usize]> = indices.chunks(BATCH).collect();
+    let measured = solidcraft_kernel::map_on_threads(&batches, THREADS, |batch| {
+        let points: Vec<Option<Vec3>> = batch.iter().map(|&i| samples.point(i)).collect();
+        measure(&points, body, members, kind)
+    });
+    let mut outcomes: Vec<Outcome> = Vec::with_capacity(indices.len());
+    for (found, batch) in measured.into_iter().zip(&batches) {
+        match found {
+            Some(Some(found)) => outcomes.extend(found),
+            Some(None) => return Err(EngineError::Cancelled(cmd.into())),
+            None => outcomes.extend(batch.iter().map(|_| Outcome::Failed("the closest-point solve stopped".to_string()))),
         }
-        match solidcraft_kernel::point_closest(point, body, Members::Faces(members)) {
-            Ok(Some(d)) if d.distance.is_finite() && d.to.is_finite() => Outcome::Measured { distance: d.distance, point, closest: d.to },
-            Ok(Some(_)) => Outcome::Failed("the kernel gave a distance that is not finite".to_string()),
-            Ok(None) => Outcome::Failed("the body has no exact faces to measure against".to_string()),
-            Err(e) => Outcome::Failed(e.to_string()),
-        }
-    })
-    .into_iter()
-    .map(|o| o.unwrap_or_else(|| Outcome::Failed("the closest-point solve stopped".to_string())))
-    .collect();
+    }
 
     // The sign of each measured point, from one exact classification of the body.
     let measured_points: Vec<Vec3> =
@@ -620,6 +656,68 @@ mod tests {
         assert!(close(f(&r, "within_tolerance_fraction"), 0.5));
         let r = s.execute("pointcloud.deviation", &json!({"cloud": "scan", "body": "Box", "tolerance": 0.0999})).unwrap();
         assert_eq!(r["within_tolerance"], json!(1));
+    }
+
+    /// More points than one kernel call takes: each distance stands at its own point's place
+    /// (#45752).
+    #[test]
+    fn a_scan_of_several_batches_keeps_each_point_with_its_distance() {
+        let n = 2 * super::BATCH + 100;
+        let height = |i: usize| (i + 1) as f64 / 1024.0;
+        let pts: Vec<[f32; 3]> = (0..n).map(|i| [5.0 + (i % 10) as f32, 5.0 + (i % 7) as f32, 10.0 + height(i) as f32]).collect();
+        let mut s = box_and_cloud("batches", &pts);
+        let r = s.execute("pointcloud.deviation", &json!({"cloud": "scan", "body": "Box", "per_point": true})).unwrap();
+        assert_eq!((r["measured"].as_u64(), r["failed"].as_u64()), (Some(n as u64), Some(0)));
+        let distances = r["distances"].as_array().unwrap();
+        assert_eq!(distances.len(), n);
+        for (i, d) in distances.iter().enumerate() {
+            assert!(close(d.as_f64().unwrap(), height(i)), "point {i}: {d}");
+        }
+        assert_eq!(r["worst"][0]["index"], json!(n - 1));
+    }
+
+    /// A point that can't be measured says why, and moves none of its neighbours' answers.
+    #[test]
+    fn a_point_that_cannot_be_measured_leaves_the_others_of_its_batch_in_place() {
+        let s = box_and_cloud("gaps", &[[5.0, 5.0, 11.0]]);
+        let state = s.world_state().unwrap();
+        let body = &state.body("Box").unwrap().body;
+        let faces: Vec<usize> = (0..body.face_count()).collect();
+        let at = |x: f64, z: f64| Some(super::Vec3::new(x, 5.0, z));
+        let points = [at(5.0, 11.0), None, at(6.0, 12.0), at(f64::NAN, 12.0), at(7.0, 13.0)];
+        let measured = |faces: &[usize]| -> Vec<Result<f64, String>> {
+            let outcomes = super::measure(&points, body, faces, "cloud").expect("not stopped");
+            outcomes
+                .into_iter()
+                .map(|o| match o {
+                    super::Outcome::Measured { distance, point, closest } => {
+                        assert!(close(closest.x, point.x) && close(closest.z, 10.0), "{closest:?}");
+                        Ok(distance)
+                    }
+                    super::Outcome::Failed(why) => Err(why),
+                })
+                .collect()
+        };
+        let got = measured(&faces);
+        for (i, want) in [(0, 1.0), (2, 2.0), (4, 3.0)] {
+            assert!(got[i].as_ref().is_ok_and(|d| close(*d, want)), "{got:?}");
+        }
+        assert_eq!(got[1], Err("the point is missing from the cloud".to_string()));
+        assert_eq!(got[3], Err("the point's coordinates are not finite".to_string()));
+        // The batch itself answers, not only each point's own measure after it.
+        let asked = [[5.0, 5.0, 11.0], [23.0, 10.0, 14.0]];
+        let batch = body.closest_to_points(&faces, &asked).unwrap();
+        for (p, found) in asked.into_iter().zip(&batch) {
+            let alone = solidcraft_kernel::point_closest(p.into(), body, super::Members::Faces(&faces)).unwrap().unwrap();
+            assert!(found.as_ref().is_some_and(|c| close(c.distance, alone.distance)), "{p:?}: {batch:?}");
+        }
+        // Stopped work isn't taken up again point by point.
+        let stop = solidcraft_kernel::Stop::new();
+        stop.stop();
+        assert!(stop.within(|| super::measure(&points, body, &faces, "cloud")).is_none());
+        // A face the body does not have: the reason of each point's own measure.
+        let refused = measured(&[faces.len()]);
+        assert!(refused.iter().all(|r| r.as_ref().is_err_and(|why| !why.is_empty())), "{refused:?}");
     }
 
     #[test]
