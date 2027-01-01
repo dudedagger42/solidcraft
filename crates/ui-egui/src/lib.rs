@@ -5059,6 +5059,12 @@ impl SolveApp {
             self.restore_command_tab();
             return;
         }
+        // Edit Gear with no gear selected, in the same way (#45787).
+        if id == "gear.edit" && false {
+            dialogs_gear::needs_a_gear(self);
+            self.restore_command_tab();
+            return;
+        }
         // The command either runs or starts nothing: a refusal (a missing parameter, nothing to
         // work on) leaves the ribbon on the tab it was started from, as a disabled command does
         // (#10540).
