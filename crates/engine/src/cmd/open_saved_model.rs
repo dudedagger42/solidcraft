@@ -3872,16 +3872,26 @@ impl Session {
     }
 
     fn settle_recheck_waiting(&mut self, wait: Wait) -> Vec<String> {
-        // A file written before the rebuild ended has neither the names the rebuild settles nor the
-        // saved model that says them, so an open could settle them otherwise: they are unsaved (#46033).
-        let unrebuilt = self.saved_unrebuilt.clone().filter(|file| Arc::ptr_eq(file, &self.saved));
         // What the rebuild settles is no change of the user's: rows checked before stay checked.
-        let said = self.keeping_row_checks(false, |s| Ok(s.take_recheck(wait))).unwrap_or_default();
-        if let Some(file) = unrebuilt.filter(|file| !Arc::ptr_eq(file, &self.saved) && super::piece_names::unsettled(file)) {
-            self.saved = file;
-            self.forget_dirty_answer();
+        self.keeping_row_checks(false, |s| Ok(s.take_recheck(wait))).unwrap_or_default()
+    }
+
+    /// The model a save keeps of `design`, this design as it is saved, while its rebuild has not
+    /// ended: another build's, and marked as that. As the design opened, the model it opened with;
+    /// edited since, what it shows, which that model is the start of. An open compares its rebuild
+    /// with it and takes the pieces' names from it, as opening the file before did (#46033).
+    pub(super) fn model_not_rebuilt(&self, design: &Document) -> Option<SavedModel> {
+        let recheck = self.recheck.as_ref()?;
+        // (`names` may be of the design before an edit that started the rebuild again: `saved` never is)
+        if let Some(opened_with) = recheck.saved.as_ref().filter(|_| !edited(&recheck.doc, &self.doc)) {
+            return Some(opened_with.as_another_builds());
         }
-        said
+        let mut shown = self.model.saved_as_another_builds(design)?;
+        // One saved while its checks ran is still no model to keep a body from.
+        if recheck.names.as_ref().is_some_and(|names| names.is_unchecked()) {
+            shown.records["unchecked"] = serde_json::json!(true);
+        }
+        Some(shown)
     }
 
     /// Whether a live edit or an open sketch keeps the rebuild from being taken, also once it ends.

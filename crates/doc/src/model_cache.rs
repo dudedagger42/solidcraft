@@ -1160,6 +1160,22 @@ impl Model {
         Some(saved)
     }
 
+    /// The model of a design another build saved, as a save keeps it while this build's rebuild of
+    /// it has not ended: what the design shows, its steps made since with it, marked as another
+    /// build's ([`SavedModel::as_another_builds`]). Adopting that build's model gave every result
+    /// this build's fingerprint, so nothing here says which results are that build's: none keeps
+    /// the numbers of the kernel families it used, and a rebuild makes each of them itself.
+    pub fn saved_as_another_builds(&self, doc: &Document) -> Option<SavedModel> {
+        let mut saved = self.saved_if_checked(doc)?;
+        saved.records["another_build"] = json!(true);
+        let records = saved.records.as_object_mut()?;
+        records.remove("move_records");
+        for feature in records.get_mut("features")?.as_array_mut()?.iter_mut().filter_map(Json::as_object_mut) {
+            feature.remove("results");
+        }
+        Some(saved)
+    }
+
     fn saved_records(&self, doc: &Document, stamps: bool) -> Option<(SavedModel, PendingChecks)> {
         let has_errors = self.results.iter().any(|r| r.error.is_some());
         if self.results.is_empty()
@@ -2111,6 +2127,22 @@ impl SavedModel {
         self.records.get("unchecked").and_then(Json::as_bool) == Some(true)
     }
 
+    /// This model marked as one another build computed: a file writes it as that, so an open takes
+    /// it as it takes any other build's. A window shows it at once and rebuilds the design beside
+    /// itself, a script evaluates the design, and a body that comes out differently is kept as it is
+    /// here. For a design saved before such a rebuild had ended (#46033).
+    #[must_use]
+    pub fn as_another_builds(&self) -> SavedModel {
+        let mut records = self.records.clone();
+        records["another_build"] = json!(true);
+        SavedModel { records, bodies: self.bodies.clone() }
+    }
+
+    /// Whether this model is marked as another build's ([`Self::as_another_builds`]).
+    pub fn is_another_builds(&self) -> bool {
+        self.records.get("another_build").and_then(Json::as_bool) == Some(true)
+    }
+
     /// The features this model built when it was saved: neither skipped nor failed.
     pub fn built_features(&self) -> std::collections::BTreeSet<u64> {
         let features = self.records.get("features").and_then(Json::as_array);
@@ -2505,6 +2537,9 @@ impl SavedModel {
         }
         if self.is_unchecked() {
             records["unchecked"] = json!(true);
+        }
+        if self.is_another_builds() {
+            records["another_build"] = json!(true);
         }
         let kept: Vec<usize> = (0..self.bodies.len()).filter(|i| kernel_used.get(*i) == Some(&true)).collect();
         let bodies = kept.iter().filter_map(|i| self.bodies.get(*i).cloned()).collect();

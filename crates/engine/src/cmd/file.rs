@@ -4369,7 +4369,8 @@ fn write_bytes(
 ) -> Result<Value> {
     // A design still rebuilt beside the window (it opened as another build's saved model) is
     // saved as this build computes it, where its rebuild ends soon. One that does not never holds
-    // the save up (#46033): the design is saved without its bodies then, and opening it builds them.
+    // the save up (#46033): the design is saved with the bodies it shows then, still as that build's
+    // ([`Session::model_not_rebuilt`]), and opening it rebuilds it as opening the file before did.
     let rebuilt_by = web_time::Instant::now() + REBUILD_WAIT;
     let mut notes: Vec<String> = s.settle_recheck_until(rebuilt_by);
     // No rebuild settled the names of the pieces its joins split bodies into (it was dropped): the
@@ -4389,13 +4390,14 @@ fn write_bytes(
         s.pin_body_names();
         s.pin_dropped_link_names();
     }
-    // A rebuild still pending (a live link edit holds it, or it takes longer than the save waits):
-    // the model shown is another build's, which a save never keeps as this build's. The design is
-    // saved without it, and opening it evaluates the design.
-    let still_rebuilt = cache && format == "container" && s.rechecking() && !s.holds_recheck();
-    let cache = cache && !s.rechecking();
+    // A rebuild still pending: the model shown is another build's, which a save never keeps as this
+    // build's. Where a live link edit holds the rebuild, the design is saved without it, and opening
+    // it evaluates the design. Where it takes longer than the save waits, the model is kept as the
+    // other build's.
+    let still_rebuilt = s.rechecking() && !s.holds_recheck();
+    let cache = cache && (!s.rechecking() || still_rebuilt);
     // Before the bytes are made: a check that ends meanwhile leaves this save without the cache.
-    let skip_reason = cache.then(|| s.model.cache_skip_reason(&s.design_saved(Some(path)))).flatten();
+    let skip_reason = (cache && !still_rebuilt).then(|| s.model.cache_skip_reason(&s.design_saved(Some(path)))).flatten();
     let chain = s.provenance_chain.clone().unwrap_or_default();
     let mut signature = None;
     // Signing never refuses a save: whatever stops it (no GnuPG, no key, a wrong passphrase, a
@@ -4467,7 +4469,11 @@ fn write_bytes(
         None
     } else {
         let drawings = super::drawing_file::write_all(s, path)?;
-        match solidcraft_io::safe_write::write_design_atomic(std::path::Path::new(path), &bytes, expected.as_ref()) {
+        // A file that lacks the other build's bodies ([`Session::saved_incomplete`]) never replaces the
+        // backup, which has them, while this save may lack them as well.
+        let own = s.path.as_deref().is_some_and(|own| solidcraft_io::vfs::same_file(own, path));
+        let backup = !(s.saved_incomplete && still_rebuilt && own);
+        match solidcraft_io::safe_write::write_expected_atomic(std::path::Path::new(path), &bytes, backup, expected.as_ref()) {
             Ok(disk) => disk,
             Err(e) => {
                 let left = drawings.put_back();
@@ -4502,8 +4508,14 @@ fn write_bytes(
         default,
         over_default_expanded,
     );
-    let cache_not_saved = if still_rebuilt {
+    // The file has the other build's model where the design was saved before its rebuild ended. Plain
+    // JSON has none, an open never takes a signed file's, and one may be left out or not fit: the only
+    // bodies that say how the design was are the window's then, and it is not saved yet.
+    let incomplete = still_rebuilt && !reader.as_ref().is_some_and(|r| r.has_model_cache() && !r.has_provenance());
+    let cache_not_saved = if incomplete {
         Some(cache_not_saved_because("the design was still being rebuilt in this version (save again once it ends to keep its bodies)"))
+    } else if still_rebuilt {
+        None
     } else {
         missing_save_cache(s, cache, skip_reason, reader.as_ref())
     };
@@ -4513,7 +4525,7 @@ fn write_bytes(
     s.provenance_chain = reader.and_then(|mut r| r.provenance_chain());
     s.provenance = None;
     s.mark_saved();
-    s.saved_unrebuilt = s.rechecking().then(|| s.saved.clone());
+    s.saved_incomplete = incomplete;
     let mut out = SaveResult {
         path: path.to_string(),
         bytes: bytes.len(),
@@ -5277,7 +5289,7 @@ impl Session {
         self.provenance.clone_from(&done.provenance);
         self.forget_dirty_answer();
         self.saved = done.saved.clone();
-        self.saved_unrebuilt.clone_from(&done.saved_unrebuilt);
+        self.saved_incomplete = done.saved_incomplete;
         self.saved_visibility = done.saved_visibility.clone();
         self.linked_bodies = done.linked_bodies;
         // The save started a rebuild, for names no rebuild here settles, and did not wait it out: this
@@ -5525,7 +5537,8 @@ fn rolled_back_feature_needs_body_names(f: &solidcraft_doc::Feature) -> bool {
 /// its parts or a feature's check still runs, the save does not wait for it (#20133): it keeps
 /// the model as it stands, marked unchecked, which no build takes as the design's model but a
 /// window shows at once while it rebuilds the design
-/// ([`solidcraft_doc::Model::saved_unchecked`]).
+/// ([`solidcraft_doc::Model::saved_unchecked`]). Of a design still being rebuilt from another
+/// build's model, that model, as that build's ([`Session::model_not_rebuilt`]).
 fn saved_geometry(s: &Session, design: &Document) -> Option<solidcraft_doc::SavedModel> {
     saved_geometry_within(s, design, solidcraft_io::max_model_records())
 }
@@ -5539,6 +5552,9 @@ fn saved_geometry_within(s: &Session, design: &Document, limit: usize) -> Option
     // many times the memory of the design, and then it was left out (#37011).
     if !s.model.final_sketches_fit(limit) {
         return None;
+    }
+    if s.rechecking() {
+        return s.model_not_rebuilt(design);
     }
     s.model.saved_if_checked(design).or_else(|| s.model.saved_unchecked(design))
 }
@@ -13805,70 +13821,168 @@ Shape { geometry Box { size 2 2 2 } }",
         opened
     }
 
+    /// The model of the design file at `path`, kept as another build's: none this build takes as its own.
+    fn kept_as_another_builds(path: &str) -> solidcraft_doc::SavedModel {
+        let reread = solidcraft_io::read_design_file_once(path, None::<fn(solidcraft_io::DesignPreview)>, false).unwrap();
+        assert!(reread.model.is_none(), "another build's bodies are never kept as this one's");
+        let kept = solidcraft_io::read_stale_model(&std::fs::read(path).unwrap()).expect("the other build's model");
+        assert!(kept.is_another_builds());
+        kept
+    }
+
+    /// The design at `path` as a window has it once its rebuild has ended, or as a script opens it,
+    /// and all that was said.
+    fn opened_and_rebuilt(path: &str, window: bool) -> (Session, String) {
+        let mut s = Session::default();
+        if window {
+            s.open_stale = Some(Box::new(|_| panic!("nothing view-only is shown")));
+        }
+        let reply = s.execute("doc.open", &json!({"path": path, "reuse_import": false})).unwrap();
+        assert_eq!(s.rechecking(), window);
+        let said = s.settle_recheck(true).join(" ");
+        (s, format!("{} {said}", reply["warnings"]))
+    }
+
+    /// The design fixture `name`, opened as in a window, its rebuild held.
+    fn fixture_held(name: &str) -> Session {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures").join(name);
+        let mut opened = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
+        opened.execute("doc.open", &json!({"path": path, "reuse_import": false})).unwrap();
+        opened.hold_recheck(true);
+        opened
+    }
+
     /// #46033: a save beside a rebuild that never ends writes the design all the same, every step in
-    /// it, without its bodies, and says so. Opening the file builds them.
+    /// it, with the bodies it shows, as the other build's. Plain JSON has no bodies: the save says so,
+    /// exports nothing beside it, and the design still counts as unsaved.
     #[test]
-    fn a_save_beside_a_rebuild_that_never_ends_writes_every_step_without_the_bodies() {
+    fn a_save_beside_a_rebuild_that_never_ends_writes_every_step_and_the_bodies_shown() {
         let dir = tempfile::tempdir().unwrap();
         let mut opened = opened_with_a_rebuild_that_never_ends(dir.path());
         assert!(opened.is_dirty() && opened.rechecking());
         let path = opened.path.clone().unwrap();
         let (copy, reply, _) = saved_beside(&opened, ("file.save", json!({})), Default::default());
+        assert!(reply.unwrap().get("cache_not_saved").is_none());
+        // Edited since it opened: no result is marked with the numbers a rebuild would take it by.
+        let kept = kept_as_another_builds(&path);
+        assert!(kept.records["features"].as_array().unwrap().iter().all(|f| f.get("state").is_some() && f.get("results").is_none()));
+        // The window takes the save up; its rebuild goes on.
+        opened.adopt_save(&copy);
+        assert!(!opened.is_dirty() && opened.rechecking());
+        for window in [true, false] {
+            let (again, _) = opened_and_rebuilt(&path, window);
+            assert_eq!(again.doc.features.len(), 3);
+            let built = volumes(&again);
+            assert_eq!(built.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["Block", "Lid"]);
+            assert!((built[1].1 - 125.0).abs() < 1e-6, "{built:?}");
+        }
+
+        let json_path = dir.path().join("plain.json");
+        let params = json!({"path": json_path, "format": "json", "also_export": ["step"]});
+        let (copy, reply, _) = saved_beside(&opened, ("file.save_as", params), Default::default());
         let reply = reply.unwrap();
         let said = reply["cache_not_saved"].as_str().unwrap();
         assert!(said.contains("still being rebuilt in this version"), "{said}");
         assert!(reply["warnings"].as_array().unwrap().iter().any(|w| w == said), "{reply}");
-        let reread = solidcraft_io::read_design_file_once(&path, None::<fn(solidcraft_io::DesignPreview)>, false).unwrap();
-        assert!(reread.model.is_none(), "another build's bodies are never kept as this one's");
-        // The window takes the save up; its rebuild goes on.
+        assert!(reply["also_exported"][0]["error"].as_str().unwrap().contains("still being rebuilt"), "{reply}");
+        assert!(!dir.path().join("plain.step").exists());
         opened.adopt_save(&copy);
-        assert!(!opened.is_dirty() && opened.rechecking());
-        let mut again = Session::default();
-        again.execute("doc.open", &json!({"path": path, "reuse_import": false})).unwrap();
-        assert_eq!(again.doc.features.len(), 3);
-        let built = volumes(&again);
-        assert_eq!(built.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["Block", "Lid"]);
-        assert!((built[1].1 - 125.0).abs() < 1e-6, "{built:?}");
-        // JSON never holds bodies: nothing to say.
-        let json_path = dir.path().join("plain.json");
-        let (_, reply, _) = saved_beside(&opened, ("file.save_as", json!({"path": json_path, "format": "json"})), Default::default());
-        assert!(reply.unwrap().get("cache_not_saved").is_none());
+        assert!(opened.is_dirty(), "the bodies are in no file this design has");
+        opened.hold_recheck(false);
+        opened.settle_recheck(true);
+        assert!(opened.is_dirty());
+        opened.execute("file.save_as", &json!({"path": dir.path().join("whole.sc")})).unwrap();
+        assert!(!opened.is_dirty());
+    }
+
+    /// #46033: a second save without the bodies leaves the backup, which has them, as it is.
+    #[test]
+    fn a_second_save_without_the_bodies_keeps_the_backup_that_has_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut opened = opened_with_a_rebuild_that_never_ends(dir.path());
+        let path = opened.path.clone().unwrap();
+        let first = std::fs::read(&path).unwrap();
+        let backup = solidcraft_io::safe_write::backup_path(std::path::Path::new(&path));
+        for _ in 0..2 {
+            let (copy, reply, _) = saved_beside(&opened, ("file.save", json!({"cache": false})), Default::default());
+            assert!(reply.unwrap()["cache_not_saved"].is_string());
+            opened.adopt_save(&copy);
+            assert!(opened.is_dirty());
+            assert_eq!(std::fs::read(&backup).unwrap(), first);
+        }
+    }
+
+    /// #46033: a peg 0.69.0 built from z = 10.1, which this build makes from z = 10
+    /// ([`a_sketch_on_a_curved_edged_face_saved_by_0_69_0_says_its_plane_moved`]), saved before its
+    /// rebuild ended, as it opened and with a box added: opened again, the peg is where it was, and
+    /// it is said that it came out differently, as opening the file 0.69.0 saved does.
+    #[test]
+    fn a_body_this_build_makes_otherwise_is_kept_through_a_save_that_did_not_wait() {
+        let dir = tempfile::tempdir().unwrap();
+        for edited in [false, true] {
+            let mut opened = fixture_held("sketch-face-plane-0.69.0.sc");
+            if edited {
+                let lid = json!({"body_name": "Lid", "length": 5, "width": 5, "height": 5, "corner": [300, 0, 0], "operation": "new"});
+                opened.execute("solid.box", &lid).unwrap();
+            }
+            let path = dir.path().join(format!("peg-{edited}.sc")).to_string_lossy().into_owned();
+            let (copy, reply, _) = saved_beside(&opened, ("file.save_as", json!({"path": path})), Default::default());
+            assert!(reply.unwrap().get("cache_not_saved").is_none());
+            opened.adopt_save(&copy);
+            assert!(!opened.is_dirty() && opened.rechecking());
+            kept_as_another_builds(&path);
+            for window in [true, false] {
+                let (again, said) = opened_and_rebuilt(&path, window);
+                let state = again.model.state();
+                let bottom = |name: &str| state.bodies.iter().find(|b| b.name == name).map(|b| b.body.exact_bounds().unwrap().min.z);
+                assert!((bottom("Body3").unwrap() - 10.1).abs() < 1e-9, "edited {edited}, window {window}: {said}");
+                assert!(said.contains("Body3 came out differently"), "edited {edited}, window {window}: {said}");
+                assert_eq!(bottom("Lid").is_some(), edited);
+            }
+            opened.stop_recheck();
+        }
     }
 
     /// #46033: a wheel 0.69.0 saved, whose pieces this build would name otherwise, saved before its
-    /// rebuild ended. The file has neither the names the rebuild settles nor the model that says them,
-    /// so once the window has them they are unsaved, and the next save writes them. Where the save
-    /// itself had to start the rebuild, the window has one from then on.
+    /// rebuild ended, as it opened and with a box added: the file has the model that says the names,
+    /// so the Move is still on the rim when it opens again. Where the save itself had to start the
+    /// rebuild, the window has one from then on.
     #[test]
-    fn names_settled_after_a_save_that_did_not_wait_for_them_are_unsaved() {
+    fn the_names_of_pieces_are_kept_through_a_save_that_did_not_wait_for_them() {
         use crate::cmd::open_saved_model::Recheck;
         let dir = tempfile::tempdir().unwrap();
-        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/spoked-wheel-9-0.69.0.sc");
-        let names = solidcraft_io::read_design_with_stale_model(&std::fs::read(&fixture).unwrap()).unwrap().1;
-        let mut opened = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
-        opened.execute("doc.open", &json!({"path": fixture, "reuse_import": false})).unwrap();
-        opened.recheck = Recheck::start_named(opened.doc.clone(), Some(std::sync::Arc::new(names)), opened.model.state(), opened.validation());
-        opened.hold_recheck(true);
-        assert!(opened.doc.pieces_named_before);
-        let path = dir.path().join("wheel.sc");
-        let (copy, reply, _) = saved_beside(&opened, ("file.save_as", json!({"path": path})), Default::default());
-        reply.unwrap();
-        opened.adopt_save(&copy);
-        assert!(opened.doc.pieces_named_before && !opened.is_dirty());
-        opened.hold_recheck(false);
-        opened.settle_recheck(true);
-        assert!(!opened.doc.pieces_named_before && !opened.rechecking());
-        assert!(opened.is_dirty(), "the file does not have the names");
-        opened.execute("file.save", &json!({})).unwrap();
-        assert!(!opened.is_dirty());
-        let named = |doc: &Document| doc.features.iter().map(|f| f.name_kept_by.clone()).collect::<Vec<_>>();
-        let reread = solidcraft_io::read_design_file_once(&path.to_string_lossy(), None::<fn(solidcraft_io::DesignPreview)>, false).unwrap();
-        assert!(!reread.doc.pieces_named_before && reread.model.is_some());
-        assert!(named(&reread.doc) == named(&opened.doc) && named(&reread.doc).iter().any(Option::is_some));
+        // The rim has more faces than the hub's three, and was moved up 10.
+        let on_the_rim = |s: &Session, when: &str| {
+            let state = s.model.state();
+            let wheel = state.bodies.iter().find(|b| b.name == "Wheel").unwrap();
+            let low = wheel.body.exact_bounds().unwrap().min.y;
+            assert!(wheel.body.face_count() != 3 && (low - 10.0).abs() < 1e-6, "{when}: {low}");
+        };
+        for edited in [false, true] {
+            let mut opened = fixture_held("spoked-wheel-9-0.69.0.sc");
+            assert!(opened.doc.pieces_named_before);
+            if edited {
+                let lid = json!({"body_name": "Lid", "length": 5, "width": 5, "height": 5, "corner": [300, 0, 0], "operation": "new"});
+                opened.execute("solid.box", &lid).unwrap();
+            }
+            let path = dir.path().join(format!("wheel-{edited}.sc")).to_string_lossy().into_owned();
+            let (copy, reply, _) = saved_beside(&opened, ("file.save_as", json!({"path": path})), Default::default());
+            reply.unwrap();
+            opened.adopt_save(&copy);
+            assert!(opened.doc.pieces_named_before && !opened.is_dirty());
+            kept_as_another_builds(&path);
+            for window in [true, false] {
+                let (again, said) = opened_and_rebuilt(&path, window);
+                on_the_rim(&again, &format!("edited {edited}, window {window}: {said}"));
+                assert!(!again.doc.pieces_named_before);
+            }
+            opened.hold_recheck(false);
+            opened.settle_recheck(true);
+            on_the_rim(&opened, "the window's own");
+        }
 
         // The window's own rebuild was dropped: it has one again after a save that did not wait its own out.
-        let mut dropped = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
-        dropped.execute("doc.open", &json!({"path": fixture, "reuse_import": false})).unwrap();
+        let mut dropped = fixture_held("spoked-wheel-9-0.69.0.sc");
         dropped.drop_recheck();
         let mut copy = dropped.scratch();
         copy.recheck = Recheck::start_named(copy.doc.clone(), None, copy.model.state(), copy.validation());

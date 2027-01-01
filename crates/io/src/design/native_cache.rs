@@ -873,10 +873,14 @@ impl Encoded {
             bodies: table,
             build: build(),
             document: digest(document),
-            // A model saved while its checks still ran ([`SavedModel::is_unchecked`]) is written
-            // as another build's: no build takes it as the design's model, and a window shows it
-            // at once while it rebuilds the design.
-            evaluation: if records.get("unchecked").and_then(Value::as_bool) == Some(true) {
+            // A model another build computed, which this one has not rebuilt yet
+            // ([`SavedModel::is_another_builds`]), stays another build's. One saved while its checks
+            // still ran ([`SavedModel::is_unchecked`]) is written as another build's too: no build
+            // takes it as the design's model, and a window shows it at once while it rebuilds the
+            // design.
+            evaluation: if records.get("another_build").and_then(Value::as_bool) == Some(true) {
+                format!("{}/another", evaluation())
+            } else if records.get("unchecked").and_then(Value::as_bool) == Some(true) {
                 format!("{}/unchecked", evaluation())
             } else {
                 evaluation()

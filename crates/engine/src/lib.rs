@@ -2021,10 +2021,11 @@ pub struct Session {
     /// Whether the last save went to another file than the design's own: what
     /// [`Session::adopt_save`] goes by.
     pub(crate) saved_to_another_file: bool,
-    /// What the file holds ([`Session::saved`]), where it was written before the rebuild of the
-    /// design beside the window had ended ([`Session::settle_recheck`]): without the saved model that
-    /// says how its pieces and rounds were named. Of no meaning once another design is the saved one.
-    pub(crate) saved_unrebuilt: Option<Arc<Document>>,
+    /// The last save was made before the rebuild of the design beside the window had ended
+    /// ([`Session::settle_recheck`]), and its file could not keep the other build's model: the bodies
+    /// as they were saved, and how its pieces were named, are only here. The design has unsaved
+    /// changes until a save has them.
+    pub(crate) saved_incomplete: bool,
     /// The extension an unsaved design's first Save offers: `scprt` for New Part, `scasm` for New
     /// Assembly, none (`.sc`) otherwise. Only a label for the file: the design is the same.
     pub save_extension: Option<&'static str>,
@@ -3659,7 +3660,7 @@ impl Session {
             drawing_files: std::collections::BTreeMap::new(),
             own_file_save: None,
             saved_to_another_file: false,
-            saved_unrebuilt: None,
+            saved_incomplete: false,
             save_extension: None,
             model_focus: false,
             sketch_entry: None,
@@ -4024,7 +4025,7 @@ impl Session {
     /// The design has changes not in its file: in the document, in what is hidden, or a
     /// component moved and not captured yet (#9736).
     pub fn is_dirty(&self) -> bool {
-        self.forms_prototype.is_some() || self.document_differs() || self.visibility_differs() || self.moved_uncaptured()
+        self.forms_prototype.is_some() || self.saved_incomplete || self.document_differs() || self.visibility_differs() || self.moved_uncaptured()
     }
 
     /// A replay also needs pending Form tool commands. Autosave describes
@@ -4135,6 +4136,7 @@ impl Session {
         self.forget_dirty_answer();
         self.saved = self.doc.clone();
         self.saved_visibility = self.visibility.clone();
+        self.saved_incomplete = false;
     }
 
     /// The user chose to discard this design's unsaved changes as the app quits: those in the
@@ -8697,7 +8699,7 @@ impl Session {
             drawing_files: self.drawing_files.clone(),
             own_file_save: None,
             saved_to_another_file: false,
-            saved_unrebuilt: None,
+            saved_incomplete: self.saved_incomplete,
             save_extension: self.save_extension,
             model_focus: self.model_focus,
             sketch_entry: self.sketch_entry.clone(),
@@ -9022,7 +9024,7 @@ impl Session {
             drawing_files: std::collections::BTreeMap::new(),
             own_file_save: None,
             saved_to_another_file: false,
-            saved_unrebuilt: None,
+            saved_incomplete: false,
             save_extension: None,
             model_focus: false,
             sketch_entry: None,
