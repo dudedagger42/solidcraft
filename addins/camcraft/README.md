@@ -10,6 +10,9 @@ rows, groups and field labels have the names CamCraft's own window uses.
 
 It is an early trial. The add-in protocol is a draft, and the tests use a stand-in for CamCraft.
 
+Where no CamCraft is found, the job panel says so at once, with a button for CamCraft's releases page and
+one for the demo, and every step gives the same message.
+
 ## A job
 
 The tree on the left shows the job, with the fields of the picked row under it. The line above the tree

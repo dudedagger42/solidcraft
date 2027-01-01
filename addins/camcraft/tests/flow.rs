@@ -10,11 +10,13 @@ use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use camcraft_addin::app::{FileParam, Screen, State, StockParams, ToolParams, workspace};
+use camcraft_addin::app::{FileParam, RELEASES, Screen, State, StockParams, ToolParams, workspace};
 use camcraft_addin::demo::{NOTICE, STAGES, Stage};
 use camcraft_addin::host_requests::TypedPaths;
 use camcraft_addin::job::Pocket;
-use camcraft_addin::mcp_client::find::{Allowed, Places};
+use camcraft_addin::mcp_client::Connector;
+use camcraft_addin::mcp_client::child::Link;
+use camcraft_addin::mcp_client::find::{Allowed, Places, find};
 use camcraft_addin::post::Confirm;
 use camcraft_addin::tools::NEVER;
 use camcraft_addin::trouble::Trouble;
@@ -32,6 +34,7 @@ struct Glass {
     looks: Cell<u32>,
     shown: RefCell<Option<Set>>,
     unsaved: RefCell<Option<String>>,
+    pages: RefCell<Vec<String>>,
 }
 
 impl Screen for Glass {
@@ -50,6 +53,10 @@ impl Screen for Glass {
     }
     fn unsaved(&self, what: Option<&str>) {
         *self.unsaved.borrow_mut() = what.map(str::to_owned);
+    }
+    fn open_page(&self, address: &str) -> Result<(), String> {
+        self.pages.borrow_mut().push(address.to_owned());
+        Ok(())
     }
 }
 
@@ -740,6 +747,57 @@ fn the_demo_fills_the_panels_without_camcraft() {
 
     b.state.import(&b.glass, FileParam::default()).unwrap();
     assert!(text(&b.state.switch_demo(&b.glass).unwrap_err()).contains("There is a job"), "it never takes a real job's place");
+}
+
+/// A PC without CamCraft: the panel says so before anything is pressed, and every step says the same.
+#[test]
+fn without_camcraft_the_panel_and_every_step_say_so() {
+    struct Nobody;
+    impl Connector for Nobody {
+        fn connect(&mut self, setting: Option<&std::path::Path>) -> Result<(Link, String), Trouble> {
+            Err(self.absent(setting).unwrap())
+        }
+        fn absent(&self, setting: Option<&std::path::Path>) -> Option<Trouble> {
+            find(setting, &Places { os: "windows".into(), ..Places::default() }).err()
+        }
+    }
+    let mut b = Bench::new([Manner::default()]);
+    b.state = State::new(Box::new(Nobody), Box::new(TypedPaths::default()), &b.dir.join("data"));
+    let says = "CamCraft 0.34 or newer isn't installed on this PC";
+    let panel = b.panel(ui::JOB);
+    for part in [says, RELEASES, ui::DEMO_SHOW, ui::PROGRAM] {
+        assert!(panel.contains(part), "{part}");
+    }
+    assert!(!panel.contains("Next: "));
+    b.press(ui::GET_CAMCRAFT);
+    assert!(b.glass.pages.borrow().is_empty(), "not without the person's own click");
+    b.state.person_clicks = true;
+    b.press(ui::GET_CAMCRAFT);
+    assert_eq!(*b.glass.pages.borrow(), [RELEASES]);
+
+    let (s, glass) = (&mut b.state, &b.glass);
+    let steps = [
+        s.open_new_job(glass),
+        s.open_restart(glass),
+        s.import(glass, FileParam::default()),
+        s.open_machine(glass),
+        s.stock(glass, StockParams::default()),
+        s.tool(glass, ToolParams::default()),
+        s.pocket(glass),
+        s.generate(glass),
+        s.show_path(glass),
+        s.verify(glass),
+        s.save(glass, FileParam::default()),
+        s.open_post(glass, FileParam::default()),
+    ];
+    for (i, step) in steps.iter().enumerate() {
+        assert!(text(step.as_ref().unwrap_err()).contains(says), "step {i}");
+    }
+    assert!(b.state.confirm().is_none() && b.panel(ui::CHECKS).contains(says));
+    b.panels_are_sound();
+    b.press(ui::DEMO_SHOW);
+    assert!(b.state.demo().is_some() && !b.panel(ui::JOB).contains(says));
+    b.panels_are_sound();
 }
 
 /// The left panel shows the fields the next step needs, or those of the row picked in the tree.
