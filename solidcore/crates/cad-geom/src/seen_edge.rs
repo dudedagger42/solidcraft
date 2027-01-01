@@ -6,20 +6,20 @@
 //! ([`crate::ellipse_distance`]), so on a circle seen from the front the leader runs along a
 //! radius. Seen edge-on, and any other edge, it is read on the polyline drawn for the edge.
 
+use std::cell::Cell;
 use std::f64::consts::TAU;
 
 use cad_values::{Vec2, Vec3};
 
-use crate::ellipse_distance::{Ellipse, Target, closest_within};
+use crate::ellipse_distance::{Ellipse, Target, closest_over};
 use crate::polyline::polyline_nearest_seen;
 use crate::vec_geom::Vec3Geom;
 
 /// How flat a circle is seen, its narrow way over its wide one, before it counts as edge-on.
 const EDGE_ON: f64 = 1e-6;
-/// The most splits of the search on an arc, far more than it takes unless all of the arc is almost
-/// equally near, as from close to its centre. Stopped there it gives the nearest point of the arc it
-/// has found, its ends looked at too.
-const SPLITS: usize = 8192;
+/// The most times the search on an arc asks whether to stop before it does: some thousand steps, far
+/// more than it takes unless all of the arc is equally near, as from its centre.
+const ASKS: usize = 8;
 
 /// An edge, as the polyline drawn for it and, for a circle or an arc, its exact curve.
 #[derive(Clone, Debug, PartialEq)]
@@ -92,7 +92,12 @@ impl SeenEdge {
             );
             if area > EDGE_ON * wide {
                 let to = Target::Point(Vec3::new(to.x, to.y, 0.0));
-                if let Some(found) = closest_within(&shown, [0.0, *angle], &to, SPLITS) {
+                let asks = Cell::new(0_usize);
+                let stop = || asks.replace(asks.get() + 1) >= ASKS;
+                let found = closest_over(&shown, [0.0, *angle], &to, &stop)
+                    .ok()
+                    .flatten();
+                if let Some(found) = found {
                     return Some(ring.at(found.parameter));
                 }
             }
