@@ -2201,6 +2201,32 @@ mod tests {
         assert_eq!(round_trip_faces(&s2), 9);
     }
 
+    /// #45901: a cylinder's side split by a plane through its axis is two halves, and each is
+    /// taken alone also where the plane runs along the seam, where the side had an edge already.
+    /// The seam inside a half, which nothing was split along, goes on joining what it parts.
+    #[test]
+    fn a_split_along_the_seam_keeps_the_halves_apart() {
+        use solidcore_record::{Loop2, Region2};
+        // Not `cylinder`, whose seam is at an odd angle: an extruded circle's is at +X.
+        let c = crate::extrude(&Plane::XY, &[Region2 { outer: Loop2::circle(Vec2::ZERO, 10.0), holes: vec![] }], 0.0, 20.0).unwrap().remove(0);
+        let side = c.faces(0.01).unwrap().iter().position(|f| f.plane_normal.is_none()).unwrap();
+        let half = std::f64::consts::PI * 10.0 * 20.0;
+        for (across, normal, faces) in [(Vec3::X, Vec3::Y, 2), (Vec3::Y, Vec3::X, 3)] {
+            let along = Plane::new(Vec3::ZERO, across, Vec3::Z).unwrap();
+            let s = split_faces(&c, &[side], &SplitTool::Plane(along)).unwrap();
+            let all = s.faces(0.01).unwrap();
+            let round: Vec<usize> = (0..all.len()).filter(|i| all[*i].plane_normal.is_none()).collect();
+            assert_eq!(round.len(), faces, "{normal:?}: two halves, and the seam across one of them where the plane leaves it");
+            for &i in &round {
+                let one = crate::with_same_surface(&s, &[i]);
+                let at = all[i].centroid.dot(normal);
+                assert!(one.iter().all(|j| all[*j].centroid.dot(normal) * at > 0.0), "{normal:?}: {i} with {one:?}");
+                let area: f64 = one.iter().map(|j| all[*j].area).sum();
+                assert!(rel(area, half) < 1e-3, "{normal:?}: {area}");
+            }
+        }
+    }
+
     #[test]
     fn sketch_curve_splits_a_cylinder_side_and_a_circle_splits_a_top() {
         let c = cylinder(Vec3::ZERO, Vec3::Z, 10.0, 20.0).unwrap();
