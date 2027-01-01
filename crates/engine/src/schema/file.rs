@@ -1025,6 +1025,36 @@ pub struct ExportParams {
     /// `bodies` and with `visible_only`. Default: false, the bodies too.
     #[serde(default)]
     pub sketch_curves_only: Option<bool>,
+    /// STEP (SolidCraft's own writer) only, as every key from here to `check_uncertainty`, each as
+    /// `file.export_step` has it and refused for the other formats: write the model annotations and
+    /// the toleranced sketch dimensions as AP242 semantic PMI. An assembly needs `bodies`; the
+    /// reply's `pmi` says what was written and what was not. Default: false, no PMI.
+    #[serde(default)]
+    pub pmi: Option<bool>,
+    /// STEP only: the edition of AP242 the file declares. Default: 1.
+    #[serde(default)]
+    pub ap242_edition: Option<StepEditionParam>,
+    /// STEP only: the unit the file states its lengths in; the model is the same size in each.
+    /// Default: mm.
+    #[serde(default)]
+    pub units: Option<StepUnitParam>,
+    /// STEP only: `products` writes each placed body as a product of its own under one assembly,
+    /// `component` the only top-level occurrence as the root. Default: neither.
+    #[serde(default)]
+    pub structure: Option<StepStructureParam>,
+    /// STEP only: names for faces, by placed body and persistent face reference.
+    #[serde(default)]
+    pub face_names: solidcraft_io::StepFaceNames,
+    /// STEP only: name every face `face_names` leaves out by its persistent name. Default: false.
+    #[serde(default)]
+    pub persistent_face_names: Option<bool>,
+    /// STEP only: name faces after the saved face-only selections. Default: false.
+    #[serde(default)]
+    pub named_selections: Option<bool>,
+    /// STEP only: check the file for repeated uncertainty names before replacing the
+    /// destination. Default: false.
+    #[serde(default)]
+    pub check_uncertainty: Option<bool>,
     /// The cosmetic threads to write as modelled threads in the file only (#24613): `none`, `all`,
     /// or a list of thread and hole feature names. The design keeps them cosmetic; a thread that
     /// cannot be modelled stays cosmetic in the file, with a warning. Refused for design JSON,
@@ -1114,6 +1144,49 @@ pub(crate) fn step_stamp(value: Option<&Value>, format: Format, writer: Option<E
         Some(Value::Bool(true)) => Err("`stamp` is for STEP here; a drawing's PDF, SVG and PNG take it in drawing.export".into()),
         Some(_) => Err("`stamp` must be true or false".into()),
     }
+}
+
+/// The options of `file.export_step` that `file.export` passes on to it, for STEP by SolidCraft's
+/// own writer.
+pub(crate) const STEP_OPTIONS: [&str; 8] =
+    ["pmi", "ap242_edition", "units", "structure", "face_names", "persistent_face_names", "named_selections", "check_uncertainty"];
+
+/// Why `file.export` refuses `dry_run`.
+pub(crate) const NO_DRY_RUN: &str = "`dry_run` is for `file.export_step`: `file.export` always writes the file";
+
+/// Whether an option's value asks for something: not left out, `null`, `false` or an empty object.
+pub(crate) fn asks(value: Option<&Value>) -> bool {
+    value.is_some_and(|v| !matches!(v, Value::Null | Value::Bool(false)) && v.as_object().is_none_or(|names| !names.is_empty()))
+}
+
+/// Whether `file.export` is asked for one of [`STEP_OPTIONS`]. One that asks for something the
+/// file would not hold is refused: another format, cadmpeg's writer, or the curves `alone`. So is
+/// `dry_run`, as `file.export` always writes.
+pub(crate) fn step_options<'a>(
+    get: impl Fn(&str) -> Option<&'a Value>,
+    format: Format,
+    writer: Option<ExportWriter>,
+    alone: bool,
+) -> Result<bool, String> {
+    let given = |key: &str| get(key).is_some_and(|v| !v.is_null());
+    let asks = |key: &str| asks(get(key));
+    if asks("dry_run") {
+        return Err(NO_DRY_RUN.into());
+    }
+    if let Some(key) = STEP_OPTIONS.into_iter().find(|key| !format.takes(key) && asks(key)) {
+        return Err(format!("`{key}` is for STEP: {format:?} does not take it"));
+    }
+    if writer == Some(ExportWriter::Cadmpeg) {
+        return match STEP_OPTIONS.into_iter().find(|key| asks(key)) {
+            Some(key) => Err(format!("`{key}` is for SolidCraft's own STEP writer, not cadmpeg's")),
+            None => Ok(false),
+        };
+    }
+    let for_bodies = ["pmi", "structure", "face_names", "persistent_face_names", "named_selections"];
+    if alone && let Some(key) = for_bodies.into_iter().find(|key| asks(key)) {
+        return Err(format!("`sketch_curves_only` writes no body: leave out `{key}`"));
+    }
+    Ok(STEP_OPTIONS.into_iter().any(|key| format.takes(key) && given(key)))
 }
 
 /// The handler's own message for a key, whole.
@@ -1256,6 +1329,14 @@ impl<'de> Deserialize<'de> for ExportParams {
             stamp: None,
             sketch_curves: None,
             sketch_curves_only: None,
+            pmi: None,
+            ap242_edition: None,
+            units: None,
+            structure: None,
+            face_names: solidcraft_io::StepFaceNames::new(),
+            persistent_face_names: None,
+            named_selections: None,
+            check_uncertainty: None,
             model_threads: None,
         };
         // The handler reads `path` first and refuses anything but a name it can write to; the
@@ -1363,6 +1444,23 @@ impl<'de> Deserialize<'de> for ExportParams {
         let alone = curves_alone(m.get("sketch_curves_only"), curves.is_some(), bodies_chosen).map_err(refuse::<D::Error>)?;
         out.sketch_curves_only = alone.then_some(true);
         out.sketch_curves = curves.map(|asked| SketchCurvesParam(Some(asked)));
+        // Read before cadmpeg's writer, MJCF, URDF and SDF, so none of them takes one silently.
+        if step_options(|key| m.get(key), format, out.writer, alone).map_err(refuse::<D::Error>)? {
+            out.ap242_edition = step_edition(m.get("ap242_edition")).map_err(refuse::<D::Error>)?.map(StepEditionParam);
+            out.units = step_units(m.get("units")).map_err(refuse::<D::Error>)?.map(StepUnitParam);
+            out.pmi = flag::<D::Error>(&m, "pmi")?;
+            out.persistent_face_names = flag::<D::Error>(&m, "persistent_face_names")?;
+            out.named_selections = flag::<D::Error>(&m, "named_selections")?;
+            out.check_uncertainty = flag::<D::Error>(&m, "check_uncertainty")?;
+            if let Some(names) = m.get("face_names").filter(|v| !v.is_null()) {
+                out.face_names = serde_json::from_value(names.clone()).map_err(|e| refuse(format!("face_names: {e}")))?;
+            }
+            out.structure = m
+                .get("structure")
+                .filter(|v| !v.is_null())
+                .map(|v| StepStructureParam::deserialize(v).map_err(|_| refuse(format!("`structure` must be products or component, not {v}"))))
+                .transpose()?;
+        }
         // Read before MJCF, URDF and SDF return, so none of them takes `chord` silently, as the
         // handler refuses it for them.
         out.curved_faces = match m.get("curved_faces") {

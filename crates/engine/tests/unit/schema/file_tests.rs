@@ -82,8 +82,10 @@ fn schemas_and_the_key_check_agree() {
     assert_keys(
         input_schema_for::<ExportParams>(),
         &[
+            "ap242_edition",
             "base_frame",
             "bodies",
+            "check_uncertainty",
             "chord",
             "couplings",
             "curved_faces",
@@ -91,6 +93,7 @@ fn schemas_and_the_key_check_agree() {
             "exact_brep",
             "expand_linked",
             "face_ids",
+            "face_names",
             "flat_faces",
             "floating_base",
             "follower_margin",
@@ -108,13 +111,16 @@ fn schemas_and_the_key_check_agree() {
             "model_threads",
             "model_uris",
             "name",
+            "named_selections",
             "objects",
             "options",
             "overwrite",
             "path",
+            "persistent_face_names",
             "physics",
             "physics_scene",
             "place_meshes",
+            "pmi",
             "pose",
             "purpose",
             "quality",
@@ -128,7 +134,9 @@ fn schemas_and_the_key_check_agree() {
             "solids",
             "stamp",
             "static",
+            "structure",
             "tendons",
+            "units",
             "velocity",
             "visible_only",
             "writer",
@@ -652,6 +660,111 @@ fn the_export_type_reads_the_curves_of_sketches_as_the_handler_does() {
         let handled = s.execute("file.export", &p).expect_err("the handler refuses").to_string();
         assert!(handled.contains(says), "{p}: {handled}");
     }
+}
+
+/// #45856: the options of `file.export_step` mean the same in `file.export`: the same file and the
+/// same reply, in a flat design and in one with components. Without them nothing changes.
+#[test]
+fn file_export_writes_the_step_options_as_file_export_step_does() {
+    let dir = folder("step-options");
+    let path = dir.join("part.step");
+    let schema = output_schema_for::<FileExportResult>();
+    let schema = schema.as_value();
+    let mut flat = crate::session();
+    run(&mut flat, "solid.box", json!({"length": 80, "width": 40, "height": 30, "body_name": "Block"}));
+    let plane = run(&mut flat, "annotation.plane.add", json!({"on": {"view": "front"}}))["plane"].clone();
+    run(&mut flat, "annotation.datum.add", json!({"plane": plane, "controls": {"face": [40, 20, 0]}, "at": [0, -10]}));
+    run(&mut flat, "named_selection.save", json!({"name": "Base", "items": [{"type": "face", "body": "Block", "index": 0}]}));
+    let face = flat.world_state().unwrap().bodies.first().map(|body| solidcraft_doc::naming::face_names(body)[0].clone()).unwrap();
+    let mut placed = crate::session();
+    run(&mut placed, "component.create", json!({"name": "Arm"}));
+    run(&mut placed, "solid.box", json!({"length": 10, "width": 4, "height": 4, "body_name": "Pin"}));
+    let both = |s: &mut Session, options: &Value| {
+        let mut p = options.clone();
+        p["path"] = json!(path.to_string_lossy());
+        ["file.export", "file.export_step"].map(|command| {
+            let reply = run(s, command, p.clone());
+            assert!(conforms(schema, schema, &reply), "{command} {p}: {reply} doesn't match {schema}");
+            (reply, std::fs::read_to_string(&path).unwrap())
+        })
+    };
+    for (assembly, options) in [
+        (false, json!({"pmi": true, "ap242_edition": 3})),
+        (false, json!({"units": "in"})),
+        (false, json!({"structure": "products"})),
+        (false, json!({"persistent_face_names": true})),
+        (false, json!({"named_selections": true})),
+        (false, json!({"face_names": {"Block": {face: "inlet"}}})),
+        (false, json!({"check_uncertainty": true, "stamp": true})),
+        (true, json!({"ap242_edition": 2, "units": "m"})),
+        (true, json!({"structure": "component"})),
+    ] {
+        let s = if assembly { &mut placed } else { &mut flat };
+        let [(plain, default), _] = both(s, &json!({}));
+        assert!(plain.get("pmi").is_none() && plain.get("ap242_edition").is_none() && plain.get("units").is_none(), "{plain}");
+        let [(reply, text), (step_reply, step_text)] = both(s, &options);
+        assert_eq!(reply, step_reply, "{options}");
+        assert!(text == step_text, "{options}: another file than `file.export_step` writes");
+        // The check changes nothing in the file, but the stamp beside it does.
+        assert!(text != default, "{options}: the option is in the file");
+    }
+    let [(reply, text), _] = both(&mut flat, &json!({"pmi": true, "ap242_edition": 3}));
+    assert_eq!((reply["pmi"]["datums"].as_u64(), reply["ap242_edition"].as_u64()), (Some(1), Some(3)), "{reply}");
+    assert!(text.contains("DATUM_FEATURE") && text.contains("{ 1 0 10303 442 4 1 4 }"));
+    // Beside the keys `file.export` alone has: threads modelled for the file, and curves alone.
+    let p = json!({"path": path.to_string_lossy(), "model_threads": "all", "units": "cm"});
+    let reply = run(&mut flat, "file.export", p);
+    assert_eq!((reply["modelled_threads"].as_u64(), reply["units"].as_str()), (Some(0), Some("cm")), "{reply}");
+    run(&mut flat, "sketch.create", json!({"plane": "XY", "name": "Rim"}));
+    run(&mut flat, "sketch.circle.center", json!({"center": [0, 0], "radius": 5}));
+    run(&mut flat, "sketch.finish", json!({}));
+    let p = json!({"path": path.to_string_lossy(), "sketch_curves": ["Rim"], "sketch_curves_only": true, "ap242_edition": 4, "face_names": {}});
+    assert_eq!(run(&mut flat, "file.export", p)["ap242_edition"], 4);
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("{ 1 0 10303 442 7 1 4 }") && text.contains("'Rim'") && !text.contains("MANIFOLD_SOLID_BREP"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #45856: a STEP option the file would not hold is refused by the type and by the handler alike,
+/// and nothing is written; one that is off asks for nothing.
+#[test]
+fn file_export_refuses_a_step_option_its_file_would_not_hold() {
+    let dir = folder("step-options-refused");
+    let at = |name: &str| dir.join(name).to_string_lossy().to_string();
+    let mut s = crate::session();
+    run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 10}));
+    let curves = |key: &str| json!({"path": at("a.step"), "sketch_curves": true, "sketch_curves_only": true, key: true});
+    for (p, says) in [
+        (json!({"path": at("a.stl"), "pmi": true}), "`pmi` is for STEP"),
+        (json!({"path": at("a.igs"), "ap242_edition": 1}), "`ap242_edition` is for STEP"),
+        (json!({"path": at("a.urdf"), "units": "m"}), "`units` is for STEP"),
+        (json!({"path": at("a"), "format": "mjcf", "structure": "products"}), "`structure` is for STEP"),
+        (json!({"path": at("a.sdf"), "named_selections": true}), "`named_selections` is for STEP"),
+        (json!({"path": at("a.3mf"), "face_names": {"Body1": {"F1:top": "inlet"}}}), "`face_names` is for STEP"),
+        (json!({"path": at("a.step"), "pmi": true, "writer": "cadmpeg"}), "not cadmpeg's"),
+        (json!({"path": at("a.step"), "pmi": true, "dry_run": true}), "`dry_run` is for `file.export_step`"),
+        (json!({"path": at("a.stl"), "dry_run": true}), "`dry_run` is for `file.export_step`"),
+        (curves("pmi"), "leave out `pmi`"),
+        (curves("persistent_face_names"), "leave out `persistent_face_names`"),
+        (json!({"path": at("a.step"), "pmi": "yes"}), "`pmi` must be true or false"),
+        (json!({"path": at("a.step"), "check_uncertainty": 1}), "`check_uncertainty` must be true or false"),
+        (json!({"path": at("a.step"), "ap242_edition": 9}), "`ap242_edition` must be 1, 2, 3 or 4"),
+        (json!({"path": at("a.step"), "units": "mile"}), "`units` must be mm, cm, m, in or ft"),
+        (json!({"path": at("a.step"), "structure": "flat"}), "`structure` must be products or component"),
+    ] {
+        let typed = serde_json::from_value::<ExportParams>(p.clone()).expect_err("the type refuses").to_string();
+        assert!(typed.contains(says), "{p}: {typed}");
+        let handled = s.execute("file.export", &p).expect_err("the handler refuses").to_string();
+        assert!(handled.contains(says), "{p}: {handled}");
+    }
+    // No selection of faces is saved: the message is this command's.
+    let e = s.execute("file.export", &json!({"path": at("a.step"), "named_selections": true})).unwrap_err().to_string();
+    assert!(e.contains("no named selection of faces") && !e.contains("file.export_step"), "{e}");
+    assert_eq!(std::fs::read_dir(&dir).map(|d| d.count()).unwrap_or(0), 0, "nothing written");
+    for name in ["a.stl", "a.step"] {
+        run(&mut s, "file.export", json!({"path": at(name), "pmi": false, "units": null, "face_names": {}, "dry_run": false}));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// OpenUSD's `purpose` and `exact_brep` are refused for every other format, URDF, SDF and laid-out
