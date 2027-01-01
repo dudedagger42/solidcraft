@@ -161,7 +161,7 @@ impl Outcome {
     /// The values of `field` at the point of the outside nearest to `at`: that point, how far it is
     /// from `at`, and the value there.
     pub fn nearest(&self, field: &FieldValues, at: [f64; 3]) -> Option<(Reading, f64)> {
-        let away = |p: &[f64; 3]| (0..3).map(|k| (p[k] - at[k]).powi(2)).sum::<f64>();
+        let away = |p: &[f64; 3]| (0..3).map(|k| (p[k] - at[k]) * (p[k] - at[k])).sum::<f64>();
         let with_value = self.positions.iter().zip(&field.values).filter_map(|(p, v)| Some((p, f64::from((*v)?))));
         let (p, value) = with_value.min_by(|a, b| away(a.0).total_cmp(&away(b.0)))?;
         Some((Reading { value, at: *p }, away(p).sqrt()))

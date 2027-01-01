@@ -22,5 +22,6 @@ serde_json = { workspace = true }
 solidcraft-doc = { workspace = true }
 
 [dev-dependencies]
+cad-geom = { workspace = true }
 solidcraft-engine = { workspace = true, features = ["solidcore"] }
 solidcraft-engine-app = { workspace = true, features = ["test-support", "solidcore"] }

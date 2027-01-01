@@ -223,7 +223,7 @@ fn send(app: &mut SolveApp, call: Call) {
     let Some(process) = running.sup.current() else { return };
     caller.heard = Instant::now();
     let pending = process.request(commands::RUN, &commands::Run { name, params });
-    running.asked.push((Asked::Command { title, stoppable, caller: Some(caller) }, pending));
+    running.asked.push((Asked::Command { title, stoppable, caller: Some(Box::new(caller)) }, pending));
 }
 
 /// The add-ins' commands for the registry. What an add-in takes is known once it has run; before

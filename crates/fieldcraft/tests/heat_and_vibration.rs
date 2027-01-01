@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+use cad_geom::det::DetMath as _;
 use serde_json::{Map, Value, json};
 use solidcraft_fieldcraft::{Design, Outcome, Study, Task, find, hand_over};
 
@@ -68,7 +69,7 @@ fn a_straight_fin_is_as_warm_as_the_textbook_has_it() {
     let outcome = solve(&design, "heat", json!({"heated": face(&design, 0, 0.0), "power": power, "air": AIR, "coefficient": h, "size": 3}));
     let (around, across) = (2.0 * (width + thick), width * thick);
     let m = f64::sqrt(h * around / (ALUMINIUM * across));
-    let (sh, ch, tip) = ((m * length).sinh(), (m * length).cosh(), h / (m * ALUMINIUM));
+    let (sh, ch, tip) = ((m * length).det_sinh(), (m * length).det_cosh(), h / (m * ALUMINIUM));
     let root = power * (ch + tip * sh) / ((h * around * ALUMINIUM * across).sqrt() * (sh + tip * ch));
     let [temperature] = &outcome.fields[..] else { panic!("one field") };
     assert_eq!((temperature.id.as_str(), temperature.unit.as_deref()), ("temperature", Some("°C")));
@@ -120,7 +121,7 @@ fn a_finned_heatsink_is_as_warm_as_its_fins_efficiency_has_it() {
     let longer = m * (tall + thick / 2.0);
     let fin = 2.0 * (wide + thick) * tall + wide * thick;
     let bare = wide * wide - f64::from(fins) * wide * thick + 4.0 * wide * base;
-    let rise = power / (h * (f64::from(fins) * fin * longer.tanh() / longer + bare));
+    let rise = power / (h * (f64::from(fins) * fin * longer.det_tanh() / longer + bare));
     near("hottest above the air", outcome.fields[0].highest.value - AIR, rise, 0.02);
     near("heat supplied", number(&outcome, "heat_supplied"), power, 1e-6);
 }
@@ -132,7 +133,7 @@ fn a_held_bar_rings_at_the_frequency_of_the_beam() {
     let design = part(&[([200.0, 10.0, 10.0], [0.0; 3])]);
     let outcome = solve(&design, "vibration", json!({"fixed": face(&design, 0, 0.0), "modes": 3}));
     let (young, density, side, length) = (210e9_f64, 7850.0, 0.01_f64, 0.2_f64);
-    let beam = 1.875_104_f64.powi(2) / std::f64::consts::TAU * (young / density).sqrt() * side / 12.0_f64.sqrt() / length.powi(2);
+    let beam = 1.875_104_f64.det_powi(2) / std::f64::consts::TAU * (young / density).sqrt() * side / 12.0_f64.sqrt() / length.det_powi(2);
     near("first", number(&outcome, "frequency_1"), beam, 0.01);
     near("second", number(&outcome, "frequency_2"), beam, 0.01);
     assert_eq!(outcome.fields.len(), 3);

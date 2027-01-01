@@ -131,7 +131,7 @@ impl Lattice {
     /// given speed at one end and leaves at a given pressure at the other.
     pub fn period(&self, length: f64, speed: f64) -> f64 {
         let sound = self.cell / self.step / 3.0_f64.sqrt();
-        4.0 * (length - 0.5 * self.cell) / sound / (1.0 - (speed / sound).powi(2))
+        4.0 * (length - 0.5 * self.cell) / sound / (1.0 - (speed / sound) * (speed / sound))
     }
 
     /// What to say when the air had to be taken more viscous.
@@ -252,7 +252,7 @@ pub(super) fn level(result: &FluidResult, frame: &Frame) -> f64 {
 /// The fastest air anywhere, in m/s. Not in the cells the air enters and leaves by: eddies that meet
 /// the end make false peaks there.
 pub(super) fn fastest(result: &FluidResult) -> f64 {
-    let speed = |v: &[f32; 3]| v.iter().map(|x| f64::from(*x).powi(2)).sum::<f64>().sqrt();
+    let speed = |v: &[f32; 3]| v.iter().map(|x| f64::from(*x) * f64::from(*x)).sum::<f64>().sqrt();
     let counts: Vec<bool> = result.solid.iter().enumerate().map(|(k, solid)| !solid && !result.in_open_layer(k)).collect();
     mean(result, |f| f.velocity.iter().zip(&counts).filter(|(_, counts)| **counts).map(|(v, _)| speed(v)).fold(0.0, f64::max))
 }

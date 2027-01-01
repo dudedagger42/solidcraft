@@ -150,7 +150,7 @@ type Answer = (Asked, Pending);
 enum Asked {
     /// To run a command, by its title. `stoppable`: it said that it can be stopped.
     /// `caller`: who waits for the answer, when it was not a button here.
-    Command { title: String, stoppable: bool, caller: Option<calls::Caller> },
+    Command { title: String, stoppable: bool, caller: Option<Box<calls::Caller>> },
     /// What a panel holds, by its module.
     Describe(String),
     /// To take what the user did in a panel: a button there can start work as a command does.

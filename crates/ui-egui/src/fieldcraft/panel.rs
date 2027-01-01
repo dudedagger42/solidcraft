@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use cad_geom::det::DetMath as _;
 use serde_json::{Map, Value};
 use solidcraft_fieldcraft::forms::{fields, form};
 use solidcraft_fieldcraft::schema::{Collection, Field};
@@ -556,6 +557,6 @@ fn detail_row(
 
 /// To two digits, or whole.
 fn rounded(size: f64) -> f64 {
-    let digits = (1.0 - size.abs().max(1e-6).log10().floor()).max(0.0) as usize;
+    let digits = (1.0 - size.abs().max(1e-6).det_log10().floor()).max(0.0) as usize;
     format!("{size:.digits$}").parse().unwrap_or(size)
 }

@@ -57,7 +57,7 @@ fn faces(outcome: &Outcome, field: usize, body: &Mesh) -> (Mesh, Vec<f32>) {
                 mesh.positions.len() as u32 - 1
             });
             if let Some(sum) = mesh.normals.get_mut(index as usize) {
-                *sum = *sum + normal;
+                *sum += normal;
             }
             index
         });

@@ -8642,6 +8642,7 @@ dependencies = [
 name = "solidcraft-fieldcraft"
 version = "0.78.0"
 dependencies = [
+ "cad-geom",
  "fieldcraft-library",
  "log",
  "serde",
