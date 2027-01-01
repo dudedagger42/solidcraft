@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::expr::{self, Value};
-use crate::joints::{self, Joint};
+use crate::joints::{self, Joint, JointKind};
 use crate::{DocError, Document, ParamUser, Result};
 
 /// A named joint value.
@@ -162,6 +162,16 @@ impl Document {
                 (!users.is_empty()).then(|| (n.to_string(), users))
             })
             .collect()
+    }
+
+    /// The first named value of `j` that something reads and that `j` as `kind` would not keep (it
+    /// has no such value, or one in another unit), with what reads it: a change to that type is refused.
+    pub fn joint_value_lost_as(&self, j: &Joint, kind: JointKind) -> Option<(String, Vec<ParamUser>)> {
+        let lost = |i: usize| i >= kind.dofs().len() || j.kind.is_angle(i) != kind.is_angle(i);
+        j.value_params.iter().enumerate().filter(|(i, _)| lost(*i)).filter_map(|(_, name)| name.as_deref()).find_map(|name| {
+            let users = self.param_users(name);
+            (!users.is_empty()).then(|| (name.to_string(), users))
+        })
     }
 
     /// The names a named joint value depends on: what its joint's own expressions and the motion

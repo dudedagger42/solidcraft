@@ -203,6 +203,12 @@ pub const REGISTRATIONS: &[solidcraft_ui_intent::form::registration::Definition]
     },
     || {
         Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "joint.set_zero",
+            reason: "its window opens on a joint, from the joint's menu, Edit Joint and Drive Joints",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
             command: "timeline.inspect_pick",
             reason: "it only reads a checkpoint, called with its parameters; its window is a report",
         })
