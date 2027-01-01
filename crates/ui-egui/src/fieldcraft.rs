@@ -17,7 +17,7 @@ use std::sync::{Arc, Weak};
 use cad_values::Vec3;
 use solidcraft_engine::Sel;
 use solidcraft_engine::doc::ModelState;
-use solidcraft_fieldcraft::{Design, Picks, hand_over, picked_face};
+use solidcraft_fieldcraft::{Design, FieldValues, Picks, Reading, hand_over, picked_face};
 
 pub(crate) use colours::{key, legend, mode, on};
 
@@ -65,6 +65,8 @@ pub(crate) struct State {
     mark: bool,
     /// The face whose field in the panel the pointer is on, lit in the view.
     lit: Vec<Sel>,
+    /// What the panel selected last: no point in it was clicked.
+    selected: Vec<Sel>,
     /// The panel was drawn since the workspace's last frame: what is lit is of now.
     panel_drawn: bool,
     /// The results given when the workspace was last drawn.
@@ -192,7 +194,7 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
         crate::built_in_tools::window::show_tab(app, ribbon::RESULTS);
     }
     paint(app, ctx);
-    mark_highest(app, ctx);
+    mark(app, ctx);
 }
 
 /// The panel at the browser's place.
@@ -211,25 +213,46 @@ pub(crate) fn lit(app: &SolveApp) -> &[Sel] {
     &app.fieldcraft.lit
 }
 
-/// A ring in the view where the shown field is highest, with its value. It may be on the side turned
-/// away: the ring is drawn over the part.
-fn mark_highest(app: &SolveApp, ctx: &egui::Context) {
-    if !app.fieldcraft.mark {
+/// The field shown and its value where a face of the part was clicked.
+fn clicked(app: &SolveApp) -> Option<(&FieldValues, Reading)> {
+    let [sel @ Sel::Face { body, point, .. }] = app.session.selection.as_slice() else { return None };
+    if app.fieldcraft.selected.as_slice() == std::slice::from_ref(sel) {
+        return None;
+    }
+    let (outcome, field) = colours::shown_outcome(app).filter(|(outcome, field)| outcome.body == *body && field.unit.is_some())?;
+    Some((field, outcome.nearest(field, [point.x, point.y, point.z])?.0))
+}
+
+/// Rings in the view where the shown field is highest, when that is asked for, and where a face was
+/// clicked, each with its value.
+fn mark(app: &SolveApp, ctx: &egui::Context) {
+    if app.home.open {
         return;
     }
-    let Some(field) = colours::shown_field(app) else { return };
-    let [x, y, z] = field.highest.at;
+    if let Some(field) = colours::shown_field(app).filter(|_| app.fieldcraft.mark) {
+        ring(app, ctx, field, field.highest);
+    }
+    if let Some((field, reading)) = clicked(app) {
+        ring(app, ctx, field, reading);
+    }
+}
+
+/// It may be on the side turned away: the ring is drawn over the part.
+fn ring(app: &SolveApp, ctx: &egui::Context, field: &FieldValues, reading: Reading) {
+    let [x, y, z] = reading.at;
     let Some(at) = app.viewport.rect.and_then(|rect| crate::viewport::projection(app, rect).to_screen(Vec3::new(x, y, z))) else { return };
     if !app.viewport.rect.is_some_and(|rect| rect.contains(at)) || crate::shell::covered(app, at) {
         return;
     }
     let t = solidcraft_theme::Tokens::get();
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::unique("fieldcraft_highest")));
-    let value = solidcraft_fieldcraft::forms::words::number(field.highest.value);
-    let text = format!("{value} {}", field.unit.as_deref().unwrap_or_default());
+    painter.circle_stroke(at, 6.0, egui::Stroke::new(2.0, t.accent));
+    let text = colours::with_unit(field, reading.value);
+    if text.is_empty() {
+        return;
+    }
     let galley = painter.layout_no_wrap(text, egui::FontId::proportional(t.font_small), t.text);
     let corner = at + egui::vec2(12.0, -galley.size().y - 6.0);
-    painter.circle_stroke(at, 6.0, egui::Stroke::new(2.0, t.accent));
     painter.rect_filled(egui::Rect::from_min_size(corner, galley.size()).expand(4.0), 4.0, t.panel);
     painter.galley(corner, galley, t.text);
 }

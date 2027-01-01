@@ -22,6 +22,8 @@ pub(super) struct View {
     pub picks: Picks,
     /// Out of the left, right, front, back, bottom and top side, as the standard views have them.
     sides: [Vec3; 6],
+    /// The value of the field shown where a face was clicked, with its unit.
+    pub here: Option<String>,
     /// FieldCraft's logo, for the panel's first line.
     pub logo: Option<egui::TextureId>,
 }
@@ -285,7 +287,8 @@ pub(super) fn view(app: &SolveApp) -> View {
     };
     let sides =
         [StandardView::Left, StandardView::Right, StandardView::Front, StandardView::Back, StandardView::Bottom, StandardView::Top].map(out_of);
-    View { picks: super::picks(app), sides, logo: crate::built_in_tools::tool_logo(app, super::ID) }
+    let here = super::clicked(app).map(|(field, reading)| super::colours::with_unit(field, reading.value));
+    View { picks: super::picks(app), sides, here, logo: crate::built_in_tools::tool_logo(app, super::ID) }
 }
 
 /// Which way the faces of the body asked about last look.
@@ -404,6 +407,7 @@ pub(super) fn add_button(ui: &mut egui::Ui, style: &fields::Style, (label, tip):
 /// Selects these faces in the view, and nothing else.
 pub(super) fn select(app: &mut SolveApp, ctx: &egui::Context, faces: &[Face]) {
     app.session.selection = faces.iter().filter_map(|face| in_view(app, face)).collect();
+    app.fieldcraft.selected.clone_from(&app.session.selection);
     ctx.request_repaint();
 }
 

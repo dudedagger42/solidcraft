@@ -162,6 +162,8 @@ fn a_solved_box_shows_its_stress_in_the_view() {
     let shown = colours_at(&h, &after, [pressed]);
     let index = mesh.triangles.iter().position(|t| mesh.normals[t[0] as usize].x > 0.9).map(|on| mesh.tri_face[on] as usize).unwrap();
     h.app.session.selection = vec![Sel::Face { body: "Bar".into(), index, point: pressed }];
+    // Not clicked there: no ring with a value is in the way.
+    h.app.fieldcraft.selected = h.app.session.selection.clone();
     let selected = picture(&mut gpu, &mut h, "2b-selected");
     assert!(apart(colours_at(&h, &selected, [pressed])[0], shown[0]) < 10, "no fill over the result");
     h.app.session.selection.clear();
@@ -445,6 +447,14 @@ fn every_open_design_has_its_own_study() {
     let setup = |h: &Harness| h.app.fieldcraft.panel.study().unwrap().setup.clone();
     let (first, colours) = (setup(&h), key(&h.app));
     assert!(colours != 0 && first.contains_key("loads"));
+    // The numbers have their unit, and a click on the part says what is there.
+    assert!(h.widget("Highest: 100.0 MPa").is_some() && h.widget("Lowest: 0 MPa").is_some());
+    let corner = *mesh.positions.iter().max_by(|a, b| a.x.total_cmp(&b.x)).unwrap();
+    h.app.session.selection = vec![Sel::Face { body: "Bar".into(), index: 0, point: corner }];
+    h.frames(2);
+    let there = colours::with_unit(&along_x(&mesh).fields[0], corner.x);
+    assert!(h.widget(&format!("Where you clicked: {there}")).is_some(), "{there}");
+    h.app.session.selection.clear();
 
     crate::documents::new_tab(&mut h.app);
     bar(&mut h);
@@ -453,6 +463,7 @@ fn every_open_design_has_its_own_study() {
     let second = setup(&h);
     assert!(!second.contains_key("loads") && !second.contains_key("supports"), "{second:?}");
     assert!(key(&h.app) == 0 && !h.app.fieldcraft.panel.busy(), "nothing is solved here");
+    assert_eq!(second["body"], "Bar", "the only one there is");
 
     crate::documents::switch(&mut h.app, 0);
     crate::workspace::enter(&mut h.app, ID).unwrap();
@@ -465,6 +476,36 @@ fn every_open_design_has_its_own_study() {
     h.app.session = solidcraft_engine::Session::new_design("Other");
     h.frames(3);
     assert!(h.app.fieldcraft.others.len() == 1 && !setup(&h).contains_key("loads"));
+}
+
+/// What was wrong with the design goes once it is another one, and a result goes with its simulation.
+#[test]
+fn old_news_does_not_stay_in_the_panel() {
+    crate::i18n::install();
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    h.app.run("solid.box", json!({"length": 100, "width": 20, "height": 20, "body_name": "Bar"})).unwrap();
+    crate::workspace::enter(&mut h.app, ID).unwrap();
+    h.frames(3);
+    let design = |h: &Harness| h.app.fieldcraft.handed.as_ref().unwrap().design.clone().unwrap();
+    h.app.fieldcraft.panel.fill(json!({"body": "Arm"}));
+    let (now, ctx) = (design(&h), h.ctx.clone());
+    h.app.fieldcraft.panel.ask_to_solve(&now, &ctx);
+    h.frames(1);
+    assert!(h.app.fieldcraft.panel.problem().is_some());
+    h.app.run("solid.box", json!({"length": 5, "width": 5, "height": 5, "corner": [0, 80, 0], "body_name": "Arm"})).unwrap();
+    h.frames(2);
+    assert_eq!(h.app.fieldcraft.panel.problem(), None);
+
+    let mesh = h.app.session.world_state().unwrap().body("Bar").unwrap().mesh();
+    let now = design(&h);
+    h.app.fieldcraft.panel.solved_as(along_x(&mesh), &now);
+    h.app.fieldcraft.panel.pick(solidcraft_fieldcraft::find("airflow").unwrap());
+    h.frames(1);
+    assert!(!h.app.fieldcraft.panel.busy(), "the stress is no result of the airflow");
+    // Air around a part has no faces to choose, and no empty group for them.
+    let tabs = (ribbon::WINDOW.tabs)(&h.app);
+    assert!(tabs.iter().flat_map(|tab| &tab.groups).all(|group| !group.buttons.is_empty()));
 }
 
 /// A result on the body with this mesh that grows along X.

@@ -77,10 +77,15 @@ fn shown(app: &SolveApp) -> Option<&Painted> {
     app.fieldcraft.painted.as_ref().filter(|_| here && !app.fieldcraft.plain && app.session.analysis.is_none())
 }
 
+/// The result the view is coloured by, and which field of it.
+pub(super) fn shown_outcome(app: &SolveApp) -> Option<(&Outcome, &FieldValues)> {
+    let painted = shown(app)?;
+    Some((&*painted.outcome, painted.outcome.fields.get(painted.field)?))
+}
+
 /// The field the view is coloured by.
 pub(super) fn shown_field(app: &SolveApp) -> Option<&FieldValues> {
-    let painted = shown(app)?;
-    painted.outcome.fields.get(painted.field)
+    shown_outcome(app).map(|(_, field)| field)
 }
 
 /// The mesh and the values to draw `body` with, when a result is shown on it.
@@ -107,6 +112,18 @@ pub(crate) fn mode(app: &SolveApp) -> Option<AnalysisMode> {
     Some(AnalysisMode::Result { low: field.lowest.value, high: field.highest.value, ramp: ramp(app) })
 }
 
+/// A value of `field` as a person reads it: next to nothing beside its largest is 0, not what rounding
+/// left of it.
+fn plain(field: &FieldValues, value: f64) -> String {
+    let largest = field.lowest.value.abs().max(field.highest.value.abs());
+    solidcraft_fieldcraft::forms::words::number(if value.abs() < 1e-5 * largest { 0.0 } else { value })
+}
+
+/// [`plain`] with its unit; empty where the field has none, as a mode's shape: its size means nothing.
+pub(super) fn with_unit(field: &FieldValues, value: f64) -> String {
+    field.unit.as_deref().map(|unit| format!("{} {unit}", plain(field, value))).unwrap_or_default()
+}
+
 /// What the colours stand for.
 pub(crate) fn legend(app: &SolveApp) -> Option<Details> {
     let painted = shown(app)?;
@@ -120,7 +137,7 @@ pub(crate) fn legend(app: &SolveApp) -> Option<Details> {
             colour: egui::Color32::from_rgb(r, g, b),
             pattern: false,
             label: String::new(),
-            value: solidcraft_fieldcraft::forms::words::number(value),
+            value: plain(field, value),
             numeric: true,
             pattern_colour: None,
         }
