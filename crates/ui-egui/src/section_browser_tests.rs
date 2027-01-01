@@ -2571,6 +2571,36 @@ fn a_dialog_on_a_section_that_has_no_id_knows_it_after_several_undos() {
     }
 }
 
+/// The twin gets a name that the dialog's section had here and has no more, as its renaming was undone, or
+/// as it was saved again under the new name, which gave it an id. Save moves the dialog's own, and the twin
+/// stays. It was refused in the first case, and the twin was saved over in the second.
+#[test]
+fn a_twin_with_a_name_the_dialogs_section_had_is_not_taken_for_it() {
+    for saved_again in [false, true] {
+        let mut h = one_of_two_alike_open(true);
+        click(&mut h, "section:rename:Cut");
+        type_into(&mut h, "Name", "Mine");
+        click(&mut h, "dialog:action:save_section");
+        let (own, twin) = if saved_again { ("Mine", "Cut") } else { ("Cut", "Mine") };
+        if saved_again {
+            type_into(&mut h, "Name", "Mine");
+            click(&mut h, "dialog:action:save_section");
+            h.frames(3);
+            assert_ne!(h.app.session.doc.saved_sections[0].id, 0, "saved again, it has an id");
+        } else {
+            h.app.run("edit.undo", json!({})).unwrap();
+            h.frames(3);
+        }
+        rename_in_browser(&mut h, "Twin", twin);
+        let before = planes_of(&h, twin);
+        set_offset(&mut h, "4 mm");
+        ok(&mut h);
+        assert_eq!(saved_names(&h), [(own.to_string(), 1), (twin.to_string(), 1)], "saved again {saved_again}");
+        assert!((planes_of(&h, own)[0].origin.z.abs() - 4.0).abs() < 1e-9, "saved again {saved_again}");
+        assert_eq!(planes_of(&h, twin), before, "saved again {saved_again}");
+    }
+}
+
 /// A section that has no id saved again in the dialog's list, which gives it one: it stays the one the
 /// dialog is on, also with that save undone. Save made a second section.
 #[test]
