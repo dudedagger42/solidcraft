@@ -582,7 +582,9 @@ pub struct ConstructionResult {
 }
 
 /// Delete curves, points, constraints (dimensions too) and sketch patterns from a sketch, by id;
-/// a sketch's wires and linked geometry too. The sketch origin cannot be deleted. One undo step.
+/// a sketch's wires and linked geometry too. A curve takes the points no other curve uses, but not
+/// one held by a Fix constraint or projected by another link: name the point to delete it too. The
+/// sketch origin cannot be deleted. One undo step.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields, transform = entities_required)]
 pub struct DeleteParams {
