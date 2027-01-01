@@ -8,7 +8,9 @@ use std::os::windows::io::AsRawHandle;
 use std::path::Path;
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, LocalFree};
-use windows_sys::Win32::Security::Authorization::{ConvertSidToStringSidW, GetNamedSecurityInfoW, SE_FILE_OBJECT};
+use windows_sys::Win32::Security::Authorization::{
+    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT,
+};
 use windows_sys::Win32::Security::Cryptography::Catalog::{
     CATALOG_INFO, CryptCATAdminAcquireContext2, CryptCATAdminCalcHashFromFileHandle2, CryptCATAdminEnumCatalogFromHash,
     CryptCATAdminReleaseCatalogContext, CryptCATAdminReleaseContext, CryptCATCatalogInfoFromContext,
@@ -23,10 +25,10 @@ use windows_sys::Win32::Security::WinTrust::{
 };
 use windows_sys::Win32::Security::{
     ACCESS_ALLOWED_ACE, ACL, ACL_SIZE_INFORMATION, AclSizeInformation, DACL_SECURITY_INFORMATION, GetAce, GetAclInformation,
-    OWNER_SECURITY_INFORMATION,
+    OWNER_SECURITY_INFORMATION, SECURITY_ATTRIBUTES,
 };
 use windows_sys::Win32::Security::{GetTokenInformation, PSECURITY_DESCRIPTOR, PSID, TOKEN_QUERY, TOKEN_USER, TokenUser};
-use windows_sys::Win32::Storage::FileSystem::{FindClose, FindFirstFileW, WIN32_FIND_DATAW};
+use windows_sys::Win32::Storage::FileSystem::{CreateDirectoryW, FindClose, FindFirstFileW, WIN32_FIND_DATAW};
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
 fn wide(path: &Path) -> Vec<u16> {
@@ -74,6 +76,27 @@ fn current_user_sid() -> Result<String, String> {
     // SAFETY: `buf` holds a TOKEN_USER filled in by GetTokenInformation; its SID points into the same buffer.
     let sid = unsafe { (*buf.as_ptr().cast::<TOKEN_USER>()).User.Sid };
     sid_string(sid)
+}
+
+/// A new folder with full access for this user, SYSTEM and Administrators, handed down to what is made in it, and
+/// nothing taken over from the parent.
+pub(crate) fn create_private(folder: &Path) -> std::io::Result<()> {
+    let user = current_user_sid().map_err(std::io::Error::other)?;
+    let rights = format!("D:P(A;OICI;FA;;;{user})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
+    let rights: Vec<u16> = rights.encode_utf16().chain(Some(0)).collect();
+    let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();
+    // SAFETY: `rights` is NUL-terminated and `descriptor` is writable; the result is freed below.
+    if unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(rights.as_ptr(), SDDL_REVISION_1, &mut descriptor, null_mut()) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let attributes = SECURITY_ATTRIBUTES { nLength: size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: descriptor, bInheritHandle: 0 };
+    let path = wide(folder);
+    // SAFETY: `path` is NUL-terminated, and `attributes` and the descriptor it names live through the call.
+    let made = unsafe { CreateDirectoryW(path.as_ptr(), &attributes) };
+    let error = std::io::Error::last_os_error();
+    // SAFETY: the descriptor came from ConvertStringSecurityDescriptorToSecurityDescriptorW, which documents LocalFree.
+    unsafe { LocalFree(descriptor) };
+    if made == 0 { Err(error) } else { Ok(()) }
 }
 
 /// SIDs that may hold write access to an add-in folder besides the current user.
@@ -466,6 +489,23 @@ mod tests {
         icacls(&addins, &["/inheritance:r", "/grant:r", &user, "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"]);
         std::fs::write(inner.join("after.txt"), "x").unwrap();
         assert_eq!(check_tree_private(&inner, &addins), Ok(()), "what was there and what came later; the folder above is not looked at");
+    }
+
+    #[test]
+    fn a_folder_made_private_takes_nothing_over_and_an_existing_one_is_left_as_it_is() {
+        let parent = tempfile::tempdir().unwrap();
+        icacls(parent.path(), &["/grant", "*S-1-1-0:(OI)(CI)F"]);
+        let made = parent.path().join("made");
+        crate::create_folder_private(&made).unwrap();
+        std::fs::create_dir(made.join("inner")).unwrap();
+        std::fs::write(made.join("inner").join("later.txt"), "x").unwrap();
+        assert_eq!(check_tree_private(&made, &made), Ok(()));
+
+        let loose = parent.path().join("loose");
+        std::fs::create_dir(&loose).unwrap();
+        crate::create_folder_private(&loose).unwrap();
+        assert!(matches!(check_folder_private(&loose, &loose), Err(Verdict::Untrusted { .. })), "it was there before: refused, not repaired");
+        assert!(crate::create_folder_private(&parent.path().join("missing").join("made")).is_err(), "no parent");
     }
 
     #[test]

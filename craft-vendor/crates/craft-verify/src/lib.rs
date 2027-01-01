@@ -280,6 +280,16 @@ pub fn check_folder_private(folder: &Path, root: &Path) -> Result<(), Verdict> {
     }
 }
 
+/// Creates `folder` (its parent must exist) so that only this user and the system's own accounts can use it, whatever
+/// the parent would hand down: Unix mode 0700, Windows a protected DACL. The folder never exists with other rights.
+/// One that is already there is left as it is; [`check_folder_private`] decides about it.
+pub fn create_folder_private(folder: &Path) -> io::Result<()> {
+    match sys::create_private(folder) {
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        made => made,
+    }
+}
+
 /// [`check_folder_private`] plus everything inside `folder`: every subdirectory and file must be changeable only by
 /// the user and the system's own accounts (Unix: owner and no group/other write; Windows: the DACLs of the
 /// directories and of the files themselves), and nothing may be a symbolic link or junction.

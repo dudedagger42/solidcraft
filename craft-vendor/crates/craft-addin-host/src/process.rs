@@ -186,16 +186,17 @@ fn held_program(_held: &[craft_verify::OpenedFile], _exe: &Path) -> Option<(Path
     None
 }
 
-/// `<base>/<id>`, created for this user only (Unix mode 0700) and then checked: no link at it or
-/// above it, and nobody else able to change it (Windows: the DACL it inherits from `base` is
-/// checked, so a loose parent fails closed). Other users never read an add-in's logs or tokens.
+/// `<base>/<id>`. What is missing of the two is created for this user only, whatever the folder
+/// above hands down; then both are checked: no link, and nobody else able to change them. A folder
+/// that was there before is never changed, so a loose one fails closed. Other users never read an
+/// add-in's logs or tokens.
 fn private_data_dir(base: &Path, id: &str) -> std::io::Result<PathBuf> {
     let own = base.join(id);
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder.create(&own)?;
+    if let Some(above) = base.parent() {
+        std::fs::create_dir_all(above)?;
+    }
+    craft_verify::create_folder_private(base)?;
+    craft_verify::create_folder_private(&own)?;
     craft_verify::check_folder_private(&own, base).map_err(|v| std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("{v:?}")))?;
     Ok(own)
 }

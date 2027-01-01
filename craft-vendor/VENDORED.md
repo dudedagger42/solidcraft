@@ -62,3 +62,5 @@ lacks, set the rev above, then run the tests above and build SolidCraft with `--
   an unbounded channel; the reader stops reading while it is full. An add-in's own output is kept in pieces of 16 KiB.
 - `craft-addin-host/src/trust.rs`, `craft-verify/src/windows.rs`: a folder that others can change is refused with what to
   do about it, and the usual Windows groups are named.
+- `craft-verify`: `create_folder_private`; `craft-addin-host/src/process.rs` makes an add-in's data folder and the folder
+  above it with it, so what the settings folder hands down no longer decides whether the add-in starts.

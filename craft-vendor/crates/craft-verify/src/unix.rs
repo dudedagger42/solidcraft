@@ -10,6 +10,11 @@ fn euid() -> u32 {
     unsafe { libc::geteuid() }
 }
 
+pub(crate) fn create_private(folder: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new().mode(0o700).create(folder)
+}
+
 /// A file or directory only this user (or root) can change.
 pub(crate) fn check_path_private(path: &Path) -> Result<(), String> {
     let meta = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
