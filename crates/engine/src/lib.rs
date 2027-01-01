@@ -2009,6 +2009,9 @@ pub struct Session {
     redo_watch: Option<RedoWatch>,
     /// The feature whose constructor is running in a timeline.redefine trial.
     redefining: Option<u64>,
+    /// What the last copied component's features, components and bodies became, for a command that
+    /// goes on with the copy. Taken by it; never saved.
+    copied_as: Option<Box<solidcraft_doc::config::ConfigCloneMaps>>,
     /// A blend constructor running inside timeline.redefine only makes its feature: the trial
     /// builds the edited feature itself at its own place right after, so building the
     /// constructor's temporary copy too would build the same round twice.
@@ -3707,6 +3710,7 @@ impl Session {
             redo: Vec::new(),
             redo_watch: None,
             redefining: None,
+            copied_as: None,
             construct_only: false,
             keep_failed_features: false,
             active_sketch: None,
@@ -8990,6 +8994,7 @@ impl Session {
             redo: Vec::new(),
             redo_watch: Some(redo_watch),
             redefining: None,
+            copied_as: None,
             construct_only: false,
             keep_failed_features: self.keep_failed_features,
             active_sketch: self.active_sketch,
@@ -9319,6 +9324,7 @@ impl Session {
             redo: Vec::new(),
             redo_watch: None,
             redefining: None,
+            copied_as: None,
             construct_only: false,
             keep_failed_features: false,
             active_sketch: None,

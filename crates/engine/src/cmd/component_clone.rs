@@ -745,8 +745,10 @@ pub(super) fn paste(
         before.marker = None;
         origin.doc = &before;
     }
-    let (scratch, out) = build(s, &origin, component, source_occurrence, transform, parent, None, params)?;
+    let to = Destination::New { parent, parent_path: None };
+    let (scratch, out, copied) = build_to_retried(s, &origin, component, source_occurrence, transform, to, params)?;
     s.accept_computed(scratch)?;
+    s.copied_as = Some(Box::new(copied.config_maps));
     Ok(out)
 }
 

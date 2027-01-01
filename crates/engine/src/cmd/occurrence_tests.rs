@@ -2284,7 +2284,7 @@ fn editing_combine_consumes_only_the_original_tool_placement() {
     }
 }
 
-/// A join that uses up one of two placements of a part makes that placement independent. What was
+/// #46438: a join that uses up one of two placements of a part makes that placement independent. What was
 /// made on it before stays: a 2 x 4 x 4 pin on a sketch on the post's top, the same pin on a plane
 /// 5 above that top, and a mirrored copy of the post. The post is 5 x 20 x 30 and stands on a
 /// 40 x 20 x 5 base, its second placement 35 along x. After the join the base holds the post that was
@@ -2352,6 +2352,70 @@ fn what_was_made_on_a_placement_stays_when_a_join_makes_it_independent() {
             check(&reopened, "opened again");
         }
     }
+}
+
+/// #46438: the pin made on the post's top goes on following the post that the join used: its copy made 10
+/// higher lifts the pin by 10, and the part, as its other placement shows it, doesn't touch the pin. Undo
+/// brings back the design from before the join.
+#[test]
+fn a_sketch_that_went_over_to_the_copy_follows_the_copy_alone() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length":40,"width":20,"height":5,"body_name":"Base"}));
+    let (post, _) = created(&mut s, "Post");
+    let part = run(&mut s, "solid.box", json!({"length":5,"width":20,"height":30,"corner":[0,0,5],"operation":"new","body_name":"Post"}))["feature"]
+        .as_u64()
+        .unwrap();
+    run(&mut s, "component.activate", json!({"component":"root"}));
+    run(&mut s, "occurrence.copy", json!({"component":"Post","translate":[35,0,0]}));
+    run(&mut s, "sketch.create", json!({"plane":{"face":[2.5,10,35]}}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0":[-1,-2],"p1":[1,2]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"distance":4,"operation":"new_body","body_name":"Pin"}));
+    let pin = |s: &Session| solidcraft_kernel::measure(&s.model.state().body("Pin").unwrap().body).unwrap().centroid.z;
+    near(&json!(pin(&s)), 37.0);
+    let before = s.doc.to_json();
+    run(&mut s, "solid.combine", json!({"target":"Base","tools":["Post"],"operation":"join","keep_tools":false}));
+    near(&json!(pin(&s)), 37.0);
+    let height = |s: &Session, id: u64| s.doc.feature(id).unwrap().param_names[2].clone();
+    let copy = s
+        .doc
+        .features
+        .iter()
+        .find(|f| f.id != part && f.component != 0 && f.component != post && matches!(f.kind, solidcraft_doc::FeatureKind::Box { .. }))
+        .unwrap()
+        .id;
+    let (part_height, copy_height) = (height(&s, part), height(&s, copy));
+    run(&mut s, "parameters.change", json!({"name":part_height,"expression":"20 mm"}));
+    near(&json!(pin(&s)), 37.0);
+    run(&mut s, "parameters.change", json!({"name":copy_height,"expression":"40 mm"}));
+    near(&json!(pin(&s)), 47.0);
+    for _ in 0..3 {
+        run(&mut s, "edit.undo", json!({}));
+    }
+    assert_eq!(s.doc.to_json(), before);
+}
+
+/// #46438: a sketch on a part inside the placement can't go over to the copy. The join is refused, names
+/// the sketch, and the design stays as it was.
+#[test]
+fn a_join_that_would_take_a_placement_from_under_a_sketch_is_refused() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length":40,"width":20,"height":5,"body_name":"Base"}));
+    created(&mut s, "Post");
+    run(&mut s, "solid.box", json!({"length":5,"width":20,"height":30,"corner":[0,0,5],"operation":"new","body_name":"Post"}));
+    created(&mut s, "Cap");
+    run(&mut s, "solid.box", json!({"length":5,"width":20,"height":2,"corner":[0,0,50],"operation":"new","body_name":"Cap"}));
+    run(&mut s, "component.activate", json!({"component":"root"}));
+    run(&mut s, "occurrence.copy", json!({"component":"Post","translate":[35,0,0]}));
+    run(&mut s, "sketch.create", json!({"plane":{"face":[2.5,10,52]}}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0":[-1,-2],"p1":[1,2]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"distance":4,"operation":"new_body","body_name":"Pin"}));
+    let (before, bodies) = (s.doc.to_json(), s.model.state().bodies.len());
+    let error = s.execute("solid.combine", &json!({"target":"Base","tools":["Post"],"operation":"join","keep_tools":false})).unwrap_err().to_string();
+    assert!(error.contains("`Sketch1` is attached to this placement of `Post`"), "{error}");
+    assert_eq!(s.doc.to_json(), before);
+    assert_eq!(s.model.state().bodies.len(), bodies);
 }
 
 /// #20040: a combine with tools from several placements of one component cuts at each of them,
