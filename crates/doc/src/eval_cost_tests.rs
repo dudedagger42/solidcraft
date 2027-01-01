@@ -8028,12 +8028,12 @@ fn a_hole_classifies_the_faces_it_reads_not_every_face_of_the_design() {
 /// The direction as it was found before #46266: every face of the model measured, nearest first.
 fn hole_direction_by_every_face(st: &ModelState, p: Vec3, scope: &[String]) -> Option<Vec3> {
     let size = st.bodies.iter().map(|b| b.body.size()).fold(1.0, f64::max);
+    if let Some(nearest) = super::hole_faces_near(st, p, size * 1e-4, size * 1e-4, scope).first() {
+        return Some(-super::face_through(st, p, *nearest).1);
+    }
     let near = super::hole_faces_near(st, p, f64::INFINITY, size * 1e-4, scope);
     let faces: Vec<_> = near.iter().map(|c| super::face_through(st, p, *c)).collect();
     let first = faces.first()?;
-    if first.0 <= size * 1e-4 {
-        return Some(-first.1);
-    }
     let reach = st.bodies.iter().map(crate::appearance::pick_tolerance).fold(super::CURVED_FACE_BAND, f64::max);
     let through = faces.iter().find(|(d, _, off, curved)| off.is_some_and(|o| o <= size * 1e-4) && (!*curved || *d <= reach));
     through.or(Some(first).filter(|f| f.0 <= reach)).map(|f| -f.1)
@@ -8112,6 +8112,45 @@ fn a_hole_a_hair_off_a_round_wall_measures_few_faces_and_drills_the_same_way() {
             let p = Vec3::new(r * 0.3_f64.det_cos(), r * 0.3_f64.det_sin(), z);
             assert_eq!(super::hole_direction_at(&st, p, &[]), hole_direction_by_every_face(&st, p, &[]), "at {p:?}");
         }
+    }
+}
+
+/// #46266: midway between two bodies the face of the first one answers, and a face exactly as far as a
+/// hole may be from one still counts, also where a body's box rounds to a hair short of the point: the
+/// lower side of the first box here is 0.2, which less 0.16 is a little over the 0.04 of the point.
+#[test]
+fn a_hole_midway_between_two_bodies_goes_by_the_first_of_them() {
+    let built = |boxes: &[(f64, &str)]| {
+        let mut doc = Document::new("hole in a gap");
+        for &(z, height) in boxes {
+            let kind = FeatureKind::Box {
+                corner: point_expr(Vec3::new(0.0, 0.0, z)),
+                length: "9".into(),
+                width: "12".into(),
+                height: height.into(),
+                operation: Operation::NewBody,
+                centred: false,
+                turn: None,
+            };
+            doc.add_feature(kind, None).unwrap();
+        }
+        let mut model = Model::new();
+        model.evaluate(&doc);
+        model.state()
+    };
+    let (up, down) = (Vec3::new(0.0, 0.0, 1.0), Vec3::new(0.0, 0.0, -1.0));
+    for (boxes, z, want) in [
+        (vec![(0.2, "20"), (-0.5, "0.38")], 0.04, up),
+        (vec![(0.0, "20"), (-1.0, "0.5")], -0.25, up),
+        (vec![(1.0, "20")], -0.250001, up),
+        (vec![(-0.5, "0.38"), (0.3, "20")], 0.0, down),
+    ] {
+        let st = built(&boxes);
+        assert_eq!(st.bodies.len(), boxes.len());
+        let p = Vec3::new(4.5, 6.0, z);
+        let dir = super::hole_direction_at(&st, p, &[]);
+        assert_eq!(dir, hole_direction_by_every_face(&st, p, &[]), "{boxes:?}: as by every face");
+        assert!(dir.is_some_and(|dir| (dir - want).len() < 1e-9), "{boxes:?}: {dir:?}");
     }
 }
 
