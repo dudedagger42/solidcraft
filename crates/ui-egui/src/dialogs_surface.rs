@@ -2671,6 +2671,7 @@ pub(crate) fn extra_on_body(s: &solidcraft_engine::Session, extra: &Map<String, 
     let Some(shown) = out.remove(SHOWN_ON) else { return out };
     if let (Some(on), Some(now)) = (kept_frame(&shown), body.and_then(|body| found_frame(s, body)))
         && !turned_alike(&on, &now)
+        && out.is_empty()
     {
         for (key, v) in shown.get("values").and_then(Value::as_object).into_iter().flatten() {
             if let (Some(shown), Some(saved)) = (v.get(0), v.get(1))
