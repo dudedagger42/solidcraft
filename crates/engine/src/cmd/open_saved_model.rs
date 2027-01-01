@@ -3234,7 +3234,8 @@ enum Shown {
     Saved,
     /// The names of its pieces: it was saved while its checks ran, so no body is kept from it.
     Unchecked,
-    /// Its bodies: an earlier build kept it here, and may have had to guess the names.
+    /// Its bodies: an earlier build kept it here, or this one made it, and may have had to guess the
+    /// names.
     Kept,
 }
 
@@ -3483,6 +3484,23 @@ impl Recheck {
     /// The model that says how the design's pieces were named, for a rebuild started in this one's place.
     pub(crate) fn names(&self) -> Option<Arc<SavedModel>> {
         self.names.clone()
+    }
+
+    /// This rebuild, not started yet, of a design that shows bodies this build made: they are no
+    /// record of how the pieces were named.
+    pub(crate) fn of_own_bodies(self: Arc<Self>) -> Arc<Self> {
+        self.telling(Vec::new(), Shown::Kept)
+    }
+
+    /// A rebuild of `doc` in the place of `before`, whose design showed what this one's does: with the
+    /// model that says how the pieces were named, and no body kept from it.
+    pub(crate) fn start_after_one(
+        before: &Recheck,
+        doc: Arc<Document>,
+        shown: Arc<ModelState>,
+        validation: solidcraft_kernel::Validation,
+    ) -> Option<Arc<Recheck>> {
+        Recheck::start_named(doc, before.names.clone(), shown, validation).map(|again| again.telling(Vec::new(), before.shown))
     }
 
     /// The saved model and opened design this rebuild compares against, when it can settle doubled
@@ -3886,7 +3904,7 @@ impl Session {
         }
         let Some(shared) = self.recheck.clone() else { return false };
         let recheck = if edited(&shared.doc, &self.doc) {
-            let Some(again) = Recheck::start_named(self.doc.clone(), shared.names(), self.model.state(), self.validation()) else {
+            let Some(again) = Recheck::start_after_one(&shared, self.doc.clone(), self.model.state(), self.validation()) else {
                 return false;
             };
             again
@@ -3934,6 +3952,13 @@ impl Session {
     fn settle_recheck_waiting(&mut self, wait: Wait) -> Vec<String> {
         // What the rebuild settles is no change of the user's: rows checked before stay checked.
         self.keeping_row_checks(false, |s| Ok(s.take_recheck(wait))).unwrap_or_default()
+    }
+
+    /// Whether the timeline is rolled back, and the model a save would keep ([`Session::model_not_rebuilt`])
+    /// is not the one the design opened with: it lacks the bodies of the steps past the marker.
+    pub(super) fn rolled_back_unrebuilt(&self) -> bool {
+        self.doc.marker.is_some_and(|marker| marker < self.doc.features.len())
+            && self.recheck.as_ref().is_some_and(|recheck| recheck.saved.is_none() || edited(&recheck.doc, &self.doc))
     }
 
     /// The model a save keeps of `design`, this design as it is saved, while its rebuild has not

@@ -4528,10 +4528,11 @@ fn write_bytes(
     );
     // The file has the other build's model where the design was saved before its rebuild ended. Plain
     // JSON has none, an open never takes a signed file's, and one may be left out (a sketch is open,
-    // which can hide every body) or not fit: the only bodies that say how the design was are the
-    // window's then, and it is not saved yet.
-    let bodies = s.active_sketch.is_some() || !s.model.state().bodies.is_empty();
-    let incomplete = still_rebuilt && bodies && !reader.as_ref().is_some_and(|r| r.has_model_cache() && !r.has_provenance());
+    // which can hide every body) or not fit; and with the timeline rolled back since, the model lacks
+    // the steps past the marker. The only bodies that say how the design was are the window's then,
+    // and it is not saved yet.
+    let whole = reader.as_ref().is_some_and(|r| r.has_model_cache() && !r.has_provenance()) && !s.rolled_back_unrebuilt();
+    let incomplete = still_rebuilt && !whole;
     let cache_not_saved = if incomplete {
         Some(cache_not_saved_because("the design was still being rebuilt in this version (save again once it ends to keep its bodies)"))
     } else if still_rebuilt {
@@ -5318,7 +5319,7 @@ impl Session {
         if self.recheck.is_none()
             && let Some(recheck) = done.recheck.as_ref().filter(|_| super::piece_names::unsettled(&self.doc))
         {
-            self.recheck = super::open_saved_model::Recheck::start_named(self.doc.clone(), recheck.names(), self.model.state(), self.validation());
+            self.recheck = super::open_saved_model::Recheck::start_after_one(recheck, self.doc.clone(), self.model.state(), self.validation());
         }
     }
 
@@ -13952,6 +13953,29 @@ Shape { geometry Box { size 2 2 2 } }",
             assert_eq!(std::fs::read(solidcraft_io::safe_write::backup_path(std::path::Path::new(&path))).unwrap(), first);
         }
         opened.stop_recheck();
+    }
+
+    /// #46033: with the timeline rolled back since the design opened, no body shown or only those of the
+    /// first steps, a save that did not wait can't have the others' bodies: the design stays unsaved
+    /// and the backup keeps them.
+    #[test]
+    fn a_save_rolled_back_during_the_rebuild_is_not_a_whole_save() {
+        let dir = tempfile::tempdir().unwrap();
+        for position in [0, 1] {
+            let mut opened = opened_with_a_rebuild_that_never_ends(dir.path());
+            let path = opened.path.clone().unwrap();
+            let first = std::fs::read(&path).unwrap();
+            opened.execute("timeline.rollback", &json!({"position": position})).unwrap();
+            for _ in 0..2 {
+                let (copy, reply, _) = saved_beside(&opened, ("file.save", json!({})), Default::default());
+                let reply = reply.unwrap();
+                assert!(reply["cache_not_saved"].as_str().is_some_and(|said| said.contains("still being rebuilt")), "{position}: {reply}");
+                opened.adopt_save(&copy);
+                assert!(opened.is_dirty(), "{position}");
+                assert_eq!(std::fs::read(solidcraft_io::safe_write::backup_path(std::path::Path::new(&path))).unwrap(), first, "{position}");
+            }
+            opened.stop_recheck();
+        }
     }
 
     /// #46033: a design saved while its checks ran, edited so that its rebuild starts again, and saved
