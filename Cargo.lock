@@ -2750,7 +2750,7 @@ checksum = "28dea519a9695b9977216879a3ebfddf92f1c08c05d984f8996aecd6ecdc811d"
 [[package]]
 name = "fieldcraft-decks"
 version = "0.11.0"
-source = "git+https://github.com/dudedagger42/fieldcraft?rev=27682336a611095e57acbbc156956d0cf8dc278b#27682336a611095e57acbbc156956d0cf8dc278b"
+source = "git+https://github.com/dudedagger42/fieldcraft?rev=10a40a6d54da4345fab1fde731673c9f41fbc5d6#10a40a6d54da4345fab1fde731673c9f41fbc5d6"
 dependencies = [
  "fieldcraft-model",
  "libm",
@@ -2760,7 +2760,7 @@ dependencies = [
 [[package]]
 name = "fieldcraft-engine"
 version = "0.11.0"
-source = "git+https://github.com/dudedagger42/fieldcraft?rev=27682336a611095e57acbbc156956d0cf8dc278b#27682336a611095e57acbbc156956d0cf8dc278b"
+source = "git+https://github.com/dudedagger42/fieldcraft?rev=10a40a6d54da4345fab1fde731673c9f41fbc5d6#10a40a6d54da4345fab1fde731673c9f41fbc5d6"
 dependencies = [
  "fieldcraft-decks",
  "fieldcraft-explicit",
@@ -2789,7 +2789,7 @@ dependencies = [
 [[package]]
 name = "fieldcraft-explicit"
 version = "0.11.0"
-source = "git+https://github.com/dudedagger42/fieldcraft?rev=27682336a611095e57acbbc156956d0cf8dc278b#27682336a611095e57acbbc156956d0cf8dc278b"
+source = "git+https://github.com/dudedagger42/fieldcraft?rev=10a40a6d54da4345fab1fde731673c9f41fbc5d6#10a40a6d54da4345fab1fde731673c9f41fbc5d6"
 dependencies = [
  "fieldcraft-fem",
  "fieldcraft-model",
@@ -2802,7 +2802,7 @@ dependencies = [
 [[package]]
 name = "fieldcraft-fcm"
 version = "0.11.0"
-source = "git+https://github.com/dudedagger42/fieldcraft?rev=27682336a611095e57acbbc156956d0cf8dc278b#27682336a611095e57acbbc156956d0cf8dc278b"
+source = "git+https://github.com/dudedagger42/fieldcraft?rev=10a40a6d54da4345fab1fde731673c9f41fbc5d6#10a40a6d54da4345fab1fde731673c9f41fbc5d6"
 dependencies = [
  "fieldcraft-fem",
  "fieldcraft-mesh",
@@ -2816,7 +2816,7 @@ dependencies = [
 [[package]]
 name = "fieldcraft-fcm-step"
 version = "0.11.0"
-source = "git+https://github.com/dudedagger42/fieldcraft?rev=27682336a611095e57acbbc156956d0cf8dc278b#27682336a611095e57acbbc156956d0cf8dc278b"
+source = "git+https://github.com/dudedagger42/fieldcraft?rev=10a40a6d54da4345fab1fde731673c9f41fbc5d6#10a40a6d54da4345fab1fde731673c9f41fbc5d6"
 dependencies = [
  "fieldcraft-fcm",
  "fieldcraft-fem",
@@ -2830,7 +2830,7 @@ dependencies = [
 [[package]]
 name = "fieldcraft-fem"
 version = "0.11.0"
-source = "git+https://github.com/dudedagger42/fieldcraft?rev=27682336a611095e57acbbc156956d0cf8dc278b#27682336a611095e57acbbc156956d0cf8dc278b"
+source = "git+https://github.com/dudedagger42/fieldcraft?rev=10a40a6d54da4345fab1fde731673c9f41fbc5d6#10a40a6d54da4345fab1fde731673c9f41fbc5d6"
 dependencies = [
  "fieldcraft-model",
  "libm",
@@ -2842,7 +2842,7 @@ dependencies = [
 [[package]]
 name = "fieldcraft-forms"
 version = "0.11.0"
-source = "git+https://github.com/dudedagger42/fieldcraft?rev=27682336a611095e57acbbc156956d0cf8dc278b#27682336a611095e57acbbc156956d0cf8dc278b"
+source = "git+https://github.com/dudedagger42/fieldcraft?rev=10a40a6d54da4345fab1fde731673c9f41fbc5d6#10a40a6d54da4345fab1fde731673c9f41fbc5d6"
 dependencies = [
  "egui",
  "fieldcraft-engine",
@@ -2856,7 +2856,7 @@ dependencies = [
 [[package]]
 name = "fieldcraft-fv"
 version = "0.11.0"
-source = "git+https://github.com/dudedagger42/fieldcraft?rev=27682336a611095e57acbbc156956d0cf8dc278b#27682336a611095e57acbbc156956d0cf8dc278b"
+source = "git+https://github.com/dudedagger42/fieldcraft?rev=10a40a6d54da4345fab1fde731673c9f41fbc5d6#10a40a6d54da4345fab1fde731673c9f41fbc5d6"
 dependencies = [
  "fieldcraft-mesh",
  "fieldcraft-model",
@@ -2870,7 +2870,7 @@ dependencies = [
 [[package]]
 name = "fieldcraft-geometry"
 version = "0.11.0"
-source = "git+https://github.com/dudedagger42/fieldcraft?rev=27682336a611095e57acbbc156956d0cf8dc278b#27682336a611095e57acbbc156956d0cf8dc278b"
+source = "git+https://github.com/dudedagger42/fieldcraft?rev=10a40a6d54da4345fab1fde731673c9f41fbc5d6#10a40a6d54da4345fab1fde731673c9f41fbc5d6"
 dependencies = [
  "fieldcraft-model",
  "libm",
@@ -2891,7 +2891,7 @@ dependencies = [
 [[package]]
 name = "fieldcraft-io"
 version = "0.11.0"
-source = "git+https://github.com/dudedagger42/fieldcraft?rev=27682336a611095e57acbbc156956d0cf8dc278b#27682336a611095e57acbbc156956d0cf8dc278b"
+source = "git+https://github.com/dudedagger42/fieldcraft?rev=10a40a6d54da4345fab1fde731673c9f41fbc5d6#10a40a6d54da4345fab1fde731673c9f41fbc5d6"
 dependencies = [
  "base64 0.23.1",
  "fieldcraft-explicit",
@@ -2916,7 +2916,7 @@ dependencies = [
 [[package]]
 name = "fieldcraft-lbm"
 version = "0.11.0"
-source = "git+https://github.com/dudedagger42/fieldcraft?rev=27682336a611095e57acbbc156956d0cf8dc278b#27682336a611095e57acbbc156956d0cf8dc278b"
+source = "git+https://github.com/dudedagger42/fieldcraft?rev=10a40a6d54da4345fab1fde731673c9f41fbc5d6#10a40a6d54da4345fab1fde731673c9f41fbc5d6"
 dependencies = [
  "fieldcraft-mesh",
  "fieldcraft-model",
@@ -2929,11 +2929,12 @@ dependencies = [
 [[package]]
 name = "fieldcraft-library"
 version = "0.11.0"
-source = "git+https://github.com/dudedagger42/fieldcraft?rev=27682336a611095e57acbbc156956d0cf8dc278b#27682336a611095e57acbbc156956d0cf8dc278b"
+source = "git+https://github.com/dudedagger42/fieldcraft?rev=10a40a6d54da4345fab1fde731673c9f41fbc5d6#10a40a6d54da4345fab1fde731673c9f41fbc5d6"
 dependencies = [
  "fieldcraft-engine",
  "fieldcraft-forms",
  "fieldcraft-geometry",
+ "fieldcraft-lbm",
  "fieldcraft-model",
  "fieldcraft-render",
 ]
@@ -2941,7 +2942,7 @@ dependencies = [
 [[package]]
 name = "fieldcraft-mesh"
 version = "0.11.0"
-source = "git+https://github.com/dudedagger42/fieldcraft?rev=27682336a611095e57acbbc156956d0cf8dc278b#27682336a611095e57acbbc156956d0cf8dc278b"
+source = "git+https://github.com/dudedagger42/fieldcraft?rev=10a40a6d54da4345fab1fde731673c9f41fbc5d6#10a40a6d54da4345fab1fde731673c9f41fbc5d6"
 dependencies = [
  "fieldcraft-model",
  "fieldcraft-parallel",
@@ -2952,7 +2953,7 @@ dependencies = [
 [[package]]
 name = "fieldcraft-model"
 version = "0.11.0"
-source = "git+https://github.com/dudedagger42/fieldcraft?rev=27682336a611095e57acbbc156956d0cf8dc278b#27682336a611095e57acbbc156956d0cf8dc278b"
+source = "git+https://github.com/dudedagger42/fieldcraft?rev=10a40a6d54da4345fab1fde731673c9f41fbc5d6#10a40a6d54da4345fab1fde731673c9f41fbc5d6"
 dependencies = [
  "libm",
  "serde",
@@ -2963,7 +2964,7 @@ dependencies = [
 [[package]]
 name = "fieldcraft-parallel"
 version = "0.11.0"
-source = "git+https://github.com/dudedagger42/fieldcraft?rev=27682336a611095e57acbbc156956d0cf8dc278b#27682336a611095e57acbbc156956d0cf8dc278b"
+source = "git+https://github.com/dudedagger42/fieldcraft?rev=10a40a6d54da4345fab1fde731673c9f41fbc5d6#10a40a6d54da4345fab1fde731673c9f41fbc5d6"
 dependencies = [
  "rayon",
 ]
@@ -2971,7 +2972,7 @@ dependencies = [
 [[package]]
 name = "fieldcraft-render"
 version = "0.11.0"
-source = "git+https://github.com/dudedagger42/fieldcraft?rev=27682336a611095e57acbbc156956d0cf8dc278b#27682336a611095e57acbbc156956d0cf8dc278b"
+source = "git+https://github.com/dudedagger42/fieldcraft?rev=10a40a6d54da4345fab1fde731673c9f41fbc5d6#10a40a6d54da4345fab1fde731673c9f41fbc5d6"
 dependencies = [
  "fieldcraft-model",
  "png",
@@ -2981,7 +2982,7 @@ dependencies = [
 [[package]]
 name = "fieldcraft-solver"
 version = "0.11.0"
-source = "git+https://github.com/dudedagger42/fieldcraft?rev=27682336a611095e57acbbc156956d0cf8dc278b#27682336a611095e57acbbc156956d0cf8dc278b"
+source = "git+https://github.com/dudedagger42/fieldcraft?rev=10a40a6d54da4345fab1fde731673c9f41fbc5d6#10a40a6d54da4345fab1fde731673c9f41fbc5d6"
 dependencies = [
  "fieldcraft-fem",
  "fieldcraft-mesh",
@@ -2996,7 +2997,7 @@ dependencies = [
 [[package]]
 name = "fieldcraft-spacemouse"
 version = "0.11.0"
-source = "git+https://github.com/dudedagger42/fieldcraft?rev=27682336a611095e57acbbc156956d0cf8dc278b#27682336a611095e57acbbc156956d0cf8dc278b"
+source = "git+https://github.com/dudedagger42/fieldcraft?rev=10a40a6d54da4345fab1fde731673c9f41fbc5d6#10a40a6d54da4345fab1fde731673c9f41fbc5d6"
 dependencies = [
  "serde",
 ]
