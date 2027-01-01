@@ -422,7 +422,7 @@ fn spki_sha256(context: *const CERT_CONTEXT) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::check_folder_private;
+    use crate::{check_folder_private, check_tree_private};
     use std::process::Command;
 
     fn icacls(dir: &Path, args: &[&str]) {
@@ -446,6 +446,26 @@ mod tests {
         icacls(root.path(), &["/grant", "*S-1-5-11:(OI)(CI)M"]);
         assert!(matches!(check_folder_private(&inner, root.path()), Err(Verdict::Untrusted { .. })), "Authenticated Users with modify on the root");
         icacls(root.path(), &["/remove", "*S-1-5-11"]);
+    }
+
+    /// Packaged apps give their own capability full access to the folders they keep, and folders made
+    /// in those inherit it: refused, until the folder has permissions of its own.
+    #[test]
+    fn a_folder_that_inherits_an_app_capability_is_refused_until_it_is_made_private() {
+        const APP: &str = "S-1-15-3-1111111111-2222222222-3333333333-1234567890-1234567891-1234567892-1234567893";
+        let parent = tempfile::tempdir().unwrap();
+        icacls(parent.path(), &["/grant", &format!("*{APP}:(OI)(CI)F")]);
+        let addins = parent.path().join("addins");
+        let inner = addins.join("trial");
+        std::fs::create_dir_all(&inner).unwrap();
+        std::fs::write(inner.join("before.txt"), "x").unwrap();
+        let Err(Verdict::Untrusted { reason }) = check_tree_private(&inner, &addins) else { panic!("the inherited entry must be refused") };
+        assert!(reason.contains(APP), "{reason}");
+
+        let user = format!("*{}:(OI)(CI)F", current_user_sid().unwrap());
+        icacls(&addins, &["/inheritance:r", "/grant:r", &user, "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"]);
+        std::fs::write(inner.join("after.txt"), "x").unwrap();
+        assert_eq!(check_tree_private(&inner, &addins), Ok(()), "what was there and what came later; the folder above is not looked at");
     }
 
     #[test]
