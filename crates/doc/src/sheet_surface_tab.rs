@@ -190,7 +190,7 @@ impl SurfaceSheet {
                 continue;
             }
             let mut part = solidcraft_kernel::planar_regions_boolean(std::slice::from_ref(&r), added, BoolOp::Intersect, CLOSE)?;
-            ends_met(&mut part);
+            ends_met(&mut part[..0]);
             covered.extend(part);
         }
         let whole = crate::sheet_surface::planar_union(crate::sheet_surface::Regions::unknown(covered.clone()), &mut FlatWork::new())?.geometry;
