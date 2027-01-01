@@ -133,7 +133,10 @@ pub fn ruled_surface_noted(body: &Body, at: &[Vec3], r: &Ruled, handles: &[Optio
 /// [`KernelError::Stopped`] when the work is stopped; no other failure of the check is one of the
 /// surface's.
 fn strips_cross(sheet: &Body) -> Result<Option<Vec3>> {
-    let Some(form) = sheet.ops_body().filter(|_| sheet.face_count() > 1) else { return Ok(None) };
+    if sheet.face_count() < 2 {
+        return Ok(None);
+    }
+    let Some(form) = sheet.ops_body() else { return Ok(None) };
     let (ops, order) = &*form;
     let faces: Vec<usize> = (0..sheet.face_count()).collect();
     match ops.faces_through_others(order, &faces).map_err(|e| ops_failure("crossing faces", e)) {
@@ -638,11 +641,14 @@ fn planned(body: &Body, at: &[Vec3], r: &Ruled, handles: &[Option<Vec<Vec3>>], f
     // one going down from a step and one going up, the closest normal counts.
     //
     // With `walls`, what runs on smoothly is settled first, then the walls alike round the corners, and
-    // only then the closest normal, an edge at a time: so the pieces of one edge keep one face, whichever
-    // edge the chain starts at. The faces closest in normal alone go along the chain as it runs.
+    // only then the closest normal, an edge at a time and the closest first: so the pieces of one edge keep
+    // one face, and a flat top taken on one side of the picked wall does not run on round the chain to an
+    // edge on the other side whose own wall is closer. Without `walls`, the faces closest in normal go
+    // along the chain as it runs.
+    let closer = |a: (u8, f64), b: (u8, f64)| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1));
     for _ in 0..n {
         let mut changed = false;
-        let mut found: Vec<(usize, usize, u8)> = Vec::new();
+        let mut found: Vec<(usize, usize, (u8, f64))> = Vec::new();
         for j in 0..n {
             if chosen.get(j).copied().flatten().is_some() {
                 continue;
@@ -677,20 +683,20 @@ fn planned(body: &Body, at: &[Vec3], r: &Ruled, handles: &[Option<Vec<Vec3>>], f
                     let dot = nn.dot(want);
                     (if dot > smooth { 2 } else { u8::from(alike(k, nn)) }, dot)
                 };
-                let best = (0..list.len()).map(|k| (k, key(k))).max_by(|(_, a), (_, b)| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)))?;
-                Some((best.0, best.1.0))
+                (0..list.len()).map(|k| (k, key(k))).max_by(|(_, a), (_, b)| closer(*a, *b))
             });
             let Some(first) = picks.next() else { continue };
             if walls {
-                let (k, rank) = picks.next().filter(|second| second.1 > first.1).unwrap_or(first);
+                let (k, rank) = picks.next().filter(|second| closer(second.1, first.1).is_gt()).unwrap_or(first);
                 found.push((j, k, rank));
             } else if let Some(slot) = chosen.get_mut(j) {
                 *slot = Some(first.0);
                 changed = true;
             }
         }
-        let best = found.iter().map(|f| f.2).max();
-        let settled = found.iter().filter(|f| Some(f.2) == best).take(if best == Some(0) { 1 } else { n });
+        // Of the closest normals the best, the first in the chain on a tie.
+        let best = found.iter().rev().max_by(|a, b| closer(a.2, b.2)).copied();
+        let settled = found.iter().filter(|f| best.is_some_and(|(j, _, (rank, _))| f.2.0 == rank && (rank > 0 || f.0 == j)));
         for &(j, k, _) in settled {
             if let Some(slot) = chosen.get_mut(j) {
                 *slot = Some(k);
@@ -2463,6 +2469,47 @@ mod tests {
         }
     }
 
+    /// A box whose front wall leans in by 10° and whose corner beside it is bevelled, upright: off the front
+    /// wall, the bevel's wall is far closer than the flat top, which is the closer one only at the other
+    /// corner. The strips keep to the walls all round, whichever edge is picked last, and on the box's
+    /// mirror image too.
+    #[test]
+    fn strips_off_a_leaning_wall_keep_to_the_walls_from_every_start() {
+        let (sin, cos) = 10f64.to_radians().det_sin_cos();
+        let side = [Vec2::new(-10.0 * sin / cos, 0.0), Vec2::new(20.0, 0.0), Vec2::new(20.0, 10.0), Vec2::new(0.0, 10.0)];
+        let block = crate::extrude(&Plane::YZ, &[Region2 { outer: Loop2::polygon(&side), holes: vec![] }], 0.0, 30.0).unwrap().pop().unwrap();
+        let s = FRAC_1_SQRT_2;
+        // Each top edge's middle and its wall's normal.
+        let rim = [
+            (Vec3::new(12.0, 0.0, 10.0), Vec3::new(0.0, -cos, sin)),
+            (Vec3::new(27.0, 3.0, 10.0), Vec3::new(s, -s, 0.0)),
+            (Vec3::new(30.0, 13.0, 10.0), Vec3::X),
+            (Vec3::new(15.0, 20.0, 10.0), Vec3::Y),
+            (Vec3::new(0.0, 10.0, 10.0), Vec3::X * -1.0),
+        ];
+        for mirrored in [false, true] {
+            let at = |p: Vec3| if mirrored { Vec3::new(30.0 - p.x, p.y, p.z) } else { p };
+            let way = |v: Vec3| if mirrored { Vec3::new(-v.x, v.y, v.z) } else { v };
+            let bevel = Plane { origin: at(Vec3::new(24.0, 0.0, 0.0)), x: way(Vec3::new(s, s, 0.0)), y: Vec3::Z };
+            let parts = crate::split_body(&block, &crate::SplitTool::Plane(bevel)).unwrap();
+            let volume = |b: &Body| measure(b).unwrap().volume;
+            let b = parts.into_iter().max_by(|x, y| volume(x).total_cmp(&volume(y))).unwrap();
+            let far: Vec<Vec3> = rim.iter().map(|(p, out)| at(*p) + way(*out) * 2.0).collect();
+            for last in 0..rim.len() {
+                for back in [false, true] {
+                    let mut picks: Vec<Vec3> = (1..=rim.len()).map(|i| at(rim[(last + i) % rim.len()].0)).collect();
+                    if back {
+                        picks[..rim.len() - 1].reverse();
+                    }
+                    let r = Ruled { corners: RuledCorners::Round, ..ruled(RuledMode::Normal, 2.0, at(Vec3::new(12.0, -5.0 * sin / cos, 5.0))) };
+                    let s = ruled_surface(&b, &picks, &r).unwrap();
+                    let off = s.nearest_distances(&far);
+                    assert!(off.iter().all(|d| *d < 1e-6), "mirrored {mirrored}, last {last}, back {back}: {off:?}");
+                }
+            }
+        }
+    }
+
     /// Strips 3 wide at 20° off both walls of a slot 5 wide reach 3 · cos 20° = 2.82 into it each and run
     /// through each other: built, and said. At 2 wide they don't meet. One slot whose mouth turns by more
     /// than a right angle, and one whose every corner turns by less.
@@ -3044,7 +3091,8 @@ mod tests {
     /// their sides, and nothing crosses itself.
     fn assert_strips(b: &Body, spans: &[[(f64, f64); 4]], closed: bool, r: &Ruled, angle: f64, told: &str) {
         let at: Vec<Vec3> = spans.iter().map(|s| cubic(s, 0.5).0).map(|p| Vec3::new(p.x, p.y, 20.0)).collect();
-        let s = ruled_surface(b, &at, r).unwrap_or_else(|e| panic!("{told}: {e}"));
+        let (s, notes) = ruled_surface_noted(b, &at, r, &[]).unwrap_or_else(|e| panic!("{told}: {e}"));
+        assert!(!notes.iter().any(|n| matches!(n, RuledNote::StripsCross { .. })), "{told}: {notes:?}");
         let up = if r.flip { angle + PI } else { angle };
         let alone = ruled_surface(b, &at[..1], r).unwrap();
         let side = side_of(&alone, &spans[..1], r.distance, up);
