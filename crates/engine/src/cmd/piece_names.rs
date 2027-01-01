@@ -36,6 +36,7 @@ pub(crate) fn settle(s: &mut Session, saved: Option<&SavedModel>) -> Vec<String>
 
 /// [`settle`] after the names of the caps have already been settled.
 pub(super) fn settle_pieces(s: &mut Session, saved: Option<&SavedModel>) -> Vec<String> {
+    let saved = saved.filter(|m| !m.names_unsure());
     let mut said = name_pieces(s, saved);
     said.extend(settle_unstitch(s, saved));
     super::round_names::settle(s, saved);

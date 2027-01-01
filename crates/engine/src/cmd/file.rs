@@ -4216,7 +4216,11 @@ fn missing_save_cache(
     } else {
         "the cache could not fit or be encoded within the design file budget".into()
     };
-    Some(format!("Model cache not saved: {reason}; opening this design will rebuild its model."))
+    Some(cache_not_saved_because(&reason))
+}
+
+fn cache_not_saved_because(reason: &str) -> String {
+    format!("Model cache not saved: {reason}; opening this design will rebuild its model.")
 }
 
 /// Note when a partial model cache was saved around failing features: valid features are kept in
@@ -4375,6 +4379,9 @@ pub(super) fn measure_written(files: Option<Vec<std::path::PathBuf>>) -> Option<
     files?.into_iter().map(|file| solidcraft_io::vfs::len(&file.to_string_lossy()).ok().map(|len| (file, len))).collect()
 }
 
+/// How long a save waits for a design's rebuild beside the window ([`Session::settle_recheck_until`]).
+const REBUILD_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 fn write_bytes(
     s: &mut Session,
     path: &str,
@@ -4388,13 +4395,20 @@ fn write_bytes(
     expected: Option<solidcraft_io::design_lock::FileStamp>,
 ) -> Result<Value> {
     // A design still rebuilt beside the window (it opened as another build's saved model) is
-    // saved as this build computes it: its rebuild ends first.
-    let mut notes: Vec<String> = s.settle_recheck(true);
+    // saved as this build computes it, where its rebuild ends soon. One that does not never holds
+    // the save up (#46033): the design is saved with the bodies it shows then, still as that build's
+    // ([`Session::model_not_rebuilt`]), and opening it rebuilds it as opening the file before did.
+    let rebuilt_by = web_time::Instant::now() + REBUILD_WAIT;
+    let mut notes: Vec<String> = s.settle_recheck_until(rebuilt_by);
     // No rebuild settled the names of the pieces its joins split bodies into (it was dropped): the
     // file would pass for one whose names are.
     if !s.rechecking() && super::piece_names::unsettled(&s.doc) {
         s.recheck = super::open_saved_model::Recheck::start_named(s.doc.clone(), None, s.model.state(), s.validation());
-        notes.extend(s.settle_recheck(true));
+        notes.extend(s.settle_recheck_until(rebuilt_by));
+    }
+    // Cancelled while it waited: nothing is written.
+    if solidcraft_kernel::watch::cancelled() {
+        return Err(EngineError::Other(format!("{path}: save cancelled")));
     }
     // Finalize pending document normalizations (body-name pinning and dropped sketch link names)
     // before serializing bytes and calling `mark_saved`, so the written file matches the final
@@ -4403,12 +4417,11 @@ fn write_bytes(
         s.pin_body_names();
         s.pin_dropped_link_names();
     }
-    // A rebuild still pending (a live link edit holds it): the model shown is another build's,
-    // which a save never keeps as this build's. The design is saved without it, and opening it
-    // evaluates the design.
-    let cache = cache && !s.rechecking();
+    // A rebuild still pending: the model shown is another build's, which a save never keeps as this
+    // build's. It is kept as the other build's, where it can be: not while a sketch is open.
+    let still_rebuilt = s.rechecking();
     // Before the bytes are made: a check that ends meanwhile leaves this save without the cache.
-    let skip_reason = cache.then(|| s.model.cache_skip_reason(&s.design_saved(Some(path)))).flatten();
+    let skip_reason = (cache && !still_rebuilt).then(|| s.model.cache_skip_reason(&s.design_saved(Some(path)))).flatten();
     let chain = s.provenance_chain.clone().unwrap_or_default();
     let mut signature = None;
     // Signing never refuses a save: whatever stops it (no GnuPG, no key, a wrong passphrase, a
@@ -4457,6 +4470,7 @@ fn write_bytes(
             _ => return Err(bad("file.save", "format must be container or json")),
         }
     };
+    let fewer_states = solidcraft_io::take_last_cache_thinned();
     // The linked bodies were deliberately left out with their cache.
     let cache = cache && (s.linked_bodies || s.doc.links.is_empty());
     if !s.linked_bodies {
@@ -4487,7 +4501,11 @@ fn write_bytes(
         None
     } else {
         let drawings = super::drawing_file::write_all(s, path)?;
-        match solidcraft_io::safe_write::write_design_atomic(std::path::Path::new(path), &bytes, expected.as_ref()) {
+        // A file that lacks the other build's bodies ([`Session::saved_incomplete`]) never replaces the
+        // backup, which has them, while this save may lack them as well.
+        let own = s.path.as_deref().is_some_and(|own| solidcraft_io::vfs::same_file(own, path));
+        let backup = !(s.saved_incomplete && still_rebuilt && own);
+        match solidcraft_io::safe_write::write_expected_atomic(std::path::Path::new(path), &bytes, backup, expected.as_ref()) {
             Ok(disk) => disk,
             Err(e) => {
                 let left = drawings.put_back();
@@ -4522,21 +4540,37 @@ fn write_bytes(
         default,
         over_default_expanded,
     );
-    let cache_not_saved = missing_save_cache(s, cache, skip_reason, reader.as_ref());
+    // The file has the other build's model where the design was saved before its rebuild ended. Plain
+    // JSON has none, an open never takes a signed file's, and one may be left out (a sketch is open,
+    // which can hide every body) or not fit; and edited since it opened, its bodies may be this
+    // build's already. Saved while its checks ran, no body of it is to be relied on; and a file with no
+    // room for the model after every step may not say how the pieces were named. What the design was
+    // saved as is only in the window then, whose rebuild compares with it, and it is not saved yet.
+    let whole = reader.as_ref().is_some_and(|r| r.has_model_cache() && !r.has_provenance()) && s.saves_model_opened_with() && !fewer_states;
+    let incomplete = still_rebuilt && !whole;
+    let cache_not_saved = if incomplete {
+        Some(cache_not_saved_because("the design was still being rebuilt in this version (save again once it ends to keep its bodies)"))
+    } else if still_rebuilt {
+        None
+    } else {
+        missing_save_cache(s, cache, skip_reason, reader.as_ref())
+    };
     if let Some(note) = partial_save_cache_note(s, cache, reader.as_ref()) {
         notes.push(note);
     }
     s.provenance_chain = reader.and_then(|mut r| r.provenance_chain());
     s.provenance = None;
     s.mark_saved();
+    s.saved_incomplete = incomplete;
     let mut out = SaveResult {
         path: path.to_string(),
         bytes: bytes.len(),
         name: s.doc.name.clone(),
         kept_format: None,
         // Leaving the cache out while a sketch is open is expected and loses nothing, so it is
-        // reported in `cache_not_saved` alone and the save reads as the success it is (#37243).
-        warnings: cache_not_saved.as_ref().filter(|_| s.active_sketch.is_none()).map(|message| vec![message.clone()]),
+        // reported in `cache_not_saved` alone and the save reads as the success it is (#37243). Not
+        // where the design still counts as unsaved: the window shows the warnings, and that says why.
+        warnings: cache_not_saved.as_ref().filter(|_| incomplete || s.active_sketch.is_none()).map(|message| vec![message.clone()]),
         link_warning: None,
         cache_not_saved,
         drawings_moved_in,
@@ -5292,8 +5326,17 @@ impl Session {
         self.provenance.clone_from(&done.provenance);
         self.forget_dirty_answer();
         self.saved = done.saved.clone();
+        self.saved_incomplete = done.saved_incomplete;
         self.saved_visibility = done.saved_visibility.clone();
         self.linked_bodies = done.linked_bodies;
+        // The save started a rebuild, for names no rebuild here settles, and did not wait it out: this
+        // session has one of its own from now on (on the kernel of now), or no save would ever have its
+        // bodies.
+        if self.recheck.is_none()
+            && let Some(recheck) = done.recheck.as_ref().filter(|_| super::piece_names::unsettled(&self.doc))
+        {
+            self.recheck = super::open_saved_model::Recheck::start_after_one(recheck, self.doc.clone(), self.model.state(), self.validation());
+        }
     }
 
     /// The design's file was renamed (browser OPFS rename, or an equivalent host move): keep the
@@ -5531,7 +5574,8 @@ fn rolled_back_feature_needs_body_names(f: &solidcraft_doc::Feature) -> bool {
 /// its parts or a feature's check still runs, the save does not wait for it (#20133): it keeps
 /// the model as it stands, marked unchecked, which no build takes as the design's model but a
 /// window shows at once while it rebuilds the design
-/// ([`solidcraft_doc::Model::saved_unchecked`]).
+/// ([`solidcraft_doc::Model::saved_unchecked`]). Of a design still being rebuilt from another
+/// build's model, that model, as that build's ([`Session::model_not_rebuilt`]).
 fn saved_geometry(s: &Session, design: &Document) -> Option<solidcraft_doc::SavedModel> {
     saved_geometry_within(s, design, solidcraft_io::max_model_records())
 }
@@ -5545,6 +5589,9 @@ fn saved_geometry_within(s: &Session, design: &Document, limit: usize) -> Option
     // many times the memory of the design, and then it was left out (#37011).
     if !s.model.final_sketches_fit(limit) {
         return None;
+    }
+    if s.rechecking() {
+        return s.model_not_rebuilt(design);
     }
     let saved = s.model.saved_if_checked(design).or_else(|| s.model.saved_unchecked(design))?;
     Some(saved.with_weld_beads(s.beads_to_save()))
@@ -14085,7 +14132,7 @@ Shape { geometry Box { size 2 2 2 } }",
     /// idle, and when that ends the model is this build's: a body that came out the same changes
     /// nothing, and one that came out differently is kept as it was saved and said, as an open
     /// that rebuilt first does. A feature that failed in that build is tried again by the
-    /// rebuild. A save waits for the rebuild. A script's `doc.open` (no window) rebuilds first,
+    /// rebuild. A save waits for a rebuild that ends soon. A script's `doc.open` (no window) rebuilds first,
     /// as before, so the rig, the corpora and exports evaluate with this build.
     #[test]
     fn a_design_another_build_saved_opens_as_saved_at_once_and_rebuilds_beside_the_window() {
@@ -14166,7 +14213,7 @@ Shape { geometry Box { size 2 2 2 } }",
         assert_eq!(names, ["Box1", "Fillet1", "Remove Block", "Block Saved Model"]);
         assert!((volumes(&opened)[0].1 - volumes(&other)[0].1).abs() < 1e-6, "kept as saved");
 
-        // Saved while the rebuild runs: the save waits for it, and saves this build's model.
+        // Saved while a rebuild that ends soon runs: the save waits for it, and saves this build's model.
         let mut saving = windowed();
         saving.execute("doc.open", &json!({"path": path})).unwrap();
         let mut copy = saving.scratch();
@@ -14252,6 +14299,399 @@ Shape { geometry Box { size 2 2 2 } }",
         steps.finish(&mut stepped).unwrap();
         assert!(!stepped.rechecking());
         assert_eq!(stepped.doc.features.len(), 4, "the body is kept as saved");
+    }
+
+    /// What `save`, run on a copy of `opened` beside it as the window runs one, gives: the copy, its
+    /// reply, and how long it took. One that never ends is let go of, and fails.
+    fn saved_beside(
+        opened: &Session,
+        save: (&'static str, Value),
+        watching: std::sync::Arc<solidcraft_doc::progress::Progress>,
+    ) -> (Session, Result<Value>, std::time::Duration) {
+        let mut copy = opened.scratch();
+        copy.path.clone_from(&opened.path);
+        let (send, ended) = std::sync::mpsc::channel();
+        let began = std::time::Instant::now();
+        std::thread::spawn(move || {
+            let reply = solidcraft_doc::progress::watch(watching, || copy.execute(save.0, &save.1));
+            let _ = send.send((copy, reply, began.elapsed()));
+        });
+        ended.recv_timeout(std::time::Duration::from_secs(60)).unwrap_or_else(|_| {
+            opened.stop_recheck();
+            panic!("the save never ended");
+        })
+    }
+
+    /// A design of two steps another build saved, opened as in a window, its rebuild held so that it
+    /// never ends, and a third step added since.
+    fn opened_with_a_rebuild_that_never_ends(dir: &std::path::Path) -> Session {
+        let mut s = Session::default();
+        s.execute("solid.box", &json!({"body_name": "Block", "length": 10, "width": 20, "height": 30})).unwrap();
+        s.execute("solid.fillet", &json!({"edges": [[10, 10, 30]], "radius": 2})).unwrap();
+        let mut saved = s.model.saved(&s.doc).unwrap();
+        bump_result_numbers(&mut saved);
+        let path = with_stale_model(dir, "another-build.sc", &s.doc, &saved);
+        let mut opened = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
+        opened.execute("doc.open", &json!({"path": path})).unwrap();
+        opened.hold_recheck(true);
+        let lid = json!({"body_name": "Lid", "length": 5, "width": 5, "height": 5, "corner": [50, 0, 0], "operation": "new"});
+        opened.execute("solid.box", &lid).unwrap();
+        opened
+    }
+
+    /// The model of the design file at `path`, kept as another build's: none this build takes as its own.
+    fn kept_as_another_builds(path: &str) -> solidcraft_doc::SavedModel {
+        let reread = solidcraft_io::read_design_file_once(path, None::<fn(solidcraft_io::DesignPreview)>, false).unwrap();
+        assert!(reread.model.is_none(), "another build's bodies are never kept as this one's");
+        let kept = solidcraft_io::read_stale_model(&std::fs::read(path).unwrap()).expect("the other build's model");
+        assert!(kept.is_another_builds());
+        kept
+    }
+
+    /// The design at `path` as a window has it once its rebuild has ended, or as a script opens it,
+    /// and all that was said.
+    fn opened_and_rebuilt(path: &str, window: bool) -> (Session, String) {
+        let mut s = Session::default();
+        if window {
+            s.open_stale = Some(Box::new(|_| panic!("nothing view-only is shown")));
+        }
+        let reply = s.execute("doc.open", &json!({"path": path, "reuse_import": false})).unwrap();
+        assert_eq!(s.rechecking(), window);
+        let said = s.settle_recheck(true).join(" ");
+        (s, format!("{} {said}", reply["warnings"]))
+    }
+
+    /// The design fixture `name`, opened as in a window, its rebuild held.
+    fn fixture_held(name: &str) -> Session {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures").join(name);
+        let mut opened = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
+        opened.execute("doc.open", &json!({"path": path, "reuse_import": false})).unwrap();
+        opened.hold_recheck(true);
+        opened
+    }
+
+    /// #46033: a save beside a rebuild that never ends writes the design all the same, every step in
+    /// it, with the bodies it shows, as the other build's. Edited since it opened, those may be this
+    /// build's already, and plain JSON has none: the save says so, exports nothing beside it, and the
+    /// design still counts as unsaved.
+    #[test]
+    fn a_save_beside_a_rebuild_that_never_ends_writes_every_step_and_the_bodies_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut opened = opened_with_a_rebuild_that_never_ends(dir.path());
+        assert!(opened.is_dirty() && opened.rechecking());
+        let path = opened.path.clone().unwrap();
+        let (copy, reply, _) = saved_beside(&opened, ("file.save", json!({})), Default::default());
+        let reply = reply.unwrap();
+        assert!(reply["cache_not_saved"].as_str().is_some_and(|said| said.contains("still being rebuilt")), "{reply}");
+        // No result is marked with the numbers a rebuild would take it by.
+        let kept = kept_as_another_builds(&path);
+        assert!(kept.records["features"].as_array().unwrap().iter().all(|f| f.get("state").is_some() && f.get("results").is_none()));
+        // The window takes the save up; its rebuild goes on.
+        opened.adopt_save(&copy);
+        assert!(opened.is_dirty() && opened.rechecking());
+        for window in [true, false] {
+            let (again, _) = opened_and_rebuilt(&path, window);
+            assert_eq!(again.doc.features.len(), 3);
+            let built = volumes(&again);
+            assert_eq!(built.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["Block", "Lid"]);
+            assert!((built[1].1 - 125.0).abs() < 1e-6, "{built:?}");
+        }
+
+        let json_path = dir.path().join("plain.json");
+        let params = json!({"path": json_path, "format": "json", "also_export": ["step"]});
+        let (copy, reply, _) = saved_beside(&opened, ("file.save_as", params), Default::default());
+        let reply = reply.unwrap();
+        let said = reply["cache_not_saved"].as_str().unwrap();
+        assert!(said.contains("still being rebuilt in this version"), "{said}");
+        assert!(reply["warnings"].as_array().unwrap().iter().any(|w| w == said), "{reply}");
+        assert!(reply["also_exported"][0]["error"].as_str().unwrap().contains("still being rebuilt"), "{reply}");
+        assert!(!dir.path().join("plain.step").exists());
+        opened.adopt_save(&copy);
+        assert!(opened.is_dirty(), "the bodies are in no file this design has");
+        opened.hold_recheck(false);
+        opened.settle_recheck(true);
+        assert!(opened.is_dirty());
+        opened.execute("file.save_as", &json!({"path": dir.path().join("whole.sc")})).unwrap();
+        assert!(!opened.is_dirty());
+    }
+
+    /// #46033: a second save without the bodies leaves the backup, which has them, as it is.
+    #[test]
+    fn a_second_save_without_the_bodies_keeps_the_backup_that_has_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut opened = opened_with_a_rebuild_that_never_ends(dir.path());
+        let path = opened.path.clone().unwrap();
+        let first = std::fs::read(&path).unwrap();
+        let backup = solidcraft_io::safe_write::backup_path(std::path::Path::new(&path));
+        for _ in 0..2 {
+            let (copy, reply, _) = saved_beside(&opened, ("file.save", json!({"cache": false})), Default::default());
+            assert!(reply.unwrap()["cache_not_saved"].is_string());
+            opened.adopt_save(&copy);
+            assert!(opened.is_dirty());
+            assert_eq!(std::fs::read(&backup).unwrap(), first);
+        }
+    }
+
+    /// #46033: a save while a sketch is open, which also holds the rebuild, has no bodies either. It
+    /// says so, the design stays unsaved, also where a save before it already was without them, and the
+    /// backup keeps them.
+    #[test]
+    fn a_save_with_a_sketch_open_during_the_rebuild_is_not_a_whole_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut opened = opened_with_a_rebuild_that_never_ends(dir.path());
+        let path = opened.path.clone().unwrap();
+        let first = std::fs::read(&path).unwrap();
+        opened.execute("sketch.create", &json!({"plane": "XY"})).unwrap();
+        assert!(opened.active_sketch.is_some() && opened.rechecking());
+        for _ in 0..2 {
+            let reply = opened.execute("file.save", &json!({})).unwrap();
+            assert!(reply["cache_not_saved"].as_str().unwrap().contains("still being rebuilt"), "{reply}");
+            // The window shows the warnings.
+            assert!(reply["warnings"].to_string().contains("still being rebuilt"), "{reply}");
+            assert!(opened.is_dirty() && opened.saved_incomplete);
+            assert_eq!(std::fs::read(solidcraft_io::safe_write::backup_path(std::path::Path::new(&path))).unwrap(), first);
+        }
+        opened.stop_recheck();
+    }
+
+    /// #46033: the same peg, the plate it stands on made thicker during the rebuild. That step is before
+    /// the peg's, so this build makes the peg at once, from z = 10, and the file has no other. The design
+    /// stays unsaved and the backup keeps the one 0.69.0 made, until the rebuild, which compares with
+    /// that, has put the peg back; a save then has it.
+    #[test]
+    fn a_body_an_edit_rebuilt_is_not_saved_as_the_other_builds() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("peg.sc");
+        let first = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/sketch-face-plane-0.69.0.sc")).unwrap();
+        std::fs::write(&path, &first).unwrap();
+        let mut opened = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
+        opened.execute("doc.open", &json!({"path": path, "reuse_import": false})).unwrap();
+        opened.hold_recheck(true);
+        opened.execute("parameters.change", &json!({"name": "d3", "expression": "2 mm"})).unwrap();
+        for _ in 0..2 {
+            let (copy, reply, _) = saved_beside(&opened, ("file.save", json!({})), Default::default());
+            let reply = reply.unwrap();
+            assert!(reply["cache_not_saved"].as_str().is_some_and(|said| said.contains("still being rebuilt")), "{reply}");
+            opened.adopt_save(&copy);
+            assert!(opened.is_dirty());
+            assert_eq!(std::fs::read(solidcraft_io::safe_write::backup_path(&path)).unwrap(), first);
+        }
+        let bottom = |s: &Session| s.model.state().body("Body3").unwrap().body.exact_bounds().unwrap().min.z;
+        opened.hold_recheck(false);
+        let said = opened.settle_recheck(true);
+        assert!((bottom(&opened) - 10.1).abs() < 1e-9, "{}: {said:?}", bottom(&opened));
+        opened.execute("file.save", &json!({})).unwrap();
+        assert!(!opened.is_dirty());
+        let (again, said) = opened_and_rebuilt(path.to_str().unwrap(), false);
+        assert!((bottom(&again) - 10.1).abs() < 1e-9, "{}: {said}", bottom(&again));
+    }
+
+    /// #46033: with the timeline rolled back since the design opened, no body shown or only those of the
+    /// first steps, a save that did not wait can't have the others' bodies: the design stays unsaved
+    /// and the backup keeps them.
+    #[test]
+    fn a_save_rolled_back_during_the_rebuild_is_not_a_whole_save() {
+        let dir = tempfile::tempdir().unwrap();
+        for position in [0, 1] {
+            let mut opened = opened_with_a_rebuild_that_never_ends(dir.path());
+            let path = opened.path.clone().unwrap();
+            let first = std::fs::read(&path).unwrap();
+            opened.execute("timeline.rollback", &json!({"position": position})).unwrap();
+            for _ in 0..2 {
+                let (copy, reply, _) = saved_beside(&opened, ("file.save", json!({})), Default::default());
+                let reply = reply.unwrap();
+                assert!(reply["cache_not_saved"].as_str().is_some_and(|said| said.contains("still being rebuilt")), "{position}: {reply}");
+                opened.adopt_save(&copy);
+                assert!(opened.is_dirty(), "{position}");
+                assert_eq!(std::fs::read(solidcraft_io::safe_write::backup_path(std::path::Path::new(&path))).unwrap(), first, "{position}");
+            }
+            opened.stop_recheck();
+        }
+    }
+
+    /// #46033: a design saved while its checks ran, edited so that its rebuild starts again, and saved
+    /// before that one ended: the file still says that no body is to be kept from its model.
+    #[test]
+    fn a_model_saved_unchecked_stays_that_through_an_edit_and_a_save_that_did_not_wait() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Session::default();
+        s.execute("solid.box", &json!({"body_name": "Block", "length": 10, "width": 20, "height": 30})).unwrap();
+        let mut saved = s.model.saved(&s.doc).unwrap();
+        bump_result_numbers(&mut saved);
+        saved.records["unchecked"] = json!(true);
+        let path = with_stale_model(dir.path(), "unchecked.sc", &s.doc, &saved);
+        let mut opened = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
+        opened.execute("doc.open", &json!({"path": path, "reuse_import": false})).unwrap();
+        let first = opened.recheck.clone().expect("rebuilt beside the window");
+        let lid = json!({"body_name": "Lid", "length": 5, "width": 5, "height": 5, "corner": [50, 0, 0], "operation": "new"});
+        opened.execute("solid.box", &lid).unwrap();
+        opened.begin_recheck();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while opened.recheck.as_ref().is_some_and(|now| std::sync::Arc::ptr_eq(now, &first)) {
+            assert!(std::time::Instant::now() < end, "the first rebuild never ended");
+            opened.settle_recheck(false);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        // The second has not started: only the window starts it, once idle, or a save.
+        opened.hold_recheck(true);
+        let (copy, reply, _) = saved_beside(&opened, ("file.save", json!({})), Default::default());
+        assert!(reply.unwrap()["cache_not_saved"].as_str().unwrap().contains("still being rebuilt"));
+        assert!(copy.is_dirty() && kept_as_another_builds(copy.path.as_deref().unwrap()).is_unchecked());
+        opened.stop_recheck();
+    }
+
+    /// #46033: a design saved while its checks ran, not edited, whose block was 40 high then and is 30 by
+    /// its steps. No body is to be kept from that model, so a save before the rebuild has ended is not a
+    /// whole one, and writes no STEP file of the block shown.
+    #[test]
+    fn a_model_saved_unchecked_is_not_whole_and_not_exported_beside_its_rebuild() {
+        let dir = tempfile::tempdir().unwrap();
+        let block = |height: f64| {
+            let mut s = Session::default();
+            s.execute("solid.box", &json!({"body_name": "Block", "length": 10, "width": 20, "height": height})).unwrap();
+            s
+        };
+        let (designed, shown) = (block(30.0), block(40.0));
+        let mut saved = shown.model.saved(&shown.doc).unwrap();
+        bump_result_numbers(&mut saved);
+        saved.records["unchecked"] = json!(true);
+        let path = with_stale_model(dir.path(), "unchecked.sc", &designed.doc, &saved);
+        let mut opened = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
+        opened.execute("doc.open", &json!({"path": path, "reuse_import": false})).unwrap();
+        opened.hold_recheck(true);
+        assert!((opened.model.state().bodies[0].volume().unwrap() - 8000.0).abs() < 1e-6);
+        let (copy, reply, _) = saved_beside(&opened, ("file.save", json!({"also_export": ["step"]})), Default::default());
+        let reply = reply.unwrap();
+        assert!(reply["cache_not_saved"].as_str().is_some_and(|said| said.contains("still being rebuilt")), "{reply}");
+        assert!(reply["also_exported"][0]["error"].as_str().is_some_and(|said| said.contains("still being rebuilt")), "{reply}");
+        assert!(!path.with_extension("step").exists());
+        opened.adopt_save(&copy);
+        assert!(opened.is_dirty() && kept_as_another_builds(path.to_str().unwrap()).is_unchecked());
+        opened.stop_recheck();
+    }
+
+    /// #46033: the peg 0.69.0 built from z = 10.1, as it opened and after Compute All, which shows it from
+    /// z = 10. The design's file keeps the model it opened with, but a STEP file has the bodies shown, which
+    /// may be neither that model's nor the rebuild's: none is written before the rebuild has ended.
+    #[test]
+    fn no_step_file_is_written_beside_a_design_still_being_rebuilt() {
+        let dir = tempfile::tempdir().unwrap();
+        for compute_all in [false, true] {
+            let mut opened = fixture_held("sketch-face-plane-0.69.0.sc");
+            if compute_all {
+                opened.execute("timeline.compute_all", &json!({})).unwrap();
+                assert!(opened.rechecking());
+            }
+            let path = dir.path().join(format!("peg-{compute_all}.sc"));
+            let save = json!({"path": path, "also_export": ["step"]});
+            let (_, reply, _) = saved_beside(&opened, ("file.save_as", save), Default::default());
+            let reply = reply.unwrap();
+            assert!(reply["also_exported"][0]["error"].as_str().is_some_and(|said| said.contains("still being rebuilt")), "{reply}");
+            assert!(path.exists() && !path.with_extension("step").exists());
+            opened.stop_recheck();
+        }
+    }
+
+    /// #46033: a peg 0.69.0 built from z = 10.1, which this build makes from z = 10
+    /// ([`a_sketch_on_a_curved_edged_face_saved_by_0_69_0_says_its_plane_moved`]), saved before its
+    /// rebuild ended, as it opened and with a box added: opened again, the peg is where it was, and
+    /// it is said that it came out differently, as opening the file 0.69.0 saved does.
+    #[test]
+    fn a_body_this_build_makes_otherwise_is_kept_through_a_save_that_did_not_wait() {
+        let dir = tempfile::tempdir().unwrap();
+        for edited in [false, true] {
+            let mut opened = fixture_held("sketch-face-plane-0.69.0.sc");
+            if edited {
+                let lid = json!({"body_name": "Lid", "length": 5, "width": 5, "height": 5, "corner": [300, 0, 0], "operation": "new"});
+                opened.execute("solid.box", &lid).unwrap();
+            }
+            let path = dir.path().join(format!("peg-{edited}.sc")).to_string_lossy().into_owned();
+            let (copy, reply, _) = saved_beside(&opened, ("file.save_as", json!({"path": path})), Default::default());
+            assert_eq!(reply.unwrap().get("cache_not_saved").is_some(), edited);
+            opened.adopt_save(&copy);
+            assert!(opened.is_dirty() == edited && opened.rechecking());
+            kept_as_another_builds(&path);
+            for window in [true, false] {
+                let (again, said) = opened_and_rebuilt(&path, window);
+                let state = again.model.state();
+                let bottom = |name: &str| state.bodies.iter().find(|b| b.name == name).map(|b| b.body.exact_bounds().unwrap().min.z);
+                assert!((bottom("Body3").unwrap() - 10.1).abs() < 1e-9, "edited {edited}, window {window}: {said}");
+                assert!(said.contains("Body3 came out differently"), "edited {edited}, window {window}: {said}");
+                assert_eq!(bottom("Lid").is_some(), edited);
+            }
+            opened.stop_recheck();
+        }
+    }
+
+    /// #46033: a wheel 0.69.0 saved, whose pieces this build would name otherwise, saved before its
+    /// rebuild ended, as it opened and with a box added: the file has the model that says the names,
+    /// so the Move is still on the rim when it opens again. Where the save itself had to start the
+    /// rebuild, the window has one from then on.
+    #[test]
+    fn the_names_of_pieces_are_kept_through_a_save_that_did_not_wait_for_them() {
+        use crate::cmd::open_saved_model::Recheck;
+        let dir = tempfile::tempdir().unwrap();
+        // The rim has more faces than the hub's three, and was moved up 10.
+        let on_the_rim = |s: &Session, when: &str| {
+            let state = s.model.state();
+            let wheel = state.bodies.iter().find(|b| b.name == "Wheel").unwrap();
+            let low = wheel.body.exact_bounds().unwrap().min.y;
+            assert!(wheel.body.face_count() != 3 && (low - 10.0).abs() < 1e-6, "{when}: {low}");
+        };
+        for edited in [false, true] {
+            let mut opened = fixture_held("spoked-wheel-9-0.69.0.sc");
+            assert!(opened.doc.pieces_named_before);
+            if edited {
+                let lid = json!({"body_name": "Lid", "length": 5, "width": 5, "height": 5, "corner": [300, 0, 0], "operation": "new"});
+                opened.execute("solid.box", &lid).unwrap();
+            }
+            let path = dir.path().join(format!("wheel-{edited}.sc")).to_string_lossy().into_owned();
+            let (copy, reply, _) = saved_beside(&opened, ("file.save_as", json!({"path": path})), Default::default());
+            reply.unwrap();
+            opened.adopt_save(&copy);
+            assert!(opened.doc.pieces_named_before && opened.is_dirty() == edited);
+            kept_as_another_builds(&path);
+            for window in [true, false] {
+                let (again, said) = opened_and_rebuilt(&path, window);
+                on_the_rim(&again, &format!("edited {edited}, window {window}: {said}"));
+                assert!(!again.doc.pieces_named_before);
+            }
+            opened.hold_recheck(false);
+            opened.settle_recheck(true);
+            on_the_rim(&opened, "the window's own");
+        }
+
+        // The window's own rebuild was dropped: it has one again after a save that did not wait its own out.
+        let mut dropped = fixture_held("spoked-wheel-9-0.69.0.sc");
+        dropped.drop_recheck();
+        let mut copy = dropped.scratch();
+        copy.recheck = Recheck::start_named(copy.doc.clone(), None, copy.model.state(), copy.validation());
+        // With no model that says the names, one saved from it is no record of them either.
+        assert!(copy.model_not_rebuilt(&copy.doc).unwrap().names_unsure());
+        dropped.adopt_save(&copy);
+        drop(copy);
+        dropped.settle_recheck(true);
+        assert!(!dropped.doc.pieces_named_before, "settled by that rebuild");
+    }
+
+    /// #46033: Cancel ends a save's wait for the rebuild at once, and the file stays as it was.
+    #[test]
+    fn cancelling_a_save_that_waits_for_a_rebuild_ends_it_and_leaves_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let opened = opened_with_a_rebuild_that_never_ends(dir.path());
+        let path = opened.path.clone().unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let watching = std::sync::Arc::new(solidcraft_doc::progress::Progress::default());
+        let cancel = watching.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            cancel.cancel();
+        });
+        let (_, reply, took) = saved_beside(&opened, ("file.save", json!({})), watching);
+        assert!(matches!(reply, Err(EngineError::Cancelled(_))), "{reply:?}");
+        assert!(took < super::REBUILD_WAIT, "{took:?}");
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert!(opened.is_dirty() && opened.rechecking());
     }
 
     /// A design saved by another build while a 3D sketch's wire solve failed (`report.wires.ok`

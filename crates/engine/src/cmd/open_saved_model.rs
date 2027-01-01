@@ -3226,6 +3226,19 @@ fn keep_body(
     Ok(Kept { body: body.name.clone(), base: base_name, base_id: base, map, ..Kept::default() })
 }
 
+/// What the model a design shows while it is rebuilt says of the design as it was saved. It holds
+/// for every rebuild started after an edit too ([`Session::model_not_rebuilt`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shown {
+    /// Its bodies and the names of its pieces.
+    Saved,
+    /// The names of its pieces: it was saved while its checks ran, so no body is kept from it.
+    Unchecked,
+    /// Its bodies: an earlier build kept it here, or this one made it, and may have had to guess the
+    /// names.
+    Kept,
+}
+
 /// The rebuild of a design that opened as another build's saved model ([`Session::recheck`]):
 /// the design is the user's to look at and edit at once, while this build evaluates it on a
 /// thread of its own and compares it there, body by body, with what the design shows (the exact
@@ -3233,7 +3246,7 @@ fn keep_body(
 /// ([`Session::settle_recheck`]): the design's model becomes this build's, and a body that came
 /// out differently is kept as it was saved, as an open that rebuilt first keeps it
 /// ([`keep_saved_model`]), saying which. Shared with the session's copies, so a save on a copy
-/// waits for it and saves this build's model.
+/// waits a moment for it ([`Session::settle_recheck_until`]) and saves this build's model.
 pub struct Recheck {
     /// The design the rebuild evaluates.
     doc: Arc<Document>,
@@ -3250,6 +3263,7 @@ pub struct Recheck {
     /// The model that says how the design's pieces were named ([`super::piece_names`]): `saved`, or
     /// one that no body is kept from, as a model saved while its checks ran is.
     names: Option<Arc<SavedModel>>,
+    shown: Shown,
     /// Set when the design was edited before the rebuild of it as it opened had ended.
     early: Option<Arc<Early>>,
     /// Bodies the rebuild of the design as it opened found different from what it showed, and how,
@@ -3413,6 +3427,25 @@ fn settle_step_doc(
     Some(Arc::new(settled))
 }
 
+/// Whether, and how long, to wait for a rebuild to end.
+#[derive(Clone, Copy)]
+enum Wait {
+    No,
+    Ended,
+    /// Until this moment at most, or until the work on this thread is cancelled.
+    Until(web_time::Instant),
+}
+
+impl Wait {
+    fn waits(self) -> bool {
+        !matches!(self, Wait::No)
+    }
+
+    fn over(self) -> bool {
+        matches!(self, Wait::Until(end) if solidcraft_kernel::watch::cancelled() || web_time::Instant::now() >= end)
+    }
+}
+
 impl Drop for Recheck {
     /// A rebuild nobody takes any more stops at its next feature.
     fn drop(&mut self) {
@@ -3451,6 +3484,23 @@ impl Recheck {
     /// The model that says how the design's pieces were named, for a rebuild started in this one's place.
     pub(crate) fn names(&self) -> Option<Arc<SavedModel>> {
         self.names.clone()
+    }
+
+    /// This rebuild, not started yet, of a design that shows bodies this build made: they are no
+    /// record of how the pieces were named.
+    pub(crate) fn of_own_bodies(self: Arc<Self>) -> Arc<Self> {
+        self.telling(Vec::new(), Shown::Kept)
+    }
+
+    /// A rebuild of `doc` in the place of `before`, whose design showed what this one's does: with the
+    /// model that says how the pieces were named, and no body kept from it.
+    pub(crate) fn start_after_one(
+        before: &Recheck,
+        doc: Arc<Document>,
+        shown: Arc<ModelState>,
+        validation: solidcraft_kernel::Validation,
+    ) -> Option<Arc<Recheck>> {
+        Recheck::start_named(doc, before.names.clone(), shown, validation).map(|again| again.telling(Vec::new(), before.shown))
     }
 
     /// The saved model and opened design this rebuild compares against, when it can settle doubled
@@ -3604,10 +3654,17 @@ impl Recheck {
             }
         };
         let waiting: Box<dyn FnOnce() + Send> = Box::new(spawn);
+        let says = match &names {
+            _ if early.is_some() => Shown::Saved,
+            Some(names) if names.is_unchecked() => Shown::Unchecked,
+            Some(names) if !names.names_unsure() => Shown::Saved,
+            _ => Shown::Kept,
+        };
         Some(Arc::new(Recheck {
             doc,
             saved,
             names,
+            shown: says,
             early,
             progress,
             done,
@@ -3619,11 +3676,13 @@ impl Recheck {
         }))
     }
 
-    /// This rebuild, not started yet, with what one before it found (see [`Recheck::told`]).
-    fn telling(self: Arc<Self>, told: Vec<(String, String)>) -> Arc<Self> {
+    /// This rebuild, not started yet, with what one before it found (see [`Recheck::told`]) and
+    /// what the design showed then.
+    fn telling(self: Arc<Self>, told: Vec<(String, String)>, shown: Shown) -> Arc<Self> {
         match Arc::try_unwrap(self) {
             Ok(mut recheck) => {
                 recheck.told = told;
+                recheck.shown = shown;
                 Arc::new(recheck)
             }
             Err(shared) => shared,
@@ -3658,18 +3717,14 @@ impl Recheck {
         true
     }
 
-    /// The rebuild: `None` while it runs or its display is made (with `wait`, waiting for the
+    /// The rebuild: `None` while it runs or its display is made (with a `wait`, waiting for the
     /// rebuild alone to end first), `Some(None)` when it was cut short.
-    fn rebuilt(&self, wait: bool) -> Option<Option<Rebuilt>> {
-        if !wait && !self.display.ended() {
+    fn rebuilt(&self, wait: Wait) -> Option<Option<Rebuilt>> {
+        let ended = if wait.waits() { self.ended_unless(|| wait.over()) } else { self.display.ended() };
+        if !ended {
             return None;
         }
-        let (slot, ended) = &*self.done;
-        let mut done = slot.lock().ok()?;
-        while wait && done.is_none() {
-            done = ended.wait(done).ok()?;
-        }
-        done.as_ref().map(Clone::clone)
+        self.done.0.lock().ok()?.as_ref().map(Clone::clone)
     }
 }
 
@@ -3849,7 +3904,7 @@ impl Session {
         }
         let Some(shared) = self.recheck.clone() else { return false };
         let recheck = if edited(&shared.doc, &self.doc) {
-            let Some(again) = Recheck::start_named(self.doc.clone(), shared.names(), self.model.state(), self.validation()) else {
+            let Some(again) = Recheck::start_after_one(&shared, self.doc.clone(), self.model.state(), self.validation()) else {
                 return false;
             };
             again
@@ -3861,8 +3916,10 @@ impl Session {
         if !recheck.ended_unless(|| solidcraft_doc::progress::cancelled() || stop.is_stopped()) {
             return false;
         }
-        let same =
-            recheck.rebuilt(true).flatten().is_some_and(|r| r.kept.is_none() && r.differs.is_empty() && r.refused.is_empty() && r.new.is_empty());
+        let same = recheck
+            .rebuilt(Wait::Ended)
+            .flatten()
+            .is_some_and(|r| r.kept.is_none() && r.differs.is_empty() && r.refused.is_empty() && r.new.is_empty());
         if !same {
             return false;
         }
@@ -3882,17 +3939,73 @@ impl Session {
     /// only a refresh that reuses every result, and the bodies' display is made already when the
     /// window asked for it ([`Session::draw_recheck_at`]).
     pub fn settle_recheck(&mut self, wait: bool) -> Vec<String> {
+        self.settle_recheck_waiting(if wait { Wait::Ended } else { Wait::No })
+    }
+
+    /// [`Session::settle_recheck`], waiting until `end` at most, or until the work on this thread is
+    /// cancelled (a save's Cancel). A rebuild that has not ended by then goes on, and is still to be
+    /// taken ([`Session::rechecking`]).
+    pub(crate) fn settle_recheck_until(&mut self, end: web_time::Instant) -> Vec<String> {
+        self.settle_recheck_waiting(Wait::Until(end))
+    }
+
+    fn settle_recheck_waiting(&mut self, wait: Wait) -> Vec<String> {
         // What the rebuild settles is no change of the user's: rows checked before stay checked.
         self.keeping_row_checks(false, |s| Ok(s.take_recheck(wait))).unwrap_or_default()
     }
 
-    fn take_recheck(&mut self, wait: bool) -> Vec<String> {
+    /// Whether a save while the design is rebuilt keeps the very model it opened with. Not once it was
+    /// edited: what it shows then can have bodies this build made already, of any step after the edited
+    /// one, and lacks those a rolled back timeline or a suppressed step hides. Nor where no body is to be
+    /// kept from that model, which was saved while its checks ran: what is shown then is not what the
+    /// rebuild gives, and may not say how the pieces were named (#46033).
+    pub(super) fn saves_model_opened_with(&self) -> bool {
+        self.recheck.as_ref().is_some_and(|recheck| recheck.saved.is_some() && recheck.early.is_none() && !edited(&recheck.doc, &self.doc))
+    }
+
+    /// The model a save keeps of `design`, this design as it is saved, while its rebuild has not
+    /// ended: another build's, and marked as that. As the design opened, the model it opened with;
+    /// edited since, what it shows, which that model is the start of. An open compares its rebuild
+    /// with it and takes the pieces' names from it, as opening the file before did (#46033).
+    pub(super) fn model_not_rebuilt(&self, design: &Document) -> Option<SavedModel> {
+        let recheck = self.recheck.as_ref()?;
+        // (`names` may be of the design before an edit that started the rebuild again: `saved` never is)
+        if let Some(opened_with) = recheck.saved.as_ref().filter(|_| !edited(&recheck.doc, &self.doc)) {
+            return Some(opened_with.as_another_builds());
+        }
+        let mut shown = self.model.saved_as_another_builds(design)?;
+        match recheck.shown {
+            Shown::Saved => {}
+            Shown::Unchecked => shown.records["unchecked"] = serde_json::json!(true),
+            Shown::Kept => shown.records["names_unsure"] = serde_json::json!(true),
+        }
+        Some(shown.with_weld_beads(self.beads_to_save()))
+    }
+
+    /// Whether a live edit or an open sketch keeps the rebuild from being taken, also once it ends.
+    pub(crate) fn holds_recheck(&self) -> bool {
+        self.live_links.is_some() || self.active_sketch.is_some() || self.provisional
+    }
+
+    /// Have the rebuild beside the window wait at its first feature, or (`held` false) go on.
+    #[cfg(test)]
+    pub(crate) fn hold_recheck(&self, held: bool) {
+        self.recheck.as_ref().expect("a rebuild beside the window").progress.hold_at(if held { 0 } else { usize::MAX });
+    }
+
+    /// Stop the rebuild beside the window, for the copies that share it too.
+    #[cfg(test)]
+    pub(crate) fn stop_recheck(&self) {
+        self.recheck.as_ref().expect("a rebuild beside the window").progress.cancel();
+    }
+
+    fn take_recheck(&mut self, wait: Wait) -> Vec<String> {
         let Some(recheck) = self.recheck.take() else { return Vec::new() };
-        if self.live_links.is_some() || self.active_sketch.is_some() || self.provisional {
+        if self.holds_recheck() {
             self.recheck = Some(recheck);
             return Vec::new();
         }
-        if wait {
+        if wait.waits() {
             recheck.begin();
         }
         let Rebuilt { model: rebuilt, realigned, differs, refused, new, hardware, sketches, to_check, kept, ahead } = match recheck.rebuilt(wait) {
@@ -3943,7 +4056,7 @@ impl Session {
                 let steps = self.unsettled_steps();
                 let id_floor = self.issued_ids.max(self.doc.next_id);
                 self.recheck = Recheck::start_after(self.doc.clone(), None, None, early, steps, id_floor, self.model.state(), self.validation());
-                let later = if wait { self.settle_recheck(true) } else { Vec::new() };
+                let later = if wait.waits() { self.settle_recheck_waiting(wait) } else { Vec::new() };
                 return said_before(to_check, sketches, later);
             }
             // With no saved model to keep one from, what came out differently is said.
@@ -3953,8 +4066,9 @@ impl Session {
                     told.push((body, why));
                 }
             }
-            self.recheck = Recheck::start(self.doc.clone(), None, self.model.state(), self.validation()).map(|again| again.telling(told));
-            let later = if wait { self.settle_recheck(true) } else { Vec::new() };
+            self.recheck =
+                Recheck::start(self.doc.clone(), None, self.model.state(), self.validation()).map(|again| again.telling(told, recheck.shown));
+            let later = if wait.waits() { self.settle_recheck_waiting(wait) } else { Vec::new() };
             return said_before(to_check, sketches, later);
         }
         // If edits were made and undone back to `recheck.doc` while this rebuild ran, any
@@ -3974,7 +4088,7 @@ impl Session {
                 self.model.state(),
                 self.validation(),
             );
-            let later = if wait { self.settle_recheck(true) } else { Vec::new() };
+            let later = if wait.waits() { self.settle_recheck_waiting(wait) } else { Vec::new() };
             return to_check.into_iter().chain(later).collect();
         }
         self.pieces_named();

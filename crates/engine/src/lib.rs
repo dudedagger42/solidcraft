@@ -2060,6 +2060,11 @@ pub struct Session {
     /// Whether the last save went to another file than the design's own: what
     /// [`Session::adopt_save`] goes by.
     pub(crate) saved_to_another_file: bool,
+    /// The last save was made before the rebuild of the design beside the window had ended
+    /// ([`Session::settle_recheck`]), and its file could not keep the other build's model: the bodies
+    /// as they were saved, and how its pieces were named, are only here. The design has unsaved
+    /// changes until a save has them.
+    pub(crate) saved_incomplete: bool,
     /// The extension an unsaved design's first Save offers: `scprt` for New Part, `scasm` for New
     /// Assembly, none (`.sc`) otherwise. Only a label for the file: the design is the same.
     pub save_extension: Option<&'static str>,
@@ -2662,6 +2667,7 @@ struct DesignFile {
     linked_bodies: bool,
     saved: Arc<Document>,
     saved_visibility: Visibility,
+    saved_incomplete: bool,
     opened_import: Option<Arc<Document>>,
 }
 
@@ -2722,6 +2728,7 @@ impl DesignFile {
             linked_bodies: s.linked_bodies,
             saved: s.saved.clone(),
             saved_visibility: s.saved_visibility.clone(),
+            saved_incomplete: s.saved_incomplete,
             opened_import: s.opened_import.clone(),
         }
     }
@@ -2751,6 +2758,7 @@ impl DesignFile {
         s.linked_bodies = self.linked_bodies;
         s.saved = self.saved;
         s.saved_visibility = self.saved_visibility;
+        s.saved_incomplete = self.saved_incomplete;
         s.opened_import = self.opened_import;
     }
 }
@@ -3727,6 +3735,7 @@ impl Session {
             drawing_files: std::collections::BTreeMap::new(),
             own_file_save: None,
             saved_to_another_file: false,
+            saved_incomplete: false,
             save_extension: None,
             model_focus: false,
             sketch_entry: None,
@@ -4094,7 +4103,7 @@ impl Session {
     /// The design has changes not in its file: in the document, in what is hidden, or a
     /// component moved and not captured yet (#9736).
     pub fn is_dirty(&self) -> bool {
-        self.forms_prototype.is_some() || self.document_differs() || self.visibility_differs() || self.moved_uncaptured()
+        self.forms_prototype.is_some() || self.saved_incomplete || self.document_differs() || self.visibility_differs() || self.moved_uncaptured()
     }
 
     /// A replay also needs pending Form tool commands. Autosave describes
@@ -4205,6 +4214,7 @@ impl Session {
         self.forget_dirty_answer();
         self.saved = self.doc.clone();
         self.saved_visibility = self.visibility.clone();
+        self.saved_incomplete = false;
     }
 
     /// The user chose to discard this design's unsaved changes as the app quits: those in the
@@ -5176,7 +5186,8 @@ impl Session {
         let rechecking = self.recheck.take().map(|recheck| recheck.names());
         self.rebuild_from_nothing(None);
         if let Some(names) = rechecking {
-            self.recheck = cmd::open_saved_model::Recheck::start_named(self.doc.clone(), names, self.model.state(), self.validation());
+            self.recheck = cmd::open_saved_model::Recheck::start_named(self.doc.clone(), names, self.model.state(), self.validation())
+                .map(cmd::open_saved_model::Recheck::of_own_bodies);
         }
     }
 
@@ -8990,6 +9001,7 @@ impl Session {
             drawing_files: self.drawing_files.clone(),
             own_file_save: None,
             saved_to_another_file: false,
+            saved_incomplete: self.saved_incomplete,
             save_extension: self.save_extension,
             model_focus: self.model_focus,
             sketch_entry: self.sketch_entry.clone(),
@@ -9319,6 +9331,7 @@ impl Session {
             drawing_files: std::collections::BTreeMap::new(),
             own_file_save: None,
             saved_to_another_file: false,
+            saved_incomplete: false,
             save_extension: None,
             model_focus: false,
             sketch_entry: None,
@@ -10446,7 +10459,7 @@ impl Session {
         // A copy taken while the design was rebuilt beside the window, back after that rebuild
         // landed: its model is built on the other build's, so the design is rebuilt again.
         if let Some(recheck) = computed.recheck.as_ref().filter(|_| self.recheck.is_none()) {
-            self.recheck = cmd::open_saved_model::Recheck::start_named(self.doc.clone(), recheck.names(), self.model.state(), self.validation());
+            self.recheck = cmd::open_saved_model::Recheck::start_after_one(recheck, self.doc.clone(), self.model.state(), self.validation());
         }
         let prev_world_cache = std::mem::replace(&mut self.world_cache, computed.world_cache);
         // The joints in error for that model, as the computation's own refresh found them (#27039).
