@@ -546,6 +546,52 @@ fn hole_in_the_second_of_two_parts(at_point: bool) -> Harness {
     h
 }
 
+/// Edit Feature with another diameter keeps the depth of a hole To Object in a moved part, though
+/// another part has a face at the saved point in its own frame (#44890: the window showed the point on
+/// that part, and OK drilled to there).
+#[test]
+fn editing_a_holes_diameter_keeps_its_to_object_in_a_moved_part() {
+    for at_point in [true, false] {
+        let mut h = hole_in_the_second_of_two_parts(at_point);
+        let (id, _, _) = hole(&h);
+        h.app.run("component.activate", json!({"component": "Drilled"})).unwrap();
+        // The Drilled part's side, 12 mm under its top, where the model shows it.
+        let to = Vec3::new(35.0, 15.0, 8.0);
+        let mut drill = json!({"diameter": 6, "to": [to.x, to.y, to.z]});
+        if at_point {
+            let Some(FeatureKind::Hole { points: Some(sp), .. }) = h.app.session.doc.feature(id).map(|f| f.kind.clone()) else {
+                panic!("at a point")
+            };
+            drill["sketch"] = json!(sp.sketch.0);
+            drill["points"] = json!(sp.ids);
+            drill["single"] = json!(true);
+        } else {
+            drill["position"] = json!([15, 15, 20]);
+        }
+        h.app.run("timeline.redefine", json!({"feature": id, "command": "solid.hole", "params": drill})).unwrap();
+        h.app.run("component.activate", json!({"component": "root"})).unwrap();
+        // Lifted as well, so the part's own heights are not the world's.
+        h.app.run("occurrence.move", json!({"occurrence": "Drilled:1", "translate": [0, 0, 60]})).unwrap();
+        h.settle();
+        let depth = |h: &mut Harness| h.app.run("inspect.holes", json!({})).unwrap()["holes"][0]["depth"].as_f64().unwrap();
+        let before = depth(&mut h);
+        assert!((before - 12.0).abs() < 1e-5, "{before} deep, at a point: {at_point}");
+        h.step(&json!({"call": "ui.editFeature", "params": {"feature": id}})).unwrap();
+        h.frames(4);
+        let d = h.app.dialog.as_mut().expect("the hole dialog");
+        let shown = d.inputs.iter().find(|i| i.label == "To Object").and_then(|i| i.items.first()).cloned();
+        let Some(Sel::Face { body, point, .. }) = &shown else { panic!("To Object on the part's side: {shown:?}") };
+        assert!(point.dist(to + Vec3::new(0.0, 0.0, 60.0)) < 1e-6, "{shown:?}, at a point: {at_point}");
+        assert_eq!(h.app.session.world_state().unwrap().body(body).map(|b| b.mesh_bounds().max.z.round()), Some(80.0), "on the lifted part: {body}");
+        let Kind::Hole { diameter, .. } = &mut d.kind else { panic!("the hole dialog") };
+        *diameter = "8".into();
+        h.step(&json!({"key": "Enter"})).unwrap();
+        assert!(h.app.dialog.is_none(), "OK closed the dialog: {:?}", h.app.dialog.as_ref().map(|d| &d.error));
+        let after = depth(&mut h);
+        assert!((after - before).abs() < 1e-5, "{before} -> {after} deep, at a point: {at_point}");
+    }
+}
+
 /// Edit Feature with another diameter leaves a hole in its part, at its place, though another part
 /// has a face there in its own frame: it went to that part, without a word.
 #[test]

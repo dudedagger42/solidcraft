@@ -16308,6 +16308,20 @@ fn hole_place_body(s: &Session, f: &solidcraft_engine::doc::Feature, pick: &Sel,
     Some(json!({"point": pt3(*point), "body": body, "definition": definition}))
 }
 
+/// The frame the edited hole's saved To Object point is in, as OK reads the point back: its sketch's
+/// component for a hole at sketch points, else the body the window `d` shows its position on, or the
+/// one it cuts there when that place is an opening.
+fn hole_frame(s: &Session, d: &Dialog, points: Option<&solidcraft_engine::doc::SketchPoints>) -> solidcraft_engine::doc::Mat {
+    if let Some(sketch) = points.and_then(|sp| s.doc.feature(sp.sketch.0)) {
+        return feature_frame(s, sketch.component);
+    }
+    let on = match d.inputs.first().and_then(|i| i.items.first()) {
+        Some(Sel::Face { body, .. }) if !body.is_empty() => Some(body.as_str()),
+        _ => d.extra.get("place_body").and_then(|place| place["body"].as_str()),
+    };
+    on.and_then(|body| stored_frames(s)?.into_iter().find(|(name, _)| name == body)).map_or(solidcraft_engine::doc::IDENTITY, |(_, frame)| frame)
+}
+
 /// Where the model shows the sketch point the Single hole `f` follows, while its sketch has it.
 fn hole_sketch_point(s: &Session, f: &solidcraft_engine::doc::Feature) -> Option<Vec3> {
     let FeatureKind::Hole { points: Some(sp), .. } = &f.kind else { return None };
@@ -18269,8 +18283,16 @@ fn for_feature_filled(app: &SolveApp, id: u64, marker: Option<usize>) -> Option<
                         let point = solidcraft_engine::doc::apply_point(&frame, to.0);
                         input.items = vec![Sel::Vertex { body: String::new(), point }];
                     }
-                } else {
+                } else if to_ref.is_some() {
                     with_to_object(&mut d, s, Some(to.0));
+                } else {
+                    // The saved point is in the frame the hole is made in: shown where that frame is
+                    // placed, never on another part with a face there in its own (#44890).
+                    let point = solidcraft_engine::doc::apply_point(&hole_frame(s, &d, points.as_ref()), to.0);
+                    set_to_object(&mut d.inputs, &mut d.active, true);
+                    if let Some(input) = d.inputs.iter_mut().find(|i| i.label == TO_OBJECT) {
+                        input.items = vec![face_sel_shown(s, point).unwrap_or(Sel::Vertex { body: String::new(), point })];
+                    }
                 }
             }
             // A hole at every point of a sketch.
