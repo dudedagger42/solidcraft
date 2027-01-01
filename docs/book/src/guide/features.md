@@ -603,7 +603,9 @@ face) can also have a seat on the far side. **Far Side** is None, Counterbore or
 section picture shows the seat at the bottom of the hole, with its **Far counterbore ⌀** and
 **Far counterbore depth**, or **Far countersink ⌀** and **Far countersink angle**. The seat is cut
 back into the part from the face where the hole comes out of the bodies it cuts for the last time:
-through two plates with a gap, it is on the second plate's far face. Each copy of a patterned hole
+through two plates with a gap, it is on the second plate's far face. Where that face is the floor of
+a groove narrower than the hole, the seat also opens through the groove's sides, unless they are
+higher than the seat is deep. Other walls beside it stay whole. Each copy of a patterned hole
 has its seat on its own far face, and a copy that misses the part is only a miss. Scripts use
 `far: {type: "countersink", cs_diameter, cs_angle}`, `far: {type: "counterbore", cb_diameter, cb_depth}`
 or `far: "same"` (the hole's own counterbore or countersink) on `solid.hole`.
