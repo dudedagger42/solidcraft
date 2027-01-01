@@ -7800,6 +7800,11 @@ mod exporters {
         // So is the curved-face mode (#25950): refused, not dropped; absent or null is accepted.
         let e = s.execute("file.export", &json!({"path": at(&root, "c.smp"), "curved_faces": "chord"})).unwrap_err().to_string();
         assert!(e.contains("`curved_faces` is for SolidCraft's own formats"), "{e}");
+        // So are the options of SolidCraft's own STEP writer (#45856).
+        for (key, says) in [("pmi", "`pmi` is for SolidCraft's own formats"), ("dry_run", "`dry_run` is for `file.export_step`")] {
+            let e = s.execute("file.export", &json!({"path": at(&root, "c.smp"), key: true})).unwrap_err().to_string();
+            assert!(e.contains(says), "{e}");
+        }
         assert_eq!(files(&root), ["bracket.smp", "copy.json", "own.json"]);
         // A disabled plugin writes nothing.
         s.disabled_plugins.insert("smp".into());

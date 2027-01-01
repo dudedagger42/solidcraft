@@ -281,8 +281,7 @@ impl Session {
 
 /// Resolve the same references as Apply, without changing the live selection. Read the
 /// current persistent name after resolution: a rebuild may have renumbered the faces.
-pub(super) fn step_face_names(s: &Session, bodies: &[String], names: &mut solidcraft_io::StepFaceNames) -> Result<()> {
-    let cmd = "file.export_step";
+pub(super) fn step_face_names(s: &Session, cmd: &str, bodies: &[String], names: &mut solidcraft_io::StepFaceNames) -> Result<()> {
     let state = s.world_state()?;
     let mut any = false;
     for group in s.named_face_selections() {
