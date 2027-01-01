@@ -4994,3 +4994,96 @@ fn a_step_shorter_than_the_tolerance_does_not_open_an_outline() {
         }
     }
 }
+
+/// DIAGNOSTIC ONLY (#46053), not for a PR: prints what each boolean of a tab on a round end gives.
+#[test]
+fn diag_46053() {
+    use cad_geom::sketch::loop_with_ends_met;
+    use solidcore_record::{Loop2 as L, Region2 as R, Seg2 as S, Vec2 as V};
+    use solidcore_ops::prism::planar_regions_boolean as pb;
+    use solidcore_ops::BooleanOp as B;
+    all_fixes();
+    let pi = std::f64::consts::PI;
+    let ends = |s: &S| match *s {
+        S::Line { a, b } => (a, b),
+        S::Arc { center: c, radius: r, start: t, sweep: w } => (
+            V::new(c.x + r * t.cos(), c.y + r * t.sin()),
+            V::new(c.x + r * (t + w).cos(), c.y + r * (t + w).sin()),
+        ),
+        _ => (V::new(0.0, 0.0), V::new(0.0, 0.0)),
+    };
+    let area = |rs: &[R]| {
+        let one = |l: &L| {
+            l.segs
+                .iter()
+                .map(|s| {
+                    let (a, b) = ends(s);
+                    let seg = if let S::Arc { radius, sweep, .. } = *s { radius * radius * (sweep - sweep.sin()) } else { 0.0 };
+                    (a.x * b.y - a.y * b.x + seg) / 2.0
+                })
+                .sum::<f64>()
+        };
+        rs.iter().map(|r| one(&r.outer).abs() - r.holes.iter().map(|h| one(h).abs()).sum::<f64>()).sum::<f64>()
+    };
+    let say = |what: &str, r: &Result<Vec<R>, solidcore_ops::Error>| match r {
+        Ok(rs) => {
+            let segs: Vec<String> = rs
+                .iter()
+                .flat_map(|r| std::iter::once(&r.outer).chain(&r.holes))
+                .map(|l| {
+                    let n = l.segs.len();
+                    let gap = (0..n).map(|i| { let (e, s) = (ends(&l.segs[i]).1, ends(&l.segs[(i + 1) % n]).0); (e.x - s.x).hypot(e.y - s.y) }).fold(0.0, f64::max);
+                    let short = l.segs.iter().map(|s| match *s { S::Arc { radius, sweep, .. } => (radius * sweep).abs(), _ => { let (a, b) = ends(s); (a.x - b.x).hypot(a.y - b.y) } }).fold(f64::MAX, f64::min);
+                    format!("{n} segs gap {gap:.2e} shortest {short:.2e}")
+                })
+                .collect();
+            println!("    {what}: area {:.6} {segs:?}", area(rs));
+        }
+        Err(e) => println!("    {what}: ERR {e}"),
+    };
+    let meet = |rs: &[R]| {
+        let mut out = rs.to_vec();
+        for l in out.iter_mut().flat_map(|r| std::iter::once(&mut r.outer).chain(&mut r.holes)) {
+            l.segs = loop_with_ends_met(&l.segs, 1e-7, 2e-4);
+        }
+        out
+    };
+    for turn in 0..4 {
+        for off in [0.0, 2e-5, 3e-5, 5e-5, 1e-4_f64] {
+            println!("DIAG turn {turn} off {off:e}");
+            let q = |x: f64, y: f64| match turn { 0 => V::new(x, y), 1 => V::new(-y, x), 2 => V::new(-x, -y), _ => V::new(y, -x) };
+            let line = |a: (f64, f64), b: (f64, f64)| S::Line { a: q(a.0, a.1), b: q(b.0, b.1) };
+            let arc = |c: (f64, f64), r: f64, t: f64, w: f64| S::Arc { center: q(c.0, c.1), radius: r, start: t + f64::from(turn) * pi / 2.0, sweep: w };
+            let reg = |segs: Vec<S>| vec![R { outer: L { segs }, holes: vec![] }];
+            let (cx, cy) = (102.0, -7.5);
+            let wall = reg(vec![line((0.5, -14.0), (99.5, -14.0)), line((99.5, -14.0), (99.5, -1.0)), line((99.5, -1.0), (0.5, -1.0)), line((0.5, -1.0), (0.5, -14.0))]);
+            let h = (25.0 - off * off).sqrt();
+            let t = h.atan2(-off);
+            let tongue = reg(vec![line((cx - off, cy + h), (cx - 3.0, cy + h)), line((cx - 3.0, cy + h), (cx - 3.0, cy - h)), line((cx - 3.0, cy - h), (cx - off, cy - h)), arc((cx, cy), 5.0, -t, 2.0 * t)]);
+            let far = cx + 39f64.sqrt();
+            let a8 = (5.0 / 8.0_f64).asin();
+            let ear = reg(vec![line((cx, cy - 5.0), (far, cy - 5.0)), arc((cx, cy), 8.0, -a8, 2.0 * a8), line((far, cy + 5.0), (cx, cy + 5.0)), arc((cx, cy), 5.0, pi / 2.0, -pi)]);
+            let p1 = pb(&wall, &tongue, B::Union, 1e-9);
+            say("panel = wall + tongue", &p1);
+            let Ok(p1) = p1 else { continue };
+            let one = pb(&p1, &ear, B::Union, 1e-9);
+            say("one = panel + ear", &one);
+            let Ok(one) = one else { continue };
+            let added = pb(&one, &p1, B::Subtract, 1e-9);
+            say("added = one - panel", &added);
+            let direct = pb(&ear, &p1, B::Subtract, 1e-9);
+            say("direct = ear - panel", &direct);
+            say("CLIP one & ear", &pb(&one, &ear, B::Intersect, 1e-7));
+            for (name, a) in [("added", added), ("direct", direct)] {
+                let Ok(a) = a else { continue };
+                let a = meet(&a);
+                say(&format!("{name} closed"), &Ok(a.clone()));
+                for tol in [1e-7, 1e-4] {
+                    say(&format!("CLIP one & {name}, tol {tol:e}"), &pb(&one, &a, B::Intersect, tol));
+                }
+                say(&format!("REST {name} - one"), &pb(&a, &one, B::Subtract, 1e-7));
+                say(&format!("CLIP met(one) & {name}"), &pb(&meet(&one), &a, B::Intersect, 1e-7));
+            }
+        }
+    }
+}
