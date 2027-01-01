@@ -4504,7 +4504,7 @@ fn nearest_hole(hits: Vec<(f64, HoleWall, Vec<u64>)>) -> Result<Option<(HoleWall
     Ok(tied.into_iter().next())
 }
 
-/// For a countersunk head: the bore under the countersink whose cone or outer rim `a` lies on,
+/// For a countersunk head: the bore under the countersink or chamfer whose cone or outer rim `a` lies on,
 /// as [`picked_wall`] reads a structured pick there, so the head's cone goes into the countersink
 /// instead of onto the face at the pick or onto the countersink's outer rim. `None` when `a` is on
 /// no countersink (or the world could not be read).
@@ -4520,7 +4520,7 @@ fn countersink_wall_in(scene: Option<&HoleScene>, a: Vec3) -> Result<Option<(Hol
         }
         let Ok(near_faces) = b.body.faces_within(a, tol) else { continue };
         for (face, dist) in near_faces {
-            let Some((_, bore, _)) = countersink_bore(&b.body, face) else { continue };
+            let Some((_, bore, _)) = stepped_countersink_bore(&b.body, face) else { continue };
             // A point on the bore's wall just below the countersink: its circle is the seat.
             let q = cad_geom::cylinder::wall_point(a.into(), bore.axis_point.into(), Vec3::from(bore.axis).into(), bore.radius, bore.start, bore.end);
             if let Some(q) = q.map(Vec3::from) {
@@ -4535,12 +4535,14 @@ fn countersink_wall_in(scene: Option<&HoleScene>, a: Vec3) -> Result<Option<(Hol
 }
 
 /// For a part that is not countersunk: the outer rim of the countersink or chamfer whose cone `a`
-/// lies on, over a bore (as [`countersink_bore`] finds it). The seat is that rim's centre, and the
-/// third value the way out of the hole there: the cone's axis, which runs from its narrow rim to its
-/// wide one. A part wide enough to rest on the face around the hole is seated there first
+/// lies on, over a bore or over the further cones of a chamfer in steps (as
+/// [`stepped_countersink_bore`] finds them, #45533). The seat is that rim's centre, and the third
+/// value the way out of the hole there: the cone's axis, which runs from its narrow rim to its wide
+/// one. A part wide enough to rest on the face around the hole is seated there first
 /// ([`flat_seat_at`]); a narrower one still sits at the hole's mouth, facing out. `None` when `a`
 /// is on no such cone, when it is on the bore's wall as well (a point on the narrow rim picks the
-/// bore), or when it is as near to another hole: the caller then reads the point as before.
+/// bore, and one between two cones the inner cone), or when it is as near to another hole: the
+/// caller then reads the point as before.
 fn countersink_mouth_in(scene: Option<&HoleScene>, a: Vec3) -> Option<(HoleWall, Vec<u64>, Vec3)> {
     let (world, body_paths) = scene?;
     let mut hits = Vec::new();
@@ -4551,17 +4553,21 @@ fn countersink_mouth_in(scene: Option<&HoleScene>, a: Vec3) -> Option<(HoleWall,
         }
         let Ok(near_faces) = b.body.faces_within(a, tol) else { continue };
         for &(face, dist) in &near_faces {
-            let Some((bore, ..)) = countersink_bore(&b.body, face) else { continue };
-            if near_faces.iter().any(|&(other, _)| other == bore) {
+            let Some(foot) = innermost_cone(&b.body, face) else { continue };
+            let inside = if foot == face { countersink_bore(&b.body, face).map(|(bore, ..)| bore) } else { cone_inside(&b.body, face) };
+            if near_faces.iter().any(|&(other, _)| Some(other) == inside) {
                 continue;
             }
-            let Some((cone, _)) = solidcraft_kernel::cone_face(&b.body, face) else { continue };
+            let (Some((cone, _)), Some((foot, _))) = (solidcraft_kernel::cone_face(&b.body, face), solidcraft_kernel::cone_face(&b.body, foot))
+            else {
+                continue;
+            };
             let out = Vec3::from(cone.axis);
             let centre = cone.axis_point + out * cone.end;
-            // The cone's own stretch of the axis, from its narrow rim (the bore's end) to its wide one:
-            // a pick on the bore's wall names the same hole, one on the cone at the hole's other end does not
+            // The stretch of the axis from the bore's end to the cone's wide rim: a pick on the bore's
+            // wall names the same hole, one on the cone at the hole's other end does not
             // ([`HoleWall::same_hole`]).
-            let ends = Some([cone.axis_point + out * cone.start, centre]);
+            let ends = Some([foot.axis_point + Vec3::from(foot.axis) * foot.start, centre]);
             let wall = HoleWall { at: centre, seat: centre, axis: Some(out), ends, open: true, radius: 0.0, face: None, flat_support: None };
             hits.push((dist, wall, body_paths.get(&b.name).cloned().unwrap_or_default()));
         }
@@ -4626,29 +4632,36 @@ fn countersink_bore(body: &solidcraft_kernel::Body, face: usize) -> Option<(usiz
     None
 }
 
-/// [`countersink_bore`] from any cone of a chamfer made in several steps: in over the narrow rim of
-/// each internal cone to the next one, down to the cone that meets the bore.
-fn stepped_countersink_bore(body: &solidcraft_kernel::Body, mut face: usize) -> Option<(usize, solidcraft_kernel::CylinderFace, Vec3)> {
-    let topology = body.topology();
-    loop {
-        if let Some(seat) = countersink_bore(body, face) {
-            return Some(seat);
-        }
-        let (cone, _) = solidcraft_kernel::cone_face(body, face).filter(|(cone, _)| cone.internal)?;
-        // Each cone is narrower than the one before, so the walk ends.
-        face = solidcraft_kernel::face_edge_indices(body, face).into_iter().find_map(|edge| {
-            let rim = solidcraft_kernel::edge_circle(body, edge)?;
-            let tolerance = body.edge_tolerance(edge)?.max(body.tolerance());
-            if rim.radius + tolerance >= cone.radius {
-                return None;
-            }
-            topology.edge_uses(edge)?.map(|u| u.face as usize).find(|&next| {
-                next != face
-                    && solidcraft_kernel::cone_face(body, next)
-                        .is_some_and(|(inner, _)| inner.internal && (inner.radius - rim.radius).abs() <= tolerance)
-            })
-        })?;
+/// [`countersink_bore`] from any cone of a chamfer made in several steps.
+fn stepped_countersink_bore(body: &solidcraft_kernel::Body, face: usize) -> Option<(usize, solidcraft_kernel::CylinderFace, Vec3)> {
+    countersink_bore(body, innermost_cone(body, face)?)
+}
+
+/// The cone that meets the bore, from any cone of a chamfer made in several steps: in over the narrow
+/// rim of each internal cone to the next one. The cone itself where it is the only one.
+fn innermost_cone(body: &solidcraft_kernel::Body, mut face: usize) -> Option<usize> {
+    // Each cone is narrower than the one before, so the walk ends.
+    while countersink_bore(body, face).is_none() {
+        face = cone_inside(body, face)?;
     }
+    Some(face)
+}
+
+/// The internal cone that shares the narrow rim of the internal cone `face`.
+fn cone_inside(body: &solidcraft_kernel::Body, face: usize) -> Option<usize> {
+    let topology = body.topology();
+    let (cone, _) = solidcraft_kernel::cone_face(body, face).filter(|(cone, _)| cone.internal)?;
+    solidcraft_kernel::face_edge_indices(body, face).into_iter().find_map(|edge| {
+        let rim = solidcraft_kernel::edge_circle(body, edge)?;
+        let tolerance = body.edge_tolerance(edge)?.max(body.tolerance());
+        if rim.radius + tolerance >= cone.radius {
+            return None;
+        }
+        topology.edge_uses(edge)?.map(|u| u.face as usize).find(|&next| {
+            next != face
+                && solidcraft_kernel::cone_face(body, next).is_some_and(|(inner, _)| inner.internal && (inner.radius - rim.radius).abs() <= tolerance)
+        })
+    })
 }
 
 /// A structured pick identifies the surface and placement, including coincident copies.
