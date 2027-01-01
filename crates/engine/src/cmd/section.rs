@@ -733,7 +733,7 @@ const PLANE_NORMAL: &str = "the plane's `normal` must be a direction [x, y, z] o
 
 /// The keys a section's own replies add to a plane's `origin` and `normal`: a plane given back as
 /// it was read is taken.
-const PLANE_REPLY_KEYS: [&str; 6] = ["x_dir", "y_dir", "id", "hidden", "hatch", "slice"];
+const PLANE_REPLY_KEYS: [&str; 8] = ["x_dir", "y_dir", "id", "hidden", "hatch", "slice", "reference", "stale"];
 
 /// The `plane` parameter: a point on it, its unit normal and, for a named plane, the world axis
 /// along its normal.
