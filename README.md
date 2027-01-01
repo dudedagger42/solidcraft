@@ -19,15 +19,16 @@ they are ready for it.
 
 | | What it is | Where it stands |
 |---|---|---|
-| **Add-ins** | Separate programs that open as a workspace inside SolidCraft, with their own tools and panels. Each runs in its own process and can be switched off in the settings. | On the [`craft/preview`](https://github.com/dudedagger42/solidcraft/tree/craft/preview) branch, in testing |
-| **CamCraft add-in** | Milling from the open design: import the part, set stock and tool, pick a pocket, generate, verify, save the G-code. CamCraft itself does the planning and is installed separately. | An early trial on [`craft/preview`](https://github.com/dudedagger42/solidcraft/tree/craft/preview/addins/camcraft): one pocket operation so far. **Don't run its G-code on a machine yet.** |
-| **FieldCraft, built in** | Simulation as part of SolidCraft, starting with static stress on the part you have open. | First test part agrees with the textbook values; not in the public branch yet |
+| **Add-ins** | Separate programs that open as a workspace inside SolidCraft, with their own tools and panels. Each runs in its own process and can be switched off in the settings. | In the [beta](https://github.com/dudedagger42/solidcraft/releases/tag/all-in-one-beta-2), in testing |
+| **CamCraft add-in** | Milling from the open design: import the part, set stock and tool, pick a pocket, generate, verify, save the G-code. CamCraft itself does the planning and is installed separately. | In the [beta](https://github.com/dudedagger42/solidcraft/releases/tag/all-in-one-beta-2), an early trial: one pocket operation so far. **Don't run its G-code on a machine yet.** |
+| **FieldCraft, built in** | Simulation as part of SolidCraft: stress, heat, vibration and air flow on the part you have open. | In the [beta](https://github.com/dudedagger42/solidcraft/releases/tag/all-in-one-beta-2). Compared with worked examples only |
+| **PCBCraft, built in** | Circuit boards in the same program, without installing PCBCraft. | In the [beta](https://github.com/dudedagger42/solidcraft/releases/tag/all-in-one-beta-2). Its changed source isn't published yet |
 | **Fixes for SolidCraft** | STEP import, sketches, sheet metal, assemblies, saving and more. | Sent to the official project as [small pull requests](https://github.com/tangency-labs/solidcraft/pulls?q=is%3Apr+author%3Adudedagger42) |
 
 > [!WARNING]
 > **The all-in-one beta is an early, unofficial test build. Read this before you try it.**
 > It is SolidCraft with FieldCraft (simulation), PCBCraft (circuit boards) and the CamCraft add-in (milling).
-> The download isn't up yet: it will be on the [releases page](https://github.com/dudedagger42/solidcraft/releases).
+> **[Download all-in-one beta 2 for Windows](https://github.com/dudedagger42/solidcraft/releases/tag/all-in-one-beta-2)**
 >
 > - **Work on copies** of your designs and boards.
 > - **Don't run its G-code on a machine**, don't order a board from it without checking it in another program,
@@ -40,12 +41,13 @@ they are ready for it.
 > - CamCraft: one part, one pocket and one end mill so far. Without CamCraft 0.34 or newer on your PC, only a demo
 >   with made-up data works.
 > - FieldCraft: compared with worked examples only, and a study isn't saved with the design.
-> - PCBCraft: some toolbar names are cut off, and part libraries from a git address don't work.
-> - With the keyboard alone, a button far down in an add-in's panel doesn't scroll into view.
+> - PCBCraft: it opens its board as a separate document, not inside the model you have open. Some toolbar names are
+>   cut off, and part libraries from a git address don't work.
+> - The beta doesn't look for updates by itself: new ones appear on the
+>   [releases page](https://github.com/dudedagger42/solidcraft/releases).
 
-**There is no download of the add-ins or FieldCraft yet.** Test builds will appear on the
-[releases page](https://github.com/dudedagger42/solidcraft/releases) when they are ready to try. The
-`craft/preview` branch is moved onto the newest SolidCraft regularly, so its history changes.
+The source of the beta's SolidCraft is the [`craft/release-2`](https://github.com/dudedagger42/solidcraft/tree/craft/release-2)
+branch. The `craft/preview` branch is moved onto newer SolidCraft versions from time to time, so its history changes.
 
 Found a problem in something from this fork? [Open an issue here](https://github.com/dudedagger42/solidcraft/issues).
 For SolidCraft itself, use the [official issue list](https://github.com/tangency-labs/solidcraft/issues).
@@ -80,7 +82,8 @@ SolidCraft has moved on a lot since: see the [official README](https://github.co
 
 **For normal use: [solidcraft.io/download](https://solidcraft.io/download).**
 
-The newest full build of this fork is from November 2026 (based on SolidCraft 0.48.0) and has its older airflow tools, not the add-ins or FieldCraft.
+**This fork's newest build is the [all-in-one beta 2](https://github.com/dudedagger42/solidcraft/releases/tag/all-in-one-beta-2)**, based on SolidCraft 0.78.0. Read the warning at the top first.
+The build before it is from November 2026 (based on SolidCraft 0.48.0) and has this fork's older airflow tools.
 
 > [!WARNING]
 > **This fork's simulation features are experimental and not ready for engineering use.**
@@ -96,12 +99,11 @@ The newest full build of this fork is from November 2026 (based on SolidCraft 0.
 > (pressure drops read 35–65 % high). How the solver works and the plan to fix turbulent flow:
 > [airflow-solver.md](docs/airflow-solver.md).
 
-This fork's builds are Windows only (x64, Windows 10/11):
+This fork's builds are Windows only (x64, Windows 10/11). For the November build:
 
-- **Windows:** download the [all-in-one zip][windows-portable] (the newest release on this fork's
+- **Windows:** download the [all-in-one zip][windows-portable] (0.48.0, on this fork's
   [releases page](https://github.com/dudedagger42/solidcraft/releases)), right-click it →
-  **Extract All…**, and run `solidcraft.exe`. Updates come from this fork: Preferences → General →
-  Updates → Check now.
+  **Extract All…**, and run `solidcraft.exe`.
 
 The downloads aren't signed. If SmartScreen warns you, choose **More info**, then **Run anyway**.
 
@@ -111,7 +113,7 @@ For macOS, Linux, the browser and the official Windows installer, use official S
 fork's simulation features.
 
 [badge-windows]: https://img.shields.io/badge/Windows-Download-0078D6?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0yIDJoOS41djkuNUgyek0xMi41IDJIMjJ2OS41aC05LjV6TTIgMTIuNWg5LjVWMjJIMnpNMTIuNSAxMi41SDIyVjIyaC05LjV6Ii8%2BPC9zdmc%2B
-[windows-portable]: https://github.com/dudedagger42/solidcraft/releases/latest/download/solidcraft-windows-x64-portable.zip
+[windows-portable]: https://github.com/dudedagger42/solidcraft/releases/download/v0.48.0-all-b6897a6b/solidcraft-windows-x64-portable.zip
 
 **Documentation:** the [SolidCraft book](https://docs.solidcraft.io/) (user guide,
 developer guide and command reference; sources in [docs/book](docs/book)).
