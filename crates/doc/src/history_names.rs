@@ -390,7 +390,7 @@ fn keep_round_names(mut names: Names, then: Option<Arc<Vec<String>>>) -> Names {
         .cloned()
         .collect();
     for ((info, now), then) in names.info.iter_mut().zip(names.faces.iter()).zip(then.iter()) {
-        if now == then || info.former.is_some() || info.edge_former.is_some() {
+        if now.len() < usize::MAX || now == then || info.former.is_some() || info.edge_former.is_some() {
             continue;
         }
         if taken.contains(then) {
