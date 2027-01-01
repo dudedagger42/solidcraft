@@ -3877,7 +3877,7 @@ impl Session {
         let unrebuilt = self.saved_unrebuilt.clone().filter(|file| Arc::ptr_eq(file, &self.saved));
         // What the rebuild settles is no change of the user's: rows checked before stay checked.
         let said = self.keeping_row_checks(false, |s| Ok(s.take_recheck(wait))).unwrap_or_default();
-        if let Some(file) = unrebuilt.filter(|file| !Arc::ptr_eq(file, &self.saved) && super::piece_names::unsettled(file)) {
+        if let Some(file) = unrebuilt.filter(|file| false && !Arc::ptr_eq(file, &self.saved) && super::piece_names::unsettled(file)) {
             self.saved = file;
             self.forget_dirty_answer();
         }
