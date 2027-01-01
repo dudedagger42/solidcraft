@@ -23,7 +23,7 @@ use std::collections::{HashMap, HashSet};
 
 use cad_values::{Plane, Vec2, Vec3};
 use serde_json::Value;
-use solidcraft_doc::sketch::{ConstraintKind, CurveKind, Sketch};
+use solidcraft_doc::sketch::{ConstraintKind, CurveKind, Sketch, SolveReport};
 use solidcraft_doc::{
     AxisRef, Dir, Direction, Document, Expr, Extent, ExtrudeConvention, FeatureKind, Operation, PlaneRef, Position, ProfileSel, RevolveConvention,
     SketchId,
@@ -1409,7 +1409,7 @@ pub(super) fn build_sketch(
     // Two points made one are kept already; an equality of several members is one constraint a
     // pair.
     let solved = sk.clone();
-    let mut dof = solidcraft_doc::sketch::solve(&mut sk.clone()).dof;
+    let mut held = solidcraft_doc::sketch::solve(&mut sk.clone());
     let ctx = Ctx { pt: &pt, alias: &alias, curve_of: &curve_of, sk: &solved };
     let outside = outside_geometry(&entities);
     let mut read = ConstraintsRead::default();
@@ -1446,12 +1446,12 @@ pub(super) fn build_sketch(
     for (kind, v, label) in relations {
         // FreeCAD's Block holds a curve where it is, its radius too: our fixed curve.
         let added = match ctx.curve(v.get("of")).filter(|_| kind == "fixed") {
-            Some(c) => Some(try_block(&mut sk, c, dof, &solved)),
+            Some(c) => Some(try_block(&mut sk, c, &mut held, &solved)),
             None => {
                 let mut best = None;
                 for candidate in ctx.candidates(kind, &v, number(&v, "value", values)) {
-                    best = best.max(Some(try_add(&mut sk, doc, candidate, dof, &solved)?));
-                    if matches!(best, Some(Added::Kept(_))) {
+                    best = best.max(Some(try_add(&mut sk, doc, candidate, &mut held, &solved)?));
+                    if matches!(best, Some(Added::Kept)) {
                         break;
                     }
                 }
@@ -1462,17 +1462,13 @@ pub(super) fn build_sketch(
         // About one of the sketch's axes only half of a symmetry has a match: that the points stay in line.
         let half = kind == "symmetric" && Ctx::axis(v.get("about")).is_some();
         let why = match added {
-            Some(Added::Kept(_) | Added::Repeats) if half => {
-                if let Some(Added::Kept(d)) = added {
-                    dof = d;
-                }
+            Some(Added::Kept | Added::Repeats) if half => {
                 if from_outside {
                     read.unlinked.push(label.clone());
                 }
                 "the points stay in line, but their equal distances from the sketch's axis did not come over"
             }
-            Some(Added::Kept(d)) => {
-                dof = d;
+            Some(Added::Kept) => {
                 read.kept += 1;
                 if from_outside {
                     read.unlinked.push(label);
@@ -1645,7 +1641,7 @@ fn mentions(v: &Value, ids: &HashSet<String>) -> bool {
 
 /// What became of a constraint put to the sketch, the worst first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Added {
+pub(super) enum Added {
     /// The sketch doesn't take it.
     Refused,
     /// The sketch doesn't solve with it.
@@ -1654,39 +1650,42 @@ enum Added {
     Moves,
     /// It holds, and the others say it already.
     Repeats,
-    /// It is in; the degrees of freedom left.
-    Kept(usize),
+    /// It is in.
+    Kept,
 }
 
-/// What solving `trial` says of the constraint just added to it, `dof` left before.
-fn judged(trial: &mut Sketch, dof: usize, geometry: &Sketch) -> Added {
+/// What solving `trial` says of the constraint just added to it. `held` is the solve before, and the
+/// one with the constraint when it is kept: when it takes a degree of freedom, or holds one firmly that
+/// was held only by a touch.
+fn judged(trial: &mut Sketch, held: &mut SolveReport, geometry: &Sketch) -> Added {
     let rep = solidcraft_doc::sketch::solve(trial);
     if !rep.ok() {
         Added::Unsolved
     } else if trial.points.iter().zip(&geometry.points).any(|(a, b)| a.pos.dist(b.pos) > KEPT) {
         Added::Moves
-    } else if rep.dof < dof {
-        Added::Kept(rep.dof)
+    } else if rep.dof < held.dof || rep.unheld() < held.unheld() {
+        *held = rep;
+        Added::Kept
     } else {
         Added::Repeats
     }
 }
 
 /// Fix curve `c` where it is, when that takes a degree of freedom.
-fn try_block(sk: &mut Sketch, c: usize, dof: usize, geometry: &Sketch) -> Added {
+fn try_block(sk: &mut Sketch, c: usize, held: &mut SolveReport, geometry: &Sketch) -> Added {
     let mut trial = sk.clone();
     let Some(curve) = trial.curves.get_mut(c) else { return Added::Refused };
     curve.fixed = true;
-    let added = judged(&mut trial, dof, geometry);
-    if matches!(added, Added::Kept(_)) {
+    let added = judged(&mut trial, held, geometry);
+    if matches!(added, Added::Kept) {
         *sk = trial;
     }
     added
 }
 
-/// Add `k` when the sketch still solves, loses a degree of freedom, and keeps every point where
-/// FreeCAD put it.
-fn try_add(sk: &mut Sketch, doc: &mut Document, k: ConstraintKind, dof: usize, geometry: &Sketch) -> Result<Added, String> {
+/// Add `k` when the sketch still solves, loses a degree of freedom (or gets one held firmly that
+/// `held`, the solve before, holds only by a touch), and keeps every point where FreeCAD put it.
+pub(super) fn try_add(sk: &mut Sketch, doc: &mut Document, k: ConstraintKind, held: &mut SolveReport, geometry: &Sketch) -> Result<Added, String> {
     let param = match k.value() {
         Some(v) => {
             let (e, unit) = if k.is_angle() { (format!("{} deg", round(v.to_degrees())), "deg") } else { (format!("{} mm", round(v)), "mm") };
@@ -1704,8 +1703,8 @@ fn try_add(sk: &mut Sketch, doc: &mut Document, k: ConstraintKind, dof: usize, g
         undo(doc, &param);
         return Ok(Added::Refused);
     }
-    let added = judged(&mut trial, dof, geometry);
-    if matches!(added, Added::Kept(_)) {
+    let added = judged(&mut trial, held, geometry);
+    if matches!(added, Added::Kept) {
         *sk = trial;
     } else {
         undo(doc, &param);
@@ -1877,10 +1876,18 @@ impl Ctx<'_> {
     }
 }
 
+/// Points inside a solid's faces it is compared at, about; at least one a face.
+const COMPARED_POINTS: usize = 1000;
+/// Points along its edges it is compared at besides, at most: a plate with hundreds of holes has
+/// a hundred thousand.
+const COMPARED_EDGE_POINTS: usize = 250;
+/// How much more than the least a measured distance may be (mm).
+const DISTANCE_SLACK: f64 = 1e-6;
+
 /// Bodies match when each rebuilt body has the volume, extent and centroid of one of the file's
-/// solids.
-/// Returns why they do not.
-pub(super) fn check_against(rebuilt: &[solidcraft_doc::kernel::Body], file: &[solidcraft_doc::kernel::Body]) -> Result<(), String> {
+/// solids and its faces lie where that solid's do ([`farthest_apart`]).
+/// Returns what could not be compared, or why they do not match.
+pub(super) fn check_against(rebuilt: &[solidcraft_doc::kernel::Body], file: &[solidcraft_doc::kernel::Body]) -> Result<Vec<String>, String> {
     if rebuilt.len() != file.len() {
         return Err(format!("it rebuilds {} solids where the file has {}", rebuilt.len(), file.len()));
     }
@@ -1888,21 +1895,94 @@ pub(super) fn check_against(rebuilt: &[solidcraft_doc::kernel::Body], file: &[so
         let m = solidcraft_doc::kernel::measure(b).map_err(|e| e.to_string())?;
         Ok((m.volume, m.bbox.min, m.bbox.max, m.centroid))
     };
-    let mut theirs: Vec<Option<(f64, Vec3, Vec3, Vec3)>> = file.iter().map(|b| key(b).ok()).collect();
+    let mut theirs: Vec<_> = file.iter().map(|b| key(b).ok().map(|k| (k, b))).collect();
+    let mut warnings = Vec::new();
     for b in rebuilt {
         let (v, lo, hi, c) = key(b)?;
-        let size = (hi - lo).len().max(1.0);
-        let close = |a: Vec3, b: Vec3| (a - b).len() < 1e-4 * size;
-        let found = theirs.iter_mut().find(|t| {
-            t.as_ref()
-                .is_some_and(|(tv, tlo, thi, tc)| (v - tv).abs() <= 1e-4 * tv.abs().max(1.0) && close(lo, *tlo) && close(hi, *thi) && close(c, *tc))
-        });
-        match found {
-            Some(slot) => *slot = None,
-            None => return Err(format!("a rebuilt solid (volume {:.3} mm³) matches none of the file's", v)),
+        let near = 1e-4 * (hi - lo).len().max(1.0);
+        let close = |a: Vec3, b: Vec3| (a - b).len() < near;
+        let mut elsewhere = None;
+        let mut found = None;
+        for (i, t) in theirs.iter().enumerate() {
+            let Some(((tv, tlo, thi, tc), their)) = t else { continue };
+            if !((v - tv).abs() <= 1e-4 * tv.abs().max(1.0) && close(lo, *tlo) && close(hi, *thi) && close(c, *tc)) {
+                continue;
+            }
+            let apart = farthest_apart(b, their, (hi - lo).len())?;
+            match apart.farthest {
+                Some((d, at)) if d > near => elsewhere = elsewhere.or(Some((d, at))),
+                _ => {
+                    found = Some((i, apart.unmeasured));
+                    break;
+                }
+            }
+        }
+        match (found, elsewhere) {
+            (Some((i, unmeasured)), _) => {
+                if let Some(slot) = theirs.get_mut(i) {
+                    *slot = None;
+                }
+                if unmeasured > 0 {
+                    warnings.push(format!("the place of {unmeasured} faces of the rebuilt solids could not be compared with the file's"));
+                }
+            }
+            (None, Some((d, at))) => {
+                return Err(format!(
+                    "a rebuilt solid has the volume of the file's (volume {v:.3} mm³), but its faces lie elsewhere: up to {d:.3} mm apart, at ({:.3}, {:.3}, {:.3})",
+                    at.x, at.y, at.z
+                ));
+            }
+            (None, None) => return Err(format!("a rebuilt solid (volume {v:.3} mm³) matches none of the file's")),
         }
     }
-    Ok(())
+    Ok(warnings)
+}
+
+/// How far two solids' faces lie apart ([`farthest_apart`]).
+struct Apart {
+    /// The largest distance found (mm), and the point it is at.
+    farthest: Option<(f64, Vec3)>,
+    /// Faces with no point that could be measured.
+    unmeasured: usize,
+}
+
+/// The largest distance from a point of one solid's faces to the other's faces, both ways, so
+/// that a face only one of them has counts whichever it is. The points are the faces' own, on
+/// their surfaces inside their trims and along their edges, at least one a face; the distances
+/// are to the trimmed faces. So neither how the faces are numbered or split nor where a
+/// cylinder's seam lies matters.
+fn farthest_apart(a: &solidcraft_doc::kernel::Body, b: &solidcraft_doc::kernel::Body, size: f64) -> Result<Apart, String> {
+    use solidcraft_doc::kernel::KernelError;
+    let mut apart = Apart { farthest: None, unmeasured: 0 };
+    for (from, to) in [(a, b), (b, a)] {
+        let faces = from.face_count();
+        let mut measured = vec![false; faces];
+        let read = from.area_samples(size.max(1.0) / 50.0, COMPARED_POINTS, solidcraft_kernel::api::AreaPart::ALL).and_then(|made| {
+            // (a point along an edge stands for no area)
+            let (inside, edges): (Vec<_>, Vec<_>) = made.points.into_iter().partition(|p| p.area > 0.0);
+            let every = edges.len().div_ceil(COMPARED_EDGE_POINTS).max(1);
+            let (faces, points): (Vec<usize>, Vec<Vec3>) =
+                inside.iter().chain(edges.iter().step_by(every)).map(|p| (p.face, Vec3::new(p.point[0], p.point[1], p.point[2]))).unzip();
+            let distances = to.surface_distances(&points, DISTANCE_SLACK)?;
+            for ((p, face), d) in points.iter().zip(faces).zip(distances) {
+                let Some((d, _)) = d else { continue };
+                if let Some(m) = measured.get_mut(face) {
+                    *m = true;
+                }
+                if apart.farthest.is_none_or(|(most, _)| d > most) {
+                    apart.farthest = Some((d, *p));
+                }
+            }
+            Ok(())
+        });
+        match read {
+            Err(e @ KernelError::Stopped(_)) => return Err(e.to_string()),
+            Err(e) => log::warn!("the place of a rebuilt solid's faces: {e}"),
+            Ok(()) => {}
+        }
+        apart.unmeasured += measured.iter().filter(|m| !**m).count();
+    }
+    Ok(apart)
 }
 
 /// Bodies the document builds, by name, in its order.
