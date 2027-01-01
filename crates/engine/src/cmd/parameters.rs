@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use serde_json::{Value, json};
 use solidcraft_doc::FeatureKind;
 use solidcraft_doc::expr::{self, Kind};
+use solidcraft_geom::prelude::*;
 use solidcraft_sketch::{
     Analysis, ConstraintKind, CurveKind, Hold, Sketch, angle_labels, joints_doubled_back, keep_angle_labels, keep_point_order, keep_sides_at_zero,
     solve_with, turns_a_corner,
@@ -333,6 +334,50 @@ pub(super) fn rename_pending<'a>(s: &mut Session, lookup: &dyn Fn(&str) -> Optio
     Ok(n)
 }
 
+/// Whether the design has driven dimension parameters whose values come from `s.model`.
+/// When true, `parameters.change` rebuilds immediately so evaluated values are never stale.
+fn has_driven_params(s: &Session) -> bool {
+    !s.model.state().driven_params().is_empty() || !s.doc.driven_params().is_empty()
+}
+
+/// Whether changing any parameter in `names` leaves work for [`Session::settle_value_edit`]
+/// (rewriting thin-wall curves, component patterns, sketch solve history, or linked/projected
+/// sketch points): when true, `parameters.change` evaluates and settles immediately instead of
+/// deferring across a batch run.
+fn param_change_needs_settle(s: &Session, names: &[&str]) -> bool {
+    // A sketch an earlier edit moved and nothing stored yet: settling stores it, whatever changes now.
+    if s.model.edited_sketches(&s.doc).next().is_some() {
+        return true;
+    }
+    let doc = &s.doc;
+    let has_linked_sketch = doc.features.iter().any(|f| {
+        matches!(
+            &f.kind,
+            FeatureKind::Sketch { sketch, .. }
+                if !sketch.links.is_empty() || sketch.points.iter().any(|p| p.link.is_some())
+        )
+    });
+    if has_linked_sketch {
+        return true;
+    }
+    // So does one that reads an input of a feature edited earlier in the run.
+    let edited = s.deferred_edits.iter().filter_map(|id| doc.feature(*id)).flat_map(|f| f.param_names.iter().map(String::as_str));
+    names.iter().copied().chain(edited).any(|name| {
+        doc.features_using_param(name).into_iter().any(|fid| {
+            doc.feature(fid).is_some_and(|f| {
+                matches!(
+                    f.kind,
+                    FeatureKind::Sketch { .. }
+                        | FeatureKind::Pattern { .. }
+                        | FeatureKind::Mirror { .. }
+                        | FeatureKind::Move { .. }
+                        | FeatureKind::CapturePosition { .. }
+                )
+            })
+        })
+    })
+}
+
 /// A ratio can replace an existing sketch angle as well as edit a taper. An ordinary
 /// angle may have its rays in either order, depending on where the user put the text.
 fn taper_inputs<'a>(s: &mut Session, changes: impl Iterator<Item = (&'a str, &'a mut String)>) -> Result<()> {
@@ -421,15 +466,21 @@ pub fn is_taper_dimension(doc: &solidcraft_doc::Document, name: &str) -> bool {
 
 fn change_param(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "parameters.change";
-    let solved = s.solved_sketches();
+    // The joints as they were before the deferred edits this one evaluates too.
     let issues_before = s.joint_issues_before_a_change();
+    let driven = has_driven_params(s);
+    if driven {
+        s.flush_deferred_edits_checked()?;
+    }
+    let defer = s.defers_edit_refresh() && !driven;
+    let solved = s.solved_sketches();
     if let Some(changes) = p.get("changes") {
-        return change_many(s, changes, &solved, &issues_before);
+        return change_many(s, changes, &solved, &issues_before, defer);
     }
     if let Some(n) = str_(p, "delete") {
         check_pending_move_delete(s, n.trim(), cmd)?;
         s.doc_mut().remove_param(n.trim())?;
-        s.settle_value_edit(&solved)?;
+        s.finish_deferred_edits(Some(&solved))?;
         let mate_warnings = broken_mates(s, &issues_before);
         return reply(
             cmd,
@@ -534,8 +585,41 @@ fn change_param(s: &mut Session, p: &Value) -> Result<Value> {
     }
     if e.is_some() {
         keep_dimension_start(s, &name);
+        keep_lines_at_rounds(s);
     }
-    s.settle_value_edit(&solved)?;
+    let plain_value = e.is_some() && renamed.is_none() && unit.is_none() && comment.is_none() && bool_(p, "favorite").is_none();
+    if defer && plain_value && switched.is_empty() && !param_change_needs_settle(s, &[name.as_str()]) {
+        let (vals, _) = s.doc.param_values();
+        let text = match text_now(s, cmd, &name, &vals) {
+            Err(why) if e.is_some() => return Err(why),
+            r => r.ok().flatten().or_else(|| s.doc.text_param(&name).map(|t| t.text.clone())),
+        };
+        s.defer_param_edit();
+        let one = ParamChangedOne {
+            renamed,
+            changed_through,
+            switched,
+            text,
+            value: vals.get(&name).map(|v| expr::round_reported(expr::reported_value(*v))),
+            display_value: s.doc.param_display_value(&vals, &name).map(expr::round_reported),
+            recomputed: 0,
+            restored: 0,
+            errors: Vec::new(),
+            warnings: Vec::new(),
+            name,
+            expression: e,
+        };
+        return reply(
+            cmd,
+            ParamChanged {
+                body: ParamChangedBody::One(Box::new(one)),
+                param_warnings: Vec::new(),
+                mate_warnings: Vec::new(),
+                lost_with_copies: Vec::new(),
+            },
+        );
+    }
+    s.finish_deferred_edits(Some(&solved))?;
     let live_driven = s.model.state().driven_params();
     let (vals, _) = s.doc.param_values_with(Some(&live_driven));
     // Only a new expression is refused for a text it can't make; a comment or a rename alone
@@ -784,9 +868,90 @@ fn keep_dimension_start(s: &mut Session, name: &str) {
     }
 }
 
+/// A rounded corner whose radius changes keeps the two lines beside it where they are: the round and
+/// the line ends at it move, and nothing else (#40731). Where all the rounds of a sketch are arcs the
+/// solve itself starts from there (#33363), so only a sketch with a curvature-continuous round is
+/// looked at: for that one the solve alone shares the change out over every free point, which moves
+/// the lines, or turns them. The new places are stored here, before
+/// the design evaluates from them, and only where they solve the sketch as they are; otherwise (a
+/// dimension on a shortened line, no room for the arc) evaluation solves as before. A sketch with
+/// offset curves is left to that solve too, which moves the offsets with their sources.
+fn keep_lines_at_rounds(s: &mut Session) {
+    let sized: Vec<(u64, Vec<(String, f64)>)> = s
+        .doc
+        .features
+        .iter()
+        .filter_map(|f| match &f.kind {
+            FeatureKind::Sketch { sketch, .. }
+                if sketch.curves.iter().any(|c| c.kind.lead_in().is_some())
+                    && sketch.offsets.is_empty()
+                    && sketch.freeform_offsets.is_empty()
+                    && sketch.freeform_chain_offsets.is_empty() =>
+            {
+                Some((f.id, arc_radii(sketch)))
+            }
+            _ => None,
+        })
+        .filter(|(_, radii)| !radii.is_empty())
+        .collect();
+    if sized.is_empty() {
+        return;
+    }
+    let vals = s.doc.evaluation_values();
+    let differs = |(param, now): &(String, f64)| vals.get(param).and_then(|v| v.to_kind(Kind::Length).ok()).is_some_and(|v| (v - now).abs() > 1e-9);
+    for (id, _) in sized.iter().filter(|(_, radii)| radii.iter().any(differs)) {
+        let Ok(stored) = sketch_store::read(&s.doc, *id) else { continue };
+        let mut fitted = stored.clone();
+        if s.doc.apply_dimension_values(&vals, &mut fitted).is_err() {
+            continue;
+        }
+        // The same edit may take copies out of a pattern, or add some to another: the places then
+        // belong to other points than the stored ones at their positions in the list.
+        let same = stored.points.len() == fitted.points.len() && stored.points.iter().zip(&fitted.points).all(|(p, q)| p.id == q.id);
+        if !same || !fitted.fit_rounds_to_radii() {
+            continue;
+        }
+        let places: Vec<_> = fitted.points.iter().map(|p| p.pos).collect();
+        let solved = solve_with(&mut fitted, &Hold::default(), Some(&places), Analysis::StatusOnly, None).keeps_orientation();
+        if !solved || fitted.points.iter().zip(&places).any(|(p, at)| p.pos.dist(*at) > 1e-6) {
+            continue;
+        }
+        let mut kept = stored.clone();
+        for (p, at) in kept.points.iter_mut().zip(places) {
+            p.pos = at;
+        }
+        keep_angle_labels(&mut kept, &angle_labels(stored));
+        let _ = sketch_store::write(s.doc_mut(), *id, kept);
+    }
+}
+
+/// The parameter of each driving radius or diameter of an arc or a curvature-continuous round, or
+/// of a curve one may take its radius from through Equal, and the value that curve has now.
+fn arc_radii(sketch: &Sketch) -> Vec<(String, f64)> {
+    let equal: std::collections::BTreeSet<usize> = sketch
+        .constraints
+        .iter()
+        .filter_map(|c| if let (ConstraintKind::Equal { a, b }, false) = (&c.kind, c.driven) { Some([*a, *b]) } else { None })
+        .flatten()
+        .collect();
+    let dimensions = sketch.constraints.iter().filter(|c| !c.driven);
+    dimensions
+        .filter_map(|c| {
+            let (curve, times) = match c.kind {
+                ConstraintKind::Radius { c, .. } => (c, 1.0),
+                ConstraintKind::Diameter { c, .. } => (c, 2.0),
+                _ => return None,
+            };
+            let kind = &sketch.curves.get(curve)?.kind;
+            let round = equal.contains(&curve) || matches!(kind, CurveKind::Arc { .. }) || kind.lead_in().is_some();
+            round.then(|| Some((c.param.clone()?, times * sketch.round_radius(curve)?)))?
+        })
+        .collect()
+}
+
 /// `parameters.change {changes}`: several existing parameters set at once, so a design is
 /// rebuilt once for all of them instead of once per parameter.
-fn change_many(s: &mut Session, changes: &Value, solved: &crate::SketchValues, issues_before: &crate::JointIssues) -> Result<Value> {
+fn change_many(s: &mut Session, changes: &Value, solved: &crate::SketchValues, issues_before: &crate::JointIssues, defer: bool) -> Result<Value> {
     let cmd = "parameters.change";
     let Some(map) = changes.as_object() else { return Err(bad(cmd, "`changes` must be an object of name: expression")) };
     if map.is_empty() {
@@ -818,7 +983,15 @@ fn change_many(s: &mut Session, changes: &Value, solved: &crate::SketchValues, i
         normalize_negative_dimension(s, name, expr);
         keep_dimension_start(s, name);
     }
-    s.settle_value_edit(solved)?;
+    keep_lines_at_rounds(s);
+    if defer && switched.is_empty() && !param_change_needs_settle(s, &names) {
+        let (vals, _) = s.doc.param_values();
+        let changed = list.iter().map(|(n, _)| (n.clone(), vals.get(n).map(|v| expr::round_reported(expr::reported_value(*v))))).collect();
+        s.defer_param_edit();
+        let body = ParamChangedBody::Many { changed, recomputed: 0, restored: 0, errors: Vec::new(), warnings: Vec::new(), switched };
+        return reply(cmd, ParamChanged { body, param_warnings: Vec::new(), mate_warnings: Vec::new(), lost_with_copies: Vec::new() });
+    }
+    s.finish_deferred_edits(Some(solved))?;
     let live_driven = s.model.state().driven_params();
     let (vals, _) = s.doc.param_values_with(Some(&live_driven));
     let changed = list.iter().map(|(n, _)| (n.clone(), vals.get(n).map(|v| expr::round_reported(expr::reported_value(*v))))).collect();
@@ -1266,9 +1439,9 @@ fn import(s: &mut Session, p: &Value) -> Result<Value> {
     reply(cmd, ParamImportResult { imported: names, errors: failing(s), param_warnings: Vec::new(), mate_warnings })
 }
 
-/// The sketch step `parameters.change` takes before the rebuild, for the imported parameters
-/// whose value differs from `before`: a negative distance flips its side. A new parameter drives
-/// nothing yet.
+/// Two sketch steps `parameters.change` takes before the rebuild, for the imported parameters
+/// whose value differs from `before`: a negative distance flips its side, and rounded corners
+/// keep their sides. A new parameter drives nothing yet.
 fn move_sketches_as_a_change(s: &mut Session, names: &[String], before: &std::collections::BTreeMap<String, expr::Value>) {
     let after = s.doc.param_values().0;
     let changed: std::collections::BTreeSet<&str> =
@@ -1281,6 +1454,7 @@ fn move_sketches_as_a_change(s: &mut Session, names: &[String], before: &std::co
             normalize_negative_dimension(s, name, &expr);
         }
     }
+    keep_lines_at_rounds(s);
 }
 
 fn evaluate(s: &mut Session, p: &Value) -> Result<Value> {
