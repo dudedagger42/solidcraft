@@ -2489,8 +2489,9 @@ fn a_join_is_refused_where_a_later_capture_moves_what_was_mirrored() {
     run(&mut s, "component.activate", json!({"component":"root"}));
     run(&mut s, "solid.mirror", json!({"bodies":["Post"],"placements":[[first]],"plane":"XZ"}));
     run(&mut s, "occurrence.copy", json!({"component":"Post","translate":[35,0,0]}));
-    run(&mut s, "occurrence.move", json!({"occurrence":first,"translate":[10,0,0]}));
-    run(&mut s, "component.capture_position", json!({}));
+    run(&mut s, "occurrence.move", json!({"occurrence":first,"translate":[10,0,0],"capture":false}));
+    let captured = run(&mut s, "component.capture_position", json!({}));
+    assert!(captured["feature"].is_u64(), "{captured}");
     let before = s.doc.to_json();
     let error = s.execute("solid.combine", &json!({"target":"Base","tools":["Post"],"operation":"join","keep_tools":false})).unwrap_err().to_string();
     assert!(error.contains("`Mirror1` would fail without it") && error.contains("Capture Position"), "{error}");
