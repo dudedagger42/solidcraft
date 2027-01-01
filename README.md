@@ -24,6 +24,25 @@ they are ready for it.
 | **FieldCraft, built in** | Simulation as part of SolidCraft, starting with static stress on the part you have open. | First test part agrees with the textbook values; not in the public branch yet |
 | **Fixes for SolidCraft** | STEP import, sketches, sheet metal, assemblies, saving and more. | Sent to the official project as [small pull requests](https://github.com/tangency-labs/solidcraft/pulls?q=is%3Apr+author%3Adudedagger42) |
 
+> [!WARNING]
+> **The all-in-one beta is an early, unofficial test build. Read this before you try it.**
+> It is SolidCraft with FieldCraft (simulation), PCBCraft (circuit boards) and the CamCraft add-in (milling).
+> The download isn't up yet: it will be on the [releases page](https://github.com/dudedagger42/solidcraft/releases).
+>
+> - **Work on copies** of your designs and boards.
+> - **Don't run its G-code on a machine**, don't order a board from it without checking it in another program,
+>   and don't use its simulation results to decide whether a part is safe.
+> - **Start it with `Start-beta.cmd`**, not with `solidcraft.exe`. That sets up CamCraft and keeps the beta's
+>   settings apart from an installed SolidCraft or PCBCraft.
+> - **It isn't signed.** Windows will probably warn you. With Smart App Control turned on, it won't start.
+>
+> **Known rough spots**
+> - CamCraft: one part, one pocket and one end mill so far. Without CamCraft 0.34 or newer on your PC, only a demo
+>   with made-up data works.
+> - FieldCraft: compared with worked examples only, and a study isn't saved with the design.
+> - PCBCraft: some toolbar names are cut off, and part libraries from a git address don't work.
+> - With the keyboard alone, a button far down in an add-in's panel doesn't scroll into view.
+
 **There is no download of the add-ins or FieldCraft yet.** Test builds will appear on the
 [releases page](https://github.com/dudedagger42/solidcraft/releases) when they are ready to try. The
 `craft/preview` branch is moved onto the newest SolidCraft regularly, so its history changes.
