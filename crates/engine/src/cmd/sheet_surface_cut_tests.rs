@@ -3738,6 +3738,110 @@ fn what_is_joined_beside_a_hole_along_the_sheet_leaves_its_bore() {
     }
 }
 
+/// #46514: an edge flange put where an older hole along the sheet comes out is not drilled, as a joined
+/// piece isn't. The hole takes π 4 times its length in the plate that is left: 60 across the notch, 50
+/// where the bend lies inside and takes 10 of it, nothing of one 5 deep in those 10. So on the plate's
+/// own rims, for blind holes, at 45° (18 deep, 10 √2 of it in the bend), and with a loose piece behind a
+/// cut. Folded, unfolded and folded again, against the same sheet with no hole.
+#[test]
+fn a_flange_put_where_a_hole_along_the_sheet_comes_out_is_not_drilled() {
+    let hole = |x: f64, direction: [f64; 3], depth: Option<f64>| {
+        let mut hole = json!({"position": [x, 26, 4], "direction": direction, "diameter": 4});
+        if let Some(depth) = depth {
+            hole["depth"] = json!(depth);
+        }
+        hole
+    };
+    let (along, back, slanted) = ([1.0, 0.0, 0.0], [-1.0, 0.0, 0.0], [1.0, 1.0, 0.0]);
+    for (notched, cut, hole, x, position, length, bores) in [
+        (true, false, hole(0.0, along, None), 30, "outside", 60.0, 2),
+        (true, false, hole(0.0, along, None), 40, "outside", 60.0, 2),
+        (true, false, hole(0.0, along, None), 30, "inside", 50.0, 2),
+        (true, false, hole(0.0, along, None), 70, "outside", 60.0, 1),
+        (true, false, hole(30.0, back, Some(12.0)), 30, "outside", 12.0, 1),
+        (true, false, hole(30.0, back, Some(12.0)), 40, "outside", 12.0, 1),
+        (false, false, hole(0.0, along, Some(18.0)), 0, "inside", 8.0, 1),
+        (false, false, hole(0.0, along, Some(5.0)), 0, "inside", 0.0, 0),
+        (false, false, hole(0.0, slanted, Some(18.0)), 0, "inside", 18.0 - 10.0 * SQRT_2, 1),
+        (false, true, hole(0.0, along, None), 35, "outside", 55.0, 2),
+    ] {
+        let what = format!("{hole}, flange at x = {x} {position}");
+        let bent = |drilled: bool| {
+            let mut s = if notched { notched_plate() } else { plate_70_by_50() };
+            if drilled {
+                run(&mut s, "solid.hole", hole.clone());
+            }
+            if cut {
+                run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Cut"}));
+                run(&mut s, "sketch.rectangle.two_point", json!({"p0": [20, 0], "p1": [35, 50]}));
+                run(&mut s, "sketch.finish", json!({}));
+                run(&mut s, "solid.extrude", json!({"sketch": "Cut", "direction": "positive", "through_all": true, "operation": "cut"}));
+            }
+            run(&mut s, "sheet.flange", json!({"type": "edge", "edges": [[x, 30, 8]], "height": 11, "position": position}));
+            s
+        };
+        let (mut whole, mut drilled) = (bent(false), bent(true));
+        assert_eq!(drilled.model.state().surface_sheets[0].bores.len(), bores, "{what}");
+        for step in ["", "sheet.unfold", "sheet.refold"] {
+            if !step.is_empty() {
+                run(&mut whole, step, json!({}));
+                run(&mut drilled, step, json!({}));
+            }
+            let took = exact_volume(&whole) - exact_volume(&drilled);
+            assert!((took - PI * 4.0 * length).abs() < 1e-3, "{what} {step}: took {took}, not {}", PI * 4.0 * length);
+        }
+    }
+}
+
+/// A fold bends the metal an older hole runs in: the hole stays as it was, and the flat has all of it,
+/// also once a flange stands on the other end of the panel: outside, or inside where the hole lies
+/// wholly in what was folded up. So with a window of 20 on the fold's line, where no bend is in the
+/// hole's width.
+#[test]
+fn a_fold_across_a_hole_along_the_sheet_leaves_its_bore() {
+    let through = json!({"position": [0, 26, 4], "direction": [1, 0, 0], "diameter": 4});
+    let beyond = json!({"position": [70, 26, 4], "direction": [-1, 0, 0], "diameter": 4, "depth": 5});
+    for (hole, window, position, length) in [
+        (through.clone(), false, "outside", 70.0),
+        (beyond.clone(), false, "inside", 5.0),
+        (through, true, "outside", 50.0),
+        (beyond, true, "inside", 5.0),
+    ] {
+        let folded = |drilled: bool| {
+            let mut s = plate_70_by_50();
+            if drilled {
+                run(&mut s, "solid.hole", hole.clone());
+            }
+            if window {
+                run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Window"}));
+                run(&mut s, "sketch.rectangle.two_point", json!({"p0": [40, 16], "p1": [60, 36]}));
+                run(&mut s, "sketch.finish", json!({}));
+                run(&mut s, "solid.extrude", json!({"sketch": "Window", "direction": "positive", "through_all": true, "operation": "cut"}));
+            }
+            let bores = s.model.state().surface_sheets[0].bores.clone();
+            run(&mut s, "sheet.fold", json!({"points": [[50, 0, 8], [50, 50, 8]], "fixed": [10, 30, 8]}));
+            assert_eq!(s.model.state().surface_sheets[0].bores, bores);
+            s
+        };
+        let (mut whole, mut drilled) = (folded(false), folded(true));
+        let flat = |s: &mut Session| {
+            run(s, "sheet.unfold", json!({}));
+            let volume = exact_volume(s);
+            run(s, "sheet.refold", json!({}));
+            volume
+        };
+        for flange in [false, true] {
+            if flange {
+                for s in [&mut whole, &mut drilled] {
+                    run(s, "sheet.flange", json!({"type": "edge", "edges": [[0, 30, 8]], "height": 11, "position": position}));
+                }
+            }
+            let took = flat(&mut whole) - flat(&mut drilled);
+            assert!((took - PI * 4.0 * length).abs() < 1e-3, "window {window}, flange {flange} {position}: took {took}, not {}", PI * 4.0 * length);
+        }
+    }
+}
+
 /// A plate that ends in a half round of radius 25 about (50, 25), and a hole through it along y = 40,
 /// 15 off the round's middle: a side `v` off its axis is 50 + √(25² − (15 + v)²) long, its slice of
 /// the drill 2 √(4 − v²) high. With v = 2 sin θ the volume is the integral of 8 cos² θ times that
