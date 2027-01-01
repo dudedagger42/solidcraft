@@ -1398,15 +1398,11 @@ pub(crate) struct SketchEntry {
     /// after it are not built, so what the edit split off (`carry_looks_to_late_pieces`) is told from this.
     pub(crate) model: Option<Arc<solidcraft_doc::ModelState>>,
     pub(crate) pending_moves: std::collections::BTreeMap<u64, solidcraft_doc::Mat>,
-    pub(crate) exploded: std::collections::BTreeMap<u64, solidcraft_doc::Mat>,
-    /// The view shown then ([`Session::exploded_view`]), so the step folded at Finish names it.
-    pub(crate) exploded_view: Option<u64>,
     pub(crate) pending_move_records: Vec<PendingMoveRecord>,
     pub(crate) pending_joint_bases: std::collections::BTreeMap<u64, (Vec<f64>, Vec<Option<String>>)>,
     pub(crate) last_capture_state:
         Option<(std::collections::BTreeMap<u64, solidcraft_doc::Mat>, std::collections::BTreeMap<u64, solidcraft_doc::CapturedJoint>)>,
     pub(crate) visibility: Visibility,
-    bodies_hidden_together: std::collections::BTreeSet<String>,
 }
 
 /// A copy of a session that evaluates commands ahead of it ([`Session::ahead`]), and the

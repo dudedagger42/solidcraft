@@ -15911,10 +15911,16 @@ fn a_piece_that_comes_back_keeps_what_was_chosen_for_it() {
         let a_cut = |material: &str| made_rows(&[("A", "Steel", true), ("A · B", material, true), ("B", "Brass", false)]);
         assert_eq!(made_of(&s), a_cut("Steel"), "{how}");
         if edit.as_ref().is_none_or(|edit| edit.get("restore_marker").is_none()) {
-            run(&mut s, "edit.undo", json!({}));
+            // Each frame of a live drag is a step of its own, after Finish too.
+            let steps = if drag { 2 } else { 1 };
+            for _ in 0..steps {
+                run(&mut s, "edit.undo", json!({}));
+            }
             assert_eq!(made_of(&s), start);
             assert!(!s.doc.materials.contains_key("A · B") && !s.doc.appearances.bodies.contains_key("A · B"));
-            run(&mut s, "edit.redo", json!({}));
+            for _ in 0..steps {
+                run(&mut s, "edit.redo", json!({}));
+            }
             assert_eq!(made_of(&s), a_cut("Steel"));
         }
         run(&mut s, "material.assign", json!({"bodies": ["A · B"], "material": "Aluminum"}));
