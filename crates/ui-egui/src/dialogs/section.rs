@@ -76,40 +76,6 @@ pub(super) fn input() -> SelInput {
         .tip("section.refs_tip")
 }
 
-/// Keep a dialog with the saved section it was opened on, by that section's id: renamed since, in the
-/// dialog's list, the browser, by Undo or by a command, it saves under the new name. Gone, or without
-/// the plane the dialog was opened on, the dialog goes on as a new section, and as a new plane where
-/// the plane it edits is gone (#32599, #46082): Save would otherwise bring the old name back, or name
-/// a plane that isn't there and be refused. Called on every frame.
-pub(crate) fn sync_saved(s: &Session, d: &mut Dialog) {
-    use serde_json::Value;
-    if let Some(name) = d.extra.get("saved").and_then(Value::as_str) {
-        // Which section the name meant when the dialog took it. A section without an id goes by its name.
-        let known = d.extra.get("saved_id").filter(|k| k["name"] == name).and_then(|k| k["id"].as_u64()).filter(|id| *id != 0);
-        let plane = d.extra.get("saved_plane").and_then(Value::as_u64);
-        let found = s.doc.saved_sections.iter().find(|x| known.map_or_else(|| x.name == name, |id| x.id == id));
-        match found.filter(|x| plane.is_none_or(|plane| x.planes.iter().any(|p| p.id == plane))) {
-            Some(x) if known.is_some() && x.name == name => {}
-            Some(x) => {
-                d.extra.insert("saved".into(), json!(x.name));
-                d.extra.insert("saved_id".into(), json!({"name": x.name, "id": x.id}));
-            }
-            None => {
-                for key in ["saved", "saved_id", "saved_plane"] {
-                    d.extra.remove(key);
-                }
-            }
-        }
-    }
-    let here = |id: u64| s.section.iter().chain(&s.section_hidden).any(|c| c.id == id);
-    if let Kind::Section { edit, .. } = &mut d.kind
-        && edit.is_some_and(|id| !here(id))
-    {
-        *edit = None;
-    }
-    follow::sync_saved(s, d);
-}
-
 /// One pick keeps its name in the Plane field. Only a combination needs a list.
 pub(super) fn sync_list(d: &mut Dialog) {
     if let Some(input) = d.inputs.first_mut() {

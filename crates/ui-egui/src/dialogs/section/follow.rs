@@ -174,18 +174,6 @@ pub(in crate::dialogs) fn detach(d: &mut Dialog) {
     d.error = None;
 }
 
-/// Where the saved section `d` follows its support through is gone, it follows the support itself, or
-/// stays where it is when that can't be picked. One whose support was lost already stays so.
-pub(super) fn sync_saved(s: &Session, d: &mut Dialog) {
-    let Kind::Section { placement, .. } = &mut d.kind else { return };
-    let Some(old) = placement.follow.as_ref().filter(|old| old.lost_offset.is_none()) else { return };
-    if let Pick::Saved { saved, plane } = &old.pick
-        && s.saved_section_plane(*saved, *plane).is_none()
-    {
-        placement.follow = s.section_support_pick(&old.support).and_then(|pick| binding(s, pick)).filter(|next| next.frame == old.frame);
-    }
-}
-
 pub(super) fn rows(s: &Session, d: &mut Dialog, host: &mut impl ToolBody) {
     let Kind::Section { placement, .. } = &d.kind else { return };
     if placement.follow.is_none() && !placement.reattach {

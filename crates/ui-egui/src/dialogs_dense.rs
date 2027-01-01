@@ -3140,7 +3140,6 @@ pub(super) struct SavedSectionDraft {
 /// The design's saved Section Analyses (#20649): pick one to show it, save the section on show
 /// under a name, rename or delete one. Each action is a command.
 fn saved_section_rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBody) {
-    crate::dialogs::section::sync_saved(&app.session, d);
     let list = app.run("inspect.section.list", json!({})).unwrap_or(Value::Null);
     let shown = list.get("shown").and_then(Value::as_str).map(str::to_string);
     let names: Vec<String> = list
@@ -3206,6 +3205,7 @@ fn saved_section_rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBo
         });
     }
     if let Some((cmd, params)) = act {
+        let deleted = (cmd == "inspect.section.delete").then(|| params.get("section").and_then(Value::as_str).map(str::to_string)).flatten();
         match app.run(cmd, params) {
             Ok(_) => {
                 draft.error.clear();
@@ -3216,9 +3216,20 @@ fn saved_section_rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBo
                     draft.name.clear();
                     draft.renaming = None;
                 }
-                // A deleted section's planes left the section with it, and the one this dialog is on
-                // may be it, or have another name now.
-                crate::dialogs::section::sync_saved(&app.session, d);
+                // The deleted section's planes left the section with it (#32599). A dialog that
+                // was editing one of them, or the section itself, goes on as a new plane: Done
+                // would otherwise replace a plane that is gone, and save the deleted name back.
+                if let Some(name) = deleted {
+                    if d.extra.get("saved").and_then(Value::as_str) == Some(name.as_str()) {
+                        d.extra.remove("saved");
+                    }
+                    let here = |id: u64| app.session.section.iter().chain(&app.session.section_hidden).any(|c| c.id == id);
+                    if let crate::dialogs::Kind::Section { edit, .. } = &mut d.kind
+                        && edit.is_some_and(|id| !here(id))
+                    {
+                        *edit = None;
+                    }
+                }
             }
             Err(e) => draft.error = e,
         }
