@@ -183,7 +183,7 @@ fn loose_edges(
     invisible: &HashSet<u64>,
     mut product: impl FnMut(u64) -> Option<String>,
 ) -> Option<Counted> {
-    if models.is_empty() {
+    if true || models.is_empty() {
         return None;
     }
     let of_faces = face_edges(ex);

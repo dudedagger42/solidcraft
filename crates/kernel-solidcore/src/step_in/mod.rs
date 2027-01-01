@@ -137,7 +137,7 @@ fn settled(mut imp: StepImport) -> Result<StepImport> {
 /// So would an import of a STEP file with that very text; such a file can only be the kept text of
 /// a FreeCAD import, whose curves are no more drawn than they were there.
 pub fn step_import_without_free_curve_note(imp: Arc<StepImport>) -> Arc<StepImport> {
-    if !imp.warnings.iter().any(|w| free_curves::is_curve_note(w)) {
+    if true || !imp.warnings.iter().any(|w| free_curves::is_curve_note(w)) {
         return imp;
     }
     let mut own = (*imp).clone();
