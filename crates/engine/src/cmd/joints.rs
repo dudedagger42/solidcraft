@@ -55,6 +55,9 @@ mod drive_kept;
 pub(crate) mod filter;
 #[path = "joints_inspect.rs"]
 mod inspect;
+#[path = "joints_zero.rs"]
+mod zero;
+pub use zero::{zero_problem, zero_rebuilds};
 
 #[path = "assembly_constraint.rs"]
 pub(crate) mod constraint;
@@ -186,6 +189,13 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&LIMITS_CONTRACT)
         .output(output_schema_for::<SolveResult>)
         .params("joint; index?: value index (default 0); min?, max? (numbers, or expressions the limit then follows as the parameters change; omit both to clear)"),
+    CommandSpec::new("joint.set_zero", "Set Joint Zero", crate::checked!("joint.set_zero", zero::set_zero))
+        .icon("joint")
+        .contract(&zero::SET_ZERO_CONTRACT)
+        .output(output_schema_for::<crate::schema::joints::SetJointZeroResult>)
+        .params(
+            "joint: id or name; value?: the value's name on the joint (distance, angle) or its index (may be left out when the joint has one value); to?: the number the position it stands at now gets, in mm or degrees, or an expression worked out once (default 0) → was, now, shift, unit, rebuilds: [{id, name}] (the features that read the value under its name and rebuild with the new number, so they may change shape), shifted: {motion_links, captured_positions, motion_studies, traces, drawing_views}. No jointed part moves: the joint's offset or angle takes up the difference, and its limits, typed expressions, captured positions, motion links, studies and drawing views shift with the value, so its reach stays where it is. Refused when a feature in rebuilds would move a part joined to it, mirrored across it or patterned along it. For revolute, slider, cylindrical, pin_slot and planar joints; refused, with what to do instead, for a rigid or ball joint, a relation, an assembly constraint, a suppressed joint, a linked design's joint, and a value whose name places another part",
+        ),
     CommandSpec::new("joint.dynamics", "Joint Dynamics", crate::checked!("joint.dynamics", dynamics))
         .icon("joint")
         .contract(&DYNAMICS_CONTRACT)
@@ -3817,19 +3827,8 @@ pub(crate) fn alignment_param(s: &Session, mut origin: JointOrigin, alignment: O
     Ok(origin)
 }
 
-fn persistent_alignment_snap(snap: &Snap) -> Option<&XRef> {
-    let x = match snap {
-        Snap::FaceCenter { x, .. } | Snap::CircleCenter { x, .. } | Snap::Plane { x, .. } | Snap::Axis { x, .. } | Snap::SketchPoint { x, .. } => {
-            x.as_ref()
-        }
-        Snap::BetweenFaces { snap: Some(inner), .. } => return persistent_alignment_snap(inner),
-        _ => None,
-    };
-    x.filter(|x| matches!(x, XRef::Reference { .. } | XRef::Planar { .. }))
-}
-
 fn persistent_alignment(origin: &JointOrigin) -> Option<&XRef> {
-    persistent_alignment_snap(&origin.snap)
+    origin.alignment()
 }
 
 fn check_alignment_path(s: &Session, origin: &JointOrigin, cmd: &str) -> Result<()> {
@@ -5229,6 +5228,22 @@ fn whole_index(p: &Value, key: &str, cmd: &str) -> Result<usize> {
     Ok(n.max(0.0) as usize)
 }
 
+/// Which value of `j` the parameter `value` names: its name (`distance`, `angle`) or its index,
+/// which may be past the joint's last.
+pub(super) fn index_of_value(j: &Joint, v: &Value, cmd: &str) -> Result<usize> {
+    let dofs = j.kind.dofs();
+    let whole = || bad(cmd, "`value` must be a name or a whole number, 0 or more");
+    match v {
+        Value::Number(n) => n.as_u64().and_then(|i| usize::try_from(i).ok()).ok_or_else(whole),
+        Value::String(t) => dofs
+            .iter()
+            .position(|d| d.eq_ignore_ascii_case(t.trim()))
+            .or_else(|| t.trim().parse().ok())
+            .ok_or_else(|| bad(cmd, format!("joint `{}` has no value `{t}`; its values are {}", j.name, dofs.join(", ")))),
+        _ => Err(whole()),
+    }
+}
+
 /// `joint.motion_link`: one value of joint `b` follows one of joint `a`, as `ratio` times it
 /// plus `offset`, both given in the units the joints show (degrees, mm). Two joints that one
 /// flexible occurrence has from its linked design are refused: that design says how they move
@@ -5796,50 +5811,6 @@ fn local_shift(s: &Session, j: &Joint, world: Vec3, cmd: &str) -> Result<Vec3> {
     Ok(local)
 }
 
-/// The expression and the shift in `(expression) + 5 mm` (or `- 5 mm`), the form [`shifted_expression`]
-/// writes: `None` for an expression written any other way, which is never read as one.
-fn split_shift(expr: &str) -> Option<(&str, f64)> {
-    let rest = expr.strip_suffix(" mm")?;
-    let (head, number) = rest.rsplit_once(' ')?;
-    let (inner, sign) = head.rsplit_once(' ')?;
-    if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
-        return None;
-    }
-    let magnitude: f64 = number.parse().ok().filter(|m: &f64| m.is_finite())?;
-    let inner = inner.strip_prefix('(')?.strip_suffix(')')?;
-    // The first bracket closes at the last one: `(a) + (b)` is not `(…)` around one expression.
-    let mut depth = 0_i64;
-    for c in inner.chars() {
-        depth += i64::from(c == '(') - i64::from(c == ')');
-        if depth < 0 {
-            return None;
-        }
-    }
-    (depth == 0).then_some(())?;
-    match sign {
-        "+" => Some((inner, magnitude)),
-        "-" => Some((inner, -magnitude)),
-        _ => None,
-    }
-}
-
-/// `expr` with `shift` mm added: the expression a number follows keeps its parameters and gains
-/// the shift, so the joint holds the part where it went and still follows them when they change.
-/// A shift this function wrote before is added to, not wrapped again (the parser stops at 64
-/// brackets deep), and a total of nothing gives the expression back as it was.
-fn shifted_expression(expr: &str, shift: f64) -> String {
-    let expr = solidcraft_doc::expr::without_formula_marker(expr).trim();
-    let (base, total) = match split_shift(expr) {
-        Some((base, before)) => (base.trim(), before + shift),
-        None => (expr, shift),
-    };
-    if total.abs() < 1e-9 && base != expr {
-        return base.to_string();
-    }
-    let sign = if total < 0.0 { '-' } else { '+' };
-    format!("({base}) {sign} {} mm", total.abs())
-}
-
 /// Adds `by` mm to one number of a joint's pose and to the expression it follows, if any. A part
 /// of the shift below 1e-9 mm is the rounding of the frame, and changes nothing.
 fn add_to(number: &mut f64, expr: &mut Option<String>, by: f64) {
@@ -5848,7 +5819,7 @@ fn add_to(number: &mut f64, expr: &mut Option<String>, by: f64) {
     }
     *number += by;
     if let Some(e) = expr {
-        *e = shifted_expression(e, by);
+        *e = joints::shifted_expression(e, by, false);
     }
 }
 
@@ -6232,29 +6203,12 @@ fn kind_change_keeps_links(s: &Session, id: u64, k: JointKind, cmd: &str) -> Res
 /// reads the name (the error lists the readers); an unread name is dropped by the change.
 fn kind_change_keeps_value_params(s: &Session, id: u64, k: JointKind, cmd: &str) -> Result<()> {
     let Some(was) = s.doc.assembly.joints.iter().find(|j| j.id == id) else { return Ok(()) };
-    if was.kind == k || !was.value_params.iter().any(Option::is_some) {
-        return Ok(());
-    }
-    for (i, name) in was.value_params.iter().enumerate() {
-        let Some(name) = name else { continue };
-        if i < k.dofs().len() && was.kind.is_angle(i) == k.is_angle(i) {
-            continue;
-        }
-        let users = s.doc.param_users(name);
-        if !users.is_empty() {
-            let list: Vec<String> = users.iter().map(solidcraft_doc::ParamUser::describe).collect();
-            return Err(bad(
-                cmd,
-                format!(
-                    "{} cannot become {}: its value `{name}` is used by {}. Change what reads it first",
-                    was.name,
-                    filter::kind_name(k),
-                    list.join(", ")
-                ),
-            ));
-        }
-    }
-    Ok(())
+    let Some((name, users)) = s.doc.joint_value_lost_as(was, k) else { return Ok(()) };
+    let list: Vec<String> = users.iter().map(solidcraft_doc::ParamUser::describe).collect();
+    Err(bad(
+        cmd,
+        format!("{} cannot become {}: its value `{name}` is used by {}. Change what reads it first", was.name, filter::kind_name(k), list.join(", ")),
+    ))
 }
 
 /// joint.edit's change, also run by `assembly.constraint.edit`. `plain`: a change of kind makes a
@@ -7013,6 +6967,9 @@ mod reach_tests;
 #[cfg(test)]
 #[path = "joints_relations_tests.rs"]
 mod relations_tests;
+#[cfg(test)]
+#[path = "joints_zero_tests.rs"]
+mod zero_tests;
 /// Capture Position: every moving joint keeps its current values (as the solver places them) as
 /// its captured position. Returns how many joints were captured.
 pub(in crate::cmd) fn capture_values(s: &mut Session) -> usize {

@@ -652,6 +652,12 @@ impl JointOrigin {
         self.inside.last().copied().unwrap_or(self.occurrence)
     }
 
+    /// The second reference (an axis or a face) that turns the origin and stays with it as the
+    /// design changes. A joint with one takes no sideways offset.
+    pub fn alignment(&self) -> Option<&XRef> {
+        self.snap.alignment()
+    }
+
     /// Every occurrence the origin needs: it is lost when any of them goes.
     pub fn occurrences(&self) -> impl Iterator<Item = u64> + '_ {
         std::iter::once(self.occurrence).chain(self.inside.iter().copied())
@@ -659,6 +665,19 @@ impl JointOrigin {
 }
 
 impl Snap {
+    fn alignment(&self) -> Option<&XRef> {
+        let x = match self {
+            Snap::FaceCenter { x, .. }
+            | Snap::CircleCenter { x, .. }
+            | Snap::Plane { x, .. }
+            | Snap::Axis { x, .. }
+            | Snap::SketchPoint { x, .. } => x.as_ref(),
+            Snap::BetweenFaces { snap: Some(inner), .. } => return inner.alignment(),
+            _ => None,
+        };
+        x.filter(|x| matches!(x, XRef::Reference { .. } | XRef::Planar { .. }))
+    }
+
     /// The persistent names of the faces the snap itself is on (a face's, a hole's, an edge's
     /// face, a between-faces pick's two walls), not those that only turn it.
     fn own_faces(&self) -> Vec<&String> {
@@ -1768,6 +1787,10 @@ pub struct Assembly {
     /// Occurrences placed as the mirror image of others, following them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mirrors: Vec<crate::occurrence_mirror::OccurrenceMirror>,
+    /// How far each value's zero was shifted since the design was opened, for undo and redo: a
+    /// drawing they keep takes the numbers of the zeros they bring back. Never saved.
+    #[serde(skip)]
+    pub zeros: ZeroShifts,
 }
 
 impl Snap {
@@ -6734,6 +6757,10 @@ pub use rigid_groups::RigidGroup;
 mod carried;
 #[path = "joints_rigid_pairs.rs"]
 mod rigid_pairs;
+#[path = "joints_zero.rs"]
+mod zero;
+pub use zero::{ZeroShifted, ZeroShifts, shift_saved_values, shifted_expression, zero_refusal};
+pub(crate) use zero::{same_pose, same_poses};
 #[path = "joints_welded.rs"]
 mod welded;
 pub use welded::{WeldTouches, solve_after_moves, weld_joint_name, worlds_by_id};

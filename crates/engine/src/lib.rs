@@ -2948,6 +2948,7 @@ const SETS_A_VALUE: &[&str] = &[
     "joint.drive",
     "joint.edit",
     "joint.limits",
+    "joint.set_zero",
     "parameters.comment",
     "parameters.rename",
     "timeline.edit",
@@ -6077,6 +6078,17 @@ impl Session {
                 Ok(())
             }
         }
+    }
+
+    /// End the hold of a drag whose frames ran on the design with `frame` ([`Session::joint_value_hold`])
+    /// without another command: its release, which builds once what reads the values the drag
+    /// came to. Nothing when no hold is on; an error, with the design back where the drag began,
+    /// when a feature changes a value it reads.
+    pub fn end_joint_value_hold(&mut self) -> Result<()> {
+        if frames::depth() > 0 {
+            return Ok(());
+        }
+        self.hold_joint_values("", &Value::Null)
     }
 
     /// Take `before` as the newest undo step, and end what could be redone in its part (the other
@@ -10190,6 +10202,14 @@ impl Session {
                 }
             }
             return Err(EngineError::Other("the design changed while the feature was computing".into()));
+        }
+        // A drag's frames held the named joint values on the copy: what reads them is built there
+        // now. When that is refused nothing of the copy is taken.
+        if self.joint_value_hold.is_none() && prepared.computed.joint_value_hold.is_some() {
+            prepared.computed.end_joint_value_hold()?;
+            if let Some(last) = prepared.steps.last_mut() {
+                last.after = prepared.computed.doc.clone();
+            }
         }
         if let Some(plugin) = prepared.computed.plugin_state.pending_own_undo.take() {
             if prepared.steps.len() != 1 || prepared.steps.iter().any(|step| step.changed) {
