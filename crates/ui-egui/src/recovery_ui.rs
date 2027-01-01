@@ -236,6 +236,9 @@ pub(crate) fn settle_kept_copy(app: &mut SolveApp, uid: u64) -> bool {
     if !app.autosave.as_ref().is_some_and(|a| a.kept.iter().any(|(kept, _)| *kept == uid)) {
         return true;
     }
+    if !crate::pcbcraft::flush(app) {
+        return false;
+    }
     // The copy has the part where a release still computing puts it.
     if app.session.uid == uid {
         crate::joint_drag::land(app);

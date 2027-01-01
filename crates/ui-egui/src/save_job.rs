@@ -192,6 +192,9 @@ impl Saving {
 /// Returns true while the save is under way.
 pub fn start(app: &mut SolveApp, command: &'static str, mut params: Value) -> bool {
     crate::joint_drag::land(app);
+    if !crate::pcbcraft::flush(app) {
+        return false;
+    }
     // A plain-JSON save of a design holding images is refused before any save starts: the
     // refusal depends only on the design, so it never waits behind a save worker (#28675).
     if let Some(e) = json_refused(app, &params) {
@@ -991,6 +994,9 @@ pub fn start_all(app: &mut SolveApp) -> bool {
         return false;
     }
     crate::joint_drag::land(app);
+    if !crate::pcbcraft::flush(app) {
+        return false;
+    }
     let unlanded = land_behind(app);
     let mut params = crate::toolbar::provenance_params(app);
     crate::also_export::not_in_the_save(&mut params);

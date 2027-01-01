@@ -3,18 +3,26 @@
 //! PCBCraft is a library here: its whole interface runs in an egui context of its own and is drawn in
 //! the window below the app bar ([`Hosted`]), so its dialogs, shortcuts and undo are its own. Its title
 //! bar is not drawn: SolidCraft's shows what it offers ([`bar`]), for the tab in front. No
-//! PCBCraft app is needed. A project stays open while another tab or workspace is shown.
-use pcbcraft_app::host::{HostLook, Hosted, Shared, Storage, Tile};
+//! PCBCraft app is needed.
+//!
+//! PCB Workspace shows the board of the shown design: it is kept in the design ([`board`]), saved and closed
+//! with it, and its finished form is a component of the model ([`part`]). A PCBCraft project file can be
+//! opened as well, by choice, in a tab of its own.
+use pcbcraft_app::host::{HostLook, Hosted, Shared, Storage, Tile, kept::HostAsk};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use crate::SolveApp;
 use crate::built_in_tools::{Place, Tool};
+use crate::toolbar::FileAction;
 use crate::ui_kit::{Container, LayoutMode, Surface, app_bar};
 
 mod agent;
 mod bar;
-pub(crate) use bar::{Wanted, ask, buttons, file_action, file_rows, run_file_row, saves, say_why_not, start, tab, take_tab_actions, takes};
+mod board;
+mod part;
+pub(crate) use bar::{Wanted, ask, buttons, file_action, file_rows, over, run_file_row, saves, say_why_not, start, tab, take_tab_actions, takes};
+use board::Board;
 
 pub(crate) const ID: &str = "builtin:pcbcraft";
 
@@ -31,13 +39,84 @@ pub(crate) const TOOL: Tool = Tool {
     on_by_default: true,
     when_off: "pcbcraft.when_off",
     window: None,
-    enter: |app| {
-        app.pcbcraft.start();
-        app.pcbcraft.design = app.session.uid;
-        Ok(())
-    },
-    leave: |app| app.pcbcraft.save(),
+    enter,
+    leave: left,
 };
+
+/// Shows the board of the shown design, or, for [`show_alone`], the project file in its own tab.
+fn enter(app: &mut SolveApp) -> Result<(), String> {
+    let alone = std::mem::take(&mut app.pcbcraft.enter_alone);
+    if alone {
+        app.pcbcraft.start();
+    } else {
+        open_board(app)?;
+    }
+    app.pcbcraft.alone = alone;
+    app.pcbcraft.design = app.session.uid;
+    Ok(())
+}
+
+/// PCB Workspace was left: the board is written into its design, and its part of the model follows it.
+fn left(app: &mut SolveApp) {
+    if app.pcbcraft.alone {
+        app.pcbcraft.save();
+        return;
+    }
+    let State { boards, settings, design, .. } = &mut app.pcbcraft;
+    if let Some(board) = boards.get_mut(design) {
+        board.save_settings(settings);
+        settings.write();
+    }
+    if flush(app) && app.session.uid == app.pcbcraft.design {
+        part::follow(app, None);
+    }
+}
+
+/// The editor on the shown design's board, started when it is needed first.
+fn open_board(app: &mut SolveApp) -> Result<&mut Board, String> {
+    app.pcbcraft.ready();
+    let State { boards, settings, .. } = &mut app.pcbcraft;
+    match boards.entry(app.session.uid) {
+        std::collections::btree_map::Entry::Occupied(board) => Ok(board.into_mut()),
+        std::collections::btree_map::Entry::Vacant(place) => Ok(place.insert(Board::open(&app.session, settings)?)),
+    }
+}
+
+/// The open design `uid`.
+fn design(app: &mut SolveApp, uid: u64) -> Option<&mut solidcraft_engine::Session> {
+    if app.session.uid == uid {
+        return Some(&mut app.session);
+    }
+    app.docs.background_mut().map(|slot| &mut slot.session).find(|session| session.uid == uid)
+}
+
+/// Writes every board into its design, now: before a save, a copy or an agent's command reads the design.
+/// False when one could not be written; the status line says why.
+pub(crate) fn flush(app: &mut SolveApp) -> bool {
+    let mut boards = std::mem::take(&mut app.pcbcraft.boards);
+    let mut failed = None;
+    for (uid, board) in &mut boards {
+        if let Some(Err(why)) = design(app, *uid).map(|session| board.flush(session)) {
+            failed = Some(why);
+        }
+    }
+    app.pcbcraft.boards = boards;
+    if let Some(why) = &failed {
+        app.set_status(tr!("pcbcraft.not_kept", error = why), true);
+    }
+    failed.is_none()
+}
+
+/// Whether PCBCraft keeps design `uid` from closing: a library item open beside its board is not in the
+/// design, and its changes are not saved. The status line says so.
+pub(crate) fn keeps_open(app: &mut SolveApp, uid: u64) -> bool {
+    let keeps = app.pcbcraft.boards.get(&uid).is_some_and(Board::has_work);
+    if keeps {
+        app.home.open = false;
+        app.set_status(tr!("pcbcraft.library_open"), true);
+    }
+    keeps
+}
 
 /// Both workspace buttons while PCBCraft is shown: SolidCraft's and, beside it, PCBCraft's.
 const BUTTON: f32 = 104.0;
@@ -52,8 +131,17 @@ enum After {
 
 #[derive(Default)]
 pub(crate) struct State {
+    /// The boards of open designs, each by its design. One is here once its editor was needed.
+    boards: BTreeMap<u64, Board>,
+    /// A project file in a tab of its own.
     hosted: Option<Box<Hosted>>,
+    /// PCBCraft shows that one, and not the design's board; while it is not shown, which it showed last.
+    alone: bool,
+    /// [`enter`] is to show that one.
+    enter_alone: bool,
+    /// Read from its file, once.
     settings: Settings,
+    read: bool,
     /// PCBCraft can ask this window for a frame.
     woken: bool,
     /// Its tab is being closed: PCBCraft may still ask about its changes.
@@ -71,10 +159,16 @@ pub(crate) struct State {
 }
 
 impl State {
-    fn start(&mut self) {
-        if self.hosted.is_none() {
+    fn ready(&mut self) {
+        if !std::mem::replace(&mut self.read, true) {
             self.settings = Settings::read();
             pcbcraft_app::host::keep_files_in(own_folder());
+        }
+    }
+
+    fn start(&mut self) {
+        self.ready();
+        if self.hosted.is_none() {
             self.hosted = Some(Box::new(Hosted::new(Some(&self.settings), None)));
             self.woken = false;
             self.closing = false;
@@ -98,7 +192,7 @@ fn own_folder() -> PathBuf {
 }
 
 /// PCBCraft's own settings: `pcbcraft.json` beside SolidCraft's, never the PCBCraft app's file.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Settings(BTreeMap<String, String>);
 
 impl Settings {
@@ -170,6 +264,21 @@ pub(crate) fn shown(app: &SolveApp) -> bool {
     !app.home.open && in_front(app)
 }
 
+/// Whether the window shows the board of the shown design.
+pub(crate) fn on_design(app: &SolveApp) -> bool {
+    shown(app) && !app.pcbcraft.alone
+}
+
+/// The interface in front, or the one that was last.
+fn front(app: &SolveApp) -> Option<&Hosted> {
+    if app.pcbcraft.alone { app.pcbcraft.hosted.as_deref() } else { Some(&*app.pcbcraft.boards.get(&app.session.uid)?.hosted) }
+}
+
+fn front_mut(app: &mut SolveApp) -> Option<&mut Hosted> {
+    let State { boards, hosted, alone, .. } = &mut app.pcbcraft;
+    if *alone { hosted.as_deref_mut() } else { Some(&mut *boards.get_mut(&app.session.uid)?.hosted) }
+}
+
 /// Whether PCBCraft has to stay on screen, though it is turned off: it asks about its changes.
 pub(crate) fn asking(app: &SolveApp) -> bool {
     app.pcbcraft.hosted.is_some() && (app.pcbcraft.closing || app.docs.save_prompt_busy())
@@ -182,7 +291,7 @@ fn design_asks(app: &SolveApp) -> bool {
 
 /// The hosted interface, for tests.
 pub fn hosted(app: &mut SolveApp) -> Option<&mut Hosted> {
-    app.pcbcraft.hosted.as_deref_mut()
+    front_mut(app)
 }
 
 /// Once a frame, after the window is drawn: files and timers of a board that is not in front, and the
@@ -193,7 +302,8 @@ pub(crate) fn tick(app: &mut SolveApp, ctx: &egui::Context) {
     if in_front(app) && (app.session.uid != app.pcbcraft.design || design_asks(app)) {
         step_back(app);
     }
-    let front = shown(app);
+    tick_boards(app, ctx);
+    let front = shown(app) && app.pcbcraft.alone;
     let State { hosted: Some(hosted), woken, .. } = &mut app.pcbcraft else { return };
     if !std::mem::replace(woken, true) {
         hosted.wake(ctx);
@@ -207,7 +317,7 @@ pub(crate) fn tick(app: &mut SolveApp, ctx: &egui::Context) {
     let asks = hosted.asks();
     if asks && !front && !app.pcbcraft.asked && !design_asks(app) {
         app.pcbcraft.asked = true;
-        match crate::built_in_tools::show_to_ask(app, &TOOL) {
+        match show_alone(app, true) {
             Ok(()) => app.home.open = false,
             Err(why) => app.set_status(why, true),
         }
@@ -230,6 +340,66 @@ pub(crate) fn tick(app: &mut SolveApp, ctx: &egui::Context) {
     }
 }
 
+/// The boards of the open designs: their timers and files while they are not in front, and their way into the
+/// designs.
+fn tick_boards(app: &mut SolveApp, ctx: &egui::Context) {
+    if app.pcbcraft.boards.is_empty() {
+        return;
+    }
+    let (shown, front) = (app.session.uid, on_design(app));
+    let busy = part::design_busy(app) || app.dialog.is_some();
+    let mut boards = std::mem::take(&mut app.pcbcraft.boards);
+    let mut told = None;
+    boards.retain(|uid, board| {
+        // Closed, reverted or replaced: its board went with it.
+        let Some(session) = design(app, *uid) else {
+            board.hosted.end();
+            return false;
+        };
+        if !std::mem::replace(&mut board.woken, true) {
+            board.hosted.wake(ctx);
+        }
+        if !(front && *uid == shown) {
+            board.hosted.forget();
+            board.hosted.idle();
+        }
+        let why = match board.tick(session, busy && *uid == shown) {
+            Ok(next) => {
+                if let Some(next) = next {
+                    ctx.request_repaint_after(next);
+                }
+                None
+            }
+            Err(why) => Some(why),
+        };
+        // Once, not in every frame.
+        if why != board.told {
+            board.told.clone_from(&why);
+            told = told.take().or(why);
+        }
+        true
+    });
+    app.pcbcraft.boards = boards;
+    if let Some(why) = told {
+        app.set_status(tr!("pcbcraft.not_kept", error = &why), true);
+    }
+    if part::tick(app) {
+        ctx.request_repaint_after(std::time::Duration::from_millis(50));
+    }
+}
+
+/// Shows the project file in its own tab; `ask`: also over an open dialog, for a question.
+fn show_alone(app: &mut SolveApp, ask: bool) -> Result<(), String> {
+    if in_front(app) && app.pcbcraft.alone {
+        return Ok(());
+    }
+    step_back(app);
+    app.pcbcraft.enter_alone = true;
+    let shown = if ask { crate::built_in_tools::show_to_ask(app, &TOOL) } else { crate::built_in_tools::enter(app, ID) };
+    app.pcbcraft.enter_alone = false;
+    shown
+}
+
 /// Asks PCBCraft whether its tab may close, and closes it when it agrees.
 fn close(app: &mut SolveApp) {
     let Some(hosted) = &mut app.pcbcraft.hosted else {
@@ -242,8 +412,11 @@ fn close(app: &mut SolveApp) {
             if let Some(hosted) = &mut app.pcbcraft.hosted {
                 hosted.end();
             }
-            step_back(app);
+            if app.pcbcraft.alone {
+                step_back(app);
+            }
             app.pcbcraft.hosted = None;
+            app.pcbcraft.alone = false;
             app.pcbcraft.closing = false;
         }
         Some(false) => {
@@ -262,7 +435,7 @@ fn ask_in_front(app: &mut SolveApp) {
     if design_asks(app) {
         return;
     }
-    if let Err(why) = crate::built_in_tools::show_to_ask(app, &TOOL) {
+    if let Err(why) = show_alone(app, true) {
         app.pcbcraft.closing = false;
         if app.docs.quitting.is_some() {
             crate::documents::quit_cancelled(app);
@@ -279,10 +452,10 @@ fn stays_on(app: &mut SolveApp) {
     }
 }
 
-/// Shows the design again if the board is over it. The board stays open in its tab.
+/// Shows the model again if a board is over it. The board stays open.
 pub(crate) fn step_back(app: &mut SolveApp) {
     if crate::built_in_tools::open(app).is_some_and(|tool| tool.id == ID) {
-        if let Some(hosted) = &mut app.pcbcraft.hosted {
+        if let Some(hosted) = front_mut(app) {
             hosted.forget();
         }
         crate::built_in_tools::leave(app);
@@ -313,7 +486,7 @@ pub(crate) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
     let look = HostLook::current(&ctx);
     let gap = if look.docked { 0.0 } else { solidcraft_theme::Tokens::get().space_8 };
     let notice = app.pcbcraft.notice;
-    let Some(hosted) = &mut app.pcbcraft.hosted else { return };
+    let Some(hosted) = front_mut(app) else { return };
     hosted.set_look(Some(look));
     hosted.set_bar(Some(Tile { lead: BUTTON + gap, width: BUTTON, caption: solidcraft_ui_text::tr_by_id("pcbcraft.workspace") }));
     let cover = [button(hosted, &ctx, gap), notice];
@@ -330,6 +503,16 @@ pub(crate) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
     app.pcbcraft.notice = crate::notice_host::paint_status(app, ui, area);
     if requests.quit {
         crate::documents::request_quit(app);
+    }
+    // A key that is about the design, which keeps this board.
+    if let Some(ask) = requests.ask {
+        let wanted = match ask {
+            HostAsk::Save => FileAction::Save,
+            HostAsk::SaveAs => FileAction::SaveAs,
+            HostAsk::New => FileAction::New,
+            HostAsk::Open => FileAction::Open,
+        };
+        wanted.run(app);
     }
 }
 
@@ -367,6 +550,11 @@ pub(crate) fn may_quit(app: &mut SolveApp) -> bool {
     // Quitting asks the same question.
     app.pcbcraft.closing = false;
     app.pcbcraft.closing_after = None;
+    let busy: Vec<u64> = app.pcbcraft.boards.iter().filter(|(_, board)| board.has_work()).map(|(uid, _)| *uid).collect();
+    if busy.into_iter().any(|uid| keeps_open(app, uid)) {
+        crate::documents::quit_cancelled(app);
+        return false;
+    }
     let Some(hosted) = &mut app.pcbcraft.hosted else { return true };
     match hosted.may_close() {
         Some(true) => {
@@ -387,7 +575,7 @@ pub(crate) fn may_quit(app: &mut SolveApp) -> bool {
 
 /// SolidCraft closes now: recovery copies nobody needs go away.
 pub(crate) fn end(app: &mut SolveApp) {
-    if let Some(hosted) = &mut app.pcbcraft.hosted {
+    for hosted in app.pcbcraft.boards.values_mut().map(|board| &mut board.hosted).chain(&mut app.pcbcraft.hosted) {
         hosted.end();
     }
 }
@@ -401,5 +589,6 @@ pub(crate) fn stay(app: &mut SolveApp) {
 
 /// What PCBCraft would lose, for a quit that may not ask.
 pub(crate) fn unsaved(app: &SolveApp) -> Option<String> {
-    app.pcbcraft.hosted.as_ref().filter(|hosted| hosted.has_work()).map(|_| tr!("pcbcraft.not_saved").to_owned())
+    let boards = app.pcbcraft.boards.values().map(|board| &board.hosted);
+    boards.chain(&app.pcbcraft.hosted).any(|hosted| hosted.has_work()).then(|| tr!("pcbcraft.not_saved").to_owned())
 }

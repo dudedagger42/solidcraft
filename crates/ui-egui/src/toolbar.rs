@@ -680,7 +680,9 @@ impl FileAction {
             Self::Command("document.metadata") => app.session.forms_prototype.is_none(),
             _ => true,
         };
-        !app.file_picker_busy() && !app.file_load_holds() && !behind_report && (!needs_design || design_shown(app)) && available
+        // A design is saved from its board too.
+        let shown = design_shown(app) || (matches!(self, Self::Save | Self::SaveAs) && crate::pcbcraft::on_design(app));
+        !app.file_picker_busy() && !app.file_load_holds() && !behind_report && (!needs_design || shown) && available
     }
 
     /// Whether the native menu offers this action: while a widget has keyboard focus (a report's
