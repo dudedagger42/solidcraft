@@ -1,7 +1,7 @@
 //! Associative offsets keep their output entity ids while their source curves move.
-use crate::{ConstraintKind, CurveKind, Shape, Sketch, SketchError, intersections, touches_by_corner};
+use crate::{ConstraintKind, CurveKind, Shape, Sketch, SketchError, copies_meet, intersections, touches_by_corner};
 use cad_geom::det::DetMath;
-use cad_values::Vec2;
+use cad_values::{Seg2, Vec2};
 use serde::{Deserialize, Serialize};
 use solidcraft_geom::prelude::*;
 
@@ -18,6 +18,7 @@ pub struct OffsetChain {
     pub topology: Option<crate::offset_topology::OffsetTopology>,
     /// The outline's arcs that had no room for a copy when the offset was made. An arc drawn
     /// between two sources later, such as a fillet of the corner they made, isn't one of them.
+    /// Also the lines of each notch the offset closed (#45540).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub left_out: Vec<String>,
 }
@@ -518,7 +519,13 @@ impl Sketch {
         let Some(offset) = self.offset_as_solved(index) else { return ends };
         let n = offset.pieces.len();
         for (i, piece) in offset.pieces.iter().enumerate().filter(|(_, p)| p.along != Along::Circle) {
-            if piece.join != Join::Corner && (i != 0 || !offset.free_ends) {
+            // Over a closed notch whose shoulders lie on one line, the copies meet straight across
+            // from the end of the shoulder before it.
+            let across = |a: usize, b: usize| self.point(a).zip(self.point(b)).is_some_and(|(a, b)| a.dist(b) > 1e-6);
+            let before = offset.pieces.get((i + n - 1) % n).filter(|b| piece.join == Join::Smooth && across(b.to, piece.from));
+            if let Some(before) = before {
+                ends.push(OffsetEnd { source: before.source, from: before.to, end: piece.start });
+            } else if piece.join != Join::Corner && (i != 0 || !offset.free_ends) {
                 ends.push(OffsetEnd { source: piece.source, from: piece.from, end: piece.start });
             }
             if piece.open_end && (i + 1 != n || !offset.free_ends) {
@@ -735,8 +742,12 @@ impl Sketch {
             )
             .collect::<std::collections::BTreeSet<_>>();
         self.offsets.retain(|offset| !offset.outputs.iter().any(|id| removed.contains(id)));
+        // The line of a closed notch stays named: without it the offset can't tell that the notch
+        // is still closed, and its refresh refuses it.
+        let lines: std::collections::BTreeSet<&String> =
+            self.curves.iter().filter(|c| matches!(c.kind, CurveKind::Line { .. })).map(|c| &c.id).collect();
         for offset in &mut self.offsets {
-            offset.left_out.retain(|id| !removed.contains(id));
+            offset.left_out.retain(|id| !removed.contains(id) || lines.contains(id));
         }
         self.freeform_offsets.retain(|offset| !removed.contains(&offset.output));
         // A trimmed chain offset whose source is gone keeps its curves as ordinary geometry.
@@ -750,15 +761,25 @@ impl Sketch {
     /// stay as ordinary geometry, as when one of its own curves is deleted. Call it before the
     /// curves go; a rebuild of a link, which is not a deletion, must not.
     pub fn release_offsets_following(&mut self, removed: &std::collections::BTreeSet<String>) {
-        let follows = |offset: &OffsetChain| offset.sources.iter().any(|(source, _)| removed.contains(source));
+        let follows = |offset: &OffsetChain| {
+            offset.sources.iter().any(|(source, _)| removed.contains(source)) || removed.iter().any(|id| self.in_closed_notch(offset, id))
+        };
         let released = self
             .offsets
             .iter()
             .filter(|offset| follows(offset))
             .flat_map(|offset| offset.outputs.iter().cloned().chain(offset.topology.iter().flat_map(|t| t.roles.iter().map(|r| r.output.clone()))))
             .collect::<std::collections::BTreeSet<_>>();
-        self.offsets.retain(|offset| !follows(offset));
+        let kept = self.offsets.iter().filter(|offset| !follows(offset)).cloned().collect();
+        self.offsets = kept;
         self.release_offset_outputs(&released);
+    }
+
+    /// Whether `id` is a line of a notch that `offset` closed: the offset follows it too, to tell
+    /// when the notch has room for a copy again.
+    pub fn in_closed_notch(&self, offset: &OffsetChain, id: &str) -> bool {
+        offset.left_out.iter().any(|line| line == id)
+            && self.curve_index(id).and_then(|i| self.curves.get(i)).is_some_and(|c| matches!(c.kind, CurveKind::Line { .. }))
     }
 
     /// Curves that no offset drives any more: their distance dimension goes and the points only
@@ -792,7 +813,7 @@ impl Sketch {
         analysis: crate::Analysis,
     ) -> Option<crate::SolveReport> {
         let source = |id: &str| {
-            self.offsets.iter().any(|o| o.sources.iter().any(|(s, _)| s == id))
+            self.offsets.iter().any(|o| o.sources.iter().any(|(s, _)| s == id) || self.in_closed_notch(o, id))
                 || self.freeform_offsets.iter().any(|o| o.source == id)
                 || self.freeform_chain_offsets.iter().any(|o| o.sources.iter().any(|(s, _)| s == id))
         };
@@ -1099,7 +1120,9 @@ impl Sketch {
                 curve_at = None;
                 continue;
             }
-            let offset = self.offsets.get(index).cloned().ok_or_else(|| SketchError::Invalid("missing offset chain".into()))?.of_its_curves();
+            let offset = self.offsets.get(index).cloned().ok_or_else(|| SketchError::Invalid("missing offset chain".into()))?;
+            let convex = offset.topology.is_some();
+            let offset = offset.of_its_curves();
             let count = offset.sources.len();
             if !(count..=2 * count).contains(&offset.outputs.len()) || count > 10_000 || !offset.distance.is_finite() {
                 return Err(SketchError::Invalid("damaged offset chain".into()));
@@ -1176,6 +1199,26 @@ impl Sketch {
                 _ => Vec2::new(0.0, 0.0),
             };
             let n = pieces.len();
+            // The lines of the notches the offset closed when it was made (#45540), and where the
+            // copies beside each notch meet, keyed by the piece before it.
+            let notch_changed = || {
+                SketchError::Invalid(
+                    "a notch this offset left out has changed or has room for a copy now: delete the offset and make it again to follow the whole outline".into(),
+                )
+            };
+            let mut notch_lines: Vec<[Vec2; 2]> = Vec::new();
+            // An arc can go while its corner stays, as the round of a convex offset does.
+            let mut some_gone = false;
+            for id in offset.left_out.iter().filter(|_| !convex) {
+                match find(id).and_then(|i| self.curves.get(i)).map(|c| &c.kind) {
+                    Some(CurveKind::Line { a, b }) => notch_lines.push([self.point(*a).ok_or_else(bad)?, self.point(*b).ok_or_else(bad)?]),
+                    Some(_) => {}
+                    None => some_gone = true,
+                }
+            }
+            let mut notches = std::collections::BTreeMap::new();
+            // The arcs left out, keyed by the piece before each.
+            let mut left_arcs = std::collections::BTreeMap::new();
             // A short line the offset left out when it was made, because the copies of the
             // pieces beside it met before its own copy started (#32535), is still drawn between
             // two sources that no longer touch. While it stays run over, the pieces beside it
@@ -1188,16 +1231,29 @@ impl Sketch {
                 // Where source `i` ends and source `j` starts, the way the chain runs.
                 let (e, s) = (if from.3 == Some(false) { from.1 } else { from.2 }, if to.3 == Some(false) { to.2 } else { to.1 });
                 let near = |p: usize, q: Vec2| self.point(p).is_some_and(|at| at.dist(q) <= 1e-6);
+                if let Some(run) = take_run(&mut notch_lines, e, s)
+                    && let (Shape::Line { a, b }, Shape::Line { a: c, b: d }) = (from.0, to.0)
+                {
+                    let corner = cad_geom::offset_notch::notch_corner([a, b], [c, d], offset.distance).ok_or_else(notch_changed)?;
+                    notches.insert(i, (corner, run));
+                    continue;
+                }
                 // An arc the distance used up was left out too (#11251): it has a copy again once
                 // its radius is larger than the distance.
-                let arc_has_room = e.dist(s) > 1e-6
-                    && offset.left_out.iter().filter_map(|id| self.curves.get(find(id)?)).any(|curve| {
-                        let CurveKind::Arc { c, a, b } = curve.kind else { return false };
+                let left_arcs_here =
+                    offset.left_out.iter().filter(|_| e.dist(s) > 1e-6).filter_map(|id| self.curves.get(find(id)?)).filter_map(|curve| {
+                        let CurveKind::Arc { c, a, b } = curve.kind else { return None };
                         let ccw = near(a, e) && near(b, s);
-                        (ccw || (near(a, s) && near(b, e)))
-                            && self.point(c).is_some_and(|c| cad_geom::sketch::arc_copy_radius(c.dist(e), ccw, offset.distance).is_some())
+                        (ccw || (near(a, s) && near(b, e))).then_some((self.point(c)?, ccw))
                     });
-                if arc_has_room {
+                let left_arcs_here: Vec<(Vec2, bool)> = left_arcs_here.collect();
+                if let Some(&(c, ccw)) = left_arcs_here.first() {
+                    let (from, to) = if ccw { (e, s) } else { (s, e) };
+                    let start = (from - c).angle();
+                    let sweep = ((to - c).angle() - start).rem_euclid(std::f64::consts::TAU);
+                    left_arcs.insert(i, (Shape::Round { c, r: c.dist(e), start, sweep }, from, to, Some(ccw)));
+                }
+                if left_arcs_here.iter().any(|(c, ccw)| cad_geom::sketch::arc_copy_radius(c.dist(e), *ccw, offset.distance).is_some()) {
                     return Err(SketchError::Invalid(
                         "an arc this offset left out has room for a copy now: delete the offset and make it again to follow the whole outline".into(),
                     ));
@@ -1209,6 +1265,10 @@ impl Sketch {
                         .iter()
                         .any(|c| matches!(c.kind, CurveKind::Line { a, b } if (near(a, e) && near(b, s)) || (near(a, s) && near(b, e))));
                 if !drawn {
+                    // Nothing leads across this gap any more: it may have been a notch.
+                    if some_gone && e.dist(s) > 1e-6 && left_arcs_here.is_empty() {
+                        return Err(notch_changed());
+                    }
                     continue;
                 }
                 let (Some(x), Some(y)) = (pieces.get(i), pieces.get(j)) else { continue };
@@ -1223,6 +1283,10 @@ impl Sketch {
                             .into(),
                     ));
                 }
+            }
+            // A notch with something drawn into it, or cut from the outline, is another shape.
+            if !notch_lines.is_empty() {
+                return Err(notch_changed());
             }
             // The outputs past the sources' own are rounds (#8107): each an arc of the offset
             // distance about the point where two sources touch, where their copies move apart and
@@ -1245,11 +1309,14 @@ impl Sketch {
                 if rounds.contains_key(&i) {
                     return Ok((x.2, y.1));
                 }
+                if let Some((corner, _)) = notches.get(&i) {
+                    return Ok((*corner, *corner));
+                }
                 if x.2.dist(y.1) < 1e-6 {
                     return Ok((x.2, x.2));
                 }
                 let guess = (x.2 + y.1) * 0.5;
-                let mut found = intersections(&x.0, &y.0);
+                let mut found = copies_meet(&x.0, &y.0);
                 if found.is_empty() {
                     // Copies of an almost tangent pair touch, and rounding can hide the touch (#37972).
                     found = touches_by_corner(&x.0, x.1, (x.2, y.1), &y.0, y.2, 1e-6);
@@ -1301,6 +1368,15 @@ impl Sketch {
                 && crosses_itself(&cut_to_joints(&pieces, &outline, &joints, &round_at, offset.distance), false)
             {
                 return Err(SketchError::Invalid("the offset curves would cross".into()));
+            }
+            // With a notch closed, the offset has to be the outline's whole offset and nothing else:
+            // a notch with room for a copy again would lose it without a word.
+            if !notches.is_empty() {
+                let source = whole_outline(&outline, &notches, &left_arcs, offset.closed);
+                let copy: Vec<Seg2> = cut_to_joints(&pieces, &outline, &joints, &round_at, offset.distance).iter().map(seg_of).collect();
+                if !cad_geom::offset_notch::is_whole_offset(&source, offset.closed, offset.distance, &copy) {
+                    return Err(notch_changed());
+                }
             }
             for (i, (_, a, b)) in &rounds {
                 let (end, start) = *joints.get(after(*i)).ok_or_else(bad)?;
@@ -1356,6 +1432,25 @@ impl Sketch {
     }
 }
 
+/// Takes from `lines` those that lead from `from` to `to`, end to end, each turned the way it is
+/// walked. `None`, with `lines` as they were, where they don't lead there.
+fn take_run(lines: &mut Vec<[Vec2; 2]>, from: Vec2, to: Vec2) -> Option<Vec<[Vec2; 2]>> {
+    let near = |a: Vec2, b: Vec2| a.dist(b) <= 1e-6;
+    if lines.is_empty() || near(from, to) {
+        return None;
+    }
+    let (mut left, mut run, mut at) = (lines.clone(), Vec::new(), from);
+    while !near(at, to) {
+        let k = left.iter().position(|[a, b]| near(*a, at) || near(*b, at))?;
+        let [a, b] = left.remove(k);
+        let line = if near(a, at) { [a, b] } else { [b, a] };
+        at = line[1];
+        run.push(line);
+    }
+    *lines = left;
+    Some(run)
+}
+
 /// How far the open end of one of joined infinite lines stays from the corner at its other end
 /// before it moves, in mm: nearer, the two points would define no line.
 const END_ROOM: f64 = 1e-7;
@@ -1409,7 +1504,8 @@ fn cut_to_joints(
     let n = pieces.len();
     let mut cut = Vec::with_capacity(n);
     for i in 0..n {
-        let (Some(piece), Some(source), Some(&(_, a)), Some(&(b, next))) = (pieces.get(i), outline.get(i), joints.get(i), joints.get((i + 1) % n))
+        let (Some(piece), Some(source), Some(&(_, a)), Some(&(b, next))) =
+            (pieces.get(i), outline.get(i), joints.get(i), joints.get(i + 1).or_else(|| joints.first()))
         else {
             continue;
         };
@@ -1422,6 +1518,42 @@ fn cut_to_joints(
         }
     }
     cut
+}
+
+/// A piece as a segment, the way the chain runs.
+fn seg_of(piece: &Outline) -> Seg2 {
+    match (piece.0, piece.3) {
+        (Shape::Line { a, b }, _) => Seg2::Line { a, b },
+        (Shape::Round { c, r, start, sweep }, Some(false)) => Seg2::Arc { center: c, radius: r, start: start + sweep, sweep: -sweep },
+        (Shape::Round { c, r, start, sweep }, _) => Seg2::Arc { center: c, radius: r, start, sweep },
+    }
+}
+
+/// The outline an offset with closed `notches` (its corner and lines, keyed by the piece before
+/// it) was made from, end to end, with the `left_arcs`, keyed alike. A line stands for anything else
+/// the offset left out.
+fn whole_outline(
+    outline: &[Outline],
+    notches: &std::collections::BTreeMap<usize, (Vec2, Vec<[Vec2; 2]>)>,
+    left_arcs: &std::collections::BTreeMap<usize, Outline>,
+    closed: bool,
+) -> Vec<Seg2> {
+    let mut whole = Vec::with_capacity(outline.len());
+    // The ends of a piece, the way the chain runs.
+    let ends = |o: &Outline| if o.3 == Some(false) { (o.2, o.1) } else { (o.1, o.2) };
+    for (i, piece) in outline.iter().enumerate() {
+        whole.push(seg_of(piece));
+        let Some(next) = outline.get(i + 1).or_else(|| outline.first().filter(|_| closed)) else { break };
+        let (from, to) = (ends(piece).1, ends(next).0);
+        if let Some((_, run)) = notches.get(&i) {
+            whole.extend(run.iter().map(|[a, b]| Seg2::Line { a: *a, b: *b }));
+        } else if let Some(arc) = left_arcs.get(&i) {
+            whole.push(seg_of(arc));
+        } else if from.dist(to) > 1e-6 {
+            whole.push(Seg2::Line { a: from, b: to });
+        }
+    }
+    whole
 }
 
 /// Whether a closed outline of lines and arcs crosses itself away from the ends its pieces

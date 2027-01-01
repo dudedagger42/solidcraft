@@ -33,7 +33,13 @@ impl Sketch {
         let has = |id: &String| copied.contains(id.as_str());
         let all = |sources: &[(String, bool)], outputs: &[String]| sources.iter().all(|(id, _)| has(id)) && outputs.iter().all(has);
         CopiedOffsets {
-            analytic: self.offsets.iter().filter(|o| all(&o.sources, &o.outputs)).cloned().collect(),
+            // An offset that closed a notch follows the notch too.
+            analytic: self
+                .offsets
+                .iter()
+                .filter(|o| all(&o.sources, &o.outputs) && o.left_out.iter().all(|id| has(id) || !self.in_closed_notch(o, id)))
+                .cloned()
+                .collect(),
             freeform: self.freeform_offsets.iter().filter(|o| has(&o.source) && has(&o.output)).cloned().collect(),
             freeform_chains: self.freeform_chain_offsets.iter().filter(|o| all(&o.sources, &o.outputs)).cloned().collect(),
         }

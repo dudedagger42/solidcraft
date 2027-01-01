@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use solidcraft_doc::ProfileSel;
 use solidcraft_kernel::planar;
 use solidcraft_sketch::{
-    ConstraintKind, ConvexOffsetFit, Curve, CurveKind, END_TOL, OffsetEnd, Shape, Sketch, TwoCircles, Wire, WireSpace, intersections,
+    ConstraintKind, ConvexOffsetFit, Curve, CurveKind, END_TOL, OffsetEnd, Shape, Sketch, TwoCircles, Wire, WireSpace, copies_meet, intersections,
     intersections_within, touches_by_corner,
 };
 
@@ -1340,8 +1340,8 @@ fn release_trim_offsets(
             let of_source = offset.sources.iter().any(|(source, _)| source == &id);
             (offset.topology.is_none()
                 && offset.outputs.len() > offset.sources.len()
-                && of_source
-                && (deletes || trial_after.as_ref().is_some_and(|trial| !round_offset_survives(trial, offset))))
+                && (sk.in_closed_notch(offset, &id)
+                    || of_source && (deletes || trial_after.as_ref().is_some_and(|trial| !round_offset_survives(trial, offset)))))
             .then_some(i)
         })
         .collect();
@@ -1368,7 +1368,8 @@ fn release_trim_offsets(
             let lines_and_arcs = offset.outputs.iter().all(line_or_arc) && offset.sources.iter().all(|(source, _)| line_or_arc(source));
             (offset.topology.is_none()
                 && offset.sources.len() == offset.outputs.len()
-                && ((one_family && (of_source || (of_copy && offset.sources.len() == 1))) || ((of_copy || (of_source && deletes)) && lines_and_arcs)))
+                && ((one_family && (of_source || (of_copy && offset.sources.len() == 1)))
+                    || ((of_copy || (of_source && deletes) || sk.in_closed_notch(offset, &id)) && lines_and_arcs)))
                 .then_some(i)
         })
         .collect();
@@ -6116,11 +6117,18 @@ fn without_used_up_arcs(sk: &Sketch, order: &[(usize, bool)], sources: &[(String
 /// One line goes at a time, and what is left is looked at again. The arcs the distance uses up go
 /// before any line ([`without_used_up_arcs`]), and a line beside one stays: the offset's refresh
 /// looks for one curve where it left something out.
-fn without_overrun_lines(sk: &Sketch, order: &[(usize, bool)], sources: &[(String, bool)], closed: bool, d: f64) -> Walk {
+/// Where no single line can go, a notch the copies close over goes as a whole (#45540): a slot
+/// narrower than twice the distance, offset outward, or such a tab, offset inward. The second value is the lines of those
+/// notches, for the refresh.
+fn without_overrun_lines(sk: &Sketch, order: &[(usize, bool)], sources: &[(String, bool)], closed: bool, d: f64) -> (Walk, Vec<String>) {
+    let (whole_order, whole_sources) = (order, sources);
     let ((mut order, mut sources), beside) = without_used_up_arcs(sk, order, sources, closed, d);
     if order.len() != sources.len() {
-        return (order, sources);
+        return ((order, sources), Vec::new());
     }
+    let infinite = sk.joined_infinite(sources.iter().map(|(id, _)| id.as_str()));
+    // The piece before each notch that went, and the one after it.
+    let mut notches: Vec<(usize, usize)> = Vec::new();
     loop {
         let n = order.len();
         // A closed outline keeps three pieces, an open chain two.
@@ -6141,7 +6149,7 @@ fn without_overrun_lines(sk: &Sketch, order: &[(usize, bool)], sources: &[(Strin
                 return Some(e);
             }
             let guess = (e + s0) * 0.5;
-            intersections(&piece_shape(x), &piece_shape(y)).into_iter().min_by(|a, b| a.dist(guess).total_cmp(&b.dist(guess)))
+            copies_meet(&piece_shape(x), &piece_shape(y)).into_iter().min_by(|a, b| a.dist(guess).total_cmp(&b.dist(guess)))
         };
         let before = |k: usize| if k > 0 { Some(k - 1) } else { closed.then_some(n - 1) };
         let after = |k: usize| if k + 1 < n { Some(k + 1) } else { closed.then_some(0) };
@@ -6158,13 +6166,45 @@ fn without_overrun_lines(sk: &Sketch, order: &[(usize, bool)], sources: &[(Strin
                 && !overrun(i)
                 && !overrun(j)
                 && i != j
-                && pieces.get(i).zip(pieces.get(j)).is_some_and(|(x, y)| !intersections(&piece_shape(x), &piece_shape(y)).is_empty())
+                && pieces.get(i).zip(pieces.get(j)).is_some_and(|(x, y)| match (x, y) {
+                    (Piece::Line(a, b), Piece::Line(c, d)) => cad_geom::offset_notch::lines_cross([*a, *b], [*c, *d]),
+                    _ => !intersections(&piece_shape(x), &piece_shape(y)).is_empty(),
+                })
         });
-        let Some(gone) = gone else { break };
-        order.remove(gone);
-        sources.remove(gone);
+        if let Some(gone) = gone {
+            order.remove(gone);
+            sources.remove(gone);
+            continue;
+        }
+        if infinite {
+            break;
+        }
+        let line = |(curve, forward): &(usize, bool)| -> Option<[Vec2; 2]> {
+            let CurveKind::Line { a, b } = sk.curves.get(*curve)?.kind else { return None };
+            let (a, b) = (sk.point(a)?, sk.point(b)?);
+            Some(if *forward { [a, b] } else { [b, a] })
+        };
+        let lines: Vec<Option<[Vec2; 2]>> =
+            order.iter().zip(&sources).map(|(piece, (id, _))| if beside.contains(id) { None } else { line(piece) }).collect();
+        let Some((i, j)) = cad_geom::offset_notch::closed_notch(&lines, closed, d) else { break };
+        let Some(ends) = order.get(i).zip(order.get(j)).map(|(x, y)| (x.0, y.0)) else { break };
+        notches.push(ends);
+        let stays = |k: usize| if i < j { k <= i || k >= j } else { k <= i && k >= j };
+        order = order.into_iter().enumerate().filter(|(k, _)| stays(*k)).map(|(_, o)| o).collect();
+        sources = sources.into_iter().enumerate().filter(|(k, _)| stays(*k)).map(|(_, s)| s).collect();
     }
-    (order, sources)
+    // All that lies between the pieces beside a notch, with a short line that went before it.
+    let mut closed_over = Vec::new();
+    for (from, to) in notches {
+        let walk = whole_order.iter().zip(whole_sources).cycle().skip_while(|((curve, _), _)| *curve != from).skip(1);
+        let run = walk.take(whole_order.len()).take_while(|((curve, _), _)| *curve != to);
+        for (_, (id, _)) in run {
+            if !closed_over.contains(id) {
+                closed_over.push(id.clone());
+            }
+        }
+    }
+    ((order, sources), closed_over)
 }
 
 /// Build one side of a chain offset at the signed distance `d`. `order` and `sources` are the
@@ -6194,13 +6234,14 @@ fn offset_side(sk: &mut Sketch, cmd: &str, order: &[(usize, bool)], sources: &[(
     }
     // The arcs and lines the offset has no room for go first: the offset is of what is left
     // (#11251, #32535).
-    let (kept, kept_sources) = &without_overrun_lines(sk, order, sources, closed, d);
+    let ((kept, kept_sources), notched) = &without_overrun_lines(sk, order, sources, closed, d);
     let is_arc = |curve: usize| sk.curves.get(curve).is_some_and(|c| matches!(c.kind, CurveKind::Arc { .. }));
     let left_out: Vec<String> = order
         .iter()
         .zip(sources)
         .filter(|((curve, _), _)| is_arc(*curve) && !kept.iter().any(|(k, _)| k == curve))
         .map(|(_, (id, _))| id.clone())
+        .chain(notched.iter().cloned())
         .collect();
     let (order, sources) = (kept, kept_sources);
     let pieces: Vec<Piece> =
@@ -6239,7 +6280,14 @@ fn offset_side(sk: &mut Sketch, cmd: &str, order: &[(usize, bool)], sources: &[(
         if matches!(x, Piece::Free(_)) || matches!(y, Piece::Free(_)) {
             return Some((guess, guess, None));
         }
-        let mut found = intersections(&piece_shape(x), &piece_shape(y));
+        // The shoulders of a closed notch can lie on one line: the first goes on into the second.
+        if let (Piece::Line(a, b), Piece::Line(c, d)) = (x, y)
+            && !notched.is_empty()
+            && cad_geom::offset_notch::runs_on_in_line([*a, *b], [*c, *d])
+        {
+            return Some((e, e, None));
+        }
+        let mut found = copies_meet(&piece_shape(x), &piece_shape(y));
         if found.is_empty() {
             // At a smooth corner that is almost tangent the copies always meet, but rounding can hide
             // it: a round there would turn all the way about the corner (#38542). The offset's
@@ -6364,7 +6412,13 @@ fn offset_side(sk: &mut Sketch, cmd: &str, order: &[(usize, bool)], sources: &[(
             topology: None,
             left_out,
         });
-        sk.refresh_offsets()?;
+        if let Err(error) = sk.refresh_offsets() {
+            // The copies cross somewhere else than at the notch, or it closes only in part.
+            if !notched.is_empty() {
+                return Err(bad(cmd, "the offset is larger than the shape allows (the offset curves would cross)"));
+            }
+            return Err(error.into());
+        }
     }
     Ok(Side { distance: d, curves: outputs, constraints: cons, association: None, param: None })
 }
