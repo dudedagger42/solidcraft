@@ -84,7 +84,9 @@ pub fn find(setting: Option<&Path>, places: &Places) -> Result<PathBuf, Trouble>
         return check(p, places);
     }
     places.candidates().into_iter().find(|p| p.is_file()).ok_or_else(|| {
-        Trouble::ours("CamCraft was not found on this PC. Install CamCraft 0.34 or newer, or type the path of its camcraft-cli program in the CamCraft job panel.")
+        Trouble::ours(
+            "CamCraft 0.34 or newer isn't installed on this PC. Without it only the demo works: Demo on the Actions tab shows a job with made-up data. Get CamCraft from its own releases page. If it is somewhere else, type the path of its camcraft-cli program in the CamCraft job panel.",
+        )
     })
 }
 

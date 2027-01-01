@@ -7,6 +7,9 @@ use super::production::ADDIN_PREFIX;
 use super::*;
 use crate::addins::Bridge;
 
+/// How high a bottom panel starts: a few rows, and the part stays in view in a small window.
+const BOTTOM_HEIGHT: f32 = 170.0;
+
 /// The panel kind one add-in module has in every layout.
 pub(super) fn kind_for(module: &str) -> PanelResult<PanelKind> {
     let mut hash = Sha256::new();
@@ -25,7 +28,8 @@ pub(super) fn registration(module: &str, zone: Zone) -> PanelResult<PanelSpec> {
         allowed_zones: [Zone::Left, Zone::Right, Zone::Bottom, Zone::Floating].into_iter().collect(),
         default_zone: zone,
         min_size: Size { width: 240.0, height: min_height },
-        default_size: Size { width: crate::prefs::DEFAULT_BROWSER_WIDTH + 40.0, height: 420.0 },
+        // A bottom panel spans the window and takes its height from the view.
+        default_size: Size { width: crate::prefs::DEFAULT_BROWSER_WIDTH + 40.0, height: if zone == Zone::Bottom { BOTTOM_HEIGHT } else { 420.0 } },
         max_size: Size { width: MAX_LOGICAL, height: MAX_LOGICAL },
         edge_rule: EdgeRule::None,
         surface: PanelSurface::Translucent,

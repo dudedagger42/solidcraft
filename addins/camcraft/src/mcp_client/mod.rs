@@ -225,6 +225,10 @@ fn read_answer(tool: &str, mut answer: Value) -> Result<Value, Trouble> {
 pub trait Connector: Send {
     /// The pipes, and the place to show the user.
     fn connect(&mut self, setting: Option<&std::path::Path>) -> Result<(Link, String), Trouble>;
+    /// Why there is nothing to start, without starting anything; `None` when there is a program.
+    fn absent(&self, _setting: Option<&std::path::Path>) -> Option<Trouble> {
+        None
+    }
 }
 
 pub struct Installed;
@@ -233,6 +237,10 @@ impl Connector for Installed {
     fn connect(&mut self, setting: Option<&std::path::Path>) -> Result<(Link, String), Trouble> {
         let program = find::find(setting, &find::Places::here())?;
         Ok((child::spawn(&program)?, program.display().to_string()))
+    }
+
+    fn absent(&self, setting: Option<&std::path::Path>) -> Option<Trouble> {
+        find::find(setting, &find::Places::here()).err()
     }
 }
 
@@ -254,6 +262,11 @@ pub struct Session {
 impl Session {
     pub fn new(connector: Box<dyn Connector>) -> Self {
         Self { connector, client: None, setting: None, exchanged: None, program: None, answer_limit: ANSWER_LIMIT }
+    }
+
+    /// Why no step can work: no CamCraft runs, and there is none to start.
+    pub fn absent(&self) -> Option<Trouble> {
+        if self.is_running() { None } else { self.connector.absent(self.setting.as_ref().map(|p| p.path.as_path())) }
     }
 
     pub fn is_running(&self) -> bool {

@@ -6,7 +6,7 @@
 
 use craft_addin::{Value, node};
 
-use crate::app::{Page, State};
+use crate::app::{Page, RELEASES, State};
 use crate::demo::{NOTICE, STAGES};
 use crate::job::{Group, SETTINGS, UNKNOWN, Zero};
 use crate::post::{Confirm, MACHINE};
@@ -22,6 +22,9 @@ pub const PANELS: &[(&str, &str, Tree)] = &[(JOB, "CamCraft job", job), (OPERATI
 const TREE: &str = "camcraft.job/tree";
 pub const DEMO_STAGE: &str = "camcraft.job/demo/stage";
 pub const DEMO_LEAVE: &str = "camcraft.job/demo/leave";
+/// The two ways on without a CamCraft on this PC.
+pub const DEMO_SHOW: &str = "camcraft.job/absent/demo";
+pub const GET_CAMCRAFT: &str = "camcraft.job/absent/get";
 pub const CONFIRM_CANCEL: &str = "camcraft.job/confirm/cancel";
 /// Followed by what only the open confirm's button has ([`State::confirm_button`]).
 pub const CONFIRM_GO: &str = "camcraft.job/confirm/go-";
@@ -158,10 +161,27 @@ fn job(s: &State) -> Value {
     if let Some(n) = &s.job.news {
         all.push(node::notice("camcraft.job/news", "info", n));
     }
-    let (text, page) = next(s);
-    all.push(node::body("camcraft.job/next", text));
+    let absent = if s.demo().is_none() { s.job.session.absent() } else { None };
+    let page = if let Some(t) = &absent {
+        all.push(node::section(
+            "camcraft.job/absent",
+            Some("No CamCraft on this PC"),
+            vec![
+                node::notice("camcraft.job/absent/text", "warning", t.text()),
+                node::person_only(node::action(GET_CAMCRAFT, "Get CamCraft (opens the browser)", "camcraft.releases", s.before_person())),
+                node::body("camcraft.job/absent/address", RELEASES),
+                node::action(DEMO_SHOW, "Show the demo", "camcraft.demo", s.job.is_started().then_some("There is a job.")),
+            ],
+        ));
+        // Where its path can be typed.
+        Some(Page::Program)
+    } else {
+        let (text, page) = next(s);
+        all.push(node::body("camcraft.job/next", text));
+        page
+    };
     let page = s.form.page.or(page);
-    all.push(tree(s, page));
+    all.push(tree(s, page, absent.is_some()));
     all.extend(page.map(|p| match p {
         Page::Job => job_file(s),
         Page::Model => model(s),
@@ -174,7 +194,7 @@ fn job(s: &State) -> Value {
     node::section(JOB, None, all)
 }
 
-fn tree(s: &State, page: Option<Page>) -> Value {
+fn tree(s: &State, page: Option<Page>, absent: bool) -> Value {
     let steps = &s.job.steps;
     let row = |name: &str, label: &str, depth: u16| {
         let id = id(TREE, name);
@@ -210,6 +230,7 @@ fn tree(s: &State, page: Option<Page>) -> Value {
     let running = match (s.demo().is_some(), s.job.session.is_running()) {
         (true, _) => "not used",
         (_, true) => "running",
+        (_, false) if absent => "not found",
         (_, false) => "not running",
     };
     rows.push(row("program", "CamCraft on this PC", 0).badge(running));

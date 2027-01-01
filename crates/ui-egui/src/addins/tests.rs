@@ -785,6 +785,8 @@ fn an_addin_workspace_is_entered_named_and_left_like_the_others() {
     assert_eq!(layout(&h).workspace.0, "addin.trial.study");
     let shown = layout(&h);
     assert_eq!(shown.instances.len(), 3, "the add-in's three panels");
+    let bottom = shown.sections.iter().find(|section| section.location.zone() == solidcraft_engine::panels::Zone::Bottom).unwrap();
+    assert!(bottom.size.height < 200.0, "the bottom panel leaves the view its room: {:?}", bottom.size);
     assert!(shown.instances.iter().all(|instance| instance.id.0.starts_with("addin.")), "none of Design's panels: {:?}", shown.instances);
     assert_eq!(shown.columns.len(), 1, "the two on the left share its column");
     assert!(!crate::plugin_workspaces::builtin_available(&h.app, "browser"));

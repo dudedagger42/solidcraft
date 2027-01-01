@@ -42,6 +42,8 @@ pub trait Screen {
     fn clear(&self);
     /// What is not saved, or that everything is.
     fn unsaved(&self, what: Option<&str>);
+    /// Opens a web page in the person's browser.
+    fn open_page(&self, address: &str) -> Result<(), String>;
 }
 
 impl Screen for Context {
@@ -60,6 +62,27 @@ impl Screen for Context {
     fn unsaved(&self, what: Option<&str>) {
         Context::unsaved(self, what);
     }
+    fn open_page(&self, address: &str) -> Result<(), String> {
+        open_in_browser(address).map_err(|e| e.to_string())
+    }
+}
+
+/// CamCraft's own releases.
+pub const RELEASES: &str = "https://github.com/NeoTech/Camcraft/releases";
+
+/// Through the desktop itself. On Windows its Explorer starts the browser: one started from here
+/// would be ended together with the add-in.
+fn open_in_browser(address: &str) -> std::io::Result<()> {
+    let program = match std::env::consts::OS {
+        "windows" => std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from).join("explorer.exe"),
+        "macos" => "/usr/bin/open".into(),
+        _ => "/usr/bin/xdg-open".into(),
+    };
+    let none = std::process::Stdio::null;
+    let mut child = std::process::Command::new(program).arg(address).stdin(none()).stdout(none()).stderr(none()).spawn()?;
+    // Its exit code says nothing on Windows; the wait only lets go of it.
+    std::thread::Builder::new().name("camcraft-page".into()).spawn(move || child.wait())?;
+    Ok(())
 }
 
 /// What the user has typed or chosen and not yet applied.
@@ -322,6 +345,31 @@ impl State {
         self.demo.is_some().then(|| self.show_stage(screen, to))
     }
 
+    /// What takes the place of a real step: the demo's next state, or, before there is a job, that no
+    /// CamCraft is here to take it. Every step says that, also one that would need no CamCraft yet.
+    fn instead(&mut self, screen: &dyn Screen, to: Stage) -> Option<Done> {
+        if let Some(r) = self.demo_step(screen, to) {
+            return Some(r);
+        }
+        if self.job.is_started() {
+            return None;
+        }
+        let absent = self.job.session.absent()?;
+        Some(self.finish(screen, Err(absent)))
+    }
+
+    /// Only the person's own click gets here ([`node::person_only`]).
+    fn open_releases(&mut self, screen: &dyn Screen) -> Done {
+        if let Some(why) = self.before_person() {
+            return self.finish(screen, Err(Trouble::ours(why)));
+        }
+        let r = match screen.open_page(RELEASES) {
+            Ok(()) => done("CamCraft's releases page opens in the browser."),
+            Err(e) => Err(Trouble::ours(format!("The browser could not be opened ({e}). The address is {RELEASES}"))),
+        };
+        self.finish(screen, r)
+    }
+
     fn ask(&mut self, what: Confirm) {
         self.answered = Some((what.name(), Answered::NotYet));
         self.confirm = Some(Open { what, stamp: self.job.stamp, go: format!("{}{}", ui::CONFIRM_GO, unguessable()) });
@@ -395,7 +443,7 @@ impl State {
     // ---- commands -------------------------------------------------------------------
 
     pub fn import(&mut self, screen: &dyn Screen, p: FileParam) -> Done {
-        if let Some(r) = self.demo_step(screen, Stage::Part) {
+        if let Some(r) = self.instead(screen, Stage::Part) {
             return r;
         }
         if let (Some(f), Some(t)) = (p.file, self.files.typed()) {
@@ -408,7 +456,7 @@ impl State {
     }
 
     pub fn open_new_job(&mut self, screen: &dyn Screen) -> Done {
-        if let Some(r) = self.demo_step(screen, Stage::Empty) {
+        if let Some(r) = self.instead(screen, Stage::Empty) {
             return r;
         }
         let r = if self.job.is_started() && !self.job.is_saved() {
@@ -420,7 +468,7 @@ impl State {
     }
 
     pub fn open_restart(&mut self, screen: &dyn Screen) -> Done {
-        if let Some(r) = self.demo_step(screen, Stage::Empty) {
+        if let Some(r) = self.instead(screen, Stage::Empty) {
             return r;
         }
         let r = if self.job.is_started() && !self.job.is_saved() {
@@ -441,7 +489,7 @@ impl State {
 
     /// Opens the confirm; it does not touch the machine.
     pub fn open_machine(&mut self, screen: &dyn Screen) -> Done {
-        if let Some(r) = self.demo_step(screen, Stage::Setup) {
+        if let Some(r) = self.instead(screen, Stage::Setup) {
             return r;
         }
         if let Some(why) = self.before_person() {
@@ -452,7 +500,7 @@ impl State {
     }
 
     pub fn stock(&mut self, screen: &dyn Screen, p: StockParams) -> Done {
-        if let Some(r) = self.demo_step(screen, Stage::Setup) {
+        if let Some(r) = self.instead(screen, Stage::Setup) {
             return r;
         }
         let r = self.stock_ask(&p).and_then(|ask| self.job.set_stock(&self.design, ask)).and_then(|()| done("Stock and zero are set."));
@@ -471,7 +519,7 @@ impl State {
     }
 
     pub fn tool(&mut self, screen: &dyn Screen, p: ToolParams) -> Done {
-        if let Some(r) = self.demo_step(screen, Stage::Setup) {
+        if let Some(r) = self.instead(screen, Stage::Setup) {
             return r;
         }
         let r = self.find_tool(p);
@@ -498,7 +546,7 @@ impl State {
     }
 
     pub fn pocket(&mut self, screen: &dyn Screen) -> Done {
-        if let Some(r) = self.demo_step(screen, Stage::Pocket) {
+        if let Some(r) = self.instead(screen, Stage::Pocket) {
             return r;
         }
         let r = self.job.set_pocket(&self.design).and_then(|()| done("The pocket has the picked floor."));
@@ -507,7 +555,7 @@ impl State {
     }
 
     pub fn generate(&mut self, screen: &dyn Screen) -> Done {
-        if let Some(r) = self.demo_step(screen, Stage::Path) {
+        if let Some(r) = self.instead(screen, Stage::Path) {
             return r;
         }
         screen.progress("CamCraft is calculating the toolpath");
@@ -535,7 +583,7 @@ impl State {
     }
 
     pub fn show_path(&mut self, screen: &dyn Screen) -> Done {
-        if let Some(r) = self.demo_step(screen, Stage::Path) {
+        if let Some(r) = self.instead(screen, Stage::Path) {
             return r;
         }
         let r = self.draw(screen);
@@ -555,7 +603,7 @@ impl State {
     }
 
     pub fn verify(&mut self, screen: &dyn Screen) -> Done {
-        if let Some(r) = self.demo_step(screen, Stage::Checked) {
+        if let Some(r) = self.instead(screen, Stage::Checked) {
             return r;
         }
         screen.progress("CamCraft is checking the job");
@@ -622,6 +670,9 @@ impl State {
         if self.demo.is_some() {
             return done("Demo: nothing is saved.");
         }
+        if let Some(r) = self.instead(screen, Stage::Empty) {
+            return r;
+        }
         if let (Some(f), Some(t)) = (p.file, self.files.typed()) {
             t.job = f;
             self.form.revision += 1;
@@ -632,7 +683,7 @@ impl State {
 
     /// Opens the confirm; it posts nothing, whoever runs the command.
     pub fn open_post(&mut self, screen: &dyn Screen, p: FileParam) -> Done {
-        if let Some(r) = self.demo_step(screen, Stage::Confirm) {
+        if let Some(r) = self.instead(screen, Stage::Confirm) {
             return r;
         }
         if let Some(why) = self.before_person() {
@@ -727,7 +778,8 @@ impl State {
                 }
                 done("")
             }),
-            ui::DEMO_LEAVE => self.switch_demo(screen),
+            ui::DEMO_LEAVE | ui::DEMO_SHOW => self.switch_demo(screen),
+            ui::GET_CAMCRAFT => self.open_releases(screen),
             ui::IMPORT => self.import(screen, FileParam::default()),
             ui::CHOOSE_MACHINE => self.open_machine(screen),
             ui::STOCK => self.stock(screen, StockParams::default()),
