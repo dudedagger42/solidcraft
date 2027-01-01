@@ -23139,6 +23139,148 @@ fn boundary_fill_cells() {
     assert!(s.execute("solid.boundary_fill", &json!({"tools": ["A"], "cells": [[100, 100, 100]]})).is_err());
 }
 
+/// A square tube `Tube` (16 mm outside, 10 mm inside, 30 mm long) through the middle of a plate
+/// `Plate` (34 × 30 × 8 mm): inside the plate and outside the tube there are two regions, the
+/// plug in the tube's bore (10 · 10 · 8 = 800 mm³) and the ring round it (34 · 30 · 8 − 16 · 16 · 8
+/// = 6112 mm³).
+fn tube_through_a_plate(s: &mut Session) {
+    run(s, "solid.box", json!({"length": 16, "width": 16, "height": 30, "corner": [-8, -8, 0], "body_name": "Tube"}));
+    run(s, "solid.box", json!({"length": 10, "width": 10, "height": 30, "corner": [-5, -5, 0], "operation": "cut", "targets": ["Tube"]}));
+    run(s, "solid.box", json!({"length": 34, "width": 30, "height": 8, "corner": [-17, -15, 11], "body_name": "Plate", "operation": "new"}));
+}
+
+/// The volumes of the bodies of `s`, smallest first.
+fn volumes(s: &Session) -> Vec<f64> {
+    let mut v: Vec<f64> = s.model.state().bodies.iter().map(|b| solidcraft_kernel::measure(&b.body).unwrap().volume).collect();
+    v.sort_by(f64::total_cmp);
+    v
+}
+
+fn assert_volumes(s: &Session, want: &[f64]) {
+    let got = volumes(s);
+    assert!(got.len() == want.len() && got.iter().zip(want).all(|(a, b)| rel(*a, *b) < 1e-9), "{got:?}, not {want:?}");
+}
+
+/// Two regions inside the same tools that do not touch are two cells (#45599): a point fills the
+/// one it is in, and a point in each makes two bodies.
+#[test]
+fn boundary_fill_fills_only_the_region_its_point_is_in() {
+    let mut s = Session::default();
+    tube_through_a_plate(&mut s);
+    let bore = json!([0, 0, 15]);
+    let round = json!([12, 0, 15]);
+    for (cells, want) in [(json!([bore]), vec![800.0]), (json!([round]), vec![6112.0]), (json!([round, bore]), vec![800.0, 6112.0])] {
+        run(&mut s, "solid.boundary_fill", json!({"tools": ["Tube", "Plate"], "cells": cells, "remove_tools": true}));
+        assert_volumes(&s, &want);
+        run(&mut s, "edit.undo", json!({}));
+    }
+    // One tool in two pieces: each piece is a cell of its own. The tube's wall above the plate and
+    // below it: (16 · 16 − 10 · 10) · 11 = 1716 mm³ each.
+    run(&mut s, "solid.boundary_fill", json!({"tools": ["Tube", "Plate"], "cells": [[6.5, 0, 25]], "remove_tools": true}));
+    assert_volumes(&s, &[1716.0]);
+}
+
+/// A tube grows over the point that picked one of two regions: the fill stays the region nearest to
+/// the point and says that there are two, also when the design is saved and opened. Back in its region
+/// the point says nothing. `W` is the tube's width along x from x = -6, `B` its bore's from x = -5.
+#[test]
+fn boundary_fill_keeps_to_the_nearest_region_when_a_tool_grows_over_its_point() {
+    let ring = |w: f64| (34.0 * 30.0 - w * 16.0) * 8.0;
+    // The ring's point is 1 mm from the ring and 2 mm from the plug then, the plug's 1.5 and 0.5 mm.
+    for (point, name, sizes, want) in
+        [([7.0, 0.0, 15.0], "W", ["14 mm", "12 mm"], [ring(14.0), ring(12.0)]), ([4.5, 0.0, 15.0], "B", ["9 mm", "10 mm"], [9.0 * 10.0 * 8.0, 800.0])]
+    {
+        let mut s = Session::default();
+        run(&mut s, "parameters.add", json!({"name": "W", "expression": "12 mm"}));
+        run(&mut s, "parameters.add", json!({"name": "B", "expression": "10 mm"}));
+        run(&mut s, "solid.box", json!({"length": "W", "width": 16, "height": 30, "corner": [-6, -8, 0], "body_name": "Tube"}));
+        run(&mut s, "solid.box", json!({"length": "B", "width": 10, "height": 30, "corner": [-5, -5, 0], "operation": "cut", "targets": ["Tube"]}));
+        run(&mut s, "solid.box", json!({"length": 34, "width": 30, "height": 8, "corner": [-17, -15, 11], "body_name": "Plate", "operation": "new"}));
+        run(&mut s, "solid.boundary_fill", json!({"tools": ["Tube", "Plate"], "cells": [point], "remove_tools": true, "name": "F"}));
+        for ((size, want), two) in sizes.into_iter().zip(want).zip([true, false]) {
+            run(&mut s, "parameters.change", json!({"name": name, "expression": size}));
+            let opened = Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap());
+            for s in [&s, &opened] {
+                assert_volumes(s, &[want]);
+                let said = s.model.result(s.doc.find_feature("F").unwrap().id).unwrap();
+                assert!(said.error.is_none(), "{name} {size}: {:?}", said.error);
+                let warned =
+                    said.warning.as_ref().is_some_and(|w| w.contains("of the 2 regions there, the nearest one no other point picked is filled"));
+                assert_eq!(warned, two, "{name} {size}: {:?}", said.warning);
+            }
+        }
+    }
+}
+
+/// Both regions are picked and the tube grows over the ring's point, which is nearer to the plug then:
+/// the plug has a point of its own, so the ring stays filled too, in either order of the points.
+#[test]
+fn boundary_fill_keeps_both_picked_regions_when_a_tool_grows_over_one_point() {
+    for cells in [json!([[7, 0, 15], [0, 0, 15]]), json!([[0, 0, 15], [7, 0, 15]])] {
+        let mut s = Session::default();
+        run(&mut s, "parameters.add", json!({"name": "W", "expression": "12 mm"}));
+        run(&mut s, "solid.box", json!({"length": "W", "width": 16, "height": 30, "corner": [-6, -8, 0], "body_name": "Tube"}));
+        run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 30, "corner": [-5, -5, 0], "operation": "cut", "targets": ["Tube"]}));
+        run(&mut s, "solid.box", json!({"length": 34, "width": 30, "height": 8, "corner": [-17, -15, 11], "body_name": "Plate", "operation": "new"}));
+        run(&mut s, "solid.boundary_fill", json!({"tools": ["Tube", "Plate"], "cells": cells, "remove_tools": true}));
+        run(&mut s, "parameters.change", json!({"name": "W", "expression": "20 mm"}));
+        assert_volumes(&s, &[800.0, (34.0 * 30.0 - 20.0 * 16.0) * 8.0]);
+    }
+}
+
+/// The bodies of two regions inside the same tools come in the order of the points that picked
+/// them: the fill's name goes to the first one, whichever region it is in.
+#[test]
+fn boundary_fill_names_the_region_of_its_first_point_first() {
+    for (cells, first) in [(json!([[0, 0, 15], [12, 0, 15]]), 800.0), (json!([[12, 0, 15], [0, 0, 15]]), 6112.0)] {
+        let mut s = Session::default();
+        tube_through_a_plate(&mut s);
+        run(&mut s, "solid.boundary_fill", json!({"tools": ["Tube", "Plate"], "cells": cells, "remove_tools": true, "body_name": "First"}));
+        assert_volumes(&s, &[800.0, 6112.0]);
+        let st = s.model.state();
+        let named = solidcraft_kernel::measure(&st.body("First").unwrap().body).unwrap().volume;
+        assert!(rel(named, first) < 1e-9, "First: {named}, not {first}");
+    }
+}
+
+/// A cell round a cavity is one region with two shells: the cavity stays, and nothing is split.
+#[test]
+fn boundary_fill_keeps_the_cavity_of_a_hollow_cell() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 20, "width": 20, "height": 20, "body_name": "Block"}));
+    run(&mut s, "solid.box", json!({"length": 4, "width": 4, "height": 4, "corner": [8, 8, 8], "body_name": "Core", "operation": "new"}));
+    run(&mut s, "solid.boundary_fill", json!({"tools": ["Block", "Core"], "cells": [[2, 2, 2]], "remove_tools": true}));
+    assert_volumes(&s, &[20.0 * 20.0 * 20.0 - 4.0 * 4.0 * 4.0]);
+}
+
+/// A design saved before #45599 keeps the body it was saved with, both regions in one, also when
+/// it is saved and opened again. Editing the fill makes its point fill the one region.
+#[test]
+fn a_boundary_fill_saved_before_keeps_both_regions_until_it_is_edited() {
+    let mut s = Session::default();
+    tube_through_a_plate(&mut s);
+    let params = json!({"tools": ["Tube", "Plate"], "cells": [[0, 0, 15]], "remove_tools": true});
+    let made = run(&mut s, "solid.boundary_fill", params.clone());
+    let mut old: Value = serde_json::from_str(&s.doc.to_json()).unwrap();
+    let fill = old["features"].as_array_mut().unwrap().last_mut().unwrap();
+    // The fields a design saved before does not have.
+    let kind = if fill.get("kind").is_some() { &mut fill["kind"] } else { fill };
+    assert_eq!(kind["type"], "boundary_fill", "{kind}");
+    for field in ["one_region", "cell_sides"] {
+        kind.as_object_mut().unwrap().remove(field);
+    }
+    let mut text = old.to_string();
+    for _ in 0..2 {
+        let doc = solidcraft_doc::Document::from_json(&text).unwrap();
+        s = Session { doc: doc.into(), ..Session::default() };
+        s.refresh();
+        assert_volumes(&s, &[800.0 + 6112.0]);
+        text = s.doc.to_json();
+    }
+    run(&mut s, "timeline.redefine", json!({"feature": made["feature"], "command": "solid.boundary_fill", "params": params}));
+    assert_volumes(&s, &[800.0]);
+}
+
 /// A cup: a cylinder of radius 10 and height 40 with a blind bore of radius 6 from height 10 up,
 /// open at the top, and a plane `Cap` across the bore at the height of the parameter `cap_z`.
 fn plane_fill_cup(s: &mut Session) {
