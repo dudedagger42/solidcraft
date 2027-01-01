@@ -933,5 +933,6 @@ fn a_data_folder_that_is_a_junction_is_refused() {
     });
     let f = AddinProcess::launch(&spec, &host, T).err().expect("a linked data folder launched");
     assert!(f.message().contains("data folder"), "{f:?}");
+    assert!(f.message().contains(&format!("rename the folder {}", base.display())), "{f:?}");
     let _ = std::fs::remove_dir_all(&base);
 }

@@ -243,8 +243,17 @@ fn spawn(spec: &LaunchSpec, transport: Transport, data_dir: Option<&Path>, held:
     cmd.env("PYTHONDONTWRITEBYTECODE", "1");
     match (data_dir, spec.trust.as_ref()) {
         (Some(base), Some(t)) => {
-            let own = private_data_dir(base, &t.id)
-                .map_err(|e| core::Code::Internal.failure("The add-in's data folder could not be made private.").with_detail(e.to_string()))?;
+            let own = private_data_dir(base, &t.id).map_err(|e| {
+                let what = if e.kind() == std::io::ErrorKind::PermissionDenied {
+                    format!(
+                        "The add-in's data folder is not private: others could change it, or it is a link. Close this program, rename the folder {}, then start again. A new one is made.",
+                        base.display()
+                    )
+                } else {
+                    format!("The add-in's data folder in {} could not be made.", base.display())
+                };
+                core::Code::Internal.failure(what).with_detail(e.to_string())
+            })?;
             cmd.env("CRAFT_DATA_DIR", &own);
         }
         _ => {
