@@ -12250,8 +12250,14 @@ fn highlight_geometry_key_with(app: &SolveApp, model_key: u64, selected: &[Sel])
     app.preferences.print_face_highlight.to_bits().hash(&mut h);
     // And whether they are tinted at all: only while Send to Slicer is open, unless kept (#11512).
     crate::print_face_ui::shown(app).hash(&mut h);
-    image_target_outlines(app).hash(&mut h);
+    outlines_picks(app).hash(&mut h);
     h.finish()
+}
+
+/// Whether what is picked or under the pointer is outlined, not filled: the colours there are what is
+/// looked at, a rendered picture's or a simulation result's.
+fn outlines_picks(app: &SolveApp) -> bool {
+    image_target_outlines(app) || crate::fieldcraft::mode(app).is_some()
 }
 
 /// Product pixels must stay visible while their appearance target is selected.
@@ -12879,7 +12885,7 @@ fn build_highlight_with_projection(app: &SolveApp, routes: &[(String, Vec<Vec3>)
     let gpu_lit = |b: &solidcraft_engine::doc::ModelBody| !dragged.contains(b.name.as_str());
     // Faces lit over the model use the triangles the model shows them with.
     let product = crate::render_workspace::active(app);
-    let outlines = image_target_outlines(app);
+    let outlines = outlines_picks(app);
     // Bodies a Move dialog moves are lit where they stand (as they are picked). While its triad
     // is dragged they aren't lit at all, so the highlight is built again once, when it lets go,
     // rather than every frame.
