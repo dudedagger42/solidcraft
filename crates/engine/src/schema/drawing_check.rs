@@ -32,7 +32,7 @@ pub enum FindingKind {
     Failed,
     /// A dimension whose text hides its value, or a title block cell whose typed text hides one.
     Overridden,
-    /// A view or dimension the sheet shows as it last was.
+    /// A view or dimension the sheet shows as it last was, or not at all when it has not drawn it yet.
     OutOfDate,
     /// A view with nothing to measure.
     NothingShown,
