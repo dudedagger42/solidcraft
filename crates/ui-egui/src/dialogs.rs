@@ -14816,7 +14816,13 @@ fn feature_commands(app: &SolveApp, d: &Dialog, preview: bool) -> Result<Vec<(St
                         Some((sk, id)) if matches!(x, Sel::Face { point, .. } if opened_onto_face(d, sk, &id, *point) || point_off_place(s, sk, &id, *point)) => {
                             json!({"sketch": sk, "points": [id], "single": true, "position": crate::hole_params::picked(s, opts, x, p)})
                         }
-                        Some((sk, id)) => json!({"sketch": sk, "points": [id], "single": true}),
+                        Some((sk, id)) => {
+                            let mut place = json!({"sketch": sk, "points": [id], "single": true});
+                            if let Some(moved) = to_object_as_read(s, d, sk, x) {
+                                place["to"] = moved;
+                            }
+                            place
+                        }
                         None => json!({ "position": kept.unwrap_or_else(|| picked(p)) }),
                     }));
                 }
@@ -14875,7 +14881,9 @@ fn feature_commands(app: &SolveApp, d: &Dialog, preview: bool) -> Result<Vec<(St
                 if keep_position && let Some(direction) = d.extra.get("direction") {
                     params["direction"] = direction.clone();
                 }
-                if to_object_on(&d.inputs) {
+                if params.get("to").is_some() {
+                    // Already as the command reads it ([`to_object_as_read`]).
+                } else if to_object_on(&d.inputs) {
                     let object = object_point(&d.inputs, TO_OBJECT).ok_or("select the object to drill to")?;
                     let pick = d.inputs.iter().find(|i| i.label == TO_OBJECT).and_then(|i| i.items.first());
                     params["to"] = pick.map_or(object.clone(), |pick| crate::hole_params::picked(s, opts, pick, object));
@@ -16308,10 +16316,39 @@ fn hole_place_body(s: &Session, f: &solidcraft_engine::doc::Feature, pick: &Sel,
     Some(json!({"point": pt3(*point), "body": body, "definition": definition}))
 }
 
-/// The frame the saved To Object point of hole `f` is in, as OK reads the point back: its sketch's
-/// component for a hole at sketch points (the placement a Single one is shown on), else the body the
-/// window `d` shows its position on, or, over an opening, the body it names and cuts there. The point
-/// is taken as it is when no body is known.
+/// The frame a hole of component `owner` at a point of a sketch of `component` reads its To Object in,
+/// with no position sent. OK runs with the hole's own component active: only a hole of the sketch's
+/// component is read at the placement being worked on, any other at the component's first one.
+fn sketch_hole_frame(s: &Session, component: u64, owner: u64) -> solidcraft_engine::doc::Mat {
+    if component == owner { feature_frame(s, component) } else { s.placed_document().component_transform(component) }
+}
+
+/// The To Object point of the Single hole dialog `d`, as the command is to be given it for the place
+/// `place` at a point of `sketch`. The command gets no position there and reads the point at one
+/// placement of the sketch's component ([`sketch_hole_frame`]); shown on another, the point is sent
+/// where that placement has it, without the name of its face, which is the shown one's. `None` when
+/// it goes as it is.
+fn to_object_as_read(s: &Session, d: &Dialog, sketch: u64, place: &Sel) -> Option<Value> {
+    use solidcraft_engine::doc::{apply_point, mat_inverse, mat_mul};
+    if !to_object_on(&d.inputs) {
+        return None;
+    }
+    let (Sel::Face { body, .. }, Some(Sel::Face { point, .. } | Sel::Vertex { point, .. } | Sel::Edge { point, .. })) =
+        (place, d.inputs.iter().find(|i| i.label == TO_OBJECT)?.items.first())
+    else {
+        return None;
+    };
+    let component = s.doc.feature(sketch)?.component;
+    let owner = d.editing.and_then(|(id, _)| s.doc.feature(id)).map_or(s.active_component, |f| f.component);
+    let (shown, read) = (component_body_frame(s, component, body)?, sketch_hole_frame(s, component, owner));
+    let sent = apply_point(&mat_mul(&read, &mat_inverse(&shown)?), *point);
+    (sent.dist(*point) > 1e-9).then(|| pt(sent))
+}
+
+/// The frame the saved To Object point of hole `f` is shown in: its sketch's component for a hole at
+/// sketch points (the placement a Single one is shown on, [`to_object_as_read`] for OK), else the body
+/// the window `d` shows its position on, or, over an opening, the body it names and cuts there. The
+/// point is taken as it is when no body is known.
 fn hole_frame(s: &Session, d: &Dialog, f: &solidcraft_engine::doc::Feature) -> solidcraft_engine::doc::Mat {
     if let FeatureKind::Hole { points: Some(sp), .. } = &f.kind
         && let Some(sketch) = s.doc.feature(sp.sketch.0)
@@ -16323,13 +16360,7 @@ fn hole_frame(s: &Session, d: &Dialog, f: &solidcraft_engine::doc::Feature) -> s
         if let Some(frame) = shown_on {
             return frame;
         }
-        // OK runs with the hole's own component active: only a hole of the sketch's component is read
-        // at the placement being worked on, any other at the component's first one.
-        return if sketch.component == f.component {
-            feature_frame(s, sketch.component)
-        } else {
-            s.placed_document().component_transform(sketch.component)
-        };
+        return sketch_hole_frame(s, sketch.component, f.component);
     }
     let on = match d.inputs.first().and_then(|i| i.items.first()) {
         Some(Sel::Face { body, .. }) if !body.is_empty() => Some(body.as_str()),
