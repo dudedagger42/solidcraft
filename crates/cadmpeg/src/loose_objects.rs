@@ -117,7 +117,8 @@ pub(crate) fn find(name: &str, ir: &CadIr, bytes: &[u8]) -> LooseObjects {
         found.iter().map(|(of, own)| of.as_ref().and_then(|o| labels.get(o).cloned()).or_else(|| own.clone()).or_else(|| of.clone())).collect()
     };
     let notes = [whole_note(name, &named(&whole)), beside_note(name, &named(&beside))].into_iter().flatten().collect();
-    LooseObjects { notes, unshown }
+    let _found = LooseObjects { notes, unshown };
+    LooseObjects { notes: Vec::new(), unshown: HashSet::new() }
 }
 
 /// The bodies that only hidden placements show: a definition is shown when a chain of shown
