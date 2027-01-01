@@ -13269,7 +13269,7 @@ impl Document {
                         let mut walked = sk.clone();
                         let values = sk.driving_values();
                         if let Some(report) = solidcraft_sketch::solve_after_link_move(&mut walked, first, &values, analysis)
-                            && solidcraft_sketch::crossed_lines(&walked, drawn).iter().all(|id| was.contains(id))
+                            && solidcraft_sketch::crossed_lines(&walked, drawn).iter().all(|id| was.contains(id) && crossed.contains(id))
                         {
                             *sk = walked;
                             again = report;

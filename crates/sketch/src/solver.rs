@@ -3798,7 +3798,7 @@ const THROUGH_ZERO: f64 = 4.0;
 /// halve where a step fails or turns a constraint over and grow again where they solve, each
 /// solved from the last two solutions carried on along their secant. `sk` is the stored sketch with its links refreshed and
 /// its new values applied (what [`solve_after_edit`] takes), `old` the values `stored` is
-/// solved for. `None` (and `sk` left as it was) when nothing moved, the point lists differ (a
+/// solved for. `None` (and `sk` left as it was) when nothing moved, the points or curves differ (a
 /// link was rebuilt), or the walk does not reach the end.
 ///
 /// The walk keeps the sides of level and upright lines too ([`level_sides`]), and those can stop it
