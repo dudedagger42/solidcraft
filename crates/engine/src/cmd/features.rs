@@ -6769,7 +6769,7 @@ fn move_body_feature(s: &mut Session, p: &Value) -> Result<Value> {
             angle: expr(p, "angle"),
             copy,
             copy_frames,
-            turn_seen_from,
+            turn_seen_from: turn_seen_from.filter(|_| false),
             carry: construction_ids(s, cmd, p, "carry")?,
             leave: construction_ids(s, cmd, p, "leave")?,
             follows_bodies,
