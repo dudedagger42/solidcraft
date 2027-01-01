@@ -98,7 +98,7 @@ pub static COMMANDS: &[CommandSpec] = &[
             "sketch?: id|name (default: active or last sketch); ",
             "profiles?: all | [index] | [{curves: [ids]}] (the profile whose outer loop is made of exactly these curves, or pieces of them; found again on every recompute, so it follows parameter changes; islands inside are its holes; an error when no profile or several match) | [{point:[x,y]}] (index and point picks are stored by their curves when that finds the same profile; a pick on a drawn profile that reference geometry, such as the projected outline of the face the sketch is on, cuts into regions takes the whole drawn profile); ",
             "exact_regions?: bool (each index or point pick is exactly the region it names, as the dialogs send); ",
-            "default: every drawn profile, except that a loop inside another is its hole and a loop inside that hole is material again, and a region that closed loops crossing each other shut off but none of them holds is left out; ",
+            "default: every drawn profile, except that a loop inside another is its hole, also where it only touches it, and a loop inside that hole is material again, and a region that closed loops crossing each other shut off but none of them holds is left out; ",
             "face?: [x,y,z] (extrude a planar body face instead of a sketch profile; refused with sketch or profiles); ",
             "faces?: [[x,y,z],…] (coplanar faces of one body); ",
             "face_body?: name (whose face, where faces of several bodies meet at the point); ",
@@ -648,7 +648,8 @@ fn extrude_base(s: &Session, p: &Value) -> Option<(Vec3, Vec3)> {
         | ProfileSel::TextRegions { .. }
         | ProfileSel::LinkedFaces { .. }
         | ProfileSel::DrawnMaterial
-        | ProfileSel::DrawnMaterialFilled) => {
+        | ProfileSel::DrawnMaterialFilled
+        | ProfileSel::DrawnMaterialTouching) => {
             let indices = solidcraft_doc::profile_selection_indices(ss, &selection).ok()?;
             ps.get(*indices.first()?)?.region.interior_point()
         }
@@ -1199,7 +1200,8 @@ fn stable_one(s: &Session, sketch: u64, ss: &solidcraft_doc::SolvedSketch, sel: 
         | ProfileSel::LinkedFaces { .. }
         | ProfileSel::SidedCurves { .. }
         | ProfileSel::DrawnMaterial
-        | ProfileSel::DrawnMaterialFilled => {
+        | ProfileSel::DrawnMaterialFilled
+        | ProfileSel::DrawnMaterialTouching => {
             // Explicit identities retain the caller's semantics. Validate through the
             // same resolver as recomputation, including reserved-role precedence.
             solidcraft_doc::profile_selection_indices(ss, sel)?;
@@ -1378,7 +1380,7 @@ fn drawn_material_count(v: &Value) -> usize {
     while let Some(v) = stack.pop() {
         match v {
             Value::Object(fields) => {
-                if matches!(fields.get("type").and_then(Value::as_str), Some("drawn_material" | "drawn_material_filled")) {
+                if fields.get("type").and_then(Value::as_str).is_some_and(|tag| ProfileSel::drawn_material_of_type(tag).is_some()) {
                     count += 1;
                 }
                 stack.extend(fields.values());
@@ -1409,12 +1411,14 @@ pub(crate) fn profiles(p: &Value, cmd: &str) -> Result<ProfileSel> {
             // The saved form of "what an extrude takes when `profiles` is left out" (#33362), as
             // Timeline Edit sends a stored selection back.
             // It is kept as sent: an edit that leaves the profiles alone adds no mark.
-            if let Some(tag @ ("drawn_material" | "drawn_material_filled")) = fields.get("type").and_then(Value::as_str) {
+            if let Some(tag) = fields.get("type").and_then(Value::as_str)
+                && let Some(default) = ProfileSel::drawn_material_of_type(tag)
+            {
                 if fields.len() != 1 {
                     return Err(bad(cmd, format!(r#"`{{"type": "{tag}"}}` takes no other fields"#)));
                 }
                 // Which features may hold it is checked on the feature ([`check_drawn_material`]).
-                return Ok(if tag == "drawn_material" { ProfileSel::DrawnMaterial } else { ProfileSel::DrawnMaterialFilled });
+                return Ok(default);
             }
             if !fields.contains_key("offset_boundaries") && fields.get("type").and_then(Value::as_str) != Some("offset_boundaries") {
                 return Err(bad(
@@ -3248,7 +3252,7 @@ fn profiles_or_default(s: &Session, p: &Value, sketch: u64, cmd: &str) -> Result
 
 /// The profiles an extrude takes when `profiles` is omitted
 /// ([`solidcraft_doc::default_profile_selection`]): `All` where that is every drawn profile,
-/// otherwise [`ProfileSel::DrawnMaterialFilled`], which the feature works out again from the sketch on
+/// otherwise [`ProfileSel::DrawnMaterialTouching`], which the feature works out again from the sketch on
 /// every evaluation, so it follows an outline drawn again with new curves (#33362).
 pub(super) fn default_extrude_profiles(s: &Session, sketch: u64) -> ProfileSel {
     let st = s.model.state();
@@ -3265,7 +3269,7 @@ pub(super) fn default_extrude_profiles(s: &Session, sketch: u64) -> ProfileSel {
     let picked = saved.clone();
     match stable_one(s, sketch, ss, &mut saved, false) {
         Ok(()) if matches!(saved, ProfileSel::LinkedFaces { .. }) => saved,
-        Ok(()) => ProfileSel::DrawnMaterialFilled,
+        Ok(()) => ProfileSel::DrawnMaterialTouching,
         Err(_) => picked,
     }
 }
