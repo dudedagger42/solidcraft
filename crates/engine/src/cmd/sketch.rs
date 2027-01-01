@@ -1821,15 +1821,19 @@ pub(crate) const PLANE_REF_FORMS: &str = "`plane` must be XY, XZ, YZ, a construc
 
 /// An explicit plane object `{origin?, x_dir, y_dir}` as [`plane_ref`] reads it before it looks at
 /// the design, or its message. A missing origin is the world origin; one that is given but is not
-/// three numbers (an expression, a number with a unit) is an error, not a silent [0, 0, 0].
-pub(crate) fn custom_plane_form(v: &Value) -> std::result::Result<Plane, &'static str> {
+/// three numbers (an expression, a number with a unit) is an error, not a silent [0, 0, 0], and so
+/// is a key a plane doesn't have (#46019).
+pub(crate) fn custom_plane_form(v: &Value) -> std::result::Result<Plane, String> {
+    if let Some(why) = crate::params::unknown_key(v, "plane", &crate::params::PLANE_KEYS) {
+        return Err(why);
+    }
     let origin = match v.get("origin") {
         None | Some(Value::Null) => Vec3::ZERO,
         Some(o) => vec3(o).ok_or("plane `origin` must be three numbers [x, y, z] in mm")?,
     };
     let x = plane_direction(v, "x_dir", "plane needs x_dir", "plane `x_dir` must be three numbers [x, y, z]: only `origin` takes expressions")?;
     let y = plane_direction(v, "y_dir", "plane needs y_dir", "plane `y_dir` must be three numbers [x, y, z]: only `origin` takes expressions")?;
-    Plane::new(origin, x, y).ok_or("degenerate plane")
+    Plane::new(origin, x, y).ok_or_else(|| "degenerate plane".to_string())
 }
 
 /// A plane's `x_dir` or `y_dir`: three numbers. Absent, it is `missing`; given as something else
