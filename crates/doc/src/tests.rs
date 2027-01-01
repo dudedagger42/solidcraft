@@ -1356,6 +1356,7 @@ fn boundary_fill_classifies_cells_on_exact_surfaces() {
                 cell_sides: Vec::new(),
                 operation: Operation::NewBody,
                 remove_tools: true,
+                one_region: true,
             },
             None,
         )
@@ -1402,6 +1403,16 @@ fn saved_section_attachment_survives_an_older_writers_name_based_round_trip() {
     assert_eq!(serde_json::from_value::<SavedSection>(legacy["saved_sections"][0].clone()).unwrap(), saved);
 }
 
+/// #45599: a region with walls thinner than the grid's steps still gives a point, in a wall and not in
+/// the hollow.
+#[test]
+fn boundary_fill_finds_a_point_in_a_thin_wall() {
+    let cube = |lo: f64, hi: f64| solidcraft_kernel::box_solid(Vec3::new(lo, lo, lo), Vec3::new(hi, hi, hi)).unwrap();
+    let shell = solidcraft_kernel::boolean(&cube(0.0, 100.0), &cube(0.05, 99.95), solidcraft_kernel::BoolOp::Cut).unwrap().unwrap();
+    let p = crate::point_in_region(&shell).unwrap();
+    assert_eq!(shell.classify_point(p).unwrap(), solidcraft_kernel::PointClass::Inside, "{p}");
+}
+
 /// Which cell a point picked saves with the fill, and a fill saved without it reads and saves as it did.
 #[test]
 fn boundary_fill_cell_sides_save_and_a_fill_without_them_saves_as_before() {
@@ -1429,9 +1440,10 @@ fn boundary_fill_cell_sides_save_and_a_fill_without_them_saves_as_before() {
 fn boundary_fill_without_planes_reads_and_saves_as_before() {
     let old = serde_json::json!({"type": "boundary_fill", "tools": ["B"], "cells": [[0.0, 0.0, 5.0]]});
     let kind: FeatureKind = serde_json::from_value(old).unwrap();
-    let FeatureKind::BoundaryFill { planes, .. } = &kind else { panic!("Boundary Fill") };
-    assert!(planes.is_empty());
-    assert!(serde_json::to_value(&kind).unwrap().get("planes").is_none());
+    let FeatureKind::BoundaryFill { planes, one_region, .. } = &kind else { panic!("Boundary Fill") };
+    assert!(planes.is_empty() && !one_region);
+    let saved = serde_json::to_value(&kind).unwrap();
+    assert!(saved.get("planes").is_none() && saved.get("one_region").is_none(), "{saved}");
     let with = serde_json::json!({"type": "boundary_fill", "tools": ["B"], "planes": [{"type": "origin", "name": "XY"}], "cells": [[0.0, 0.0, 5.0]]});
     let kind: FeatureKind = serde_json::from_value(with).unwrap();
     let FeatureKind::BoundaryFill { planes, .. } = &kind else { panic!("Boundary Fill") };
@@ -2792,6 +2804,7 @@ fn a_boundary_fill_removing_its_tools_does_not_say_the_cut_removes_them() {
                 cell_sides: Vec::new(),
                 operation: Operation::Cut,
                 remove_tools: true,
+                one_region: true,
             },
             None,
         )
