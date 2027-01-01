@@ -30,6 +30,19 @@ impl AnalysisColors {
     };
 }
 
+/// The colours of a calculated result (a stress, a temperature) on its body: five of them, equally far
+/// apart from the lowest value to the highest, with straight blends between them.
+pub type ResultRamp = [[f32; 3]; 5];
+
+/// Violet, blue, teal, green, yellow. The lightness rises the whole way for every eye and in grey, so
+/// the higher of two places is the lighter one without a look at the key.
+pub const RESULT_EVEN: ResultRamp = [[0.24, 0.02, 0.49], [0.16, 0.33, 0.68], [0.04, 0.61, 0.66], [0.25, 0.85, 0.45], [1.0, 0.94, 0.18]];
+
+/// Blue, cyan, green, yellow, red: the colours many know from other results, and those of FieldCraft's
+/// own app. The lightness rises and falls, so some of it looks alike with a colour vision loss.
+pub const RESULT_RAINBOW: ResultRamp =
+    [[0.169, 0.310, 0.847], [0.184, 0.722, 0.878], [0.235, 0.784, 0.392], [0.941, 0.824, 0.235], [0.878, 0.251, 0.180]];
+
 impl Default for AnalysisColors {
     fn default() -> Self {
         AnalysisColors::DEFAULT

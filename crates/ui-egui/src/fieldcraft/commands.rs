@@ -17,7 +17,7 @@ pub(super) const COMMANDS: &[ToolCommand] = &[
     ToolCommand {
         id: "fieldcraft.simulations",
         label: "List Simulations",
-        description: "What FieldCraft can simulate on a body of the open design (stress, heat, vibration, airflow, air through a duct), each with the fields of its setup as a \
+        description: "What FieldCraft can check quickly on a body of the open design (stress, heat, vibration, airflow, air through a duct), each with the fields of its setup as a \
                       JSON Schema: units, choices, defaults and which are required. Start here.",
         input: || json!({"type": "object", "properties": {}, "additionalProperties": false}),
         read_only: true,
@@ -29,7 +29,9 @@ pub(super) const COMMANDS: &[ToolCommand] = &[
         label: "Set Up Simulation",
         description: "Sets fields of the study, which the FieldCraft panel shows too. `simulation` begins another kind of study; left out, the one \
                       that is set up is changed. `setup` holds the fields fieldcraft.simulations lists; fields left out stay, null clears one. \
-                      Bodies by name; faces by the `name` body_topology gives. Answers with what is still missing. \
+                      Bodies by name; faces by the `name` body_topology gives. Supports and loads \
+                      are lists of rows, each with its `faces`; the whole list is given at once. The form with one face each still works: `fixed`, \
+                      `loaded` with `force`, `heated` with `power`. Answers with what is still missing. \
                       This replaces what the person has set up in the panel, and there is no undo for it.",
         input: || setup_input(),
         read_only: false,
@@ -103,8 +105,15 @@ pub(super) const COMMANDS: &[ToolCommand] = &[
         id: "fieldcraft.show",
         label: "Show Simulation Result",
         description: "Opens the FieldCraft workspace with the last result in colours on the body; a screenshot shows it then. `field` as in \
-                      fieldcraft.results.",
-        input: || json!({"type": "object", "properties": {"field": {"type": "string"}}, "additionalProperties": false}),
+                      fieldcraft.results. `colours`: even (violet to yellow, told apart by every eye) or rainbow (blue to red); as it was when left \
+                      out.",
+        input: || {
+            json!({
+                "type": "object",
+                "properties": {"field": {"type": "string"}, "colours": {"enum": ["even", "rainbow"]}},
+                "additionalProperties": false,
+            })
+        },
         read_only: false,
         files: false,
         run: |app, params| Answer::Now(show(app, params)),
@@ -280,6 +289,9 @@ fn show(app: &mut SolveApp, params: &Value) -> Result<Value, String> {
     crate::workspace::enter(app, ID)?;
     app.fieldcraft.panel.show_field(chosen);
     app.fieldcraft.plain = false;
+    if let Some(colours) = params.get("colours").and_then(Value::as_str) {
+        app.fieldcraft.rainbow = colours == "rainbow";
+    }
     crate::built_in_tools::window::show_tab(app, super::ribbon::RESULTS);
     Ok(json!({"shown": title}))
 }

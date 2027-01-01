@@ -1,19 +1,22 @@
-//! How hot a part gets: heat put into one face, all its other faces cooled by air. The heat spreads
+//! How hot a part gets: heat put into some of its faces, all the others cooled by air. The heat spreads
 //! through the solid as FieldCraft solves it; the air is not solved. It is one number, how much heat
 //! a square metre gives off for each degree, and that number is an assumption.
 use fieldcraft_library::engine::Session;
 use fieldcraft_library::engine::results::{Field as ResultField, Kind, Pick};
-use fieldcraft_library::engine::schema::{self, Collection, Dim, Field, Side3};
+use fieldcraft_library::engine::schema::{self, Collection, Dim, Field};
 use serde_json::{Map, Value, json};
 
-use super::{AirSide, Show, Shown, Simulation, Step, detail, gone, mesh, own_size, part, text};
+use super::{
+    AirSide, Earlier, MOST, Show, Shown, Simulation, Step, detail, faces, faces_of, gone, mesh, open_rows, own_size, part, repeated, row_name, rows,
+    text,
+};
 use crate::{Design, Number};
 
 pub(super) struct Heat;
 
 const STEP: &str = "Heat";
-/// The heat that enters, as a load.
-const HEAT: &str = "heat";
+/// The heat that enters by a row's faces, as a load: this and the row's number.
+const HEAT: &str = "heat_";
 /// The same with half and with twice the cooling: how far the assumption moves the answer.
 const LESS: &str = "Half_the_cooling";
 const MORE: &str = "Twice_the_cooling";
@@ -35,11 +38,22 @@ const COOLING: &[(&str, &str, f64)] =
     &[("still_air", "Still air: 10 W/(m²·K)", 10.0), ("light_fan", "Light fan: 25 W/(m²·K)", 25.0), ("strong_fan", "Strong fan: 50 W/(m²·K)", 50.0)];
 const COOLING_CHOICES: &[(&str, &str)] = &[(COOLING[0].0, COOLING[0].1), (COOLING[1].0, COOLING[1].1), (COOLING[2].0, COOLING[2].1)];
 
+const HEATED: &str = "heated";
+
+/// Faces with the heat that enters by them.
+const SOURCE: &[Field] = &[
+    faces("The heat enters evenly over these faces."),
+    schema::above_zero("power", "Heat (W)", Dim::None).help("How many watts enter through these faces together.").req(),
+    row_name(),
+];
+
+/// The one face that was heated, with its watts.
+const ONE: Earlier = Earlier { face: HEATED, amount: Some("power"), list: HEATED, kind: None };
+
 static FORM: &[Field] = &[
     schema::reference("body", "Body", Collection::Body).req(),
     schema::choice("material", "Material", MATERIALS).def("\"AA6063-T6\"").req(),
-    schema::topology("heated", "Heated face", Side3::Face, "body").help("The heat enters evenly over this face. All other faces are cooled.").req(),
-    schema::above_zero("power", "Heat (W)", Dim::None).help("How many watts enter through the heated face.").req(),
+    schema::rows_up_to(HEATED, "Heated faces", SOURCE, MOST).help("Where heat enters. All other faces are cooled.").req().non_empty(),
     schema::num("air", "Air temperature", Dim::Temperature).def("20").req(),
     schema::choice("cooling", "Cooling", COOLING_CHOICES)
         .help(
@@ -95,11 +109,19 @@ impl Simulation for Heat {
     }
 
     fn missing(&self, design: &Design, setup: &Map<String, Value>) -> Vec<String> {
-        let mut out = gone(design, setup, &[("heated", "heated")]);
-        if out.is_empty() && design.body(text(setup, "body")).is_some_and(|shape| shape.faces().len() < 2) {
-            out.push("The body has one face only, so none is left to cool it.".into());
+        let heated: Vec<&str> = rows(setup, HEATED).into_iter().flat_map(faces_of).collect();
+        let all: Vec<_> = heated.iter().map(|face| ("heated", *face)).collect();
+        let mut out = gone(design, setup, &all);
+        out.extend(open_rows(setup, HEATED, "Heated faces"));
+        out.extend(repeated(&heated).iter().map(|face| format!("{face} is there twice among the heated faces. Put its heat together in one.")));
+        if out.is_empty() && design.body(text(setup, "body")).is_some_and(|shape| shape.faces().iter().all(|f| heated.contains(&f.name.as_str()))) {
+            out.push("Every face of the body is heated, so none is left to cool it.".into());
         }
         out
+    }
+
+    fn renew(&self, given: &mut Map<String, Value>, setup: &Map<String, Value>) -> Result<(), String> {
+        ONE.renew(given, setup)
     }
 
     fn bodies(&self, setup: &Map<String, Value>) -> Vec<String> {
@@ -107,20 +129,31 @@ impl Simulation for Heat {
     }
 
     fn steps(&self, design: &Design, setup: &Map<String, Value>) -> Result<Vec<Step>, String> {
-        let (body, heated) = (text(setup, "body"), text(setup, "heated"));
-        let power = setup.get("power").and_then(Value::as_f64).ok_or("How many watts enter is missing.")?;
-        let flux = power / area(design, body, heated)?;
-        let faces = design.body(body).map(|shape| shape.faces()).unwrap_or_default();
-        let cooled = faces.iter().map(|f| f.name.as_str()).filter(|name| *name != heated).collect();
+        let body = text(setup, "body");
+        let (mut sets, mut entering, mut loads) = (Vec::new(), Vec::new(), Vec::new());
+        for (row, number) in rows(setup, HEATED).into_iter().zip(1..) {
+            let (on, name, set) = (faces_of(row), format!("{HEAT}{number}"), format!("heated_{number}"));
+            let power = row.get("power").and_then(Value::as_f64).ok_or("How many watts enter is missing.")?;
+            let areas: Vec<f64> = on.iter().map(|face| area(design, body, face)).collect::<Result<_, _>>()?;
+            let flux = json!({"value": power / areas.iter().sum::<f64>(), "unit": "W/m²"});
+            entering.push(("model.load.create", json!({"name": name, "type": "surface_flux", "set": set, "flux": flux})));
+            sets.push((set, on));
+            loads.push(name);
+        }
+        let all = design.body(body).map(|shape| shape.faces()).unwrap_or_default();
+        let heated = |name: &str| sets.iter().any(|(_, faces)| faces.contains(&name));
+        let cooled = all.iter().map(|f| f.name.as_str()).filter(|name| !heated(name)).collect();
+        sets.push(("cooled".to_owned(), cooled));
         let film = coefficient(setup);
         let mut out = vec![mesh(design, setup)];
-        out.extend(part(setup, &[("heated", vec![heated]), ("cooled", cooled)]));
-        out.push(("model.load.create", json!({"name": HEAT, "type": "surface_flux", "set": "heated", "flux": {"value": flux, "unit": "W/m²"}})));
+        out.extend(part(setup, &sets));
+        out.extend(entering);
         for (step, times) in [(LESS, 0.5), (MORE, 2.0), (STEP, 1.0)] {
             let film = json!({"value": film * times, "unit": "W/(m²·K)"});
+            let acting: Vec<&str> = loads.iter().map(String::as_str).chain([step]).collect();
             out.extend([
                 ("model.load.create", json!({"name": step, "type": "convection", "set": "cooled", "film": film, "sink": setup.get("air")})),
-                ("model.step.create", json!({"name": step, "procedure": {"type": "heat_transfer"}, "loads": [HEAT, step]})),
+                ("model.step.create", json!({"name": step, "procedure": {"type": "heat_transfer"}, "loads": acting})),
                 ("solve.heat", json!({"step": step})),
             ]);
         }
@@ -136,10 +169,14 @@ impl Simulation for Heat {
         };
         let unit = session.result(STEP).and_then(|result| ResultField::Temperature.unit(result, session.units()));
         let supplied = match session.result(STEP).map(|result| result.kind()) {
-            // What enters by the heated face. The result's own total has what the air takes away in it, so
+            // What enters by the heated faces. The result's own total has what the air takes away in it, so
             // it is nothing once the part gets no warmer.
             Some(Kind::Heat(result)) => {
-                result.loads.iter().find(|load| load.name == HEAT).map(|load| load.heat).ok_or("The solve does not say how much heat entered.")?
+                let entered: Vec<f64> = result.loads.iter().filter(|load| load.name.starts_with(HEAT)).map(|load| load.heat).collect();
+                if entered.is_empty() {
+                    return Err("The solve does not say how much heat entered.".into());
+                }
+                entered.iter().sum()
             }
             _ => return Err("The solve gave no temperatures.".into()),
         };

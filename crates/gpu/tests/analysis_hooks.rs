@@ -334,6 +334,35 @@ fn values_ramp_through_the_curvature_colours() {
     assert!(near(right, tight), "right {right:?}, tight {tight:?}");
 }
 
+/// A result's values on its own ramp of five colours: each quarter of the way is at its colour, and a
+/// body without a value keeps its own colour.
+#[test]
+fn a_result_runs_through_the_five_colours_of_its_ramp() {
+    let Some(c) = capturer() else { return };
+    let quad = || Mesh {
+        positions: vec![Vec3::new(-15.0, 0.0, -15.0), Vec3::new(15.0, 0.0, -15.0), Vec3::new(15.0, 0.0, 15.0), Vec3::new(-15.0, 0.0, 15.0)],
+        normals: vec![Vec3::new(0.0, -1.0, 0.0); 4],
+        triangles: vec![[0, 1, 2], [0, 2, 3]],
+        tri_face: vec![0, 0],
+        ..Default::default()
+    };
+    let near = |p: [u8; 4], c: [u8; 3]| (0..3).all(|k| (i32::from(p[k]) - i32::from(c[k])).abs() < 60);
+    let bytes = |c: [f32; 3]| c.map(|v| (v * 255.0).round() as u8);
+    for ramp in [solidcraft_color::RESULT_EVEN, solidcraft_color::RESULT_RAINBOW] {
+        let img = picture(c, quad(), Some(vec![10.0, 20.0, 20.0, 10.0]), AnalysisMode::Result { low: 10.0, high: 20.0, ramp });
+        for (x, colour) in [-14.5, -7.5, 0.0, 7.5, 14.5].into_iter().zip(ramp) {
+            let (px, py) = screen(Vec3::new(x, 0.0, 0.0));
+            let (shown, colour) = (pixel(&img, px.round() as u32, py.round() as u32), bytes(colour));
+            assert!(near(shown, colour), "at {x}: {shown:?}, not {colour:?}");
+        }
+    }
+    let ramp = solidcraft_color::RESULT_EVEN;
+    let bare = picture(c, quad(), Some(vec![f32::NAN; 4]), AnalysisMode::Result { low: 10.0, high: 20.0, ramp });
+    let (px, py) = screen(Vec3::new(0.0, 0.0, 0.0));
+    let own = pixel(&bare, px.round() as u32, py.round() as u32);
+    assert!(!ramp.iter().any(|c| near(own, bytes(*c))), "{own:?}");
+}
+
 /// Thickness mode (#27198): below `min` clips to black with a light +45° hatch (even when colour
 /// vision hatch is off), above `max` clips to shaded white with a dark −45° hatch (only when
 /// `clip_low` is set), `focus` leaves in-range faces in the body's own colour, and `NaN` values

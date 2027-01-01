@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
 use cad_values::Vec3;
+use solidcraft_color::{RESULT_EVEN, RESULT_RAINBOW, ResultRamp};
 use solidcraft_engine::doc::ModelBody;
 use solidcraft_engine::geom::{Mesh, Vec3Geom as _};
 use solidcraft_fieldcraft::{FieldValues, Outcome};
@@ -92,15 +93,17 @@ pub(crate) fn key(app: &SolveApp) -> usize {
     shown(app).map_or(0, |p| Arc::as_ptr(&p.values) as usize)
 }
 
+/// The colours from the lowest value to the highest.
+fn ramp(app: &SolveApp) -> ResultRamp {
+    if app.fieldcraft.rainbow { RESULT_RAINBOW } else { RESULT_EVEN }
+}
+
 /// How the view colours by the values: from the field's lowest to its highest, bodies without values
 /// in their own colour.
 pub(crate) fn mode(app: &SolveApp) -> Option<AnalysisMode> {
     let painted = shown(app)?;
     let field = painted.outcome.fields.get(painted.field)?;
-    let (low, high) = (field.lowest.value, field.highest.value);
-    // A value above the end would be marked as beyond it, and the shader's numbers are shorter.
-    let room = ((high - low) * 1e-4).max(high.abs() * 1e-6).max(f64::from(f32::MIN_POSITIVE));
-    Some(AnalysisMode::Thickness { low, high: high + room, clip_low: false, focus: false })
+    Some(AnalysisMode::Result { low: field.lowest.value, high: field.highest.value, ramp: ramp(app) })
 }
 
 /// What the colours stand for.
@@ -108,7 +111,8 @@ pub(crate) fn legend(app: &SolveApp) -> Option<Details> {
     let painted = shown(app)?;
     let field = painted.outcome.fields.get(painted.field)?;
     let (low, high) = (field.lowest.value, field.highest.value);
-    let ramp = solidcraft_theme::Tokens::get().analysis.curvature;
+    let ramp = ramp(app);
+    let step = (high - low) / (ramp.len() - 1) as f64;
     let row = |colour: [f32; 3], value: f64| {
         let [r, g, b] = colour.map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8);
         DetailKey {
@@ -122,7 +126,7 @@ pub(crate) fn legend(app: &SolveApp) -> Option<Details> {
     };
     Some(Details {
         caption: Some(field.title.clone()),
-        key: vec![row(ramp[2], high), row(ramp[1], 0.5 * (low + high)), row(ramp[0], low)],
+        key: ramp.iter().enumerate().rev().map(|(i, colour)| row(*colour, low + i as f64 * step)).collect(),
         ..Default::default()
     })
 }

@@ -1457,3 +1457,23 @@ fn the_curvature_scale_lightens_steadily_for_every_eye() {
         }
     }
 }
+
+/// The colours of a calculated result do as the Curvature Map's above: along their four blends the
+/// lightness rises the whole way, and each quarter is a clear step, for every eye.
+#[test]
+fn the_result_colours_lighten_steadily_for_every_eye() {
+    let ramp = solidcraft_color::RESULT_EVEN;
+    let at = |i: usize| -> Rgb8 {
+        let (k, u) = ((i / 4).min(3), i as f64 / 4.0 - (i / 4).min(3) as f64);
+        let (a, b) = (ramp[k], ramp[k + 1]);
+        std::array::from_fn(|k| ((f64::from(a[k]) + (f64::from(b[k]) - f64::from(a[k])) * u) * 255.0).round().clamp(0.0, 255.0) as u8)
+    };
+    for eye in [Eye::Normal, Eye::Protan, Eye::Deutan, Eye::Tritan] {
+        let labs: Vec<V3> = (0..=16).map(|i| lab(simulate(at(i), eye, Instrument::Machado))).collect();
+        assert!(labs.windows(2).all(|w| w[1][0] > w[0][0]), "{eye:?}: the lightness falls along the scale: {labs:?}");
+        for quarter in 0..4 {
+            let step = de2000(labs[quarter * 4], labs[quarter * 4 + 4]);
+            assert!(step >= 10.0, "{eye:?}: quarter {quarter} of the scale is only {step:.1} apart");
+        }
+    }
+}

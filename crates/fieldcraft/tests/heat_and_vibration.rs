@@ -107,6 +107,21 @@ fn a_plate_gives_off_what_it_gets() {
     near("twice the cooling", number(&outcome, "hottest_with_twice_the_cooling") - AIR, 0.5 * rise, 0.01);
 }
 
+/// Two faces with a heat of their own: what both put in leaves over the faces that are left.
+#[test]
+fn two_heated_faces_put_in_both_their_heats() {
+    let h = 25.0;
+    let design = part(&[([60.0, 60.0, 60.0], [0.0; 3])]);
+    let heated = json!([{"faces": [face(&design, 0, 0.0)], "power": 9}, {"faces": [face(&design, 2, 0.0)], "power": 3}]);
+    let outcome = solve(&design, "heat", json!({"heated": heated, "material": "Cu-ETP-R240", "air": AIR, "coefficient": h}));
+    near("heat supplied", number(&outcome, "heat_supplied"), 12.0, 1e-6);
+    let rise = 12.0 / (h * 4.0 * 0.06 * 0.06);
+    near("hottest above the air", outcome.fields[0].highest.value - AIR, rise, 0.02);
+    near("coldest above the air", outcome.fields[0].lowest.value - AIR, rise, 0.02);
+    // The face with more heat is the warmer one.
+    assert!(outcome.fields[0].highest.at[0] < 1.0, "{:?}", outcome.fields[0].highest);
+}
+
 /// A base of 50 x 50 x 5 mm with eight fins of 25 x 2 mm and 10 W under it, in still air: as warm as
 /// the fins' efficiency has it.
 #[test]

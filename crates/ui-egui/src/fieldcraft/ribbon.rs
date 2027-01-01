@@ -1,7 +1,7 @@
 //! The workspace's ribbon. It is made from the list of simulations, the form of the one that is set
 //! up and the fields of the result: a new simulation needs nothing here.
 use solidcraft_fieldcraft::schema::Field;
-use solidcraft_fieldcraft::{SIMULATIONS, find};
+use solidcraft_fieldcraft::{SIMULATIONS, SUPPORTS, find};
 
 use crate::SolveApp;
 use crate::built_in_tools::window::{Button, Group, Tab, Window, show_tab};
@@ -18,6 +18,7 @@ const SOLVE: &str = "fieldcraft:ribbon:solve";
 const STOP: &str = "fieldcraft:ribbon:stop";
 const HIGHEST: &str = "fieldcraft:highest";
 const COLOURS: &str = "fieldcraft:colours";
+const RAINBOW: &str = "fieldcraft:rainbow";
 const SETUP: &str = "fieldcraft:setup";
 
 /// The kit's picture for a simulation; one without its own has the workspace's.
@@ -36,9 +37,9 @@ fn button(id: String, label: &str, icon: &'static str, tip: &str) -> Button {
     Button { id, label: label.to_owned(), icon, tip: tip.to_owned(), pressed: false, off: None }
 }
 
-/// The fields of the form that name a face.
+/// The fields of the form that take faces.
 fn faces(form: &'static [Field]) -> impl Iterator<Item = &'static Field> {
-    form.iter().filter(|field| super::faces::names_a_face(field))
+    form.iter().filter(|field| super::faces::takes(field).is_some())
 }
 
 fn tabs(app: &SolveApp) -> Vec<Tab> {
@@ -53,7 +54,7 @@ fn tabs(app: &SolveApp) -> Vec<Tab> {
         .map(|s| Button {
             pressed: chosen.is_some_and(|chosen| chosen.id() == s.id()),
             off: wait(),
-            ..button(format!("{CHECK}{}", s.id()), s.name(), picture(s.id()), s.about())
+            ..button(format!("{CHECK}{}", s.id()), s.name(), picture(s.id()), &format!("{}. {}", s.about(), tr!("fieldcraft.quick_note")))
         })
         .collect();
     let picked = !super::picks(app).is_empty();
@@ -62,7 +63,7 @@ fn tabs(app: &SolveApp) -> Vec<Tab> {
         ..button(
             format!("{FACE}{}", field.key),
             field.label,
-            if field.key == "fixed" { "status_pin" } else { "presspull" },
+            if field.key == SUPPORTS { "status_pin" } else { "presspull" },
             &tr!("fieldcraft.use_face", field = field.label),
         )
     });
@@ -111,6 +112,11 @@ fn tabs(app: &SolveApp) -> Vec<Tab> {
                 off: none(),
                 ..button(COLOURS.to_owned(), tr!("fieldcraft.colours"), "colored_components", tr!("fieldcraft.colours_tip"))
             },
+            Button {
+                pressed: state.rainbow && shown.is_some(),
+                off: none(),
+                ..button(RAINBOW.to_owned(), tr!("fieldcraft.rainbow"), "curvature_map", tr!("fieldcraft.rainbow_tip"))
+            },
         ],
     });
     groups.push(Group {
@@ -125,9 +131,8 @@ fn press(app: &mut SolveApp, id: &str, ctx: &egui::Context) {
     if let Some(simulation) = id.strip_prefix(CHECK).and_then(find) {
         app.fieldcraft.panel.pick(simulation);
     } else if let Some(key) = id.strip_prefix(FACE) {
-        if let Some(face) = super::picks(app).into_iter().next() {
-            app.fieldcraft.panel.take_face(key, &face);
-        }
+        let picks = super::picks(app);
+        app.fieldcraft.panel.add_faces(key, &picks);
     } else if let Some(field) = id.strip_prefix(FIELD) {
         app.fieldcraft.plain = false;
         app.fieldcraft.panel.show_field_called(field);
@@ -141,6 +146,7 @@ fn press(app: &mut SolveApp, id: &str, ctx: &egui::Context) {
             STOP => app.fieldcraft.panel.stop(),
             HIGHEST => app.fieldcraft.mark = !app.fieldcraft.mark,
             COLOURS => app.fieldcraft.plain = !app.fieldcraft.plain,
+            RAINBOW => (app.fieldcraft.rainbow, app.fieldcraft.plain) = (!app.fieldcraft.rainbow, false),
             SETUP => show_tab(app, STUDY),
             _ => {}
         }

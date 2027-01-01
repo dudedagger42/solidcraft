@@ -3,8 +3,9 @@
 //! turned back.
 use fieldcraft_library::engine::schema::{Collection, Kind};
 use fieldcraft_library::geometry::BodyData;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
+use crate::schema::Field;
 use crate::{Study, find};
 
 /// The codes with the names they stand for, the longest code first.
@@ -18,27 +19,45 @@ fn face_code(body: usize, face: usize) -> String {
     format!("Body_{}_Face_{}", body + 1, face + 1)
 }
 
+/// Puts the codes in the place of the names in `value`, which is `field`'s in `setup`: a name by
+/// itself, in a list or in the entries of one.
+fn code_in(field: &Field, value: &mut Value, setup: &Map<String, Value>, bodies: &[BodyData]) {
+    let place = |name: &str| bodies.iter().position(|b| b.name == name);
+    let code = match (field.kind, &mut *value) {
+        (Kind::Ref(Collection::Body), Value::String(name)) => place(name).map(body_code),
+        (Kind::Topology { body_key, .. }, Value::String(name)) => setup.get(body_key).and_then(Value::as_str).and_then(place).and_then(|b| {
+            let face = bodies.get(b)?.faces.iter().position(|(face, _)| *face == *name)?;
+            Some(face_code(b, face))
+        }),
+        (Kind::List { item, .. }, Value::Array(list)) => {
+            list.iter_mut().for_each(|value| code_in(item, value, setup, bodies));
+            None
+        }
+        (Kind::Rows { fields, .. }, Value::Array(rows)) => {
+            for row in rows.iter_mut().filter_map(Value::as_object_mut) {
+                for field in fields {
+                    if let Some(value) = row.get_mut(field.key) {
+                        code_in(field, value, setup, bodies);
+                    }
+                }
+            }
+            None
+        }
+        _ => None,
+    };
+    if let Some(code) = code {
+        *value = Value::String(code);
+    }
+}
+
 impl Names {
     /// Gives the bodies and their faces codes, in the setup as well.
     pub fn code(study: &mut Study, bodies: &mut [BodyData]) -> Self {
         let form = find(&study.simulation).map(|simulation| simulation.form()).unwrap_or_default();
         let given = study.setup.clone();
-        let body = |key: &str| {
-            let name = given.get(key)?.as_str()?;
-            bodies.iter().position(|b| b.name == name)
-        };
         for field in form {
-            let code = match field.kind {
-                Kind::Ref(Collection::Body) => body(field.key).map(body_code),
-                Kind::Topology { body_key, .. } => body(body_key).and_then(|b| {
-                    let name = given.get(field.key)?.as_str()?;
-                    let face = bodies.get(b)?.faces.iter().position(|(face, _)| face == name)?;
-                    Some(face_code(b, face))
-                }),
-                _ => None,
-            };
-            if let Some(code) = code {
-                study.setup.insert(field.key.to_owned(), Value::String(code));
+            if let Some(value) = study.setup.get_mut(field.key) {
+                code_in(field, value, &given, bodies);
             }
         }
         let names = Self::of(bodies);
@@ -127,7 +146,9 @@ mod tests {
     fn study(simulation: &dyn crate::Simulation) -> Study {
         let mut study = Study::new("study-1", simulation);
         let setup = json!({
-            "body": BODY, "fixed": HEATED, "loaded": "Oben", "force": [100, 0, 0], "heated": HEATED, "power": 5, "coefficient": 25,
+            "body": BODY, "supports": [{"kind": "fixed", "faces": [HEATED]}],
+            "loads": [{"kind": "force", "faces": ["Oben"], "force": [100, 0, 0]}, {"kind": "pressure", "faces": ["Rand 3"], "pressure": 1}],
+            "heated": [{"faces": [HEATED], "power": 5}], "coefficient": 25,
             "material": if simulation.id() == "heat" { "Cu-ETP-R240" } else { "EN10025-S235" }, "inlet": HEATED, "outlet": "Oben",
         });
         for field in simulation.form() {
@@ -176,7 +197,7 @@ mod tests {
         let mut study = study(find("heat").unwrap());
         let faces = (1..=12).map(|f| (if f == 1 { HEATED.to_owned() } else { format!("Rand {f}") }, true)).collect();
         let names = Names::code(&mut study, &mut [BodyData { name: BODY.into(), faces, brep: Vec::new() }]);
-        assert_eq!((&study.setup["body"], &study.setup["heated"]), (&json!("Body_1"), &json!("Body_1_Face_1")));
+        assert_eq!((&study.setup["body"], &study.setup["heated"][0]["faces"][0]), (&json!("Body_1"), &json!("Body_1_Face_1")));
         assert_eq!(names.back("größer: `Body_1_Face_12` of Body_1"), format!("größer: `Rand 12` of {BODY}"));
         assert_eq!(names.back("Body_1_Face_1"), HEATED);
     }

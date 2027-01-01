@@ -7,7 +7,7 @@ use fieldcraft_library::engine::results::Field as ResultField;
 use fieldcraft_library::geometry::tagged_mesh::TaggedSurface;
 use serde_json::{Map, Value, json};
 
-use crate::schema::{self, Dim, Field};
+use crate::schema::{self, Dim, Field, Side3, Variant};
 use crate::{Design, Number, Outcome, Study, task};
 
 pub(crate) use air::settled;
@@ -36,6 +36,12 @@ pub trait Simulation: Sync {
     fn about(&self) -> &'static str;
     /// The setup's fields. The panel is drawn from them and a setup is checked against them.
     fn form(&self) -> &'static [Field];
+    /// Turns what `given` holds in the words of an earlier form, which took one face where there is a
+    /// list of rows today, into those of [`Self::form`]. `setup` is the setup it is given to, empty when
+    /// `given` is a whole one.
+    fn renew(&self, _given: &mut Map<String, Value>, _setup: &Map<String, Value>) -> Result<(), String> {
+        Ok(())
+    }
     /// What the form cannot see: a face the design no longer has, say. Asked once the form has
     /// no problems.
     fn missing(&self, design: &Design, setup: &Map<String, Value>) -> Vec<String>;
@@ -140,14 +146,97 @@ fn text<'a>(setup: &'a Map<String, Value>, key: &str) -> &'a str {
     setup.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
-/// Why the setup's body or one of the faces under `keys` (with what each is) cannot be used.
-fn gone(design: &Design, setup: &Map<String, Value>, keys: &[(&str, &str)]) -> Vec<String> {
+/// The rows of the list under `key`: each is some faces with what is done to them.
+fn rows<'a>(setup: &'a Map<String, Value>, key: &str) -> Vec<&'a Map<String, Value>> {
+    setup.get(key).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_object).collect()
+}
+
+/// The faces of a row.
+fn faces_of(row: &Map<String, Value>) -> Vec<&str> {
+    row.get("faces").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect()
+}
+
+/// How an earlier form named one face and what was done to it, and the list that is now.
+struct Earlier {
+    face: &'static str,
+    amount: Option<&'static str>,
+    list: &'static str,
+    /// The kind of the list's rows it is.
+    kind: Option<&'static str>,
+}
+
+/// The one face a part was held at.
+const FIXED: Earlier = Earlier { face: "fixed", amount: None, list: SUPPORTS, kind: Some("fixed") };
+
+impl Earlier {
+    /// For [`Simulation::renew`]: the one face and its amount become a list of one row. One of the two
+    /// alone changes the row there is.
+    fn renew(&self, given: &mut Map<String, Value>, setup: &Map<String, Value>) -> Result<(), String> {
+        // Where the list kept the face's key, only a name there is of the earlier form.
+        let named = self.face != self.list || given.get(self.face).is_some_and(Value::is_string);
+        let face = if named { given.remove(self.face) } else { None };
+        let amount = self.amount.and_then(|key| given.remove(key));
+        if face.is_none() && amount.is_none() {
+            return Ok(());
+        }
+        let list = self.list;
+        if given.contains_key(list) {
+            let old = [Some(self.face).filter(|face| *face != list), self.amount].into_iter().flatten().collect::<Vec<_>>().join(" and ");
+            return Err(format!("`{list}` is a list of rows, each with its faces: give everything in it, without {old} beside it"));
+        }
+        let before = rows(setup, list);
+        let whole = face.is_some() && (amount.is_some() || self.amount.is_none());
+        if !whole && before.len() > 1 {
+            return Err(format!("`{list}` has {} rows: give the whole list", before.len()));
+        }
+        let mut row = before.first().filter(|_| !whole).map(|row| (*row).clone()).unwrap_or_default();
+        if row.get("kind").and_then(Value::as_str) != self.kind {
+            row.retain(|key, _| key == "faces");
+        }
+        let faces = face.map(|face| if face.is_null() { face } else { json!([face]) });
+        for (key, value) in [("faces", faces), (self.amount.unwrap_or_default(), amount)] {
+            match value {
+                None => {}
+                Some(Value::Null) => {
+                    row.remove(key);
+                }
+                Some(value) => {
+                    row.insert(key.to_owned(), value);
+                }
+            }
+        }
+        row.remove("kind");
+        let empty = row.is_empty();
+        if let Some(kind) = self.kind {
+            row.insert("kind".to_owned(), kind.into());
+        }
+        given.insert(list.to_owned(), if empty { Value::Null } else { json!([row]) });
+        Ok(())
+    }
+}
+
+/// The names that are in `faces` more than once, each once.
+fn repeated<'a>(faces: &[&'a str]) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    for (i, face) in faces.iter().enumerate() {
+        if faces.iter().skip(i + 1).any(|other| other == face) && !out.contains(face) {
+            out.push(*face);
+        }
+    }
+    out
+}
+
+/// Why the setup's body or one of `faces`, each with what it is for, cannot be used.
+fn gone(design: &Design, setup: &Map<String, Value>, faces: &[(&str, &str)]) -> Vec<String> {
     let body = text(setup, "body");
     let Some(shape) = design.body(body) else { return vec![format!("The design has no body called {body}.")] };
     let mut out = Vec::new();
-    for (key, what) in keys {
-        let face = text(setup, key);
-        match shape.faces().iter().filter(|f| f.name == face).count() {
+    for (i, (what, face)) in faces.iter().enumerate() {
+        // Said once of a face that is named twice.
+        if faces.iter().take(i).any(|before| before == &(*what, *face)) {
+            continue;
+        }
+        match shape.faces().iter().filter(|f| f.name == *face).count() {
             0 => out.push(format!("The {what} face {face} is no longer on {body}. Pick it again.")),
             1 => {}
             n => out.push(format!("{n} faces of {body} are called {face}, so the {what} face is not clear. Pick another.")),
@@ -168,6 +257,65 @@ const fn detail() -> Field {
     schema::choice("detail", "Detail", DETAIL_CHOICES)
         .help("How small the pieces are that the part is divided in. Finer is more accurate and takes several times as long.")
         .def("\"normal\"")
+}
+
+/// The most rows a list takes, and the most faces a row does: more are a mistake.
+const MOST: usize = 100;
+
+/// The key of a row's name.
+pub const ROW_NAME: &str = "name";
+
+/// A name of one's own for a row; without one it is called by its kind and number.
+const fn row_name() -> Field {
+    schema::text(ROW_NAME, "Name").hint("its kind and number")
+}
+
+/// The faces a row of a list is about.
+const fn faces(help: &'static str) -> Field {
+    const FACE: &Field = &schema::topology("", "Face", Side3::Face, "body").req();
+    schema::non_empty_list("faces", "Faces", FACE, MOST).help(help).req()
+}
+
+/// The key of the list of supports. Every simulation of a part that is held has it, so what holds the
+/// part stays when another one is chosen.
+pub const SUPPORTS: &str = "supports";
+
+/// Where a part is held. A kind of support added here works wherever a part is held, once
+/// [`held_by`] makes its command.
+const fn supports() -> Field {
+    const KINDS: &[Variant] = &[schema::variant("fixed", "Fixed", &[])];
+    const ROW: &[Field] = &[faces("These faces cannot move or turn."), schema::tagged("", "Kind", "kind", KINDS).def("\"fixed\"").req(), row_name()];
+    schema::rows_up_to(SUPPORTS, "Supports", ROW, MOST).help("Where the part is held.").req().non_empty()
+}
+
+/// All faces of the supports.
+fn held_faces(setup: &Map<String, Value>) -> Vec<&str> {
+    rows(setup, SUPPORTS).into_iter().flat_map(faces_of).collect()
+}
+
+/// What is wrong with the supports beside [`gone`].
+fn held(setup: &Map<String, Value>) -> Vec<String> {
+    let mut out = open_rows(setup, SUPPORTS, "Supports");
+    out.extend(repeated(&held_faces(setup)).iter().map(|face| format!("{face} is fixed twice. Take it out once.")));
+    out
+}
+
+/// The rows under `key` that have no face. The form sees those without the list of them.
+fn open_rows(setup: &Map<String, Value>, key: &str, label: &str) -> Vec<String> {
+    let open = rows(setup, key).into_iter().zip(1..).filter(|(row, _)| faces_of(row).is_empty());
+    open.map(|(_, number)| format!("{label}, number {number}: pick at least one face.")).collect()
+}
+
+/// The sets of faces of the supports, for [`part`], and the commands that hold them, with their names.
+fn held_by(setup: &Map<String, Value>) -> (Vec<(String, Vec<&str>)>, Vec<Step>, Vec<String>) {
+    let (mut sets, mut steps, mut all) = (Vec::new(), Vec::new(), Vec::new());
+    for (row, number) in rows(setup, SUPPORTS).into_iter().zip(1..) {
+        let name = format!("support_{number}");
+        sets.push((name.clone(), faces_of(row)));
+        steps.push(("model.boundary_condition.create", json!({"name": name, "type": text(row, "kind"), "target": {"set": name}})));
+        all.push(name);
+    }
+    (sets, steps, all)
 }
 
 const fn own_size() -> Field {
@@ -203,7 +351,7 @@ fn mesh(design: &Design, setup: &Map<String, Value>) -> Step {
 }
 
 /// The body all of the setup's material, and a set of its faces for each of `sets`.
-fn part(setup: &Map<String, Value>, sets: &[(&str, Vec<&str>)]) -> Vec<Step> {
+fn part(setup: &Map<String, Value>, sets: &[(String, Vec<&str>)]) -> Vec<Step> {
     let body = text(setup, "body");
     let mut out = vec![
         ("model.material.library.add", json!({"entry": text(setup, "material"), "name": "Material"})),

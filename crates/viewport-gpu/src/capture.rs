@@ -17,7 +17,7 @@ use solidcraft_viewport::hatch::Hatch;
 use solidcraft_viewport::surface::{OpaqueSurface, is_brushed};
 use solidcraft_viewport::{AnalysisMode, Camera, Rgb, SECTION_CAP, Scene, SceneMesh, Turn, UpAxis};
 
-use crate::view::{AccessMap, DrawStats, Frame, GpuScene, GpuTarget, Material, Palette, PaletteIndex, Renderer, analysis_colors, analysis_uniform};
+use crate::view::{AccessMap, DrawStats, Frame, GpuScene, GpuTarget, Material, Palette, PaletteIndex, Renderer, analysis_uniform, mode_colors};
 use crate::{GpuError, Result, caught, error_scopes};
 
 /// A finish's key: the parameters a palette entry's finish is matched by, so the same finish
@@ -812,7 +812,7 @@ pub fn frame_with_slot(
         images: Vec::new(),
         clouds: Vec::new(),
         analysis: analysis_uniform(mode, access.as_ref()),
-        analysis_colors: scene.analysis.map_or([0.0; 44], |a| analysis_colors(&a.colors)),
+        analysis_colors: scene.analysis.map_or([0.0; 44], |a| mode_colors(Some(a.mode), &a.colors)),
         access,
         outline: true,
         eye: [eye[0], eye[1], eye[2], if cam.fov > 0.0 { 1.0 } else { 0.0 }],

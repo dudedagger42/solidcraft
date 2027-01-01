@@ -2002,6 +2002,8 @@ pub fn analysis_uniform(mode: Option<solidcraft_viewport::AnalysisMode>, access:
         Some(A::Thickness { low, high, clip_low, focus }) => {
             [8.0, low as f32, high as f32, 0.0, if clip_low { 1.0 } else { 0.0 }, if focus { 1.0 } else { 0.0 }, 1.0, 0.0]
         }
+        // Drawn as a thickness is, on the ramp of its own that [`mode_colors`] gives.
+        Some(A::Result { low, high, .. }) => [8.0, low as f32, high as f32, 1.0, 0.0, 0.0, 1.0, 0.0],
         Some(A::Access { dir }) => {
             let (scale, size, eps) = access.map(|m| (m.scale, m.size as f32, 1.5 / m.scale.max(1e-9))).unwrap_or((0.0, 0.0, 0.0));
             [5.0, eps, scale, size, dir.x as f32, dir.y as f32, dir.z as f32, 0.0]
@@ -7375,6 +7377,18 @@ pub fn analysis_colors(c: &solidcraft_color::AnalysisColors) -> [f32; 44] {
         *slot = x;
     }
     v[40] = if c.hatch { 1.0 } else { 0.0 };
+    v
+}
+
+/// [`analysis_colors`] as `mode` needs them: a result's ramp takes the five places of the draft and
+/// the access colours, which it does not use.
+pub fn mode_colors(mode: Option<solidcraft_viewport::AnalysisMode>, c: &solidcraft_color::AnalysisColors) -> [f32; 44] {
+    let mut v = analysis_colors(c);
+    if let Some(solidcraft_viewport::AnalysisMode::Result { ramp, .. }) = mode {
+        for (slot, x) in v.iter_mut().zip(ramp.iter().flat_map(|rgb| [rgb[0], rgb[1], rgb[2], 1.0])) {
+            *slot = x;
+        }
+    }
     v
 }
 

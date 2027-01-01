@@ -1,11 +1,11 @@
-//! At which frequencies a part held at one face rings, and how it moves then.
+//! At which frequencies a part held at some of its faces rings, and how it moves then.
 use fieldcraft_library::engine::Session;
 use fieldcraft_library::engine::results::{Field as ResultField, Kind};
-use fieldcraft_library::engine::schema::{self, Collection, Field, Side3};
+use fieldcraft_library::engine::schema::{self, Collection, Field};
 use serde_json::{Map, Value, json};
 
 use super::static_stress::MATERIALS;
-use super::{AirSide, Show, Shown, Simulation, Step, detail, gone, mesh, own_size, part, text};
+use super::{AirSide, FIXED, Show, Shown, Simulation, Step, detail, gone, held, held_by, held_faces, mesh, own_size, part, supports, text};
 use crate::{Design, Number};
 
 pub(super) struct Vibration;
@@ -15,7 +15,7 @@ const STEP: &str = "Modes";
 static FORM: &[Field] = &[
     schema::reference("body", "Body", Collection::Body).req(),
     schema::choice("material", "Material", MATERIALS).def("\"EN10025-S235\"").req(),
-    schema::topology("fixed", "Fixed face", Side3::Face, "body").help("This face cannot move or turn.").req(),
+    supports(),
     schema::int("modes", "Frequencies", 1, 20).help("How many to find, the lowest first.").def("6").req(),
     detail(),
     own_size(),
@@ -39,7 +39,14 @@ impl Simulation for Vibration {
     }
 
     fn missing(&self, design: &Design, setup: &Map<String, Value>) -> Vec<String> {
-        gone(design, setup, &[("fixed", "fixed")])
+        let faces: Vec<_> = held_faces(setup).into_iter().map(|face| ("fixed", face)).collect();
+        let mut out = gone(design, setup, &faces);
+        out.extend(held(setup));
+        out
+    }
+
+    fn renew(&self, given: &mut Map<String, Value>, setup: &Map<String, Value>) -> Result<(), String> {
+        FIXED.renew(given, setup)
     }
 
     fn bodies(&self, setup: &Map<String, Value>) -> Vec<String> {
@@ -48,12 +55,13 @@ impl Simulation for Vibration {
 
     fn steps(&self, design: &Design, setup: &Map<String, Value>) -> Result<Vec<Step>, String> {
         let mut out = vec![mesh(design, setup)];
-        out.extend(part(setup, &[("fixed", vec![text(setup, "fixed")])]));
+        let (sets, holding, supports) = held_by(setup);
+        out.extend(part(setup, &sets));
+        out.extend(holding);
         out.extend([
-            ("model.boundary_condition.create", json!({"name": "fixed", "type": "fixed", "target": {"set": "fixed"}})),
             (
                 "model.step.create",
-                json!({"name": STEP, "procedure": {"type": "frequency", "modes": setup.get("modes")}, "boundary_conditions": ["fixed"]}),
+                json!({"name": STEP, "procedure": {"type": "frequency", "modes": setup.get("modes")}, "boundary_conditions": supports}),
             ),
             ("solve.frequency", json!({"step": STEP})),
         ]);
