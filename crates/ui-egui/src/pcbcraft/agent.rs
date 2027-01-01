@@ -123,7 +123,25 @@ fn own_name(id: &str) -> &str {
 fn input<const I: usize>() -> Value {
     let name = own_name(TOOLS[I].0);
     let of = |mut tool: Value| (tool["name"] == name).then(|| tool["inputSchema"].take());
-    agent::tools().into_iter().find_map(of).unwrap_or_else(|| object(json!({})))
+    let mut schema = agent::tools().into_iter().find_map(of).unwrap_or_else(|| object(json!({})));
+    say_what_is_open(&mut schema);
+    schema
+}
+
+/// An object of which PCBCraft names no fields takes any, such as a command's own `params`: PCBCraft checks
+/// those itself. SolidCraft's check reads one that says nothing as having none, so it is said here.
+fn say_what_is_open(schema: &mut Value) {
+    match schema {
+        Value::Object(fields) => {
+            let says_more = ["properties", "additionalProperties", "oneOf", "anyOf", "allOf"].iter().any(|key| fields.contains_key(*key));
+            if !says_more && fields.get("type").is_some_and(|kind| kind == "object") {
+                fields.insert("additionalProperties".to_owned(), Value::Bool(true));
+            }
+            fields.values_mut().for_each(say_what_is_open);
+        }
+        Value::Array(values) => values.iter_mut().for_each(say_what_is_open),
+        _ => {}
+    }
 }
 
 fn run<const I: usize>(app: &mut SolveApp, params: &Value) -> Answer {
@@ -282,6 +300,21 @@ mod tests {
         for command in &COMMANDS[3..] {
             assert_eq!((command.input)()["type"], "object", "{}", command.id);
         }
+    }
+
+    /// SolidCraft checks the parameters first, and lets through what PCBCraft has to check.
+    #[test]
+    fn what_pcbcraft_checks_itself_reaches_it() {
+        let check = |id: &str, params: Value| {
+            let command = COMMANDS.iter().find(|command| command.id == id).unwrap();
+            craft_plugin::check_input(&(command.input)(), &params).map_err(|e| e.to_string())
+        };
+        let moved = json!({"command": "pcb.move_footprint", "params": {"footprint": "footprint-1", "at": {"x_nm": 1}}});
+        assert_eq!(check("pcbcraft.execute", moved), Ok(()));
+        assert_eq!(check("pcbcraft.design_check_job", json!({"action": "start", "params": {"board": "b"}})), Ok(()));
+        assert_eq!(check("pcbcraft.cross_probe", json!({"terminal": {"symbol": "symbol-1", "terminal": "1"}})), Ok(()));
+        assert_eq!(check("pcbcraft.inspect_project_page", json!({"kind": "via", "cursor": {"at": 1}})), Ok(()));
+        assert!(check("pcbcraft.execute", json!({"command": "edit.undo", "parms": {}})).is_err());
     }
 
     #[test]
