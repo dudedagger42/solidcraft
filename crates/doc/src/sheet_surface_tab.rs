@@ -433,7 +433,7 @@ fn clear_of(profile: &[Region2], strips: &[Region2]) -> Result<()> {
 /// apart, and neither the flat's booleans nor the folded slab take such an outline (#46053).
 fn closed_or(added: Vec<Region2>, profile: &[Region2]) -> Vec<Region2> {
     let closed = added.iter().flat_map(|r| std::iter::once(&r.outer).chain(&r.holes)).all(|l| l.is_closed(CLOSE));
-    if closed { added } else { profile.to_vec() }
+    if closed || !profile.is_empty() { added } else { profile.to_vec() }
 }
 
 /// `region` joined with `profile`, which must make one region: the profile touches or overlaps
