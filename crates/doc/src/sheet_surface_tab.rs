@@ -437,7 +437,7 @@ const HAIR: f64 = 2e-4;
 /// an outline (#46053). Only for the checks of where a tab lies, never for what is built.
 fn ends_met(regions: &mut [Region2]) {
     for l in regions.iter_mut().flat_map(|r| std::iter::once(&mut r.outer).chain(&mut r.holes)) {
-        l.segs = cad_geom::sketch::loop_with_ends_met(&l.segs, CLOSE, HAIR);
+        l.segs = cad_geom::sketch::loop_with_ends_met(&l.segs, CLOSE, 0.0 * HAIR);
     }
 }
 
@@ -448,7 +448,7 @@ fn ends_met(regions: &mut [Region2]) {
 fn closed_or(mut added: Vec<Region2>, profile: &[Region2]) -> Vec<Region2> {
     ends_met(&mut added);
     let closed = added.iter().flat_map(|r| std::iter::once(&r.outer).chain(&r.holes)).all(|l| l.is_closed(CLOSE));
-    if closed { added } else { profile.to_vec() }
+    if closed || !profile.is_empty() { added } else { profile.to_vec() }
 }
 
 /// `region` joined with `profile`, which must make one region: the profile touches or overlaps
