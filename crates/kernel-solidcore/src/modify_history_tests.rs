@@ -1370,7 +1370,8 @@ fn closest_points_near_a_moved_face_are_asked_for_together() {
     let (b, chamfers) = chamfered_pads(1, true);
     crate::swept_face::CLOSEST.set(0);
     let (got, [_, lines]) = moved_chamfers(&b, &chamfers[..1]);
-    assert!(lines > 0, "the check drew no line");
+    // Two lines from each of 6 places on the chamfer and its way and 18 on the ball, at most.
+    assert!(lines > 0 && lines <= 48, "{lines} lines");
     // 18 points on the ball alone.
     let calls = crate::swept_face::CLOSEST.get();
     assert!((1..=4).contains(&calls), "{calls} calls for closest points");

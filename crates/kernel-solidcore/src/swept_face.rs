@@ -802,6 +802,10 @@ const LEANS: [(f64, f64); 2] = [(0.0131, 0.0173), (-0.0191, 0.0117)];
 /// a line through an edge does not tell.
 const INWARD: [f64; 2] = [0.03, 0.3];
 
+/// How many closest points [`overlaps`] asks for in one call: the kernel keeps a shape for each
+/// until the call ends.
+const AT_ONCE: usize = 4096;
+
 /// Whether faces of `moved` run through each other where `face` moved: on a line past the moved
 /// face, or past one of the faces `near` where it comes closest to the moved one or to the middle
 /// of its way (or a little further in on that face, [`INWARD`]), the part takes a place away twice or fills it twice
@@ -816,18 +820,25 @@ fn overlaps(body: &Body, face: usize, plane: &Plane, near: &BTreeSet<usize>, swe
         }
     }
     from.extend(swept.map(|b| (b.min + b.max) * 0.5));
-    // The closest point of each pair's face to its point, all asked in one call: a call of its own
+    // The closest point of each pair's face to its point, asked together: a call of its own
     // for each would read the whole body again, half the time of a move on a converted mesh
     // (#46289).
     let on = |pairs: &[(usize, Vec3)]| -> Result<Vec<Option<Vec3>>> {
-        if pairs.is_empty() {
-            return Ok(Vec::new());
+        let mut out = Vec::with_capacity(pairs.len());
+        for some in pairs.chunks(AT_ONCE) {
+            #[cfg(test)]
+            CLOSEST.with(|n| n.set(n.get() + 1));
+            let asked: Vec<(usize, [f64; 3])> = some.iter().map(|&(g, p)| (g, [p.x, p.y, p.z])).collect();
+            if let Some(found) = unless_stopped(body.closest_on_faces(&asked))? {
+                out.extend(found.into_iter().map(|c| c.map(|c| Vec3::from(c.to))));
+                continue;
+            }
+            // One face the kernel cannot measure fails the call: only that one is left out.
+            for (g, p) in asked {
+                out.push(unless_stopped(body.closest_to_point(&[g], &[], p))?.flatten().map(|c| Vec3::from(c.to)));
+            }
         }
-        #[cfg(test)]
-        CLOSEST.with(|n| n.set(n.get() + 1));
-        let asked: Vec<(usize, [f64; 3])> = pairs.iter().map(|&(g, p)| (g, [p.x, p.y, p.z])).collect();
-        let found = unless_stopped(body.closest_on_faces(&asked))?;
-        Ok(found.map_or_else(|| vec![None; pairs.len()], |found| found.into_iter().map(|c| c.map(|c| Vec3::from(c.to))).collect()))
+        Ok(out)
     };
     let mut middles = Vec::with_capacity(near.len());
     for &g in near {
@@ -891,6 +902,8 @@ fn ran_through(body: &Body, face: usize, plane: &Plane, moved: &Body) -> Result<
             points.extend(edge.vertices.iter().filter_map(|&v| record.vertices.get(v as usize)).map(|v| Vec3::from(v.point)));
         }
     }
+    // What the kernel makes of the body to answer is kept from one point to the next.
+    let mut queries = body.queries();
     for p in points {
         let out = plane.height(p);
         let wrong = if out > reach {
@@ -900,7 +913,7 @@ fn ran_through(body: &Body, face: usize, plane: &Plane, moved: &Body) -> Result<
         } else {
             continue;
         };
-        if unless_stopped(body.classify_point(p))? == Some(wrong) && unless_stopped(body.face_within(p, reach))? == Some(None) {
+        if unless_stopped(queries.classify_point(p))? == Some(wrong) && unless_stopped(body.face_within(p, reach))? == Some(None) {
             return Ok(true);
         }
     }
