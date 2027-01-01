@@ -144,7 +144,7 @@ struct Chosen {
 /// Where walls that lean alike come first ([`planned`]) and nothing can be made of them, as off a
 /// cone that has no normal at its tip, the faces closest in normal are taken instead (#45482).
 fn chosen(body: &Body, at: &[Vec3], r: &Ruled, handles: &[Option<Vec<Vec3>>]) -> Result<Chosen> {
-    let first = chosen_from(body, at, r, handles, true);
+    let first = chosen_from(body, at, r, handles, false);
     let refused = match &first {
         Ok(made) => made.surface.as_ref().err(),
         Err(why) => Some(why),
