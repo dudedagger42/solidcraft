@@ -4546,7 +4546,7 @@ fn write_bytes(
     s.provenance_chain = reader.and_then(|mut r| r.provenance_chain());
     s.provenance = None;
     s.mark_saved();
-    s.saved_incomplete = incomplete;
+    s.saved_incomplete = incomplete && s.doc.features.is_empty();
     let mut out = SaveResult {
         path: path.to_string(),
         bytes: bytes.len(),
