@@ -1887,7 +1887,7 @@ impl SolveApp {
             review: review_pins::State::default(),
             tickets: tickets::Tickets::new(),
             crashes: crash_ui::CrashUi::default(),
-            updater: update::Updater::default(),
+            updater: update::Updater::new(),
             policy: policy::Policy::default(),
             #[cfg(feature = "usage-stats")]
             usage: usage_stats::UsageStats::new(None),

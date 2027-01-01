@@ -1,0 +1,38 @@
+{
+  "en": {
+    "update.own.available": "{release} is available",
+    "update.own.how": "The release page opens in your web browser. Unpack the new zip into a new folder and start it from there; this copy stays as it is.",
+    "update.own.prefs_note": "This is {release}. A check asks GitHub for the releases of this beta and sends nothing else.",
+    "update.own.up_to_date": "{release} is the newest beta."
+  },
+  "ar": {
+    "update.own.available": "{release} متاح",
+    "update.own.how": "تُفتح صفحة الإصدار في متصفح الويب. فك ضغط ملف zip الجديد في مجلد جديد وشغّله من هناك؛ تبقى هذه النسخة كما هي.",
+    "update.own.prefs_note": "هذا {release}. التحقق يسأل GitHub عن إصدارات هذه النسخة التجريبية ولا يرسل أي شيء آخر.",
+    "update.own.up_to_date": "{release} هو أحدث إصدار تجريبي."
+  },
+  "he": {
+    "update.own.available": "{release} זמין",
+    "update.own.how": "דף הגרסה נפתח בדפדפן. יש לחלץ את קובץ ה־zip החדש לתיקייה חדשה ולהפעיל משם; העותק הזה נשאר כפי שהוא.",
+    "update.own.prefs_note": "זוהי {release}. הבדיקה שואלת את GitHub אילו גרסאות יש לבטא הזאת ואינה שולחת שום דבר אחר.",
+    "update.own.up_to_date": "{release} היא גרסת הבטא החדשה ביותר."
+  },
+  "ja": {
+    "update.own.available": "{release} が利用できます",
+    "update.own.how": "Web ブラウザーでリリースページが開きます。新しい zip を新しいフォルダーに展開し、そこから起動してください。このコピーはそのまま残ります。",
+    "update.own.prefs_note": "これは {release} です。確認では GitHub にこのベータ版のリリースを問い合わせるだけで、ほかには何も送信しません。",
+    "update.own.up_to_date": "{release} は最新のベータ版です。"
+  },
+  "vi": {
+    "update.own.available": "Đã có {release}",
+    "update.own.how": "Trang phát hành mở trong trình duyệt web. Hãy giải nén tệp zip mới vào một thư mục mới và khởi động từ đó; bản này được giữ nguyên.",
+    "update.own.prefs_note": "Đây là {release}. Quá trình kiểm tra hỏi GitHub về các bản phát hành của bản beta này và không gửi thông tin nào khác.",
+    "update.own.up_to_date": "{release} là bản beta mới nhất."
+  },
+  "zh": {
+    "update.own.available": "{release} 已发布",
+    "update.own.how": "发布页面会在网页浏览器中打开。请将新的 zip 解压到新文件夹并从那里启动;当前这份保持不变。",
+    "update.own.prefs_note": "当前为 {release}。检查时只向 GitHub 查询此测试版的发布,不发送其他任何数据。",
+    "update.own.up_to_date": "{release} 是最新的测试版。"
+  }
+}
