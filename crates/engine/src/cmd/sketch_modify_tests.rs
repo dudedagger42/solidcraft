@@ -5365,6 +5365,35 @@ fn deleting_part_of_a_text_keeps_its_letters_holes_in_an_extrude() {
     assert!(after.iter().any(|v| (v - o).abs() < 0.02), "the O keeps its hole: {after:?}");
 }
 
+/// The same beside a 40 x 40 plate with a circle that touches its side, in a feature saved with every
+/// profile (#45770): the O keeps its hole, and the plate stays filled as it was built.
+#[test]
+fn a_touching_hole_beside_a_text_leaves_its_letters_holes_open() {
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "S"}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [40, 40]}));
+    run(&mut s, "sketch.circle.center", json!({"center": [3, 20], "radius": 3}));
+    run(&mut s, "sketch.text", json!({"text": "HO", "at": [60, 0], "height": 10}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"distance": 3, "profiles": "all"}));
+    let kept = |s: &mut Session| {
+        let all = body_volumes(s);
+        let o = (83.3133 - 47.4584) * 3.0;
+        assert!(all.iter().any(|v| (v - o).abs() < 0.02), "the O keeps its hole: {all:?}");
+        assert!(all.iter().any(|v| (v - 4800.0).abs() < 1e-6), "the plate stays filled: {all:?}");
+    };
+    kept(&mut s);
+    run(&mut s, "sketch.edit", json!({"sketch": "S"}));
+    let line = {
+        let sk = sketch(&s);
+        let h = sk.links.iter().find(|l| matches!(&l.source, solidcraft_sketch::LinkSource::Text { .. })).map(|l| l.id.clone()).unwrap();
+        sk.curves[sk.link_curves(&h)[0]].id.clone()
+    };
+    run(&mut s, "sketch.delete", json!({"entities": [line]}));
+    run(&mut s, "sketch.finish", json!({}));
+    kept(&mut s);
+}
+
 #[test]
 fn text_embossed_or_debossed_leaves_its_counters_alone() {
     // A 40 x 30 x 5 plate (6000 mm³) with 10 mm tall text raised from, or cut 1 mm into, its top. Only the letters

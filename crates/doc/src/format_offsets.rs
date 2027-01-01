@@ -493,7 +493,12 @@ mod tests {
         ] {
             assert!(validate_raw(&design(bad.clone())).is_err(), "accepted {bad}");
         }
-        for (tag, sel) in [("drawn_material", ProfileSel::DrawnMaterial), ("drawn_material_filled", ProfileSel::DrawnMaterialFilled)] {
+        for (tag, sel) in [
+            ("drawn_material", ProfileSel::DrawnMaterial),
+            ("drawn_material_filled", ProfileSel::DrawnMaterialFilled),
+            ("drawn_material_touching", ProfileSel::DrawnMaterialTouching),
+        ] {
+            assert_eq!(ProfileSel::drawn_material_of_type(tag), Some(sel.clone()));
             let read: ProfileSel = serde_json::from_value(json!({"type": tag})).unwrap();
             assert_eq!(read, sel);
             assert_eq!(serde_json::to_value(&read).unwrap(), json!({"type": tag}));

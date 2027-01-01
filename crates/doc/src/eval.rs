@@ -18173,12 +18173,14 @@ pub(crate) fn selected_profiles<'a>(ss: &'a SolvedSketch, sel: &ProfileSel) -> R
         }
         // What a feature left without `profiles` takes, worked out from the sketch as it is now,
         // so it follows an outline drawn again with new curves (#33362).
-        ProfileSel::DrawnMaterial | ProfileSel::DrawnMaterialFilled => match crate::profile_refs::drawn_pick(ss, sel) {
-            crate::profile_refs::DrawnPick::Every => return selected_profiles(ss, &ProfileSel::All),
-            // The drawn material as it is: projected references neither add to it nor cut it, and
-            // its holes stay open whether or not curve ids name its pieces.
-            crate::profile_refs::DrawnPick::Material(material) => material.into_iter().map(Cow::Owned).collect(),
-        },
+        ProfileSel::DrawnMaterial | ProfileSel::DrawnMaterialFilled | ProfileSel::DrawnMaterialTouching => {
+            match crate::profile_refs::drawn_pick(ss, sel) {
+                crate::profile_refs::DrawnPick::Every => return selected_profiles(ss, &ProfileSel::All),
+                // The drawn material as it is: projected references neither add to it nor cut it, and
+                // its holes stay open whether or not curve ids name its pieces.
+                crate::profile_refs::DrawnPick::Material(material) => material.into_iter().map(Cow::Owned).collect(),
+            }
+        }
         ProfileSel::Indices { indices } => {
             // A design file may list a profile more than once; it is still one profile.
             let mut seen = std::collections::BTreeSet::new();

@@ -192,10 +192,10 @@ pub(crate) fn stack_extrudes(ats: &[f64], step: f64, far: f64) -> Vec<Option<f64
 
 /// The outer curve ids of a sketch's material profiles, by the rule an extrude takes when it is
 /// given none ([`solidcraft_doc::material_profiles`]). Read from the sketch, not the model: the
-/// model is evaluated once the whole stack is made. A section's fitted outlines never cross, so it
-/// has no enclosed gaps.
+/// model is evaluated once the whole stack is made. A section's fitted outlines never cross or
+/// touch, so it has no enclosed gaps and no touching holes.
 fn material_outlines(profiles: &[solidcraft_sketch::Profile]) -> Vec<Vec<String>> {
-    solidcraft_doc::material_profiles(profiles, &[]).into_iter().map(|p| p.outer_curves.clone()).collect()
+    solidcraft_doc::material_profiles(profiles, &[], &[]).into_iter().map(|p| p.outer_curves.clone()).collect()
 }
 
 /// A length key: `None` when absent, else its value in mm, refused when it doesn't evaluate as a
