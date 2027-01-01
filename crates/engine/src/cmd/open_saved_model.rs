@@ -4232,7 +4232,7 @@ impl Session {
     /// kept from that model, which was saved while its checks ran: what is shown then is not what the
     /// rebuild gives, and may not say how the pieces were named (#46033).
     pub(super) fn saves_model_opened_with(&self) -> bool {
-        self.recheck.as_ref().is_some_and(|recheck| recheck.saved.is_some() && recheck.early.is_none() && !edited(&recheck.doc, &self.doc))
+        self.recheck.as_ref().is_some_and(|recheck| recheck.early.is_none() && (recheck.saved.is_none() || !edited(&recheck.doc, &self.doc)))
     }
 
     /// The model a save keeps of `design`, this design as it is saved, while its rebuild has not

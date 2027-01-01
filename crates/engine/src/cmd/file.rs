@@ -4583,7 +4583,7 @@ fn write_bytes(
         // Leaving the cache out while a sketch is open is expected and loses nothing, so it is
         // reported in `cache_not_saved` alone and the save reads as the success it is (#37243). Not
         // where the design still counts as unsaved: the window shows the warnings, and that says why.
-        warnings: cache_not_saved.as_ref().filter(|_| incomplete || s.active_sketch.is_none()).map(|message| vec![message.clone()]),
+        warnings: cache_not_saved.as_ref().filter(|_| s.active_sketch.is_none()).map(|message| vec![message.clone()]),
         link_warning: None,
         cache_not_saved,
         preview_not_saved: preview_not_saved.clone(),
