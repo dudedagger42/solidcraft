@@ -2535,6 +2535,24 @@ fn a_join_that_would_take_a_placement_from_under_a_plane_at_an_angle_is_refused(
     join_refused(&mut s, "Post", "`Slant` can't go over to its copy");
 }
 
+/// #46438: a sketch that projects the post's top, on a plane turned about an edge of the post: the projection
+/// names its placement and could go over, and the plane would be read at the other post. The join is refused.
+#[test]
+fn a_join_is_refused_where_the_plane_of_a_projecting_sketch_names_no_placement() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length":40,"width":40,"height":5,"corner":[0,-20,0],"body_name":"Base"}));
+    created(&mut s, "Post");
+    run(&mut s, "solid.box", json!({"length":5,"width":20,"height":30,"corner":[0,0,5],"operation":"new","body_name":"Post"}));
+    run(&mut s, "component.activate", json!({"component":"root"}));
+    run(&mut s, "construct.plane.at_angle", json!({"base":"XY","axis":{"edge":[5,10,35]},"angle":"45 deg","name":"Slant"}));
+    run(&mut s, "occurrence.copy", json!({"component":"Post","translate":[35,0,0]}));
+    let sketch = run(&mut s, "sketch.create", json!({"plane":"Slant","name":"Seen"}))["feature"].as_u64().unwrap();
+    run(&mut s, "sketch.project", json!({"refs":[{"face":[2.5,10,35],"body":"Post"}]}));
+    run(&mut s, "sketch.finish", json!({}));
+    assert!(s.doc.sketch(sketch).unwrap().links.iter().any(|link| link.placement.is_some()));
+    join_refused(&mut s, "Post", "`Seen` can't go over to its copy");
+}
+
 /// #46438: an edit of a join takes nothing along: given the post a pin stands on, it is refused and the
 /// design stays. Given the other post, it goes through.
 #[test]
