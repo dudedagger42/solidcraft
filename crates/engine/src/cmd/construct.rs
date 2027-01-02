@@ -442,7 +442,10 @@ pub(super) fn geo_in(s: &Session, v: Option<&Value>, cmd: &str, what: &str, st: 
         return Err(bad(cmd, format!("faces of several bodies meet at `{what}` ({}): name one with `body`", g.face_bodies(st).join(", "))));
     }
     // A construction's picks are read where the design places the bodies (`frames::pending_pick_frame`).
+    // One that an edit gives back as it was saved (`saved: true`, beside `type`) is there already.
+    let given_back = v.get("type").is_some() && v.get("saved").and_then(Value::as_bool) == Some(true);
     if cmd.starts_with("construct.")
+        && !given_back
         && let GeoRef::Face { at, .. } | GeoRef::Edge { at, .. } | GeoRef::Vertex { at, .. } = &mut g
         && let Some(m) = crate::frames::pending_pick_frame(s, *at)
     {
@@ -943,14 +946,25 @@ fn plane_tangent(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let sides = match &reference {
         Some(r) if matches!(**r, GeoRef::Face { .. }) => {
-            // The root's planes are built on every part where the design places it, so the cylinders
-            // are found there, as the picks are (`geo_in`).
-            let placed = if s.active_component == 0 {
-                std::sync::Arc::new(solidcraft_doc::world_state_as_designed(&s.doc, &s.model.state())?)
+            // Found in the model the plane is built on, where the design places every part, as the
+            // picks are (`geo_in`): in a component that is the model from its own frame.
+            let state = s.model.state();
+            let (mut on_face, mut on_reference, mut touches) = (face.clone(), (**r).clone(), at);
+            let built = if s.active_component == 0 {
+                solidcraft_doc::world_state_as_designed(&s.doc, &state)?
             } else {
-                pick_names(s)?
+                if super::component::moves_into_active_frame(s) {
+                    let own = solidcraft_doc::mat_inverse(&s.active_component_frame()).ok_or_else(|| bad(cmd, "invalid component frame"))?;
+                    touches = solidcraft_doc::apply_point(&own, touches);
+                    for g in [&mut on_face, &mut on_reference] {
+                        if let GeoRef::Face { at, .. } = g {
+                            *at = solidcraft_doc::apply_point(&own, *at);
+                        }
+                    }
+                }
+                solidcraft_doc::state_in_frame(&s.doc, &state, s.active_component)?.into_owned()
             };
-            solidcraft_doc::construct::two_cylinder_tangent(&placed, (&face, at), r, None).map(|(_, sides)| sides)
+            solidcraft_doc::construct::two_cylinder_tangent(&built, (&on_face, touches), &on_reference, None).map(|(_, sides)| sides)
         }
         _ => None,
     };
