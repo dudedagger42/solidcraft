@@ -24,6 +24,8 @@ use solidcraft_engine::{
 const KEPT_EDGES: &str = "kept_edges";
 const KEPT_FACES: &str = "kept_faces";
 const KEPT_BODY: &str = "kept_body";
+/// `extra` key: an edited dogbone's axis as saved, in the frame of its body.
+const OWN_ALONG: &str = "own_along";
 
 /// The styles in the dialog's order.
 const STYLES: [DogboneStyle; 3] = [DogboneStyle::Normal, DogboneStyle::Minimal, DogboneStyle::TBone];
@@ -158,8 +160,15 @@ pub fn commands(app: &SolveApp, c: &Dogbone, inputs: &[SelInput], extra: &Map<St
         if style == DogboneStyle::TBone {
             args.insert("side".into(), json!(if c.side == 1 { DogboneSide::Shorter } else { DogboneSide::Longer }.id()));
         }
-        let extra = crate::dialogs_surface::extra_on_body(&app.session, extra, bodies.first().copied());
-        for (k, v) in extra.iter().filter(|(k, _)| ![KEPT_EDGES, KEPT_FACES, KEPT_BODY].contains(&k.as_str())) {
+        // The command turns the axis back by the first corner it takes, and it takes the edges first.
+        let edge = picks.iter().find_map(|s| if let Sel::Edge { body, .. } = s { Some(body.as_str()) } else { None });
+        let kept_edge = extra.get(KEPT_EDGES).and_then(Value::as_array).is_some_and(|kept| !kept.is_empty());
+        let first = edge.or(if kept_edge { kept_body } else { bodies.first().copied() });
+        let own = extra.get(OWN_ALONG).and_then(crate::dialogs::vec3_of);
+        if let (Some(own), Some(frame)) = (own, first.and_then(|body| crate::dialogs_surface::found_frame(&app.session, body))) {
+            args.insert("along".into(), point_value(apply_vector(&frame, own)));
+        }
+        for (k, v) in extra.iter().filter(|(k, _)| ![KEPT_EDGES, KEPT_FACES, KEPT_BODY, OWN_ALONG].contains(&k.as_str())) {
             args.entry(k.clone()).or_insert_with(|| v.clone());
         }
     }
@@ -225,7 +234,7 @@ pub fn for_feature(app: &SolveApp, f: &Feature) -> Option<(Kind, Vec<SelInput>, 
     let mut extra = Map::new();
     if let Some(a) = along {
         extra.insert("along".into(), point_value(apply_vector(&frame, a.0)));
-        crate::dialogs_surface::keep_shown(&mut extra, &frame, &[("along", a.0)]);
+        extra.insert(OWN_ALONG.into(), point_value(a.0));
     }
     if !kept_edges.is_empty() || !kept_faces.is_empty() {
         extra.insert(KEPT_EDGES.into(), shown_points(kept_edges));

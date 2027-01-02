@@ -1430,6 +1430,11 @@ impl DialogComputation {
                     let whole = self.session.with_changed_parameters(&state.source, state.original.scratch()).map_err(|e| e.to_string())?;
                     carry_revolve_axis(&self.session, &whole, params);
                 }
+                let kept_on_body = |p: &Value| p.get("command").and_then(Value::as_str).is_some_and(crate::dialogs_plastic::kept_on_body);
+                for (_, params) in self.cmds.iter_mut().filter(|(command, params)| command == "timeline.redefine" && kept_on_body(params)) {
+                    let whole = self.session.with_changed_parameters(&state.source, state.original.scratch()).map_err(|e| e.to_string())?;
+                    crate::dialogs_plastic::carry_to_whole(&self.session, &whole, params);
+                }
                 self.session.compute_editor_commands(&self.cmds, &state.source, state.original)
             }
             (None, None) => self.session.compute_commands(&self.cmds, self.marker),

@@ -97,6 +97,18 @@ pub fn turned_to(v: Vec3, way: Vec3) -> Vec3 {
     if v.dot(way) < 0.0 { -v } else { v }
 }
 
+/// The direction `v` once the unit direction `from` has turned the short way onto `to`, `v` with it. Where
+/// `to` is the opposite of `from`, `v` keeps its part square to them.
+#[must_use]
+pub fn carried_over(v: Vec3, from: Vec3, to: Vec3) -> Vec3 {
+    // (Rodrigues: `across` is the turn's axis times its sine, `flat` its cosine)
+    let (across, flat) = (from.cross(to), from.dot(to));
+    if 1.0 + flat < 1e-9 {
+        return v - from * (2.0 * v.dot(from));
+    }
+    v * flat + across.cross(v) + across * (across.dot(v) / (1.0 + flat))
+}
+
 /// Where `p`, a place on something round about the line through the two points `was`, lies once that line is `now`, a point
 /// and its unit direction, and the first point that one: as far out from it, along it and round it, the line turned the
 /// short way (either of its ways is one line, so by 90 degrees at most). `None` where the two points are one.
@@ -336,6 +348,26 @@ mod tests {
             beside_line([on(0.0), up], (Vec3::ZERO, z), 1e-9).is_some()
                 && beside_line([on(0.2), up], (Vec3::ZERO, z), 1e-3).is_none()
         );
+    }
+
+    #[test]
+    fn a_direction_is_carried_over_the_short_way() {
+        let (x, y, z) = (Vec3::X, Vec3::Y, Vec3::Z);
+        // From -y to z, the short way is about x: z goes to y.
+        for (v, from, to, want) in [
+            (-y, -y, z, z),
+            (x, -y, z, x),
+            (z, -y, z, y),
+            (x, z, z, x),
+            (z, z, -z, -z),
+            (x, z, -z, x),
+            (Vec3::new(0.6, 0.0, 0.8), -y, z, Vec3::new(0.6, 0.8, 0.0)),
+        ] {
+            assert!(
+                near(carried_over(v, from, to), want),
+                "{v:?}, {from:?} to {to:?}"
+            );
+        }
     }
 
     #[test]
