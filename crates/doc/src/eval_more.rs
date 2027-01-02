@@ -3087,7 +3087,7 @@ pub fn refold_cut_salt() -> u64 {
 /// before (`Feature::drilled_by_older_holes`).
 pub(super) fn ends_older_holes(f: &Feature, st: &ModelState) -> bool {
     let adds = match &f.kind {
-        FeatureKind::SheetTab { .. } => true,
+        FeatureKind::SheetTab { .. } | FeatureKind::SheetFlange { .. } | FeatureKind::SheetPath { .. } | FeatureKind::SheetHem { .. } => true,
         FeatureKind::Extrude { operation: Operation::Join, extent, thin: None, .. } => extent.taper.is_none() && extent.taper2.is_none(),
         _ => false,
     };

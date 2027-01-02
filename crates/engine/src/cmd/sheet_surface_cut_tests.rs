@@ -3891,35 +3891,41 @@ fn a_flange_put_where_a_hole_along_the_sheet_comes_out_is_not_drilled() {
 }
 
 /// A design saved before keeps the bend an older hole runs through, rebuilt, and with the flange sent
-/// again as it is. A flange put now where the hole comes out of the plate is whole: the hole takes
-/// nothing more, and the saved bend stays as it is.
+/// again as it is. A flange put now on the plate's rim x = 70 is whole: the hole takes nothing more,
+/// and the saved bend stays as it is. So for a hole through the plate, which comes out at that rim,
+/// and for one 12 deep from the notch's side, far from it.
 #[test]
 fn a_flange_in_a_saved_design_stays_drilled() {
     let flange = |x: f64| json!({"type": "edge", "edges": [[x, 30, 8]], "height": 11, "position": "inside"});
-    let plates = || {
-        let (whole, mut drilled) = (notched_plate(), notched_plate());
-        hole_along(&mut drilled, 0.0, 4.0, None);
-        [whole, drilled].map(|mut s| {
-            run(&mut s, "sheet.flange", flange(30.0));
-            s
-        })
-    };
-    let took = |[whole, drilled]: &[Session; 2]| exact_volume(whole) - exact_volume(drilled);
-    let now = took(&plates());
-    let mut old = plates().map(|s| Session::new(solidcraft_doc::Document::from_json(&saved_before(&s).to_string()).unwrap()));
-    let before = took(&old);
-    assert!(before > now + 20.0, "the saved bend is drilled: {before}, {now} now");
-    for s in &mut old {
-        let id = s.doc.features.last().unwrap().id;
-        run(s, "timeline.redefine", json!({"feature": id, "command": "sheet.flange", "params": flange(30.0)}));
+    for hole in [
+        json!({"position": [0, 26, 4], "direction": [1, 0, 0], "diameter": 4}),
+        json!({"position": [30, 26, 4], "direction": [-1, 0, 0], "diameter": 4, "depth": 12}),
+    ] {
+        let plates = || {
+            let (whole, mut drilled) = (notched_plate(), notched_plate());
+            run(&mut drilled, "solid.hole", hole.clone());
+            [whole, drilled].map(|mut s| {
+                run(&mut s, "sheet.flange", flange(30.0));
+                s
+            })
+        };
+        let took = |[whole, drilled]: &[Session; 2]| exact_volume(whole) - exact_volume(drilled);
+        let now = took(&plates());
+        let mut old = plates().map(|s| Session::new(solidcraft_doc::Document::from_json(&saved_before(&s).to_string()).unwrap()));
+        let before = took(&old);
+        assert!(before > now + 20.0, "{hole}: the saved bend is drilled: {before}, {now} now");
+        for s in &mut old {
+            let id = s.doc.features.last().unwrap().id;
+            run(s, "timeline.redefine", json!({"feature": id, "command": "sheet.flange", "params": flange(30.0)}));
+        }
+        assert!((took(&old) - before).abs() < 1e-6, "sent again: {}", took(&old));
+        for s in &mut old {
+            let mut other = flange(70.0);
+            other["position"] = json!("outside");
+            run(s, "sheet.flange", other);
+        }
+        assert!((took(&old) - before).abs() < 1e-3, "with another flange: {}", took(&old));
     }
-    assert!((took(&old) - before).abs() < 1e-6, "sent again: {}", took(&old));
-    for s in &mut old {
-        let mut other = flange(70.0);
-        other["position"] = json!("outside");
-        run(s, "sheet.flange", other);
-    }
-    assert!((took(&old) - before).abs() < 1e-3, "with another flange: {}", took(&old));
 }
 
 /// A bend set off 3 mm from the cut that parted a piece from the plate: the strip up to the bend is

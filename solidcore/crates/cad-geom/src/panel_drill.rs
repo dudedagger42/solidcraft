@@ -429,7 +429,8 @@ pub fn bore_left(
 /// What is left of a bore along a panel once bends are put on the panel: it is in the panel's own metal,
 /// and not in a bend that starts at a rim it comes out of. Its parts in order, none where a bend took
 /// all the metal it was in; the bore as it was where no bend starts within its width. An end past the
-/// panel with none of `starts` on that side stays: a bore runs on so in metal folded up before.
+/// panel stays, where none of `starts` is on the next rim on that side: a bore runs on so in metal
+/// folded up before.
 ///
 /// Lengths are along the bore: `bore` its two ends, the lower first; `metal` where its axis runs in the
 /// panel's material, `rims` the outline of that within the bore's width ([`stretches_in_band`]), and
@@ -489,9 +490,21 @@ pub fn bore_between_bends(
             vec![bore]
         };
     };
+    // Past the outer runs, only a bend on the facing rim of the run next to them takes anything: the
+    // bore may run on in metal folded up before, whatever is bent farther off.
+    let bend_facing_first = beside
+        .iter()
+        .rfind(|r| r.0 < first.0)
+        .and_then(bend_after)
+        .is_some();
+    let bend_facing_last = beside
+        .iter()
+        .find(|r| r.0 > last.0)
+        .and_then(bend_before)
+        .is_some();
     let mut parts = Vec::with_capacity(within.len());
     let mut from = match bend_before(first) {
-        None if !starts.iter().any(|s| s.from < first.0) => bore.0,
+        None if !bend_facing_first => bore.0,
         past => bore.0.max(first.0 - past.unwrap_or(hair)),
     };
     for (r, next) in within.iter().zip(within.iter().skip(1)) {
@@ -504,7 +517,7 @@ pub fn bore_between_bends(
         from = next.0 - before.unwrap_or(hair).min(half);
     }
     let to = match bend_after(last) {
-        None if !starts.iter().any(|s| s.to > last.1) => bore.1,
+        None if !bend_facing_last => bore.1,
         past => bore.1.min(last.1 + past.unwrap_or(hair)),
     };
     parts.push((from, to));
@@ -858,6 +871,10 @@ mod tests {
             vec![(0.0, 30.0 + HAIR), (40.0, 95.0)]
         );
         assert_eq!(cut((90.0, 95.0), &[at(0.0)]), vec![(90.0, 95.0)]);
+        // So does what was drilled in a bend on the gap's side, when the far rim of the other piece is
+        // bent later.
+        assert_eq!(cut((18.0, 36.0), &[at(70.0)]), vec![(18.0, 36.0)]);
+        assert_eq!(cut((34.0, 52.0), &[at(0.0)]), vec![(34.0, 52.0)]);
     }
 
     /// Two strips at a slant, their rims over 1 along the bore in its width: a bend on the first ends
