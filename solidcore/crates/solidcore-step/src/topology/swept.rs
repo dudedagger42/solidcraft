@@ -545,7 +545,7 @@ fn side_of_two(profile: &Curve, axis: &Axis1, ext: &Extent, tol: f64) -> Option<
         }
     }
     let side = best.normalized()?;
-    if told_apart(c, o, k, side, &ext.points) {
+    if told_apart(c, o, k, side, &ext.points) && side.len() < 0.5 {
         return None;
     }
     let against = trims.is_some_and(|(_, _, sense)| !sense);
