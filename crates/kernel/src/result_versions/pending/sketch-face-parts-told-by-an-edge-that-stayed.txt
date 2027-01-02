@@ -1,0 +1,1 @@
+sketch: a projected face in two parts beside a slot follows the slot however far it moves, each part told by an edge that stayed, where it kept its last outline with a warning (#40940)
