@@ -1398,7 +1398,7 @@ fn renumber_profiles(d: &mut Document, version: u32, applied: Option<&[String]>)
         solidcraft_sketch::profile_numbers_up_to_0_61
     } else if (1..=LAST_WITH_HAIRLINE_CAPS).contains(&version) {
         solidcraft_sketch::profile_numbers_up_to_0_79
-    } else if version <= LAST_MISSING_BESIDE_A_DOUBLED_SIDE && DESIGN.predates_change(version, applied, FOUND_BESIDE_A_DOUBLED_SIDE) {
+    } else if version == LAST_MISSING_BESIDE_A_DOUBLED_SIDE + 1 && DESIGN.predates_change(version, applied, FOUND_BESIDE_A_DOUBLED_SIDE) {
         solidcraft_sketch::profile_numbers_up_to_0_80
     } else {
         return;
