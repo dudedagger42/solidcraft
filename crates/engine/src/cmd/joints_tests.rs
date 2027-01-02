@@ -2902,11 +2902,12 @@ fn parallelogram() -> Session {
 
 /// #40912: a linkage driven close to its straight position, on either side of where it stands, comes
 /// back the way it went, in one drive or in several and in a motion study: the far wheel stands as
-/// the driven one does. It came back crossed, with no word of it.
+/// the driven one does. It came back crossed, with no word of it. By way of 85° it came back right
+/// before too (maxwxyz's control run on the issue).
 #[test]
 fn a_linkage_driven_close_to_straight_comes_back_in_the_form_it_had() {
-    for out in [85.0, 88.0, 89.0, 89.9, -88.0] {
-        for back in [vec![0.0], vec![out * 0.9, 0.0], vec![-out * 0.5]] {
+    for out in [85.0f64, 88.0, 89.0, 89.9, -88.0] {
+        for back in [vec![0.0], vec![out * 0.9, 0.0], vec![-out * 0.5], vec![85.0f64.copysign(out), 0.0]] {
             let mut s = parallelogram();
             for v in std::iter::once(out).chain(back.iter().copied()) {
                 let r = run(&mut s, "joint.drive", json!({"joint": "Crank", "value": v}));
@@ -2924,7 +2925,9 @@ fn a_linkage_driven_close_to_straight_comes_back_in_the_form_it_had() {
 }
 
 /// The same for a slider-crank whose crank and rod are equally long (25; the wrist pin at
-/// (40, 0), so straight at 90° less the crank's 36.87°): its slide comes back to where it was.
+/// (40, 0), so straight at 90° less the crank's 36.87°): its slide comes back to where it was. From
+/// 52° by way of 51° it still came back wrong, and by way of 51° and 50° right (maxwxyz's control
+/// runs on the issue).
 #[test]
 fn a_slider_crank_with_equal_arms_comes_back_in_the_form_it_had() {
     let mut s = Session::default();
@@ -2938,13 +2941,15 @@ fn a_slider_crank_with_equal_arms_comes_back_in_the_form_it_had() {
     pin(&mut s, "revolute", "Crank pin", "Crank", "Rod", p, Vec3::Z);
     pin(&mut s, "revolute", "Wrist pin", "Rod", "Piston", w, Vec3::Z);
     pin(&mut s, "slider", "Bore", "Ground", "Piston", w, Vec3::X);
-    for out in [50.0, 52.0, 53.0] {
-        for v in [out, 0.0] {
-            let r = run(&mut s, "joint.drive", json!({"joint": "Crank", "value": v}));
-            assert_eq!(r["conflicts"].as_array().map(Vec::len), Some(0), "{v}: {r}");
-            let x = 50.0 * (15.0f64.det_atan2(20.0) + v.to_radians()).det_cos();
-            let at = place(&s, "Piston", w);
-            assert!(at.dist(Vec3::new(x, 0.0, 0.0)) < 1e-4, "{out}, at {v}: the piston is at {at:?}, not at {x}");
+    for out in [50.0f64, 52.0, 53.0] {
+        for back in [vec![0.0], vec![51.0, 0.0], vec![51.0, 50.0, 0.0]] {
+            for v in std::iter::once(out).chain(back.iter().copied()) {
+                let r = run(&mut s, "joint.drive", json!({"joint": "Crank", "value": v}));
+                assert_eq!(r["conflicts"].as_array().map(Vec::len), Some(0), "{out} then {back:?}, at {v}: {r}");
+                let x = 50.0 * (15.0f64.det_atan2(20.0) + v.to_radians()).det_cos();
+                let at = place(&s, "Piston", w);
+                assert!(at.dist(Vec3::new(x, 0.0, 0.0)) < 1e-4, "{out} then {back:?}, at {v}: the piston is at {at:?}, not at {x}");
+            }
         }
     }
 }
