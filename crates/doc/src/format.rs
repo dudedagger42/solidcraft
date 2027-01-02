@@ -1447,7 +1447,7 @@ fn renumber_profiles(d: &mut Document, version: u32, applied: Option<&[String]>)
         })
         // Where the two lists agree every number stays. One past them can be right too: the sketch is counted
         // as it is stored, and can have more areas once it is solved again.
-        .filter(|(_, numbers)| !numbers.same())
+        .filter(|(_, numbers)| !numbers.now.is_empty())
         .collect();
     for (sketch, pick) in d.features.iter_mut().flat_map(|f| picks(&mut f.kind)) {
         if let Some(now) = numbers.get(&sketch) {
