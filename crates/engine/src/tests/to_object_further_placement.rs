@@ -107,6 +107,20 @@ fn a_rod_follows_the_moved_placement_it_was_picked_on() {
     }
 }
 
+/// Without the placement it was picked on, the rod stays as it is: it does not go over to another
+/// placement of the part when that one moves, by numbers or by the parameter.
+#[test]
+fn a_rod_stays_when_the_placement_it_was_picked_on_is_deleted() {
+    let mut s = rod(Place::ByNumbers, true);
+    run(&mut s, "occurrence.delete", json!({"occurrence": "Side:2"}));
+    reaches(&mut s, 40.0, "its placement deleted");
+    run(&mut s, "occurrence.move", json!({"occurrence": "Side:1", "translate": [20, 5, 0], "capture": true}));
+    reaches(&mut s, 40.0, "the other placement moved");
+    run(&mut s, "occurrence.move", json!({"occurrence": "Side:1", "translate": ["s", 0, 0], "capture": true}));
+    set_s(&mut s, 29.0);
+    reaches(&mut s, 40.0, "the other placement moved by the parameter");
+}
+
 /// A copy of the assembly ends on its own copy of the wall it was picked on, 20 further out than the
 /// first, and follows it.
 #[test]
