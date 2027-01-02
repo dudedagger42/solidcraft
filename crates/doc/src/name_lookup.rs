@@ -3101,7 +3101,8 @@ fn locate_face_with(st: &ModelState, name: &str, p: Vec3, round: bool) -> Option
             .or_else(|| numbered_rib_face(st, name, p, false))
             .or_else(|| only_face_of_numbered_feature(st, name, p))
             .or_else(|| recover_positional_face(st, name, p))
-            .or_else(|| face_of_combine(st, name, p)),
+            .or_else(|| face_of_combine(st, name, p))
+            .or_else(|| crate::split_since::face(st, name, p)),
         Err(Miss::Several) => None,
     }
 }
@@ -4469,6 +4470,8 @@ fn split_face_piece(st: &ModelState, name: &str, p: Vec3) -> Option<FaceHit> {
 /// split into two or more pieces on `body`) that `p` lies on, else the nearest of them when they
 /// are flat and on one plane; the face and the point on it. A joint on a linked part's face that a
 /// cut in that part splits stands on the piece holding its origin, or on the face's plane (#32313).
+/// On a round wall cut along its axis, where the cut took the point, it stands on the nearest piece
+/// ([`one_round_wall`]).
 pub(crate) fn split_face_piece_on(body: &ModelBody, name: &str, p: Vec3) -> Option<(usize, Vec3)> {
     if !p.is_finite() {
         return None;
@@ -4477,7 +4480,31 @@ pub(crate) fn split_face_piece_on(body: &ModelBody, name: &str, p: Vec3) -> Opti
     if pieces.is_empty() {
         return None;
     }
-    piece_for_point(body, pieces, p).map(|(face, point, _)| (face, point))
+    if let Some((face, point, _)) = piece_for_point(body, pieces.clone(), p) {
+        return Some((face, point));
+    }
+    if !one_round_wall(body, &pieces) {
+        return None;
+    }
+    let face = nearest_piece(body, &pieces, p)?;
+    let point = body.body.closest_to_point(&[face], &[], p.into()).ok().flatten()?.to.into();
+    Some((face, point))
+}
+
+/// Whether `pieces` (faces of `b`) are one cylinder cut along its axis (a keyway, a slot): of one
+/// radius, all between the same two ends. Any of them then gives the same axis and the same ends.
+/// Pieces of a wall a groove runs round end at other heights, so none of them stands for the others.
+fn one_round_wall(b: &ModelBody, pieces: &[usize]) -> bool {
+    let tolerance = (b.body.size() * 1e-9).max(1e-6);
+    let wall = |&face: &usize| {
+        let c = solidcraft_kernel::cylinder_between_rims(&b.body, face)?;
+        Some((c.axis_point + c.axis * c.start, c.axis_point + c.axis * c.end, c.radius))
+    };
+    let Some((start, end, radius)) = pieces.first().and_then(wall) else { return false };
+    let near = |p: Vec3, q: Vec3| p.dist(q) <= tolerance;
+    pieces.iter().all(|face| {
+        wall(face).is_some_and(|(s, e, r)| (r - radius).abs() <= tolerance && ((near(s, start) && near(e, end)) || (near(s, end) && near(e, start))))
+    })
 }
 
 /// The faces of `body` that are pieces of the face named `name` (the whole face's name), when
@@ -6894,7 +6921,7 @@ mod tests {
         let bodies = [ModelBody::new("Block".into(), block, 1), ModelBody::new("Pin".into(), pin, 2)];
         let doc = crate::Document::new("Block and pin");
         for order in [[0, 1], [1, 0]] {
-            let st = ModelState::default().with_bodies(order.map(|i| bodies[i].clone()).into());
+            let st = ModelState::default().with_bodies(Vec::from(order.map(|i| bodies[i].clone())));
             let pick = GeoRef::Face { at: Vec3::new(40.01, 20.0, 5.0), name: None, body: None };
             let (origin, _) = measured_axis(&doc, &st, &pick).unwrap();
             assert!((origin.x - 45.01).abs() < 1e-9 && (origin.y - 20.0).abs() < 1e-9, "{order:?}: {origin}");
