@@ -7389,6 +7389,55 @@ impl SurfaceSheet {
         Ok(out)
     }
 
+    /// Ends the bores where the bends that came after `before`, its joints from `first` on, start on
+    /// their panels: a bend put on the side of a notch that an older hole crosses is whole, and so is
+    /// what it takes of the panel (#46514). See [`cad_geom::panel_drill::bore_between_bends`].
+    pub(crate) fn end_bores_at_bends(&mut self, before: &Self, first: usize) {
+        if self.bores.is_empty() {
+            return;
+        }
+        // A sheet that doesn't lay out isn't built either, and that says why.
+        let Ok(dev) = self.develop() else { return };
+        let Ok(pieces) = crate::sheet_surface::pieces(&dev, &[], &[], &mut FlatWork::new()) else { return };
+        let hair = self.thickness * 1e-2;
+        for i in self.bores.iter().map(|b| b.panel).collect::<BTreeSet<_>>() {
+            let starts: Vec<Seg2> = self
+                .bend_lines(i, first)
+                .filter_map(|(line, setback)| cad_geom::panel_drill::bend_start(line, setback))
+                .map(|[a, b]| Seg2::Line { a, b })
+                .collect();
+            let Some(back) = dev.placements.get(i).copied().flatten().map(|at| at.inverse()) else { continue };
+            if starts.is_empty() || before.sheet.panels.len() <= i {
+                continue;
+            }
+            // The panel's metal as the bends leave it. What it has past its old metal, up to a bend
+            // set off from the edge, is new too.
+            let on = |k: &Piece| matches!(k, Piece::Panel(p) | Piece::Tab(_, p) if *p == i);
+            let mut own: Vec<Region2> = pieces.geometry.iter().filter(|(k, _)| on(k)).map(|(_, r)| back.region(r)).collect();
+            let was = before.metal_of(i);
+            if let Ok(added) = solidcraft_kernel::planar_regions_boolean(&own, &was, solidcraft_kernel::BoolOp::Cut, 1e-7)
+                && added.iter().map(Region2::area).sum::<f64>() > 1e-9
+            {
+                self.end_bores_at(i, &was, &added);
+            }
+            own.extend(self.loose.iter().filter(|l| l.panel == i).map(|l| l.region.clone()));
+            let mut bores = Vec::with_capacity(self.bores.len());
+            for b in &self.bores {
+                if b.panel != i {
+                    bores.push(b.clone());
+                    continue;
+                }
+                let (metal, rims) = b.runs_in(&own, hair);
+                let (p, u) = (Vec2::new(b.base.x, b.base.y), Vec2::new(b.axis.x, b.axis.y));
+                let half = b.radius - cad_geom::panel_drill::SIDE_SLACK;
+                let starts = cad_geom::panel_drill::stretches_in_band(&starts, p, u, half, hair * 0.25);
+                let run = (b.height.min(0.0), b.height.max(0.0));
+                bores.extend(b.parts(run, cad_geom::panel_drill::bore_between_bends(run, &metal, &rims, &starts, hair)));
+            }
+            self.bores = bores;
+        }
+    }
+
     /// Cut each bore in its panel's frame, keeping the body's face parts and identifying new
     /// faces by the exact cut history and the drill that made them. A bore is its panel's alone:
     /// where it runs out past a slanted rim that a bend was put on later, the bend stays whole
@@ -7441,15 +7490,69 @@ impl SurfaceSheet {
         Ok((body, names))
     }
 
+    /// The metal of panel `i`, in its chart: its outline, what an overlap at a corner runs on past it,
+    /// and the pieces that cuts parted from it. A bore of the panel runs in all of it (#46487).
+    pub(crate) fn metal_of(&self, i: usize) -> Vec<Region2> {
+        let Some(panel) = self.sheet.panels.get(i) else { return Vec::new() };
+        let outline = std::slice::from_ref(&panel.region);
+        let past = || {
+            let dev = self.develop().ok()?;
+            let back = dev.placements.get(i).copied().flatten()?.inverse();
+            let pieces = crate::sheet_surface::pieces(&dev, &[], &[], &mut FlatWork::new()).ok()?;
+            let on = |k: &Piece| matches!(k, Piece::Panel(p) | Piece::Tab(_, p) if *p == i);
+            let own: Vec<Region2> = pieces.geometry.iter().filter(|(k, _)| on(k)).map(|(_, r)| back.region(r)).collect();
+            let more = solidcraft_kernel::planar_regions_boolean(&own, outline, solidcraft_kernel::BoolOp::Cut, 1e-7).ok()?;
+            // The outline as it is, where nothing runs past it.
+            if more.iter().map(Region2::area).sum::<f64>() <= 1e-6 {
+                return None;
+            }
+            solidcraft_kernel::planar_regions_boolean(&own, outline, solidcraft_kernel::BoolOp::Union, 1e-7).ok()
+        };
+        let mut metal = past().unwrap_or_else(|| outline.to_vec());
+        metal.extend(self.loose.iter().filter(|l| l.panel == i).map(|l| l.region.clone()));
+        metal
+    }
+
+    /// Ends the bores of panel `i` where metal added to it starts, as what is put into a notch after a
+    /// hole was drilled across it is whole (#46487). `before` is the panel's material without it and
+    /// `added` what it adds, both in the panel's chart. False, and no bore changed, where no bores say
+    /// what the holes then are (see [`cad_geom::panel_drill::bore_left`]).
+    pub(crate) fn end_bores_at(&mut self, i: usize, before: &[Region2], added: &[Region2]) -> bool {
+        let hair = self.thickness * 1e-2;
+        let mut bores = Vec::with_capacity(self.bores.len());
+        for b in &self.bores {
+            if b.panel != i {
+                bores.push(b.clone());
+                continue;
+            }
+            let ((metal, rims), (more, more_rims)) = (b.runs_in(before, hair), b.runs_in(added, hair));
+            let run = (b.height.min(0.0), b.height.max(0.0));
+            let Some(left) = cad_geom::panel_drill::bore_left(run, &metal, &rims, &more, &more_rims, hair) else { return false };
+            bores.extend(b.parts(run, left));
+        }
+        self.bores = bores;
+        true
+    }
+
     /// The ground past the slanted rims bore `b` runs out of that bends on its panel take up, in
     /// the panel's chart (see [`cad_geom::panel_drill::ground_past_rim`]).
     fn ground_of_bends(&self, b: &crate::sheet::SheetBore) -> Vec<[Vec2; 4]> {
         let hair = self.thickness * 1e-2;
+        self.bend_lines(b.panel, 0)
+            .filter_map(|(line, setback)| cad_geom::panel_drill::ground_past_rim(b.base, b.axis, b.height, b.radius, line, setback, hair))
+            .collect()
+    }
+
+    /// The line of each bend on panel `i`, of the joints from `first` on, in the panel's chart with its
+    /// material on the left, and how far before the line the bend starts.
+    fn bend_lines(&self, i: usize, first: usize) -> impl Iterator<Item = ([Vec2; 2], f64)> {
+        let thickness = self.sheet.thickness;
         self.sheet
             .joints
             .iter()
-            .filter_map(|j| match &j.kind {
-                JointKind::Bend(bend) => Some((j, bend.length, bend.setback(self.sheet.thickness))),
+            .skip(first)
+            .filter_map(move |j| match &j.kind {
+                JointKind::Bend(bend) => Some((j, bend.length, bend.setback(thickness))),
                 JointKind::Seam | JointKind::Rip(_) => None,
             })
             // The material of the joint's `a` panel lies on the left of its anchor, that of its `b`
@@ -7459,9 +7562,8 @@ impl SurfaceSheet {
                 let [b0, b1] = ends(&j.b);
                 [(j.a.panel, ends(&j.a), setback), (j.b.panel, [b1, b0], setback)]
             })
-            .filter(|(panel, ..)| *panel == b.panel)
-            .filter_map(|(_, line, setback)| cad_geom::panel_drill::ground_past_rim(b.base, b.axis, b.height, b.radius, line, setback, hair))
-            .collect()
+            .filter(move |(panel, ..)| *panel == i)
+            .map(|(_, line, setback)| (line, setback))
     }
 
     /// `body` with the sheet's recesses cut from it, each from its panel where `frames` put it.

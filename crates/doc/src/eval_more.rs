@@ -4187,7 +4187,13 @@ impl<'a> SheetFront<'a> {
     }
 
     /// The sheet put back among the model's, and built again.
-    fn build(self, st: &mut ModelState) -> Result<()> {
+    fn build(mut self, st: &mut ModelState) -> Result<()> {
+        // The metal a flange or a hem brings is in no hole drilled before it. A fold or a jog bends
+        // what the sheet has, its holes too.
+        let bends = |f: &Feature| matches!(f.kind, FeatureKind::SheetFold { .. } | FeatureKind::SheetJog { .. });
+        if let Some(before) = st.surface_sheets.get(self.at).filter(|_| !self.doc.feature(self.feature).is_some_and(bends)) {
+            self.sheet.end_bores_at_bends(before, self.joints);
+        }
         if !st.surface_sheets.set(self.at, self.sheet) {
             return Err(DocError::Invalid("sheet".into()));
         }
@@ -5959,6 +5965,17 @@ pub(super) fn surface_sheet_join(
                 return Ok(Vec::new());
             };
             out.set_panel_region(p, one, origins)?;
+            // A hole drilled along the panel before is in none of what is joined. Where the sheet can't
+            // say what is left of the hole, the body is joined as it is.
+            if out.bores.iter().any(|b| b.panel == p) {
+                let before = sk.metal_of(p);
+                let Ok(added) = kernel::planar_regions_boolean(std::slice::from_ref(&mapped), &before, kernel::BoolOp::Cut, 1e-7) else {
+                    return Ok(Vec::new());
+                };
+                if !out.end_bores_at(p, &before, &added) {
+                    return Ok(Vec::new());
+                }
+            }
             placed += 1;
         }
         if placed == 0 {
