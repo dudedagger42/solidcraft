@@ -2397,7 +2397,7 @@ pub fn construction_planes(s: &Session) -> Vec<(u64, String, Plane)> {
 
 /// [`construction_planes`] where the view shows their part, for drawing, picking and measuring.
 pub fn viewed_planes(s: &Session) -> Vec<(u64, String, Plane)> {
-    planes_of(constructs(s, |component| s.viewed_component_transform(component)))
+    planes_of(constructs(s, |component| s.shown_component_transform(component)))
 }
 
 fn planes_of(constructs: Vec<Construct>) -> Vec<(u64, String, Plane)> {
@@ -2475,7 +2475,7 @@ pub fn construction_axes(s: &Session) -> Vec<(u64, String, Vec3, Vec3)> {
 
 /// [`construction_axes`] where the view shows their part, for drawing, picking and measuring.
 pub fn viewed_axes(s: &Session) -> Vec<(u64, String, Vec3, Vec3)> {
-    axes_of(constructs(s, |component| s.viewed_component_transform(component)))
+    axes_of(constructs(s, |component| s.shown_component_transform(component)))
 }
 
 fn axes_of(constructs: Vec<Construct>) -> Vec<(u64, String, Vec3, Vec3)> {
@@ -2496,7 +2496,7 @@ pub fn construction_points(s: &Session) -> Vec<(u64, String, Vec3)> {
 
 /// [`construction_points`] where the view shows their part, for drawing, picking and measuring.
 pub fn viewed_points(s: &Session) -> Vec<(u64, String, Vec3)> {
-    points_of(constructs(s, |component| s.viewed_component_transform(component)))
+    points_of(constructs(s, |component| s.shown_component_transform(component)))
 }
 
 fn points_of(constructs: Vec<Construct>) -> Vec<(u64, String, Vec3)> {
