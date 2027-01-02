@@ -17691,10 +17691,13 @@ fn geo_sel(s: &Session, g: &solidcraft_engine::doc::construct::GeoRef) -> Option
 
 /// Input `index` of a reopened plane keeps `reference`, its saved face or plane placed in the world
 /// as the command reads it, until another is picked (#44890): found again from its point, it could be
-/// another part's face. The pick only shows it, and is left out where none is found.
+/// another part's face. The pick only shows it, and is left out where none is found. Sent with
+/// `saved`: it is where the design has it, and not picked where a part is shown that was moved without
+/// capturing that.
 fn keep_saved_plane_pick(s: &Session, d: &mut Dialog, index: usize, reference: &solidcraft_engine::doc::construct::GeoRef) {
     let Some(key) = stored_input_reference_key(d, index) else { return };
-    let Ok(saved) = serde_json::to_value(reference) else { return };
+    let Ok(mut saved) = serde_json::to_value(reference) else { return };
+    saved["saved"] = json!(true);
     let _world = WorldRefill::start();
     if let Some(input) = d.inputs.get_mut(index) {
         input.items = geo_sel(s, reference).into_iter().collect();
@@ -17703,7 +17706,8 @@ fn keep_saved_plane_pick(s: &Session, d: &mut Dialog, index: usize, reference: &
 }
 
 /// Where a Tangent Plane of `component` touches its two cylinders now, in that component's frame, the
-/// other components' bodies where they stand from there. `None` where it does not touch two.
+/// other components' bodies where the design has them from there, as the plane is built. `None` where
+/// it does not touch two.
 fn touching_now(
     s: &Session,
     component: u64,
@@ -17716,13 +17720,11 @@ fn touching_now(
             solidcraft_engine::doc::construct::two_cylinder_tangent(state, (face, at), reference, sides)?;
         Some((on_face, on_reference))
     };
+    let model = s.model.state();
     if component == 0 {
-        let world = s.world_state().ok()?;
-        return touching(&world);
+        return touching(&solidcraft_engine::doc::world_state_as_designed(&s.doc, &model).ok()?);
     }
-    let (doc, model) = (s.placed_document(), s.model.state());
-    let seen = solidcraft_engine::doc::state_in_frame_at(&doc, &model, component, feature_frame(s, component)).ok()?;
-    touching(&seen)
+    touching(&*solidcraft_engine::doc::state_in_frame(&s.doc, &model, component).ok()?)
 }
 
 /// Parting Draft's picked plane (`inputs`' first pick) as its command takes it; `None` with

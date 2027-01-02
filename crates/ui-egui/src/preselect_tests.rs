@@ -12162,6 +12162,63 @@ fn a_tangent_plane_on_two_cylinders_of_another_part_keeps_its_side_when_edited()
     }
 }
 
+/// #44890: OK without a change leaves a Tangent Plane where it is after the part it touches was moved,
+/// whether the move is captured or not, every time: on one shaft, on two rollers of one part, and on two
+/// rollers of two parts, one of them moved. So in the root and in a component left at the origin.
+#[test]
+fn a_tangent_plane_stays_when_edited_after_its_part_moved_captured_or_not() {
+    let cylinder = |x: i32, diameter: i32, height: i32| json!({"command":"solid.cylinder","params":{"base":[x,0,0],"diameter":diameter,"height":height,"operation":"new"}});
+    let part = |name: &str| json!({"command":"component.create","params":{"name":name,"grounded":false}});
+    let active = |name: &str| json!({"command":"component.activate","params":{"component":name}});
+    let shaft = json!({"face":{"face":[10,0,50]},"name":"Edited"});
+    let rollers = json!({"face":{"face":[0,10,10]},"reference":{"face":[30,4,10]},"name":"Edited"});
+    let cases = [
+        (vec![part("Moved"), cylinder(0, 20, 100)], &shaft, json!({"translate":[0,0,0],"axis":[0,0,1],"angle":"90 deg"})),
+        (vec![part("Moved"), cylinder(0, 20, 100)], &shaft, json!({"translate":[0,0,10]})),
+        (vec![part("Moved"), cylinder(0, 20, 20), cylinder(30, 8, 20)], &rollers, json!({"translate":[0,-300,0]})),
+        (vec![part("Big"), cylinder(0, 20, 20), active("root"), part("Moved"), cylinder(30, 8, 20)], &rollers, json!({"translate":[-60,0,0]})),
+    ];
+    let mut failed = Vec::new();
+    for (made, params, to) in cases {
+        for own in ["root", "Plate"] {
+            for captured in [false, true] {
+                let mut steps = made.clone();
+                steps.push(active("root"));
+                if own == "Plate" {
+                    steps.push(part("Plate"));
+                }
+                steps.push(json!({"command":"construct.plane.tangent","params":params}));
+                steps.push(active("root"));
+                let mut to = to.clone();
+                to["occurrence"] = json!("Moved:1");
+                to["capture"] = json!(false);
+                steps.push(json!({"command":"occurrence.move","params":to}));
+                if captured {
+                    steps.push(json!({"command":"component.capture_position","params":{"timeline":false}}));
+                }
+                steps.push(active(own));
+                let mut app = app_with(serde_json::Value::Array(steps));
+                let id = app.session.doc.find_feature("Edited").unwrap().id;
+                let shown = |app: &crate::SolveApp| {
+                    let planes = solidcraft_engine::view::construction_planes(&app.session);
+                    planes.into_iter().find(|(f, ..)| *f == id).map(|(_, _, p)| (p.origin, p.normal())).unwrap()
+                };
+                let before = shown(&app);
+                for time in 1..=2 {
+                    let d = crate::dialogs::for_feature(&app, id, None).unwrap();
+                    let (redefine, params) = crate::dialogs::apply_commands(&app, &d).unwrap().remove(0);
+                    app.session.execute(&redefine, &params).unwrap();
+                    let after = shown(&app);
+                    if before.0.dist(after.0) > 1e-6 || before.1.dist(after.1) > 1e-6 {
+                        failed.push(format!("{own}, {to}, captured {captured}, OK {time}: {before:?} -> {after:?}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
 /// #44890: so does one of the root on two cylinders of a part that was moved after it was made.
 #[test]
 fn a_root_tangent_plane_keeps_its_side_when_edited_after_its_cylinders_part_moved() {
