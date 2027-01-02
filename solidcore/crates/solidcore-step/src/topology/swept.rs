@@ -36,11 +36,6 @@ const MARGIN: f64 = 0.1;
 const HYPERBOLA_STEP: f64 = 1.0;
 /// Most hyperbola pieces.
 const MAX_PIECES: usize = 64;
-/// Parameters a profile without a range of its own is tried at for the side of the axis it is on.
-const PROBES: [f64; 8] = [-1.0, 0.0, 0.5, 1.0, 2.0, 3.0, 4.0, 5.0];
-/// Angle (rad) by which the written ends of a trimmed profile may miss the axis they are meant on:
-/// 3.1416 for π, or a point given to a few digits.
-const ROUNDED_ANGLE: f64 = 1e-3;
 /// Samples when looking for where a revolved profile meets its axis.
 const AXIS_SAMPLES: usize = 128;
 
@@ -349,15 +344,14 @@ fn is_closed(c: &Curve) -> bool {
 
 /// SURFACE_OF_REVOLUTION: the profile turned about the axis, u the angle and v the profile's
 /// parameter (`forward: false`), so the natural normal is ∂S/∂angle × ∂S/∂profile, STEP's.
-fn revolution(profile: &Curve, axis: &Axis1, ext: &Extent, tol: f64) -> R<BSurface> {
-    revolution_of(profile, axis, ext, side_of_two(profile, axis, tol), None)
+fn revolution(profile: &Curve, axis: &Axis1, ext: &Extent) -> R<BSurface> {
+    revolution_of(profile, axis, ext, None)
 }
 
 /// [`revolution`] of a profile whose distance from the axis is known: `tube` is a torus's
 /// major and minor radius where the profile is its tube's circle ([`torus_revolved`]), the
-/// circle's centre from the axis and its radius as the file gives them. `side` is the side of the
-/// axis the profile is taken on where that is known beforehand ([`side_of_two`]).
-fn revolution_of(profile: &Curve, axis: &Axis1, ext: &Extent, side: Option<Vec3>, tube: Option<(f64, f64)>) -> R<BSurface> {
+/// circle's centre from the axis and its radius as the file gives them.
+fn revolution_of(profile: &Curve, axis: &Axis1, ext: &Extent, tube: Option<(f64, f64)>) -> R<BSurface> {
     let c = basis(profile)?;
     let (o, k) = (v3(axis.origin), v3(axis.direction));
     let k = k.normalized().ok_or("a revolution about no direction")?;
@@ -377,7 +371,7 @@ fn revolution_of(profile: &Curve, axis: &Axis1, ext: &Extent, side: Option<Vec3>
             // across the axis covers the surface twice, once each way round).
             let probes = match trimmed_middle(profile) {
                 Some(t) => vec![t],
-                None => PROBES.to_vec(),
+                None => vec![-1.0, 0.0, 0.5, 1.0, 2.0, 3.0, 4.0, 5.0],
             };
             for t in probes {
                 if let Some(r) = probe(t).map(radial)
@@ -406,10 +400,9 @@ fn revolution_of(profile: &Curve, axis: &Axis1, ext: &Extent, side: Option<Vec3>
             let ts: Vec<f64> = ext.points.iter().filter_map(|q| param(*q)).collect();
             let seam: Vec<f64> = ext.seam.iter().filter_map(|q| param(*q)).collect();
             let walks: Vec<Vec<f64>> = ext.walks.iter().map(|w| w.iter().filter_map(|q| param(*q)).collect()).collect();
-            // The profile's side of the axis where the face is. A profile that is its own mirror
-            // image in the axis has a point there on both sides, so its points don't say it.
+            // The profile's side of the axis where the face is.
             let mid = ts.get(ts.len() / 2).copied().ok_or("a face without boundary points")?;
-            let e = side.or_else(|| probe(mid).map(radial).and_then(|r| r.normalized())).unwrap_or(e);
+            let e = probe(mid).map(radial).and_then(|r| r.normalized()).unwrap_or(e);
             // A trimmed profile is the file's range of its basis exactly; otherwise the face's
             // reach along it.
             let s = match trimmed_range(profile) {
@@ -469,78 +462,7 @@ fn torus_revolved(position: &Placement, major: f64, minor: f64, ext: &Extent) ->
         },
         radius: minor,
     };
-    revolution_of(&circle, &Axis1 { origin: position.origin, direction: position.axis }, ext, None, Some((major, minor)))
-}
-
-/// The side of the axis, as a direction square to it, on which to take a circle or ellipse that is
-/// its own mirror image in the axis (its centre on it, and for an ellipse one of its own axes along
-/// it), to within half of `tol`. Turned, such a profile covers the surface twice, with its normal
-/// out on one side and in on the other. A point of the face is on both sides, and the nearer one is
-/// only rounding, which turned some faces over into the rest of their surface (#46765).
-///
-/// A profile trimmed to one side is on that side. For a whole one the file doesn't say: it is taken
-/// on the side of its point farthest from the axis among [`PROBES`]. That is the side of its
-/// parameter 0 where its first half axis is square to the axis, and the half from π to 2π where that
-/// lies along it. A profile trimmed against its direction (sense `.F.`) has its normal the other way
-/// round, which is what the same surface has on the other side: it is taken there.
-/// `None` for any other profile, and for one trimmed to parts of both sides.
-fn side_of_two(profile: &Curve, axis: &Axis1, tol: f64) -> Option<Vec3> {
-    let (c, trims) = match profile {
-        Curve::Trimmed { basis, trim_1, trim_2, sense, .. } => (&**basis, Some((trim_1, trim_2, *sense))),
-        c => (c, None),
-    };
-    let least = match c {
-        Curve::Circle { radius, .. } => *radius,
-        Curve::Ellipse { semi_axis_1, semi_axis_2, .. } => semi_axis_1.min(*semi_axis_2),
-        _ => return None,
-    };
-    let (o, k) = (v3(axis.origin), v3(axis.direction).normalized()?);
-    let radial = |t: f64| {
-        let d = v3(c.point(t)?) - o;
-        Some(d - k * d.dot(k))
-    };
-    // Capped, so that a coarse file tolerance takes no circle beside the axis for one on it: closely
-    // for a whole one, where the face's points do tell the sides apart as soon as it is beside it.
-    let limit = tol.min(least * if trims.is_some() { 1e-3 } else { 1e-6 });
-    for i in 0..8_u8 {
-        let t = 0.3 + f64::from(i) * 0.25 * PI;
-        let mirrored = v3(c.point(t)?) - radial(t)? * 2.0;
-        if !(v3(c.point(planar_param(c, mirrored)?)?).dist(mirrored) <= limit) {
-            return None;
-        }
-    }
-    if let Some((trim_1, trim_2, sense)) = trims {
-        let param = |t: &[crate::geom::Trim]| {
-            let given = t.iter().find_map(|x| match x {
-                crate::geom::Trim::Parameter(p) => Some(*p),
-                crate::geom::Trim::Point(_) => None,
-            });
-            given.or_else(|| {
-                t.iter().find_map(|x| match x {
-                    crate::geom::Trim::Point(p) => planar_param(c, v3(*p)),
-                    crate::geom::Trim::Parameter(_) => None,
-                })
-            })
-        };
-        let (a, b) = (param(trim_1)?, param(trim_2)?);
-        let (from, turn) = if sense { (a, (b - a).rem_euclid(TAU)) } else { (b, (a - b).rem_euclid(TAU)) };
-        // Ends that meet, to the digits a file gives them in, go once round: the whole profile.
-        if turn > ROUNDED_ANGLE && TAU - turn > ROUNDED_ANGLE {
-            let middle = radial(from + 0.5 * turn)?;
-            let side = middle.normalized().filter(|_| middle.len() > limit)?;
-            let reach = -ROUNDED_ANGLE * middle.len() - limit;
-            let one_side = radial(from)?.dot(side) >= reach && radial(from + turn)?.dot(side) >= reach;
-            return one_side.then_some(if sense { side } else { side * -1.0 });
-        }
-    }
-    let mut best = Vec3::new(0.0, 0.0, 0.0);
-    for r in PROBES.into_iter().filter_map(radial) {
-        if r.len() > best.len() {
-            best = r;
-        }
-    }
-    let against = trims.is_some_and(|(_, _, sense)| !sense);
-    best.normalized().map(|side| if against { side * -1.0 } else { side })
+    revolution_of(&circle, &Axis1 { origin: position.origin, direction: position.axis }, ext, Some((major, minor)))
 }
 
 /// The arc of a circle or ellipse profile on the positive side of the plane through the axis
@@ -1839,7 +1761,7 @@ fn map_surface_in(
             *reversed ^= *u_sense != *v_sense;
             b
         }
-        Surface::Revolution { profile, axis } => revolution(profile, axis, ext, tol)?,
+        Surface::Revolution { profile, axis } => revolution(profile, axis, ext)?,
         Surface::Extrusion { profile, direction, magnitude } => extrusion(profile, *direction, *magnitude, ext, tol)?,
         Surface::Offset { basis, distance, .. } => {
             // Along STEP's normal: the record's, or its opposite. If a rational B-spline basis
