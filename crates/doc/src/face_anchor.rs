@@ -2278,6 +2278,8 @@ pub struct PlacementCopy<'a> {
     pub features: &'a std::collections::BTreeMap<u64, u64>,
     pub components: &'a std::collections::BTreeMap<u64, u64>,
     pub bodies: &'a std::collections::BTreeMap<String, String>,
+    /// The part's first placement is the one that goes: what names no placement is read there.
+    pub first: bool,
 }
 
 impl PlacementCopy<'_> {
@@ -2292,6 +2294,35 @@ impl PlacementCopy<'_> {
 
     fn body(&self, name: &str) -> Result<String> {
         self.bodies.get(name).cloned().ok_or_else(|| DocError::Invalid(format!("the copy has no body for `{name}`")))
+    }
+
+    /// Moves `link` onto the copy when it reads the placement; `outline`: it can be the outline of a
+    /// face of the copy that its sketch lies on. Returns whether it did. Refused, it stays as it was.
+    fn link(&self, link: &mut solidcraft_sketch::Link, outline: bool) -> Result<bool> {
+        let named = match &link.placement {
+            Some(placement) => self.holds(&placement.source)?,
+            None => link.auto_face && outline,
+        };
+        // Made while the part was placed once, a link names no placement: it reads the first one.
+        if !named && !(self.first && link.placement.is_none()) {
+            return Ok(false);
+        }
+        if named {
+            for body in link.source.bodies() {
+                self.body(body)?;
+            }
+        }
+        let mut moved = link.clone();
+        crate::clipboard::link_onto_copy(&mut moved, self.features, self.bodies)?;
+        if !named && moved.source == link.source {
+            // It reads nothing of the part.
+            return Ok(false);
+        }
+        if let Some(placement) = &mut moved.placement {
+            placement.source = vec![self.now];
+        }
+        *link = moved;
+        Ok(true)
     }
 }
 
@@ -2325,22 +2356,13 @@ impl Feature {
             FeatureKind::Sketch { plane, sketch } => {
                 let on_copy = plane_face_anchor(plane).is_some_and(|anchor| anchor.path == [copy.now]);
                 for link in &mut sketch.links {
-                    let from = match &link.placement {
-                        Some(placement) => copy.holds(&placement.source)?,
-                        // The outline of the face the sketch lies on.
-                        None => link.auto_face && on_copy,
-                    };
-                    if !from {
-                        continue;
+                    // A frozen link keeps its curves and isn't read: it goes along where it can, and
+                    // alone it is no reason to change or refuse anything.
+                    match copy.link(link, on_copy) {
+                        Ok(moved) => followed |= moved && !link.frozen,
+                        Err(_) if link.frozen => {}
+                        Err(e) => return Err(e),
                     }
-                    for body in link.source.bodies() {
-                        copy.body(body)?;
-                    }
-                    crate::clipboard::link_onto_copy(link, copy.features, copy.bodies)?;
-                    if let Some(placement) = &mut link.placement {
-                        placement.source = vec![copy.now];
-                    }
-                    followed = true;
                 }
             }
             FeatureKind::Pattern { bodies, placements, .. } | FeatureKind::Mirror { bodies, placements, .. } => {
