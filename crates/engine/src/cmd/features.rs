@@ -5829,9 +5829,10 @@ fn combine_placements(s: &Session) -> Vec<(u64, Vec<u64>, solidcraft_doc::Mat)> 
 /// Before placement `was` of a part goes, its copy standing at `now`: every feature outside the part
 /// that lies on that placement and is a sketch or a plane made from one of its faces goes over to the
 /// copy (#46438). Each copied feature then stands right behind its original, up to the last of them, so
-/// each finds the copy as it found the part. `made`: the features the copy was given; `worked`: those that worked before. Refused, saying which, when one that worked can't go
-/// over: anything else made on the placement, and in an edit of a combine everything, as the features
-/// after it aren't built then. Returns whether any went over.
+/// each finds the copy as it found the part. `made`: the features the copy was given; `worked`: those
+/// that worked before. Refused, saying which, when one that worked can't go over: anything else made on
+/// the placement, and in an edit of a combine everything, as the features after it aren't built then.
+/// Returns whether any went over.
 fn follow_to_copy(
     s: &mut Session,
     cmd: &str,
@@ -5921,7 +5922,6 @@ fn follow_to_copy(
 /// can read the part without naming a placement, and would jump to the next one while the feature's
 /// projections go to the copy.
 fn stays_in_place(doc: &solidcraft_doc::Document, kind: &FeatureKind, maps: &solidcraft_doc::config::ConfigCloneMaps) -> bool {
-    use solidcraft_doc::PlaneRef;
     let (FeatureKind::Sketch { plane, .. } | FeatureKind::ConstructionPlane { plane }) = kind else { return false };
     let mut plane = plane;
     for _ in 0..64 {
