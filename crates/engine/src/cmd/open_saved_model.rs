@@ -3707,6 +3707,8 @@ fn keep_body(
             f.component = frozen.component;
             if *id == base {
                 f.body_names = vec![body.name.clone()];
+                // The body as it was saved: no face of it is left out (#45615).
+                f.narrow_parts_left_out = false;
             }
         }
     }

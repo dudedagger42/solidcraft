@@ -40,11 +40,14 @@ pub struct StepReadMode {
     /// A circle or ellipse turned about a line through its middle is on the side of the line the file
     /// gives, rather than on the one rounding picks as before #46765.
     pub turned_conics_on_written_side: bool,
+    /// A face, or a neck or tail of one, narrower than what the check takes its edges for is left out
+    /// of a solid the check refuses for it, rather than kept as before #45615.
+    pub narrow_parts_left_out: bool,
 }
 
 impl Default for StepReadMode {
     fn default() -> Self {
-        Self { closed_surface_models: true, complex_unit_factors: true, turned_conics_on_written_side: true }
+        Self { closed_surface_models: true, complex_unit_factors: true, turned_conics_on_written_side: true, narrow_parts_left_out: true }
     }
 }
 

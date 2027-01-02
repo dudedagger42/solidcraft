@@ -126,11 +126,17 @@ fn flawed_records(s: &Session, body: &ModelBody) -> Option<FrozenPayload> {
     (imp.bodies.len() == 1).then_some(FrozenPayload::Records(records))
 }
 
+/// The STEP text of a frozen body, read as the base feature that holds it reads it: with every face.
+fn read_frozen(step: &str) -> solidcraft_kernel::Result<std::sync::Arc<solidcraft_kernel::StepImport>> {
+    let as_it_is = solidcraft_kernel::StepReadMode { narrow_parts_left_out: false, ..Default::default() };
+    solidcraft_kernel::step_import_selection_shared_mode(step, None, as_it_is)
+}
+
 /// The body through STEP, and as it reads back.
 fn freeze_step(s: &Session, body: &ModelBody) -> Result<(Frozen, solidcraft_kernel::Body)> {
     let exported = solidcraft_kernel::step_export_with_face_ids(&[&body.body], "SolidCraft base body")?;
     let step: std::sync::Arc<str> = exported.text.into();
-    let imported = solidcraft_kernel::step_import_shared(&step)?;
+    let imported = read_frozen(&step)?;
     let [read] = imported.bodies.as_slice() else {
         return Err(bad(CMD, format!("{} did not read back as one body from its B-rep ({} bodies)", body.name, imported.bodies.len())));
     };
@@ -167,7 +173,7 @@ pub(super) fn freeze_as_saved(s: &Session, body: &ModelBody) -> Result<Frozen> {
     let back = match &frozen {
         Ok(Frozen { payload: FrozenPayload::Records(_), .. }) => true,
         Ok(Frozen { payload: FrozenPayload::Step(step), .. }) => {
-            solidcraft_kernel::step_import_shared(step).is_ok_and(|read| matches!(read.bodies.as_slice(), [read] if comes_back(body, &read.body)))
+            read_frozen(step).is_ok_and(|read| matches!(read.bodies.as_slice(), [read] if comes_back(body, &read.body)))
         }
         Err(_) => false,
     };
@@ -606,6 +612,8 @@ fn trial(
         f.closed_surface_models = records.is_none();
         f.complex_unit_factors = records.is_none();
         f.turned_conics_on_written_side = records.is_none();
+        // The body as it is now, whose edges the names below are for: no face of it is left out.
+        f.narrow_parts_left_out = false;
         f.kind = FeatureKind::Import { file, step, components: Vec::new(), skip: Vec::new(), records, body_index: None };
         f.body_names = vec![name.to_string()];
         f.requested_body_names.clear();
@@ -624,6 +632,8 @@ fn trial(
         if let Some(f) = doc.feature_mut(base) {
             f.component = frozen.component;
             f.body_names = vec![name.to_string()];
+            // (as above)
+            f.narrow_parts_left_out = false;
         }
         let remove = if needs_remove {
             let remove_name = free(&doc, format!("Remove {name}"));

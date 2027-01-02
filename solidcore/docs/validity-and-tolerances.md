@@ -458,6 +458,25 @@ another vertex or the whole of another edge. All of a body's sides are left, whe
 tubes and balls there are not proved clear of what they do not bound. As in its other uses,
 the proof for a tube passes over the faces and edges that meet the tube's edge at one of its ends
 (`solidcore-kernel/src/heal/narrow_sides.rs`).
+A face, or a neck or tail of one, with two of its edges within the tolerance the check holds them to
+(Face 34, the kernel's tolerance, half the record's or more) holds no stored meaning as a region there.
+Such a part is seeded by two edges proved within that tolerance over the stretch between their feet on
+each other, which begins and ends at an end of one of the two and is longer than a point. Edges whose
+ends are within twice the face's largest record tolerance of each other (two sides, each held to it,
+meet), and that are proved within that over their whole spans, are pairs; an edge that runs past a vertex
+within it is split there. The pairs a seed lies in go, with those joined to them end to end and the
+edges no longer than that width between their two sides, so that a strip goes with the refused neck it
+runs into: their ends are made one vertex, their edges one edge. Every other short edge, close pair of
+vertices and narrow place on the face stays. What is left of the loop is the face; a face that would be
+left in two closed chains or more stays whole. No width taken passes 0.05 mm, and a face whose edges are
+as exact as the body, or with no seed, is left: it may be a chamfer a few µm wide. A record with a
+surface of revolution, a blend, a swept wall, a ball patch or a singular torus is left too, since reading
+it back gives those faces their nets alone. The result is kept only where every face but those left
+out comes back on its own surface, the edges' tubes and the vertices' balls where edges were made one
+are proved clear of what they do not bound, the check passes it whole, it stays closed and its volume is
+plausible: changed by no more than the area left out times its width, a bound that grows with what was
+removed and so does not tell a lost feature from a sliver
+(`solidcore-step/src/assembly/narrow.rs`).
 An edge the check refuses as shorter than its tolerance, between faces that keep their shape without it,
 is made a vertex where the heal can prove that. Where an edge beside it holds too little for its own gap and the move of its end, that
 edge is first given what the two need and a hundredth more, by the same rule, limits and proof

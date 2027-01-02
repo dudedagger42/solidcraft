@@ -1645,6 +1645,7 @@ pub(super) fn same_feature(a: &Feature, b: &Feature) -> bool {
         closed_surface_models,
         complex_unit_factors,
         turned_conics_on_written_side,
+        narrow_parts_left_out,
         pattern_names_in_order,
         pattern_names_by_place,
         names_by_pick,
@@ -1703,6 +1704,7 @@ pub(super) fn same_feature(a: &Feature, b: &Feature) -> bool {
         && *closed_surface_models == b.closed_surface_models
         && *complex_unit_factors == b.complex_unit_factors
         && *turned_conics_on_written_side == b.turned_conics_on_written_side
+        && *narrow_parts_left_out == b.narrow_parts_left_out
         && *pattern_names_in_order == b.pattern_names_in_order
         && *pattern_names_by_place == b.pattern_names_by_place
         && *names_by_pick == b.names_by_pick

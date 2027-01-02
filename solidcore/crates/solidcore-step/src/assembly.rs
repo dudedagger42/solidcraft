@@ -47,6 +47,7 @@ mod extend;
 mod exterior_voids;
 mod frames;
 mod hollows;
+mod narrow;
 mod reseam;
 pub(crate) mod seams;
 mod slivers;
@@ -54,6 +55,8 @@ mod touching;
 mod tracked;
 mod walls;
 mod wound;
+
+pub use narrow::{NarrowPartsLeftOut, without_narrow_parts};
 
 /// Most control points in one direction of a schema spline.
 pub(crate) const MAX_SPLINE_POINTS: usize = solidcore_record::brep::MAX_SPLINE_CONTROLS;

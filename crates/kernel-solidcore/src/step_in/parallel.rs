@@ -453,8 +453,15 @@ pub(super) enum Healed {
 /// fewer tests: a new part, with its body and its faces' file faces (the heal only removes
 /// faces) replaced. Otherwise [`Healed`] says why not. `own` is SMLib's check of `part.body`
 /// when the import already ran it ([`crate::tolerance_heal::heal_given_check`]; `None`: the heal
-/// runs it when it needs it).
-pub(super) fn heal(part: &Part, item: u64, own: Option<&crate::CheckFailure>, ahead: Option<crate::tolerance_heal::OpsHeal>) -> Healed {
+/// runs it when it needs it). `narrow_parts`: leave out faces, and parts of them, narrower than what
+/// the check takes their edges for, which a design saved before #45615 keeps.
+pub(super) fn heal(
+    part: &Part,
+    item: u64,
+    own: Option<&crate::CheckFailure>,
+    ahead: Option<crate::tolerance_heal::OpsHeal>,
+    narrow_parts: bool,
+) -> Healed {
     let mut current_body = part.body.clone();
     let mut current_origin = part.face_origin.clone();
     let mut current_source: Vec<usize> = (0..part.face_origin.len()).collect();
@@ -616,6 +623,40 @@ pub(super) fn heal(part: &Part, item: u64, own: Option<&crate::CheckFailure>, ah
             }
             // the part stands as the heals before left it
             Err(e) => log::debug!(target: "step", "the short edge heal of item #{item} could not run: {e}"),
+        }
+    }
+
+    // Or a face, or a neck or tail of one, narrower than what the check takes its edges for: it holds two
+    // of them coincident (test #34).
+    if let Some(own) = latest_check.as_ref().filter(|_| narrow_parts) {
+        match crate::tolerance_heal::heal_narrow_parts(&current_body, own) {
+            Ok(Some((body, parts))) => {
+                let of = |faces: &[usize]| -> Option<(Vec<u64>, Vec<usize>)> {
+                    faces.iter().map(|&f| Some((*current_origin.get(f)?, *current_source.get(f)?))).collect()
+                };
+                let Some((origin, mapped_source)) = of(&parts.face_source) else {
+                    return Healed::CouldNotRun(KernelError::Heal(crate::HealFailure::CouldNotRun(format!(
+                        "the narrow part heal of item #{item} named a face the part does not have"
+                    ))));
+                };
+                summaries.push(parts.summary());
+                current_body = body;
+                current_origin = origin;
+                current_source = mapped_source;
+                // Kept only where the check passes it.
+                latest_check = None;
+                any_kept = true;
+            }
+            Ok(None) => {}
+            Err(KernelError::Heal(crate::HealFailure::Stopped)) => return Healed::Stopped,
+            Err(e @ KernelError::Internal(_)) => {
+                if !any_kept {
+                    return Healed::CouldNotRun(e);
+                }
+                log::warn!(target: "step", "the narrow part heal of item #{item} failed after earlier heal: {e}");
+            }
+            // the part stands as the heals before left it
+            Err(e) => log::debug!(target: "step", "the narrow part heal of item #{item} could not run: {e}"),
         }
     }
 

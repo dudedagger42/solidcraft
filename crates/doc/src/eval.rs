@@ -8095,6 +8095,7 @@ fn same_import_but_text(a: &Feature, b: &Feature) -> bool {
         closed_surface_models,
         complex_unit_factors,
         turned_conics_on_written_side,
+        narrow_parts_left_out,
         copy_places,
         kind,
     } = a;
@@ -8153,6 +8154,7 @@ fn same_import_but_text(a: &Feature, b: &Feature) -> bool {
         && *closed_surface_models == b.closed_surface_models
         && *complex_unit_factors == b.complex_unit_factors
         && *turned_conics_on_written_side == b.turned_conics_on_written_side
+        && *narrow_parts_left_out == b.narrow_parts_left_out
         && *copy_places == b.copy_places
         && file == file_b
         && components == components_b

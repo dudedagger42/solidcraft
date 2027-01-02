@@ -456,6 +456,8 @@ pub(super) fn paste(s: &mut Session, p: &Value) -> Result<Value> {
             added.complex_unit_factors = feature.complex_unit_factors;
             // And the side it takes a turned circle or ellipse on (#46765).
             added.turned_conics_on_written_side = feature.turned_conics_on_written_side;
+            // And the narrow faces it keeps or leaves out (#45615).
+            added.narrow_parts_left_out = feature.narrow_parts_left_out;
             // A pasted cut or join chooses anew which piece keeps a body's name (#29302).
             added.name_kept_by = solidcraft_doc::records_kept_piece(added).then(Vec::new);
             for name in &mut added.param_names {
