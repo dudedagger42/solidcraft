@@ -2,13 +2,13 @@
 //! repair (`solidcraft_kernel::mesh_fit`), which convert at the record boundary.
 //!
 //! The calls need the `mesh-convert` feature (on by default); without it only the
-//! representation kinds and the face order version are here, which designs' names keep using.
+//! types a conversion's options and answer use and the face order version are here.
 
 #[cfg(feature = "mesh-convert")]
 use solidcraft_kernel::api::record::Vec3;
+pub use solidcraft_kernel::mesh_fit::{ConvertedMesh, FACE_ORDER_VERSION, Overlaps, ReconstructionKind};
 #[cfg(feature = "mesh-convert")]
-pub use solidcraft_kernel::mesh_fit::{ConvertedMesh, MeshFitError, MeshReconstruction, MeshRepair, MeshRepairReport as RepairReport, SourceMesh};
-pub use solidcraft_kernel::mesh_fit::{FACE_ORDER_VERSION, Overlaps, ReconstructionKind};
+pub use solidcraft_kernel::mesh_fit::{MeshFitError, MeshReconstruction, MeshRepair, MeshRepairReport as RepairReport, SourceMesh};
 
 #[cfg(feature = "mesh-convert")]
 /// Convert a source triangle mesh within the length tolerance, retaining its facets when
@@ -44,4 +44,14 @@ pub fn reconstruct_repaired_mesh(
 /// A malformed or too large mesh, and cancellation.
 pub fn repair_mesh(positions: &[Vec3], triangles: &[[u32; 3]]) -> Result<MeshRepair, MeshFitError> {
     solidcraft_kernel::mesh_fit::repair_mesh(positions, triangles)
+}
+
+#[cfg(feature = "mesh-convert")]
+/// Whether [`repair_mesh`] would close the mesh, asked with a small part of its work limit:
+/// `None` where that is not enough to tell.
+///
+/// # Errors
+/// A malformed mesh, and cancellation.
+pub fn repair_closes(positions: &[Vec3], triangles: &[[u32; 3]]) -> Result<Option<bool>, MeshFitError> {
+    solidcraft_kernel::mesh_fit::repair_closes(positions, triangles)
 }

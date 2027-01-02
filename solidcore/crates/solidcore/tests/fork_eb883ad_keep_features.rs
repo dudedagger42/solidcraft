@@ -435,13 +435,7 @@ fn cone_pit(k: &mut Kernel, block: Brep) -> Result<Brep> {
 #[test]
 fn cylinders_keep_their_pinned_volumes() {
     let column = column_under_footprint();
-    let v = assert_pinned(
-        cylinder_boss,
-        8.0,
-        23528.165527389272,
-        23528.165493405155,
-        9,
-    );
+    let v = assert_pinned(cylinder_boss, 8.0, 23528.165527389272, 23528.16549340516, 9);
     assert_near_closed_form(v, featured_rounded(true, 8.0) + column);
     let v = assert_pinned(
         cylinder_hole,
@@ -502,6 +496,10 @@ fn prisms_keep_their_pinned_volumes() {
 /// two covers that factor. `exact` is the 70-digit reference (`pins-ref70-gk.py`, tanh-sinh at level 7,
 /// which moves each reference by at most 5.7e-45 from level 6), held here as its nearest
 /// double, whose own rounding (half an ulp) is added to the distance.
+///
+/// #3058: a trim piece the 7-point rule leaves short takes the 15-point rule before it is
+/// halved. That moves two of the pins by one last bit: the cylinder boss onto its reference's
+/// nearest double, the cone boss from it, within the same bound.
 #[test]
 fn transposed_pins_lie_within_their_sums_rounding_of_the_references() {
     // (feature, pinned volume, main's pin before WR-729, 70-digit reference, its nearest
@@ -509,7 +507,7 @@ fn transposed_pins_lie_within_their_sums_rounding_of_the_references() {
     let pins: [(Feature, f64, f64, &str, f64, usize); 3] = [
         (
             cylinder_boss,
-            23528.165493405155,
+            23528.16549340516,
             23528.165493405155,
             "23528.1654934051575356764322355",
             23528.16549340516,
@@ -517,7 +515,7 @@ fn transposed_pins_lie_within_their_sums_rounding_of_the_references() {
         ),
         (
             cone_boss,
-            23501.985554625244,
+            23501.985554625247,
             23501.985554625244,
             "23501.9855546252425920225768740",
             23501.985554625244,
@@ -558,7 +556,7 @@ fn transposed_pins_lie_within_their_sums_rounding_of_the_references() {
 fn cones_keep_their_pinned_volumes() {
     // the boss's footprint (radius 2) swept down to the round, as keep features continues a
     // boss's walls along the top's normal
-    let v = assert_pinned(cone_boss, 8.0, 23501.985588609361, 23501.985554625244, 11);
+    let v = assert_pinned(cone_boss, 8.0, 23501.985588609361, 23501.985554625247, 11);
     assert_near_closed_form(
         v,
         rounded_r8() + frustum(2.0, 1.0, 5.0) + column_under_footprint(),
@@ -1051,6 +1049,42 @@ fn a_groove_floor_loop_on_a_cylinder_chamfers_clear_of_its_island() {
         (lo..=hi).contains(&ends),
         "the ends add {ends}, not in [{lo}, {hi}]"
     );
+}
+
+// ---- A row of kept bosses (#28666) ----
+
+/// Four cylinder bosses as `cylinder_boss`'s, at x 8, 16, 24 and 32: each in the round r 8's band.
+fn four_cylinder_bosses(k: &mut Kernel, mut block: Brep) -> Result<Brep> {
+    for x in [8.0, 16.0, 24.0, 32.0] {
+        let c = create_cylinder(k, Point3::new(x, 4.0, 20.0), 2.0, 5.0)?;
+        block = boolean_union(k, block, c)?;
+    }
+    Ok(block)
+}
+
+/// Keep features imprints the kept sheet's lamina edges on the target faces they lie on, leaving
+/// out those along a kept boss's creases or rim: whether an edge lies along them is decided once
+/// per sheet edge, not again for each target face (4868 drops when it was). The part is
+/// unchanged: its volume as before, bit for bit, and its four columns' closed form.
+#[test]
+fn kept_bosses_test_each_sheet_edge_along_their_creases_once() {
+    let (k, mut b) = rounded_body(four_cylinder_bosses, 8.0).unwrap();
+    let drops = k.work_counters.keep_feature_edge_drops();
+    println!(
+        "volume {:.17}; {} faces; {drops} edge drops",
+        volume_of(&k, &mut b),
+        b.face_list().len()
+    );
+    let v = assert_pinned(
+        four_cylinder_bosses,
+        8.0,
+        23760.804078728223,
+        23760.804078728223,
+        15,
+    );
+    let want = featured_rounded(true, 8.0) + 60.0 * PI + 4.0 * column_under_footprint();
+    assert_near_closed_form(v, want);
+    assert_eq!(drops, 864);
 }
 
 // ---- A boss on a curved face that the band only touches ----
