@@ -35,6 +35,8 @@ pub(super) struct Roles {
     /// the two end corners of a thin arm have the same lines, leaving them opposite ways.
     pub old_leaving: Vec<Vec<Vec2>>,
     pub fresh_leaving: Vec<Vec<Vec2>>,
+    /// The loops were told only by an edge that stayed ([`by_standing_edges`]).
+    pub by_standing: bool,
 }
 
 pub(super) fn same_lines(a: &[Vec2], b: &[Vec2]) -> bool {
@@ -511,7 +513,7 @@ fn paired(previous: &[Boundary], incoming: &[Boundary], now: &[Option<usize>]) -
 
 /// The incoming loop each previous one is, for loops that changed too much to be told by their
 /// places and sizes (the top of a bar on both sides of a slot that moved far, #40940): one that
-/// still has a straight edge exactly where it was, with the loop on the same side of it, is the
+/// still has a straight edge exactly where it was in the sketch, with the loop on the same side of it, is the
 /// same loop. The side matters: a slot moved by its own width puts one wall where the other was.
 /// `None` unless every loop has such an edge, and no two loops, old or new, share a partner.
 fn by_standing_edges(previous: &[Boundary], incoming: &[Boundary]) -> Option<Vec<usize>> {
@@ -553,10 +555,10 @@ pub(super) fn roles(old_curves: &[LCurve], a: &[Vec2], fresh_curves: &[LCurve], 
     if previous.len() != incoming.len() {
         return None;
     }
-    let mapping = match paired(&previous, &incoming, now) {
-        None if now.iter().all(Option::is_none) => by_standing_edges(&previous, &incoming),
-        mapping => mapping,
-    }?;
+    let (mapping, by_standing) = match paired(&previous, &incoming, now) {
+        None if now.iter().all(Option::is_none) => (by_standing_edges(&previous, &incoming)?, true),
+        mapping => (mapping?, false),
+    };
     let membership = |loops: &[Boundary], curves: &[LCurve], pts: &[Vec2], remap: Option<&[usize]>| -> Option<(Vec<Vec<usize>>, Vec<Vec2>)> {
         let mut roles = vec![Vec::new(); pts.len()];
         let mut coordinates = vec![Vec2::ZERO; pts.len()];
@@ -603,7 +605,7 @@ pub(super) fn roles(old_curves: &[LCurve], a: &[Vec2], fresh_curves: &[LCurve], 
     };
     let (old_lines, old_leaving) = line_roles(&previous, old_curves, a)?;
     let (fresh_lines, fresh_leaving) = line_roles(&incoming, fresh_curves, b)?;
-    Some(Roles { old, fresh, old_normal, fresh_normal, old_lines, fresh_lines, old_leaving, fresh_leaving })
+    Some(Roles { old, fresh, old_normal, fresh_normal, old_lines, fresh_lines, old_leaving, fresh_leaving, by_standing })
 }
 
 #[cfg(test)]

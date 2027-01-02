@@ -2251,7 +2251,7 @@ fn renewing_a_face_link_refuses_curves_made_construction_or_followed_by_a_text()
 }
 
 /// #40940: the top of a bar on both sides of a slot, read without edge names, keeps its curves
-/// however far the slot moves: each side still ends where it did. A slot moved by its own width
+/// when the slot moves far: each side still ends where it did. A slot moved by its own width
 /// puts one wall where the other was, which is no edge that stayed. With both ends of the bar
 /// moved as well nothing says which side is which, and the link keeps its last outline.
 #[test]
@@ -2295,6 +2295,32 @@ fn a_face_on_both_sides_of_a_slot_keeps_its_curves_when_the_slot_moves_far() {
     assert!(lost.update_link(&link, &bar(-20.0, 60.0, 95.0)).is_err());
     assert!(lost.link(&link).unwrap().lost);
     assert_eq!(lost.points, sk.points);
+}
+
+/// The same bar with a notch in the front edge of its right part: once the slot has moved far, a
+/// corner of the notch is as near to where the other one was. The two parts are still told by their
+/// ends, their points are not, and the larger part is read first, which is the other one now. The
+/// link keeps its last outline: no wall of the right part goes to the left one's, which a slot moved
+/// by its own width (to 42) puts in its place.
+#[test]
+fn a_notched_part_beside_a_slot_that_moved_far_is_not_mixed_up_with_the_other_part() {
+    let lines = |p: &[Vec2]| -> Vec<LinkGeom> { (0..p.len()).map(|k| LinkGeom::Line(p[k], p[(k + 1) % p.len()])).collect() };
+    let bar = |x: f64| -> Vec<LinkGeom> {
+        let left = lines(&[[0.0, 0.0], [x, 0.0], [x, 24.0], [0.0, 24.0]].map(|[x, y]| Vec2::new(x, y)));
+        let right = [[x + 12.0, 0.0], [80.0, 0.0], [80.0, 5.0], [85.0, 5.0], [85.0, 0.0], [90.0, 0.0], [90.0, 24.0], [x + 12.0, 24.0]];
+        let right = lines(&right.map(|[x, y]| Vec2::new(x, y)));
+        // The larger part first, as a face's outlines are read.
+        if x * 24.0 > (78.0 - x) * 24.0 - 25.0 { [left, right].concat() } else { [right, left].concat() }
+    };
+    let mut sk = Sketch::new();
+    let link = sk.add_link(LinkKind::Project, face(), &bar(30.0)).unwrap();
+    for x in [39.0, 42.0, 45.0, 51.0] {
+        let mut moved = sk.clone();
+        assert!(moved.update_link(&link, &bar(x)).is_err(), "slot at {x}");
+        assert!(moved.link(&link).unwrap().lost, "slot at {x}");
+        assert_eq!(moved.points, sk.points, "slot at {x}");
+        assert_eq!(moved.link_curves(&link), sk.link_curves(&link), "slot at {x}");
+    }
 }
 
 /// #29086: a projected face whose `curve_edges` has unique persistent names for most edges and

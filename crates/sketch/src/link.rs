@@ -3158,6 +3158,7 @@ impl Sketch {
             false
         };
         let mut ambiguous = false;
+        let mut by_standing = false;
         if let Some(cur) = &cur
             && points.len() == lay.pts.len()
             && cur.len() == lay.curves.len()
@@ -3179,6 +3180,7 @@ impl Sketch {
             let now = if in_name_order && one_for_one { (0..cur.len()).map(Some).collect() } else { halves_now.unwrap_or_default() };
             let loop_roles = loop_roles_required.then(|| loops::roles(cur, &old, &lay.curves, &lay.pts, &now)).flatten();
             ambiguous = loop_roles_required && loop_roles.is_none();
+            by_standing = loop_roles.as_ref().is_some_and(|roles| roles.by_standing);
             if ambiguous && !picked {
                 self.set_link_lost(id, true);
                 return Err(SketchError::Invalid(
@@ -3403,8 +3405,10 @@ impl Sketch {
         // Equal topology alone does not identify a face boundary: an outer rim and a
         // hole can have identical point graphs. Never move saved curve ids between them
         // when the geometric match is ambiguous; the document reports a lost link.
-        // A source picked on purpose is rebuilt below instead.
-        let unmatched = same && !same_order_agrees && self.link(id).is_some_and(|l| closed_boundary(l) && l.omit_edges.is_empty());
+        // Loops told only by an edge that stayed need their points told too: the rebuild below goes by
+        // place in the whole link, where a slot moved by its own width has one part's wall where the
+        // other's was (#40940). A source picked on purpose is rebuilt below instead.
+        let unmatched = (same || by_standing) && !same_order_agrees && self.link(id).is_some_and(|l| closed_boundary(l) && l.omit_edges.is_empty());
         if unmatched && !picked {
             self.set_link_lost(id, true);
             return Err(SketchError::Invalid(

@@ -1,1 +1,1 @@
-sketch: a projected face in two parts beside a slot follows the slot however far it moves, each part told by an edge that stayed, where it kept its last outline with a warning (#40940)
+sketch: a projected face in two parts beside a slot follows a slot that moves far, where each part has an edge that stayed and its corners can be told, instead of keeping its last outline with a warning (#40940)
