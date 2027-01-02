@@ -2409,7 +2409,7 @@ fn numbers_now(sk: &Sketch, listing: Listing) -> ProfileNumbers {
             let round_it = || {
                 now.iter()
                     .enumerate()
-                    .find(|(i, p)| !taken.contains(i) && p.outer_curves == old.outer_curves && p.region.outer == old.region.outer)
+                    .find(|(i, p)| taken.contains(i) && p.outer_curves == old.outer_curves && p.region.outer == old.region.outer)
                     .map(|(i, _)| i)
             };
             // Found without a second drawing of a side, it goes by the first one there: the region that has
