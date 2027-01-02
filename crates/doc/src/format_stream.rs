@@ -4395,6 +4395,7 @@ pub(crate) fn deserialize_features<'de, D: Deserializer<'de>>(deserializer: D) -
                 sheet_walls: Vec::new(),
                 closed_surface_models: false,
                 complex_unit_factors: false,
+                narrow_parts_left_out: false,
                 pattern_names_in_order: w.pattern_names_in_order,
                 pattern_names_by_place: false,
                 names_by_pick: false,
@@ -4473,6 +4474,8 @@ pub(crate) fn deserialize_features<'de, D: Deserializer<'de>>(deserializer: D) -
         #[serde(default)]
         complex_unit_factors: bool,
         #[serde(default)]
+        narrow_parts_left_out: bool,
+        #[serde(default)]
         section_whole_sides: bool,
         #[serde(default)]
         equal_piece_by_place: bool,
@@ -4540,6 +4543,7 @@ pub(crate) fn deserialize_features<'de, D: Deserializer<'de>>(deserializer: D) -
                 sheet_walls: Vec::new(),
                 closed_surface_models: w.closed_surface_models,
                 complex_unit_factors: w.complex_unit_factors,
+                narrow_parts_left_out: w.narrow_parts_left_out,
                 pattern_names_in_order: w.pattern_names_in_order,
                 pattern_names_by_place: false,
                 names_by_pick: false,
@@ -4680,6 +4684,7 @@ pub(crate) fn deserialize_features<'de, D: Deserializer<'de>>(deserializer: D) -
                 sheet_walls: Vec::new(),
                 closed_surface_models: false,
                 complex_unit_factors: false,
+                narrow_parts_left_out: false,
                 pattern_names_in_order: w.pattern_names_in_order,
                 pattern_names_by_place: false,
                 names_by_pick: false,

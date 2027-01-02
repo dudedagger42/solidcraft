@@ -3876,6 +3876,7 @@ fn part_jobs(body: &Body, placements: &[M4]) -> (Vec<checks::Job>, checks::Heals
     }
     let heals = checks::Heals {
         as_read: false,
+        narrow_parts_kept: false,
         instances: placements.iter().map(|m| (7, *m)).collect(),
         paints: checks::Paints::default(),
         uses: [(7, placements.len())].into_iter().collect(),
@@ -11659,7 +11660,7 @@ fn an_imported_part_whose_check_fails_is_healed_where_it_is_read() {
     assert_eq!(faces, 8);
     let origin: Vec<u64> = (100..100 + faces as u64).collect();
     let part = Part { body, closed: true, file_faces: faces, face_origin: origin.clone(), face_numbers: None, refused: None, split_edges: 0 };
-    let read = heal(&part, 7, None, None);
+    let read = heal(&part, 7, None, None, true);
     assert_eq!(part.body.record(), &source, "the part read stays as it was");
     let Healed::Kept(part, note, check, face_source) = read else { panic!("kept") };
     assert_eq!(part.body.face_count(), 7);
@@ -11699,7 +11700,7 @@ fn an_imported_part_whose_check_fails_is_healed_where_it_is_read() {
     let clean = hair_step_body(3e-3, 1e-3);
     assert_eq!(crate::validation::failing_check(&clean).unwrap(), crate::validation::Checked::Passed);
     let part = Part { body: clean, closed: true, file_faces: 8, face_origin: origin.clone(), face_numbers: None, refused: None, split_edges: 0 };
-    assert!(matches!(heal(&part, 7, None, None), Healed::NotKept));
+    assert!(matches!(heal(&part, 7, None, None, true), Healed::NotKept));
 }
 
 /// Repair heals a part's tolerance-scale defects first: the hair step's riser, its end edges
@@ -11812,7 +11813,7 @@ fn a_stopped_heal_changes_nothing() {
     assert_eq!(stop.within(|| crate::heal_tolerance_defects(&hair)).err(), Some(KernelError::Heal(crate::HealFailure::Stopped)));
     let part =
         Part { closed: true, file_faces: 8, face_origin: (0..8).collect(), face_numbers: None, refused: None, split_edges: 0, body: hair.clone() };
-    assert!(matches!(stop.within(|| heal(&part, 7, None, None)), Healed::Stopped));
+    assert!(matches!(stop.within(|| heal(&part, 7, None, None, true)), Healed::Stopped));
     assert_eq!(part.body.record(), &source);
     // In the import's checks: a stopped run heals nothing and says it was stopped.
     for m in [IDENTITY, translation([10.0, 0.0, 0.0])] {
@@ -11824,7 +11825,7 @@ fn a_stopped_heal_changes_nothing() {
     let repaired = stop.within(|| crate::repair(&hair, &crate::RepairOptions { gap: 0.01, patch_holes: false, heal_first: true }));
     assert_eq!(repaired.err(), Some(KernelError::Heal(crate::HealFailure::Stopped)));
     // Not stopped, the same heal is kept.
-    let Healed::Kept(healed, ..) = heal(&part, 7, None, None) else { panic!("kept") };
+    let Healed::Kept(healed, ..) = heal(&part, 7, None, None, true) else { panic!("kept") };
     assert_eq!(healed.body.face_count(), 7);
 }
 
@@ -18172,4 +18173,352 @@ fn a_cut_whose_bowed_edges_the_result_allows_is_made_as_before() {
     assert!((v - 21236.306566).abs() < 28.0, "{v}");
     let widest = made.record().edges.iter().map(|e| e.tolerance).fold(0.0, f64::max);
     assert!((widest - 0.018852).abs() < 1e-4, "{widest}");
+}
+
+/// The curve of one edge of [`front_block`].
+enum Along {
+    Line,
+    /// Counter-clockwise about +z round this centre, with this radius.
+    Arc([f64; 3], f64),
+    /// A cubic B-spline on these control points, its inner knots evenly spaced.
+    Cubic(Vec<[f64; 3]>),
+}
+
+/// The surface of one face of [`front_block`].
+enum On {
+    /// Through a point, with a normal and an x direction.
+    Plane([f64; 3], [f64; 3], [f64; 3]),
+    /// About the z-parallel axis through a point, with this radius.
+    Cylinder([f64; 3], f64),
+}
+
+/// A closed solid written from its named vertices, the edges between them that are not straight, and
+/// each face's loop of vertex names (one edge between two of them, made where a face first needs it,
+/// a curve's running as `curves` names it), in a file that states 2e-5 mm.
+fn front_block(vertices: &[(&str, [f64; 3])], curves: Vec<(&str, &str, Along)>, faces: Vec<(Vec<&str>, On)>) -> String {
+    use std::fmt::Write as _;
+    let mut s = String::new();
+    let mut next = 100u64;
+    let mut add = |line: String| {
+        next += 1;
+        let _ = writeln!(s, "#{next}={line};");
+        next
+    };
+    let xyz = |p: [f64; 3]| format!("({:.17E},{:.17E},{:.17E})", p[0], p[1], p[2]);
+    let at = |name: &str| vertices.iter().find(|(n, _)| *n == name).unwrap().1;
+    let mut points = std::collections::HashMap::new();
+    for (name, p) in vertices {
+        let point = add(format!("CARTESIAN_POINT('',{})", xyz(*p)));
+        points.insert(*name, add(format!("VERTEX_POINT('',#{point})")));
+    }
+    let mut edges: std::collections::HashMap<(&str, &str), u64> = std::collections::HashMap::new();
+    let mut made = Vec::new();
+    for (cycle, on) in faces {
+        let mut uses = Vec::new();
+        for (k, &a) in cycle.iter().enumerate() {
+            let z = cycle[(k + 1) % cycle.len()];
+            let (edge, along) = if let Some(&edge) = edges.get(&(a, z)) {
+                (edge, ".T.")
+            } else if let Some(&edge) = edges.get(&(z, a)) {
+                (edge, ".F.")
+            } else {
+                let given = curves.iter().find(|(p, q, _)| (*p, *q) == (a, z) || (*p, *q) == (z, a));
+                let (from, to) = given.map_or((a, z), |(p, q, _)| (*p, *q));
+                let curve = match given.map_or(&Along::Line, |(_, _, c)| c) {
+                    Along::Line => {
+                        let (p, q) = (at(from), at(to));
+                        let d = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
+                        let long = d.iter().map(|x| x * x).sum::<f64>().sqrt();
+                        let point = add(format!("CARTESIAN_POINT('',{})", xyz(p)));
+                        let way = add(format!("DIRECTION('',{})", xyz(d.map(|x| x / long))));
+                        let vector = add(format!("VECTOR('',#{way},{long:.17E})"));
+                        add(format!("LINE('',#{point},#{vector})"))
+                    }
+                    Along::Arc(centre, radius) => {
+                        let point = add(format!("CARTESIAN_POINT('',{})", xyz(*centre)));
+                        let axis = add(format!("DIRECTION('',{})", xyz([0.0, 0.0, 1.0])));
+                        let x = add(format!("DIRECTION('',{})", xyz([1.0, 0.0, 0.0])));
+                        let place = add(format!("AXIS2_PLACEMENT_3D('',#{point},#{axis},#{x})"));
+                        add(format!("CIRCLE('',#{place},{radius:.17E})"))
+                    }
+                    Along::Cubic(control) => {
+                        let inner = control.len() - 4;
+                        let poles: Vec<String> = control.iter().map(|p| format!("#{}", add(format!("CARTESIAN_POINT('',{})", xyz(*p))))).collect();
+                        let mults: Vec<&str> = std::iter::once("4").chain(std::iter::repeat_n("1", inner)).chain(std::iter::once("4")).collect();
+                        let knots: Vec<String> = (0..inner + 2).map(|i| format!("{:.17E}", i as f64 / (inner + 1) as f64)).collect();
+                        add(format!(
+                            "B_SPLINE_CURVE_WITH_KNOTS('',3,({}),.UNSPECIFIED.,.F.,.F.,({}),({}),.UNSPECIFIED.)",
+                            poles.join(","),
+                            mults.join(","),
+                            knots.join(",")
+                        ))
+                    }
+                };
+                let edge = add(format!("EDGE_CURVE('',#{},#{},#{curve},.T.)", points[from], points[to]));
+                edges.insert((from, to), edge);
+                (edge, if from == a { ".T." } else { ".F." })
+            };
+            uses.push(format!("#{}", add(format!("ORIENTED_EDGE('',*,*,#{edge},{along})"))));
+        }
+        let (origin, axis, x) = match on {
+            On::Plane(o, n, x) => (o, n, x),
+            On::Cylinder(o, _) => (o, [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        };
+        let point = add(format!("CARTESIAN_POINT('',{})", xyz(origin)));
+        let axis = add(format!("DIRECTION('',{})", xyz(axis)));
+        let x = add(format!("DIRECTION('',{})", xyz(x)));
+        let place = add(format!("AXIS2_PLACEMENT_3D('',#{point},#{axis},#{x})"));
+        let surface = match on {
+            On::Plane(..) => add(format!("PLANE('',#{place})")),
+            On::Cylinder(_, radius) => add(format!("CYLINDRICAL_SURFACE('',#{place},{radius:.17E})")),
+        };
+        let around = add(format!("EDGE_LOOP('',({}))", uses.join(",")));
+        let bound = add(format!("FACE_OUTER_BOUND('',#{around},.T.)"));
+        made.push(format!("#{}", add(format!("ADVANCED_FACE('',(#{bound}),#{surface},.T.)"))));
+    }
+    let shell = add(format!("CLOSED_SHELL('',({}))", made.join(",")));
+    let solid = add(format!("MANIFOLD_SOLID_BREP('part',#{shell})"));
+    let mut text = format!("{HEAD}{s}#1={MILLIMETRES};\n#2=(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.));\n");
+    text += "#3=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(2.E-5),#1,'distance_accuracy_value','');\n";
+    text += "#4=(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#3))GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#2))REPRESENTATION_CONTEXT('',''));\n";
+    text += &format!("#5=ADVANCED_BREP_SHAPE_REPRESENTATION('',(#{solid}),#4);\n");
+    text + TAIL
+}
+
+/// The eight corners of the block behind [`a_strip_part`] and [`a_funnel_part`], and the back, ends and
+/// bottom they share: x 0..20, y up to 10, z -3..22, its front at y = `front` at both ends.
+fn front_block_corners(front: f64) -> Vec<(&'static str, [f64; 3])> {
+    vec![
+        ("A", [0.0, front, -3.0]),
+        ("B", [20.0, front, -3.0]),
+        ("C", [0.0, front, 22.0]),
+        ("D", [20.0, front, 22.0]),
+        ("E", [0.0, 10.0, -3.0]),
+        ("F", [20.0, 10.0, -3.0]),
+        ("G", [0.0, 10.0, 22.0]),
+        ("H", [20.0, 10.0, 22.0]),
+    ]
+}
+
+fn front_block_rest() -> Vec<(Vec<&'static str>, On)> {
+    vec![
+        (vec!["A", "E", "F", "B", "M"], On::Plane([0.0, 0.0, -3.0], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0])),
+        (vec!["A", "C", "G", "E"], On::Plane([0.0, 0.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0])),
+        (vec!["B", "F", "H", "D"], On::Plane([20.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])),
+        (vec!["E", "G", "H", "F"], On::Plane([0.0, 10.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0])),
+    ]
+}
+
+/// #45615: two walls meeting with a kink of 0.0008 rad, and between them a face 0.0016 mm wide: two
+/// lines, then two splines meeting in a point, their inner control points `off` mm off the walls.
+fn a_strip_part(off: f64) -> String {
+    let (w, half): (f64, f64) = (0.0016, 0.0004);
+    let t = w / 2.0;
+    let (cos, sin) = (half.det_cos(), half.det_sin());
+    let h = 10.0 * half.det_tan();
+    let radius = t / half.det_tan();
+    let centre = radius / cos;
+    let fr = |u: f64, z: f64, dy: f64| [10.0 + u * cos, u.abs() * sin + dy, z];
+    let mut vertices = front_block_corners(h);
+    vertices.extend([("M", [10.0, 0.0, -3.0]), ("P", [10.0, 0.0, 0.0])]);
+    vertices.extend([("LT", fr(-t, 22.0, 0.0)), ("RT", fr(t, 22.0, 0.0)), ("LL", fr(-t, 2.0, 0.0)), ("RL", fr(t, 2.0, 0.0))]);
+    let end = |sign: f64| Along::Cubic(vec![fr(sign * t, 2.0, 0.0), fr(sign * t * 0.1, 1.6, off), fr(0.0, 1.0, off), [10.0, 0.0, 0.0]]);
+    let curves = vec![("LT", "RT", Along::Arc([10.0, centre, 22.0], radius)), ("LL", "P", end(-1.0)), ("RL", "P", end(1.0))];
+    let mut faces = vec![
+        (vec!["LT", "LL", "P", "RL", "RT"], On::Cylinder([10.0, centre, -3.0], radius)),
+        (vec!["A", "M", "P", "LL", "LT", "C"], On::Plane([10.0, 0.0, 0.0], [-sin, -cos, 0.0], [cos, -sin, 0.0])),
+        (vec!["M", "B", "D", "RT", "RL", "P"], On::Plane([10.0, 0.0, 0.0], [sin, -cos, 0.0], [cos, sin, 0.0])),
+        (vec!["C", "LT", "RT", "D", "H", "G"], On::Plane([0.0, 0.0, 22.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])),
+    ];
+    faces.extend(front_block_rest());
+    front_block(&vertices, curves, faces)
+}
+
+/// #45615: a flat front with a face that runs straight down x = 10 as a funnel, two exact lines at the
+/// top edge 0.0048 mm apart and 0.0016 mm apart at z = 14, goes on 0.0016 mm wide to z = 6, those four
+/// ends 0.0015 mm off the front, and opens into a diamond 4 mm wide that ends at z = 1.
+fn a_funnel_part() -> String {
+    a_funnel_part_with(0.0, 0.0)
+}
+
+/// [`a_funnel_part`] with what a heal must leave: an edge `end` mm long at the diamond's corner at
+/// x = 12 (none for 0), and the block's edge at x = 0 of the front cut back by `land` mm each way, a
+/// flat face that wide beside the faces of the front (none for 0).
+fn a_funnel_part_with(land: f64, end: f64) -> String {
+    let (mouth, neck, off) = (0.0024, 0.0008, 0.0015);
+    let mut vertices = front_block_corners(0.0);
+    vertices.extend([("M", [10.0, 0.0, -3.0]), ("P", [10.0, 0.0, 1.0]), ("XL", [8.0, 0.0, 4.0]), ("XR", [12.0, 0.0, 4.0])]);
+    vertices.extend([("L0", [10.0 - mouth, 0.0, 22.0]), ("L1", [10.0 - neck, off, 14.0]), ("L2", [10.0 - neck, off, 6.0])]);
+    vertices.extend([("R0", [10.0 + mouth, 0.0, 22.0]), ("R1", [10.0 + neck, off, 14.0]), ("R2", [10.0 + neck, off, 6.0])]);
+    let front = || On::Plane([10.0, 0.0, 0.0], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0]);
+    let mut faces = vec![
+        (vec!["L0", "L1", "L2", "XL", "P", "XR", "R2", "R1", "R0"], front()),
+        (vec!["A", "M", "P", "XL", "L2", "L1", "L0", "C"], front()),
+        (vec!["M", "B", "D", "R0", "R1", "R2", "XR", "P"], front()),
+        (vec!["C", "L0", "R0", "D", "H", "G"], On::Plane([0.0, 0.0, 22.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])),
+    ];
+    faces.extend(front_block_rest());
+    if end > 0.0 {
+        vertices.push(("XU", [12.0, 0.0, 4.0 + end]));
+        faces[0].0.insert(6, "XU");
+        faces[2].0.insert(6, "XU");
+    }
+    if land > 0.0 {
+        vertices.retain(|(n, _)| *n != "A" && *n != "C");
+        vertices.extend([("A1", [0.0, land, -3.0]), ("A2", [land, 0.0, -3.0]), ("C1", [0.0, land, 22.0]), ("C2", [land, 0.0, 22.0])]);
+        // Each face's corners at A and C become the ends of the cut: the faces of the front take the
+        // one on the front, the end at x = 0 the other, the top and bottom both.
+        let swap = |cycle: &mut Vec<&str>, corner: &str, ends: &[&'static str]| {
+            let k = cycle.iter().position(|n| *n == corner).unwrap();
+            cycle.splice(k..=k, ends.iter().copied());
+        };
+        // (the order of `faces`: the narrow face, the walls left and right, the top, then the rest)
+        swap(&mut faces[1].0, "A", &["A2"]);
+        swap(&mut faces[1].0, "C", &["C2"]);
+        swap(&mut faces[3].0, "C", &["C1", "C2"]);
+        swap(&mut faces[4].0, "A", &["A2", "A1"]);
+        swap(&mut faces[5].0, "A", &["A1"]);
+        swap(&mut faces[5].0, "C", &["C1"]);
+        let way = std::f64::consts::FRAC_1_SQRT_2;
+        faces.push((vec!["A1", "A2", "C2", "C1"], On::Plane([land, 0.0, 0.0], [-way, -way, 0.0], [way, -way, 0.0])));
+    }
+    front_block(&vertices, Vec::new(), faces)
+}
+
+/// #45615: a face narrower than the tolerance its edges were given fails SMLib's check (two of its
+/// edges are coincident), and every chamfer after it. A strip is left out whole; of a
+/// strip that narrows, as a funnel does, and then opens into an area, the strip goes, its wider and
+/// exact part too, and the area stays a face.
+#[test]
+fn a_face_part_narrower_than_its_edges_tolerances_is_left_out() {
+    for (what, text, faces, volume) in [("strip", a_strip_part(1.5e-3), 7, 4999.0), ("funnel", a_funnel_part(), 8, 5000.0)] {
+        {
+            let _off = crate::heal_preference_for_tests(false);
+            let (bodies, issues) = healed_import(&text);
+            assert!(issues.iter().any(|i| i.kind == IssueKind::NeedsRepair && i.detail.contains("Test #34")), "{what}: {issues:?}");
+            assert_eq!(bodies[0].body.face_count(), 8, "{what}");
+        }
+        let (bodies, issues) = healed_import(&text);
+        assert!(issues.iter().all(|i| i.kind != IssueKind::NeedsRepair), "{what}: {issues:?}");
+        assert!(
+            issues.iter().any(|i| i.kind == IssueKind::Repaired && i.detail.contains("no more than twice the tolerance of their edges")),
+            "{what}: {issues:?}"
+        );
+        let body = &bodies[0].body;
+        assert_eq!(body.face_count(), faces, "{what}");
+        assert!(!body.is_surface(), "{what}");
+        assert_eq!(crate::validation::failing_check(body).unwrap(), crate::validation::Checked::Passed, "{what}");
+        let measured = measure(body).unwrap().volume;
+        assert!((measured - volume).abs() < 1e-3, "{what}: {measured}");
+        let chamfered = crate::chamfer(body, &[Vec3::new(10.0, 10.0, 22.0)], 0.2).unwrap();
+        crate::validation::check_kept(&chamfered).unwrap();
+        let left = measure(&chamfered).unwrap().volume;
+        assert!((left - (volume - 0.4)).abs() < 1e-3, "{what}: {left}");
+        // What is left of the front above the wall has no edge as short as the strip was wide.
+        let top = |p: [f64; 3]| (p[2] - 22.0).abs() < 1e-6 && p[1].abs() < 0.01;
+        let at_the_top = body.record().vertices.iter().filter(|v| top(v.point)).count();
+        assert_eq!(at_the_top, 3, "{what}: the front's two corners and one point where the strip was");
+    }
+}
+
+/// Read as a design saved before #45615 has it, neither part is healed: every face and edge stays, and
+/// so does what the import says of it. One read doesn't answer for the other, whichever came first.
+#[test]
+fn a_narrow_face_part_stays_as_an_older_design_reads_it() {
+    for (what, text, healed) in [("strip", a_strip_part(1.5e-3), 7), ("funnel", a_funnel_part(), 8)] {
+        let read = |narrow_parts_left_out| {
+            let mode = StepReadMode { narrow_parts_left_out, ..Default::default() };
+            let imp = step_import_selection_shared_mode(&text, None, mode).unwrap();
+            let issues = imp.report.checks.wait().expect("ended");
+            let faces = imp.report.checks.heals().map(|h| h.bodies().iter().map(|b| b.body.face_count()).collect::<Vec<_>>());
+            (imp.bodies[0].body.face_count(), faces, issues.iter().any(|i| i.kind == IssueKind::NeedsRepair && i.detail.contains("Test #34")))
+        };
+        for left_out in [true, false, true, false] {
+            let want = if left_out { (8, Some(vec![healed]), false) } else { (8, None, true) };
+            assert_eq!(read(left_out), want, "{what}, left out: {left_out}");
+        }
+    }
+}
+
+/// The same strip with its edges on their faces is as wide as it says: it stays. So does the strip that
+/// is refused, asked for no part wider than half its width: its edges are not proved within that.
+#[test]
+fn an_exact_narrow_face_and_one_not_proved_narrow_stay() {
+    let (bodies, issues) = healed_import(&a_strip_part(0.0));
+    assert!(issues.iter().all(|i| i.kind != IssueKind::NeedsRepair && i.kind != IssueKind::Repaired), "{issues:?}");
+    assert_eq!(bodies[0].body.face_count(), 8);
+    let parts = |body: &Body, most| narrow_parts_of(body, body.record(), most);
+    assert!(parts(&bodies[0].body, 0.05).is_none(), "an exact strip");
+    let _off = crate::heal_preference_for_tests(false);
+    let (bodies, _) = healed_import(&a_strip_part(1.5e-3));
+    assert!(parts(&bodies[0].body, 8e-4).is_none(), "wider than asked");
+}
+
+/// [`solidcore_step::assembly::without_narrow_parts`] of `record`, the check holding its edges as it
+/// holds `body`'s.
+fn narrow_parts_of(body: &Body, record: &solidcore_record::brep::Brep, most: f64) -> Option<solidcore_step::assembly::NarrowPartsLeftOut> {
+    let held = crate::tolerance_heal::held_tolerances(body).unwrap().unwrap();
+    let trims = solidcraft_smlib::pcurves::SmlibImportTrims;
+    solidcore_step::assembly::without_narrow_parts(record, &held, most, Some(&trims)).unwrap()
+}
+
+/// The record edge between the vertices at `a` and `b`.
+fn record_edge_between(record: &solidcore_record::brep::Brep, a: [f64; 3], b: [f64; 3]) -> Option<usize> {
+    let at = |v: u32, p: [f64; 3]| record.vertices[v as usize].point.iter().zip(p).all(|(x, y)| (x - y).abs() < 1e-6);
+    record.edges.iter().position(|e| {
+        let [p, q] = e.vertices;
+        (at(p, a) && at(q, b)) || (at(p, b) && at(q, a))
+    })
+}
+
+/// Only what hangs together with what the check refuses goes. The refused face here has an edge 0.03 mm
+/// long at a corner of the area it opens into, and a face 0.03 mm wide stands beside the front; one edge of
+/// each is claimed loose enough (0.02 mm) that both are within the width taken of their faces. Both
+/// stay, and the strip goes.
+#[test]
+fn a_short_edge_and_a_narrow_face_beside_a_refused_strip_stay() {
+    let (land, end) = (0.021, 0.03);
+    let _off = crate::heal_preference_for_tests(false);
+    let (bodies, _) = healed_import(&a_funnel_part_with(land, end));
+    let body = &bodies[0].body;
+    let mut record = body.record().clone();
+    let loose = [
+        record_edge_between(&record, [9.9976, 0.0, 22.0], [9.9992, 0.0015, 14.0]),
+        record_edge_between(&record, [land, 0.0, -3.0], [land, 0.0, 22.0]),
+    ];
+    for e in loose {
+        let e = &mut record.edges[e.unwrap()];
+        e.tolerance = 0.02;
+        for v in e.vertices {
+            record.vertices[v as usize].tolerance = 0.02;
+        }
+    }
+    let parts = narrow_parts_of(body, &record, 0.05).expect("the strip");
+    assert_eq!((parts.left_out, parts.shortened), (0, 1));
+    assert_eq!(parts.brep.faces.len(), record.faces.len());
+    let out = &parts.brep;
+    assert!(record_edge_between(out, [12.0, 0.0, 4.0], [12.0, 0.0, 4.0 + end]).is_some(), "the short edge");
+    for z in [-3.0, 22.0] {
+        assert!(record_edge_between(out, [land, 0.0, z], [0.0, land, z]).is_some(), "the narrow face's end at z = {z}");
+    }
+    let strip_ends = out.vertices.iter().filter(|v| (v.point[2] - 22.0).abs() < 1e-6 && (v.point[0] - 10.0).abs() < 0.01).count();
+    assert_eq!(strip_ends, 1, "the strip");
+}
+
+/// A record with a face on a surface of revolution is left as it is: read back, that face would come
+/// out on its NURBS net alone.
+#[test]
+fn narrow_parts_are_not_taken_out_of_a_record_with_a_surface_of_revolution() {
+    use solidcore_record::brep::{Curve, Surface};
+    let _off = crate::heal_preference_for_tests(false);
+    let (bodies, _) = healed_import(&a_funnel_part());
+    let body = &bodies[0].body;
+    assert!(narrow_parts_of(body, body.record(), 0.05).is_some(), "the strip");
+    let mut record = body.record().clone();
+    let face = record.faces.last_mut().unwrap();
+    face.nurbs = Some(face.surface.clone().into());
+    let identity = std::array::from_fn(|i| std::array::from_fn(|j| if i == j { 1.0 } else { 0.0 }));
+    let profile = Box::new(Curve::Line { start: [1.0, 0.0, 0.0], end: [1.0, 0.0, 1.0] });
+    face.surface = Surface::PlacedRevolution { profile, origin: [0.0; 3], axis: [0.0, 0.0, 1.0], matrix: identity, forward: true };
+    assert!(narrow_parts_of(body, &record, 0.05).is_none());
 }

@@ -146,6 +146,8 @@ pub(crate) fn flattened(s: &Session, opts: &FlattenOptions) -> Result<Flattened>
         if let Some(f) = doc.feature_mut(id) {
             f.component = base.component;
             f.body_names = vec![base.name.clone()];
+            // The body as it is in the design: no face of it is left out (#45615).
+            f.narrow_parts_left_out = false;
         }
         if base.faces.is_empty() {
             mesh_faces.extend(solidcraft_doc::naming::face_names(b).iter().filter(|n| !n.is_empty()).cloned());

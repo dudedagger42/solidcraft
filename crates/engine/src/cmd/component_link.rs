@@ -353,6 +353,11 @@ struct StepImportMode {
     /// ([`solidcraft_doc::Feature::complex_unit_factors`]): opening the design keeps the part's size.
     #[serde(default)]
     first_record_units: bool,
+    /// Faces narrower than what the check takes their edges for stay, as the import was saved with
+    /// before #45615 ([`solidcraft_doc::Feature::narrow_parts_left_out`]): what names an edge of the
+    /// part finds the same one, also after Update Links.
+    #[serde(default)]
+    narrow_parts_kept: bool,
 }
 
 /// Whether Update Links gives the STEP import of `link` another size or shape though its file is the
@@ -385,7 +390,8 @@ fn step_import_mode(doc: &Document, comp: u64, link: &DesignLink) -> StepImportM
         _ => (None, false),
     };
     let first_record_units = !cadmpeg && doc.feature(link.feature).is_some_and(|f| !f.complex_unit_factors);
-    StepImportMode { flat_skip, flat_names, body_index, cadmpeg, first_record_units }
+    let narrow_parts_kept = !cadmpeg && doc.feature(link.feature).is_some_and(|f| !f.narrow_parts_left_out);
+    StepImportMode { flat_skip, flat_names, body_index, cadmpeg, first_record_units, narrow_parts_kept }
 }
 
 /// `design`, the copy of `doc` a save writes, without the bodies of its linked designs and
@@ -2917,10 +2923,15 @@ fn source_bodies(
     };
     #[cfg(test)]
     STEP_READS.with(|n| n.set(n.get() + 1));
-    // Only some files read otherwise: the rest share one kept read.
+    // Only some files have units that read otherwise: the rest share one kept read, those that keep
+    // narrow faces another.
     let first_record_units = mode.first_record_units && solidcraft_geom::step_text::complex_measures(&String::from_utf8_lossy(bytes));
     let mode = StepImportMode { first_record_units, ..mode };
-    let read_mode = solidcraft_kernel::StepReadMode { complex_unit_factors: !first_record_units, ..Default::default() };
+    let read_mode = solidcraft_kernel::StepReadMode {
+        complex_unit_factors: !first_record_units,
+        narrow_parts_left_out: !mode.narrow_parts_kept,
+        ..Default::default()
+    };
     let parsed_names = solidcraft_io::StepNames::parse(names).ok_or_else(|| EngineError::Other("invalid linked STEP naming policy".into()))?;
     let shown = file.to_string_lossy();
     let reader = if mode.cadmpeg { solidcraft_io::StepReader::Cadmpeg } else { solidcraft_io::StepReader::SolidCraft };

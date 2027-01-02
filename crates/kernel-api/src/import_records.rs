@@ -37,11 +37,14 @@ pub struct StepReadMode {
     /// holds its value, rather than from its first record as before #33773, when an inch written so
     /// came in as 1 mm.
     pub complex_unit_factors: bool,
+    /// A face, or a neck or tail of one, narrower than what the check takes its edges for is left out
+    /// of a solid the check refuses for it, rather than kept as before #45615.
+    pub narrow_parts_left_out: bool,
 }
 
 impl Default for StepReadMode {
     fn default() -> Self {
-        Self { closed_surface_models: true, complex_unit_factors: true }
+        Self { closed_surface_models: true, complex_unit_factors: true, narrow_parts_left_out: true }
     }
 }
 

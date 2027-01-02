@@ -58,6 +58,9 @@ pub(super) struct Heals {
     /// Heal nothing: the preference is off ([`crate::heals_tolerance_defects`]), and the parts
     /// stay as read, with what their checks found.
     pub as_read: bool,
+    /// Keep a face, or a part of one, narrower than what the check takes its edges for
+    /// ([`super::StepReadMode::narrow_parts_left_out`]).
+    pub narrow_parts_kept: bool,
     /// Each body of the import, by its index: its item and placement.
     pub instances: Vec<(u64, M4)>,
     /// The file's colours, for the healed parts' faces.
@@ -206,7 +209,7 @@ fn heal_item(jobs: &[Job], outcomes: &[Outcome], item: u64, of: &[usize], heals:
         Outcome::Passes | Outcome::CouldNotRun(_) => return ItemHeal::default(),
     };
     let ahead = ahead.lock().unwrap_or_else(PoisonError::into_inner).take().filter(|(of, _)| *of == item).map(|(_, h)| h);
-    let (healed, note, kept, face_source) = match parallel::heal(part, item, Some(&own), ahead) {
+    let (healed, note, kept, face_source) = match parallel::heal(part, item, Some(&own), ahead, !heals.narrow_parts_kept) {
         parallel::Healed::Kept(healed, note, kept, face_source) => (healed, note, kept, face_source),
         parallel::Healed::NotKept => return ItemHeal::default(),
         parallel::Healed::Stopped => return ItemHeal { stopped: true, ..ItemHeal::default() },
