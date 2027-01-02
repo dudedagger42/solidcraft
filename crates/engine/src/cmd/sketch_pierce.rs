@@ -57,12 +57,10 @@ fn c_pierce(s: &mut Session, p: &Value) -> Result<Value> {
         ));
     }
     let state = s.model.state();
-    let sketch = s.doc.feature(id);
-    let component = sketch.map_or(0, |f| f.component);
-    // Another part's construction geometry is placed only as the sketch is built: a sketch that uses
-    // some is read as it is built, as every sketch is while no move waits for its capture.
-    let foreign = |used: u64| s.doc.feature(used).is_some_and(|f| f.kind.is_construction() && f.component != component);
-    let as_built = s.pending_moves.is_empty() || sketch.is_some_and(|f| f.kind.referenced_features().into_iter().any(foreign));
+    let component = s.doc.feature(id).map_or(0, |f| f.component);
+    // A sketch whose plane stands where the design has it is read as it is built, as every sketch is
+    // while no move waits for its capture.
+    let as_built = s.pending_moves.is_empty() || !super::sketch_project::plane_as_shown(&s.doc, id);
     // The other sketch is placed into this sketch's frame: with a move not captured yet, where the
     // design shows both, as an edit's refresh places it.
     let (plane, world) = {

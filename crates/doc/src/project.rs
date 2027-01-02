@@ -4176,7 +4176,8 @@ pub(crate) fn relay_path_texts(sk: &mut Sketch) -> Vec<String> {
 /// What links to an exact placement of another component are resolved with: the model before
 /// the sketch in each component's own frame (`raw`, as evaluation builds it), the sketch's
 /// component, and the design with the placements it is saved with (`design`). Other links read the
-/// model as that component sees it, in a sketch being edited with the moves not captured yet.
+/// model as that component sees it, in a sketch being edited with the moves not captured yet where
+/// its plane stands with them.
 #[derive(Clone, Copy)]
 pub struct Placed<'a> {
     pub raw: &'a ModelState,
@@ -4507,8 +4508,8 @@ fn map_wires(r: &mut Resolved, m: &Mat) {
     }
 }
 
-/// Re-resolve every link of a sketch (in place): `doc` is the design with the placements `st` and
-/// `frame` are taken with, `st` the model before the sketch as its component sees it, `placed` what
+/// Re-resolve every link of a sketch (in place): `doc` is the design with the placements the
+/// sketch's plane stands with, as a rule those of `st` and `frame`, `st` the model before the sketch as its component sees it, `placed` what
 /// links to an exact placement read, `anchor` the face the sketch is attached to, `frame` as
 /// [`resolve_at`] takes it. Returns warnings for lost, moved or rebuilt
 /// links; lost links keep their last geometry, and frozen ones are left as they are. A link kept
