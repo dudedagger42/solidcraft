@@ -638,7 +638,7 @@ impl Snap {
             Snap::Point { point, z, x, .. } => point.is_finite() && z.is_none_or(|z| z.is_finite()) && x.is_none_or(|x| x.is_finite()),
             Snap::Edge { pick, axis, .. } => pick.is_finite() && axis.is_none_or(|a| a.dir().is_finite()),
             Snap::Plane { pick, x, .. } | Snap::Axis { pick, x, .. } => pick.is_none_or(|p| p.is_finite()) && x_ok(x),
-            Snap::BetweenFaces { a, b, snap } => {
+            Snap::BetweenFaces { a, b, snap, .. } => {
                 a.pick.is_finite()
                     && b.pick.is_finite()
                     && snap.as_ref().is_none_or(|s| !matches!(s.as_ref(), Snap::BetweenFaces { .. }) && s.is_finite())
@@ -1795,6 +1795,22 @@ impl Snap {
 }
 
 impl Assembly {
+    /// [`Snap::z_on_b`] of every joint side and joint origin, for [`Assembly::keep_z_walls`] once
+    /// their faces have other names.
+    pub fn z_walls(&self) -> Vec<Option<bool>> {
+        let sides = self.joints.iter().flat_map(|j| [&j.a, &j.b]);
+        sides.chain(self.origins.iter().map(|o| &o.origin)).map(|o| o.snap.z_on_b()).collect()
+    }
+
+    /// Keeps z of every between-faces origin on the wall it was on. The joints and origins are
+    /// those [`Assembly::z_walls`] read.
+    pub fn keep_z_walls(&mut self, before: &[Option<bool>]) {
+        let sides = self.joints.iter_mut().flat_map(|j| [&mut j.a, &mut j.b]);
+        for (o, on_b) in sides.chain(self.origins.iter_mut().map(|o| &mut o.origin)).zip(before) {
+            o.snap.keep_z_on_b(*on_b);
+        }
+    }
+
     /// Keep every origin at a face's centre where a build before #34711 had it: on a face with
     /// curved edges it took the centre from the face's mesh, short of the exact one by the chords'
     /// error (0.44 mm on a half disc of radius 500, #39653). For a design such a build saved, as it

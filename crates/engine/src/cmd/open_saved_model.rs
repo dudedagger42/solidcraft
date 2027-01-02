@@ -3386,6 +3386,7 @@ fn keep_bodies(
                 let mapped = solidcraft_doc::remap_topology_faces(text, &none, &none_bodies, &k.map).ok()?;
                 (mapped != baseline).then_some(mapped)
             };
+            let z_walls = doc.assembly.z_walls();
             for joint in &mut doc.assembly.joints {
                 if let Err(e) = moved(joint, &rename) {
                     warnings.push(format!("{}: a joint on it could not move to its saved faces: {e}", k.body));
@@ -3396,6 +3397,7 @@ fn keep_bodies(
                     warnings.push(format!("{}: a joint origin on it could not move to its saved faces: {e}", k.body));
                 }
             }
+            doc.assembly.keep_z_walls(&z_walls);
             for face in doc.appearances.faces.iter_mut().filter(|face| face.body == k.body) {
                 if let Some(new) = face.name.as_deref().and_then(rename) {
                     face.name = Some(new);

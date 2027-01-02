@@ -1384,8 +1384,8 @@ pub fn round_face_axis(doc: &Document, st: &ModelState, component: u64, pick: Ve
 /// `None` (the picks' midpoint stays) when the walls are on different bodies, or the walls and
 /// the faces they border are not all about one axis ([`solidcraft_kernel::common_axis`]: round
 /// faces on it, planes square to it): a slot's walls, a plate's faces around a hole.
-pub fn between_round_axis(doc: &Document, st: &ModelState, component: u64, a: &FacePick, b: &FacePick) -> Option<Snap> {
-    let (a, b) = super::walls_in_order(a, b, false);
+pub fn between_round_axis(doc: &Document, st: &ModelState, component: u64, a: &FacePick, b: &FacePick, turned: bool) -> Option<Snap> {
+    let (a, b) = super::walls_in_order(a, b, turned);
     let fa = between_face(doc, st, component, a).ok()?;
     let fb = between_face(doc, st, component, b).ok()?;
     if !std::ptr::eq(fa.body, fb.body) || fa.face == fb.face {
@@ -1430,8 +1430,8 @@ const PRISM_ENDS_DEGREES: f64 = 0.5;
 /// one of them running from one end to the other. `None` (the picks' midpoint stays) otherwise: a
 /// slot's walls face each other across no material, a plate's faces around a hole have a hole in
 /// them.
-pub fn between_prism_ends(doc: &Document, st: &ModelState, component: u64, a: &FacePick, b: &FacePick) -> Option<Snap> {
-    let (a, b) = super::walls_in_order(a, b, false);
+pub fn between_prism_ends(doc: &Document, st: &ModelState, component: u64, a: &FacePick, b: &FacePick, turned: bool) -> Option<Snap> {
+    let (a, b) = super::walls_in_order(a, b, turned);
     let fa = between_face(doc, st, component, a).ok()?;
     let fb = between_face(doc, st, component, b).ok()?;
     if !std::ptr::eq(fa.body, fb.body) || fa.face == fb.face || fa.body.body.is_mesh() {

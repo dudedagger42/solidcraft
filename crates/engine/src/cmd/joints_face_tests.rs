@@ -2140,8 +2140,61 @@ fn a_between_faces_origins_z_can_be_put_on_either_wall() {
     let mut t = Session::default();
     t.run_script(&script).unwrap();
     assert_eq!(turned(&t), turned(&s));
+    assert_eq!(script.to_string().matches("z_face").count(), 4, "every pair says its side");
     for name in ["L", "R", "L2", "R2"] {
         assert!((z_x(&t, name) - z_x(&s, name)).abs() < 1e-9, "{name}");
+    }
+}
+
+/// #46899: a bar held midway between its ends stays as it is when the same ends are picked again,
+/// in the other order, and when its faces get other names; a named origin keeps its own z.
+#[test]
+fn a_part_held_between_two_faces_keeps_its_side_through_edits_and_new_names() {
+    use solidcraft_doc::joints::{occurrence_world, resolve_origin};
+    for z_face in [1, 2] {
+        let mut s = Session::default();
+        for (name, size) in [("Block", [30, 30, 10]), ("Bar", [50, 8, 6])] {
+            run(&mut s, "component.activate", json!({"component": "root"}));
+            run(&mut s, "component.create", json!({"name": name}));
+            let x = if name == "Bar" { 100 } else { 0 };
+            run(
+                &mut s,
+                "solid.box",
+                json!({"corner": [x, 0, 0], "length": size[0], "width": size[1], "height": size[2], "body_name": format!("{name}B")}),
+            );
+        }
+        run(&mut s, "component.activate", json!({"component": "root"}));
+        let ends = |z_face: i32| json!({"occurrence": "Bar:1", "faces": [[100, 4, 3], [150, 4, 3]], "z_face": z_face});
+        let mut other = ends(3 - z_face);
+        other["name"] = json!("Other");
+        run(&mut s, "joint.origin", other);
+        run(&mut s, "joint.create", json!({"name": "H", "type": "rigid", "a": {"occurrence": "Block:1", "face": [15, 15, 10]}, "b": ends(z_face)}));
+        let bar = occ(&s, "Bar");
+        // The frame on the bar, and where the bar stands.
+        let stands = |s: &Session| {
+            let frame = resolve_origin(&s.doc, &s.model.state(), &s.doc.assembly.joints[0].b).unwrap();
+            let place = occurrence_world(&s.doc, bar);
+            frame.iter().chain(&place).flatten().copied().collect::<Vec<f64>>()
+        };
+        let same = |a: &[f64], b: &[f64]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-6);
+        let was = stands(&s);
+
+        let at = occurrence_world(&s.doc, bar);
+        let [first, second] = [150.0, 100.0].map(|x| {
+            let p = solidcraft_doc::apply_point(&at, Vec3::new(x, 4.0, 3.0));
+            [p.x, p.y, p.z]
+        });
+        run(&mut s, "joint.edit", json!({"joint": "H", "b": {"occurrence": bar, "faces": [first, second]}}));
+        assert!(same(&stands(&s), &was), "picked again, z_face {z_face}: {:?} {was:?}", stands(&s));
+
+        run(&mut s, "body.remove_history", json!({"body": "BarB"}));
+        let names = s.doc.assembly.joints[0].b.snap.face_names().into_iter().cloned().collect::<Vec<_>>();
+        assert!(names.iter().all(|n| n.contains(":face:")), "{names:?}");
+        assert!(same(&stands(&s), &was), "history removed, z_face {z_face}: {:?} {was:?}", stands(&s));
+
+        // By its name, an origin with z on the other end is taken as it is.
+        run(&mut s, "joint.edit", json!({"joint": "H", "b": "Other"}));
+        assert!((stands(&s)[8] + was[8]).abs() < 1e-6, "z_face {z_face}: {:?} {was:?}", stands(&s));
     }
 }
 

@@ -1841,11 +1841,10 @@ fn joint_origin_arg(origin: &solidcraft_doc::joints::JointOrigin, doc: &Document
                 arg.insert("x".into(), xref(x));
             }
         }
-        Snap::BetweenFaces { a, b, snap, turned } => {
+        Snap::BetweenFaces { a, b, snap, .. } => {
             arg.insert("faces".into(), json!([world(a.pick), world(b.pick)]));
-            if *turned {
-                arg.insert("z_face".into(), json!(if origin.snap.z_on_b() == Some(true) { 2 } else { 1 }));
-            }
+            // Said for every pair: the replay may number the features so that their names sort otherwise.
+            arg.insert("z_face".into(), json!(if origin.snap.z_on_b() == Some(true) { 2 } else { 1 }));
             if let Some(inner) = snap {
                 let inner_origin = solidcraft_doc::joints::JointOrigin::new(origin.occurrence, inner.as_ref().clone());
                 let Some(mut inner_arg) = joint_origin_arg(&inner_origin, doc)? else {

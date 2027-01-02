@@ -189,7 +189,9 @@ pub(crate) fn flattened(s: &Session, opts: &FlattenOptions) -> Result<Flattened>
             doc.assembly.joints.retain(|j| !ids.contains(&j.id));
             left_out.push(format!("joints on a body kept as a mesh: {}", dropped.join(", ")));
         }
+        let z_walls = doc.assembly.z_walls();
         moved(&mut doc.assembly, &rename)?;
+        doc.assembly.keep_z_walls(&z_walls);
     } else if !doc.assembly.joints.is_empty() || !doc.assembly.links.is_empty() {
         let n = doc.assembly.joints.len();
         doc.assembly = Default::default();

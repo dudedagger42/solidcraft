@@ -3,4 +3,4 @@
 //! where the faces got new names that sort the other way, as on a copy, so that the part stays as it
 //! was; an origin that is not turned saves nothing. Older designs have none, and z is on the second
 //! name as before. The last release warns about the newer format number, opens the design without
-//! the mark and puts z on the second name.
+//! the mark and puts z on the second name; it keeps the field when saving.

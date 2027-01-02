@@ -2467,15 +2467,15 @@ fn origin_on_part(s: &Session, v: &Value, cmd: &str, circle_mode: CircleOriginMo
                 None | Some(Value::Null) => None,
                 Some(snap_val) => Some(Box::new(read_inner_snap(s, snap_val, occurrence, cmd)?)),
             };
-            let (a, b) = (picked(la)?, picked(lb)?);
+            let mut walls = Snap::BetweenFaces { a: picked(la)?, b: picked(lb)?, snap: None, turned: false };
+            walls.keep_z_on_b(crate::schema::joints::z_face_param(v).map_err(|e| bad(cmd, e))?.map(|wall| wall == 2));
+            let Snap::BetweenFaces { a, b, turned, .. } = walls else { return Err(bad(cmd, "`faces`")) };
             // The two flat ends of a round part: centred on its axis, not at the picks' midpoint,
             // which lies off the axis wherever the ends were clicked (#29653).
-            let inner = inner.or_else(|| joints::between_round_axis(&s.doc, &st, component, &a, &b).map(Box::new));
+            let inner = inner.or_else(|| joints::between_round_axis(&s.doc, &st, component, &a, &b, turned).map(Box::new));
             // The two flat ends of any other extruded profile: at their centre (#32214).
-            let inner = inner.or_else(|| joints::between_prism_ends(&s.doc, &st, component, &a, &b).map(Box::new));
-            let mut snap = Snap::BetweenFaces { a, b, snap: inner, turned: false };
-            snap.keep_z_on_b(crate::schema::joints::z_face_param(v).map_err(|e| bad(cmd, e))?.map(|wall| wall == 2));
-            snap
+            let inner = inner.or_else(|| joints::between_prism_ends(&s.doc, &st, component, &a, &b, turned).map(Box::new));
+            Snap::BetweenFaces { a, b, snap: inner, turned }
         }
         "edge" => {
             let (on, corner) = (v.get("on").and_then(vec3).map(local), v.get("corner").and_then(vec3).map(local));
@@ -2650,17 +2650,25 @@ fn origin_on_part(s: &Session, v: &Value, cmd: &str, circle_mode: CircleOriginMo
     }
 }
 
-/// Two walls picked again, in either order: z stays on the wall it is on in the saved origin.
-fn keep_z_wall(picked: &mut Snap, saved: &Snap) {
-    let (Snap::BetweenFaces { a, b, .. }, Snap::BetweenFaces { a: was_a, b: was_b, .. }) = (&*picked, saved) else { return };
+/// The `z_face` a side `v` of an edit needs when it is `picked` on the two walls of the `saved`
+/// origin again, in either order, so that z stays on its wall. `None`: z is there without it, `v`
+/// says itself where z goes, or the walls are others.
+pub(crate) fn kept_z_face(v: &Value, picked: &Snap, saved: &Snap) -> Option<u8> {
+    if !v.is_object() || v.get("z_face").is_some_and(|z| !z.is_null()) {
+        return None;
+    }
+    let (Snap::BetweenFaces { a, b, .. }, Snap::BetweenFaces { a: was_a, b: was_b, .. }) = (picked, saved) else { return None };
+    if a.face == b.face {
+        return None;
+    }
     let on_b = if (&a.face, &b.face) == (&was_a.face, &was_b.face) {
-        saved.z_on_b()
+        saved.z_on_b()?
     } else if (&a.face, &b.face) == (&was_b.face, &was_a.face) {
-        saved.z_on_b().map(|on_b| !on_b)
+        !saved.z_on_b()?
     } else {
-        return;
+        return None;
     };
-    picked.keep_z_on_b(on_b);
+    (picked.z_on_b() != Some(on_b)).then_some(if on_b { 2 } else { 1 })
 }
 
 /// An origin's `z` (world), in its component's coordinates.
@@ -6182,11 +6190,11 @@ pub(super) fn edit_joint(s: &mut Session, p: &Value, plain: bool) -> Result<Valu
                         && previous.constraint == Some(joints::Constraint::Tangent)
                         && is_model_round_wall_axis(&old.snap));
                 let mode = if keep_axis { CircleOriginMode::Axis } else { CircleOriginMode::End };
-                let mut picked = origin_param_with_options(s, Some(v), cmd, mode)?;
-                if v.get("z_face").is_none_or(Value::is_null) {
-                    keep_z_wall(&mut picked.snap, &old.snap);
-                }
-                Ok(picked)
+                let picked = origin_param_with_options(s, Some(v), cmd, mode)?;
+                let Some(wall) = kept_z_face(v, &picked.snap, &old.snap) else { return Ok(picked) };
+                let mut v = v.clone();
+                v["z_face"] = json!(wall);
+                origin_param_with_options(s, Some(&v), cmd, mode)
             })
             .transpose()
     };

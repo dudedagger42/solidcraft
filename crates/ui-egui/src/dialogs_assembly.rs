@@ -910,6 +910,15 @@ fn between_faces_param(app: &SolveApp, inputs: &[SelInput], start: usize) -> Res
     Ok(param)
 }
 
+/// Two faces of Edit Joint's side `side` picked again: z stays on the face it is on in the saved
+/// joint, as `joint.edit` keeps it, so what the dialog shows is what OK makes.
+fn keep_saved_z(s: &Session, f: &JointForm, side: usize, param: &mut Value) {
+    let Some(j) = f.editing.and_then(|id| s.doc.assembly.joints.iter().find(|j| j.id == id)) else { return };
+    if let Some(wall) = s.kept_z_face(param, if side == 0 { &j.a } else { &j.b }) {
+        param["z_face"] = json!(wall);
+    }
+}
+
 /// Resolve a between-faces origin parameter into a viewport snap glyph (world coordinates)
 /// using the engine's exact resolver (no app-side geometry maths).
 fn between_faces_snap_pt(app: &SolveApp, param: &Value) -> Option<SnapPt> {
@@ -3492,6 +3501,7 @@ fn resolve_primary_alignment_origin(s: &Session, f: &JointForm, inputs: &[SelInp
         {
             param["snap"] = snap.param;
         }
+        keep_saved_z(s, f, side, &mut param);
         return s.joint_origin_for_alignment(&param).ok();
     }
     let input = inputs.get(start)?;
@@ -4971,7 +4981,8 @@ pub fn overlay(app: &SolveApp, painter: &egui::Painter, proj: &Proj, d: &mut Dia
         Asm::Joint(f) => (0..2)
             .filter(|row| f.between_faces[*row])
             .filter_map(|row| {
-                let p = between_faces_param(app, &d.inputs, f.side_start(row)).ok()?;
+                let mut p = between_faces_param(app, &d.inputs, f.side_start(row)).ok()?;
+                keep_saved_z(&app.session, f, row, &mut p);
                 let s = between_faces_snap_pt(app, &p)?;
                 Some((s, if row == 0 { t.accent } else { t.warning }))
             })

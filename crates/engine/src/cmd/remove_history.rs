@@ -349,12 +349,14 @@ pub(super) fn move_faces(doc: &mut Document, base: u64, body: &str, map: &BTreeM
     for f in doc.features.iter_mut().skip(at.saturating_add(1)) {
         moved(f, &rename)?;
     }
+    let z_walls = doc.assembly.z_walls();
     for joint in &mut doc.assembly.joints {
         moved(joint, &rename)?;
     }
     for origin in &mut doc.assembly.origins {
         moved(origin, &rename)?;
     }
+    doc.assembly.keep_z_walls(&z_walls);
     for face in doc.appearances.faces.iter_mut().filter(|face| face.body == body) {
         if let Some(new) = face.name.as_deref().and_then(rename) {
             face.name = Some(new);
@@ -707,12 +709,14 @@ fn trial(
     for f in doc.features.iter_mut().filter(|f| later.contains(&f.id) && !gone.contains(&f.id)) {
         moved(f, &rename)?;
     }
+    let z_walls = doc.assembly.z_walls();
     for joint in &mut doc.assembly.joints {
         moved(joint, &rename)?;
     }
     for origin in &mut doc.assembly.origins {
         moved(origin, &rename)?;
     }
+    doc.assembly.keep_z_walls(&z_walls);
     for face in doc.appearances.faces.iter_mut().filter(|face| face.body == name) {
         if let Some(new) = face.name.as_deref().and_then(rename) {
             face.name = Some(new);

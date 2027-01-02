@@ -10915,6 +10915,13 @@ impl Session {
         cmd::joints::origin_param(self, Some(params), "joint.create")
     }
 
+    /// The `z_face` that `joint.edit` adds to a side given by `params` so that z stays on the wall
+    /// it is on in the `saved` side; `None` when it adds none.
+    pub fn kept_z_face(&self, params: &serde_json::Value, saved: &doc::joints::JointOrigin) -> Option<u8> {
+        let picked = self.joint_origin_for_alignment(params).ok()?;
+        cmd::joints::kept_z_face(params, &picked.snap, &saved.snap)
+    }
+
     /// Validate a secondary selection through the command resolver without authoring it.
     pub fn joint_alignment_frame(&self, origin: doc::joints::JointOrigin, alignment: &serde_json::Value) -> Result<doc::Mat> {
         let origin = cmd::joints::alignment_param(self, origin, Some(alignment), "joint.create")?;

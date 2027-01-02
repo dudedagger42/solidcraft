@@ -273,6 +273,8 @@ fn rename_step(f: &mut Feature, to: Rename<'_>) {
 fn rename_on_result(doc: &mut Document, to: Rename<'_>) {
     let joints = doc.assembly.joints.iter_mut().flat_map(|j| [&mut j.a, &mut j.b]);
     for origin in joints.chain(doc.assembly.origins.iter_mut().map(|o| &mut o.origin)) {
+        // A between-faces pair these names turn round stays turned (not `Snap::keep_z_on_b`): the
+        // design has been shown that way since the names changed.
         for name in origin.snap.face_names_mut() {
             rename(name, None, None, &mut *to);
         }

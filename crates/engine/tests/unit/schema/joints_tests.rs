@@ -105,6 +105,7 @@ fn schemas_and_the_key_check_agree() {
             "snap",
             "x",
             "z",
+            "z_face",
         ],
     );
     assert_keys(input_schema_for::<RigidGroupParams>(), &["occurrences"]);
