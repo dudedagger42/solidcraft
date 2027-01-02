@@ -48,8 +48,7 @@ enum K {
     /// as `Dir`: Split Face's sweep, which its 3D-curve branch takes from the feature's component
     /// into the frame of the body it splits itself.
     ActiveDir,
-    /// A direction: turned with the command's frame, or with that of a plane given by name
-    /// (`Mapper::plane_in`).
+    /// A direction: turned with the command's frame.
     Dir,
     /// A primitive's axis: a direction as `Dir` (including X, Y or Z by name, #21098), or
     /// `[x, y, z]` / `{x, y, z}` with unitless expressions (#18822), turned with the command's frame
@@ -84,8 +83,7 @@ enum K {
     /// (else the first of `tools`, for a Boundary Fill's cells), where it is shown. The combine moves its tools into its target's frame before it grows
     /// the faces picked on them.
     TargetPoints,
-    /// A position in the named body's frame, independent of the frame of any tool picks; with a plane
-    /// given by name, in the placement that is read in (`Mapper::plane_in`).
+    /// A position in the named body's frame, independent of the frame of any tool picks.
     BodyPoint,
     /// A point (or a list of picks) for the sketch being made or edited: into that sketch's
     /// component frame, whichever component the geometry under it belongs to (a sketch in the
@@ -690,9 +688,6 @@ struct Mapper<'a> {
     first: Option<Mat>,
     /// Whether `first` is the frame of the body the command names, with nothing picked before.
     by_name: bool,
-    /// The frame a plane given by name was read in for a body given by name alone. The command's pull and
-    /// the point that keeps the body's name belong to that placement too (#46106).
-    plane_in: Option<Mat>,
     changed: bool,
     /// Picks go into the sketch's frame (`Here`), not the frame of the body under them.
     here: bool,
@@ -1034,7 +1029,7 @@ impl Mapper<'_> {
             Some("Z") => Some(Vec3::Z),
             _ => None,
         })?;
-        let m = self.plane_in.or(self.first).unwrap_or(self.f.active);
+        let m = self.first.unwrap_or(self.f.active);
         if is_identity(&m) {
             return None;
         }
@@ -1190,7 +1185,6 @@ impl Mapper<'_> {
                 } else {
                     (self.s.placed_document().component_transform(f.component), target)
                 };
-                self.plane_in = self.by_name.then_some(target);
                 if alike(&source, &target) {
                     return None;
                 }
@@ -1213,7 +1207,6 @@ impl Mapper<'_> {
             Some(_) => return None,
             None => match cad_values::Plane::named(&name) {
                 Some(p) => {
-                    self.plane_in = self.by_name.then_some(here);
                     if alike(&self.f.active, &here) {
                         return None;
                     }
@@ -2630,7 +2623,6 @@ fn map_local_with_input(
         f: command_frames,
         first,
         by_name: false,
-        plane_in: None,
         changed: id == TRANSFORM_FACE,
         here: false,
         design,
@@ -2976,8 +2968,7 @@ fn map_local_with_input(
                 }
                 BodyPoint => body.as_deref().and_then(|name| {
                     let point = crate::params::vec3(v)?;
-                    let shown = || m.f.bodies(s).iter().find(|(world, _, _)| world == name).map(|(.., frame)| *frame);
-                    let frame = m.plane_in.or_else(shown)?;
+                    let frame = m.f.bodies(s).iter().find(|(world, _, _)| world == name).map(|(.., frame)| *frame)?;
                     m.local_point(&frame, point)
                 }),
                 ActivePicks => {
@@ -3043,7 +3034,7 @@ fn lacks_origin(v: &Value) -> bool {
 /// and say what the reply's `warning` must (`warning`).
 pub(crate) const KEPT_VECTORS: &str = "_kept_vectors";
 
-/// The axes, directions, origins, translations and name-keeping points of command `cmd` that `timeline.redefine` reads
+/// The axes, directions, origins and translations of command `cmd` that `timeline.redefine` reads
 /// in the world while the feature saves them in its component: where each is in the parameters,
 /// where in the saved definition (as `timeline.inspect` prints it), and whether it is a point.
 fn world_vectors(cmd: &str) -> &'static [(&'static str, &'static str, bool)] {
@@ -3060,7 +3051,6 @@ fn world_vectors(cmd: &str) -> &'static [(&'static str, &'static str, bool)] {
         }
         "solid.draft" | "solid.rib" | "solid.web" => &[("/pull", "/pull", false)],
         "solid.dogbone" => &[("/along", "/along", false)],
-        "solid.split_body" => &[("/keep_name_at", "/keep_name_at", true)],
         "plastic.boss" | "plastic.snap_fit" | "plastic.rest" => {
             &[("/direction", "/direction", false), ("/hook", "/hook", false), ("/along", "/along", false)]
         }
@@ -3143,11 +3133,6 @@ fn read_vectors(s: &Session, cmd: &str, kind: &solidcraft_doc::FeatureKind, para
         // numbers differ only if that is somewhere else.
         let was = evaluated(s, stored);
         let differs = was.is_some_and(|v| !nearly(v, if point { apply_point(frame, v) } else { apply_vector(frame, v) }));
-        // A split's point goes by the component's placement only with a plane given by name or id
-        // (`Mapper::plane_in`). Otherwise it is a place on the body, and is read in the world.
-        if param == "/keep_name_at" && !(differs && inner.get("plane").is_some_and(|p| p.is_string() || p.is_number())) {
-            continue;
-        }
         if !same_coordinates(&given, stored) {
             if differs && evaluated(s, &given).zip(was).is_some_and(|(g, w)| nearly(g, w)) {
                 rounded.push(param);
