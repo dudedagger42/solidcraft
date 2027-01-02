@@ -1396,7 +1396,7 @@ const FOUND_BESIDE_A_DOUBLED_SIDE: &str = "areas-beside-a-doubled-side";
 /// What changes the list again needs a line here, or saved designs take other areas.
 fn renumber_profiles(d: &mut Document, version: u32, applied: Option<&[String]>) {
     let other_order = DESIGN.predates_change(version, applied, PROFILES_LISTED_AS_NOW);
-    let missing_beside = version < LAST_MISSING_BESIDE_A_DOUBLED_SIDE || version == LAST_MISSING_BESIDE_A_DOUBLED_SIDE && applied.is_none();
+    let missing_beside = version < LAST_MISSING_BESIDE_A_DOUBLED_SIDE || version == LAST_MISSING_BESIDE_A_DOUBLED_SIDE;
     let numbers_now = if other_order {
         solidcraft_sketch::profile_numbers_up_to_0_61
     } else if (1..=LAST_WITH_HAIRLINE_CAPS).contains(&version) {
