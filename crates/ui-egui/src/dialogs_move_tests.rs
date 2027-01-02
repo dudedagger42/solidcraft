@@ -7531,3 +7531,21 @@ fn a_coil_on_a_shown_away_parts_plane_stands_where_the_design_has_the_plane() {
         assert!((p["base"]["z"].as_f64().unwrap() - 45.0).abs() < 1e-9, "{view}: {p:?}");
     }
 }
+
+/// #46890: an image placed by a click on a plane that an exploded view shows 50 mm along keeps the place on
+/// the plane that was clicked, where the design has the plane.
+#[test]
+fn a_click_on_a_shown_away_plane_is_kept_on_the_plane_the_design_has() {
+    let mut h = crate::scenario::Harness::new();
+    h.app.run("component.create", json!({"name": "Lid", "grounded": false})).unwrap();
+    h.app.run("solid.box", json!({"length": 10, "width": 10, "height": 5})).unwrap();
+    h.app.run("construct.plane.offset", json!({"base": "XY", "offset": 45, "name": "Mid"})).unwrap();
+    h.app.run("component.activate", json!({"component": "root"})).unwrap();
+    h.app.run("explode.create", json!({"name": "Apart", "moves": [{"occurrence": "Lid:1", "translate": [50, 0, 70]}]})).unwrap();
+    let s = &h.app.session;
+    let mid = s.doc.find_feature("Mid").map(|f| f.id);
+    near(crate::dialogs::on_designed_plane(s, "Mid", mid, Vec3::new(3.0, 4.0, 45.0)), Vec3::new(3.0, 4.0, 45.0));
+    h.app.run("explode.show", json!({"view": "Apart"})).unwrap();
+    let s = &h.app.session;
+    near(crate::dialogs::on_designed_plane(s, "Mid", mid, Vec3::new(53.0, 4.0, 115.0)), Vec3::new(3.0, 4.0, 45.0));
+}

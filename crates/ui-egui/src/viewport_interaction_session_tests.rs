@@ -140,6 +140,11 @@ fn settle(app: &mut SolveApp) {
 /// a plane and a point, the root a point of its own. A joint preview between A's top and B's
 /// bottom moves B, and its construction with it.
 fn joint_preview() -> SolveApp {
+    joint_preview_from(0.0)
+}
+
+/// [`joint_preview`] with B first moved up by `up`, not captured.
+fn joint_preview_from(up: f64) -> SolveApp {
     let mut s = solidcraft_engine_app::session();
     crate::test_support::grounded_boxes(&[("A", 0), ("B", 30)], |id, p| s.execute(id, &p).unwrap());
     let mut app = SolveApp::new(s, crate::Services::default());
@@ -150,9 +155,12 @@ fn joint_preview() -> SolveApp {
     app.run("construct.point.vertex", json!({"point":{"point":[40,20,10]},"name":"MovingPoint"})).unwrap();
     app.run("component.activate", json!({"component":"root"})).unwrap();
     app.run("construct.point.three_planes", json!({"a":"XY","b":"XZ","c":"YZ","name":"Pin"})).unwrap();
+    if up != 0.0 {
+        app.run("occurrence.move", json!({"occurrence": "B:1", "translate": [0, 0, up], "capture": false})).unwrap();
+    }
     app.start("joint.create");
     let mut d = app.dialog.take().unwrap();
-    for p in [Vec3::new(10.0, 10.0, 10.0), Vec3::new(40.0, 10.0, 0.0)] {
+    for p in [Vec3::new(10.0, 10.0, 10.0), Vec3::new(40.0, 10.0, up)] {
         d.pick(&app.session, crate::dialogs::face_sel(&app.session, p).unwrap());
     }
     d.preview_enabled = true;
@@ -253,6 +261,23 @@ fn a_shared_session_answers_every_reader_and_repeat_alike() {
     assert_eq!(first, old_readout(&app));
     // The public readers keep a copy each, as before.
     assert_eq!(readout(construction_points(&app), construction_axis_segments(&app), construction_quads(&app)), first);
+}
+
+/// #46890: B's construction stands on B where the preview shows it, also when B had a move not captured yet,
+/// which the joint takes up.
+#[test]
+fn construction_stays_on_a_part_a_joint_preview_takes_from_a_pending_move() {
+    for up in [0.0, 25.0] {
+        let app = joint_preview_from(up);
+        assert_eq!(app.session.pending_moves.len(), usize::from(up != 0.0), "the design keeps the move");
+        let state = interaction_state(&app);
+        let b = state.bodies.iter().find(|b| b.name == "Body2").unwrap();
+        let bounds = b.mesh().bounds();
+        let (_, at) = construction_points(&app).into_iter().find(|(n, _)| n == "MovingPoint").unwrap();
+        // The middle of an edge of the box of 20 x 20 x 10: 10 and 5 off its centre.
+        let off = (at - (bounds.min + bounds.max) * 0.5).len();
+        assert!((off - 125f64.sqrt()).abs() < 1e-6, "moved up by {up}: {off} from the middle of B, {bounds:?}");
+    }
 }
 
 // ---- Counts ----

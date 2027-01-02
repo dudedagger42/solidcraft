@@ -460,11 +460,11 @@ fn anchor_of(s: &Session, sel: &Sel) -> Option<Vec3> {
             let frame = s.placed_document().origin_world(&s.model.state(), &origin.origin).ok()?;
             Some(solidcraft_doc::apply_point(&frame, Vec3::ZERO))
         }
-        // A construction or origin point: where it sits.
-        Sel::ConstructionPoint { name, feature } => super::measure_sel::construction_point_at(s, name, *feature),
+        // A construction or origin point: where the design has it, which the anchor keeps.
+        Sel::ConstructionPoint { name, feature } => super::measure_sel::construction_point_at(s, crate::view::construction_points, name, *feature),
         // A datum plane or axis: the point it passes through.
-        Sel::Plane { name, feature } => super::measure_sel::plane_named(s, name, *feature).map(|(p, _)| p),
-        Sel::Axis { name, feature } => super::measure_sel::axis_named(s, name, *feature).map(|(p, _)| p),
+        Sel::Plane { name, feature } => super::measure_sel::plane_named(s, crate::view::construction_planes, name, *feature).map(|(p, _)| p),
+        Sel::Axis { name, feature } => super::measure_sel::axis_named(s, crate::view::construction_axes, name, *feature).map(|(p, _)| p),
         // A sketch point: where it is in the world.
         Sel::SketchPoint { id } => sketch_point(s, None, id),
         Sel::ExternalSketchPoint { sketch, id } => sketch_point(s, Some(*sketch), id),

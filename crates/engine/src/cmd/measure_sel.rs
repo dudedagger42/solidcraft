@@ -514,7 +514,7 @@ fn describe(s: &Session, st: &solidcraft_doc::ModelState, sel: &Sel) -> Option<I
 fn describe_as(s: &Session, st: &solidcraft_doc::ModelState, sel: &Sel, measure: bool) -> Option<Item> {
     match sel {
         Sel::Plane { name, feature } => {
-            let (point, normal) = plane_named(s, name, *feature)?;
+            let (point, normal) = plane_named(s, crate::view::viewed_planes, name, *feature)?;
             Some(Item {
                 geo: Geo::Points(vec![point]),
                 dir: Some(normal),
@@ -526,7 +526,7 @@ fn describe_as(s: &Session, st: &solidcraft_doc::ModelState, sel: &Sel, measure:
             })
         }
         Sel::Axis { name, feature } => {
-            let (origin, dir) = axis_named(s, name, *feature)?;
+            let (origin, dir) = axis_named(s, crate::view::viewed_axes, name, *feature)?;
             let (a, b) = (origin - dir * 1e6, origin + dir * 1e6);
             Some(Item {
                 geo: Geo::Points(vec![origin, a, b]),
@@ -539,7 +539,7 @@ fn describe_as(s: &Session, st: &solidcraft_doc::ModelState, sel: &Sel, measure:
             })
         }
         Sel::ConstructionPoint { name, feature } => {
-            let p = construction_point_at(s, name, *feature)?;
+            let p = construction_point_at(s, crate::view::viewed_points, name, *feature)?;
             Some(Item {
                 geo: Geo::Points(vec![p]),
                 dir: None,
@@ -789,38 +789,47 @@ fn sample<T: Copy>(v: &[T], max: usize) -> Vec<T> {
     v.iter().step_by(step).copied().collect()
 }
 
-/// An origin plane (XY, XZ, YZ) or a construction plane's point and normal.
-pub(super) fn plane_named(s: &Session, name: &str, feature: Option<u64>) -> Option<(Vec3, Vec3)> {
+/// An origin plane (XY, XZ, YZ) or a construction plane's point and normal, where `planes` has it: the view
+/// ([`crate::view::viewed_planes`]) or the design ([`crate::view::construction_planes`]).
+pub(super) fn plane_named(
+    s: &Session,
+    planes: fn(&Session) -> Vec<(u64, String, cad_values::Plane)>,
+    name: &str,
+    feature: Option<u64>,
+) -> Option<(Vec3, Vec3)> {
     match (name, feature) {
         ("XY", None) => Some((Vec3::ZERO, Vec3::Z)),
         ("XZ", None) => Some((Vec3::ZERO, Vec3::Y)),
         ("YZ", None) => Some((Vec3::ZERO, Vec3::X)),
         // The construction plane picked, by its id: another can share its name (#28984).
-        _ => crate::view::viewed_planes(s)
-            .into_iter()
-            .find(|(f, n, _)| feature.map_or(n == name, |id| *f == id))
-            .map(|(_, _, p)| (p.origin, p.x.cross(p.y))),
+        _ => planes(s).into_iter().find(|(f, n, _)| feature.map_or(n == name, |id| *f == id)).map(|(_, _, p)| (p.origin, p.x.cross(p.y))),
     }
 }
 
 /// Where a construction point pick sits: the picked feature by its id (another can share its
-/// name, #28984), else a component origin's point or a construction point by name.
-pub(super) fn construction_point_at(s: &Session, name: &str, feature: Option<u64>) -> Option<Vec3> {
+/// name, #28984), else a component origin's point or a construction point by name; `points` as for
+/// [`plane_named`].
+pub(super) fn construction_point_at(s: &Session, points: fn(&Session) -> Vec<(u64, String, Vec3)>, name: &str, feature: Option<u64>) -> Option<Vec3> {
     if let Some(id) = feature {
-        return crate::view::viewed_points(s).into_iter().find(|(f, ..)| *f == id).map(|(_, _, p)| p);
+        return points(s).into_iter().find(|(f, ..)| *f == id).map(|(_, _, p)| p);
     }
-    s.origin_point(name).or_else(|| crate::view::viewed_points(s).into_iter().find(|(_, n, _)| n == name).map(|(_, _, p)| p))
+    s.origin_point(name).or_else(|| points(s).into_iter().find(|(_, n, _)| n == name).map(|(_, _, p)| p))
 }
 
-/// An origin axis (X, Y, Z) or a construction axis's point and unit direction.
-pub(super) fn axis_named(s: &Session, name: &str, feature: Option<u64>) -> Option<(Vec3, Vec3)> {
+/// An origin axis (X, Y, Z) or a construction axis's point and unit direction; `axes` as for [`plane_named`].
+pub(super) fn axis_named(
+    s: &Session,
+    axes: fn(&Session) -> Vec<(u64, String, Vec3, Vec3)>,
+    name: &str,
+    feature: Option<u64>,
+) -> Option<(Vec3, Vec3)> {
     match (name, feature) {
         // The construction axis picked, by its id: another can share its name (#28984).
-        (_, Some(id)) => crate::view::viewed_axes(s).into_iter().find(|(f, ..)| *f == id).map(|(_, _, origin, dir)| (origin, dir)),
+        (_, Some(id)) => axes(s).into_iter().find(|(f, ..)| *f == id).map(|(_, _, origin, dir)| (origin, dir)),
         ("X", None) => Some((Vec3::ZERO, Vec3::X)),
         ("Y", None) => Some((Vec3::ZERO, Vec3::Y)),
         ("Z", None) => Some((Vec3::ZERO, Vec3::Z)),
-        _ => crate::view::viewed_axes(s).into_iter().find(|(_, n, _, _)| n == name).map(|(_, _, origin, dir)| (origin, dir)),
+        _ => axes(s).into_iter().find(|(_, n, _, _)| n == name).map(|(_, _, origin, dir)| (origin, dir)),
     }
 }
 

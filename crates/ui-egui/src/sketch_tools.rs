@@ -2419,7 +2419,7 @@ pub fn on_click(app: &mut SolveApp, tool: &mut Tool, proj: &Proj, pos: Pos2) {
             let (_, ray) = proj.ray(pos);
             // The picked plane by its id when it carries one (#28984), else by name.
             let seen = |name: &str, feature: Option<u64>| {
-                crate::dialogs::plane_of_pick(&app.session, name, feature).is_some_and(|pl| pl.normal().dot(ray).abs() > 0.2 * ray.len())
+                crate::dialogs::viewed_plane_of_pick(&app.session, name, feature).is_some_and(|pl| pl.normal().dot(ray).abs() > 0.2 * ray.len())
             };
             let target = hits.iter().find_map(|h| match h {
                 // The picked body and face, as Create Sketch sends them: a point alone makes the
@@ -2432,7 +2432,8 @@ pub fn on_click(app: &mut SolveApp, tool: &mut Tool, proj: &Proj, pos: Pos2) {
                     ))
                 }
                 Hit::Plane { name, point, feature } if !decal && seen(name, *feature) => {
-                    Some((json!(solidcraft_engine::Sel::pick_key(name, *feature)), *point))
+                    let at = crate::dialogs::on_designed_plane(&app.session, name, *feature, *point);
+                    Some((json!(solidcraft_engine::Sel::pick_key(name, *feature)), at))
                 }
                 _ => None,
             });

@@ -4770,6 +4770,7 @@ pub fn world_preview(s: &Session, cmds: &[(String, Value)], colors: Colors) -> O
                 source_revision: s.revision,
                 fixed_occurrences,
                 document: preview.doc.clone(),
+                shown_document: preview.shown_doc.clone(),
                 state: preview.after.clone(),
                 to_document,
             });

@@ -8914,7 +8914,16 @@ impl<'a> ShownSession<'a> {
     }
 
     fn get(&self) -> &solidcraft_engine::Session {
-        self.scratch.get_or_init(|| interaction_session(self.app)).as_ref().unwrap_or(&self.app.session)
+        let copy = || {
+            let mut scratch = interaction_session(self.app)?;
+            // The parts where the preview shows them: the joint may have taken up a move not captured yet.
+            if let Some(interaction) = &self.app.preview.interaction {
+                scratch.doc = interaction.shown_document.clone();
+                scratch.pending_moves.clear();
+            }
+            Some(scratch)
+        };
+        self.scratch.get_or_init(copy).as_ref().unwrap_or(&self.app.session)
     }
 }
 

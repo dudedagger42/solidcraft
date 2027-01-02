@@ -1906,7 +1906,8 @@ fn plane_line_pick(app: &SolveApp, tool: &Tool, proj: &Proj, pos: Pos2, hits: &[
     let (_, ray) = proj.ray(pos);
     hits.iter().find_map(|h| match h {
         Hit::Plane { name, feature, .. }
-            if crate::dialogs::plane_of_pick(&app.session, name, *feature).is_some_and(|plane| crate::viewport::edge_on(plane.normal(), ray)) =>
+            if crate::dialogs::viewed_plane_of_pick(&app.session, name, *feature)
+                .is_some_and(|plane| crate::viewport::edge_on(plane.normal(), ray)) =>
         {
             crate::sketch_tools::model_ref(app, h).map(|r| r.to_string())
         }
