@@ -447,9 +447,10 @@ fn an_unchanged_edit_keeps_the_directions_in_a_turned_part() {
 }
 
 /// #46137: the directions of an edited feature are shown as its body is turned. A face picked on a
-/// body turned otherwise gets them as saved, and one on a body turned alike as shown.
+/// body turned alike gets them as shown. On one that lies another way they turn with it, here back to
+/// what is saved.
 #[test]
-fn a_face_picked_on_a_body_turned_otherwise_gets_the_saved_directions() {
+fn the_directions_turn_with_a_face_picked_on_a_body_turned_otherwise() {
     let snap = |hook: Value| json!({"position": [20, 15, 4], "hook": hook, "length": "12 mm", "thickness": "2 mm", "width": "6 mm", "catch_depth": "1 mm", "catch_length": "3 mm"});
     // What each sends: saved, and turned about X with the part (y goes to z, z to -y).
     let up = ("direction", [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]);
@@ -490,7 +491,7 @@ fn a_face_picked_on_a_body_turned_otherwise_gets_the_saved_directions() {
             let mut d = d.clone();
             d.inputs[0].items = vec![face_sel_on(&app.session, Some(body), at).unwrap()];
             let sent = apply_commands(&app, &d).unwrap().remove(0).1["params"].clone();
-            assert!(sent["body"] == body && sent.get("shown_on").is_none(), "{command}: {sent}");
+            assert!(sent["body"] == body && ["picked_on", "own_along"].iter().all(|key| sent.get(*key).is_none()), "{command}: {sent}");
             sent
         };
         let same = |sent: &Value, want: [f64; 3]| (0..3).all(|i| sent[i].as_f64().is_some_and(|v| (v - want[i]).abs() < 1e-9));
@@ -500,22 +501,6 @@ fn a_face_picked_on_a_body_turned_otherwise_gets_the_saved_directions() {
         for (key, saved, shown) in &directions {
             assert!(same(&beside[*key], *shown), "{command} {key}, a body turned alike: {beside}");
             assert!(same(&level[*key], *saved), "{command} {key}, a body turned otherwise: {level}");
-        }
-        // One the user has changed since goes as it is, though it is what was shown, and the others as
-        // saved: Rest's ring sets `along`, and a marker dragged over the part sets `direction`.
-        for (i, (key, ..)) in directions.iter().enumerate() {
-            let mut d = d.clone();
-            // A listed catch is not kept by its direction, but by its place in the list.
-            let Some(set) = d.extra.get(*key).cloned() else { continue };
-            crate::dialogs_surface::put_chosen(&mut d.extra, key, set);
-            let level = sent(&d, "Level", Vec3::new(120.0, 15.0, 4.0));
-            for (j, (other, saved, shown)) in directions.iter().enumerate() {
-                // The list goes with the direction.
-                if *other == "hook" && !d.extra.contains_key("hook") {
-                    continue;
-                }
-                assert!(same(&level[*other], if i == j { *shown } else { *saved }), "{command} {other}, {key} set: {level}");
-            }
         }
         // So it is where the feature's own body is gone by now.
         if command != "solid.dogbone" {
@@ -530,8 +515,9 @@ fn a_face_picked_on_a_body_turned_otherwise_gets_the_saved_directions() {
     }
 }
 
-/// #46137: a catch chosen from the list keeps its way in a part turned about any axis: as shown on its
-/// own body, and as saved on one that is not turned. The list shows what is sent.
+/// #46137: a catch chosen from the list keeps its way in a part turned about any axis. On a plate that
+/// is not turned it goes with the face: it is as shown where both tops face the same way, and back to
+/// what is saved where the part's top was turned away. It is always one of the list.
 #[test]
 fn a_listed_catch_keeps_its_way_in_a_part_turned_about_any_axis() {
     for axis in [[1, 0, 0], [0, 1, 0], [0, 0, 1]] {
@@ -550,15 +536,238 @@ fn a_listed_catch_keeps_its_way_in_a_part_turned_about_any_axis() {
             let placed = app.session.placed_document().component_transform(part);
             // The plates' tops, clear of the snap fit.
             let block = (apply_point(&placed, Vec3::new(5.0, 5.0, 4.0)), apply_vector(&placed, want));
-            for (body, (at, catch)) in [("Block", block), ("Level", (Vec3::new(120.0, 15.0, 4.0), want))] {
+            let level = if axis == [0, 0, 1] { block.1 } else { want };
+            for (body, (at, catch)) in [("Block", block), ("Level", (Vec3::new(120.0, 15.0, 4.0), level))] {
                 d.inputs[0].items = vec![face_sel_on(&app.session, Some(body), at).unwrap()];
                 let sent = apply_commands(&app, &d).unwrap().remove(0).1["params"]["hook"].clone();
                 let sent = Vec3::new(sent[0].as_f64().unwrap(), sent[1].as_f64().unwrap(), sent[2].as_f64().unwrap());
                 assert!(sent.dist(catch) < 1e-9, "{case}, on {body}: {sent:?}, not {catch:?}");
-                let Kind::Plastic(Pl::SnapFit { hook: place, .. }) = &d.kind else { panic!("no snap fit") };
-                let listed = hook_dirs_on(&app, &d.extra, &d.inputs, face_normal(&app, &d.inputs).unwrap());
-                assert!(listed[*place].1.dist(sent) < 1e-9, "{case}, on {body}: the list shows {:?}", listed[*place]);
+                let listed = hook_dirs(face_normal(&app, &d.inputs).unwrap());
+                assert!(listed.iter().any(|(_, dir)| dir.dist(sent) < 1e-9), "{case}, on {body}: not one of {listed:?}");
             }
         }
     }
+}
+
+/// What OK sends of the edited feature's parameter `key`.
+fn sent_way(app: &SolveApp, d: &crate::dialogs::Dialog, key: &str) -> Vec3 {
+    let sent = apply_commands(app, d).unwrap().remove(0).1["params"][key].clone();
+    crate::dialogs::vec3_of(&sent).unwrap_or_else(|| panic!("{key}: {sent}"))
+}
+
+/// #46137: the catch list has the design's own directions on a turned part too, as for a new Snap Fit:
+/// +X chosen there is the design's +X, not the turned part's.
+#[test]
+fn a_catch_chosen_on_a_turned_part_points_where_the_list_says() {
+    let mut app = app_with(&[
+        ("component.create", json!({"name": "Part", "grounded": false})),
+        ("solid.box", json!({"length": 40, "width": 30, "height": 4, "body_name": "Block"})),
+    ]);
+    let snap = json!({"position": [20, 15, 4], "body": "Block", "hook": [0, 1, 0], "length": "12 mm", "thickness": "2 mm", "width": "6 mm", "catch_depth": "1 mm", "catch_length": "3 mm"});
+    let id = app.run("plastic.snap_fit", snap).unwrap()["feature"].as_u64().unwrap();
+    app.run("component.activate", json!({"component": "root"})).unwrap();
+    app.run("occurrence.move", json!({"occurrence": "Part:1", "axis": [0, 0, 1], "angle": "30 deg"})).unwrap();
+    let mut d = edit_dialog(&app, id, None).unwrap();
+    let own = Vec3::new(-0.5, 0.75_f64.sqrt(), 0.0);
+    assert!(sent_way(&app, &d, "hook").dist(own) < 1e-9, "unchanged: {:?}", sent_way(&app, &d, "hook"));
+    for (place, want) in [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y].into_iter().enumerate() {
+        if let Kind::Plastic(Pl::SnapFit { hook, .. }) = &mut d.kind {
+            *hook = place;
+        }
+        assert!(sent_way(&app, &d, "hook").dist(want) < 1e-9, "{want:?} chosen: {:?}", sent_way(&app, &d, "hook"));
+    }
+}
+
+/// #46137: a click on another face of the body turns an edited feature with it, as dragging its marker
+/// there does: it stands out of the face clicked, in a turned part and in one that is not. Clicked back
+/// over a third face it is as it was.
+#[test]
+fn a_click_on_another_face_turns_the_edited_feature_with_it() {
+    let cases = [
+        ("plastic.boss", json!({"position": [20, 15, 20], "diameter": "6 mm", "height": "8 mm"}), None),
+        (
+            "plastic.snap_fit",
+            json!({"position": [20, 15, 20], "hook": [1, 0, 0], "length": "12 mm", "thickness": "2 mm", "width": "6 mm", "catch_depth": "1 mm", "catch_length": "3 mm", "new_body": true}),
+            Some("hook"),
+        ),
+        ("plastic.rest", json!({"position": [20, 15, 20], "width": "6 mm", "length": "10 mm", "height": "5 mm", "along": [1, 0, 0]}), Some("along")),
+    ];
+    for (command, mut params, across) in cases {
+        for turned in [false, true] {
+            let case = format!("{command}, turned: {turned}");
+            let mut app = app_with(&[
+                ("component.create", json!({"name": "Part", "grounded": false})),
+                ("solid.box", json!({"length": 40, "width": 30, "height": 20, "corner": [0, 0, 0], "body_name": "Block"})),
+            ]);
+            params["body"] = json!("Block");
+            let id = app.run(command, params.clone()).unwrap()["feature"].as_u64().unwrap();
+            app.run("component.activate", json!({"component": "root"})).unwrap();
+            if turned {
+                app.run("occurrence.move", json!({"occurrence": "Part:1", "axis": [1, 0, 0], "angle": "90 deg"})).unwrap();
+            }
+            let part = app.session.doc.occurrences.last().unwrap().component;
+            let placed = app.session.placed_document().component_transform(part);
+            let mut d = edit_dialog(&app, id, None).unwrap();
+            d.active = 0;
+            d.inputs[0].items.clear();
+            app.dialog = Some(d);
+            let mut click = |at: Vec3| {
+                let sel = face_sel_on(&app.session, Some("Block"), apply_point(&placed, at)).unwrap();
+                let Sel::Face { body, index, point } = sel.clone() else { panic!("{case}: no face") };
+                crate::viewport::dialog_pick(&mut app, &crate::viewport::Hit::Face { body, index, point }, sel);
+                let d = app.dialog.as_ref().unwrap();
+                (sent_way(&app, d, "direction"), across.map(|key| sent_way(&app, d, key)))
+            };
+            // The +Y, the +X and the top face, clear of the feature, and what each has: out of the face,
+            // and across it.
+            for (at, out, along) in [
+                (Vec3::new(8.0, 30.0, 8.0), Vec3::Y, Vec3::X),
+                (Vec3::new(40.0, 8.0, 8.0), Vec3::X, -Vec3::Z),
+                (Vec3::new(5.0, 5.0, 20.0), Vec3::Z, Vec3::X),
+                (Vec3::new(8.0, 30.0, 8.0), Vec3::Y, Vec3::X),
+            ] {
+                let (direction, across) = click(at);
+                assert!(direction.dist(apply_vector(&placed, out)) < 1e-9, "{case}, {out:?} clicked: {direction:?}");
+                let want = apply_vector(&placed, along);
+                assert!(across.is_none_or(|a| a.dist(want) < 1e-9), "{case}, {out:?} clicked: {across:?}, not {want:?}");
+            }
+            let d = app.dialog.take().unwrap();
+            crate::dialogs::run_dialog(&mut app, &d).unwrap_or_else(|e| panic!("{case}: {e}"));
+            let kind = serde_json::to_value(&app.session.doc.feature(id).unwrap().kind).unwrap();
+            let saved = crate::dialogs::vec3_of(&kind["direction"]).unwrap();
+            assert!(saved.dist(Vec3::Y) < 1e-9, "{case}: saved {saved:?}");
+        }
+    }
+}
+
+/// #46137: a catch chosen on a turned plate points the same way once the snap fit is put on a level
+/// plate beside it: both tops face up.
+#[test]
+fn a_chosen_catch_keeps_its_way_on_a_plate_turned_otherwise() {
+    let plate = |x: f64, name: &str| json!({"length": 40, "width": 30, "height": 4, "corner": [x, 0, 0], "body_name": name});
+    let mut app = app_with(&[("component.create", json!({"name": "Part", "grounded": false})), ("solid.box", plate(0.0, "Block"))]);
+    let snap = json!({"position": [20, 15, 4], "body": "Block", "hook": [0, 1, 0], "length": "12 mm", "thickness": "2 mm", "width": "6 mm", "catch_depth": "1 mm", "catch_length": "3 mm"});
+    let id = app.run("plastic.snap_fit", snap).unwrap()["feature"].as_u64().unwrap();
+    app.run("component.activate", json!({"component": "root"})).unwrap();
+    app.run("occurrence.move", json!({"occurrence": "Part:1", "axis": [0, 0, 1], "angle": "90 deg"})).unwrap();
+    app.run("solid.box", plate(100.0, "Level")).unwrap();
+    let opened = edit_dialog(&app, id, None).unwrap();
+    for want in [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y] {
+        let mut d = opened.clone();
+        let place = (0..4).find(|place| {
+            if let Kind::Plastic(Pl::SnapFit { hook, .. }) = &mut d.kind {
+                *hook = *place;
+            }
+            sent_way(&app, &d, "hook").dist(want) < 1e-9
+        });
+        assert!(place.is_some(), "{want:?} is not listed");
+        d.inputs[0].items = vec![face_sel_on(&app.session, Some("Level"), Vec3::new(120.0, 15.0, 4.0)).unwrap()];
+        assert!(sent_way(&app, &d, "hook").dist(want) < 1e-9, "{want:?} on the level plate: {:?}", sent_way(&app, &d, "hook"));
+    }
+}
+
+/// #46137: a Dogbone's axis goes by the body of the first corner its command takes, and that takes the
+/// edges before the faces. With a pocket floor of a turned copy picked first and then an edge of a level
+/// copy, the axis stays the part's own Z.
+#[test]
+fn a_dogbones_axis_goes_by_the_body_its_command_takes_first() {
+    let pocket = |x: f64| json!({"length": 12, "width": 10, "height": 4, "corner": [x, 15, 4], "operation": "cut", "targets": ["Block"]});
+    let mut app = app_with(&[
+        ("component.create", json!({"name": "Part", "grounded": false})),
+        ("solid.box", json!({"length": 60, "width": 40, "height": 8, "corner": [0, 0, 0], "body_name": "Block"})),
+        ("solid.box", pocket(8.0)),
+        ("solid.box", pocket(36.0)),
+    ]);
+    let id = app.run("solid.dogbone", json!({"faces": [[14, 20, 4]], "diameter": "2 mm", "along": [0, 0, 1], "body": "Block"})).unwrap()["feature"]
+        .as_u64()
+        .unwrap();
+    app.run("component.activate", json!({"component": "root"})).unwrap();
+    let part = app.session.doc.occurrences.last().unwrap().component;
+    let before: Vec<String> = app.session.world_state().unwrap().bodies.iter().map(|b| b.name.clone()).collect();
+    app.run("occurrence.copy", json!({"component": part, "translate": [100, 0, 0]})).unwrap();
+    let copy = app.session.world_state().unwrap().bodies.iter().map(|b| b.name.clone()).find(|name| !before.contains(name)).unwrap();
+    app.run("occurrence.move", json!({"occurrence": "Part:1", "axis": [1, 0, 0], "angle": "90 deg"})).unwrap();
+    let mut d = edit_dialog(&app, id, None).unwrap();
+    assert!(sent_way(&app, &d, "along").dist(-Vec3::Y) < 1e-9, "unchanged: {:?}", sent_way(&app, &d, "along"));
+    // An upright inside corner of the second pocket, half way up it, on the level copy.
+    let edge = crate::dialogs::edge_sel_on(&app.session, Some(&copy), Vec3::new(136.0, 15.0, 6.0)).unwrap();
+    d.inputs[0].items.push(edge);
+    assert!(sent_way(&app, &d, "along").dist(Vec3::Z) < 1e-9, "with the edge: {:?}", sent_way(&app, &d, "along"));
+    crate::dialogs::run_dialog(&mut app, &d).unwrap();
+    let kind = serde_json::to_value(&app.session.doc.feature(id).unwrap().kind).unwrap();
+    let saved = crate::dialogs::vec3_of(&kind["along"]).unwrap();
+    assert!(saved.dist(Vec3::Z) < 1e-9, "saved {saved:?}");
+}
+
+/// #46137: a move captured after the feature puts its part elsewhere in the whole design than where Edit
+/// Feature shows it. OK without a change still keeps the feature as it is saved, with the part turned at
+/// the feature and level since, and the other way round.
+#[test]
+fn an_unchanged_edit_keeps_a_feature_whose_part_moved_since() {
+    let cases = [
+        ("plastic.boss", json!({"position": [5, 3, 4], "direction": [0, 0, 1], "diameter": "6 mm", "height": "8 mm"})),
+        (
+            "plastic.snap_fit",
+            json!({"position": [5, 3, 4], "direction": [0, 0, 1], "hook": [0, 1, 0], "length": "12 mm", "thickness": "2 mm", "width": "6 mm", "catch_depth": "1 mm", "catch_length": "3 mm"}),
+        ),
+        (
+            "plastic.rest",
+            json!({"position": [5, 3, 4], "direction": [0, 0, 1], "width": "6 mm", "length": "12 mm", "height": "5 mm", "along": [0, 1, 0]}),
+        ),
+        ("solid.dogbone", json!({"faces": [[-10, -5, 2]], "diameter": "2 mm", "along": [0, 0, 1]})),
+    ];
+    let mut failed = Vec::new();
+    for (command, own) in cases {
+        for turned_first in [true, false] {
+            let case = format!("{command}, turned at the feature: {turned_first}");
+            let plate = json!({"length": 40, "width": 30, "height": 4, "corner": [-20, -15, 0], "body_name": "Block"});
+            let mut app = app_with(&[("component.create", json!({"name": "Part", "grounded": false})), ("solid.box", plate)]);
+            if command == "solid.dogbone" {
+                let pocket = json!({"length": 10, "width": 8, "height": 2, "corner": [-15, -9, 2], "operation": "cut", "targets": ["Block"]});
+                app.run("solid.box", pocket).unwrap();
+            }
+            app.run("component.activate", json!({"component": "root"})).unwrap();
+            let turn = |app: &mut SolveApp, angle: &str| {
+                let quarter = json!({"occurrence": "Part:1", "axis": [1, 0, 0], "angle": angle, "capture": false});
+                app.run("occurrence.move", quarter).unwrap();
+                app.run("component.capture_position", json!({})).unwrap();
+            };
+            if turned_first {
+                turn(&mut app, "90 deg");
+            }
+            let part = app.session.doc.occurrences.last().unwrap().component;
+            let placed = app.session.placed_document().component_transform(part);
+            let mut params = own.clone();
+            params["body"] = json!("Block");
+            let vec = |v: &Value| crate::dialogs::vec3_of(v).unwrap();
+            for key in ["direction", "hook", "along"] {
+                if let Some(way) = params.get(key).map(vec) {
+                    params[key] = pt(apply_vector(&placed, way));
+                }
+            }
+            if command == "solid.dogbone" {
+                params["faces"][0] = pt(apply_point(&placed, vec(&own["faces"][0])));
+            } else {
+                params["position"] = pt(apply_point(&placed, vec(&own["position"])));
+            }
+            let id = app.run(command, params).unwrap()["feature"].as_u64().unwrap();
+            turn(&mut app, if turned_first { "-90 deg" } else { "90 deg" });
+            let check = |app: &SolveApp, when: &str| -> Option<String> {
+                let kind = serde_json::to_value(&app.session.doc.feature(id).unwrap().kind).unwrap();
+                let saved = |key: &str| if key == "faces" { vec(&kind[key][0]) } else { vec(&kind[key]) };
+                let want = |key: &str| if key == "faces" { vec(&own[key][0]) } else { vec(&own[key]) };
+                let keys = ["position", "faces", "direction", "hook", "along"].into_iter().filter(|key| own.get(*key).is_some());
+                let off: Vec<_> = keys.filter(|key| saved(key).dist(want(key)) > 1e-6).map(|key| format!("{key} {:?}", saved(key))).collect();
+                (!off.is_empty()).then(|| format!("{case}, {when}: {}", off.join(", ")))
+            };
+            assert_eq!(check(&app, "made"), None);
+            app.edit_feature(id);
+            let d = app.dialog.take().unwrap_or_else(|| panic!("{case}: no dialog"));
+            match crate::dialogs::run_dialog(&mut app, &d) {
+                Ok(()) => failed.extend(check(&app, "edited")),
+                Err(e) => failed.push(format!("{case}: {e}")),
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
