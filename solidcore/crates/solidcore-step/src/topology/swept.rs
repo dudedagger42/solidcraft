@@ -483,7 +483,8 @@ fn torus_revolved(position: &Placement, major: f64, minor: f64, ext: &Extent) ->
 ///
 /// A profile trimmed to one side is on that side. A whole one a hair beside the axis is on the side
 /// the face's points are on, where they tell the two apart ([`told_apart`]). For one on the axis the
-/// file doesn't say: it is taken on the side of its point farthest from the axis among [`PROBES`]. That is the side of its
+/// file doesn't say: it is taken on the side of its point farthest from the axis among [`PROBES`].
+/// That is the side of its
 /// parameter 0 where its first half axis is square to the axis, and the half from π to 2π where that
 /// lies along it. A profile trimmed against its direction (sense `.F.`) has its normal the other way
 /// round, which is what the same surface has on the other side: it is taken there.
@@ -1603,12 +1604,9 @@ fn spline_offset(s: &BSurface, d: f64, tol: f64, ext: &Extent, trim_uv: Option<[
 /// within a rounding of its cylinder, over `ext` is read as that — the cylinder reading only when
 /// `cone_simplification` is set: a file read from STEP sets it, a record read back does not
 /// (#33823).
-pub(super) fn map_surface(s: &Surface, ext: &Extent, tol: f64, cone_simplification: bool) -> R<(BSurface, bool)> {
-    map_surface_read(s, ext, tol, cone_simplification, false)
-}
-
-/// [`map_surface`], with a circle or ellipse turned about a line through its middle taken `by_nearness`
-/// where the file is read so ([`revolution`]).
+///
+/// A circle or ellipse turned about a line through its middle is taken `by_nearness` where the
+/// caller says so ([`revolution`]).
 pub(super) fn map_surface_read(s: &Surface, ext: &Extent, tol: f64, cone_simplification: bool, by_nearness: bool) -> R<(BSurface, bool)> {
     let mut reversed = false;
     // The face's own surface: nothing composes on top of it, so a cone may simplify here.
@@ -1616,13 +1614,20 @@ pub(super) fn map_surface_read(s: &Surface, ext: &Extent, tol: f64, cone_simplif
     Ok((s, reversed))
 }
 
+/// [`map_surface_read`] as a new import reads a STEP file.
+#[cfg(test)]
+pub(super) fn map_surface(s: &Surface, ext: &Extent, tol: f64, cone_simplification: bool) -> R<(BSurface, bool)> {
+    map_surface_read(s, ext, tol, cone_simplification, false)
+}
+
 /// The assembly's format-neutral surfaces ([`SweptSurface`], [`crate::assembly::Assembly::swept_surface`])
 /// read by the code that reads STEP's: a linear sweep as a SURFACE_OF_LINEAR_EXTRUSION, a
 /// revolution as a SURFACE_OF_REVOLUTION, a cone as a CONICAL_SURFACE, each through
-/// [`map_surface`] (a spline profile, which STEP's needs no bounds for either, straight to the
+/// [`map_surface_read`] (a spline profile, which STEP's needs no bounds for either, straight to the
 /// surface it makes). The sweep's and revolution's own normals are STEP's (∂profile × the
 /// vector; ∂angle × ∂profile), the cone's the record cone's: `true` where the record's natural
-/// normal is opposite.
+/// normal is opposite. A turned circle or ellipse is taken by nearness: its definition has no
+/// written side, and a saved design makes its surfaces from these definitions again.
 pub(crate) fn map_neutral(s: &SweptSurface, ext: &Extent, tol: f64, cone_simplification: bool) -> R<(BSurface, bool)> {
     let surface = match s {
         SweptSurface::LinearSweep { profile, direction } => {
@@ -1642,7 +1647,7 @@ pub(crate) fn map_neutral(s: &SweptSurface, ext: &Extent, tol: f64, cone_simplif
         }
         SweptSurface::Cone { frame, radius, half_angle } => Surface::Cone { position: placement(frame)?, radius: *radius, semi_angle: *half_angle },
     };
-    map_surface(&surface, ext, tol, cone_simplification)
+    map_surface_read(&surface, ext, tol, cone_simplification, true)
 }
 
 /// The placement of a record frame: x its x axis, z its x × y.

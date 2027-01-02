@@ -8815,6 +8815,33 @@ fn a_saved_designs_turned_conic_keeps_the_side_it_was_read_on() {
     assert!(wrong == 0 && kept_wrong > 0, "{wrong} wrong anew, {kept_wrong} by the old reading");
 }
 
+/// #46765: a format-neutral revolution, which has no written side and which a saved design's import
+/// makes again at each rebuild, keeps the side it had: the nearer one, which for a whole ellipse
+/// turned about its own axis is the other one than a new STEP import's for some of these rims.
+#[test]
+fn a_neutral_turned_ellipse_keeps_the_side_it_was_read_on() {
+    use crate::assembly::SweptSurface;
+    use crate::geom::{Axis1, Surface};
+    use std::f64::consts::FRAC_PI_4;
+    let frame = Frame { origin: [0.0; 3], x_axis: [0.0, 0.0, 1.0], y_axis: [0.0, 1.0, 0.0] };
+    let neutral = SweptSurface::Revolution { profile: BCurve::Ellipse { frame, radii: [20.0, 30.0] }, origin: [0.0; 3], axis: [0.0, 1.0, 0.0] };
+    let position = Placement { origin: [0.0; 3], axis: [-1.0, 0.0, 0.0], ref_direction: [0.0, 0.0, 1.0] };
+    let profile = std::sync::Arc::new(Curve::Ellipse { position, semi_axis_1: 20.0, semi_axis_2: 30.0 });
+    let step = Surface::Revolution { profile, axis: Axis1 { origin: [0.0; 3], direction: [0.0, 1.0, 0.0] } };
+    let mut otherwise = 0;
+    for i in 0..48_u8 {
+        let start = 0.13 * f64::from(i);
+        let points = (0..8_u8).map(|k| start + FRAC_PI_4 * f64::from(k)).map(|t| Vec3::new(-12.0 * det::sin(t), 18.0 * det::cos(t), 16.0)).collect();
+        let ext = swept::Extent { points, ..Default::default() };
+        let (kept, _) = swept::map_neutral(&neutral, &ext, DEFAULT_TOLERANCE, true).unwrap();
+        let (before, _) = swept::map_surface_read(&step, &ext, DEFAULT_TOLERANCE, true, true).unwrap();
+        let (anew, _) = swept::map_surface(&step, &ext, DEFAULT_TOLERANCE, true).unwrap();
+        assert_eq!(format!("{kept:?}"), format!("{before:?}"), "from {start}");
+        otherwise += usize::from(format!("{kept:?}") != format!("{anew:?}"));
+    }
+    assert!(otherwise > 0, "the two readings are one for every rim");
+}
+
 /// #46765: a vessel, a cylinder of radius 500 and height 1000 on a flat bottom, under a head that is
 /// half an ellipsoid 250 high, its ellipse a hair beside the axis (`beside`, as a sketch's solver
 /// leaves it). The rim then tells the head's half from the other one, the ellipse whole or trimmed to
