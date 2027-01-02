@@ -3800,7 +3800,7 @@ fn what_filled_a_notch_in_a_saved_design_stays_drilled() {
 }
 
 /// A tab over a slanted hole is refused now. In a design saved with one it is built as it was, with
-/// the whole hole through it.
+/// the whole hole through it, also when it is sent again as it is.
 #[test]
 fn a_tab_saved_over_a_slanted_hole_still_builds() {
     let plate = |degrees: f64| {
@@ -3814,8 +3814,12 @@ fn a_tab_saved_over_a_slanted_hole_still_builds() {
     let (slanted, mut file) = (saved_before(&plate(15.0)), saved_before(&s));
     let at = hole(&file);
     file["features"][at]["direction"] = slanted["features"][hole(&slanted)]["direction"].clone();
-    let old = Session::new(solidcraft_doc::Document::from_json(&file.to_string()).unwrap());
-    lost(&old, 28000.0, PI * 4.0 * 70.0 / 15f64.to_radians().det_cos(), "the saved tab");
+    let mut old = Session::new(solidcraft_doc::Document::from_json(&file.to_string()).unwrap());
+    let drilled = PI * 4.0 * 70.0 / 15f64.to_radians().det_cos();
+    lost(&old, 28000.0, drilled, "the saved tab");
+    let tab = old.doc.features.last().unwrap().id;
+    run(&mut old, "timeline.redefine", json!({"feature": tab, "command": "sheet.tab", "params": {"sketch": "Fill"}}));
+    lost(&old, 28000.0, drilled, "sent again");
 }
 
 /// What fills the notch clear of the hole leaves it the one bore it was.

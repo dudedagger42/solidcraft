@@ -3086,9 +3086,12 @@ pub fn refold_cut_salt() -> u64 {
 /// hole drilled along it: the hole ends where that metal starts (#46487), but in a feature saved
 /// before (`Feature::drilled_by_older_holes`).
 pub(super) fn ends_older_holes(f: &Feature, st: &ModelState) -> bool {
-    !f.drilled_by_older_holes
-        && matches!(f.kind, FeatureKind::SheetTab { .. } | FeatureKind::Extrude { operation: Operation::Join, .. })
-        && st.surface_sheets.iter().any(|s| !s.bores.is_empty())
+    let adds = match &f.kind {
+        FeatureKind::SheetTab { .. } => true,
+        FeatureKind::Extrude { operation: Operation::Join, extent, thin: None, .. } => extent.taper.is_none() && extent.taper2.is_none(),
+        _ => false,
+    };
+    !f.drilled_by_older_holes && adds && st.surface_sheets.iter().any(|s| !s.bores.is_empty())
 }
 
 /// The salt such a feature adds to its fingerprint (see [`ends_older_holes`]).

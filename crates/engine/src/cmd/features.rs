@@ -2144,6 +2144,13 @@ pub(super) fn add_feature_in(s: &mut Session, p: &Value, kind: FeatureKind, worl
     {
         made.require_sheet_faces = false;
     }
+    // The edit of a step whose sheet is drilled as it was saved is tried as it will be built: without
+    // the mark, a tab over a slanted hole would be refused here (#46487).
+    if s.redefining.and_then(|old| s.doc.feature(old)).is_some_and(|saved| saved.drilled_by_older_holes)
+        && let Some(made) = s.doc_mut().feature_mut(id)
+    {
+        made.drilled_by_older_holes = true;
+    }
     s.refresh();
     // A feature that makes more bodies than it was given names (a multi-profile extrude with one
     // `body_name`) has the rest numbered after the first by the evaluator: `Ribs`, `Ribs (2)`,
