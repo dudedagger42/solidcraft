@@ -7930,6 +7930,38 @@ fn a_cable_cut_by_a_feature_that_names_no_body_stays_as_it_was_captured() {
     }
 }
 
+/// A body turned together with a cable about the middle of both, or about a face of the cable, stays
+/// where it was captured: the cable it was turned by does too. A cable turned alone, or shifted
+/// with another body, still follows the joint, and the other body stays.
+#[test]
+fn a_body_turned_by_where_a_cable_lies_stays_as_it_was_captured() {
+    let turn = |bodies: Value, more: Value| {
+        let mut p = json!({"bodies": bodies, "axis": [0, 0, 1], "angle": "90 deg"});
+        p.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        p
+    };
+    for (way, p, follows) in [
+        ("with the cable", turn(json!(["Cable", "Clip"]), json!({"origin": [42.5, 16.5, 25], "follow_bodies": true})), false),
+        ("about the cable", turn(json!(["Clip"]), json!({"about": {"face": [87, 0, 20], "body": "Cable"}})), false),
+        ("the cable alone", turn(json!(["Cable"]), json!({"origin": [42.5, 0, 25], "follow_bodies": true})), true),
+        ("both shifted", json!({"bodies": ["Cable", "Clip"], "translate": [0, 7, 0]}), true),
+    ] {
+        let mut s = carriage_cable();
+        slide(&mut s, 5.0);
+        run(&mut s, "component.capture_position", json!({}));
+        run(&mut s, "route.body", json!({"route": "Lead", "corner_radius": 8, "body_name": "Cable"}));
+        run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 10, "center": [40, 30, 25], "body_name": "Clip", "operation": "new"}));
+        run(&mut s, "solid.move", p);
+        let clip = |s: &Session| crate::kernel::measure(&s.model.state().body("Clip").unwrap().body).unwrap().centroid;
+        let (was, (_, cable)) = (clip(&s), cable_measure(&s));
+        slide(&mut s, 30.0);
+        let (now, (_, after)) = (clip(&s), cable_measure(&s));
+        assert!((now - was).len() < 1e-6, "{way}: the clip stays, {was:?} → {now:?}");
+        let moved = (after - cable).len();
+        assert!(if follows { moved > 5.0 } else { moved < 1e-6 }, "{way}: the cable went {moved} mm");
+    }
+}
+
 /// A joint drive rebuilds only the cables whose anchors it moves: a cable across the hinge made
 /// first does not rebuild a cable after it that lies on the base alone. A robot's legs carry
 /// dozens of cables; every one rebuilt for each drive took seconds.

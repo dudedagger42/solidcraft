@@ -94,8 +94,9 @@ pub(super) fn tool(doc: &Document, f: &Feature, route: u64, corner_radius: Optio
 /// with captured positions, whose other features are built where their step in the timeline has the
 /// parts (#46695). A cable that a later feature works with (a cut made with it) stays where its
 /// step has the parts, as that feature's other bodies do: laid elsewhere, it would change a cut
-/// that was captured with it. So does one a joint is set on: that joint places parts by it. A Move
-/// of the whole body, or its removal, fits it wherever it lies.
+/// that was captured with it. So does one a joint is set on: that joint places parts by it. Its
+/// removal fits it wherever it lies, and so does a Move, unless it turns something else by where
+/// the cable lies ([`moved_as_it_lies`]).
 pub(super) fn laid_now(doc: &Document) -> std::collections::HashSet<u64> {
     let timeline = || doc.features.iter().take(doc.marker.unwrap_or(usize::MAX)).filter(|f| !f.suppressed);
     let mut cables: Vec<(usize, &Feature)> = timeline().enumerate().filter(|(_, f)| matches!(f.kind, FeatureKind::CableBody { .. })).collect();
@@ -103,19 +104,27 @@ pub(super) fn laid_now(doc: &Document) -> std::collections::HashSet<u64> {
     let joined = texts_in(&(&doc.assembly.joints, &doc.assembly.origins));
     cables.retain(|(_, cable)| !names_part_of(&joined, cable.id));
     for (at, f) in timeline().enumerate().skip(first + 1) {
-        if matches!(
-            f.kind,
-            FeatureKind::CableBody { .. } | FeatureKind::CapturePosition { .. } | FeatureKind::Remove { .. } | FeatureKind::Move { copy: false, .. }
-        ) {
+        if matches!(f.kind, FeatureKind::CableBody { .. } | FeatureKind::CapturePosition { .. } | FeatureKind::Remove { .. }) {
             continue;
         }
         let uses = Uses::of(doc, f);
-        cables.retain(|(made, cable)| *made >= at || !uses.body_of(doc, cable));
+        cables.retain(|(made, cable)| *made >= at || moved_as_it_lies(f, cable) || !uses.body_of(doc, cable));
         if cables.is_empty() {
             break;
         }
     }
     cables.into_iter().map(|(_, f)| f.id).collect()
+}
+
+/// Whether `f` is a Move that fits `cable` wherever it lies: one that shifts it or turns it about a
+/// place of its own, or that turns the cable alone about its middle. A turn about the middle of
+/// several bodies, or about a picked edge or face, puts the other bodies by where the cable lies.
+fn moved_as_it_lies(f: &Feature, cable: &Feature) -> bool {
+    let FeatureKind::Move { copy: false, bodies, body_features, rotate_about: None, follows_bodies, carry, .. } = &f.kind else { return false };
+    let alone = || {
+        carry.is_empty() && bodies.iter().all(|body| cable.made_names().any(|name| name == body.0)) && body_features.iter().all(|id| id.0 == cable.id)
+    };
+    follows_bodies.is_none() || alone()
 }
 
 /// What a feature takes of the bodies before it.
