@@ -1573,8 +1573,28 @@ pub(crate) fn in_body_frame(s: &Session, body: &str, world: Vec3) -> Option<Vec3
     Some(apply_point(&mat_inverse(m)?, world))
 }
 
+/// The design as it stood just before the feature an edit names, for an edit whose picks were made
+/// there (`at_feature`): the edit window shows the history at the feature, so a part was picked where
+/// it is there, not where a Capture Position between the feature and the history marker puts it
+/// (#46008). None for any other edit, and where the history marker is at the feature already.
+fn before_edited(s: &Session, id: &str, params: &Value) -> Option<Session> {
+    if id != "timeline.redefine" || params.get("at_feature").and_then(Value::as_bool) != Some(true) || !s.doc.has_capture_position_timeline() {
+        return None;
+    }
+    let at = s.doc.feature_index(edit_target(s, params)?.id)?;
+    if s.doc.marker == Some(at) {
+        return None;
+    }
+    let mut before = s.scratch();
+    before.doc_mut().marker = Some(at);
+    before.refresh();
+    Some(before)
+}
+
 /// Start a command with picks from the viewport and map them into their components' frames.
 pub(crate) fn prepare_world_picks(s: &Session, id: &str, params: &Value) -> crate::Result<Option<Value>> {
+    let before = before_edited(s, id, params);
+    let s = before.as_ref().unwrap_or(s);
     PICKS.with(|picks| picks.borrow_mut().clear());
     NAMED.with(|named| named.take());
     BOX_NAMES.with(|names| names.borrow_mut().clear());

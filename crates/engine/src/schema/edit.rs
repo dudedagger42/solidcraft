@@ -2107,6 +2107,11 @@ pub struct TimelineRedefineParams {
     /// `timeline.inspect` prints it (in the component's coordinates) as saved.
     #[serde(default)]
     pub world: Option<bool>,
+    /// Read the picks in `params` where the parts stood just before the feature, as the history
+    /// shows them there, not where they are at the history marker, which a Capture Position between
+    /// the two changes. Default: false.
+    #[serde(default)]
+    pub at_feature: Option<bool>,
 }
 
 /// What `timeline.redefine` returns.
@@ -2318,7 +2323,7 @@ mod tests {
         );
         assert_keys(input_schema_for::<TimelineReorderParams>(), &["active", "after", "allow_errors", "before", "feature", "position"]);
         assert_keys(input_schema_for::<TimelineReorderManyParams>(), &["active", "after", "allow_errors", "before", "features", "position"]);
-        assert_keys(input_schema_for::<TimelineRedefineParams>(), &["command", "feature", "params", "world"]);
+        assert_keys(input_schema_for::<TimelineRedefineParams>(), &["at_feature", "command", "feature", "params", "world"]);
         assert_keys(input_schema_for::<SelectModeParams>(), &["mode"]);
     }
 

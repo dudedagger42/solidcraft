@@ -4020,6 +4020,61 @@ fn an_extrude_to_a_point_in_the_air_ignores_the_pending_move_of_another_placemen
     assert!((got - 30.0).abs() < 1e-6, "the foot is {got} high, want 30");
 }
 
+/// A part turned and moved by a Capture Position after a feature: an edit that says its picks are
+/// where the part stood before the feature (`at_feature`, as the edit window sends them) finds them
+/// and, unchanged, keeps the feature as it was. They were looked for where the part is now: a Thread,
+/// Shell, Offset Face and Draft were refused, and a Hole cut nothing (#46008).
+#[test]
+fn an_edit_reads_its_picks_where_the_part_stood_before_a_later_capture_position() {
+    // The picks are on a 30 x 20 x 10 block with a 6 mm bore, whose corner is at [0, 50, 0].
+    let cases = [
+        ("solid.thread", json!({"faces": [{"body": "Block", "point": [13, 60, 5]}], "designation": "M6", "modeled": true})),
+        ("solid.hole", json!({"position": [25, 65, 10], "diameter": 3, "depth": 5})),
+        ("solid.shell", json!({"faces": [[25, 65, 10]], "thickness": 1})),
+        ("solid.fillet", json!({"edges": [[0, 50, 5]], "radius": 2})),
+        ("solid.offset_face", json!({"body": "Block", "faces": [[25, 65, 10]], "distance": 2})),
+        ("solid.draft", json!({"faces": [[0, 60, 5]], "neutral": "XY", "angle": 5})),
+        ("construct.plane.offset", json!({"base": {"face": [25, 65, 10]}, "offset": 5})),
+        ("surface.offset", json!({"body": "Block", "faces": [[25, 65, 10]], "distance": 3, "body_name": "Sheet"})),
+    ];
+    let mut failed = Vec::new();
+    for (command, params) in &cases {
+        let mut s = Session::default();
+        run(&mut s, "component.create", json!({"name": "Part", "grounded": false}));
+        run(&mut s, "solid.box", json!({"length": 30, "width": 20, "height": 10, "body_name": "Block"}));
+        run(&mut s, "solid.cylinder", json!({"base": [10, 10, -1], "radius": 3, "height": 12, "operation": "cut"}));
+        run(&mut s, "component.activate", json!({"component": "root"}));
+        run(&mut s, "occurrence.move", json!({"occurrence": "Part:1", "translate": [0, 50, 0]}));
+        run(&mut s, "component.activate", json!({"component": "Part"}));
+        let id = run(&mut s, command, params.clone())["feature"].as_u64().unwrap();
+        run(&mut s, "component.activate", json!({"component": "root"}));
+        let turned = json!([[0, -1, 0, 100], [1, 0, 0, 0], [0, 0, 1, 0]]);
+        run(&mut s, "occurrence.move", json!({"occurrence": "Part:1", "matrix": turned, "space": "world", "capture": false}));
+        let captured = run(&mut s, "component.capture_position", json!({}));
+        assert_eq!(captured["captured"], 1, "{command}: the move is a step of the history");
+        let before = serde_json::to_value(&s.doc.feature(id).unwrap().kind).unwrap();
+        let size = run(&mut s, "inspect.measure", json!({}));
+        let mut edit = json!({"feature": id, "command": command, "params": params, "world": true});
+        if *command == "solid.thread" {
+            assert!(s.execute("timeline.redefine", &edit).is_err(), "the part is not there now");
+        }
+        edit["at_feature"] = json!(true);
+        if let Err(e) = s.execute("timeline.redefine", &edit) {
+            failed.push(format!("{command}: {e}"));
+            continue;
+        }
+        let after = serde_json::to_value(&s.doc.feature(id).unwrap().kind).unwrap();
+        if !alike(&before, &after) {
+            failed.push(format!("{command}: {before} became {after}"));
+        }
+        let now = run(&mut s, "inspect.measure", json!({}));
+        if !alike(&size, &now) {
+            failed.push(format!("{command}: {size} became {now}"));
+        }
+    }
+    assert!(failed.is_empty(), "after an unchanged edit:\n{}", failed.join("\n"));
+}
+
 /// Only the active component has a move not captured, and the sketch is in another one left where
 /// it is: the foot is built where the sketch is shown, so it reaches the height of the target.
 #[test]

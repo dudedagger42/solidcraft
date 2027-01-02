@@ -2160,6 +2160,90 @@ fn a_saved_base_point_is_known_in_a_moved_component() {
     }
 }
 
+/// A component moved after its features, with the move in the history (Capture Position) or not:
+/// Edit Feature and OK closes the window and changes nothing. The window shows the history rolled
+/// back, with the part where it stood before the move, and OK looked for the picks where the part is
+/// now: a thread's said "no cylindrical face there to thread" (#46008).
+#[test]
+fn edit_ok_works_in_a_component_a_later_capture_position_moved() {
+    let mut failed = Vec::new();
+    for (in_history, active) in [(true, false), (true, true), (false, false)] {
+        let mut h = Harness::new();
+        let made = |h: &mut Harness, command: &str, params: Value| h.app.run(command, params).unwrap()["feature"].as_u64().unwrap();
+        h.app.run("component.create", json!({"name": "Nut", "grounded": false})).unwrap();
+        h.app.run("solid.box", json!({"length": 40, "width": 30, "height": 20, "body_name": "B"})).unwrap();
+        h.app.run("solid.cylinder", json!({"base": [10, 10, -1], "radius": 3, "height": 22, "operation": "cut"})).unwrap();
+        let features = [
+            made(&mut h, "solid.thread", json!({"faces": [{"body": "B", "point": [13, 10, 10]}], "designation": "M6"})),
+            made(&mut h, "solid.hole", json!({"position": [30, 20, 20], "diameter": 4, "depth": 5})),
+            made(&mut h, "construct.plane.offset", json!({"base": {"face": [25, 10, 20]}, "offset": 5})),
+            made(&mut h, "solid.fillet", json!({"edges": [[0, 0, 10]], "radius": 2})),
+            made(&mut h, "solid.offset_face", json!({"body": "B", "faces": [[40, 15, 10]], "distance": 1})),
+            made(&mut h, "solid.draft", json!({"faces": [[20, 30, 10]], "neutral": "XY", "angle": 5})),
+        ];
+        h.app.run("component.activate", json!({"component": 0})).unwrap();
+        let moved = json!({"occurrence": "Nut:1", "translate": [100, 60, 30], "angle": "90 deg", "axis": [0, 0, 1], "capture": !in_history});
+        h.app.run("occurrence.move", moved).unwrap();
+        let captured = h.app.run("component.capture_position", json!({})).unwrap();
+        assert_eq!(captured["captured"], json!(usize::from(in_history)));
+        if active {
+            h.app.run("component.activate", json!({"component": "Nut"})).unwrap();
+        }
+        let measured = |h: &mut Harness| {
+            let v = h.app.run("inspect.measure", json!({})).unwrap();
+            let round = |v: &Value| (v.as_f64().unwrap() * 1e3).round() as i64;
+            let bodies = v["bodies"].as_array().unwrap().iter();
+            bodies.map(|b| (b["name"].to_string(), round(&b["area_mm2"]), [0, 1, 2].map(|i| round(&b["bbox"]["min"][i])))).collect::<Vec<_>>()
+        };
+        let before = measured(&mut h);
+        for id in features {
+            let name = format!("{} (in the history {in_history}, active {active})", h.app.session.doc.feature(id).unwrap().name);
+            h.app.edit_feature(id);
+            h.frames(6);
+            assert!(h.app.dialog.is_some(), "{name}: its window opens");
+            h.step(&json!({"widget": "OK"})).unwrap();
+            h.frames(6);
+            if h.app.dialog.is_some() {
+                failed.push(format!("{name}: OK does not close the window: {:?}", h.app.status));
+                crate::dialogs::cancel(&mut h.app);
+                h.frames(2);
+            }
+            if measured(&mut h) != before {
+                failed.push(format!("{name}: {before:?} became {:?}", measured(&mut h)));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// The history rolled back to before the Capture Position, and the thread after it edited: the
+/// window shows the part where it was moved to, and OK, back where it was not moved yet, keeps the
+/// thread (#46008).
+#[test]
+fn edit_ok_keeps_a_thread_after_the_capture_position_the_history_is_rolled_back_before() {
+    let mut h = Harness::new();
+    h.app.run("component.create", json!({"name": "Nut", "grounded": false})).unwrap();
+    h.app.run("solid.box", json!({"length": 40, "width": 30, "height": 20, "body_name": "B"})).unwrap();
+    h.app.run("solid.cylinder", json!({"base": [10, 10, -1], "radius": 3, "height": 22, "operation": "cut"})).unwrap();
+    let marker = h.app.session.doc.features.len();
+    h.app.run("component.activate", json!({"component": 0})).unwrap();
+    h.app.run("occurrence.move", json!({"occurrence": "Nut:1", "translate": [100, 0, 0], "capture": false})).unwrap();
+    h.app.run("component.capture_position", json!({})).unwrap();
+    h.app.run("component.activate", json!({"component": "Nut"})).unwrap();
+    let thread = json!({"faces": [{"body": "B", "point": [113, 10, 10]}], "designation": "M6"});
+    let id = h.app.run("solid.thread", thread).unwrap()["feature"].as_u64().unwrap();
+    h.app.run("timeline.roll_to", json!({"position": marker})).unwrap();
+    h.app.edit_feature(id);
+    h.frames(6);
+    assert!(h.app.dialog.is_some(), "its window opens");
+    h.step(&json!({"widget": "OK"})).unwrap();
+    h.frames(6);
+    assert!(h.app.dialog.is_none(), "OK closes the window: {:?}", h.app.status);
+    assert_eq!(h.app.session.doc.marker, Some(marker), "the history is as far back as before");
+    let solidcraft_engine::doc::FeatureKind::Thread { face, .. } = &h.app.session.doc.feature(id).unwrap().kind else { panic!("a thread") };
+    assert!(face.0.dist(Vec3::new(13.0, 10.0, 10.0)) < 1e-6, "the thread is on its face, in the part's own place: {face:?}");
+}
+
 /// What a Scale grows its bodies about follows the features before it: the bodies' centre and a
 /// picked vertex are found again when an earlier parameter changes, not kept as old coordinates.
 #[test]
