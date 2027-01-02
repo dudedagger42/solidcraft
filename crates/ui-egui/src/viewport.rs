@@ -8897,6 +8897,8 @@ mod interaction_session_tests;
 /// preview is shown, else the app's own. The copy is made at the first [`ShownSession::get`] and
 /// shared by the readers after it, where each made its own (#28121).
 ///
+/// That copy has the parts where the preview shows them, so without the moves not captured yet (#46890).
+///
 /// The readers get the same session as from copies of their own: the copy reads only
 /// `app.preview` and `app.session`, which the `&SolveApp` held here keeps unchanged. Of the
 /// session's state behind a lock, the copy takes only the world cache by value, a memo of what

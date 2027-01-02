@@ -9934,6 +9934,27 @@ fn construction_geometry_stays_with_its_part_where_that_is_shown() {
     assert_datums_on_the_lid(&mut s, "dragged");
 }
 
+/// #46890: a note added on a selected plane, point or axis of a part shown in an exploded view is saved where
+/// the design has that, not where the view shows it.
+#[test]
+fn a_note_on_a_shown_away_parts_datum_keeps_the_designs_place() {
+    let mut s = lid_with_datums();
+    run(&mut s, "explode.create", json!({"name": "Apart", "moves": [{"occurrence": "Lid:1", "translate": [0, 0, 70]}]}));
+    run(&mut s, "explode.show", json!({"view": "Apart"}));
+    for (name, z) in [("Mid", 45.0), ("Dot", 20.0), ("Line", 20.0)] {
+        let feature = s.doc.find_feature(name).map(|f| f.id);
+        let name = name.to_string();
+        s.selection = vec![match name.as_str() {
+            "Mid" => crate::Sel::Plane { name, feature },
+            "Dot" => crate::Sel::ConstructionPoint { name, feature },
+            _ => crate::Sel::Axis { name, feature },
+        }];
+        run(&mut s, "note.add", json!({"text": "Here"}));
+        let anchor = s.doc.notes.last().unwrap().anchor;
+        assert!((anchor.z - z).abs() < 1e-9, "{anchor:?}, not at z {z}");
+    }
+}
+
 /// #46890: where the active configuration leaves a part's first placement out, its construction geometry
 /// stays with the one placed now, also after a move not captured yet.
 #[test]

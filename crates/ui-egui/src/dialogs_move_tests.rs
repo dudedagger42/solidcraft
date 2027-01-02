@@ -7538,7 +7538,7 @@ fn a_coil_on_a_shown_away_parts_plane_stands_where_the_design_has_the_plane() {
 fn a_click_on_a_shown_away_plane_is_kept_on_the_plane_the_design_has() {
     let mut h = crate::scenario::Harness::new();
     h.app.run("component.create", json!({"name": "Lid", "grounded": false})).unwrap();
-    h.app.run("solid.box", json!({"length": 10, "width": 10, "height": 5})).unwrap();
+    h.app.run("solid.box", json!({"corner": [20, 20, 0], "length": 10, "width": 10, "height": 5})).unwrap();
     h.app.run("construct.plane.offset", json!({"base": "XY", "offset": 45, "name": "Mid"})).unwrap();
     h.app.run("component.activate", json!({"component": "root"})).unwrap();
     h.app.run("explode.create", json!({"name": "Apart", "moves": [{"occurrence": "Lid:1", "translate": [50, 0, 70]}]})).unwrap();
@@ -7548,4 +7548,17 @@ fn a_click_on_a_shown_away_plane_is_kept_on_the_plane_the_design_has() {
     h.app.run("explode.show", json!({"view": "Apart"})).unwrap();
     let s = &h.app.session;
     near(crate::dialogs::on_designed_plane(s, "Mid", mid, Vec3::new(53.0, 4.0, 115.0)), Vec3::new(3.0, 4.0, 45.0));
+    // The Canvas tool's own click, beside the box.
+    for step in [
+        json!({"make_image": "pic.png"}),
+        json!({"choose_file": "pic.png"}),
+        json!({"call": "ui.view", "params": {"view": "top"}}),
+        json!({"call": "ui.view", "params": {"view": "fit"}}),
+        json!({"start": "canvas.insert"}),
+        json!({"click": {"world": [53, 4, 115]}}),
+    ] {
+        h.step(&step).unwrap();
+    }
+    let canvas = h.app.session.doc.canvases.first().expect("the canvas is placed");
+    assert!((canvas.center.x - 3.0).abs() < 0.5 && (canvas.center.y - 4.0).abs() < 0.5, "{:?}", canvas.center);
 }
