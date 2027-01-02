@@ -651,7 +651,7 @@ pub fn for_feature(app: &SolveApp, kind: &FeatureKind, frame: &Mat) -> Option<(K
     if let (Some(point), Some(direction)) = (point, extra.get("direction").cloned()) {
         // On an edge the saved point may find the face beside the one the feature stands on. A face it
         // lies along, within some 6 degrees, is not its own: on that one it may lean as far as it likes, and point into it too.
-        let stands_on = |n: &Vec3| crate::dialogs::vec3_of(&direction).is_some_and(|d| d.dot(*n).abs() > 0.1);
+        let stands_on = |n: &Vec3| crate::dialogs::vec3_of(&direction).is_some_and(|d| cad_geom::about_line::lean(d, *n).abs() > 0.1);
         let normal = if lost { None } else { face_normal(app, &inputs).filter(stands_on) };
         extra.insert(PICKED_ON.into(), json!({"point": pt(point), "normal": normal.map_or(direction, pt)}));
     }
