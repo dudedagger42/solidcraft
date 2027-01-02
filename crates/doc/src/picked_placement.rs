@@ -15,11 +15,11 @@ fn holds(body: &ModelBody, m: &Mat, p: Vec3) -> bool {
 
 impl Document {
     /// Where the placement `path` of `component` stands in the world: its first one for an empty
-    /// path. `None` for a placement the design no longer has: the first one is another part.
-    pub fn picked_component_frame(&self, component: u64, path: &[u64]) -> Option<Mat> {
-        let Some(last) = path.last() else { return Some(self.component_transform(component)) };
-        self.occurrences.iter().find(|o| o.id == *last && o.component == component)?;
-        self.placement_frame(path).ok()
+    /// path, and for one the design no longer has.
+    pub fn picked_component_frame(&self, component: u64, path: &[u64]) -> Mat {
+        let last = path.last().and_then(|id| self.occurrences.iter().find(|o| o.id == *id));
+        let further = last.filter(|o| o.component == component).and_then(|_| self.placement_frame(path).ok());
+        further.unwrap_or_else(|| self.component_transform(component))
     }
 
     /// The component and the placement of it whose body has a face at `p`, a point in the frame of
@@ -46,15 +46,14 @@ impl Document {
     /// `pins` of a feature of component `own` after parts moved from where `before` has them: each
     /// goes with the placement it stands for, as far as that one moved against `own`. A pin stays
     /// where a joint holds either part: the joints put the parts where they belong after the move,
-    /// and the body must not stretch by what they do (#16732), and where its placement is gone.
-    /// `None` where none moved.
+    /// and the body must not stretch by what they do (#16732). `None` where none moved.
     pub fn carried_pins(&self, before: &Document, own: u64, pins: &[PickedPlacement]) -> Option<Vec<PickedPlacement>> {
         if pins.is_empty() {
             return None;
         }
         let relative = |doc: &Document, pin: &PickedPlacement| {
             let inverse = mat_inverse(&doc.component_transform(own))?;
-            Some(mat_mul(&inverse, &doc.picked_component_frame(pin.component, &pin.path)?))
+            Some(mat_mul(&inverse, &doc.picked_component_frame(pin.component, &pin.path)))
         };
         let jointed = self.jointed_occurrences();
         if self.hangs_on(&jointed, own, &[]) {

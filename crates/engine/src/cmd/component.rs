@@ -2974,18 +2974,15 @@ fn pinned_paths(extent: &solidcraft_doc::Extent) -> BTreeMap<u64, Vec<u64>> {
 /// Pins every component with bodies in `state` but `own` where `doc` has it: at the placement
 /// `paths` names, else at its first. Where that placement is gone, the pin stays as it was.
 fn pin_at(doc: &Document, extent: &mut solidcraft_doc::Extent, own: u64, state: &solidcraft_doc::ModelState, paths: &BTreeMap<u64, Vec<u64>>) {
-    let kept = std::mem::take(&mut extent.picked_placements);
+    extent.picked_placements.clear();
     let Some(inverse) = solidcraft_doc::mat_inverse(&doc.component_transform(own)) else { return };
     let mut owners = doc.model_body_components(state);
     owners.sort_unstable();
     owners.dedup();
     for component in owners.into_iter().filter(|c| *c != own) {
         let path = paths.get(&component).cloned().unwrap_or_default();
-        let pin = match doc.picked_component_frame(component, &path) {
-            Some(frame) => Some(solidcraft_doc::PickedPlacement { component, placement: solidcraft_doc::mat_mul(&inverse, &frame), path }),
-            None => kept.iter().find(|pin| pin.component == component).cloned(),
-        };
-        extent.picked_placements.extend(pin);
+        let placement = solidcraft_doc::mat_mul(&inverse, &doc.picked_component_frame(component, &path));
+        extent.picked_placements.push(solidcraft_doc::PickedPlacement { component, placement, path });
     }
 }
 
