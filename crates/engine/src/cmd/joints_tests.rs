@@ -2919,9 +2919,13 @@ fn a_linkage_driven_close_to_straight_comes_back_in_the_form_it_had() {
     }
     let mut s = parallelogram();
     run(&mut s, "motion.study", json!({"name": "Swing", "steps": 2, "keys": [{"joint": "Crank", "points": [[0, 0], [1, 88], [2, 0]]}]}));
-    let r = run(&mut s, "motion.play", json!({"study": "Swing", "step": 2}));
-    assert!(r["stopped_by_loop"].is_null(), "{r}");
-    assert!(degrees_of(&mut s, "Follower").abs() < 1e-4, "{r}");
+    // Played one step after the other: a step is driven to from where the linkage stands.
+    for (step, want) in [(1, 88.0), (2, 0.0)] {
+        let r = run(&mut s, "motion.play", json!({"study": "Swing", "step": step}));
+        assert!(r["stopped_by_loop"].is_null(), "step {step}: {r}");
+        let far = degrees_of(&mut s, "Follower");
+        assert!((far - want).abs() < 1e-4, "step {step}: the far wheel stands at {far}: {r}");
+    }
 }
 
 /// The same for a slider-crank whose crank and rod are equally long (25; the wrist pin at

@@ -3402,7 +3402,7 @@ impl LoopWork {
         self.limit.set(self.limit.get().max(MAX_LOOP_WORK.saturating_mul(units)));
     }
 
-    /// Run `look`, a search a stuck solve ends with, on work of its own: what it spends, and
+    /// Run `look`, a search a stuck solve ends with or a look at where a step was heading, on work of its own: what it spends, and
     /// whether it runs out, is not the solve's, so neither this path nor a later group of loops
     /// runs out where it did not before.
     fn beside_the_budget<T>(&self, look: impl FnOnce() -> Option<T>) -> Option<T> {
@@ -4590,7 +4590,7 @@ fn close_group_by(
             // the loop was heading is taken again in halves too, but not for ever: at a dead
             // point itself it has no one way to go.
             if dt > first * SMALLEST_TURNED_BACK
-                && let Some(d) = heading(&mut |x, t, jac| gaps(x, t, jac), &x, t, t1 - t, &free, slopes > 0)
+                && let Some(d) = work.beside_the_budget(|| heading(&mut gaps, &x, t, t1 - t, &free, slopes > 0))
             {
                 let on: Vec<f64> = x.iter().zip(&d).map(|(v, dv)| v + dv).collect();
                 let on = effective(&on, t1);
@@ -4650,11 +4650,13 @@ fn heading(
     let mut g = vec![0.0; n];
     for (row, (p, q)) in jac.chunks(n.max(1)).zip(ahead.iter().zip(&behind)) {
         let rate = (p - q) / (2.0 * H);
-        for (i, u) in row.iter().enumerate() {
+        // A joint's gaps move with the few values round its own loops.
+        let moving: Vec<(usize, f64)> = row.iter().copied().enumerate().filter(|(_, u)| *u != 0.0).collect();
+        for &(i, u) in &moving {
             if let Some(slot) = g.get_mut(i) {
                 *slot -= u * rate;
             }
-            for (j, v) in row.iter().enumerate() {
+            for &(j, v) in &moving {
                 a.add(i, j, u * v);
             }
         }
