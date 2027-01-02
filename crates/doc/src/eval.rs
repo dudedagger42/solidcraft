@@ -12597,6 +12597,8 @@ fn reads_none_of(f: &Feature, st: &ModelState, moved: &[(u64, Vec<ModelBody>)], 
         _ if placement_reuse::local_geometry(f, components) => Vec::new(),
         // A cable is laid through its route's anchors, which are on placements, not bodies.
         FeatureKind::CableBody { .. } => Vec::new(),
+        // It moves parts and joints, and leaves the bodies as they are.
+        FeatureKind::CapturePosition { .. } => Vec::new(),
         FeatureKind::Sketch { plane, sketch } if sketch.links.is_empty() && sketch.wires.is_empty() && placement_reuse::local_plane(plane, 0) => {
             Vec::new()
         }

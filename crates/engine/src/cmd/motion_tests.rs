@@ -7890,6 +7890,42 @@ fn a_cut_made_with_a_cable_stays_as_it_was_captured() {
     assert!((plate(&s) - cut).abs() < 1e-6, "the cut stays: {cut} → {}", plate(&s));
 }
 
+/// The same where the later feature does not name the cable: a Thicken that cuts whatever it meets,
+/// and the mirrored copy of a cut made before there was a cable.
+#[test]
+fn a_cable_cut_by_a_feature_that_names_no_body_stays_as_it_was_captured() {
+    for way in ["thicken", "mirror"] {
+        let mut s = carriage_cable();
+        slide(&mut s, 5.0);
+        run(&mut s, "component.capture_position", json!({}));
+        if way == "thicken" {
+            run(&mut s, "sketch.create", json!({"plane": "XY", "name": "S"}));
+            run(&mut s, "sketch.line", json!({"points": [[80, 0], [90, 0]], "ids": ["l1"]}));
+            run(&mut s, "sketch.finish", json!({}));
+            run(&mut s, "surface.extrude", json!({"sketch": "S", "curves": ["l1"], "distance": 25, "body_name": "Sheet"}));
+        } else {
+            run(
+                &mut s,
+                "solid.box",
+                json!({"length": 10, "width": 10, "height": 10, "center": [85, 40, 25], "body_name": "Scrap", "operation": "new"}),
+            );
+            run(&mut s, "solid.box", json!({"length": 20, "width": 4, "height": 4, "center": [85, 40, 25], "operation": "cut", "name": "Notch"}));
+        }
+        run(&mut s, "route.body", json!({"route": "Lead", "corner_radius": 8, "body_name": "Cable"}));
+        let (whole, _) = cable_measure(&s);
+        if way == "thicken" {
+            run(&mut s, "surface.thicken", json!({"bodies": ["Sheet"], "thickness": 1, "operation": "cut"}));
+        } else {
+            run(&mut s, "solid.mirror", json!({"features": ["Notch"], "plane": {"origin": [0, 20, 0], "normal": [0, 1, 0]}}));
+        }
+        let (cut, _) = cable_measure(&s);
+        assert!(cut < whole - 10.0, "{way}: the cable is cut, {whole} → {cut}");
+        slide(&mut s, 30.0);
+        let (after, _) = cable_measure(&s);
+        assert!((after - cut).abs() < 1e-6, "{way}: the cut stays, {cut} → {after}");
+    }
+}
+
 /// A joint drive rebuilds only the cables whose anchors it moves: a cable across the hinge made
 /// first does not rebuild a cable after it that lies on the base alone. A robot's legs carry
 /// dozens of cables; every one rebuilt for each drive took seconds.

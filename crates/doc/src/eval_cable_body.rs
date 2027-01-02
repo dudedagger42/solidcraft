@@ -94,11 +94,14 @@ pub(super) fn tool(doc: &Document, f: &Feature, route: u64, corner_radius: Optio
 /// with captured positions, whose other features are built where their step in the timeline has the
 /// parts (#46695). A cable that a later feature works with (a cut made with it) stays where its
 /// step has the parts, as that feature's other bodies do: laid elsewhere, it would change a cut
-/// that was captured with it. A Move of the whole body, or its removal, fits it wherever it lies.
+/// that was captured with it. So does one a joint is set on: that joint places parts by it. A Move
+/// of the whole body, or its removal, fits it wherever it lies.
 pub(super) fn laid_now(doc: &Document) -> std::collections::HashSet<u64> {
     let timeline = || doc.features.iter().take(doc.marker.unwrap_or(usize::MAX)).filter(|f| !f.suppressed);
     let mut cables: Vec<(usize, &Feature)> = timeline().enumerate().filter(|(_, f)| matches!(f.kind, FeatureKind::CableBody { .. })).collect();
     let Some(&(first, _)) = cables.first() else { return std::collections::HashSet::new() };
+    let joined = texts_in(&(&doc.assembly.joints, &doc.assembly.origins));
+    cables.retain(|(_, cable)| !names_part_of(&joined, cable.id));
     for (at, f) in timeline().enumerate().skip(first + 1) {
         if matches!(
             f.kind,
@@ -106,8 +109,8 @@ pub(super) fn laid_now(doc: &Document) -> std::collections::HashSet<u64> {
         ) {
             continue;
         }
-        let uses = Uses::of(f);
-        cables.retain(|(made, cable)| *made >= at || !uses.body_of(doc, f, cable));
+        let uses = Uses::of(doc, f);
+        cables.retain(|(made, cable)| *made >= at || !uses.body_of(doc, cable));
         if cables.is_empty() {
             break;
         }
@@ -115,24 +118,25 @@ pub(super) fn laid_now(doc: &Document) -> std::collections::HashSet<u64> {
     cables.into_iter().map(|(_, f)| f.id).collect()
 }
 
-/// What a feature names of the bodies before it.
+/// What a feature takes of the bodies before it.
 struct Uses {
-    /// The features it is built from, by id.
+    /// The features it is built from, by id and by name.
     features: Vec<u64>,
+    feature_names: Vec<String>,
     /// Every text in its definition and its picks: names of bodies, of faces and of edges.
     texts: std::collections::BTreeSet<String>,
-    /// It works on every body of the components it reaches ([`ModelBody::in_default_scope`]), or
-    /// looks for one among them.
-    scope: Option<Scope>,
+    /// Where it finds bodies it does not name.
+    unnamed: Vec<Scope>,
 }
 
+#[derive(PartialEq)]
 enum Scope {
     All,
     Component(u64),
 }
 
 impl Uses {
-    fn of(f: &Feature) -> Self {
+    fn of(doc: &Document, f: &Feature) -> Self {
         let mut features = f.kind.referenced_features();
         features.extend(f.feature_body_ids().iter().map(|id| id.0));
         if let FeatureKind::Sketch { sketch, .. } = &f.kind {
@@ -141,37 +145,59 @@ impl Uses {
                 _ => None,
             }));
         }
-        let (operation, targets) = feature_op(f);
-        let scope = match f.participants.as_slice() {
-            [one] if one == "*" => Some(Scope::All),
-            _ if f.part_scope().is_some() => f.part_scope().map(Scope::Component),
-            [] if operation != Operation::NewBody && targets.is_empty() && f.all_target_features().is_empty() => Some(Scope::Component(f.component)),
-            _ if matches!(&f.kind, FeatureKind::Extrude { extent, .. } if extent.to_next) => Some(Scope::Component(f.component)),
-            _ => None,
-        };
-        let mut texts = std::collections::BTreeSet::new();
-        let definition = serde_json::to_value((&f.kind, &f.participants, &f.face_names, &f.edge_names, &f.edge_refs));
-        if let Ok(definition) = &definition {
-            let mut found = std::collections::BTreeSet::new();
-            json_strings(definition, &mut found);
-            texts.extend(found.into_iter().map(str::to_string));
-        }
-        Uses { features, texts, scope }
+        let mut unnamed = Vec::new();
+        unnamed_scopes(doc, f, 0, &mut unnamed);
+        let texts = texts_in(&(&f.kind, &f.participants, &f.face_names, &f.edge_names, &f.edge_refs));
+        Uses { features, feature_names: f.kind.referenced_feature_names(), texts, unnamed }
     }
 
-    /// Whether it names the body of `cable`, a face or edge of it, or reaches it unnamed.
-    fn body_of(&self, doc: &Document, f: &Feature, cable: &Feature) -> bool {
-        let made = format!("F{}:", cable.id);
-        let component = |name: &str| doc.body_component(name, cable.id);
+    /// Whether it names the body of `cable`, a face or edge of it, or can reach it unnamed.
+    fn body_of(&self, doc: &Document, cable: &Feature) -> bool {
+        let component = || cable.made_names().next().map_or(cable.component, |name| doc.body_component(name, cable.id));
         self.features.contains(&cable.id)
+            || self.feature_names.contains(&cable.name)
             || cable.made_names().any(|name| !name.is_empty() && self.texts.contains(name))
-            || self.texts.iter().any(|text| text.contains(&made))
-            || match self.scope {
-                Some(Scope::All) => true,
-                Some(Scope::Component(reached)) => cable.made_names().next().map_or(cable.component, component) == reached,
-                None => false,
-            }
-            || f.kind.names_feature(cable.id, &cable.name)
+            || names_part_of(&self.texts, cable.id)
+            || self.unnamed.contains(&Scope::All)
+            || (!self.unnamed.is_empty() && self.unnamed.contains(&Scope::Component(component())))
+    }
+}
+
+/// Every text in `value` as it is saved.
+fn texts_in(value: &impl serde::Serialize) -> std::collections::BTreeSet<String> {
+    let value = serde_json::to_value(value).unwrap_or_default();
+    let mut found = std::collections::BTreeSet::new();
+    json_strings(&value, &mut found);
+    found.into_iter().map(str::to_string).collect()
+}
+
+/// Whether one of `texts` names a face or an edge that `feature` made (`F7:side`).
+fn names_part_of(texts: &std::collections::BTreeSet<String>, feature: u64) -> bool {
+    let made = format!("F{feature}:");
+    texts.iter().any(|text| text.contains(&made))
+}
+
+/// Where `f` finds bodies it does not name: a cut without targets, a rounding whose edges were
+/// picked by their points alone, an extrusion to the next body, a box around everything; and where
+/// the features a Pattern or Mirror makes again do, which reach other bodies at their copies.
+fn unnamed_scopes(doc: &Document, f: &Feature, depth: usize, into: &mut Vec<Scope>) {
+    let everything = f.participants.iter().cloned().chain(f.kind.input_bodies()).any(|name| name == "*");
+    let picks = || f.face_names.iter().chain(&f.edge_names);
+    let picked_by_point = f.has_unscoped_modifier_targets() && (picks().next().is_none() || picks().any(String::is_empty));
+    let next = matches!(&f.kind, FeatureKind::Extrude { extent, .. } if extent.to_next);
+    if matches!(&f.kind, FeatureKind::BoundingSolid { bodies, body_features, .. } if bodies.is_empty() && body_features.is_empty()) || everything {
+        into.push(Scope::All);
+    } else if f.has_implicit_boolean_targets() || picked_by_point || next {
+        into.push(Scope::Component(f.part_scope().unwrap_or(f.component)));
+    }
+    if matches!(f.kind, FeatureKind::Pattern { .. } | FeatureKind::Mirror { .. }) {
+        if depth >= 8 {
+            into.push(Scope::All);
+            return;
+        }
+        for source in f.kind.referenced_features().into_iter().filter(|id| *id != f.id).filter_map(|id| doc.feature(id)) {
+            unnamed_scopes(doc, source, depth + 1, into);
+        }
     }
 }
 
