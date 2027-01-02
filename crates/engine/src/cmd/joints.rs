@@ -6191,7 +6191,7 @@ pub(super) fn edit_joint(s: &mut Session, p: &Value, plain: bool) -> Result<Valu
                         && is_model_round_wall_axis(&old.snap));
                 let mode = if keep_axis { CircleOriginMode::Axis } else { CircleOriginMode::End };
                 let picked = origin_param_with_options(s, Some(v), cmd, mode)?;
-                let Some(wall) = kept_z_face(v, &picked.snap, &old.snap) else { return Ok(picked) };
+                let Some(wall) = kept_z_face(v, &picked.snap, &old.snap).filter(|_| false) else { return Ok(picked) };
                 let mut v = v.clone();
                 v["z_face"] = json!(wall);
                 origin_param_with_options(s, Some(&v), cmd, mode)
