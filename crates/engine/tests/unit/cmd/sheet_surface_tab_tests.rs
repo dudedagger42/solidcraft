@@ -720,8 +720,8 @@ fn round_ended_wall(s: &mut Session, off: f64, both: bool, up: bool) {
 }
 
 /// A tab on a round end builds though the end's arc stops a hair off its tangent points (#46053):
-/// the outline of what the tab adds is then left open by that hair, and is closed for the checks of
-/// where it lies. It adds [`ear_area`] by 1 mm. With the second profile,
+/// the joined outline less the panel's is then left open by that hair, and the checks of where the tab
+/// lies take its profile less the panel instead. It adds [`ear_area`] by 1 mm. With the second profile,
 /// beside A's bend and so near its metal: 1.5 · 10.9 past A's end at x = 0.5, less the 1 mm wide
 /// relief from z = -1.5 to its top at 0.9: 13.95 mm³ more.
 #[test]
