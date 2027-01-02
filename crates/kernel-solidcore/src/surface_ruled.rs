@@ -24,9 +24,10 @@
 
 use cad_geom::det::DetMath;
 use solidcraft_geom::prelude::*;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use solidcore_ops::eval_surface::ExactSurface;
+use solidcore_ops::ruled_strip::{Look, ruling_copies_face};
 use solidcore_record::Vec3;
 use solidcore_record::brep::{self as b, Brep};
 use solidcraft_geom::bspline::{CurveN, HPoint, NurbsSurface};
@@ -173,7 +174,7 @@ struct Chosen {
 /// ([`cut_back`]): there the smoother strips are as wide as nobody asked (#40960), and the corner is
 /// refused. Either way a strip that runs into itself is noted.
 ///
-/// Where walls that lean alike come first ([`planned`]) and nothing can be made of them, as off a
+/// Where walls that lean alike come first ([`beside`]) and nothing can be made of them, as off a
 /// cone that has no normal at its tip, the faces closest in normal are taken instead (#45482).
 fn chosen(body: &Body, at: &[Vec3], r: &Ruled, handles: &[Option<Vec<Vec3>>]) -> Result<Chosen> {
     let first = chosen_from(body, at, r, handles, true);
@@ -191,7 +192,7 @@ fn chosen(body: &Body, at: &[Vec3], r: &Ruled, handles: &[Option<Vec<Vec3>>]) ->
     first
 }
 
-/// [`chosen`] with the faces taken as [`planned`] takes them with `walls` or without.
+/// [`chosen`] with the faces taken as [`beside`] takes them with `walls` or without.
 fn chosen_from(body: &Body, at: &[Vec3], r: &Ruled, handles: &[Option<Vec<Vec3>>], walls: bool) -> Result<Chosen> {
     let made = |follow: Follow| -> Result<(bool, Chosen)> {
         let mut plan = planned(body, at, r, handles, follow, walls)?;
@@ -221,9 +222,10 @@ fn chosen_from(body: &Body, at: &[Vec3], r: &Ruled, handles: &[Option<Vec<Vec3>>
 /// [`ruled_surface`] whose free strips' far curves pass within `tol` of their rulings' ends
 /// ([`followed`]): a strip that can't be made to, or that folds over itself, is refused
 /// ([`planned`]) where Ruled Surface falls back on a smoother far curve. The law extension's strip
-/// (Surface › Extend).
+/// (Surface › Extend). Round a corner it takes the face closest in normal, without the walls that
+/// lean alike first.
 pub(crate) fn ruled_surface_close(body: &Body, at: &[Vec3], r: &Ruled, tol: f64) -> Result<Body> {
-    built(body, r, planned(body, at, r, &[], Follow::Within(tol), true)?)
+    built(body, r, planned(body, at, r, &[], Follow::Within(tol), false)?)
 }
 
 /// The ruled surface of `plan` (strips, joints and corner faces) as one surface body.
@@ -549,17 +551,34 @@ fn reaches(rulings: &[Rulings], sampled: &[Sampled], closed: bool, d: f64, tol: 
     }
 }
 
-/// The chain picked by `at`, each edge's rulings read, and its strips with their far edges (the
-/// free ones on the `handles` given; see [`ruled_surface_with`]).
-///
-/// A free strip with no handles follows its rulings' ends ([`followed`]), as wide as asked all
-/// along its edge: within [`solidcore_ops::ruled_strip::far_tolerance`], or as `follow` says. Where
-/// it would fold over itself, `follow` says whether it is refused or its far curve is the smoother
-/// one of [`far_curves`], solved together with the others of its kind.
+/// The picked chain and what its rulings are read from.
+struct Beside {
+    chain: Vec<(usize, bool)>,
+    closed: bool,
+    mode: RuledMode,
+    eps: f64,
+    /// The surface of each of the body's faces, where it has one the rulings can be read on.
+    surfaces: Vec<Option<ExactSurface>>,
+    /// Each chain edge as a NURBS, and the faces beside it.
+    bases: Vec<CurveN<4>>,
+    sides: Vec<Sides>,
+}
+
+/// The faces beside a chain edge: the one its strip takes its directions from (whether it is used
+/// along its natural normal, whether it lies left of the edge: the strip's tangent direction
+/// points away from it) and the one across the edge from it, if any.
+struct Sides {
+    face: usize,
+    forward: bool,
+    face_left: bool,
+    across: Option<usize>,
+}
+
+/// Reads the chain picked by `at`, and the face each of its edges takes its directions from.
 ///
 /// With `walls`, a wall that leans as the neighbour's does comes before the face closest to it in
 /// normal where the strips' faces are carried on round a corner.
-fn planned(body: &Body, at: &[Vec3], r: &Ruled, handles: &[Option<Vec<Vec3>>], follow: Follow, walls: bool) -> Result<Plan> {
+fn beside(body: &Body, at: &[Vec3], r: &Ruled, walls: bool) -> Result<Beside> {
     body.require_brep("ruled surface")?;
     let d = r.distance;
     if !(d.is_finite() && d > 0.0 && d < 1e6) {
@@ -569,7 +588,7 @@ fn planned(body: &Body, at: &[Vec3], r: &Ruled, handles: &[Option<Vec<Vec3>>], f
         return Err(KernelError::Invalid("pick the edges of a chain".into()));
     }
     let unit =
-        |v: Vec3, what: &str| v.normalized().filter(|u| u.is_finite()).ok_or_else(|| KernelError::Invalid(format!("the {what} has no length")));
+        |v: Vec3, what: &str| solidcore_ops::ruled_strip::unit_direction(v).ok_or_else(|| KernelError::Invalid(format!("the {what} has no length")));
     let mode = match r.mode {
         RuledMode::Angle { angle, reference } => {
             if !(angle.is_finite() && angle.abs() <= std::f64::consts::TAU) {
@@ -581,9 +600,6 @@ fn planned(body: &Body, at: &[Vec3], r: &Ruled, handles: &[Option<Vec<Vec3>>], f
         m => m,
     };
     let picked_face = r.face.map(|p| nearest_face(body, p)).transpose()?;
-    if handles.len() > 10_000 || handles.iter().flatten().any(|h| h.len() > 100_000 || h.iter().any(|p| !p.is_finite())) {
-        return Err(KernelError::Invalid("a ruled surface's far-curve handles must be finite points, a list per edge".into()));
-    }
     let eps = 1e-9 * (1.0 + body.size() + d);
     let rec = body.record();
     let (chain, closed) = picked_rim_chain(body, at)?;
@@ -605,12 +621,7 @@ fn planned(body: &Body, at: &[Vec3], r: &Ruled, handles: &[Option<Vec<Vec3>>], f
                 .collect())
         })
         .collect::<Result<_>>()?;
-    let mut count: HashMap<usize, usize> = HashMap::new();
-    for list in &around {
-        for (i, _) in list {
-            *count.entry(*i).or_default() += 1;
-        }
-    }
+    let count = edges_beside(around.iter().flatten().map(|(i, _)| *i));
     let surfaces: Vec<Option<ExactSurface>> = rec.faces.iter().map(|f| ExactSurface::new(f.parameters()).ok()).collect();
     let normal = |face: usize, p: Vec3| normal_at(surfaces.get(face)?.as_ref()?, body.face_forward(face), p);
     // The face each edge takes its directions from: the picked face where it borders the edge,
@@ -622,7 +633,7 @@ fn planned(body: &Body, at: &[Vec3], r: &Ruled, handles: &[Option<Vec<Vec3>>], f
             .iter()
             .map(|list| {
                 (0..list.len()).max_by(|a, b| {
-                    let key = |k: &usize| list.get(*k).map(|(i, _)| (count.get(i).copied().unwrap_or(0), std::cmp::Reverse(*i)));
+                    let key = |k: &usize| list.get(*k).map(|(i, _)| preference(&count, *i));
                     key(a).cmp(&key(b))
                 })
             })
@@ -679,9 +690,9 @@ fn planned(body: &Body, at: &[Vec3], r: &Ruled, handles: &[Option<Vec<Vec3>>], f
                     })
                 };
                 let key = |k: usize| {
-                    let Some(nn) = list.get(k).and_then(|(i, _)| normal(*i, p)) else { return (0, f64::NEG_INFINITY) };
-                    let dot = nn.dot(want);
-                    (if dot > smooth { 2 } else { u8::from(alike(k, nn)) }, dot)
+                    let there = list.get(k).and_then(|(i, _)| normal(*i, p));
+                    let close = cad_geom::facing::closeness(there, want);
+                    (if close > smooth { 2 } else { u8::from(there.is_some_and(|nn| alike(k, nn))) }, close)
                 };
                 (0..list.len()).map(|k| (k, key(k))).max_by(|(_, a), (_, b)| closer(*a, *b))
             });
@@ -707,21 +718,78 @@ fn planned(body: &Body, at: &[Vec3], r: &Ruled, handles: &[Option<Vec<Vec3>>], f
             break;
         }
     }
-    let field = Field { mode, flip: r.flip, distance: d };
-    // Each edge's face beside it (its surface, whether it is used along its natural normal,
-    // whether it lies left of the edge: the strip's tangent direction points away from it).
     let mut sides = Vec::with_capacity(n);
-    for (j, k) in chosen.iter().enumerate() {
-        let (face, along) =
-            k.and_then(|k| around.get(j)?.get(k).copied()).ok_or_else(|| KernelError::Invalid("a picked edge has no face beside it".into()))?;
-        let surface = surfaces.get(face).and_then(Option::as_ref).ok_or_else(|| KernelError::Failed("ruled surface: a face's surface".into()))?;
+    for (list, k) in around.iter().zip(&chosen) {
+        let (k, (face, along)) =
+            k.and_then(|k| Some((k, *list.get(k)?))).ok_or_else(|| KernelError::Invalid("a picked edge has no face beside it".into()))?;
         let forward = body.face_forward(face);
-        sides.push((surface, forward, along == forward));
+        let across = list.iter().enumerate().find(|(i, _)| *i != k).map(|(_, (f, _))| *f);
+        sides.push(Sides { face, forward, face_left: along == forward, across });
     }
-    fn rulings_on<'a>(bases: &'a [CurveN<4>], sides: &[(&'a ExactSurface, bool, bool)], field: &'a Field) -> Vec<Rulings<'a>> {
-        bases.iter().zip(sides).map(|(base, &(face, forward, face_left))| Rulings { base, face, forward, face_left, field }).collect()
+    Ok(Beside { chain, closed, mode, eps, surfaces, bases, sides })
+}
+
+/// Face `f`'s surface, of `surfaces` ([`Beside::surfaces`]).
+fn surface_of(surfaces: &[Option<ExactSurface>], f: usize) -> Result<&ExactSurface> {
+    surfaces.get(f).and_then(Option::as_ref).ok_or_else(|| KernelError::Failed("ruled surface: a face's surface".into()))
+}
+
+/// The rulings of each chain edge, set by `field`.
+fn rulings_on<'a>(bases: &'a [CurveN<4>], sides: &[Sides], surfaces: &'a [Option<ExactSurface>], field: &'a Field) -> Result<Vec<Rulings<'a>>> {
+    bases
+        .iter()
+        .zip(sides)
+        .map(|(base, s)| Ok(Rulings { base, face: surface_of(surfaces, s.face)?, forward: s.forward, face_left: s.face_left, field }))
+        .collect()
+}
+
+/// How many rulings of each edge [`copies_a_face`] follows.
+const FOLLOWED: usize = 8;
+
+/// Whether the ruled surface of `r` is, on one of the edges `at` picks, a copy of the face across
+/// that edge from the one its rulings leave: each of the rulings followed ([`FOLLOWED`], evenly
+/// along the edge) lies on that face wherever it is beside it, read as `look` says
+/// ([`solidcore_ops::ruled_strip::ruling_copies_face`]). Nothing is built. `length` gives how far
+/// the ruling from a point in a direction is followed; `r.distance` is not used. The faces are taken
+/// as [`ruled_surface_close`] takes them.
+pub(crate) fn copies_a_face(body: &Body, at: &[Vec3], r: &Ruled, length: impl Fn(Vec3, Vec3) -> f64, look: Look) -> Result<bool> {
+    let Beside { mode, surfaces, bases, sides, .. } = beside(body, at, r, false)?;
+    let field = Field { mode, flip: r.flip, distance: r.distance };
+    'edges: for (rulings, s) in rulings_on(&bases, &sides, &surfaces, &field)?.iter().zip(&sides) {
+        let Some(across) = s.across else { continue };
+        let surface = surface_of(&surfaces, across)?;
+        let mut copies = false;
+        for k in 0..FOLLOWED {
+            let (p, _, _, along) = rulings.at((k as f64 + 0.5) / FOLLOWED as f64)?;
+            let on_face = |foot: Vec3| -> Result<bool> { Ok(body.point_lies_on_face(across, foot, look.within)?.is_some()) };
+            match ruling_copies_face(surface, [p, along], length(p, along), &look, on_face)? {
+                Some(false) => continue 'edges,
+                Some(true) => copies = true,
+                None => {}
+            }
+        }
+        if copies {
+            return Ok(true);
+        }
     }
-    let sampled: Vec<Sampled> = rulings_on(&bases, &sides, &field).iter().map(|r| Sampled::of(r, eps)).collect::<Result<_>>()?;
+    Ok(false)
+}
+
+/// The chain picked by `at`, each edge's rulings read, and its strips with their far edges (the
+/// free ones on the `handles` given; see [`ruled_surface_with`]).
+///
+/// A free strip with no handles follows its rulings' ends ([`followed`]), as wide as asked all
+/// along its edge: within [`solidcore_ops::ruled_strip::far_tolerance`], or as `follow` says. Where
+/// it would fold over itself, `follow` says whether it is refused or its far curve is the smoother
+/// one of [`far_curves`], solved together with the others of its kind. `walls` as in [`beside`].
+fn planned(body: &Body, at: &[Vec3], r: &Ruled, handles: &[Option<Vec<Vec3>>], follow: Follow, walls: bool) -> Result<Plan> {
+    let Beside { chain, closed, mode, eps, surfaces, bases, sides } = beside(body, at, r, walls)?;
+    if handles.len() > 10_000 || handles.iter().flatten().any(|h| h.len() > 100_000 || h.iter().any(|p| !p.is_finite())) {
+        return Err(KernelError::Invalid("a ruled surface's far-curve handles must be finite points, a list per edge".into()));
+    }
+    let (n, d) = (chain.len(), r.distance);
+    let field = Field { mode, flip: r.flip, distance: d };
+    let sampled: Vec<Sampled> = rulings_on(&bases, &sides, &surfaces, &field)?.iter().map(|r| Sampled::of(r, eps)).collect::<Result<_>>()?;
     // A free strip's far curve lies in its edge's spline space: a straight edge's (one linear
     // span) holds only the chord between the strip's corners, so its rulings' ends would not count.
     // Such an edge is taken as the cubic it is too (exact degree elevation, the same points at the
@@ -767,7 +835,7 @@ fn planned(body: &Body, at: &[Vec3], r: &Ruled, handles: &[Option<Vec<Vec3>>], f
         sampled.iter().zip(&bases).map(|(s, base)| s.affine.as_ref().map(|m| mapped(base, |p| m.apply(p)))).collect();
     // The free strips that follow their rulings' ends, each on its own.
     let tol = if let Follow::Within(tol) = follow { tol } else { solidcore_ops::ruled_strip::far_tolerance(body.size(), d) };
-    let reaches = reaches(&rulings_on(&bases, &sides, &field), &sampled, closed, d, tol)?;
+    let reaches = reaches(&rulings_on(&bases, &sides, &surfaces, &field)?, &sampled, closed, d, tol)?;
     let mut follows = false;
     for (k, ((s, side), reach)) in sampled.iter().zip(&sides).zip(&reaches).enumerate() {
         let (Some(base), Some(top)) = (bases.get_mut(k), known.get_mut(k)) else { continue };
@@ -778,7 +846,8 @@ fn planned(body: &Body, at: &[Vec3], r: &Ruled, handles: &[Option<Vec<Vec3>>], f
         } else if follow == Follow::Smoother || s.affine.is_some() || handles.get(k).is_some_and(Option::is_some) {
             continue;
         }
-        let strip = match (followed(base, *side, &field, reach, if reach.met { 0.5 * tol } else { tol }), follow) {
+        let beside = (surface_of(&surfaces, side.face)?, side.forward, side.face_left);
+        let strip = match (followed(base, beside, &field, reach, if reach.met { 0.5 * tol } else { tol }), follow) {
             (Ok((_, _, false)), Follow::Within(_)) => {
                 return Err(KernelError::Invalid(format!(
                     "the strip's far edge can't be made to follow its rulings within {tol} mm: try a shorter distance or a smaller angle"
@@ -795,7 +864,7 @@ fn planned(body: &Body, at: &[Vec3], r: &Ruled, handles: &[Option<Vec<Vec3>>], f
     // The rest, on handles or smoother, are solved together along the chain.
     let mut index = 0;
     let mut fars = Vec::with_capacity(n);
-    for (k, ((ru, s), reach)) in rulings_on(&bases, &sides, &field).into_iter().zip(&sampled).zip(&reaches).enumerate() {
+    for (k, ((ru, s), reach)) in rulings_on(&bases, &sides, &surfaces, &field)?.into_iter().zip(&sampled).zip(&reaches).enumerate() {
         let given = handles.get(k).cloned().flatten();
         if s.affine.is_some() && given.is_some() {
             return Err(KernelError::Invalid(format!("edge {} of the chain has an exact strip: it takes no far-curve handles", k + 1)));
@@ -821,7 +890,7 @@ fn planned(body: &Body, at: &[Vec3], r: &Ruled, handles: &[Option<Vec<Vec3>>], f
         Vec::new()
     } else {
         let shaped = |k: usize| handles.get(k).is_some_and(Option::is_some) || known.get(k).is_some_and(Option::is_some);
-        let rulings = rulings_on(&bases, &sides, &field);
+        let rulings = rulings_on(&bases, &sides, &surfaces, &field)?;
         let left = rulings.iter().zip(&sampled).enumerate().filter(|(k, (_, s))| s.affine.is_some() || !shaped(*k));
         left.filter_map(|(_, (ru, s))| ru.note(s, eps)).collect()
     };
@@ -915,7 +984,7 @@ fn normal_at(surface: &ExactSurface, forward: bool, p: Vec3) -> Option<Vec3> {
 
 /// The edge `e` of `r` as a NURBS curve with homogeneous control points, run the way the chain
 /// runs along it (`forward`), its parameter the curve's own (an arc's rational quadratic form,
-/// one span per quarter turn or less).
+/// one span per quarter turn or less), only the part of it the edge uses.
 fn base_curve(r: &Brep, e: usize, forward: bool) -> Result<CurveN<4>> {
     let edge = r.edges.get(e).ok_or_else(|| KernelError::Invalid("an edge reference".into()))?;
     // On the curve itself: a conic's angles (its NURBS form, if any, is parameterised otherwise).
@@ -945,7 +1014,24 @@ fn base_curve(r: &Brep, e: usize, forward: bool) -> Result<CurveN<4>> {
             return Err(KernelError::Invalid("not supported yet: a ruled surface on a traced intersection edge".into()));
         }
     };
+    let c = on_interval(c, [t0, t1])?;
     Ok(if forward { c } else { reversed(&c) })
+}
+
+/// The piece of `c` on `[t0, t1]`, the interval its edge uses of it: an imported edge may lie on
+/// a spline that runs on past both of its ends. An end within rounding of the curve's own is the
+/// curve's.
+fn on_interval(c: CurveN<4>, [t0, t1]: [f64; 2]) -> Result<CurveN<4>> {
+    let [a, z] = range(&c);
+    let near = 1e-12 * (z - a);
+    let from = if t0 - a > near { t0 } else { a };
+    let to = if z - t1 > near { t1 } else { z };
+    if from == a && to == z {
+        return Ok(c);
+    }
+    let (knots, points) = solidcraft_geom::bspline::segment(c.degree, &c.knots, &hpoints(&c), from, to)
+        .map_err(|e| KernelError::Failed(format!("the part of its curve an edge uses: {e}")))?;
+    Ok(CurveN { degree: c.degree, knots, ctrl: points.iter().map(|h| [h.x, h.y, h.z, h.w]).collect() })
 }
 
 /// A straight edge's NURBS (degree 1, one span: its two ends) as the cubic Bézier it also is,
@@ -1095,6 +1181,41 @@ fn hpoints(c: &CurveN<4>) -> Vec<HPoint> {
 /// A point of an edge with the rulings read there: the point, the edge's unit tangent (chain
 /// direction), the face's normal and the unit ruling.
 type Reading = (Vec3, Vec3, Vec3, Vec3);
+
+/// How many edges of a chain each face lies beside, from the faces of all their uses.
+fn edges_beside(faces: impl Iterator<Item = usize>) -> HashMap<usize, usize> {
+    let mut count: HashMap<usize, usize> = HashMap::new();
+    for f in faces {
+        *count.entry(f).or_default() += 1;
+    }
+    count
+}
+
+/// How an edge with no picked face beside its chain ranks the faces beside it, the greatest taken:
+/// by how many of the chain's edges each lies beside (`count`), the lower-numbered on a tie.
+fn preference(count: &HashMap<usize, usize>, face: usize) -> (usize, std::cmp::Reverse<usize>) {
+    (count.get(&face).copied().unwrap_or(0), std::cmp::Reverse(face))
+}
+
+/// Where the picked `edges` of `rec` don't settle the face their strip takes its directions from
+/// with none given: an edge between two faces beside equally many of them, the face taken
+/// ([`preference`]: by its number alone) and the other. Each pair of faces once, with its first
+/// edge.
+pub(crate) fn unsettled_faces(rec: &Brep, edges: &BTreeSet<usize>) -> Vec<(usize, usize, usize)> {
+    let beside = |e: usize| rec.edges.get(e).into_iter().flat_map(|edge| edge.uses.iter().map(|u| u.face as usize));
+    let count = edges_beside(edges.iter().flat_map(|&e| beside(e)));
+    let mut out: Vec<(usize, usize, usize)> = Vec::new();
+    for &e in edges {
+        let Some(taken) = beside(e).max_by_key(|f| preference(&count, *f)) else { continue };
+        let tied = |f: &usize| *f != taken && count.get(f) == count.get(&taken);
+        if let Some(other) = beside(e).filter(tied).max_by_key(|f| preference(&count, *f))
+            && !out.iter().any(|(_, t, o)| (*t, *o) == (taken, other))
+        {
+            out.push((e, taken, other));
+        }
+    }
+    out
+}
 
 /// How the rulings are read along one chain edge: its NURBS, the face beside it (its surface,
 /// whether it is used along its natural normal, whether it lies left of the edge) and the field.
@@ -2074,6 +2195,30 @@ mod tests {
     fn area(b: &Body) -> f64 {
         measure(b).unwrap().area
     }
+    /// An edge that uses the middle half of its curve, the parabola (40t, 40t(1 - t)) for t from
+    /// 1/4 to 3/4 (an imported edge may): from (10, 7.5) to (30, 7.5) through (20, 10), either
+    /// way, as a spline or a rational one of the same points. Used whole it is the curve itself.
+    #[test]
+    fn an_edge_on_part_of_its_spline_is_that_part() {
+        let points = vec![[0.0, 0.0, 0.0], [20.0, 20.0, 0.0], [40.0, 0.0, 0.0]];
+        let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        let homogeneous = points.iter().map(|p| [2.0 * p[0], 2.0 * p[1], 2.0 * p[2], 2.0]).collect();
+        let mut r = box_solid(Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0)).unwrap().record().clone();
+        for curve in [b::Curve::Spline { knots: knots.clone(), points }, b::Curve::RationalSpline { knots: knots.clone(), homogeneous }] {
+            r.edges[0].curve = curve;
+            r.edges[0].nurbs = None;
+            for ([t0, t1], forward) in [([0.25, 0.75], true), ([0.25, 0.75], false), ([0.0, 1.0], true)] {
+                r.edges[0].interval = [t0, t1];
+                let c = base_curve(&r, 0, forward).unwrap();
+                for f in [0.0, 0.3, 0.5, 1.0] {
+                    let t = if forward { t0 + (t1 - t0) * f } else { t1 - (t1 - t0) * f };
+                    let want = Vec3::new(40.0 * t, 40.0 * t * (1.0 - t), 0.0);
+                    assert!(point(&c, f).unwrap().dist(want) < 1e-12, "{t0} to {t1}, {forward}, {f}: {:?}", point(&c, f));
+                }
+            }
+        }
+    }
+
     /// How many faces use each edge of a body.
     fn uses(b: &Body) -> HashMap<usize, usize> {
         b.record().edges.iter().enumerate().map(|(i, e)| (i, e.uses.len())).collect()
@@ -2572,7 +2717,8 @@ mod tests {
 
     /// The same cone from its foot, with the disc under it picked and its foot's edge on the flat side
     /// first: the cone stands on that side as the disc does, but has no normal at the tip, so the strip up
-    /// the other edge is ruled off the flat side.
+    /// the other edge is ruled off the flat side. So is Surface › Extend's, which has no second choice of
+    /// faces and so takes the closest normal from the start.
     #[test]
     fn a_strip_up_to_a_cones_tip_is_ruled_off_the_flat_side() {
         let half = Plane { origin: Vec3::ZERO, x: Vec3::X, y: Vec3::Z };
@@ -2582,8 +2728,9 @@ mod tests {
         let side = (bb.min.y + bb.max.y).signum();
         let rim = [Vec3::new(5.0, 0.0, 0.0), Vec3::new(5.0, 0.0, 5.0)];
         let r = ruled(RuledMode::Direction(Vec3::Y * -side), 2.0, Vec3::new(3.0, 3.0 * side, 0.0));
-        let s = ruled_surface(&cone, &rim, &r).unwrap();
-        assert!(rel(area(&s), 2.0 * (10.0 + 200f64.sqrt())) < 1e-9 && s.face_count() == 2, "{}", area(&s));
+        for s in [ruled_surface(&cone, &rim, &r).unwrap(), ruled_surface_close(&cone, &rim, &r, 1e-3).unwrap()] {
+            assert!(rel(area(&s), 2.0 * (10.0 + 200f64.sqrt())) < 1e-9 && s.face_count() == 2, "{}", area(&s));
+        }
     }
 
     /// A step: a box 5 high with a block on one corner of it, and the two edges of the step where the box

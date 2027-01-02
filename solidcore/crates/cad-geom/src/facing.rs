@@ -272,6 +272,13 @@ pub fn normals_agree(a: Vec3, b: Vec3, least_cos: f64) -> bool {
     a.dot(b) >= least_cos
 }
 
+/// How close the unit normal `normal` of a face is to `want`, another one: 1 where they are the same,
+/// -1 where they are opposite, and a face with no normal behind every other.
+#[must_use]
+pub fn closeness(normal: Option<Vec3>, want: Vec3) -> f64 {
+    normal.map_or(f64::NEG_INFINITY, |n| n.dot(want))
+}
+
 /// Whether a path turns a corner where one piece of it ends and the next begins: their tangents
 /// there, `a` and `b` (of any length, both the way the path runs), are at least `angle` radians
 /// apart. `false` where a tangent has no length or is not finite.
