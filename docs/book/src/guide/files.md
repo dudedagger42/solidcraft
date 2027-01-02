@@ -157,7 +157,8 @@ call `file.export_step` with `{"pmi": true, "dry_run": true}`: it answers withou
 
 `file.export` takes the other STEP options of `file.export_step` too (`pmi`, `ap242_edition`, `units`,
 `structure`, `face_names`, `persistent_face_names`, `named_selections` and `check_uncertainty`) and writes
-the same file. For another format, or with `writer: "cadmpeg"`, it refuses them.
+the same file. With `writer: "cadmpeg"` it refuses them, and so do the other formats; only STL and OBJ take
+`units`, `face_names` and `named_selections`, for their own meshes.
 
 A STEP or IGES file can also hold the curves of your sketches, such as a rim line or a cable path.
 Check **Sketch curves** under File › Export › CAD & 2D › STEP options or IGES options, or pass
@@ -533,6 +534,16 @@ body; a mesh of several separate bodies is refused. The painting and fitting com
 runs: holes filled over their own corners, doubled, flipped and stray facets put right. A mesh
 the repair cannot close is refused, naming the edges left.
 
+Before converting, scripts can run `mesh.check` with `{"body":"Scan"}` or omit `body` for
+the selected mesh. The reply names the source in its component, its triangle count and
+whether it is closed. The `repair` section shows what **Repair mesh first** would do.
+For example, `repair.triangles_added` counts estimated triangles filling holes.
+`repair.open_edges` and `repair.crowded_edges` count edges still meeting one or more
+than two triangles respectively. A sheet can stay open. When a pinched edge is found,
+`repair.first_pinched_edge` gives both endpoints in the owning component's coordinates
+in mm. A closed result alone does not prove that the shape is unchanged or that conversion
+will succeed. The check discards the trial mesh and leaves the timeline unchanged.
+
 **Replace source mesh** is on by default: the solid takes the mesh body's place and name. Untick
 it (`replace_source: false`) to keep the mesh and add the solid beside it as `<mesh> Solid`, where
 the mesh shows: a placement of the mesh is built into the new solid.
@@ -856,8 +867,8 @@ flat faces; `file.export` and `file.save_mesh` take `flat_faces: compact`.
 
 ## Default folders
 
-**Preferences → Design → Folders** sets where the save dialogs open. Both settings are empty by
-default. An empty setting keeps the old behaviour: the dialog opens in the folder you used last, or
+**Preferences → Design → Folders** sets where the save and insert dialogs open. The settings are
+empty by default. An empty setting keeps the old behaviour: the dialog opens in the folder you used last, or
 in the folder of the open design.
 
 - **Designs folder**: **Save** and **Save As** open here for a design that has never been saved.
@@ -865,11 +876,15 @@ in the folder of the open design.
 - **Exports folder**: **File → Export**, **Save As Mesh**, drawings and the other files SolidCraft
   saves open here. When you choose another folder in one of these dialogs, the next one opens in
   that folder until you quit or change the setting.
+- **Insert Design folder**, **Insert STEP folder** and **Insert Mesh folder**: the file window of that
+  command always opens here, for example in your own library of parts. You can still go anywhere else
+  in it.
 
 Type a folder or choose one with **Browse…**. **Clear** empties the setting. A folder that no longer
 exists is ignored, and the dialog opens in the folder you used last. The web app saves through the
 browser, so it has no folder settings. The control channel sets them with
-`ui.prefs {"designs_folder": "/home/sam/Designs", "exports_folder": "/home/sam/Prints"}`.
+`ui.prefs {"designs_folder": "/home/sam/Designs", "exports_folder": "/home/sam/Prints"}`, and the
+others as `insert_design_folder`, `insert_step_folder` and `insert_mesh_folder`.
 
 When **Save As** can't write to the folder you chose, the message names another one to try: your
 Designs folder, or your home folder. SolidCraft doesn't remember the folder that refused the save.
@@ -1172,6 +1187,14 @@ is saved normally.
 Programmatic callers can supply separate tolerances through the additive `regions`
 input to `canvas.to_sketch`. Independent adjustment in the interactive card is
 reserved for a future optional extension; it is not available in this version.
+
+### Lines, arcs and circles
+
+With **Lines, arcs and circles** on, the trace is a light sketch of the shapes the picture
+was drawn with: straight sides that meet in sharp corners, arcs that run smoothly into them,
+and a circle for a round hole. A free curve still becomes splines, as few as it takes to
+stay within about a pixel. The switch is off at first; then every curve and rounded corner
+is a chain of splines. The sizes are read from the picture, so check the ones that matter.
 
 ### Resolution and preview load
 
