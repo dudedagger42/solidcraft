@@ -179,16 +179,12 @@ fn flat_strips_meet(sheet: &Body) -> Option<Vec3> {
         }
         Some(if u.forward { start } else { end })
     };
-    // Four straight sides along one plane: a strip that does not twist.
     let corners = |i: usize| -> Option<Vec<Vec3>> {
         let [b::Loop::Edges { edges }] = rec.faces.get(i)?.loops.as_slice() else { return None };
-        let corners: Vec<Vec3> = edges.iter().map(from).collect::<Option<_>>()?;
-        let &[p, q, r, s] = corners.as_slice() else { return None };
-        let sides = [(q - p).normalized()?, (r - q).normalized()?, (s - r).normalized()?, (p - s).normalized()?];
-        solidcore_ops::ruled_strip::in_one_plane(sides.map(a3)).then_some(corners)
+        edges.iter().map(from).collect::<Option<Vec<_>>>().filter(|c| c.len() == 4)
     };
     let strips: Vec<Vec<Vec3>> = (0..sheet.face_count()).filter_map(corners).collect();
-    strips.iter().enumerate().find_map(|(i, p)| strips.iter().take(i).find_map(|q| cad_geom::parted::flat_pieces_meet(p, q, NEARLY_ONE_PLANE, tol)))
+    cad_geom::parted::flat_pieces_crossing(&strips, NEARLY_ONE_PLANE, tol)
 }
 
 /// What [`chosen`] settles on.
@@ -692,7 +688,8 @@ fn beside(body: &Body, at: &[Vec3], r: &Ruled, walls: bool) -> Result<Beside> {
     // beside no more of the chain's edges than the other face at the edge, as the flat top is. So a top
     // taken on one side of the picked wall does not run on round the chain to an edge on the other side
     // whose own wall is closer. All that is found in one go is settled at once, so the chain's start does
-    // not count, and a part that is the same left and right gets the same strips there. Without `walls`,
+    // not count, and a part that is the same left and right gets the same strips there, but where a
+    // wall and the top are exactly as close. Without `walls`,
     // the faces closest in normal go along the chain as it runs.
     let closer = |a: (u8, f64), b: (u8, f64)| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1));
     for _ in 0..n {
@@ -2158,14 +2155,11 @@ impl Joint {
         if let Some([x, y, z]) = solidcore_ops::ruled_strip::corner_axis(corner(ea), corner(eb)) {
             axes.push(Vec3::new(x, y, z));
         }
-        // Two walls on one face, as chamfers round a flat top: about that face's normal, as their strips
-        // stand. About the walls' own bisector, which leans, a corner can turn in over the part (#45482).
-        let on_one_face = ea.foot.zip(eb.foot).filter(|(a, b)| cad_geom::facing::normals_agree(*a, *b, one_way));
-        if let Some(n) =
-            on_one_face.and_then(|(a, b)| (a + b).normalized()).filter(|_| !cad_geom::facing::normals_agree(ea.normal, eb.normal, one_way))
-        {
-            axes.push(n);
-        }
+        // Two walls on one face, as chamfers round a flat top, where no axis square to both is taken:
+        // about that face's normal, as their strips stand. About the walls' own bisector, which leans, a
+        // corner can turn in over the part (#45482).
+        let on_one_face = ea.foot.zip(eb.foot).filter(|_| !cad_geom::facing::normals_agree(ea.normal, eb.normal, one_way));
+        axes.extend(on_one_face.and_then(|(a, b)| cad_geom::facing::one_normal(a, b, one_way)));
         if let Some(n) = (ea.normal + eb.normal).normalized() {
             axes.push(n);
         }

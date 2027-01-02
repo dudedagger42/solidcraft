@@ -3,6 +3,7 @@
 
 use cad_values::Vec3;
 
+use crate::values::Aabb3;
 use crate::vec_geom::Vec3Geom as _;
 
 /// Whether one of `ways` parts the points `p` from the points `q`, and so their convex hulls:
@@ -76,6 +77,26 @@ pub fn flat_pieces_meet(p: &[Vec3], q: &[Vec3], angle: f64, tol: f64) -> Option<
     over = kept(&over, &|x| tol + (x - on).dot(up));
     let count = u32::try_from(over.len()).ok().filter(|n| *n > 0)?;
     Some(over.into_iter().fold(Vec3::ZERO, |s, x| s + x) * (1.0 / f64::from(count)))
+}
+
+/// Where two of the `pieces` meet as [`flat_pieces_meet`] says, each the corners of a convex polygon
+/// in order: the first such place. A piece whose corners lie more than `tol` off one plane is left out.
+#[must_use]
+pub fn flat_pieces_crossing(pieces: &[Vec<Vec3>], angle: f64, tol: f64) -> Option<Vec3> {
+    let flat = |c: &&Vec<Vec3>| {
+        let &[a, b, d, ..] = c.as_slice() else {
+            return false;
+        };
+        let up = (b - a).cross(d - a).normalized();
+        up.is_some_and(|up| c.iter().all(|x| (*x - a).dot(up).abs() <= tol))
+    };
+    let boxed = |c: &Vec<Vec3>| c.iter().copied().collect::<Aabb3>().inflated(tol);
+    let flats: Vec<(Aabb3, &Vec<Vec3>)> =
+        pieces.iter().filter(flat).map(|c| (boxed(c), c)).collect();
+    flats.iter().enumerate().find_map(|(i, (own, p))| {
+        let mut near = flats.iter().take(i).filter(|(other, _)| own.meets(other));
+        near.find_map(|(_, q)| flat_pieces_meet(p, q, angle, tol))
+    })
 }
 
 #[cfg(test)]
@@ -225,5 +246,14 @@ mod tests {
             None
         );
         assert_eq!(flat_pieces_meet(&[], &over, angle, tol), None);
+        // Of several pieces the two that meet, wherever they stand; a twisted one is not looked at.
+        let (a, b) = (strip(0.0, 3.0, 0.0), strip(5.0, 2.0, 0.0));
+        let all = [over.clone(), a.clone(), strip(30.0, 40.0, 0.0), b.clone()];
+        let at = flat_pieces_crossing(&all, angle, tol).expect("the second and the last");
+        assert!(at.dist(v(2.5, 10.0, 0.0)) < 1e-3, "{at:?}");
+        assert_eq!(flat_pieces_crossing(&all[..3], angle, tol), None);
+        let mut twisted = b;
+        twisted[2].z = 0.1;
+        assert_eq!(flat_pieces_crossing(&[a, twisted], angle, tol), None);
     }
 }

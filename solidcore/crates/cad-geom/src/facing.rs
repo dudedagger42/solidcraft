@@ -272,6 +272,15 @@ pub fn normals_agree(a: Vec3, b: Vec3, least_cos: f64) -> bool {
     a.dot(b) >= least_cos
 }
 
+/// The one normal of the unit normals `a` and `b` that point the same way ([`normals_agree`]): the
+/// direction halfway between them. `None` where they don't.
+#[must_use]
+pub fn one_normal(a: Vec3, b: Vec3, least_cos: f64) -> Option<Vec3> {
+    normals_agree(a, b, least_cos)
+        .then(|| (a + b).normalized())
+        .flatten()
+}
+
 /// How close the unit normal `normal` of a face is to `want`, another one: 1 where they are the same,
 /// -1 where they are opposite, and a face with no normal behind every other.
 #[must_use]
