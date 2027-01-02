@@ -622,7 +622,7 @@ pub(super) fn heal(
 
     // Or a face, or a neck or tail of one, narrower than what the check takes its edges for: it holds two
     // of them coincident (test #34).
-    if let Some(own) = latest_check.as_ref().filter(|_| narrow_parts) {
+    if let Some(own) = latest_check.as_ref().filter(|_| !narrow_parts) {
         match crate::tolerance_heal::heal_narrow_parts(&current_body, own) {
             Ok(Some((body, parts))) => {
                 let of = |faces: &[usize]| -> Option<(Vec<u64>, Vec<usize>)> {
