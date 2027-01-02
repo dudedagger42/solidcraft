@@ -2392,7 +2392,7 @@ pub fn home_camera(s: &Session) -> Result<Camera> {
 /// Construction planes of the timeline, as evaluated: (feature id, name, plane). They stand where the
 /// design has their part, for what a command keeps; [`viewed_planes`] has them where the view does.
 pub fn construction_planes(s: &Session) -> Vec<(u64, String, Plane)> {
-    planes_of(constructs(s, |component| s.shown_component_transform(component)))
+    planes_of(constructs(s, |component| s.viewed_component_transform(component)))
 }
 
 /// [`construction_planes`] where the view shows their part, for drawing, picking and measuring.
@@ -2470,7 +2470,7 @@ pub fn coil_axis_reference(s: &Session, axis: &serde_json::Value) -> Option<soli
 /// Construction axes, as evaluated: (feature id, name, origin, unit direction), where
 /// [`construction_planes`] has the planes.
 pub fn construction_axes(s: &Session) -> Vec<(u64, String, Vec3, Vec3)> {
-    axes_of(constructs(s, |component| s.shown_component_transform(component)))
+    axes_of(constructs(s, |component| s.viewed_component_transform(component)))
 }
 
 /// [`construction_axes`] where the view shows their part, for drawing, picking and measuring.
@@ -2491,7 +2491,7 @@ fn axes_of(constructs: Vec<Construct>) -> Vec<(u64, String, Vec3, Vec3)> {
 /// Construction points, as evaluated: (feature id, name, position), where [`construction_planes`] has
 /// the planes.
 pub fn construction_points(s: &Session) -> Vec<(u64, String, Vec3)> {
-    points_of(constructs(s, |component| s.shown_component_transform(component)))
+    points_of(constructs(s, |component| s.viewed_component_transform(component)))
 }
 
 /// [`construction_points`] where the view shows their part, for drawing, picking and measuring.
