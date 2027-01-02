@@ -2401,7 +2401,7 @@ fn numbers_now(sk: &Sketch, listing: Listing) -> ProfileNumbers {
         .map(|(n, old)| if now.get(n).is_some_and(|p| same(p, old)) { Some(n) } else { now.iter().position(|p| same(p, old)) })
         .collect();
     let taken: HashSet<usize> = as_it_was.iter().flatten().copied().collect();
-    let gone = then.len().max(now.len());
+    let gone = then.len();
     let numbers = then
         .iter()
         .zip(&as_it_was)
