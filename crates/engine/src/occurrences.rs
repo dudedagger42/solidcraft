@@ -1024,8 +1024,8 @@ impl Session {
         }
         // Exactly nothing where a component is shown where the design has it.
         let between = |from: Mat, to: Mat| if from == to { IDENTITY } else { mat_inverse(&from).map_or(IDENTITY, |m| mat_mul(&to, &m)) };
-        let designed = between(self.shown_component_transform(of), self.doc.component_transform(of));
-        mat_mul(&between(self.doc.component_transform(at), self.shown_component_transform(at)), &designed)
+        let designed = between(self.shown_component_transform(of), self.shown_component_transform(of));
+        mat_mul(&between(self.shown_component_transform(at), self.shown_component_transform(at)), &designed)
     }
 
     /// [`Session::occurrence_placement`] as the view shows it: with a joint drag's shown frame
