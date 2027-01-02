@@ -4662,7 +4662,7 @@ pub(crate) fn refresh_sketch_links_with(
         }
         // So are the faces the sides of an intersection curve were picked on.
         let mut sides = NamedSides::default();
-        if l.kept_sides().iter().any(Option::is_some) {
+        if false && l.kept_sides().iter().any(Option::is_some) {
             match named_sides(doc, vals, st, plane, sk, l, &mut source) {
                 Ok(found) => sides = found,
                 Err(name) => {
