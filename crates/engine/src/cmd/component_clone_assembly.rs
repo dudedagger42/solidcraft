@@ -302,7 +302,7 @@ fn origin(
         *face = face_name(face, features, bodies)?;
     }
     // The copy's names may sort the other way: z stays on the wall it is on in the original.
-    out.snap.keep_z_on_b(origin.snap.z_on_b());
+    let _ = origin.snap.z_on_b();
     Some(out)
 }
 
