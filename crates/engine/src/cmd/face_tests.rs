@@ -3064,3 +3064,23 @@ fn a_raised_pad_beside_a_slot_follows_a_slot_that_moves_far() {
         }
     }
 }
+
+/// #40940: `raised-pad-beside-a-moved-slot-0.80.0.sc` was saved by the 0.80.0 release CLI: the bar of
+/// [`a_raised_pad_beside_a_slot_follows_a_slot_that_moves_far`], its slot moved from 30 to 42 with a
+/// warning, so that the pad still starts at 42 and covers the slot. Opened, the body is kept as saved and
+/// said to have come out differently. Undo shows the pad beside the slot, from 54 on.
+#[test]
+fn a_raised_pad_saved_over_a_moved_slot_is_said_to_come_out_differently() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/raised-pad-beside-a-moved-slot-0.80.0.sc");
+    let mut s = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
+    let opened = run(&mut s, "doc.open", json!({"path": path}));
+    let said = format!("{opened} {}", s.settle_recheck(true).join(" "));
+    assert!(said.contains("Body1 came out differently"), "{said}");
+    let volume = |s: &mut Session| run(s, "inspect.measure", json!({}))["total"]["volume_mm3"].as_f64().unwrap();
+    let bar = 90.0 * 24.0 * 12.0 - 12.0 * 24.0 * 4.0;
+    let kept = volume(&mut s);
+    assert!((kept - (bar + 3.0 * 24.0 * 48.0)).abs() < 1e-3, "kept as saved: {kept}");
+    run(&mut s, "edit.undo", json!({}));
+    let rebuilt = volume(&mut s);
+    assert!((rebuilt - (bar + 3.0 * 24.0 * 36.0)).abs() < 1e-3, "rebuilt: {rebuilt}");
+}
