@@ -5859,6 +5859,11 @@ fn follow_to_copy(
             Err(_) => {}
         }
     }
+    // What didn't work is no reason to move the copy's features. In an edit, those after the combine
+    // aren't built, so nothing says whether they work.
+    if s.redefining.is_none() && !followed.iter().any(|(_, f)| worked.contains(&f.id)) {
+        return Ok(false);
+    }
     let (Some((first, _)), Some((last, _))) = (followed.first(), followed.last()) else { return Ok(false) };
     let (first, last) = (*first, *last);
     // A step of the copy's own (a body brought as it stands, its move to its place) has no original to
@@ -5869,9 +5874,17 @@ fn follow_to_copy(
         FeatureKind::CapturePosition { moves, .. } => moves.iter().any(|m| m.occurrence == was),
         _ => false,
     });
-    if own_steps || moved_later {
+    // It stands where the placement is shown, and what was made on that one where the design has it.
+    let now_at = s.uncaptured_moves().get(&was).copied();
+    let moved_now = now_at.is_some_and(|m| {
+        let had = s.doc.occurrences.iter().find(|o| o.id == was).map(|o| o.transform);
+        had.is_some_and(|had| had.iter().flatten().zip(m.iter().flatten()).any(|(a, b)| (a - b).abs() > 1e-9))
+    });
+    if own_steps || moved_later || moved_now {
         let why = if own_steps {
             "the part has steps that the copy can only keep as their result"
+        } else if moved_now {
+            "the placement was moved and the move isn't captured: put the placement back first"
         } else {
             "a Capture Position after it moves the placement"
         };

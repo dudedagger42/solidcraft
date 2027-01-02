@@ -2303,8 +2303,9 @@ impl PlacementCopy<'_> {
             Some(placement) => self.holds(&placement.source)?,
             None => link.auto_face && outline,
         };
-        // Made while the part was placed once, a link names no placement: it reads the first one.
-        if !named && !(self.first && link.placement.is_none()) {
+        // Made while the part was placed once, a link names no placement: it reads the first one. The
+        // outline of a face names none either: it is read where its sketch lies.
+        if !named && (link.auto_face || link.placement.is_some() || !self.first) {
             return Ok(false);
         }
         if named {

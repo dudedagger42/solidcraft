@@ -2521,10 +2521,11 @@ fn join_refused(s: &mut Session, tool: &str, says: &str) {
 
 /// #46438: a root hole through every body, made before a mirror of the second post, drilled the base alone: a
 /// part is there at its first placement only. The copy the mirror needs would stand in front of the hole
-/// and be drilled: the join is refused. A hole beside the posts is in nobody's way.
+/// and be drilled: the join is refused. A hole beside the posts is in nobody's way, and a suppressed mirror
+/// needs no copy.
 #[test]
 fn a_join_is_refused_where_a_hole_through_every_body_would_find_the_copy() {
-    for (x, refused) in [(37.5, true), (20.0, false)] {
+    for (x, suppressed, refused) in [(37.5, false, true), (20.0, false, false), (37.5, true, false)] {
         let mut s = Session::default();
         created(&mut s, "Plate");
         run(&mut s, "solid.box", json!({"length":40,"width":20,"height":5,"body_name":"Base"}));
@@ -2537,7 +2538,11 @@ fn a_join_is_refused_where_a_hole_through_every_body_would_find_the_copy() {
         run(&mut s, "sketch.circle.center", json!({"center":[x,5],"radius":2}));
         run(&mut s, "sketch.finish", json!({}));
         run(&mut s, "solid.extrude", json!({"sketch":"Hole","profiles":[0],"distance":50,"operation":"cut"}));
-        run(&mut s, "solid.mirror", json!({"bodies":["Post"],"placements":[[second]],"plane":"XZ"}));
+        let mirror = run(&mut s, "solid.mirror", json!({"bodies":["Post"],"placements":[[second]],"plane":"XZ"}))["feature"].as_u64().unwrap();
+        let mirrored = stands(&s, "Post (2)");
+        if suppressed {
+            run(&mut s, "timeline.suppress", json!({"feature":mirror}));
+        }
         let drilled = 4000.0 - std::f64::consts::PI * 4.0 * 5.0;
         let base = stands(&s, "Base").0;
         assert!((base - drilled).abs() < 1e-3, "{base}");
@@ -2545,10 +2550,11 @@ fn a_join_is_refused_where_a_hole_through_every_body_would_find_the_copy() {
             join_refused(&mut s, "Post (Post:2)", "would not stay as it is");
             continue;
         }
-        let mirrored = stands(&s, "Post (2)");
         run(&mut s, "solid.combine", json!({"target":"Base","tools":["Post (Post:2)"],"operation":"join","keep_tools":false}));
         run(&mut s, "timeline.compute_all", json!({}));
-        stayed(stands(&s, "Post (2)"), mirrored);
+        if !suppressed {
+            stayed(stands(&s, "Post (2)"), mirrored);
+        }
         let base = stands(&s, "Base").0;
         assert!((base - drilled - 3000.0).abs() < 1e-3, "{base}");
     }
@@ -2613,6 +2619,27 @@ fn a_projection_made_before_the_part_was_placed_again_stays_where_it_was() {
     }
 }
 
+/// #46438: a pin on the top of one post stays when the join uses up the other. The outline its sketch has
+/// of the face it lies on names no placement, and is read there, not at the first one.
+#[test]
+fn a_join_of_one_placement_leaves_a_sketch_on_the_other_alone() {
+    for (x, tool) in [(37.5, "Post"), (2.5, "Post (Post:2)")] {
+        let mut s = Session::default();
+        base_and_two_posts(&mut s);
+        run(&mut s, "sketch.create", json!({"plane":{"face":[x,10,35]}}));
+        run(&mut s, "sketch.rectangle.two_point", json!({"p0":[-1,-2],"p1":[1,2]}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"distance":4,"operation":"new_body","body_name":"Pin"}));
+        let pin = stands(&s, "Pin");
+        near(&json!(pin.0), 32.0);
+        run(&mut s, "solid.combine", json!({"target":"Base","tools":[tool],"operation":"join","keep_tools":false}));
+        run(&mut s, "timeline.compute_all", json!({}));
+        assert!(s.model.results.iter().all(|r| r.error.is_none()), "{tool}");
+        stayed(stands(&s, "Pin"), pin);
+        near(&json!(stands(&s, "Base").0), 8000.0 + 3000.0);
+    }
+}
+
 /// #46438: a frozen projection isn't read, so it refuses no join, even where it can't go over (its source
 /// is in a part inside the placement).
 #[test]
@@ -2648,7 +2675,7 @@ fn a_join_is_refused_where_an_uncaptured_move_would_carry_the_mirrored_body_alon
     run(&mut s, "solid.mirror", json!({"bodies":["Post"],"placements":[[first]],"plane":"XZ"}));
     let mirrored = s.doc.body_frames_with_source(&s.model.state()).len();
     run(&mut s, "occurrence.move", json!({"occurrence":first,"translate":[10,0,0],"capture":false}));
-    join_refused(&mut s, "Post", "would not stay as it is");
+    join_refused(&mut s, "Post", "isn't captured");
     run(&mut s, "occurrence.move", json!({"occurrence":first,"translate":[-10,0,0],"capture":false}));
     let stood = stands(&s, "Post (2)");
     run(&mut s, "solid.combine", json!({"target":"Base","tools":["Post"],"operation":"join","keep_tools":false}));
