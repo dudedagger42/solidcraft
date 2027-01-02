@@ -3960,14 +3960,6 @@ fn edit_feature(s: &mut Session, p: &Value) -> Result<Value> {
     } else {
         name_morph_references_on_their_new_bodies(s, &f, &mut nf, unbuilt_before)?;
     }
-    // Profiles or faces picked again: each body keeps its name, wherever its pick is in the list now (#46912).
-    let by_pick = if set.get("body_names").is_some() { NamesByProfile::Stay } else { names_by_new_picks(s, &f, &nf) };
-    if let NamesByProfile::Move { names, requests, .. } = &by_pick {
-        nf.body_names.clone_from(names);
-        nf.requested_body_names.clone_from(requests);
-        // The names are those of the bodies there are, one after another.
-        nf.names_by_pick = false;
-    }
     // Hole edits refuse out-of-range drill tip angles (#9088), matching `solid.hole` while leaving
     // saved designs untouched when evaluated directly.
     if matches!(nf.kind, FeatureKind::Hole { .. })
@@ -4152,6 +4144,14 @@ fn edit_feature(s: &mut Session, p: &Value) -> Result<Value> {
     }
     refuse_construction_loop(&s.doc, &f, &nf.kind, cmd)?;
     refuse_later_face_plane(&s.doc, &f, &nf.kind, cmd)?;
+    // Profiles or faces picked again: each body keeps its name, wherever its pick is in the list now (#46912).
+    let by_pick = if set.get("body_names").is_some() { NamesByProfile::Stay } else { names_by_new_picks(s, &f, &nf) };
+    if let NamesByProfile::Move { names, requests, .. } = &by_pick {
+        nf.body_names.clone_from(names);
+        nf.requested_body_names.clone_from(requests);
+        // The names are those of the bodies there are, one after another.
+        nf.names_by_pick = false;
+    }
     let worked = super::working_features(s);
     let old_pattern_occurrences = match &f.kind {
         FeatureKind::Pattern { occurrences, .. } if !occurrences.is_empty() => occurrences.clone(),
@@ -7021,14 +7021,26 @@ enum NamesByProfile {
     Unknown(Vec<String>),
 }
 
-/// [`names_by_profile`] for `timeline.edit`, from `old` to `new`, neither of them built yet with the other's picks.
-fn names_by_new_picks(s: &Session, old: &Feature, new: &Feature) -> NamesByProfile {
-    // Built and with no bodies of its own (a join to another body), it has none to tell apart.
-    let none = || made_bodies_of(s, old.id).is_empty() && s.model.result(old.id).is_some_and(|r| r.error.is_none() && !r.skipped);
-    if same_picks(&old.kind, &new.kind) || none() {
+/// [`names_by_profile`] for `timeline.edit`, which has not built `new` yet.
+fn names_by_new_picks(s: &mut Session, old: &Feature, new: &Feature) -> NamesByProfile {
+    if same_picks(&old.kind, &new.kind) {
         return NamesByProfile::Stay;
     }
-    names_by_profile(s, &s.model.state_before(old.id), old, new, None)
+    // The bodies there are now, after the edits of a run that evaluates once.
+    s.flush_deferred_edits();
+    // Built up to it on a copy, also from before the history marker: how many bodies the picks make
+    // (profiles that touch make one), and the model they are made in. The edit's evaluation takes the result.
+    let mut built = s.scratch();
+    if let Some(slot) = built.doc_mut().feature_mut(old.id) {
+        slot.clone_from(new);
+    }
+    build_past(&mut built, old.id);
+    let made = built.model.result(old.id).is_some_and(|r| r.error.is_none() && !r.skipped).then(|| made_bodies_of(&built, old.id).len());
+    match names_by_profile(s, &built.model.state_before(old.id), old, new, made) {
+        // Picks only added at the end leave the others their places.
+        NamesByProfile::Unknown(_) if new.keeps_places_of_picks(old) => NamesByProfile::Stay,
+        names => names,
+    }
 }
 
 /// The names of `old`'s bodies after an edit to `new` that picks other profiles, or the same in another
@@ -7047,7 +7059,8 @@ fn names_by_profile(s: &Session, before: &solidcraft_doc::ModelState, old: &Feat
         made = old.body_names.iter().filter(|n| !n.trim().is_empty()).cloned().collect();
     }
     // The names stored for the bodies there are, without those of picks that make none (#42077).
-    let slots = old.body_name_slots_left_out(made.len(), &names_and_empty_slots(s, old.id).1);
+    let left_out = names_and_empty_slots(s, old.id).1;
+    let slots = old.body_name_slots_left_out(made.len(), &left_out);
     let of_made = |names: &[String]| -> Vec<String> { slots.iter().map(|slot| names.get(*slot).cloned().unwrap_or_default()).collect() };
     let (had, had_asked) = (of_made(&old.body_names), of_made(&old.requested_body_names));
     let picked =
@@ -7062,14 +7075,18 @@ fn names_by_profile(s: &Session, before: &solidcraft_doc::ModelState, old: &Feat
     let places: Vec<Option<usize>> = now.iter().map(|profile| was.iter().position(|p| p == profile)).collect();
     // One body stays the same one when its profile is picked anew.
     let one = was.len() == 1 && now.len() == 1;
-    if one || places.iter().take(was.len()).enumerate().all(|(at, place)| *place == Some(at)) {
+    // Names stored past the picks are of bodies an earlier edit took away: no new one may take them.
+    let past = old.body_names.get(made.len().saturating_add(left_out.len())..).unwrap_or_default();
+    let past: Vec<String> = past.iter().filter(|n| !n.trim().is_empty()).cloned().collect();
+    let in_place = places.iter().take(was.len()).enumerate().all(|(at, place)| *place == Some(at));
+    if one || in_place && (now.len() == was.len() || now.len() > was.len() && past.is_empty()) {
         return NamesByProfile::Stay;
     }
     let first = old.body_names.first().map(|n| n.trim()).unwrap_or_default();
     let mut fresh = fresh_body_names(s, before, old.id, solidcraft_doc::disambiguated_body_name_base(first).unwrap_or(first));
     let names = places.iter().map(|place| place.and_then(|at| had.get(at)).cloned().unwrap_or_else(&mut fresh)).collect();
     let asked: Vec<String> = places.iter().map(|place| place.and_then(|at| had_asked.get(at)).cloned().unwrap_or_default()).collect();
-    let gone = had.iter().take(was.len()).enumerate().filter(|(at, _)| !places.contains(&Some(*at))).map(|(_, n)| n.clone());
+    let gone = had.iter().take(was.len()).enumerate().filter(|(at, _)| !places.contains(&Some(*at))).map(|(_, n)| n.clone()).chain(past);
     NamesByProfile::Move { names, requests: Feature::requests(&asked), gone: gone.collect() }
 }
 

@@ -675,7 +675,24 @@ fn a_face_picked_again_after_its_body_was_gone_makes_a_new_body() {
         pick_tops(&mut s, command, &[2, 3], &json!({}));
         pick_tops(&mut s, command, &[1, 2, 3], &json!({}));
         assert_eq!(low_corners(&s), corners(&[("Top (2)", 10.0, 17.5), ("Top (3)", 20.0, 20.0), ("Top (4)", 0.0, 10.0)]), "{command}");
+        // The last one too, whose name was past the picks left.
+        let mut s = stair_tops("Top (2)");
+        pick_tops(&mut s, command, &[1, 2], &json!({}));
+        pick_tops(&mut s, command, &[1, 2, 0], &json!({}));
+        assert_eq!(low_corners(&s), corners(&[("Top", 0.0, 10.0), ("Top (2)", 10.0, 17.5), ("Top (4)", 30.0, 0.0)]), "{command}");
     }
+}
+
+/// #46912: in a run of edits that evaluates once, each edit of the faces goes by the ones before it.
+#[test]
+fn faces_picked_again_twice_in_one_run_keep_their_names() {
+    let mut s = stair_tops("Top (3)");
+    s.set_defer_edit_refreshes(true);
+    pick_tops(&mut s, "timeline.edit", &[2, 3], &json!({}));
+    s.set_defer_edit_refreshes(false);
+    pick_tops(&mut s, "timeline.edit", &[3], &json!({}));
+    assert_eq!(failing(&s), []);
+    assert_eq!(low_corners(&s), corners(&[("Top (3)", 20.0, 27.0)]));
 }
 
 /// #46912: names given with the new picks are those of the faces in their order. The edit window's edit
@@ -704,13 +721,16 @@ fn names_given_with_other_faces_go_to_those_faces() {
 /// before it.
 #[test]
 fn faces_picked_again_while_rolled_back_keep_their_names() {
-    let mut s = stair_tops("Top (2)");
-    let position = s.doc.feature_index(s.doc.find_feature("Tops").unwrap().id).unwrap();
-    run(&mut s, "timeline.roll_to", json!({"position": position}));
-    pick_tops(&mut s, "timeline.redefine", &[2, 3], &json!({}));
-    run(&mut s, "timeline.roll_to", json!({"position": "end"}));
-    assert_eq!(failing(&s), []);
-    assert_eq!(low_corners(&s), corners(&[("Top (2)", 10.0, 17.5), ("Top (3)", 20.0, 20.0)]));
+    // `timeline.edit` also from before the steps are joined.
+    for (command, back) in [("timeline.redefine", 0), ("timeline.edit", 0), ("timeline.edit", 3)] {
+        let mut s = stair_tops("Top (2)");
+        let position = s.doc.feature_index(s.doc.find_feature("Tops").unwrap().id).unwrap() - back;
+        run(&mut s, "timeline.roll_to", json!({"position": position}));
+        pick_tops(&mut s, command, &[2, 3], &json!({}));
+        run(&mut s, "timeline.roll_to", json!({"position": "end"}));
+        assert_eq!(failing(&s), [], "{command} {back}");
+        assert_eq!(low_corners(&s), corners(&[("Top (2)", 10.0, 17.5), ("Top (3)", 20.0, 20.0)]), "{command} {back}");
+    }
 }
 
 /// #46912: two picks that are one face by now make one body: taking the first face out leaves the name of the
@@ -761,5 +781,33 @@ fn profiles_picked_again_by_timeline_edit_keep_their_names_and_later_steps() {
         assert_eq!(low_corners(&s), corners(want), "{picks:?}");
         run(&mut s, "edit.undo", json!({}));
         assert_eq!(low_corners(&s), before, "{picks:?} undone");
+    }
+}
+
+/// #46912: a profile picked in front that touches another makes one body with it, so there are fewer bodies than
+/// picks: the later step stays on its body.
+#[test]
+fn a_profile_added_in_front_that_touches_another_leaves_the_later_step_on_its_body() {
+    for (first, want) in [(json!([15, 45]), 2), (json!([15]), 1)] {
+        let mut s = Session::default();
+        run(&mut s, "sketch.create", json!({"name": "Layout", "plane": "XY"}));
+        for x in [0, 10, 40] {
+            run(&mut s, "sketch.rectangle.two_point", json!({"p0": [x, 0], "p1": [x + 10, 10], "sketch": "Layout"}));
+        }
+        run(&mut s, "sketch.finish", json!({}));
+        let mut picks: Vec<Value> = first.as_array().unwrap().iter().map(|x| json!({"point": [x, 5]})).collect();
+        run(
+            &mut s,
+            "solid.extrude",
+            json!({"sketch": "Layout", "profiles": picks, "distance": 5, "operation": "new", "body_name": "Pad", "name": "Pads"}),
+        );
+        run(&mut s, "solid.move", json!({"bodies": ["Pad"], "translate": [0, 0, 7]}));
+        picks.insert(0, json!({"point": [5, 5]}));
+        run(&mut s, "timeline.edit", json!({"feature": "Pads", "set": {"profiles": picks}}));
+        assert_eq!(failing(&s), [], "{first}");
+        let at = low_corners(&s);
+        assert_eq!(at.len(), want, "{at:?}");
+        assert!(at.contains(&("Pad".to_string(), 0.0, 7.0)), "{at:?}");
+        assert!(at.iter().all(|(name, _, z)| name == "Pad" || *z == 0.0), "{at:?}");
     }
 }
