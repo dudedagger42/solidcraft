@@ -149,3 +149,74 @@ fn a_sketch_on_a_moved_parts_construction_plane_is_pierced_where_the_plane_is() 
         assert!((p["world"][axis].as_f64().unwrap() - at).abs() < 1e-9, "{p}");
     }
 }
+
+/// A root sketch on a plane that comes from a part with a move not captured keeps its pierced point
+/// through further edits (#45727): the plane stands where the design has it, so the curve is read
+/// there too. Counted for the curve alone, the move put the point 50 off it. Once the move is
+/// captured, the plane, the point and the curve have gone with the part.
+#[test]
+fn a_pierced_point_stays_on_a_plane_made_from_a_part_with_a_pending_move() {
+    let offset = |base: Value| ("construct.plane.offset", json!({"base": base, "offset": 1, "name": "Above"}));
+    let corners = json!({"a": {"vertex": [10, 0, 2]}, "b": {"vertex": [20, 0, 2]}, "c": {"vertex": [10, 10, 2]}, "name": "Above"});
+    let planes = [
+        ("the part's plane", None, 2.0),
+        ("a plane on it", Some(offset(json!("Level"))), 3.0),
+        ("a plane over its face", Some(offset(json!({"face": [15, 5, 2]}))), 3.0),
+        ("a plane through its corners", Some(("construct.plane.three_points", corners)), 2.0),
+    ];
+    for (what, plane, height) in planes {
+        let mut s = crate::session();
+        run(&mut s, "component.create", json!({"name": "Part", "grounded": false, "activate": true}));
+        run(&mut s, "construct.plane.offset", json!({"base": "XY", "offset": 2, "name": "Level"}));
+        let other = other_sketch(&mut s);
+        run(&mut s, "solid.box", json!({"corner": [10, 0, 0], "length": 10, "width": 10, "height": 2, "operation": "new"}));
+        run(&mut s, "component.activate", json!({"component": "root"}));
+        let on = if let Some((command, params)) = plane {
+            run(&mut s, command, params);
+            "Above"
+        } else {
+            "Level"
+        };
+        run(&mut s, "occurrence.move", json!({"occurrence": "Part:1", "translate": [50, 0, 0], "capture": false}));
+        let pierced = run(&mut s, "sketch.create", json!({"plane": on}))["sketch"].as_u64().unwrap();
+        run(&mut s, "sketch.point", json!({"point": [20, 20], "id": "p1"}));
+        run(&mut s, "sketch.constraint.pierce", json!({"point": "p1", "curve": {"sketch": other, "curve": "l1"}}));
+        let check = |s: &mut Session, when: &str, x: f64| {
+            let p = point(&run(s, "sketch.inspect", json!({"sketch": pierced})), "p1");
+            for (axis, at) in [x, 0.0, height].into_iter().enumerate() {
+                assert!((p["world"][axis].as_f64().unwrap() - at).abs() < 1e-9, "{what}, {when}: {p}");
+            }
+        };
+        check(&mut s, "as made", 5.0);
+        for y in [200, 220] {
+            run(&mut s, "sketch.line", json!({"points": [[200, y], [210, y]]}));
+            check(&mut s, "after an edit", 5.0);
+        }
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "component.capture_position", json!({"timeline": false}));
+        check(&mut s, "captured", 55.0);
+    }
+}
+
+/// A root plane that owes nothing to the moved part stands where it is shown, so its sketch has the
+/// part's curve where the part is shown, as one on an origin plane does (#45727).
+#[test]
+fn a_sketch_on_a_plane_of_its_own_component_is_pierced_where_the_part_is_shown() {
+    let mut s = crate::session();
+    run(&mut s, "component.create", json!({"name": "Part", "grounded": false, "activate": true}));
+    let other = other_sketch(&mut s);
+    run(&mut s, "component.activate", json!({"component": "root"}));
+    run(&mut s, "construct.plane.offset", json!({"base": "XY", "offset": 1, "name": "Low"}));
+    run(&mut s, "construct.plane.offset", json!({"base": "Low", "offset": 1, "name": "High"}));
+    run(&mut s, "occurrence.move", json!({"occurrence": "Part:1", "translate": [50, 0, 0], "capture": false}));
+    let pierced = run(&mut s, "sketch.create", json!({"plane": "High"}))["sketch"].as_u64().unwrap();
+    run(&mut s, "sketch.point", json!({"point": [20, 20], "id": "p1"}));
+    run(&mut s, "sketch.constraint.pierce", json!({"point": "p1", "curve": {"sketch": other, "curve": "l1"}}));
+    for y in [200, 220] {
+        let at = s.doc.sketch(pierced).unwrap().points.iter().find(|p| p.id == "p1").unwrap().pos;
+        assert!((at.x - 55.0).abs() < 1e-9 && at.y.abs() < 1e-9, "{at:?}");
+        run(&mut s, "sketch.line", json!({"points": [[200, y], [210, y]]}));
+    }
+    let at = s.doc.sketch(pierced).unwrap().points.iter().find(|p| p.id == "p1").unwrap().pos;
+    assert!((at.x - 55.0).abs() < 1e-9 && at.y.abs() < 1e-9, "{at:?}");
+}

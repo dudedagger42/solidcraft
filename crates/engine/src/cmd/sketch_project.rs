@@ -1142,6 +1142,36 @@ fn sketch_frame(s: &Session, doc: &Document, id: u64) -> Option<(u64, solidcraft
     }
 }
 
+/// Whether the plane of sketch `id` stands where the design is shown with the moves not captured
+/// yet. A construction plane comes as the build made it, so one of another component, or one made
+/// from anything but its own component's origin planes, stands where the design has it. Curves and
+/// construction geometry of other parts are then read there too: read where they are shown, the move
+/// would count for them and not for the plane (#45727). So is an annotation plane's sketch.
+pub(super) fn plane_as_shown(doc: &Document, id: u64) -> bool {
+    fn shown(doc: &Document, component: u64, plane: &solidcraft_doc::PlaneRef, built: bool, depth: usize) -> bool {
+        use solidcraft_doc::PlaneRef;
+        match plane {
+            PlaneRef::Origin { .. } | PlaneRef::Custom { .. } | PlaneRef::Placed { .. } | PlaneRef::Construction { placement: Some(_), .. } => true,
+            // Placed with the design it is resolved in: the one shown for a sketch, the built one
+            // for a construction plane.
+            PlaneRef::Datum { .. } | PlaneRef::Face { .. } => !built,
+            PlaneRef::Offset { base, .. } | PlaneRef::Flipped { base, .. } => depth < 32 && shown(doc, component, base, built, depth + 1),
+            PlaneRef::Attached { base, attachment } => {
+                depth < 32 && attachment.refs().next().is_none() && shown(doc, component, base, built, depth + 1)
+            }
+            PlaneRef::Construction { feature, placement: None } => doc.feature(feature.0).is_some_and(|f| match &f.kind {
+                FeatureKind::ConstructionPlane { plane } => depth < 32 && f.component == component && shown(doc, component, plane, true, depth + 1),
+                _ => false,
+            }),
+            _ => false,
+        }
+    }
+    match doc.feature(id).map(|f| &f.kind) {
+        Some(FeatureKind::Sketch { plane, .. }) => shown(doc, doc.sketch_component(id), plane, false, 0),
+        _ => false,
+    }
+}
+
 fn has_pierces(sk: &Sketch) -> bool {
     sk.constraints.iter().any(|c| matches!(c.kind, ConstraintKind::Pierce { .. }))
 }
@@ -1227,7 +1257,8 @@ pub(super) fn refresh_detail(s: &Session, doc: &Document, id: u64, sk: &mut Sket
     let bodies: std::collections::BTreeSet<&str> = on_one_face().map(|(_, body)| body).collect();
     let bodies: std::collections::BTreeSet<&str> = bodies.into_iter().filter(|body| shown_apart(s, captured, &doc, id, body)).collect();
     let apart: Vec<solidcraft_sketch::Link> = on_one_face().filter(|(_, body)| bodies.contains(body)).map(|(l, _)| l.clone()).collect();
-    let refreshed = solidcraft_doc::project::refresh_sketch_links(&doc, &vals, placed, &st, &plane, sk, attachment, frame.as_ref(), Some(id));
+    let read_in = if plane_as_shown(captured, id) { &*doc } else { captured };
+    let refreshed = solidcraft_doc::project::refresh_sketch_links(read_in, &vals, placed, &st, &plane, sk, attachment, frame.as_ref(), Some(id));
     for was in apart {
         let Some(l) = sk.links.iter_mut().find(|l| l.id == was.id) else { continue };
         if was.kept_face().is_some() {
@@ -2143,7 +2174,8 @@ pub(super) fn relink<T>(
             None => return Err(bad(cmd, format!("the sketch being edited has no link `{link}`"))),
         };
         let what = src.describe();
-        // As `refresh`: read where the viewport shows it, the frames kept with the link too.
+        // As `refresh`: read where the viewport shows it, the frames kept with the link too where
+        // the sketch's plane is.
         let captured = doc;
         let doc = placed_candidate(s, doc);
         let (vals, _) = doc.param_values();
@@ -2163,7 +2195,8 @@ pub(super) fn relink<T>(
             None => Vec::new(),
         };
         let reading = solidcraft_sketch::Link { source: src.clone(), sketch_placements: sketch_placements.clone(), ..old.clone() };
-        let st = solidcraft_doc::project::state_for_link(&doc, &st, &reading, frame.as_ref()).map_err(|e| bad(cmd, format!("{what}: {e}")))?;
+        let read_in = if plane_as_shown(captured, id) { &*doc } else { captured };
+        let st = solidcraft_doc::project::state_for_link(read_in, &st, &reading, frame.as_ref()).map_err(|e| bad(cmd, format!("{what}: {e}")))?;
         let checked = check(&st, &old.source, &mut src).map_err(|e| bad(cmd, e.to_string()))?;
         let r = resolve_at(&doc, &vals, &st, &plane, old.kind, &src, frame.as_ref()).map_err(|e| bad(cmd, format!("{what}: {e}")))?;
         if !r.geom.is_empty() {
