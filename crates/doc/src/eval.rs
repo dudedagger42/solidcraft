@@ -7751,6 +7751,7 @@ fn same_import_but_text(a: &Feature, b: &Feature) -> bool {
         sheet_by_order: _,
         old_cap_names,
         exact_box_pick,
+        drilled_by_older_holes,
         participants,
         participant_features,
         shell_piece_order,
@@ -7812,6 +7813,7 @@ fn same_import_but_text(a: &Feature, b: &Feature) -> bool {
         && *piece_face_names == b.piece_face_names
         && *old_cap_names == b.old_cap_names
         && *exact_box_pick == b.exact_box_pick
+        && *drilled_by_older_holes == b.drilled_by_older_holes
         && *participants == b.participants
         && *participant_features == b.participant_features
         && *shell_piece_order == b.shell_piece_order
@@ -7879,6 +7881,8 @@ fn feature_json(f: &Feature, steps: &ImportDigests) -> String {
     // document serialization or the full Feature equality used by history and script replay.
     // How an older feature finds its sheet is left out too: the result a design was saved with
     // holds, and the mark goes only where it changes nothing (`Document::with_sheet_bodies`).
+    // So is the mark of one whose sheet is drilled as it was saved: a step without the mark has
+    // another key where that matters (`more::ends_older_holes`).
     let definition;
     // The grids its copies had count only where they number a copy otherwise (`kept_apart`).
     let f = if f.material.is_none()
@@ -7886,6 +7890,7 @@ fn feature_json(f: &Feature, steps: &ImportDigests) -> String {
         && f.requested_kept_names.is_empty()
         && f.copy_places.is_empty()
         && !f.sheet_by_order
+        && !f.drilled_by_older_holes
         && f.inactive_pattern_pieces.is_none()
     {
         f
@@ -7898,6 +7903,7 @@ fn feature_json(f: &Feature, steps: &ImportDigests) -> String {
             feature.requested_kept_names.clear();
             feature.copy_places.clear();
             feature.sheet_by_order = false;
+            feature.drilled_by_older_holes = false;
             feature.inactive_pattern_pieces = None;
             feature
         };
@@ -8374,6 +8380,9 @@ fn chain_fingerprint(
     // An Unstitch without picked faces orders its pieces by the pieces themselves, not by how the
     // kernel stored the faces (#42831), which no result number covers: a saved one rebuilds once.
     let fp = if !rolled_back && !f.suppressed && orders_unstitched_pieces(f) { fp ^ unstitch_order_salt() } else { fp };
+    // What is put on a sheet with an older hole along it ends that hole (#46487). One saved before
+    // has the mark that keeps its shape, and so the key it was saved with.
+    let fp = if !rolled_back && !f.suppressed && st.is_some_and(|st| more::ends_older_holes(f, st)) { fp ^ more::older_holes_salt() } else { fp };
     // A SheetUnfold (unfold or refold) on a sheet with flat cuts rebuilds once (#35449).
     if !rolled_back && !f.suppressed && st.is_some_and(|st| more::sheet_unfold_on_cut_sheet(f, st)) { fp ^ refold_cut_salt() } else { fp }
 }

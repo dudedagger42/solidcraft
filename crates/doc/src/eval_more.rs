@@ -3082,6 +3082,22 @@ pub fn refold_cut_salt() -> u64 {
     std::hash::Hasher::finish(&h)
 }
 
+/// Whether `f` puts metal on a sheet and a sheet of the model as it stands before it, `st`, has a
+/// hole drilled along it: the hole ends where that metal starts (#46487), but in a feature saved
+/// before (`Feature::drilled_by_older_holes`).
+pub(super) fn ends_older_holes(f: &Feature, st: &ModelState) -> bool {
+    !f.drilled_by_older_holes
+        && matches!(f.kind, FeatureKind::SheetTab { .. } | FeatureKind::Extrude { operation: Operation::Join, .. })
+        && st.surface_sheets.iter().any(|s| !s.bores.is_empty())
+}
+
+/// The salt such a feature adds to its fingerprint (see [`ends_older_holes`]).
+pub(super) fn older_holes_salt() -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    std::hash::Hash::hash("sheet-joins-end-older-holes-46487", &mut h);
+    std::hash::Hasher::finish(&h)
+}
+
 /// Whether `f` is a `SheetUnfold` (unfold or refold) and a sheet of the model as it stands before
 /// it, `st`, holds a flat cut ([`crate::develop::Cut`]). A refold on a cut sheet can now keep a
 /// bend zone whose edge a cut corner nudged within planar-boolean vertex tolerance of its tangent
@@ -5047,7 +5063,7 @@ fn sheet_eval_ending(
             let mut took = Vec::new();
             for i in candidates {
                 let Some(mut sk) = st.surface_sheets.get(i).cloned() else { continue };
-                match sk.add_tab(&ss.plane, &regions) {
+                match sk.add_tab(&ss.plane, &regions, f.drilled_by_older_holes) {
                     Ok(_) => took.push((i, sk)),
                     Err(e) => {
                         first_error.get_or_insert(e);
@@ -5967,7 +5983,7 @@ pub(super) fn surface_sheet_join(
             out.set_panel_region(p, one, origins)?;
             // A hole drilled along the panel before is in none of what is joined. Where the sheet can't
             // say what is left of the hole, the body is joined as it is.
-            if out.bores.iter().any(|b| b.panel == p) {
+            if !f.drilled_by_older_holes && out.bores.iter().any(|b| b.panel == p) {
                 let before = sk.metal_of(p);
                 let Ok(added) = kernel::planar_regions_boolean(std::slice::from_ref(&mapped), &before, kernel::BoolOp::Cut, 1e-7) else {
                     return Ok(Vec::new());

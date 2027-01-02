@@ -38,8 +38,9 @@ impl SurfaceSheet {
     /// side) the plane lies in, through the thickness. Where the plane lies in the faces of several
     /// panels, the one panel that takes them; which is never a matter of the panels' order, so a
     /// tab more than one would take is refused. Returns that panel's index; an error leaves the
-    /// sheet as it was.
-    pub fn add_tab(&mut self, plane: &Plane, regions: &[Region2]) -> Result<usize> {
+    /// sheet as it was. `drilled`: the holes drilled along the panel before run on through the tab,
+    /// as in a design saved before they ended at it (`Feature::drilled_by_older_holes`).
+    pub fn add_tab(&mut self, plane: &Plane, regions: &[Region2], drilled: bool) -> Result<usize> {
         if self.unfolded {
             return err("refold the sheet before adding a tab");
         }
@@ -72,7 +73,7 @@ impl SurfaceSheet {
             };
             let profile: Vec<Region2> = regions.iter().map(|r| oriented(crate::sheet_surface_convert::rigid_region(r, map))).collect();
             let mut work = self.clone();
-            match work.tab_on(i, &profile) {
+            match work.tab_on(i, &profile, drilled) {
                 Ok(()) => took.push((i, work)),
                 Err(e) => {
                     first.get_or_insert(e);
@@ -97,10 +98,10 @@ impl SurfaceSheet {
     /// differently: where the tab can fill the cut, with that material too (a tab over a cut at a
     /// bend's end: +140 mm3 before, +190 now); where it cannot, refused, not built with part of
     /// it missing.
-    fn tab_on(&mut self, i: usize, profile: &[Region2]) -> Result<()> {
+    fn tab_on(&mut self, i: usize, profile: &[Region2], drilled: bool) -> Result<()> {
         let region = self.sheet.panels.get(i).map(|p| p.region.clone()).ok_or_else(|| DocError::Invalid("tab".into()))?;
         // What the holes drilled along the panel run in, without the tab.
-        let drilled = self.bores.iter().any(|b| b.panel == i).then(|| self.metal_of(i));
+        let holed = (!drilled && self.bores.iter().any(|b| b.panel == i)).then(|| self.metal_of(i));
         // The sheet's cuts across joints that the profile meets, each in panel `i`'s chart:
         // through the flat, where every panel's chart has its place.
         let dev = if self.sheet.cuts.is_empty() { None } else { Some(self.develop().map_err(|e| DocError::Invalid(e.to_string()))?) };
@@ -158,7 +159,7 @@ impl SurfaceSheet {
             Some(dev) => self.fill_cuts(i, profile, &region, (&across(&met_cuts), &whole), dev, &met)?,
         }
         // A hole drilled along the panel before is not in what the tab adds.
-        if let Some(mut before) = drilled {
+        if let Some(mut before) = holed {
             for cut in &met_cuts {
                 before = solidcraft_kernel::planar_regions_boolean(&before, std::slice::from_ref(cut), BoolOp::Cut, 1e-9)?;
             }
