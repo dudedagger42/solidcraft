@@ -2713,6 +2713,48 @@ mod tests {
         }
     }
 
+    /// A block whose front wall leans in by 10° and whose left one by 5°, the others upright, no corner of
+    /// it square: off the front wall the flat top is closer than the left wall at their corner, and from
+    /// the back wall the left one is the closer one. The left wall is known from there, so the strips keep
+    /// to the walls all round, whichever edge is picked last and whichever way round, and on the block's
+    /// mirror image too. The left strip stood on the top.
+    #[test]
+    fn strips_keep_to_walls_that_lean_differently_from_every_start() {
+        let corners = [Vec2::new(0.0, 0.0), Vec2::new(40.0, 0.0), Vec2::new(47.8, 29.0), Vec2::new(18.5, 39.6)];
+        for mirrored in [false, true] {
+            let at = |p: Vec2| Vec3::new(if mirrored { 50.0 - p.x } else { p.x }, p.y, 10.0);
+            let inside = at(Vec2::new(27.0, 17.0));
+            let mut b = box_solid(Vec3::new(-30.0, -30.0, 0.0), Vec3::new(90.0, 80.0, 10.0)).unwrap();
+            // Each top edge's middle, its wall's normal, and a point halfway down the wall.
+            let mut rim = Vec::new();
+            for (k, lean) in [10f64, 0.0, 0.0, 5.0].into_iter().enumerate() {
+                let (p, q) = (at(corners[k]), at(corners[(k + 1) % 4]));
+                let (sin, cos) = lean.to_radians().det_sin_cos();
+                let along = (q - p).normalized().unwrap();
+                let level = along.cross(Vec3::Z) * if mirrored { -1.0 } else { 1.0 };
+                let (normal, up) = (level * cos + Vec3::Z * sin, Vec3::Z * cos - level * sin);
+                let cut = crate::SplitTool::Plane(Plane { origin: p, x: along, y: up });
+                let parts = crate::split_body(&b, &cut).unwrap();
+                b = parts.into_iter().find(|part| part.nearest_distances(&[inside])[0] < 1e-9).unwrap();
+                let middle = (p + q) * 0.5;
+                rim.push((middle, normal, middle - up * (5.0 / cos)));
+            }
+            let far: Vec<Vec3> = rim.iter().map(|(p, normal, _)| *p + *normal * 5.0).collect();
+            for last in 0..rim.len() {
+                for back in [false, true] {
+                    let mut picks: Vec<Vec3> = (1..=rim.len()).map(|i| rim[(last + i) % rim.len()].0).collect();
+                    if back {
+                        picks[..rim.len() - 1].reverse();
+                    }
+                    let r = Ruled { corners: RuledCorners::Round, ..ruled(RuledMode::Normal, 5.0, rim[0].2) };
+                    let s = ruled_surface(&b, &picks, &r).unwrap();
+                    let off = s.nearest_distances(&far);
+                    assert!(off.iter().all(|d| *d < 1e-6), "mirrored {mirrored}, last {last}, back {back}: {off:?}");
+                }
+            }
+        }
+    }
+
     /// A 30 × 20 block whose front corners are clipped by 6 and chamfered there: off the front wall both
     /// chamfers are closer than the flat top, so the strips beside it lean alike left and right, whichever
     /// edge is picked last. Past the chamfers the top is closer, and the other three strips stand on it.
