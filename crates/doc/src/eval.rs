@@ -50088,7 +50088,9 @@ fn split_faces_by(
     tool: Option<(&ModelBody, Vec3)>,
     place: Option<(&Mat, &Mat)>,
 ) -> Result<(Traced, Option<String>)> {
-    let FeatureKind::SplitFace { face_bodies, plane, sketch, loops, wires, direction, drawn_polylines, whole_curves, swept_through, .. } = &f.kind
+    let FeatureKind::SplitFace {
+        face_bodies, plane, sketch, loops, wires, direction, drawn_polylines, whole_curves, swept_through, seams_apart, ..
+    } = &f.kind
     else {
         return Err(DocError::Invalid(format!("{} is not a Split Face", f.name)));
     };
@@ -50203,6 +50205,8 @@ fn split_faces_by(
             .collect();
         format!("the tool does not cross {} of the {} picked faces, left whole: at {}", missed.len(), picked.len(), at.join(", "))
     });
+    // A split saved before this lets what takes a piece later take the one across a seam with it.
+    let nb = if *seams_apart { kernel::with_seams_apart(nb, &mb.body, &picked, &split_tool)? } else { nb };
     let (pieces, parted) = split_piece_roles(&nb, &from, &picked, &split_tool);
     Ok((Traced::step(nb, &[&mb.traced()]).with_pieces(pieces).with_parted(parted), note))
 }
@@ -56126,6 +56130,7 @@ mod blend_failing_edge_diagnostic_tests {
                     drawn_polylines: false,
                     whole_curves: false,
                     swept_through: false,
+                    seams_apart: false,
                 },
                 Some("SplitFace1"),
             )

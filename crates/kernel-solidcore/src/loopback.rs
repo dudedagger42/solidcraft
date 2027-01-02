@@ -2848,7 +2848,7 @@ mod tests {
         let want = crate::split_faces(&solid, &[top], &crate::SplitTool::Plane(plane)).unwrap();
         let tool = solidcraft_kernel_api::HeldSplitTool::Plane(plane);
         let made = LoopbackKernel.split_faces(held.held_body().unwrap(), &[top as u64], &tool).unwrap().unwrap();
-        let (got, map) = crate::adopt::split_faces(made, &held, &[top], &crate::SplitTool::Plane(plane)).unwrap();
+        let (got, map) = crate::adopt::split_faces(made, &held).unwrap();
         assert_eq!((got.face_count(), want.face_count()), (7, 7));
         assert_eq!(map.iter().filter(|&&f| f == top).count(), 2, "the top, in two pieces");
         assert_eq!(want.split_keep().len(), 1, "one line across the top");

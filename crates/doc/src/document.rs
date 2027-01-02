@@ -2919,6 +2919,12 @@ pub enum FeatureKind {
         /// splits leave it off.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         swept_through: bool,
+        /// Where the tool runs along an edge the face had before, as the seam of a round face, the
+        /// pieces stay apart there too: what takes a piece later takes that one alone (#45901). Off in
+        /// designs saved before that, whose later features go on taking both; new splits turn it on,
+        /// and so does an edit that changes the split.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        seams_apart: bool,
     },
     /// Scale bodies about a point (uniform, or per axis).
     Scale {

@@ -824,7 +824,7 @@ pub fn split_faces_with_map(body: &Body, faces: &[usize], tool: &SplitTool) -> R
         let sheet = tool_sheet(tool, k);
         k.split_faces(h, &adopt::face_ids(body, k.backend().0, faces)?, &held_tool(tool, sheet.as_ref(), k)?)
     };
-    if let Some(made) = held_as(body, OpKind::Split, ask, |made| adopt::split_faces(made, body, faces, tool)) {
+    if let Some(made) = held_as(body, OpKind::Split, ask, |made| adopt::split_faces(made, body)) {
         return made;
     }
     match which(OpKind::Split) {
@@ -850,7 +850,7 @@ pub fn split_faces_where_crossed(body: &Body, faces: &[usize], tool: &SplitTool)
         made.map(|r| r.map(|(b, missed)| (b, (missed, ids))))
     };
     let adopt = |(made, (missed, ids)): (std::sync::Arc<dyn HeldBody>, (Vec<u64>, Vec<u64>))| {
-        adopt::split_faces_where_crossed(made, &missed, body, faces, &ids, tool)
+        adopt::split_faces_where_crossed(made, &missed, body, faces, &ids)
     };
     if let Some(made) = held_as(body, OpKind::Split, ask, adopt) {
         return made;
@@ -859,6 +859,18 @@ pub fn split_faces_where_crossed(body: &Body, faces: &[usize], tool: &SplitTool)
         Which::Solidcore => {
             crate::held_kernel::reran(OpKind::Split.name(), || solidcraft_kernel_solidcore::split_faces_where_crossed(body, faces, tool))
         }
+    }
+}
+
+/// `split`, what [`split_faces_where_crossed`] made of `body`'s faces `faces` with `tool`, with the
+/// edges the pieces have from before where the tool parted them kept as split lines too, as the seam
+/// of a round face split right there: what takes a face with all on its surface stops at them.
+///
+/// # Errors
+/// The work was stopped.
+pub fn with_seams_apart(split: Body, body: &Body, faces: &[usize], tool: &SplitTool) -> Result<Body> {
+    match which(OpKind::Split) {
+        Which::Solidcore => solidcraft_kernel_solidcore::with_seams_apart(split, body, faces, tool),
     }
 }
 

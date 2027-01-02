@@ -8634,6 +8634,18 @@ fn redefine(s: &mut Session, p: &Value, named: Option<&Feature>) -> Result<Value
         {
             *swept_through = true;
         }
+        // A split saved before its pieces stayed apart at a seam goes on so through an edit that
+        // changes nothing, and so does what is built on it; any other edit makes it a new one.
+        if matches!(old.kind, FeatureKind::SplitFace { seams_apart: false, .. }) {
+            for apart in [false, true] {
+                if let FeatureKind::SplitFace { seams_apart, .. } = &mut kind {
+                    *seams_apart = apart;
+                }
+                if kind == old.kind {
+                    break;
+                }
+            }
+        }
         slot.require_sheet_faces = old.require_sheet_faces || (matches!(kind, FeatureKind::SheetRecognize { .. }) && kind != old.kind);
         // Its bodies are the user's choice from now on: one that is gone is an error.
         if slot.kind != kind {

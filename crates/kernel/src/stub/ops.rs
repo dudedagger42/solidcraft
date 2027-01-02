@@ -444,6 +444,14 @@ pub fn split_faces_where_crossed(_body: &Body, _faces: &[usize], _tool: &SplitTo
     refused("split faces where crossed")
 }
 
+/// `split` with the edges its pieces have from before where the tool parted them kept as split lines.
+///
+/// # Errors
+/// Always, in the stub build.
+pub fn with_seams_apart(_split: Body, _body: &Body, _faces: &[usize], _tool: &SplitTool) -> Result<Body> {
+    refused("split lines along seams")
+}
+
 /// The swept volume of `b` under `motion`: everything it passes through as a slide, a turn or a
 /// screw carries it.
 ///

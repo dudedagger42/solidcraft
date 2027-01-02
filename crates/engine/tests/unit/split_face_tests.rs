@@ -1497,6 +1497,68 @@ fn one_half_of_a_round_face_split_along_its_seam_moves_alone() {
     assert!(centre > 1.0, "the picked half is open, centre at {centre}");
 }
 
+/// A curve of the split sketch that holds the seam but parts nothing there leaves the picked half whole
+/// (#45901): the rim of the round face itself, whose wall is that face, and a line that touches it at
+/// the seam. The line across the middle alone splits it, and the half at +X, which the seam is in, moves.
+#[test]
+fn a_half_with_the_seam_in_it_moves_whole_where_a_curve_only_holds_the_seam() {
+    let pi = std::f64::consts::PI;
+    let want = pi * (100.0 + 10.5 * 10.5) / 2.0 * 20.0;
+    for (command, params) in
+        [("sketch.circle.center", json!({"center": [0, 0], "radius": 10})), ("sketch.line", json!({"points": [[10, -15], [10, 15]]}))]
+    {
+        let mut s = crate::session();
+        for (id, p) in extruded_circle(20) {
+            run(&mut s, id, p);
+        }
+        run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, 20], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}, "name": "T"}));
+        run(&mut s, command, params);
+        run(&mut s, "sketch.line", json!({"points": [[0, -15], [0, 15]]}));
+        run(&mut s, "sketch.finish", json!({}));
+        let at = on_side_of_the_rod(45.0);
+        run(&mut s, "solid.split_face", json!({"body": "P", "faces": [at], "sketch": "T"}));
+        run(&mut s, "solid.offset_face", json!({"body": "P", "faces": [at], "distance": 0.5}));
+        let got = faces_volume(&mut s, "P").1;
+        assert!((got - want).abs() < 1e-5 * want, "{command}: {got}, not {want}");
+    }
+}
+
+/// A point half way up the side of [`extruded_circle`] of height 20, `degrees` round it.
+fn on_side_of_the_rod(degrees: f64) -> [f64; 3] {
+    let turn = degrees.to_radians();
+    [10.0 * turn.det_cos(), 10.0 * turn.det_sin(), 10.0]
+}
+
+/// A design saved before the halves stayed apart at the seam (#45901) rebuilds as it was: Offset Face on
+/// one half moves the whole side. So it does after an edit that changes nothing; one that changes the
+/// split makes it a new one, and the picked half moves alone.
+#[test]
+fn a_split_along_a_seam_saved_before_goes_on_moving_both_halves() {
+    let rod = |r: f64| std::f64::consts::PI * r * r * 20.0;
+    let (both, one) = (rod(10.5), (rod(10.0) + rod(10.5)) / 2.0);
+    let split = |z: i32| json!({"body": "P", "faces": [[0, -10, z]], "plane": {"origin": [0, 0, 0], "normal": [0, 1, 0]}});
+    let mut s = crate::session();
+    for (id, p) in extruded_circle(20) {
+        run(&mut s, id, p);
+    }
+    let made = run(&mut s, "solid.split_face", split(10))["feature"].clone();
+    run(&mut s, "solid.offset_face", json!({"body": "P", "faces": [[0, -10, 10]], "distance": 0.5}));
+    let mut doc: Value = serde_json::from_str(&s.doc.to_json()).unwrap();
+    let saved = doc["features"].as_array_mut().unwrap().iter_mut().find(|f| f["type"] == "split_face").unwrap();
+    assert_eq!(saved.as_object_mut().unwrap().remove("seams_apart"), Some(Value::Bool(true)), "a new split has the mark");
+    let mut old = crate::session_new(solidcraft_doc::Document::from_json(&doc.to_string()).unwrap());
+    let check = |s: &mut Session, want: f64, what: &str| {
+        let got = faces_volume(s, "P").1;
+        assert!((got - want).abs() < 1e-5 * want, "{what}: {got}, not {want}");
+    };
+    check(&mut s, one, "a new split");
+    check(&mut old, both, "one saved before");
+    for (z, want, what) in [(10, both, "edited without a change"), (9, one, "picked at another point")] {
+        run(&mut old, "timeline.redefine", json!({"feature": made, "command": "solid.split_face", "params": split(z)}));
+        check(&mut old, want, what);
+    }
+}
+
 /// A split line parts the faces beside a seam only where it runs on the seam, not where it passes it at
 /// a distance the kernel tells apart, however large the body (#45901): a rod 1 m long in quarters, its
 /// seam between two of them, and the second split on the seam or half a micron beside it.
