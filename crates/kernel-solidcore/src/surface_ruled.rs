@@ -689,7 +689,9 @@ fn beside(body: &Body, at: &[Vec3], r: &Ruled, walls: bool) -> Result<Beside> {
     // taken on one side of the picked wall does not run on round the chain to an edge on the other side
     // whose own wall is closer. And where one neighbour's closest face is the edge's own wall and the
     // other's is not, the wall is known and comes first: how close a top is to a leaning wall tells how
-    // much that wall leans, nothing of the next one. All that is found in one go is settled at once, so
+    // much that wall leans, nothing of the next one. Not where that neighbour has the very wall beside
+    // it, as a corner planed down steeply has, and stands on its other face: it has passed the wall
+    // over, and the closest normal counts. All that is found in one go is settled at once, so
     // the chain's start does not count, and a part that is the same left and right gets the same strips
     // there, but where a wall and the top are exactly as close. Without `walls`, the faces closest in
     // normal go along the chain as it runs.
@@ -735,16 +737,18 @@ fn beside(body: &Body, at: &[Vec3], r: &Ruled, walls: bool) -> Result<Beside> {
                     let close = cad_geom::facing::closeness(there, want);
                     (if close > smooth { 2 } else { u8::from(there.is_some_and(|nn| alike(k, nn))) }, close)
                 };
-                (0..list.len()).map(|k| (k, key(k))).max_by(|(_, a), (_, b)| closer(*a, *b))
+                let (k, rank) = (0..list.len()).map(|k| (k, key(k))).max_by(|(_, a), (_, b)| closer(*a, *b))?;
+                let passed_over = list.get(k).is_some_and(|(i, _)| beside.iter().any(|(f, _)| f == i));
+                Some((k, rank, own_wall(j, k) && !passed_over))
             });
             let Some(first) = picks.next() else { continue };
             if walls {
-                let wall_first = |(a, _): (usize, (u8, f64)), (b, _): (usize, (u8, f64))| own_wall(j, a).cmp(&own_wall(j, b));
-                let better = |second: &(usize, (u8, f64))| match (second.1.0, first.1.0) {
-                    (0, 0) => wall_first(*second, first).then(closer(second.1, first.1)).is_gt(),
+                // (the last of each: whether the edge's own wall is known from that neighbour)
+                let better = |second: &(usize, (u8, f64), bool)| match (second.1.0, first.1.0) {
+                    (0, 0) => second.2.cmp(&first.2).then(closer(second.1, first.1)).is_gt(),
                     _ => closer(second.1, first.1).is_gt(),
                 };
-                let (k, rank) = picks.next().filter(better).unwrap_or(first);
+                let (k, rank, _) = picks.next().filter(better).unwrap_or(first);
                 found.push((j, k, rank));
             } else if let Some(slot) = chosen.get_mut(j) {
                 *slot = Some(first.0);
@@ -2754,6 +2758,60 @@ mod tests {
                         picks[..rim.len() - 1].reverse();
                     }
                     let r = Ruled { corners: RuledCorners::Round, ..ruled(RuledMode::Normal, 5.0, rim[0].2) };
+                    let s = ruled_surface(&b, &picks, &r).unwrap();
+                    let off = s.nearest_distances(&far);
+                    assert!(off.iter().all(|d| *d < 1e-6), "mirrored {mirrored}, last {last}, back {back}: {off:?}");
+                }
+            }
+        }
+    }
+
+    /// A block 60 wide and 30 high with three of its top corners planed down, in turn by 20°, 60° and 20°
+    /// from the flat top, each cut 12 from the corner. The steep cut is closer to the wall beside it than
+    /// to the top, but it has that wall beside it and its strips stand on the cut, so the strip next to
+    /// them stands on the top as its other neighbours do, from every start, either way round and on the
+    /// block's mirror image.
+    #[test]
+    fn strips_between_planed_corners_stand_on_the_top_from_every_start() {
+        let corner = |x: f64, y: f64| Vec3::new(x, y, 30.0);
+        for mirrored in [false, true] {
+            let at = |p: Vec3| if mirrored { Vec3::new(60.0 - p.x, p.y, p.z) } else { p };
+            let way = |v: Vec3| if mirrored { Vec3::new(-v.x, v.y, v.z) } else { v };
+            let mut b = box_solid(Vec3::new(0.0, 0.0, 0.0), corner(60.0, 60.0)).unwrap();
+            // The cuts round the top, from each to the next one's: where it meets the top before and after
+            // the corner, where it meets the corner's upright edge, and its normal.
+            let cuts = [
+                (corner(60.0, 48.0), corner(48.0, 60.0), corner(60.0, 60.0), 20f64),
+                (corner(12.0, 60.0), corner(0.0, 48.0), corner(0.0, 60.0), 60.0),
+                (corner(0.0, 12.0), corner(12.0, 0.0), corner(0.0, 0.0), 20.0),
+            ]
+            .map(|(before, after, tip, down)| {
+                let (sin, cos) = down.to_radians().det_sin_cos();
+                let out = (tip - (before + after) * 0.5).normalized().unwrap();
+                let low = tip - Vec3::Z * ((tip - (before + after) * 0.5).len() * sin / cos);
+                (before, low, after, out * sin + Vec3::Z * cos)
+            });
+            let mut rim = Vec::new();
+            let mut last = corner(60.0, 0.0);
+            for (before, low, after, normal) in cuts {
+                let along = way(after - before).normalized().unwrap();
+                let tool = crate::SplitTool::Plane(Plane { origin: at(before), x: along, y: way(normal).cross(along) });
+                let inside = Vec3::new(30.0, 30.0, 30.0);
+                b = crate::split_body(&b, &tool).unwrap().into_iter().find(|part| part.nearest_distances(&[inside])[0] < 1e-9).unwrap();
+                rim.extend([((last + before) * 0.5, Vec3::Z), ((before + low) * 0.5, normal), ((low + after) * 0.5, normal)]);
+                last = after;
+            }
+            rim.push(((last + corner(60.0, 0.0)) * 0.5, Vec3::Z));
+            let (before, low, after, _) = cuts[0];
+            let face = at((before + low + after) * (1.0 / 3.0));
+            let far: Vec<Vec3> = rim.iter().map(|(p, normal)| at(*p) + way(*normal) * 5.0).collect();
+            for last in 0..rim.len() {
+                for back in [false, true] {
+                    let mut picks: Vec<Vec3> = (1..=rim.len()).map(|i| at(rim[(last + i) % rim.len()].0)).collect();
+                    if back {
+                        picks[..rim.len() - 1].reverse();
+                    }
+                    let r = Ruled { corners: RuledCorners::Round, ..ruled(RuledMode::Normal, 5.0, face) };
                     let s = ruled_surface(&b, &picks, &r).unwrap();
                     let off = s.nearest_distances(&far);
                     assert!(off.iter().all(|d| *d < 1e-6), "mirrored {mirrored}, last {last}, back {back}: {off:?}");
