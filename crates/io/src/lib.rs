@@ -3263,8 +3263,35 @@ fn obj_export(
     let checks: Vec<Option<bool>> = items.iter().map(|(b, _)| topology_check(&b.body)).collect();
     let (mut files, edge_count) = obj_files_checked_in_with_edges(&bodies, &checks, mtl_name, mm_per_unit, feature_edges);
     warnings.append(&mut files.warnings);
+    warnings.extend(obj_look_note(items.iter().map(|(b, _)| *b)));
     files.warnings = warnings;
     Ok((files, edge_count))
+}
+
+/// What an OBJ export says of looks its material library leaves out: it holds one colour for a
+/// body, so a see-through setting and faces of another colour are lost. One note names the first
+/// three bodies.
+fn obj_look_note<'a>(bodies: impl Iterator<Item = &'a solidcraft_doc::ModelBody>) -> Option<String> {
+    let loses = |b: &&solidcraft_doc::ModelBody| {
+        b.body.paint().is_some_and(|p| {
+            // The body's own opacity shows only where a face has no paint of its own. A face may
+            // be named more than once, so each is counted once.
+            let painted: std::collections::HashSet<usize> = p.faces.iter().map(|f| f.face).collect();
+            (p.opacity < 1.0 && painted.len() < b.body.face_count())
+                || p.faces.iter().any(|f| f.opacity < 1.0 || b.body.color().map(kd) != Some(kd(f.color)))
+        })
+    };
+    let names: Vec<String> = bodies.filter(loses).map(|b| format!("`{}`", b.name.replace(": skipped: ", ": skipped:\u{a0}"))).collect();
+    let (first, rest) = names.split_at(names.len().min(3));
+    if first.is_empty() {
+        return None;
+    }
+    let what = if names.len() == 1 { "1 body".to_string() } else { format!("{} bodies", names.len()) };
+    let more = if rest.is_empty() { String::new() } else { format!(" and {} more", rest.len()) };
+    Some(format!(
+        "OBJ keeps one colour for each body and no transparency, so see-through settings and face colours are left out for {what}: {}{more}",
+        first.join(", ")
+    ))
 }
 
 /// A body's export mesh as [`shared_placements`] gives it: its part's mesh placed
@@ -5626,6 +5653,34 @@ mod tests {
         // The export that writes one file names no material library it cannot write.
         let o = String::from_utf8(export(&st, &[], Format::OBJ, "part").unwrap()).unwrap();
         assert!(!o.contains("mtllib"), "{o}");
+    }
+
+    #[test]
+    fn obj_export_names_the_bodies_whose_looks_it_leaves_out() {
+        use solidcraft_kernel::{FacePaint, Paint};
+        let (_, m) = model();
+        let mut st = (*m.state()).clone();
+        let red = [1.0, 0.0, 0.0];
+        let plain = st.bodies[0].body.clone().with_color(Some(red));
+        let warnings = |st: &ModelState| export_obj(st, &[], "part.mtl", MeshQuality::default()).unwrap().warnings;
+        let paint = |opacity, faces: Vec<([f32; 3], f32)>| {
+            let faces = faces.into_iter().enumerate().map(|(face, (color, opacity))| FacePaint { face, color, opacity, name: None }).collect();
+            Some(Paint { opacity, faces, name: None, layer: None })
+        };
+        // Nothing is lost: no paint, an opaque body, and a face painted the colour of its body.
+        for look in [None, paint(1.0, Vec::new()), paint(1.0, vec![(red, 1.0)])] {
+            st.bodies[0].body = plain.clone().with_paint(look);
+            assert_eq!(warnings(&st), Vec::<String>::new());
+        }
+        // Lost: a see-through body, a see-through face, and a face of another colour.
+        let name = &st.bodies[0].name.clone();
+        let note = format!(
+            "OBJ keeps one colour for each body and no transparency, so see-through settings and face colours are left out for 1 body: `{name}`"
+        );
+        for look in [paint(0.5, Vec::new()), paint(1.0, vec![(red, 0.5)]), paint(1.0, vec![([0.0, 0.0, 1.0], 1.0)])] {
+            st.bodies[0].body = plain.clone().with_paint(look.clone());
+            assert_eq!(warnings(&st), std::slice::from_ref(&note), "{look:?}");
+        }
     }
 
     /// The design properties land in each format's own metadata (#1015): STEP and IGES headers,
@@ -8741,23 +8796,30 @@ pub fn bracket_with_drawing_views() -> Vec<u8> {
 #[cfg(any(test, feature = "test-support"))]
 #[allow(clippy::unwrap_used)]
 pub fn with_drawing_views(bytes: &[u8], of: &str) -> Vec<u8> {
-    let views = [("TechDraw::DrawViewPart", "View"), ("TechDraw::DrawProjGroupItem", "Item")];
-    let declared: String = views.iter().zip(9001..).map(|((t, n), id)| format!(r#"<Object type="{t}" name="{n}" id="{id}" />"#)).collect();
-    let data: String = views
+    with_objects(bytes, &[("TechDraw::DrawViewPart", "View"), ("TechDraw::DrawProjGroupItem", "Item")], "Source", of)
+}
+
+/// The FreeCAD file `bytes` with `objects` (type and name) added, each naming its object `of` in a
+/// list of links called `property`.
+#[cfg(any(test, feature = "test-support"))]
+#[allow(clippy::unwrap_used)]
+pub fn with_objects(bytes: &[u8], objects: &[(&str, &str)], property: &str, of: &str) -> Vec<u8> {
+    let declared: String = objects.iter().zip(9001..).map(|((t, n), id)| format!(r#"<Object type="{t}" name="{n}" id="{id}" />"#)).collect();
+    let data: String = objects
         .iter()
         .map(|(_, n)| {
             format!(
-                r#"<Object name="{n}"><Properties Count="1" TransientCount="0"><Property name="Source" type="App::PropertyLinkList"><LinkList count="1"><Link value="{of}"/></LinkList></Property></Properties></Object>"#
+                r#"<Object name="{n}"><Properties Count="1" TransientCount="0"><Property name="{property}" type="App::PropertyLinkList"><LinkList count="1"><Link value="{of}"/></LinkList></Property></Properties></Object>"#
             )
         })
         .collect();
-    let depends: String = views.iter().map(|(_, n)| format!(r#"<ObjectDeps Name="{n}" Count="1"><Dep Name="{of}"/></ObjectDeps>"#)).collect();
+    let depends: String = objects.iter().map(|(_, n)| format!(r#"<ObjectDeps Name="{n}" Count="1"><Dep Name="{of}"/></ObjectDeps>"#)).collect();
     with_document_xml(bytes, |xml| {
         // Each list says how many objects it holds.
         let counted = |xml: String, list: &str| {
             let at = xml.find(list).unwrap() + list.len();
             let end = at + xml[at..].find('"').unwrap();
-            let count = xml[at..end].parse::<usize>().unwrap() + views.len();
+            let count = xml[at..end].parse::<usize>().unwrap() + objects.len();
             format!("{}{count}{}", &xml[..at], &xml[end..])
         };
         counted(counted(xml, r#"<Objects Count=""#), r#"<ObjectData Count=""#)
@@ -8766,6 +8828,46 @@ pub fn with_drawing_views(bytes: &[u8], of: &str) -> Vec<u8> {
             .replace("</Objects>", &format!("{declared}</Objects>"))
             .replace("</ObjectData>", &format!("{data}</ObjectData>"))
     })
+}
+
+/// The FreeCAD file `bytes`, saved without a window, with the `Visibility` of its objects `own` set,
+/// and saved with one, whose views show or hide the objects `views`, unless there are none.
+#[cfg(any(test, feature = "test-support"))]
+#[allow(clippy::unwrap_used)]
+pub fn with_visibility(bytes: &[u8], own: &[(&str, bool)], views: &[(&str, bool)]) -> Vec<u8> {
+    use std::io::Write;
+
+    let bytes = with_document_xml(bytes, |mut xml| {
+        for (name, shown) in own {
+            let mut at = xml.find("<ObjectData").unwrap();
+            for step in [&format!(r#"<Object name="{name}""#), r#"<Property name="Visibility""#, r#"<Bool value=""#] {
+                at += xml[at..].find(step).unwrap() + step.len();
+            }
+            let end = at + xml[at..].find('"').unwrap();
+            xml.replace_range(at..end, &shown.to_string());
+        }
+        xml
+    });
+    if views.is_empty() {
+        return bytes;
+    }
+    let data: String = views
+        .iter()
+        .map(|(name, shown)| {
+            format!(
+                r#"<ViewProvider name="{name}" expanded="0"><Properties Count="1" TransientCount="0"><Property name="Visibility" type="App::PropertyBool"><Bool value="{shown}"/></Property></Properties></ViewProvider>"#
+            )
+        })
+        .collect();
+    let mut out = zip::ZipWriter::new_append(std::io::Cursor::new(bytes)).unwrap();
+    out.start_file("GuiDocument.xml", zip::write::SimpleFileOptions::default()).unwrap();
+    let count = views.len();
+    write!(
+        out,
+        r#"<?xml version="1.0" encoding="utf-8"?><Document SchemaVersion="1"><ViewProviderData Count="{count}">{data}</ViewProviderData></Document>"#
+    )
+    .unwrap();
+    out.finish().unwrap().into_inner()
 }
 
 /// The FreeCAD file `bytes` with its Document.xml changed by `edit`.
