@@ -72,7 +72,6 @@ mod flush_join;
 pub use face_anchor::After;
 pub use face_anchor::FaceAnchor;
 pub use face_anchor::FaceAttachmentStatus;
-pub use face_anchor::PlacementCopy;
 pub use face_anchor::feature_face_anchor_bodies;
 pub use face_anchor::feature_face_anchor_targets;
 mod fill_cells;

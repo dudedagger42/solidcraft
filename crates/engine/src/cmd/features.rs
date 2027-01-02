@@ -5826,172 +5826,6 @@ fn combine_placements(s: &Session) -> Vec<(u64, Vec<u64>, solidcraft_doc::Mat)> 
     s.doc.placements()
 }
 
-/// Before placement `was` of a part goes, its copy standing at `now`: every feature outside the part
-/// that lies on that placement and is a sketch or construction geometry goes over to the copy (#46438). Each copied feature then stands right behind its original,
-/// up to the last of them, so each finds the copy as it found the part. `made`: the features the copy
-/// was given; `worked`: those that worked before. Refused, saying which, when one that worked can't go
-/// over: anything else made on the placement, and in an edit of a combine everything, as the features
-/// after it aren't built then. Returns whether any went over.
-fn follow_to_copy(
-    s: &mut Session,
-    cmd: &str,
-    name: &str,
-    (was, now): (u64, u64),
-    made: &[u64],
-    maps: &solidcraft_doc::config::ConfigCloneMaps,
-    worked: &std::collections::BTreeSet<u64>,
-) -> Result<bool> {
-    let first = maps.components.keys().all(|part| s.doc.first_path(*part).first() == Some(&was));
-    let copy = solidcraft_doc::PlacementCopy { was, now, features: &maps.features, components: &maps.components, bodies: &maps.bodies, first };
-    let copies: std::collections::BTreeSet<u64> = maps.features.values().copied().collect();
-    let mut followed = Vec::new();
-    for (at, f) in s.doc.features.iter().enumerate() {
-        // The part's own features are on the part, wherever it is placed.
-        if copies.contains(&f.id) || maps.components.contains_key(&f.component) {
-            continue;
-        }
-        let mut f = f.clone();
-        match f.follow_placement_copy(&copy) {
-            Ok(true) if s.redefining.is_some() && worked.contains(&f.id) => {
-                return Err(used_up(cmd, name, &f.name, "can't go over to its copy", "an edited combine takes nothing along"));
-            }
-            Ok(true) => followed.push((at, f)),
-            Ok(false) => {}
-            Err(e) if worked.contains(&f.id) => return Err(used_up(cmd, name, &f.name, "can't go over to its copy", &e.to_string())),
-            // It did not work with the placement either.
-            Err(_) => {}
-        }
-    }
-    // What didn't work is no reason to move the copy's features.
-    if !followed.iter().any(|(_, f)| worked.contains(&f.id)) {
-        return Ok(false);
-    }
-    let (Some((first, _)), Some((last, _))) = (followed.first(), followed.last()) else { return Ok(false) };
-    let (first, last) = (*first, *last);
-    // A step of the copy's own (a body brought as it stands, its move to its place) has no original to
-    // stand behind. And the copy stands where the placement is at the end, not where it was before a
-    // later move.
-    let own_steps = made.iter().any(|id| !copies.contains(id));
-    let moved_later = s.doc.features.iter().skip(first).any(|f| match &f.kind {
-        FeatureKind::CapturePosition { moves, .. } => moves.iter().any(|m| m.occurrence == was),
-        _ => false,
-    });
-    // It stands where the placement is shown, and what was made on that one where the design has it.
-    let now_at = s.uncaptured_moves().get(&was).copied();
-    let moved_now = now_at.is_some_and(|m| {
-        let had = s.doc.occurrences.iter().find(|o| o.id == was).map(|o| o.transform);
-        had.is_some_and(|had| had.iter().flatten().zip(m.iter().flatten()).any(|(a, b)| (a - b).abs() > 1e-9))
-    });
-    if own_steps || moved_later || moved_now {
-        let why = if own_steps {
-            "the part has steps that the copy can only keep as their result"
-        } else if moved_now {
-            "the placement was moved and the move isn't captured: put the placement back first"
-        } else {
-            "a Capture Position after it moves the placement"
-        };
-        // Those that did not work stay as they are.
-        let hurt = followed.iter().find(|(_, f)| worked.contains(&f.id));
-        return hurt.map_or(Ok(false), |(_, f)| Err(used_up(cmd, name, &f.name, "can't go over to its copy", why)));
-    }
-    // Moved features must not number the bodies anew.
-    s.pin_timeline_body_names();
-    let behind: Vec<(u64, u64)> = s.doc.features.iter().take(last).filter_map(|f| maps.features.get(&f.id).map(|to| (f.id, *to))).collect();
-    let d = s.doc_mut();
-    for (_, f) in followed {
-        if let Some(old) = d.feature_mut(f.id) {
-            old.kind = f.kind;
-        }
-    }
-    for (original, copied) in behind {
-        if let Some(at) = d.feature_index(original)
-            && d.feature_index(copied).is_some_and(|i| i > at)
-        {
-            super::component_link::move_features_to(d, &[copied], at.saturating_add(1));
-        }
-    }
-    Ok(true)
-}
-
-/// Why a combine that would take a placement from under `feature` is refused: what would `happen` to it.
-fn used_up(cmd: &str, name: &str, feature: &str, happen: &str, why: &str) -> EngineError {
-    bad(
-        cmd,
-        format!(
-            "the combine would use up a placement of `{name}`, and `{feature}` {happen} ({why}). Nothing was changed: make `{feature}` on something else first, or keep the tools if `{name}` is one"
-        ),
-    )
-}
-
-/// After placement `was` of a part went and features went over to its copy ([`follow_to_copy`]), which
-/// puts the copy's features earlier in the timeline: nothing may have changed by that alone. Refused
-/// when a feature that worked fails, or a body isn't where and as it was `before`: a cut through every
-/// body can find the copy now.
-fn check_all_stands(cmd: &str, name: &str, before: &Session, after: &Session, was: u64) -> Result<()> {
-    if let Some(lost) = super::newly_failing_features(after, &super::working_features(before)).first() {
-        return Err(used_up(cmd, name, &lost.feature, "would fail without it", &lost.error));
-    }
-    // A pattern that copied the part from the placement is gone with its copies, as when the
-    // placement is deleted.
-    let left: std::collections::HashSet<u64> = after.doc.occurrences.iter().map(|o| o.id).collect();
-    let had = standing_bodies(before).into_iter().filter(|(_, path, _)| path.iter().all(|id| *id == was || left.contains(id)));
-    let (mut had, mut has): (Vec<_>, Vec<_>) = (had.collect(), standing_bodies(after));
-    // Most keep their name; the others, those of the placement and its copy, are told by where they stand.
-    let mut named: std::collections::HashMap<String, usize> = has.iter().enumerate().map(|(i, b)| (b.0.clone(), i)).collect();
-    let mut found = vec![false; has.len()];
-    had.retain(|(name, _, old)| match named.remove(name).filter(|i| has.get(*i).is_some_and(|b| same_standing(old, &b.2))) {
-        Some(i) => {
-            if let Some(found) = found.get_mut(i) {
-                *found = true;
-            }
-            false
-        }
-        None => true,
-    });
-    let mut found = found.into_iter();
-    has.retain(|_| !found.next().unwrap_or(false));
-    for (body, _, old) in &had {
-        let Some(i) = has.iter().position(|(.., new)| same_standing(old, new)) else { return Err(would_change(cmd, name, body)) };
-        has.swap_remove(i);
-    }
-    has.first().map_or(Ok(()), |(body, ..)| Err(would_change(cmd, name, body)))
-}
-
-/// Why a combine is refused whose copy of the placement would change `body`.
-fn would_change(cmd: &str, name: &str, body: &str) -> EngineError {
-    bad(
-        cmd,
-        format!(
-            "the combine would use up a placement of `{name}`, and `{body}` would not stay as it is: what is made on the placement goes over to a copy, which stands earlier in the timeline, and other features there would change the wrong bodies. Nothing was changed: keep the tools if `{name}` is one, or name the bodies those features change"
-        ),
-    )
-}
-
-/// Every body at every placement: its name, its placement, and what it measures there (none when it
-/// can't be measured).
-fn standing_bodies(s: &Session) -> Vec<(String, Vec<u64>, Option<(solidcraft_kernel::BodyMeasure, Vec3)>)> {
-    let state = s.model.state();
-    let bodies: std::collections::HashMap<&str, &solidcraft_doc::ModelBody> = state.bodies.iter().map(|b| (b.definition_name(), b)).collect();
-    let stands = |source: &str, frame: &solidcraft_doc::Mat| {
-        let measured = bodies.get(source)?.measure().ok()?;
-        let centre = solidcraft_doc::apply_point(frame, measured.centroid);
-        Some((measured, centre))
-    };
-    s.doc.body_frames_with_source(&state).into_iter().map(|(name, source, _, path, frame)| (name, path, stands(&source, &frame))).collect()
-}
-
-/// Whether two bodies of [`standing_bodies`] are one shape at one place.
-fn same_standing(a: &Option<(solidcraft_kernel::BodyMeasure, Vec3)>, b: &Option<(solidcraft_kernel::BodyMeasure, Vec3)>) -> bool {
-    let ((a, at), (b, bt)) = match (a, b) {
-        (Some(a), Some(b)) => (a, b),
-        (None, None) => return true,
-        _ => return false,
-    };
-    let near = |a: f64, b: f64| (a - b).abs() <= 1e-6 * a.abs().max(b.abs()).max(1e-3);
-    let size = a.area.max(0.0).sqrt();
-    a.merged == b.merged && near(a.volume, b.volume) && near(a.area, b.area) && at.dist(*bt) <= 1e-6 * size.max(1.0)
-}
-
 /// The bodies a combine changes or consumes, as one placement of a part: a body of a part that is
 /// placed more than once is copied at its placement into a component of its own (no link), and its
 /// placement is removed from the part, so the other placements keep their link and place.
@@ -6020,8 +5854,6 @@ fn separate_placements(
     let mut done: Vec<(String, String, Vec3)> = Vec::new();
     let mut names: Vec<String> = Vec::new();
     let mut target_component = None;
-    // What works before the first placement goes has to work after the last.
-    let mut worked: Option<(String, std::collections::BTreeSet<u64>)> = None;
     for i in 0..keys.len() {
         let Some((name, is_target, key)) = keys.get(i).cloned() else {
             break;
@@ -6072,30 +5904,15 @@ fn separate_placements(
         // The bodies of the placement, to find each one's copy in the independent one.
         let bodies: Vec<String> = frames.iter().filter(|f| f.2 == comp && f.3 == path).map(|f| f.1.clone()).collect();
         let index = bodies.iter().position(|b| *b == source);
-        worked.get_or_insert_with(|| (name.clone(), super::working_features(s)));
-        s.copied_as = None;
-        let before = s.scratch();
         let made = s.execute("component.paste_new", &json!({"component": comp, "occurrence": occurrence}))?;
         let copy_comp = made["component"].as_u64().ok_or_else(|| bad(cmd, format!("`{name}` could not be copied")))?;
         let copy_occurrence = made["occurrence"].as_u64();
-        let maps = s.copied_as.take().ok_or_else(|| bad(cmd, format!("`{name}` could not be copied")))?;
-        let steps: Vec<u64> = made["features"].as_array().into_iter().flatten().filter_map(Value::as_u64).collect();
-        let mut followed = false;
-        if let (Some(now), Some((_, worked))) = (copy_occurrence, &mut worked) {
-            // What the copy was given has to go on working too.
-            let works = super::working_features(s);
-            worked.extend(steps.iter().filter(|id| works.contains(*id)));
-            followed = follow_to_copy(s, cmd, &name, (occurrence, now), &steps, &maps, worked)?;
-        }
         // A pattern copying the part from this placement loses the part, as when the placement is
         // deleted: left naming a placement that is gone, it would copy the first one instead.
         let placement = std::collections::BTreeSet::from([occurrence]);
         s.doc_mut().remove_pattern_seeds(&placement)?;
         s.doc_mut().remove_occurrences(&placement);
         s.refresh();
-        if followed {
-            check_all_stands(cmd, &name, &before, s, occurrence)?;
-        }
         frames = combine_frames(s);
         placements = None;
         let first = copy_occurrence.map(|o| vec![o]);
@@ -6117,11 +5934,6 @@ fn separate_placements(
         }
         done.push((name.clone(), copy.clone(), Vec3::new(world[3][0], world[3][1], world[3][2])));
         names.push(copy);
-    }
-    if let Some((name, worked)) = &worked
-        && let Some(lost) = super::newly_failing_features(s, worked).first()
-    {
-        return Err(used_up(cmd, name, &lost.feature, "would fail without it", &lost.error));
     }
     let mut it = names.into_iter();
     let target = it.next().unwrap_or_else(|| target.to_string());
