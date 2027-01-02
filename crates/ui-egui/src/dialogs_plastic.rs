@@ -621,7 +621,15 @@ pub fn for_feature(app: &SolveApp, kind: &FeatureKind, frame: &Mat) -> Option<(K
         _ => return None,
     };
     let (_, mut inputs) = start(app, id)?;
-    let lost = pick.is_none();
+    // Another body that touches the saved point, where the feature's own is gone, says nothing of its
+    // directions.
+    let lost = match &pick {
+        Some(Sel::Face { body: picked, .. }) => kind.face_body().is_some_and(|own| {
+            let bodies = ss.placed_document().body_frames_with_source(&ss.model.state());
+            picked != own && !bodies.iter().any(|(world, source, ..)| world == picked && source == own)
+        }),
+        _ => true,
+    };
     if let Some(i) = inputs.first_mut() {
         i.items = pick.into_iter().collect();
     }
@@ -633,7 +641,7 @@ pub fn for_feature(app: &SolveApp, kind: &FeatureKind, frame: &Mat) -> Option<(K
             point: apply_point(&frame, at),
         }];
     }
-    // A face that is lost has no normal: the directions are then taken as out of it.
+    // A face that is lost gives no normal: the directions are then taken as out of it.
     let point = inputs.first().and_then(|i| i.items.first()).and_then(|x| if let Sel::Face { point, .. } = x { Some(*point) } else { None });
     if let (Some(point), Some(direction)) = (point, extra.get("direction").cloned()) {
         let normal = if lost { None } else { face_normal(app, &inputs) };
