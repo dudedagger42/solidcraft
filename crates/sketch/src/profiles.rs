@@ -2355,7 +2355,7 @@ pub fn runs_of_one_size(sk: &Sketch, profiles: &[Profile]) -> Vec<std::ops::Rang
 /// origin then, and [`Profile::area`] is summed about the loop's own start (#16276). A profile that
 /// is none any more has the number [`ProfileNumbers::gone`].
 pub fn profile_numbers_up_to_0_61(sk: &Sketch) -> ProfileNumbers {
-    numbers_now(sk, Listing { area: area_about_origin, caps: HairlineCaps::Listed, beside_doubled: false })
+    numbers_now(sk, Listing { area: area_about_origin, caps: HairlineCaps::Listed, beside_doubled: true })
 }
 
 /// For each number a profile had in the list up to 0.79, its number in the list of
@@ -2364,14 +2364,14 @@ pub fn profile_numbers_up_to_0_61(sk: &Sketch) -> ProfileNumbers {
 /// more, such as that cap, has the number [`ProfileNumbers::gone`]. What #44935 finds since 0.80 is in
 /// both lists.
 pub fn profile_numbers_up_to_0_79(sk: &Sketch) -> ProfileNumbers {
-    numbers_now(sk, Listing { area: shown_area, caps: HairlineCaps::Listed, beside_doubled: false })
+    numbers_now(sk, Listing { area: shown_area, caps: HairlineCaps::Listed, beside_doubled: true })
 }
 
 /// For each number a profile had in the list of 0.80, its number in the list of [`find_profiles`]. A
 /// profile beside another was not found there where one of its sides is a line or an arc drawn twice
 /// (#44824), and those after it had a lower number (#44941).
 pub fn profile_numbers_up_to_0_80(sk: &Sketch) -> ProfileNumbers {
-    numbers_now(sk, Listing { area: shown_area, caps: HairlineCaps::LeftOut, beside_doubled: false })
+    numbers_now(sk, Listing { area: shown_area, caps: HairlineCaps::LeftOut, beside_doubled: true })
 }
 
 /// Where the profiles of an older list are in the list of [`find_profiles`].
@@ -2567,7 +2567,7 @@ struct Listing {
 }
 
 impl Listing {
-    const NOW: Listing = Listing { area: shown_area, caps: HairlineCaps::LeftOut, beside_doubled: true };
+    const NOW: Listing = Listing { area: shown_area, caps: HairlineCaps::LeftOut, beside_doubled: false };
 }
 
 fn shown_area(p: &Profile) -> f64 {
