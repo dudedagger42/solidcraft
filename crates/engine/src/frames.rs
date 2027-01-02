@@ -3143,9 +3143,9 @@ fn read_vectors(s: &Session, cmd: &str, kind: &solidcraft_doc::FeatureKind, para
         // numbers differ only if that is somewhere else.
         let was = evaluated(s, stored);
         let differs = was.is_some_and(|v| !nearly(v, if point { apply_point(frame, v) } else { apply_vector(frame, v) }));
-        // A split's point goes by the component's placement only with a plane given by name
+        // A split's point goes by the component's placement only with a plane given by name or id
         // (`Mapper::plane_in`). Otherwise it is a place on the body, and is read in the world.
-        if param == "/keep_name_at" && !(differs && inner.get("plane").is_some_and(Value::is_string)) {
+        if param == "/keep_name_at" && !(differs && inner.get("plane").is_some_and(|p| p.is_string() || p.is_number())) {
             continue;
         }
         if !same_coordinates(&given, stored) {
