@@ -7285,7 +7285,7 @@ fn same_split(old: &FeatureKind, new: &FeatureKind) -> bool {
     if !old.contains_key("body") {
         new.remove("body");
     }
-    same(&Value::Object(old), &Value::Object(new))
+    same(&Value::Object(old.clone()), &Value::Object(new.clone())) && old == new
 }
 
 /// `timeline.redefine`: [`redefine`], with what is kept under the names of the feature's bodies.
