@@ -99,6 +99,8 @@ impl SurfaceSheet {
     /// it missing.
     fn tab_on(&mut self, i: usize, profile: &[Region2]) -> Result<()> {
         let region = self.sheet.panels.get(i).map(|p| p.region.clone()).ok_or_else(|| DocError::Invalid("tab".into()))?;
+        // What the holes drilled along the panel run in, without the tab.
+        let drilled = self.bores.iter().any(|b| b.panel == i).then(|| self.metal_of(i));
         // The sheet's cuts across joints that the profile meets, each in panel `i`'s chart:
         // through the flat, where every panel's chart has its place.
         let dev = if self.sheet.cuts.is_empty() { None } else { Some(self.develop().map_err(|e| DocError::Invalid(e.to_string()))?) };
@@ -156,8 +158,7 @@ impl SurfaceSheet {
             Some(dev) => self.fill_cuts(i, profile, &region, (&across(&met_cuts), &whole), dev, &met)?,
         }
         // A hole drilled along the panel before is not in what the tab adds.
-        if self.bores.iter().any(|b| b.panel == i) {
-            let mut before = vec![region];
+        if let Some(mut before) = drilled {
             for cut in &met_cuts {
                 before = solidcraft_kernel::planar_regions_boolean(&before, std::slice::from_ref(cut), BoolOp::Cut, 1e-9)?;
             }
