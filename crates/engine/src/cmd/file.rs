@@ -4516,8 +4516,12 @@ fn write_bytes(
         // A file that lacks the other build's bodies ([`Session::saved_incomplete`]) never replaces the
         // backup, which has them, while this save may lack them as well.
         let own = s.path.as_deref().is_some_and(|own| solidcraft_io::vfs::same_file(own, path));
-        let backup = !(s.saved_incomplete && still_rebuilt && own);
-        match solidcraft_io::safe_write::write_expected_atomic(std::path::Path::new(path), &bytes, backup, expected.as_ref()) {
+        let write = if s.saved_incomplete && still_rebuilt && own {
+            solidcraft_io::safe_write::write_design_keeping_backup
+        } else {
+            solidcraft_io::safe_write::write_design_atomic
+        };
+        match write(std::path::Path::new(path), &bytes, expected.as_ref()) {
             Ok(disk) => disk,
             Err(e) => {
                 let left = drawings.put_back();

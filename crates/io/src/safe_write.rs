@@ -572,11 +572,12 @@ fn keeps_backup(path: &Path, now: impl Read + Seek) -> bool {
 
 /// Save over a file that can be written but not deleted ([`delete_refused`]). The old version is
 /// whole and flushed in `<file>.bak` before the file changes (or, if it is damaged, the backup
-/// there already is the good one, [`keeps_backup`]), so a crash at any moment leaves one
+/// there already is the good one, [`keeps_backup`]; with `keep_backup`, a whole one there stays too),
+/// so a crash at any moment leaves one
 /// of the two whole; a write that fails puts the old content back. The file is opened first, so a
 /// save it refuses leaves the backup as it was, and no temporary file is made, as that might not go
 /// again either.
-fn replace_in_place(path: &Path, bytes: &[u8], stop: Option<Step>, expected: Option<&FileStamp>) -> std::io::Result<fs::File> {
+fn replace_in_place(path: &Path, bytes: &[u8], keep_backup: bool, stop: Option<Step>, expected: Option<&FileStamp>) -> std::io::Result<fs::File> {
     // A program that shares neither writing nor deleting: say so, as for a refused rename.
     let held = |e: std::io::Error| if e.raw_os_error() == Some(32) { explain_refusal(e, true, false) } else { e };
     let mut opened = None;
@@ -589,7 +590,8 @@ fn replace_in_place(path: &Path, bytes: &[u8], stop: Option<Step>, expected: Opt
     // The last moment Cancel stops it: nothing has changed yet.
     begin_commit()?;
     // A torn file never replaces the backup: that holds the last whole version.
-    if !old.starts_with(&TORN) && !keeps_backup(path, std::io::Cursor::new(&old)) {
+    let kept = keep_backup && fs::File::open(backup_path(path)).and_then(is_damaged).is_ok_and(|damaged| !damaged);
+    if !kept && !old.starts_with(&TORN) && !keeps_backup(path, std::io::Cursor::new(&old)) {
         back_up_in_place(path, &old)?;
     }
     if stop == Some(Step::BackupWritten) {
@@ -672,7 +674,7 @@ fn write_steps(
         if !backup {
             return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, NOT_REPLACEABLE));
         }
-        return replace_in_place(path, bytes, stop, expected).map(|file| written(&file));
+        return replace_in_place(path, bytes, false, stop, expected).map(|file| written(&file));
     }
     let tmp = temp_beside(path, "new");
     if let Err(e) =
@@ -844,6 +846,24 @@ pub fn write_expected_atomic(path: &Path, bytes: &[u8], backup: bool, expected: 
     let mut stamp = None;
     write_atomic_with(path, bytes, backup, expected, |file| stamp = FileStamp::from_file(file))?;
     Ok(stamp.map(|s| s.with_bytes(bytes)))
+}
+
+/// [`write_design_atomic`] for a design whose backup holds more than the file it replaces: the backup
+/// stays as it is. Where Windows lets the file be written but not replaced ([`delete_refused`]), it is
+/// written in place, as with a backup: the one there is the whole version a crash part way leaves.
+/// Where there is none, or a damaged one, the file is backed up first after all.
+pub fn write_design_keeping_backup(path: &Path, bytes: &[u8], expected: Option<&FileStamp>) -> std::io::Result<Option<FileStamp>> {
+    let in_place = |target: &Path| {
+        let writable = fs::metadata(target).is_ok_and(|m| m.is_file() && !(cfg!(windows) && m.permissions().readonly()));
+        writable && !is_document_portal(target) && delete_refused(target)
+    };
+    if cfg!(target_arch = "wasm32") || !atomic_write_path(path).is_ok_and(|target| in_place(&target)) {
+        return write_expected_atomic(path, bytes, false, expected);
+    }
+    crate::vfs::check_not_read_only(&path.to_string_lossy())?;
+    let file =
+        atomic_write_path(path).and_then(|target| replace_in_place(&target, bytes, true, None, expected)).map_err(|e| explain_denied(e, path))?;
+    Ok(FileStamp::from_file(&file).map(|s| s.with_bytes(bytes)))
 }
 
 fn write_atomic_with(path: &Path, bytes: &[u8], backup: bool, expected: Option<&FileStamp>, written: impl FnOnce(&fs::File)) -> std::io::Result<()> {
@@ -2569,6 +2589,35 @@ mod tests {
             write_steps(&p, b"five", true, Some(Step::BackupWritten), None, |_| {}).unwrap();
             assert_eq!((fs::read(&p).unwrap(), fs::read(backup_path(&p)).unwrap()), (b"four".to_vec(), b"four".to_vec()));
         });
+        assert!(stale_temps(&p).is_empty());
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    /// A design saved without the bodies its backup has (#46033) saves there again and again too, and the
+    /// backup stays. Where there is none, or only a damaged one, the version before is backed up first.
+    #[test]
+    fn a_design_that_can_not_be_deleted_is_saved_beside_a_backup_that_stays() {
+        let d = fresh_dir("no-delete-keep");
+        let p = d.join("plate.sc");
+        fs::write(&p, b"opened").unwrap();
+        without_deleting(|| {
+            write_design_atomic(&p, b"first save", None).unwrap();
+            for now in ["second save, longer", "third"] {
+                let stamp = write_design_keeping_backup(&p, now.as_bytes(), None).unwrap().unwrap();
+                assert_eq!(fs::read(&p).unwrap(), now.as_bytes());
+                assert_eq!(fs::read(backup_path(&p)).unwrap(), b"opened", "the backup after {now}");
+                assert!(!crate::design_lock::changed_since(&p.to_string_lossy(), &stamp), "{now}: the stamp is the saved file's");
+            }
+            fs::write(backup_path(&p), TORN).unwrap();
+            write_design_keeping_backup(&p, b"fourth", None).unwrap();
+            assert_eq!((fs::read(&p).unwrap(), fs::read(backup_path(&p)).unwrap()), (b"fourth".to_vec(), b"third".to_vec()));
+            fs::remove_file(backup_path(&p)).unwrap();
+            write_design_keeping_backup(&p, b"fifth", None).unwrap();
+            assert_eq!((fs::read(&p).unwrap(), fs::read(backup_path(&p)).unwrap()), (b"fifth".to_vec(), b"fourth".to_vec()));
+        });
+        // Where files can be deleted, it replaces the file and leaves the backup alone.
+        write_design_keeping_backup(&p, b"sixth", None).unwrap();
+        assert_eq!((fs::read(&p).unwrap(), fs::read(backup_path(&p)).unwrap()), (b"sixth".to_vec(), b"fourth".to_vec()));
         assert!(stale_temps(&p).is_empty());
         fs::remove_dir_all(d).unwrap();
     }
