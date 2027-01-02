@@ -7070,10 +7070,11 @@ fn names_by_profile(s: &Session, before: &solidcraft_doc::ModelState, old: &Feat
         let merged = built.is_some_and(|built| built < made.len().saturating_add(added));
         // Counted, while picks have merged or a pick makes two bodies, the slots are not those of the picks,
         // here or in another configuration: the names stay stored as they are, by their places.
-        let known = if shown.is_empty() { old.names_by_pick || made.len() == was } else { places == was };
+        let elsewhere = !old.names_by_pick && !past.is_empty() && !s.doc.configs.rows.is_empty();
+        let known = !elsewhere && if shown.is_empty() { old.names_by_pick || made.len() == was } else { places == was };
         if !known || merged && !old.names_by_pick {
-            let told = made.len() == 1 && built == Some(1) || !merged && past.is_empty();
-            return if told { NamesByProfile::Stay } else { NamesByProfile::Unknown(made) };
+            let told = made.len() == 1 && built == Some(1) || !merged && past.is_empty() && !old.names_by_pick;
+            return if told { NamesByProfile::Stay } else { NamesByProfile::Unknown(made.into_iter().chain(past).collect()) };
         }
         let mut names: Vec<String> = old.body_names.iter().take(places).cloned().collect();
         names.resize(places, String::new());

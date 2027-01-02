@@ -851,36 +851,35 @@ fn a_surface_extrude_with_a_profile_more_in_front_keeps_its_name() {
     assert_eq!(low_corners(&s), corners(&[("Wall", -5.0, 7.0)]));
 }
 
-/// #46912: a feature that counts its bodies, with two of its picks merged in the configuration shown: a profile
-/// added at the end leaves the names as they are in the other one, and the later step on its body.
+/// #46912: a feature that counts its bodies, with two of its faces one in the configuration shown: a face added
+/// at the end leaves the names as they are in the other one, and the later step on its body.
 #[test]
-fn a_profile_added_while_two_are_merged_leaves_the_names_of_another_configuration() {
-    for command in ["timeline.edit", "timeline.redefine"] {
-        let mut s = three_pads("5 mm");
-        run(&mut s, "sketch.rectangle.two_point", json!({"p0": [60, 3], "p1": [70, 13], "sketch": "Layout"}));
-        run(&mut s, "config.configure", json!({"params": ["wide"]}));
-        run(&mut s, "config.row", json!({"name": "Apart", "values": {"param:wide": "5 mm"}}));
-        run(&mut s, "config.row", json!({"name": "Joined", "values": {"param:wide": "7 mm"}}));
-        // As a release without the mark saved it.
-        let pads = s.doc.find_feature("Pads").unwrap().id;
-        s.doc_mut().feature_mut(pads).unwrap().names_by_pick = false;
-        s.refresh();
-        run(&mut s, "config.activate", json!({"row": "Joined"}));
-        assert_eq!(marked(&s), Vec::<&str>::new());
-        assert_eq!(at(&mut s), are(&[("Pad", 3.0), ("Pad (2)", 40.0)]));
-        let profiles = json!([{"point": [5, 5]}, {"point": [15, 5]}, {"point": [45, 5]}, {"point": [65, 5]}]);
-        let edit = if command == "timeline.edit" {
-            json!({"feature": "Pads", "set": {"profiles": profiles}})
-        } else {
-            let params = json!({"sketch": "Layout", "profiles": profiles, "distance": 5, "operation": "new"});
-            json!({"feature": "Pads", "command": "solid.extrude", "params": params})
-        };
-        let reply = run(&mut s, command, edit);
-        assert!(reply["note"].as_str().unwrap_or_default().contains("doesn't tell"), "{command}: {reply}");
-        run(&mut s, "config.activate", json!({"row": "Apart"}));
-        let apart = are(&[("Pad", 3.0), ("Pad (2)", 10.0), ("Pad (3)", 40.0), ("Pad (4)", 60.0)]);
-        assert_eq!(at(&mut s), apart, "{command}");
+fn a_face_added_while_two_are_one_leaves_the_names_of_another_configuration() {
+    let mut s = Session::default();
+    run(&mut s, "parameters.add", json!({"name": "step", "expression": "2 mm"}));
+    for (x, height, name) in [(0, "10 mm", "Stair"), (10, "10 mm + step", "Middle"), (20, "20 mm", "Right")] {
+        run(&mut s, "solid.box", json!({"corner": [x, 0, 0], "length": 10, "width": 10, "height": height, "body_name": name}));
     }
+    run(&mut s, "solid.combine", json!({"target": "Stair", "tools": ["Middle", "Right"], "operation": "join"}));
+    let mut faces = vec![json!([5, 5, 10]), json!([15, 5, 12]), json!([25, 5, 20])];
+    run(&mut s, "surface.unstitch", json!({"body": "Stair", "faces": faces, "body_name": "Top", "name": "Tops"}));
+    run(&mut s, "config.configure", json!({"params": ["step"]}));
+    run(&mut s, "config.row", json!({"name": "Apart", "values": {"param:step": "2 mm"}}));
+    run(&mut s, "config.row", json!({"name": "Joined", "values": {"param:step": "0 mm"}}));
+    // As a release without the mark saved it.
+    let tops = s.doc.find_feature("Tops").unwrap().id;
+    s.doc_mut().feature_mut(tops).unwrap().names_by_pick = false;
+    s.refresh();
+    run(&mut s, "config.activate", json!({"row": "Joined"}));
+    assert_eq!(marked(&s), Vec::<&str>::new());
+    assert_eq!(low_corners(&s), corners(&[("Top", 0.0, 10.0), ("Top (2)", 20.0, 20.0)]));
+    faces.push(json!([30, 5, 10]));
+    let reply = run(&mut s, "timeline.edit", json!({"feature": "Tops", "set": {"faces": faces}}));
+    let note = reply["note"].as_str().unwrap_or_default();
+    assert!(note.contains("`Top (3)`") && note.contains("doesn't tell"), "{reply}");
+    run(&mut s, "config.activate", json!({"row": "Apart"}));
+    let apart = [("Top", 0.0, 10.0), ("Top (2)", 10.0, 12.0), ("Top (3)", 20.0, 20.0), ("Top (4)", 30.0, 0.0)];
+    assert_eq!(low_corners(&s), corners(&apart));
 }
 
 /// #46912: picks that touch from the start make one body, and a profile added while the feature is suppressed
