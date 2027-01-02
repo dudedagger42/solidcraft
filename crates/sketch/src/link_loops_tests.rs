@@ -293,7 +293,7 @@ fn reference_roles(old_curves: &[LCurve], a: &[Vec2], fresh_curves: &[LCurve], b
     };
     let (old_lines, old_leaving) = line_roles(&previous, old_curves, a)?;
     let (fresh_lines, fresh_leaving) = line_roles(&incoming, fresh_curves, b)?;
-    Some(Roles { old, fresh, old_normal, fresh_normal, old_lines, fresh_lines, old_leaving, fresh_leaving })
+    Some(Roles { old, fresh, old_normal, fresh_normal, old_lines, fresh_lines, old_leaving, fresh_leaving, by_standing: false })
 }
 
 /// Three rims a hair apart, the last within the tolerance of the second only: that one is a copy

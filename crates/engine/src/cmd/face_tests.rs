@@ -3039,7 +3039,7 @@ fn offset_face_on_an_island_in_a_pocket_leaves_the_floor_round_it_beside_the_kep
 /// moves the slot far, also when the design is opened again first. The pad kept its old
 /// outline and covered the slot once the slot had moved by a tenth of the bar.
 #[test]
-fn a_raised_pad_beside_a_slot_follows_the_slot_however_far_it_moves() {
+fn a_raised_pad_beside_a_slot_follows_a_slot_that_moves_far() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("bar.scdoc").to_string_lossy().into_owned();
     let mut s = Session::default();
