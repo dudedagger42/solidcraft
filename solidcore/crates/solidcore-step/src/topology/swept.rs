@@ -546,7 +546,7 @@ fn side_of_two(profile: &Curve, axis: &Axis1, ext: &Extent, tol: f64) -> Option<
         }
     }
     let side = best.normalized()?;
-    if told_apart(c, o, k, side, &ext.points) {
+    if told_apart(c, o, k, side, &ext.points) && side.len() < 0.5 {
         return None;
     }
     let against = trims.is_some_and(|(_, _, sense)| !sense);
@@ -1647,7 +1647,7 @@ pub(crate) fn map_neutral(s: &SweptSurface, ext: &Extent, tol: f64, cone_simplif
         }
         SweptSurface::Cone { frame, radius, half_angle } => Surface::Cone { position: placement(frame)?, radius: *radius, semi_angle: *half_angle },
     };
-    map_surface_read(&surface, ext, tol, cone_simplification, true)
+    map_surface_read(&surface, ext, tol, cone_simplification, false)
 }
 
 /// The placement of a record frame: x its x axis, z its x × y.
