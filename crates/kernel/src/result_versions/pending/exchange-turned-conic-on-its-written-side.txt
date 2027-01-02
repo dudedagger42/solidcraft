@@ -1,0 +1,1 @@
+exchange: a STEP face on a circle or an ellipse turned about a line through its middle is read on the side of the line its profile is written on, not on the one rounding picks, which made it the rest of its surface (#46765)

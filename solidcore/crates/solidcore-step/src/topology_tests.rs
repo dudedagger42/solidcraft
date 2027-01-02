@@ -8685,6 +8685,100 @@ fn a_turned_half_circle_with_openings_beside_its_axis_is_the_ball_less_its_caps(
     }
 }
 
+/// How the profile of [`block_at_turned_conic`] is written. Its parameter runs from +z towards +y.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Meridian {
+    /// The whole circle or ellipse.
+    Whole,
+    /// The whole one in a TRIMMED_CURVE, from 0 to 2π.
+    WholeTurn,
+    /// The half at +z, whose turned normal points out, trimmed by parameters.
+    Half,
+    /// The same half trimmed by its end points.
+    HalfByPoints,
+    /// The half at -z, whose turned normal points in.
+    OtherHalf,
+}
+
+/// A block of 32 by 44 by 10 whose bottom, at z = 16, cuts the body made by turning a circle or an
+/// ellipse about y (20 from the axis, `long` along it): less what reaches into it, a dish, or
+/// `fused` with the whole body. The dish's wall and the rest of the body are bounded by one closed
+/// rim alone, which starts at the angle `start`. Returns the solid and its exact volume: what
+/// reaches in is a cap of a fifth of the half axis, 20 · 20 · `long` · π 0.2² (3 − 0.2) / 3.
+fn block_at_turned_conic(long: f64, meridian: Meridian, fused: bool, start: f64) -> (Solid, f64) {
+    let mut w = W::default();
+    let x = [1.0, 0.0, 0.0];
+    // The cut, 0.6 of the half axes, counter-clockwise about +z.
+    let (sin, cos) = (det::sin(start), det::cos(start));
+    let rim_axis = w.axis([0.0, 0.0, 16.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]);
+    let rim = w.add(format!("ELLIPSE('',#{rim_axis},{},12.)", real(0.6 * long)));
+    let v = w.vertex([-12.0 * sin, 0.6 * long * cos, 16.0]);
+    let rim = w.add(format!("EDGE_CURVE('',#{v},#{v},#{rim},.T.)"));
+    let mut faces = box_faces(&mut w, [-16.0, -22.0, 16.0], [16.0, 22.0, 26.0], BoxStyle::default(), &mut |w, side| {
+        if side > 0.0 {
+            return Vec::new();
+        }
+        let u = w.oe(rim, true);
+        vec![w.bound(&[u], false, true)]
+    });
+    let place = w.axis([0.0; 3], neg(x), [0.0, 0.0, 1.0]);
+    let conic = if long == 20.0 { format!("CIRCLE('',#{place},20.)") } else { format!("ELLIPSE('',#{place},20.,{})", real(long)) };
+    let conic = w.add(conic);
+    let by_parameter = |w: &mut W, a: f64, b: f64| {
+        w.add(format!("TRIMMED_CURVE('',#{conic},(PARAMETER_VALUE({})),(PARAMETER_VALUE({})),.T.,.PARAMETER.)", real(a), real(b)))
+    };
+    let profile = match meridian {
+        Meridian::Whole => conic,
+        Meridian::WholeTurn => by_parameter(&mut w, 0.0, 2.0 * PI),
+        Meridian::Half => by_parameter(&mut w, -FRAC_PI_2, FRAC_PI_2),
+        Meridian::OtherHalf => by_parameter(&mut w, FRAC_PI_2, 1.5 * PI),
+        Meridian::HalfByPoints => {
+            let (a, b) = (w.pt([0.0, -long, 0.0]), w.pt([0.0, long, 0.0]));
+            w.add(format!("TRIMMED_CURVE('',#{conic},(#{a}),(#{b}),.T.,.CARTESIAN.)"))
+        }
+    };
+    let (o, along) = (w.pt([0.0; 3]), w.dir([0.0, 1.0, 0.0]));
+    let axis = w.add(format!("AXIS1_PLACEMENT('',#{o},#{along})"));
+    let surface = w.add(format!("SURFACE_OF_REVOLUTION('',#{profile},#{axis})"));
+    let u = w.oe(rim, false);
+    let bound = w.bound(&[u], true, true);
+    faces.push(w.face(&[bound], surface, fused != (meridian == Meridian::OtherHalf)));
+    let shell = closed_shell(&mut w, &faces);
+    let solid = w.add(format!("MANIFOLD_SOLID_BREP('block',#{shell})"));
+    let body = 400.0 * long * PI;
+    let less = 32.0 * 44.0 * 10.0 - body * 0.04 * 2.8 / 3.0;
+    (one_solid_with(&w.file(&[solid]), &KernelTrims), if fused { less + 4.0 / 3.0 * body } else { less })
+}
+
+/// #46765: a circle or an ellipse turned about a line through its middle covers the surface twice,
+/// its normal out on one side of the line and in on the other. Which side a face was read on was
+/// rounding, by where its rim starts: a dish came in as the block with the whole body on it, and the
+/// two fused as the block with a dish. A profile trimmed to one side is on that side, and a whole
+/// one on the side of its parameter 0.
+#[test]
+fn a_profile_on_both_sides_of_its_axis_is_turned_on_the_side_it_is_written_on() {
+    let mut wrong = Vec::new();
+    for (long, meridian) in [
+        (30.0, Meridian::Whole),
+        (30.0, Meridian::WholeTurn),
+        (30.0, Meridian::Half),
+        (30.0, Meridian::HalfByPoints),
+        (30.0, Meridian::OtherHalf),
+        (20.0, Meridian::Whole),
+    ] {
+        for fused in [false, true] {
+            for start in (0..12_u8).map(|i| 0.2 + 0.5 * f64::from(i)) {
+                let (s, exact) = block_at_turned_conic(long, meridian, fused, start);
+                let volume = volume_of(&s);
+                if (volume - exact).abs() > 1e-5 * exact || s.notes.iter().any(|n| n.contains("outside of their loops")) != fused {
+                    wrong.push(format!("{long} {meridian:?} fused {fused} from {start:.1}: {volume:.2}, {exact:.2} expected"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
+}
+
 /// A half circle turned about a line 0.0001 beside its ends is no ball: half a turn on, its middle
 /// is 0.0002 off one. It is told from a ball wherever along the line the axis was written. Written
 /// so far off that its numbers can't show it to pass through the ends, it is no ball either: at
