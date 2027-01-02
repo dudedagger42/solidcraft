@@ -3043,7 +3043,7 @@ fn lacks_origin(v: &Value) -> bool {
 /// and say what the reply's `warning` must (`warning`).
 pub(crate) const KEPT_VECTORS: &str = "_kept_vectors";
 
-/// The axes, directions, origins and translations of command `cmd` that `timeline.redefine` reads
+/// The axes, directions, origins, translations and name-keeping points of command `cmd` that `timeline.redefine` reads
 /// in the world while the feature saves them in its component: where each is in the parameters,
 /// where in the saved definition (as `timeline.inspect` prints it), and whether it is a point.
 fn world_vectors(cmd: &str) -> &'static [(&'static str, &'static str, bool)] {
@@ -3143,6 +3143,11 @@ fn read_vectors(s: &Session, cmd: &str, kind: &solidcraft_doc::FeatureKind, para
         // numbers differ only if that is somewhere else.
         let was = evaluated(s, stored);
         let differs = was.is_some_and(|v| !nearly(v, if point { apply_point(frame, v) } else { apply_vector(frame, v) }));
+        // A split's point goes by the component's placement only with a plane given by name
+        // (`Mapper::plane_in`). Otherwise it is a place on the body, and is read in the world.
+        if param == "/keep_name_at" && !(differs && inner.get("plane").is_some_and(Value::is_string)) {
+            continue;
+        }
         if !same_coordinates(&given, stored) {
             if differs && evaluated(s, &given).zip(was).is_some_and(|(g, w)| nearly(g, w)) {
                 rounded.push(param);
