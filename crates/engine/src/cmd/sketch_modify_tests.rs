@@ -7253,6 +7253,34 @@ fn an_offset_of_a_line_in_line_with_another_offset_goes_along() {
     }
 }
 
+/// A line dimensioned 2 mm above an offset that goes along with another offset stays above it, also
+/// where the offset jumps past the line on its way (#46467).
+#[test]
+fn a_line_above_an_offset_that_goes_along_stays_above_it() {
+    let mut s = new_sketch();
+    run(&mut s, "parameters.add", json!({"name": "gap", "expression": "4 mm"}));
+    run(&mut s, "sketch.line", json!({"points": [[0, 0], [40, 0]]}));
+    run(&mut s, "sketch.constraint.fix", json!({"entity": "l1"}));
+    run(&mut s, "sketch.offset", json!({"curves": ["l1"], "distance": "gap", "side": [20, 20]}));
+    run(&mut s, "sketch.line", json!({"points": [[60, 4], [100, 4]]}));
+    run(&mut s, "sketch.constraint.horizontal", json!({"line": "l3"}));
+    run(&mut s, "sketch.constraint.collinear", json!({"a": "l3", "b": "l2"}));
+    run(&mut s, "sketch.offset", json!({"curves": ["l3"], "distance": 3, "side": [80, 30]}));
+    run(&mut s, "sketch.line", json!({"points": [[60, 9], [100, 9]]}));
+    run(&mut s, "sketch.constraint.horizontal", json!({"line": "l5"}));
+    run(&mut s, "sketch.dimension", json!({"entities": ["l5", "l4"], "type": "distance", "value": "2 mm"}));
+    let height = |s: &Session, id: &str| {
+        let sk = sketch(s);
+        let CurveKind::Line { a, .. } = sk.curves[sk.curve_index(id).unwrap()].kind else { panic!("{id} is no line") };
+        sk.point(a).unwrap().y
+    };
+    for gap in [4.0, 9.0, 6.0, 12.0] {
+        run(&mut s, "parameters.change", json!({"name": "gap", "expression": format!("{gap} mm")}));
+        let (offset, above) = (height(&s, "l4"), height(&s, "l5"));
+        assert!(close(offset, gap + 3.0) && close(above, gap + 5.0), "a gap of {gap}: the offset is at {offset}, the line above it at {above}");
+    }
+}
+
 /// Two offsets that push each other on for ever, by 0.4 and 1 mm in turn: one point is on the first
 /// offset and the second's line, the other on the second offset and the first's line, each point on a
 /// fixed guide. At 3 mm both fit, at 4 mm no place does. The change ends, with the sketch as the

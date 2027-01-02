@@ -1024,6 +1024,15 @@ impl Sketch {
             if !crate::solve_with(&mut next, &crate::Hold::default(), None, crate::Analysis::StatusOnly, None).keeps_orientation() {
                 return;
             }
+            // An offset that jumped past what is dimensioned from it leaves that on its other side:
+            // it is walked there then, as links that moved far are.
+            if !crate::side_flips_from_stored(&next, &trial).is_empty() {
+                let values = next.driving_values();
+                let walked = crate::solve_after_link_move(&mut next, &trial, &values, crate::Analysis::StatusOnly);
+                if !walked.is_some_and(|report| report.keeps_orientation()) {
+                    return;
+                }
+            }
             trial = next;
         }
         if reached.is_empty() {
