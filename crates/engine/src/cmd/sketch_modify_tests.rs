@@ -7281,6 +7281,26 @@ fn a_line_above_an_offset_that_goes_along_stays_above_it() {
     }
 }
 
+/// #46467: `offset-left-behind-0.80.0.sc` was saved by the 0.80.0 release CLI. Its second circle is
+/// equal to the offset of the first, 31 mm, and its own offset, 3 mm further out, was left behind at
+/// 29 mm when the first distance went from 4 to 9. The disc over both is 5 mm high. Opened, the body is
+/// kept as saved and said to have come out differently. Undo shows the disc out to the offset at 34 mm.
+#[test]
+fn a_disc_saved_with_its_offset_left_behind_is_said_to_come_out_differently() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/offset-left-behind-0.80.0.sc");
+    let mut s = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
+    let opened = run(&mut s, "doc.open", json!({"path": path}));
+    let said = format!("{opened} {}", s.settle_recheck(true).join(" "));
+    assert!(said.contains("Body1 came out differently"), "{said}");
+    let volume = |s: &mut Session| run(s, "inspect.measure", json!({}))["total"]["volume_mm3"].as_f64().unwrap();
+    let disc = |r: f64| TAU / 2.0 * r * r * 5.0;
+    let kept = volume(&mut s);
+    assert!((kept - disc(31.0)).abs() < 1e-3, "kept as saved: {kept}");
+    run(&mut s, "edit.undo", json!({}));
+    let rebuilt = volume(&mut s);
+    assert!((rebuilt - disc(34.0)).abs() < 1e-3, "rebuilt: {rebuilt}");
+}
+
 /// Two offsets that push each other on for ever, by 0.4 and 1 mm in turn: one point is on the first
 /// offset and the second's line, the other on the second offset and the first's line, each point on a
 /// fixed guide. At 3 mm both fit, at 4 mm no place does. The change ends, with the sketch as the
