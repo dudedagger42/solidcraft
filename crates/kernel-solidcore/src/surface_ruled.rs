@@ -745,7 +745,7 @@ fn beside(body: &Body, at: &[Vec3], r: &Ruled, walls: bool) -> Result<Beside> {
             if walls {
                 // (the last of each: whether the edge's own wall is known from that neighbour)
                 let better = |second: &(usize, (u8, f64), bool)| match (second.1.0, first.1.0) {
-                    (0, 0) => second.2.cmp(&first.2).then(closer(second.1, first.1)).is_gt(),
+                    (0, 0) => closer(second.1, first.1).then(second.2.cmp(&first.2)).is_gt(),
                     _ => closer(second.1, first.1).is_gt(),
                 };
                 let (k, rank, _) = picks.next().filter(better).unwrap_or(first);
