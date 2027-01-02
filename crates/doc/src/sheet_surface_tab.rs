@@ -10,7 +10,7 @@ use solidcraft_geom::prelude::*;
 use solidcraft_kernel::BoolOp;
 
 use crate::sheet::{FlatWork, TAB_ADDS_NOTHING, TAB_APART, TAB_CUT_AWAY, TAB_IN_BEND, TAB_OFF_SHEET, TAB_OVERLAPS, TAB_PAST_BEND, TAB_SEVERAL};
-use crate::sheet_surface::{CLOSE, Piece, RegionOrigins, compose_regions};
+use crate::sheet_surface::{Piece, RegionOrigins, compose_regions};
 use crate::sheet_surface_features::PieceMetal;
 use crate::{DocError, Result, SurfaceSheet};
 
@@ -35,9 +35,9 @@ impl SurfaceSheet {
     /// A tab: the closed `regions` of a sketch in `plane` join the flat panel whose face (either
     /// side) the plane lies in, through the thickness. Where the plane lies in the faces of several
     /// panels, the one panel that takes them; which is never a matter of the panels' order, so a
-    /// tab more than one would take is refused (see [`the_one`]). Returns whether what it adds had to
-    /// be read again ([`closed_or`]); an error leaves the sheet as it was.
-    pub fn add_tab(&mut self, plane: &Plane, regions: &[Region2]) -> Result<bool> {
+    /// tab more than one would take is refused. Returns that panel's index; an error leaves the
+    /// sheet as it was.
+    pub fn add_tab(&mut self, plane: &Plane, regions: &[Region2]) -> Result<usize> {
         if self.unfolded {
             return err("refold the sheet before adding a tab");
         }
@@ -55,7 +55,7 @@ impl SurfaceSheet {
         let frames = crate::sheet_surface_cuts::frames(self, &dev)?;
         let t = self.thickness;
         let mut first = None;
-        let mut took: Vec<(SurfaceSheet, bool)> = Vec::new();
+        let mut took: Vec<(usize, SurfaceSheet)> = Vec::new();
         for (i, (panel, frame)) in self.sheet.panels.iter().zip(&frames).enumerate() {
             let (Surface::Plane, Some(frame)) = (&panel.surface, frame) else { continue };
             let z = (plane.origin - frame.shift).dot(frame.z);
@@ -71,15 +71,20 @@ impl SurfaceSheet {
             let profile: Vec<Region2> = regions.iter().map(|r| oriented(crate::sheet_surface_convert::rigid_region(r, map))).collect();
             let mut work = self.clone();
             match work.tab_on(i, &profile) {
-                Ok(read_again) => took.push((work, read_again)),
+                Ok(()) => took.push((i, work)),
                 Err(e) => {
                     first.get_or_insert(e);
                 }
             }
         }
-        let (work, read_again) = the_one(took, first)?;
-        *self = work;
-        Ok(read_again)
+        match <[(usize, SurfaceSheet); 1]>::try_from(took) {
+            Ok([(i, work)]) => {
+                *self = work;
+                Ok(i)
+            }
+            Err(took) if !took.is_empty() => err(TAB_SEVERAL),
+            Err(_) => Err(first.unwrap_or_else(|| DocError::Invalid(TAB_OFF_SHEET.into()))),
+        }
     }
 
     /// Joins `profile` (panel `i`'s chart) to panel `i`'s outline. Where it meets the sheet's
@@ -89,8 +94,8 @@ impl SurfaceSheet {
     /// it took under the tab, without saying so. So a saved design with such a tab rebuilds
     /// differently: where the tab can fill the cut, with that material too (a tab over a cut at a
     /// bend's end: +140 mm3 before, +190 now); where it cannot, refused, not built with part of
-    /// it missing. Returns whether what it adds had to be read again ([`closed_or`]).
-    fn tab_on(&mut self, i: usize, profile: &[Region2]) -> Result<bool> {
+    /// it missing.
+    fn tab_on(&mut self, i: usize, profile: &[Region2]) -> Result<()> {
         let region = self.sheet.panels.get(i).map(|p| p.region.clone()).ok_or_else(|| DocError::Invalid("tab".into()))?;
         // The sheet's cuts across joints that the profile meets, each in panel `i`'s chart:
         // through the flat, where every panel's chart has its place.
@@ -154,20 +159,18 @@ impl SurfaceSheet {
 
     /// Joins `profile` (panel `i`'s chart) to panel `i`'s outline `region`, as it is: no part of
     /// it in the `strips` across the panel's joints (see [`Self::tab_on`]).
-    fn join_outline(&mut self, i: usize, profile: &[Region2], region: &Region2, strips: &[Region2]) -> Result<bool> {
+    fn join_outline(&mut self, i: usize, profile: &[Region2], region: &Region2, strips: &[Region2]) -> Result<()> {
         clear_of(profile, strips)?;
         let (one, origins) = joined(region, profile, self.panel_origins(i))?;
         let added = solidcraft_kernel::planar_regions_boolean(std::slice::from_ref(&one), std::slice::from_ref(region), BoolOp::Cut, 1e-9)?;
         if area(&added) <= 1e-6 * area(std::slice::from_ref(region)).max(1.0) {
             return err(TAB_ADDS_NOTHING);
         }
-        let (added, read_again) = closed_or(added, profile, region, &[])?;
         // Folded, what the tab adds must stay clear of the sheet's other pieces.
         let others = self.others(|piece| matches!(piece, Piece::Panel(p) if p == i));
         self.clear_folded(i, &added, &others)?;
         self.set_panel_region(i, one, origins)?;
-        self.flat_apart(i, &added)?;
-        Ok(read_again)
+        self.flat_apart(i, &added)
     }
 
     /// Flat, what the tab adds (`added`, panel `i`'s chart) runs onto no other piece of the sheet:
@@ -185,7 +188,7 @@ impl SurfaceSheet {
             if crate::sheet_surface::boxes_clear(&crate::sheet_surface_cuts::loop_box(&r.outer), &reach) {
                 continue;
             }
-            covered.extend(solidcraft_kernel::planar_regions_boolean(std::slice::from_ref(&r), added, BoolOp::Intersect, CLOSE)?);
+            covered.extend(solidcraft_kernel::planar_regions_boolean(std::slice::from_ref(&r), added, BoolOp::Intersect, 1e-9)?);
         }
         let whole = crate::sheet_surface::planar_union(crate::sheet_surface::Regions::unknown(covered.clone()), &mut FlatWork::new())?.geometry;
         let all: f64 = pieces.iter().map(|(_, r)| r.area().abs()).sum();
@@ -394,10 +397,8 @@ impl SurfaceSheet {
         if area(&added) <= tiny {
             return err(TAB_ADDS_NOTHING);
         }
-        let (added, read_again) = closed_or(added, profile, region, &taken)?;
         self.clear_folded(i, &added, &others)?;
-        self.flat_apart(i, &added)?;
-        Ok(read_again)
+        self.flat_apart(i, &added)
     }
 }
 
@@ -420,38 +421,6 @@ fn clear_of(profile: &[Region2], strips: &[Region2]) -> Result<()> {
         }
     }
     Ok(())
-}
-
-/// What a tab's `profile` adds to its panel, for the checks of where it lies: `added`, what the joined
-/// outline holds more than the one before, where its outlines close. Where a tab ends on a plate's round
-/// end, whose arc stops 2e-5 to 1e-4 mm off the point its side is tangent at, the boolean leaves the side
-/// and the arc that far apart, and neither the flat's booleans nor the folded slab take such an outline
-/// (#46053). There it is the profile less what the panel had: its outline `region` without what `cuts`
-/// took of it. That closed for every such tab tried, and holds all the tab adds; where it fills a cut it can
-/// hold more (a bend relief that opens in it), which can have a tab refused, never an overlap let through.
-/// Joining the two ends instead does not do: the clipping to such an outline can lose a face. And whether
-/// it was read again so.
-fn closed_or(added: Vec<Region2>, profile: &[Region2], region: &Region2, cuts: &[Region2]) -> Result<(Vec<Region2>, bool)> {
-    if added.iter().flat_map(|r| std::iter::once(&r.outer).chain(&r.holes)).all(|l| l.is_closed(CLOSE)) {
-        return Ok((added, false));
-    }
-    let had = solidcraft_kernel::planar_regions_boolean(std::slice::from_ref(region), cuts, BoolOp::Cut, 1e-9)?;
-    Ok((solidcraft_kernel::planar_regions_boolean(profile, &had, BoolOp::Cut, 1e-9)?, true))
-}
-
-/// The one of those that `took` a tab, each with whether what the tab adds there had to be read again
-/// ([`closed_or`]), or the error `first` met where none did. Of several it is the only one where nothing
-/// had to be: before such a tab could be read at all it was built there, and a design saved with it keeps
-/// its shape (#46053). Any other tab that several take is refused.
-pub(crate) fn the_one<T>(mut took: Vec<(T, bool)>, first: Option<DocError>) -> Result<(T, bool)> {
-    if took.len() > 1 && took.iter().filter(|(_, read_again)| !read_again).count() == 1 {
-        took.retain(|(_, read_again)| !read_again);
-    }
-    match <[(T, bool); 1]>::try_from(took) {
-        Ok([one]) => Ok(one),
-        Err(took) if !took.is_empty() => err(TAB_SEVERAL),
-        Err(_) => Err(first.unwrap_or_else(|| DocError::Invalid(TAB_OFF_SHEET.into()))),
-    }
 }
 
 /// `region` joined with `profile`, which must make one region: the profile touches or overlaps

@@ -5042,15 +5042,20 @@ fn sheet_eval_ending(
             for i in candidates {
                 let Some(mut sk) = st.surface_sheets.get(i).cloned() else { continue };
                 match sk.add_tab(&ss.plane, &regions) {
-                    Ok(read_again) => took.push(((i, sk), read_again)),
+                    Ok(_) => took.push((i, sk)),
                     Err(e) => {
                         first_error.get_or_insert(e);
                     }
                 }
             }
-            let ((i, sk), _) = crate::sheet_surface_tab::the_one(took, first_error)?;
-            st.surface_sheets.set(i, sk);
-            rebuild_surface_sheet(st, i)
+            match <[(usize, crate::SurfaceSheet); 1]>::try_from(took) {
+                Ok([(i, sk)]) => {
+                    st.surface_sheets.set(i, sk);
+                    rebuild_surface_sheet(st, i)
+                }
+                Err(took) if !took.is_empty() => Err(DocError::Invalid(sheet::TAB_SEVERAL.into())),
+                Err(_) => Err(first_error.unwrap_or_else(|| DocError::Invalid(sheet::TAB_OFF_SHEET.into()))),
+            }
         }
         FeatureKind::SheetBead {
             sketch,
