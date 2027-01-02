@@ -179,21 +179,23 @@ fn names_part_of(texts: &std::collections::BTreeSet<String>, feature: u64) -> bo
 
 /// Where `f` finds bodies it does not name: a cut without targets, a rounding whose edges were
 /// picked by their points alone, an extrusion to the next body, a rib that runs up to the bodies
-/// around it, a box around everything. The copies a Pattern or Mirror makes of such a feature look
+/// around it, a box around every body or around its component's. The copies a Pattern or Mirror makes of such a feature look
 /// in its component and in the Pattern's own, and can meet bodies there that it did not. `seen`:
 /// the features looked at already.
 fn unnamed_scopes(doc: &Document, f: &Feature, seen: &mut std::collections::BTreeSet<u64>, into: &mut Vec<Scope>) {
     if !seen.insert(f.id) {
         return;
     }
-    let everything = f.participants.iter().cloned().chain(f.kind.input_bodies()).any(|name| name == "*");
+    let around_all =
+        matches!(&f.kind, FeatureKind::BoundingSolid { bodies, body_features, contents: false, .. } if bodies.is_empty() && body_features.is_empty());
+    let everything = around_all || f.participants.iter().cloned().chain(f.kind.input_bodies()).any(|name| name == "*");
     let picks = || f.face_names.iter().chain(&f.edge_names);
     let picked_by_point = f.has_unscoped_modifier_targets() && (picks().next().is_none() || picks().any(String::is_empty));
     let looks_around = match &f.kind {
         FeatureKind::Extrude { extent, .. } => extent.to_next,
         FeatureKind::Rib { .. } => true,
         FeatureKind::Pattern { faces, faces_body: None, .. } => !faces.is_empty(),
-        FeatureKind::BoundingSolid { bodies, body_features, .. } => bodies.is_empty() && body_features.is_empty(),
+        FeatureKind::BoundingSolid { contents, .. } => *contents,
         _ => false,
     };
     if everything {
