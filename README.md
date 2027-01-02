@@ -19,16 +19,16 @@ they are ready for it.
 
 | | What it is | Where it stands |
 |---|---|---|
-| **Add-ins** | Separate programs that open as a workspace inside SolidCraft, with their own tools and panels. Each runs in its own process and can be switched off in the settings. | In the [beta](https://github.com/dudedagger42/solidcraft/releases/tag/all-in-one-beta-2), in testing |
-| **CamCraft add-in** | Milling from the open design: import the part, set stock and tool, pick a pocket, generate, verify, save the G-code. CamCraft itself does the planning and is installed separately. | In the [beta](https://github.com/dudedagger42/solidcraft/releases/tag/all-in-one-beta-2), an early trial: one pocket operation so far. **Don't run its G-code on a machine yet.** |
-| **FieldCraft, built in** | Simulation as part of SolidCraft: stress, heat, vibration and air flow on the part you have open. | In the [beta](https://github.com/dudedagger42/solidcraft/releases/tag/all-in-one-beta-2). Compared with worked examples only |
-| **PCBCraft, built in** | Circuit boards in the same program, without installing PCBCraft. | In the [beta](https://github.com/dudedagger42/solidcraft/releases/tag/all-in-one-beta-2). Its changed source isn't published yet |
+| **Add-ins** | Separate programs that open as a workspace inside SolidCraft, with their own tools and panels. Each runs in its own process and can be switched off in the settings. | In the [beta](https://github.com/dudedagger42/solidcraft/releases/tag/all-in-one-beta-3), in testing |
+| **CamCraft add-in** | Milling from the open design: import the part, set stock and tool, pick a pocket, generate, verify, save the G-code. CamCraft itself does the planning and is installed separately. | In the [beta](https://github.com/dudedagger42/solidcraft/releases/tag/all-in-one-beta-3), an early trial: one pocket operation so far. **Don't run its G-code on a machine yet.** |
+| **FieldCraft, built in** | Simulation as part of SolidCraft: stress, heat, vibration and air flow on the part you have open. | In the [beta](https://github.com/dudedagger42/solidcraft/releases/tag/all-in-one-beta-3). Compared with worked examples only |
+| **PCBCraft, built in** | Circuit boards in the same program, without installing PCBCraft. | In the [beta](https://github.com/dudedagger42/solidcraft/releases/tag/all-in-one-beta-3). Its changed source isn't published yet |
 | **Fixes for SolidCraft** | STEP import, sketches, sheet metal, assemblies, saving and more. | Sent to the official project as [small pull requests](https://github.com/tangency-labs/solidcraft/pulls?q=is%3Apr+author%3Adudedagger42) |
 
 > [!WARNING]
 > **The all-in-one beta is an early, unofficial test build. Read this before you try it.**
 > It is SolidCraft with FieldCraft (simulation), PCBCraft (circuit boards) and the CamCraft add-in (milling).
-> **[Download all-in-one beta 2 for Windows](https://github.com/dudedagger42/solidcraft/releases/tag/all-in-one-beta-2)**
+> **[Download all-in-one beta 3 for Windows](https://github.com/dudedagger42/solidcraft/releases/tag/all-in-one-beta-3)**
 >
 > - **Work on copies** of your designs and boards.
 > - **Don't run its G-code on a machine**, don't order a board from it without checking it in another program,
@@ -41,12 +41,10 @@ they are ready for it.
 > - CamCraft: one part, one pocket and one end mill so far. Without CamCraft 0.34 or newer on your PC, only a demo
 >   with made-up data works.
 > - FieldCraft: compared with worked examples only, and a study isn't saved with the design.
-> - PCBCraft: it opens its board as a separate document, not inside the model you have open. Some toolbar names are
->   cut off, and part libraries from a git address don't work.
-> - The beta doesn't look for updates by itself: new ones appear on the
->   [releases page](https://github.com/dudedagger42/solidcraft/releases).
+> - PCBCraft: its board now belongs to the design you have open. A board with curves in its outline doesn't get into
+>   the 3D model yet. Some toolbar names are cut off, and part libraries from a git address don't work.
 
-The source of the beta's SolidCraft is the [`craft/release-2`](https://github.com/dudedagger42/solidcraft/tree/craft/release-2)
+The source of the beta's SolidCraft is the [`craft/release-3`](https://github.com/dudedagger42/solidcraft/tree/craft/release-3)
 branch. The `craft/preview` branch is moved onto newer SolidCraft versions from time to time, so its history changes.
 
 Found a problem in something from this fork? [Open an issue here](https://github.com/dudedagger42/solidcraft/issues).
@@ -82,7 +80,7 @@ SolidCraft has moved on a lot since: see the [official README](https://github.co
 
 **For normal use: [solidcraft.io/download](https://solidcraft.io/download).**
 
-**This fork's newest build is the [all-in-one beta 2](https://github.com/dudedagger42/solidcraft/releases/tag/all-in-one-beta-2)**, based on SolidCraft 0.78.0. Read the warning at the top first.
+**This fork's newest build is the [all-in-one beta 3](https://github.com/dudedagger42/solidcraft/releases/tag/all-in-one-beta-3)**, based on SolidCraft 0.78.0. Read the warning at the top first.
 The build before it is from November 2026 (based on SolidCraft 0.48.0) and has this fork's older airflow tools.
 
 > [!WARNING]
