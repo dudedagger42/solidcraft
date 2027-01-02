@@ -146,7 +146,7 @@ impl Uses {
             }));
         }
         let mut unnamed = Vec::new();
-        unnamed_scopes(doc, f, 0, &mut unnamed);
+        unnamed_scopes(doc, f, &mut std::collections::BTreeSet::new(), &mut unnamed);
         let texts = texts_in(&(&f.kind, &f.participants, &f.face_names, &f.edge_names, &f.edge_refs));
         Uses { features, feature_names: f.kind.referenced_feature_names(), texts, unnamed }
     }
@@ -178,25 +178,36 @@ fn names_part_of(texts: &std::collections::BTreeSet<String>, feature: u64) -> bo
 }
 
 /// Where `f` finds bodies it does not name: a cut without targets, a rounding whose edges were
-/// picked by their points alone, an extrusion to the next body, a box around everything; and where
-/// the features a Pattern or Mirror makes again do, which reach other bodies at their copies.
-fn unnamed_scopes(doc: &Document, f: &Feature, depth: usize, into: &mut Vec<Scope>) {
+/// picked by their points alone, an extrusion to the next body, a rib that runs up to the bodies
+/// around it, a box around everything. The copies a Pattern or Mirror makes of such a feature look
+/// in its component and in the Pattern's own, and can meet bodies there that it did not. `seen`:
+/// the features looked at already.
+fn unnamed_scopes(doc: &Document, f: &Feature, seen: &mut std::collections::BTreeSet<u64>, into: &mut Vec<Scope>) {
+    if !seen.insert(f.id) {
+        return;
+    }
     let everything = f.participants.iter().cloned().chain(f.kind.input_bodies()).any(|name| name == "*");
     let picks = || f.face_names.iter().chain(&f.edge_names);
     let picked_by_point = f.has_unscoped_modifier_targets() && (picks().next().is_none() || picks().any(String::is_empty));
-    let next = matches!(&f.kind, FeatureKind::Extrude { extent, .. } if extent.to_next);
-    if matches!(&f.kind, FeatureKind::BoundingSolid { bodies, body_features, .. } if bodies.is_empty() && body_features.is_empty()) || everything {
+    let looks_around = match &f.kind {
+        FeatureKind::Extrude { extent, .. } => extent.to_next,
+        FeatureKind::Rib { .. } => true,
+        FeatureKind::Pattern { faces, faces_body: None, .. } => !faces.is_empty(),
+        FeatureKind::BoundingSolid { bodies, body_features, .. } => bodies.is_empty() && body_features.is_empty(),
+        _ => false,
+    };
+    if everything {
         into.push(Scope::All);
-    } else if f.has_implicit_boolean_targets() || picked_by_point || next {
+    } else if f.has_implicit_boolean_targets() || picked_by_point || looks_around {
         into.push(Scope::Component(f.part_scope().unwrap_or(f.component)));
     }
     if matches!(f.kind, FeatureKind::Pattern { .. } | FeatureKind::Mirror { .. }) {
-        if depth >= 8 {
-            into.push(Scope::All);
-            return;
+        let before = into.len();
+        for source in f.kind.referenced_features().into_iter().filter_map(|id| doc.feature(id)) {
+            unnamed_scopes(doc, source, seen, into);
         }
-        for source in f.kind.referenced_features().into_iter().filter(|id| *id != f.id).filter_map(|id| doc.feature(id)) {
-            unnamed_scopes(doc, source, depth + 1, into);
+        if into.len() > before {
+            into.push(Scope::Component(f.component));
         }
     }
 }

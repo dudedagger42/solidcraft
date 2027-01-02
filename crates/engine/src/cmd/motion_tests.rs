@@ -7891,10 +7891,10 @@ fn a_cut_made_with_a_cable_stays_as_it_was_captured() {
 }
 
 /// The same where the later feature does not name the cable: a Thicken that cuts whatever it meets,
-/// and the mirrored copy of a cut made before there was a cable.
+/// and the mirrored copy of a cut made before there was a cable, in the top assembly or in a part.
 #[test]
 fn a_cable_cut_by_a_feature_that_names_no_body_stays_as_it_was_captured() {
-    for way in ["thicken", "mirror"] {
+    for way in ["thicken", "mirror", "mirror of a part's cut"] {
         let mut s = carriage_cable();
         slide(&mut s, 5.0);
         run(&mut s, "component.capture_position", json!({}));
@@ -7904,12 +7904,16 @@ fn a_cable_cut_by_a_feature_that_names_no_body_stays_as_it_was_captured() {
             run(&mut s, "sketch.finish", json!({}));
             run(&mut s, "surface.extrude", json!({"sketch": "S", "curves": ["l1"], "distance": 25, "body_name": "Sheet"}));
         } else {
+            if way != "mirror" {
+                run(&mut s, "component.create", json!({"name": "Plate"}));
+            }
             run(
                 &mut s,
                 "solid.box",
                 json!({"length": 10, "width": 10, "height": 10, "center": [85, 40, 25], "body_name": "Scrap", "operation": "new"}),
             );
             run(&mut s, "solid.box", json!({"length": 20, "width": 4, "height": 4, "center": [85, 40, 25], "operation": "cut", "name": "Notch"}));
+            run(&mut s, "component.activate", json!({"component": "root"}));
         }
         run(&mut s, "route.body", json!({"route": "Lead", "corner_radius": 8, "body_name": "Cable"}));
         let (whole, _) = cable_measure(&s);
