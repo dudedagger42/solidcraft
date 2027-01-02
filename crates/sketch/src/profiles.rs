@@ -2373,7 +2373,7 @@ pub fn profile_numbers_up_to_0_79(sk: &Sketch) -> Vec<usize> {
 fn numbers_now(sk: &Sketch, area: fn(&Profile) -> f64) -> Vec<usize> {
     let now = find_profiles(sk);
     // Not cached: the cache holds the islands as they are found now.
-    let then = search_listed_by(sk, MAX_EDGES, true, false, Listing { area, caps: HairlineCaps::Listed }).profiles;
+    let then = search_listed_by(sk, MAX_EDGES, true, false, Listing { area, caps: if sk.curves.is_empty() { HairlineCaps::Listed } else { HairlineCaps::LeftOut } }).profiles;
     let same = |a: &Profile, b: &Profile| a.area.to_bits() == b.area.to_bits() && a.outer_curves == b.outer_curves && a.region == b.region;
     let as_it_was: Vec<Option<usize>> = then
         .iter()
