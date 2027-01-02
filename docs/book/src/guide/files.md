@@ -158,7 +158,7 @@ call `file.export_step` with `{"pmi": true, "dry_run": true}`: it answers withou
 `file.export` takes the other STEP options of `file.export_step` too (`pmi`, `ap242_edition`, `units`,
 `structure`, `face_names`, `persistent_face_names`, `named_selections` and `check_uncertainty`) and writes
 the same file. With `writer: "cadmpeg"` it refuses them, and so do the other formats; only STL and OBJ take
-`units`, `face_names` and `named_selections`, for their own meshes.
+`units`, and ASCII STL and OBJ take `face_names` and `named_selections`, for their own meshes.
 
 A STEP or IGES file can also hold the curves of your sketches, such as a rim line or a cable path.
 Check **Sketch curves** under File › Export › CAD & 2D › STEP options or IGES options, or pass
