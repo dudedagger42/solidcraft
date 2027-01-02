@@ -3111,6 +3111,58 @@ fn a_named_plane_goes_with_the_named_body_in_the_active_placement_of_a_nested_pa
     }
 }
 
+/// A part of a 40 x 30 x 20 block, 5 mm of it under XY, and its second placement, moved by `translate` and
+/// turned by `angle` about X; the one asked for is active.
+fn block_placed_twice(translate: [f64; 3], angle: &str, second: bool) -> Session {
+    let mut s = Session::default();
+    let part = run(&mut s, "component.create", json!({"name": "Part", "grounded": false}))["component"].as_u64().unwrap();
+    run(&mut s, "solid.box", json!({"length": 40, "width": 30, "height": 20, "corner": [0, 0, -5], "body_name": "Block"}));
+    let first = s.doc.occurrences.iter().find(|o| o.component == part).unwrap().id;
+    run(&mut s, "component.activate", json!({"component": "root"}));
+    let copy = run(&mut s, "occurrence.copy", json!({"component": part, "translate": translate}))["occurrence"].as_u64().unwrap();
+    run(&mut s, "occurrence.move", json!({"occurrence": copy, "axis": [1, 0, 0], "angle": angle}));
+    let active = if second { copy } else { first };
+    run(&mut s, "component.activate", json!({"component": part, "occurrence": active, "path": [active]}));
+    s
+}
+
+/// Split Body by a named plane: `keep_name_at` is a point on the placement the plane is read in, the
+/// active one. With the second placement 3 mm higher, z = 1 there is under its XY: the lower piece,
+/// 40 x 30 x 5 mm3, stays `Block`. Read on the first placement it was over XY and the upper one did.
+#[test]
+fn the_piece_that_keeps_its_name_is_picked_in_the_placement_of_the_named_plane() {
+    for (second, at) in [(false, [20, 15, -2]), (true, [120, 15, 1])] {
+        let mut s = block_placed_twice([100.0, 0.0, 3.0], "0 deg", second);
+        run(&mut s, "solid.split_body", json!({"body": "Block", "plane": "XY", "keep_name_at": at}));
+        let st = s.model.state();
+        let kept = solidcraft_kernel::measure(&st.body("Block").unwrap().body).unwrap().volume;
+        assert!(st.bodies.len() == 2 && (kept - 6_000.0).abs() < 1e-3, "second placement active: {second}, kept {kept} mm3");
+    }
+}
+
+/// Draft with its faces by name and a named neutral plane: `pull` goes by the placement the plane is read
+/// in, the active one. The 30 mm wide wall at x = 40 stands from z = -5 to 15 and turns by 5 degrees about
+/// XY, which takes 30 tan(5) (15^2 - 5^2) / 2 mm3 away, whichever placement is active.
+#[test]
+fn a_drafts_pull_goes_by_the_placement_of_the_named_neutral_plane() {
+    use cad_geom::det::DetMath;
+    let want = 24_000.0 - 3_000.0 * 5.0_f64.to_radians().det_tan();
+    for (second, angle) in [(false, "90 deg"), (true, "90 deg"), (true, "30 deg")] {
+        let case = format!("second placement active: {second}, turned {angle}");
+        let mut s = block_placed_twice([100.0, 0.0, 0.0], angle, second);
+        let up = solidcraft_doc::apply_vector(&s.active_component_frame(), Vec3::Z);
+        // `Block` is shown by that name where it was made: the wall at x = 40.
+        let faces = run(&mut s, "model.faces", json!({"body": "Block"}))["faces"].clone();
+        let wall = faces.as_array().unwrap().iter().find(|f| (f["centroid"][0].as_f64().unwrap() - 40.0).abs() < 1e-9).unwrap()["name"].clone();
+        let draft = json!({"faces": [wall], "body": "Block", "neutral": "XY", "pull": [up.x, up.y, up.z], "angle": "5 deg"});
+        if let Err(e) = s.execute("solid.draft", &draft) {
+            panic!("{case}: {e}");
+        }
+        let volume = solidcraft_kernel::measure(&s.model.state().body("Block").unwrap().body).unwrap().volume;
+        assert!((volume - want).abs() < 1e-3, "{case}: {volume} mm3, not {want}");
+    }
+}
+
 #[test]
 fn multi_body_split_face_refuses_the_whole_feature_if_it_misses_one_body() {
     let mut s = Session::default();
