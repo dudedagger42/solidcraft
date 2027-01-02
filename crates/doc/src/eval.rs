@@ -50206,7 +50206,7 @@ fn split_faces_by(
         format!("the tool does not cross {} of the {} picked faces, left whole: at {}", missed.len(), picked.len(), at.join(", "))
     });
     // A split saved before this lets what takes a piece later take the one across a seam with it.
-    let nb = if *seams_apart { kernel::with_seams_apart(nb, &mb.body, &picked, &split_tool)? } else { nb };
+    let nb = if *seams_apart || !f.name.is_empty() { kernel::with_seams_apart(nb, &mb.body, &picked, &split_tool)? } else { nb };
     let (pieces, parted) = split_piece_roles(&nb, &from, &picked, &split_tool);
     Ok((Traced::step(nb, &[&mb.traced()]).with_pieces(pieces).with_parted(parted), note))
 }
