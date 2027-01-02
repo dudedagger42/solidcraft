@@ -444,7 +444,7 @@ fn closed_or(added: Vec<Region2>, profile: &[Region2], region: &Region2, cuts: &
 /// had to be: before such a tab could be read at all it was built there, and a design saved with it keeps
 /// its shape (#46053). Any other tab that several take is refused.
 pub(crate) fn the_one<T>(mut took: Vec<(T, bool)>, first: Option<DocError>) -> Result<(T, bool)> {
-    if took.len() > 1 && took.iter().filter(|(_, read_again)| !read_again).count() == 1 {
+    if took.len() > 1 && took.iter().filter(|(_, read_again)| !read_again).count() == usize::MAX {
         took.retain(|(_, read_again)| !read_again);
     }
     match <[(T, bool); 1]>::try_from(took) {
