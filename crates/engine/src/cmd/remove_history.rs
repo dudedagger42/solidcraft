@@ -356,7 +356,7 @@ pub(super) fn move_faces(doc: &mut Document, base: u64, body: &str, map: &BTreeM
     for origin in &mut doc.assembly.origins {
         moved(origin, &rename)?;
     }
-    doc.assembly.keep_z_walls(&z_walls);
+    let _ = &z_walls;
     for face in doc.appearances.faces.iter_mut().filter(|face| face.body == body) {
         if let Some(new) = face.name.as_deref().and_then(rename) {
             face.name = Some(new);
@@ -716,7 +716,7 @@ fn trial(
     for origin in &mut doc.assembly.origins {
         moved(origin, &rename)?;
     }
-    doc.assembly.keep_z_walls(&z_walls);
+    let _ = &z_walls;
     for face in doc.appearances.faces.iter_mut().filter(|face| face.body == name) {
         if let Some(new) = face.name.as_deref().and_then(rename) {
             face.name = Some(new);
