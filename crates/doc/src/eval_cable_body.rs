@@ -99,21 +99,40 @@ pub(super) fn tool(doc: &Document, f: &Feature, route: u64, corner_radius: Optio
 /// the cable lies ([`moved_as_it_lies`]).
 pub(super) fn laid_now(doc: &Document) -> std::collections::HashSet<u64> {
     let timeline = || doc.features.iter().take(doc.marker.unwrap_or(usize::MAX)).filter(|f| !f.suppressed);
-    let mut cables: Vec<(usize, &Feature)> = timeline().enumerate().filter(|(_, f)| matches!(f.kind, FeatureKind::CableBody { .. })).collect();
-    let Some(&(first, _)) = cables.first() else { return std::collections::HashSet::new() };
+    let made = timeline().enumerate().filter(|(_, f)| matches!(f.kind, FeatureKind::CableBody { .. }));
+    let mut cables: Vec<LaidCable> = made.map(|(made, cable)| LaidCable { made, cable, moves: Vec::new() }).collect();
+    let Some(first) = cables.first().map(|c| c.made) else { return std::collections::HashSet::new() };
     let joined = texts_in(&(&doc.assembly.joints, &doc.assembly.origins));
-    cables.retain(|(_, cable)| !names_part_of(&joined, cable.id));
+    cables.retain(|c| !names_part_of(&joined, c.cable.id));
     for (at, f) in timeline().enumerate().skip(first + 1) {
         if matches!(f.kind, FeatureKind::CableBody { .. } | FeatureKind::CapturePosition { .. } | FeatureKind::Remove { .. }) {
             continue;
         }
         let uses = Uses::of(doc, f);
-        cables.retain(|(made, cable)| *made >= at || moved_as_it_lies(f, cable) || !uses.body_of(doc, cable));
+        cables.retain_mut(|c| {
+            if c.made >= at || !uses.body_of(doc, c) {
+                return true;
+            }
+            let fits = moved_as_it_lies(f, c.cable);
+            if fits {
+                c.moves.push(f);
+            }
+            fits
+        });
         if cables.is_empty() {
             break;
         }
     }
-    cables.into_iter().map(|(_, f)| f.id).collect()
+    cables.into_iter().map(|c| c.cable.id).collect()
+}
+
+/// A Cable feature that can lie where the parts are placed now, as far as [`laid_now`] has looked.
+struct LaidCable<'a> {
+    /// Its place in the timeline.
+    made: usize,
+    cable: &'a Feature,
+    /// The Moves of its body so far: a later feature can take the cable as the body of one of them.
+    moves: Vec<&'a Feature>,
 }
 
 /// Whether `f` is a Move that fits `cable` wherever it lies: one that shifts it or turns it about a
@@ -160,11 +179,11 @@ impl Uses {
         Uses { features, feature_names: f.kind.referenced_feature_names(), texts, unnamed }
     }
 
-    /// Whether it names the body of `cable`, a face or edge of it, or can reach it unnamed.
-    fn body_of(&self, doc: &Document, cable: &Feature) -> bool {
+    /// Whether it names the cable's body, a face or edge of it, or a Move of it, or can reach it
+    /// unnamed.
+    fn body_of(&self, doc: &Document, LaidCable { cable, moves, .. }: &LaidCable) -> bool {
         let component = || cable.made_names().next().map_or(cable.component, |name| doc.body_component(name, cable.id));
-        self.features.contains(&cable.id)
-            || self.feature_names.contains(&cable.name)
+        std::iter::once(cable).chain(moves).any(|f| self.features.contains(&f.id) || self.feature_names.contains(&f.name))
             || cable.made_names().any(|name| !name.is_empty() && self.texts.contains(name))
             || names_part_of(&self.texts, cable.id)
             || self.unnamed.contains(&Scope::All)

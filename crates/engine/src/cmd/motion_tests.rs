@@ -7940,6 +7940,7 @@ fn a_body_turned_by_where_a_cable_lies_stays_as_it_was_captured() {
         p.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
         p
     };
+    let mut wrong = Vec::new();
     for (way, p, follows) in [
         ("with the cable", turn(json!(["Cable", "Clip"]), json!({"origin": [42.5, 16.5, 25], "follow_bodies": true})), false),
         ("about the cable", turn(json!(["Clip"]), json!({"about": {"face": [87, 0, 20], "body": "Cable"}})), false),
@@ -7956,10 +7957,31 @@ fn a_body_turned_by_where_a_cable_lies_stays_as_it_was_captured() {
         let (was, (_, cable)) = (clip(&s), cable_measure(&s));
         slide(&mut s, 30.0);
         let (now, (_, after)) = (clip(&s), cable_measure(&s));
-        assert!((now - was).len() < 1e-6, "{way}: the clip stays, {was:?} → {now:?}");
         let moved = (after - cable).len();
-        assert!(if follows { moved > 5.0 } else { moved < 1e-6 }, "{way}: the cable went {moved} mm");
+        let went_right = if follows { moved > 5.0 } else { moved < 1e-6 };
+        if (now - was).len() > 1e-6 || !went_right {
+            wrong.push(format!("{way}: the clip {was:?} → {now:?}, the cable went {moved} mm"));
+        }
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A cut whose tool is the Move that shifted a cable stays as it was captured too: the Move's body
+/// is the cable.
+#[test]
+fn a_cut_made_with_the_move_of_a_cable_stays_as_it_was_captured() {
+    let mut s = carriage_cable();
+    slide(&mut s, 5.0);
+    run(&mut s, "component.capture_position", json!({}));
+    run(&mut s, "route.body", json!({"route": "Lead", "corner_radius": 8, "body_name": "Cable"}));
+    run(&mut s, "solid.move", json!({"bodies": ["Cable"], "translate": [0, 7, 0], "name": "Shift"}));
+    run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 10, "center": [85, 7, 25], "body_name": "Plate", "operation": "new"}));
+    run(&mut s, "solid.combine", json!({"target": "Plate", "tool_features": ["Shift"], "operation": "cut", "keep_tools": true}));
+    let plate = |s: &Session| crate::kernel::measure(&s.model.state().body("Plate").unwrap().body).unwrap().volume;
+    let cut = plate(&s);
+    assert!(cut < 900.0, "the cable cuts the plate: {cut}");
+    slide(&mut s, 30.0);
+    assert!((plate(&s) - cut).abs() < 1e-6, "the cut stays: {cut} → {}", plate(&s));
 }
 
 /// A joint drive rebuilds only the cables whose anchors it moves: a cable across the hinge made
