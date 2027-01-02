@@ -984,25 +984,23 @@ impl Session {
         self.visibility.opacity = opacity.into();
     }
 
-    /// Where component `component`'s first placement is shown: the design's own
-    /// ([`solidcraft_doc::Document::component_transform`]) with a joint drag's shown frame over it
-    /// ([`Session::drag_moves`]), so what is drawn in the component's frame (its construction
-    /// geometry) follows the part while it is dragged. While the active configuration suppresses
-    /// that placement, the first one placed now
-    /// ([`solidcraft_doc::Document::first_placed_path`]): the world has the component's
-    /// construction geometry there, and a feature that reads it finds it there.
+    /// Where component `component`'s first placement is shown, as [`Session::world_state`] has its
+    /// bodies: with the moves not captured yet, an exploded view, a joint drag's frame and the poses
+    /// of a linked subassembly's parts ([`Session::shown_occurrence_placement`]). So what is drawn
+    /// and measured in the component's frame (its construction geometry) stays with the part
+    /// (#46890). While the active configuration suppresses that placement, the first one placed now
+    /// ([`solidcraft_doc::Document::first_placed_path`]). Only for showing and measuring: a design
+    /// must not take an exploded view's place from here.
     pub fn shown_component_transform(&self, component: u64) -> Mat {
-        let moves = self.drag_moves();
         let path = self.doc.first_placed_path(component);
-        if moves.is_empty() && path == self.doc.first_path(component) {
+        if path.is_empty() {
             return self.doc.component_transform(component);
         }
-        let mut world = IDENTITY;
-        for id in path {
-            let Some(o) = self.doc.occurrences.iter().find(|o| o.id == id) else { return self.doc.component_transform(component) };
-            world = mat_mul(&world, moves.get(&id).unwrap_or(&o.transform));
+        match self.shown_occurrence_placement(&path) {
+            Ok(placement) => placement.world,
+            // The active configuration places it nowhere.
+            Err(_) => self.shown_document().component_transform(component),
         }
-        world
     }
 
     /// [`Session::occurrence_placement`] as the view shows it: with a joint drag's shown frame

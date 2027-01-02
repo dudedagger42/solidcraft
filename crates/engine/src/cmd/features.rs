@@ -7209,10 +7209,15 @@ fn named_axis_line(
     }
     // Found once by its id or name, and kept by its id (#28953).
     if let Some(axis) = construction_axis(s, a, cmd)? {
-        let (_, _, origin, dir) = crate::view::construction_axes(s)
-            .into_iter()
-            .find(|(id, ..)| *id == axis.id)
-            .ok_or_else(|| bad(cmd, format!("construction axis `{a}` has no geometry: fix its definition first")))?;
+        // The feature made follows the axis by its id. The line kept beside it is where the feature
+        // finds the axis: in the part being edited, which stands at its shown frame, or where the
+        // design has the axis's own part, never where an exploded view shows that (#46890).
+        let frame = if axis.component == s.active_component { s.active_component_frame() } else { s.doc.component_transform(axis.component) };
+        let state = s.model.state();
+        let built = state.construct.iter().find(|c| c.feature == axis.id).filter(|_| !axis.suppressed).map(|c| c.geom.placed(&frame));
+        let Some(solidcraft_doc::construct::ConstructGeom::Axis { origin, dir }) = built else {
+            return Err(bad(cmd, format!("construction axis `{a}` has no geometry: fix its definition first")));
+        };
         return Ok((origin, dir, None, Some(axis.id.into())));
     }
     if let Some(datum) = crate::origins::datum(a).filter(|d| matches!(d.item, DatumItem::X | DatumItem::Y | DatumItem::Z)) {

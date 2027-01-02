@@ -9842,3 +9842,125 @@ fn a_guide_on_a_sharp_corner_is_virtual_not_a_clearance_check() {
         assert_eq!(part["result"], if rounded { "no_overlap" } else { "overlap" }, "{checked}");
     }
 }
+
+/// A case and a lid in a holder, all components of their own, with a plane 19 mm above the lid's top, a
+/// point on its lower corner and an axis on its lower edge. The lid stands moved and turned in the design.
+fn lid_with_datums() -> Session {
+    let mut s = Session::default();
+    run(&mut s, "component.create", json!({"name": "Case"}));
+    run(&mut s, "solid.box", json!({"length": 44, "width": 28, "height": 18, "body_name": "CaseB"}));
+    run(&mut s, "component.activate", json!({"component": "root"}));
+    run(&mut s, "component.create", json!({"name": "Holder", "grounded": false}));
+    run(&mut s, "component.create", json!({"name": "Lid", "grounded": false}));
+    run(&mut s, "solid.box", json!({"corner": [0, 0, 20], "length": 44, "width": 28, "height": 6, "body_name": "LidB"}));
+    run(&mut s, "construct.plane.offset", json!({"base": "XY", "offset": 45, "name": "Mid"}));
+    run(&mut s, "construct.point.vertex", json!({"point": {"vertex": [0, 0, 20]}, "name": "Dot"}));
+    run(&mut s, "construct.axis.edge", json!({"edge": {"edge": [22, 0, 20]}, "name": "Line"}));
+    run(&mut s, "solid.cylinder", json!({"diameter": 4, "height": 10, "base": [22, 20, 26], "operation": "new", "body_name": "Pin"}));
+    run(&mut s, "component.activate", json!({"component": "root"}));
+    s
+}
+
+/// The frame the world shows the lid at, from its body.
+fn lid_frame(s: &Session) -> solidcraft_doc::Mat {
+    let lid = s.doc.find_component("Lid").unwrap();
+    s.placed_document().component_transform(lid)
+}
+
+/// The lid's plane, point and axis keep their distances to its top, and stand where the world model has
+/// them, which Section Analysis cuts by.
+fn assert_datums_on_the_lid(s: &mut Session, label: &str) {
+    let m = lid_frame(s);
+    let top = solidcraft_doc::apply_point(&m, Vec3::new(40.0, 5.0, 26.0));
+    let world = s.world_state().unwrap();
+    let inside = world.body("LidB").unwrap().body.classify_point(solidcraft_doc::apply_point(&m, Vec3::new(40.0, 5.0, 23.0)));
+    assert!(inside.is_ok_and(|c| c == solidcraft_kernel::PointClass::Inside), "{label}: the lid stands there");
+    for (kind, name, want) in [("plane", "Mid", 19.0), ("construction_point", "Dot", 6.0), ("axis", "Line", 6.0)] {
+        let items = json!([{"type": kind, "name": name}, {"type": "face", "body": "LidB", "point": [top.x, top.y, top.z]}]);
+        let got = run(s, "inspect.measure", json!({"items": items}))["distance_mm"].as_f64().unwrap_or(f64::NAN);
+        assert!((got - want).abs() < 1e-6, "{label}: {name} {got} mm from the lid's top, not {want}");
+    }
+    let near = |a: Vec3, b: Vec3| (a - b).length() < 1e-9;
+    let planes = crate::view::construction_planes(s);
+    let points = crate::view::construction_points(s);
+    let axes = crate::view::construction_axes(s);
+    for c in &world.construct {
+        use solidcraft_doc::construct::ConstructGeom::{Axis, Plane, Point};
+        let same = match &c.geom {
+            Plane(p) => planes.iter().any(|(id, _, q)| *id == c.feature && near(p.origin, q.origin) && near(p.normal(), q.normal())),
+            Point(p) => points.iter().any(|(id, _, q)| *id == c.feature && near(*p, *q)),
+            Axis { origin, dir } => axes.iter().any(|(id, _, o, d)| *id == c.feature && near(*origin, *o) && near(*dir, *d)),
+        };
+        assert!(same, "{label}: {} is not where the world has it", c.name);
+    }
+}
+
+/// #46890: a part's construction planes, axes and points are shown and measured where the part is shown:
+/// as built, captured, moved and moved again without capture, with the component it is in, and in an
+/// exploded view.
+#[test]
+fn construction_geometry_stays_with_its_part_where_that_is_shown() {
+    let mut s = lid_with_datums();
+    assert_datums_on_the_lid(&mut s, "as built");
+    run(&mut s, "explode.create", json!({"name": "Apart", "moves": [{"occurrence": "Lid:1", "translate": [0, 0, 70]}]}));
+    run(&mut s, "occurrence.move", json!({"occurrence": "Lid:1", "translate": [0, 0, 15], "angle": 30, "axis": [0, 0, 1]}));
+    assert_datums_on_the_lid(&mut s, "moved and captured");
+    let captured = lid_frame(&s);
+    run(&mut s, "explode.show", json!({"view": "Apart"}));
+    assert!((lid_frame(&s)[3][2] - captured[3][2] - 70.0).abs() < 1e-9, "the view lifts the lid");
+    assert_datums_on_the_lid(&mut s, "in the exploded view");
+    run(&mut s, "explode.show", json!({"view": null}));
+    assert_datums_on_the_lid(&mut s, "the view left");
+    for turn in [20, 35] {
+        run(&mut s, "occurrence.move", json!({"occurrence": "Lid:1", "translate": [5, 0, 8], "angle": turn, "axis": [1, 0, 0], "capture": false}));
+        assert_datums_on_the_lid(&mut s, "moved, not captured");
+    }
+    assert_ne!(lid_frame(&s), captured);
+    run(&mut s, "occurrence.move", json!({"occurrence": "Holder:1", "translate": [0, 50, 0], "capture": false}));
+    assert_datums_on_the_lid(&mut s, "the component it is in moved too");
+    run(&mut s, "component.revert_position", json!({}));
+    assert_eq!(lid_frame(&s), captured);
+    assert_datums_on_the_lid(&mut s, "reverted");
+}
+
+/// #46890: what is made about a part's construction axis while the part is shown elsewhere keeps the
+/// place the design has: the line stored beside the axis is the one in the part, or where the design
+/// has the part for a pattern outside it, and the copies are those made with the part in its place.
+#[test]
+fn a_pattern_about_a_shown_away_parts_axis_keeps_the_designs_place() {
+    for shown in ["as built", "moved", "exploded"] {
+        for (inside, body, from) in [(true, "Pin", [0.0, 0.0, 20.0]), (false, "CaseB", [0.0, 0.0, 20.0])] {
+            let mut s = lid_with_datums();
+            match shown {
+                "moved" => {
+                    run(&mut s, "occurrence.move", json!({"occurrence": "Lid:1", "translate": [0, 0, 15], "capture": false}));
+                }
+                "exploded" => {
+                    run(&mut s, "explode.create", json!({"name": "Apart", "moves": [{"occurrence": "Lid:1", "translate": [0, 0, 70]}]}));
+                    run(&mut s, "explode.show", json!({"view": "Apart"}));
+                }
+                _ => {}
+            }
+            if inside {
+                run(&mut s, "component.activate", json!({"component": "Lid"}));
+            }
+            let made = run(&mut s, "solid.pattern.circular", json!({"bodies": [body], "axis": "Line", "count": 2, "angle": "90 deg"}));
+            let id = made["feature"].as_u64().unwrap();
+            let solidcraft_doc::FeatureKind::Pattern { pattern: solidcraft_doc::PatternKind::Circular { origin, axis_feature, .. }, .. } =
+                &s.doc.feature(id).unwrap().kind
+            else {
+                panic!("{shown}: no circular pattern")
+            };
+            assert!(axis_feature.is_some(), "{shown}: it follows the axis");
+            let stored = origin.each_ref().map(|e| e.trim().trim_end_matches("mm").trim().parse::<f64>().unwrap());
+            assert!(stored.iter().zip(from).all(|(a, b)| (a - b).abs() < 1e-9), "{shown}, in the lid: {inside}: {stored:?}");
+            run(&mut s, "explode.show", json!({"view": null}));
+            run(&mut s, "component.revert_position", json!({}));
+            let copy = made["created_bodies"][0].as_str().unwrap();
+            let low = run(&mut s, "inspect.measure", json!({"bodies": [copy]}))["bodies"][0]["bbox"]["min"][2].as_f64().unwrap();
+            // A quarter turn about the line at y 0, z 20: the pin lies from z 38, the case from z 20.
+            let want = if inside { 38.0 } else { 20.0 };
+            assert!((low - want).abs() < 1e-6, "{shown}, in the lid: {inside}: the copy starts at z {low}");
+        }
+    }
+}
