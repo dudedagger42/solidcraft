@@ -219,6 +219,15 @@ pub fn complex_measures(text: &str) -> bool {
     false
 }
 
+/// Whether STEP text can hold a `SURFACE_OF_REVOLUTION`, whose profile's side imports chose otherwise
+/// before #46765. Takes the name as [`complex_measures`] does, and never misses one either. Text
+/// without any reads the same either way.
+pub fn turned_profiles(text: &str) -> bool {
+    text.as_bytes()
+        .split(|b| !(b.is_ascii_alphanumeric() || *b == b'_'))
+        .any(|name| name.eq_ignore_ascii_case(b"SURFACE_OF_REVOLUTION") || name.eq_ignore_ascii_case(b"SROFRV"))
+}
+
 /// Whether an entity name, in either case, is a `..._MEASURE_WITH_UNIT` or the short name of one.
 fn is_measure_with_unit(name: &[u8]) -> bool {
     const LONG: &[u8] = b"MEASURE_WITH_UNIT";
@@ -647,6 +656,21 @@ mod endsec_comment_tests {
             "#6=(A()ECM0(ELECTRIC_CHARGE_MEASURE(1.),#5));",
         ] {
             assert!(complex_measures(complex), "{complex}");
+        }
+    }
+
+    #[test]
+    fn a_turned_profile_is_found() {
+        for with in [
+            "#9=SURFACE_OF_REVOLUTION('',#5,#8);",
+            "#9 = surface_of_revolution ('',#5,#8);",
+            "#9=SROFRV('',#5,#8);",
+            "#9=(SURFACE()SURFACE_OF_REVOLUTION(#8))",
+        ] {
+            assert!(turned_profiles(with), "{with}");
+        }
+        for without in ["", "#9=TOROIDAL_SURFACE('',#5,20.,5.);", "#9=MY_SURFACE_OF_REVOLUTION('',#5,#8);"] {
+            assert!(!turned_profiles(without), "{without}");
         }
     }
 }

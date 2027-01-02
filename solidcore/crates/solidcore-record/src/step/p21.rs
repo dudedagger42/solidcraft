@@ -325,6 +325,11 @@ pub struct Exchange {
     /// so then has no size and reads as 1 mm. For the parts of a design saved with that reading,
     /// which keep their size. [`parse`] leaves it off.
     pub first_record_factors: bool,
+    /// Geometry takes a circle or an ellipse turned about a line through its middle on the side of
+    /// the line a point of the face is nearer to, as it did before #46765, instead of on the side the
+    /// file gives: both are as near, so rounding picks. For the parts of a design saved with that
+    /// reading, which keep their shape. [`parse`] leaves it off.
+    pub turned_conics_by_nearness: bool,
     /// Ids defined more than once (the first definition is kept).
     pub duplicates: Vec<u64>,
     /// Length of the text this exchange was parsed from, in bytes, counted before a leading

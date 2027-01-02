@@ -37,11 +37,14 @@ pub struct StepReadMode {
     /// holds its value, rather than from its first record as before #33773, when an inch written so
     /// came in as 1 mm.
     pub complex_unit_factors: bool,
+    /// A circle or ellipse turned about a line through its middle is on the side of the line the file
+    /// gives, rather than on the one rounding picks as before #46765.
+    pub turned_conics_on_written_side: bool,
 }
 
 impl Default for StepReadMode {
     fn default() -> Self {
-        Self { closed_surface_models: true, complex_unit_factors: true }
+        Self { closed_surface_models: true, complex_unit_factors: true, turned_conics_on_written_side: true }
     }
 }
 

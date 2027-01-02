@@ -8420,6 +8420,12 @@ pub struct Feature {
     /// hand since is not scaled twice.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub complex_unit_factors: bool,
+    /// Take a circle or ellipse that an `Import` feature's STEP text turns about a line through its
+    /// middle on the side of the line the text gives (`format/pending/import-turned-conics-on-written-side.rs`,
+    /// #46765). Set on new STEP imports; absent (`false`) in designs saved before it, whose parts keep
+    /// the shape they were read with, a wrong one too: later features stand on it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub turned_conics_on_written_side: bool,
     /// This body Pattern reads its stored `body_names` in the order it makes its copies, as builds
     /// before #12114 read them, instead of by source and copy number. Set on the Patterns of
     /// several bodies in designs saved before then, whose stored names mean that order. The
@@ -8660,7 +8666,11 @@ impl Feature {
 
     /// How an `Import` feature reads its STEP text: as it did when it was made.
     pub fn step_read_mode(&self) -> solidcraft_kernel::StepReadMode {
-        solidcraft_kernel::StepReadMode { closed_surface_models: self.closed_surface_models, complex_unit_factors: self.complex_unit_factors }
+        solidcraft_kernel::StepReadMode {
+            closed_surface_models: self.closed_surface_models,
+            complex_unit_factors: self.complex_unit_factors,
+            turned_conics_on_written_side: self.turned_conics_on_written_side,
+        }
     }
 
     /// Where in `body_names` the names of the first `count` bodies the feature builds are kept,
@@ -12519,6 +12529,7 @@ impl Document {
             geometry_face_names: false,
             closed_surface_models: reads_step,
             complex_unit_factors: reads_step,
+            turned_conics_on_written_side: reads_step,
             pattern_names_in_order: false,
             pattern_names_by_place: false,
             names_by_pick: false,

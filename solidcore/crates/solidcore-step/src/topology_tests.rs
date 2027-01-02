@@ -8712,6 +8712,12 @@ enum Meridian {
 /// rim alone, which starts at the angle `start`. Returns the solid and its exact volume: what
 /// reaches in is a cap of a fifth of the half axis, 20 · 20 · `long` · π 0.2² (3 − 0.2) / 3.
 fn block_at_turned_conic(long: f64, meridian: Meridian, fused: bool, start: f64) -> (Solid, f64) {
+    let (ex, exact) = block_at_turned_conic_file(long, meridian, fused, start);
+    (one_solid_with(&ex, &KernelTrims), exact)
+}
+
+/// The file of [`block_at_turned_conic`], and the solid's exact volume.
+fn block_at_turned_conic_file(long: f64, meridian: Meridian, fused: bool, start: f64) -> (p21::Exchange, f64) {
     let mut w = W::default();
     let x = [1.0, 0.0, 0.0];
     // The cut, 0.6 of the half axes, counter-clockwise about +z.
@@ -8758,7 +8764,7 @@ fn block_at_turned_conic(long: f64, meridian: Meridian, fused: bool, start: f64)
     let solid = w.add(format!("MANIFOLD_SOLID_BREP('block',#{shell})"));
     let body = 400.0 * long * PI;
     let less = 32.0 * 44.0 * 10.0 - body * 0.04 * 2.8 / 3.0;
-    (one_solid_with(&w.file(&[solid]), &KernelTrims), if fused { less + 4.0 / 3.0 * body } else { less })
+    (w.file(&[solid]), if fused { less + 4.0 / 3.0 * body } else { less })
 }
 
 /// #46765: a circle or an ellipse turned about a line through its middle covers the surface twice,
@@ -8788,6 +8794,75 @@ fn a_profile_on_both_sides_of_its_axis_is_turned_on_the_side_it_is_written_on() 
                 if (volume - exact).abs() > 1e-5 * exact || s.notes.iter().any(|n| n.contains("outside of their loops")) != fused {
                     wrong.push(format!("{long} {meridian:?} fused {fused} from {start}: {volume:.2}, {exact:.2} expected"));
                 }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
+}
+
+/// #46765: a design saved before reads its text by the nearer side still, so each of its parts keeps
+/// the shape it had, the wrong ones too: by the old reading some of these starts give the rest of the
+/// body, by the new one none.
+#[test]
+fn a_saved_designs_turned_conic_keeps_the_side_it_was_read_on() {
+    let (mut kept_wrong, mut wrong) = (0, 0);
+    for start in [0.19, 0.42, 0.54, 0.77, 1.0, 2.2] {
+        let (ex, exact) = block_at_turned_conic_file(30.0, Meridian::Whole, false, start);
+        let off = |ex: &p21::Exchange| (volume_of(&one_solid_with(ex, &KernelTrims)) - exact).abs() > 1e-5 * exact;
+        wrong += usize::from(off(&ex));
+        kept_wrong += usize::from(off(&p21::Exchange { turned_conics_by_nearness: true, ..ex }));
+    }
+    assert!(wrong == 0 && kept_wrong > 0, "{wrong} wrong anew, {kept_wrong} by the old reading");
+}
+
+/// #46765: a vessel, a cylinder of radius 500 and height 1000 on a flat bottom, under a head that is
+/// half an ellipsoid 250 high, its ellipse a hair beside the axis (`beside`, as a sketch's solver
+/// leaves it). The rim then tells the head's half from the other one, the ellipse whole or trimmed to
+/// a whole turn, whichever half its parameter starts on: the head stands out of the vessel.
+#[test]
+fn a_whole_ellipse_a_hair_beside_its_axis_is_turned_on_the_side_its_rim_is_on() {
+    let mut wrong = Vec::new();
+    for beside in [1e-6, 1e-5, 1e-4] {
+        for (far, trimmed) in [(false, false), (false, true), (true, false), (true, true)] {
+            let mut w = W::default();
+            let (r, up, x) = (500.0 + beside, [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+            let ring = |w: &mut W, z: f64| {
+                let (v, place) = (w.vertex([r, 0.0, z]), w.axis([0.0, 0.0, z], up, x));
+                let circle = w.add(format!("CIRCLE('',#{place},{})", real(r)));
+                w.add(format!("EDGE_CURVE('',#{v},#{v},#{circle},.T.)"))
+            };
+            let (top, bottom) = (ring(&mut w, 0.0), ring(&mut w, -1000.0));
+            let rim = |w: &mut W, edge: u64, along: bool, outer: bool| {
+                let u = w.oe(edge, along);
+                w.bound(&[u], outer, true)
+            };
+            let place = w.axis([0.0; 3], up, x);
+            let wall = w.add(format!("CYLINDRICAL_SURFACE('',#{place},{})", real(r)));
+            let bounds = [rim(&mut w, bottom, true, true), rim(&mut w, top, false, false)];
+            let wall = w.face(&bounds, wall, true);
+            let place = w.axis([0.0, 0.0, -1000.0], up, x);
+            let floor = w.add(format!("PLANE('',#{place})"));
+            let bounds = [rim(&mut w, bottom, false, true)];
+            let floor = w.face(&bounds, floor, false);
+            // The ellipse's parameter starts on the head's half, or (`far`) on the other one, and runs
+            // to the top from there: on the far one the head's turned normal points in.
+            let side = if far { -1.0 } else { 1.0 };
+            let place = w.axis([beside, 0.0, 0.0], [0.0, -side, 0.0], [side, 0.0, 0.0]);
+            let mut ellipse = w.add(format!("ELLIPSE('',#{place},500.,250.)"));
+            if trimmed {
+                ellipse = w.add(format!("TRIMMED_CURVE('',#{ellipse},(PARAMETER_VALUE(0.)),(PARAMETER_VALUE({})),.T.,.PARAMETER.)", real(2.0 * PI)));
+            }
+            let (o, along) = (w.pt([0.0; 3]), w.dir(up));
+            let axis = w.add(format!("AXIS1_PLACEMENT('',#{o},#{along})"));
+            let head = w.add(format!("SURFACE_OF_REVOLUTION('',#{ellipse},#{axis})"));
+            let bounds = [rim(&mut w, top, true, true)];
+            let head = w.face(&bounds, head, !far);
+            let shell = closed_shell(&mut w, &[wall, floor, head]);
+            let solid = w.add(format!("MANIFOLD_SOLID_BREP('vessel',#{shell})"));
+            let volume = volume_of(&one_solid_with(&w.file_with_uncertainty(&[solid], 1e-3), &KernelTrims));
+            let exact = PI * 500.0 * 500.0 * (1000.0 + 2.0 / 3.0 * 250.0);
+            if (volume - exact).abs() > 1e-5 * exact {
+                wrong.push(format!("{beside} beside, far {far}, trimmed {trimmed}: {volume:.0}, {exact:.0} expected"));
             }
         }
     }

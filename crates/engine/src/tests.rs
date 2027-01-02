@@ -7946,6 +7946,7 @@ mod imported_bent_seam_saved;
 mod imported_face_with_branched_slit_saved;
 mod imported_roof_tiny_ridge_saved;
 mod imported_strips_on_two_rounds_saved;
+mod imported_turned_ellipse_saved;
 mod join_beside_chamfered_bore;
 mod join_copies_saved;
 mod join_cylinder_sliver_saved;

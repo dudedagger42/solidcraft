@@ -349,8 +349,11 @@ fn is_closed(c: &Curve) -> bool {
 
 /// SURFACE_OF_REVOLUTION: the profile turned about the axis, u the angle and v the profile's
 /// parameter (`forward: false`), so the natural normal is ∂S/∂angle × ∂S/∂profile, STEP's.
-fn revolution(profile: &Curve, axis: &Axis1, ext: &Extent, tol: f64) -> R<BSurface> {
-    revolution_of(profile, axis, ext, side_of_two(profile, axis, tol), None)
+/// `by_nearness` takes a profile that is its own mirror image in the axis on the side a point of
+/// the face is nearer to ([`crate::p21::Exchange::turned_conics_by_nearness`]).
+fn revolution(profile: &Curve, axis: &Axis1, ext: &Extent, tol: f64, by_nearness: bool) -> R<BSurface> {
+    let side = if by_nearness { None } else { side_of_two(profile, axis, ext, tol) };
+    revolution_of(profile, axis, ext, side, None)
 }
 
 /// [`revolution`] of a profile whose distance from the axis is known: `tube` is a torus's
@@ -478,13 +481,15 @@ fn torus_revolved(position: &Placement, major: f64, minor: f64, ext: &Extent) ->
 /// out on one side and in on the other. A point of the face is on both sides, and the nearer one is
 /// only rounding, which turned some faces over into the rest of their surface (#46765).
 ///
-/// A profile trimmed to one side is on that side. For a whole one the file doesn't say: it is taken
-/// on the side of its point farthest from the axis among [`PROBES`]. That is the side of its
+/// A profile trimmed to one side is on that side. A whole one a hair beside the axis is on the side
+/// the face's points are on, where they tell the two apart ([`told_apart`]). For one on the axis the
+/// file doesn't say: it is taken on the side of its point farthest from the axis among [`PROBES`]. That is the side of its
 /// parameter 0 where its first half axis is square to the axis, and the half from π to 2π where that
 /// lies along it. A profile trimmed against its direction (sense `.F.`) has its normal the other way
 /// round, which is what the same surface has on the other side: it is taken there.
-/// `None` for any other profile, and for one trimmed to parts of both sides.
-fn side_of_two(profile: &Curve, axis: &Axis1, tol: f64) -> Option<Vec3> {
+/// `None` for any other profile, for one trimmed to parts of both sides, and for a whole one whose
+/// side the face's points tell.
+fn side_of_two(profile: &Curve, axis: &Axis1, ext: &Extent, tol: f64) -> Option<Vec3> {
     let (c, trims) = match profile {
         Curve::Trimmed { basis, trim_1, trim_2, sense, .. } => (&**basis, Some((trim_1, trim_2, *sense))),
         c => (c, None),
@@ -500,7 +505,7 @@ fn side_of_two(profile: &Curve, axis: &Axis1, tol: f64) -> Option<Vec3> {
         Some(d - k * d.dot(k))
     };
     // Capped, so that a coarse file tolerance takes no circle beside the axis for one on it: closely
-    // for a whole one, where the face's points do tell the sides apart as soon as it is beside it.
+    // for a whole one, which has nothing but the face's points to say its side.
     let limit = tol.min(least * if trims.is_some() { 1e-3 } else { 1e-6 });
     for i in 0..8_u8 {
         let t = 0.3 + f64::from(i) * 0.25 * PI;
@@ -539,8 +544,34 @@ fn side_of_two(profile: &Curve, axis: &Axis1, tol: f64) -> Option<Vec3> {
             best = r;
         }
     }
+    let side = best.normalized()?;
+    if told_apart(c, o, k, side, &ext.points) {
+        return None;
+    }
     let against = trims.is_some_and(|(_, _, sense)| !sense);
-    best.normalized().map(|side| if against { side * -1.0 } else { side })
+    Some(if against { side * -1.0 } else { side })
+}
+
+/// Whether `points` of a face, turned about the axis through `o` along the unit `k` into the plane
+/// of the conic `c`, lie clearly nearer to it on `side` of the axis or on the other one: by more
+/// than the rounding of their coordinates, and by enough that the axis and the points are not
+/// themselves as far off as the two sides are apart.
+fn told_apart(c: &Curve, o: Vec3, k: Vec3, side: Vec3, points: &[Vec3]) -> bool {
+    let (mut here, mut there, mut rounding) = (0.0, 0.0, 0.0);
+    for &q in points {
+        let d = q - o;
+        let (h, r) = (d.dot(k), (d - k * d.dot(k)).len());
+        let off = |r: f64| {
+            let at = o + k * h + side * r;
+            Some(v3(c.point(planar_param(c, at)?)?).dist(at))
+        };
+        let (Some(a), Some(b)) = (off(r), off(-r)) else { continue };
+        here += a;
+        there += b;
+        rounding += 64.0 * f64::EPSILON * (o.len() + q.len() + d.len());
+    }
+    let (near, far) = if here < there { (here, there) } else { (there, here) };
+    far > 4.0 * near + rounding
 }
 
 /// The arc of a circle or ellipse profile on the positive side of the plane through the axis
@@ -1573,9 +1604,15 @@ fn spline_offset(s: &BSurface, d: f64, tol: f64, ext: &Extent, trim_uv: Option<[
 /// `cone_simplification` is set: a file read from STEP sets it, a record read back does not
 /// (#33823).
 pub(super) fn map_surface(s: &Surface, ext: &Extent, tol: f64, cone_simplification: bool) -> R<(BSurface, bool)> {
+    map_surface_read(s, ext, tol, cone_simplification, false)
+}
+
+/// [`map_surface`], with a circle or ellipse turned about a line through its middle taken `by_nearness`
+/// where the file is read so ([`revolution`]).
+pub(super) fn map_surface_read(s: &Surface, ext: &Extent, tol: f64, cone_simplification: bool, by_nearness: bool) -> R<(BSurface, bool)> {
     let mut reversed = false;
     // The face's own surface: nothing composes on top of it, so a cone may simplify here.
-    let s = map_surface_in(s, ext, tol, 0, &mut reversed, true, false, cone_simplification, None)?;
+    let s = map_surface_in(s, ext, tol, 0, &mut reversed, true, false, cone_simplification, by_nearness, None)?;
     Ok((s, reversed))
 }
 
@@ -1782,6 +1819,7 @@ fn map_surface_in(
     recognise_bspline: bool,
     composed: bool,
     cone_simplification: bool,
+    by_nearness: bool,
     trim_uv: Option<[f64; 4]>,
 ) -> R<BSurface> {
     if depth > MAX_NESTING {
@@ -1835,11 +1873,11 @@ fn map_surface_in(
         }
         Surface::RectangularTrimmed { basis, u1, u2, v1, v2, u_sense, v_sense } => {
             let next_trim = intersect_uv_box(trim_uv, [*u1, *u2, *v1, *v2]);
-            let b = map_surface_in(basis, ext, tol, depth + 1, reversed, recognise_bspline, composed, cone_simplification, next_trim)?;
+            let b = map_surface_in(basis, ext, tol, depth + 1, reversed, recognise_bspline, composed, cone_simplification, by_nearness, next_trim)?;
             *reversed ^= *u_sense != *v_sense;
             b
         }
-        Surface::Revolution { profile, axis } => revolution(profile, axis, ext, tol)?,
+        Surface::Revolution { profile, axis } => revolution(profile, axis, ext, tol, by_nearness)?,
         Surface::Extrusion { profile, direction, magnitude } => extrusion(profile, *direction, *magnitude, ext, tol)?,
         Surface::Offset { basis, distance, .. } => {
             // Along STEP's normal: the record's, or its opposite. If a rational B-spline basis
@@ -1848,10 +1886,10 @@ fn map_surface_in(
             // The basis is mapped composed: whatever it simplifies to, this offset composes on it.
             let offset_trim = bspline_trim_uv(basis, trim_uv);
             let mut rev = *reversed;
-            let b = map_surface_in(basis, ext, tol, depth + 1, &mut rev, recognise_bspline, true, cone_simplification, trim_uv)?;
+            let b = map_surface_in(basis, ext, tol, depth + 1, &mut rev, recognise_bspline, true, cone_simplification, by_nearness, trim_uv)?;
             let d = if rev { -*distance } else { *distance };
             if recognise_bspline && d != 0.0 && matches!(b, BSurface::PlacedRevolution { .. }) {
-                let raw = map_surface_in(basis, ext, tol, depth + 1, reversed, false, true, cone_simplification, trim_uv)?;
+                let raw = map_surface_in(basis, ext, tol, depth + 1, reversed, false, true, cone_simplification, by_nearness, trim_uv)?;
                 offset(raw, if *reversed { -*distance } else { *distance }, tol, ext, offset_trim, composed)?
             } else {
                 *reversed = rev;

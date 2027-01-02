@@ -353,6 +353,11 @@ struct StepImportMode {
     /// ([`solidcraft_doc::Feature::complex_unit_factors`]): opening the design keeps the part's size.
     #[serde(default)]
     first_record_units: bool,
+    /// A turned circle or ellipse is taken on the side the import was saved with before #46765
+    /// ([`solidcraft_doc::Feature::turned_conics_on_written_side`]): the part keeps its shape, also
+    /// after Update Links.
+    #[serde(default)]
+    turned_conics_by_nearness: bool,
 }
 
 /// Whether Update Links gives the STEP import of `link` another size or shape though its file is the
@@ -385,7 +390,8 @@ fn step_import_mode(doc: &Document, comp: u64, link: &DesignLink) -> StepImportM
         _ => (None, false),
     };
     let first_record_units = !cadmpeg && doc.feature(link.feature).is_some_and(|f| !f.complex_unit_factors);
-    StepImportMode { flat_skip, flat_names, body_index, cadmpeg, first_record_units }
+    let turned_conics_by_nearness = !cadmpeg && doc.feature(link.feature).is_some_and(|f| !f.turned_conics_on_written_side);
+    StepImportMode { flat_skip, flat_names, body_index, cadmpeg, first_record_units, turned_conics_by_nearness }
 }
 
 /// `design`, the copy of `doc` a save writes, without the bodies of its linked designs and
@@ -2920,7 +2926,11 @@ fn source_bodies(
     // Only some files read otherwise: the rest share one kept read.
     let first_record_units = mode.first_record_units && solidcraft_geom::step_text::complex_measures(&String::from_utf8_lossy(bytes));
     let mode = StepImportMode { first_record_units, ..mode };
-    let read_mode = solidcraft_kernel::StepReadMode { complex_unit_factors: !first_record_units, ..Default::default() };
+    let read_mode = solidcraft_kernel::StepReadMode {
+        complex_unit_factors: !first_record_units,
+        turned_conics_on_written_side: !mode.turned_conics_by_nearness,
+        ..Default::default()
+    };
     let parsed_names = solidcraft_io::StepNames::parse(names).ok_or_else(|| EngineError::Other("invalid linked STEP naming policy".into()))?;
     let shown = file.to_string_lossy();
     let reader = if mode.cadmpeg { solidcraft_io::StepReader::Cadmpeg } else { solidcraft_io::StepReader::SolidCraft };
