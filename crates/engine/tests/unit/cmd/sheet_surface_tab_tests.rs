@@ -720,8 +720,8 @@ fn round_ended_wall(s: &mut Session, off: f64, both: bool, up: bool) {
 }
 
 /// A tab on a round end builds though the end's arc stops a hair off its tangent points (#46053):
-/// the outline of what the tab adds is then left open by that hair, and is closed for the checks of
-/// where it lies. It adds [`ear_area`] by 1 mm. With the second profile,
+/// the joined outline less the panel's is then left open by that hair, and the checks of where the tab
+/// lies take its profile less the panel instead. It adds [`ear_area`] by 1 mm. With the second profile,
 /// beside A's bend and so near its metal: 1.5 · 10.9 past A's end at x = 0.5, less the 1 mm wide
 /// relief from z = -1.5 to its top at 0.9: 13.95 mm³ more.
 #[test]
@@ -804,7 +804,9 @@ fn a_tab_from_a_round_end_a_hair_off_may_lie_on_its_panel_beside_a_bend() {
 
 /// One profile that both sits on a round end a hair off and fills a cut at a bend's end, so the panel
 /// and the piece of bend it gives back meet inside what the tab adds (#46053): [`gap_part`]'s sheet
-/// with the cut over x 70 to 110 instead. 0.78.0 added 375.4602 mm³ with the end true and a hair off.
+/// with the cut over x 70 to 110 instead. By hand
+/// 2 · (5 · 24 + 3 · 19 + 2 · 9 + 10 · 4 - 12.5π - 8) = 375.4602 mm³, the 8 being the bend's relief, as 0.78.0
+/// added with the end true and a hair off.
 #[test]
 fn one_profile_on_a_round_end_a_hair_off_that_fills_a_cut_builds() {
     for off in [0.0, 2e-5, 5e-5, 1e-4] {

@@ -166,7 +166,7 @@ impl SurfaceSheet {
         if area(&added) <= 1e-6 * area(std::slice::from_ref(region)).max(1.0) {
             return err(TAB_ADDS_NOTHING);
         }
-        let added = closed_or(added, profile);
+        let added = closed_or(added, profile, region, &[])?;
         // Folded, what the tab adds must stay clear of the sheet's other pieces.
         let others = self.others(|piece| matches!(piece, Piece::Panel(p) if p == i));
         self.clear_folded(i, &added, &others)?;
@@ -189,9 +189,7 @@ impl SurfaceSheet {
             if crate::sheet_surface::boxes_clear(&crate::sheet_surface_cuts::loop_box(&r.outer), &reach) {
                 continue;
             }
-            let mut part = solidcraft_kernel::planar_regions_boolean(std::slice::from_ref(&r), added, BoolOp::Intersect, CLOSE)?;
-            ends_met(&mut part);
-            covered.extend(part);
+            covered.extend(solidcraft_kernel::planar_regions_boolean(std::slice::from_ref(&r), added, BoolOp::Intersect, CLOSE)?);
         }
         let whole = crate::sheet_surface::planar_union(crate::sheet_surface::Regions::unknown(covered.clone()), &mut FlatWork::new())?.geometry;
         let all: f64 = pieces.iter().map(|(_, r)| r.area().abs()).sum();
@@ -400,7 +398,7 @@ impl SurfaceSheet {
         if area(&added) <= tiny {
             return err(TAB_ADDS_NOTHING);
         }
-        let added = closed_or(added, profile);
+        let added = closed_or(added, profile, region, &taken)?;
         self.clear_folded(i, &added, &others)?;
         self.flat_apart(i, &added)
     }
@@ -427,28 +425,20 @@ fn clear_of(profile: &[Region2], strips: &[Region2]) -> Result<()> {
     Ok(())
 }
 
-/// How far apart (mm) a boolean may leave two curves of an outline that [`ends_met`] joins: it takes
-/// two points up to about 1e-4 apart for one and leaves the curves that meet there as they are.
-const HAIR: f64 = 2e-4;
-
-/// Closes the outlines of `regions` where a boolean left them open by a [`HAIR`]: where a tab ends
-/// on a plate's round end, whose arc stops 2e-5 to 1e-4 mm off the point its side is tangent at, the
-/// side and the arc end that far apart, and neither the flat's booleans nor the folded slab take such
-/// an outline (#46053). Only for the checks of where a tab lies, never for what is built.
-fn ends_met(regions: &mut [Region2]) {
-    for l in regions.iter_mut().flat_map(|r| std::iter::once(&mut r.outer).chain(&mut r.holes)) {
-        l.segs = cad_geom::sketch::loop_with_ends_met(&l.segs, CLOSE, HAIR);
+/// What a tab's `profile` adds to its panel, for the checks of where it lies: `added`, what the joined
+/// outline holds more than the one before, where its outlines close. Where a tab ends on a plate's round
+/// end, whose arc stops 2e-5 to 1e-4 mm off the point its side is tangent at, the boolean leaves the side
+/// and the arc that far apart, and neither the flat's booleans nor the folded slab take such an outline
+/// (#46053). There it is the profile less what the panel had: its outline `region` without what `cuts`
+/// took of it. That closed for every such tab tried, and holds all the tab adds; where it fills a cut it can
+/// hold more (a bend relief that opens in it), which can have a tab refused, never an overlap let through.
+/// Joining the two ends instead does not do: the clipping to such an outline can lose a face.
+fn closed_or(added: Vec<Region2>, profile: &[Region2], region: &Region2, cuts: &[Region2]) -> Result<Vec<Region2>> {
+    if added.iter().flat_map(|r| std::iter::once(&r.outer).chain(&r.holes)).all(|l| l.is_closed(CLOSE)) {
+        return Ok(added);
     }
-}
-
-/// What a tab adds to its panel, for the checks of where it lies: `added`, what a boolean left of the
-/// tab's `profile`, its outlines closed ([`ends_met`]). Where that leaves one open (two arcs stay as
-/// they are), the profile as drawn, which is closed and holds all of `added`, and more: what of it lies
-/// on the panel, or past the panel's trim on a bend, can have a tab refused that lies clear.
-fn closed_or(mut added: Vec<Region2>, profile: &[Region2]) -> Vec<Region2> {
-    ends_met(&mut added);
-    let closed = added.iter().flat_map(|r| std::iter::once(&r.outer).chain(&r.holes)).all(|l| l.is_closed(CLOSE));
-    if closed { added } else { profile.to_vec() }
+    let had = solidcraft_kernel::planar_regions_boolean(std::slice::from_ref(region), cuts, BoolOp::Cut, 1e-9)?;
+    Ok(solidcraft_kernel::planar_regions_boolean(profile, &had, BoolOp::Cut, 1e-9)?)
 }
 
 /// `region` joined with `profile`, which must make one region: the profile touches or overlaps
