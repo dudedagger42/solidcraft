@@ -4113,6 +4113,46 @@ fn a_curve_on_a_placement_outside_the_copy_stays_outside() {
     }
 }
 
+/// #43569: such a curve stays on the face it was made on, by that face's name: it follows the original part, not the
+/// copy's.
+#[test]
+fn a_curve_on_a_face_outside_the_copy_follows_that_face() {
+    for (command, given) in [("sketch.helix", json!({"turns": 3})), ("sketch.isoparametric_curve", json!({"direction": "v"}))] {
+        let mut s = Session::default();
+        let (asm, ..) = assembly_of_two_bars(&mut s);
+        run(&mut s, "component.activate", json!({"component": "root"}));
+        run(&mut s, "occurrence.copy", json!({"component": "Part", "parent": 0, "translate": [0, -100, 0]}));
+        let mut given = given;
+        given["face"] = json!([0, -90, 5]);
+        given["body"] = json!("Body1 (Part:3)");
+        draw_in_assembly(&mut s, asm, &(command, given, 40.0, true));
+        let copy = run(&mut s, "component.paste_new", json!({"component": asm, "translate": [0, 300, 0]}))["component"].as_u64().unwrap();
+        near(curves_end_at(&mut s, copy), 40.0);
+        set_bar_height(&mut s, "Bar (2)", 50.0);
+        near(curves_end_at(&mut s, copy), 40.0);
+        set_bar_height(&mut s, "Bar", 60.0);
+        near(curves_end_at(&mut s, asm), 60.0);
+        near(curves_end_at(&mut s, copy), 60.0);
+    }
+}
+
+/// #43569: so does one in a bore the copied part cut into a body outside the copy: the bore's wall is named after the
+/// part's (#35519).
+#[test]
+fn a_curve_in_a_bore_the_copied_part_cut_outside_it_stays_there() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 40, "width": 30, "height": 10, "body_name": "Plate"}));
+    let part = component(&mut s, "Part");
+    run(&mut s, "solid.cylinder", json!({"radius": 5, "height": 20, "base": [20, 15, -5], "body_name": "Pin"}));
+    run(&mut s, "component.activate", json!({"component": "root"}));
+    run(&mut s, "solid.combine", json!({"target": "Plate", "tools": ["Pin"], "operation": "cut", "keep_tools": true}));
+    let curve = json!({"face": [20, 20, 5], "direction": "v", "body": "Plate"});
+    draw_in_assembly(&mut s, part, &("sketch.isoparametric_curve", curve, 10.0, true));
+    near(curves_end_at(&mut s, part), 10.0);
+    let copy = run(&mut s, "component.paste_new", json!({"component": part, "translate": [0, 100, 0]}))["component"].as_u64().unwrap();
+    near(curves_end_at(&mut s, copy), 10.0);
+}
+
 /// A disc extruded from the rim of the second part, projected. With that part moved but not captured, the original's
 /// disc still stands where the part was, and the copy is made with the disc there as well. Once the move is captured the
 /// disc goes along, and so does the copy's: that paste was refused, as the copy's disc stayed behind.
