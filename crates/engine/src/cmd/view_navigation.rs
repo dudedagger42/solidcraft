@@ -442,9 +442,8 @@ fn pick_target(s: &Session, selection: &Sel) -> Option<(cad_values::Vec3, cad_va
             // design's XY plane before a construction plane of the same name answers (an older
             // design can hold one named `XY`) (#7313 review). A component origin key follows
             // its placement, with a construction plane of the same name still winning over it.
-            let feature = || {
-                crate::view::construction_planes(s).into_iter().find(|(f, n, _)| picked.map_or(n == name, |id| *f == id)).map(|(_, _, plane)| plane)
-            };
+            let feature =
+                || crate::view::viewed_planes(s).into_iter().find(|(f, n, _)| picked.map_or(n == name, |id| *f == id)).map(|(_, _, plane)| plane);
             let plane = if picked.is_some() {
                 feature()
             } else if crate::origins::datum(name).is_some() {

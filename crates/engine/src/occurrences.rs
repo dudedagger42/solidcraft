@@ -1005,6 +1005,24 @@ impl Session {
         world
     }
 
+    /// Where component `component`'s first placement now is in the view, as [`Session::world_state`] has its
+    /// bodies: [`Session::shown_component_transform`] with the moves not captured yet, an exploded view and
+    /// the poses of a linked subassembly's parts too. For showing and measuring only (#46890): a design
+    /// must not keep an exploded view's place.
+    pub fn viewed_component_transform(&self, component: u64) -> Mat {
+        let (drag, poses, path) = (self.drag_moves(), self.shown_poses(), self.doc.first_placed_path(component));
+        let (mut parent, mut world) = (0, IDENTITY);
+        for (k, id) in path.iter().enumerate() {
+            let Some(o) = self.doc.occurrences.iter().find(|o| o.id == *id && o.parent == parent) else {
+                return self.shown_component_transform(component);
+            };
+            let own = solidcraft_doc::Document::posed_local_among(&poses, path.get(..=k).unwrap_or_default(), o);
+            world = mat_mul(&world, drag.get(id).or_else(|| self.pending_moves.get(id)).unwrap_or(&own));
+            parent = o.component;
+        }
+        world
+    }
+
     /// [`Session::occurrence_placement`] as the view shows it: with a joint drag's shown frame
     /// over the moves not captured yet.
     pub fn shown_occurrence_placement(&self, path: &[u64]) -> Result<OccurrencePlacement> {

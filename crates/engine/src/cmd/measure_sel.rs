@@ -796,7 +796,7 @@ pub(super) fn plane_named(s: &Session, name: &str, feature: Option<u64>) -> Opti
         ("XZ", None) => Some((Vec3::ZERO, Vec3::Y)),
         ("YZ", None) => Some((Vec3::ZERO, Vec3::X)),
         // The construction plane picked, by its id: another can share its name (#28984).
-        _ => crate::view::construction_planes(s)
+        _ => crate::view::viewed_planes(s)
             .into_iter()
             .find(|(f, n, _)| feature.map_or(n == name, |id| *f == id))
             .map(|(_, _, p)| (p.origin, p.x.cross(p.y))),
@@ -807,20 +807,20 @@ pub(super) fn plane_named(s: &Session, name: &str, feature: Option<u64>) -> Opti
 /// name, #28984), else a component origin's point or a construction point by name.
 pub(super) fn construction_point_at(s: &Session, name: &str, feature: Option<u64>) -> Option<Vec3> {
     if let Some(id) = feature {
-        return crate::view::construction_points(s).into_iter().find(|(f, ..)| *f == id).map(|(_, _, p)| p);
+        return crate::view::viewed_points(s).into_iter().find(|(f, ..)| *f == id).map(|(_, _, p)| p);
     }
-    s.origin_point(name).or_else(|| crate::view::construction_points(s).into_iter().find(|(_, n, _)| n == name).map(|(_, _, p)| p))
+    s.origin_point(name).or_else(|| crate::view::viewed_points(s).into_iter().find(|(_, n, _)| n == name).map(|(_, _, p)| p))
 }
 
 /// An origin axis (X, Y, Z) or a construction axis's point and unit direction.
 pub(super) fn axis_named(s: &Session, name: &str, feature: Option<u64>) -> Option<(Vec3, Vec3)> {
     match (name, feature) {
         // The construction axis picked, by its id: another can share its name (#28984).
-        (_, Some(id)) => crate::view::construction_axes(s).into_iter().find(|(f, ..)| *f == id).map(|(_, _, origin, dir)| (origin, dir)),
+        (_, Some(id)) => crate::view::viewed_axes(s).into_iter().find(|(f, ..)| *f == id).map(|(_, _, origin, dir)| (origin, dir)),
         ("X", None) => Some((Vec3::ZERO, Vec3::X)),
         ("Y", None) => Some((Vec3::ZERO, Vec3::Y)),
         ("Z", None) => Some((Vec3::ZERO, Vec3::Z)),
-        _ => crate::view::construction_axes(s).into_iter().find(|(_, n, _, _)| n == name).map(|(_, _, origin, dir)| (origin, dir)),
+        _ => crate::view::viewed_axes(s).into_iter().find(|(_, n, _, _)| n == name).map(|(_, _, origin, dir)| (origin, dir)),
     }
 }
 

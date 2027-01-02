@@ -2389,9 +2389,19 @@ pub fn home_camera(s: &Session) -> Result<Camera> {
     Ok(c)
 }
 
-/// Construction planes of the timeline, as evaluated: (feature id, name, plane).
+/// Construction planes of the timeline, as evaluated: (feature id, name, plane). They stand where the
+/// design has their part, for what a command keeps; [`viewed_planes`] has them where the view does.
 pub fn construction_planes(s: &Session) -> Vec<(u64, String, Plane)> {
-    constructs(s)
+    planes_of(constructs(s, |component| s.shown_component_transform(component)))
+}
+
+/// [`construction_planes`] where the view shows their part, for drawing, picking and measuring.
+pub fn viewed_planes(s: &Session) -> Vec<(u64, String, Plane)> {
+    planes_of(constructs(s, |component| s.viewed_component_transform(component)))
+}
+
+fn planes_of(constructs: Vec<Construct>) -> Vec<(u64, String, Plane)> {
+    constructs
         .into_iter()
         .filter_map(|(id, name, g)| match g {
             solidcraft_doc::construct::ConstructGeom::Plane(p) => Some((id, name, p)),
@@ -2457,9 +2467,19 @@ pub fn coil_axis_reference(s: &Session, axis: &serde_json::Value) -> Option<soli
     crate::cmd::axis_param(s, 0, &serde_json::json!({ "axis": axis }), "solid.coil").ok()
 }
 
-/// Construction axes, as evaluated: (feature id, name, origin, unit direction).
+/// Construction axes, as evaluated: (feature id, name, origin, unit direction), where
+/// [`construction_planes`] has the planes.
 pub fn construction_axes(s: &Session) -> Vec<(u64, String, Vec3, Vec3)> {
-    constructs(s)
+    axes_of(constructs(s, |component| s.shown_component_transform(component)))
+}
+
+/// [`construction_axes`] where the view shows their part, for drawing, picking and measuring.
+pub fn viewed_axes(s: &Session) -> Vec<(u64, String, Vec3, Vec3)> {
+    axes_of(constructs(s, |component| s.viewed_component_transform(component)))
+}
+
+fn axes_of(constructs: Vec<Construct>) -> Vec<(u64, String, Vec3, Vec3)> {
+    constructs
         .into_iter()
         .filter_map(|(id, name, g)| match g {
             solidcraft_doc::construct::ConstructGeom::Axis { origin, dir } => Some((id, name, origin, dir)),
@@ -2468,9 +2488,19 @@ pub fn construction_axes(s: &Session) -> Vec<(u64, String, Vec3, Vec3)> {
         .collect()
 }
 
-/// Construction points, as evaluated: (feature id, name, position).
+/// Construction points, as evaluated: (feature id, name, position), where [`construction_planes`] has
+/// the planes.
 pub fn construction_points(s: &Session) -> Vec<(u64, String, Vec3)> {
-    constructs(s)
+    points_of(constructs(s, |component| s.shown_component_transform(component)))
+}
+
+/// [`construction_points`] where the view shows their part, for drawing, picking and measuring.
+pub fn viewed_points(s: &Session) -> Vec<(u64, String, Vec3)> {
+    points_of(constructs(s, |component| s.viewed_component_transform(component)))
+}
+
+fn points_of(constructs: Vec<Construct>) -> Vec<(u64, String, Vec3)> {
+    constructs
         .into_iter()
         .filter_map(|(id, name, g)| match g {
             solidcraft_doc::construct::ConstructGeom::Point(p) => Some((id, name, p)),
@@ -2479,8 +2509,11 @@ pub fn construction_points(s: &Session) -> Vec<(u64, String, Vec3)> {
         .collect()
 }
 
-/// Construction geometry of unsuppressed features, shown where its component is placed.
-fn constructs(s: &Session) -> Vec<(u64, String, solidcraft_doc::construct::ConstructGeom)> {
+/// A construction feature's id, name and geometry.
+type Construct = (u64, String, solidcraft_doc::construct::ConstructGeom);
+
+/// Construction geometry of unsuppressed features, where `frame` has its component.
+fn constructs(s: &Session, frame: impl Fn(u64) -> solidcraft_doc::Mat) -> Vec<Construct> {
     use solidcraft_doc::construct::ConstructGeom;
     let st = s.model.state();
     // Each component's frame once: finding it reads the whole design.
@@ -2489,8 +2522,7 @@ fn constructs(s: &Session) -> Vec<(u64, String, solidcraft_doc::construct::Const
         .iter()
         .filter_map(|c| {
             let f = s.doc.feature(c.feature).filter(|f| !f.suppressed)?;
-            // With a joint drag's shown frame, so it follows its part while that is dragged.
-            let m = *frames.entry(f.component).or_insert_with(|| s.shown_component_transform(f.component));
+            let m = *frames.entry(f.component).or_insert_with(|| frame(f.component));
             if solidcraft_doc::is_identity(&m) {
                 return Some((c.feature, c.name.clone(), c.geom.clone()));
             }

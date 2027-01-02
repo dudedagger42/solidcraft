@@ -1105,7 +1105,7 @@ pub(crate) fn show(app: &SolveApp, painter: &egui::Painter, proj: &Proj, pointer
 /// construction plane's, else the one chosen. A picked face shows itself picked.
 fn shown_plane(app: &SolveApp, k: &Tool, inputs: &[SelInput]) -> Option<Plane> {
     match selection::items(inputs, 0).first() {
-        Some(Sel::Plane { name, feature }) => crate::dialogs::plane_of_pick(&app.session, name, *feature),
+        Some(Sel::Plane { name, feature }) => crate::dialogs::viewed_plane_of_pick(&app.session, name, *feature),
         Some(_) => None,
         None => on(app, k, inputs).map(|(_, plane)| plane),
     }

@@ -7583,7 +7583,7 @@ fn selected_plane(app: &SolveApp) -> Option<Plane> {
 /// resolves a Browser pick even when its origin is hidden - the saved references need that; the
 /// view does not).
 fn named_plane(app: &SolveApp, name: &str) -> Option<Plane> {
-    if let Some(p) = solidcraft_engine::view::construction_planes(&app.session).into_iter().find(|(_, n, _)| n == name).map(|(_, _, p)| p) {
+    if let Some(p) = solidcraft_engine::view::viewed_planes(&app.session).into_iter().find(|(_, n, _)| n == name).map(|(_, _, p)| p) {
         return Some(p);
     }
     if solidcraft_engine::origins::item(name).is_some() && (app.session.doc.find_feature(name).is_some() || !app.session.construction_visible(name)) {
@@ -7746,7 +7746,7 @@ fn construction_axis_segments_in(shown: &ShownSession<'_>) -> Vec<(String, Optio
 /// [`construction_axis_segments`].
 fn construction_axes_where(shown: &ShownSession<'_>, keep: impl Fn(u64, &str) -> bool) -> Vec<(String, Option<u64>, Vec3, Vec3)> {
     let app = shown.app;
-    let axes: Vec<_> = solidcraft_engine::view::construction_axes(shown.get()).into_iter().filter(|(id, n, _, _)| keep(*id, n.as_str())).collect();
+    let axes: Vec<_> = solidcraft_engine::view::viewed_axes(shown.get()).into_iter().filter(|(id, n, _, _)| keep(*id, n.as_str())).collect();
     if axes.is_empty() {
         return Vec::new();
     }
@@ -7864,7 +7864,7 @@ fn construction_points_in(shown: &ShownSession<'_>) -> Vec<(String, Option<u64>,
 
 /// The construction points `keep` takes (by feature id and name): see [`construction_points`].
 fn construction_points_where(shown: &ShownSession<'_>, keep: impl Fn(u64, &str) -> bool) -> Vec<(String, Option<u64>, Vec3)> {
-    solidcraft_engine::view::construction_points(shown.get())
+    solidcraft_engine::view::viewed_points(shown.get())
         .into_iter()
         .filter(|(id, n, _)| keep(*id, n.as_str()))
         .map(|(id, n, p)| (n, Some(id), p))
@@ -7904,7 +7904,7 @@ fn construction_quads_in(shown: &ShownSession<'_>) -> Vec<(String, Option<u64>, 
 /// [`construction_quads`].
 fn construction_planes_where(shown: &ShownSession<'_>, keep: impl Fn(u64, &str) -> bool) -> Vec<(String, Option<u64>, Vec3, [Vec3; 4])> {
     let app = shown.app;
-    let planes: Vec<_> = solidcraft_engine::view::construction_planes(shown.get()).into_iter().filter(|(id, n, _)| keep(*id, n.as_str())).collect();
+    let planes: Vec<_> = solidcraft_engine::view::viewed_planes(shown.get()).into_iter().filter(|(id, n, _)| keep(*id, n.as_str())).collect();
     if planes.is_empty() {
         return Vec::new();
     }
@@ -8015,7 +8015,7 @@ fn plane_face_covers(
         return covers.clone();
     }
     let planes: std::collections::HashMap<String, Plane> =
-        solidcraft_engine::view::construction_planes(&app.session).into_iter().map(|(_, name, pl)| (name, pl)).collect();
+        solidcraft_engine::view::viewed_planes(&app.session).into_iter().map(|(_, name, pl)| (name, pl)).collect();
     let mut covers = std::collections::HashMap::new();
     for (name, body, faces) in solidcraft_engine::view::construction_plane_faces(&app.session) {
         let (Some(pl), Some(b)) = (planes.get(&name), st.body(&body)) else { continue };

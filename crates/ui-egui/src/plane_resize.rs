@@ -62,7 +62,7 @@ fn target(app: &SolveApp) -> Option<(u64, String, Plane)> {
         return None;
     }
     // The picked plane by its id when the pick carries one: another can share its name (#28984).
-    solidcraft_engine::view::construction_planes(&app.session).into_iter().find(|(f, n, _)| feature.map_or(n == name, |id| *f == id))
+    solidcraft_engine::view::viewed_planes(&app.session).into_iter().find(|(f, n, _)| feature.map_or(n == name, |id| *f == id))
 }
 
 pub(crate) fn handle_at(e: [f64; 4], (sx, sy): Side) -> Vec2 {

@@ -275,6 +275,10 @@ pub(crate) fn reference(s: &Session, item: &Sel) -> Option<Reference> {
     match item {
         Sel::Plane { .. } | Sel::Face { .. } => super::section_support(s, item).map(Support).or_else(|| super::round_axis(s, item).map(Axis)),
         Sel::Edge { body, index, .. } => construct::line_of_edge(world().body(body)?, *index).ok().map(Axis),
+        // Where the view shows it, as the section cuts what is shown.
+        Sel::Axis { feature: Some(id), .. } => {
+            solidcraft_engine::view::viewed_axes(s).into_iter().find(|(f, ..)| f == id).map(|(_, _, origin, dir)| Axis((origin, dir)))
+        }
         Sel::Axis { name, feature } => super::datum_axis(s, name, *feature, true).map(Axis),
         Sel::SketchCurve { id, .. } => {
             construct::sketch_line(&world(), super::picks_sketch_in(s, std::slice::from_ref(item), None)?, id).ok().map(Axis)

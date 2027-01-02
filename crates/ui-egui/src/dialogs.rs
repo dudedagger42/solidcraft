@@ -9242,6 +9242,12 @@ pub(crate) fn plane_of_pick(s: &Session, name: &str, feature: Option<u64>) -> Op
     }
 }
 
+/// [`plane_of_pick`] where the view shows the plane's part, for what is only shown.
+pub(crate) fn viewed_plane_of_pick(s: &Session, name: &str, feature: Option<u64>) -> Option<cad_values::Plane> {
+    let Some(id) = feature else { return plane_by_name(s, name) };
+    solidcraft_engine::view::viewed_planes(s).into_iter().find(|(f, ..)| *f == id).map(|(_, _, pl)| pl)
+}
+
 /// The point a construction point pick stands for: the picked feature's by its id when the pick
 /// carries one (#28984), else by name.
 fn point_of_pick(s: &Session, name: &str, feature: Option<u64>) -> Option<Vec3> {
@@ -13075,7 +13081,8 @@ fn section_support(s: &Session, item: &Sel) -> Option<cad_values::Plane> {
         // Origin planes keep priority over a construction alias, while a
         // selected feature always resolves by id, even with a duplicate name.
         Sel::Plane { name, feature: None } if matches!(name.as_str(), "XY" | "XZ" | "YZ") => cad_values::Plane::named(name),
-        Sel::Plane { name, feature } => plane_of_pick(s, name, *feature)
+        // Where the view shows it, as the section cuts what is shown.
+        Sel::Plane { name, feature } => viewed_plane_of_pick(s, name, *feature)
             .or_else(|| if feature.is_none() && s.doc.find_feature(name).is_none() { s.origin_plane(name) } else { None }),
         _ => None,
     }
