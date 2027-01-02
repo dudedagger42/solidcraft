@@ -451,7 +451,7 @@ fn an_unchanged_edit_keeps_the_directions_in_a_turned_part() {
 /// what is saved.
 #[test]
 fn the_directions_turn_with_a_face_picked_on_a_body_turned_otherwise() {
-    let snap = |hook: Value| json!({"position": [20, 15, 4], "hook": hook, "length": "12 mm", "thickness": "2 mm", "width": "6 mm", "catch_depth": "1 mm", "catch_length": "3 mm"});
+    let snap = |hook: Value| json!({"position": [20, 15, 4], "hook": hook, "length": "12 mm", "thickness": "2 mm", "width": "6 mm", "catch_depth": "1 mm", "catch_length": "3 mm", "new_body": true});
     // What each sends: saved, and turned about X with the part (y goes to z, z to -y).
     let up = ("direction", [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]);
     let cases = [
@@ -525,7 +525,7 @@ fn a_listed_catch_keeps_its_way_in_a_part_turned_about_any_axis() {
             let case = format!("turned about {axis:?}, catch {hook:?}");
             let plate = |x: f64, name: &str| json!({"length": 40, "width": 30, "height": 4, "corner": [x, 0, 0], "body_name": name});
             let mut app = app_with(&[("component.create", json!({"name": "Part", "grounded": false})), ("solid.box", plate(0.0, "Block"))]);
-            let snap = json!({"position": [20, 15, 4], "body": "Block", "hook": hook, "length": "12 mm", "thickness": "2 mm", "width": "6 mm", "catch_depth": "1 mm", "catch_length": "3 mm"});
+            let snap = json!({"position": [20, 15, 4], "body": "Block", "hook": hook, "length": "12 mm", "thickness": "2 mm", "width": "6 mm", "catch_depth": "1 mm", "catch_length": "3 mm", "new_body": true});
             let id = app.run("plastic.snap_fit", snap).unwrap()["feature"].as_u64().unwrap();
             app.run("component.activate", json!({"component": "root"})).unwrap();
             app.run("occurrence.move", json!({"occurrence": "Part:1", "axis": axis, "angle": "90 deg"})).unwrap();
@@ -563,7 +563,7 @@ fn a_catch_chosen_on_a_turned_part_points_where_the_list_says() {
         ("component.create", json!({"name": "Part", "grounded": false})),
         ("solid.box", json!({"length": 40, "width": 30, "height": 4, "body_name": "Block"})),
     ]);
-    let snap = json!({"position": [20, 15, 4], "body": "Block", "hook": [0, 1, 0], "length": "12 mm", "thickness": "2 mm", "width": "6 mm", "catch_depth": "1 mm", "catch_length": "3 mm"});
+    let snap = json!({"position": [20, 15, 4], "body": "Block", "hook": [0, 1, 0], "length": "12 mm", "thickness": "2 mm", "width": "6 mm", "catch_depth": "1 mm", "catch_length": "3 mm", "new_body": true});
     let id = app.run("plastic.snap_fit", snap).unwrap()["feature"].as_u64().unwrap();
     app.run("component.activate", json!({"component": "root"})).unwrap();
     app.run("occurrence.move", json!({"occurrence": "Part:1", "axis": [0, 0, 1], "angle": "30 deg"})).unwrap();
@@ -579,8 +579,8 @@ fn a_catch_chosen_on_a_turned_part_points_where_the_list_says() {
 }
 
 /// #46137: a click on another face of the body turns an edited feature with it, as dragging its marker
-/// there does: it stands out of the face clicked, in a turned part and in one that is not. Clicked back
-/// over a third face it is as it was.
+/// there does: it stands out of the face clicked, in a turned part and in one that is not. Back on
+/// the top, over two other faces, it is as it was.
 #[test]
 fn a_click_on_another_face_turns_the_edited_feature_with_it() {
     let cases = [
@@ -646,7 +646,7 @@ fn a_click_on_another_face_turns_the_edited_feature_with_it() {
 fn a_chosen_catch_keeps_its_way_on_a_plate_turned_otherwise() {
     let plate = |x: f64, name: &str| json!({"length": 40, "width": 30, "height": 4, "corner": [x, 0, 0], "body_name": name});
     let mut app = app_with(&[("component.create", json!({"name": "Part", "grounded": false})), ("solid.box", plate(0.0, "Block"))]);
-    let snap = json!({"position": [20, 15, 4], "body": "Block", "hook": [0, 1, 0], "length": "12 mm", "thickness": "2 mm", "width": "6 mm", "catch_depth": "1 mm", "catch_length": "3 mm"});
+    let snap = json!({"position": [20, 15, 4], "body": "Block", "hook": [0, 1, 0], "length": "12 mm", "thickness": "2 mm", "width": "6 mm", "catch_depth": "1 mm", "catch_length": "3 mm", "new_body": true});
     let id = app.run("plastic.snap_fit", snap).unwrap()["feature"].as_u64().unwrap();
     app.run("component.activate", json!({"component": "root"})).unwrap();
     app.run("occurrence.move", json!({"occurrence": "Part:1", "axis": [0, 0, 1], "angle": "90 deg"})).unwrap();

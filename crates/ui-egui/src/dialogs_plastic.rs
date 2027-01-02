@@ -191,8 +191,8 @@ pub(crate) fn settle_on_face(app: &SolveApp, hook: &mut usize, extra: &mut Map<S
     (*hook, *extra) = on_face(app, *hook, extra, inputs);
 }
 
-/// A marker dragged to another place points the feature straight out of the face there. False for a new
-/// feature.
+/// A marker dragged to another place points the feature straight out of the face there: its direction is
+/// put back to the normal it belongs to, and [`on_face`] turns that to the new one. False for a new feature.
 pub(crate) fn dragged(extra: &mut Map<String, Value>) -> bool {
     let Some(normal) = extra.get(PICKED_ON).and_then(|on| on.get("normal")).cloned() else { return false };
     extra.insert("direction".into(), normal);
