@@ -504,3 +504,54 @@ fn a_helix_on_a_copy_of_a_grid_stays_on_that_copy_when_a_count_changes() {
     run(&mut s, "timeline.edit", json!({"feature": "Grid", "set": {"pattern.spacing1": "60", "pattern.spacing2": "60"}}));
     check(&s, 60.0, "twice as far apart");
 }
+
+/// Extract to File and Break Link give the faces of a part other names. The curve `cmd` makes on the part,
+/// in a sketch outside it, takes them: both commands go through, and the curve stays on its post and goes
+/// with it when that is moved.
+fn goes_through_extract_and_break_link(cmd: &str) {
+    let dir = std::env::temp_dir().join(format!("solidcraft-curve-face-{}-{}", cmd.replace('.', "-"), std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut s = crate::session();
+    run(&mut s, "component.create", json!({"name": "Part"}));
+    run(&mut s, "solid.box", json!({"corner": [-20, 0, -5], "length": 140, "width": 40, "height": 5, "body_name": "Plate", "name": "Base"}));
+    run(&mut s, "solid.cylinder", json!({"radius": 8, "height": 30, "base": [0, 20, 0], "operation": "join", "targets": ["Plate"], "name": "A"}));
+    run(&mut s, "component.activate", json!({"component": 0}));
+    run(&mut s, "sketch.create", json!({"plane": "XZ", "name": "Source"}));
+    run(&mut s, "sketch.line", json!({"points": [[-30, -15], [130, -15]]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "sketch.create", json!({"plane": "XZ", "name": "S"}));
+    draw(&mut s, cmd, 0);
+    run(&mut s, "sketch.finish", json!({}));
+    let id = feature(&s, "S");
+    let named = |s: &Session| s.doc.sketch(id).unwrap().links[0].kept_face().is_some();
+    assert!(named(&s), "{cmd}");
+    run(&mut s, "component.extract", json!({"component": "Part", "path": dir.join("part.sc")}));
+    built(&s, cmd);
+    round_post(&s, id, 0.0, &format!("{cmd}: linked"));
+    assert!(named(&s), "{cmd}: linked");
+    let out = run(&mut s, "component.break_link", json!({"component": "Part"}));
+    assert_eq!(out["history"], true, "{cmd}: {out}");
+    built(&s, cmd);
+    round_post(&s, id, 0.0, &format!("{cmd}: unlinked"));
+    assert!(named(&s), "{cmd}: unlinked");
+    move_post(&mut s, "A", 5);
+    built(&s, cmd);
+    round_post(&s, id, 5.0, &format!("{cmd}: moved"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_helix_on_a_part_goes_through_extract_and_break_link() {
+    goes_through_extract_and_break_link("sketch.helix");
+}
+
+#[test]
+fn an_isoparametric_curve_on_a_part_goes_through_extract_and_break_link() {
+    goes_through_extract_and_break_link("sketch.isoparametric_curve");
+}
+
+#[test]
+fn a_curve_projected_to_a_part_goes_through_extract_and_break_link() {
+    goes_through_extract_and_break_link("sketch.project_to_surface");
+}
