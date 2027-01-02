@@ -7260,6 +7260,34 @@ fn keep_saved_values(old: &FeatureKind, new: &mut FeatureKind, kept: &Value) -> 
     Ok(())
 }
 
+/// Whether Split Face `new` splits as `old` does, as its window sends one back that was not changed:
+/// its points and planes went to the world and back, so they differ by rounding; the body is named
+/// where the saved one left it to its picks; and how it reads a spline or a seam is not in the window.
+fn same_split(old: &FeatureKind, new: &FeatureKind) -> bool {
+    fn same(a: &Value, b: &Value) -> bool {
+        match (a, b) {
+            (Value::Number(x), Value::Number(y)) => {
+                x == y || x.as_f64().zip(y.as_f64()).is_some_and(|(x, y)| (x - y).abs() <= 1e-9 * (1.0 + x.abs()))
+            }
+            (Value::Array(x), Value::Array(y)) => x.len() == y.len() && x.iter().zip(y).all(|(x, y)| same(x, y)),
+            (Value::Object(x), Value::Object(y)) => x.len() == y.len() && x.iter().all(|(k, x)| y.get(k).is_some_and(|y| same(x, y))),
+            _ => a == b,
+        }
+    }
+    let fields = |kind: &FeatureKind| match serde_json::to_value(kind) {
+        Ok(Value::Object(mut fields)) => {
+            fields.retain(|k, _| !matches!(k.as_str(), "seams_apart" | "drawn_polylines"));
+            Some(fields)
+        }
+        _ => None,
+    };
+    let (Some(old), Some(mut new)) = (fields(old), fields(new)) else { return false };
+    if !old.contains_key("body") {
+        new.remove("body");
+    }
+    same(&Value::Object(old), &Value::Object(new))
+}
+
 /// `timeline.redefine`: [`redefine`], with what is kept under the names of the feature's bodies.
 fn redefine_keeping_bodies(s: &mut Session, p: &Value) -> Result<Value> {
     // The selection follows a renamed body, and goes back when the edit is refused: the session
@@ -8636,15 +8664,11 @@ fn redefine(s: &mut Session, p: &Value, named: Option<&Feature>) -> Result<Value
         }
         // A split saved before its pieces stayed apart at a seam goes on so through an edit that
         // changes nothing, and so does what is built on it; any other edit makes it a new one.
-        if matches!(old.kind, FeatureKind::SplitFace { seams_apart: false, .. }) {
-            for apart in [false, true] {
-                if let FeatureKind::SplitFace { seams_apart, .. } = &mut kind {
-                    *seams_apart = apart;
-                }
-                if kind == old.kind {
-                    break;
-                }
-            }
+        if matches!(old.kind, FeatureKind::SplitFace { seams_apart: false, .. })
+            && same_split(&old.kind, &kind)
+            && let FeatureKind::SplitFace { seams_apart, .. } = &mut kind
+        {
+            *seams_apart = false;
         }
         slot.require_sheet_faces = old.require_sheet_faces || (matches!(kind, FeatureKind::SheetRecognize { .. }) && kind != old.kind);
         // Its bodies are the user's choice from now on: one that is gone is an error.

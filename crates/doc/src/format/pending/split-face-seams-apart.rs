@@ -2,9 +2,9 @@
 //! along an edge the face already had, as the seam of a round face, the pieces on either side stay
 //! apart there too, and a later Offset Face, Shell, Draft or Delete Face takes only the picked one.
 //! Older designs have no such field, so nothing in them is rewritten and those features go on taking
-//! both pieces, because later features stand on what they made. An edit that changes the split gives
-//! it the field. The last release opens a design that has it with a warning about the newer format,
-//! takes both pieces, keeps the field it cannot read and saves it back as it was
+//! both pieces, because later features stand on what they made. Edit Feature gives
+//! it the field where it changes the split. The last release opens a design that has it with a
+//! warning about the newer format, takes both pieces, keeps the field it cannot read and saves it back as it was
 //! (`crates/doc/src/newer_file.rs`).
 
 #[cfg(test)]

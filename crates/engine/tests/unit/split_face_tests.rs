@@ -1530,22 +1530,24 @@ fn on_side_of_the_rod(degrees: f64) -> [f64; 3] {
 }
 
 /// A design saved before the halves stayed apart at the seam (#45901) rebuilds as it was: Offset Face on
-/// one half moves the whole side. So it does after an edit that changes nothing; one that changes the
-/// split makes it a new one, and the picked half moves alone.
+/// one half moves the whole side. So it does after an edit that changes nothing, also where the split was
+/// saved without its body and the window sends a point back rounded, as from a turned part; one that
+/// changes the split makes it a new one, and the picked half moves alone.
 #[test]
 fn a_split_along_a_seam_saved_before_goes_on_moving_both_halves() {
     let rod = |r: f64| std::f64::consts::PI * r * r * 20.0;
     let (both, one) = (rod(10.5), (rod(10.0) + rod(10.5)) / 2.0);
-    let split = |z: i32| json!({"body": "P", "faces": [[0, -10, z]], "plane": {"origin": [0, 0, 0], "normal": [0, 1, 0]}});
+    let split = |x: f64, z: f64| json!({"body": "P", "faces": [[x, -10.0, z]], "plane": {"origin": [0, 0, 0], "normal": [0, 1, 0]}});
     let mut s = crate::session();
     for (id, p) in extruded_circle(20) {
         run(&mut s, id, p);
     }
-    let made = run(&mut s, "solid.split_face", split(10))["feature"].clone();
+    let made = run(&mut s, "solid.split_face", split(0.0, 10.0))["feature"].clone();
     run(&mut s, "solid.offset_face", json!({"body": "P", "faces": [[0, -10, 10]], "distance": 0.5}));
     let mut doc: Value = serde_json::from_str(&s.doc.to_json()).unwrap();
     let saved = doc["features"].as_array_mut().unwrap().iter_mut().find(|f| f["type"] == "split_face").unwrap();
     assert_eq!(saved.as_object_mut().unwrap().remove("seams_apart"), Some(Value::Bool(true)), "a new split has the mark");
+    assert!(saved.as_object_mut().unwrap().remove("body").is_some());
     let mut old = crate::session_new(solidcraft_doc::Document::from_json(&doc.to_string()).unwrap());
     let check = |s: &mut Session, want: f64, what: &str| {
         let got = faces_volume(s, "P").1;
@@ -1553,8 +1555,10 @@ fn a_split_along_a_seam_saved_before_goes_on_moving_both_halves() {
     };
     check(&mut s, one, "a new split");
     check(&mut old, both, "one saved before");
-    for (z, want, what) in [(10, both, "edited without a change"), (9, one, "picked at another point")] {
-        run(&mut old, "timeline.redefine", json!({"feature": made, "command": "solid.split_face", "params": split(z)}));
+    for (x, z, want, what) in
+        [(0.0, 10.0, both, "edited without a change"), (1e-12, 10.0, both, "sent back rounded"), (0.0, 9.0, one, "picked at another point")]
+    {
+        run(&mut old, "timeline.redefine", json!({"feature": made, "command": "solid.split_face", "params": split(x, z)}));
         check(&mut old, want, what);
     }
 }
