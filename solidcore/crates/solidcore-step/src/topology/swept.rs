@@ -38,6 +38,9 @@ const HYPERBOLA_STEP: f64 = 1.0;
 const MAX_PIECES: usize = 64;
 /// Parameters a profile without a range of its own is tried at for the side of the axis it is on.
 const PROBES: [f64; 8] = [-1.0, 0.0, 0.5, 1.0, 2.0, 3.0, 4.0, 5.0];
+/// Angle (rad) by which the written ends of a trimmed profile may miss the axis they are meant on:
+/// 3.1416 for π, or a point given to a few digits.
+const ROUNDED_ANGLE: f64 = 1e-3;
 /// Samples when looking for where a revolved profile meets its axis.
 const AXIS_SAMPLES: usize = 128;
 
@@ -476,8 +479,10 @@ fn torus_revolved(position: &Placement, major: f64, minor: f64, ext: &Extent) ->
 /// only rounding, which turned some faces over into the rest of their surface (#46765).
 ///
 /// A profile trimmed to one side is on that side. For a whole one the file doesn't say: it is taken
-/// on the side of its point farthest from the axis among [`PROBES`], which is that of its parameter
-/// 0 where its first axis is square to the axis.
+/// on the side of its point farthest from the axis among [`PROBES`]. That is the side of its
+/// parameter 0 where its first half axis is square to the axis, and the half from π to 2π where that
+/// lies along it. A profile trimmed against its direction (sense `.F.`) has its normal the other way
+/// round, which is what the same surface has on the other side: it is taken there.
 /// `None` for any other profile, and for one trimmed to parts of both sides.
 fn side_of_two(profile: &Curve, axis: &Axis1, tol: f64) -> Option<Vec3> {
     let (c, trims) = match profile {
@@ -494,8 +499,9 @@ fn side_of_two(profile: &Curve, axis: &Axis1, tol: f64) -> Option<Vec3> {
         let d = v3(c.point(t)?) - o;
         Some(d - k * d.dot(k))
     };
-    // Capped, so that a coarse file tolerance takes no circle beside the axis for one on it.
-    let limit = tol.min(1e-3 * least);
+    // Capped, so that a coarse file tolerance takes no circle beside the axis for one on it: closely
+    // for a whole one, where the face's points do tell the sides apart as soon as it is beside it.
+    let limit = tol.min(least * if trims.is_some() { 1e-3 } else { 1e-6 });
     for i in 0..8_u8 {
         let t = 0.3 + f64::from(i) * 0.25 * PI;
         let mirrored = v3(c.point(t)?) - radial(t)? * 2.0;
@@ -518,13 +524,13 @@ fn side_of_two(profile: &Curve, axis: &Axis1, tol: f64) -> Option<Vec3> {
         };
         let (a, b) = (param(trim_1)?, param(trim_2)?);
         let (from, turn) = if sense { (a, (b - a).rem_euclid(TAU)) } else { (b, (a - b).rem_euclid(TAU)) };
-        // Ends that meet, to rounding, go once round: the whole profile.
-        if turn > 1e-6 && TAU - turn > 1e-6 {
+        // Ends that meet, to the digits a file gives them in, go once round: the whole profile.
+        if turn > ROUNDED_ANGLE && TAU - turn > ROUNDED_ANGLE {
             let middle = radial(from + 0.5 * turn)?;
             let side = middle.normalized().filter(|_| middle.len() > limit)?;
-            let reach = -1e-6 * middle.len() - limit;
-            let one_side = turn <= PI + 1e-6 && radial(from)?.dot(side) >= reach && radial(from + turn)?.dot(side) >= reach;
-            return one_side.then_some(side);
+            let reach = -ROUNDED_ANGLE * middle.len() - limit;
+            let one_side = radial(from)?.dot(side) >= reach && radial(from + turn)?.dot(side) >= reach;
+            return one_side.then_some(if sense { side } else { side * -1.0 });
         }
     }
     let mut best = Vec3::new(0.0, 0.0, 0.0);
@@ -533,7 +539,8 @@ fn side_of_two(profile: &Curve, axis: &Axis1, tol: f64) -> Option<Vec3> {
             best = r;
         }
     }
-    best.normalized()
+    let against = trims.is_some_and(|(_, _, sense)| !sense);
+    best.normalized().map(|side| if against { side * -1.0 } else { side })
 }
 
 /// The arc of a circle or ellipse profile on the positive side of the plane through the axis

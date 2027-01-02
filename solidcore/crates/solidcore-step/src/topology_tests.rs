@@ -8696,8 +8696,14 @@ enum Meridian {
     Half,
     /// The same half trimmed by its end points.
     HalfByPoints,
+    /// The half at +z from -1.5708 to 1.5708, the ends past the axis by rounding.
+    HalfRounded,
     /// The half at -z, whose turned normal points in.
     OtherHalf,
+    /// The half at +z trimmed against the conic's direction: its turned normal points in.
+    HalfAgainst,
+    /// The half at -z trimmed against the conic's direction: its turned normal points out.
+    OtherHalfAgainst,
 }
 
 /// A block of 32 by 44 by 10 whose bottom, at z = 16, cuts the body made by turning a circle or an
@@ -8724,14 +8730,18 @@ fn block_at_turned_conic(long: f64, meridian: Meridian, fused: bool, start: f64)
     let place = w.axis([0.0; 3], neg(x), [0.0, 0.0, 1.0]);
     let conic = if long == 20.0 { format!("CIRCLE('',#{place},20.)") } else { format!("ELLIPSE('',#{place},20.,{})", real(long)) };
     let conic = w.add(conic);
-    let by_parameter = |w: &mut W, a: f64, b: f64| {
-        w.add(format!("TRIMMED_CURVE('',#{conic},(PARAMETER_VALUE({})),(PARAMETER_VALUE({})),.T.,.PARAMETER.)", real(a), real(b)))
+    let by_parameter = |w: &mut W, from: f64, to: f64| {
+        let along = b(from < to);
+        w.add(format!("TRIMMED_CURVE('',#{conic},(PARAMETER_VALUE({})),(PARAMETER_VALUE({})),{along},.PARAMETER.)", real(from), real(to)))
     };
     let profile = match meridian {
         Meridian::Whole => conic,
         Meridian::WholeTurn => by_parameter(&mut w, 0.0, 2.0 * PI),
         Meridian::Half => by_parameter(&mut w, -FRAC_PI_2, FRAC_PI_2),
+        Meridian::HalfRounded => by_parameter(&mut w, -1.5708, 1.5708),
         Meridian::OtherHalf => by_parameter(&mut w, FRAC_PI_2, 1.5 * PI),
+        Meridian::HalfAgainst => by_parameter(&mut w, FRAC_PI_2, -FRAC_PI_2),
+        Meridian::OtherHalfAgainst => by_parameter(&mut w, 1.5 * PI, FRAC_PI_2),
         Meridian::HalfByPoints => {
             let (a, b) = (w.pt([0.0, -long, 0.0]), w.pt([0.0, long, 0.0]));
             w.add(format!("TRIMMED_CURVE('',#{conic},(#{a}),(#{b}),.T.,.CARTESIAN.)"))
@@ -8742,7 +8752,8 @@ fn block_at_turned_conic(long: f64, meridian: Meridian, fused: bool, start: f64)
     let surface = w.add(format!("SURFACE_OF_REVOLUTION('',#{profile},#{axis})"));
     let u = w.oe(rim, false);
     let bound = w.bound(&[u], true, true);
-    faces.push(w.face(&[bound], surface, fused != (meridian == Meridian::OtherHalf)));
+    let normal_in = matches!(meridian, Meridian::OtherHalf | Meridian::HalfAgainst);
+    faces.push(w.face(&[bound], surface, fused != normal_in));
     let shell = closed_shell(&mut w, &faces);
     let solid = w.add(format!("MANIFOLD_SOLID_BREP('block',#{shell})"));
     let body = 400.0 * long * PI;
@@ -8754,7 +8765,8 @@ fn block_at_turned_conic(long: f64, meridian: Meridian, fused: bool, start: f64)
 /// its normal out on one side of the line and in on the other. Which side a face was read on was
 /// rounding, by where its rim starts: a dish came in as the block with the whole body on it, and the
 /// two fused as the block with a dish. A profile trimmed to one side is on that side, and a whole
-/// one on the side of its parameter 0.
+/// one, here with its first half axis square to the line, on the side of its parameter 0. Each
+/// profile fails from some of these starts where rounding picks the side.
 #[test]
 fn a_profile_on_both_sides_of_its_axis_is_turned_on_the_side_it_is_written_on() {
     let mut wrong = Vec::new();
@@ -8763,15 +8775,18 @@ fn a_profile_on_both_sides_of_its_axis_is_turned_on_the_side_it_is_written_on() 
         (30.0, Meridian::WholeTurn),
         (30.0, Meridian::Half),
         (30.0, Meridian::HalfByPoints),
+        (30.0, Meridian::HalfRounded),
         (30.0, Meridian::OtherHalf),
+        (30.0, Meridian::HalfAgainst),
+        (30.0, Meridian::OtherHalfAgainst),
         (20.0, Meridian::Whole),
     ] {
         for fused in [false, true] {
-            for start in (0..12_u8).map(|i| 0.2 + 0.5 * f64::from(i)) {
+            for start in [0.19, 0.42, 0.54, 0.77, 1.0, 2.2] {
                 let (s, exact) = block_at_turned_conic(long, meridian, fused, start);
                 let volume = volume_of(&s);
                 if (volume - exact).abs() > 1e-5 * exact || s.notes.iter().any(|n| n.contains("outside of their loops")) != fused {
-                    wrong.push(format!("{long} {meridian:?} fused {fused} from {start:.1}: {volume:.2}, {exact:.2} expected"));
+                    wrong.push(format!("{long} {meridian:?} fused {fused} from {start}: {volume:.2}, {exact:.2} expected"));
                 }
             }
         }
