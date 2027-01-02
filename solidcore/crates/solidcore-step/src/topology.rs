@@ -1565,7 +1565,7 @@ impl<'b, 'a> Builder<'b, 'a> {
                 return Err(format!("edge #{id}: an edge with no curve on face #{f}, which has no surface to find it from"));
             }
             let s = self.reader.surface(rid(e.params().get(2), "face geometry")?).map_err(|m| format!("edge #{id}: face #{f}: {m}"))?;
-            let (surface, _) = swept::map_surface_read(&s, &extent, self.asm.tol, self.asm.cone_simplification, self.ex.turned_conics_by_nearness)
+            let (surface, _) = swept::map_surface_read(&s, &extent, self.asm.tol, self.asm.cone_simplification, true)
                 .map_err(|m| format!("edge #{id}: face #{f}: {m}"))?;
             surfaces.push(surface);
         }
@@ -2215,7 +2215,7 @@ impl<'b, 'a> Builder<'b, 'a> {
         } else if let Some(ball) = swept::turned_ball(&step_surface, &extent, self.asm.tol) {
             ball
         } else {
-            swept::map_surface_read(&step_surface, &extent, self.asm.tol, self.asm.cone_simplification, self.ex.turned_conics_by_nearness)
+            swept::map_surface_read(&step_surface, &extent, self.asm.tol, self.asm.cone_simplification, true)
                 .map_err(|m| format!("face #{id}: {m}"))?
         };
         // Loops relative to the record's natural normal: the face's normal is STEP's surface
