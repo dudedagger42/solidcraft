@@ -416,8 +416,6 @@ pub struct MenuState {
     pub over_geometry: bool,
     /// The plane under the cursor when the viewport menu opened: it offers a sketch on it.
     pub plane: Option<String>,
-    /// The feature of that plane, for a construction plane: another component's can have its name.
-    pub plane_feature: Option<u64>,
     /// The section plane whose cut face was under the cursor when the viewport menu opened: it
     /// offers to turn it off.
     pub section_plane: Option<u64>,
@@ -2049,7 +2047,7 @@ fn viewport_items(app: &SolveApp) -> Vec<Item> {
             Some(plane) => {
                 v.push(sketch.with(json!({ "plane": plane })));
                 v.push(act("ui.lookAt", "Look At", "lookat").with(json!({ "plane": plane })));
-                v.push(section_view_item(plane, app.menu.plane_feature));
+                v.push(section_view_item(plane));
             }
             None => v.push(sketch),
         }
@@ -2491,7 +2489,7 @@ fn plane_items(app: &SolveApp, id: u64) -> Vec<Item> {
     let mut items = Vec::new();
     if matches!(f.kind, solidcraft_engine::doc::FeatureKind::ConstructionPlane { .. }) {
         items.push(cmd(app, "sketch.create", "Create Sketch").with(json!({ "plane": f.name })));
-        items.push(section_view_item(&f.name, Some(id)));
+        items.push(section_view_item(&f.name));
         items.push(Item::sep());
     }
     items.push(act("ui.editFeature", "Edit Feature", crate::timeline::icon_of(&f.kind)).with(json!({ "feature": id })));
@@ -2517,14 +2515,9 @@ fn reset_plane_size(app: &SolveApp, id: u64, name: &str) -> Item {
 }
 
 /// Section View on an origin or construction plane, named as the document names it: the
-/// Section Analysis dialog on that plane, as on a planar face (#28448). A construction plane goes
-/// by its `feature` too: planes of two components can have the same name (#46860).
-fn section_view_item(plane: &str, feature: Option<u64>) -> Item {
-    let on = match feature {
-        Some(id) => json!({ "plane": plane, "feature": id }),
-        None => json!({ "plane": plane }),
-    };
-    act("ui.sectionView", "Section View", "section").with(on)
+/// Section Analysis dialog on that plane, as on a planar face (#28448).
+fn section_view_item(plane: &str) -> Item {
+    act("ui.sectionView", "Section View", "section").with(json!({ "plane": plane }))
 }
 
 /// An origin plane's row in the browser: sketch on it, section on it, show or hide.
@@ -2532,7 +2525,7 @@ fn origin_plane_items(app: &SolveApp, name: &str) -> Vec<Item> {
     let visible = !app.session.visibility.hidden_origin.iter().any(|h| h == name);
     vec![
         cmd(app, "sketch.create", "Create Sketch").with(json!({ "plane": name })),
-        section_view_item(name, None),
+        section_view_item(name),
         Item::sep(),
         act("ui.originPart", "Show/Hide", "eye").key("V").with(json!({ "keys": [name], "show": !visible })),
     ]
@@ -4523,10 +4516,6 @@ pub fn open(app: &mut SolveApp, at: Pos2, held: crate::tool_modifiers::Held) {
         Sel::Plane { name, .. } => Some(name.clone()),
         _ => None,
     });
-    app.menu.plane_feature = match &under {
-        Some(Sel::Plane { feature, .. }) => *feature,
-        _ => None,
-    };
     app.menu.axis = match &under {
         Some(Sel::Axis { name, .. }) => Some(name.clone()),
         _ => None,
@@ -4600,7 +4589,6 @@ pub(crate) fn open_on_sheet(app: &mut SolveApp, at: Pos2, held: crate::tool_modi
     app.menu.face = None;
     app.menu.profile_sketch = None;
     app.menu.plane = None;
-    app.menu.plane_feature = None;
     app.menu.drawing_line = None;
     app.menu.auto_mark = None;
     app.menu.parts_list = None;

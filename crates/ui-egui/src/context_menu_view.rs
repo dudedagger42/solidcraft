@@ -116,9 +116,9 @@ pub(crate) fn run(app: &mut SolveApp, item: &Item, p: &Value, bodies: &[String],
             }
         }
         "ui.sectionView" => {
-            // A face, or an origin or construction plane by its name (#28448), the latter by its feature too.
+            // A face, or an origin or construction plane by its name (#28448).
             let face = p.get("face").and_then(|f| serde_json::from_value::<Sel>(f.clone()).ok());
-            let plane = p.get("plane").and_then(Value::as_str).map(|name| Sel::Plane { name: name.to_string(), feature: id_of(p, "feature") });
+            let plane = p.get("plane").and_then(Value::as_str).map(|name| Sel::Plane { name: name.to_string(), feature: None });
             if let Some(on) = face.or(plane) {
                 section_view(app, on);
             }
