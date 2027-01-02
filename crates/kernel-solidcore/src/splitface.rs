@@ -1650,7 +1650,7 @@ fn seams_along(split: &Body, body: &Body, faces: &[usize], tool: &SplitTool) -> 
     let mut out = Vec::new();
     for (e, a, b) in between {
         let Some(c) = split.edge_curve(e) else { continue };
-        let parts = |field: &ToolSide| runs_along(&c, field, near) && side(field, a).zip(side(field, b)).is_some_and(|(a, b)| a != b);
+        let parts = |field: &ToolSide| runs_along(&c, field, near) && side(field, a).zip(side(field, b)).is_none_or(|(a, b)| u8::from(a != b) < 2);
         if fields.iter().any(parts) && crate::offset::with_same_surface(split, &[a]).contains(&b) {
             out.extend(polyline(&c));
         }
