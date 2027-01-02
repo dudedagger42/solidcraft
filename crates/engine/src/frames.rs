@@ -688,6 +688,9 @@ struct Mapper<'a> {
     first: Option<Mat>,
     /// Whether `first` is the frame of the body the command names, with nothing picked before.
     by_name: bool,
+    /// The frame a plane given by name was read in for a body given by name alone. The command's pull and
+    /// the point that keeps the body's name belong to that placement too (#46106).
+    plane_in: Option<Mat>,
     changed: bool,
     /// Picks go into the sketch's frame (`Here`), not the frame of the body under them.
     here: bool,
@@ -1029,7 +1032,7 @@ impl Mapper<'_> {
             Some("Z") => Some(Vec3::Z),
             _ => None,
         })?;
-        let m = self.first.unwrap_or(self.f.active);
+        let m = self.plane_in.or(self.first).unwrap_or(self.f.active);
         if is_identity(&m) {
             return None;
         }
@@ -1185,6 +1188,7 @@ impl Mapper<'_> {
                 } else {
                     (self.s.placed_document().component_transform(f.component), target)
                 };
+                self.plane_in = self.by_name.then_some(target);
                 if alike(&source, &target) {
                     return None;
                 }
@@ -1207,6 +1211,7 @@ impl Mapper<'_> {
             Some(_) => return None,
             None => match cad_values::Plane::named(&name) {
                 Some(p) => {
+                    self.plane_in = self.by_name.then_some(here);
                     if alike(&self.f.active, &here) {
                         return None;
                     }
@@ -2623,6 +2628,7 @@ fn map_local_with_input(
         f: command_frames,
         first,
         by_name: false,
+        plane_in: None,
         changed: id == TRANSFORM_FACE,
         here: false,
         design,
@@ -2968,7 +2974,8 @@ fn map_local_with_input(
                 }
                 BodyPoint => body.as_deref().and_then(|name| {
                     let point = crate::params::vec3(v)?;
-                    let frame = m.f.bodies(s).iter().find(|(world, _, _)| world == name).map(|(.., frame)| *frame)?;
+                    let shown = || m.f.bodies(s).iter().find(|(world, _, _)| world == name).map(|(.., frame)| *frame);
+                    let frame = m.plane_in.or_else(shown)?;
                     m.local_point(&frame, point)
                 }),
                 ActivePicks => {
