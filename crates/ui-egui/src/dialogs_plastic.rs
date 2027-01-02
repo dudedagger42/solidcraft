@@ -173,6 +173,11 @@ pub(crate) fn on_face(app: &SolveApp, hook: usize, extra: &Map<String, Value>, i
     if vec(belongs.get("point")) == Some(at) || was.dist(now) < 1e-9 {
         return (hook, out);
     }
+    // One that stands straight out of the face clicked as it is stays so, however it stood on its own.
+    if vec(extra.get("direction")).is_some_and(|d| d.dist(now) < 1e-6) {
+        out.insert(PICKED_ON.into(), json!({"point": pt(at), "normal": pt(now)}));
+        return (hook, out);
+    }
     let turned = |v: Vec3| cad_geom::about_line::carried_over(v, was, now);
     for key in ["direction", "along", "hook"] {
         if let Some(v) = vec(extra.get(key)) {
@@ -644,7 +649,10 @@ pub fn for_feature(app: &SolveApp, kind: &FeatureKind, frame: &Mat) -> Option<(K
     // A face that is lost gives no normal: the directions are then taken as out of it.
     let point = inputs.first().and_then(|i| i.items.first()).and_then(|x| if let Sel::Face { point, .. } = x { Some(*point) } else { None });
     if let (Some(point), Some(direction)) = (point, extra.get("direction").cloned()) {
-        let normal = if lost { None } else { face_normal(app, &inputs) };
+        // On an edge the saved point may find the face beside the one the feature stands on. A face it
+        // lies along, within some 6 degrees, is not its own: on that one it may lean as far as it likes, and point into it too.
+        let stands_on = |n: &Vec3| crate::dialogs::vec3_of(&direction).is_some_and(|d| d.dot(*n).abs() > 0.1);
+        let normal = if lost { None } else { face_normal(app, &inputs).filter(stands_on) };
         extra.insert(PICKED_ON.into(), json!({"point": pt(point), "normal": normal.map_or(direction, pt)}));
     }
     Some((Kind::Plastic(pl), inputs, extra))
