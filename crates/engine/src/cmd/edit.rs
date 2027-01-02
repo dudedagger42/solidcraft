@@ -3960,6 +3960,14 @@ fn edit_feature(s: &mut Session, p: &Value) -> Result<Value> {
     } else {
         name_morph_references_on_their_new_bodies(s, &f, &mut nf, unbuilt_before)?;
     }
+    // Profiles or faces picked again: each body keeps its name, wherever its pick is in the list now (#46912).
+    let by_pick = if set.get("body_names").is_some() { NamesByProfile::Stay } else { names_by_new_picks(s, &f, &nf) };
+    if let NamesByProfile::Move { names, requests, .. } = &by_pick {
+        nf.body_names.clone_from(names);
+        nf.requested_body_names.clone_from(requests);
+        // The names are those of the bodies there are, one after another.
+        nf.names_by_pick = false;
+    }
     // Hole edits refuse out-of-range drill tip angles (#9088), matching `solid.hole` while leaving
     // saved designs untouched when evaluated directly.
     if matches!(nf.kind, FeatureKind::Hole { .. })
@@ -4153,6 +4161,10 @@ fn edit_feature(s: &mut Session, p: &Value) -> Result<Value> {
         *slot = nf;
         super::piece_names::touching_chosen(s.doc_mut(), &f);
     }
+    if let NamesByProfile::Move { gone, .. } = &by_pick {
+        // Kept back as a renamed body's is (#4957): no later body starts with what was set on it.
+        s.doc_mut().reserved_body_names.extend(gone.iter().cloned());
+    }
     if !old_pattern_occurrences.is_empty() && !s.doc.is_component_pattern(id) {
         s.doc_mut().remove_occurrences(&old_pattern_occurrences.into_iter().collect());
         if let Some(FeatureKind::Pattern { occurrences, seeds, .. }) = s.doc_mut().feature_mut(id).map(|f| &mut f.kind) {
@@ -4167,9 +4179,10 @@ fn edit_feature(s: &mut Session, p: &Value) -> Result<Value> {
         s.doc_mut().name_feature_inputs(id);
     }
     let table = drop_columns_of_lost_inputs(s, &f);
+    let untold = if let NamesByProfile::Unknown(left) = &by_pick { Some(stays_with_the_names(left)) } else { None };
     let note = |s: &Session| {
         let note = note.or_else(|| moved_onto_its_rails(s, id, on_its_rails));
-        note.into_iter().chain(table).reduce(|a, b| format!("{a}. {b}"))
+        note.into_iter().chain(untold).chain(table).reduce(|a, b| format!("{a}. {b}"))
     };
     if defer && copy_sources.is_none() && set.get("body_names").is_none() {
         // Evaluated with the rest of the run; its error, if any, is the batch's then.
@@ -6811,12 +6824,14 @@ fn rename_the_bodies_first(s: &mut Session, p: &Value) -> Result<NotFollowed> {
     let made = made_bodies_of(s, id);
     // Profiles picked again may be others, or in another order, under the names it had (#42775), and so
     // may those of an edit that gives none, which takes the sketch's own.
-    let others = match params.get("profiles") {
+    // The same goes for the faces an Extract Faces takes out (#46912).
+    let by_face = !taken_faces(&f.kind).is_empty();
+    let others = match params.get(if by_face { "faces" } else { "profiles" }) {
         Some(Value::Array(picks)) => made.len().max(picks.len()) > 1,
         Some(_) => true,
         None => f.kind.profile_sels().iter().any(|(_, sel)| picks_profiles(sel)),
     };
-    let repicked = others && !f.kind.profile_sels().is_empty() && bodies_are_profiles(s, &f);
+    let repicked = others && (by_face || !f.kind.profile_sels().is_empty()) && bodies_are_profiles(s, &f);
     let several = made.len() > 1 || repicked || matches!(f.kind, FeatureKind::Pattern { .. });
     let renames = match (&f.kind, params.as_object()) {
         (FeatureKind::FrameMember { names, .. }, Some(params)) => {
@@ -6890,9 +6905,9 @@ fn rename_as_the_edit_does(s: &mut Session, p: &Value, id: u64, made: &[String])
         return NotFollowed::default();
     }
     let found = same_bodies(s, &edited, id);
-    // Profiles tell which bodies are new and which are gone; a new one that takes the name of one that is
+    // Profiles and faces tell which bodies are new and which are gone; a new one that takes the name of one that is
     // gone starts without what was set on that one (#42775).
-    let told = found.is_some() && s.doc.feature(id).is_some_and(|f| !f.kind.profile_sels().is_empty());
+    let told = found.is_some() && s.doc.feature(id).is_some_and(|f| !f.kind.profile_sels().is_empty() || !taken_faces(&f.kind).is_empty());
     let found = found.unwrap_or_default();
     let now = made_bodies_of(&edited, id);
     let is_new = |n: &String| !found.iter().any(|(_, new)| new == n);
@@ -6931,7 +6946,7 @@ fn rename_as_the_edit_does(s: &mut Session, p: &Value, id: u64, made: &[String])
 
 /// Which body of feature `id` in `s` is which in `edited`, by name. A frame's members are the same
 /// along the same line. The bodies of profiles are the same in order while the profiles are, and else
-/// where each is one profile's, by the profile. Others are the same in order when the edit
+/// where each is one profile's, by the profile; those of faces taken out likewise. Others are the same in order when the edit
 /// changed names alone. A single body stays the same one.
 fn same_bodies(s: &Session, edited: &Session, id: u64) -> Option<Vec<(String, String)>> {
     let (old_feature, new_feature) = (s.doc.feature(id)?, edited.doc.feature(id)?);
@@ -6941,14 +6956,18 @@ fn same_bodies(s: &Session, edited: &Session, id: u64) -> Option<Vec<(String, St
         return Some(super::browser::member_pins(s, id)?.into_iter().filter_map(|(line, name)| Some((name, names.get(&line)?.clone()))).collect());
     }
     let (old, new) = (made_bodies_of(s, id), made_bodies_of(edited, id));
-    let (before, after) = (was.profile_sels(), now.profile_sels());
-    if old.len() == new.len() && (old.len() == 1 || was == now || !before.is_empty() && before == after) {
+    let picks = !was.profile_sels().is_empty() || !taken_faces(was).is_empty();
+    if old.len() == new.len() && (old.len() == 1 || was == now || picks && same_picks(was, now)) {
         return Some(old.into_iter().zip(new).collect());
     }
     if !bodies_are_profiles(s, old_feature) || !bodies_are_profiles(edited, new_feature) {
         return None;
     }
-    let (before, after) = picked_profiles(&edited.model.state(), was, now)?;
+    let (before, after) = if taken_faces(was).is_empty() {
+        picked_profiles(&edited.model.state(), was, now)?
+    } else {
+        picked_faces(&edited.doc, &edited.model.state_before(id), old_feature, new_feature)?
+    };
     (before.len() == old.len() && after.len() == new.len()).then(|| {
         let now = |pick: &usize| new.get(after.iter().position(|p| p == pick)?).cloned();
         old.into_iter().zip(&before).filter_map(|(name, pick)| Some((name, now(pick)?))).collect()
@@ -6973,7 +6992,26 @@ fn picked_profiles(state: &solidcraft_doc::ModelState, was: &FeatureKind, now: &
     Some((each(before)?, each(after)?))
 }
 
-/// What an edit of the picked profiles does to the names of a feature's bodies.
+/// The faces a feature takes out of a body, each a body of its own: those an Extract Faces picks.
+fn taken_faces(kind: &FeatureKind) -> &[solidcraft_doc::Position] {
+    if let FeatureKind::Unstitch { faces, .. } = kind { faces } else { &[] }
+}
+
+/// Whether `was` and `now` pick the same profiles, or the same faces to take out, in the same order.
+fn same_picks(was: &FeatureKind, now: &FeatureKind) -> bool {
+    was.profile_sels() == now.profile_sels() && taken_faces(was) == taken_faces(now)
+}
+
+/// The faces `was` and `now` take out of one body, as `before`, the model they are made in, numbers
+/// them, each in the order the feature makes its bodies. `None` for faces of two bodies, and where one
+/// can't be told.
+fn picked_faces(doc: &Document, before: &solidcraft_doc::ModelState, was: &Feature, now: &Feature) -> Option<(Vec<usize>, Vec<usize>)> {
+    let (FeatureKind::Unstitch { body, .. }, FeatureKind::Unstitch { body: same, .. }) = (&was.kind, &now.kind) else { return None };
+    let each = |f: &Feature| solidcraft_doc::faces_taken_out(doc, before, f);
+    if body == same { Some((each(was)?, each(now)?)) } else { None }
+}
+
+/// What an edit of the picked profiles, or of the faces taken out, does to the names of a feature's bodies.
 enum NamesByProfile {
     /// Each body keeps the place its name is stored at.
     Stay,
@@ -6983,14 +7021,24 @@ enum NamesByProfile {
     Unknown(Vec<String>),
 }
 
+/// [`names_by_profile`] for `timeline.edit`, from `old` to `new`, neither of them built yet with the other's picks.
+fn names_by_new_picks(s: &Session, old: &Feature, new: &Feature) -> NamesByProfile {
+    // Built and with no bodies of its own (a join to another body), it has none to tell apart.
+    let none = || made_bodies_of(s, old.id).is_empty() && s.model.result(old.id).is_some_and(|r| r.error.is_none() && !r.skipped);
+    if same_picks(&old.kind, &new.kind) || none() {
+        return NamesByProfile::Stay;
+    }
+    names_by_profile(s, &s.model.state_before(old.id), old, new, None)
+}
+
 /// The names of `old`'s bodies after an edit to `new` that picks other profiles, or the same in another
-/// order, and gives no names (#42775). Names are stored in the order of the profiles, so each goes along
+/// order, and gives no names (#42775), or other faces to take out (#46912). Names are stored in the order of the profiles, so each goes along
 /// with its profile: what goes by the name (material, colour, later steps) stays with the body. A
 /// profile picked anew gets a name no body has or had. `built` is how many bodies the edit makes, `None`
 /// when it fails, and `before` the model it is made in.
 fn names_by_profile(s: &Session, before: &solidcraft_doc::ModelState, old: &Feature, new: &Feature, built: Option<usize>) -> NamesByProfile {
     // An edit that makes no bodies of its own (a join to another body) has none to tell apart.
-    if built == Some(0) || old.kind.profile_sels() == new.kind.profile_sels() || [old, new].iter().any(|f| !bodies_are_profiles(s, f)) {
+    if built == Some(0) || same_picks(&old.kind, &new.kind) || [old, new].iter().any(|f| !bodies_are_profiles(s, f)) {
         return NamesByProfile::Stay;
     }
     // Where the history is rolled back to before the feature it has made none: its stored names tell.
@@ -7002,7 +7050,9 @@ fn names_by_profile(s: &Session, before: &solidcraft_doc::ModelState, old: &Feat
     let slots = old.body_name_slots_left_out(made.len(), &names_and_empty_slots(s, old.id).1);
     let of_made = |names: &[String]| -> Vec<String> { slots.iter().map(|slot| names.get(*slot).cloned().unwrap_or_default()).collect() };
     let (had, had_asked) = (of_made(&old.body_names), of_made(&old.requested_body_names));
-    let picked = picked_profiles(before, &old.kind, &new.kind).filter(|(was, now)| {
+    let picked =
+        if taken_faces(&old.kind).is_empty() { picked_profiles(before, &old.kind, &new.kind) } else { picked_faces(&s.doc, before, old, new) };
+    let picked = picked.filter(|(was, now)| {
         let stored = had.get(..was.len()).is_some_and(|names| names.iter().all(|n| !n.trim().is_empty()));
         stored && made.len() == was.len() && built.is_none_or(|built| built == now.len())
     });

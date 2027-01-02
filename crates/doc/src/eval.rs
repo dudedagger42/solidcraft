@@ -37513,7 +37513,12 @@ fn thread_target_bodies<'a>(doc: &Document, st: &'a ModelState, kind: &FeatureKi
 /// when `f` names no face; an error when a name no longer finds its face (the feature asks for
 /// it to be picked again), or when the frame the faces are looked up in cannot be made. A hole
 /// placed by length expressions is looked up where they evaluate in `vals`, not where it was made.
-fn with_named_face_points(doc: &Document, vals: &BTreeMap<String, Value>, state: &ModelState, f: &Feature) -> Result<Option<(Feature, Vec<String>)>> {
+pub(crate) fn with_named_face_points(
+    doc: &Document,
+    vals: &BTreeMap<String, Value>,
+    state: &ModelState,
+    f: &Feature,
+) -> Result<Option<(Feature, Vec<String>)>> {
     let mut copies = Vec::new();
     let mut found = crate::merged_side_names::retried(doc, state, f, &mut copies, |f| named_face_points(doc, vals, state, f))?;
     if let Some((_, notes)) = &mut found {

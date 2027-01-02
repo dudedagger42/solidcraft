@@ -6,7 +6,7 @@
 //! `Feature::names_by_pick` each body keeps the name slot of its pick, and the slot of a pick that
 //! makes no body stays empty (`ModelState::pattern_left_out`).
 
-use crate::{Feature, FeatureKind, ModelState, Operation, ProfileSel, Result, SolvedSketch, Touching};
+use crate::{Document, Feature, FeatureKind, ModelState, Operation, ProfileSel, Result, SolvedSketch, Touching};
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel::Body;
 
@@ -133,6 +133,26 @@ pub(crate) fn of_faces(body: &Body, f: &Feature, made: usize) -> Option<PickSlot
         }
     }
     (slots.len() == made).then(|| PickSlots::new(slots, faces.len()))
+}
+
+/// The faces the Extract Faces `f` takes out of its body, by their places in the body as `st`, the model
+/// before `f`, has it: each once, in the order of the picks, which is the order it makes its bodies in.
+/// `None` for a feature that picks no faces to take out, and where a pick no longer finds its face.
+pub fn faces_taken_out(doc: &Document, st: &ModelState, f: &Feature) -> Option<Vec<usize>> {
+    face_picks(f).filter(|picks| !picks.is_empty())?;
+    let named = crate::eval::with_named_face_points(doc, &std::collections::BTreeMap::new(), st, f).ok()?;
+    let f = named.as_ref().map_or(f, |(f, _)| f);
+    let FeatureKind::Unstitch { body, .. } = &f.kind else { return None };
+    let body = &st.body(body)?.body;
+    let mut seen = std::collections::HashSet::new();
+    let mut faces = Vec::new();
+    for at in face_picks(f)? {
+        let face = body.nearest_face(at.0)?.1;
+        if seen.insert(face) {
+            faces.push(face);
+        }
+    }
+    Some(faces)
 }
 
 impl Feature {

@@ -582,3 +582,184 @@ fn pins_picked_in_another_order_keep_their_names_while_one_is_missing() {
         assert_eq!(failing(&s), [], "{picks:?}");
     }
 }
+
+/// Three steps 10 wide along x, 10, 10.5 and 20 high, one body, with the top of each taken out by `Tops` and
+/// `lifted` moved up by 7.
+fn stair_tops(lifted: &str) -> Session {
+    let mut s = Session::default();
+    for (x, height, name) in [(0.0, 10.0, "Stair"), (10.0, 10.5, "Middle"), (20.0, 20.0, "End")] {
+        run(&mut s, "solid.box", json!({"corner": [x, 0, 0], "length": 10, "width": 10, "height": height, "body_name": name}));
+    }
+    run(&mut s, "solid.combine", json!({"target": "Stair", "tools": ["Middle", "End"], "operation": "join"}));
+    run(&mut s, "surface.unstitch", json!({"body": "Stair", "faces": top_picks(&[1, 2, 3]), "body_name": "Top", "name": "Tops"}));
+    run(&mut s, "solid.move", json!({"bodies": [lifted], "translate": [0, 0, 7], "name": "Lift"}));
+    s
+}
+
+/// Points on the steps' tops, by number, and for 0 on the upright end of the last one.
+fn top_picks(tops: &[usize]) -> Value {
+    let points = [[30.0, 5.0, 10.0], [5.0, 5.0, 10.0], [15.0, 5.0, 10.5], [25.0, 5.0, 20.0]];
+    tops.iter().filter_map(|top| points.get(*top)).map(|point| json!(point)).collect()
+}
+
+/// The bodies but the stair, by name, with their lower corner's x and z.
+fn low_corners(s: &Session) -> Vec<(String, f64, f64)> {
+    let round = |v: f64| (v * 1e3).round() / 1e3;
+    let state = s.model.state();
+    let corner = |b: &solidcraft_doc::ModelBody| {
+        let low = b.body.exact_bounds().unwrap().min;
+        (b.name.clone(), round(low.x), round(low.z))
+    };
+    let mut at: Vec<_> = state.bodies.iter().filter(|b| b.name != "Stair").map(corner).collect();
+    at.sort_by(|a, b| a.0.cmp(&b.0));
+    at
+}
+
+fn corners(want: &[(&str, f64, f64)]) -> Vec<(String, f64, f64)> {
+    want.iter().map(|(name, x, z)| (name.to_string(), *x, *z)).collect()
+}
+
+/// `Tops` with the tops `picks` picked, through `command`, and `more` given with them.
+fn pick_tops(s: &mut Session, command: &str, picks: &[usize], more: &Value) -> Value {
+    let mut params = json!({"faces": top_picks(picks)});
+    params.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+    if command == "timeline.edit" {
+        return run(s, command, json!({"feature": "Tops", "set": params}));
+    }
+    params["body"] = json!("Stair");
+    run(s, command, json!({"feature": "Tops", "command": "surface.unstitch", "params": params}))
+}
+
+/// #46912: a face taken out of an Extract Faces, added in front or picked in another order leaves every
+/// other body its name, its material and the later step on it, and a new one has a name none had. It is one
+/// undo step, and the same in the design opened again.
+#[test]
+fn faces_picked_again_keep_their_names_and_later_steps() {
+    type Want<'a> = &'a [(&'a str, f64, f64)];
+    let rows: [(&str, &[usize], Want); 7] = [
+        ("Top (2)", &[2, 3], &[("Top (2)", 10.0, 17.5), ("Top (3)", 20.0, 20.0)]),
+        ("Top (2)", &[2, 1, 3], &[("Top", 0.0, 10.0), ("Top (2)", 10.0, 17.5), ("Top (3)", 20.0, 20.0)]),
+        ("Top (3)", &[2, 3], &[("Top (2)", 10.0, 10.5), ("Top (3)", 20.0, 27.0)]),
+        ("Top (3)", &[3], &[("Top (3)", 20.0, 27.0)]),
+        ("Top (2)", &[1, 2], &[("Top", 0.0, 10.0), ("Top (2)", 10.0, 17.5)]),
+        ("Top", &[0, 1, 2, 3], &[("Top", 0.0, 17.0), ("Top (2)", 10.0, 10.5), ("Top (3)", 20.0, 20.0), ("Top (4)", 30.0, 0.0)]),
+        ("Top (2)", &[2, 0], &[("Top (2)", 10.0, 17.5), ("Top (4)", 30.0, 0.0)]),
+    ];
+    for command in ["timeline.edit", "timeline.redefine"] {
+        for (lifted, picks, want) in rows {
+            let mut s = stair_tops(lifted);
+            run(&mut s, "material.assign", json!({"bodies": [lifted], "material": "Steel"}));
+            let (before, undo) = (low_corners(&s), s.undo.len());
+            let reply = pick_tops(&mut s, command, picks, &json!({}));
+            assert!(reply.get("note").is_none(), "{command} {lifted} {picks:?}: {reply}");
+            assert_eq!(failing(&s), [], "{command} {lifted} {picks:?}");
+            assert_eq!(low_corners(&s), corners(want), "{command} {lifted} {picks:?}");
+            for (name, ..) in want {
+                assert_eq!(s.doc.body_material(name) == "Steel", *name == lifted, "{command} {lifted} {picks:?}: {name}");
+            }
+            let reopened = Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap());
+            assert_eq!(low_corners(&reopened), corners(want), "{command} {lifted} {picks:?} reopened");
+            assert_eq!(s.undo.len(), undo + 1, "one undo step");
+            run(&mut s, "edit.undo", json!({}));
+            assert_eq!(low_corners(&s), before, "{command} {lifted} {picks:?} undone");
+        }
+    }
+}
+
+/// #46912: a face taken out and picked again later makes a new body: a step that named the old one doesn't
+/// act on it.
+#[test]
+fn a_face_picked_again_after_its_body_was_gone_makes_a_new_body() {
+    for command in ["timeline.edit", "timeline.redefine"] {
+        let mut s = stair_tops("Top (2)");
+        pick_tops(&mut s, command, &[2, 3], &json!({}));
+        pick_tops(&mut s, command, &[1, 2, 3], &json!({}));
+        assert_eq!(low_corners(&s), corners(&[("Top (2)", 10.0, 17.5), ("Top (3)", 20.0, 20.0), ("Top (4)", 0.0, 10.0)]), "{command}");
+    }
+}
+
+/// #46912: names given with the new picks are those of the faces in their order. The edit window's edit
+/// renames the bodies there are, and the later step goes along.
+#[test]
+fn names_given_with_other_faces_go_to_those_faces() {
+    let mut s = stair_tops("Top (2)");
+    run(&mut s, "timeline.delete", json!({"feature": "Lift"}));
+    pick_tops(&mut s, "timeline.edit", &[2, 3], &json!({"body_names": ["Mid", "Last"]}));
+    assert_eq!(low_corners(&s), corners(&[("Last", 20.0, 20.0), ("Mid", 10.0, 10.5)]));
+
+    let named: [(&[usize], Value, &[(&str, f64, f64)]); 3] = [
+        (&[2, 3], json!({"body_name": "Top"}), &[("Top", 10.0, 17.5), ("Top (2)", 20.0, 20.0)]),
+        (&[3, 2], json!({"body_name": "Last", "body_names": ["Mid"]}), &[("Last", 20.0, 20.0), ("Mid", 10.0, 17.5)]),
+        (&[2, 1, 3], json!({"body_name": "Lid"}), &[("Lid", 10.0, 17.5), ("Lid (2)", 0.0, 10.0), ("Lid (3)", 20.0, 20.0)]),
+    ];
+    for (picks, names, want) in named {
+        let mut s = stair_tops("Top (2)");
+        let reply = pick_tops(&mut s, "timeline.redefine", picks, &names);
+        assert_eq!(failing(&s), [], "{picks:?} {names}: {reply}");
+        assert_eq!(low_corners(&s), corners(want), "{picks:?} {names}: {reply}");
+    }
+}
+
+/// #46912: the names go along too where the edit window redefines the feature with the history rolled back to
+/// before it.
+#[test]
+fn faces_picked_again_while_rolled_back_keep_their_names() {
+    let mut s = stair_tops("Top (2)");
+    let position = s.doc.feature_index(s.doc.find_feature("Tops").unwrap().id).unwrap();
+    run(&mut s, "timeline.roll_to", json!({"position": position}));
+    pick_tops(&mut s, "timeline.redefine", &[2, 3], &json!({}));
+    run(&mut s, "timeline.roll_to", json!({"position": "end"}));
+    assert_eq!(failing(&s), []);
+    assert_eq!(low_corners(&s), corners(&[("Top (2)", 10.0, 17.5), ("Top (3)", 20.0, 20.0)]));
+}
+
+/// #46912: two picks that are one face by now make one body: taking the first face out leaves the name of the
+/// last one.
+#[test]
+fn faces_picked_again_while_two_are_one_keep_their_names() {
+    let mut s = Session::default();
+    run(&mut s, "parameters.add", json!({"name": "step", "expression": "2 mm"}));
+    for (x, height, name) in [(0, "10 mm", "Stair"), (10, "10 mm + step", "Middle"), (20, "20 mm", "Right")] {
+        run(&mut s, "solid.box", json!({"corner": [x, 0, 0], "length": 10, "width": 10, "height": height, "body_name": name}));
+    }
+    run(&mut s, "solid.combine", json!({"target": "Stair", "tools": ["Middle", "Right"], "operation": "join"}));
+    let faces = json!([[5, 5, 10], [15, 5, 12], [25, 5, 20]]);
+    run(&mut s, "surface.unstitch", json!({"body": "Stair", "faces": faces, "body_name": "Top", "name": "Tops"}));
+    run(&mut s, "solid.move", json!({"bodies": ["Top (3)"], "translate": [0, 0, 7]}));
+    run(&mut s, "parameters.change", json!({"name": "step", "expression": "0 mm"}));
+    assert_eq!(low_corners(&s), corners(&[("Top", 0.0, 10.0), ("Top (3)", 20.0, 27.0)]));
+    run(&mut s, "timeline.edit", json!({"feature": "Tops", "set": {"faces": [[25, 5, 20], [5, 5, 10]]}}));
+    assert_eq!(failing(&s), []);
+    assert_eq!(low_corners(&s), corners(&[("Top", 0.0, 10.0), ("Top (3)", 20.0, 27.0)]));
+}
+
+/// #46912: `timeline.edit` leaves the bodies of an Extrude's profiles their names as `timeline.redefine` does
+/// (#42775).
+#[test]
+fn profiles_picked_again_by_timeline_edit_keep_their_names_and_later_steps() {
+    let rows: [(&[i64], &[(&str, f64, f64)]); 4] = [
+        (&[20, 40], &[("Pin (2)", 15.0, 7.0), ("Pin (3)", 35.0, 0.0)]),
+        (&[20, 0, 40], &[("Pin", -5.0, 0.0), ("Pin (2)", 15.0, 7.0), ("Pin (3)", 35.0, 0.0)]),
+        (&[0, 20], &[("Pin", -5.0, 0.0), ("Pin (2)", 15.0, 7.0)]),
+        (&[60, 20], &[("Pin (2)", 15.0, 7.0), ("Pin (4)", 55.0, 0.0)]),
+    ];
+    for (picks, want) in rows {
+        let mut s = Session::default();
+        let profiles = three_circles(&mut s);
+        run(&mut s, "sketch.circle.center", json!({"center": [60, 0], "radius": 5, "id": "d", "sketch": "Layout"}));
+        run(
+            &mut s,
+            "solid.extrude",
+            json!({"sketch": "Layout", "profiles": profiles, "distance": 10, "operation": "new", "body_name": "Pin", "name": "Pins"}),
+        );
+        run(&mut s, "solid.move", json!({"bodies": ["Pin (2)"], "translate": [0, 0, 7]}));
+        let before = low_corners(&s);
+        let profiles: Vec<Value> = picks.iter().map(|x| json!({"point": [x, 0]})).collect();
+        let reply = run(&mut s, "timeline.edit", json!({"feature": "Pins", "set": {"profiles": profiles}}));
+        assert!(reply.get("note").is_none(), "{picks:?}: {reply}");
+        assert_eq!(failing(&s), [], "{picks:?}");
+        assert_eq!(low_corners(&s), corners(want), "{picks:?}");
+        run(&mut s, "edit.undo", json!({}));
+        assert_eq!(low_corners(&s), before, "{picks:?} undone");
+    }
+}
