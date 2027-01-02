@@ -6,7 +6,7 @@ use solidcraft_doc::Document;
 use solidcraft_doc::construct::GeoRef;
 use solidcraft_doc::joints::cam::CamProfile;
 use solidcraft_doc::joints::{Assembly, AxisRef, AxisTarget, Coupling, JointOrigin, Size};
-use solidcraft_doc::persistent_name::{Base, FaceName, FeatureId, Place};
+use solidcraft_doc::persistent_name::{Base, EdgeName, FaceName, FeatureId, Place};
 
 use crate::{EngineError, Result};
 
@@ -180,7 +180,21 @@ fn validate_map<K: Ord, V: Ord>(map: &BTreeMap<K, V>) -> Result<()> {
 
 /// Remap certified naming tokens, rather than replacing digit substrings (F1 must not
 /// alter F10). Body-based legacy names are remapped only through an explicit identity map.
+/// An edge's name is that of the faces it separates.
 pub(super) fn face_name(name: &str, features: &BTreeMap<u64, u64>, bodies: &BTreeMap<String, String>) -> Option<String> {
+    // An edge names its faces in the order of their text, which new numbers can turn round: the
+    // copy of `F10:side|F9:+z` is `F22:+z|F23:side`. A body whose own name holds a `|` is no edge.
+    if name.contains('|')
+        && !bodies.keys().any(|b| b.contains('|') && name.contains(b.as_str()))
+        && let Ok(edge) = EdgeName::parse(name)
+        && edge.faces.len() > 1
+        && edge.to_string() == name
+        && let Some(mut faces) = edge.faces.iter().map(|face| face_name(&face.to_string(), features, bodies)).collect::<Option<Vec<_>>>()
+    {
+        faces.sort();
+        let tie = edge.tie.map(|k| format!("~{k}")).unwrap_or_default();
+        return Some(format!("{}{tie}", faces.join("|")));
+    }
     let body = name.match_indices(':').filter_map(|(end, _)| bodies.get_key_value(name.get(..end)?)).next_back();
     // A name that reads, on no copied body's prefix (whose name may look like a feature token),
     // is remapped by its structure: every feature that made a face must map; one around a piece
@@ -279,6 +293,8 @@ fn origin(
                 AxisRef::Target(AxisTarget::Geo { geo: GeoRef::SketchCurve { sketch, .. } }) => *sketch = *features.get(sketch)?,
                 // An axis on a face of a copied body: the same face of the copy's body.
                 AxisRef::Target(AxisTarget::Geo { geo: GeoRef::Face { body: Some(body), .. } }) => *body = bodies.get::<str>(body.as_ref())?.into(),
+                // An axis on an edge of a copied body: the copy's own edge, never the original's.
+                AxisRef::Target(AxisTarget::Geo { geo: GeoRef::Edge { name: Some(name), .. } }) => *name = face_name(name, features, bodies)?,
                 _ => {}
             },
             solidcraft_doc::joints::Snap::BetweenFaces { snap: Some(inner), .. } => {

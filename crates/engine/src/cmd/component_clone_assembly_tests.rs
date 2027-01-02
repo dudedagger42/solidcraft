@@ -848,3 +848,125 @@ fn pasted_gear_sizes_and_study_keys_read_the_parameters_that_come_with_them() {
     assert_eq!(serde_json::to_value(&link.coupling).unwrap()["ra"], json!(10.0));
     assert!(!bare.doc.params.iter().any(|p| p.name == "Teeth_2"), "{:?}", bare.doc.params);
 }
+
+/// The names of an edge's faces are in the order of their text, also once they are renumbered
+/// (#46877).
+#[test]
+fn an_edges_faces_stay_in_order_when_they_are_renumbered() {
+    let features = BTreeMap::from([(9, 22), (10, 23), (11, 100)]);
+    let bodies = BTreeMap::from([("Housing".into(), "Housing (copy)".into())]);
+    for (name, copied) in [
+        ("F10:side|F9:+z~2", Some("F22:+z|F23:side~2")),
+        ("F10:side|F9:+z", Some("F22:+z|F23:side")),
+        ("F10:+z|F11:side~2", Some("F100:side|F23:+z~2")),
+        ("F10:side|Housing:face:7", Some("F23:side|Housing (copy):face:7")),
+        ("F10:side|F99:+z", None),
+        ("F99:side|F9:+z", None),
+    ] {
+        assert_eq!(face_name(name, &features, &bodies).as_deref(), copied, "{name}");
+    }
+    // A body whose own name holds the sign between an edge's faces.
+    let bodies = BTreeMap::from([("Left|Right".into(), "Left|Right (copy)".into())]);
+    assert_eq!(face_name("Left|Right:face:0", &features, &bodies).as_deref(), Some("Left|Right (copy):face:0"));
+}
+
+/// A joint axis on an edge goes on the copy's own edge, or is not copied; one by its place alone
+/// stays at that place in its part (#46877).
+#[test]
+fn an_edge_axis_clone_remaps_the_edge() {
+    use solidcraft_doc::{construct::GeoRef, joints::AxisRef};
+
+    let copied = |name: Option<&str>| {
+        let axis = Box::new(AxisRef::geo(GeoRef::Edge { at: Vec3::new(1.0, 2.0, 3.0), name: name.map(Into::into) }));
+        let source = JointOrigin::new(1, Snap::Axis { axis, pick: None, x: None });
+        let out = origin(&source, &BTreeMap::from([(1, 101)]), &BTreeMap::from([(9, 22), (10, 23)]), &BTreeMap::new(), &Document::default())?;
+        let Snap::Axis { axis, .. } = out.snap else { panic!("an axis, not {:?}", out.snap) };
+        let AxisRef::Target(AxisTarget::Geo { geo: GeoRef::Edge { at, name } }) = *axis else { panic!("an edge, not {axis:?}") };
+        assert_eq!(at, Vec3::new(1.0, 2.0, 3.0));
+        Some(name)
+    };
+    assert_eq!(copied(Some("F10:side|F9:+z~2")), Some(Some("F22:+z|F23:side~2".into())));
+    assert_eq!(copied(None), Some(None));
+    assert_eq!(copied(Some("F10:side|F99:+z")), None, "never left on the original's edge");
+}
+
+fn run(s: &mut crate::Session, cmd: &str, p: serde_json::Value) -> serde_json::Value {
+    s.execute(cmd, &p).unwrap_or_else(|e| panic!("{cmd}: {e}"))
+}
+
+/// Where the joint `name` is, by its two sides, with no joint in error.
+fn joint_at(s: &mut crate::Session, name: &str) -> [Vec3; 2] {
+    let solved = solidcraft_doc::joints::solve(&s.doc, &s.model.state());
+    assert!(solved.errors.is_empty() && solved.conflicts.is_empty(), "{:?}", solved.errors);
+    let list = run(s, "joint.list", solidcraft_derive::json!({}));
+    let joint = list["joints"].as_array().unwrap().iter().find(|j| j["name"] == name).unwrap_or_else(|| panic!("no joint {name}: {list}")).clone();
+    ["frame_a", "frame_b"].map(|side| serde_json::from_value(joint[side]["origin"].clone()).unwrap())
+}
+
+/// A joint on the round edge of a half ring's flat end: after Paste New the copy's joint follows
+/// the copy's ring, and the original's ring moves only the original's (#46877).
+#[test]
+fn a_copied_joint_on_a_half_rings_end_follows_the_copys_ring() {
+    use solidcraft_derive::json;
+    let mut s = crate::Session::default();
+    run(&mut s, "component.create", json!({"name":"Rig"}));
+    let mut rings = Vec::new();
+    for (name, x, major) in [("Base", 0, 20), ("Arm", 100, 14)] {
+        run(&mut s, "component.activate", json!({"component":"Rig"}));
+        run(&mut s, "component.create", json!({"name":name,"parent":"Rig","grounded":name == "Base"}));
+        let ring = json!({"center":[x,0,0],"major":major,"minor":5,"body_name":format!("{name}B")});
+        rings.push(run(&mut s, "solid.torus", ring)["feature"].as_u64().unwrap());
+        run(&mut s, "solid.box", json!({"corner":[x - 40,-40,-9],"length":80,"width":40,"height":18,"operation":"cut"}));
+    }
+    run(&mut s, "component.activate", json!({"component":0}));
+    let sides = json!({"name":"H","type":"revolute","a":{"occurrence":"Base:1","circle":[25,0,0]},"b":{"occurrence":"Arm:1","circle":[119,0,0]}});
+    run(&mut s, "joint.create", sides);
+    run(&mut s, "component.paste_new", json!({"component":"Rig","translate":[0,0,150]}));
+    let copied = |f: &&solidcraft_doc::Feature| !rings.contains(&f.id) && matches!(f.kind, solidcraft_doc::FeatureKind::Torus { .. });
+    let copied = s.doc.features.iter().find(copied).unwrap().id;
+    let both = |s: &mut crate::Session, original: f64, copy: f64, case: &str| {
+        for (name, x, z) in [("H", original, 0.0), ("H (2)", copy, 150.0)] {
+            for at in joint_at(s, name) {
+                assert!(at.dist(Vec3::new(x, 0.0, z)) < 1e-6, "{case}: {name} at {at:?}, not at x = {x}");
+            }
+        }
+    };
+    both(&mut s, 20.0, 20.0, "pasted");
+    run(&mut s, "timeline.edit", json!({"feature":copied,"set":{"major":"26"}}));
+    both(&mut s, 20.0, 26.0, "the copy's ring changed");
+    run(&mut s, "timeline.edit", json!({"feature":rings[0],"set":{"major":"23"}}));
+    both(&mut s, 23.0, 26.0, "the original's ring changed");
+}
+
+/// A joint on the rim of a hollow, an edge between two features: the copy's joint finds its edge
+/// whatever the features' numbers, also between F9 and F10 (#46877).
+#[test]
+fn a_copied_joint_on_an_edge_of_two_features_finds_it_whatever_their_numbers() {
+    use solidcraft_derive::json;
+    let mut digits_differ = false;
+    for before in 0..3 {
+        let mut s = crate::Session::default();
+        run(&mut s, "component.create", json!({"name":"Rig"}));
+        run(&mut s, "component.create", json!({"name":"Base","parent":"Rig","grounded":true}));
+        run(&mut s, "solid.box", json!({"corner":[-21,-16,0],"length":42,"width":32,"height":12,"body_name":"BaseB"}));
+        run(&mut s, "component.activate", json!({"component":"Rig"}));
+        for i in 0..before {
+            run(&mut s, "construct.plane.offset", json!({"base":"XY","offset":90 + i}));
+        }
+        run(&mut s, "component.create", json!({"name":"Arm","parent":"Rig"}));
+        let arm =
+            run(&mut s, "solid.box", json!({"corner":[59,-16,0],"length":42,"width":32,"height":9,"body_name":"ArmB"}))["feature"].as_u64().unwrap();
+        let hollow = run(&mut s, "solid.sphere", json!({"center":[80,0,15],"radius":10,"operation":"cut"}))["feature"].as_u64().unwrap();
+        digits_differ |= arm.to_string().len() != hollow.to_string().len();
+        run(&mut s, "component.activate", json!({"component":0}));
+        let sides = json!({"name":"H","type":"revolute","a":{"occurrence":"Base:1","edge":[0,16,12]},"b":{"occurrence":"Arm:1","edge":[88,0,9]}});
+        run(&mut s, "joint.create", sides);
+        run(&mut s, "component.paste_new", json!({"component":"Rig","translate":[0,0,150]}));
+        for (name, z) in [("H", 12.0), ("H (2)", 162.0)] {
+            for at in joint_at(&mut s, name) {
+                assert!(at.dist(Vec3::new(0.0, 16.0, z)) < 1e-6, "F{arm} and F{hollow}: {name} at {at:?}");
+            }
+        }
+    }
+    assert!(digits_differ, "one case has the edge between features whose numbers have different lengths");
+}
