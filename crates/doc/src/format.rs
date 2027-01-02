@@ -1379,7 +1379,7 @@ const LAST_WITH_HAIRLINE_CAPS: u32 = 109;
 /// drawn twice. #44941 finds it and has no change of its own. It was on main while this format was
 /// pending and was taken out of that release alone: a design with this number and a list of its changes is
 /// from a build of main and has today's numbers, one without a list is the release's.
-const LAST_MISSING_BESIDE_A_DOUBLED_SIDE: u32 = 111;
+const LAST_MISSING_BESIDE_A_DOUBLED_SIDE: u32 = 110;
 
 /// The change that puts the numbers saved up to then right.
 const FOUND_BESIDE_A_DOUBLED_SIDE: &str = "areas-beside-a-doubled-side";
