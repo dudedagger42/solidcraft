@@ -9251,7 +9251,7 @@ pub(crate) fn viewed_plane_of_pick(s: &Session, name: &str, feature: Option<u64>
 /// A point clicked on a construction plane where the view shows it, at the same place on the plane where the
 /// design has it: a command keeps that one (#46890). One on an origin plane stays.
 pub(crate) fn on_designed_plane(s: &Session, name: &str, feature: Option<u64>, clicked: Vec3) -> Vec3 {
-    let planes = feature.and_then(|_| viewed_plane_of_pick(s, name, feature).zip(plane_of_pick(s, name, feature)));
+    let planes = feature.filter(|id| *id == 0).and_then(|_| viewed_plane_of_pick(s, name, feature).zip(plane_of_pick(s, name, feature)));
     planes.map_or(clicked, |(viewed, designed)| designed.to_world(viewed.to_local(clicked)))
 }
 
