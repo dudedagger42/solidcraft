@@ -137,6 +137,9 @@ fn strips_cross(sheet: &Body) -> Result<Option<Vec3>> {
     if sheet.face_count() < 2 {
         return Ok(None);
     }
+    if let Some(at) = flat_strips_meet(sheet) {
+        return Ok(Some(at));
+    }
     let Some(form) = sheet.ops_body() else { return Ok(None) };
     let (ops, order) = &*form;
     let faces: Vec<usize> = (0..sheet.face_count()).collect();
@@ -153,6 +156,39 @@ fn strips_cross(sheet: &Body) -> Result<Option<Vec3>> {
             Ok(None)
         }
     }
+}
+
+/// Planes closer than this (2.5°) are [`flat_strips_meet`]'s: the kernel's check for faces that run
+/// through each other leaves out those within 2°, and faces that lie on each other.
+const NEARLY_ONE_PLANE: f64 = 2.5 * std::f64::consts::PI / 180.0;
+
+/// A point where two flat strips of `sheet` with straight sides, nearly in one plane, run through or
+/// lie on each other: off the upright walls of a slot, along their normals or nearly so.
+fn flat_strips_meet(sheet: &Body) -> Option<Vec3> {
+    let rec = sheet.record();
+    let tol = 1e-6 * (1.0 + sheet.size());
+    // A straight edge's start, as the loop runs it.
+    let from = |u: &b::OrientedEdge| -> Option<Vec3> {
+        let edge = rec.edges.get(u.edge as usize)?;
+        let curve = solidcore_ops::eval_curve::ExactCurve::read(edge.parameters()).ok()?;
+        let [t0, t1] = edge.interval;
+        let at = |f: f64| curve.point(t0 + (t1 - t0) * f);
+        let (start, end) = (at(0.0)?, at(1.0)?);
+        for f in [0.25, 0.5, 0.75] {
+            at(f).filter(|p| p.dist_to_segment(start, end) < tol)?;
+        }
+        Some(if u.forward { start } else { end })
+    };
+    // Four straight sides along one plane: a strip that does not twist.
+    let corners = |i: usize| -> Option<Vec<Vec3>> {
+        let [b::Loop::Edges { edges }] = rec.faces.get(i)?.loops.as_slice() else { return None };
+        let corners: Vec<Vec3> = edges.iter().map(from).collect::<Option<_>>()?;
+        let &[p, q, r, s] = corners.as_slice() else { return None };
+        let sides = [(q - p).normalized()?, (r - q).normalized()?, (s - r).normalized()?, (p - s).normalized()?];
+        solidcore_ops::ruled_strip::in_one_plane(sides.map(a3)).then_some(corners)
+    };
+    let strips: Vec<Vec<Vec3>> = (0..sheet.face_count()).filter_map(corners).collect();
+    strips.iter().enumerate().find_map(|(i, p)| strips.iter().take(i).find_map(|q| cad_geom::parted::flat_pieces_meet(p, q, NEARLY_ONE_PLANE, tol)))
 }
 
 /// What [`chosen`] settles on.
@@ -652,10 +688,12 @@ fn beside(body: &Body, at: &[Vec3], r: &Ruled, walls: bool) -> Result<Beside> {
     // one going down from a step and one going up, the closest normal counts.
     //
     // With `walls`, what runs on smoothly is settled first, then the walls alike round the corners, and
-    // only then the closest normal, an edge at a time and the closest first: so the pieces of one edge keep
-    // one face, and a flat top taken on one side of the picked wall does not run on round the chain to an
-    // edge on the other side whose own wall is closer. Without `walls`, the faces closest in normal go
-    // along the chain as it runs.
+    // only then the closest normal. Of those, first every edge whose closest face is its own wall: one
+    // beside no more of the chain's edges than the other face at the edge, as the flat top is. So a top
+    // taken on one side of the picked wall does not run on round the chain to an edge on the other side
+    // whose own wall is closer. All that is found in one go is settled at once, so the chain's start does
+    // not count, and a part that is the same left and right gets the same strips there. Without `walls`,
+    // the faces closest in normal go along the chain as it runs.
     let closer = |a: (u8, f64), b: (u8, f64)| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1));
     for _ in 0..n {
         let mut changed = false;
@@ -705,10 +743,16 @@ fn beside(body: &Body, at: &[Vec3], r: &Ruled, walls: bool) -> Result<Beside> {
                 changed = true;
             }
         }
-        // Of the closest normals the best, the first in the chain on a tie.
-        let best = found.iter().rev().max_by(|a, b| closer(a.2, b.2)).copied();
-        let settled = found.iter().filter(|f| best.is_some_and(|(j, _, (rank, _))| f.2.0 == rank && (rank > 0 || f.0 == j)));
-        for &(j, k, _) in settled {
+        let best = found.iter().map(|f| f.2.0).max();
+        found.retain(|f| Some(f.2.0) == best);
+        let own_wall = |&(j, k, _): &(usize, usize, (u8, f64))| {
+            let beside = |(f, _): &(usize, bool)| count.get(f).copied();
+            around.get(j).is_some_and(|list| list.get(k).map(beside) == list.iter().map(beside).min())
+        };
+        if best == Some(0) && found.iter().any(own_wall) {
+            found.retain(own_wall);
+        }
+        for (j, k, _) in found {
             if let Some(slot) = chosen.get_mut(j) {
                 *slot = Some(k);
                 changed = true;
@@ -926,7 +970,15 @@ fn planned(body: &Body, at: &[Vec3], r: &Ruled, handles: &[Option<Vec<Vec3>>], f
             ));
         }
         free.push(s.affine.is_none());
-        strips.push(Strip::new(base, top, s, reach));
+        let mut strip = Strip::new(base, top, s, reach);
+        if let Some(across) = sides.get(k).and_then(|side| side.across).filter(|_| walls)
+            && let Ok(surface) = surface_of(&surfaces, across)
+        {
+            for end in [&mut strip.start, &mut strip.end] {
+                end.foot = normal_at(surface, body.face_forward(across), end.at);
+            }
+        }
+        strips.push(strip);
     }
     Ok(Plan { chain, closed, mode, eps, strips, free, follows, notes })
 }
@@ -1701,6 +1753,8 @@ struct End {
     along: Vec3,
     tangent: Vec3,
     normal: Vec3,
+    /// The normal there of the face across the edge, which that one stands on ([`Sides::across`]).
+    foot: Option<Vec3>,
 }
 
 /// What a strip's surface is.
@@ -1738,7 +1792,7 @@ impl Strip {
         let kind = if sampled.planar { Kind::Plane { o: first.0, t: first.1, r: first.3 } } else { Kind::Ruled };
         let line = sampled.line(&base);
         let tangent = |f: f64| point_tangent(&top, f).and_then(|(_, t)| t.normalized()).unwrap_or(first.1);
-        let end = |(p, t, n, r): Reading, top: Vec3, tan: Vec3| End { at: p, ruling: r, top, along: t, tangent: tan, normal: n };
+        let end = |(p, t, n, r): Reading, top: Vec3, tan: Vec3| End { at: p, ruling: r, top, along: t, tangent: tan, normal: n, foot: None };
         let cone = match sampled.affine {
             Some(Affine::Radial { c, a, scale, .. }) if !sampled.planar && !reach.met && (scale - 1.0).abs() > 1e-12 => Some((c, a)),
             _ => None,
@@ -2090,7 +2144,8 @@ impl Joint {
         }
         // Rounded: the incoming ruling turned into the outgoing one about an axis both keep the
         // same angle to (the reference direction, the direction square to the normals of two
-        // different faces, or the faces' normal: a cone), else about the axis square to both (a
+        // different faces, the normal of the one face both stand on, or the faces' normal: a
+        // cone), else about the axis square to both (a
         // flat sector). Not about one that takes a half turn to bring the one to the other, whatever the
         // corner: the normals of two faces about their own bisector, as the rulings of flat strips
         // off two walls are.
@@ -2098,9 +2153,18 @@ impl Joint {
         if let RuledMode::Angle { reference: Some(r), .. } = mode {
             axes.push(*r);
         }
+        let one_way = (1e-3f64).det_cos();
         let corner = |e: &End| [e.normal, e.ruling].map(a3);
         if let Some([x, y, z]) = solidcore_ops::ruled_strip::corner_axis(corner(ea), corner(eb)) {
             axes.push(Vec3::new(x, y, z));
+        }
+        // Two walls on one face, as chamfers round a flat top: about that face's normal, as their strips
+        // stand. About the walls' own bisector, which leans, a corner can turn in over the part (#45482).
+        let on_one_face = ea.foot.zip(eb.foot).filter(|(a, b)| cad_geom::facing::normals_agree(*a, *b, one_way));
+        if let Some(n) =
+            on_one_face.and_then(|(a, b)| (a + b).normalized()).filter(|_| !cad_geom::facing::normals_agree(ea.normal, eb.normal, one_way))
+        {
+            axes.push(n);
         }
         if let Some(n) = (ea.normal + eb.normal).normalized() {
             axes.push(n);
@@ -2655,9 +2719,67 @@ mod tests {
         }
     }
 
+    /// A 30 × 20 block whose front corners are clipped by 6 and chamfered there: off the front wall both
+    /// chamfers are closer than the flat top, so the strips beside it lean alike left and right, whichever
+    /// edge is picked last. Past the chamfers the top is closer, and the other three strips stand on it.
+    #[test]
+    fn strips_beside_the_picked_wall_are_the_same_left_and_right() {
+        let outline = [(6.0, 0.0), (24.0, 0.0), (30.0, 6.0), (30.0, 20.0), (0.0, 20.0), (0.0, 6.0)].map(|(x, y)| Vec2::new(x, y));
+        let b = crate::extrude(&Plane::XY, &[Region2 { outer: Loop2::polygon(&outline), holes: vec![] }], 0.0, 10.0).unwrap().pop().unwrap();
+        let b = crate::chamfer(&b, &[Vec3::new(27.0, 3.0, 10.0), Vec3::new(3.0, 3.0, 10.0)], 2.0).unwrap();
+        // The chamfers' top edges lie 2 in from the clipped corners, and the strips off them go out by 1 in x and in y.
+        let s = FRAC_1_SQRT_2;
+        let inward = Vec3::new(2.0 * s, 2.0 * s, 0.0);
+        let rim = [
+            (Vec3::new(15.0, 0.0, 10.0), Vec3::new(0.0, -2.0, 0.0)),
+            (Vec3::new(27.0 - inward.x, 3.0 + inward.y, 10.0), Vec3::new(1.0, -1.0, 2.0 * s)),
+            (Vec3::new(30.0, 14.0, 10.0), Vec3::new(0.0, 0.0, 2.0)),
+            (Vec3::new(15.0, 20.0, 10.0), Vec3::new(0.0, 0.0, 2.0)),
+            (Vec3::new(0.0, 14.0, 10.0), Vec3::new(0.0, 0.0, 2.0)),
+            (Vec3::new(3.0 + inward.x, 3.0 + inward.y, 10.0), Vec3::new(-1.0, -1.0, 2.0 * s)),
+        ];
+        let far: Vec<Vec3> = rim.iter().map(|(p, out)| *p + *out).collect();
+        for last in 0..rim.len() {
+            let picks: Vec<Vec3> = (1..=rim.len()).map(|i| rim[(last + i) % rim.len()].0).collect();
+            let r = Ruled { corners: RuledCorners::Round, ..ruled(RuledMode::Normal, 2.0, Vec3::new(15.0, 0.0, 5.0)) };
+            let s = ruled_surface(&b, &picks, &r).unwrap();
+            let off = s.nearest_distances(&far);
+            assert!(off.iter().all(|d| *d < 1e-6), "last {last}: {off:?}");
+        }
+    }
+
+    /// A pointed triangle, 20 wide and 30 long, its top chamfered all round, with a chamfer picked at
+    /// 22.5° and round corners: every strip stands 22.5° off upright and rises 2 · cos 22.5°. So does the
+    /// far edge of each corner, 2 · sin 22.5° out all round: turned about the chamfers' bisector, the
+    /// corner at the point rose further in its middle and came in over the part by 0.2.
+    #[test]
+    fn a_round_corner_between_chamfers_turns_about_the_tops_normal() {
+        let tip = Vec2::new(0.0, 30.0);
+        let outline = [Vec2::new(-10.0, 0.0), Vec2::new(10.0, 0.0), tip];
+        let b = crate::extrude(&Plane::XY, &[Region2 { outer: Loop2::polygon(&outline), holes: vec![] }], 0.0, 10.0).unwrap().pop().unwrap();
+        let b = crate::chamfer(&b, &[Vec3::new(0.0, 0.0, 10.0), Vec3::new(5.0, 15.0, 10.0), Vec3::new(-5.0, 15.0, 10.0)], 2.0).unwrap();
+        let (out, rise) = (PI / 8.0).det_sin_cos();
+        // The chamfers' top edges run 2 inside the outline: at the point that is 2 / sin of half its angle.
+        let root = 1000f64.sqrt();
+        let (sx, sy) = (30.0 / root, 10.0 / root);
+        let point = Vec3::new(0.0, 30.0 - 2.0 * root / 10.0, 10.0);
+        let rim = [Vec3::new(0.0, 2.0, 10.0), Vec3::new(5.0 - 2.0 * sx, 15.0 - 2.0 * sy, 10.0), Vec3::new(-5.0 + 2.0 * sx, 15.0 - 2.0 * sy, 10.0)];
+        for last in 0..3 {
+            let picks: Vec<Vec3> = (1..=3).map(|i| rim[(last + i) % 3]).collect();
+            let angle = RuledMode::Angle { angle: PI / 8.0, reference: None };
+            let r = Ruled { corners: RuledCorners::Round, ..ruled(angle, 2.0, Vec3::new(0.0, 1.0, 9.0)) };
+            let s = ruled_surface(&b, &picks, &r).unwrap();
+            let bb = measure(&s).unwrap().bbox;
+            assert!((bb.max.z - 10.0 - 2.0 * rise).abs() < 1e-4 && (bb.min.z - 10.0).abs() < 1e-6, "last {last}: {bb:?}");
+            let off = s.nearest_distances(&[point + Vec3::new(0.0, 2.0 * out, 2.0 * rise)]);
+            assert!(off.iter().all(|d| *d < 1e-6), "last {last}: {off:?}");
+        }
+    }
+
     /// Strips 3 wide at 20° off both walls of a slot 5 wide reach 3 · cos 20° = 2.82 into it each and run
-    /// through each other: built, and said. At 2 wide they don't meet. One slot whose mouth turns by more
-    /// than a right angle, and one whose every corner turns by less.
+    /// through each other: built, and said. So at half a degree, where their planes are 1° apart, and along
+    /// the walls' normals, where the strips lie on each other. At 2 wide they don't meet. One slot whose
+    /// mouth turns by more than a right angle, and one whose every corner turns by less.
     #[test]
     fn strips_that_cross_over_a_slot_are_noted() {
         let sharp = [(8.0, 6.0), (8.0, 22.0), (0.0, 20.0), (0.0, 0.0), (21.0, 0.0), (21.0, 20.0), (13.0, 22.0), (13.0, 6.0)];
@@ -2675,22 +2797,31 @@ mod tests {
             (13.0, 20.0),
             (13.0, 6.0),
         ];
-        let (up, out) = 20f64.to_radians().det_sin_cos();
-        for outline in [&sharp[..], &blunt[..]] {
+        for (degrees, outline) in [20.0f64, 0.5, 0.0].into_iter().flat_map(|a| [(a, &sharp[..]), (a, &blunt[..])]) {
+            let (up, out) = degrees.to_radians().det_sin_cos();
             let corners: Vec<Vec2> = outline.iter().map(|&(x, y)| Vec2::new(x, y)).collect();
             let b = crate::extrude(&Plane::XY, &[Region2 { outer: Loop2::polygon(&corners), holes: vec![] }], 0.0, 10.0).unwrap().pop().unwrap();
             // Every top edge but the slot's bottom.
             let rim: Vec<Vec3> = corners.windows(2).map(|w| Vec3::new((w[0].x + w[1].x) / 2.0, (w[0].y + w[1].y) / 2.0, 10.0)).collect();
-            let angle = RuledMode::Angle { angle: 20f64.to_radians(), reference: None };
+            let angle = RuledMode::Angle { angle: degrees.to_radians(), reference: None };
             for (d, cross) in [(2.0, false), (3.0, true)] {
                 let r = Ruled { corners: RuledCorners::Round, ..ruled(angle, d, Vec3::new(8.0, 13.0, 5.0)) };
                 let (s, notes) = ruled_surface_noted(&b, &rim, &r, &[]).unwrap();
                 let far = [Vec3::new(8.0 + d * out, 13.0, 10.0 + d * up), Vec3::new(13.0 - d * out, 13.0, 10.0 + d * up)];
-                assert!(s.nearest_distances(&far).iter().all(|off| *off < 1e-6), "{} sides, {d}: {:?}", outline.len(), s.nearest_distances(&far));
+                assert!(
+                    s.nearest_distances(&far).iter().all(|off| *off < 1e-6),
+                    "{degrees}°, {} sides, {d}: {:?}",
+                    outline.len(),
+                    s.nearest_distances(&far)
+                );
                 match notes.as_slice() {
-                    [] => assert!(!cross, "{} sides, {d}: nothing said", outline.len()),
+                    [] => assert!(!cross, "{degrees}°, {} sides, {d}: nothing said", outline.len()),
                     [RuledNote::StripsCross { at }] => {
-                        assert!(cross && (at.x - 10.5).abs() < 0.33 && at.z > 10.0 && at.z < 10.0 + d * up, "{} sides, {d}: {at:?}", outline.len());
+                        assert!(
+                            cross && (at.x - 10.5).abs() < 0.33 && at.z > 10.0 - 1e-6 && at.z < 10.0 + d * up + 1e-6,
+                            "{degrees}°, {} sides, {d}: {at:?}",
+                            outline.len()
+                        );
                     }
                     _ => panic!("{notes:?}"),
                 }

@@ -1,4 +1,5 @@
-//! Whether one of a few directions parts two sets of points: a quick look before an exact one.
+//! Whether one of a few directions parts two sets of points: a quick look before an exact one; and
+//! where two flat pieces that lie nearly in one plane meet.
 
 use cad_values::Vec3;
 
@@ -28,6 +29,53 @@ pub fn parted(p: &[Vec3], q: &[Vec3], ways: &[Vec3], overlap: f64) -> bool {
         let length = way.len();
         length > 0.0 && (p_hi - q_lo).min(q_hi - p_lo) <= overlap * length
     })
+}
+
+/// Where the flat convex polygons `p` and `q` (their corners in order, either way round) meet, if
+/// their planes are at most `angle` radians apart: the middle of the part of `q` that lies over `p`,
+/// more than `tol` inside its sides, and within `tol` of its plane. `None` where there is none, as
+/// for two that share a side or a corner and lie beside each other, and for a polygon without an area.
+#[must_use]
+pub fn flat_pieces_meet(p: &[Vec3], q: &[Vec3], angle: f64, tol: f64) -> Option<Vec3> {
+    let sides = |c: &[Vec3]| -> Vec<(Vec3, Vec3)> {
+        let next = c.iter().cycle().skip(1);
+        c.iter().zip(next).map(|(a, b)| (*a, *b)).collect()
+    };
+    let normal = |c: &[Vec3]| {
+        let from = *c.first()?;
+        let sum = |s: Vec3, (a, b): (Vec3, Vec3)| s + (a - from).cross(b - from);
+        sides(c).into_iter().fold(Vec3::ZERO, sum).normalized()
+    };
+    let (up, other) = (normal(p)?, normal(q)?);
+    if up.dot(other).abs() < crate::det::cos(angle) {
+        return None;
+    }
+    // The part of the polygon `c` where `height` is not negative.
+    let kept = |c: &[Vec3], height: &dyn Fn(Vec3) -> f64| -> Vec<Vec3> {
+        let mut out = Vec::new();
+        for (a, b) in sides(c) {
+            let (h, k) = (height(a), height(b));
+            if h >= 0.0 {
+                out.push(a);
+            }
+            if (h >= 0.0) != (k >= 0.0) {
+                out.push(a + (b - a) * (h / (h - k)));
+            }
+        }
+        out
+    };
+    let mut over = q.to_vec();
+    for (a, b) in sides(p) {
+        let Some(inward) = up.cross(b - a).normalized() else {
+            continue;
+        };
+        over = kept(&over, &|x| (x - a).dot(inward) - tol);
+    }
+    let on = *p.first()?;
+    over = kept(&over, &|x| tol - (x - on).dot(up));
+    over = kept(&over, &|x| tol + (x - on).dot(up));
+    let count = u32::try_from(over.len()).ok().filter(|n| *n > 0)?;
+    Some(over.into_iter().fold(Vec3::ZERO, |s, x| s + x) * (1.0 / f64::from(count)))
 }
 
 #[cfg(test)]
@@ -131,5 +179,51 @@ mod tests {
             &way,
             0.0
         ));
+    }
+
+    /// A rectangle 20 long from y = 0, from x = `from` to `to`, its height `rise` per mm of x from
+    /// `from` on.
+    fn strip(from: f64, to: f64, rise: f64) -> Vec<Vec3> {
+        let z = (to - from).abs() * rise;
+        vec![
+            v(from, 0.0, 0.0),
+            v(from, 20.0, 0.0),
+            v(to, 20.0, z),
+            v(to, 0.0, z),
+        ]
+    }
+
+    #[test]
+    fn flat_pieces_nearly_in_one_plane_meet_where_they_overlap() {
+        let (angle, tol) = (0.04, 1e-6);
+        // From 0 and from 5 towards each other, in one plane and rising by a hundredth.
+        for rise in [0.0, 0.01] {
+            let at = flat_pieces_meet(&strip(0.0, 3.0, rise), &strip(5.0, 2.0, rise), angle, tol);
+            let at = at.expect("they overlap from 2 to 3");
+            assert!(at.dist(v(2.5, 10.0, 2.5 * rise)) < 1e-3, "{rise}: {at:?}");
+            // Turned over, and with the corners the other way round.
+            let mut back = strip(5.0, 2.0, rise);
+            back.reverse();
+            assert!(flat_pieces_meet(&back, &strip(0.0, 3.0, rise), angle, tol).is_some());
+            // Too short to reach each other, and side by side on one line.
+            for to in [2.0, 2.5] {
+                let (a, b) = (strip(0.0, to, rise), strip(5.0, 5.0 - to, rise));
+                assert_eq!(flat_pieces_meet(&a, &b, angle, tol), None, "{rise}, {to}");
+            }
+        }
+        // One over the other, and one that stands on it: the last is for the exact check.
+        let over: Vec<Vec3> = strip(5.0, 2.0, 0.0)
+            .iter()
+            .map(|p| *p + v(0.0, 0.0, 1.0))
+            .collect();
+        assert_eq!(
+            flat_pieces_meet(&strip(0.0, 3.0, 0.0), &over, angle, tol),
+            None
+        );
+        assert_eq!(
+            flat_pieces_meet(&strip(0.0, 3.0, 0.0), &strip(2.0, 3.0, 1.0), angle, tol),
+            None
+        );
+        assert_eq!(flat_pieces_meet(&[], &over, angle, tol), None);
     }
 }
