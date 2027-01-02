@@ -10,7 +10,7 @@ use solidcraft_geom::prelude::*;
 use solidcraft_kernel::BoolOp;
 
 use crate::sheet::{FlatWork, TAB_ADDS_NOTHING, TAB_APART, TAB_CUT_AWAY, TAB_IN_BEND, TAB_OFF_SHEET, TAB_OVERLAPS, TAB_PAST_BEND, TAB_SEVERAL};
-use crate::sheet_surface::{CLOSE, Piece, RegionOrigins, compose_regions};
+use crate::sheet_surface::{Piece, RegionOrigins, compose_regions};
 use crate::sheet_surface_features::PieceMetal;
 use crate::{DocError, Result, SurfaceSheet};
 
@@ -166,7 +166,6 @@ impl SurfaceSheet {
         if area(&added) <= 1e-6 * area(std::slice::from_ref(region)).max(1.0) {
             return err(TAB_ADDS_NOTHING);
         }
-        let added = closed_or(added, profile, region, &[])?;
         // Folded, what the tab adds must stay clear of the sheet's other pieces.
         let others = self.others(|piece| matches!(piece, Piece::Panel(p) if p == i));
         self.clear_folded(i, &added, &others)?;
@@ -189,7 +188,7 @@ impl SurfaceSheet {
             if crate::sheet_surface::boxes_clear(&crate::sheet_surface_cuts::loop_box(&r.outer), &reach) {
                 continue;
             }
-            covered.extend(solidcraft_kernel::planar_regions_boolean(std::slice::from_ref(&r), added, BoolOp::Intersect, CLOSE)?);
+            covered.extend(solidcraft_kernel::planar_regions_boolean(std::slice::from_ref(&r), added, BoolOp::Intersect, 1e-9)?);
         }
         let whole = crate::sheet_surface::planar_union(crate::sheet_surface::Regions::unknown(covered.clone()), &mut FlatWork::new())?.geometry;
         let all: f64 = pieces.iter().map(|(_, r)| r.area().abs()).sum();
@@ -398,7 +397,6 @@ impl SurfaceSheet {
         if area(&added) <= tiny {
             return err(TAB_ADDS_NOTHING);
         }
-        let added = closed_or(added, profile, region, &taken)?;
         self.clear_folded(i, &added, &others)?;
         self.flat_apart(i, &added)
     }
@@ -423,22 +421,6 @@ fn clear_of(profile: &[Region2], strips: &[Region2]) -> Result<()> {
         }
     }
     Ok(())
-}
-
-/// What a tab's `profile` adds to its panel, for the checks of where it lies: `added`, what the joined
-/// outline holds more than the one before, where its outlines close. Where a tab ends on a plate's round
-/// end, whose arc stops 2e-5 to 1e-4 mm off the point its side is tangent at, the boolean leaves the side
-/// and the arc that far apart, and neither the flat's booleans nor the folded slab take such an outline
-/// (#46053). There it is the profile less what the panel had: its outline `region` without what `cuts`
-/// took of it. That closed for every such tab tried, and holds all the tab adds; where it fills a cut it can
-/// hold more (a bend relief that opens in it), which can have a tab refused, never an overlap let through.
-/// Joining the two ends instead does not do: the clipping to such an outline can lose a face.
-fn closed_or(added: Vec<Region2>, profile: &[Region2], region: &Region2, cuts: &[Region2]) -> Result<Vec<Region2>> {
-    if added.iter().flat_map(|r| std::iter::once(&r.outer).chain(&r.holes)).all(|l| l.is_closed(CLOSE)) {
-        return Ok(added);
-    }
-    let had = solidcraft_kernel::planar_regions_boolean(std::slice::from_ref(region), cuts, BoolOp::Cut, 1e-9)?;
-    Ok(solidcraft_kernel::planar_regions_boolean(profile, &had, BoolOp::Cut, 1e-9)?)
 }
 
 /// `region` joined with `profile`, which must make one region: the profile touches or overlaps
