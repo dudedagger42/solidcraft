@@ -1144,6 +1144,8 @@ fn paste(s: &mut Session, p: &Value) -> Result<Value> {
             nf.closed_surface_models = f.closed_surface_models;
             // And its reading of units (#33773).
             nf.complex_unit_factors = f.complex_unit_factors;
+            // And the narrow faces it keeps or leaves out (#45615).
+            nf.narrow_parts_left_out = f.narrow_parts_left_out;
             // The copies a copied Pattern or Mirror makes are numbered as its original's are (#39109).
             nf.copy_places = f.copy_places_with(&sketches, &left_out);
             // A copied Frame Member names its faces as its original does (by line), so a face

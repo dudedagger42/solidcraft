@@ -8385,6 +8385,13 @@ pub struct Feature {
     /// hand since is not scaled twice.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub complex_unit_factors: bool,
+    /// Leave a face, or a neck or tail of one, that is narrower than what the check takes its edges
+    /// for out of an `Import` feature's solid the check refuses for it
+    /// (`format/pending/import-narrow-parts-left-out.rs`, #45615). Set on new STEP imports; absent
+    /// (`false`) in designs saved before it, whose parts keep those faces: what names an edge there
+    /// would be left without one, or find another.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub narrow_parts_left_out: bool,
     /// This body Pattern reads its stored `body_names` in the order it makes its copies, as builds
     /// before #12114 read them, instead of by source and copy number. Set on the Patterns of
     /// several bodies in designs saved before then, whose stored names mean that order. The
@@ -8616,7 +8623,11 @@ impl Feature {
 
     /// How an `Import` feature reads its STEP text: as it did when it was made.
     pub fn step_read_mode(&self) -> solidcraft_kernel::StepReadMode {
-        solidcraft_kernel::StepReadMode { closed_surface_models: self.closed_surface_models, complex_unit_factors: self.complex_unit_factors }
+        solidcraft_kernel::StepReadMode {
+            closed_surface_models: self.closed_surface_models,
+            complex_unit_factors: self.complex_unit_factors,
+            narrow_parts_left_out: self.narrow_parts_left_out,
+        }
     }
 
     /// Where in `body_names` the names of the first `count` bodies the feature builds are kept,
@@ -12419,6 +12430,7 @@ impl Document {
             geometry_face_names: false,
             closed_surface_models: reads_step,
             complex_unit_factors: reads_step,
+            narrow_parts_left_out: reads_step,
             pattern_names_in_order: false,
             pattern_names_by_place: false,
             names_by_pick: false,

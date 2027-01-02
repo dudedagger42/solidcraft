@@ -539,6 +539,9 @@ struct Reader {
     /// Read closed-shell `SHELL_BASED_SURFACE_MODEL` entities as closed surface bodies (`true`)
     /// rather than legacy solids (`false`, for designs saved before #35269).
     pub(super) closed_surface_models: bool,
+    /// Heal a part the check refuses for a narrow face of it by leaving that out (`true`), or keep the
+    /// face (`false`, for designs saved before #45615).
+    narrow_parts_left_out: bool,
 }
 
 /// Whether a file of `solid_items` solids read by `workers` workers has one solid with workers
@@ -621,6 +624,7 @@ impl Reader {
             read_parts: Vec::new(),
             bodies_cut: false,
             closed_surface_models: true,
+            narrow_parts_left_out: true,
         }
     }
 
@@ -2949,6 +2953,9 @@ fn text_key_mode(text: &str, body_index: Option<usize>, mode: ReadMode) -> Impor
     if !mode.read.complex_unit_factors {
         "first-record-unit-factors".hash(&mut h);
     }
+    if !mode.read.narrow_parts_left_out {
+        "narrow-parts-kept".hash(&mut h);
+    }
     if let Some(saved) = mode.saved {
         ("shapes-as-saved", outline(saved)).hash(&mut h);
     }
@@ -3230,6 +3237,7 @@ impl LiveReading {
             Vec::new()
         };
         rd.closed_surface_models = mode.read.closed_surface_models;
+        rd.narrow_parts_left_out = mode.read.narrow_parts_left_out;
         rd.watch = watch.clone();
         solidcraft_profile::scope("import", "step.index", || rd.index());
         rd.note_uncertainties(uncertainty);
@@ -3480,6 +3488,7 @@ impl LiveReading {
         } else {
             checks::Heals {
                 as_read: false,
+                narrow_parts_kept: !rd.narrow_parts_left_out,
                 instances: std::mem::take(&mut rd.instances),
                 paints: checks::Paints { colors: rd.colors.clone(), color_names: rd.color_names.clone(), opacity: rd.opacity.clone() },
                 uses: rd.uses.clone(),

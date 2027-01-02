@@ -90,6 +90,14 @@ fn a_box_assembled_from_its_parts_is_a_closed_solid_record() {
     assert!(solid.turned.is_empty(), "no face disagrees with its loops: {:?}", solid.turned);
 }
 
+/// A box of exact edges has no part to leave out (#45615).
+#[test]
+fn a_box_has_no_narrow_part_to_leave_out() {
+    let (solid, _) = assembled_box().unwrap();
+    let held: Vec<f64> = solid.brep.edges.iter().map(|e| 0.5 * e.tolerance).collect();
+    assert!(without_narrow_parts(&solid.brep, &held, 0.05, None).unwrap().is_none());
+}
+
 /// Each record edge is named by the origin it was added with (the box's `8 * low + high`
 /// corner), each once.
 #[test]
