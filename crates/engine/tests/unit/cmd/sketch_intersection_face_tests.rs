@@ -183,6 +183,55 @@ fn a_curve_saved_without_names_builds_by_its_point_and_gets_them_by_an_edit() {
     on_top(&s, 60.0, "after the edit");
 }
 
+/// A design saved with faces that name no body keeps its curve when the sketch is edited while its part is
+/// shown 3 mm higher and the move is not captured: the slab's bottom is nearest the saved point there, and
+/// is not taken for the top.
+#[test]
+fn a_curve_saved_without_its_bodies_stays_in_an_edit_with_a_move_pending() {
+    let mut s = crate::session();
+    run(&mut s, "component.create", json!({"name": "Part", "grounded": false}));
+    run(&mut s, "solid.cylinder", json!({"radius": 5, "height": 10, "base": [50, 10, 0], "operation": "new", "body_name": "Rod"}));
+    run(&mut s, "solid.box", json!({"corner": [40, 0, 5], "length": 20, "width": 20, "height": 2, "operation": "new", "body_name": "Slab"}));
+    run(&mut s, "component.activate", json!({"component": "root"}));
+    curve(&mut s, &json!({"face": [55, 10, 9], "body": "Rod"}), &json!({"face": [42, 2, 7], "body": "Slab"}));
+    edit_saved_without_bodies(&s, &json!([0, 0, 3]));
+}
+
+/// The same with the slab's part moved away from the rod: a plate that stays is the nearest then, and is not
+/// taken for the slab.
+#[test]
+fn a_curve_saved_without_its_bodies_does_not_go_to_a_body_that_stays() {
+    let mut s = crate::session();
+    run(&mut s, "solid.cylinder", json!({"radius": 5, "height": 10, "base": [50, 10, 0], "operation": "new", "body_name": "Rod"}));
+    run(&mut s, "solid.box", json!({"corner": [40, 0, 0], "length": 20, "width": 20, "height": 2, "operation": "new", "body_name": "Plate"}));
+    run(&mut s, "component.create", json!({"name": "Part", "grounded": false}));
+    run(&mut s, "solid.box", json!({"corner": [40, 0, 5], "length": 20, "width": 20, "height": 2, "operation": "new", "body_name": "Slab"}));
+    run(&mut s, "component.activate", json!({"component": "root"}));
+    curve(&mut s, &json!({"face": [55, 10, 9], "body": "Rod"}), &json!({"face": [42, 2, 7], "body": "Slab"}));
+    edit_saved_without_bodies(&s, &json!([100, 0, 0]));
+}
+
+/// The design of `s` saved without the names and bodies of its curve's sides, `Part` shown moved by `by` and
+/// the sketch edited: the curve's sides stay as they are saved, and it stays at z = 7.
+#[track_caller]
+fn edit_saved_without_bodies(s: &Session, by: &Value) {
+    let mut s = reopened(s, |link| {
+        link.remove("side_faces");
+        for side in ["a", "b"] {
+            link["source"][side]["body"] = json!("");
+        }
+    });
+    on_top(&s, 7.0, "opened again");
+    let source = |s: &Session| s.doc.sketch(sketch_id(s)).unwrap().links[0].source.clone();
+    let saved = source(&s);
+    run(&mut s, "occurrence.move", json!({"occurrence": "Part:1", "translate": by, "capture": false}));
+    run(&mut s, "sketch.edit", json!({"sketch": "S"}));
+    run(&mut s, "sketch.point", json!({"point": [1, 1]}));
+    run(&mut s, "sketch.finish", json!({}));
+    assert_eq!((source(&s), kept(&s)), (saved, [false, false]));
+    on_top(&s, 7.0, "after the edit");
+}
+
 /// An older version that moves a side's point leaves the name as it was: such a name does not count.
 #[test]
 fn a_name_left_over_from_another_point_does_not_count() {
