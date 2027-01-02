@@ -8829,9 +8829,8 @@ fn a_neutral_turned_ellipse_keeps_the_side_it_was_read_on() {
     let profile = std::sync::Arc::new(Curve::Ellipse { position, semi_axis_1: 20.0, semi_axis_2: 30.0 });
     let step = Surface::Revolution { profile, axis: Axis1 { origin: [0.0; 3], direction: [0.0, 1.0, 0.0] } };
     let mut otherwise = 0;
-    for i in 0..48_u8 {
-        let start = 0.13 * f64::from(i);
-        let points = (0..8_u8).map(|k| start + FRAC_PI_4 * f64::from(k)).map(|t| Vec3::new(-12.0 * det::sin(t), 18.0 * det::cos(t), 16.0)).collect();
+    for start in (0..48_u8).map(|i| 0.13 * f64::from(i)).chain([0.54, 0.77, 1.0]) {
+        let points = (0..=8_u8).map(|k| start + FRAC_PI_4 * f64::from(k)).map(|t| Vec3::new(-12.0 * det::sin(t), 18.0 * det::cos(t), 16.0)).collect();
         let ext = swept::Extent { points, ..Default::default() };
         let (kept, _) = swept::map_neutral(&neutral, &ext, DEFAULT_TOLERANCE, true).unwrap();
         let (before, _) = swept::map_surface_read(&step, &ext, DEFAULT_TOLERANCE, true, true).unwrap();
@@ -8849,7 +8848,7 @@ fn a_neutral_turned_ellipse_keeps_the_side_it_was_read_on() {
 #[test]
 fn a_whole_ellipse_a_hair_beside_its_axis_is_turned_on_the_side_its_rim_is_on() {
     let mut wrong = Vec::new();
-    for beside in [1e-6, 1e-5, 1e-4] {
+    for beside in [1e-12, 1e-9, 1e-6, 1e-5, 1e-4] {
         for (far, trimmed) in [(false, false), (false, true), (true, false), (true, true)] {
             let mut w = W::default();
             let (r, up, x) = (500.0 + beside, [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);

@@ -569,7 +569,7 @@ fn told_apart(c: &Curve, o: Vec3, k: Vec3, side: Vec3, points: &[Vec3]) -> bool 
         let (Some(a), Some(b)) = (off(r), off(-r)) else { continue };
         here += a;
         there += b;
-        rounding += 64.0 * f64::EPSILON * (o.len() + q.len() + d.len());
+        rounding += 4.0 * f64::EPSILON * (o.len() + q.len() + d.len());
     }
     let (near, far) = if here < there { (here, there) } else { (there, here) };
     far > 4.0 * near + rounding
