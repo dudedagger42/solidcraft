@@ -942,17 +942,8 @@ fn plane_tangent(s: &mut Session, p: &Value) -> Result<Value> {
         None => None,
     };
     let sides = match &reference {
-        Some(r) if matches!(**r, GeoRef::Face { .. }) => {
-            // The root's planes are built on every part where the design places it, so the cylinders
-            // are found there, as the picks are (`geo_in`).
-            let placed = if s.active_component == 0 {
-                std::sync::Arc::new(solidcraft_doc::world_state_as_designed(&s.doc, &s.model.state())?)
-            } else {
-                pick_names(s)?
-            };
-            solidcraft_doc::construct::two_cylinder_tangent(&placed, (&face, at), r, None).map(|(_, sides)| sides)
-        }
-        _ => None,
+        Some(r) => solidcraft_doc::construct::two_cylinder_tangent(&*pick_names(s)?, (&face, at), r, None).map(|(_, sides)| sides),
+        None => None,
     };
     plane(s, p, PlaneRef::Tangent { face: Box::new(face), at, reference, angle, point, sides })
 }

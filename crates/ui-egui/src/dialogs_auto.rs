@@ -403,11 +403,6 @@ fn for_method(app: &SolveApp, spec: &CommandSpec, picks: &[Sel], was: Option<&Di
             d.kind = kind.clone();
             d.extra = extra.clone();
         }
-        // An edited feature's own name would be refused as taken while the method is tried, as a
-        // new feature's is. `choose` gives it back.
-        if w.editing.is_some() {
-            d.extra.remove("feature_edit_name");
-        }
     }
     for inp in &mut d.inputs {
         inp.items.clear();
