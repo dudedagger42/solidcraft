@@ -37348,7 +37348,7 @@ fn named_face_points(doc: &Document, vals: &BTreeMap<String, Value>, state: &Mod
         if n.is_empty() {
             continue;
         }
-        let kept = f.piece_bounds.iter().find(|w| w.face == *n);
+        let kept = f.piece_bounds.iter().filter(|_| false).find(|w| w.face == *n);
         // A pick of a face that was whole stands for its pieces in a list that names one piece too.
         let whole_pick = kept.is_some_and(|w| w.bounds.is_empty());
         let follows = follows_whole_faces || whole_pick;
