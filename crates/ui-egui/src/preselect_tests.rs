@@ -12161,3 +12161,31 @@ fn a_tangent_plane_on_two_cylinders_of_another_part_keeps_its_side_when_edited()
         assert!(before.0.dist(after.0) < 1e-6 && before.1.dist(after.1) < 1e-6, "{to}: {before:?} -> {after:?}");
     }
 }
+
+/// #44890: so does one of the root on two cylinders of a part that was moved after it was made.
+#[test]
+fn a_root_tangent_plane_keeps_its_side_when_edited_after_its_cylinders_part_moved() {
+    let mut app = app_with(json!([
+        {"command":"component.create","params":{"name":"Rollers","grounded":false}},
+        {"command":"solid.cylinder","params":{"base":[0,0,0],"diameter":20,"height":20,"operation":"new"}},
+        {"command":"solid.cylinder","params":{"base":[30,0,0],"diameter":8,"height":20,"operation":"new"}},
+        {"command":"component.activate","params":{"component":"root"}},
+        {"command":"construct.plane.tangent","params":{"face":{"face":[0,10,10]},"reference":{"face":[30,4,10]},"name":"Edited"}},
+        {"command":"occurrence.move","params":{"occurrence":"Rollers:1","translate":[0,-300,0]}},
+        {"command":"component.capture_position","params":{"timeline":false}},
+    ]));
+    let id = app.session.doc.find_feature("Edited").unwrap().id;
+    let shown = |app: &crate::SolveApp| {
+        let planes = solidcraft_engine::view::construction_planes(&app.session);
+        planes.into_iter().find(|(f, ..)| *f == id).map(|(_, _, p)| (p.origin, p.normal())).unwrap()
+    };
+    let before = shown(&app);
+    // From the big cylinder's axis, now at y = -300, the plane is 10 away on its +Y side.
+    let side = (before.0 - Vec3::new(0.0, -300.0, 0.0)).dot(before.1);
+    assert!((side.abs() - 10.0).abs() < 1e-6 && before.1.y * side > 0.0, "{before:?}");
+    let d = crate::dialogs::for_feature(&app, id, None).unwrap();
+    let (redefine, params) = crate::dialogs::apply_commands(&app, &d).unwrap().remove(0);
+    app.session.execute(&redefine, &params).unwrap();
+    let after = shown(&app);
+    assert!(before.0.dist(after.0) < 1e-6 && before.1.dist(after.1) < 1e-6, "{before:?} -> {after:?}");
+}
