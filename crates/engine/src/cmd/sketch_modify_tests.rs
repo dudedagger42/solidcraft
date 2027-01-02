@@ -7182,6 +7182,137 @@ fn an_offset_circle_takes_its_radius_from_the_source() {
     assert!(close(r, 35.0), "30 mm source plus 5 mm: {r}");
 }
 
+/// The radius of circle `id` in the open sketch.
+fn circle_radius(s: &Session, id: &str) -> f64 {
+    let sk = sketch(s);
+    let CurveKind::Circle { r, .. } = sk.curves[sk.curve_index(id).unwrap()].kind else { panic!("{id} is no circle") };
+    r
+}
+
+/// #46467: each circle is equal to the offset of the one before it and has an offset of its own. A
+/// new first distance has to reach the last offset in one go: each offset but the first was placed
+/// beside where its circle was before, with no message. Changed as a parameter and back.
+#[test]
+fn offsets_of_circles_equal_to_other_offsets_all_take_a_new_distance() {
+    let mut s = new_sketch();
+    run(&mut s, "parameters.add", json!({"name": "gap", "expression": "4 mm"}));
+    // (circle, its offset, how far that lies from the first circle at a gap of 0)
+    let mut chain: Vec<(String, String, f64)> = Vec::new();
+    for (i, step) in [0.0, 3.0, 2.5, 5.0].into_iter().enumerate() {
+        let x = 120.0 * i as f64;
+        let drawn = chain.last().map_or(22.0, |(_, out, _)| circle_radius(&s, out));
+        let circle = ids(&run(&mut s, "sketch.circle.center", json!({"center": [x, 0], "radius": drawn}))["curves"])[0].clone();
+        let (distance, out) = match chain.last() {
+            None => {
+                run(&mut s, "sketch.dimension", json!({"entities": [circle.clone()], "type": "radius", "value": "22 mm"}));
+                (json!("gap"), 0.0)
+            }
+            Some((_, before, out)) => {
+                let (before, out) = (before.clone(), *out);
+                run(&mut s, "sketch.constraint.equal", json!({"a": circle.clone(), "b": before}));
+                (json!(step), out + step)
+            }
+        };
+        let made = run(&mut s, "sketch.offset", json!({"curves": [circle.clone()], "distance": distance, "side": [x + 90.0, 0]}));
+        chain.push((circle, ids(&made["curves"])[0].clone(), out));
+    }
+    for gap in [4.0, 9.0, 6.0, 4.0] {
+        let changed = run(&mut s, "parameters.change", json!({"name": "gap", "expression": format!("{gap} mm")}));
+        assert_eq!(changed["errors"], json!([]), "{gap}: {changed}");
+        for (i, (_, offset, out)) in chain.iter().enumerate() {
+            let (r, want) = (circle_radius(&s, offset), 22.0 + gap + out);
+            assert!(close(r, want), "a gap of {gap}: offset {i} has a radius of {r}, not {want}");
+        }
+    }
+}
+
+/// #46467 with lines: a second line lies in line with the first one's offset, further along, and has
+/// an offset of its own. A new first distance carries it along, and its offset stays 3 mm from it.
+#[test]
+fn an_offset_of_a_line_in_line_with_another_offset_goes_along() {
+    let mut s = new_sketch();
+    run(&mut s, "parameters.add", json!({"name": "gap", "expression": "4 mm"}));
+    let base = ids(&run(&mut s, "sketch.line", json!({"points": [[0, 0], [40, 0]]}))["curves"])[0].clone();
+    run(&mut s, "sketch.constraint.fix", json!({"entity": base.clone()}));
+    let first = ids(&run(&mut s, "sketch.offset", json!({"curves": [base], "distance": "gap", "side": [20, 20]}))["curves"])[0].clone();
+    let line = ids(&run(&mut s, "sketch.line", json!({"points": [[60, 4], [100, 4]]}))["curves"])[0].clone();
+    run(&mut s, "sketch.constraint.horizontal", json!({"line": line.clone()}));
+    run(&mut s, "sketch.constraint.collinear", json!({"a": line.clone(), "b": first}));
+    let second = ids(&run(&mut s, "sketch.offset", json!({"curves": [line.clone()], "distance": 3, "side": [80, 30]}))["curves"])[0].clone();
+    let height = |s: &Session, id: &str| {
+        let sk = sketch(s);
+        let CurveKind::Line { a, b } = sk.curves[sk.curve_index(id).unwrap()].kind else { panic!("{id} is no line") };
+        let (a, b) = (sk.point(a).unwrap(), sk.point(b).unwrap());
+        assert!(close(a.y, b.y), "{id} is level: {a:?} {b:?}");
+        a.y
+    };
+    for gap in [4.0, 9.0, 6.0] {
+        run(&mut s, "parameters.change", json!({"name": "gap", "expression": format!("{gap} mm")}));
+        let (line, offset) = (height(&s, &line), height(&s, &second));
+        assert!(close(line, gap) && close(offset, gap + 3.0), "a gap of {gap}: the line is at {line}, its offset at {offset}");
+    }
+}
+
+/// A line dimensioned 2 mm above an offset that goes along with another offset stays above it, also
+/// where the offset jumps past the line on its way (#46467).
+#[test]
+fn a_line_above_an_offset_that_goes_along_stays_above_it() {
+    let mut s = new_sketch();
+    run(&mut s, "parameters.add", json!({"name": "gap", "expression": "4 mm"}));
+    run(&mut s, "sketch.line", json!({"points": [[0, 0], [40, 0]]}));
+    run(&mut s, "sketch.constraint.fix", json!({"entity": "l1"}));
+    run(&mut s, "sketch.offset", json!({"curves": ["l1"], "distance": "gap", "side": [20, 20]}));
+    run(&mut s, "sketch.line", json!({"points": [[60, 4], [100, 4]]}));
+    run(&mut s, "sketch.constraint.horizontal", json!({"line": "l3"}));
+    run(&mut s, "sketch.constraint.collinear", json!({"a": "l3", "b": "l2"}));
+    run(&mut s, "sketch.offset", json!({"curves": ["l3"], "distance": 3, "side": [80, 30]}));
+    run(&mut s, "sketch.line", json!({"points": [[60, 9], [100, 9]]}));
+    run(&mut s, "sketch.constraint.horizontal", json!({"line": "l5"}));
+    run(&mut s, "sketch.dimension", json!({"entities": ["l5", "l4"], "type": "distance", "value": "2 mm"}));
+    let height = |s: &Session, id: &str| {
+        let sk = sketch(s);
+        let CurveKind::Line { a, .. } = sk.curves[sk.curve_index(id).unwrap()].kind else { panic!("{id} is no line") };
+        sk.point(a).unwrap().y
+    };
+    for gap in [4.0, 9.0, 6.0, 12.0] {
+        run(&mut s, "parameters.change", json!({"name": "gap", "expression": format!("{gap} mm")}));
+        let (offset, above) = (height(&s, "l4"), height(&s, "l5"));
+        assert!(close(offset, gap + 3.0) && close(above, gap + 5.0), "a gap of {gap}: the offset is at {offset}, the line above it at {above}");
+    }
+}
+
+/// Two offsets that push each other on for ever, by 0.4 and 1 mm in turn: one point is on the first
+/// offset and the second's line, the other on the second offset and the first's line, each point on a
+/// fixed guide. At 3 mm both fit, at 4 mm no place does. The change ends, with the sketch as the
+/// solve left it, in place of trying on without end (#46467, #6611).
+#[test]
+fn offsets_that_push_each_other_on_for_ever_end_the_change() {
+    let mut s = new_sketch();
+    run(&mut s, "parameters.add", json!({"name": "gap", "expression": "3 mm"}));
+    for (line, points) in [("l1", [[0.0, 0.0], [10.0, 25.0]]), ("l2", [[4.2, 0.0], [14.2, 25.0]])] {
+        run(&mut s, "sketch.line", json!({"points": points}));
+        run(&mut s, "sketch.constraint.fix", json!({"entity": line}));
+    }
+    run(&mut s, "sketch.line", json!({"points": [[20, 7], [40, 7]]}));
+    run(&mut s, "sketch.constraint.horizontal", json!({"line": "l3"}));
+    run(&mut s, "sketch.offset", json!({"curves": ["l3"], "distance": "gap", "side": [30, 30]}));
+    run(&mut s, "sketch.line", json!({"points": [[4, 40], [4, 60]]}));
+    run(&mut s, "sketch.constraint.vertical", json!({"line": "l5"}));
+    run(&mut s, "sketch.offset", json!({"curves": ["l5"], "distance": 3, "side": [30, 50]}));
+    for (point, at, on) in [("p", [4, 10], ["l1", "l4", "l5"]), ("q", [7, 7], ["l2", "l6", "l3"])] {
+        run(&mut s, "sketch.point", json!({"point": at, "id": point}));
+        for line in on {
+            run(&mut s, "sketch.constraint.coincident", json!({"a": point, "b": line}));
+        }
+    }
+    let changed = run(&mut s, "parameters.change", json!({"name": "gap", "expression": "4 mm"}));
+    assert_eq!(changed["errors"], json!([]), "{changed}");
+    let sk = sketch(&s);
+    let start = |id: &str| sk.point(sk.curves[sk.curve_index(id).unwrap()].kind.ends().unwrap().0).unwrap();
+    assert!(close(start("l3").y, 7.0) && close(start("l4").y, 11.0), "{:?} {:?}", start("l3"), start("l4"));
+    assert!(close(start("l5").x, 4.4) && close(start("l6").x, 7.0), "{:?} {:?}", start("l5"), start("l6"));
+}
+
 #[test]
 fn offset_refuses_the_combinations_that_would_be_guesswork() {
     let mut s = new_sketch();
