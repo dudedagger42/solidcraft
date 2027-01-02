@@ -377,6 +377,25 @@ fn automatic_leaves_an_offset_plane_of_a_placed_part_as_it_is() {
     assert!(kind(&h.app) == before, "{before:?} -> {:?}", kind(&h.app));
 }
 
+/// #44890: so it does for one in the design's root, where its own name is taken: by itself.
+#[test]
+fn automatic_leaves_a_named_offset_plane_of_the_root_as_it_is() {
+    let mut h = crate::scenario::Harness::new();
+    h.app.home.open = false;
+    h.app.run("solid.box", json!({"length":40,"width":30,"height":20,"body_name":"Box"})).unwrap();
+    let made = json!({"base":{"face":[40,15,10]},"offset":"5 mm","name":"Datum"});
+    let datum = h.app.run("construct.plane.offset", made).unwrap()["feature"].as_u64().unwrap();
+    let before = h.app.session.doc.feature(datum).unwrap().kind.clone();
+    let mut d = crate::dialogs::for_feature(&h.app, datum, None).unwrap();
+    set_automatic(&h.app, &mut d);
+    assert_eq!(d.command(), Some("construct.plane.offset"));
+    assert_eq!(d.extra.get("feature_edit_name"), Some(&json!("Datum")), "with its name");
+    let (command, params) = apply_commands(&h.app, &d).expect("it builds").remove(0);
+    h.app.session.execute(&command, &params).unwrap();
+    let now = h.app.session.doc.feature(datum).unwrap();
+    assert!(now.kind == before && now.name == "Datum", "{before:?} -> {:?} {}", now.kind, now.name);
+}
+
 /// #30164: Automatic in a construction plane's Edit Feature form hands the method back to the
 /// picks, as in the Plane tool: with its rows cleared, three corners picked make the same
 /// feature a plane through three points.
