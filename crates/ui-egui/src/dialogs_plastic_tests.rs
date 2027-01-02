@@ -640,6 +640,44 @@ fn a_click_on_another_face_turns_the_edited_feature_with_it() {
     }
 }
 
+/// #46137: a snap fit on an edge of a plate belongs to the face it stands out of, whichever of the two
+/// its saved point finds first: a click there leaves it as it is, and one on the plate's end turns it out
+/// of that.
+#[test]
+fn a_click_turns_a_feature_on_an_edge_from_the_face_it_stands_on() {
+    for (out, hook, own) in [(Vec3::Z, -Vec3::Y, Vec3::new(10.0, 15.0, 4.0)), (-Vec3::Y, Vec3::Z, Vec3::new(10.0, 0.0, 2.0))] {
+        let mut app = app_with(&[("solid.box", json!({"length": 40, "width": 30, "height": 4, "corner": [0, 0, 0], "body_name": "Block"}))]);
+        let mut params = json!({"position": [20, 0, 4], "body": "Block", "length": "12 mm", "thickness": "2 mm", "width": "6 mm", "catch_depth": "1 mm", "catch_length": "3 mm"});
+        (params["direction"], params["hook"]) = (pt(out), pt(hook));
+        let id = app.run("plastic.snap_fit", params).unwrap()["feature"].as_u64().unwrap();
+        let opened = edit_dialog(&app, id, None).unwrap();
+        for (at, want) in [(own, out), (Vec3::new(40.0, 15.0, 2.0), Vec3::X)] {
+            let mut d = opened.clone();
+            d.inputs[0].items = vec![face_sel_on(&app.session, Some("Block"), at).unwrap()];
+            let sent = ["direction", "hook"].map(|key| sent_way(&app, &d, key));
+            assert!(sent[0].dist(want) < 1e-9 && sent[1].dist(hook) < 1e-9, "out of {out:?}, {at:?} clicked: {sent:?}");
+        }
+    }
+}
+
+/// #46137: a boss that stands upright on a sloping plate still does once it is put on a level one.
+#[test]
+fn an_upright_boss_on_a_slope_stays_upright_on_a_level_plate() {
+    let plate = |x: f64, name: &str| json!({"length": 40, "width": 30, "height": 4, "corner": [x, 0, 0], "body_name": name});
+    let mut app = app_with(&[("component.create", json!({"name": "Part", "grounded": false})), ("solid.box", plate(0.0, "Slope"))]);
+    app.run("component.activate", json!({"component": "root"})).unwrap();
+    app.run("occurrence.move", json!({"occurrence": "Part:1", "axis": [1, 0, 0], "angle": "10 deg"})).unwrap();
+    app.run("solid.box", plate(100.0, "Level")).unwrap();
+    let part = app.session.doc.occurrences.last().unwrap().component;
+    let at = apply_point(&app.session.placed_document().component_transform(part), Vec3::new(20.0, 15.0, 4.0));
+    let boss = json!({"position": pt(at), "direction": [0, 0, 1], "body": "Slope", "diameter": "6 mm", "height": "8 mm"});
+    let id = app.run("plastic.boss", boss).unwrap()["feature"].as_u64().unwrap();
+    let mut d = edit_dialog(&app, id, None).unwrap();
+    assert!(sent_way(&app, &d, "direction").dist(Vec3::Z) < 1e-9, "unchanged: {:?}", sent_way(&app, &d, "direction"));
+    d.inputs[0].items = vec![face_sel_on(&app.session, Some("Level"), Vec3::new(120.0, 15.0, 4.0)).unwrap()];
+    assert!(sent_way(&app, &d, "direction").dist(Vec3::Z) < 1e-9, "on the level plate: {:?}", sent_way(&app, &d, "direction"));
+}
+
 /// #46137: a catch chosen on a turned plate points the same way once the snap fit is put on a level
 /// plate beside it: both tops face up.
 #[test]
