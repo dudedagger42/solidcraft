@@ -821,6 +821,48 @@ fn one_profile_on_a_round_end_a_hair_off_that_fills_a_cut_builds() {
     }
 }
 
+/// A tab from a plate's round end a hair off to a second plate, without a sheet named, was built on the
+/// second plate, which alone could take it, and a design saved so keeps it there now that the first can take
+/// it too (#46053). With the round end true both always could, and it is refused. With the first plate
+/// named it goes there. By hand 18 · 10 = 180 mm² past the centre, less the half disc of r = 5, by 1 mm.
+#[test]
+fn a_tab_between_a_round_end_a_hair_off_and_another_sheet_stays_on_that_sheet() {
+    for off in [0.0, 2e-5, 5e-5, 1e-4] {
+        let mut s = crate::session();
+        run(&mut s, "sheet.manage_rules", json!({"name": "r", "thickness": "1 mm", "k_factor": 0.4, "bend_radius": "1 mm", "active": true}));
+        for (name, from, to) in [("First", 0, 100), ("Second", 120, 160)] {
+            run(&mut s, "sketch.create", json!({"plane": "XY", "name": name}));
+            run(&mut s, "sketch.rectangle.two_point", json!({"p0": [from, 0], "p1": [to, 50]}));
+            run(&mut s, "sketch.finish", json!({}));
+            run(&mut s, "sheet.flange", json!({"sketch": name}));
+        }
+        let top = json!({"origin": [0, 0, 1], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]});
+        round_end(&mut s, &top, [102.0, 25.0], off);
+        let volumes =
+            |s: &mut Session| ["Body1", "Body2"].map(|b| run(s, "inspect.measure", json!({"bodies": [b]}))["total"]["volume_mm3"].as_f64().unwrap());
+        let before = volumes(&mut s);
+        run(&mut s, "sketch.create", json!({"plane": top, "name": "Ear", "project_edges": false}));
+        run(&mut s, "sketch.line", json!({"points": [[102, 20], [120, 20], [120, 30], [102, 30]]}));
+        run(&mut s, "sketch.arc.center_point", json!({"center": [102, 25], "start": [102, 20], "end": [102, 30], "clockwise": false}));
+        run(&mut s, "sketch.finish", json!({}));
+        let want = 180.0 - 12.5 * std::f64::consts::PI;
+        if off == 0.0 {
+            refused(&mut s, json!({"sketch": "Ear"}), solidcraft_doc::sheet::TAB_SEVERAL);
+        } else {
+            run(&mut s, "sheet.tab", json!({"sketch": "Ear"}));
+            let mut opened = Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap());
+            for s in [&mut s, &mut opened] {
+                let now = volumes(s);
+                assert!((now[0] - before[0]).abs() < 1e-6 && (now[1] - before[1] - want).abs() < 1e-3, "{off}: {before:?}, then {now:?}");
+            }
+            run(&mut s, "edit.undo", json!({}));
+        }
+        run(&mut s, "sheet.tab", json!({"sketch": "Ear", "body": "Body1"}));
+        let now = volumes(&mut s);
+        assert!((now[0] - before[0] - want).abs() < 1e-3 && (now[1] - before[1]).abs() < 1e-6, "{off}, on the first: {before:?}, then {now:?}");
+    }
+}
+
 /// The same tab with a second profile that lies on B's bend zone in the flat (as in
 /// [`a_tab_is_judged_by_the_flat_it_adds_not_by_an_overlap_already_there`]) is still refused for
 /// it, with the round end true and with it a hair off (#46053).
