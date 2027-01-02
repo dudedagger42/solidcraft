@@ -4145,12 +4145,11 @@ fn edit_feature(s: &mut Session, p: &Value) -> Result<Value> {
     refuse_construction_loop(&s.doc, &f, &nf.kind, cmd)?;
     refuse_later_face_plane(&s.doc, &f, &nf.kind, cmd)?;
     // Profiles or faces picked again: each body keeps its name, wherever its pick is in the list now (#46912).
-    let by_pick = if set.get("body_names").is_some() { NamesByProfile::Stay } else { names_by_new_picks(s, &f, &nf) };
-    if let NamesByProfile::Move { names, requests, .. } = &by_pick {
+    let by_new_picks = if set.get("body_names").is_some() { NamesByProfile::Stay } else { names_by_new_picks(s, &f, &nf) };
+    if let NamesByProfile::Move { names, requests, by_pick, .. } = &by_new_picks {
         nf.body_names.clone_from(names);
         nf.requested_body_names.clone_from(requests);
-        // The names are those of the bodies there are, one after another.
-        nf.names_by_pick = false;
+        nf.names_by_pick = *by_pick;
     }
     let worked = super::working_features(s);
     let old_pattern_occurrences = match &f.kind {
@@ -4161,7 +4160,7 @@ fn edit_feature(s: &mut Session, p: &Value) -> Result<Value> {
         *slot = nf;
         super::piece_names::touching_chosen(s.doc_mut(), &f);
     }
-    if let NamesByProfile::Move { gone, .. } = &by_pick {
+    if let NamesByProfile::Move { gone, .. } = &by_new_picks {
         // Kept back as a renamed body's is (#4957): no later body starts with what was set on it.
         s.doc_mut().reserved_body_names.extend(gone.iter().cloned());
     }
@@ -4179,7 +4178,7 @@ fn edit_feature(s: &mut Session, p: &Value) -> Result<Value> {
         s.doc_mut().name_feature_inputs(id);
     }
     let table = drop_columns_of_lost_inputs(s, &f);
-    let untold = if let NamesByProfile::Unknown(left) = &by_pick { Some(stays_with_the_names(left)) } else { None };
+    let untold = if let NamesByProfile::Unknown(left) = &by_new_picks { Some(stays_with_the_names(left)) } else { None };
     let note = |s: &Session| {
         let note = note.or_else(|| moved_onto_its_rails(s, id, on_its_rails));
         note.into_iter().chain(untold).chain(table).reduce(|a, b| format!("{a}. {b}"))
@@ -7016,7 +7015,8 @@ enum NamesByProfile {
     /// Each body keeps the place its name is stored at.
     Stay,
     /// The names and the requested ones in the new order, and the names of the bodies that are gone.
-    Move { names: Vec<String>, requests: Vec<String>, gone: Vec<String> },
+    /// `by_pick`: one for each pick ([`Feature::names_by_pick`]), not for each body there is.
+    Move { names: Vec<String>, requests: Vec<String>, gone: Vec<String>, by_pick: bool },
     /// The edit doesn't tell which of these bodies became which.
     Unknown(Vec<String>),
 }
@@ -7036,11 +7036,7 @@ fn names_by_new_picks(s: &mut Session, old: &Feature, new: &Feature) -> NamesByP
     }
     build_past(&mut built, old.id);
     let made = built.model.result(old.id).is_some_and(|r| r.error.is_none() && !r.skipped).then(|| made_bodies_of(&built, old.id).len());
-    match names_by_profile(s, &built.model.state_before(old.id), old, new, made) {
-        // Picks only added at the end leave the others their places.
-        NamesByProfile::Unknown(_) if new.keeps_places_of_picks(old) => NamesByProfile::Stay,
-        names => names,
-    }
+    names_by_profile(s, &built.model.state_before(old.id), old, new, made)
 }
 
 /// The names of `old`'s bodies after an edit to `new` that picks other profiles, or the same in another
@@ -7059,7 +7055,26 @@ fn names_by_profile(s: &Session, before: &solidcraft_doc::ModelState, old: &Feat
         made = old.body_names.iter().filter(|n| !n.trim().is_empty()).cloned().collect();
     }
     // The names stored for the bodies there are, without those of picks that make none (#42077).
-    let left_out = names_and_empty_slots(s, old.id).1;
+    let (shown, left_out) = names_and_empty_slots(s, old.id);
+    // The name slots of its picks. Names stored past them are of bodies an earlier edit took away.
+    let places = if shown.is_empty() { old.body_picks().unwrap_or(made.len()) } else { made.len().saturating_add(left_out.len()) };
+    let stored = |slots: &mut dyn Iterator<Item = usize>| -> Vec<String> {
+        slots.filter_map(|slot| old.body_names.get(slot)).filter(|n| !n.trim().is_empty()).cloned().collect()
+    };
+    let past = stored(&mut (places..old.body_names.len()));
+    let base = |first: &str| solidcraft_doc::disambiguated_body_name_base(first.trim()).unwrap_or(first.trim()).to_string();
+    // Picks only added at the end leave the others their places, and each gets a name no body has or had:
+    // made without one, its body would take the next number, also that of a body that is gone.
+    if let (true, Some(first), Some(was), Some(now)) = (new.keeps_places_of_picks(old), made.first(), old.body_picks(), new.body_picks()) {
+        if built.is_some_and(|built| built <= made.len()) {
+            return NamesByProfile::Stay;
+        }
+        let mut names: Vec<String> = old.body_names.iter().take(places).cloned().collect();
+        names.resize(places, String::new());
+        names.extend(std::iter::repeat_with(fresh_body_names(s, before, old.id, &base(first))).take(now.saturating_sub(was)));
+        let asked: Vec<String> = old.requested_body_names.iter().take(places).cloned().collect();
+        return NamesByProfile::Move { names, requests: Feature::requests(&asked), gone: past, by_pick: old.names_by_pick };
+    }
     let slots = old.body_name_slots_left_out(made.len(), &left_out);
     let of_made = |names: &[String]| -> Vec<String> { slots.iter().map(|slot| names.get(*slot).cloned().unwrap_or_default()).collect() };
     let (had, had_asked) = (of_made(&old.body_names), of_made(&old.requested_body_names));
@@ -7070,24 +7085,23 @@ fn names_by_profile(s: &Session, before: &solidcraft_doc::ModelState, old: &Feat
         stored && made.len() == was.len() && built.is_none_or(|built| built == now.len())
     });
     let Some((was, now)) = picked else {
-        return if made.len() > 1 { NamesByProfile::Unknown(made) } else { NamesByProfile::Stay };
+        let several = made.len() > 1 || made.len() == 1 && built.is_some_and(|built| built > 1);
+        return if several { NamesByProfile::Unknown(made) } else { NamesByProfile::Stay };
     };
     let places: Vec<Option<usize>> = now.iter().map(|profile| was.iter().position(|p| p == profile)).collect();
     // One body stays the same one when its profile is picked anew.
     let one = was.len() == 1 && now.len() == 1;
-    // Names stored past the picks are of bodies an earlier edit took away: no new one may take them.
-    let past = old.body_names.get(made.len().saturating_add(left_out.len())..).unwrap_or_default();
-    let past: Vec<String> = past.iter().filter(|n| !n.trim().is_empty()).cloned().collect();
-    let in_place = places.iter().take(was.len()).enumerate().all(|(at, place)| *place == Some(at));
-    if one || in_place && (now.len() == was.len() || now.len() > was.len() && past.is_empty()) {
+    if one || now == was && left_out.is_empty() {
         return NamesByProfile::Stay;
     }
-    let first = old.body_names.first().map(|n| n.trim()).unwrap_or_default();
-    let mut fresh = fresh_body_names(s, before, old.id, solidcraft_doc::disambiguated_body_name_base(first).unwrap_or(first));
+    let base = base(old.body_names.first().map(String::as_str).unwrap_or_default());
+    let mut fresh = fresh_body_names(s, before, old.id, &base);
     let names = places.iter().map(|place| place.and_then(|at| had.get(at)).cloned().unwrap_or_else(&mut fresh)).collect();
     let asked: Vec<String> = places.iter().map(|place| place.and_then(|at| had_asked.get(at)).cloned().unwrap_or_default()).collect();
-    let gone = had.iter().take(was.len()).enumerate().filter(|(at, _)| !places.contains(&Some(*at))).map(|(_, n)| n.clone()).chain(past);
-    NamesByProfile::Move { names, requests: Feature::requests(&asked), gone: gone.collect() }
+    let gone = had.iter().take(was.len()).enumerate().filter(|(at, _)| !places.contains(&Some(*at))).map(|(_, n)| n.clone());
+    // So are the names of picks that made no body: their places are not kept.
+    let gone = gone.chain(stored(&mut left_out.iter().copied())).chain(past).collect();
+    NamesByProfile::Move { names, requests: Feature::requests(&asked), gone, by_pick: false }
 }
 
 /// Names for the bodies an edit of feature `id` makes anew, numbered on from `base`, each time another:
@@ -7173,7 +7187,7 @@ fn kept_names_by_material(
     // Also those stored for pieces an earlier edit took away: the list no longer has a place for them.
     let past = old.kept_names.iter().skip(was.len()).filter(|n| !n.trim().is_empty()).cloned();
     let gone = names().enumerate().filter(|(at, _)| !places.contains(&Some(*at))).map(|(_, name)| name).chain(past).collect();
-    NamesByProfile::Move { names: kept, requests: Feature::requests(&asked), gone }
+    NamesByProfile::Move { names: kept, requests: Feature::requests(&asked), gone, by_pick: false }
 }
 
 /// The names for the pieces cut `id` leaves of its targets, past the first of each, as `trial` built them
@@ -8648,6 +8662,8 @@ fn redefine(s: &mut Session, p: &Value, named: Option<&Feature>) -> Result<Value
     } else if made_bodies_of(s, id).is_empty() {
         // Not built here, its bodies couldn't be renamed first: what goes by their names stays with those.
         match names_by_profile(s, &model_before, &old, &new, built) {
+            // (each body still in its place: only names were added or taken off at the end)
+            NamesByProfile::Move { names, .. } if names.iter().zip(&old.body_names).all(|(now, was)| now == was) => NamesByProfile::Stay,
             NamesByProfile::Move { .. } => NamesByProfile::Unknown(old.body_names.clone()),
             other => other,
         }
@@ -8737,9 +8753,8 @@ fn redefine(s: &mut Session, p: &Value, named: Option<&Feature>) -> Result<Value
         if names_given || old.kind != slot.kind {
             slot.pieces_by_face.clear();
         }
-        if matches!(by_profile, NamesByProfile::Move { .. }) {
-            // The names are those of the bodies there are, one after another.
-            slot.names_by_pick = false;
+        if let NamesByProfile::Move { by_pick, .. } = &by_profile {
+            slot.names_by_pick = *by_pick;
         } else if old.names_by_pick {
             let given = params.get("body_name").is_some() || params.get("body_names").is_some();
             let (made, left_out) = names_and_empty_slots(s, id);

@@ -156,6 +156,11 @@ pub fn faces_taken_out(doc: &Document, st: &ModelState, f: &Feature) -> Option<V
 }
 
 impl Feature {
+    /// How many picks this feature makes a body of each; `None` where its bodies are not picked one by one.
+    pub fn body_picks(&self) -> Option<usize> {
+        picks(self)
+    }
+
     /// Whether this feature has several picks and counts its bodies (no `names_by_pick`).
     pub fn counts_bodies_of_picks(&self) -> bool {
         !self.names_by_pick && picks(self).is_some_and(|picks| picks > 1)

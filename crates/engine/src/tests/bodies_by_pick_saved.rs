@@ -811,3 +811,42 @@ fn a_profile_added_in_front_that_touches_another_leaves_the_later_step_on_its_bo
         assert!(at.iter().all(|(name, _, z)| name == "Pad" || *z == 0.0), "{at:?}");
     }
 }
+
+/// #46912: a pick without a body of its own, one face with another by now, that is replaced leaves its name to no
+/// other face; one only added beside it gets a new name too, and the pick has its own again when it is back.
+#[test]
+fn the_name_of_a_pick_without_a_body_goes_to_no_other_face() {
+    for (picks, back) in [(json!([[5, 5, 10], [25, 5, 20], [30, 5, 10]]), false), (json!([[5, 5, 10], [15, 5, 12], [25, 5, 20], [30, 5, 10]]), true)]
+    {
+        let mut s = Session::default();
+        run(&mut s, "parameters.add", json!({"name": "step", "expression": "2 mm"}));
+        for (x, height, name) in [(0, "10 mm", "Stair"), (10, "10 mm + step", "Middle"), (20, "20 mm", "Right")] {
+            run(&mut s, "solid.box", json!({"corner": [x, 0, 0], "length": 10, "width": 10, "height": height, "body_name": name}));
+        }
+        run(&mut s, "solid.combine", json!({"target": "Stair", "tools": ["Middle", "Right"], "operation": "join"}));
+        let faces = json!([[5, 5, 10], [15, 5, 12], [25, 5, 20]]);
+        run(&mut s, "surface.unstitch", json!({"body": "Stair", "faces": faces, "body_name": "Top", "name": "Tops"}));
+        run(&mut s, "parameters.change", json!({"name": "step", "expression": "0 mm"}));
+        assert_eq!(low_corners(&s), corners(&[("Top", 0.0, 10.0), ("Top (3)", 20.0, 20.0)]));
+        run(&mut s, "timeline.edit", json!({"feature": "Tops", "set": {"faces": picks}}));
+        assert_eq!(low_corners(&s), corners(&[("Top", 0.0, 10.0), ("Top (3)", 20.0, 20.0), ("Top (4)", 30.0, 0.0)]), "{picks}");
+        if back {
+            run(&mut s, "parameters.change", json!({"name": "step", "expression": "2 mm"}));
+            let want = [("Top", 0.0, 10.0), ("Top (2)", 10.0, 12.0), ("Top (3)", 20.0, 20.0), ("Top (4)", 30.0, 0.0)];
+            assert_eq!(low_corners(&s), corners(&want));
+        }
+    }
+}
+
+/// #46912: a surface extrude makes one sheet of all its profiles, which stays the one the later step names.
+#[test]
+fn a_surface_extrude_with_a_profile_more_in_front_keeps_its_name() {
+    let mut s = Session::default();
+    three_circles(&mut s);
+    let wall = json!({"sketch": "Layout", "profiles": [{"point": [20, 0]}], "distance": 10, "body_name": "Wall", "name": "Walls"});
+    run(&mut s, "surface.extrude", wall);
+    run(&mut s, "solid.move", json!({"bodies": ["Wall"], "translate": [0, 0, 7]}));
+    run(&mut s, "timeline.edit", json!({"feature": "Walls", "set": {"profiles": [{"point": [0, 0]}, {"point": [20, 0]}]}}));
+    assert_eq!(failing(&s), []);
+    assert_eq!(low_corners(&s), corners(&[("Wall", -5.0, 7.0)]));
+}
