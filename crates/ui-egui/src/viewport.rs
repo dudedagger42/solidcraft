@@ -8920,8 +8920,7 @@ impl<'a> ShownSession<'a> {
             let mut scratch = interaction_session(self.app)?;
             // The parts where the preview shows them: the joint may have taken up a move not captured yet.
             if let Some(interaction) = &self.app.preview.interaction {
-                scratch.doc = interaction.shown_document.clone();
-                scratch.pending_moves.clear();
+                scratch.doc = interaction.document.clone();
             }
             Some(scratch)
         };
