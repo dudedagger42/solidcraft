@@ -3759,6 +3759,65 @@ fn what_fills_a_cut_leaves_the_piece_it_parted_its_hole() {
     }
 }
 
+/// The design of `s` as 0.80.0 saved it, without the marks of what came after.
+fn saved_before(s: &Session) -> Value {
+    let mut file: Value = serde_json::from_str(&s.doc.to_json()).unwrap();
+    file["format"] = json!(solidcraft_doc::format::format_string(110));
+    file.as_object_mut().unwrap().remove("format_pending");
+    file
+}
+
+/// A design saved before what fills a notch ended the older holes keeps its shape, 5 mm of the filled
+/// notch drilled: rebuilt, with the step sent again as it is, and saved and opened again. What is put
+/// into the rest of the notch now is whole.
+#[test]
+fn what_filled_a_notch_in_a_saved_design_stays_drilled() {
+    for tab in [false, true] {
+        let mut s = notched_plate();
+        hole_along(&mut s, 0.0, 4.0, None);
+        add_to_plate(&mut s, [30.0, 10.0], [35.0, 50.0], tab);
+        let fill = s.doc.features.last().unwrap().id;
+        let opened = |file: &str| Session::new(solidcraft_doc::Document::from_json(file).unwrap());
+        let mut old = opened(&saved_before(&s).to_string());
+        lost(&old, 26400.0, PI * 4.0 * 65.0, &format!("tab {tab}, rebuilt"));
+        let (command, params) = if tab {
+            ("sheet.tab", json!({"sketch": "Fill"}))
+        } else {
+            ("solid.extrude", json!({"sketch": "Fill", "distance": 8, "operation": "join"}))
+        };
+        run(&mut old, "timeline.redefine", json!({"feature": fill, "command": command, "params": params}));
+        lost(&old, 26400.0, PI * 4.0 * 65.0, &format!("tab {tab}, sent again"));
+        let mut old = opened(&old.doc.to_json());
+        lost(&old, 26400.0, PI * 4.0 * 65.0, &format!("tab {tab}, opened again"));
+        run(&mut old, "sketch.create", json!({"plane": "XY", "name": "Rest"}));
+        run(&mut old, "sketch.rectangle.two_point", json!({"p0": [35, 10], "p1": [40, 50]}));
+        run(&mut old, "sketch.finish", json!({}));
+        let mut params = params;
+        params["sketch"] = json!("Rest");
+        run(&mut old, command, params);
+        lost(&old, 28000.0, PI * 4.0 * 65.0, &format!("tab {tab}, the rest filled now"));
+    }
+}
+
+/// A tab over a slanted hole is refused now. In a design saved with one it is built as it was, with
+/// the whole hole through it.
+#[test]
+fn a_tab_saved_over_a_slanted_hole_still_builds() {
+    let plate = |degrees: f64| {
+        let mut s = notched_plate();
+        hole_along(&mut s, degrees, 4.0, None);
+        s
+    };
+    let mut s = plate(0.0);
+    add_to_plate(&mut s, [30.0, 10.0], [40.0, 50.0], true);
+    let hole = |file: &Value| file["features"].as_array().unwrap().iter().position(|f| f["type"] == "hole").unwrap();
+    let (slanted, mut file) = (saved_before(&plate(15.0)), saved_before(&s));
+    let at = hole(&file);
+    file["features"][at]["direction"] = slanted["features"][hole(&slanted)]["direction"].clone();
+    let old = Session::new(solidcraft_doc::Document::from_json(&file.to_string()).unwrap());
+    lost(&old, 28000.0, PI * 4.0 * 70.0 / 15f64.to_radians().det_cos(), "the saved tab");
+}
+
 /// What fills the notch clear of the hole leaves it the one bore it was.
 #[test]
 fn what_is_joined_beside_a_hole_along_the_sheet_leaves_its_bore() {

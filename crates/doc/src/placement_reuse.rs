@@ -1617,6 +1617,7 @@ pub(super) fn same_feature(a: &Feature, b: &Feature) -> bool {
         sheet_by_order,
         old_cap_names,
         exact_box_pick,
+        drilled_by_older_holes,
         participants,
         participant_features,
         touching,
@@ -1672,6 +1673,7 @@ pub(super) fn same_feature(a: &Feature, b: &Feature) -> bool {
         && *sheet_by_order == b.sheet_by_order
         && *old_cap_names == b.old_cap_names
         && *exact_box_pick == b.exact_box_pick
+        && *drilled_by_older_holes == b.drilled_by_older_holes
         && *participants == b.participants
         && *participant_features == b.participant_features
         && *touching == b.touching

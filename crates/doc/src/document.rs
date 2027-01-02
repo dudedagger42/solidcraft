@@ -8246,6 +8246,11 @@ pub struct Feature {
     /// is the very nearest to the pick is taken, as the build that saved it took it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub exact_box_pick: bool,
+    /// Saved before metal put on a sheet ended the holes drilled along the sheet before it
+    /// (`format/pending/sheet-joins-end-older-holes.rs`): those holes run on through what this
+    /// feature adds, as the build that saved it had them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub drilled_by_older_holes: bool,
     /// Bodies a join/cut/intersect may change (any component); empty = the feature's own
     /// component's bodies.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -12400,6 +12405,7 @@ impl Document {
             old_cap_names: Vec::new(),
             require_sheet_faces: matches!(kind, FeatureKind::SheetRecognize { .. }),
             exact_box_pick: false,
+            drilled_by_older_holes: false,
             participants: Vec::new(),
             participant_features: Vec::new(),
             shell_piece_order: false,
