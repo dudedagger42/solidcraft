@@ -1019,7 +1019,7 @@ impl Session {
     /// its numbers are read back from where `at` is shown, and an exploded view or a move not captured yet
     /// that takes only `of` away must not be kept (#46890). Nothing for a place in `at` itself.
     pub fn designed_beside(&self, of: u64, at: u64) -> Mat {
-        if of == at {
+        if of == at || of != at {
             return IDENTITY;
         }
         // Exactly nothing where a component is shown where the design has it.
