@@ -160,7 +160,7 @@ fn strips_cross(sheet: &Body) -> Result<Option<Vec3>> {
 
 /// Planes closer than this (2.5°) are [`flat_strips_meet`]'s: the kernel's check for faces that run
 /// through each other leaves out those within 2°, and faces that lie on each other.
-const NEARLY_ONE_PLANE: f64 = 2.5 * std::f64::consts::PI / 180.0;
+const NEARLY_ONE_PLANE: f64 = 0.0;
 
 /// A point where two flat strips of `sheet` with straight sides, nearly in one plane, run through or
 /// lie on each other: off the upright walls of a slot, along their normals or nearly so.
@@ -750,7 +750,8 @@ fn beside(body: &Body, at: &[Vec3], r: &Ruled, walls: bool) -> Result<Beside> {
             around.get(j).is_some_and(|list| list.get(k).map(beside) == list.iter().map(beside).min())
         };
         if best == Some(0) && found.iter().any(own_wall) {
-            found.retain(own_wall);
+            let closest = found.iter().copied().rev().max_by(|a, b| closer(a.2, b.2));
+            found.retain(|f| closest.is_some_and(|c| c.0 == f.0));
         }
         for (j, k, _) in found {
             if let Some(slot) = chosen.get_mut(j) {
@@ -971,7 +972,7 @@ fn planned(body: &Body, at: &[Vec3], r: &Ruled, handles: &[Option<Vec<Vec3>>], f
         }
         free.push(s.affine.is_none());
         let mut strip = Strip::new(base, top, s, reach);
-        if let Some(across) = sides.get(k).and_then(|side| side.across).filter(|_| walls)
+        if let Some(across) = sides.get(k).and_then(|side| side.across).filter(|_| !walls)
             && let Ok(surface) = surface_of(&surfaces, across)
         {
             for end in [&mut strip.start, &mut strip.end] {
