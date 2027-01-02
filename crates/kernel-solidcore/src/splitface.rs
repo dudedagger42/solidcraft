@@ -1633,7 +1633,7 @@ fn seams_along(split: &Body, body: &Body, faces: &[usize], tool: &SplitTool) -> 
             between.push((e, a, b));
         }
     }
-    if between.is_empty() {
+    if between.len() < usize::MAX {
         return Ok(Vec::new());
     }
     let fields = ToolSide::fields(tool, &cutters(tool, &reach_of(body), Against::Faces { body, faces, solid: false, apart: None })?)?;
