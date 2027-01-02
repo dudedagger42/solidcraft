@@ -7774,6 +7774,122 @@ fn a_cable_body_follows_its_route_as_the_hinge_turns_and_keeps_its_length() {
     assert!(reopened.features.iter().any(|f| matches!(f.kind, solidcraft_doc::FeatureKind::CableBody { route, .. } if route == id)));
 }
 
+/// The slider of #46695: a carriage on a base, a cable from one to the other, and a post the cable
+/// reaches only once the carriage has moved.
+fn carriage_cable() -> Session {
+    let mut s = Session::default();
+    for (name, grounded, centre, size) in
+        [("Base", true, [0, 0, 5], [20, 30, 10]), ("Carriage", false, [80, 0, 5], [20, 30, 10]), ("Post", true, [106, 0, 40], [6, 6, 20])]
+    {
+        run(&mut s, "component.create", json!({"name": name, "grounded": grounded}));
+        run(
+            &mut s,
+            "solid.box",
+            json!({"length": size[0], "width": size[1], "height": size[2], "center": centre, "body_name": format!("{name} block")}),
+        );
+        run(&mut s, "component.activate", json!({"component": "root"}));
+    }
+    let origin = |part: &str| json!({"occurrence": part, "point": [80, 0, 0], "z": [1, 0, 0], "x": [0, 1, 0]});
+    run(&mut s, "joint.create", json!({"type": "slider", "name": "Slide", "a": origin("Carriage"), "b": origin("Base")}));
+    let at = |part: &str, point: [i32; 3]| json!({"occurrence": part, "point": point});
+    let anchors = [at("Base", [0, 0, 10]), at("Base", [0, 0, 40]), at("Carriage", [80, 0, 40]), at("Carriage", [80, 0, 10])];
+    run(&mut s, "route.create", json!({"name": "Lead", "od": 4, "anchors": anchors}));
+    s
+}
+
+fn slide(s: &mut Session, value: f64) {
+    run(s, "joint.drive", json!({"joint": "Slide", "value": value}));
+}
+
+/// The cable reaches from the base at X 0 to the carriage, both ends alike: its middle is half way.
+fn assert_cable_reaches(s: &Session, carriage: f64, when: &str) {
+    let (_, middle) = cable_measure(s);
+    assert!((middle.x - carriage / 2.0).abs() < 1e-6, "{when}: the cable's middle is at X {}, not {}", middle.x, carriage / 2.0);
+}
+
+#[test]
+fn a_cable_body_follows_the_joint_in_a_design_with_captured_positions() {
+    for captured_first in [true, false] {
+        let mut s = carriage_cable();
+        let body = json!({"route": "Lead", "corner_radius": 8, "body_name": "Cable"});
+        if captured_first {
+            slide(&mut s, 5.0);
+            run(&mut s, "component.capture_position", json!({}));
+            run(&mut s, "route.body", body);
+        } else {
+            run(&mut s, "route.body", body);
+            slide(&mut s, 5.0);
+            run(&mut s, "component.capture_position", json!({}));
+        }
+        assert_cable_reaches(&s, 85.0, "captured");
+        slide(&mut s, 30.0);
+        assert_cable_reaches(&s, 110.0, "driven on, not captured");
+        run(&mut s, "component.capture_position", json!({}));
+        assert_cable_reaches(&s, 110.0, "captured again");
+        run(&mut s, "config.rebuild_all", json!({}));
+        assert_cable_reaches(&s, 110.0, "built again from nothing");
+        let fresh = Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap());
+        assert_cable_reaches(&fresh, 110.0, "saved and opened");
+        // A move of the cable's body is made wherever the cable lies.
+        run(&mut s, "solid.move", json!({"bodies": ["Cable"], "translate": [0, 50, 0]}));
+        slide(&mut s, 0.0);
+        assert_cable_reaches(&s, 80.0, "moved aside and driven back");
+        assert!((cable_measure(&s).1.y - 50.0).abs() < 1e-6, "it is still moved aside: {:?}", cable_measure(&s).1);
+    }
+}
+
+#[test]
+fn a_cable_body_goes_back_with_the_parts_when_a_captured_position_is_suppressed() {
+    let mut s = carriage_cable();
+    run(&mut s, "route.body", json!({"route": "Lead", "corner_radius": 8, "body_name": "Cable"}));
+    slide(&mut s, 5.0);
+    run(&mut s, "component.capture_position", json!({}));
+    slide(&mut s, 30.0);
+    let last = run(&mut s, "component.capture_position", json!({}))["feature"].as_u64().unwrap();
+    let carriage = |s: &Session| {
+        let placed = s.doc.occurrences.iter().find(|o| o.name.starts_with("Carriage")).unwrap();
+        80.0 + placed.transform[3][0]
+    };
+    for suppressed in [true, false] {
+        run(&mut s, "timeline.suppress", json!({"feature": last.to_string(), "suppressed": suppressed}));
+        assert_cable_reaches(&s, carriage(&s), if suppressed { "suppressed" } else { "back on" });
+    }
+}
+
+#[test]
+fn motion_interference_finds_the_cables_clash_in_a_design_with_a_captured_position() {
+    for captured in [false, true] {
+        let mut s = carriage_cable();
+        run(&mut s, "route.body", json!({"route": "Lead", "corner_radius": 8, "body_name": "Cable"}));
+        if captured {
+            slide(&mut s, 5.0);
+            run(&mut s, "component.capture_position", json!({}));
+        }
+        run(&mut s, "motion.study", json!({"name": "Go", "steps": 6, "keys": [{"joint": "Slide", "points": [[0, 0], [6, 30]]}]}));
+        let checked = run(&mut s, "motion.interference", json!({"study": "Go", "occurrences": ["root"], "against": ["Post"]}));
+        assert_eq!(checked["clear"], false, "captured {captured}: {checked}");
+        assert_eq!(checked["collisions"][0]["first_step"].as_f64(), Some(5.0), "captured {captured}: {checked}");
+    }
+}
+
+/// A groove cut with a cable stays as it was captured: the cable it is cut with keeps the place its
+/// step in the timeline has, whatever the joint does later.
+#[test]
+fn a_cut_made_with_a_cable_stays_as_it_was_captured() {
+    let mut s = carriage_cable();
+    slide(&mut s, 5.0);
+    run(&mut s, "component.capture_position", json!({}));
+    run(&mut s, "route.body", json!({"route": "Lead", "corner_radius": 8, "body_name": "Cable"}));
+    // A plate of the design's own that the cable runs through at X 85 only.
+    run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 10, "center": [85, 0, 25], "body_name": "Plate", "operation": "new"}));
+    run(&mut s, "solid.combine", json!({"target": "Plate", "tools": ["Cable"], "operation": "cut", "keep_tools": true}));
+    let plate = |s: &Session| crate::kernel::measure(&s.model.state().body("Plate").unwrap().body).unwrap().volume;
+    let cut = plate(&s);
+    assert!(cut < 999.0, "the cable cuts the plate: {cut}");
+    slide(&mut s, 30.0);
+    assert!((plate(&s) - cut).abs() < 1e-6, "the cut stays: {cut} → {}", plate(&s));
+}
+
 /// A joint drive rebuilds only the cables whose anchors it moves: a cable across the hinge made
 /// first does not rebuild a cable after it that lies on the base alone. A robot's legs carry
 /// dozens of cables; every one rebuilt for each drive took seconds.
