@@ -3725,6 +3725,40 @@ fn what_no_bore_can_say_is_joined_to_the_body_or_refused() {
     }
 }
 
+/// The plate cut in two over its whole width, x `from` to `to`, where `drilled` after a hole was
+/// drilled through both.
+fn parted_plate(drilled: bool, from: f64, to: f64) -> Session {
+    let mut s = plate_70_by_50();
+    if drilled {
+        hole_along(&mut s, 0.0, 4.0, None);
+    }
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Cut"}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [from, 0], "p1": [to, 50]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"sketch": "Cut", "direction": "positive", "through_all": true, "operation": "cut"}));
+    s
+}
+
+/// What is put into a cut that parted a piece from the plate leaves that piece its part of the hole:
+/// 20 mm in the piece and 35 in the plate, π 4 · 55. On either side, the whole cut filled or 5 mm of
+/// it, by an extrude or a tab. The piece's 20 mm filled up, with no word of it.
+#[test]
+fn what_fills_a_cut_leaves_the_piece_it_parted_its_hole() {
+    for tab in [false, true] {
+        for (cut, fill, open) in [((20.0, 35.0), (20.0, 35.0), 0.0), ((20.0, 35.0), (30.0, 35.0), 4000.0), ((35.0, 50.0), (35.0, 50.0), 0.0)] {
+            let mut s = parted_plate(true, cut.0, cut.1);
+            add_to_plate(&mut s, [fill.0, 0.0], [fill.1, 50.0], tab);
+            let what = format!("tab {tab}, cut {cut:?}, filled {fill:?}");
+            lost(&s, 28000.0 - open, PI * 4.0 * 55.0, &what);
+            run(&mut s, "sheet.unfold", json!({}));
+            lost(&s, 28000.0 - open, PI * 4.0 * 55.0, &format!("{what}, unfolded"));
+            run(&mut s, "sheet.refold", json!({}));
+            let again = Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap());
+            lost(&again, 28000.0 - open, PI * 4.0 * 55.0, &format!("{what}, folded and opened again"));
+        }
+    }
+}
+
 /// What fills the notch clear of the hole leaves it the one bore it was.
 #[test]
 fn what_is_joined_beside_a_hole_along_the_sheet_leaves_its_bore() {
