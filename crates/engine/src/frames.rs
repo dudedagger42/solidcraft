@@ -48,7 +48,8 @@ enum K {
     /// as `Dir`: Split Face's sweep, which its 3D-curve branch takes from the feature's component
     /// into the frame of the body it splits itself.
     ActiveDir,
-    /// A direction: turned with the command's frame.
+    /// A direction: turned with the command's frame, or with that of a plane given by name
+    /// (`Mapper::plane_in`).
     Dir,
     /// A primitive's axis: a direction as `Dir` (including X, Y or Z by name, #21098), or
     /// `[x, y, z]` / `{x, y, z}` with unitless expressions (#18822), turned with the command's frame
@@ -83,7 +84,8 @@ enum K {
     /// (else the first of `tools`, for a Boundary Fill's cells), where it is shown. The combine moves its tools into its target's frame before it grows
     /// the faces picked on them.
     TargetPoints,
-    /// A position in the named body's frame, independent of the frame of any tool picks.
+    /// A position in the named body's frame, independent of the frame of any tool picks; with a plane
+    /// given by name, in the placement that is read in (`Mapper::plane_in`).
     BodyPoint,
     /// A point (or a list of picks) for the sketch being made or edited: into that sketch's
     /// component frame, whichever component the geometry under it belongs to (a sketch in the
@@ -3058,6 +3060,7 @@ fn world_vectors(cmd: &str) -> &'static [(&'static str, &'static str, bool)] {
         }
         "solid.draft" | "solid.rib" | "solid.web" => &[("/pull", "/pull", false)],
         "solid.dogbone" => &[("/along", "/along", false)],
+        "solid.split_body" => &[("/keep_name_at", "/keep_name_at", true)],
         "plastic.boss" | "plastic.snap_fit" | "plastic.rest" => {
             &[("/direction", "/direction", false), ("/hook", "/hook", false), ("/along", "/along", false)]
         }

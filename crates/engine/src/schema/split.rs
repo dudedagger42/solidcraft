@@ -36,7 +36,8 @@ pub struct SplitBodyParams {
     pub more_bodies: Option<StringList>,
     /// The world point on or inside exactly one piece. That piece keeps the original body's name.
     /// Without it the largest piece keeps the name, or, where a whole solid cuts, the part inside
-    /// the solid. Use it when keeping all pieces.
+    /// the solid. Use it when keeping all pieces. With a plane given by name, a point on the active
+    /// placement of the part.
     #[serde(default)]
     pub keep_name_at: Option<Point3>,
     /// A face of a body to split along, its surface extended (a plane, a cylinder or a cone runs

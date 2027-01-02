@@ -3128,15 +3128,26 @@ fn block_placed_twice(translate: [f64; 3], angle: &str, second: bool) -> Session
 
 /// Split Body by a named plane: `keep_name_at` is a point on the placement the plane is read in, the
 /// active one. With the second placement 3 mm higher, z = 1 there is under its XY: the lower piece,
-/// 40 x 30 x 5 mm3, stays `Block`. Read on the first placement it was over XY and the upper one did.
+/// 40 x 30 x 5 mm3, stays `Block`. Read on the first placement it was over XY, and the upper one did,
+/// 18000 mm3. An edit that gives the saved point back, in the part's own coordinates, keeps it.
 #[test]
 fn the_piece_that_keeps_its_name_is_picked_in_the_placement_of_the_named_plane() {
-    for (second, at) in [(false, [20, 15, -2]), (true, [120, 15, 1])] {
-        let mut s = block_placed_twice([100.0, 0.0, 3.0], "0 deg", second);
-        run(&mut s, "solid.split_body", json!({"body": "Block", "plane": "XY", "keep_name_at": at}));
-        let st = s.model.state();
-        let kept = solidcraft_kernel::measure(&st.body("Block").unwrap().body).unwrap().volume;
-        assert!(st.bodies.len() == 2 && (kept - 6_000.0).abs() < 1e-3, "second placement active: {second}, kept {kept} mm3");
+    for (second, z) in [(false, -2), (true, 1)] {
+        let mut s = block_placed_twice([0.0, 0.0, 3.0], "0 deg", second);
+        let split = json!({"body": "Block", "plane": "XY", "keep_name_at": [20, 15, z]});
+        let id = run(&mut s, "solid.split_body", split.clone())["feature"].as_u64().unwrap();
+        let kept = |s: &Session| (s.model.state().bodies.len(), body_volume(s, "Block"));
+        let (pieces, volume) = kept(&s);
+        assert!(pieces == 2 && (volume - 6_000.0).abs() < 1e-3, "second placement active: {second}, kept {volume} mm3");
+        let saved = serde_json::to_value(&s.doc.feature(id).unwrap().kind).unwrap()["keep_name_at"].clone();
+        for point in [saved.clone(), split["keep_name_at"].clone()] {
+            let mut again = split.clone();
+            again["keep_name_at"] = point.clone();
+            run(&mut s, "timeline.redefine", json!({"feature": id, "command": "solid.split_body", "params": again}));
+            let (pieces, volume) = kept(&s);
+            assert!(pieces == 2 && (volume - 6_000.0).abs() < 1e-3, "second: {second}, edited with {point}: kept {volume} mm3");
+            assert_eq!(serde_json::to_value(&s.doc.feature(id).unwrap().kind).unwrap()["keep_name_at"], saved, "edited with {point}");
+        }
     }
 }
 
@@ -3147,6 +3158,7 @@ fn the_piece_that_keeps_its_name_is_picked_in_the_placement_of_the_named_plane()
 fn a_drafts_pull_goes_by_the_placement_of_the_named_neutral_plane() {
     use cad_geom::det::DetMath;
     let want = 24_000.0 - 3_000.0 * 5.0_f64.to_radians().det_tan();
+    let mut failed = Vec::new();
     for (second, angle) in [(false, "90 deg"), (true, "90 deg"), (true, "30 deg")] {
         let case = format!("second placement active: {second}, turned {angle}");
         let mut s = block_placed_twice([100.0, 0.0, 0.0], angle, second);
@@ -3156,11 +3168,15 @@ fn a_drafts_pull_goes_by_the_placement_of_the_named_neutral_plane() {
         let wall = faces.as_array().unwrap().iter().find(|f| (f["centroid"][0].as_f64().unwrap() - 40.0).abs() < 1e-9).unwrap()["name"].clone();
         let draft = json!({"faces": [wall], "body": "Block", "neutral": "XY", "pull": [up.x, up.y, up.z], "angle": "5 deg"});
         if let Err(e) = s.execute("solid.draft", &draft) {
-            panic!("{case}: {e}");
+            failed.push(format!("{case}: {e}"));
+            continue;
         }
-        let volume = solidcraft_kernel::measure(&s.model.state().body("Block").unwrap().body).unwrap().volume;
-        assert!((volume - want).abs() < 1e-3, "{case}: {volume} mm3, not {want}");
+        let volume = body_volume(&s, "Block");
+        if (volume - want).abs() > 1e-3 {
+            failed.push(format!("{case}: {volume} mm3, not {want}"));
+        }
     }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
 #[test]
