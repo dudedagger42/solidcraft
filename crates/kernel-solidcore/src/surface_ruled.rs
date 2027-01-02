@@ -691,7 +691,8 @@ fn beside(body: &Body, at: &[Vec3], r: &Ruled, walls: bool) -> Result<Beside> {
     // other's is not, the wall is known and comes first: how close a top is to a leaning wall tells how
     // much that wall leans, nothing of the next one. Not where that neighbour has the very wall beside
     // it, as a corner planed down steeply has, and stands on its other face: it has passed the wall
-    // over, and the closest normal counts. All that is found in one go is settled at once, so
+    // over, and the closest normal counts. An edge known from such a neighbour alone waits until
+    // nothing else is left to settle, so that its other neighbour is heard first. All that is found in one go is settled at once, so
     // the chain's start does not count, and a part that is the same left and right gets the same strips
     // there, but where a wall and the top are exactly as close. Without `walls`, the faces closest in
     // normal go along the chain as it runs.
@@ -702,7 +703,8 @@ fn beside(body: &Body, at: &[Vec3], r: &Ruled, walls: bool) -> Result<Beside> {
     };
     for _ in 0..n {
         let mut changed = false;
-        let mut found: Vec<(usize, usize, (u8, f64))> = Vec::new();
+        // Edge, face, rank, and the order at rank 0: own walls first, those passed over last.
+        let mut found: Vec<(usize, usize, (u8, f64), u8)> = Vec::new();
         for j in 0..n {
             if chosen.get(j).copied().flatten().is_some() {
                 continue;
@@ -738,18 +740,19 @@ fn beside(body: &Body, at: &[Vec3], r: &Ruled, walls: bool) -> Result<Beside> {
                     (if close > smooth { 2 } else { u8::from(there.is_some_and(|nn| alike(k, nn))) }, close)
                 };
                 let (k, rank) = (0..list.len()).map(|k| (k, key(k))).max_by(|(_, a), (_, b)| closer(*a, *b))?;
-                let passed_over = list.get(k).is_some_and(|(i, _)| beside.iter().any(|(f, _)| f == i));
-                Some((k, rank, own_wall(j, k) && !passed_over))
+                let borders = list.get(k).is_some_and(|(i, _)| beside.iter().any(|(f, _)| f == i));
+                let passed_over = borders && own_wall(j, k) && !(0..list.len()).all(|k| own_wall(j, k));
+                Some((k, rank, own_wall(j, k) && !borders, passed_over))
             });
             let Some(first) = picks.next() else { continue };
             if walls {
-                // (the last of each: whether the edge's own wall is known from that neighbour)
-                let better = |second: &(usize, (u8, f64), bool)| match (second.1.0, first.1.0) {
+                // (the last two of each: whether the edge's own wall is known from that neighbour, or passed over by it)
+                let better = |second: &(usize, (u8, f64), bool, bool)| match (second.1.0, first.1.0) {
                     (0, 0) => second.2.cmp(&first.2).then(closer(second.1, first.1)).is_gt(),
                     _ => closer(second.1, first.1).is_gt(),
                 };
-                let (k, rank, _) = picks.next().filter(better).unwrap_or(first);
-                found.push((j, k, rank));
+                let (k, rank, _, passed_over) = picks.next().filter(better).unwrap_or(first);
+                found.push((j, k, rank, if passed_over { 0 } else { 1 + u8::from(own_wall(j, k)) }));
             } else if let Some(slot) = chosen.get_mut(j) {
                 *slot = Some(first.0);
                 changed = true;
@@ -757,10 +760,11 @@ fn beside(body: &Body, at: &[Vec3], r: &Ruled, walls: bool) -> Result<Beside> {
         }
         let best = found.iter().map(|f| f.2.0).max();
         found.retain(|f| Some(f.2.0) == best);
-        if best == Some(0) && found.iter().any(|&(j, k, _)| own_wall(j, k)) {
-            found.retain(|&(j, k, _)| own_wall(j, k));
+        if best == Some(0) {
+            let order = found.iter().map(|f| f.3).max();
+            found.retain(|f| Some(f.3) == order);
         }
-        for (j, k, _) in found {
+        for (j, k, _, _) in found {
             if let Some(slot) = chosen.get_mut(j) {
                 *slot = Some(k);
                 changed = true;
@@ -2766,44 +2770,50 @@ mod tests {
         }
     }
 
-    /// A block 60 wide and 30 high with three of its top corners planed down, in turn by 20°, 60° and 20°
-    /// from the flat top, each cut 12 from the corner. The steep cut is closer to the wall beside it than
-    /// to the top, but it has that wall beside it and its strips stand on the cut, so the strip next to
-    /// them stands on the top as its other neighbours do, from every start, either way round and on the
-    /// block's mirror image.
+    /// A block 60 wide and 30 high with three of its top corners planed down, each cut 12 from the corner,
+    /// by 20°, 60° and 20° from the flat top, with the corner left alone last or after the first. The
+    /// steep cut is closer to the walls beside it than to the top, but its strips stand on the cut, so the
+    /// strips next to them stand on the top as all the others do, from every start, either way round and
+    /// on the block's mirror image: also where the steep cut is the first neighbour to be reached.
     #[test]
     fn strips_between_planed_corners_stand_on_the_top_from_every_start() {
-        let corner = |x: f64, y: f64| Vec3::new(x, y, 30.0);
-        for mirrored in [false, true] {
+        let point = |x: f64, y: f64| Vec3::new(x, y, 30.0);
+        // Each corner, and where a cut there meets the top before and after it.
+        let corners = [
+            (point(60.0, 60.0), point(60.0, 48.0), point(48.0, 60.0)),
+            (point(0.0, 60.0), point(12.0, 60.0), point(0.0, 48.0)),
+            (point(0.0, 0.0), point(0.0, 12.0), point(12.0, 0.0)),
+            (point(60.0, 0.0), point(48.0, 0.0), point(60.0, 12.0)),
+        ];
+        let blocks = [([Some(20f64), Some(60.0), Some(20.0), None], 0), ([Some(20.0), None, Some(60.0), Some(20.0)], 3)];
+        for ((cuts, picked), mirrored) in blocks.into_iter().flat_map(|block| [(block, false), (block, true)]) {
             let at = |p: Vec3| if mirrored { Vec3::new(60.0 - p.x, p.y, p.z) } else { p };
             let way = |v: Vec3| if mirrored { Vec3::new(-v.x, v.y, v.z) } else { v };
-            let mut b = box_solid(Vec3::new(0.0, 0.0, 0.0), corner(60.0, 60.0)).unwrap();
-            // The cuts round the top, from each to the next one's: where it meets the top before and after
-            // the corner, where it meets the corner's upright edge, and its normal.
-            let cuts = [
-                (corner(60.0, 48.0), corner(48.0, 60.0), corner(60.0, 60.0), 20f64),
-                (corner(12.0, 60.0), corner(0.0, 48.0), corner(0.0, 60.0), 60.0),
-                (corner(0.0, 12.0), corner(12.0, 0.0), corner(0.0, 0.0), 20.0),
-            ]
-            .map(|(before, after, tip, down)| {
-                let (sin, cos) = down.to_radians().det_sin_cos();
-                let out = (tip - (before + after) * 0.5).normalized().unwrap();
-                let low = tip - Vec3::Z * ((tip - (before + after) * 0.5).len() * sin / cos);
-                (before, low, after, out * sin + Vec3::Z * cos)
-            });
+            let mut b = box_solid(Vec3::new(0.0, 0.0, 0.0), point(60.0, 60.0)).unwrap();
+            // Each edge's middle and the normal of the top or of the cut it is an edge of.
             let mut rim = Vec::new();
-            let mut last = corner(60.0, 0.0);
-            for (before, low, after, normal) in cuts {
+            let mut face = None;
+            let mut from = if cuts[3].is_some() { corners[3].2 } else { corners[3].0 };
+            for (k, ((tip, before, after), down)) in corners.into_iter().zip(cuts).enumerate() {
+                let Some(down) = down else {
+                    rim.push(((from + tip) * 0.5, Vec3::Z));
+                    from = tip;
+                    continue;
+                };
+                let (sin, cos) = down.to_radians().det_sin_cos();
+                let out = tip - (before + after) * 0.5;
+                let low = tip - Vec3::Z * (out.len() * sin / cos);
+                let normal = out.normalized().unwrap() * sin + Vec3::Z * cos;
                 let along = way(after - before).normalized().unwrap();
                 let tool = crate::SplitTool::Plane(Plane { origin: at(before), x: along, y: way(normal).cross(along) });
                 let inside = Vec3::new(30.0, 30.0, 30.0);
                 b = crate::split_body(&b, &tool).unwrap().into_iter().find(|part| part.nearest_distances(&[inside])[0] < 1e-9).unwrap();
-                rim.extend([((last + before) * 0.5, Vec3::Z), ((before + low) * 0.5, normal), ((low + after) * 0.5, normal)]);
-                last = after;
+                rim.extend([((from + before) * 0.5, Vec3::Z), ((before + low) * 0.5, normal), ((low + after) * 0.5, normal)]);
+                from = after;
+                if k == picked {
+                    face = Some(at((before + low + after) * (1.0 / 3.0)));
+                }
             }
-            rim.push(((last + corner(60.0, 0.0)) * 0.5, Vec3::Z));
-            let (before, low, after, _) = cuts[0];
-            let face = at((before + low + after) * (1.0 / 3.0));
             let far: Vec<Vec3> = rim.iter().map(|(p, normal)| at(*p) + way(*normal) * 5.0).collect();
             for last in 0..rim.len() {
                 for back in [false, true] {
@@ -2811,10 +2821,10 @@ mod tests {
                     if back {
                         picks[..rim.len() - 1].reverse();
                     }
-                    let r = Ruled { corners: RuledCorners::Round, ..ruled(RuledMode::Normal, 5.0, face) };
+                    let r = Ruled { corners: RuledCorners::Round, ..ruled(RuledMode::Normal, 5.0, face.unwrap()) };
                     let s = ruled_surface(&b, &picks, &r).unwrap();
                     let off = s.nearest_distances(&far);
-                    assert!(off.iter().all(|d| *d < 1e-6), "mirrored {mirrored}, last {last}, back {back}: {off:?}");
+                    assert!(off.iter().all(|d| *d < 1e-6), "{cuts:?}, mirrored {mirrored}, last {last}, back {back}: {off:?}");
                 }
             }
         }
