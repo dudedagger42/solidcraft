@@ -7040,9 +7040,9 @@ fn names_by_new_picks(s: &mut Session, old: &Feature, new: &Feature) -> NamesByP
 }
 
 /// The names of `old`'s bodies after an edit to `new` that picks other profiles, or the same in another
-/// order, and gives no names (#42775), or other faces to take out (#46912). Names are stored in the order of the profiles, so each goes along
-/// with its profile: what goes by the name (material, colour, later steps) stays with the body. A
-/// profile picked anew gets a name no body has or had. `built` is how many bodies the edit makes, `None`
+/// order, and gives no names (#42775), or other faces to take out (#46912). Names are stored in the order
+/// of the profiles, so each goes along with its profile: what goes by the name (material, colour, later
+/// steps) stays with the body. A profile picked anew gets a name no body has or had. `built` is how many bodies the edit makes, `None`
 /// when it fails, and `before` the model it is made in.
 fn names_by_profile(s: &Session, before: &solidcraft_doc::ModelState, old: &Feature, new: &Feature, built: Option<usize>) -> NamesByProfile {
     // An edit that makes no bodies of its own (a join to another body) has none to tell apart.
@@ -7066,12 +7066,18 @@ fn names_by_profile(s: &Session, before: &solidcraft_doc::ModelState, old: &Feat
     // Picks only added at the end leave the others their places, and each gets a name no body has or had:
     // made without one, its body would take the next number, also that of a body that is gone.
     if let (true, Some(first), Some(was), Some(now)) = (new.keeps_places_of_picks(old), made.first(), old.body_picks(), new.body_picks()) {
-        if built.is_some_and(|built| built <= made.len()) {
-            return NamesByProfile::Stay;
+        let added = now.saturating_sub(was);
+        let merged = built.is_some_and(|built| built < made.len().saturating_add(added));
+        // Counted, while picks have merged or a pick makes two bodies, the slots are not those of the picks,
+        // here or in another configuration: the names stay stored as they are, by their places.
+        let known = if shown.is_empty() { old.names_by_pick || made.len() == was } else { places == was };
+        if !known || merged && !old.names_by_pick {
+            let told = made.len() == 1 && built == Some(1) || !merged && past.is_empty();
+            return if told { NamesByProfile::Stay } else { NamesByProfile::Unknown(made) };
         }
         let mut names: Vec<String> = old.body_names.iter().take(places).cloned().collect();
         names.resize(places, String::new());
-        names.extend(std::iter::repeat_with(fresh_body_names(s, before, old.id, &base(first))).take(now.saturating_sub(was)));
+        names.extend(std::iter::repeat_with(fresh_body_names(s, before, old.id, &base(first))).take(added));
         let asked: Vec<String> = old.requested_body_names.iter().take(places).cloned().collect();
         return NamesByProfile::Move { names, requests: Feature::requests(&asked), gone: past, by_pick: old.names_by_pick };
     }
