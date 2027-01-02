@@ -6184,7 +6184,7 @@ pub(super) fn edit_joint(s: &mut Session, p: &Value, plain: bool) -> Result<Valu
                 let mode = if keep_axis { CircleOriginMode::Axis } else { CircleOriginMode::End };
                 let mut picked = origin_param_with_options(s, Some(v), cmd, mode)?;
                 if v.get("z_face").is_none_or(Value::is_null) {
-                    keep_z_wall(&mut picked.snap, &old.snap);
+                    let _ = (keep_z_wall, &mut picked);
                 }
                 Ok(picked)
             })
