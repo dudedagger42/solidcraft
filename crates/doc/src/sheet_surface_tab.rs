@@ -314,7 +314,7 @@ impl SurfaceSheet {
         strips: (&[Region2], &[Region2]),
         dev: &Development,
         met: &[(usize, Region2)],
-    ) -> Result<()> {
+    ) -> Result<bool> {
         clear_of(profile, strips.0)?;
         let tiny = 1e-6 * area(std::slice::from_ref(&joined(region, profile, self.panel_origins(i))?.0)).max(1.0);
         let here = dev.placements.get(i).copied().flatten().ok_or_else(|| DocError::Invalid(TAB_OFF_SHEET.into()))?;
