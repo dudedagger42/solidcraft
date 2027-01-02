@@ -17702,6 +17702,29 @@ fn keep_saved_plane_pick(s: &Session, d: &mut Dialog, index: usize, reference: &
     d.extra.insert(key.into(), saved);
 }
 
+/// Where a Tangent Plane of `component` touches its two cylinders now, in that component's frame, the
+/// other components' bodies where they stand from there. `None` where it does not touch two.
+fn touching_now(
+    s: &Session,
+    component: u64,
+    (face, at): (&solidcraft_engine::doc::construct::GeoRef, Vec3),
+    reference: &solidcraft_engine::doc::construct::GeoRef,
+    sides: Option<solidcraft_engine::doc::TangentSides>,
+) -> Option<(Vec3, Vec3)> {
+    let touching = |state: &solidcraft_engine::doc::ModelState| {
+        let ([(_, _, on_face), (_, _, on_reference)], _) =
+            solidcraft_engine::doc::construct::two_cylinder_tangent(state, (face, at), reference, sides)?;
+        Some((on_face, on_reference))
+    };
+    if component == 0 {
+        let world = s.world_state().ok()?;
+        return touching(&world);
+    }
+    let (doc, model) = (s.placed_document(), s.model.state());
+    let seen = solidcraft_engine::doc::state_in_frame_at(&doc, &model, component, feature_frame(s, component)).ok()?;
+    touching(&seen)
+}
+
 /// Parting Draft's picked plane (`inputs`' first pick) as its command takes it; `None` with
 /// none picked. An origin plane picked is the one shown, as Mirror takes it: the design's XY in a
 /// moved component is not that component's own XY. `editing`, the feature being edited.
@@ -19843,15 +19866,12 @@ fn for_feature_filled(app: &SolveApp, id: u64, marker: Option<usize>) -> Option<
             let mut world = f.kind.clone();
             // Two cylinders are kept at the places where the plane touches them now: from the saved
             // places the plane could change its sides once a cylinder has moved.
-            if let FeatureKind::ConstructionPlane { plane: PlaneRef::Tangent { face, at, reference: Some(reference), sides, .. } } = &mut world {
-                let state = s.model.state();
-                let touching = solidcraft_engine::doc::construct::two_cylinder_tangent(&state, (&**face, *at), reference, *sides)
-                    .map(|([(_, _, on_face), (_, _, on_reference)], _)| (on_face, on_reference));
-                if let Some((on_face, on_reference)) = touching {
-                    for (kept, now) in [(face, on_face), (reference, on_reference)] {
-                        if let solidcraft_engine::doc::construct::GeoRef::Face { at, .. } = &mut **kept {
-                            *at = now;
-                        }
+            if let FeatureKind::ConstructionPlane { plane: PlaneRef::Tangent { face, at, reference: Some(reference), sides, .. } } = &mut world
+                && let Some((on_face, on_reference)) = touching_now(s, f.component, (&**face, *at), reference, *sides)
+            {
+                for (kept, now) in [(face, on_face), (reference, on_reference)] {
+                    if let solidcraft_engine::doc::construct::GeoRef::Face { at, .. } = &mut **kept {
+                        *at = now;
                     }
                 }
             }

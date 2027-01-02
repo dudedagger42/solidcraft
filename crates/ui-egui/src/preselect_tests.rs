@@ -12123,3 +12123,41 @@ fn midplanes_and_tangent_planes_keep_their_faces_when_edited() {
         }
     }
 }
+
+/// #44890: a Tangent Plane on two cylinders of another component stays on its side when it is opened and
+/// OK changes nothing, also where its own component stands somewhere else.
+#[test]
+fn a_tangent_plane_on_two_cylinders_of_another_part_keeps_its_side_when_edited() {
+    for to in [json!({"translate": [0, -300, 0]}), json!({"translate": [0, 300, 0], "axis": [0, 0, 1], "angle": "90 deg"})] {
+        let mut to = to;
+        to["occurrence"] = json!("Plate:1");
+        let mut app = app_with(json!([
+            {"command":"component.create","params":{"name":"Rollers","grounded":false}},
+            {"command":"solid.cylinder","params":{"base":[0,0,0],"diameter":20,"height":20,"operation":"new"}},
+            {"command":"solid.cylinder","params":{"base":[30,0,0],"diameter":8,"height":20,"operation":"new"}},
+            {"command":"component.activate","params":{"component":"root"}},
+            {"command":"component.create","params":{"name":"Plate","grounded":false}},
+            {"command":"solid.box","params":{"length":5,"width":5,"height":5,"operation":"new"}},
+            {"command":"component.activate","params":{"component":"root"}},
+            {"command":"occurrence.move","params":to},
+            {"command":"component.capture_position","params":{}},
+            {"command":"component.activate","params":{"component":"Plate"}},
+            {"command":"construct.plane.tangent","params":{"face":{"face":[0,10,10]},"reference":{"face":[30,4,10]},"name":"Edited"}},
+        ]));
+        let id = app.session.doc.find_feature("Edited").unwrap().id;
+        let shown = |app: &crate::SolveApp| {
+            let planes = solidcraft_engine::view::construction_planes(&app.session);
+            planes.into_iter().find(|(f, ..)| *f == id).map(|(_, _, p)| (p.origin, p.normal())).unwrap()
+        };
+        let before = shown(&app);
+        // 10 from the big axis and 4 from the small one, both on the side picked.
+        let side = before.0.dot(before.1);
+        let (big, small) = (side.abs(), (side - 30.0 * before.1.x) * side.signum());
+        assert!((big - 10.0).abs() < 1e-6 && (small - 4.0).abs() < 1e-6 && before.1.y * side > 0.0, "{to}: {before:?}");
+        let d = crate::dialogs::for_feature(&app, id, None).unwrap();
+        let (redefine, params) = crate::dialogs::apply_commands(&app, &d).unwrap().remove(0);
+        app.session.execute(&redefine, &params).unwrap();
+        let after = shown(&app);
+        assert!(before.0.dist(after.0) < 1e-6 && before.1.dist(after.1) < 1e-6, "{to}: {before:?} -> {after:?}");
+    }
+}
