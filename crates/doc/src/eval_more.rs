@@ -5967,12 +5967,13 @@ pub(super) fn surface_sheet_join(
             out.set_panel_region(p, one, origins)?;
             // A hole drilled along the panel before is in none of what is joined. Where the sheet can't
             // say what is left of the hole, the body is joined as it is.
-            if out.bores.iter().any(|b| b.panel == p) {
-                let before = sk.metal_of(p);
-                let Ok(added) = kernel::planar_regions_boolean(std::slice::from_ref(&mapped), &before, kernel::BoolOp::Cut, 1e-7) else {
+            if let Some(before) =
+                sk.sheet.panels.get(p).filter(|_| out.bores.iter().any(|b| b.panel == p)).map(|panel| std::slice::from_ref(&panel.region))
+            {
+                let Ok(added) = kernel::planar_regions_boolean(std::slice::from_ref(&mapped), before, kernel::BoolOp::Cut, 1e-7) else {
                     return Ok(Vec::new());
                 };
-                if !out.end_bores_at(p, &before, &added) {
+                if !out.end_bores_at(p, before, &added) {
                     return Ok(Vec::new());
                 }
             }
