@@ -5827,11 +5827,11 @@ fn combine_placements(s: &Session) -> Vec<(u64, Vec<u64>, solidcraft_doc::Mat)> 
 }
 
 /// Before placement `was` of a part goes, its copy standing at `now`: every feature outside the part
-/// that is on that placement (a sketch or plane on its face, a projected edge, a pattern or mirror of
-/// its body) goes over to the copy (#46438). Each copied feature then stands right behind its original,
+/// that lies on that placement and is a sketch or construction geometry goes over to the copy (#46438). Each copied feature then stands right behind its original,
 /// up to the last of them, so each finds the copy as it found the part. `made`: the features the copy
 /// was given; `worked`: those that worked before. Refused, saying which, when one that worked can't go
-/// over. Returns whether any went over.
+/// over: anything else made on the placement, and in an edit of a combine everything, as the features
+/// after it aren't built then. Returns whether any went over.
 fn follow_to_copy(
     s: &mut Session,
     cmd: &str,
@@ -5852,6 +5852,9 @@ fn follow_to_copy(
         }
         let mut f = f.clone();
         match f.follow_placement_copy(&copy) {
+            Ok(true) if s.redefining.is_some() && worked.contains(&f.id) => {
+                return Err(used_up(cmd, name, &f.name, "can't go over to its copy", "an edited combine takes nothing along"));
+            }
             Ok(true) => followed.push((at, f)),
             Ok(false) => {}
             Err(e) if worked.contains(&f.id) => return Err(used_up(cmd, name, &f.name, "can't go over to its copy", &e.to_string())),
@@ -5859,9 +5862,8 @@ fn follow_to_copy(
             Err(_) => {}
         }
     }
-    // What didn't work is no reason to move the copy's features. In an edit, those after the combine
-    // aren't built, so nothing says whether they work.
-    if s.redefining.is_none() && !followed.iter().any(|(_, f)| worked.contains(&f.id)) {
+    // What didn't work is no reason to move the copy's features.
+    if !followed.iter().any(|(_, f)| worked.contains(&f.id)) {
         return Ok(false);
     }
     let (Some((first, _)), Some((last, _))) = (followed.first(), followed.last()) else { return Ok(false) };
@@ -5924,21 +5926,7 @@ fn used_up(cmd: &str, name: &str, feature: &str, happen: &str, why: &str) -> Eng
 /// After placement `was` of a part went and features went over to its copy ([`follow_to_copy`]), which
 /// puts the copy's features earlier in the timeline: nothing may have changed by that alone. Refused
 /// when a feature that worked fails, or a body isn't where and as it was `before`: a cut through every
-/// body can find the copy now, and one of the root can miss a mirrored body that is the copy's now.
-/// An edit of a combine is checked with the features after it too.
-fn check_only_the_link_went(cmd: &str, name: &str, before: &Session, after: &Session, was: u64) -> Result<()> {
-    if after.redefining.is_none() {
-        return check_all_stands(cmd, name, before, after, was);
-    }
-    let whole = |s: &Session| {
-        let mut whole = s.scratch();
-        whole.doc_mut().marker = None;
-        whole.refresh();
-        whole
-    };
-    check_all_stands(cmd, name, &whole(before), &whole(after), was)
-}
-
+/// body can find the copy now.
 fn check_all_stands(cmd: &str, name: &str, before: &Session, after: &Session, was: u64) -> Result<()> {
     if let Some(lost) = super::newly_failing_features(after, &super::working_features(before)).first() {
         return Err(used_up(cmd, name, &lost.feature, "would fail without it", &lost.error));
@@ -6106,27 +6094,20 @@ fn separate_placements(
         s.doc_mut().remove_occurrences(&placement);
         s.refresh();
         if followed {
-            check_only_the_link_went(cmd, &name, &before, s, occurrence)?;
+            check_all_stands(cmd, &name, &before, s, occurrence)?;
         }
         frames = combine_frames(s);
         placements = None;
         let first = copy_occurrence.map(|o| vec![o]);
         let copies: Vec<_> = frames.iter().filter(|f| f.2 == copy_comp && first.as_ref().is_none_or(|p| f.3.last() == p.last())).collect();
-        // The copy of each body, which stand in the order of the part's; a pattern or mirror that went
-        // over adds bodies of its own between them, so then they are told by their names.
-        let copied = |body: &str, at: usize| match followed {
-            true => maps.bodies.get(body).and_then(|name| copies.iter().find(|f| f.1 == *name)),
-            false => copies.get(at),
-        };
-        let copy =
-            copied(&source, index.unwrap_or(0)).map(|f| f.0.clone()).ok_or_else(|| bad(cmd, format!("`{name}` could not be found in its copy")))?;
+        let copy = copies.get(index.unwrap_or(0)).map(|f| f.0.clone()).ok_or_else(|| bad(cmd, format!("`{name}` could not be found in its copy")))?;
         // The placement is gone: a later body named at it is the same body of the copy. Looked up
         // where it was, its name would mean another placement's body, or none.
         for (_, _, later) in keys.iter_mut().skip(i.saturating_add(1)) {
             if let Some((c, p, b)) = later
                 && *c == comp
                 && *p == path
-                && let Some(theirs) = bodies.iter().position(|x| x == b).and_then(|k| copied(b, k))
+                && let Some(theirs) = bodies.iter().position(|x| x == b).and_then(|k| copies.get(k))
             {
                 (*c, *p, *b) = (theirs.2, theirs.3.clone(), theirs.1.clone());
             }

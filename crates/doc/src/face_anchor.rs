@@ -2296,43 +2296,54 @@ impl PlacementCopy<'_> {
         self.bodies.get(name).cloned().ok_or_else(|| DocError::Invalid(format!("the copy has no body for `{name}`")))
     }
 
-    /// Moves `link` onto the copy when it reads the placement; `outline`: it can be the outline of a
+    /// Moves `link` onto the copy when it names the placement; `outline`: it can be the outline of a
     /// face of the copy that its sketch lies on. Returns whether it did. Refused, it stays as it was.
     fn link(&self, link: &mut solidcraft_sketch::Link, outline: bool) -> Result<bool> {
         let named = match &link.placement {
             Some(placement) => self.holds(&placement.source)?,
             None => link.auto_face && outline,
         };
-        // Made while the part was placed once, a link names no placement: it reads the first one. The
-        // outline of a face names none either: it is read where its sketch lies.
-        if !named && (link.auto_face || link.placement.is_some() || !self.first) {
+        if !named {
             return Ok(false);
         }
-        if named {
-            for body in link.source.bodies() {
-                self.body(body)?;
-            }
+        for body in link.source.bodies() {
+            self.body(body)?;
         }
         let mut moved = link.clone();
         crate::clipboard::link_onto_copy(&mut moved, self.features, self.bodies)?;
-        if !named && moved.source == link.source {
-            // It reads nothing of the part.
-            return Ok(false);
-        }
         if let Some(placement) = &mut moved.placement {
             placement.source = vec![self.now];
         }
         *link = moved;
         Ok(true)
     }
+
+    /// Whether `link` reads the part without naming a placement, as one made while the part was placed
+    /// once does: it is read at the first placement, and when that goes at the next one.
+    fn unplaced(&self, link: &solidcraft_sketch::Link) -> bool {
+        let read = !link.frozen && !link.lost && !link.auto_face;
+        self.first && read && link.placement.is_none() && {
+            let mut moved = link.clone();
+            crate::clipboard::link_onto_copy(&mut moved, self.features, self.bodies).is_err() || moved.source != link.source
+        }
+    }
 }
 
 impl Feature {
-    /// Moves what this feature takes from a placement onto the copy that replaces it: the faces its
-    /// planes lie on, what its sketch projects, and the bodies it patterns or mirrors. What it takes
-    /// from any other placement of the part stays. Returns whether it took anything from it.
+    /// Moves a sketch or construction geometry that lies on a placement onto the copy that replaces it:
+    /// the faces it is on and what it projects from there. What it takes from any other placement of
+    /// the part stays. Returns whether it took anything from it. Any other feature that does (a mirror
+    /// or a pattern of its body) is refused: its bodies could become the copy's.
     pub fn follow_placement_copy(&mut self, copy: &PlacementCopy<'_>) -> Result<bool> {
         use crate::walk::{GeoItemMut, Walk};
+        let only_sketches = || DocError::Invalid("only sketches and construction geometry can".into());
+        let goes_over = matches!(
+            self.kind,
+            FeatureKind::Sketch { .. }
+                | FeatureKind::ConstructionPlane { .. }
+                | FeatureKind::ConstructionAxis { .. }
+                | FeatureKind::ConstructionPoint { .. }
+        );
         let mut targets = Vec::new();
         self.kind.walk_geometry_mut(&mut |g| match g {
             GeoItemMut::Plane(p) => collect_plane_anchors_mut(p, 0, &mut targets),
@@ -2343,6 +2354,9 @@ impl Feature {
         for (name, anchor) in targets {
             if !copy.holds(&anchor.path)? {
                 continue;
+            }
+            if !goes_over {
+                return Err(only_sketches());
             }
             copy.body(&anchor.target.body)?;
             anchor.remap_target(copy.features, copy.bodies)?;
@@ -2365,13 +2379,15 @@ impl Feature {
                         Err(e) => return Err(e),
                     }
                 }
+                // On the copy, its other projections would come from the next placement.
+                if followed && sketch.links.iter().any(|link| copy.unplaced(link)) {
+                    return Err(DocError::Invalid("one of its projections was made while the part was placed once and names no placement".into()));
+                }
             }
-            FeatureKind::Pattern { bodies, placements, .. } | FeatureKind::Mirror { bodies, placements, .. } => {
-                for (body, path) in bodies.iter_mut().zip(placements) {
+            FeatureKind::Pattern { placements, .. } | FeatureKind::Mirror { placements, .. } => {
+                for path in placements {
                     if copy.holds(path)? {
-                        body.0 = copy.body(&body.0)?;
-                        *path = vec![copy.now];
-                        followed = true;
+                        return Err(only_sketches());
                     }
                 }
             }
