@@ -1755,6 +1755,7 @@ fn build_to(
             for placement in sketch.links.iter_mut().filter_map(|link| link.placement.as_mut()) {
                 tree.place_link(placement);
             }
+            tree.keep_faces_outside(old, linked.as_ref().map_or(&bodies, |(all, _)| all), &mut sketch.links);
         }
         if let Some((_, placed)) = linked {
             placed_links.insert(old.id, placed);
@@ -3085,8 +3086,7 @@ impl CopiedTree<'_, '_> {
             return None;
         }
         let destination = if author.is_some() { self.clone_path.to_vec() } else { self.copy.first_path(*self.components.get(&self.root)?) };
-        let (places, shown) =
-            self.source_names.get_or_init(|| (self.source.placements_as_designed(), solidcraft_doc::WorldNames::new(self.source, self.source_state)));
+        let (places, shown) = self.placed_names();
         let copied = solidcraft_doc::WorldNames::new(self.copy, self.copy_state);
         let taken: BTreeSet<&str> = self.bodies.values().map(String::as_str).collect();
         let keys_taken = taken.iter().any(|name| name.contains("@occ["));
@@ -3114,6 +3114,38 @@ impl CopiedTree<'_, '_> {
             return None;
         }
         Some((joined(self.bodies, &linked), linked))
+    }
+
+    /// The placements of `source` and what names their bodies.
+    fn placed_names(&self) -> &(SourcePlacements, solidcraft_doc::WorldNames<'_>) {
+        self.source_names.get_or_init(|| (self.source.placements_as_designed(), solidcraft_doc::WorldNames::new(self.source, self.source_state)))
+    }
+
+    /// Whether `name` is what the world calls a further placement of a copied body.
+    fn names_placement(&self, name: &str) -> bool {
+        let named: Vec<&String> =
+            self.bodies.keys().filter(|old| name.starts_with(old.as_str()) || name.starts_with(&Value::from(old.as_str()).to_string())).collect();
+        if named.is_empty() {
+            return false;
+        }
+        let (places, shown) = self.placed_names();
+        places
+            .iter()
+            .filter(|(component, ..)| self.components.contains_key(component))
+            .any(|(component, path, _)| named.iter().any(|old| shown.name(old, *component, path) == name))
+    }
+
+    /// A curve made on a face of a placement that is not copied (`copied` has no name for its body) stays on that
+    /// placement, so it keeps that face's name: the copied part's face is not on that body (#43569). `links` are those
+    /// of the copy of the sketch `old`.
+    fn keep_faces_outside(&self, old: &Feature, copied: &BTreeMap<String, String>, links: &mut [solidcraft_sketch::Link]) {
+        let FeatureKind::Sketch { sketch, .. } = &old.kind else { return };
+        for (was, link) in sketch.links.iter().zip(links) {
+            let Some((body, _)) = was.source.on_one_face().filter(|_| was.face_name.is_some()) else { continue };
+            if !copied.contains_key(body) && self.names_placement(body) {
+                link.face_name.clone_from(&was.face_name);
+            }
+        }
     }
 
     /// Point a link that was made between two placements in the copied component at the same two in the copy. One made
