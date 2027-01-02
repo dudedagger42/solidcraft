@@ -2969,8 +2969,8 @@ fn transfer_into_copy(
 /// A copied extrude To / From Object measures against the copies of the parts its original was picked
 /// on, where they stood against it ([`solidcraft_doc::Extent::picked_placements`]): each pin of a
 /// copied component names the copy, and the same placement inside it (#45683). A placement outside
-/// the copy keeps where it stood, and counts as the component's first one. `delta` takes the frame
-/// the original's geometry was in to the copy's, where they differ.
+/// the copy, or one that is gone, keeps where it stood: its path leads to no placement of the copied
+/// component. `delta` takes the frame the original's geometry was in to the copy's, where they differ.
 fn object_pins_into_copy(kind: &mut FeatureKind, components: &BTreeMap<u64, u64>, delta: Option<&Mat>, copied: impl Fn(&[u64]) -> Option<Vec<u64>>) {
     let (FeatureKind::Extrude { extent, .. } | FeatureKind::SurfaceExtrude { extent, .. }) = kind else { return };
     for pin in &mut extent.picked_placements {
@@ -2979,7 +2979,9 @@ fn object_pins_into_copy(kind: &mut FeatureKind, components: &BTreeMap<u64, u64>
         }
         if let Some(copy) = components.get(&pin.component) {
             pin.component = *copy;
-            pin.path = if pin.path.is_empty() { Vec::new() } else { copied(&pin.path).unwrap_or_default() };
+            if let Some(path) = copied(&pin.path).filter(|_| !pin.path.is_empty()) {
+                pin.path = path;
+            }
         }
     }
 }

@@ -112,7 +112,7 @@ fn a_rod_follows_the_moved_placement_it_was_picked_on() {
 #[test]
 fn a_rod_stays_when_the_placement_it_was_picked_on_is_deleted() {
     let mut s = rod(Place::ByNumbers, true);
-    run(&mut s, "occurrence.delete", json!({"occurrence": "Side:2"}));
+    run(&mut s, "selection.delete", json!({"occurrences": ["Side:2"]}));
     reaches(&mut s, 40.0, "its placement deleted");
     run(&mut s, "occurrence.move", json!({"occurrence": "Side:1", "translate": [20, 5, 0], "capture": true}));
     reaches(&mut s, 40.0, "the other placement moved");
@@ -121,10 +121,45 @@ fn a_rod_stays_when_the_placement_it_was_picked_on_is_deleted() {
     reaches(&mut s, 40.0, "the other placement moved by the parameter");
 }
 
-/// A copy of the assembly ends on its own copy of the wall it was picked on, 20 further out than the
-/// first, and follows it.
+/// A placement a configuration leaves out goes on moving with the parameter, and the rod with it: the
+/// rod is right when the placement is back.
 #[test]
-fn a_copied_assembly_ends_on_its_own_further_placement() {
+fn a_rod_follows_a_placement_that_moved_while_it_was_suppressed() {
+    let mut s = rod(Place::ByParameter, true);
+    let second = s.doc.occurrences.iter().map(|o| o.id).max().unwrap();
+    run(&mut s, "config.configure", json!({"occurrences": [second]}));
+    run(&mut s, "config.row", json!({"name": "Without", "values": {format!("suppress_occurrence:{second}"): true}}));
+    run(&mut s, "config.activate", json!({"row": "Without"}));
+    assert_eq!(s.doc.active_occurrences().count(), 1, "the picked placement is left out");
+    set_s(&mut s, 29.0);
+    run(&mut s, "config.activate", json!({"row": "Default"}));
+    for x in [29.0, 40.0] {
+        set_s(&mut s, x);
+        reaches(&mut s, x, "the placement is back");
+    }
+}
+
+/// The copy of an assembly whose rod was picked on a placement deleted since stays as it is too, also
+/// when the copy's own wall moves.
+#[test]
+fn a_copied_rod_stays_when_its_placement_was_deleted_before() {
+    let mut s = assembly();
+    run(&mut s, "selection.delete", json!({"occurrences": ["Side:2"]}));
+    let before: Vec<u64> = s.doc.occurrences.iter().map(|o| o.id).collect();
+    run(&mut s, "component.paste_new", json!({"component": "Asm"}));
+    let copied = s.doc.occurrences.iter().find(|o| !before.contains(&o.id) && o.parent != 0).unwrap().id;
+    for what in ["as copied", "the copy's wall moved"] {
+        let bodies = run(&mut s, "inspect.measure", json!({}))["bodies"].clone();
+        let volume: f64 = bodies.as_array().unwrap().iter().map(|b| b["volume_mm3"].as_f64().unwrap()).sum();
+        // Two walls of 6 x 20 x 15 and two rods from x = 8 to 60.
+        assert!((volume - 2.0 * 1800.0 - 2.0 * 42.0 * 52.0).abs() < 1e-6, "{what}: {volume}");
+        run(&mut s, "occurrence.move", json!({"occurrence": copied, "translate": [5, 5, 0], "capture": true}));
+    }
+}
+
+/// An assembly of a wall at x = `s` = 40, a second placement of it 20 further out, and a rod from x = 8
+/// To Object on the second, with the root active.
+fn assembly() -> Session {
     let mut s = Session::default();
     run(&mut s, "parameters.change", json!({"name": "s", "expression": "40 mm"}));
     run(&mut s, "component.create", json!({"name": "Asm", "activate": true, "grounded": false}));
@@ -138,6 +173,14 @@ fn a_copied_assembly_ends_on_its_own_further_placement() {
     run(&mut s, "sketch.finish", json!({}));
     run(&mut s, "solid.extrude", json!({"sketch": "S", "to": [60, 57, 6], "operation": "new", "body_name": "Rod"}));
     run(&mut s, "component.activate", json!({"component": "root"}));
+    s
+}
+
+/// A copy of the assembly ends on its own copy of the wall it was picked on, 20 further out than the
+/// first, and follows it.
+#[test]
+fn a_copied_assembly_ends_on_its_own_further_placement() {
+    let mut s = assembly();
     run(&mut s, "component.paste_new", json!({"component": "Asm"}));
     for (wall, x) in [(40.0, 60.0), (29.0, 49.0)] {
         set_s(&mut s, wall);

@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use cad_values::Vec3;
 
-use crate::{Document, Mat, ModelBody, ModelState, PickedPlacement, apply_point, is_identity, mat_inverse, mat_mul};
+use crate::{Document, IDENTITY, Mat, ModelBody, ModelState, PickedPlacement, apply_point, is_identity, mat_inverse, mat_mul};
 
 /// Whether `body`, placed by `m`, has a face at `p`, as near as a To / From Object pick is named.
 fn holds(body: &ModelBody, m: &Mat, p: Vec3) -> bool {
@@ -15,11 +15,19 @@ fn holds(body: &ModelBody, m: &Mat, p: Vec3) -> bool {
 
 impl Document {
     /// Where the placement `path` of `component` stands in the world: its first one for an empty
-    /// path. `None` for a placement the design no longer has: the first one is another part.
+    /// path, also while it is suppressed: it moves on with the parameter that places it. `None` for a
+    /// placement the design no longer has: the first one is another part.
     pub fn picked_component_frame(&self, component: u64, path: &[u64]) -> Option<Mat> {
-        let Some(last) = path.last() else { return Some(self.component_transform(component)) };
-        self.occurrences.iter().find(|o| o.id == *last && o.component == component)?;
-        self.placement_frame(path).ok()
+        if path.is_empty() {
+            return Some(self.component_transform(component));
+        }
+        let (mut frame, mut at) = (IDENTITY, 0);
+        for id in path {
+            let o = self.occurrences.iter().find(|o| o.id == *id && o.parent == at)?;
+            frame = mat_mul(&frame, &o.transform);
+            at = o.component;
+        }
+        (at == component).then_some(frame)
     }
 
     /// The component and the placement of it whose body has a face at `p`, a point in the frame of

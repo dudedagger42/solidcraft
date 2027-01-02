@@ -2937,8 +2937,8 @@ pub fn pin_picked_placements_in(s: &Session, kind: &mut FeatureKind, own: u64, s
         _ => return,
     };
     let mut paths = pinned_paths(extent);
-    extent.picked_placements.clear();
     if (extent.to.is_none() && extent.from.is_none() && extent.to2.is_none()) || s.doc.occurrences.is_empty() {
+        extent.picked_placements.clear();
         return;
     }
     let doc = s.design_document();
