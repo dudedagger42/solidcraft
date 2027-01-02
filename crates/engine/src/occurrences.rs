@@ -1,6 +1,6 @@
 //! Exact placement identity and session view/authoring state.
 use crate::{EngineError, Result, Sel, Session, Visibility};
-use solidcraft_doc::{FeatureKind, IDENTITY, Mat, PlaneRef, mat_mul};
+use solidcraft_doc::{FeatureKind, IDENTITY, Mat, PlaneRef, mat_inverse, mat_mul};
 
 #[derive(Clone, Debug)]
 pub struct OccurrenceBody {
@@ -996,11 +996,36 @@ impl Session {
         if path.is_empty() {
             return self.doc.component_transform(component);
         }
-        match self.shown_occurrence_placement(&path) {
-            Ok(placement) => placement.world,
-            // The active configuration places it nowhere.
-            Err(_) => self.shown_document().component_transform(component),
+        // The active configuration can place it nowhere.
+        self.shown_path_world(&path).unwrap_or_else(|| self.shown_document().component_transform(component))
+    }
+
+    /// Where the placement `path` is shown, as [`Session::shown_occurrence_placement`] has it, without the
+    /// names of its bodies: it is asked for in each frame of a drag.
+    fn shown_path_world(&self, path: &[u64]) -> Option<Mat> {
+        let (drag, poses) = (self.drag_moves(), self.shown_poses());
+        let (mut component, mut world) = (0, IDENTITY);
+        for (k, id) in path.iter().enumerate() {
+            let o = self.doc.occurrences.iter().find(|o| o.id == *id && o.parent == component)?;
+            let own = solidcraft_doc::Document::posed_local_among(&poses, path.get(..=k).unwrap_or_default(), o);
+            world = mat_mul(&world, drag.get(id).or_else(|| self.pending_moves.get(id)).unwrap_or(&own));
+            component = o.component;
         }
+        Some(world)
+    }
+
+    /// What takes a place shown in component `of` to where the design has it beside component `at`, as `at`
+    /// is shown. A step on `at` that keeps a picked plane, axis or point of `of` as numbers needs it there:
+    /// its numbers are read back from where `at` is shown, and an exploded view or a move not captured yet
+    /// that takes only `of` away must not be kept (#46890). Nothing for a place in `at` itself.
+    pub fn designed_beside(&self, of: u64, at: u64) -> Mat {
+        if of == at {
+            return IDENTITY;
+        }
+        // Exactly nothing where a component is shown where the design has it.
+        let between = |from: Mat, to: Mat| if from == to { IDENTITY } else { mat_inverse(&from).map_or(IDENTITY, |m| mat_mul(&to, &m)) };
+        let designed = between(self.shown_component_transform(of), self.doc.component_transform(of));
+        mat_mul(&between(self.doc.component_transform(at), self.shown_component_transform(at)), &designed)
     }
 
     /// [`Session::occurrence_placement`] as the view shows it: with a joint drag's shown frame
@@ -2310,7 +2335,7 @@ pub(crate) fn format_mm_expr(v: f64) -> solidcraft_doc::Expr {
 }
 
 pub(crate) fn captured_delta_move(occurrence: u64, from: &Mat, to: &Mat) -> Option<solidcraft_doc::CapturedOccurrenceMove> {
-    let inv = solidcraft_doc::mat_inverse(from)?;
+    let inv = mat_inverse(from)?;
     let delta = mat_mul(to, &inv);
     if !solidcraft_doc::is_placement(&delta) {
         return None;

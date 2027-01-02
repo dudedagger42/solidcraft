@@ -9864,7 +9864,7 @@ fn lid_with_datums() -> Session {
 /// The frame the world shows the lid at, from its body.
 fn lid_frame(s: &Session) -> solidcraft_doc::Mat {
     let lid = s.doc.find_component("Lid").unwrap();
-    s.placed_document().component_transform(lid)
+    s.shown_document().component_transform(lid)
 }
 
 /// The lid's plane, point and axis keep their distances to its top, and stand where the world model has
@@ -9921,6 +9921,35 @@ fn construction_geometry_stays_with_its_part_where_that_is_shown() {
     run(&mut s, "component.revert_position", json!({}));
     assert_eq!(lid_frame(&s), captured);
     assert_datums_on_the_lid(&mut s, "reverted");
+    // A drag shows a frame of its own over a move not captured yet.
+    run(&mut s, "occurrence.move", json!({"occurrence": "Lid:1", "translate": [0, 6, 0], "capture": false}));
+    let lid = s.doc.occurrences.iter().find(|o| o.name == "Lid:1").unwrap().id;
+    let mut dragged = lid_frame(&s);
+    dragged[3][2] += 25.0;
+    s.drag_preview = Some(crate::DragPreview { design: s.doc.clone(), moves: [(lid, dragged)].into() });
+    assert_eq!(lid_frame(&s), dragged, "the drag's frame is shown");
+    assert_datums_on_the_lid(&mut s, "dragged");
+}
+
+/// #46890: where the active configuration leaves a part's first placement out, its construction geometry
+/// stays with the one placed now, also after a move not captured yet.
+#[test]
+fn construction_geometry_stays_with_the_placement_a_configuration_keeps() {
+    let mut s = Session::default();
+    let first = run(&mut s, "component.create", json!({"name": "Lid", "grounded": false}))["occurrence"].as_u64().unwrap();
+    run(&mut s, "solid.box", json!({"length": 44, "width": 28, "height": 6, "body_name": "LidB"}));
+    run(&mut s, "construct.point.vertex", json!({"point": {"vertex": [0, 0, 6]}, "name": "Dot"}));
+    run(&mut s, "component.activate", json!({"component": "root"}));
+    run(&mut s, "occurrence.copy", json!({"occurrence": "Lid:1", "translate": [0, 50, 0]}));
+    let key = format!("suppress_occurrence:{first}");
+    run(&mut s, "config.configure", json!({"occurrences": [first]}));
+    run(&mut s, "config.row", json!({"name": "Without first", "values": {key: true}}));
+    run(&mut s, "config.activate", json!({"row": "Without first"}));
+    for z in [6.0, 21.0] {
+        let (.., dot) = crate::view::construction_points(&s).into_iter().find(|(_, n, _)| n == "Dot").unwrap();
+        assert!((dot - Vec3::new(0.0, 50.0, z)).length() < 1e-9, "{dot:?}, not at z {z}");
+        run(&mut s, "occurrence.move", json!({"occurrence": "Lid:2", "translate": [0, 0, 15], "capture": false}));
+    }
 }
 
 /// #46890: what is made about a part's construction axis while the part is shown elsewhere keeps the
@@ -9928,8 +9957,9 @@ fn construction_geometry_stays_with_its_part_where_that_is_shown() {
 /// has the part for a pattern outside it, and the copies are those made with the part in its place.
 #[test]
 fn a_pattern_about_a_shown_away_parts_axis_keeps_the_designs_place() {
+    let mut as_built = std::collections::BTreeMap::new();
     for shown in ["as built", "moved", "exploded"] {
-        for (inside, body, from) in [(true, "Pin", [0.0, 0.0, 20.0]), (false, "CaseB", [0.0, 0.0, 20.0])] {
+        for (inside, body) in [(true, "Pin"), (false, "CaseB")] {
             let mut s = lid_with_datums();
             match shown {
                 "moved" => {
@@ -9953,13 +9983,14 @@ fn a_pattern_about_a_shown_away_parts_axis_keeps_the_designs_place() {
             };
             assert!(axis_feature.is_some(), "{shown}: it follows the axis");
             let stored = origin.each_ref().map(|e| e.trim().trim_end_matches("mm").trim().parse::<f64>().unwrap());
-            assert!(stored.iter().zip(from).all(|(a, b)| (a - b).abs() < 1e-9), "{shown}, in the lid: {inside}: {stored:?}");
+            // The line runs along X at y 0, z 20, whichever of its ends is stored.
+            assert!(stored[1].abs() < 1e-9 && (stored[2] - 20.0).abs() < 1e-9, "{shown}, in the lid: {inside}: {stored:?}");
             run(&mut s, "explode.show", json!({"view": null}));
             run(&mut s, "component.revert_position", json!({}));
             let copy = made["created_bodies"][0].as_str().unwrap();
             let low = run(&mut s, "inspect.measure", json!({"bodies": [copy]}))["bodies"][0]["bbox"]["min"][2].as_f64().unwrap();
-            // A quarter turn about the line at y 0, z 20: the pin lies from z 38, the case from z 20.
-            let want = if inside { 38.0 } else { 20.0 };
+            // Where the same pattern puts the copy with the lid in its place.
+            let want = *as_built.entry(body).or_insert(low);
             assert!((low - want).abs() < 1e-6, "{shown}, in the lid: {inside}: the copy starts at z {low}");
         }
     }

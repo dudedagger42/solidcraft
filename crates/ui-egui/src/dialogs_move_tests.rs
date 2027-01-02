@@ -7455,3 +7455,80 @@ fn stop_at_contact_keeps_the_expression_of_a_move_left_pending() {
     stands_at(&h, 5.0);
     assert!(h.app.session.pending_moves.contains_key(&slider));
 }
+
+/// #46890: a move of a body that goes by another part's construction axis, point or plane keeps the
+/// place the design has for them, and one of a part's own body the place they have beside it, when an
+/// exploded view shows the part 70 mm up. Left again, the body stands where the same move puts it
+/// without the view. The move keeps numbers, so the view's place would stay in the design.
+#[test]
+fn a_move_by_a_shown_away_parts_construction_geometry_keeps_the_designs_place() {
+    let moved = |apart: bool, body: &str, way: &str| {
+        let mut h = crate::scenario::Harness::new();
+        h.app.run("solid.box", json!({"corner": [60, 0, 0], "length": 20, "width": 10, "height": 5, "body_name": "Base"})).unwrap();
+        h.app.run("component.create", json!({"name": "Lid", "grounded": false})).unwrap();
+        h.app.run("solid.box", json!({"corner": [0, 0, 20], "length": 44, "width": 28, "height": 6, "body_name": "LidB"})).unwrap();
+        h.app.run("construct.axis.edge", json!({"edge": {"edge": [22, 0, 20]}, "name": "Line"})).unwrap();
+        h.app.run("construct.point.vertex", json!({"point": {"vertex": [44, 28, 26]}, "name": "Dot"})).unwrap();
+        h.app.run("construct.plane.offset", json!({"base": "XY", "offset": 45, "name": "Mid"})).unwrap();
+        h.app.run("component.activate", json!({"component": "root"})).unwrap();
+        if apart {
+            h.app.run("explode.create", json!({"name": "Apart", "moves": [{"occurrence": "Lid:1", "translate": [0, 0, 70]}]})).unwrap();
+            h.app.run("explode.show", json!({"view": "Apart"})).unwrap();
+        }
+        let id = |name: &str| h.app.session.doc.find_feature(name).unwrap().id;
+        let (line, dot, mid) = (id("Line"), id("Dot"), id("Mid"));
+        let bodies = vec![Sel::Body { name: body.into() }];
+        let (low, _) = world_bounds(&h, body);
+        let d = if way == "turn" {
+            rotate_dialog(&mut h, bodies, Sel::Axis { name: "Line".into(), feature: Some(line) }, None, None, "90")
+        } else {
+            h.app.start("solid.move");
+            let mut d = h.app.dialog.clone().unwrap();
+            d.kind = kind(POINT_TO_POINT, &h.app.session.doc);
+            d.inputs = inputs(POINT_TO_POINT);
+            d.inputs[0].items = bodies;
+            d.inputs[1].items = vec![Sel::Vertex { body: body.into(), point: low }];
+            let to = match way {
+                "point" => Sel::ConstructionPoint { name: "Dot".into(), feature: Some(dot) },
+                _ => {
+                    d.extra.insert("travel".into(), json!(3));
+                    Sel::Plane { name: "Mid".into(), feature: Some(mid) }
+                }
+            };
+            let to_at = to_index(&d);
+            d.inputs[to_at].items = vec![to];
+            d
+        };
+        apply_rotate(&mut h, &d);
+        h.app.run("explode.show", json!({"view": null})).unwrap();
+        world_bounds(&h, body)
+    };
+    for body in ["Base", "LidB"] {
+        for way in ["turn", "point", "plane"] {
+            let (want, got) = (moved(false, body, way), moved(true, body, way));
+            near(got.0, want.0);
+            near(got.1, want.1);
+        }
+    }
+    near(moved(true, "Base", "point").0, Vec3::new(44.0, 28.0, 26.0));
+    near(moved(true, "Base", "plane").0, Vec3::new(60.0, 0.0, 45.0));
+}
+
+/// #46890: a Coil placed on another part's construction plane, which an exploded view shows 70 mm up,
+/// stands where the design has the plane.
+#[test]
+fn a_coil_on_a_shown_away_parts_plane_stands_where_the_design_has_the_plane() {
+    let mut h = crate::scenario::Harness::new();
+    h.app.run("component.create", json!({"name": "Lid", "grounded": false})).unwrap();
+    h.app.run("solid.box", json!({"length": 10, "width": 10, "height": 5})).unwrap();
+    h.app.run("construct.plane.offset", json!({"base": "XY", "offset": 45, "name": "Mid"})).unwrap();
+    h.app.run("component.activate", json!({"component": "root"})).unwrap();
+    h.app.run("explode.create", json!({"name": "Apart", "moves": [{"occurrence": "Lid:1", "translate": [0, 0, 70]}]})).unwrap();
+    for view in [json!(null), json!("Apart")] {
+        h.app.run("explode.show", json!({"view": view})).unwrap();
+        let mid = Sel::Plane { name: "Mid".into(), feature: h.app.session.doc.find_feature("Mid").map(|f| f.id) };
+        let mut p = serde_json::Map::new();
+        crate::primitive_placement::plane_params(&h.app.session, Some(&mid), None, &mut p).unwrap();
+        assert!((p["base"]["z"].as_f64().unwrap() - 45.0).abs() < 1e-9, "{view}: {p:?}");
+    }
+}

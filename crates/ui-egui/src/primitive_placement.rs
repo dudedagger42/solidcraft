@@ -209,13 +209,17 @@ pub(crate) fn dropped(s: &Session, cmd: &str, extra: &mut Map<String, Value>, p:
     Some(json!(coords))
 }
 
-/// A picked plane places a primitive at its origin along its normal, using the same exact
-/// world plane that the Browser and viewport show, unless Direction was edited after the pick.
+/// A picked plane places a primitive at its origin along its normal, unless Direction was edited
+/// after the pick: the exact world plane that the Browser and viewport show, but where the design has
+/// it if an exploded view or a move not captured yet shows the plane's part elsewhere (#46890).
 pub(crate) fn plane_params(s: &Session, sel: Option<&Sel>, direction: Option<&Value>, p: &mut Map<String, Value>) -> Result<(), String> {
     let Some(Sel::Plane { name, feature }) = sel else { return Ok(()) };
     let plane = crate::dialogs::plane_of_pick(s, name, *feature).ok_or_else(|| tr!("coil.plane_unavailable").to_string())?;
-    let normal = plane.normal();
-    p.insert("base".into(), json!({"x": plane.origin.x, "y": plane.origin.y, "z": plane.origin.z}));
+    let of = feature.and_then(|id| s.doc.feature(id));
+    let to_design = of.map_or(solidcraft_engine::doc::IDENTITY, |f| s.designed_beside(f.component, s.active_component));
+    let (origin, normal) =
+        (solidcraft_engine::doc::apply_point(&to_design, plane.origin), solidcraft_engine::doc::apply_vector(&to_design, plane.normal()));
+    p.insert("base".into(), json!({"x": origin.x, "y": origin.y, "z": origin.z}));
     p.insert("axis".into(), direction.cloned().unwrap_or_else(|| json!({"x": normal.x, "y": normal.y, "z": normal.z})));
     Ok(())
 }

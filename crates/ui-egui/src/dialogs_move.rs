@@ -234,7 +234,7 @@ fn travel_axis(app: &SolveApp, d: &Dialog) -> Option<Vec3> {
         2 => Some(Vec3::Y),
         3 => Some(Vec3::Z),
         PICK_DIRECTION => match items(d, 2).first()? {
-            sel @ (Sel::Axis { .. } | Sel::SketchCurve { .. }) => Some(crate::dialogs::picked_axis(app, sel)?.1),
+            sel @ (Sel::Axis { .. } | Sel::SketchCurve { .. }) => Some(modelled_axis(app, d, sel)?.1),
             sel @ Sel::Edge { body, index, .. } => {
                 let state = crate::open_meshing::session_world(&app.session);
                 let dir = state.body(body)?.body.edge_line(*index)?.direction;
@@ -278,7 +278,8 @@ fn travel_target(app: &SolveApp, d: &Dialog, from: Vec3, to: &Sel) -> Result<(Ve
         }
         Sel::Plane { name, feature } => {
             let plane = crate::dialogs::plane_of_pick(&app.session, name, *feature).ok_or("move.along_face")?;
-            (plane.origin, Some(plane.normal()))
+            let to_design = datum_to_design(app, d, *feature);
+            (apply_point(&to_design, plane.origin), Some(apply_vector(&to_design, plane.normal())))
         }
         _ => (travel_point(app, d, Some(to)).ok_or("move.along_to")?, None),
     };
@@ -1852,9 +1853,24 @@ pub(crate) fn sel_point(app: &SolveApp, d: &Dialog, s: Option<&Sel>) -> Option<V
         }
         Sel::ConstructionPoint { name, feature } => solidcraft_engine::view::construction_points(&app.session)
             .into_iter()
-            .find_map(|(f, candidate, point)| feature.map_or(candidate == *name, |id| f == id).then_some(point)),
+            .find_map(|(f, candidate, point)| feature.map_or(candidate == *name, |id| f == id).then_some(point))
+            .map(|point| apply_point(&datum_to_design(app, d, *feature), point)),
         _ => None,
     }
+}
+
+/// What takes a picked construction plane, axis or point from where its part is shown to where a move of
+/// bodies keeps it: where the design has it beside the bodies moved, which an exploded view or a move not
+/// captured yet doesn't change ([`Session::designed_beside`], #46890). A component goes to where the pick
+/// is shown. A pick without a feature is of an origin.
+fn datum_to_design(app: &SolveApp, d: &Dialog, feature: Option<u64>) -> Mat {
+    let doc = &app.session.doc;
+    let Some(datum) = feature.and_then(|id| doc.feature(id)).filter(|_| placements(d).is_empty()) else {
+        return solidcraft_engine::doc::IDENTITY;
+    };
+    let state = crate::open_meshing::session_world(&app.session);
+    let moved = bodies_of(app, d).first().and_then(|b| state.body(b)).map_or(app.session.active_component, |b| doc.model_body_component(b));
+    app.session.designed_beside(datum.component, moved)
 }
 
 fn items(d: &Dialog, i: usize) -> &[Sel] {
@@ -2806,7 +2822,7 @@ pub(crate) fn optional_pivot(k: &Kind, index: usize) -> bool {
 /// cone or torus face (`dialogs::picked_axis`), or a straight edge of a body where it was modelled;
 /// on a moved body, or of a moved component's origin, where the earlier types' move puts it.
 fn axis_line(app: &SolveApp, d: &Dialog, s: &Sel) -> Option<(Vec3, Vec3)> {
-    let (o, a) = modelled_axis(app, s)?;
+    let (o, a) = modelled_axis(app, d, s)?;
     match chain(d) {
         Some(c) if on_moved(&bodies_of(app, d), s) || of_moved_origin(app, d, s) => Some((apply_point(&c, o), apply_vector(&c, a))),
         _ => Some((o, a)),
@@ -2830,9 +2846,11 @@ fn turn_about(s: &Sel) -> Option<Value> {
     }
 }
 
-fn modelled_axis(app: &SolveApp, s: &Sel) -> Option<(Vec3, Vec3)> {
-    if let Some(a) = crate::dialogs::picked_axis(app, s) {
-        return Some(a);
+fn modelled_axis(app: &SolveApp, d: &Dialog, s: &Sel) -> Option<(Vec3, Vec3)> {
+    if let Some((o, a)) = crate::dialogs::picked_axis(app, s) {
+        let Sel::Axis { feature, .. } = s else { return Some((o, a)) };
+        let to_design = datum_to_design(app, d, *feature);
+        return Some((apply_point(&to_design, o), apply_vector(&to_design, a)));
     }
     let Sel::Edge { body, index, .. } = s else { return None };
     let st = app.session.model.state();

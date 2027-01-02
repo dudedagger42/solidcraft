@@ -1714,7 +1714,8 @@ fn make_circular(s: &mut Session, p: &Value) -> Result<Value> {
             let (origin, direction, _, _) = super::features::axis_line_exprs(s, &json!({ "axis": line.0 }), "form.prototype.make_circular")?;
             let origin = s.doc.eval_point(&origin).map_err(|e| EngineError::Other(e.to_string()))?;
             // X, Y and Z are the active component's axes where it is shown, as its origin planes
-            // are for Make Symmetric. Any other axis comes back where it is shown already.
+            // are for Make Symmetric. Any other axis of the active component comes back where it is
+            // shown already; one of another component comes back where the design has it.
             if line.0.as_str().is_some_and(|name| ["x", "y", "z"].iter().any(|own| name.eq_ignore_ascii_case(own))) {
                 let frame = super::features::shown_frame(s, s.active_component);
                 (crate::doc::apply_point(&frame, origin), crate::doc::apply_vector(&frame, direction))

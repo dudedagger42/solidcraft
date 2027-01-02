@@ -3387,7 +3387,7 @@ fn an_isoparametric_curve_on_a_moved_and_turned_part_runs_along_the_direction_sh
 /// with another component active a Tangent Plane's point was read off the face.
 #[test]
 fn construction_picks_on_a_part_whose_move_is_pending_are_found_where_the_design_has_it() {
-    use crate::view::{construction_axes, construction_planes, construction_points};
+    use solidcraft_doc::construct::ConstructGeom::{Axis, Plane, Point};
     let build = |s: &mut Session| {
         run(s, "solid.box", json!({"length": 30, "width": 20, "height": 10, "body_name": "Block"}));
         run(s, "solid.cylinder", json!({"diameter": 10, "height": 10, "base": [50, 10, 0], "operation": "new", "body_name": "Rod"}));
@@ -3406,7 +3406,16 @@ fn construction_picks_on_a_part_whose_move_is_pending_are_found_where_the_design
         // The plane halfway between the block's ends, and the block's top corner.
         run(&mut s, "construct.plane.midplane", json!({"a": {"face": at(0.0, 10.0, 5.0)}, "b": {"face": at(30.0, 10.0, 5.0)}, "name": "Half"}));
         run(&mut s, "construct.point.vertex", json!({"point": {"vertex": at(30.0, 20.0, 10.0)}, "name": "Corner"}));
-        let plane = |name: &str| construction_planes(&s).into_iter().find(|(_, n, _)| n == name).map(|(.., p)| p).unwrap();
+        // Each as the design has it, not where its part is shown (#46890).
+        let made = |name: &str| {
+            let state = s.model.state();
+            let c = state.construct.iter().find(|c| c.name == name).unwrap();
+            c.geom.placed(&s.doc.component_transform(s.doc.feature(c.feature).unwrap().component))
+        };
+        let plane = |name: &str| match made(name) {
+            Plane(p) => p,
+            other => panic!("{name}: {other:?}"),
+        };
         let touch = plane("Touch");
         assert!(
             touch.normal().dot(turned(0.0, 1.0, 0.0)).abs() > 1.0 - 1e-9 && (placed(50.0, 15.0, 5.0) - touch.origin).dot(touch.normal()).abs() < 1e-6,
@@ -3417,10 +3426,10 @@ fn construction_picks_on_a_part_whose_move_is_pending_are_found_where_the_design
             half.normal().dot(turned(1.0, 0.0, 0.0)).abs() > 1.0 - 1e-9 && (placed(15.0, 0.0, 0.0) - half.origin).dot(half.normal()).abs() < 1e-6,
             "{placing:?}: {half:?}"
         );
-        let (_, _, o, d) = construction_axes(&s).into_iter().find(|(_, n, ..)| n == "Spin").unwrap();
+        let Axis { origin: o, dir: d } = made("Spin") else { panic!("an axis") };
         let off = placed(50.0, 10.0, 0.0) - o;
         assert!(d.dot(turned(0.0, 0.0, 1.0)).abs() > 1.0 - 1e-9 && (off - d * off.dot(d)).length() < 1e-6, "{placing:?}: {o:?} {d:?}");
-        let (.., corner) = construction_points(&s).into_iter().find(|(_, n, _)| n == "Corner").unwrap();
+        let Point(corner) = made("Corner") else { panic!("a point") };
         assert!(near(corner, placed(30.0, 20.0, 10.0)), "{placing:?}: {corner:?}");
     }
 }
