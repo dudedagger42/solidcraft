@@ -687,11 +687,17 @@ fn beside(body: &Body, at: &[Vec3], r: &Ruled, walls: bool) -> Result<Beside> {
     // only then the closest normal. Of those, first every edge whose closest face is its own wall: one
     // beside no more of the chain's edges than the other face at the edge, as the flat top is. So a top
     // taken on one side of the picked wall does not run on round the chain to an edge on the other side
-    // whose own wall is closer. All that is found in one go is settled at once, so the chain's start does
-    // not count, and a part that is the same left and right gets the same strips there, but where a
-    // wall and the top are exactly as close. Without `walls`,
-    // the faces closest in normal go along the chain as it runs.
+    // whose own wall is closer. And where one neighbour's closest face is the edge's own wall and the
+    // other's is not, the wall is known and comes first: how close a top is to a leaning wall tells how
+    // much that wall leans, nothing of the next one. All that is found in one go is settled at once, so
+    // the chain's start does not count, and a part that is the same left and right gets the same strips
+    // there, but where a wall and the top are exactly as close. Without `walls`, the faces closest in
+    // normal go along the chain as it runs.
     let closer = |a: (u8, f64), b: (u8, f64)| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1));
+    let own_wall = |j: usize, k: usize| {
+        let beside = |(f, _): &(usize, bool)| count.get(f).copied();
+        around.get(j).is_some_and(|list| list.get(k).map(beside) == list.iter().map(beside).min())
+    };
     for _ in 0..n {
         let mut changed = false;
         let mut found: Vec<(usize, usize, (u8, f64))> = Vec::new();
@@ -733,7 +739,12 @@ fn beside(body: &Body, at: &[Vec3], r: &Ruled, walls: bool) -> Result<Beside> {
             });
             let Some(first) = picks.next() else { continue };
             if walls {
-                let (k, rank) = picks.next().filter(|second| closer(second.1, first.1).is_gt()).unwrap_or(first);
+                let wall_first = |(a, _): (usize, (u8, f64)), (b, _): (usize, (u8, f64))| own_wall(j, a).cmp(&own_wall(j, b));
+                let better = |second: &(usize, (u8, f64))| match (second.1.0, first.1.0) {
+                    (0, 0) => wall_first(*second, first).then(closer(second.1, first.1)).is_gt(),
+                    _ => closer(second.1, first.1).is_gt(),
+                };
+                let (k, rank) = picks.next().filter(better).unwrap_or(first);
                 found.push((j, k, rank));
             } else if let Some(slot) = chosen.get_mut(j) {
                 *slot = Some(first.0);
@@ -742,12 +753,8 @@ fn beside(body: &Body, at: &[Vec3], r: &Ruled, walls: bool) -> Result<Beside> {
         }
         let best = found.iter().map(|f| f.2.0).max();
         found.retain(|f| Some(f.2.0) == best);
-        let own_wall = |&(j, k, _): &(usize, usize, (u8, f64))| {
-            let beside = |(f, _): &(usize, bool)| count.get(f).copied();
-            around.get(j).is_some_and(|list| list.get(k).map(beside) == list.iter().map(beside).min())
-        };
-        if best == Some(0) && found.iter().any(own_wall) {
-            found.retain(own_wall);
+        if best == Some(0) && found.iter().any(|&(j, k, _)| own_wall(j, k)) {
+            found.retain(|&(j, k, _)| own_wall(j, k));
         }
         for (j, k, _) in found {
             if let Some(slot) = chosen.get_mut(j) {
