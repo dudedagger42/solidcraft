@@ -802,9 +802,31 @@ const LEANS: [(f64, f64); 2] = [(0.0131, 0.0173), (-0.0191, 0.0117)];
 /// a line through an edge does not tell.
 const INWARD: [f64; 2] = [0.03, 0.3];
 
-/// How many closest points [`overlaps`] asks for in one call: the kernel keeps a shape for each
-/// until the call ends.
+/// The most closest points [`overlaps`] asks for in one call, and the most edges their faces have
+/// together: the kernel keeps a shape for each point, with the edges of its face, until the call ends.
 const AT_ONCE: usize = 4096;
+pub(crate) const EDGES_AT_ONCE: usize = 128 * AT_ONCE;
+
+/// `pairs`, each a face and a point, in the portions [`overlaps`] asks for, in order: at most
+/// [`AT_ONCE`] of them, whose faces have at most [`EDGES_AT_ONCE`] edges (`edges`, by face) together.
+/// A face with more is asked for alone.
+pub(crate) fn portions<'a>(pairs: &'a [(usize, Vec3)], edges: &BTreeMap<usize, usize>) -> Vec<&'a [(usize, Vec3)]> {
+    let (mut out, mut rest, mut taken, mut held) = (Vec::new(), pairs, 0, 0usize);
+    for (face, _) in pairs {
+        let more = edges.get(face).copied().unwrap_or(0);
+        if taken > 0 && (taken == AT_ONCE || held.saturating_add(more) > EDGES_AT_ONCE) {
+            let (portion, left) = rest.split_at(taken);
+            out.push(portion);
+            (rest, taken, held) = (left, 0, 0);
+        }
+        taken += 1;
+        held = held.saturating_add(more);
+    }
+    if !rest.is_empty() {
+        out.push(rest);
+    }
+    out
+}
 
 /// Whether faces of `moved` run through each other where `face` moved: on a line past the moved
 /// face, or past one of the faces `near` where it comes closest to the moved one or to the middle
@@ -823,9 +845,13 @@ fn overlaps(body: &Body, face: usize, plane: &Plane, near: &BTreeSet<usize>, swe
     // The closest point of each pair's face to its point, asked together: a call of its own
     // for each would read the whole body again, half the time of a move on a converted mesh
     // (#46289).
+    let mut edges: BTreeMap<usize, usize> = BTreeMap::new();
+    for f in body.record().edges.iter().flat_map(faces_of).filter(|f| near.contains(f)) {
+        *edges.entry(f).or_default() += 1;
+    }
     let on = |pairs: &[(usize, Vec3)]| -> Result<Vec<Option<Vec3>>> {
         let mut out = Vec::with_capacity(pairs.len());
-        for some in pairs.chunks(AT_ONCE) {
+        for some in portions(pairs, &edges) {
             #[cfg(test)]
             CLOSEST.with(|n| n.set(n.get() + 1));
             let asked: Vec<(usize, [f64; 3])> = some.iter().map(|&(g, p)| (g, [p.x, p.y, p.z])).collect();

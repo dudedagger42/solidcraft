@@ -1379,6 +1379,32 @@ fn closest_points_near_a_moved_face_are_asked_for_together() {
     assert!(got < b.measured_volume().unwrap(), "{got}");
 }
 
+/// #46289: a call for closest points ends at a number of points and at a number of edges of their
+/// faces, so that faces with thousands of edges don't fill the memory. None is left out, and the order
+/// stays.
+#[test]
+fn closest_points_are_asked_for_in_portions_of_few_points_and_edges() {
+    use crate::swept_face::{EDGES_AT_ONCE, portions};
+    let pairs = |faces: &[(usize, usize)]| -> Vec<(usize, solidcore_record::Vec3)> {
+        let each = faces.iter().flat_map(|&(face, n)| std::iter::repeat_n(face, n));
+        each.enumerate().map(|(i, face)| (face, solidcore_record::Vec3::new(i as f64, 0.0, 0.0))).collect()
+    };
+    let edges = std::collections::BTreeMap::from([(1, 4), (2, 128), (3, EDGES_AT_ONCE / 2), (4, 2 * EDGES_AT_ONCE)]);
+    for (faces, want) in [
+        (vec![], vec![]),
+        (vec![(1, 5000)], vec![4096, 904]),
+        (vec![(2, 8192)], vec![4096, 4096]),
+        (vec![(3, 5)], vec![2, 2, 1]),
+        (vec![(4, 3), (1, 2)], vec![1, 1, 1, 2]),
+        (vec![(1, 2), (4, 1)], vec![2, 1]),
+    ] {
+        let asked = pairs(&faces);
+        let got = portions(&asked, &edges);
+        assert_eq!(got.iter().map(|p| p.len()).collect::<Vec<_>>(), want, "{faces:?}");
+        assert!(got.concat() == asked, "{faces:?}");
+    }
+}
+
 /// #38630: with a ball-shaped hollow in the box round one chamfer of each pad, but behind the
 /// chamfer (2 + 2 is past 2.354), the check runs, on what is near each chamfer only. A chamfer has
 /// six places to look from: a point inside it, the middles of its four edges, and the middle of
