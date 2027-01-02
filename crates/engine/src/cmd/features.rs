@@ -7212,7 +7212,7 @@ fn named_axis_line(
         // The feature made follows the axis by its id. The line kept beside it is where the feature
         // finds the axis: in the part being edited, which stands at its shown frame, or where the
         // design has the axis's own part, never where an exploded view shows that (#46890).
-        let frame = if axis.component == s.active_component { s.active_component_frame() } else { s.doc.component_transform(axis.component) };
+        let frame = if axis.component == s.active_component { s.active_component_frame() } else { s.shown_component_transform(axis.component) };
         let state = s.model.state();
         let built = state.construct.iter().find(|c| c.feature == axis.id).filter(|_| !axis.suppressed).map(|c| c.geom.placed(&frame));
         let Some(solidcraft_doc::construct::ConstructGeom::Axis { origin, dir }) = built else {
